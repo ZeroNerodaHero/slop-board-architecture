@@ -47,6 +47,11 @@ const ACTION = cn(
   'hover:border-secondaryStroke hover:text-textPrimary focus-visible:border-primaryBlue focus-visible:outline-none',
   ICON_TAP
 );
+const CARD_ACTION = cn(
+  'relative inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-control border border-primaryStroke bg-backgroundTertiary transition-[color,background-color,border-color,transform] duration-100 active:scale-[0.97] motion-reduce:transition-colors motion-reduce:active:scale-100',
+  'focus-visible:border-primaryBlue focus-visible:outline-none',
+  ICON_TAP
+);
 const BOX = 'shrink-0 gap-1 px-2 py-0.5 font-normal';
 const ICON = 14;
 const YOU =
@@ -74,7 +79,8 @@ function SettingsOpener() {
           store.set(friendsOpenAtom, false);
           openUserModal();
         }}
-        className={ACTION}
+        data-icon14
+        className={cn(CARD_ACTION, 'text-textSecondary hover:border-secondaryStroke hover:text-textPrimary')}
       >
         <RiSettings3Line aria-hidden size={ICON} />
       </button>
@@ -130,7 +136,8 @@ function LogoutButton() {
             openUserModal('security');
           })
         }
-        className={ACTION}
+        data-icon14
+        className={cn(CARD_ACTION, 'text-decrease hover:border-decrease/40 hover:bg-decrease/15')}
       >
         <RiLogoutBoxRLine aria-hidden size={ICON} />
       </button>
@@ -278,7 +285,7 @@ export function UserPanel() {
   );
 
   const actions = (
-    <span className={cn('flex shrink-0 items-center gap-1', mirrored && 'flex-row-reverse', !wide && 'invisible')}>
+    <span className={cn('flex shrink-0 items-center gap-1', (!me || myBadge || mobile) && 'self-end', mirrored && 'flex-row-reverse', !wide && 'invisible')}>
       {mobile && <NotificationsOpener />}
       <SettingsOpener />
       {me && <LogoutButton />}
