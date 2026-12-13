@@ -48,6 +48,7 @@ import { INPUT } from '@/shared-components/input';
 import { TextNotice } from '@/shared-components/NoticeDialog';
 import { PasskeyNotice } from '@/shared-components/shield/PasskeyNotice';
 import { PasskeyUnsupported } from '@/shared-components/shield/PasskeyUnsupported';
+import { useSaveShortcut } from '@/shared-components/useSaveShortcut';
 import { Block, Checkbox, Status } from '@/shared-components/user-modal/parts';
 import { cn } from '@/utils/cn';
 
@@ -477,6 +478,7 @@ function PasskeyRow({ passkey, last, login }: { passkey: ShieldPasskey; last: bo
   const [label, setLabel] = useState(passkey.label);
   const [said, setSaid] = useState('');
   const id = passkey.cred_hash.slice(0, 8);
+  const saveRef = useSaveShortcut({ dirty: label.trim() !== passkey.label, busy, enabled: mode === 'rename', press: false, save: () => rename() });
 
   async function upgrade() {
     const result = await upgradeForLogin(passkey);
@@ -485,11 +487,15 @@ function PasskeyRow({ passkey, last, login }: { passkey: ShieldPasskey; last: bo
     setSaid(upgradeWords(result));
   }
 
+  async function rename(): Promise<boolean> {
+    const clean = label.trim();
+    if (!clean) return false;
+    return !!(await renameShieldPasskey(passkey.cred_hash, clean));
+  }
+
   async function save(e: FormEvent) {
     e.preventDefault();
-    const clean = label.trim();
-    if (!clean) return;
-    if (await renameShieldPasskey(passkey.cred_hash, clean)) setMode('view');
+    if (await rename()) setMode('view');
   }
 
   return (
@@ -507,7 +513,7 @@ function PasskeyRow({ passkey, last, login }: { passkey: ShieldPasskey; last: bo
             placeholder="name"
             className={cn(INPUT, 'min-w-0 flex-1 basis-40')}
           />
-          <Button size="sm" variant="outline" type="submit" disabled={busy || !label.trim()}>
+          <Button ref={saveRef} size="sm" variant="outline" type="submit" disabled={busy || !label.trim()}>
             save
           </Button>
           <Button size="sm" onClick={() => setMode('view')}>

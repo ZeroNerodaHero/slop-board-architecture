@@ -15,13 +15,16 @@ import {
 } from '@/infra/atoms/preset-atoms';
 import { streamNameAtom } from '@/infra/atoms/publish-atoms';
 import { DEFAULT_PRESET, livePresetAtom, livePresetsAtom, movePreset, PRESETS_MAX, type PresetId, presetName, renamePreset } from '@/infra/live-dock';
+import { PRESS } from '@/shared-components/Button';
 import { Face } from '@/shared-components/Face';
 import { FOLD_BUTTON } from '@/shared-components/live/Dock';
 import { RailSection } from '@/shared-components/live/RailSection';
 import { NameEdit } from '@/shared-components/live/SourceSettings';
 import { TextNotice } from '@/shared-components/NoticeDialog';
 import { DragHandle, useReorder } from '@/shared-components/Reorderable';
+import { SaveTip } from '@/shared-components/SaveTip';
 import { Tooltip } from '@/shared-components/Tooltip';
+import { useSaveShortcut } from '@/shared-components/useSaveShortcut';
 import { cn } from '@/utils/cn';
 
 export const HOLD_MS = 300;
@@ -61,14 +64,22 @@ function HeaderButtons({ onNew }: { onNew: (id: PresetId) => void }) {
   const saveWords = `save to ${presetName(list.find((p) => p.id === active))}`;
   const newWords = full ? `${PRESETS_MAX} presets at most` : 'new preset';
   const copyWords = full ? `${PRESETS_MAX} presets at most` : 'duplicate preset';
+  const saveRef = useSaveShortcut({ dirty, save: saveActivePreset });
   return (
     <>
-      <Tooltip content={saveWords}>
-        <button id="live-preset-save" type="button" aria-label={saveWords} onClick={saveActivePreset} className={HEAD_BUTTON}>
+      <SaveTip label={saveWords}>
+        <button
+          ref={saveRef}
+          id="live-preset-save"
+          type="button"
+          aria-label={saveWords}
+          onClick={saveActivePreset}
+          className={cn(HEAD_BUTTON, PRESS, 'transition-[color,border-color,transform]')}
+        >
           <RiSaveLine aria-hidden size={14} />
           {dirty && <span id="live-preset-dirty" aria-hidden className="absolute right-0.5 top-0.5 h-1.5 w-1.5 rounded-avatar bg-primaryBlue" />}
         </button>
-      </Tooltip>
+      </SaveTip>
       <Tooltip content={copyWords}>
         <button
           id="live-preset-duplicate"

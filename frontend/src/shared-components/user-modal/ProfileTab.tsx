@@ -29,6 +29,7 @@ import {
   myNameAtom,
   profileAvatarStatusAtom,
   profileBioAtom,
+  profileBioDirtyAtom,
   profileBioStatusAtom,
   saveMyBio,
   whyNotEditAtom
@@ -44,7 +45,9 @@ import { Face } from '@/shared-components/Face';
 import { OAuthMark } from '@/shared-components/OAuthMark';
 import { INPUT } from '@/shared-components/input';
 import { Block, OptionCard, PasswordInput, SECTION_TITLE, Status } from '@/shared-components/user-modal/parts';
+import { SaveTip } from '@/shared-components/SaveTip';
 import { Tooltip } from '@/shared-components/Tooltip';
+import { useSaveShortcut } from '@/shared-components/useSaveShortcut';
 import { cn } from '@/utils/cn';
 
 const NAME_MAX = 32;
@@ -68,6 +71,7 @@ function Rename({ me }: { me: string }) {
   const ready = changed && !busy && (!hasPassword || password.length >= 8);
   const cooldown = left === null ? `${RENAME_DAYS} day name cooldown` : `${RENAME_DAYS} day name cooldown, ${left} ${left === 1 ? 'day' : 'days'} left`;
   const error = bad ? 'only a-z 0-9 _ -' : status;
+  const renameRef = useSaveShortcut({ dirty: changed, busy, save: rename });
 
   function reset() {
     setNext(me);
@@ -75,10 +79,14 @@ function Rename({ me }: { me: string }) {
     clearRenameStatus();
   }
 
-  async function submit(e: FormEvent) {
-    e.preventDefault();
+  async function rename() {
     if (!ready) return;
     if (await renameMe(wanted, password)) identityChanged('login');
+  }
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    await rename();
   }
 
   return (
@@ -151,9 +159,11 @@ function Rename({ me }: { me: string }) {
                   className="min-w-0 flex-1 basis-40"
                 />
               )}
-              <Button id="profile-rename" type="submit" size="sm" variant="outline" disabled={!ready}>
-                rename
-              </Button>
+              <SaveTip label="rename">
+                <Button ref={renameRef} id="profile-rename" type="submit" size="sm" variant="outline" disabled={!ready}>
+                  rename
+                </Button>
+              </SaveTip>
               <Button id="profile-rename-cancel" size="sm" variant="outline" onClick={reset}>
                 cancel
               </Button>
@@ -201,6 +211,8 @@ export function ProfileTab() {
   const bioStatus = useAtomValue(profileBioStatusAtom);
   const canEdit = useAtomValue(canEditProfileAtom);
   const whyNot = useAtomValue(whyNotEditAtom);
+  const bioDirty = useAtomValue(profileBioDirtyAtom);
+  const bioRef = useSaveShortcut({ dirty: bioDirty, save: saveMyBio });
   const badges = useAtomValue(myBadgesAtom);
   const choice = useAtomValue(presenceChoiceAtom);
   const presenceNote = useAtomValue(presenceChoiceNoteAtom);
@@ -371,9 +383,11 @@ export function ProfileTab() {
           <span id="profile-bio-count" className={cn('self-center text-xs tabular-nums text-textTertiary', left < 20 && 'text-decrease')}>
             {left}
           </span>
-          <Button id="profile-save-bio" size="sm" variant="outline" disabled={!canEdit} onClick={() => void saveMyBio()}>
-            save
-          </Button>
+          <SaveTip>
+            <Button ref={bioRef} id="profile-save-bio" size="sm" variant="outline" disabled={!canEdit} onClick={() => void saveMyBio()}>
+              save
+            </Button>
+          </SaveTip>
         </div>
         <Status id="profile-bio-status" text={bioStatus} quiet />
       </Block>
