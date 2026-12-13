@@ -1131,11 +1131,16 @@ export function FriendChat() {
     const startX = e.clientX;
     const startY = e.clientY;
     const pointerId = e.pointerId;
+    let next: Box | null = null;
     const move = (ev: PointerEvent) => {
       if (ev.pointerId !== pointerId) return;
       const dx = ev.clientX - startX;
       const dy = ev.clientY - startY;
-      setBox(kind === 'move' ? moved(rect, dx, dy) : resized(rect, dx, dy, sx, sy));
+      next = kind === 'move' ? moved(rect, dx, dy) : resized(rect, dx, dy, sx, sy);
+      el.style.left = `${next.x}px`;
+      el.style.top = `${next.y}px`;
+      el.style.width = `${next.w}px`;
+      el.style.height = `${next.h}px`;
     };
     const end = (ev: PointerEvent) => {
       if (ev.pointerId === pointerId) stop.current?.();
@@ -1145,6 +1150,7 @@ export function FriendChat() {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', end);
       window.removeEventListener('pointercancel', end);
+      if (next) setBox(next);
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', end);
