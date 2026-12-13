@@ -182,14 +182,16 @@ test("every way in opens the same modal", () => {
     "shared-components/UserPanel.tsx",
     "shared-components/Notifications.tsx",
     "shared-components/ChatPanel.tsx",
-    "shared-components/user-modal/SecurityTab.tsx",
-    "shared-components/user-modal/GroupsTab.tsx",
-    "shared-components/user-modal/StatsTab.tsx",
-    "shared-components/user-modal/NotificationsTab.tsx",
+    "shared-components/user-modal/AccountGate.tsx",
     "shared-components/user-modal/ProfileTab.tsx",
     "app/auth/AuthPage.tsx",
   ]) {
     assert.ok(src(f).includes("openAuthDialog("), f);
+  }
+  for (const tab of ["security", "groups", "stats", "notifications"]) {
+    const file = "shared-components/user-modal/" + tab[0].toUpperCase() + tab.slice(1) + "Tab.tsx";
+    assert.ok(src(file).includes('<AccountGate tab="' + tab + '" />'), file);
+    assert.ok(!src(file).includes("openAuthDialog("), file);
   }
   assert.ok(
     !src("shared-components/user-modal/SecurityTab.tsx").includes(

@@ -10,7 +10,6 @@ import {
   loadOAuthProviders,
   oauthProvidersAtom,
   oauthStartUrl,
-  openAuthDialog,
   refreshMeInfo,
   clearPasswordStatus,
   logout,
@@ -32,27 +31,23 @@ import { DESTINATION_WORDS, DESTINATIONS_KEY, useDestinations } from '@/shared-c
 import { ProviderIcon, providerBrandStyle } from '@/shared-components/OAuthButtons';
 import { FaceIdHero } from '@/shared-components/shield/FaceIdHero';
 import { PasskeyUnsupported } from '@/shared-components/shield/PasskeyUnsupported';
+import { AccountGate } from '@/shared-components/user-modal/AccountGate';
 import { LoginPasskeys } from '@/shared-components/user-modal/LoginPasskeys';
 import { ShieldSettingsSection } from '@/shared-components/shield/ShieldSettingsSection';
 import { OAUTH_MARK_WORDS } from '@/shared-components/OAuthMark';
 import { SaveTip } from '@/shared-components/SaveTip';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { useSaveShortcut } from '@/shared-components/useSaveShortcut';
-import { BUTTON, Block, PasswordInput, Status } from '@/shared-components/user-modal/parts';
+import { Block, PasswordInput, Status } from '@/shared-components/user-modal/parts';
 import { cn } from '@/utils/cn';
 
 export function SecurityTab() {
   const me = useAtomValue(meAtom);
-  return <div className="divide-y divide-primaryStroke">{me ? <LoggedIn me={me} /> : <LoggedOut />}</div>;
-}
-
-function LoggedOut() {
+  if (!me) return <AccountGate tab="security" />;
   return (
-    <Block title="account">
-      <Button id="sec-open-auth" variant="primary" className={BUTTON} onClick={() => openAuthDialog('login')}>
-        log in or sign up
-      </Button>
-    </Block>
+    <div className="divide-y divide-primaryStroke">
+      <LoggedIn me={me} />
+    </div>
   );
 }
 
