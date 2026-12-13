@@ -93,7 +93,8 @@ test('the wall tiles a full rectangle on desktop for any count, and a lone last 
 
 test('home renders the mosaic as a wall under the active streams header, with the hero caption on the lead', () => {
   const page = block(home, 'export function HomePage(', '\n}\n');
-  assert.match(page, /<LiveWall live=\{live\} \/>/);
+  assert.match(page, /<LiveColumn live=\{live\} \/>/);
+  assert.doesNotMatch(page, /<LiveWall/);
   assert.doesNotMatch(home, /HomeLive|splitHero|UP_NEXT|HERO_ROW|id="up-next"|id="everyone-live"|<Hero /);
   assert.doesNotMatch(cards, /export function Hero\(/);
   const mosaicFn = block(liveWall, 'export function LiveWall(', '\n}\n');
@@ -104,9 +105,9 @@ test('home renders the mosaic as a wall under the active streams header, with th
   assert.match(liveWall, /const WALL_GAP = 'gap-3';/);
   assert.match(liveWall, /const ODD_LAST = 'max-md:col-span-6 max-md:row-span-3';/);
   const tile = block(liveWall, 'function MosaicTile(', '\n}\n');
-  assert.match(tile, /<HeroCaption stream=\{stream\} idPrefix="hero-" follow \/>/);
+  assert.match(tile, /<HeroCaption stream=\{stream\} idPrefix="hero-" follow fold=\{fold\} \/>/);
   assert.doesNotMatch(tile, /ShareBar|\bwall\b/);
-  assert.match(tile, /cn\(WALL\[size\], oddLast\(rank, total\) && ODD_LAST, 'relative min-w-0'\)/);
+  assert.match(tile, /cn\(place \?\? cn\(WALL\[size\], oddLast\(rank, total\) && ODD_LAST\), 'relative min-w-0'\)/);
   assert.match(tile, /block line-clamp-2 font-semibold leading-tight \[overflow-wrap:anywhere\] max-md:text-sm/);
   const caption = block(cards, 'export function HeroCaption(', '\n}\n');
   assert.match(caption, /bg-gradient-to-t from-black\/90/);
@@ -136,7 +137,6 @@ test('the carousel scrolls by boxed back and more buttons with tooltips, snaps, 
   assert.match(carousel, /aria-label="more"/);
   assert.equal(carousel.match(/buttonClassName\('secondary', 'h-8 w-8 p-0'\)/g)?.length, 2);
   assert.doesNotMatch(carousel, /setInterval|autoplay|title=/);
-  assert.match(home, /<Carousel id="home-groups-row" label="groups" trackClassName=\{GROUP_ROW\}>\s*\{groups\.map\(\(group\) => \(\s*<GroupSquare/);
 });
 
 test('mosaic tiles follow viewer rank with each share of all viewers', () => {
@@ -315,4 +315,30 @@ test('the redesign keeps the repo rules', () => {
     assert.doesNotMatch(src, /shadow|ring-|<select|z-\[|\/\/ |\/\*/, name);
     assert.doesNotMatch(src, /rounded-(sm|md|lg|xl|2xl|full)\b|rounded-\[/, name);
   }
+});
+
+test('home above the fold: 3 streams in a hero column beside a scrolling groups list with banner rows', () => {
+  const page = block(home, 'export function HomePage(', '\n}\n');
+  assert.match(page, /id="home-top" className="grid grid-cols-\[3fr_2fr\] gap-6 max-md:grid-cols-1/);
+  assert.ok(page.indexOf('<LiveColumn') < page.indexOf('<Groups />'));
+  assert.doesNotMatch(home, /Carousel|GroupSquare|HOME_WALL/);
+  const column = block(liveWall, 'export function LiveColumn(', '\n}\n');
+  assert.match(liveWall, /const COLUMN_COUNT = 3;/);
+  assert.match(column, /wallTiles\(ranked \?\? \[\], \(\) => null, COLUMN_COUNT\)/);
+  assert.match(column, /empty=\{<ColumnEmpty \/>\}/);
+  assert.match(block(liveWall, 'function ColumnEmpty(', '\n}\n'), /border-dashed[\s\S]*RiLiveLine aria-hidden size=\{32\}[\s\S]*nobody is live[\s\S]*go live/);
+  const groups = block(home, 'function Groups()', '\n}\n');
+  assert.match(groups, /sortGroups\(query\.data\.yours\.filter\(shown\), 'members'\), \.\.\.sortGroups\(query\.data\.discover\.filter\(shown\), 'members'\)/);
+  assert.match(groups, /phone \? groups\.slice\(0, GROUPS_PHONE\) : groups/);
+  assert.match(groups, /RiCompass3Line aria-hidden size=\{32\}[\s\S]*no groups yet[\s\S]*make a group/);
+  assert.match(home, /const GROUP_LIST = 'flex flex-col gap-2 md:absolute md:inset-0 md:overflow-y-auto';/);
+  const row = block(home, 'function GroupRow(', '\n}\n');
+  assert.match(row, /groupBanner\(server\.name, server\.banner, 'wide'\)/);
+  assert.match(row, /style=\{\{ backgroundColor: server\.color \}\}/);
+  assert.match(row, /bg-gradient-to-r from-backgroundSecondary\/85/);
+  assert.match(row, /loading=\{eager \? 'eager' : 'lazy'\}/);
+  assert.match(row, /\{live > 0 && \(/);
+  assert.match(home, /const GROUP_ROW =\s*'group relative flex h-16 [^']*active:scale-\[0\.97\]/);
+  assert.doesNotMatch(row, /title=|shadow|ring-/);
+  assert.match(explore, /const makeName = making \?\? \(wantsMake && canMake \? '' : null\);/);
 });
