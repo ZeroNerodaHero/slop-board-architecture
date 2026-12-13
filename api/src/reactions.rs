@@ -58,9 +58,10 @@ pub(crate) async fn may_put(db: &PgPool, user: Uuid, emoji: &str) -> Result<bool
 
 pub(crate) async fn drop_emote(db: &PgPool, id: Uuid) -> Result<(), sqlx::Error> {
     let id = id.to_string();
-    sqlx::query("DELETE FROM chat_reactions WHERE emoji = $1").bind(&id).execute(db).await?;
-    sqlx::query("DELETE FROM dm_reactions WHERE emoji = $1").bind(&id).execute(db).await?;
-    Ok(())
+    let mut tx = db.begin().await?;
+    sqlx::query("DELETE FROM chat_reactions WHERE emoji = $1").bind(&id).execute(&mut *tx).await?;
+    sqlx::query("DELETE FROM dm_reactions WHERE emoji = $1").bind(&id).execute(&mut *tx).await?;
+    tx.commit().await
 }
 
 #[derive(Debug, PartialEq)]

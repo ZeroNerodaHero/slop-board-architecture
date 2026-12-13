@@ -661,7 +661,7 @@ async fn set_primary(State(s): State<AppState>, Path(group): Path<String>, Me(me
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn pick_primary(db: &PgPool, user: Uuid, group: &str) -> Result<bool, sqlx::Error> {
+pub(crate) async fn pick_primary(db: &PgPool, user: Uuid, group: &str) -> Result<bool, sqlx::Error> {
     let mut tx = db.begin().await?;
     let mine: Vec<String> = sqlx::query_scalar("SELECT group_name FROM memberships WHERE user_id = $1 FOR UPDATE").bind(user).fetch_all(&mut *tx).await?;
     if !mine.iter().any(|g| g == group) {
