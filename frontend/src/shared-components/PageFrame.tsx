@@ -17,6 +17,7 @@ interface PageFrameProps {
   titleId?: string;
   aside?: ReactNode;
   wide?: boolean;
+  widest?: boolean;
   fluid?: boolean;
   mobileTitle?: ReactNode;
   mobileSub?: ReactNode;
@@ -156,6 +157,7 @@ export function PageFrame({
   titleId,
   aside,
   wide = false,
+  widest = false,
   fluid = false,
   mobileTitle,
   mobileSub,
@@ -189,7 +191,7 @@ export function PageFrame({
     };
   }, [titled, mobile]);
 
-  const width = fluid ? undefined : wide ? 'max-w-[1360px]' : 'max-w-[960px]';
+  const width = fluid ? undefined : widest ? 'max-w-[1600px]' : wide ? 'max-w-[1360px]' : 'max-w-[960px]';
 
   if (mobile) {
     const named = mobileTitle ?? title;
@@ -290,7 +292,7 @@ export function PageFrame({
   }
 
   return (
-    <main ref={mainRef} className={cn('mx-auto px-5 pb-10 bubble:px-2', titled && '[--page-top:calc(var(--title-row,4rem)+1.5rem)]', fill && 'pb-3 bubble:pb-2', width)}>
+    <main ref={mainRef} className={cn('mx-auto pb-10', widest ? 'px-6' : 'px-5 bubble:px-2', titled && '[--page-top:calc(var(--title-row,4rem)+1.5rem)]', fill && 'pb-3 bubble:pb-2', width)}>
       <header
         ref={headerRef}
         className={cn(

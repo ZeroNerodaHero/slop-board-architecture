@@ -317,7 +317,7 @@ test('the redesign keeps the repo rules', () => {
   }
 });
 
-test('home above the fold: trending groups on the left fit whole 52px rows, the streams column snaps to them', () => {
+test('home above the fold: trending groups on the left fit whole 56px rows, the streams column snaps to them', () => {
   const page = block(home, 'export function HomePage(', '\n}\n');
   assert.match(page, /id="home-top"\s+className="grid gap-6 max-md:grid-cols-1 max-md:gap-0 md:grid-cols-\[3fr_7fr\] min-\[1100px\]:grid-cols-\[1fr_2fr\]"\s+style=\{phone \? undefined : \{ height: fit\.height \}\}/);
   assert.ok(page.indexOf('<LiveColumn') < page.indexOf('<Groups rows={fit.rows} />'));
@@ -331,7 +331,8 @@ test('home above the fold: trending groups on the left fit whole 52px rows, the 
   assert.match(groups, /className="flex min-w-0 flex-col md:order-first"/);
   assert.match(groups, /groups\.slice\(0, phone \? GROUPS_PHONE : fit\)/);
   assert.match(groups, /gridTemplateRows: \x60repeat\(\$\{fit\}, \$\{ROW_H\}px\)\x60/);
-  assert.match(groups, /\{spare > 0 && <MakeCell span=\{spare\} \/>\}/);
+  assert.doesNotMatch(home, /MakeCell|home-groups-make-cell|\bspare\b|function Followed|followingAtom|id="followed/);
+  assert.match(page, /<PageFrame wide widest>/);
   assert.match(groups, /id="home-groups-all"[^>]*md:hidden/);
   assert.match(groups, /RiCompass3Line aria-hidden size=\{32\}[\s\S]*no groups yet[\s\S]*make a group/);
   const row = block(home, 'function GroupRow(', '\n}\n');
@@ -340,18 +341,18 @@ test('home above the fold: trending groups on the left fit whole 52px rows, the 
   assert.match(row, /\{live > 0 && \(/);
   assert.match(row, /\{server\.mine && <span aria-hidden className="absolute inset-y-0 left-0 w-1 bg-primaryBlue" \/>\}/);
   assert.match(row, /compactCount\(server\.members\)/);
-  assert.match(home, /const GROUP_ROW =\s*'group relative flex h-16 [^']*md:h-\[52px\][^']*active:scale-\[0\.97\]/);
+  assert.match(home, /const GROUP_ROW =\s*'group relative flex h-16 [^']*md:h-\[56px\][^']*md:pl-4[^']*active:scale-\[0\.97\]/);
   assert.match(liveWall, /const COLUMN = 'grid grid-cols-2 gap-3 md:h-full md:grid-rows-\[minmax\(0,1fr\)_auto\]';/);
   assert.match(explore, /const makeName = making \?\? \(wantsMake && canMake \? '' : null\);/);
 });
 
-test('fitRows snaps the top section to whole 52px rows with 6px gaps', async () => {
+test('fitRows snaps the top section to whole 56px rows with 6px gaps', async () => {
   const { fitRows } = await import('../src/app/home/fit-rows.ts');
-  assert.deepEqual(fitRows(640, 0), { rows: 9, height: 604 });
-  assert.deepEqual(fitRows(800, 0), { rows: 12, height: 778 });
-  assert.deepEqual(fitRows(900, 0), { rows: 14, height: 894 });
-  assert.deepEqual(fitRows(1080, 0), { rows: 17, height: 1068 });
-  assert.deepEqual(fitRows(1400, 0), { rows: 19, height: 1184 });
-  assert.deepEqual(fitRows(300, 0), { rows: 7, height: 488 });
-  assert.equal(fitRows(800, 40).rows, 11);
+  assert.deepEqual(fitRows(640, 0), { rows: 9, height: 640 });
+  assert.deepEqual(fitRows(800, 0), { rows: 11, height: 764 });
+  assert.deepEqual(fitRows(900, 0), { rows: 13, height: 888 });
+  assert.deepEqual(fitRows(1080, 0), { rows: 16, height: 1074 });
+  assert.deepEqual(fitRows(1400, 0), { rows: 18, height: 1198 });
+  assert.deepEqual(fitRows(300, 0), { rows: 7, height: 516 });
+  assert.equal(fitRows(800, 40).rows, 10);
 });
