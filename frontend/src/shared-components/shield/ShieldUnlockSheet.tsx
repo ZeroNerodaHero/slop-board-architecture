@@ -25,8 +25,8 @@ import { PasskeyUnsupported } from '@/shared-components/shield/PasskeyUnsupporte
 import { WordsUnlock } from '@/shared-components/shield/WordsUnlock';
 import { cn } from '@/utils/cn';
 
-const PHONE_SHEET = 'max-md:open:flex max-md:flex-col max-md:h-[33rem]';
-const PHONE_BODY = 'max-md:min-h-0 max-md:flex-1 max-md:justify-end';
+const SHEET = 'open:flex flex-col h-[25rem] max-h-[calc(100dvh-2rem)] max-md:h-[33rem]';
+const BODY = 'mt-4 flex min-h-0 flex-1 flex-col';
 
 const LinkReceiver = lazy(() => import('@/shared-components/shield/LinkReceiver').then((m) => ({ default: m.LinkReceiver })));
 
@@ -143,6 +143,43 @@ function Sheet() {
   }
 
   const stuck = said && (said.result === 'stale' || said.result === 'gcm') && said.cred;
+  const centered = view === 'passkey' && !words;
+
+  const back = () => {
+    setWords(false);
+    setSaid(null);
+    requestAnimationFrame(() => dialogRef.current?.querySelector<HTMLElement>('#shield-sheet-passkey')?.focus());
+  };
+
+  const passkey = (
+    <Button
+      id="shield-sheet-passkey"
+      data-first={options[0] === 'passkey' || undefined}
+      variant="primary"
+      className="h-12 w-full shrink-0"
+      disabled={busy}
+      onClick={() => void tap()}
+    >
+      <span className="flex items-center justify-center gap-2">
+        <RiKey2Line aria-hidden size={18} />
+        unlock with passkey
+      </span>
+    </Button>
+  );
+  const scan = options.includes('scan') && (
+    <Button
+      id="shield-sheet-scan"
+      data-first={options[0] === 'scan' || undefined}
+      variant={view === 'passkey' ? 'secondary' : 'primary'}
+      className="h-12 w-full shrink-0"
+      onClick={() => setScanning(true)}
+    >
+      <span className="flex items-center justify-center gap-2">
+        <RiCameraLine aria-hidden size={18} />
+        scan qr code
+      </span>
+    </Button>
+  );
 
   return (
     <dialog
@@ -161,7 +198,7 @@ function Sheet() {
       className={cn(
         'm-auto w-[min(27rem,calc(100vw-3rem))] md:rounded-panel border border-primaryStroke bg-backgroundSecondary p-5 text-base text-textPrimary backdrop:bg-black/60',
         SHEET_DIALOG,
-        PHONE_SHEET
+        SHEET
       )}
     >
       <SheetGrab onDismiss={close} />
@@ -173,7 +210,7 @@ function Sheet() {
         <RiCloseLine size={14} aria-hidden />
       </button>
       {scanning ? (
-        <div className={cn('mt-4 flex flex-col gap-2', PHONE_BODY)}>
+        <div className={cn(BODY, 'justify-end gap-2')}>
           <Suspense fallback={null}>
             <LinkReceiver entry={null} onDone={closeUnlockSheet} />
           </Suspense>
@@ -184,8 +221,8 @@ function Sheet() {
           )}
         </div>
       ) : nudge ? (
-        <div className={cn('mt-4 flex flex-col gap-2', PHONE_BODY)}>
-          <Button id="shield-nudge-on" data-first variant="primary" className="w-full max-md:min-h-12" disabled={nudge === 'busy'} onClick={() => void turnOn()}>
+        <div className={cn(BODY, 'justify-end gap-2')}>
+          <Button id="shield-nudge-on" data-first variant="primary" className="h-12 w-full" disabled={nudge === 'busy'} onClick={() => void turnOn()}>
             turn on passkey unlock
           </Button>
           <Button
@@ -204,103 +241,61 @@ function Sheet() {
             </p>
           )}
         </div>
-      ) : (
-        <div className={cn('mt-4 flex flex-col gap-2', PHONE_BODY)}>
-          {options.map((option) => {
-            if (option !== 'words') return null;
-            const centered = view === 'passkey' && !words;
-            const passkey = (
-              <Button
-                id="shield-sheet-passkey"
-                data-first={options[0] === 'passkey' || undefined}
-                variant="primary"
-                className="w-full max-md:min-h-12"
-                disabled={busy}
-                onClick={() => void tap()}
-              >
-                <span className="flex items-center justify-center gap-2">
-                  <RiKey2Line aria-hidden size={18} />
-                  unlock with passkey
-                </span>
-              </Button>
-            );
-            const scan = options.includes('scan') && (
-              <Button
-                id="shield-sheet-scan"
-                data-first={options[0] === 'scan' || undefined}
-                variant={view === 'passkey' ? 'secondary' : 'primary'}
-                className="w-full max-md:min-h-12"
-                onClick={() => setScanning(true)}
-              >
-                <span className="flex items-center justify-center gap-2">
-                  <RiCameraLine aria-hidden size={18} />
-                  scan qr code
-                </span>
-              </Button>
-            );
-            return (
-              <div key={option} id="shield-sheet-words-slot" className="grid max-md:flex-1">
-                <div
-                  className={cn('col-start-1 row-start-1 flex min-w-0 flex-col gap-2 max-md:justify-end', centered && 'invisible')}
-                  inert={centered || undefined}
-                  aria-hidden={centered || undefined}
-                >
-                  {view === 'passkey' && (words ? passkey : <div className="h-[50px]" />)}
-                  {scan && (centered ? <div className="h-[50px]" /> : scan)}
-                  <WordsUnlock
-                    idPrefix="shield-sheet"
-                    hidden={view === 'pending' || centered}
-                    first={view === 'words' && options[0] === 'words'}
-                    onTry={(phrase) => {
-                      tried.current = phrase;
-                    }}
-                  />
-                </div>
-                {centered && (
-                  <div className="col-start-1 row-start-1 flex min-w-0 flex-col items-center gap-4 self-center max-md:self-stretch">
-                    <div id="shield-sheet-hero" className="flex items-center justify-center max-md:flex-1">
-                      <FaceIdHero />
-                    </div>
-                    <div className="flex w-full flex-col items-center gap-1">
-                      <div className="flex w-full flex-col gap-2">
-                        {passkey}
-                        {scan}
-                      </div>
-                      <button
-                        id="shield-sheet-words"
-                        type="button"
-                        className="rounded-control px-2 py-1 text-sm text-textSecondary underline-offset-2 hover:text-textPrimary hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue max-md:min-h-11"
-                        onClick={() => {
-                          setWords(true);
-                          requestAnimationFrame(() => dialogRef.current?.querySelector<HTMLElement>('#shield-sheet-word-1')?.focus());
-                        }}
-                      >
-                        use recovery words
-                      </button>
-                    </div>
-                  </div>
+      ) : centered ? (
+        <div className={cn(BODY, 'mt-0')}>
+          <div id="shield-sheet-hero" className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden py-8">
+            <FaceIdHero className="size-28 max-md:size-32" />
+            {(said || stuck) && (
+              <div className="absolute inset-x-0 bottom-1 flex flex-col items-center gap-1.5">
+                {said && (
+                  <p id="shield-sheet-status" role="status" className="text-center text-sm text-textSecondary">
+                    {PASSKEY_WORDS[said.result === 'ok' ? 'cancelled' : said.result]}
+                  </p>
+                )}
+                {stuck && (
+                  <Button
+                    id="shield-sheet-remove"
+                    size="sm"
+                    variant="outline-danger"
+                    disabled={busy}
+                    onClick={() => void removeShieldPasskey(said.cred ?? '').then(() => setSaid(null))}
+                  >
+                    remove it
+                  </Button>
                 )}
               </div>
-            );
-          })}
-          {said && (
-            <p id="shield-sheet-status" role="status" className="text-sm text-textSecondary">
-              {PASSKEY_WORDS[said.result === 'ok' ? 'cancelled' : said.result]}
-            </p>
-          )}
-          {stuck && (
-            <div className="flex flex-wrap gap-1.5">
-              <Button
-                id="shield-sheet-remove"
-                size="sm"
-                variant="outline-danger"
-                disabled={busy}
-                onClick={() => void removeShieldPasskey(said.cred ?? '').then(() => setSaid(null))}
-              >
-                remove it
-              </Button>
-            </div>
-          )}
+            )}
+          </div>
+          <div className="flex flex-col gap-2">
+            {passkey}
+            {scan}
+            <button
+              id="shield-sheet-words"
+              type="button"
+              className="h-10 w-full shrink-0 rounded-control px-2 text-sm text-textSecondary underline-offset-2 hover:text-textPrimary hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue max-md:min-h-11"
+              onClick={() => {
+                setWords(true);
+                setSaid(null);
+                requestAnimationFrame(() => dialogRef.current?.querySelector<HTMLElement>('#shield-sheet-word-1')?.focus());
+              }}
+            >
+              use recovery words
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div id="shield-sheet-words-slot" className={cn(BODY, 'gap-2')}>
+          {view === 'words' && scan}
+          <WordsUnlock
+            idPrefix="shield-sheet"
+            className="min-h-0 flex-1"
+            hidden={view === 'pending'}
+            first={view === 'words' && options[0] === 'words'}
+            onBack={view === 'passkey' ? back : undefined}
+            onTry={(phrase) => {
+              tried.current = phrase;
+            }}
+          />
         </div>
       )}
       {nope && <PasskeyUnsupported id="shield-passkey-unsupported" onClose={() => setNope(false)} />}

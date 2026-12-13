@@ -1,4 +1,4 @@
-import { RiClipboardLine, RiLoader4Line } from '@remixicon/react';
+import { RiArrowLeftLine, RiClipboardLine, RiLoader4Line } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import { type ClipboardEvent, type FormEvent, type KeyboardEvent, useRef, useState } from 'react';
 
@@ -26,11 +26,13 @@ interface WordsUnlockProps {
   onTry?: (phrase: string) => void;
   onWords?: (phrase: string) => Promise<string>;
   action?: string;
+  className?: string;
+  onBack?: () => void;
 }
 
 const canRead = () => typeof navigator !== 'undefined' && typeof navigator.clipboard?.readText === 'function';
 
-export function WordsUnlock({ idPrefix, first, hidden, onTry, onWords, action = 'unlock' }: WordsUnlockProps) {
+export function WordsUnlock({ idPrefix, first, hidden, onTry, onWords, action = 'unlock', className, onBack }: WordsUnlockProps) {
   const busy = useAtomValue(shieldBusyAtom);
   const [cells, setCells] = useState<string[]>(EMPTY);
   const [bad, setBad] = useState<boolean[]>(() => EMPTY.map(() => false));
@@ -118,7 +120,7 @@ export function WordsUnlock({ idPrefix, first, hidden, onTry, onWords, action = 
 
   return (
     <form
-      className={cn('flex w-full min-w-0 flex-col gap-3', hidden && 'invisible')}
+      className={cn('flex w-full min-w-0 flex-col gap-3', hidden && 'invisible', className)}
       inert={hidden || undefined}
       aria-hidden={hidden || undefined}
       onSubmit={(e) => void submit(e)}
@@ -129,7 +131,7 @@ export function WordsUnlock({ idPrefix, first, hidden, onTry, onWords, action = 
         aria-label="your 12 words"
         onAnimationEnd={() => setShaking(false)}
         className={cn(
-          'grid grid-cols-[repeat(auto-fill,minmax(max(calc(8ch_+_3rem_+_1px),calc((100%_-_1rem)_/_3)),1fr))] gap-2 font-code text-sm',
+          'grid min-h-0 grid-cols-[repeat(auto-fill,minmax(max(calc(8ch_+_3rem_+_1px),calc((100%_-_1rem)_/_3)),1fr))] content-start gap-2 overflow-y-auto font-code text-sm',
           shaking && 'motion-safe:animate-shake'
         )}
       >
@@ -161,26 +163,34 @@ export function WordsUnlock({ idPrefix, first, hidden, onTry, onWords, action = 
           </li>
         ))}
       </ol>
-      <div className="flex items-center justify-end gap-1.5">
-        {paste && (
-          <Tooltip content="paste">
-            <Button id={`${idPrefix}-paste`} size="sm" aria-label="paste" className={cn(SQUARE, 'w-10 max-md:w-11')} onClick={() => void fromClipboard()}>
-              <RiClipboardLine aria-hidden size={16} />
-            </Button>
-          </Tooltip>
+      <div className={cn('mt-auto flex items-center gap-1.5', onBack ? 'justify-between' : 'justify-end')}>
+        {onBack && (
+          <Button id={`${idPrefix}-words-back`} size="sm" className={cn(SQUARE, 'gap-1.5 px-3')} onClick={onBack}>
+            <RiArrowLeftLine aria-hidden size={16} />
+            back
+          </Button>
         )}
-        <Button
-          id={`${idPrefix}-unlock`}
-          type="submit"
-          size="sm"
-          variant="primary"
-          aria-busy={busy || undefined}
-          className={cn(SQUARE, 'relative min-w-[76px] px-3')}
-          disabled={busy || !ready}
-        >
-          <span className={cn(busy && 'invisible')}>{action}</span>
-          {busy && <RiLoader4Line aria-hidden size={16} className="absolute motion-safe:animate-spin" />}
-        </Button>
+        <div className="flex items-center gap-1.5">
+          {paste && (
+            <Tooltip content="paste">
+              <Button id={`${idPrefix}-paste`} size="sm" aria-label="paste" className={cn(SQUARE, 'w-10 max-md:w-11')} onClick={() => void fromClipboard()}>
+                <RiClipboardLine aria-hidden size={16} />
+              </Button>
+            </Tooltip>
+          )}
+          <Button
+            id={`${idPrefix}-unlock`}
+            type="submit"
+            size="sm"
+            variant="primary"
+            aria-busy={busy || undefined}
+            className={cn(SQUARE, 'relative min-w-[76px] px-3')}
+            disabled={busy || !ready}
+          >
+            <span className={cn(busy && 'invisible')}>{action}</span>
+            {busy && <RiLoader4Line aria-hidden size={16} className="absolute motion-safe:animate-spin" />}
+          </Button>
+        </div>
       </div>
       <p id={`${idPrefix}-unlock-status`} aria-live="polite" className="sr-only">
         {said}
