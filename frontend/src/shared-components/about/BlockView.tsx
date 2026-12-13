@@ -20,6 +20,8 @@ import {
   isVideo,
   joinedWord,
   markdownToHtml,
+  type TextFit,
+  textFit,
   todayIndex,
   weekdaysOf,
   withDay
@@ -172,7 +174,21 @@ function MoreLink({ href, align }: { href: string; align: AboutBlock['align'] })
   );
 }
 
-function Shell({ b, name, children, pad = true, center = false }: { b: AboutBlock; name: string; children: ReactNode; pad?: boolean; center?: boolean }) {
+function Shell({
+  b,
+  name,
+  children,
+  pad = true,
+  fit,
+  guide = false
+}: {
+  b: AboutBlock;
+  name: string;
+  children: ReactNode;
+  pad?: boolean;
+  fit?: TextFit;
+  guide?: boolean;
+}) {
   const paint = look(b, b.fill !== 'none', b.fill === 'card');
   const style: CSSProperties =
     b.fill === 'accent'
@@ -182,7 +198,7 @@ function Shell({ b, name, children, pad = true, center = false }: { b: AboutBloc
         : {};
   return (
     <div
-      style={{ ...style, ...paint.style }}
+      style={{ ...style, ...fit?.style, ...paint.style }}
       className={cn(
         'relative flex h-full min-w-0 flex-col gap-2',
         FONT[b.font],
@@ -190,11 +206,27 @@ function Shell({ b, name, children, pad = true, center = false }: { b: AboutBloc
         b.fill === 'card' && CARD,
         (b.fill === 'accent' || b.fill === 'image') && 'overflow-hidden rounded-card border border-transparent bg-cover bg-center text-white [&_*]:text-inherit',
         b.fill === 'image' && b.bg === 0 && 'border-primaryStroke bg-backgroundTertiary',
-        pad && b.fill !== 'none' && (center ? 'px-3' : 'p-3'),
-        center && CENTER,
+        pad && b.fill !== 'none' && !fit && 'p-3',
+        fit?.className,
         paint.className
       )}
     >
+      {guide && fit && (
+        <>
+          <span
+            aria-hidden
+            data-pad-band=""
+            style={{ borderWidth: fit.band }}
+            className="pointer-events-none absolute inset-0 rounded-[inherit] border-solid border-primaryBlue/[0.06]"
+          />
+          <span
+            aria-hidden
+            data-pad-guide=""
+            style={{ inset: fit.inset }}
+            className="pointer-events-none absolute border border-dashed border-primaryBlue/50 soft:rounded-sm bubble:rounded-sm"
+          />
+        </>
+      )}
       {children}
     </div>
   );
@@ -821,8 +853,9 @@ function TextBlock({ b, name, edit, ink }: { b: AboutBlock; name: string; edit: 
   const html = htmlOf(b);
   if (!html && !edit) return null;
   const linked = Boolean(b.href) && !ink && !edit;
+  const fit = b.fill !== 'none' ? textFit(b) : undefined;
   const shell = (
-    <Shell b={b} name={name} center={b.fill !== 'none'}>
+    <Shell b={b} name={name} fit={fit} guide={Boolean(ink?.editable)}>
       {ink ? (
         <Rich b={b} ink={ink} />
       ) : html ? (

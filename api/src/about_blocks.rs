@@ -25,6 +25,9 @@ const PHONES: [&str; 3] = ["full", "half", "hide"];
 const FILLS: [&str; 4] = ["none", "card", "accent", "image"];
 const FONTS: [&str; 4] = ["geist", "mono", "serif", "display"];
 const ALIGNS: [&str; 3] = ["left", "center", "right"];
+const VALIGNS: [&str; 3] = ["top", "middle", "bottom"];
+const PAD_MAX: i64 = 48;
+const PAD_DEFAULT: i64 = 12;
 const SPAN_MIN: i64 = 3;
 const SPAN_MAX: i64 = 12;
 const OLD_COLS: i64 = 12;
@@ -84,6 +87,9 @@ pub(crate) struct Block {
     pub(crate) to: String,
     pub(crate) font: String,
     pub(crate) align: String,
+    pub(crate) valign: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) pad: Option<i64>,
     pub(crate) href: String,
     pub(crate) title: String,
     pub(crate) sub: String,
@@ -397,6 +403,25 @@ fn see_through(raw: &str, strict: bool) -> Result<String, ApiError> {
     Ok(String::new())
 }
 
+fn valign(raw: &str, strict: bool) -> Result<String, ApiError> {
+    if raw.is_empty() || VALIGNS.contains(&raw) {
+        return Ok(pick(raw, &VALIGNS, "middle"));
+    }
+    if strict {
+        return Err(bad(format!("bad vertical align. one of {}", VALIGNS.join(", "))));
+    }
+    Ok("middle".to_owned())
+}
+
+fn pad(raw: Option<i64>, strict: bool) -> Result<i64, ApiError> {
+    match raw {
+        None => Ok(PAD_DEFAULT),
+        Some(n) if (0..=PAD_MAX).contains(&n) => Ok(n),
+        Some(_) if strict => Err(bad(format!("padding is 0 to {PAD_MAX}"))),
+        Some(n) => Ok(n.clamp(0, PAD_MAX)),
+    }
+}
+
 fn file(id: i64, want: &str, have: &Files, strict: bool) -> Result<i64, ApiError> {
     if id <= 0 {
         return Ok(0);
@@ -432,6 +457,8 @@ fn clean(b: &Block, have: &Files, strict: bool) -> Result<Block, ApiError> {
         to: color(&b.to, strict)?,
         font: pick(&b.font, &FONTS, "geist"),
         align: pick(&b.align, &ALIGNS, "left"),
+        valign: valign(&b.valign, strict)?,
+        pad: Some(pad(b.pad, strict)?),
         ..Block::default()
     };
     if w.title {
@@ -1313,6 +1340,50 @@ mod tests {
         b.edge = "#123abc80".into();
         let back: Block = serde_json::from_value(serde_json::to_value(clean(&b, &have, true).unwrap()).unwrap()).unwrap();
         assert_eq!(normalize(&[back], &have, LEGACY_COLS)[0].edge, "#123abc80");
+    }
+
+    #[test]
+    fn text_keeps_a_vertical_align_and_a_padding() {
+        let have = files();
+        let old: Block = serde_json::from_value(json!({ "id": "bold", "kind": "text", "col": 1, "row": 1, "w": 4, "h": 2, "md": "hi" })).unwrap();
+        assert_eq!((old.valign.as_str(), old.pad), ("", None));
+        let kept = normalize(std::slice::from_ref(&old), &have, LEGACY_COLS);
+        assert_eq!((kept[0].valign.as_str(), kept[0].pad), ("middle", Some(PAD_DEFAULT)));
+        let strict = clean(&old, &have, true).unwrap();
+        assert_eq!((strict.valign.as_str(), strict.pad), ("middle", Some(12)));
+        for v in VALIGNS {
+            let mut b = old.clone();
+            b.valign = v.into();
+            assert_eq!(clean(&b, &have, true).unwrap().valign, v);
+        }
+        for raw in ["center", "TOP", " top", "baseline"] {
+            let mut b = old.clone();
+            b.valign = raw.into();
+            assert_eq!(clean(&b, &have, true).unwrap_err().message(), "bad vertical align. one of top, middle, bottom", "{raw}");
+            assert_eq!(clean(&b, &have, false).unwrap().valign, "middle", "{raw}");
+        }
+        for n in [0, 4, 13, PAD_MAX] {
+            let mut b = old.clone();
+            b.pad = Some(n);
+            assert_eq!(clean(&b, &have, true).unwrap().pad, Some(n));
+        }
+        for (n, want) in [(-1, 0), (49, PAD_MAX), (i64::MAX, PAD_MAX), (i64::MIN, 0)] {
+            let mut b = old.clone();
+            b.pad = Some(n);
+            assert_eq!(clean(&b, &have, true).unwrap_err().message(), "padding is 0 to 48", "{n}");
+            assert_eq!(clean(&b, &have, false).unwrap().pad, Some(want), "{n}");
+        }
+        let mut b = old.clone();
+        b.valign = "bottom".into();
+        b.pad = Some(32);
+        let saved = clean_all(&[b], &have, LEGACY_COLS).unwrap();
+        let out = serde_json::to_value(&saved[0]).unwrap();
+        assert_eq!((&out["valign"], &out["pad"]), (&json!("bottom"), &json!(32)));
+        let back: Block = serde_json::from_value(out).unwrap();
+        assert_eq!(normalize(&[back], &have, LEGACY_COLS), saved);
+        let body: DraftBody = serde_json::from_value(json!({ "blocks": [{ "id": "a", "kind": "text", "col": 1, "row": 1, "w": 4, "h": 2, "valign": "top", "pad": 0 }] })).unwrap();
+        let doc = draft_doc(body, &have).unwrap();
+        assert_eq!((doc.blocks[0].valign.as_str(), doc.blocks[0].pad), ("top", Some(0)));
     }
 
     #[test]

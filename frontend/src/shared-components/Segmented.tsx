@@ -24,7 +24,8 @@ export function Segmented<T extends string>({
   options,
   value,
   onChange,
-  className
+  className,
+  disabled = false
 }: {
   id: string;
   label: string;
@@ -32,6 +33,7 @@ export function Segmented<T extends string>({
   value: T | null;
   onChange: (value: T) => void;
   className?: string;
+  disabled?: boolean;
 }) {
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
   const index = options.findIndex((o) => o.value === value);
@@ -39,7 +41,7 @@ export function Segmented<T extends string>({
   const icons = options.some((o) => o.icon);
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     const move = KEYS[e.key];
-    if (!move) return;
+    if (!move || disabled) return;
     e.preventDefault();
     const next = move(none ? (e.key === 'ArrowRight' || e.key === 'ArrowDown' ? -1 : 0) : index, options.length);
     const option = options[next];
@@ -56,6 +58,7 @@ export function Segmented<T extends string>({
       className={cn(
         'relative inline-grid h-7 auto-cols-fr grid-flow-col rounded-control border border-primaryStroke bg-backgroundSecondary text-xs font-semibold',
         icons && 'max-md:h-10',
+        disabled && 'opacity-50',
         className
       )}
     >
@@ -79,12 +82,13 @@ export function Segmented<T extends string>({
             role="radio"
             aria-checked={on}
             aria-label={o.icon ? o.label : undefined}
+            disabled={disabled}
             tabIndex={on || (none && i === 0) ? 0 : -1}
             onClick={() => onChange(o.value)}
             className={cn(
               'relative rounded-control border border-transparent px-2.5 outline-none transition-colors duration-100 focus-visible:border-primaryBlue',
               o.icon && 'flex w-7 items-center justify-center px-0 max-md:w-10',
-              on ? 'text-textPrimary' : 'text-textSecondary hover:text-textPrimary'
+              on ? 'text-textPrimary' : cn('text-textSecondary', !disabled && 'hover:text-textPrimary')
             )}
           >
             {o.icon ?? o.label}
