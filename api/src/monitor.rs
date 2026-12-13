@@ -1356,18 +1356,22 @@ fn push_is_fresh(pushed_at: Option<DateTime<Utc>>, now: DateTime<Utc>, every: Du
     pushed_at.is_some_and(|p| now - p < window)
 }
 
-fn pusher(targets: &[Target], headers: &axum::http::HeaderMap) -> Option<String> {
+fn pusher(targets: &[Target], headers: &axum::http::HeaderMap, claimed: Option<&str>) -> Option<String> {
     use sha2::{Digest, Sha256};
     let given = headers.get(axum::http::header::AUTHORIZATION)?.to_str().ok()?.strip_prefix("Bearer ")?.trim();
     if given.is_empty() {
         return None;
     }
     let given = Sha256::digest(given);
-    targets.iter().find(|t| t.token.as_deref().is_some_and(|tok| Sha256::digest(tok) == given)).map(|t| t.name.clone())
+    let matched: Vec<&Target> = targets.iter().filter(|t| t.token.as_deref().is_some_and(|tok| Sha256::digest(tok) == given)).collect();
+    let named = claimed.and_then(|c| matched.iter().find(|t| t.name == c));
+    named.or_else(|| matched.iter().find(|t| t.fleet)).or_else(|| matched.first()).map(|t| t.name.clone())
 }
 
 #[derive(Deserialize)]
 struct PushBody {
+    #[serde(default)]
+    r#box: Option<String>,
     #[serde(default)]
     link: Option<Link>,
     #[serde(default)]
@@ -1386,12 +1390,15 @@ fn stamp_link(samples: &mut [Sample], link: Option<Link>, received: DateTime<Utc
 
 async fn push(State(app): State<App>, headers: axum::http::HeaderMap, body: axum::body::Bytes) -> Response {
     let received = Utc::now();
-    let Some(name) = pusher(&app.targets(), &headers) else {
+    if pusher(&app.targets(), &headers, None).is_none() {
         return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "token refused" }))).into_response();
-    };
+    }
     let body: PushBody = match serde_json::from_slice(&body) {
         Ok(b) => b,
         Err(e) => return (StatusCode::BAD_REQUEST, Json(json!({ "error": format!("bad push: {e}") }))).into_response(),
+    };
+    let Some(name) = pusher(&app.targets(), &headers, body.r#box.as_deref()) else {
+        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "token refused" }))).into_response();
     };
     let mut samples = body.samples;
     samples.sort_by_key(|s| s.at);
@@ -1941,6 +1948,7 @@ async fn timing_table(State(app): State<App>, Query(q): Query<TimingQuery>) -> R
         "now": Utc::now(),
         "targets": app.targets().iter().map(|t| t.name.clone()).collect::<Vec<_>>(),
         "dropped": dropped,
+        "line_cap": timings::MAX_LINES,
         "rows": rows,
         "totals": totals,
     }))
@@ -2286,6 +2294,19 @@ fn router(app: App) -> Router {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_shared_token_push_goes_to_the_box_that_sent_it() {
+        let t = |name: &str, fleet: bool| Target { name: name.into(), url: format!("http://{name}"), token: Some("shared-token".into()), off: false, fleet };
+        let targets = vec![t("ovh-edge", false), t("eve", true)];
+        let mut h = axum::http::HeaderMap::new();
+        h.insert(axum::http::header::AUTHORIZATION, "Bearer shared-token".parse().unwrap());
+        assert_eq!(pusher(&targets, &h, None).as_deref(), Some("eve"), "a pusher is a fleet node, not the box the monitor pulls");
+        assert_eq!(pusher(&targets, &h, Some("ovh-edge")).as_deref(), Some("ovh-edge"));
+        assert_eq!(pusher(&targets, &h, Some("nobody")).as_deref(), Some("eve"));
+        h.insert(axum::http::header::AUTHORIZATION, "Bearer other".parse().unwrap());
+        assert_eq!(pusher(&targets, &h, Some("eve")), None);
+    }
 
     fn tgt(name: &str, url: &str) -> Target {
         Target { name: name.into(), url: url.into(), token: None, off: false, fleet: false }

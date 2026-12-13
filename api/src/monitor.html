@@ -3486,7 +3486,7 @@
       if (list2.length !== rows.length) notes.push(`${list2.length} of ${rows.length}`);
       if (list2.length > LIMIT) notes.push(`the first ${LIMIT} shown`);
       if (v.errs) notes.push(`only ${v.errs === 'e5' ? '5xx' : '4xx'}`);
-      for (const [box, n] of Object.entries(tm.data.dropped || {})) notes.push(`${box}: ${n} new lines dropped, the table holds 400 per box`);
+      for (const [box, n] of Object.entries(tm.data.dropped || {})) notes.push(`${box}: ${n} new lines dropped, the table holds ${tm.data.line_cap} per box`);
     }
     if (tm.error) notes.push(`could not refresh: ${tm.error}`);
     ui.notes.textContent = notes.join(' · ');
