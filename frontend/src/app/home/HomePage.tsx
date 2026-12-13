@@ -285,8 +285,8 @@ const GROUPS_GUESS = 6;
 const GROUPS_PHONE = 6;
 const GROUPS_EAGER = 8;
 const GROUP_ROW =
-  'group relative flex h-16 items-center gap-3 overflow-hidden rounded-card border border-primaryStroke bg-backgroundSecondary px-3 outline-none transition-[border-color,transform] duration-150 hover:border-primaryBlue focus-visible:border-primaryBlue active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100 bubble:border-transparent bubble:hover:border-primaryBlue bubble:focus-visible:border-primaryBlue';
-const GROUP_LIST = 'flex flex-col gap-2 md:absolute md:inset-0 md:overflow-y-auto';
+  'group relative flex h-16 items-center gap-3 overflow-hidden md:h-[52px] md:gap-2.5 md:px-2.5 rounded-card border border-primaryStroke bg-backgroundSecondary px-3 outline-none transition-[border-color,transform] duration-150 hover:border-primaryBlue focus-visible:border-primaryBlue active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100 bubble:border-transparent bubble:hover:border-primaryBlue bubble:focus-visible:border-primaryBlue';
+const GROUP_LIST = 'flex flex-col gap-2 md:absolute md:gap-1.5 md:inset-0 md:overflow-y-auto';
 
 function groupsSkeletonCount(): number {
   try {
@@ -326,7 +326,7 @@ function GroupRow({ server, eager }: { server: Server; eager: boolean }) {
           )}
         </span>
         <span aria-hidden className="absolute inset-0 bg-gradient-to-r from-backgroundSecondary/85 via-backgroundSecondary/75 to-backgroundSecondary/30" />
-        <GroupMark name={server.name} color={server.color} icon={server.icon} className="relative h-11 w-11 rounded-avatar" />
+        <GroupMark name={server.name} color={server.color} icon={server.icon} className="relative h-11 w-11 rounded-avatar md:h-9 md:w-9" />
         <span className="relative flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="flex min-w-0 items-baseline gap-1 font-semibold text-textPrimary">
             <span className="truncate">{words.title}</span>
@@ -346,7 +346,11 @@ function GroupRow({ server, eager }: { server: Server; eager: boolean }) {
             </span>
           </span>
         </span>
-        <RiArrowRightSLine aria-hidden size={18} className="relative shrink-0 text-textTertiary transition-colors duration-150 group-hover:text-textPrimary" />
+        <RiArrowRightSLine
+          aria-hidden
+          size={18}
+          className="relative shrink-0 text-textTertiary transition-colors duration-150 group-hover:text-textPrimary md:max-[1099.98px]:hidden"
+        />
       </Link>
     </li>
   );
@@ -397,7 +401,7 @@ function Groups() {
       {loading && (
         <Skeleton id="home-groups-loading" className={GROUP_LIST}>
           {Array.from({ length: phone ? Math.max(skeletonCount, 1) : GROUPS_EAGER }, (_, i) => (
-            <Bone key={i} className="h-16 shrink-0 rounded-card" />
+            <Bone key={i} className="h-16 shrink-0 rounded-card md:h-[52px]" />
           ))}
         </Skeleton>
       )}
@@ -432,7 +436,10 @@ export function HomePage() {
 
   return (
     <PageFrame wide>
-      <div id="home-top" className="grid grid-cols-[3fr_2fr] gap-6 max-md:grid-cols-1 max-md:gap-0">
+      <div
+        id="home-top"
+        className="grid gap-6 max-md:grid-cols-1 max-md:gap-0 md:h-[clamp(520px,calc(100dvh-var(--banner-h,0px)),1200px)] md:grid-cols-[7fr_3fr] min-[1100px]:grid-cols-[2fr_1fr]"
+      >
         <Part
           id="live"
           title="active streams"
@@ -440,6 +447,8 @@ export function HomePage() {
           to="/active"
           label="all active streams"
           linkId="home-live-more"
+          className="flex min-w-0 flex-col"
+          bodyClassName="min-h-0 flex-1"
           heading={
             <>
               active streams

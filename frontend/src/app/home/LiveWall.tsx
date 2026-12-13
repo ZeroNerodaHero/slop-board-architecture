@@ -74,7 +74,7 @@ function LiveState({ live, skeleton, empty, children }: { live: Live; skeleton: 
           </Link>
         </div>
       )}
-      <div id="list" className={cn(!list?.length && 'hidden')}>
+      <div id="list" className={cn('md:h-full', !list?.length && 'hidden')}>
         {children}
       </div>
     </>
@@ -184,8 +184,8 @@ export function LiveWall({ live, streams, cap = HOME_WALL }: { live: Live; strea
   );
 }
 
-const COLUMN = 'grid grid-cols-2 gap-3';
-const COLUMN_LEAD = 'col-span-2 aspect-video max-[1199.98px]:aspect-[2/1] max-md:aspect-square';
+const COLUMN = 'grid grid-cols-2 gap-3 md:h-full md:grid-rows-[minmax(0,1fr)_auto]';
+const COLUMN_LEAD = 'col-span-2 max-md:aspect-square';
 const COLUMN_TILE = 'aspect-video';
 const COLUMN_COUNT = 3;
 
@@ -199,7 +199,7 @@ function ColumnBoxes({ id, className, children }: { id?: string; className?: str
 
 function ColumnEmpty() {
   return (
-    <div className="relative">
+    <div className="relative md:h-full">
       <ColumnBoxes className="invisible">{(place, at) => <div key={at} className={place} />}</ColumnBoxes>
       <div
         id="empty"
@@ -223,7 +223,7 @@ export function LiveColumn({ live }: { live: Live }) {
     <LiveState
       live={live}
       skeleton={
-        <Skeleton id="loading">
+        <Skeleton id="loading" className="md:h-full">
           <ColumnBoxes>{(place, at) => <Bone key={at} className={cn(place, 'rounded-card')} />}</ColumnBoxes>
         </Skeleton>
       }

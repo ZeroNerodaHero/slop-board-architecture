@@ -319,7 +319,7 @@ test('the redesign keeps the repo rules', () => {
 
 test('home above the fold: 3 streams in a hero column beside a scrolling groups list with banner rows', () => {
   const page = block(home, 'export function HomePage(', '\n}\n');
-  assert.match(page, /id="home-top" className="grid grid-cols-\[3fr_2fr\] gap-6 max-md:grid-cols-1/);
+  assert.match(page, /id="home-top"\s+className="grid gap-6 max-md:grid-cols-1 max-md:gap-0 md:h-\[clamp\(520px,calc\(100dvh-var\(--banner-h,0px\)\),1200px\)\] md:grid-cols-\[7fr_3fr\] min-\[1100px\]:grid-cols-\[2fr_1fr\]"/);
   assert.ok(page.indexOf('<LiveColumn') < page.indexOf('<Groups />'));
   assert.doesNotMatch(home, /Carousel|GroupSquare|HOME_WALL/);
   const column = block(liveWall, 'export function LiveColumn(', '\n}\n');
@@ -331,14 +331,15 @@ test('home above the fold: 3 streams in a hero column beside a scrolling groups 
   assert.match(groups, /sortGroups\(query\.data\.yours\.filter\(shown\), 'members'\), \.\.\.sortGroups\(query\.data\.discover\.filter\(shown\), 'members'\)/);
   assert.match(groups, /phone \? groups\.slice\(0, GROUPS_PHONE\) : groups/);
   assert.match(groups, /RiCompass3Line aria-hidden size=\{32\}[\s\S]*no groups yet[\s\S]*make a group/);
-  assert.match(home, /const GROUP_LIST = 'flex flex-col gap-2 md:absolute md:inset-0 md:overflow-y-auto';/);
+  assert.match(home, /const GROUP_LIST = 'flex flex-col gap-2 md:absolute md:gap-1.5 md:inset-0 md:overflow-y-auto';/);
   const row = block(home, 'function GroupRow(', '\n}\n');
   assert.match(row, /groupBanner\(server\.name, server\.banner, 'wide'\)/);
   assert.match(row, /style=\{\{ backgroundColor: server\.color \}\}/);
   assert.match(row, /bg-gradient-to-r from-backgroundSecondary\/85/);
   assert.match(row, /loading=\{eager \? 'eager' : 'lazy'\}/);
   assert.match(row, /\{live > 0 && \(/);
-  assert.match(home, /const GROUP_ROW =\s*'group relative flex h-16 [^']*active:scale-\[0\.97\]/);
+  assert.match(home, /const GROUP_ROW =\s*'group relative flex h-16 [^']*md:h-\[52px\][^']*active:scale-\[0\.97\]/);
+  assert.match(liveWall, /const COLUMN = 'grid grid-cols-2 gap-3 md:h-full md:grid-rows-\[minmax\(0,1fr\)_auto\]';/);
   assert.doesNotMatch(row, /title=|shadow|ring-/);
   assert.match(explore, /const makeName = making \?\? \(wantsMake && canMake \? '' : null\);/);
 });
