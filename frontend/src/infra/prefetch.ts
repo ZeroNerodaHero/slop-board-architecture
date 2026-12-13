@@ -58,9 +58,10 @@ export function prefetchRoute(path: string): void {
 
 export const loadServerPage = () => import('@/app/explore/ServerRoom');
 export const loadHomePage = () => import('@/app/home/HomePage');
+export const loadActivePage = () => import('@/app/home/ActivePage');
 export const loadWatchPage = () => import('@/app/watch/WatchPage');
 
-const pageLoaders: Record<PrefetchRoute['kind'], () => Promise<unknown>> = { home: loadHomePage, active: loadHomePage, watch: loadWatchPage, group: loadServerPage };
+const pageLoaders: Record<PrefetchRoute['kind'], () => Promise<unknown>> = { home: loadHomePage, active: loadActivePage, watch: loadWatchPage, group: loadServerPage };
 const prefetcherLoaders: Record<PrefetchRoute['kind'], () => Promise<unknown>> = {
   home: () => import('@/infra/atoms/home-atoms'),
   active: () => import('@/infra/atoms/home-atoms'),

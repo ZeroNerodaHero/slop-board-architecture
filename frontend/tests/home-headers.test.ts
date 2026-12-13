@@ -48,7 +48,7 @@ test('only the heading pills link out to /active and /groups', () => {
 });
 
 test('create group is gone from the home groups section', () => {
-  const groups = block(home, 'function Groups()', '\nfunction ');
+  const groups = block(home, 'function Groups()', '\n}\n');
   assert.doesNotMatch(groups, /home-groups-create|create group|setMaking|MakeGroupDialog/);
   assert.doesNotMatch(home, /MakeGroupDialog|mayMakeGroup/);
   assert.match(explore, /id="groups-create"/);
@@ -64,7 +64,7 @@ test('home and the section header share one section title module', () => {
 });
 
 test('active streams and groups opt into the section header', () => {
-  assert.match(block(home, 'export function ActivePage', '\n}\n'), /section="live"/);
+  assert.match(block(read('app/home/ActivePage.tsx'), 'export function ActivePage', '\n}\n'), /section="live"/);
   assert.match(explore, /section="offline"/);
   for (const page of ['app/watch/WatchPage.tsx', 'app/live/LivePage.tsx', 'app/admin/AdminPage.tsx', 'app/people/PeoplePage.tsx']) assert.doesNotMatch(read(page), /<PageFrame\b[^>]*\ssection=/, page);
 });
