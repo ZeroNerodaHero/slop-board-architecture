@@ -114,7 +114,7 @@ function useCurrentPart(on: boolean, main: RefObject<HTMLElement | null>, row: R
       frame = 0;
       const foot = row.current?.getBoundingClientRect().bottom ?? 0;
       let at: string | null = null;
-      for (const section of page.querySelectorAll<HTMLElement>(':scope > section[data-title]')) {
+      for (const section of page.querySelectorAll<HTMLElement>(':scope > section[data-title], :scope > div > section[data-title]')) {
         if (at !== null && section.getBoundingClientRect().top > foot + 1) break;
         at = section.dataset.title ?? null;
       }
