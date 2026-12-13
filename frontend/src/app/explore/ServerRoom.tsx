@@ -1104,7 +1104,7 @@ export function ServerPage({ server }: { server: string }) {
 
   if (!room) {
     return (
-      <PageFrame wide fluid title={server || 'group'} titleId={titleId}>
+      <PageFrame wide fluid shell title={server || 'group'} titleId={titleId}>
         {error ? <p className="text-textSecondary">{error === 'no such group' ? 'no such group.' : error}</p> : <RoomSkeleton gridRef={roomRef} />}
       </PageFrame>
     );
@@ -1398,6 +1398,7 @@ export function ServerPage({ server }: { server: string }) {
     <PageFrame
       wide
       fluid
+      shell
       fill={mobile}
       titleId={titleId}
       mobileTitle={noChannel ? undefined : mobileTitle}

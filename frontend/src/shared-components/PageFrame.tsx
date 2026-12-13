@@ -17,7 +17,7 @@ interface PageFrameProps {
   titleId?: string;
   aside?: ReactNode;
   wide?: boolean;
-  widest?: boolean;
+  shell?: boolean;
   fluid?: boolean;
   mobileTitle?: ReactNode;
   mobileSub?: ReactNode;
@@ -105,6 +105,23 @@ function TopActions({ bell = true, home = false }: { bell?: boolean; home?: bool
   );
 }
 
+const SHELL = 'mx-auto w-full max-w-[1600px] px-6 pb-10 max-md:px-4';
+const SHELL_ROW = 'sticky top-[var(--banner-h,0px)] z-30 flex h-16 items-center gap-4 bg-background py-3';
+const SHELL_LINE =
+  "after:absolute after:inset-x-0 after:bottom-0 after:h-px after:bg-primaryStroke bubble:after:content-none bubble:before:absolute bubble:before:-inset-x-3 bubble:before:bottom-0 bubble:before:top-2 bubble:before:-z-10 bubble:before:rounded-panel bubble:before:bg-backgroundSecondary";
+
+function ShellRow({ headerRef, className, start, end }: { headerRef: RefObject<HTMLElement | null>; className?: string; start?: ReactNode; end?: ReactNode }) {
+  return (
+    <header ref={headerRef} className={cn(SHELL_ROW, className)}>
+      {start}
+      <div className="ml-auto flex shrink-0 items-center gap-2">
+        {end}
+        <TopActions />
+      </div>
+    </header>
+  );
+}
+
 function useCurrentPart(on: boolean, main: RefObject<HTMLElement | null>, row: RefObject<HTMLElement | null>): string | null {
   const [part, setPart] = useState<string | null>(null);
   useEffect(() => {
@@ -157,7 +174,7 @@ export function PageFrame({
   titleId,
   aside,
   wide = false,
-  widest = false,
+  shell = false,
   fluid = false,
   mobileTitle,
   mobileSub,
@@ -191,7 +208,7 @@ export function PageFrame({
     };
   }, [titled, mobile]);
 
-  const width = fluid ? undefined : widest ? 'max-w-[1600px]' : wide ? 'max-w-[1360px]' : 'max-w-[960px]';
+  const width = fluid ? undefined : shell ? 'max-w-[1600px]' : wide ? 'max-w-[1360px]' : 'max-w-[960px]';
 
   if (mobile) {
     const named = mobileTitle ?? title;
@@ -277,22 +294,48 @@ export function PageFrame({
 
   if (section) {
     return (
-      <main ref={mainRef} className={cn('mx-auto max-w-[1360px] px-5 pb-10 bubble:px-2 [--page-top:calc(var(--title-row,4rem)+0.5rem)]', fill && 'pb-3 bubble:pb-2')}>
-        <header ref={headerRef} className="sticky top-[var(--banner-h,0px)] z-30 mb-2 flex h-16 items-center gap-4 bg-background py-3">
-          {title && <SectionCrumb titleId={titleId} title={title} />}
-          {titleEnd}
-          <div className="ml-auto flex shrink-0 items-center gap-2">
-            {aside}
-            <TopActions />
-          </div>
-        </header>
-        <div className={cn('mx-auto', width)}>{children}</div>
+      <main ref={mainRef} className={cn(SHELL, '[--page-top:calc(var(--title-row,4rem)+0.5rem)]', fill && 'pb-3')}>
+        <ShellRow
+          headerRef={headerRef}
+          className="mb-2"
+          start={
+            <>
+              {title && <SectionCrumb titleId={titleId} title={title} />}
+              {titleEnd}
+            </>
+          }
+          end={aside}
+        />
+        {children}
+      </main>
+    );
+  }
+
+  if (shell) {
+    return (
+      <main ref={mainRef} className={cn(SHELL, titled && '[--page-top:calc(var(--title-row,4rem)+1.5rem)]', fill && 'pb-3')}>
+        <ShellRow
+          headerRef={headerRef}
+          className={titled ? cn('mb-6', SHELL_LINE) : '-mb-16'}
+          start={
+            title && (
+              <div className="flex min-w-0 items-center gap-4">
+                <HomeLink />
+                <h1 id={titleId} className="min-w-0 truncate border-l-4 border-primaryBlue pl-3 text-[1.75rem] font-semibold leading-tight">
+                  {title}
+                </h1>
+              </div>
+            )
+          }
+          end={aside && <div className="max-w-full shrink-0">{aside}</div>}
+        />
+        {children}
       </main>
     );
   }
 
   return (
-    <main ref={mainRef} className={cn('mx-auto pb-10', widest ? 'px-6' : 'px-5 bubble:px-2', titled && '[--page-top:calc(var(--title-row,4rem)+1.5rem)]', fill && 'pb-3 bubble:pb-2', width)}>
+    <main ref={mainRef} className={cn('mx-auto px-5 pb-10 bubble:px-2', titled && '[--page-top:calc(var(--title-row,4rem)+1.5rem)]', fill && 'pb-3 bubble:pb-2', width)}>
       <header
         ref={headerRef}
         className={cn(
