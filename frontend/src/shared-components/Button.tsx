@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes } from 'react';
+import type { ButtonHTMLAttributes, Ref } from 'react';
 
 import { cn } from '@/utils/cn';
 
@@ -32,9 +32,12 @@ const SIZES: Record<ButtonSize, string> = {
   )
 };
 
+export const PRESS = 'data-[pressed]:scale-[0.97] motion-reduce:data-[pressed]:scale-100';
+
 export function buttonClassName(variant: ButtonVariant = 'secondary', className?: string, size: ButtonSize = 'md'): string {
   return cn(
     'inline-flex items-center justify-center rounded-control border font-semibold transition-[color,background-color,border-color,transform] duration-100 active:scale-[0.97] motion-reduce:active:scale-100',
+    PRESS,
     SIZES[size],
     VARIANTS[variant],
     size === 'sm' && variant === 'secondary' && 'hover:border-secondaryStroke hover:bg-backgroundTertiary',
@@ -46,6 +49,7 @@ export function buttonClassName(variant: ButtonVariant = 'secondary', className?
 interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: ButtonVariant;
   size?: ButtonSize;
+  ref?: Ref<HTMLButtonElement>;
 }
 
 export function Button({ variant = 'secondary', size = 'md', className, type = 'button', ...props }: ButtonProps) {

@@ -1,6 +1,6 @@
 import { RiCloseLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 
 import {
   addSocial,
@@ -9,6 +9,7 @@ import {
   loadMyProfile,
   moveSocial,
   profileSocialsAtom,
+  profileSocialsDirtyAtom,
   profileSocialsStatusAtom,
   removeSocial,
   saveMySocials,
@@ -40,6 +41,7 @@ import { ICON_BUTTON } from '@/shared-components/live/Collapsible';
 import { DragHandle, type DragHandleProps, useReorder } from '@/shared-components/Reorderable';
 import { SOCIAL_ICON, SOCIAL_ICON_PX, Socials } from '@/shared-components/Socials';
 import { Tooltip } from '@/shared-components/Tooltip';
+import { useSaveShortcut } from '@/shared-components/useSaveShortcut';
 import { cn } from '@/utils/cn';
 import { monthOf } from '@/utils/since';
 
@@ -169,8 +171,12 @@ export function SocialsEditor({ canEdit, whyNot, onDone }: SocialsEditorProps) {
     keyedByIndex: true
   });
 
+  const dirty = useAtomValue(profileSocialsDirtyAtom);
+  const root = useRef<HTMLDivElement | null>(null);
+  const saveRef = useSaveShortcut({ dirty, root, press: false, save: saveMySocials });
+
   return (
-    <div id="socials-editor" className="relative rounded-card border border-primaryStroke bg-backgroundSecondary p-4">
+    <div ref={root} id="socials-editor" className="relative rounded-card border border-primaryStroke bg-backgroundSecondary p-4">
       <fieldset disabled={!canEdit} className="m-0 border-0 p-0 disabled:opacity-60">
         <legend className={SECTION_TITLE}>your links</legend>
         <p className="mt-1 text-textSecondary">
@@ -266,7 +272,7 @@ export function SocialsEditor({ canEdit, whyNot, onDone }: SocialsEditorProps) {
       </fieldset>
 
       <div className="mt-5 flex flex-wrap items-center gap-3">
-        <Button id="socials-save" size="sm" variant="outline" disabled={!canEdit} onClick={() => void saveMySocials().then((kept) => kept && onDone())}>
+        <Button ref={saveRef} id="socials-save" size="sm" variant="outline" disabled={!canEdit} onClick={() => void saveMySocials().then((kept) => kept && onDone())}>
           save links
         </Button>
         <Button id="socials-done" size="sm" onClick={onDone}>
