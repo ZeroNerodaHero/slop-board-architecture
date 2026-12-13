@@ -1,7 +1,17 @@
 export const MAIN_SITE = 'https://nodentity.xyz';
 
+export type Editing = 'on' | 'off' | 'unconfigured';
+
+export interface GitHubUser {
+  login: string;
+  avatar_url: string;
+  id: number;
+}
+
 export interface Me {
   user: string | null;
+  github: GitHubUser | null;
+  editing: Editing;
 }
 
 export interface UserRow {
@@ -97,6 +107,8 @@ export interface AuditEntry {
   admin_id?: string;
   attempt?: string;
   reason?: string;
+  github?: string;
+  github_id?: number;
 }
 
 export interface AdminRow {
@@ -244,6 +256,8 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
 export const getMe = () => call<Me>('/api/me');
 export const logIn = (username: string, password: string) => call<Me>('/api/login', { method: 'POST', body: JSON.stringify({ username, password }) });
 export const logOut = () => call<void>('/api/logout', { method: 'POST' });
+export const gitHubLogOut = () => call<void>('/api/github/logout', { method: 'POST' });
+export const GITHUB_START = '/api/github/start';
 export const searchUsers = (q: string, page: number) => call<Page<UserRow>>(`/api/users?${new URLSearchParams({ q, page: String(page) })}`);
 export const searchGroups = (q: string, page: number) => call<Page<GroupRow>>(`/api/groups?${new URLSearchParams({ q, page: String(page) })}`);
 export const getUser = (id: string) => call<UserDetail>(`/api/users/${encodeURIComponent(id)}`);

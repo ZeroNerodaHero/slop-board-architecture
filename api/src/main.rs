@@ -39,6 +39,7 @@ mod node_ctl;
 mod schema;
 mod models;
 mod moderate;
+mod github_gate;
 mod monitor;
 mod monitor_gate;
 mod notify;

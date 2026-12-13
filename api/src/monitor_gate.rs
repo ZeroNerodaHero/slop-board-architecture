@@ -15,7 +15,6 @@ use sha2::{Digest, Sha256};
 
 pub(crate) const COOKIE: &str = "stats_session";
 pub(crate) const SESSION_TTL: Duration = Duration::from_secs(7 * 24 * 3600);
-pub(crate) const DEMO: &str = "test";
 pub(crate) const FAILS_ALLOWED: u32 = 10;
 pub(crate) const FAIL_WINDOW: Duration = Duration::from_secs(600);
 const MAX_SESSIONS: usize = 1000;
@@ -42,8 +41,8 @@ fn same(a: &str, b: &str) -> bool {
     digest(a).iter().zip(digest(b).iter()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
-fn setting(key: &str) -> String {
-    std::env::var(key).ok().map(|v| v.trim().to_owned()).filter(|v| !v.is_empty()).unwrap_or_else(|| DEMO.into())
+fn setting(raw: Option<String>) -> String {
+    raw.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty()).unwrap_or_default()
 }
 
 impl Gate {
@@ -51,20 +50,24 @@ impl Gate {
         Gate { user: user.into(), password: password.into(), sessions: Mutex::default(), fails: Mutex::default() }
     }
 
+    pub(crate) fn from_vars(user: Option<String>, password: Option<String>) -> Gate {
+        Gate::new(&setting(user), &setting(password))
+    }
+
     pub(crate) fn from_env() -> Gate {
-        Gate::new(&setting("STATS_USER"), &setting("STATS_PASSWORD"))
+        Gate::from_vars(std::env::var("STATS_USER").ok(), std::env::var("STATS_PASSWORD").ok())
     }
 
     pub(crate) fn user(&self) -> &str {
         &self.user
     }
 
-    pub(crate) fn is_demo(&self) -> bool {
-        self.password == DEMO
+    pub(crate) fn is_set(&self) -> bool {
+        !self.user.is_empty() && !self.password.is_empty()
     }
 
     pub(crate) fn check(&self, user: &str, password: &str) -> bool {
-        same(user, &self.user) & same(password, &self.password)
+        self.is_set() & same(user, &self.user) & same(password, &self.password)
     }
 
     pub(crate) fn open(&self, now: Instant) -> String {
@@ -203,8 +206,22 @@ mod tests {
         assert!(!g.check("billy", "hunter"));
         assert!(!g.check("bill", "hunter2"));
         assert!(!g.check("", ""));
-        assert!(!g.is_demo());
-        assert!(Gate::new(DEMO, DEMO).is_demo());
+        assert!(g.is_set());
+    }
+
+    #[test]
+    fn an_unset_or_empty_login_lets_no_one_in() {
+        let user = format!("pl-user-{:x}", rand::random::<u64>());
+        let password = format!("pl-pass-{:x}", rand::random::<u64>());
+        for (u, p) in [(None, None), (Some(user.clone()), None), (None, Some(password.clone())), (Some(String::new()), Some(String::new())), (Some(" ".into()), Some(password.clone())), (Some(user.clone()), Some("  ".into()))] {
+            let g = Gate::from_vars(u.clone(), p.clone());
+            assert!(!g.is_set(), "{u:?} {p:?}");
+            assert!(!g.check(u.as_deref().unwrap_or(""), p.as_deref().unwrap_or("")));
+            assert!(!g.check("", ""));
+            assert!(!g.check(&user, &password));
+        }
+        let g = Gate::from_vars(Some(user.clone()), Some(password.clone()));
+        assert!(g.is_set() && g.check(&user, &password));
     }
 
     #[test]

@@ -39,6 +39,19 @@
   #status { width: 10px; height: 10px; }
   .signout { flex: none; background: none; border: 1px solid var(--stroke); padding: 2px 8px; font-size: 12px; color: var(--t2); white-space: nowrap; }
   .signout:hover { color: var(--t1); border-color: var(--t3); }
+  .signout:disabled { opacity: .5; cursor: not-allowed; pointer-events: none; }
+  .gh { flex: none; display: flex; align-items: center; gap: 8px; min-height: 22px; font-size: 12px; white-space: nowrap; }
+  .gh:empty { display: none; }
+  .gh img { display: block; width: 20px; height: 20px; border-radius: 3px; border: 1px solid var(--stroke); }
+  .gh .who { color: var(--t1); font-weight: 600; }
+  .gh .ro { padding: 1px 7px; border: 1px solid var(--stroke); color: var(--t2); background: var(--bg3); }
+  .gh .go { color: var(--blue); border-color: var(--blue); }
+  .gh .go:hover { color: var(--t1); border-color: var(--blue); background: rgb(79 139 255 / .12); }
+  .gh .tipped { text-decoration: none; display: inline-flex; }
+  #gh-denied { background: var(--bg2); color: var(--t1); border: 1px solid var(--t3); padding: 16px; width: min(22rem, calc(100vw - 2rem)); box-sizing: border-box; }
+  #gh-denied::backdrop { background: rgb(15 17 21 / .7); }
+  #gh-denied p { margin: 4px 0 14px; text-align: center; font-weight: 600; }
+  #gh-denied div { display: flex; justify-content: flex-end; }
   .seg { display: flex; border: 1px solid var(--stroke); }
   .seg button { background: var(--bg2); border: 0; border-left: 1px solid var(--stroke); padding: 3px 10px; color: var(--t2); font-size: 13px; }
   .seg button:first-child { border-left: 0; }
@@ -494,8 +507,10 @@
     <div id="ranges" class="seg" role="group" aria-label="range"></div>
     <input id="q" type="search" placeholder="search" spellcheck="false" autocomplete="off" aria-label="search this tab; every word must match; press / to focus">
     <span id="status" class="dot" role="status" aria-label="refresh status"></span>
+    <span id="gh" class="gh"></span>
     <button id="signout" type="button" class="signout">sign out</button>
   </header>
+  <dialog id="gh-denied" aria-labelledby="gh-denied-text"><p id="gh-denied-text">that github account can't edit</p><div><button id="gh-denied-ok" type="button" class="signout">ok</button></div></dialog>
   <main id="main" role="tabpanel"></main>
 </div>
 <script>
@@ -508,6 +523,7 @@
   const $status = document.getElementById('status');
   const $main = document.getElementById('main');
   const $signout = document.getElementById('signout');
+  const $gh = document.getElementById('gh');
 
   const RANGES = { '1h': { secs: 3600, every: 15000 }, '24h': { secs: 86400, every: 60000 }, '7d': { secs: 604800, every: 300000 } };
   const ALL = '';
@@ -4680,6 +4696,55 @@
     await loadVisible(false);
   }
 
+  function renderGitHub(me) {
+    if (me.github && me.editing === 'on') {
+      const face = el('img');
+      face.id = 'gh-avatar';
+      face.src = me.github.avatar_url;
+      face.alt = '';
+      face.width = 20;
+      face.height = 20;
+      const who = el('span', 'who', `@${me.github.login}`);
+      who.id = 'gh-login';
+      $gh.replaceChildren(face, who);
+      return;
+    }
+    const ro = el('span', 'ro', 'read-only');
+    ro.id = 'gh-read-only';
+    const go = el('button', 'signout go', 'sign in with github to edit');
+    go.id = 'gh-start';
+    go.type = 'button';
+    if (me.editing === 'unconfigured') {
+      go.disabled = true;
+      const wrap = el('span', 'tipped');
+      wrap.tabIndex = 0;
+      wrap.dataset.k = '';
+      wrap.dataset.tip = 'github sign-in is not set up';
+      wrap.setAttribute('aria-describedby', 'hint');
+      wrap.append(go);
+      $gh.replaceChildren(ro, wrap);
+      return;
+    }
+    go.addEventListener('click', () => location.assign('/api/monitor/github/start'));
+    $gh.replaceChildren(ro, go);
+  }
+
+  async function loadGitHub() {
+    try { renderGitHub(await getJson('/api/monitor/me')); } catch (e) { $gh.replaceChildren(); }
+  }
+
+  function githubDenied() {
+    const url = new URL(location.href);
+    if (!url.searchParams.has('github')) return;
+    const denied = url.searchParams.get('github') === 'denied';
+    url.searchParams.delete('github');
+    history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+    if (!denied) return;
+    const d = document.getElementById('gh-denied');
+    document.getElementById('gh-denied-ok').addEventListener('click', () => d.close());
+    d.showModal();
+  }
+
   $signout.addEventListener('click', async () => {
     $signout.disabled = true;
     try { await fetch('/api/monitor/logout', { method: 'POST', cache: 'no-store', credentials: 'same-origin' }); } catch (e) { $signout.disabled = false; }
@@ -4687,6 +4752,8 @@
   });
   readHash();
   renderStatus();
+  githubDenied();
+  loadGitHub();
   window.addEventListener('hashchange', () => { readHash(); render(); loadVisible(true); });
   let resizeTimer = null;
   applySideWidth();

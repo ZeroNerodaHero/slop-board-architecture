@@ -2,6 +2,7 @@ mod accounts;
 mod audit;
 mod auth;
 mod cap;
+mod github;
 mod group;
 mod overview;
 mod search;
@@ -35,6 +36,7 @@ pub(crate) struct App {
     pub(crate) redis: ConnectionManager,
     pub(crate) login: Login,
     pub(crate) probes: site::Probes,
+    pub(crate) github: github::GitHub,
 }
 
 #[derive(Debug)]
@@ -91,7 +93,9 @@ async fn health() -> &'static str {
 
 async fn me(State(app): State<App>, headers: HeaderMap) -> Result<Response, Refusal> {
     let user = auth::signed_in_as(&app, &headers).await?.map(|a| a.name);
-    Ok(private(Json(json!({ "user": user })).into_response()))
+    let mut body = github::status(&app, &headers, user.is_some()).await?;
+    body["user"] = json!(user);
+    Ok(private(Json(body).into_response()))
 }
 
 #[derive(Deserialize)]
@@ -134,13 +138,14 @@ async fn log_in(State(app): State<App>, headers: HeaderMap, body: Option<Json<Lo
 
 async fn log_out(State(app): State<App>, headers: HeaderMap) -> Result<Response, Refusal> {
     let user = auth::signed_in_as(&app, &headers).await?;
+    app.github.close(&headers).await?;
     auth::close_session(&app, &headers).await?;
     if let Some(user) = user {
         let mut entry = audit::line(&user.name, &headers, "logout");
         entry["username"] = json!(user.name);
         app.audit.try_write(&entry).await;
     }
-    Ok(with_cookie(StatusCode::NO_CONTENT.into_response(), &cookie(None)))
+    Ok(with_cookie(with_cookie(StatusCode::NO_CONTENT.into_response(), &cookie(None)), &github::cookie(None)))
 }
 
 pub(crate) fn router(app: App) -> Router {
@@ -149,6 +154,10 @@ pub(crate) fn router(app: App) -> Router {
         .route("/api/me", get(me))
         .route("/api/login", post(log_in))
         .route("/api/logout", post(log_out))
+        .route("/api/github/start", get(github::start))
+        .route("/api/github/callback", get(github::callback))
+        .route("/api/github/finish", get(github::finish))
+        .route("/api/github/logout", post(github::logout))
         .route("/api/users", get(search::users))
         .route("/api/groups", get(search::groups))
         .route("/api/users/{id}", get(user::detail))
@@ -173,9 +182,9 @@ async fn main() {
     let db_url = env::var("DATABASE_URL").expect("DATABASE_URL");
     let redis_url = env::var("REDIS_URL").expect("REDIS_URL");
     let port: u16 = env::var("PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(4700);
-    let login = Login { user: env::var("ADMIN_LOGIN_USER").unwrap_or_default(), password: env::var("ADMIN_LOGIN_PASSWORD").unwrap_or_default() };
+    let login = Login::from_env();
     if !login.is_set() {
-        log::warn!("ADMIN_LOGIN_USER or ADMIN_LOGIN_PASSWORD is empty, so no one can log in");
+        log::warn!("password login is closed until ADMIN_LOGIN_USER and ADMIN_LOGIN_PASSWORD are set");
     }
     let audit_path = PathBuf::from(env::var("ADMIN_AUDIT_FILE").unwrap_or_else(|_| "/var/lib/admin-audit/actions.jsonl".into()));
     let rw_url = env::var("ADMIN_RW_DATABASE_URL").expect("ADMIN_RW_DATABASE_URL");
@@ -185,7 +194,12 @@ async fn main() {
     let client = redis::Client::open(redis_url).expect("redis url");
     let redis = ConnectionManager::new(client).await.expect("connect to redis");
     accounts::warm();
-    let app = App { db, rw, groups_per_owner, audit: Audit::new(audit_path), redis, login, probes: site::Probes::from_env() };
+    let gh = github::Config::from_env();
+    if !gh.ready() {
+        log::warn!("editing is off until ADMIN_GITHUB_CLIENT_ID, ADMIN_GITHUB_CLIENT_SECRET and ADMIN_GITHUB_ALLOWED_IDS are set");
+    }
+    let github = github::GitHub::new(gh, github::Kv::Redis(redis.clone()));
+    let app = App { db, rw, groups_per_owner, audit: Audit::new(audit_path), redis, login, probes: site::Probes::from_env(), github };
     let addr = SocketAddr::from(([0, 0, 0, 0], port));
     let listener = tokio::net::TcpListener::bind(addr).await.expect("bind");
     log::info!("admin api on {addr}");
