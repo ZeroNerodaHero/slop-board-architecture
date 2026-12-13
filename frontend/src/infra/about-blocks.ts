@@ -19,6 +19,12 @@ export const FONTS = ['geist', 'mono', 'serif', 'display'] as const;
 export type Font = (typeof FONTS)[number];
 export const ALIGNS = ['left', 'center', 'right'] as const;
 export type Align = (typeof ALIGNS)[number];
+export const VALIGNS = ['top', 'middle', 'bottom'] as const;
+export type VAlign = (typeof VALIGNS)[number];
+export const PAD_MIN = 0;
+export const PAD_MAX = 48;
+export const PAD_STEP = 4;
+export const PAD_DEFAULT = 12;
 export const ACCENTS = ['', '#5b3ea6', '#1fa58c', '#c4772b', '#c43b5c', '#4f8bff'] as const;
 export type FileKind = 'image' | 'video' | 'sound';
 export const COLOR_KEYS = ['accent', 'paint', 'ink', 'edge', 'tint', 'from', 'to'] as const;
@@ -165,8 +171,40 @@ export function colsOf(raw: unknown): number {
   return typeof raw === 'number' && (raw === LEGACY_COLS || presetOf(raw) !== null) ? raw : LEGACY_COLS;
 }
 
+export function valignOf(raw: unknown): VAlign {
+  return VALIGNS.find((v) => v === raw) ?? 'middle';
+}
+
+export function padOf(raw: unknown): number {
+  return typeof raw === 'number' && Number.isFinite(raw) ? Math.min(PAD_MAX, Math.max(PAD_MIN, Math.round(raw))) : PAD_DEFAULT;
+}
+
+export function withBox<T extends Partial<Pick<AboutBlock, 'valign' | 'pad'>>>(b: T): T & Pick<AboutBlock, 'valign' | 'pad'> {
+  return { ...b, valign: valignOf(b.valign), pad: padOf(b.pad) };
+}
+
 export function withCols(page: AboutPage): AboutPage {
-  return { ...page, cols: colsOf(page.cols) };
+  return { ...page, cols: colsOf(page.cols), ...(page.blocks && { blocks: page.blocks.map(withBox) }) };
+}
+
+export interface TextFit {
+  className: string;
+  style: { padding: string };
+  inset: string;
+  band: string;
+}
+
+const GUIDE_GAP = 3;
+
+const SPACE = "before:min-h-0 before:content-[''] after:min-h-0 after:content-['']";
+const VALIGN_CLASS: Record<VAlign, string> = { top: 'after:flex-1', middle: 'before:flex-1 after:flex-1', bottom: 'before:flex-1' };
+
+export function textFit(b: Partial<Pick<AboutBlock, 'valign' | 'pad'>>): TextFit {
+  const x = padOf(b.pad);
+  const y = Math.max(0, x - 4);
+  const box = `${y}px ${x}px`;
+  const inset = `${Math.max(0, y - GUIDE_GAP)}px ${Math.max(0, x - GUIDE_GAP)}px`;
+  return { className: `gap-0 ${SPACE} ${VALIGN_CLASS[valignOf(b.valign)]}`, style: { padding: box }, inset, band: box };
 }
 
 function scaled(n: number, cols: number): number {
@@ -221,6 +259,8 @@ export interface AboutBlock {
   to: string;
   font: Font;
   align: Align;
+  valign: VAlign;
+  pad: number;
   href: string;
   title: string;
   sub: string;
@@ -557,6 +597,8 @@ export function blankBlock(kind: BlockKind, over: Partial<AboutBlock> = {}): Abo
     to: '',
     font: 'geist',
     align: 'left',
+    valign: 'middle',
+    pad: PAD_DEFAULT,
     href: '',
     title: '',
     sub: '',
@@ -612,6 +654,8 @@ export function wireBlock(b: AboutBlock): AboutBlock {
   const { html: _html, ...rest } = b;
   return {
     ...rest,
+    valign: valignOf(b.valign),
+    pad: padOf(b.pad),
     ...Object.fromEntries(COLOR_KEYS.map((k) => [k, cleanColor(b[k] ?? '', SEE_THROUGH_KEYS.has(k)) ?? ''])),
     href: cleanLink(b.href) ?? '',
     link: cleanLink(b.link) ?? '',
