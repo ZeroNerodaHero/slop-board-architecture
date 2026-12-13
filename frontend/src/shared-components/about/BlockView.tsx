@@ -444,6 +444,8 @@ function Gallery({ b, name, edit }: { b: AboutBlock; name: string; edit: boolean
   );
 }
 
+const LINK_BUTTON = 'w-full min-h-[26px] max-h-[34px] flex-[1_1_0px] gap-1.5 py-0 text-xs';
+
 function Buttons({ b, name, ink }: { b: AboutBlock; name: string; ink?: Inline }) {
   if (ink?.on) {
     return (
@@ -456,9 +458,9 @@ function Buttons({ b, name, ink }: { b: AboutBlock; name: string; ink?: Inline }
   if (items.length === 0) return ink ? <Missing icon={<RiExternalLinkLine size={16} aria-hidden />} word="links" /> : null;
   return (
     <Shell b={b} name={name}>
-      <div className="flex flex-col gap-2">
+      <div className="flex min-h-0 flex-1 flex-col gap-2">
         {items.map((item, i) => {
-          const cls = buttonClassName(i === 0 ? 'primary' : 'secondary', 'w-full gap-1.5 py-2 text-xs', 'sm');
+          const cls = buttonClassName(i === 0 ? 'primary' : 'secondary', LINK_BUTTON, 'sm');
           const tinted = b.tint ? (i === 0 ? tintedButton(b, true) : { borderColor: b.tint }) : undefined;
           const shaded = !ink && Boolean(b.tint) && i === 0;
           return item.href ? (
