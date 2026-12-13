@@ -2,7 +2,7 @@ import { RiAddLine, RiArrowRightLine, RiGroupLine, RiHashtag, RiSortAsc, RiSortD
 import { useQuery } from '@tanstack/react-query';
 import { useAtomValue, useSetAtom } from 'jotai';
 import { type ReactNode, useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 
 import { createAs, privateOwned, shownSections } from '@/app/explore/empty-states';
 import { EmptyBand } from '@/app/explore/EmptyBand';
@@ -105,6 +105,21 @@ export function ExplorePage() {
   const namesKey = live.map((stream) => stream.name).join(',');
   const shown = shownSections({ q, people: people === null ? null : people.length, yours: yours.length, discover: listed.length, live: inGroups.length });
   const create = createAs(me, canMake);
+  const location = useLocation();
+  const navigate = useNavigate();
+  const wantsMake = (location.state as { make?: boolean } | null)?.make === true;
+
+  const makeName = making ?? (wantsMake && canMake ? '' : null);
+  const closeMake = () => {
+    setMaking(null);
+    if (wantsMake) void navigate('.', { replace: true, state: null });
+  };
+
+  useEffect(() => {
+    if (!wantsMake || !query.data || me) return;
+    openAuthDialog('login');
+    void navigate('.', { replace: true, state: null });
+  }, [wantsMake, me, query.data, navigate]);
   const ownPrivate = query.data ? privateOwned(query.data.yours) : null;
   const clearSearch = () => {
     setText('');
@@ -158,7 +173,7 @@ export function ExplorePage() {
           })}
         </div>
       </div>
-      {making !== null && <MakeGroupDialog initialName={making} onClose={() => setMaking(null)} />}
+      {makeName !== null && <MakeGroupDialog initialName={makeName} onClose={closeMake} />}
       {query.error && (
         <p className="rounded-card border border-decrease/40 bg-decrease/10 px-5 py-4 text-textSecondary" aria-live="polite">
           {messageOf(query.error)}

@@ -1,4 +1,4 @@
-import { RiSearchLine } from '@remixicon/react';
+import { RiLiveLine, RiSearchLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import { useEffect, useMemo, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
@@ -55,7 +55,7 @@ export function useLiveStreams() {
 
 export type Live = ReturnType<typeof useLiveStreams>;
 
-function LiveState({ live, skeleton, children }: { live: Live; skeleton: ReactNode; children: ReactNode }) {
+function LiveState({ live, skeleton, empty, children }: { live: Live; skeleton: ReactNode; empty?: ReactNode; children: ReactNode }) {
   const { streams, error, list } = live;
   return (
     <>
@@ -65,7 +65,8 @@ function LiveState({ live, skeleton, children }: { live: Live; skeleton: ReactNo
         </p>
       )}
       {!error && !streams && skeleton}
-      {list?.length === 0 && (
+      {list?.length === 0 && empty}
+      {list?.length === 0 && !empty && (
         <div id="empty" className="rounded-card border border-dashed border-secondaryStroke px-6 py-16 text-center" aria-live="polite">
           <p className="text-textSecondary">nobody is live</p>
           <Link to="/live" className={buttonClassName('primary', 'mt-5')}>
@@ -80,12 +81,26 @@ function LiveState({ live, skeleton, children }: { live: Live; skeleton: ReactNo
   );
 }
 
-function MosaicTile({ tile, total, onEnter, onLeave }: { tile: Tile<LiveStream>; total: number; onEnter: (pointer: string) => void; onLeave: () => void }) {
+function MosaicTile({
+  tile,
+  total,
+  place,
+  fold = false,
+  onEnter,
+  onLeave
+}: {
+  tile: Tile<LiveStream>;
+  total: number;
+  place?: string;
+  fold?: boolean;
+  onEnter: (pointer: string) => void;
+  onLeave: () => void;
+}) {
   const { stream, rank, size } = tile;
   const lead = size === 'lead' || size === 'solo';
   const hovered = useHovered(stream.name);
   return (
-    <li className={cn(WALL[size], oddLast(rank, total) && ODD_LAST, 'relative min-w-0')} data-size={size}>
+    <li className={cn(place ?? cn(WALL[size], oddLast(rank, total) && ODD_LAST), 'relative min-w-0')} data-size={size}>
       <article
         id={`tile-${stream.name}`}
         data-featured={lead ? stream.name : undefined}
@@ -126,7 +141,7 @@ function MosaicTile({ tile, total, onEnter, onLeave }: { tile: Tile<LiveStream>;
           className={cn('pointer-events-none absolute right-2.5 top-2.5 z-10', !lead && 'px-1.5 text-xs')}
         />
         {lead ? (
-          <HeroCaption stream={stream} idPrefix="hero-" follow />
+          <HeroCaption stream={stream} idPrefix="hero-" follow fold={fold} />
         ) : (
           <span className="pointer-events-none absolute inset-x-2.5 bottom-2.5 z-10 flex items-center gap-2 text-white">
             <Face stream={stream} className="h-7 w-7 border-white/20 text-xs max-md:hidden" />
@@ -165,6 +180,67 @@ export function LiveWall({ live, streams, cap = HOME_WALL }: { live: Live; strea
       ) : (
         <NoMatches />
       )}
+    </LiveState>
+  );
+}
+
+const COLUMN = 'grid grid-cols-2 gap-3';
+const COLUMN_LEAD = 'col-span-2 aspect-video max-[1199.98px]:aspect-[2/1] max-md:aspect-square';
+const COLUMN_TILE = 'aspect-video';
+const COLUMN_COUNT = 3;
+
+function ColumnBoxes({ id, className, children }: { id?: string; className?: string; children: (place: string, at: number) => ReactNode }) {
+  return (
+    <div id={id} aria-hidden={className === 'invisible' || undefined} className={cn(COLUMN, className)}>
+      {Array.from({ length: COLUMN_COUNT }, (_, at) => children(at === 0 ? COLUMN_LEAD : COLUMN_TILE, at))}
+    </div>
+  );
+}
+
+function ColumnEmpty() {
+  return (
+    <div className="relative">
+      <ColumnBoxes className="invisible">{(place, at) => <div key={at} className={place} />}</ColumnBoxes>
+      <div
+        id="empty"
+        aria-live="polite"
+        className="absolute inset-0 flex flex-col items-center justify-center gap-3 rounded-card border border-dashed border-secondaryStroke px-6 text-center"
+      >
+        <RiLiveLine aria-hidden size={32} className="text-textTertiary" />
+        <p className="text-textSecondary">nobody is live</p>
+        <Link id="empty-go-live" to="/live" className={buttonClassName('primary', 'mt-2')}>
+          go live
+        </Link>
+      </div>
+    </div>
+  );
+}
+
+export function LiveColumn({ live }: { live: Live }) {
+  const { ranked, cardHover } = live;
+  const tiles = useMemo(() => wallTiles(ranked ?? [], () => null, COLUMN_COUNT), [ranked]);
+  return (
+    <LiveState
+      live={live}
+      skeleton={
+        <Skeleton id="loading">
+          <ColumnBoxes>{(place, at) => <Bone key={at} className={cn(place, 'rounded-card')} />}</ColumnBoxes>
+        </Skeleton>
+      }
+      empty={<ColumnEmpty />}
+    >
+      <ul id="home-streams" className={COLUMN}>
+        {tiles.map((tile, at) => (
+          <MosaicTile
+            key={tile.stream.name}
+            tile={tile}
+            total={tiles.length}
+            place={at === 0 ? COLUMN_LEAD : tiles.length === 2 ? 'col-span-2 aspect-[3/1] max-md:aspect-video' : COLUMN_TILE}
+            fold
+            {...hoverOf(cardHover, tile.stream.name)}
+          />
+        ))}
+      </ul>
     </LiveState>
   );
 }
