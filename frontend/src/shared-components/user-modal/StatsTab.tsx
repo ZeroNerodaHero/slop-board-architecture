@@ -2,9 +2,10 @@ import { useAtomValue } from 'jotai';
 import { type PointerEvent, useEffect, useId, useState } from 'react';
 
 import { api, messageOf, type Stats, type StatsDays, type StreamDetail, type StreamStatsRow } from '@/infra/api';
-import { meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
+import { meAtom } from '@/infra/atoms/auth-atoms';
 import { Button } from '@/shared-components/Button';
 import { Bone, Skeleton } from '@/shared-components/Skeleton';
+import { AccountGate } from '@/shared-components/user-modal/AccountGate';
 import { Block, Status } from '@/shared-components/user-modal/parts';
 import { cn } from '@/utils/cn';
 
@@ -39,19 +40,7 @@ function clock(ms: number): string {
 
 export function StatsTab() {
   const me = useAtomValue(meAtom);
-  if (!me)
-    return (
-      <div className="divide-y divide-primaryStroke">
-        <Block title="your stream stats">
-          <p id="stats-need-account" className="mb-3 text-textSecondary">
-            stats are kept for accounts only. make an account to see your viewers over time, peak and average viewers, watch time and new follows for every stream.
-          </p>
-          <Button id="stats-sign-up" size="sm" variant="outline" onClick={() => openAuthDialog('login')}>
-            create account
-          </Button>
-        </Block>
-      </div>
-    );
+  if (!me) return <AccountGate tab="stats" />;
   return <MyStats />;
 }
 

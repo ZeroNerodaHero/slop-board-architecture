@@ -62,7 +62,7 @@
   --r-cell: 50%;
 }
 
-:root[data-shape='bubble'] :is(button, a).rounded-control[aria-label]:not(:has(> :not(svg, [aria-hidden='true'], [role='tooltip']))) > svg {
+:root[data-shape='bubble'] :is(button, a).rounded-control[aria-label]:not([data-icon14]):not(:has(> :not(svg, [aria-hidden='true'], [role='tooltip']))) > svg {
   width: 18px;
   height: 18px;
   flex-shrink: 0;
