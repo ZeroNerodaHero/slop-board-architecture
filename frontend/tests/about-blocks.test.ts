@@ -547,16 +547,18 @@ test('new blocks start at the same physical height at every density', () => {
 });
 
 test('the add picker offers every kind except heading and the retired ones', () => {
-  for (const k of ['heading', 'quote', 'divider', 'gallery', 'panel', 'buttons', 'clip'] as const) assert.ok(!ADD_KINDS.includes(k));
-  assert.deepEqual(
-    ADD_KINDS,
-    BLOCK_KINDS.filter((k) => k !== 'heading' && k !== 'quote' && k !== 'divider' && k !== 'gallery' && k !== 'panel' && k !== 'buttons' && k !== 'clip')
-  );
-  assert.equal(ADD_KINDS.length, 6);
+  for (const k of ['heading', 'quote', 'divider', 'gallery', 'panel', 'buttons', 'clip', 'sound'] as const) assert.ok(!ADD_KINDS.includes(k));
+  assert.deepEqual(ADD_KINDS, ['text', 'image', 'socials', 'schedule', 'stats']);
+  assert.equal(ADD_KINDS.length, 5);
 });
 
-test('existing quote, divider, gallery, panel, links and clip blocks still load and render', () => {
-  for (const k of ['quote', 'divider', 'gallery', 'panel', 'buttons', 'clip'] as const) {
+test('the add picker does not offer sound', () => {
+  assert.ok(!ADD_KINDS.includes('sound'));
+  assert.ok(RETIRED_KINDS.has('sound'));
+});
+
+test('existing quote, divider, gallery, panel, links, clip and sound blocks still load and render', () => {
+  for (const k of ['quote', 'divider', 'gallery', 'panel', 'buttons', 'clip', 'sound'] as const) {
     assert.ok(BLOCK_KINDS.includes(k));
     assert.ok(RETIRED_KINDS.has(k));
     assert.ok(startRows(k, NEW_COLS) >= 1);
@@ -568,6 +570,7 @@ test('existing quote, divider, gallery, panel, links and clip blocks still load 
   assert.match(view, /case 'panel':/);
   assert.match(view, /case 'clip':\s*return <Clip /);
   assert.match(view, /case 'buttons':\s*return <Buttons /);
+  assert.match(view, /case 'sound':\s*return <Sound /);
 });
 
 test('quote, divider, gallery, panel, links and clip blocks cannot be duplicated', () => {
@@ -666,6 +669,7 @@ test('picker arrow keys step by the rendered column count', () => {
   assert.equal(pickCols(8), 4);
   assert.equal(pickCols(7), 4);
   assert.equal(pickCols(6), 3);
+  assert.equal(pickCols(5), 5);
   assert.equal(PICK_COLS, pickCols(ADD_KINDS.length));
   assert.ok(PICK_GRID[PICK_COLS]);
   assert.ok(ADD_KINDS.length > PICK_COLS * (Math.ceil(ADD_KINDS.length / PICK_COLS) - 1));
@@ -673,8 +677,8 @@ test('picker arrow keys step by the rendered column count', () => {
   assert.match(src, /e\.key === 'ArrowDown' \? PICK_COLS : e\.key === 'ArrowUp' \? -PICK_COLS/);
   assert.match(src, /id="about-cell-picker"[\s\S]*?PICK_GRID\[PICK_COLS\]\s*\)\}\s*>\s*\{ADD_KINDS\.map/);
   assert.doesNotMatch(src, /const PICK_COLS =/);
-  assert.equal(PICK_COLS, 3);
-  assert.equal(Math.ceil(ADD_KINDS.length / PICK_COLS), 2);
+  assert.equal(PICK_COLS, 5);
+  assert.equal(Math.ceil(ADD_KINDS.length / PICK_COLS), 1);
   assert.match(aboutSrc('AboutEditor.tsx'), /cn\('grid gap-2 pb-2', PICK_GRID\[PICK_COLS\]\)\}>\s*\{ADD_KINDS\.map/);
 });
 

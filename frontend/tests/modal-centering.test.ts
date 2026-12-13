@@ -42,3 +42,13 @@ test('add passkey sits at the footer start of the last unlocked device modal', (
   assert.match(warn, /footerStart=\{\s*words\.add && \(\s*<Button id="sec-add-passkey" size="sm" variant="outline"/);
   assert.equal(warn.match(/sec-add-passkey/g)?.length, 1);
 });
+
+test('phone sheets center only the hero and keep the actions low', () => {
+  const sheet = src('shield/ShieldUnlockSheet.tsx');
+  assert.match(sheet, /const PHONE_SHEET = 'max-md:open:flex max-md:flex-col max-md:h-\[33rem\]'/);
+  assert.match(sheet, /SHEET_DIALOG,\s*PHONE_SHEET/);
+  assert.match(sheet, /const PHONE_BODY = 'max-md:min-h-0 max-md:flex-1 max-md:justify-end'/);
+  assert.equal(sheet.match(/'mt-4 flex flex-col gap-2', PHONE_BODY/g)?.length, 3);
+  assert.match(sheet, /self-center max-md:self-stretch">\s*<div id="shield-sheet-hero" className="flex items-center justify-center max-md:flex-1">\s*<FaceIdHero \/>/);
+  assert.match(src('shield/FaceIdHero.tsx'), /size-\[72px\][^']*max-md:size-32/);
+});
