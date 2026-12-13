@@ -380,8 +380,17 @@ function Picture({ b, name, edit }: { b: AboutBlock; name: string; edit: boolean
   return (
     <Shell b={b} name={name}>
       {b.href ? (
-        <ExternalLink href={b.href} from={FROM} className="block h-full">
+        <ExternalLink
+          href={b.href}
+          from={FROM}
+          aria-label={b.title || shortLink(b.href)}
+          className={cn(
+            'block h-full rounded-card focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue',
+            !edit && SHADE_HOST
+          )}
+        >
           {img}
+          {!edit && <HoverShade />}
         </ExternalLink>
       ) : (
         img
@@ -390,7 +399,7 @@ function Picture({ b, name, edit }: { b: AboutBlock; name: string; edit: boolean
   );
 }
 
-function Gallery({ b, name }: { b: AboutBlock; name: string }) {
+function Gallery({ b, name, edit }: { b: AboutBlock; name: string; edit: boolean }) {
   if (b.items.length === 0) return null;
   return (
     <Shell b={b} name={name}>
@@ -412,8 +421,17 @@ function Gallery({ b, name }: { b: AboutBlock; name: string }) {
           return (
             <li key={`${item.file}-${i}`} className="min-w-0">
               {item.href ? (
-                <ExternalLink href={item.href} from={FROM} aria-label={item.label || shortLink(item.href)} className="block">
+                <ExternalLink
+                  href={item.href}
+                  from={FROM}
+                  aria-label={item.label || shortLink(item.href)}
+                  className={cn(
+                    'block rounded-card focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue',
+                    !edit && SHADE_HOST
+                  )}
+                >
                   {tile}
+                  {!edit && <HoverShade />}
                 </ExternalLink>
               ) : (
                 tile
@@ -442,10 +460,12 @@ function Buttons({ b, name, ink }: { b: AboutBlock; name: string; ink?: Inline }
         {items.map((item, i) => {
           const cls = buttonClassName(i === 0 ? 'primary' : 'secondary', 'w-full gap-1.5 py-2 text-xs', 'sm');
           const tinted = b.tint ? (i === 0 ? tintedButton(b, true) : { borderColor: b.tint }) : undefined;
+          const shaded = !ink && Boolean(b.tint) && i === 0;
           return item.href ? (
-            <ExternalLink data-link key={`${item.label}-${i}`} href={item.href} from={FROM} style={tinted} className={cls}>
+            <ExternalLink data-link key={`${item.label}-${i}`} href={item.href} from={FROM} style={tinted} className={cn(cls, shaded && SHADE_HOST)}>
               <RiExternalLinkLine size={12} aria-hidden />
               <span className="truncate">{item.label || shortLink(item.href)}</span>
+              {shaded && <HoverShade />}
             </ExternalLink>
           ) : (
             <span data-link key={`${item.label}-${i}`} style={tinted} className={cls}>
@@ -845,6 +865,17 @@ function Rich({ b, ink, className }: { b: AboutBlock; ink: Inline; className?: s
   );
 }
 
+const SHADE_HOST = 'group/shade relative cursor-pointer';
+
+function HoverShade() {
+  return (
+    <span
+      aria-hidden
+      className="pointer-events-none absolute inset-0 rounded-[inherit] bg-[rgb(0_0_0/var(--hover-shade))] opacity-0 transition-opacity duration-[120ms] group-focus-visible/shade:opacity-100 [@media(hover:hover)]:group-hover/shade:opacity-100"
+    />
+  );
+}
+
 const LINKED =
   'block h-full rounded-card transition-opacity focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue [&>div]:transition-colors';
 const LINKED_CARD = 'hover:[&>div]:border-primaryBlue focus-visible:[&>div]:border-primaryBlue';
@@ -890,7 +921,7 @@ export function BlockView({ b, name, meta, edit = false, ink }: { b: AboutBlock;
     case 'image':
       return <Picture b={b} name={name} edit={edit} />;
     case 'gallery':
-      return b.items.length === 0 && edit ? <Missing icon={<RiImageLine size={16} aria-hidden />} word="gallery" /> : <Gallery b={b} name={name} />;
+      return b.items.length === 0 && edit ? <Missing icon={<RiImageLine size={16} aria-hidden />} word="gallery" /> : <Gallery b={b} name={name} edit={edit} />;
     case 'buttons':
       return <Buttons b={b} name={name} ink={ink} />;
     case 'socials':
