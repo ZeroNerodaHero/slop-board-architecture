@@ -1,8 +1,11 @@
 import {
   RiAddLine,
+  RiAlignBottom,
   RiAlignCenter,
   RiAlignLeft,
   RiAlignRight,
+  RiAlignTop,
+  RiAlignVertically,
   RiDeleteBinLine,
   RiErrorWarningLine,
   RiFileCopyLine,
@@ -18,8 +21,12 @@ import {
   CHECKER,
   FONT_WORD,
   FONTS,
+  PAD_MAX,
+  PAD_MIN,
+  PAD_STEP,
   RETIRED_KINDS,
   type FileKind,
+  VALIGNS,
   WANTS,
   cleanLink,
   fileSrc,
@@ -67,16 +74,40 @@ const ALIGN_ICON: Record<AboutBlock['align'], ReactNode> = {
   center: <RiAlignCenter size={15} aria-hidden />,
   right: <RiAlignRight size={15} aria-hidden />
 };
+const VALIGN_ICON: Record<AboutBlock['valign'], ReactNode> = {
+  top: <RiAlignTop size={15} aria-hidden />,
+  middle: <RiAlignVertically size={15} aria-hidden />,
+  bottom: <RiAlignBottom size={15} aria-hidden />
+};
 const STEP =
   'flex w-7 shrink-0 items-center justify-center rounded-control text-textSecondary outline-none transition-colors hover:text-textPrimary focus-visible:text-primaryBlue active:scale-[0.97] disabled:opacity-40 disabled:hover:text-textSecondary max-md:w-10';
 
 export type Upload = (kind: FileKind, file: File, key?: string) => Promise<number | null>;
 export type Size = { w: number; h: number; maxW: number; maxH: number };
 
-function Stepper({ id, word, value, max, onChange }: { id: string; word: string; value: number; max: number; onChange: (n: number) => void }) {
-  const set = (n: number) => onChange(clampStep(n, max));
+function Stepper({
+  id,
+  word,
+  value,
+  max,
+  onChange,
+  min = 1,
+  step = 1,
+  disabled = false
+}: {
+  id: string;
+  word: string;
+  value: number;
+  max: number;
+  onChange: (n: number) => void;
+  min?: number;
+  step?: number;
+  disabled?: boolean;
+}) {
+  const set = (n: number) => onChange(clampStep(n, max, min));
   const onKeyDown = (e: KeyboardEvent<HTMLSpanElement>) => {
-    const next = stepTo(e.key, value, max);
+    if (disabled) return;
+    const next = stepTo(e.key, value, max, min, step);
     if (next === null) return;
     e.preventDefault();
     if (next !== value) onChange(next);
@@ -84,28 +115,54 @@ function Stepper({ id, word, value, max, onChange }: { id: string; word: string;
   return (
     <div className="flex h-7 shrink-0 items-stretch rounded-control border border-primaryStroke bg-backgroundSecondary max-md:h-10">
       <Tooltip content={`less ${word}`}>
-        <button id={`${id}-less`} type="button" aria-label={`less ${word}`} disabled={!canLess(value)} onClick={() => set(value - 1)} className={STEP}>
+        <button
+          id={`${id}-less`}
+          type="button"
+          aria-label={`less ${word}`}
+          disabled={disabled || !canLess(value, min)}
+          onClick={() => set(value - step)}
+          className={STEP}
+        >
           <RiSubtractLine size={14} aria-hidden />
         </button>
       </Tooltip>
       <span
         id={id}
         role="spinbutton"
-        tabIndex={0}
+        tabIndex={disabled ? -1 : 0}
         aria-label={word}
         aria-valuenow={value}
-        aria-valuemin={1}
+        aria-valuemin={min}
         aria-valuemax={max}
+        aria-disabled={disabled || undefined}
         onKeyDown={onKeyDown}
         className="flex min-w-6 items-center justify-center text-sm tabular-nums text-textPrimary outline-none focus-visible:text-primaryBlue"
       >
         {value}
       </span>
       <Tooltip content={`more ${word}`}>
-        <button id={`${id}-more`} type="button" aria-label={`more ${word}`} disabled={!canMore(value, max)} onClick={() => set(value + 1)} className={STEP}>
+        <button
+          id={`${id}-more`}
+          type="button"
+          aria-label={`more ${word}`}
+          disabled={disabled || !canMore(value, max)}
+          onClick={() => set(value + step)}
+          className={STEP}
+        >
           <RiAddLine size={14} aria-hidden />
         </button>
       </Tooltip>
+    </div>
+  );
+}
+
+function PadBox({ id, b, disabled, onPatch }: { id: (part: string) => string; b: AboutBlock; disabled: boolean; onPatch: (part: Partial<AboutBlock>) => void }) {
+  return (
+    <div id={id('pad')} role="group" aria-label="padding" className={cn('flex items-center gap-1.5', disabled && 'opacity-50')}>
+      <span aria-hidden className="text-xs text-textTertiary">
+        padding
+      </span>
+      <Stepper id={id('pad-value')} word="padding" value={b.pad} min={PAD_MIN} max={PAD_MAX} step={PAD_STEP} disabled={disabled} onChange={(pad) => onPatch({ pad })} />
     </div>
   );
 }
@@ -345,6 +402,20 @@ export function BlockSettings({
           onChange={(align) => onPatch({ align })}
         />
       </div>
+      {b.kind === 'text' && (
+        <div id={id('box')} className="flex items-center gap-2">
+          <PadBox id={id} b={b} disabled={b.fill === 'none'} onPatch={onPatch} />
+          <span className="flex-1" />
+          <Segmented
+            id={id('valign')}
+            label="vertical align"
+            value={b.valign}
+            options={VALIGNS.map((v) => ({ value: v, label: v, icon: VALIGN_ICON[v] }))}
+            disabled={b.fill === 'none'}
+            onChange={(valign) => onPatch({ valign })}
+          />
+        </div>
+      )}
       {color && shown.includes(color) && (
         <ColorPick
           key={color}

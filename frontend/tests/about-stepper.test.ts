@@ -10,9 +10,9 @@ const tools = fs.readFileSync(path.join(import.meta.dirname, '../src/shared-comp
 const stepper = tools.slice(tools.indexOf('function Stepper('), tools.indexOf('function SizeBox('));
 
 test('stepper buttons step by one and clamp to 1..max', () => {
-  assert.match(stepper, /aria-label=\{`less \$\{word\}`\}[^>]*onClick=\{\(\) => set\(value - 1\)\}/);
-  assert.match(stepper, /aria-label=\{`more \$\{word\}`\}[^>]*onClick=\{\(\) => set\(value \+ 1\)\}/);
-  assert.match(stepper, /const set = \(n: number\) => onChange\(clampStep\(n, max\)\)/);
+  assert.match(stepper, /aria-label=\{`less \$\{word\}`\}[^>]*onClick=\{\(\) => set\(value - step\)\}/);
+  assert.match(stepper, /aria-label=\{`more \$\{word\}`\}[^>]*onClick=\{\(\) => set\(value \+ step\)\}/);
+  assert.match(stepper, /const set = \(n: number\) => onChange\(clampStep\(n, max, min\)\)/);
   assert.equal(clampStep(5 + 1, 16), 6);
   assert.equal(clampStep(5 - 1, 16), 4);
   assert.equal(clampStep(1 - 1, 16), 1);
@@ -33,14 +33,26 @@ test('stepper keys move the value and stay in range', () => {
 });
 
 test('stepper disables less at 1 and more at max', () => {
-  assert.match(stepper, /disabled=\{!canLess\(value\)\}/);
-  assert.match(stepper, /disabled=\{!canMore\(value, max\)\}/);
+  assert.match(stepper, /disabled=\{disabled \|\| !canLess\(value, min\)\}/);
+  assert.match(stepper, /disabled=\{disabled \|\| !canMore\(value, max\)\}/);
   assert.match(tools, /const STEP =\s*'[^']*disabled:opacity-40[^']*active:scale-\[0\.97\]|const STEP =\s*'[^']*active:scale-\[0\.97\][^']*disabled:opacity-40/);
   assert.equal(canLess(1), false);
   assert.equal(canLess(2), true);
   assert.equal(canMore(16, 16), false);
   assert.equal(canMore(15, 16), true);
   assert.equal(canMore(1, 1), false);
+});
+
+test('padding reuses the stepper with its own min and step', () => {
+  assert.match(tools, /<Stepper\s+id=\{id\('pad-value'\)\}[\s\S]*?min=\{PAD_MIN\}[\s\S]*?step=\{PAD_STEP\}[\s\S]*?disabled=\{disabled\}/);
+  assert.equal(stepTo('ArrowUp', 12, 48, 0, 4), 16);
+  assert.equal(stepTo('ArrowDown', 0, 48, 0, 4), 0);
+  assert.equal(stepTo('PageDown', 24, 48, 0, 4), 0);
+  assert.equal(stepTo('ArrowUp', 48, 48, 0, 4), 48);
+  assert.equal(clampStep(0 - 4, 48, 0), 0);
+  assert.equal(canLess(0, 0), false);
+  assert.equal(canLess(4, 0), true);
+  assert.match(stepper, /if \(disabled\) return;/);
 });
 
 test('stepper uses minus and plus with lowercase tooltips and no arrows', () => {
