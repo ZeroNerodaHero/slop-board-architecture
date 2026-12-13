@@ -62,7 +62,7 @@ pub(crate) fn api_rule(method: &Method, path: &str) -> Rule {
     match path {
         "/api/health" => HEALTH,
         "/watch/" | "/watch/{*rest}" | "/api/og/head/" | "/api/og/head/{*rest}" => PAGE,
-        "/api/og/site.png" | "/api/og/groups/{file}" | "/api/og/watch/{file}" => SHARE_CARD,
+        "/api/og/site.png" | "/api/og/groups/{file}" | "/api/og/watch/{file}" | "/api/og/about/{file}" => SHARE_CARD,
         "/api/streams/{name}/go-live" => GO_LIVE,
         "/api/streams/{name}/attached" | "/api/streams/{name}/viewers" | "/api/streams/{name}/heartbeat" | "/api/streams/{name}/stop" => STREAM,
         "/api/signup" | "/api/login" | "/api/logout" | "/api/logout-all" | "/api/password" | "/api/name" if !read => AUTH,
