@@ -1,6 +1,6 @@
 import { type KeyboardEvent, type PointerEvent, useState } from 'react';
 
-import { type Hsv, cleanHex, hexToHsv, hsvToHex } from '@/infra/about-blocks';
+import { CHECKER, type Hsv, SEE_THROUGH, checkered, cleanColor, cleanHex, colorText, hexToHsv, hsvToHex, joinColor, splitColor } from '@/infra/about-blocks';
 import { INPUT } from '@/shared-components/input';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
@@ -42,12 +42,18 @@ interface ColorReset {
 
 const THEME_RESET: ColorReset = { word: 'theme', tip: 'use the theme color' };
 
+function startOf(value: string, fallback: string, alpha: boolean): { hsv: Hsv; a: number } {
+  const s = alpha ? splitColor(value) : null;
+  return s ? { hsv: hexToHsv(s.hex || fallback), a: s.alpha } : { hsv: hexToHsv(value || fallback), a: 100 };
+}
+
 export function ColorPick({
   id,
   label,
   value,
   fallback,
   reset = THEME_RESET,
+  alpha = false,
   onChange
 }: {
   id: string;
@@ -55,24 +61,35 @@ export function ColorPick({
   value: string;
   fallback: string;
   reset?: ColorReset;
+  alpha?: boolean;
   onChange: (hex: string) => void;
 }) {
-  const [hsv, setHsv] = useState<Hsv>(() => hexToHsv(value || fallback));
-  const [text, setText] = useState(value);
+  const [start] = useState(() => startOf(value, fallback, alpha));
+  const [hsv, setHsv] = useState<Hsv>(start.hsv);
+  const [a, setA] = useState(start.a);
+  const shown = (v: string, at: Hsv) => (alpha && v === SEE_THROUGH ? colorText(hsvToHex(at), 0) : v);
+  const [text, setText] = useState(() => shown(value, start.hsv));
   const [seen, setSeen] = useState(value);
   if (seen !== value) {
     setSeen(value);
-    setText(value);
-    if (value && hsvToHex(hsv) !== value) setHsv(hexToHsv(value));
+    setText(shown(value, hsv));
+    const s = alpha ? splitColor(value) : null;
+    if (alpha && !value) setA(100);
+    if (s) {
+      setA(s.alpha);
+      if (s.hex && s.hex !== hsvToHex(hsv)) setHsv(hexToHsv(s.hex));
+    } else if (value && hsvToHex(hsv) !== value) setHsv(hexToHsv(value));
   }
-  const put = (next: Hsv) => {
+  const put = (next: Hsv, na = a) => {
     setHsv(next);
+    setA(na);
     const hex = hsvToHex(next);
-    setText(hex);
-    onChange(hex);
+    setText(alpha ? colorText(hex, na) : hex);
+    onChange(alpha ? joinColor(hex, na) : hex);
   };
   const hue = hsvToHex({ h: hsv.h, s: 1, v: 1 });
-  const bad = text !== '' && cleanHex(text) === null;
+  const solid = hsvToHex(hsv);
+  const bad = text !== '' && cleanColor(text, alpha) === null;
   return (
     <div id={id} role="group" aria-label={`${label} color`} className="flex flex-col gap-1.5 rounded-card border border-primaryStroke bg-background p-2">
       <div
@@ -114,25 +131,54 @@ export function ColorPick({
       >
         <span className={KNOB} style={{ left: `${(hsv.h / 360) * 100}%`, top: '50%', backgroundColor: hue }} />
       </div>
+      {alpha && (
+        <div
+          id={`${id}-alpha`}
+          role="slider"
+          tabIndex={0}
+          aria-label={`${label} opacity`}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={a}
+          aria-valuetext={`${a}%`}
+          onPointerDown={(e) => grab(e, (x) => put(hsv, Math.round(x * 100)))}
+          onPointerMove={(e) => drag(e, (x) => put(hsv, Math.round(x * 100)))}
+          onKeyDown={(e) => {
+            const d = arrows(e, 1);
+            if (d) put(hsv, Math.min(100, Math.max(0, a + d[0] - d[1])));
+          }}
+          style={{ background: `linear-gradient(90deg, transparent, ${solid}), ${CHECKER}` }}
+          className="relative h-3 w-full cursor-pointer touch-none rounded-control focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-primaryBlue"
+        >
+          <span className={KNOB} style={{ left: `${a}%`, top: '50%', background: checkered(colorText(solid, a)) }} />
+        </div>
+      )}
       <div className="flex items-center gap-1.5">
-        <span aria-hidden className="size-6 shrink-0 rounded-control border border-primaryStroke" style={{ backgroundColor: value || fallback }} />
+        <span
+          aria-hidden
+          className="size-6 shrink-0 rounded-control border border-primaryStroke"
+          style={alpha ? { background: checkered(value || fallback) } : { backgroundColor: value || fallback }}
+        />
         <input
           id={`${id}-hex`}
           aria-label={`${label} hex`}
           aria-invalid={bad || undefined}
           value={text}
-          maxLength={7}
+          maxLength={alpha ? 11 : 7}
           spellCheck={false}
           placeholder="hex"
           onChange={(e) => {
             setText(e.target.value);
-            const hex = cleanHex(e.target.value);
-            if (hex) {
-              setHsv(hexToHsv(hex));
-              onChange(hex);
-            }
+            const next = cleanColor(e.target.value, alpha);
+            if (!next) return;
+            const s = alpha ? splitColor(e.target.value) : null;
+            if (s) {
+              setA(s.alpha);
+              if (s.hex) setHsv(hexToHsv(s.hex));
+            } else setHsv(hexToHsv(next));
+            onChange(next);
           }}
-          onBlur={() => setText(value)}
+          onBlur={() => setText(shown(value, hsv))}
           className={cn(INPUT, 'py-1 font-mono text-xs', bad && 'border-decrease focus:border-decrease')}
         />
         <Tooltip content={reset.tip}>
@@ -170,7 +216,7 @@ export function ColorChip({ id, word, value, open, onClick }: { id: string; word
       <span
         aria-hidden
         className={cn('size-3 shrink-0 rounded-control border', value ? 'border-transparent' : 'border-dashed border-secondaryStroke')}
-        style={{ backgroundColor: value || undefined }}
+        style={value && !cleanHex(value) ? { background: checkered(value) } : { backgroundColor: value || undefined }}
       />
       {word}
     </button>
