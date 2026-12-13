@@ -285,28 +285,47 @@ export function Card({
   );
 }
 
-export function HeroCaption({ stream, idPrefix, follow = false, compact = false }: { stream: LiveStream; idPrefix: string; follow?: boolean; compact?: boolean }) {
+export function HeroCaption({
+  stream,
+  idPrefix,
+  follow = false,
+  compact = false,
+  fold = false
+}: {
+  stream: LiveStream;
+  idPrefix: string;
+  follow?: boolean;
+  compact?: boolean;
+  fold?: boolean;
+}) {
   return (
     <div
       className={cn(
         'pointer-events-none absolute inset-x-0 bottom-0 z-10 flex flex-wrap items-end gap-x-4 gap-y-3 bg-gradient-to-t from-black/90 via-black/50 to-transparent px-6 pb-5 pt-24 text-white',
         'max-md:gap-x-3 max-md:px-3.5 max-md:pb-3.5 max-md:pt-16',
-        compact && 'max-md:flex-nowrap max-md:items-center'
+        compact && 'max-md:flex-nowrap max-md:items-center',
+        fold && 'md:max-[1199.98px]:flex-nowrap md:max-[1199.98px]:items-center md:max-[1199.98px]:px-4 md:max-[1199.98px]:pb-4 md:max-[1199.98px]:pt-16'
       )}
     >
       <Face stream={stream} className="h-14 w-14 border-white/20 text-2xl max-md:h-11 max-md:w-11 max-md:text-xl" />
       <div className={cn('min-w-0 flex-1', !compact && 'max-md:basis-full')}>
-        <h3 className="flex min-w-0 items-center text-3xl font-bold leading-tight tracking-tight max-md:text-2xl">
-          <span className={compact ? 'truncate' : 'line-clamp-2 [overflow-wrap:anywhere]'}>{stream.name}</span>
+        <h3 className={cn('flex min-w-0 items-center text-3xl font-bold leading-tight tracking-tight max-md:text-2xl', fold && 'md:max-[1199.98px]:text-2xl')}>
+          <span className={cn(compact ? 'truncate' : 'line-clamp-2 [overflow-wrap:anywhere]', fold && !compact && 'md:max-[1199.98px]:truncate')}>{stream.name}</span>
           <Marks stream={stream} />
         </h3>
         {stream.bio && (
-          <p className={cn('mt-1 line-clamp-2 text-[15px] leading-snug text-white/80 [overflow-wrap:anywhere] max-md:text-sm', compact && 'max-md:line-clamp-1')}>
+          <p
+            className={cn(
+              'mt-1 line-clamp-2 text-[15px] leading-snug text-white/80 [overflow-wrap:anywhere] max-md:text-sm',
+              compact && 'max-md:line-clamp-1',
+              fold && 'md:max-[1199.98px]:line-clamp-1'
+            )}
+          >
             {stream.bio}
           </p>
         )}
         {stream.since && !compact && (
-          <div className="mt-3 flex flex-wrap gap-2 max-md:mt-2">
+          <div className={cn('mt-3 flex flex-wrap gap-2 max-md:mt-2', fold && 'md:max-[1199.98px]:hidden')}>
             <span id={`${idPrefix}uptime-${stream.name}`} className={cn(PILL, 'tabular-nums')}>
               up <Uptime since={stream.since} />
             </span>
@@ -314,71 +333,13 @@ export function HeroCaption({ stream, idPrefix, follow = false, compact = false 
         )}
       </div>
       <div className="pointer-events-auto flex shrink-0 items-center gap-2">
-        {follow && <FollowButton id={`${idPrefix}follow-${stream.name}`} name={stream.name} className="h-10 py-0" />}
+        {follow && <FollowButton id={`${idPrefix}follow-${stream.name}`} name={stream.name} className={cn('h-10 py-0', fold && 'md:max-[1199.98px]:hidden')} />}
         <Link id={`${idPrefix}watch-${stream.name}`} to={watchPath(stream.name)} state={{ live: true }} className={buttonClassName('primary', 'h-10 px-5 py-0 text-sm')}>
           watch
         </Link>
       </div>
     </div>
   );
-}
-
-export function MiniCard({
-  stream,
-  idPrefix = '',
-  fresh = false,
-  onEnter,
-  onLeave
-}: {
-  stream: LiveStream;
-  idPrefix?: string;
-  fresh?: boolean;
-  onEnter: (pointer: string) => void;
-  onLeave: () => void;
-}) {
-  const hovered = useHovered(stream.name);
-  return (
-    <article id={`${idPrefix}card-${stream.name}`} className={cn(CARD_LINK, 'relative')} onPointerEnter={(event) => onEnter(event.pointerType)} onPointerLeave={onLeave}>
-      <Link
-        to={watchPath(stream.name)}
-        state={{ live: true }}
-        aria-label={`watch ${stream.name}`}
-        className={cn(
-          'grid items-center gap-2.5 p-1.5 outline-none',
-          fresh ? 'grid-cols-[112px_minmax(0,1fr)]' : 'grid-cols-[148px_minmax(0,1fr)] max-xl:grid-cols-[120px_minmax(0,1fr)]'
-        )}
-        onFocus={() => onEnter('keyboard')}
-        onBlur={onLeave}
-      >
-        <span className="relative aspect-video overflow-hidden rounded-card bg-black">
-          <StreamPicture stream={stream} playing={hovered} />
-          {!fresh && <ViewersPill name={stream.name} id={`${idPrefix}viewers-${stream.name}`} short className="absolute bottom-1.5 right-1.5 px-1.5 text-xs" />}
-        </span>
-        <span className="min-w-0 pr-1">
-          <span className="block truncate text-sm font-semibold">{stream.name}</span>
-          {stream.bio && <span className="block truncate text-xs text-textSecondary">{stream.bio}</span>}
-          <span className="mt-1 flex items-center gap-2 text-xs text-textTertiary">
-            {fresh ? (
-              <>
-                <span id={`${idPrefix}uptime-${stream.name}`} className="font-semibold text-increase">
-                  live <Uptime since={stream.since} />
-                </span>
-                <FreshViewers name={stream.name} />
-              </>
-            ) : (
-              <Uptime since={stream.since} />
-            )}
-          </span>
-        </span>
-      </Link>
-    </article>
-  );
-}
-
-function FreshViewers({ name }: { name: string }) {
-  const count = useAtomValue(viewersOfAtom(name));
-  if (count === null) return null;
-  return <span className="tabular-nums">{compactCount(count)} watching</span>;
 }
 
 const rankedNamesAtom = atom((get) => {

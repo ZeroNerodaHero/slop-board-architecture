@@ -7,12 +7,11 @@ import {
   byViewers,
   favoritesFirst,
   featuredGroup,
-  freshCount,
   GROUP_SORTS,
   HOME_WALL,
-  justStarted,
   liveInGroups,
   liveOf,
+  matching,
   mosaic,
   oddLast,
   sortGroups,
@@ -24,6 +23,8 @@ import {
 
 const read = (path: string) => readFileSync(join(import.meta.dirname, '../src', path), 'utf8');
 const home = read('app/home/HomePage.tsx');
+const liveWall = read('app/home/LiveWall.tsx');
+const activePage = read('app/home/ActivePage.tsx');
 const cards = read('app/home/live-cards.tsx');
 const carousel = read('shared-components/Carousel.tsx');
 const explore = read('app/explore/ExplorePage.tsx');
@@ -92,23 +93,22 @@ test('the wall tiles a full rectangle on desktop for any count, and a lone last 
 
 test('home renders the mosaic as a wall under the active streams header, with the hero caption on the lead', () => {
   const page = block(home, 'export function HomePage(', '\n}\n');
-  assert.match(page, /<Mosaic live=\{live\} wall \/>/);
+  assert.match(page, /<LiveColumn live=\{live\} \/>/);
+  assert.doesNotMatch(page, /<LiveWall/);
   assert.doesNotMatch(home, /HomeLive|splitHero|UP_NEXT|HERO_ROW|id="up-next"|id="everyone-live"|<Hero /);
   assert.doesNotMatch(cards, /export function Hero\(/);
-  const mosaicFn = block(home, 'function Mosaic(', '\n}\n');
-  assert.match(mosaicFn, /wallTiles\(ranked \?\? \[\], inOrder, HOME_WALL\)/);
+  const mosaicFn = block(liveWall, 'export function LiveWall(', '\n}\n');
+  assert.match(mosaicFn, /wallTiles\(shown \?\? \[\], \(\) => null, cap\)/);
+  assert.match(mosaicFn, /cap = HOME_WALL/);
   assert.doesNotMatch(mosaicFn, /homeViewersAtom/);
-  assert.doesNotMatch(mosaicFn, /ActiveStats/);
-  assert.match(block(home, 'export function ActivePage(', '\n}\n'), /titleEnd=\{list && list\.length > 0 \? <ActiveStats list=\{list\} \/> : undefined\}/);
-  assert.match(home, /<p id="active-stats" className="flex min-w-0 items-baseline gap-3 whitespace-nowrap text-sm text-textSecondary">/);
-  assert.match(mosaicFn, /cn\(MOSAIC, wall && WALL_GAP\)/);
-  assert.match(home, /const WALL_GAP = 'gap-3';/);
-  assert.match(home, /const ODD_LAST = 'max-md:col-span-6 max-md:row-span-3';/);
-  const tile = block(home, 'function MosaicTile(', '\n}\n');
-  assert.match(tile, /wall \? \(\s*<HeroCaption stream=\{stream\} idPrefix="hero-" follow \/>/);
-  assert.match(tile, /\{!wall && <ShareBar name=\{stream\.name\} \/>\}/);
-  assert.match(tile, /wall && oddLast\(rank, total\) && ODD_LAST/);
-  assert.match(tile, /wall \? 'line-clamp-2 \[overflow-wrap:anywhere\] max-md:text-sm' : 'truncate'/);
+  assert.match(mosaicFn, /cn\(MOSAIC, WALL_GAP\)/);
+  assert.match(liveWall, /const WALL_GAP = 'gap-3';/);
+  assert.match(liveWall, /const ODD_LAST = 'max-md:col-span-6 max-md:row-span-3';/);
+  const tile = block(liveWall, 'function MosaicTile(', '\n}\n');
+  assert.match(tile, /<HeroCaption stream=\{stream\} idPrefix="hero-" follow fold=\{fold\} \/>/);
+  assert.doesNotMatch(tile, /ShareBar|\bwall\b/);
+  assert.match(tile, /cn\(place \?\? cn\(WALL\[size\], oddLast\(rank, total\) && ODD_LAST\), 'relative min-w-0'\)/);
+  assert.match(tile, /block line-clamp-2 font-semibold leading-tight \[overflow-wrap:anywhere\] max-md:text-sm/);
   const caption = block(cards, 'export function HeroCaption(', '\n}\n');
   assert.match(caption, /bg-gradient-to-t from-black\/90/);
   assert.match(caption, /up <Uptime since=\{stream\.since\} \/>/);
@@ -137,10 +137,9 @@ test('the carousel scrolls by boxed back and more buttons with tooltips, snaps, 
   assert.match(carousel, /aria-label="more"/);
   assert.equal(carousel.match(/buttonClassName\('secondary', 'h-8 w-8 p-0'\)/g)?.length, 2);
   assert.doesNotMatch(carousel, /setInterval|autoplay|title=/);
-  assert.match(home, /<Carousel id="home-groups-row" label="groups" trackClassName=\{GROUP_ROW\}>\s*\{groups\.map\(\(group\) => \(\s*<GroupSquare/);
 });
 
-test('mosaic tiles follow viewer rank and the bar is each share of all viewers', () => {
+test('mosaic tiles follow viewer rank with each share of all viewers', () => {
   const list = [stream('a', 10, 5), stream('b', 60, 5), stream('c', 30, 5), stream('d', 0, 5), stream('e', null, 5), stream('f', 0, 5), stream('g', 0, 5)];
   const tiles = mosaic(list, views(list));
   assert.deepEqual(
@@ -165,28 +164,45 @@ test('mosaic tiles follow viewer rank and the bar is each share of all viewers',
   );
   assert.equal(tileSize(1, 1), 'solo');
   assert.equal(tileSize(2, 2), 'tall');
-  const tile = block(home, 'function MosaicTile(', '\n}\n');
+  const tile = block(liveWall, 'function MosaicTile(', '\n}\n');
   assert.doesNotMatch(tile, /rank-|data-rank|\{rank\}/);
-  assert.match(tile, /<ShareBar name=\{stream\.name\} \/>/);
-  const bar = block(home, 'function ShareBar(', '\n}\n');
-  assert.match(bar, /useAtomValue\(shareOfAtom\(name\)\)/);
-  assert.match(bar, /id=\{`share-\$\{name\}`\}[\s\S]*bg-increase[\s\S]*width: `\$\{\(share \* 100\)\.toFixed\(1\)\}%`/);
-  assert.match(tile, /<HeroCaption stream=\{stream\} idPrefix="tile-" compact \/>/);
 });
 
-test('just started is newest first and skips streams with no start time', () => {
-  const list = [stream('old', 0, 300), stream('new', 0, 2), stream('mid', 0, 40), stream('none', 0, null)];
+test('active streams is the home wall with every stream, a search box in the header and no just started rail', () => {
+  const list = 'abcdefgh'.split('').map((name, i) => stream(name, 8 - i, 5));
   assert.deepEqual(
-    justStarted(list).map((s) => s.name),
-    ['new', 'mid', 'old']
+    wall(list, views(list), Infinity).map((t) => t.size),
+    ['lead', 'large', 'large', 'medium', 'medium', 'medium', 'medium', 'medium']
   );
-  assert.equal(justStarted(list, 1)[0].name, 'new');
-  assert.equal(freshCount(list, now), 1);
-  assert.match(block(home, 'function Mosaic(', '\n}\n'), /\{fresh\.length > 0 && \(\s*<JustStartedRail>/);
-  const rail = block(home, 'function JustStartedRail(', '\n}\n');
-  assert.match(rail, /<Carousel\s+id="just-started"/);
-  assert.match(rail, /className="fixed inset-x-0 bottom-0 [^"]*border-t border-primaryStroke bg-background/);
-  assert.match(rail, /id="just-started-space" style=\{\{ height: box\?\.height \?\? 0 \}\}/);
+  assert.deepEqual(
+    wall(list.slice(0, 5), views(list), Infinity).map((t) => t.size),
+    ['lead', 'large', 'large', 'wide', 'wide']
+  );
+  const named = [
+    { name: 'Mango', bio: 'late night' },
+    { name: 'pixel', bio: 'PEPPER talk' },
+    { name: 'disco', bio: '' }
+  ];
+  assert.deepEqual(matching(named, ' mAn ')?.map((s) => s.name), ['Mango']);
+  assert.deepEqual(matching(named, 'pepper')?.map((s) => s.name), ['pixel']);
+  assert.equal(matching(named, ''), named);
+  assert.deepEqual(matching(named, 'zzz'), []);
+  assert.equal(matching(undefined, 'a'), undefined);
+  const active = block(activePage, 'export function ActivePage(', '\n}\n');
+  assert.match(active, /titleEnd=\{<ActiveSearch \/>\}/);
+  assert.match(active, /<LiveWall live=\{live\} streams=\{shown\} cap=\{Infinity\} \/>/);
+  assert.match(active, /matching\(ranked, query\)/);
+  const search = block(activePage, 'function ActiveSearch(', '\n}\n');
+  assert.match(search, /<SearchInput\s+id="active-search"/);
+  assert.match(search, /params\.get\('q'\)/);
+  assert.match(search, /\{ replace: true \}/);
+  assert.match(search, /event\.key !== 'Escape'/);
+  assert.match(search, /window\.setTimeout\(\(\) => put\(next\), SEARCH_MS\)/);
+  assert.match(activePage, /const SEARCH_MS = 100;/);
+  assert.match(block(liveWall, 'function NoMatches(', '\n}\n'), /<p>no streams found<\/p>/);
+  for (const src of [home, liveWall, activePage]) assert.doesNotMatch(src, /JustStartedRail|just-started|ActiveStats|active-stats|MiniCard|ShareBar/);
+  assert.doesNotMatch(activePage, /from '@\/app\/home\/HomePage'/);
+  assert.doesNotMatch(cards, /export function MiniCard\(/);
 });
 
 test('the featured group has the most live members, then the most members', () => {
@@ -299,4 +315,30 @@ test('the redesign keeps the repo rules', () => {
     assert.doesNotMatch(src, /shadow|ring-|<select|z-\[|\/\/ |\/\*/, name);
     assert.doesNotMatch(src, /rounded-(sm|md|lg|xl|2xl|full)\b|rounded-\[/, name);
   }
+});
+
+test('home above the fold: 3 streams in a hero column beside a scrolling groups list with banner rows', () => {
+  const page = block(home, 'export function HomePage(', '\n}\n');
+  assert.match(page, /id="home-top" className="grid grid-cols-\[3fr_2fr\] gap-6 max-md:grid-cols-1/);
+  assert.ok(page.indexOf('<LiveColumn') < page.indexOf('<Groups />'));
+  assert.doesNotMatch(home, /Carousel|GroupSquare|HOME_WALL/);
+  const column = block(liveWall, 'export function LiveColumn(', '\n}\n');
+  assert.match(liveWall, /const COLUMN_COUNT = 3;/);
+  assert.match(column, /wallTiles\(ranked \?\? \[\], \(\) => null, COLUMN_COUNT\)/);
+  assert.match(column, /empty=\{<ColumnEmpty \/>\}/);
+  assert.match(block(liveWall, 'function ColumnEmpty(', '\n}\n'), /border-dashed[\s\S]*RiLiveLine aria-hidden size=\{32\}[\s\S]*nobody is live[\s\S]*go live/);
+  const groups = block(home, 'function Groups()', '\n}\n');
+  assert.match(groups, /sortGroups\(query\.data\.yours\.filter\(shown\), 'members'\), \.\.\.sortGroups\(query\.data\.discover\.filter\(shown\), 'members'\)/);
+  assert.match(groups, /phone \? groups\.slice\(0, GROUPS_PHONE\) : groups/);
+  assert.match(groups, /RiCompass3Line aria-hidden size=\{32\}[\s\S]*no groups yet[\s\S]*make a group/);
+  assert.match(home, /const GROUP_LIST = 'flex flex-col gap-2 md:absolute md:inset-0 md:overflow-y-auto';/);
+  const row = block(home, 'function GroupRow(', '\n}\n');
+  assert.match(row, /groupBanner\(server\.name, server\.banner, 'wide'\)/);
+  assert.match(row, /style=\{\{ backgroundColor: server\.color \}\}/);
+  assert.match(row, /bg-gradient-to-r from-backgroundSecondary\/85/);
+  assert.match(row, /loading=\{eager \? 'eager' : 'lazy'\}/);
+  assert.match(row, /\{live > 0 && \(/);
+  assert.match(home, /const GROUP_ROW =\s*'group relative flex h-16 [^']*active:scale-\[0\.97\]/);
+  assert.doesNotMatch(row, /title=|shadow|ring-/);
+  assert.match(explore, /const makeName = making \?\? \(wantsMake && canMake \? '' : null\);/);
 });
