@@ -1749,6 +1749,9 @@ pub(crate) async fn accept(s: &ChatState, room: &str, server: Option<&str>, w: &
             return Err("chat is down, try again".into());
         }
     };
+    if let (Some(server), Some(_)) = (server, &id) {
+        crate::trending::bump(&s.redis, server, crate::trending::Event::Line);
+    }
     let named = if w.verified { mentions.clone() } else { Vec::new() };
     if s.persist {
         if let Some(id) = &id {
@@ -2057,7 +2060,11 @@ pub(crate) async fn react(s: &ChatState, room: &str, server: Option<&str>, w: &W
         }
     }
     match reactions::set_line(&s.db, room, id, user, emoji, on).await {
-        Ok(reactions::Set::Changed) => {}
+        Ok(reactions::Set::Changed) => {
+            if let (Some(server), true) = (server, on) {
+                crate::trending::bump(&s.redis, server, crate::trending::Event::Reaction);
+            }
+        }
         Ok(reactions::Set::Same) => return Ok(()),
         Ok(reactions::Set::TooMany) => return Err(reactions::TOO_MANY),
         Err(e) => {

@@ -20,9 +20,10 @@ use crate::{valid_name, ApiError, ApiResult, AppState};
 
 pub(crate) const BOT_GROUP: &str = "bot";
 const JOIN_SEGMENT: &str = "join";
+const TRENDING_SEGMENT: &str = "trending";
 
 fn reserved_group(name: &str) -> bool {
-    name == BOT_GROUP || name == JOIN_SEGMENT
+    name == BOT_GROUP || name == JOIN_SEGMENT || name == TRENDING_SEGMENT
 }
 const MAX_BADGE_CHARS: usize = 12;
 const MAX_ABOUT_CHARS: usize = 200;
@@ -607,6 +608,7 @@ async fn join(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me) 
         return Ok(StatusCode::NO_CONTENT.into_response());
     }
     log::info!("{}: joined {group}", me.name);
+    crate::trending::bump(&s.redis, &group, crate::trending::Event::Join);
     let row: Option<(Option<i64>, i64)> = sqlx::query_as(
         "SELECT (EXTRACT(EPOCH FROM st.avatar_at))::bigint, (EXTRACT(EPOCH FROM m.joined_at))::bigint
          FROM memberships m JOIN streamers st ON st.id = m.user_id WHERE m.user_id = $1 AND m.group_name = $2",
@@ -888,7 +890,7 @@ async fn live_names(s: &AppState) -> Result<Vec<String>, ApiError> {
     Ok(crate::live_set(s).await?.iter().cloned().collect())
 }
 
-async fn live_members(db: &PgPool, names: &[String]) -> Result<HashMap<String, Vec<String>>, sqlx::Error> {
+pub(crate) async fn live_members(db: &PgPool, names: &[String]) -> Result<HashMap<String, Vec<String>>, sqlx::Error> {
     let mut by_group: HashMap<String, Vec<String>> = HashMap::new();
     if names.is_empty() {
         return Ok(by_group);
@@ -1876,7 +1878,7 @@ mod tests {
         assert_eq!(group_segment("/api/groups/t4t-7236/channels/general"), Some(("t4t-7236", "/channels/general")));
         assert_eq!(group_segment("/api/groups/bot/join"), None);
         assert_eq!(group_segment("/api/groups/join/AbC123"), None);
-        assert!(reserved_group("join") && reserved_group("bot") && !reserved_group("joiners"));
+        assert!(reserved_group("join") && reserved_group("bot") && reserved_group("trending") && !reserved_group("joiners"));
         assert_eq!(group_segment("/api/groups/"), None);
         assert_eq!(group_segment("/api/groups/A%20B"), None);
         assert_eq!(group_segment("/api/groupsx/a"), None);

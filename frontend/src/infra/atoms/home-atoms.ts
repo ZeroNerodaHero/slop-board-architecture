@@ -1,6 +1,6 @@
 import { atom, type Atom } from 'jotai';
 
-import { api, type Explore, type LiveStream, messageOf } from '@/infra/api';
+import { api, type LiveStream, messageOf, type Trending } from '@/infra/api';
 import { onEvents, unwatchPresence, watchPresence } from '@/infra/events';
 import type { ServerFrame } from '@/infra/frames';
 import { onPrefetch, prefetch, PREFETCH_TTL_MS, takePrefetched } from '@/infra/prefetch';
@@ -112,12 +112,12 @@ function takeBootStreams(): Promise<LiveStream[]> | null {
   return api.streamsAsked(boot.response).catch(() => api.streams());
 }
 
-export const homeGroups = () => takePrefetched<Explore>('home:explore')?.answer ?? api.explore();
+export const homeGroups = () => takePrefetched<Trending>('home:trending')?.answer ?? api.trendingGroups();
 
 onPrefetch('home', () => {
   if (open > 0) return;
   prefetch(SNAPSHOT, EVERYONE, 'hold', () => api.streams());
-  prefetch('home:explore', null, 'drop', () => api.explore());
+  prefetch('home:trending', null, 'drop', () => api.trendingGroups());
 });
 
 onPrefetch('active', () => {
@@ -180,7 +180,11 @@ function apply(frame: ServerFrame): void {
     store.set(homeStreamsAtom, at < 0 ? [...list, card] : list.map((s, i) => (i === at ? card : s)));
     dropViewers(frame.name);
   } else if (frame.type === 'ended') {
-    if (list.some((s) => s.name === frame.name)) store.set(homeStreamsAtom, list.filter((s) => s.name !== frame.name));
+    if (list.some((s) => s.name === frame.name))
+      store.set(
+        homeStreamsAtom,
+        list.filter((s) => s.name !== frame.name)
+      );
     dropViewers(frame.name);
   } else if (frame.type === 'viewers') {
     if (list.some((s) => s.name === frame.name)) setViewers(frame.name, frame.viewers);
