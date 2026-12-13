@@ -1,7 +1,10 @@
 import {
+  RiAlignBottom,
   RiAlignCenter,
   RiAlignLeft,
   RiAlignRight,
+  RiAlignTop,
+  RiAlignVertically,
   RiArrowDownSFill,
   RiArrowUpSFill,
   RiDeleteBinLine,
@@ -18,8 +21,12 @@ import {
   CHECKER,
   FONT_WORD,
   FONTS,
+  PAD_MAX,
+  PAD_MIN,
+  PAD_STEP,
   RETIRED_KINDS,
   type FileKind,
+  VALIGNS,
   WANTS,
   cleanLink,
   fileSrc,
@@ -66,16 +73,43 @@ const ALIGN_ICON: Record<AboutBlock['align'], ReactNode> = {
   center: <RiAlignCenter size={15} aria-hidden />,
   right: <RiAlignRight size={15} aria-hidden />
 };
+const VALIGN_ICON: Record<AboutBlock['valign'], ReactNode> = {
+  top: <RiAlignTop size={15} aria-hidden />,
+  middle: <RiAlignVertically size={15} aria-hidden />,
+  bottom: <RiAlignBottom size={15} aria-hidden />
+};
+const STEPPER = 'flex h-7 shrink-0 items-stretch rounded-control border border-primaryStroke bg-backgroundSecondary pl-2 pr-0.5 max-md:h-10 bubble:pl-3 bubble:pr-2';
 const ARROW =
   'flex min-h-0 flex-1 items-center justify-center rounded-control border border-transparent text-textSecondary outline-none transition-colors hover:text-textPrimary focus-visible:border-primaryBlue active:scale-[0.97] disabled:opacity-35 disabled:hover:text-textSecondary';
 
 export type Upload = (kind: FileKind, file: File, key?: string) => Promise<number | null>;
 export type Size = { w: number; h: number; maxW: number; maxH: number };
 
-function Spin({ id, word, value, max, onChange }: { id: string; word: string; value: number; max: number; onChange: (n: number) => void }) {
-  const set = (n: number) => onChange(Math.min(max, Math.max(1, n)));
+function Spin({
+  id,
+  word,
+  value,
+  max,
+  onChange,
+  min = 1,
+  step = 1,
+  disabled = false,
+  className = 'min-w-4'
+}: {
+  id: string;
+  word: string;
+  value: number;
+  max: number;
+  onChange: (n: number) => void;
+  min?: number;
+  step?: number;
+  disabled?: boolean;
+  className?: string;
+}) {
+  const set = (n: number) => onChange(Math.min(max, Math.max(min, n)));
   const onKeyDown = (e: KeyboardEvent<HTMLSpanElement>) => {
-    const next = { ArrowUp: value + 1, ArrowDown: value - 1, PageUp: max, PageDown: 1 }[e.key];
+    if (disabled) return;
+    const next = { ArrowUp: value + step, ArrowDown: value - step, PageUp: max, PageDown: min }[e.key];
     if (next === undefined) return;
     e.preventDefault();
     if (next !== value) set(next);
@@ -85,24 +119,25 @@ function Spin({ id, word, value, max, onChange }: { id: string; word: string; va
       <span
         id={id}
         role="spinbutton"
-        tabIndex={0}
+        tabIndex={disabled ? -1 : 0}
         aria-label={word}
         aria-valuenow={value}
-        aria-valuemin={1}
+        aria-valuemin={min}
         aria-valuemax={max}
+        aria-disabled={disabled || undefined}
         onKeyDown={onKeyDown}
-        className="flex min-w-4 items-center justify-end text-sm tabular-nums text-textPrimary outline-none focus-visible:text-primaryBlue"
+        className={cn('flex items-center justify-end text-sm tabular-nums text-textPrimary outline-none focus-visible:text-primaryBlue', className)}
       >
         {value}
       </span>
       <div className="ml-0.5 flex w-4 flex-col max-md:w-6">
         <Tooltip content={`more ${word}`}>
-          <button id={`${id}-more`} type="button" aria-label={`more ${word}`} disabled={value >= max} onClick={() => set(value + 1)} className={ARROW}>
+          <button id={`${id}-more`} type="button" aria-label={`more ${word}`} disabled={disabled || value >= max} onClick={() => set(value + step)} className={ARROW}>
             <RiArrowUpSFill size={13} aria-hidden />
           </button>
         </Tooltip>
         <Tooltip content={`less ${word}`}>
-          <button id={`${id}-less`} type="button" aria-label={`less ${word}`} disabled={value <= 1} onClick={() => set(value - 1)} className={ARROW}>
+          <button id={`${id}-less`} type="button" aria-label={`less ${word}`} disabled={disabled || value <= min} onClick={() => set(value - step)} className={ARROW}>
             <RiArrowDownSFill size={13} aria-hidden />
           </button>
         </Tooltip>
@@ -111,14 +146,30 @@ function Spin({ id, word, value, max, onChange }: { id: string; word: string; va
   );
 }
 
+function PadBox({ id, b, disabled, onPatch }: { id: (part: string) => string; b: AboutBlock; disabled: boolean; onPatch: (part: Partial<AboutBlock>) => void }) {
+  return (
+    <div id={id('pad')} role="group" aria-label="padding" className={cn(STEPPER, disabled && 'opacity-50')}>
+      <span aria-hidden className="flex items-center pr-1.5 text-xs text-textTertiary">
+        padding
+      </span>
+      <Spin
+        id={id('pad-value')}
+        word="padding"
+        value={b.pad}
+        min={PAD_MIN}
+        max={PAD_MAX}
+        step={PAD_STEP}
+        disabled={disabled}
+        onChange={(pad) => onPatch({ pad })}
+        className="w-5"
+      />
+    </div>
+  );
+}
+
 function SizeBox({ id, b, size, onPatch }: { id: (part: string) => string; b: AboutBlock; size: Size; onPatch: (part: Partial<AboutBlock>) => void }) {
   return (
-    <div
-      id={id('size')}
-      role="group"
-      aria-label="size"
-      className="flex h-7 shrink-0 items-stretch rounded-control border border-primaryStroke bg-backgroundSecondary pl-2 pr-0.5 max-md:h-10 bubble:pl-3 bubble:pr-2"
-    >
+    <div id={id('size')} role="group" aria-label="size" className={STEPPER}>
       <Spin id={id('w')} word="width" value={b.w} max={size.maxW} onChange={(w) => onPatch({ w })} />
       <span aria-hidden className="flex items-center px-1 text-xs text-textTertiary">
         ×
@@ -351,6 +402,20 @@ export function BlockSettings({
           onChange={(align) => onPatch({ align })}
         />
       </div>
+      {b.kind === 'text' && (
+        <div id={id('box')} className="flex items-center gap-2">
+          <PadBox id={id} b={b} disabled={b.fill === 'none'} onPatch={onPatch} />
+          <span className="flex-1" />
+          <Segmented
+            id={id('valign')}
+            label="vertical align"
+            value={b.valign}
+            options={VALIGNS.map((v) => ({ value: v, label: v, icon: VALIGN_ICON[v] }))}
+            disabled={b.fill === 'none'}
+            onChange={(valign) => onPatch({ valign })}
+          />
+        </div>
+      )}
       {color && shown.includes(color) && (
         <ColorPick
           key={color}
