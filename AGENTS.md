@@ -8,4 +8,4 @@ User-facing UI text is 8 words or fewer, with no explainer sentences; anything l
 
 Once a component has rendered, nothing is added inline that shifts the layout: notices, errors, "copied" or "saved" go in a modal or a fixed reserved slot, and confirms open a modal (`.cursor/rules/layout-stability.mdc`).
 
-Modal body content is centered horizontally and vertically; the title and footer keep their alignment, and inputs and lists span the full width (`.cursor/rules/modal-centering.mdc`).
+Modal body content is centered horizontally and vertically on desktop; on phone bottom sheets only the hero icon is vertically centered (and big) while actions and their text sit near the bottom; the title and footer keep their alignment, and inputs and lists span the full width (`.cursor/rules/modal-centering.mdc`).

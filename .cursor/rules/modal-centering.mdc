@@ -1,17 +1,32 @@
 ---
-description: Modal body content is centered horizontally and vertically; the title and footer keep their alignment
+description: Desktop modal bodies are centered; phone bottom sheets center only the hero and keep actions near the bottom
 alwaysApply: true
 ---
 
-# Modal bodies are centered
+# Modal bodies are centered on desktop; phone sheets keep actions low
 
-Billy's rule: the content between a modal's title and its footer sits in the middle of the body, horizontally and vertically, on desktop and in the phone bottom sheet.
+Billy's rule (2026-12-11, revised 2026-12-13 for phones).
+
+## Desktop
+
+The content between a modal's title and its footer sits in the middle of the body, horizontally and vertically.
 
 - `ConfirmDialog` (and so `NoticeDialog`, `PasskeyUnsupported` and every confirm) already does this: its body uses `MODAL_BODY` from `shared-components/MobileSheet.tsx`, with equal space above and below. Put content in `children` or `message` and don't fight it.
 - A modal with its own `<dialog>` shell wraps its body in `MODAL_BODY` (see `shield/LinkDialog.tsx`) or centers its text, icons, codes and body buttons itself.
-- The title stays left with its accent bar, and the footer buttons stay where they are.
-- Text inputs, forms and lists still span the full width as a centered block, and their insides keep their own layout (`MODAL_BODY` stretches `input`, `textarea`, `form`, `fieldset`, `label`, `ul`, `ol` and `table`).
 - Don't defeat it with `self-start`, `justify-between` rows or `items-start` on body content. Stack the icon, the line and the button in a column instead.
+
+## Phones (bottom sheets, `max-md`)
+
+- Only the hero icon or illustration (`FaceIdHero` and the like) is vertically centered, in the free space between the header and the actions, and it is big (`FaceIdHero` is 128px on phones).
+- Action buttons, and the text that goes with them (hints, "use recovery words" links), sit together near the bottom of the sheet, above the safe-area padding from `SHEET_DIALOG`. Never float them mid-sheet.
+- A sheet with no hero keeps its content with the actions at the bottom (`justify-end`), not in the middle.
+- A sheet that switches views keeps one fixed phone height across all of them so nothing jumps (see `PHONE_SHEET` in `shield/ShieldUnlockSheet.tsx`: `max-md:open:flex max-md:flex-col` plus a fixed `max-md:h-[...]`, with the body as `flex-1`). Use `open:flex`, never a bare `flex`, on a `<dialog>`.
+- Sheets that hug their content (most confirms) have no free space, so they just stack top to bottom.
+
+## Both
+
+- The title stays left with its accent bar, and the footer buttons stay where they are.
+- Text inputs, forms and lists span the full width, and their insides keep their own layout (`MODAL_BODY` stretches `input`, `textarea`, `form`, `fieldset`, `label`, `ul`, `ol` and `table`).
 - Tool windows (settings, the media viewer, crop, block and model editors, profile cards) are not message modals, and this rule doesn't apply to them.
 
 Bad, content hugging the left edge:
@@ -30,4 +45,18 @@ Good, a centered stack:
   <p className="text-sm text-textSecondary">no passkey yet</p>
   <Button onClick={add}>add passkey</Button>
 </ConfirmDialog>
+```
+
+Good, a phone sheet with a hero (the hero grows into the free space, the actions sit at the bottom):
+
+```tsx
+<div className="flex flex-col items-center gap-4 self-center max-md:self-stretch">
+  <div className="flex items-center justify-center max-md:flex-1">
+    <FaceIdHero />
+  </div>
+  <div className="flex w-full flex-col gap-2">
+    <Button variant="primary">unlock with passkey</Button>
+    <Button>scan qr code</Button>
+  </div>
+</div>
 ```
