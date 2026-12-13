@@ -340,10 +340,14 @@ export const SIDEBAR_EDGE_SHADOW = {
   light: '4px 0 12px -6px rgb(0 0 0 / 0.18)'
 } as const;
 
+export const HOVER_SHADE_VAR = '--hover-shade';
+export const HOVER_SHADE = { dark: '0.15', light: '0.1' } as const;
+
 export const toCssVars = (p: Palette): Record<string, string> => ({
   ...Object.fromEntries(TOKENS.map((t) => [CSS_VAR[t], rgb(...p[t]).join(' ')])),
   [SIDEBAR_EDGE_SHADOW_VAR]: SIDEBAR_EDGE_SHADOW[schemeOf(p)],
-  [OWN_BUBBLE_VAR]: ownBubbleOf(p).join(' ')
+  [OWN_BUBBLE_VAR]: ownBubbleOf(p).join(' '),
+  [HOVER_SHADE_VAR]: HOVER_SHADE[schemeOf(p)]
 });
 
 export function applyPalette(p: Palette, root: HTMLElement = document.documentElement): void {
@@ -357,6 +361,7 @@ export function clearPalette(root: HTMLElement = document.documentElement): void
   for (const t of TOKENS) style.removeProperty(CSS_VAR[t]);
   style.removeProperty(SIDEBAR_EDGE_SHADOW_VAR);
   style.removeProperty(OWN_BUBBLE_VAR);
+  style.removeProperty(HOVER_SHADE_VAR);
   style.removeProperty('color-scheme');
 }
 
