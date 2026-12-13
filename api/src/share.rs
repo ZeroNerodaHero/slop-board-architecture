@@ -21,6 +21,8 @@ use crate::presence::Presence;
 use crate::profile::{self, Profile};
 use crate::{is_live, valid_name, AppState};
 
+mod about;
+
 const GEIST_BOLD: &[u8] = include_bytes!("share/Geist-Bold.ttf");
 const GEIST_SEMIBOLD: &[u8] = include_bytes!("share/Geist-SemiBold.ttf");
 const GEIST_MEDIUM: &[u8] = include_bytes!("share/Geist-Medium.ttf");
@@ -62,6 +64,8 @@ const CARD_META_OPACITY: f32 = 0.75;
 const PERSON_PATH: &str = "M4 22C4 17.5817 7.58172 14 12 14C16.4183 14 20 17.5817 20 22H18C18 18.6863 15.3137 16 12 16C8.68629 16 6 18.6863 6 22H4ZM12 13C8.685 13 6 10.315 6 7C6 3.685 8.685 1 12 1C15.315 1 18 3.685 18 7C18 10.315 15.315 13 12 13ZM12 11C14.21 11 16 9.21 16 7C16 4.79 14.21 3 12 3C9.79 3 8 4.79 8 7C8 9.21 9.79 11 12 11Z";
 const WATCH_RENDER: &str = "2";
 const ABOUT_RENDER: &str = "1";
+const PAGE_RENDER: &str = "1";
+const MONTHS: [&str; 12] = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
 const ABOUT_FILL: [u8; 3] = [0x0f, 0x11, 0x15];
 const ABOUT_PFP: f32 = 280.0;
 const ABOUT_PFP_BORDER: f32 = 6.0;
@@ -422,13 +426,23 @@ fn about_version(p: &Profile) -> String {
     fingerprint(&["about", ABOUT_RENDER, &p.name, &format!("{:?}", p.avatar), &format!("{:?}", p.offline)])
 }
 
-pub(crate) fn about_head(origin: &str, p: &Profile) -> Head {
+fn page_version(p: &Profile, layout: &str) -> String {
+    fingerprint(&["about-page", PAGE_RENDER, &p.name, &format!("{:?}", p.avatar), layout])
+}
+
+fn joined_word(joined: Option<chrono::DateTime<chrono::Utc>>) -> String {
+    use chrono::Datelike;
+    joined.map_or_else(String::new, |d| format!("{} '{:02}", MONTHS[d.month0() as usize], d.year().rem_euclid(100)))
+}
+
+pub(crate) fn about_head(origin: &str, p: &Profile, layout: Option<&str>) -> Head {
+    let version = layout.map_or_else(|| about_version(p), |l| page_version(p, l));
     Head {
         title: format!("{} · about · {SITE}", p.name),
         og_title: String::new(),
         description: String::new(),
         url: format!("{origin}/about-me/{}", p.name),
-        image: format!("{origin}/api/og/about/{}.png?v={}", p.name, about_version(p)),
+        image: format!("{origin}/api/og/about/{}.png?v={version}", p.name),
         sized: true,
         theme: None,
         image_only: true,
@@ -471,7 +485,13 @@ async fn about_card(s: &AppState, origin: &str, name: &str) -> Response {
         return head_out(&site_head(origin), HEAD_CACHE);
     }
     match profile::load_profile(&s.db, name).await {
-        Ok(p) if p.verified => head_out(&about_head(origin, &p), HEAD_CACHE),
+        Ok(p) if p.verified => match crate::about_blocks::published(s, name).await {
+            Ok(page) => head_out(&about_head(origin, &p, page.layout().as_deref()), HEAD_CACHE),
+            Err(e) => {
+                log::warn!("about card layout for {name}: {e:?}");
+                head_out(&about_head(origin, &p, None), NO_STORE)
+            }
+        },
         Ok(_) => head_out(&site_head(origin), HEAD_CACHE),
         Err(e) => {
             log::warn!("postgres: about card for {name}: {e}");
@@ -1114,6 +1134,35 @@ async fn about_image(State(s): State<AppState>, Path(file): Path<String>) -> Res
             return busy();
         }
     };
+    let page = match crate::about_blocks::published(&s, &name).await {
+        Ok(page) => page,
+        Err(e) => {
+            log::warn!("about card layout for {name}: {e:?}");
+            return busy();
+        }
+    };
+    if let Some(layout) = page.layout() {
+        let key = format!("about-page:{name}:{}", page_version(&p, &layout));
+        if let Some(png) = recall(&key) {
+            return png_out(&png);
+        }
+        let mut files = HashMap::new();
+        for id in about::wanted(page.cols, &page.blocks) {
+            if let Some(bytes) = crate::about_blocks::file_bytes(&s, &page, id).await {
+                files.insert(id, bytes);
+            }
+        }
+        let counted = page.blocks.iter().any(|b| b.kind == "stats" && about::seen(b, page.cols));
+        let (followers, streams) = if counted {
+            let followers = crate::follows::stats(&s.db, &name, None).await.map(|f| f.followers).unwrap_or(0);
+            (followers, crate::about_blocks::streams(&s, &name, &page).await.unwrap_or(0))
+        } else {
+            (0, 0)
+        };
+        let icon = if p.avatar.is_some() { profile::avatar_bytes(&s, &name).await } else { None };
+        let art = about::PageArt { cols: page.cols, joined: joined_word(page.joined), socials: page.socials, blocks: page.blocks, files, icon, name, followers, streams };
+        return draw(key, move || rasterize(&about::page_svg(&art))).await;
+    }
     let key = format!("about:{name}:{}", about_version(&p));
     if let Some(png) = recall(&key) {
         return png_out(&png);
@@ -1336,7 +1385,7 @@ mod tests {
 
     #[test]
     fn an_about_card_is_the_picture_alone() {
-        let h = about_head("https://x", &profile("making beats", "back at 9"));
+        let h = about_head("https://x", &profile("making beats", "back at 9"), None);
         assert_eq!(h.title, "bob · about · nodentity");
         assert_eq!(h.url, "https://x/about-me/bob");
         assert!(h.image.starts_with("https://x/api/og/about/bob.png?v="));
@@ -1361,6 +1410,125 @@ mod tests {
     }
 
     #[test]
+    fn a_published_layout_gets_its_own_image_version() {
+        let p = profile("", "");
+        let empty = about_head("https://x", &p, None);
+        let laid = about_head("https://x", &p, Some("[16,[{\"kind\":\"text\"}]]"));
+        let edited = about_head("https://x", &p, Some("[16,[{\"kind\":\"image\"}]]"));
+        assert!(laid.image.starts_with("https://x/api/og/about/bob.png?v="));
+        assert_ne!(laid.image, empty.image);
+        assert_ne!(laid.image, edited.image);
+        let mut avatar = profile("", "");
+        avatar.avatar = Some(3);
+        assert_ne!(about_head("https://x", &avatar, Some("[16,[{\"kind\":\"text\"}]]")).image, laid.image);
+        let html = laid.html();
+        assert!(laid.image_only && !html.contains("og:title") && !html.contains("og:description"));
+        assert!(html.contains(r#"<meta name="twitter:card" content="summary_large_image">"#));
+    }
+
+    fn block(kind: &str, col: i64, row: i64, w: i64, h: i64) -> crate::about_blocks::Block {
+        crate::about_blocks::Block { kind: kind.into(), col, row, w, h, fill: "none".into(), align: "left".into(), ..Default::default() }
+    }
+
+    fn page_art(blocks: Vec<crate::about_blocks::Block>, files: HashMap<i64, Vec<u8>>, icon: Option<Vec<u8>>) -> about::PageArt {
+        about::PageArt { cols: 16, blocks, files, icon, name: "bob".into(), followers: 1234, streams: 7, joined: "DEC '26".into(), socials: vec!["twitch".into()] }
+    }
+
+    #[test]
+    fn the_grid_spans_the_card_width() {
+        let wide = about::rect_of(&block("text", 1, 1, 16, 2), 16);
+        assert_eq!((wide.x, wide.y), (24.0, 24.0));
+        assert!((wide.x + wide.w - 1176.0).abs() < 0.01);
+        let half = about::rect_of(&block("text", 9, 3, 8, 1), 16);
+        assert!((half.x + half.w - 1176.0).abs() < 0.01);
+        assert!((half.w - (1152.0 - 8.0) / 2.0).abs() < 0.01);
+        let tight = about::rect_of(&block("text", 1, 1, 1, 1), 32);
+        assert!((tight.w - (1152.0 - 31.0 * 4.0) / 32.0).abs() < 0.01);
+        assert!(!about::seen(&block("text", 1, 40, 4, 2), 16));
+        assert!(about::seen(&block("text", 1, 1, 4, 2), 16));
+    }
+
+    #[test]
+    fn only_seen_pictures_are_fetched() {
+        let mut pic = block("image", 1, 1, 4, 4);
+        pic.file = 5;
+        let mut far = block("image", 1, 60, 4, 4);
+        far.file = 6;
+        let mut clip = block("image", 5, 1, 4, 4);
+        clip.file = 7;
+        clip.video = true;
+        let mut bg = block("text", 9, 1, 4, 2);
+        bg.fill = "image".into();
+        bg.bg = 8;
+        let mut gallery = block("gallery", 1, 5, 16, 3);
+        gallery.items = vec![crate::about_blocks::Item { file: 9, ..Default::default() }, crate::about_blocks::Item { file: 5, ..Default::default() }];
+        assert_eq!(about::wanted(16, &[pic, far, clip, bg, gallery]), vec![5, 8, 9]);
+    }
+
+    #[test]
+    fn markdown_reads_as_plain_lines() {
+        assert_eq!(about::plain("**hi** [my site](https://x.y) ~~no~~"), "hi my site no");
+        assert_eq!(about::plain("a [b"), "a [b");
+        let lines = about::wrap(medium(), "one two three four five six seven", 14.0, 80.0);
+        assert!(lines.len() > 1);
+        assert!(lines.iter().all(|l| width_in(medium(), l, 14.0) <= 80.0));
+        assert_eq!(about::wrap(medium(), "", 14.0, 80.0), vec![String::new()]);
+    }
+
+    #[test]
+    fn the_page_card_draws_the_layout_and_the_strip() {
+        let mut pic = block("image", 1, 1, 8, 6);
+        pic.file = 1;
+        let mut card = block("text", 9, 1, 8, 4);
+        card.fill = "card".into();
+        card.md = "### hi\na few words about you.".into();
+        let mut links = block("buttons", 9, 5, 4, 2);
+        links.items = vec![crate::about_blocks::Item { label: "twitch".into(), ..Default::default() }];
+        let stats = block("stats", 13, 5, 4, 3);
+        let files = HashMap::from([(1, solid_png([200, 40, 40], 64))]);
+        let art = page_art(vec![pic, card, links, stats], files, Some(solid_png([40, 200, 40], 64)));
+        let svg = about::page_svg(&art);
+        assert!(svg.contains(">hi</text>") && svg.contains(">a few words about you.</text>") && svg.contains(">twitch</text>"));
+        assert!(svg.contains(">1.2K</text>") && svg.contains(">FOLLOWERS</text>") && svg.contains(">DEC &#39;26</text>") || svg.contains(">DEC '26</text>"));
+        assert!(!svg.contains(logo_uri()) && !svg.contains(DOMAIN) && !svg.contains("url(#badge)"));
+        assert!(svg.contains("font-size=\"44\"") && svg.contains(">bob</text>"));
+        let png = rasterize(&svg).unwrap();
+        let img = image::load_from_memory_with_format(&png, ImageFormat::Png).unwrap().to_rgb8();
+        assert_eq!(img.dimensions(), (WIDTH, HEIGHT));
+        assert_eq!(img.get_pixel(200, 150).0, [200, 40, 40]);
+        let r = about::rect_of(&block("text", 9, 1, 8, 4), 16);
+        assert_eq!(img.get_pixel((r.x + r.w - 6.0) as u32, (r.y + r.h - 6.0) as u32).0, [0x18, 0x1b, 0x22]);
+        assert_eq!(img.get_pixel(76, 554).0, [40, 200, 40]);
+        assert_eq!(img.get_pixel(76, 554 - 34).0, [0x0f, 0x11, 0x15]);
+        let foot = img.get_pixel(600, HEIGHT - 2).0;
+        assert!(foot[0] < 8 && foot[2] < 10, "{foot:?}");
+        let empty = about::page_svg(&page_art(vec![block("text", 1, 1, 4, 2)], HashMap::new(), None));
+        assert!(rasterize(&empty).is_ok());
+    }
+
+    #[test]
+    fn a_page_card_survives_broken_pictures_and_odd_colors() {
+        let mut pic = block("image", 1, 1, 8, 6);
+        pic.file = 1;
+        let mut accent = block("heading", 9, 1, 8, 2);
+        accent.fill = "accent".into();
+        accent.accent = "#c43b5c".into();
+        accent.title = "<b>hey</b>".into();
+        let mut odd = block("panel", 9, 3, 8, 4);
+        odd.fill = "card".into();
+        odd.paint = "red; background:url(x)".into();
+        odd.ink = "#ffffff80".into();
+        odd.title = "panel".into();
+        odd.label = "go".into();
+        let files = HashMap::from([(1, b"not a picture".to_vec())]);
+        let svg = about::page_svg(&page_art(vec![pic, accent, odd, block("divider", 1, 8, 16, 1), block("schedule", 1, 9, 8, 4), block("sound", 9, 9, 8, 1), block("socials", 9, 10, 8, 1)], files, Some(vec![0xff, 0xd8])));
+        assert!(svg.contains("&lt;b&gt;hey&lt;/b&gt;") && !svg.contains("<b>hey"));
+        assert!(!svg.contains("url(x)"));
+        assert!(svg.contains("fill-opacity=\"0.5019608\"") || svg.contains("fill-opacity=\"0.50"));
+        assert!(rasterize(&svg).is_ok());
+    }
+
+    #[test]
     fn every_other_card_keeps_its_words() {
         let mut g = group(true);
         g.about = "girls only".into();
@@ -1378,17 +1546,17 @@ mod tests {
     #[test]
     fn the_about_image_hash_follows_the_pictures() {
         let p = profile("", "");
-        let base = about_head("https://x", &p).image;
+        let base = about_head("https://x", &p, None).image;
         assert_eq!(base.split("?v=").nth(1), Some(about_version(&p).as_str()));
         let mut bio = profile("", "");
         bio.bio = "new status".into();
-        assert_eq!(about_head("https://x", &bio).image, base);
+        assert_eq!(about_head("https://x", &bio, None).image, base);
         let mut avatar = profile("", "");
         avatar.avatar = Some(7);
-        assert_ne!(about_head("https://x", &avatar).image, base);
+        assert_ne!(about_head("https://x", &avatar, None).image, base);
         let mut offline = profile("", "");
         offline.offline = Some(9);
-        assert_ne!(about_head("https://x", &offline).image, base);
+        assert_ne!(about_head("https://x", &offline, None).image, base);
     }
 
     fn solid_png(rgb: [u8; 3], side: u32) -> Vec<u8> {
@@ -1687,7 +1855,7 @@ mod tests {
         moved.icon = Some(3);
         let pictured = watch_head("https://x", &p, Presence::Online, false, Some(&moved)).image;
         assert_ne!(pictured, worn.image);
-        assert!(!about_head("https://x", &p).image.contains(&watch_version(&p, false, Some(&moved))));
+        assert!(!about_head("https://x", &p, None).image.contains(&watch_version(&p, false, Some(&moved))));
     }
 
     #[test]

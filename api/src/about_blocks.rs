@@ -811,6 +811,63 @@ async fn answer(s: &AppState, name: &str, l: &Loaded, page: &Page) -> Result<Val
     Ok(json!({ "blocks": shown(&page.blocks), "cols": page.cols, "pcols": page.pcols, "followers": followers, "streams": streams, "joined": l.joined, "avatar": l.avatar, "socials": socials }))
 }
 
+pub(crate) fn blank(b: &Block, socials: usize) -> bool {
+    match b.kind.as_str() {
+        "text" | "quote" => b.md.trim().is_empty(),
+        "image" | "clip" | "sound" => b.file == 0,
+        "gallery" => b.items.is_empty(),
+        "buttons" => !b.items.iter().any(|i| !i.label.trim().is_empty()),
+        "socials" => socials == 0,
+        "panel" => b.title.trim().is_empty() && b.md.trim().is_empty() && b.file == 0 && b.label.trim().is_empty(),
+        _ => false,
+    }
+}
+
+pub(crate) struct Published {
+    pub(crate) cols: i64,
+    pub(crate) blocks: Vec<Block>,
+    row: Option<uuid::Uuid>,
+    have: Files,
+    pub(crate) socials: Vec<String>,
+    pub(crate) joined: Option<DateTime<Utc>>,
+}
+
+impl Published {
+    pub(crate) fn layout(&self) -> Option<String> {
+        if self.blocks.is_empty() {
+            return None;
+        }
+        serde_json::to_string(&(self.cols, &self.blocks)).ok()
+    }
+}
+
+pub(crate) async fn published(s: &AppState, name: &str) -> Result<Published, ApiError> {
+    let mut conn = s.db.acquire().await?;
+    let l = load(&mut conn, name).await?;
+    drop(conn);
+    let (_, live) = pages(s, &l).await;
+    let socials = serde_json::from_value::<crate::profile::Socials>(l.socials.clone()).unwrap_or_default();
+    let kinds: Vec<String> = socials.links.iter().filter_map(|k| serde_json::to_value(k.kind).ok().and_then(|v| v.as_str().map(str::to_owned))).collect();
+    let blocks = live.blocks.into_iter().filter(|b| !blank(b, kinds.len())).collect();
+    Ok(Published { cols: live.cols, blocks, row: l.row, have: l.have, socials: kinds, joined: l.joined })
+}
+
+pub(crate) async fn file_bytes(s: &AppState, p: &Published, id: i64) -> Option<Vec<u8>> {
+    let row = p.row?;
+    let (kind, mime) = p.have.get(&id)?;
+    if kind != "image" {
+        return None;
+    }
+    s3::get(&s.s3, &about_key(row, id, ext_of(kind, mime))).await.ok().flatten()
+}
+
+pub(crate) async fn streams(s: &AppState, name: &str, p: &Published) -> Result<i64, sqlx::Error> {
+    match (p.joined, p.row) {
+        (Some(_), Some(id)) => sqlx::query_scalar("SELECT count(*) FROM sessions WHERE user_id = $1").bind(id).fetch_one(&s.db).await,
+        _ => sqlx::query_scalar("SELECT count(*) FROM sessions WHERE name = $1").bind(name).fetch_one(&s.db).await,
+    }
+}
+
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route(
@@ -981,6 +1038,38 @@ mod tests {
 
     fn rects(blocks: &[Block]) -> Vec<(i64, i64, i64, i64)> {
         blocks.iter().map(|b| (b.col, b.row, b.w, b.h)).collect()
+    }
+
+    fn published(blocks: Vec<Block>) -> Published {
+        Published { cols: 16, blocks, row: None, have: Files::new(), socials: Vec::new(), joined: None }
+    }
+
+    #[test]
+    fn only_a_page_with_blocks_has_a_layout() {
+        assert_eq!(published(Vec::new()).layout(), None);
+        let one = published(vec![at("text", "a", 1, 1, 4, 2)]).layout().unwrap();
+        let moved = published(vec![at("text", "a", 2, 1, 4, 2)]).layout().unwrap();
+        assert_ne!(one, moved);
+        let mut wider = published(vec![at("text", "a", 1, 1, 4, 2)]);
+        wider.cols = 32;
+        assert_ne!(wider.layout().unwrap(), one);
+    }
+
+    #[test]
+    fn blank_blocks_are_left_out() {
+        assert!(blank(&block("text"), 0));
+        assert!(blank(&block("image"), 0));
+        assert!(blank(&block("socials"), 0));
+        assert!(!blank(&block("socials"), 2));
+        assert!(!blank(&block("stats"), 0));
+        let mut words = block("text");
+        words.md = "hi".into();
+        assert!(!blank(&words, 0));
+        let mut links = block("buttons");
+        links.items = vec![Item { label: " ".into(), ..Item::default() }];
+        assert!(blank(&links, 0));
+        links.items[0].label = "twitch".into();
+        assert!(!blank(&links, 0));
     }
 
     #[test]
