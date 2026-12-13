@@ -2,7 +2,7 @@ import { RiAtLine, RiBroadcastLine, RiChat3Line, RiHashtag, RiUserFollowLine } f
 import { useAtomValue } from 'jotai';
 import { type ReactNode, useEffect } from 'react';
 
-import { meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
+import { meAtom } from '@/infra/atoms/auth-atoms';
 import {
   clearNotifySettingsNote,
   loadNotifications,
@@ -12,7 +12,7 @@ import {
   setNotifySetting
 } from '@/infra/atoms/notification-atoms';
 import type { NotificationKind } from '@/infra/frames';
-import { Button } from '@/shared-components/Button';
+import { AccountGate } from '@/shared-components/user-modal/AccountGate';
 import { Checkbox, FIELDSET, SECTION_TITLE, Status } from '@/shared-components/user-modal/parts';
 import { SoundsSection } from '@/shared-components/user-modal/SoundsSection';
 import { cn } from '@/utils/cn';
@@ -56,15 +56,7 @@ export function NotificationsTab() {
     return clearNotifySettingsNote;
   }, [me]);
 
-  if (!me) {
-    return (
-      <div id="notify-nobody">
-        <Button size="sm" variant="outline" onClick={() => openAuthDialog('login')}>
-          log in for notifications
-        </Button>
-      </div>
-    );
-  }
+  if (!me) return <AccountGate tab="notifications" />;
 
   return (
     <div className="divide-y divide-primaryStroke">
