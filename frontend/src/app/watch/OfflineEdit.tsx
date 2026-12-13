@@ -13,7 +13,9 @@ import { useUpload } from '@/infra/upload';
 import { BlurredPicture } from '@/shared-components/BlurredPicture';
 import { Button } from '@/shared-components/Button';
 import { INPUT } from '@/shared-components/input';
+import { SaveTip } from '@/shared-components/SaveTip';
 import { UploadProgress } from '@/shared-components/UploadProgress';
+import { useSaveShortcut } from '@/shared-components/useSaveShortcut';
 import { useStackedWindow } from '@/shared-components/useStackedWindow';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { SECTION_TITLE } from '@/shared-components/user-modal/parts';
@@ -55,6 +57,7 @@ export function OfflineEdit({
   const hasPicture = pictureAfter(before, change);
   const left = MAX_OFFLINE_NOTE_CHARS - chars(draft.trim());
   const dirty = offlineDirty(before, change, draft);
+  const saveRef = useSaveShortcut({ dirty, busy, enabled: open, root: panel });
 
   useEffect(
     () => () => {
@@ -275,9 +278,11 @@ export function OfflineEdit({
               <span id="offline-edit-status" aria-live="polite" className="mr-auto inline-flex min-w-0 text-[13px] font-medium">
                 {error && <span className="text-decrease">{error}</span>}
               </span>
-              <Button id="offline-edit-save" size="sm" variant="primary" disabled={busy || !dirty} onClick={() => void save()}>
-                save
-              </Button>
+              <SaveTip>
+                <Button ref={saveRef} id="offline-edit-save" size="sm" variant="primary" disabled={busy || !dirty} onClick={() => void save()}>
+                  save
+                </Button>
+              </SaveTip>
             </footer>
           </div>,
           document.body

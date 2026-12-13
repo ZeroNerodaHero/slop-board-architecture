@@ -1,5 +1,5 @@
 import { useAtomValue } from 'jotai';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 import { chars } from '@/infra/atoms/chat-atoms';
 import { canEditProfileAtom, profileWelcomeAtom, profileWelcomeDraftAtom, profileWelcomeStatusAtom, saveMyWelcome, whyNotEditAtom } from '@/infra/atoms/profile-atoms';
@@ -8,7 +8,9 @@ import { store } from '@/infra/store';
 import { Button } from '@/shared-components/Button';
 import { EquesLine } from '@/shared-components/ChatPanel';
 import { INPUT } from '@/shared-components/input';
+import { SaveTip } from '@/shared-components/SaveTip';
 import { Tooltip } from '@/shared-components/Tooltip';
+import { useSaveShortcut } from '@/shared-components/useSaveShortcut';
 import { Checkbox, SECTION_TITLE, Status } from '@/shared-components/user-modal/parts';
 import { cn } from '@/utils/cn';
 
@@ -21,17 +23,14 @@ export function WelcomeEditor({ id, previewClassName }: { id: string; previewCla
   const left = MAX_WELCOME_CHARS - chars(draft.trim());
   const on = welcome?.on ?? true;
   const [at] = useState(() => Date.now());
+  const root = useRef<HTMLDivElement | null>(null);
+  const saveRef = useSaveShortcut({ dirty: draft !== (welcome?.message ?? ''), root });
 
   return (
-    <>
+    <div ref={root} className="contents">
       <div className="flex items-center justify-between gap-3">
         <label htmlFor={`${id}-on`} className="flex items-center gap-2 py-1.5 text-sm font-semibold text-textPrimary max-md:min-h-11">
-          <Checkbox
-            id={`${id}-on`}
-            checked={on}
-            disabled={!canEdit}
-            onChange={(e) => void saveMyWelcome(e.target.checked, welcome?.message ?? DEFAULT_WELCOME)}
-          />
+          <Checkbox id={`${id}-on`} checked={on} disabled={!canEdit} onChange={(e) => void saveMyWelcome(e.target.checked, welcome?.message ?? DEFAULT_WELCOME)} />
           eques welcome
         </label>
         <span id={`${id}-count`} className={cn('text-sm tabular-nums text-textTertiary', left < 20 && 'text-decrease')}>
@@ -57,9 +56,11 @@ export function WelcomeEditor({ id, previewClassName }: { id: string; previewCla
         <div className="flex items-center justify-between gap-3">
           <span className={SECTION_TITLE}>{on ? 'in your chat' : 'off: nobody sees it'}</span>
           {canEdit ? (
-            <Button id={`${id}-save`} size="sm" variant="outline" disabled={!on} onClick={() => void saveMyWelcome(on, draft)}>
-              save
-            </Button>
+            <SaveTip>
+              <Button ref={saveRef} id={`${id}-save`} size="sm" variant="outline" disabled={!on} onClick={() => void saveMyWelcome(on, draft)}>
+                save
+              </Button>
+            </SaveTip>
           ) : (
             <Tooltip content={whyNot}>
               <span
@@ -88,6 +89,6 @@ export function WelcomeEditor({ id, previewClassName }: { id: string; previewCla
           <EquesLine message={draft.trim() || DEFAULT_WELCOME} at={at} attrs={{ id: `${id}-line`, 'data-preview': true }} />
         </div>
       </div>
-    </>
+    </div>
   );
 }

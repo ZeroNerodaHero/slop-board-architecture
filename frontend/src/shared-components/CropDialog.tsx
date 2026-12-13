@@ -28,7 +28,9 @@ import { Button } from '@/shared-components/Button';
 import { Slider } from '@/shared-components/Slider';
 import { CONTROL_HEIGHT, INPUT } from '@/shared-components/input';
 import { SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet';
+import { SaveTip } from '@/shared-components/SaveTip';
 import { Tooltip } from '@/shared-components/Tooltip';
+import { useSaveShortcut } from '@/shared-components/useSaveShortcut';
 import { cn } from '@/utils/cn';
 
 const NUDGE = 0.01;
@@ -85,6 +87,7 @@ function CropBox({ request }: { request: CropRequest }) {
   const [k, setK] = useState(0);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const saveRef = useSaveShortcut({ dirty: true, busy });
   const fileRef = useRef<HTMLInputElement | null>(null);
   const fingers = useRef(new Map<number, { x: number; y: number }>());
   const pinch = useRef<{ from: Rect; span: number } | null>(null);
@@ -476,8 +479,9 @@ function CropBox({ request }: { request: CropRequest }) {
               <RiCloseLine aria-hidden size={18} />
             </Button>
           </Tooltip>
-          <Tooltip content={named ? 'save' : 'use it'}>
+          <SaveTip label={named ? 'save' : 'use it'}>
             <Button
+              ref={saveRef}
               id="crop-use"
               variant="primary"
               size="sm"
@@ -488,7 +492,7 @@ function CropBox({ request }: { request: CropRequest }) {
             >
               <RiCheckLine aria-hidden size={18} />
             </Button>
-          </Tooltip>
+          </SaveTip>
         </div>
       </div>
     </dialog>

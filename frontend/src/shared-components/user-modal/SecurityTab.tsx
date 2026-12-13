@@ -36,7 +36,9 @@ import { PasskeyUnsupported } from '@/shared-components/shield/PasskeyUnsupporte
 import { LoginPasskeys } from '@/shared-components/user-modal/LoginPasskeys';
 import { ShieldSettingsSection } from '@/shared-components/shield/ShieldSettingsSection';
 import { OAUTH_MARK_WORDS, OAuthMark } from '@/shared-components/OAuthMark';
+import { SaveTip } from '@/shared-components/SaveTip';
 import { Tooltip } from '@/shared-components/Tooltip';
+import { useSaveShortcut } from '@/shared-components/useSaveShortcut';
 import { BUTTON, Block, PasswordInput, Status } from '@/shared-components/user-modal/parts';
 import { cn } from '@/utils/cn';
 
@@ -128,6 +130,7 @@ function LoggedIn({ me }: { me: string }) {
   const warnKind = useAtomValue(logoutWarnKindAtom);
   const passkeysOn = useAtomValue(shieldPasskeysOnAtom);
   const problem = fresh ? newPasswordProblem(fresh) : null;
+  const changeRef = useSaveShortcut({ dirty: !!fresh, busy });
 
   useEffect(() => {
     clearPasswordStatus();
@@ -185,16 +188,19 @@ function LoggedIn({ me }: { me: string }) {
               describedBy="sec-new-hint"
               className="min-w-0 flex-1 basis-40"
             />
-            <Button
-              id="sec-change"
-              type="submit"
-              size="sm"
-              variant="outline"
-              className="max-md:min-h-10"
-              disabled={busy || (hasPassword && !old) || !fresh || !!problem}
-            >
-              {hasPassword ? 'change' : 'set'}
-            </Button>
+            <SaveTip label={hasPassword ? 'change' : 'set'}>
+              <Button
+                ref={changeRef}
+                id="sec-change"
+                type="submit"
+                size="sm"
+                variant="outline"
+                className="max-md:min-h-10"
+                disabled={busy || (hasPassword && !old) || !fresh || !!problem}
+              >
+                {hasPassword ? 'change' : 'set'}
+              </Button>
+            </SaveTip>
           </div>
           <Status id="sec-status" text={status} quiet />
         </form>

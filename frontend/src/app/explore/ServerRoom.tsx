@@ -127,7 +127,7 @@ import { clickInput, type Upload, useUpload } from '@/infra/upload';
 import { useTabTitle } from '@/infra/use-tab-title';
 import { drawerPlace, voiceAfterRename } from '@/infra/voice-call';
 import { Badge } from '@/shared-components/Badge';
-import { Button, buttonClassName } from '@/shared-components/Button';
+import { Button, buttonClassName, PRESS } from '@/shared-components/Button';
 import { type ChatSearch, SearchField, SearchFilters, useChatSearch } from '@/shared-components/ChatSearch';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { GroupShieldSection } from '@/shared-components/shield/GroupShieldSection';
@@ -166,7 +166,9 @@ import { Bone, Skeleton } from '@/shared-components/Skeleton';
 import { ChatSkeleton } from '@/shared-components/ChatSkeleton';
 import { SwipeDrawer } from '@/shared-components/SwipeDrawer';
 import { FavoriteButton } from '@/shared-components/FavoriteButton';
+import { SaveTip } from '@/shared-components/SaveTip';
 import { Tooltip } from '@/shared-components/Tooltip';
+import { useSaveShortcut } from '@/shared-components/useSaveShortcut';
 import { UploadProgress } from '@/shared-components/UploadProgress';
 import { useHeardUid, VoiceLevel } from '@/shared-components/VoiceLevel';
 import { TypeToConfirm } from '@/shared-components/TypeToConfirm';
@@ -1664,6 +1666,7 @@ function ChannelDialog({
   const ok = isValidName(clean) && fault === '' && (!editing || renamed || reworded);
   const voice = editing ? isVoice(editing) : kind === 'voice';
   const id = editing ? 'channel-edit' : voice ? 'voice-make' : 'channel-make';
+  const submitRef = useSaveShortcut({ dirty: renamed || reworded, busy: sending, enabled: editing !== undefined });
 
   useLayoutEffect(() => {
     const dialog = dialogRef.current;
@@ -1771,9 +1774,17 @@ function ChannelDialog({
           <button type="button" className="text-sm text-textTertiary" onClick={close}>
             cancel
           </button>
-          <Button id={`${id}-submit`} type="submit" variant="primary" className="px-4 py-2" disabled={!ok || sending}>
-            {editing ? (sending ? 'saving…' : 'save') : sending ? 'adding…' : 'add it'}
-          </Button>
+          {editing ? (
+            <SaveTip>
+              <Button ref={submitRef} id={`${id}-submit`} type="submit" variant="primary" className="px-4 py-2" disabled={!ok || sending}>
+                {sending ? 'saving…' : 'save'}
+              </Button>
+            </SaveTip>
+          ) : (
+            <Button id={`${id}-submit`} type="submit" variant="primary" className="px-4 py-2" disabled={!ok || sending}>
+              {sending ? 'adding…' : 'add it'}
+            </Button>
+          )}
         </div>
       </form>
     </dialog>,
@@ -2615,10 +2626,12 @@ function PicturesSection({ server, room, draft, pictures }: ManageProps & { draf
   );
 }
 
+const TEXT_SAVE = 'text-sm font-semibold text-primaryBlue transition-transform duration-100';
 const COLOR_ROW_LABEL = 'w-20 shrink-0 text-sm text-textSecondary max-md:w-full';
 
 function ColorSection({ server, room, run, draft }: ManageProps & { draft: ColorDraft }) {
   const { color, ink, changed } = draft;
+  const saveRef = useSaveShortcut({ dirty: changed });
   return (
     <Section id="manage-color" title="color">
       <div className="flex items-center gap-3">
@@ -2648,9 +2661,11 @@ function ColorSection({ server, room, run, draft }: ManageProps & { draft: Color
           <GroupTextPick id="group-text-color" value={ink} background={color} onChange={(hex) => draft.pick({ ink: hex })} />
         </div>
         <div className="flex justify-end">
-          <Button id="group-color-save" size="sm" variant="outline" type="submit" disabled={!changed}>
-            save
-          </Button>
+          <SaveTip>
+            <Button ref={saveRef} id="group-color-save" size="sm" variant="outline" type="submit" disabled={!changed}>
+              save
+            </Button>
+          </SaveTip>
         </div>
       </form>
     </Section>
@@ -2670,6 +2685,7 @@ function NameSection({ server, room, run }: ManageProps) {
   const [now] = useState(() => Date.now());
   const name = draft.base === saved ? draft.text : saved;
   const wait = renameWait(room.renamed_at, Math.max(now, (room.renamed_at ?? 0) * 1000));
+  const saveRef = useSaveShortcut({ dirty: name.trim() !== saved, enabled: wait === 0 });
   return (
     <Section id="manage-name" title="name">
       <form
@@ -2693,9 +2709,11 @@ function NameSection({ server, room, run }: ManageProps) {
             {renameWords(wait)}
           </span>
         ) : (
-          <button id="group-name-save" type="submit" className="text-sm font-semibold text-primaryBlue">
-            save
-          </button>
+          <SaveTip>
+            <button ref={saveRef} id="group-name-save" type="submit" className={cn(TEXT_SAVE, PRESS)}>
+              save
+            </button>
+          </SaveTip>
         )}
       </form>
     </Section>
@@ -2705,6 +2723,7 @@ function NameSection({ server, room, run }: ManageProps) {
 function AboutSection({ server, room, run }: ManageProps) {
   const [draft, setDraft] = useState({ base: room.about, text: room.about });
   const about = draft.base === room.about ? draft.text : room.about;
+  const saveRef = useSaveShortcut({ dirty: about.trim() !== room.about.trim() });
   return (
     <Section title="about">
       <form
@@ -2722,9 +2741,11 @@ function AboutSection({ server, room, run }: ManageProps) {
           aria-label="about"
           className={cn(INPUT, 'min-w-0 flex-1')}
         />
-        <button type="submit" className="text-sm font-semibold text-primaryBlue">
-          save
-        </button>
+        <SaveTip>
+          <button ref={saveRef} type="submit" className={cn(TEXT_SAVE, PRESS)}>
+            save
+          </button>
+        </SaveTip>
       </form>
     </Section>
   );
@@ -2734,6 +2755,7 @@ function TabTitleSection({ server, room, run }: ManageProps) {
   const saved = room.tab_title ?? '';
   const [draft, setDraft] = useState({ base: saved, text: saved });
   const tabTitle = draft.base === saved ? draft.text : saved;
+  const saveRef = useSaveShortcut({ dirty: tabTitle.trim() !== saved.trim() });
   return (
     <Section id="manage-tab-title" title="tab title">
       <form
@@ -2752,9 +2774,11 @@ function TabTitleSection({ server, room, run }: ManageProps) {
           aria-label="tab title"
           className={cn(INPUT, 'min-w-0 flex-1')}
         />
-        <button type="submit" className="text-sm font-semibold text-primaryBlue">
-          save
-        </button>
+        <SaveTip>
+          <button ref={saveRef} type="submit" className={cn(TEXT_SAVE, PRESS)}>
+            save
+          </button>
+        </SaveTip>
       </form>
     </Section>
   );
@@ -3237,6 +3261,14 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
     return { from: item.name, name: item.name, roles: keptTo(room, item.name).map((role) => role.id), cooldown: item.cooldown ?? 0 };
   }
 
+  const openItem = open ? byName.get(open.from) : undefined;
+  const openWas = openItem ? draftOf(openItem) : null;
+  const channelDirty =
+    !!open &&
+    !!openWas &&
+    (cleanName(open.name) !== open.from || open.cooldown !== openWas.cooldown || [...open.roles].sort().join(' ') !== [...openWas.roles].sort().join(' '));
+  const channelSaveRef = useSaveShortcut({ dirty: channelDirty, busy: saving, enabled: !!open });
+
   async function add(kind: ChannelKind) {
     setAdding(true);
     try {
@@ -3434,9 +3466,11 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
                 <Button id="channel-cancel" size="sm" onClick={() => setDraft(null)}>
                   cancel
                 </Button>
-                <Button id="channel-save" type="submit" size="sm" variant="primary" className="text-white" disabled={!ok || saving}>
-                  save
-                </Button>
+                <SaveTip>
+                  <Button ref={channelSaveRef} id="channel-save" type="submit" size="sm" variant="primary" className="text-white" disabled={!ok || saving}>
+                    save
+                  </Button>
+                </SaveTip>
               </div>
             </div>
           </form>
@@ -3591,6 +3625,14 @@ function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLEle
   const editing = open !== null || ownerDraft !== null;
   const was = useRef(editing);
   const scroller = () => head?.closest<HTMLElement>('[role="tabpanel"]') ?? null;
+  const roleDirty =
+    !!open &&
+    !!openRole &&
+    (open.name.trim() !== openRole.name ||
+      open.color.toLowerCase() !== openRole.color.toLowerCase() ||
+      open.cooldown !== (openRole.cooldown ?? 0) ||
+      POWERS.some((power) => (open.perms[power.key] === true) !== (openRole.perms[power.key] === true)));
+  const saveRef = useSaveShortcut({ dirty: ownerDraft !== null ? ownerDraft.trim() !== ownerRole : roleDirty, enabled: editing });
 
   function drill(from: string) {
     drilled.current = drillIn(scroller(), from);
@@ -3688,9 +3730,11 @@ function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLEle
       <Button id={cancelId} size="sm" onClick={back}>
         cancel
       </Button>
-      <Button id={saveId} type="submit" size="sm" variant="primary" className="text-white" disabled={!canSave}>
-        save
-      </Button>
+      <SaveTip>
+        <Button ref={saveRef} id={saveId} type="submit" size="sm" variant="primary" className="text-white" disabled={!canSave}>
+          save
+        </Button>
+      </SaveTip>
     </div>
   );
 

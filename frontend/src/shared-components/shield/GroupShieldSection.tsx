@@ -81,7 +81,15 @@ export function GroupShieldSection({ server, room }: { server: string; room: Gro
         </p>
       )}
       {step === 'ask' && (
-        <ConfirmDialog id="group-shield-confirm" title="make this group private?" message="it can't go public again." yes="next" no="cancel" onYes={() => setStep('keepers')} onNo={close} />
+        <ConfirmDialog
+          id="group-shield-confirm"
+          title="make this group private?"
+          message="it can't go public again."
+          yes="next"
+          no="cancel"
+          onYes={() => setStep('keepers')}
+          onNo={close}
+        />
       )}
       {step === 'keepers' && (
         <ConfirmDialog
@@ -92,6 +100,8 @@ export function GroupShieldSection({ server, room }: { server: string; room: Gro
           stayOpen
           busy={busy}
           error={error}
+          saves={!!shield}
+          dirty={!!shield && (picked.length !== shield.keepers.length || picked.some((name) => !shield.keepers.includes(name)))}
           onYes={() => void (shield ? saveKeepers() : flip())}
           onNo={close}
         >

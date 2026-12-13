@@ -6,6 +6,8 @@ import { TOOL } from '@/shared-components/about/BlockTools';
 import { Button } from '@/shared-components/Button';
 import { TextNotice } from '@/shared-components/NoticeDialog';
 import { MODAL_BODY, SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet';
+import { SaveTip } from '@/shared-components/SaveTip';
+import { useSaveShortcut } from '@/shared-components/useSaveShortcut';
 import { cn } from '@/utils/cn';
 
 const FOOT = 'mt-6 flex items-center justify-end';
@@ -26,6 +28,8 @@ interface ConfirmDialogProps {
   alone?: boolean;
   busy?: boolean;
   error?: string;
+  saves?: boolean;
+  dirty?: boolean;
   onYes: () => void;
   onNo: () => void;
 }
@@ -60,10 +64,14 @@ function ConfirmBox({
   alone = false,
   busy = false,
   error,
+  saves = false,
+  dirty = true,
   onYes,
   onNo
 }: ConfirmDialogProps) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const yesRef = useSaveShortcut({ dirty, busy, enabled: saves && stayOpen && !alone });
+  const yesTip = (button: ReactNode) => (saves ? <SaveTip label={yes}>{button}</SaveTip> : button);
   const saidYes = useRef(false);
   const pressedBackdrop = useRef(false);
   const [closedError, setClosedError] = useState('');
@@ -158,21 +166,23 @@ function ConfirmBox({
                 {no}
               </Button>
             )}
-            {closable ? (
-              <Button id={`${id}-yes`} size="sm" variant={yesVariant} className="relative" disabled={busy} aria-busy={busy} onClick={onYes}>
-                <span className={cn(busy && 'invisible')}>{yes}</span>
-                {busy && (
-                  <span className="absolute inset-0 flex items-center justify-center">
-                    <RiLoader4Line aria-hidden size={14} className="motion-safe:animate-spin" />
-                  </span>
+            {closable
+              ? yesTip(
+                  <Button ref={yesRef} id={`${id}-yes`} size="sm" variant={yesVariant} className="relative" disabled={busy} aria-busy={busy} onClick={onYes}>
+                    <span className={cn(busy && 'invisible')}>{yes}</span>
+                    {busy && (
+                      <span className="absolute inset-0 flex items-center justify-center">
+                        <RiLoader4Line aria-hidden size={14} className="motion-safe:animate-spin" />
+                      </span>
+                    )}
+                  </Button>
+                )
+              : yesTip(
+                  <Button ref={yesRef} id={`${id}-yes`} size="sm" variant={yesVariant} className="gap-1.5" disabled={busy} aria-busy={busy} onClick={onYes}>
+                    {busy && <RiLoader4Line aria-hidden size={14} className="motion-safe:animate-spin" />}
+                    {yes}
+                  </Button>
                 )}
-              </Button>
-            ) : (
-              <Button id={`${id}-yes`} size="sm" variant={yesVariant} className="gap-1.5" disabled={busy} aria-busy={busy} onClick={onYes}>
-                {busy && <RiLoader4Line aria-hidden size={14} className="motion-safe:animate-spin" />}
-                {yes}
-              </Button>
-            )}
           </span>
         </div>
       ) : (

@@ -9,7 +9,9 @@ import { Avatar } from '@/shared-components/Avatar';
 import { Button } from '@/shared-components/Button';
 import { GeneratedAvatar } from '@/shared-components/GeneratedAvatar';
 import { SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet';
+import { SaveTip } from '@/shared-components/SaveTip';
 import { UploadProgress } from '@/shared-components/UploadProgress';
+import { useSaveShortcut } from '@/shared-components/useSaveShortcut';
 import { cn } from '@/utils/cn';
 
 interface AvatarDialogProps {
@@ -50,6 +52,7 @@ function AvatarBox({ name, version, custom, onClose }: AvatarDialogProps) {
   const [busy, setBusy] = useState(false);
   const up = useUpload();
   const plan = avatarSaveOf(version, custom, choice, fresh?.blob ?? null);
+  const saveRef = useSaveShortcut({ dirty: plan.kind !== 'none', busy });
   const hasYours = fresh !== null || custom !== null;
 
   useLayoutEffect(() => {
@@ -201,9 +204,11 @@ function AvatarBox({ name, version, custom, onClose }: AvatarDialogProps) {
         <Button id="avatar-dialog-cancel" size="sm" disabled={busy} onClick={close}>
           cancel
         </Button>
-        <Button id="avatar-dialog-save" size="sm" variant="primary" disabled={plan.kind === 'none' || busy} aria-busy={busy} onClick={() => void save()}>
-          save
-        </Button>
+        <SaveTip>
+          <Button ref={saveRef} id="avatar-dialog-save" size="sm" variant="primary" disabled={plan.kind === 'none' || busy} aria-busy={busy} onClick={() => void save()}>
+            save
+          </Button>
+        </SaveTip>
       </div>
     </dialog>
   );
