@@ -978,6 +978,7 @@ async fn push_loop(app: App, token: String) {
         let pages = app.pages.get().await;
         let body = json!({
             "sent_at": sent_at,
+            "box": std::env::var("MACHINE_NAME").ok().filter(|n| !n.trim().is_empty()),
             "link": link,
             "agent": { "build": app.cfg.build, "up_secs": app.started.elapsed().as_secs(), "every_secs": app.cfg.every.as_secs(), "keep": app.cfg.keep, "pages": pages },
             "samples": samples,

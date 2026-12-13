@@ -19,7 +19,7 @@ const SUB: usize = 1 << SUB_BITS;
 pub(crate) const BUCKETS: usize = 240;
 const MAX_KEYS: usize = 500;
 const MAX_NAME: usize = 200;
-const MAX_LINES: usize = 400;
+pub(crate) const MAX_LINES: usize = 400;
 const PORT: u16 = 9300;
 const KEEP_FAULTS: usize = 100;
 const MAX_NOTE: usize = 300;
@@ -110,6 +110,13 @@ pub(crate) fn dir_of(kind: &str, dir: &str) -> &'static str {
         "out" => "out",
         "inter" => "inter",
         _ => default_dir(kind).as_str(),
+    }
+}
+
+pub(crate) fn service_of(src: &str) -> &str {
+    match src.rsplit_once('-') {
+        Some((service, n)) if !service.is_empty() && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => service,
+        _ => src,
     }
 }
 
@@ -1047,21 +1054,37 @@ struct Line {
 pub(crate) struct History {
     lines: BTreeMap<String, Line>,
     since: Option<i64>,
+    #[serde(rename = "refused")]
     dropped: u64,
 }
 
 impl History {
     pub(crate) fn add(&mut self, at: i64, rows: &[Timing]) {
         self.since.get_or_insert(at);
+        let mut sample: BTreeMap<String, (Line, Agg)> = BTreeMap::new();
         for r in rows.iter().filter(|r| r.active()) {
-            let key = r.key();
-            if !self.lines.contains_key(&key) && self.lines.len() >= MAX_LINES {
+            let src = service_of(&r.src);
+            let key = format!("{src}\u{1f}{}", r.local_key());
+            let agg = Agg::of(r);
+            match sample.get_mut(&key) {
+                Some((_, a)) => {
+                    let open = a.open + agg.open;
+                    a.merge(&agg);
+                    a.open = open;
+                }
+                None => {
+                    let line = Line { kind: r.kind.clone(), method: r.method.clone(), name: r.name.clone(), src: src.to_owned(), dir: dir_of(&r.kind, &r.dir).to_owned(), tiers: vec![] };
+                    sample.insert(key, (line, agg));
+                }
+            }
+        }
+        for (key, (fresh, agg)) in sample {
+            if !self.lines.contains_key(&key) && self.lines.len() >= MAX_LINES && !self.evict_stalest(at) {
                 self.dropped += 1;
                 continue;
             }
-            let line = self.lines.entry(key).or_insert_with(|| Line { kind: r.kind.clone(), method: r.method.clone(), name: r.name.clone(), src: r.src.clone(), dir: dir_of(&r.kind, &r.dir).to_owned(), tiers: vec![] });
+            let line = self.lines.entry(key).or_insert(fresh);
             line.tiers.resize_with(TIERS.len(), VecDeque::new);
-            let agg = Agg::of(r);
             for (tier, (_, width, keep)) in line.tiers.iter_mut().zip(TIERS) {
                 let start = at - at.rem_euclid(width);
                 match tier.back_mut() {
@@ -1085,6 +1108,16 @@ impl History {
             }
         }
         self.lines.retain(|_, l| l.tiers.iter().any(|t| !t.is_empty()));
+    }
+
+    fn evict_stalest(&mut self, at: i64) -> bool {
+        let seen = |l: &Line| l.tiers.iter().filter_map(|t| t.back().map(|(s, _)| *s)).max().unwrap_or(i64::MIN);
+        let now = at - at.rem_euclid(TIERS[0].1);
+        let Some(key) = self.lines.iter().filter(|(_, l)| seen(l) < now).min_by_key(|(_, l)| seen(l)).map(|(k, _)| k.clone()) else {
+            return false;
+        };
+        self.lines.remove(&key);
+        true
     }
 
     pub(crate) fn dropped(&self) -> u64 {
@@ -1320,6 +1353,32 @@ mod tests {
         assert_eq!(d["sum"], json!([20.0, 120.0]));
         h.add(1_000_000 + 8 * 86400, &[]);
         assert!(h.lines.is_empty());
+    }
+
+    #[test]
+    fn replicas_fold_into_one_line_per_route() {
+        let mut h = History::default();
+        let t = |src: &str, open: u64| Timing { kind: "http".into(), method: "PUT".into(), name: "/api/groups/{group}/primary".into(), src: src.into(), n: 1, sum_us: 1000, max_us: 1000, open, b: vec![(bucket(1000) as u16, 1)], ..Default::default() };
+        h.add(1_000_020, &[t("api", 1), t("api-2", 2), t("api-3", 0)]);
+        let (rows, _) = h.table(0, 1_000_030, "box");
+        assert_eq!(rows.len(), 1);
+        assert_eq!((rows[0]["src"].as_str(), rows[0]["n"].as_u64(), rows[0]["open"].as_u64()), (Some("api"), Some(3), Some(3)));
+        assert_eq!((service_of("api-12"), service_of("api"), service_of("chat-x"), service_of("-2")), ("api", "api", "chat-x", "-2"));
+    }
+
+    #[test]
+    fn a_full_table_makes_room_by_dropping_the_stalest_line() {
+        let mut h = History::default();
+        let t = |name: String| Timing { kind: "http".into(), method: "GET".into(), name, src: "api".into(), n: 1, ..Default::default() };
+        h.add(1_000_020, &(0..MAX_LINES).map(|i| t(format!("/busy/{i}"))).collect::<Vec<_>>());
+        h.add(1_000_030, &[t("/one/more/now".into())]);
+        assert_eq!((h.lines.len(), h.dropped()), (MAX_LINES, 1), "every line seen this minute stays");
+        h.add(1_000_200, &[t("/api/groups/{group}/favorite".into())]);
+        assert_eq!((h.lines.len(), h.dropped()), (MAX_LINES, 1));
+        let (rows, _) = h.table(0, 1_000_210, "box");
+        assert!(rows.iter().any(|r| r["name"] == "/api/groups/{group}/favorite"), "a quiet route gets a line");
+        let back: History = serde_json::from_str(r#"{"dropped": 748752}"#).unwrap();
+        assert_eq!(back.dropped(), 0, "the old count is not carried over");
     }
 
     #[test]
