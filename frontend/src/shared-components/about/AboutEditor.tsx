@@ -1516,7 +1516,7 @@ export function AboutEditor({
           aria-hidden
           id="about-lifted"
           style={{ width: lifted.w, height: lifted.h }}
-          className="pointer-events-none fixed inset-auto left-0 top-0 m-0 overflow-hidden rounded-card border border-primaryBlue bg-background p-0 opacity-60"
+          className="pointer-events-none fixed inset-auto left-0 top-0 m-0 overflow-hidden rounded-card border border-primaryBlue bg-background p-0 opacity-60 will-change-transform"
         >
           {scale === 1 ? (
             <BlockView b={lifted.block} name={name} meta={meta} edit />

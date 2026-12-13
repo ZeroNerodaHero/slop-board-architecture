@@ -190,7 +190,7 @@ function sameBand(a: BandProps, b: BandProps): boolean {
     a.id === b.id &&
     a.g.pitch === b.g.pitch &&
     a.g.cols === b.g.cols &&
-    a.g.rows === b.g.rows &&
+    Math.min(a.base, a.g.rows) === Math.min(b.base, b.g.rows) &&
     a.band.y === b.band.y &&
     a.band.h === b.band.h &&
     a.base === b.base &&
