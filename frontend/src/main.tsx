@@ -15,6 +15,7 @@ import { queryClient } from '@/infra/query-client';
 import { installReporting, report } from '@/infra/report';
 import { inTauri } from '@/infra/update-check';
 import { router } from '@/router';
+import { installSaveShortcut } from '@/shared-components/useSaveShortcut';
 
 import '@/infra/atoms/home-atoms';
 import '@/app/globals.css';
@@ -37,6 +38,8 @@ startEvents();
 installPrefetch();
 
 installMobileKeyboard();
+
+installSaveShortcut();
 
 if (inTauri()) installDesktopLogin((path) => void router.navigate(path, { replace: true }));
 
