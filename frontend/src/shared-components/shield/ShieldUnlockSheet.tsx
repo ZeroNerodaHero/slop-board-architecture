@@ -25,6 +25,9 @@ import { PasskeyUnsupported } from '@/shared-components/shield/PasskeyUnsupporte
 import { WordsUnlock } from '@/shared-components/shield/WordsUnlock';
 import { cn } from '@/utils/cn';
 
+const PHONE_SHEET = 'max-md:open:flex max-md:flex-col max-md:h-[33rem]';
+const PHONE_BODY = 'max-md:min-h-0 max-md:flex-1 max-md:justify-end';
+
 const LinkReceiver = lazy(() => import('@/shared-components/shield/LinkReceiver').then((m) => ({ default: m.LinkReceiver })));
 
 export function ShieldUnlockSheet() {
@@ -155,7 +158,11 @@ function Sheet() {
         tried.current = null;
         closeUnlockSheet();
       }}
-      className={cn('m-auto w-[min(27rem,calc(100vw-3rem))] md:rounded-panel border border-primaryStroke bg-backgroundSecondary p-5 text-base text-textPrimary backdrop:bg-black/60', SHEET_DIALOG)}
+      className={cn(
+        'm-auto w-[min(27rem,calc(100vw-3rem))] md:rounded-panel border border-primaryStroke bg-backgroundSecondary p-5 text-base text-textPrimary backdrop:bg-black/60',
+        SHEET_DIALOG,
+        PHONE_SHEET
+      )}
     >
       <SheetGrab onDismiss={close} />
       <h2 id="shield-unlock-title" className="flex items-center gap-2 border-l-4 border-primaryBlue pl-3 pr-10 text-xl font-semibold leading-tight">
@@ -166,7 +173,7 @@ function Sheet() {
         <RiCloseLine size={14} aria-hidden />
       </button>
       {scanning ? (
-        <div className="mt-4 flex flex-col gap-2">
+        <div className={cn('mt-4 flex flex-col gap-2', PHONE_BODY)}>
           <Suspense fallback={null}>
             <LinkReceiver entry={null} onDone={closeUnlockSheet} />
           </Suspense>
@@ -177,7 +184,7 @@ function Sheet() {
           )}
         </div>
       ) : nudge ? (
-        <div className="mt-4 flex flex-col gap-2">
+        <div className={cn('mt-4 flex flex-col gap-2', PHONE_BODY)}>
           <Button id="shield-nudge-on" data-first variant="primary" className="w-full max-md:min-h-12" disabled={nudge === 'busy'} onClick={() => void turnOn()}>
             turn on passkey unlock
           </Button>
@@ -198,7 +205,7 @@ function Sheet() {
           )}
         </div>
       ) : (
-        <div className="mt-4 flex flex-col gap-2">
+        <div className={cn('mt-4 flex flex-col gap-2', PHONE_BODY)}>
           {options.map((option) => {
             if (option !== 'words') return null;
             const centered = view === 'passkey' && !words;
@@ -232,9 +239,9 @@ function Sheet() {
               </Button>
             );
             return (
-              <div key={option} id="shield-sheet-words-slot" className="grid">
+              <div key={option} id="shield-sheet-words-slot" className="grid max-md:flex-1">
                 <div
-                  className={cn('col-start-1 row-start-1 flex min-w-0 flex-col gap-2', centered && 'invisible')}
+                  className={cn('col-start-1 row-start-1 flex min-w-0 flex-col gap-2 max-md:justify-end', centered && 'invisible')}
                   inert={centered || undefined}
                   aria-hidden={centered || undefined}
                 >
@@ -250,8 +257,10 @@ function Sheet() {
                   />
                 </div>
                 {centered && (
-                  <div className="col-start-1 row-start-1 flex min-w-0 flex-col items-center gap-4 self-center">
-                    <FaceIdHero />
+                  <div className="col-start-1 row-start-1 flex min-w-0 flex-col items-center gap-4 self-center max-md:self-stretch">
+                    <div id="shield-sheet-hero" className="flex items-center justify-center max-md:flex-1">
+                      <FaceIdHero />
+                    </div>
                     <div className="flex w-full flex-col items-center gap-1">
                       <div className="flex w-full flex-col gap-2">
                         {passkey}

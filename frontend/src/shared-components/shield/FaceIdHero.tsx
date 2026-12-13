@@ -2,7 +2,7 @@ import { RiFingerprintLine } from '@remixicon/react';
 
 import { cn } from '@/utils/cn';
 
-const CORNER = 'absolute size-5 border-current';
+const CORNER = 'absolute size-5 border-current max-md:size-8';
 const CORNERS = [
   'left-0 top-0 rounded-tl-[min(var(--r-control),10px)] border-l-[3px] border-t-[3px]',
   'right-0 top-0 rounded-tr-[min(var(--r-control),10px)] border-r-[3px] border-t-[3px]',
@@ -12,11 +12,11 @@ const CORNERS = [
 
 export function FaceIdHero({ className }: { className?: string }) {
   return (
-    <span aria-hidden className={cn('relative flex size-[72px] shrink-0 items-center justify-center text-primaryBlue', className)}>
+    <span aria-hidden className={cn('relative flex size-[72px] shrink-0 items-center justify-center text-primaryBlue max-md:size-32', className)}>
       {CORNERS.map((corner) => (
         <span key={corner} className={cn(CORNER, corner)} />
       ))}
-      <RiFingerprintLine size={40} />
+      <RiFingerprintLine size={40} className="max-md:size-[72px]" />
     </span>
   );
 }
