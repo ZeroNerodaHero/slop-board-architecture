@@ -38,7 +38,6 @@ const BOW: &str = "#c8143a";
 pub(crate) const SITE: &str = "nodentity";
 const DOMAIN: &str = "nodentity.xyz";
 const SITE_DESCRIPTION: &str = "A less-than-anonymous modern day Mongolian basket weaving forum.";
-const ABOUT_CTA: &str = "links and more on nodentity";
 const SITE_MARK: &str = "join, no account needed";
 const GROUP_RENDER: &str = "6";
 const CARD_BANNER: f32 = 340.0;
@@ -62,6 +61,16 @@ const CARD_ABOUT_LINE: f32 = 1.3;
 const CARD_META_OPACITY: f32 = 0.75;
 const PERSON_PATH: &str = "M4 22C4 17.5817 7.58172 14 12 14C16.4183 14 20 17.5817 20 22H18C18 18.6863 15.3137 16 12 16C8.68629 16 6 18.6863 6 22H4ZM12 13C8.685 13 6 10.315 6 7C6 3.685 8.685 1 12 1C15.315 1 18 3.685 18 7C18 10.315 15.315 13 12 13ZM12 11C14.21 11 16 9.21 16 7C16 4.79 14.21 3 12 3C9.79 3 8 4.79 8 7C8 9.21 9.79 11 12 11Z";
 const WATCH_RENDER: &str = "2";
+const ABOUT_RENDER: &str = "2";
+const ABOUT_FILL: [u8; 3] = [0x0f, 0x11, 0x15];
+const ABOUT_PFP: f32 = 280.0;
+const ABOUT_PFP_BORDER: f32 = 6.0;
+const ABOUT_PFP_Y: f32 = 280.0;
+const ABOUT_NAME_SIZE: f32 = 64.0;
+const ABOUT_NAME_MIN: f32 = 40.0;
+const ABOUT_NAME_BOTTOM: f32 = 56.0;
+const ABOUT_FADE: f32 = 0.4;
+const ABOUT_FADE_OPACITY: f32 = 0.55;
 const LOGO_SIDE: f32 = 72.0;
 const LOGO_TOP: f32 = 44.0;
 const BADGE_SIDE: f32 = 44.0;
@@ -70,7 +79,6 @@ const BADGE_MARK_TEXT: f32 = 28.0;
 const BADGE_PAD: f32 = 11.0;
 const BADGE_RADIUS: f32 = 8.0;
 const BADGE_GAP: f32 = 32.0;
-const DESCRIPTION_MAX: usize = 160;
 const ABOUT_MAX: usize = 150;
 const CARD_VERSION: &str = "1";
 pub(crate) const WIDTH: u32 = 1200;
@@ -125,16 +133,6 @@ pub(crate) fn clip(text: &str, max: usize) -> String {
     }
     let cut: String = flat.chars().take(max - 1).collect();
     format!("{}…", cut.trim_end())
-}
-
-pub(crate) fn invite(lead: &str, cta: &str) -> String {
-    let room = DESCRIPTION_MAX.saturating_sub(cta.chars().count() + 3).min(ABOUT_MAX);
-    let lead = clip(lead, room);
-    if lead.is_empty() {
-        cta.to_owned()
-    } else {
-        format!("{lead} · {cta}")
-    }
 }
 
 fn fingerprint(parts: &[&str]) -> String {
@@ -242,10 +240,30 @@ pub(crate) struct Head {
     pub(crate) image: String,
     pub(crate) sized: bool,
     pub(crate) theme: Option<String>,
+    pub(crate) image_only: bool,
 }
 
 impl Head {
+    fn image_only_html(&self) -> String {
+        let (title, url, image) = (attr(&self.title), attr(&self.url), attr(&self.image));
+        let mut h = format!(
+            "<title>{title}</title>\n\
+             <link rel=\"canonical\" href=\"{url}\">\n\
+             <meta property=\"og:type\" content=\"website\">\n\
+             <meta property=\"og:url\" content=\"{url}\">\n\
+             <meta property=\"og:image\" content=\"{image}\">\n"
+        );
+        if self.sized {
+            h.push_str(&format!("<meta property=\"og:image:width\" content=\"{WIDTH}\">\n<meta property=\"og:image:height\" content=\"{HEIGHT}\">\n"));
+        }
+        h.push_str(&format!("<meta name=\"twitter:card\" content=\"summary_large_image\">\n<meta name=\"twitter:image\" content=\"{image}\">\n"));
+        h
+    }
+
     pub(crate) fn html(&self) -> String {
+        if self.image_only {
+            return self.image_only_html();
+        }
         let (title, og_title, description, url, image) = (attr(&self.title), attr(&self.og_title), attr(&self.description), attr(&self.url), attr(&self.image));
         let mut h = format!(
             "<title>{title}</title>\n\
@@ -284,6 +302,7 @@ pub(crate) fn site_head(origin: &str) -> Head {
         image: format!("{origin}/api/og/site.png?v={}", fingerprint(&[])),
         sized: true,
         theme: None,
+        image_only: false,
     }
 }
 
@@ -353,6 +372,7 @@ pub(crate) fn group_head(origin: &str, card: Option<&GroupCard>) -> Head {
         image: format!("{origin}/api/og/groups/{}.png?v={}", card.slug, card.version()),
         sized: true,
         theme: hex_color(&card.color),
+        image_only: false,
     }
 }
 
@@ -394,19 +414,29 @@ pub(crate) fn watch_head(origin: &str, p: &Profile, presence: Presence, live_thu
         image,
         sized: !thumb,
         theme: None,
+        image_only: false,
     }
 }
 
-pub(crate) fn about_head(origin: &str, p: &Profile, badge: Option<&Badge>) -> Head {
-    let og_title = format!("{} · about", p.name);
+fn about_version(p: &Profile) -> String {
+    let tint = css(about_tint(&p.name));
+    fingerprint(&["about", ABOUT_RENDER, &p.name, &format!("{:?}", p.avatar), &format!("offline:{:?}", p.offline), &format!("tint:{tint}")])
+}
+
+fn about_tint(name: &str) -> [u8; 3] {
+    name_color(name)
+}
+
+pub(crate) fn about_head(origin: &str, p: &Profile) -> Head {
     Head {
-        title: format!("{og_title} · {SITE}"),
-        description: invite(&p.bio, ABOUT_CTA),
+        title: format!("{} · about · {SITE}", p.name),
+        og_title: String::new(),
+        description: String::new(),
         url: format!("{origin}/about-me/{}", p.name),
-        image: format!("{origin}/api/og/watch/{}.png?v={}", p.name, watch_version(p, false, badge)),
-        og_title,
+        image: format!("{origin}/api/og/about/{}.png?v={}", p.name, about_version(p)),
         sized: true,
         theme: None,
+        image_only: true,
     }
 }
 
@@ -446,10 +476,7 @@ async fn about_card(s: &AppState, origin: &str, name: &str) -> Response {
         return head_out(&site_head(origin), HEAD_CACHE);
     }
     match profile::load_profile(&s.db, name).await {
-        Ok(p) if p.verified => {
-            let badge = crate::groups::badge_of(&s.db, name).await.ok().flatten();
-            head_out(&about_head(origin, &p, badge.as_ref()), HEAD_CACHE)
-        }
+        Ok(p) if p.verified => head_out(&about_head(origin, &p), HEAD_CACHE),
         Ok(_) => head_out(&site_head(origin), HEAD_CACHE),
         Err(e) => {
             log::warn!("postgres: about card for {name}: {e}");
@@ -867,6 +894,64 @@ pub(crate) fn svg_of(art: &Art) -> String {
     )
 }
 
+pub(crate) struct AboutArt {
+    pub(crate) background: Option<Vec<u8>>,
+    pub(crate) tint: Option<[u8; 3]>,
+    pub(crate) icon: Option<Vec<u8>>,
+    pub(crate) name: String,
+}
+
+pub(crate) fn about_svg(art: &AboutArt) -> String {
+    let w = WIDTH as f32;
+    let h = HEIGHT as f32;
+    let fill = css(ABOUT_FILL);
+    let fade_top = h * (1.0 - ABOUT_FADE);
+    let fade = format!("<rect y=\"{fade_top}\" width=\"{w}\" height=\"{}\" fill=\"url(#fade)\"/>", h - fade_top);
+    let picture = art.background.as_deref().and_then(decode).map(|img| img.resize_to_fill(WIDTH, HEIGHT, FilterType::Triangle)).and_then(|img| data_uri(&img, ImageFormat::Jpeg));
+    let backdrop = match (picture, art.tint) {
+        (Some(uri), _) => format!("<rect width=\"{w}\" height=\"{h}\" fill=\"{fill}\"/><image x=\"0\" y=\"0\" width=\"{w}\" height=\"{h}\" preserveAspectRatio=\"xMidYMid slice\" xlink:href=\"{uri}\"/>{fade}"),
+        (None, Some(tint)) => format!(
+            "<rect width=\"{w}\" height=\"{h}\" fill=\"{}\"/><rect y=\"0\" width=\"{w}\" height=\"170\" fill=\"url(#tint-top)\"/><rect y=\"220\" width=\"{w}\" height=\"410\" fill=\"url(#tint-fade)\"/>",
+            css(tint)
+        ),
+        (None, None) => format!("<rect width=\"{w}\" height=\"{h}\" fill=\"{fill}\"/>{fade}"),
+    };
+    let outer = ABOUT_PFP / 2.0;
+    let inner = outer - ABOUT_PFP_BORDER;
+    let side = inner * 2.0;
+    let (cx, cy) = (w / 2.0, ABOUT_PFP_Y);
+    let (ix, iy) = (cx - inner, cy - inner);
+    let (icon_uri, pixelated) = match art.icon.as_deref().and_then(decode) {
+        Some(img) => (data_uri(&img.resize_to_fill(side as u32, side as u32, FilterType::Lanczos3), ImageFormat::Png), false),
+        None => (data_uri(&DynamicImage::ImageRgba8(face(&art.name)), ImageFormat::Png), true),
+    };
+    let rendering = if pixelated { " image-rendering=\"optimizeSpeed\"" } else { "" };
+    let icon = icon_uri
+        .map(|uri| format!("<image x=\"{ix}\" y=\"{iy}\" width=\"{side}\" height=\"{side}\" preserveAspectRatio=\"xMidYMid slice\" clip-path=\"url(#pfp)\"{rendering} xlink:href=\"{uri}\"/>"))
+        .unwrap_or_default();
+    let (name, size) = fit(&art.name, w - PAD * 2.0, ABOUT_NAME_SIZE, ABOUT_NAME_MIN);
+    format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"{w}\" height=\"{h}\" viewBox=\"0 0 {w} {h}\">\
+         <defs>\
+         <linearGradient id=\"fade\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"><stop offset=\"0\" stop-color=\"#000000\" stop-opacity=\"0\"/><stop offset=\"1\" stop-color=\"#000000\" stop-opacity=\"{ABOUT_FADE_OPACITY}\"/></linearGradient>\
+         <linearGradient id=\"tint-fade\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"><stop offset=\"0\" stop-color=\"#000000\" stop-opacity=\"0\"/><stop offset=\"1\" stop-color=\"#000000\" stop-opacity=\"0.86\"/></linearGradient>\
+         <linearGradient id=\"tint-top\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"><stop offset=\"0\" stop-color=\"#000000\" stop-opacity=\"0.4\"/><stop offset=\"1\" stop-color=\"#000000\" stop-opacity=\"0\"/></linearGradient>\
+         <clipPath id=\"pfp\"><circle cx=\"{cx}\" cy=\"{cy}\" r=\"{inner}\"/></clipPath>\
+         </defs>\
+         {backdrop}\
+         <circle cx=\"{cx}\" cy=\"{cy}\" r=\"{outer}\" fill=\"{fill}\"/>\
+         {icon}\
+         <text x=\"{cx}\" y=\"{name_y}\" text-anchor=\"middle\" font-family=\"Geist\" font-weight=\"700\" font-size=\"{size}\" fill=\"#ffffff\">{name}</text>\
+         </svg>",
+        name_y = h - ABOUT_NAME_BOTTOM,
+        name = attr(&name),
+    )
+}
+
+pub(crate) fn render_about(art: &AboutArt) -> Result<Vec<u8>, String> {
+    rasterize(&about_svg(art))
+}
+
 fn options() -> &'static usvg::Options<'static> {
     static OPTIONS: OnceLock<usvg::Options<'static>> = OnceLock::new();
     OPTIONS.get_or_init(|| {
@@ -1023,6 +1108,29 @@ async fn watch_image(State(s): State<AppState>, Path(file): Path<String>) -> Res
     draw(key, move || render(&art)).await
 }
 
+async fn about_image(State(s): State<AppState>, Path(file): Path<String>) -> Response {
+    let Some(name) = png_name(&file) else { return site_image().await };
+    if !matches!(crate::test_streamers::hidden(&s.db, s.hide_test, &name).await, Ok(false)) {
+        return site_image().await;
+    }
+    let p = match profile::load_profile(&s.db, &name).await {
+        Ok(p) if p.verified => p,
+        Ok(_) => return site_image().await,
+        Err(e) => {
+            log::warn!("postgres: about card for {name}: {e}");
+            return busy();
+        }
+    };
+    let key = format!("about:{name}:{}", about_version(&p));
+    if let Some(png) = recall(&key) {
+        return png_out(&png);
+    }
+    let icon = if p.avatar.is_some() { profile::avatar_bytes(&s, &name).await } else { None };
+    let background = if p.offline.is_some() { profile::offline_bytes(&s, &name).await } else { None };
+    let art = AboutArt { background, tint: Some(about_tint(&name)), icon, name };
+    draw(key, move || render_about(&art)).await
+}
+
 async fn site_png() -> Response {
     site_image().await
 }
@@ -1034,6 +1142,7 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/api/og/site.png", get(site_png))
         .route("/api/og/groups/{file}", get(group_image))
         .route("/api/og/watch/{file}", get(watch_image))
+        .route("/api/og/about/{file}", get(about_image))
 }
 
 #[cfg(test)]
@@ -1233,15 +1342,129 @@ mod tests {
     }
 
     #[test]
-    fn an_about_card_names_the_page_and_the_face() {
-        let h = about_head("https://x", &profile("making beats", "back at 9"), None);
-        assert_eq!(h.og_title, "bob · about");
+    fn an_about_card_is_the_picture_alone() {
+        let h = about_head("https://x", &profile("making beats", "back at 9"));
         assert_eq!(h.title, "bob · about · nodentity");
-        assert_eq!(h.description, "making beats · links and more on nodentity");
         assert_eq!(h.url, "https://x/about-me/bob");
-        assert!(h.image.starts_with("https://x/api/og/watch/bob.png?v="));
-        assert!(h.sized);
-        assert_eq!(about_head("https://x", &profile("", ""), None).description, "links and more on nodentity");
+        assert!(h.image.starts_with("https://x/api/og/about/bob.png?v="));
+        assert!(h.sized && h.image_only);
+        let html = h.html();
+        for gone in ["og:title", "og:description", "og:site_name", "og:image:alt", "twitter:title", "twitter:description", "name=\"description\"", "making beats", "theme-color"] {
+            assert!(!html.contains(gone), "{gone} in {html}");
+        }
+        for kept in [
+            "<title>bob · about · nodentity</title>",
+            r#"<link rel="canonical" href="https://x/about-me/bob">"#,
+            r#"<meta property="og:type" content="website">"#,
+            r#"<meta property="og:url" content="https://x/about-me/bob">"#,
+            r#"<meta property="og:image" content="https://x/api/og/about/bob.png?v="#,
+            r#"<meta property="og:image:width" content="1200">"#,
+            r#"<meta property="og:image:height" content="630">"#,
+            r#"<meta name="twitter:card" content="summary_large_image">"#,
+            r#"<meta name="twitter:image" content="https://x/api/og/about/bob.png?v="#,
+        ] {
+            assert!(html.contains(kept), "{kept} not in {html}");
+        }
+    }
+
+    #[test]
+    fn every_other_card_keeps_its_words() {
+        let mut g = group(true);
+        g.about = "girls only".into();
+        let p = profile("making beats", "");
+        let heads = [site_head("https://x"), group_head("https://x", Some(&g)), group_head("https://x", None), watch_head("https://x", &p, Presence::Online, false, None), watch_head("https://x", &p, Presence::Streaming, true, None)];
+        for head in heads {
+            assert!(!head.image_only);
+            let html = head.html();
+            for kept in ["<title>", "name=\"description\"", "og:site_name", "og:title", "og:description", "twitter:title", "twitter:description", "og:image", "twitter:image"] {
+                assert!(html.contains(kept), "{kept} not in {html}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_about_image_hash_follows_the_pictures() {
+        let p = profile("", "");
+        let base = about_head("https://x", &p).image;
+        assert_eq!(base.split("?v=").nth(1), Some(about_version(&p).as_str()));
+        let mut bio = profile("", "");
+        bio.bio = "new status".into();
+        assert_eq!(about_head("https://x", &bio).image, base);
+        let mut avatar = profile("", "");
+        avatar.avatar = Some(7);
+        assert_ne!(about_head("https://x", &avatar).image, base);
+        let mut offline = profile("", "");
+        offline.offline = Some(9);
+        assert_ne!(about_head("https://x", &offline).image, base);
+        assert!(about_version(&p).ne(&fingerprint(&["about", "1", &p.name, "None", "None"])));
+        let mut other = profile("", "");
+        other.name = "lostincause".into();
+        assert_ne!(about_version(&other), about_version(&p));
+    }
+
+    fn solid_png(rgb: [u8; 3], side: u32) -> Vec<u8> {
+        let img = image::RgbImage::from_pixel(side, side, image::Rgb(rgb));
+        let mut out = Cursor::new(Vec::new());
+        DynamicImage::ImageRgb8(img).write_to(&mut out, ImageFormat::Png).unwrap();
+        out.into_inner()
+    }
+
+    fn drawn(art: &AboutArt) -> image::RgbImage {
+        let png = render_about(art).unwrap();
+        let img = image::load_from_memory_with_format(&png, ImageFormat::Png).unwrap().to_rgb8();
+        assert_eq!(img.dimensions(), (WIDTH, HEIGHT));
+        img
+    }
+
+    #[test]
+    fn the_about_image_is_the_background_the_face_and_the_name() {
+        let img = drawn(&AboutArt { background: Some(solid_png([200, 40, 40], 64)), tint: Some([10, 120, 10]), icon: Some(solid_png([40, 200, 40], 64)), name: "bob".into() });
+        assert_eq!(img.get_pixel(20, 20).0, [200, 40, 40]);
+        let low = img.get_pixel(20, HEIGHT - 4).0;
+        assert!(low[0] < 120 && low[0] > 60, "{low:?}");
+        assert_eq!(img.get_pixel(WIDTH / 2, ABOUT_PFP_Y as u32).0, [40, 200, 40]);
+        let ring = (ABOUT_PFP_Y - ABOUT_PFP / 2.0 + ABOUT_PFP_BORDER / 2.0) as u32;
+        assert_eq!(img.get_pixel(WIDTH / 2, ring).0, ABOUT_FILL);
+        let left_of_ring = (WIDTH / 2) as f32 - ABOUT_PFP / 2.0 - 4.0;
+        assert_eq!(img.get_pixel(left_of_ring as u32, ABOUT_PFP_Y as u32).0, [200, 40, 40]);
+        let svg = about_svg(&AboutArt { background: None, tint: None, icon: None, name: "bob".into() });
+        assert!(svg.contains(">bob</text>") && svg.contains("text-anchor=\"middle\"") && svg.contains("font-size=\"64\""));
+        assert!(!svg.contains(logo_uri()) && !svg.contains(DOMAIN) && !svg.contains("url(#badge)"));
+    }
+
+    #[test]
+    fn the_about_image_falls_back_to_the_watch_cards_tint() {
+        let tint = [0x6b, 0x77, 0x10];
+        let img = drawn(&AboutArt { background: None, tint: Some(tint), icon: None, name: "bob".into() });
+        let mid = img.get_pixel(20, 200).0;
+        assert_eq!(mid, tint);
+        let top = img.get_pixel(20, 2).0;
+        assert!(top[1] < tint[1] && top[1] > tint[1] / 2, "{top:?}");
+        let low = img.get_pixel(20, HEIGHT - 2).0;
+        assert!(low[1] < tint[1] / 4, "{low:?}");
+        let ring = (ABOUT_PFP_Y - ABOUT_PFP / 2.0 + ABOUT_PFP_BORDER / 2.0) as u32;
+        assert_eq!(img.get_pixel(WIDTH / 2, ring).0, ABOUT_FILL);
+        let broken = drawn(&AboutArt { background: Some(b"not a picture".to_vec()), tint: Some(tint), icon: None, name: "bob".into() });
+        assert_eq!(broken, img);
+        let pictured = drawn(&AboutArt { background: Some(solid_png([200, 40, 40], 64)), tint: Some(tint), icon: None, name: "bob".into() });
+        assert_eq!(pictured.get_pixel(20, 200).0, [200, 40, 40]);
+    }
+
+    #[test]
+    fn a_profile_tint_is_the_watch_cards_fill() {
+        assert_eq!(about_tint("lostincause"), name_color("lostincause"));
+        assert_ne!(about_tint("lostincause"), ABOUT_FILL);
+    }
+
+    #[test]
+    fn the_about_image_falls_back_to_the_dark_page_and_the_face() {
+        let img = drawn(&AboutArt { background: None, tint: None, icon: None, name: "bob".into() });
+        assert_eq!(img.get_pixel(20, 20).0, ABOUT_FILL);
+        assert_eq!(img.get_pixel(WIDTH - 20, 200).0, ABOUT_FILL);
+        let middle = img.get_pixel(WIDTH / 2, ABOUT_PFP_Y as u32).0;
+        assert_ne!(middle, ABOUT_FILL);
+        let broken = drawn(&AboutArt { background: Some(b"not a picture".to_vec()), tint: None, icon: Some(vec![0xff, 0xd8, 0xff]), name: "bob".into() });
+        assert_eq!(broken, img);
     }
 
     #[test]
@@ -1499,7 +1722,7 @@ mod tests {
         moved.icon = Some(3);
         let pictured = watch_head("https://x", &p, Presence::Online, false, Some(&moved)).image;
         assert_ne!(pictured, worn.image);
-        assert_eq!(about_head("https://x", &p, Some(&moved)).image.split("?v=").nth(1), Some(watch_version(&p, false, Some(&moved)).as_str()));
+        assert!(!about_head("https://x", &p).image.contains(&watch_version(&p, false, Some(&moved))));
     }
 
     #[test]
