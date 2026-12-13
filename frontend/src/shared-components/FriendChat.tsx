@@ -1360,7 +1360,7 @@ export function FriendChat() {
                 role="log"
                 aria-live="polite"
                 data-style={shape}
-                className={cn('flex min-h-0 flex-1 flex-col overflow-y-auto p-2.5 text-sm', shape === 'log' ? 'gap-1' : 'gap-0.5', hits && 'invisible')}
+                className={cn('isolate flex min-h-0 flex-1 flex-col overflow-y-auto p-2.5 text-sm', shape === 'log' ? 'gap-1' : 'gap-0.5', hits && 'invisible')}
               >
                 {!thread?.loaded && lines.length === 0 && <ChatSkeleton shape={shape} />}
                 {thread?.loaded && lines.length === 0 && <WaveHello name={name} />}
