@@ -2,15 +2,16 @@ import type { Socials } from './socials.ts';
 
 export const BLOCK_KINDS = ['heading', 'text', 'panel', 'image', 'gallery', 'buttons', 'socials', 'schedule', 'clip', 'sound', 'stats', 'quote', 'divider'] as const;
 export type BlockKind = (typeof BLOCK_KINDS)[number];
-export const RETIRED_KINDS: ReadonlySet<BlockKind> = new Set(['quote', 'divider', 'gallery', 'panel', 'buttons', 'clip']);
+export const RETIRED_KINDS: ReadonlySet<BlockKind> = new Set(['quote', 'divider', 'gallery', 'panel', 'buttons', 'clip', 'sound']);
 export const ADD_KINDS: readonly BlockKind[] = BLOCK_KINDS.filter((k) => k !== 'heading' && !RETIRED_KINDS.has(k));
 
 export function pickCols(n: number): number {
+  if (n <= 5) return n;
   return n <= 6 ? 3 : 4;
 }
 
 export const PICK_COLS = pickCols(ADD_KINDS.length);
-export const PICK_GRID: Record<number, string> = { 3: 'grid-cols-3', 4: 'grid-cols-4' };
+export const PICK_GRID: Record<number, string> = { 3: 'grid-cols-3', 4: 'grid-cols-4', 5: 'grid-cols-5' };
 export const PHONES = ['full', 'half', 'hide'] as const;
 export type Phone = (typeof PHONES)[number];
 export const FILLS = ['none', 'card', 'accent', 'image'] as const;
