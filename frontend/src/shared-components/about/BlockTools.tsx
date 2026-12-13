@@ -1,16 +1,16 @@
 import {
+  RiAddLine,
   RiAlignBottom,
   RiAlignCenter,
   RiAlignLeft,
   RiAlignRight,
   RiAlignTop,
   RiAlignVertically,
-  RiArrowDownSFill,
-  RiArrowUpSFill,
   RiDeleteBinLine,
   RiErrorWarningLine,
   RiFileCopyLine,
-  RiImageEditLine
+  RiImageEditLine,
+  RiSubtractLine
 } from '@remixicon/react';
 import { type ChangeEvent, type KeyboardEvent, type ReactNode, useRef, useState } from 'react';
 
@@ -43,6 +43,7 @@ import { UploadProgress } from '@/shared-components/UploadProgress';
 import { cn } from '@/utils/cn';
 
 import { ColorPick } from './ColorPick';
+import { canLess, canMore, clampStep, stepTo } from './step';
 
 export const TOOL =
   'flex size-7 max-md:size-11 items-center justify-center rounded-control border border-primaryStroke bg-backgroundSecondary text-textSecondary transition-colors hover:border-primaryBlue hover:text-textPrimary disabled:opacity-40 disabled:hover:border-primaryStroke';
@@ -78,14 +79,13 @@ const VALIGN_ICON: Record<AboutBlock['valign'], ReactNode> = {
   middle: <RiAlignVertically size={15} aria-hidden />,
   bottom: <RiAlignBottom size={15} aria-hidden />
 };
-const STEPPER = 'flex h-7 shrink-0 items-stretch rounded-control border border-primaryStroke bg-backgroundSecondary pl-2 pr-0.5 max-md:h-10 bubble:pl-3 bubble:pr-2';
-const ARROW =
-  'flex min-h-0 flex-1 items-center justify-center rounded-control border border-transparent text-textSecondary outline-none transition-colors hover:text-textPrimary focus-visible:border-primaryBlue active:scale-[0.97] disabled:opacity-35 disabled:hover:text-textSecondary';
+const STEP =
+  'flex w-7 shrink-0 items-center justify-center rounded-control text-textSecondary outline-none transition-colors hover:text-textPrimary focus-visible:text-primaryBlue active:scale-[0.97] disabled:opacity-40 disabled:hover:text-textSecondary max-md:w-10';
 
 export type Upload = (kind: FileKind, file: File, key?: string) => Promise<number | null>;
 export type Size = { w: number; h: number; maxW: number; maxH: number };
 
-function Spin({
+function Stepper({
   id,
   word,
   value,
@@ -93,8 +93,7 @@ function Spin({
   onChange,
   min = 1,
   step = 1,
-  disabled = false,
-  className = 'min-w-4'
+  disabled = false
 }: {
   id: string;
   word: string;
@@ -104,18 +103,29 @@ function Spin({
   min?: number;
   step?: number;
   disabled?: boolean;
-  className?: string;
 }) {
-  const set = (n: number) => onChange(Math.min(max, Math.max(min, n)));
+  const set = (n: number) => onChange(clampStep(n, max, min));
   const onKeyDown = (e: KeyboardEvent<HTMLSpanElement>) => {
     if (disabled) return;
-    const next = { ArrowUp: value + step, ArrowDown: value - step, PageUp: max, PageDown: min }[e.key];
-    if (next === undefined) return;
+    const next = stepTo(e.key, value, max, min, step);
+    if (next === null) return;
     e.preventDefault();
-    if (next !== value) set(next);
+    if (next !== value) onChange(next);
   };
   return (
-    <>
+    <div className="flex h-7 shrink-0 items-stretch rounded-control border border-primaryStroke bg-backgroundSecondary max-md:h-10">
+      <Tooltip content={`less ${word}`}>
+        <button
+          id={`${id}-less`}
+          type="button"
+          aria-label={`less ${word}`}
+          disabled={disabled || !canLess(value, min)}
+          onClick={() => set(value - step)}
+          className={STEP}
+        >
+          <RiSubtractLine size={14} aria-hidden />
+        </button>
+      </Tooltip>
       <span
         id={id}
         role="spinbutton"
@@ -126,55 +136,45 @@ function Spin({
         aria-valuemax={max}
         aria-disabled={disabled || undefined}
         onKeyDown={onKeyDown}
-        className={cn('flex items-center justify-end text-sm tabular-nums text-textPrimary outline-none focus-visible:text-primaryBlue', className)}
+        className="flex min-w-6 items-center justify-center text-sm tabular-nums text-textPrimary outline-none focus-visible:text-primaryBlue"
       >
         {value}
       </span>
-      <div className="ml-0.5 flex w-4 flex-col max-md:w-6">
-        <Tooltip content={`more ${word}`}>
-          <button id={`${id}-more`} type="button" aria-label={`more ${word}`} disabled={disabled || value >= max} onClick={() => set(value + step)} className={ARROW}>
-            <RiArrowUpSFill size={13} aria-hidden />
-          </button>
-        </Tooltip>
-        <Tooltip content={`less ${word}`}>
-          <button id={`${id}-less`} type="button" aria-label={`less ${word}`} disabled={disabled || value <= min} onClick={() => set(value - step)} className={ARROW}>
-            <RiArrowDownSFill size={13} aria-hidden />
-          </button>
-        </Tooltip>
-      </div>
-    </>
+      <Tooltip content={`more ${word}`}>
+        <button
+          id={`${id}-more`}
+          type="button"
+          aria-label={`more ${word}`}
+          disabled={disabled || !canMore(value, max)}
+          onClick={() => set(value + step)}
+          className={STEP}
+        >
+          <RiAddLine size={14} aria-hidden />
+        </button>
+      </Tooltip>
+    </div>
   );
 }
 
 function PadBox({ id, b, disabled, onPatch }: { id: (part: string) => string; b: AboutBlock; disabled: boolean; onPatch: (part: Partial<AboutBlock>) => void }) {
   return (
-    <div id={id('pad')} role="group" aria-label="padding" className={cn(STEPPER, disabled && 'opacity-50')}>
-      <span aria-hidden className="flex items-center pr-1.5 text-xs text-textTertiary">
+    <div id={id('pad')} role="group" aria-label="padding" className={cn('flex items-center gap-1.5', disabled && 'opacity-50')}>
+      <span aria-hidden className="text-xs text-textTertiary">
         padding
       </span>
-      <Spin
-        id={id('pad-value')}
-        word="padding"
-        value={b.pad}
-        min={PAD_MIN}
-        max={PAD_MAX}
-        step={PAD_STEP}
-        disabled={disabled}
-        onChange={(pad) => onPatch({ pad })}
-        className="w-5"
-      />
+      <Stepper id={id('pad-value')} word="padding" value={b.pad} min={PAD_MIN} max={PAD_MAX} step={PAD_STEP} disabled={disabled} onChange={(pad) => onPatch({ pad })} />
     </div>
   );
 }
 
 function SizeBox({ id, b, size, onPatch }: { id: (part: string) => string; b: AboutBlock; size: Size; onPatch: (part: Partial<AboutBlock>) => void }) {
   return (
-    <div id={id('size')} role="group" aria-label="size" className={STEPPER}>
-      <Spin id={id('w')} word="width" value={b.w} max={size.maxW} onChange={(w) => onPatch({ w })} />
-      <span aria-hidden className="flex items-center px-1 text-xs text-textTertiary">
+    <div id={id('size')} role="group" aria-label="size" className="flex items-center gap-1">
+      <Stepper id={id('w')} word="width" value={b.w} max={size.maxW} onChange={(w) => onPatch({ w })} />
+      <span aria-hidden className="text-xs text-textTertiary">
         ×
       </span>
-      <Spin id={id('h')} word="height" value={b.h} max={size.maxH} onChange={(h) => onPatch({ h })} />
+      <Stepper id={id('h')} word="height" value={b.h} max={size.maxH} onChange={(h) => onPatch({ h })} />
     </div>
   );
 }
@@ -227,9 +227,9 @@ function Swatch({ id, chip, value, none, open, onClick }: { id: string; chip: Ch
   );
 }
 
-function Row({ label, htmlFor, children }: { label: string; htmlFor?: string; children: ReactNode }) {
+function Row({ id, label, htmlFor, children }: { id?: string; label: string; htmlFor?: string; children: ReactNode }) {
   return (
-    <div className={ROW}>
+    <div id={id} className={ROW}>
       {htmlFor ? (
         <label htmlFor={htmlFor} className={KEY}>
           {label}
@@ -439,22 +439,10 @@ export function BlockSettings({
   );
 
   const link = wants.href && !RETIRED_KINDS.has(b.kind) && !isVideo(b);
-  const settings = (
-    <>
-      {(link || size) && (
-        <section aria-label={link && size ? 'link and size' : link ? 'link' : 'size'} className={SECTION}>
-          <div id={id('size-row')} className="flex items-center gap-2">
-            {link && <LinkInput id={id('href')} value={b.href} onChange={(href) => onPatch({ href })} />}
-            {size && <SizeBox id={id} b={b} size={size} onPatch={onPatch} />}
-          </div>
-        </section>
-      )}
-      {!UNSTYLED.has(b.kind) && (
-        <section aria-label="style" className={SECTION}>
-          {style}
-        </section>
-      )}
-    </>
+  const settings = !UNSTYLED.has(b.kind) && (
+    <section aria-label="style" className={SECTION}>
+      {style}
+    </section>
   );
 
   const more = (
@@ -509,18 +497,30 @@ export function BlockSettings({
           </Button>
         </div>
       )}
-      <div id="about-block-actions" className={cn(SECTION, 'mt-auto flex-row flex-wrap')}>
-        {!RETIRED_KINDS.has(b.kind) && (
-          <Button id="about-duplicate" size="sm" className="flex-1 gap-1.5" onClick={onDuplicate}>
-            <RiFileCopyLine size={14} aria-hidden />
-            duplicate
-          </Button>
+      <section id="about-block-footer" aria-label="block" className={cn(SECTION, 'mt-auto')}>
+        {link && (
+          <Row id={id('link-row')} label="link" htmlFor={id('href')}>
+            <LinkInput id={id('href')} value={b.href} onChange={(href) => onPatch({ href })} />
+          </Row>
         )}
-        <Button id="about-modal-delete" size="sm" variant="outline-danger" className="flex-1 gap-1.5" onClick={onRemove}>
-          <RiDeleteBinLine size={14} aria-hidden />
-          delete
-        </Button>
-      </div>
+        {size && (
+          <Row id={id('size-row')} label="size">
+            <SizeBox id={id} b={b} size={size} onPatch={onPatch} />
+          </Row>
+        )}
+        <div id="about-block-actions" className="flex flex-wrap gap-2.5">
+          {!RETIRED_KINDS.has(b.kind) && (
+            <Button id="about-duplicate" size="sm" className="flex-1 gap-1.5" onClick={onDuplicate}>
+              <RiFileCopyLine size={14} aria-hidden />
+              duplicate
+            </Button>
+          )}
+          <Button id="about-modal-delete" size="sm" variant="outline-danger" className="flex-1 gap-1.5" onClick={onRemove}>
+            <RiDeleteBinLine size={14} aria-hidden />
+            delete
+          </Button>
+        </div>
+      </section>
     </div>
   );
 }
