@@ -60,7 +60,7 @@ import {
   wireBlock
 } from '@/infra/about-blocks';
 import { finish, finishWord, NOT_SAVED } from '@/infra/about-finish';
-import { EMPTY_PRESETS, type PresetSlots, presetSnap, pushed, stepped } from '@/infra/about-presets';
+import { EMPTY_PRESETS, PRESET_NOT_CLEARED, PRESET_NOT_SAVED, type PresetSlots, presetSnap, pushed, stepped } from '@/infra/about-presets';
 import { api } from '@/infra/api';
 import { carriesMedia, isFileDrag, isVideoFile, mediaFiles } from '@/infra/file-drop';
 import { isHeic } from '@/infra/heic';
@@ -70,6 +70,7 @@ import { uploadBusy, useUploads } from '@/infra/upload';
 import { Button, buttonClassName } from '@/shared-components/Button';
 import { MenuButton, type MenuItem } from '@/shared-components/MenuButton';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
+import { NoticeDialog } from '@/shared-components/NoticeDialog';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
@@ -177,6 +178,7 @@ export function AboutEditor({
   const [resizing, setResizing] = useState(false);
   const [steps, setSteps] = useState({ back: 0, ahead: 0 });
   const [presets, setPresets] = useState<PresetSlots>(EMPTY_PRESETS);
+  const [presetError, setPresetError] = useState('');
   const past = useRef<Snap[]>([]);
   const future = useRef<Snap[]>([]);
   const lastKey = useRef<Mark>(null);
@@ -465,13 +467,13 @@ export function AboutEditor({
     api
       .saveAboutPreset(name, i + 1, latest.current.map(wireBlock), latestCols.current, keptPcols)
       .then(setPresets)
-      .catch(() => setStatus('preset not saved'));
+      .catch(() => setPresetError(PRESET_NOT_SAVED));
   };
   const clearPreset = (i: number) => {
     api
       .clearAboutPreset(name, i + 1)
       .then(setPresets)
-      .catch(() => setStatus('preset not cleared'));
+      .catch(() => setPresetError(PRESET_NOT_CLEARED));
   };
   useEffect(() => {
     let on = true;
@@ -1623,6 +1625,7 @@ export function AboutEditor({
           onNo={() => setAsking(false)}
         />
       )}
+      {presetError && <NoticeDialog id="about-preset-error" title={presetError} hero onClose={() => setPresetError('')} />}
       <input ref={pictureInput} id="about-picture-file" type="file" accept="image/*,video/mp4,video/webm" className="hidden" onChange={(e) => void onPicture(e)} />
     </div>
   );
