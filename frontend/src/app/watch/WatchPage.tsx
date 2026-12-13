@@ -106,6 +106,7 @@ const PHONE_TABS: readonly PhoneTab[] = [...WATCH_TABS, 'chat'];
 const MY_PHONE_TABS: readonly PhoneTab[] = [...MY_TABS, 'chat'];
 
 const BESIDE_MIN = 928;
+const BAR_THEATER = 'h-[calc(2rem+2px)] self-end bubble:self-center';
 
 function useNarrowBody(on: boolean) {
   const ref = useRef<HTMLDivElement | null>(null);
@@ -556,8 +557,8 @@ export function WatchPage() {
           size="sm"
           aria-label={editLabel}
           className={cn(
-            'relative shrink-0 self-start p-0 bubble:-mb-px',
-            theater ? 'size-8 bubble:size-[calc(2rem+2px)]' : 'size-[calc(1.25em+0.75rem)] text-[length:inherit] bubble:size-[calc(1.25em+0.75rem+2px)]'
+            'relative -mb-px shrink-0 self-start p-0',
+            theater ? 'size-[calc(2rem+2px)]' : 'size-[calc(1.25em+0.75rem+2px)] text-[length:inherit]'
           )}
           onClick={() => setAboutEditing(true)}
         >
@@ -723,8 +724,8 @@ export function WatchPage() {
             <div ref={theater ? fitTail : undefined} id={theater ? 'watch-strip' : undefined} className={cn('flex border-b border-primaryStroke bubble:border-transparent', theater && 'min-h-12 items-end gap-4 bubble:items-center')}>
               {barOn ? (
                 <>
-                  <div ref={setBarStart} id="about-bar" className={cn('flex min-w-0 flex-1 items-center gap-2', theater ? 'self-end pb-px bubble:self-center bubble:pb-0' : 'pr-3')} />
-                  <div ref={setBarEnd} id="about-bar-end" className={cn('flex shrink-0 items-center gap-2', theater ? 'self-end pb-px bubble:self-center bubble:pb-0' : 'mr-3')} />
+                  <div ref={setBarStart} id="about-bar" className={cn('-mb-px flex min-w-0 flex-1 items-stretch gap-2', theater ? BAR_THEATER : 'pr-3')} />
+                  <div ref={setBarEnd} id="about-bar-end" className={cn('-mb-px flex shrink-0 items-stretch gap-2', theater ? BAR_THEATER : 'mr-3')} />
                 </>
               ) : (
                 theater && stripInfo
