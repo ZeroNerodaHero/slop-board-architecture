@@ -36,6 +36,61 @@ export function cleanHex(raw: string): string | null {
   return /^#[0-9a-f]{6}$/.test(hex) ? hex : null;
 }
 
+export const SEE_THROUGH = 'transparent';
+export const SEE_THROUGH_KEYS: ReadonlySet<ColorKey> = new Set(['edge']);
+
+export interface Rgba {
+  hex: string;
+  alpha: number;
+}
+
+export function splitColor(raw: string): Rgba | null {
+  const t = raw.trim().toLowerCase();
+  if (t === SEE_THROUGH) return { hex: '', alpha: 0 };
+  const hex = t.startsWith('#') ? t : `#${t}`;
+  if (/^#[0-9a-f]{6}$/.test(hex)) return { hex, alpha: 100 };
+  if (!/^#[0-9a-f]{8}$/.test(hex)) return null;
+  const aa = parseInt(hex.slice(7), 16);
+  const alpha = aa === 0 ? 0 : aa === 255 ? 100 : Math.min(99, Math.max(1, Math.round((aa / 255) * 100)));
+  return { hex: hex.slice(0, 7), alpha };
+}
+
+function alphaByte(alpha: number): string {
+  return Math.round((Math.min(100, Math.max(0, alpha)) / 100) * 255)
+    .toString(16)
+    .padStart(2, '0');
+}
+
+export function joinColor(hex: string, alpha: number): string {
+  const a = Math.round(alpha);
+  if (a <= 0) return SEE_THROUGH;
+  if (a >= 100) return hex;
+  return `${hex}${alphaByte(a)}`;
+}
+
+export function colorText(hex: string, alpha: number): string {
+  return Math.round(alpha) >= 100 ? hex : `${hex}${alphaByte(alpha)}`;
+}
+
+export function cleanColor(raw: string, alpha = false): string | null {
+  if (!alpha) return cleanHex(raw);
+  const t = raw.trim().toLowerCase();
+  if (t === SEE_THROUGH) return SEE_THROUGH;
+  const hex = t.startsWith('#') ? t : `#${t}`;
+  if (/^#[0-9a-f]{6}$/.test(hex)) return hex;
+  if (!/^#[0-9a-f]{8}$/.test(hex)) return null;
+  const aa = hex.slice(7);
+  if (aa === 'ff') return hex.slice(0, 7);
+  if (aa === '00') return SEE_THROUGH;
+  return hex;
+}
+
+export const CHECKER = 'repeating-conic-gradient(#c8c8c8 0% 25%, #ffffff 0% 50%) 0 0 / 8px 8px';
+
+export function checkered(color: string): string {
+  return `linear-gradient(${color}, ${color}), ${CHECKER}`;
+}
+
 export function hexToHsv(hex: string): Hsv {
   const ok = cleanHex(hex) ?? '#000000';
   const [r, g, b] = [1, 3, 5].map((i) => parseInt(ok.slice(i, i + 2), 16) / 255) as [number, number, number];
@@ -557,11 +612,20 @@ export function wireBlock(b: AboutBlock): AboutBlock {
   const { html: _html, ...rest } = b;
   return {
     ...rest,
-    ...Object.fromEntries(COLOR_KEYS.map((k) => [k, cleanHex(b[k] ?? '') ?? ''])),
+    ...Object.fromEntries(COLOR_KEYS.map((k) => [k, cleanColor(b[k] ?? '', SEE_THROUGH_KEYS.has(k)) ?? ''])),
     href: cleanLink(b.href) ?? '',
     link: cleanLink(b.link) ?? '',
     items: b.items.slice(0, ITEMS_MAX).map((item) => ({ ...item, href: cleanLink(item.href) ?? '' }))
   };
+}
+
+export function blockStyle(b: Pick<AboutBlock, 'paint' | 'edge' | 'ink' | 'tint'>, boxed: boolean, paint: boolean): Record<string, string> {
+  const style: Record<string, string> = {};
+  if (paint && b.paint) style.backgroundColor = b.paint;
+  if (boxed && b.edge) style.borderColor = b.edge;
+  if (b.ink) style.color = b.ink;
+  if (b.tint) style['--ab-tint'] = b.tint;
+  return style;
 }
 
 export function isVideo(b: Pick<AboutBlock, 'kind' | 'file' | 'video'>): boolean {

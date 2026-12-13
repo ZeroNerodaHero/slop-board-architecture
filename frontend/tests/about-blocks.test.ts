@@ -53,6 +53,11 @@ import {
   usedRows,
   blockWord,
   cleanHex,
+  cleanColor,
+  splitColor,
+  joinColor,
+  colorText,
+  blockStyle,
   hexToHsv,
   hsvToHex,
   inkOn,
@@ -194,6 +199,57 @@ test('colors are #rrggbb in lowercase or nothing', () => {
 test('a block on the wire carries only good colors', () => {
   const b = wireBlock(blankBlock('heading', { accent: '#ABCDEF', paint: 'nope', ink: '#ffffff', from: '#0D1530', to: '#fff' }));
   assert.deepEqual([b.accent, b.paint, b.ink, b.edge, b.tint, b.from, b.to], ['#abcdef', '', '#ffffff', '', '', '#0d1530', '']);
+});
+
+test('a border color can be see through', () => {
+  assert.equal(cleanColor('#123ABC', true), '#123abc');
+  assert.equal(cleanColor('123abc80', true), '#123abc80');
+  assert.equal(cleanColor(' #123ABC80 ', true), '#123abc80');
+  assert.equal(cleanColor('#123abcff', true), '#123abc');
+  assert.equal(cleanColor('#123abc00', true), 'transparent');
+  assert.equal(cleanColor(' Transparent ', true), 'transparent');
+  for (const bad of ['', '#fff', 'red', '#123abc8', '#123abc800', '#12345g80', 'none']) assert.equal(cleanColor(bad, true), null);
+  assert.equal(cleanColor('#123abc80'), null);
+  assert.equal(cleanColor('transparent'), null);
+  assert.equal(cleanColor('#123ABC'), '#123abc');
+  assert.deepEqual(splitColor('#123abc'), { hex: '#123abc', alpha: 100 });
+  assert.deepEqual(splitColor('#123ABC80'), { hex: '#123abc', alpha: 50 });
+  assert.deepEqual(splitColor('#123abcff'), { hex: '#123abc', alpha: 100 });
+  assert.deepEqual(splitColor('#123abc00'), { hex: '#123abc', alpha: 0 });
+  assert.deepEqual(splitColor('#123abc01'), { hex: '#123abc', alpha: 1 });
+  assert.deepEqual(splitColor('#123abcfe'), { hex: '#123abc', alpha: 99 });
+  assert.deepEqual(splitColor('transparent'), { hex: '', alpha: 0 });
+  assert.equal(splitColor('#123abc8'), null);
+  assert.equal(joinColor('#123abc', 100), '#123abc');
+  assert.equal(joinColor('#123abc', 50), '#123abc80');
+  assert.equal(joinColor('#123abc', 0), 'transparent');
+  assert.equal(colorText('#123abc', 100), '#123abc');
+  assert.equal(colorText('#123abc', 0), '#123abc00');
+  for (let a = 0; a <= 100; a += 1) {
+    const s = splitColor(colorText('#123abc', a));
+    assert.deepEqual(s, { hex: '#123abc', alpha: a });
+    assert.equal(cleanColor(joinColor('#123abc', a), true), joinColor('#123abc', a));
+  }
+  const w = wireBlock(blankBlock('text', { edge: '#123ABC80', paint: '#123abc80', ink: 'transparent' }));
+  assert.deepEqual([w.edge, w.paint, w.ink], ['#123abc80', '', '']);
+  assert.equal(wireBlock(blankBlock('text', { edge: 'TRANSPARENT' })).edge, 'transparent');
+  assert.equal(wireBlock(blankBlock('text', { edge: '#123abc00' })).edge, 'transparent');
+  assert.equal(wireBlock(blankBlock('text', { edge: '#123abcff' })).edge, '#123abc');
+});
+
+test('a see through border keeps its width', () => {
+  const card = blankBlock('text', { fill: 'card', edge: 'transparent' });
+  const style = blockStyle(card, true, true);
+  assert.equal(style.borderColor, 'transparent');
+  assert.equal(
+    Object.keys(style).some((k) => /^border(Width|Style)?$|^border.*Width$/.test(k)),
+    false
+  );
+  assert.equal(blockStyle(blankBlock('text', { edge: '#123abc80' }), true, true).borderColor, '#123abc80');
+  assert.equal(blockStyle(card, false, true).borderColor, undefined);
+  const view = aboutSrc('BlockView.tsx');
+  assert.match(view, /const CARD = 'rounded-card border /);
+  assert.match(view, /style: blockStyle\(b, boxed, paint\)/);
 });
 
 const at = (id: string, col: number, row: number, w: number, h: number) => blankBlock('divider', { id, col, row, w, h });
@@ -757,15 +813,21 @@ test('old links blocks keep their buttons and new blocks never seed one', () => 
 });
 
 test('phones render the same grid as desktop, scaled to fit', () => {
-  const page = { blocks: [], cols: 16, pcols: 3, followers: 0, streams: 0, joined: null, avatar: null, socials: { links: [] } } as unknown as Parameters<typeof withCols>[0];
+  const page = { blocks: [], cols: 16, pcols: 3, followers: 0, streams: 0, joined: null, avatar: null, socials: { links: [] } } as unknown as Parameters<
+    typeof withCols
+  >[0];
   assert.equal(withCols(page).pcols, 3);
   const grid = aboutSrc('AboutGrid.tsx');
-  assert.match(grid, /export function cellStyle\(b: AboutBlock\): CSSProperties \{\n  return \{ gridColumn: `\$\{b\.col\} \/ span \$\{b\.w\}`, gridRow: `\$\{b\.row\} \/ span \$\{b\.h\}` \};/);
+  assert.match(
+    grid,
+    /export function cellStyle\(b: AboutBlock\): CSSProperties \{\n  return \{ gridColumn: `\$\{b\.col\} \/ span \$\{b\.w\}`, gridRow: `\$\{b\.row\} \/ span \$\{b\.h\}` \};/
+  );
   assert.doesNotMatch(grid, /grid-cols-2|shownOn|phoneColumns/);
   const view = aboutSrc('PageView.tsx');
   assert.match(view, /zoom: fit/);
   assert.doesNotMatch(view, /phone|readingOrder/);
-  for (const f of ['AboutSettings.tsx', 'AboutEditor.tsx', 'EditorCell.tsx', 'BlockView.tsx', 'AboutDoc.tsx']) assert.doesNotMatch(aboutSrc(f), /phone=\{|pcols=|about-view|PHONE_PRESETS/, f);
+  for (const f of ['AboutSettings.tsx', 'AboutEditor.tsx', 'EditorCell.tsx', 'BlockView.tsx', 'AboutDoc.tsx'])
+    assert.doesNotMatch(aboutSrc(f), /phone=\{|pcols=|about-view|PHONE_PRESETS/, f);
 });
 
 test('a schedule day is the whole body and falls back to the old shared text', () => {
@@ -785,5 +847,8 @@ test('resize grows from every edge and corner within the grid', () => {
   assert.deepEqual(grown(r, 'n', 0, -5, 16, 12, 60), { col: 4, row: 1, w: 3, h: 6 });
   assert.deepEqual(grown(r, 'nw', 9, 9, 16, 12, 60), { col: 6, row: 6, w: 1, h: 1 });
   assert.deepEqual(grown(r, 'se', 20, 20, 16, 12, 60), { col: 4, row: 4, w: 13, h: 12 });
-  assert.deepEqual(reach(r, 'e', 5, 0, 16, 12, 60, (x) => x.col + x.w - 1 <= 8), { col: 4, row: 4, w: 5, h: 3 });
+  assert.deepEqual(
+    reach(r, 'e', 5, 0, 16, 12, 60, (x) => x.col + x.w - 1 <= 8),
+    { col: 4, row: 4, w: 5, h: 3 }
+  );
 });
