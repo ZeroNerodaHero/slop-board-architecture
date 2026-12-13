@@ -173,7 +173,11 @@ const BAR_BUTTON = 'h-6 px-2.5 py-0 text-xs font-medium max-md:min-h-0';
 function AskCard({ name, mine }: { name: string; mine: boolean }) {
   const [busy, setBusy] = useState(false);
   return (
-    <div id="friend-chat-shield-ask" data-mine={mine || undefined} className="absolute inset-x-0 top-0 bg-backgroundSecondary">
+    <div
+      id="friend-chat-shield-ask"
+      data-mine={mine || undefined}
+      className="absolute inset-x-0 -top-px border-t border-primaryStroke bg-backgroundSecondary bubble:border-transparent"
+    >
       <div className="flex h-8 items-center gap-2 border-b border-primaryBlue/20 bg-primaryBlue/[0.09] px-3 text-xs text-textPrimary">
         <RiLockLine aria-hidden size={14} className={cn('shrink-0', mine ? 'text-caution' : 'text-primaryBlue')} />
         <span className="min-w-0 flex-1 truncate">private dm pending</span>
