@@ -323,64 +323,6 @@ export function HeroCaption({ stream, idPrefix, follow = false, compact = false 
   );
 }
 
-export function MiniCard({
-  stream,
-  idPrefix = '',
-  fresh = false,
-  onEnter,
-  onLeave
-}: {
-  stream: LiveStream;
-  idPrefix?: string;
-  fresh?: boolean;
-  onEnter: (pointer: string) => void;
-  onLeave: () => void;
-}) {
-  const hovered = useHovered(stream.name);
-  return (
-    <article id={`${idPrefix}card-${stream.name}`} className={cn(CARD_LINK, 'relative')} onPointerEnter={(event) => onEnter(event.pointerType)} onPointerLeave={onLeave}>
-      <Link
-        to={watchPath(stream.name)}
-        state={{ live: true }}
-        aria-label={`watch ${stream.name}`}
-        className={cn(
-          'grid items-center gap-2.5 p-1.5 outline-none',
-          fresh ? 'grid-cols-[112px_minmax(0,1fr)]' : 'grid-cols-[148px_minmax(0,1fr)] max-xl:grid-cols-[120px_minmax(0,1fr)]'
-        )}
-        onFocus={() => onEnter('keyboard')}
-        onBlur={onLeave}
-      >
-        <span className="relative aspect-video overflow-hidden rounded-card bg-black">
-          <StreamPicture stream={stream} playing={hovered} />
-          {!fresh && <ViewersPill name={stream.name} id={`${idPrefix}viewers-${stream.name}`} short className="absolute bottom-1.5 right-1.5 px-1.5 text-xs" />}
-        </span>
-        <span className="min-w-0 pr-1">
-          <span className="block truncate text-sm font-semibold">{stream.name}</span>
-          {stream.bio && <span className="block truncate text-xs text-textSecondary">{stream.bio}</span>}
-          <span className="mt-1 flex items-center gap-2 text-xs text-textTertiary">
-            {fresh ? (
-              <>
-                <span id={`${idPrefix}uptime-${stream.name}`} className="font-semibold text-increase">
-                  live <Uptime since={stream.since} />
-                </span>
-                <FreshViewers name={stream.name} />
-              </>
-            ) : (
-              <Uptime since={stream.since} />
-            )}
-          </span>
-        </span>
-      </Link>
-    </article>
-  );
-}
-
-function FreshViewers({ name }: { name: string }) {
-  const count = useAtomValue(viewersOfAtom(name));
-  if (count === null) return null;
-  return <span className="tabular-nums">{compactCount(count)} watching</span>;
-}
-
 const rankedNamesAtom = atom((get) => {
   const list = get(homeStreamsAtom);
   if (!list) return '';

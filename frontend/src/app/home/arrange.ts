@@ -1,6 +1,4 @@
 export const HOME_WALL = 6;
-export const JUST_STARTED = 8;
-export const FRESH_MINUTES = 15;
 
 type Named = { name: string };
 type Viewers = (name: string) => number | null;
@@ -48,29 +46,18 @@ export function wallSize(rank: number, total: number): TileSize {
 
 export function wall<T extends Named>(list: readonly T[], viewersOf: Viewers, cap = HOME_WALL): Tile<T>[] {
   const tiles = mosaic(list, viewersOf).slice(0, cap);
-  return tiles.map((tile) => ({ ...tile, size: wallSize(tile.rank, tiles.length) }));
+  const head = Math.min(tiles.length, HOME_WALL);
+  return tiles.map((tile) => ({ ...tile, size: tile.rank <= HOME_WALL ? wallSize(tile.rank, head) : 'medium' }));
+}
+
+export function matching<T extends { name: string; bio: string }>(list: T[] | undefined, query: string): T[] | undefined {
+  const needle = query.trim().toLowerCase();
+  if (!list || !needle) return list;
+  return list.filter((stream) => stream.name.toLowerCase().includes(needle) || stream.bio.toLowerCase().includes(needle));
 }
 
 export function oddLast(rank: number, total: number): boolean {
   return total > 1 && rank === total && (total - 1) % 2 === 1;
-}
-
-function startedAt(stream: { since: string | null }): number {
-  return stream.since ? Date.parse(stream.since) : Number.NaN;
-}
-
-export function justStarted<T extends { since: string | null }>(list: readonly T[], limit = JUST_STARTED): T[] {
-  return list
-    .filter((stream) => Number.isFinite(startedAt(stream)))
-    .sort((a, b) => startedAt(b) - startedAt(a))
-    .slice(0, limit);
-}
-
-export function freshCount(list: readonly { since: string | null }[], now: number, minutes = FRESH_MINUTES): number {
-  return list.filter((stream) => {
-    const at = startedAt(stream);
-    return Number.isFinite(at) && now - at <= minutes * 60_000;
-  }).length;
 }
 
 export function uptime(iso: string | null, now: number): string {
