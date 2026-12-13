@@ -1,4 +1,4 @@
-export const ROW_H = 52;
+export const ROW_H = 56;
 const ROW_GAP = 6;
 const PART_HEAD = 64;
 const PART_FOOT = 24;
