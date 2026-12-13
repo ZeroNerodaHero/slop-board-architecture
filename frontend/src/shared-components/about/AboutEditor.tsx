@@ -60,13 +60,14 @@ import {
   wireBlock
 } from '@/infra/about-blocks';
 import { finish, finishWord, NOT_SAVED } from '@/infra/about-finish';
+import { EMPTY_PRESETS, type PresetSlots, presetSnap, pushed, stepped } from '@/infra/about-presets';
 import { api } from '@/infra/api';
 import { carriesMedia, isFileDrag, isVideoFile, mediaFiles } from '@/infra/file-drop';
 import { isHeic } from '@/infra/heic';
 import { cropPicture } from '@/infra/atoms/crop-atoms';
 import { ABOUT_PICTURE_MAX, fitPicture, type PictureSpec } from '@/infra/picture';
 import { uploadBusy, useUploads } from '@/infra/upload';
-import { Button } from '@/shared-components/Button';
+import { Button, buttonClassName } from '@/shared-components/Button';
 import { MenuButton, type MenuItem } from '@/shared-components/MenuButton';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { Tooltip } from '@/shared-components/Tooltip';
@@ -84,6 +85,7 @@ import { TOOL, type Upload } from './BlockTools';
 import { BlockView, type PageMeta } from './BlockView';
 import { type CellHandlers, EditorCell } from './EditorCell';
 import { tapOpens } from './gesture';
+import { SplitPublish, splitSide } from './PresetParts';
 import { buzz, CellCursor, CellPicker, drawFoot, drawHoverKnock, drawKnock, Footprint, geoOf, HoverMark, KIND_ICON, MarkerLayer } from './GridParts';
 
 type Moving = { id: string; rect: Rect; bad: boolean; keys: boolean };
@@ -174,6 +176,7 @@ export function AboutEditor({
   const [sheet, setSheet] = useState(false);
   const [resizing, setResizing] = useState(false);
   const [steps, setSteps] = useState({ back: 0, ahead: 0 });
+  const [presets, setPresets] = useState<PresetSlots>(EMPTY_PRESETS);
   const past = useRef<Snap[]>([]);
   const future = useRef<Snap[]>([]);
   const lastKey = useRef<Mark>(null);
@@ -317,7 +320,7 @@ export function AboutEditor({
 
   const record = (key?: string) => {
     const mark = marked(key);
-    if (!sameStep(lastKey.current, mark)) past.current = [...past.current, snap()].slice(-HISTORY);
+    if (!sameStep(lastKey.current, mark)) past.current = pushed(past.current, snap(), HISTORY);
     lastKey.current = mark;
     future.current = [];
     counted();
@@ -333,10 +336,11 @@ export function AboutEditor({
 
   const keepSel = (list: AboutBlock[]) => setSel((s) => (s !== null && list.some((b) => b.id === s) ? s : (list[0]?.id ?? null)));
   const step = (from: { current: Snap[] }, to: { current: Snap[] }) => {
-    const next = from.current[from.current.length - 1];
-    if (!next) return;
-    from.current = from.current.slice(0, -1);
-    to.current = [...to.current, snap()].slice(-HISTORY);
+    const moved = stepped(from.current, to.current, snap(), HISTORY);
+    if (!moved) return;
+    const { next } = moved;
+    from.current = moved.from;
+    to.current = moved.to;
     lastKey.current = null;
     counted();
     apply(next.blocks, next.cols);
@@ -442,6 +446,46 @@ export function AboutEditor({
     apply(rescaled(latest.current, from, to), to);
     if (sel) reveal.current = sel;
   };
+  const removeAll = () => {
+    if (latest.current.length === 0) return;
+    saveNow.current = true;
+    record();
+    apply([]);
+    setSel(null);
+  };
+  const loadPreset = (i: number) => {
+    const slot = presets[i];
+    if (!slot) return;
+    const next = presetSnap(slot);
+    saveNow.current = true;
+    record();
+    apply(next.blocks, next.cols);
+    keepSel(next.blocks);
+  };
+  const savePreset = (i: number) => {
+    api
+      .saveAboutPreset(name, i + 1, latest.current.map(wireBlock), latestCols.current, keptPcols)
+      .then(setPresets)
+      .catch(() => setStatus('preset not saved'));
+  };
+  const clearPreset = (i: number) => {
+    api
+      .clearAboutPreset(name, i + 1)
+      .then(setPresets)
+      .catch(() => setStatus('preset not cleared'));
+  };
+  useEffect(() => {
+    let on = true;
+    api
+      .aboutPresets(name)
+      .then((slots) => {
+        if (on) setPresets(slots);
+      })
+      .catch(() => undefined);
+    return () => {
+      on = false;
+    };
+  }, [name]);
   const retry = () => {
     void flush().catch(() => undefined);
   };
@@ -1374,7 +1418,15 @@ export function AboutEditor({
   const zoomWord = zoom ? 'fit to screen' : 'zoom in';
   const tools = (
     <>
-      <AboutSettings cols={cols} tool={bar ? tool : undefined} onDensity={pickDensity} />
+      <AboutSettings
+        cols={cols}
+        tool={bar ? tool : undefined}
+        onDensity={pickDensity}
+        presets={presets}
+        onLoadPreset={loadPreset}
+        onClearPreset={clearPreset}
+        onRemoveAll={removeAll}
+      />
       <div className="flex shrink-0 gap-1">
         <Tooltip content="undo">
           <button id="about-undo" type="button" aria-label="undo" aria-keyshortcuts="Control+Z Meta+Z" disabled={steps.back === 0} onClick={undo} className={tool}>
@@ -1427,18 +1479,27 @@ export function AboutEditor({
       discard
     </Button>
   );
+  const doneHeight = bar?.compact ? 'h-11 bubble:h-10 bubble:min-h-10' : inBar ? 'h-8' : 'max-md:min-h-0';
   const doneButton = (
-    <Button
-      id="about-done"
-      size="sm"
-      variant="primary"
-      className={bar?.compact ? 'h-11 min-w-[4.75rem] shrink-0 px-3 py-0 text-sm bubble:h-10 bubble:min-h-10' : cn(act, inBar && 'min-w-[4.75rem]')}
-      disabled={publishing || unsaved}
-      aria-busy={publishing}
-      onClick={() => void done()}
-    >
-      {publishWord}
-    </Button>
+    <SplitPublish id="about-save-preset" slots={presets} onSave={savePreset} height={doneHeight}>
+      <button
+        id="about-done"
+        type="button"
+        className={splitSide(
+          buttonClassName(
+            'primary',
+            bar?.compact ? 'h-11 min-w-[4.75rem] shrink-0 px-3 py-0 text-sm bubble:h-10 bubble:min-h-10' : cn(act, inBar && 'min-w-[4.75rem]'),
+            'sm'
+          ),
+          'l'
+        )}
+        disabled={publishing || unsaved}
+        aria-busy={publishing}
+        onClick={() => void done()}
+      >
+        {publishWord}
+      </button>
+    </SplitPublish>
   );
   const moreItems: MenuItem[] = [
     ...(scaled ? [{ key: 'zoom', id: 'about-zoom', label: zoomWord, onPick: () => setZoom((z) => !z) }] : []),
@@ -1505,6 +1566,9 @@ export function AboutEditor({
           changed={changed}
           busy={publishing || unsaved}
           publishWord={publishWord}
+          presets={presets}
+          onSavePreset={savePreset}
+          onDiscard={() => setAsking(true)}
           onPublish={() => void done()}
           onClose={() => setPreview(false)}
         />

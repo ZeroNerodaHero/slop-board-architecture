@@ -3,13 +3,14 @@ import { type CSSProperties, type KeyboardEvent, type ReactNode, type SyntheticE
 import { createPortal } from 'react-dom';
 
 import type { AboutBlock } from '@/infra/about-blocks';
+import type { PresetSlots } from '@/infra/about-presets';
 import { api } from '@/infra/api';
 import { copyText } from '@/infra/copy-text';
 import { useIsMobile } from '@/infra/mobile';
 import { offlinePictureUrl } from '@/infra/offline-edit';
 import { About } from '@/shared-components/About';
 import { BlurredPicture } from '@/shared-components/BlurredPicture';
-import { Button } from '@/shared-components/Button';
+import { Button, buttonClassName } from '@/shared-components/Button';
 import { Face } from '@/shared-components/Face';
 import { LastLivePill, OfflinePill } from '@/shared-components/PlayerPills';
 import { ProfileCard, type ProfilePeek, useProfileCard } from '@/shared-components/ProfilePopup';
@@ -23,6 +24,7 @@ import { AboutDoc } from './AboutDoc';
 import { useWidth } from './AboutGrid';
 import { TOOL } from './BlockTools';
 import type { PageMeta } from './BlockView';
+import { SplitPublish, splitSide } from './PresetParts';
 
 export type PreviewView = 'stream' | 'phone' | 'profile';
 
@@ -215,6 +217,9 @@ export function AboutPreview({
   changed,
   busy,
   publishWord,
+  presets,
+  onSavePreset,
+  onDiscard,
   onPublish,
   onClose
 }: {
@@ -225,6 +230,9 @@ export function AboutPreview({
   changed: boolean;
   busy: boolean;
   publishWord: string;
+  presets: PresetSlots;
+  onSavePreset: (i: number) => void;
+  onDiscard: () => void;
   onPublish: () => void;
   onClose: () => void;
 }) {
@@ -272,21 +280,37 @@ export function AboutPreview({
   const nothing = !changed;
   const blocked = nothing || busy;
   const publish = (
-    <Button
+    <button
       id="about-preview-publish"
-      size="sm"
-      variant="primary"
+      type="button"
       aria-disabled={blocked}
       aria-busy={busy && changed}
       onClick={() => {
         if (!blocked) onPublish();
       }}
-      className={cn(
-        'h-8 min-w-[5.5rem] shrink-0 px-3 py-0 text-xs max-md:min-h-0',
-        blocked && 'cursor-not-allowed opacity-50 hover:border-primaryBlue hover:bg-primaryBlue'
+      className={splitSide(
+        buttonClassName(
+          'primary',
+          cn('h-8 min-w-[5.5rem] shrink-0 px-3 py-0 text-xs max-md:min-h-0', blocked && 'cursor-not-allowed opacity-50 hover:border-primaryBlue hover:bg-primaryBlue'),
+          'sm'
+        ),
+        'l'
       )}
     >
       {nothing ? 'publish' : publishWord}
+    </button>
+  );
+  const discard = (
+    <Button
+      id="about-preview-discard"
+      size="sm"
+      variant="outline-danger"
+      className={cn('h-8 shrink-0 px-3 py-0 text-xs max-md:min-h-0', !changed && 'invisible')}
+      aria-hidden={!changed}
+      disabled={busy || !changed}
+      onClick={onDiscard}
+    >
+      discard
     </Button>
   );
 
@@ -342,7 +366,12 @@ export function AboutPreview({
           className="flex shrink-0 items-center gap-2 border-t border-primaryStroke px-3 py-2 max-md:pb-[max(0.5rem,env(safe-area-inset-bottom))]"
         >
           <LinkPill name={name} />
-          <div className="ml-auto flex shrink-0 items-center">{nothing ? <Tooltip content="nothing to publish">{publish}</Tooltip> : publish}</div>
+          <div className="ml-auto flex shrink-0 items-center gap-2">
+            {discard}
+            <SplitPublish id="about-preview-save-preset" slots={presets} onSave={onSavePreset} height="h-8 max-md:min-h-0">
+              {nothing ? <Tooltip content="nothing to publish">{publish}</Tooltip> : publish}
+            </SplitPublish>
+          </div>
         </footer>
       </section>
     </div>,
