@@ -286,6 +286,93 @@ async function deploysThousand(browser, MON) {
   }
 }
 
+const TIMING_FIXTURE = (() => {
+  const line = (target, kind, dir, method, name, src, n, sumMs, p99, extra = {}) => ({ target, key: `${src}|${kind}|${dir}|${method}|${name}`, kind, dir, method, name, src, n, rate: n / 3600, e4: 0, e5: 0, err: 0, mean: sumMs / n, p50: p99 / 3, p95: p99 / 1.5, p99, max: p99 * 2, sum_ms: sumMs, msgs: 0, bytes: 0, msgs_rate: 0, bytes_rate: 0, open: 0, open_peak: 0, ...extra });
+  const rows = [];
+  for (const target of ['test-machine', 'eve-thinkpad-t490']) {
+    rows.push(
+      line(target, 'http', 'in', 'GET', '/api/health', 'api', 1200, 600, 2),
+      line(target, 'http', 'in', 'GET', '/api/streamers/{name}', 'api', 800, 9600, 60, { e4: 12 }),
+      line(target, 'http', 'in', 'POST', '/api/errors', 'api', 40, 520, 30, { e5: 1 }),
+      line(target, 'ws', 'in', 'GET', '/rt', 'events', 300, 2100, 25),
+      line(target, 'session', 'in', 'ws', '/rt', 'events', 120, 3600000, 900000, { open: 14, msgs: 9000, bytes: 4e6, msgs_rate: 2.5, bytes_rate: 1100 }),
+      line(target, 'session', 'out', 'ws', '/rt', 'events', 120, 3600000, 900000, { msgs: 40000, bytes: 9e6, msgs_rate: 11, bytes_rate: 2500 }),
+      line(target, 'http', 'inter', 'GET', '/health', 'video', 240, 96, 1),
+    );
+  }
+  const sum = (target, kind, dir) => {
+    const mine = rows.filter((r) => (target === null || r.target === target) && r.kind === kind && r.dir === dir);
+    const n = mine.reduce((a, r) => a + r.n, 0);
+    const sumMs = mine.reduce((a, r) => a + r.sum_ms, 0);
+    return { ...line(target, kind, dir, '', '', '', n, sumMs, Math.max(...mine.map((r) => r.p99))), e4: mine.reduce((a, r) => a + r.e4, 0), e5: mine.reduce((a, r) => a + r.e5, 0) };
+  };
+  const totals = [];
+  for (const target of [null, 'test-machine', 'eve-thinkpad-t490']) totals.push(sum(target, 'http', 'in'), sum(target, 'ws', 'in'), sum(target, 'http', 'inter'));
+  return { rows, totals };
+})();
+
+async function timingsFixture(page) {
+  await page.route(/\/api\/monitor\/timings\?/, (route) => {
+    const range = new URL(route.request().url()).searchParams.get('range') || '1h';
+    route.fulfill({ json: { range, now: new Date().toISOString(), rows: TIMING_FIXTURE.rows, totals: TIMING_FIXTURE.totals, dropped: {} } });
+  });
+}
+
+async function cardsStayFixed(browser, MON) {
+  const context = await signedIn(browser, MON, { viewport: { width: 1440, height: 900 } });
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await timingsFixture(page);
+  const cards = () => page.$$eval('.strip .card[data-card]', (cs) => cs.map((c) => `${c.dataset.card}=${c.textContent}`));
+  const pressed = () => page.$$eval('.strip .card[data-card][aria-pressed="true"]', (cs) => cs.map((c) => c.dataset.card));
+  const tableRows = () => page.$$eval('table.eps tr.ep', (rs) => rs.map((r) => r.textContent));
+  const search = async (q) => {
+    await page.fill('input.tq', q);
+    await page.waitForTimeout(150);
+  };
+  try {
+    await page.goto(`${MON}/#tab=endpoints&box=all`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('table.eps tr.ep', { timeout: 20000 });
+    const before = await cards();
+    const ids = before.map((c) => c.split('=')[0]);
+    expect(['in|http', 'in|ws', 'in|session-ws', 'out|session-ws', 'inter|http'].every((id) => ids.includes(id)), `the cards are ${ids.join(', ')}`);
+    for (const q of ['few', 'health', 'streamers', 'video']) {
+      await search(q);
+      const now = await cards();
+      expect(JSON.stringify(now) === JSON.stringify(before), `a search of "${q}" changed the cards: ${now.join(' / ')}`);
+      expect(await page.isVisible('.strip'), `a search of "${q}" hid the card row`);
+    }
+    await search('few');
+    expect(!(await tableRows()).length && /nothing matches/.test(await page.textContent('table.eps tbody')), 'a search with no match does not say nothing matches');
+    await search('');
+    const all = (await tableRows()).length;
+    await page.click('.strip .card[data-card="in|http"]');
+    expect(JSON.stringify(await pressed()) === '["in|http"]', `after a click the pressed cards are ${await pressed()}`);
+    const httpRows = await tableRows();
+    expect(httpRows.length === 6 && httpRows.every((r) => /\/api\//.test(r)), `the http card left ${httpRows.length} rows`);
+    expect(JSON.stringify((await cards()).map((c) => c.split('=')[0])) === JSON.stringify(ids), 'a click moved the cards');
+    await search('streamers');
+    const both = await tableRows();
+    expect(both.length === 2 && both.every((r) => r.includes('/api/streamers/{name}')), `the card and the search together left ${both.length} rows`);
+    await search('rt');
+    expect(!(await tableRows()).length && JSON.stringify(await pressed()) === '["in|http"]', 'a search outside the picked card did not leave an empty table with the card still picked');
+    await search('');
+    await page.click('.strip .card[data-card="in|http"]');
+    expect(!(await pressed()).length && (await tableRows()).length === all, 'a second click did not clear the pick');
+    await page.click('.strip .card[data-card="in|ws"]');
+    await page.click('.strip .card[data-card="inter|http"]', { modifiers: ['Shift'] });
+    expect(JSON.stringify((await pressed()).sort()) === JSON.stringify(['in|ws', 'inter|http'].sort()), `shift-click picked ${await pressed()}`);
+    expect((await tableRows()).length === 4, `two cards left ${(await tableRows()).length} rows`);
+    await page.click('.strip .allc');
+    expect(!(await pressed()).length && (await tableRows()).length === all, '"all" did not clear the pick');
+    expect(!errors.length, `page errors: ${errors.join(' | ')}`);
+    return `${ids.length} cards that no search hides, moves or recounts; a click picks and a second click or "all" clears; shift adds; the search and the card narrow the table together; "few" leaves the cards over nothing matches`;
+  } finally {
+    await context.close();
+  }
+}
+
 async function machineRowAndSidebar(browser, MON) {
   const context = await signedIn(browser, MON, { viewport: { width: 1280, height: 800 } });
   const page = await context.newPage();
@@ -679,7 +766,7 @@ async function architectureEveryMachine(browser, MON) {
   }
 }
 
-module.exports = { pageSurvivesOddAnswers, loginGate, machineRowAndSidebar, architectureEveryMachine, deploysTab, deploysThousand, signIn, signedIn };
+module.exports = { pageSurvivesOddAnswers, loginGate, machineRowAndSidebar, architectureEveryMachine, deploysTab, deploysThousand, cardsStayFixed, timingsFixture, signIn, signedIn };
 
 if (require.main === module) {
   (async () => {
@@ -687,7 +774,7 @@ if (require.main === module) {
     const opts = process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: process.env.BROWSER_CHANNEL || 'chrome' };
     const browser = await chromium.launch({ ...opts, headless: true });
     try {
-      for (const t of [loginGate, machineRowAndSidebar, deploysTab, deploysThousand, pageSurvivesOddAnswers]) {
+      for (const t of [loginGate, machineRowAndSidebar, deploysTab, deploysThousand, cardsStayFixed, pageSurvivesOddAnswers]) {
         try {
           console.log(`PASS  ${await t(browser, MON)}`);
         } catch (e) {

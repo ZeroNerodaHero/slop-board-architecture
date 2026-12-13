@@ -829,17 +829,30 @@ async fn take_field(redis: &mut crate::timings::Redis, server: &str, user: Uuid,
         .await
 }
 
-async fn close_session(db: &sqlx::PgPool, session: i64) -> Result<(), sqlx::Error> {
-    sqlx::query("UPDATE voice_sessions SET left_at = now() WHERE id = $1 AND left_at IS NULL").bind(session).execute(db).await?;
+const SPENT_MINUTES: &str = "server, (floor(EXTRACT(EPOCH FROM (left_at - joined_at)) / 60))::bigint";
+
+fn count_minutes(redis: &crate::timings::Redis, spent: Vec<(String, i64)>) {
+    for (server, minutes) in spent {
+        crate::trending::bump(redis, &server, crate::trending::Event::VoiceMinutes(minutes));
+    }
+}
+
+async fn close_session(redis: &crate::timings::Redis, db: &sqlx::PgPool, session: i64) -> Result<(), sqlx::Error> {
+    let spent: Vec<(String, i64)> = sqlx::query_as(&format!("UPDATE voice_sessions SET left_at = now() WHERE id = $1 AND left_at IS NULL RETURNING {SPENT_MINUTES}"))
+        .bind(session)
+        .fetch_all(db)
+        .await?;
+    count_minutes(redis, spent);
     Ok(())
 }
 
-async fn close_sessions(db: &sqlx::PgPool, server: &str, user: Uuid) -> Result<(), sqlx::Error> {
-    sqlx::query("UPDATE voice_sessions SET left_at = now() WHERE user_id = $1 AND server = $2 AND left_at IS NULL")
+async fn close_sessions(redis: &crate::timings::Redis, db: &sqlx::PgPool, server: &str, user: Uuid) -> Result<(), sqlx::Error> {
+    let spent: Vec<(String, i64)> = sqlx::query_as(&format!("UPDATE voice_sessions SET left_at = now() WHERE user_id = $1 AND server = $2 AND left_at IS NULL RETURNING {SPENT_MINUTES}"))
         .bind(user)
         .bind(server)
-        .execute(db)
+        .fetch_all(db)
         .await?;
+    count_minutes(redis, spent);
     Ok(())
 }
 
@@ -860,7 +873,7 @@ async fn leave_seat<F: std::future::Future<Output = ()>>(
         return Ok(false);
     }
     let Some(taken) = taken else {
-        close_sessions(db, server, user).await?;
+        close_sessions(redis, db, server, user).await?;
         return Ok(false);
     };
     after_take(redis, db, server, user, &taken, tell).await;
@@ -887,8 +900,8 @@ async fn after_take<F: std::future::Future<Output = ()>>(
         tell(json!({ "who": name, "uid": user, "channel": channel })).await;
     }
     let closed = match seated["session"].as_i64() {
-        Some(session) => close_session(db, session).await,
-        None => close_sessions(db, server, user).await,
+        Some(session) => close_session(redis, db, session).await,
+        None => close_sessions(redis, db, server, user).await,
     };
     if let Err(e) = closed {
         log::warn!("voice left {server} {user}: the session stays open: {e}");

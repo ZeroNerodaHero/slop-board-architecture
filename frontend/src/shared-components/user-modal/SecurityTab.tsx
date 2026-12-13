@@ -10,7 +10,6 @@ import {
   loadOAuthProviders,
   oauthProvidersAtom,
   oauthStartUrl,
-  oauthVerifiedAtom,
   refreshMeInfo,
   clearPasswordStatus,
   logout,
@@ -35,7 +34,7 @@ import { PasskeyUnsupported } from '@/shared-components/shield/PasskeyUnsupporte
 import { AccountGate } from '@/shared-components/user-modal/AccountGate';
 import { LoginPasskeys } from '@/shared-components/user-modal/LoginPasskeys';
 import { ShieldSettingsSection } from '@/shared-components/shield/ShieldSettingsSection';
-import { OAUTH_MARK_WORDS, OAuthMark } from '@/shared-components/OAuthMark';
+import { OAUTH_MARK_WORDS } from '@/shared-components/OAuthMark';
 import { SaveTip } from '@/shared-components/SaveTip';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { useSaveShortcut } from '@/shared-components/useSaveShortcut';
@@ -115,7 +114,6 @@ function LogoutWarning({ kind }: { kind: 'last' | 'note' | 'words' }) {
 
 function LoggedIn({ me }: { me: string }) {
   const hasPassword = useAtomValue(hasPasswordAtom);
-  const oauthVerified = useAtomValue(oauthVerifiedAtom);
   const busy = useAtomValue(passwordBusyAtom);
   const status = useAtomValue(passwordStatusAtom);
   const [old, setOld] = useState('');
@@ -146,18 +144,6 @@ function LoggedIn({ me }: { me: string }) {
 
   return (
     <>
-      <Block title="account" tip="a login lasts 30 days on each device">
-        <p className="flex items-center gap-1.5 text-sm font-semibold">
-          <span>{me}</span>
-          <Tooltip content="logged in: this name is yours">
-            <span role="img" aria-label="logged in" className="text-increase">
-              ✓
-            </span>
-          </Tooltip>
-          {oauthVerified && <OAuthMark id="sec-oauth-verified" size={14} />}
-        </p>
-      </Block>
-
       <Block
         title="password"
         note={<PasswordHint id="sec-new-hint" text={problem ?? `${hasPassword ? '' : 'no password yet · '}8–128 · a number and a symbol · no reset`} bad={!!problem} />}
