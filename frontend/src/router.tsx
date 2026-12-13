@@ -20,7 +20,7 @@ import { keyIn, pathIn, slugIn } from '@/infra/group-slug-map';
 import { groupSlugsAtom } from '@/infra/group-slugs';
 import { useIsMobile } from '@/infra/mobile';
 import { cleanName } from '@/infra/names';
-import { loadHomePage, loadServerPage, loadWatchPage } from '@/infra/prefetch';
+import { loadActivePage, loadHomePage, loadServerPage, loadWatchPage } from '@/infra/prefetch';
 import { MiniPlayer } from '@/shared-components/MiniPlayer';
 import { UpdateBanner } from '@/shared-components/UpdateBanner';
 import { UserPanel } from '@/shared-components/UserPanel';
@@ -215,7 +215,7 @@ function ExploreRedirect() {
 }
 
 const HomePage = lazy(() => loadHomePage().then((m) => ({ default: m.HomePage })));
-const ActivePage = lazy(() => loadHomePage().then((m) => ({ default: m.ActivePage })));
+const ActivePage = lazy(() => loadActivePage().then((m) => ({ default: m.ActivePage })));
 const WatchPage = lazy(() => loadWatchPage().then((m) => ({ default: m.WatchPage })));
 const ExplorePage = lazy(() => import('@/app/explore/ExplorePage').then((m) => ({ default: m.ExplorePage })));
 const ServerPage = lazy(() => loadServerPage().then((m) => ({ default: m.ServerPage })));
