@@ -23,6 +23,7 @@ import { groupPath } from '@/infra/group-slugs';
 import { useIsMobile } from '@/infra/mobile';
 import { Button, buttonClassName } from '@/shared-components/Button';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
+import { FavoriteButton } from '@/shared-components/FavoriteButton';
 import { GROUP_SQUARE_BOX, GroupSquareFace } from '@/shared-components/GroupSquare';
 import { Bone, Skeleton } from '@/shared-components/Skeleton';
 import { Tooltip } from '@/shared-components/Tooltip';
@@ -53,7 +54,7 @@ export function GroupsTab() {
 
   return (
     <div className="divide-y divide-primaryStroke">
-      <Block title="groups" tip={mobile ? 'tap one to wear its badge' : 'click one to wear its badge in chat'}>
+      <Block title="groups">
         {loaded === undefined && (
           <Skeleton id="group-list-loading" className={GRID}>
             {Array.from({ length: 4 }, (_, i) => (
@@ -122,13 +123,23 @@ function GroupPick({ group, server, busy, mobile }: { group: Group; server: Serv
           compact
           corner={
             primary && (
-              <span className="absolute right-2 top-2 rounded-control bg-primaryBlue px-1.5 py-0.5 text-xs font-semibold text-white md:group-hover/sq:opacity-0 md:group-focus-within/sq:opacity-0">
+              <span className="absolute right-2 top-2 rounded-control bg-primaryBlue px-1.5 py-0.5 text-xs font-semibold text-white md:group-hover/sq:opacity-0 md:group-focus-within/sq:opacity-0 max-md:right-14">
                 primary
               </span>
             )
           }
         />
       </button>
+      <FavoriteButton
+        group={group.name}
+        favorite={starred}
+        id={`group-favorite-${group.name}`}
+        className={
+          mobile
+            ? 'absolute right-2 top-2 h-10 w-10 border-white/15 bg-black/55 text-white hover:border-white/50 hover:bg-black/75'
+            : 'absolute right-[4.5rem] top-2 h-7 w-7 border-primaryStroke bg-background/90 text-textSecondary opacity-0 hover:text-textPrimary focus-visible:opacity-100 group-hover/sq:opacity-100 group-focus-within/sq:opacity-100'
+        }
+      />
       {!mobile && (
         <Tooltip content="go to">
           <Link
