@@ -21,7 +21,7 @@ test('confirm and link dialogs use the shared modal body', () => {
 test('the face id hero is shared, not copied', () => {
   assert.match(src('shield/FaceIdHero.tsx'), /size-\[72px\]/);
   for (const f of ['shield/ShieldUnlockSheet.tsx', 'user-modal/SecurityTab.tsx']) {
-    assert.match(src(f), /<FaceIdHero \/>/, f);
+    assert.match(src(f), /<FaceIdHero( className="[^"]*")? \/>/, f);
     assert.doesNotMatch(src(f), /const CORNERS/, f);
   }
 });
@@ -43,12 +43,21 @@ test('add passkey sits at the footer start of the last unlocked device modal', (
   assert.equal(warn.match(/sec-add-passkey/g)?.length, 1);
 });
 
-test('phone sheets center only the hero and keep the actions low', () => {
+test('the unlock sheet centers a big hero and pins its actions to the bottom', () => {
   const sheet = src('shield/ShieldUnlockSheet.tsx');
-  assert.match(sheet, /const PHONE_SHEET = 'max-md:open:flex max-md:flex-col max-md:h-\[33rem\]'/);
-  assert.match(sheet, /SHEET_DIALOG,\s*PHONE_SHEET/);
-  assert.match(sheet, /const PHONE_BODY = 'max-md:min-h-0 max-md:flex-1 max-md:justify-end'/);
-  assert.equal(sheet.match(/'mt-4 flex flex-col gap-2', PHONE_BODY/g)?.length, 3);
-  assert.match(sheet, /self-center max-md:self-stretch">\s*<div id="shield-sheet-hero" className="flex items-center justify-center max-md:flex-1">\s*<FaceIdHero \/>/);
-  assert.match(src('shield/FaceIdHero.tsx'), /size-\[72px\][^']*max-md:size-32/);
+  assert.match(sheet, /const SHEET = 'open:flex flex-col h-\[25rem\] max-h-\[calc\(100dvh-2rem\)\] max-md:h-\[33rem\]'/);
+  assert.match(sheet, /SHEET_DIALOG,\s*SHEET\n/);
+  assert.match(sheet, /const BODY = 'mt-4 flex min-h-0 flex-1 flex-col'/);
+  assert.match(sheet, /id="shield-sheet-hero" className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden py-8">\s*<FaceIdHero className="size-28 max-md:size-32" \/>/);
+  assert.match(src('shield/FaceIdHero.tsx'), /size-\[27%\][\s\S]*size-\[56%\]/);
+});
+
+test('the recovery words view swaps the passkey button for a back button in the footer row', () => {
+  const sheet = src('shield/ShieldUnlockSheet.tsx');
+  const words = sheet.slice(sheet.indexOf('id="shield-sheet-words-slot"'));
+  assert.doesNotMatch(words, /\{passkey\}/);
+  assert.match(words, /onBack=\{view === 'passkey' \? back : undefined\}/);
+  const unlock = src('shield/WordsUnlock.tsx');
+  assert.match(unlock, /'mt-auto flex items-center gap-1.5', onBack \? 'justify-between' : 'justify-end'/);
+  assert.match(unlock, /-words-back`\} size="sm"/);
 });
