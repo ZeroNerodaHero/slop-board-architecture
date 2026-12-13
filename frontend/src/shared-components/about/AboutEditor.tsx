@@ -51,11 +51,11 @@ import {
   readingOrder,
   rectOf,
   rescaled,
-  rowsMax,
-  rowsMin,
   starterBlock,
   startRows,
   unitPx,
+  rowWithin,
+  solidRows,
   usedRows,
   wireBlock
 } from '@/infra/about-blocks';
@@ -205,7 +205,6 @@ export function AboutEditor({
   const hoverRef = useRef<HTMLDivElement | null>(null);
   const cursorRef = useRef<HTMLButtonElement | null>(null);
   const occCache = useRef<{ list: AboutBlock[]; cols: number; occ: Occupancy } | null>(null);
-  const [dragReach, setDragReach] = useState(0);
   const [cursorOn, setCursorOn] = useState(false);
   const dirty = useRef(false);
   const timer = useRef<number | null>(null);
@@ -640,14 +639,12 @@ export function AboutEditor({
     if (!g) return null;
     const at = latestCols.current;
     const s = zoomRef.current;
-    return cellAtPoint((x - g.left) / s, (y - g.top) / s, pitchOf(g.width / s), at, rowsMax(at));
+    return cellAtPoint((x - g.left) / s, (y - g.top) / s, pitchOf(g.width / s), at, rowsRef.current);
   };
 
-  const bottom = (r: Rect) => r.row + r.h - 1;
-  const reach = Math.max(dragReach, moving ? bottom(moving.rect) : 0, paint ? bottom(paint.rect) : 0);
-  const rows = editRows(blocks, cols, reach);
+  const rows = editRows(blocks, cols);
   const rowsRef = useRef(rows);
-  const base = Math.max(usedRows(blocks), rowsMin(cols));
+  const base = solidRows(blocks);
   const pickRect = pick ? (pick.rect ?? freeRun(blocks, pick.col, pick.row, cols, pickKind ? startRows(pickKind, cols) : 1)) : null;
   const foot = moving ? { rect: moving.rect, bad: moving.bad } : paint ? paint : pickRect ? { rect: pickRect, bad: false } : null;
   const skip = moving && !moving.keys ? moving.id : undefined;
@@ -914,8 +911,8 @@ export function AboutEditor({
     const [dx, dy] = d;
     const from = m ? m.rect : rectOf(b);
     const next = e.shiftKey
-      ? { ...from, w: clamp(from.w + dx, 1, cols - from.col + 1), h: clamp(from.h + dy, 1, Math.min(hMax(cols), rowsMax(cols) - from.row + 1)) }
-      : { ...from, col: clamp(from.col + dx, 1, cols - from.w + 1), row: clamp(from.row + dy, 1, rowsMax(cols) - from.h + 1) };
+      ? { ...from, w: clamp(from.w + dx, 1, cols - from.col + 1), h: clamp(from.h + dy, 1, Math.min(hMax(cols), rows - from.row + 1)) }
+      : { ...from, col: clamp(from.col + dx, 1, cols - from.w + 1), row: rowWithin(from.row + dy, from.h, rows) };
     const word = e.shiftKey ? `${next.w}×${next.h}` : `column ${next.col} row ${next.row}`;
     if (m) {
       setMoving({ ...m, rect: next, bad: !fitsIn(occOf(), next, b.id) });
@@ -966,7 +963,7 @@ export function AboutEditor({
       const a = liftAt.current;
       const rect = {
         col: clamp(Math.round((a.x - a.dx - g.left) / pt) + 1, 1, at - b.w + 1),
-        row: clamp(Math.round((a.y - a.dy - g.top) / pt) + 1, 1, rowsMax(at) - b.h + 1),
+        row: rowWithin(Math.round((a.y - a.dy - g.top) / pt) + 1, b.h, rowsRef.current),
         w: b.w,
         h: b.h
       };
@@ -984,8 +981,6 @@ export function AboutEditor({
       if (scaled && (cur.rect.col !== m.rect.col || cur.rect.row !== m.rect.row)) buzz();
       movingRef.current = m;
       drawFoot(svgRef.current, footRef.current, geoRef.current, m);
-      const low = bottom(m.rect);
-      if (editRows(latest.current, latestCols.current, low) !== rowsRef.current) setDragReach(low);
     };
     const lift = () => {
       if (press.current !== p) return;
@@ -1075,7 +1070,6 @@ export function AboutEditor({
       if (grid.hasPointerCapture(p.pointer)) grid.releasePointerCapture(p.pointer);
       const m = movingRef.current;
       setMoving(null);
-      setDragReach(0);
       if (!p.live || !m) return;
       if (!commit) {
         setSay('move cancelled');
@@ -1197,7 +1191,7 @@ export function AboutEditor({
     openModal(b.id);
   };
   const nudge = (b: AboutBlock, [dx, dy]: [number, number]) => {
-    const next = { ...rectOf(b), col: clamp(b.col + dx, 1, cols - b.w + 1), row: clamp(b.row + dy, 1, rowsMax(cols) - b.h + 1) };
+    const next = { ...rectOf(b), col: clamp(b.col + dx, 1, cols - b.w + 1), row: rowWithin(b.row + dy, b.h, rows) };
     if ((next.col === b.col && next.row === b.row) || !fitsIn(occOf(), next, b.id)) {
       setSay("can't drop here");
       return;
@@ -1274,6 +1268,7 @@ export function AboutEditor({
         name={name}
         meta={meta}
         cols={cols}
+        rows={rows}
         on={on}
         ghost={ghost}
         keyMove={keyMove}
@@ -1413,8 +1408,8 @@ export function AboutEditor({
 
   const publishWord = publishing ? 'publishing…' : finishWord(changed);
   const inBar = bar !== null && !bar.compact;
-  const tool = !bar ? TOOL : bar.compact ? cn(TOOL, 'shrink-0 bubble:size-10') : cn(TOOL, 'size-8 shrink-0');
-  const act = inBar ? 'h-8 shrink-0 px-3 py-0 text-xs' : 'px-2.5 py-1 text-xs max-md:min-h-0';
+  const tool = !bar ? TOOL : bar.compact ? cn(TOOL, 'shrink-0 bubble:size-10') : cn(TOOL, 'aspect-square h-auto w-auto shrink-0');
+  const act = inBar ? 'h-auto shrink-0 px-3 py-0 text-xs' : 'px-2.5 py-1 text-xs max-md:min-h-0';
   const zoomWord = zoom ? 'fit to screen' : 'zoom in';
   const tools = (
     <>
@@ -1580,7 +1575,7 @@ export function AboutEditor({
           aria-hidden
           id="about-lifted"
           style={{ width: lifted.w, height: lifted.h }}
-          className="pointer-events-none fixed inset-auto left-0 top-0 m-0 overflow-hidden rounded-card border border-primaryBlue bg-background p-0 opacity-60"
+          className="pointer-events-none fixed inset-auto left-0 top-0 m-0 overflow-hidden rounded-card border border-primaryBlue bg-background p-0 opacity-60 will-change-transform"
         >
           {scale === 1 ? (
             <BlockView b={lifted.block} name={name} meta={meta} edit />

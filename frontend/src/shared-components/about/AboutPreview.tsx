@@ -1,4 +1,4 @@
-import { RiCheckLine, RiCloseLine, RiExternalLinkLine, RiFileCopyLine } from '@remixicon/react';
+import { RiCheckLine, RiCloseLine, RiExternalLinkLine, RiFileCopyLine, RiGlobalLine } from '@remixicon/react';
 import { type CSSProperties, type KeyboardEvent, type ReactNode, type SyntheticEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
@@ -178,34 +178,45 @@ function LinkPill({ name }: { name: string }) {
     return () => window.clearTimeout(t);
   }, [copied]);
   return (
-    <div id="about-preview-link" className="flex h-8 min-w-0 items-center gap-1 rounded-control border border-primaryStroke bg-backgroundSecondary pl-2.5 pr-0.5">
-      <span id="about-preview-link-text" className="min-w-0 truncate text-xs text-textSecondary">
-        {url.replace(/^https:\/\//, '')}
+    <>
+      <span id="about-preview-link-label" className="flex h-8 shrink-0 items-center gap-1 text-xs text-textTertiary max-md:hidden">
+        <RiGlobalLine size={14} aria-hidden />
+        public link
       </span>
-      <Tooltip content={copied ? 'copied' : 'copy link'}>
-        <button
-          id="about-preview-copy"
-          type="button"
-          aria-label="copy link"
-          onClick={() => void copyText(url).then((ok) => setCopied(ok))}
-          className="flex size-7 shrink-0 items-center justify-center rounded-control text-textSecondary transition-colors duration-150 hover:bg-backgroundTertiary hover:text-primaryBlue focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-primaryBlue"
-        >
-          {copied ? <RiCheckLine size={14} aria-hidden /> : <RiFileCopyLine size={14} aria-hidden />}
-        </button>
+      <Tooltip content="public link">
+        <span id="about-preview-link-icon" role="img" aria-label="public link" tabIndex={0} className="flex h-8 shrink-0 items-center text-textTertiary md:hidden">
+          <RiGlobalLine size={14} aria-hidden />
+        </span>
       </Tooltip>
-      <Tooltip content="open">
-        <a
-          id="about-preview-open"
-          href={url}
-          target="_blank"
-          rel="noopener noreferrer"
-          aria-label="open"
-          className="flex size-7 shrink-0 items-center justify-center rounded-control text-textSecondary transition-colors duration-150 hover:bg-backgroundTertiary hover:text-primaryBlue focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-primaryBlue"
-        >
-          <RiExternalLinkLine size={14} aria-hidden />
-        </a>
-      </Tooltip>
-    </div>
+      <div id="about-preview-link" className="flex h-8 min-w-0 items-center gap-1 rounded-control border border-primaryStroke bg-backgroundSecondary pl-2.5 pr-0.5">
+        <span id="about-preview-link-text" className="min-w-0 truncate text-xs text-textSecondary">
+          {url.replace(/^https:\/\//, '')}
+        </span>
+        <Tooltip content={copied ? 'copied' : 'copy link'}>
+          <button
+            id="about-preview-copy"
+            type="button"
+            aria-label="copy link"
+            onClick={() => void copyText(url).then((ok) => setCopied(ok))}
+            className="flex size-7 shrink-0 items-center justify-center rounded-control text-textSecondary transition-colors duration-150 hover:bg-backgroundTertiary hover:text-primaryBlue focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-primaryBlue"
+          >
+            {copied ? <RiCheckLine size={14} aria-hidden /> : <RiFileCopyLine size={14} aria-hidden />}
+          </button>
+        </Tooltip>
+        <Tooltip content="open">
+          <a
+            id="about-preview-open"
+            href={url}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="open"
+            className="flex size-7 shrink-0 items-center justify-center rounded-control text-textSecondary transition-colors duration-150 hover:bg-backgroundTertiary hover:text-primaryBlue focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-primaryBlue"
+          >
+            <RiExternalLinkLine size={14} aria-hidden />
+          </a>
+        </Tooltip>
+      </div>
+    </>
   );
 }
 

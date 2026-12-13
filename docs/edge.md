@@ -82,6 +82,16 @@ api answers the `<title>`, description, Open Graph and Twitter tags:
 - `/watch/<name>` stays the api's own page (`profile.rs`), with the same tags from `share::watch_head`:
   the live thumbnail when live, else `/api/og/watch/<name>.png`. The description is the status line
   alone (the bio, the offline note, or `online, not live` and the like), with no call to action.
+- `/about-me/<name>`: the picture alone. The head is `<title>`, canonical, `og:type`, `og:url`, `og:image`
+  (`/api/og/about/<name>.png?v=<hash of the name, avatar and offline picture>`) with its width and height,
+  `twitter:card summary_large_image` and `twitter:image`; no `og:title`, `og:description`, `og:site_name`,
+  `twitter:title`, `twitter:description` or description, so Discord draws the image with no words (Discord
+  only reads `<title>` together with `<meta name="description">`, so the tab title alone adds none). The card:
+  the offline picture full bleed (cover) with a black fade from 0 to 55% over the bottom 40%; else the watch card's
+  backdrop, the name colour (`name_color`) with its top shade and bottom fade; the dark page colour `#0f1115` only
+  with neither (the about-me layout stores no page background of its own, only per-block ones). The `?v=` hash carries
+  the offline picture's time and the tint. Then the profile picture (else the generated face) as a 280 px circle centred at y 280 with a 6 px ring in
+  the page colour, and the name in Geist Bold 64 px, white, centred, 56 px above the foot. Nothing else.
 - anything else: the site card, `/api/og/site.png`.
 
 Every value is HTML-escaped, and `[ ] { }` too, because caddy runs the included head as a template.

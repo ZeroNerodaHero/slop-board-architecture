@@ -143,8 +143,7 @@ export const GRID_PRESETS = { small: 8, normal: 16, large: 32 } as const;
 export type GridPreset = keyof typeof GRID_PRESETS;
 export const LEGACY_COLS = 10;
 export const NEW_COLS = GRID_PRESETS.normal;
-const SPARE = 20;
-const ROWS_MIN = 10;
+export const SPARE_ROWS = 10;
 const ROWS_MAX = 100;
 const H_MAX = 20;
 const UNIT_PX = 66;
@@ -190,22 +189,28 @@ export function withCols(page: AboutPage): AboutPage {
 
 export interface TextFit {
   className: string;
-  style: { padding: string };
+  style: { padding: string; '--fit-y': string; '--fit-min': string };
   inset: string;
   band: string;
 }
 
 const GUIDE_GAP = 3;
+const FIT_MIN = 4;
 
-const SPACE = "before:min-h-0 before:content-[''] after:min-h-0 after:content-['']";
-const VALIGN_CLASS: Record<VAlign, string> = { top: 'after:flex-1', middle: 'before:flex-1 after:flex-1', bottom: 'before:flex-1' };
+const SPACE = "before:min-h-[var(--fit-min)] before:flex-[1_1_0px] before:content-[''] after:min-h-[var(--fit-min)] after:flex-[1_1_0px] after:content-['']";
+const VALIGN_CLASS: Record<VAlign, string> = { top: 'before:max-h-[var(--fit-y)]', middle: '', bottom: 'after:max-h-[var(--fit-y)]' };
 
 export function textFit(b: Partial<Pick<AboutBlock, 'valign' | 'pad'>>): TextFit {
   const x = padOf(b.pad);
   const y = Math.max(0, x - 4);
   const box = `${y}px ${x}px`;
   const inset = `${Math.max(0, y - GUIDE_GAP)}px ${Math.max(0, x - GUIDE_GAP)}px`;
-  return { className: `gap-0 ${SPACE} ${VALIGN_CLASS[valignOf(b.valign)]}`, style: { padding: box }, inset, band: box };
+  return {
+    className: ['gap-0', SPACE, VALIGN_CLASS[valignOf(b.valign)]].filter(Boolean).join(' '),
+    style: { padding: `0px ${x}px`, '--fit-y': `${y}px`, '--fit-min': `${Math.min(y, FIT_MIN)}px` },
+    inset,
+    band: box
+  };
 }
 
 function scaled(n: number, cols: number): number {
@@ -218,14 +223,6 @@ export function rowsMax(cols: number): number {
 
 export function hMax(cols: number): number {
   return scaled(H_MAX, cols);
-}
-
-export function rowsMin(cols: number): number {
-  return scaled(ROWS_MIN, cols);
-}
-
-export function spareRows(cols: number): number {
-  return scaled(SPARE, cols);
 }
 
 export function gapFor(cols: number): number {
@@ -378,8 +375,16 @@ export function usedRows(blocks: readonly Rect[]): number {
   return blocks.reduce((m, b) => Math.max(m, b.row + b.h - 1), 0);
 }
 
-export function editRows(blocks: readonly Rect[], cols: number, reach = 0): number {
-  return Math.min(rowsMax(cols), Math.max(usedRows(blocks), rowsMin(cols), reach) + spareRows(cols));
+export function editRows(blocks: readonly Rect[], cols: number): number {
+  return Math.min(rowsMax(cols), usedRows(blocks) + SPARE_ROWS);
+}
+
+export function solidRows(blocks: readonly Rect[]): number {
+  return usedRows(blocks) || SPARE_ROWS;
+}
+
+export function rowWithin(row: number, h: number, rows: number): number {
+  return Math.max(1, Math.min(rows - h + 1, row));
 }
 
 export function covering(blocks: readonly (Rect & { id: string })[], col: number, row: number, skip?: string): string | null {

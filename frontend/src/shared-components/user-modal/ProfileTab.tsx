@@ -1,4 +1,4 @@
-import { RiCameraLine, RiCheckboxBlankCircleLine, RiEyeOffLine, RiIndeterminateCircleLine, RiTimeLine } from '@remixicon/react';
+import { RiCameraLine, RiCheckboxBlankCircleLine, RiEyeOffLine, RiIndeterminateCircleLine, RiLiveLine, RiTimeLine, RiUserSmileLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -284,9 +284,26 @@ export function ProfileTab() {
               })}
           </p>
           {named && (
-            <Link id="profile-your-page" to={`/watch/${name}`} onClick={closeUserModal} className="text-sm text-primaryBlue underline-offset-2 hover:underline">
-              /watch/{name}
-            </Link>
+            <div className="mt-1 flex gap-1.5">
+              <Link
+                id="profile-your-page"
+                to={`/watch/${name}`}
+                onClick={closeUserModal}
+                className="inline-flex h-[22px] items-center gap-1 rounded-control border border-primaryStroke px-1.5 text-xs font-semibold leading-none text-primaryBlue transition-transform duration-100 hover:bg-primaryBlue/10 active:scale-[0.97] motion-reduce:active:scale-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue"
+              >
+                <RiLiveLine aria-hidden size={12} />
+                watch
+              </Link>
+              <Link
+                id="profile-about-me"
+                to={`/about-me/${encodeURIComponent(name)}`}
+                onClick={closeUserModal}
+                className="inline-flex h-[22px] items-center gap-1 rounded-control border border-primaryStroke px-1.5 text-xs font-semibold leading-none text-primaryBlue transition-transform duration-100 hover:bg-primaryBlue/10 active:scale-[0.97] motion-reduce:active:scale-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue"
+              >
+                <RiUserSmileLine aria-hidden size={12} />
+                about me
+              </Link>
+            </div>
           )}
           {!canEdit && (
             <p id="profile-why-not" className="truncate text-sm text-textSecondary">
