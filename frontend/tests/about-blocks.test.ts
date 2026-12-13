@@ -26,6 +26,9 @@ import {
   colsOf,
   covering,
   editRows,
+  rowWithin,
+  solidRows,
+  SPARE_ROWS,
   firstEmpty,
   fits,
   fitsIn,
@@ -44,8 +47,6 @@ import {
   startRows,
   rowsFor,
   rowsMax,
-  rowsMin,
-  spareRows,
   starterBlock,
   unitPx,
   withCols,
@@ -271,18 +272,18 @@ test('the grid constants match the server', () => {
 });
 
 test('ten columns keep today’s caps, and the caps scale with the columns', () => {
-  assert.deepEqual([rowsMax(L), hMax(L), rowsMin(L), spareRows(L)], [100, 20, 10, 20]);
+  assert.deepEqual([rowsMax(L), hMax(L)], [100, 20]);
   assert.deepEqual([rowsMax(GRID_PRESETS.large), hMax(GRID_PRESETS.large)], [320, 64]);
   assert.deepEqual([rowsMax(GRID_PRESETS.small), hMax(GRID_PRESETS.small)], [80, 16]);
-  assert.deepEqual([rowsMin(GRID_PRESETS.normal), spareRows(GRID_PRESETS.normal)], [16, 32]);
   assert.equal(onGrid({ col: 30, row: 1, w: 3, h: 1 }, GRID_PRESETS.large), true);
   assert.equal(onGrid({ col: 31, row: 1, w: 3, h: 1 }, GRID_PRESETS.large), false);
   assert.equal(onGrid({ col: 1, row: 318, w: 1, h: 3 }, GRID_PRESETS.large), true);
   assert.equal(onGrid({ col: 1, row: 79, w: 1, h: 3 }, GRID_PRESETS.small), false);
   assert.equal(onGrid({ col: 1, row: 1, w: 1, h: 64 }, GRID_PRESETS.large), true);
   assert.equal(onGrid({ col: 1, row: 1, w: 1, h: 21 }, L), false);
-  assert.equal(editRows([], GRID_PRESETS.large), 96);
-  assert.equal(editRows([at('z', 1, 300, 1, 3)], GRID_PRESETS.large), 320);
+  assert.equal(editRows([], GRID_PRESETS.large), 10);
+  assert.equal(editRows([at('z', 1, 300, 1, 3)], GRID_PRESETS.large), 312);
+  assert.equal(editRows([at('z', 1, 315, 1, 3)], GRID_PRESETS.large), 320);
 });
 
 test('presets are named, and anything else reads as ten columns', () => {
@@ -481,11 +482,10 @@ test('resizing stops at a neighbour, and spare rows follow the last row', () => 
   const list = [at('a', 1, 1, 3, 2), at('b', 7, 1, 2, 1), at('c', 1, 5, 2, 1)];
   assert.deepEqual(biggest(list, list[0]!, L), { w: 6, h: 4 });
   assert.equal(usedRows(list), 5);
-  assert.equal(editRows([], L), 30);
-  assert.equal(editRows(list, L), 30);
-  assert.equal(editRows([at('z', 1, 40, 1, 3)], L), 62);
-  assert.equal(editRows([], L, 15), 35);
-  assert.equal(editRows([at('z', 1, 90, 1, 3)], L), rowsMax(L));
+  assert.equal(editRows([], L), 10);
+  assert.equal(editRows(list, L), 15);
+  assert.equal(editRows([at('z', 1, 40, 1, 3)], L), 52);
+  assert.equal(editRows([at('z', 1, 95, 1, 3)], L), rowsMax(L));
   assert.deepEqual(freeSpot(list, 4, 1, L), { col: 4, row: 2, w: 4, h: 1 });
   assert.deepEqual(freeSpot(list, 4, 1, GRID_PRESETS.normal), { col: 9, row: 1, w: 4, h: 1 });
   assert.deepEqual(
@@ -855,4 +855,40 @@ test('resize grows from every edge and corner within the grid', () => {
     reach(r, 'e', 5, 0, 16, 12, 60, (x) => x.col + x.w - 1 <= 8),
     { col: 4, row: 4, w: 5, h: 3 }
   );
+});
+
+test('the edit grid is the lowest block plus ten spare rows, at every size', () => {
+  assert.equal(SPARE_ROWS, 10);
+  for (const cols of [L, ...Object.values(GRID_PRESETS)]) {
+    assert.equal(editRows([], cols), 10);
+    assert.equal(editRows([at('a', 1, 1, 2, 2)], cols), 12);
+    assert.equal(editRows([at('a', 1, 1, 2, 2), at('b', 1, 7, 1, 4)], cols), 20);
+  }
+});
+
+test('placing a block in the spare rows grows the grid, and removing it shrinks it back', () => {
+  const list = [at('a', 1, 1, 3, 2), at('b', 1, 4, 2, 1)];
+  const rows = editRows(list, GRID_PRESETS.normal);
+  assert.equal(rows, 14);
+  const low = at('c', 1, rows - 1, 2, 2);
+  assert.equal(editRows([...list, low], GRID_PRESETS.normal), rows + 10);
+  assert.equal(editRows(list, GRID_PRESETS.normal), rows);
+  assert.equal(editRows([at('a', 1, 1, 3, 2)], GRID_PRESETS.normal), 12);
+  assert.equal(editRows([], GRID_PRESETS.normal), 10);
+});
+
+test('a drag cannot reach past the current last row', () => {
+  assert.equal(rowWithin(50, 2, 14), 13);
+  assert.equal(rowWithin(13, 2, 14), 13);
+  assert.equal(rowWithin(5, 2, 14), 5);
+  assert.equal(rowWithin(-3, 2, 14), 1);
+  assert.equal(rowWithin(9, 1, 10), 9);
+  assert.equal(rowWithin(11, 1, 10), 10);
+});
+
+test('the spare rows fade below the lowest block, and an empty page shows its ten rows solid', () => {
+  assert.equal(solidRows([]), 10);
+  assert.equal(solidRows([at('a', 1, 3, 1, 2)]), 4);
+  assert.equal(usedRows([]), 0);
+  assert.equal(usedRows([at('a', 1, 3, 1, 2), at('b', 2, 1, 1, 1)]), 4);
 });
