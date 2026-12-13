@@ -30,11 +30,23 @@ test('vertical align puts the grow spacer on the right side', () => {
   for (const c of [top, middle, bottom]) {
     assert.ok(c.has('gap-0'));
     assert.ok(c.has("before:content-['']") && c.has("after:content-['']"));
-    assert.ok(c.has('before:min-h-0') && c.has('after:min-h-0'));
+    assert.ok(c.has('before:min-h-[var(--fit-min)]') && c.has('after:min-h-[var(--fit-min)]'));
+    assert.ok(c.has('before:flex-[1_1_0px]') && c.has('after:flex-[1_1_0px]'));
   }
-  assert.ok(top.has('after:flex-1') && !top.has('before:flex-1'));
-  assert.ok(middle.has('after:flex-1') && middle.has('before:flex-1'));
-  assert.ok(bottom.has('before:flex-1') && !bottom.has('after:flex-1'));
+  assert.ok(top.has('before:max-h-[var(--fit-y)]') && !top.has('after:max-h-[var(--fit-y)]'));
+  assert.ok(!middle.has('before:max-h-[var(--fit-y)]') && !middle.has('after:max-h-[var(--fit-y)]'));
+  assert.ok(bottom.has('after:max-h-[var(--fit-y)]') && !bottom.has('before:max-h-[var(--fit-y)]'));
+});
+
+test('vertical padding gives way before the block grows, so edit and view boxes match', () => {
+  for (let pad = 0; pad <= 48; pad += 4) {
+    const f = textFit({ pad });
+    const y = parseInt(f.style['--fit-y'], 10);
+    const min = parseInt(f.style['--fit-min'], 10);
+    assert.match(f.style.padding, /^0px \d+px$/);
+    assert.equal(min, Math.min(y, 4));
+    assert.equal(f.band, f.style['--fit-y'] + ' ' + f.style.padding.split(' ')[1]);
+  }
 });
 
 test('padding moves only the content box, never the block', () => {
@@ -42,11 +54,15 @@ test('padding moves only the content box, never the block', () => {
   assert.equal(new Set(fits.map((f) => f.className)).size, 1);
   assert.deepEqual(
     fits.map((f) => f.style.padding),
-    ['0px 0px', '0px 4px', '8px 12px', '20px 24px', '44px 48px']
+    ['0px 0px', '0px 4px', '0px 12px', '0px 24px', '0px 48px']
+  );
+  assert.deepEqual(
+    fits.map((f) => f.style['--fit-y']),
+    ['0px', '0px', '8px', '20px', '44px']
   );
   assert.deepEqual(
     fits.map((f) => f.band),
-    fits.map((f) => f.style.padding)
+    ['0px 0px', '0px 4px', '8px 12px', '20px 24px', '44px 48px']
   );
   assert.deepEqual(
     fits.map((f) => f.inset),
@@ -92,7 +108,8 @@ test('today’s centered text keeps its place at the defaults', () => {
   assert.equal(b.valign, 'middle');
   assert.equal(b.pad, PAD_DEFAULT);
   assert.equal(PAD_DEFAULT, 12);
-  assert.equal(textFit(b).style.padding, '8px 12px');
+  assert.equal(textFit(b).band, '8px 12px');
+  assert.deepEqual([textFit(b).style['--fit-y'], textFit(b).style['--fit-min']], ['8px', '4px']);
 });
 
 test('a missing or bad vertical align or padding reads as the default', () => {
