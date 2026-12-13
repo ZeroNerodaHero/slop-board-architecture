@@ -15,6 +15,7 @@ import { enterHome, homeErrorAtom, homeStreamsAtom, leaveHome } from '@/infra/at
 import { Button, buttonClassName } from '@/shared-components/Button';
 import { Carousel } from '@/shared-components/Carousel';
 import { GroupMark } from '@/shared-components/GroupMark';
+import { BerryWall } from '@/shared-components/berries';
 import { GROUP_SQUARE_BOX, GroupSquare } from '@/shared-components/GroupSquare';
 import { MakeGroupDialog } from '@/shared-components/MakeGroupDialog';
 import { TextNotice } from '@/shared-components/NoticeDialog';
@@ -329,7 +330,7 @@ function FeaturedGroup({ group, streams }: { group: Server; streams: LiveStream[
       style={{ backgroundColor: group.color }}
     >
       <span aria-hidden className="absolute inset-0">
-        {banner && (
+        {banner ? (
           <img
             src={banner.src}
             srcSet={banner.srcSet}
@@ -338,6 +339,8 @@ function FeaturedGroup({ group, streams }: { group: Server; streams: LiveStream[
             decoding="async"
             className="h-full w-full object-cover opacity-40 transition-opacity duration-150 group-has-[>a:hover]/featured:opacity-50"
           />
+        ) : (
+          <BerryWall color={group.color} className="block h-full w-full opacity-40 transition-opacity duration-150 group-has-[>a:hover]/featured:opacity-50" />
         )}
         <span className="absolute inset-0 bg-gradient-to-r from-black/80 via-black/40 to-black/60 transition-opacity duration-150 group-has-[>a:hover]/featured:opacity-80" />
       </span>
