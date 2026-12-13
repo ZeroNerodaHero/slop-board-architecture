@@ -181,7 +181,7 @@
   .grp-cards { display: flex; gap: 6px; }
   .card { flex: none; width: var(--card-w); height: var(--card-h); display: grid; grid-template-rows: 16px 24px 16px 16px; align-content: center; background: var(--bg3); border: 1px solid var(--stroke); padding: 0 6px; text-align: left; min-width: 0; cursor: pointer; }
   .card:hover { border-color: var(--t3); }
-  .card[aria-pressed="true"] { border-color: var(--blue); background: rgb(30 38 56); }
+  .card[aria-pressed="true"] { border-color: var(--blue); outline: 1px solid var(--blue); outline-offset: -2px; background: rgb(32 48 82); }
   .card.allc { width: 44px; height: calc(var(--card-h) - 20px); display: flex; align-items: center; justify-content: center; padding: 0; color: var(--t2); }
   .card.allc[aria-pressed="true"] { color: var(--t1); }
   .kfold { display: block; width: 44px; height: 16px; padding: 0; background: var(--bg3); border: 1px solid var(--stroke); color: var(--t3); font-size: 10px; line-height: 14px; text-align: center; }
@@ -3257,35 +3257,6 @@
     return ((tm.data && tm.data.totals) || []).filter((r) => (target ? r.target === target : r.target === null));
   }
 
-  function quantileOf(b, max, q) {
-    const total = b.reduce((s, [, c]) => s + c, 0);
-    if (!total) return null;
-    const rank = Math.min(total, Math.max(1, Math.ceil(q * total)));
-    let seen = 0;
-    for (const [at, c] of b) {
-      seen += c;
-      if (seen >= rank) return max > 0 ? Math.min(at, max) : at;
-    }
-    return null;
-  }
-
-  function sumRows(rows) {
-    const out = new Map();
-    for (const r of rows) {
-      if (r.kind === 'session' || blocking(r)) continue;
-      const id = `${r.dir}|${r.kind}`;
-      if (!out.has(id)) out.set(id, { target: null, kind: r.kind, dir: r.dir, n: 0, e4: 0, e5: 0, err: 0, sum_ms: 0, rate: 0, max: null, b: new Map() });
-      const a = out.get(id);
-      a.n += r.n; a.e4 += r.e4; a.e5 += r.e5; a.err += r.err; a.sum_ms += r.sum_ms; a.rate += r.rate;
-      if (has(r.max)) a.max = Math.max(a.max || 0, r.max);
-      for (const [at, c] of r.b || []) a.b.set(at, (a.b.get(at) || 0) + c);
-    }
-    return [...out.values()].map(({ b, ...a }) => {
-      const sorted = [...b].sort((x, y) => x[0] - y[0]);
-      return { ...a, p99: quantileOf(sorted, a.max, 0.99) };
-    });
-  }
-
   function cardsFor(v, totals, target, rows) {
     const out = new Map();
     for (const r of totals) {
@@ -3402,9 +3373,9 @@
     return box;
   }
 
-  function timingCards(v, totals, target, rows, filter) {
+  function timingCards(v, totals, target, rows) {
     const ui = v.ui;
-    const sig = `${tm.data ? tm.data.received : 0}|${target}|${[...v.pick].sort().join(',')}|${v.errs}|${filter}|${kindsFolded}`;
+    const sig = `${tm.data ? tm.data.received : 0}|${target}|${[...v.pick].sort().join(',')}|${v.errs}|${kindsFolded}`;
     if (ui.cardsSig === sig && ui.strip.childNodes.length) return;
     ui.cardsSig = sig;
     const cards = cardsFor(v, totals, target, rows);
@@ -3486,8 +3457,8 @@
     const filtering = words.length > 0 || hideHealth;
     const kept = !filtering ? rows : rows.filter((r) => !(hideHealth && isHealth(r))
       && words.every((w) => `${r.target} ${r.kind} ${rowTag(r)} ${DIR_NAME[r.dir]} ${r.method} ${r.name} ${r.src}`.toLowerCase().includes(w)));
-    const sums = filtering ? sumRows(kept) : totalsFor(target);
-    timingCards(v, sums, target, kept, filtering ? `${words.join(' ')}|${hideHealth}` : '');
+    const sums = totalsFor(target);
+    timingCards(v, sums, target, rows);
     timingBar(v, rows.length);
 
     const totals = new Map(sums.map((r) => [`${r.dir}|${r.kind}`, r]));
