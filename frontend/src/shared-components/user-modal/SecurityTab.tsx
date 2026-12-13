@@ -10,8 +10,6 @@ import {
   loadOAuthProviders,
   oauthProvidersAtom,
   oauthStartUrl,
-  oauthVerifiedAtom,
-  openAuthDialog,
   refreshMeInfo,
   clearPasswordStatus,
   logout,
@@ -33,27 +31,23 @@ import { DESTINATION_WORDS, DESTINATIONS_KEY, useDestinations } from '@/shared-c
 import { ProviderIcon, providerBrandStyle } from '@/shared-components/OAuthButtons';
 import { FaceIdHero } from '@/shared-components/shield/FaceIdHero';
 import { PasskeyUnsupported } from '@/shared-components/shield/PasskeyUnsupported';
+import { AccountGate } from '@/shared-components/user-modal/AccountGate';
 import { LoginPasskeys } from '@/shared-components/user-modal/LoginPasskeys';
 import { ShieldSettingsSection } from '@/shared-components/shield/ShieldSettingsSection';
-import { OAUTH_MARK_WORDS, OAuthMark } from '@/shared-components/OAuthMark';
+import { OAUTH_MARK_WORDS } from '@/shared-components/OAuthMark';
 import { SaveTip } from '@/shared-components/SaveTip';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { useSaveShortcut } from '@/shared-components/useSaveShortcut';
-import { BUTTON, Block, PasswordInput, Status } from '@/shared-components/user-modal/parts';
+import { Block, PasswordInput, Status } from '@/shared-components/user-modal/parts';
 import { cn } from '@/utils/cn';
 
 export function SecurityTab() {
   const me = useAtomValue(meAtom);
-  return <div className="divide-y divide-primaryStroke">{me ? <LoggedIn me={me} /> : <LoggedOut />}</div>;
-}
-
-function LoggedOut() {
+  if (!me) return <AccountGate tab="security" />;
   return (
-    <Block title="account">
-      <Button id="sec-open-auth" variant="primary" className={BUTTON} onClick={() => openAuthDialog('login')}>
-        log in or sign up
-      </Button>
-    </Block>
+    <div className="divide-y divide-primaryStroke">
+      <LoggedIn me={me} />
+    </div>
   );
 }
 
@@ -120,7 +114,6 @@ function LogoutWarning({ kind }: { kind: 'last' | 'note' | 'words' }) {
 
 function LoggedIn({ me }: { me: string }) {
   const hasPassword = useAtomValue(hasPasswordAtom);
-  const oauthVerified = useAtomValue(oauthVerifiedAtom);
   const busy = useAtomValue(passwordBusyAtom);
   const status = useAtomValue(passwordStatusAtom);
   const [old, setOld] = useState('');
@@ -151,18 +144,6 @@ function LoggedIn({ me }: { me: string }) {
 
   return (
     <>
-      <Block title="account" tip="a login lasts 30 days on each device">
-        <p className="flex items-center gap-1.5 text-sm font-semibold">
-          <span>{me}</span>
-          <Tooltip content="logged in: this name is yours">
-            <span role="img" aria-label="logged in" className="text-increase">
-              ✓
-            </span>
-          </Tooltip>
-          {oauthVerified && <OAuthMark id="sec-oauth-verified" size={14} />}
-        </p>
-      </Block>
-
       <Block
         title="password"
         note={<PasswordHint id="sec-new-hint" text={problem ?? `${hasPassword ? '' : 'no password yet · '}8–128 · a number and a symbol · no reset`} bad={!!problem} />}

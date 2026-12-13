@@ -71,6 +71,7 @@ mod socket;
 mod ssrf;
 mod test_streamers;
 mod timings;
+mod trending;
 mod turnstile;
 mod unfurl;
 mod unix_http;
@@ -138,6 +139,7 @@ pub(crate) struct AppState {
     pub(crate) turnstile: Arc<turnstile::Config>,
     pub(crate) shield: Arc<shield::Config>,
     pub(crate) replica: Option<Arc<replica::Replica>>,
+    pub(crate) trending: trending::Cache,
 }
 
 impl FromRef<AppState> for PgPool {
@@ -729,6 +731,7 @@ async fn go_live(
     }
 
     log::info!("{name}: go live, session {id}");
+    trending::stream_started(&s, &name);
     Ok(Json(
         json!({ "url": WS_PATH, "session": id, "token": token }),
     ))
@@ -914,6 +917,7 @@ fn routes(state: AppState) -> Router {
         .merge(share::routes())
         .merge(about_page::routes())
         .merge(about_blocks::routes())
+        .merge(trending::routes())
         .merge(groups::routes())
         .merge(group_mod::routes())
         .merge(pins::routes())
@@ -1206,6 +1210,7 @@ async fn main() {
         turnstile: Arc::new(turnstile::Config::from_env()),
         shield: Arc::new(shield::Config::from_env()),
         replica: replica::Replica::from_env(),
+        trending: Arc::default(),
     };
 
     let addr = listen_on(port);
@@ -1218,6 +1223,7 @@ async fn main() {
     tokio::spawn(voice::sweep(state.clone()));
     tokio::spawn(shield_media::sweep(state.clone()));
     tokio::spawn(analytics::sampler(state.clone()));
+    tokio::spawn(trending::refresh_loop(state.clone()));
     multichat::spawn(state.clone(), &redis_url);
     unfurl::spawn_worker(state.clone(), redis_url.clone());
     axum::serve(listener, router(state))
@@ -1254,6 +1260,7 @@ pub(crate) async fn test_state(db: PgPool, shield: shield::Config) -> AppState {
         turnstile: Arc::new(turnstile::Config::from_env()),
         shield: Arc::new(shield),
         replica: None,
+        trending: Arc::default(),
     }
 }
 

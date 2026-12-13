@@ -1,7 +1,7 @@
 const { chromium, request } = require('playwright');
 const { execSync } = require('child_process');
 const path = require('path');
-const { pageSurvivesOddAnswers, loginGate, machineRowAndSidebar, architectureEveryMachine, deploysTab, deploysThousand, signIn, signedIn } = require('./monitor-page');
+const { pageSurvivesOddAnswers, loginGate, machineRowAndSidebar, architectureEveryMachine, deploysTab, deploysThousand, cardsStayFixed, signIn, signedIn } = require('./monitor-page');
 const BASE = process.env.BASE_URL || 'https://127.0.0.1';
 const OPS_TOKEN = process.env.OPS_TOKEN || '';
 const REPO = path.join(__dirname, '..');
@@ -292,6 +292,15 @@ async function stateWhen(api, ready, what, ms = 40000) {
     const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', headless: true });
     try {
       return await deploysThousand(browser, MON);
+    } finally {
+      await browser.close();
+    }
+  });
+
+  await step('the endpoint cards stay fixed while the search narrows only the table, and a card click picks and clears', async () => {
+    const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', headless: true });
+    try {
+      return await cardsStayFixed(browser, MON);
     } finally {
       await browser.close();
     }

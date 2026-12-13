@@ -485,6 +485,18 @@ export function groupBanner(name: string, version: number | null | undefined, cu
   return { src: `${full}&w=${BANNER_WIDTHS[1]}`, srcSet: [...sized, `${full} ${BANNER_FULL_WIDTH}w`].join(', ') };
 }
 
+export type TrendingGroup = Pick<
+  Server,
+  'name' | 'slug' | 'title' | 'tag' | 'badge' | 'color' | 'text_color' | 'icon' | 'banner' | 'public' | 'members' | 'live' | 'mine'
+> & {
+  score: number;
+};
+
+export interface Trending {
+  updated_at: number;
+  groups: TrendingGroup[];
+}
+
 export interface Explore {
   yours: Server[];
   discover: Server[];
@@ -780,13 +792,29 @@ export interface RelayGrant {
 
 export const destinationStartUrl = (platform: Exclude<DestinationPlatform, 'custom'>) => `/api/auth/${platform}/start`;
 
-export type ShieldFlags = { keys: boolean; dms: boolean; media: boolean; groups: boolean; unfurl: boolean; passkeys?: boolean; passkey_login?: boolean; link?: boolean; optin?: boolean };
+export type ShieldFlags = {
+  keys: boolean;
+  dms: boolean;
+  media: boolean;
+  groups: boolean;
+  unfurl: boolean;
+  passkeys?: boolean;
+  passkey_login?: boolean;
+  link?: boolean;
+  optin?: boolean;
+};
 export type LoginPasskey = { cred_hash: string; cred_id: string; label: string; created_at: number; last_used_at: number | null };
 export type LoginPasskeyBegin = { challenge: string; rp_id: string; timeout_ms: number };
 export type LoginPasskeyRegister = LoginPasskeyBegin & { user_id: string; exclude: string[] };
 export type LoginPasskeyAssertion = { cred_id: string; client_data: string; auth_data: string; signature: string; user_handle: string };
 export type LoginPasskeyBody = { cred_id: string; client_data: string; attestation_object: string; label: string };
-export type ShieldConfig = { enabled: ShieldFlags; allowed: boolean; rp_id?: string; moderation_keys: { mkid: string; ed25519: string }[]; limits: Record<string, number> };
+export type ShieldConfig = {
+  enabled: ShieldFlags;
+  allowed: boolean;
+  rp_id?: string;
+  moderation_keys: { mkid: string; ed25519: string }[];
+  limits: Record<string, number>;
+};
 export type ShieldPasskey = {
   cred_hash: string;
   cred_id: string;
@@ -818,7 +846,16 @@ export type ShieldLinkView = {
   ct?: string;
   expires_ms?: number;
 };
-export type ShieldKey = { user_id: string; name: string; kid: string; x25519: string; ed25519: string; binding_sig: string; created_ms: number; retired_at?: string | null };
+export type ShieldKey = {
+  user_id: string;
+  name: string;
+  kid: string;
+  x25519: string;
+  ed25519: string;
+  binding_sig: string;
+  created_ms: number;
+  retired_at?: string | null;
+};
 export type ShieldMe = { key: ShieldKey | null; history: string[]; logins: number };
 export type ShieldKeyBody = { kid: string; x25519: string; ed25519: string; binding_sig: string; created_ms: number };
 
@@ -864,12 +901,11 @@ export const api = {
   relayDirect: (name: string, session: number, token: number, title?: string) =>
     request<DirectGrant>('POST', '/api/relay/direct', { name, session, token, title }, { report: false }),
   relayStop: () => request<{ ok: boolean }>('POST', '/api/relay/stop', undefined, { report: false }),
-  stopDestinations: () => request<{ results: { id: string; platform: DestinationPlatform; ok: boolean; ended?: number; error?: string }[] }>('POST', '/api/destinations/stop'),
+  stopDestinations: () =>
+    request<{ results: { id: string; platform: DestinationPlatform; ok: boolean; ended?: number; error?: string }[] }>('POST', '/api/destinations/stop'),
   meAsked: (response: Promise<Response>) => answerOf<MeInfo>('GET', '/api/me', response),
-  signup: (name: string, password: string, turnstile_token?: string) =>
-    request<{ name: string }>('POST', '/api/signup', { name, password, turnstile_token }),
-  login: (name: string, password: string, turnstile_token?: string) =>
-    request<{ name: string }>('POST', '/api/login', { name, password, turnstile_token }),
+  signup: (name: string, password: string, turnstile_token?: string) => request<{ name: string }>('POST', '/api/signup', { name, password, turnstile_token }),
+  login: (name: string, password: string, turnstile_token?: string) => request<{ name: string }>('POST', '/api/login', { name, password, turnstile_token }),
   turnstileConfig: () => request<{ enabled: boolean; siteKey: string | null }>('GET', '/api/config/turnstile'),
   logout: () => request<null>('POST', '/api/logout'),
   logoutAll: () => request<null>('POST', '/api/logout-all'),
@@ -879,10 +915,8 @@ export const api = {
   oauthUnlink: (provider: OAuthProvider) => request<null>('POST', `/api/oauth/${provider}/unlink`),
   nameFree: (name: string) => request<{ free: boolean }>('GET', `/api/names/${encodeURIComponent(name)}`),
   oauthSignupInfo: () => request<{ provider: OAuthProvider; suggested: string }>('GET', '/api/oauth/signup'),
-  oauthSignup: (name: string, turnstile_token?: string) =>
-    request<{ id: string; name: string }>('POST', '/api/oauth/signup', { name, turnstile_token }),
-  oauthHandoff: (code: string, state: string) =>
-    request<{ next: 'done' | 'pick'; provider?: OAuthProvider }>('POST', '/api/oauth/handoff', { code, state }),
+  oauthSignup: (name: string, turnstile_token?: string) => request<{ id: string; name: string }>('POST', '/api/oauth/signup', { name, turnstile_token }),
+  oauthHandoff: (code: string, state: string) => request<{ next: 'done' | 'pick'; provider?: OAuthProvider }>('POST', '/api/oauth/handoff', { code, state }),
   rename: (name: string, password: string) => request<{ id: string; name: string; renamed_at: string }>('POST', '/api/name', { name, password }),
   groups: () => request<Group[]>('GET', '/api/groups').then(learnedAll),
   createGroup: (group: NewGroup) => request<Group>('POST', '/api/groups', group),
@@ -898,6 +932,7 @@ export const api = {
   groupMessages: (name: string, limit?: number) =>
     request<Record<string, ChatLine[]>>('GET', `/api/groups/${encodeURIComponent(name)}/messages${limit === undefined ? '' : `?limit=${limit}`}`),
   explore: () => request<Explore>('GET', '/api/explore').then(learnedExplore),
+  trendingGroups: () => request<Trending>('GET', '/api/groups/trending'),
   createChannel: (server: string, name: string, about = '', kind: ChannelKind = 'text') =>
     request<Channel>('POST', `/api/groups/${encodeURIComponent(server)}/channels`, { name, about, kind }),
   joinVoice: (server: string, channel: string, tab: string, rejoin = false) =>
@@ -1051,7 +1086,8 @@ export const api = {
     request<DmShield & { id: number }>('PUT', `/api/dm/${encodeURIComponent(name)}/shield`, { on, sealed }, { report: false }),
   offDmShield: (name: string, sealed: DmWire) =>
     request<DmShield & { id: number | null }>('POST', `/api/dm/${encodeURIComponent(name)}/shield/off`, { sealed }, { report: false }),
-  askDmShield: (name: string) => request<{ pending: DmShieldPending | null }>('POST', `/api/dm/${encodeURIComponent(name)}/shield/request`, undefined, { report: false }),
+  askDmShield: (name: string) =>
+    request<{ pending: DmShieldPending | null }>('POST', `/api/dm/${encodeURIComponent(name)}/shield/request`, undefined, { report: false }),
   cancelDmShield: (name: string) => request<{ pending: null }>('POST', `/api/dm/${encodeURIComponent(name)}/shield/cancel`, undefined, { report: false }),
   declineDmShield: (name: string) => request<{ pending: null }>('POST', `/api/dm/${encodeURIComponent(name)}/shield/decline`, undefined, { report: false }),
   nudgeDmShield: (name: string) => request<(DmLine & { to: string }) | null>('POST', `/api/dm/${encodeURIComponent(name)}/shield/nudge`, undefined, { report: false }),
@@ -1064,8 +1100,7 @@ export const api = {
       ...(video === null ? {} : { video }),
       ...(audio === null ? {} : { audio })
     }),
-  mascotDm: (name: string, mascot: Mascot) =>
-    request<DmLine & { to: string }>('POST', `/api/dm/${encodeURIComponent(name)}`, { kind: 'mascot', mascot }),
+  mascotDm: (name: string, mascot: Mascot) => request<DmLine & { to: string }>('POST', `/api/dm/${encodeURIComponent(name)}`, { kind: 'mascot', mascot }),
   reactDm: (name: string, id: number, emoji: string, on: boolean) =>
     request<{ id: number; reactions: unknown }>('PUT', `/api/dm/${encodeURIComponent(name)}/react`, { id, emoji, on }),
   readDm: (name: string, id: number) => request<null>('PUT', `/api/dm/${encodeURIComponent(name)}/read`, { id }),

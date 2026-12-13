@@ -20,9 +20,10 @@ use crate::{valid_name, ApiError, ApiResult, AppState};
 
 pub(crate) const BOT_GROUP: &str = "bot";
 const JOIN_SEGMENT: &str = "join";
+const TRENDING_SEGMENT: &str = "trending";
 
 fn reserved_group(name: &str) -> bool {
-    name == BOT_GROUP || name == JOIN_SEGMENT
+    name == BOT_GROUP || name == JOIN_SEGMENT || name == TRENDING_SEGMENT
 }
 const MAX_BADGE_CHARS: usize = 12;
 const MAX_ABOUT_CHARS: usize = 200;
@@ -607,6 +608,7 @@ async fn join(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me) 
         return Ok(StatusCode::NO_CONTENT.into_response());
     }
     log::info!("{}: joined {group}", me.name);
+    crate::trending::bump(&s.redis, &group, crate::trending::Event::Join);
     let row: Option<(Option<i64>, i64)> = sqlx::query_as(
         "SELECT (EXTRACT(EPOCH FROM st.avatar_at))::bigint, (EXTRACT(EPOCH FROM m.joined_at))::bigint
          FROM memberships m JOIN streamers st ON st.id = m.user_id WHERE m.user_id = $1 AND m.group_name = $2",
@@ -652,19 +654,31 @@ async fn leave(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me)
 async fn set_primary(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me) -> Result<StatusCode, ApiError> {
     let me = me.ok_or_else(not_logged_in)?;
     let group = group_name(&group)?;
-    let done = sqlx::query(
-        "UPDATE memberships SET is_primary = (group_name = $2)
-         WHERE user_id = $1 AND EXISTS (SELECT 1 FROM memberships WHERE user_id = $1 AND group_name = $2)",
-    )
-    .bind(me.id)
-    .bind(&group)
-    .execute(&s.db)
-    .await?;
-    if done.rows_affected() == 0 {
+    if !pick_primary(&s.db, me.id, &group).await? {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "join it first"));
     }
     log::info!("{}: primary group {group}", me.name);
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn pick_primary(db: &PgPool, user: Uuid, group: &str) -> Result<bool, sqlx::Error> {
+    let mut tx = db.begin().await?;
+    let mine: Vec<String> = sqlx::query_scalar("SELECT group_name FROM memberships WHERE user_id = $1 FOR UPDATE").bind(user).fetch_all(&mut *tx).await?;
+    if !mine.iter().any(|g| g == group) {
+        return Ok(false);
+    }
+    sqlx::query("UPDATE memberships SET is_primary = false WHERE user_id = $1 AND is_primary AND group_name <> $2")
+        .bind(user)
+        .bind(group)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("UPDATE memberships SET is_primary = true WHERE user_id = $1 AND group_name = $2 AND NOT is_primary")
+        .bind(user)
+        .bind(group)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(true)
 }
 
 async fn clear_primary(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me) -> Result<StatusCode, ApiError> {
@@ -888,7 +902,7 @@ async fn live_names(s: &AppState) -> Result<Vec<String>, ApiError> {
     Ok(crate::live_set(s).await?.iter().cloned().collect())
 }
 
-async fn live_members(db: &PgPool, names: &[String]) -> Result<HashMap<String, Vec<String>>, sqlx::Error> {
+pub(crate) async fn live_members(db: &PgPool, names: &[String]) -> Result<HashMap<String, Vec<String>>, sqlx::Error> {
     let mut by_group: HashMap<String, Vec<String>> = HashMap::new();
     if names.is_empty() {
         return Ok(by_group);
@@ -1876,7 +1890,7 @@ mod tests {
         assert_eq!(group_segment("/api/groups/t4t-7236/channels/general"), Some(("t4t-7236", "/channels/general")));
         assert_eq!(group_segment("/api/groups/bot/join"), None);
         assert_eq!(group_segment("/api/groups/join/AbC123"), None);
-        assert!(reserved_group("join") && reserved_group("bot") && !reserved_group("joiners"));
+        assert!(reserved_group("join") && reserved_group("bot") && reserved_group("trending") && !reserved_group("joiners"));
         assert_eq!(group_segment("/api/groups/"), None);
         assert_eq!(group_segment("/api/groups/A%20B"), None);
         assert_eq!(group_segment("/api/groupsx/a"), None);
@@ -2135,6 +2149,37 @@ mod tests {
         assert_eq!(set_favorite(&pool, who, &groups[0], true).await.expect_err("left").status(), StatusCode::FORBIDDEN);
         add_member(&pool, who, &name, &groups[0]).await.unwrap();
         assert_eq!(favorites(groups[0].clone()).await, 0, "rejoining starts unstarred");
+        clean_up(&pool, &prefix, who).await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn the_primary_moves_to_a_group_joined_earlier() {
+        let pool = crate::auth::tests::test_db().await;
+        let run = std::process::id();
+        let prefix = format!("prim{run}-");
+        let name = format!("prim{run}");
+        let who = crate::auth::tests::row(&pool, &name, Some("hash")).await;
+        let groups = bare_groups(&pool, &prefix, 4).await;
+        for group in &groups {
+            add_member(&pool, who, &name, group).await.unwrap();
+        }
+        let primary = || {
+            let pool = pool.clone();
+            async move {
+                sqlx::query_scalar::<_, String>("SELECT group_name FROM memberships WHERE user_id = $1 AND is_primary")
+                    .bind(who)
+                    .fetch_all(&pool)
+                    .await
+                    .unwrap()
+            }
+        };
+        for pick in [2, 0, 3, 1, 1, 0] {
+            assert!(pick_primary(&pool, who, &groups[pick]).await.expect("no unique clash"), "a member picks it");
+            assert_eq!(primary().await, vec![groups[pick].clone()]);
+        }
+        assert!(!pick_primary(&pool, who, &format!("{prefix}none")).await.unwrap(), "not a member");
+        assert_eq!(primary().await, vec![groups[0].clone()], "a refused pick keeps the old one");
         clean_up(&pool, &prefix, who).await;
     }
 

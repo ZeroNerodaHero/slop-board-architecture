@@ -1,18 +1,6 @@
-import {
-  RiBarChart2Line,
-  RiChat1Line,
-  RiCloseLine,
-  RiGroupLine,
-  RiMicLine,
-  RiNotification3Line,
-  RiPaletteLine,
-  RiShieldKeyholeLine,
-  RiSideBarLine,
-  RiToolsLine,
-  RiUserLine
-} from '@remixicon/react';
+import { RiCloseLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
-import { Fragment, type KeyboardEvent, lazy, type ReactNode, type RefObject, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, type KeyboardEvent, lazy, type RefObject, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { meAtom } from '@/infra/atoms/auth-atoms';
 import { groupsLoadedAtom, myGroupsAtom } from '@/infra/atoms/groups-atoms';
@@ -26,24 +14,27 @@ import { Face } from '@/shared-components/Face';
 import { SHEET_CLOSE, useSheetBack } from '@/shared-components/MobileSheet';
 import { HERE } from '@/infra/here';
 import { PresenceSquare } from '@/shared-components/PresenceSquare';
+import { TAB_ICONS } from '@/shared-components/user-modal/tab-icons';
 import { cn } from '@/utils/cn';
 import { TAB_OFF, TAB_ON } from '@/utils/tabs';
 import { useTabTitle } from '@/infra/use-tab-title';
 
 const TabBody = lazy(() => import('@/shared-components/user-modal/TabBody').then((m) => ({ default: m.TabBody })));
 
-const TABS: Record<UserTab, { label: string; group: string; icon: ReactNode }> = {
-  profile: { label: 'profile', group: 'you', icon: <RiUserLine aria-hidden size={18} /> },
-  stats: { label: 'stats', group: 'you', icon: <RiBarChart2Line aria-hidden size={18} /> },
-  groups: { label: 'groups', group: 'you', icon: <RiGroupLine aria-hidden size={18} /> },
-  security: { label: 'security', group: 'you', icon: <RiShieldKeyholeLine aria-hidden size={18} /> },
-  notifications: { label: 'notifications', group: 'you', icon: <RiNotification3Line aria-hidden size={18} /> },
-  appearance: { label: 'appearance', group: HERE, icon: <RiPaletteLine aria-hidden size={18} /> },
-  chat: { label: 'chat', group: HERE, icon: <RiChat1Line aria-hidden size={18} /> },
-  voice: { label: 'voice', group: HERE, icon: <RiMicLine aria-hidden size={18} /> },
-  sidebar: { label: 'sidebar', group: HERE, icon: <RiSideBarLine aria-hidden size={18} /> },
-  advanced: { label: 'advanced', group: HERE, icon: <RiToolsLine aria-hidden size={18} /> }
+const TABS: Record<UserTab, { label: string; group: string }> = {
+  profile: { label: 'profile', group: 'you' },
+  stats: { label: 'stats', group: 'you' },
+  groups: { label: 'groups', group: 'you' },
+  security: { label: 'security', group: 'you' },
+  notifications: { label: 'notifications', group: 'you' },
+  appearance: { label: 'appearance', group: HERE },
+  chat: { label: 'chat', group: HERE },
+  voice: { label: 'voice', group: HERE },
+  sidebar: { label: 'sidebar', group: HERE },
+  advanced: { label: 'advanced', group: HERE }
 };
+
+const GATE_FILL = 'flex-1 max-w-[760px] has-[#account-gate]:flex has-[#account-gate]:max-w-none has-[#account-gate]:flex-col';
 
 const GROUP_LABEL = 'hidden px-3 pb-1 pt-3 text-xs font-semibold uppercase tracking-wider text-textTertiary first:pt-0 sm:block';
 const SIDE_TAB = cn(
@@ -249,7 +240,8 @@ function Rail({ tab, tabs, phone }: { tab: UserTab; tabs: readonly UserTab[]; ph
         className="flex flex-row gap-1 overflow-x-auto p-2 max-sm:mr-12 sm:flex-col sm:gap-0 sm:overflow-visible"
       >
         {tabs.map((t, i) => {
-          const { label, group, icon } = TABS[t];
+          const { label, group } = TABS[t];
+          const Icon = TAB_ICONS[t];
           const on = t === tab;
           const before = tabs[i - 1];
           const newGroup = before === undefined || TABS[before].group !== group;
@@ -270,7 +262,7 @@ function Rail({ tab, tabs, phone }: { tab: UserTab; tabs: readonly UserTab[]; ph
                 onClick={() => pickTab(t)}
                 className={cn(SIDE_TAB, on ? TAB_ON : TAB_OFF)}
               >
-                {icon}
+                <Icon aria-hidden size={18} />
                 {label}
               </button>
             </Fragment>
@@ -309,9 +301,9 @@ function Pane({ tab, onClose }: { tab: UserTab; onClose: () => void }) {
         id={`panel-${tab}`}
         role="tabpanel"
         aria-labelledby={`tab-${tab}`}
-        className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4 [scrollbar-gutter:stable] sm:px-8 sm:py-5"
+        className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-5 py-4 [scrollbar-gutter:stable] sm:px-8 sm:py-5"
       >
-        <div className="max-w-[760px]">
+        <div className={GATE_FILL}>
           <h2 id={`panel-${tab}-title`} className="mb-4 border-l-4 border-primaryBlue pl-3 pr-12 text-lg font-semibold leading-tight">
             {TABS[tab].label}
           </h2>

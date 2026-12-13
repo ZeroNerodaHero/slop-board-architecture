@@ -1,6 +1,6 @@
 import { RiArrowDownSLine, RiChat3Line, RiCloseLine, RiGroupLine, RiUserAddLine, RiUserFollowLine, RiUserHeartLine } from '@remixicon/react';
 import { useAtom, useAtomValue } from 'jotai';
-import { type CSSProperties, Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 
 import { type Followed, groupMatches, groupWords, type Server } from '@/infra/api';
@@ -421,22 +421,15 @@ function Divider({ value, min, max, above, below, onMove, pitch, gap, open, side
   );
 }
 
-const SPLIT: Record<PanelSide, string> = {
-  left: "before:absolute before:left-[calc(0.75rem-1px)] before:right-2 before:top-[calc(var(--g)/-2_-_0.5px)] before:h-px before:bg-primaryStroke before:content-[''] max-md:before:left-[calc(1.25rem-1px)]",
-  right:
-    "before:absolute before:right-[calc(0.75rem-1px)] before:left-2 before:top-[calc(var(--g)/-2_-_0.5px)] before:h-px before:bg-primaryStroke before:content-[''] max-md:before:right-[calc(1.25rem-1px)]"
-};
-
 interface GroupRowProps {
   id: string;
   server: Server;
   side: PanelSide;
   open: boolean;
   onPick: () => void;
-  split?: number;
 }
 
-function GroupRow({ id, server, side, open, onPick, split }: GroupRowProps) {
+function GroupRow({ id, server, side, open, onPick }: GroupRowProps) {
   const mirrored = side === 'right';
   const words = groupWords(server);
   const live = server.live?.length ?? 0;
@@ -444,10 +437,8 @@ function GroupRow({ id, server, side, open, onPick, split }: GroupRowProps) {
   const unread = useAtomValue(groupUnreadAtom).get(server.name) ?? 0;
   return (
     <li
-      className={cn('flex snap-start items-center gap-1', mirrored && 'flex-row-reverse', INSET[side], split !== undefined && cn('relative', SPLIT[side]))}
-      style={split !== undefined ? ({ '--g': `${split}px` } as CSSProperties) : undefined}
+      className={cn('flex snap-start items-center gap-1', mirrored && 'flex-row-reverse', INSET[side])}
       data-live={live}
-      data-split={split !== undefined ? true : undefined}
       data-starred={server.favorite ? true : undefined}
     >
       <Link
@@ -566,16 +557,8 @@ function Lists({ side, open, onPick, stack, rows, face, spacing, shares, folds }
             <Head icon={icon} word={word} count={held} listId={id} kind={block.kind} open={open} side={side} below={gaps[`head-${i}`] ?? MIN_GAP} folded={folded} />
             <ul id={id} aria-label={word} inert={folded ? true : undefined} className={LIST} style={{ height: count * pitch, gap }}>
               {block.kind === 'groups'
-                ? block.servers.map((server, at) => (
-                    <GroupRow
-                      key={server.name}
-                      id={`sidebar-group-${server.name}`}
-                      server={server}
-                      side={side}
-                      open={open}
-                      onPick={onPick}
-                      split={!server.favorite && block.servers[at - 1]?.favorite ? gap : undefined}
-                    />
+                ? block.servers.map((server) => (
+                    <GroupRow key={server.name} id={`sidebar-group-${server.name}`} server={server} side={side} open={open} onPick={onPick} />
                   ))
                 : block.people.map((f) => (
                     <Row key={f.name} id={`friend-${f.name}`} person={f} side={side} open={open} folded={folded} onPick={onPick}>
