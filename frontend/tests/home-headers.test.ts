@@ -36,7 +36,6 @@ test('the home live and groups heading pills are the links, with a trailing arro
   assert.match(arrow, /group-focus-visible\/title:translate-x-0\.5/);
   assert.match(arrow, /motion-reduce:group-hover\/title:translate-x-0/);
   assert.match(part, /flex h-16 w-fit items-center max-md:static/);
-  assert.doesNotMatch(block(home, 'function Followed', '\nfunction '), /linkId|to="/);
 });
 
 test('only the heading pills link out to /active and /groups', () => {

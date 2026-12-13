@@ -1,20 +1,18 @@
-import { RiAddLine, RiArrowRightSLine, RiCompass3Line, RiTimeLine, RiUserLine } from '@remixicon/react';
+import { RiArrowRightSLine, RiCompass3Line, RiTimeLine, RiUserLine } from '@remixicon/react';
 import { useQuery } from '@tanstack/react-query';
 import { useAtomValue } from 'jotai';
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 
 import { CARD_LINK } from '@/app/home/cards';
-import { Card, hoverOf, HoverPreviews, useCardHover } from '@/app/home/live-cards';
+import { HoverPreviews } from '@/app/home/live-cards';
 import { liveCount } from '@/app/home/arrange';
 import { fitRows, ROW_H } from '@/app/home/fit-rows';
-import { api, groupBanner, groupWords, messageOf, type LiveStream, type Recent, type TrendingGroup } from '@/infra/api';
+import { api, groupBanner, groupWords, messageOf, type Recent, type TrendingGroup } from '@/infra/api';
 import { groupPath } from '@/infra/group-slugs';
 import { useIsMobile } from '@/infra/mobile';
 import { buttonClassName } from '@/shared-components/Button';
 import { GroupMark } from '@/shared-components/GroupMark';
-import { meAtom } from '@/infra/atoms/auth-atoms';
-import { followingAtom, followingNamesAtom } from '@/infra/atoms/follow-atoms';
 import { homeGroups, homeNowAtom } from '@/infra/atoms/home-atoms';
 import { Face as PersonFace } from '@/shared-components/Face';
 import { FollowButton } from '@/shared-components/FollowButton';
@@ -34,7 +32,6 @@ import { LiveColumn, useLiveStreams } from '@/app/home/LiveWall';
 const PEOPLE_POLL_MS = 10_000;
 const PEEK_MS = 200;
 
-const GRID = 'grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-4';
 const RECENT_GRID = 'grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-3';
 const RECENT_GUESS = 6;
 
@@ -107,38 +104,6 @@ function Part({
       </h2>
       <div className={cn('pb-6', bodyClassName)}>{children}</div>
     </section>
-  );
-}
-
-function Followed({ streams, playing, cardHover }: { streams: LiveStream[]; playing: string; cardHover: ReturnType<typeof useCardHover> }) {
-  const me = useAtomValue(meAtom);
-  const following = useAtomValue(followingAtom);
-  const names = useAtomValue(followingNamesAtom);
-  if (!me || !following || following.length === 0) return null;
-  const list = streams.filter((stream) => names.has(stream.name));
-  return (
-    <Part
-      id="followed"
-      title="following"
-      line={LIVE_LINE}
-      heading={
-        <>
-          following
-          <span id="followed-count" className={SECTION_COUNT}>
-            {list.length}
-          </span>
-        </>
-      }
-    >
-      {list.length === 0 && <p className="text-textSecondary">nobody you follow is live right now.</p>}
-      {list.length > 0 && (
-        <div id="followed-list" className={GRID}>
-          {list.map((stream) => (
-            <Card key={stream.name} stream={stream} featured={false} forcePlaying={stream.name === playing} {...hoverOf(cardHover, stream.name)} idPrefix="followed-" />
-          ))}
-        </div>
-      )}
-    </Part>
   );
 }
 
@@ -286,7 +251,7 @@ const GROUPS_GUESS = 6;
 const GROUPS_PHONE = 6;
 const GROUPS_EAGER = 8;
 const GROUP_ROW =
-  'group relative flex h-16 items-center gap-3 overflow-hidden md:h-[52px] md:gap-2.5 md:pl-2.5 md:pr-2 rounded-card border border-primaryStroke bg-backgroundSecondary px-3 outline-none transition-[border-color,transform] duration-150 hover:border-primaryBlue focus-visible:border-primaryBlue active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100 bubble:border-transparent bubble:hover:border-primaryBlue bubble:focus-visible:border-primaryBlue';
+  'group relative flex h-16 items-center gap-3 overflow-hidden md:h-[56px] md:gap-3 md:pl-4 md:pr-2 rounded-card border border-primaryStroke bg-backgroundSecondary pl-4 pr-3 outline-none transition-[border-color,transform] duration-150 hover:border-primaryBlue focus-visible:border-primaryBlue active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100 bubble:border-transparent bubble:hover:border-primaryBlue bubble:focus-visible:border-primaryBlue';
 const GROUP_LIST = 'flex flex-col gap-2 md:grid md:gap-1.5';
 const MEMBER_CHIP = 'relative flex h-6 shrink-0 items-center gap-1 rounded-card bg-backgroundSecondary/85 px-2 text-xs font-semibold tabular-nums text-textSecondary';
 
@@ -381,22 +346,6 @@ function GroupRow({ server, eager }: { server: TrendingGroup; eager: boolean }) 
   );
 }
 
-function MakeCell({ span }: { span: number }) {
-  return (
-    <li className="max-md:hidden" style={{ gridRow: `span ${span}` }}>
-      <Link
-        id="home-groups-make-cell"
-        to={{ pathname: '/groups' }}
-        state={{ make: true }}
-        className="flex h-full items-center justify-center gap-2 rounded-card border border-dashed border-secondaryStroke bg-transparent font-semibold text-textSecondary outline-none transition-[border-color,color,transform] duration-150 hover:border-primaryBlue hover:text-textPrimary focus-visible:border-primaryBlue active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
-      >
-        <RiAddLine aria-hidden size={18} />
-        make a group
-      </Link>
-    </li>
-  );
-}
-
 function Groups({ rows: fit }: { rows: number }) {
   const query = useQuery({ queryKey: ['trending'], queryFn: homeGroups, refetchInterval: PEOPLE_POLL_MS });
   const phone = useIsMobile();
@@ -404,7 +353,6 @@ function Groups({ rows: fit }: { rows: number }) {
   const groups: TrendingGroup[] = useMemo(() => (query.data ? query.data.groups.filter((group) => group.public !== false) : []), [query.data]);
   const loading = !query.data && !query.error;
   const rows = groups.slice(0, phone ? GROUPS_PHONE : fit);
-  const spare = phone ? 0 : fit - rows.length;
   const grid = phone ? undefined : { gridTemplateRows: `repeat(${fit}, ${ROW_H}px)` };
 
   useEffect(() => {
@@ -431,7 +379,7 @@ function Groups({ rows: fit }: { rows: number }) {
       {loading && (
         <Skeleton id="home-groups-loading" className={GROUP_LIST} style={grid}>
           {Array.from({ length: phone ? Math.max(skeletonCount, 1) : fit }, (_, i) => (
-            <Bone key={i} className="h-16 shrink-0 rounded-card md:h-[52px]" />
+            <Bone key={i} className="h-16 shrink-0 rounded-card md:h-[56px]" />
           ))}
         </Skeleton>
       )}
@@ -454,7 +402,6 @@ function Groups({ rows: fit }: { rows: number }) {
           {rows.map((group, at) => (
             <GroupRow key={group.name} server={group} eager={at < GROUPS_EAGER} />
           ))}
-          {spare > 0 && <MakeCell span={spare} />}
         </ul>
       )}
       {rows.length > 0 && (
@@ -468,12 +415,12 @@ function Groups({ rows: fit }: { rows: number }) {
 
 export function HomePage() {
   const live = useLiveStreams();
-  const { error, list, ranked, namesKey, lead, cardHover } = live;
+  const { error, list, namesKey, lead } = live;
   const fit = useHomeFit();
   const phone = useIsMobile();
 
   return (
-    <PageFrame wide>
+    <PageFrame wide widest>
       <div
         id="home-top"
         className="grid gap-6 max-md:grid-cols-1 max-md:gap-0 md:grid-cols-[3fr_7fr] min-[1100px]:grid-cols-[1fr_2fr]"
@@ -504,7 +451,6 @@ export function HomePage() {
         {!error && <Groups rows={fit.rows} />}
       </div>
       <HoverPreviews names={namesKey} playing={lead} />
-      {ranked && <Followed streams={ranked} playing={lead} cardHover={cardHover} />}
       {!error && <RecentlyOffline liveKey={list ? namesKey : null} />}
     </PageFrame>
   );
