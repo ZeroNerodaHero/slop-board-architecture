@@ -59,7 +59,8 @@ export const whyNotEditAtom = atom((get) => {
   return '';
 });
 
-let loadedBio = '';
+const loadedBioAtom = atom('');
+export const profileBioDirtyAtom = atom((get) => get(profileBioAtom).trim() !== get(loadedBioAtom));
 let loadedWelcome = '';
 let generation = 0;
 
@@ -67,7 +68,7 @@ export async function loadMyProfile(): Promise<void> {
   const name = store.get(myNameAtom);
   const mine = ++generation;
   if (store.get(profileForAtom) !== name) {
-    if (store.get(profileBioAtom).trim() === loadedBio) store.set(profileBioAtom, '');
+    if (store.get(profileBioAtom).trim() === store.get(loadedBioAtom)) store.set(profileBioAtom, '');
     if (store.get(profileWelcomeDraftAtom) === loadedWelcome) store.set(profileWelcomeDraftAtom, '');
     store.set(profileWelcomeAtom, null);
     store.set(profileWelcomeStatusAtom, '');
@@ -80,14 +81,15 @@ export async function loadMyProfile(): Promise<void> {
     store.set(loadedSocialsAtom, socialsKey(EMPTY_SOCIALS));
     store.set(profileVerifiedAtom, false);
     store.set(profileForAtom, name);
-    loadedBio = loadedWelcome = '';
+    store.set(loadedBioAtom, '');
+    loadedWelcome = '';
   }
   if (!isValidName(name)) return;
   try {
     const p = await api.streamer(name);
     if (mine !== generation) return;
-    loadedBio = p.bio ?? '';
-    if (!store.get(profileBioAtom)) store.set(profileBioAtom, loadedBio);
+    store.set(loadedBioAtom, p.bio ?? '');
+    if (!store.get(profileBioAtom)) store.set(profileBioAtom, store.get(loadedBioAtom));
     const welcome = welcomeOf(p);
     store.set(profileWelcomeAtom, welcome);
     loadedWelcome = welcome?.message ?? '';
@@ -103,8 +105,7 @@ export async function loadMyProfile(): Promise<void> {
     if (mine !== generation) return;
     store.set(profileAvatarAtom, now.avatar);
     store.set(profileCustomAvatarAtom, now.custom_avatar);
-  } catch {
-  }
+  } catch {}
 }
 
 function alsoOnWatchPage(name: string, saved: { socials?: Socials; welcome?: Welcome }) {
@@ -124,7 +125,7 @@ export async function saveMyBio(): Promise<void> {
   try {
     const saved = await api.saveBio(name, typed.trim());
     if (store.get(profileForAtom) === name) {
-      loadedBio = saved.bio;
+      store.set(loadedBioAtom, saved.bio);
       if (store.get(profileBioAtom) === typed) store.set(profileBioAtom, saved.bio);
     }
   } catch (err) {
