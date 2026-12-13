@@ -10,6 +10,7 @@ import {
   SUB_MAX,
   TITLE_MAX,
   WEEKDAYS,
+  blockStyle,
   compactCount,
   dayNotes,
   dayShows,
@@ -69,12 +70,7 @@ const INKED = '[&_*:not([data-link],[data-link]_*)]:text-inherit';
 const TINTED = '[&_[data-link]]:text-[var(--ab-tint)]';
 
 function look(b: AboutBlock, boxed: boolean, paint: boolean): { style: CSSProperties; className: string } {
-  const style: Record<string, string> = {};
-  if (paint && b.paint) style.backgroundColor = b.paint;
-  if (boxed && b.edge) style.borderColor = b.edge;
-  if (b.ink) style.color = b.ink;
-  if (b.tint) style['--ab-tint'] = b.tint;
-  return { style: style as CSSProperties, className: cn(b.ink && INKED, b.tint && TINTED) };
+  return { style: blockStyle(b, boxed, paint) as CSSProperties, className: cn(b.ink && INKED, b.tint && TINTED) };
 }
 
 function tintedButton(b: AboutBlock, solid: boolean): CSSProperties | undefined {

@@ -11,7 +11,20 @@ import {
 } from '@remixicon/react';
 import { type ChangeEvent, type KeyboardEvent, type ReactNode, useRef, useState } from 'react';
 
-import { type AboutBlock, ALIGNS, type BlockKind, FONT_WORD, FONTS, RETIRED_KINDS, type FileKind, WANTS, cleanLink, fileSrc, isVideo } from '@/infra/about-blocks';
+import {
+  type AboutBlock,
+  ALIGNS,
+  type BlockKind,
+  CHECKER,
+  FONT_WORD,
+  FONTS,
+  RETIRED_KINDS,
+  type FileKind,
+  WANTS,
+  cleanLink,
+  fileSrc,
+  isVideo
+} from '@/infra/about-blocks';
 import { Button } from '@/shared-components/Button';
 import { INPUT } from '@/shared-components/input';
 import { TextNotice } from '@/shared-components/NoticeDialog';
@@ -148,7 +161,15 @@ function Swatch({ id, chip, value, none, open, onClick }: { id: string; chip: Ch
           </span>
         )}
         {chip === 'edge' && (
-          <span aria-hidden className={cn('size-full rounded-control border-[2.5px]', !value && 'border-secondaryStroke')} style={{ borderColor: value || undefined }} />
+          <span
+            aria-hidden
+            className={cn('size-full rounded-control border-[2.5px]', !value && 'border-secondaryStroke')}
+            style={
+              value
+                ? { borderColor: value, background: `linear-gradient(rgb(var(--background)), rgb(var(--background))) padding-box, ${CHECKER} border-box` }
+                : undefined
+            }
+          />
         )}
       </button>
     </Tooltip>
@@ -337,6 +358,7 @@ export function BlockSettings({
           label={COLOR_WORD[color]}
           value={b[color] ?? ''}
           fallback={FALLBACK[color]}
+          alpha={color === 'edge'}
           onChange={(hex) => (color === 'paint' ? paintTo(hex) : onPatch({ [color]: hex }))}
         />
       )}

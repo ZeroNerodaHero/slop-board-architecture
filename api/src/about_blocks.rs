@@ -361,16 +361,38 @@ fn link(raw: &str, strict: bool) -> Result<String, ApiError> {
     }
 }
 
+fn hex_of(raw: &str, digits: usize) -> bool {
+    raw.len() == digits + 1 && raw.starts_with('#') && raw[1..].bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 fn color(raw: &str, strict: bool) -> Result<String, ApiError> {
     let raw = raw.trim();
     if raw.is_empty() {
         return Ok(String::new());
     }
-    if raw.len() == 7 && raw.starts_with('#') && raw[1..].bytes().all(|b| b.is_ascii_hexdigit()) {
+    if hex_of(raw, 6) {
         return Ok(raw.to_ascii_lowercase());
     }
     if strict {
         return Err(bad("not a color. it needs to be #rrggbb"));
+    }
+    Ok(String::new())
+}
+
+fn see_through(raw: &str, strict: bool) -> Result<String, ApiError> {
+    let raw = raw.trim().to_ascii_lowercase();
+    if raw.is_empty() || raw == "transparent" || hex_of(&raw, 6) {
+        return Ok(raw);
+    }
+    if hex_of(&raw, 8) {
+        return Ok(match &raw[7..] {
+            "ff" => raw[..7].to_owned(),
+            "00" => "transparent".to_owned(),
+            _ => raw,
+        });
+    }
+    if strict {
+        return Err(bad("not a color. it needs to be #rrggbb or #rrggbbaa"));
     }
     Ok(String::new())
 }
@@ -404,7 +426,7 @@ fn clean(b: &Block, have: &Files, strict: bool) -> Result<Block, ApiError> {
         accent: color(&b.accent, strict)?,
         paint: color(&b.paint, strict)?,
         ink: color(&b.ink, strict)?,
-        edge: color(&b.edge, strict)?,
+        edge: see_through(&b.edge, strict)?,
         tint: color(&b.tint, strict)?,
         from: color(&b.from, strict)?,
         to: color(&b.to, strict)?,
@@ -1240,11 +1262,57 @@ mod tests {
                     _ => &mut b.to,
                 };
                 *slot = raw.into();
-                assert_eq!(clean(&b, &have, true).unwrap_err().message(), "not a color. it needs to be #rrggbb");
+                let want = if field == 3 { "not a color. it needs to be #rrggbb or #rrggbbaa" } else { "not a color. it needs to be #rrggbb" };
+                assert_eq!(clean(&b, &have, true).unwrap_err().message(), want);
                 let loose = clean(&b, &have, false).unwrap();
                 assert!([loose.accent, loose.paint, loose.ink, loose.edge, loose.tint, loose.from, loose.to].iter().all(String::is_empty));
             }
         }
+        for raw in ["transparent", "#12345678", "#123456aa"] {
+            for field in [0, 1, 2, 4, 5, 6] {
+                let mut b = block("panel");
+                let slot = match field {
+                    0 => &mut b.accent,
+                    1 => &mut b.paint,
+                    2 => &mut b.ink,
+                    4 => &mut b.tint,
+                    5 => &mut b.from,
+                    _ => &mut b.to,
+                };
+                *slot = raw.into();
+                assert_eq!(clean(&b, &have, true).unwrap_err().message(), "not a color. it needs to be #rrggbb");
+            }
+        }
+    }
+
+    #[test]
+    fn the_border_color_can_be_see_through() {
+        let have = files();
+        for (raw, want) in [
+            ("#123ABC80", "#123abc80"),
+            (" #123abc80 ", "#123abc80"),
+            ("#123abcFF", "#123abc"),
+            ("#123abc00", "transparent"),
+            ("transparent", "transparent"),
+            (" TRANSPARENT ", "transparent"),
+            ("#ABCDEF", "#abcdef"),
+            ("", ""),
+        ] {
+            let mut b = block("panel");
+            b.edge = raw.into();
+            assert_eq!(clean(&b, &have, true).unwrap().edge, want, "{raw}");
+            assert_eq!(clean(&b, &have, false).unwrap().edge, want, "{raw}");
+        }
+        for raw in ["#123abc8", "#123abc800", "#12345g80", "transparentx", "none", "rgba(0,0,0,0)"] {
+            let mut b = block("panel");
+            b.edge = raw.into();
+            assert_eq!(clean(&b, &have, true).unwrap_err().message(), "not a color. it needs to be #rrggbb or #rrggbbaa", "{raw}");
+            assert_eq!(clean(&b, &have, false).unwrap().edge, "", "{raw}");
+        }
+        let mut b = at("text", "bedge", 1, 1, 4, 2);
+        b.edge = "#123abc80".into();
+        let back: Block = serde_json::from_value(serde_json::to_value(clean(&b, &have, true).unwrap()).unwrap()).unwrap();
+        assert_eq!(normalize(&[back], &have, LEGACY_COLS)[0].edge, "#123abc80");
     }
 
     #[test]
