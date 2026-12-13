@@ -63,6 +63,18 @@ test('home and the section header share one section title module', () => {
   assert.match(SECTION_TITLE, /bubble:rounded-control/);
 });
 
+test('home, active, groups and a group room share one page container and header row', () => {
+  assert.match(frame, /const SHELL = 'mx-auto w-full max-w-\[1600px\] px-6 pb-10 max-md:px-4';/);
+  assert.match(frame, /const SHELL_ROW = 'sticky top-\[var\(--banner-h,0px\)\] z-30 flex h-16 items-center gap-4 bg-background py-3';/);
+  const row = block(frame, 'function ShellRow(', '\n}\n');
+  assert.match(row, /<div className="ml-auto flex shrink-0 items-center gap-2">\s*\{end\}\s*<TopActions \/>/);
+  assert.doesNotMatch(block(frame, '  if (shell) {', '\n  }\n'), /BUBBLE_HEADER|flex-wrap|min-h-16|border-b /);
+  assert.match(home, /<PageFrame wide shell>/);
+  const room = read('app/explore/ServerRoom.tsx');
+  assert.equal(room.match(/<PageFrame\s+wide\s+fluid\s+shell\b/g)?.length, 2);
+  assert.doesNotMatch(frame, /max-w-\[1360px\] px-5/);
+});
+
 test('active streams and groups opt into the section header', () => {
   assert.match(block(read('app/home/ActivePage.tsx'), 'export function ActivePage', '\n}\n'), /section="live"/);
   assert.match(explore, /section="offline"/);
@@ -72,9 +84,10 @@ test('active streams and groups opt into the section header', () => {
 test('the section header is a segmented pill: a back to home segment, a divider and the static page label, actions at the right', () => {
   const variant = block(frame, '  if (section) {', '\n  }\n');
   assert.doesNotMatch(variant, /HomeLink|BUBBLE_HEADER|border-b |border-l-4|text-\[1\.75rem\]|shadow|ring-|z-\[/);
-  assert.match(variant, /sticky top-\[var\(--banner-h,0px\)\] z-30 mb-2 flex h-16 items-center gap-4 bg-background py-3/);
+  assert.match(variant, /<ShellRow\s+headerRef=\{headerRef\}\s+className="mb-2"/);
+  assert.match(variant, /<main ref=\{mainRef\} className=\{cn\(SHELL,/);
   assert.match(variant, /<SectionCrumb titleId=\{titleId\} title=\{title\} \/>/);
-  assert.match(variant, /<div className="ml-auto flex shrink-0 items-center gap-2">\s*\{aside\}\s*<TopActions \/>/);
+  assert.match(variant, /end=\{aside\}/);
   const crumb = block(frame, 'function SectionCrumb(', '\n}\n');
   assert.match(crumb, /<nav aria-label="breadcrumb" className=\{cn\(CRUMB, className\)\}>/);
   assert.match(crumb, /<Tooltip content="back to home">\s*<Link id="home" to="\/" aria-label="back to home" className=\{CRUMB_HOME\}>/);
@@ -96,5 +109,5 @@ test('the section header is a segmented pill: a back to home segment, a divider 
   assert.match(mobile, /<SectionCrumb titleId=\{titleId\} title=\{title\} className="ml-1" \/>/);
   assert.match(mobile, /home=\{homeByGoLive && !section\}/);
   assert.match(mobile, /<\/div>\s*\{titleEnd && <div className="mb-3">\{titleEnd\}<\/div>\}\s*\{children\}/);
-  assert.match(variant, /<SectionCrumb titleId=\{titleId\} title=\{title\} \/>\}\s*\{titleEnd\}\s*<div className="ml-auto/);
+  assert.match(variant, /<SectionCrumb titleId=\{titleId\} title=\{title\} \/>\}\s*\{titleEnd\}\s*<\/>\s*}\s*end=\{aside\}/);
 });

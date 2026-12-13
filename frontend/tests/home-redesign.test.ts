@@ -332,7 +332,7 @@ test('home above the fold: trending groups on the left fit whole 56px rows, the 
   assert.match(groups, /groups\.slice\(0, phone \? GROUPS_PHONE : fit\)/);
   assert.match(groups, /gridTemplateRows: \x60repeat\(\$\{fit\}, \$\{ROW_H\}px\)\x60/);
   assert.doesNotMatch(home, /MakeCell|home-groups-make-cell|\bspare\b|function Followed|followingAtom|id="followed/);
-  assert.match(page, /<PageFrame wide widest>/);
+  assert.match(page, /<PageFrame wide shell>/);
   assert.match(groups, /id="home-groups-all"[^>]*md:hidden/);
   assert.match(groups, /RiCompass3Line aria-hidden size=\{32\}[\s\S]*no groups yet[\s\S]*make a group/);
   const row = block(home, 'function GroupRow(', '\n}\n');

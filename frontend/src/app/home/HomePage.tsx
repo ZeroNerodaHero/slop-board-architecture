@@ -420,7 +420,7 @@ export function HomePage() {
   const phone = useIsMobile();
 
   return (
-    <PageFrame wide widest>
+    <PageFrame wide shell>
       <div
         id="home-top"
         className="grid gap-6 max-md:grid-cols-1 max-md:gap-0 md:grid-cols-[3fr_7fr] min-[1100px]:grid-cols-[1fr_2fr]"
