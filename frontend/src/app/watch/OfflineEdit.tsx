@@ -57,7 +57,7 @@ export function OfflineEdit({
   const hasPicture = pictureAfter(before, change);
   const left = MAX_OFFLINE_NOTE_CHARS - chars(draft.trim());
   const dirty = offlineDirty(before, change, draft);
-  const saveRef = useSaveShortcut({ dirty, busy, enabled: open, root: panel });
+  const saveRef = useSaveShortcut({ dirty, busy, enabled: open, root: panel, save });
 
   useEffect(
     () => () => {

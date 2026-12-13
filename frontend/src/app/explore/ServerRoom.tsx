@@ -1659,14 +1659,15 @@ function ChannelDialog({
   const [about, setAbout] = useState(editing?.about ?? '');
   const [sending, setSending] = useState(false);
   const [status, setStatus] = useState('');
+  const [base, setBase] = useState({ name: editing?.name ?? '', about: editing?.about ?? '' });
   const clean = cleanName(name);
-  const fault = channelNameFault(clean, editing ? channels.filter((item) => item.name !== editing.name) : channels);
-  const renamed = editing !== undefined && clean !== editing.name;
-  const reworded = editing !== undefined && about.trim() !== editing.about;
+  const fault = channelNameFault(clean, editing ? channels.filter((item) => item.name !== base.name && item.name !== editing.name) : channels);
+  const renamed = editing !== undefined && clean !== base.name;
+  const reworded = editing !== undefined && about.trim() !== base.about;
   const ok = isValidName(clean) && fault === '' && (!editing || renamed || reworded);
   const voice = editing ? isVoice(editing) : kind === 'voice';
   const id = editing ? 'channel-edit' : voice ? 'voice-make' : 'channel-make';
-  const submitRef = useSaveShortcut({ dirty: renamed || reworded, busy: sending, enabled: editing !== undefined });
+  const submitRef = useSaveShortcut({ dirty: renamed || reworded, busy: sending, enabled: editing !== undefined, press: false, save: saveEdit });
 
   useLayoutEffect(() => {
     const dialog = dialogRef.current;
@@ -1681,17 +1682,32 @@ function ChannelDialog({
   const close = () => dialogRef.current?.close();
   useSheetBack(close);
 
-  async function submit(e: FormEvent) {
-    e.preventDefault();
-    if (!ok || sending) return;
+  async function saveEdit(): Promise<boolean> {
+    if (!editing || !ok || sending) return false;
     setSending(true);
     setStatus('');
     try {
-      if (editing) {
-        await editChannel(server, editing.name, { ...(renamed && { name: clean }), ...(reworded && { about: about.trim() }) });
-        close();
-        return;
-      }
+      await editChannel(server, base.name, { ...(renamed && { name: clean }), ...(reworded && { about: about.trim() }) });
+      setBase({ name: clean, about: about.trim() });
+      setSending(false);
+      return true;
+    } catch (err) {
+      setStatus(messageOf(err));
+      setSending(false);
+      return false;
+    }
+  }
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (!ok || sending) return;
+    if (editing) {
+      if (await saveEdit()) close();
+      return;
+    }
+    setSending(true);
+    setStatus('');
+    try {
       const made = await api.createChannel(server, clean, about.trim(), kind);
       close();
       if (!isVoice(made)) navigate(groupPath(server, made.name));
@@ -1729,7 +1745,7 @@ function ChannelDialog({
       <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-3">
         <div>
           <h2 id={`${id}-title`} className="border-l-4 border-primaryBlue pl-3 text-xl font-semibold leading-tight">
-            {editing ? `edit ${voice ? '' : '#'}${editing.name}` : voice ? 'add a voice channel' : 'add a channel'}
+            {editing ? `edit ${voice ? '' : '#'}${base.name}` : voice ? 'add a voice channel' : 'add a channel'}
           </h2>
         </div>
         <Field id={`${id}-name`} label="name" hint={fault || 'letters, digits, _ and -. up to 32.'}>
@@ -1774,17 +1790,9 @@ function ChannelDialog({
           <button type="button" className="text-sm text-textTertiary" onClick={close}>
             cancel
           </button>
-          {editing ? (
-            <SaveTip>
-              <Button ref={submitRef} id={`${id}-submit`} type="submit" variant="primary" className="px-4 py-2" disabled={!ok || sending}>
-                {sending ? 'saving…' : 'save'}
-              </Button>
-            </SaveTip>
-          ) : (
-            <Button id={`${id}-submit`} type="submit" variant="primary" className="px-4 py-2" disabled={!ok || sending}>
-              {sending ? 'adding…' : 'add it'}
-            </Button>
-          )}
+          <Button ref={submitRef} id={`${id}-submit`} type="submit" variant="primary" className="px-4 py-2" disabled={!ok || sending}>
+            {editing ? (sending ? 'saving…' : 'save') : sending ? 'adding…' : 'add it'}
+          </Button>
         </div>
       </form>
     </dialog>,
@@ -2631,7 +2639,8 @@ const COLOR_ROW_LABEL = 'w-20 shrink-0 text-sm text-textSecondary max-md:w-full'
 
 function ColorSection({ server, room, run, draft }: ManageProps & { draft: ColorDraft }) {
   const { color, ink, changed } = draft;
-  const saveRef = useSaveShortcut({ dirty: changed });
+  const save = () => run(() => api.saveGroupColor(server, color, ink));
+  const saveRef = useSaveShortcut({ dirty: changed, save });
   return (
     <Section id="manage-color" title="color">
       <div className="flex items-center gap-3">
@@ -2649,7 +2658,7 @@ function ColorSection({ server, room, run, draft }: ManageProps & { draft: Color
         className="flex flex-col gap-2"
         onSubmit={(e) => {
           e.preventDefault();
-          if (changed) void run(() => api.saveGroupColor(server, color, ink));
+          if (changed) void save();
         }}
       >
         <div className="flex flex-wrap items-center gap-1.5">
@@ -2672,6 +2681,11 @@ function ColorSection({ server, room, run, draft }: ManageProps & { draft: Color
   );
 }
 
+function patchRoom(server: string, edit: (room: GroupRoom) => GroupRoom) {
+  const now = store.get(roomAtom);
+  if (now?.name === server) store.set(roomAtom, edit(now));
+}
+
 async function renameGroup(server: string, name: string): Promise<void> {
   const done = await api.saveGroupName(server, name);
   const now = store.get(roomAtom);
@@ -2685,14 +2699,15 @@ function NameSection({ server, room, run }: ManageProps) {
   const [now] = useState(() => Date.now());
   const name = draft.base === saved ? draft.text : saved;
   const wait = renameWait(room.renamed_at, Math.max(now, (room.renamed_at ?? 0) * 1000));
-  const saveRef = useSaveShortcut({ dirty: name.trim() !== saved, enabled: wait === 0 });
+  const save = () => run(() => renameGroup(server, name.trim()));
+  const saveRef = useSaveShortcut({ dirty: name.trim() !== saved, enabled: wait === 0, save });
   return (
     <Section id="manage-name" title="name">
       <form
         className="flex gap-2"
         onSubmit={(e) => {
           e.preventDefault();
-          if (wait === 0 && name.trim() !== saved) void run(() => renameGroup(server, name.trim()));
+          if (wait === 0 && name.trim() !== saved) void save();
         }}
       >
         <input
@@ -2723,14 +2738,15 @@ function NameSection({ server, room, run }: ManageProps) {
 function AboutSection({ server, room, run }: ManageProps) {
   const [draft, setDraft] = useState({ base: room.about, text: room.about });
   const about = draft.base === room.about ? draft.text : room.about;
-  const saveRef = useSaveShortcut({ dirty: about.trim() !== room.about.trim() });
+  const save = () => run(() => api.saveGroupAbout(server, about.trim()));
+  const saveRef = useSaveShortcut({ dirty: about.trim() !== room.about.trim(), save });
   return (
     <Section title="about">
       <form
         className="flex gap-2"
         onSubmit={(e) => {
           e.preventDefault();
-          void run(() => api.saveGroupAbout(server, about.trim()));
+          void save();
         }}
       >
         <input
@@ -2755,14 +2771,15 @@ function TabTitleSection({ server, room, run }: ManageProps) {
   const saved = room.tab_title ?? '';
   const [draft, setDraft] = useState({ base: saved, text: saved });
   const tabTitle = draft.base === saved ? draft.text : saved;
-  const saveRef = useSaveShortcut({ dirty: tabTitle.trim() !== saved.trim() });
+  const save = () => run(() => api.saveGroupTabTitle(server, tabTitle.trim()));
+  const saveRef = useSaveShortcut({ dirty: tabTitle.trim() !== saved.trim(), save });
   return (
     <Section id="manage-tab-title" title="tab title">
       <form
         className="flex gap-2"
         onSubmit={(e) => {
           e.preventDefault();
-          void run(() => api.saveGroupTabTitle(server, tabTitle.trim()));
+          void save();
         }}
       >
         <input
@@ -3178,6 +3195,22 @@ interface ChannelDraft {
   name: string;
   roles: string[];
   cooldown: number;
+  was?: { roles: string[]; cooldown: number };
+}
+
+type Caret = { id: string; start: number | null; end: number | null };
+
+function caretNow(): Caret | null {
+  const el = document.activeElement;
+  if (!(el instanceof HTMLElement) || !el.id) return null;
+  return el instanceof HTMLInputElement ? { id: el.id, start: el.selectionStart, end: el.selectionEnd } : { id: el.id, start: null, end: null };
+}
+
+function restoreCaret(at: Caret) {
+  const el = document.getElementById(at.id);
+  if (!el) return;
+  el.focus({ preventScroll: true });
+  if (el instanceof HTMLInputElement && at.start !== null) el.setSelectionRange(at.start, at.end);
 }
 
 function freshChannelName(channels: Channel[], kind: ChannelKind = 'text'): string {
@@ -3242,6 +3275,7 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
   const [saving, setSaving] = useState(false);
   const [sure, setSure] = useState<string | null>(null);
   const selected = useRef<HTMLInputElement | null>(null);
+  const refocus = useRef<Caret | null>(null);
   const textFull = textNames.length >= CHANNEL_CAP;
   const voiceFull = voiceNames.length >= VOICE_CHANNEL_CAP;
   const voiceCount = voiceNames.length;
@@ -3261,13 +3295,23 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
     return { from: item.name, name: item.name, roles: keptTo(room, item.name).map((role) => role.id), cooldown: item.cooldown ?? 0 };
   }
 
+  useLayoutEffect(() => {
+    const at = refocus.current;
+    refocus.current = null;
+    if (at) restoreCaret(at);
+  }, [draft]);
+
+  function baseOf(draft: ChannelDraft, item: Channel): { roles: string[]; cooldown: number } {
+    return draft.was ?? draftOf(item);
+  }
+
   const openItem = open ? byName.get(open.from) : undefined;
-  const openWas = openItem ? draftOf(openItem) : null;
+  const openWas = open && openItem ? baseOf(open, openItem) : null;
   const channelDirty =
     !!open &&
     !!openWas &&
     (cleanName(open.name) !== open.from || open.cooldown !== openWas.cooldown || [...open.roles].sort().join(' ') !== [...openWas.roles].sort().join(' '));
-  const channelSaveRef = useSaveShortcut({ dirty: channelDirty, busy: saving, enabled: !!open });
+  const channelSaveRef = useSaveShortcut({ dirty: channelDirty, busy: saving, enabled: !!open, press: false, save: () => persist(true) });
 
   async function add(kind: ChannelKind) {
     setAdding(true);
@@ -3281,23 +3325,29 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
     }
   }
 
-  async function save(e: FormEvent) {
-    e.preventDefault();
+  async function persist(stay: boolean) {
     const item = open && byName.get(open.from);
     if (!open || !item || saving) return;
     const clean = cleanName(open.name);
-    const was = draftOf(item);
+    const was = baseOf(open, item);
+    const at = stay && clean !== open.from ? caretNow() : null;
     setSaving(true);
     try {
       await run(async () => {
         if (orders && [...open.roles].sort().join(' ') !== [...was.roles].sort().join(' ')) await api.setChannelRoles(server, open.from, open.roles);
         if (orders && !isVoice(item) && open.cooldown !== was.cooldown) await api.setChannelCooldown(server, open.from, open.cooldown);
         if (clean !== open.from) await editChannel(server, open.from, { name: clean });
-        setDraft(null);
+        refocus.current = at;
+        setDraft(stay ? { ...open, from: clean, name: clean, was: { roles: open.roles, cooldown: open.cooldown } } : null);
       });
     } finally {
       setSaving(false);
     }
+  }
+
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    await persist(false);
   }
 
   const sureItem = sure === null ? undefined : byName.get(sure);
@@ -3466,11 +3516,9 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
                 <Button id="channel-cancel" size="sm" onClick={() => setDraft(null)}>
                   cancel
                 </Button>
-                <SaveTip>
-                  <Button ref={channelSaveRef} id="channel-save" type="submit" size="sm" variant="primary" className="text-white" disabled={!ok || saving}>
-                    save
-                  </Button>
-                </SaveTip>
+                <Button ref={channelSaveRef} id="channel-save" type="submit" size="sm" variant="primary" className="text-white" disabled={!ok || saving}>
+                  save
+                </Button>
               </div>
             </div>
           </form>
@@ -3632,7 +3680,12 @@ function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLEle
       open.color.toLowerCase() !== openRole.color.toLowerCase() ||
       open.cooldown !== (openRole.cooldown ?? 0) ||
       POWERS.some((power) => (open.perms[power.key] === true) !== (openRole.perms[power.key] === true)));
-  const saveRef = useSaveShortcut({ dirty: ownerDraft !== null ? ownerDraft.trim() !== ownerRole : roleDirty, enabled: editing });
+  const saveRef = useSaveShortcut({
+    dirty: ownerDraft !== null ? ownerDraft.trim() !== ownerRole : roleDirty,
+    enabled: editing,
+    press: false,
+    save: () => (ownerDraft !== null ? persistOwner(true) : persistRole(true))
+  });
 
   function drill(from: string) {
     drilled.current = drillIn(scroller(), from);
@@ -3678,30 +3731,46 @@ function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLEle
     }
   }
 
-  async function save(e: FormEvent) {
-    e.preventDefault();
+  async function persistRole(stay: boolean) {
     if (!open || !open.name.trim()) return;
     const seen = new Set((room.channels ?? []).map((item) => item.name));
     const kept = (openRole?.channels ?? []).filter((name) => seen.has(name));
     await run(async () => {
-      await api.saveRole(server, open.id, {
+      const saved = await api.saveRole(server, open.id, {
         name: open.name.trim(),
         color: open.color,
         perms: open.perms,
         channels: kept,
         cooldown: open.cooldown
       });
-      setDraft(null);
+      if (!stay) {
+        setDraft(null);
+        return;
+      }
+      patchRoom(server, (now) => ({ ...now, roles: now.roles.map((role) => (role.id === saved.id ? saved : role)) }));
     });
+  }
+
+  async function persistOwner(stay: boolean) {
+    if (ownerDraft === null || !ownerDraft.trim()) return;
+    await run(async () => {
+      const saved = await api.renameOwnerRole(server, ownerDraft.trim());
+      if (!stay) {
+        setOwnerDraft(null);
+        return;
+      }
+      patchRoom(server, (now) => ({ ...now, owner_role: saved.name }));
+    });
+  }
+
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    await persistRole(false);
   }
 
   async function saveOwner(e: FormEvent) {
     e.preventDefault();
-    if (ownerDraft === null || !ownerDraft.trim()) return;
-    await run(async () => {
-      await api.renameOwnerRole(server, ownerDraft.trim());
-      setOwnerDraft(null);
-    });
+    await persistOwner(false);
   }
 
   async function remove() {
@@ -3730,11 +3799,9 @@ function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLEle
       <Button id={cancelId} size="sm" onClick={back}>
         cancel
       </Button>
-      <SaveTip>
-        <Button ref={saveRef} id={saveId} type="submit" size="sm" variant="primary" className="text-white" disabled={!canSave}>
-          save
-        </Button>
-      </SaveTip>
+      <Button ref={saveRef} id={saveId} type="submit" size="sm" variant="primary" className="text-white" disabled={!canSave}>
+        save
+      </Button>
     </div>
   );
 

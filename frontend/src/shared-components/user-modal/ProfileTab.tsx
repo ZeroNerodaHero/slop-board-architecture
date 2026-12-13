@@ -71,7 +71,7 @@ function Rename({ me }: { me: string }) {
   const ready = changed && !busy && (!hasPassword || password.length >= 8);
   const cooldown = left === null ? `${RENAME_DAYS} day name cooldown` : `${RENAME_DAYS} day name cooldown, ${left} ${left === 1 ? 'day' : 'days'} left`;
   const error = bad ? 'only a-z 0-9 _ -' : status;
-  const renameRef = useSaveShortcut({ dirty: changed, busy });
+  const renameRef = useSaveShortcut({ dirty: changed, busy, save: rename });
 
   function reset() {
     setNext(me);
@@ -79,10 +79,14 @@ function Rename({ me }: { me: string }) {
     clearRenameStatus();
   }
 
-  async function submit(e: FormEvent) {
-    e.preventDefault();
+  async function rename() {
     if (!ready) return;
     if (await renameMe(wanted, password)) identityChanged('login');
+  }
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    await rename();
   }
 
   return (
@@ -208,7 +212,7 @@ export function ProfileTab() {
   const canEdit = useAtomValue(canEditProfileAtom);
   const whyNot = useAtomValue(whyNotEditAtom);
   const bioDirty = useAtomValue(profileBioDirtyAtom);
-  const bioRef = useSaveShortcut({ dirty: bioDirty });
+  const bioRef = useSaveShortcut({ dirty: bioDirty, save: saveMyBio });
   const badges = useAtomValue(myBadgesAtom);
   const choice = useAtomValue(presenceChoiceAtom);
   const presenceNote = useAtomValue(presenceChoiceNoteAtom);

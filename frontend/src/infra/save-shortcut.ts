@@ -19,15 +19,20 @@ export interface Within<T> {
   contains(other: T | null): boolean;
 }
 
+export type Save = () => void | Promise<unknown>;
+
 export interface SaveContext<T> {
-  button: T;
+  anchor: T;
   root: T;
   dirty: boolean;
   busy: boolean;
   disabled: boolean;
+  save: Save;
 }
 
 export type SaveDecision<C> = { preventDefault: boolean; run: C[] };
+
+export type Saving<C> = { context: C; done: Promise<unknown> };
 
 const APPLE = /Mac|iPhone|iPad|iPod/;
 
@@ -58,8 +63,27 @@ function innermost<T extends Within<T>, C extends SaveContext<T>>(held: C[]): C[
 
 export function decide<T extends Within<T>, C extends SaveContext<T>>(e: SaveKeyEvent, mac: boolean, contexts: C[], top: T | null, focus: T | null): SaveDecision<C> {
   if (shouldIgnore(e) || !isSaveCombo(e, mac)) return { preventDefault: false, run: [] };
-  const eligible = top ? contexts.filter((c) => top.contains(c.button)) : contexts;
+  const eligible = top ? contexts.filter((c) => top.contains(c.anchor)) : contexts;
   const held = focus ? innermost<T, C>(eligible.filter((c) => c.root.contains(focus))) : [];
   const chosen = held.length > 0 ? held : eligible;
   return { preventDefault: true, run: chosen.filter((c) => c.dirty && !c.busy && !c.disabled) };
+}
+
+export function attempt(save: Save): Promise<unknown> {
+  try {
+    return Promise.resolve(save());
+  } catch (err) {
+    return Promise.reject(err);
+  }
+}
+
+export function fire<T extends Within<T>, C extends SaveContext<T>>(
+  e: SaveKeyEvent,
+  mac: boolean,
+  contexts: C[],
+  top: T | null,
+  focus: T | null
+): { preventDefault: boolean; saving: Saving<C>[] } {
+  const { preventDefault, run } = decide(e, mac, contexts, top, focus);
+  return { preventDefault, saving: run.map((context) => ({ context, done: attempt(context.save) })) };
 }

@@ -1,11 +1,8 @@
 import { RiBold, RiCheckLine, RiItalic, RiLinkM, RiLinkUnlinkM, RiListUnordered } from '@remixicon/react';
 import { type ReactNode, type RefObject, useEffect, useState } from 'react';
 
-import { PRESS } from '@/shared-components/Button';
 import { INPUT } from '@/shared-components/input';
-import { SaveTip } from '@/shared-components/SaveTip';
 import { Tooltip } from '@/shared-components/Tooltip';
-import { useSaveShortcut } from '@/shared-components/useSaveShortcut';
 import { cn } from '@/utils/cn';
 
 import { applyLink, currentLink, dropLink, linkOf, restoreRange, runTool, saveRange, shortcut, type Tool, toolState, type ToolState } from './format';
@@ -92,7 +89,6 @@ export function FormatTools({
   const size = big ? 'size-11' : 'size-7';
   const tools = boldOnly ? TOOLS.filter(([tool]) => tool === 'bold') : TOOLS;
   const { linking, value, bad, open, save } = link;
-  const saveRef = useSaveShortcut({ dirty: value.trim() !== '', enabled: linking });
   if (linking) {
     return (
       <div className="flex items-center gap-0.5">
@@ -117,19 +113,11 @@ export function FormatTools({
           }}
           className={cn(INPUT, 'w-[180px] py-1 text-sm', big ? 'h-11' : 'h-7', bad && 'border-decrease focus:border-decrease')}
         />
-        <SaveTip label="save link">
-          <button
-            ref={saveRef}
-            id="about-format-link-save"
-            type="button"
-            aria-label="save link"
-            onPointerDown={keep}
-            onClick={save}
-            className={cn(TOOL_BUTTON, size, PRESS)}
-          >
+        <Tooltip content="save link">
+          <button id="about-format-link-save" type="button" aria-label="save link" onPointerDown={keep} onClick={save} className={cn(TOOL_BUTTON, size)}>
             <RiCheckLine size={14} aria-hidden />
           </button>
-        </SaveTip>
+        </Tooltip>
         <Tooltip content="unlink">
           <button id="about-format-unlink" type="button" aria-label="unlink" onPointerDown={keep} onClick={link.unlink} className={cn(TOOL_BUTTON, size)}>
             <RiLinkUnlinkM size={14} aria-hidden />

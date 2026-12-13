@@ -10,7 +10,6 @@ import { Button } from '@/shared-components/Button';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { INPUT } from '@/shared-components/input';
 import { TextNotice } from '@/shared-components/NoticeDialog';
-import { SaveTip } from '@/shared-components/SaveTip';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { UploadProgress } from '@/shared-components/UploadProgress';
 import { useSaveShortcut } from '@/shared-components/useSaveShortcut';
@@ -144,7 +143,12 @@ export function EmotesSection({ server }: { server: string }) {
   const hasAdd = slots.some((slot) => slot.kind === 'add');
   const editing = selected && renaming?.id === selected.id ? renaming : null;
   const fault = selected && editing && emotes ? nameFault(editing.name, emotes, selected.id) : null;
-  const renameRef = useSaveShortcut({ dirty: !!editing && !!selected && editing.name !== selected.name, enabled: !!editing });
+  const renameRef = useSaveShortcut({
+    dirty: !!editing && !!selected && editing.name !== selected.name,
+    enabled: !!editing,
+    press: false,
+    save: () => (selected && editing ? act(() => api.renameEmote(server, selected.id, editing.name)) : undefined)
+  });
 
   return (
     <section id="manage-emotes" className="flex flex-col gap-3">
@@ -289,11 +293,9 @@ export function EmotesSection({ server }: { server: string }) {
                 aria-describedby={`emote-rename-${selected.id}-hint`}
                 className={cn(INPUT, 'w-48 min-w-0 flex-1')}
               />
-              <SaveTip>
-                <Button ref={renameRef} type="submit" size="sm" variant="outline" disabled={fault !== null}>
-                  save
-                </Button>
-              </SaveTip>
+              <Button ref={renameRef} type="submit" size="sm" variant="outline" disabled={fault !== null}>
+                save
+              </Button>
               <Button size="sm" onClick={() => setRenaming(null)}>
                 cancel
               </Button>

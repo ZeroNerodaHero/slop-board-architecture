@@ -24,7 +24,7 @@ export function WelcomeEditor({ id, previewClassName }: { id: string; previewCla
   const on = welcome?.on ?? true;
   const [at] = useState(() => Date.now());
   const root = useRef<HTMLDivElement | null>(null);
-  const saveRef = useSaveShortcut({ dirty: draft !== (welcome?.message ?? ''), root });
+  const saveRef = useSaveShortcut({ dirty: draft !== (welcome?.message ?? ''), root, save: () => saveMyWelcome(on, draft) });
 
   return (
     <div ref={root} className="contents">

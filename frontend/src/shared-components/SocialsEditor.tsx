@@ -40,7 +40,6 @@ import { OptionCard, SECTION_TITLE, Status } from '@/shared-components/user-moda
 import { ICON_BUTTON } from '@/shared-components/live/Collapsible';
 import { DragHandle, type DragHandleProps, useReorder } from '@/shared-components/Reorderable';
 import { SOCIAL_ICON, SOCIAL_ICON_PX, Socials } from '@/shared-components/Socials';
-import { SaveTip } from '@/shared-components/SaveTip';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { useSaveShortcut } from '@/shared-components/useSaveShortcut';
 import { cn } from '@/utils/cn';
@@ -174,7 +173,7 @@ export function SocialsEditor({ canEdit, whyNot, onDone }: SocialsEditorProps) {
 
   const dirty = useAtomValue(profileSocialsDirtyAtom);
   const root = useRef<HTMLDivElement | null>(null);
-  const saveRef = useSaveShortcut({ dirty, root });
+  const saveRef = useSaveShortcut({ dirty, root, press: false, save: saveMySocials });
 
   return (
     <div ref={root} id="socials-editor" className="relative rounded-card border border-primaryStroke bg-backgroundSecondary p-4">
@@ -273,11 +272,9 @@ export function SocialsEditor({ canEdit, whyNot, onDone }: SocialsEditorProps) {
       </fieldset>
 
       <div className="mt-5 flex flex-wrap items-center gap-3">
-        <SaveTip label="save links">
-          <Button ref={saveRef} id="socials-save" size="sm" variant="outline" disabled={!canEdit} onClick={() => void saveMySocials().then((kept) => kept && onDone())}>
-            save links
-          </Button>
-        </SaveTip>
+        <Button ref={saveRef} id="socials-save" size="sm" variant="outline" disabled={!canEdit} onClick={() => void saveMySocials().then((kept) => kept && onDone())}>
+          save links
+        </Button>
         <Button id="socials-done" size="sm" onClick={onDone}>
           done
         </Button>

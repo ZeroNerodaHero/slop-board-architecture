@@ -64,7 +64,7 @@ function HeaderButtons({ onNew }: { onNew: (id: PresetId) => void }) {
   const saveWords = `save to ${presetName(list.find((p) => p.id === active))}`;
   const newWords = full ? `${PRESETS_MAX} presets at most` : 'new preset';
   const copyWords = full ? `${PRESETS_MAX} presets at most` : 'duplicate preset';
-  const saveRef = useSaveShortcut({ dirty });
+  const saveRef = useSaveShortcut({ dirty, save: saveActivePreset });
   return (
     <>
       <SaveTip label={saveWords}>

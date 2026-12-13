@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { decide, isMacLike, isSaveCombo, saveKeys, type SaveContext, type SaveKeyEvent, shouldIgnore } from '../src/infra/save-shortcut.ts';
+import { attempt, decide, fire, isMacLike, isSaveCombo, saveKeys, type SaveContext, type SaveKeyEvent, shouldIgnore } from '../src/infra/save-shortcut.ts';
 
 class Box {
   parent: Box | null;
@@ -21,11 +21,30 @@ function key(over: Partial<SaveKeyEvent> = {}): SaveKeyEvent {
 const MAC_S = key({ metaKey: true });
 const PC_S = key({ ctrlKey: true });
 
-function context(parent: Box, over: Partial<SaveContext<Box>> = {}): SaveContext<Box> & { field: Box } {
+type Form = SaveContext<Box> & { field: Box; saves: number; closes: number; close: () => void };
+
+function context(parent: Box, over: Partial<SaveContext<Box>> = {}): Form {
   const root = new Box(parent);
-  const button = new Box(root);
+  const anchor = new Box(root);
   const field = new Box(root);
-  return { button, root, field, dirty: true, busy: false, disabled: false, ...over };
+  const form: Form = {
+    anchor,
+    root,
+    field,
+    dirty: true,
+    busy: false,
+    disabled: false,
+    saves: 0,
+    closes: 0,
+    close: () => {
+      form.closes++;
+    },
+    save: () => {
+      form.saves++;
+    },
+    ...over
+  };
+  return form;
 }
 
 test('cmd s on a mac, ctrl s elsewhere', () => {
@@ -63,36 +82,90 @@ test('composition is ignored entirely', () => {
   assert.equal(shouldIgnore({ isComposing: true, keyCode: 83 }), true);
   assert.equal(shouldIgnore({ isComposing: false, keyCode: 229 }), true);
   assert.equal(shouldIgnore({ isComposing: false, keyCode: 83 }), false);
-  assert.deepEqual(decide(key({ metaKey: true, isComposing: true }), true, [form], null, form.field), { preventDefault: false, run: [] });
-  assert.deepEqual(decide(key({ ctrlKey: true, keyCode: 229 }), false, [form], null, form.field), { preventDefault: false, run: [] });
+  assert.deepEqual(fire(key({ metaKey: true, isComposing: true }), true, [form], null, form.field), { preventDefault: false, saving: [] });
+  assert.deepEqual(fire(key({ ctrlKey: true, keyCode: 229 }), false, [form], null, form.field), { preventDefault: false, saving: [] });
+  assert.equal(form.saves, 0);
 });
 
 test('other keys pass through', () => {
   const page = new Box();
   const form = context(page);
-  assert.deepEqual(decide(key({ metaKey: true, key: 'a', code: 'KeyA' }), true, [form], null, form.field), { preventDefault: false, run: [] });
+  assert.deepEqual(fire(key({ metaKey: true, key: 'a', code: 'KeyA' }), true, [form], null, form.field), { preventDefault: false, saving: [] });
+  assert.equal(form.saves, 0);
 });
 
-test('the shortcut saves a dirty context and prevents the browser save', () => {
+test('the shortcut calls save and prevents the browser save', () => {
   const page = new Box();
   const form = context(page);
-  const out = decide(MAC_S, true, [form], null, form.field);
+  const out = fire(MAC_S, true, [form], null, form.field);
   assert.equal(out.preventDefault, true);
-  assert.deepEqual(out.run, [form]);
+  assert.deepEqual(
+    out.saving.map((s) => s.context),
+    [form]
+  );
+  assert.equal(form.saves, 1);
+});
+
+test('the shortcut never calls close or done', () => {
+  const page = new Box();
+  const form = context(page);
+  fire(PC_S, false, [form], null, form.field);
+  fire(PC_S, false, [form], null, null);
+  assert.equal(form.saves, 2);
+  assert.equal(form.closes, 0);
 });
 
 test('a clean context is a no-op that still prevents the browser save', () => {
   const page = new Box();
   const form = context(page, { dirty: false });
-  assert.deepEqual(decide(PC_S, false, [form], null, form.field), { preventDefault: true, run: [] });
+  assert.deepEqual(fire(PC_S, false, [form], null, form.field), { preventDefault: true, saving: [] });
+  assert.equal(form.saves, 0);
 });
 
 test('busy or disabled is a no-op', () => {
   const page = new Box();
   const busy = context(page, { busy: true });
   const disabled = context(page, { disabled: true });
-  assert.deepEqual(decide(MAC_S, true, [busy], null, busy.field).run, []);
-  assert.deepEqual(decide(MAC_S, true, [disabled], null, disabled.field).run, []);
+  assert.deepEqual(fire(MAC_S, true, [busy], null, busy.field), { preventDefault: true, saving: [] });
+  assert.deepEqual(fire(MAC_S, true, [disabled], null, disabled.field), { preventDefault: true, saving: [] });
+  assert.equal(busy.saves + disabled.saves, 0);
+});
+
+test('a repeat press while a save is in flight is ignored', async () => {
+  const page = new Box();
+  let finish = () => {};
+  const form = context(page);
+  form.save = () => {
+    form.saves++;
+    return new Promise<void>((done) => {
+      finish = done;
+    });
+  };
+  const first = fire(MAC_S, true, [form], null, form.field);
+  form.busy = true;
+  const again = fire(MAC_S, true, [form], null, form.field);
+  assert.equal(again.preventDefault, true);
+  assert.deepEqual(again.saving, []);
+  assert.equal(form.saves, 1);
+  finish();
+  await first.saving[0]?.done;
+  form.busy = false;
+  fire(MAC_S, true, [form], null, form.field);
+  assert.equal(form.saves, 2);
+});
+
+test('a failing save rejects instead of throwing', async () => {
+  const page = new Box();
+  const sync = context(page, {
+    save: () => {
+      throw new Error('nope');
+    }
+  });
+  const async = context(page, { save: () => Promise.reject(new Error('down')) });
+  const out = fire(MAC_S, true, [sync, async], null, null);
+  await assert.rejects(out.saving[0]!.done, /nope/);
+  await assert.rejects(out.saving[1]!.done, /down/);
+  await assert.doesNotReject(attempt(() => undefined));
 });
 
 test('outside any context it still prevents the browser save', () => {
@@ -105,7 +178,8 @@ test('a modal on top without a save is a no-op', () => {
   const form = context(page);
   const modal = new Box();
   const inModal = new Box(modal);
-  assert.deepEqual(decide(MAC_S, true, [form], modal, inModal), { preventDefault: true, run: [] });
+  assert.deepEqual(fire(MAC_S, true, [form], modal, inModal), { preventDefault: true, saving: [] });
+  assert.equal(form.saves, 0);
 });
 
 test('only contexts inside the top modal are eligible', () => {
@@ -116,11 +190,13 @@ test('only contexts inside the top modal are eligible', () => {
   assert.deepEqual(decide(MAC_S, true, [behind, front], modal, null).run, [front]);
 });
 
-test('the focused context is preferred', () => {
+test('the focused context wins', () => {
   const page = new Box();
   const a = context(page);
   const b = context(page);
-  assert.deepEqual(decide(MAC_S, true, [a, b], null, b.field).run, [b]);
+  fire(MAC_S, true, [a, b], null, b.field);
+  assert.equal(a.saves, 0);
+  assert.equal(b.saves, 1);
 });
 
 test('a clean focused context does not fall back to the others', () => {

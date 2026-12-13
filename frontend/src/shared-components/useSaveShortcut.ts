@@ -1,18 +1,23 @@
 import { type RefObject, useEffect, useLayoutEffect, useRef } from 'react';
 
-import { decide, isMacLike, type SaveContext } from '@/infra/save-shortcut';
+import { fire, isMacLike, type Save, type SaveContext } from '@/infra/save-shortcut';
 
 export const PRESS_MS = 120;
 const LAYER = 'dialog:modal, [aria-modal="true"]';
 
 type SaveShortcut = {
   dirty: boolean;
+  save: Save;
   busy?: boolean;
   enabled?: boolean;
+  press?: boolean;
   root?: RefObject<HTMLElement | null>;
+  onError?: (err: unknown) => void;
 };
 
-type Entry = { button: RefObject<HTMLElement | null>; options: { current: SaveShortcut } };
+type Entry = { anchor: RefObject<HTMLElement | null>; options: { current: SaveShortcut }; running: boolean };
+
+type Live = SaveContext<Element> & { entry: Entry };
 
 const entries = new Set<Entry>();
 let installed = false;
@@ -33,37 +38,48 @@ function topLayer(): Element | null {
   return inner[inner.length - 1] ?? null;
 }
 
-function disabledOf(el: HTMLElement): boolean {
+function disabledOf(el: Element): boolean {
   return (el instanceof HTMLButtonElement && el.disabled) || el.getAttribute('aria-disabled') === 'true';
 }
 
-function contexts(): SaveContext<Element>[] {
-  const list: SaveContext<Element>[] = [];
+function contexts(): Live[] {
+  const list: Live[] = [];
   for (const entry of entries) {
-    const button = entry.button.current;
-    const { dirty, busy = false, enabled = true, root } = entry.options.current;
-    if (!button || !enabled || !shown(button)) continue;
+    const { dirty, busy = false, enabled = true, root, save } = entry.options.current;
+    const anchor = entry.anchor.current ?? root?.current ?? null;
+    if (!anchor || !enabled || !shown(anchor)) continue;
     list.push({
-      button,
-      root: root?.current ?? button.closest('form') ?? button.parentElement ?? button,
+      entry,
+      anchor,
+      root: root?.current ?? anchor.closest('form') ?? anchor.parentElement ?? anchor,
       dirty,
-      busy: busy || button.getAttribute('aria-busy') === 'true',
-      disabled: disabledOf(button)
+      busy: busy || entry.running || anchor.getAttribute('aria-busy') === 'true',
+      disabled: disabledOf(anchor),
+      save: () => save()
     });
   }
   return list;
 }
 
-function press(button: HTMLElement) {
-  button.setAttribute('data-pressed', '');
-  window.setTimeout(() => button.removeAttribute('data-pressed'), PRESS_MS);
-  button.click();
+function press(el: Element) {
+  el.setAttribute('data-pressed', '');
+  window.setTimeout(() => el.removeAttribute('data-pressed'), PRESS_MS);
 }
 
 function onKeyDown(e: KeyboardEvent) {
-  const { preventDefault, run } = decide(e, MAC, contexts(), topLayer(), document.activeElement);
+  const { preventDefault, saving } = fire(e, MAC, contexts(), topLayer(), document.activeElement);
   if (preventDefault) e.preventDefault();
-  for (const context of run) if (context.button instanceof HTMLElement) press(context.button);
+  for (const { context, done } of saving) {
+    const { entry, anchor } = context;
+    const { press: pressed = true, onError } = entry.options.current;
+    if (pressed && entry.anchor.current === anchor) press(anchor);
+    entry.running = true;
+    void done
+      .catch((err: unknown) => onError?.(err))
+      .finally(() => {
+        entry.running = false;
+      });
+  }
 }
 
 export function installSaveShortcut() {
@@ -73,7 +89,7 @@ export function installSaveShortcut() {
 }
 
 export function useSaveShortcut<T extends HTMLElement = HTMLButtonElement>(options: SaveShortcut): RefObject<T | null> {
-  const button = useRef<T | null>(null);
+  const anchor = useRef<T | null>(null);
   const latest = useRef(options);
   const enabled = options.enabled ?? true;
 
@@ -83,12 +99,12 @@ export function useSaveShortcut<T extends HTMLElement = HTMLButtonElement>(optio
 
   useEffect(() => {
     if (!enabled) return;
-    const entry: Entry = { button, options: latest };
+    const entry: Entry = { anchor, options: latest, running: false };
     entries.add(entry);
     return () => {
       entries.delete(entry);
     };
   }, [enabled]);
 
-  return button;
+  return anchor;
 }

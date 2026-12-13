@@ -130,19 +130,23 @@ function LoggedIn({ me }: { me: string }) {
   const warnKind = useAtomValue(logoutWarnKindAtom);
   const passkeysOn = useAtomValue(shieldPasskeysOnAtom);
   const problem = fresh ? newPasswordProblem(fresh) : null;
-  const changeRef = useSaveShortcut({ dirty: !!fresh, busy });
+  const changeRef = useSaveShortcut({ dirty: !!fresh, busy, save: change });
 
   useEffect(() => {
     clearPasswordStatus();
   }, []);
 
-  async function submit(e: FormEvent) {
-    e.preventDefault();
+  async function change() {
     if (problem) return;
     if (await changePassword(hasPassword ? old : '', fresh)) {
       setOld('');
       setFresh('');
     }
+  }
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    await change();
   }
 
   return (

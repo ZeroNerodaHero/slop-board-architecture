@@ -2,8 +2,10 @@ import { useAtomValue } from 'jotai';
 import { useState } from 'react';
 
 import { type GroupRoom, messageOf } from '@/infra/api';
+import { roomAtom } from '@/infra/atoms/room-atoms';
 import { makePrivate, shieldGroupsOnAtom } from '@/infra/atoms/shield-group-atoms';
 import { groupApi } from '@/infra/shield/group-api';
+import { store } from '@/infra/store';
 import { Button } from '@/shared-components/Button';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { KeeperPicker } from '@/shared-components/shield/KeeperPicker';
@@ -33,12 +35,14 @@ export function GroupShieldSection({ server, room }: { server: string; room: Gro
     else close();
   };
 
-  const saveKeepers = async () => {
+  const saveKeepers = async (stay = false) => {
     setBusy(true);
     setError('');
     try {
-      await groupApi.keepers(server, picked);
-      close();
+      const saved = await groupApi.keepers(server, picked);
+      const now = store.get(roomAtom);
+      if (now?.name === server && now.shield) store.set(roomAtom, { ...now, shield: { ...now.shield, keepers: saved.keepers } });
+      if (!stay) close();
     } catch (err) {
       setError(messageOf(err));
     } finally {
@@ -100,7 +104,7 @@ export function GroupShieldSection({ server, room }: { server: string; room: Gro
           stayOpen
           busy={busy}
           error={error}
-          saves={!!shield}
+          onSave={shield ? () => saveKeepers(true) : undefined}
           dirty={!!shield && (picked.length !== shield.keepers.length || picked.some((name) => !shield.keepers.includes(name)))}
           onYes={() => void (shield ? saveKeepers() : flip())}
           onNo={close}
