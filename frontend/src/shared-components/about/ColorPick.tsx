@@ -54,6 +54,7 @@ export function ColorPick({
   fallback,
   reset = THEME_RESET,
   alpha = false,
+  bare = false,
   onChange
 }: {
   id: string;
@@ -62,6 +63,7 @@ export function ColorPick({
   fallback: string;
   reset?: ColorReset;
   alpha?: boolean;
+  bare?: boolean;
   onChange: (hex: string) => void;
 }) {
   const [start] = useState(() => startOf(value, fallback, alpha));
@@ -91,7 +93,12 @@ export function ColorPick({
   const solid = hsvToHex(hsv);
   const bad = text !== '' && cleanColor(text, alpha) === null;
   return (
-    <div id={id} role="group" aria-label={`${label} color`} className="flex flex-col gap-1.5 rounded-card border border-primaryStroke bg-background p-2">
+    <div
+      id={id}
+      role="group"
+      aria-label={`${label} color`}
+      className={cn('flex flex-col gap-1.5', !bare && 'rounded-card border border-primaryStroke bg-background p-2')}
+    >
       <div
         id={`${id}-area`}
         role="slider"

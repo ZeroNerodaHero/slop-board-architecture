@@ -1,0 +1,103 @@
+import { type KeyboardEvent, type ReactNode, type RefObject, useLayoutEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
+
+import { popAt } from './pop-place';
+
+const FOCUSABLE = 'button:not(:disabled), input:not(:disabled), [tabindex="0"]';
+
+export function popFocusables(id: string): HTMLElement[] {
+  return [...(document.getElementById(id)?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])];
+}
+
+function place(el: HTMLElement | null, anchorId: string) {
+  const a = document.getElementById(anchorId)?.getBoundingClientRect();
+  if (!el || !a) return;
+  const view = document.documentElement;
+  const vv = window.visualViewport;
+  const top = vv ? Math.max(0, vv.offsetTop) : 0;
+  const bottom = vv ? Math.min(view.clientHeight, vv.offsetTop + vv.height) : view.clientHeight;
+  const at = popAt(a, el.offsetWidth, el.offsetHeight, { left: 0, top, right: view.clientWidth, bottom });
+  el.style.left = `${at.left}px`;
+  el.style.top = `${at.top}px`;
+  el.dataset.side = at.above ? 'top' : 'bottom';
+}
+
+export function ColorPop({
+  id,
+  label,
+  anchorId,
+  keep,
+  onClose,
+  children
+}: {
+  id: string;
+  label: string;
+  anchorId: string;
+  keep: RefObject<HTMLElement | null>;
+  onClose: (back: boolean) => void;
+  children: ReactNode;
+}) {
+  const panel = useRef<HTMLDivElement>(null);
+  const close = useRef(onClose);
+
+  useLayoutEffect(() => {
+    close.current = onClose;
+    place(panel.current, anchorId);
+  });
+
+  useLayoutEffect(() => {
+    const follow = () => place(panel.current, anchorId);
+    const grew = new ResizeObserver(follow);
+    if (panel.current) grew.observe(panel.current);
+    const at = document.getElementById(anchorId);
+    if (at) grew.observe(at);
+    window.addEventListener('scroll', follow, true);
+    window.addEventListener('resize', follow);
+    window.visualViewport?.addEventListener('resize', follow);
+    window.visualViewport?.addEventListener('scroll', follow);
+    const outside = (e: PointerEvent) => {
+      if (!(e.target instanceof Node)) return;
+      if (panel.current?.contains(e.target) || keep.current?.contains(e.target)) return;
+      close.current(false);
+    };
+    document.addEventListener('pointerdown', outside, true);
+    return () => {
+      grew.disconnect();
+      window.removeEventListener('scroll', follow, true);
+      window.removeEventListener('resize', follow);
+      window.visualViewport?.removeEventListener('resize', follow);
+      window.visualViewport?.removeEventListener('scroll', follow);
+      document.removeEventListener('pointerdown', outside, true);
+    };
+  }, [anchorId, keep]);
+
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      onClose(true);
+      return;
+    }
+    if (e.key !== 'Tab') return;
+    e.stopPropagation();
+    const all = popFocusables(id);
+    const edge = e.shiftKey ? all[0] : all[all.length - 1];
+    if (edge && document.activeElement !== edge) return;
+    e.preventDefault();
+    document.getElementById(anchorId)?.focus();
+  };
+
+  return createPortal(
+    <div
+      ref={panel}
+      id={id}
+      role="dialog"
+      aria-label={label}
+      onKeyDown={onKeyDown}
+      className="fixed left-0 top-0 z-[70] w-[min(16.5rem,calc(100vw-16px))] rounded-panel border border-primaryStroke bg-backgroundSecondary p-2 max-md:w-[calc(100vw-16px)] max-md:p-3"
+    >
+      {children}
+    </div>,
+    document.body
+  );
+}

@@ -7,6 +7,9 @@ export interface SegmentedOption<T extends string> {
   value: T;
   label: string;
   icon?: ReactNode;
+  id?: string;
+  tip?: string;
+  aria?: string;
 }
 
 const KEYS: Record<string, (i: number, n: number) => number> = {
@@ -25,7 +28,10 @@ export function Segmented<T extends string>({
   value,
   onChange,
   className,
-  disabled = false
+  disabled = false,
+  labeled = false,
+  open,
+  onPress
 }: {
   id: string;
   label: string;
@@ -34,6 +40,9 @@ export function Segmented<T extends string>({
   onChange: (value: T) => void;
   className?: string;
   disabled?: boolean;
+  labeled?: boolean;
+  open?: T | null;
+  onPress?: (value: T) => void;
 }) {
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
   const index = options.findIndex((o) => o.value === value);
@@ -71,31 +80,42 @@ export function Segmented<T extends string>({
       )}
       {options.map((o, i) => {
         const on = i === index;
+        const iconOnly = Boolean(o.icon) && !labeled;
+        const tip = o.tip ?? (iconOnly ? o.label : undefined);
         const button = (
           <button
             key={o.value}
             ref={(el) => {
               refs.current[i] = el;
             }}
-            id={`${id}-${o.value}`}
+            id={o.id ?? `${id}-${o.value}`}
             type="button"
             role="radio"
             aria-checked={on}
-            aria-label={o.icon ? o.label : undefined}
+            aria-expanded={open === undefined ? undefined : open === o.value}
+            aria-label={o.aria ?? (iconOnly ? o.label : undefined)}
             disabled={disabled}
             tabIndex={on || (none && i === 0) ? 0 : -1}
-            onClick={() => onChange(o.value)}
+            onClick={() => (onPress ? onPress(o.value) : onChange(o.value))}
             className={cn(
               'relative rounded-control border border-transparent px-2.5 outline-none transition-colors duration-100 focus-visible:border-primaryBlue',
-              o.icon && 'flex w-7 items-center justify-center px-0 max-md:w-10',
+              iconOnly && 'flex w-7 items-center justify-center px-0 max-md:w-10',
+              labeled && o.icon && 'flex min-w-0 items-center justify-center gap-1.5 px-2',
               on ? 'text-textPrimary' : cn('text-textSecondary', !disabled && 'hover:text-textPrimary')
             )}
           >
-            {o.icon ?? o.label}
+            {labeled && o.icon ? (
+              <>
+                {o.icon}
+                <span className="truncate">{o.label}</span>
+              </>
+            ) : (
+              (o.icon ?? o.label)
+            )}
           </button>
         );
-        return o.icon ? (
-          <Tooltip key={o.value} content={o.label}>
+        return tip ? (
+          <Tooltip key={o.value} content={tip}>
             {button}
           </Tooltip>
         ) : (
