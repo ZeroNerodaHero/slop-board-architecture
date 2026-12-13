@@ -5,7 +5,7 @@ import { Link } from 'react-router-dom';
 
 import { favoritesFirst } from '@/app/home/arrange';
 import { groupWords, type Group, type Server } from '@/infra/api';
-import { meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
+import { meAtom } from '@/infra/atoms/auth-atoms';
 import {
   clearGroupsStatus,
   groupsAtom,
@@ -26,6 +26,7 @@ import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { GROUP_SQUARE_BOX, GroupSquareFace } from '@/shared-components/GroupSquare';
 import { Bone, Skeleton } from '@/shared-components/Skeleton';
 import { Tooltip } from '@/shared-components/Tooltip';
+import { AccountGate } from '@/shared-components/user-modal/AccountGate';
 import { Block, Status } from '@/shared-components/user-modal/parts';
 import { cn } from '@/utils/cn';
 
@@ -46,16 +47,7 @@ export function GroupsTab() {
     void loadMyServers();
   }, []);
 
-  if (!me)
-    return (
-      <div className="divide-y divide-primaryStroke">
-        <Block title="groups">
-          <Button id="groups-log-in" size="sm" variant="outline" onClick={() => openAuthDialog('login')}>
-            log in to join
-          </Button>
-        </Block>
-      </div>
-    );
+  if (!me) return <AccountGate tab="groups" />;
 
   const mine = favoritesFirst(groups.filter((g) => g.mine && !g.automatic));
 
