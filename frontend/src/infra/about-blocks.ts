@@ -190,22 +190,28 @@ export function withCols(page: AboutPage): AboutPage {
 
 export interface TextFit {
   className: string;
-  style: { padding: string };
+  style: { padding: string; '--fit-y': string; '--fit-min': string };
   inset: string;
   band: string;
 }
 
 const GUIDE_GAP = 3;
+const FIT_MIN = 4;
 
-const SPACE = "before:min-h-0 before:content-[''] after:min-h-0 after:content-['']";
-const VALIGN_CLASS: Record<VAlign, string> = { top: 'after:flex-1', middle: 'before:flex-1 after:flex-1', bottom: 'before:flex-1' };
+const SPACE = "before:min-h-[var(--fit-min)] before:flex-[1_1_0px] before:content-[''] after:min-h-[var(--fit-min)] after:flex-[1_1_0px] after:content-['']";
+const VALIGN_CLASS: Record<VAlign, string> = { top: 'before:max-h-[var(--fit-y)]', middle: '', bottom: 'after:max-h-[var(--fit-y)]' };
 
 export function textFit(b: Partial<Pick<AboutBlock, 'valign' | 'pad'>>): TextFit {
   const x = padOf(b.pad);
   const y = Math.max(0, x - 4);
   const box = `${y}px ${x}px`;
   const inset = `${Math.max(0, y - GUIDE_GAP)}px ${Math.max(0, x - GUIDE_GAP)}px`;
-  return { className: `gap-0 ${SPACE} ${VALIGN_CLASS[valignOf(b.valign)]}`, style: { padding: box }, inset, band: box };
+  return {
+    className: ['gap-0', SPACE, VALIGN_CLASS[valignOf(b.valign)]].filter(Boolean).join(' '),
+    style: { padding: `0px ${x}px`, '--fit-y': `${y}px`, '--fit-min': `${Math.min(y, FIT_MIN)}px` },
+    inset,
+    band: box
+  };
 }
 
 function scaled(n: number, cols: number): number {
