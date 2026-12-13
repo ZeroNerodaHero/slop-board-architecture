@@ -629,7 +629,7 @@ mod tests {
         assert!(usable(&pool, carol, a).await.unwrap());
         assert!(!usable(&pool, carol, b).await.unwrap(), "a member, but not the primary group");
 
-        sqlx::query("UPDATE memberships SET is_primary = (group_name = $2) WHERE user_id = $1").bind(carol).bind(&second).execute(&pool).await.unwrap();
+        assert!(crate::groups::pick_primary(&pool, carol, &second).await.unwrap());
         assert_eq!(primary_of(&pool, carol).await.unwrap().as_deref(), Some(second.as_str()));
         assert_eq!(settle(&pool, Some(carol), &typed).await, format!(":aaa: <:bbb:{b}>"));
 
