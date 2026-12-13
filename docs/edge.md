@@ -87,8 +87,10 @@ api answers the `<title>`, description, Open Graph and Twitter tags:
   `twitter:card summary_large_image` and `twitter:image`; no `og:title`, `og:description`, `og:site_name`,
   `twitter:title`, `twitter:description` or description, so Discord draws the image with no words (Discord
   only reads `<title>` together with `<meta name="description">`, so the tab title alone adds none). The card:
-  the offline picture full bleed (cover), else the dark page colour `#0f1115`, a black fade from 0 to 55% over the
-  bottom 40%, the profile picture (else the generated face) as a 280 px circle centred at y 280 with a 6 px ring in
+  the offline picture full bleed (cover) with a black fade from 0 to 55% over the bottom 40%; else the watch card's
+  backdrop, the name colour (`name_color`) with its top shade and bottom fade; the dark page colour `#0f1115` only
+  with neither (the about-me layout stores no page background of its own, only per-block ones). The `?v=` hash carries
+  the offline picture's time and the tint. Then the profile picture (else the generated face) as a 280 px circle centred at y 280 with a 6 px ring in
   the page colour, and the name in Geist Bold 64 px, white, centred, 56 px above the foot. Nothing else.
 - anything else: the site card, `/api/og/site.png`.
 
