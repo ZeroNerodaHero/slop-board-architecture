@@ -61,7 +61,7 @@ const CARD_ABOUT_LINE: f32 = 1.3;
 const CARD_META_OPACITY: f32 = 0.75;
 const PERSON_PATH: &str = "M4 22C4 17.5817 7.58172 14 12 14C16.4183 14 20 17.5817 20 22H18C18 18.6863 15.3137 16 12 16C8.68629 16 6 18.6863 6 22H4ZM12 13C8.685 13 6 10.315 6 7C6 3.685 8.685 1 12 1C15.315 1 18 3.685 18 7C18 10.315 15.315 13 12 13ZM12 11C14.21 11 16 9.21 16 7C16 4.79 14.21 3 12 3C9.79 3 8 4.79 8 7C8 9.21 9.79 11 12 11Z";
 const WATCH_RENDER: &str = "2";
-const ABOUT_RENDER: &str = "2";
+const ABOUT_RENDER: &str = "1";
 const ABOUT_FILL: [u8; 3] = [0x0f, 0x11, 0x15];
 const ABOUT_PFP: f32 = 280.0;
 const ABOUT_PFP_BORDER: f32 = 6.0;
@@ -419,12 +419,7 @@ pub(crate) fn watch_head(origin: &str, p: &Profile, presence: Presence, live_thu
 }
 
 fn about_version(p: &Profile) -> String {
-    let tint = css(about_tint(&p.name));
-    fingerprint(&["about", ABOUT_RENDER, &p.name, &format!("{:?}", p.avatar), &format!("offline:{:?}", p.offline), &format!("tint:{tint}")])
-}
-
-fn about_tint(name: &str) -> [u8; 3] {
-    name_color(name)
+    fingerprint(&["about", ABOUT_RENDER, &p.name, &format!("{:?}", p.avatar), &format!("{:?}", p.offline)])
 }
 
 pub(crate) fn about_head(origin: &str, p: &Profile) -> Head {
@@ -896,7 +891,6 @@ pub(crate) fn svg_of(art: &Art) -> String {
 
 pub(crate) struct AboutArt {
     pub(crate) background: Option<Vec<u8>>,
-    pub(crate) tint: Option<[u8; 3]>,
     pub(crate) icon: Option<Vec<u8>>,
     pub(crate) name: String,
 }
@@ -905,17 +899,14 @@ pub(crate) fn about_svg(art: &AboutArt) -> String {
     let w = WIDTH as f32;
     let h = HEIGHT as f32;
     let fill = css(ABOUT_FILL);
-    let fade_top = h * (1.0 - ABOUT_FADE);
-    let fade = format!("<rect y=\"{fade_top}\" width=\"{w}\" height=\"{}\" fill=\"url(#fade)\"/>", h - fade_top);
-    let picture = art.background.as_deref().and_then(decode).map(|img| img.resize_to_fill(WIDTH, HEIGHT, FilterType::Triangle)).and_then(|img| data_uri(&img, ImageFormat::Jpeg));
-    let backdrop = match (picture, art.tint) {
-        (Some(uri), _) => format!("<rect width=\"{w}\" height=\"{h}\" fill=\"{fill}\"/><image x=\"0\" y=\"0\" width=\"{w}\" height=\"{h}\" preserveAspectRatio=\"xMidYMid slice\" xlink:href=\"{uri}\"/>{fade}"),
-        (None, Some(tint)) => format!(
-            "<rect width=\"{w}\" height=\"{h}\" fill=\"{}\"/><rect y=\"0\" width=\"{w}\" height=\"170\" fill=\"url(#tint-top)\"/><rect y=\"220\" width=\"{w}\" height=\"410\" fill=\"url(#tint-fade)\"/>",
-            css(tint)
-        ),
-        (None, None) => format!("<rect width=\"{w}\" height=\"{h}\" fill=\"{fill}\"/>{fade}"),
-    };
+    let background = art
+        .background
+        .as_deref()
+        .and_then(decode)
+        .map(|img| img.resize_to_fill(WIDTH, HEIGHT, FilterType::Triangle))
+        .and_then(|img| data_uri(&img, ImageFormat::Jpeg))
+        .map(|uri| format!("<image x=\"0\" y=\"0\" width=\"{w}\" height=\"{h}\" preserveAspectRatio=\"xMidYMid slice\" xlink:href=\"{uri}\"/>"))
+        .unwrap_or_default();
     let outer = ABOUT_PFP / 2.0;
     let inner = outer - ABOUT_PFP_BORDER;
     let side = inner * 2.0;
@@ -930,19 +921,21 @@ pub(crate) fn about_svg(art: &AboutArt) -> String {
         .map(|uri| format!("<image x=\"{ix}\" y=\"{iy}\" width=\"{side}\" height=\"{side}\" preserveAspectRatio=\"xMidYMid slice\" clip-path=\"url(#pfp)\"{rendering} xlink:href=\"{uri}\"/>"))
         .unwrap_or_default();
     let (name, size) = fit(&art.name, w - PAD * 2.0, ABOUT_NAME_SIZE, ABOUT_NAME_MIN);
+    let fade_top = h * (1.0 - ABOUT_FADE);
     format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"{w}\" height=\"{h}\" viewBox=\"0 0 {w} {h}\">\
          <defs>\
          <linearGradient id=\"fade\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"><stop offset=\"0\" stop-color=\"#000000\" stop-opacity=\"0\"/><stop offset=\"1\" stop-color=\"#000000\" stop-opacity=\"{ABOUT_FADE_OPACITY}\"/></linearGradient>\
-         <linearGradient id=\"tint-fade\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"><stop offset=\"0\" stop-color=\"#000000\" stop-opacity=\"0\"/><stop offset=\"1\" stop-color=\"#000000\" stop-opacity=\"0.86\"/></linearGradient>\
-         <linearGradient id=\"tint-top\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"><stop offset=\"0\" stop-color=\"#000000\" stop-opacity=\"0.4\"/><stop offset=\"1\" stop-color=\"#000000\" stop-opacity=\"0\"/></linearGradient>\
          <clipPath id=\"pfp\"><circle cx=\"{cx}\" cy=\"{cy}\" r=\"{inner}\"/></clipPath>\
          </defs>\
-         {backdrop}\
+         <rect width=\"{w}\" height=\"{h}\" fill=\"{fill}\"/>\
+         {background}\
+         <rect y=\"{fade_top}\" width=\"{w}\" height=\"{fade_height}\" fill=\"url(#fade)\"/>\
          <circle cx=\"{cx}\" cy=\"{cy}\" r=\"{outer}\" fill=\"{fill}\"/>\
          {icon}\
          <text x=\"{cx}\" y=\"{name_y}\" text-anchor=\"middle\" font-family=\"Geist\" font-weight=\"700\" font-size=\"{size}\" fill=\"#ffffff\">{name}</text>\
          </svg>",
+        fade_height = h - fade_top,
         name_y = h - ABOUT_NAME_BOTTOM,
         name = attr(&name),
     )
@@ -1127,7 +1120,7 @@ async fn about_image(State(s): State<AppState>, Path(file): Path<String>) -> Res
     }
     let icon = if p.avatar.is_some() { profile::avatar_bytes(&s, &name).await } else { None };
     let background = if p.offline.is_some() { profile::offline_bytes(&s, &name).await } else { None };
-    let art = AboutArt { background, tint: Some(about_tint(&name)), icon, name };
+    let art = AboutArt { background, icon, name };
     draw(key, move || render_about(&art)).await
 }
 
@@ -1396,10 +1389,6 @@ mod tests {
         let mut offline = profile("", "");
         offline.offline = Some(9);
         assert_ne!(about_head("https://x", &offline).image, base);
-        assert!(about_version(&p).ne(&fingerprint(&["about", "1", &p.name, "None", "None"])));
-        let mut other = profile("", "");
-        other.name = "lostincause".into();
-        assert_ne!(about_version(&other), about_version(&p));
     }
 
     fn solid_png(rgb: [u8; 3], side: u32) -> Vec<u8> {
@@ -1418,7 +1407,7 @@ mod tests {
 
     #[test]
     fn the_about_image_is_the_background_the_face_and_the_name() {
-        let img = drawn(&AboutArt { background: Some(solid_png([200, 40, 40], 64)), tint: Some([10, 120, 10]), icon: Some(solid_png([40, 200, 40], 64)), name: "bob".into() });
+        let img = drawn(&AboutArt { background: Some(solid_png([200, 40, 40], 64)), icon: Some(solid_png([40, 200, 40], 64)), name: "bob".into() });
         assert_eq!(img.get_pixel(20, 20).0, [200, 40, 40]);
         let low = img.get_pixel(20, HEIGHT - 4).0;
         assert!(low[0] < 120 && low[0] > 60, "{low:?}");
@@ -1427,43 +1416,19 @@ mod tests {
         assert_eq!(img.get_pixel(WIDTH / 2, ring).0, ABOUT_FILL);
         let left_of_ring = (WIDTH / 2) as f32 - ABOUT_PFP / 2.0 - 4.0;
         assert_eq!(img.get_pixel(left_of_ring as u32, ABOUT_PFP_Y as u32).0, [200, 40, 40]);
-        let svg = about_svg(&AboutArt { background: None, tint: None, icon: None, name: "bob".into() });
+        let svg = about_svg(&AboutArt { background: None, icon: None, name: "bob".into() });
         assert!(svg.contains(">bob</text>") && svg.contains("text-anchor=\"middle\"") && svg.contains("font-size=\"64\""));
         assert!(!svg.contains(logo_uri()) && !svg.contains(DOMAIN) && !svg.contains("url(#badge)"));
     }
 
     #[test]
-    fn the_about_image_falls_back_to_the_watch_cards_tint() {
-        let tint = [0x6b, 0x77, 0x10];
-        let img = drawn(&AboutArt { background: None, tint: Some(tint), icon: None, name: "bob".into() });
-        let mid = img.get_pixel(20, 200).0;
-        assert_eq!(mid, tint);
-        let top = img.get_pixel(20, 2).0;
-        assert!(top[1] < tint[1] && top[1] > tint[1] / 2, "{top:?}");
-        let low = img.get_pixel(20, HEIGHT - 2).0;
-        assert!(low[1] < tint[1] / 4, "{low:?}");
-        let ring = (ABOUT_PFP_Y - ABOUT_PFP / 2.0 + ABOUT_PFP_BORDER / 2.0) as u32;
-        assert_eq!(img.get_pixel(WIDTH / 2, ring).0, ABOUT_FILL);
-        let broken = drawn(&AboutArt { background: Some(b"not a picture".to_vec()), tint: Some(tint), icon: None, name: "bob".into() });
-        assert_eq!(broken, img);
-        let pictured = drawn(&AboutArt { background: Some(solid_png([200, 40, 40], 64)), tint: Some(tint), icon: None, name: "bob".into() });
-        assert_eq!(pictured.get_pixel(20, 200).0, [200, 40, 40]);
-    }
-
-    #[test]
-    fn a_profile_tint_is_the_watch_cards_fill() {
-        assert_eq!(about_tint("lostincause"), name_color("lostincause"));
-        assert_ne!(about_tint("lostincause"), ABOUT_FILL);
-    }
-
-    #[test]
     fn the_about_image_falls_back_to_the_dark_page_and_the_face() {
-        let img = drawn(&AboutArt { background: None, tint: None, icon: None, name: "bob".into() });
+        let img = drawn(&AboutArt { background: None, icon: None, name: "bob".into() });
         assert_eq!(img.get_pixel(20, 20).0, ABOUT_FILL);
         assert_eq!(img.get_pixel(WIDTH - 20, 200).0, ABOUT_FILL);
         let middle = img.get_pixel(WIDTH / 2, ABOUT_PFP_Y as u32).0;
         assert_ne!(middle, ABOUT_FILL);
-        let broken = drawn(&AboutArt { background: Some(b"not a picture".to_vec()), tint: None, icon: Some(vec![0xff, 0xd8, 0xff]), name: "bob".into() });
+        let broken = drawn(&AboutArt { background: Some(b"not a picture".to_vec()), icon: Some(vec![0xff, 0xd8, 0xff]), name: "bob".into() });
         assert_eq!(broken, img);
     }
 
