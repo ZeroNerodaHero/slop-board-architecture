@@ -6,10 +6,12 @@ import { useNavigate } from 'react-router-dom';
 import { api } from '@/infra/api';
 import { cropPicture } from '@/infra/atoms/crop-atoms';
 import { createGroup, groupsBusyAtom, groupsStatusAtom } from '@/infra/atoms/groups-atoms';
+import { previewGroupName } from '@/infra/group-defaults';
 import { cleanName, isValidName } from '@/infra/names';
 import { GROUP_BANNER, GROUP_ICON } from '@/infra/picture';
 import { clickInput, FADE_MS, HOLD_MS, type Upload, useUpload } from '@/infra/upload';
 import { Badge } from '@/shared-components/Badge';
+import { BerryWall } from '@/shared-components/berries';
 import { Button } from '@/shared-components/Button';
 import { GROUP_SWATCHES, GroupColorPick, GroupTextPick } from '@/shared-components/GroupColorPick';
 import { GroupSharePreview } from '@/shared-components/GroupSharePreview';
@@ -53,6 +55,7 @@ export function MakeGroupDialog({ onClose, initialName = '' }: { onClose: () => 
   const made = useRef<string | null>(null);
   const saved = useRef({ icon: false, banner: false });
   const clean = cleanName(name);
+  const shown = previewGroupName(clean);
   const badgeChars = [...badge.trim()].length;
   const ok = isValidName(clean) && badgeChars >= 1 && badgeChars <= MAX_BADGE_CHARS;
 
@@ -158,7 +161,7 @@ export function MakeGroupDialog({ onClose, initialName = '' }: { onClose: () => 
             style={{ backgroundColor: color }}
           >
             <UploadProgress kind="bucket" state={bannerUp.state} onRetry={() => clickInput('groups-make-banner-pick')} className="h-full">
-              {banner && <img src={banner.url} alt="" className="h-full w-full object-cover" />}
+              {banner ? <img src={banner.url} alt="" className="h-full w-full object-cover" /> : <BerryWall color={color} className="block h-full w-full" />}
               <PicturePick
                 id="groups-make-banner-pick"
                 label={banner ? 'change banner' : 'add a banner'}
@@ -173,7 +176,7 @@ export function MakeGroupDialog({ onClose, initialName = '' }: { onClose: () => 
             <UploadProgress kind="ring" state={iconUp.state} onRetry={() => clickInput('groups-make-icon-pick')} className="group/icon flex">
               <GroupMark
                 id="groups-make-icon"
-                name={clean || 'new'}
+                name={shown}
                 color={color}
                 src={icon?.url}
                 ink={ink}
@@ -233,7 +236,7 @@ export function MakeGroupDialog({ onClose, initialName = '' }: { onClose: () => 
         <div className="flex flex-wrap items-center gap-1.5">
           <span className={COLOR_ROW_LABEL}>primary</span>
           <GroupColorPick id="groups-make-color" value={color} onChange={setColor} />
-          <Badge group={{ name: clean || 'new', badge: badge.trim() || 'badge', color, text_color: ink }} src={icon?.url} preview size="md" className="ml-auto" />
+          <Badge group={{ name: shown, badge: badge.trim() || 'badge', color, text_color: ink }} src={icon?.url} preview size="md" className="ml-auto" />
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
           <span className={COLOR_ROW_LABEL}>secondary</span>
@@ -243,8 +246,8 @@ export function MakeGroupDialog({ onClose, initialName = '' }: { onClose: () => 
           <span className={SECTION_TITLE}>share</span>
           <GroupSharePreview
             id="groups-make-share-preview"
-            slug={`${clean || 'new'}-0000`}
-            title={clean || 'new'}
+            slug={`${shown}-0000`}
+            title={shown}
             color={color}
             textColor={ink}
             members={1}

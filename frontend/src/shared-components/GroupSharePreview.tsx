@@ -3,6 +3,7 @@ import { RiUserLine } from '@remixicon/react';
 import { groupInk } from '@/infra/group-ink';
 import { memberWords, SHARE_CARD, shareUnit } from '@/shared-components/group-card';
 import { GroupMark } from '@/shared-components/GroupMark';
+import { BerryWall } from '@/shared-components/berries';
 import { cn } from '@/utils/cn';
 
 const S = SHARE_CARD;
@@ -43,7 +44,11 @@ export function GroupSharePreview({
       style={{ backgroundColor: color }}
     >
       <span className="absolute inset-x-0 top-0 block" style={{ height: shareUnit(S.banner), backgroundColor: color }}>
-        {banner && <img src={banner} alt="" loading="lazy" decoding="async" className="block h-full w-full object-cover" />}
+        {banner ? (
+          <img src={banner} alt="" loading="lazy" decoding="async" className="block h-full w-full object-cover" />
+        ) : (
+          <BerryWall color={color} className="block h-full w-full" />
+        )}
         <span aria-hidden className="absolute inset-x-0 bottom-0 block bg-black/[0.18]" style={{ height: shareUnit(S.seam) }} />
       </span>
       <span
