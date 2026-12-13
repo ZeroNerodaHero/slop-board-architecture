@@ -4,7 +4,20 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 
 import { type AboutBlock, blankBlock } from '../src/infra/about-blocks.ts';
-import { EMPTY_PRESETS, PRESET_SLOTS, type PresetDoc, presetSnap, presetWord, pushed, type Snap, slotsOf, stepped, thumbOf } from '../src/infra/about-presets.ts';
+import {
+  EMPTY_PRESETS,
+  PRESET_NOT_CLEARED,
+  PRESET_NOT_SAVED,
+  PRESET_SLOTS,
+  type PresetDoc,
+  presetSnap,
+  presetWord,
+  pushed,
+  type Snap,
+  slotsOf,
+  stepped,
+  thumbOf
+} from '../src/infra/about-presets.ts';
 
 const src = (file: string) => readFileSync(join(import.meta.dirname, '../src', file), 'utf8');
 
@@ -130,4 +143,20 @@ test('the editor wires reset, presets and the split publish', () => {
   assert.match(preview, /<SplitPublish id="about-preview-save-preset"/);
   for (const f of ['AboutSettings.tsx', 'PresetParts.tsx', 'AboutPreview.tsx'])
     assert.doesNotMatch(src(`shared-components/about/${f}`), /\btitle=\{|\stitle="(?!remove all)|shadow|ring-|z-\d|zIndex|<select|^\s*\/\/|\{\/\*/m, f);
+});
+
+test('a failed preset save or clear opens the error modal, not the draft chip', () => {
+  assert.equal(PRESET_NOT_SAVED, 'preset not saved');
+  assert.equal(PRESET_NOT_CLEARED, 'preset not cleared');
+  const ed = src('shared-components/about/AboutEditor.tsx');
+  assert.doesNotMatch(ed, /setStatus\([^)]*preset/i);
+  assert.doesNotMatch(ed, /'preset not (saved|cleared)'/);
+  assert.match(ed, /saveAboutPreset\([\s\S]*?\.catch\(\(\) => setPresetError\(PRESET_NOT_SAVED\)\)/);
+  assert.match(ed, /clearAboutPreset\([\s\S]*?\.catch\(\(\) => setPresetError\(PRESET_NOT_CLEARED\)\)/);
+  assert.match(ed, /\{presetError && <NoticeDialog id="about-preset-error" title=\{presetError\} hero onClose=\{\(\) => setPresetError\(''\)\} \/>\}/);
+  const notice = src('shared-components/NoticeDialog.tsx');
+  assert.match(notice, /RiErrorWarningLine aria-hidden className="size-10 max-md:size-24"/);
+  assert.match(notice, /text-decrease max-md:flex-1/);
+  assert.match(notice, /closable alone yes="ok"/);
+  assert.doesNotMatch(notice, /\btitle="|zIndex|z-\d|shadow/);
 });
