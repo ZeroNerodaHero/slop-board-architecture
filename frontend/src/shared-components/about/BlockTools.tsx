@@ -445,6 +445,7 @@ export function BlockSettings({
         <ColorPop key={picking} id={id('color-pop')} label={`${COLOR_WORD[picking]} color`} anchorId={chipId(picking)} keep={targets} onClose={shut}>
           <ColorPick
             bare
+            presets
             id={id(`color-${picking}`)}
             label={COLOR_WORD[picking]}
             value={b[picking] ?? ''}
