@@ -1,13 +1,16 @@
-import { RiCloseLine, RiSettings3Line } from '@remixicon/react';
+import { RiAddLine, RiCloseLine, RiDeleteBinLine, RiSettings3Line } from '@remixicon/react';
 import { type KeyboardEvent, type MouseEvent, type PointerEvent, useId, useLayoutEffect, useRef, useState } from 'react';
 
 import { GRID_PRESET_NAMES, GRID_PRESETS, type GridPreset, presetOf } from '@/infra/about-blocks';
+import { type PresetSlots, presetWord } from '@/infra/about-presets';
 import { Button } from '@/shared-components/Button';
+import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
 import { TOOL } from './BlockTools';
+import { PresetThumb } from './PresetParts';
 
 const PREVIEW_ROWS: Record<GridPreset, number> = { small: 3, normal: 5, large: 9 };
 const CELL = 10;
@@ -25,7 +28,13 @@ const KEYS: Record<string, (i: number, n: number) => number> = {
 interface SettingsProps {
   cols: number;
   onDensity: (p: GridPreset) => void;
+  presets: PresetSlots;
+  onLoadPreset: (i: number) => void;
+  onClearPreset: (i: number) => void;
+  onRemoveAll: () => void;
 }
+
+const CARD = 'flex w-full flex-col items-center gap-2 rounded-card border bg-background px-2.5 pb-2 pt-2.5 transition-colors';
 
 export function AboutSettings({ tool, ...props }: SettingsProps & { tool?: string }) {
   const [open, setOpen] = useState(false);
@@ -59,8 +68,9 @@ export function AboutSettings({ tool, ...props }: SettingsProps & { tool?: strin
   );
 }
 
-function SettingsDialog({ cols, onDensity, onClosed }: SettingsProps & { onClosed: () => void }) {
+function SettingsDialog({ cols, onDensity, presets, onLoadPreset, onClearPreset, onRemoveAll, onClosed }: SettingsProps & { onClosed: () => void }) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const [asking, setAsking] = useState(false);
   const pressedBackdrop = useRef(false);
   const cards = useRef<(HTMLButtonElement | null)[]>([]);
   const current = presetOf(cols);
@@ -145,6 +155,68 @@ function SettingsDialog({ cols, onDensity, onClosed }: SettingsProps & { onClose
           );
         })}
       </div>
+      <h3 className="mt-4 mb-2 text-xs font-semibold text-textSecondary">reset</h3>
+      <Button id="about-remove-all" size="sm" variant="outline-danger" onClick={() => setAsking(true)}>
+        remove all blocks
+      </Button>
+      <h3 className="mt-4 mb-2 text-xs font-semibold text-textSecondary">presets</h3>
+      <div id="about-presets" className="grid grid-cols-3 gap-2">
+        {presets.map((slot, i) => (
+          <div key={i} className="relative">
+            {slot ? (
+              <button
+                id={`about-preset-${i + 1}`}
+                type="button"
+                aria-label={`load ${presetWord(i)}`}
+                onClick={() => onLoadPreset(i)}
+                className={cn(
+                  CARD,
+                  'border-primaryStroke hover:border-secondaryStroke focus-visible:border-primaryBlue focus-visible:outline-none active:scale-[0.97] motion-reduce:active:scale-100'
+                )}
+              >
+                <PresetThumb doc={slot} className="h-11 w-full" />
+                <span className="text-xs font-semibold text-textPrimary">{presetWord(i)}</span>
+              </button>
+            ) : (
+              <button id={`about-preset-${i + 1}`} type="button" disabled aria-disabled className={cn(CARD, 'border-dashed border-primaryStroke')}>
+                <span className="flex h-11 w-full items-center justify-center text-textTertiary">
+                  <RiAddLine size={16} aria-hidden />
+                </span>
+                <span className="text-xs font-semibold text-textTertiary">empty</span>
+              </button>
+            )}
+            {slot && (
+              <Tooltip content="clear preset">
+                <button
+                  id={`about-preset-${i + 1}-clear`}
+                  type="button"
+                  aria-label="clear preset"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onClearPreset(i);
+                  }}
+                  className="absolute right-1 top-1 flex size-6 items-center justify-center rounded-control border border-primaryStroke bg-backgroundSecondary text-textSecondary transition-colors hover:border-decrease hover:text-decrease focus-visible:border-primaryBlue focus-visible:outline-none active:scale-[0.97] motion-reduce:active:scale-100"
+                >
+                  <RiDeleteBinLine size={12} aria-hidden />
+                </button>
+              </Tooltip>
+            )}
+          </div>
+        ))}
+      </div>
+      {asking && (
+        <ConfirmDialog
+          id="about-remove-all-confirm"
+          title="remove all blocks?"
+          yes="remove all"
+          no="cancel"
+          onYes={() => {
+            setAsking(false);
+            onRemoveAll();
+          }}
+          onNo={() => setAsking(false)}
+        />
+      )}
       <div className="mt-5 flex justify-end">
         <Button id="about-settings-done" size="sm" variant="primary" onClick={close}>
           done

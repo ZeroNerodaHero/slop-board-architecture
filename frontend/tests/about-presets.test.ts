@@ -1,0 +1,133 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { test } from 'node:test';
+
+import { type AboutBlock, blankBlock } from '../src/infra/about-blocks.ts';
+import { EMPTY_PRESETS, PRESET_SLOTS, type PresetDoc, presetSnap, presetWord, pushed, type Snap, slotsOf, stepped, thumbOf } from '../src/infra/about-presets.ts';
+
+const src = (file: string) => readFileSync(join(import.meta.dirname, '../src', file), 'utf8');
+
+const at = (id: string, col: number, row: number, w: number, h: number): AboutBlock => blankBlock('text', { id, col, row, w, h });
+
+const doc = (blocks: AboutBlock[], cols = 16): PresetDoc => ({ cols, blocks });
+
+function editor(start: Snap) {
+  let now = start;
+  let past: Snap[] = [];
+  let future: Snap[] = [];
+  return {
+    now: () => now,
+    change(next: Snap) {
+      past = pushed(past, now, 50);
+      future = [];
+      now = next;
+    },
+    undo() {
+      const moved = stepped(past, future, now, 50);
+      if (!moved) return;
+      past = moved.from;
+      future = moved.to;
+      now = moved.next;
+    },
+    redo() {
+      const moved = stepped(future, past, now, 50);
+      if (!moved) return;
+      future = moved.from;
+      past = moved.to;
+      now = moved.next;
+    }
+  };
+}
+
+test('presets are always three slots', () => {
+  assert.equal(EMPTY_PRESETS.length, PRESET_SLOTS);
+  assert.deepEqual(slotsOf(null), [null, null, null]);
+  assert.deepEqual(slotsOf({ slots: [] }), [null, null, null]);
+  assert.deepEqual(slotsOf({ slots: 'x' }), [null, null, null]);
+  const four = slotsOf({ slots: [null, { cols: 8, blocks: [at('a', 1, 1, 2, 2)] }, 7, { cols: 16, blocks: [] }] });
+  assert.equal(four.length, PRESET_SLOTS);
+  assert.equal(four[0], null);
+  assert.equal(four[1]?.cols, 8);
+  assert.equal(four[2], null);
+  assert.equal(slotsOf({ slots: [{ cols: 99, blocks: [] }] })[0]?.cols, 10);
+  assert.deepEqual([0, 1, 2].map(presetWord), ['preset 1', 'preset 2', 'preset 3']);
+});
+
+test('a thumbnail draws each block on the layout grid', () => {
+  const t = thumbOf(doc([at('a', 1, 1, 4, 2), at('b', 5, 3, 12, 20)]));
+  assert.equal(t.cols, 16);
+  assert.equal(t.rows, 22);
+  assert.deepEqual(t.rects, [
+    { col: 1, row: 1, w: 4, h: 2 },
+    { col: 5, row: 3, w: 12, h: 20 }
+  ]);
+  assert.deepEqual(thumbOf(doc([], 8)), { cols: 8, rows: 4, rects: [] });
+});
+
+test('loading a preset copies it and undo brings the old blocks back', () => {
+  const before: Snap = { blocks: [at('old', 1, 1, 3, 3)], cols: 16 };
+  const slot = doc([at('p1', 1, 1, 2, 2), at('p2', 3, 1, 2, 2)], 8);
+  const e = editor(before);
+  const loaded = presetSnap(slot);
+  e.change(loaded);
+  assert.equal(e.now().cols, 8);
+  assert.deepEqual(
+    e.now().blocks.map((b) => b.id),
+    ['p1', 'p2']
+  );
+  assert.notEqual(loaded.blocks[0], slot.blocks[0]);
+  assert.notEqual(loaded.blocks[0]?.items, slot.blocks[0]?.items);
+  e.undo();
+  assert.equal(e.now(), before);
+  e.redo();
+  assert.equal(e.now(), loaded);
+});
+
+test('remove all clears the draft and undo restores it', () => {
+  const before: Snap = { blocks: [at('a', 1, 1, 2, 2), at('b', 3, 1, 2, 2)], cols: 16 };
+  const e = editor(before);
+  e.change({ blocks: [], cols: 16 });
+  assert.equal(e.now().blocks.length, 0);
+  e.undo();
+  assert.equal(e.now(), before);
+  e.undo();
+  assert.equal(e.now(), before);
+});
+
+test('history keeps at most its limit and steps nothing when empty', () => {
+  assert.deepEqual(pushed([1, 2, 3], 4, 3), [2, 3, 4]);
+  assert.equal(stepped([], [], 1, 3), null);
+  assert.deepEqual(stepped([1, 2], [9], 3, 2), { from: [1], to: [9, 3], next: 2 });
+});
+
+test('the editor wires reset, presets and the split publish', () => {
+  const ed = src('shared-components/about/AboutEditor.tsx');
+  assert.match(ed, /pushed\(past\.current, snap\(\), HISTORY\)/);
+  assert.match(ed, /stepped\(from\.current, to\.current, snap\(\), HISTORY\)/);
+  assert.match(ed, /const removeAll = \(\) => \{[\s\S]*?record\(\);\s*apply\(\[\]\);/);
+  assert.match(ed, /const loadPreset = [\s\S]*?presetSnap\(slot\);[\s\S]*?record\(\);\s*apply\(next\.blocks, next\.cols\);/);
+  assert.match(ed, /saveAboutPreset\(name, i \+ 1, latest\.current\.map\(wireBlock\), latestCols\.current, keptPcols\)/);
+  assert.match(ed, /<SplitPublish id="about-save-preset"/);
+  assert.match(ed, /onDiscard=\{\(\) => setAsking\(true\)\}/);
+  const settings = src('shared-components/about/AboutSettings.tsx');
+  assert.match(settings, />\s*reset\s*<\/h3>/);
+  assert.match(settings, />\s*presets\s*<\/h3>/);
+  assert.match(settings, /title="remove all blocks\?"/);
+  assert.match(settings, /yes="remove all"/);
+  assert.match(settings, /no="cancel"/);
+  assert.match(settings, /<Tooltip content="clear preset">/);
+  assert.match(settings, /aria-label="clear preset"/);
+  assert.match(settings, /e\.stopPropagation\(\);\s*onClearPreset\(i\);/);
+  assert.match(settings, /border-dashed/);
+  const parts = src('shared-components/about/PresetParts.tsx');
+  assert.match(parts, /label="save to preset"/);
+  assert.match(parts, /RiArrowDownSLine/);
+  assert.match(parts, /'replace'|>replace</);
+  assert.match(parts, />empty</);
+  const preview = src('shared-components/about/AboutPreview.tsx');
+  assert.match(preview, /id="about-preview-discard"[\s\S]*?variant="outline-danger"/);
+  assert.match(preview, /<SplitPublish id="about-preview-save-preset"/);
+  for (const f of ['AboutSettings.tsx', 'PresetParts.tsx', 'AboutPreview.tsx'])
+    assert.doesNotMatch(src(`shared-components/about/${f}`), /\btitle=\{|\stitle="(?!remove all)|shadow|ring-|z-\d|zIndex|<select|^\s*\/\/|\{\/\*/m, f);
+});
