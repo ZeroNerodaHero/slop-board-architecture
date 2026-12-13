@@ -1,16 +1,16 @@
 use std::collections::{HashMap, HashSet};
 
 use axum::extract::rejection::JsonRejection;
-use axum::extract::{DefaultBodyLimit, State};
+use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::StatusCode;
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
 use rand::rngs::OsRng;
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use sqlx::PgConnection;
+use sqlx::{Connection, PgConnection};
 
 use crate::about_md::{html_to_md, render, text_to_md};
 use crate::about_page::{about_key, decode_entities, ensure_row, ext_of, file_src, http_url, StoredBlock, StoredPage, BLOCKS_MAX};
@@ -50,12 +50,14 @@ pub(crate) const DAYS: usize = 7;
 const DAY_MAX: usize = 500;
 const ID_MAX: usize = 16;
 const MAX_DOC: usize = 2 * 1024 * 1024;
+const PRESETS: usize = 3;
 const CARD_X: i32 = 1600;
 const SLOT: i32 = 100;
 const MEDIA_AT: i32 = 50;
 const CARD_TITLES: [&str; 7] = ["what i stream", "when i'm on", "my setup", "rules", "links", "faq", "more"];
 
 type Files = HashMap<i64, (String, String)>;
+type Slots = Vec<Option<Doc>>;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -740,6 +742,11 @@ struct Loaded {
 
 type LoadRow = (uuid::Uuid, Value, Option<Value>, Option<Value>, Value, Option<DateTime<Utc>>, Option<i64>);
 
+async fn files_for(conn: &mut PgConnection, name: &str) -> Result<Files, ApiError> {
+    let files: Vec<(i64, String, String)> = sqlx::query_as("SELECT id, kind, mime FROM about_files WHERE name = $1").bind(name).fetch_all(&mut *conn).await?;
+    Ok(files.into_iter().map(|(id, kind, mime)| (id, (kind, mime))).collect())
+}
+
 async fn load(conn: &mut PgConnection, name: &str) -> Result<Loaded, ApiError> {
     let row: Option<LoadRow> = sqlx::query_as(
         "SELECT id, about_page, about_draft, about_live, socials, CASE WHEN password_hash IS NOT NULL THEN created_at END,
@@ -749,8 +756,7 @@ async fn load(conn: &mut PgConnection, name: &str) -> Result<Loaded, ApiError> {
     .bind(name)
     .fetch_optional(&mut *conn)
     .await?;
-    let files: Vec<(i64, String, String)> = sqlx::query_as("SELECT id, kind, mime FROM about_files WHERE name = $1").bind(name).fetch_all(&mut *conn).await?;
-    let have: Files = files.into_iter().map(|(id, kind, mime)| (id, (kind, mime))).collect();
+    let have = files_for(conn, name).await?;
     let Some((row, v1, draft, live, socials, joined, avatar)) = row else {
         return Ok(Loaded { row: None, v1: StoredPage::default(), draft: None, live: None, have, socials: Value::Null, joined: None, avatar: None });
     };
@@ -876,6 +882,8 @@ pub(crate) fn routes() -> Router<AppState> {
         )
         .route("/api/streamers/{name}/about-blocks/draft", get(get_draft))
         .route("/api/streamers/{name}/about-blocks/publish", post(publish))
+        .route("/api/streamers/{name}/about-blocks/presets", get(get_presets))
+        .route("/api/streamers/{name}/about-blocks/presets/{slot}", put(put_preset).delete(delete_preset).layer(DefaultBodyLimit::max(MAX_DOC)))
 }
 
 async fn get_live(State(s): State<AppState>, Name(name): Name) -> ApiResult {
@@ -974,16 +982,132 @@ async fn publish(State(s): State<AppState>, Name(name): Name, me: Me, secret: Du
     .await
 }
 
+fn slot_of(raw: &str) -> Result<usize, ApiError> {
+    match raw.parse::<usize>() {
+        Ok(n) if (1..=PRESETS).contains(&n) => Ok(n - 1),
+        _ => Err(bad("bad preset slot")),
+    }
+}
+
+fn slots_of(raw: Option<Value>) -> Slots {
+    let mut slots: Slots = match raw {
+        Some(Value::Array(list)) => list.into_iter().take(PRESETS).map(|v| if v.is_null() { None } else { serde_json::from_value::<Doc>(v).ok() }).collect(),
+        _ => Vec::new(),
+    };
+    slots.resize(PRESETS, None);
+    slots
+}
+
+fn with_slot(mut slots: Slots, at: usize, doc: Option<Doc>) -> Slots {
+    slots.resize(PRESETS, None);
+    if let Some(slot) = slots.get_mut(at) {
+        *slot = doc;
+    }
+    slots
+}
+
+fn preset_doc(body: DraftBody, have: &Files) -> Result<Doc, ApiError> {
+    if body.blocks.len() > BLOCKS_MAX {
+        return Err(bad(format!("{BLOCKS_MAX} blocks at most")));
+    }
+    let doc = draft_doc(body, have)?;
+    if serde_json::to_vec(&doc).map_or(true, |bytes| bytes.len() > MAX_DOC) {
+        return Err(bad("preset too big"));
+    }
+    Ok(doc)
+}
+
+fn slots_answer(slots: &Slots, have: &Files) -> Value {
+    let shown: Vec<Value> = slots
+        .iter()
+        .map(|slot| match slot {
+            Some(doc) => {
+                let page = read_doc(doc, have);
+                json!({ "cols": page.cols, "pcols": page.pcols, "blocks": page.blocks })
+            }
+            None => Value::Null,
+        })
+        .collect();
+    json!({ "slots": shown })
+}
+
+fn slot_files(slots: &Slots) -> HashSet<i64> {
+    slots.iter().flatten().flat_map(|doc| files_of(&doc.blocks)).collect()
+}
+
+fn path_name(raw: &str) -> Result<String, ApiError> {
+    let name = raw.trim().to_lowercase();
+    if !crate::valid_name(&name) {
+        return Err(ApiError::bad_name());
+    }
+    Ok(name)
+}
+
+async fn get_presets(State(s): State<AppState>, Name(name): Name, me: Me, secret: DummySecret) -> ApiResult {
+    may_write(&s, &name, me.name(), secret.0.as_deref()).await?;
+    let mut conn = s.db.acquire().await?;
+    let raw: Option<Option<Value>> = sqlx::query_scalar("SELECT about_presets FROM streamers WHERE name = $1").bind(&name).fetch_optional(&mut *conn).await?;
+    let have = files_for(&mut conn, &name).await?;
+    Ok(Json(slots_answer(&slots_of(raw.flatten()), &have)))
+}
+
+async fn put_preset(
+    State(s): State<AppState>,
+    Path((raw, slot)): Path<(String, String)>,
+    me: Me,
+    secret: DummySecret,
+    body: Result<Json<DraftBody>, JsonRejection>,
+) -> ApiResult {
+    let name = path_name(&raw)?;
+    let Json(body) = body.map_err(|_| bad("bad json body"))?;
+    may_write(&s, &name, me.name(), secret.0.as_deref()).await?;
+    let at = slot_of(&slot)?;
+    if body.blocks.len() > BLOCKS_MAX {
+        return Err(bad(format!("{BLOCKS_MAX} blocks at most")));
+    }
+    set_preset(&s, name, at, Some(body)).await
+}
+
+async fn delete_preset(State(s): State<AppState>, Path((raw, slot)): Path<(String, String)>, me: Me, secret: DummySecret) -> ApiResult {
+    let name = path_name(&raw)?;
+    may_write(&s, &name, me.name(), secret.0.as_deref()).await?;
+    let at = slot_of(&slot)?;
+    set_preset(&s, name, at, None).await
+}
+
+async fn set_preset(s: &AppState, name: String, at: usize, body: Option<DraftBody>) -> ApiResult {
+    let row = ensure_row(&s.db, &name).await?;
+    let state = s.clone();
+    let who = name.clone();
+    locked(s, &name, move |conn| {
+        Box::pin(async move {
+            let have = files_for(conn, &who).await?;
+            let doc = body.map(|body| preset_doc(body, &have)).transpose()?;
+            let mut tx = conn.begin().await?;
+            let raw: Option<Value> = sqlx::query_scalar("SELECT about_presets FROM streamers WHERE name = $1 FOR UPDATE").bind(&who).fetch_one(&mut *tx).await?;
+            let slots = with_slot(slots_of(raw), at, doc);
+            let stored = serde_json::to_value(&slots).map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "could not save the preset"))?;
+            sqlx::query("UPDATE streamers SET about_presets = $2 WHERE name = $1").bind(&who).bind(stored).execute(&mut *tx).await?;
+            tx.commit().await?;
+            sweep(&state, conn, &who, row).await?;
+            log::info!("{who}: about preset {} saved", at + 1);
+            Ok(Json(slots_answer(&slots, &have)))
+        })
+    })
+    .await
+}
+
 pub(crate) async fn kept_by_blocks(conn: &mut PgConnection, name: &str) -> Result<HashSet<i64>, sqlx::Error> {
-    let row: Option<(Option<Value>, Option<Value>)> =
-        sqlx::query_as("SELECT about_draft, about_live FROM streamers WHERE name = $1").bind(name).fetch_optional(&mut *conn).await?;
+    let row: Option<(Option<Value>, Option<Value>, Option<Value>)> =
+        sqlx::query_as("SELECT about_draft, about_live, about_presets FROM streamers WHERE name = $1").bind(name).fetch_optional(&mut *conn).await?;
     let mut kept = HashSet::new();
-    let Some((draft, live)) = row else { return Ok(kept) };
+    let Some((draft, live, presets)) = row else { return Ok(kept) };
     for doc in [draft, live].into_iter().flatten() {
         if let Ok(doc) = serde_json::from_value::<Doc>(doc) {
             kept.extend(files_of(&doc.blocks));
         }
     }
+    kept.extend(slot_files(&slots_of(presets)));
     Ok(kept)
 }
 
@@ -1593,5 +1717,86 @@ mod tests {
         let back: Doc = serde_json::from_value(doc).unwrap();
         assert_eq!(normalize(&back.blocks, &have, LEGACY_COLS), saved);
         assert_eq!(files_of(&saved).collect::<Vec<_>>(), vec![7]);
+    }
+
+    fn preset(file: i64) -> Doc {
+        Doc { v: DOC_V, cols: 16, pcols: None, blocks: vec![Block { file, ..at("image", "a", 1, 1, 2, 2) }] }
+    }
+
+    #[test]
+    fn a_preset_slot_is_one_to_three() {
+        assert_eq!([slot_of("1").unwrap(), slot_of("2").unwrap(), slot_of("3").unwrap()], [0, 1, 2]);
+        for raw in ["0", "4", "", "x", "-1", "1.0", " 1", "99999999999999999999999"] {
+            assert_eq!(slot_of(raw).unwrap_err().message(), "bad preset slot", "{raw:?}");
+        }
+    }
+
+    #[test]
+    fn presets_are_always_three_slots() {
+        assert_eq!(slots_of(None).len(), PRESETS);
+        assert!(slots_of(None).iter().all(Option::is_none));
+        assert_eq!(slots_of(Some(json!({ "a": 1 }))).len(), PRESETS);
+        assert_eq!(slots_of(Some(json!([]))).len(), PRESETS);
+        let long = slots_of(Some(json!([null, serde_json::to_value(preset(7)).unwrap(), null, serde_json::to_value(preset(8)).unwrap(), null])));
+        assert_eq!(long.len(), PRESETS);
+        assert_eq!(long.iter().map(Option::is_some).collect::<Vec<_>>(), vec![false, true, false]);
+        assert_eq!(slots_of(Some(json!(["junk", 4, null]))).iter().filter(|s| s.is_some()).count(), 0);
+    }
+
+    #[test]
+    fn a_preset_is_set_overwritten_and_cleared_in_its_own_slot() {
+        let set = with_slot(slots_of(None), 1, Some(preset(7)));
+        assert_eq!(set.len(), PRESETS);
+        assert_eq!(set[1].as_ref().unwrap().blocks[0].file, 7);
+        assert!(set[0].is_none() && set[2].is_none());
+        let both = with_slot(set, 2, Some(preset(8)));
+        let over = with_slot(both, 1, Some(preset(9)));
+        assert_eq!(over.iter().map(|s| s.as_ref().map(|d| d.blocks[0].file)).collect::<Vec<_>>(), vec![None, Some(9), Some(8)]);
+        let cleared = with_slot(over, 1, None);
+        assert_eq!(cleared.iter().map(|s| s.as_ref().map(|d| d.blocks[0].file)).collect::<Vec<_>>(), vec![None, None, Some(8)]);
+        assert_eq!(with_slot(Vec::new(), 0, None).len(), PRESETS);
+        assert_eq!(with_slot(cleared.clone(), PRESETS, Some(preset(7))).len(), PRESETS);
+        let round = slots_of(Some(serde_json::to_value(&cleared).unwrap()));
+        assert_eq!(round.iter().map(Option::is_some).collect::<Vec<_>>(), vec![false, false, true]);
+    }
+
+    #[test]
+    fn a_preset_is_checked_like_the_draft() {
+        let have = files();
+        let many: Vec<Value> = (0..=BLOCKS_MAX).map(|i| json!({ "kind": "divider", "col": 1, "row": i + 1, "w": 1, "h": 1 })).collect();
+        let bodies = [
+            json!({ "cols": 16, "blocks": [] }),
+            json!({ "cols": 16, "blocks": [{ "id": "a", "kind": "image", "file": 7, "col": 1, "row": 1, "w": 2, "h": 2 }] }),
+            json!({ "cols": 7, "blocks": [] }),
+            json!({ "cols": 16, "pcols": 9, "blocks": [] }),
+            json!({ "cols": 16, "blocks": many }),
+            json!({ "cols": 16, "blocks": [{ "kind": "text", "col": 15, "row": 1, "w": 4, "h": 1 }] }),
+            json!({ "cols": 16, "blocks": [{ "kind": "text", "col": 1, "row": 1, "w": 2, "h": 1 }, { "kind": "text", "col": 2, "row": 1, "w": 2, "h": 1 }] }),
+            json!({ "cols": 16, "blocks": [{ "kind": "image", "file": 404, "col": 1, "row": 1, "w": 2, "h": 2 }] }),
+            json!({ "cols": 16, "blocks": [{ "id": "b", "kind": "text", "accent": "red", "col": 1, "row": 1, "w": 2, "h": 1 }] }),
+        ];
+        for raw in bodies {
+            let draft = draft_doc(serde_json::from_value(raw.clone()).unwrap(), &have);
+            let kept = preset_doc(serde_json::from_value(raw.clone()).unwrap(), &have);
+            assert_eq!(draft.is_ok(), kept.is_ok(), "{raw}");
+            match (draft, kept) {
+                (Ok(d), Ok(p)) => assert_eq!(d.blocks, p.blocks),
+                (Err(d), Err(p)) => assert_eq!(d.message(), p.message()),
+                _ => unreachable!(),
+            }
+        }
+    }
+
+    #[test]
+    fn a_preset_keeps_its_files_and_reads_back_clean() {
+        let have = files();
+        let slots = with_slot(with_slot(slots_of(None), 0, Some(preset(7))), 2, Some(preset(9)));
+        assert_eq!(slot_files(&slots), HashSet::from([7, 9]));
+        let out = slots_answer(&slots, &have);
+        let shown = out["slots"].as_array().unwrap();
+        assert_eq!(shown.len(), PRESETS);
+        assert!(shown[1].is_null());
+        assert_eq!(shown[0]["cols"], 16);
+        assert_eq!(shown[0]["blocks"][0]["file"], 7);
     }
 }

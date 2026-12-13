@@ -12,6 +12,7 @@ export interface MenuItem {
   confirm?: string;
   divider?: boolean;
   icon?: ReactNode;
+  trail?: ReactNode;
   id?: string;
 }
 
@@ -171,6 +172,7 @@ export function MenuButton({
                 >
                   {item.icon}
                   {armed === item.key && item.confirm ? item.confirm : item.label}
+                  {item.trail && <span className="ml-auto flex shrink-0 items-center gap-2 pl-4">{item.trail}</span>}
                 </button>
               </li>
             ))}

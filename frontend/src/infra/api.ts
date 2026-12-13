@@ -1,4 +1,5 @@
 import { type AboutBlock, type AboutPage, withCols } from '@/infra/about-blocks';
+import { slotsOf } from '@/infra/about-presets';
 import type { AvatarInUse, AvatarPick } from '@/infra/avatar-pick';
 import type { ChatLine, ChatMode } from '@/infra/atoms/chat-atoms';
 import { type ChatAudio, peaksQuery } from '@/infra/chat-audio';
@@ -1123,6 +1124,12 @@ export const api = {
   saveAboutDraft: (name: string, blocks: AboutBlock[], cols: number, pcols?: number) =>
     request<AboutPage>('PUT', `/api/streamers/${encodeURIComponent(name)}/about-blocks`, { blocks, cols, ...(pcols === undefined ? {} : { pcols }) }).then(withCols),
   publishAbout: (name: string) => request<AboutPage>('POST', `/api/streamers/${encodeURIComponent(name)}/about-blocks/publish`).then(withCols),
+  aboutPresets: (name: string) => request<unknown>('GET', `/api/streamers/${encodeURIComponent(name)}/about-blocks/presets`).then(slotsOf),
+  saveAboutPreset: (name: string, slot: number, blocks: AboutBlock[], cols: number, pcols?: number) =>
+    request<unknown>('PUT', `/api/streamers/${encodeURIComponent(name)}/about-blocks/presets/${slot}`, { blocks, cols, ...(pcols === undefined ? {} : { pcols }) }).then(
+      slotsOf
+    ),
+  clearAboutPreset: (name: string, slot: number) => request<unknown>('DELETE', `/api/streamers/${encodeURIComponent(name)}/about-blocks/presets/${slot}`).then(slotsOf),
   saveAboutFile: (name: string, type: 'image' | 'video' | 'sound', file: Blob, onProgress?: Progress) =>
     uploadWithProgress<{ id: number; type: string; src: string }>('PUT', `/api/streamers/${encodeURIComponent(name)}/about-file?type=${type}`, file, onProgress),
   saveAvatar: (name: string, jpeg: Blob, onProgress?: Progress) =>
