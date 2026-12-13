@@ -1,13 +1,14 @@
-import { RiArrowRightSLine, RiCompass3Line, RiTimeLine, RiUserLine } from '@remixicon/react';
+import { RiAddLine, RiArrowRightSLine, RiCompass3Line, RiTimeLine, RiUserLine } from '@remixicon/react';
 import { useQuery } from '@tanstack/react-query';
 import { useAtomValue } from 'jotai';
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 
 import { CARD_LINK } from '@/app/home/cards';
 import { Card, hoverOf, HoverPreviews, useCardHover } from '@/app/home/live-cards';
-import { liveCount, sortGroups } from '@/app/home/arrange';
-import { api, groupBanner, groupWords, messageOf, type LiveStream, type Recent, type Server } from '@/infra/api';
+import { liveCount } from '@/app/home/arrange';
+import { fitRows, ROW_H } from '@/app/home/fit-rows';
+import { api, groupBanner, groupWords, messageOf, type LiveStream, type Recent, type TrendingGroup } from '@/infra/api';
 import { groupPath } from '@/infra/group-slugs';
 import { useIsMobile } from '@/infra/mobile';
 import { buttonClassName } from '@/shared-components/Button';
@@ -285,8 +286,9 @@ const GROUPS_GUESS = 6;
 const GROUPS_PHONE = 6;
 const GROUPS_EAGER = 8;
 const GROUP_ROW =
-  'group relative flex h-16 items-center gap-3 overflow-hidden md:h-[52px] md:gap-2.5 md:px-2.5 rounded-card border border-primaryStroke bg-backgroundSecondary px-3 outline-none transition-[border-color,transform] duration-150 hover:border-primaryBlue focus-visible:border-primaryBlue active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100 bubble:border-transparent bubble:hover:border-primaryBlue bubble:focus-visible:border-primaryBlue';
-const GROUP_LIST = 'flex flex-col gap-2 md:absolute md:gap-1.5 md:inset-0 md:overflow-y-auto';
+  'group relative flex h-16 items-center gap-3 overflow-hidden md:h-[52px] md:gap-2.5 md:pl-2.5 md:pr-2 rounded-card border border-primaryStroke bg-backgroundSecondary px-3 outline-none transition-[border-color,transform] duration-150 hover:border-primaryBlue focus-visible:border-primaryBlue active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100 bubble:border-transparent bubble:hover:border-primaryBlue bubble:focus-visible:border-primaryBlue';
+const GROUP_LIST = 'flex flex-col gap-2 md:grid md:gap-1.5';
+const MEMBER_CHIP = 'relative flex h-6 shrink-0 items-center gap-1 rounded-card bg-backgroundSecondary/85 px-2 text-xs font-semibold tabular-nums text-textSecondary';
 
 function groupsSkeletonCount(): number {
   try {
@@ -301,13 +303,43 @@ function groupsSkeletonCount(): number {
   return GROUPS_GUESS;
 }
 
-function GroupRow({ server, eager }: { server: Server; eager: boolean }) {
+function measureFit(): { rows: number; height: number } {
+  const banner = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--banner-h')) || 0;
+  return fitRows(window.innerHeight, banner);
+}
+
+function useHomeFit(): { rows: number; height: number } {
+  const [fit, setFit] = useState(measureFit);
+  useLayoutEffect(() => {
+    const update = () => {
+      const next = measureFit();
+      setFit((was) => (was.rows === next.rows && was.height === next.height ? was : next));
+    };
+    const styled = new MutationObserver(update);
+    styled.observe(document.documentElement, { attributes: true, attributeFilter: ['style'] });
+    window.addEventListener('resize', update);
+    return () => {
+      styled.disconnect();
+      window.removeEventListener('resize', update);
+    };
+  }, []);
+  return fit;
+}
+
+function GroupRow({ server, eager }: { server: TrendingGroup; eager: boolean }) {
   const banner = groupBanner(server.name, server.banner, 'wide');
   const words = groupWords(server);
   const live = liveCount(server);
+  const members = server.members === 1 ? '1 member' : `${server.members} members`;
   return (
     <li>
-      <Link id={`home-group-row-${server.name}`} to={groupPath(server.name)} className={GROUP_ROW}>
+      <Link
+        id={`home-group-row-${server.name}`}
+        to={groupPath(server.name)}
+        aria-label={`${words.title}, ${members}${live > 0 ? `, ${live} live` : ''}${server.mine ? ', joined' : ''}`}
+        data-mine={server.mine || undefined}
+        className={GROUP_ROW}
+      >
         <span
           aria-hidden
           className="absolute inset-0 opacity-80 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100 motion-reduce:transition-none"
@@ -317,56 +349,63 @@ function GroupRow({ server, eager }: { server: Server; eager: boolean }) {
             <img
               src={banner.src}
               srcSet={banner.srcSet}
-              sizes="(max-width: 767.98px) 100vw, 40vw"
+              sizes="(max-width: 767.98px) 100vw, 34vw"
               alt=""
               loading={eager ? 'eager' : 'lazy'}
               decoding="async"
-              className="h-full w-full object-cover"
+              className="h-full w-full object-cover object-center"
             />
           )}
         </span>
         <span aria-hidden className="absolute inset-0 bg-gradient-to-r from-backgroundSecondary/85 via-backgroundSecondary/75 to-backgroundSecondary/30" />
+        {server.mine && <span aria-hidden className="absolute inset-y-0 left-0 w-1 bg-primaryBlue" />}
         <GroupMark name={server.name} color={server.color} icon={server.icon} className="relative h-11 w-11 rounded-avatar md:h-9 md:w-9" />
-        <span className="relative flex min-w-0 flex-1 flex-col gap-0.5">
+        <span aria-hidden className="relative flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="flex min-w-0 items-baseline gap-1 font-semibold text-textPrimary">
             <span className="truncate">{words.title}</span>
             {words.tag && <span className="shrink-0 font-normal text-textSecondary">#{words.tag}</span>}
           </span>
-          <span className="flex min-w-0 items-center gap-2 text-xs text-textSecondary">
-            {live > 0 && (
-              <span id={`home-group-live-${server.name}`} className="flex shrink-0 items-center gap-1 font-semibold text-increase">
-                <span aria-hidden className="h-1.5 w-1.5 bg-increase bubble:rounded-avatar" />
-                {live} live
-              </span>
-            )}
-            <span className="flex min-w-0 items-center gap-1 truncate tabular-nums">
-              <RiUserLine aria-hidden size={12} className="shrink-0" />
-              {server.public === false ? 'private · ' : ''}
-              {compactCount(server.members)} {server.members === 1 ? 'member' : 'members'}
+          {live > 0 && (
+            <span id={`home-group-live-${server.name}`} className="flex min-w-0 items-center gap-1 text-xs font-semibold text-increase">
+              <span className="h-1.5 w-1.5 shrink-0 bg-increase bubble:rounded-avatar" />
+              {live} live
             </span>
-          </span>
+          )}
         </span>
-        <RiArrowRightSLine
-          aria-hidden
-          size={18}
-          className="relative shrink-0 text-textTertiary transition-colors duration-150 group-hover:text-textPrimary md:max-[1099.98px]:hidden"
-        />
+        <span aria-hidden id={`home-group-members-${server.name}`} className={MEMBER_CHIP}>
+          <RiUserLine size={13} />
+          {compactCount(server.members)}
+        </span>
       </Link>
     </li>
   );
 }
 
-function Groups() {
-  const query = useQuery({ queryKey: ['explore'], queryFn: homeGroups, refetchInterval: PEOPLE_POLL_MS });
+function MakeCell({ span }: { span: number }) {
+  return (
+    <li className="max-md:hidden" style={{ gridRow: `span ${span}` }}>
+      <Link
+        id="home-groups-make-cell"
+        to={{ pathname: '/groups' }}
+        state={{ make: true }}
+        className="flex h-full items-center justify-center gap-2 rounded-card border border-dashed border-secondaryStroke bg-transparent font-semibold text-textSecondary outline-none transition-[border-color,color,transform] duration-150 hover:border-primaryBlue hover:text-textPrimary focus-visible:border-primaryBlue active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
+      >
+        <RiAddLine aria-hidden size={18} />
+        make a group
+      </Link>
+    </li>
+  );
+}
+
+function Groups({ rows: fit }: { rows: number }) {
+  const query = useQuery({ queryKey: ['trending'], queryFn: homeGroups, refetchInterval: PEOPLE_POLL_MS });
   const phone = useIsMobile();
   const [skeletonCount] = useState(groupsSkeletonCount);
-  const groups: Server[] = useMemo(() => {
-    if (!query.data) return [];
-    const shown = (group: Server) => group.mine || group.public !== false;
-    return [...sortGroups(query.data.yours.filter(shown), 'members'), ...sortGroups(query.data.discover.filter(shown), 'members')];
-  }, [query.data]);
+  const groups: TrendingGroup[] = useMemo(() => (query.data ? query.data.groups.filter((group) => group.public !== false) : []), [query.data]);
   const loading = !query.data && !query.error;
-  const rows = phone ? groups.slice(0, GROUPS_PHONE) : groups;
+  const rows = groups.slice(0, phone ? GROUPS_PHONE : fit);
+  const spare = phone ? 0 : fit - rows.length;
+  const grid = phone ? undefined : { gridTemplateRows: `repeat(${fit}, ${ROW_H}px)` };
 
   useEffect(() => {
     if (!query.data) return;
@@ -380,27 +419,18 @@ function Groups() {
   return (
     <Part
       id="home-groups"
-      title="groups"
+      title="trending groups"
       line={OFFLINE_LINE}
-      heading={
-        <>
-          groups
-          {query.data && (
-            <span id="groups-count" className={SECTION_COUNT}>
-              {groups.length}
-            </span>
-          )}
-        </>
-      }
+      heading="trending groups"
       to="/groups"
       label="all groups"
       linkId="home-groups-more"
-      className="flex min-w-0 flex-col"
+      className="flex min-w-0 flex-col md:order-first"
       bodyClassName="relative min-h-0 flex-1 md:mb-6 md:pb-0"
     >
       {loading && (
-        <Skeleton id="home-groups-loading" className={GROUP_LIST}>
-          {Array.from({ length: phone ? Math.max(skeletonCount, 1) : GROUPS_EAGER }, (_, i) => (
+        <Skeleton id="home-groups-loading" className={GROUP_LIST} style={grid}>
+          {Array.from({ length: phone ? Math.max(skeletonCount, 1) : fit }, (_, i) => (
             <Bone key={i} className="h-16 shrink-0 rounded-card md:h-[52px]" />
           ))}
         </Skeleton>
@@ -420,11 +450,17 @@ function Groups() {
         </div>
       )}
       {rows.length > 0 && (
-        <ul id="home-groups-list" aria-label="groups" className={GROUP_LIST}>
+        <ul id="home-groups-list" aria-label="trending groups" className={GROUP_LIST} style={grid}>
           {rows.map((group, at) => (
             <GroupRow key={group.name} server={group} eager={at < GROUPS_EAGER} />
           ))}
+          {spare > 0 && <MakeCell span={spare} />}
         </ul>
+      )}
+      {rows.length > 0 && (
+        <Link id="home-groups-all" to={{ pathname: '/groups' }} className={buttonClassName('secondary', 'mt-2 h-12 w-full md:hidden')}>
+          see all groups
+        </Link>
       )}
     </Part>
   );
@@ -433,12 +469,15 @@ function Groups() {
 export function HomePage() {
   const live = useLiveStreams();
   const { error, list, ranked, namesKey, lead, cardHover } = live;
+  const fit = useHomeFit();
+  const phone = useIsMobile();
 
   return (
     <PageFrame wide>
       <div
         id="home-top"
-        className="grid gap-6 max-md:grid-cols-1 max-md:gap-0 md:h-[clamp(520px,calc(100dvh-var(--banner-h,0px)),1200px)] md:grid-cols-[7fr_3fr] min-[1100px]:grid-cols-[2fr_1fr]"
+        className="grid gap-6 max-md:grid-cols-1 max-md:gap-0 md:grid-cols-[3fr_7fr] min-[1100px]:grid-cols-[1fr_2fr]"
+        style={phone ? undefined : { height: fit.height }}
       >
         <Part
           id="live"
@@ -462,7 +501,7 @@ export function HomePage() {
         >
           <LiveColumn live={live} />
         </Part>
-        {!error && <Groups />}
+        {!error && <Groups rows={fit.rows} />}
       </div>
       <HoverPreviews names={namesKey} playing={lead} />
       {ranked && <Followed streams={ranked} playing={lead} cardHover={cardHover} />}

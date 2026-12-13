@@ -44,11 +44,12 @@ test('only the heading pills link out to /active and /groups', () => {
   assert.equal(home.match(/to="\/active"/g)?.length, 1);
   assert.equal(home.match(/to="\/groups"/g)?.length, 1);
   assert.match(home, /heading=\{\s*<>\s*active streams\s*\{list &&/);
-  assert.match(home, /heading=\{\s*<>\s*groups\s*\{query\.data &&/);
+  assert.match(home, /heading="trending groups"/);
+  assert.doesNotMatch(home, /id="groups-count"/);
 });
 
 test('create group is gone from the home groups section', () => {
-  const groups = block(home, 'function Groups()', '\n}\n');
+  const groups = block(home, 'function Groups(', '\n}\n');
   assert.doesNotMatch(groups, /home-groups-create|create group|setMaking|MakeGroupDialog/);
   assert.doesNotMatch(home, /MakeGroupDialog|mayMakeGroup/);
   assert.match(explore, /id="groups-create"/);
