@@ -17,7 +17,7 @@ use crate::about_page::{about_key, decode_entities, ensure_row, ext_of, file_src
 use crate::auth::Me;
 use crate::chat::clean_text;
 use crate::s3;
-use crate::test_streamers::DummySecret;
+use crate::test_streamers::{self, DummySecret};
 use crate::{may_write, ApiError, ApiResult, AppState, Name};
 
 pub(crate) const KINDS: [&str; 13] = ["heading", "text", "panel", "image", "gallery", "buttons", "socials", "schedule", "clip", "sound", "stats", "quote", "divider"];
@@ -1043,8 +1043,28 @@ fn path_name(raw: &str) -> Result<String, ApiError> {
     Ok(name)
 }
 
+fn preset_access(name: &str, me: Option<&str>, dummy_ok: bool) -> Result<(), ApiError> {
+    if dummy_ok {
+        return Ok(());
+    }
+    match me {
+        None => Err(ApiError::new(StatusCode::UNAUTHORIZED, "not logged in")),
+        Some(me) if me == name => Ok(()),
+        Some(_) => Err(ApiError::new(StatusCode::FORBIDDEN, "not your presets")),
+    }
+}
+
+async fn may_preset(s: &AppState, name: &str, me: Option<&str>, secret: Option<&str>) -> Result<(), ApiError> {
+    let dummy_ok = name.starts_with(&s.dummy_prefix) && test_streamers::secret_ok(s.dummy_password.as_deref(), secret);
+    preset_access(name, me, dummy_ok)?;
+    if dummy_ok {
+        test_streamers::mark(&s.db, name).await?;
+    }
+    Ok(())
+}
+
 async fn get_presets(State(s): State<AppState>, Name(name): Name, me: Me, secret: DummySecret) -> ApiResult {
-    may_write(&s, &name, me.name(), secret.0.as_deref()).await?;
+    may_preset(&s, &name, me.name(), secret.0.as_deref()).await?;
     let mut conn = s.db.acquire().await?;
     let raw: Option<Option<Value>> = sqlx::query_scalar("SELECT about_presets FROM streamers WHERE name = $1").bind(&name).fetch_optional(&mut *conn).await?;
     let have = files_for(&mut conn, &name).await?;
@@ -1060,7 +1080,7 @@ async fn put_preset(
 ) -> ApiResult {
     let name = path_name(&raw)?;
     let Json(body) = body.map_err(|_| bad("bad json body"))?;
-    may_write(&s, &name, me.name(), secret.0.as_deref()).await?;
+    may_preset(&s, &name, me.name(), secret.0.as_deref()).await?;
     let at = slot_of(&slot)?;
     if body.blocks.len() > BLOCKS_MAX {
         return Err(bad(format!("{BLOCKS_MAX} blocks at most")));
@@ -1070,7 +1090,7 @@ async fn put_preset(
 
 async fn delete_preset(State(s): State<AppState>, Path((raw, slot)): Path<(String, String)>, me: Me, secret: DummySecret) -> ApiResult {
     let name = path_name(&raw)?;
-    may_write(&s, &name, me.name(), secret.0.as_deref()).await?;
+    may_preset(&s, &name, me.name(), secret.0.as_deref()).await?;
     let at = slot_of(&slot)?;
     set_preset(&s, name, at, None).await
 }
@@ -1721,6 +1741,26 @@ mod tests {
 
     fn preset(file: i64) -> Doc {
         Doc { v: DOC_V, cols: 16, pcols: None, blocks: vec![Block { file, ..at("image", "a", 1, 1, 2, 2) }] }
+    }
+
+    #[test]
+    fn presets_need_a_logged_in_owner() {
+        assert_eq!(preset_access("bob", None, false).unwrap_err().status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(preset_access("bob", Some("eve"), false).unwrap_err().status(), StatusCode::FORBIDDEN);
+        assert!(preset_access("bob", Some("bob"), false).is_ok());
+    }
+
+    #[test]
+    fn an_unclaimed_name_still_needs_its_owner_for_presets() {
+        assert_eq!(preset_access("nobody_yet", None, false).unwrap_err().status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(preset_access("nobody_yet", Some("eve"), false).unwrap_err().status(), StatusCode::FORBIDDEN);
+    }
+
+    #[test]
+    fn a_dummy_name_with_its_secret_may_use_presets() {
+        assert!(preset_access("dummy_x", None, true).is_ok());
+        assert!(preset_access("dummy_x", Some("eve"), true).is_ok());
+        assert_eq!(preset_access("dummy_x", None, false).unwrap_err().status(), StatusCode::UNAUTHORIZED);
     }
 
     #[test]

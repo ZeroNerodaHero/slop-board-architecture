@@ -2,6 +2,9 @@ import { type AboutBlock, colsOf, gridded, type Rect, usedRows, withBox } from '
 
 export const PRESET_SLOTS = 3;
 
+export const PRESET_NOT_SAVED = 'preset not saved';
+export const PRESET_NOT_CLEARED = 'preset not cleared';
+
 export interface PresetDoc {
   cols: number;
   pcols?: number;
