@@ -1,8 +1,8 @@
 import { RiAddLine, RiChatOffLine, RiCloseLine, RiErrorWarningLine, RiFileCopyLine, RiSearchLine } from '@remixicon/react';
 import { useEffect, useRef, useState } from 'react';
 
-import { addLabel, ageWords, listedTwin, WORD_CAP, withFirst } from '@/app/explore/mod-lists';
-import { clearOnEscape, ListBox, Marked, ModField, useClock, usePaged, useSlashFocus } from '@/app/explore/ModLists';
+import { addLabel, listedTwin, WORD_CAP, withFirst } from '@/app/explore/mod-lists';
+import { clearOnEscape, ListBox, Marked, ModField, usePaged, useSlashFocus } from '@/app/explore/ModLists';
 import { api, type GroupAutomodSettings, type GroupBannedWord, messageOf, statusOf, type WordsPage } from '@/infra/api';
 import { Button } from '@/shared-components/Button';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
@@ -56,7 +56,6 @@ export function AutomodSection({ server }: { server: string }) {
   const saves = useRef(0);
   const field = useRef<HTMLInputElement | null>(null);
   const words = usePaged<GroupBannedWord, WordsPage>((ask) => api.bannedWords(server, ask), draft, wordKey, server);
-  const now = useClock(60_000, true);
   useSlashFocus(() => field.current);
 
   useEffect(() => {
@@ -260,7 +259,6 @@ export function AutomodSection({ server }: { server: string }) {
                   <span className="min-w-0 truncate">
                     <Marked text={item.word} at={item.match} on={searched} />
                   </span>
-                  <span className="shrink-0 text-xs tabular-nums text-textTertiary">{ageWords(item.created_at, now)}</span>
                   <Tooltip content="remove">
                     <button
                       id={`automod-remove-${item.normalized}`}
