@@ -1,6 +1,7 @@
 import { atom } from 'jotai';
 
 import { api, ApiError, type MeInfo, messageOf, type OAuthProvider } from '@/infra/api';
+import { sessionGoneWith } from '@/infra/session-check';
 import { wipe as wipeShield } from '@/infra/shield/db';
 import { store } from '@/infra/store';
 
@@ -58,6 +59,14 @@ export function forgetMe() {
   store.set(heldNamesAtom, []);
   store.set(oauthVerifiedAtom, false);
   asked = null;
+}
+
+export const sessionGone = (): Promise<boolean> => sessionGoneWith(() => api.me(), (err) => (err instanceof ApiError ? err.status : null));
+
+export async function signOutIfGone(): Promise<boolean> {
+  const gone = await sessionGone();
+  if (gone) forgetMe();
+  return gone;
 }
 
 export function reloadMe(): Promise<void> {
