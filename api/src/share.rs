@@ -1529,35 +1529,34 @@ mod tests {
     }
 
     #[test]
-    fn a_schedule_card_lists_described_days_then_the_footer() {
+    fn a_schedule_card_shows_the_first_described_day_else_its_old_text() {
         let mut s = block("schedule", 1, 1, 8, 4);
         s.title = "when".into();
         s.md = "see you there".into();
         s.days = vec![String::new(), "  just\nchatting ".into(), " ".into(), String::new(), String::new(), String::new(), "art".into()];
         assert_eq!(about::described(&s), vec![("tu", "just chatting".to_owned()), ("su", "art".to_owned())]);
         let svg = about::page_svg(&page_art(vec![s.clone()], HashMap::new(), None));
-        let tu = svg.find(">just chatting</text>").unwrap();
-        let su = svg.find(">art</text>").unwrap();
-        let foot = svg.find(">see you there</text>").unwrap();
-        assert!(tu < su && su < foot);
-        assert!(svg.contains("font-weight=\"600\" font-size=\"14\" fill=\"#f2f3f5\">tu</text>"));
-        assert!(svg.contains("font-weight=\"500\" font-size=\"14\" fill=\"#9aa3b2\">just chatting</text>"));
-        assert!(!svg.contains("fill=\"#f2f3f5\">we</text>"));
-        s.days[1] = "x".repeat(400);
-        s.align = "right".into();
-        let long = about::page_svg(&page_art(vec![s.clone()], HashMap::new(), None));
-        assert!(long.contains("…</text>") && !long.contains(&"x".repeat(400)));
-        s.h = 1;
-        s.days = vec!["a".into(); 7];
-        let short = about::page_svg(&page_art(vec![s.clone()], HashMap::new(), None));
-        assert!(!short.contains("fill=\"#9aa3b2\">a</text>"));
+        assert!(!svg.contains(">when</text>"));
+        assert!(svg.find(">su</text>").unwrap() < svg.find(">just chatting</text>").unwrap());
+        assert!(!svg.contains(">art</text>") && !svg.contains(">see you there</text>"));
+        assert!(!svg.contains("font-size=\"14\" fill=\"#f2f3f5\">tu</text>"));
+        let mut old = s.clone();
+        old.days = vec![" ".into(); 7];
+        let legacy = about::page_svg(&page_art(vec![old.clone()], HashMap::new(), None));
+        assert!(legacy.contains(">see you there</text>"));
+        old.md = String::new();
+        let empty = about::page_svg(&page_art(vec![old], HashMap::new(), None));
+        assert!(!empty.contains(">see you there</text>") && empty.contains(">su</text>"));
+        s.days[1] = "word ".repeat(200);
+        let tall = about::page_svg(&page_art(vec![s.clone()], HashMap::new(), None));
         s.h = 2;
         let two = about::page_svg(&page_art(vec![s.clone()], HashMap::new(), None));
-        let lines = two.matches("fill=\"#9aa3b2\">a</text>").count();
-        assert!(lines > 0 && lines < 7, "{lines}");
-        assert!(rasterize(&short).is_ok());
-        let old = about::page_svg(&page_art(vec![block("schedule", 1, 1, 8, 4)], HashMap::new(), None));
-        assert!(!old.contains("fill=\"#f2f3f5\">mo</text>"));
+        let (many, few) = (tall.matches("fill=\"#9aa3b2\">word").count(), two.matches("fill=\"#9aa3b2\">word").count());
+        assert!(many > few && few > 0, "{many} {few}");
+        s.h = 1;
+        let short = about::page_svg(&page_art(vec![s.clone()], HashMap::new(), None));
+        assert!(short.matches("fill=\"#9aa3b2\">word").count() < few);
+        assert!(rasterize(&short).is_ok() && rasterize(&two).is_ok());
     }
 
     #[test]
