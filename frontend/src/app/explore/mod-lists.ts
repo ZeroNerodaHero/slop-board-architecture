@@ -49,8 +49,34 @@ export function joined<T>(list: T[], more: T[], key: (t: T) => string): T[] {
   return [...list, ...more.filter((t) => !seen.has(key(t)))];
 }
 
-export function addLabel(term: string, noMatches: boolean): string {
-  return noMatches && term ? `add “${term}”` : 'add';
+export interface Shelf<T, P> {
+  items: T[];
+  last: P;
+  next: string | null;
+  total: number;
+}
+
+export function reshelved<T, P>(shelf: Shelf<T, P>, fn: (list: T[]) => T[], delta?: number): Shelf<T, P> {
+  const items = fn(shelf.items);
+  return { ...shelf, items, total: Math.max(0, shelf.total + (delta ?? items.length - shelf.items.length)) };
+}
+
+export type ListPhase = 'loading' | 'failed' | 'empty' | 'list';
+
+export function listPhase(items: readonly unknown[] | null, failed: boolean): ListPhase {
+  if (items === null) return failed ? 'failed' : 'loading';
+  return items.length === 0 ? 'empty' : 'list';
+}
+
+export function tickets() {
+  let at = 0;
+  return {
+    take: () => ++at,
+    drop: () => {
+      at += 1;
+    },
+    live: (ticket: number) => ticket === at
+  };
 }
 
 export function typingTarget(target: EventTarget | null): boolean {
