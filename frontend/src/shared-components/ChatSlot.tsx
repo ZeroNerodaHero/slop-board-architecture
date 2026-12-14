@@ -22,6 +22,7 @@ import { Tooltip } from '@/shared-components/Tooltip';
 import { useStackedWindow } from '@/shared-components/useStackedWindow';
 import { ChatIcon, IconButton } from '@/shared-components/VideoControls';
 import { cn } from '@/utils/cn';
+import { cantGrab } from '@/infra/modal-guard';
 
 function settingsOpen(): boolean {
   const el = document.getElementById('user-modal');
@@ -221,7 +222,7 @@ function ChatWidthHandle({ side, fallback, dialog }: { side: 'left' | 'right'; f
         aria-valuemax={Math.round(max)}
         tabIndex={0}
         onPointerDown={(e) => {
-          if (e.button !== 0 || drag.current) return;
+          if (e.button !== 0 || drag.current || cantGrab(e)) return;
           e.preventDefault();
           e.currentTarget.setPointerCapture(e.pointerId);
           const w = dialog.current?.getBoundingClientRect().width || width;
@@ -450,7 +451,7 @@ export function ChatSlot({
 
   const press = (e: ReactPointerEvent, kind: 'move' | 'resize', sx = 0, sy = 0) => {
     const el = ref.current;
-    if (e.button !== 0 || stop.current || !el) return;
+    if (e.button !== 0 || stop.current || !el || cantGrab(e)) return;
     if ((e.target as Element).closest('button, input, textarea, a, [contenteditable="true"]')) return;
     e.preventDefault();
     const rect = el.getBoundingClientRect();
