@@ -5,7 +5,17 @@ import { api } from '@/infra/api';
 import { meAtom } from '@/infra/atoms/auth-atoms';
 import { store } from '@/infra/store';
 
-import { type Emote, emoteIdsByName, encodeEmotesBy, type EmotePart, onlyEmotesBy, plainEmotesBy } from '@/infra/emote-text';
+import {
+  type Emote,
+  emoteIdsByName,
+  encodeEmotesBy,
+  type EmotePart,
+  type MineSection,
+  mineSections,
+  onlyEmotesBy,
+  plainEmotesBy,
+  sectionEmotes
+} from '@/infra/emote-text';
 
 export {
   type Emote,
@@ -20,15 +30,15 @@ export {
   EMOTE_COLUMNS,
   emoteRows,
   type EmoteSlot,
-  emoteSections,
   emoteSlots,
   emoteSrc,
-  type EmoteSection,
   gridMove,
   type GroupEmote,
   isEmoteId,
   MAX_EMOTES,
   matchEmotes,
+  type MineAnswer,
+  type MineSection,
   rowsThatFit,
   splitEmotes,
   tokensAsTyped
@@ -117,28 +127,56 @@ export function useEmotes(ids: readonly string[]): Map<string, Emote | null> {
 
 export const myEmotesAtom = atom<Emote[]>([]);
 export const myEmoteGroupAtom = atom<string | null>(null);
+const sectionsAtom = atom<Readonly<Record<string, MineSection[]>>>({});
 let mineFor: string | null | undefined;
+let sectionsFor: string | null | undefined;
+const groupAsked = new Set<string>();
+
+function keep(group: string, sections: MineSection[]) {
+  store.set(sectionsAtom, (was) => ({ ...was, [group]: sections }));
+}
+
+async function loadGroupEmotes(group: string): Promise<void> {
+  const me = store.get(meAtom);
+  try {
+    const answer = await api.myEmotes(group);
+    if (store.get(meAtom) !== me) return;
+    const sections = mineSections(answer);
+    learn(sectionEmotes(sections));
+    keep(group, sections);
+    changed();
+  } catch {
+    groupAsked.delete(group);
+  }
+}
 
 export async function loadMyEmotes(): Promise<void> {
   const me = store.get(meAtom);
   mineFor = me;
+  if (sectionsFor !== me) {
+    sectionsFor = me;
+    groupAsked.clear();
+    store.set(sectionsAtom, {});
+  }
   if (!me) {
     store.set(myEmotesAtom, []);
     store.set(myEmoteGroupAtom, null);
     return;
   }
+  const groups = Object.keys(store.get(sectionsAtom)).filter(Boolean);
   try {
-    const answer = await api.myEmotes();
+    const [answer] = await Promise.all([api.myEmotes(), ...groups.map(loadGroupEmotes)]);
     if (store.get(meAtom) !== me) return;
-    learn(answer.emotes);
+    const sections = mineSections(answer);
+    learn(sectionEmotes(sections));
     store.set(myEmoteGroupAtom, answer.group ?? null);
     store.set(
       myEmotesAtom,
       answer.emotes.map((e) => ({ ...e, id: e.id.toLowerCase() }))
     );
+    keep('', sections);
     changed();
-  } catch {
-  }
+  } catch {}
 }
 
 export function useMyEmoteGroup(): string | null {
@@ -153,14 +191,39 @@ export function useMyEmotes(): Emote[] {
   return useAtomValue(myEmotesAtom);
 }
 
+export function useEmoteSections(group?: string | null): MineSection[] | null {
+  const me = useAtomValue(meAtom);
+  useMyEmotes();
+  const key = group ?? '';
+  const all = useAtomValue(sectionsAtom);
+  useEffect(() => {
+    if (!key || !me || groupAsked.has(key)) return;
+    groupAsked.add(key);
+    void loadGroupEmotes(key);
+  }, [key, me]);
+  if (me === null) return [];
+  return all[key] ?? null;
+}
+
+export function useUsableEmotes(group?: string | null): Emote[] {
+  const sections = useEmoteSections(group);
+  const mine = useAtomValue(myEmotesAtom);
+  return sections ? sectionEmotes(sections) : mine;
+}
+
+export function usableEmotes(group?: string | null): Emote[] {
+  const sections = store.get(sectionsAtom)[group ?? ''];
+  return sections ? sectionEmotes(sections) : store.get(myEmotesAtom);
+}
+
 const picked = new Map<string, string>();
 
 export function notePicked(emote: Emote) {
   picked.set(emote.name, emote.id);
 }
 
-export function encodeEmotes(text: string, mine: readonly Emote[] = store.get(myEmotesAtom)): string {
-  return encodeEmotesBy(text, mine, picked);
+export function encodeEmotes(text: string, group?: string | null): string {
+  return encodeEmotesBy(text, usableEmotes(group), picked);
 }
 
 export function composerEmoteIds(mine: readonly Emote[]): Map<string, string> {

@@ -16,7 +16,7 @@ import {
   snapOffset,
   undoEdit
 } from '../src/infra/composer-text.ts';
-import { emoteIdsByName, emoteSections, encodeEmotesBy, gridMove, type Emote } from '../src/infra/emote-text.ts';
+import { emoteIdsByName, encodeEmotesBy, gridMove, matchEmotes, mineSections, sectionEmotes, type Emote } from '../src/infra/emote-text.ts';
 
 const POG = '0b7c6c1e-4f0a-4c1e-9d55-6a1f5d3e2b10';
 const KEK = '5f0e3d2c-1b0a-4f9e-8d7c-6b5a4f3e2d1c';
@@ -41,7 +41,10 @@ test('a typed name that matches an emote becomes one piece', () => {
 test('unknown names, half typed names and tokens stay words', () => {
   for (const text of [':nope:', ':pog', 'pog:', `<:pog:${POG}>`, ':Pog:', '']) {
     assert.equal(serializePieces(parseComposer(text, ids)), text);
-    assert.ok(parseComposer(text, ids).every((p) => p.kind === 'text'), text);
+    assert.ok(
+      parseComposer(text, ids).every((p) => p.kind === 'text'),
+      text
+    );
   }
   assert.deepEqual(parseComposer(':pog:', new Map()), [{ kind: 'text', text: ':pog:' }]);
 });
@@ -139,24 +142,39 @@ test('a forced edit like a paste is always its own undo step', () => {
   );
 });
 
-test('emote sections put the current group first', () => {
-  const mine: Emote[] = [
-    { id: POG, name: 'pog', group: 'alpha' },
-    { id: KEK, name: 'kek', group: 'beta' },
-    { id: LUL, name: 'lul', group: 'alpha' }
-  ];
+test('a group room offers its emotes first, then the primary', () => {
+  const badge = { name: 'room', badge: 'RM', color: '#5865f2', icon: 3 };
+  const sections = mineSections({
+    emotes: [{ id: POG, name: 'pog', group: 'home' }],
+    group: 'home',
+    sections: [
+      { group: 'room', badge, emotes: [{ id: KEK.toUpperCase(), name: 'kek', group: 'room' }] },
+      { group: 'home', badge: null, emotes: [{ id: POG, name: 'pog', group: 'home' }] }
+    ]
+  });
   assert.deepEqual(
-    emoteSections(mine, 'beta').map((s) => [s.group, s.emotes.map((e) => e.name)]),
+    sections.map((s) => [s.group, s.badge?.badge ?? null, s.emotes.map((e) => e.id)]),
     [
-      ['beta', ['kek']],
-      ['alpha', ['pog', 'lul']]
+      ['room', 'RM', [KEK]],
+      ['home', null, [POG]]
     ]
   );
+  const usable = sectionEmotes(sections);
+  assert.equal(encodeEmotesBy(':kek: :pog:', usable, new Map()), `<:kek:${KEK}> <:pog:${POG}>`);
+  assert.equal(encodeEmotesBy(':kek: :pog:', sectionEmotes(sections.slice(1)), new Map()), `:kek: <:pog:${POG}>`);
   assert.deepEqual(
-    emoteSections(mine, 'nowhere').map((s) => s.group),
-    ['alpha', 'beta']
+    matchEmotes(usable, 'k').map((e) => e.name),
+    ['kek']
   );
-  assert.deepEqual(emoteSections([], 'beta'), []);
+});
+
+test('an old answer without sections is the primary alone', () => {
+  assert.deepEqual(
+    mineSections({ emotes: [{ id: POG.toUpperCase(), name: 'pog', group: 'home' }], group: 'home' }).map((s) => [s.group, s.emotes.map((e) => e.id)]),
+    [['home', [POG]]]
+  );
+  assert.deepEqual(mineSections({ emotes: [], group: null }), []);
+  assert.deepEqual(mineSections({ emotes: [], group: null, sections: [] }), []);
 });
 
 test('arrow keys walk the emote grid row by row across sections', () => {

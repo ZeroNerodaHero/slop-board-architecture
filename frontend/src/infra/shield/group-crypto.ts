@@ -209,7 +209,15 @@ function cidOf(channel: string | undefined): string | null {
 async function quoteOf(group: string, id: string): Promise<ChatReply | undefined> {
   const there = store.get(serverChat(group).linesAtom).find((l) => l.id === id);
   if (there && there.lock === 'ok') {
-    return { id, from: there.from, text: [...there.text].slice(0, QUOTE_CHARS).join(''), avatar: there.avatar, images: there.images.length, video: !!there.video, audio: !!there.audio };
+    return {
+      id,
+      from: there.from,
+      text: [...there.text].slice(0, QUOTE_CHARS).join(''),
+      avatar: there.avatar,
+      images: there.images.length,
+      video: !!there.video,
+      audio: !!there.audio
+    };
   }
   const o = open;
   const cache = shieldCacheKey();
@@ -296,7 +304,7 @@ export async function send(group: string, channel: string, text: string, reply: 
   const cid = cidOf(channel);
   if (!cid) return 'update the app to chat here';
   if (taken.pictures.some((p) => !p.sealed) || (taken.video && !taken.video.sealed) || (taken.voice && !taken.voice.sealed)) return NO_MEDIA;
-  const words = encodeEmotes(text);
+  const words = encodeEmotes(text, group);
   if ([...plainEmotes(words)].length > SEALED_CHARS) return 'too long';
   const images = taken.pictures.map((p) => p.sealed as MediaRef);
   const video = (taken.video?.sealed ?? null) as Inner['video'];
@@ -373,7 +381,14 @@ async function rotate(group: string, reason: Reason): Promise<void> {
       const keyed = keyedOf(info, book);
       if (!keyed.some((k) => k.userId === signer.userId)) return;
       const n = info.epoch + 1;
-      const { K, epoch } = await createEpoch(signer, info.shield_id, n, reason, keyed.map((k) => k.userId), prev);
+      const { K, epoch } = await createEpoch(
+        signer,
+        info.shield_id,
+        n,
+        reason,
+        keyed.map((k) => k.userId),
+        prev
+      );
       const wraps = [];
       for (const key of keyed) wraps.push(wrapWire(await wrapTo(signer, key, info.shield_id, n, K)));
       try {

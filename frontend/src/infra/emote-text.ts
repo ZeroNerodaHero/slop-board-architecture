@@ -155,21 +155,30 @@ export function matchEmotes(mine: readonly Emote[], query: string, limit = 8): E
   return [...starts, ...holds].slice(0, limit);
 }
 
-export interface EmoteSection {
+export interface MineSection {
   group: string;
+  badge: EmoteBadge | null;
   emotes: Emote[];
 }
 
-export function emoteSections(mine: readonly Emote[], current?: string | null): EmoteSection[] {
-  const by = new Map<string, Emote[]>();
-  for (const e of mine) {
-    const list = by.get(e.group);
-    if (list) list.push(e);
-    else by.set(e.group, [e]);
-  }
-  const groups = [...by.keys()];
-  const first = current && by.has(current) ? [current, ...groups.filter((g) => g !== current)] : groups;
-  return first.map((group) => ({ group, emotes: by.get(group) ?? [] }));
+export interface MineAnswer {
+  emotes: Emote[];
+  group?: string | null;
+  sections?: MineSection[];
+}
+
+function lower(list: readonly Emote[]): Emote[] {
+  return list.map((e) => ({ ...e, id: e.id.toLowerCase() }));
+}
+
+export function mineSections(answer: MineAnswer): MineSection[] {
+  if (answer.sections) return answer.sections.map((s) => ({ group: s.group, badge: s.badge ?? null, emotes: lower(s.emotes) }));
+  if (!answer.group) return [];
+  return [{ group: answer.group, badge: answer.emotes[0]?.badge ?? null, emotes: lower(answer.emotes) }];
+}
+
+export function sectionEmotes(sections: readonly MineSection[]): Emote[] {
+  return sections.flatMap((s) => s.emotes);
 }
 
 export function gridMove(sizes: readonly number[], at: number, key: string, cols: number): number {
