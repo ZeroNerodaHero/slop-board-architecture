@@ -324,7 +324,7 @@ fn sizes_of(ids: &[&str], rows: Vec<(Uuid, i32, i32)>) -> Sizes {
     out
 }
 
-fn key_of(id: Uuid, mime: &str) -> String {
+pub(crate) fn key_of(id: Uuid, mime: &str) -> String {
     let ext = if mime == "image/webp" { "webp" } else { "jpg" };
     format!("chat/{id}.{ext}")
 }

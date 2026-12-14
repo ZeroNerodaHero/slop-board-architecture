@@ -243,7 +243,7 @@ pub(crate) async fn remove(s: &AppState, me: &crate::auth::Account, id: Uuid, mi
     Ok(())
 }
 
-fn key_of(id: Uuid, mime: &str) -> String {
+pub(crate) fn key_of(id: Uuid, mime: &str) -> String {
     format!("chat-audio/{id}.{}", ext_of(mime))
 }
 

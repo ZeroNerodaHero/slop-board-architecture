@@ -303,7 +303,7 @@ pub(crate) fn range_of(asked: Option<&str>, len: u64) -> Result<Option<(u64, u64
     Ok(Some((start, end)))
 }
 
-fn key_of(id: Uuid, mime: &str) -> String {
+pub(crate) fn key_of(id: Uuid, mime: &str) -> String {
     let ext = if mime == "video/webm" { "webm" } else { "mp4" };
     format!("chat-videos/{id}.{ext}")
 }
