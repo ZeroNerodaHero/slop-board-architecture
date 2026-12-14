@@ -24,7 +24,7 @@ use crate::{ApiError, ApiResult, AppState};
 pub(crate) const MAX_PER_GROUP: i64 = 50;
 const MAX_BYTES: usize = 512 * 1024;
 const FORM_SLACK: usize = 16 * 1024;
-pub(crate) const SIDE: u32 = 128;
+pub(crate) const SIDE: u32 = 256;
 const MAX_SOURCE_SIDE: u32 = 4096;
 const RATE_PER_WINDOW: i64 = 30;
 const RATE_WINDOW_SECS: i64 = 3600;
@@ -791,6 +791,34 @@ mod tests {
         image::DynamicImage::ImageRgb8(image::RgbImage::new(64, 64)).write_to(&mut Cursor::new(&mut jpeg), ImageFormat::Jpeg).unwrap();
         assert!(redraw(&jpeg).is_ok());
         assert!(redraw(&webp).is_ok(), "a webp goes through too");
+    }
+
+    fn noisy_webp(side: u32) -> Vec<u8> {
+        let img = image::RgbaImage::from_fn(side, side, |x, y| {
+            let n = (x.wrapping_mul(2654435761) ^ y.wrapping_mul(40503)).rotate_left(7);
+            image::Rgba([n as u8, (n >> 8) as u8, (n >> 16) as u8, 255])
+        });
+        let mut out = Vec::new();
+        WebPEncoder::new_lossless(&mut out).encode(img.as_raw(), side, side, ExtendedColorType::Rgba8).unwrap();
+        out
+    }
+
+    #[test]
+    fn a_256_webp_emote_is_taken_at_256() {
+        assert_eq!(SIDE, 256);
+        let sent = noisy_webp(256);
+        assert!(!too_big(sent.len()), "a 256 webp fits the form, {} bytes", sent.len());
+        let kept = redraw(&sent).unwrap();
+        assert!(!too_big(kept.len()));
+        let back = image::load_from_memory_with_format(&kept, ImageFormat::WebP).unwrap();
+        assert_eq!((back.width(), back.height()), (256, 256));
+    }
+
+    #[test]
+    fn a_128_webp_emote_is_still_taken() {
+        let kept = redraw(&noisy_webp(128)).unwrap();
+        let back = image::load_from_memory_with_format(&kept, ImageFormat::WebP).unwrap();
+        assert_eq!((back.width(), back.height()), (SIDE, SIDE));
     }
 
     #[test]

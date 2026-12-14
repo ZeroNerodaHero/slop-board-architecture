@@ -1,4 +1,5 @@
 import { isAnimatedFile } from './animated.ts';
+import { EMOTE_SIDE } from './emote-text.ts';
 import { isHeic } from './heic.ts';
 
 export interface Rect {
@@ -20,11 +21,11 @@ export interface PictureSpec {
 
 export const EMOTE_PICTURE: PictureSpec = {
   title: 'a new emote',
-  size: { width: 128, height: 128 },
+  size: { width: EMOTE_SIDE, height: EMOTE_SIDE },
   qualities: [1],
   type: 'image/png',
   max: 512 * 1024,
-  stored: { width: 128, height: 128, type: 'image/webp' }
+  stored: { width: EMOTE_SIDE, height: EMOTE_SIDE, type: 'image/webp' }
 };
 
 export const GROUP_ICON: PictureSpec = {
