@@ -34,7 +34,13 @@ export function clockWords(secs: number): string {
 }
 
 export function clockWidth(secs: number): string {
-  return secs >= 3600 ? 'min-w-[7ch]' : 'min-w-[4ch]';
+  return secs >= 36000 ? 'min-w-[13ch]' : secs >= 3600 ? 'min-w-[12ch]' : 'min-w-[10ch]';
+}
+
+export function listedTwin(items: readonly { normalized: string }[], page: { q_normalized?: string; exact?: boolean } | null, gone: string | null): boolean {
+  const twin = page?.q_normalized;
+  if (twin === undefined) return false;
+  return items.some((w) => w.normalized === twin) || (page?.exact === true && gone !== twin);
 }
 
 export function markedParts(text: string, at: readonly [number, number] | undefined): [string, string, string] {

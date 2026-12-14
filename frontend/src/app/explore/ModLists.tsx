@@ -6,6 +6,7 @@ import type { Page, PageAsk } from '@/infra/api';
 import { type ModListEvent, modListEventAtom } from '@/infra/atoms/room-atoms';
 import { store } from '@/infra/store';
 import { Face } from '@/shared-components/Face';
+import { useGroupDisabled } from '@/shared-components/group-disabled';
 import { cn } from '@/utils/cn';
 import { matchParts } from '@/utils/match';
 
@@ -212,13 +213,14 @@ interface FieldProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 'classN
 }
 
 export function ModField({ id, label, search = false, ref, className, ...input }: FieldProps) {
+  const grouped = useGroupDisabled();
   return (
     <div className={cn(MOD_FIELD, className)}>
       {search && <RiSearchLine aria-hidden size={15} className="shrink-0 text-textTertiary" />}
       <label htmlFor={id} className="sr-only">
         {label}
       </label>
-      <input ref={ref} id={id} type="text" autoComplete="off" spellCheck={false} className={MOD_INPUT} {...input} />
+      <input ref={ref} id={id} type="text" autoComplete="off" spellCheck={false} className={cn(MOD_INPUT, grouped && 'disabled:opacity-100')} {...input} />
     </div>
   );
 }

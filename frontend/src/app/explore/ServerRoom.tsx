@@ -3231,9 +3231,7 @@ function TimeoutsSection({ server }: ManageProps) {
               q={list.asked}
               line={
                 <>
-                  <span className="tabular-nums text-decrease">
-                    <span className={cn('inline-block', clockWidth(secs))}>{clockWords(secs)}</span> left
-                  </span>
+                  <span className={cn('inline-block tabular-nums text-decrease', clockWidth(secs))}>{clockWords(secs)} left</span>
                   {item.by && ` · ${item.by}`}
                   {!item.member && ' · left group'}
                 </>

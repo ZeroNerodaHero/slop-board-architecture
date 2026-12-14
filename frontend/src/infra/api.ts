@@ -459,6 +459,7 @@ export interface Page<T> {
 
 export interface WordsPage extends Page<GroupBannedWord> {
   q_normalized?: string;
+  exact?: boolean;
 }
 
 export interface PageAsk {

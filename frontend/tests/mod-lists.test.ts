@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-import { addLabel, ageWords, clockWidth, clockWords, dayWords, joined, markedParts, secondsLeft, withFirst } from '../src/app/explore/mod-lists.ts';
+import { addLabel, ageWords, clockWidth, clockWords, dayWords, joined, listedTwin, markedParts, secondsLeft, withFirst } from '../src/app/explore/mod-lists.ts';
 
 const root = join(import.meta.dirname, '../src');
 const src = (path: string) => readFileSync(join(root, path), 'utf8');
@@ -42,10 +42,26 @@ test('a countdown is a clock that never changes width while it ticks', () => {
   assert.equal(clockWords(41), '0:41');
   assert.equal(clockWords(3138), '52:18');
   assert.equal(clockWords(7080), '1:58:00');
-  assert.equal(clockWidth(522), 'min-w-[4ch]');
-  assert.equal(clockWidth(7080), 'min-w-[7ch]');
+  assert.equal(clockWidth(522), 'min-w-[10ch]');
+  assert.equal(clockWidth(3138), 'min-w-[10ch]');
+  assert.equal(clockWidth(7080), 'min-w-[12ch]');
+  assert.equal(clockWidth(36000), 'min-w-[13ch]');
+  assert.equal(`${clockWords(3599)} left`.length <= 10, true);
+  assert.equal(`${clockWords(35999)} left`.length <= 12, true);
   assert.equal(secondsLeft(1000, 999_500), 1);
   assert.equal(secondsLeft(1000, 2_000_000), 0);
+});
+
+test('an exact twin by normalized form blocks the add', () => {
+  const copium = [{ normalized: 'copium' }, { normalized: 'copiums' }];
+  assert.equal(listedTwin(copium, { q_normalized: 'copium', exact: true }, null), true);
+  assert.equal(listedTwin(copium, { q_normalized: 'copium' }, null), true);
+  assert.equal(listedTwin([{ normalized: 'copiums' }], { q_normalized: 'copium', exact: true }, null), true);
+  assert.equal(listedTwin([{ normalized: 'copiums' }], { q_normalized: 'copium', exact: true }, 'copium'), false);
+  assert.equal(listedTwin([{ normalized: 'copiums' }], { q_normalized: 'copium', exact: false }, null), false);
+  assert.equal(listedTwin(copium, { q_normalized: 'cope', exact: false }, null), false);
+  assert.equal(listedTwin(copium, null, null), false);
+  assert.equal(listedTwin(copium, {}, null), false);
 });
 
 test('the server match offsets cut the original word by characters', () => {
@@ -126,10 +142,7 @@ test('cards hold a face, a name, one muted line and a boxed action', () => {
   assert.match(lists, /<div className="truncate text-xs text-textTertiary">\{line\}<\/div>/);
   assert.match(lists, /const CARD_GRID = 'grid grid-cols-2 content-start gap-2 p-2\.5 max-sm:grid-cols-1';/);
   assert.match(lists, /export const CARD_ACTION = '!h-6 !px-2 !py-0 text-xs max-md:!min-h-0';/);
-  assert.match(
-    timeouts,
-    /<span className="tabular-nums text-decrease">\s*<span className=\{cn\('inline-block', clockWidth\(secs\)\)\}>\{clockWords\(secs\)\}<\/span> left/
-  );
+  assert.match(timeouts, /<span className=\{cn\('inline-block tabular-nums text-decrease', clockWidth\(secs\)\)\}>\{clockWords\(secs\)\} left<\/span>/);
   assert.match(timeouts, /\{!item\.member && ' · left group'\}/);
   assert.match(bans, /line=\{`\$\{item\.reason \|\| 'no reason'\} · \$\{dayWords\(item\.banned_at, now\)\}`\}/);
 });

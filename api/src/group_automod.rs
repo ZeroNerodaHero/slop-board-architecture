@@ -154,7 +154,13 @@ async fn words_page(db: &sqlx::PgPool, group: &str, page: &Page) -> Result<Value
     let items = rows.iter().map(|(word, normalized, at)| word_json(word, normalized, *at, nq.as_deref())).collect();
     let mut out = mod_pages::reply(items, next, total);
     if let Some(nq) = nq {
+        let exact: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM group_banned_words WHERE group_name = $1 AND normalized = $2)")
+            .bind(group)
+            .bind(&nq)
+            .fetch_one(db)
+            .await?;
         out["q_normalized"] = json!(nq);
+        out["exact"] = json!(exact);
     }
     Ok(out)
 }
@@ -473,6 +479,10 @@ mod tests {
         assert_eq!(c0["items"][0]["match"], json!([3, 5]));
         assert_eq!(c0["items"][1]["match"], json!([0, 2]));
         assert_eq!(c0["items"][2]["match"], json!([0, 3]));
+        assert_eq!(c0["exact"], false);
+        assert!(whole.get("exact").is_none());
+        let twin = words_page(&pool, &group, &page_of(Some("c0pium"), None, 30)).await.unwrap();
+        assert_eq!((twin["q_normalized"].as_str(), twin["exact"].as_bool()), (Some("copium"), Some(true)));
         let robux = words_page(&pool, &group, &page_of(Some("robux"), None, 30)).await.unwrap();
         assert_eq!(words(&robux), ["fr33 r0bux"]);
         assert_eq!(robux["items"][0]["match"], json!([5, 10]));
@@ -486,6 +496,10 @@ mod tests {
         let rest = words_page(&pool, &group, &page_of(Some("o"), two["next_cursor"].as_str(), 30)).await.unwrap();
         assert_eq!(two["total"], rest["total"]);
         assert!(rest["next_cursor"].is_null());
+        ban_word(&pool, &group, "copiums", -5).await;
+        let far = words_page(&pool, &group, &page_of(Some("c0pium"), None, 1)).await.unwrap();
+        assert_eq!(words(&far), ["copiums"]);
+        assert_eq!(far["exact"], true, "the twin counts even past the first page");
         sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
     }
 

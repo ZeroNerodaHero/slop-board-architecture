@@ -60,7 +60,9 @@ test('one field searches and adds', () => {
   );
   assert.match(section, /<Tooltip content=\{label\}>/);
   assert.match(section, /const label = addLabel\(term, noMatches\);/);
-  assert.match(section, /const duplicate = settled && twin !== undefined && \(words\.items \?\? \[\]\)\.some\(\(w\) => w\.normalized === twin\);/);
+  assert.match(section, /const duplicate = settled && listedTwin\(words\.items \?\? \[\], words\.last, dropped\?\.page === words\.last \? dropped\.key : null\);/);
+  assert.match(section, /setDropped\(\{ page: words\.last, key: item\.normalized \}\);/);
+  assert.match(api, /q_normalized\?: string;\s*exact\?: boolean;/);
   assert.match(section, /words\.put\(\(list\) => withFirst\(list, made, wordKey\)\);\s*setDraft\(''\);/);
   assert.match(section, /onKeyDown=\{clearOnEscape\(draft, \(\) => setDraft\(''\)\)\}/);
   assert.match(section, /useSlashFocus\(\(\) => field\.current\);/);
@@ -102,10 +104,46 @@ test('the shared controls grow a not-allowed cursor only when disabled', () => {
   const sw = src('shared-components/Switch.tsx');
   const seg = src('shared-components/Segmented.tsx');
   const step = src('shared-components/Stepper.tsx');
-  assert.match(sw, /disabled:cursor-not-allowed disabled:opacity-40/);
+  assert.match(sw, /disabled:cursor-not-allowed',\s*!grouped && 'disabled:opacity-40'/);
   assert.match(seg, /disabled && 'cursor-not-allowed'/);
   assert.match(step, /disabled && 'cursor-not-allowed active:scale-100'/);
   assert.match(step, /disabled=\{disabled \|\| !canLess\(value, min\)\}/);
+});
+
+test('a disabled filter greys out evenly, with no second dim on the controls', () => {
+  const group = src('shared-components/group-disabled.tsx');
+  const below = section.slice(section.indexOf('id="automod-settings"'), section.indexOf('{removing && ('));
+  assert.match(group, /const GroupDisabled = createContext\(false\);/);
+  assert.match(group, /export const useGroupDisabled = \(\) => useContext\(GroupDisabled\);/);
+  assert.match(below, /data-group-disabled=\{!on \|\| undefined\}/);
+  assert.match(below, /^[^]*?>\s*<DisabledGroup off=\{!on\}>/);
+  assert.ok(below.indexOf('</DisabledGroup>') > below.indexOf('</ListBox>'));
+  for (const id of ['automod-warns', 'automod-length', 'automod-word"', 'automod-word-add', 'automod-remove-']) {
+    const at = below.indexOf(id);
+    assert.ok(at > below.indexOf('<DisabledGroup') && at < below.indexOf('</DisabledGroup>'), id);
+  }
+  assert.ok(section.indexOf('id="automod-enabled"') < section.indexOf('<DisabledGroup'));
+
+  const parts = {
+    'shared-components/Switch.tsx': [/!grouped && 'disabled:opacity-40'/],
+    'shared-components/Segmented.tsx': [/disabled && !grouped && 'opacity-50'/],
+    'shared-components/Stepper.tsx': [/cn\(STEP, !grouped && 'disabled:opacity-40'/],
+    'shared-components/Button.tsx': [/dim && DIM\[size\]/, /buttonClassName\(variant, className, size, !grouped\)/],
+    'app/explore/ModLists.tsx': [/cn\(MOD_INPUT, grouped && 'disabled:opacity-100'\)/]
+  };
+  for (const [path, needs] of Object.entries(parts)) {
+    const code = src(path);
+    assert.match(code, /const grouped = useGroupDisabled\(\);/, path);
+    for (const need of needs) assert.match(code, need, path);
+    const bare = code.replace(/'disabled:opacity-\d+'|'opacity-50'/g, '');
+    assert.doesNotMatch(bare, /disabled:opacity-|opacity-50/, path);
+    assert.doesNotMatch(code, /disabled:text-|disabled && 'text-/, path);
+  }
+  const button = src('shared-components/Button.tsx');
+  assert.match(button, /const DIM: Record<ButtonSize, string> = \{\s*md: 'disabled:opacity-40',\s*sm: 'disabled:opacity-50'\s*\};/);
+  assert.match(button, /size: ButtonSize = 'md', dim = true\): string/);
+  assert.match(src('shared-components/Segmented.tsx'), /on \? 'text-textPrimary' : cn\('text-textSecondary', !disabled && 'hover:text-textPrimary'\)/);
+  assert.match(src('app/explore/ModLists.tsx'), /text-sm text-textPrimary outline-none placeholder:text-textTertiary/);
 });
 
 test('errors open a modal and nothing says saved', () => {

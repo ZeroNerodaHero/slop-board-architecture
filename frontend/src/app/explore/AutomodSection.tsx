@@ -1,11 +1,12 @@
 import { RiAddLine, RiChatOffLine, RiCloseLine, RiErrorWarningLine, RiFileCopyLine, RiSearchLine } from '@remixicon/react';
 import { useEffect, useRef, useState } from 'react';
 
-import { addLabel, ageWords, WORD_CAP, withFirst } from '@/app/explore/mod-lists';
+import { addLabel, ageWords, listedTwin, WORD_CAP, withFirst } from '@/app/explore/mod-lists';
 import { clearOnEscape, ListBox, Marked, ModField, useClock, usePaged, useSlashFocus } from '@/app/explore/ModLists';
 import { api, type GroupAutomodSettings, type GroupBannedWord, messageOf, statusOf, type WordsPage } from '@/infra/api';
 import { Button } from '@/shared-components/Button';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
+import { DisabledGroup } from '@/shared-components/group-disabled';
 import { NoticeDialog, TextNotice } from '@/shared-components/NoticeDialog';
 import { Segmented } from '@/shared-components/Segmented';
 import { Stepper } from '@/shared-components/Stepper';
@@ -50,6 +51,7 @@ export function AutomodSection({ server }: { server: string }) {
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<GroupBannedWord | null>(null);
   const [busy, setBusy] = useState(false);
+  const [dropped, setDropped] = useState<{ page: WordsPage | null; key: string } | null>(null);
   const latest = useRef<GroupAutomodSettings | null>(null);
   const saves = useRef(0);
   const field = useRef<HTMLInputElement | null>(null);
@@ -90,8 +92,7 @@ export function AutomodSection({ server }: { server: string }) {
   const term = draft.trim();
   const settled = words.items !== null && words.asked === term;
   const noMatches = settled && term !== '' && words.items?.length === 0;
-  const twin = words.last?.q_normalized;
-  const duplicate = settled && twin !== undefined && (words.items ?? []).some((w) => w.normalized === twin);
+  const duplicate = settled && listedTwin(words.items ?? [], words.last, dropped?.page === words.last ? dropped.key : null);
   const label = addLabel(term, noMatches);
 
   async function add() {
@@ -115,6 +116,7 @@ export function AutomodSection({ server }: { server: string }) {
     try {
       await api.removeBannedWord(server, item.normalized);
       words.put((list) => list.filter((w) => w.normalized !== item.normalized));
+      setDropped({ page: words.last, key: item.normalized });
     } catch (err) {
       setError(messageOf(err));
     } finally {
@@ -140,144 +142,147 @@ export function AutomodSection({ server }: { server: string }) {
       <div
         id="automod-settings"
         data-locked={!on || undefined}
+        data-group-disabled={!on || undefined}
         aria-disabled={!on || undefined}
         className={cn('flex flex-col gap-4 transition-opacity duration-150', on ? 'opacity-100' : 'opacity-40')}
       >
-        <div className={ROW}>
-          <span className={KEY}>warns before timeout</span>
-          <Stepper
-            id="automod-warns"
-            word="warns before timeout"
-            value={settings.warns_before_timeout}
-            min={0}
-            max={20}
-            show={warnsWords}
-            onChange={(n) => change({ warns_before_timeout: n })}
-            disabled={!on}
-            className="max-sm:w-full"
-          />
-        </div>
-        <div className={ROW}>
-          <span className={KEY}>window (minutes)</span>
-          <Stepper
-            id="automod-window"
-            word="window minutes"
-            value={settings.window_minutes}
-            min={1}
-            max={1440}
-            onChange={(n) => change({ window_minutes: n })}
-            disabled={!on}
-            className="max-sm:w-full"
-          />
-        </div>
-        <div className={ROW}>
-          <span className={KEY}>timeout length</span>
-          <Segmented
-            id="automod-length"
-            label="timeout length"
-            options={LENGTHS}
-            value={lengthOf(settings.timeout_seconds)}
-            onChange={(value) => change({ timeout_seconds: Number(value) })}
-            disabled={!on}
-            className="w-56 max-md:h-10 max-sm:w-full"
-          />
-        </div>
-        <div className={ROW}>
-          <span className={KEY}>warns before ban</span>
-          <Stepper
-            id="automod-ban"
-            word="warns before ban"
-            value={settings.warns_before_ban}
-            min={0}
-            max={50}
-            show={warnsWords}
-            onChange={(n) => change({ warns_before_ban: n })}
-            disabled={!on}
-            className="max-sm:w-full"
-          />
-        </div>
-        <div className="flex flex-col gap-2.5 border-t border-primaryStroke pt-4">
-          <form
-            className="flex gap-2"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void add();
-            }}
-          >
-            <ModField
-              ref={field}
-              id="automod-word"
-              label="ban a word"
-              search
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              onKeyDown={clearOnEscape(draft, () => setDraft(''))}
-              placeholder="word"
-              maxLength={AUTOMOD_WORD_CAP}
+        <DisabledGroup off={!on}>
+          <div className={ROW}>
+            <span className={KEY}>warns before timeout</span>
+            <Stepper
+              id="automod-warns"
+              word="warns before timeout"
+              value={settings.warns_before_timeout}
+              min={0}
+              max={20}
+              show={warnsWords}
+              onChange={(n) => change({ warns_before_timeout: n })}
               disabled={!on}
-              className="flex-1"
+              className="max-sm:w-full"
             />
-            <Tooltip content={label}>
-              <Button
-                id="automod-word-add"
-                type="submit"
-                size="sm"
-                variant="outline"
-                disabled={!on || !term || adding || duplicate}
-                className="w-[136px] shrink-0 gap-1.5"
-              >
-                <RiAddLine aria-hidden size={16} className="shrink-0" />
-                <span className="min-w-0 truncate">{label}</span>
-              </Button>
-            </Tooltip>
-          </form>
-          <ListBox
-            id="automod-words"
-            label="banned words"
-            count={words.count === null ? '—' : `${words.count}/${WORD_CAP}`}
-            kind="chips"
-            loading={words.items === null && !words.failed}
-            empty={
-              words.failed && words.items === null
-                ? { icon: <RiErrorWarningLine aria-hidden size={22} />, text: "couldn't load" }
-                : list.length === 0
-                  ? searched
-                    ? { icon: <RiSearchLine aria-hidden size={22} />, text: 'no matches' }
-                    : { icon: <RiChatOffLine aria-hidden size={22} />, text: 'no banned words' }
-                  : null
-            }
-            query={words.asked}
-            more={words.more}
-            hasMore={words.hasMore}
-            onMore={words.loadMore}
-          >
-            {list.map((item) => (
-              <li key={item.normalized} data-banned-word={item.normalized} className={CHIP}>
-                <span className="min-w-0 truncate">
-                  <Marked text={item.word} at={item.match} on={searched} />
-                </span>
-                <span className="shrink-0 text-xs tabular-nums text-textTertiary">{ageWords(item.created_at, now)}</span>
-                <Tooltip content="remove">
-                  <button
-                    id={`automod-remove-${item.normalized}`}
-                    type="button"
-                    aria-label={`remove ${item.word}`}
-                    onClick={() => setRemoving(item)}
-                    onKeyDown={(e) => {
-                      if (e.key !== 'Delete' && e.key !== 'Backspace') return;
-                      e.preventDefault();
-                      setRemoving(item);
-                    }}
-                    disabled={!on}
-                    className={CHIP_X}
-                  >
-                    <RiCloseLine aria-hidden size={14} />
-                  </button>
-                </Tooltip>
-              </li>
-            ))}
-          </ListBox>
-        </div>
+          </div>
+          <div className={ROW}>
+            <span className={KEY}>window (minutes)</span>
+            <Stepper
+              id="automod-window"
+              word="window minutes"
+              value={settings.window_minutes}
+              min={1}
+              max={1440}
+              onChange={(n) => change({ window_minutes: n })}
+              disabled={!on}
+              className="max-sm:w-full"
+            />
+          </div>
+          <div className={ROW}>
+            <span className={KEY}>timeout length</span>
+            <Segmented
+              id="automod-length"
+              label="timeout length"
+              options={LENGTHS}
+              value={lengthOf(settings.timeout_seconds)}
+              onChange={(value) => change({ timeout_seconds: Number(value) })}
+              disabled={!on}
+              className="w-56 max-md:h-10 max-sm:w-full"
+            />
+          </div>
+          <div className={ROW}>
+            <span className={KEY}>warns before ban</span>
+            <Stepper
+              id="automod-ban"
+              word="warns before ban"
+              value={settings.warns_before_ban}
+              min={0}
+              max={50}
+              show={warnsWords}
+              onChange={(n) => change({ warns_before_ban: n })}
+              disabled={!on}
+              className="max-sm:w-full"
+            />
+          </div>
+          <div className="flex flex-col gap-2.5 border-t border-primaryStroke pt-4">
+            <form
+              className="flex gap-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void add();
+              }}
+            >
+              <ModField
+                ref={field}
+                id="automod-word"
+                label="ban a word"
+                search
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                onKeyDown={clearOnEscape(draft, () => setDraft(''))}
+                placeholder="word"
+                maxLength={AUTOMOD_WORD_CAP}
+                disabled={!on}
+                className="flex-1"
+              />
+              <Tooltip content={label}>
+                <Button
+                  id="automod-word-add"
+                  type="submit"
+                  size="sm"
+                  variant="outline"
+                  disabled={!on || !term || adding || duplicate}
+                  className="w-[136px] shrink-0 gap-1.5"
+                >
+                  <RiAddLine aria-hidden size={16} className="shrink-0" />
+                  <span className="min-w-0 truncate">{label}</span>
+                </Button>
+              </Tooltip>
+            </form>
+            <ListBox
+              id="automod-words"
+              label="banned words"
+              count={words.count === null ? '—' : `${words.count}/${WORD_CAP}`}
+              kind="chips"
+              loading={words.items === null && !words.failed}
+              empty={
+                words.failed && words.items === null
+                  ? { icon: <RiErrorWarningLine aria-hidden size={22} />, text: "couldn't load" }
+                  : list.length === 0
+                    ? searched
+                      ? { icon: <RiSearchLine aria-hidden size={22} />, text: 'no matches' }
+                      : { icon: <RiChatOffLine aria-hidden size={22} />, text: 'no banned words' }
+                    : null
+              }
+              query={words.asked}
+              more={words.more}
+              hasMore={words.hasMore}
+              onMore={words.loadMore}
+            >
+              {list.map((item) => (
+                <li key={item.normalized} data-banned-word={item.normalized} className={CHIP}>
+                  <span className="min-w-0 truncate">
+                    <Marked text={item.word} at={item.match} on={searched} />
+                  </span>
+                  <span className="shrink-0 text-xs tabular-nums text-textTertiary">{ageWords(item.created_at, now)}</span>
+                  <Tooltip content="remove">
+                    <button
+                      id={`automod-remove-${item.normalized}`}
+                      type="button"
+                      aria-label={`remove ${item.word}`}
+                      onClick={() => setRemoving(item)}
+                      onKeyDown={(e) => {
+                        if (e.key !== 'Delete' && e.key !== 'Backspace') return;
+                        e.preventDefault();
+                        setRemoving(item);
+                      }}
+                      disabled={!on}
+                      className={CHIP_X}
+                    >
+                      <RiCloseLine aria-hidden size={14} />
+                    </button>
+                  </Tooltip>
+                </li>
+              ))}
+            </ListBox>
+          </div>
+        </DisabledGroup>
       </div>
       {removing && (
         <ConfirmDialog
