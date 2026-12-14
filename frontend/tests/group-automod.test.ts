@@ -41,6 +41,42 @@ test('a word row removes through a confirm, never in place', () => {
   assert.match(section, /no banned words yet\./);
 });
 
+test('turning the filter off locks everything below the toggle', () => {
+  const below = section.slice(section.indexOf('id="automod-settings"'), section.indexOf('{removing && ('));
+  assert.match(section, /const on = settings\.enabled;/);
+  assert.match(section, /<Switch id="automod-enabled" label="filter on" checked=\{on\}/);
+  assert.ok(section.indexOf('id="automod-enabled"') < section.indexOf('id="automod-settings"'));
+  assert.match(below, /aria-disabled=\{!on \|\| undefined\}/);
+  assert.match(below, /transition-opacity duration-150', on \? 'opacity-100' : 'opacity-40'/);
+  for (const id of [
+    'automod-warns',
+    'automod-window',
+    'automod-length',
+    'automod-ban',
+    'automod-word',
+    'automod-word-add',
+    'automod-whole-',
+    'automod-remove-',
+    'automod-words-empty'
+  ]) {
+    assert.ok(below.includes(id), id);
+  }
+  assert.equal(below.match(/disabled=\{!on\}/g)?.length, 7);
+  assert.match(below, /disabled=\{!on \|\| !draft\.trim\(\) \|\| adding\}/);
+  assert.match(section, /!word \|\| adding \|\| !latest\.current\?\.enabled/);
+  assert.doesNotMatch(section, /(?<!enabled:)\bhover:border-decrease|(?<!enabled:|motion-reduce:)\bactive:scale/);
+});
+
+test('the shared controls grow a not-allowed cursor only when disabled', () => {
+  const sw = src('shared-components/Switch.tsx');
+  const seg = src('shared-components/Segmented.tsx');
+  const step = src('shared-components/Stepper.tsx');
+  assert.match(sw, /disabled:cursor-not-allowed disabled:opacity-40/);
+  assert.match(seg, /disabled && 'cursor-not-allowed'/);
+  assert.match(step, /disabled && 'cursor-not-allowed active:scale-100'/);
+  assert.match(step, /disabled=\{disabled \|\| !canLess\(value, min\)\}/);
+});
+
 test('errors open a modal and nothing says saved', () => {
   assert.match(section, /<TextNotice id="automod-error-dialog" text=\{error\}/);
   assert.doesNotMatch(section, /<(button|span|li)[^>]*\btitle=|saved|shadow|<select/);

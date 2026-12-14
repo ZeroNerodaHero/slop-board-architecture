@@ -1,22 +1,34 @@
-import { RiShieldCheckFill, RiShieldKeyholeFill } from '@remixicon/react';
+import { RiLockFill, RiShieldCheckFill } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
-import { useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 
 import { meAtom } from '@/infra/atoms/auth-atoms';
 import { acceptShield, askShield, closeShieldScreen, dmsAtom, dmThreadsAtom, dropShieldAsk, openShieldScreenAfterUnlock } from '@/infra/atoms/dm-atoms';
 import { openShieldSetup, openUnlockSheet, shieldOptinAtom, shieldStateAtom, shieldUnlockOnAtom } from '@/infra/atoms/shield-state';
 import { openUserModal } from '@/infra/atoms/user-modal-atoms';
-import { OPTIN_SUBTEXT, type OptinMode, optinMode } from '@/infra/shield/dm-logic';
+import { OPTIN_SETUP_SUBTEXT, OPTIN_SUBTEXT, type OptinMode, optinMode } from '@/infra/shield/dm-logic';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { Face } from '@/shared-components/Face';
 import { cn } from '@/utils/cn';
 
 const ON_MOMENT_MS = 1600;
 
-function titleOf(mode: OptinMode, name: string): string {
+const PHONE_SHEET = 'max-md:open:flex max-md:flex-col max-md:h-[26rem] max-md:[&>[data-modal-body]]:min-h-0 max-md:[&>[data-modal-body]]:flex-1';
+
+function NameTitle({ before = '', name, after = '' }: { before?: string; name: string; after?: string }) {
+  return (
+    <span className="flex min-w-0">
+      {before && <span className="shrink-0 whitespace-pre">{before}</span>}
+      <span className="min-w-0 truncate">{name}</span>
+      {after && <span className="shrink-0 whitespace-pre">{after}</span>}
+    </span>
+  );
+}
+
+function titleOf(mode: OptinMode, name: string): ReactNode {
   if (mode === 'on') return 'shield on';
-  if (mode === 'pending-mine') return `waiting for ${name}`;
-  if (mode === 'pending-theirs') return `${name} wants shield`;
+  if (mode === 'pending-mine') return <NameTitle before="waiting for " name={name} />;
+  if (mode === 'pending-theirs') return <NameTitle name={name} after=" wants shield" />;
   return 'shield this chat';
 }
 
@@ -76,6 +88,7 @@ export function ShieldOptinScreen({ name }: { name: string }) {
   const needsSetup = state === 'off';
   const needsUnlock = state === 'locked';
   const on = mode === 'on';
+  const sub = needsSetup && (mode === 'pending-theirs' || mode === 'request') ? OPTIN_SETUP_SUBTEXT : OPTIN_SUBTEXT;
 
   let footer: Footer = { yes: 'done', yesVariant: 'primary', onYes: close, no: null };
   if (mode === 'request' && needsSetup) footer = { yes: 'set up', yesVariant: 'primary', onYes: toSetup, no: 'not now' };
@@ -113,18 +126,31 @@ export function ShieldOptinScreen({ name }: { name: string }) {
       onNoClick={footer.onNoClick}
       onYes={footer.onYes}
       onNo={close}
+      footer="split"
+      className={PHONE_SHEET}
     >
-      <div id="shield-optin-body" data-mode={mode} className="flex max-w-full items-center gap-3 self-center">
-        <span aria-hidden className={cn('flex h-10 w-10 shrink-0 items-center justify-center', on ? 'text-increase' : 'text-primaryBlue')}>
-          {on ? <RiShieldCheckFill size={40} /> : <RiShieldKeyholeFill size={40} />}
-        </span>
-        <div className="flex min-w-0 max-w-full flex-col items-start gap-1 text-left">
-          <span id="shield-optin-peer" className="flex min-w-0 max-w-full items-center gap-2 text-sm font-semibold text-textPrimary">
-            <Face name={name} version={person?.avatar ?? null} className="h-6 w-6 shrink-0 text-xs" />
-            <span className="truncate">{name}</span>
+      <div id="shield-optin-body" data-mode={mode} className="flex min-w-0 max-w-full flex-col items-center gap-3 pt-1 max-md:flex-1 max-md:self-stretch max-md:pt-0">
+        <div id="shield-optin-hero" className="flex items-center justify-center max-md:flex-1 max-md:py-6">
+          <span className="relative shrink-0">
+            <Face name={name} version={person?.avatar ?? null} className="size-16 text-2xl max-md:size-28 max-md:text-5xl" />
+            <span
+              id="shield-optin-badge"
+              aria-hidden
+              className={cn(
+                'absolute -bottom-1 -right-1 flex size-6 items-center justify-center rounded-[50%] border-2 border-backgroundSecondary text-background max-md:size-9',
+                on ? 'bg-increase' : 'bg-primaryBlue'
+              )}
+            >
+              {on ? <RiShieldCheckFill size={12} className="max-md:size-[18px]" /> : <RiLockFill size={12} className="max-md:size-[18px]" />}
+            </span>
+          </span>
+        </div>
+        <div className="flex min-w-0 max-w-full flex-col items-center gap-0.5">
+          <span id="shield-optin-peer" className="max-w-full truncate text-base font-medium text-textPrimary">
+            {name}
           </span>
           <p id="shield-optin-sub" className="text-sm text-textSecondary">
-            {OPTIN_SUBTEXT}
+            {sub}
           </p>
         </div>
       </div>

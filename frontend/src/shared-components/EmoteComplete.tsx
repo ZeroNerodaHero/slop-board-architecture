@@ -1,6 +1,6 @@
 import { type KeyboardEvent, type ReactNode, type RefObject, useId, useState } from 'react';
 
-import { type Emote, emoteQueryAt, emoteSrc, matchEmotes, notePicked, useMyEmotes } from '@/infra/emotes';
+import { type Emote, emoteQueryAt, emoteSrc, matchEmotes, notePicked, useUsableEmotes } from '@/infra/emotes';
 import { EMOTE_TIP, EmoteCard } from '@/shared-components/EmoteCard';
 import { Tooltip } from '@/shared-components/Tooltip';
 import type { CaretSource, CaretTarget } from '@/shared-components/ChatTextBox';
@@ -22,14 +22,16 @@ export function useEmoteComplete({
   value,
   onChange,
   input,
-  id
+  id,
+  group
 }: {
   value: string;
   onChange: (next: string) => void;
   input: RefObject<CaretTarget | null>;
   id?: string;
+  group?: string | null;
 }): { box: EmoteCompleteBox; list: ReactNode; open: boolean; caret: number | null; setCaret: (caret: number | null) => void } {
-  const mine = useMyEmotes();
+  const mine = useUsableEmotes(group);
   const own = useId();
   const listId = id ?? `emote-complete-${own.replace(/:/g, '')}`;
   const [caret, setCaret] = useState<number | null>(null);

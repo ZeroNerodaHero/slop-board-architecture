@@ -2,7 +2,7 @@ import { RiEmotionLine } from '@remixicon/react';
 import { type KeyboardEvent, type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
-import { type Emote, emoteSrc, isEmoteId, useEmotes, useMyEmotes } from '@/infra/emotes';
+import { type Emote, emoteSrc, isEmoteId, useEmotes, useUsableEmotes } from '@/infra/emotes';
 import { Button, buttonClassName } from '@/shared-components/Button';
 import { EMOJI_NAMES, EMOJIS, MAX_KINDS, QUICK, type Reaction, reacted, whoReacted } from '@/shared-components/reaction-list';
 import { Tooltip } from '@/shared-components/Tooltip';
@@ -31,6 +31,7 @@ export function ReactionPicker({
   label = 'add reaction',
   className,
   id,
+  emoteGroup,
   children
 }: {
   reactions: readonly Reaction[];
@@ -39,6 +40,7 @@ export function ReactionPicker({
   label?: string;
   className: string;
   id?: string;
+  emoteGroup?: string | null;
   children?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
@@ -48,7 +50,7 @@ export function ReactionPicker({
   const full = reactions.length >= MAX_KINDS;
   const there = new Set(reactions.map((r) => r.emoji));
   const mine = new Set(reactions.filter((r) => reacted(r, me)).map((r) => r.emoji));
-  const myEmotes = useMyEmotes();
+  const myEmotes = useUsableEmotes(emoteGroup);
   const byGroup = new Map<string, Emote[]>();
   for (const e of myEmotes) byGroup.set(e.group, [...(byGroup.get(e.group) ?? []), e]);
 

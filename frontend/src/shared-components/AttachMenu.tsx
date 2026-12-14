@@ -4,11 +4,13 @@ import { type KeyboardEvent, type ReactNode, type RefObject, useLayoutEffect, us
 import { createPortal } from 'react-dom';
 
 import { meAtom } from '@/infra/atoms/auth-atoms';
-import { type Emote, emotePickerEmpty, emoteSections, emoteSrc, gridMove, notePicked, useMyEmoteGroup, useMyEmotes } from '@/infra/emotes';
+import { type Emote, emotePickerEmpty, emoteSrc, gridMove, notePicked, useEmoteSections, useMyEmoteGroup } from '@/infra/emotes';
 import type { Mood } from '@/infra/mascot';
 import type { ComposerElement } from '@/shared-components/ChatTextBox';
 import { EMOTE_TIP, EmoteCard } from '@/shared-components/EmoteCard';
+import { GroupMark } from '@/shared-components/GroupMark';
 import { MoodGrid } from '@/shared-components/MoodGrid';
+import { Bone } from '@/shared-components/Skeleton';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { useStackedWindow } from '@/shared-components/useStackedWindow';
 import { cn } from '@/utils/cn';
@@ -16,6 +18,8 @@ import { cn } from '@/utils/cn';
 export const ATTACH_GAP = 6;
 export const EMOTE_COLUMNS = 5;
 const EDGE = 4;
+const SKELETON_TILES = 20;
+const GROUP_COLOR = '#5865f2';
 const PRESS = 'transition-[border-color,background-color,color,transform] duration-100 active:scale-[0.97] motion-reduce:active:scale-100 focus-visible:outline-none';
 const ROW = cn(
   'flex w-full items-center gap-2 rounded-control border border-primaryStroke bg-background px-3 py-1.5 text-left text-textPrimary hover:border-primaryBlue hover:bg-backgroundTertiary focus-visible:border-primaryBlue max-md:min-h-11',
@@ -54,10 +58,11 @@ export function AttachMenu({
   group?: string | null;
   mood?: { me: string; onPick: (mood: Mood) => void };
 }) {
-  const mine = useMyEmotes();
+  const loaded = useEmoteSections(group);
   const mineFrom = useMyEmoteGroup();
   const signedIn = !!useAtomValue(meAtom);
-  const sections = composer ? emoteSections(mine, group) : [];
+  const loading = !!composer && loaded === null;
+  const sections = composer && loaded ? loaded.filter((s) => s.emotes.length > 0) : [];
   const flat = sections.flatMap((s) => s.emotes);
   const starts = sections.map((_, i) => sections.slice(0, i).reduce((n, s) => n + s.emotes.length, 0));
   const [open, setOpen] = useState(false);
@@ -294,10 +299,20 @@ export function AttachMenu({
                     }}
                   />
                 ) : (
-                  <div id={`${id}-emotes`} role="group" aria-label="emotes" className="max-h-[188px] min-h-0 overflow-y-auto">
+                  <div id={`${id}-emotes`} role="group" aria-label="emotes" aria-busy={loading || undefined} className="h-[188px] min-h-0 overflow-y-auto">
+                    {loading && (
+                      <div id={`${id}-emotes-loading`} className="grid grid-cols-[repeat(5,2.75rem)] gap-1">
+                        {Array.from({ length: SKELETON_TILES }, (_, i) => (
+                          <Bone key={i} className="h-11 w-11 rounded-emote" />
+                        ))}
+                      </div>
+                    )}
                     {sections.map((section, si) => (
-                      <div key={section.group} data-emote-group={section.group}>
-                        {sections.length > 1 && <p className="truncate px-0.5 pb-1 pt-1.5 text-xs font-semibold text-textTertiary first:pt-0">{section.group}</p>}
+                      <div key={section.group} data-emote-group={section.group} className="pb-1">
+                        <div data-emote-group-head className="sticky top-0 flex items-center gap-1.5 bg-backgroundSecondary px-0.5 pb-1">
+                          <GroupMark name={section.group} color={section.badge?.color ?? GROUP_COLOR} icon={section.badge?.icon} className="h-4 w-4 rounded-avatar" />
+                          <span className="truncate text-xs font-medium text-textTertiary">{section.badge?.title || section.group}</span>
+                        </div>
                         <div className="grid grid-cols-[repeat(5,2.75rem)] gap-1">
                           {section.emotes.map((emote, ei) => {
                             const i = (starts[si] ?? 0) + ei;
@@ -321,7 +336,7 @@ export function AttachMenu({
                         </div>
                       </div>
                     ))}
-                    {flat.length === 0 && (
+                    {!loading && flat.length === 0 && (
                       <p id={`${id}-emotes-empty`} className="px-1 py-2 text-xs text-textTertiary">
                         {emotePickerEmpty(mineFrom)}
                       </p>

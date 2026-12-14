@@ -9,6 +9,7 @@ import {
   RiEmotionLine,
   RiErrorWarningLine,
   RiEyeOffLine,
+  RiFilterOffLine,
   RiForbidLine,
   RiGlobalLine,
   RiGroupLine,
@@ -153,6 +154,7 @@ import { ChatImages, ChatPanel } from '@/shared-components/ChatPanel';
 import { ChatAudioPlayer } from '@/shared-components/ChatAudioPlayer';
 import { LinkEmbed } from '@/shared-components/LinkEmbed';
 import { TextNotice } from '@/shared-components/NoticeDialog';
+import { PrefixField } from '@/shared-components/PrefixField';
 import { ChatVideoPlayer } from '@/shared-components/ChatVideoPlayer';
 import { MediaGallery } from '@/shared-components/MediaGallery';
 import { PageFrame } from '@/shared-components/PageFrame';
@@ -177,7 +179,7 @@ import { useHeardUid, VoiceLevel } from '@/shared-components/VoiceLevel';
 import { TypeToConfirm } from '@/shared-components/TypeToConfirm';
 import { LabeledSwitch } from '@/shared-components/LabeledSwitch';
 import { VisibilityToggle } from '@/shared-components/VisibilityToggle';
-import { Field, SECTION_TITLE, Section } from '@/shared-components/user-modal/parts';
+import { SECTION_TITLE, Section } from '@/shared-components/user-modal/parts';
 import { cn } from '@/utils/cn';
 import { compactCount } from '@/utils/count';
 
@@ -239,8 +241,11 @@ const POWERS: { key: keyof RolePerms; label: string; description: string; Icon: 
   },
   { key: 'kick', label: 'kick', description: 'kick members and time them out', Icon: RiUserUnfollowLine },
   { key: 'ban', label: 'ban', description: 'ban and unban members', Icon: RiForbidLine },
-  { key: 'emotes', label: 'emotes', description: "upload, rename and delete the group's custom emotes", Icon: RiEmotionLine }
+  { key: 'emotes', label: 'emotes', description: "upload, rename and delete the group's custom emotes", Icon: RiEmotionLine },
+  { key: 'filter', label: 'bypass filter', description: 'skip the chat filter', Icon: RiFilterOffLine }
 ];
+
+const MANAGE_POWERS = POWERS.filter((power) => power.key !== 'filter');
 
 function powerTip(power: (typeof POWERS)[number]): string {
   return `${power.label}: ${power.description}`;
@@ -310,7 +315,7 @@ function PowerTile({
   );
 }
 
-const TILE_SPAN = POWERS.map(() => 'col-span-2 md:col-span-1');
+const TILE_SPAN = POWERS.map((power) => (power.key === 'filter' ? 'col-span-6' : 'col-span-2 md:col-span-1'));
 
 function roleInk(color: string): string {
   return color.toLowerCase() === '#f2cc60' ? `light-dark(color-mix(in srgb, ${color} 58%, black), ${color})` : color;
@@ -322,7 +327,8 @@ const NO_PERMS: RolePerms = {
   channels: false,
   kick: false,
   ban: false,
-  emotes: false
+  emotes: false,
+  filter: false
 };
 
 const COOLDOWNS = [0, 5, 15, 30, 60, 300];
@@ -370,7 +376,7 @@ function reaches(room: GroupRoom, perms: RolePerms): boolean {
 }
 
 function manages(room: GroupRoom): boolean {
-  return room.owner || POWERS.some((power) => power.key !== 'emotes' && room.perms[power.key]);
+  return room.owner || MANAGE_POWERS.some((power) => power.key !== 'emotes' && room.perms[power.key]);
 }
 
 function ownerRoleOf(room: GroupRoom): string {
@@ -420,10 +426,12 @@ function HoverMenu({
   const menu = useRef<HTMLUListElement | null>(null);
   const closing = useRef<ReturnType<typeof setTimeout> | null>(null);
   const focusFirst = useRef(false);
+  const shownAt = useRef(0);
 
   const show = () => {
     if (closing.current) clearTimeout(closing.current);
     closing.current = null;
+    if (!open) shownAt.current = performance.now();
     setHost(plus.current?.closest<HTMLElement>('dialog:modal') ?? document.body);
     setOpen(true);
   };
@@ -498,7 +506,7 @@ function HoverMenu({
         }}
         onPointerLeave={hide}
         onClick={() => {
-          if (open) return close();
+          if (open && performance.now() - shownAt.current > 500) return close();
           focusFirst.current = true;
           show();
         }}
@@ -1068,7 +1076,7 @@ export function ServerPage({ server }: { server: string }) {
 
   if (askedManage !== manageTaken && (roomHere || !askedManage)) {
     setManageTaken(askedManage);
-    if (askedManage && roomHere && (roomHere.owner || POWERS.some((item) => roomHere.perms[item.key]) || managesChannels(roomHere) || roomHere.shield?.keeper))
+    if (askedManage && roomHere && (roomHere.owner || MANAGE_POWERS.some((item) => roomHere.perms[item.key]) || managesChannels(roomHere) || roomHere.shield?.keeper))
       setManaging(true);
   }
 
@@ -1172,7 +1180,7 @@ export function ServerPage({ server }: { server: string }) {
   const banner = groupBanner(server, room.banner, 'wide');
   const mine = room.mine;
   const noChannel = !found;
-  const power = room.owner || POWERS.some((item) => room.perms[item.key]);
+  const power = room.owner || MANAGE_POWERS.some((item) => room.perms[item.key]);
   const awaitingKeys = keys?.group === server && keys.state === 'awaiting';
   const canManage = power || managesChannels(room) || !!room.shield?.keeper;
   const lastMember = mine && room.members <= 1;
@@ -1641,9 +1649,9 @@ function ChannelList({
 }
 
 function channelNameFault(clean: string, channels: Channel[]): string {
-  if (!isValidName(clean)) return '';
-  if (RESERVED.has(clean)) return `${clean} is a reserved word.`;
-  if (channels.some((item) => item.name === clean)) return `there is a #${clean} already.`;
+  if (!isValidName(clean)) return 'bad name: use letters, digits, _ and -';
+  if (RESERVED.has(clean)) return `reserved name: #${clean} is a reserved word`;
+  if (channels.some((item) => item.name === clean)) return `name taken: there is a #${clean} already`;
   return '';
 }
 
@@ -1672,7 +1680,7 @@ function ChannelDialog({
   const fault = channelNameFault(clean, editing ? channels.filter((item) => item.name !== base.name && item.name !== editing.name) : channels);
   const renamed = editing !== undefined && clean !== base.name;
   const reworded = editing !== undefined && about.trim() !== base.about;
-  const ok = isValidName(clean) && fault === '' && (!editing || renamed || reworded);
+  const ok = clean !== '' && (!editing || renamed || reworded);
   const voice = editing ? isVoice(editing) : kind === 'voice';
   const id = editing ? 'channel-edit' : voice ? 'voice-make' : 'channel-make';
   const submitRef = useSaveShortcut({ dirty: renamed || reworded, busy: sending, enabled: editing !== undefined, press: false, save: saveEdit });
@@ -1692,6 +1700,10 @@ function ChannelDialog({
 
   async function saveEdit(): Promise<boolean> {
     if (!editing || !ok || sending) return false;
+    if (fault) {
+      setStatus(fault);
+      return false;
+    }
     setSending(true);
     setStatus('');
     try {
@@ -1709,6 +1721,10 @@ function ChannelDialog({
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (!ok || sending) return;
+    if (fault) {
+      setStatus(fault);
+      return;
+    }
     if (editing) {
       if (await saveEdit()) close();
       return;
@@ -1756,43 +1772,36 @@ function ChannelDialog({
             {editing ? `edit ${voice ? '' : '#'}${base.name}` : voice ? 'add a voice channel' : 'add a channel'}
           </h2>
         </div>
-        <Field id={`${id}-name`} label="name" hint={fault || 'letters, digits, _ and -. up to 32.'}>
-          <div className="relative">
-            <span aria-hidden className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-textTertiary">
-              {voice ? <RiVolumeUpLine size={14} className="block" /> : '#'}
-            </span>
-            <input
-              id={`${id}-name`}
-              value={name}
-              onChange={(e) =>
-                setName(
-                  e.target.value
-                    .toLowerCase()
-                    .replace(/[^a-z0-9_-]/g, '')
-                    .slice(0, 32)
-                )
-              }
-              maxLength={32}
-              autoComplete="off"
-              autoCapitalize="off"
-              spellCheck={false}
-              aria-describedby={`${id}-name-hint`}
-              aria-invalid={fault !== '' || undefined}
-              className={cn(INPUT, voice ? 'pl-8' : 'pl-7')}
-            />
-          </div>
-        </Field>
-        <Field id={`${id}-about`} label="about" hint={`optional. up to ${ABOUT_CAP} characters.`}>
-          <input
+        <div className="flex flex-col gap-2">
+          <PrefixField
+            id={`${id}-name`}
+            prefix="name"
+            lead={voice ? <RiVolumeUpLine size={14} className="block" /> : '#'}
+            value={name}
+            onChange={(e) =>
+              setName(
+                e.target.value
+                  .toLowerCase()
+                  .replace(/[^a-z0-9_-]/g, '')
+                  .slice(0, 32)
+              )
+            }
+            maxLength={32}
+            placeholder="letters, digits, _ and -"
+            autoComplete="off"
+            autoCapitalize="off"
+            spellCheck={false}
+          />
+          <PrefixField
             id={`${id}-about`}
+            prefix="about"
             value={about}
             onChange={(e) => setAbout(e.target.value)}
             maxLength={ABOUT_CAP}
+            placeholder="optional"
             autoComplete="off"
-            aria-describedby={`${id}-about-hint`}
-            className={INPUT}
           />
-        </Field>
+        </div>
         <TextNotice id={`${id}-status`} text={status} onClose={() => setStatus('')} />
         <div className="flex items-center justify-end gap-3">
           <button type="button" className="text-sm text-textTertiary" onClick={close}>
@@ -2921,6 +2930,9 @@ function NsfwTip() {
   );
 }
 
+const MEMBER_ACT =
+  'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-control border border-primaryStroke text-textTertiary transition-[color,border-color,transform] duration-100 hover:border-secondaryStroke hover:text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-primaryBlue active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100';
+
 function MembersSection({ server, room, me, run }: ManageProps & { me: string | null }) {
   const [handing, setHanding] = useState<string | null>(null);
   const members = room.roster ?? [];
@@ -2964,92 +2976,143 @@ function MembersSection({ server, room, me, run }: ManageProps & { me: string | 
           const removable = member.name !== me && (!member.owner || (room.owner && owners > 1));
           const handable = room.owner && !member.owner && member.name !== me;
           const quiet = timedOut(member);
-          const acts = handable || (removable && (room.perms.kick || room.perms.ban || (room.owner && member.owner)));
+          const kickable = room.perms.kick && removable;
+          const bannable = room.perms.ban && removable;
+          const unowned = room.owner && member.owner && removable;
+          const acts = kickable || bannable || unowned || handable;
+          const second = member.roles.length > 0 || offer.length > 0;
           return (
             <li
               key={member.name}
               data-member={member.name}
               data-owner={member.owner || undefined}
-              className="flex items-start gap-2 rounded-card border border-primaryStroke px-2 py-1.5"
+              className="flex flex-col gap-2 rounded-card border border-primaryStroke p-3"
             >
-              <Face name={member.name} version={member.avatar ?? null} className="h-8 w-8 shrink-0" />
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-semibold">{member.name}</span>
+              <div className="flex items-center gap-2">
+                <Face name={member.name} version={member.avatar ?? null} className="h-8 w-8 shrink-0" />
+                <div className="flex min-w-0 flex-1 items-center gap-2">
+                  <span className="truncate font-medium">{member.name}</span>
                   {member.owner && <OwnerMark name={ownerRoleOf(room)} words size={12} />}
-                  {member.roles.map((role) => (
-                    <span key={role.id} data-held={role.name} className="flex items-center text-xs" style={{ color: role.color }}>
-                      {role.name}
-                      {touch && reaches(room, permsOf(role.id)) && (
-                        <button
-                          type="button"
-                          className="ml-1 text-textTertiary hover:text-textPrimary"
-                          aria-label={`take ${role.name} from ${member.name}`}
-                          onClick={() => void run(() => api.takeRole(server, role.id, member.name))}
-                        >
-                          ×
-                        </button>
-                      )}
-                    </span>
-                  ))}
-                  <HoverMenu
-                    label={`give ${member.name} a role`}
-                    items={offer.map((role) => ({ key: role.id, label: role.name, color: role.color }))}
-                    onPick={(id) => void run(() => api.giveRole(server, id, member.name))}
-                    className="flex h-5 w-5 shrink-0 items-center justify-center rounded-control border border-transparent text-textTertiary hover:border-primaryStroke hover:text-textPrimary focus-visible:border-primaryBlue focus-visible:outline-none"
-                  >
-                    <RiAddLine aria-hidden size={14} />
-                  </HoverMenu>
                 </div>
                 {acts && (
-                  <div className="mt-1 flex flex-wrap items-center gap-2">
-                    {room.perms.kick && removable && (
-                      <button type="button" className="text-textTertiary" onClick={() => void run(() => api.kickMember(server, member.name))}>
-                        kick
-                      </button>
-                    )}
-                    {room.perms.kick &&
-                      removable &&
+                  <div data-acts className="flex shrink-0 items-center gap-1">
+                    {kickable &&
                       (quiet ? (
-                        <span data-timed-out className="flex items-center gap-2 text-decrease">
-                          timed out until {untilWords(member.timeout ?? 0)}
+                        <Tooltip content={`lift timeout · until ${untilWords(member.timeout ?? 0)}`}>
                           <button
                             id={`timeout-lift-${member.name}`}
                             type="button"
-                            className="text-textTertiary hover:text-textPrimary"
+                            data-timed-out
+                            aria-label={`lift ${member.name}'s timeout`}
+                            className={cn(MEMBER_ACT, 'border-decrease/50 text-decrease hover:border-decrease hover:text-decrease')}
                             onClick={() => void run(() => api.liftTimeout(server, member.name))}
                           >
-                            lift
+                            <RiTimerLine aria-hidden size={16} />
                           </button>
-                        </span>
+                        </Tooltip>
                       ) : (
-                        <HoverMenu
-                          label={`time ${member.name} out`}
-                          items={TIMEOUTS}
-                          onPick={(seconds) => void run(() => api.timeoutMember(server, member.name, Number(seconds)))}
-                          className="text-textTertiary hover:text-textPrimary focus-visible:text-primaryBlue focus-visible:outline-none"
-                        >
-                          time out
-                        </HoverMenu>
+                        <Tooltip content="time out">
+                          <HoverMenu
+                            label={`time ${member.name} out`}
+                            items={TIMEOUTS}
+                            onPick={(seconds) => void run(() => api.timeoutMember(server, member.name, Number(seconds)))}
+                            className={MEMBER_ACT}
+                          >
+                            <RiTimerLine aria-hidden size={16} />
+                          </HoverMenu>
+                        </Tooltip>
                       ))}
-                    {room.perms.ban && removable && (
-                      <button type="button" className="text-decrease" onClick={() => void run(() => api.banMember(server, member.name, ''))}>
-                        ban
-                      </button>
+                    {kickable && (
+                      <Tooltip content="kick">
+                        <button
+                          type="button"
+                          aria-label={`kick ${member.name}`}
+                          className={MEMBER_ACT}
+                          onClick={() => void run(() => api.kickMember(server, member.name))}
+                        >
+                          <RiLogoutBoxRLine aria-hidden size={16} />
+                        </button>
+                      </Tooltip>
                     )}
-                    {room.owner && member.owner && removable && (
-                      <button type="button" className="text-textTertiary" onClick={() => void run(() => api.revokeOwner(server, member.name))}>
-                        remove owner
-                      </button>
+                    {bannable && (
+                      <Tooltip content="ban">
+                        <button
+                          type="button"
+                          aria-label={`ban ${member.name}`}
+                          className={cn(MEMBER_ACT, 'text-decrease hover:border-decrease hover:text-decrease')}
+                          onClick={() => void run(() => api.banMember(server, member.name, ''))}
+                        >
+                          <RiForbidLine aria-hidden size={16} />
+                        </button>
+                      </Tooltip>
+                    )}
+                    {unowned && (
+                      <Tooltip content="remove owner">
+                        <button
+                          type="button"
+                          aria-label={`remove ${member.name} as owner`}
+                          className={MEMBER_ACT}
+                          onClick={() => void run(() => api.revokeOwner(server, member.name))}
+                        >
+                          <RiUserUnfollowLine aria-hidden size={16} />
+                        </button>
+                      </Tooltip>
                     )}
                     {handable && (
-                      <button id={`transfer-owner-${member.name}`} type="button" className="text-textTertiary" onClick={() => setHanding(member.name)}>
-                        transfer ownership
-                      </button>
+                      <Tooltip content="transfer ownership">
+                        <button
+                          id={`transfer-owner-${member.name}`}
+                          type="button"
+                          aria-label={`transfer ownership to ${member.name}`}
+                          className={MEMBER_ACT}
+                          onClick={() => setHanding(member.name)}
+                        >
+                          <RiVipCrownLine aria-hidden size={16} />
+                        </button>
+                      </Tooltip>
                     )}
                   </div>
                 )}
               </div>
+              {second && (
+                <div data-roles className="flex flex-wrap items-center gap-1.5 pl-10">
+                  {member.roles.map((role) => (
+                    <span
+                      key={role.id}
+                      data-held={role.name}
+                      className="inline-flex h-6 max-w-full items-center gap-1.5 rounded-control border border-primaryStroke px-2 text-xs font-medium text-textPrimary"
+                    >
+                      {role.color && <span aria-hidden className="h-2 w-2 shrink-0 rounded-cell" style={{ backgroundColor: role.color }} />}
+                      <span className="truncate">{role.name}</span>
+                      {touch && reaches(room, permsOf(role.id)) && (
+                        <Tooltip content="remove role">
+                          <button
+                            type="button"
+                            data-icon14
+                            className="-mr-1 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-control text-textTertiary transition-[color,transform] duration-100 hover:text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-primaryBlue active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
+                            aria-label={`take ${role.name} from ${member.name}`}
+                            onClick={() => void run(() => api.takeRole(server, role.id, member.name))}
+                          >
+                            <RiCloseLine aria-hidden size={12} />
+                          </button>
+                        </Tooltip>
+                      )}
+                    </span>
+                  ))}
+                  {offer.length > 0 && (
+                    <Tooltip content="add role">
+                      <HoverMenu
+                        label={`give ${member.name} a role`}
+                        items={offer.map((role) => ({ key: role.id, label: role.name, color: role.color }))}
+                        onPick={(id) => void run(() => api.giveRole(server, id, member.name))}
+                        className={cn(MEMBER_ACT, 'h-6 w-6')}
+                      >
+                        <RiAddLine aria-hidden size={14} />
+                      </HoverMenu>
+                    </Tooltip>
+                  )}
+                </div>
+              )}
             </li>
           );
         })}
@@ -4124,4 +4187,4 @@ const SWATCHES: string[] = COLORS.slice(0, 3).map((color) => color.toLowerCase()
 const SWATCH = 'h-[30px] w-[30px] shrink-0 rounded-control border-2';
 const SWATCH_ON = 'border-textPrimary outline outline-2 -outline-offset-4 outline-background';
 
-const ALL_PERMS: RolePerms = { appearance: true, roles: true, channels: true, kick: true, ban: true, emotes: true };
+const ALL_PERMS: RolePerms = { appearance: true, roles: true, channels: true, kick: true, ban: true, emotes: true, filter: true };
