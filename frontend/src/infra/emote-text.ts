@@ -41,6 +41,13 @@ export interface GroupEmote {
   at: number;
 }
 
+export const EMOTE_SIDE = 256;
+
+export function emoteNativeSize(width: number, height: number): { width: number; height: number } | null {
+  if (!(width > 0) || !(height > 0) || Math.max(width, height) >= EMOTE_SIDE) return null;
+  return { width, height };
+}
+
 export const EMOTE_NAME = /^[a-z0-9_]{2,32}$/;
 export const EMOTE_NAME_RULE = '2 to 32 of a-z 0-9 _';
 export const MAX_EMOTES = 50;

@@ -35,8 +35,8 @@ and the verified mark). See docs/accounts.md.
 owner or a role with the emotes power. `add emote` picks a file, and the crop dialog takes it
 from there: a square over the picture (dragged, its corners pulled, the slider and the wheel to
 zoom), the name under it, and `save` sends both, the dialog staying up to say a refusal. The
-list is each emote's picture, `:name:`, who put it up, and a rename and a delete; the count
-against the cap over it. A change reads the login's own emotes again (`loadMyEmotes`), so the
+grid is each emote's picture with its `:name:` on a bar shown on hover; a click opens the big
+view (`#emote-view`) with who put it up, and a rename and a delete for a manager. A change reads the login's own emotes again (`loadMyEmotes`), so the
 composer's list and the picker have it at once.
 
 ## `frontend/src/app/explore/ExplorePage.tsx`
