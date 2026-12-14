@@ -20,7 +20,7 @@ export function Switch({ id, checked, onChange, label, disabled, className }: Sw
       disabled={disabled}
       onClick={() => onChange(!checked)}
       className={cn(
-        'relative h-5 w-9 shrink-0 rounded-control border border-primaryStroke transition-colors duration-150 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue disabled:opacity-40',
+        'relative h-5 w-9 shrink-0 rounded-control border border-primaryStroke transition-colors duration-150 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue disabled:cursor-not-allowed disabled:opacity-40',
         checked ? 'bg-primaryBlue' : 'bg-background',
         className
       )}
