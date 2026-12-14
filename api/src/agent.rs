@@ -111,6 +111,8 @@ pub(crate) struct Host {
     pub(crate) disk: Vec<Disk>,
     pub(crate) net: Option<Net>,
     pub(crate) pressure: Pressure,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) sensors: Option<crate::sensors::Sensors>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -472,6 +474,7 @@ struct HostRaw {
     cpu: Option<CpuTimes>,
     net: Option<(String, u64, u64)>,
     psi: [Option<u64>; 3],
+    throttles: Option<u64>,
 }
 
 #[derive(Clone, Copy)]
@@ -504,6 +507,7 @@ struct Config {
     every: Duration,
     keep: usize,
     proc_dir: PathBuf,
+    sys_dir: PathBuf,
     socket: String,
     disk_path: Option<PathBuf>,
     iface: Option<String>,
@@ -701,8 +705,10 @@ fn read_host(cfg: &Config, info: &DockerInfo, prev: Option<&HostRaw>, problems: 
         _ => None,
     };
     h.pressure = Pressure { cpu: stall(0), memory: stall(1), io: stall(2) };
+    h.sensors = crate::sensors::read(&cfg.sys_dir, prev.and_then(|p| p.throttles));
+    let throttles = h.sensors.as_ref().and_then(|s| s.throttles);
 
-    (h, HostRaw { at: now, cpu, net, psi })
+    (h, HostRaw { at: now, cpu, net, psi, throttles })
 }
 
 fn host_net(iface: Option<String>, route: Option<String>, dev: Option<String>) -> Option<(String, u64, u64)> {
@@ -1105,6 +1111,7 @@ fn config() -> Config {
         every: Duration::from_secs(env_num("SAMPLE_EVERY_SECS", 15)),
         keep: env_num("KEEP_SAMPLES", 240),
         proc_dir,
+        sys_dir: env::var("HOST_SYS").ok().filter(|p| !p.trim().is_empty()).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/sys")),
         socket: env::var("DOCKER_SOCKET").ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "/var/run/docker.sock".into()),
         disk_path: Some(env::var("DISK_PATH").ok().filter(|p| !p.trim().is_empty()).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"))),
         iface: env::var("NET_IFACE").ok().map(|i| i.trim().to_owned()).filter(|i| !i.is_empty()),
@@ -1122,6 +1129,10 @@ pub async fn run() -> anyhow::Result<()> {
         cfg.proc_dir.display(),
         cfg.socket
     );
+    match crate::sensors::read(&cfg.sys_dir, None) {
+        Some(s) => log::info!("agent: hardware sensors from {} (cpu temp from {})", cfg.sys_dir.display(), s.cpu_from.as_deref().unwrap_or("nothing")),
+        None => log::info!("agent: no hardware sensors under {}, so none from this box", cfg.sys_dir.display()),
+    }
     let sources = crate::timings::Collector::from_env().sources();
     if sources.is_empty() {
         log::info!("agent: no TIMINGS_FROM, so no endpoint timings from this box");
