@@ -45,8 +45,11 @@ pub fn sanitize_html(raw: &str) -> String {
             }
         }
         let ch = raw[i..].chars().next().unwrap();
-        for c in ch.escape_default() {
-            out.push(c as char);
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            _ => out.push(ch),
         }
         i += ch.len_utf8();
     }

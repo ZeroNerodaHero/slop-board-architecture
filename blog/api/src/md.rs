@@ -25,6 +25,17 @@ mod tests {
     }
 
     #[test]
+    fn text_keeps_newlines_quotes_and_unicode() {
+        let got = render("# hi\n\nit's \"caf\u{e9}\" \u{1f600}\n\n~~~\na\nb\n~~~");
+        assert!(!got.contains('\\'));
+        assert!(got.contains("<h1>hi</h1>\n"));
+        assert!(got.contains("it's"));
+        assert!(got.contains("caf\u{e9}"));
+        assert!(got.contains("\u{1f600}"));
+        assert!(got.contains("a\nb"));
+    }
+
+    #[test]
     fn script_is_escaped_or_dropped() {
         let got = render("<script>alert(1)</script>\n\n# hi");
         assert!(!got.contains("<script"));
