@@ -1,30 +1,49 @@
+import { SHIELD_REMEMBER } from './flags.ts';
+
 const DB = 'shield';
-const VERSION = 1;
-export const STORES = ['self', 'peers', 'groupKeys', 'cache', 'seen', 'media'] as const;
-type Store = (typeof STORES)[number];
+export const BASE_STORES = ['self', 'peers', 'groupKeys', 'cache', 'seen', 'media'] as const;
+export const STORES = [...BASE_STORES, 'device'] as const;
+export type Store = (typeof STORES)[number];
+
+export const neededStores = (remember: boolean): readonly Store[] => (remember ? STORES : BASE_STORES);
+
+export const missingStores = (have: Iterable<string>, remember: boolean): Store[] => {
+  const got = new Set(have);
+  return neededStores(remember).filter((name) => !got.has(name));
+};
+
+export const nextVersion = (current: number, have: Iterable<string>, remember: boolean): number | null => (missingStores(have, remember).length ? current + 1 : null);
 
 let opened: Promise<IDBDatabase> | null = null;
 
+const request = (version?: number): Promise<IDBDatabase> =>
+  new Promise<IDBDatabase>((resolve, reject) => {
+    const req = version === undefined ? indexedDB.open(DB) : indexedDB.open(DB, version);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      for (const name of missingStores(db.objectStoreNames, SHIELD_REMEMBER)) db.createObjectStore(name);
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error ?? new Error('indexeddb failed'));
+  });
+
+const watch = (db: IDBDatabase): IDBDatabase => {
+  db.onversionchange = () => {
+    db.close();
+    opened = null;
+  };
+  return db;
+};
+
 function open(): Promise<IDBDatabase> {
-  opened ??= new Promise<IDBDatabase>((resolve, reject) => {
-    if (typeof indexedDB === 'undefined') {
-      reject(new Error('no indexeddb here'));
-      return;
-    }
-    const request = indexedDB.open(DB, VERSION);
-    request.onupgradeneeded = () => {
-      const db = request.result;
-      for (const name of STORES) if (!db.objectStoreNames.contains(name)) db.createObjectStore(name);
-    };
-    request.onsuccess = () => {
-      request.result.onversionchange = () => {
-        request.result.close();
-        opened = null;
-      };
-      resolve(request.result);
-    };
-    request.onerror = () => reject(request.error ?? new Error('indexeddb failed'));
-  }).catch((err: unknown) => {
+  opened ??= (async () => {
+    if (typeof indexedDB === 'undefined') throw new Error('no indexeddb here');
+    const db = await request();
+    const bump = nextVersion(db.version, db.objectStoreNames, SHIELD_REMEMBER);
+    if (bump === null) return watch(db);
+    db.close();
+    return watch(await request(bump));
+  })().catch((err: unknown) => {
     opened = null;
     throw err;
   });
@@ -55,12 +74,13 @@ export const wipe = async (): Promise<void> => {
       if (!known.some((d) => d.name === DB)) return;
     }
     const db = await open();
+    const names = [...db.objectStoreNames];
+    if (!names.length) return;
     await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction([...STORES], 'readwrite');
-      for (const name of STORES) tx.objectStore(name).clear();
+      const tx = db.transaction(names, 'readwrite');
+      for (const name of names) tx.objectStore(name).clear();
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error ?? new Error('indexeddb failed'));
     });
-  } catch {
-  }
+  } catch {}
 };
