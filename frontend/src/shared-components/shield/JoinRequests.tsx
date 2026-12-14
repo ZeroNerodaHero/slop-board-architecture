@@ -5,8 +5,9 @@ import { approveJoin, joinTickAtom } from '@/infra/atoms/shield-group-atoms';
 import { groupApi, type JoinRequest } from '@/infra/shield/group-api';
 import { Button } from '@/shared-components/Button';
 import { Face } from '@/shared-components/Face';
+import { AltChip, IpBannedChip } from '@/shared-components/FlagChip';
 
-export function JoinRequests({ server, run }: { server: string; run: (work: () => Promise<unknown>) => Promise<void> }) {
+export function JoinRequests({ server, sealed = true, run }: { server: string; sealed?: boolean; run: (work: () => Promise<unknown>) => Promise<void> }) {
   const tick = useAtomValue(joinTickAtom);
   const [asks, setAsks] = useState<JoinRequest[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -44,7 +45,9 @@ export function JoinRequests({ server, run }: { server: string; run: (work: () =
             <Face name={ask.name} version={ask.avatar} className="h-8 w-8 shrink-0" />
             <div className="min-w-0 flex-1">
               <span className="font-semibold">{ask.name}</span>
-              {!ask.kid && <span className="ml-2 text-xs text-textTertiary">no keys yet</span>}
+              {sealed && !ask.kid && <span className="ml-2 text-xs text-textTertiary">no keys yet</span>}
+              {ask.ip_banned && <IpBannedChip id={`request-ip-banned-${ask.name}`} className="ml-2" />}
+              {ask.possible_alt && <AltChip id={`request-alt-${ask.name}`} className="ml-2" />}
               {ask.note && <p className="whitespace-pre-wrap break-words text-textSecondary">{ask.note}</p>}
               <div className="mt-1 flex flex-wrap items-center gap-2">
                 <Button
@@ -54,6 +57,10 @@ export function JoinRequests({ server, run }: { server: string; run: (work: () =
                   disabled={busy !== null}
                   onClick={() =>
                     handle(ask.name, async () => {
+                      if (!sealed) {
+                        await groupApi.approve(server, ask.name, []);
+                        return;
+                      }
                       const failed = await approveJoin(server, ask.name, ask.kid);
                       if (failed) throw new Error(failed);
                     })

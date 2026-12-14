@@ -897,6 +897,7 @@ pub(crate) async fn finish(s: &AppState, slug: &str, q: CallbackQuery, headers: 
             return hand_off(s, desktop, HandoffKind::Login { user_id: account.id }, p).await;
         }
         let token = auth::open_login(&s.db, &account).await?;
+        crate::ip_bans::seen(&s.db, &s.redis, account.id, &auth::client_ip(headers));
         log::info!("{}: logged in with {}", account.name, p.slug());
         let [a, b] = gone_state();
         return Ok(redirect_with(&page_url("done", p.slug()), &[a, b, auth::set_cookie(&token)]));
@@ -962,6 +963,7 @@ async fn handoff(State(s): State<AppState>, headers: HeaderMap, body: Result<Jso
             let Some((id, name)) = row else { return Err(handoff_gone()) };
             let account = Account { id, name };
             let token = auth::open_login(&s.db, &account).await?;
+            crate::ip_bans::seen(&s.db, &s.redis, account.id, &auth::client_ip(&headers));
             log::info!("{}: logged in with {} in the app", account.name, p.slug());
             Ok(with_cookies(Json(json!({ "next": "done" })).into_response(), &[auth::set_cookie(&token)]))
         }
@@ -1023,6 +1025,7 @@ async fn signup_finish(State(s): State<AppState>, headers: HeaderMap, body: Resu
     let _: () = redis::cmd("DEL").arg(signup_key(&token)).query_async(&mut s.redis.clone()).await?;
     let me = Account { id, name };
     let login = auth::open_login(&s.db, &me).await?;
+    crate::ip_bans::seen(&s.db, &s.redis, me.id, &auth::client_ip(&headers));
     log::info!("{}: signed up with {}", me.name, p.slug());
     let mut res = (StatusCode::CREATED, Json(json!({ "id": me.id, "name": me.name }))).into_response();
     for c in [auth::set_cookie(&login), gone_cookie(SIGNUP_COOKIE)] {

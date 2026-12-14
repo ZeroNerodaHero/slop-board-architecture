@@ -1295,6 +1295,9 @@ async fn handle(s: ChatState, name: String, server: Option<String>, ip: String, 
                     let _ = send(&mut socket, &why.frame()).await;
                     continue;
                 }
+                if let Some(id) = w.user_id {
+                    crate::ip_bans::seen(&s.db, &s.redis, id, &ip);
+                }
             }
         }
     }
@@ -2471,6 +2474,9 @@ async fn handle_server(s: ChatState, server: String, ip: String, headers: Header
                         if let Err(why) = accept(&s, &room, Some(&server), w, &text, &images, (video.as_deref(), audio.as_deref()), reply.as_deref()).await {
                             let _ = send(&mut socket, &why.frame()).await;
                             continue;
+                        }
+                        if let Some(id) = w.user_id {
+                            crate::ip_bans::seen(&s.db, &s.redis, id, &ip);
                         }
                     }
                     _ => {}

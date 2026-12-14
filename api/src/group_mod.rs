@@ -458,7 +458,11 @@ pub(crate) async fn room(State(s): State<AppState>, Path(group): Path<String>, Q
     let voice = if sees { voice_in(&s, &group, &seen).await } else { json!({}) };
     let first = page_of(q.roster, None, None)?;
     let (roster, roster_next, holders) = if sees {
-        let (list, next) = members_of(&s.db, &group, &member_order, first.as_ref()).await?;
+        let (mut list, next) = members_of(&s.db, &group, &member_order, first.as_ref()).await?;
+        if powers & MODERATE != 0 {
+            let names: Vec<String> = list.iter().filter_map(|m| m["name"].as_str().map(str::to_owned)).collect();
+            crate::ip_bans::flag_alts(&mut list, &crate::ip_bans::possible_alts(&s.db, &group, &names).await?);
+        }
         (Some(list), next, Some(holders_of(&s.db, &group).await?))
     } else {
         (None, None, None)
@@ -1291,12 +1295,23 @@ async fn list_members(State(s): State<AppState>, Path(group): Path<String>, Quer
     let (public, adult, order): (bool, bool, String) =
         sqlx::query_as("SELECT public, adult_content, member_order FROM groups WHERE name = $1").bind(&group).fetch_one(&s.db).await?;
     if !crate::moderate::roster_public(public, adult) {
-        let who = me.ok_or_else(login)?;
+        let who = me.as_ref().ok_or_else(login)?;
         if !groups::member(&s.db, who.id, &group).await? && !s.admins.iter().any(|a| a.id == who.id) {
             return Err(ApiError::new(StatusCode::FORBIDDEN, "join the group first"));
         }
     }
-    let (members, next) = members_of(&s.db, &group, &order, page.as_ref()).await?;
+    let (mut members, next) = members_of(&s.db, &group, &order, page.as_ref()).await?;
+    let moderates = match &me {
+        Some(who) => allows(&s, who.id, &group, MODERATE).await?,
+        None => false,
+    };
+    let alts = if moderates {
+        let names: Vec<String> = members.iter().filter_map(|m| m["name"].as_str().map(str::to_owned)).collect();
+        crate::ip_bans::possible_alts(&s.db, &group, &names).await?
+    } else {
+        Default::default()
+    };
+    crate::ip_bans::flag_alts(&mut members, &alts);
     Ok(Json(match page {
         Some(_) => json!({ "members": members, "next": next }),
         None => Value::Array(members),
@@ -1493,6 +1508,7 @@ pub(crate) async fn put_ban(
     drop_roles(db, group, user).await?;
     let (_, rotate) = crate::shield_groups::remove(db, user, group).await?;
     sqlx::query("DELETE FROM group_join_requests WHERE group_name = $1 AND user_id = $2").bind(group).bind(user).execute(db).await?;
+    let mut tx = db.begin().await?;
     sqlx::query(
         "INSERT INTO bans (group_name, user_id, by_id, reason) VALUES ($1, $2, $3, $4)
          ON CONFLICT (group_name, user_id) DO UPDATE SET by_id = $3, reason = $4, banned_at = now()",
@@ -1501,8 +1517,10 @@ pub(crate) async fn put_ban(
     .bind(user)
     .bind(by)
     .bind(reason)
-    .execute(db)
+    .execute(&mut *tx)
     .await?;
+    crate::ip_bans::ban_nets(&mut tx, group, user, by).await?;
+    tx.commit().await?;
     let members = groups::member_count(db, group).await?;
     let mut r = redis.clone();
     crate::presence::publish_group(&mut r, group, "banned", &json!({ "who": name, "reason": reason, "members": members })).await;
@@ -1543,12 +1561,14 @@ async fn bans_page(db: &sqlx::PgPool, group: &str, page: &mod_pages::Page) -> Re
     .fetch_one(db)
     .await?;
     let next = mod_pages::cut(&mut rows, page.limit, |r| mod_pages::Cursor::of(r.3, r.5.to_string()));
-    let items = rows
+    let names: Vec<String> = rows.iter().map(|r| r.0.clone()).collect();
+    let mut items: Vec<Value> = rows
         .into_iter()
         .map(|(name, avatar, reason, banned_at, by, _)| {
             json!({ "name": name, "avatar": avatar, "reason": reason, "banned_at": banned_at.timestamp(), "by": by })
         })
         .collect();
+    crate::ip_bans::flag_alts(&mut items, &crate::ip_bans::possible_alts(db, group, &names).await?);
     Ok(mod_pages::reply(items, next, total))
 }
 
@@ -1566,7 +1586,10 @@ async fn unban(State(s): State<AppState>, Path((group, name)): Path<(String, Str
     need(&s, who.id, &group, BAN).await?;
     let name = name.trim().to_lowercase();
     let user = account(&s.db, &name).await?;
-    let lifted = sqlx::query("DELETE FROM bans WHERE group_name = $1 AND user_id = $2").bind(&group).bind(user).execute(&s.db).await?;
+    let mut tx = s.db.begin().await?;
+    let lifted = sqlx::query("DELETE FROM bans WHERE group_name = $1 AND user_id = $2").bind(&group).bind(user).execute(&mut *tx).await?;
+    crate::ip_bans::lift(&mut tx, &group, user, &who.name).await?;
+    tx.commit().await?;
     if lifted.rows_affected() > 0 {
         groups::tell(&s, &group, "unbanned", json!({ "who": name })).await;
     }

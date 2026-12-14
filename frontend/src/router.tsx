@@ -23,6 +23,7 @@ import { cleanName } from '@/infra/names';
 import { loadActivePage, loadHomePage, loadServerPage, loadWatchPage } from '@/infra/prefetch';
 import { trackScroll, useScrollMemory } from '@/infra/scroll-memory';
 import { trackWatchOrigins } from '@/infra/watch-origin';
+import { IpBannedDialog } from '@/shared-components/IpBannedDialog';
 import { MiniPlayer } from '@/shared-components/MiniPlayer';
 import { UpdateBanner } from '@/shared-components/UpdateBanner';
 import { UserPanel } from '@/shared-components/UserPanel';
@@ -193,6 +194,7 @@ function Shell() {
         <VoicePipWhenUsed />
         <CallRingWhenUsed />
         <ShieldUnlockWhenUsed />
+        <IpBannedDialog />
         <InspectorWhenUsed />
         <TimingsWhenUsed />
         <QualityWhenUsed />

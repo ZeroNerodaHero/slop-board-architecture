@@ -1071,7 +1071,11 @@ impl Conn {
         if let Err(wait) = self.s.limiter.take(&sp.speaker, &r.room).await {
             return Err((chat::SLOW_DOWN, Some((wait.as_secs_f64() * 1000.0).ceil() as u64)));
         }
-        chat::accept(&self.s, &r.room, r.server.as_deref(), &sp.who, &text, &images, (video.as_deref(), audio.as_deref()), reply.as_deref()).await.map_err(|why| why.parts())
+        let said = chat::accept(&self.s, &r.room, r.server.as_deref(), &sp.who, &text, &images, (video.as_deref(), audio.as_deref()), reply.as_deref()).await.map_err(|why| why.parts())?;
+        if let Some(id) = sp.who.user_id {
+            crate::ip_bans::seen(&self.s.db, &self.s.redis, id, &self.ip);
+        }
+        Ok(said)
     }
 
     async fn react(&mut self, topic: &str, id: &str, emoji: &str, on: bool) -> Result<(), (&'static str, Option<u64>)> {

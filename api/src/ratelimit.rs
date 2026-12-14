@@ -112,7 +112,7 @@ fn is_moderation(method: &Method, path: &str) -> bool {
     match rest {
         "" => method == Method::DELETE,
         "/join" | "/leave" => false,
-        "/shield/epochs" | "/shield/rotation/claim" | "/shield/wraps" | "/join-requests/mine" | "/invites/share" => false,
+        "/shield/epochs" | "/shield/rotation/claim" | "/shield/wraps" | "/join-requests/mine" | "/invites/share" | "/ip-appeal" => false,
         "/channels/{channel}/sealed" | "/channels/{channel}/sealed/{id}/react" => false,
         r if r.ends_with("/read") || r.ends_with("/mute") => false,
         r if r.starts_with("/voice/") => false,
@@ -495,6 +495,7 @@ mod tests {
         assert_eq!(api_rule(&post, "/api/groups/{group}/join-requests/{name}/approve"), MODERATE);
         assert_eq!(api_rule(&post, "/api/groups/{group}/join-requests/{name}/deny"), MODERATE);
         assert_eq!(api_rule(&del, "/api/groups/{group}/join-requests/mine"), WRITE);
+        assert_eq!(api_rule(&post, "/api/groups/{group}/ip-appeal"), WRITE);
         assert_eq!(api_rule(&post, "/api/groups/{group}/channels/{channel}/sealed"), WRITE);
         assert_eq!(api_rule(&get, "/api/groups/{group}/channels/{channel}/sealed"), READ);
         assert_eq!(api_rule(&put, "/api/groups/{group}/channels/{channel}/sealed/{id}/react"), WRITE);

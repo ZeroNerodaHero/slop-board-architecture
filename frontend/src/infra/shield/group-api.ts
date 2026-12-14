@@ -49,7 +49,16 @@ export type GroupInvite = {
 
 export type InvitePreview = { group: string; title: string | null; icon: number | null; members: number; auto_approve: boolean };
 
-export type JoinRequest = { name: string; avatar: number | null; requested_at: number; invite: string | null; kid: string | null; note: string };
+export type JoinRequest = {
+  name: string;
+  avatar: number | null;
+  requested_at: number;
+  invite: string | null;
+  kid: string | null;
+  note: string;
+  ip_banned?: boolean;
+  possible_alt?: boolean;
+};
 
 const g = (group: string) => `/api/groups/${encodeURIComponent(group)}`;
 const c = (group: string, channel: string) => `${g(group)}/channels/${encodeURIComponent(channel)}`;

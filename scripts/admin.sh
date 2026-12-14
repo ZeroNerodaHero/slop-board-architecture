@@ -139,6 +139,17 @@ SQL
   else
     note "no admin_accounts table yet (migration 0045): only the env login works until the api applies it"
   fi
+  if [ "$("${DOCKER[@]}" exec -i "$DB_CONTAINER" psql -q -X -At -U stream -d stream -c "SELECT to_regclass('public.group_ip_bans') IS NOT NULL")" = t ]; then
+    "${DOCKER[@]}" exec -i "$DB_CONTAINER" psql -q -X -v ON_ERROR_STOP=1 -U stream -d stream <<SQL
+GRANT SELECT ON group_ip_bans, ip_allow, ip_block_log, account_nets TO admin_ro;
+GRANT SELECT, INSERT, UPDATE ON ip_allow TO admin_rw;
+GRANT SELECT (id, group_name, user_id, lifted_at) ON group_ip_bans TO admin_rw;
+GRANT UPDATE (lifted_at, lifted_by) ON group_ip_bans TO admin_rw;
+GRANT USAGE ON SEQUENCE ip_allow_id_seq TO admin_rw;
+SQL
+  else
+    note "no group_ip_bans table yet (migration 0059): the ip ban panels fail until the main api applies it, then run ./scripts/deploy.sh admin role (docs/ip-bans-and-vpn.md)"
+  fi
   note "admin_ro reads only what the admin site shows; admin_rw sets streamers.groups_cap and accounts with their levels"
 }
 

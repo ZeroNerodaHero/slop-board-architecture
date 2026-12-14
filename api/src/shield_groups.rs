@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use axum::extract::rejection::{JsonRejection, QueryRejection};
 use axum::extract::{Path, Query, State};
-use axum::http::{header, HeaderValue, StatusCode};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
@@ -769,7 +769,7 @@ pub(crate) async fn refuse_public(db: &PgPool, group: &str, public: bool) -> Res
     Ok(())
 }
 
-async fn tell_keepers(s: &AppState, group: &str, what: &str, data: Value, also: Option<&str>) {
+pub(crate) async fn tell_keepers(s: &AppState, group: &str, what: &str, data: Value, also: Option<&str>) {
     let mut to = keepers_and_owners(&s.db, group).await.unwrap_or_default();
     if let Some(also) = also {
         to.push(also.to_owned());
@@ -825,7 +825,7 @@ pub(crate) enum Redeemed {
     Pending,
 }
 
-pub(crate) async fn redeem_core(db: &PgPool, code: &str, me: &Account) -> Result<(String, Redeemed), Fail> {
+pub(crate) async fn redeem_core(db: &PgPool, code: &str, me: &Account, ip: &str) -> Result<(String, Redeemed), Fail> {
     if !valid_code(code) {
         return Err(err(StatusCode::NOT_FOUND, NO_INVITE));
     }
@@ -840,6 +840,7 @@ pub(crate) async fn redeem_core(db: &PgPool, code: &str, me: &Account) -> Result
     if crate::group_mod::banned(db, me.id, &group).await? {
         return Err(err(StatusCode::FORBIDDEN, "you are banned"));
     }
+    crate::ip_bans::gate(db, &group, me.id, ip, "invite").await?;
     if at_cap(db, me.id).await? {
         return Err(Fail::Api(ApiError::new(StatusCode::CONFLICT, format!("you can be in up to {} groups", groups::GROUPS_PER_MEMBER)).code("group_limit")));
     }
@@ -876,15 +877,15 @@ pub(crate) async fn approve_core(db: &PgPool, group: &str, me: Uuid, name: &str,
     if !standing(db, me, group).await?.keeps() {
         return Err(err(StatusCode::FORBIDDEN, "only an owner or keeper approves"));
     }
-    let row: Option<(Uuid, Option<Vec<u8>>)> = sqlx::query_as(
-        "SELECT r.user_id, k.kid FROM group_join_requests r JOIN streamers s ON s.id = r.user_id
+    let row: Option<(Uuid, Option<Vec<u8>>, bool)> = sqlx::query_as(
+        "SELECT r.user_id, k.kid, r.ip_banned FROM group_join_requests r JOIN streamers s ON s.id = r.user_id
          LEFT JOIN shield_keys k ON k.user_id = r.user_id WHERE r.group_name = $1 AND s.name = $2",
     )
     .bind(group)
     .bind(name)
     .fetch_optional(db)
     .await?;
-    let Some((user, kid)) = row else { return Err(err(StatusCode::NOT_FOUND, "no such request")) };
+    let Some((user, kid, ip_banned)) = row else { return Err(err(StatusCode::NOT_FOUND, "no such request")) };
     if crate::group_mod::banned(db, user, group).await? {
         sqlx::query("DELETE FROM group_join_requests WHERE group_name = $1 AND user_id = $2").bind(group).bind(user).execute(db).await?;
         return Err(err(StatusCode::FORBIDDEN, "they are banned"));
@@ -908,9 +909,37 @@ pub(crate) async fn approve_core(db: &PgPool, group: &str, me: Uuid, name: &str,
     groups::add_member(db, user, name, group).await?;
     let mut tx = db.begin().await?;
     insert_wraps(&mut tx, group, &wraps).await?;
+    if ip_banned {
+        crate::ip_bans::exempt(&mut tx, group, user, me).await?;
+    }
     sqlx::query("DELETE FROM group_join_requests WHERE group_name = $1 AND user_id = $2").bind(group).bind(user).execute(&mut *tx).await?;
     tx.commit().await?;
     Ok((user, wraps.len()))
+}
+
+pub(crate) async fn approve_open(db: &PgPool, group: &str, me: Uuid, name: &str) -> Result<Uuid, Fail> {
+    let row: Option<Uuid> = sqlx::query_scalar(
+        "SELECT r.user_id FROM group_join_requests r JOIN streamers s ON s.id = r.user_id
+         WHERE r.group_name = $1 AND s.name = $2 AND r.ip_banned",
+    )
+    .bind(group)
+    .bind(name)
+    .fetch_optional(db)
+    .await?;
+    let Some(user) = row else { return Err(err(StatusCode::NOT_FOUND, "no such request")) };
+    if crate::group_mod::banned(db, user, group).await? {
+        sqlx::query("DELETE FROM group_join_requests WHERE group_name = $1 AND user_id = $2").bind(group).bind(user).execute(db).await?;
+        return Err(err(StatusCode::FORBIDDEN, "they are banned"));
+    }
+    if at_cap(db, user).await? {
+        return Err(Fail::Api(ApiError::new(StatusCode::CONFLICT, format!("they can be in up to {} groups", groups::GROUPS_PER_MEMBER)).code("group_limit")));
+    }
+    let mut tx = db.begin().await?;
+    crate::ip_bans::exempt(&mut tx, group, user, me).await?;
+    sqlx::query("DELETE FROM group_join_requests WHERE group_name = $1 AND user_id = $2").bind(group).bind(user).execute(&mut *tx).await?;
+    tx.commit().await?;
+    groups::add_member(db, user, name, group).await?;
+    Ok(user)
 }
 
 fn ms(at: chrono::DateTime<chrono::Utc>) -> i64 {
@@ -1271,11 +1300,11 @@ struct NoteBody {
     note: String,
 }
 
-async fn redeem(State(s): State<AppState>, Path(code): Path<String>, Me(me): Me, body: Result<Json<NoteBody>, JsonRejection>) -> Done {
+async fn redeem(State(s): State<AppState>, Path(code): Path<String>, Me(me): Me, headers: HeaderMap, body: Result<Json<NoteBody>, JsonRejection>) -> Done {
     let me = flagged(&s, me)?;
     let note = body.map(|Json(b)| b.note).unwrap_or_default();
     crate::auth::limit(&s, &format!("rl:invite:{}", me.id), HOUR_SECS, INVITES_PER_HOUR, "too many invites").await?;
-    let (group, how) = redeem_core(&s.db, code.trim(), &me).await?;
+    let (group, how) = redeem_core(&s.db, code.trim(), &me, &crate::auth::client_ip(&headers)).await?;
     match how {
         Redeemed::Joined => {
             let members = groups::member_count(&s.db, &group).await?;
@@ -1299,29 +1328,53 @@ async fn redeem(State(s): State<AppState>, Path(code): Path<String>, Me(me): Me,
     }
 }
 
-type RequestRow = (String, Option<i64>, chrono::DateTime<chrono::Utc>, Option<String>, Option<Vec<u8>>, String);
+type RequestRow = (String, Option<i64>, chrono::DateTime<chrono::Utc>, Option<String>, Option<Vec<u8>>, String, bool);
+
+async fn asks_of(s: &AppState, me: Option<Account>, raw: &str) -> Result<(Account, String, bool), Fail> {
+    let group = group_arg(s, raw).await?;
+    if shielded(&s.db, &group).await?.is_some() {
+        let (me, group) = keeper_of(s, me, &group).await?;
+        return Ok((me, group, true));
+    }
+    let me = login(me)?;
+    crate::group_mod::need(s, me.id, &group, crate::group_mod::BAN).await?;
+    Ok((me, group, false))
+}
 
 async fn join_requests(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me) -> Done {
-    let (_, group) = keeper_of(&s, me, &group).await?;
+    let (_, group, sealed) = asks_of(&s, me, &group).await?;
     let rows: Vec<RequestRow> = sqlx::query_as(
-        "SELECT s.name, (EXTRACT(EPOCH FROM s.avatar_at))::bigint, r.requested_at, r.invite_code, k.kid, r.note
+        "SELECT s.name, (EXTRACT(EPOCH FROM s.avatar_at))::bigint, r.requested_at, r.invite_code, k.kid, r.note, r.ip_banned
          FROM group_join_requests r JOIN streamers s ON s.id = r.user_id LEFT JOIN shield_keys k ON k.user_id = r.user_id
-         WHERE r.group_name = $1 ORDER BY r.requested_at LIMIT 200",
+         WHERE r.group_name = $1 AND ($2 OR r.ip_banned) ORDER BY r.requested_at LIMIT 200",
     )
     .bind(&group)
+    .bind(sealed)
     .fetch_all(&s.db)
     .await?;
-    ok(Value::Array(
-        rows.into_iter()
-            .map(|(name, avatar, at, invite, kid, note)| json!({ "name": name, "avatar": avatar, "requested_at": ms(at), "invite": invite, "kid": kid.map(|k| B64U.encode(k)), "note": note }))
-            .collect(),
-    ))
+    let names: Vec<String> = rows.iter().map(|r| r.0.clone()).collect();
+    let mut asks: Vec<Value> = rows
+        .into_iter()
+        .map(|(name, avatar, at, invite, kid, note, ip_banned)| {
+            json!({ "name": name, "avatar": avatar, "requested_at": ms(at), "invite": invite, "kid": kid.map(|k| B64U.encode(k)), "note": note, "ip_banned": ip_banned })
+        })
+        .collect();
+    crate::ip_bans::flag_alts(&mut asks, &crate::ip_bans::possible_alts(&s.db, &group, &names).await?);
+    ok(Value::Array(asks))
 }
 
 async fn approve(State(s): State<AppState>, Path((group, name)): Path<(String, String)>, Me(me): Me, body: Result<Json<WrapsBody>, JsonRejection>) -> Done {
-    let (me, group) = keeper_of(&s, me, &group).await?;
-    let body = body.map(|Json(b)| b).unwrap_or(WrapsBody { wraps: Vec::new() });
+    let (me, group, sealed) = asks_of(&s, me, &group).await?;
     let name = name.trim().to_lowercase();
+    if !sealed {
+        approve_open(&s.db, &group, me.id, &name).await?;
+        log::info!("{}: let {name} into {group} past an ip ban", me.name);
+        let members = groups::member_count(&s.db, &group).await?;
+        groups::tell(&s, &group, "joined", json!({ "who": name, "members": members })).await;
+        tell_keepers(&s, &group, "join_handled", json!({ "name": name, "approved": true }), Some(&name)).await;
+        return ok(json!({}));
+    }
+    let body = body.map(|Json(b)| b).unwrap_or(WrapsBody { wraps: Vec::new() });
     let (_, wrapped) = approve_core(&s.db, &group, me.id, &name, &body, s.shield.group_max).await?;
     log::info!("{}: let {name} into {group}", me.name);
     let members = groups::member_count(&s.db, &group).await?;
@@ -1337,7 +1390,7 @@ async fn approve(State(s): State<AppState>, Path((group, name)): Path<(String, S
 }
 
 async fn deny(State(s): State<AppState>, Path((group, name)): Path<(String, String)>, Me(me): Me) -> Done {
-    let (me, group) = keeper_of(&s, me, &group).await?;
+    let (me, group, _) = asks_of(&s, me, &group).await?;
     let name = name.trim().to_lowercase();
     let done = sqlx::query("DELETE FROM group_join_requests r USING streamers s WHERE s.id = r.user_id AND r.group_name = $1 AND s.name = $2")
         .bind(&group)
@@ -1500,7 +1553,16 @@ async fn tell_channel(s: &AppState, server: &str, channel: &str, what: &str, dat
     }
 }
 
-async fn send_sealed(State(s): State<AppState>, Path((group, channel)): Path<(String, String)>, Me(me): Me, body: Result<Json<SealedBody>, JsonRejection>) -> Done {
+async fn send_sealed(State(s): State<AppState>, Path((group, channel)): Path<(String, String)>, Me(me): Me, headers: HeaderMap, body: Result<Json<SealedBody>, JsonRejection>) -> Done {
+    let who = me.as_ref().map(|m| m.id);
+    let sent = post_sealed(s.clone(), group, channel, me, body).await;
+    if let (Ok(_), Some(id)) = (&sent, who) {
+        crate::ip_bans::seen(&s.db, &s.redis, id, &crate::auth::client_ip(&headers));
+    }
+    sent
+}
+
+async fn post_sealed(s: AppState, group: String, channel: String, me: Option<Account>, body: Result<Json<SealedBody>, JsonRejection>) -> Done {
     let me = login(me)?;
     let Json(body) = body?;
     let at = sealed_channel(&s, &me, &group, &channel).await?;
@@ -2126,7 +2188,7 @@ mod tests {
             assert_eq!(share_core(&r.pool, &r.group, r.carol.id).await.unwrap_err().status(), StatusCode::FORBIDDEN, "a stranger gets no invite");
 
             let carol = r.account(2, &r.carol);
-            assert!(matches!(redeem_core(&r.pool, &first.0, &carol).await.unwrap().1, Redeemed::Pending), "the shared invite works and asks a keeper");
+            assert!(matches!(redeem_core(&r.pool, &first.0, &carol, "?").await.unwrap().1, Redeemed::Pending), "the shared invite works and asks a keeper");
 
             sqlx::query("UPDATE group_invites SET revoked_at = now() WHERE code = $1").bind(&first.0).execute(&r.pool).await.unwrap();
             let fresh = share_core(&r.pool, &r.group, r.bob.id).await.unwrap();
@@ -2160,20 +2222,20 @@ mod tests {
             };
             let carol = r.account(2, &r.carol);
             let once = make(Some(1), true).await;
-            assert!(matches!(redeem_core(&r.pool, &once, &carol).await.unwrap().1, Redeemed::Joined));
+            assert!(matches!(redeem_core(&r.pool, &once, &carol, "?").await.unwrap().1, Redeemed::Joined));
             assert!(standing(&r.pool, carol.id, &r.group).await.unwrap().member);
             assert_eq!(pending_of(&r.pool, &r.group, 1).await.unwrap().iter().map(|p| p.1).collect::<Vec<_>>(), vec![carol.id], "carol waits for a keeper's wrap");
             let (_, since) = remove(&r.pool, carol.id, &r.group).await.unwrap();
             assert!(since.is_some());
             sqlx::query("UPDATE groups SET shield_rotate_since = NULL WHERE name = $1").bind(&r.group).execute(&r.pool).await.unwrap();
-            assert_eq!(redeem_core(&r.pool, &once, &carol).await.unwrap_err().status(), StatusCode::GONE, "max_uses 1: the second use is refused");
+            assert_eq!(redeem_core(&r.pool, &once, &carol, "?").await.unwrap_err().status(), StatusCode::GONE, "max_uses 1: the second use is refused");
 
             let revoked = make(None, true).await;
             sqlx::query("UPDATE group_invites SET revoked_at = now() WHERE code = $1").bind(&revoked).execute(&r.pool).await.unwrap();
-            assert_eq!(redeem_core(&r.pool, &revoked, &carol).await.unwrap_err().status(), StatusCode::GONE);
+            assert_eq!(redeem_core(&r.pool, &revoked, &carol, "?").await.unwrap_err().status(), StatusCode::GONE);
 
             let asks = make(None, false).await;
-            assert!(matches!(redeem_core(&r.pool, &asks, &carol).await.unwrap().1, Redeemed::Pending));
+            assert!(matches!(redeem_core(&r.pool, &asks, &carol, "?").await.unwrap().1, Redeemed::Pending));
             assert!(!standing(&r.pool, carol.id, &r.group).await.unwrap().member, "a non-auto invite makes a join request");
             let none = WrapsBody { wraps: vec![] };
             let refused = approve_core(&r.pool, &r.group, r.owner.id, &r.names[2], &none, 500).await.unwrap_err();
@@ -2187,7 +2249,7 @@ mod tests {
             remove(&r.pool, carol.id, &r.group).await.unwrap();
             sqlx::query("INSERT INTO bans (group_name, user_id, by_id, reason) VALUES ($1, $2, $3, '')").bind(&r.group).bind(carol.id).bind(r.owner.id).execute(&r.pool).await.unwrap();
             let open = make(None, true).await;
-            assert_eq!(redeem_core(&r.pool, &open, &carol).await.unwrap_err().status(), StatusCode::FORBIDDEN, "a banned user can't come back by invite");
+            assert_eq!(redeem_core(&r.pool, &open, &carol, "?").await.unwrap_err().status(), StatusCode::FORBIDDEN, "a banned user can't come back by invite");
             let uses: i32 = sqlx::query_scalar("SELECT uses FROM group_invites WHERE code = $1").bind(&open).fetch_one(&r.pool).await.unwrap();
             assert_eq!(uses, 0, "a refused join spends no use");
             r.drop().await;
