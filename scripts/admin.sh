@@ -49,12 +49,18 @@ ensure_db_password() {
   ensure_secret ADMIN_RW_DB_PASSWORD
 }
 
-ensure_login() {
+check_login() {
   local key
   for key in ADMIN_LOGIN_USER ADMIN_LOGIN_PASSWORD; do
-    if ! grep -qE "^$key=" "$ENV_FILE"; then
-      printf '%s=test\n' "$key" >> "$ENV_FILE"
-      say "set $key in $ENV_FILE to the under-construction default (docs/admin.md)"
+    if [ -z "$(env_value "$key")" ]; then
+      say "warning: the password login stays closed until ADMIN_LOGIN_USER and ADMIN_LOGIN_PASSWORD are set in $ENV_FILE (docs/admin.md)"
+      break
+    fi
+  done
+  for key in ADMIN_GITHUB_CLIENT_ID ADMIN_GITHUB_CLIENT_SECRET ADMIN_GITHUB_ALLOWED_IDS; do
+    if [ -z "$(env_value "$key")" ]; then
+      say "warning: admin is read-only until ADMIN_GITHUB_CLIENT_ID, ADMIN_GITHUB_CLIENT_SECRET and ADMIN_GITHUB_ALLOWED_IDS are set in $ENV_FILE (docs/github-edit.md)"
+      break
     fi
   done
 }
@@ -160,7 +166,7 @@ deploy() {
   voice="$(media_addr ADMIN_VOICE_ADDR voice 7881 "$ip")"
   note "site stats from video $video and voice $voice"
   ensure_db_password
-  ensure_login
+  check_login
   ensure_role
   say "building and starting admin (compose project $PROJECT) on $ip:$PORT"
   ADMIN_BIND="$ip" ADMIN_VIDEO_ADDR="$video" ADMIN_VOICE_ADDR="$voice" ADMIN_TAG="$(git rev-parse --short HEAD)" compose up -d --build --remove-orphans

@@ -1,4 +1,5 @@
 const { chromium } = require('playwright');
+const crypto = require('crypto');
 
 const expect = (cond, what) => {
   if (!cond) throw new Error(what);
@@ -15,8 +16,10 @@ const rewrite = (change) => async (route) => {
   }
 };
 
-const STATS_USER = process.env.STATS_USER || 'test';
-const STATS_PASSWORD = process.env.STATS_PASSWORD || 'test';
+if (!process.env.STATS_USER) process.env.STATS_USER = `pl-user-${crypto.randomBytes(4).toString('hex')}`;
+if (!process.env.STATS_PASSWORD) process.env.STATS_PASSWORD = `pl-pass-${crypto.randomBytes(16).toString('hex')}`;
+const STATS_USER = process.env.STATS_USER;
+const STATS_PASSWORD = process.env.STATS_PASSWORD;
 
 async function signIn(context, MON, user = STATS_USER, password = STATS_PASSWORD) {
   const res = await (context.request || context).post(`${MON}/api/monitor/login`, { data: { user, password } });

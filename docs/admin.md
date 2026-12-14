@@ -7,8 +7,12 @@ in their own compose project `admin` on the data node (eve). It reads, and write
 ## who gets in (for now)
 
 While the site is being built it has one shared login, a username and a password from the node's
-`.env`: `ADMIN_LOGIN_USER` and `ADMIN_LOGIN_PASSWORD` (`test` / `test` today, and the compose
-default when unset). OAuth with the main site's accounts comes later and replaces it.
+`.env`: `ADMIN_LOGIN_USER` and `ADMIN_LOGIN_PASSWORD`. There is no default: unset or empty, the
+shared login is closed (no one gets in with it) and the api logs so at start. The per-admin accounts
+below still work. OAuth with the main site's accounts comes later and replaces it.
+
+The password login only reads. Every change (the group cap, adding, resetting or revoking an admin)
+also needs a GitHub sign-in on top, from an allowlisted GitHub account: see `github-edit.md`.
 
 - `POST /api/login {username, password}`: both are compared as sha-256 digests in constant time,
   and both are always compared. a wrong pair is `401 wrong username or password`.
@@ -18,7 +22,8 @@ default when unset). OAuth with the main site's accounts comes later and replace
   `adminsite:session:<sha256 of the token>` for 12 h, holding a mark of the current username and
   password, so changing either in `.env` and redeploying closes every open session.
 - `POST /api/logout` deletes the session and clears the cookie.
-- `GET /api/me` is `{"user": "test"}` or `{"user": null}`.
+- `POST /api/logout` also ends the GitHub edit session and clears `__Host-admin_gh`.
+- `GET /api/me` is `{"user": "<name>" | null, "github": {"login", "avatar_url", "id"} | null, "editing": "on" | "off" | "unconfigured"}`.
 
 Every data call (`/api/users`, `/api/groups`) checks the session server-side; without one it is
 `403 log in needed`. There is no signup.
@@ -163,13 +168,18 @@ browser ─ Cloudflare (admin A record, proxied) ─ edge caddy :443 admin.noden
 On the node, from the repo:
 
 ```
-./scripts/deploy.sh admin          # make ADMIN_DB_PASSWORD, ADMIN_RW_DB_PASSWORD, ADMIN_LOGIN_USER, ADMIN_LOGIN_PASSWORD if missing, both roles, build, up, health
+./scripts/deploy.sh admin          # make ADMIN_DB_PASSWORD, ADMIN_RW_DB_PASSWORD if missing, warn when the login or github vars are empty, both roles, build, up, health
 ./scripts/deploy.sh admin status
 ./scripts/deploy.sh admin logs 200
 ```
 
 Change the login: set `ADMIN_LOGIN_USER` and `ADMIN_LOGIN_PASSWORD` in the node's `.env`, then
-`./scripts/deploy.sh admin`. open sessions close.
+`./scripts/deploy.sh admin`. open sessions close. A `.env` that still has the old `test` lines from
+before keeps them: replace them with a real pair.
+
+Turn editing on: set `ADMIN_GITHUB_CLIENT_ID`, `ADMIN_GITHUB_CLIENT_SECRET` and
+`ADMIN_GITHUB_ALLOWED_IDS` (Billy's GitHub id is `19499098`) in the node's `.env`, then
+`./scripts/deploy.sh admin`. Until then admin is read-only (`github-edit.md`).
 
 The edge needs only its caddy reloaded after a pull that changes `frontend/Caddyfile.edge`.
 

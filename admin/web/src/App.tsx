@@ -1,7 +1,7 @@
 import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 
 import { Admins } from './Admins';
-import { ApiError, getMe, logIn, logOut } from './api';
+import { ApiError, getMe, gitHubLogOut, logIn, logOut, type Me } from './api';
 import { AuditPanel } from './Audit';
 import { GroupPage } from './GroupPage';
 import { go, isAuditPath, useRoute } from './nav';
@@ -9,10 +9,10 @@ import { Overview } from './Overview';
 import { type Kind, Search } from './Search';
 import { Shell, type Tab } from './Shell';
 import { ThemeToggle } from './theme';
-import { Button } from './ui';
+import { Button, Notice } from './ui';
 import { UserPage } from './UserPage';
 
-type State = { kind: 'loading' } | { kind: 'failed' } | { kind: 'out' } | { kind: 'in'; user: string };
+type State = { kind: 'loading' } | { kind: 'failed' } | { kind: 'out' } | { kind: 'in'; user: string; me: Me };
 
 export function App() {
   const [state, setState] = useState<State>({ kind: 'loading' });
@@ -20,6 +20,14 @@ export function App() {
   const [kind, setKind] = useState<Kind>('users');
   const [auditOpen, setAuditOpen] = useState(() => isAuditPath(window.location.pathname));
   const shownPath = useRef(window.location.pathname);
+  const [denied, setDenied] = useState(() => new URLSearchParams(window.location.search).get('github') === 'denied');
+
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (!url.searchParams.has('github')) return;
+    url.searchParams.delete('github');
+    window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+  }, []);
 
   useEffect(() => {
     if (isAuditPath(window.location.pathname)) window.history.replaceState(null, '', '/');
@@ -34,7 +42,7 @@ export function App() {
 
   const refresh = useCallback(() => {
     getMe()
-      .then((me) => setState(me.user ? { kind: 'in', user: me.user } : { kind: 'out' }))
+      .then((me) => setState(me.user ? { kind: 'in', user: me.user, me } : { kind: 'out' }))
       .catch(() => setState({ kind: 'failed' }));
   }, []);
 
@@ -46,6 +54,10 @@ export function App() {
 
   const out = () => {
     logOut().finally(refresh);
+  };
+
+  const gitHubOut = () => {
+    gitHubLogOut().finally(refresh);
   };
 
   if (state.kind === 'failed') {
@@ -65,7 +77,8 @@ export function App() {
       </Centered>
     );
   }
-  if (state.kind === 'out') return <LoginForm onIn={(user) => setState({ kind: 'in', user })} />;
+  if (state.kind === 'out') return <LoginForm onIn={refresh} />;
+  const canEdit = state.me.editing === 'on';
   const tab: Tab = route.kind === 'group' ? 'groups' : route.kind === 'user' ? 'users' : route.kind === 'search' ? route.list : route.kind === 'admins' ? 'admins' : 'overview';
   const shownKind: Kind = route.kind === 'search' ? route.list : kind;
   const pick = (t: Tab) => {
@@ -75,19 +88,23 @@ export function App() {
   return (
     <Shell
       name={state.user}
+      github={state.me.github}
+      editing={state.me.editing}
       tab={tab}
       onTab={pick}
       onOut={out}
+      onGitHubOut={gitHubOut}
       onBack={route.kind === 'user' ? () => go('/users') : route.kind === 'group' ? () => go('/groups') : undefined}
       onAudit={() => setAuditOpen((v) => !v)}
       auditOpen={auditOpen}
     >
       <Overview onRefused={refresh} hidden={route.kind !== 'overview'} />
       <Search kind={shownKind} onRefused={refresh} hidden={route.kind !== 'search'} />
-      {route.kind === 'user' && <UserPage id={route.id} onRefused={refresh} />}
+      {route.kind === 'user' && <UserPage id={route.id} canEdit={canEdit} onRefused={refresh} />}
       {route.kind === 'group' && <GroupPage key={route.name} slug={route.name} onRefused={refresh} />}
-      {route.kind === 'admins' && <Admins onRefused={refresh} />}
+      {route.kind === 'admins' && <Admins canEdit={canEdit} onRefused={refresh} />}
       <AuditPanel open={auditOpen} onClose={() => setAuditOpen(false)} onRefused={refresh} />
+      <Notice id="github-denied" open={denied} text="that github account can't edit" onClose={() => setDenied(false)} />
     </Shell>
   );
 }
@@ -98,7 +115,7 @@ function Centered({ children }: { children: React.ReactNode }) {
 
 const FIELD = 'h-11 w-full rounded-control border border-primaryStroke bg-backgroundSecondary px-3 text-sm text-textPrimary placeholder:text-textTertiary aria-[invalid=true]:border-decrease';
 
-function LoginForm({ onIn }: { onIn: (user: string) => void }) {
+function LoginForm({ onIn }: { onIn: () => void }) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -110,7 +127,7 @@ function LoginForm({ onIn }: { onIn: (user: string) => void }) {
     setBusy(true);
     setError(null);
     logIn(username, password)
-      .then((me) => (me.user ? onIn(me.user) : setError('something went wrong')))
+      .then((me) => (me.user ? onIn() : setError('something went wrong')))
       .catch((err: unknown) => {
         setError(err instanceof ApiError ? err.message : 'something went wrong');
         setPassword('');

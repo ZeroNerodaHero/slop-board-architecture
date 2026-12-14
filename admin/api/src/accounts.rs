@@ -17,8 +17,9 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::audit::{line, Audit};
-use crate::auth::{cookie, open_account_session, Admin};
+use crate::auth::{cookie, open_account_session};
 use crate::cap::unlogged;
+use crate::github::{editor, Editor};
 use crate::{private, signed_in_admin, with_cookie, App, Refusal};
 
 const ARGON2_ALGORITHM: Algorithm = Algorithm::Argon2id;
@@ -191,8 +192,9 @@ fn entry(actor: &str, headers: &HeaderMap, action: &str, id: Option<Uuid>, name:
     e
 }
 
-async fn refuse(app: &App, me: &Admin, headers: &HeaderMap, attempt: &str, id: Option<Uuid>, name: &str, why: &'static str) -> Refusal {
-    let mut e = entry(&me.name, headers, "admin.refused", id, name);
+async fn refuse(app: &App, ed: &Editor, headers: &HeaderMap, attempt: &str, id: Option<Uuid>, name: &str, why: &'static str) -> Refusal {
+    let mut e = entry(&ed.admin.name, headers, "admin.refused", id, name);
+    ed.stamp(&mut e);
     e["attempt"] = json!(attempt);
     e["reason"] = json!(why);
     app.audit.try_write(&e).await;
@@ -242,7 +244,7 @@ fn no_hash() -> Refusal {
     Refusal(StatusCode::SERVICE_UNAVAILABLE, "could not make a password", "retry")
 }
 
-pub(crate) async fn insert(rw: &PgPool, audit: &Audit, actor: &str, headers: &HeaderMap, name: &str) -> Result<(Uuid, String), Made> {
+pub(crate) async fn insert(rw: &PgPool, audit: &Audit, actor: &str, editor: Option<&Editor>, headers: &HeaderMap, name: &str) -> Result<(Uuid, String), Made> {
     let password = new_password();
     let hash = hash_blocking(password.clone()).await.ok_or_else(|| Made::Failed(no_hash()))?;
     let id = new_id();
@@ -259,7 +261,10 @@ pub(crate) async fn insert(rw: &PgPool, audit: &Audit, actor: &str, headers: &He
         Err(e) => return Err(e.into()),
         Ok(_) => {}
     }
-    let e = entry(actor, headers, "admin.created", Some(id), name);
+    let mut e = entry(actor, headers, "admin.created", Some(id), name);
+    if let Some(ed) = editor {
+        ed.stamp(&mut e);
+    }
     if let Err(err) = audit.write(&e).await {
         log::error!("audit: could not write {e}, so the admin was not made: {err}");
         return Err(Made::Failed(unlogged()));
@@ -269,29 +274,31 @@ pub(crate) async fn insert(rw: &PgPool, audit: &Audit, actor: &str, headers: &He
 }
 
 pub(crate) async fn create(State(app): State<App>, headers: HeaderMap, body: Option<Json<NewAdmin>>) -> Result<Response, Refusal> {
-    let me = signed_in_admin(&app, &headers).await?;
+    let ed = editor(&app, &headers).await?;
+    let me = &ed.admin;
     let Some(Json(body)) = body else {
         return Err(Refusal(StatusCode::BAD_REQUEST, "username needed", "username"));
     };
     let name = clean_name(&body.username)?;
     if app.login.is_set() && name == app.login.user.trim().to_lowercase() {
-        return Err(refuse(&app, &me, &headers, "create", None, &name, TAKEN).await);
+        return Err(refuse(&app, &ed, &headers, "create", None, &name, TAKEN).await);
     }
-    match insert(&app.rw, &app.audit, &me.name, &headers, &name).await {
+    match insert(&app.rw, &app.audit, &me.name, Some(&ed), &headers, &name).await {
         Ok((id, password)) => Ok(private((StatusCode::CREATED, Json(json!({ "id": id, "username": name, "password": password }))).into_response())),
-        Err(Made::Taken) => Err(refuse(&app, &me, &headers, "create", None, &name, TAKEN).await),
+        Err(Made::Taken) => Err(refuse(&app, &ed, &headers, "create", None, &name, TAKEN).await),
         Err(Made::Failed(r)) => Err(r),
     }
 }
 
 pub(crate) async fn reset(State(app): State<App>, headers: HeaderMap, Path(raw): Path<String>) -> Result<Response, Refusal> {
-    let me = signed_in_admin(&app, &headers).await?;
+    let ed = editor(&app, &headers).await?;
+    let me = &ed.admin;
     let id = admin_id(&raw)?;
     let Some((name, generation, revoked)) = lookup(&app.db, id).await? else {
         return Err(no_admin());
     };
     if revoked {
-        return Err(refuse(&app, &me, &headers, "password_reset", Some(id), &name, REVOKED).await);
+        return Err(refuse(&app, &ed, &headers, "password_reset", Some(id), &name, REVOKED).await);
     }
     let password = new_password();
     let hash = hash_blocking(password.clone()).await.ok_or_else(no_hash)?;
@@ -305,9 +312,10 @@ pub(crate) async fn reset(State(app): State<App>, headers: HeaderMap, Path(raw):
         .await?;
     if done.rows_affected() == 0 {
         drop(tx);
-        return Err(refuse(&app, &me, &headers, "password_reset", Some(id), &name, REVOKED).await);
+        return Err(refuse(&app, &ed, &headers, "password_reset", Some(id), &name, REVOKED).await);
     }
-    let e = entry(&me.name, &headers, "admin.password_reset", Some(id), &name);
+    let mut e = entry(&me.name, &headers, "admin.password_reset", Some(id), &name);
+    ed.stamp(&mut e);
     if let Err(err) = app.audit.write(&e).await {
         log::error!("audit: could not write {e}, so the password stays: {err}");
         return Err(unlogged());
@@ -316,13 +324,18 @@ pub(crate) async fn reset(State(app): State<App>, headers: HeaderMap, Path(raw):
     let res = private(Json(json!({ "id": id, "username": name, "password": password })).into_response());
     if me.id == Some(id) {
         let token = open_account_session(&app, id, next).await?;
-        return Ok(with_cookie(res, &cookie(Some(&token))));
+        let res = with_cookie(res, &cookie(Some(&token)));
+        return Ok(match app.github.rebind(&headers, &crate::auth::hash(&token)).await? {
+            Some(gh) => with_cookie(res, &crate::github::cookie(Some(&gh))),
+            None => res,
+        });
     }
     Ok(res)
 }
 
 pub(crate) async fn revoke(State(app): State<App>, headers: HeaderMap, Path(raw): Path<String>) -> Result<Response, Refusal> {
-    let me = signed_in_admin(&app, &headers).await?;
+    let ed = editor(&app, &headers).await?;
+    let me = &ed.admin;
     let id = admin_id(&raw)?;
     let Some((name, generation, _)) = lookup(&app.db, id).await? else {
         return Err(no_admin());
@@ -333,7 +346,7 @@ pub(crate) async fn revoke(State(app): State<App>, headers: HeaderMap, Path(raw)
     let live: i64 = sqlx::query_scalar("SELECT count(*) FROM admin_accounts WHERE revoked_at IS NULL").fetch_one(&mut *tx).await?;
     if let Err(blocked) = may_revoke(me.id, id, target_live.unwrap_or(false), live) {
         drop(tx);
-        return Err(refuse(&app, &me, &headers, "revoke", Some(id), &name, blocked.words()).await);
+        return Err(refuse(&app, &ed, &headers, "revoke", Some(id), &name, blocked.words()).await);
     }
     let done = sqlx::query("UPDATE admin_accounts SET revoked_at = now(), revoked_by = $2, generation = $3 WHERE id = $1 AND revoked_at IS NULL")
         .bind(id)
@@ -343,9 +356,10 @@ pub(crate) async fn revoke(State(app): State<App>, headers: HeaderMap, Path(raw)
         .await?;
     if done.rows_affected() == 0 {
         drop(tx);
-        return Err(refuse(&app, &me, &headers, "revoke", Some(id), &name, Blocked::Revoked.words()).await);
+        return Err(refuse(&app, &ed, &headers, "revoke", Some(id), &name, Blocked::Revoked.words()).await);
     }
-    let e = entry(&me.name, &headers, "admin.revoked", Some(id), &name);
+    let mut e = entry(&me.name, &headers, "admin.revoked", Some(id), &name);
+    ed.stamp(&mut e);
     if let Err(err) = app.audit.write(&e).await {
         log::error!("audit: could not write {e}, so the admin stays: {err}");
         return Err(unlogged());
@@ -359,7 +373,7 @@ pub(crate) async fn cli_add(raw: &str, rw: &PgPool, audit: &Audit, env_user: &st
     if !env_user.trim().is_empty() && name == env_user.trim().to_lowercase() {
         return Err(TAKEN.to_owned());
     }
-    match insert(rw, audit, "cli", &HeaderMap::new(), &name).await {
+    match insert(rw, audit, "cli", None, &HeaderMap::new(), &name).await {
         Ok((_, password)) => Ok(password),
         Err(Made::Taken) => Err(TAKEN.to_owned()),
         Err(Made::Failed(r)) => Err(r.1.to_owned()),
@@ -369,6 +383,7 @@ pub(crate) async fn cli_add(raw: &str, rw: &PgPool, audit: &Audit, env_user: &st
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::auth::Admin;
 
     #[test]
     fn a_password_is_32_random_bytes_in_base64url() {
@@ -397,7 +412,7 @@ mod tests {
     #[test]
     fn the_dummy_hash_never_matches_a_guess() {
         assert!(dummy_hash().starts_with("$argon2id$"));
-        assert!(!verify_password("test", dummy_hash()));
+        assert!(!verify_password("pl-pass-x1", dummy_hash()));
         assert!(!verify_password("", dummy_hash()));
     }
 
@@ -462,13 +477,15 @@ mod tests {
         let db = PgPool::connect(&ro).await.unwrap();
         let rw = PgPool::connect(&rw).await.unwrap();
         let redis = redis::aio::ConnectionManager::new(redis::Client::open(redis_url).unwrap()).await.unwrap();
-        let login = crate::auth::Login { user: "test".into(), password: "test".into() };
-        Some((App { db, rw, groups_per_owner: 2, audit, redis, login, probes: crate::site::Probes::from_env() }, owner))
+        let login = crate::auth::Login::from_vars(Some(format!("pl-user-{}", &crate::github::random_hex()[..8])), Some(crate::github::random_hex()));
+        let github = crate::github::GitHub::new(crate::github::Config::from_vars(Some("Iv-fake-client".into()), Some(crate::github::random_hex()), Some("19499098".into()), None), crate::github::Kv::memory());
+        Some((App { db, rw, groups_per_owner: 2, audit, redis, login, probes: crate::site::Probes::from_env(), github }, owner))
     }
 
-    fn headers_with(token: &str) -> HeaderMap {
+    async fn headers_with(app: &App, token: &str) -> HeaderMap {
+        let gh = crate::github::open_for_test(&app.github, &crate::auth::hash(token), 19499098, "ZeroNerodaHero").await;
         let mut h = HeaderMap::new();
-        h.insert(axum::http::header::COOKIE, format!("admin_session={token}").parse().unwrap());
+        h.insert(axum::http::header::COOKIE, format!("admin_session={token}; {}={gh}", crate::github::COOKIE).parse().unwrap());
         h.insert("x-forwarded-for", "10.9.9.8".parse().unwrap());
         h
     }
@@ -488,7 +505,7 @@ mod tests {
 
     async fn session(app: &App, name: &str, password: &str) -> Option<HeaderMap> {
         let f = check(&app.db, name, password).await.unwrap()?;
-        Some(headers_with(&open_account_session(app, f.id, f.generation).await.unwrap()))
+        Some(headers_with(app, &open_account_session(app, f.id, f.generation).await.unwrap()).await)
     }
 
     #[tokio::test]
@@ -497,8 +514,8 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let audit = Audit::new(dir.join("actions.jsonl"));
         let Some((app, owner)) = local_app(audit.clone()).await else { return };
-        sqlx::query("UPDATE admin_accounts SET revoked_at = now(), revoked_by = 'test' WHERE revoked_at IS NULL").execute(&owner).await.unwrap();
-        let env = headers_with(&crate::auth::open_session(&app).await.unwrap());
+        sqlx::query("UPDATE admin_accounts SET revoked_at = now(), revoked_by = 'cleanup' WHERE revoked_at IS NULL").execute(&owner).await.unwrap();
+        let env = headers_with(&app, &crate::auth::open_session(&app).await.unwrap()).await;
         let tag = &new_id().simple().to_string()[..8];
         let (amy, b) = (format!("amy-{tag}"), format!("bob-{tag}"));
 
@@ -507,7 +524,7 @@ mod tests {
         let stored: String = sqlx::query_scalar("SELECT password_hash FROM admin_accounts WHERE id = $1").bind(amy_id).fetch_one(&owner).await.unwrap();
         assert!(stored.starts_with("$argon2id$v=19$m=19456,t=2,p=1$") && !stored.contains(&amy_pw));
         assert_eq!(add(&app, &env, &amy).await.unwrap_err().1, TAKEN);
-        assert_eq!(add(&app, &env, "Test").await.unwrap_err().1, TAKEN);
+        assert_eq!(add(&app, &env, &app.login.user.to_uppercase()).await.unwrap_err().1, TAKEN);
         assert!(check(&app.db, &amy, "wrong").await.unwrap().is_none());
         assert!(check(&app.db, "nobody-here", &amy_pw).await.unwrap().is_none());
         let amy_h = session(&app, &amy, &amy_pw).await.expect("amy logs in");
@@ -532,7 +549,7 @@ mod tests {
         let res = reset(State(app.clone()), amy_h.clone(), Path(amy_id.to_string())).await.unwrap();
         let fresh = res.headers().get(axum::http::header::SET_COOKIE).and_then(|v| v.to_str().ok()).and_then(|c| c.strip_prefix("admin_session=")).map(|c| c.split(';').next().unwrap().to_owned()).expect("a fresh cookie for yourself");
         assert!(signed_in_admin(&app, &amy_h).await.is_err());
-        let amy_h = headers_with(&fresh);
+        let amy_h = headers_with(&app, &fresh).await;
         assert_eq!(signed_in_admin(&app, &amy_h).await.unwrap().id, Some(amy_id));
 
         let (status, _) = body(revoke_as(&amy_h, bob_id).await.unwrap()).await;
@@ -548,7 +565,7 @@ mod tests {
 
         let (status, listed) = body(list(State(app.clone()), amy_h.clone()).await.unwrap()).await;
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(listed["env"], "test");
+        assert_eq!(listed["env"], app.login.user);
         assert_eq!(listed["me"], amy_id.to_string());
         let mine: Vec<&Value> = listed["rows"].as_array().unwrap().iter().filter(|r| r["username"] == amy || r["username"] == b).collect();
         assert_eq!(mine.len(), 2);

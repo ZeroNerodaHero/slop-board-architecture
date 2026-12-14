@@ -49,6 +49,7 @@ the database is one file, `api/schema.sql`, applied by the api at boot to an emp
 - `keyframes.md` — built. how video gets a joining watcher its first picture: keyframe requests to the publisher, not a cache of the last keyframe.
 - `vp9.md` — built. the camera in vp9 simulcast when the browser encodes it well, a small vp8 copy for watchers that cannot decode vp9, how each watcher's codec is picked from its own offer, the numbers.
 - `admin.md` — admin.nodentity.xyz: user and group search, a user detail page with group add and remove (audited), its temporary username and password login, its own compose project in `admin/`.
+- `github-edit.md` — GitHub sign-in on top of the password login on admin and stats: every change needs an allowlisted GitHub account; the two OAuth apps, their env vars and callbacks, the flow, what fails closed.
 - `jannies.md` — who may clean a stream's chat, and only its chat. `api/src/janny.rs`.
 - `test-streamers.md` — built, backend only. the dummy box's fake streams as `streamers` rows flagged `is_test` (migration `0017-test-streamers.sql`), the dummy secret as an `X-Dummy-Password` header, the narrowed rate-limit skip, and `HIDE_TEST_STREAMERS`, which leaves them out of every list.
 - `shield.md` — Shield (end-to-end encrypted dms and groups) for operators: flags, `SHIELD_TOKEN_KEY`, the rollback runbook, what the server sees, monitoring.

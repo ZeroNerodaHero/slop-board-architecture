@@ -38,7 +38,7 @@ pub(crate) enum Kind {
 pub(crate) fn kind_of(action: &str) -> Kind {
     match action {
         "groups_cap.set" | "groups_cap.refused" => Kind::Cap,
-        "login" | "login.failed" | "logout" => Kind::Login,
+        "login" | "login.failed" | "logout" | "github.login" | "github.denied" => Kind::Login,
         "admin.created" | "admin.password_reset" | "admin.revoked" | "admin.refused" => Kind::Admins,
         _ => Kind::Other,
     }

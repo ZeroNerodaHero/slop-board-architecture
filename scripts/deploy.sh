@@ -1245,9 +1245,11 @@ env_file_raw() {
   sed -n "s/^[[:space:]]*$1=//p" "$ENV_FILE" | tail -n 1 | tr -d '\r'
 }
 
-stats_user() { local u; u="$(env_file_value STATS_USER)"; echo "${u:-test}"; }
+stats_user() { env_file_value STATS_USER; }
 
-stats_demo() { local p; p="$(env_file_value STATS_PASSWORD)"; [ -z "$p" ] || [ "$p" = test ]; }
+stats_closed() { [ -z "$(env_file_value STATS_USER)" ] || [ -z "$(env_file_value STATS_PASSWORD)" ]; }
+
+stats_sign_in() { if stats_closed; then echo "sign-in closed until STATS_USER and STATS_PASSWORD are set"; else echo "sign-in as $(stats_user)"; fi; }
 
 check_stats_env() {
   local k raw
@@ -1260,8 +1262,11 @@ check_stats_env() {
       die "$k in $ENV_FILE has a \$ in it: put the value in single quotes, $k='...', or docker compose reads each \$ as a variable. nothing was changed"
     fi
   done
-  if stats_demo; then
-    warn "no STATS_PASSWORD in $ENV_FILE: https://$STATS_HOST signs in with the demo login $(stats_user) / test. set STATS_USER and STATS_PASSWORD there, then ./scripts/deploy.sh stats"
+  if stats_closed; then
+    warn "sign-in to https://$STATS_HOST is closed until STATS_USER and STATS_PASSWORD are set in $ENV_FILE, then ./scripts/deploy.sh stats"
+  fi
+  if [ -z "$(env_file_value STATS_GITHUB_CLIENT_ID)" ] || [ -z "$(env_file_value STATS_GITHUB_CLIENT_SECRET)" ] || [ -z "$(env_file_value STATS_GITHUB_ALLOWED_IDS)" ]; then
+    note "https://$STATS_HOST is read-only until STATS_GITHUB_CLIENT_ID, STATS_GITHUB_CLIENT_SECRET and STATS_GITHUB_ALLOWED_IDS are set (docs/github-edit.md)"
   fi
   return 0
 }
@@ -1320,7 +1325,7 @@ deploy_monitor() {
     || die "no docker network $APP_STATS_NETWORK, which caddy reaches the monitor over: the app stack has never been up on this box. ./scripts/deploy.sh first"
   move_old_stats
   local port; port="$(env_file_value STATS_HTTPS_PORT)"
-  say "deploying the monitor, compose project $MONITOR_PROJECT (https://$STATS_HOST, sign-in as $(stats_user)$(! stats_demo || echo ", the demo password")$([ -z "$port" ] || echo "; its own caddy on port $port"))"
+  say "deploying the monitor, compose project $MONITOR_PROJECT (https://$STATS_HOST, $(stats_sign_in)$([ -z "$port" ] || echo "; its own caddy on port $port"))"
   monitor_compose up -d --no-build
   wait_monitor
   [ -z "$port" ] || note "https://$STATS_HOST:$port answers without the app's caddy. cloudflare reaches it with an origin rule for $STATS_HOST to port $port, and the firewall needs tcp $port open (docs/metrics.md)"
@@ -1533,7 +1538,7 @@ ${B}notes${N}
   with VOICE_SECRET in .env (docs/voice.md); without it voice is skipped. whenever video is redeployed (a
   full deploy, video, a changed docker-compose.yml) voice is brought to the same image, which drops every voice call.
   stats = https://stats.nodentity.xyz, the monitor page behind its own sign-in (STATS_USER and STATS_PASSWORD in
-  .env; unset is the demo login test / test): the api image as its own compose project, monitor
+  .env; unset, sign-in is closed): the api image as its own compose project, monitor
   (monitor/docker-compose.yml + monitor/beside-app.yml). every /api/monitor* answer needs the session cookie.
   the agent (the box's own numbers, /api/metrics) runs on every box.
   $MONITOR_RULE.
@@ -1714,7 +1719,7 @@ show_result() {
 
   Watch logs:   ${DOCKER[*]} compose logs -f video api
   Health:       https://${PUBLIC_IP}/api/health     errors from the pages: https://${PUBLIC_IP}/admin  (ADMIN_NAMES in .env)
-  Stats:        https://$STATS_HOST   sign-in as $(stats_user)$(if stats_demo; then echo ", the DEMO password test: set STATS_USER and STATS_PASSWORD in .env"; else echo " (STATS_USER, STATS_PASSWORD in .env)"; fi)
+  Stats:        https://$STATS_HOST   $(stats_sign_in) (STATS_USER, STATS_PASSWORD in .env)
   Env name:     ${ENV_NAME:-unnamed}       (ENV_NAME in .env; in every health answer and stored error)   release: ${RELEASE:-none}   build: ${BUILD:-dev}
   Accounts:     optional, https://${PUBLIC_IP}/signup     forgot one: ./scripts/deploy.sh passwd <name>
   Monitor:      $(monitor_line)

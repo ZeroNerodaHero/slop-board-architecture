@@ -17,6 +17,10 @@ export function actionWords(a: AuditEntry): string {
       return 'logged out';
     case 'login.failed':
       return a.username ? `login failed as ${a.username}` : 'login failed';
+    case 'github.login':
+      return a.github ? `github sign-in as @${a.github}` : 'github sign-in';
+    case 'github.denied':
+      return a.github ? `github @${a.github} refused` : 'github refused';
     case 'group.add':
       return `added to ${a.group ?? 'a group'}`;
     case 'group.remove':
@@ -35,7 +39,7 @@ export function actionWords(a: AuditEntry): string {
 }
 
 export function refused(a: AuditEntry): boolean {
-  return a.action === 'groups_cap.refused' || a.action === 'login.failed' || a.action === 'admin.refused';
+  return a.action === 'groups_cap.refused' || a.action === 'login.failed' || a.action === 'admin.refused' || a.action === 'github.denied';
 }
 
 export function actorOf(a: AuditEntry): string {

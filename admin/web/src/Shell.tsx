@@ -2,6 +2,7 @@ import { RiDashboardLine, RiGroupLine, RiUserLine } from '@remixicon/react';
 import type { ReactNode } from 'react';
 
 import { AdminsIcon } from './Admins';
+import type { Editing, GitHubUser } from './api';
 import { cn } from './cn';
 import { Header } from './Header';
 
@@ -16,18 +17,24 @@ const TABS: { tab: Tab; Icon: typeof RiUserLine }[] = [
 
 export function Shell({
   name,
+  github,
+  editing,
   tab,
   onTab,
   onOut,
+  onGitHubOut,
   onBack,
   onAudit,
   auditOpen,
   children
 }: {
   name: string;
+  github: GitHubUser | null;
+  editing: Editing;
   tab: Tab | null;
   onTab: (t: Tab) => void;
   onOut: () => void;
+  onGitHubOut: () => void;
   onBack?: () => void;
   onAudit: () => void;
   auditOpen: boolean;
@@ -37,7 +44,10 @@ export function Shell({
     <div className="flex min-h-dvh w-full flex-col gap-4 px-4 py-4 md:px-6">
       <Header
         name={name}
+        github={github}
+        editing={editing}
         onOut={onOut}
+        onGitHubOut={onGitHubOut}
         onBack={onBack}
         onAudit={onAudit}
         auditOpen={auditOpen}

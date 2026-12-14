@@ -35,6 +35,15 @@ pub(crate) struct Login {
 }
 
 impl Login {
+    pub(crate) fn from_vars(user: Option<String>, password: Option<String>) -> Login {
+        let keep = |v: Option<String>| v.filter(|v| !v.trim().is_empty()).unwrap_or_default();
+        Login { user: keep(user), password: keep(password) }
+    }
+
+    pub(crate) fn from_env() -> Login {
+        Login::from_vars(std::env::var("ADMIN_LOGIN_USER").ok(), std::env::var("ADMIN_LOGIN_PASSWORD").ok())
+    }
+
     pub(crate) fn is_set(&self) -> bool {
         !self.user.is_empty() && !self.password.is_empty()
     }
@@ -61,15 +70,15 @@ pub(crate) fn is_token(t: &str) -> bool {
     t.len() == 64 && t.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn hash(t: &str) -> String {
+pub(crate) fn hash(t: &str) -> String {
     hex(&Sha256::digest(t.as_bytes()))
 }
 
-fn new_token() -> String {
+pub(crate) fn new_token() -> String {
     let mut bytes = [0u8; 32];
     OsRng.fill_bytes(&mut bytes);
     hex(&bytes)
@@ -89,6 +98,10 @@ fn session_token(headers: &HeaderMap) -> Option<String> {
         .filter_map(|kv| kv.trim().strip_prefix(prefix.as_str()))
         .find(|t| is_token(t))
         .map(str::to_owned)
+}
+
+pub(crate) fn session_hash(headers: &HeaderMap) -> Option<String> {
+    session_token(headers).map(|t| hash(&t))
 }
 
 fn session_key(token: &str) -> String {
@@ -178,19 +191,31 @@ mod tests {
 
     #[test]
     fn both_fields_must_match_exactly() {
-        let l = login("test", "test");
-        assert!(l.matches("test", "test"));
-        assert!(!l.matches("test", "Test"));
-        assert!(!l.matches("Test", "test"));
-        assert!(!l.matches("test ", "test"));
+        let l = login("pl-user-x1", "pl-pass-x1");
+        assert!(l.matches("pl-user-x1", "pl-pass-x1"));
+        assert!(!l.matches("pl-user-x1", "PL-pass-x1"));
+        assert!(!l.matches("PL-user-x1", "pl-pass-x1"));
+        assert!(!l.matches("pl-user-x1 ", "pl-pass-x1"));
         assert!(!l.matches("", ""));
     }
 
     #[test]
     fn an_unset_login_lets_no_one_in() {
         assert!(!login("", "").matches("", ""));
-        assert!(!login("test", "").matches("test", ""));
-        assert!(!login("", "test").matches("", "test"));
+        assert!(!login("pl-user-x1", "").matches("pl-user-x1", ""));
+        assert!(!login("", "pl-pass-x1").matches("", "pl-pass-x1"));
+    }
+
+    #[test]
+    fn the_login_from_unset_or_empty_vars_is_closed() {
+        for (user, password) in [(None, None), (Some("pl-user-x1".to_owned()), None), (None, Some("pl-pass-x1".to_owned())), (Some(String::new()), Some(String::new())), (Some("  ".to_owned()), Some("pl-pass-x1".to_owned()))] {
+            let l = Login::from_vars(user.clone(), password.clone());
+            assert!(!l.is_set(), "{user:?} {password:?}");
+            assert!(!l.matches(user.as_deref().unwrap_or(""), password.as_deref().unwrap_or("")));
+            assert!(!l.matches("", ""));
+        }
+        let l = Login::from_vars(Some("pl-user-x1".into()), Some("pl-pass-x1".into()));
+        assert!(l.is_set() && l.matches("pl-user-x1", "pl-pass-x1"));
     }
 
     #[test]
@@ -215,7 +240,7 @@ mod tests {
         let id = Uuid::from_u128(42);
         let mark = account_mark(id, -7);
         assert_eq!(account_of(&mark), Some((id, -7)));
-        assert_eq!(account_of(&login("test", "test").mark()), None);
+        assert_eq!(account_of(&login("pl-user-x1", "pl-pass-x1").mark()), None);
         assert_eq!(account_of("acct:nope:1"), None);
         assert_eq!(account_of(&format!("acct:{id}")), None);
         assert_eq!(account_of(&format!("acct:{id}:x")), None);
@@ -230,7 +255,7 @@ mod tests {
 
     #[test]
     fn new_credentials_close_old_sessions() {
-        assert_ne!(login("test", "test").mark(), login("test", "other").mark());
-        assert_ne!(login("test", "test").mark(), login("other", "test").mark());
+        assert_ne!(login("pl-user-x1", "pl-pass-x1").mark(), login("pl-user-x1", "pl-pass-x2").mark());
+        assert_ne!(login("pl-user-x1", "pl-pass-x1").mark(), login("pl-user-x2", "pl-pass-x1").mark());
     }
 }
