@@ -20,6 +20,7 @@ import { clampPip, parsePipAt } from '@/infra/voice-pip';
 import { GRIP } from '@/shared-components/debug/useDialogBox';
 import { useStackedWindow } from '@/shared-components/useStackedWindow';
 import { cn } from '@/utils/cn';
+import { cantGrab } from '@/infra/modal-guard';
 
 function browserDeps(): PerfDeps {
   const host = globalThis as typeof globalThis & { PressureObserver?: PressureCtor };
@@ -222,7 +223,7 @@ function useHudPlace() {
 
   const press = (e: ReactPointerEvent) => {
     const el = ref.current;
-    if (e.button !== 0 || stop.current || !el) return;
+    if (e.button !== 0 || stop.current || !el || cantGrab(e)) return;
     e.preventDefault();
     const rect = el.getBoundingClientRect();
     const start: HudAt = { right: room().w - rect.right, top: rect.top };
