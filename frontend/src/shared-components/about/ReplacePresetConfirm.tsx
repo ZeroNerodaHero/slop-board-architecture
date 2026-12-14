@@ -1,27 +1,56 @@
-import type { PresetDoc } from '@/infra/about-presets';
+import { useRef } from 'react';
+
+import { type PresetDoc, presetWord } from '@/infra/about-presets';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 
-import { PresetThumb } from './PresetParts';
+import type { PageMeta } from './BlockView';
+import { PresetLive } from './PresetParts';
 
-export function ReplacePresetConfirm({ index, doc, onCancel, onReplace }: { index: number; doc: PresetDoc; onCancel: () => void; onReplace: () => void }) {
+const PHONE_SHEET = 'max-md:open:flex max-md:flex-col max-md:h-[26rem] max-md:[&>[data-modal-body]]:min-h-0 max-md:[&>[data-modal-body]]:flex-1';
+
+export function ReplacePresetConfirm({
+  id = 'about-replace-preset',
+  slot,
+  doc,
+  name,
+  meta,
+  onConfirm,
+  onCancel
+}: {
+  id?: string;
+  slot: number;
+  doc: PresetDoc;
+  name: string;
+  meta: PageMeta;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  const said = useRef(false);
   return (
-    <span className="contents" onKeyDown={(e) => e.stopPropagation()}>
-      <ConfirmDialog
-        id="about-replace-preset"
-        title={`replace preset ${index + 1}?`}
-        closable
-        stayOpen
-        footer="split"
-        yes="replace"
-        no="cancel"
-        yesVariant="primary"
-        onYes={onReplace}
-        onNo={onCancel}
-      >
-        <div className="flex aspect-video w-full max-w-64 items-center justify-center rounded-card border border-primaryStroke bg-background p-3 max-md:my-6">
-          <PresetThumb doc={doc} className="size-full" />
+    <ConfirmDialog
+      id={id}
+      title={`replace ${presetWord(slot)}?`}
+      closable
+      stayOpen
+      footer="split"
+      yes="replace"
+      yesVariant="primary"
+      no="cancel"
+      className={PHONE_SHEET}
+      onYes={() => {
+        if (said.current) return;
+        said.current = true;
+        onConfirm();
+      }}
+      onNo={() => {
+        if (!said.current) onCancel();
+      }}
+    >
+      <div id={`${id}-hero`} className="flex w-full items-center justify-center max-md:flex-1 max-md:py-6">
+        <div className="w-full max-w-72 rounded-card border border-primaryStroke bg-background p-2.5">
+          <PresetLive doc={doc} name={name} meta={meta} className="h-32 w-full max-md:h-44" />
         </div>
-      </ConfirmDialog>
-    </span>
+      </div>
+    </ConfirmDialog>
   );
 }

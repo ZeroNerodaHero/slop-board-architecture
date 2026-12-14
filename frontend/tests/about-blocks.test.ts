@@ -697,7 +697,7 @@ test('image blocks play a video when the file is one', () => {
   assert.match(pic, /if \(isVideo\(b\)\)[\s\S]*<Player src=\{fileSrc\(name, b\.file\)\}/);
   assert.match(pic, /<img/);
   const clip = view.slice(view.indexOf('function Clip('), view.indexOf('function Sound('));
-  assert.match(clip, /<TitleRow b=\{b\} ink=\{ink\} \/>\s*<Player src=\{fileSrc\(name, b\.file\)\} className="aspect-video" \/>/);
+  assert.match(clip, /<TitleRow b=\{b\} ink=\{ink\} \/>\s*<Player src=\{fileSrc\(name, b\.file\)\} className="aspect-video" still=\{still\} \/>/);
   const player = view.slice(view.indexOf('function Player('), view.indexOf('function Clip('));
   assert.match(player, /preload="metadata"/);
   assert.match(player, /playsInline/);

@@ -1421,8 +1421,11 @@ export function AboutEditor({
         onDensity={pickDensity}
         presets={presets}
         onLoadPreset={loadPreset}
+        onSavePreset={savePreset}
         onClearPreset={clearPreset}
         onRemoveAll={removeAll}
+        name={name}
+        meta={meta}
       />
       <div className="flex shrink-0 gap-1">
         <Tooltip content="undo">
@@ -1477,7 +1480,7 @@ export function AboutEditor({
     </Button>
   );
   const doneButton = (
-    <SplitPublish id="about-save-preset" slots={presets} onSave={savePreset} compact={bar?.compact}>
+    <SplitPublish id="about-save-preset" slots={presets} onSave={savePreset} name={name} meta={meta} compact={bar?.compact}>
       <button
         id="about-done"
         type="button"

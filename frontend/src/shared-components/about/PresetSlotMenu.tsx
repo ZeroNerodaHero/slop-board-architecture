@@ -7,6 +7,7 @@ import { MenuButton } from '@/shared-components/MenuButton';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
+import type { PageMeta } from './BlockView';
 import { slotLabel } from './preset-slot';
 import { ReplacePresetConfirm } from './ReplacePresetConfirm';
 
@@ -23,12 +24,16 @@ export function PresetSlotMenu({
   id,
   slots,
   onSave,
+  name,
+  meta,
   className,
   children
 }: {
   id: string;
   slots: PresetSlots;
   onSave: (i: number) => void;
+  name: string;
+  meta: PageMeta;
   className: string;
   children: ReactNode;
 }) {
@@ -73,12 +78,15 @@ export function PresetSlotMenu({
       </MenuButton>
       {replacing !== null && doc && (
         <ReplacePresetConfirm
-          index={replacing}
+          id={id.replace('save-preset', 'replace-preset')}
+          slot={replacing}
           doc={doc}
+          name={name}
+          meta={meta}
           onCancel={() => setReplacing(null)}
-          onReplace={() => {
-            onSave(replacing);
+          onConfirm={() => {
             setReplacing(null);
+            onSave(replacing);
           }}
         />
       )}
