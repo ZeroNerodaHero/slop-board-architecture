@@ -1,6 +1,6 @@
-import { RiDeleteBinLine, RiLockFill, RiLockLine, RiLockUnlockLine } from '@remixicon/react';
+import { RiDeleteBinLine, RiKey2Line, RiLockFill, RiLockLine, RiLockUnlockLine, RiShieldCheckLine, RiShieldLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
-import { lazy, Suspense, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 
 import { meAtom } from '@/infra/atoms/auth-atoms';
 import {
@@ -18,8 +18,10 @@ import {
 import { openShieldSetup, openUnlockSheet, shieldDmsAtom, shieldOptinAtom, shieldStateAtom, shieldUnlockOnAtom } from '@/infra/atoms/shield-state';
 import { type OptinMode, optinMode } from '@/infra/shield/dm-logic';
 import { store } from '@/infra/store';
+import { ColorPop, popFocusables } from '@/shared-components/about/ColorPop';
 import { Button } from '@/shared-components/Button';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
+import { TurnOffChat } from '@/shared-components/shield/TurnOffChat';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
@@ -44,6 +46,7 @@ function useOptinMode(name: string): OptinMode {
 
 function OptinToggle({ name, className, size, mode }: { name: string; className: string; size: number; mode: Exclude<OptinMode, 'none' | 'legacy'> }) {
   const state = useAtomValue(shieldStateAtom);
+  const thread = useAtomValue(dmThreadsAtom)[name];
   const screen = useAtomValue(shieldScreenAtom);
 
   function press() {
@@ -66,7 +69,9 @@ function OptinToggle({ name, className, size, mode }: { name: string; className:
   const label = mode === 'on' ? 'private dm on' : mode === 'request' ? 'private dm off' : 'private dm pending';
   return (
     <>
-      {mode === 'on' ? (
+      {mode === 'on' && thread?.shield?.on ? (
+        <ShieldPop name={name} label="shielded" className={className} size={size} mode={mode} />
+      ) : mode === 'on' ? (
         <Tooltip content={label}>
           <span id="friend-chat-shield" role="img" aria-label={label} data-optin={mode} className={cn(className, 'text-increase')}>
             <RiLockFill aria-hidden size={size} />
@@ -117,6 +122,12 @@ export function ShieldToggle({ name, className, size }: { name: string; classNam
   return <LegacyToggle name={name} className={className} size={size} />;
 }
 
+async function legacyOff(name: string): Promise<string | null> {
+  await toggleShield(name, false);
+  clearDmPrompt(name);
+  return null;
+}
+
 function LegacyToggle({ name, className, size }: { name: string; className: string; size: number }) {
   const shown = useShieldShown(name);
   const state = useAtomValue(shieldStateAtom);
@@ -125,6 +136,7 @@ function LegacyToggle({ name, className, size }: { name: string; className: stri
   if (!shown || !thread?.shield) return null;
   const on = thread.shield.on;
   const label = on ? 'turn off private messages' : 'turn on private messages';
+  if (on) return <ShieldPop name={name} label="private" className={className} size={size} mode="legacy" off={legacyOff} />;
 
   async function flip() {
     if (state === 'off') {
@@ -211,74 +223,129 @@ export function ShieldAsk({ name }: { name: string }) {
   return <AskCard name={name} mine={mode === 'pending-mine'} />;
 }
 
-export function ShieldBar({ name }: { name: string }) {
-  const mode = useOptinMode(name);
-  const shown = useShieldShown(name);
-  if (!shown) return null;
-  if (mode === 'request' || mode === 'pending-mine' || mode === 'pending-theirs') return null;
-  return <PrivateBar name={name} label={mode === 'on' ? 'shielded' : 'private'} />;
-}
+const POP_BUTTON = 'w-full justify-start gap-2';
 
-function PrivateBar({ name, label }: { name: string; label: string }) {
-  const shown = useShieldShown(name);
+function ShieldPop({
+  name,
+  label,
+  className,
+  size,
+  mode,
+  off
+}: {
+  name: string;
+  label: string;
+  className: string;
+  size: number;
+  mode: string;
+  off?: (name: string) => Promise<string | null>;
+}) {
   const thread = useAtomValue(dmThreadsAtom)[name];
-  const [codeOpen, setCodeOpen] = useState(false);
-  const [purging, setPurging] = useState<'ask' | 'busy' | null>(null);
   const state = useAtomValue(shieldStateAtom);
   const unlockOn = useAtomValue(shieldUnlockOnAtom);
-  if (!shown || !thread?.shield) return null;
-  const them = thread.keys?.them ?? null;
+  const [open, setOpen] = useState(false);
+  const [modal, setModal] = useState<'code' | 'purge' | 'purging' | 'off' | null>(null);
+  const keep = useRef<HTMLSpanElement>(null);
+  const them = thread?.keys?.them ?? null;
+  const verified = !!thread?.verified;
 
-  if (!thread.shield.on) return null;
+  useEffect(() => {
+    if (open) popFocusables('friend-chat-shield-pop')[0]?.focus();
+  }, [open]);
+
+  function shut(back: boolean) {
+    setOpen(false);
+    if (back) document.getElementById('friend-chat-shield')?.focus();
+  }
+
+  function pick(next: 'code' | 'purge' | 'off') {
+    setOpen(false);
+    setModal(next);
+  }
+
   return (
-    <div
-      id="friend-chat-shield-bar"
-      data-verified={thread.verified || undefined}
-      className="flex h-8 shrink-0 items-center gap-2 border-b border-primaryStroke px-3 text-xs text-textSecondary"
-    >
-      <RiLockLine aria-hidden size={14} className="shrink-0 text-increase" />
-      <span className="min-w-0 flex-1 truncate">{thread.verified ? `${label} · verified` : label}</span>
-      <Tooltip content={PURGE_LABEL}>
-        <button
-          id="friend-chat-delete-plaintext"
-          type="button"
-          aria-label={PURGE_LABEL}
-          onClick={() => setPurging('ask')}
-          className="grid h-6 w-6 shrink-0 place-items-center rounded-control border border-transparent text-textTertiary hover:text-decrease focus-visible:border-primaryBlue focus-visible:outline-none"
-        >
-          <RiDeleteBinLine aria-hidden size={14} />
-        </button>
-      </Tooltip>
-      {state === 'locked' && unlockOn && (
-        <Button id="friend-chat-shield-unlock" size="sm" variant="outline" className={BAR_BUTTON} onClick={openUnlockSheet}>
-          unlock
-        </Button>
+    <>
+      <span ref={keep} className="contents">
+        <Tooltip content={open ? '' : 'shield'} hideOnPress>
+          <button
+            id="friend-chat-shield"
+            type="button"
+            aria-label="shield"
+            aria-haspopup="dialog"
+            aria-expanded={open}
+            data-optin={mode}
+            data-verified={verified || undefined}
+            onClick={() => setOpen((o) => !o)}
+            className={cn(className, 'text-increase')}
+          >
+            <RiLockFill aria-hidden size={size} />
+          </button>
+        </Tooltip>
+      </span>
+      {open && (
+        <ColorPop id="friend-chat-shield-pop" label="shield" anchorId="friend-chat-shield" keep={keep} onClose={shut} align="end" className="w-56 p-3 max-md:w-56 max-md:p-3">
+          <div className="flex flex-col gap-2">
+            <p id="friend-chat-shield-state" data-verified={verified || undefined} className="flex min-w-0 items-center gap-2 text-sm font-medium text-textPrimary">
+              {verified ? (
+                <RiShieldCheckLine aria-hidden size={16} className="shrink-0 text-increase" />
+              ) : (
+                <RiShieldLine aria-hidden size={16} className="shrink-0 text-textTertiary" />
+              )}
+              <span className="truncate">{verified ? label + ' · verified' : label}</span>
+            </p>
+            {state === 'locked' && unlockOn && (
+              <Button
+                id="friend-chat-shield-unlock"
+                size="sm"
+                variant="outline"
+                className={POP_BUTTON}
+                onClick={() => {
+                  setOpen(false);
+                  openUnlockSheet();
+                }}
+              >
+                <RiLockUnlockLine aria-hidden size={16} />
+                unlock
+              </Button>
+            )}
+            {them && (
+              <Button id="friend-chat-safety-code" size="sm" className={POP_BUTTON} aria-haspopup="dialog" onClick={() => pick('code')}>
+                <RiKey2Line aria-hidden size={16} />
+                safety code
+              </Button>
+            )}
+            <Button id="friend-chat-delete-plaintext" size="sm" className={POP_BUTTON} aria-haspopup="dialog" onClick={() => pick('purge')}>
+              <RiDeleteBinLine aria-hidden size={16} />
+              delete old messages
+            </Button>
+            <Button id="friend-chat-shield-off" size="sm" variant="outline-danger" className={POP_BUTTON} aria-haspopup="dialog" onClick={() => pick('off')}>
+              <RiLockUnlockLine aria-hidden size={16} />
+              turn off
+            </Button>
+          </div>
+        </ColorPop>
       )}
-      {them && (
-        <Button id="friend-chat-safety-code" size="sm" className={BAR_BUTTON} onClick={() => setCodeOpen(true)}>
-          safety code
-        </Button>
-      )}
-      {purging && (
+      {(modal === 'purge' || modal === 'purging') && (
         <ConfirmDialog
           id="friend-chat-delete-plaintext-confirm"
-          title={`${PURGE_LABEL}?`}
+          title={PURGE_LABEL + '?'}
           yes="delete"
           no="cancel"
           stayOpen
-          busy={purging === 'busy'}
+          busy={modal === 'purging'}
           onYes={() => {
-            setPurging('busy');
-            void deleteMyPlaintext(name).then(() => setPurging(null));
+            setModal('purging');
+            void deleteMyPlaintext(name).then(() => setModal(null));
           }}
-          onNo={() => setPurging(null)}
+          onNo={() => setModal(null)}
         />
       )}
-      {codeOpen && them && (
+      {modal === 'off' && <TurnOffChat name={name} off={off} onDone={() => setModal(null)} />}
+      {modal === 'code' && them && (
         <Suspense fallback={null}>
-          <SafetyCodeDialog name={name} them={them} verified={!!thread.verified} onVerify={(sure) => void verifyPeer(name, sure)} onClose={() => setCodeOpen(false)} />
+          <SafetyCodeDialog name={name} them={them} verified={verified} onVerify={(sure) => void verifyPeer(name, sure)} onClose={() => setModal(null)} />
         </Suspense>
       )}
-    </div>
+    </>
   );
 }
