@@ -12,9 +12,11 @@ import {
   removeShieldPasskey,
   renameShieldPasskey,
   setLinkPhones,
+  setShieldRemember,
   shieldBusyAtom,
   shieldCanLinkAtom,
   shieldErrorAtom,
+  shieldRememberAtom,
   shieldStorageAtom,
   turnOffShield,
   upgradeForLogin
@@ -39,6 +41,7 @@ import {
   shieldUnlockOnAtom
 } from '@/infra/atoms/shield-state';
 import type { ShieldPasskey } from '@/infra/api';
+import { SHIELD_REMEMBER } from '@/infra/shield/flags';
 import { dismissNudge, nudgeDue, PASSKEY_WORDS, type PrfSupport, prfSupport } from '@/infra/shield/passkey';
 import { store } from '@/infra/store';
 import { Button } from '@/shared-components/Button';
@@ -48,6 +51,8 @@ import { INPUT } from '@/shared-components/input';
 import { TextNotice } from '@/shared-components/NoticeDialog';
 import { PasskeyNotice } from '@/shared-components/shield/PasskeyNotice';
 import { PasskeyUnsupported } from '@/shared-components/shield/PasskeyUnsupported';
+import { REMEMBER_LABEL, REMEMBER_WARNING } from '@/shared-components/shield/RememberCheck';
+import { Switch } from '@/shared-components/Switch';
 import { useSaveShortcut } from '@/shared-components/useSaveShortcut';
 import { Block, Checkbox, Status } from '@/shared-components/user-modal/parts';
 import { cn } from '@/utils/cn';
@@ -296,10 +301,13 @@ function Ready({ support }: { support: PrfSupport | null }) {
           <span className="font-mono text-xs text-textTertiary">{kid.slice(0, 8)}</span>
           {storage === 'basic' && <span className="text-xs text-textTertiary">basic key storage</span>}
         </p>
-        <Button id="shield-lock" size="sm" disabled={busy} onClick={() => void lockShield()}>
-          lock this device
-        </Button>
+        {!SHIELD_REMEMBER && (
+          <Button id="shield-lock" size="sm" disabled={busy} onClick={() => void lockShield()}>
+            lock this device
+          </Button>
+        )}
       </div>
+      {SHIELD_REMEMBER && <RememberRow busy={busy} />}
       {unfurl && (
         <div className={ROW}>
           <label htmlFor="shield-previews" className="text-sm font-semibold text-textPrimary">
@@ -346,6 +354,28 @@ function Ready({ support }: { support: PrfSupport | null }) {
         {error}
       </p>
       {error && <TextNotice id="shield-status-dialog" text={error} onClose={() => store.set(shieldErrorAtom, '')} />}
+    </div>
+  );
+}
+
+function RememberRow({ busy }: { busy: boolean }) {
+  const on = useAtomValue(shieldRememberAtom);
+  return (
+    <div className="relative flex flex-col gap-1 py-1.5">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5">
+        <span className="flex items-center gap-2">
+          <Switch id="shield-remember-toggle" checked={on} label={REMEMBER_LABEL} onChange={(next) => void setShieldRemember(next)} />
+          <label htmlFor="shield-remember-toggle" className="text-sm font-semibold text-textPrimary">
+            {REMEMBER_LABEL}
+          </label>
+        </span>
+        <Button id="shield-lock" size="sm" disabled={busy} onClick={() => void lockShield()}>
+          lock now
+        </Button>
+      </div>
+      <p id="shield-remember-hint" className="text-xs text-textTertiary">
+        {REMEMBER_WARNING}
+      </p>
     </div>
   );
 }
