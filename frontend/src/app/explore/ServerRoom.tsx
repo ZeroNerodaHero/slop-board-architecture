@@ -27,6 +27,7 @@ import {
   RiPushpinLine,
   RiRefreshLine,
   RiRobot2Line,
+  RiSearchLine,
   RiSettings3Line,
   RiShieldCheckLine,
   RiShieldStarLine,
@@ -62,6 +63,8 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 
 import { AutomodSection } from '@/app/explore/AutomodSection';
 import { EmotesSection } from '@/app/explore/EmotesSection';
+import { clockShape, clockWords, dayWords, secondsLeft, withFirst } from '@/app/explore/mod-lists';
+import { CARD_ACTION, clearOnEscape, ListBox, ModCard, ModField, nameMatch, useClock, useModEvents, usePaged, useSlashFocus } from '@/app/explore/ModLists';
 import { type Drill, drillIn, drillOut } from '@/app/explore/role-drill';
 import { NSFW_TIP, nsfwLock, privacyToggle } from '@/app/explore/group-privacy';
 import { PinSheet, PinSheetButton } from '@/app/explore/PinSheet';
@@ -73,6 +76,7 @@ import {
   type Channel,
   CHANNEL_CAP,
   type ChannelKind,
+  type GroupBan,
   groupBanner,
   groupImage,
   type GroupMember,
@@ -83,6 +87,7 @@ import {
   isVoice,
   messageOf,
   type GroupRoom,
+  type Page,
   type PinnedLine,
   type RolePerms,
   VOICE_CHANNEL_CAP
@@ -130,7 +135,7 @@ import { clickInput, type Upload, useUpload } from '@/infra/upload';
 import { useTabTitle } from '@/infra/use-tab-title';
 import { drawerPlace, voiceAfterRename } from '@/infra/voice-call';
 import { Badge } from '@/shared-components/Badge';
-import { Button, buttonClassName, PRESS } from '@/shared-components/Button';
+import { Button, PRESS } from '@/shared-components/Button';
 import { type ChatSearch, SearchField, SearchFilters, useChatSearch } from '@/shared-components/ChatSearch';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { GroupShieldSection } from '@/shared-components/shield/GroupShieldSection';
@@ -353,13 +358,7 @@ const EXTENDS: { key: string; label: string }[] = [
 
 const TIMEOUT_MAX_SECS = 7 * 86400;
 
-function leftWords(unix: number, now: number): string {
-  const secs = Math.max(0, Math.ceil(unix - now / 1000));
-  if (secs < 60) return `${secs}s left`;
-  if (secs < 3600) return `${Math.ceil(secs / 60)}m left`;
-  if (secs < 86400) return `${Math.floor(secs / 3600)}h ${Math.floor((secs % 3600) / 60)}m left`;
-  return `${Math.floor(secs / 86400)}d ${Math.floor((secs % 86400) / 3600)}h left`;
-}
+const NAME_MENU = 'block max-w-full truncate rounded-control text-left hover:underline focus-visible:underline';
 
 function timedOut(member: GroupMember): boolean {
   return (member.timeout ?? 0) * 1000 > Date.now();
@@ -3138,137 +3137,293 @@ function MembersSection({ server, room, me, run }: ManageProps & { me: string | 
   );
 }
 
-function TimeoutsSection({ server, run }: ManageProps) {
+function extendedSeconds(until: number, add: string): number {
+  return Math.min(TIMEOUT_MAX_SECS, Math.max(0, until - Math.floor(Date.now() / 1000)) + Number(add));
+}
+
+const timeoutKey = (t: GroupTimeout) => t.name;
+const banKey = (b: GroupBan) => b.name;
+
+function opensOnDelete(open: () => void) {
+  return (e: KeyboardEvent<HTMLButtonElement>) => {
+    if (e.key !== 'Delete' && e.key !== 'Backspace') return;
+    e.preventDefault();
+    open();
+  };
+}
+
+function TimeoutsSection({ server }: ManageProps) {
   const tick = useAtomValue(timeoutsTickAtom);
-  const [list, setList] = useState<GroupTimeout[] | null>(null);
-  const [failed, setFailed] = useState(false);
-  const [now, setNow] = useState(() => Date.now());
+  const [q, setQ] = useState('');
+  const [error, setError] = useState('');
+  const field = useRef<HTMLInputElement | null>(null);
+  const list = usePaged<GroupTimeout, Page<GroupTimeout>>((ask) => api.groupTimeouts(server, ask), q, timeoutKey, `${server}:${tick}`);
+  const now = useClock(1000, (list.items?.length ?? 0) > 0);
+  useSlashFocus(() => field.current);
 
-  useEffect(() => {
-    let live = true;
-    api.groupTimeouts(server).then(
-      (rows) => {
-        if (!live) return;
-        setList(rows);
-        setFailed(false);
-      },
-      () => live && setFailed(true)
-    );
-    return () => {
-      live = false;
-    };
-  }, [server, tick]);
+  useModEvents((event) => {
+    if (event.what !== 'timeout') return;
+    if (event.until === null) return list.put((rows) => rows.filter((t) => t.name !== event.who));
+    const until = event.until;
+    if (list.holds(event.who)) return list.put((rows) => rows.map((t) => (t.name === event.who ? { ...t, until } : t)));
+    if (list.asked && !nameMatch(event.who, list.asked)) return;
+    const fresh: GroupTimeout = { name: event.who, avatar: null, until, reason: '', by: null, member: true, created_at: Math.floor(Date.now() / 1000) };
+    list.put((rows) => withFirst(rows, fresh, timeoutKey));
+  });
 
-  const running = (list ?? []).filter((item) => item.until * 1000 > now);
-  const ticking = running.length > 0;
-  useEffect(() => {
-    if (!ticking) return;
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [ticking]);
+  async function lift(item: GroupTimeout) {
+    try {
+      await api.liftTimeout(server, item.name);
+      list.put((rows) => rows.filter((t) => t.name !== item.name));
+    } catch (err) {
+      setError(messageOf(err));
+    }
+  }
+
+  function extend(item: GroupTimeout, add: string) {
+    api.timeoutMember(server, item.name, extendedSeconds(item.until, add), item.reason).catch((err: unknown) => setError(messageOf(err)));
+  }
+
+  const running = (list.items ?? []).filter((item) => item.until * 1000 > now);
+  const gone = (list.items?.length ?? 0) - running.length;
 
   return (
-    <div className="flex flex-col gap-3">
-      {list === null ? (
-        <p className="text-textTertiary">{failed ? "couldn't load the timeouts." : 'loading…'}</p>
-      ) : running.length === 0 ? (
-        <p id="group-timeouts-empty" className="text-textTertiary">
-          nobody is timed out.
-        </p>
-      ) : (
-        <ul id="group-timeouts" className="flex flex-col gap-2">
-          {running.map((item) => {
-            const remaining = item.until - Math.floor(now / 1000);
-            const more = remaining < TIMEOUT_MAX_SECS ? EXTENDS : [];
-            return (
-              <li key={item.name} data-timeout={item.name} className="flex items-start gap-2 rounded-card border border-primaryStroke px-2 py-1.5">
-                <Face name={item.name} version={item.avatar} className="h-8 w-8 shrink-0" />
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-baseline gap-x-2">
-                    <span className="font-semibold">{item.name}</span>
-                    {!item.member && <span className="text-xs text-textTertiary">left the group</span>}
-                  </div>
-                  <p className="text-textSecondary">
-                    until {untilWords(item.until)} · <span className="whitespace-nowrap tabular-nums text-decrease">{leftWords(item.until, now)}</span>
-                  </p>
-                  {item.reason && <p className="break-words text-textTertiary">{item.reason}</p>}
-                  {item.by && <p className="text-xs text-textTertiary">by {item.by}</p>}
-                </div>
-                <div className="flex shrink-0 items-center gap-2">
-                  {item.member && more.length > 0 && (
-                    <HoverMenu
-                      label={`extend ${item.name}'s timeout`}
-                      items={more}
-                      onPick={(add) => {
-                        const seconds = Math.min(TIMEOUT_MAX_SECS, Math.max(0, item.until - Math.floor(Date.now() / 1000)) + Number(add));
-                        void run(() => api.timeoutMember(server, item.name, seconds, item.reason));
-                      }}
-                      className={buttonClassName('secondary', undefined, 'sm')}
-                    >
-                      extend
-                    </HoverMenu>
-                  )}
-                  <Button id={`timeouts-lift-${item.name}`} size="sm" variant="outline" onClick={() => void run(() => api.liftTimeout(server, item.name))}>
-                    lift
-                  </Button>
-                </div>
-              </li>
-            );
-          })}
-        </ul>
-      )}
+    <div className="flex flex-col gap-2.5">
+      <SearchInput
+        ref={field}
+        id="timeouts-search"
+        label="search timeouts"
+        value={q}
+        onChange={(e) => setQ(e.target.value)}
+        onKeyDown={clearOnEscape(q, () => setQ(''))}
+        onClear={() => setQ('')}
+        autoComplete="off"
+        spellCheck={false}
+        maxLength={32}
+      />
+      <ListBox
+        id="group-timeouts"
+        label="timed out"
+        count={list.count === null ? '—' : String(Math.max(0, list.count - (list.asked ? 0 : gone)))}
+        kind="cards"
+        loading={list.items === null && !list.failed}
+        empty={
+          list.failed && list.items === null
+            ? { icon: <RiErrorWarningLine aria-hidden size={22} />, text: "couldn't load" }
+            : running.length === 0
+              ? list.asked
+                ? { icon: <RiSearchLine aria-hidden size={22} />, text: 'no matches' }
+                : { icon: <RiTimerLine aria-hidden size={22} />, text: 'nobody is timed out' }
+              : null
+        }
+        query={list.asked}
+        more={list.more}
+        hasMore={list.hasMore}
+        onMore={list.loadMore}
+      >
+        {running.map((item) => {
+          const secs = secondsLeft(item.until, now);
+          const more = secs < TIMEOUT_MAX_SECS ? EXTENDS : [];
+          return (
+            <ModCard
+              key={item.name}
+              id={`timeout-${item.name}`}
+              name={item.name}
+              avatar={item.avatar}
+              q={list.asked}
+              line={
+                <>
+                  <span className="inline-grid tabular-nums text-decrease">
+                    <span aria-hidden className="invisible col-start-1 row-start-1">
+                      {clockShape(secs)} left
+                    </span>
+                    <span className="col-start-1 row-start-1">{clockWords(secs)} left</span>
+                  </span>
+                  {item.by && ` · ${item.by}`}
+                  {!item.member && ' · left group'}
+                </>
+              }
+              head={
+                item.member && more.length > 0
+                  ? (marked) => (
+                      <Tooltip content="extend">
+                        <HoverMenu label={`extend ${item.name}`} items={more} onPick={(add) => extend(item, add)} className={NAME_MENU}>
+                          {marked}
+                        </HoverMenu>
+                      </Tooltip>
+                    )
+                  : undefined
+              }
+            >
+              <Tooltip content="lift">
+                <Button
+                  id={`timeouts-lift-${item.name}`}
+                  size="sm"
+                  variant="secondary"
+                  aria-label={`lift ${item.name}`}
+                  onClick={() => void lift(item)}
+                  className={CARD_ACTION}
+                >
+                  lift
+                </Button>
+              </Tooltip>
+            </ModCard>
+          );
+        })}
+      </ListBox>
+      <TextNotice id="timeouts-error-dialog" text={error} onClose={() => setError('')} />
     </div>
   );
 }
 
-function BansSection({ server, room, run }: ManageProps) {
+function BansSection({ server }: ManageProps) {
   const [name, setName] = useState('');
   const [reason, setReason] = useState('');
-  const bans = room.bans ?? [];
+  const [banning, setBanning] = useState(false);
+  const [unbanning, setUnbanning] = useState<GroupBan | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const field = useRef<HTMLInputElement | null>(null);
+  const list = usePaged<GroupBan, Page<GroupBan>>((ask) => api.groupBans(server, ask), name, banKey, server);
+  const now = useClock(60_000, true);
+  useSlashFocus(() => field.current);
+
+  const shows = (who: string) => !list.asked || nameMatch(who, list.asked) !== undefined;
+
+  useModEvents((event) => {
+    if (event.what === 'unbanned') return list.put((rows) => rows.filter((b) => b.name !== event.who));
+    if (event.what !== 'banned' || !shows(event.who)) return;
+    const fresh: GroupBan = { name: event.who, avatar: null, reason: event.reason, banned_at: Math.floor(Date.now() / 1000), by: null };
+    list.put((rows) => withFirst(rows, { ...(rows.find((b) => b.name === event.who) ?? fresh), reason: event.reason, banned_at: fresh.banned_at }, banKey));
+  });
+
+  const who = name.trim().toLowerCase();
+  const listed = list.asked === name.trim() && (list.items ?? []).some((b) => b.name === who);
+
+  async function ban() {
+    if (!who || listed || banning) return;
+    setBanning(true);
+    const why = reason.trim();
+    try {
+      await api.banMember(server, who, why);
+      list.put((rows) => withFirst(rows, { name: who, avatar: null, reason: why, banned_at: Math.floor(Date.now() / 1000), by: null }, banKey));
+      setName('');
+      setReason('');
+    } catch (err) {
+      setError(messageOf(err));
+    } finally {
+      setBanning(false);
+    }
+  }
+
+  async function unban(item: GroupBan) {
+    setBusy(true);
+    try {
+      await api.unbanMember(server, item.name);
+      list.put((rows) => rows.filter((b) => b.name !== item.name));
+    } catch (err) {
+      setError(messageOf(err));
+    } finally {
+      setBusy(false);
+      setUnbanning(null);
+    }
+  }
+
+  const rows = list.items ?? [];
+
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-2.5">
       <form
-        className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-center"
+        className="flex gap-2 max-sm:grid max-sm:grid-cols-[1fr_1fr_auto]"
         onSubmit={(e) => {
           e.preventDefault();
-          const who = name.trim().toLowerCase();
-          if (!who) return;
-          void run(async () => {
-            await api.banMember(server, who, reason.trim());
-            setName('');
-            setReason('');
-          });
+          void ban();
         }}
       >
-        <input id="ban-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="username" aria-label="ban a name" maxLength={32} className={INPUT} />
-        <input
+        <ModField
+          ref={field}
+          id="ban-name"
+          label="ban a name"
+          search
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          onKeyDown={clearOnEscape(name, () => setName(''))}
+          placeholder="username"
+          maxLength={32}
+          className="flex-1"
+        />
+        <ModField
           id="ban-reason"
+          label="ban reason"
           value={reason}
           onChange={(e) => setReason(e.target.value)}
+          onKeyDown={clearOnEscape(reason, () => setReason(''))}
           placeholder="reason"
-          aria-label="ban reason"
           maxLength={ABOUT_CAP}
-          className={INPUT}
+          className="flex-1"
         />
-        <button id="ban-submit" type="submit" className="justify-self-start text-sm font-semibold text-decrease disabled:opacity-40" disabled={!name.trim()}>
+        <Button id="ban-submit" type="submit" size="sm" variant="danger" disabled={!who || listed || banning} className="w-16 shrink-0">
           ban
-        </button>
+        </Button>
       </form>
-      {bans.length === 0 ? (
-        <p className="text-textTertiary">nobody is banned.</p>
-      ) : (
-        <ul id="group-bans" className="flex flex-col gap-1">
-          {bans.map((ban) => (
-            <li key={ban.name} className="flex items-center gap-2">
-              <span className="font-semibold">{ban.name}</span>
-              {ban.reason && <span className="truncate text-textTertiary">{ban.reason}</span>}
-              <button type="button" className="ml-auto text-textTertiary" onClick={() => void run(() => api.unbanMember(server, ban.name))}>
+      <ListBox
+        id="group-bans"
+        label="banned"
+        count={list.count === null ? '—' : String(list.count)}
+        kind="cards"
+        loading={list.items === null && !list.failed}
+        empty={
+          list.failed && list.items === null
+            ? { icon: <RiErrorWarningLine aria-hidden size={22} />, text: "couldn't load" }
+            : rows.length === 0
+              ? list.asked
+                ? { icon: <RiSearchLine aria-hidden size={22} />, text: 'no matches' }
+                : { icon: <RiForbidLine aria-hidden size={22} />, text: 'nobody is banned' }
+              : null
+        }
+        query={list.asked}
+        more={list.more}
+        hasMore={list.hasMore}
+        onMore={list.loadMore}
+      >
+        {rows.map((item) => (
+          <ModCard
+            key={item.name}
+            id={`ban-${item.name}`}
+            name={item.name}
+            avatar={item.avatar}
+            q={list.asked}
+            line={`${item.reason || 'no reason'} · ${dayWords(item.banned_at, now)}`}
+          >
+            <Tooltip content="unban">
+              <Button
+                id={`bans-unban-${item.name}`}
+                size="sm"
+                variant="secondary"
+                aria-label={`unban ${item.name}`}
+                onClick={() => setUnbanning(item)}
+                onKeyDown={opensOnDelete(() => setUnbanning(item))}
+                className={CARD_ACTION}
+              >
                 unban
-              </button>
-            </li>
-          ))}
-        </ul>
+              </Button>
+            </Tooltip>
+          </ModCard>
+        ))}
+      </ListBox>
+      {unbanning && (
+        <ConfirmDialog
+          id="unban-confirm"
+          title={`unban ${unbanning.name}?`}
+          yes="unban"
+          closable
+          stayOpen
+          busy={busy}
+          onYes={() => void unban(unbanning)}
+          onNo={() => setUnbanning(null)}
+        />
       )}
+      <TextNotice id="bans-error-dialog" text={error} onClose={() => setError('')} />
     </div>
   );
 }

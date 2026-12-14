@@ -1,5 +1,6 @@
 import { type KeyboardEvent, type ReactNode, useRef } from 'react';
 
+import { useGroupDisabled } from '@/shared-components/group-disabled';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
@@ -45,6 +46,7 @@ export function Segmented<T extends string>({
   onPress?: (value: T) => void;
 }) {
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
+  const grouped = useGroupDisabled();
   const index = options.findIndex((o) => o.value === value);
   const none = index < 0;
   const icons = options.some((o) => o.icon);
@@ -67,7 +69,7 @@ export function Segmented<T extends string>({
       className={cn(
         'relative inline-grid h-7 auto-cols-fr grid-flow-col rounded-control border border-primaryStroke bg-backgroundSecondary text-xs font-semibold',
         icons && 'max-md:h-10',
-        disabled && 'opacity-50',
+        disabled && !grouped && 'opacity-50',
         className
       )}
     >

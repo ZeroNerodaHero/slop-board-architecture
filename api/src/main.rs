@@ -36,6 +36,7 @@ mod machine;
 mod janny;
 mod media;
 mod mentions;
+mod mod_pages;
 mod multichat;
 mod node_ctl;
 mod schema;
