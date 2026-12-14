@@ -261,7 +261,7 @@ export function AttachMenu({
             }}
             className={cn(
               'fixed left-0 flex flex-col overflow-hidden rounded-panel border border-primaryStroke bg-backgroundSecondary text-sm transition-colors duration-100 motion-safe:animate-attach-in max-md:w-[calc(100vw-20px)]',
-              view === 'menu' ? 'w-[11.5rem] p-1' : 'h-[272px] w-80 max-md:h-[300px]',
+              view === 'menu' ? 'w-[11.5rem] p-1' : view === 'mood' ? 'h-[272px] w-80 max-md:h-[300px]' : 'w-80',
               over && 'border-primaryBlue bg-primaryBlue/5'
             )}
           >
@@ -278,10 +278,10 @@ export function AttachMenu({
               </ul>
             ) : (
               <>
-                <AttachHeader id={id} view={view} label={ATTACH_TITLES[view]} onBack={back} />
+                {view !== 'emotes' && <AttachHeader id={id} view={view} label={ATTACH_TITLES[view]} onBack={back} />}
                 {view === 'image' && images && <ImageView id={id} images={images} over={over} />}
                 {view === 'voice' && voice && <VoiceView id={id} voice={voice} onSent={() => close()} />}
-                {view === 'emotes' && composer && <EmotesView id={id} composer={composer} group={group} onDone={() => close()} />}
+                {view === 'emotes' && composer && <EmotesView id={id} composer={composer} group={group} onBack={back} onDone={() => close()} />}
                 {view === 'mood' && mood && (
                   <div id={`${id}-mood-view`} role="group" aria-label="mood" className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
                     <MoodGrid

@@ -1,5 +1,5 @@
 import { clockOf, MAX_AUDIO_MS } from './chat-audio.ts';
-import type { MineSection } from './emote-text.ts';
+import type { Emote, MineSection } from './emote-text.ts';
 
 export type AttachView = 'menu' | 'image' | 'voice' | 'emotes' | 'mood';
 export type AttachFocus = 'trigger' | Exclude<AttachView, 'menu'> | null;
@@ -18,8 +18,7 @@ export const ATTACH_TITLES: Record<Exclude<AttachView, 'menu'>, string> = {
   mood: 'mood'
 };
 
-export const EMOTE_DESKTOP_COLUMNS = 7;
-export const EMOTE_PHONE_COLUMNS = 8;
+export const ROW_KEYS: readonly string[] = ['ArrowLeft', 'ArrowRight', 'Home', 'End'];
 
 export function attachOpen(busyVoice: boolean): AttachNav {
   return { open: true, view: busyVoice ? 'voice' : 'menu' };
@@ -39,8 +38,26 @@ export function attachEscape(nav: AttachNav): { nav: AttachNav; focus: AttachFoc
   return { nav: ATTACH_CLOSED, focus: 'trigger' };
 }
 
-export function emoteColumns(phone: boolean): number {
-  return phone ? EMOTE_PHONE_COLUMNS : EMOTE_DESKTOP_COLUMNS;
+export function rowMove(total: number, at: number, key: string): number {
+  if (total <= 0) return 0;
+  const here = Math.max(0, Math.min(at, total - 1));
+  if (key === 'ArrowLeft') return Math.max(0, here - 1);
+  if (key === 'ArrowRight') return Math.min(total - 1, here + 1);
+  if (key === 'Home') return 0;
+  if (key === 'End') return total - 1;
+  return here;
+}
+
+export type EmoteRowItem = { kind: 'group'; section: MineSection } | { kind: 'emote'; emote: Emote; index: number };
+
+export function emoteRow(sections: readonly MineSection[]): EmoteRowItem[] {
+  const out: EmoteRowItem[] = [];
+  let index = 0;
+  for (const section of sections) {
+    out.push({ kind: 'group', section });
+    for (const emote of section.emotes) out.push({ kind: 'emote', emote, index: index++ });
+  }
+  return out;
 }
 
 export function filterSections(sections: readonly MineSection[], query: string): MineSection[] {
