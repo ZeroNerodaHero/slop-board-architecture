@@ -81,6 +81,7 @@ import {
   todayIndex,
   withDay,
   dayLines,
+  dayShows,
   dayInput,
   DAY_INPUT_MAX,
   grown,
@@ -836,7 +837,7 @@ test('phones render the same grid as desktop, scaled to fit', () => {
     assert.doesNotMatch(aboutSrc(f), /phone=\{|pcols=|about-view|PHONE_PRESETS/, f);
 });
 
-test('a schedule lists every described day in order, one line each', () => {
+test('described days come back in week order with spaces folded', () => {
   assert.deepEqual(dayLines({}), []);
   assert.deepEqual(dayLines({ days: ['  ', '', '', '', '', '', ''] }), []);
   assert.deepEqual(dayLines({ days: ['', 'just  chatting\nlate', '', '', '', '', ' art '] }), [
@@ -866,25 +867,88 @@ test('a day description input is one line and keeps old long text', () => {
   assert.match(aboutSrc('BlockTools.tsx'), /\{schedule && <DayFields b=\{b\} name=\{name\} onPatch=\{onPatch\} \/>\}/);
 });
 
-test('schedule chips are pressed buttons that light their line, never tabs', () => {
-  const view = aboutSrc('BlockView.tsx');
-  const schedule = /export function DayChips[\s\S]*?\nfunction Player/.exec(view)?.[0] ?? '';
-  assert.doesNotMatch(schedule, /role="tab|tabpanel|aria-selected|withDay|DAY_MAX/);
-  assert.match(schedule, /role="group" data-days=""/);
-  assert.match(schedule, /aria-pressed=\{picked\}/);
-  assert.match(schedule, /aria-describedby=\{lined\.has\(i\) \? `\$\{id\}-line-\$\{d\}` : undefined\}/);
-  assert.match(schedule, /lit=\{\(d\) => d === day \|\| d === hot\}/);
-  assert.match(schedule, /onChange=\{\(md\) => ink\.onPatch\(\{ md \}\)\}/);
-  assert.match(schedule, /min-h-0 grow-\[999\] basis-0 list-none flex-col flex-wrap overflow-hidden/);
-  assert.match(schedule, /maxHeight: `\$\{lines\.length \* 1\.25\}rem`/);
-  assert.match(schedule, /flex-\[1_0_auto\]/);
+test('a schedule body shows the picked day, nothing set, or an old block text', () => {
+  const week = { md: 'old text', days: ['gaming', '', ' ', '', '', '', 'art'] };
+  assert.equal(dayShows(week, 0), 'day');
+  assert.equal(dayShows(week, 6), 'day');
+  assert.equal(dayShows(week, 1), 'none');
+  assert.equal(dayShows(week, 2), 'none');
+  assert.equal(dayShows({ md: 'old text' }, 3), 'md');
+  assert.equal(dayShows({ md: 'old text', days: [' ', '', '', '', '', '', ''] }, 0), 'md');
+  assert.equal(dayShows({ md: '  ' }, 0), 'none');
+  assert.equal(dayShows({ md: '', days: [] }, 4), 'none');
 });
 
-test('described days grow a schedule block by one line each', () => {
+test('schedule chips are tabs with one picked and a fixed panel that never patches', () => {
+  const view = aboutSrc('BlockView.tsx');
+  const schedule = /export function DayTabs[\s\S]*?\nfunction Player/.exec(view)?.[0] ?? '';
+  assert.match(schedule, /role="tablist" data-days=""/);
+  assert.match(schedule, /role="tab"/);
+  assert.match(schedule, /aria-selected=\{picked\}/);
+  assert.match(schedule, /aria-controls=\{`\$\{id\}-panel`\}/);
+  assert.match(schedule, /tabIndex=\{picked \? 0 : -1\}/);
+  assert.match(schedule, /aria-current=\{i === today \? 'date' : undefined\}/);
+  assert.match(schedule, /picked \? DAY_PICKED : /);
+  assert.match(schedule, /const next = dayStep\(day, e\.key\);/);
+  assert.match(schedule, /const \[own, setOwn\] = useState\(today\);/);
+  assert.match(schedule, /onDay=\{ink\?\.onDay \?\? setOwn\}/);
+  assert.match(schedule, /role="tabpanel"/);
+  assert.match(schedule, /aria-labelledby=\{`\$\{id\}-tab-\$\{WEEKDAYS\[day\] \?\? 'mo'\}`\}/);
+  assert.match(schedule, /<p className="truncate text-textTertiary">nothing set<\/p>/);
+  assert.doesNotMatch(schedule, /onPatch|InlineText|withDay|DayList|DAY_TODAY|aria-pressed|onHot|ring-|shadow|\btitle=|z-\d/);
+  assert.doesNotMatch(view, /DAY_TODAY|outline outline-2 outline-offset-1 outline-primaryBlue'/);
+  assert.match(view, /const DAY_FOCUS = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primaryBlue';/);
+  const modal = aboutSrc('BlockModal.tsx');
+  assert.match(modal, /const days = b\.kind === 'schedule' \? \{ day, onDay: setDay \} : \{\};/);
+  assert.doesNotMatch(modal, /setDay[^\n]*onPatch|onDay[^\n]*onPatch/);
+});
+
+test('schedule chips stay on one row of equal columns at any width', () => {
+  const view = aboutSrc('BlockView.tsx');
+  const row = /const DAY_ROW = '([^']*)';/.exec(view)?.[1] ?? '';
+  const chip = /const DAY_CHIP =\s*'([^']*)';/.exec(view)?.[1] ?? '';
+  assert.match(row, /\bflex\b/);
+  assert.match(row, /\bflex-nowrap\b/);
+  assert.match(row, /\bshrink-0\b/);
+  assert.match(row, /\[container-type:inline-size\]/);
+  assert.doesNotMatch(row, /\bgrid\b|auto-fit|auto-fill|flex-wrap\b|flex-col/);
+  for (const c of ['flex-1', 'basis-0', 'min-w-0', 'truncate']) assert.ok(chip.split(' ').includes(c), c);
+  assert.match(chip, /text-\[length:clamp\(8px,4\.5cqi,11px\)\]/);
+  assert.match(view, /role="tablist" data-days="" aria-label=\{label\} onKeyDown=\{onKey\} className=\{DAY_ROW\}/);
+});
+
+test('a schedule body can never collapse to blank under its chips', () => {
+  const view = aboutSrc('BlockView.tsx');
+  const schedule = /export function DayTabs[\s\S]*?\nfunction Player/.exec(view)?.[0] ?? '';
+  assert.match(view, /const DAY_BODY = 'relative min-h-0 flex-1 overflow-hidden text-sm text-textSecondary \[overflow-wrap:anywhere\]';/);
+  assert.match(schedule, /role="tabpanel"[\s\S]*className=\{DAY_BODY\}/);
+  assert.doesNotMatch(schedule, /grow-\[999\]|maxHeight|flex-\[1_0_auto\]|flex-wrap|auto-fit|<ul|TitleRow/);
+  assert.match(schedule, /<Shell b=\{b\} name=\{name\}>\s*<DayTabs /);
+  assert.match(
+    schedule,
+    /shows === 'day' \? <p>\{dayNotes\(b\)\[day\]\}<\/p> : shows === 'md' \? <HtmlView html=\{htmlOf\(b\)\} \/> : <p className="truncate text-textTertiary">nothing set<\/p>/
+  );
+  assert.equal(dayShows({ md: '', days: ['', 'gaming', '', '', '', '', ''] }, 1), 'day');
+});
+
+test('a schedule has no title in the view, editor or estimate', () => {
+  assert.notEqual(WANTS.schedule.title, true);
+  assert.equal(starterBlock('schedule', NEW_COLS).title, '');
+  const titled = blankBlock('schedule', { title: "when i'm on", days: ['gaming', '', '', '', '', '', ''] });
+  assert.equal(rowsFor(titled, 4, L), rowsFor({ ...titled, title: '' }, 4, L));
+  assert.equal(blockWord(titled), 'schedule');
+  assert.doesNotMatch(aboutSrc('BlockTools.tsx'), /title/);
+});
+
+test('a schedule grows by its longest day, or by old text when it has no days', () => {
   const plain = blankBlock('schedule', { title: 'when', md: 'see you' });
-  const busy = { ...plain, days: ['a', 'b', 'c', 'd', 'e', 'f', 'g'] };
-  assert.deepEqual([rowsFor(busy, 4, L), rowsFor(plain, 4, L)], [4, 3]);
+  const short = { ...plain, days: ['a', 'b', 'c', 'd', 'e', 'f', 'g'] };
+  assert.deepEqual([rowsFor(short, 4, L), rowsFor(plain, 4, L)], [3, 3]);
   assert.equal(rowsFor({ ...plain, days: [' ', '', '', '', '', '', ''] }, 4, L), rowsFor(plain, 4, L));
+  const long = 'x'.repeat(400);
+  assert.equal(rowsFor({ ...short, days: ['a', long] }, 4, L), rowsFor({ ...plain, md: long }, 4, L));
+  assert.equal(rowsFor({ ...short, md: long }, 4, L), rowsFor(short, 4, L));
+  assert.ok(rowsFor({ ...plain, md: long }, 4, L) > rowsFor(plain, 4, L));
 });
 
 test('resize grows from every edge and corner within the grid', () => {

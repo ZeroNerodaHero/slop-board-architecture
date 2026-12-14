@@ -305,7 +305,7 @@ export const WANTS: Record<BlockKind, Wants> = {
   gallery: { items: true },
   buttons: { items: true },
   socials: { title: true },
-  schedule: { title: true, md: true },
+  schedule: { md: true },
   clip: { title: true, file: 'video' },
   sound: { title: true, file: 'sound' },
   stats: {},
@@ -335,11 +335,14 @@ export const GROWS: ReadonlySet<BlockKind> = new Set(['text', 'quote', 'panel', 
 
 function textRows(b: Pick<AboutBlock, 'kind' | 'title' | 'md' | 'days'>, w: number, cols: number): number {
   const per = Math.max(8, Math.floor((w * CHARS_PER_CELL * LEGACY_COLS) / cols));
-  let lines = ((b.kind === 'panel' || b.kind === 'schedule') && b.title.trim() ? 1 : 0) + (b.kind === 'schedule' ? 1 + dayLines(b).length : 0);
-  for (const l of b.md.split(/\r\n|\r|\n/)) {
-    const n = [...l.trim()].length;
-    if (n > 0) lines += Math.ceil(n / per);
-  }
+  let lines = (b.kind === 'panel' && b.title.trim() ? 1 : 0) + (b.kind === 'schedule' ? 1 : 0);
+  const days = b.kind === 'schedule' ? dayLines(b) : [];
+  if (days.length > 0) lines += Math.max(...days.map((d) => Math.ceil([...d.text].length / per)));
+  else
+    for (const l of b.md.split(/\r\n|\r|\n/)) {
+      const n = [...l.trim()].length;
+      if (n > 0) lines += Math.ceil(n / per);
+    }
   const unit = UNIT_PX * LEGACY_COLS;
   return Math.floor(((lines * 20 + 28) * cols + unit - 1) / unit);
 }
@@ -626,8 +629,6 @@ function starterParts(kind: BlockKind): Partial<AboutBlock> {
       return { title: 'my page', sub: 'what i do · when i stream' };
     case 'text':
       return { md: '' };
-    case 'schedule':
-      return { title: "when i'm on" };
     case 'stats':
       return { socials: true };
     default:
@@ -751,6 +752,13 @@ export function dayLines(b: Pick<AboutBlock, 'days'>): DayLine[] {
     const text = (b.days?.[day] ?? '').replace(/\s+/g, ' ').trim();
     return text ? [{ day, word, text }] : [];
   });
+}
+
+export type DayShows = 'day' | 'md' | 'none';
+
+export function dayShows(b: Pick<AboutBlock, 'days' | 'md'>, day: number): DayShows {
+  if (hasNotes(b)) return b.days?.[day]?.trim() ? 'day' : 'none';
+  return b.md.trim() ? 'md' : 'none';
 }
 
 export function dayInput(text: string): string {

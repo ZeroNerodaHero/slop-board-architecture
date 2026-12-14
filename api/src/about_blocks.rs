@@ -195,7 +195,7 @@ fn wants(kind: &str) -> Wants {
         "image" => Wants { title: true, href: true, file: Some("image"), ..NOTHING },
         "gallery" | "buttons" => Wants { items: true, ..NOTHING },
         "socials" | "divider" => Wants { title: true, ..NOTHING },
-        "schedule" => Wants { title: true, md: true, ..NOTHING },
+        "schedule" => Wants { md: true, ..NOTHING },
         "clip" => Wants { title: true, file: Some("video"), ..NOTHING },
         "sound" => Wants { title: true, file: Some("sound"), ..NOTHING },
         "quote" => Wants { md: true, sub: true, ..NOTHING },
@@ -221,14 +221,20 @@ pub(crate) fn default_rows(kind: &str) -> i64 {
 
 fn text_rows(b: &Block, w: i64, cols: i64) -> i64 {
     let per = usize::try_from((w * CHARS_PER_CELL * LEGACY_COLS / cols).max(8)).unwrap_or(8);
-    let mut lines = usize::from(matches!(b.kind.as_str(), "panel" | "schedule") && !b.title.trim().is_empty());
-    if b.kind == "schedule" {
-        lines += 1 + b.days.iter().filter(|d| !d.trim().is_empty()).count();
-    }
-    for l in b.md.lines() {
-        let n = l.trim().chars().count();
-        if n > 0 {
-            lines += n.div_ceil(per);
+    let mut lines = usize::from(b.kind == "panel" && !b.title.trim().is_empty()) + usize::from(b.kind == "schedule");
+    let longest = if b.kind == "schedule" {
+        b.days.iter().map(|d| d.split_whitespace().collect::<Vec<_>>().join(" ").chars().count()).filter(|n| *n > 0).map(|n| n.div_ceil(per)).max()
+    } else {
+        None
+    };
+    if let Some(n) = longest {
+        lines += n;
+    } else {
+        for l in b.md.lines() {
+            let n = l.trim().chars().count();
+            if n > 0 {
+                lines += n.div_ceil(per);
+            }
         }
     }
     let px = i64::try_from(lines).unwrap_or(H_MAX * UNIT_PX) * 20 + 28;
@@ -1483,18 +1489,27 @@ mod tests {
     }
 
     #[test]
-    fn described_days_grow_a_schedule_by_a_line_each() {
+    fn a_schedule_grows_by_its_longest_day_or_old_text() {
         let mut plain = block("schedule");
         plain.title = "when".into();
         plain.md = "see you".into();
-        let mut busy = plain.clone();
-        busy.days = vec!["a".into(); 7];
-        assert_eq!(text_rows(&busy, 4, LEGACY_COLS), 4);
-        assert_eq!(text_rows(&plain, 4, LEGACY_COLS), 2);
-        assert_eq!((rows_for(&busy, 4, LEGACY_COLS), rows_for(&plain, 4, LEGACY_COLS)), (4, 3));
+        let mut short = plain.clone();
+        short.days = vec!["a".into(); 7];
+        assert_eq!((text_rows(&short, 4, LEGACY_COLS), text_rows(&plain, 4, LEGACY_COLS)), (2, 2));
+        assert_eq!((rows_for(&short, 4, LEGACY_COLS), rows_for(&plain, 4, LEGACY_COLS)), (3, 3));
         let mut blank = plain.clone();
         blank.days = vec![" ".into(); 7];
         assert_eq!(rows_for(&blank, 4, LEGACY_COLS), rows_for(&plain, 4, LEGACY_COLS));
+        let long = "x".repeat(400);
+        let mut day = short.clone();
+        day.days[1] = long.clone();
+        let mut old = plain.clone();
+        old.md = long.clone();
+        assert_eq!(rows_for(&day, 4, LEGACY_COLS), rows_for(&old, 4, LEGACY_COLS));
+        assert!(rows_for(&old, 4, LEGACY_COLS) > rows_for(&plain, 4, LEGACY_COLS));
+        let mut hidden = short.clone();
+        hidden.md = long;
+        assert_eq!(rows_for(&hidden, 4, LEGACY_COLS), rows_for(&short, 4, LEGACY_COLS));
     }
 
     #[test]
@@ -1503,6 +1518,10 @@ mod tests {
         let old: Block = serde_json::from_value(json!({ "id": "bold", "kind": "schedule", "col": 1, "row": 1, "w": 4, "h": 3, "title": "when i'm on" })).unwrap();
         let kept = normalize(&[old], &have, LEGACY_COLS);
         assert!(kept[0].days.is_empty());
+        assert!(kept[0].title.is_empty());
+        let mut titled = block("schedule");
+        titled.title = "when i'm on".into();
+        assert_eq!(text_rows(&titled, 4, LEGACY_COLS), text_rows(&block("schedule"), 4, LEGACY_COLS));
         let out = serde_json::to_value(&kept[0]).unwrap();
         assert!(out.get("days").is_none());
         let mut with = kept[0].clone();

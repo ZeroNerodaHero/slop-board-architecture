@@ -526,21 +526,19 @@ fn draw(b: &Block, r: Rect, id: &str, art: &PageArt) -> String {
             }
         }
         "schedule" => {
-            let (title, used) = laid(a, &b.align, &title_runs(b, lit));
-            svg.push_str(&title);
-            let ty = a.y + used + if used > 0.0 { 8.0 } else { 0.0 };
+            let ty = a.y;
             let cell = (a.w - 6.0 * 4.0) / 7.0;
             for (i, day) in WEEK.iter().enumerate() {
                 let x = a.x + i as f32 * (cell + 4.0);
                 svg.push_str(&format!("<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"27\" fill=\"{BG3}\" stroke=\"{STROKE}\" stroke-width=\"1\"/>", x + 0.5, ty + 0.5, (cell - 1.0).max(0.0)));
                 svg.push_str(&format!("<text x=\"{}\" y=\"{}\" text-anchor=\"middle\" font-family=\"Geist\" font-weight=\"600\" font-size=\"11\" fill=\"{TEXT3}\">{day}</text>", x + cell / 2.0, baseline(semibold(), ty + 14.0, 11.0)));
             }
-            let list = Rect { y: ty + 36.0, h: (a.y + a.h - ty - 36.0).max(0.0), ..a };
-            let (days, used) = day_lines(b, list, lit);
-            svg.push_str(&days);
-            let top = list.y + used + if used > 0.0 { 8.0 } else { 0.0 };
-            let body = Rect { y: top, h: (a.y + a.h - top).max(0.0), ..a };
-            svg.push_str(&laid(body, &b.align, &body_runs(b, &b.md, lit, TEXT2)).0);
+            let body = Rect { y: ty + 36.0, h: (a.y + a.h - ty - 36.0).max(0.0), ..a };
+            let runs = match described(b).into_iter().next() {
+                Some((_, text)) => vec![(text, BODY, Weight::Body, ink(b, lit, TEXT2))],
+                None => body_runs(b, &b.md, lit, TEXT2),
+            };
+            svg.push_str(&fitted(body, &b.align, &runs));
         }
         "sound" => {
             let cy = a.y + 20.0_f32.min(a.h / 2.0).max(0.0);
@@ -579,31 +577,12 @@ pub(crate) fn described(b: &Block) -> Vec<(&'static str, String)> {
         .collect()
 }
 
-fn day_lines(b: &Block, r: Rect, lit: bool) -> (String, f32) {
-    let step = BODY * LINE;
-    let gap = 6.0;
-    let mut svg = String::new();
-    let mut y = r.y;
-    for (day, text) in described(b) {
-        if y + step > r.y + r.h {
-            break;
-        }
-        let day_w = width_in(semibold(), day, BODY);
-        let room = (r.w - day_w - gap).max(0.0);
-        let text = ellipsize(medium(), &text, BODY, room);
-        let full = day_w + gap + width_in(medium(), &text, BODY);
-        let x = match b.align.as_str() {
-            "center" => r.x + (r.w - full).max(0.0) / 2.0,
-            "right" => r.x + (r.w - full).max(0.0),
-            _ => r.x,
-        };
-        let left = Pen { x, w: day_w, anchor: "start" };
-        let right = Pen { x: x + day_w + gap, w: room, anchor: "start" };
-        svg.push_str(&text_line(&left, baseline(semibold(), y + step / 2.0, BODY), day, BODY, Weight::Semi, &ink(b, lit, TEXT1)));
-        svg.push_str(&text_line(&right, baseline(medium(), y + step / 2.0, BODY), &text, BODY, Weight::Body, &ink(b, lit, TEXT2)));
-        y += step;
+fn fitted(r: Rect, align: &str, runs: &[(String, f32, Weight, String)]) -> String {
+    let step = runs.iter().map(|(_, size, _, _)| size * LINE).fold(0.0, f32::max);
+    if runs.is_empty() || r.h < step {
+        return String::new();
     }
-    (svg, y - r.y)
+    laid(Rect { h: r.h - step, ..r }, align, runs).0
 }
 
 fn compact(n: i64) -> String {

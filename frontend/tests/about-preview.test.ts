@@ -33,6 +33,8 @@ test('preview shows the draft through the real about and profile parts', () => {
   assert.match(modal, /content="nothing to publish"/);
   assert.doesNotMatch(modal, /<div inert|\binert\b/);
   assert.match(modal, /const LIVE_IN_PREVIEW = '\[data-kind="schedule"\] \[data-days\]';/);
+  assert.match(modal, /if \(at\.closest\(LIVE_IN_PREVIEW\)\) return;\n\s*if \(!at\.closest\(DEAD\)\) return;/);
+  assert.match(src('shared-components/about/BlockView.tsx'), /<div role="tablist" data-days="" aria-label=\{label\}/);
   assert.match(modal, /onClickCapture=\{stopDead\}/);
   const about = src('shared-components/About.tsx');
   assert.match(about, /const doc = useAboutDoc\(\);/);

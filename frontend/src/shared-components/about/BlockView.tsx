@@ -6,14 +6,13 @@ import {
   ACCENTS,
   type AboutBlock,
   type AboutPage,
-  type DayLine,
-  MD_MAX,
   SUB_MAX,
   TITLE_MAX,
   WEEKDAYS,
   blockStyle,
   compactCount,
-  dayLines,
+  dayNotes,
+  dayShows,
   dayStep,
   fileSrc,
   inkOn,
@@ -531,31 +530,29 @@ export function useWeekdays(name: string): boolean[] {
   return data ?? WEEKDAYS.map(() => false);
 }
 
-const DAY_CHIP = 'relative min-w-0 cursor-pointer rounded-control border py-0.5 text-center text-[11px] font-semibold transition-colors';
+const DAY_ROW = 'flex shrink-0 flex-nowrap gap-1 p-[3px] [container-type:inline-size]';
+const DAY_CHIP =
+  'relative min-w-0 flex-1 basis-0 cursor-pointer truncate rounded-control border px-0 py-0.5 text-center text-[length:clamp(8px,4.5cqi,11px)] font-semibold transition-colors';
 const DAY_ON = 'border-primaryBlue/50 bg-primaryBlue/15 text-textPrimary';
 const DAY_OFF = 'border-primaryStroke text-textTertiary';
 const DAY_PICKED = 'border-primaryBlue bg-primaryBlue text-background';
-const DAY_TODAY = 'outline outline-2 outline-offset-1 outline-primaryBlue';
-const DAY_LINE = 'flex h-5 w-full shrink-0 items-center gap-1.5 rounded-control px-1 leading-5 transition-colors';
+const DAY_FOCUS = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primaryBlue';
+const DAY_BODY = 'relative min-h-0 flex-1 overflow-hidden text-sm text-textSecondary [overflow-wrap:anywhere]';
 
-export function DayChips({
+export function DayTabs({
   id,
   label,
   on,
   day,
   today,
-  lined,
-  onDay,
-  onHot
+  onDay
 }: {
   id: string;
   label: string;
   on: readonly boolean[];
   day: number;
   today: number;
-  lined: ReadonlySet<number>;
   onDay: (day: number) => void;
-  onHot: (day: number | null) => void;
 }) {
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -567,7 +564,7 @@ export function DayChips({
     refs.current[next]?.focus();
   };
   return (
-    <div role="group" data-days="" aria-label={label} onKeyDown={onKey} className="grid grid-cols-[repeat(auto-fit,minmax(1.75rem,1fr))] gap-1 p-[3px]">
+    <div role="tablist" data-days="" aria-label={label} onKeyDown={onKey} className={DAY_ROW}>
       {WEEKDAYS.map((d, i) => {
         const picked = i === day;
         return (
@@ -576,10 +573,11 @@ export function DayChips({
             ref={(el) => {
               refs.current[i] = el;
             }}
-            id={`${id}-chip-${d}`}
+            id={`${id}-tab-${d}`}
             type="button"
-            aria-pressed={picked}
-            aria-describedby={lined.has(i) ? `${id}-line-${d}` : undefined}
+            role="tab"
+            aria-selected={picked}
+            aria-controls={`${id}-panel`}
             aria-current={i === today ? 'date' : undefined}
             aria-label={`${d}${i === today ? ', today' : ''}${on[i] ? ', streamed' : ''}`}
             tabIndex={picked ? 0 : -1}
@@ -587,11 +585,7 @@ export function DayChips({
               e.stopPropagation();
               onDay(i);
             }}
-            onPointerEnter={() => onHot(i)}
-            onPointerLeave={() => onHot(null)}
-            onFocus={() => onHot(i)}
-            onBlur={() => onHot(null)}
-            className={cn(DAY_CHIP, picked ? DAY_PICKED : cn('hover:border-primaryBlue', on[i] ? DAY_ON : DAY_OFF), i === today && DAY_TODAY)}
+            className={cn(DAY_CHIP, DAY_FOCUS, picked ? DAY_PICKED : cn('hover:border-primaryBlue', on[i] ? DAY_ON : DAY_OFF))}
           >
             {d}
             {on[i] && <span aria-hidden className="absolute top-0.5 right-0.5 size-1 rounded-control bg-current" />}
@@ -602,66 +596,18 @@ export function DayChips({
   );
 }
 
-function DayList({ id, lines, align, lit }: { id: string; lines: readonly DayLine[]; align: AboutBlock['align']; lit: (day: number) => boolean }) {
-  if (lines.length === 0) return null;
-  return (
-    <ul
-      id={`${id}-list`}
-      style={{ maxHeight: `${lines.length * 1.25}rem` }}
-      className="m-0 -mx-1 flex min-h-0 grow-[999] basis-0 list-none flex-col flex-wrap overflow-hidden p-0 text-sm"
-    >
-      {lines.map((l) => {
-        const on = lit(l.day);
-        return (
-          <li key={l.word} id={`${id}-line-${l.word}`} data-lit={on ? '' : undefined} className={cn(DAY_LINE, JUSTIFY[align], on && 'bg-backgroundTertiary')}>
-            <span className="shrink-0 font-medium text-textPrimary">{l.word}</span>
-            <span className={cn('min-w-0 truncate', on ? 'text-textPrimary' : 'text-textSecondary')}>{l.text}</span>
-          </li>
-        );
-      })}
-    </ul>
-  );
-}
-
 function Schedule({ b, name, ink }: { b: AboutBlock; name: string; ink?: Inline }) {
   const on = useWeekdays(name);
   const today = todayIndex();
   const [own, setOwn] = useState(today);
-  const [hot, setHot] = useState<number | null>(null);
   const day = ink?.day ?? own;
   const id = ink ? `${ink.id}-days` : `about-days-${b.id}`;
-  const lines = dayLines(b);
-  const html = htmlOf(b);
+  const shows = dayShows(b, day);
   return (
     <Shell b={b} name={name}>
-      <TitleRow b={b} ink={ink} className="[overflow-wrap:anywhere]" />
-      <DayChips
-        id={id}
-        label="days streamed in the last 4 weeks"
-        on={on}
-        day={day}
-        today={today}
-        lined={new Set(lines.map((l) => l.day))}
-        onDay={ink?.onDay ?? setOwn}
-        onHot={setHot}
-      />
-      <DayList id={id} lines={lines} align={b.align} lit={(d) => d === day || d === hot} />
-      <div className="relative flex-[1_0_auto] text-sm whitespace-pre-wrap text-textSecondary [overflow-wrap:anywhere]">
-        {ink?.editable ? (
-          <InlineText
-            id={`${id}-text`}
-            value={b.md}
-            max={MD_MAX}
-            label="description"
-            placeholder="description"
-            editable
-            lines
-            onChange={(md) => ink.onPatch({ md })}
-            className="leading-relaxed"
-          />
-        ) : (
-          html && <HtmlView html={html} className="whitespace-normal" />
-        )}
+      <DayTabs id={id} label="days streamed in the last 4 weeks" on={on} day={day} today={today} onDay={ink?.onDay ?? setOwn} />
+      <div id={`${id}-panel`} role="tabpanel" aria-labelledby={`${id}-tab-${WEEKDAYS[day] ?? 'mo'}`} className={DAY_BODY}>
+        {shows === 'day' ? <p>{dayNotes(b)[day]}</p> : shows === 'md' ? <HtmlView html={htmlOf(b)} /> : <p className="truncate text-textTertiary">nothing set</p>}
       </div>
     </Shell>
   );
