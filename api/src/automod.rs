@@ -213,6 +213,28 @@ pub(crate) fn normalize(word: &str) -> String {
     out
 }
 
+pub(crate) fn match_range(word: &str, nq: &str) -> Option<(usize, usize)> {
+    let wanted: Vec<char> = nq.chars().collect();
+    if wanted.is_empty() {
+        return None;
+    }
+    let entries = collapse(word);
+    let mut chars: Vec<char> = Vec::new();
+    let mut owner: Vec<usize> = Vec::new();
+    for (i, e) in entries.iter().enumerate() {
+        for _ in 0..e.count.min(MAX_PATTERN_RUN) {
+            chars.push(e.c);
+            owner.push(i);
+        }
+    }
+    let at = chars.windows(wanted.len()).position(|w| w == wanted.as_slice())?;
+    let first = &entries[owner[at]];
+    let last = &entries[owner[at + wanted.len() - 1]];
+    let start = word[..first.start].chars().count();
+    let end = word[..last.end].chars().count();
+    Some((start, end))
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum WordFault {
     Empty,
@@ -235,13 +257,11 @@ pub(crate) fn check_word(raw: &str) -> Result<(String, String), WordFault> {
 pub(crate) struct Banned {
     pub(crate) word: String,
     pub(crate) normalized: String,
-    pub(crate) whole_word: bool,
 }
 
 struct Pattern {
     runs: Vec<u32>,
     word: String,
-    whole: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -283,7 +303,7 @@ impl Matcher {
                 groups.push(Vec::new());
                 groups.len() - 1
             });
-            groups[at].push(Pattern { runs, word: w.word.clone(), whole: w.whole_word });
+            groups[at].push(Pattern { runs, word: w.word.clone() });
         }
         let ac = if keys.is_empty() { None } else { AhoCorasick::builder().match_kind(MatchKind::Standard).build(&keys).ok() };
         Matcher { ac, groups, settings, version }
@@ -321,13 +341,10 @@ impl Matcher {
 fn accept(span: &[Entry], p: &Pattern) -> Option<(usize, usize)> {
     let last = span.len() - 1;
     for (k, e) in span.iter().enumerate() {
-        let edge = p.whole && (k == 0 || k == last);
+        let edge = k == 0 || k == last;
         if !edge && e.count < p.runs[k] {
             return None;
         }
-    }
-    if !p.whole {
-        return Some((span[0].start, span[last].end));
     }
     let first = &span[0];
     let tail = &span[last];
@@ -369,8 +386,8 @@ pub(crate) fn forget(group: &str) {
 mod tests {
     use super::*;
 
-    fn matcher(words: &[(&str, bool)]) -> Matcher {
-        let list: Vec<Banned> = words.iter().map(|(w, whole)| Banned { word: w.to_string(), normalized: normalize(w), whole_word: *whole }).collect();
+    fn matcher(words: &[&str]) -> Matcher {
+        let list: Vec<Banned> = words.iter().map(|w| Banned { word: w.to_string(), normalized: normalize(w) }).collect();
         Matcher::new(&list, Settings::default(), 0)
     }
 
@@ -380,7 +397,7 @@ mod tests {
 
     #[test]
     fn leetspeak_and_symbols_fold_to_the_word() {
-        let m = matcher(&[("nigger", true)]);
+        let m = matcher(&["nigger"]);
         for text in ["n1gg3r", "N.I.G.G.E.R", "niiiigger", "n!gg3r", "you n1gg3r!", "NIGGER", "n-i-g-g-e-r", "n i g g e r"] {
             assert!(m.find(text).is_some(), "{text}");
         }
@@ -388,7 +405,7 @@ mod tests {
 
     #[test]
     fn a_shorter_run_than_the_word_is_not_it() {
-        let m = matcher(&[("nigger", true)]);
+        let m = matcher(&["nigger"]);
         assert!(m.find("niger").is_none());
         assert!(m.find("the niger river").is_none());
         assert!(m.find("nigeria").is_none());
@@ -396,26 +413,26 @@ mod tests {
 
     #[test]
     fn full_width_cyrillic_and_accents_fold() {
-        let m = matcher(&[("nigger", true)]);
+        let m = matcher(&["nigger"]);
         assert!(m.find("ｎｉｇｇｅｒ").is_some());
         assert!(m.find("n\u{0456}gg\u{0435}r").is_some());
         assert!(m.find("n\u{00EF}gg\u{00E9}r").is_some());
         assert!(m.find("ni\u{0308}gge\u{0301}r").is_some());
-        let a = matcher(&[("ass", true)]);
+        let a = matcher(&["ass"]);
         assert!(a.find("αss").is_some());
         assert!(a.find("α\u{200B}ss").is_some());
     }
 
     #[test]
     fn zero_width_characters_inside_do_not_hide_it() {
-        let m = matcher(&[("nigger", true)]);
+        let m = matcher(&["nigger"]);
         assert!(m.find("n\u{200B}i\u{200C}g\u{200D}g\u{2060}e\u{FEFF}r").is_some());
         assert!(m.find("ni\u{00AD}gg\u{FE0F}er").is_some());
     }
 
     #[test]
     fn whole_word_and_substring() {
-        let whole = matcher(&[("ass", true)]);
+        let whole = matcher(&["ass"]);
         assert!(whole.find("class").is_none());
         assert!(whole.find("classic").is_none());
         assert!(whole.find("has").is_none());
@@ -425,14 +442,29 @@ mod tests {
         assert!(whole.find("a s s").is_some());
         assert!(whole.find("@ss").is_some());
         assert!(whole.find("a$$").is_some());
-        let sub = matcher(&[("ass", false)]);
-        assert!(sub.find("classic").is_some());
-        assert!(sub.find("has").is_none());
+        let dotted = matcher(&["nigger"]);
+        assert!(dotted.find("n.i.g.g.e.r").is_some());
+        let spaced = matcher(&["kill yourself"]);
+        assert!(spaced.find("k i l l y o u r s e l f").is_some());
+    }
+
+    #[test]
+    fn a_search_points_at_the_original_letters() {
+        let at = |word: &str, q: &str| match_range(word, &normalize(q));
+        assert_eq!(at("copium", "c0"), Some((0, 2)));
+        assert_eq!(at("discord.gg", "c0"), Some((3, 5)));
+        assert_eq!(at("discord.gg", "dgg"), Some((6, 10)));
+        assert_eq!(at("c.o.p.i.u.m", "cop"), Some((0, 5)));
+        assert_eq!(at("N1gg3r", "igge"), Some((1, 5)));
+        assert_eq!(at("ｃｏｐｉｕｍ", "pi"), Some((2, 4)));
+        assert_eq!(at("touch grass", "h g"), Some((4, 7)));
+        assert_eq!(at("copium", "zz"), None);
+        assert_eq!(at("copium", ""), None);
     }
 
     #[test]
     fn a_word_with_spaces_spans_words() {
-        let m = matcher(&[("kill yourself", true)]);
+        let m = matcher(&["kill yourself"]);
         assert!(m.find("just kill yourself now").is_some());
         assert!(m.find("k i l l y o u r s e l f").is_some());
         assert!(m.find("skill yourselfie").is_none());
@@ -440,11 +472,11 @@ mod tests {
 
     #[test]
     fn the_range_points_at_the_original_slice() {
-        let m = matcher(&[("nigger", true)]);
+        let m = matcher(&["nigger"]);
         assert_eq!(hit(&m, "hey n1gg3r ok").as_deref(), Some("n1gg3r"));
         assert_eq!(hit(&m, "hé ｎｉｇｇｅｒ!").as_deref(), Some("ｎｉｇｇｅｒ"));
         assert_eq!(hit(&m, "yo n.i.g.g.e.r.").as_deref(), Some("n.i.g.g.e.r"));
-        let a = matcher(&[("ass", true)]);
+        let a = matcher(&["ass"]);
         assert_eq!(hit(&a, "was  ass").as_deref(), Some("ass"));
         let h = a.find("my ass").unwrap();
         assert_eq!((h.word.as_str(), h.start, h.end), ("ass", 3, 6));
@@ -470,7 +502,7 @@ mod tests {
     #[test]
     fn work_grows_with_the_text_not_the_list() {
         let words: Vec<String> = (0..1000).map(|i| format!("zq{i:04}x")).collect();
-        let list: Vec<Banned> = words.iter().map(|w| Banned { word: w.clone(), normalized: normalize(w), whole_word: true }).collect();
+        let list: Vec<Banned> = words.iter().map(|w| Banned { word: w.clone(), normalized: normalize(w) }).collect();
         let m = Matcher::new(&list, Settings::default(), 0);
         let short: String = "the quick brown fox jumps over a lazy dog. ".repeat(10_000 / 43 + 1).chars().take(10_000).collect();
         let long: String = short.repeat(10);

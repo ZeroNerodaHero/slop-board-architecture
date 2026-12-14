@@ -5,6 +5,7 @@ use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use chrono::{DateTime, Utc};
 use image::imageops::FilterType;
 use image::{ImageFormat, ImageReader, Limits};
 use serde::Deserialize;
@@ -13,6 +14,7 @@ use serde_json::{json, Value};
 use crate::auth::Me;
 use crate::chat::clean_text;
 use crate::groups::{self, BOT_GROUP};
+use crate::mod_pages;
 use crate::s3;
 use crate::{ApiError, ApiResult, AppState};
 
@@ -452,7 +454,7 @@ pub(crate) async fn room(State(s): State<AppState>, Path(group): Path<String>, Q
     } else {
         (None, None, None)
     };
-    let bans = if powers & BAN != 0 { Some(bans_of(&s.db, &group).await?) } else { None };
+    let bans = if powers & BAN != 0 { Some(ban_count(&s.db, &group).await?) } else { None };
     let (shield, join) = crate::shield_groups::room_view(&s.db, &group, user, mine).await?;
     Ok(Json(json!({
         "name": group,
@@ -487,7 +489,7 @@ pub(crate) async fn room(State(s): State<AppState>, Path(group): Path<String>, Q
         "roster": roster,
         "roster_next": roster_next,
         "holders": holders,
-        "bans": bans,
+        "ban_count": bans,
         "shield": shield,
         "join": join,
     })))
@@ -1379,25 +1381,59 @@ async fn lift_timeout(State(s): State<AppState>, Path((group, name)): Path<(Stri
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn list_timeouts(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me) -> ApiResult {
+fn after_user(page: &mod_pages::Page) -> Result<(Option<DateTime<Utc>>, Option<uuid::Uuid>), ApiError> {
+    match &page.after {
+        Some(c) => Ok((Some(c.at()?), Some(c.user()?))),
+        None => Ok((None, None)),
+    }
+}
+
+async fn timeouts_page(db: &sqlx::PgPool, group: &str, page: &mod_pages::Page) -> Result<Value, ApiError> {
+    let pattern = page.q.as_deref().map(mod_pages::like);
+    let (at, key) = after_user(page)?;
+    #[allow(clippy::type_complexity)]
+    let mut rows: Vec<(String, Option<i64>, i64, String, Option<String>, bool, DateTime<Utc>, uuid::Uuid)> = sqlx::query_as(
+        "SELECT s.name, (EXTRACT(EPOCH FROM s.avatar_at))::bigint, (EXTRACT(EPOCH FROM t.until))::bigint, t.reason, b.name,
+                EXISTS (SELECT 1 FROM memberships m WHERE m.group_name = t.group_name AND m.user_id = t.user_id),
+                t.created_at, t.user_id
+         FROM timeouts t JOIN streamers s ON s.id = t.user_id LEFT JOIN streamers b ON b.id = t.by_id
+         WHERE t.group_name = $1 AND t.until > now()
+           AND ($2::text IS NULL OR s.name ILIKE $2 ESCAPE '\\')
+           AND ($3::timestamptz IS NULL OR (t.created_at, t.user_id) < ($3, $4::uuid))
+         ORDER BY t.created_at DESC, t.user_id DESC
+         LIMIT $5",
+    )
+    .bind(group)
+    .bind(&pattern)
+    .bind(at)
+    .bind(key)
+    .bind(page.limit + 1)
+    .fetch_all(db)
+    .await?;
+    let total: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM timeouts t JOIN streamers s ON s.id = t.user_id
+         WHERE t.group_name = $1 AND t.until > now() AND ($2::text IS NULL OR s.name ILIKE $2 ESCAPE '\\')",
+    )
+    .bind(group)
+    .bind(&pattern)
+    .fetch_one(db)
+    .await?;
+    let next = mod_pages::cut(&mut rows, page.limit, |r| mod_pages::Cursor::of(r.6, r.7.to_string()));
+    let items = rows
+        .into_iter()
+        .map(|(name, avatar, until, reason, by, member, created_at, _)| {
+            json!({ "name": name, "avatar": avatar, "until": until, "reason": reason, "by": by, "member": member, "created_at": created_at.timestamp() })
+        })
+        .collect();
+    Ok(mod_pages::reply(items, next, total))
+}
+
+async fn list_timeouts(State(s): State<AppState>, Path(group): Path<String>, Query(q): Query<mod_pages::ListQuery>, Me(me): Me) -> ApiResult {
     let who = me.ok_or_else(login)?;
     let group = server(&s.db, &group).await?;
     need(&s, who.id, &group, KICK).await?;
-    #[allow(clippy::type_complexity)]
-    let rows: Vec<(String, Option<i64>, i64, String, Option<String>, bool)> = sqlx::query_as(
-        "SELECT s.name, (EXTRACT(EPOCH FROM s.avatar_at))::bigint, (EXTRACT(EPOCH FROM t.until))::bigint, t.reason, b.name,
-                EXISTS (SELECT 1 FROM memberships m WHERE m.group_name = t.group_name AND m.user_id = t.user_id)
-         FROM timeouts t JOIN streamers s ON s.id = t.user_id LEFT JOIN streamers b ON b.id = t.by_id
-         WHERE t.group_name = $1 AND t.until > now()
-         ORDER BY t.until, s.name",
-    )
-    .bind(&group)
-    .fetch_all(&s.db)
-    .await?;
-    let out = rows.into_iter().map(|(name, avatar, until, reason, by, member)| {
-        json!({ "name": name, "avatar": avatar, "until": until, "reason": reason, "by": by, "member": member })
-    });
-    Ok(Json(Value::Array(out.collect())))
+    let page = mod_pages::page(&q)?;
+    Ok(Json(timeouts_page(&s.db, &group, &page).await?))
 }
 
 async fn ban(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me, body: Result<Json<BanIn>, JsonRejection>) -> Result<StatusCode, ApiError> {
@@ -1453,21 +1489,54 @@ pub(crate) async fn put_ban(
     Ok(())
 }
 
-async fn bans_of(db: &sqlx::PgPool, group: &str) -> Result<Vec<Value>, sqlx::Error> {
-    let rows: Vec<(String, String)> = sqlx::query_as(
-        "SELECT s.name, b.reason FROM bans b JOIN streamers s ON s.id = b.user_id WHERE b.group_name = $1 ORDER BY b.banned_at DESC",
-    )
-    .bind(group)
-    .fetch_all(db)
-    .await?;
-    Ok(rows.into_iter().map(|(name, reason)| json!({ "name": name, "reason": reason })).collect())
+async fn ban_count(db: &sqlx::PgPool, group: &str) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar("SELECT count(*) FROM bans WHERE group_name = $1").bind(group).fetch_one(db).await
 }
 
-async fn list_bans(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me) -> ApiResult {
+async fn bans_page(db: &sqlx::PgPool, group: &str, page: &mod_pages::Page) -> Result<Value, ApiError> {
+    let pattern = page.q.as_deref().map(mod_pages::like);
+    let (at, key) = after_user(page)?;
+    #[allow(clippy::type_complexity)]
+    let mut rows: Vec<(String, Option<i64>, String, DateTime<Utc>, Option<String>, uuid::Uuid)> = sqlx::query_as(
+        "SELECT s.name, (EXTRACT(EPOCH FROM s.avatar_at))::bigint, b.reason, b.banned_at, w.name, b.user_id
+         FROM bans b JOIN streamers s ON s.id = b.user_id LEFT JOIN streamers w ON w.id = b.by_id
+         WHERE b.group_name = $1
+           AND ($2::text IS NULL OR s.name ILIKE $2 ESCAPE '\\')
+           AND ($3::timestamptz IS NULL OR (b.banned_at, b.user_id) < ($3, $4::uuid))
+         ORDER BY b.banned_at DESC, b.user_id DESC
+         LIMIT $5",
+    )
+    .bind(group)
+    .bind(&pattern)
+    .bind(at)
+    .bind(key)
+    .bind(page.limit + 1)
+    .fetch_all(db)
+    .await?;
+    let total: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM bans b JOIN streamers s ON s.id = b.user_id
+         WHERE b.group_name = $1 AND ($2::text IS NULL OR s.name ILIKE $2 ESCAPE '\\')",
+    )
+    .bind(group)
+    .bind(&pattern)
+    .fetch_one(db)
+    .await?;
+    let next = mod_pages::cut(&mut rows, page.limit, |r| mod_pages::Cursor::of(r.3, r.5.to_string()));
+    let items = rows
+        .into_iter()
+        .map(|(name, avatar, reason, banned_at, by, _)| {
+            json!({ "name": name, "avatar": avatar, "reason": reason, "banned_at": banned_at.timestamp(), "by": by })
+        })
+        .collect();
+    Ok(mod_pages::reply(items, next, total))
+}
+
+async fn list_bans(State(s): State<AppState>, Path(group): Path<String>, Query(q): Query<mod_pages::ListQuery>, Me(me): Me) -> ApiResult {
     let who = me.ok_or_else(login)?;
     let group = server(&s.db, &group).await?;
     need(&s, who.id, &group, BAN).await?;
-    Ok(Json(Value::Array(bans_of(&s.db, &group).await?)))
+    let page = mod_pages::page(&q)?;
+    Ok(Json(bans_page(&s.db, &group, &page).await?))
 }
 
 async fn unban(State(s): State<AppState>, Path((group, name)): Path<(String, String)>, Me(me): Me) -> Result<StatusCode, ApiError> {
@@ -2258,6 +2327,107 @@ mod tests {
         assert!(faces_of(&pool, &std::collections::HashMap::new()).await.unwrap().is_empty());
 
         sqlx::query("DELETE FROM streamers WHERE id = ANY($1)").bind([renamed, plain]).execute(&pool).await.unwrap();
+    }
+
+    fn names(v: &Value) -> Vec<String> {
+        v["items"].as_array().unwrap().iter().map(|i| i["name"].as_str().unwrap().to_owned()).collect()
+    }
+
+    fn query(q: Option<&str>, cursor: Option<&str>, limit: i64) -> mod_pages::Page {
+        mod_pages::page(&mod_pages::ListQuery { q: q.map(str::to_owned), cursor: cursor.map(str::to_owned), limit: Some(limit) }).unwrap()
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn timeouts_and_bans_page_newest_first_and_search_names() {
+        use crate::auth::tests::{row, test_db};
+        let pool = test_db().await;
+        let run = std::process::id();
+        let group = format!("ml{run}");
+        sqlx::query("INSERT INTO groups (name, badge, color) VALUES ($1, 'ML', '#5865f2')").bind(&group).execute(&pool).await.unwrap();
+        let tails = ["a%b", "a_b", "axb", "a\\b", "zed", "mo"];
+        let mut ids = Vec::new();
+        for t in tails {
+            ids.push(row(&pool, &format!("ml{run}{t}"), Some("h")).await);
+        }
+        let gone = row(&pool, &format!("ml{run}gone"), Some("h")).await;
+        for (i, id) in ids.iter().enumerate() {
+            let ago = if i == 4 { 3 } else { i as i32 };
+            sqlx::query("INSERT INTO timeouts (group_name, user_id, until, created_at) VALUES ($1, $2, now() + interval '1 hour', now() - make_interval(mins => $3))")
+                .bind(&group)
+                .bind(id)
+                .bind(ago)
+                .execute(&pool)
+                .await
+                .unwrap();
+            sqlx::query("INSERT INTO bans (group_name, user_id, reason, banned_at) VALUES ($1, $2, 'r', now() - make_interval(mins => $3))")
+                .bind(&group)
+                .bind(id)
+                .bind(ago)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        sqlx::query("INSERT INTO timeouts (group_name, user_id, until) VALUES ($1, $2, now() - interval '1 minute')").bind(&group).bind(gone).execute(&pool).await.unwrap();
+        sqlx::query("UPDATE timeouts SET created_at = (SELECT created_at FROM timeouts WHERE user_id = $2 AND group_name = $1) WHERE group_name = $1 AND user_id = $3")
+            .bind(&group)
+            .bind(ids[3])
+            .bind(ids[4])
+            .execute(&pool)
+            .await
+            .unwrap();
+        let full: Vec<String> = names(&timeouts_page(&pool, &group, &query(None, None, 100)).await.unwrap());
+        assert_eq!(full.len(), 6, "the expired timeout is not listed");
+        assert_eq!(full[0], format!("ml{run}a%b"), "newest first");
+        assert_eq!(full[5], format!("ml{run}mo"));
+        for (lister, label) in [(0, "timeouts"), (1, "bans")] {
+            let mut seen = Vec::new();
+            let mut cursor: Option<String> = None;
+            loop {
+                let p = query(None, cursor.as_deref(), 2);
+                let v = if lister == 0 { timeouts_page(&pool, &group, &p).await.unwrap() } else { bans_page(&pool, &group, &p).await.unwrap() };
+                assert_eq!(v["total"], 6, "{label}: total ignores the cursor");
+                seen.extend(names(&v));
+                match v["next_cursor"].as_str() {
+                    Some(c) => cursor = Some(c.to_owned()),
+                    None => break,
+                }
+            }
+            let mut once = seen.clone();
+            once.sort();
+            once.dedup();
+            assert_eq!(once.len(), 6, "{label}: every row once: {seen:?}");
+            assert_eq!(seen.len(), 6, "{label}: {seen:?}");
+            if lister == 1 {
+                let whole = names(&bans_page(&pool, &group, &query(None, None, 100)).await.unwrap());
+                assert_eq!(seen, whole, "bans walk in the same order as one page");
+            } else {
+                assert_eq!(seen, full, "timeouts walk in the same order as one page");
+            }
+        }
+        for (q, want) in [("a%b", "a%b"), ("a_b", "a_b"), ("a\\b", "a\\b"), ("ZED", "zed")] {
+            let q = format!("{run}{q}");
+            for v in [timeouts_page(&pool, &group, &query(Some(&q), None, 30)).await.unwrap(), bans_page(&pool, &group, &query(Some(&q), None, 30)).await.unwrap()] {
+                assert_eq!(names(&v), vec![format!("ml{run}{want}")], "{q}");
+                assert_eq!(v["total"], 1);
+            }
+        }
+        let a = bans_page(&pool, &group, &query(Some(&format!("{run}a")), None, 2)).await.unwrap();
+        assert_eq!(a["total"], 4);
+        assert_eq!(a["items"].as_array().unwrap().len(), 2);
+        assert!(a["next_cursor"].is_string());
+        let none = timeouts_page(&pool, &group, &query(Some("nobody-at-all"), None, 30)).await.unwrap();
+        assert_eq!((none["total"].as_i64(), none["next_cursor"].is_null(), names(&none).len()), (Some(0), true, 0));
+        let item = &bans_page(&pool, &group, &query(Some(&format!("{run}mo")), None, 30)).await.unwrap()["items"][0];
+        assert_eq!(item["reason"], "r");
+        assert!(item["banned_at"].is_i64() && item.get("by").is_some() && item.get("avatar").is_some());
+        let item = &timeouts_page(&pool, &group, &query(Some(&format!("{run}mo")), None, 30)).await.unwrap()["items"][0];
+        assert!(item["created_at"].is_i64() && item["until"].is_i64() && item["member"] == false);
+        assert_eq!(ban_count(&pool, &group).await.unwrap(), 6);
+        sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
+        let mut all = ids.clone();
+        all.push(gone);
+        sqlx::query("DELETE FROM streamers WHERE id = ANY($1)").bind(&all).execute(&pool).await.unwrap();
     }
 
     #[test]

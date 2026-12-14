@@ -118,7 +118,7 @@ import { SealedMark, UnsealedMark } from '@/shared-components/shield/SealedMark'
 import { SealedMedia } from '@/shared-components/shield/SealedMedia';
 import { SealedPlaceholder } from '@/shared-components/shield/SealedPlaceholder';
 import { SealedRaw } from '@/shared-components/shield/SealedRaw';
-import { ShieldAsk, ShieldBar, ShieldToggle } from '@/shared-components/shield/ShieldToggle';
+import { ShieldAsk, ShieldToggle } from '@/shared-components/shield/ShieldToggle';
 
 const NO_IDS: ReadonlySet<number> = new Set();
 
@@ -1318,7 +1318,6 @@ export function FriendChat() {
         </header>
         {name ? (
           <>
-            <ShieldBar name={name} />
             {searching && (
               <form id="friend-chat-search-form" onSubmit={search.submit} className="shrink-0 border-b border-primaryStroke px-2.5 py-1.5">
                 <div className="flex items-center gap-2">

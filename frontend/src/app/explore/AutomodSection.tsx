@@ -1,11 +1,13 @@
-import { RiDeleteBinLine } from '@remixicon/react';
+import { RiAddLine, RiChatOffLine, RiCloseLine, RiErrorWarningLine, RiFileCopyLine, RiSearchLine } from '@remixicon/react';
 import { useEffect, useRef, useState } from 'react';
 
-import { api, type GroupAutomodSettings, type GroupBannedWord, messageOf } from '@/infra/api';
+import { addLabel, ageWords, listedTwin, WORD_CAP, withFirst } from '@/app/explore/mod-lists';
+import { clearOnEscape, ListBox, Marked, ModField, useClock, usePaged, useSlashFocus } from '@/app/explore/ModLists';
+import { api, type GroupAutomodSettings, type GroupBannedWord, messageOf, statusOf, type WordsPage } from '@/infra/api';
 import { Button } from '@/shared-components/Button';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
-import { INPUT } from '@/shared-components/input';
-import { TextNotice } from '@/shared-components/NoticeDialog';
+import { DisabledGroup } from '@/shared-components/group-disabled';
+import { NoticeDialog, TextNotice } from '@/shared-components/NoticeDialog';
 import { Segmented } from '@/shared-components/Segmented';
 import { Stepper } from '@/shared-components/Stepper';
 import { Switch } from '@/shared-components/Switch';
@@ -26,8 +28,9 @@ type Length = (typeof LENGTHS)[number]['value'];
 const ROW = 'grid grid-cols-1 gap-1.5 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center';
 const KEY = 'text-sm font-semibold text-textSecondary';
 const SWITCH_TAP = 'max-md:after:absolute max-md:after:-inset-x-2 max-md:after:-inset-y-2.5';
-const REMOVE =
-  'flex h-7 w-7 shrink-0 items-center justify-center rounded-control border border-transparent text-textTertiary transition-colors enabled:hover:border-decrease enabled:hover:text-decrease focus-visible:border-primaryBlue focus-visible:outline-none enabled:active:scale-[0.97] motion-reduce:active:scale-100 disabled:cursor-not-allowed max-md:h-10 max-md:w-10';
+const CHIP = 'inline-flex h-7 max-w-full items-center gap-1.5 rounded-control border border-primaryStroke bg-backgroundSecondary pl-2.5 text-[13px] font-medium';
+const CHIP_X =
+  'flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-r-control border-l border-primaryStroke text-textTertiary transition-colors enabled:hover:text-decrease focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primaryBlue disabled:cursor-not-allowed';
 
 export function warnsWords(n: number): string {
   return n === 0 ? 'off' : String(n);
@@ -37,26 +40,32 @@ export function lengthOf(seconds: number): Length | null {
   return LENGTHS.find((item) => Number(item.value) === seconds)?.value ?? null;
 }
 
+const wordKey = (w: GroupBannedWord) => w.normalized;
+
 export function AutomodSection({ server }: { server: string }) {
   const [settings, setSettings] = useState<GroupAutomodSettings | null>(null);
-  const [words, setWords] = useState<GroupBannedWord[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [error, setError] = useState('');
+  const [already, setAlready] = useState('');
   const [draft, setDraft] = useState('');
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<GroupBannedWord | null>(null);
   const [busy, setBusy] = useState(false);
+  const [dropped, setDropped] = useState<{ page: WordsPage | null; key: string } | null>(null);
   const latest = useRef<GroupAutomodSettings | null>(null);
   const saves = useRef(0);
+  const field = useRef<HTMLInputElement | null>(null);
+  const words = usePaged<GroupBannedWord, WordsPage>((ask) => api.bannedWords(server, ask), draft, wordKey, server);
+  const now = useClock(60_000, true);
+  useSlashFocus(() => field.current);
 
   useEffect(() => {
     let live = true;
     api.groupAutomod(server).then(
-      ({ words: list, ...rest }) => {
+      (got) => {
         if (!live) return;
-        latest.current = rest;
-        setSettings(rest);
-        setWords(list);
+        latest.current = got;
+        setSettings(got);
       },
       () => live && setFailed(true)
     );
@@ -80,35 +89,34 @@ export function AutomodSection({ server }: { server: string }) {
     });
   }
 
+  const term = draft.trim();
+  const settled = words.items !== null && words.asked === term;
+  const noMatches = settled && term !== '' && words.items?.length === 0;
+  const duplicate = settled && listedTwin(words.items ?? [], words.last, dropped?.page === words.last ? dropped.key : null);
+  const label = addLabel(term, noMatches);
+
   async function add() {
     const word = draft.trim();
-    if (!word || adding || !latest.current?.enabled) return;
+    if (!word || adding || duplicate || !latest.current?.enabled) return;
     setAdding(true);
     try {
-      const made = await api.addBannedWord(server, word, true);
-      setWords((list) => [...(list ?? []), made]);
+      const made = await api.addBannedWord(server, word);
+      words.put((list) => withFirst(list, made, wordKey));
       setDraft('');
     } catch (err) {
-      setError(messageOf(err));
+      if (statusOf(err) === 409) setAlready(word);
+      else setError(messageOf(err));
     } finally {
       setAdding(false);
     }
-  }
-
-  function setWhole(item: GroupBannedWord, whole: boolean) {
-    const flip = (to: boolean) => setWords((list) => (list ?? []).map((w) => (w.normalized === item.normalized ? { ...w, whole_word: to } : w)));
-    flip(whole);
-    api.setBannedWordWhole(server, item.normalized, whole).catch((err: unknown) => {
-      flip(!whole);
-      setError(messageOf(err));
-    });
   }
 
   async function remove(item: GroupBannedWord) {
     setBusy(true);
     try {
       await api.removeBannedWord(server, item.normalized);
-      setWords((list) => (list ?? []).filter((w) => w.normalized !== item.normalized));
+      words.put((list) => list.filter((w) => w.normalized !== item.normalized));
+      setDropped({ page: words.last, key: item.normalized });
     } catch (err) {
       setError(messageOf(err));
     } finally {
@@ -117,11 +125,13 @@ export function AutomodSection({ server }: { server: string }) {
     }
   }
 
-  if (settings === null || words === null) {
+  if (settings === null) {
     return <p className="text-textTertiary">{failed ? "couldn't load the filter." : 'loading…'}</p>;
   }
 
   const on = settings.enabled;
+  const list = words.items ?? [];
+  const searched = words.asked !== '';
 
   return (
     <div id="group-automod" className="flex flex-col gap-4">
@@ -132,128 +142,147 @@ export function AutomodSection({ server }: { server: string }) {
       <div
         id="automod-settings"
         data-locked={!on || undefined}
+        data-group-disabled={!on || undefined}
         aria-disabled={!on || undefined}
         className={cn('flex flex-col gap-4 transition-opacity duration-150', on ? 'opacity-100' : 'opacity-40')}
       >
-        <div className={ROW}>
-          <span className={KEY}>warns before timeout</span>
-          <Stepper
-            id="automod-warns"
-            word="warns before timeout"
-            value={settings.warns_before_timeout}
-            min={0}
-            max={20}
-            show={warnsWords}
-            onChange={(n) => change({ warns_before_timeout: n })}
-            disabled={!on}
-            className="max-sm:w-full"
-          />
-        </div>
-        <div className={ROW}>
-          <span className={KEY}>window (minutes)</span>
-          <Stepper
-            id="automod-window"
-            word="window minutes"
-            value={settings.window_minutes}
-            min={1}
-            max={1440}
-            onChange={(n) => change({ window_minutes: n })}
-            disabled={!on}
-            className="max-sm:w-full"
-          />
-        </div>
-        <div className={ROW}>
-          <span className={KEY}>timeout length</span>
-          <Segmented
-            id="automod-length"
-            label="timeout length"
-            options={LENGTHS}
-            value={lengthOf(settings.timeout_seconds)}
-            onChange={(value) => change({ timeout_seconds: Number(value) })}
-            disabled={!on}
-            className="w-56 max-md:h-10 max-sm:w-full"
-          />
-        </div>
-        <div className={ROW}>
-          <span className={KEY}>warns before ban</span>
-          <Stepper
-            id="automod-ban"
-            word="warns before ban"
-            value={settings.warns_before_ban}
-            min={0}
-            max={50}
-            show={warnsWords}
-            onChange={(n) => change({ warns_before_ban: n })}
-            disabled={!on}
-            className="max-sm:w-full"
-          />
-        </div>
-        <div className="flex flex-col gap-2 border-t border-primaryStroke pt-4">
-          <form
-            className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void add();
-            }}
-          >
-            <label htmlFor="automod-word" className="sr-only">
-              ban a word
-            </label>
-            <input
-              id="automod-word"
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              placeholder="word"
-              maxLength={AUTOMOD_WORD_CAP}
-              autoComplete="off"
-              spellCheck={false}
+        <DisabledGroup off={!on}>
+          <div className={ROW}>
+            <span className={KEY}>warns before timeout</span>
+            <Stepper
+              id="automod-warns"
+              word="warns before timeout"
+              value={settings.warns_before_timeout}
+              min={0}
+              max={20}
+              show={warnsWords}
+              onChange={(n) => change({ warns_before_timeout: n })}
               disabled={!on}
-              className={cn(INPUT, 'disabled:cursor-not-allowed')}
+              className="max-sm:w-full"
             />
-            <Button id="automod-word-add" type="submit" size="sm" variant="outline" disabled={!on || !draft.trim() || adding} className="max-sm:w-full">
-              add
-            </Button>
-          </form>
-          {words.length === 0 ? (
-            <p id="automod-words-empty" className="text-textTertiary">
-              no banned words yet.
-            </p>
-          ) : (
-            <ul id="automod-words" className="flex flex-col gap-1">
-              {words.map((item) => (
-                <li
-                  key={item.normalized}
-                  data-banned-word={item.normalized}
-                  className="flex items-center gap-3 rounded-card border border-primaryStroke px-2 py-1.5 max-md:min-h-12"
+          </div>
+          <div className={ROW}>
+            <span className={KEY}>window (minutes)</span>
+            <Stepper
+              id="automod-window"
+              word="window minutes"
+              value={settings.window_minutes}
+              min={1}
+              max={1440}
+              onChange={(n) => change({ window_minutes: n })}
+              disabled={!on}
+              className="max-sm:w-full"
+            />
+          </div>
+          <div className={ROW}>
+            <span className={KEY}>timeout length</span>
+            <Segmented
+              id="automod-length"
+              label="timeout length"
+              options={LENGTHS}
+              value={lengthOf(settings.timeout_seconds)}
+              onChange={(value) => change({ timeout_seconds: Number(value) })}
+              disabled={!on}
+              className="w-56 max-md:h-10 max-sm:w-full"
+            />
+          </div>
+          <div className={ROW}>
+            <span className={KEY}>warns before ban</span>
+            <Stepper
+              id="automod-ban"
+              word="warns before ban"
+              value={settings.warns_before_ban}
+              min={0}
+              max={50}
+              show={warnsWords}
+              onChange={(n) => change({ warns_before_ban: n })}
+              disabled={!on}
+              className="max-sm:w-full"
+            />
+          </div>
+          <div className="flex flex-col gap-2.5 border-t border-primaryStroke pt-4">
+            <form
+              className="flex gap-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void add();
+              }}
+            >
+              <ModField
+                ref={field}
+                id="automod-word"
+                label="ban a word"
+                search
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                onKeyDown={clearOnEscape(draft, () => setDraft(''))}
+                placeholder="word"
+                maxLength={AUTOMOD_WORD_CAP}
+                disabled={!on}
+                className="flex-1"
+              />
+              <Tooltip content={label}>
+                <Button
+                  id="automod-word-add"
+                  type="submit"
+                  size="sm"
+                  variant="outline"
+                  disabled={!on || !term || adding || duplicate}
+                  className="w-[136px] shrink-0 gap-1.5"
                 >
-                  <span className="min-w-0 flex-1 break-words font-semibold">{item.word}</span>
-                  <Tooltip content="whole word only">
-                    <Switch
-                      id={`automod-whole-${item.normalized}`}
-                      label="whole word only"
-                      checked={item.whole_word}
-                      onChange={(whole) => setWhole(item, whole)}
-                      disabled={!on}
-                      className={SWITCH_TAP}
-                    />
-                  </Tooltip>
+                  <RiAddLine aria-hidden size={16} className="shrink-0" />
+                  <span className="min-w-0 truncate">{label}</span>
+                </Button>
+              </Tooltip>
+            </form>
+            <ListBox
+              id="automod-words"
+              label="banned words"
+              count={words.count === null ? '—' : `${words.count}/${WORD_CAP}`}
+              kind="chips"
+              loading={words.items === null && !words.failed}
+              empty={
+                words.failed && words.items === null
+                  ? { icon: <RiErrorWarningLine aria-hidden size={22} />, text: "couldn't load" }
+                  : list.length === 0
+                    ? searched
+                      ? { icon: <RiSearchLine aria-hidden size={22} />, text: 'no matches' }
+                      : { icon: <RiChatOffLine aria-hidden size={22} />, text: 'no banned words' }
+                    : null
+              }
+              query={words.asked}
+              more={words.more}
+              hasMore={words.hasMore}
+              onMore={words.loadMore}
+            >
+              {list.map((item) => (
+                <li key={item.normalized} data-banned-word={item.normalized} className={CHIP}>
+                  <span className="min-w-0 truncate">
+                    <Marked text={item.word} at={item.match} on={searched} />
+                  </span>
+                  <span className="shrink-0 text-xs tabular-nums text-textTertiary">{ageWords(item.created_at, now)}</span>
                   <Tooltip content="remove">
                     <button
                       id={`automod-remove-${item.normalized}`}
                       type="button"
-                      aria-label="remove"
+                      aria-label={`remove ${item.word}`}
                       onClick={() => setRemoving(item)}
+                      onKeyDown={(e) => {
+                        if (e.key !== 'Delete' && e.key !== 'Backspace') return;
+                        e.preventDefault();
+                        setRemoving(item);
+                      }}
                       disabled={!on}
-                      className={REMOVE}
+                      className={CHIP_X}
                     >
-                      <RiDeleteBinLine aria-hidden size={16} />
+                      <RiCloseLine aria-hidden size={14} />
                     </button>
                   </Tooltip>
                 </li>
               ))}
-            </ul>
-          )}
-        </div>
+            </ListBox>
+          </div>
+        </DisabledGroup>
       </div>
       {removing && (
         <ConfirmDialog
@@ -267,6 +296,16 @@ export function AutomodSection({ server }: { server: string }) {
           busy={busy}
           onYes={() => void remove(removing)}
           onNo={() => setRemoving(null)}
+        />
+      )}
+      {already && (
+        <NoticeDialog
+          id="automod-already-dialog"
+          title="already on the list"
+          message={`“${already}”`}
+          icon={<RiFileCopyLine aria-hidden className="size-10 text-textSecondary max-md:size-24" />}
+          hero
+          onClose={() => setAlready('')}
         />
       )}
       <TextNotice id="automod-error-dialog" text={error} onClose={() => setError('')} />

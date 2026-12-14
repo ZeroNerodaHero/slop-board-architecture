@@ -21,7 +21,7 @@ import {
   turnOffShield,
   upgradeForLogin
 } from '@/infra/atoms/shield-atoms';
-import { loadDms, shieldedDmsAtom, turnOffChatShield } from '@/infra/atoms/dm-atoms';
+import { loadDms, shieldedDmsAtom } from '@/infra/atoms/dm-atoms';
 import { setShieldPreviews, shieldPreviewsAtom } from '@/infra/atoms/settings-atoms';
 import {
   loadLoginPasskeys,
@@ -52,6 +52,7 @@ import { TextNotice } from '@/shared-components/NoticeDialog';
 import { PasskeyNotice } from '@/shared-components/shield/PasskeyNotice';
 import { PasskeyUnsupported } from '@/shared-components/shield/PasskeyUnsupported';
 import { REMEMBER_LABEL, REMEMBER_WARNING } from '@/shared-components/shield/RememberCheck';
+import { TurnOffChat } from '@/shared-components/shield/TurnOffChat';
 import { Switch } from '@/shared-components/Switch';
 import { useSaveShortcut } from '@/shared-components/useSaveShortcut';
 import { Block, Checkbox, Status } from '@/shared-components/user-modal/parts';
@@ -176,35 +177,6 @@ function ShieldedChatsDialog({ onClose }: { onClose: () => void }) {
         />
       )}
     </ConfirmDialog>
-  );
-}
-
-const TURN_OFF_LINE = "new messages won't be encrypted";
-
-function TurnOffChat({ name, onDone }: { name: string; onDone: (off: boolean) => void }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  async function turnOff() {
-    setBusy(true);
-    const failed = await turnOffChatShield(name);
-    setBusy(false);
-    if (failed) setError(failed);
-    else onDone(true);
-  }
-  return (
-    <ConfirmDialog
-      id="shield-chat-off-confirm"
-      title="turn off shield?"
-      icon={<RiLockLine aria-hidden size={20} />}
-      closable
-      message={error ?? TURN_OFF_LINE}
-      yes="turn off"
-      no="keep"
-      stayOpen
-      busy={busy}
-      onYes={() => void turnOff()}
-      onNo={() => onDone(false)}
-    />
   );
 }
 
