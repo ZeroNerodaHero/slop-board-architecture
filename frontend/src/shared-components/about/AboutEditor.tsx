@@ -1423,6 +1423,8 @@ export function AboutEditor({
         onLoadPreset={loadPreset}
         onClearPreset={clearPreset}
         onRemoveAll={removeAll}
+        name={name}
+        meta={meta}
       />
       <div className="flex shrink-0 gap-1">
         <Tooltip content="undo">

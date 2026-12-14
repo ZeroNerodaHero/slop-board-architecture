@@ -1,10 +1,13 @@
 import { RiArrowDownSLine } from '@remixicon/react';
-import type { ReactNode } from 'react';
+import { Component, memo, type ReactNode, useMemo, useState } from 'react';
 
-import { type PresetDoc, type PresetSlots, presetWord, thumbOf } from '@/infra/about-presets';
+import { type Live, liveOf, type PresetDoc, type PresetSlots, presetWord, thumbOf } from '@/infra/about-presets';
 import { buttonClassName } from '@/shared-components/Button';
 import { MenuButton, type MenuItem } from '@/shared-components/MenuButton';
 import { cn } from '@/utils/cn';
+
+import { cellStyle, GridFrame, PHONE_AT, useLocalWidth } from './AboutGrid';
+import { BlockView, type PageMeta } from './BlockView';
 
 const INSET = 0.12;
 
@@ -35,6 +38,56 @@ export function PresetThumb({ doc, className }: { doc: PresetDoc; className?: st
     </svg>
   );
 }
+
+interface ThumbProps {
+  doc: PresetDoc;
+  className?: string;
+}
+
+class ThumbCatch extends Component<ThumbProps & { children: ReactNode }, { failed: boolean; doc: PresetDoc }> {
+  state = { failed: false, doc: this.props.doc };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  static getDerivedStateFromProps(props: ThumbProps, state: { failed: boolean; doc: PresetDoc }) {
+    return props.doc === state.doc ? null : { failed: false, doc: props.doc };
+  }
+
+  render() {
+    return this.state.failed ? <PresetThumb doc={this.props.doc} className={this.props.className} /> : this.props.children;
+  }
+}
+
+function LiveFrame({ live, name, meta, className }: { live: Live; name: string; meta: PageMeta; className?: string }) {
+  const [frame, setFrame] = useState<HTMLDivElement | null>(null);
+  const width = useLocalWidth(frame);
+  return (
+    <div ref={setFrame} inert aria-hidden data-preset-live="" className={cn('pointer-events-none relative select-none overflow-hidden', className)}>
+      <div style={{ width: PHONE_AT, transform: `scale(${width / PHONE_AT})` }} className="absolute left-0 top-0 origin-top-left">
+        <GridFrame rows={live.rows} cols={live.cols}>
+          {live.blocks.map((b) => (
+            <div key={b.id} data-kind={b.kind} style={cellStyle(b)} className="min-w-0">
+              <BlockView b={b} name={name} meta={meta} still />
+            </div>
+          ))}
+        </GridFrame>
+      </div>
+    </div>
+  );
+}
+
+export const PresetLive = memo(function PresetLive({ doc, name, meta, className }: ThumbProps & { name: string; meta: PageMeta }) {
+  const socials = meta.socials.links.length;
+  const live = useMemo(() => liveOf(doc, socials), [doc, socials]);
+  if (!live) return <PresetThumb doc={doc} className={className} />;
+  return (
+    <ThumbCatch doc={doc} className={className}>
+      <LiveFrame live={live} name={name} meta={meta} className={className} />
+    </ThumbCatch>
+  );
+});
 
 export function presetItems(slots: PresetSlots, onSave: (i: number) => void): MenuItem[] {
   return slots.map((slot, i) => ({

@@ -10,7 +10,8 @@ import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
 import { TOOL } from './BlockTools';
-import { PresetThumb } from './PresetParts';
+import type { PageMeta } from './BlockView';
+import { PresetLive } from './PresetParts';
 
 const PREVIEW_ROWS: Record<GridPreset, number> = { small: 3, normal: 5, large: 9 };
 const CELL = 10;
@@ -32,6 +33,8 @@ interface SettingsProps {
   onLoadPreset: (i: number) => void;
   onClearPreset: (i: number) => void;
   onRemoveAll: () => void;
+  name: string;
+  meta: PageMeta;
 }
 
 const CARD = 'flex w-full flex-col items-center gap-2 rounded-card border bg-background px-2.5 pb-2 pt-2.5 transition-colors';
@@ -68,7 +71,7 @@ export function AboutSettings({ tool, ...props }: SettingsProps & { tool?: strin
   );
 }
 
-function SettingsDialog({ cols, onDensity, presets, onLoadPreset, onClearPreset, onRemoveAll, onClosed }: SettingsProps & { onClosed: () => void }) {
+function SettingsDialog({ cols, onDensity, presets, onLoadPreset, onClearPreset, onRemoveAll, name, meta, onClosed }: SettingsProps & { onClosed: () => void }) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const [asking, setAsking] = useState(false);
   const pressedBackdrop = useRef(false);
@@ -174,7 +177,7 @@ function SettingsDialog({ cols, onDensity, presets, onLoadPreset, onClearPreset,
                   'border-primaryStroke hover:border-secondaryStroke focus-visible:border-primaryBlue focus-visible:outline-none active:scale-[0.97] motion-reduce:active:scale-100'
                 )}
               >
-                <PresetThumb doc={slot} className="h-11 w-full" />
+                <PresetLive doc={slot} name={name} meta={meta} className="h-11 w-full" />
                 <span className="text-xs font-semibold text-textPrimary">{presetWord(i)}</span>
               </button>
             ) : (

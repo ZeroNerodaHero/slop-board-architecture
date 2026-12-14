@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import { type AboutBlock, blankBlock } from '../src/infra/about-blocks.ts';
 import {
   EMPTY_PRESETS,
+  liveOf,
   PRESET_NOT_CLEARED,
   PRESET_NOT_SAVED,
   PRESET_SLOTS,
@@ -159,4 +160,62 @@ test('a failed preset save or clear opens the error modal, not the draft chip', 
   assert.match(notice, /text-decrease max-md:flex-1/);
   assert.match(notice, /closable alone yes="ok"/);
   assert.doesNotMatch(notice, /\btitle="|zIndex|z-\d|shadow/);
+});
+
+test('a saved preset thumbnail renders its real text and picture blocks', () => {
+  const text = blankBlock('text', { id: 't', col: 1, row: 1, w: 8, h: 2, md: 'hello **there**', fill: 'card', accent: '#ff0066', font: 'serif' });
+  const pic = blankBlock('image', { id: 'p', col: 9, row: 1, w: 8, h: 4, file: 42, title: 'cat' });
+  const live = liveOf(doc([text, pic]), 0);
+  assert.ok(live);
+  assert.equal(live.cols, 16);
+  assert.equal(live.rows, 4);
+  assert.deepEqual(
+    live.blocks.map((b) => [b.kind, b.md, b.file, b.accent, b.font]),
+    [
+      ['text', 'hello **there**', 0, '#ff0066', 'serif'],
+      ['image', '', 42, '', 'geist']
+    ]
+  );
+  assert.notEqual(live.blocks[0], text);
+  const parts = src('shared-components/about/PresetParts.tsx');
+  assert.match(parts, /import \{ BlockView, type PageMeta \} from '\.\/BlockView';/);
+  assert.match(parts, /<BlockView b=\{b\} name=\{name\} meta=\{meta\} still \/>/);
+  assert.match(parts, /<GridFrame rows=\{live\.rows\} cols=\{live\.cols\}>/);
+  assert.match(parts, /transform: `scale\(\$\{width \/ PHONE_AT\}\)`/);
+  const view = src('shared-components/about/BlockView.tsx');
+  assert.match(view, /loading=\{still \? 'lazy' : undefined\}/);
+  assert.match(view, /<Picture b=\{b\} name=\{name\} edit=\{edit\} still=\{still\} \/>/);
+  const settings = src('shared-components/about/AboutSettings.tsx');
+  assert.match(settings, /<PresetLive doc=\{slot\} name=\{name\} meta=\{meta\} className="h-11 w-full" \/>/);
+});
+
+test('a legacy or broken preset falls back to the block outline', () => {
+  assert.equal(liveOf(doc([]), 0), null);
+  assert.equal(liveOf(doc([blankBlock('text', { id: 'e' })]), 0), null);
+  assert.equal(liveOf(doc([blankBlock('socials', { id: 's' })]), 0), null);
+  assert.ok(liveOf(doc([blankBlock('socials', { id: 's' })]), 2));
+  const legacy = { cols: 16, blocks: [{ id: 'x', kind: 'text', col: 1, row: 1, w: 4, h: 2 }] } as unknown as PresetDoc;
+  assert.equal(liveOf(legacy, 0), null);
+  assert.deepEqual(thumbOf(legacy).rects, [{ col: 1, row: 1, w: 4, h: 2 }]);
+  assert.equal(liveOf(doc([blankBlock('text', { id: 'k', md: 'hi', kind: 'nope' as never })]), 0), null);
+  assert.equal(liveOf(doc([null as never]), 0), null);
+  const parts = src('shared-components/about/PresetParts.tsx');
+  assert.match(parts, /if \(!live\) return <PresetThumb doc=\{doc\} className=\{className\} \/>;/);
+  assert.match(parts, /static getDerivedStateFromError\(\)/);
+  assert.match(parts, /this\.state\.failed \? <PresetThumb doc=\{this\.props\.doc\} className=\{this\.props\.className\} \/>/);
+});
+
+test('a preset thumbnail is inert and plays nothing', () => {
+  const parts = src('shared-components/about/PresetParts.tsx');
+  assert.match(
+    parts,
+    /<div ref=\{setFrame\} inert aria-hidden data-preset-live="" className=\{cn\('pointer-events-none relative select-none overflow-hidden', className\)\}>/
+  );
+  assert.match(parts, /export const PresetLive = memo\(/);
+  assert.match(parts, /useMemo\(\(\) => liveOf\(doc, socials\), \[doc, socials\]\)/);
+  assert.doesNotMatch(parts.slice(parts.indexOf('class ThumbCatch')), /<Tooltip|tabIndex|onClick|autoPlay/);
+  const view = src('shared-components/about/BlockView.tsx');
+  assert.match(view, /if \(still\)\s*return \(\s*<div className=\{cn\('flex w-full items-center justify-center[^']*', className\)\}>\s*<PlayGlyph size=\{40\} \/>/);
+  assert.match(view, /\{!still && \(\s*<audio/);
+  assert.match(view, /<Clip b=\{b\} name=\{name\} edit=\{edit\} ink=\{ink\} still=\{still\} \/>/);
 });

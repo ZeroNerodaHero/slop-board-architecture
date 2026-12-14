@@ -1,4 +1,4 @@
-import { type AboutBlock, colsOf, gridded, type Rect, usedRows, withBox } from './about-blocks.ts';
+import { type AboutBlock, BLOCK_KINDS, colsOf, gridded, isBlank, type Rect, usedRows, withBox } from './about-blocks.ts';
 
 export const PRESET_SLOTS = 3;
 
@@ -48,12 +48,47 @@ export function presetSnap(doc: PresetDoc): Snap {
 }
 
 export function thumbOf(doc: PresetDoc): Thumb {
-  const { cols, blocks } = presetSnap(doc);
+  const cols = colsOf(doc.cols);
+  const blocks = gridded(doc.blocks, cols);
   return {
     cols,
     rows: Math.max(1, Math.ceil(cols / 2), usedRows(blocks)),
     rects: blocks.map(({ col, row, w, h }) => ({ col, row, w, h }))
   };
+}
+
+const TEXTS = ['id', 'fill', 'font', 'align', 'title', 'sub', 'md', 'href', 'label', 'link'] as const;
+const KINDS: ReadonlySet<string> = new Set(BLOCK_KINDS);
+
+function whole(b: unknown): b is AboutBlock {
+  if (!b || typeof b !== 'object') return false;
+  const o = b as Record<string, unknown>;
+  return (
+    typeof o.kind === 'string' &&
+    KINDS.has(o.kind) &&
+    TEXTS.every((k) => typeof o[k] === 'string') &&
+    typeof o.file === 'number' &&
+    typeof o.bg === 'number' &&
+    Array.isArray(o.items)
+  );
+}
+
+export interface Live {
+  cols: number;
+  rows: number;
+  blocks: AboutBlock[];
+}
+
+export function liveOf(doc: PresetDoc, socials: number): Live | null {
+  try {
+    if (!Array.isArray(doc.blocks) || !doc.blocks.every(whole)) return null;
+    const { cols, blocks } = presetSnap(doc);
+    const shown = blocks.filter((b) => !isBlank(b, socials));
+    if (shown.length === 0) return null;
+    return { cols, rows: usedRows(shown), blocks: shown };
+  } catch {
+    return null;
+  }
 }
 
 export function pushed<T>(list: readonly T[], item: T, max: number): T[] {
