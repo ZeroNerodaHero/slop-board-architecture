@@ -5,9 +5,8 @@ import {
   RiImageLine,
   RiKey2Line,
   RiLoader4Line,
-  RiLockLine,
-  RiLockUnlockLine,
   RiLoginBoxLine,
+  RiShieldLine,
   RiTimeLine,
   RiUserAddLine
 } from '@remixicon/react';
@@ -31,9 +30,9 @@ import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
 const ICONS: Record<ComposerIcon, RemixiconComponentType> = {
-  lock: RiLockLine,
+  lock: RiShieldLine,
   key: RiKey2Line,
-  unlock: RiLockUnlockLine,
+  unlock: RiShieldLine,
   spinner: RiLoader4Line,
   clock: RiTimeLine,
   login: RiLoginBoxLine,

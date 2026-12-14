@@ -1,4 +1,4 @@
-import { RiLockLine } from '@remixicon/react';
+import { RiShieldFill } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 
 import { openUnlockSheet, shieldStateAtom, shieldUnlockOnAtom } from '@/infra/atoms/shield-state';
@@ -11,7 +11,7 @@ export function SealedRaw({ sealed }: { sealed: unknown }) {
   const raw = rawSealed(sealed);
   const inner = (
     <>
-      <RiLockLine aria-hidden size={12} className="mt-0.5 shrink-0" />
+      <RiShieldFill aria-hidden size={12} className="mt-0.5 shrink-0" />
       <span data-raw className="line-clamp-3 min-w-0 break-all font-mono text-xs leading-4">
         {raw}
       </span>
