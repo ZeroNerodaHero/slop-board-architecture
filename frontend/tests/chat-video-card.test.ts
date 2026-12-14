@@ -68,8 +68,10 @@ test('videoOf keeps the facts the api sends and drops bad ones', () => {
   assert.equal(wired.video?.width, 720);
 });
 
-test('the card uses the api size first, then the poster, and reads the length only for old rows', () => {
-  assert.ok(card.includes('ratioOf(video.width, video.height) ?? posterRatio'));
+test('the card frame comes from the api size alone, so the poster loading never resizes it, and reads the length only for old rows', () => {
+  assert.ok(card.includes('const ratio = ratioOf(video.width, video.height);'));
+  assert.ok(!card.includes('posterRatio'), 'the poster does not move the frame');
+  assert.ok(card.includes('<MediaBox src={poster}'), 'the poster fades in over a skeleton');
   assert.ok(card.includes('video.duration_ms ? video.duration_ms / 1000 : null'));
   assert.ok(!card.includes('bytes=0-0'), 'no 1-byte size request');
   assert.ok(!/\bcontrols\b/.test(card) && !/<video\b/.test(card), 'a poster, not a native player');
@@ -83,8 +85,9 @@ test('media sits flush inside the bubble with the caption under it', () => {
   assert.ok(line.includes('data-bubble-caption className="flex w-0 min-w-full flex-col px-2.5 py-[3px]"'), 'the caption wraps to the media width');
   assert.ok(panel.includes('media={') && friend.includes('media={'), 'group chat and dms both pass media');
   assert.ok(panel.includes("'grid w-[240px] max-w-full gap-0.5'") && panel.includes("'grid-cols-2'"), 'pictures are 240 wide, two columns when many');
-  assert.ok(panel.includes("'block max-h-[320px] min-h-px w-full object-cover'"));
-  assert.ok(panel.includes("'block h-full w-full object-cover'"));
+  assert.ok(panel.includes('const FLUSH_MAX: PictureSize = [240, 320];'));
+  assert.ok(panel.includes('boxStyle({ size: sizes?.[ids[0]!], max: FLUSH_MAX, wide: true })'), 'a lone picture keeps its stored shape, 320 tall at most');
+  assert.ok(panel.includes('<MediaBox src={srcOf(id)} className="h-full w-full"'));
 });
 
 test('media with no words or embeds is a bordered frame with no fill and no caption strip', () => {

@@ -287,6 +287,7 @@ mod tests {
             mentions: Vec::new(),
             reactions: Vec::new(),
             embed: None,
+            sizes: Default::default(),
             source: None,
             guest: None,
         }];

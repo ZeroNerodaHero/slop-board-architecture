@@ -1,3 +1,6 @@
+use std::collections::BTreeMap;
+use std::time::Duration;
+
 use axum::body::Bytes;
 use axum::extract::rejection::{BytesRejection, FailedToBufferBody};
 use axum::extract::{DefaultBodyLimit, OriginalUri, Path, Query, RawQuery, State};
@@ -45,7 +48,8 @@ async fn upload(State(s): State<AppState>, Me(me): Me, headers: HeaderMap, body:
     };
     let stored = processed(&s, &me, body).await?;
     let id = store(&s, &me, UploadKind::ChatImage, pictures::WEBP, &stored.bytes, crate::ratelimit::forwarded_ip(&headers).as_deref()).await?;
-    Ok(Json(json!({ "id": id })))
+    let size = pictures::dimensions(&stored.bytes);
+    Ok(Json(json!({ "id": id, "width": size.map(|(w, _)| w), "height": size.map(|(_, h)| h) })))
 }
 
 pub(crate) async fn processed(s: &AppState, me: &crate::auth::Account, body: Bytes) -> Result<pictures::Stored, ApiError> {
@@ -104,8 +108,9 @@ pub(crate) async fn store(s: &AppState, me: &crate::auth::Account, kind: UploadK
 }
 
 pub(crate) async fn store_checked(s: &AppState, me: &crate::auth::Account, mime: &str, body: &[u8], sha: &str, ip: Option<&str>, passed: moderate::Passed) -> Result<Uuid, ApiError> {
+    let size = pictures::dimensions(body).and_then(stored_size);
     let id: Uuid = match sqlx::query_scalar(
-        "INSERT INTO chat_images (id, mime, created_by, sha256, uploader_ip, nsfw, graphic, moderated) VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7) RETURNING id",
+        "INSERT INTO chat_images (id, mime, created_by, sha256, uploader_ip, nsfw, graphic, moderated, width, height) VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id",
     )
     .bind(mime)
     .bind(me.id)
@@ -114,6 +119,8 @@ pub(crate) async fn store_checked(s: &AppState, me: &crate::auth::Account, mime:
     .bind(passed.nsfw)
     .bind(passed.graphic)
     .bind(passed.checked)
+    .bind(size.map(|(w, _)| w))
+    .bind(size.map(|(_, h)| h))
     .fetch_one(&s.db)
     .await
     {
@@ -139,12 +146,13 @@ struct ShowQuery {
 
 const SENSITIVE: &str = "sensitive";
 
-pub(crate) type ShownFacts = (String, bool, bool, Option<Uuid>, bool, Option<bool>);
+pub(crate) type ShownFacts = (String, bool, bool, Option<Uuid>, bool, Option<bool>, bool);
 
 pub(crate) async fn shown_facts(db: &sqlx::PgPool, id: Uuid) -> Result<Option<ShownFacts>, sqlx::Error> {
     sqlx::query_as(
         "SELECT i.mime, i.nsfw, i.graphic, i.created_by, i.posted_kind IS NOT DISTINCT FROM 'group',
-                (SELECT g.adult_content FROM groups g WHERE g.name = i.posted_group)
+                (SELECT g.adult_content FROM groups g WHERE g.name = i.posted_group),
+                i.width IS NULL OR i.height IS NULL
          FROM chat_images i WHERE i.id = $1",
     )
     .bind(id)
@@ -163,7 +171,7 @@ async fn show(State(s): State<AppState>, Me(me): Me, OriginalUri(uri): OriginalU
     if let Some(no) = media::refused(&access) {
         return Err(no);
     }
-    let Some((mime, nsfw, graphic, by, in_group, adult_now)) = shown_facts(&s.db, id).await? else {
+    let Some((mime, nsfw, graphic, by, in_group, adult_now, no_size)) = shown_facts(&s.db, id).await? else {
         return Err(media::missing(&s.db, Kind::Image, id).await);
     };
     let uploader = viewer.is_some() && by == viewer;
@@ -183,6 +191,9 @@ async fn show(State(s): State<AppState>, Me(me): Me, OriginalUri(uri): OriginalU
             return Err(ApiError::new(StatusCode::BAD_GATEWAY, "could not load the picture"));
         }
     };
+    if no_size {
+        backfill_size(&s.db, id, &bytes);
+    }
     let mut out = HeaderMap::new();
     out.insert(header::CONTENT_TYPE, HeaderValue::from_str(&mime).unwrap_or(HeaderValue::from_static("application/octet-stream")));
     media::headers(
@@ -253,6 +264,66 @@ pub(crate) fn admin(s: &AppState, me: Option<crate::auth::Account>) -> Result<cr
     }
 }
 
+pub(crate) type Sizes = BTreeMap<String, [u32; 2]>;
+
+const SIZES_TIMEOUT: Duration = Duration::from_secs(2);
+
+fn stored_size((w, h): (u32, u32)) -> Option<(i32, i32)> {
+    let w = i32::try_from(w).ok().filter(|w| *w > 0)?;
+    let h = i32::try_from(h).ok().filter(|h| *h > 0)?;
+    Some((w, h))
+}
+
+fn backfill_size(db: &sqlx::PgPool, id: Uuid, bytes: &[u8]) {
+    let Some((w, h)) = pictures::dimensions(bytes).and_then(stored_size) else { return };
+    let db = db.clone();
+    tokio::spawn(async move {
+        if let Err(e) = sqlx::query("UPDATE chat_images SET width = $2, height = $3 WHERE id = $1 AND (width IS NULL OR height IS NULL)").bind(id).bind(w).bind(h).execute(&db).await {
+            log::warn!("chat picture {id}: size backfill: {e}");
+        }
+    });
+}
+
+pub(crate) async fn sizes(db: &sqlx::PgPool, ids: &[&str]) -> Sizes {
+    let mut uuids: Vec<Uuid> = ids.iter().filter_map(|id| Uuid::parse_str(id).ok()).collect();
+    uuids.sort_unstable();
+    uuids.dedup();
+    if uuids.is_empty() {
+        return Sizes::new();
+    }
+    let rows: Vec<(Uuid, i32, i32)> = match tokio::time::timeout(
+        SIZES_TIMEOUT,
+        sqlx::query_as("SELECT id, width, height FROM chat_images WHERE id = ANY($1::uuid[]) AND width IS NOT NULL AND height IS NOT NULL").bind(&uuids).fetch_all(db),
+    )
+    .await
+    {
+        Ok(Ok(rows)) => rows,
+        Ok(Err(e)) => {
+            log::warn!("cannot read the sizes of {} pictures: {e}", uuids.len());
+            return Sizes::new();
+        }
+        Err(_) => {
+            log::warn!("reading the sizes of {} pictures timed out", uuids.len());
+            return Sizes::new();
+        }
+    };
+    sizes_of(ids, rows)
+}
+
+fn sizes_of(ids: &[&str], rows: Vec<(Uuid, i32, i32)>) -> Sizes {
+    let mut out = Sizes::new();
+    for (id, w, h) in rows {
+        let (Ok(w), Ok(h)) = (u32::try_from(w), u32::try_from(h)) else { continue };
+        if w == 0 || h == 0 {
+            continue;
+        }
+        for asked in ids.iter().filter(|asked| Uuid::parse_str(asked).ok() == Some(id)) {
+            out.insert((*asked).to_owned(), [w, h]);
+        }
+    }
+    out
+}
+
 fn key_of(id: Uuid, mime: &str) -> String {
     let ext = if mime == "image/webp" { "webp" } else { "jpg" };
     format!("chat/{id}.{ext}")
@@ -261,6 +332,34 @@ fn key_of(id: Uuid, mime: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stored_size_needs_two_positive_sides_that_fit_a_column() {
+        assert_eq!(stored_size((640, 240)), Some((640, 240)));
+        assert_eq!(stored_size((0, 240)), None);
+        assert_eq!(stored_size((640, 0)), None);
+        assert_eq!(stored_size((u32::MAX, 10)), None);
+    }
+
+    #[test]
+    fn sizes_are_keyed_by_the_id_as_the_line_wrote_it() {
+        let a = Uuid::from_u128(1);
+        let b = Uuid::from_u128(2);
+        let upper = a.to_string().to_uppercase();
+        let ids = [upper.as_str(), "not a uuid"];
+        let found = sizes_of(&ids, vec![(a, 640, 240), (b, 10, 10)]);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found.get(&upper), Some(&[640, 240]));
+        assert!(sizes_of(&[a.to_string().as_str()], vec![(a, 0, 5), (a, -3, 5)]).is_empty(), "a bad row gives no size");
+    }
+
+    #[test]
+    fn the_stored_webp_reports_its_own_size() {
+        let img = image::DynamicImage::new_rgb8(64, 24);
+        let bytes = pictures::encode_still(&img).unwrap();
+        assert_eq!(pictures::dimensions(&bytes), Some((64, 24)));
+        assert_eq!(pictures::dimensions(b"nope"), None);
+    }
 
     #[test]
     fn stills_may_be_sent_up_to_ten_mb_and_animations_up_to_four() {

@@ -208,6 +208,8 @@ enum Out {
         from_id: Option<String>,
         #[serde(skip_serializing_if = "Vec::is_empty")]
         images: Vec<String>,
+        #[serde(skip_serializing_if = "crate::chat_images::Sizes::is_empty")]
+        sizes: crate::chat_images::Sizes,
         #[serde(skip_serializing_if = "Option::is_none")]
         video: Option<crate::chat::Video>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -853,6 +855,7 @@ impl Gateway {
                 let at: i64 = entry.get("at").unwrap_or(0);
                 let from_id: Option<String> = entry.get("from_id").filter(|id: &String| !id.is_empty());
                 let images = crate::chat::split_pictures(entry.get("images"));
+                let sizes = crate::chat::sizes_from(entry.get("sizes"));
                 let video = crate::chat::Video::parse(entry.get::<String>("video").as_deref());
                 let audio = crate::chat::Audio::parse(entry.get::<String>("audio").as_deref());
                 let reply: Option<Value> = entry.get::<String>("reply").and_then(|r| serde_json::from_str(&r).ok());
@@ -862,7 +865,7 @@ impl Gateway {
                 let kind = mascot.as_ref().map(|_| crate::dms::MASCOT_KIND);
                 let sealed: Option<Value> = entry.get::<String>("sealed").and_then(|e| serde_json::from_str(&e).ok());
                 let notice: Option<String> = entry.get("notice").filter(|n: &String| !n.is_empty());
-                self.tell(&[&from, &name], Out::Dm { id, from: from.clone(), to: name.clone(), text, at, from_id, images, video, audio, reply, mentions, call, kind, mascot, sealed, notice }).await;
+                self.tell(&[&from, &name], Out::Dm { id, from: from.clone(), to: name.clone(), text, at, from_id, images, sizes, video, audio, reply, mentions, call, kind, mascot, sealed, notice }).await;
             }
             "shield_keys" => {
                 let Some(user_id): Option<String> = entry.get("user_id") else { return };
@@ -1528,6 +1531,7 @@ mod tests {
             at: 2,
             from_id: None,
             images: vec![],
+            sizes: Default::default(),
             video: None,
             audio: None,
             reply: None,

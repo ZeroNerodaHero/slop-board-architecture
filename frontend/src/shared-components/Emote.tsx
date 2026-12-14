@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 
 import { emoteSrc, type Emote as EmoteInfo } from '@/infra/emotes';
 import { EMOTE_TIP, EmoteCard } from '@/shared-components/EmoteCard';
+import { MediaBox } from '@/shared-components/MediaBox';
 import { TIP_CARD, Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
@@ -23,7 +24,6 @@ export function Emote({
   jumbo?: boolean;
   className?: string;
 }) {
-  const [broken, setBroken] = useState(false);
   const [sheet, setSheet] = useState<HTMLElement | null>(null);
   const pinned = sheet !== null;
   const self = useRef<HTMLImageElement | null>(null);
@@ -44,25 +44,26 @@ export function Emote({
       document.removeEventListener('keydown', escape);
     };
   }, [pinned]);
-  if (info === null || broken) return <>{`:${name}:`}</>;
+  if (info === null) return <>{`:${name}:`}</>;
   return (
     <>
       <Tooltip beside at="top" content={<EmoteCard id={id} name={name} info={info} link />} className={EMOTE_TIP}>
         <span className={cn('inline-flex items-center justify-center', jumbo ? JUMBO : INLINE, className)}>
-          <img
-            ref={self}
-            onPointerUp={(e) => {
-              const at = e.currentTarget.closest<HTMLElement>('dialog:modal') ?? document.body;
-              if (e.pointerType === 'touch') setSheet((was) => (was ? null : at));
-            }}
+          <MediaBox
             src={emoteSrc(id)}
             alt={`:${shown}:`}
-            data-emote={id}
+            fit="contain"
             draggable={false}
-            loading="lazy"
-            decoding="async"
-            onError={() => setBroken(true)}
-            className="h-auto max-h-full w-auto max-w-full rounded-emote"
+            iconSize="0.875em"
+            className="h-full w-full rounded-emote"
+            imgRef={self}
+            imgProps={{
+              'data-emote': id,
+              onPointerUp: (e) => {
+                const at = e.currentTarget.closest<HTMLElement>('dialog:modal') ?? document.body;
+                if (e.pointerType === 'touch') setSheet((was) => (was ? null : at));
+              }
+            }}
           />
         </span>
       </Tooltip>

@@ -168,7 +168,7 @@ pub(crate) async fn publish_dm<C: AsyncCommands>(
     to: &str,
     id: i64,
     text: &str,
-    images: &[String],
+    (images, sizes): (&[String], &crate::chat_images::Sizes),
     (video, audio): (Option<&crate::chat::Video>, Option<&crate::chat::Audio>),
     at_ms: i64,
     from_id: &str,
@@ -188,6 +188,9 @@ pub(crate) async fn publish_dm<C: AsyncCommands>(
     ];
     if !images.is_empty() {
         fields.push(("images", images.join(",")));
+    }
+    if let Some(dim) = crate::chat::sizes_field(sizes) {
+        fields.push(("sizes", dim));
     }
     if let Some(video) = video {
         fields.push(("video", video.stored()));

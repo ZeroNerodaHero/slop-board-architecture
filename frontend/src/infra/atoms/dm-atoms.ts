@@ -17,6 +17,7 @@ import { isMyPlaintext, isNotice, NO_MEDIA, pendingFromFrame, plainHere, type Se
 import { type LinkEmbed, linkEmbedOf } from '@/infra/link-embed';
 import { type Mascot, MASCOT_WORDS, mascotOf } from '@/infra/mascot';
 import { onEvents } from '@/infra/events';
+import { sizesOf } from '@/infra/picture-size';
 import { store } from '@/infra/store';
 import { applyReaction, type Reaction, reacted, reactionsOf } from '@/shared-components/reaction-list';
 
@@ -247,8 +248,9 @@ export function patchShield(name: string, patch: Partial<DmShield>) {
   }
 }
 
-type RawLine = Omit<DmLine, 'images' | 'call' | 'embed' | 'kind' | 'mascot' | 'sealed' | 'notice' | 'lock'> & {
+type RawLine = Omit<DmLine, 'images' | 'sizes' | 'call' | 'embed' | 'kind' | 'mascot' | 'sealed' | 'notice' | 'lock'> & {
   images?: unknown;
+  sizes?: unknown;
   call?: unknown;
   embed?: unknown;
   kind?: unknown;
@@ -278,6 +280,7 @@ function shieldedOf(line: RawLine): Partial<DmLine> | null {
 
 function plainLineOf(line: RawLine): DmLine {
   const images = Array.isArray(line.images) ? line.images.filter((id): id is string => typeof id === 'string' && id.length > 0) : [];
+  const sizes = sizesOf(line.sizes);
   const reply = line.reply && typeof line.reply === 'object' && typeof line.reply.id === 'number' ? line.reply : null;
   const video = videoOf(line.video);
   const audio = audioOf(line.audio);
@@ -292,6 +295,7 @@ function plainLineOf(line: RawLine): DmLine {
     at: line.at,
     images,
     reply,
+    ...(sizes ? { sizes } : {}),
     ...(video ? { video } : {}),
     ...(audio ? { audio } : {}),
     ...(mentions.length > 0 ? { mentions } : {}),
@@ -874,6 +878,7 @@ function arrived(frame: {
   at: number;
   from_id?: string;
   images?: string[];
+  sizes?: unknown;
   video?: ChatVideo;
   audio?: ChatAudio;
   mentions?: string[];

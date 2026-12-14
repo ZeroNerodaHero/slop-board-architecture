@@ -241,6 +241,7 @@ async fn search_rooms(s: &ChatState, rooms: &[String], search: &Search, server: 
     let mut hits: Vec<Hit> = rows.into_iter().map(|row| hit_of(row, server)).collect();
     with_reactions(&s.db, viewer, rooms.iter().map(String::as_str).zip(hits.iter_mut().map(|hit| &mut hit.line))).await;
     crate::unfurl::with_embeds(&s.db, rooms.iter().map(String::as_str).zip(hits.iter_mut().map(|hit| &mut hit.line))).await;
+    crate::chat::with_sizes(&s.db, hits.iter_mut().map(|hit| &mut hit.line)).await;
     Ok(json_hits(hits))
 }
 
@@ -569,6 +570,7 @@ fn line_of(LineRow((id, at, speaker, user_id, text, streamer, verified, badges, 
         mentions,
         reactions: Vec::new(),
         embed: None,
+        sizes: Default::default(),
         source: None,
         guest,
         at: at.timestamp_millis().max(0) as u64,
@@ -581,6 +583,7 @@ async fn json_lines(s: &ChatState, room: &str, viewer: Option<Uuid>, mut lines: 
     crate::multichat::keep_visible(&s.db, room, viewer, &mut lines).await;
     with_reactions(&s.db, viewer, lines.iter_mut().map(|l| (room, l))).await;
     crate::unfurl::with_embeds(&s.db, lines.iter_mut().map(|l| (room, l))).await;
+    crate::chat::with_sizes(&s.db, &mut lines).await;
     axum::Json(json!({ "lines": lines }))
 }
 

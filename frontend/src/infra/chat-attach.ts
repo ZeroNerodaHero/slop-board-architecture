@@ -5,6 +5,7 @@ import { type ChatAudio, markPlayed, MAX_AUDIO_BYTES, peaksOf } from '@/infra/ch
 import { type ChatVideo, readVideo, videoOf } from '@/infra/chat-video';
 import { isHeic } from '@/infra/heic';
 import { compressChatImage } from '@/infra/picture';
+import { measurePicture, type PictureSize, type PictureSizes, sizeOf } from '@/infra/picture-size';
 import { store } from '@/infra/store';
 
 export const MAX_CHAT_IMAGES = 10;
@@ -28,6 +29,7 @@ export interface PendingPicture {
   previewUrl: string;
   status: AttachStatus;
   id?: string;
+  size?: PictureSize;
   error?: string;
   sent?: number;
   fullAt?: number;
@@ -282,10 +284,11 @@ export class Attachments {
     const run: Promise<void> = compressChatImage(picture.file)
       .then(async (blob) => {
         if (await isHeic(picture.file)) this.showPicture(key, blob);
-        return api.uploadChatImage(blob, (sent) => this.sentPicture(key, sent));
+        const [saved, measured] = await Promise.all([api.uploadChatImage(blob, (sent) => this.sentPicture(key, sent)), measurePicture(blob)]);
+        return { id: saved.id, size: sizeOf([saved.width, saved.height]) ?? measured ?? undefined };
       })
       .then(
-        (saved) => this.patchPicture(key, { status: 'ready', id: saved.id, error: undefined, sent: 1 }),
+        (saved) => this.patchPicture(key, { status: 'ready', id: saved.id, size: saved.size, error: undefined, sent: 1 }),
         (err: unknown) => this.patchPicture(key, { status: 'error', error: wordsOf(messageOf(err)) })
       )
       .finally(() => {
@@ -390,6 +393,12 @@ export class Attachments {
     if (!clip || clip.key !== key) return;
     store.set(this.videoAtom, { ...clip, ...patch });
   }
+}
+
+export function sizesOfPictures(pictures: PendingPicture[]): PictureSizes | undefined {
+  const out: Record<string, PictureSize> = {};
+  for (const p of pictures) if (p.status === 'ready' && p.id && p.size) out[p.id] = p.size;
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 export function idsOf(pictures: PendingPicture[]): string[] {

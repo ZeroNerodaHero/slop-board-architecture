@@ -626,9 +626,9 @@ const DmRow = memo(function DmRow({
       mark={line.sealed ? <SealedMark verified={shieldVerified} /> : undefined}
       media={
         line.images.length > 0 || line.video ? (
-          <SealedMedia media={line.sealedMedia} ids={line.video ? [...line.images, line.video.id, line.video.poster] : line.images}>
+          <SealedMedia media={line.sealedMedia} ids={line.video ? [...line.images, line.video.id, line.video.poster] : line.images} shaped>
             <MediaGallery line={{ ...line, avatar: person.avatar }}>
-              <ChatImages ids={line.images} />
+              <ChatImages ids={line.images} sizes={line.sizes} />
               {line.video && <ChatVideoPlayer video={line.video} />}
             </MediaGallery>
           </SealedMedia>
@@ -647,6 +647,7 @@ const DmRow = memo(function DmRow({
               media={line.sealedMedia}
               ids={line.embed?.image ? [line.embed.image.id] : []}
               fallback={<LinkEmbed embed={line.embed && { ...line.embed, image: undefined }} text={text} onHide={mine ? () => hideDmEmbed(peer, line) : undefined} />}
+              shaped
             >
               <LinkEmbed embed={line.embed} text={text} onHide={mine ? () => hideDmEmbed(peer, line) : undefined} />
             </SealedMedia>

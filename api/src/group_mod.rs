@@ -2611,7 +2611,7 @@ mod tests {
             .await
             .unwrap();
         let hidden_to = |facts: crate::chat_images::ShownFacts, viewer: uuid::Uuid| {
-            let (_, nsfw, _, by, in_group, adult_now) = facts;
+            let (_, nsfw, _, by, in_group, adult_now, _) = facts;
             crate::moderate::hidden(nsfw, in_group, adult_now.unwrap_or(false), by == Some(viewer) || viewer == admin)
         };
         let stranger = uuid::Uuid::from_u128(1);

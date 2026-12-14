@@ -1,6 +1,5 @@
 import { RiCloseLine, RiGlobalLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
-import { useState } from 'react';
 
 import { showEmbedsAtom } from '@/infra/atoms/settings-atoms';
 import { codeFree } from '@/infra/code-text';
@@ -8,6 +7,7 @@ import { embedImageSrc, firstLink, type LinkEmbed as Embed } from '@/infra/link-
 import { embedOf } from '@/shared-components/ChatEmbeds';
 import { ExternalLink, siteOf } from '@/shared-components/ExternalLink';
 import { TALK_FROM } from '@/shared-components/LinkedText';
+import { MediaBox } from '@/shared-components/MediaBox';
 import { Tooltip } from '@/shared-components/Tooltip';
 
 const HIDE_BUTTON =
@@ -27,11 +27,10 @@ const HIDE_SPOT =
 
 export function LinkEmbed({ embed, text, onHide }: { embed: Embed | null | undefined; text: string; onHide?: () => void }) {
   const on = useAtomValue(showEmbedsAtom);
-  const [broken, setBroken] = useState<string | null>(null);
   const outside = codeFree(text);
   if (!on || !embed || playsInline(outside) || (outside !== text && firstLink(outside) === null)) return null;
   const { url, site, title, image } = embed;
-  const picture = image && broken !== image.id ? image : null;
+  const picture = image ?? null;
   if (!title && !picture) return null;
   const domain = siteOf(url);
   return (
@@ -44,17 +43,7 @@ export function LinkEmbed({ embed, text, onHide }: { embed: Embed | null | undef
       >
         {picture ? (
           <span data-embed-image={picture.id} className="relative block aspect-video w-full overflow-hidden bg-backgroundTertiary">
-            <img
-              src={embedImageSrc(picture)}
-              alt=""
-              width={picture.width}
-              height={picture.height}
-              loading="lazy"
-              decoding="async"
-              draggable={false}
-              onError={() => setBroken(picture.id)}
-              className="absolute inset-0 h-full w-full object-cover"
-            />
+            <MediaBox src={embedImageSrc(picture)} draggable={false} className="absolute inset-0" />
             {title && (
               <span className="absolute inset-x-0 bottom-0 flex min-h-12 items-end bg-gradient-to-t from-black/75 to-transparent p-2.5">
                 <span data-embed-title="" className="line-clamp-2 text-[13px] font-semibold leading-snug text-white [overflow-wrap:anywhere]">
