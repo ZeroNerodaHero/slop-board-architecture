@@ -31,6 +31,7 @@ import {
   RiSettings3Line,
   RiShieldCheckLine,
   RiShieldStarLine,
+  RiShareForwardLine,
   RiTimeLine,
   RiTimerLine,
   RiUnpinLine,
@@ -992,6 +993,7 @@ export function ServerPage({ server }: { server: string }) {
   const [leaving, setLeaving] = useState(false);
   const [leaveError, setLeaveError] = useState('');
   const [managing, setManaging] = useState(false);
+  const [sharing, setSharing] = useState(false);
   const [search, setSearch] = useSearchParams();
   const askedManage = search.has('manage');
   const roomHere = room?.name === server ? room : null;
@@ -1181,7 +1183,8 @@ export function ServerPage({ server }: { server: string }) {
   const membersWords = room.members === 1 ? '1 member' : `${room.members} members`;
   const liveWords = live.length === 1 ? '1 streaming now' : `${live.length} streaming now`;
   const pinnedHere = new Set(room.pins?.[channel] ?? []);
-  const cluster = [mine && me ? 'favorite' : null, canManage ? 'manage' : null, mine ? 'leave' : null].filter((item) => item !== null);
+  const canShare = mine || room.public !== false;
+  const cluster = [mine && me ? 'favorite' : null, canShare ? 'share' : null, canManage ? 'manage' : null, mine ? 'leave' : null].filter((item) => item !== null);
   const drawerIcon = (item: string) => mobile && cn(DRAWER_ICON, cluster[0] === item && 'before:-left-2.5', cluster[cluster.length - 1] === item && 'before:-right-2.5');
   const iconSize = mobile ? 18 : 16;
 
@@ -1275,6 +1278,19 @@ export function ServerPage({ server }: { server: string }) {
               size={iconSize}
               className={cn(ICON_BUTTON, 'hover:border-primaryStroke', !room.favorite && 'text-textSecondary hover:text-textPrimary', drawerIcon('favorite'))}
             />
+          )}
+          {canShare && (
+            <Tooltip content="share group">
+              <button
+                id="group-share-open"
+                type="button"
+                aria-label="share group"
+                className={cn(ICON_BUTTON, 'text-textSecondary hover:border-primaryStroke hover:text-textPrimary', drawerIcon('share'))}
+                onClick={() => setSharing(true)}
+              >
+                <RiShareForwardLine aria-hidden size={iconSize} />
+              </button>
+            </Tooltip>
           )}
           {canManage && (
             <Tooltip content="manage">
@@ -1507,6 +1523,7 @@ export function ServerPage({ server }: { server: string }) {
             </SwipeDrawer>
           )}
           {managing && <ManageDialog server={server} channel={channel} room={room} me={me ?? null} onClose={() => setManaging(false)} />}
+          {sharing && canShare && <GroupShareDialog server={server} room={room} onClose={() => setSharing(false)} />}
           {addingVoice && <ChannelDialog server={server} channels={room.channels ?? []} kind="voice" onClose={() => setAddingVoice(false)} />}
           {editingVoice && <ChannelDialog server={server} channels={room.channels ?? []} editing={editingVoice} onClose={() => setEditingVoice(null)} />}
           <GroupModHost server={server} />
@@ -2632,26 +2649,102 @@ function PicturesSection({ server, room, draft, pictures }: ManageProps & { draf
       )}
       <div id="manage-share" className="flex flex-col gap-2 max-md:basis-full">
         <h3 className={SECTION_TITLE}>share</h3>
-        <GroupShareCopy
+        <GroupShareCard
           id="group-share-copy"
+          previewId="group-share-preview"
+          server={server}
+          room={room}
           url={groupShareUrl(window.location.origin, groupSlug(server))}
+          color={draft.color}
+          ink={draft.ink}
           className="aspect-[1200/630] h-24 max-md:h-auto max-md:w-full"
-        >
-          <GroupSharePreview
-            id="group-share-preview"
-            slug={server}
-            title={groupTitle({ name: server, title: room.title })}
-            color={draft.color}
-            textColor={draft.ink}
-            members={room.members}
-            about={room.about}
-            icon={room.icon}
-            banner={groupImage(server, 'banner', room.banner)}
-            className="h-full group-focus-visible/share:border-primaryBlue"
-          />
-        </GroupShareCopy>
+        />
       </div>
     </section>
+  );
+}
+
+function GroupShareCard({
+  id,
+  previewId,
+  server,
+  room,
+  url,
+  color,
+  ink,
+  className
+}: {
+  id: string;
+  previewId: string;
+  server: string;
+  room: GroupRoom;
+  url: string;
+  color: string;
+  ink: string | null;
+  className?: string;
+}) {
+  return (
+    <GroupShareCopy id={id} url={url} className={className}>
+      <GroupSharePreview
+        id={previewId}
+        slug={server}
+        title={groupTitle({ name: server, title: room.title })}
+        color={color}
+        textColor={ink}
+        members={room.members}
+        about={room.about}
+        icon={room.icon}
+        banner={groupImage(server, 'banner', room.banner)}
+        className="h-full group-focus-visible/share:border-primaryBlue"
+      />
+    </GroupShareCopy>
+  );
+}
+
+const SHARE_CARD_BOX = 'aspect-[1200/630] w-full';
+
+function GroupShareDialog({ server, room, onClose }: { server: string; room: GroupRoom; onClose: () => void }) {
+  const invites = !!room.shield;
+  const [invite, setInvite] = useState<string | null>(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    if (!invites) return;
+    let live = true;
+    groupApi.shareInvite(server).then(
+      (made) => {
+        if (live) setInvite(new URL(made.url, window.location.origin).href);
+      },
+      (err: unknown) => {
+        if (live) setError(messageOf(err));
+      }
+    );
+    return () => {
+      live = false;
+    };
+  }, [invites, server]);
+  const url = invites ? invite : groupShareUrl(window.location.origin, groupSlug(server));
+  return (
+    <>
+      <ConfirmDialog id="group-share-dialog" title="share group" closable alone yes="done" onYes={onClose} onNo={onClose}>
+        {url ? (
+          <GroupShareCard
+            id="group-share-dialog-copy"
+            previewId="group-share-dialog-preview"
+            server={server}
+            room={room}
+            url={url}
+            color={room.color || GROUP_SWATCHES[0].hex}
+            ink={cleanInk(room.text_color)}
+            className={SHARE_CARD_BOX}
+          />
+        ) : (
+          <Skeleton id="group-share-dialog-loading" className={SHARE_CARD_BOX}>
+            <Bone className="h-full w-full rounded-card" />
+          </Skeleton>
+        )}
+      </ConfirmDialog>
+      <TextNotice id="group-share-error" text={error} onClose={onClose} />
+    </>
   );
 }
 
