@@ -19,11 +19,27 @@ test('shielded chats list in a modal and turn off confirms in another', () => {
   assert.match(settings, /\{state === 'ready' && dmsOn && <ShieldedChats \/>\}/);
   assert.match(settings, /<Block id="shield-chats" title="shielded chats"/);
   assert.match(settings, /<ConfirmDialog id="shield-chats-list"/);
-  assert.match(settings, /id="shield-chat-off-confirm"\s+title="turn off shield\?"[\s\S]*?yes="turn off"\s+no="keep"/);
+  assert.match(settings, /import \{ TurnOffChat \} from '@\/shared-components\/shield\/TurnOffChat'/);
+  const confirm = src('shared-components/shield/TurnOffChat.tsx');
+  assert.match(confirm, /id="shield-chat-off-confirm"\s+title="turn off shield\?"[\s\S]*?yes="turn off"\s+no="keep"/);
   assert.match(settings, /variant="outline-danger" className="shrink-0" onClick=\{\(\) => setSure\(d\.name\)\}>\s*turn off/);
   assert.match(settings, /id="shield-chats-none"[^>]*>\s*none\s*</);
   assert.doesNotMatch(settings, /turn on shield|askShield/);
   assert.ok("new messages won't be encrypted".split(' ').length <= 8);
+});
+
+test('the dm shield lives in a popover under the header lock, with no row below the header', () => {
+  const toggle = src('shared-components/shield/ShieldToggle.tsx');
+  const chat = src('shared-components/FriendChat.tsx');
+  assert.doesNotMatch(chat, /ShieldBar/);
+  assert.doesNotMatch(toggle, /friend-chat-shield-bar|ShieldBar|PrivateBar/);
+  assert.match(toggle, /<Tooltip content=\{open \? '' : 'shield'\} hideOnPress>/);
+  assert.match(toggle, /aria-haspopup="dialog"\s+aria-expanded=\{open\}/);
+  assert.match(toggle, /<ColorPop id="friend-chat-shield-pop" label="shield" anchorId="friend-chat-shield"[^>]*align="end"/);
+  assert.match(toggle, /verified \? label \+ ' · verified' : label/);
+  assert.match(toggle, /id="friend-chat-safety-code"[\s\S]*?safety code/);
+  assert.match(toggle, /id="friend-chat-shield-off" size="sm" variant="outline-danger"[\s\S]*?turn off/);
+  assert.match(toggle, /<TurnOffChat name=\{name\} off=\{off\}/);
 });
 
 test('turning one chat off goes to its own route', () => {
