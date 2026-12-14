@@ -55,13 +55,7 @@ ensure_db() {
   pw="$(db_password)"
   say "blog database and role on $DB_CONTAINER"
   "${DOCKER[@]}" exec -i "$DB_CONTAINER" psql -q -X -v ON_ERROR_STOP=1 -U stream -d postgres <<SQL
-DO \$\$
-BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = 'blog') THEN
-    CREATE DATABASE blog;
-  END IF;
-END
-\$\$;
+SELECT 'CREATE DATABASE blog' WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = 'blog')\gexec
 DO \$\$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'blog') THEN
