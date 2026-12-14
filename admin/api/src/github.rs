@@ -29,6 +29,9 @@ const TOKEN_URL: &str = "https://github.com/login/oauth/access_token";
 const API_URL: &str = "https://api.github.com";
 const USER_AGENT: &str = "admin.nodentity.xyz";
 const MAX_PARAM: usize = 512;
+const PROFILE_SECS: u64 = 24 * 3600;
+const MISS_SECS: u64 = 600;
+const LOOKUP_SECS: u64 = 4;
 pub(crate) const STARTS_PER_WINDOW: i64 = 30;
 #[cfg(test)]
 const MAX_MEMORY: usize = 1000;
@@ -218,6 +221,14 @@ impl Grant {
     }
 }
 
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) struct Profile {
+    #[serde(default)]
+    pub(crate) login: Option<String>,
+    #[serde(default)]
+    pub(crate) avatar_url: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Signer {
     pub(crate) id: u64,
@@ -322,6 +333,10 @@ fn state_key(state: &str) -> String {
 
 fn grant_key(token: &str) -> String {
     format!("adminsite:gh:{}", hash(token))
+}
+
+fn profile_key(id: u64) -> String {
+    format!("adminsite:ghprofile:{id}")
 }
 
 fn starts_key(ip: &str) -> String {
@@ -475,9 +490,67 @@ impl GitHub {
             return Ok(Finished::Denied { id: user.id, login: user.login, bound: pending.session.is_some() });
         }
         let grant = Grant { id: user.id, login: user.login, avatar_url: user.avatar_url.unwrap_or_default(), session: pending.session };
+        self.remember(grant.id, &Profile { login: Some(grant.login.clone()), avatar_url: Some(grant.avatar_url.clone()).filter(|u| !u.is_empty()) }, PROFILE_SECS).await;
         let token = new_token();
         self.kv.put(&grant_key(&token), &serde_json::to_string(&grant).expect("json"), SESSION_SECS).await?;
         Ok(Finished::Signed { token, grant })
+    }
+
+    async fn remember(&self, id: u64, profile: &Profile, secs: u64) {
+        if let Err(e) = self.kv.put(&profile_key(id), &serde_json::to_string(profile).expect("json"), secs).await {
+            log::warn!("github profile {id}: could not cache: {e}");
+        }
+    }
+
+    async fn lookup(&self, id: u64) -> Option<Profile> {
+        let res = self
+            .http
+            .get(format!("{}/user/{id}", self.cfg.api_url.trim_end_matches('/')))
+            .header(header::ACCEPT, "application/vnd.github+json")
+            .header(header::USER_AGENT, USER_AGENT)
+            .timeout(Duration::from_secs(LOOKUP_SECS))
+            .send()
+            .await
+            .inspect_err(|e| log::warn!("github profile {id}: {e}"))
+            .ok()?;
+        if !res.status().is_success() {
+            log::warn!("github profile {id}: {}", res.status());
+            return None;
+        }
+        let user: UserAnswer = res.json().await.inspect_err(|e| log::warn!("github profile {id}: {e}")).ok()?;
+        (user.id == id).then(|| Profile { login: Some(user.login), avatar_url: user.avatar_url.filter(|u| !u.is_empty()) })
+    }
+
+    pub(crate) async fn profile(&self, id: u64) -> Profile {
+        if let Ok(Some(raw)) = self.kv.get(&profile_key(id)).await {
+            if let Ok(p) = serde_json::from_str::<Profile>(&raw) {
+                return p;
+            }
+        }
+        match self.lookup(id).await {
+            Some(p) => {
+                self.remember(id, &p, PROFILE_SECS).await;
+                p
+            }
+            None => {
+                let p = Profile::default();
+                self.remember(id, &p, MISS_SECS).await;
+                p
+            }
+        }
+    }
+
+    pub(crate) fn admin_ids(&self) -> Vec<u64> {
+        if !self.cfg.ready() {
+            return Vec::new();
+        }
+        let mut ids: Vec<u64> = Vec::new();
+        for id in &self.cfg.allowed {
+            if !ids.contains(id) {
+                ids.push(*id);
+            }
+        }
+        ids
     }
 
     pub(crate) async fn grant(&self, session: Option<&str>, headers: &HeaderMap) -> Result<Option<Grant>, Refusal> {
@@ -696,6 +769,11 @@ pub(crate) async fn open_for_test(gh: &GitHub, session: Option<&str>, id: u64, l
     let token = new_token();
     gh.kv.put(&grant_key(&token), &serde_json::to_string(&grant).unwrap(), SESSION_SECS).await.unwrap();
     token
+}
+
+#[cfg(test)]
+pub(crate) async fn profile_for_test(gh: &GitHub, id: u64, login: &str, avatar_url: &str) {
+    gh.remember(id, &Profile { login: Some(login.to_owned()), avatar_url: Some(avatar_url.to_owned()) }, PROFILE_SECS).await;
 }
 
 #[cfg(test)]
@@ -926,6 +1004,35 @@ mod tests {
         assert!(!gh.kv.get(&grant_key(&token)).await.unwrap().unwrap().contains("pl-token-x1"), "the github token is not kept");
         gh.close(&with_grant(&token)).await.unwrap();
         assert_eq!(gh.check(Some(&s), &with_grant(&token)).await.unwrap_err().1, NEEDED);
+    }
+
+    #[tokio::test]
+    async fn a_github_sign_in_caches_the_login_and_avatar_for_the_admins_list() {
+        let (gh, _) = mocked("19499098, 19499098, 42", BILLY, "ZeroNerodaHero").await;
+        assert_eq!(gh.admin_ids(), [BILLY, 42], "each id once");
+        assert_eq!(gh.profile(42).await, Profile::default(), "a failed lookup falls back to nothing");
+        let (state, pre, _) = begin(&gh, None).await;
+        assert!(matches!(gh.finish(None, Some(&pre), "pl-code-x1", &state).await.unwrap(), Finished::Signed { .. }));
+        assert_eq!(gh.profile(BILLY).await, Profile { login: Some("ZeroNerodaHero".into()), avatar_url: Some("https://avatars.githubusercontent.com/u/1?v=4".into()) });
+        let off = GitHub::new(Config::from_vars(None, None, Some("19499098".into()), None), Kv::memory());
+        assert!(off.admin_ids().is_empty(), "nobody gets in by github while it is off");
+    }
+
+    #[tokio::test]
+    async fn a_profile_lookup_reads_the_public_user_by_id() {
+        let app = axum::Router::new().route(
+            "/user/{id}",
+            get(|axum::extract::Path(id): axum::extract::Path<u64>| async move { Json(json!({ "id": id, "login": "ZeroNerodaHero", "avatar_url": "https://avatars.githubusercontent.com/u/19499098?v=4" })) }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let mut cfg = config("19499098");
+        cfg.api_url = format!("http://{addr}");
+        let gh = GitHub::new(cfg, Kv::memory());
+        let want = Profile { login: Some("ZeroNerodaHero".into()), avatar_url: Some("https://avatars.githubusercontent.com/u/19499098?v=4".into()) };
+        assert_eq!(gh.profile(BILLY).await, want);
+        assert!(gh.kv.get(&profile_key(BILLY)).await.unwrap().unwrap().contains("ZeroNerodaHero"), "cached");
     }
 
     #[tokio::test]

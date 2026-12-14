@@ -347,7 +347,9 @@ pub(crate) fn test_app() -> (App, PathBuf) {
     let redis = ConnectionManager::new_lazy_with_config(redis::Client::open("redis://127.0.0.1:1").unwrap(), redis::aio::ConnectionManagerConfig::new()).unwrap();
     let kv = github::Kv::memory();
     let login = Login::from_vars(Some(format!("pl-user-{}", &github::random_hex()[..8])), Some(github::random_hex()));
-    let github = github::GitHub::new(github::Config::from_vars(Some("Iv-fake-client".into()), Some(github::random_hex()), Some(BILLY.to_string()), None), kv.clone());
+    let mut cfg = github::Config::from_vars(Some("Iv-fake-client".into()), Some(github::random_hex()), Some(BILLY.to_string()), None);
+    cfg.api_url = "http://127.0.0.1:1".into();
+    let github = github::GitHub::new(cfg, kv.clone());
     let app = App {
         db: db.clone(),
         rw: db,

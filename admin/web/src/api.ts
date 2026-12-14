@@ -140,9 +140,19 @@ export interface SharedLogin {
   stats: Level;
 }
 
+export interface GitHubAdmin {
+  id: number;
+  login: string | null;
+  avatar_url: string | null;
+  admin: Level;
+  stats: Level;
+  last_login_at: string | null;
+}
+
 export interface AccountList {
   rows: AccountRow[];
   shared: SharedLogin[];
+  github?: GitHubAdmin[];
   me: string | null;
 }
 

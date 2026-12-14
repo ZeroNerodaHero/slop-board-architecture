@@ -514,7 +514,21 @@ pub(crate) async fn list(State(app): State<App>, headers: HeaderMap) -> Result<R
     let ed = manager(&app, &headers).await?;
     let rows: Vec<Value> = app.accounts.all().await?.iter().map(Row::shown).collect();
     let shared: Vec<Value> = app.login.is_set().then(|| json!({ "username": app.login.user, "site": "admin", "admin": Level::View, "stats": Level::None })).into_iter().collect();
-    Ok(private(Json(json!({ "rows": rows, "shared": shared, "me": ed.admin_id() })).into_response()))
+    let signins = app.audit.github_signins().await;
+    let mut github = Vec::new();
+    for id in app.github.admin_ids() {
+        let profile = app.github.profile(id).await;
+        let seen = signins.get(&id);
+        github.push(json!({
+            "id": id,
+            "login": profile.login.or_else(|| seen.and_then(|s| s.login.clone())),
+            "avatar_url": profile.avatar_url,
+            "admin": Level::Edit,
+            "stats": Level::None,
+            "last_login_at": seen.map(|s| s.at.clone()),
+        }));
+    }
+    Ok(private(Json(json!({ "rows": rows, "shared": shared, "github": github, "me": ed.admin_id() })).into_response()))
 }
 
 #[derive(Deserialize)]
@@ -1174,5 +1188,32 @@ pub(crate) mod tests {
         remove(State(app.clone()), billy.clone(), Path(id.to_string())).await.unwrap();
         assert!(account_session(&app, &name, new).await.is_none());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn the_list_shows_each_allowlisted_github_admin_with_its_last_sign_in() {
+        let (app, dir) = test_app();
+        let billy = owner(&app).await;
+        let (_, listed) = body(list(State(app.clone()), billy.clone()).await.unwrap()).await;
+        assert_eq!(listed["github"], json!([{ "id": crate::BILLY, "login": null, "avatar_url": null, "admin": "edit", "stats": "none", "last_login_at": null }]), "a failed lookup still lists the id");
+
+        let signin = |at: &str, id: u64, login: &str| json!({ "at": at, "actor": format!("gh:{login}"), "ip": "10.9.9.1", "action": "github.signin", "github": login, "github_id": id });
+        app.audit.write(&signin("2026-12-13T09:00:00+00:00", crate::BILLY, "ZeroNerodaHero")).await.unwrap();
+        app.audit.write(&signin("2026-12-14T09:00:00+00:00", crate::BILLY, "ZeroNerodaHero")).await.unwrap();
+        app.audit.write(&signin("2026-12-14T10:00:00+00:00", 42, "someone")).await.unwrap();
+        app.audit.write(&json!({ "at": "2026-12-14T11:00:00+00:00", "actor": "", "ip": "10.9.9.1", "action": "github.denied", "github": "ZeroNerodaHero", "github_id": crate::BILLY })).await.unwrap();
+        let (_, listed) = body(list(State(app.clone()), billy.clone()).await.unwrap()).await;
+        assert_eq!(listed["github"][0]["login"], "ZeroNerodaHero", "the audit login stands in when the lookup fails");
+        assert_eq!(listed["github"][0]["last_login_at"], "2026-12-14T09:00:00+00:00");
+
+        crate::github::profile_for_test(&app.github, crate::BILLY, "ZeroNerodaHero", "https://avatars.githubusercontent.com/u/19499098?v=4").await;
+        let (status, listed) = body(list(State(app.clone()), billy).await.unwrap()).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            listed["github"],
+            json!([{ "id": crate::BILLY, "login": "ZeroNerodaHero", "avatar_url": "https://avatars.githubusercontent.com/u/19499098?v=4", "admin": "edit", "stats": "none", "last_login_at": "2026-12-14T09:00:00+00:00" }])
+        );
+        assert!(listed["rows"].as_array().unwrap().is_empty(), "github admins are not password rows");
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

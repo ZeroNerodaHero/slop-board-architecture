@@ -62,6 +62,12 @@ pub(crate) struct Filter {
     pub(crate) kind: Option<Kind>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SignIn {
+    pub(crate) at: String,
+    pub(crate) login: Option<String>,
+}
+
 pub(crate) struct Found {
     pub(crate) rows: Vec<Value>,
     pub(crate) more: bool,
@@ -101,6 +107,19 @@ impl Audit {
             .enumerate()
             .filter_map(|(i, l)| serde_json::from_str::<Value>(l).ok().filter(Value::is_object).map(|v| (i as u64 + 1, v)))
             .collect()
+    }
+
+    pub(crate) async fn github_signins(&self) -> std::collections::HashMap<u64, SignIn> {
+        let mut last = std::collections::HashMap::new();
+        for (_, v) in self.numbered().await {
+            if v.get("action").and_then(Value::as_str) != Some("github.signin") {
+                continue;
+            }
+            let (Some(id), Some(at)) = (v.get("github_id").and_then(Value::as_u64), v.get("at").and_then(Value::as_str)) else { continue };
+            let login = v.get("github").and_then(Value::as_str).filter(|l| !l.is_empty()).map(str::to_owned);
+            last.insert(id, SignIn { at: at.to_owned(), login });
+        }
+        last
     }
 
     pub(crate) async fn for_target(&self, id: Uuid) -> Vec<Value> {
