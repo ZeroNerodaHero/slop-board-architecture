@@ -3,7 +3,7 @@ import { useAtomValue } from 'jotai';
 
 import { type GroupBadge, groupImage } from '@/infra/api';
 import { BOT_GROUP } from '@/infra/atoms/chat-atoms';
-import { groupColorsAtom, groupIconsAtom, groupInksAtom } from '@/infra/atoms/groups-atoms';
+import { groupColorsAtom, groupIconsAtom, groupInksAtom, groupTickersAtom } from '@/infra/atoms/groups-atoms';
 import { groupInk } from '@/infra/group-ink';
 import { cn } from '@/utils/cn';
 import { compactCount } from '@/utils/count';
@@ -31,7 +31,9 @@ export function Badge({ group: carried, src, card, preview, bare, size = 'sm', i
   const icon = icons.has(carried.name) ? icons.get(carried.name) : carried.icon;
   const heard = useAtomValue(groupColorsAtom).get(carried.name);
   const heardInk = useAtomValue(groupInksAtom).get(carried.name);
-  const colored = !preview && heard && heard !== carried.color ? { ...carried, color: heard } : carried;
+  const heardTicker = useAtomValue(groupTickersAtom).get(carried.name);
+  const ticked = !preview && heardTicker && carried.badge && heardTicker !== carried.badge ? { ...carried, badge: heardTicker } : carried;
+  const colored = !preview && heard && heard !== ticked.color ? { ...ticked, color: heard } : ticked;
   const group = !preview && heardInk !== undefined && heardInk !== (colored.text_color ?? null) ? { ...colored, text_color: heardInk } : colored;
   const pill = (
     <span
