@@ -40,7 +40,10 @@ pub(crate) const MAX_FLEET_TARGETS: usize = 20;
 const METRICS_FILE: &str = "metrics.json";
 const METRICS_SAVE_EVERY: Duration = Duration::from_secs(300);
 const TIERS: [(&str, i64, usize); 3] = [("1h", 15, 240), ("24h", 120, 720), ("7d", 900, 672)];
-const HOST_SERIES: [&str; 16] = ["cpu_pct", "steal_pct", "iowait_pct", "load1", "mem_used", "swap_used", "disk_used", "rx_bps", "tx_bps", "psi_cpu", "psi_memory", "psi_io", "net_ms", "rtt_ms", "server_ms", "lag_ms"];
+const HOST_SERIES: [&str; 20] = ["cpu_pct", "steal_pct", "iowait_pct", "load1", "mem_used", "swap_used", "disk_used", "rx_bps", "tx_bps", "psi_cpu", "psi_memory", "psi_io", "net_ms", "rtt_ms", "server_ms", "lag_ms", "cpu_temp", "core_temp", "cpu_mhz", "throttled"];
+const HOT_C: f64 = 90.0;
+const COOL_C: f64 = 85.0;
+const HOT_FOR: TimeDelta = TimeDelta::seconds(120);
 const PUSH_MAX_BYTES: usize = 8 << 20;
 const PUSH_KEEP: usize = 240;
 const CONTAINER_SERIES: [&str; 7] = ["cpu_pct", "mem_bytes", "rx_bps", "tx_bps", "read_bps", "write_bps", "pids"];
@@ -193,6 +196,8 @@ struct Point {
     n: u32,
     h: Vec<Option<f64>>,
     c: BTreeMap<String, Vec<Option<f64>>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    z: BTreeMap<String, Vec<Option<f64>>>,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -207,6 +212,24 @@ struct History {
     agent_failures: u32,
     agent_down: bool,
     pushed_at: Option<DateTime<Utc>>,
+    hot_since: Option<DateTime<Utc>>,
+    hot: bool,
+}
+
+fn heat_check(h: &mut History, name: &str) -> Option<(&'static str, String)> {
+    let latest = h.latest.as_ref()?;
+    let temp = latest.host.sensors.as_ref().and_then(|s| s.cpu_temp).map(|c| format!("{c:.0}°C")).unwrap_or_else(|| "?".into());
+    match h.hot_since {
+        Some(since) if !h.hot && latest.at - since >= HOT_FOR => {
+            h.hot = true;
+            Some(("cpu-hot", format!("{name} CPU HOT: {temp} for {}", human((latest.at - since).num_seconds().max(0) as u64))))
+        }
+        None if h.hot => {
+            h.hot = false;
+            Some(("cpu-cool", format!("{name} CPU cooled to {temp}")))
+        }
+        _ => None,
+    }
 }
 
 fn agent_check(h: &mut History, name: &str, result: Result<(), &str>, down_after: u32) -> Option<(&'static str, String)> {
@@ -235,6 +258,7 @@ fn host_values(s: &Sample) -> Vec<Option<f64>> {
     let b = |v: Option<u64>| v.map(|x| x as f64);
     let net = h.net.as_ref();
     let link = s.link.as_ref();
+    let sensors = h.sensors.as_ref();
     vec![
         h.cpu_pct,
         h.steal_pct,
@@ -252,7 +276,15 @@ fn host_values(s: &Sample) -> Vec<Option<f64>> {
         link.and_then(|l| l.rtt_ms),
         link.and_then(|l| l.server_ms),
         link.and_then(|l| l.lag_ms),
+        sensors.and_then(|x| x.cpu_temp),
+        sensors.and_then(|x| x.core_temp),
+        sensors.and_then(|x| x.cpu_mhz),
+        sensors.and_then(|x| x.throttled).map(|n| n as f64),
     ]
+}
+
+fn zone_values(s: &Sample) -> Columns {
+    s.host.sensors.iter().flat_map(|x| x.zones.iter()).map(|z| (z.name.clone(), vec![Some(z.value)])).collect()
 }
 
 fn container_values(c: &Container) -> Vec<Option<f64>> {
@@ -274,23 +306,33 @@ fn mix(into: &mut [Option<f64>], new: &[Option<f64>], n: u32) {
     }
 }
 
-fn fold(tier: &mut VecDeque<Point>, width: i64, keep: usize, t: i64, h: &[Option<f64>], c: &BTreeMap<String, Vec<Option<f64>>>) {
+type Columns = BTreeMap<String, Vec<Option<f64>>>;
+
+fn mix_map(into: &mut Columns, new: &Columns, n: u32) {
+    for (name, vals) in new {
+        match into.get_mut(name) {
+            Some(old) => mix(old, vals, n),
+            None => {
+                into.insert(name.clone(), vals.clone());
+            }
+        }
+    }
+}
+
+fn fold(tier: &mut VecDeque<Point>, width: i64, keep: usize, t: i64, h: &[Option<f64>], c: &Columns, z: &Columns) {
     let start = t - t.rem_euclid(width);
     match tier.back_mut() {
         Some(p) if p.t == start => {
-            mix(&mut p.h, h, p.n);
-            for (name, vals) in c {
-                match p.c.get_mut(name) {
-                    Some(old) => mix(old, vals, p.n),
-                    None => {
-                        p.c.insert(name.clone(), vals.clone());
-                    }
-                }
+            if p.h.len() < h.len() {
+                p.h.resize(h.len(), None);
             }
+            mix(&mut p.h, h, p.n);
+            mix_map(&mut p.c, c, p.n);
+            mix_map(&mut p.z, z, p.n);
             p.n += 1;
         }
         Some(p) if p.t > start => {}
-        _ => tier.push_back(Point { t: start, n: 1, h: h.to_vec(), c: c.clone() }),
+        _ => tier.push_back(Point { t: start, n: 1, h: h.to_vec(), c: c.clone(), z: z.clone() }),
     }
     let oldest = start - width * keep as i64;
     while tier.len() > keep || tier.front().is_some_and(|p| p.t <= oldest) {
@@ -313,8 +355,17 @@ impl History {
             .filter(|c| c.state == "running")
             .map(|c| (c.name.clone(), container_values(c).into_iter().map(|v| v.map(compact)).collect()))
             .collect();
+        let z = zone_values(&s);
         for (tier, (_, width, keep)) in self.tiers.iter_mut().zip(TIERS) {
-            fold(tier, width, keep, s.at.timestamp(), &h, &c);
+            fold(tier, width, keep, s.at.timestamp(), &h, &c, &z);
+        }
+        match s.host.sensors.as_ref().and_then(|x| x.cpu_temp) {
+            Some(temp) if temp >= HOT_C => {
+                self.hot_since.get_or_insert(s.at);
+            }
+            Some(temp) if self.hot && temp >= COOL_C => {}
+            None if self.hot => {}
+            _ => self.hot_since = None,
         }
         self.latest = Some(s);
     }
@@ -336,10 +387,14 @@ impl History {
                 (name.clone(), Value::Object(per))
             })
             .collect();
+        let zone_names: BTreeSet<&String> = pts.iter().flat_map(|p| p.z.keys()).collect();
+        let zones: serde_json::Map<String, Value> =
+            zone_names.into_iter().map(|name| (name.clone(), json!(pts.iter().map(|p| p.z.get(name).and_then(|v| v.first().copied().flatten())).collect::<Vec<_>>()))).collect();
         json!({
             "t": pts.iter().map(|p| p.t).collect::<Vec<_>>(),
             "host": host,
             "containers": containers,
+            "zones": zones,
         })
     }
 
@@ -1319,6 +1374,9 @@ async fn metrics_loop(app: App) {
                         for s in samples {
                             h.add(s);
                         }
+                        if let Some(change) = heat_check(h, &name) {
+                            changes.push((name.clone(), change));
+                        }
                         h.agent = answer.agent;
                         h.status = None;
                     }
@@ -1407,7 +1465,7 @@ async fn push(State(app): State<App>, headers: axum::http::HeaderMap, body: axum
     stamp_link(&mut samples, body.link, received);
     let acked = samples.last().map(|s| s.at);
     let lines = erroring_lines(&samples);
-    let change = {
+    let (change, heat) = {
         let mut m = app.metrics.lock().await;
         let h = m.entry(name.clone()).or_default();
         h.checked_at = Some(received);
@@ -1419,14 +1477,20 @@ async fn push(State(app): State<App>, headers: axum::http::HeaderMap, body: axum
             h.agent = body.agent;
         }
         h.status = None;
-        agent_check(h, &name, Ok(()), app.cfg.down_after)
+        (agent_check(h, &name, Ok(()), app.cfg.down_after), heat_check(h, &name))
     };
-    if let Some((kind, text)) = change {
+    if change.is_some() || heat.is_some() {
         let mut store = app.store.lock().await;
         if let Some(t) = store.targets.iter_mut().find(|t| t.name == name && t.status == Status::Up) {
-            push_event(t, received, kind, text.clone());
-            log::info!("{text}");
+            for (kind, text) in change.iter().chain(heat.iter()) {
+                push_event(t, received, kind, text.clone());
+                log::info!("{text}");
+            }
         }
+    }
+    if let Some((_, text)) = heat {
+        let app = app.clone();
+        tokio::spawn(async move { alert(&app, &text).await });
     }
     if !lines.is_empty() {
         let app = app.clone();
@@ -3034,10 +3098,10 @@ mod tests {
     fn a_range_keeps_its_window() {
         let mut tier = VecDeque::new();
         for i in 0..300 {
-            fold(&mut tier, 15, 240, i * 15, &[Some(1.0)], &BTreeMap::new());
+            fold(&mut tier, 15, 240, i * 15, &[Some(1.0)], &BTreeMap::new(), &BTreeMap::new());
         }
         assert_eq!(tier.len(), 240);
-        fold(&mut tier, 15, 240, 300 * 15 + 3600 * 2, &[Some(1.0)], &BTreeMap::new());
+        fold(&mut tier, 15, 240, 300 * 15 + 3600 * 2, &[Some(1.0)], &BTreeMap::new(), &BTreeMap::new());
         assert_eq!(tier.len(), 1, "after a long gap the old points are past the window");
     }
 
@@ -3059,6 +3123,73 @@ mod tests {
         let mut h = History::default();
         h.add(Sample { site: Some(crate::agent::Site { live: Some(3), viewers: Some(118), ..Default::default() }), ..sample(30, 5.0, &[]) });
         assert_eq!(h.summary()["site"], json!({ "live": 3, "viewers": 118 }));
+    }
+
+    fn warm(secs: i64, temp: Option<f64>) -> Sample {
+        let mut s = sample(secs, 5.0, &[]);
+        s.host.sensors = temp.map(|c| crate::sensors::Sensors {
+            cpu_temp: Some(c),
+            core_temp: Some(c + 4.0),
+            cpu_mhz: Some(2100.0),
+            throttled: Some(1),
+            zones: vec![crate::sensors::Reading { name: "nvme".into(), value: 41.0 }, crate::sensors::Reading { name: "acpitz".into(), value: 50.0 }],
+            ..Default::default()
+        });
+        s
+    }
+
+    #[test]
+    fn sensor_series_and_zones_are_stored_per_box_and_a_vm_has_none() {
+        let mut h = History::default();
+        h.add(warm(0, Some(60.0)));
+        h.add(warm(15, Some(70.0)));
+        h.add(warm(30, None));
+        let s = h.series(0);
+        assert_eq!(s["host"]["cpu_temp"], json!([60.0, 70.0, null]));
+        assert_eq!(s["host"]["core_temp"], json!([64.0, 74.0, null]));
+        assert_eq!(s["host"]["cpu_mhz"], json!([2100.0, 2100.0, null]));
+        assert_eq!(s["host"]["throttled"], json!([1.0, 1.0, null]));
+        assert_eq!(s["zones"], json!({ "acpitz": [50.0, 50.0, null], "nvme": [41.0, 41.0, null] }));
+        assert_eq!(h.series(1)["host"]["cpu_temp"], json!([65.0]));
+        assert_eq!(h.summary()["host"]["sensors"], Value::Null);
+        h.add(warm(45, Some(66.0)));
+        assert_eq!(h.summary()["host"]["sensors"]["cpu_temp"], json!(66.0));
+
+        let mut vm = History::default();
+        vm.add(warm(0, None));
+        assert_eq!(vm.series(0)["zones"], json!({}));
+        assert_eq!(vm.series(0)["host"]["cpu_temp"], json!([null]));
+
+        let mut old = VecDeque::from([Point { t: 0, n: 1, h: vec![Some(1.0); 16], c: BTreeMap::new(), z: BTreeMap::new() }]);
+        let wide: Vec<Option<f64>> = (0..HOST_SERIES.len()).map(|i| Some(i as f64)).collect();
+        fold(&mut old, 120, 720, 15, &wide, &BTreeMap::new(), &BTreeMap::new());
+        assert_eq!(old[0].h.len(), HOST_SERIES.len(), "a point saved before the sensor series grows to hold them");
+        assert_eq!(old[0].h[16], Some(16.0));
+    }
+
+    #[test]
+    fn a_cpu_at_90_for_two_minutes_alerts_once_and_cools_below_85() {
+        let mut h = History::default();
+        let mut said = vec![];
+        let mut feed = |h: &mut History, secs: i64, temp: Option<f64>| {
+            h.add(warm(secs, temp));
+            if let Some((kind, text)) = heat_check(h, "eve") {
+                said.push(format!("{secs} {kind} {text}"));
+            }
+        };
+        for i in 0..4 {
+            feed(&mut h, i * 15, Some(91.0));
+        }
+        feed(&mut h, 60, Some(80.0));
+        for i in 0..17 {
+            feed(&mut h, 75 + i * 15, Some(if i == 4 { 89.0 } else { 93.0 }));
+        }
+        feed(&mut h, 330, Some(87.0));
+        feed(&mut h, 345, None);
+        feed(&mut h, 360, Some(84.0));
+        feed(&mut h, 375, Some(84.0));
+        assert_eq!(said, vec!["270 cpu-hot eve CPU HOT: 93°C for 2m 00s", "360 cpu-cool eve CPU cooled to 84°C"]);
+        assert!(!h.hot && h.hot_since.is_none());
     }
 
     #[tokio::test]
