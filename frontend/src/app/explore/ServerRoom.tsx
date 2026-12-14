@@ -128,7 +128,7 @@ import { previewStreamsAtom, setHomePreviews } from '@/infra/preview';
 import { cleanInk } from '@/infra/group-ink';
 import { groupShareUrl } from '@/infra/group-share';
 import { groupPath, groupSlug, learnSlugs } from '@/infra/group-slugs';
-import { GROUP_NAME_CAP, renameWait, renameWords } from '@/infra/group-rename';
+import { GROUP_NAME_CAP, renameWait } from '@/infra/group-rename';
 import { store } from '@/infra/store';
 import { TAB_TITLE_CAP, groupTabTitle } from '@/infra/tab-title';
 import { clickInput, type Upload, useUpload } from '@/infra/upload';
@@ -177,6 +177,7 @@ import { ChatSkeleton } from '@/shared-components/ChatSkeleton';
 import { SwipeDrawer } from '@/shared-components/SwipeDrawer';
 import { FavoriteButton } from '@/shared-components/FavoriteButton';
 import { SaveTip } from '@/shared-components/SaveTip';
+import { RenameClock } from '@/shared-components/RenameClock';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { useSaveShortcut } from '@/shared-components/useSaveShortcut';
 import { UploadProgress } from '@/shared-components/UploadProgress';
@@ -2739,9 +2740,7 @@ function NameSection({ server, room, run }: ManageProps) {
           className={cn(INPUT, 'min-w-0 flex-1')}
         />
         {wait > 0 ? (
-          <span id="group-name-wait" className="shrink-0 self-center text-sm text-textTertiary">
-            {renameWords(wait)}
-          </span>
+          <RenameClock id="group-name-wait" seconds={wait} className="self-center" />
         ) : (
           <SaveTip>
             <button ref={saveRef} id="group-name-save" type="submit" className={cn(TEXT_SAVE, PRESS)}>
