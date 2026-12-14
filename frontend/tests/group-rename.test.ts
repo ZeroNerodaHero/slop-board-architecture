@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { RENAME_DAYS, renameChip, renameTip, renameWait } from '../src/infra/group-rename.ts';
+import { RENAME_DAYS, cleanTicker, renameChip, renameTip, renameWait } from '../src/infra/group-rename.ts';
 
 const HOUR = 3_600;
 const DAY = 86_400;
@@ -43,6 +43,23 @@ test('under a day it counts hours, rounded up', () => {
 
 test('the tip can name what is locked', () => {
   assert.equal(renameTip(3 * DAY, 'name'), 'name locked for 3 days');
+});
+
+test('the badge clock names the badge', () => {
+  assert.equal(renameTip(RENAME_DAYS * DAY, 'badge'), 'badge locked for 180 days');
+  assert.equal(renameTip(DAY, 'badge'), 'badge locked for 1 day');
+  assert.equal(renameTip(5 * HOUR - 10, 'badge'), 'badge locked for 5 hours');
+  assert.equal(renameChip(5 * HOUR - 10), '5h');
+});
+
+test('a ticker is up to 4 capital letters or digits', () => {
+  assert.equal(cleanTicker('t4t'), 'T4T');
+  assert.equal(cleanTicker('gay'), 'GAY');
+  assert.equal(cleanTicker('ab12xyz'), 'AB12');
+  assert.equal(cleanTicker(' a-b.c '), 'ABC');
+  assert.equal(cleanTicker('\u{1F916}ok'), 'OK');
+  assert.equal(cleanTicker('ßé'), '');
+  assert.equal(cleanTicker(''), '');
 });
 
 test('after 180 days it unlocks', () => {

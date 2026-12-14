@@ -364,6 +364,12 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_badge_change_is_limited_like_a_rename() {
+        let put = Method::PUT;
+        assert_eq!(api_rule(&put, "/api/groups/{group}/badge"), api_rule(&put, "/api/groups/{group}/name"));
+    }
+
+    #[test]
     fn every_api_route_has_a_sensible_tier() {
         let get = Method::GET;
         let put = Method::PUT;

@@ -128,7 +128,7 @@ import { previewStreamsAtom, setHomePreviews } from '@/infra/preview';
 import { cleanInk } from '@/infra/group-ink';
 import { groupShareUrl } from '@/infra/group-share';
 import { groupPath, groupSlug, learnSlugs } from '@/infra/group-slugs';
-import { GROUP_NAME_CAP, renameWait } from '@/infra/group-rename';
+import { GROUP_NAME_CAP, TICKER_CAP, cleanTicker, renameWait } from '@/infra/group-rename';
 import { store } from '@/infra/store';
 import { TAB_TITLE_CAP, groupTabTitle } from '@/infra/tab-title';
 import { clickInput, type Upload, useUpload } from '@/infra/upload';
@@ -2500,6 +2500,7 @@ function ManageDialog({ server, channel, room, me, onClose }: { server: string; 
               <div className="divide-y divide-primaryStroke">
                 <ProfileSections server={server} room={room} run={run} />
                 <NameSection server={server} room={room} run={run} />
+                <BadgeSection server={server} room={room} run={run} />
                 <AboutSection server={server} room={room} run={run} />
                 <TabTitleSection server={server} room={room} run={run} />
                 <PrivacySection server={server} room={room} run={run} />
@@ -2744,6 +2745,64 @@ function NameSection({ server, room, run }: ManageProps) {
         ) : (
           <SaveTip>
             <button ref={saveRef} id="group-name-save" type="submit" className={cn(TEXT_SAVE, PRESS)}>
+              save
+            </button>
+          </SaveTip>
+        )}
+      </form>
+    </Section>
+  );
+}
+
+async function rebadgeGroup(server: string, badge: string): Promise<void> {
+  const done = await api.setGroupBadge(server, badge);
+  patchRoom(server, (room) => ({ ...room, badge: done.badge, badge_changed_at: done.badge_changed_at }));
+}
+
+function BadgeSection({ server, room, run }: ManageProps) {
+  const saved = room.badge;
+  const [draft, setDraft] = useState({ base: saved, text: saved });
+  const [now] = useState(() => Date.now());
+  const ticker = draft.base === saved ? draft.text : saved;
+  const wait = renameWait(room.badge_changed_at, Math.max(now, (room.badge_changed_at ?? 0) * 1000));
+  const dirty = ticker !== '' && ticker !== saved;
+  const shown = wait > 0 ? saved : ticker;
+  const save = () => run(() => rebadgeGroup(server, ticker));
+  const saveRef = useSaveShortcut({ dirty, enabled: wait === 0, save });
+  return (
+    <Section id="manage-badge" title="badge">
+      <form
+        className="flex items-center gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (wait === 0 && dirty) void save();
+        }}
+      >
+        <input
+          id="group-badge"
+          value={shown}
+          onChange={(e) => setDraft({ base: saved, text: cleanTicker(e.target.value) })}
+          maxLength={TICKER_CAP}
+          disabled={wait > 0}
+          placeholder="ticker"
+          aria-label="badge"
+          autoCapitalize="characters"
+          autoComplete="off"
+          spellCheck={false}
+          className={cn(INPUT, 'min-w-0 flex-1 font-mono tabular-nums')}
+        />
+        <Badge
+          id="group-badge-preview"
+          group={{ name: server, badge: shown || saved, color: room.color || GROUP_SWATCHES[0].hex, text_color: cleanInk(room.text_color), icon: room.icon }}
+          preview
+          size="md"
+          className="shrink-0"
+        />
+        {wait > 0 ? (
+          <RenameClock id="group-badge-wait" seconds={wait} what="badge" className="self-center" />
+        ) : (
+          <SaveTip>
+            <button ref={saveRef} id="group-badge-save" type="submit" className={cn(TEXT_SAVE, PRESS)}>
               save
             </button>
           </SaveTip>

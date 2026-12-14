@@ -1,5 +1,6 @@
 export const RENAME_DAYS = 180;
 export const GROUP_NAME_CAP = 32;
+export const TICKER_CAP = 4;
 const HOUR_SECONDS = 3_600;
 const DAY_SECONDS = 86_400;
 
@@ -18,6 +19,13 @@ function waitParts(seconds: number): { count: number; unit: 'day' | 'hour' } {
 export function renameChip(seconds: number): string {
   const { count, unit } = waitParts(seconds);
   return `${count}${unit === 'day' ? 'd' : 'h'}`;
+}
+
+export function cleanTicker(raw: string): string {
+  return raw
+    .replace(/[^A-Za-z0-9]/g, '')
+    .toUpperCase()
+    .slice(0, TICKER_CAP);
 }
 
 export function renameTip(seconds: number, what = 'group name'): string {

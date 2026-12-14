@@ -275,6 +275,11 @@ pub(crate) async fn matcher_for(db: &sqlx::PgPool, group: &str, version: i64) ->
     Ok(built)
 }
 
+pub(crate) async fn matcher_now(db: &sqlx::PgPool, group: &str) -> Result<Arc<Matcher>, sqlx::Error> {
+    let version: i64 = sqlx::query_scalar("SELECT COALESCE((SELECT version FROM group_automod WHERE group_name = $1), 0)").bind(group).fetch_one(db).await?;
+    matcher_for(db, group, version).await
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Verdict {
     Warned { count: i64, of: Option<i64> },
