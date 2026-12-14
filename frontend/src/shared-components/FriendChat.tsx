@@ -1,4 +1,17 @@
-import { RiAddLine, RiArrowLeftSLine, RiArrowUpLine, RiCloseLine, RiHand, RiLoader4Line, RiLockLine, RiPhoneFill, RiPhoneLine, RiSearchLine } from '@remixicon/react';
+import {
+  RiAddLine,
+  RiArrowLeftSLine,
+  RiArrowUpLine,
+  RiCloseLine,
+  RiHand,
+  RiLoader4Line,
+  RiLockLine,
+  RiPhoneFill,
+  RiPhoneLine,
+  RiSearchLine,
+  RiShieldCheckFill,
+  RiShieldLine
+} from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import {
   type CSSProperties,
@@ -112,7 +125,7 @@ import { useStackedWindow } from '@/shared-components/useStackedWindow';
 import { cn } from '@/utils/cn';
 import { Mascot, useMascotColor } from '@/shared-components/Mascot';
 import { useTabTitle } from '@/infra/use-tab-title';
-import { noticeWords, plainHere, PRIVATE_PREVIEW, unencryptedIds } from '@/infra/shield/dm-logic';
+import { noticeWords, OPTIN_OFF_LABEL, OPTIN_ON_DETAIL, OPTIN_ON_LABEL, plainHere, PRIVATE_PREVIEW, unencryptedIds } from '@/infra/shield/dm-logic';
 import { KeysChangedNotice } from '@/shared-components/shield/KeysChangedNotice';
 import { SealedMark, UnsealedMark } from '@/shared-components/shield/SealedMark';
 import { SealedMedia } from '@/shared-components/shield/SealedMedia';
@@ -725,10 +738,49 @@ function MascotWords({ line, kind, me }: { line: DmLine; kind: MascotKind; me: s
   );
 }
 
+function ShieldMarker({ line, me, optin }: { line: DmLine; me: string | null | undefined; optin: boolean }) {
+  const on = line.notice === 'shield_on';
+  const Icon = on ? RiShieldCheckFill : RiShieldLine;
+  const label = optin ? (on ? OPTIN_ON_LABEL : OPTIN_OFF_LABEL) : noticeWords(on ? 'shield_on' : 'shield_off', line.from, me, false);
+  return (
+    <div
+      data-id={line.id}
+      data-notice={line.notice}
+      data-sealed={line.sealed ? '1' : undefined}
+      data-shield-marker={on ? 'on' : 'off'}
+      className="my-3 flex items-center gap-2 px-1 [container-type:inline-size]"
+    >
+      <span aria-hidden className={on ? 'h-px min-w-3 flex-1 bg-increase/30' : 'h-px min-w-3 flex-1 bg-textTertiary/30'} />
+      <p
+        className={
+          on
+            ? 'inline-flex h-6 min-w-0 shrink items-center gap-1.5 whitespace-nowrap rounded-control border border-increase/35 bg-increase/[0.12] px-2.5 text-xs'
+            : 'inline-flex h-6 min-w-0 shrink items-center gap-1.5 whitespace-nowrap rounded-control border border-textTertiary/35 bg-textTertiary/[0.12] px-2.5 text-xs'
+        }
+      >
+        <Icon aria-hidden size={14} className={on ? 'shrink-0 text-increaseInk' : 'shrink-0 text-textSecondary'} />
+        <span className={on ? 'min-w-0 truncate font-medium text-increaseInk' : 'min-w-0 truncate font-medium text-textSecondary'}>{label}</span>
+        {on && optin && (
+          <span data-shield-detail className="shrink-0 text-textSecondary [@container(max-width:300px)]:hidden">
+            · {OPTIN_ON_DETAIL}
+          </span>
+        )}
+        <Tooltip content={stamp(line.at)}>
+          <time dateTime={new Date(line.at).toISOString()} className="shrink-0 tabular-nums text-textSecondary">
+            {clock(line.at)}
+          </time>
+        </Tooltip>
+      </p>
+      <span aria-hidden className={on ? 'h-px min-w-3 flex-1 bg-increase/30' : 'h-px min-w-3 flex-1 bg-textTertiary/30'} />
+    </div>
+  );
+}
+
 function NoticeLine({ line, me }: { line: DmLine; me: string | null | undefined }) {
   const optin = useAtomValue(shieldOptinAtom);
   if (!line.notice) return null;
   const bad = line.sealed && line.lock && line.lock !== 'ok' && line.lock !== 'pending' && line.lock !== 'locked' ? line.lock : null;
+  if (!bad && (line.notice === 'shield_on' || line.notice === 'shield_off')) return <ShieldMarker line={line} me={me} optin={optin} />;
   return (
     <p
       data-id={line.id}
