@@ -385,6 +385,7 @@ export interface GroupRoom {
   title?: string | null;
   tab_title?: string | null;
   renamed_at?: number | null;
+  badge_changed_at?: number | null;
   tag?: number | null;
   member_order?: string;
   icon: number | null;
@@ -1004,6 +1005,8 @@ export const api = {
   readChannel: (server: string, channel: string) => request<null>('PUT', `/api/groups/${encodeURIComponent(server)}/channels/${encodeURIComponent(channel)}/read`),
   saveGroupName: (name: string, title: string) =>
     request<{ title: string; renamed_at: number | null; slug: string }>('PUT', `/api/groups/${encodeURIComponent(name)}/name`, { name: title }),
+  setGroupBadge: (name: string, badge: string) =>
+    request<{ badge: string; badge_changed_at: number | null }>('PUT', `/api/groups/${encodeURIComponent(name)}/badge`, { badge }),
   saveGroupAbout: (name: string, about: string) => request<{ about: string }>('PUT', `/api/groups/${encodeURIComponent(name)}/about`, { about }),
   saveGroupTabTitle: (name: string, tabTitle: string) =>
     request<{ tab_title: string | null }>('PUT', `/api/groups/${encodeURIComponent(name)}/tab-title`, { tab_title: tabTitle }),

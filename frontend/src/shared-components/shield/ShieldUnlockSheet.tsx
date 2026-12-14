@@ -1,4 +1,4 @@
-import { RiCameraLine, RiCloseLine, RiKey2Line, RiLockLine } from '@remixicon/react';
+import { RiCameraLine, RiCloseLine, RiKey2Line, RiShieldLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import { lazy, type MouseEvent, type PointerEvent, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -210,7 +210,7 @@ function Sheet() {
     >
       <SheetGrab onDismiss={close} />
       <h2 id="shield-unlock-title" className="flex items-center gap-2 border-l-4 border-primaryBlue pl-3 pr-10 text-xl font-semibold leading-tight">
-        <RiLockLine aria-hidden size={20} />
+        <RiShieldLine aria-hidden size={20} />
         {nudge ? 'skip the words next time' : 'unlock private messages'}
       </h2>
       <button id="shield-sheet-close" type="button" aria-label="close" onClick={close} className={cn(TOOL, 'absolute right-3.5 top-3.5')}>
@@ -291,7 +291,7 @@ function Sheet() {
             <button
               id="shield-sheet-words"
               type="button"
-              className="h-10 w-full shrink-0 rounded-control px-2 text-sm text-textSecondary underline-offset-2 hover:text-textPrimary hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue max-md:min-h-11"
+              className="relative h-5 shrink-0 self-center rounded-control px-3 text-sm leading-5 text-textSecondary underline-offset-2 hover:text-textPrimary hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue before:absolute before:inset-x-0 before:-inset-y-2 before:content-['']"
               onClick={() => {
                 setWords(true);
                 setSaid(null);

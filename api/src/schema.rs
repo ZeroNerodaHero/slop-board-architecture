@@ -57,7 +57,8 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("0051-about-presets", include_str!("../migrations/0051-about-presets.sql")),
     ("0052-group-automod", include_str!("../migrations/0052-group-automod.sql")),
     ("0053-mod-lists", include_str!("../migrations/0053-mod-lists.sql")),
-    ("0054-shared-accounts", include_str!("../migrations/0054-shared-accounts.sql")),
+    ("0054-group-badge-changed-at", include_str!("../migrations/0054-group-badge-changed-at.sql")),
+    ("0055-shared-accounts", include_str!("../migrations/0055-shared-accounts.sql")),
 ];
 
 pub(crate) async fn ensure(db: &PgPool) -> anyhow::Result<()> {
@@ -141,7 +142,7 @@ mod tests {
 
     #[test]
     fn shared_accounts_only_add_two_levels_that_start_at_view() {
-        let sql = MIGRATIONS.iter().find(|(n, _)| *n == "0054-shared-accounts").expect("0054 is listed").1;
+        let sql = MIGRATIONS.iter().find(|(n, _)| *n == "0055-shared-accounts").expect("0055 is listed").1;
         for col in ["admin_level", "stats_level"] {
             assert!(sql.contains(&format!("ADD COLUMN {col} text NOT NULL DEFAULT 'view' CHECK ({col} IN ('none', 'view', 'edit'))")), "{col}");
         }

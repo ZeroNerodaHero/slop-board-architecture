@@ -7,7 +7,7 @@ change their own password from either site.
 ## design
 
 - **One store.** `admin_accounts` on eve (the main database) is the only place accounts live.
-  Migration `0054-shared-accounts` adds `admin_level` and `stats_level`
+  Migration `0055-shared-accounts` adds `admin_level` and `stats_level`
   (`none` | `view` | `edit`, default `view`, so every account that existed before is view on both).
 - **Stats asks admin.** The monitor (`api monitor` on the edge) has no database. For a password
   that is not its own `STATS_USER` pair, it posts to admin's `/api/shared/*` over the tunnel it
@@ -125,16 +125,16 @@ No password, hash or token is ever written.
 
 ## grants
 
-`scripts/admin.sh` grants, once `0054` is in: admin_ro `SELECT (admin_level, stats_level)`;
+`scripts/admin.sh` grants, once `0055` is in: admin_ro `SELECT (admin_level, stats_level)`;
 admin_rw `SELECT`, `INSERT` and `UPDATE (admin_level, stats_level)`, plus `SELECT (generation)`
-(the password change only applies to the generation it read). Before `0054` it says so and skips
+(the password change only applies to the generation it read). Before `0055` it says so and skips
 those grants.
 
 ## deploy order
 
-1. The main api applies `0054` at boot. Deploy it first (the usual app deploy).
+1. The main api applies `0055` at boot. Deploy it first (the usual app deploy).
 2. Then `./scripts/deploy.sh admin` on eve: it grants the new columns and starts the admin that
-   reads them. Run before 0054, admin logins and the accounts page fail with `503` until the api
+   reads them. Run before 0055, admin logins and the accounts page fail with `503` until the api
    has migrated and `./scripts/deploy.sh admin role` (or a redeploy) has granted.
 3. Then `./scripts/deploy.sh --images <tag> stats` on the edge. A stats on the old build just keeps
    using `STATS_USER` only.

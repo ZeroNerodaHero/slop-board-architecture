@@ -26,6 +26,7 @@ fn reserved_group(name: &str) -> bool {
     name == BOT_GROUP || name == JOIN_SEGMENT || name == TRENDING_SEGMENT
 }
 const MAX_BADGE_CHARS: usize = 12;
+const MAX_TICKER_CHARS: usize = 4;
 const MAX_ABOUT_CHARS: usize = 200;
 pub(crate) const MAX_TAB_TITLE_CHARS: usize = 60;
 pub(crate) const RENAME_DAYS: i32 = 180;
@@ -207,14 +208,61 @@ fn shown_title(name: &str, title: Option<&str>) -> String {
     }
 }
 
-fn rename_wait(days: i64) -> ApiError {
-    ApiError::new(StatusCode::CONFLICT, format!("rename in {days}d")).code("rename_cooldown")
+fn rename_wait(what: &str, days: i64) -> ApiError {
+    ApiError::new(StatusCode::CONFLICT, format!("{what} in {days}d")).code("rename_cooldown")
 }
 
 pub(crate) struct Renamed {
     pub(crate) title: String,
     pub(crate) renamed_at: Option<i64>,
     pub(crate) slug: String,
+}
+
+pub(crate) struct Reticked {
+    pub(crate) badge: String,
+    pub(crate) badge_changed_at: Option<i64>,
+}
+
+pub(crate) fn clean_ticker(raw: &str, banned: &crate::automod::Matcher) -> Result<String, ApiError> {
+    let ticker = raw.trim().to_ascii_uppercase();
+    let shaped = (1..=MAX_TICKER_CHARS).contains(&ticker.chars().count()) && ticker.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit());
+    if !shaped {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, format!("badge: 1 to {MAX_TICKER_CHARS} letters or numbers")));
+    }
+    if banned.find(&ticker).is_some() {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, format!("badge: {}", crate::group_automod::NOT_ALLOWED)));
+    }
+    Ok(ticker)
+}
+
+pub(crate) async fn set_ticker(db: &PgPool, group: &str, raw: &str) -> Result<Reticked, ApiError> {
+    let banned = crate::group_automod::matcher_now(db, group).await?;
+    let badge = clean_ticker(raw, &banned)?;
+    let mut tx = db.begin().await?;
+    let (now, at, wait): (String, Option<i64>, Option<i64>) = sqlx::query_as(
+        "SELECT badge, (EXTRACT(EPOCH FROM badge_changed_at))::bigint,
+                CASE WHEN badge_changed_at > now() - make_interval(days => $2)
+                     THEN GREATEST(1, ceil(EXTRACT(EPOCH FROM (badge_changed_at + make_interval(days => $2) - now())) / 86400))::bigint END
+         FROM groups WHERE name = $1 FOR UPDATE",
+    )
+    .bind(group)
+    .bind(RENAME_DAYS)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(no_such_group)?;
+    if now == badge {
+        return Ok(Reticked { badge, badge_changed_at: at });
+    }
+    if let Some(days) = wait {
+        return Err(rename_wait("badge", days));
+    }
+    let at: i64 = sqlx::query_scalar("UPDATE groups SET badge = $2, badge_changed_at = now() WHERE name = $1 RETURNING (EXTRACT(EPOCH FROM badge_changed_at))::bigint")
+        .bind(group)
+        .bind(&badge)
+        .fetch_one(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(Reticked { badge, badge_changed_at: Some(at) })
 }
 
 pub(crate) fn slug_for(title: &str, tag: Option<i32>) -> String {
@@ -280,7 +328,7 @@ pub(crate) async fn rename_group(db: &PgPool, group: &str, raw: &str) -> Result<
         return Ok(Renamed { title, renamed_at: at, slug });
     }
     if let Some(days) = wait {
-        return Err(rename_wait(days));
+        return Err(rename_wait("rename", days));
     }
     let next = slug_for(&title, tag);
     if next != group {
@@ -1876,12 +1924,35 @@ mod tests {
     }
 
     #[test]
+    fn tickers() {
+        let none = crate::automod::Matcher::new(&[], crate::automod::Settings::default(), 0);
+        assert_eq!(clean_ticker("t4t", &none).unwrap(), "T4T");
+        assert_eq!(clean_ticker(" gay ", &none).unwrap(), "GAY");
+        assert_eq!(clean_ticker("ab12", &none).unwrap(), "AB12");
+        assert_eq!(clean_ticker("7", &none).unwrap(), "7");
+        for bad in ["", "   ", "abcde", "a-b", "a.b", "#1", "a b", "\u{1F916}", "\u{1F916}a", "ß", "é", "\u{200B}ab"] {
+            let err = clean_ticker(bad, &none).err().unwrap_or_else(|| panic!("{bad:?} should be refused"));
+            assert_eq!((err.status(), err.message()), (StatusCode::BAD_REQUEST, "badge: 1 to 4 letters or numbers"));
+        }
+        let list = [crate::automod::Banned { word: "ass".into(), normalized: crate::automod::normalize("ass") }];
+        let banned = crate::automod::Matcher::new(&list, crate::automod::Settings::default(), 0);
+        let err = clean_ticker("ass", &banned).expect_err("a banned word is refused");
+        assert_eq!((err.status(), err.message()), (StatusCode::BAD_REQUEST, "badge: that word isn't allowed here"));
+        assert!(clean_ticker("a55", &banned).is_err());
+        assert_eq!(clean_ticker("t4t", &banned).unwrap(), "T4T");
+    }
+
+    #[test]
     fn a_rename_wait_says_the_days_left() {
         use axum::response::IntoResponse;
-        let err = rename_wait(142);
+        let err = rename_wait("rename", 142);
         assert_eq!(err.message(), "rename in 142d");
         assert_eq!(err.3, Some("rename_cooldown"));
         assert_eq!(err.into_response().status(), StatusCode::CONFLICT);
+        let badge = rename_wait("badge", 3);
+        assert_eq!(badge.message(), "badge in 3d");
+        assert_eq!(badge.3, Some("rename_cooldown"));
+        assert_eq!(badge.into_response().status(), StatusCode::CONFLICT);
     }
 
     #[test]
@@ -1968,6 +2039,41 @@ mod tests {
         clean_up(&pool, &prefix, who).await;
         let left: i64 = sqlx::query_scalar("SELECT count(*) FROM group_slugs WHERE slug LIKE $1").bind(format!("{prefix}%")).fetch_one(&pool).await.unwrap();
         assert_eq!(left, 0);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_badge_changes_once_per_180_days_apart_from_the_name() {
+        let pool = crate::auth::tests::test_db().await;
+        let run = std::process::id();
+        let prefix = format!("tk{run}-");
+        let name = format!("tk{run}");
+        let who = crate::auth::tests::row(&pool, &name, Some("hash")).await;
+        let (slug, _) = make_group(&pool, who, &name, &format!("{prefix}t4t"), "T4T", "#ffffff", "", true, 2).await.expect("made");
+        let (other, _) = make_group(&pool, who, &name, &format!("{prefix}b"), "B", "#ffffff", "", true, 2).await.expect("made another");
+        assert_eq!(set_ticker(&pool, &slug, "toolong").await.err().unwrap().status(), StatusCode::BAD_REQUEST);
+        assert_eq!(set_ticker(&pool, &format!("{prefix}none"), "gay").await.err().unwrap().status(), StatusCode::NOT_FOUND);
+        let same = set_ticker(&pool, &slug, "t4t").await.expect("same badge is a no-op");
+        assert_eq!((same.badge.as_str(), same.badge_changed_at), ("T4T", None));
+        let first = set_ticker(&pool, &slug, " gay ").await.expect("first change");
+        assert_eq!(first.badge, "GAY");
+        assert!(first.badge_changed_at.is_some());
+        assert_eq!(badge_of(&pool, &slug).await.unwrap().unwrap().badge, "GAY");
+        let again = set_ticker(&pool, &slug, "gay").await.expect("same badge is still a no-op");
+        assert_eq!(again.badge_changed_at, first.badge_changed_at);
+        let err = set_ticker(&pool, &slug, "q").await.err().expect("second change too soon");
+        assert_eq!(err.status(), StatusCode::CONFLICT);
+        assert_eq!(err.message(), "badge in 180d");
+        sqlx::query("UPDATE groups SET badge_changed_at = now() - interval '179 days' WHERE name = $1").bind(&slug).execute(&pool).await.unwrap();
+        assert_eq!(set_ticker(&pool, &slug, "q").await.err().expect("a day short").message(), "badge in 1d");
+        let renamed = rename_group(&pool, &slug, &format!("{prefix}gay")).await.expect("a badge change does not lock the name");
+        assert!(renamed.renamed_at.is_some());
+        sqlx::query("UPDATE groups SET badge_changed_at = now() - interval '180 days' WHERE name = $1").bind(&slug).execute(&pool).await.unwrap();
+        assert_eq!(set_ticker(&pool, &slug, "q").await.expect("after 180 days").badge, "Q");
+        rename_group(&pool, &other, &format!("{prefix}c")).await.expect("rename the other group");
+        assert_eq!(set_ticker(&pool, &other, "c").await.expect("a rename does not lock the badge").badge, "C");
+        assert_eq!(rename_group(&pool, &other, &format!("{prefix}d")).await.err().expect("the name is still locked").message(), "rename in 180d");
+        clean_up(&pool, &prefix, who).await;
     }
 
     #[tokio::test]

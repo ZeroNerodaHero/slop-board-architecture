@@ -57,6 +57,27 @@ export const groupInksAtom = atom((get) => {
   return inks;
 });
 
+export const groupTickersAtom = atom((get) => {
+  const tickers = new Map<string, string>();
+  for (const group of get(groupsAtom)) tickers.set(group.name, group.badge);
+  for (const server of get(publicServersAtom) ?? []) tickers.set(server.name, server.badge);
+  for (const server of get(myServersAtom) ?? []) tickers.set(server.name, server.badge);
+  const room = get(roomAtom);
+  if (room?.badge) tickers.set(room.name, room.badge);
+  return tickers;
+});
+
+function rebadge(name: string, badge: string) {
+  const swap = <T extends { name: string; badge: string }>(list: T[]): T[] =>
+    list.some((g) => g.name === name && g.badge !== badge) ? list.map((g) => (g.name === name ? { ...g, badge } : g)) : list;
+  store.set(groupsAtom, swap(store.get(groupsAtom)));
+  const mine = store.get(myServersAtom);
+  if (mine) store.set(myServersAtom, swap(mine));
+  const others = store.get(publicServersAtom);
+  if (others) store.set(publicServersAtom, swap(others));
+  queryClient.setQueryData<Explore>(['explore'], (found) => found && { ...found, yours: swap(found.yours), discover: swap(found.discover) });
+}
+
 function recolor(name: string, color: string, textColor: string | null) {
   const paint = <T extends { name: string; color: string; text_color?: string | null }>(list: T[]): T[] =>
     list.some((g) => g.name === name && (g.color !== color || (g.text_color ?? null) !== textColor))
@@ -118,6 +139,14 @@ store.sub(roomAtom, () => {
   const was = roomTitle;
   roomTitle = room ? { name: room.name, title: room.title ?? null } : null;
   if (room?.title && was?.name === room.name && was.title !== room.title) retitle(room.name, room.title);
+});
+
+let roomBadge: { name: string; badge: string } | null = null;
+store.sub(roomAtom, () => {
+  const room = store.get(roomAtom);
+  const was = roomBadge;
+  roomBadge = room ? { name: room.name, badge: room.badge } : null;
+  if (room?.badge && was?.name === room.name && was.badge !== room.badge) rebadge(room.name, room.badge);
 });
 
 let askingServers: Promise<void> | null = null;

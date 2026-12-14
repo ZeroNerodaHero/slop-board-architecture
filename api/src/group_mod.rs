@@ -329,6 +329,11 @@ struct RenameIn {
 }
 
 #[derive(Deserialize)]
+struct BadgeIn {
+    badge: String,
+}
+
+#[derive(Deserialize)]
 struct TabTitleIn {
     #[serde(default)]
     tab_title: String,
@@ -373,6 +378,7 @@ pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/groups/{group}/about", axum::routing::put(put_about))
         .route("/api/groups/{group}/name", axum::routing::put(put_name))
+        .route("/api/groups/{group}/badge", axum::routing::put(put_badge))
         .route("/api/groups/{group}/color", axum::routing::put(put_color))
         .route("/api/groups/{group}/tab-title", axum::routing::put(put_tab_title))
         .route("/api/groups/{group}/access", axum::routing::put(set_access))
@@ -420,7 +426,10 @@ pub(crate) async fn room(State(s): State<AppState>, Path(group): Path<String>, Q
     .fetch_one(&s.db)
     .await?;
     let (badge, color, about, members, icon, banner, public, title, tag, member_order, owner_role, adult, adult_locked, text_color, tab_title, renamed_at) = row;
-    let slug = groups::slug_of(&s.db, &group).await?.unwrap_or_else(|| group.clone());
+    let (slug, badge_changed_at): (String, Option<i64>) = sqlx::query_as("SELECT COALESCE(slug, name), (EXTRACT(EPOCH FROM badge_changed_at))::bigint FROM groups WHERE name = $1")
+        .bind(&group)
+        .fetch_one(&s.db)
+        .await?;
     let mine = match user {
         Some(id) => groups::member(&s.db, id, &group).await?,
         None => false,
@@ -475,6 +484,7 @@ pub(crate) async fn room(State(s): State<AppState>, Path(group): Path<String>, Q
         "title": title,
         "tab_title": tab_title,
         "renamed_at": renamed_at,
+        "badge_changed_at": badge_changed_at,
         "tag": tag,
         "member_order": member_order,
         "icon": icon,
@@ -658,6 +668,17 @@ async fn put_name(State(s): State<AppState>, Path(group): Path<String>, Me(me): 
     log::info!("{}: renamed the group {group} to {title} at /groups/{slug}", who.name);
     groups::tell(&s, &group, "title", json!({ "title": title, "renamed_at": renamed_at, "slug": slug })).await;
     Ok(Json(json!({ "title": title, "renamed_at": renamed_at, "slug": slug })))
+}
+
+async fn put_badge(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me, body: Result<Json<BadgeIn>, JsonRejection>) -> ApiResult {
+    let who = me.ok_or_else(login)?;
+    let Json(body) = body?;
+    let group = server(&s.db, &group).await?;
+    need(&s, who.id, &group, APPEARANCE).await?;
+    let groups::Reticked { badge, badge_changed_at } = groups::set_ticker(&s.db, &group, &body.badge).await?;
+    log::info!("{}: set the badge of {group} to {badge}", who.name);
+    groups::tell(&s, &group, "badge", json!({ "badge": badge, "badge_changed_at": badge_changed_at })).await;
+    Ok(Json(json!({ "badge": badge, "badge_changed_at": badge_changed_at })))
 }
 
 async fn put_tab_title(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me, body: Result<Json<TabTitleIn>, JsonRejection>) -> ApiResult {

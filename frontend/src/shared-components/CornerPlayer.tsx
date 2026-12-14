@@ -25,6 +25,7 @@ import type { Tone } from '@/shared-components/StatusLine';
 import { ChatIcon, IconButton, PopOutIcon, revealClassName } from '@/shared-components/VideoControls';
 import { VideoFrame } from '@/shared-components/VideoFrame';
 import { cn } from '@/utils/cn';
+import { cantGrab } from '@/infra/modal-guard';
 
 const GRIP = 'touch-none select-none [-webkit-touch-callout:none]';
 
@@ -286,7 +287,7 @@ export function CornerPlayer({
 
   const press = (e: ReactPointerEvent, kind: Gesture['kind'], sx = 0, sy = 0) => {
     const el = root.current;
-    if (e.button !== 0 || stop.current || !el) return;
+    if (e.button !== 0 || stop.current || !el || cantGrab(e)) return;
     dragged.current = false;
     if ((e.target as Element).closest('input, [role="slider"], [data-video-stats]')) return;
     const g: Gesture = {

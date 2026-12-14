@@ -410,6 +410,9 @@ function apply(change: GroupChange): void {
       if (change.slug) learnSlugs([{ name: room.name, slug: change.slug }]);
       store.set(roomAtom, { ...room, title: change.title, renamed_at: change.renamed_at, slug: change.slug ?? room.slug });
       return;
+    case 'badge':
+      store.set(roomAtom, { ...room, badge: change.badge, badge_changed_at: change.badge_changed_at });
+      return;
     case 'tab_title':
       store.set(roomAtom, { ...room, tab_title: change.tab_title });
       return;

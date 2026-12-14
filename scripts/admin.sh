@@ -134,7 +134,7 @@ GRANT INSERT (admin_level, stats_level) ON admin_accounts TO admin_rw;
 GRANT UPDATE (admin_level, stats_level) ON admin_accounts TO admin_rw;
 SQL
     else
-      note "no admin_level and stats_level yet (migration 0054): logins, levels and the users panel fail until the main api applies it, then run ./scripts/deploy.sh admin role (docs/shared-accounts.md)"
+      note "no admin_level and stats_level yet (migration 0055): logins, levels and the users panel fail until the main api applies it, then run ./scripts/deploy.sh admin role (docs/shared-accounts.md)"
     fi
   else
     note "no admin_accounts table yet (migration 0045): only the env login works until the api applies it"

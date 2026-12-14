@@ -40,7 +40,7 @@ There is no signup.
 ## accounts (shared with stats)
 
 Next to the env login, people have their own accounts, in `admin_accounts` (migrations
-`0045-admin-accounts` and `0054-shared-accounts`): username, an argon2id hash (the main api's
+`0045-admin-accounts` and `0055-shared-accounts`): username, an argon2id hash (the main api's
 params: m=19456 KiB, t=2, p=1), a `generation`, an `admin_level` and a `stats_level`
 (`none`/`view`/`edit`), who made it, last login, removed at and by, and a `streamer_id` left empty
 for a later sign-in through the main site. Rows are never deleted. The same account signs in to
@@ -71,7 +71,7 @@ admin_rw may `SELECT (id, revoked_at, generation, admin_level, stats_level)`,
 `INSERT (id, username, password_hash, created_by, admin_level, stats_level)` and
 `UPDATE (password_hash, password_set_at, generation, revoked_at, revoked_by, last_login_at, admin_level, stats_level)`
 on `admin_accounts`, never `DELETE`. admin_ro reads its columns. `scripts/admin.sh` grants the
-first set once the table exists and the levels once `0054` is in.
+first set once the table exists and the levels once `0055` is in.
 
 The first version's gate password plus main-site handoff (`ADMIN_GATE_PASSWORD`, `ADMIN_NAMES`) is
 gone from the admin service. `GET /api/admin-site/enter` is still in the main api, unused, so the
@@ -196,5 +196,5 @@ Turn editing on: set `ADMIN_GITHUB_CLIENT_ID`, `ADMIN_GITHUB_CLIENT_SECRET` and
 The edge needs only its caddy reloaded after a pull that changes `frontend/Caddyfile.edge`.
 
 The api must be on `0037-groups-cap` before `./scripts/deploy.sh admin` runs, since the grants name
-`groups_cap`, and on `0054-shared-accounts` before an admin that reads the levels is deployed
+`groups_cap`, and on `0055-shared-accounts` before an admin that reads the levels is deployed
 (`shared-accounts.md`, "deploy order").
