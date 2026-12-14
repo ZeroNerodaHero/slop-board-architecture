@@ -55,8 +55,8 @@ const memory = (): Memory => {
 
 const entryOf = (m: Memory) => m.map.get(SEED_KEY) as DeviceEntry | undefined;
 
-test('R-1 the flag is off without a vite env', () => {
-  assert.equal(SHIELD_REMEMBER, false);
+test('R-1 the flag is on without a vite env', () => {
+  assert.equal(SHIELD_REMEMBER, true);
 });
 
 test('R-2 remember then recall gives the same 64-byte seed, sealed with a fresh iv each time', async () => {

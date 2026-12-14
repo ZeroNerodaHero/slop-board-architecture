@@ -1,7 +1,7 @@
 import { atom } from 'jotai';
 
 import { api, ApiError, type ShieldConfig, type ShieldMe, type ShieldPasskey, type ShieldPasskeyBody } from '@/infra/api';
-import { meAtom, myIdAtom } from '@/infra/atoms/auth-atoms';
+import { meAtom, myIdAtom, sessionGone } from '@/infra/atoms/auth-atoms';
 import { b64u, type Bytes, random } from '@/infra/shield/codec';
 import { forgetBooks } from '@/infra/shield/dm-store';
 import { SHIELD_REMEMBER } from '@/infra/shield/flags';
@@ -24,6 +24,7 @@ import { normalize, validate } from '@/infra/shield/phrase';
 import type { Signer } from '@/infra/shield/primitives';
 import { receiveSeed } from '@/infra/shield/link';
 import { bootFromDevice, getRememberPref, hasDeviceSeed, rememberAfterUnlock, rememberSeed, setRememberPref } from '@/infra/shield/remember';
+import { shieldAuthLost } from '@/infra/session-check';
 import { type SeedDeps, type SeedResult, useSeedWith } from '@/infra/shield/seed-use';
 import {
   loadShieldPasskeys,
@@ -77,7 +78,7 @@ const forget = async (state: ShieldState) => {
 };
 
 const failed = async (err: unknown) => {
-  if (err instanceof ApiError && err.status === 401) await forget('hidden');
+  if (await shieldAuthLost(err instanceof ApiError ? err.status : null, sessionGone)) await forget('hidden');
   store.set(shieldErrorAtom, err instanceof Error ? err.message : 'something broke');
 };
 
