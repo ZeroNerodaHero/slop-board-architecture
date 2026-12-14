@@ -3,8 +3,9 @@
 admin.nodentity.xyz and stats.nodentity.xyz each have two ways in, side by side on the login
 screen:
 
-- the password form (`ADMIN_LOGIN_USER`/`ADMIN_LOGIN_PASSWORD` and the admin accounts on admin,
-  `STATS_USER`/`STATS_PASSWORD` on stats). A password session only reads.
+- the password form (`ADMIN_LOGIN_USER`/`ADMIN_LOGIN_PASSWORD` on admin, `STATS_USER`/`STATS_PASSWORD`
+  on stats, and the shared accounts on both, `shared-accounts.md`). An env login only reads; an account
+  reads, or also writes when its level on that site is `edit`.
 - `sign in with github`, for a GitHub account whose numeric id is on the site's allowlist. It needs
   no password session and gives a **standalone** GitHub session that reads and edits. This is how
   Billy gets in.
@@ -110,11 +111,16 @@ with `ok`, the `×` (`aria-label="close"`, no tooltip) or Escape, and are bottom
 
 ## the guard
 
-| request | no session | password only | password + bound github | standalone github |
-|---|---|---|---|---|
-| read (admin data routes, stats `/api/monitor/*` data, stats `/`) | admin `403 log in needed`, stats `401 sign in first` (stats `/` is the login page) | ok | ok | ok |
-| write (admin cap and account routes, stats `require_editor`) | admin `403 log in needed`, stats `401 sign in first` | `403 sign in with github to edit` | ok | ok |
-| `GET /api/me`, `/api/monitor/me` | admin: `user` null, `editing` `off`/`unconfigured`; stats: `401` | `editing: "off"` | `editing: "on"`, `standalone: false` | `editing: "on"`, `standalone: true`, admin `user: null` |
+| request | no session | env login or account `view` | account `edit` | password + bound github | standalone github |
+|---|---|---|---|---|---|
+| read (admin data routes, stats `/api/monitor/*` data, stats `/`) | admin `403 log in needed`, stats `401 sign in first` (stats `/` is the login page) | ok | ok | ok | ok |
+| write (admin cap, stats `require_editor`) | admin `403 log in needed`, stats `401 sign in first` | `403 sign in with github to edit` | ok, no github step | ok | ok |
+| manage accounts (admin `/api/accounts*`, the **manager** gate) | `403 log in needed` | `403 only the owner can manage users` | `403 only the owner can manage users` | ok | ok |
+| `GET /api/me`, `/api/monitor/me` | admin: `user` null, `editing` `off`/`unconfigured`; stats: `401` | `editing: "off"`, `level: "view"` | `editing: "on"`, `level: "edit"`, `github: null` | `editing: "on"`, `standalone: false`, admin `manager: true` | `editing: "on"`, `standalone: true`, admin `user: null`, `manager: true` |
+
+The account level is the one for that site (`admin_level` on admin, `stats_level` on stats) and is
+read from the row on every admin call (stats rechecks within 30 s). With GitHub not configured, an
+edit account still writes; only GitHub sign-in and managing accounts are off.
 
 A GitHub session only counts while its id is still on the allowlist as it is now:
 
@@ -127,10 +133,14 @@ A GitHub session only counts while its id is still on the allowlist as it is now
   still work, writes are `403 editing is off: github sign-in is not set up` for a password user
 
 Admin: reads call `reader(&app, &headers)` (in `main.rs`, through `signed_in`), writes call
-`github::editor(&app, &headers)` at the top of every handler that changes something. Stats: reads
-sit behind the middleware `github_gate::require_reader`, writes behind `github_gate::require_editor`,
-added with `.route_layer(axum::middleware::from_fn_with_state(app.github.clone(), ...))`. Stats has
-no editing routes yet; a test mounts a dummy `POST` behind `require_editor` to prove it.
+`github::editor(&app, &headers)` at the top of every handler that changes something (a counted
+GitHub session, or an account session whose row has `admin_level = 'edit'`), and the account routes
+call `github::manager(&app, &headers)` (a counted GitHub session only). Stats: reads sit behind the
+middleware `github_gate::require_reader`, writes behind `github_gate::require_editor` (a counted
+GitHub session, or an account session with `stats_level` edit), added with
+`.route_layer(axum::middleware::from_fn_with_state(app.github.clone(), ...))`. Both first recheck an
+account session with admin when it is due. Stats has no editing routes yet; tests mount a dummy
+`POST` behind `require_editor` to prove it, for GitHub and for an edit account.
 
 `GET /api/me` (admin) and `GET /api/monitor/me` (stats, behind the read gate) answer
 `{"github": {"login", "avatar_url", "id"} | null, "editing": "on" | "off" | "unconfigured", "standalone": bool}`,
@@ -141,18 +151,19 @@ the avatar, `@login` and the log out button only. The login screens show the pas
 `or`, and `sign in with github`; unconfigured, that button is disabled with the tooltip
 `github sign-in is not set up` on admin, and with a fixed muted line under it on stats (the line's
 space is always reserved, so nothing moves). The stats server writes `data-github="on"` into the
-login page when configured. The admin web disables the cap field, save and reset, and the admin
-account buttons unless editing is on; the server is the real gate.
+login page when configured. An edit account without GitHub shows a `can edit` badge instead. The
+admin web disables the cap field, save and reset unless editing is on, and draws the `accounts`
+tab only when `manager`; the server is the real gate.
 
-## admin accounts from a standalone session
+## managing accounts
 
-The account routes (`POST /api/admins`, `POST /api/admins/{id}/password`,
-`POST /api/admins/{id}/revoke`) work from a standalone GitHub session: the GitHub account is the
-editor. `created_by`, `revoked_by` and the audit `actor` are then `gh:<login>`. "Yourself" only
-exists for a password account session: you can't revoke your own account, and a new password for
-your own account gives you a fresh password session with your bound GitHub session moved to it in
-the same answer. A standalone session has no admin row of its own, so every row is someone else's
-to it and nothing is moved. The last-admin rule still holds.
+The account routes (`/api/accounts`, `/api/accounts/{id}/levels`, `/api/accounts/{id}/password`,
+`/api/accounts/{id}/remove`, `shared-accounts.md`) need a counted GitHub session: standalone, or bound to
+the password session it was started from. Nothing else passes, not even an account with `edit` on
+both sites. `created_by`, `revoked_by` and the audit `actor` are `gh:<login>` (or the bound
+account's name). "Yourself" only exists for a bound session: you can't remove the account your
+GitHub session is bound to, and a reset of it gives you a fresh password session with your GitHub
+session moved along. The last-admin rule is gone: the owner can always add an account back.
 
 ## audit (admin)
 
@@ -163,8 +174,9 @@ to it and nothing is moved. The last-admin rule still holds.
 - `logout` from a standalone session: `actor` `gh:<login>`, with `github` and `github_id`
 - a cap change: `actor: "gh:<login>"`, `github`, `github_id` and `admin` (the password admin's name
   when bound, null when standalone)
-- the admin account lines: `actor` is the admin when bound, `gh:<login>` when standalone, plus
-  `github`, `github_id` and `admin`
+- the account lines (`account.*`): `actor` is the bound account when bound, `gh:<login>` when
+  standalone, plus `github`, `github_id` and `admin`
+- a cap change by an edit account: `actor` is the account, `github` and `github_id` null
 
 Older lines still say `github.login`; both show as a github sign-in. Stats has no audit file: it
 logs `stats github sign-in as <login> (<id>), standalone` or `..., bound to a password session`, and
@@ -176,7 +188,8 @@ the refusals.
   closes admin's shared login, an unset or empty `STATS_USER`/`STATS_PASSWORD` closes the stats
   password sign-in. Both log it at start, and the deploy scripts warn.
 - Any of the GitHub client id, secret or allowlist empty: no GitHub sign-in and no GitHub session
-  counts, every write is `403`, and password reads work as before.
+  counts, nobody can manage accounts, every write is `403` except from an account with `edit`, and
+  password reads work as before.
 - Admin keeps states, start counts and GitHub sessions in redis; a redis error on any check is a
   `503`, never a pass. Stats keeps them in memory, so a restart signs everyone out.
 - Any change of password session (log out, a new login) ends a bound GitHub session; a standalone

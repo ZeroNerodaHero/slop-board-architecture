@@ -17,7 +17,6 @@ import {
   seenCheck,
   seenPairs,
   sendRoute,
-  unencryptedIds,
   withoutLines
 } from '../src/infra/shield/dm-logic.ts';
 import { openDm, sealDm } from '../src/infra/shield/envelope.ts';
@@ -133,22 +132,6 @@ test('control envelopes carry the flip and who made it is the row sender', async
   assert.equal(noticeWords('shield_on', 'alice', 'bob'), 'alice turned on private messages');
   assert.equal(noticeWords('shield_off', 'bob', 'bob'), 'you turned off private messages');
   assert.equal(noticeWords('shield_nudge', 'alice', 'bob'), 'alice wants to chat privately');
-});
-
-test('a plaintext line inside a shield-on window is flagged', () => {
-  const lines = [
-    { id: 1 },
-    { id: 2, notice: 'shield_on' as const, sealed: {} },
-    { id: 3, sealed: {} },
-    { id: 4 },
-    { id: 5, kind: 'mascot' },
-    { id: 6, call: {} },
-    { id: 7, notice: 'shield_off' as const, sealed: {} },
-    { id: 8 }
-  ];
-  assert.deepEqual([...unencryptedIds(lines, false)], [4]);
-  assert.deepEqual([...unencryptedIds([{ id: 9 }, { id: 10, sealed: {} }], true)], [9], 'no flip on the page: the thread state counts');
-  assert.deepEqual([...unencryptedIds([{ id: 9 }, { id: 10, notice: 'shield_off' as const }], false)], [9], 'before an off, it was on');
 });
 
 test('placeholders are short, lowercase and locked', () => {

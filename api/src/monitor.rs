@@ -1592,7 +1592,11 @@ async fn alert(app: &App, text: &str) {
 }
 
 async fn page(State(app): State<App>, headers: axum::http::HeaderMap) -> Response {
-    let html = if app.github.reader(&headers, Instant::now()) {
+    let now = Instant::now();
+    if app.gate.refresh(&headers, now).await.is_err() {
+        log::warn!("the page was served from a kept account session while admin is unreachable");
+    }
+    let html = if app.github.reader(&headers, now) {
         PAGE.to_owned()
     } else {
         login_page(app.github.cfg.ready())
@@ -2353,8 +2357,10 @@ pub async fn run() -> anyhow::Result<()> {
         log::info!("probing every {}s, an http answer under 500 counts as up: {}", cfg.check_every.as_secs(), cfg.probes.iter().map(|t| format!("{}={}", t.name, t.url)).collect::<Vec<_>>().join(", "));
     }
     let gate = Arc::new(Gate::from_env());
-    if !gate.is_set() {
-        log::warn!("sign-in is closed until STATS_USER and STATS_PASSWORD are set in .env");
+    match (gate.is_set(), gate.accounts()) {
+        (_, Some(a)) => log::info!("password sign-in checks the shared accounts at {}{}", a.base(), if gate.is_set() { ", after STATS_USER" } else { "" }),
+        (true, None) => log::info!("ADMIN_ACCOUNTS_URL is off: only STATS_USER signs in with a password"),
+        (false, None) => log::warn!("password sign-in is closed: ADMIN_ACCOUNTS_URL is off and STATS_USER and STATS_PASSWORD are empty"),
     }
     let github = Arc::new(GitHubGate::new(crate::github_gate::Config::from_env(), gate.clone()));
     if !github.cfg.ready() {
@@ -2445,7 +2451,10 @@ fn router(app: App) -> Router {
         .route("/api/monitor/deploys", get(deploys))
         .route("/api/monitor/me", get(me))
         .route_layer(axum::middleware::from_fn_with_state(app.github.clone(), crate::github_gate::require_reader));
-    let doors = Router::new().route("/api/monitor/login", post(crate::monitor_gate::login)).with_state(app.gate.clone());
+    let doors = Router::new()
+        .route("/api/monitor/login", post(crate::monitor_gate::login))
+        .route("/api/monitor/account/password", post(crate::monitor_gate::change_password))
+        .with_state(app.gate.clone());
     let github = Router::new()
         .route("/api/monitor/logout", post(crate::github_gate::password_logout))
         .route("/api/monitor/github/start", get(crate::github_gate::start))
@@ -3298,7 +3307,7 @@ mod tests {
         assert_eq!((ms["machines"][0]["name"].as_str(), ms["machines"][0]["role"].as_str(), ms["machines"][0]["ip"].as_str(), ms["machines"][0]["priority"].as_u64()), (Some("prod"), Some("hub"), Some("10.66.0.1"), Some(100)));
 
         let me: Value = c.get(format!("{base}/api/monitor/me")).header("cookie", &cookie).send().await.unwrap().json().await.unwrap();
-        assert_eq!(me, json!({ "github": null, "editing": "unconfigured", "standalone": false }));
+        assert_eq!(me, json!({ "github": null, "editing": "unconfigured", "standalone": false, "user": "billy", "level": "view", "account": false }));
         let start = c.get(format!("{base}/api/monitor/github/start")).header("cookie", &cookie).send().await.unwrap();
         assert_eq!(start.status(), 403);
         assert_eq!(start.json::<Value>().await.unwrap()["error"], crate::github_gate::OFF);
@@ -3462,6 +3471,125 @@ mod tests {
         for path in DATA {
             assert_eq!(c.get(format!("{base}{path}")).send().await.unwrap().status(), 401, "{path}");
         }
+    }
+
+    async fn with_admin(users: &[(&str, &str, &'static str)]) -> (String, crate::monitor_gate::tests::Admin) {
+        let admin = crate::monitor_gate::tests::Admin::with(users);
+        let url = crate::monitor_gate::tests::mock_admin(admin.clone()).await;
+        let mut gate = Gate::new("billy", "hunter2").with_accounts(Some(&url));
+        gate.recheck = Duration::ZERO;
+        (serve(router(gated(gate))).await, admin)
+    }
+
+    fn session_of(res: &reqwest::Response) -> String {
+        set_cookies(res).iter().find(|c| c.starts_with("stats_session=")).unwrap().split(';').next().unwrap().to_owned()
+    }
+
+    async fn error_of(res: reqwest::Response) -> (u16, String) {
+        let status = res.status().as_u16();
+        (status, res.json::<Value>().await.unwrap()["error"].as_str().unwrap_or("").to_owned())
+    }
+
+    async fn status_with(c: &reqwest::Client, url: &str, cookie: &str) -> u16 {
+        c.get(url).header("cookie", cookie).send().await.unwrap().status().as_u16()
+    }
+
+    #[tokio::test]
+    async fn a_shared_account_signs_in_through_admin_and_follows_it() {
+        use std::sync::atomic::Ordering;
+        use crate::monitor_gate::{NO_ACCESS, TOO_MANY, UNREACHABLE, WRONG};
+        let (base, admin) = with_admin(&[("pl-amy", "pl-amy-password-1", "edit"), ("pl-bo", "pl-bo-password-1", "none")]).await;
+        let c = quick(false);
+        let state = format!("{base}/api/monitor");
+
+        assert_eq!(sign_in(&c, &base, "billy", "hunter2").await.status(), 204, "the env pair still works");
+        assert_eq!(admin.asks.load(Ordering::SeqCst), 0, "and is checked here, never at admin");
+
+        let ok = c.post(format!("{base}/api/monitor/login")).header("x-forwarded-for", "198.51.100.20").json(&json!({ "user": "pl-amy", "password": "pl-amy-password-1" })).send().await.unwrap();
+        assert_eq!(ok.status(), 204);
+        assert_eq!(admin.forwarded.lock().unwrap().as_slice(), ["198.51.100.20"], "the client's address goes to admin for its limits");
+        let amy = session_of(&ok);
+        let page = c.get(format!("{base}/")).header("cookie", &amy).send().await.unwrap().text().await.unwrap();
+        assert!(page.contains("/api/monitor/metrics") && !page.contains(r#"id="login""#));
+        for path in DATA {
+            assert_ne!(status_with(&c, &format!("{base}{path}"), &amy).await, 401, "{path}");
+        }
+        let me: Value = c.get(format!("{base}/api/monitor/me")).header("cookie", &amy).send().await.unwrap().json().await.unwrap();
+        assert_eq!((me["user"].clone(), me["level"].clone(), me["account"].clone(), me["editing"].clone()), (json!("pl-amy"), json!("edit"), json!(true), json!("on")));
+
+        assert_eq!(error_of(sign_in(&c, &base, "pl-amy", "pl-wrong").await).await, (401, WRONG.to_owned()));
+        assert_eq!(error_of(sign_in(&c, &base, "pl-bo", "pl-bo-password-1").await).await, (403, NO_ACCESS.to_owned()));
+        *admin.answer.lock().unwrap() = Some(429);
+        assert_eq!(error_of(sign_in(&c, &base, "pl-amy", "pl-amy-password-1").await).await, (429, TOO_MANY.to_owned()));
+        *admin.answer.lock().unwrap() = Some(502);
+        assert_eq!(error_of(sign_in(&c, &base, "pl-amy", "pl-amy-password-1").await).await, (503, UNREACHABLE.to_owned()));
+        let down = c.get(&state).header("cookie", &amy).send().await.unwrap();
+        assert_eq!(error_of(down).await, (503, UNREACHABLE.to_owned()), "admin down: that request fails");
+        *admin.answer.lock().unwrap() = None;
+        assert_eq!(status_with(&c, &state, &amy).await, 200, "and the session was kept");
+
+        admin.level("pl-amy", "view");
+        let me: Value = c.get(format!("{base}/api/monitor/me")).header("cookie", &amy).send().await.unwrap().json().await.unwrap();
+        assert_eq!((me["level"].clone(), me["editing"].clone()), (json!("view"), json!("unconfigured")));
+        admin.level("pl-amy", "none");
+        assert_eq!(status_with(&c, &state, &amy).await, 401, "a recheck that admin refuses ends the stats session");
+        assert!(c.get(format!("{base}/")).header("cookie", &amy).send().await.unwrap().text().await.unwrap().contains(r#"id="login""#));
+
+        admin.level("pl-amy", "view");
+        admin.tokens.lock().unwrap().clear();
+        let amy = session_of(&sign_in(&c, &base, "pl-amy", "pl-amy-password-1").await);
+        assert_eq!(admin.tokens.lock().unwrap().len(), 1);
+        let out = c.post(format!("{base}/api/monitor/logout")).header("cookie", &amy).send().await.unwrap();
+        assert_eq!(out.status(), 204);
+        assert_eq!(admin.logouts.load(Ordering::SeqCst), 1, "sign out ends the admin token too");
+        assert!(admin.tokens.lock().unwrap().is_empty());
+        assert_eq!(status_with(&c, &state, &amy).await, 401);
+    }
+
+    #[tokio::test]
+    async fn shared_accounts_off_or_unreachable() {
+        let base = serve(router(gated(Gate::new("billy", "hunter2").with_accounts(None)))).await;
+        let c = quick(false);
+        assert_eq!(error_of(sign_in(&c, &base, "pl-amy", "pl-amy-password-1").await).await, (401, crate::monitor_gate::WRONG.to_owned()), "off: only the env pair");
+        assert_eq!(sign_in(&c, &base, "billy", "hunter2").await.status(), 204);
+        let res = c.post(format!("{base}/api/monitor/account/password")).header("cookie", session_of(&sign_in(&c, &base, "billy", "hunter2").await)).json(&json!({ "old": "a", "new": "b", "confirm": "b" })).send().await.unwrap();
+        assert_eq!(error_of(res).await, (403, crate::monitor_gate::SHARED_LOGIN.to_owned()), "the env login has no password to change");
+
+        let base = serve(router(gated(Gate::new("billy", "hunter2").with_accounts(Some("http://127.0.0.1:1"))))).await;
+        assert_eq!(error_of(sign_in(&c, &base, "pl-amy", "pl-amy-password-1").await).await, (503, crate::monitor_gate::UNREACHABLE.to_owned()));
+        assert_eq!(sign_in(&c, &base, "billy", "hunter2").await.status(), 204, "the env pair needs no admin");
+        for _ in 0..crate::monitor_gate::FAILS_ALLOWED {
+            sign_in(&c, &base, "pl-amy", "pl-amy-password-1").await;
+        }
+        assert_eq!(sign_in(&c, &base, "pl-amy", "pl-amy-password-1").await.status(), 503, "admin being down is not a wrong password");
+    }
+
+    #[tokio::test]
+    async fn a_stats_password_change_swaps_the_admin_token_and_ends_the_others_here() {
+        let (base, admin) = with_admin(&[("pl-cy", "pl-cy-password-1", "view"), ("pl-dee", "pl-dee-password-1", "view")]).await;
+        let c = quick(false);
+        let state = format!("{base}/api/monitor");
+        let change = |cookie: String, old: &str, new: &str, confirm: &str| {
+            let req = c.post(format!("{base}/api/monitor/account/password")).header("cookie", cookie).json(&json!({ "old": old, "new": new, "confirm": confirm }));
+            async move { req.send().await.unwrap() }
+        };
+        let here = session_of(&sign_in(&c, &base, "pl-cy", "pl-cy-password-1").await);
+        let there = session_of(&sign_in(&c, &base, "pl-cy", "pl-cy-password-1").await);
+        let dee = session_of(&sign_in(&c, &base, "pl-dee", "pl-dee-password-1").await);
+
+        assert_eq!(error_of(change(here.clone(), "pl-wrong", "pl-cy-password-2", "pl-cy-password-2").await).await, (401, "wrong password".to_owned()));
+        assert_eq!(status_with(&c, &state, &here).await, 200, "a wrong old password keeps the session");
+        assert_eq!(error_of(change(here.clone(), "pl-cy-password-1", "pl-cy-password-2", "pl-cy-password-3").await).await, (400, "new passwords don't match".to_owned()));
+        let res = change(here.clone(), "pl-cy-password-1", "pl-cy-password-2", "pl-cy-password-2").await;
+        assert_eq!(res.status(), 204);
+        assert_eq!(status_with(&c, &state, &here).await, 200, "this session goes on with the fresh admin token");
+        assert_eq!(status_with(&c, &state, &there).await, 401, "the other stats session of that user ends at once");
+        assert_eq!(status_with(&c, &state, &dee).await, 200, "someone else's does not");
+        assert_eq!(sign_in(&c, &base, "pl-cy", "pl-cy-password-2").await.status(), 204);
+        assert_eq!(error_of(change(String::new(), "a", "b", "b").await).await.0, 401);
+        admin.tokens.lock().unwrap().clear();
+        assert_eq!(error_of(change(here.clone(), "pl-cy-password-2", "pl-cy-password-3", "pl-cy-password-3").await).await, (401, crate::monitor_gate::SIGN_IN_FIRST.to_owned()), "admin no longer holds it");
+        assert_eq!(status_with(&c, &state, &here).await, 401);
     }
 
     #[test]
