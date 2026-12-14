@@ -81,6 +81,7 @@ mod turnstile;
 mod unfurl;
 mod unix_http;
 mod voice;
+mod vpn;
 mod webp;
 mod wiki;
 
@@ -1229,6 +1230,7 @@ async fn main() {
     tokio::spawn(voice::sweep(state.clone()));
     tokio::spawn(shield_media::sweep(state.clone()));
     tokio::spawn(ip_bans::sweep(state.clone()));
+    vpn::start(state.db.clone(), &redis_url);
     tokio::spawn(chat_media_sweep::sweep(state.clone()));
     tokio::spawn(analytics::sampler(state.clone()));
     tokio::spawn(trending::refresh_loop(state.clone()));

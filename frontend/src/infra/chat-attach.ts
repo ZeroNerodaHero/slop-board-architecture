@@ -7,6 +7,7 @@ import { isHeic } from '@/infra/heic';
 import { compressChatImage } from '@/infra/picture';
 import { measurePicture, type PictureSize, type PictureSizes, sizeOf } from '@/infra/picture-size';
 import { store } from '@/infra/store';
+import { isVpn, type UploadKind } from '@/infra/vpn';
 
 export const MAX_CHAT_IMAGES = 10;
 export const MODERATION_REJECTED = 'image rejected by moderation';
@@ -72,16 +73,16 @@ export interface Sealing {
   voice: (blob: Blob, durationMs: number, peaks: number[] | undefined, onProgress: (sent: number) => void) => Promise<unknown>;
 }
 
-export async function uploadVideo(file: File, onProgress: (sent: number) => void): Promise<ChatVideo> {
+export async function uploadVideo(file: File, kind: UploadKind, onProgress: (sent: number) => void): Promise<ChatVideo> {
   await readVideo(file);
-  const saved = await api.uploadChatVideo(file, onProgress);
+  const saved = await api.uploadChatVideo(file, kind, onProgress);
   return videoOf(saved) ?? { id: saved.id, poster: saved.poster };
 }
 
-export async function uploadVoice(blob: Blob, peaks: number[] | undefined, onProgress: (sent: number) => void): Promise<ChatAudio> {
+export async function uploadVoice(blob: Blob, peaks: number[] | undefined, kind: UploadKind, onProgress: (sent: number) => void): Promise<ChatAudio> {
   if (blob.size === 0) throw new Error('nothing was recorded');
   if (blob.size > MAX_AUDIO_BYTES) throw new Error('voice message too big. 2 mb at most');
-  const saved = await api.uploadChatAudio(blob, peaks, onProgress);
+  const saved = await api.uploadChatAudio(blob, peaks, kind, onProgress);
   markPlayed(saved.id);
   const kept = peaksOf(saved.peaks);
   return kept ? { id: saved.id, duration_ms: saved.duration_ms, peaks: kept } : { id: saved.id, duration_ms: saved.duration_ms };
@@ -103,8 +104,10 @@ export class Attachments {
   private uploads = new Map<string, Promise<void>>();
   private notice: (text: string) => void;
   private sealing: () => Sealing | null;
+  private kind: () => UploadKind;
 
-  constructor(notice: (text: string) => void, sealing: () => Sealing | null = () => null) {
+  constructor(kind: () => UploadKind, notice: (text: string) => void, sealing: () => Sealing | null = () => null) {
+    this.kind = kind;
     this.notice = notice;
     this.sealing = sealing;
     const pictures = this.picturesAtom;
@@ -284,12 +287,12 @@ export class Attachments {
     const run: Promise<void> = compressChatImage(picture.file)
       .then(async (blob) => {
         if (await isHeic(picture.file)) this.showPicture(key, blob);
-        const [saved, measured] = await Promise.all([api.uploadChatImage(blob, (sent) => this.sentPicture(key, sent)), measurePicture(blob)]);
+        const [saved, measured] = await Promise.all([api.uploadChatImage(blob, this.kind(), (sent) => this.sentPicture(key, sent)), measurePicture(blob)]);
         return { id: saved.id, size: sizeOf([saved.width, saved.height]) ?? measured ?? undefined };
       })
       .then(
         (saved) => this.patchPicture(key, { status: 'ready', id: saved.id, size: saved.size, error: undefined, sent: 1 }),
-        (err: unknown) => this.patchPicture(key, { status: 'error', error: wordsOf(messageOf(err)) })
+        (err: unknown) => (isVpn(err) ? this.removePicture(key) : this.patchPicture(key, { status: 'error', error: wordsOf(messageOf(err)) }))
       )
       .finally(() => {
         if (this.uploads.get(key) === run) this.uploads.delete(key);
@@ -313,10 +316,10 @@ export class Attachments {
       );
       return;
     }
-    const run: Promise<void> = uploadVideo(clip.file, (progress) => this.patchVideo(key, { progress }))
+    const run: Promise<void> = uploadVideo(clip.file, this.kind(), (progress) => this.patchVideo(key, { progress }))
       .then(
         (video) => this.patchVideo(key, { status: 'ready', video, progress: 1, error: undefined }),
-        (err: unknown) => this.patchVideo(key, { status: 'error', error: wordsOf(messageOf(err)) })
+        (err: unknown) => (isVpn(err) ? this.dropVideo(key) : this.patchVideo(key, { status: 'error', error: wordsOf(messageOf(err)) }))
       )
       .finally(() => {
         if (this.uploads.get(key) === run) this.uploads.delete(key);
@@ -340,15 +343,23 @@ export class Attachments {
       );
       return;
     }
-    const run: Promise<void> = uploadVoice(voice.blob, voice.peaks, (progress) => this.patchVoice(key, { progress }))
+    const run: Promise<void> = uploadVoice(voice.blob, voice.peaks, this.kind(), (progress) => this.patchVoice(key, { progress }))
       .then(
         (audio) => this.patchVoice(key, { status: 'ready', audio, progress: 1, error: undefined }),
-        (err: unknown) => this.patchVoice(key, { status: 'error', error: messageOf(err) })
+        (err: unknown) => (isVpn(err) ? this.dropVoice(key) : this.patchVoice(key, { status: 'error', error: messageOf(err) }))
       )
       .finally(() => {
         if (this.uploads.get(key) === run) this.uploads.delete(key);
       });
     this.uploads.set(key, run);
+  }
+
+  private dropVideo(key: string) {
+    if (this.video()?.key === key) this.removeVideo();
+  }
+
+  private dropVoice(key: string) {
+    if (this.voice()?.key === key) this.removeVoice();
   }
 
   private track(key: string, work: Promise<void>) {

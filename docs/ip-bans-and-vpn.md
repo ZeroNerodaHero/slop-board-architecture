@@ -1,6 +1,6 @@
 # ip bans and vpns
 
-A group ban follows the account. Since migration `0059-ip-bans-vpn`, it also follows the networks the account used in the last 30 days, for 30 days, so a fresh account on the same connection can't walk back in. Phases 0 to 2 of the ban evasion and vpn plan are here. The vpn and proxy detection that `ip_block_log.provider` and `chat_*.intended_kind` are for comes in later PRs, against the same migration.
+A group ban follows the account. Since migration `0059-ip-bans-vpn`, it also follows the networks the account used in the last 30 days, for 30 days, so a fresh account on the same connection can't walk back in. A vpn, proxy, tor exit or hosting network can read everything but cannot post in public (see [vpn: read only](#vpn-read-only)); `ip_block_log.provider` and `chat_*.intended_kind` are for that.
 
 ```mermaid
 flowchart LR
@@ -76,6 +76,7 @@ The request shows with an `ip banned` chip in the requests tab. In a private gro
 
 `ip_allow` is the site-wide whitelist the admin site edits: a row is either a `cidr` or a `user_id`, never both, until `revoked_at`. The admin roles get it in `scripts/admin.sh`: `admin_ro` reads `group_ip_bans`, `ip_allow`, `ip_block_log` and `account_nets`; `admin_rw` reads, adds and revokes `ip_allow` rows and can lift a `group_ip_bans` row. Run `./scripts/deploy.sh admin role` after the api has applied 0059.
 
+<<<<<<< HEAD
 ## the stats mod tab
 
 The stats page (`api/src/monitor.html`, tab `mod`) shows and edits the whitelist, the group ip bans and the block log. Stats runs on the edge with no database, so it goes through admin the way shared-account logins do (`shared-accounts.md`): `api/src/monitor_mod.rs` forwards the signed-in account's admin token as `Authorization: Bearer <token>` to `ADMIN_ACCOUNTS_URL`, with the client's ip in `X-Forwarded-For`, and `admin/api/src/ipmod.rs` checks the token and the account's `stats_level` and reads or writes the main database on eve.
@@ -115,3 +116,116 @@ flowchart LR
 1. The api with `0059` (the usual app deploy). It applies the migration at boot.
 2. `./scripts/deploy.sh admin` on eve: grants the tables (the `role` step in `scripts/admin.sh`, idempotent) and starts the admin with the `/api/shared/mod/*` routes.
 3. `./scripts/deploy.sh --images <tag> stats` on the edge. A stats on the old build has no mod tab; a new stats before step 2 shows `accounts are unreachable, try again` on the tab until admin is up.
+=======
+The vpn check keeps the live rows in memory (see [whitelist in memory](#whitelist-in-memory)). After adding or revoking a row, `PUBLISH mod:allow 1` on redis makes every api and chat process reload at once; otherwise it takes up to 60 seconds.
+
+## vpn: read only
+
+A vpn, proxy, tor exit or hosting network is read only for public posting. Everything else works as usual.
+
+| on a vpn | |
+| --- | --- |
+| blocked | a stream chat line, a group chat line (plain or sealed), and a chat picture, video or voice upload meant for a stream or a group |
+| allowed | dms and dm uploads, every `GET` and page load, watching, chat history, login, sign up, making a group, joining a group |
+
+No check ever runs on a `GET` or a page load. A refusal is:
+
+```json
+HTTP 403
+{ "error": "turn off your vpn to post. you can still read.", "code": "vpn" }
+```
+
+`crate::vpn::refusal()` builds it with the same `ApiError::code` the `ip_banned` refusal uses. The page opens the vpn modal (`VpnDialog`, mounted once in the shell, opened by `vpnAtom`): "vpn detected", the shield, "turn off your vpn to post. you can still read." and `ok`. `request` and the upload path in `frontend/src/infra/api.ts` call `noticeVpn` on any answer with `code: "vpn"`, so every route opens it. The composer does not change: a refused line goes back in the draft with its pictures and reply, with no failed line and no notice; a refused upload's tile is taken away and nothing else is.
+
+### where it runs
+
+`api/src/vpn.rs` is started by `vpn::start` in both processes that take posts: the api (`main.rs`: uploads and sealed group lines) and chat (`chat::run`: the chat sockets and `/rt`). Each process keeps its own lists. Startup never waits for a download.
+
+| route | where | route in the log |
+| --- | --- | --- |
+| stream chat socket, `/chat/{name}` | `chat.rs` `handle` | `stream chat` |
+| group channel socket, `/chat/{server}/{channel}`, and the group socket | `chat.rs` `handle`, `handle_server` | `group chat` |
+| `/rt` `say` | `rt.rs` `Conn::say`, before `chat::accept` | `stream chat` or `group chat` |
+| `POST /api/groups/{group}/channels/{channel}/sealed` | `shield_groups.rs` `send_sealed` | `group chat` |
+| `POST /api/chat-images`, `/api/chat-videos`, `/api/chat-audio` | the `upload` handlers | `chat image upload`, `chat video upload`, `chat audio upload` |
+
+On a socket the check runs once per socket session, the first time it tries to send, and the verdict is kept on the session (`vpn::Once`), for signed-in users and guests (guests have no user id). The error frames are:
+
+```json
+{"type":"error","error":"turn off your vpn to post. you can still read.","code":"vpn"}
+{"type":"nack","rid":"…","error":"turn off your vpn to post. you can still read.","code":"vpn"}
+```
+
+The first is the chat socket's, the second `/rt`'s answer to a `say`. A test (`vpn::tests::only_the_posting_handlers_run_the_check`) fails if the check shows up anywhere else, or goes missing from one of these.
+
+### the order
+
+`vpn::check(state, user, ip)` gives `Allow` or `Block { provider }`:
+
+1. no ip, or an ip that does not parse: allow.
+2. the whitelist (an active `ip_allow` cidr the ip is in, or the account): allow.
+3. iCloud Private Relay: allow, even when a block list also has the address.
+4. tier 1 lists: block, with provider `tor`, `x4b-vpn`, `x4b-dc` or `asn`.
+5. a private, loopback or link-local address: allow, and nothing is asked.
+6. tier 2 cache `vpn:<net_hash>`: `1` blocks (provider `proxycheck`), `0` allows.
+7. a miss: allow now, and ask proxycheck in the background.
+
+The ip is `crate::auth::client_ip`, as everywhere else here. No `cf-*` header is read.
+
+### tier 1: lists in memory
+
+Downloaded into memory at startup and every 6 hours, with a 20 second timeout and a size cap each:
+
+| list | url | cap |
+| --- | --- | --- |
+| tor exits | `https://check.torproject.org/torbulkexitlist` | 4 mb |
+| x4b vpn | `https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/vpn/ipv4.txt` | 16 mb |
+| x4b datacenter | `https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/datacenter/ipv4.txt` | 16 mb |
+| hosting asns | `https://iptoasn.com/data/ip2asn-combined.tsv.gz` | 48 mb gzip |
+| iCloud Private Relay (allow) | `https://mask-api.icloud.com/egress-ip-ranges.csv` | 64 mb |
+
+- The iptoasn file is unpacked as it streams in (`flate2::write::GzDecoder` into a line parser), so the whole file is never in memory. Only ranges whose asn is in `vpn::HOSTING_ASNS` are kept: aws, google cloud (`396982`, not `15169`), azure, digitalocean, ovh, hetzner, linode/akamai, vultr/choopa, m247, datacamp, leaseweb, contabo, oracle, alibaba, tencent, quadranet, psychz, hostinger, scaleway, ionos, g-core, colocrossing, frantech/buyvm, clouvider, huawei cloud, worldstream and ip volume.
+- Apple's list is the first column of the csv, ipv4 and ipv6.
+- Every list is a sorted, merged `Vec<(u128, u128)>`, looked up by binary search. An ipv4 address lives at its `::ffff:a.b.c.d` place, so it never lands in an ipv6 range.
+- A download that fails, comes back over its cap, shorter than its content length, as a broken gzip, or with too few ranges (fewer than 100, or 1,000 for Apple and the asns) is dropped and the last good copy stays. Each list swaps on its own behind an `RwLock`, held only to clone an `Arc`, so a lookup never waits on a download.
+- ipinfo lite needs a token, so it is not used.
+
+### tier 2: proxycheck.io
+
+Only on a cache miss, and never on the request: the request is allowed and a background task asks `GET https://proxycheck.io/v3/<ip>` with an 800 ms timeout. Billy is fine with sending ips there.
+
+- one ask per net at a time: `SET vpn:pending:<net_hash> 1 NX EX 60`.
+- a daily cap: `INCR vpn:pc:<yyyy-mm-dd>` (kept 2 days). Without a key proxycheck gives 100 asks a day per querying ip, so the api stops at 95. A free key gives 1,000 a day, and then it stops at 950. The key is the optional `PROXYCHECK_KEY`, sent as `?key=`; Billy has to add one to `.env` for the higher cap. At the cap the check stays open.
+- the answer is read leniently: `status` must be `ok` or `warning`, the object under the ip (or the first object with `detections` or `network`) is looked at, and it is a block when `detections.proxy`, `vpn`, `tor` or `hosting` is true, or `network.type` is `Hosting`.
+- the verdict is cached as `vpn:<net_hash>` = `1` or `0` for 24 hours. A timeout, an http error, a 429 or json it cannot read caches nothing and allows.
+
+`net_hash` is the same keyed hash as the group ip bans (an ipv4 `/32`, an ipv6 `/64`), so no raw ip is in redis.
+
+### whitelist in memory
+
+The active `ip_allow` rows (`revoked_at IS NULL`: cidrs and accounts) are loaded at startup, again every 60 seconds, and at once when a message comes on the redis pub/sub channel `mod:allow` (subscribed again 5 seconds after it drops). A whitelisted account or ip skips every check, the cached proxycheck verdict included.
+
+### the block log
+
+Every block writes one `ip_block_log` row: `kind = 'vpn'`, the net hash, the account (none for a guest), the group if there is one, the route and the provider. It is a spawned insert, and `SET vpn:log:<net_hash>:<route> NX EX 60` keeps it to one row per net and route a minute. Rows are deleted after 30 days by the hourly ip sweep, with the group ip ban rows.
+
+### uploads say where they are going
+
+`POST /api/chat-images`, `/api/chat-videos` and `/api/chat-audio` take `?kind=dm`, `?kind=stream` or `?kind=group` (voice notes add it after `peaks`). The handlers read it before the body: `dm` skips the check; anything else is checked first, and a vpn is refused with the 403 before the body is read, so nothing is stored. The kind goes into `chat_images.intended_kind` (the video's poster too), `chat_videos.intended_kind` and `chat_audio.intended_kind`. A missing or unknown kind is checked like `stream` and stored as `NULL`.
+
+The page sends it from `Attachments` (`frontend/src/infra/chat-attach.ts`): a stream chat says `stream`, a group chat `group`, a dm `dm`. Saying `dm` for a stream picture only makes an orphan: the stream and group send gates still refuse the line, and the unposted upload sweep removes the file.
+
+### redis keys
+
+| key | ttl | what |
+| --- | --- | --- |
+| `vpn:<net_hash>` | 24 h | proxycheck's verdict, `1` or `0` |
+| `vpn:pending:<net_hash>` | 60 s | one ask in flight per net |
+| `vpn:pc:<yyyy-mm-dd>` | 2 days | asks made that day |
+| `vpn:log:<net_hash>:<route>` | 60 s | one block log row a minute |
+| channel `mod:allow` | | reload the whitelist now |
+
+### fail open
+
+Every failure allows: no lists yet, a list that never loaded, redis down, the guest key unreadable, proxycheck slow, failing or at the cap. The worst case is a vpn that can post, never a reader who cannot.
+>>>>>>> origin/main

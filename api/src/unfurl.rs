@@ -316,7 +316,7 @@ async fn fetch_picture(s: &AppState, user: Uuid, raw: &str, place: &Place) -> Op
     let shrunk = fetch_shrunk(raw).await?;
     let name: Option<String> = sqlx::query_scalar("SELECT name FROM streamers WHERE id = $1").bind(user).fetch_optional(&s.db).await.ok()?;
     let account = crate::auth::Account { id: user, name: name? };
-    let id = match crate::chat_images::store(s, &account, UploadKind::ChatImage, shrunk.mime, &shrunk.bytes, None).await {
+    let id = match crate::chat_images::store(s, &account, UploadKind::ChatImage, shrunk.mime, &shrunk.bytes, None, None).await {
         Ok(id) => id,
         Err(e) => {
             log::info!("unfurl: picture not kept: {}", e.message());

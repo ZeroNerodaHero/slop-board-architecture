@@ -198,6 +198,8 @@ pub(crate) enum RtOut<'a> {
         error: &'a str,
         #[serde(skip_serializing_if = "Option::is_none")]
         wait: Option<u64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        code: Option<&'a str>,
     },
     Authed {
         ok: bool,
@@ -587,6 +589,7 @@ struct Conn {
     peeks: HashSet<Topic>,
     gate: SubGate,
     hearer: Hearer,
+    vpn: crate::vpn::Once,
 }
 
 type Broken = ();
@@ -741,6 +744,7 @@ async fn handle(s: ChatState, ip: String, headers: HeaderMap, mut socket: WebSoc
         peeks: HashSet::new(),
         gate: SubGate::new(now),
         hearer,
+        vpn: crate::vpn::Once::default(),
     };
     let mut beat = Heartbeat::standard();
     loop {
@@ -817,7 +821,7 @@ impl Conn {
     async fn answer(&self, socket: &mut WebSocket, rid: &str, answer: Result<chat::Said, (&'static str, Option<u64>)>) -> Result<(), Broken> {
         let sent = match &answer {
             Ok(said) => send(socket, &RtOut::Ack { rid, id: said.id.as_deref(), text: said.censored.as_deref() }).await,
-            Err((error, wait)) => send(socket, &RtOut::Nack { rid, error, wait: *wait }).await,
+            Err((error, wait)) => send(socket, &RtOut::Nack { rid, error, wait: *wait, code: (*error == crate::vpn::WORDS).then_some(crate::vpn::CODE) }).await,
         };
         sent.map_err(|_| ())
     }
@@ -1070,6 +1074,10 @@ impl Conn {
         let Some(sp) = self.speaking.get(&r.room) else { return Err((BUSY, None)) };
         if let Err(wait) = self.s.limiter.take(&sp.speaker, &r.room).await {
             return Err((chat::SLOW_DOWN, Some((wait.as_secs_f64() * 1000.0).ceil() as u64)));
+        }
+        let route = if r.server.is_some() { chat::VPN_GROUP_ROUTE } else { chat::VPN_STREAM_ROUTE };
+        if self.vpn.check(&self.s, sp.who.user_id, &self.ip, route, r.server.as_deref()).await.blocked() {
+            return Err((crate::vpn::WORDS, None));
         }
         let said = chat::accept(&self.s, &r.room, r.server.as_deref(), &sp.who, &text, &images, (video.as_deref(), audio.as_deref()), reply.as_deref()).await.map_err(|why| why.parts())?;
         if let Some(id) = sp.who.user_id {
@@ -1505,7 +1513,11 @@ mod tests {
         assert_eq!(subbed, json!({"type":"subbed","rev":4,"topics":["chat:a"],"refused":[{"topic":"chat:x","error":"no such channel"}],"evicted":["chat:b"]}));
         assert_eq!(serde_json::to_value(RtOut::Ack { rid: "r1", id: Some("1-0"), text: None }).unwrap(), json!({"type":"ack","rid":"r1","id":"1-0"}));
         assert_eq!(serde_json::to_value(RtOut::Ack { rid: "r1", id: Some("1-0"), text: Some("n*gg*r") }).unwrap(), json!({"type":"ack","rid":"r1","id":"1-0","text":"n*gg*r"}));
-        assert_eq!(serde_json::to_value(RtOut::Nack { rid: "r1", error: "slow down", wait: Some(900) }).unwrap(), json!({"type":"nack","rid":"r1","error":"slow down","wait":900}));
+        assert_eq!(serde_json::to_value(RtOut::Nack { rid: "r1", error: "slow down", wait: Some(900), code: None }).unwrap(), json!({"type":"nack","rid":"r1","error":"slow down","wait":900}));
+        assert_eq!(
+            serde_json::to_value(RtOut::Nack { rid: "r2", error: crate::vpn::WORDS, wait: None, code: Some(crate::vpn::CODE) }).unwrap(),
+            json!({"type":"nack","rid":"r2","error":"turn off your vpn to post. you can still read.","code":"vpn"})
+        );
         assert_eq!(serde_json::to_value(RtOut::Behind).unwrap(), json!({"type":"behind"}));
         assert_eq!(serde_json::to_value(RtOut::Gap { topic: "chat:a", missed: None }).unwrap(), json!({"type":"gap","topic":"chat:a"}));
         match serde_json::from_str::<In>(r#"{"type":"sub","rev":2,"topics":["chat:a"],"since":{"chat:a":"1-0"}}"#).unwrap() {

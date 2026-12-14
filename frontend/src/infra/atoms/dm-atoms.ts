@@ -576,7 +576,7 @@ function sealingFor(name: string): Sealing | null {
 export function dmAttach(name: string): Attachments {
   let attach = dmAttachments.get(name);
   if (!attach) {
-    attach = new Attachments(showDmNotice, () => sealingFor(name));
+    attach = new Attachments(() => 'dm', showDmNotice, () => sealingFor(name));
     dmAttachments.set(name, attach);
   }
   return attach;
