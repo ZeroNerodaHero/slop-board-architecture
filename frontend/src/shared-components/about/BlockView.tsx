@@ -532,7 +532,7 @@ export function useWeekdays(name: string): boolean[] {
 
 const DAY_ROW = 'flex shrink-0 flex-nowrap gap-1 p-[3px] [container-type:inline-size]';
 const DAY_CHIP =
-  'relative min-w-0 flex-1 basis-0 cursor-pointer truncate rounded-control border px-0 py-0.5 text-center text-[length:clamp(8px,4.5cqi,11px)] font-semibold transition-colors';
+  'relative min-w-0 flex-1 basis-0 cursor-pointer overflow-hidden whitespace-nowrap rounded-control border px-0 py-0.5 text-center text-[length:clamp(6px,4.5cqi,11px)] font-semibold transition-colors';
 const DAY_ON = 'border-primaryBlue/50 bg-primaryBlue/15 text-textPrimary';
 const DAY_OFF = 'border-primaryStroke text-textTertiary';
 const DAY_PICKED = 'border-primaryBlue bg-primaryBlue text-background';
