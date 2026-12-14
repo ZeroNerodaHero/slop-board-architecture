@@ -1,4 +1,4 @@
-import { type KeyboardEvent, type ReactNode, useLayoutEffect, useRef, useState } from 'react';
+import { type KeyboardEvent, type MouseEvent, type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import { Tooltip } from '@/shared-components/Tooltip';
@@ -30,7 +30,9 @@ export function MenuButton({
   tip = true,
   note = null,
   buttonAttrs,
-  menuAttrs
+  menuAttrs,
+  menuClassName,
+  body
 }: {
   label: string;
   items: MenuItem[];
@@ -44,6 +46,8 @@ export function MenuButton({
   note?: string | null;
   buttonAttrs?: DataAttrs;
   menuAttrs?: DataAttrs;
+  menuClassName?: string;
+  body?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const [armed, setArmed] = useState<string | null>(null);
@@ -93,14 +97,22 @@ export function MenuButton({
       button.current?.focus();
       return;
     }
-    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    const ahead = e.key === 'ArrowDown' || (!!body && e.key === 'ArrowRight');
+    const back = e.key === 'ArrowUp' || (!!body && e.key === 'ArrowLeft');
+    if (!ahead && !back) return;
     e.preventDefault();
     const rows = Array.from(menu.current?.querySelectorAll<HTMLButtonElement>('button') ?? []);
     const i = rows.indexOf(document.activeElement as HTMLButtonElement);
-    rows[(i + (e.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length]?.focus();
+    rows[(i + (ahead ? 1 : -1) + rows.length) % rows.length]?.focus();
   }
 
-  if (items.length === 0) return null;
+  function pickedInBody(e: MouseEvent<HTMLUListElement>) {
+    if (!body || !(e.target instanceof Element) || !e.target.closest('[role="menuitem"]')) return;
+    setOpen(false);
+    if (menu.current?.contains(document.activeElement)) button.current?.focus({ preventScroll: true });
+  }
+
+  if (items.length === 0 && !body) return null;
   return (
     <>
       <Tooltip content={note ?? (open || !tip ? null : label)} open={!!note} hideOnPress={hideOnPress}>
@@ -131,9 +143,11 @@ export function MenuButton({
             id={menuId}
             role="menu"
             aria-label={label}
+            aria-orientation={body ? 'horizontal' : undefined}
             {...menuAttrs}
             onKeyDown={walk}
             onMouseDown={(e) => e.preventDefault()}
+            onClick={pickedInBody}
             onBlur={(e) => {
               const to = e.relatedTarget;
               if (!(to instanceof Node) || menu.current?.contains(to) || button.current === to) return;
@@ -141,9 +155,11 @@ export function MenuButton({
             }}
             className={cn(
               'fixed left-0 top-0 z-[70] flex min-w-32 flex-col overflow-hidden rounded-panel border border-primaryStroke bg-backgroundSecondary text-sm',
-              boxed ? 'gap-1 p-1' : 'py-1 soft:px-1 bubble:px-1'
+              boxed ? 'gap-1 p-1' : 'py-1 soft:px-1 bubble:px-1',
+              menuClassName
             )}
           >
+            {body}
             {items.map((item) => (
               <li key={item.key} role="none" className={item.divider ? 'mt-1 border-t border-primaryStroke pt-1' : undefined}>
                 <button

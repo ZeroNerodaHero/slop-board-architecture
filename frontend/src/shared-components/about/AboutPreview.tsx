@@ -374,7 +374,7 @@ export function AboutPreview({
           <LinkPill name={name} />
           <div className="ml-auto flex shrink-0 items-center gap-2">
             {discard}
-            <SplitPublish id="about-preview-save-preset" slots={presets} onSave={onSavePreset} height="h-8 max-md:min-h-0">
+            <SplitPublish id="about-preview-save-preset" slots={presets} onSave={onSavePreset} name={name} meta={meta}>
               {nothing ? <Tooltip content="nothing to publish">{publish}</Tooltip> : publish}
             </SplitPublish>
           </div>

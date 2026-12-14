@@ -1,13 +1,13 @@
 import { RiArrowDownSLine } from '@remixicon/react';
 import { Component, memo, type ReactNode, useMemo, useState } from 'react';
 
-import { type Live, liveOf, type PresetDoc, type PresetSlots, presetWord, thumbOf } from '@/infra/about-presets';
+import { type Live, liveOf, type PresetDoc, type PresetSlots, thumbOf } from '@/infra/about-presets';
 import { buttonClassName } from '@/shared-components/Button';
-import { MenuButton, type MenuItem } from '@/shared-components/MenuButton';
 import { cn } from '@/utils/cn';
 
 import { cellStyle, GridFrame, PHONE_AT, useLocalWidth } from './AboutGrid';
 import { BlockView, type PageMeta } from './BlockView';
+import { PresetSlotMenu } from './PresetSlotMenu';
 
 const INSET = 0.12;
 
@@ -89,48 +89,43 @@ export const PresetLive = memo(function PresetLive({ doc, name, meta, className 
   );
 });
 
-export function presetItems(slots: PresetSlots, onSave: (i: number) => void): MenuItem[] {
-  return slots.map((slot, i) => ({
-    key: `preset-${i + 1}`,
-    id: `about-save-preset-${i + 1}`,
-    label: `save to ${presetWord(i)}`,
-    onPick: () => onSave(i),
-    trail: slot ? (
-      <>
-        <span className="text-xs text-textTertiary">replace</span>
-        <PresetThumb doc={slot} className="h-5 w-8" />
-      </>
-    ) : (
-      <span className="text-xs text-textTertiary">empty</span>
-    )
-  }));
-}
-
 export function SplitPublish({
   id,
   slots,
   onSave,
-  height,
+  name,
+  meta,
+  compact = false,
   children
 }: {
   id: string;
   slots: PresetSlots;
   onSave: (i: number) => void;
-  height: string;
+  name: string;
+  meta: PageMeta;
+  compact?: boolean;
   children: ReactNode;
 }) {
   return (
     <div className="flex shrink-0 items-stretch">
       {children}
-      <MenuButton
+      <PresetSlotMenu
         id={id}
-        menuId={`${id}-menu`}
-        label="save to preset"
-        items={presetItems(slots, onSave)}
-        className={splitSide(buttonClassName('primary', cn('border-l-background/40 px-1.5 py-0 hover:border-l-background/40', height), 'sm'), 'r')}
+        slots={slots}
+        onSave={onSave}
+        name={name}
+        meta={meta}
+        className={splitSide(
+          buttonClassName(
+            'primary',
+            cn('relative -ml-px h-auto min-h-0 w-7 px-0 py-0 border-l-black/20 hover:border-l-black/20 max-md:min-h-0 bubble:w-8', compact && 'w-9 bubble:w-10'),
+            'sm'
+          ),
+          'r'
+        )}
       >
         <RiArrowDownSLine size={14} aria-hidden />
-      </MenuButton>
+      </PresetSlotMenu>
     </div>
   );
 }

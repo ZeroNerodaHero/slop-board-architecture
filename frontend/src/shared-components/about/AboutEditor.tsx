@@ -1479,9 +1479,8 @@ export function AboutEditor({
       discard
     </Button>
   );
-  const doneHeight = bar?.compact ? 'h-11 bubble:h-10 bubble:min-h-10' : inBar ? 'h-8' : 'max-md:min-h-0';
   const doneButton = (
-    <SplitPublish id="about-save-preset" slots={presets} onSave={savePreset} height={doneHeight}>
+    <SplitPublish id="about-save-preset" slots={presets} onSave={savePreset} name={name} meta={meta} compact={bar?.compact}>
       <button
         id="about-done"
         type="button"
