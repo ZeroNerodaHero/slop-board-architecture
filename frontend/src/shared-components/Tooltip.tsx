@@ -15,6 +15,24 @@ const TIP_DELAY_MS = 400;
 const TIP_SKIP_MS = 300;
 const CARD_LINGER_MS = 250;
 const warm = { until: 0 };
+const typed = { last: false };
+
+if (typeof document !== 'undefined') {
+  document.addEventListener(
+    'keydown',
+    (e) => {
+      if (!e.metaKey && !e.ctrlKey && !e.altKey) typed.last = true;
+    },
+    true
+  );
+  document.addEventListener(
+    'pointerdown',
+    () => {
+      typed.last = false;
+    },
+    true
+  );
+}
 
 interface TooltipProps {
   content: ReactNode;
@@ -143,7 +161,14 @@ export function Tooltip({ content, at: asked, id, className, hideOnPress = false
       if (beside && asked === undefined) {
         const side = wrapper.current?.closest<HTMLElement>(`[${CARD_SIDE_ATTR}]`) ?? null;
         const line = side && wrapper.current?.closest<HTMLElement>('p');
-        const spot = placeCard({ badge: box, row: line && side.contains(line) ? line.getBoundingClientRect() : box, panel: side?.getBoundingClientRect() ?? null, h, vw, vh });
+        const spot = placeCard({
+          badge: box,
+          row: line && side.contains(line) ? line.getBoundingClientRect() : box,
+          panel: side?.getBoundingClientRect() ?? null,
+          h,
+          vw,
+          vh
+        });
         el.style.left = `${spot.left}px`;
         el.style.top = `${spot.top}px`;
         return;
@@ -211,7 +236,7 @@ export function Tooltip({ content, at: asked, id, className, hideOnPress = false
         }}
         onFocus={(e) => {
           setHost(hostOf(e.currentTarget));
-          if (e.target instanceof Element && e.target.matches(':focus-visible')) later(() => setFocus(true));
+          if (typed.last && e.target instanceof Element && e.target.matches(':focus-visible')) later(() => setFocus(true));
           else setFocus(false);
         }}
         onBlur={() => {

@@ -4,8 +4,8 @@ Two machines run the site.
 
 | machine | where | runs | keeps |
 | --- | --- | --- | --- |
-| **edge**: OVH b3-8 `40.160.95.7` | Virginia | caddy (TLS, routing), nginx edge cache, fleet, video, voice, stats, agent | nothing that matters: pages, caches, stats history, backups of the node |
-| **data node**: the ThinkPad `eve-thinkpad-t490` | home | api ×3, chat, events, home, relay, dummy, postgres, redis, seaweedfs (s3), agent, node-ctl | every account, chat, upload |
+| **edge**: OVH b3-8 `40.160.95.7` | Virginia | caddy (TLS, routing), nginx edge cache, fleet, video, voice, relay, stats, agent | nothing that matters: pages, caches, stats history, backups of the node |
+| **data node**: the ThinkPad `eve-thinkpad-t490` | home | api ×3, chat, events, home, dummy, postgres, redis, seaweedfs (s3), agent, node-ctl | every account, chat, upload |
 
 They talk over WireGuard `10.66.7.0/24`: the edge is `10.66.7.1` (`wg0`, udp 51820), the node
 dials out to it (`wg-slop`, keepalive 25 s, `wg-quick@wg-slop` enabled at boot). The home router
@@ -13,7 +13,8 @@ forwards nothing.
 
 ```
 browser ─ Cloudflare ─ edge caddy :443 ─┬─ signed-out GET /api/*, /watch/* ─ nginx cache ─ caddy :8081 ─┐
-                                        ├─ everything else (api, chat, events, home, relay) ───────────┤─ wg ─ ThinkPad
+                                        ├─ everything else (api, chat, events, home) ──────────────────┤─ wg ─ ThinkPad
+                                        ├─ relay.nodentity.xyz ─ relay (on the edge) ── /internal/relay/* ─ wg ─ ThinkPad api :4000
                                         └─ /ws /voice /thumb ─ video, voice (on the edge)             ┘
 ```
 
@@ -25,6 +26,10 @@ browser ─ Cloudflare ─ edge caddy :443 ─┬─ signed-out GET /api/*, /wat
   internal `:8081` (voice's own redeem, attached, left and beat, the ones with no forwarding headers, go on
   without `X-Forwarded-For`, which the api refuses on them). voice listens on `10.66.7.1:7881` too, so the node's api reaches it at `VOICE_URL`.
   `FLEET_SCALE_REALTIME=1`, because the edge has no chat or events of its own.
+  relay (the restreamer, `docs/relay.md`) runs here under the `relay` profile and calls the node's api at
+  `http://CORE_IP:4000` for `/internal/relay/*`, with only the edge's public ip in ICE; its media is udp 8189 on
+  the edge, so a restream's ffmpeg pushes leave from the edge, not the home upload. `scripts/deploy.sh relay`
+  (and every full deploy) brings it up when `RELAY_SECRET` and `RELAY_URL` are in `.env`.
 - `frontend/Caddyfile.edge`: the edge's caddy. `scripts/deploy.sh` picks it when `COMPOSE_FILE` has
   `fleet/edge.yml`.
 - `frontend/edge-cache.conf`: nginx in front of caddy `:8081` for signed-out reads.
@@ -189,7 +194,7 @@ sudo git pull --ff-only
 sudo ./scripts/slop-node --allow-primary --start        # add --tag <tag> to pin one
 ```
 
-It keeps the saved choice: api ×3, chat, events, home, relay (via the edge, udp 8189), dummy ×1,
+It keeps the saved choice: api ×3, chat, events, home, dummy ×1,
 database, redis, s3. The first start was:
 
 ```
@@ -198,10 +203,12 @@ sudo ./scripts/slop-node --services api,chat,events,home,relay,dummy,database,re
 ```
 
 The edge's hub released the three primary locks to the node first
-(`sudo slop-fleet-hub primary release database|redis|s3 hub`) and forwards the relay
-(`sudo slop-fleet-hub relay-forward eve-thinkpad-t490`).
+(`sudo slop-fleet-hub primary release database|redis|s3 hub`) and forwarded the relay
+(`sudo slop-fleet-hub relay-forward eve-thinkpad-t490`). On 2026-12-14 the relay moved to the edge:
+`./scripts/deploy.sh relay` there, `sudo slop-fleet-hub relay-forward off`, and the node's relay container
+removed. The node's saved choice drops relay with `--services` without it at its next planned `--start`.
 
 ## firewall (edge)
 
-Open to the internet: tcp 22, 80, 443; udp 7882 (video), 7883 (voice), 8189 (relay, forwarded to
+Open to the internet: tcp 22, 80, 443; udp 7882 (video), 7883 (voice), 8189 (relay, on the edge itself; was forwarded to
 the node), 51820 (WireGuard). Everything else listens on `10.66.7.1` or `127.0.0.1` only.

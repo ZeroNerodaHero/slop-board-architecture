@@ -134,6 +134,8 @@
   ul { list-style: none; margin: 0; padding: 0; }
   li { padding: 3px 0; border-top: 1px solid var(--stroke); } li:first-child { border-top: 0; }
   .when { color: var(--t3); margin-right: 10px; }
+  .evlist li { padding-left: 6px; border-left: 2px solid transparent; transition: background-color .12s; }
+  .evlist li.lit { background: rgb(79 139 255 / .14); border-left-color: var(--blue); }
   .ev-down, .ev-agent-down { color: var(--down); } .ev-up, .ev-agent-up { color: var(--up); } .ev-restart { color: var(--warn); } .ev-build { color: var(--blue); } .ev-cpu-hot { color: var(--down); } .ev-cpu-cool { color: var(--up); }
   table { width: 100%; border-collapse: collapse; }
   td, th { padding: 3px 8px 3px 0; border-top: 1px solid var(--stroke); vertical-align: top; text-align: left; }
@@ -374,8 +376,15 @@
   .st-running { color: var(--up); } .st-exited, .st-dead { color: var(--down); } .st-restarting, .st-paused, .st-created { color: var(--warn); }
   .archv { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 10px; }
   .archl { display: flex; flex-direction: column; gap: 6px; min-height: 0; min-width: 0; }
-  .arch-wrap { position: relative; display: flex; flex: 1 1 auto; min-height: 0; overflow: auto; border: 1px solid var(--stroke); }
+  .arch-wrap { position: relative; display: flex; flex: 1 1 auto; min-height: 0; overflow: hidden; border: 1px solid var(--stroke); cursor: grab; user-select: none; -webkit-user-select: none; touch-action: none; }
+  .arch-wrap:focus-visible { outline: 1px solid var(--blue); outline-offset: -1px; }
+  .arch-wrap.panning, .arch-wrap.panning * { cursor: grabbing; }
   .arch { display: block; flex: none; margin: auto; }
+  .arch-wrap > svg.tree { width: 100%; height: 100%; margin: 0; }
+  .azoom { position: absolute; right: 6px; bottom: 6px; z-index: 2; display: flex; align-items: center; gap: 2px; padding: 2px; background: var(--bg2); border: 1px solid var(--stroke); cursor: default; }
+  .azoom button { min-width: 24px; height: 22px; padding: 0 6px; background: transparent; border: 1px solid transparent; color: var(--t2); font-size: 12px; cursor: pointer; }
+  .azoom button:hover { color: var(--t1); border-color: var(--stroke); background: var(--bg3); }
+  .azoom .zr { min-width: 3.2em; padding: 0 4px; color: var(--t3); font-size: 11px; text-align: right; }
   .arch text { font: 12px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; fill: var(--t1); }
   .arch text.lane-empty { fill: var(--t3); font-size: 11.5px; }
   .arch .ctl path { fill: none; stroke: rgb(150 160 180 / .6); stroke-width: 1.25; }
@@ -1122,6 +1131,19 @@
       g.fillStyle = COLORS.red;
       c.marks.forEach((v, i) => { if (v > 0 && t[i] !== undefined) g.fillRect(Math.round(x(t[i])) - 1, h - 5, 2, 5); });
     }
+    if (c.events) {
+      g.fillStyle = COLORS.t2;
+      for (const ts of c.events) if (ts >= t0 && ts <= t1) g.fillRect(Math.round(x(ts)), 0, 1, 4);
+    }
+    if ((hover === null || hover === undefined) && has(c.cursor) && c.cursor >= t0 && c.cursor <= t1) {
+      const cx = Math.round(x(c.cursor)) + 0.5;
+      g.strokeStyle = COLORS.hover;
+      g.setLineDash([2, 2]);
+      g.beginPath();
+      g.moveTo(cx, 0); g.lineTo(cx, h);
+      g.stroke();
+      g.setLineDash([]);
+    }
     if (hover !== null && hover !== undefined && t[hover] !== undefined) {
       const hx = Math.round(x(t[hover])) + 0.5;
       g.strokeStyle = COLORS.hover;
@@ -1155,6 +1177,54 @@
   function watchSize(c) {
     sized.set(c.canvas, c);
     sizeWatch.observe(c.canvas);
+  }
+
+  const EVENT_NEAR_SECS = 60;
+  const SCROLL_EVERY_MS = 150;
+  let hoverLink = null;
+  let scrollWant = null, scrollTimer = 0, scrollLast = 0, scrolledTo = null;
+  function linkCursor(c, ts) {
+    hoverLink = ts === null || !c.box ? null : { box: c.box, at: ts, win: Math.max(EVENT_NEAR_SECS, (c.gap || 0) / 2) };
+    c.cursor = null;
+    for (const o of charts) {
+      if (o === c || !o.box) continue;
+      const want = hoverLink && o.box === hoverLink.box ? ts : null;
+      if ((o.cursor ?? null) === want) continue;
+      o.cursor = want;
+      if (o.canvas.isConnected) draw(o);
+    }
+    lightEvents(hoverLink);
+  }
+  function lightEvents(link) {
+    for (const ul of document.querySelectorAll('ul.evlist')) {
+      const on = !!link && ul.dataset.box === link.box;
+      let best = null, bestD = Infinity;
+      for (const li of ul.children) {
+        const d = on ? Math.abs(Number(li.dataset.at) - link.at) : Infinity;
+        const lit = d <= (on ? link.win : -1);
+        li.classList.toggle('lit', lit);
+        if (lit && d < bestD) { best = li; bestD = d; }
+      }
+      if (best) scrollNear(best);
+    }
+    if (!link) { scrollWant = null; scrolledTo = null; }
+  }
+  function scrollNear(li) {
+    scrollWant = li;
+    if (scrollTimer) return;
+    scrollTimer = setTimeout(() => {
+      scrollTimer = 0;
+      scrollLast = performance.now();
+      const want = scrollWant;
+      scrollWant = null;
+      if (!want || !want.isConnected || want === scrolledTo) return;
+      scrolledTo = want;
+      const pane = want.closest('.side');
+      if (!pane) return;
+      const b = pane.getBoundingClientRect(), r = want.getBoundingClientRect();
+      if (r.top >= b.top && r.bottom <= b.bottom) return;
+      pane.scrollTo({ top: pane.scrollTop + r.top - b.top - (pane.clientHeight - r.height) / 2, behavior: 'smooth' });
+    }, Math.max(0, SCROLL_EVERY_MS - (performance.now() - scrollLast)));
   }
 
   function chart({ label, lines, max, now, value, read, thin, small, src, store, log, tip, marks, span }) {
@@ -1199,14 +1269,18 @@
     }
     const box = tip ? el('div', 'ctip') : null;
     if (box) { box.hidden = true; tile.append(box); }
-    canvas.addEventListener('mousemove', (e) => {
-      if (!t.length) return;
+    let moved = null, frame = 0;
+    const onMove = () => {
+      frame = 0;
+      const e = moved;
+      if (!e || !t.length || !canvas.isConnected) return;
       const r = canvas.getBoundingClientRect();
       const at = t0 + ((e.clientX - r.left) / r.width) * (t1 - t0);
       let best = 0;
       for (let i = 1; i < t.length; i++) if (Math.abs(t[i] - at) < Math.abs(t[best] - at)) best = i;
       c.hover = best;
       draw(c);
+      linkCursor(c, t[best]);
       if (!box) {
         if (!$value.classList.contains('hov')) {
           $value.style.minHeight = `${$value.offsetHeight}px`;
@@ -1230,8 +1304,17 @@
       const left = px + 14 + box.offsetWidth > tr.width ? px - 14 - box.offsetWidth : px + 14;
       box.style.left = `${Math.max(0, left)}px`;
       box.style.top = `${Math.max(0, canvas.offsetTop + 4)}px`;
+    };
+    canvas.addEventListener('mousemove', (e) => { moved = e; if (!frame) frame = requestAnimationFrame(onMove); });
+    canvas.addEventListener('mouseleave', () => {
+      moved = null;
+      if (frame) { cancelAnimationFrame(frame); frame = 0; }
+      c.hover = null;
+      draw(c);
+      rest();
+      if (box) box.hidden = true;
+      linkCursor(c, null);
     });
-    canvas.addEventListener('mouseleave', () => { c.hover = null; draw(c); rest(); if (box) box.hidden = true; });
     return tile;
   }
 
@@ -1366,9 +1449,14 @@
     card.append(el('h3', null, 'events'));
     if (!t.events.length) card.append(el('div', 'empty', 'none yet'));
     else {
-      const ul = el('ul');
+      const ul = el('ul', 'evlist');
+      ul.dataset.box = t.name;
+      const link = hoverLink && hoverLink.box === t.name ? hoverLink : null;
       for (const e of t.events) {
         const li = el('li', `ev-${e.kind}`);
+        const at = Date.parse(e.at) / 1000;
+        li.dataset.at = String(at);
+        if (link && Math.abs(at - link.at) <= link.win) li.classList.add('lit');
         li.append(el('span', 'when mono', clock(e.at)), el('span', 'when mono', e.machine || t.name), el('span', null, e.text));
         ul.append(li);
       }
@@ -1501,9 +1589,21 @@
     charts2.append(meta);
     const S = (s && s.host) || {};
     const disk = (H.disk || [])[0];
+    const evAt = list(t.events).map((e) => Date.parse(e.at) / 1000).filter(Number.isFinite);
+    const evKey = evAt.join(',');
+    const mark = (cs) => {
+      for (const c of cs) {
+        c.box = t.name;
+        if (c.evKey === evKey) continue;
+        c.evKey = evKey;
+        c.events = evAt;
+        c.dirty = true;
+      }
+    };
     const cached = hostBuilt.get(t.name);
     if (s && cached && cached.series === s && cached.range === sel.range) {
       for (const c of cached.cs) charts.push(c);
+      mark(cached.cs);
       charts2.append(...cached.tiles);
       return wrap;
     }
@@ -1531,6 +1631,7 @@
         lines: [{ name: 'network', v: S.net_ms, color: COLORS.blue }, { name: 'server', v: S.server_ms, color: COLORS.green }, { name: 'round trip', v: S.rtt_ms, color: COLORS.violet }] }));
     }
     charts2.append(...tiles);
+    mark(charts.slice(base));
     for (const c of charts.slice(base)) watchSize(c);
     if (s) hostBuilt.set(t.name, { series: s, range: sel.range, tiles, cs: charts.slice(base) });
     else hostBuilt.delete(t.name);
@@ -1826,7 +1927,9 @@
         return it.node;
       }
       const node = chart(spec);
-      bucket.items.set(id, { node, c: charts[charts.length - 1] });
+      const c = charts[charts.length - 1];
+      c.box = box;
+      bucket.items.set(id, { node, c });
       return node;
     };
     const words = sel.cq.toLowerCase().split(/\s+/).filter(Boolean);
@@ -2533,13 +2636,15 @@
     return groups;
   }
 
+  const archView = { s: 1, x: 0, y: 0, user: false };
   function archGraph(data, netColor, now, onPin) {
     const K = ALL;
     const mode = sel.ag;
     const PADX = 14, PADY = 8, GAPY = 10, SPINE = 16, COLGAP = 14, GROUPGAP = 28, GAP1 = 34, GAP2 = 26;
     const ROOTW = 260, ROOTH = 52, HEADW = 210, HEADH = 42, TRUNK = 6;
     const SIZES = { compact: { NODEW: 172, NODEH: 40 }, rich: { NODEW: 256, NODEH: 78 } };
-    const ARCH_MIN = 0.75, ARCH_MAX = 1.6, RICH_MIN_W = 1000, RICH_MIN_K = 0.95;
+    const ARCH_MAX = 1.6, RICH_MIN_W = 1000, RICH_MIN_K = 0.95;
+    const ZMIN = 0.25, ZMAX = 3, ZSTEP = 1.25, DRAG_PX = 4, KEEP_PX = 40;
     const atOf = (n) => Date.parse(n.at || data.at);
     const machines = list(data.machines);
     const machineOf = new Map(machines.map((m) => [m.name, m]));
@@ -2636,27 +2741,34 @@
       return layouts.get(k);
     };
     const best = (m, cw, ch) => {
-      let pick = null, score = -1, tall = null;
+      let pick = null, score = -1;
       const big = biggestOf(m);
       for (let B = groups.length; B >= 1; B--) {
         for (let R = 1; R <= big; R++) {
           const L2 = layoutOf(m, R, B);
           const k = Math.min(cw / L2.W, ch / L2.H);
           if (k > score + 1e-6) { score = k; pick = L2; }
-          if (cw / L2.W >= ARCH_MIN && (!tall || L2.H < tall.H - 1e-6)) tall = L2;
         }
       }
-      if (score >= ARCH_MIN || !tall) return { L: pick, k: score, scroll: false };
-      return { L: tall, k: Math.min(cw / tall.W, ch / tall.H), scroll: true };
+      return { L: pick, k: score };
     };
 
     const hostOf = (n) => (machineOf.get(n.machine) || {}).host || data.host || {};
     const busiest = Math.max(1e6, ...data.nodes.filter((n) => !n.outside && n.state === 'running').map((n) => (n.rx_bps || 0) + (n.tx_bps || 0)));
     const mid = 'm-all';
     const wrap = el('div', 'arch-wrap');
-    wrap.dataset.scroll = `arch-graph-${mode}`;
+    wrap.tabIndex = 0;
+    wrap.setAttribute('aria-label', 'architecture, + and - zoom, 0 fits');
     const tipBox = el('div', 'tip');
     tipBox.hidden = true;
+    const readout = el('span', 'zr');
+    const zoomBar = el('div', 'azoom');
+    const zbtn = (text, label, fn) => {
+      const b = button(null, text, fn);
+      b.setAttribute('aria-label', label);
+      b.title = label;
+      return b;
+    };
     let L = null, svg = null, nodeEls = new Map(), instEls = new Map(), edgeEls = [], ctlEls = [], headEls = new Map(), rootEl = null;
 
     const SEGS = 10;
@@ -3077,7 +3189,7 @@
         nodeEls.set(n.id, g);
       }
       tipBox.hidden = true;
-      wrap.replaceChildren(svg, tipBox);
+      wrap.replaceChildren(svg, tipBox, zoomBar);
       refilter();
       rest();
     };
@@ -3175,16 +3287,118 @@
       for (const [nid, g] of nodeEls) g.classList.toggle('pinned', id === nid || (!!id && instEls.has(nid) && instEls.get(nid).has(id)));
       for (const rows of instEls.values()) for (const [c, r] of rows) r.classList.toggle('ipin', c === id);
     };
+    const room = () => [Math.max(1, wrap.clientWidth), Math.max(1, wrap.clientHeight)];
+    let frame = 0;
+    const apply = () => {
+      frame = 0;
+      if (!svg || !L) return;
+      const [cw, ch] = room();
+      const v = archView, keep = KEEP_PX / v.s;
+      v.x = Math.min(L.W - keep, Math.max(keep - cw / v.s, v.x));
+      v.y = Math.min(L.H - keep, Math.max(keep - ch / v.s, v.y));
+      svg.setAttribute('viewBox', `${v.x} ${v.y} ${cw / v.s} ${ch / v.s}`);
+      readout.textContent = `${Math.round(v.s * 100)}%`;
+    };
+    const schedule = () => {
+      tipBox.hidden = true;
+      if (!frame) frame = requestAnimationFrame(apply);
+    };
+    const fitView = () => {
+      if (!L) return;
+      const [cw, ch] = room();
+      const k = Math.min(ARCH_MAX, Math.max(ZMIN, Math.min((cw - 2) / L.W, (ch - 2) / L.H)));
+      Object.assign(archView, { s: k, x: (L.W - cw / k) / 2, y: (L.H - ch / k) / 2, user: false });
+      schedule();
+    };
+    const zoomAt = (f, px, py) => {
+      const v = archView;
+      const k = Math.min(ZMAX, Math.max(ZMIN, v.s * f));
+      if (k === v.s) return;
+      v.x += px / v.s - px / k;
+      v.y += py / v.s - py / k;
+      v.s = k;
+      v.user = true;
+      schedule();
+    };
+    const middle = (f) => { const [cw, ch] = room(); zoomAt(f, cw / 2, ch / 2); };
+    const inWrap = (e) => {
+      const r = wrap.getBoundingClientRect();
+      return [e.clientX - r.left - wrap.clientLeft, e.clientY - r.top - wrap.clientTop];
+    };
+    zoomBar.append(
+      zbtn('+', 'zoom in', () => middle(ZSTEP)),
+      zbtn('\u2212', 'zoom out', () => middle(1 / ZSTEP)),
+      zbtn('fit', 'fit the whole tree', fitView),
+      zbtn('1:1', 'actual size', () => middle(1 / archView.s)),
+      readout
+    );
+    let drag = null, dragged = false;
+    wrap.addEventListener('pointerdown', (e) => {
+      dragged = false;
+      if (e.button !== 0 || e.target.closest('.azoom')) return;
+      drag = { id: e.pointerId, x: e.clientX, y: e.clientY, vx: archView.x, vy: archView.y, on: false };
+    });
+    wrap.addEventListener('pointermove', (e) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+      if (!drag.on) {
+        if (Math.hypot(dx, dy) < DRAG_PX) return;
+        drag.on = true;
+        dragged = true;
+        wrap.setPointerCapture(e.pointerId);
+        wrap.classList.add('panning');
+      }
+      archView.x = drag.vx - dx / archView.s;
+      archView.y = drag.vy - dy / archView.s;
+      archView.user = true;
+      schedule();
+    });
+    const drop = (e) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      if (drag.on) wrap.classList.remove('panning');
+      drag = null;
+    };
+    wrap.addEventListener('pointerup', drop);
+    wrap.addEventListener('pointercancel', drop);
+    wrap.addEventListener('click', (e) => {
+      if (!dragged) return;
+      dragged = false;
+      e.stopPropagation();
+      e.preventDefault();
+    }, true);
+    wrap.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const [px, py] = inWrap(e);
+      const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? wrap.clientHeight : 1;
+      const dx = e.deltaX * unit, dy = e.deltaY * unit;
+      const notched = e.deltaMode !== 0 || (!dx && Number.isInteger(dy) && Math.abs(dy) >= 50);
+      if (e.ctrlKey || notched) return zoomAt(Math.exp(-dy * (e.ctrlKey ? 0.01 : 0.0015)), px, py);
+      archView.x += (e.shiftKey && !dx ? dy : dx) / archView.s;
+      archView.y += (e.shiftKey && !dx ? 0 : dy) / archView.s;
+      archView.user = true;
+      schedule();
+    }, { passive: false });
+    wrap.addEventListener('dblclick', (e) => {
+      if (e.target.closest('g.node, g.ghead, g.rset, .azoom')) return;
+      const [px, py] = inWrap(e);
+      zoomAt(ZSTEP, px, py);
+    });
+    wrap.addEventListener('keydown', (e) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const f = e.key === '+' || e.key === '=' ? ZSTEP : e.key === '-' || e.key === '_' ? 1 / ZSTEP : null;
+      if (f) { e.preventDefault(); middle(f); } else if (e.key === '0') { e.preventDefault(); fitView(); }
+    });
+    let picked = false;
     const fit = () => {
       const cw = wrap.clientWidth - 2, ch = wrap.clientHeight - 2;
       if (cw <= 0 || ch <= 0) return;
-      const rich = best('rich', cw, ch);
-      const pick = cw >= RICH_MIN_W && rich.k >= RICH_MIN_K ? rich : best('compact', cw, ch);
-      if (L !== pick.L) build(pick.L);
-      const k = Math.min(ARCH_MAX, Math.max(ARCH_MIN, pick.scroll ? cw / L.W : Math.min(cw / L.W, ch / L.H)));
-      svg.style.width = `${Math.floor(L.W * k)}px`;
-      svg.style.height = `${Math.floor(L.H * k)}px`;
-      tipBox.hidden = true;
+      if (!picked || !archView.user) {
+        const rich = best('rich', cw, ch);
+        const pick = cw >= RICH_MIN_W && rich.k >= RICH_MIN_K ? rich : best('compact', cw, ch);
+        if (L !== pick.L) build(pick.L);
+        picked = true;
+      }
+      if (archView.user) schedule(); else fitView();
     };
     build(layoutOf('compact', Math.min(biggestOf('compact'), 5), groups.length));
     const watch = new ResizeObserver(fit);
@@ -4592,6 +4806,7 @@
         if (!c.dirty) continue;
         try { draw(c); c.dirty = false; } catch (e) { console.error('chart', e); }
       }
+      if (hoverLink && !document.querySelector('canvas:hover')) linkCursor({}, null);
     });
   }
 

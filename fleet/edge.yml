@@ -81,10 +81,15 @@ services:
     environment:
       API_URL: http://frontend:8081
 
+  relay:
+    environment:
+      API_URL: http://${CORE_IP:?}:4000
+      WEBRTC_IPS_FROM_INTERFACES: "false"
+
   agent:
     environment:
-      TIMINGS_FROM: video=http://video:9300,voice=http://voice:9300
-      HEALTH_FROM: video=http://video:7880/health,voice=http://voice:7881/health
+      TIMINGS_FROM: video=http://video:9300,voice=http://voice:9300,relay=http://relay:9300
+      HEALTH_FROM: video=http://video:7880/health,voice=http://voice:7881/health,relay=http://relay:9300/health
       COUNTS_FROM: video=http://video:7880/health,voice=http://voice:7881/health
 
 volumes:
