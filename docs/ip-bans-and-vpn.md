@@ -108,7 +108,7 @@ HTTP 403
 | `POST /api/groups/{group}/channels/{channel}/sealed` | `shield_groups.rs` `send_sealed` | `group chat` |
 | `POST /api/chat-images`, `/api/chat-videos`, `/api/chat-audio` | the `upload` handlers | `chat image upload`, `chat video upload`, `chat audio upload` |
 
-On a socket the check runs once per socket session, the first time it tries to send, and the verdict is kept on the session (`vpn::Once`), for signed-in users and guests (guests have no user id). The error frames are:
+On a socket the check runs once per socket session, the first time it tries to send, and a settled verdict is kept on the session (`vpn::Once`); a proxycheck miss is asked again on the next send, for signed-in users and guests (guests have no user id). The error frames are:
 
 ```json
 {"type":"error","error":"turn off your vpn to post. you can still read.","code":"vpn"}
@@ -187,3 +187,43 @@ The page sends it from `Attachments` (`frontend/src/infra/chat-attach.ts`): a st
 ### fail open
 
 Every failure allows: no lists yet, a list that never loaded, redis down, the guest key unreadable, proxycheck slow, failing or at the cap. The worst case is a vpn that can post, never a reader who cannot.
+
+## the stats mod tab
+
+The stats page (`api/src/monitor.html`, tab `mod`) shows and edits the whitelist, the group ip bans and the block log. Stats runs on the edge with no database, so it goes through admin the way shared-account logins do (`shared-accounts.md`): `api/src/monitor_mod.rs` forwards the signed-in account's admin token as `Authorization: Bearer <token>` to `ADMIN_ACCOUNTS_URL`, with the client's ip in `X-Forwarded-For`, and `admin/api/src/ipmod.rs` checks the token and the account's `stats_level` and reads or writes the main database on eve.
+
+```mermaid
+flowchart LR
+  page[stats page, tab mod] -->|/api/monitor/mod/*| stats[monitor_mod.rs on the edge]
+  stats -->|Bearer admin token, X-Forwarded-For| admin[ipmod.rs on eve]
+  admin -->|admin_ro reads, admin_rw writes| db[(ip_allow, group_ip_bans, ip_block_log)]
+  admin -->|PUBLISH mod:allow| redis[(redis on eve)]
+  redis --> api[api whitelist reload]
+```
+
+| stats route | admin route | level |
+|---|---|---|
+| `GET /api/monitor/mod` | `GET /api/shared/mod/summary`: active whitelist rows, live ip bans, blocks of the last 7 days by kind and provider with 24 h and 7 d counts, and the caller's `level` and `username` | view |
+| `GET /api/monitor/mod/allow` | `GET /api/shared/mod/allow`: active rows, newest first, at most 500 | view |
+| `POST /api/monitor/mod/allow {entry \| cidr \| user, note}` | `POST /api/shared/mod/allow` → `201` with the row | edit |
+| `POST /api/monitor/mod/allow/me {note}` | the same, with `cidr` set to the client ip stats saw | edit |
+| `POST /api/monitor/mod/allow/{id}/remove` | `POST /api/shared/mod/allow/{id}/remove`: sets `revoked_at` and `revoked_by`, the row is kept | edit |
+| `GET /api/monitor/mod/ip-bans?q=` | `GET /api/shared/mod/ip-bans`: group, user, hash prefix, `banned_at`, `expires_at`, `status` (`live`, `lifted`, `expired`), live first, at most 200 | view |
+| `POST /api/monitor/mod/ip-bans/{id}/lift` | `POST /api/shared/mod/ip-bans/{id}/lift`: sets `lifted_at` and `lifted_by` | edit |
+| `GET /api/monitor/mod/blocks?kind=&since=` | `GET /api/shared/mod/blocks`: `ip_block_log` rows newest first, at most 200, `since` one of `1h`, `24h`, `7d` (the default) or `30d`, `kind` an exact kind | view |
+
+- levels: `none` holds no stats session (admin answers `401`, stats ends the session); `view` reads, a write is `403 view only` (stats refuses it before asking admin, and admin checks again); `edit` reads and writes. The env login (`STATS_USER`) and GitHub sign-in hold no admin token, so they get `403 needs a stats account`.
+- whitelist input: one box takes an ip, a cidr or an account. Anything with a `.`, `:` or `/` made of hex digits is parsed as an address with the standard library: a bare ip becomes `/32` or `/128`, host bits are masked off (`203.0.113.7/24` is kept as `203.0.113.0/24`), an ipv4-mapped ipv6 is its ipv4, and ranges wider than `/16` (ipv4) or `/32` (ipv6) are refused (`400 range too wide`) so one entry can't switch the bans off. Anything else is an account: a uuid is `streamers.id`, otherwise a name (a leading `@` is dropped, it is lowercased) looked up in `streamers.name`; no such account is `404 no such user`. An active entry for the same cidr or account is `409 already allowed`. Notes are cut to 200 characters with control characters blanked.
+- lifting a row that is already lifted is `409 already lifted`; an unknown id is `404 not found`.
+- `added_by`, `revoked_by` and `lifted_by` are the shared account's username.
+- raw ips show only for whitelist rows, which were typed on purpose. Ip bans and blocks show the first 8 characters of `net_hash`, never the whole hash.
+- every write appends an admin audit line before it commits (`mod.allow.add`, `mod.allow.remove`, `mod.ip_ban.lift`, with `site: stats`, the actor, the client ip, the id and the cidr or account); if the line can't be written nothing changes (`503 audit log failed, nothing changed`).
+- writes are limited to 30 a minute per account (`adminsite:modwrites:<account id>`, `429 too many changes, wait a bit`); stats' own per-ip limiter sits in front as for every monitor route.
+- after every committed write admin publishes `mod:allow` on eve's redis (payload `allow` or `ip_ban`). Admin already has `REDIS_URL` on `stream_default`, the same redis the api uses, so no new env or secret is needed. A failed publish is only logged: the api's whitelist reload every 60 s catches up.
+- the page: a summary (whitelist, live ip bans, vpn blocks 24 h and 7 d, where vpn means any kind but `group_ip_ban`, and a kind and provider table), the whitelist with the add form (`ip` and `note` boxes, `add`, `allow my ip`) and a `remove` per row, the ip bans with a search box and a `lift` per live row, and the blocks with `since` and `kind` buttons. View accounts get the same tables with no form and no buttons. `remove` and `lift` open the `#ask` confirm; a refusal opens the `#note` notice; an empty add marks the box `aria-invalid`. The tab refreshes every 30 s.
+
+### deploy order
+
+1. The api with `0059` (the usual app deploy). It applies the migration at boot.
+2. `./scripts/deploy.sh admin` on eve: grants the tables (the `role` step in `scripts/admin.sh`, idempotent) and starts the admin with the `/api/shared/mod/*` routes.
+3. `./scripts/deploy.sh --images <tag> stats` on the edge. A stats on the old build has no mod tab; a new stats before step 2 shows `accounts are unreachable, try again` on the tab until admin is up.

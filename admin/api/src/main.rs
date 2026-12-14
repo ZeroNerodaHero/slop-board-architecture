@@ -5,6 +5,7 @@ mod blog;
 mod cap;
 mod github;
 mod group;
+mod ipmod;
 mod overview;
 mod search;
 mod shared;
@@ -244,6 +245,12 @@ pub(crate) fn router(app: App) -> Router {
         .route("/api/shared/session", post(shared::session))
         .route("/api/shared/password", post(shared::password))
         .route("/api/shared/logout", post(shared::logout))
+        .route("/api/shared/mod/summary", get(ipmod::summary))
+        .route("/api/shared/mod/allow", get(ipmod::allow_list).post(ipmod::allow_add))
+        .route("/api/shared/mod/allow/{id}/remove", post(ipmod::allow_remove))
+        .route("/api/shared/mod/ip-bans", get(ipmod::ip_bans))
+        .route("/api/shared/mod/ip-bans/{id}/lift", post(ipmod::ip_ban_lift))
+        .route("/api/shared/mod/blocks", get(ipmod::blocks))
         .route("/api/blog/{*rest}", any(blog::proxy))
         .with_state(app)
 }

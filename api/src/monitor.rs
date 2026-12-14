@@ -2451,6 +2451,16 @@ fn router(app: App) -> Router {
         .route("/api/monitor/deploys", get(deploys))
         .route("/api/monitor/me", get(me))
         .route_layer(axum::middleware::from_fn_with_state(app.github.clone(), crate::github_gate::require_reader));
+    let moderation = Router::new()
+        .route("/api/monitor/mod", get(crate::monitor_mod::summary))
+        .route("/api/monitor/mod/allow", get(crate::monitor_mod::allow_list).post(crate::monitor_mod::allow_add))
+        .route("/api/monitor/mod/allow/me", post(crate::monitor_mod::allow_me))
+        .route("/api/monitor/mod/allow/{id}/remove", post(crate::monitor_mod::allow_remove))
+        .route("/api/monitor/mod/ip-bans", get(crate::monitor_mod::ip_bans))
+        .route("/api/monitor/mod/ip-bans/{id}/lift", post(crate::monitor_mod::ip_ban_lift))
+        .route("/api/monitor/mod/blocks", get(crate::monitor_mod::blocks))
+        .route_layer(axum::middleware::from_fn_with_state(app.github.clone(), crate::github_gate::require_reader))
+        .with_state(app.gate.clone());
     let doors = Router::new()
         .route("/api/monitor/login", post(crate::monitor_gate::login))
         .route("/api/monitor/account/password", post(crate::monitor_gate::change_password))
@@ -2470,6 +2480,7 @@ fn router(app: App) -> Router {
         .route("/health", get(monitor_health))
         .merge(data)
         .with_state(app)
+        .merge(moderation)
         .merge(doors)
         .merge(github)
         .route_layer(axum::middleware::from_fn_with_state(crate::ratelimit::Local::default(), crate::ratelimit::local))
@@ -3544,6 +3555,76 @@ mod tests {
         assert_eq!(admin.logouts.load(Ordering::SeqCst), 1, "sign out ends the admin token too");
         assert!(admin.tokens.lock().unwrap().is_empty());
         assert_eq!(status_with(&c, &state, &amy).await, 401);
+    }
+
+    const MOD_READS: [&str; 4] = ["/api/monitor/mod", "/api/monitor/mod/allow", "/api/monitor/mod/ip-bans?q=pl", "/api/monitor/mod/blocks?kind=vpn&since=24h"];
+    const MOD_WRITES: [&str; 4] = ["/api/monitor/mod/allow", "/api/monitor/mod/allow/me", "/api/monitor/mod/allow/3/remove", "/api/monitor/mod/ip-bans/4/lift"];
+
+    #[tokio::test]
+    async fn the_mod_routes_go_to_admin_with_the_shared_token_and_its_level() {
+        use crate::monitor_mod::{NEEDS_ACCOUNT, VIEW_ONLY};
+        let (base, admin) = with_admin(&[("pl-eve", "pl-eve-password-1", "edit"), ("pl-fay", "pl-fay-password-1", "view")]).await;
+        let c = quick(false);
+        let post = |path: &str, cookie: &str, body: Value| c.post(format!("{base}{path}")).header("cookie", cookie).header("x-forwarded-for", "198.51.100.30").json(&body).send();
+
+        for path in MOD_READS {
+            assert_eq!(c.get(format!("{base}{path}")).send().await.unwrap().status(), 401, "{path} signed out");
+        }
+        for path in MOD_WRITES {
+            assert_eq!(c.post(format!("{base}{path}")).send().await.unwrap().status(), 401, "{path} signed out");
+        }
+        let env = session_of(&sign_in(&c, &base, "billy", "hunter2").await);
+        for path in MOD_READS {
+            assert_eq!(error_of(c.get(format!("{base}{path}")).header("cookie", &env).send().await.unwrap()).await, (403, NEEDS_ACCOUNT.to_owned()), "{path}: the env login has no admin token");
+        }
+        assert!(admin.mods.lock().unwrap().is_empty());
+
+        let fay = session_of(&sign_in(&c, &base, "pl-fay", "pl-fay-password-1").await);
+        for path in MOD_READS {
+            assert_eq!(status_with(&c, &format!("{base}{path}"), &fay).await, 200, "{path}: view reads");
+        }
+        let summary: Value = c.get(format!("{base}/api/monitor/mod")).header("cookie", &fay).send().await.unwrap().json().await.unwrap();
+        assert_eq!((summary["level"].clone(), summary["username"].clone()), (json!("view"), json!("pl-fay")));
+        let asked = admin.mods.lock().unwrap().clone();
+        let paths: Vec<String> = asked.iter().map(|m| format!("{} {} {}", m["method"].as_str().unwrap(), m["path"].as_str().unwrap(), m["query"].as_str().unwrap_or(""))).collect();
+        assert_eq!(paths[..4], ["GET summary ", "GET allow ", "GET ip-bans q=pl", "GET blocks kind=vpn&since=24h"]);
+        assert!(asked.iter().all(|m| m["by"] == "pl-fay"), "admin knew who asked from the token");
+        for path in MOD_WRITES {
+            assert_eq!(error_of(post(path, &fay, json!({ "entry": "203.0.113.7" })).await.unwrap()).await, (403, VIEW_ONLY.to_owned()), "{path}: view can't write");
+        }
+        assert_eq!(admin.mods.lock().unwrap().len(), asked.len(), "refused here, admin never asked");
+
+        let eve = session_of(&sign_in(&c, &base, "pl-eve", "pl-eve-password-1").await);
+        admin.mods.lock().unwrap().clear();
+        let res = post("/api/monitor/mod/allow", &eve, json!({ "entry": "203.0.113.0/24", "note": "office", "added_by": "someone else" })).await.unwrap();
+        assert_eq!(res.status(), 201);
+        let res = post("/api/monitor/mod/allow/me", &eve, json!({ "note": "home", "cidr": "10.0.0.0/8" })).await.unwrap();
+        assert_eq!(res.status(), 201);
+        assert_eq!(res.json::<Value>().await.unwrap()["cidr"], "198.51.100.30", "allow my ip takes the address stats saw, not the body's");
+        assert_eq!(post("/api/monitor/mod/allow/3/remove", &eve, Value::Null).await.unwrap().status(), 200);
+        assert_eq!(post("/api/monitor/mod/ip-bans/4/lift", &eve, Value::Null).await.unwrap().status(), 200);
+        let sent = admin.mods.lock().unwrap().clone();
+        assert_eq!(sent[0]["body"], json!({ "entry": "203.0.113.0/24", "note": "office" }), "only the known fields go on");
+        assert_eq!(sent[1]["body"], json!({ "cidr": "198.51.100.30", "note": "home" }));
+        assert_eq!(sent.iter().map(|m| m["path"].as_str().unwrap()).collect::<Vec<_>>(), ["allow", "allow", "allow/3/remove", "ip-bans/4/lift"]);
+        assert!(sent.iter().all(|m| m["ip"] == "198.51.100.30" && m["by"] == "pl-eve"), "the client's address goes on for the audit line");
+
+        let res = post("/api/monitor/mod/allow", &eve, json!({ "entry": "taken" })).await.unwrap();
+        assert_eq!(res.status(), 409);
+        assert_eq!(res.json::<Value>().await.unwrap(), json!({ "error": "already allowed" }), "admin's refusal comes through, trimmed to its error");
+        assert_eq!(error_of(post("/api/monitor/mod/ip-bans/404/lift", &eve, Value::Null).await.unwrap()).await, (404, "not found".to_owned()));
+        assert_eq!(c.post(format!("{base}/api/monitor/mod/allow")).header("cookie", &eve).body("not json").send().await.unwrap().status(), 400);
+        assert_eq!(c.post(format!("{base}/api/monitor/mod/allow/me")).header("cookie", &eve).body("{}").send().await.unwrap().status(), 400, "no address seen: nothing to allow");
+
+        *admin.answer.lock().unwrap() = Some(502);
+        let down = c.get(format!("{base}/api/monitor/mod")).header("cookie", &eve).send().await.unwrap();
+        assert_eq!(error_of(down).await, (503, crate::monitor_gate::UNREACHABLE.to_owned()));
+        *admin.answer.lock().unwrap() = None;
+
+        admin.level("pl-eve", "view");
+        assert_eq!(error_of(post("/api/monitor/mod/allow/3/remove", &eve, Value::Null).await.unwrap()).await, (403, VIEW_ONLY.to_owned()), "a level drop lands on the recheck");
+        admin.tokens.lock().unwrap().clear();
+        assert_eq!(status_with(&c, &format!("{base}/api/monitor/mod"), &eve).await, 401, "admin no longer holds it: signed out");
     }
 
     #[tokio::test]

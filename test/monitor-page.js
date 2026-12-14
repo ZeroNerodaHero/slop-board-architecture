@@ -124,7 +124,7 @@ async function pageSurvivesOddAnswers(browser, MON) {
     const row = (await page.textContent('table.eps tr.ep')) || '';
     expect(/no-spark-no-percentiles/.test(row), `the odd row is not in the table: "${row}"`);
     const tabs = await page.$$eval('#views button', (bs) => bs.map((b) => b.textContent));
-    expect(tabs.join('|') === 'Host|Containers|Endpoints|Calls|Deploys', `the tabs read ${tabs.join(', ')}`);
+    expect(tabs.join('|') === 'Host|Containers|Endpoints|Calls|Deploys|mod', `the tabs read ${tabs.join(', ')}`);
     await page.click('#views button[data-id="calls"]');
     await page.waitForSelector('table.eps tr.ep', { timeout: 10000 });
     await page.click('#views button[data-id="containers"]');
@@ -1041,7 +1041,132 @@ async function hoverLightsEvents(browser, MON) {
   }
 }
 
-module.exports = { pageSurvivesOddAnswers, loginGate, machineRowAndSidebar, architectureEveryMachine, deploysTab, deploysThousand, cardsStayFixed, sensorsPanel, hoverLightsEvents, archZoomPan, timingsFixture, signIn, signedIn };
+function modMocks(page, level) {
+  const sent = [];
+  const now = Date.now();
+  const at = (secs) => new Date(now - secs * 1000).toISOString();
+  const allow = [
+    { id: 3, cidr: '203.0.113.7/32', user_id: null, user: null, note: 'office', added_by: 'pl-amy', added_at: at(3600) },
+    { id: 4, cidr: null, user_id: '00000000-0000-0000-0000-000000000005', user: 'pl-bob', note: '', added_by: 'pl-amy', added_at: at(7200) },
+  ];
+  const bans = [
+    { id: 11, group: 'pl-group', user_id: '00000000-0000-0000-0000-000000000006', user: 'pl-cy', net: 'a1b2c3d4', banned_at: at(600), expires_at: at(-86400), lifted_at: null, lifted_by: null, status: 'live' },
+    { id: 12, group: 'pl-other', user_id: '00000000-0000-0000-0000-000000000007', user: 'pl-dee', net: 'e5f6a7b8', banned_at: at(9000), expires_at: at(-80000), lifted_at: at(100), lifted_by: 'pl-amy', status: 'lifted' },
+  ];
+  const blocks = [
+    { id: 21, at: at(60), kind: 'vpn', provider: 'pl-provider', route: 'signup', group: null, net: '0f0f0f0f', user_id: null, user: null },
+    { id: 22, at: at(120), kind: 'group_ip_ban', provider: null, route: 'join', group: 'pl-group', net: 'a1b2c3d4', user_id: '00000000-0000-0000-0000-000000000008', user: 'pl-eli' },
+  ];
+  return page.route(/\/api\/monitor\/mod(\/|\?|$)/, async (route) => {
+    const req = route.request();
+    const u = new URL(req.url());
+    if (req.method() === 'POST') {
+      sent.push({ path: u.pathname, body: req.postDataJSON() });
+      if (u.pathname.endsWith('/lift')) return route.fulfill({ status: 409, json: { error: 'already lifted' } });
+      return route.fulfill({ status: u.pathname.endsWith('/allow') ? 201 : 200, json: { id: 9 } });
+    }
+    sent.push({ path: `${u.pathname}${u.search}` });
+    if (u.pathname === '/api/monitor/mod') return route.fulfill({ json: { allow: 2, ip_bans: 1, blocks: [{ kind: 'vpn', provider: 'pl-provider', day: 3, week: 9 }, { kind: 'group_ip_ban', provider: null, day: 1, week: 2 }], level, username: 'pl-amy' } });
+    if (u.pathname === '/api/monitor/mod/allow') return route.fulfill({ json: { rows: allow } });
+    if (u.pathname === '/api/monitor/mod/ip-bans') {
+      const q = u.searchParams.get('q') || '';
+      return route.fulfill({ json: { rows: bans.filter((b) => !q || b.group.includes(q) || b.net.startsWith(q)), q: q || null } });
+    }
+    if (u.pathname === '/api/monitor/mod/blocks') {
+      const kind = u.searchParams.get('kind');
+      return route.fulfill({ json: { rows: blocks.filter((b) => !kind || b.kind === kind) } });
+    }
+    return route.fulfill({ status: 404, json: { error: 'not found' } });
+  }).then(() => sent);
+}
+
+async function modTab(browser, MON) {
+  const context = await signedIn(browser, MON, { viewport: { width: 1440, height: 900 } });
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  const sent = await modMocks(page, 'edit');
+  const top = (sel) => page.$eval(sel, (e) => Math.round(e.getBoundingClientRect().top));
+  try {
+    await page.goto(`${MON}/#tab=mod`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#mod-allow tbody tr[data-id="3"]', { timeout: 20000 });
+    expect(await page.isHidden('#ranges'), 'the range buttons show on the mod tab');
+    const tiles = await page.$$eval('#mod-summary .grid > div', (ds) => ds.map((d) => d.textContent));
+    expect(tiles.join('|') === 'whitelist2|live ip bans1|vpn blocks 24h3|vpn blocks 7d9', `the summary reads ${tiles.join(', ')}`);
+    const entries = await page.$$eval('#mod-allow tbody tr', (rs) => rs.map((r) => r.children[0].textContent));
+    expect(entries.join('|') === '203.0.113.7|@pl-bob', `the whitelist reads ${entries.join(', ')}`);
+    const banRow = await page.$eval('#mod-bans tbody tr[data-id="11"]', (r) => [...r.children].map((c) => c.textContent));
+    expect(banRow[0] === 'pl-group' && banRow[1] === '@pl-cy' && banRow[2] === 'a1b2c3d4' && banRow[5] === 'live' && banRow[6] === 'lift', `the ban row reads ${banRow.join(', ')}`);
+    expect(!(await page.$('#mod-bans tbody tr[data-id="12"] button')), 'a lifted ban has a lift button');
+    expect((await page.$$('#mod-blocks tbody tr')).length === 2, 'the blocks table is not two rows');
+    expect(!(await page.$('#mod [title]')), 'the mod tab uses title= instead of the page tooltips');
+    expect((await page.getAttribute('#mod-entry', 'placeholder')) === 'ip' && (await page.getAttribute('#mod-note', 'placeholder')) === 'note', 'the add form placeholders are not one word');
+    const copy = await page.$$eval('#mod h2, #mod th, #mod button, #mod .empty, #mod .grid b', (es) => es.map((e) => e.textContent).join('|'));
+    expect(copy === copy.toLowerCase(), `the mod tab has upper case copy: ${copy}`);
+
+    const bansAt = await top('#mod-bans');
+    await page.click('#mod-add-go');
+    expect((await page.getAttribute('#mod-entry', 'aria-invalid')) === 'true', 'an empty add is not marked invalid');
+    expect(!sent.some((s) => s.body), 'an empty add was sent');
+    await page.fill('#mod-entry', '198.51.100.0/24');
+    await page.fill('#mod-note', 'office');
+    await page.click('#mod-add-go');
+    await page.waitForFunction(() => document.getElementById('mod-entry').value === '', null, { timeout: 5000 });
+    const added = sent.find((s) => s.path === '/api/monitor/mod/allow' && s.body);
+    expect(added && added.body.entry === '198.51.100.0/24' && added.body.note === 'office', `the add sent ${JSON.stringify(added)}`);
+    await page.click('#mod-allow-me');
+    await page.waitForTimeout(400);
+    expect(sent.some((s) => s.path === '/api/monitor/mod/allow/me'), 'allow my ip did not post');
+
+    await page.click('#mod-allow tbody tr[data-id="3"] button');
+    await page.waitForSelector('#ask[open]', { timeout: 5000 });
+    expect((await page.textContent('#ask-text')) === 'remove 203.0.113.7?', `the confirm reads ${await page.textContent('#ask-text')}`);
+    expect((await top('#mod-bans')) === bansAt, 'the confirm moved the page');
+    expect(!sent.some((s) => s.path.endsWith('/remove')), 'remove went out before the confirm');
+    await page.click('#ask-no');
+    await page.waitForSelector('#ask:not([open])', { state: 'attached', timeout: 5000 });
+    expect(!sent.some((s) => s.path.endsWith('/remove')), 'cancel removed it');
+    await page.click('#mod-allow tbody tr[data-id="3"] button');
+    await page.click('#ask-yes');
+    await page.waitForSelector('#ask:not([open])', { state: 'attached', timeout: 5000 });
+    expect(sent.some((s) => s.path === '/api/monitor/mod/allow/3/remove'), 'the confirmed remove did not post');
+
+    await page.click('#mod-bans tbody tr[data-id="11"] button');
+    await page.waitForSelector('#ask[open]', { timeout: 5000 });
+    await page.click('#ask-yes');
+    await page.waitForSelector('#note[open]', { timeout: 5000 });
+    expect((await page.textContent('#note-text')) === 'already lifted', `the refusal reads ${await page.textContent('#note-text')}`);
+    expect((await top('#mod-bans')) === bansAt, 'the refusal moved the page');
+    await page.click('#note-ok');
+
+    await page.fill('#mod-q', 'a1b2');
+    await page.waitForFunction(() => document.querySelectorAll('#mod-bans tbody tr[data-id]').length === 1, null, { timeout: 5000 });
+    expect(sent.some((s) => s.path === '/api/monitor/mod/ip-bans?q=a1b2'), 'the search did not ask with q');
+    expect((await page.evaluate(() => document.activeElement && document.activeElement.id)) === 'mod-q', 'the search box lost focus on refresh');
+    await page.click('#mod-blocks .seg[aria-label="kind"] button[data-value="vpn"]');
+    await page.waitForFunction(() => document.querySelectorAll('#mod-blocks tbody tr').length === 1, null, { timeout: 5000 });
+    expect(sent.some((s) => s.path === '/api/monitor/mod/blocks?since=7d&kind=vpn'), 'the kind pick did not ask with kind');
+    expect(!errors.length, `page errors: ${errors.join('; ')}`);
+  } finally {
+    await context.close();
+  }
+
+  const viewer = await signedIn(browser, MON, { viewport: { width: 1440, height: 900 } });
+  const vp = await viewer.newPage();
+  await modMocks(vp, 'view');
+  try {
+    await vp.goto(`${MON}/#tab=mod`, { waitUntil: 'domcontentloaded' });
+    await vp.waitForSelector('#mod-allow tbody tr[data-id="3"]', { timeout: 20000 });
+    expect(!(await vp.$('#mod-add')), 'view sees the add form');
+    expect(!(await vp.$('#mod button.dangerb')), 'view sees remove or lift');
+    expect((await vp.$$('#mod-blocks tbody tr')).length === 2, 'view does not see the blocks');
+  } finally {
+    await viewer.close();
+  }
+  return 'the mod tab shows the summary, whitelist, ip bans and blocks; edit adds, removes and lifts through a confirm and a notice without moving the page, search and filters ask admin; view is read-only';
+}
+
+module.exports = { modTab, pageSurvivesOddAnswers, loginGate, machineRowAndSidebar, architectureEveryMachine, deploysTab, deploysThousand, cardsStayFixed, sensorsPanel, hoverLightsEvents, archZoomPan, timingsFixture, signIn, signedIn };
 
 if (require.main === module) {
   (async () => {
@@ -1049,7 +1174,7 @@ if (require.main === module) {
     const opts = process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: process.env.BROWSER_CHANNEL || 'chrome' };
     const browser = await chromium.launch({ ...opts, headless: true });
     try {
-      for (const t of [loginGate, machineRowAndSidebar, deploysTab, deploysThousand, cardsStayFixed, sensorsPanel, hoverLightsEvents, archZoomPan, pageSurvivesOddAnswers]) {
+      for (const t of [loginGate, machineRowAndSidebar, deploysTab, deploysThousand, cardsStayFixed, sensorsPanel, hoverLightsEvents, archZoomPan, pageSurvivesOddAnswers, modTab]) {
         try {
           console.log(`PASS  ${await t(browser, MON)}`);
         } catch (e) {

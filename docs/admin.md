@@ -138,6 +138,9 @@ statement timeout, and `SELECT` on only these columns:
 
 No password hashes, login tokens, oauth tokens, stream keys or urls, message or dm text.
 
+Since `0059`, `admin_ro` also reads all of `group_ip_bans`, `ip_allow`, `ip_block_log` and
+`account_nets` for the stats mod tab. Of the hashes it shows only the first 8 characters.
+
 ## what it writes
 
 Only `streamers.groups_cap`, the most groups one login may own (migration `0037-groups-cap`, 1 to 100,
@@ -150,11 +153,29 @@ for `groups_per_owner` in `/api/groups/explore`.
 - writes go through `admin_rw`, which holds only `SELECT (id)` and `UPDATE (groups_cap)` on
   `streamers`. Nothing else: group memberships are still read-only, with no add, remove or roles routes.
 
+### the stats mod section
+
+For the stats page's `mod` tab admin also writes the whitelist and lifts group ip bans, through
+`admin_rw`'s `0059` grants (`SELECT`, `INSERT`, `UPDATE` on `ip_allow` and its sequence;
+`SELECT (id, group_name, user_id, lifted_at)` and `UPDATE (lifted_at, lifted_by)` on
+`group_ip_bans`). The routes are `/api/shared/mod/*` (`admin/api/src/ipmod.rs`), called only by
+stats with a shared account's bearer token; the account's stats level decides (`view` reads,
+`edit` writes). Each write appends an audit line before it commits (`mod.allow.add`,
+`mod.allow.remove`, `mod.ip_ban.lift`), counts against 30 writes a minute per account, and then
+publishes `mod:allow` on redis so the api reloads its whitelist at once (its 60 s reload covers a
+lost message). There is no mod page on the admin site itself. Details: `ip-bans-and-vpn.md`,
+"the stats mod tab"; the shared token: `shared-accounts.md`, "mod (stats)".
+
+Deploy order: the api with `0059` first, then `./scripts/deploy.sh admin` on eve (grants and the
+new routes), then `./scripts/deploy.sh --images <tag> stats` on the edge.
+
 ### the admin log
 
 `/var/lib/admin-audit/actions.jsonl` in the `admin_admin-audit` docker volume. Each cap change appends
 `{"action": "groups_cap.set", "actor", "ip", "target_id", "target_name", "from", "to"}`; the user page
 shows the newest 20 lines about the user, the older `group.add` / `group.remove` lines included.
+The stats mod tab's writes append `mod.allow.add`, `mod.allow.remove` and `mod.ip_ban.lift` with
+`site: "stats"`.
 
 ## look
 

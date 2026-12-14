@@ -120,6 +120,41 @@ impl Accounts {
     }
 }
 
+#[derive(Debug)]
+pub(crate) enum Relayed {
+    Answer(StatusCode, Value),
+    Down,
+}
+
+impl Accounts {
+    pub(crate) async fn relay(&self, method: reqwest::Method, path: &str, token: &str, query: &[(&str, String)], body: Option<Value>, ip: &str) -> Relayed {
+        let mut req = self.http.request(method, format!("{}{path}", self.base)).bearer_auth(token).header("x-forwarded-for", ip);
+        if !query.is_empty() {
+            req = req.query(query);
+        }
+        if let Some(body) = body {
+            req = req.json(&body);
+        }
+        let res = match req.send().await {
+            Ok(res) => res,
+            Err(e) => {
+                log::warn!("accounts at {}: {e}", self.base);
+                return Relayed::Down;
+            }
+        };
+        let status = res.status().as_u16();
+        let body: Value = res.json().await.unwrap_or(Value::Null);
+        match status {
+            200..=299 => Relayed::Answer(StatusCode::from_u16(status).unwrap_or(StatusCode::OK), body),
+            400 | 401 | 403 | 404 | 409 | 429 => Relayed::Answer(StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_REQUEST), json!({ "error": said(&body, "error") })),
+            _ => {
+                log::warn!("accounts at {} answered {status} for {path}", self.base);
+                Relayed::Down
+            }
+        }
+    }
+}
+
 pub(crate) fn accounts_url(raw: Option<String>) -> Option<String> {
     match raw.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty()) {
         None => Some(DEFAULT_ACCOUNTS_URL.to_owned()),
@@ -257,6 +292,13 @@ impl Gate {
         }
     }
 
+    pub(crate) fn account(&self, headers: &HeaderMap, now: Instant) -> Option<(String, String, Level)> {
+        match self.who(&token(headers)?, now)? {
+            Who::Account { token, username, level, .. } => Some((token, username, level)),
+            Who::Env => None,
+        }
+    }
+
     pub(crate) fn close(&self, token: &str) -> Option<Who> {
         self.held().remove(&digest(token)).map(|h| h.who)
     }
@@ -336,7 +378,7 @@ pub(crate) fn refuse(code: StatusCode, why: &str) -> Response {
     (code, Json(json!({ "error": why }))).into_response()
 }
 
-fn client_ip(req: &Request) -> String {
+pub(crate) fn client_ip(req: &Request) -> String {
     crate::ratelimit::forwarded_ip(req.headers())
         .or_else(|| req.extensions().get::<ConnectInfo<SocketAddr>>().map(|c| c.0.ip().to_string()))
         .unwrap_or_else(|| "?".into())
@@ -549,6 +591,7 @@ pub(crate) mod tests {
         pub(crate) forwarded: Arc<Mutex<Vec<String>>>,
         pub(crate) answer: Arc<Mutex<Option<u16>>>,
         pub(crate) logouts: Arc<AtomicUsize>,
+        pub(crate) mods: Arc<Mutex<Vec<Value>>>,
     }
 
     impl Admin {
@@ -581,7 +624,7 @@ pub(crate) mod tests {
     }
 
     pub(crate) async fn mock_admin(admin: Admin) -> String {
-        let (a, b, c, d) = (admin.clone(), admin.clone(), admin.clone(), admin.clone());
+        let (a, b, c, d, e) = (admin.clone(), admin.clone(), admin.clone(), admin.clone(), admin.clone());
         let app = Router::new()
             .route(
                 "/api/shared/login",
@@ -649,6 +692,35 @@ pub(crate) mod tests {
                         d.logouts.fetch_add(1, Ordering::SeqCst);
                         d.tokens.lock().unwrap().remove(v["token"].as_str().unwrap_or(""));
                         StatusCode::NO_CONTENT
+                    }
+                }),
+            )
+            .route(
+                "/api/shared/mod/{*rest}",
+                axum::routing::any(move |method: axum::http::Method, axum::extract::Path(rest): axum::extract::Path<String>, axum::extract::RawQuery(query): axum::extract::RawQuery, headers: HeaderMap, body: axum::body::Bytes| {
+                    let e = e.clone();
+                    async move {
+                        if let Some(r) = e.forced() {
+                            return r;
+                        }
+                        let bearer = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer ")).unwrap_or("");
+                        let Some((name, level)) = e.holder(bearer) else {
+                            return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "signed out", "need": "login" }))).into_response();
+                        };
+                        let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+                        let ip = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()).unwrap_or("").to_owned();
+                        e.mods.lock().unwrap().push(json!({ "method": method.as_str(), "path": rest, "query": query, "body": body, "by": name, "ip": ip }));
+                        if method == axum::http::Method::POST && level != "edit" {
+                            return (StatusCode::FORBIDDEN, Json(json!({ "error": "view only", "need": "edit" }))).into_response();
+                        }
+                        match (method.as_str(), rest.as_str()) {
+                            ("GET", "summary") => Json(json!({ "allow": 1, "ip_bans": 2, "blocks": [], "level": level, "username": name })).into_response(),
+                            ("POST", "allow") if body["entry"] == "taken" => (StatusCode::CONFLICT, Json(json!({ "error": "already allowed", "need": "entry", "secret": "x" }))).into_response(),
+                            ("POST", "allow") => (StatusCode::CREATED, Json(json!({ "id": 9, "cidr": body["cidr"], "added_by": name }))).into_response(),
+                            ("POST", p) if p.ends_with("/lift") && p.starts_with("ip-bans/404") => (StatusCode::NOT_FOUND, Json(json!({ "error": "not found", "need": "id" }))).into_response(),
+                            ("POST", _) => Json(json!({ "ok": true })).into_response(),
+                            _ => Json(json!({ "rows": [], "query": query })).into_response(),
+                        }
                     }
                 }),
             );
