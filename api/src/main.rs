@@ -6,6 +6,7 @@ mod agent;
 mod analytics;
 mod architecture;
 mod auth;
+mod automod;
 mod cf_purge;
 mod csp_report;
 mod chat;
@@ -25,6 +26,7 @@ mod fleet_gate;
 mod fleet_sign;
 mod fleet_ui;
 mod follows;
+mod group_automod;
 mod group_mod;
 mod groups;
 mod guests;
@@ -34,6 +36,7 @@ mod machine;
 mod janny;
 mod media;
 mod mentions;
+mod mod_pages;
 mod multichat;
 mod node_ctl;
 mod schema;
@@ -44,6 +47,7 @@ mod monitor;
 mod monitor_gate;
 mod notify;
 mod pages_scan;
+mod sensors;
 mod og;
 mod share;
 mod shield;
@@ -920,6 +924,7 @@ fn routes(state: AppState) -> Router {
         .merge(trending::routes())
         .merge(groups::routes())
         .merge(group_mod::routes())
+        .merge(group_automod::routes())
         .merge(pins::routes())
         .merge(follows::routes())
         .merge(dms::routes())

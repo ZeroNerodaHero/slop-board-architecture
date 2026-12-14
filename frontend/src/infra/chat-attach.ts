@@ -151,11 +151,25 @@ export class Attachments {
     );
   }
 
+  retryPicture(key: string) {
+    const picture = this.pictures().find((p) => p.key === key);
+    if (!picture || picture.status !== 'error') return;
+    this.patchPicture(key, { status: 'uploading', error: undefined, sent: 0, fullAt: undefined });
+    this.startUpload(key);
+  }
+
   addVideo(file: File, many = false) {
     if (this.video() || many) this.notice('one video at a time');
     if (this.video()) return;
     const clip: PendingClip = { key: crypto.randomUUID(), file, previewUrl: URL.createObjectURL(file), status: 'uploading', progress: 0 };
     store.set(this.videoAtom, clip);
+    this.startVideo(clip.key);
+  }
+
+  retryVideo() {
+    const clip = this.video();
+    if (!clip || clip.status !== 'error') return;
+    this.patchVideo(clip.key, { status: 'uploading', error: undefined, progress: 0 });
     this.startVideo(clip.key);
   }
 
@@ -256,10 +270,12 @@ export class Attachments {
     if (sealing) {
       this.track(
         key,
-        sealing.picture(picture.file, (sent) => this.sentPicture(key, sent)).then(
-          (sealed) => this.patchPicture(key, { status: 'ready', sealed, error: undefined, sent: 1 }),
-          (err: unknown) => this.patchPicture(key, { status: 'error', error: wordsOf(messageOf(err)) })
-        )
+        sealing
+          .picture(picture.file, (sent) => this.sentPicture(key, sent))
+          .then(
+            (sealed) => this.patchPicture(key, { status: 'ready', sealed, error: undefined, sent: 1 }),
+            (err: unknown) => this.patchPicture(key, { status: 'error', error: wordsOf(messageOf(err)) })
+          )
       );
       return;
     }
@@ -285,10 +301,12 @@ export class Attachments {
     if (sealing) {
       this.track(
         key,
-        sealing.video(clip.file, (progress) => this.patchVideo(key, { progress })).then(
-          (sealed) => this.patchVideo(key, { status: 'ready', sealed, progress: 1, error: undefined }),
-          (err: unknown) => this.patchVideo(key, { status: 'error', error: wordsOf(messageOf(err)) })
-        )
+        sealing
+          .video(clip.file, (progress) => this.patchVideo(key, { progress }))
+          .then(
+            (sealed) => this.patchVideo(key, { status: 'ready', sealed, progress: 1, error: undefined }),
+            (err: unknown) => this.patchVideo(key, { status: 'error', error: wordsOf(messageOf(err)) })
+          )
       );
       return;
     }
@@ -310,10 +328,12 @@ export class Attachments {
     if (sealing) {
       this.track(
         key,
-        sealing.voice(voice.blob, voice.durationMs, voice.peaks, (progress) => this.patchVoice(key, { progress })).then(
-          (sealed) => this.patchVoice(key, { status: 'ready', sealed, progress: 1, error: undefined }),
-          (err: unknown) => this.patchVoice(key, { status: 'error', error: messageOf(err) })
-        )
+        sealing
+          .voice(voice.blob, voice.durationMs, voice.peaks, (progress) => this.patchVoice(key, { progress }))
+          .then(
+            (sealed) => this.patchVoice(key, { status: 'ready', sealed, progress: 1, error: undefined }),
+            (err: unknown) => this.patchVoice(key, { status: 'error', error: messageOf(err) })
+          )
       );
       return;
     }

@@ -750,8 +750,12 @@ pub(crate) async fn remove(db: &PgPool, user: Uuid, group: &str) -> Result<(bool
 }
 
 pub(crate) async fn tell_rotate(s: &AppState, group: &str, reason: &str, since: Option<i64>) {
+    tell_rotate_on(&mut s.redis.clone(), group, reason, since).await;
+}
+
+pub(crate) async fn tell_rotate_on(r: &mut crate::timings::Redis, group: &str, reason: &str, since: Option<i64>) {
     if let Some(since) = since {
-        groups::tell(s, group, "rotate", json!({ "reason": reason, "since": since })).await;
+        crate::presence::publish_group(r, group, "rotate", &json!({ "reason": reason, "since": since })).await;
         log::info!("{group}: keys rotate after a {reason}");
     }
 }

@@ -6,7 +6,7 @@ import { shieldBusyAtom, shieldErrorAtom, unlockShield } from '@/infra/atoms/shi
 import { fillWords, isWord, pastedWords, validate, WORDS } from '@/infra/shield/phrase';
 import { store } from '@/infra/store';
 import { Button } from '@/shared-components/Button';
-import { INPUT } from '@/shared-components/input';
+import { INPUT, PREFIX_TAG, PREFIX_TONE } from '@/shared-components/input';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
@@ -14,8 +14,8 @@ const CELL = cn(
   INPUT.replace('rounded-control', 'rounded-r-control'),
   'h-9 min-w-[calc(8ch_+_1.25rem_+_1px)] flex-1 border-l-0 px-2.5 font-code text-sm font-semibold transition-colors duration-200 placeholder:font-sans placeholder:font-normal placeholder:text-textTertiary placeholder:opacity-60 max-md:min-h-9'
 );
-const BADGE = 'flex w-7 shrink-0 items-center justify-center rounded-l-control font-code text-xs font-bold tabular-nums transition-colors duration-200';
-const BADGE_TONE = { empty: 'bg-backgroundTertiary text-textTertiary', filled: 'bg-primaryBlue text-background', bad: 'bg-decrease text-background' } as const;
+const BADGE = cn(PREFIX_TAG, 'w-7 rounded-l-control tabular-nums');
+const BADGE_TONE = PREFIX_TONE;
 const SQUARE = 'flex h-10 shrink-0 items-center justify-center px-0 max-md:h-11';
 const EMPTY = Array.from({ length: WORDS }, () => '');
 

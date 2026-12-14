@@ -82,6 +82,21 @@ api answers the `<title>`, description, Open Graph and Twitter tags:
 - `/watch/<name>` stays the api's own page (`profile.rs`), with the same tags from `share::watch_head`:
   the live thumbnail when live, else `/api/og/watch/<name>.png`. The description is the status line
   alone (the bio, the offline note, or `online, not live` and the like), with no call to action.
+- `/about-me/<name>`: the picture alone. The head is `<title>`, canonical, `og:type`, `og:url`, `og:image`
+  (`/api/og/about/<name>.png?v=<hash of the name, avatar and offline picture>`) with its width and height,
+  `twitter:card summary_large_image` and `twitter:image`; no `og:title`, `og:description`, `og:site_name`,
+  `twitter:title`, `twitter:description` or description, so Discord draws the image with no words (Discord
+  only reads `<title>` together with `<meta name="description">`, so the tab title alone adds none). The card is a picture of the
+  published page (`api/src/share/about.rs`): the page colour `#0f1115` with the primary glow at the top, the grid
+  1152 px wide (24 px in from each side, square cells, gap 8, or 4 at 32 columns) drawn from the layout json in
+  view mode, block shape, dark theme, cut at 630 px; then a 0 to 70% black fade over the bottom 160 px with the
+  profile picture as a 72 px circle (4 px ring in the page colour) 40 px in from the left and the foot, and the name
+  in Geist Bold 44 px, white, 16 px to its right. Only the pictures of blocks that reach the card are read from s3.
+  `?v=` is a hash of the published layout (columns and blocks) and the avatar, so a publish refreshes the embed;
+  the png is kept in memory under that hash. With nothing published (no blocks left once blank ones are dropped)
+  the card is the centred one: the offline picture full bleed, else `#0f1115`, a black fade from 0 to 55% over the
+  bottom 40%, the profile picture (else the generated face) as a 280 px circle at y 280 with a 6 px ring, and the name
+  in Geist Bold 64 px centred 56 px above the foot.
 - anything else: the site card, `/api/og/site.png`.
 
 Every value is HTML-escaped, and `[ ] { }` too, because caddy runs the included head as a template.

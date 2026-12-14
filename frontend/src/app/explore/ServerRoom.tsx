@@ -9,6 +9,7 @@ import {
   RiEmotionLine,
   RiErrorWarningLine,
   RiEyeOffLine,
+  RiFilterOffLine,
   RiForbidLine,
   RiGlobalLine,
   RiGroupLine,
@@ -25,6 +26,8 @@ import {
   RiPushpinFill,
   RiPushpinLine,
   RiRefreshLine,
+  RiRobot2Line,
+  RiSearchLine,
   RiSettings3Line,
   RiShieldCheckLine,
   RiShieldStarLine,
@@ -58,7 +61,10 @@ import {
 import { createPortal } from 'react-dom';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 
+import { AutomodSection } from '@/app/explore/AutomodSection';
 import { EmotesSection } from '@/app/explore/EmotesSection';
+import { clockShape, clockWords, dayWords, secondsLeft, withFirst } from '@/app/explore/mod-lists';
+import { CARD_ACTION, clearOnEscape, ListBox, ModCard, ModField, nameMatch, useClock, useModEvents, usePaged, useSlashFocus } from '@/app/explore/ModLists';
 import { type Drill, drillIn, drillOut } from '@/app/explore/role-drill';
 import { NSFW_TIP, nsfwLock, privacyToggle } from '@/app/explore/group-privacy';
 import { PinSheet, PinSheetButton } from '@/app/explore/PinSheet';
@@ -70,6 +76,7 @@ import {
   type Channel,
   CHANNEL_CAP,
   type ChannelKind,
+  type GroupBan,
   groupBanner,
   groupImage,
   type GroupMember,
@@ -80,6 +87,7 @@ import {
   isVoice,
   messageOf,
   type GroupRoom,
+  type Page,
   type PinnedLine,
   type RolePerms,
   VOICE_CHANNEL_CAP
@@ -127,7 +135,7 @@ import { clickInput, type Upload, useUpload } from '@/infra/upload';
 import { useTabTitle } from '@/infra/use-tab-title';
 import { drawerPlace, voiceAfterRename } from '@/infra/voice-call';
 import { Badge } from '@/shared-components/Badge';
-import { Button, buttonClassName, PRESS } from '@/shared-components/Button';
+import { Button, PRESS } from '@/shared-components/Button';
 import { type ChatSearch, SearchField, SearchFilters, useChatSearch } from '@/shared-components/ChatSearch';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { GroupShieldSection } from '@/shared-components/shield/GroupShieldSection';
@@ -151,6 +159,7 @@ import { ChatImages, ChatPanel } from '@/shared-components/ChatPanel';
 import { ChatAudioPlayer } from '@/shared-components/ChatAudioPlayer';
 import { LinkEmbed } from '@/shared-components/LinkEmbed';
 import { TextNotice } from '@/shared-components/NoticeDialog';
+import { PrefixField } from '@/shared-components/PrefixField';
 import { ChatVideoPlayer } from '@/shared-components/ChatVideoPlayer';
 import { MediaGallery } from '@/shared-components/MediaGallery';
 import { PageFrame } from '@/shared-components/PageFrame';
@@ -175,7 +184,7 @@ import { useHeardUid, VoiceLevel } from '@/shared-components/VoiceLevel';
 import { TypeToConfirm } from '@/shared-components/TypeToConfirm';
 import { LabeledSwitch } from '@/shared-components/LabeledSwitch';
 import { VisibilityToggle } from '@/shared-components/VisibilityToggle';
-import { Field, SECTION_TITLE, Section } from '@/shared-components/user-modal/parts';
+import { SECTION_TITLE, Section } from '@/shared-components/user-modal/parts';
 import { cn } from '@/utils/cn';
 import { compactCount } from '@/utils/count';
 
@@ -237,8 +246,11 @@ const POWERS: { key: keyof RolePerms; label: string; description: string; Icon: 
   },
   { key: 'kick', label: 'kick', description: 'kick members and time them out', Icon: RiUserUnfollowLine },
   { key: 'ban', label: 'ban', description: 'ban and unban members', Icon: RiForbidLine },
-  { key: 'emotes', label: 'emotes', description: "upload, rename and delete the group's custom emotes", Icon: RiEmotionLine }
+  { key: 'emotes', label: 'emotes', description: "upload, rename and delete the group's custom emotes", Icon: RiEmotionLine },
+  { key: 'filter', label: 'bypass filter', description: 'skip the chat filter', Icon: RiFilterOffLine }
 ];
+
+const MANAGE_POWERS = POWERS.filter((power) => power.key !== 'filter');
 
 function powerTip(power: (typeof POWERS)[number]): string {
   return `${power.label}: ${power.description}`;
@@ -308,7 +320,7 @@ function PowerTile({
   );
 }
 
-const TILE_SPAN = POWERS.map(() => 'col-span-2 md:col-span-1');
+const TILE_SPAN = POWERS.map((power) => (power.key === 'filter' ? 'col-span-6' : 'col-span-2 md:col-span-1'));
 
 function roleInk(color: string): string {
   return color.toLowerCase() === '#f2cc60' ? `light-dark(color-mix(in srgb, ${color} 58%, black), ${color})` : color;
@@ -320,7 +332,8 @@ const NO_PERMS: RolePerms = {
   channels: false,
   kick: false,
   ban: false,
-  emotes: false
+  emotes: false,
+  filter: false
 };
 
 const COOLDOWNS = [0, 5, 15, 30, 60, 300];
@@ -345,13 +358,7 @@ const EXTENDS: { key: string; label: string }[] = [
 
 const TIMEOUT_MAX_SECS = 7 * 86400;
 
-function leftWords(unix: number, now: number): string {
-  const secs = Math.max(0, Math.ceil(unix - now / 1000));
-  if (secs < 60) return `${secs}s left`;
-  if (secs < 3600) return `${Math.ceil(secs / 60)}m left`;
-  if (secs < 86400) return `${Math.floor(secs / 3600)}h ${Math.floor((secs % 3600) / 60)}m left`;
-  return `${Math.floor(secs / 86400)}d ${Math.floor((secs % 86400) / 3600)}h left`;
-}
+const NAME_MENU = 'block max-w-full truncate rounded-control text-left hover:underline focus-visible:underline';
 
 function timedOut(member: GroupMember): boolean {
   return (member.timeout ?? 0) * 1000 > Date.now();
@@ -368,7 +375,7 @@ function reaches(room: GroupRoom, perms: RolePerms): boolean {
 }
 
 function manages(room: GroupRoom): boolean {
-  return room.owner || POWERS.some((power) => power.key !== 'emotes' && room.perms[power.key]);
+  return room.owner || MANAGE_POWERS.some((power) => power.key !== 'emotes' && room.perms[power.key]);
 }
 
 function ownerRoleOf(room: GroupRoom): string {
@@ -418,10 +425,12 @@ function HoverMenu({
   const menu = useRef<HTMLUListElement | null>(null);
   const closing = useRef<ReturnType<typeof setTimeout> | null>(null);
   const focusFirst = useRef(false);
+  const shownAt = useRef(0);
 
   const show = () => {
     if (closing.current) clearTimeout(closing.current);
     closing.current = null;
+    if (!open) shownAt.current = performance.now();
     setHost(plus.current?.closest<HTMLElement>('dialog:modal') ?? document.body);
     setOpen(true);
   };
@@ -496,7 +505,7 @@ function HoverMenu({
         }}
         onPointerLeave={hide}
         onClick={() => {
-          if (open) return close();
+          if (open && performance.now() - shownAt.current > 500) return close();
           focusFirst.current = true;
           show();
         }}
@@ -1066,7 +1075,7 @@ export function ServerPage({ server }: { server: string }) {
 
   if (askedManage !== manageTaken && (roomHere || !askedManage)) {
     setManageTaken(askedManage);
-    if (askedManage && roomHere && (roomHere.owner || POWERS.some((item) => roomHere.perms[item.key]) || managesChannels(roomHere) || roomHere.shield?.keeper))
+    if (askedManage && roomHere && (roomHere.owner || MANAGE_POWERS.some((item) => roomHere.perms[item.key]) || managesChannels(roomHere) || roomHere.shield?.keeper))
       setManaging(true);
   }
 
@@ -1104,7 +1113,7 @@ export function ServerPage({ server }: { server: string }) {
 
   if (!room) {
     return (
-      <PageFrame wide fluid title={server || 'group'} titleId={titleId}>
+      <PageFrame wide fluid shell title={server || 'group'} titleId={titleId}>
         {error ? <p className="text-textSecondary">{error === 'no such group' ? 'no such group.' : error}</p> : <RoomSkeleton gridRef={roomRef} />}
       </PageFrame>
     );
@@ -1170,7 +1179,7 @@ export function ServerPage({ server }: { server: string }) {
   const banner = groupBanner(server, room.banner, 'wide');
   const mine = room.mine;
   const noChannel = !found;
-  const power = room.owner || POWERS.some((item) => room.perms[item.key]);
+  const power = room.owner || MANAGE_POWERS.some((item) => room.perms[item.key]);
   const awaitingKeys = keys?.group === server && keys.state === 'awaiting';
   const canManage = power || managesChannels(room) || !!room.shield?.keeper;
   const lastMember = mine && room.members <= 1;
@@ -1398,6 +1407,7 @@ export function ServerPage({ server }: { server: string }) {
     <PageFrame
       wide
       fluid
+      shell
       fill={mobile}
       titleId={titleId}
       mobileTitle={noChannel ? undefined : mobileTitle}
@@ -1638,9 +1648,9 @@ function ChannelList({
 }
 
 function channelNameFault(clean: string, channels: Channel[]): string {
-  if (!isValidName(clean)) return '';
-  if (RESERVED.has(clean)) return `${clean} is a reserved word.`;
-  if (channels.some((item) => item.name === clean)) return `there is a #${clean} already.`;
+  if (!isValidName(clean)) return 'bad name: use letters, digits, _ and -';
+  if (RESERVED.has(clean)) return `reserved name: #${clean} is a reserved word`;
+  if (channels.some((item) => item.name === clean)) return `name taken: there is a #${clean} already`;
   return '';
 }
 
@@ -1669,7 +1679,7 @@ function ChannelDialog({
   const fault = channelNameFault(clean, editing ? channels.filter((item) => item.name !== base.name && item.name !== editing.name) : channels);
   const renamed = editing !== undefined && clean !== base.name;
   const reworded = editing !== undefined && about.trim() !== base.about;
-  const ok = isValidName(clean) && fault === '' && (!editing || renamed || reworded);
+  const ok = clean !== '' && (!editing || renamed || reworded);
   const voice = editing ? isVoice(editing) : kind === 'voice';
   const id = editing ? 'channel-edit' : voice ? 'voice-make' : 'channel-make';
   const submitRef = useSaveShortcut({ dirty: renamed || reworded, busy: sending, enabled: editing !== undefined, press: false, save: saveEdit });
@@ -1689,6 +1699,10 @@ function ChannelDialog({
 
   async function saveEdit(): Promise<boolean> {
     if (!editing || !ok || sending) return false;
+    if (fault) {
+      setStatus(fault);
+      return false;
+    }
     setSending(true);
     setStatus('');
     try {
@@ -1706,6 +1720,10 @@ function ChannelDialog({
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (!ok || sending) return;
+    if (fault) {
+      setStatus(fault);
+      return;
+    }
     if (editing) {
       if (await saveEdit()) close();
       return;
@@ -1753,43 +1771,36 @@ function ChannelDialog({
             {editing ? `edit ${voice ? '' : '#'}${base.name}` : voice ? 'add a voice channel' : 'add a channel'}
           </h2>
         </div>
-        <Field id={`${id}-name`} label="name" hint={fault || 'letters, digits, _ and -. up to 32.'}>
-          <div className="relative">
-            <span aria-hidden className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-textTertiary">
-              {voice ? <RiVolumeUpLine size={14} className="block" /> : '#'}
-            </span>
-            <input
-              id={`${id}-name`}
-              value={name}
-              onChange={(e) =>
-                setName(
-                  e.target.value
-                    .toLowerCase()
-                    .replace(/[^a-z0-9_-]/g, '')
-                    .slice(0, 32)
-                )
-              }
-              maxLength={32}
-              autoComplete="off"
-              autoCapitalize="off"
-              spellCheck={false}
-              aria-describedby={`${id}-name-hint`}
-              aria-invalid={fault !== '' || undefined}
-              className={cn(INPUT, voice ? 'pl-8' : 'pl-7')}
-            />
-          </div>
-        </Field>
-        <Field id={`${id}-about`} label="about" hint={`optional. up to ${ABOUT_CAP} characters.`}>
-          <input
+        <div className="flex flex-col gap-2">
+          <PrefixField
+            id={`${id}-name`}
+            prefix="name"
+            lead={voice ? <RiVolumeUpLine size={14} className="block" /> : '#'}
+            value={name}
+            onChange={(e) =>
+              setName(
+                e.target.value
+                  .toLowerCase()
+                  .replace(/[^a-z0-9_-]/g, '')
+                  .slice(0, 32)
+              )
+            }
+            maxLength={32}
+            placeholder="letters, digits, _ and -"
+            autoComplete="off"
+            autoCapitalize="off"
+            spellCheck={false}
+          />
+          <PrefixField
             id={`${id}-about`}
+            prefix="about"
             value={about}
             onChange={(e) => setAbout(e.target.value)}
             maxLength={ABOUT_CAP}
+            placeholder="optional"
             autoComplete="off"
-            aria-describedby={`${id}-about-hint`}
-            className={INPUT}
           />
-        </Field>
+        </div>
         <TextNotice id={`${id}-status`} text={status} onClose={() => setStatus('')} />
         <div className="flex items-center justify-end gap-3">
           <button type="button" className="text-sm text-textTertiary" onClick={close}>
@@ -2222,7 +2233,7 @@ interface ManageProps {
   run: Run;
 }
 
-type ManageTab = 'about' | 'channels' | 'roles' | 'emotes' | 'members' | 'requests' | 'invites' | 'timeouts' | 'bans';
+type ManageTab = 'about' | 'channels' | 'roles' | 'emotes' | 'members' | 'requests' | 'invites' | 'timeouts' | 'bans' | 'automod';
 
 const MANAGE_TABS: {
   id: ManageTab;
@@ -2262,37 +2273,44 @@ const MANAGE_TABS: {
   {
     id: 'members',
     label: 'members',
-    group: 'members',
+    group: 'group',
     icon: <RiGroupLine aria-hidden size={18} />,
     shown: (room) => manages(room)
   },
   {
     id: 'requests',
     label: 'requests',
-    group: 'members',
+    group: 'group',
     icon: <RiUserAddLine aria-hidden size={18} />,
     shown: (room) => !!room.shield?.keeper
   },
   {
     id: 'invites',
     label: 'invites',
-    group: 'members',
+    group: 'group',
     icon: <RiLinksLine aria-hidden size={18} />,
     shown: (room) => !!room.shield?.keeper
   },
   {
     id: 'timeouts',
     label: 'timeouts',
-    group: 'members',
+    group: 'mod',
     icon: <RiTimerLine aria-hidden size={18} />,
     shown: (room) => room.perms.kick
   },
   {
     id: 'bans',
     label: 'bans',
-    group: 'members',
+    group: 'mod',
     icon: <RiForbidLine aria-hidden size={18} />,
     shown: (room) => room.perms.ban
+  },
+  {
+    id: 'automod',
+    label: 'filter',
+    group: 'mod',
+    icon: <RiRobot2Line aria-hidden size={18} />,
+    shown: (room) => room.perms.kick || room.perms.ban
   }
 ];
 
@@ -2479,7 +2497,7 @@ function ManageDialog({ server, channel, room, me, onClose }: { server: string; 
             tabIndex={-1}
             className="min-w-0 border-l-4 border-primaryBlue pl-3 pr-12 text-xl font-semibold leading-tight outline-none [div:not(:empty)+&]:sr-only"
           >
-            {tab ?? 'manage'} <span className="font-normal text-textTertiary">· {words.title}</span>
+            {tabs.find((item) => item.id === tab)?.label ?? 'manage'} <span className="font-normal text-textTertiary">· {words.title}</span>
           </h2>
           <p id="group-manage-error" aria-live="polite" className="min-h-[1.5em] pt-3 text-sm text-decrease">
             {error}
@@ -2503,6 +2521,7 @@ function ManageDialog({ server, channel, room, me, onClose }: { server: string; 
             {tab === 'invites' && <InvitesSection server={server} run={run} />}
             {tab === 'timeouts' && <TimeoutsSection server={server} room={room} run={run} />}
             {tab === 'bans' && <BansSection server={server} room={room} run={run} />}
+            {tab === 'automod' && <AutomodSection server={server} />}
           </div>
         </div>
       </div>
@@ -2910,6 +2929,9 @@ function NsfwTip() {
   );
 }
 
+const MEMBER_ACT =
+  'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-control border border-primaryStroke text-textTertiary transition-[color,border-color,transform] duration-100 hover:border-secondaryStroke hover:text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-primaryBlue active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100';
+
 function MembersSection({ server, room, me, run }: ManageProps & { me: string | null }) {
   const [handing, setHanding] = useState<string | null>(null);
   const members = room.roster ?? [];
@@ -2953,92 +2975,143 @@ function MembersSection({ server, room, me, run }: ManageProps & { me: string | 
           const removable = member.name !== me && (!member.owner || (room.owner && owners > 1));
           const handable = room.owner && !member.owner && member.name !== me;
           const quiet = timedOut(member);
-          const acts = handable || (removable && (room.perms.kick || room.perms.ban || (room.owner && member.owner)));
+          const kickable = room.perms.kick && removable;
+          const bannable = room.perms.ban && removable;
+          const unowned = room.owner && member.owner && removable;
+          const acts = kickable || bannable || unowned || handable;
+          const second = member.roles.length > 0 || offer.length > 0;
           return (
             <li
               key={member.name}
               data-member={member.name}
               data-owner={member.owner || undefined}
-              className="flex items-start gap-2 rounded-card border border-primaryStroke px-2 py-1.5"
+              className="flex flex-col gap-2 rounded-card border border-primaryStroke p-3"
             >
-              <Face name={member.name} version={member.avatar ?? null} className="h-8 w-8 shrink-0" />
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-semibold">{member.name}</span>
+              <div className="flex items-center gap-2">
+                <Face name={member.name} version={member.avatar ?? null} className="h-8 w-8 shrink-0" />
+                <div className="flex min-w-0 flex-1 items-center gap-2">
+                  <span className="truncate font-medium">{member.name}</span>
                   {member.owner && <OwnerMark name={ownerRoleOf(room)} words size={12} />}
-                  {member.roles.map((role) => (
-                    <span key={role.id} data-held={role.name} className="flex items-center text-xs" style={{ color: role.color }}>
-                      {role.name}
-                      {touch && reaches(room, permsOf(role.id)) && (
-                        <button
-                          type="button"
-                          className="ml-1 text-textTertiary hover:text-textPrimary"
-                          aria-label={`take ${role.name} from ${member.name}`}
-                          onClick={() => void run(() => api.takeRole(server, role.id, member.name))}
-                        >
-                          ×
-                        </button>
-                      )}
-                    </span>
-                  ))}
-                  <HoverMenu
-                    label={`give ${member.name} a role`}
-                    items={offer.map((role) => ({ key: role.id, label: role.name, color: role.color }))}
-                    onPick={(id) => void run(() => api.giveRole(server, id, member.name))}
-                    className="flex h-5 w-5 shrink-0 items-center justify-center rounded-control border border-transparent text-textTertiary hover:border-primaryStroke hover:text-textPrimary focus-visible:border-primaryBlue focus-visible:outline-none"
-                  >
-                    <RiAddLine aria-hidden size={14} />
-                  </HoverMenu>
                 </div>
                 {acts && (
-                  <div className="mt-1 flex flex-wrap items-center gap-2">
-                    {room.perms.kick && removable && (
-                      <button type="button" className="text-textTertiary" onClick={() => void run(() => api.kickMember(server, member.name))}>
-                        kick
-                      </button>
-                    )}
-                    {room.perms.kick &&
-                      removable &&
+                  <div data-acts className="flex shrink-0 items-center gap-1">
+                    {kickable &&
                       (quiet ? (
-                        <span data-timed-out className="flex items-center gap-2 text-decrease">
-                          timed out until {untilWords(member.timeout ?? 0)}
+                        <Tooltip content={`lift timeout · until ${untilWords(member.timeout ?? 0)}`}>
                           <button
                             id={`timeout-lift-${member.name}`}
                             type="button"
-                            className="text-textTertiary hover:text-textPrimary"
+                            data-timed-out
+                            aria-label={`lift ${member.name}'s timeout`}
+                            className={cn(MEMBER_ACT, 'border-decrease/50 text-decrease hover:border-decrease hover:text-decrease')}
                             onClick={() => void run(() => api.liftTimeout(server, member.name))}
                           >
-                            lift
+                            <RiTimerLine aria-hidden size={16} />
                           </button>
-                        </span>
+                        </Tooltip>
                       ) : (
-                        <HoverMenu
-                          label={`time ${member.name} out`}
-                          items={TIMEOUTS}
-                          onPick={(seconds) => void run(() => api.timeoutMember(server, member.name, Number(seconds)))}
-                          className="text-textTertiary hover:text-textPrimary focus-visible:text-primaryBlue focus-visible:outline-none"
-                        >
-                          time out
-                        </HoverMenu>
+                        <Tooltip content="time out">
+                          <HoverMenu
+                            label={`time ${member.name} out`}
+                            items={TIMEOUTS}
+                            onPick={(seconds) => void run(() => api.timeoutMember(server, member.name, Number(seconds)))}
+                            className={MEMBER_ACT}
+                          >
+                            <RiTimerLine aria-hidden size={16} />
+                          </HoverMenu>
+                        </Tooltip>
                       ))}
-                    {room.perms.ban && removable && (
-                      <button type="button" className="text-decrease" onClick={() => void run(() => api.banMember(server, member.name, ''))}>
-                        ban
-                      </button>
+                    {kickable && (
+                      <Tooltip content="kick">
+                        <button
+                          type="button"
+                          aria-label={`kick ${member.name}`}
+                          className={MEMBER_ACT}
+                          onClick={() => void run(() => api.kickMember(server, member.name))}
+                        >
+                          <RiLogoutBoxRLine aria-hidden size={16} />
+                        </button>
+                      </Tooltip>
                     )}
-                    {room.owner && member.owner && removable && (
-                      <button type="button" className="text-textTertiary" onClick={() => void run(() => api.revokeOwner(server, member.name))}>
-                        remove owner
-                      </button>
+                    {bannable && (
+                      <Tooltip content="ban">
+                        <button
+                          type="button"
+                          aria-label={`ban ${member.name}`}
+                          className={cn(MEMBER_ACT, 'text-decrease hover:border-decrease hover:text-decrease')}
+                          onClick={() => void run(() => api.banMember(server, member.name, ''))}
+                        >
+                          <RiForbidLine aria-hidden size={16} />
+                        </button>
+                      </Tooltip>
+                    )}
+                    {unowned && (
+                      <Tooltip content="remove owner">
+                        <button
+                          type="button"
+                          aria-label={`remove ${member.name} as owner`}
+                          className={MEMBER_ACT}
+                          onClick={() => void run(() => api.revokeOwner(server, member.name))}
+                        >
+                          <RiUserUnfollowLine aria-hidden size={16} />
+                        </button>
+                      </Tooltip>
                     )}
                     {handable && (
-                      <button id={`transfer-owner-${member.name}`} type="button" className="text-textTertiary" onClick={() => setHanding(member.name)}>
-                        transfer ownership
-                      </button>
+                      <Tooltip content="transfer ownership">
+                        <button
+                          id={`transfer-owner-${member.name}`}
+                          type="button"
+                          aria-label={`transfer ownership to ${member.name}`}
+                          className={MEMBER_ACT}
+                          onClick={() => setHanding(member.name)}
+                        >
+                          <RiVipCrownLine aria-hidden size={16} />
+                        </button>
+                      </Tooltip>
                     )}
                   </div>
                 )}
               </div>
+              {second && (
+                <div data-roles className="flex flex-wrap items-center gap-1.5 pl-10">
+                  {member.roles.map((role) => (
+                    <span
+                      key={role.id}
+                      data-held={role.name}
+                      className="inline-flex h-6 max-w-full items-center gap-1.5 rounded-control border border-primaryStroke px-2 text-xs font-medium text-textPrimary"
+                    >
+                      {role.color && <span aria-hidden className="h-2 w-2 shrink-0 rounded-cell" style={{ backgroundColor: role.color }} />}
+                      <span className="truncate">{role.name}</span>
+                      {touch && reaches(room, permsOf(role.id)) && (
+                        <Tooltip content="remove role">
+                          <button
+                            type="button"
+                            data-icon14
+                            className="-mr-1 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-control text-textTertiary transition-[color,transform] duration-100 hover:text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-primaryBlue active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
+                            aria-label={`take ${role.name} from ${member.name}`}
+                            onClick={() => void run(() => api.takeRole(server, role.id, member.name))}
+                          >
+                            <RiCloseLine aria-hidden size={12} />
+                          </button>
+                        </Tooltip>
+                      )}
+                    </span>
+                  ))}
+                  {offer.length > 0 && (
+                    <Tooltip content="add role">
+                      <HoverMenu
+                        label={`give ${member.name} a role`}
+                        items={offer.map((role) => ({ key: role.id, label: role.name, color: role.color }))}
+                        onPick={(id) => void run(() => api.giveRole(server, id, member.name))}
+                        className={cn(MEMBER_ACT, 'h-6 w-6')}
+                      >
+                        <RiAddLine aria-hidden size={14} />
+                      </HoverMenu>
+                    </Tooltip>
+                  )}
+                </div>
+              )}
             </li>
           );
         })}
@@ -3064,137 +3137,293 @@ function MembersSection({ server, room, me, run }: ManageProps & { me: string | 
   );
 }
 
-function TimeoutsSection({ server, run }: ManageProps) {
+function extendedSeconds(until: number, add: string): number {
+  return Math.min(TIMEOUT_MAX_SECS, Math.max(0, until - Math.floor(Date.now() / 1000)) + Number(add));
+}
+
+const timeoutKey = (t: GroupTimeout) => t.name;
+const banKey = (b: GroupBan) => b.name;
+
+function opensOnDelete(open: () => void) {
+  return (e: KeyboardEvent<HTMLButtonElement>) => {
+    if (e.key !== 'Delete' && e.key !== 'Backspace') return;
+    e.preventDefault();
+    open();
+  };
+}
+
+function TimeoutsSection({ server }: ManageProps) {
   const tick = useAtomValue(timeoutsTickAtom);
-  const [list, setList] = useState<GroupTimeout[] | null>(null);
-  const [failed, setFailed] = useState(false);
-  const [now, setNow] = useState(() => Date.now());
+  const [q, setQ] = useState('');
+  const [error, setError] = useState('');
+  const field = useRef<HTMLInputElement | null>(null);
+  const list = usePaged<GroupTimeout, Page<GroupTimeout>>((ask) => api.groupTimeouts(server, ask), q, timeoutKey, `${server}:${tick}`);
+  const now = useClock(1000, (list.items?.length ?? 0) > 0);
+  useSlashFocus(() => field.current);
 
-  useEffect(() => {
-    let live = true;
-    api.groupTimeouts(server).then(
-      (rows) => {
-        if (!live) return;
-        setList(rows);
-        setFailed(false);
-      },
-      () => live && setFailed(true)
-    );
-    return () => {
-      live = false;
-    };
-  }, [server, tick]);
+  useModEvents((event) => {
+    if (event.what !== 'timeout') return;
+    if (event.until === null) return list.put((rows) => rows.filter((t) => t.name !== event.who));
+    const until = event.until;
+    if (list.holds(event.who)) return list.put((rows) => rows.map((t) => (t.name === event.who ? { ...t, until } : t)));
+    if (list.asked && !nameMatch(event.who, list.asked)) return;
+    const fresh: GroupTimeout = { name: event.who, avatar: null, until, reason: '', by: null, member: true, created_at: Math.floor(Date.now() / 1000) };
+    list.put((rows) => withFirst(rows, fresh, timeoutKey));
+  });
 
-  const running = (list ?? []).filter((item) => item.until * 1000 > now);
-  const ticking = running.length > 0;
-  useEffect(() => {
-    if (!ticking) return;
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [ticking]);
+  async function lift(item: GroupTimeout) {
+    try {
+      await api.liftTimeout(server, item.name);
+      list.put((rows) => rows.filter((t) => t.name !== item.name));
+    } catch (err) {
+      setError(messageOf(err));
+    }
+  }
+
+  function extend(item: GroupTimeout, add: string) {
+    api.timeoutMember(server, item.name, extendedSeconds(item.until, add), item.reason).catch((err: unknown) => setError(messageOf(err)));
+  }
+
+  const running = (list.items ?? []).filter((item) => item.until * 1000 > now);
+  const gone = (list.items?.length ?? 0) - running.length;
 
   return (
-    <div className="flex flex-col gap-3">
-      {list === null ? (
-        <p className="text-textTertiary">{failed ? "couldn't load the timeouts." : 'loading…'}</p>
-      ) : running.length === 0 ? (
-        <p id="group-timeouts-empty" className="text-textTertiary">
-          nobody is timed out.
-        </p>
-      ) : (
-        <ul id="group-timeouts" className="flex flex-col gap-2">
-          {running.map((item) => {
-            const remaining = item.until - Math.floor(now / 1000);
-            const more = remaining < TIMEOUT_MAX_SECS ? EXTENDS : [];
-            return (
-              <li key={item.name} data-timeout={item.name} className="flex items-start gap-2 rounded-card border border-primaryStroke px-2 py-1.5">
-                <Face name={item.name} version={item.avatar} className="h-8 w-8 shrink-0" />
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-baseline gap-x-2">
-                    <span className="font-semibold">{item.name}</span>
-                    {!item.member && <span className="text-xs text-textTertiary">left the group</span>}
-                  </div>
-                  <p className="text-textSecondary">
-                    until {untilWords(item.until)} · <span className="whitespace-nowrap tabular-nums text-decrease">{leftWords(item.until, now)}</span>
-                  </p>
-                  {item.reason && <p className="break-words text-textTertiary">{item.reason}</p>}
-                  {item.by && <p className="text-xs text-textTertiary">by {item.by}</p>}
-                </div>
-                <div className="flex shrink-0 items-center gap-2">
-                  {item.member && more.length > 0 && (
-                    <HoverMenu
-                      label={`extend ${item.name}'s timeout`}
-                      items={more}
-                      onPick={(add) => {
-                        const seconds = Math.min(TIMEOUT_MAX_SECS, Math.max(0, item.until - Math.floor(Date.now() / 1000)) + Number(add));
-                        void run(() => api.timeoutMember(server, item.name, seconds, item.reason));
-                      }}
-                      className={buttonClassName('secondary', undefined, 'sm')}
-                    >
-                      extend
-                    </HoverMenu>
-                  )}
-                  <Button id={`timeouts-lift-${item.name}`} size="sm" variant="outline" onClick={() => void run(() => api.liftTimeout(server, item.name))}>
-                    lift
-                  </Button>
-                </div>
-              </li>
-            );
-          })}
-        </ul>
-      )}
+    <div className="flex flex-col gap-2.5">
+      <SearchInput
+        ref={field}
+        id="timeouts-search"
+        label="search timeouts"
+        value={q}
+        onChange={(e) => setQ(e.target.value)}
+        onKeyDown={clearOnEscape(q, () => setQ(''))}
+        onClear={() => setQ('')}
+        autoComplete="off"
+        spellCheck={false}
+        maxLength={32}
+      />
+      <ListBox
+        id="group-timeouts"
+        label="timed out"
+        count={list.count === null ? '—' : String(Math.max(0, list.count - (list.asked ? 0 : gone)))}
+        kind="cards"
+        loading={list.items === null && !list.failed}
+        empty={
+          list.failed && list.items === null
+            ? { icon: <RiErrorWarningLine aria-hidden size={22} />, text: "couldn't load" }
+            : running.length === 0
+              ? list.asked
+                ? { icon: <RiSearchLine aria-hidden size={22} />, text: 'no matches' }
+                : { icon: <RiTimerLine aria-hidden size={22} />, text: 'nobody is timed out' }
+              : null
+        }
+        query={list.asked}
+        more={list.more}
+        hasMore={list.hasMore}
+        onMore={list.loadMore}
+      >
+        {running.map((item) => {
+          const secs = secondsLeft(item.until, now);
+          const more = secs < TIMEOUT_MAX_SECS ? EXTENDS : [];
+          return (
+            <ModCard
+              key={item.name}
+              id={`timeout-${item.name}`}
+              name={item.name}
+              avatar={item.avatar}
+              q={list.asked}
+              line={
+                <>
+                  <span className="inline-grid tabular-nums text-decrease">
+                    <span aria-hidden className="invisible col-start-1 row-start-1">
+                      {clockShape(secs)} left
+                    </span>
+                    <span className="col-start-1 row-start-1">{clockWords(secs)} left</span>
+                  </span>
+                  {item.by && ` · ${item.by}`}
+                  {!item.member && ' · left group'}
+                </>
+              }
+              head={
+                item.member && more.length > 0
+                  ? (marked) => (
+                      <Tooltip content="extend">
+                        <HoverMenu label={`extend ${item.name}`} items={more} onPick={(add) => extend(item, add)} className={NAME_MENU}>
+                          {marked}
+                        </HoverMenu>
+                      </Tooltip>
+                    )
+                  : undefined
+              }
+            >
+              <Tooltip content="lift">
+                <Button
+                  id={`timeouts-lift-${item.name}`}
+                  size="sm"
+                  variant="secondary"
+                  aria-label={`lift ${item.name}`}
+                  onClick={() => void lift(item)}
+                  className={CARD_ACTION}
+                >
+                  lift
+                </Button>
+              </Tooltip>
+            </ModCard>
+          );
+        })}
+      </ListBox>
+      <TextNotice id="timeouts-error-dialog" text={error} onClose={() => setError('')} />
     </div>
   );
 }
 
-function BansSection({ server, room, run }: ManageProps) {
+function BansSection({ server }: ManageProps) {
   const [name, setName] = useState('');
   const [reason, setReason] = useState('');
-  const bans = room.bans ?? [];
+  const [banning, setBanning] = useState(false);
+  const [unbanning, setUnbanning] = useState<GroupBan | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const field = useRef<HTMLInputElement | null>(null);
+  const list = usePaged<GroupBan, Page<GroupBan>>((ask) => api.groupBans(server, ask), name, banKey, server);
+  const now = useClock(60_000, true);
+  useSlashFocus(() => field.current);
+
+  const shows = (who: string) => !list.asked || nameMatch(who, list.asked) !== undefined;
+
+  useModEvents((event) => {
+    if (event.what === 'unbanned') return list.put((rows) => rows.filter((b) => b.name !== event.who));
+    if (event.what !== 'banned' || !shows(event.who)) return;
+    const fresh: GroupBan = { name: event.who, avatar: null, reason: event.reason, banned_at: Math.floor(Date.now() / 1000), by: null };
+    list.put((rows) => withFirst(rows, { ...(rows.find((b) => b.name === event.who) ?? fresh), reason: event.reason, banned_at: fresh.banned_at }, banKey));
+  });
+
+  const who = name.trim().toLowerCase();
+  const listed = list.asked === name.trim() && (list.items ?? []).some((b) => b.name === who);
+
+  async function ban() {
+    if (!who || listed || banning) return;
+    setBanning(true);
+    const why = reason.trim();
+    try {
+      await api.banMember(server, who, why);
+      list.put((rows) => withFirst(rows, { name: who, avatar: null, reason: why, banned_at: Math.floor(Date.now() / 1000), by: null }, banKey));
+      setName('');
+      setReason('');
+    } catch (err) {
+      setError(messageOf(err));
+    } finally {
+      setBanning(false);
+    }
+  }
+
+  async function unban(item: GroupBan) {
+    setBusy(true);
+    try {
+      await api.unbanMember(server, item.name);
+      list.put((rows) => rows.filter((b) => b.name !== item.name));
+    } catch (err) {
+      setError(messageOf(err));
+    } finally {
+      setBusy(false);
+      setUnbanning(null);
+    }
+  }
+
+  const rows = list.items ?? [];
+
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-2.5">
       <form
-        className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-center"
+        className="flex gap-2 max-sm:grid max-sm:grid-cols-[1fr_1fr_auto]"
         onSubmit={(e) => {
           e.preventDefault();
-          const who = name.trim().toLowerCase();
-          if (!who) return;
-          void run(async () => {
-            await api.banMember(server, who, reason.trim());
-            setName('');
-            setReason('');
-          });
+          void ban();
         }}
       >
-        <input id="ban-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="username" aria-label="ban a name" maxLength={32} className={INPUT} />
-        <input
+        <ModField
+          ref={field}
+          id="ban-name"
+          label="ban a name"
+          search
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          onKeyDown={clearOnEscape(name, () => setName(''))}
+          placeholder="username"
+          maxLength={32}
+          className="flex-1"
+        />
+        <ModField
           id="ban-reason"
+          label="ban reason"
           value={reason}
           onChange={(e) => setReason(e.target.value)}
+          onKeyDown={clearOnEscape(reason, () => setReason(''))}
           placeholder="reason"
-          aria-label="ban reason"
           maxLength={ABOUT_CAP}
-          className={INPUT}
+          className="flex-1"
         />
-        <button id="ban-submit" type="submit" className="justify-self-start text-sm font-semibold text-decrease disabled:opacity-40" disabled={!name.trim()}>
+        <Button id="ban-submit" type="submit" size="sm" variant="danger" disabled={!who || listed || banning} className="w-16 shrink-0">
           ban
-        </button>
+        </Button>
       </form>
-      {bans.length === 0 ? (
-        <p className="text-textTertiary">nobody is banned.</p>
-      ) : (
-        <ul id="group-bans" className="flex flex-col gap-1">
-          {bans.map((ban) => (
-            <li key={ban.name} className="flex items-center gap-2">
-              <span className="font-semibold">{ban.name}</span>
-              {ban.reason && <span className="truncate text-textTertiary">{ban.reason}</span>}
-              <button type="button" className="ml-auto text-textTertiary" onClick={() => void run(() => api.unbanMember(server, ban.name))}>
+      <ListBox
+        id="group-bans"
+        label="banned"
+        count={list.count === null ? '—' : String(list.count)}
+        kind="cards"
+        loading={list.items === null && !list.failed}
+        empty={
+          list.failed && list.items === null
+            ? { icon: <RiErrorWarningLine aria-hidden size={22} />, text: "couldn't load" }
+            : rows.length === 0
+              ? list.asked
+                ? { icon: <RiSearchLine aria-hidden size={22} />, text: 'no matches' }
+                : { icon: <RiForbidLine aria-hidden size={22} />, text: 'nobody is banned' }
+              : null
+        }
+        query={list.asked}
+        more={list.more}
+        hasMore={list.hasMore}
+        onMore={list.loadMore}
+      >
+        {rows.map((item) => (
+          <ModCard
+            key={item.name}
+            id={`ban-${item.name}`}
+            name={item.name}
+            avatar={item.avatar}
+            q={list.asked}
+            line={`${item.reason || 'no reason'} · ${dayWords(item.banned_at, now)}`}
+          >
+            <Tooltip content="unban">
+              <Button
+                id={`bans-unban-${item.name}`}
+                size="sm"
+                variant="secondary"
+                aria-label={`unban ${item.name}`}
+                onClick={() => setUnbanning(item)}
+                onKeyDown={opensOnDelete(() => setUnbanning(item))}
+                className={CARD_ACTION}
+              >
                 unban
-              </button>
-            </li>
-          ))}
-        </ul>
+              </Button>
+            </Tooltip>
+          </ModCard>
+        ))}
+      </ListBox>
+      {unbanning && (
+        <ConfirmDialog
+          id="unban-confirm"
+          title={`unban ${unbanning.name}?`}
+          yes="unban"
+          closable
+          stayOpen
+          busy={busy}
+          onYes={() => void unban(unbanning)}
+          onNo={() => setUnbanning(null)}
+        />
       )}
+      <TextNotice id="bans-error-dialog" text={error} onClose={() => setError('')} />
     </div>
   );
 }
@@ -4113,4 +4342,4 @@ const SWATCHES: string[] = COLORS.slice(0, 3).map((color) => color.toLowerCase()
 const SWATCH = 'h-[30px] w-[30px] shrink-0 rounded-control border-2';
 const SWATCH_ON = 'border-textPrimary outline outline-2 -outline-offset-4 outline-background';
 
-const ALL_PERMS: RolePerms = { appearance: true, roles: true, channels: true, kick: true, ban: true, emotes: true };
+const ALL_PERMS: RolePerms = { appearance: true, roles: true, channels: true, kick: true, ban: true, emotes: true, filter: true };

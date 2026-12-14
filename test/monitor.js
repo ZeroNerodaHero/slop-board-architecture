@@ -1,7 +1,7 @@
 const { chromium, request } = require('playwright');
 const { execSync } = require('child_process');
 const path = require('path');
-const { pageSurvivesOddAnswers, loginGate, machineRowAndSidebar, architectureEveryMachine, deploysTab, deploysThousand, cardsStayFixed, signIn, signedIn } = require('./monitor-page');
+const { pageSurvivesOddAnswers, loginGate, machineRowAndSidebar, architectureEveryMachine, deploysTab, deploysThousand, cardsStayFixed, sensorsPanel, signIn, signedIn } = require('./monitor-page');
 const BASE = process.env.BASE_URL || 'https://127.0.0.1';
 const OPS_TOKEN = process.env.OPS_TOKEN || '';
 const REPO = path.join(__dirname, '..');
@@ -301,6 +301,15 @@ async function stateWhen(api, ready, what, ms = 40000) {
     const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', headless: true });
     try {
       return await cardsStayFixed(browser, MON);
+    } finally {
+      await browser.close();
+    }
+  });
+
+  await step('a box with sensors gets a temp panel after load and a temp stat, half-size panels fit six across, a box without shows neither', async () => {
+    const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', headless: true });
+    try {
+      return await sensorsPanel(browser, MON);
     } finally {
       await browser.close();
     }

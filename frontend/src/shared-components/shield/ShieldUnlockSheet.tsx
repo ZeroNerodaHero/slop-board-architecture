@@ -14,6 +14,7 @@ import {
   shieldUnlockOnAtom,
   unlockSheetAtom
 } from '@/infra/atoms/shield-state';
+import { SHIELD_REMEMBER } from '@/infra/shield/flags';
 import { dismissNudge, nudgeDue, PASSKEY_WORDS, type PrfSupport, prfSupport } from '@/infra/shield/passkey';
 import { isPhone, probeDevice, sheetOptions, type UnlockOption } from '@/infra/shield/unlock-logic';
 import { TOOL } from '@/shared-components/about/BlockTools';
@@ -22,10 +23,12 @@ import { focusOnOpen, SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-com
 import { useStackedWindow } from '@/shared-components/useStackedWindow';
 import { FaceIdHero } from '@/shared-components/shield/FaceIdHero';
 import { PasskeyUnsupported } from '@/shared-components/shield/PasskeyUnsupported';
+import { RememberCheck } from '@/shared-components/shield/RememberCheck';
 import { WordsUnlock } from '@/shared-components/shield/WordsUnlock';
 import { cn } from '@/utils/cn';
 
 const SHEET = 'open:flex flex-col h-[25rem] max-h-[calc(100dvh-2rem)] max-md:h-[33rem]';
+const REMEMBER_SHEET = 'h-[30rem] max-md:h-[38rem]';
 const BODY = 'mt-4 flex min-h-0 flex-1 flex-col';
 
 const LinkReceiver = lazy(() => import('@/shared-components/shield/LinkReceiver').then((m) => ({ default: m.LinkReceiver })));
@@ -198,7 +201,8 @@ function Sheet() {
       className={cn(
         'm-auto w-[min(27rem,calc(100vw-3rem))] md:rounded-panel border border-primaryStroke bg-backgroundSecondary p-5 text-base text-textPrimary backdrop:bg-black/60',
         SHEET_DIALOG,
-        SHEET
+        SHEET,
+        SHIELD_REMEMBER && REMEMBER_SHEET
       )}
     >
       <SheetGrab onDismiss={close} />
@@ -298,6 +302,7 @@ function Sheet() {
           />
         </div>
       )}
+      {SHIELD_REMEMBER && <RememberCheck id="shield-remember" className="mt-3" />}
       {nope && <PasskeyUnsupported id="shield-passkey-unsupported" onClose={() => setNope(false)} />}
     </dialog>
   );

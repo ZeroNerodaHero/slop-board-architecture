@@ -1,5 +1,4 @@
 import {
-  RiAddLine,
   RiAlignBottom,
   RiAlignCenter,
   RiAlignLeft,
@@ -9,8 +8,7 @@ import {
   RiDeleteBinLine,
   RiErrorWarningLine,
   RiFileCopyLine,
-  RiImageEditLine,
-  RiSubtractLine
+  RiImageEditLine
 } from '@remixicon/react';
 import { type ChangeEvent, type KeyboardEvent, type ReactNode, useRef, useState } from 'react';
 
@@ -18,7 +16,6 @@ import {
   type AboutBlock,
   ALIGNS,
   type BlockKind,
-  CHECKER,
   FONT_WORD,
   FONTS,
   PAD_MAX,
@@ -37,13 +34,15 @@ import { INPUT } from '@/shared-components/input';
 import { TextNotice } from '@/shared-components/NoticeDialog';
 import { Segmented } from '@/shared-components/Segmented';
 import { Select } from '@/shared-components/Select';
+import { Stepper } from '@/shared-components/Stepper';
 import { uploadBusy, type UploadState } from '@/infra/upload';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { UploadProgress } from '@/shared-components/UploadProgress';
 import { cn } from '@/utils/cn';
 
 import { ColorPick } from './ColorPick';
-import { canLess, canMore, clampStep, stepTo } from './step';
+import { ColorPop, popFocusables } from './ColorPop';
+import { DayFields } from './DayFields';
 
 export const TOOL =
   'flex size-7 max-md:size-11 items-center justify-center rounded-control border border-primaryStroke bg-backgroundSecondary text-textSecondary transition-colors hover:border-primaryBlue hover:text-textPrimary disabled:opacity-40 disabled:hover:border-primaryStroke';
@@ -79,82 +78,9 @@ const VALIGN_ICON: Record<AboutBlock['valign'], ReactNode> = {
   middle: <RiAlignVertically size={15} aria-hidden />,
   bottom: <RiAlignBottom size={15} aria-hidden />
 };
-const STEP =
-  'flex w-7 shrink-0 items-center justify-center rounded-control text-textSecondary outline-none transition-colors hover:text-textPrimary focus-visible:text-primaryBlue active:scale-[0.97] disabled:opacity-40 disabled:hover:text-textSecondary max-md:w-10';
-
+const TILE = 'relative size-3.5 shrink-0 overflow-hidden rounded-[min(var(--r-control),3px)] max-md:size-4';
 export type Upload = (kind: FileKind, file: File, key?: string) => Promise<number | null>;
 export type Size = { w: number; h: number; maxW: number; maxH: number };
-
-function Stepper({
-  id,
-  word,
-  value,
-  max,
-  onChange,
-  min = 1,
-  step = 1,
-  disabled = false
-}: {
-  id: string;
-  word: string;
-  value: number;
-  max: number;
-  onChange: (n: number) => void;
-  min?: number;
-  step?: number;
-  disabled?: boolean;
-}) {
-  const set = (n: number) => onChange(clampStep(n, max, min));
-  const onKeyDown = (e: KeyboardEvent<HTMLSpanElement>) => {
-    if (disabled) return;
-    const next = stepTo(e.key, value, max, min, step);
-    if (next === null) return;
-    e.preventDefault();
-    if (next !== value) onChange(next);
-  };
-  return (
-    <div className="flex h-7 shrink-0 items-stretch rounded-control border border-primaryStroke bg-backgroundSecondary max-md:h-10">
-      <Tooltip content={`less ${word}`}>
-        <button
-          id={`${id}-less`}
-          type="button"
-          aria-label={`less ${word}`}
-          disabled={disabled || !canLess(value, min)}
-          onClick={() => set(value - step)}
-          className={STEP}
-        >
-          <RiSubtractLine size={14} aria-hidden />
-        </button>
-      </Tooltip>
-      <span
-        id={id}
-        role="spinbutton"
-        tabIndex={disabled ? -1 : 0}
-        aria-label={word}
-        aria-valuenow={value}
-        aria-valuemin={min}
-        aria-valuemax={max}
-        aria-disabled={disabled || undefined}
-        onKeyDown={onKeyDown}
-        className="flex min-w-6 items-center justify-center text-sm tabular-nums text-textPrimary outline-none focus-visible:text-primaryBlue"
-      >
-        {value}
-      </span>
-      <Tooltip content={`more ${word}`}>
-        <button
-          id={`${id}-more`}
-          type="button"
-          aria-label={`more ${word}`}
-          disabled={disabled || !canMore(value, max)}
-          onClick={() => set(value + step)}
-          className={STEP}
-        >
-          <RiAddLine size={14} aria-hidden />
-        </button>
-      </Tooltip>
-    </div>
-  );
-}
 
 function PadBox({ id, b, disabled, onPatch }: { id: (part: string) => string; b: AboutBlock; disabled: boolean; onPatch: (part: Partial<AboutBlock>) => void }) {
   return (
@@ -179,52 +105,34 @@ function SizeBox({ id, b, size, onPatch }: { id: (part: string) => string; b: Ab
   );
 }
 
-function Swatch({ id, chip, value, none, open, onClick }: { id: string; chip: Chip; value: string; none: boolean; open: boolean; onClick: () => void }) {
-  const word = COLOR_WORD[chip];
+function Swatch({ chip, b, none }: { chip: Chip; b: AboutBlock; none: boolean }) {
+  const paint = b.paint ?? '';
+  if (chip === 'edge') {
+    const edge = b.edge ?? '';
+    return <span aria-hidden className={cn(TILE, 'border-[3px]', !edge && 'border-secondaryStroke')} style={edge ? { borderColor: edge } : undefined} />;
+  }
   return (
-    <Tooltip content={`${word} · ${none ? 'none' : value || 'theme'}`}>
-      <button
-        id={id}
-        type="button"
-        aria-expanded={open}
-        aria-label={`${word} color${none ? ', none' : value ? ` ${value}` : ', theme'}`}
-        onClick={onClick}
-        className={cn(
-          'relative flex size-7 shrink-0 items-center justify-center overflow-hidden rounded-control border bg-background p-1 transition-colors active:scale-[0.97] max-md:size-10 max-md:p-1.5',
-          open ? 'border-primaryBlue' : 'border-primaryStroke hover:border-secondaryStroke',
-          none && 'after:absolute after:-top-1/4 after:left-1/2 after:h-[150%] after:w-[1.5px] after:rotate-45 after:bg-decrease'
-        )}
-      >
-        {chip === 'paint' && (
-          <span
-            aria-hidden
-            className={cn('size-full rounded-control border border-secondaryStroke', !value && 'bg-backgroundSecondary')}
-            style={{ background: value || undefined }}
-          />
-        )}
-        {chip === 'ink' && (
-          <span
-            aria-hidden
-            className={cn('text-[15px] font-extrabold leading-none max-md:text-[19px]', !value && 'text-textPrimary')}
-            style={{ color: value || undefined }}
-          >
-            A
-          </span>
-        )}
-        {chip === 'edge' && (
-          <span
-            aria-hidden
-            className={cn('size-full rounded-control border-[2.5px]', !value && 'border-secondaryStroke')}
-            style={
-              value
-                ? { borderColor: value, background: `linear-gradient(rgb(var(--background)), rgb(var(--background))) padding-box, ${CHECKER} border-box` }
-                : undefined
-            }
-          />
-        )}
-      </button>
-    </Tooltip>
+    <span
+      aria-hidden
+      className={cn(
+        TILE,
+        'flex items-center justify-center border border-secondaryStroke',
+        !paint && 'bg-backgroundSecondary',
+        none && 'after:absolute after:-top-1/4 after:left-1/2 after:h-[150%] after:w-[1.5px] after:rotate-45 after:bg-decrease'
+      )}
+      style={paint ? { background: paint } : undefined}
+    >
+      {chip === 'ink' && (
+        <span className={cn('text-[10px] font-extrabold leading-none', !b.ink && 'text-textPrimary')} style={b.ink ? { color: b.ink } : undefined}>
+          A
+        </span>
+      )}
+    </span>
   );
+}
+
+function colorAria(chip: Chip, value: string, none: boolean): string {
+  return `${COLOR_WORD[chip]} color${none ? ', none' : value ? ` ${value}` : ', theme'}`;
 }
 
 function Row({ id, label, htmlFor, children }: { id?: string; label: string; htmlFor?: string; children: ReactNode }) {
@@ -332,7 +240,8 @@ export function BlockSettings({
   size,
   onDuplicate,
   onPicture,
-  onRemove
+  onRemove,
+  format
 }: {
   block: AboutBlock;
   name: string;
@@ -343,19 +252,53 @@ export function BlockSettings({
   onDuplicate: () => void;
   onPicture: () => void;
   onRemove: () => void;
+  format?: ReactNode;
 }) {
   const [busy, setBusy] = useState('');
   const [failed, setFailed] = useState('');
   const [color, setColor] = useState<Chip | null>(null);
+  const [open, setOpen] = useState(false);
+  const targets = useRef<HTMLDivElement>(null);
   const wants = WANTS[b.kind];
+  const schedule = b.kind === 'schedule';
 
   const id = (part: string) => `about-set-${part}`;
-  const toggle = (key: Chip) => setColor((now) => (now === key ? null : key));
   const paintTo = (hex: string) => onPatch(hex && b.fill !== 'card' ? { paint: hex, fill: 'card' } : { paint: hex });
   const shown: Chip[] = [];
   if (b.fill === 'card' || !(BARE.has(b.kind) || RETIRED_KINDS.has(b.kind))) shown.push('paint');
   shown.push('ink');
   if (b.fill !== 'none' || b.kind === 'divider') shown.push('edge');
+  const target = color && shown.includes(color) ? color : null;
+  const picking = open && target !== null ? target : null;
+  if (open && target === null) setOpen(false);
+  const chipId = (chip: Chip) => id(`color-${chip}-chip`);
+  const press = (chip: Chip) => {
+    if (chip === picking) {
+      setOpen(false);
+      return;
+    }
+    setColor(chip);
+    setOpen(true);
+  };
+  const shut = (back: boolean) => {
+    setOpen(false);
+    if (back && target) document.getElementById(chipId(target))?.focus();
+  };
+  const onTargetKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (!picking) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      shut(true);
+      return;
+    }
+    if (e.key !== 'Tab' || e.shiftKey || e.target !== document.getElementById(chipId(picking))) return;
+    const first = popFocusables(id('color-pop'))[0];
+    if (!first) return;
+    e.preventDefault();
+    e.stopPropagation();
+    first.focus();
+  };
   const key = (slot: string) => `${b.id}:${slot}`;
   const send = async (kind: FileKind, file: File, slot: string, done: (fileId: number) => void) => {
     if (kind === 'image') {
@@ -381,19 +324,31 @@ export function BlockSettings({
 
   const style = (
     <>
-      <div id={id('colors')} className="flex items-center gap-2">
-        {shown.map((key) => (
-          <Swatch
-            key={key}
-            id={id(`color-${key}-chip`)}
-            chip={key}
-            value={b[key] ?? ''}
-            none={key === 'paint' && b.fill === 'none'}
-            open={color === key}
-            onClick={() => toggle(key)}
-          />
-        ))}
-        <span className="flex-1" />
+      <div ref={targets} id={id('colors')} onKeyDown={onTargetKey}>
+        <Segmented
+          id={id('color-target')}
+          label="color"
+          labeled
+          value={target}
+          open={picking}
+          className="w-full"
+          options={shown.map((chip) => {
+            const none = chip === 'paint' && b.fill === 'none';
+            const value = b[chip] ?? '';
+            return {
+              value: chip,
+              label: COLOR_WORD[chip],
+              id: chipId(chip),
+              icon: <Swatch chip={chip} b={b} none={none} />,
+              tip: none ? 'none' : value || 'theme',
+              aria: colorAria(chip, value, none)
+            };
+          })}
+          onChange={setColor}
+          onPress={press}
+        />
+      </div>
+      <div id={id('box')} className="flex items-center gap-2">
         <Segmented
           id={id('align')}
           label="align"
@@ -401,11 +356,8 @@ export function BlockSettings({
           options={ALIGNS.map((a) => ({ value: a, label: a, icon: ALIGN_ICON[a] }))}
           onChange={(align) => onPatch({ align })}
         />
-      </div>
-      {b.kind === 'text' && (
-        <div id={id('box')} className="flex items-center gap-2">
-          <PadBox id={id} b={b} disabled={b.fill === 'none'} onPatch={onPatch} />
-          <span className="flex-1" />
+        <span className="flex-1" />
+        {b.kind === 'text' && (
           <Segmented
             id={id('valign')}
             label="vertical align"
@@ -414,19 +366,24 @@ export function BlockSettings({
             disabled={b.fill === 'none'}
             onChange={(valign) => onPatch({ valign })}
           />
-        </div>
+        )}
+      </div>
+      {b.kind === 'text' && <PadBox id={id} b={b} disabled={b.fill === 'none'} onPatch={onPatch} />}
+      {picking && (
+        <ColorPop key={picking} id={id('color-pop')} label={`${COLOR_WORD[picking]} color`} anchorId={chipId(picking)} keep={targets} onClose={shut}>
+          <ColorPick
+            bare
+            presets
+            id={id(`color-${picking}`)}
+            label={COLOR_WORD[picking]}
+            value={b[picking] ?? ''}
+            fallback={FALLBACK[picking]}
+            alpha={picking === 'edge'}
+            onChange={(hex) => (picking === 'paint' ? paintTo(hex) : onPatch({ [picking]: hex }))}
+          />
+        </ColorPop>
       )}
-      {color && shown.includes(color) && (
-        <ColorPick
-          key={color}
-          id={id(`color-${color}`)}
-          label={COLOR_WORD[color]}
-          value={b[color] ?? ''}
-          fallback={FALLBACK[color]}
-          alpha={color === 'edge'}
-          onChange={(hex) => (color === 'paint' ? paintTo(hex) : onPatch({ [color]: hex }))}
-        />
-      )}
+      {format}
       <Select
         id={id('font')}
         label="font"
@@ -435,12 +392,13 @@ export function BlockSettings({
         onChange={(font) => onPatch({ font })}
         className="w-full text-sm max-md:h-10 max-md:text-base"
       />
+      {schedule && <DayFields b={b} name={name} onPatch={onPatch} />}
     </>
   );
 
   const link = wants.href && !RETIRED_KINDS.has(b.kind) && !isVideo(b);
   const settings = !UNSTYLED.has(b.kind) && (
-    <section aria-label="style" className={SECTION}>
+    <section aria-label="style" className={cn(SECTION, schedule && 'min-h-0')}>
       {style}
     </section>
   );
@@ -479,7 +437,7 @@ export function BlockSettings({
   );
 
   return (
-    <div id="about-block-settings" className="flex min-h-full flex-col gap-2.5">
+    <div id="about-block-settings" className={cn('flex min-h-full flex-col gap-2.5', schedule && 'h-full')}>
       {settings}
       {MORE.has(b.kind) && (
         <section aria-label="content" className={SECTION}>

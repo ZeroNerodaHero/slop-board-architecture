@@ -41,7 +41,10 @@ pub(crate) const MAX_FLEET_TARGETS: usize = 20;
 const METRICS_FILE: &str = "metrics.json";
 const METRICS_SAVE_EVERY: Duration = Duration::from_secs(300);
 const TIERS: [(&str, i64, usize); 3] = [("1h", 15, 240), ("24h", 120, 720), ("7d", 900, 672)];
-const HOST_SERIES: [&str; 16] = ["cpu_pct", "steal_pct", "iowait_pct", "load1", "mem_used", "swap_used", "disk_used", "rx_bps", "tx_bps", "psi_cpu", "psi_memory", "psi_io", "net_ms", "rtt_ms", "server_ms", "lag_ms"];
+const HOST_SERIES: [&str; 20] = ["cpu_pct", "steal_pct", "iowait_pct", "load1", "mem_used", "swap_used", "disk_used", "rx_bps", "tx_bps", "psi_cpu", "psi_memory", "psi_io", "net_ms", "rtt_ms", "server_ms", "lag_ms", "cpu_temp", "core_temp", "cpu_mhz", "throttled"];
+const HOT_C: f64 = 90.0;
+const COOL_C: f64 = 85.0;
+const HOT_FOR: TimeDelta = TimeDelta::seconds(120);
 const PUSH_MAX_BYTES: usize = 8 << 20;
 const PUSH_KEEP: usize = 240;
 const CONTAINER_SERIES: [&str; 7] = ["cpu_pct", "mem_bytes", "rx_bps", "tx_bps", "read_bps", "write_bps", "pids"];
@@ -113,6 +116,7 @@ struct Config {
     push_port: Option<u16>,
     build: String,
     hub_ip: Option<String>,
+    api_source: Vec<String>,
 }
 
 #[derive(Clone)]
@@ -173,6 +177,7 @@ struct TargetState {
     errors: Vec<Value>,
     errors_status: Option<String>,
     errors_at: Option<DateTime<Utc>>,
+    errors_from: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -195,6 +200,8 @@ struct Point {
     n: u32,
     h: Vec<Option<f64>>,
     c: BTreeMap<String, Vec<Option<f64>>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    z: BTreeMap<String, Vec<Option<f64>>>,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -209,6 +216,24 @@ struct History {
     agent_failures: u32,
     agent_down: bool,
     pushed_at: Option<DateTime<Utc>>,
+    hot_since: Option<DateTime<Utc>>,
+    hot: bool,
+}
+
+fn heat_check(h: &mut History, name: &str) -> Option<(&'static str, String)> {
+    let latest = h.latest.as_ref()?;
+    let temp = latest.host.sensors.as_ref().and_then(|s| s.cpu_temp).map(|c| format!("{c:.0}°C")).unwrap_or_else(|| "?".into());
+    match h.hot_since {
+        Some(since) if !h.hot && latest.at - since >= HOT_FOR => {
+            h.hot = true;
+            Some(("cpu-hot", format!("{name} CPU HOT: {temp} for {}", human((latest.at - since).num_seconds().max(0) as u64))))
+        }
+        None if h.hot => {
+            h.hot = false;
+            Some(("cpu-cool", format!("{name} CPU cooled to {temp}")))
+        }
+        _ => None,
+    }
 }
 
 fn agent_check(h: &mut History, name: &str, result: Result<(), &str>, down_after: u32) -> Option<(&'static str, String)> {
@@ -237,6 +262,7 @@ fn host_values(s: &Sample) -> Vec<Option<f64>> {
     let b = |v: Option<u64>| v.map(|x| x as f64);
     let net = h.net.as_ref();
     let link = s.link.as_ref();
+    let sensors = h.sensors.as_ref();
     vec![
         h.cpu_pct,
         h.steal_pct,
@@ -254,7 +280,15 @@ fn host_values(s: &Sample) -> Vec<Option<f64>> {
         link.and_then(|l| l.rtt_ms),
         link.and_then(|l| l.server_ms),
         link.and_then(|l| l.lag_ms),
+        sensors.and_then(|x| x.cpu_temp),
+        sensors.and_then(|x| x.core_temp),
+        sensors.and_then(|x| x.cpu_mhz),
+        sensors.and_then(|x| x.throttled).map(|n| n as f64),
     ]
+}
+
+fn zone_values(s: &Sample) -> Columns {
+    s.host.sensors.iter().flat_map(|x| x.zones.iter()).map(|z| (z.name.clone(), vec![Some(z.value)])).collect()
 }
 
 fn container_values(c: &Container) -> Vec<Option<f64>> {
@@ -276,23 +310,33 @@ fn mix(into: &mut [Option<f64>], new: &[Option<f64>], n: u32) {
     }
 }
 
-fn fold(tier: &mut VecDeque<Point>, width: i64, keep: usize, t: i64, h: &[Option<f64>], c: &BTreeMap<String, Vec<Option<f64>>>) {
+type Columns = BTreeMap<String, Vec<Option<f64>>>;
+
+fn mix_map(into: &mut Columns, new: &Columns, n: u32) {
+    for (name, vals) in new {
+        match into.get_mut(name) {
+            Some(old) => mix(old, vals, n),
+            None => {
+                into.insert(name.clone(), vals.clone());
+            }
+        }
+    }
+}
+
+fn fold(tier: &mut VecDeque<Point>, width: i64, keep: usize, t: i64, h: &[Option<f64>], c: &Columns, z: &Columns) {
     let start = t - t.rem_euclid(width);
     match tier.back_mut() {
         Some(p) if p.t == start => {
-            mix(&mut p.h, h, p.n);
-            for (name, vals) in c {
-                match p.c.get_mut(name) {
-                    Some(old) => mix(old, vals, p.n),
-                    None => {
-                        p.c.insert(name.clone(), vals.clone());
-                    }
-                }
+            if p.h.len() < h.len() {
+                p.h.resize(h.len(), None);
             }
+            mix(&mut p.h, h, p.n);
+            mix_map(&mut p.c, c, p.n);
+            mix_map(&mut p.z, z, p.n);
             p.n += 1;
         }
         Some(p) if p.t > start => {}
-        _ => tier.push_back(Point { t: start, n: 1, h: h.to_vec(), c: c.clone() }),
+        _ => tier.push_back(Point { t: start, n: 1, h: h.to_vec(), c: c.clone(), z: z.clone() }),
     }
     let oldest = start - width * keep as i64;
     while tier.len() > keep || tier.front().is_some_and(|p| p.t <= oldest) {
@@ -315,8 +359,17 @@ impl History {
             .filter(|c| c.state == "running")
             .map(|c| (c.name.clone(), container_values(c).into_iter().map(|v| v.map(compact)).collect()))
             .collect();
+        let z = zone_values(&s);
         for (tier, (_, width, keep)) in self.tiers.iter_mut().zip(TIERS) {
-            fold(tier, width, keep, s.at.timestamp(), &h, &c);
+            fold(tier, width, keep, s.at.timestamp(), &h, &c, &z);
+        }
+        match s.host.sensors.as_ref().and_then(|x| x.cpu_temp) {
+            Some(temp) if temp >= HOT_C => {
+                self.hot_since.get_or_insert(s.at);
+            }
+            Some(temp) if self.hot && temp >= COOL_C => {}
+            None if self.hot => {}
+            _ => self.hot_since = None,
         }
         self.latest = Some(s);
     }
@@ -338,10 +391,14 @@ impl History {
                 (name.clone(), Value::Object(per))
             })
             .collect();
+        let zone_names: BTreeSet<&String> = pts.iter().flat_map(|p| p.z.keys()).collect();
+        let zones: serde_json::Map<String, Value> =
+            zone_names.into_iter().map(|name| (name.clone(), json!(pts.iter().map(|p| p.z.get(name).and_then(|v| v.first().copied().flatten())).collect::<Vec<_>>()))).collect();
         json!({
             "t": pts.iter().map(|p| p.t).collect::<Vec<_>>(),
             "host": host,
             "containers": containers,
+            "zones": zones,
         })
     }
 
@@ -598,16 +655,16 @@ fn uptime(hours: &VecDeque<Hour>, last: usize) -> Option<f64> {
     (checks > 0).then(|| 100.0 * (checks - failed) as f64 / checks as f64)
 }
 
-async fn pull_errors(client: &reqwest::Client, t: &Target) -> Result<Vec<Value>, String> {
-    let Some(token) = &t.token else { return Err("no OPS_TOKEN for this box".into()) };
+async fn pull_errors(client: &reqwest::Client, s: &ApiSource) -> Result<Vec<Value>, String> {
     let res = client
-        .get(format!("{}/api/errors?limit={ERRORS_PULL}", t.url))
-        .bearer_auth(token)
+        .get(format!("{}/api/errors?limit={ERRORS_PULL}", s.url))
+        .bearer_auth(&s.token)
         .send()
         .await
         .map_err(|e| error_text(&e))?;
     match res.status().as_u16() {
         200 => res.json::<Vec<Value>>().await.map_err(|e| format!("bad json: {e}")),
+        401 if s.fleet => Err(NODE_TOKEN_REFUSED.into()),
         401 => Err("401: token refused. OPS_TOKENS here and OPS_TOKEN in that box's .env must match".into()),
         404 => Err("404: that box has no ADMIN_NAMES and no OPS_TOKEN, so the route is off".into()),
         503 => Err("503: that api has no debug database".into()),
@@ -1254,23 +1311,43 @@ async fn errors_loop(app: App) {
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         tick.tick().await;
-        let mut set = JoinSet::new();
-        for t in app.targets().iter().filter(|t| t.token.is_some() && !t.off && !t.fleet) {
-            let (client, t) = (app.client(t), t.clone());
-            set.spawn(async move { (t.name.clone(), pull_errors(&client, &t).await) });
-        }
-        let now = Utc::now();
-        let mut store = app.store.lock().await;
-        while let Some(Ok((name, result))) = set.join_next().await {
-            let Some(t) = store.targets.iter_mut().find(|s| s.name == name) else { continue };
-            t.errors_at = Some(now);
-            match result {
-                Ok(rows) => {
-                    merge_errors(t, rows);
-                    t.errors_status = None;
-                }
-                Err(why) => t.errors_status = Some(why),
+        let plan = errors_plan(&app).await;
+        collect_errors(&app, plan).await;
+    }
+}
+
+async fn errors_plan(app: &App) -> Vec<(String, Vec<ApiSource>)> {
+    let targets = app.targets();
+    let seen: HashMap<String, (Option<String>, Option<String>)> = app.store.lock().await.targets.iter().map(|t| (t.name.clone(), (t.health_path.clone(), t.errors_from.clone()))).collect();
+    targets
+        .iter()
+        .filter(|t| !t.off && !t.fleet)
+        .filter_map(|t| {
+            let (path, last) = seen.get(&t.name).cloned().unwrap_or_default();
+            let sources = errors_sources(&targets, t, &app.cfg.api_source, last.as_deref(), agent_only(t, path.as_deref()));
+            (!sources.is_empty()).then(|| (t.name.clone(), sources))
+        })
+        .collect()
+}
+
+async fn collect_errors(app: &App, plan: Vec<(String, Vec<ApiSource>)>) {
+    let mut set = JoinSet::new();
+    for (name, sources) in plan {
+        let (fleet, boxes) = (app.fleet_http.clone(), app.boxes.clone());
+        set.spawn(async move { (name, pull_errors_from(&sources, &fleet, &boxes).await) });
+    }
+    let now = Utc::now();
+    let mut store = app.store.lock().await;
+    while let Some(Ok((name, result))) = set.join_next().await {
+        let Some(t) = store.targets.iter_mut().find(|s| s.name == name) else { continue };
+        t.errors_at = Some(now);
+        match result {
+            Ok((from, rows)) => {
+                merge_errors(t, rows);
+                t.errors_status = None;
+                t.errors_from = Some(from);
             }
+            Err(why) => t.errors_status = Some(why),
         }
     }
 }
@@ -1321,6 +1398,9 @@ async fn metrics_loop(app: App) {
                         for s in samples {
                             h.add(s);
                         }
+                        if let Some(change) = heat_check(h, &name) {
+                            changes.push((name.clone(), change));
+                        }
                         h.agent = answer.agent;
                         h.status = None;
                     }
@@ -1358,18 +1438,22 @@ fn push_is_fresh(pushed_at: Option<DateTime<Utc>>, now: DateTime<Utc>, every: Du
     pushed_at.is_some_and(|p| now - p < window)
 }
 
-fn pusher(targets: &[Target], headers: &axum::http::HeaderMap) -> Option<String> {
+fn pusher(targets: &[Target], headers: &axum::http::HeaderMap, claimed: Option<&str>) -> Option<String> {
     use sha2::{Digest, Sha256};
     let given = headers.get(axum::http::header::AUTHORIZATION)?.to_str().ok()?.strip_prefix("Bearer ")?.trim();
     if given.is_empty() {
         return None;
     }
     let given = Sha256::digest(given);
-    targets.iter().find(|t| t.token.as_deref().is_some_and(|tok| Sha256::digest(tok) == given)).map(|t| t.name.clone())
+    let matched: Vec<&Target> = targets.iter().filter(|t| t.token.as_deref().is_some_and(|tok| Sha256::digest(tok) == given)).collect();
+    let named = claimed.and_then(|c| matched.iter().find(|t| t.name == c));
+    named.or_else(|| matched.iter().find(|t| t.fleet)).or_else(|| matched.first()).map(|t| t.name.clone())
 }
 
 #[derive(Deserialize)]
 struct PushBody {
+    #[serde(default)]
+    r#box: Option<String>,
     #[serde(default)]
     link: Option<Link>,
     #[serde(default)]
@@ -1388,12 +1472,15 @@ fn stamp_link(samples: &mut [Sample], link: Option<Link>, received: DateTime<Utc
 
 async fn push(State(app): State<App>, headers: axum::http::HeaderMap, body: axum::body::Bytes) -> Response {
     let received = Utc::now();
-    let Some(name) = pusher(&app.targets(), &headers) else {
+    if pusher(&app.targets(), &headers, None).is_none() {
         return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "token refused" }))).into_response();
-    };
+    }
     let body: PushBody = match serde_json::from_slice(&body) {
         Ok(b) => b,
         Err(e) => return (StatusCode::BAD_REQUEST, Json(json!({ "error": format!("bad push: {e}") }))).into_response(),
+    };
+    let Some(name) = pusher(&app.targets(), &headers, body.r#box.as_deref()) else {
+        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "token refused" }))).into_response();
     };
     let mut samples = body.samples;
     samples.sort_by_key(|s| s.at);
@@ -1402,7 +1489,7 @@ async fn push(State(app): State<App>, headers: axum::http::HeaderMap, body: axum
     stamp_link(&mut samples, body.link, received);
     let acked = samples.last().map(|s| s.at);
     let lines = erroring_lines(&samples);
-    let change = {
+    let (change, heat) = {
         let mut m = app.metrics.lock().await;
         let h = m.entry(name.clone()).or_default();
         h.checked_at = Some(received);
@@ -1414,14 +1501,20 @@ async fn push(State(app): State<App>, headers: axum::http::HeaderMap, body: axum
             h.agent = body.agent;
         }
         h.status = None;
-        agent_check(h, &name, Ok(()), app.cfg.down_after)
+        (agent_check(h, &name, Ok(()), app.cfg.down_after), heat_check(h, &name))
     };
-    if let Some((kind, text)) = change {
+    if change.is_some() || heat.is_some() {
         let mut store = app.store.lock().await;
         if let Some(t) = store.targets.iter_mut().find(|t| t.name == name && t.status == Status::Up) {
-            push_event(t, received, kind, text.clone());
-            log::info!("{text}");
+            for (kind, text) in change.iter().chain(heat.iter()) {
+                push_event(t, received, kind, text.clone());
+                log::info!("{text}");
+            }
         }
+    }
+    if let Some((_, text)) = heat {
+        let app = app.clone();
+        tokio::spawn(async move { alert(&app, &text).await });
     }
     if !lines.is_empty() {
         let app = app.clone();
@@ -1522,6 +1615,7 @@ async fn monitor_health(State(app): State<App>) -> Json<Value> {
 fn hub_errors(v: &mut Value, name: &str, hubs: &[&TargetState]) {
     let mut rows: Vec<Value> = hubs.iter().flat_map(|h| h.errors.iter().map(|r| with_machine(r, &h.name))).filter(|r| r["machine"] == name).collect();
     rows.sort_by_key(|r| std::cmp::Reverse(r.get("id").and_then(Value::as_i64).unwrap_or(0)));
+    rows.dedup_by(|a, b| a.get("id").and_then(Value::as_i64).is_some_and(|id| b.get("id").and_then(Value::as_i64) == Some(id)));
     rows.truncate(ERRORS_PULL);
     let read: Vec<&&TargetState> = hubs.iter().filter(|h| h.errors_status.is_none() && h.errors_at.is_some()).collect();
     v["fleet"] = json!(true);
@@ -1704,10 +1798,55 @@ async fn machines(State(app): State<App>) -> Json<Value> {
     Json(json!({ "now": Utc::now(), "machines": out }))
 }
 
-async fn pull_deploys(client: &reqwest::Client, t: &Target, after: i64) -> Result<Value, String> {
-    let Some(token) = &t.token else { return Err("no OPS_TOKEN for this box".into()) };
+#[derive(Clone, Debug, PartialEq)]
+struct ApiSource {
+    name: String,
+    url: String,
+    token: String,
+    fleet: bool,
+}
+
+fn api_sources(targets: &[Target], wanted: &[String], last: Option<&str>) -> Vec<ApiSource> {
+    let api = |t: &Target| {
+        let token = t.token.clone().filter(|_| !t.off)?;
+        let url = if t.fleet { fleet_api_url(&t.url)? } else { t.url.clone() };
+        Some(ApiSource { name: t.name.clone(), url, token, fleet: t.fleet })
+    };
+    let mut out: Vec<ApiSource> = targets.iter().filter(|t| t.fleet).chain(targets.iter().filter(|t| !t.fleet)).filter_map(api).collect();
+    out.sort_by_key(|s| (wanted.iter().position(|w| *w == s.name).unwrap_or(usize::MAX), last != Some(s.name.as_str())));
+    out
+}
+
+const NODE_TOKEN_REFUSED: &str = "401: token refused. the node's token from fleet and its api's OPS_TOKEN must match";
+
+fn agent_only(t: &Target, health_path: Option<&str>) -> bool {
+    health_path == Some("/health") || reqwest::Url::parse(&t.url).ok().and_then(|u| u.port()) == Some(FLEET_AGENT_PORT)
+}
+
+fn errors_sources(targets: &[Target], t: &Target, wanted: &[String], last: Option<&str>, agent_only: bool) -> Vec<ApiSource> {
+    let mine: Vec<Target> = targets.iter().filter(|o| o.name == t.name || (o.fleet && !agent_only)).cloned().collect();
+    api_sources(&mine, wanted, last)
+}
+
+async fn pull_errors_from(sources: &[ApiSource], fleet: &reqwest::Client, boxes: &reqwest::Client) -> Result<(String, Vec<Value>), String> {
+    let mut tried = vec![];
+    for s in sources {
+        match pull_errors(if s.fleet { fleet } else { boxes }, s).await {
+            Ok(rows) => return Ok((s.name.clone(), rows)),
+            Err(why) => tried.push((s.name.as_str(), why)),
+        }
+    }
+    Err(match tried.as_slice() {
+        [] => "no OPS_TOKEN for this box".into(),
+        [(_, why)] => why.clone(),
+        all => all.iter().map(|(n, why)| format!("{n}: {why}")).collect::<Vec<_>>().join("; "),
+    })
+}
+
+async fn pull_deploys(client: &reqwest::Client, s: &ApiSource, after: i64) -> Result<Value, String> {
+    let token = &s.token;
     let res = client
-        .get(format!("{}/api/deploys", t.url))
+        .get(format!("{}/api/deploys", s.url))
         .query(&[("limit", DEPLOYS_KEEP as i64), ("after", after)])
         .bearer_auth(token)
         .send()
@@ -1715,6 +1854,7 @@ async fn pull_deploys(client: &reqwest::Client, t: &Target, after: i64) -> Resul
         .map_err(|e| error_text(&e))?;
     match res.status().as_u16() {
         200 => res.json::<Value>().await.map_err(|e| format!("bad json: {e}")).and_then(|v| if v.get("deploys").is_some_and(Value::is_array) { Ok(v) } else { Err("no deploys in the answer".into()) }),
+        401 if s.fleet => Err(NODE_TOKEN_REFUSED.into()),
         401 => Err("401: token refused. OPS_TOKENS here and OPS_TOKEN in that box's .env must match".into()),
         404 => Err("404: that api predates /api/deploys, or has no ADMIN_NAMES and no OPS_TOKEN".into()),
         code => Err(format!("{code}")),
@@ -1754,13 +1894,16 @@ async fn refresh_deploys(app: &App, c: &mut DeployCache) {
     if c.checked.is_some_and(|at| at.elapsed() < DEPLOYS_FRESH) {
         return;
     }
+    let sources = api_sources(&app.targets(), &app.cfg.api_source, c.from.as_deref());
+    pull_into(c, &sources, &app.fleet_http, &app.boxes).await;
+}
+
+async fn pull_into(c: &mut DeployCache, sources: &[ApiSource], fleet: &reqwest::Client, boxes: &reqwest::Client) {
     let full = !c.any || c.full_at.map_or(true, |at| at.elapsed() >= DEPLOYS_FULL_EVERY);
     let after = if full { 0 } else { c.deploys.first().map(deploy_id).unwrap_or(0) };
-    let mut targets: Vec<Target> = app.targets().iter().filter(|t| t.token.is_some() && !t.off).cloned().collect();
-    targets.sort_by_key(|t| t.fleet);
     let mut tried = vec![];
-    for t in targets {
-        match pull_deploys(&app.client(&t), &t, after).await {
+    for t in sources {
+        match pull_deploys(if t.fleet { fleet } else { boxes }, t, after).await {
             Ok(mut v) => {
                 let got = v.get_mut("deploys").map(Value::take).and_then(|d| serde_json::from_value::<Vec<Value>>(d).ok()).unwrap_or_default();
                 let next = merge_deploys(&c.deploys, got, full);
@@ -1947,6 +2090,7 @@ async fn timing_table(State(app): State<App>, Query(q): Query<TimingQuery>) -> R
         "now": Utc::now(),
         "targets": app.targets().iter().map(|t| t.name.clone()).collect::<Vec<_>>(),
         "dropped": dropped,
+        "line_cap": timings::MAX_LINES,
         "rows": rows,
         "totals": totals,
     }))
@@ -2064,6 +2208,7 @@ fn view(t: &TargetState) -> Value {
         "errors": t.errors.iter().take(ERRORS_PULL).map(|r| with_machine(r, &t.name)).collect::<Vec<_>>(),
         "errors_status": t.errors_status,
         "errors_at": t.errors_at,
+        "errors_from": t.errors_from,
     })
 }
 
@@ -2163,7 +2308,14 @@ fn config() -> Config {
         push_port: env::var("PUSH_PORT").ok().and_then(|p| p.trim().parse().ok()).filter(|p| *p > 0),
         build: env::var("BUILD").ok().filter(|b| !b.trim().is_empty()).unwrap_or_else(|| "dev".into()),
         hub_ip,
+        api_source: api_source(env::var("API_SOURCE").ok().as_deref(), env::var("DEPLOYS_SOURCE").ok().as_deref()),
     }
+}
+
+fn api_source(set: Option<&str>, old: Option<&str>) -> Vec<String> {
+    let names = |v: &str| v.split(',').map(str::trim).filter(|n| !n.is_empty()).map(str::to_owned).collect::<Vec<_>>();
+    let set = set.map(names).unwrap_or_default();
+    if set.is_empty() { old.map(names).unwrap_or_default() } else { set }
 }
 
 fn hub_ip(set: Option<&str>, targets_url: Option<&str>, net: &Net) -> Option<String> {
@@ -2183,7 +2335,7 @@ pub async fn run() -> anyhow::Result<()> {
         n => log::info!("watching {n} box(es) every {}s: {}", cfg.check_every.as_secs(), cfg.targets.iter().map(|t| format!("{}={}", t.name, t.url)).collect::<Vec<_>>().join(", ")),
     }
     for t in cfg.targets.iter().filter(|t| t.token.is_none()) {
-        log::info!("{}: no OPS_TOKEN, so no error reports from it", t.name);
+        log::info!("{}: no OPS_TOKEN, so its error reports come only from fleet node apis", t.name);
     }
     if !cfg.probes.is_empty() {
         log::info!("probing every {}s, an http answer under 500 counts as up: {}", cfg.check_every.as_secs(), cfg.probes.iter().map(|t| format!("{}={}", t.name, t.url)).collect::<Vec<_>>().join(", "));
@@ -2198,6 +2350,9 @@ pub async fn run() -> anyhow::Result<()> {
     }
     if env::var("PUBLIC").is_ok_and(|p| p.trim() == "true") {
         log::warn!("PUBLIC=true is ignored: the page always asks for STATS_USER and STATS_PASSWORD");
+    }
+    if !cfg.api_source.is_empty() {
+        log::info!("deploy log and error reports from {} first, then any fleet node's api, then the boxes", cfg.api_source.join(", "));
     }
     if cfg.webhook.is_none() {
         log::info!("no ALERT_WEBHOOK: down and up are logged here and shown on the page, nothing is posted");
@@ -2303,6 +2458,19 @@ fn router(app: App) -> Router {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_shared_token_push_goes_to_the_box_that_sent_it() {
+        let t = |name: &str, fleet: bool| Target { name: name.into(), url: format!("http://{name}"), token: Some("shared-token".into()), off: false, fleet };
+        let targets = vec![t("ovh-edge", false), t("eve", true)];
+        let mut h = axum::http::HeaderMap::new();
+        h.insert(axum::http::header::AUTHORIZATION, "Bearer shared-token".parse().unwrap());
+        assert_eq!(pusher(&targets, &h, None).as_deref(), Some("eve"), "a pusher is a fleet node, not the box the monitor pulls");
+        assert_eq!(pusher(&targets, &h, Some("ovh-edge")).as_deref(), Some("ovh-edge"));
+        assert_eq!(pusher(&targets, &h, Some("nobody")).as_deref(), Some("eve"));
+        h.insert(axum::http::header::AUTHORIZATION, "Bearer other".parse().unwrap());
+        assert_eq!(pusher(&targets, &h, Some("eve")), None);
+    }
 
     fn tgt(name: &str, url: &str) -> Target {
         Target { name: name.into(), url: url.into(), token: None, off: false, fleet: false }
@@ -2825,6 +2993,172 @@ mod tests {
     }
 
     #[test]
+    fn deploys_come_from_a_node_api_with_the_node_token_never_its_agent_or_the_edge_token() {
+        let tgt = |name: &str, url: &str, token: Option<&str>, off: bool, fleet: bool| Target { name: name.into(), url: url.into(), token: token.map(Into::into), off, fleet };
+        let targets = vec![
+            tgt("test-machine", "https://frontend", Some("hub-token"), false, false),
+            tgt("ovh-edge", "https://edge", Some("hub-token"), false, false),
+            tgt("no-token", "https://other", None, false, false),
+            tgt("eve-thinkpad-t490", "http://10.66.0.3:4300", Some("eve-token"), false, true),
+            tgt("pc2", "http://10.66.0.4:4300", Some("pc2-token"), true, true),
+            tgt("pc3", "http://10.66.0.5:4300", None, false, true),
+            tgt("pc4", "http://10.66.0.6:4300", Some("pc4-token"), false, true),
+        ];
+        let order = |wanted: &[&str], last: Option<&str>| api_sources(&targets, &wanted.iter().map(|w| w.to_string()).collect::<Vec<_>>(), last).into_iter().map(|s| s.name).collect::<Vec<_>>();
+        let sources = api_sources(&targets, &[], None);
+        assert_eq!(
+            sources[0],
+            ApiSource { name: "eve-thinkpad-t490".into(), url: "http://10.66.0.3:4000".into(), token: "eve-token".into(), fleet: true },
+            "a node is asked at its api, port 4000, with its own token"
+        );
+        assert!(sources.iter().all(|s| !s.url.ends_with(":4300")), "never at an agent, which answers /api/deploys with a 404");
+        assert_eq!(order(&[], None), vec!["eve-thinkpad-t490", "pc4", "test-machine", "ovh-edge"]);
+        assert_eq!(order(&[], Some("pc4")), vec!["pc4", "eve-thinkpad-t490", "test-machine", "ovh-edge"], "the source that answered last goes first");
+        assert_eq!(order(&["test-machine", "pc4"], Some("eve-thinkpad-t490")), vec!["test-machine", "pc4", "eve-thinkpad-t490", "ovh-edge"]);
+        assert_eq!(order(&["gone"], None), vec!["eve-thinkpad-t490", "pc4", "test-machine", "ovh-edge"], "a DEPLOYS_SOURCE nobody has changes nothing");
+        let no_fleet: Vec<Target> = targets.iter().filter(|t| !t.fleet).cloned().collect();
+        assert_eq!(api_sources(&no_fleet, &[], None).iter().map(|s| (s.name.as_str(), s.url.as_str())).collect::<Vec<_>>(), vec![("test-machine", "https://frontend"), ("ovh-edge", "https://edge")], "with no fleet node the boxes are asked as before");
+    }
+
+    #[tokio::test]
+    async fn the_deploy_log_takes_the_first_api_that_answers_and_then_pulls_only_what_is_new() {
+        let rows: Arc<std::sync::Mutex<Vec<i64>>> = Arc::new(std::sync::Mutex::new(vec![3, 2, 1]));
+        let asked: Arc<std::sync::Mutex<Vec<String>>> = Arc::new(std::sync::Mutex::new(vec![]));
+        let (r, a) = (rows.clone(), asked.clone());
+        let node = Router::new().route(
+            "/api/deploys",
+            get(move |headers: axum::http::HeaderMap, Query(q): Query<HashMap<String, String>>| {
+                let (r, a) = (r.clone(), a.clone());
+                async move {
+                    if headers.get(axum::http::header::AUTHORIZATION).and_then(|v| v.to_str().ok()) != Some("Bearer eve-token") {
+                        return StatusCode::UNAUTHORIZED.into_response();
+                    }
+                    a.lock().unwrap().push(format!("after={} limit={}", q.get("after").map(String::as_str).unwrap_or("-"), q.get("limit").map(String::as_str).unwrap_or("-")));
+                    let after: i64 = q.get("after").and_then(|v| v.parse().ok()).unwrap_or(0);
+                    let deploys: Vec<Value> = r.lock().unwrap().iter().filter(|id| **id > after).map(|id| json!({ "id": id, "release": format!("v{id}") })).collect();
+                    Json(json!({ "deploys": deploys, "events": [], "event_days": [] })).into_response()
+                }
+            }),
+        );
+        let node = serve(node).await;
+        let edge = serve(Router::new().route("/api/deploys", get(|| async { StatusCode::UNAUTHORIZED }))).await;
+        let src = |name: &str, url: &str, token: &str, fleet: bool| ApiSource { name: name.into(), url: url.into(), token: token.into(), fleet };
+        let sources = vec![src("pc9", "http://127.0.0.1:9", "pc9-token", true), src("eve-thinkpad-t490", &node, "eve-token", true), src("ovh-edge", &edge, "hub-token", false)];
+        let c0 = quick(false);
+        let mut c = DeployCache::default();
+        pull_into(&mut c, &sources, &c0, &c0).await;
+        assert_eq!(c.from.as_deref(), Some("eve-thinkpad-t490"));
+        assert_eq!(c.deploys.iter().map(deploy_id).collect::<Vec<_>>(), vec![3, 2, 1]);
+        assert_eq!(c.tried.len(), 1, "a dead node is noted and the next one asked: {:?}", c.tried);
+        assert_eq!(c.tried[0]["target"], "pc9");
+        let v1 = c.version;
+        rows.lock().unwrap().insert(0, 4);
+        pull_into(&mut c, &sources[1..], &c0, &c0).await;
+        assert_eq!(c.deploys.iter().map(deploy_id).collect::<Vec<_>>(), vec![4, 3, 2, 1]);
+        assert_eq!(c.version, v1 + 1);
+        pull_into(&mut c, &sources[1..], &c0, &c0).await;
+        assert_eq!(c.version, v1 + 1, "nothing new keeps the version");
+        assert_eq!(*asked.lock().unwrap(), vec!["after=0 limit=1000", "after=3 limit=1000", "after=4 limit=1000"]);
+        let mut wrong = DeployCache::default();
+        pull_into(&mut wrong, &[src("eve-thinkpad-t490", &node, "hub-token", true), src("ovh-edge", &edge, "hub-token", false)], &c0, &c0).await;
+        assert!(!wrong.any);
+        assert_eq!(wrong.tried.iter().map(|t| t["error"].as_str().unwrap_or_default().split('.').next().unwrap_or_default().to_owned()).collect::<Vec<_>>(), vec!["401: token refused", "401: token refused"]);
+        assert!(wrong.tried[0]["error"].as_str().unwrap_or_default().contains("node's token"));
+    }
+
+    #[test]
+    fn a_box_reads_its_reports_from_the_node_apis_first_then_itself() {
+        let tgt = |name: &str, url: &str, token: Option<&str>, fleet: bool| Target { name: name.into(), url: url.into(), token: token.map(Into::into), off: false, fleet };
+        let edge = tgt("ovh-edge", "https://frontend", Some("hub-token"), false);
+        let relay = tgt("relay", "http://10.128.0.3:4300", Some("relay-token"), false);
+        let bare = tgt("bare", "https://bare", None, false);
+        let targets = vec![
+            edge.clone(),
+            tgt("vm2", "https://vm2", Some("vm2-token"), false),
+            relay.clone(),
+            bare.clone(),
+            tgt("eve-thinkpad-t490", "http://10.66.0.3:4300", Some("eve-token"), true),
+            tgt("pc4", "http://10.66.0.6:4300", Some("pc4-token"), true),
+        ];
+        let names = |t: &Target, wanted: &[&str], last: Option<&str>, path: Option<&str>| {
+            errors_sources(&targets, t, &wanted.iter().map(|w| w.to_string()).collect::<Vec<_>>(), last, agent_only(t, path)).into_iter().map(|s| (s.name, s.url, s.token)).collect::<Vec<_>>()
+        };
+        let s = |n: &str, u: &str, k: &str| (n.to_owned(), u.to_owned(), k.to_owned());
+        assert_eq!(
+            names(&edge, &[], None, Some(POLL_PATH)),
+            vec![s("eve-thinkpad-t490", "http://10.66.0.3:4000", "eve-token"), s("pc4", "http://10.66.0.6:4000", "pc4-token"), s("ovh-edge", "https://frontend", "hub-token")],
+            "never another box's rows, never the hub token at a node"
+        );
+        assert_eq!(names(&edge, &[], Some("pc4"), None)[0].0, "pc4", "the one that answered last goes first");
+        assert_eq!(names(&edge, &["ovh-edge"], Some("pc4"), None)[0].0, "ovh-edge", "API_SOURCE wins");
+        assert_eq!(names(&edge, &["vm2"], None, None).len(), 3, "a preferred box that is not this one is not asked for its rows");
+        assert_eq!(names(&relay, &[], None, None), vec![s("relay", "http://10.128.0.3:4300", "relay-token")], "an agent alone gets no fleet rows");
+        let relay_by_name = tgt("relay", "https://relay", Some("relay-token"), false);
+        assert_eq!(names(&relay_by_name, &[], None, Some(AGENT_PATH)).len(), 1);
+        assert_eq!(names(&bare, &[], None, None).iter().map(|s| s.0.as_str()).collect::<Vec<_>>(), vec!["eve-thinkpad-t490", "pc4"], "a box with no token of its own still reads the fleet's");
+        let alone: Vec<Target> = vec![edge.clone()];
+        assert_eq!(errors_sources(&alone, &edge, &[], None, false).len(), 1, "no fleet: the box itself, as before");
+
+        let v = |xs: &[&str]| xs.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        assert_eq!(api_source(Some("eve-thinkpad-t490, pc4"), Some("old")), v(&["eve-thinkpad-t490", "pc4"]));
+        assert_eq!(api_source(Some(" "), Some("eve-thinkpad-t490")), v(&["eve-thinkpad-t490"]), "DEPLOYS_SOURCE still works");
+        assert_eq!(api_source(None, Some("a,,b")), v(&["a", "b"]));
+        assert!(api_source(None, None).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_hub_routed_to_a_node_reads_reports_with_the_node_token_and_the_node_card_shows_them() {
+        let routed = |want: &'static str, rows: Value| {
+            Router::new().route(
+                "/api/errors",
+                get(move |headers: axum::http::HeaderMap| {
+                    let rows = rows.clone();
+                    async move {
+                        if headers.get(axum::http::header::AUTHORIZATION).and_then(|v| v.to_str().ok()) != Some(&format!("Bearer {want}")) {
+                            return StatusCode::UNAUTHORIZED.into_response();
+                        }
+                        Json(rows).into_response()
+                    }
+                }),
+            )
+        };
+        let rows = json!([{ "id": 12, "machine": "eve-thinkpad-t490", "message": "on eve" }, { "id": 11, "machine": "ovh-edge", "message": "on the hub" }]);
+        let edge_url = serve(routed("eve-token", rows.clone())).await;
+        let node_url = serve(routed("eve-token", rows.clone())).await;
+        let app = gated(Gate::new("billy", "hunter2"));
+        let hub = Target { name: "ovh-edge".into(), url: edge_url.clone(), token: Some("hub-token".into()), off: false, fleet: false };
+        let node = Target { name: "eve-thinkpad-t490".into(), url: "http://10.66.0.3:4300".into(), token: Some("eve-token".into()), off: false, fleet: true };
+        *app.targets.write().unwrap() = Arc::new(vec![hub.clone(), node.clone()]);
+        *app.store.lock().await = reconcile(Store::default(), &[hub.clone(), node.clone()], &[]);
+
+        let mut plan = errors_plan(&app).await;
+        assert_eq!(plan.len(), 1);
+        assert_eq!(plan[0].0, "ovh-edge");
+        assert_eq!(plan[0].1.iter().map(|s| (s.name.as_str(), s.url.as_str(), s.token.as_str())).collect::<Vec<_>>(), vec![("eve-thinkpad-t490", "http://10.66.0.3:4000", "eve-token"), ("ovh-edge", edge_url.as_str(), "hub-token")]);
+        plan[0].1[0].url = node_url.clone();
+        collect_errors(&app, plan).await;
+        {
+            let store = app.store.lock().await;
+            let h = &store.targets[0];
+            assert_eq!((h.errors_status.as_deref(), h.errors_from.as_deref(), h.errors.len()), (None, Some("eve-thinkpad-t490"), 2));
+        }
+        let Json(v) = state(State(app.clone())).await;
+        let eve = v["targets"].as_array().unwrap().iter().find(|t| t["name"] == "eve-thinkpad-t490").unwrap().clone();
+        assert_eq!(eve["errors_status"], Value::Null, "{eve}");
+        assert_eq!(eve["errors"].as_array().unwrap().iter().map(|r| r["id"].as_i64().unwrap()).collect::<Vec<_>>(), vec![12]);
+        assert!(!v.to_string().contains("kept with the hub's"));
+
+        let refused = serve(routed("nobody", json!([]))).await;
+        let src = |name: &str, url: &str, token: &str, fleet: bool| ApiSource { name: name.into(), url: url.into(), token: token.into(), fleet };
+        app.store.lock().await.targets[0].errors.clear();
+        collect_errors(&app, vec![("ovh-edge".into(), vec![src("eve-thinkpad-t490", "http://127.0.0.1:9", "eve-token", true), src("ovh-edge", &node_url, "eve-token", false)])]).await;
+        assert_eq!(app.store.lock().await.targets[0].errors_from.as_deref(), Some("ovh-edge"), "a dead node falls back to the box itself");
+        collect_errors(&app, vec![("ovh-edge".into(), vec![src("eve-thinkpad-t490", &refused, "eve-token", true), src("ovh-edge", &refused, "hub-token", false)])]).await;
+        let why = app.store.lock().await.targets[0].errors_status.clone().unwrap();
+        assert!(why.starts_with("eve-thinkpad-t490: 401: token refused. the node's token") && why.contains("; ovh-edge: 401: token refused. OPS_TOKENS here"), "{why}");
+    }
+
+    #[test]
     fn the_page_gets_the_rows_only_when_its_copy_is_old() {
         let mut c = DeployCache::default();
         assert_eq!(deploy_answer(&c, None)["log"], Value::Null);
@@ -2861,6 +3195,7 @@ mod tests {
                 push_port: None,
                 build: "b1".into(),
                 hub_ip: Some("10.66.0.1".into()),
+                api_source: vec![],
             }),
             targets: Arc::new(std::sync::RwLock::new(Arc::new(vec![target]))),
             machines: Arc::default(),
@@ -3042,10 +3377,10 @@ mod tests {
     fn a_range_keeps_its_window() {
         let mut tier = VecDeque::new();
         for i in 0..300 {
-            fold(&mut tier, 15, 240, i * 15, &[Some(1.0)], &BTreeMap::new());
+            fold(&mut tier, 15, 240, i * 15, &[Some(1.0)], &BTreeMap::new(), &BTreeMap::new());
         }
         assert_eq!(tier.len(), 240);
-        fold(&mut tier, 15, 240, 300 * 15 + 3600 * 2, &[Some(1.0)], &BTreeMap::new());
+        fold(&mut tier, 15, 240, 300 * 15 + 3600 * 2, &[Some(1.0)], &BTreeMap::new(), &BTreeMap::new());
         assert_eq!(tier.len(), 1, "after a long gap the old points are past the window");
     }
 
@@ -3067,6 +3402,73 @@ mod tests {
         let mut h = History::default();
         h.add(Sample { site: Some(crate::agent::Site { live: Some(3), viewers: Some(118), ..Default::default() }), ..sample(30, 5.0, &[]) });
         assert_eq!(h.summary()["site"], json!({ "live": 3, "viewers": 118 }));
+    }
+
+    fn warm(secs: i64, temp: Option<f64>) -> Sample {
+        let mut s = sample(secs, 5.0, &[]);
+        s.host.sensors = temp.map(|c| crate::sensors::Sensors {
+            cpu_temp: Some(c),
+            core_temp: Some(c + 4.0),
+            cpu_mhz: Some(2100.0),
+            throttled: Some(1),
+            zones: vec![crate::sensors::Reading { name: "nvme".into(), value: 41.0 }, crate::sensors::Reading { name: "acpitz".into(), value: 50.0 }],
+            ..Default::default()
+        });
+        s
+    }
+
+    #[test]
+    fn sensor_series_and_zones_are_stored_per_box_and_a_vm_has_none() {
+        let mut h = History::default();
+        h.add(warm(0, Some(60.0)));
+        h.add(warm(15, Some(70.0)));
+        h.add(warm(30, None));
+        let s = h.series(0);
+        assert_eq!(s["host"]["cpu_temp"], json!([60.0, 70.0, null]));
+        assert_eq!(s["host"]["core_temp"], json!([64.0, 74.0, null]));
+        assert_eq!(s["host"]["cpu_mhz"], json!([2100.0, 2100.0, null]));
+        assert_eq!(s["host"]["throttled"], json!([1.0, 1.0, null]));
+        assert_eq!(s["zones"], json!({ "acpitz": [50.0, 50.0, null], "nvme": [41.0, 41.0, null] }));
+        assert_eq!(h.series(1)["host"]["cpu_temp"], json!([65.0]));
+        assert_eq!(h.summary()["host"]["sensors"], Value::Null);
+        h.add(warm(45, Some(66.0)));
+        assert_eq!(h.summary()["host"]["sensors"]["cpu_temp"], json!(66.0));
+
+        let mut vm = History::default();
+        vm.add(warm(0, None));
+        assert_eq!(vm.series(0)["zones"], json!({}));
+        assert_eq!(vm.series(0)["host"]["cpu_temp"], json!([null]));
+
+        let mut old = VecDeque::from([Point { t: 0, n: 1, h: vec![Some(1.0); 16], c: BTreeMap::new(), z: BTreeMap::new() }]);
+        let wide: Vec<Option<f64>> = (0..HOST_SERIES.len()).map(|i| Some(i as f64)).collect();
+        fold(&mut old, 120, 720, 15, &wide, &BTreeMap::new(), &BTreeMap::new());
+        assert_eq!(old[0].h.len(), HOST_SERIES.len(), "a point saved before the sensor series grows to hold them");
+        assert_eq!(old[0].h[16], Some(16.0));
+    }
+
+    #[test]
+    fn a_cpu_at_90_for_two_minutes_alerts_once_and_cools_below_85() {
+        let mut h = History::default();
+        let mut said = vec![];
+        let mut feed = |h: &mut History, secs: i64, temp: Option<f64>| {
+            h.add(warm(secs, temp));
+            if let Some((kind, text)) = heat_check(h, "eve") {
+                said.push(format!("{secs} {kind} {text}"));
+            }
+        };
+        for i in 0..4 {
+            feed(&mut h, i * 15, Some(91.0));
+        }
+        feed(&mut h, 60, Some(80.0));
+        for i in 0..17 {
+            feed(&mut h, 75 + i * 15, Some(if i == 4 { 89.0 } else { 93.0 }));
+        }
+        feed(&mut h, 330, Some(87.0));
+        feed(&mut h, 345, None);
+        feed(&mut h, 360, Some(84.0));
+        feed(&mut h, 375, Some(84.0));
+        assert_eq!(said, vec!["270 cpu-hot eve CPU HOT: 93°C for 2m 00s", "360 cpu-cool eve CPU cooled to 84°C"]);
+        assert!(!h.hot && h.hot_since.is_none());
     }
 
     #[tokio::test]

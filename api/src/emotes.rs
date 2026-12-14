@@ -24,7 +24,7 @@ use crate::{ApiError, ApiResult, AppState};
 pub(crate) const MAX_PER_GROUP: i64 = 50;
 const MAX_BYTES: usize = 512 * 1024;
 const FORM_SLACK: usize = 16 * 1024;
-pub(crate) const SIDE: u32 = 128;
+pub(crate) const SIDE: u32 = 256;
 const MAX_SOURCE_SIDE: u32 = 4096;
 const RATE_PER_WINDOW: i64 = 30;
 const RATE_WINDOW_SECS: i64 = 3600;
@@ -112,7 +112,7 @@ pub(crate) fn max_raw_chars(shown_max: usize) -> usize {
     shown_max / 4 * 42 + shown_max % 4
 }
 
-pub(crate) async fn settle(db: &PgPool, user: Option<Uuid>, text: &str) -> String {
+pub(crate) async fn settle(db: &PgPool, user: Option<Uuid>, text: &str, group: Option<&str>) -> String {
     let found = tokens(text);
     if found.is_empty() {
         return text.to_owned();
@@ -120,7 +120,7 @@ pub(crate) async fn settle(db: &PgPool, user: Option<Uuid>, text: &str) -> Strin
     let usable: Vec<(Uuid, String)> = match user {
         Some(user) => {
             let ids: Vec<Uuid> = found.iter().map(|t| t.id).collect();
-            match usable_of(db, user, &ids).await {
+            match usable_of(db, user, &ids, group).await {
                 Ok(rows) => rows,
                 Err(e) => {
                     log::warn!("cannot check the emotes of a line: {e}");
@@ -144,16 +144,20 @@ pub(crate) async fn settle(db: &PgPool, user: Option<Uuid>, text: &str) -> Strin
     out
 }
 
-async fn usable_of(db: &PgPool, user: Uuid, ids: &[Uuid]) -> Result<Vec<(Uuid, String)>, sqlx::Error> {
-    sqlx::query_as(&format!("SELECT e.id, e.name FROM group_emotes e WHERE e.id = ANY($2) AND e.group_name = ({})", crate::groups::BADGE_GROUP))
-    .bind(user)
-    .bind(ids)
-    .fetch_all(db)
-    .await
+fn usable_sql() -> String {
+    format!(
+        "SELECT e.id, e.name FROM group_emotes e WHERE e.id = ANY($2)
+         AND (e.group_name = ({}) OR (e.group_name = $3 AND EXISTS (SELECT 1 FROM memberships cm WHERE cm.user_id = $1 AND cm.group_name = $3)))",
+        crate::groups::BADGE_GROUP
+    )
 }
 
-pub(crate) async fn usable(db: &PgPool, user: Uuid, id: Uuid) -> Result<bool, sqlx::Error> {
-    Ok(!usable_of(db, user, &[id]).await?.is_empty())
+async fn usable_of(db: &PgPool, user: Uuid, ids: &[Uuid], group: Option<&str>) -> Result<Vec<(Uuid, String)>, sqlx::Error> {
+    sqlx::query_as(&usable_sql()).bind(user).bind(ids).bind(group).fetch_all(db).await
+}
+
+pub(crate) async fn usable(db: &PgPool, user: Uuid, id: Uuid, group: Option<&str>) -> Result<bool, sqlx::Error> {
+    Ok(!usable_of(db, user, &[id], group).await?.is_empty())
 }
 
 pub(crate) fn redraw(bytes: &[u8]) -> Result<Vec<u8>, &'static str> {
@@ -448,11 +452,46 @@ fn describe((id, name, group, by): &Described, badge: Option<&crate::groups::Bad
     json!({ "id": id, "name": name, "group": group, "by": by, "badge": badge })
 }
 
-async fn mine(State(s): State<AppState>, Me(me): Me) -> ApiResult {
-    let Some(who) = me else { return Ok(Json(json!({ "emotes": [], "group": null }))) };
-    let Some(group) = primary_of(&s.db, who.id).await? else { return Ok(Json(json!({ "emotes": [], "group": null }))) };
-    let rows: Vec<Described> = sqlx::query_as(&format!("{DESCRIBED} WHERE e.group_name = $1 ORDER BY e.name")).bind(&group).fetch_all(&s.db).await?;
-    Ok(Json(json!({ "emotes": described(&s.db, &rows).await?, "group": group })))
+#[derive(Deserialize)]
+struct MineQuery {
+    #[serde(default)]
+    group: Option<String>,
+}
+
+fn sections_of(context: Option<&str>, primary: Option<&str>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for group in [context, primary].into_iter().flatten() {
+        if !out.iter().any(|g| g == group) {
+            out.push(group.to_owned());
+        }
+    }
+    out
+}
+
+async fn context_of(db: &PgPool, user: Uuid, raw: Option<&str>) -> Result<Option<String>, sqlx::Error> {
+    let Some(slug) = raw.and_then(|raw| crate::groups::group_name(raw).ok()) else { return Ok(None) };
+    let Some(name) = crate::groups::key_of(db, &slug).await? else { return Ok(None) };
+    Ok(crate::groups::member(db, user, &name).await?.then_some(name))
+}
+
+async fn mine(State(s): State<AppState>, Me(me): Me, Query(q): Query<MineQuery>) -> ApiResult {
+    let Some(who) = me else { return Ok(Json(json!({ "emotes": [], "group": null, "sections": [] }))) };
+    let primary = primary_of(&s.db, who.id).await?;
+    let context = context_of(&s.db, who.id, q.group.as_deref()).await?;
+    Ok(Json(mine_json(&s.db, context.as_deref(), primary.as_deref()).await?))
+}
+
+async fn mine_json(db: &PgPool, context: Option<&str>, primary: Option<&str>) -> Result<Value, sqlx::Error> {
+    let order = sections_of(context, primary);
+    if order.is_empty() {
+        return Ok(json!({ "emotes": [], "group": null, "sections": [] }));
+    }
+    let rows: Vec<Described> = sqlx::query_as(&format!("{DESCRIBED} WHERE e.group_name = ANY($1) ORDER BY e.name")).bind(&order).fetch_all(db).await?;
+    let badges = crate::groups::badges_named(db, &order).await?;
+    let badge = |group: &str| badges.iter().find(|b| b.name == group);
+    let of = |group: &str| -> Vec<Value> { rows.iter().filter(|row| row.2 == group).map(|row| describe(row, badge(group))).collect() };
+    let sections: Vec<Value> = order.iter().map(|group| json!({ "group": group, "badge": badge(group), "emotes": of(group) })).collect();
+    Ok(json!({ "emotes": primary.map(of).unwrap_or_default(), "group": primary, "sections": sections }))
 }
 
 #[derive(Deserialize)]
@@ -539,8 +578,25 @@ mod tests {
     async fn a_nick_s_emotes_go_plain() {
         let db = PgPool::connect_lazy("postgres://nobody@127.0.0.1:1/none").unwrap();
         let text = format!("hey <:pog:{ID}>!");
-        assert_eq!(settle(&db, None, &text).await, "hey :pog:!");
-        assert_eq!(settle(&db, None, "no emotes").await, "no emotes");
+        assert_eq!(settle(&db, None, &text, None).await, "hey :pog:!");
+        assert_eq!(settle(&db, None, "no emotes", None).await, "no emotes");
+        assert_eq!(settle(&db, None, &text, Some("lobby")).await, "hey :pog:!", "a nick in a group room too");
+    }
+
+    #[test]
+    fn the_room_s_group_comes_before_the_primary() {
+        assert_eq!(sections_of(Some("room"), Some("home")), vec!["room", "home"]);
+        assert_eq!(sections_of(Some("home"), Some("home")), vec!["home"], "the same group is one section");
+        assert_eq!(sections_of(None, Some("home")), vec!["home"]);
+        assert_eq!(sections_of(Some("room"), None), vec!["room"]);
+        assert!(sections_of(None, None).is_empty());
+    }
+
+    #[test]
+    fn the_room_s_group_needs_a_membership() {
+        let sql = usable_sql();
+        assert!(sql.contains(crate::groups::BADGE_GROUP));
+        assert!(sql.contains("e.group_name = $3 AND EXISTS (SELECT 1 FROM memberships cm WHERE cm.user_id = $1 AND cm.group_name = $3)"));
     }
 
     #[tokio::test]
@@ -570,13 +626,13 @@ mod tests {
         assert!(twin.is_err(), "a name is once per group");
 
         let typed = format!("gg <:old:{}> wp", id.to_string().to_uppercase());
-        assert_eq!(settle(&pool, Some(alice), &typed).await, format!("gg <:pog:{id}> wp"));
-        assert_eq!(settle(&pool, Some(bob), &typed).await, "gg :old: wp", "bob is not in the group");
-        assert!(usable(&pool, alice, id).await.unwrap());
-        assert!(!usable(&pool, bob, id).await.unwrap());
-        assert!(crate::reactions::may_put(&pool, alice, &id.to_string()).await.unwrap());
-        assert!(!crate::reactions::may_put(&pool, bob, &id.to_string()).await.unwrap());
-        assert!(crate::reactions::may_put(&pool, bob, "👍").await.unwrap());
+        assert_eq!(settle(&pool, Some(alice), &typed, None).await, format!("gg <:pog:{id}> wp"));
+        assert_eq!(settle(&pool, Some(bob), &typed, None).await, "gg :old: wp", "bob is not in the group");
+        assert!(usable(&pool, alice, id, None).await.unwrap());
+        assert!(!usable(&pool, bob, id, None).await.unwrap());
+        assert!(crate::reactions::may_put(&pool, alice, &id.to_string(), None).await.unwrap());
+        assert!(!crate::reactions::may_put(&pool, bob, &id.to_string(), None).await.unwrap());
+        assert!(crate::reactions::may_put(&pool, bob, "👍", None).await.unwrap());
 
         let room = format!("emo-{run}");
         assert_eq!(crate::reactions::set_line(&pool, &room, "1-0", alice, &id.to_string(), true).await.unwrap(), crate::reactions::Set::Changed);
@@ -584,7 +640,7 @@ mod tests {
         crate::reactions::drop_emote(&pool, id).await.unwrap();
         let left: i64 = sqlx::query_scalar("SELECT count(*) FROM chat_reactions WHERE room = $1").bind(&room).fetch_one(&pool).await.unwrap();
         assert_eq!(left, 0);
-        assert_eq!(settle(&pool, Some(alice), &typed).await, "gg :old: wp");
+        assert_eq!(settle(&pool, Some(alice), &typed, None).await, "gg :old: wp");
 
         sqlx::query("INSERT INTO group_emotes (group_name, name, key) VALUES ($1, 'kek', 'k')").bind(&group).execute(&pool).await.unwrap();
         sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
@@ -625,16 +681,16 @@ mod tests {
         let typed = format!("<:aaa:{a}> <:bbb:{b}>");
 
         assert_eq!(primary_of(&pool, carol).await.unwrap().as_deref(), Some(first.as_str()), "no pick: the first group joined");
-        assert_eq!(settle(&pool, Some(carol), &typed).await, format!("<:aaa:{a}> :bbb:"));
-        assert!(usable(&pool, carol, a).await.unwrap());
-        assert!(!usable(&pool, carol, b).await.unwrap(), "a member, but not the primary group");
+        assert_eq!(settle(&pool, Some(carol), &typed, None).await, format!("<:aaa:{a}> :bbb:"));
+        assert!(usable(&pool, carol, a, None).await.unwrap());
+        assert!(!usable(&pool, carol, b, None).await.unwrap(), "a member, but not the primary group");
 
-        sqlx::query("UPDATE memberships SET is_primary = (group_name = $2) WHERE user_id = $1").bind(carol).bind(&second).execute(&pool).await.unwrap();
+        assert!(crate::groups::pick_primary(&pool, carol, &second).await.unwrap());
         assert_eq!(primary_of(&pool, carol).await.unwrap().as_deref(), Some(second.as_str()));
-        assert_eq!(settle(&pool, Some(carol), &typed).await, format!(":aaa: <:bbb:{b}>"));
+        assert_eq!(settle(&pool, Some(carol), &typed, None).await, format!(":aaa: <:bbb:{b}>"));
 
         assert_eq!(primary_of(&pool, dave).await.unwrap(), None);
-        assert_eq!(settle(&pool, Some(dave), &typed).await, ":aaa: :bbb:", "no group, no emotes");
+        assert_eq!(settle(&pool, Some(dave), &typed, None).await, ":aaa: :bbb:", "no group, no emotes");
 
         let rows: Vec<Described> = sqlx::query_as(&format!("{DESCRIBED} WHERE e.id = ANY($1) ORDER BY e.name")).bind(&ids).fetch_all(&pool).await.unwrap();
         let shown = described(&pool, &rows).await.unwrap();
@@ -643,6 +699,77 @@ mod tests {
         assert_eq!(shown[1]["by"], format!("carol-p{run}"));
 
         for group in [&first, &second] {
+            sqlx::query("DELETE FROM groups WHERE name = $1").bind(group).execute(&pool).await.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_group_room_lets_its_members_use_its_emotes() {
+        use crate::auth::tests::{row, test_db};
+
+        let pool = test_db().await;
+        let run = std::process::id();
+        let home = format!("emr{run}a");
+        let room = format!("emr{run}b");
+        let erin = row(&pool, &format!("erin-r{run}"), Some("h")).await;
+        let frank = row(&pool, &format!("frank-r{run}"), Some("h")).await;
+        let gina = row(&pool, &format!("gina-r{run}"), Some("h")).await;
+        let mut ids = Vec::new();
+        for (group, emote, members) in [(&home, "hhh", vec![erin, frank]), (&room, "rrr", vec![erin])] {
+            sqlx::query("INSERT INTO groups (name, badge, color) VALUES ($1, 'EMR', '#5865f2')").bind(group).execute(&pool).await.unwrap();
+            for user in members {
+                sqlx::query("INSERT INTO memberships (name, group_name, user_id) SELECT name, $1, id FROM streamers WHERE id = $2")
+                    .bind(group)
+                    .bind(user)
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+            }
+            let id: Uuid = sqlx::query_scalar("INSERT INTO group_emotes (group_name, name, key) VALUES ($1, $2, 'k') RETURNING id")
+                .bind(group)
+                .bind(emote)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            ids.push(id);
+        }
+        let (h, r) = (ids[0], ids[1]);
+        let typed = format!("<:hhh:{h}> <:rrr:{r}>");
+
+        assert_eq!(primary_of(&pool, erin).await.unwrap().as_deref(), Some(home.as_str()));
+        assert_eq!(settle(&pool, Some(erin), &typed, Some(&room)).await, typed, "a member: the room's and the primary's");
+        assert_eq!(settle(&pool, Some(erin), &typed, None).await, format!("<:hhh:{h}> :rrr:"), "outside a group, the primary only");
+        assert_eq!(settle(&pool, Some(erin), &typed, Some(&home)).await, format!("<:hhh:{h}> :rrr:"), "another group's room");
+        assert_eq!(settle(&pool, Some(frank), &typed, Some(&room)).await, format!("<:hhh:{h}> :rrr:"), "not a member of the room");
+        assert_eq!(settle(&pool, Some(gina), &typed, Some(&room)).await, ":hhh: :rrr:", "no group, no emotes");
+
+        assert!(usable(&pool, erin, r, Some(&room)).await.unwrap());
+        assert!(!usable(&pool, erin, r, None).await.unwrap());
+        assert!(!usable(&pool, frank, r, Some(&room)).await.unwrap());
+        assert!(crate::reactions::may_put(&pool, erin, &r.to_string(), Some(&room)).await.unwrap());
+        assert!(!crate::reactions::may_put(&pool, erin, &r.to_string(), None).await.unwrap(), "a dm has no room group");
+        assert!(!crate::reactions::may_put(&pool, frank, &r.to_string(), Some(&room)).await.unwrap());
+
+        let context = context_of(&pool, erin, Some(&room.to_uppercase())).await.unwrap();
+        assert_eq!(context.as_deref(), Some(room.as_str()));
+        let shown = mine_json(&pool, context.as_deref(), Some(&home)).await.unwrap();
+        assert_eq!(shown["group"], home.as_str());
+        assert_eq!(shown["emotes"].as_array().unwrap().len(), 1);
+        assert_eq!(shown["sections"][0]["group"], room.as_str());
+        assert_eq!(shown["sections"][0]["badge"]["badge"], "EMR");
+        assert_eq!(shown["sections"][0]["emotes"][0]["name"], "rrr");
+        assert_eq!(shown["sections"][1]["group"], home.as_str());
+        assert_eq!(shown["sections"][1]["emotes"][0]["name"], "hhh");
+
+        assert_eq!(context_of(&pool, frank, Some(&room)).await.unwrap(), None);
+        let alone = mine_json(&pool, None, Some(&home)).await.unwrap();
+        assert_eq!(alone["sections"].as_array().unwrap().len(), 1);
+        let same = mine_json(&pool, Some(&home), Some(&home)).await.unwrap();
+        assert_eq!(same["sections"].as_array().unwrap().len(), 1);
+        assert_eq!(mine_json(&pool, None, None).await.unwrap()["sections"].as_array().unwrap().len(), 0);
+
+        for group in [&home, &room] {
             sqlx::query("DELETE FROM groups WHERE name = $1").bind(group).execute(&pool).await.unwrap();
         }
     }
@@ -664,6 +791,34 @@ mod tests {
         image::DynamicImage::ImageRgb8(image::RgbImage::new(64, 64)).write_to(&mut Cursor::new(&mut jpeg), ImageFormat::Jpeg).unwrap();
         assert!(redraw(&jpeg).is_ok());
         assert!(redraw(&webp).is_ok(), "a webp goes through too");
+    }
+
+    fn noisy_webp(side: u32) -> Vec<u8> {
+        let img = image::RgbaImage::from_fn(side, side, |x, y| {
+            let n = (x.wrapping_mul(2654435761) ^ y.wrapping_mul(40503)).rotate_left(7);
+            image::Rgba([n as u8, (n >> 8) as u8, (n >> 16) as u8, 255])
+        });
+        let mut out = Vec::new();
+        WebPEncoder::new_lossless(&mut out).encode(img.as_raw(), side, side, ExtendedColorType::Rgba8).unwrap();
+        out
+    }
+
+    #[test]
+    fn a_256_webp_emote_is_taken_at_256() {
+        assert_eq!(SIDE, 256);
+        let sent = noisy_webp(256);
+        assert!(!too_big(sent.len()), "a 256 webp fits the form, {} bytes", sent.len());
+        let kept = redraw(&sent).unwrap();
+        assert!(!too_big(kept.len()));
+        let back = image::load_from_memory_with_format(&kept, ImageFormat::WebP).unwrap();
+        assert_eq!((back.width(), back.height()), (256, 256));
+    }
+
+    #[test]
+    fn a_128_webp_emote_is_still_taken() {
+        let kept = redraw(&noisy_webp(128)).unwrap();
+        let back = image::load_from_memory_with_format(&kept, ImageFormat::WebP).unwrap();
+        assert_eq!((back.width(), back.height()), (SIDE, SIDE));
     }
 
     #[test]

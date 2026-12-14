@@ -528,7 +528,7 @@ async fn send(State(s): State<AppState>, Name(name): Name, Me(me): Me, body: Res
         return Err(ApiError::new(StatusCode::CONFLICT, SHIELD_ON));
     }
     crate::auth::limit(&s, &format!("rl:dm:name:{}", me.name), RATE_WINDOW_SECS, RATE_PER_MINUTE, "slow down").await?;
-    let text = emotes::settle(&s.db, Some(me.id), &text).await;
+    let text = emotes::settle(&s.db, Some(me.id), &text, None).await;
     let mentions = crate::mentions::resolve(&s.db, &text).await;
     pictures_exist(&s.db, &images, me.id).await?;
     let video = match video {
@@ -654,7 +654,7 @@ async fn react(State(s): State<AppState>, Name(name): Name, Me(me): Me, body: Re
     if quote(&s.db, me.id, other.id, body.id).await?.is_none() {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, NO_SUCH_LINE));
     }
-    if body.on && !reactions::may_put(&s.db, me.id, &emoji).await? {
+    if body.on && !reactions::may_put(&s.db, me.id, &emoji, None).await? {
         return Err(ApiError::new(StatusCode::FORBIDDEN, reactions::NOT_YOURS));
     }
     match reactions::set_dm(&s.db, body.id, me.id, &emoji, body.on).await? {

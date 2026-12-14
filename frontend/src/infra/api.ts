@@ -1,10 +1,11 @@
 import { type AboutBlock, type AboutPage, withCols } from '@/infra/about-blocks';
+import { slotsOf } from '@/infra/about-presets';
 import type { AvatarInUse, AvatarPick } from '@/infra/avatar-pick';
 import type { ChatLine, ChatMode } from '@/infra/atoms/chat-atoms';
 import { type ChatAudio, peaksQuery } from '@/infra/chat-audio';
 import type { ChatVideo } from '@/infra/chat-video';
 import type { CallMark } from '@/infra/dm-call';
-import type { Emote, GroupEmote } from '@/infra/emotes';
+import type { Emote, GroupEmote, MineAnswer } from '@/infra/emotes';
 import type { Slugged } from '@/infra/group-slug-map';
 import { learnSlugs } from '@/infra/group-slugs';
 import type { LinkEmbed } from '@/infra/link-embed';
@@ -345,6 +346,7 @@ export interface RolePerms {
   kick: boolean;
   ban: boolean;
   emotes?: boolean;
+  filter?: boolean;
 }
 
 export interface GroupRole {
@@ -397,7 +399,7 @@ export interface GroupRoom {
   roster?: GroupMember[] | null;
   roster_next?: string | null;
   holders?: Record<string, string[]> | null;
-  bans?: GroupBan[] | null;
+  ban_count?: number | null;
   shield?: GroupShield | null;
   join?: { pending: boolean } | null;
 }
@@ -426,7 +428,10 @@ export type MemberLine = ChatLine & { channel: string };
 
 export interface GroupBan {
   name: string;
+  avatar: number | null;
   reason: string;
+  banned_at: number;
+  by: string | null;
 }
 
 export interface GroupTimeout {
@@ -436,6 +441,49 @@ export interface GroupTimeout {
   reason: string;
   by: string | null;
   member: boolean;
+  created_at: number;
+}
+
+export interface GroupBannedWord {
+  word: string;
+  normalized: string;
+  created_at: number;
+  match?: [number, number];
+}
+
+export interface Page<T> {
+  items: T[];
+  next_cursor: string | null;
+  total: number;
+}
+
+export interface WordsPage extends Page<GroupBannedWord> {
+  q_normalized?: string;
+  exact?: boolean;
+}
+
+export interface PageAsk {
+  q?: string;
+  cursor?: string | null;
+  limit?: number;
+  signal?: AbortSignal;
+}
+
+function pageQuery({ q, cursor, limit }: PageAsk): string {
+  const params = new URLSearchParams();
+  if (q) params.set('q', q);
+  if (cursor) params.set('cursor', cursor);
+  if (limit) params.set('limit', String(limit));
+  const text = params.toString();
+  return text ? `?${text}` : '';
+}
+
+export interface GroupAutomodSettings {
+  enabled: boolean;
+  warns_before_timeout: number;
+  window_minutes: number;
+  timeout_seconds: number;
+  warns_before_ban: number;
 }
 
 function learnedAll<T extends Slugged>(list: T[]): T[] {
@@ -979,7 +1027,7 @@ export const api = {
   renameEmote: (group: string, id: string, name: string) =>
     request<GroupEmote>('PATCH', `/api/groups/${encodeURIComponent(group)}/emotes/${encodeURIComponent(id)}`, { name }),
   deleteEmote: (group: string, id: string) => request<null>('DELETE', `/api/groups/${encodeURIComponent(group)}/emotes/${encodeURIComponent(id)}`),
-  myEmotes: () => request<{ emotes: Emote[]; group?: string | null }>('GET', '/api/emotes/mine'),
+  myEmotes: (group?: string | null) => request<MineAnswer>('GET', group ? `/api/emotes/mine?group=${encodeURIComponent(group)}` : '/api/emotes/mine'),
   emotes: (ids: readonly string[]) => request<{ emotes: Emote[] }>('GET', `/api/emotes?ids=${ids.map(encodeURIComponent).join(',')}`),
   groupMembers: (name: string) => request<GroupMember[]>('GET', `/api/groups/${encodeURIComponent(name)}/members`),
   groupMembersPage: (name: string, page: { limit: number; after?: string | null; q?: string }) => {
@@ -988,7 +1036,8 @@ export const api = {
     if (page.q) query.set('q', page.q);
     return request<{ members: GroupMember[]; next: string | null }>('GET', `/api/groups/${encodeURIComponent(name)}/members?${query}`);
   },
-  groupBans: (name: string) => request<GroupBan[]>('GET', `/api/groups/${encodeURIComponent(name)}/bans`),
+  groupBans: (name: string, ask: PageAsk = {}) =>
+    request<Page<GroupBan>>('GET', `/api/groups/${encodeURIComponent(name)}/bans${pageQuery(ask)}`, undefined, { signal: ask.signal }),
   createRole: (group: string, role: RoleBody) => request<GroupRole>('POST', `/api/groups/${encodeURIComponent(group)}/roles`, role),
   saveRole: (group: string, id: string, role: RoleBody) => request<GroupRole>('PUT', `/api/groups/${encodeURIComponent(group)}/roles/${id}`, role),
   deleteRole: (group: string, id: string) => request<null>('DELETE', `/api/groups/${encodeURIComponent(group)}/roles/${id}`),
@@ -998,7 +1047,8 @@ export const api = {
   timeoutMember: (group: string, name: string, seconds: number, reason = '') =>
     request<null>('POST', `/api/groups/${encodeURIComponent(group)}/timeout`, { name, seconds, reason }),
   liftTimeout: (group: string, name: string) => request<null>('DELETE', `/api/groups/${encodeURIComponent(group)}/timeout/${encodeURIComponent(name)}`),
-  groupTimeouts: (group: string) => request<GroupTimeout[]>('GET', `/api/groups/${encodeURIComponent(group)}/timeouts`),
+  groupTimeouts: (group: string, ask: PageAsk = {}) =>
+    request<Page<GroupTimeout>>('GET', `/api/groups/${encodeURIComponent(group)}/timeouts${pageQuery(ask)}`, undefined, { signal: ask.signal }),
   transferOwnership: (group: string, name: string) => request<null>('POST', `/api/groups/${encodeURIComponent(group)}/transfer`, { name }),
   renameOwnerRole: (group: string, name: string) => request<{ name: string }>('PUT', `/api/groups/${encodeURIComponent(group)}/owner-role`, { name }),
   revokeOwner: (group: string, name: string) => request<null>('DELETE', `/api/groups/${encodeURIComponent(group)}/owners/${encodeURIComponent(name)}`),
@@ -1015,6 +1065,13 @@ export const api = {
   voiceDisconnect: (group: string, name: string) => request<null>('POST', `/api/groups/${encodeURIComponent(group)}/voice-disconnect`, { name }),
   banMember: (group: string, name: string, reason: string) => request<null>('POST', `/api/groups/${encodeURIComponent(group)}/ban`, { name, reason }),
   unbanMember: (group: string, name: string) => request<null>('DELETE', `/api/groups/${encodeURIComponent(group)}/bans/${encodeURIComponent(name)}`),
+  groupAutomod: (group: string) => request<GroupAutomodSettings>('GET', `/api/groups/${encodeURIComponent(group)}/automod`),
+  putGroupAutomod: (group: string, settings: GroupAutomodSettings) => request<GroupAutomodSettings>('PUT', `/api/groups/${encodeURIComponent(group)}/automod`, settings),
+  bannedWords: (group: string, ask: PageAsk = {}) =>
+    request<WordsPage>('GET', `/api/groups/${encodeURIComponent(group)}/automod/words${pageQuery(ask)}`, undefined, { signal: ask.signal }),
+  addBannedWord: (group: string, word: string) => request<GroupBannedWord>('POST', `/api/groups/${encodeURIComponent(group)}/automod/words`, { word }),
+  removeBannedWord: (group: string, normalized: string) =>
+    request<null>('DELETE', `/api/groups/${encodeURIComponent(group)}/automod/words/${encodeURIComponent(normalized)}`),
   deleteChatLine: (name: string, id: string) => request<null>('DELETE', `/api/streams/${encodeURIComponent(name)}/chat/${encodeURIComponent(id)}`),
   hideStreamEmbed: (name: string, id: string) => request<null>('POST', `/api/streams/${encodeURIComponent(name)}/chat/${encodeURIComponent(id)}/embed/hide`),
   hideGroupEmbed: (group: string, channel: string, id: string) =>
@@ -1123,6 +1180,12 @@ export const api = {
   saveAboutDraft: (name: string, blocks: AboutBlock[], cols: number, pcols?: number) =>
     request<AboutPage>('PUT', `/api/streamers/${encodeURIComponent(name)}/about-blocks`, { blocks, cols, ...(pcols === undefined ? {} : { pcols }) }).then(withCols),
   publishAbout: (name: string) => request<AboutPage>('POST', `/api/streamers/${encodeURIComponent(name)}/about-blocks/publish`).then(withCols),
+  aboutPresets: (name: string) => request<unknown>('GET', `/api/streamers/${encodeURIComponent(name)}/about-blocks/presets`).then(slotsOf),
+  saveAboutPreset: (name: string, slot: number, blocks: AboutBlock[], cols: number, pcols?: number) =>
+    request<unknown>('PUT', `/api/streamers/${encodeURIComponent(name)}/about-blocks/presets/${slot}`, { blocks, cols, ...(pcols === undefined ? {} : { pcols }) }).then(
+      slotsOf
+    ),
+  clearAboutPreset: (name: string, slot: number) => request<unknown>('DELETE', `/api/streamers/${encodeURIComponent(name)}/about-blocks/presets/${slot}`).then(slotsOf),
   saveAboutFile: (name: string, type: 'image' | 'video' | 'sound', file: Blob, onProgress?: Progress) =>
     uploadWithProgress<{ id: number; type: string; src: string }>('PUT', `/api/streamers/${encodeURIComponent(name)}/about-file?type=${type}`, file, onProgress),
   saveAvatar: (name: string, jpeg: Blob, onProgress?: Progress) =>

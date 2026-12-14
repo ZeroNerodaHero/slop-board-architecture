@@ -26,6 +26,9 @@ import {
   colsOf,
   covering,
   editRows,
+  rowWithin,
+  solidRows,
+  SPARE_ROWS,
   firstEmpty,
   fits,
   fitsIn,
@@ -44,8 +47,6 @@ import {
   startRows,
   rowsFor,
   rowsMax,
-  rowsMin,
-  spareRows,
   starterBlock,
   unitPx,
   withCols,
@@ -79,7 +80,10 @@ import {
   hasNotes,
   todayIndex,
   withDay,
+  dayLines,
   dayShows,
+  dayInput,
+  DAY_INPUT_MAX,
   grown,
   reach
 } from '../src/infra/about-blocks.ts';
@@ -271,18 +275,18 @@ test('the grid constants match the server', () => {
 });
 
 test('ten columns keep today’s caps, and the caps scale with the columns', () => {
-  assert.deepEqual([rowsMax(L), hMax(L), rowsMin(L), spareRows(L)], [100, 20, 10, 20]);
+  assert.deepEqual([rowsMax(L), hMax(L)], [100, 20]);
   assert.deepEqual([rowsMax(GRID_PRESETS.large), hMax(GRID_PRESETS.large)], [320, 64]);
   assert.deepEqual([rowsMax(GRID_PRESETS.small), hMax(GRID_PRESETS.small)], [80, 16]);
-  assert.deepEqual([rowsMin(GRID_PRESETS.normal), spareRows(GRID_PRESETS.normal)], [16, 32]);
   assert.equal(onGrid({ col: 30, row: 1, w: 3, h: 1 }, GRID_PRESETS.large), true);
   assert.equal(onGrid({ col: 31, row: 1, w: 3, h: 1 }, GRID_PRESETS.large), false);
   assert.equal(onGrid({ col: 1, row: 318, w: 1, h: 3 }, GRID_PRESETS.large), true);
   assert.equal(onGrid({ col: 1, row: 79, w: 1, h: 3 }, GRID_PRESETS.small), false);
   assert.equal(onGrid({ col: 1, row: 1, w: 1, h: 64 }, GRID_PRESETS.large), true);
   assert.equal(onGrid({ col: 1, row: 1, w: 1, h: 21 }, L), false);
-  assert.equal(editRows([], GRID_PRESETS.large), 96);
-  assert.equal(editRows([at('z', 1, 300, 1, 3)], GRID_PRESETS.large), 320);
+  assert.equal(editRows([], GRID_PRESETS.large), 10);
+  assert.equal(editRows([at('z', 1, 300, 1, 3)], GRID_PRESETS.large), 312);
+  assert.equal(editRows([at('z', 1, 315, 1, 3)], GRID_PRESETS.large), 320);
 });
 
 test('presets are named, and anything else reads as ten columns', () => {
@@ -481,11 +485,10 @@ test('resizing stops at a neighbour, and spare rows follow the last row', () => 
   const list = [at('a', 1, 1, 3, 2), at('b', 7, 1, 2, 1), at('c', 1, 5, 2, 1)];
   assert.deepEqual(biggest(list, list[0]!, L), { w: 6, h: 4 });
   assert.equal(usedRows(list), 5);
-  assert.equal(editRows([], L), 30);
-  assert.equal(editRows(list, L), 30);
-  assert.equal(editRows([at('z', 1, 40, 1, 3)], L), 62);
-  assert.equal(editRows([], L, 15), 35);
-  assert.equal(editRows([at('z', 1, 90, 1, 3)], L), rowsMax(L));
+  assert.equal(editRows([], L), 10);
+  assert.equal(editRows(list, L), 15);
+  assert.equal(editRows([at('z', 1, 40, 1, 3)], L), 52);
+  assert.equal(editRows([at('z', 1, 95, 1, 3)], L), rowsMax(L));
   assert.deepEqual(freeSpot(list, 4, 1, L), { col: 4, row: 2, w: 4, h: 1 });
   assert.deepEqual(freeSpot(list, 4, 1, GRID_PRESETS.normal), { col: 9, row: 1, w: 4, h: 1 });
   assert.deepEqual(
@@ -695,7 +698,7 @@ test('image blocks play a video when the file is one', () => {
   assert.match(pic, /if \(isVideo\(b\)\)[\s\S]*<Player src=\{fileSrc\(name, b\.file\)\}/);
   assert.match(pic, /<img/);
   const clip = view.slice(view.indexOf('function Clip('), view.indexOf('function Sound('));
-  assert.match(clip, /<TitleRow b=\{b\} ink=\{ink\} \/>\s*<Player src=\{fileSrc\(name, b\.file\)\} className="aspect-video" \/>/);
+  assert.match(clip, /<TitleRow b=\{b\} ink=\{ink\} \/>\s*<Player src=\{fileSrc\(name, b\.file\)\} className="aspect-video" still=\{still\} \/>/);
   const player = view.slice(view.indexOf('function Player('), view.indexOf('function Clip('));
   assert.match(player, /preload="metadata"/);
   assert.match(player, /playsInline/);
@@ -759,10 +762,10 @@ test('old schedule blocks have no day descriptions and stay that way', () => {
 test('editing a day keeps the rest and caps the length', () => {
   const b = blankBlock('schedule');
   const one = withDay(b, 2, 'just chatting\r\nlate\tnight');
-  assert.deepEqual(one, ['', '', 'just chatting\nlate night', '', '', '', '']);
+  assert.deepEqual(one, ['', '', 'just chatting late night', '', '', '', '']);
   const two = withDay({ days: one }, 5, 'x'.repeat(900));
   assert.equal(DAY_MAX, 500);
-  assert.equal(two[2], 'just chatting\nlate night');
+  assert.equal(two[2], 'just chatting late night');
   assert.equal(two[5]?.length, DAY_MAX);
   assert.deepEqual(withDay({ days: one }, 2, ''), []);
 });
@@ -834,15 +837,118 @@ test('phones render the same grid as desktop, scaled to fit', () => {
     assert.doesNotMatch(aboutSrc(f), /phone=\{|pcols=|about-view|PHONE_PRESETS/, f);
 });
 
-test('a schedule day is the whole body and falls back to the old shared text', () => {
-  const notes = ['gaming', '', '', '', '', '', ''];
-  assert.equal(dayShows(notes, 0, 'old text'), 'day');
-  assert.equal(dayShows(notes, 1, 'old text'), 'shared');
-  assert.equal(dayShows(notes, 1, '  '), 'none');
-  assert.equal(dayShows(['  ', '', '', '', '', '', ''], 0, ''), 'none');
+test('described days come back in week order with spaces folded', () => {
+  assert.deepEqual(dayLines({}), []);
+  assert.deepEqual(dayLines({ days: ['  ', '', '', '', '', '', ''] }), []);
+  assert.deepEqual(dayLines({ days: ['', 'just  chatting\nlate', '', '', '', '', ' art '] }), [
+    { day: 1, word: 'tu', text: 'just chatting late' },
+    { day: 6, word: 'su', text: 'art' }
+  ]);
+  assert.deepEqual(
+    dayLines({ days: ['a', 'b'] }).map((l) => l.word),
+    ['mo', 'tu']
+  );
+});
+
+test('a day description input is one line and keeps old long text', () => {
+  assert.equal(DAY_INPUT_MAX, 40);
+  assert.equal(dayInput('a\nb\r\nc\td'), 'a b c d');
+  assert.equal(dayInput('x'.repeat(120)).length, 120);
+  assert.equal(dayInput('x'.repeat(900)).length, DAY_MAX);
+  const fields = aboutSrc('DayFields.tsx');
+  assert.match(fields, /id=\{`about-day-desc-\$\{word\}`\}/);
+  assert.match(fields, /maxLength=\{DAY_INPUT_MAX\}/);
+  assert.match(fields, /placeholder="description"/);
+  assert.match(fields, /aria-label=\{`\$\{word\} description`\}/);
+  assert.match(fields, /<PrefixField/);
+  assert.match(fields, /!on\[i\] && 'opacity-40'/);
+  assert.match(fields, /useWeekdays\(name\)/);
+  assert.doesNotMatch(fields, /\btitle=|shadow|ring-|z-\d|zIndex|<select|^\s*\/\/|\{\/\*/m);
+  assert.match(aboutSrc('BlockTools.tsx'), /\{schedule && <DayFields b=\{b\} name=\{name\} onPatch=\{onPatch\} \/>\}/);
+});
+
+test('a schedule body shows the picked day, nothing set, or an old block text', () => {
+  const week = { md: 'old text', days: ['gaming', '', ' ', '', '', '', 'art'] };
+  assert.equal(dayShows(week, 0), 'day');
+  assert.equal(dayShows(week, 6), 'day');
+  assert.equal(dayShows(week, 1), 'none');
+  assert.equal(dayShows(week, 2), 'none');
+  assert.equal(dayShows({ md: 'old text' }, 3), 'md');
+  assert.equal(dayShows({ md: 'old text', days: [' ', '', '', '', '', '', ''] }, 0), 'md');
+  assert.equal(dayShows({ md: '  ' }, 0), 'none');
+  assert.equal(dayShows({ md: '', days: [] }, 4), 'none');
+});
+
+test('schedule chips are tabs with one picked and a fixed panel that never patches', () => {
   const view = aboutSrc('BlockView.tsx');
-  assert.doesNotMatch(view, /<ul aria-label="days streamed/);
-  assert.doesNotMatch(aboutSrc('BlockTools.tsx'), /about-set-day/);
+  const schedule = /export function DayTabs[\s\S]*?\nfunction Player/.exec(view)?.[0] ?? '';
+  assert.match(schedule, /role="tablist" data-days=""/);
+  assert.match(schedule, /role="tab"/);
+  assert.match(schedule, /aria-selected=\{picked\}/);
+  assert.match(schedule, /aria-controls=\{`\$\{id\}-panel`\}/);
+  assert.match(schedule, /tabIndex=\{picked \? 0 : -1\}/);
+  assert.match(schedule, /aria-current=\{i === today \? 'date' : undefined\}/);
+  assert.match(schedule, /picked \? DAY_PICKED : /);
+  assert.match(schedule, /const next = dayStep\(day, e\.key\);/);
+  assert.match(schedule, /const \[own, setOwn\] = useState\(today\);/);
+  assert.match(schedule, /onDay=\{ink\?\.onDay \?\? setOwn\}/);
+  assert.match(schedule, /role="tabpanel"/);
+  assert.match(schedule, /aria-labelledby=\{`\$\{id\}-tab-\$\{WEEKDAYS\[day\] \?\? 'mo'\}`\}/);
+  assert.match(schedule, /<p className="truncate text-textTertiary">nothing set<\/p>/);
+  assert.doesNotMatch(schedule, /onPatch|InlineText|withDay|DayList|DAY_TODAY|aria-pressed|onHot|ring-|shadow|\btitle=|z-\d/);
+  assert.doesNotMatch(view, /DAY_TODAY|outline outline-2 outline-offset-1 outline-primaryBlue'/);
+  assert.match(view, /const DAY_FOCUS = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primaryBlue';/);
+  const modal = aboutSrc('BlockModal.tsx');
+  assert.match(modal, /const days = b\.kind === 'schedule' \? \{ day, onDay: setDay \} : \{\};/);
+  assert.doesNotMatch(modal, /setDay[^\n]*onPatch|onDay[^\n]*onPatch/);
+});
+
+test('schedule chips stay on one row of equal columns at any width', () => {
+  const view = aboutSrc('BlockView.tsx');
+  const row = /const DAY_ROW = '([^']*)';/.exec(view)?.[1] ?? '';
+  const chip = /const DAY_CHIP =\s*'([^']*)';/.exec(view)?.[1] ?? '';
+  assert.match(row, /\bflex\b/);
+  assert.match(row, /\bflex-nowrap\b/);
+  assert.match(row, /\bshrink-0\b/);
+  assert.match(row, /\[container-type:inline-size\]/);
+  assert.doesNotMatch(row, /\bgrid\b|auto-fit|auto-fill|flex-wrap\b|flex-col/);
+  for (const c of ['flex-1', 'basis-0', 'min-w-0', 'overflow-hidden', 'whitespace-nowrap']) assert.ok(chip.split(' ').includes(c), c);
+  assert.match(chip, /text-\[length:clamp\(6px,4\.5cqi,11px\)\]/);
+  assert.match(view, /role="tablist" data-days="" aria-label=\{label\} onKeyDown=\{onKey\} className=\{DAY_ROW\}/);
+});
+
+test('a schedule body can never collapse to blank under its chips', () => {
+  const view = aboutSrc('BlockView.tsx');
+  const schedule = /export function DayTabs[\s\S]*?\nfunction Player/.exec(view)?.[0] ?? '';
+  assert.match(view, /const DAY_BODY = 'relative min-h-0 flex-1 overflow-hidden text-sm text-textSecondary \[overflow-wrap:anywhere\]';/);
+  assert.match(schedule, /role="tabpanel"[\s\S]*className=\{DAY_BODY\}/);
+  assert.doesNotMatch(schedule, /grow-\[999\]|maxHeight|flex-\[1_0_auto\]|flex-wrap|auto-fit|<ul|TitleRow/);
+  assert.match(schedule, /<Shell b=\{b\} name=\{name\}>\s*<DayTabs /);
+  assert.match(
+    schedule,
+    /shows === 'day' \? <p>\{dayNotes\(b\)\[day\]\}<\/p> : shows === 'md' \? <HtmlView html=\{htmlOf\(b\)\} \/> : <p className="truncate text-textTertiary">nothing set<\/p>/
+  );
+  assert.equal(dayShows({ md: '', days: ['', 'gaming', '', '', '', '', ''] }, 1), 'day');
+});
+
+test('a schedule has no title in the view, editor or estimate', () => {
+  assert.notEqual(WANTS.schedule.title, true);
+  assert.equal(starterBlock('schedule', NEW_COLS).title, '');
+  const titled = blankBlock('schedule', { title: "when i'm on", days: ['gaming', '', '', '', '', '', ''] });
+  assert.equal(rowsFor(titled, 4, L), rowsFor({ ...titled, title: '' }, 4, L));
+  assert.equal(blockWord(titled), 'schedule');
+  assert.doesNotMatch(aboutSrc('BlockTools.tsx'), /title/);
+});
+
+test('a schedule grows by its longest day, or by old text when it has no days', () => {
+  const plain = blankBlock('schedule', { title: 'when', md: 'see you' });
+  const short = { ...plain, days: ['a', 'b', 'c', 'd', 'e', 'f', 'g'] };
+  assert.deepEqual([rowsFor(short, 4, L), rowsFor(plain, 4, L)], [3, 3]);
+  assert.equal(rowsFor({ ...plain, days: [' ', '', '', '', '', '', ''] }, 4, L), rowsFor(plain, 4, L));
+  const long = 'x'.repeat(400);
+  assert.equal(rowsFor({ ...short, days: ['a', long] }, 4, L), rowsFor({ ...plain, md: long }, 4, L));
+  assert.equal(rowsFor({ ...short, md: long }, 4, L), rowsFor(short, 4, L));
+  assert.ok(rowsFor({ ...plain, md: long }, 4, L) > rowsFor(plain, 4, L));
 });
 
 test('resize grows from every edge and corner within the grid', () => {
@@ -855,4 +961,40 @@ test('resize grows from every edge and corner within the grid', () => {
     reach(r, 'e', 5, 0, 16, 12, 60, (x) => x.col + x.w - 1 <= 8),
     { col: 4, row: 4, w: 5, h: 3 }
   );
+});
+
+test('the edit grid is the lowest block plus ten spare rows, at every size', () => {
+  assert.equal(SPARE_ROWS, 10);
+  for (const cols of [L, ...Object.values(GRID_PRESETS)]) {
+    assert.equal(editRows([], cols), 10);
+    assert.equal(editRows([at('a', 1, 1, 2, 2)], cols), 12);
+    assert.equal(editRows([at('a', 1, 1, 2, 2), at('b', 1, 7, 1, 4)], cols), 20);
+  }
+});
+
+test('placing a block in the spare rows grows the grid, and removing it shrinks it back', () => {
+  const list = [at('a', 1, 1, 3, 2), at('b', 1, 4, 2, 1)];
+  const rows = editRows(list, GRID_PRESETS.normal);
+  assert.equal(rows, 14);
+  const low = at('c', 1, rows - 1, 2, 2);
+  assert.equal(editRows([...list, low], GRID_PRESETS.normal), rows + 10);
+  assert.equal(editRows(list, GRID_PRESETS.normal), rows);
+  assert.equal(editRows([at('a', 1, 1, 3, 2)], GRID_PRESETS.normal), 12);
+  assert.equal(editRows([], GRID_PRESETS.normal), 10);
+});
+
+test('a drag cannot reach past the current last row', () => {
+  assert.equal(rowWithin(50, 2, 14), 13);
+  assert.equal(rowWithin(13, 2, 14), 13);
+  assert.equal(rowWithin(5, 2, 14), 5);
+  assert.equal(rowWithin(-3, 2, 14), 1);
+  assert.equal(rowWithin(9, 1, 10), 9);
+  assert.equal(rowWithin(11, 1, 10), 10);
+});
+
+test('the spare rows fade below the lowest block, and an empty page shows its ten rows solid', () => {
+  assert.equal(solidRows([]), 10);
+  assert.equal(solidRows([at('a', 1, 3, 1, 2)]), 4);
+  assert.equal(usedRows([]), 0);
+  assert.equal(usedRows([at('a', 1, 3, 1, 2), at('b', 2, 1, 1, 1)]), 4);
 });

@@ -2,7 +2,8 @@ import { atom, type Atom, type PrimitiveAtom } from 'jotai';
 import { atomWithStorage } from 'jotai/utils';
 
 import { api, type GroupBadge, messageOf, type Owner, type PinnedLine } from '@/infra/api';
-import { forgetMe, meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
+import { meAtom, openAuthDialog, signOutIfGone } from '@/infra/atoms/auth-atoms';
+import { chatErrorAction } from '@/infra/session-check';
 import { record } from '@/infra/atoms/inspector-atoms';
 import { trackSocket } from '@/infra/debug/sockets';
 import { encodeEmotes, tokensAsTyped } from '@/infra/emotes';
@@ -841,7 +842,7 @@ export class ChatRoom {
       this.refuse(wait);
       return;
     }
-    const words = encodeEmotes(text);
+    const words = encodeEmotes(text, this.server);
     const say: Record<string, unknown> = images.length ? { type: 'say', text: words, image: images[0], images } : { type: 'say', text: words };
     if (video) say.video = video.id;
     if (audio) say.audio = audio.id;
@@ -1263,8 +1264,9 @@ export class ChatRoom {
   }
 
   private onError(error: string, wait: number | undefined, me: string | null, unmatched = true) {
-    const refused = /nick|account/.test(error) && !(error in MODE_WORDS);
-    const gone = /no such channel|not a server|that name is reserved|bad name/.test(error);
+    const action = chatErrorAction(error, MODE_WORDS);
+    const refused = action === 'recheck';
+    const gone = action === 'hang-up';
     if (!this.server && error === 'you are banned from this chat') store.set(this.standingAtom, { banned: true, until: 0, reason: '' });
     if (!this.server && error === 'timed out' && typeof wait === 'number' && wait > 0) {
       const had = store.get(this.standingAtom);
@@ -1292,7 +1294,7 @@ export class ChatRoom {
     }
     if (refused || gone) {
       this.hangUp();
-      if (me) forgetMe();
+      if (refused && me) void signOutIfGone();
     }
   }
 

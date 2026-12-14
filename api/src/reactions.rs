@@ -49,18 +49,19 @@ pub(crate) fn shaped(emoji: &str) -> Option<String> {
     emote_of(emoji).map(|id| id.to_string())
 }
 
-pub(crate) async fn may_put(db: &PgPool, user: Uuid, emoji: &str) -> Result<bool, sqlx::Error> {
+pub(crate) async fn may_put(db: &PgPool, user: Uuid, emoji: &str, group: Option<&str>) -> Result<bool, sqlx::Error> {
     match emote_of(emoji) {
-        Some(id) => crate::emotes::usable(db, user, id).await,
+        Some(id) => crate::emotes::usable(db, user, id, group).await,
         None => Ok(true),
     }
 }
 
 pub(crate) async fn drop_emote(db: &PgPool, id: Uuid) -> Result<(), sqlx::Error> {
     let id = id.to_string();
-    sqlx::query("DELETE FROM chat_reactions WHERE emoji = $1").bind(&id).execute(db).await?;
-    sqlx::query("DELETE FROM dm_reactions WHERE emoji = $1").bind(&id).execute(db).await?;
-    Ok(())
+    let mut tx = db.begin().await?;
+    sqlx::query("DELETE FROM chat_reactions WHERE emoji = $1").bind(&id).execute(&mut *tx).await?;
+    sqlx::query("DELETE FROM dm_reactions WHERE emoji = $1").bind(&id).execute(&mut *tx).await?;
+    tx.commit().await
 }
 
 #[derive(Debug, PartialEq)]

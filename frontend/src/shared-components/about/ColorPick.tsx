@@ -40,6 +40,8 @@ interface ColorReset {
   tip: string;
 }
 
+export const COLOR_PRESETS = ['#ffffff', '#000000', '#ef4444', '#f97316', '#eab308', '#22c55e', '#06b6d4', '#3b82f6', '#a855f7', '#ec4899'] as const;
+
 const THEME_RESET: ColorReset = { word: 'theme', tip: 'use the theme color' };
 
 function startOf(value: string, fallback: string, alpha: boolean): { hsv: Hsv; a: number } {
@@ -54,6 +56,8 @@ export function ColorPick({
   fallback,
   reset = THEME_RESET,
   alpha = false,
+  bare = false,
+  presets = false,
   onChange
 }: {
   id: string;
@@ -62,6 +66,8 @@ export function ColorPick({
   fallback: string;
   reset?: ColorReset;
   alpha?: boolean;
+  bare?: boolean;
+  presets?: boolean;
   onChange: (hex: string) => void;
 }) {
   const [start] = useState(() => startOf(value, fallback, alpha));
@@ -90,8 +96,14 @@ export function ColorPick({
   const hue = hsvToHex({ h: hsv.h, s: 1, v: 1 });
   const solid = hsvToHex(hsv);
   const bad = text !== '' && cleanColor(text, alpha) === null;
+  const picked = ((alpha ? splitColor(value)?.hex : value) ?? '').toLowerCase();
   return (
-    <div id={id} role="group" aria-label={`${label} color`} className="flex flex-col gap-1.5 rounded-card border border-primaryStroke bg-background p-2">
+    <div
+      id={id}
+      role="group"
+      aria-label={`${label} color`}
+      className={cn('flex flex-col gap-1.5', !bare && 'rounded-card border border-primaryStroke bg-background p-2')}
+    >
       <div
         id={`${id}-area`}
         role="slider"
@@ -151,6 +163,26 @@ export function ColorPick({
           className="relative h-3 w-full cursor-pointer touch-none rounded-control focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-primaryBlue"
         >
           <span className={KNOB} style={{ left: `${a}%`, top: '50%', background: checkered(colorText(solid, a)) }} />
+        </div>
+      )}
+      {presets && (
+        <div id={`${id}-presets`} role="group" aria-label={`${label} presets`} className="grid grid-cols-10 gap-1.5">
+          {COLOR_PRESETS.map((hex) => (
+            <Tooltip key={hex} content={hex}>
+              <button
+                type="button"
+                aria-label={hex}
+                aria-pressed={picked === hex}
+                data-preset={hex}
+                onClick={() => put(hexToHsv(hex))}
+                style={{ backgroundColor: hex }}
+                className={cn(
+                  'box-border aspect-square w-full rounded-bubble-join transition-transform duration-100 focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-1 focus-visible:outline-primaryBlue active:scale-[0.97] motion-reduce:active:scale-100',
+                  picked === hex ? 'border-2 border-textPrimary' : 'border border-primaryStroke'
+                )}
+              />
+            </Tooltip>
+          ))}
         </div>
       )}
       <div className="flex items-center gap-1.5">

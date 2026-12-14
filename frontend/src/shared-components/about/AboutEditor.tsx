@@ -1,4 +1,4 @@
-import { RiAddLine, RiArrowGoBackLine, RiArrowGoForwardLine, RiMore2Fill, RiZoomInLine, RiZoomOutLine } from '@remixicon/react';
+import { RiAddLine, RiArrowGoBackLine, RiArrowGoForwardLine, RiDeleteBinLine, RiMore2Fill, RiZoomInLine, RiZoomOutLine } from '@remixicon/react';
 import {
   type ChangeEvent,
   type CSSProperties,
@@ -51,24 +51,27 @@ import {
   readingOrder,
   rectOf,
   rescaled,
-  rowsMax,
-  rowsMin,
   starterBlock,
   startRows,
   unitPx,
+  rowWithin,
+  solidRows,
   usedRows,
-  wireBlock
+  wireBlock,
+  without
 } from '@/infra/about-blocks';
 import { finish, finishWord, NOT_SAVED } from '@/infra/about-finish';
+import { EMPTY_PRESETS, PRESET_NOT_CLEARED, PRESET_NOT_SAVED, type PresetSlots, presetSnap, pushed, stepped } from '@/infra/about-presets';
 import { api } from '@/infra/api';
 import { carriesMedia, isFileDrag, isVideoFile, mediaFiles } from '@/infra/file-drop';
 import { isHeic } from '@/infra/heic';
 import { cropPicture } from '@/infra/atoms/crop-atoms';
 import { ABOUT_PICTURE_MAX, fitPicture, type PictureSpec } from '@/infra/picture';
 import { uploadBusy, useUploads } from '@/infra/upload';
-import { Button } from '@/shared-components/Button';
+import { Button, buttonClassName } from '@/shared-components/Button';
 import { MenuButton, type MenuItem } from '@/shared-components/MenuButton';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
+import { NoticeDialog } from '@/shared-components/NoticeDialog';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
@@ -84,6 +87,7 @@ import { TOOL, type Upload } from './BlockTools';
 import { BlockView, type PageMeta } from './BlockView';
 import { type CellHandlers, EditorCell } from './EditorCell';
 import { tapOpens } from './gesture';
+import { SplitPublish, splitSide } from './PresetParts';
 import { buzz, CellCursor, CellPicker, drawFoot, drawHoverKnock, drawKnock, Footprint, geoOf, HoverMark, KIND_ICON, MarkerLayer } from './GridParts';
 
 type Moving = { id: string; rect: Rect; bad: boolean; keys: boolean };
@@ -171,9 +175,12 @@ export function AboutEditor({
     setUnsavedState(next);
   }, []);
   const [asking, setAsking] = useState(false);
+  const [wiping, setWiping] = useState(false);
   const [sheet, setSheet] = useState(false);
   const [resizing, setResizing] = useState(false);
   const [steps, setSteps] = useState({ back: 0, ahead: 0 });
+  const [presets, setPresets] = useState<PresetSlots>(EMPTY_PRESETS);
+  const [presetError, setPresetError] = useState('');
   const past = useRef<Snap[]>([]);
   const future = useRef<Snap[]>([]);
   const lastKey = useRef<Mark>(null);
@@ -202,7 +209,6 @@ export function AboutEditor({
   const hoverRef = useRef<HTMLDivElement | null>(null);
   const cursorRef = useRef<HTMLButtonElement | null>(null);
   const occCache = useRef<{ list: AboutBlock[]; cols: number; occ: Occupancy } | null>(null);
-  const [dragReach, setDragReach] = useState(0);
   const [cursorOn, setCursorOn] = useState(false);
   const dirty = useRef(false);
   const timer = useRef<number | null>(null);
@@ -317,7 +323,7 @@ export function AboutEditor({
 
   const record = (key?: string) => {
     const mark = marked(key);
-    if (!sameStep(lastKey.current, mark)) past.current = [...past.current, snap()].slice(-HISTORY);
+    if (!sameStep(lastKey.current, mark)) past.current = pushed(past.current, snap(), HISTORY);
     lastKey.current = mark;
     future.current = [];
     counted();
@@ -333,10 +339,11 @@ export function AboutEditor({
 
   const keepSel = (list: AboutBlock[]) => setSel((s) => (s !== null && list.some((b) => b.id === s) ? s : (list[0]?.id ?? null)));
   const step = (from: { current: Snap[] }, to: { current: Snap[] }) => {
-    const next = from.current[from.current.length - 1];
-    if (!next) return;
-    from.current = from.current.slice(0, -1);
-    to.current = [...to.current, snap()].slice(-HISTORY);
+    const moved = stepped(from.current, to.current, snap(), HISTORY);
+    if (!moved) return;
+    const { next } = moved;
+    from.current = moved.from;
+    to.current = moved.to;
     lastKey.current = null;
     counted();
     apply(next.blocks, next.cols);
@@ -422,9 +429,14 @@ export function AboutEditor({
     const order = readingOrder(blocks);
     const at = order.findIndex((b) => b.id === id);
     const next = order[at + 1]?.id ?? order[at - 1]?.id ?? null;
-    touch((list) => list.filter((b) => b.id !== id));
+    touch((list) => without(list, id));
     setSel(next);
     focusTo.current = next ?? '';
+  };
+  const trash = (id: string) => {
+    touch((list) => without(list, id));
+    setSel(null);
+    focusTo.current = '';
   };
   const discard = () => {
     saveNow.current = true;
@@ -442,6 +454,46 @@ export function AboutEditor({
     apply(rescaled(latest.current, from, to), to);
     if (sel) reveal.current = sel;
   };
+  const removeAll = () => {
+    if (latest.current.length === 0) return;
+    saveNow.current = true;
+    record();
+    apply([]);
+    setSel(null);
+  };
+  const loadPreset = (i: number) => {
+    const slot = presets[i];
+    if (!slot) return;
+    const next = presetSnap(slot);
+    saveNow.current = true;
+    record();
+    apply(next.blocks, next.cols);
+    keepSel(next.blocks);
+  };
+  const savePreset = (i: number) => {
+    api
+      .saveAboutPreset(name, i + 1, latest.current.map(wireBlock), latestCols.current, keptPcols)
+      .then(setPresets)
+      .catch(() => setPresetError(PRESET_NOT_SAVED));
+  };
+  const clearPreset = (i: number) => {
+    api
+      .clearAboutPreset(name, i + 1)
+      .then(setPresets)
+      .catch(() => setPresetError(PRESET_NOT_CLEARED));
+  };
+  useEffect(() => {
+    let on = true;
+    api
+      .aboutPresets(name)
+      .then((slots) => {
+        if (on) setPresets(slots);
+      })
+      .catch(() => undefined);
+    return () => {
+      on = false;
+    };
+  }, [name]);
   const retry = () => {
     void flush().catch(() => undefined);
   };
@@ -596,14 +648,12 @@ export function AboutEditor({
     if (!g) return null;
     const at = latestCols.current;
     const s = zoomRef.current;
-    return cellAtPoint((x - g.left) / s, (y - g.top) / s, pitchOf(g.width / s), at, rowsMax(at));
+    return cellAtPoint((x - g.left) / s, (y - g.top) / s, pitchOf(g.width / s), at, rowsRef.current);
   };
 
-  const bottom = (r: Rect) => r.row + r.h - 1;
-  const reach = Math.max(dragReach, moving ? bottom(moving.rect) : 0, paint ? bottom(paint.rect) : 0);
-  const rows = editRows(blocks, cols, reach);
+  const rows = editRows(blocks, cols);
   const rowsRef = useRef(rows);
-  const base = Math.max(usedRows(blocks), rowsMin(cols));
+  const base = solidRows(blocks);
   const pickRect = pick ? (pick.rect ?? freeRun(blocks, pick.col, pick.row, cols, pickKind ? startRows(pickKind, cols) : 1)) : null;
   const foot = moving ? { rect: moving.rect, bad: moving.bad } : paint ? paint : pickRect ? { rect: pickRect, bad: false } : null;
   const skip = moving && !moving.keys ? moving.id : undefined;
@@ -870,8 +920,8 @@ export function AboutEditor({
     const [dx, dy] = d;
     const from = m ? m.rect : rectOf(b);
     const next = e.shiftKey
-      ? { ...from, w: clamp(from.w + dx, 1, cols - from.col + 1), h: clamp(from.h + dy, 1, Math.min(hMax(cols), rowsMax(cols) - from.row + 1)) }
-      : { ...from, col: clamp(from.col + dx, 1, cols - from.w + 1), row: clamp(from.row + dy, 1, rowsMax(cols) - from.h + 1) };
+      ? { ...from, w: clamp(from.w + dx, 1, cols - from.col + 1), h: clamp(from.h + dy, 1, Math.min(hMax(cols), rows - from.row + 1)) }
+      : { ...from, col: clamp(from.col + dx, 1, cols - from.w + 1), row: rowWithin(from.row + dy, from.h, rows) };
     const word = e.shiftKey ? `${next.w}×${next.h}` : `column ${next.col} row ${next.row}`;
     if (m) {
       setMoving({ ...m, rect: next, bad: !fitsIn(occOf(), next, b.id) });
@@ -922,7 +972,7 @@ export function AboutEditor({
       const a = liftAt.current;
       const rect = {
         col: clamp(Math.round((a.x - a.dx - g.left) / pt) + 1, 1, at - b.w + 1),
-        row: clamp(Math.round((a.y - a.dy - g.top) / pt) + 1, 1, rowsMax(at) - b.h + 1),
+        row: rowWithin(Math.round((a.y - a.dy - g.top) / pt) + 1, b.h, rowsRef.current),
         w: b.w,
         h: b.h
       };
@@ -940,8 +990,6 @@ export function AboutEditor({
       if (scaled && (cur.rect.col !== m.rect.col || cur.rect.row !== m.rect.row)) buzz();
       movingRef.current = m;
       drawFoot(svgRef.current, footRef.current, geoRef.current, m);
-      const low = bottom(m.rect);
-      if (editRows(latest.current, latestCols.current, low) !== rowsRef.current) setDragReach(low);
     };
     const lift = () => {
       if (press.current !== p) return;
@@ -1031,7 +1079,6 @@ export function AboutEditor({
       if (grid.hasPointerCapture(p.pointer)) grid.releasePointerCapture(p.pointer);
       const m = movingRef.current;
       setMoving(null);
-      setDragReach(0);
       if (!p.live || !m) return;
       if (!commit) {
         setSay('move cancelled');
@@ -1133,6 +1180,11 @@ export function AboutEditor({
       gripKey(e, b);
       return;
     }
+    if ((e.key === 'Delete' || e.key === 'Backspace') && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && !modal && !sheet && !pick) {
+      e.preventDefault();
+      remove(b.id);
+      return;
+    }
     if (step && e.altKey && !e.shiftKey && !e.metaKey && !e.ctrlKey) {
       e.preventDefault();
       nudge(b, step);
@@ -1153,7 +1205,7 @@ export function AboutEditor({
     openModal(b.id);
   };
   const nudge = (b: AboutBlock, [dx, dy]: [number, number]) => {
-    const next = { ...rectOf(b), col: clamp(b.col + dx, 1, cols - b.w + 1), row: clamp(b.row + dy, 1, rowsMax(cols) - b.h + 1) };
+    const next = { ...rectOf(b), col: clamp(b.col + dx, 1, cols - b.w + 1), row: rowWithin(b.row + dy, b.h, rows) };
     if ((next.col === b.col && next.row === b.row) || !fitsIn(occOf(), next, b.id)) {
       setSay("can't drop here");
       return;
@@ -1230,6 +1282,7 @@ export function AboutEditor({
         name={name}
         meta={meta}
         cols={cols}
+        rows={rows}
         on={on}
         ghost={ghost}
         keyMove={keyMove}
@@ -1248,9 +1301,19 @@ export function AboutEditor({
   });
   const selBlock = scaled ? blocks.find((b) => b.id === sel) : undefined;
   const actBlock = scaled || resizing || lifted || (moving?.id === sel && !moving.keys) ? undefined : blocks.find((b) => b.id === sel);
-  const actions = actBlock && <BlockActions b={actBlock} onDuplicate={() => h.duplicate(actBlock.id)} onRemove={() => h.remove(actBlock.id)} />;
+  const actions = actBlock && (
+    <BlockActions
+      b={actBlock}
+      blocks={blocks}
+      cols={cols}
+      rows={rows}
+      cell={cellPx(gridWidth, cols)}
+      onDuplicate={() => h.duplicate(actBlock.id)}
+      onRemove={() => trash(actBlock.id)}
+    />
+  );
   const dock = selBlock && !moving && !lifted && !pick && !sheet && !modal && (
-    <BlockDock b={selBlock} onDuplicate={() => h.duplicate(selBlock.id)} onRemove={() => h.remove(selBlock.id)} />
+    <BlockDock b={selBlock} onDuplicate={() => h.duplicate(selBlock.id)} onRemove={() => trash(selBlock.id)} />
   );
   const modalBlock = modal ? blocks.find((b) => b.id === modal) : undefined;
   const modalRoom = modalBlock ? biggest(blocks, modalBlock, cols) : null;
@@ -1369,15 +1432,39 @@ export function AboutEditor({
 
   const publishWord = publishing ? 'publishing…' : finishWord(changed);
   const inBar = bar !== null && !bar.compact;
-  const tool = !bar ? TOOL : bar.compact ? cn(TOOL, 'shrink-0 bubble:size-10') : cn(TOOL, 'size-8 shrink-0');
-  const act = inBar ? 'h-8 shrink-0 px-3 py-0 text-xs' : 'px-2.5 py-1 text-xs max-md:min-h-0';
+  const tool = !bar ? TOOL : bar.compact ? cn(TOOL, 'shrink-0 bubble:size-10') : cn(TOOL, 'aspect-square h-auto w-auto shrink-0');
+  const act = inBar ? 'h-auto shrink-0 px-3 py-0 text-xs' : 'px-2.5 py-1 text-xs max-md:min-h-0';
   const zoomWord = zoom ? 'fit to screen' : 'zoom in';
+  const lean = bar?.compact ? cn(tool, 'w-9 max-md:w-9 bubble:size-9') : tool;
   const tools = (
     <>
-      <AboutSettings cols={cols} tool={bar ? tool : undefined} onDensity={pickDensity} />
-      <div className="flex shrink-0 gap-1">
+      <AboutSettings
+        cols={cols}
+        tool={bar ? lean : undefined}
+        onDensity={pickDensity}
+        presets={presets}
+        onLoadPreset={loadPreset}
+        onSavePreset={savePreset}
+        onClearPreset={clearPreset}
+        name={name}
+        meta={meta}
+      />
+      <Tooltip content="remove all blocks">
+        <button
+          id="about-remove-all"
+          type="button"
+          aria-label="remove all blocks"
+          aria-haspopup="dialog"
+          disabled={blocks.length === 0}
+          onClick={() => setWiping(true)}
+          className={cn(lean, 'rounded-control enabled:hover:border-decrease enabled:hover:text-decrease active:scale-[0.97] motion-reduce:active:scale-100')}
+        >
+          <RiDeleteBinLine size={14} aria-hidden />
+        </button>
+      </Tooltip>
+      <div className={cn('flex shrink-0', bar?.compact ? 'gap-0.5' : 'gap-1')}>
         <Tooltip content="undo">
-          <button id="about-undo" type="button" aria-label="undo" aria-keyshortcuts="Control+Z Meta+Z" disabled={steps.back === 0} onClick={undo} className={tool}>
+          <button id="about-undo" type="button" aria-label="undo" aria-keyshortcuts="Control+Z Meta+Z" disabled={steps.back === 0} onClick={undo} className={lean}>
             <RiArrowGoBackLine size={14} aria-hidden />
           </button>
         </Tooltip>
@@ -1389,7 +1476,7 @@ export function AboutEditor({
             aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z"
             disabled={steps.ahead === 0}
             onClick={redo}
-            className={tool}
+            className={lean}
           >
             <RiArrowGoForwardLine size={14} aria-hidden />
           </button>
@@ -1428,17 +1515,25 @@ export function AboutEditor({
     </Button>
   );
   const doneButton = (
-    <Button
-      id="about-done"
-      size="sm"
-      variant="primary"
-      className={bar?.compact ? 'h-11 min-w-[4.75rem] shrink-0 px-3 py-0 text-sm bubble:h-10 bubble:min-h-10' : cn(act, inBar && 'min-w-[4.75rem]')}
-      disabled={publishing || unsaved}
-      aria-busy={publishing}
-      onClick={() => void done()}
-    >
-      {publishWord}
-    </Button>
+    <SplitPublish id="about-save-preset" slots={presets} onSave={savePreset} name={name} meta={meta} compact={bar?.compact}>
+      <button
+        id="about-done"
+        type="button"
+        className={splitSide(
+          buttonClassName(
+            'primary',
+            bar?.compact ? 'h-11 min-w-[4.75rem] shrink-0 px-3 py-0 text-sm bubble:h-10 bubble:min-h-10' : cn(act, inBar && 'min-w-[4.75rem]'),
+            'sm'
+          ),
+          'l'
+        )}
+        disabled={publishing || unsaved}
+        aria-busy={publishing}
+        onClick={() => void done()}
+      >
+        {publishWord}
+      </button>
+    </SplitPublish>
   );
   const moreItems: MenuItem[] = [
     ...(scaled ? [{ key: 'zoom', id: 'about-zoom', label: zoomWord, onPick: () => setZoom((z) => !z) }] : []),
@@ -1505,6 +1600,9 @@ export function AboutEditor({
           changed={changed}
           busy={publishing || unsaved}
           publishWord={publishWord}
+          presets={presets}
+          onSavePreset={savePreset}
+          onDiscard={() => setAsking(true)}
           onPublish={() => void done()}
           onClose={() => setPreview(false)}
         />
@@ -1516,7 +1614,7 @@ export function AboutEditor({
           aria-hidden
           id="about-lifted"
           style={{ width: lifted.w, height: lifted.h }}
-          className="pointer-events-none fixed inset-auto left-0 top-0 m-0 overflow-hidden rounded-card border border-primaryBlue bg-background p-0 opacity-60"
+          className="pointer-events-none fixed inset-auto left-0 top-0 m-0 overflow-hidden rounded-card border border-primaryBlue bg-background p-0 opacity-60 will-change-transform"
         >
           {scale === 1 ? (
             <BlockView b={lifted.block} name={name} meta={meta} edit />
@@ -1564,6 +1662,20 @@ export function AboutEditor({
           onNo={() => setAsking(false)}
         />
       )}
+      {wiping && (
+        <ConfirmDialog
+          id="about-remove-all-confirm"
+          title="remove all blocks?"
+          yes="remove all"
+          no="cancel"
+          onYes={() => {
+            setWiping(false);
+            removeAll();
+          }}
+          onNo={() => setWiping(false)}
+        />
+      )}
+      {presetError && <NoticeDialog id="about-preset-error" title={presetError} hero onClose={() => setPresetError('')} />}
       <input ref={pictureInput} id="about-picture-file" type="file" accept="image/*,video/mp4,video/webm" className="hidden" onChange={(e) => void onPicture(e)} />
     </div>
   );

@@ -751,6 +751,7 @@ pub(crate) fn sanitize_html(raw: &str) -> String {
     let mut budget = TEXT_MAX;
     let mut i = 0;
     let mut stack: Vec<&'static str> = Vec::new();
+    let mut spans = 0;
     while i < raw.len() && budget > 0 && out.len() < TEXT_MAX {
         let rest = &raw[i..];
         match rest.find('<') {
@@ -759,7 +760,7 @@ pub(crate) fn sanitize_html(raw: &str) -> String {
                 break;
             }
             Some(0) => {
-                let n = eat_tag(rest, &mut out, &mut stack, &mut budget);
+                let n = eat_tag(rest, &mut out, &mut stack, &mut budget, &mut spans);
                 if n == 0 {
                     push_text(&mut out, "<", &mut budget);
                     i += '<'.len_utf8();
@@ -774,6 +775,9 @@ pub(crate) fn sanitize_html(raw: &str) -> String {
         }
     }
     while let Some(tag) = stack.pop() {
+        if tag.is_empty() {
+            continue;
+        }
         out.push_str("</");
         out.push_str(tag);
         out.push('>');
@@ -781,7 +785,7 @@ pub(crate) fn sanitize_html(raw: &str) -> String {
     out
 }
 
-fn eat_tag(s: &str, out: &mut String, stack: &mut Vec<&'static str>, _budget: &mut usize) -> usize {
+fn eat_tag(s: &str, out: &mut String, stack: &mut Vec<&'static str>, _budget: &mut usize, spans: &mut usize) -> usize {
     if !s.starts_with('<') {
         return 0;
     }
@@ -829,9 +833,12 @@ fn eat_tag(s: &str, out: &mut String, stack: &mut Vec<&'static str>, _budget: &m
         return consumed;
     };
     if close {
-        if let Some(at) = stack.iter().rposition(|open| *open == tag) {
+        if let Some(at) = stack.iter().rposition(|open| *open == tag || (tag == "span" && open.is_empty())) {
             while stack.len() > at {
                 let open = stack.pop().unwrap();
+                if open.is_empty() {
+                    continue;
+                }
                 out.push_str("</");
                 out.push_str(open);
                 out.push('>');
@@ -842,6 +849,19 @@ fn eat_tag(s: &str, out: &mut String, stack: &mut Vec<&'static str>, _budget: &m
     if tag == "br" || attrs.trim_end().ends_with('/') {
         if tag == "br" {
             out.push_str("<br>");
+        }
+        return consumed;
+    }
+    if tag == "span" {
+        match size_of(attrs).filter(|_| *spans < SPAN_MAX) {
+            Some(size) => {
+                *spans += 1;
+                out.push_str("<span data-size=\"");
+                out.push_str(size);
+                out.push_str("\">");
+                stack.push(tag);
+            }
+            None => stack.push(""),
         }
         return consumed;
     }
@@ -911,24 +931,37 @@ fn canon(name: &str) -> Option<&'static str> {
         "h2" => "h2",
         "h3" => "h3",
         "blockquote" => "blockquote",
+        "span" => "span",
         _ => return None,
     })
 }
 
+pub(crate) const SIZES: [&str; 5] = ["xs", "sm", "lg", "xl", "2xl"];
+pub(crate) const SPAN_MAX: usize = 200;
+
+pub(crate) fn size_of(attrs: &str) -> Option<&'static str> {
+    let raw = attr_of(attrs, "data-size")?;
+    SIZES.iter().copied().find(|size| raw == *size)
+}
+
 pub(crate) fn href_of(attrs: &str) -> Option<String> {
+    attr_of(attrs, "href")
+}
+
+fn attr_of(attrs: &str, key: &str) -> Option<String> {
     let lower = attrs.to_ascii_lowercase();
     let mut i = 0;
-    while let Some(rel) = lower[i..].find("href") {
+    while let Some(rel) = lower[i..].find(key) {
         let start = i + rel;
         let before_ok = start == 0 || !lower.as_bytes()[start - 1].is_ascii_alphanumeric();
-        let after = start + 4;
+        let after = start + key.len();
         if !before_ok || after > attrs.len() {
-            i = start + 4;
+            i = after;
             continue;
         }
         let rest = attrs[after..].trim_start();
         if !rest.starts_with('=') {
-            i = start + 4;
+            i = after;
             continue;
         }
         let rest = rest[1..].trim_start();
@@ -1160,5 +1193,27 @@ mod tests {
         assert_eq!((drawn[0].w, drawn[0].h), (80, 2));
         assert_eq!(drawn[0].look.bg, "");
         assert!(drawn[0].id > 0);
+    }
+
+    #[test]
+    fn about_sizes_keep_only_the_whitelisted_data_size() {
+        assert_eq!(sanitize_html("<p><span data-size=\"lg\">big</span></p>"), "<p><span data-size=\"lg\">big</span></p>");
+        assert_eq!(sanitize_html("<span data-size='2xl' style=\"color:red\" onclick=\"x()\">a</span>"), "<span data-size=\"2xl\">a</span>");
+        assert_eq!(sanitize_html("<span data-size=\"huge\">a</span>b"), "ab");
+        assert_eq!(sanitize_html("<span data-size=\"LG\">a</span>"), "a");
+        assert_eq!(sanitize_html("<span style=\"font-size:90px\" onclick=\"x()\">a</span>"), "a");
+        assert_eq!(sanitize_html("<span data-size=\"lg\">a<span>b</span>c</span>d"), "<span data-size=\"lg\">abc</span>d");
+        assert_eq!(sanitize_html("<b><span data-size=\"sm\">x</b>y"), "<b><span data-size=\"sm\">x</span></b>y");
+        assert_eq!(sanitize_html("<span data-size=\"xl\">open"), "<span data-size=\"xl\">open</span>");
+    }
+
+    #[test]
+    fn about_sizes_stop_at_the_span_cap() {
+        let html = "<span data-size=\"lg\">w</span>".repeat(SPAN_MAX + 5);
+        let kept = sanitize_html(&html);
+        assert_eq!(kept.matches("<span").count(), SPAN_MAX);
+        assert_eq!(kept.matches("</span>").count(), SPAN_MAX);
+        assert_eq!(kept.matches('w').count(), SPAN_MAX + 5);
+        assert!(kept.ends_with("</span>wwwww"));
     }
 }

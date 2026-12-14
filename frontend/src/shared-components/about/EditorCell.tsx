@@ -1,6 +1,6 @@
 import { type KeyboardEvent, memo, type MouseEvent, type PointerEvent } from 'react';
 
-import { type AboutBlock, blockWord, hMax, type Rect, rowsMax } from '@/infra/about-blocks';
+import { type AboutBlock, blockWord, hMax, type Rect } from '@/infra/about-blocks';
 import { type UploadState } from '@/infra/upload';
 import { DropTarget } from '@/shared-components/FileDrop';
 import { UploadProgress } from '@/shared-components/UploadProgress';
@@ -32,6 +32,7 @@ export const EditorCell = memo(function EditorCell({
   name,
   meta,
   cols,
+  rows,
   on,
   ghost,
   keyMove,
@@ -50,6 +51,7 @@ export const EditorCell = memo(function EditorCell({
   name: string;
   meta: PageMeta;
   cols: number;
+  rows: number;
   on: boolean;
   ghost: boolean;
   keyMove: boolean;
@@ -119,7 +121,7 @@ export const EditorCell = memo(function EditorCell({
                 rect={b}
                 cols={cols}
                 maxH={hMax(cols)}
-                rows={rowsMax(cols)}
+                rows={rows}
                 pitch={h.pitch}
                 fits={(r) => h.sizeFits(b.id, r)}
                 onSize={(r) => h.patch(b.id, { col: r.col, row: r.row, w: r.w, h: r.h })}

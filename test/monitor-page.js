@@ -376,6 +376,82 @@ async function cardsStayFixed(browser, MON) {
   }
 }
 
+const SENSORS = { cpu_temp: 88, cpu_from: 'coretemp Package id 0', core_temp: 91, fans: [{ name: 'thinkpad', value: 3100 }], battery: { pct: 84, status: 'charging', ac: true }, cpu_mhz: 2100, cpu_mhz_max: 4200, throttles: 12, throttled: 0 };
+
+async function sensorsPanel(browser, MON) {
+  const context = await signedIn(browser, MON, { viewport: { width: 1440, height: 900 } });
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  let names = [];
+  await page.route(/\/api\/monitor$/, rewrite((j) => {
+    names = (j.targets || []).map((t) => t.name);
+    for (const t of j.targets || []) {
+      if (!t.metrics || !t.metrics.host) continue;
+      if (t.name === names[0]) t.metrics.host.sensors = SENSORS;
+      else delete t.metrics.host.sensors;
+    }
+  }));
+  await page.route(/\/api\/monitor\/metrics\?/, async (route) => {
+    const target = new URL(route.request().url()).searchParams.get('target');
+    await rewrite((j) => {
+      if (!j.latest || !j.latest.host) return;
+      if (target !== names[0]) {
+        delete j.latest.host.sensors;
+        return;
+      }
+      const n = j.t.length;
+      j.latest.host.sensors = SENSORS;
+      j.host.cpu_temp = j.t.map((_, i) => 60 + (28 * i) / Math.max(1, n - 1));
+      j.host.core_temp = j.host.cpu_temp.map((v) => v + 3);
+      j.host.cpu_mhz = j.t.map(() => 2100);
+      j.host.throttled = j.t.map((_, i) => (i === n - 1 ? 1 : 0));
+      j.zones = { nvme: j.t.map(() => 41), acpitz: j.t.map(() => 50), gone: j.t.map(() => null) };
+    })(route);
+  });
+  const tile = (label) => page.$eval(`.host .charts > .tile:has(.label:text-is("${label}"))`, (t) => ({
+    value: t.querySelector('.value').textContent.replace(/\s+/g, ' ').trim(),
+    hot: !!t.querySelector('.value .t-hot'),
+    legend: [...t.querySelectorAll('.legend span')].map((s) => s.textContent),
+    clipped: t.querySelector('.value').scrollWidth > t.querySelector('.value').clientWidth + 1,
+    inside: [...t.children].every((c) => c.getBoundingClientRect().bottom <= t.getBoundingClientRect().bottom + 0.5),
+  })).catch(() => null);
+  try {
+    await page.goto(`${MON}/#tab=host`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.mcard', { timeout: 20000 });
+    await page.goto(`${MON}/#tab=host&box=${encodeURIComponent(names[0])}`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.host .charts > .tile:has(.label:text-is("temp"))', { timeout: 20000 });
+    const labels = await page.$$eval('.host .charts > .tile .label', (ls) => ls.map((l) => l.textContent));
+    expect(labels.slice(0, 5).join('|') === 'cpu|load|temp|clock|memory', `the panels run ${labels.join(', ')}`);
+    const temp = await tile('temp');
+    expect(temp.value === '88°C · hottest core 91°C · fan 3100 rpm · battery 84% charging', `the temp header reads "${temp.value}"`);
+    expect(temp.hot, 'an 88°C package is not red');
+    expect(temp.legend.join('|') === 'package|hottest core|nvme|acpitz|throttled', `the temp legend reads ${temp.legend.join(', ')}`);
+    const clock = await tile('clock');
+    expect(clock.value === '2.10 GHz · 12 throttles', `the clock header reads "${clock.value}"`);
+    const cols = await page.$eval('.host .charts', (g) => getComputedStyle(g).gridTemplateColumns.split(' ').length);
+    expect(cols === 6, `the host grid has ${cols} columns at 1440`);
+    for (const l of labels) {
+      const t = await tile(l);
+      expect(t && !t.clipped && t.inside, `the ${l} panel cuts its header or spills its legend`);
+    }
+    const card = await page.$eval(`.mcard[data-box="${names[0]}"]`, (c) => ({ text: c.querySelector('.mstats').textContent, full: !!c.querySelector('.mstats > span:last-child .meter i.full') }));
+    expect(/temp 88°/.test(card.text) && card.full, `the box card reads "${card.text}"`);
+    if (names[1]) {
+      const other = await page.$eval(`.mcard[data-box="${names[1]}"]`, (c) => c.textContent);
+      expect(!/temp/.test(other), `a box with no sensors shows a temp: "${other}"`);
+      await page.goto(`${MON}/#tab=host&box=${encodeURIComponent(names[1])}`, { waitUntil: 'domcontentloaded' });
+      await page.waitForSelector('.host .charts > .tile:has(.label:text-is("cpu"))', { timeout: 20000 });
+      await page.waitForTimeout(500);
+      expect(!(await tile('temp')) && !(await tile('clock')), 'a box with no sensors shows a temp or clock panel');
+    }
+    expect(!errors.length, `page errors: ${errors.join(' | ')}`);
+    return `temp panel after load with the package red at 88°C, hottest core, fan and battery in the header, zones and throttles in the legend; a clock panel; a temp stat on the card; six half-size columns at 1440 with nothing cut${names[1] ? '; the box with no sensors shows neither' : ''}`;
+  } finally {
+    await context.close();
+  }
+}
+
 async function machineRowAndSidebar(browser, MON) {
   const context = await signedIn(browser, MON, { viewport: { width: 1280, height: 800 } });
   const page = await context.newPage();
@@ -769,7 +845,7 @@ async function architectureEveryMachine(browser, MON) {
   }
 }
 
-module.exports = { pageSurvivesOddAnswers, loginGate, machineRowAndSidebar, architectureEveryMachine, deploysTab, deploysThousand, cardsStayFixed, timingsFixture, signIn, signedIn };
+module.exports = { pageSurvivesOddAnswers, loginGate, machineRowAndSidebar, architectureEveryMachine, deploysTab, deploysThousand, cardsStayFixed, sensorsPanel, timingsFixture, signIn, signedIn };
 
 if (require.main === module) {
   (async () => {
@@ -777,7 +853,7 @@ if (require.main === module) {
     const opts = process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: process.env.BROWSER_CHANNEL || 'chrome' };
     const browser = await chromium.launch({ ...opts, headless: true });
     try {
-      for (const t of [loginGate, machineRowAndSidebar, deploysTab, deploysThousand, cardsStayFixed, pageSurvivesOddAnswers]) {
+      for (const t of [loginGate, machineRowAndSidebar, deploysTab, deploysThousand, cardsStayFixed, sensorsPanel, pageSurvivesOddAnswers]) {
         try {
           console.log(`PASS  ${await t(browser, MON)}`);
         } catch (e) {

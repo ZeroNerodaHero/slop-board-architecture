@@ -6,7 +6,6 @@ import {
   ACCENTS,
   type AboutBlock,
   type AboutPage,
-  DAY_MAX,
   SUB_MAX,
   TITLE_MAX,
   WEEKDAYS,
@@ -23,8 +22,7 @@ import {
   type TextFit,
   textFit,
   todayIndex,
-  weekdaysOf,
-  withDay
+  weekdaysOf
 } from '@/infra/about-blocks';
 import { api } from '@/infra/api';
 import { hostOf } from '@/infra/socials';
@@ -361,18 +359,19 @@ function Panel({ b, name, ink }: { b: AboutBlock; name: string; ink?: Inline }) 
   );
 }
 
-function Picture({ b, name, edit }: { b: AboutBlock; name: string; edit: boolean }) {
+function Picture({ b, name, edit, still }: { b: AboutBlock; name: string; edit: boolean; still: boolean }) {
   if (b.file === 0) return edit ? <Missing icon={<RiImageLine size={16} aria-hidden />} word="picture or video" /> : null;
   if (isVideo(b))
     return (
       <Shell b={b} name={name}>
-        <Player src={fileSrc(name, b.file)} className="h-full min-h-0" fit="object-cover" />
+        <Player src={fileSrc(name, b.file)} className="h-full min-h-0" fit="object-cover" still={still} />
       </Shell>
     );
   const img = (
     <img
       src={fileSrc(name, b.file)}
       alt={b.title}
+      loading={still ? 'lazy' : undefined}
       draggable={false}
       className="block h-full min-h-0 w-full rounded-card border border-primaryStroke bg-black object-cover"
     />
@@ -380,8 +379,17 @@ function Picture({ b, name, edit }: { b: AboutBlock; name: string; edit: boolean
   return (
     <Shell b={b} name={name}>
       {b.href ? (
-        <ExternalLink href={b.href} from={FROM} className="block h-full">
+        <ExternalLink
+          href={b.href}
+          from={FROM}
+          aria-label={b.title || shortLink(b.href)}
+          className={cn(
+            'block h-full rounded-card focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue',
+            !edit && SHADE_HOST
+          )}
+        >
           {img}
+          {!edit && <HoverShade />}
         </ExternalLink>
       ) : (
         img
@@ -390,7 +398,7 @@ function Picture({ b, name, edit }: { b: AboutBlock; name: string; edit: boolean
   );
 }
 
-function Gallery({ b, name }: { b: AboutBlock; name: string }) {
+function Gallery({ b, name, edit }: { b: AboutBlock; name: string; edit: boolean }) {
   if (b.items.length === 0) return null;
   return (
     <Shell b={b} name={name}>
@@ -412,8 +420,17 @@ function Gallery({ b, name }: { b: AboutBlock; name: string }) {
           return (
             <li key={`${item.file}-${i}`} className="min-w-0">
               {item.href ? (
-                <ExternalLink href={item.href} from={FROM} aria-label={item.label || shortLink(item.href)} className="block">
+                <ExternalLink
+                  href={item.href}
+                  from={FROM}
+                  aria-label={item.label || shortLink(item.href)}
+                  className={cn(
+                    'block rounded-card focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue',
+                    !edit && SHADE_HOST
+                  )}
+                >
                   {tile}
+                  {!edit && <HoverShade />}
                 </ExternalLink>
               ) : (
                 tile
@@ -425,6 +442,8 @@ function Gallery({ b, name }: { b: AboutBlock; name: string }) {
     </Shell>
   );
 }
+
+const LINK_BUTTON = 'w-full min-h-[26px] max-h-[34px] flex-[1_1_0px] gap-1.5 py-0 text-xs';
 
 function Buttons({ b, name, ink }: { b: AboutBlock; name: string; ink?: Inline }) {
   if (ink?.on) {
@@ -438,14 +457,16 @@ function Buttons({ b, name, ink }: { b: AboutBlock; name: string; ink?: Inline }
   if (items.length === 0) return ink ? <Missing icon={<RiExternalLinkLine size={16} aria-hidden />} word="links" /> : null;
   return (
     <Shell b={b} name={name}>
-      <div className="flex flex-col gap-2">
+      <div className="flex min-h-0 flex-1 flex-col gap-2">
         {items.map((item, i) => {
-          const cls = buttonClassName(i === 0 ? 'primary' : 'secondary', 'w-full gap-1.5 py-2 text-xs', 'sm');
+          const cls = buttonClassName(i === 0 ? 'primary' : 'secondary', LINK_BUTTON, 'sm');
           const tinted = b.tint ? (i === 0 ? tintedButton(b, true) : { borderColor: b.tint }) : undefined;
+          const shaded = !ink && Boolean(b.tint) && i === 0;
           return item.href ? (
-            <ExternalLink data-link key={`${item.label}-${i}`} href={item.href} from={FROM} style={tinted} className={cls}>
+            <ExternalLink data-link key={`${item.label}-${i}`} href={item.href} from={FROM} style={tinted} className={cn(cls, shaded && SHADE_HOST)}>
               <RiExternalLinkLine size={12} aria-hidden />
               <span className="truncate">{item.label || shortLink(item.href)}</span>
+              {shaded && <HoverShade />}
             </ExternalLink>
           ) : (
             <span data-link key={`${item.label}-${i}`} style={tinted} className={cls}>
@@ -510,11 +531,14 @@ export function useWeekdays(name: string): boolean[] {
   return data ?? WEEKDAYS.map(() => false);
 }
 
-const DAY_CHIP = 'relative min-w-0 cursor-pointer rounded-control border py-0.5 text-center text-[11px] font-semibold transition-colors';
+const DAY_ROW = 'flex shrink-0 flex-nowrap gap-1 p-[3px] [container-type:inline-size]';
+const DAY_CHIP =
+  'relative min-w-0 flex-1 basis-0 cursor-pointer overflow-hidden whitespace-nowrap rounded-control border px-0 py-0.5 text-center text-[length:clamp(6px,4.5cqi,11px)] font-semibold transition-colors';
 const DAY_ON = 'border-primaryBlue/50 bg-primaryBlue/15 text-textPrimary';
 const DAY_OFF = 'border-primaryStroke text-textTertiary';
 const DAY_PICKED = 'border-primaryBlue bg-primaryBlue text-background';
-const DAY_TODAY = 'outline outline-2 outline-offset-1 outline-primaryBlue';
+const DAY_FOCUS = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primaryBlue';
+const DAY_BODY = 'relative min-h-0 flex-1 overflow-hidden text-sm text-textSecondary [overflow-wrap:anywhere]';
 
 export function DayTabs({
   id,
@@ -541,7 +565,7 @@ export function DayTabs({
     refs.current[next]?.focus();
   };
   return (
-    <div role="tablist" aria-label={label} onKeyDown={onKey} className="grid grid-cols-[repeat(auto-fit,minmax(1.75rem,1fr))] gap-1 p-[3px]">
+    <div role="tablist" data-days="" aria-label={label} onKeyDown={onKey} className={DAY_ROW}>
       {WEEKDAYS.map((d, i) => {
         const picked = i === day;
         return (
@@ -562,7 +586,7 @@ export function DayTabs({
               e.stopPropagation();
               onDay(i);
             }}
-            className={cn(DAY_CHIP, picked ? DAY_PICKED : cn('hover:border-primaryBlue', on[i] ? DAY_ON : DAY_OFF), i === today && DAY_TODAY)}
+            className={cn(DAY_CHIP, DAY_FOCUS, picked ? DAY_PICKED : cn('hover:border-primaryBlue', on[i] ? DAY_ON : DAY_OFF))}
           >
             {d}
             {on[i] && <span aria-hidden className="absolute top-0.5 right-0.5 size-1 rounded-control bg-current" />}
@@ -575,65 +599,31 @@ export function DayTabs({
 
 function Schedule({ b, name, ink }: { b: AboutBlock; name: string; ink?: Inline }) {
   const on = useWeekdays(name);
-  const notes = dayNotes(b);
   const today = todayIndex();
   const [own, setOwn] = useState(today);
   const day = ink?.day ?? own;
   const id = ink ? `${ink.id}-days` : `about-days-${b.id}`;
-  const text = notes[day] ?? '';
-  const shows = dayShows(notes, day, b.md);
-  const shared = htmlOf(b);
+  const shows = dayShows(b, day);
   return (
     <Shell b={b} name={name}>
-      <TitleRow b={b} ink={ink} className="[overflow-wrap:anywhere]" />
       <DayTabs id={id} label="days streamed in the last 4 weeks" on={on} day={day} today={today} onDay={ink?.onDay ?? setOwn} />
-      <div
-        id={`${id}-panel`}
-        role="tabpanel"
-        aria-labelledby={`${id}-tab-${WEEKDAYS[day] ?? 'mo'}`}
-        onClick={
-          ink?.editable
-            ? (e) => {
-                if (e.target instanceof Element && e.target.closest('[role=textbox]')) return;
-                const el = document.getElementById(`${id}-text`);
-                if (!el) return;
-                el.focus();
-                window.getSelection()?.selectAllChildren(el);
-                window.getSelection()?.collapseToEnd();
-              }
-            : undefined
-        }
-        className="relative min-h-0 flex-1 text-sm whitespace-pre-wrap text-textSecondary [overflow-wrap:anywhere]"
-      >
-        {ink?.editable ? (
-          <>
-            {shows === 'shared' && <HtmlView html={shared} className="pointer-events-none absolute inset-0 whitespace-normal opacity-50" />}
-            <InlineText
-              id={`${id}-text`}
-              value={text}
-              max={DAY_MAX}
-              label={`${WEEKDAYS[day] ?? 'mo'} text`}
-              placeholder={shows === 'shared' ? '' : 'description'}
-              editable
-              lines
-              onChange={(v) => ink.onPatch({ days: withDay(b, day, v) })}
-              className="min-h-full"
-            />
-          </>
-        ) : shows === 'day' ? (
-          text
-        ) : shows === 'shared' ? (
-          <HtmlView html={shared} className="whitespace-normal" />
-        ) : null}
+      <div id={`${id}-panel`} role="tabpanel" aria-labelledby={`${id}-tab-${WEEKDAYS[day] ?? 'mo'}`} className={DAY_BODY}>
+        {shows === 'day' ? <p>{dayNotes(b)[day]}</p> : shows === 'md' ? <HtmlView html={htmlOf(b)} /> : <p className="truncate text-textTertiary">nothing set</p>}
       </div>
     </Shell>
   );
 }
 
-function Player({ src, className, fit }: { src: string; className: string; fit?: string }) {
+function Player({ src, className, fit, still = false }: { src: string; className: string; fit?: string; still?: boolean }) {
   const ref = useRef<HTMLVideoElement>(null);
   const [on, setOn] = useState(false);
   const [length, setLength] = useState(0);
+  if (still)
+    return (
+      <div className={cn('flex w-full items-center justify-center overflow-hidden rounded-card border border-primaryStroke bg-black text-white', className)}>
+        <PlayGlyph size={40} />
+      </div>
+    );
   return (
     <div className={cn('relative w-full overflow-hidden rounded-card border border-primaryStroke bg-black', className)}>
       <video
@@ -664,17 +654,17 @@ function Player({ src, className, fit }: { src: string; className: string; fit?:
   );
 }
 
-function Clip({ b, name, edit, ink }: { b: AboutBlock; name: string; edit: boolean; ink?: Inline }) {
+function Clip({ b, name, edit, ink, still }: { b: AboutBlock; name: string; edit: boolean; ink?: Inline; still: boolean }) {
   if (b.file === 0) return edit ? <Missing icon={<RiVideoLine size={16} aria-hidden />} word="clip" /> : null;
   return (
     <Shell b={b} name={name}>
       <TitleRow b={b} ink={ink} />
-      <Player src={fileSrc(name, b.file)} className="aspect-video" />
+      <Player src={fileSrc(name, b.file)} className="aspect-video" still={still} />
     </Shell>
   );
 }
 
-function Sound({ b, name, edit, ink }: { b: AboutBlock; name: string; edit: boolean; ink?: Inline }) {
+function Sound({ b, name, edit, ink, still }: { b: AboutBlock; name: string; edit: boolean; ink?: Inline; still: boolean }) {
   const audio = useRef<HTMLAudioElement | null>(null);
   const [playing, setPlaying] = useState(false);
   const [time, setTime] = useState(0);
@@ -689,17 +679,19 @@ function Sound({ b, name, edit, ink }: { b: AboutBlock; name: string; edit: bool
   return (
     <Shell b={b} name={name}>
       <TitleRow b={b} ink={ink} />
-      <audio
-        ref={audio}
-        src={fileSrc(name, b.file)}
-        preload="metadata"
-        onPlay={() => setPlaying(true)}
-        onPause={() => setPlaying(false)}
-        onEnded={() => setPlaying(false)}
-        onTimeUpdate={(e) => setTime(e.currentTarget.currentTime)}
-        onLoadedMetadata={(e) => setLength(e.currentTarget.duration)}
-        onError={() => setBroken(true)}
-      />
+      {!still && (
+        <audio
+          ref={audio}
+          src={fileSrc(name, b.file)}
+          preload="metadata"
+          onPlay={() => setPlaying(true)}
+          onPause={() => setPlaying(false)}
+          onEnded={() => setPlaying(false)}
+          onTimeUpdate={(e) => setTime(e.currentTarget.currentTime)}
+          onLoadedMetadata={(e) => setLength(e.currentTarget.duration)}
+          onError={() => setBroken(true)}
+        />
+      )}
       <div className="flex items-center gap-2">
         <Tooltip content={broken ? 'cannot play this sound' : playing ? 'pause' : 'play'}>
           <button
@@ -840,7 +832,18 @@ function Rich({ b, ink, className }: { b: AboutBlock; ink: Inline; className?: s
       bar={ink.bar}
       onChange={(md) => ink.onPatch({ md })}
       className={className}
-      boldOnly={b.kind === 'text'}
+      kit={b.kind === 'text' ? 'marks' : 'full'}
+    />
+  );
+}
+
+const SHADE_HOST = 'group/shade relative cursor-pointer';
+
+function HoverShade() {
+  return (
+    <span
+      aria-hidden
+      className="pointer-events-none absolute inset-0 rounded-[inherit] bg-[rgb(0_0_0/var(--hover-shade))] opacity-0 transition-opacity duration-[120ms] group-focus-visible/shade:opacity-100 [@media(hover:hover)]:group-hover/shade:opacity-100"
     />
   );
 }
@@ -879,7 +882,21 @@ function TextBlock({ b, name, edit, ink }: { b: AboutBlock; name: string; edit: 
   );
 }
 
-export function BlockView({ b, name, meta, edit = false, ink }: { b: AboutBlock; name: string; meta: PageMeta; edit?: boolean; ink?: Inline }) {
+export function BlockView({
+  b,
+  name,
+  meta,
+  edit = false,
+  ink,
+  still = false
+}: {
+  b: AboutBlock;
+  name: string;
+  meta: PageMeta;
+  edit?: boolean;
+  ink?: Inline;
+  still?: boolean;
+}) {
   switch (b.kind) {
     case 'heading':
       return <Heading b={b} name={name} meta={meta} ink={ink} />;
@@ -888,9 +905,9 @@ export function BlockView({ b, name, meta, edit = false, ink }: { b: AboutBlock;
     case 'panel':
       return <Panel b={b} name={name} ink={ink} />;
     case 'image':
-      return <Picture b={b} name={name} edit={edit} />;
+      return <Picture b={b} name={name} edit={edit} still={still} />;
     case 'gallery':
-      return b.items.length === 0 && edit ? <Missing icon={<RiImageLine size={16} aria-hidden />} word="gallery" /> : <Gallery b={b} name={name} />;
+      return b.items.length === 0 && edit ? <Missing icon={<RiImageLine size={16} aria-hidden />} word="gallery" /> : <Gallery b={b} name={name} edit={edit} />;
     case 'buttons':
       return <Buttons b={b} name={name} ink={ink} />;
     case 'socials':
@@ -898,9 +915,9 @@ export function BlockView({ b, name, meta, edit = false, ink }: { b: AboutBlock;
     case 'schedule':
       return <Schedule b={b} name={name} ink={ink} />;
     case 'clip':
-      return <Clip b={b} name={name} edit={edit} ink={ink} />;
+      return <Clip b={b} name={name} edit={edit} ink={ink} still={still} />;
     case 'sound':
-      return <Sound b={b} name={name} edit={edit} ink={ink} />;
+      return <Sound b={b} name={name} edit={edit} ink={ink} still={still} />;
     case 'stats':
       return <Stats b={b} name={name} meta={meta} />;
     case 'quote':
