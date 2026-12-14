@@ -892,7 +892,7 @@ function GroupName({ words }: { words: { title: string; tag: string | null } }) 
   );
 }
 
-function RoomSkeleton({ gridRef }: { gridRef: RefObject<HTMLDivElement | null> }) {
+function RoomSkeleton() {
   const membersOpen = useAtomValue(roomMembersOpenAtom);
   return (
     <Skeleton id="group-loading" label="loading the group">
@@ -908,7 +908,7 @@ function RoomSkeleton({ gridRef }: { gridRef: RefObject<HTMLDivElement | null> }
         <Bone className="h-6 w-56 max-w-full" />
         <Bone className="h-4 w-80 max-w-full" />
       </div>
-      <div ref={gridRef} className={cn(ROOM_GRID, roomColumns(membersOpen), 'max-md:gap-4')}>
+      <div className={cn(ROOM_GRID, roomColumns(membersOpen), 'max-md:gap-4')}>
         <div className={cn('flex flex-col rounded-panel border border-primaryStroke bg-backgroundSecondary p-1 bubble:border-transparent', STACKED_SNAP)}>
           <div className="flex h-6 items-center px-2">
             <Bone className="h-3 w-24" />
@@ -1015,8 +1015,6 @@ export function ServerPage({ server }: { server: string }) {
   const previewKey = shown.join(',');
   const channels = (room?.channels ?? []).filter((item) => !isVoice(item));
   const found = channel === home || channels.some((item) => item.name === channel) || renamed?.from === channel;
-  const roomRef = useRef<HTMLDivElement | null>(null);
-  const landed = useRef(false);
   const [dropSink, setDropSink] = useState<{ take: TakeFiles } | null>(null);
   const offerDrop = useCallback<DropSink>((take) => setDropSink(take ? { take } : null), []);
   const groupDrop = useFileDrop(dropSink ? dropSink.take : null);
@@ -1066,13 +1064,6 @@ export function ServerPage({ server }: { server: string }) {
     return () => setHomePreviews([]);
   }, [previewKey]);
 
-  useLayoutEffect(() => {
-    const grid = roomRef.current;
-    if (landed.current || !grid || mobile) return;
-    if (room !== null && room.name === server) landed.current = true;
-    grid.scrollIntoView({ block: 'start', behavior: 'instant' });
-  });
-
   if (askedManage !== manageTaken && (roomHere || !askedManage)) {
     setManageTaken(askedManage);
     if (askedManage && roomHere && (roomHere.owner || MANAGE_POWERS.some((item) => roomHere.perms[item.key]) || managesChannels(roomHere) || roomHere.shield?.keeper))
@@ -1114,7 +1105,7 @@ export function ServerPage({ server }: { server: string }) {
   if (!room) {
     return (
       <PageFrame wide fluid shell title={server || 'group'} titleId={titleId}>
-        {error ? <p className="text-textSecondary">{error === 'no such group' ? 'no such group.' : error}</p> : <RoomSkeleton gridRef={roomRef} />}
+        {error ? <p className="text-textSecondary">{error === 'no such group' ? 'no such group.' : error}</p> : <RoomSkeleton />}
       </PageFrame>
     );
   }
@@ -1451,7 +1442,7 @@ export function ServerPage({ server }: { server: string }) {
           <DropSinkContext.Provider value={offerDrop}>
             <div id="group-drop" className="contents" {...groupDrop.handlers}>
               {!mobile && groupHead}
-              <div id="group-room" ref={roomRef} className={cn('relative', ROOM_GRID, roomColumns(membersOpen), mobile && 'flex min-h-0 flex-1 flex-col items-stretch')}>
+              <div id="group-room" className={cn('relative', ROOM_GRID, roomColumns(membersOpen), mobile && 'flex min-h-0 flex-1 flex-col items-stretch')}>
                 {!mobile && (
                   <div className={cn('flex min-w-0 flex-col gap-3', STACKED_SNAP)}>
                     {channelList}
