@@ -1567,10 +1567,10 @@ const TIMED_OUT: &str = "timed out";
 const COOLDOWN: &str = "cooldown";
 const CHANNEL_COOLDOWN: &str = "channel cooldown";
 
-type Membership = (bool, bool, Option<i64>, i32, i32, bool);
+type Membership = (bool, bool, Option<i64>, i32, i32, bool, bool, Option<i64>);
 type Cooldowns = Vec<(String, i64, &'static str)>;
 
-async fn say_standing(db: &PgPool, server: &str, channel: &str, id: Uuid, admin: bool) -> Result<(bool, Cooldowns), Refused> {
+async fn say_standing(db: &PgPool, server: &str, channel: &str, id: Uuid, admin: bool) -> Result<(bool, Cooldowns, Option<i64>), Refused> {
     let standing: Result<Option<Membership>, sqlx::Error> = sqlx::query_as(
         "SELECT m.owner,
                 EXISTS (SELECT 1 FROM role_members rm JOIN roles r ON r.id = rm.role_id
@@ -1580,15 +1580,19 @@ async fn say_standing(db: &PgPool, server: &str, channel: &str, id: Uuid, admin:
                 (SELECT COALESCE(max(r.cooldown), 0) FROM role_members rm JOIN roles r ON r.id = rm.role_id
                   WHERE rm.user_id = $1 AND r.group_name = $2),
                 COALESCE((SELECT c.cooldown FROM channels c WHERE c.server = $2 AND c.name = $3 AND c.kind = 'text'), 0),
-                EXISTS (SELECT 1 FROM groups g WHERE g.name = $2 AND g.shield_id IS NOT NULL)
+                EXISTS (SELECT 1 FROM groups g WHERE g.name = $2 AND g.shield_id IS NOT NULL),
+                EXISTS (SELECT 1 FROM role_members rm JOIN roles r ON r.id = rm.role_id
+                         WHERE rm.user_id = $1 AND r.group_name = $2 AND (r.perms & $4) <> 0),
+                (SELECT a.version FROM group_automod a WHERE a.group_name = $2 AND a.enabled)
          FROM memberships m WHERE m.user_id = $1 AND m.group_name = $2",
     )
     .bind(id)
     .bind(server)
     .bind(channel)
+    .bind(crate::group_mod::MODERATE)
     .fetch_optional(db)
     .await;
-    let (owner, manages, timed_out, role_secs, channel_secs, shielded) = match standing {
+    let (owner, manages, timed_out, role_secs, channel_secs, shielded, moderates, automod) = match standing {
         Ok(Some(standing)) => standing,
         Ok(None) => return Err("join the server first".into()),
         Err(e) => {
@@ -1607,7 +1611,31 @@ async fn say_standing(db: &PgPool, server: &str, channel: &str, id: Uuid, admin:
     if channel_secs > 0 && !free && !manages {
         cooldowns.push((format!("cdc:{server}/{channel}:{id}"), i64::from(channel_secs) * 1000, CHANNEL_COOLDOWN));
     }
-    Ok((shielded, cooldowns))
+    let watched = automod.filter(|_| !(free || moderates));
+    Ok((shielded, cooldowns, watched))
+}
+
+async fn screen(s: &ChatState, server: &str, id: Uuid, version: i64, text: &str) -> Result<(), Refused> {
+    let matcher = match crate::group_automod::matcher_for(&s.db, server, version).await {
+        Ok(matcher) => matcher,
+        Err(e) => {
+            log::warn!("{server}: automod: {e}");
+            return Err("chat is busy, try again".into());
+        }
+    };
+    if matcher.is_empty() {
+        return Ok(());
+    }
+    let Some(hit) = matcher.find(text) else { return Ok(()) };
+    match crate::group_automod::punish(&s.db, &s.redis, server, id, &matcher, &hit.word).await {
+        Ok(crate::group_automod::Verdict::Warned { count, of }) => Err(crate::group_automod::warn_words(count, of).into()),
+        Ok(crate::group_automod::Verdict::TimedOut(ms)) => Err(Refused::Wait(TIMED_OUT, ms)),
+        Ok(crate::group_automod::Verdict::Banned) => Err(crate::group_automod::NOT_ALLOWED.into()),
+        Err(e) => {
+            log::warn!("{server}: automod: {e}");
+            Err(crate::group_automod::NOT_ALLOWED.into())
+        }
+    }
 }
 
 async fn spend_cooldowns(redis: &Redis, room: &str, cooldowns: &Cooldowns) -> Result<(), Refused> {
@@ -1641,21 +1669,23 @@ async fn spend_cooldowns(redis: &Redis, room: &str, cooldowns: &Cooldowns) -> Re
 }
 
 pub(crate) async fn may_say(db: &PgPool, redis: &Redis, server: &str, channel: &str, id: Uuid, admin: bool) -> Result<(), Refused> {
-    let (_, cooldowns) = say_standing(db, server, channel, id, admin).await?;
+    let (_, cooldowns, _) = say_standing(db, server, channel, id, admin).await?;
     spend_cooldowns(redis, &format!("{server}/{channel}"), &cooldowns).await
 }
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn accept(s: &ChatState, room: &str, server: Option<&str>, w: &Who, text: &str, images: &[String], (video, audio): (Option<&str>, Option<&str>), reply: Option<&str>) -> Result<Option<String>, Refused> {
     let mut cooldowns: Cooldowns = Vec::new();
+    let mut watched: Option<(&str, Uuid, i64)> = None;
     if let Some(server) = server {
         let Some(id) = w.user_id else { return Err("join the server first".into()) };
         let channel = room.strip_prefix(server).and_then(|rest| rest.strip_prefix('/')).unwrap_or("");
-        let (shielded, owed) = say_standing(&s.db, server, channel, id, s.is_admin(Some(w))).await?;
+        let (shielded, owed, automod) = say_standing(&s.db, server, channel, id, s.is_admin(Some(w))).await?;
         if shielded {
             return Err(crate::shield_groups::SHIELDED.into());
         }
         cooldowns = owed;
+        watched = automod.map(|version| (server, id, version));
     }
     if server.is_none() {
         if let Some(refused) = stream_refusal(s, room, w).await {
@@ -1678,6 +1708,9 @@ pub(crate) async fn accept(s: &ChatState, room: &str, server: Option<&str>, w: &
     };
     pictures_allowed(&s.db, room, server, images, video.as_ref()).await?;
     let settled = crate::emotes::settle(&s.db, w.user_id.filter(|_| w.verified), text).await;
+    if let Some((server, id, version)) = watched {
+        screen(s, server, id, version, text).await?;
+    }
     let text = settled.as_str();
     let reply = match reply {
         Some(id) => Some(reply_to(s, room, id).await?),

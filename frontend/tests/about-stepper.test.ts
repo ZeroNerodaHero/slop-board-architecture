@@ -7,7 +7,7 @@ import path from 'node:path';
 import { canLess, canMore, clampStep, stepTo } from '../src/shared-components/about/step.ts';
 
 const tools = fs.readFileSync(path.join(import.meta.dirname, '../src/shared-components/about/BlockTools.tsx'), 'utf8');
-const stepper = tools.slice(tools.indexOf('function Stepper('), tools.indexOf('function SizeBox('));
+const stepper = fs.readFileSync(path.join(import.meta.dirname, '../src/shared-components/Stepper.tsx'), 'utf8');
 
 test('stepper buttons step by one and clamp to 1..max', () => {
   assert.match(stepper, /aria-label=\{`less \$\{word\}`\}[^>]*onClick=\{\(\) => set\(value - step\)\}/);
@@ -35,7 +35,7 @@ test('stepper keys move the value and stay in range', () => {
 test('stepper disables less at 1 and more at max', () => {
   assert.match(stepper, /disabled=\{disabled \|\| !canLess\(value, min\)\}/);
   assert.match(stepper, /disabled=\{disabled \|\| !canMore\(value, max\)\}/);
-  assert.match(tools, /const STEP =\s*'[^']*disabled:opacity-40[^']*active:scale-\[0\.97\]|const STEP =\s*'[^']*active:scale-\[0\.97\][^']*disabled:opacity-40/);
+  assert.match(stepper, /const STEP =\s*'[^']*disabled:opacity-40[^']*active:scale-\[0\.97\]|const STEP =\s*'[^']*active:scale-\[0\.97\][^']*disabled:opacity-40/);
   assert.equal(canLess(1), false);
   assert.equal(canLess(2), true);
   assert.equal(canMore(16, 16), false);
@@ -63,13 +63,15 @@ test('stepper uses minus and plus with lowercase tooltips and no arrows', () => 
   assert.match(tools, /word="width"/);
   assert.match(tools, /word="height"/);
   assert.doesNotMatch(tools, /function Spin\(|RiArrowUpSFill|RiArrowDownSFill|title=/);
+  assert.doesNotMatch(stepper, /title=/);
+  assert.match(tools, /import \{ Stepper \} from '@\/shared-components\/Stepper'/);
 });
 
 test('link and size sit in the footer above duplicate and delete', () => {
   const footer = tools.slice(tools.indexOf('id="about-block-footer"'));
   assert.match(footer, /className=\{cn\(SECTION, 'mt-auto'\)\}/);
-  const link = footer.indexOf("label=\"link\"");
-  const size = footer.indexOf("label=\"size\"");
+  const link = footer.indexOf('label="link"');
+  const size = footer.indexOf('label="size"');
   const actions = footer.indexOf('id="about-block-actions"');
   assert.ok(link > 0 && size > link && actions > size);
   const style = tools.slice(tools.indexOf('const style = ('), tools.indexOf('const link = '));

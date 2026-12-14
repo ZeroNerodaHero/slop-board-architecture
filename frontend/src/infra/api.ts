@@ -439,6 +439,25 @@ export interface GroupTimeout {
   member: boolean;
 }
 
+export interface GroupBannedWord {
+  word: string;
+  normalized: string;
+  whole_word: boolean;
+  created_at: number;
+}
+
+export interface GroupAutomodSettings {
+  enabled: boolean;
+  warns_before_timeout: number;
+  window_minutes: number;
+  timeout_seconds: number;
+  warns_before_ban: number;
+}
+
+export interface GroupAutomod extends GroupAutomodSettings {
+  words: GroupBannedWord[];
+}
+
 function learnedAll<T extends Slugged>(list: T[]): T[] {
   learnSlugs(list);
   return list;
@@ -1016,6 +1035,14 @@ export const api = {
   voiceDisconnect: (group: string, name: string) => request<null>('POST', `/api/groups/${encodeURIComponent(group)}/voice-disconnect`, { name }),
   banMember: (group: string, name: string, reason: string) => request<null>('POST', `/api/groups/${encodeURIComponent(group)}/ban`, { name, reason }),
   unbanMember: (group: string, name: string) => request<null>('DELETE', `/api/groups/${encodeURIComponent(group)}/bans/${encodeURIComponent(name)}`),
+  groupAutomod: (group: string) => request<GroupAutomod>('GET', `/api/groups/${encodeURIComponent(group)}/automod`),
+  putGroupAutomod: (group: string, settings: GroupAutomodSettings) => request<GroupAutomodSettings>('PUT', `/api/groups/${encodeURIComponent(group)}/automod`, settings),
+  addBannedWord: (group: string, word: string, wholeWord: boolean) =>
+    request<GroupBannedWord>('POST', `/api/groups/${encodeURIComponent(group)}/automod/words`, { word, whole_word: wholeWord }),
+  setBannedWordWhole: (group: string, normalized: string, wholeWord: boolean) =>
+    request<GroupBannedWord>('PUT', `/api/groups/${encodeURIComponent(group)}/automod/words/${encodeURIComponent(normalized)}`, { whole_word: wholeWord }),
+  removeBannedWord: (group: string, normalized: string) =>
+    request<null>('DELETE', `/api/groups/${encodeURIComponent(group)}/automod/words/${encodeURIComponent(normalized)}`),
   deleteChatLine: (name: string, id: string) => request<null>('DELETE', `/api/streams/${encodeURIComponent(name)}/chat/${encodeURIComponent(id)}`),
   hideStreamEmbed: (name: string, id: string) => request<null>('POST', `/api/streams/${encodeURIComponent(name)}/chat/${encodeURIComponent(id)}/embed/hide`),
   hideGroupEmbed: (group: string, channel: string, id: string) =>
