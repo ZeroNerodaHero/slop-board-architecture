@@ -28,15 +28,19 @@ test('shielded chats list in a modal and turn off confirms in another', () => {
   assert.ok("new messages won't be encrypted".split(' ').length <= 8);
 });
 
-test('the dm shield lives in a popover under the header lock, with no row below the header', () => {
+test('the dm shield lives in a popover under the header shield, with no row below the header', () => {
   const toggle = src('shared-components/shield/ShieldToggle.tsx');
   const chat = src('shared-components/FriendChat.tsx');
   assert.doesNotMatch(chat, /ShieldBar/);
   assert.doesNotMatch(toggle, /friend-chat-shield-bar|ShieldBar|PrivateBar/);
-  assert.match(toggle, /<Tooltip content=\{open \? '' : 'shield'\} hideOnPress>/);
+  assert.match(toggle, /<Tooltip content=\{open \? '' : status\} hideOnPress>/);
+  assert.match(toggle, /aria-label=\{status\}/);
+  assert.doesNotMatch(toggle, /friend-chat-shield-state|RiLock/);
   assert.match(toggle, /aria-haspopup="dialog"\s+aria-expanded=\{open\}/);
   assert.match(toggle, /<ColorPop id="friend-chat-shield-pop" label="shield" anchorId="friend-chat-shield"[^>]*align="end"/);
   assert.match(toggle, /verified \? label \+ ' · verified' : label/);
+  assert.match(toggle, /verified \? <RiShieldCheckFill aria-hidden size=\{size\} \/> : <RiShieldFill aria-hidden size=\{size\} \/>/);
+  assert.match(toggle, /mode === 'request' \? 'not shielded'/);
   assert.match(toggle, /id="friend-chat-safety-code"[\s\S]*?safety code/);
   assert.match(toggle, /id="friend-chat-shield-off" size="sm" variant="outline-danger"[\s\S]*?turn off/);
   assert.match(toggle, /<TurnOffChat name=\{name\} off=\{off\}/);

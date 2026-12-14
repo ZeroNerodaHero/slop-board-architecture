@@ -29,6 +29,8 @@ test('one day left reads as a single day', () => {
   const wait = renameWait(NOW / 1000 - 179 * DAY, NOW);
   assert.equal(renameChip(wait), '1d');
   assert.equal(renameTip(wait), 'group name locked for 1 day');
+  assert.equal(renameChip(renameWait(NOW / 1000 - 179 * DAY - 60, NOW)), '1d');
+  assert.equal(renameChip(renameWait(NOW / 1000 - 179 * DAY - HOUR, NOW)), '23h');
 });
 
 test('under a day it counts hours, rounded up', () => {

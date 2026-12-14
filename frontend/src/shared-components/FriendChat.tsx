@@ -5,7 +5,6 @@ import {
   RiCloseLine,
   RiHand,
   RiLoader4Line,
-  RiLockLine,
   RiPhoneFill,
   RiPhoneLine,
   RiSearchLine,
@@ -132,6 +131,7 @@ import { SealedMedia } from '@/shared-components/shield/SealedMedia';
 import { SealedPlaceholder } from '@/shared-components/shield/SealedPlaceholder';
 import { SealedRaw } from '@/shared-components/shield/SealedRaw';
 import { ShieldAsk, ShieldToggle } from '@/shared-components/shield/ShieldToggle';
+import { cantGrab } from '@/infra/modal-guard';
 
 const NO_IDS: ReadonlySet<number> = new Set();
 
@@ -487,7 +487,7 @@ function useSheet(active: boolean, onDismiss: () => void) {
 
   const grip: SheetGrip = {
     onPointerDown(e) {
-      if (e.button !== 0 || held.current || (e.target as Element).closest('button, input, textarea, a, [contenteditable="true"]')) return;
+      if (e.button !== 0 || held.current || cantGrab(e) || (e.target as Element).closest('button, input, textarea, a, [contenteditable="true"]')) return;
       e.currentTarget.setPointerCapture(e.pointerId);
       held.current = { id: e.pointerId, y: e.clientY, lastY: e.clientY, lastT: e.timeStamp, speed: 0 };
     },
@@ -787,7 +787,7 @@ function NoticeLine({ line, me }: { line: DmLine; me: string | null | undefined 
       data-sealed={line.sealed ? '1' : undefined}
       className="flex items-center gap-1.5 px-1 py-0.5 text-xs text-textTertiary"
     >
-      <RiLockLine aria-hidden size={12} className="shrink-0" />
+      <RiShieldLine aria-hidden size={12} className="shrink-0" />
       <span className="min-w-0 truncate">{bad ? <SealedPlaceholder state={bad} /> : noticeWords(line.notice, line.from, me, optin)}</span>
       <Tooltip content={stamp(line.at)}>
         <time dateTime={new Date(line.at).toISOString()} className="shrink-0 tabular-nums">
@@ -1207,7 +1207,7 @@ export function FriendChat() {
 
   function press(e: ReactPointerEvent, kind: 'move' | 'resize', sx = 0, sy = 0) {
     const el = ref.current;
-    if (e.button !== 0 || stop.current || !el) return;
+    if (e.button !== 0 || stop.current || !el || cantGrab(e)) return;
     if ((e.target as Element).closest('button, input, textarea, a, [contenteditable="true"]')) return;
     e.preventDefault();
     const rect = el.getBoundingClientRect();

@@ -1,4 +1,4 @@
-import { RiKey2Line, RiLockLine, RiRestartLine } from '@remixicon/react';
+import { RiKey2Line, RiRestartLine, RiShieldLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import { type FormEvent, lazy, Suspense, useEffect, useState } from 'react';
 
@@ -311,7 +311,7 @@ function Ready({ support }: { support: PrfSupport | null }) {
         <ConfirmDialog
           id="shield-off-confirm"
           title="turn off private messages"
-          icon={<RiLockLine aria-hidden size={20} />}
+          icon={<RiShieldLine aria-hidden size={20} />}
           closable
           message="old messages stay locked forever"
           yes="turn off"

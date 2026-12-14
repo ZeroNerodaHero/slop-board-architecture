@@ -327,3 +327,16 @@ test('R-17 the schema only grows when needed, so the flag-off build never bumps 
   assert.deepEqual(neededStores(true), STORES);
   assert.deepEqual(neededStores(false), BASE_STORES);
 });
+
+test('R-18 the remember check is just the checkbox and label, and only settings shows the warning', () => {
+  const shield = (f: string) => fs.readFileSync(path.join(import.meta.dirname, '../src/shared-components/shield', f), 'utf8');
+  const check = shield('RememberCheck.tsx');
+  const body = check.slice(check.indexOf('export function RememberCheck'));
+  assert.match(check, /export const REMEMBER_WARNING = /);
+  assert.doesNotMatch(body, /REMEMBER_WARNING|aria-describedby|-hint|<p\b/);
+  assert.doesNotMatch(check, /REMEMBER_SLOT|h-16|flex-col gap-1/);
+  assert.match(body, /<label htmlFor=\{id\} className=\{cn\('relative flex shrink-0 items-center gap-2 text-sm font-semibold text-textPrimary', className\)\}>/);
+  assert.match(body, /\{REMEMBER_LABEL\}/);
+  assert.match(shield('ShieldSettingsSection.tsx'), /\{REMEMBER_WARNING\}/);
+  for (const f of ['ShieldUnlockSheet.tsx', 'ShieldSetupModal.tsx']) assert.doesNotMatch(shield(f), /REMEMBER_WARNING|REMEMBER_SLOT/, f);
+});

@@ -45,6 +45,7 @@ import { Tooltip } from '@/shared-components/Tooltip';
 import { useStackedWindow } from '@/shared-components/useStackedWindow';
 import { cn } from '@/utils/cn';
 import { groupKey, groupPath } from '@/infra/group-slugs';
+import { cantGrab } from '@/infra/modal-guard';
 
 const EDGE = 24;
 const GAP = 6;
@@ -310,7 +311,7 @@ function PipWindow({ room, channel, page, open, dm = null }: { room: GroupRoom; 
   const at = clampPip(drag ?? parsePipAt(stored) ?? fallback, space, size);
 
   const press = (e: ReactPointerEvent) => {
-    if (e.button !== 0 || stop.current) return;
+    if (e.button !== 0 || stop.current || cantGrab(e)) return;
     if ((e.target as Element).closest('button')) return;
     e.preventDefault();
     const start = at;
@@ -348,7 +349,7 @@ function PipWindow({ room, channel, page, open, dm = null }: { room: GroupRoom; 
 
   const resize = (e: ReactPointerEvent<HTMLElement>, sx: boolean, sy: boolean) => {
     const el = ref.current;
-    if (e.button !== 0 || stop.current || !el) return;
+    if (e.button !== 0 || stop.current || !el || cantGrab(e)) return;
     e.preventDefault();
     e.stopPropagation();
     const handle = e.currentTarget;
@@ -624,7 +625,7 @@ function CallBar({ room, channel, open, dm = null }: { room: GroupRoom; channel:
   };
 
   const down = (e: ReactPointerEvent<HTMLElement>) => {
-    if (e.button !== 0 || held.current) return;
+    if (e.button !== 0 || held.current || cantGrab(e)) return;
     if ((e.target as Element).closest('button:not([data-pull])')) return;
     held.current = {
       id: e.pointerId,

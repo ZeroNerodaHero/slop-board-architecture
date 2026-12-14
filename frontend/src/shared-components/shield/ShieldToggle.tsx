@@ -1,4 +1,4 @@
-import { RiDeleteBinLine, RiKey2Line, RiLockFill, RiLockLine, RiLockUnlockLine, RiShieldCheckLine, RiShieldLine } from '@remixicon/react';
+import { RiDeleteBinLine, RiKey2Line, RiShieldCheckFill, RiShieldFill, RiShieldLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 
@@ -66,7 +66,7 @@ function OptinToggle({ name, className, size, mode }: { name: string; className:
     openShieldScreen(name);
   }
 
-  const label = mode === 'on' ? 'private dm on' : mode === 'request' ? 'private dm off' : 'private dm pending';
+  const label = mode === 'on' ? 'shielded' : mode === 'request' ? 'not shielded' : 'private dm pending';
   return (
     <>
       {mode === 'on' && thread?.shield?.on ? (
@@ -74,7 +74,7 @@ function OptinToggle({ name, className, size, mode }: { name: string; className:
       ) : mode === 'on' ? (
         <Tooltip content={label}>
           <span id="friend-chat-shield" role="img" aria-label={label} data-optin={mode} className={cn(className, 'text-increase')}>
-            <RiLockFill aria-hidden size={size} />
+            <RiShieldFill aria-hidden size={size} />
           </span>
         </Tooltip>
       ) : (
@@ -88,7 +88,7 @@ function OptinToggle({ name, className, size, mode }: { name: string; className:
             onClick={press}
             className={cn(className, mode === 'request' ? 'text-textTertiary hover:text-textPrimary' : 'relative text-textSecondary hover:text-textPrimary')}
           >
-            <RiLockUnlockLine aria-hidden size={size} />
+            <RiShieldLine aria-hidden size={size} />
             {mode !== 'request' && (
               <span
                 aria-hidden
@@ -135,7 +135,7 @@ function LegacyToggle({ name, className, size }: { name: string; className: stri
   const [busy, setBusy] = useState(false);
   if (!shown || !thread?.shield) return null;
   const on = thread.shield.on;
-  const label = on ? 'turn off private messages' : 'turn on private messages';
+  const label = 'not shielded';
   if (on) return <ShieldPop name={name} label="private" className={className} size={size} mode="legacy" off={legacyOff} />;
 
   async function flip() {
@@ -174,7 +174,7 @@ function LegacyToggle({ name, className, size }: { name: string; className: stri
         onClick={() => void flip()}
         className={cn(className, 'disabled:opacity-50', on ? 'text-increase' : 'text-textTertiary hover:text-textPrimary')}
       >
-        {on ? <RiLockLine aria-hidden size={size} /> : <RiLockUnlockLine aria-hidden size={size} />}
+        <RiShieldLine aria-hidden size={size} />
       </button>
     </Tooltip>
   );
@@ -191,7 +191,7 @@ function AskCard({ name, mine }: { name: string; mine: boolean }) {
       className="absolute inset-x-0 -top-px border-t border-primaryStroke bg-backgroundSecondary bubble:border-transparent"
     >
       <div className="flex h-8 items-center gap-2 border-b border-primaryBlue/20 bg-primaryBlue/[0.09] px-3 text-xs text-textPrimary">
-        <RiLockLine aria-hidden size={14} className={cn('shrink-0', mine ? 'text-caution' : 'text-primaryBlue')} />
+        <RiShieldLine aria-hidden size={14} className={cn('shrink-0', mine ? 'text-caution' : 'text-primaryBlue')} />
         <span className="min-w-0 flex-1 truncate">private dm pending</span>
         {mine ? (
           <Button
@@ -248,6 +248,7 @@ function ShieldPop({
   const keep = useRef<HTMLSpanElement>(null);
   const them = thread?.keys?.them ?? null;
   const verified = !!thread?.verified;
+  const status = verified ? label + ' · verified' : label;
 
   useEffect(() => {
     if (open) popFocusables('friend-chat-shield-pop')[0]?.focus();
@@ -266,11 +267,11 @@ function ShieldPop({
   return (
     <>
       <span ref={keep} className="contents">
-        <Tooltip content={open ? '' : 'shield'} hideOnPress>
+        <Tooltip content={open ? '' : status} hideOnPress>
           <button
             id="friend-chat-shield"
             type="button"
-            aria-label="shield"
+            aria-label={status}
             aria-haspopup="dialog"
             aria-expanded={open}
             data-optin={mode}
@@ -278,21 +279,13 @@ function ShieldPop({
             onClick={() => setOpen((o) => !o)}
             className={cn(className, 'text-increase')}
           >
-            <RiLockFill aria-hidden size={size} />
+            {verified ? <RiShieldCheckFill aria-hidden size={size} /> : <RiShieldFill aria-hidden size={size} />}
           </button>
         </Tooltip>
       </span>
       {open && (
         <ColorPop id="friend-chat-shield-pop" label="shield" anchorId="friend-chat-shield" keep={keep} onClose={shut} align="end" className="w-56 p-3 max-md:w-56 max-md:p-3">
           <div className="flex flex-col gap-2">
-            <p id="friend-chat-shield-state" data-verified={verified || undefined} className="flex min-w-0 items-center gap-2 text-sm font-medium text-textPrimary">
-              {verified ? (
-                <RiShieldCheckLine aria-hidden size={16} className="shrink-0 text-increase" />
-              ) : (
-                <RiShieldLine aria-hidden size={16} className="shrink-0 text-textTertiary" />
-              )}
-              <span className="truncate">{verified ? label + ' · verified' : label}</span>
-            </p>
             {state === 'locked' && unlockOn && (
               <Button
                 id="friend-chat-shield-unlock"
@@ -304,7 +297,7 @@ function ShieldPop({
                   openUnlockSheet();
                 }}
               >
-                <RiLockUnlockLine aria-hidden size={16} />
+                <RiShieldLine aria-hidden size={16} />
                 unlock
               </Button>
             )}
@@ -319,7 +312,7 @@ function ShieldPop({
               delete old messages
             </Button>
             <Button id="friend-chat-shield-off" size="sm" variant="outline-danger" className={POP_BUTTON} aria-haspopup="dialog" onClick={() => pick('off')}>
-              <RiLockUnlockLine aria-hidden size={16} />
+              <RiShieldLine aria-hidden size={16} />
               turn off
             </Button>
           </div>

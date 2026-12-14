@@ -2,6 +2,7 @@ import { type PointerEvent as ReactPointerEvent, useLayoutEffect, useRef, useSta
 
 import { type Box, BOXES_KEY, clampBox, parseBoxes, saveBox, type WindowId } from '@/infra/debug/window-store';
 import { useStackedWindow } from '@/shared-components/useStackedWindow';
+import { cantGrab } from '@/infra/modal-guard';
 
 export const FRAME = 'rounded-panel border border-primaryStroke bg-backgroundSecondary';
 export const GRIP = 'touch-none select-none [-webkit-touch-callout:none]';
@@ -38,7 +39,7 @@ export function useDialogBox(id: WindowId) {
 
   const press = (e: ReactPointerEvent, kind: 'move' | 'resize') => {
     const el = dialogRef.current;
-    if (e.button !== 0 || stop.current || !el) return;
+    if (e.button !== 0 || stop.current || !el || cantGrab(e)) return;
     if ((e.target as Element).closest('button, input')) return;
     const rect = el.getBoundingClientRect();
     const startX = e.clientX;

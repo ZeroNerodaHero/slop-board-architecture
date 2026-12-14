@@ -1,4 +1,4 @@
-import { RiLockFill, RiShieldCheckFill } from '@remixicon/react';
+import { RiShieldCheckFill, RiShieldFill } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 
@@ -141,7 +141,7 @@ export function ShieldOptinScreen({ name }: { name: string }) {
                 on ? 'bg-increase' : 'bg-primaryBlue'
               )}
             >
-              {on ? <RiShieldCheckFill size={12} className="max-md:size-[18px]" /> : <RiLockFill size={12} className="max-md:size-[18px]" />}
+              {on ? <RiShieldCheckFill size={12} className="max-md:size-[18px]" /> : <RiShieldFill size={12} className="max-md:size-[18px]" />}
             </span>
           </span>
         </div>

@@ -1,4 +1,5 @@
 import { RiFingerprintLine } from '@remixicon/react';
+import type { ReactNode } from 'react';
 
 import { cn } from '@/utils/cn';
 
@@ -10,13 +11,21 @@ const CORNERS = [
   'bottom-0 left-0 rounded-bl-[min(var(--r-control),10px)] border-b-[3px] border-l-[3px]'
 ];
 
-export function FaceIdHero({ className }: { className?: string }) {
+export function BracketFrame({ className, children }: { className?: string; children: ReactNode }) {
   return (
-    <span aria-hidden className={cn('relative flex size-[72px] shrink-0 items-center justify-center text-primaryBlue max-md:size-32', className)}>
+    <span aria-hidden className={cn('relative flex size-[72px] shrink-0 items-center justify-center max-md:size-32', className)}>
       {CORNERS.map((corner) => (
         <span key={corner} className={cn(CORNER, corner)} />
       ))}
-      <RiFingerprintLine aria-hidden className="size-[56%]" />
+      {children}
     </span>
+  );
+}
+
+export function FaceIdHero({ className }: { className?: string }) {
+  return (
+    <BracketFrame className={cn('text-primaryBlue', className)}>
+      <RiFingerprintLine aria-hidden className="size-[56%]" />
+    </BracketFrame>
   );
 }

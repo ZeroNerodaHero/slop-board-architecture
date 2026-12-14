@@ -11,8 +11,9 @@ export function renameWait(renamedAt: number | null | undefined, nowMs: number):
 }
 
 function waitParts(seconds: number): { count: number; unit: 'day' | 'hour' } {
-  if (seconds >= DAY_SECONDS) return { count: Math.ceil(seconds / DAY_SECONDS), unit: 'day' };
-  return { count: Math.max(1, Math.ceil(seconds / HOUR_SECONDS)), unit: 'hour' };
+  const hours = Math.max(1, Math.ceil(seconds / HOUR_SECONDS));
+  if (hours >= 24) return { count: Math.ceil(seconds / DAY_SECONDS), unit: 'day' };
+  return { count: hours, unit: 'hour' };
 }
 
 export function renameChip(seconds: number): string {

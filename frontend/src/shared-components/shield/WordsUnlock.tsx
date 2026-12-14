@@ -131,7 +131,7 @@ export function WordsUnlock({ idPrefix, first, hidden, onTry, onWords, action = 
         aria-label="your 12 words"
         onAnimationEnd={() => setShaking(false)}
         className={cn(
-          'grid min-h-0 grid-cols-[repeat(auto-fill,minmax(max(calc(8ch_+_3rem_+_1px),calc((100%_-_1rem)_/_3)),1fr))] content-start gap-2 overflow-y-auto font-code text-sm',
+          'grid min-h-0 grid-cols-[repeat(auto-fill,minmax(max(calc(8ch_+_3rem_+_1px),calc((100%_-_1rem)_/_3)),1fr))] content-start gap-2 overflow-y-auto font-code text-sm max-md:my-auto',
           shaking && 'motion-safe:animate-shake'
         )}
       >
@@ -163,7 +163,7 @@ export function WordsUnlock({ idPrefix, first, hidden, onTry, onWords, action = 
           </li>
         ))}
       </ol>
-      <div className={cn('mt-auto flex items-center gap-1.5', onBack ? 'justify-between' : 'justify-end')}>
+      <div className={cn('mt-auto flex items-center gap-1.5 max-md:mt-0', onBack ? 'justify-between' : 'justify-end')}>
         {onBack && (
           <Button id={`${idPrefix}-words-back`} size="sm" className={cn(SQUARE, 'gap-1.5 px-3')} onClick={onBack}>
             <RiArrowLeftLine aria-hidden size={16} />
