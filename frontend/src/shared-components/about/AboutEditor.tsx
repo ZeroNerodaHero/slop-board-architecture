@@ -1,4 +1,4 @@
-import { RiAddLine, RiArrowGoBackLine, RiArrowGoForwardLine, RiMore2Fill, RiZoomInLine, RiZoomOutLine } from '@remixicon/react';
+import { RiAddLine, RiArrowGoBackLine, RiArrowGoForwardLine, RiDeleteBinLine, RiMore2Fill, RiZoomInLine, RiZoomOutLine } from '@remixicon/react';
 import {
   type ChangeEvent,
   type CSSProperties,
@@ -57,7 +57,8 @@ import {
   rowWithin,
   solidRows,
   usedRows,
-  wireBlock
+  wireBlock,
+  without
 } from '@/infra/about-blocks';
 import { finish, finishWord, NOT_SAVED } from '@/infra/about-finish';
 import { EMPTY_PRESETS, PRESET_NOT_CLEARED, PRESET_NOT_SAVED, type PresetSlots, presetSnap, pushed, stepped } from '@/infra/about-presets';
@@ -174,6 +175,7 @@ export function AboutEditor({
     setUnsavedState(next);
   }, []);
   const [asking, setAsking] = useState(false);
+  const [wiping, setWiping] = useState(false);
   const [sheet, setSheet] = useState(false);
   const [resizing, setResizing] = useState(false);
   const [steps, setSteps] = useState({ back: 0, ahead: 0 });
@@ -427,9 +429,14 @@ export function AboutEditor({
     const order = readingOrder(blocks);
     const at = order.findIndex((b) => b.id === id);
     const next = order[at + 1]?.id ?? order[at - 1]?.id ?? null;
-    touch((list) => list.filter((b) => b.id !== id));
+    touch((list) => without(list, id));
     setSel(next);
     focusTo.current = next ?? '';
+  };
+  const trash = (id: string) => {
+    touch((list) => without(list, id));
+    setSel(null);
+    focusTo.current = '';
   };
   const discard = () => {
     saveNow.current = true;
@@ -1173,6 +1180,11 @@ export function AboutEditor({
       gripKey(e, b);
       return;
     }
+    if ((e.key === 'Delete' || e.key === 'Backspace') && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && !modal && !sheet && !pick) {
+      e.preventDefault();
+      remove(b.id);
+      return;
+    }
     if (step && e.altKey && !e.shiftKey && !e.metaKey && !e.ctrlKey) {
       e.preventDefault();
       nudge(b, step);
@@ -1289,9 +1301,19 @@ export function AboutEditor({
   });
   const selBlock = scaled ? blocks.find((b) => b.id === sel) : undefined;
   const actBlock = scaled || resizing || lifted || (moving?.id === sel && !moving.keys) ? undefined : blocks.find((b) => b.id === sel);
-  const actions = actBlock && <BlockActions b={actBlock} onDuplicate={() => h.duplicate(actBlock.id)} onRemove={() => h.remove(actBlock.id)} />;
+  const actions = actBlock && (
+    <BlockActions
+      b={actBlock}
+      blocks={blocks}
+      cols={cols}
+      rows={rows}
+      cell={cellPx(gridWidth, cols)}
+      onDuplicate={() => h.duplicate(actBlock.id)}
+      onRemove={() => trash(actBlock.id)}
+    />
+  );
   const dock = selBlock && !moving && !lifted && !pick && !sheet && !modal && (
-    <BlockDock b={selBlock} onDuplicate={() => h.duplicate(selBlock.id)} onRemove={() => h.remove(selBlock.id)} />
+    <BlockDock b={selBlock} onDuplicate={() => h.duplicate(selBlock.id)} onRemove={() => trash(selBlock.id)} />
   );
   const modalBlock = modal ? blocks.find((b) => b.id === modal) : undefined;
   const modalRoom = modalBlock ? biggest(blocks, modalBlock, cols) : null;
@@ -1413,23 +1435,36 @@ export function AboutEditor({
   const tool = !bar ? TOOL : bar.compact ? cn(TOOL, 'shrink-0 bubble:size-10') : cn(TOOL, 'aspect-square h-auto w-auto shrink-0');
   const act = inBar ? 'h-auto shrink-0 px-3 py-0 text-xs' : 'px-2.5 py-1 text-xs max-md:min-h-0';
   const zoomWord = zoom ? 'fit to screen' : 'zoom in';
+  const lean = bar?.compact ? cn(tool, 'w-9 max-md:w-9 bubble:size-9') : tool;
   const tools = (
     <>
       <AboutSettings
         cols={cols}
-        tool={bar ? tool : undefined}
+        tool={bar ? lean : undefined}
         onDensity={pickDensity}
         presets={presets}
         onLoadPreset={loadPreset}
         onSavePreset={savePreset}
         onClearPreset={clearPreset}
-        onRemoveAll={removeAll}
         name={name}
         meta={meta}
       />
-      <div className="flex shrink-0 gap-1">
+      <Tooltip content="remove all blocks">
+        <button
+          id="about-remove-all"
+          type="button"
+          aria-label="remove all blocks"
+          aria-haspopup="dialog"
+          disabled={blocks.length === 0}
+          onClick={() => setWiping(true)}
+          className={cn(lean, 'rounded-control enabled:hover:border-decrease enabled:hover:text-decrease active:scale-[0.97] motion-reduce:active:scale-100')}
+        >
+          <RiDeleteBinLine size={14} aria-hidden />
+        </button>
+      </Tooltip>
+      <div className={cn('flex shrink-0', bar?.compact ? 'gap-0.5' : 'gap-1')}>
         <Tooltip content="undo">
-          <button id="about-undo" type="button" aria-label="undo" aria-keyshortcuts="Control+Z Meta+Z" disabled={steps.back === 0} onClick={undo} className={tool}>
+          <button id="about-undo" type="button" aria-label="undo" aria-keyshortcuts="Control+Z Meta+Z" disabled={steps.back === 0} onClick={undo} className={lean}>
             <RiArrowGoBackLine size={14} aria-hidden />
           </button>
         </Tooltip>
@@ -1441,7 +1476,7 @@ export function AboutEditor({
             aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z"
             disabled={steps.ahead === 0}
             onClick={redo}
-            className={tool}
+            className={lean}
           >
             <RiArrowGoForwardLine size={14} aria-hidden />
           </button>
@@ -1625,6 +1660,19 @@ export function AboutEditor({
             discard();
           }}
           onNo={() => setAsking(false)}
+        />
+      )}
+      {wiping && (
+        <ConfirmDialog
+          id="about-remove-all-confirm"
+          title="remove all blocks?"
+          yes="remove all"
+          no="cancel"
+          onYes={() => {
+            setWiping(false);
+            removeAll();
+          }}
+          onNo={() => setWiping(false)}
         />
       )}
       {presetError && <NoticeDialog id="about-preset-error" title={presetError} hero onClose={() => setPresetError('')} />}

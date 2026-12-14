@@ -126,11 +126,11 @@ test('the editor wires reset, presets and the split publish', () => {
   assert.match(ed, /<SplitPublish id="about-save-preset"/);
   assert.match(ed, /onDiscard=\{\(\) => setAsking\(true\)\}/);
   const settings = src('shared-components/about/AboutSettings.tsx');
-  assert.match(settings, />\s*reset\s*<\/h3>/);
+  assert.doesNotMatch(settings, />\s*reset\s*<\/h3>|about-remove-all|onRemoveAll|ConfirmDialog/);
   assert.match(settings, />\s*presets\s*<\/h3>/);
-  assert.match(settings, /title="remove all blocks\?"/);
-  assert.match(settings, /yes="remove all"/);
-  assert.match(settings, /no="cancel"/);
+  assert.match(ed, /title="remove all blocks\?"/);
+  assert.match(ed, /yes="remove all"/);
+  assert.match(ed, /no="cancel"/);
   assert.match(settings, /<Tooltip content="clear preset">/);
   assert.match(settings, /aria-label="clear preset"/);
   assert.match(settings, /e\.stopPropagation\(\);\s*onClearPreset\(i\);/);
