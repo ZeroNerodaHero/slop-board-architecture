@@ -3,6 +3,7 @@ import { type KeyboardEvent, type PointerEvent, useEffect, useRef, useState } fr
 
 import { audioSrc, barsOf, type ChatAudio, clockOf, markPlayed, PEAK_COUNT, wasPlayed } from '@/infra/chat-audio';
 import { type MediaGone, whyGone } from '@/infra/chat-video';
+import { goneNow, useMediaAccess } from '@/infra/media-access';
 import { MediaGoneNote } from '@/shared-components/MediaGoneNote';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
@@ -246,9 +247,11 @@ export function AudioPlayer({
 }
 
 export function ChatAudioPlayer({ audio, small = false }: { audio: ChatAudio; small?: boolean }) {
-  const [gone, setGone] = useState<{ id: string; why: MediaGone } | null>(null);
+  const access = useMediaAccess();
+  const [gone, setGone] = useState<{ id: string; why: MediaGone; access: string } | null>(null);
   const src = audioSrc(audio.id);
-  if (gone?.id === audio.id) return <MediaGoneNote why={gone.why} />;
+  const why = gone?.id === audio.id ? goneNow(gone, access) : null;
+  if (why) return <MediaGoneNote why={why} />;
   return (
     <AudioPlayer
       key={audio.id}
@@ -259,7 +262,7 @@ export function ChatAudioPlayer({ audio, small = false }: { audio: ChatAudio; sm
       className={small ? 'w-52' : undefined}
       onFailed={() =>
         void whyGone(src).then((why) => {
-          if (why && why !== 'sensitive') setGone({ id: audio.id, why });
+          if (why && why !== 'sensitive') setGone({ id: audio.id, why, access });
         })
       }
     />
