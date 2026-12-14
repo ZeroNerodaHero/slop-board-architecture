@@ -150,7 +150,7 @@ SQL
   else
     note "no group_ip_bans table yet (migration 0059): the ip ban panels fail until the main api applies it, then run ./scripts/deploy.sh admin role (docs/ip-bans-and-vpn.md)"
   fi
-  note "admin_ro reads only what the admin site shows; admin_rw sets streamers.groups_cap and accounts with their levels"
+  note "admin_ro reads only what the admin site and the stats mod tab show; admin_rw sets streamers.groups_cap, accounts with their levels, the ip whitelist and ip ban lifts"
 }
 
 wait_healthy() {

@@ -1,7 +1,7 @@
 const { chromium, request } = require('playwright');
 const { execSync } = require('child_process');
 const path = require('path');
-const { pageSurvivesOddAnswers, loginGate, machineRowAndSidebar, architectureEveryMachine, deploysTab, deploysThousand, cardsStayFixed, sensorsPanel, hoverLightsEvents, archZoomPan, signIn, signedIn } = require('./monitor-page');
+const { modTab, pageSurvivesOddAnswers, loginGate, machineRowAndSidebar, architectureEveryMachine, deploysTab, deploysThousand, cardsStayFixed, sensorsPanel, hoverLightsEvents, archZoomPan, signIn, signedIn } = require('./monitor-page');
 const BASE = process.env.BASE_URL || 'https://127.0.0.1';
 const OPS_TOKEN = process.env.OPS_TOKEN || '';
 const REPO = path.join(__dirname, '..');
@@ -337,6 +337,15 @@ async function stateWhen(api, ready, what, ms = 40000) {
     const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', headless: true });
     try {
       return await pageSurvivesOddAnswers(browser, MON);
+    } finally {
+      await browser.close();
+    }
+  });
+
+  await step('the mod tab reads and writes through admin, with confirms and notices in modals', async () => {
+    const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', headless: true });
+    try {
+      return await modTab(browser, MON);
     } finally {
       await browser.close();
     }

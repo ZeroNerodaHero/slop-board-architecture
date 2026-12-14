@@ -13,7 +13,7 @@ use crate::{private, App, Refusal};
 pub(crate) const WRONG: &str = "wrong username or password";
 const SIGNED_OUT: &str = "signed out";
 
-fn signed_out() -> Refusal {
+pub(crate) fn signed_out() -> Refusal {
     Refusal(StatusCode::UNAUTHORIZED, SIGNED_OUT, "login")
 }
 
@@ -71,7 +71,7 @@ pub(crate) struct Token {
     token: String,
 }
 
-async fn holder(app: &App, token: &str) -> Result<Row, Refusal> {
+pub(crate) async fn holder(app: &App, token: &str) -> Result<Row, Refusal> {
     let Some((id, generation)) = auth::shared_mark(app, token).await? else {
         return Err(signed_out());
     };

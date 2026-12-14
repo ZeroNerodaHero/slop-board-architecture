@@ -51,6 +51,8 @@ rechecks an account session with admin at most every 30 s, so a change there lan
 | `POST /api/shared/session {token}` | anyone (stats) | `{username, level}` or `401` |
 | `POST /api/shared/password {token, old, new, confirm}` | the token's holder | `{token, username, level}`, a fresh token |
 | `POST /api/shared/logout {token}` | anyone | `204` |
+| `GET /api/shared/mod/summary`, `/allow`, `/ip-bans`, `/blocks` | `Authorization: Bearer <token>`, stats `view` or `edit` | the stats mod tab's reads (`ip-bans-and-vpn.md`, "the stats mod tab") |
+| `POST /api/shared/mod/allow`, `/allow/{id}/remove`, `/ip-bans/{id}/lift` | `Authorization: Bearer <token>`, stats `edit` | its writes; `view` is `403 view only` |
 
 Not a manager: `403 only the owner can manage users`; no session at all: `403 log in needed`.
 Refusals on the account routes are `409`: `that name is taken` (the env username too),
@@ -61,6 +63,21 @@ GitHub owner can always sign in and add an account back, so the table may be emp
 `/api/admins*` and the `admins` page are gone; `/accounts` (tab `accounts`, drawn only when
 `manager`) replaced them. The tab is not called `users` because `users` is already the site user
 search.
+
+## mod (stats)
+
+The stats `mod` tab is the first stats feature that needs data only eve has. Stats keeps the
+account's admin token in its session already, so it sends that token as a bearer on
+`/api/shared/mod/*` and admin answers for the account it belongs to: the token must still hold
+(not removed, same generation, `stats_level != none`, else `401` and stats ends the session),
+`view` reads, `edit` writes. Stats checks the level it last saw before asking (so a `view` write
+never leaves the edge) and passes admin's `2xx` bodies through; admin's `400`, `401`, `403`, `404`,
+`409` and `429` come back with only their `error`, anything else is `503 accounts are unreachable,
+try again`. The env login and GitHub sign-in have no admin token: `403 needs a stats account`.
+`POST /api/monitor/mod/allow/me` fills in the client ip stats saw (the first `X-Forwarded-For`
+entry, else the connection), `400 no ip seen` when it has none. Writes count 30 a minute per
+account on admin, write an audit line with `site: stats`, and publish `mod:allow` on eve's redis.
+Routes, input rules and the page: `ip-bans-and-vpn.md`, "the stats mod tab".
 
 ## change password
 
@@ -121,6 +138,8 @@ in). No prod env change is needed.
 All carry `target_name` and `account_id`; the manager's lines also `github`, `github_id`, `admin`.
 `login`, `login.failed` (with `reason` when it was `no access`) and `logout` carry
 `site: admin | stats`. Older `admin.*` lines still render. The audit filter `accounts` covers both.
+The mod tab's writes add `mod.allow.add`, `mod.allow.remove` and `mod.ip_ban.lift` (with `site:
+stats`, `account_id` and the actor's username); they fall under the `changes` filter.
 No password, hash or token is ever written.
 
 ## grants
@@ -168,3 +187,13 @@ With both blank, admin's password login takes only accounts, and stats takes onl
   `127.0.0.1:0`) checks the env pair, account login, the 401/403/429/unreachable mapping, the
   forwarded ip, rechecks ending a session, `require_editor` with stats edit, the password change
   swapping the token and dropping the user's other sessions, and `ADMIN_ACCOUNTS_URL=off`.
+- the mod tab: `cd admin/api && cargo test ipmod` checks the level gate (`none` refused, `view`
+  can't write, `edit` can), the per-account write limit, cidr parsing and normalization, the one-box
+  entry rules and names that can't exist; with `ADMIN_TEST_OWNER_URL`, `ADMIN_TEST_RO_URL` and
+  `ADMIN_TEST_RW_URL` (or `TEST_DATABASE_URL` alone, used for all three, which checks the queries but
+  not the grants) it also adds, refuses and removes whitelist rows, resolves names and ids, searches
+  and lifts ip bans and reads the block log. `cd api && cargo test --bin api monitor` covers the
+  stats proxy against the mock admin: signed out `401`, env login `403`, view reads and is refused
+  writes before admin is asked, edit writes with only the known fields and the seen ip, admin's
+  refusals passed through, admin down `503`, a level drop and a lost token. `test/monitor-page.js`
+  (`modTab`, run by `test/monitor.js`) drives the tab with mocked answers.

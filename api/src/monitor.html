@@ -87,6 +87,38 @@
     #pw .title { margin: 6px 52px 18px 0; }
     #note p { margin: 28px 0 24px; }
   }
+  #ask { width: min(22rem, calc(100vw - 2rem)); background: var(--bg2); color: var(--t1); border: 1px solid var(--t3); padding: 16px; box-sizing: border-box; }
+  #ask::backdrop { background: rgb(15 17 21 / .7); }
+  #ask p { margin: 18px 0 14px; text-align: center; font-weight: 600; overflow-wrap: anywhere; }
+  #ask .foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+  #ask .foot button { padding: 4px 12px; font-size: 13px; }
+  #ask .bad { color: var(--down); border-color: rgb(248 81 73 / .55); }
+  #ask .bad:hover { color: var(--t1); border-color: var(--down); }
+  #ask .x { position: absolute; top: 6px; right: 6px; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; }
+  #ask .x svg { display: block; width: 12px; height: 12px; stroke: currentColor; stroke-width: 2; }
+  @media (max-width: 767px) {
+    #ask { margin: auto 0 0; width: 100%; max-width: 100%; border-width: 1px 0 0; padding-bottom: calc(16px + env(safe-area-inset-bottom)); }
+    #ask p { margin: 28px 0 24px; }
+    #ask .foot { margin-top: 12px; }
+    #ask .foot button { flex: 1; min-height: 44px; }
+    #ask .x { width: 44px; height: 44px; }
+  }
+  .mod .modhead { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+  .mod .modhead h2 { display: flex; gap: 10px; align-items: baseline; }
+  .mod .modhead h2 .dim { font-weight: 400; font-size: 12px; }
+  .mod .modform { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .mod .modform .tq { flex: 0 1 220px; }
+  .mod .tq[aria-invalid="true"] { border-color: var(--down); }
+  .mod .grid { margin-top: 0; max-width: 680px; }
+  .mod .modt td { white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .mod .modt td.wrap { white-space: normal; overflow-wrap: anywhere; min-width: 120px; }
+  .mod .modt th.num, .mod .modt td.num { text-align: right; padding-right: 10px; }
+  .mod .modt td.act { width: 1%; text-align: right; padding-right: 0; }
+  .mod .modt td.act button { min-width: 64px; }
+  .mod .dangerb { color: var(--down); border-color: rgb(248 81 73 / .55); }
+  .mod .dangerb:hover { color: var(--t1); border-color: var(--down); }
+  .mod .afclear:disabled { opacity: .5; cursor: not-allowed; }
+  @media (max-width: 767px) { .mod .modform .tq { flex: 1 1 100%; min-height: 44px; font-size: 16px; } .mod .modform button, .mod .modt td.act button { min-height: 44px; } }
   .seg { display: flex; border: 1px solid var(--stroke); }
   .seg button { background: var(--bg2); border: 0; border-left: 1px solid var(--stroke); padding: 3px 10px; color: var(--t2); font-size: 13px; }
   .seg button:first-child { border-left: 0; }
@@ -580,6 +612,7 @@
     </form>
   </dialog>
   <dialog id="note" aria-labelledby="note-text"><button id="note-x" type="button" class="signout x" aria-label="close"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button><p id="note-text"></p><div class="foot"><button id="note-ok" type="button" class="signout">ok</button></div></dialog>
+  <dialog id="ask" aria-labelledby="ask-text"><button id="ask-x" type="button" class="signout x" aria-label="close"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button><p id="ask-text"></p><div class="foot"><button id="ask-no" type="button" class="signout">cancel</button><button id="ask-yes" type="button" class="signout bad"></button></div></dialog>
   <main id="main" role="tabpanel"></main>
 </div>
 <script>
@@ -610,6 +643,7 @@
     { id: 'endpoints', label: 'Endpoints' },
     { id: 'calls', label: 'Calls' },
     { id: 'deploys', label: 'Deploys' },
+    { id: 'mod', label: 'mod' },
   ];
   const DIRS = [['in', 'client → backend'], ['out', 'backend → client'], ['inter', 'between services']];
   const DIR_NAME = Object.fromEntries(DIRS);
@@ -941,7 +975,7 @@
     history[push ? 'pushState' : 'replaceState'](null, '', p.toString() ? `#${p}` : location.pathname);
   }
   const allAllowed = () => sel.tab !== 'host';
-  const everyBox = () => sel.tab === 'containers' || sel.tab === 'deploys';
+  const everyBox = () => sel.tab === 'containers' || sel.tab === 'deploys' || sel.tab === 'mod';
   function boxShown() {
     if (!state || !state.targets.length) return ALL;
     if (everyBox()) return ALL;
@@ -4682,10 +4716,298 @@
     return sec;
   }
 
+  const MOD_EVERY = 30000;
+  const MOD_SINCE = ['24h', '7d', '30d'];
+  const md = { data: null, error: null, at: 0, ver: 0, filled: -1, wait: null, waitSig: '', shell: null, level: null, q: '', since: '7d', kind: '', busy: false, qTimer: null };
+  const kindName = (k) => (k === 'group_ip_ban' ? 'ip ban' : str(k));
+  const entryOf = (r) => (r.cidr ? String(r.cidr).replace(/\/(32|128)$/, '') : r.user ? `@${r.user}` : str(r.user_id) || '—');
+  const userOf = (r) => (r.user ? `@${r.user}` : r.user_id ? String(r.user_id).slice(0, 8) : '—');
+  const whyOf = (e) => String(e && e.message ? e.message : e).replace(/^GET \S+ answered \d+: /, '');
+
+  function modInput(id, placeholder, label) {
+    const i = el('input', 'tq');
+    i.id = id;
+    i.type = 'text';
+    i.placeholder = placeholder;
+    i.spellcheck = false;
+    i.autocomplete = 'off';
+    i.setAttribute('aria-label', label);
+    return i;
+  }
+
+  function modTable(heads) {
+    const table = el('table', 'dps modt');
+    const tr = el('tr');
+    for (const h of heads) {
+      const th = el('th', h.cls || null);
+      th.append(h.tip ? tipped(h.label, h.tip) : document.createTextNode(h.label));
+      tr.append(th);
+    }
+    const thead = el('thead');
+    thead.append(tr);
+    const tbody = el('tbody');
+    table.append(thead, tbody);
+    return { table, tbody, cols: heads.length };
+  }
+
+  function modEmpty(t, text) {
+    const tr = el('tr');
+    const td = el('td', 'empty', text);
+    td.colSpan = t.cols;
+    tr.append(td);
+    t.tbody.replaceChildren(tr);
+  }
+
+  function modSeg(label, items, on, pick) {
+    const seg = el('div', 'seg sm');
+    seg.setAttribute('role', 'group');
+    seg.setAttribute('aria-label', label);
+    for (const [value, text] of items) {
+      const b = button(null, text, () => pick(value));
+      b.dataset.value = value;
+      b.setAttribute('aria-pressed', String(value === on));
+      seg.append(b);
+    }
+    return seg;
+  }
+
+  async function sendJson(url, body) {
+    const res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body || {}), cache: 'no-store', credentials: 'same-origin' });
+    let data = null;
+    try { data = await res.json(); } catch (e) { data = null; }
+    if (res.status === 401) {
+      signedOut();
+      throw new Error('signed out');
+    }
+    return { ok: res.ok, status: res.status, data: obj(data) };
+  }
+
+  async function modWrite(run) {
+    if (md.busy) return false;
+    md.busy = true;
+    try {
+      const r = await run();
+      if (!r.ok) {
+        note(str(r.data.error) || `could not save it (${r.status})`);
+        return false;
+      }
+      md.at = 0;
+      await loadMod(true);
+      render();
+      return true;
+    } catch (e) {
+      if (e.message !== 'signed out') note('could not reach stats');
+      return false;
+    } finally {
+      md.busy = false;
+    }
+  }
+
+  async function modAdd(me) {
+    const s = md.shell;
+    const entry = s.entry.value.trim();
+    if (!me && !entry) {
+      s.entry.setAttribute('aria-invalid', 'true');
+      s.entry.focus();
+      return;
+    }
+    for (const b of [s.add, s.me]) b.disabled = true;
+    const ok = await modWrite(() => (me ? sendJson('/api/monitor/mod/allow/me', { note: s.note.value }) : sendJson('/api/monitor/mod/allow', { entry, note: s.note.value })));
+    for (const b of [s.add, s.me]) b.disabled = false;
+    if (ok) {
+      s.entry.value = '';
+      s.note.value = '';
+    }
+  }
+
+  function buildModShell(level) {
+    const edit = level === 'edit';
+    const s = { edit };
+    s.sec = el('section', 'grow dpsec mod');
+    s.sec.id = 'mod';
+    const bar = el('div', 'tbar');
+    s.notes = el('span', 'tnotes');
+    bar.append(s.notes);
+    const pane = el('div', 'pane grow');
+    pane.dataset.scroll = 'mod';
+    const body = el('div', 'dpane');
+
+    const sum = el('div', 'dpblk');
+    sum.id = 'mod-summary';
+    sum.append(el('h2', null, 'summary'));
+    s.tiles = el('div', 'grid');
+    s.prov = modTable([{ label: 'kind' }, { label: 'provider' }, { label: '24h', cls: 'num' }, { label: '7d', cls: 'num' }]);
+    sum.append(s.tiles, s.prov.table);
+
+    const wl = el('div', 'dpblk');
+    wl.id = 'mod-allow';
+    const wh = el('div', 'modhead');
+    const wt = el('h2', null, 'whitelist');
+    s.allowCount = el('span', 'dim');
+    wt.append(s.allowCount);
+    wh.append(wt);
+    wl.append(wh);
+    if (edit) {
+      const f = el('form', 'modform');
+      f.id = 'mod-add';
+      s.entry = modInput('mod-entry', 'ip', 'ip, cidr or account');
+      s.entry.addEventListener('input', () => s.entry.removeAttribute('aria-invalid'));
+      s.note = modInput('mod-note', 'note', 'note');
+      s.note.maxLength = 200;
+      s.add = el('button', 'afclear', 'add');
+      s.add.id = 'mod-add-go';
+      s.add.type = 'submit';
+      s.me = button('afclear', 'allow my ip', () => modAdd(true));
+      s.me.id = 'mod-allow-me';
+      f.append(s.entry, s.note, s.add, s.me);
+      f.addEventListener('submit', (e) => { e.preventDefault(); modAdd(false); });
+      wl.append(f);
+    }
+    s.allow = modTable([{ label: 'entry' }, { label: 'note' }, { label: 'added by' }, { label: 'added' }, ...(edit ? [{ label: '' }] : [])]);
+    wl.append(s.allow.table);
+
+    const bans = el('div', 'dpblk');
+    bans.id = 'mod-bans';
+    const bh = el('div', 'modhead');
+    const bt = el('h2', null, 'ip bans');
+    s.banCount = el('span', 'dim');
+    bt.append(s.banCount);
+    s.q = el('input', 'tq');
+    s.q.id = 'mod-q';
+    s.q.type = 'search';
+    s.q.placeholder = 'search';
+    s.q.spellcheck = false;
+    s.q.autocomplete = 'off';
+    s.q.setAttribute('aria-label', 'search ip bans');
+    s.q.value = md.q;
+    s.q.addEventListener('input', () => {
+      clearTimeout(md.qTimer);
+      md.qTimer = setTimeout(async () => {
+        md.q = s.q.value.trim();
+        if (await loadModBans()) render();
+      }, 300);
+    });
+    bh.append(bt, s.q);
+    s.bans = modTable([{ label: 'group' }, { label: 'user' }, { label: 'net', tip: 'first 8 of the network hash' }, { label: 'banned' }, { label: 'expires' }, { label: 'status' }, ...(edit ? [{ label: '' }] : [])]);
+    bans.append(bh, s.bans.table);
+
+    const blk = el('div', 'dpblk');
+    blk.id = 'mod-blocks';
+    s.blockHead = el('div', 'modhead');
+    s.blocks = modTable([{ label: 'at' }, { label: 'kind' }, { label: 'provider' }, { label: 'route' }, { label: 'group' }, { label: 'net', tip: 'first 8 of the network hash' }, { label: 'user' }]);
+    blk.append(s.blockHead, s.blocks.table);
+
+    body.append(sum, wl, bans, blk);
+    pane.append(body);
+    s.sec.append(bar, pane);
+    md.shell = s;
+    md.level = level;
+    md.filled = -1;
+  }
+
+  function fillMod() {
+    const s = md.shell;
+    const d = md.data;
+    const sm = d.summary;
+    s.notes.replaceChildren(document.createTextNode(`${s.edit ? 'can edit' : 'read-only'} · ${str(sm.username)}`));
+    if (md.error) s.notes.append(el('span', 'note', ` · ${md.error}`));
+    if (md.filled === md.ver) return;
+    md.filled = md.ver;
+    const blocks = list(sm.blocks).filter((b) => b && typeof b === 'object');
+    const vpn = blocks.filter((b) => b.kind !== 'group_ip_ban');
+    const total = (rows, k) => rows.reduce((n, b) => n + numOr0(b[k]), 0);
+    s.tiles.replaceChildren(
+      field('whitelist', count(numOr0(sm.allow))),
+      field('live ip bans', count(numOr0(sm.ip_bans))),
+      field('vpn blocks 24h', count(total(vpn, 'day'))),
+      field('vpn blocks 7d', count(total(vpn, 'week'))),
+    );
+    if (!blocks.length) modEmpty(s.prov, 'no blocks in 7 days');
+    else s.prov.tbody.replaceChildren(...blocks.map((b) => {
+      const tr = el('tr');
+      tr.append(el('td', null, kindName(b.kind)), el('td', b.provider ? null : 'dim', b.provider || '—'), el('td', 'num', count(numOr0(b.day))), el('td', 'num', count(numOr0(b.week))));
+      return tr;
+    }));
+
+    s.allowCount.textContent = String(d.allow.length);
+    if (!d.allow.length) modEmpty(s.allow, 'no entries');
+    else s.allow.tbody.replaceChildren(...d.allow.map((r) => {
+      const tr = el('tr');
+      tr.dataset.id = String(r.id);
+      tr.append(el('td', 'mono', entryOf(r)), el('td', 'wrap', str(r.note) || '—'), el('td', null, str(r.added_by)), el('td', null, clock(r.added_at)));
+      if (s.edit) {
+        const td = el('td', 'act');
+        td.append(button('afclear dangerb', 'remove', () => ask(`remove ${entryOf(r)}?`, 'remove', () => sendJson(`/api/monitor/mod/allow/${encodeURIComponent(r.id)}/remove`))));
+        tr.append(td);
+      }
+      return tr;
+    }));
+
+    s.banCount.textContent = String(d.bans.length);
+    if (!d.bans.length) modEmpty(s.bans, md.q ? 'nothing matches' : 'no ip bans');
+    else s.bans.tbody.replaceChildren(...d.bans.map((r) => {
+      const tr = el('tr');
+      tr.dataset.id = String(r.id);
+      const st = el('td', r.status === 'live' ? 'no' : 'dim');
+      st.append(r.status === 'lifted' && r.lifted_by ? tipped('lifted', `by ${r.lifted_by}`) : document.createTextNode(str(r.status)));
+      tr.append(el('td', null, str(r.group)), el('td', null, userOf(r)), el('td', 'mono', str(r.net)), el('td', null, clock(r.banned_at)), el('td', null, clock(r.expires_at)), st);
+      if (s.edit) {
+        const td = el('td', 'act');
+        if (r.status === 'live') td.append(button('afclear dangerb', 'lift', () => ask(`lift this ban in ${str(r.group)}?`, 'lift', () => sendJson(`/api/monitor/mod/ip-bans/${encodeURIComponent(r.id)}/lift`))));
+        tr.append(td);
+      }
+      return tr;
+    }));
+
+    const kinds = [...new Set([...blocks.map((b) => str(b.kind)), md.kind].filter(Boolean))].sort();
+    const ht = el('h2', null, 'blocks');
+    ht.append(el('span', 'dim', String(d.blocks.length)));
+    s.blockHead.replaceChildren(
+      ht,
+      modSeg('since', MOD_SINCE.map((x) => [x, x]), md.since, async (x) => { md.since = x; if (await loadModBlocks()) render(); }),
+      modSeg('kind', [['', 'all'], ...kinds.map((k) => [k, kindName(k)])], md.kind, async (k) => { md.kind = k; if (await loadModBlocks()) render(); }),
+    );
+    if (!d.blocks.length) modEmpty(s.blocks, 'no blocks');
+    else s.blocks.tbody.replaceChildren(...d.blocks.map((r) => {
+      const tr = el('tr');
+      tr.append(
+        el('td', null, clock(r.at)),
+        el('td', null, kindName(r.kind)),
+        el('td', r.provider ? null : 'dim', r.provider || '—'),
+        el('td', 'mono', str(r.route)),
+        el('td', r.group ? null : 'dim', r.group || '—'),
+        el('td', 'mono', r.net || '—'),
+        el('td', null, userOf(r)),
+      );
+      return tr;
+    }));
+  }
+
+  function modTab() {
+    if (!md.data) {
+      const sig = md.error || 'loading';
+      if (!md.wait || md.waitSig !== sig) {
+        md.wait = el('section', 'grow dpsec mod');
+        md.wait.id = 'mod';
+        const bar = el('div', 'tbar');
+        const line = el('span', md.error ? 'note' : 'dim', sig);
+        line.id = 'mod-wait';
+        bar.append(line);
+        md.wait.append(bar);
+        md.waitSig = sig;
+      }
+      return md.wait;
+    }
+    const level = md.data.summary.level === 'edit' ? 'edit' : 'view';
+    if (!md.shell || md.level !== level) buildModShell(level);
+    fillMod();
+    return md.shell.sec;
+  }
+
   function renderNav(shown) {
     renderSite(shown);
     renderPicker(shown);
-    $ranges.hidden = (sel.tab === 'containers' && sel.cview !== 'table') || sel.tab === 'deploys';
+    $ranges.hidden = (sel.tab === 'containers' && sel.cview !== 'table') || sel.tab === 'deploys' || sel.tab === 'mod';
     if ($ranges.dataset.sig !== sel.range) {
       $ranges.dataset.sig = sel.range;
       $ranges.replaceChildren(...Object.keys(RANGES).map((r) => {
@@ -4787,7 +5109,9 @@
       if (failed) mount([v.ui.sec, failed]);
       return;
     }
-    if (sel.tab === 'deploys') {
+    if (sel.tab === 'mod') {
+      mount([guard('mod', () => modTab())]);
+    } else if (sel.tab === 'deploys') {
       mount([guard('deploys', () => deploysTab())]);
     } else if (sel.tab === 'containers') {
       mount(containersTab(shown, now));
@@ -4911,6 +5235,55 @@
     return true;
   }
 
+  const modBansUrl = () => `/api/monitor/mod/ip-bans${md.q ? `?${new URLSearchParams({ q: md.q })}` : ''}`;
+  const modBlocksUrl = () => `/api/monitor/mod/blocks?${new URLSearchParams(md.kind ? { since: md.since, kind: md.kind } : { since: md.since })}`;
+
+  async function loadMod(force) {
+    if (!force && Date.now() - md.at < MOD_EVERY) return false;
+    md.at = Date.now();
+    try {
+      const [summary, allow, bans, blocks] = await Promise.all([getJson('/api/monitor/mod'), getJson('/api/monitor/mod/allow'), getJson(modBansUrl()), getJson(modBlocksUrl())]);
+      md.data = { summary: obj(summary), allow: list(allow.rows), bans: list(bans.rows), blocks: list(blocks.rows) };
+      md.error = null;
+      md.ver++;
+    } catch (e) {
+      md.error = whyOf(e);
+    }
+    return true;
+  }
+
+  async function loadModBans() {
+    if (!md.data) return false;
+    const q = md.q;
+    try {
+      const bans = await getJson(modBansUrl());
+      if (q !== md.q || !md.data) return false;
+      md.data = { ...md.data, bans: list(bans.rows) };
+      md.error = null;
+    } catch (e) {
+      md.error = whyOf(e);
+    }
+    md.ver++;
+    return true;
+  }
+
+  async function loadModBlocks() {
+    if (!md.data) return false;
+    const want = modBlocksUrl();
+    md.ver++;
+    render();
+    try {
+      const blocks = await getJson(want);
+      if (want !== modBlocksUrl() || !md.data) return false;
+      md.data = { ...md.data, blocks: list(blocks.rows) };
+      md.error = null;
+    } catch (e) {
+      md.error = whyOf(e);
+    }
+    md.ver++;
+    return true;
+  }
+
   async function loadTimings(force) {
     if (!force && tm.key === sel.range && Date.now() - tm.at < RANGES[sel.range].every) return false;
     tm.key = sel.range;
@@ -4962,6 +5335,7 @@
       else for (const b of boxesShown()) jobs.push(loadSeries(b, force));
     }
     if (sel.tab === 'deploys') jobs.push(loadDeploys(force));
+    if (sel.tab === 'mod') jobs.push(loadMod(force));
     const v = views[sel.tab];
     if (v) jobs.push(loadTimings(force).then(async (changed) => { if (changed && v.open) await loadDetail(v); return changed; }));
     if (!jobs.length) return;
@@ -5051,6 +5425,27 @@
   $pwForm.addEventListener('submit', savePassword);
   for (const id of ['pw-x', 'pw-cancel']) document.getElementById(id).addEventListener('click', () => $pw.close());
   for (const id of ['note-x', 'note-ok']) document.getElementById(id).addEventListener('click', () => $note.close());
+
+  const $ask = document.getElementById('ask');
+  const $askYes = document.getElementById('ask-yes');
+  let asking = null;
+  function ask(text, yes, run) {
+    document.getElementById('ask-text').textContent = text;
+    $askYes.textContent = yes;
+    $askYes.disabled = false;
+    asking = run;
+    $ask.showModal();
+    document.getElementById('ask-no').focus();
+  }
+  $askYes.addEventListener('click', async () => {
+    if (!asking || $askYes.disabled) return;
+    $askYes.disabled = true;
+    await modWrite(asking);
+    asking = null;
+    $ask.close();
+  });
+  $ask.addEventListener('cancel', (e) => { if ($askYes.disabled) e.preventDefault(); });
+  for (const id of ['ask-x', 'ask-no']) document.getElementById(id).addEventListener('click', () => { if (!$askYes.disabled) $ask.close(); });
 
   function renderGitHub(me) {
     if (me.account && me.level === 'edit' && !me.github) {
