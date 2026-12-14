@@ -86,7 +86,7 @@
   ul { list-style: none; margin: 0; padding: 0; }
   li { padding: 3px 0; border-top: 1px solid var(--stroke); } li:first-child { border-top: 0; }
   .when { color: var(--t3); margin-right: 10px; }
-  .ev-down, .ev-agent-down { color: var(--down); } .ev-up, .ev-agent-up { color: var(--up); } .ev-restart { color: var(--warn); } .ev-build { color: var(--blue); }
+  .ev-down, .ev-agent-down { color: var(--down); } .ev-up, .ev-agent-up { color: var(--up); } .ev-restart { color: var(--warn); } .ev-build { color: var(--blue); } .ev-cpu-hot { color: var(--down); } .ev-cpu-cool { color: var(--up); }
   table { width: 100%; border-collapse: collapse; }
   td, th { padding: 3px 8px 3px 0; border-top: 1px solid var(--stroke); vertical-align: top; text-align: left; }
   th { font-size: 11px; font-weight: 500; color: var(--t3); text-transform: uppercase; letter-spacing: .05em; border-top: 0; white-space: nowrap; vertical-align: bottom; }
@@ -113,7 +113,7 @@
   .host { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) var(--side-w, 360px); gap: 10px; }
   .host > .grip { left: auto; right: calc(var(--side-w, 360px) - 0.5px); }
   .host .hcharts { container: hcharts / inline-size; min-height: 0; min-width: 0; overflow-x: hidden; overflow-y: auto; scrollbar-gutter: stable; }
-  .host .charts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-rows: max-content; align-content: start; gap: 8px; min-width: 0; }
+  .host .charts { --cols: 6; display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); grid-auto-rows: max-content; align-content: start; gap: 6px; min-width: 0; }
   @media (max-width: 720px) { header.top { height: auto; min-height: 40px; flex-wrap: wrap; row-gap: 6px; padding: 6px 12px; } .views button { min-height: 28px; } #q { flex: 1 1 140px; width: auto; min-width: 0; } }
   @media (max-width: 720px) { .host { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 3fr) minmax(0, 2fr); } .host > .grip { display: none; } }
   .machines { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px; align-content: start; }
@@ -156,12 +156,24 @@
   .fctr .fmeta { grid-column: 2 / -1; min-width: 0; font-size: 11px; color: var(--t3); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
   .fctr .fmeta > span { white-space: nowrap; }
   .fctr .fmeta .mono { font-size: 11px; color: var(--t2); }
-  @container hcharts (max-width: 699px) { .host .charts { grid-template-columns: minmax(0, 1fr); } }
+  @container hcharts (max-width: 959px) { .host .charts { --cols: 4; } }
+  @container hcharts (max-width: 699px) { .host .charts { --cols: 3; } }
+  @container hcharts (max-width: 499px) { .host .charts { --cols: 2; } }
+  @container hcharts (max-width: 299px) { .host .charts { --cols: 1; } }
   .host .charts > .meta { grid-column: 1 / -1; }
-  .host .charts > .tile { aspect-ratio: 2 / 1; overflow: hidden; }
-  .host .charts > .tile .head { flex-wrap: wrap; row-gap: 0; }
-  .host .charts > .tile .label { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-  .host .charts > .tile .value { flex: 1 1 var(--vw, auto); min-width: 0; white-space: normal; text-overflow: clip; }
+  .host .charts > .tile { min-height: calc((100cqw - (var(--cols) - 1) * 6px) / var(--cols) / 2); padding: 4px 6px; }
+  .host .charts > .tile canvas { min-height: 30px; margin-top: 2px; }
+  .host .charts > .tile .head { flex-wrap: wrap; row-gap: 0; gap: 0 6px; }
+  .host .charts > .tile .label { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; font-size: 10px; }
+  .host .charts > .tile .value { flex: 1 1 var(--vw, auto); min-width: 0; white-space: normal; text-overflow: clip; font-size: 10.5px; line-height: 1.3; }
+  .host .charts > .tile .value .vp { display: inline-block; max-width: 100%; white-space: normal; }
+  .host .charts > .tile .legend { font-size: 10px; gap: 0 6px; margin-top: 1px; }
+  .t-ok { color: var(--up); } .t-warm { color: var(--warn); } .t-hot { color: var(--down); }
+  .mstats.m4 { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+  .mcard:has(.mstats.m4) { width: 300px; }
+  .mstats.m4 > span > span { white-space: nowrap; }
+  .host .charts > .tile.span2 { grid-column: span 2; }
+  @container hcharts (max-width: 299px) { .host .charts > .tile.span2 { grid-column: auto; } }
   .host .charts > .tile .value.hov { white-space: nowrap; text-overflow: ellipsis; }
   .split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 30%); gap: 10px; }
   .cstack { display: grid; grid-template-rows: auto repeat(5, minmax(0, 1fr)); gap: 8px; min-height: 0; }
@@ -657,7 +669,7 @@
     edges: list(d.edges).filter((e) => e && typeof e === 'object' && e.from && e.to).map((e) => ({ ...e, what: str(e.what), dir: ['in', 'out', 'inter'].includes(e.dir) ? e.dir : 'inter' })),
     networks: list(d.networks).filter((n) => n && n.name).map((n) => ({ ...n, members: list(n.members) })),
   });
-  const normSeries = (d) => ({ ...d, t: list(d.t), host: obj(d.host), containers: obj(d.containers) });
+  const normSeries = (d) => ({ ...d, t: list(d.t), host: obj(d.host), containers: obj(d.containers), zones: obj(d.zones) });
   const problems = new Map();
   const guard = (what, fn) => {
     try {
@@ -1024,7 +1036,7 @@
     g.stroke();
     for (const l of lines) {
       g.strokeStyle = l.color;
-      g.lineWidth = c.thin ? 1 : 1.5;
+      g.lineWidth = l.w || (c.thin ? 1 : 1.5);
       g.beginPath();
       let pen = false, prev = null;
       (l.v || []).forEach((v, i) => {
@@ -1036,6 +1048,10 @@
         prev = t[i];
       });
       g.stroke();
+    }
+    if (c.marks) {
+      g.fillStyle = COLORS.red;
+      c.marks.forEach((v, i) => { if (v > 0 && t[i] !== undefined) g.fillRect(Math.round(x(t[i])) - 1, h - 5, 2, 5); });
     }
     if (hover !== null && hover !== undefined && t[hover] !== undefined) {
       const hx = Math.round(x(t[hover])) + 0.5;
@@ -1072,38 +1088,42 @@
     sizeWatch.observe(c.canvas);
   }
 
-  function chart({ label, lines, max, now, value, read, thin, small, src, store, log, tip }) {
+  function chart({ label, lines, max, now, value, read, thin, small, src, store, log, tip, marks, span }) {
     const t = src ? src.t : [];
     const t1 = Math.floor(now / 1000), t0 = t1 - RANGES[sel.range].secs;
     const canvas = el('canvas');
     canvas.setAttribute('role', 'img');
     canvas.setAttribute('aria-label', label);
-    const c = { canvas, t, lines, t0, t1, gap: src ? src.bucket_secs : 15, max, hover: null, thin, log, dots: !!tip, dirty: true, axis: read };
+    const c = { canvas, t, lines, t0, t1, gap: src ? src.bucket_secs : 15, max, hover: null, thin, log, dots: !!tip, dirty: true, axis: read, marks: marks && marks.some((v) => v > 0) ? marks : null };
     (store || charts).push(c);
     if (small) return canvas;
-    const tile = el('div', 'tile');
+    const tile = el('div', span === 2 ? 'tile span2' : 'tile');
     const head = el('div', 'head');
-    const parts = (Array.isArray(value) ? value : [value]).filter((p) => has(p) && p !== '').map(String);
+    const parts = (Array.isArray(value) ? value : [value]).filter((p) => has(p) && p !== '' && p !== false).map((p) => (typeof p === 'object' ? p : { text: String(p) }));
     const $value = el('span', 'value mono');
     const rest = () => {
       $value.classList.remove('hov');
       $value.style.minHeight = '';
-      $value.replaceChildren(...parts.flatMap((p, i) => [...(i ? [document.createTextNode(' ')] : []), el('span', 'vp', i < parts.length - 1 ? `${p} ·` : p)]));
+      $value.replaceChildren(...parts.flatMap((p, i) => {
+        const span = el('span', 'vp');
+        span.append(p.cls ? el('span', p.cls, p.text) : p.text, i < parts.length - 1 ? ' ·' : '');
+        return [...(i ? [document.createTextNode(' ')] : []), span];
+      }));
     };
     if (parts.length) {
-      $value.title = parts.join(' · ');
-      $value.style.setProperty('--vw', `${Math.max(...parts.map((p) => p.length + 2))}ch`);
+      $value.title = parts.map((p) => p.text).join(' · ');
+      $value.style.setProperty('--vw', `${Math.max(...parts.map((p) => p.text.length + 2))}ch`);
     }
     rest();
     head.append(el('span', 'label', label), $value);
     tile.append(head, canvas);
-    if (lines.length > 1) {
+    if (lines.length > 1 || c.marks) {
       const legend = el('div', 'legend');
-      for (const l of lines) {
+      for (const [name, color] of [...lines.map((l) => [l.name, l.color]), ...(c.marks ? [['throttled', COLORS.red]] : [])]) {
         const item = el('span');
         const sw = el('i');
-        sw.style.background = l.color;
-        item.append(sw, document.createTextNode(l.name));
+        sw.style.background = color;
+        item.append(sw, document.createTextNode(name));
         legend.append(item);
       }
       tile.append(legend);
@@ -1146,10 +1166,13 @@
     return tile;
   }
 
-  const meter = (frac) => {
+  const deg = (v) => (has(v) ? `${Math.round(v)}°C` : '—');
+  const tempClass = (v) => (v > 85 ? 'hot' : v >= 70 ? 'warm' : 'ok');
+  const ghz = (v) => (!has(v) ? '—' : v >= 1000 ? `${(v / 1000).toFixed(2)} GHz` : `${Math.round(v)} MHz`);
+  const meter = (frac, cls) => {
     const m = el('span', 'meter');
     const f = has(frac) ? Math.max(0, Math.min(1, frac)) : 0;
-    const i = el('i', f >= 0.9 ? 'full' : f >= 0.7 ? 'hot' : null);
+    const i = el('i', cls !== undefined ? cls : f >= 0.9 ? 'full' : f >= 0.7 ? 'hot' : null);
     i.style.width = `${(f * 100).toFixed(1)}%`;
     m.append(i);
     return m;
@@ -1178,18 +1201,23 @@
     } else if (t.status === 'off') {
       a.append(el('div', 'msub', 'switched off on purpose, not checked'));
     } else if (h) {
-      const stats = el('div', 'mstats');
-      const stat = (label, frac, value) => {
+      const temp = h.sensors && has(h.sensors.cpu_temp) ? h.sensors.cpu_temp : null;
+      const stats = el('div', `mstats${has(temp) ? ' m4' : ''}`);
+      const stat = (label, frac, value, cls) => {
         const c = el('span');
         const head = el('span', null, `${label} `);
         head.append(el('b', null, value));
-        c.append(head, meter(frac));
+        c.append(head, meter(frac, cls));
         stats.append(c);
       };
       const mem = h.mem_total ? h.mem_used / h.mem_total : null;
       stat('cpu', has(h.cpu_pct) ? h.cpu_pct / 100 : null, pct1(h.cpu_pct));
       stat('mem', mem, has(mem) ? pct1(mem * 100) : '—');
       stat('load', h.cpus && has(h.load1) ? h.load1 / h.cpus : null, num(h.load1));
+      if (has(temp)) {
+        stat('temp', (temp - 30) / 70, `${Math.round(temp)}°`, { ok: null, warm: 'hot', hot: 'full' }[tempClass(temp)]);
+        tip.push(`cpu ${deg(temp)}`);
+      }
       a.append(stats);
       if (t.status === 'up') tip.push(`for ${human(secsSince(t.since, now))}`, `24h ${pct(t.uptime_24h)}`);
       if (h.mem_total) tip.push(`mem ${bytes(h.mem_used)} / ${bytes(h.mem_total)}`);
@@ -1416,6 +1444,7 @@
         lines: [{ name: 'busy', v: S.cpu_pct, color: COLORS.blue }, { name: 'steal', v: S.steal_pct, color: COLORS.red }, { name: 'iowait', v: S.iowait_pct, color: COLORS.yellow }] }),
       chart({ label: 'load', now, src: s, max: H.cpus || 1, read: num, value: `${num(H.load1)} / ${num(H.load5)} / ${num(H.load15)}`,
         lines: [{ name: 'load1', v: S.load1, color: COLORS.blue }] }),
+      ...sensorTiles(H.sensors, S, s, now),
       chart({ label: 'memory', now, src: s, max: H.mem_total, read: bytes, value: H.mem_total ? `${bytes(H.mem_used)} of ${bytes(H.mem_total)} (${pct1((100 * H.mem_used) / H.mem_total)})` : '—',
         lines: [{ name: 'used', v: S.mem_used, color: COLORS.violet }] }),
       chart({ label: 'swap', now, src: s, max: H.swap_total || 0, read: bytes, value: H.swap_total ? `${bytes(H.swap_used)} of ${bytes(H.swap_total)}` : 'no swap',
@@ -1437,6 +1466,36 @@
     if (s) hostBuilt.set(t.name, { series: s, range: sel.range, tiles, cs: charts.slice(base) });
     else hostBuilt.delete(t.name);
     return wrap;
+  }
+
+  const ZONE_COLORS = [COLORS.cyan, COLORS.green, 'rgb(240 140 90)', 'rgb(220 120 200)', 'rgb(160 200 90)', COLORS.t2, COLORS.yellow, COLORS.white];
+  function sensorTiles(T, S, s, now) {
+    if (!T) return [];
+    const zones = Object.entries((s && s.zones) || {}).filter(([, v]) => list(v).some(has));
+    const out = [];
+    if (has(T.cpu_temp) || has(T.core_temp) || zones.length) {
+      const fans = list(T.fans);
+      const b = T.battery;
+      const main = has(T.cpu_temp) ? T.cpu_temp : null;
+      out.push(chart({ label: 'temp', now, src: s, max: 100, read: deg, marks: S.throttled, span: 2,
+        value: [
+          has(main) && { text: deg(main), cls: `t-${tempClass(main)}` },
+          has(T.core_temp) && `hottest core ${deg(T.core_temp)}`,
+          ...fans.map((f) => `${fans.length > 1 ? f.name : 'fan'} ${Math.round(f.value)} rpm`),
+          b && [`battery ${has(b.pct) ? `${Math.round(b.pct)}%` : '—'}`, b.status, b.ac && b.status !== 'charging' ? 'on ac' : ''].filter(Boolean).join(' '),
+        ],
+        lines: [
+          ...(has(main) ? [{ name: 'package', v: S.cpu_temp, color: COLORS.blue }] : []),
+          ...(has(T.core_temp) ? [{ name: 'hottest core', v: S.core_temp, color: COLORS.violet, w: 1 }] : []),
+          ...zones.map(([name, v], i) => ({ name, v, color: ZONE_COLORS[i % ZONE_COLORS.length], w: 1 })),
+        ] }));
+    }
+    if (has(T.cpu_mhz)) {
+      out.push(chart({ label: 'clock', now, src: s, max: T.cpu_mhz_max || 0, read: ghz, marks: S.throttled,
+        value: [ghz(T.cpu_mhz), has(T.throttles) && `${T.throttles} throttles`],
+        lines: [{ name: 'average', v: S.cpu_mhz, color: COLORS.blue }] }));
+    }
+    return out;
   }
 
   function containersTab(shown, now) {

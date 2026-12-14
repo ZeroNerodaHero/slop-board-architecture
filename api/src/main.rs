@@ -45,6 +45,7 @@ mod monitor;
 mod monitor_gate;
 mod notify;
 mod pages_scan;
+mod sensors;
 mod og;
 mod share;
 mod shield;
