@@ -117,14 +117,14 @@ export function AutomodSection({ server }: { server: string }) {
   }
 
   if (settings === null || words === null) {
-    return <p className="text-textTertiary">{failed ? "couldn't load automod." : 'loading…'}</p>;
+    return <p className="text-textTertiary">{failed ? "couldn't load the filter." : 'loading…'}</p>;
   }
 
   return (
     <div id="group-automod" className="flex flex-col gap-4">
       <div className={ROW}>
         <span className={KEY}>enabled</span>
-        <Switch id="automod-enabled" label="automod enabled" checked={settings.enabled} onChange={(enabled) => change({ enabled })} className={SWITCH_TAP} />
+        <Switch id="automod-enabled" label="filter on" checked={settings.enabled} onChange={(enabled) => change({ enabled })} className={SWITCH_TAP} />
       </div>
       <div className={ROW}>
         <span className={KEY}>warns before timeout</span>

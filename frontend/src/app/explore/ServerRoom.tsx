@@ -2299,7 +2299,7 @@ const MANAGE_TABS: {
   },
   {
     id: 'automod',
-    label: 'automod',
+    label: 'filter',
     group: 'mod',
     icon: <RiRobot2Line aria-hidden size={18} />,
     shown: (room) => room.perms.kick || room.perms.ban
@@ -2489,7 +2489,7 @@ function ManageDialog({ server, channel, room, me, onClose }: { server: string; 
             tabIndex={-1}
             className="min-w-0 border-l-4 border-primaryBlue pl-3 pr-12 text-xl font-semibold leading-tight outline-none [div:not(:empty)+&]:sr-only"
           >
-            {tab ?? 'manage'} <span className="font-normal text-textTertiary">· {words.title}</span>
+            {tabs.find((item) => item.id === tab)?.label ?? 'manage'} <span className="font-normal text-textTertiary">· {words.title}</span>
           </h2>
           <p id="group-manage-error" aria-live="polite" className="min-h-[1.5em] pt-3 text-sm text-decrease">
             {error}
