@@ -1285,7 +1285,11 @@ export function ServerPage({ server }: { server: string }) {
                 id="group-share-open"
                 type="button"
                 aria-label="share group"
-                className={cn(ICON_BUTTON, 'text-textSecondary hover:border-primaryStroke hover:text-textPrimary', drawerIcon('share'))}
+                className={cn(
+                  ICON_BUTTON,
+                  'text-textSecondary transition-transform duration-100 hover:border-primaryStroke hover:text-textPrimary active:scale-[0.97] motion-reduce:active:scale-100',
+                  drawerIcon('share')
+                )}
                 onClick={() => setSharing(true)}
               >
                 <RiShareForwardLine aria-hidden size={iconSize} />
@@ -2704,7 +2708,7 @@ function GroupShareCard({
 const SHARE_CARD_BOX = 'aspect-[1200/630] w-full';
 
 function GroupShareDialog({ server, room, onClose }: { server: string; room: GroupRoom; onClose: () => void }) {
-  const invites = !!room.shield;
+  const invites = room.public === false && !!room.shield;
   const [invite, setInvite] = useState<string | null>(null);
   const [error, setError] = useState('');
   useEffect(() => {
