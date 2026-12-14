@@ -1592,8 +1592,20 @@ async fn alert(app: &App, text: &str) {
 }
 
 async fn page(State(app): State<App>, headers: axum::http::HeaderMap) -> Response {
-    let html = if app.gate.signed_in(&headers) { PAGE } else { LOGIN };
+    let html = if app.github.reader(&headers, Instant::now()) {
+        PAGE.to_owned()
+    } else {
+        login_page(app.github.cfg.ready())
+    };
     ([(axum::http::header::VARY, "Cookie")], Html(html)).into_response()
+}
+
+fn login_page(github: bool) -> String {
+    if github {
+        LOGIN.replacen(r#"data-github="off""#, r#"data-github="on""#, 1)
+    } else {
+        LOGIN.to_owned()
+    }
 }
 
 async fn me(State(app): State<App>, headers: axum::http::HeaderMap) -> Json<Value> {
@@ -2432,7 +2444,7 @@ fn router(app: App) -> Router {
         .route("/api/monitor/machines", get(machines))
         .route("/api/monitor/deploys", get(deploys))
         .route("/api/monitor/me", get(me))
-        .route_layer(axum::middleware::from_fn_with_state(app.gate.clone(), crate::monitor_gate::require));
+        .route_layer(axum::middleware::from_fn_with_state(app.github.clone(), crate::github_gate::require_reader));
     let doors = Router::new().route("/api/monitor/login", post(crate::monitor_gate::login)).with_state(app.gate.clone());
     let github = Router::new()
         .route("/api/monitor/logout", post(crate::github_gate::password_logout))
@@ -3240,6 +3252,7 @@ mod tests {
         assert!(login.headers()["cache-control"].to_str().unwrap().contains("no-store"));
         let html = login.text().await.unwrap();
         assert!(html.contains(r#"id="login""#) && html.contains("/api/monitor/login"));
+        assert!(html.contains(r#"data-github="off""#) && html.contains(r#"id="gh-start""#), "the github button is there, off");
         for leak in ["prod", "203.0.113.9", "/api/monitor/metrics", "setInterval"] {
             assert!(!html.contains(leak), "the login page has {leak} in it");
         }
@@ -3285,11 +3298,13 @@ mod tests {
         assert_eq!((ms["machines"][0]["name"].as_str(), ms["machines"][0]["role"].as_str(), ms["machines"][0]["ip"].as_str(), ms["machines"][0]["priority"].as_u64()), (Some("prod"), Some("hub"), Some("10.66.0.1"), Some(100)));
 
         let me: Value = c.get(format!("{base}/api/monitor/me")).header("cookie", &cookie).send().await.unwrap().json().await.unwrap();
-        assert_eq!(me, json!({ "github": null, "editing": "unconfigured" }));
+        assert_eq!(me, json!({ "github": null, "editing": "unconfigured", "standalone": false }));
         let start = c.get(format!("{base}/api/monitor/github/start")).header("cookie", &cookie).send().await.unwrap();
         assert_eq!(start.status(), 403);
         assert_eq!(start.json::<Value>().await.unwrap()["error"], crate::github_gate::OFF);
-        assert_eq!(c.get(format!("{base}/api/monitor/github/start")).send().await.unwrap().status(), 401);
+        let start = c.get(format!("{base}/api/monitor/github/start")).send().await.unwrap();
+        assert_eq!(start.status(), 403, "unconfigured, nobody starts");
+        assert!(start.headers().get("set-cookie").is_none());
 
         let out = c.post(format!("{base}/api/monitor/logout")).header("cookie", &cookie).send().await.unwrap();
         assert_eq!(out.status(), 204);
@@ -3313,6 +3328,140 @@ mod tests {
         assert!(locked.headers().contains_key("retry-after"));
         let other = c.post(format!("{base}/api/monitor/login")).header("x-forwarded-for", "198.51.100.7").json(&json!({ "user": "billy", "password": "hunter2" })).send().await.unwrap();
         assert_eq!(other.status(), 204, "another address still gets in");
+    }
+
+    async fn github_mock(id: u64, login: &'static str) -> String {
+        let app = Router::new()
+            .route("/login/oauth/access_token", post(|axum::Form(f): axum::Form<HashMap<String, String>>| async move { Json(json!({ "access_token": format!("pl-token-{}", f["code"]), "token_type": "bearer" })) }))
+            .route("/user", get(move || async move { Json(json!({ "id": id, "login": login, "avatar_url": "https://avatars.githubusercontent.com/u/1?v=4" })) }));
+        serve(app).await
+    }
+
+    fn with_github(mut app: App, mock: &str, allowed: &str) -> App {
+        let mut cfg = crate::github_gate::Config::from_vars(Some("Iv-fake-client".into()), Some(format!("pl-secret-{}", crate::github_gate::random_hex())), Some(allowed.into()), None);
+        cfg.token_url = format!("{mock}/login/oauth/access_token");
+        cfg.api_url = mock.to_owned();
+        app.github = Arc::new(GitHubGate::new(cfg, app.gate.clone()));
+        app
+    }
+
+    fn set_cookies(res: &reqwest::Response) -> Vec<String> {
+        res.headers().get_all("set-cookie").iter().map(|v| v.to_str().unwrap().to_owned()).collect()
+    }
+
+    fn cookie_value(set: &[String], name: &str) -> Option<String> {
+        set.iter().find_map(|c| c.strip_prefix(&format!("{name}="))).map(|c| c.split(';').next().unwrap().to_owned()).filter(|v| !v.is_empty())
+    }
+
+    async fn github_start(c: &reqwest::Client, base: &str, cookie: Option<&str>) -> (String, String) {
+        let mut req = c.get(format!("{base}/api/monitor/github/start"));
+        if let Some(cookie) = cookie {
+            req = req.header("cookie", cookie);
+        }
+        let res = req.send().await.unwrap();
+        assert_eq!(res.status(), 302);
+        let to = res.headers()["location"].to_str().unwrap().to_owned();
+        assert!(to.starts_with("https://github.com/login/oauth/authorize?") && to.contains("code_challenge_method=S256"));
+        let set = set_cookies(&res);
+        let pre_line = set.iter().find(|c| c.starts_with("__Host-stats_pre=")).expect("a pre-login cookie");
+        for part in ["Path=/", "Max-Age=600", "HttpOnly", "Secure", "SameSite=Strict"] {
+            assert!(pre_line.split("; ").any(|p| p == part), "{pre_line} has no {part}");
+        }
+        assert!(!pre_line.to_lowercase().contains("domain"));
+        let state = to.split(['?', '&']).find_map(|kv| kv.strip_prefix("state=")).unwrap().to_owned();
+        (state, cookie_value(&set, "__Host-stats_pre").unwrap())
+    }
+
+    #[tokio::test]
+    async fn github_signs_in_from_the_login_screen_without_a_password() {
+        let mock = github_mock(19499098, "ZeroNerodaHero").await;
+        let base = serve(router(with_github(gated(Gate::new("billy", "hunter2")), &mock, "19499098"))).await;
+        let c = quick(false);
+        let html = c.get(format!("{base}/")).send().await.unwrap().text().await.unwrap();
+        assert!(html.contains(r#"data-github="on""#) && html.contains("/api/monitor/github/start"));
+
+        let (state, _) = github_start(&c, &base, None).await;
+        let cb = c.get(format!("{base}/api/monitor/github/callback?code=x1&state={state}")).send().await.unwrap();
+        assert_eq!(cb.status(), 200);
+        assert!(cb.headers().get("set-cookie").is_none(), "the callback reads and sets no cookies");
+        assert!(cb.text().await.unwrap().contains("/api/monitor/github/finish?code=x1&amp;state="));
+        let res = c.get(format!("{base}/api/monitor/github/finish?code=x1&state={state}")).send().await.unwrap();
+        assert_eq!(res.status(), 400, "no pre cookie, no session");
+        assert!(set_cookies(&res).iter().any(|c| c.starts_with("__Host-stats_pre=;") && c.contains("Max-Age=0")));
+        assert!(cookie_value(&set_cookies(&res), "__Host-stats_gh").is_none());
+
+        let (state, pre) = github_start(&c, &base, None).await;
+        let res = c.get(format!("{base}/api/monitor/github/finish?code=x1&state={state}")).header("cookie", format!("__Host-stats_pre={}", crate::github_gate::random_hex())).send().await.unwrap();
+        assert_eq!(res.status(), 400, "another browser's pre cookie");
+        let res = c.get(format!("{base}/api/monitor/github/finish?code=x1&state={state}")).header("cookie", format!("__Host-stats_pre={pre}")).send().await.unwrap();
+        assert_eq!(res.status(), 400, "the state was spent");
+
+        let (state, pre) = github_start(&c, &base, None).await;
+        let res = c.get(format!("{base}/api/monitor/github/finish?code=x1&state={state}")).header("cookie", format!("__Host-stats_pre={pre}")).send().await.unwrap();
+        assert_eq!(res.status(), 302);
+        assert_eq!(res.headers()["location"], "/");
+        let set = set_cookies(&res);
+        assert!(set.iter().any(|c| c.starts_with("__Host-stats_pre=;") && c.contains("Max-Age=0")), "{set:?}");
+        let gh_line = set.iter().find(|c| c.starts_with("__Host-stats_gh=")).unwrap();
+        for part in ["Path=/", "Max-Age=28800", "HttpOnly", "Secure", "SameSite=Strict"] {
+            assert!(gh_line.split("; ").any(|p| p == part), "{gh_line} has no {part}");
+        }
+        let cookie = format!("__Host-stats_gh={}", cookie_value(&set, "__Host-stats_gh").unwrap());
+
+        let page = c.get(format!("{base}/")).header("cookie", &cookie).send().await.unwrap().text().await.unwrap();
+        assert!(page.contains("/api/monitor/metrics") && !page.contains(r#"id="login""#), "a standalone github session sees the dashboard");
+        for path in DATA {
+            let res = c.get(format!("{base}{path}")).header("cookie", &cookie).send().await.unwrap();
+            assert_ne!(res.status(), 401, "{path} with github");
+        }
+        let me: Value = c.get(format!("{base}/api/monitor/me")).header("cookie", &cookie).send().await.unwrap().json().await.unwrap();
+        assert_eq!((me["github"]["login"].as_str(), me["editing"].as_str(), me["standalone"].as_bool()), (Some("ZeroNerodaHero"), Some("on"), Some(true)));
+
+        let out = c.post(format!("{base}/api/monitor/logout")).header("cookie", &cookie).send().await.unwrap();
+        assert_eq!(out.status(), 204);
+        assert!(set_cookies(&out).iter().any(|c| c.starts_with("__Host-stats_gh=;") && c.contains("Max-Age=0")));
+        assert_eq!(c.get(format!("{base}/api/monitor")).header("cookie", &cookie).send().await.unwrap().status(), 401);
+        assert!(c.get(format!("{base}/")).header("cookie", &cookie).send().await.unwrap().text().await.unwrap().contains(r#"id="login""#));
+    }
+
+    #[tokio::test]
+    async fn a_github_state_made_with_a_password_session_needs_that_session_to_finish() {
+        let mock = github_mock(19499098, "ZeroNerodaHero").await;
+        let base = serve(router(with_github(gated(Gate::new("billy", "hunter2")), &mock, "19499098"))).await;
+        let c = quick(false);
+        let ok = sign_in(&c, &base, "billy", "hunter2").await;
+        let pw = set_cookies(&ok)[0].split(';').next().unwrap().to_owned();
+        let (state, pre) = github_start(&c, &base, Some(&pw)).await;
+        let res = c.get(format!("{base}/api/monitor/github/finish?code=x1&state={state}")).header("cookie", format!("__Host-stats_pre={pre}")).send().await.unwrap();
+        assert_eq!(res.status(), 400, "without the password session it began with");
+        let other = set_cookies(&sign_in(&c, &base, "billy", "hunter2").await)[0].split(';').next().unwrap().to_owned();
+        let (state, pre) = github_start(&c, &base, Some(&pw)).await;
+        let res = c.get(format!("{base}/api/monitor/github/finish?code=x1&state={state}")).header("cookie", format!("{other}; __Host-stats_pre={pre}")).send().await.unwrap();
+        assert_eq!(res.status(), 400, "nor under another one");
+        let (state, pre) = github_start(&c, &base, Some(&pw)).await;
+        let res = c.get(format!("{base}/api/monitor/github/finish?code=x1&state={state}")).header("cookie", format!("{pw}; __Host-stats_pre={pre}")).send().await.unwrap();
+        assert_eq!(res.status(), 302);
+        let gh = format!("__Host-stats_gh={}", cookie_value(&set_cookies(&res), "__Host-stats_gh").unwrap());
+        let me: Value = c.get(format!("{base}/api/monitor/me")).header("cookie", format!("{pw}; {gh}")).send().await.unwrap().json().await.unwrap();
+        assert_eq!((me["editing"].as_str(), me["standalone"].as_bool()), (Some("on"), Some(false)));
+        assert_eq!(c.get(format!("{base}/api/monitor")).header("cookie", &gh).send().await.unwrap().status(), 401, "a bound session alone reads nothing");
+        let me: Value = c.get(format!("{base}/api/monitor/me")).header("cookie", &pw).send().await.unwrap().json().await.unwrap();
+        assert_eq!((me["editing"].as_str(), me["github"].is_null()), (Some("off"), true), "a password session alone is read-only");
+    }
+
+    #[tokio::test]
+    async fn a_github_account_off_the_list_gets_no_session_and_lands_on_denied() {
+        let mock = github_mock(42, "someone").await;
+        let base = serve(router(with_github(gated(Gate::new("billy", "hunter2")), &mock, "19499098"))).await;
+        let c = quick(false);
+        let (state, pre) = github_start(&c, &base, None).await;
+        let res = c.get(format!("{base}/api/monitor/github/finish?code=x1&state={state}")).header("cookie", format!("__Host-stats_pre={pre}")).send().await.unwrap();
+        assert_eq!(res.status(), 302);
+        assert_eq!(res.headers()["location"], "/?github=denied");
+        assert!(cookie_value(&set_cookies(&res), "__Host-stats_gh").is_none());
+        for path in DATA {
+            assert_eq!(c.get(format!("{base}{path}")).send().await.unwrap().status(), 401, "{path}");
+        }
     }
 
     #[test]

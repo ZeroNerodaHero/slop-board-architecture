@@ -18,6 +18,7 @@ export function actionWords(a: AuditEntry): string {
     case 'login.failed':
       return a.username ? `login failed as ${a.username}` : 'login failed';
     case 'github.login':
+    case 'github.signin':
       return a.github ? `github sign-in as @${a.github}` : 'github sign-in';
     case 'github.denied':
       return a.github ? `github @${a.github} refused` : 'github refused';

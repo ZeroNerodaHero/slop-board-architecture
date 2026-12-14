@@ -12,6 +12,7 @@ export interface Me {
   user: string | null;
   github: GitHubUser | null;
   editing: Editing;
+  standalone?: boolean;
 }
 
 export interface UserRow {

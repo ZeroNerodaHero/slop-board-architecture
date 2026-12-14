@@ -5,7 +5,6 @@ use std::time::{Duration, Instant};
 
 use axum::extract::{ConnectInfo, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
-use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use rand::RngCore;
@@ -123,10 +122,6 @@ impl Gate {
     fn cleared(&self, ip: &str) {
         self.fails.lock().unwrap_or_else(|e| e.into_inner()).remove(ip);
     }
-
-    pub(crate) fn signed_in(&self, headers: &HeaderMap) -> bool {
-        token(headers).is_some_and(|t| self.valid(&t, Instant::now()))
-    }
 }
 
 pub(crate) fn token(headers: &HeaderMap) -> Option<String> {
@@ -151,13 +146,6 @@ fn client_ip(req: &Request) -> String {
     crate::ratelimit::forwarded_ip(req.headers())
         .or_else(|| req.extensions().get::<ConnectInfo<SocketAddr>>().map(|c| c.0.ip().to_string()))
         .unwrap_or_else(|| "?".into())
-}
-
-pub(crate) async fn require(State(gate): State<Arc<Gate>>, req: Request, next: Next) -> Response {
-    if gate.signed_in(req.headers()) {
-        return next.run(req).await;
-    }
-    refuse(StatusCode::UNAUTHORIZED, "sign in first")
 }
 
 pub(crate) async fn login(State(gate): State<Arc<Gate>>, req: Request) -> Response {

@@ -19,6 +19,7 @@ export function Shell({
   name,
   github,
   editing,
+  standalone,
   tab,
   onTab,
   onOut,
@@ -28,9 +29,10 @@ export function Shell({
   auditOpen,
   children
 }: {
-  name: string;
+  name: string | null;
   github: GitHubUser | null;
   editing: Editing;
+  standalone: boolean;
   tab: Tab | null;
   onTab: (t: Tab) => void;
   onOut: () => void;
@@ -46,6 +48,7 @@ export function Shell({
         name={name}
         github={github}
         editing={editing}
+        standalone={standalone}
         onOut={onOut}
         onGitHubOut={onGitHubOut}
         onBack={onBack}

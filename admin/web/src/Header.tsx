@@ -6,7 +6,7 @@ import { SiteStats } from './SiteStats';
 import { ICON_BUTTON, ThemeToggle } from './theme';
 import { Button, Chip, Tooltip } from './ui';
 
-function GitHubSlot({ github, editing, onGitHubOut }: { github: GitHubUser | null; editing: Editing; onGitHubOut: () => void }) {
+function GitHubSlot({ github, editing, standalone, onGitHubOut }: { github: GitHubUser | null; editing: Editing; standalone: boolean; onGitHubOut: () => void }) {
   if (github && editing === 'on') {
     return (
       <span id="github" className="flex min-w-0 items-center gap-2 max-md:order-last max-md:w-full">
@@ -16,11 +16,13 @@ function GitHubSlot({ github, editing, onGitHubOut }: { github: GitHubUser | nul
         <span id="github-login" className="truncate text-sm font-semibold text-textPrimary">
           @{github.login}
         </span>
-        <Tooltip content="github log out">
-          <button id="github-logout" type="button" aria-label="github log out" onClick={onGitHubOut} className={ICON_BUTTON}>
-            <RiLogoutBoxRLine aria-hidden size={16} />
-          </button>
-        </Tooltip>
+        {!standalone && (
+          <Tooltip content="github log out">
+            <button id="github-logout" type="button" aria-label="github log out" onClick={onGitHubOut} className={ICON_BUTTON}>
+              <RiLogoutBoxRLine aria-hidden size={16} />
+            </button>
+          </Tooltip>
+        )}
       </span>
     );
   }
@@ -53,15 +55,17 @@ export function Header({
   name,
   github,
   editing,
+  standalone,
   onOut,
   onGitHubOut,
   onBack,
   onAudit,
   auditOpen
 }: {
-  name: string;
+  name: string | null;
   github: GitHubUser | null;
   editing: Editing;
+  standalone: boolean;
   onOut: () => void;
   onGitHubOut: () => void;
   onBack?: () => void;
@@ -82,7 +86,7 @@ export function Header({
       <span className="ml-auto truncate text-sm text-textSecondary" id="who">
         {name}
       </span>
-      <GitHubSlot github={github} editing={editing} onGitHubOut={onGitHubOut} />
+      <GitHubSlot github={github} editing={editing} standalone={standalone} onGitHubOut={onGitHubOut} />
       <ThemeToggle />
       <Tooltip content="audit log">
         <button

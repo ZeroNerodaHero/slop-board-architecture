@@ -14,6 +14,6 @@ docker compose --profile tls pull
 docker compose --profile tls up -d --no-build
 ```
 
-fill in `STATS_TARGETS`, `STATS_TOKENS`, `MONITOR_IMAGE`, `STATS_USER` and `STATS_PASSWORD` first (empty, the page's sign-in is closed; `STATS_GITHUB_*` turn on editing, docs/github-edit.md). without `--profile tls` there is no caddy and `ssh -L 3002:127.0.0.1:3002 <this-box>` is the door.
+fill in `STATS_TARGETS`, `STATS_TOKENS`, `MONITOR_IMAGE`, `STATS_USER` and `STATS_PASSWORD` first (empty, the page's password sign-in is closed). `STATS_GITHUB_*` turn on the login page's `sign in with github` for allowlisted GitHub ids (reads and edits, no password needed) and the header's second-step sign-in for password users, docs/github-edit.md. without `--profile tls` there is no caddy and `ssh -L 3002:127.0.0.1:3002 <this-box>` is the door.
 
 moving it off test-machine: `docs/metrics.md`, "the monitor on a box of its own". the long doc: `docs/debugging.md`.

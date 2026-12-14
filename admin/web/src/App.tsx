@@ -1,7 +1,8 @@
+import { RiGithubFill } from '@remixicon/react';
 import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 
 import { Admins } from './Admins';
-import { ApiError, getMe, gitHubLogOut, logIn, logOut, type Me } from './api';
+import { ApiError, type Editing, getMe, GITHUB_START, gitHubLogOut, logIn, logOut, type Me } from './api';
 import { AuditPanel } from './Audit';
 import { GroupPage } from './GroupPage';
 import { go, isAuditPath, useRoute } from './nav';
@@ -9,10 +10,14 @@ import { Overview } from './Overview';
 import { type Kind, Search } from './Search';
 import { Shell, type Tab } from './Shell';
 import { ThemeToggle } from './theme';
-import { Button, Notice } from './ui';
+import { Button, Notice, Tooltip } from './ui';
 import { UserPage } from './UserPage';
 
-type State = { kind: 'loading' } | { kind: 'failed' } | { kind: 'out' } | { kind: 'in'; user: string; me: Me };
+type State = { kind: 'loading' } | { kind: 'failed' } | { kind: 'out'; me: Me } | { kind: 'in'; user: string | null; me: Me };
+
+function signedIn(me: Me): boolean {
+  return Boolean(me.user) || Boolean(me.github && me.standalone && me.editing === 'on');
+}
 
 export function App() {
   const [state, setState] = useState<State>({ kind: 'loading' });
@@ -42,7 +47,7 @@ export function App() {
 
   const refresh = useCallback(() => {
     getMe()
-      .then((me) => setState(me.user ? { kind: 'in', user: me.user, me } : { kind: 'out' }))
+      .then((me) => setState(signedIn(me) ? { kind: 'in', user: me.user, me } : { kind: 'out', me }))
       .catch(() => setState({ kind: 'failed' }));
   }, []);
 
@@ -77,7 +82,14 @@ export function App() {
       </Centered>
     );
   }
-  if (state.kind === 'out') return <LoginForm onIn={refresh} />;
+  if (state.kind === 'out') {
+    return (
+      <>
+        <LoginForm editing={state.me.editing} onIn={refresh} />
+        <Notice id="github-denied" open={denied} text="that github account can't get in" onClose={() => setDenied(false)} />
+      </>
+    );
+  }
   const canEdit = state.me.editing === 'on';
   const tab: Tab = route.kind === 'group' ? 'groups' : route.kind === 'user' ? 'users' : route.kind === 'search' ? route.list : route.kind === 'admins' ? 'admins' : 'overview';
   const shownKind: Kind = route.kind === 'search' ? route.list : kind;
@@ -90,6 +102,7 @@ export function App() {
       name={state.user}
       github={state.me.github}
       editing={state.me.editing}
+      standalone={!state.user && Boolean(state.me.standalone)}
       tab={tab}
       onTab={pick}
       onOut={out}
@@ -115,7 +128,32 @@ function Centered({ children }: { children: React.ReactNode }) {
 
 const FIELD = 'h-11 w-full rounded-control border border-primaryStroke bg-backgroundSecondary px-3 text-sm text-textPrimary placeholder:text-textTertiary aria-[invalid=true]:border-decrease';
 
-function LoginForm({ onIn }: { onIn: () => void }) {
+function GitHubSignIn({ editing }: { editing: Editing }) {
+  const label = (
+    <>
+      <RiGithubFill aria-hidden size={16} />
+      sign in with github
+    </>
+  );
+  if (editing === 'unconfigured') {
+    return (
+      <Tooltip content="github sign-in is not set up">
+        <span tabIndex={0} className="flex w-full rounded-control">
+          <Button id="github-start" size="md" disabled className="pointer-events-none w-full">
+            {label}
+          </Button>
+        </span>
+      </Tooltip>
+    );
+  }
+  return (
+    <Button id="github-start" size="md" className="w-full" onClick={() => window.location.assign(GITHUB_START)}>
+      {label}
+    </Button>
+  );
+}
+
+function LoginForm({ editing, onIn }: { editing: Editing; onIn: () => void }) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -177,6 +215,12 @@ function LoginForm({ onIn }: { onIn: () => void }) {
         <p id="login-error" aria-live="polite" className="min-h-5 text-sm text-decrease">
           {error}
         </p>
+        <div aria-hidden className="flex items-center gap-3 text-xs text-textTertiary">
+          <span className="h-px flex-1 bg-primaryStroke" />
+          or
+          <span className="h-px flex-1 bg-primaryStroke" />
+        </div>
+        <GitHubSignIn editing={editing} />
       </form>
     </Centered>
   );

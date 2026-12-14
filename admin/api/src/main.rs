@@ -64,6 +64,7 @@ impl From<redis::RedisError> for Refusal {
     }
 }
 
+#[cfg(test)]
 pub(crate) async fn signed_in_admin(app: &App, headers: &HeaderMap) -> Result<Admin, Refusal> {
     match auth::signed_in_as(app, headers).await? {
         Some(admin) => Ok(admin),
@@ -71,8 +72,39 @@ pub(crate) async fn signed_in_admin(app: &App, headers: &HeaderMap) -> Result<Ad
     }
 }
 
+pub(crate) enum Viewer {
+    Admin(Admin),
+    GitHub(github::Grant),
+}
+
+impl Viewer {
+    pub(crate) fn name(&self) -> String {
+        match self {
+            Viewer::Admin(a) => a.name.clone(),
+            Viewer::GitHub(g) => g.actor(),
+        }
+    }
+
+    pub(crate) fn admin_id(&self) -> Option<uuid::Uuid> {
+        match self {
+            Viewer::Admin(a) => a.id,
+            Viewer::GitHub(_) => None,
+        }
+    }
+}
+
+pub(crate) async fn reader(app: &App, headers: &HeaderMap) -> Result<Viewer, Refusal> {
+    if let Some(admin) = auth::signed_in_as(app, headers).await? {
+        return Ok(Viewer::Admin(admin));
+    }
+    match app.github.standalone(headers).await? {
+        Some(grant) => Ok(Viewer::GitHub(grant)),
+        None => Err(github::login_needed()),
+    }
+}
+
 pub(crate) async fn signed_in(app: &App, headers: &HeaderMap) -> Result<String, Refusal> {
-    signed_in_admin(app, headers).await.map(|a| a.name)
+    reader(app, headers).await.map(|v| v.name())
 }
 
 pub(crate) fn private(mut res: Response) -> Response {
@@ -138,11 +170,17 @@ async fn log_in(State(app): State<App>, headers: HeaderMap, body: Option<Json<Lo
 
 async fn log_out(State(app): State<App>, headers: HeaderMap) -> Result<Response, Refusal> {
     let user = auth::signed_in_as(&app, &headers).await?;
+    let grant = app.github.grant(None, &headers).await?;
     app.github.close(&headers).await?;
     auth::close_session(&app, &headers).await?;
     if let Some(user) = user {
         let mut entry = audit::line(&user.name, &headers, "logout");
         entry["username"] = json!(user.name);
+        app.audit.try_write(&entry).await;
+    } else if let Some(g) = grant {
+        let mut entry = audit::line(&g.actor(), &headers, "logout");
+        entry["github"] = json!(g.login);
+        entry["github_id"] = json!(g.id);
         app.audit.try_write(&entry).await;
     }
     Ok(with_cookie(with_cookie(StatusCode::NO_CONTENT.into_response(), &cookie(None)), &github::cookie(None)))

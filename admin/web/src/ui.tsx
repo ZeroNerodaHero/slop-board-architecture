@@ -1,3 +1,4 @@
+import { RiCloseLine } from '@remixicon/react';
 import { type ButtonHTMLAttributes, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 
 import { AVATAR_SIZE } from './avatar-data';
@@ -153,14 +154,23 @@ export function Notice({ id, open, text, onClose }: { id: string; open: boolean;
         e.preventDefault();
         onClose();
       }}
-      className="w-[min(22rem,calc(100vw-2rem))] rounded-panel border border-secondaryStroke bg-backgroundSecondary p-4 text-textPrimary backdrop:bg-background/70"
+      className="w-[min(22rem,calc(100vw-2rem))] rounded-panel border border-secondaryStroke bg-backgroundSecondary p-4 text-textPrimary backdrop:bg-background/70 max-md:mb-0 max-md:mt-auto max-md:w-full max-md:max-w-none max-md:rounded-b-none max-md:border-x-0 max-md:border-b-0 max-md:pb-[calc(1rem+env(safe-area-inset-bottom))]"
     >
+      <button
+        id={`${id}-close`}
+        type="button"
+        aria-label="close"
+        onClick={onClose}
+        className="absolute right-2 top-2 inline-flex h-8 w-8 items-center justify-center rounded-control border border-primaryStroke text-textSecondary transition-[color,background-color,border-color,transform] duration-100 hover:bg-backgroundTertiary hover:text-textPrimary active:scale-[0.97] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue motion-reduce:active:scale-100 max-md:h-11 max-md:w-11"
+      >
+        <RiCloseLine aria-hidden size={16} />
+      </button>
       <div className="flex flex-col gap-3">
-        <p id={`${id}-text`} className="py-2 text-center text-sm font-semibold">
+        <p id={`${id}-text`} className="px-8 pb-2 pt-6 text-center text-sm font-semibold max-md:pb-6 max-md:pt-10">
           {text}
         </p>
         <div className="flex justify-end">
-          <Button id={`${id}-ok`} variant="primary" onClick={onClose}>
+          <Button id={`${id}-ok`} variant="primary" className="max-md:flex-1" onClick={onClose}>
             ok
           </Button>
         </div>

@@ -156,7 +156,7 @@ mod tests {
 
     async fn signed_in_headers(app: &App) -> HeaderMap {
         let token = crate::auth::open_session(app).await.unwrap();
-        let gh = crate::github::open_for_test(&app.github, &crate::auth::hash(&token), 19499098, "ZeroNerodaHero").await;
+        let gh = crate::github::open_for_test(&app.github, Some(&crate::auth::hash(&token)),19499098, "ZeroNerodaHero").await;
         let mut h = HeaderMap::new();
         h.insert(axum::http::header::COOKIE, format!("admin_session={token}; {}={gh}", crate::github::COOKIE).parse().unwrap());
         h.insert("x-forwarded-for", "10.9.9.9".parse().unwrap());
