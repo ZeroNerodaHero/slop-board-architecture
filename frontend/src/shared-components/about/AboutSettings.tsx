@@ -4,7 +4,6 @@ import { type KeyboardEvent, type MouseEvent, type PointerEvent, useId, useLayou
 import { GRID_PRESET_NAMES, GRID_PRESETS, type GridPreset, presetOf } from '@/infra/about-blocks';
 import { type PresetSlots, presetWord } from '@/infra/about-presets';
 import { Button } from '@/shared-components/Button';
-import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
@@ -31,7 +30,6 @@ interface SettingsProps {
   presets: PresetSlots;
   onLoadPreset: (i: number) => void;
   onClearPreset: (i: number) => void;
-  onRemoveAll: () => void;
 }
 
 const CARD = 'flex w-full flex-col items-center gap-2 rounded-card border bg-background px-2.5 pb-2 pt-2.5 transition-colors';
@@ -68,9 +66,8 @@ export function AboutSettings({ tool, ...props }: SettingsProps & { tool?: strin
   );
 }
 
-function SettingsDialog({ cols, onDensity, presets, onLoadPreset, onClearPreset, onRemoveAll, onClosed }: SettingsProps & { onClosed: () => void }) {
+function SettingsDialog({ cols, onDensity, presets, onLoadPreset, onClearPreset, onClosed }: SettingsProps & { onClosed: () => void }) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
-  const [asking, setAsking] = useState(false);
   const pressedBackdrop = useRef(false);
   const cards = useRef<(HTMLButtonElement | null)[]>([]);
   const current = presetOf(cols);
@@ -155,10 +152,6 @@ function SettingsDialog({ cols, onDensity, presets, onLoadPreset, onClearPreset,
           );
         })}
       </div>
-      <h3 className="mt-4 mb-2 text-xs font-semibold text-textSecondary">reset</h3>
-      <Button id="about-remove-all" size="sm" variant="outline-danger" onClick={() => setAsking(true)}>
-        remove all blocks
-      </Button>
       <h3 className="mt-4 mb-2 text-xs font-semibold text-textSecondary">presets</h3>
       <div id="about-presets" className="grid grid-cols-3 gap-2">
         {presets.map((slot, i) => (
@@ -204,19 +197,6 @@ function SettingsDialog({ cols, onDensity, presets, onLoadPreset, onClearPreset,
           </div>
         ))}
       </div>
-      {asking && (
-        <ConfirmDialog
-          id="about-remove-all-confirm"
-          title="remove all blocks?"
-          yes="remove all"
-          no="cancel"
-          onYes={() => {
-            setAsking(false);
-            onRemoveAll();
-          }}
-          onNo={() => setAsking(false)}
-        />
-      )}
       <div className="mt-5 flex justify-end">
         <Button id="about-settings-done" size="sm" variant="primary" onClick={close}>
           done

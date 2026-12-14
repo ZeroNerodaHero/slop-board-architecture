@@ -493,6 +493,41 @@ export function freeSpot(blocks: readonly (Rect & { id: string })[], w: number, 
   return { col: 1, row: usedRows(blocks) + 1, w, h };
 }
 
+export function without<T extends { id: string }>(blocks: readonly T[], id: string): T[] {
+  return blocks.filter((b) => b.id !== id);
+}
+
+export const ACTS_INSET = 12;
+export const ACTS_SIDES = ['in', 'above', 'below', 'right', 'left'] as const;
+export type ActsSide = (typeof ACTS_SIDES)[number];
+
+export function actsSide(
+  blocks: readonly (Rect & { id: string })[],
+  b: Rect & { id: string },
+  cols: number,
+  rows: number,
+  cell: number,
+  size: { w: number; h: number }
+): ActsSide {
+  const gap = gapFor(cols);
+  const pitch = cell + gap;
+  if (b.w * pitch - gap >= size.w + 2 * ACTS_INSET && b.h * pitch - gap >= size.h + 2 * ACTS_INSET) return 'in';
+  const wide = Math.ceil(size.w / pitch);
+  const tall = Math.ceil(size.h / pitch);
+  const down = Math.ceil((size.h + ACTS_INSET) / pitch);
+  const across = Math.ceil((size.w + ACTS_INSET) / pitch);
+  const end = b.col + b.w - 1;
+  const o = occupancy(blocks, cols);
+  const free = (r: Rect) => r.row + r.h - 1 <= rows && fitsIn(o, r, b.id);
+  const sides: [ActsSide, Rect][] = [
+    ['above', { col: end - wide + 1, row: b.row - down, w: wide, h: down }],
+    ['below', { col: end - wide + 1, row: b.row + b.h, w: wide, h: down }],
+    ['right', { col: end + 1, row: b.row, w: across, h: tall }],
+    ['left', { col: b.col - across, row: b.row, w: across, h: tall }]
+  ];
+  return sides.find(([, r]) => free(r))?.[0] ?? 'in';
+}
+
 export function readingOrder<T extends Rect>(blocks: readonly T[]): T[] {
   return [...blocks].sort((a, b) => a.row - b.row || a.col - b.col);
 }
