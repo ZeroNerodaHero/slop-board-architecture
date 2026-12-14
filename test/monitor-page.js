@@ -845,6 +845,137 @@ async function architectureEveryMachine(browser, MON) {
   }
 }
 
+function archFleet(j) {
+  const ms = (j.machines || []).map((m) => m.name);
+  if (!ms.length) return;
+  const at = j.now || new Date().toISOString();
+  const node = (machine, name, tag, extra = {}) => ({
+    id: `${machine}/${name}`, name, machine, service: name.replace(/-\d$/, ''), project: 'stream', image: `ghcr.io/x/stream-${name}:30302f9`, state: 'running', health: 'healthy',
+    tier: 2, networks: ['stream_default'], ports: [], cpu_pct: 3, mem_bytes: 2 ** 27, rx_bps: 1e4, tx_bps: 1e4, restarts: 0, up_since: at, outside: false,
+    tag, revision: '30302f9d3342e0a4c2bfe132a16473e9e2fb7346', release: 'v750', at, ...extra,
+  });
+  const names = [['caddy', 'edge'], ['api', 'app'], ['chat', 'app'], ['events', 'app'], ['home', 'app'], ['pages', 'edge'], ['video', 'media'], ['voice', 'media'], ['database', 'data'], ['redis', 'data'], ['fleet', 'ops'], ['agent', 'ops']];
+  j.nodes = ms.flatMap((m, i) => names.slice(0, i ? 7 : names.length).map(([n, t]) => node(m, n, t)));
+  j.edges = [{ from: `${ms[0]}/caddy`, to: `${ms[0]}/api`, what: 'http', dir: 'inter', shared: true }];
+  j.networks = [{ name: 'stream_default', members: j.nodes.map((n) => n.id) }];
+  j.fleet = { controller: `${ms[0]}/fleet`, machine: ms[0], managed: ms, watched: [] };
+  for (const m of j.machines) m.containers = j.nodes.filter((n) => n.machine === m.name).length;
+}
+
+async function archZoomPan(browser, MON) {
+  const context = await signedIn(browser, MON, { viewport: { width: 1440, height: 900 } });
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.route(/\/api\/monitor\/architecture/, rewrite(archFleet));
+  const view = () => page.evaluate(() => {
+    const svg = document.querySelector('.arch-wrap > svg.tree');
+    const w = document.querySelector('.arch-wrap').getBoundingClientRect();
+    const rs = [...svg.querySelectorAll('g.node rect.box')].map((r) => r.getBoundingClientRect());
+    return {
+      vb: svg.getAttribute('viewBox').split(' ').map(Number),
+      zoom: Number(document.querySelector('.azoom .zr').textContent.replace('%', '')),
+      inside: rs.every((r) => r.left >= w.left - 1 && r.right <= w.right + 1 && r.top >= w.top - 1 && r.bottom <= w.bottom + 1),
+      pinned: document.querySelectorAll('svg.arch .pinned').length,
+    };
+  });
+  const centre = async (sel) => { const b = await page.locator(sel).first().boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2]; };
+  try {
+    await page.goto(`${MON}/#tab=containers&view=arch`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('svg.arch g.node[data-id]', { timeout: 20000 });
+    await page.waitForTimeout(600);
+    const fit = await view();
+    expect(fit.inside, 'the first view does not fit the whole tree');
+    const card = 'svg.arch g.node[data-id$="/caddy"]';
+    const [cx, cy] = await centre(card);
+    await page.mouse.move(cx, cy);
+    await page.mouse.wheel(0, -100);
+    await page.waitForTimeout(150);
+    const zoomed = await view();
+    const [nx, ny] = await centre(card);
+    expect(zoomed.zoom > fit.zoom, `a wheel notch up left the zoom at ${zoomed.zoom}% from ${fit.zoom}%`);
+    expect(Math.abs(nx - cx) < 3 && Math.abs(ny - cy) < 3, `the card under the cursor moved from ${cx},${cy} to ${nx},${ny}`);
+    for (let i = 0; i < 20; i++) await page.mouse.wheel(0, -100);
+    await page.waitForTimeout(150);
+    expect((await view()).zoom === 300, `zoom is not held at 300%: ${(await view()).zoom}%`);
+    for (let i = 0; i < 40; i++) await page.mouse.wheel(0, 100);
+    await page.waitForTimeout(150);
+    expect((await view()).zoom === 25, `zoom is not held at 25%: ${(await view()).zoom}%`);
+    await page.click('.azoom button[aria-label="fit the whole tree"]');
+    await page.click('.azoom button[aria-label="zoom in"]');
+    await page.click('.azoom button[aria-label="zoom in"]');
+    await page.waitForTimeout(150);
+    const before = await view();
+    const [px, py] = await centre(card);
+    await page.mouse.move(px, py);
+    await page.mouse.down();
+    await page.mouse.move(px + 120, py + 60, { steps: 6 });
+    await page.mouse.up();
+    await page.waitForTimeout(250);
+    const panned = await view();
+    const dx = (before.vb[0] - panned.vb[0]) * (panned.zoom / 100), dy = (before.vb[1] - panned.vb[1]) * (panned.zoom / 100);
+    expect(Math.abs(dx - 120) < 4 && Math.abs(dy - 60) < 4, `a 120,60 drag moved the view ${dx},${dy}`);
+    expect(panned.pinned === 0 && !page.url().includes('node='), 'a drag that started on a card opened it');
+    const [qx, qy] = await centre(card);
+    await page.mouse.move(qx, qy);
+    await page.mouse.down();
+    await page.mouse.move(qx + 2, qy + 1);
+    await page.mouse.up();
+    await page.waitForTimeout(300);
+    expect((await view()).pinned === 1 && page.url().includes('node='), 'a click with a 2px wiggle did not open the card');
+    await page.mouse.move(qx, qy);
+    await page.mouse.wheel(18.5, 7.25);
+    await page.waitForTimeout(150);
+    const pad = await view();
+    expect(pad.zoom === panned.zoom && Math.abs(pad.vb[0] - panned.vb[0] - 18.5 / (pad.zoom / 100)) < 0.5, `a two finger scroll did not pan: ${JSON.stringify(pad.vb)}`);
+    await page.keyboard.down('Control');
+    await page.mouse.wheel(0, -10);
+    await page.keyboard.up('Control');
+    await page.waitForTimeout(150);
+    expect((await view()).zoom > pad.zoom, 'a pinch did not zoom');
+    const w = await page.locator('.arch-wrap').boundingBox();
+    const empty = await page.evaluate(({ x, y, w, h }) => {
+      for (let i = 0; i < 400; i++) {
+        const px = x + 10 + Math.random() * (w - 20), py = y + 10 + Math.random() * (h - 60);
+        const t = document.elementFromPoint(px, py);
+        if (t && (t.matches('svg.tree') || t.classList.contains('arch-wrap'))) return [px, py];
+      }
+      return null;
+    }, { x: w.x, y: w.y, w: w.width, h: w.height });
+    expect(empty, 'no empty space in the tree to double-click');
+    const z0 = (await view()).zoom;
+    await page.mouse.dblclick(empty[0], empty[1]);
+    await page.waitForTimeout(150);
+    const z1 = (await view()).zoom;
+    expect(Math.abs(z1 - Math.min(300, z0 * 1.25)) <= 1, `a double-click went from ${z0}% to ${z1}%`);
+    await page.locator('.arch-wrap').focus();
+    await page.keyboard.press('-');
+    await page.waitForTimeout(100);
+    expect((await view()).zoom < z1, 'the - key did not zoom out');
+    await page.keyboard.press('0');
+    await page.waitForTimeout(150);
+    expect((await view()).inside, '0 did not fit the whole tree');
+    await page.keyboard.press('+');
+    await page.waitForTimeout(150);
+    const kept = await view();
+    await page.click('.agrp button[data-group="feature"]');
+    await page.waitForSelector('svg.arch g.ghead[data-group^="f:"]', { timeout: 10000 });
+    await page.waitForTimeout(400);
+    expect((await view()).zoom === kept.zoom, `switching group-by changed the zoom to ${(await view()).zoom}% from ${kept.zoom}%`);
+    await page.click('.agrp button[data-group="machine"]');
+    await page.waitForSelector('svg.arch g.ghead[data-group^="m:"]', { timeout: 10000 });
+    await page.waitForTimeout(400);
+    const back = await view();
+    await page.waitForTimeout(4000);
+    const later = await view();
+    expect(later.zoom === back.zoom && later.vb.join() === back.vb.join(), `a refresh moved the view: ${back.vb.join()} then ${later.vb.join()}`);
+    expect(!errors.length, `page errors: ${errors.join('; ')}`);
+    return `fits on first load at ${fit.zoom}%, the wheel zooms around the cursor between 25% and 300%, a drag pans and a 2px click still opens a card, a two finger scroll pans, a pinch zooms, double-click and + - 0 step, group-by and refreshes keep the view`;
+  } finally {
+    await context.close();
+  }
+}
+
 async function hoverLightsEvents(browser, MON) {
   const context = await signedIn(browser, MON, { viewport: { width: 1440, height: 700 } });
   const page = await context.newPage();
@@ -910,7 +1041,7 @@ async function hoverLightsEvents(browser, MON) {
   }
 }
 
-module.exports = { pageSurvivesOddAnswers, loginGate, machineRowAndSidebar, architectureEveryMachine, deploysTab, deploysThousand, cardsStayFixed, sensorsPanel, hoverLightsEvents, timingsFixture, signIn, signedIn };
+module.exports = { pageSurvivesOddAnswers, loginGate, machineRowAndSidebar, architectureEveryMachine, deploysTab, deploysThousand, cardsStayFixed, sensorsPanel, hoverLightsEvents, archZoomPan, timingsFixture, signIn, signedIn };
 
 if (require.main === module) {
   (async () => {
@@ -918,7 +1049,7 @@ if (require.main === module) {
     const opts = process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: process.env.BROWSER_CHANNEL || 'chrome' };
     const browser = await chromium.launch({ ...opts, headless: true });
     try {
-      for (const t of [loginGate, machineRowAndSidebar, deploysTab, deploysThousand, cardsStayFixed, sensorsPanel, hoverLightsEvents, pageSurvivesOddAnswers]) {
+      for (const t of [loginGate, machineRowAndSidebar, deploysTab, deploysThousand, cardsStayFixed, sensorsPanel, hoverLightsEvents, archZoomPan, pageSurvivesOddAnswers]) {
         try {
           console.log(`PASS  ${await t(browser, MON)}`);
         } catch (e) {

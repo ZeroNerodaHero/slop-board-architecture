@@ -376,8 +376,15 @@
   .st-running { color: var(--up); } .st-exited, .st-dead { color: var(--down); } .st-restarting, .st-paused, .st-created { color: var(--warn); }
   .archv { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 10px; }
   .archl { display: flex; flex-direction: column; gap: 6px; min-height: 0; min-width: 0; }
-  .arch-wrap { position: relative; display: flex; flex: 1 1 auto; min-height: 0; overflow: auto; border: 1px solid var(--stroke); }
+  .arch-wrap { position: relative; display: flex; flex: 1 1 auto; min-height: 0; overflow: hidden; border: 1px solid var(--stroke); cursor: grab; user-select: none; -webkit-user-select: none; touch-action: none; }
+  .arch-wrap:focus-visible { outline: 1px solid var(--blue); outline-offset: -1px; }
+  .arch-wrap.panning, .arch-wrap.panning * { cursor: grabbing; }
   .arch { display: block; flex: none; margin: auto; }
+  .arch-wrap > svg.tree { width: 100%; height: 100%; margin: 0; }
+  .azoom { position: absolute; right: 6px; bottom: 6px; z-index: 2; display: flex; align-items: center; gap: 2px; padding: 2px; background: var(--bg2); border: 1px solid var(--stroke); cursor: default; }
+  .azoom button { min-width: 24px; height: 22px; padding: 0 6px; background: transparent; border: 1px solid transparent; color: var(--t2); font-size: 12px; cursor: pointer; }
+  .azoom button:hover { color: var(--t1); border-color: var(--stroke); background: var(--bg3); }
+  .azoom .zr { min-width: 3.2em; padding: 0 4px; color: var(--t3); font-size: 11px; text-align: right; }
   .arch text { font: 12px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; fill: var(--t1); }
   .arch text.lane-empty { fill: var(--t3); font-size: 11.5px; }
   .arch .ctl path { fill: none; stroke: rgb(150 160 180 / .6); stroke-width: 1.25; }
@@ -2629,13 +2636,15 @@
     return groups;
   }
 
+  const archView = { s: 1, x: 0, y: 0, user: false };
   function archGraph(data, netColor, now, onPin) {
     const K = ALL;
     const mode = sel.ag;
     const PADX = 14, PADY = 8, GAPY = 10, SPINE = 16, COLGAP = 14, GROUPGAP = 28, GAP1 = 34, GAP2 = 26;
     const ROOTW = 260, ROOTH = 52, HEADW = 210, HEADH = 42, TRUNK = 6;
     const SIZES = { compact: { NODEW: 172, NODEH: 40 }, rich: { NODEW: 256, NODEH: 78 } };
-    const ARCH_MIN = 0.75, ARCH_MAX = 1.6, RICH_MIN_W = 1000, RICH_MIN_K = 0.95;
+    const ARCH_MAX = 1.6, RICH_MIN_W = 1000, RICH_MIN_K = 0.95;
+    const ZMIN = 0.25, ZMAX = 3, ZSTEP = 1.25, DRAG_PX = 4, KEEP_PX = 40;
     const atOf = (n) => Date.parse(n.at || data.at);
     const machines = list(data.machines);
     const machineOf = new Map(machines.map((m) => [m.name, m]));
@@ -2732,27 +2741,34 @@
       return layouts.get(k);
     };
     const best = (m, cw, ch) => {
-      let pick = null, score = -1, tall = null;
+      let pick = null, score = -1;
       const big = biggestOf(m);
       for (let B = groups.length; B >= 1; B--) {
         for (let R = 1; R <= big; R++) {
           const L2 = layoutOf(m, R, B);
           const k = Math.min(cw / L2.W, ch / L2.H);
           if (k > score + 1e-6) { score = k; pick = L2; }
-          if (cw / L2.W >= ARCH_MIN && (!tall || L2.H < tall.H - 1e-6)) tall = L2;
         }
       }
-      if (score >= ARCH_MIN || !tall) return { L: pick, k: score, scroll: false };
-      return { L: tall, k: Math.min(cw / tall.W, ch / tall.H), scroll: true };
+      return { L: pick, k: score };
     };
 
     const hostOf = (n) => (machineOf.get(n.machine) || {}).host || data.host || {};
     const busiest = Math.max(1e6, ...data.nodes.filter((n) => !n.outside && n.state === 'running').map((n) => (n.rx_bps || 0) + (n.tx_bps || 0)));
     const mid = 'm-all';
     const wrap = el('div', 'arch-wrap');
-    wrap.dataset.scroll = `arch-graph-${mode}`;
+    wrap.tabIndex = 0;
+    wrap.setAttribute('aria-label', 'architecture, + and - zoom, 0 fits');
     const tipBox = el('div', 'tip');
     tipBox.hidden = true;
+    const readout = el('span', 'zr');
+    const zoomBar = el('div', 'azoom');
+    const zbtn = (text, label, fn) => {
+      const b = button(null, text, fn);
+      b.setAttribute('aria-label', label);
+      b.title = label;
+      return b;
+    };
     let L = null, svg = null, nodeEls = new Map(), instEls = new Map(), edgeEls = [], ctlEls = [], headEls = new Map(), rootEl = null;
 
     const SEGS = 10;
@@ -3173,7 +3189,7 @@
         nodeEls.set(n.id, g);
       }
       tipBox.hidden = true;
-      wrap.replaceChildren(svg, tipBox);
+      wrap.replaceChildren(svg, tipBox, zoomBar);
       refilter();
       rest();
     };
@@ -3271,16 +3287,118 @@
       for (const [nid, g] of nodeEls) g.classList.toggle('pinned', id === nid || (!!id && instEls.has(nid) && instEls.get(nid).has(id)));
       for (const rows of instEls.values()) for (const [c, r] of rows) r.classList.toggle('ipin', c === id);
     };
+    const room = () => [Math.max(1, wrap.clientWidth), Math.max(1, wrap.clientHeight)];
+    let frame = 0;
+    const apply = () => {
+      frame = 0;
+      if (!svg || !L) return;
+      const [cw, ch] = room();
+      const v = archView, keep = KEEP_PX / v.s;
+      v.x = Math.min(L.W - keep, Math.max(keep - cw / v.s, v.x));
+      v.y = Math.min(L.H - keep, Math.max(keep - ch / v.s, v.y));
+      svg.setAttribute('viewBox', `${v.x} ${v.y} ${cw / v.s} ${ch / v.s}`);
+      readout.textContent = `${Math.round(v.s * 100)}%`;
+    };
+    const schedule = () => {
+      tipBox.hidden = true;
+      if (!frame) frame = requestAnimationFrame(apply);
+    };
+    const fitView = () => {
+      if (!L) return;
+      const [cw, ch] = room();
+      const k = Math.min(ARCH_MAX, Math.max(ZMIN, Math.min((cw - 2) / L.W, (ch - 2) / L.H)));
+      Object.assign(archView, { s: k, x: (L.W - cw / k) / 2, y: (L.H - ch / k) / 2, user: false });
+      schedule();
+    };
+    const zoomAt = (f, px, py) => {
+      const v = archView;
+      const k = Math.min(ZMAX, Math.max(ZMIN, v.s * f));
+      if (k === v.s) return;
+      v.x += px / v.s - px / k;
+      v.y += py / v.s - py / k;
+      v.s = k;
+      v.user = true;
+      schedule();
+    };
+    const middle = (f) => { const [cw, ch] = room(); zoomAt(f, cw / 2, ch / 2); };
+    const inWrap = (e) => {
+      const r = wrap.getBoundingClientRect();
+      return [e.clientX - r.left - wrap.clientLeft, e.clientY - r.top - wrap.clientTop];
+    };
+    zoomBar.append(
+      zbtn('+', 'zoom in', () => middle(ZSTEP)),
+      zbtn('\u2212', 'zoom out', () => middle(1 / ZSTEP)),
+      zbtn('fit', 'fit the whole tree', fitView),
+      zbtn('1:1', 'actual size', () => middle(1 / archView.s)),
+      readout
+    );
+    let drag = null, dragged = false;
+    wrap.addEventListener('pointerdown', (e) => {
+      dragged = false;
+      if (e.button !== 0 || e.target.closest('.azoom')) return;
+      drag = { id: e.pointerId, x: e.clientX, y: e.clientY, vx: archView.x, vy: archView.y, on: false };
+    });
+    wrap.addEventListener('pointermove', (e) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+      if (!drag.on) {
+        if (Math.hypot(dx, dy) < DRAG_PX) return;
+        drag.on = true;
+        dragged = true;
+        wrap.setPointerCapture(e.pointerId);
+        wrap.classList.add('panning');
+      }
+      archView.x = drag.vx - dx / archView.s;
+      archView.y = drag.vy - dy / archView.s;
+      archView.user = true;
+      schedule();
+    });
+    const drop = (e) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      if (drag.on) wrap.classList.remove('panning');
+      drag = null;
+    };
+    wrap.addEventListener('pointerup', drop);
+    wrap.addEventListener('pointercancel', drop);
+    wrap.addEventListener('click', (e) => {
+      if (!dragged) return;
+      dragged = false;
+      e.stopPropagation();
+      e.preventDefault();
+    }, true);
+    wrap.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const [px, py] = inWrap(e);
+      const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? wrap.clientHeight : 1;
+      const dx = e.deltaX * unit, dy = e.deltaY * unit;
+      const notched = e.deltaMode !== 0 || (!dx && Number.isInteger(dy) && Math.abs(dy) >= 50);
+      if (e.ctrlKey || notched) return zoomAt(Math.exp(-dy * (e.ctrlKey ? 0.01 : 0.0015)), px, py);
+      archView.x += (e.shiftKey && !dx ? dy : dx) / archView.s;
+      archView.y += (e.shiftKey && !dx ? 0 : dy) / archView.s;
+      archView.user = true;
+      schedule();
+    }, { passive: false });
+    wrap.addEventListener('dblclick', (e) => {
+      if (e.target.closest('g.node, g.ghead, g.rset, .azoom')) return;
+      const [px, py] = inWrap(e);
+      zoomAt(ZSTEP, px, py);
+    });
+    wrap.addEventListener('keydown', (e) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const f = e.key === '+' || e.key === '=' ? ZSTEP : e.key === '-' || e.key === '_' ? 1 / ZSTEP : null;
+      if (f) { e.preventDefault(); middle(f); } else if (e.key === '0') { e.preventDefault(); fitView(); }
+    });
+    let picked = false;
     const fit = () => {
       const cw = wrap.clientWidth - 2, ch = wrap.clientHeight - 2;
       if (cw <= 0 || ch <= 0) return;
-      const rich = best('rich', cw, ch);
-      const pick = cw >= RICH_MIN_W && rich.k >= RICH_MIN_K ? rich : best('compact', cw, ch);
-      if (L !== pick.L) build(pick.L);
-      const k = Math.min(ARCH_MAX, Math.max(ARCH_MIN, pick.scroll ? cw / L.W : Math.min(cw / L.W, ch / L.H)));
-      svg.style.width = `${Math.floor(L.W * k)}px`;
-      svg.style.height = `${Math.floor(L.H * k)}px`;
-      tipBox.hidden = true;
+      if (!picked || !archView.user) {
+        const rich = best('rich', cw, ch);
+        const pick = cw >= RICH_MIN_W && rich.k >= RICH_MIN_K ? rich : best('compact', cw, ch);
+        if (L !== pick.L) build(pick.L);
+        picked = true;
+      }
+      if (archView.user) schedule(); else fitView();
     };
     build(layoutOf('compact', Math.min(biggestOf('compact'), 5), groups.length));
     const watch = new ResizeObserver(fit);
