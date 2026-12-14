@@ -27,6 +27,7 @@ import { IpBannedDialog } from '@/shared-components/IpBannedDialog';
 import { MiniPlayer } from '@/shared-components/MiniPlayer';
 import { UpdateBanner } from '@/shared-components/UpdateBanner';
 import { UserPanel } from '@/shared-components/UserPanel';
+import { VpnDialog } from '@/shared-components/VpnDialog';
 import { WhenUsed } from '@/shared-components/WhenUsed';
 import { cn } from '@/utils/cn';
 
@@ -195,6 +196,7 @@ function Shell() {
         <CallRingWhenUsed />
         <ShieldUnlockWhenUsed />
         <IpBannedDialog />
+        <VpnDialog />
         <InspectorWhenUsed />
         <TimingsWhenUsed />
         <QualityWhenUsed />

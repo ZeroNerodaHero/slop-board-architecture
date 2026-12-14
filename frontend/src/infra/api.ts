@@ -17,6 +17,7 @@ import type { DmNotice, SealedState } from '@/infra/shield/dm-logic';
 import type { DmWire } from '@/infra/shield/envelope';
 import type { SealedMedia } from '@/infra/shield/inner';
 import type { Socials } from '@/infra/socials';
+import { noticeVpn, type UploadKind, withKind } from '@/infra/vpn';
 import type { Reaction } from '@/shared-components/reaction-list';
 
 export class ApiError extends Error {
@@ -732,7 +733,8 @@ function uploadWithProgress<T>(
       if (xhr.status >= 500 && xhr.status !== 502 && xhr.status !== 504) {
         report('api', `${method} ${new URL(path, location.origin).pathname}: http ${xhr.status}${said ? ` ${said}` : ''}`);
       }
-      reject(new ApiError(said || (xhr.status === 413 && tooBig ? tooBig : `http ${xhr.status}`), xhr.status));
+      noticeVpn(data);
+      reject(new ApiError(said || (xhr.status === 413 && tooBig ? tooBig : `http ${xhr.status}`), xhr.status, data));
     };
     xhr.onerror = () => reject(new ApiError(failed, 0));
     xhr.send(body);
@@ -752,7 +754,10 @@ async function answerOf<T>(method: string, path: string, response: Promise<Respo
   if (options.report !== false && res.status >= 500 && res.status !== 502 && res.status !== 504) {
     report('api', `${method} ${new URL(path, location.origin).pathname}: http ${res.status}${said ? ` ${said}` : ''}`);
   }
-  if (!res.ok) throw new ApiError(said || `http ${res.status}`, res.status, data);
+  if (!res.ok) {
+    noticeVpn(data);
+    throw new ApiError(said || `http ${res.status}`, res.status, data);
+  }
   return data as T;
 }
 
@@ -1109,21 +1114,21 @@ export const api = {
   search: (q: string) => request<SearchHit[]>('GET', `/api/search?q=${encodeURIComponent(q)}`),
   mentions: (ctx: string, q: string, limit: number, signal?: AbortSignal) =>
     request<Mention[]>('GET', `/api/mentions?ctx=${encodeURIComponent(ctx)}&q=${encodeURIComponent(q)}&limit=${limit}`, undefined, { signal }),
-  uploadChatImage: (picture: Blob, onProgress?: Progress) =>
-    uploadWithProgress<{ id: string; width?: number | null; height?: number | null }>('POST', '/api/chat-images', picture, onProgress),
-  uploadChatVideo: (video: Blob, onProgress?: Progress) =>
+  uploadChatImage: (picture: Blob, kind: UploadKind, onProgress?: Progress) =>
+    uploadWithProgress<{ id: string; width?: number | null; height?: number | null }>('POST', withKind('/api/chat-images', kind), picture, onProgress),
+  uploadChatVideo: (video: Blob, kind: UploadKind, onProgress?: Progress) =>
     uploadWithProgress<{ id: string; poster: string; duration_ms?: number; width?: number | null; height?: number | null; bytes?: number }>(
       'POST',
-      '/api/chat-videos',
+      withKind('/api/chat-videos', kind),
       video,
       onProgress,
       'video too big. 10 mb at most',
       'could not send the video'
     ),
-  uploadChatAudio: (audio: Blob, peaks: readonly number[] | undefined, onProgress?: Progress) =>
+  uploadChatAudio: (audio: Blob, peaks: readonly number[] | undefined, kind: UploadKind, onProgress?: Progress) =>
     uploadWithProgress<{ id: string; duration_ms: number; peaks?: number[] | null }>(
       'POST',
-      `/api/chat-audio${peaksQuery(peaks)}`,
+      withKind(`/api/chat-audio${peaksQuery(peaks)}`, kind),
       audio,
       onProgress,
       'voice message too big. 2 mb at most',

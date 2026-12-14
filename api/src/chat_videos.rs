@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use axum::body::Bytes;
 use axum::extract::rejection::{BytesRejection, FailedToBufferBody};
-use axum::extract::{DefaultBodyLimit, OriginalUri, Path, RawQuery, State};
+use axum::extract::{DefaultBodyLimit, FromRequest, OriginalUri, Path, RawQuery, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -54,8 +54,11 @@ pub(crate) fn video_row(id: Uuid, poster: Uuid, duration_ms: i32, width: i32, he
     }
 }
 
-async fn upload(State(s): State<AppState>, Me(me): Me, headers: HeaderMap, body: Result<Bytes, BytesRejection>) -> ApiResult {
+async fn upload(State(s): State<AppState>, Me(me): Me, RawQuery(query): RawQuery, headers: HeaderMap, req: Request) -> ApiResult {
     let me = me.ok_or_else(|| ApiError::new(StatusCode::UNAUTHORIZED, "log in to send a video"))?;
+    let kind = crate::vpn::upload_kind(query.as_deref());
+    crate::vpn::upload(&s, me.id, &headers, kind, "chat video upload").await?;
+    let body: Result<Bytes, BytesRejection> = Bytes::from_request(req, &s).await;
     let body = match body {
         Ok(body) => body,
         Err(BytesRejection::FailedToBufferBody(FailedToBufferBody::LengthLimitError(_))) => return Err(too_big()),
@@ -66,10 +69,10 @@ async fn upload(State(s): State<AppState>, Me(me): Me, headers: HeaderMap, body:
     let sha = media::sha256_hex(&ready.poster);
     let up = crate::moderate::Upload { kind: crate::moderate::UploadKind::VideoPoster, who: Some(me.id), ip: ip.as_deref(), mime: WEBP, key: None, sha: Some(&sha) };
     let passed = crate::moderate::check_frames(&s, up, &ready.poster, ready.frames).await?;
-    let poster = chat_images::store_checked(&s, &me, WEBP, &ready.poster, &sha, ip.as_deref(), passed).await?;
+    let poster = chat_images::store_checked(&s, &me, WEBP, &ready.poster, &sha, (ip.as_deref(), kind), passed).await?;
     let id: Uuid = match sqlx::query_scalar(
-        "INSERT INTO chat_videos (id, mime, bytes, duration_ms, poster, created_by, sha256, uploader_ip, width, height)
-         VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id",
+        "INSERT INTO chat_videos (id, mime, bytes, duration_ms, poster, created_by, sha256, uploader_ip, width, height, intended_kind)
+         VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id",
     )
     .bind(ready.mime)
     .bind(ready.video.len() as i32)
@@ -80,6 +83,7 @@ async fn upload(State(s): State<AppState>, Me(me): Me, headers: HeaderMap, body:
     .bind(ip.as_deref())
     .bind(ready.size.map_or(0, |(w, _)| w as i32))
     .bind(ready.size.map_or(0, |(_, h)| h as i32))
+    .bind(kind)
     .fetch_one(&s.db)
     .await
     {
