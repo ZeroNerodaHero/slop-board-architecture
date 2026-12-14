@@ -38,7 +38,7 @@ const PHONE_TABS = [...DESK_TABS, 'chat'] as const;
 const PHONE_TAB =
   '-mb-px min-h-11 whitespace-nowrap border-b-2 px-3 text-sm font-semibold leading-tight bubble:mb-0 bubble:min-h-10 bubble:rounded-control bubble:border-b-0';
 const FOCUSABLE = 'button:not(:disabled), a[href], [tabindex="0"]';
-const LIVE_IN_PREVIEW = '[data-kind="schedule"] [role=tablist]';
+const LIVE_IN_PREVIEW = '[data-kind="schedule"] [data-days]';
 const DEAD = 'a, button, [role=button], [role=tab], [role=link], input, textarea, label, summary, [tabindex]';
 const SITE = 'https://nodentity.xyz';
 const STAGE = 880;

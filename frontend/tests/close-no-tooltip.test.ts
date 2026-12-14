@@ -20,7 +20,8 @@ test('the modal close x buttons keep aria-label close and no title', () => {
     ['shared-components/live/ModelDialog.tsx', 'model-dialog-close'],
     ['shared-components/live/ScreenPicker.tsx', 'screen-picker-close'],
     ['shared-components/Notifications.tsx', 'notifications-close'],
-    ['shared-components/ProfilePopup.tsx', 'profile-popup-close']
+    ['shared-components/ProfilePopup.tsx', 'profile-popup-close'],
+    ['app/explore/EmotesSection.tsx', 'emote-view-close']
   ];
   for (const [file, id] of ids) {
     const button = src(file).match(new RegExp(`<button[^>]*?id="${id}"[\\s\\S]*?>`))?.[0] ?? '';

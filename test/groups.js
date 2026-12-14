@@ -230,11 +230,11 @@ const dropAll = async (ctx, names) => {
     const other = mine.roster.find((m) => m.name === MEMBER);
     expect(owner && owner.owner === true && typeof owner.joined === 'number' && other && other.owner === false, `roster rows ${JSON.stringify(mine.roster)}`);
     expect(mine.roster[0].name === MAKER, `owners first: ${mine.roster.map((m) => m.name).join(' ')}`);
-    expect(Array.isArray(mine.bans) && mine.bans.length === 0, `the maker's bans ${JSON.stringify(mine.bans)}`);
+    expect(mine.ban_count === 0 && !('bans' in mine), `the maker's ban count ${JSON.stringify(mine.ban_count)}`);
     const theirs = await body(await member.get(`/api/groups/${slug}`));
-    expect(Array.isArray(theirs.roster) && theirs.roster.length === 2 && theirs.bans === null, `the member's roster ${JSON.stringify(theirs.roster)} bans ${JSON.stringify(theirs.bans)}`);
+    expect(Array.isArray(theirs.roster) && theirs.roster.length === 2 && theirs.ban_count === null, `the member's roster ${JSON.stringify(theirs.roster)} ban count ${JSON.stringify(theirs.ban_count)}`);
     const guest = await body(await anon.get(`/api/groups/${slug}`));
-    expect(Array.isArray(guest.roster) && guest.roster.length === 2 && guest.bans === null && Array.isArray(guest.channels) && guest.members === 2, `a guest's room ${JSON.stringify(guest)}`);
+    expect(Array.isArray(guest.roster) && guest.roster.length === 2 && guest.ban_count === null && Array.isArray(guest.channels) && guest.members === 2, `a guest's room ${JSON.stringify(guest)}`);
     const guestList = await anon.get(`/api/groups/${slug}/members`);
     expect(guestList.status() === 200 && (await body(guestList)).length === 2, `a guest's GET members on a public group got ${guestList.status()}`);
     const hidden = await maker.put(`/api/groups/${slug}/access`, { data: { public: false } });

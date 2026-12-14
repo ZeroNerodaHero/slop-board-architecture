@@ -1,14 +1,17 @@
-import { RiAddLine } from '@remixicon/react';
-import { useEffect, useRef, useState } from 'react';
+import { RiAddLine, RiCloseLine, RiDeleteBinLine, RiPencilLine } from '@remixicon/react';
+import { type MouseEvent, type PointerEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { api, messageOf } from '@/infra/api';
 import { cropNamedPicture } from '@/infra/atoms/crop-atoms';
 import { EMOTE_NAME, EMOTE_NAME_RULE, emoteRows, emoteSlots, emoteSrc, type GroupEmote, loadMyEmotes, MAX_EMOTES, rowsThatFit } from '@/infra/emotes';
 import { EMOTE_PICTURE } from '@/infra/picture';
 import { FADE_MS, HOLD_MS, useUpload } from '@/infra/upload';
+import { TOOL } from '@/shared-components/about/BlockTools';
 import { Button } from '@/shared-components/Button';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
+import { EmotePicture } from '@/shared-components/EmoteCard';
 import { INPUT } from '@/shared-components/input';
+import { SHEET_CLOSE, SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet';
 import { TextNotice } from '@/shared-components/NoticeDialog';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { UploadProgress } from '@/shared-components/UploadProgress';
@@ -36,6 +39,8 @@ function nameFault(name: string, taken: readonly GroupEmote[], self?: string): s
 
 const SLOT = 'flex aspect-square min-h-0 w-full items-center justify-center overflow-hidden rounded-card border';
 const PRESS = 'transition-[border-color,color,transform] duration-100 active:scale-[0.97] motion-reduce:active:scale-100 focus-visible:outline-none';
+const NAME_BAR =
+  'absolute inset-x-0 bottom-0 flex h-6 items-center justify-center rounded-b-[inherit] border-t bg-backgroundTertiary px-1.5 text-[11px] font-semibold opacity-0 transition-opacity duration-150 motion-reduce:transition-none group-hover/tile:opacity-100 group-focus-visible/tile:opacity-100 [@media(hover:none)]:opacity-100 max-md:opacity-100';
 
 export function EmotesSection({ server }: { server: string }) {
   const [emotes, setEmotes] = useState<GroupEmote[] | null>(null);
@@ -44,14 +49,12 @@ export function EmotesSection({ server }: { server: string }) {
   const [error, setError] = useState('');
   const up = useUpload();
   const uploading = up.state !== null && up.state.phase !== 'done';
-  const [picked, setPicked] = useState<string | null>(null);
+  const [viewing, setViewing] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
   const [deleting, setDeleting] = useState<GroupEmote | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const gridRef = useRef<HTMLUListElement | null>(null);
-  const pickedRef = useRef<HTMLDivElement | null>(null);
   const [fit, setFit] = useState(0);
-  const loaded = emotes !== null;
 
   async function load() {
     try {
@@ -90,20 +93,13 @@ export function EmotesSection({ server }: { server: string }) {
     const measure = () => {
       const bottom = panel.getBoundingClientRect().top + panel.clientTop + panel.clientHeight - parseFloat(getComputedStyle(panel).paddingBottom);
       const top = grid.getBoundingClientRect().top + panel.scrollTop;
-      const row = pickedRef.current;
-      const below = row ? row.getBoundingClientRect().height + parseFloat(getComputedStyle(grid.parentElement ?? grid).rowGap || '0') : 0;
-      setFit(rowsThatFit(bottom - top - below, grid.clientWidth, parseFloat(getComputedStyle(grid).rowGap || '0')));
+      setFit(rowsThatFit(bottom - top, grid.clientWidth, parseFloat(getComputedStyle(grid).rowGap || '0')));
     };
     const watch = new ResizeObserver(measure);
     watch.observe(panel);
     watch.observe(grid);
-    if (pickedRef.current) watch.observe(pickedRef.current);
     return () => watch.disconnect();
-  }, [picked, loaded]);
-
-  useEffect(() => {
-    if (picked) pickedRef.current?.scrollIntoView({ block: 'nearest' });
-  }, [picked]);
+  }, []);
 
   async function act(work: () => Promise<unknown>) {
     setError('');
@@ -136,19 +132,17 @@ export function EmotesSection({ server }: { server: string }) {
     await act(async () => undefined);
   }
 
+  function closeView(id: string) {
+    setViewing(null);
+    setRenaming(null);
+    gridRef.current?.querySelector<HTMLElement>(`[data-emote-id="${CSS.escape(id)}"]`)?.focus();
+  }
+
   const canAdd = manage && emotes !== null;
   const rows = emoteRows(emotes?.length ?? 0, max, canAdd, fit);
   const slots = emoteSlots(emotes ?? [], max, canAdd, rows);
-  const selected = emotes?.find((e) => e.id === picked) ?? null;
+  const viewed = emotes?.find((e) => e.id === viewing) ?? null;
   const hasAdd = slots.some((slot) => slot.kind === 'add');
-  const editing = selected && renaming?.id === selected.id ? renaming : null;
-  const fault = selected && editing && emotes ? nameFault(editing.name, emotes, selected.id) : null;
-  const renameRef = useSaveShortcut({
-    dirty: !!editing && !!selected && editing.name !== selected.name,
-    enabled: !!editing,
-    press: false,
-    save: () => (selected && editing ? act(() => api.renameEmote(server, selected.id, editing.name)) : undefined)
-  });
 
   return (
     <section id="manage-emotes" className="flex flex-col gap-3">
@@ -167,37 +161,49 @@ export function EmotesSection({ server }: { server: string }) {
       <p id="emote-error" aria-live="polite" className="sr-only">
         {error}
       </p>
-      {!hasAdd && <TextNotice id="emote-error-dialog" text={error} onClose={() => setError('')} />}
       <ul ref={gridRef} id="emote-grid" aria-label="emotes" aria-busy={emotes === null || uploading} className="grid w-full grid-cols-5 gap-2.5">
         {slots.map((slot, i) => {
           if (slot.kind === 'emote') {
             const emote = slot.emote;
-            const on = emote.id === picked;
+            const on = emote.id === viewing;
             return (
               <li key={emote.id} className="min-w-0">
-                <Tooltip content={`:${emote.name}:`}>
-                  <button
-                    type="button"
-                    data-emote-slot="emote"
-                    data-emote={emote.name}
-                    aria-label={`:${emote.name}:`}
-                    aria-pressed={on}
-                    onClick={() => {
-                      setRenaming(null);
-                      setPicked(on ? null : emote.id);
-                    }}
+                <button
+                  type="button"
+                  data-emote-slot="emote"
+                  data-emote={emote.name}
+                  data-emote-id={emote.id}
+                  aria-label={`:${emote.name}:`}
+                  aria-pressed={on}
+                  aria-haspopup="dialog"
+                  onClick={() => {
+                    setError('');
+                    setRenaming(null);
+                    setViewing(emote.id);
+                  }}
+                  className={cn(
+                    SLOT,
+                    PRESS,
+                    'group/tile relative bg-backgroundSecondary hover:border-primaryBlue focus-visible:border-primaryBlue',
+                    on ? 'border-primaryBlue' : 'border-primaryStroke'
+                  )}
+                >
+                  <span className="absolute inset-2 flex items-center justify-center">
+                    <img src={emoteSrc(emote.id)} alt="" draggable={false} className="h-auto max-h-full w-auto max-w-full rounded-emote" />
+                  </span>
+                  <span
+                    aria-hidden
+                    data-emote-name={emote.name}
                     className={cn(
-                      SLOT,
-                      PRESS,
-                      'relative bg-backgroundSecondary hover:border-primaryBlue focus-visible:border-primaryBlue',
-                      on ? 'border-primaryBlue' : 'border-primaryStroke'
+                      NAME_BAR,
+                      on
+                        ? 'border-primaryBlue text-textPrimary opacity-100'
+                        : 'border-primaryStroke text-textSecondary group-hover/tile:border-primaryBlue group-hover/tile:text-textPrimary group-focus-visible/tile:border-primaryBlue group-focus-visible/tile:text-textPrimary'
                     )}
                   >
-                    <span className="absolute inset-2 flex items-center justify-center">
-                      <img src={emoteSrc(emote.id)} alt="" draggable={false} className="h-auto max-h-full w-auto max-w-full rounded-emote" />
-                    </span>
-                  </button>
-                </Tooltip>
+                    <span className="min-w-0 truncate">:{emote.name}:</span>
+                  </span>
+                </button>
               </li>
             );
           }
@@ -247,78 +253,27 @@ export function EmotesSection({ server }: { server: string }) {
           );
         })}
       </ul>
-      {selected && manage && (
-        <div
-          ref={pickedRef}
-          id="emote-picked"
-          data-emote={selected.name}
-          className="flex w-full flex-wrap items-center gap-3 rounded-card border border-primaryStroke px-3 py-2"
-        >
-          <span className="flex h-8 w-8 shrink-0 items-center justify-center">
-            <img src={emoteSrc(selected.id)} alt="" className="h-auto max-h-full w-auto max-w-full rounded-emote" />
-          </span>
-          {editing ? (
-            <form
-              className="flex min-w-0 flex-1 flex-wrap items-center gap-2"
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (fault) {
-                  setError(fault);
-                  return;
-                }
-                const name = editing.name;
-                setRenaming(null);
-                if (name !== selected.name) void act(() => api.renameEmote(server, selected.id, name));
-              }}
-            >
-              <label htmlFor={`emote-rename-${selected.id}`} className="sr-only">
-                new name for :{selected.name}:
-              </label>
-              <input
-                id={`emote-rename-${selected.id}`}
-                value={editing.name}
-                onChange={(e) => setRenaming({ id: selected.id, name: cleanEmoteName(e.target.value) })}
-                onKeyDown={(e) => {
-                  if (e.key === 'Escape') {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setRenaming(null);
-                  }
-                }}
-                placeholder="name"
-                maxLength={32}
-                autoComplete="off"
-                spellCheck={false}
-                autoFocus
-                aria-describedby={`emote-rename-${selected.id}-hint`}
-                className={cn(INPUT, 'w-48 min-w-0 flex-1')}
-              />
-              <Button ref={renameRef} type="submit" size="sm" variant="outline" disabled={fault !== null}>
-                save
-              </Button>
-              <Button size="sm" onClick={() => setRenaming(null)}>
-                cancel
-              </Button>
-              <p id={`emote-rename-${selected.id}-hint`} className={cn('w-full text-xs', fault ? 'text-decrease' : 'text-textTertiary')}>
-                {fault ?? EMOTE_NAME_RULE}
-              </p>
-            </form>
-          ) : (
-            <>
-              <span className="min-w-0 flex-1">
-                <span className="block truncate font-semibold">:{selected.name}:</span>
-                <span className="block truncate text-xs text-textTertiary">{selected.by ? `by ${selected.by}` : 'by a gone account'}</span>
-              </span>
-              <Button size="sm" data-emote-rename={selected.name} onClick={() => setRenaming({ id: selected.id, name: selected.name })}>
-                rename
-              </Button>
-              <Button size="sm" variant="outline-danger" data-emote-delete={selected.name} onClick={() => setDeleting(selected)}>
-                delete
-              </Button>
-            </>
-          )}
-        </div>
+      {viewed && (
+        <EmoteView
+          emote={viewed}
+          emotes={emotes ?? []}
+          manage={manage}
+          renaming={renaming?.id === viewed.id ? renaming.name : null}
+          onRename={(name) => setRenaming(name === null ? null : { id: viewed.id, name })}
+          onSave={(name) => {
+            const fault = nameFault(name, emotes ?? [], viewed.id);
+            if (fault) {
+              setError(fault);
+              return;
+            }
+            setRenaming(null);
+            if (name !== viewed.name) void act(() => api.renameEmote(server, viewed.id, name));
+          }}
+          onDelete={() => setDeleting(viewed)}
+          onClose={() => closeView(viewed.id)}
+        />
       )}
+      {(!hasAdd || viewed) && <TextNotice id="emote-error-dialog" text={error} onClose={() => setError('')} />}
       {deleting && (
         <ConfirmDialog
           id="emote-delete-confirm"
@@ -328,12 +283,162 @@ export function EmotesSection({ server }: { server: string }) {
           onYes={() => {
             const emote = deleting;
             setDeleting(null);
-            setPicked(null);
+            setViewing(null);
+            setRenaming(null);
             void act(() => api.deleteEmote(server, emote.id));
           }}
           onNo={() => setDeleting(null)}
         />
       )}
     </section>
+  );
+}
+
+function EmoteView({
+  emote,
+  emotes,
+  manage,
+  renaming,
+  onRename,
+  onSave,
+  onDelete,
+  onClose
+}: {
+  emote: GroupEmote;
+  emotes: readonly GroupEmote[];
+  manage: boolean;
+  renaming: string | null;
+  onRename: (name: string | null) => void;
+  onSave: (name: string) => void;
+  onDelete: () => void;
+  onClose: () => void;
+}) {
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const pressedBackdrop = useRef(false);
+  const onCloseRef = useRef(onClose);
+  useLayoutEffect(() => {
+    onCloseRef.current = onClose;
+  });
+  const editing = renaming !== null;
+  const bad = editing && nameFault(renaming, emotes, emote.id) !== null;
+  const saveRef = useSaveShortcut({
+    dirty: editing && renaming !== emote.name,
+    enabled: editing,
+    press: false,
+    save: () => (renaming !== null ? onSave(renaming) : undefined)
+  });
+
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog || dialog.open) return;
+    dialog.showModal();
+    dialog.querySelector<HTMLElement>('#emote-view-close')?.focus();
+    return () => {
+      if (dialog.open) dialog.close();
+    };
+  }, []);
+
+  const close = () => dialogRef.current?.close();
+  useSheetBack(close);
+
+  return (
+    <dialog
+      ref={dialogRef}
+      id="emote-view"
+      data-sheet=""
+      data-emote={emote.name}
+      aria-label={`:${emote.name}:`}
+      onPointerDown={(e: PointerEvent<HTMLDialogElement>) => {
+        pressedBackdrop.current = e.target === e.currentTarget;
+      }}
+      onClick={(e: MouseEvent<HTMLDialogElement>) => {
+        if (pressedBackdrop.current && e.target === e.currentTarget) close();
+      }}
+      onCancel={(e) => e.stopPropagation()}
+      onClose={(e) => {
+        e.stopPropagation();
+        onCloseRef.current();
+      }}
+      className={cn(
+        'm-auto w-[340px] max-w-[calc(100vw-3rem)] flex-col items-center gap-3 border border-primaryStroke bg-backgroundSecondary p-6 text-center text-base text-textPrimary backdrop:bg-black/60 open:flex md:rounded-panel',
+        SHEET_DIALOG,
+        'max-md:h-[min(600px,90dvh)]'
+      )}
+    >
+      <SheetGrab onDismiss={close} className="self-stretch" />
+      <button id="emote-view-close" type="button" aria-label="close" onClick={close} className={cn(TOOL, 'absolute right-3.5 top-3.5', SHEET_CLOSE)}>
+        <RiCloseLine size={14} aria-hidden />
+      </button>
+      <div className="flex items-center justify-center max-md:min-h-0 max-md:flex-1 max-md:py-8">
+        <span id="emote-view-picture" className="flex h-64 w-64 shrink-0 items-center justify-center overflow-hidden rounded-card bg-backgroundTertiary">
+          <EmotePicture key={emote.id} id={emote.id} />
+        </span>
+      </div>
+      <div className="flex w-full flex-col items-center gap-3">
+        <div id="emote-view-name" className="grid min-h-9 w-full place-items-center max-md:min-h-11">
+          <span
+            id="emote-view-code"
+            aria-hidden={editing || undefined}
+            className={cn('line-clamp-2 text-lg font-semibold leading-7 [grid-area:1/1] [overflow-wrap:anywhere]', editing && 'invisible')}
+          >
+            :{emote.name}:
+          </span>
+          {editing && (
+            <form
+              id="emote-rename-form"
+              className="flex w-full items-center gap-2 [grid-area:1/1]"
+              onSubmit={(e) => {
+                e.preventDefault();
+                onSave(renaming);
+              }}
+            >
+              <label htmlFor={`emote-rename-${emote.id}`} className="sr-only">
+                new name for :{emote.name}:
+              </label>
+              <input
+                id={`emote-rename-${emote.id}`}
+                value={renaming}
+                onChange={(e) => onRename(cleanEmoteName(e.target.value))}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    onRename(null);
+                  }
+                }}
+                placeholder="name"
+                maxLength={32}
+                autoComplete="off"
+                spellCheck={false}
+                autoFocus
+                aria-invalid={bad || undefined}
+                className={cn(INPUT, 'h-9 min-w-0 flex-1 max-md:h-11', bad && 'border-decrease focus:border-decrease')}
+              />
+              <Button ref={saveRef} id="emote-rename-save" type="submit" size="sm" variant="outline" className="h-9 max-md:h-11">
+                save
+              </Button>
+              <Button id="emote-rename-cancel" size="sm" className="h-9 max-md:h-11" onClick={() => onRename(null)}>
+                cancel
+              </Button>
+            </form>
+          )}
+        </div>
+        <span id="emote-view-by" className="text-xs text-textTertiary">
+          {emote.by ? `by ${emote.by}` : 'by a gone account'}
+        </span>
+        {manage && (
+          <div className="flex items-center justify-center gap-3">
+            <Button id="emote-view-rename" size="sm" className="gap-1.5" data-emote-rename={emote.name} disabled={editing} onClick={() => onRename(emote.name)}>
+              <RiPencilLine aria-hidden size={14} />
+              rename
+            </Button>
+            <Button id="emote-view-delete" size="sm" variant="outline-danger" className="gap-1.5" data-emote-delete={emote.name} onClick={onDelete}>
+              <RiDeleteBinLine aria-hidden size={14} />
+              delete
+            </Button>
+          </div>
+        )}
+      </div>
+    </dialog>
   );
 }

@@ -130,6 +130,19 @@ export const pinsTickAtom = atom(0);
 
 export const timeoutsTickAtom = atom(0);
 
+export type ModListEvent =
+  | { seq: number; what: 'timeout'; who: string; until: number | null }
+  | { seq: number; what: 'banned'; who: string; reason: string }
+  | { seq: number; what: 'unbanned'; who: string };
+
+export const modListEventAtom = atom<ModListEvent | null>(null);
+
+type ModListChange = { what: 'timeout'; who: string; until: number | null } | { what: 'banned'; who: string; reason: string } | { what: 'unbanned'; who: string };
+
+function tellModLists(change: ModListChange): void {
+  store.set(modListEventAtom, { ...change, seq: (store.get(modListEventAtom)?.seq ?? 0) + 1 });
+}
+
 export async function setPinned(server: string, channel: string, id: string, on: boolean): Promise<void> {
   const room = store.get(roomAtom);
   if (!room || room.name !== server) return;
@@ -346,13 +359,12 @@ function apply(change: GroupChange): void {
     case 'banned': {
       if (about(change.who)) return void loadRoom();
       const roster = room.roster ? room.roster.filter((m) => m.name !== change.who) : room.roster;
-      let bans = room.bans;
-      if (change.what === 'banned' && bans) bans = [{ name: change.who, reason: change.reason }, ...bans.filter((b) => b.name !== change.who)];
-      store.set(roomAtom, { ...room, members: change.members, roster, bans, holders: withHolder(room.holders, change.who, () => false) });
+      store.set(roomAtom, { ...room, members: change.members, roster, holders: withHolder(room.holders, change.who, () => false) });
+      if (change.what === 'banned') tellModLists({ what: 'banned', who: change.who, reason: change.reason });
       return;
     }
     case 'unbanned':
-      if (room.bans) store.set(roomAtom, { ...room, bans: room.bans.filter((b) => b.name !== change.who) });
+      tellModLists({ what: 'unbanned', who: change.who });
       return;
     case 'channel': {
       const channels = room.channels ?? [];
@@ -478,6 +490,7 @@ function apply(change: GroupChange): void {
       return;
     case 'timeout':
       store.set(roomAtom, { ...room, roster: room.roster?.map((m) => (m.name === change.who ? { ...m, timeout: change.until } : m)) ?? room.roster });
+      tellModLists({ what: 'timeout', who: change.who, until: change.until });
       store.set(timeoutsTickAtom, store.get(timeoutsTickAtom) + 1);
       return;
     case 'live': {
