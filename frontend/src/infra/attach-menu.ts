@@ -1,5 +1,5 @@
 import { clockOf, MAX_AUDIO_MS } from './chat-audio.ts';
-import type { EmoteSection } from './emote-text.ts';
+import type { MineSection } from './emote-text.ts';
 
 export type AttachView = 'menu' | 'image' | 'voice' | 'emotes' | 'mood';
 export type AttachFocus = 'trigger' | Exclude<AttachView, 'menu'> | null;
@@ -43,18 +43,12 @@ export function emoteColumns(phone: boolean): number {
   return phone ? EMOTE_PHONE_COLUMNS : EMOTE_DESKTOP_COLUMNS;
 }
 
-export function filterSections(sections: readonly EmoteSection[], query: string): EmoteSection[] {
+export function filterSections(sections: readonly MineSection[], query: string): MineSection[] {
   const q = query
     .trim()
     .toLowerCase()
     .replace(/^:+|:+$/g, '');
-  if (!q) return sections.map((s) => ({ group: s.group, emotes: [...s.emotes] }));
-  return sections.map((s) => ({ group: s.group, emotes: s.emotes.filter((e) => e.name.toLowerCase().includes(q)) })).filter((s) => s.emotes.length > 0);
-}
-
-export function primaryFirst(sections: readonly EmoteSection[], current: string | null | undefined, primary: string | null | undefined): EmoteSection[] {
-  const rank = (group: string) => (current && group === current ? 0 : primary && group === primary ? 1 : 2);
-  return [...sections].sort((a, b) => rank(a.group) - rank(b.group));
+  return sections.map((s) => ({ ...s, emotes: q ? s.emotes.filter((e) => e.name.toLowerCase().includes(q)) : [...s.emotes] })).filter((s) => s.emotes.length > 0);
 }
 
 export function voiceClock(ms: number, maxMs: number = MAX_AUDIO_MS): { now: string; max: string } {

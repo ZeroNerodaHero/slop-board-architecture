@@ -13,7 +13,9 @@ const FOOT = 'mt-6 flex items-center justify-end';
 
 interface ConfirmDialogProps {
   id: string;
-  title: string;
+  title: ReactNode;
+  className?: string;
+  footer?: 'end' | 'split';
   icon?: ReactNode;
   closable?: boolean;
   message?: string;
@@ -50,6 +52,8 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
 function ConfirmBox({
   id,
   title,
+  className,
+  footer = 'end',
   icon,
   closable = false,
   message,
@@ -119,7 +123,8 @@ function ConfirmBox({
       className={cn(
         'm-auto w-[min(420px,calc(100vw-3rem))] md:rounded-panel border border-primaryStroke bg-backgroundSecondary p-6 text-base text-textPrimary backdrop:bg-black/60',
         closable && 'p-5',
-        SHEET_DIALOG
+        SHEET_DIALOG,
+        className
       )}
     >
       <SheetGrab onDismiss={close} />
@@ -153,6 +158,22 @@ function ConfirmBox({
         <div className={cn(FOOT, (message || children) && 'mt-5')}>
           <Button id={`${id}-ok`} size="sm" variant="primary" onClick={close}>
             {yes}
+          </Button>
+        </div>
+      ) : stayOpen && footer === 'split' ? (
+        <div className={cn('mt-6 grid gap-3', no !== null && 'grid-cols-2')}>
+          {no !== null && (
+            <Button id={`${id}-no`} size="sm" className="w-full" disabled={busy} onClick={onNoClick ?? close}>
+              {no}
+            </Button>
+          )}
+          <Button ref={yesRef} id={`${id}-yes`} size="sm" variant={yesVariant} className="relative w-full" disabled={busy} aria-busy={busy} onClick={onYes}>
+            <span className={cn(busy && 'invisible')}>{yes}</span>
+            {busy && (
+              <span className="absolute inset-0 flex items-center justify-center">
+                <RiLoader4Line aria-hidden size={14} className="motion-safe:animate-spin" />
+              </span>
+            )}
           </Button>
         </div>
       ) : stayOpen ? (

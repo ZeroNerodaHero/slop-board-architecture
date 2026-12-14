@@ -841,7 +841,7 @@ export class ChatRoom {
       this.refuse(wait);
       return;
     }
-    const words = encodeEmotes(text);
+    const words = encodeEmotes(text, this.server);
     const say: Record<string, unknown> = images.length ? { type: 'say', text: words, image: images[0], images } : { type: 'say', text: words };
     if (video) say.video = video.id;
     if (audio) say.audio = audio.id;

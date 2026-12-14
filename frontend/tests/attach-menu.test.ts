@@ -13,19 +13,19 @@ import {
   filterSections,
   fitPictures,
   imageState,
-  primaryFirst,
   uploadPercent,
   voiceClock,
   voiceState
 } from '../src/infra/attach-menu.ts';
-import type { Emote, EmoteSection } from '../src/infra/emote-text.ts';
+import type { Emote, EmoteBadge, MineSection } from '../src/infra/emote-text.ts';
 
 const read = (path: string) => readFileSync(new URL(`../src/${path}`, import.meta.url), 'utf8');
 
 const emote = (name: string, group: string): Emote => ({ id: `${group}-${name}`, name, group });
-const SECTIONS: EmoteSection[] = [
-  { group: 'slopcore', emotes: [emote('grin', 'slopcore'), emote('fire', 'slopcore'), emote('skull', 'slopcore')] },
-  { group: 'lostincause', emotes: [emote('salute', 'lostincause'), emote('firework', 'lostincause')] }
+const BADGE: EmoteBadge = { name: 'slopcore', badge: 'SLP', color: '#ff5500', title: 'slop core' };
+const SECTIONS: MineSection[] = [
+  { group: 'slopcore', badge: BADGE, emotes: [emote('grin', 'slopcore'), emote('fire', 'slopcore'), emote('skull', 'slopcore')] },
+  { group: 'lostincause', badge: null, emotes: [emote('salute', 'lostincause'), emote('firework', 'lostincause')] }
 ];
 
 test('the + opens the menu, a row swaps to its view, esc goes back then closes', () => {
@@ -70,20 +70,13 @@ test('emote search filters by name, drops empty groups and ignores colons and ca
   assert.deepEqual(filterSections(SECTIONS, 'nothing'), []);
 });
 
-test('the current group comes first and the primary group second', () => {
-  const three: EmoteSection[] = [
-    { group: 'a', emotes: [] },
-    { group: 'b', emotes: [] },
-    { group: 'c', emotes: [] }
-  ];
+test('emote sections keep their badge and the api order, and empty groups drop out', () => {
+  const sections: MineSection[] = [{ group: 'empty', badge: null, emotes: [] }, ...SECTIONS];
   assert.deepEqual(
-    primaryFirst(three, 'b', 'c').map((s) => s.group),
-    ['b', 'c', 'a']
+    filterSections(sections, '').map((s) => s.group),
+    ['slopcore', 'lostincause']
   );
-  assert.deepEqual(
-    primaryFirst(three, null, 'c').map((s) => s.group),
-    ['c', 'a', 'b']
-  );
+  assert.equal(filterSections(SECTIONS, 'fire')[0]?.badge?.color, '#ff5500');
 });
 
 test('the voice clock reads m:ss against the max and never runs past it', () => {
@@ -130,6 +123,10 @@ test('the panel is flat: no strip above the composer, no shadow, ring, z-index o
   assert.match(views, /<Remove label="remove image"/);
   assert.match(views, /<Tooltip content="remove">/);
   assert.match(views, /<SearchInput\b/);
+  assert.match(views, /useEmoteSections\(group\)/);
+  assert.match(views, /aria-busy=\{loading \|\| undefined\}/);
+  assert.match(views, /<Bone\b/);
+  assert.doesNotMatch(views, /useAttachEmotes|useMyEmotes\b|emoteSections\(/);
   for (const path of ['shared-components/ChatPanel.tsx', 'shared-components/FriendChat.tsx']) {
     const src = read(path);
     assert.doesNotMatch(src, /PendingThumb|PendingVoiceChip|PendingVideo|VoiceBar|picture-preview/);

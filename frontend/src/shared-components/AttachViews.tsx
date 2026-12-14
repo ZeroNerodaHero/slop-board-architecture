@@ -15,9 +15,9 @@ import {
 } from '@remixicon/react';
 import { type KeyboardEvent, type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from 'react';
 
-import { emoteColumns, filterSections, imageState, primaryFirst, uploadPercent, voiceClock, voiceState } from '@/infra/attach-menu';
+import { emoteColumns, filterSections, imageState, uploadPercent, voiceClock, voiceState } from '@/infra/attach-menu';
 import type { PendingClip, PendingPicture, PendingVoice } from '@/infra/chat-attach';
-import { type Emote, emotePickerEmpty, emoteSections, emoteSrc, gridMove, notePicked, useMyEmoteGroup, useMyEmotes } from '@/infra/emotes';
+import { type Emote, emotePickerEmpty, emoteSrc, gridMove, type MineSection, notePicked, useEmoteSections, useMyEmoteGroup } from '@/infra/emotes';
 import { useIsMobile } from '@/infra/mobile';
 import { Button } from '@/shared-components/Button';
 import { AudioPlayer } from '@/shared-components/ChatAudioPlayer';
@@ -26,16 +26,10 @@ import { LiveBars } from '@/shared-components/ChatVoice';
 import { EMOTE_TIP, EmoteCard } from '@/shared-components/EmoteCard';
 import { GroupMark } from '@/shared-components/GroupMark';
 import { SearchInput } from '@/shared-components/SearchInput';
+import { Bone } from '@/shared-components/Skeleton';
 import { Tooltip } from '@/shared-components/Tooltip';
 import type { RecordedClip, VoiceRecorder } from '@/shared-components/useVoiceRecorder';
 import { cn } from '@/utils/cn';
-
-function useAttachEmotes(group: string | null | undefined) {
-  const mine = useMyEmotes();
-  const primary = useMyEmoteGroup();
-  const sections = useMemo(() => primaryFirst(emoteSections(mine, group), group, primary), [mine, group, primary]);
-  return { sections, primary, empty: emotePickerEmpty(primary) };
-}
 
 export interface AttachImages {
   pictures: PendingPicture[];
@@ -68,6 +62,10 @@ const CELL = cn(
 );
 const CENTER = 'flex min-h-0 flex-1 flex-col items-center justify-center gap-2.5 px-3.5 text-sm text-textSecondary';
 const ICON_SEND = 'h-9 w-9 px-0 py-0 max-md:h-11 max-md:w-11';
+const GROUP_COLOR = '#5865f2';
+const SKELETON_ROWS = 4;
+const EMOTE_GRID = 'grid grid-cols-7 gap-0.5 max-md:grid-cols-8';
+const NO_SECTIONS: readonly MineSection[] = [];
 
 export function AttachHeader({ id, view, label, onBack }: { id: string; view: string; label: string; onBack: () => void }) {
   return (
@@ -351,12 +349,15 @@ export function VoiceView({ id, voice, onSent }: { id: string; voice: AttachVoic
 }
 
 export function EmotesView({ id, composer, group, onDone }: { id: string; composer: RefObject<ComposerElement | null>; group?: string | null; onDone: () => void }) {
-  const { sections: all, primary, empty } = useAttachEmotes(group);
+  const loaded = useEmoteSections(group);
+  const primary = useMyEmoteGroup();
+  const loading = loaded === null;
   const cols = emoteColumns(useIsMobile());
   const [query, setQuery] = useState('');
   const [lit, setLit] = useState(0);
   const box = useRef<HTMLDivElement | null>(null);
   const search = useRef<HTMLInputElement | null>(null);
+  const all = useMemo(() => filterSections(loaded ?? NO_SECTIONS, ''), [loaded]);
   const sections = useMemo(() => filterSections(all, query), [all, query]);
   const flat = sections.flatMap((s) => s.emotes);
   const starts = sections.map((_, i) => sections.slice(0, i).reduce((n, s) => n + s.emotes.length, 0));
@@ -401,7 +402,14 @@ export function EmotesView({ id, composer, group, onDone }: { id: string; compos
   }
 
   return (
-    <div id={`${id}-emotes-view`} role="group" aria-label="emotes" data-attach-state={flat.length > 0 ? 'picked' : 'empty'} className="flex min-h-0 flex-1 flex-col">
+    <div
+      id={`${id}-emotes-view`}
+      role="group"
+      aria-label="emotes"
+      aria-busy={loading || undefined}
+      data-attach-state={loading ? 'loading' : flat.length > 0 ? 'picked' : 'empty'}
+      className="flex min-h-0 flex-1 flex-col"
+    >
       <SearchInput
         ref={search}
         id={`${id}-emotes-search`}
@@ -427,13 +435,20 @@ export function EmotesView({ id, composer, group, onDone }: { id: string; compos
         className="mx-2 mb-1 mt-0.5 shrink-0"
       />
       <div id={`${id}-emotes`} ref={box} onKeyDown={gridKeys} className="relative min-h-0 flex-1 overflow-y-auto px-2 pb-2">
+        {loading && (
+          <div id={`${id}-emotes-loading`} className={cn(EMOTE_GRID, 'pt-7')}>
+            {Array.from({ length: cols * SKELETON_ROWS }, (_, i) => (
+              <Bone key={i} className="aspect-square rounded-emote" />
+            ))}
+          </div>
+        )}
         {sections.map((section, si) => {
-          const badge = section.emotes[0]?.badge;
+          const badge = section.badge;
           return (
             <div key={section.group} data-emote-group={section.group}>
-              <p className="sticky top-0 flex h-7 items-center gap-1.5 bg-backgroundSecondary text-xs font-semibold text-textTertiary">
-                <GroupMark name={section.group} color={badge?.color ?? 'currentColor'} icon={badge?.icon} className="h-4 w-4 rounded-avatar" />
-                <span className="truncate">{section.group}</span>
+              <p data-emote-group-head="" className="sticky top-0 flex h-7 items-center gap-1.5 bg-backgroundSecondary text-xs font-semibold text-textTertiary">
+                <GroupMark name={section.group} color={badge?.color ?? GROUP_COLOR} icon={badge?.icon} className="h-4 w-4 rounded-avatar" />
+                <span className="truncate">{badge?.title || section.group}</span>
                 {section.group === primary && (
                   <span data-emote-primary="" className="ml-auto flex shrink-0 items-center gap-[3px] text-[10px]">
                     <RiStarFill aria-hidden size={11} />
@@ -441,7 +456,7 @@ export function EmotesView({ id, composer, group, onDone }: { id: string; compos
                   </span>
                 )}
               </p>
-              <div className="grid grid-cols-7 gap-0.5 max-md:grid-cols-8">
+              <div className={EMOTE_GRID}>
                 {section.emotes.map((emote, ei) => {
                   const i = (starts[si] ?? 0) + ei;
                   return (
@@ -471,9 +486,9 @@ export function EmotesView({ id, composer, group, onDone }: { id: string; compos
             <p>no emotes found</p>
           </div>
         )}
-        {all.length === 0 && (
+        {!loading && all.length === 0 && (
           <p id={`${id}-emotes-empty`} className="flex h-full items-center justify-center px-1 text-center text-sm text-textTertiary">
-            {empty}
+            {emotePickerEmpty(primary)}
           </p>
         )}
       </div>
