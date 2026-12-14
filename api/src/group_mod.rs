@@ -166,7 +166,7 @@ async fn need_owner(s: &AppState, who: uuid::Uuid, group: &str) -> Result<(), Ap
     }
 }
 
-fn login() -> ApiError {
+pub(crate) fn login() -> ApiError {
     ApiError::new(StatusCode::UNAUTHORIZED, "not logged in")
 }
 
@@ -553,7 +553,7 @@ fn seated_by_channel(fields: &std::collections::HashMap<String, String>, seen: &
     Value::Object(out)
 }
 
-async fn need(s: &AppState, who: uuid::Uuid, group: &str, bit: i32) -> Result<(), ApiError> {
+pub(crate) async fn need(s: &AppState, who: uuid::Uuid, group: &str, bit: i32) -> Result<(), ApiError> {
     if allows(s, who, group, bit).await? {
         Ok(())
     } else {
@@ -1325,23 +1325,36 @@ async fn timeout(State(s): State<AppState>, Path(group): Path<String>, Me(me): M
         return Err(ApiError::new(StatusCode::FORBIDDEN, "an owner is not timed out by a role"));
     }
     let reason = groups::clean_about(&body.reason);
-    sqlx::query("DELETE FROM timeouts WHERE group_name = $1 AND until < now()").bind(&group).execute(&s.db).await?;
+    time_out(&s.db, &s.redis, &group, (user, &name), body.seconds, Some(who.id), &reason).await?;
+    log::info!("{}: timed {name} out of {group} for {}s", who.name, body.seconds);
+    crate::voice::drop_from_voice(&s, &group, user).await;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub(crate) async fn time_out(
+    db: &sqlx::PgPool,
+    redis: &crate::timings::Redis,
+    group: &str,
+    (user, name): (uuid::Uuid, &str),
+    seconds: i64,
+    by: Option<uuid::Uuid>,
+    reason: &str,
+) -> Result<i64, sqlx::Error> {
+    sqlx::query("DELETE FROM timeouts WHERE group_name = $1 AND until < now()").bind(group).execute(db).await?;
     let until: i64 = sqlx::query_scalar(
         "INSERT INTO timeouts (group_name, user_id, until, by_id, reason) VALUES ($1, $2, now() + make_interval(secs => $3), $4, $5)
          ON CONFLICT (group_name, user_id) DO UPDATE SET until = EXCLUDED.until, by_id = EXCLUDED.by_id, reason = EXCLUDED.reason
          RETURNING (EXTRACT(EPOCH FROM until))::bigint",
     )
-    .bind(&group)
+    .bind(group)
     .bind(user)
-    .bind(body.seconds as f64)
-    .bind(who.id)
-    .bind(&reason)
-    .fetch_one(&s.db)
+    .bind(seconds as f64)
+    .bind(by)
+    .bind(reason)
+    .fetch_one(db)
     .await?;
-    log::info!("{}: timed {name} out of {group} for {}s", who.name, body.seconds);
-    groups::tell(&s, &group, "timeout", json!({ "who": name, "until": until })).await;
-    crate::voice::drop_from_voice(&s, &group, user).await;
-    Ok(StatusCode::NO_CONTENT)
+    crate::presence::publish_group(&mut redis.clone(), group, "timeout", &json!({ "who": name, "until": until })).await;
+    Ok(until)
 }
 
 async fn lift_timeout(State(s): State<AppState>, Path((group, name)): Path<(String, String)>, Me(me): Me) -> Result<StatusCode, ApiError> {
@@ -1397,26 +1410,39 @@ async fn ban(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me, b
         return Err(ApiError::new(StatusCode::FORBIDDEN, "a group keeps one owner"));
     }
     let reason = groups::clean_about(&body.reason);
-    drop_roles(&s.db, &group, user).await?;
-    let (_, rotate) = crate::shield_groups::remove(&s.db, user, &group).await?;
-    sqlx::query("DELETE FROM group_join_requests WHERE group_name = $1 AND user_id = $2").bind(&group).bind(user).execute(&s.db).await?;
-    sqlx::query(
-        "INSERT INTO bans (group_name, user_id, by_id, reason) VALUES ($1, $2, $3, $4)
-         ON CONFLICT (group_name, user_id) DO UPDATE SET by_id = $3, reason = $4, banned_at = now()",
-    )
-    .bind(&group)
-    .bind(user)
-    .bind(who.id)
-    .bind(&reason)
-    .execute(&s.db)
-    .await?;
-    let members = groups::member_count(&s.db, &group).await?;
-    groups::tell(&s, &group, "banned", json!({ "who": name, "reason": reason, "members": members })).await;
-    crate::shield_groups::tell_rotate(&s, &group, "ban", rotate).await;
+    put_ban(&s.db, &s.redis, &group, (user, &name), Some(who.id), &reason).await?;
     crate::voice::drop_from_voice(&s, &group, user).await;
     groups::delete_if_empty(&s, &group).await?;
     log::info!("{}: banned {name} from {group}", who.name);
     Ok(StatusCode::NO_CONTENT)
+}
+
+pub(crate) async fn put_ban(
+    db: &sqlx::PgPool,
+    redis: &crate::timings::Redis,
+    group: &str,
+    (user, name): (uuid::Uuid, &str),
+    by: Option<uuid::Uuid>,
+    reason: &str,
+) -> Result<(), sqlx::Error> {
+    drop_roles(db, group, user).await?;
+    let (_, rotate) = crate::shield_groups::remove(db, user, group).await?;
+    sqlx::query("DELETE FROM group_join_requests WHERE group_name = $1 AND user_id = $2").bind(group).bind(user).execute(db).await?;
+    sqlx::query(
+        "INSERT INTO bans (group_name, user_id, by_id, reason) VALUES ($1, $2, $3, $4)
+         ON CONFLICT (group_name, user_id) DO UPDATE SET by_id = $3, reason = $4, banned_at = now()",
+    )
+    .bind(group)
+    .bind(user)
+    .bind(by)
+    .bind(reason)
+    .execute(db)
+    .await?;
+    let members = groups::member_count(db, group).await?;
+    let mut r = redis.clone();
+    crate::presence::publish_group(&mut r, group, "banned", &json!({ "who": name, "reason": reason, "members": members })).await;
+    crate::shield_groups::tell_rotate_on(&mut r, group, "ban", rotate).await;
+    Ok(())
 }
 
 async fn bans_of(db: &sqlx::PgPool, group: &str) -> Result<Vec<Value>, sqlx::Error> {

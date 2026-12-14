@@ -25,6 +25,7 @@ import {
   RiPushpinFill,
   RiPushpinLine,
   RiRefreshLine,
+  RiRobot2Line,
   RiSettings3Line,
   RiShieldCheckLine,
   RiShieldStarLine,
@@ -58,6 +59,7 @@ import {
 import { createPortal } from 'react-dom';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 
+import { AutomodSection } from '@/app/explore/AutomodSection';
 import { EmotesSection } from '@/app/explore/EmotesSection';
 import { type Drill, drillIn, drillOut } from '@/app/explore/role-drill';
 import { NSFW_TIP, nsfwLock, privacyToggle } from '@/app/explore/group-privacy';
@@ -2223,7 +2225,7 @@ interface ManageProps {
   run: Run;
 }
 
-type ManageTab = 'about' | 'channels' | 'roles' | 'emotes' | 'members' | 'requests' | 'invites' | 'timeouts' | 'bans';
+type ManageTab = 'about' | 'channels' | 'roles' | 'emotes' | 'members' | 'requests' | 'invites' | 'timeouts' | 'bans' | 'automod';
 
 const MANAGE_TABS: {
   id: ManageTab;
@@ -2294,6 +2296,13 @@ const MANAGE_TABS: {
     group: 'mod',
     icon: <RiForbidLine aria-hidden size={18} />,
     shown: (room) => room.perms.ban
+  },
+  {
+    id: 'automod',
+    label: 'automod',
+    group: 'mod',
+    icon: <RiRobot2Line aria-hidden size={18} />,
+    shown: (room) => room.perms.kick || room.perms.ban
   }
 ];
 
@@ -2504,6 +2513,7 @@ function ManageDialog({ server, channel, room, me, onClose }: { server: string; 
             {tab === 'invites' && <InvitesSection server={server} run={run} />}
             {tab === 'timeouts' && <TimeoutsSection server={server} room={room} run={run} />}
             {tab === 'bans' && <BansSection server={server} room={room} run={run} />}
+            {tab === 'automod' && <AutomodSection server={server} />}
           </div>
         </div>
       </div>

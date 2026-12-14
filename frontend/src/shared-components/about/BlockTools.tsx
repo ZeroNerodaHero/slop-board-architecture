@@ -1,5 +1,4 @@
 import {
-  RiAddLine,
   RiAlignBottom,
   RiAlignCenter,
   RiAlignLeft,
@@ -9,8 +8,7 @@ import {
   RiDeleteBinLine,
   RiErrorWarningLine,
   RiFileCopyLine,
-  RiImageEditLine,
-  RiSubtractLine
+  RiImageEditLine
 } from '@remixicon/react';
 import { type ChangeEvent, type KeyboardEvent, type ReactNode, useRef, useState } from 'react';
 
@@ -36,6 +34,7 @@ import { INPUT } from '@/shared-components/input';
 import { TextNotice } from '@/shared-components/NoticeDialog';
 import { Segmented } from '@/shared-components/Segmented';
 import { Select } from '@/shared-components/Select';
+import { Stepper } from '@/shared-components/Stepper';
 import { uploadBusy, type UploadState } from '@/infra/upload';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { UploadProgress } from '@/shared-components/UploadProgress';
@@ -43,7 +42,6 @@ import { cn } from '@/utils/cn';
 
 import { ColorPick } from './ColorPick';
 import { ColorPop, popFocusables } from './ColorPop';
-import { canLess, canMore, clampStep, stepTo } from './step';
 
 export const TOOL =
   'flex size-7 max-md:size-11 items-center justify-center rounded-control border border-primaryStroke bg-backgroundSecondary text-textSecondary transition-colors hover:border-primaryBlue hover:text-textPrimary disabled:opacity-40 disabled:hover:border-primaryStroke';
@@ -80,82 +78,8 @@ const VALIGN_ICON: Record<AboutBlock['valign'], ReactNode> = {
   bottom: <RiAlignBottom size={15} aria-hidden />
 };
 const TILE = 'relative size-3.5 shrink-0 overflow-hidden rounded-[min(var(--r-control),3px)] max-md:size-4';
-const STEP =
-  'flex w-7 shrink-0 items-center justify-center rounded-control text-textSecondary outline-none transition-colors hover:text-textPrimary focus-visible:text-primaryBlue active:scale-[0.97] disabled:opacity-40 disabled:hover:text-textSecondary max-md:w-10';
-
 export type Upload = (kind: FileKind, file: File, key?: string) => Promise<number | null>;
 export type Size = { w: number; h: number; maxW: number; maxH: number };
-
-function Stepper({
-  id,
-  word,
-  value,
-  max,
-  onChange,
-  min = 1,
-  step = 1,
-  disabled = false
-}: {
-  id: string;
-  word: string;
-  value: number;
-  max: number;
-  onChange: (n: number) => void;
-  min?: number;
-  step?: number;
-  disabled?: boolean;
-}) {
-  const set = (n: number) => onChange(clampStep(n, max, min));
-  const onKeyDown = (e: KeyboardEvent<HTMLSpanElement>) => {
-    if (disabled) return;
-    const next = stepTo(e.key, value, max, min, step);
-    if (next === null) return;
-    e.preventDefault();
-    if (next !== value) onChange(next);
-  };
-  return (
-    <div className="flex h-7 shrink-0 items-stretch rounded-control border border-primaryStroke bg-backgroundSecondary max-md:h-10">
-      <Tooltip content={`less ${word}`}>
-        <button
-          id={`${id}-less`}
-          type="button"
-          aria-label={`less ${word}`}
-          disabled={disabled || !canLess(value, min)}
-          onClick={() => set(value - step)}
-          className={STEP}
-        >
-          <RiSubtractLine size={14} aria-hidden />
-        </button>
-      </Tooltip>
-      <span
-        id={id}
-        role="spinbutton"
-        tabIndex={disabled ? -1 : 0}
-        aria-label={word}
-        aria-valuenow={value}
-        aria-valuemin={min}
-        aria-valuemax={max}
-        aria-disabled={disabled || undefined}
-        onKeyDown={onKeyDown}
-        className="flex min-w-6 items-center justify-center text-sm tabular-nums text-textPrimary outline-none focus-visible:text-primaryBlue"
-      >
-        {value}
-      </span>
-      <Tooltip content={`more ${word}`}>
-        <button
-          id={`${id}-more`}
-          type="button"
-          aria-label={`more ${word}`}
-          disabled={disabled || !canMore(value, max)}
-          onClick={() => set(value + step)}
-          className={STEP}
-        >
-          <RiAddLine size={14} aria-hidden />
-        </button>
-      </Tooltip>
-    </div>
-  );
-}
 
 function PadBox({ id, b, disabled, onPatch }: { id: (part: string) => string; b: AboutBlock; disabled: boolean; onPatch: (part: Partial<AboutBlock>) => void }) {
   return (
