@@ -1,9 +1,10 @@
 import { RiArrowLeftLine, RiArrowLeftSLine, RiHome5Line } from '@remixicon/react';
-import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type MouseEvent, type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 
 import { callBarSlotAtom } from '@/infra/atoms/voice-pip-atoms';
 import { useIsMobile } from '@/infra/mobile';
+import { useBackTarget } from '@/infra/watch-origin';
 import { store } from '@/infra/store';
 import { buttonClassName } from '@/shared-components/Button';
 import { NotificationsBell } from '@/shared-components/NotificationsBell';
@@ -32,11 +33,35 @@ interface PageFrameProps {
 }
 
 export function HomeLink({ reload = false, square = false, className }: { reload?: boolean; square?: boolean; className?: string }) {
+  return reload ? <HomeAnchor to="/" label="home" reload square={square} className={className} /> : <BackLink square={square} className={className} />;
+}
+
+function BackLink({ square, className }: { square: boolean; className?: string }) {
+  const back = useBackTarget();
+  return <HomeAnchor to={back.to} label={back.label} onClick={back.onClick} square={square} className={className} />;
+}
+
+function HomeAnchor({
+  to,
+  label,
+  reload = false,
+  onClick,
+  square,
+  className
+}: {
+  to: string;
+  label: string;
+  reload?: boolean;
+  onClick?: (e: MouseEvent<HTMLAnchorElement>) => void;
+  square: boolean;
+  className?: string;
+}) {
   return (
     <Link
       id="home"
-      to="/"
-      aria-label="home"
+      to={to}
+      aria-label={label}
+      onClick={onClick}
       reloadDocument={reload || undefined}
       data-prefetch={reload ? 'off' : undefined}
       className={buttonClassName('secondary', cn('shrink-0 gap-1 text-sm', square ? 'h-10 w-10 p-0' : 'px-3 py-1.5', className))}
@@ -47,11 +72,13 @@ export function HomeLink({ reload = false, square = false, className }: { reload
 }
 
 function MobileHomeLink({ caret = false }: { caret?: boolean }) {
+  const back = useBackTarget();
   return (
     <Link
       id="home"
-      to="/"
-      aria-label="home"
+      to={back.to}
+      aria-label={back.label}
+      onClick={back.onClick}
       className="flex h-11 w-11 shrink-0 items-center justify-center rounded-control border border-transparent text-textSecondary focus-visible:border-primaryBlue focus-visible:outline-none"
     >
       {caret ? <RiArrowLeftSLine aria-hidden size={24} /> : <RiHome5Line aria-hidden size={22} />}
@@ -108,7 +135,7 @@ function TopActions({ bell = true, home = false }: { bell?: boolean; home?: bool
 const SHELL = 'mx-auto w-full max-w-[1600px] px-6 pb-10 max-md:px-4';
 const SHELL_ROW = 'sticky top-[var(--banner-h,0px)] z-30 flex h-16 items-center gap-4 bg-background py-3';
 const SHELL_LINE =
-  "after:absolute after:inset-x-0 after:bottom-0 after:h-px after:bg-primaryStroke bubble:after:content-none bubble:before:absolute bubble:before:-inset-x-3 bubble:before:bottom-0 bubble:before:top-2 bubble:before:-z-10 bubble:before:rounded-panel bubble:before:bg-backgroundSecondary";
+  'after:absolute after:inset-x-0 after:bottom-0 after:h-px after:bg-primaryStroke bubble:after:content-none bubble:before:absolute bubble:before:-inset-x-3 bubble:before:bottom-0 bubble:before:top-2 bubble:before:-z-10 bubble:before:rounded-panel bubble:before:bg-backgroundSecondary';
 
 function ShellRow({ headerRef, className, start, end }: { headerRef: RefObject<HTMLElement | null>; className?: string; start?: ReactNode; end?: ReactNode }) {
   return (
