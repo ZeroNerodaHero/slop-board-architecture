@@ -910,7 +910,7 @@ function RoomSkeleton() {
         <Bone className="h-6 w-56 max-w-full" />
         <Bone className="h-4 w-80 max-w-full" />
       </div>
-      <div className={cn(ROOM_GRID, roomColumns(membersOpen), 'max-md:gap-4')}>
+      <div data-landing="skeleton" className={cn(ROOM_GRID, roomColumns(membersOpen), 'max-md:gap-4')}>
         <div className={cn('flex flex-col rounded-panel border border-primaryStroke bg-backgroundSecondary p-1 bubble:border-transparent', STACKED_SNAP)}>
           <div className="flex h-6 items-center px-2">
             <Bone className="h-3 w-24" />
@@ -1463,7 +1463,7 @@ export function ServerPage({ server }: { server: string }) {
           <DropSinkContext.Provider value={offerDrop}>
             <div id="group-drop" className="contents" {...groupDrop.handlers}>
               {!mobile && groupHead}
-              <div id="group-room" className={cn('relative', ROOM_GRID, roomColumns(membersOpen), mobile && 'flex min-h-0 flex-1 flex-col items-stretch')}>
+              <div id="group-room" data-landing="room" className={cn('relative', ROOM_GRID, roomColumns(membersOpen), mobile && 'flex min-h-0 flex-1 flex-col items-stretch')}>
                 {!mobile && (
                   <div className={cn('flex min-w-0 flex-col gap-3', STACKED_SNAP)}>
                     {channelList}

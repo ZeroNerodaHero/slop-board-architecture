@@ -3,11 +3,16 @@ import { type Location, useLocation } from 'react-router-dom';
 
 type Action = 'POP' | 'PUSH' | 'REPLACE';
 type Routed = { state: { location: Location; historyAction: Action }; subscribe: (fn: (state: { location: Location; historyAction: Action }) => void) => unknown };
+export type Landing = number | 'mark';
 
 const KEY = 'scroll-tops';
 const KEEP = 50;
 const TRIES = 60;
+const SETTLE_TRIES = 240;
+const STEADY = 10;
 const STOP = ['wheel', 'touchstart', 'keydown', 'pointerdown'] as const;
+const LANDING = 'data-landing';
+const LANDED = 'room';
 
 function load(): Map<string, number> {
   try {
@@ -21,7 +26,7 @@ function load(): Map<string, number> {
 
 const tops = load();
 let last: Location | null = null;
-let wanted: { key: string; y: number } | null = null;
+let wanted: { key: string; to: Landing } | null = null;
 let chase = 0;
 let quit = () => {};
 
@@ -37,11 +42,25 @@ export function pageOf(path: string): string {
   return /^\/groups\/[^/]+/.exec(path)?.[0] ?? path;
 }
 
-export function topFor(prev: Location | null, next: Location, action: Action, saved: (key: string) => number | undefined): number | null {
+export function freshTop(path: string): Landing {
+  return pageOf(path).startsWith('/groups/') ? 'mark' : 0;
+}
+
+export function topFor(prev: Location | null, next: Location, action: Action, saved: (key: string) => number | undefined): Landing | null {
   if (next.hash) return null;
-  if (!prev) return saved(next.key) ?? null;
-  if (action === 'REPLACE' || pageOf(prev.pathname) === pageOf(next.pathname)) return null;
-  return action === 'POP' ? (saved(next.key) ?? 0) : 0;
+  if (prev && (action === 'REPLACE' || pageOf(prev.pathname) === pageOf(next.pathname))) return null;
+  if (!prev || action === 'POP') return saved(next.key) ?? freshTop(next.pathname);
+  return freshTop(next.pathname);
+}
+
+export function markTop(): { y: number; final: boolean } | null {
+  const mark = document.querySelector<HTMLElement>('[' + LANDING + ']');
+  if (!mark) return null;
+  const root = getComputedStyle(document.documentElement);
+  const under = (parseFloat(root.scrollPaddingTop) || 0) + (parseFloat(getComputedStyle(mark).scrollMarginTop) || 0);
+  const room = document.documentElement.scrollHeight - window.innerHeight;
+  const y = Math.max(0, Math.min(room, Math.round(mark.getBoundingClientRect().top + window.scrollY - under)));
+  return { y, final: mark.getAttribute(LANDING) === LANDED };
 }
 
 function keep(): void {
@@ -53,17 +72,18 @@ function keep(): void {
 
 export function noteScroll(next: Location, action: Action): void {
   if (last && last.key !== next.key) keep();
-  const y = topFor(last, next, action, (key) => tops.get(key));
+  const to = topFor(last, next, action, (key) => tops.get(key));
   last = next;
-  wanted = y === null ? null : { key: next.key, y };
+  wanted = to === null ? null : { key: next.key, to };
 }
 
-export function landScroll(key: string): void {
+export function landScroll(key: string, find: () => { y: number; final: boolean } | null = markTop): void {
   if (wanted?.key !== key) return;
-  const { y } = wanted;
+  const { to } = wanted;
   wanted = null;
   quit();
-  let tries = TRIES;
+  let tries = to === 'mark' ? SETTLE_TRIES : TRIES;
+  let steady = 0;
   const stop = () => {
     cancelAnimationFrame(chase);
     for (const name of STOP) window.removeEventListener(name, stop, true);
@@ -72,9 +92,16 @@ export function landScroll(key: string): void {
   quit = stop;
   for (const name of STOP) window.addEventListener(name, stop, { capture: true, passive: true });
   const step = () => {
-    window.scrollTo({ top: y, behavior: 'instant' });
-    if (Math.abs(window.scrollY - y) < 1 || --tries <= 0) stop();
-    else chase = requestAnimationFrame(step);
+    const spot = to === 'mark' ? find() : { y: to, final: true };
+    if (spot) {
+      if (Math.abs(window.scrollY - spot.y) >= 1) window.scrollTo({ top: spot.y, behavior: 'instant' });
+      const there = Math.abs(window.scrollY - spot.y) < 1;
+      steady = there && spot.final ? steady + 1 : 0;
+      if (to !== 'mark' && there) return stop();
+      if (steady >= STEADY) return stop();
+    }
+    if (--tries <= 0) return stop();
+    chase = requestAnimationFrame(step);
   };
   step();
 }
