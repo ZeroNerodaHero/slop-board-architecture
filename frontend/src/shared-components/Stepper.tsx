@@ -2,11 +2,12 @@ import { RiAddLine, RiSubtractLine } from '@remixicon/react';
 import type { KeyboardEvent } from 'react';
 
 import { canLess, canMore, clampStep, stepTo } from '@/shared-components/about/step';
+import { useGroupDisabled } from '@/shared-components/group-disabled';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
 const STEP =
-  'flex w-7 shrink-0 items-center justify-center rounded-control text-textSecondary outline-none transition-colors hover:text-textPrimary focus-visible:text-primaryBlue active:scale-[0.97] disabled:opacity-40 disabled:hover:text-textSecondary max-md:w-10';
+  'flex w-7 shrink-0 items-center justify-center rounded-control text-textSecondary outline-none transition-colors hover:text-textPrimary focus-visible:text-primaryBlue active:scale-[0.97] disabled:hover:text-textSecondary max-md:w-10';
 
 export function Stepper({
   id,
@@ -18,6 +19,7 @@ export function Stepper({
   step = 1,
   disabled = false,
   show,
+  keys,
   className
 }: {
   id: string;
@@ -29,8 +31,10 @@ export function Stepper({
   step?: number;
   disabled?: boolean;
   show?: (n: number) => string;
+  keys?: [string, string];
   className?: string;
 }) {
+  const grouped = useGroupDisabled();
   const set = (n: number) => onChange(clampStep(n, max, min));
   const onKeyDown = (e: KeyboardEvent<HTMLSpanElement>) => {
     if (disabled) return;
@@ -40,10 +44,10 @@ export function Stepper({
     if (next !== value) onChange(next);
   };
   const shown = show?.(value);
-  const stepButton = cn(STEP, disabled && 'cursor-not-allowed active:scale-100');
+  const stepButton = cn(STEP, !grouped && 'disabled:opacity-40', disabled && 'cursor-not-allowed active:scale-100');
   return (
     <div className={cn('flex h-7 shrink-0 items-stretch rounded-control border border-primaryStroke bg-backgroundSecondary max-md:h-10', className)}>
-      <Tooltip content={`less ${word}`}>
+      <Tooltip content={keys ? `less ${word} ${keys[0]}` : `less ${word}`}>
         <button
           id={`${id}-less`}
           type="button"
@@ -73,7 +77,7 @@ export function Stepper({
       >
         {shown ?? value}
       </span>
-      <Tooltip content={`more ${word}`}>
+      <Tooltip content={keys ? `more ${word} ${keys[1]}` : `more ${word}`}>
         <button
           id={`${id}-more`}
           type="button"

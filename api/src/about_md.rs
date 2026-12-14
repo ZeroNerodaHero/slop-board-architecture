@@ -1,4 +1,4 @@
-use crate::about_page::{decode_entities, http_url, sanitize_html};
+use crate::about_page::{decode_entities, http_url, sanitize_html, size_of, SIZES};
 
 pub(crate) fn render(md: &str) -> String {
     if md.trim().is_empty() {
@@ -188,8 +188,74 @@ fn word_char(c: Option<char>) -> bool {
     c.is_some_and(|c| c.is_alphanumeric())
 }
 
+fn star_run(s: &str, i: usize) -> usize {
+    s[i..].bytes().take_while(|b| *b == b'*').count()
+}
+
+fn star_close(s: &str, from: usize, strong: bool) -> Option<(usize, bool)> {
+    let bytes = s.as_bytes();
+    let mut i = from;
+    let mut other = false;
+    while i < s.len() {
+        if bytes[i] == b'\\' {
+            i += 1;
+            if i < s.len() {
+                i += s[i..].chars().next().map_or(1, char::len_utf8);
+            }
+            continue;
+        }
+        if bytes[i] != b'*' {
+            i += s[i..].chars().next().map_or(1, char::len_utf8);
+            continue;
+        }
+        let n = star_run(s, i);
+        if n >= 3 {
+            return Some((if other { i + if strong { 1 } else { 2 } } else { i }, true));
+        }
+        if n == if strong { 2 } else { 1 } {
+            return Some((i, !other));
+        }
+        other = !other;
+        i += n;
+    }
+    None
+}
+
+fn star_span(s: &str, i: usize, strong: bool, links: bool) -> Option<(String, usize, bool)> {
+    let len = if strong { 2 } else { 1 };
+    let start = i + len;
+    let (end, even) = star_close(s, start, strong)?;
+    let inner = &s[start..end];
+    let first = inner.chars().next()?;
+    let last = inner.chars().next_back()?;
+    if first.is_whitespace() || last.is_whitespace() {
+        return None;
+    }
+    let tag = if strong { "strong" } else { "em" };
+    Some((format!("<{tag}>{}</{tag}>", inline(inner, links)), end + len, even))
+}
+
+fn stars(s: &str, i: usize, links: bool) -> Option<(String, usize)> {
+    let n = star_run(s, i);
+    let order: &[bool] = if n >= 3 { &[true, false] } else if n == 2 { &[true] } else { &[false] };
+    let mut pick = None;
+    for &strong in order {
+        let hit = star_span(s, i, strong, links);
+        if let Some((html, next, true)) = hit {
+            return Some((html, next));
+        }
+        if pick.is_none() {
+            pick = hit;
+        }
+    }
+    pick.map(|(html, next, _)| (html, next))
+}
+
 fn emphasis(s: &str, i: usize, links: bool) -> Option<(String, usize)> {
-    for (mark, tag) in [("**", "strong"), ("__", "u"), ("~~", "s"), ("*", "em"), ("_", "em")] {
+    if s[i..].starts_with('*') {
+        return stars(s, i, links);
+    }
+    for (mark, tag) in [("__", "u"), ("~~", "s"), ("_", "em")] {
         if !s[i..].starts_with(mark) {
             continue;
         }
@@ -214,6 +280,38 @@ fn emphasis(s: &str, i: usize, links: bool) -> Option<(String, usize)> {
         return Some((format!("<{tag}>{}</{tag}>", inline(inner, links)), after));
     }
     None
+}
+
+fn size_head(s: &str) -> Option<&'static str> {
+    SIZES.iter().copied().find(|size| s.strip_prefix(size).is_some_and(|rest| rest.starts_with('|')))
+}
+
+fn brace_close(s: &str, from: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut chars = s[from..].char_indices();
+    while let Some((at, c)) = chars.next() {
+        match c {
+            '\\' => {
+                chars.next();
+            }
+            '{' => depth += 1,
+            '}' if depth == 0 => return Some(from + at),
+            '}' => depth -= 1,
+            _ => {}
+        }
+    }
+    None
+}
+
+fn sized(s: &str, i: usize, links: bool) -> Option<(String, usize)> {
+    let size = size_head(&s[i + 1..])?;
+    let start = i + 1 + size.len() + 1;
+    let end = brace_close(s, start)?;
+    let inner = &s[start..end];
+    if inner.trim().is_empty() {
+        return None;
+    }
+    Some((format!("<span data-size=\"{size}\">{}</span>", inline(inner, links)), end + 1))
 }
 
 fn bracket_link(s: &str, i: usize, links: bool) -> Option<(String, usize)> {
@@ -282,6 +380,13 @@ pub(crate) fn inline(s: &str, links: bool) -> String {
                 continue;
             }
         }
+        if c == '{' {
+            if let Some((html, next)) = sized(s, i, links) {
+                out.push_str(&html);
+                i = next;
+                continue;
+            }
+        }
         if c == '*' || c == '_' || c == '~' {
             if let Some((html, next)) = emphasis(s, i, links) {
                 out.push_str(&html);
@@ -304,8 +409,8 @@ pub(crate) fn inline(s: &str, links: bool) -> String {
 
 pub(crate) fn escape_md(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        if matches!(c, '\\' | '*' | '_' | '~' | '[' | ']') {
+    for (at, c) in text.char_indices() {
+        if matches!(c, '\\' | '*' | '_' | '~' | '[' | ']') || (c == '{' && size_head(&text[at + 1..]).is_some()) {
             out.push('\\');
         }
         out.push(c);
@@ -317,12 +422,14 @@ pub(crate) fn html_to_md(html: &str) -> String {
     let mut out = String::new();
     let mut lists: Vec<(bool, usize)> = Vec::new();
     let mut links: Vec<Option<String>> = Vec::new();
+    let mut sizes: Vec<bool> = Vec::new();
     let mut i = 0;
     let bytes = html.as_bytes();
     while i < html.len() {
         if bytes[i] != b'<' {
             let end = html[i..].find('<').map_or(html.len(), |n| i + n);
-            out.push_str(&escape_md(&decode_entities(&html[i..end])));
+            let text = escape_md(&decode_entities(&html[i..end]));
+            out.push_str(&if sizes.contains(&true) { text.replace('}', "\\}") } else { text });
             i = end;
             continue;
         }
@@ -387,7 +494,22 @@ pub(crate) fn html_to_md(html: &str) -> String {
             "b" | "strong" => out.push_str("**"),
             "i" | "em" => out.push('*'),
             "u" => out.push_str("__"),
-            "s" => out.push_str("~~"),
+            "s" | "strike" | "del" => out.push_str("~~"),
+            "span" => {
+                if close {
+                    if sizes.pop() == Some(true) {
+                        out.push('}');
+                    }
+                } else if !attrs.trim_end().ends_with('/') {
+                    let size = size_of(attrs);
+                    if let Some(size) = size {
+                        out.push('{');
+                        out.push_str(size);
+                        out.push('|');
+                    }
+                    sizes.push(size.is_some());
+                }
+            }
             "a" => {
                 if close {
                     if let Some(Some(href)) = links.pop() {
@@ -477,5 +599,96 @@ mod tests {
         assert_eq!(html_to_md("<p>one<br>two</p>"), "one\ntwo");
         assert_eq!(render(&html_to_md("<h3>rules</h3><ol><li>be nice</li></ol>")), "<h3>rules</h3><ol><li>be nice</li></ol>");
         assert_eq!(text_to_md("1. be nice\n\n\n2. *no*"), "1. be nice\n\n2. \\*no\\*");
+    }
+
+    #[test]
+    fn about_sizes_render_as_whitelisted_spans() {
+        assert_eq!(render("{lg|big} and {xs|tiny}"), "<p><span data-size=\"lg\">big</span> and <span data-size=\"xs\">tiny</span></p>");
+        assert_eq!(render("**{2xl|loud}**"), "<p><strong><span data-size=\"2xl\">loud</span></strong></p>");
+        assert_eq!(render("{xl|**bold** *it* ~~gone~~}"), "<p><span data-size=\"xl\"><strong>bold</strong> <em>it</em> <s>gone</s></span></p>");
+        assert_eq!(render("{sm|a \\} b}"), "<p><span data-size=\"sm\">a } b</span></p>");
+        assert_eq!(render("{huge|no} {lg|} {lg|open"), "<p>{huge|no} {lg|} {lg|open</p>");
+        assert_eq!(render("\\{lg|literal}"), "<p>{lg|literal}</p>");
+        assert_eq!(render("{lg|<b onclick=x>}"), "<p><span data-size=\"lg\">&lt;b onclick=x&gt;</span></p>");
+        assert_eq!(render("plain words"), "<p>plain words</p>");
+        assert_eq!(render("**just bold**"), "<p><strong>just bold</strong></p>");
+    }
+
+    #[test]
+    fn about_sizes_come_back_from_html() {
+        let md = "{lg|big} **{sm|small bold}** *it* ~~gone~~";
+        let html = render(md);
+        assert_eq!(html_to_md(&html), md);
+        assert_eq!(render(&html_to_md(&html)), html);
+        assert_eq!(html_to_md("<span data-size=\"huge\" style=\"x\">a</span><span>b</span>"), "ab");
+        assert_eq!(html_to_md("<p>{lg|typed}</p>"), "\\{lg|typed}");
+        assert_eq!(render(&html_to_md("<p>{lg|typed}</p>")), "<p>{lg|typed}</p>");
+        assert_eq!(html_to_md("<p>{a} b</p>"), "{a} b");
+        assert_eq!(html_to_md("<span data-size=\"sm\">a } b</span>"), "{sm|a \\} b}");
+        assert_eq!(render(&html_to_md("<span data-size=\"sm\">a } b</span>")), "<p><span data-size=\"sm\">a } b</span></p>");
+    }
+
+    #[test]
+    fn about_mixed_marks_render_without_stray_stars() {
+        let cases = [
+            ("***x***", "<p><strong><em>x</em></strong></p>"),
+            ("***~~x~~***", "<p><strong><em><s>x</s></em></strong></p>"),
+            ("{lg|***x***}", "<p><span data-size=\"lg\"><strong><em>x</em></strong></span></p>"),
+            ("***x** y*", "<p><em><strong>x</strong> y</em></p>"),
+            ("***x* y**", "<p><strong><em>x</em> y</strong></p>"),
+            ("gu**es***s*", "<p>gu<strong>es</strong><em>s</em></p>"),
+            ("gu*es***s**", "<p>gu<em>es</em><strong>s</strong></p>"),
+            ("**ab*c***", "<p><strong>ab<em>c</em></strong></p>"),
+            ("*a**b***c", "<p><em>a<strong>b</strong></em>c</p>"),
+        ];
+        for (md, html) in cases {
+            assert_eq!(render(md), html, "{md}");
+        }
+    }
+
+    #[test]
+    fn about_legacy_marks_render_as_before() {
+        let cases = [
+            ("plain", "<p>plain</p>"),
+            ("**bold**", "<p><strong>bold</strong></p>"),
+            ("*it*", "<p><em>it</em></p>"),
+            ("_it_", "<p><em>it</em></p>"),
+            ("snake_case_words", "<p>snake_case_words</p>"),
+            ("2*3*4", "<p>2<em>3</em>4</p>"),
+            ("2 * 3 * 4", "<p>2 * 3 * 4</p>"),
+            ("**a*b**", "<p><strong>a*b</strong></p>"),
+            ("*a **b** c*", "<p><em>a <strong>b</strong> c</em></p>"),
+        ];
+        for (md, html) in cases {
+            assert_eq!(render(md), html, "{md}");
+        }
+    }
+
+    #[test]
+    fn about_mixed_editor_marks_round_trip() {
+        let cases = [
+            ("<b><i>x</i></b>", "<strong><em>x</em></strong>"),
+            ("<i><b>x</b></i>", "<strong><em>x</em></strong>"),
+            ("<b><i><strike>guess</strike></i></b>", "<strong><em><s>guess</s></em></strong>"),
+            ("gu<b>ess</b>", "gu<strong>ess</strong>"),
+            ("g<b>u</b><i>e</i>ss", "g<strong>u</strong><em>e</em>ss"),
+            ("g<i>u</i><b>e</b>ss", "g<em>u</em><strong>e</strong>ss"),
+            ("<b>ab<i>c</i></b>", "<strong>ab<em>c</em></strong>"),
+            ("<i>a<b>b</b></i>c", "<em>a<strong>b</strong></em>c"),
+            ("g<b>u<i>e<strike>s</strike></i></b>s", "g<strong>u<em>e<s>s</s></em></strong>s"),
+            ("g<strike>u<b>e</b></strike><i>ss</i>", "g<s>u<strong>e</strong></s><em>ss</em>"),
+        ];
+        for (html, want) in cases {
+            let md = html_to_md(&format!("<p>{html}</p>"));
+            assert_eq!(render(&md), format!("<p>{want}</p>"), "{md}");
+        }
+    }
+
+    #[test]
+    fn about_sizes_cap_the_spans_per_block() {
+        let md = "{lg|w} ".repeat(250);
+        let html = render(&md);
+        assert_eq!(html.matches("<span").count(), crate::about_page::SPAN_MAX);
+        assert_eq!(html.matches('w').count(), 250);
     }
 }

@@ -9,6 +9,7 @@ export type SeedDeps = {
   keep: (keys: Derived, accountId: string, createdMs: number, seed: Uint8Array) => Promise<SelfRecord>;
   ready: (record: SelfRecord) => Promise<void>;
   now: () => number;
+  done?: (seed: Uint8Array, accountId: string, kid: string) => Promise<unknown>;
 };
 
 export type SeedResult = 'ok' | 'bad' | 'mismatch';
@@ -26,6 +27,7 @@ export const useSeedWith = async (deps: SeedDeps, seed: Uint8Array, expectKid: s
     }
     const record = await deps.keep(keys, myId, plan.createdMs, seed);
     await deps.ready(record);
+    await deps.done?.(seed, myId, kid).catch(() => undefined);
     return { result: 'ok', key };
   } finally {
     keys.xsk.fill(0);

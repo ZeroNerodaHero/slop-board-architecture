@@ -240,7 +240,8 @@ export function BlockSettings({
   size,
   onDuplicate,
   onPicture,
-  onRemove
+  onRemove,
+  format
 }: {
   block: AboutBlock;
   name: string;
@@ -251,6 +252,7 @@ export function BlockSettings({
   onDuplicate: () => void;
   onPicture: () => void;
   onRemove: () => void;
+  format?: ReactNode;
 }) {
   const [busy, setBusy] = useState('');
   const [failed, setFailed] = useState('');
@@ -381,6 +383,7 @@ export function BlockSettings({
           />
         </ColorPop>
       )}
+      {format}
       <Select
         id={id('font')}
         label="font"

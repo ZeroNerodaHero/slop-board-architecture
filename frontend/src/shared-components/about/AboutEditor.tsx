@@ -1435,10 +1435,20 @@ export function AboutEditor({
   const tool = !bar ? TOOL : bar.compact ? cn(TOOL, 'shrink-0 bubble:size-10') : cn(TOOL, 'aspect-square h-auto w-auto shrink-0');
   const act = inBar ? 'h-auto shrink-0 px-3 py-0 text-xs' : 'px-2.5 py-1 text-xs max-md:min-h-0';
   const zoomWord = zoom ? 'fit to screen' : 'zoom in';
-  const lean = bar?.compact ? cn(tool, 'w-10 max-md:w-10') : tool;
+  const lean = bar?.compact ? cn(tool, 'w-9 max-md:w-9 bubble:size-9') : tool;
   const tools = (
     <>
-      <AboutSettings cols={cols} tool={bar ? lean : undefined} onDensity={pickDensity} presets={presets} onLoadPreset={loadPreset} onClearPreset={clearPreset} />
+      <AboutSettings
+        cols={cols}
+        tool={bar ? lean : undefined}
+        onDensity={pickDensity}
+        presets={presets}
+        onLoadPreset={loadPreset}
+        onSavePreset={savePreset}
+        onClearPreset={clearPreset}
+        name={name}
+        meta={meta}
+      />
       <Tooltip content="remove all blocks">
         <button
           id="about-remove-all"
@@ -1504,9 +1514,8 @@ export function AboutEditor({
       discard
     </Button>
   );
-  const doneHeight = bar?.compact ? 'h-11 bubble:h-10 bubble:min-h-10' : inBar ? 'h-8' : 'max-md:min-h-0';
   const doneButton = (
-    <SplitPublish id="about-save-preset" slots={presets} onSave={savePreset} height={doneHeight}>
+    <SplitPublish id="about-save-preset" slots={presets} onSave={savePreset} name={name} meta={meta} compact={bar?.compact}>
       <button
         id="about-done"
         type="button"

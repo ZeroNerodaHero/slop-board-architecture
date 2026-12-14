@@ -19,10 +19,21 @@ test('the filter is a mod tab for anyone who kicks or bans', () => {
 });
 
 test('the api speaks the automod routes', () => {
-  for (const name of ['groupAutomod', 'putGroupAutomod', 'addBannedWord', 'setBannedWordWhole', 'removeBannedWord']) {
+  for (const name of ['groupAutomod', 'putGroupAutomod', 'bannedWords', 'addBannedWord', 'removeBannedWord']) {
     assert.match(api, new RegExp(`\\b${name}: `), name);
   }
   assert.match(api, /\/automod\/words\/\$\{encodeURIComponent\(normalized\)\}/);
+  assert.match(api, /addBannedWord: \(group: string, word: string\) =>/);
+  assert.match(
+    api,
+    /bannedWords: \(group: string, ask: PageAsk = \{\}\) =>\s*request<WordsPage>\('GET', `\/api\/groups\/\$\{encodeURIComponent\(group\)\}\/automod\/words\$\{pageQuery\(ask\)\}`/
+  );
+});
+
+test('the part-match mode is gone', () => {
+  assert.doesNotMatch(api, /whole_word|setBannedWordWhole/);
+  assert.doesNotMatch(section, /whole_word|setWhole|whole word only|automod-whole-/);
+  assert.doesNotMatch(section, /<Switch\s+id=\{`automod-whole/);
 });
 
 test('the section reuses the shared controls', () => {
@@ -33,12 +44,44 @@ test('the section reuses the shared controls', () => {
   assert.match(section, /n === 0 \? 'off'/);
 });
 
-test('a word row removes through a confirm, never in place', () => {
-  assert.match(section, /<Tooltip content="remove">\s*<button[^>]*aria-label="remove"[^>]*onClick=\{\(\) => setRemoving\(item\)\}/);
+test('a word chip removes through a confirm, never in place', () => {
+  assert.match(section, /<Tooltip content="remove">\s*<button[^>]*aria-label=\{`remove \$\{item\.word\}`\}\s*onClick=\{\(\) => setRemoving\(item\)\}/);
+  assert.match(section, /if \(e\.key !== 'Delete' && e\.key !== 'Backspace'\) return;\s*e\.preventDefault\(\);\s*setRemoving\(item\);/);
   assert.match(section, /<ConfirmDialog\s+id="automod-remove-confirm"\s+title="remove this word\?"/);
-  assert.match(section, /<Tooltip content="whole word only">/);
   assert.match(section, /placeholder="word"/);
-  assert.match(section, /no banned words yet\./);
+  assert.match(section, /text: 'no banned words'/);
+  assert.match(section, /<RiChatOffLine aria-hidden size=\{22\} \/>/);
+});
+
+test('one field searches and adds', () => {
+  assert.match(
+    section,
+    /<Button\s+id="automod-word-add"[\s\S]*?className="w-\[136px\] shrink-0 gap-1\.5"\s*>\s*<RiAddLine aria-hidden size=\{16\}[^>]*\/>\s*<span className="min-w-0 truncate">\{label\}<\/span>/
+  );
+  assert.match(section, /<Tooltip content=\{label\}>/);
+  assert.match(section, /const label = addLabel\(term, noMatches\);/);
+  assert.match(section, /const duplicate = settled && listedTwin\(words\.items \?\? \[\], words\.last, dropped\?\.page === words\.last \? dropped\.key : null\);/);
+  assert.match(section, /setDropped\(\{ page: words\.last, key: item\.normalized \}\);/);
+  assert.match(api, /q_normalized\?: string;\s*exact\?: boolean;/);
+  assert.match(section, /words\.put\(\(list\) => withFirst\(list, made, wordKey\)\);\s*setDraft\(''\);/);
+  assert.match(section, /onKeyDown=\{clearOnEscape\(draft, \(\) => setDraft\(''\)\)\}/);
+  assert.match(section, /useSlashFocus\(\(\) => field\.current\);/);
+  assert.match(section, /count=\{words\.count === null \? '—' : `\$\{words\.count\}\/\$\{WORD_CAP\}`\}/);
+});
+
+test('a chip is the word and its remove x, with no age', () => {
+  assert.match(section, /<Marked text=\{item\.word\} at=\{item\.match\} on=\{searched\} \/>/);
+  assert.doesNotMatch(section, /ageWords|created_at|useClock/);
+  assert.match(
+    section,
+    /const CHIP = 'inline-flex h-7 max-w-full items-center gap-1\.5 rounded-control border border-primaryStroke bg-backgroundSecondary pl-2\.5 text-\[13px\] font-medium'/
+  );
+  assert.match(section, /h-\[26px\] w-\[26px\] shrink-0 items-center justify-center rounded-r-control border-l border-primaryStroke text-textTertiary/);
+});
+
+test('a word already on the list opens a modal, never an inline line', () => {
+  assert.match(section, /if \(statusOf\(err\) === 409\) setAlready\(word\);/);
+  assert.match(section, /<NoticeDialog\s+id="automod-already-dialog"\s+title="already on the list"\s+message=\{`“\$\{already\}”`\}\s+icon=\{<RiFileCopyLine/);
 });
 
 test('turning the filter off locks everything below the toggle', () => {
@@ -48,22 +91,12 @@ test('turning the filter off locks everything below the toggle', () => {
   assert.ok(section.indexOf('id="automod-enabled"') < section.indexOf('id="automod-settings"'));
   assert.match(below, /aria-disabled=\{!on \|\| undefined\}/);
   assert.match(below, /transition-opacity duration-150', on \? 'opacity-100' : 'opacity-40'/);
-  for (const id of [
-    'automod-warns',
-    'automod-window',
-    'automod-length',
-    'automod-ban',
-    'automod-word',
-    'automod-word-add',
-    'automod-whole-',
-    'automod-remove-',
-    'automod-words-empty'
-  ]) {
+  for (const id of ['automod-warns', 'automod-window', 'automod-length', 'automod-ban', 'automod-word', 'automod-word-add', 'automod-remove-', 'automod-words']) {
     assert.ok(below.includes(id), id);
   }
-  assert.equal(below.match(/disabled=\{!on\}/g)?.length, 7);
-  assert.match(below, /disabled=\{!on \|\| !draft\.trim\(\) \|\| adding\}/);
-  assert.match(section, /!word \|\| adding \|\| !latest\.current\?\.enabled/);
+  assert.equal(below.match(/disabled=\{!on\}/g)?.length, 6);
+  assert.match(below, /disabled=\{!on \|\| !term \|\| adding \|\| duplicate\}/);
+  assert.match(section, /!word \|\| adding \|\| duplicate \|\| !latest\.current\?\.enabled/);
   assert.doesNotMatch(section, /(?<!enabled:)\bhover:border-decrease|(?<!enabled:|motion-reduce:)\bactive:scale/);
 });
 
@@ -71,10 +104,46 @@ test('the shared controls grow a not-allowed cursor only when disabled', () => {
   const sw = src('shared-components/Switch.tsx');
   const seg = src('shared-components/Segmented.tsx');
   const step = src('shared-components/Stepper.tsx');
-  assert.match(sw, /disabled:cursor-not-allowed disabled:opacity-40/);
+  assert.match(sw, /disabled:cursor-not-allowed',\s*!grouped && 'disabled:opacity-40'/);
   assert.match(seg, /disabled && 'cursor-not-allowed'/);
   assert.match(step, /disabled && 'cursor-not-allowed active:scale-100'/);
   assert.match(step, /disabled=\{disabled \|\| !canLess\(value, min\)\}/);
+});
+
+test('a disabled filter greys out evenly, with no second dim on the controls', () => {
+  const group = src('shared-components/group-disabled.tsx');
+  const below = section.slice(section.indexOf('id="automod-settings"'), section.indexOf('{removing && ('));
+  assert.match(group, /const GroupDisabled = createContext\(false\);/);
+  assert.match(group, /export const useGroupDisabled = \(\) => useContext\(GroupDisabled\);/);
+  assert.match(below, /data-group-disabled=\{!on \|\| undefined\}/);
+  assert.match(below, /^[^]*?>\s*<DisabledGroup off=\{!on\}>/);
+  assert.ok(below.indexOf('</DisabledGroup>') > below.indexOf('</ListBox>'));
+  for (const id of ['automod-warns', 'automod-length', 'automod-word"', 'automod-word-add', 'automod-remove-']) {
+    const at = below.indexOf(id);
+    assert.ok(at > below.indexOf('<DisabledGroup') && at < below.indexOf('</DisabledGroup>'), id);
+  }
+  assert.ok(section.indexOf('id="automod-enabled"') < section.indexOf('<DisabledGroup'));
+
+  const parts = {
+    'shared-components/Switch.tsx': [/!grouped && 'disabled:opacity-40'/],
+    'shared-components/Segmented.tsx': [/disabled && !grouped && 'opacity-50'/],
+    'shared-components/Stepper.tsx': [/cn\(STEP, !grouped && 'disabled:opacity-40'/],
+    'shared-components/Button.tsx': [/dim && DIM\[size\]/, /buttonClassName\(variant, className, size, !grouped\)/],
+    'app/explore/ModLists.tsx': [/cn\(MOD_INPUT, grouped && 'disabled:opacity-100'\)/]
+  };
+  for (const [path, needs] of Object.entries(parts)) {
+    const code = src(path);
+    assert.match(code, /const grouped = useGroupDisabled\(\);/, path);
+    for (const need of needs) assert.match(code, need, path);
+    const bare = code.replace(/'disabled:opacity-\d+'|'opacity-50'/g, '');
+    assert.doesNotMatch(bare, /disabled:opacity-|opacity-50/, path);
+    assert.doesNotMatch(code, /disabled:text-|disabled && 'text-/, path);
+  }
+  const button = src('shared-components/Button.tsx');
+  assert.match(button, /const DIM: Record<ButtonSize, string> = \{\s*md: 'disabled:opacity-40',\s*sm: 'disabled:opacity-50'\s*\};/);
+  assert.match(button, /size: ButtonSize = 'md', dim = true\): string/);
+  assert.match(src('shared-components/Segmented.tsx'), /on \? 'text-textPrimary' : cn\('text-textSecondary', !disabled && 'hover:text-textPrimary'\)/);
+  assert.match(src('app/explore/ModLists.tsx'), /text-sm text-textPrimary outline-none placeholder:text-textTertiary/);
 });
 
 test('errors open a modal and nothing says saved', () => {

@@ -35,7 +35,8 @@ test('stepper keys move the value and stay in range', () => {
 test('stepper disables less at 1 and more at max', () => {
   assert.match(stepper, /disabled=\{disabled \|\| !canLess\(value, min\)\}/);
   assert.match(stepper, /disabled=\{disabled \|\| !canMore\(value, max\)\}/);
-  assert.match(stepper, /const STEP =\s*'[^']*disabled:opacity-40[^']*active:scale-\[0\.97\]|const STEP =\s*'[^']*active:scale-\[0\.97\][^']*disabled:opacity-40/);
+  assert.match(stepper, /const STEP =\s*'[^']*active:scale-\[0\.97\]/);
+  assert.match(stepper, /cn\(STEP, !grouped && 'disabled:opacity-40'/);
   assert.equal(canLess(1), false);
   assert.equal(canLess(2), true);
   assert.equal(canMore(16, 16), false);
@@ -58,8 +59,8 @@ test('padding reuses the stepper with its own min and step', () => {
 test('stepper uses minus and plus with lowercase tooltips and no arrows', () => {
   assert.match(stepper, /<RiSubtractLine size=\{14\} aria-hidden \/>/);
   assert.match(stepper, /<RiAddLine size=\{14\} aria-hidden \/>/);
-  assert.match(stepper, /<Tooltip content=\{`less \$\{word\}`\}>/);
-  assert.match(stepper, /<Tooltip content=\{`more \$\{word\}`\}>/);
+  assert.match(stepper, /<Tooltip content=\{keys \? `less \$\{word\} \$\{keys\[0\]\}` : `less \$\{word\}`\}>/);
+  assert.match(stepper, /<Tooltip content=\{keys \? `more \$\{word\} \$\{keys\[1\]\}` : `more \$\{word\}`\}>/);
   assert.match(tools, /word="width"/);
   assert.match(tools, /word="height"/);
   assert.doesNotMatch(tools, /function Spin\(|RiArrowUpSFill|RiArrowDownSFill|title=/);
