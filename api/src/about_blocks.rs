@@ -221,7 +221,10 @@ pub(crate) fn default_rows(kind: &str) -> i64 {
 
 fn text_rows(b: &Block, w: i64, cols: i64) -> i64 {
     let per = usize::try_from((w * CHARS_PER_CELL * LEGACY_COLS / cols).max(8)).unwrap_or(8);
-    let mut lines = usize::from(matches!(b.kind.as_str(), "panel" | "schedule") && !b.title.trim().is_empty()) + usize::from(b.kind == "schedule");
+    let mut lines = usize::from(matches!(b.kind.as_str(), "panel" | "schedule") && !b.title.trim().is_empty());
+    if b.kind == "schedule" {
+        lines += 1 + b.days.iter().filter(|d| !d.trim().is_empty()).count();
+    }
     for l in b.md.lines() {
         let n = l.trim().chars().count();
         if n > 0 {
@@ -1477,6 +1480,21 @@ mod tests {
         let mut text = block("text");
         text.days = vec!["dropped".into()];
         assert!(clean(&text, &have, true).unwrap().days.is_empty());
+    }
+
+    #[test]
+    fn described_days_grow_a_schedule_by_a_line_each() {
+        let mut plain = block("schedule");
+        plain.title = "when".into();
+        plain.md = "see you".into();
+        let mut busy = plain.clone();
+        busy.days = vec!["a".into(); 7];
+        assert_eq!(text_rows(&busy, 4, LEGACY_COLS), 4);
+        assert_eq!(text_rows(&plain, 4, LEGACY_COLS), 2);
+        assert_eq!((rows_for(&busy, 4, LEGACY_COLS), rows_for(&plain, 4, LEGACY_COLS)), (4, 3));
+        let mut blank = plain.clone();
+        blank.days = vec![" ".into(); 7];
+        assert_eq!(rows_for(&blank, 4, LEGACY_COLS), rows_for(&plain, 4, LEGACY_COLS));
     }
 
     #[test]

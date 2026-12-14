@@ -535,7 +535,11 @@ fn draw(b: &Block, r: Rect, id: &str, art: &PageArt) -> String {
                 svg.push_str(&format!("<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"27\" fill=\"{BG3}\" stroke=\"{STROKE}\" stroke-width=\"1\"/>", x + 0.5, ty + 0.5, (cell - 1.0).max(0.0)));
                 svg.push_str(&format!("<text x=\"{}\" y=\"{}\" text-anchor=\"middle\" font-family=\"Geist\" font-weight=\"600\" font-size=\"11\" fill=\"{TEXT3}\">{day}</text>", x + cell / 2.0, baseline(semibold(), ty + 14.0, 11.0)));
             }
-            let body = Rect { y: ty + 36.0, h: (a.y + a.h - ty - 36.0).max(0.0), ..a };
+            let list = Rect { y: ty + 36.0, h: (a.y + a.h - ty - 36.0).max(0.0), ..a };
+            let (days, used) = day_lines(b, list, lit);
+            svg.push_str(&days);
+            let top = list.y + used + if used > 0.0 { 8.0 } else { 0.0 };
+            let body = Rect { y: top, h: (a.y + a.h - top).max(0.0), ..a };
             svg.push_str(&laid(body, &b.align, &body_runs(b, &b.md, lit, TEXT2)).0);
         }
         "sound" => {
@@ -563,6 +567,43 @@ fn draw(b: &Block, r: Rect, id: &str, art: &PageArt) -> String {
         _ => {}
     }
     svg
+}
+
+pub(crate) fn described(b: &Block) -> Vec<(&'static str, String)> {
+    WEEK.iter()
+        .zip(&b.days)
+        .filter_map(|(day, text)| {
+            let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            (!text.is_empty()).then_some((*day, text))
+        })
+        .collect()
+}
+
+fn day_lines(b: &Block, r: Rect, lit: bool) -> (String, f32) {
+    let step = BODY * LINE;
+    let gap = 6.0;
+    let mut svg = String::new();
+    let mut y = r.y;
+    for (day, text) in described(b) {
+        if y + step > r.y + r.h {
+            break;
+        }
+        let day_w = width_in(semibold(), day, BODY);
+        let room = (r.w - day_w - gap).max(0.0);
+        let text = ellipsize(medium(), &text, BODY, room);
+        let full = day_w + gap + width_in(medium(), &text, BODY);
+        let x = match b.align.as_str() {
+            "center" => r.x + (r.w - full).max(0.0) / 2.0,
+            "right" => r.x + (r.w - full).max(0.0),
+            _ => r.x,
+        };
+        let left = Pen { x, w: day_w, anchor: "start" };
+        let right = Pen { x: x + day_w + gap, w: room, anchor: "start" };
+        svg.push_str(&text_line(&left, baseline(semibold(), y + step / 2.0, BODY), day, BODY, Weight::Semi, &ink(b, lit, TEXT1)));
+        svg.push_str(&text_line(&right, baseline(medium(), y + step / 2.0, BODY), &text, BODY, Weight::Body, &ink(b, lit, TEXT2)));
+        y += step;
+    }
+    (svg, y - r.y)
 }
 
 fn compact(n: i64) -> String {
