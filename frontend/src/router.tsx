@@ -21,6 +21,7 @@ import { groupSlugsAtom } from '@/infra/group-slugs';
 import { useIsMobile } from '@/infra/mobile';
 import { cleanName } from '@/infra/names';
 import { loadActivePage, loadHomePage, loadServerPage, loadWatchPage } from '@/infra/prefetch';
+import { trackWatchOrigins } from '@/infra/watch-origin';
 import { MiniPlayer } from '@/shared-components/MiniPlayer';
 import { UpdateBanner } from '@/shared-components/UpdateBanner';
 import { UserPanel } from '@/shared-components/UserPanel';
@@ -298,3 +299,4 @@ export const router = createBrowserRouter([
     ]
   }
 ]);
+trackWatchOrigins(router);
