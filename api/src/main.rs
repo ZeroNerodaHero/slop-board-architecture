@@ -53,8 +53,6 @@ mod share;
 mod shield;
 mod shield_media;
 mod shield_passkeys;
-mod passkey_login;
-mod webauthn;
 mod shield_link;
 mod shield_groups;
 mod shield_optin;
@@ -942,7 +940,6 @@ fn routes(state: AppState) -> Router {
         .merge(csp_report::routes())
         .merge(shield::routes())
         .merge(shield_passkeys::routes())
-        .merge(passkey_login::routes())
         .merge(shield_link::routes())
         .merge(shield_optin::routes())
         .merge(shield_media::routes())

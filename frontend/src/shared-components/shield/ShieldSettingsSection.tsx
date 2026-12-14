@@ -7,7 +7,6 @@ import {
   hasLinkCopy,
   loadShield,
   lockShield,
-  type LoginAdd,
   type PasskeyUnlock,
   removeShieldPasskey,
   renameShieldPasskey,
@@ -18,18 +17,14 @@ import {
   shieldErrorAtom,
   shieldRememberAtom,
   shieldStorageAtom,
-  turnOffShield,
-  upgradeForLogin
+  turnOffShield
 } from '@/infra/atoms/shield-atoms';
 import { loadDms, shieldedDmsAtom } from '@/infra/atoms/dm-atoms';
 import { setShieldPreviews, shieldPreviewsAtom } from '@/infra/atoms/settings-atoms';
 import {
-  loadLoginPasskeys,
   loadShieldPasskeys,
-  loginPasskeysAtom,
   openShieldSetup,
   openWordsSheet,
-  passkeyLoginOnAtom,
   shieldConfigAtom,
   shieldDmsAtom,
   shieldLinkOnAtom,
@@ -49,7 +44,6 @@ import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { Face } from '@/shared-components/Face';
 import { INPUT } from '@/shared-components/input';
 import { TextNotice } from '@/shared-components/NoticeDialog';
-import { PasskeyNotice } from '@/shared-components/shield/PasskeyNotice';
 import { PasskeyUnsupported } from '@/shared-components/shield/PasskeyUnsupported';
 import { REMEMBER_LABEL, REMEMBER_WARNING } from '@/shared-components/shield/RememberCheck';
 import { TurnOffChat } from '@/shared-components/shield/TurnOffChat';
@@ -423,17 +417,9 @@ const day = (ms: number) => new Date(ms).toLocaleDateString();
 function Passkeys({ support }: { support: PrfSupport | null }) {
   const passkeys = useAtomValue(shieldPasskeysAtom);
   const busy = useAtomValue(shieldBusyAtom);
-  const loginOn = useAtomValue(passkeyLoginOnAtom);
-  const logins = useAtomValue(loginPasskeysAtom);
   const [said, setSaid] = useState<PasskeyUnlock | null>(null);
   const [nope, setNope] = useState(false);
   const list = passkeys ?? [];
-
-  useEffect(() => {
-    if (loginOn) void loadLoginPasskeys();
-  }, [loginOn]);
-
-  const loginOf = (p: ShieldPasskey): boolean | null => (loginOn && logins ? logins.some((l) => l.cred_hash === p.cred_hash) : null);
 
   return (
     <div id="shield-passkeys" className="relative flex flex-col gap-1.5 py-1.5">
@@ -461,7 +447,7 @@ function Passkeys({ support }: { support: PrfSupport | null }) {
       {list.length > 0 && (
         <ul className="flex flex-col gap-1.5">
           {list.map((p) => (
-            <PasskeyRow key={p.cred_hash} passkey={p} last={list.length === 1} login={loginOf(p)} />
+            <PasskeyRow key={p.cred_hash} passkey={p} last={list.length === 1} />
           ))}
         </ul>
       )}
@@ -471,23 +457,12 @@ function Passkeys({ support }: { support: PrfSupport | null }) {
   );
 }
 
-const upgradeWords = (result: LoginAdd): string =>
-  result === 'ok' || result === 'cancelled' ? '' : result === 'login-only' ? PASSKEY_WORDS['no-prf'] : result === 'none' ? 'unlock again first' : PASSKEY_WORDS[result];
-
-function PasskeyRow({ passkey, last, login }: { passkey: ShieldPasskey; last: boolean; login: boolean | null }) {
+function PasskeyRow({ passkey, last }: { passkey: ShieldPasskey; last: boolean }) {
   const busy = useAtomValue(shieldBusyAtom);
-  const [mode, setMode] = useState<'view' | 'rename' | 'remove' | 'login'>('view');
+  const [mode, setMode] = useState<'view' | 'rename' | 'remove'>('view');
   const [label, setLabel] = useState(passkey.label);
-  const [said, setSaid] = useState('');
   const id = passkey.cred_hash.slice(0, 8);
   const saveRef = useSaveShortcut({ dirty: label.trim() !== passkey.label, busy, enabled: mode === 'rename', press: false, save: () => rename() });
-
-  async function upgrade() {
-    const result = await upgradeForLogin(passkey);
-    if (result === 'cancelled') return;
-    setMode('view');
-    setSaid(upgradeWords(result));
-  }
 
   async function rename(): Promise<boolean> {
     const clean = label.trim();
@@ -531,11 +506,6 @@ function PasskeyRow({ passkey, last, login }: { passkey: ShieldPasskey; last: bo
             </span>
           </span>
           <span className="flex flex-wrap gap-1.5">
-            {login === false && (
-              <Button id={`shield-passkey-login-${id}`} size="sm" variant="outline" onClick={() => setMode('login')}>
-                use for login
-              </Button>
-            )}
             <Button size="sm" onClick={() => setMode('rename')}>
               rename
             </Button>
@@ -560,24 +530,6 @@ function PasskeyRow({ passkey, last, login }: { passkey: ShieldPasskey; last: bo
           onNo={() => setMode('view')}
         />
       )}
-      {mode === 'login' && (
-        <ConfirmDialog
-          id={`shield-passkey-upgrade-${id}`}
-          title="use for login"
-          icon={<RiKey2Line aria-hidden size={20} />}
-          closable
-          yes="continue"
-          yesVariant="primary"
-          no="not now"
-          stayOpen
-          busy={busy}
-          onYes={() => void upgrade()}
-          onNo={() => setMode('view')}
-        >
-          <p className="text-center text-sm text-textSecondary">your device makes a new passkey</p>
-        </ConfirmDialog>
-      )}
-      {said && <PasskeyNotice id={`shield-passkey-upgrade-said-${id}`} title="not changed" word={said} onClose={() => setSaid('')} />}
     </li>
   );
 }

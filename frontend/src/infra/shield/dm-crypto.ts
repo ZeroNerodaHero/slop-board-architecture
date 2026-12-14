@@ -3,7 +3,7 @@ import { meAtom, myIdAtom } from '@/infra/atoms/auth-atoms';
 import { append, dmsAtom, dmThreadsAtom, find, lineOf, patchLine, patchShield, patchThread, type SealedParts, setDmPrompt, showDmNotice } from '@/infra/atoms/dm-atoms';
 import { shieldPreviewsAtom } from '@/infra/atoms/settings-atoms';
 import { loadShield, shieldCacheKey, shieldSigner } from '@/infra/atoms/shield-atoms';
-import { promptUnlock, shieldConfigAtom, shieldStateAtom } from '@/infra/atoms/shield-state';
+import { openUnlockSheet, shieldConfigAtom, shieldStateAtom } from '@/infra/atoms/shield-state';
 import { codeFree } from '@/infra/code-text';
 import { firstLink } from '@/infra/link-embed';
 import { encodeEmotes, plainEmotes } from '@/infra/emotes';
@@ -26,7 +26,7 @@ const NO_PEER_KEY = "they haven't set up private messaging";
 function refused(error: string, name?: string): string {
   if (name && error === UNLOCK_FIRST) {
     setDmPrompt(name, 'unlock');
-    promptUnlock();
+    openUnlockSheet();
   }
   else if (name && error === NO_PEER_KEY) setDmPrompt(name, 'nudge');
   else showDmNotice(error);
