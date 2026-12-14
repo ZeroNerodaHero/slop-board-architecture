@@ -42,6 +42,10 @@ export function presetWord(i: number): string {
   return `preset ${i + 1}`;
 }
 
+export function asksToReplace(slots: PresetSlots, i: number): boolean {
+  return Boolean(slots[i]);
+}
+
 export function presetSnap(doc: PresetDoc): Snap {
   const cols = colsOf(doc.cols);
   return { cols, blocks: gridded(doc.blocks, cols).map((b) => ({ ...b, items: b.items.map((it) => ({ ...it })) })) };

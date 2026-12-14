@@ -5,6 +5,7 @@ import { test } from 'node:test';
 
 import { type AboutBlock, blankBlock } from '../src/infra/about-blocks.ts';
 import {
+  asksToReplace,
   EMPTY_PRESETS,
   liveOf,
   PRESET_NOT_CLEARED,
@@ -218,4 +219,60 @@ test('a preset thumbnail is inert and plays nothing', () => {
   assert.match(view, /if \(still\)\s*return \(\s*<div className=\{cn\('flex w-full items-center justify-center[^']*', className\)\}>\s*<PlayGlyph size=\{40\} \/>/);
   assert.match(view, /\{!still && \(\s*<audio/);
   assert.match(view, /<Clip b=\{b\} name=\{name\} edit=\{edit\} ink=\{ink\} still=\{still\} \/>/);
+});
+
+test('the replace preset confirm shows the slot preview with cancel and replace', () => {
+  const confirm = src('shared-components/about/ReplacePresetConfirm.tsx');
+  assert.match(confirm, /export function ReplacePresetConfirm\(/);
+  assert.match(confirm, /title=\{`replace \$\{presetWord\(slot\)\}\?`\}/);
+  assert.equal(`replace ${presetWord(2)}?`, 'replace preset 3?');
+  assert.match(confirm, /<ConfirmDialog\b/);
+  assert.match(confirm, /footer="split"/);
+  assert.match(confirm, /stayOpen/);
+  assert.match(confirm, /closable/);
+  assert.match(confirm, /yes="replace"/);
+  assert.match(confirm, /yesVariant="primary"/);
+  assert.match(confirm, /no="cancel"/);
+  assert.doesNotMatch(confirm, /danger|message=|<p\b|<Tooltip|\btitle="/);
+  assert.match(confirm, /<PresetLive doc=\{doc\} name=\{name\} meta=\{meta\}/);
+  assert.match(confirm, /className="flex w-full items-center justify-center max-md:flex-1 max-md:py-6"/);
+  assert.match(confirm, /max-md:open:flex max-md:flex-col/);
+  const yes = confirm.slice(confirm.indexOf('onYes={'), confirm.indexOf('onNo={'));
+  assert.match(yes, /onConfirm\(\);/);
+  assert.doesNotMatch(yes, /onCancel/);
+  const no = confirm.slice(confirm.indexOf('onNo={'), confirm.indexOf('>', confirm.indexOf('onNo={') + 30));
+  assert.match(no, /if \(!said\.current\) onCancel\(\);/);
+  assert.doesNotMatch(no, /onConfirm/);
+  const dialog = src('shared-components/ConfirmDialog.tsx');
+  const close = dialog.match(/<button id=\{`\$\{id\}-close`\}[^>]*>/)?.[0] ?? '';
+  assert.match(close, /aria-label="close"/);
+  assert.doesNotMatch(close, /\btitle=/);
+  assert.match(dialog, /stayOpen && footer === 'split'[\s\S]*?id=\{`\$\{id\}-yes`\}[\s\S]*?onClick=\{onYes\}/);
+});
+
+test('card save writes empty slots at once and asks before replacing', () => {
+  const filled = doc([at('a', 1, 1, 2, 2)]);
+  assert.equal(asksToReplace(EMPTY_PRESETS, 0), false);
+  assert.equal(asksToReplace([null, filled, null], 1), true);
+  assert.equal(asksToReplace([null, filled, null], 2), false);
+  const settings = src('shared-components/about/AboutSettings.tsx');
+  assert.match(settings, /id=\{`about-preset-\$\{i \+ 1\}-save`\}/);
+  assert.match(settings, /id=\{`about-preset-\$\{i \+ 1\}-load`\}/);
+  assert.match(settings, /<Tooltip content="save to preset">\s*<button\s+id=\{`about-preset-\$\{i \+ 1\}-save`\}\s+type="button"\s+aria-label=/);
+  assert.match(settings, /<Tooltip content="load preset">\s*<button\s+id=\{`about-preset-\$\{i \+ 1\}-load`\}\s+type="button"\s+aria-label=/);
+  assert.match(settings, /e\.stopPropagation\(\);\s*if \(asksToReplace\(presets, i\)\) setReplacing\(i\);\s*else onSavePreset\(i\);/);
+  assert.match(settings, /id=\{`about-preset-\$\{i \+ 1\}-load`\}[\s\S]{0,200}disabled=\{!slot\}[\s\S]*?e\.stopPropagation\(\);\s*onLoadPreset\(i\);/);
+  assert.match(settings, /<ReplacePresetConfirm\s+slot=\{replacing\}[\s\S]*?onConfirm=\{\(\) => \{\s*setReplacing\(null\);\s*onSavePreset\(replacing\);/);
+  assert.match(settings, /onCancel=\{\(\) => setReplacing\(null\)\}/);
+  assert.match(settings, /<span aria-hidden className="size-6" \/>/);
+  const grid = settings.slice(settings.indexOf('id="about-presets"'), settings.indexOf('<ReplacePresetConfirm'));
+  const opened = [...grid.matchAll(/<\/?button\b/g)].map((m) => m[0]);
+  let depth = 0;
+  for (const tag of opened) {
+    depth += tag === '<button' ? 1 : -1;
+    assert.ok(depth <= 1, 'no button inside a button');
+  }
+  const ed = src('shared-components/about/AboutEditor.tsx');
+  assert.match(ed, /onSavePreset=\{savePreset\}\s*onClearPreset=\{clearPreset\}/);
+  assert.match(ed, /<SplitPublish id="about-save-preset" slots=\{presets\} onSave=\{savePreset\}/);
 });
