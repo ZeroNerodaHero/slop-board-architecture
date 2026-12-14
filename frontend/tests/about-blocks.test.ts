@@ -912,7 +912,7 @@ test('schedule chips stay on one row of equal columns at any width', () => {
   assert.match(row, /\bshrink-0\b/);
   assert.match(row, /\[container-type:inline-size\]/);
   assert.doesNotMatch(row, /\bgrid\b|auto-fit|auto-fill|flex-wrap\b|flex-col/);
-  for (const c of ['flex-1', 'basis-0', 'min-w-0', 'truncate']) assert.ok(chip.split(' ').includes(c), c);
+  for (const c of ['flex-1', 'basis-0', 'min-w-0', 'overflow-hidden', 'whitespace-nowrap']) assert.ok(chip.split(' ').includes(c), c);
   assert.match(chip, /text-\[length:clamp\(8px,4\.5cqi,11px\)\]/);
   assert.match(view, /role="tablist" data-days="" aria-label=\{label\} onKeyDown=\{onKey\} className=\{DAY_ROW\}/);
 });
