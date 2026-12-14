@@ -1,7 +1,7 @@
 const { chromium, request } = require('playwright');
 const { execSync } = require('child_process');
 const path = require('path');
-const { pageSurvivesOddAnswers, loginGate, machineRowAndSidebar, architectureEveryMachine, deploysTab, deploysThousand, cardsStayFixed, sensorsPanel, hoverLightsEvents, signIn, signedIn } = require('./monitor-page');
+const { pageSurvivesOddAnswers, loginGate, machineRowAndSidebar, architectureEveryMachine, deploysTab, deploysThousand, cardsStayFixed, sensorsPanel, hoverLightsEvents, archZoomPan, signIn, signedIn } = require('./monitor-page');
 const BASE = process.env.BASE_URL || 'https://127.0.0.1';
 const OPS_TOKEN = process.env.OPS_TOKEN || '';
 const REPO = path.join(__dirname, '..');
@@ -274,6 +274,15 @@ async function stateWhen(api, ready, what, ms = 40000) {
     const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', headless: true });
     try {
       return await architectureEveryMachine(browser, MON);
+    } finally {
+      await browser.close();
+    }
+  });
+
+  await step('the architecture fits on first load, zooms around the cursor, pans by drag and two finger scroll, and keeps its view', async () => {
+    const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', headless: true });
+    try {
+      return await archZoomPan(browser, MON);
     } finally {
       await browser.close();
     }
