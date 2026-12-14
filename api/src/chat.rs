@@ -1711,7 +1711,7 @@ pub(crate) async fn accept(s: &ChatState, room: &str, server: Option<&str>, w: &
         }
     };
     pictures_allowed(&s.db, room, server, images, video.as_ref()).await?;
-    let settled = crate::emotes::settle(&s.db, w.user_id.filter(|_| w.verified), text).await;
+    let settled = crate::emotes::settle(&s.db, w.user_id.filter(|_| w.verified), text, server).await;
     if let Some((server, id, version)) = watched {
         screen(s, server, id, version, text).await?;
     }
@@ -2080,7 +2080,7 @@ pub(crate) async fn react(s: &ChatState, room: &str, server: Option<&str>, w: &W
         }
     }
     if on {
-        match reactions::may_put(&s.db, user, emoji).await {
+        match reactions::may_put(&s.db, user, emoji, server).await {
             Ok(true) => {}
             Ok(false) => return Err(reactions::NOT_YOURS),
             Err(e) => {

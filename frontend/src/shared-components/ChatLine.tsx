@@ -257,11 +257,13 @@ export function LineActions({
   extra,
   text,
   onDelete,
-  menu = []
+  menu = [],
+  emoteGroup
 }: {
   onReact?: (emoji: string) => void;
   reactions?: readonly Reaction[];
   me?: string | null;
+  emoteGroup?: string | null;
   reactOff?: string;
   onReply?: () => void;
   extra?: ReactNode;
@@ -289,7 +291,7 @@ export function LineActions({
   return (
     <>
       {onReact ? (
-        <ReactionPicker id="react" reactions={reactions} me={me} onPick={onReact} className={BAR_BUTTON} />
+        <ReactionPicker id="react" reactions={reactions} me={me} onPick={onReact} className={BAR_BUTTON} emoteGroup={emoteGroup} />
       ) : (
         reactOff && (
           <BarButton id="react" label={reactOff} disabled>
@@ -553,7 +555,11 @@ export function ChatLineShape({
   ) : (
     <span className="sr-only">{mine ? 'you' : name}: </span>
   );
-  const said = words ? <span data-bubble-words className="contents">{words}</span> : null;
+  const said = words ? (
+    <span data-bubble-words className="contents">
+      {words}
+    </span>
+  ) : null;
   const lone = !!media && !said && !pictures && !quote;
   const bubble = (
     <span
