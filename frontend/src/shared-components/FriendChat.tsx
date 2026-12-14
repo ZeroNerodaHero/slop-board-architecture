@@ -5,7 +5,6 @@ import {
   RiCloseLine,
   RiHand,
   RiLoader4Line,
-  RiLockLine,
   RiPhoneFill,
   RiPhoneLine,
   RiSearchLine,
@@ -787,7 +786,7 @@ function NoticeLine({ line, me }: { line: DmLine; me: string | null | undefined 
       data-sealed={line.sealed ? '1' : undefined}
       className="flex items-center gap-1.5 px-1 py-0.5 text-xs text-textTertiary"
     >
-      <RiLockLine aria-hidden size={12} className="shrink-0" />
+      <RiShieldLine aria-hidden size={12} className="shrink-0" />
       <span className="min-w-0 truncate">{bad ? <SealedPlaceholder state={bad} /> : noticeWords(line.notice, line.from, me, optin)}</span>
       <Tooltip content={stamp(line.at)}>
         <time dateTime={new Date(line.at).toISOString()} className="shrink-0 tabular-nums">
