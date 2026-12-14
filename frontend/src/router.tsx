@@ -21,6 +21,7 @@ import { groupSlugsAtom } from '@/infra/group-slugs';
 import { useIsMobile } from '@/infra/mobile';
 import { cleanName } from '@/infra/names';
 import { loadActivePage, loadHomePage, loadServerPage, loadWatchPage } from '@/infra/prefetch';
+import { trackScroll, useScrollMemory } from '@/infra/scroll-memory';
 import { trackWatchOrigins } from '@/infra/watch-origin';
 import { MiniPlayer } from '@/shared-components/MiniPlayer';
 import { UpdateBanner } from '@/shared-components/UpdateBanner';
@@ -166,6 +167,7 @@ function CallRingWhenUsed() {
 function Shell() {
   const side = useAtomValue(panelSideAtom);
   const perf = useAtomValue(perfModeAtom);
+  useScrollMemory();
   return (
     <>
       <UpdateBanner />
@@ -300,3 +302,4 @@ export const router = createBrowserRouter([
   }
 ]);
 trackWatchOrigins(router);
+trackScroll(router);

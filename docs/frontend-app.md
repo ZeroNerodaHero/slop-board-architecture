@@ -171,9 +171,12 @@ panel shows. The banner and the picture sit over the channel list and a chat tha
 a room, not as the stream's panel. Whoever is live is a tile under the channels, on the
 left (`LiveFace`, at most FACES playing); with every camera off the column is the channels alone.
 
-The page is two views, and snaps between them: the room, the height of the window under the
-title row (ROOM_HEIGHT), which is where the page lands when it opens, and the top, the
-banner, the picture, the name and the line about it, a scroll up away. The window is the
+The page is two views, and snaps between them: the top, the banner, the picture, the name
+and the line about it, which is where the page lands when it opens, and the room, the height
+of the window under the title row (ROOM_HEIGHT), a scroll down away. The window is the
 page's scroller, so the snap type goes on <html> while the page is up; each view is a
-`snap-start` area (TOP_VIEW, `#group-room`; stacked, each block of the room). The landing is done once, on the first thing
-with the room's shape (the skeleton, or the room itself), so the room arrives in place.
+`snap-start` area (TOP_VIEW, `#group-room`; stacked, each block of the room).
+
+The window's scroll is kept per history entry (`infra/scroll-memory.ts`): a push to another
+page starts at the top, back or forward puts the page where it was left, and a channel
+switch inside a group, a replace or a link with a hash leaves it alone.
