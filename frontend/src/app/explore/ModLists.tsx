@@ -1,7 +1,7 @@
 import { RiSearchLine } from '@remixicon/react';
 import { type InputHTMLAttributes, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type Ref, useCallback, useEffect, useRef, useState } from 'react';
 
-import { joined, markedParts, PAGE_SIZE, SEARCH_DELAY_MS, typingTarget } from '@/app/explore/mod-lists';
+import { joined, markedParts, PAGE_SIZE, reshelved, SEARCH_DELAY_MS, type Shelf, tickets, typingTarget } from '@/app/explore/mod-lists';
 import type { Page, PageAsk } from '@/infra/api';
 import { type ModListEvent, modListEventAtom } from '@/infra/atoms/room-atoms';
 import { store } from '@/infra/store';
@@ -45,6 +45,7 @@ export interface Paged<T, P extends Page<T>> {
   hasMore: boolean;
   loadMore: () => void;
   put: (fn: (list: T[]) => T[]) => void;
+  putFull: (fn: (list: T[]) => T[]) => void;
   holds: (key: string) => boolean;
 }
 
@@ -64,6 +65,8 @@ export function usePaged<T, P extends Page<T>>(load: (ask: PageAsk) => Promise<P
   const extra = useRef<AbortController | null>(null);
   const busy = useRef(false);
   const held = useRef<T[] | null>(null);
+  const whole = useRef<Shelf<T, P> | null>(null);
+  const [ticket] = useState(tickets);
 
   useEffect(() => {
     loader.current = load;
@@ -77,14 +80,16 @@ export function usePaged<T, P extends Page<T>>(load: (ask: PageAsk) => Promise<P
 
   useEffect(() => {
     const ctl = new AbortController();
+    const mine = ticket.take();
     extra.current?.abort();
     busy.current = false;
     const delay = was.current === null || was.current === q || q === '' ? 0 : SEARCH_DELAY_MS;
     const timer = setTimeout(() => {
       loader.current({ q, limit: PAGE_SIZE, signal: ctl.signal }).then(
         (page) => {
-          if (ctl.signal.aborted) return;
+          if (ctl.signal.aborted || !ticket.live(mine)) return;
           was.current = q;
+          if (!q) whole.current = { items: page.items, last: page, next: page.next_cursor, total: page.total };
           keep(page.items);
           setLast(page);
           setAsked(q);
@@ -94,7 +99,7 @@ export function usePaged<T, P extends Page<T>>(load: (ask: PageAsk) => Promise<P
           setFailed(false);
         },
         () => {
-          if (!ctl.signal.aborted) setFailed(true);
+          if (!ctl.signal.aborted && ticket.live(mine)) setFailed(true);
         }
       );
     }, delay);
@@ -102,7 +107,7 @@ export function usePaged<T, P extends Page<T>>(load: (ask: PageAsk) => Promise<P
       clearTimeout(timer);
       ctl.abort();
     };
-  }, [q, refresh, keep]);
+  }, [q, refresh, keep, ticket]);
 
   const loadMore = useCallback(() => {
     if (!next || busy.current) return;
@@ -114,7 +119,9 @@ export function usePaged<T, P extends Page<T>>(load: (ask: PageAsk) => Promise<P
       (page) => {
         if (ctl.signal.aborted) return;
         busy.current = false;
-        keep(joined(held.current ?? [], page.items, keyer.current));
+        const list = joined(held.current ?? [], page.items, keyer.current);
+        if (!asked && whole.current) whole.current = { ...whole.current, items: list, next: page.next_cursor, total: page.total };
+        keep(list);
         setTotal(page.total);
         if (!asked) setCount(page.total);
         setNext(page.next_cursor);
@@ -134,6 +141,8 @@ export function usePaged<T, P extends Page<T>>(load: (ask: PageAsk) => Promise<P
       if (before === null) return;
       const after = fn(before);
       const delta = after.length - before.length;
+      const base = whole.current;
+      if (base) whole.current = reshelved(base, base.items === before ? () => after : fn, delta);
       keep(after);
       if (delta === 0) return;
       setTotal((n) => (n === null ? n : Math.max(0, n + delta)));
@@ -142,9 +151,31 @@ export function usePaged<T, P extends Page<T>>(load: (ask: PageAsk) => Promise<P
     [keep]
   );
 
+  const putFull = useCallback(
+    (fn: (list: T[]) => T[]) => {
+      const base = whole.current;
+      if (base === null) return;
+      ticket.drop();
+      extra.current?.abort();
+      busy.current = false;
+      setMore(false);
+      const after = reshelved(base, fn);
+      whole.current = after;
+      was.current = '';
+      keep(after.items);
+      setLast(after.last);
+      setAsked('');
+      setTotal(after.total);
+      setCount(after.total);
+      setNext(after.next);
+      setFailed(false);
+    },
+    [keep, ticket]
+  );
+
   const holds = useCallback((key: string) => (held.current ?? []).some((t) => keyer.current(t) === key), []);
 
-  return { items, last, asked, total, count, more, failed, hasMore: next !== null, loadMore, put, holds };
+  return { items, last, asked, total, count, more, failed, hasMore: next !== null, loadMore, put, putFull, holds };
 }
 
 export function useModEvents(on: (event: ModListEvent) => void): void {
@@ -285,6 +316,16 @@ export interface EmptyWords {
   text: string;
 }
 
+function EmptyNote({ id, empty, query, className }: { id: string; empty: EmptyWords; query: string; className: string }) {
+  return (
+    <div id={id} className={className}>
+      <span className="flex h-11 w-11 items-center justify-center rounded-card border border-primaryStroke bg-background text-textSecondary">{empty.icon}</span>
+      <span className="text-sm font-semibold text-textSecondary">{empty.text}</span>
+      {query && <span className="max-w-full truncate text-[13px] text-textTertiary">“{query}”</span>}
+    </div>
+  );
+}
+
 interface ListBoxProps {
   id: string;
   label: string;
@@ -292,6 +333,7 @@ interface ListBoxProps {
   kind: ListKind;
   loading: boolean;
   empty: EmptyWords | null;
+  plain?: boolean;
   query: string;
   more: boolean;
   hasMore: boolean;
@@ -299,7 +341,7 @@ interface ListBoxProps {
   children: ReactNode;
 }
 
-export function ListBox({ id, label, count, kind, loading, empty, query, more, hasMore, onMore, children }: ListBoxProps) {
+export function ListBox({ id, label, count, kind, loading, empty, plain = false, query, more, hasMore, onMore, children }: ListBoxProps) {
   const scroller = useRef<HTMLDivElement | null>(null);
   const sentinel = useRef<HTMLDivElement | null>(null);
   const asker = useRef(onMore);
@@ -332,15 +374,13 @@ export function ListBox({ id, label, count, kind, loading, empty, query, more, h
       <div ref={scroller} className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain">
         {loading ? (
           <GhostLayer kind={kind} faded={false} />
+        ) : empty && plain ? (
+          <EmptyNote id={`${id}-empty`} empty={empty} query={query} className="flex h-40 flex-col items-center justify-center gap-2 px-4 text-center" />
         ) : empty ? (
           <>
             <GhostLayer kind={kind} faded />
             <div aria-hidden className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,rgb(var(--background))_12%,rgb(var(--background)/0)_48%)]" />
-            <div id={`${id}-empty`} className="absolute inset-0 flex flex-col items-center justify-center gap-2 px-4 text-center">
-              <span className="flex h-11 w-11 items-center justify-center rounded-card border border-primaryStroke bg-background text-textSecondary">{empty.icon}</span>
-              <span className="text-sm font-semibold text-textSecondary">{empty.text}</span>
-              {query && <span className="max-w-full truncate text-[13px] text-textTertiary">“{query}”</span>}
-            </div>
+            <EmptyNote id={`${id}-empty`} empty={empty} query={query} className="absolute inset-0 flex flex-col items-center justify-center gap-2 px-4 text-center" />
           </>
         ) : (
           <ul className={kind === 'chips' ? CHIP_CLOUD : CARD_GRID}>

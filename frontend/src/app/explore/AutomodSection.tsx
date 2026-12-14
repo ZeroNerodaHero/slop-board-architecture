@@ -1,7 +1,7 @@
 import { RiAddLine, RiChatOffLine, RiCloseLine, RiErrorWarningLine, RiFileCopyLine, RiSearchLine } from '@remixicon/react';
 import { useEffect, useRef, useState } from 'react';
 
-import { addLabel, listedTwin, WORD_CAP, withFirst } from '@/app/explore/mod-lists';
+import { listedTwin, listPhase, WORD_CAP, withFirst } from '@/app/explore/mod-lists';
 import { clearOnEscape, ListBox, Marked, ModField, usePaged, useSlashFocus } from '@/app/explore/ModLists';
 import { api, type AutomodMode, type GroupAutomodSettings, type GroupBannedWord, messageOf, statusOf, type WordsPage } from '@/infra/api';
 import { Button } from '@/shared-components/Button';
@@ -52,8 +52,10 @@ export function AutomodSection({ server }: { server: string }) {
   const [failed, setFailed] = useState(false);
   const [error, setError] = useState('');
   const [already, setAlready] = useState('');
+  const [full, setFull] = useState(false);
   const [draft, setDraft] = useState('');
   const [adding, setAdding] = useState(false);
+  const sending = useRef(false);
   const [removing, setRemoving] = useState<GroupBannedWord | null>(null);
   const [busy, setBusy] = useState(false);
   const [dropped, setDropped] = useState<{ page: WordsPage | null; key: string } | null>(null);
@@ -95,22 +97,32 @@ export function AutomodSection({ server }: { server: string }) {
 
   const term = draft.trim();
   const settled = words.items !== null && words.asked === term;
-  const noMatches = settled && term !== '' && words.items?.length === 0;
   const duplicate = settled && listedTwin(words.items ?? [], words.last, dropped?.page === words.last ? dropped.key : null);
-  const label = addLabel(term, noMatches);
+  const phase = listPhase(words.items, words.failed);
 
   async function add() {
     const word = draft.trim();
-    if (!word || adding || duplicate || !latest.current?.enabled) return;
+    if (!word || sending.current || !latest.current?.enabled) return;
+    if (duplicate) {
+      setAlready(word);
+      return;
+    }
+    if (words.count !== null && words.count >= WORD_CAP) {
+      setFull(true);
+      return;
+    }
+    sending.current = true;
     setAdding(true);
     try {
       const made = await api.addBannedWord(server, word);
-      words.put((list) => withFirst(list, made, wordKey));
+      words.putFull((list) => withFirst(list, made, wordKey));
       setDraft('');
     } catch (err) {
       if (statusOf(err) === 409) setAlready(word);
+      else if (statusOf(err) === 400 && messageOf(err).endsWith('words at most')) setFull(true);
       else setError(messageOf(err));
     } finally {
+      sending.current = false;
       setAdding(false);
     }
   }
@@ -248,30 +260,29 @@ export function AutomodSection({ server }: { server: string }) {
                 disabled={!on}
                 className="flex-1"
               />
-              <Tooltip content={label}>
-                <Button
-                  id="automod-word-add"
-                  type="submit"
-                  size="sm"
-                  variant="outline"
-                  disabled={!on || !term || adding || duplicate}
-                  className="w-[136px] shrink-0 gap-1.5"
-                >
-                  <RiAddLine aria-hidden size={16} className="shrink-0" />
-                  <span className="min-w-0 truncate">{label}</span>
-                </Button>
-              </Tooltip>
+              <Button
+                id="automod-word-add"
+                type="submit"
+                size="sm"
+                variant="outline"
+                disabled={!on || !term || adding}
+                className="h-7 w-20 shrink-0 gap-1.5 py-0 max-md:h-11"
+              >
+                <RiAddLine aria-hidden size={16} className="shrink-0" />
+                add
+              </Button>
             </form>
             <ListBox
               id="automod-words"
               label="banned words"
               count={words.count === null ? '—' : `${words.count}/${WORD_CAP}`}
               kind="chips"
-              loading={words.items === null && !words.failed}
+              loading={phase === 'loading'}
+              plain
               empty={
-                words.failed && words.items === null
+                phase === 'failed'
                   ? { icon: <RiErrorWarningLine aria-hidden size={22} />, text: "couldn't load" }
-                  : list.length === 0
+                  : phase === 'empty'
                     ? searched
                       ? { icon: <RiSearchLine aria-hidden size={22} />, text: 'no matches' }
                       : { icon: <RiChatOffLine aria-hidden size={22} />, text: 'no banned words' }
@@ -332,6 +343,16 @@ export function AutomodSection({ server }: { server: string }) {
           icon={<RiFileCopyLine aria-hidden className="size-10 text-textSecondary max-md:size-24" />}
           hero
           onClose={() => setAlready('')}
+        />
+      )}
+      {full && (
+        <NoticeDialog
+          id="automod-full-dialog"
+          title="word list is full"
+          message={`${WORD_CAP} words max, remove one first`}
+          icon={<RiErrorWarningLine aria-hidden className="size-10 text-textSecondary max-md:size-24" />}
+          hero
+          onClose={() => setFull(false)}
         />
       )}
       <TextNotice id="automod-error-dialog" text={error} onClose={() => setError('')} />

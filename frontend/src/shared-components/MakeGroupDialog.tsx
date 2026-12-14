@@ -11,7 +11,7 @@ import { cleanName, isValidName } from '@/infra/names';
 import { GROUP_BANNER, GROUP_ICON } from '@/infra/picture';
 import { clickInput, FADE_MS, HOLD_MS, type Upload, useUpload } from '@/infra/upload';
 import { Badge } from '@/shared-components/Badge';
-import { BerryWall } from '@/shared-components/berries';
+import { BuryWall } from '@/shared-components/bury-wall';
 import { Button } from '@/shared-components/Button';
 import { GROUP_SWATCHES, GroupColorPick, GroupTextPick } from '@/shared-components/GroupColorPick';
 import { GroupSharePreview } from '@/shared-components/GroupSharePreview';
@@ -161,7 +161,7 @@ export function MakeGroupDialog({ onClose, initialName = '' }: { onClose: () => 
             style={{ backgroundColor: color }}
           >
             <UploadProgress kind="bucket" state={bannerUp.state} onRetry={() => clickInput('groups-make-banner-pick')} className="h-full">
-              {banner ? <img src={banner.url} alt="" className="h-full w-full object-cover" /> : <BerryWall color={color} className="block h-full w-full" />}
+              {banner ? <img src={banner.url} alt="" className="h-full w-full object-cover" /> : <BuryWall color={color} seed={shown} className="block h-full w-full" />}
               <PicturePick
                 id="groups-make-banner-pick"
                 label={banner ? 'change banner' : 'add a banner'}
@@ -246,7 +246,7 @@ export function MakeGroupDialog({ onClose, initialName = '' }: { onClose: () => 
           <span className={SECTION_TITLE}>share</span>
           <GroupSharePreview
             id="groups-make-share-preview"
-            slug={`${shown}-0000`}
+            slug={shown}
             title={shown}
             color={color}
             textColor={ink}

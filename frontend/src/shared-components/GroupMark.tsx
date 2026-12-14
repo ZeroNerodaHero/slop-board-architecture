@@ -1,5 +1,5 @@
 import { groupImage } from '@/infra/api';
-import { BerryCluster } from '@/shared-components/berries';
+import { BuryMark } from '@/shared-components/bury-wall';
 import { cn } from '@/utils/cn';
 
 export function GroupMark({
@@ -22,7 +22,7 @@ export function GroupMark({
   if (url) return <img id={id} src={url} alt="" loading="lazy" decoding="async" className={cn('shrink-0 object-cover', className)} />;
   return (
     <span id={id} className={cn('flex shrink-0 overflow-hidden', className)}>
-      <BerryCluster color={color} className="block h-full w-full" />
+      <BuryMark color={color} seed={name} className="block h-full w-full" />
     </span>
   );
 }
