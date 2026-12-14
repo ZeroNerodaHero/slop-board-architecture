@@ -30,7 +30,7 @@ services:
       BLOG_PUBLIC_URL: ${BLOG_PUBLIC_URL:-https://blog.nodentity.xyz}
       PORT: "4800"
       RUST_LOG: info
-    networks: [core]
+    networks: [core, inside]
     healthcheck:
       test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/4800 && printf 'GET /api/health HTTP/1.0\\r\\n\\r\\n' >&3 && head -n1 <&3 | grep -q ' 200 '"]
       interval: 15s
