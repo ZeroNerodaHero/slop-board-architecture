@@ -60,6 +60,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("0054-group-badge-changed-at", include_str!("../migrations/0054-group-badge-changed-at.sql")),
     ("0055-shared-accounts", include_str!("../migrations/0055-shared-accounts.sql")),
     ("0056-automod-censor", include_str!("../migrations/0056-automod-censor.sql")),
+    ("0057-chat-image-sizes", include_str!("../migrations/0057-chat-image-sizes.sql")),
 ];
 
 pub(crate) async fn ensure(db: &PgPool) -> anyhow::Result<()> {
@@ -148,6 +149,17 @@ mod tests {
             assert!(sql.contains(&format!("ADD COLUMN {col} text NOT NULL DEFAULT 'view' CHECK ({col} IN ('none', 'view', 'edit'))")), "{col}");
         }
         for word in ["DROP", "DELETE", "UPDATE", "RENAME"] {
+            assert!(!sql.contains(word), "append only: no {word}");
+        }
+    }
+
+    #[test]
+    fn chat_image_sizes_only_add_nullable_columns() {
+        let sql = MIGRATIONS.iter().find(|(n, _)| *n == "0057-chat-image-sizes").expect("0057 is listed").1;
+        for col in ["width", "height"] {
+            assert!(sql.contains(&format!("ADD COLUMN IF NOT EXISTS {col} integer")), "{col}");
+        }
+        for word in ["DROP", "DELETE", "UPDATE", "RENAME", "NOT NULL"] {
             assert!(!sql.contains(word), "append only: no {word}");
         }
     }

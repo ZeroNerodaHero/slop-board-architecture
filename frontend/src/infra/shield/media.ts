@@ -2,6 +2,7 @@ import { ApiError } from '@/infra/api';
 import { shieldConfigAtom } from '@/infra/atoms/shield-state';
 import { readVideo } from '@/infra/chat-video';
 import { compressChatImage } from '@/infra/picture';
+import { measurePicture } from '@/infra/picture-size';
 import type { SealedOpen } from '@/infra/sealed-urls';
 import { CAPS, mimeFits, openBlob, safeHttps, sealBlob } from '@/infra/shield/blob';
 import { b64u, toHex } from '@/infra/shield/codec';
@@ -107,7 +108,8 @@ async function sealPart(part: Part, kind: MediaKind, meta: Meta, onProgress?: Pr
 export async function sealPicture(file: Blob, place: string, onProgress?: Progress): Promise<MediaRef> {
   const small = await compressChatImage(file);
   const got = await check('image', small, place);
-  return sealPart(got, 'image', got.meta, onProgress);
+  const measured = got.meta.w && got.meta.h ? null : await measurePicture(new Blob([got.bytes as Uint8Array<ArrayBuffer>], { type: got.mime }));
+  return sealPart(got, 'image', measured ? { w: Math.round(measured[0]), h: Math.round(measured[1]) } : got.meta, onProgress);
 }
 
 export async function sealVideo(file: File, place: string, onProgress?: Progress): Promise<NonNullable<Inner['video']>> {

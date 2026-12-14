@@ -21,6 +21,7 @@ use tokio::sync::{broadcast, mpsc, watch};
 use uuid::Uuid;
 
 use crate::auth::{client_ip, is_claimed, whoami, NICK_HAS_ACCOUNT};
+use crate::chat_images::Sizes;
 use crate::groups::{badges_of, Badge, BOT_GROUP};
 use crate::events::Frame;
 use crate::history;
@@ -412,6 +413,8 @@ pub(crate) struct Line {
     pub(crate) image: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) images: Vec<String>,
+    #[serde(default, skip_serializing_if = "Sizes::is_empty")]
+    pub(crate) sizes: Sizes,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) video: Option<Video>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1018,8 +1021,57 @@ fn face_key(line: &Line) -> Option<FaceKey<'_>> {
     }
 }
 
+fn unsized_pictures<'a>(lines: &'a [&mut Line]) -> Vec<&'a str> {
+    let mut ids: Vec<&str> = Vec::new();
+    for line in lines {
+        for id in &line.images {
+            if !line.sizes.contains_key(id) && !ids.contains(&id.as_str()) {
+                ids.push(id);
+            }
+        }
+    }
+    ids
+}
+
+async fn fill_sizes(db: &PgPool, lines: &mut [&mut Line]) {
+    let ids = unsized_pictures(lines);
+    if ids.is_empty() {
+        return;
+    }
+    let found = crate::chat_images::sizes(db, &ids).await;
+    put_sizes(lines, &found);
+}
+
+fn put_sizes(lines: &mut [&mut Line], found: &Sizes) {
+    for line in lines.iter_mut() {
+        for id in &line.images {
+            if let Some(size) = found.get(id) {
+                line.sizes.entry(id.clone()).or_insert(*size);
+            }
+        }
+    }
+}
+
+pub(crate) async fn with_sizes<'a>(db: &PgPool, lines: impl IntoIterator<Item = &'a mut Line>) {
+    let mut lines: Vec<&mut Line> = lines.into_iter().collect();
+    fill_sizes(db, &mut lines).await;
+}
+
+pub(crate) fn sizes_field(sizes: &Sizes) -> Option<String> {
+    if sizes.is_empty() {
+        None
+    } else {
+        serde_json::to_string(sizes).ok()
+    }
+}
+
+pub(crate) fn sizes_from(raw: Option<String>) -> Sizes {
+    raw.and_then(|raw| serde_json::from_str::<Sizes>(&raw).ok()).map(|all| all.into_iter().filter(|(_, [w, h])| *w > 0 && *h > 0).collect()).unwrap_or_default()
+}
+
 pub(crate) async fn with_faces<'a>(db: &PgPool, lines: impl IntoIterator<Item = &'a mut Line>) {
-    let lines: Vec<&mut Line> = lines.into_iter().collect();
+    let mut lines: Vec<&mut Line> = lines.into_iter().collect();
+    fill_sizes(db, &mut lines).await;
     let mut ids: Vec<Uuid> = Vec::new();
     let mut names: Vec<String> = Vec::new();
     for line in &lines {
@@ -1764,6 +1816,10 @@ pub(crate) async fn accept(s: &ChatState, room: &str, server: Option<&str>, w: &
     let rest = if images.len() > 1 { Some(images[1..].join(",")) } else { None };
     if let Some(rest) = &rest {
         fields.push(("imgs", rest.as_str()));
+    }
+    let dim = if images.is_empty() { None } else { sizes_field(&crate::chat_images::sizes(&s.db, &images.iter().map(String::as_str).collect::<Vec<_>>()).await) };
+    if let Some(dim) = &dim {
+        fields.push(("dim", dim.as_str()));
     }
     let vid = video.as_ref().map(Video::stored);
     if let Some(vid) = &vid {
@@ -2648,6 +2704,7 @@ pub(crate) fn line_from(entry: StreamId) -> Option<Line> {
         images
     };
     let image = images.first().cloned();
+    let sizes = sizes_from(entry.get::<String>("dim"));
     let video = Video::parse(entry.get::<String>("vid").as_deref());
     let audio = Audio::parse(entry.get::<String>("aud").as_deref());
     let reply: Option<Reply> = entry.get::<String>("r").and_then(|r| serde_json::from_str(&r).ok());
@@ -2666,6 +2723,7 @@ pub(crate) fn line_from(entry: StreamId) -> Option<Line> {
         oauth_verified,
         user_id,
         image,
+        sizes: images.iter().filter_map(|id| sizes.get(id).map(|size| (id.clone(), *size))).collect(),
         images,
         video,
         audio,
@@ -2821,6 +2879,7 @@ mod tests {
             mentions: Vec::new(),
             reactions: Vec::new(),
             embed: None,
+            sizes: Sizes::new(),
             source: None,
             guest: None,
         };
@@ -2858,6 +2917,7 @@ mod tests {
             mentions: Vec::new(),
             reactions: Vec::new(),
             embed: None,
+            sizes: Sizes::new(),
             source: None,
             guest: None,
         };
@@ -3445,6 +3505,59 @@ mod tests {
     }
 
     #[test]
+    fn a_lines_picture_sizes_ride_the_stream_and_the_frame() {
+        let entry = |fields: &[(&str, &str)]| {
+            let mut entry = StreamId { id: "5-0".into(), ..StreamId::default() };
+            for (k, v) in fields {
+                entry.map.insert((*k).into(), redis::Value::BulkString(v.as_bytes().to_vec()));
+            }
+            entry
+        };
+        let mut sizes = Sizes::new();
+        sizes.insert("a".into(), [640, 240]);
+        sizes.insert("gone".into(), [1, 1]);
+        let dim = sizes_field(&sizes).unwrap();
+        let line = line_from(entry(&[("from", "al"), ("text", ""), ("img", "a"), ("imgs", "b"), ("dim", &dim)])).unwrap();
+        assert_eq!(line.images, vec!["a".to_owned(), "b".to_owned()]);
+        assert_eq!(line.sizes.len(), 1, "only the line's own pictures");
+        assert_eq!(line.sizes.get("a"), Some(&[640, 240]));
+        let json = serde_json::to_value(&line).unwrap();
+        assert_eq!(json["sizes"], serde_json::json!({ "a": [640, 240] }));
+        let old = line_from(entry(&[("from", "al"), ("text", ""), ("img", "a")])).unwrap();
+        assert!(old.sizes.is_empty());
+        assert!(serde_json::to_value(&old).unwrap().get("sizes").is_none(), "left out when none");
+        assert!(sizes_from(Some("{\"a\":[0,5]}".into())).is_empty());
+        assert!(sizes_from(Some("garbage".into())).is_empty());
+        assert_eq!(sizes_field(&Sizes::new()), None);
+    }
+
+    #[test]
+    fn fill_asks_only_for_pictures_with_no_size_yet() {
+        let mut a = line_with_pictures(&["p", "q"]);
+        a.sizes.insert("p".into(), [2, 1]);
+        let mut b = line_with_pictures(&["q", "r"]);
+        let mut lines = vec![&mut a, &mut b];
+        assert_eq!(unsized_pictures(&lines), vec!["q", "r"]);
+        let mut found = Sizes::new();
+        found.insert("q".into(), [3, 4]);
+        found.insert("p".into(), [9, 9]);
+        put_sizes(&mut lines, &found);
+        assert_eq!(a.sizes.get("p"), Some(&[2, 1]), "a size the line already has wins");
+        assert_eq!(a.sizes.get("q"), Some(&[3, 4]));
+        assert_eq!(b.sizes.get("q"), Some(&[3, 4]));
+        assert!(!b.sizes.contains_key("r"));
+    }
+
+    fn line_with_pictures(images: &[&str]) -> Line {
+        let joined = images.join(",");
+        let mut entry = StreamId { id: "5-0".into(), ..StreamId::default() };
+        for (k, v) in [("from", "al"), ("text", ""), ("img", joined.as_str())] {
+            entry.map.insert(k.into(), redis::Value::BulkString(v.as_bytes().to_vec()));
+        }
+        line_from(entry).unwrap()
+    }
+
+    #[test]
     fn a_lines_mentions_ride_the_frame_and_are_left_out_when_none() {
         let entry = |fields: &[(&str, &str)]| {
             let mut entry = StreamId { id: "5-0".into(), ..StreamId::default() };
@@ -3621,6 +3734,7 @@ mod tests {
             mentions: Vec::new(),
             reactions: Vec::new(),
             embed: None,
+            sizes: Sizes::new(),
             source: None,
             guest: None,
         }];
@@ -3661,6 +3775,7 @@ mod tests {
             mentions: Vec::new(),
             reactions: Vec::new(),
             embed: None,
+            sizes: Sizes::new(),
             source: None,
             guest: None,
         }];
@@ -3813,6 +3928,7 @@ mod tests {
             mentions: Vec::new(),
             reactions: Vec::new(),
             embed: None,
+            sizes: Sizes::new(),
             source: None,
             guest: None,
         };

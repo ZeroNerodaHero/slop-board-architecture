@@ -1,4 +1,3 @@
-use std::io::Cursor;
 use std::time::Duration;
 
 use axum::body::Bytes;
@@ -393,10 +392,6 @@ fn upload<'a>(kind: UploadKind, me: Uuid, ip: Option<&'a str>, mime: &'a str, sh
     moderate::Upload { kind, who: Some(me), ip, mime, key: None, sha: Some(sha) }
 }
 
-fn dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
-    image::ImageReader::new(Cursor::new(bytes)).with_guessed_format().ok()?.into_dimensions().ok()
-}
-
 fn too_big_words(kind: BlobKind) -> &'static str {
     match kind {
         BlobKind::Image | BlobKind::Preview | BlobKind::Poster => "picture too big. 10 mb at most",
@@ -487,7 +482,7 @@ async fn make(s: &AppState, me: &Account, ip: Option<&str>, kind: BlobKind, body
             let sha = media::sha256_hex(&stored.bytes);
             refuse_known_bad(&s.db, &[&sha]).await?;
             let passed = moderate::check(s, upload(UploadKind::ShieldImage, me.id, ip, crate::pictures::WEBP, &sha), &stored.bytes).await?;
-            let size = dimensions(&stored.bytes);
+            let size = crate::pictures::dimensions(&stored.bytes);
             let meta = json!({ "w": size.map(|(w, _)| w), "h": size.map(|(_, h)| h) });
             Ok((Checked { kind: BlobKind::Image, mime: crate::pictures::WEBP, bytes: stored.bytes, sha, passed }, None, meta))
         }

@@ -1,6 +1,7 @@
 import { RiArrowUpLine, RiCloseLine, RiLoader4Line } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import {
+  type CSSProperties,
   type FocusEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
@@ -44,7 +45,8 @@ import { EQUES, showWelcomesAtom, type Welcome } from '@/infra/atoms/welcome-ato
 import { chatBlockOf, FOLLOW_AGE_MS } from '@/infra/chat-standing';
 import { trimBlankLines } from '@/infra/code-text';
 import { chatBlockState, type ComposerState, fieldDisabled, groupHoldState, READY, standingState } from '@/infra/composer-state';
-import { pictureSrc, shownSrc, whyGone } from '@/infra/chat-video';
+import { type MediaGone, pictureSrc, shownSrc, whyGone } from '@/infra/chat-video';
+import { boxStyle, type PictureSize, type PictureSizes } from '@/infra/picture-size';
 import { type GoneMark, goneNow, useMediaAccess } from '@/infra/media-access';
 import { sealedSensitive } from '@/infra/sealed-urls';
 import { pictureKey } from '@/infra/media-gallery';
@@ -64,7 +66,8 @@ import { ScrollFades } from '@/shared-components/ScrollFade';
 import { useTouchChat } from '@/infra/mobile';
 import { ChatAudioPlayer } from '@/shared-components/ChatAudioPlayer';
 import { ChatVideoPlayer } from '@/shared-components/ChatVideoPlayer';
-import { useMediaFlush, useOpenMedia } from '@/shared-components/media-context';
+import { useMediaFlush, useMediaPending, useOpenMedia } from '@/shared-components/media-context';
+import { MediaBox, SKELETON } from '@/shared-components/MediaBox';
 import { MediaGallery } from '@/shared-components/MediaGallery';
 import { MediaGoneNote } from '@/shared-components/MediaGoneNote';
 import { type AttachHandle, AttachMenu } from '@/shared-components/AttachMenu';
@@ -268,8 +271,13 @@ function Marks({ line, mine, small }: { line: ChatLine; mine: boolean; small: bo
 const THUMB_HOVER =
   "relative after:pointer-events-none after:absolute after:inset-0 after:bg-black/25 after:opacity-0 after:transition-opacity after:duration-150 after:content-[''] hover:after:opacity-100 focus-visible:after:opacity-100";
 
-export function ChatImages({ ids, small = false }: { ids: string[]; small?: boolean }) {
+const SINGLE_MAX: PictureSize = [448, 120];
+const SINGLE_MAX_SMALL: PictureSize = [256, 80];
+const FLUSH_MAX: PictureSize = [240, 320];
+
+export function ChatImages({ ids, sizes, small = false }: { ids: string[]; sizes?: PictureSizes; small?: boolean }) {
   const flush = useMediaFlush();
+  const pending = useMediaPending();
   const openMedia = useOpenMedia();
   const [view, setView] = useState<{ at: number; host: HTMLElement } | null>(null);
   const access = useMediaAccess();
@@ -302,41 +310,41 @@ export function ChatImages({ ids, small = false }: { ids: string[]; small?: bool
       />,
       view.host
     );
+  const sensitiveCard = (id: string, className: string, style?: CSSProperties) => (
+    <span key={id} data-sensitive={id} style={style} className={cn('relative flex flex-col items-center justify-center gap-1 overflow-hidden', SKELETON, className)}>
+      <span className="relative rounded-control bg-background/70 px-1 text-xs text-textPrimary">sensitive</span>
+      <Button size="sm" className="relative" aria-label="show sensitive picture" onClick={() => setSensitive((all) => ({ ...all, [id]: true }))}>
+        show
+      </Button>
+    </span>
+  );
+  const goneCard = (id: string, why: MediaGone, className: string, style?: CSSProperties) => (
+    <span key={id} style={style} className={cn('relative flex overflow-hidden', className)}>
+      <MediaGoneNote why={why} className="m-0 h-full w-full justify-center py-3" />
+    </span>
+  );
   if (flush) {
     const odd = many && ids.length % 2 === 1;
+    const single = many ? undefined : boxStyle({ size: sizes?.[ids[0]!], max: FLUSH_MAX, wide: true });
     return (
       <span data-chat-images={ids.length} data-flush="" className={cn('grid w-[240px] max-w-full gap-0.5', many && 'grid-cols-2')}>
         {ids.map((id, i) => {
           const wide = odd && i === ids.length - 1;
           const cell = cn('relative block w-full overflow-hidden', many && (wide ? 'col-span-2 aspect-[2/1]' : 'aspect-square'));
           const why = goneNow(gone[id], access);
-          if (why) return <MediaGoneNote key={id} why={why} className={cn(cell, 'm-0 justify-center py-3', many && 'flex items-center')} />;
-          if (sensitive[id] === false) {
-            return (
-              <span key={id} data-sensitive={id} className={cn(cell, 'flex flex-col items-center justify-center gap-1 bg-backgroundSecondary', !many && 'aspect-[4/3]')}>
-                <span className="relative rounded-control bg-background/70 px-1 text-xs text-textPrimary">sensitive</span>
-                <Button size="sm" className="relative" aria-label="show sensitive picture" onClick={() => setSensitive((all) => ({ ...all, [id]: true }))}>
-                  show
-                </Button>
-              </span>
-            );
-          }
+          if (why) return goneCard(id, why, cell, single);
+          if (sensitive[id] === false) return sensitiveCard(id, cell, single);
           return (
             <button
               key={id}
               type="button"
+              disabled={pending}
               aria-label={many ? `open image ${i + 1} of ${ids.length}` : 'open image'}
               className={cn(THUMB_HOVER, cell, 'focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primaryBlue')}
+              style={single}
               onClick={(e) => open(i, e.currentTarget)}
             >
-              <img
-                src={srcOf(id)}
-                alt=""
-                loading="lazy"
-                decoding="async"
-                onError={() => failed(id)}
-                className={many ? 'block h-full w-full object-cover' : 'block max-h-[320px] min-h-px w-full object-cover'}
-              />
+              <MediaBox src={srcOf(id)} className="h-full w-full" onError={() => failed(id)} />
             </button>
           );
         })}
@@ -346,47 +354,28 @@ export function ChatImages({ ids, small = false }: { ids: string[]; small?: bool
   }
   const first = ids.length <= 2 ? ids.length : Math.ceil(ids.length / 2);
   const rows = [ids.slice(0, first), ids.slice(first)].filter((row) => row.length > 0);
+  const single = many ? undefined : boxStyle({ size: sizes?.[ids[0]!], max: small ? SINGLE_MAX_SMALL : SINGLE_MAX });
   return (
     <span className={cn('mt-1 flex max-w-full flex-col gap-1', many && 'w-[28rem] overflow-hidden rounded-card')}>
       {rows.map((row, r) => (
         <span key={r} className={cn('flex gap-1', many && (small ? 'h-16' : 'h-24'))}>
           {row.map((id, j) => {
             const i = r * first + j;
+            const slot = many ? 'min-w-0 flex-1' : 'max-w-full rounded-card';
             const why = goneNow(gone[id], access);
-            if (why) return <MediaGoneNote key={id} why={why} className={many ? 'min-w-0 flex-1 justify-center' : undefined} />;
-            if (sensitive[id] === false) {
-              return (
-                <span
-                  key={id}
-                  data-sensitive={id}
-                  className={cn(
-                    'relative flex flex-col items-center justify-center gap-1 overflow-hidden bg-backgroundTertiary',
-                    many ? 'min-w-0 flex-1' : cn('rounded-card', small ? 'h-20 w-32 max-w-full' : 'h-[7.5rem] w-48 max-w-full')
-                  )}
-                >
-                  <span className="relative rounded-control bg-background/70 px-1 text-xs text-textPrimary">sensitive</span>
-                  <Button size="sm" className="relative" aria-label="show sensitive picture" onClick={() => setSensitive((all) => ({ ...all, [id]: true }))}>
-                    show
-                  </Button>
-                </span>
-              );
-            }
+            if (why) return goneCard(id, why, slot, single);
+            if (sensitive[id] === false) return sensitiveCard(id, slot, single);
             return (
               <button
                 key={id}
                 type="button"
+                disabled={pending}
                 aria-label={many ? `open image ${i + 1} of ${ids.length}` : 'open image'}
-                className={cn(THUMB_HOVER, many ? 'min-w-0 flex-1' : 'block max-w-full overflow-hidden rounded-card')}
+                className={cn(THUMB_HOVER, 'block overflow-hidden', slot)}
+                style={single}
                 onClick={(e) => open(i, e.currentTarget)}
               >
-                <img
-                  src={srcOf(id)}
-                  alt=""
-                  loading="lazy"
-                  decoding="async"
-                  onError={() => failed(id)}
-                  className={many ? 'h-full w-full object-cover' : cn('block max-w-full object-contain', small ? 'max-h-20' : 'max-h-[7.5rem]')}
-                />
+                <MediaBox src={srcOf(id)} className="h-full w-full" onError={() => failed(id)} />
               </button>
             );
           })}
@@ -569,9 +558,9 @@ const ChatRow = memo(function ChatRow({
       pending={line.pending}
       media={
         line.images.length > 0 || line.video ? (
-          <SealedMedia media={line.sealedMedia} ids={line.video ? [...line.images, line.video.id, line.video.poster] : line.images}>
+          <SealedMedia media={line.sealedMedia} ids={line.video ? [...line.images, line.video.id, line.video.poster] : line.images} shaped>
             <MediaGallery line={line}>
-              <ChatImages ids={line.images} />
+              <ChatImages ids={line.images} sizes={line.sizes} />
               {line.video && <ChatVideoPlayer video={line.video} />}
             </MediaGallery>
           </SealedMedia>
@@ -590,6 +579,7 @@ const ChatRow = memo(function ChatRow({
               media={line.sealedMedia}
               ids={line.embed?.image ? [line.embed.image.id] : []}
               fallback={<LinkEmbed embed={line.embed && { ...line.embed, image: undefined }} text={line.text} />}
+              shaped
             >
               <LinkEmbed embed={line.embed} text={line.text} onHide={hidesEmbed && !line.pending ? () => room.hideEmbed(line) : undefined} />
             </SealedMedia>

@@ -11,7 +11,8 @@ import { MEDIA_SIZED } from '@/infra/keyboard';
 import { videoKey } from '@/infra/media-gallery';
 import { BlurredPicture } from '@/shared-components/BlurredPicture';
 import { Button } from '@/shared-components/Button';
-import { useMediaFlush, useOpenMedia } from '@/shared-components/media-context';
+import { useMediaFlush, useMediaPending, useOpenMedia } from '@/shared-components/media-context';
+import { MediaBox, SKELETON } from '@/shared-components/MediaBox';
 import { MediaGoneNote } from '@/shared-components/MediaGoneNote';
 import { MediaView } from '@/shared-components/MediaView';
 import { CHIP } from '@/shared-components/VideoControls';
@@ -61,16 +62,18 @@ function useSeconds(video: ChatVideo, on: boolean): number | null {
 
 export function ChatVideoPlayer({ video, small = false }: { video: ChatVideo; small?: boolean }) {
   const flush = useMediaFlush();
+  const pending = useMediaPending();
   const openMedia = useOpenMedia();
   const access = useMediaAccess();
   const [mark, setMark] = useState<GoneMark | null>(null);
   const gone = goneNow(mark, access);
   const [sensitive, setSensitive] = useState<boolean | null>(() => (sealedSensitive(video.poster) || sealedSensitive(video.id) ? false : null));
-  const [posterRatio, setPosterRatio] = useState<number | null>(null);
+  const [posterShown, setPosterShown] = useState(false);
   const [host, setHost] = useState<HTMLElement | null>(null);
-  const ratio = ratioOf(video.width, video.height) ?? posterRatio;
-  const seconds = useSeconds(video, posterRatio !== null || ratio !== null);
+  const ratio = ratioOf(video.width, video.height);
+  const seconds = useSeconds(video, !pending && (posterShown || ratio !== null));
   useEffect(() => {
+    if (pending) return;
     let live = true;
     const probe = new Image();
     const onError = () =>
@@ -86,7 +89,7 @@ export function ChatVideoPlayer({ video, small = false }: { video: ChatVideo; sm
       probe.removeEventListener('error', onError);
       probe.src = '';
     };
-  }, [video.poster, access]);
+  }, [video.poster, access, pending]);
   if (gone) return <MediaGoneNote why={gone} className={flush ? 'm-0 w-[220px] max-w-full justify-center py-3' : undefined} />;
   const poster = sensitive === null ? posterSrc(video.poster) : shownSrc(posterSrc(video.poster));
   const frame = cn('relative block max-w-full shrink-0 overflow-hidden bg-black', FRAME_CLASS[frameOf(ratio)], small && 'max-h-48', !flush && 'mt-1 rounded-card');
@@ -95,6 +98,13 @@ export function ChatVideoPlayer({ video, small = false }: { video: ChatVideo; sm
     if (openMedia?.(videoKey(video.id), shown)) return;
     setHost(el.ownerDocument.body);
   };
+  if (pending) {
+    return (
+      <span data-chat-video={video.id} data-frame={frameOf(ratio)} data-flush={flush || undefined} className="flex max-w-full">
+        <MediaBox src={null} className={cn(frame, SKELETON)} />
+      </span>
+    );
+  }
   return (
     <span ref={reportSize} data-chat-video={video.id} data-frame={frameOf(ratio)} data-flush={flush || undefined} className="flex max-w-full">
       {sensitive === false ? (
@@ -116,15 +126,7 @@ export function ChatVideoPlayer({ video, small = false }: { video: ChatVideo; sm
           )}
         >
           <BlurredPicture name={video.id} version={null} src={poster} strong />
-          <img
-            src={poster}
-            alt=""
-            draggable={false}
-            loading="lazy"
-            decoding="async"
-            onLoad={(e) => setPosterRatio(ratioOf(e.currentTarget.naturalWidth, e.currentTarget.naturalHeight))}
-            className="absolute inset-0 h-full w-full object-contain"
-          />
+          <MediaBox src={poster} fit="contain" draggable={false} className="absolute inset-0" onLoad={() => setPosterShown(true)} />
           <span className="relative flex h-12 w-12 items-center justify-center rounded-control border border-white/30 bg-black/70 text-white transition-colors duration-150 group-hover/video:bg-black/90 group-focus-visible/video:border-primaryBlue">
             <RiPlayFill aria-hidden size={26} />
           </span>

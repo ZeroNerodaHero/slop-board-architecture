@@ -10,6 +10,7 @@ import type { Slugged } from '@/infra/group-slug-map';
 import { learnSlugs } from '@/infra/group-slugs';
 import type { LinkEmbed } from '@/infra/link-embed';
 import type { Mascot } from '@/infra/mascot';
+import type { PictureSizes } from '@/infra/picture-size';
 import type { NotificationKind, Presence, PresenceChoice } from '@/infra/frames';
 import { report } from '@/infra/report';
 import type { DmNotice, SealedState } from '@/infra/shield/dm-logic';
@@ -70,6 +71,7 @@ export interface DmLine {
   text: string;
   at: number;
   images: string[];
+  sizes?: PictureSizes;
   video?: ChatVideo | null;
   audio?: ChatAudio;
   reply?: DmReply | null;
@@ -1116,7 +1118,8 @@ export const api = {
   search: (q: string) => request<SearchHit[]>('GET', `/api/search?q=${encodeURIComponent(q)}`),
   mentions: (ctx: string, q: string, limit: number, signal?: AbortSignal) =>
     request<Mention[]>('GET', `/api/mentions?ctx=${encodeURIComponent(ctx)}&q=${encodeURIComponent(q)}&limit=${limit}`, undefined, { signal }),
-  uploadChatImage: (picture: Blob, onProgress?: Progress) => uploadWithProgress<{ id: string }>('POST', '/api/chat-images', picture, onProgress),
+  uploadChatImage: (picture: Blob, onProgress?: Progress) =>
+    uploadWithProgress<{ id: string; width?: number | null; height?: number | null }>('POST', '/api/chat-images', picture, onProgress),
   uploadChatVideo: (video: Blob, onProgress?: Progress) =>
     uploadWithProgress<{ id: string; poster: string; duration_ms?: number; width?: number | null; height?: number | null; bytes?: number }>(
       'POST',

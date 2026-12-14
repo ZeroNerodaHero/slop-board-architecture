@@ -768,7 +768,7 @@ function ChannelPins({ server, channel, room }: { server: string; channel: strin
                       <MediaGallery line={{ from: pin.from, at: pin.at, images: pictures, video: pin.video }}>
                         {pictures.length > 0 && (
                           <div data-pin-pictures={pin.id} className="relative z-10">
-                            <ChatImages ids={pictures} small />
+                            <ChatImages ids={pictures} sizes={pin.sizes} small />
                           </div>
                         )}
                         {pin.video && (

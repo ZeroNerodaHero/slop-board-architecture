@@ -1,9 +1,10 @@
 import type { ChatAudio } from '@/infra/chat-audio';
 import type { ChatVideo } from '@/infra/chat-video';
 import type { LinkEmbed } from '@/infra/link-embed';
+import { type PictureSizes, withSize } from '@/infra/picture-size';
 import type { Inner, MediaRef, SealedMedia, SealedPart } from '@/infra/shield/inner';
 
-export type ShownMedia = { images?: string[]; video?: ChatVideo; audio?: ChatAudio; embed?: LinkEmbed; sealedMedia?: SealedMedia };
+export type ShownMedia = { images?: string[]; sizes?: PictureSizes; video?: ChatVideo; audio?: ChatAudio; embed?: LinkEmbed; sealedMedia?: SealedMedia };
 
 export function mediaOf(inner: Inner, place: string | null, from: string): ShownMedia {
   const parts: Record<string, SealedPart> = {};
@@ -14,6 +15,8 @@ export function mediaOf(inner: Inner, place: string | null, from: string): Shown
   if (inner.images.length > 0) {
     for (const ref of inner.images) add(ref, 'image');
     out.images = inner.images.map((r) => r.id);
+    const sizes = inner.images.reduce<PictureSizes | undefined>((all, r) => withSize(all, r.id, r.w, r.h), undefined);
+    if (sizes) out.sizes = sizes;
   }
   const v = inner.video;
   if (v?.poster) {

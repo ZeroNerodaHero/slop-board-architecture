@@ -8,7 +8,7 @@ import { record } from '@/infra/atoms/inspector-atoms';
 import { trackSocket } from '@/infra/debug/sockets';
 import { encodeEmotes, tokensAsTyped } from '@/infra/emotes';
 import { hideBotsAtom } from '@/infra/atoms/settings-atoms';
-import { type Attached, Attachments, idsOf, isPictureRefusal, MAX_CHAT_IMAGES, releaseAttached, type Sealing, wordsOf } from '@/infra/chat-attach';
+import { type Attached, Attachments, idsOf, isPictureRefusal, MAX_CHAT_IMAGES, releaseAttached, type Sealing, sizesOfPictures, wordsOf } from '@/infra/chat-attach';
 import { audioOf, type ChatAudio } from '@/infra/chat-audio';
 import { trimBlankLines } from '@/infra/code-text';
 import { type ChatVideo, videoOf } from '@/infra/chat-video';
@@ -25,6 +25,7 @@ import { clampWords, type ComposerFlash, FLASH_MS as NOTICE_MS, type SealHold } 
 import { type LinkEmbed, linkEmbedOf } from '@/infra/link-embed';
 import type { SealedState } from '@/infra/shield/dm-logic';
 import type { SealedMedia } from '@/infra/shield/inner';
+import type { PictureSizes } from '@/infra/picture-size';
 import { applyReaction, type Reaction, reacted, reactionsOf } from '@/shared-components/reaction-list';
 
 export interface ChatLine {
@@ -39,6 +40,7 @@ export interface ChatLine {
   at: number;
   image?: string | null;
   images: string[];
+  sizes?: PictureSizes;
   video?: ChatVideo | null;
   audio?: ChatAudio;
   channel?: string;
@@ -882,6 +884,7 @@ export class ChatRoom {
       at: Date.now(),
       image: images[0] ?? null,
       images,
+      sizes: sizesOfPictures(pictures),
       video,
       audio,
       reply: reply ? quoteOf(reply) : undefined,

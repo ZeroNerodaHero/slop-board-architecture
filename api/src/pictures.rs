@@ -215,6 +215,10 @@ fn refused(err: image::ImageError) -> &'static str {
     }
 }
 
+pub(crate) fn dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    ImageReader::new(Cursor::new(bytes)).with_guessed_format().ok()?.into_dimensions().ok()
+}
+
 pub(crate) fn decode_still(bytes: &[u8], format: Format) -> Result<DynamicImage, &'static str> {
     let mut reader = ImageReader::with_format(Cursor::new(bytes), image_format(format));
     reader.limits(limits());

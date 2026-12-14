@@ -201,6 +201,28 @@ fn line_json(LineRow { id, from, text, at, image, reply_to, quote_from, quote_te
     line
 }
 
+fn pictures_in(line: &Value) -> Vec<&str> {
+    line["images"].as_array().map(|all| all.iter().filter_map(Value::as_str).collect()).unwrap_or_default()
+}
+
+fn put_sizes(line: &mut Value, found: &crate::chat_images::Sizes) {
+    let mine: crate::chat_images::Sizes = pictures_in(line).into_iter().filter_map(|id| found.get(id).map(|size| (id.to_owned(), *size))).collect();
+    if !mine.is_empty() {
+        line["sizes"] = json!(mine);
+    }
+}
+
+async fn with_sizes(db: &PgPool, lines: &mut [Value]) {
+    let ids: Vec<String> = lines.iter().flat_map(|line| pictures_in(line).into_iter().map(str::to_owned)).collect();
+    if ids.is_empty() {
+        return;
+    }
+    let found = crate::chat_images::sizes(db, &ids.iter().map(String::as_str).collect::<Vec<_>>()).await;
+    for line in lines.iter_mut() {
+        put_sizes(line, &found);
+    }
+}
+
 fn mascot_onto(line: &mut Value, mascot: Option<&str>) {
     if let Some(mascot) = mascot {
         line["kind"] = json!(MASCOT_KIND);
@@ -264,7 +286,9 @@ pub(crate) async fn thread(State(s): State<AppState>, Name(name): Name, Me(me): 
     let mut rows: Vec<LineRow> = sqlx::query_as(&sql).bind(me.id).bind(other.id).bind(q.before).bind(PAGE).fetch_all(&s.db).await?;
     rows.reverse();
     let friends = follows::friends(&s.db, me.id, other.id).await?;
-    let mut out = json!({ "name": other.name, "friends": friends, "lines": rows.iter().map(line_json).collect::<Vec<_>>() });
+    let mut lines: Vec<Value> = rows.iter().map(line_json).collect();
+    with_sizes(&s.db, &mut lines).await;
+    let mut out = json!({ "name": other.name, "friends": friends, "lines": lines });
     if shield::gate(&s, Some(me.clone()), s.shield.dms).is_ok() {
         let (on, by, at) = shield_of(&s.db, me.id, other.id).await?;
         let mine = shield::current_key(&s.db, me.id).await?.map(|(kid, _, _)| B64U.encode(kid));
@@ -339,7 +363,9 @@ async fn search(State(s): State<AppState>, Name(name): Name, Me(me): Me, q: Resu
         };
     }
     let rows: Vec<LineRow> = query.bind(SEARCH_LIMIT).fetch_all(&s.db).await?;
-    Ok(Json(json!({ "lines": rows.iter().map(line_json).collect::<Vec<_>>() })))
+    let mut lines: Vec<Value> = rows.iter().map(line_json).collect();
+    with_sizes(&s.db, &mut lines).await;
+    Ok(Json(json!({ "lines": lines })))
 }
 
 fn search_sql(search: &Search, from: Option<Uuid>) -> (String, Vec<Bind>) {
@@ -493,7 +519,7 @@ async fn send_mascot(s: &AppState, me: &Account, name: String, mascot: Mascot) -
     mark_read(&s.db, me.id, other.id, id).await?;
     notify::messaged(s, &other, me, text).await;
     let mut r = s.redis.clone();
-    presence::publish_dm(&mut r, &me.name, &other.name, id, text, &[], (None, None), at, &me.id.to_string(), None, &[], None, Some(mascot.name())).await;
+    presence::publish_dm(&mut r, &me.name, &other.name, id, text, (&[], &Default::default()), (None, None), at, &me.id.to_string(), None, &[], None, Some(mascot.name())).await;
     log::info!("{}: dm to {} (a {} mascot)", me.name, other.name, mascot.name());
     let mut line = json!({ "id": id, "from": me.name, "to": other.name, "text": text, "at": at, "images": [], "reply": null });
     mascot_onto(&mut line, Some(mascot.name()));
@@ -569,8 +595,9 @@ async fn send(State(s): State<AppState>, Name(name): Name, Me(me): Me, body: Res
     let (id, at) = insert(&s.db, me.id, other.id, &text, image.as_deref(), body.reply, (video.as_ref(), audio.as_ref()), &mentions).await?;
     mark_read(&s.db, me.id, other.id, id).await?;
     notify::messaged(&s, &other, &me, &text).await;
+    let sizes = if images.is_empty() { Default::default() } else { crate::chat_images::sizes(&s.db, &images.iter().map(String::as_str).collect::<Vec<_>>()).await };
     let mut r = s.redis.clone();
-    presence::publish_dm(&mut r, &me.name, &other.name, id, &text, &images, (video.as_ref(), audio.as_ref()), at, &me.id.to_string(), reply.as_ref(), &mentions, None, None).await;
+    presence::publish_dm(&mut r, &me.name, &other.name, id, &text, (&images, &sizes), (video.as_ref(), audio.as_ref()), at, &me.id.to_string(), reply.as_ref(), &mentions, None, None).await;
     if let Some(url) = crate::unfurl::wanted(&text) {
         crate::unfurl::enqueue(&mut r, &crate::unfurl::Job::Dm { id, from: me.id, to: other.id, url, at: crate::unfurl::now_ms() }).await;
     }
@@ -593,6 +620,7 @@ async fn send(State(s): State<AppState>, Name(name): Name, Me(me): Me, body: Res
     if !mentions.is_empty() {
         line["mentions"] = json!(mentions);
     }
+    put_sizes(&mut line, &sizes);
     Ok((StatusCode::CREATED, Json(line)))
 }
 
@@ -627,7 +655,7 @@ pub(crate) async fn call_line(s: &AppState, caller: &Account, callee: &Account, 
     .await?;
     mark_read(&s.db, caller.id, callee.id, id).await?;
     let mut r = s.redis.clone();
-    presence::publish_dm(&mut r, &caller.name, &callee.name, id, text, &[], (None, None), at, &caller.id.to_string(), None, &[], Some(call), None).await;
+    presence::publish_dm(&mut r, &caller.name, &callee.name, id, text, (&[], &Default::default()), (None, None), at, &caller.id.to_string(), None, &[], Some(call), None).await;
     Ok(())
 }
 
@@ -1193,6 +1221,20 @@ pub(crate) fn routes() -> Router<AppState> {
 mod tests {
     use super::*;
     use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
+
+    #[test]
+    fn a_dm_line_gets_the_sizes_of_its_own_pictures_only() {
+        let mut found = crate::chat_images::Sizes::new();
+        found.insert("a".into(), [640, 240]);
+        found.insert("z".into(), [1, 1]);
+        let mut line = json!({ "id": 1, "images": ["a", "b"] });
+        put_sizes(&mut line, &found);
+        assert_eq!(line["sizes"], json!({ "a": [640, 240] }));
+        let mut bare = json!({ "id": 2, "images": [] });
+        put_sizes(&mut bare, &found);
+        assert!(bare.get("sizes").is_none(), "left out when none");
+        assert_eq!(pictures_in(&json!({ "images": ["a", 3, "c"] })), vec!["a", "c"]);
+    }
 
     fn utc(day: &str) -> DateTime<Utc> {
         NaiveDate::parse_from_str(day, "%Y-%m-%d").unwrap().and_time(NaiveTime::MIN).and_utc()

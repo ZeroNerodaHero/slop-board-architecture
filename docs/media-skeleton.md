@@ -1,0 +1,46 @@
+# media skeletons in chat and dms
+
+## root cause
+
+A chat picture was only ever a bare id (`images: ["<uuid>"]`), in redis, in the archive, in dms and on the wire. Nothing anywhere knew its width or height, so `ChatImages` drew a plain `<img>` with only `max-h-[7.5rem]` / `max-w-full` (and `w-full max-h-[320px]` in a bubble). Before the bytes decoded the img was 0 px tall: the line showed its words, then the picture popped in and pushed everything down. Three things made it worse on a quick group switch:
+
+- `loading="lazy"` and `decoding="async"` on a freshly mounted `<img>` (the virtualized list remounts every row on a switch), so even a picture in the http cache painted a frame late.
+- sealed (shield) media showed a one-line `PLACEHOLDER.pending` note while it decrypted, then swapped to the picture or video at its real size.
+- `sealed-urls.ts` revoked a decrypted blob url the moment its line unmounted, so switching away and back decrypted it again and showed the note again.
+
+Videos and link cards were mostly fine already (the api stores a video's size, and a link card is a fixed `aspect-video` box), but the video frame still changed shape when its poster loaded for old rows, and a link card lost its picture area when the picture failed.
+
+## what changed
+
+### sizes are stored
+
+- migration `0057-chat-image-sizes.sql` adds nullable `width` and `height` to `chat_images` (`ADD COLUMN IF NOT EXISTS`, nothing dropped or rewritten). `api/schema.sql` is the frozen baseline (see `api/migrations/README.md`), so it is not edited.
+- `chat_images::store_checked` reads the size of the webp it stores (`pictures::dimensions`) and writes it with the row. That covers chat pictures and video posters. `POST /api/chat-images` also answers `{ id, width, height }`.
+- old rows backfill themselves: the first time `GET /api/chat-images/:id` serves a row with no size it reads the size from the bytes it is already sending and writes it in the background. Until then the frontend uses a fallback box (below).
+
+### sizes ride with the line
+
+A line carries `sizes: { "<picture id>": [width, height] }`, only for its own pictures, and leaves the field out when it has none.
+
+- group chat live: `accept` looks the sizes up once and writes them to the redis entry as `dim` (json); `line_from` reads `dim` back, so the room's fan-out frames have them.
+- group chat history, search, pins, mod views: `chat::with_sizes` fills any picture still missing a size with one `chat_images` query per page. `with_faces` calls it, so every path that already loads faces gets sizes; `history::json_lines` and the search hits call it directly.
+- dms (unsealed): history and search pages go through `dms::with_sizes`; a send answers with them; the live `dm` event carries them as a `sizes` field on the events stream.
+- the frontend validates them in `fromWire` and `dm-atoms` `plainLineOf` (`picture-size.ts` `sizesOf`). A picture the sender just uploaded gets its size from the upload answer (or `createImageBitmap` on the compressed blob), so the pending echo is sized too.
+
+### sealed (shield) media
+
+The size belongs inside the encrypted inner message, so the server never learns it. The `MediaRef` in the inner payload already had optional `w`/`h` and `sealPicture` already filled them from the media check's `meta`; it now measures the checked bytes itself when the check did not say. `shown.ts` `mediaOf` turns those refs into the line's `sizes`. Videos keep using the inner video's `w`/`h`.
+
+While a sealed part decrypts, a `SealedMedia` with `shaped` renders its children inside `MediaPending`: `ChatImages`, `ChatVideoPlayer` and `LinkEmbed` draw their final boxes as skeletons and load nothing. A decrypted blob url is now kept for `SEALED_GRACE_MS` (60s) after its last line unmounts, and `SealedMedia` starts as `ok` when every part is already open, so a quick switch back shows the picture at once.
+
+### one component draws it
+
+`shared-components/MediaBox.tsx` is the one place a chat picture is drawn: chat pictures (single, mosaic, in a bubble), video posters, link card pictures and emotes.
+
+- the box: `boxStyle` (in `infra/picture-size.ts`) gives `width` + `aspect-ratio` (+ `max-width: 100%` so it shrinks on a phone) from the stored size, scaled down into the slot's max (`448x120` single, `256x80` small, `240x320` in a bubble, never scaled up). With no stored size it uses a 4:3 fallback filling the max box, and the picture sits in it with `object-cover`, so nothing moves when it loads. Mosaics, video frames, link cards and emotes already had a fixed box; there `MediaBox` fills its parent.
+- the skeleton: a flat `bg-backgroundTertiary` tile in the box, clipped by the slot's own shape class (`rounded-card`, `rounded-emote`), with `motion-safe:animate-pulse`. No gradient, shadow or ring.
+- the fade: the img sits over the tile at `opacity-0` and goes to `opacity-100` with `transition-opacity duration-150`.
+- an error: a flat `RiFileDamageLine` centered in the same box, no words (an emote keeps its `:name:` as sr-only text). `ChatImages` still asks why (`whyGone`) and swaps in the sensitive or removed card at the same box size.
+- the cache: `infra/media-cache.ts` keeps the last 400 loaded urls with a live `Image` each, so the decoded picture stays in the browser's memory cache. A `MediaBox` whose url is in it starts loaded: no skeleton, no fade, `loading="eager"`, `decoding="sync"`, so the words and the picture of a line paint together after a switch.
+
+Scrolling stays pinned because a reserved box never changes height when the picture arrives; `useBottomPin` still resticks on image load and on `MEDIA_SIZED` as before.
