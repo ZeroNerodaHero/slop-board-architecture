@@ -14,7 +14,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-use crate::monitor_gate::{self, Gate};
+use crate::monitor_gate::{self, Gate, Level};
 
 pub(crate) const COOKIE: &str = "__Host-stats_gh";
 pub(crate) const PRE_COOKIE: &str = "__Host-stats_pre";
@@ -105,11 +105,20 @@ impl Grant {
 }
 
 #[allow(dead_code)]
-#[derive(Clone, Debug)]
-pub(crate) struct Editor {
-    pub(crate) id: u64,
-    pub(crate) login: String,
-    pub(crate) standalone: bool,
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Editor {
+    GitHub { id: u64, login: String, standalone: bool },
+    Account { username: String },
+}
+
+#[allow(dead_code)]
+impl Editor {
+    pub(crate) fn who(&self) -> String {
+        match self {
+            Editor::GitHub { login, .. } => format!("gh:{login}"),
+            Editor::Account { username } => username.clone(),
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -384,10 +393,23 @@ impl GitHubGate {
         self.session(headers, now).is_some() || self.standalone(headers, now).is_some()
     }
 
+    fn account_editor(&self, headers: &HeaderMap, now: Instant) -> Option<Editor> {
+        self.gate.seen(headers, now).filter(|s| s.account && s.level == Level::Edit).map(|s| Editor::Account { username: s.username })
+    }
+
     pub(crate) fn check(&self, headers: &HeaderMap, now: Instant) -> Result<Editor, Refused> {
         if !self.reader(headers, now) {
             return Err((StatusCode::UNAUTHORIZED, SIGN_IN_FIRST));
         }
+        let by_github = self.github_editor(headers, now);
+        match (by_github, self.account_editor(headers, now)) {
+            (Ok(ed), _) => Ok(ed),
+            (Err(_), Some(ed)) => Ok(ed),
+            (Err(refused), None) => Err(refused),
+        }
+    }
+
+    fn github_editor(&self, headers: &HeaderMap, now: Instant) -> Result<Editor, Refused> {
         if !self.cfg.ready() {
             return Err((StatusCode::FORBIDDEN, OFF));
         }
@@ -397,7 +419,7 @@ impl GitHubGate {
         if !self.cfg.allows(grant.id) {
             return Err((StatusCode::FORBIDDEN, NOT_ALLOWED));
         }
-        Ok(Editor { standalone: grant.standalone(), id: grant.id, login: grant.login })
+        Ok(Editor::GitHub { standalone: grant.standalone(), id: grant.id, login: grant.login })
     }
 
     pub(crate) fn close(&self, headers: &HeaderMap) {
@@ -407,16 +429,35 @@ impl GitHubGate {
     }
 
     pub(crate) fn status(&self, headers: &HeaderMap) -> Value {
-        let grant = if self.cfg.ready() { self.grant(headers, Instant::now()).filter(|g| self.cfg.allows(g.id)) } else { None };
-        let editing = self.editing(grant.as_ref());
+        let now = Instant::now();
+        let grant = if self.cfg.ready() { self.grant(headers, now).filter(|g| self.cfg.allows(g.id)) } else { None };
+        let seen = self.gate.seen(headers, now);
+        let account_edits = seen.as_ref().is_some_and(|s| s.account && s.level == Level::Edit);
+        let editing = if account_edits { "on" } else { self.editing(grant.as_ref()) };
+        let level = match (&grant, &seen) {
+            (Some(_), _) => "edit",
+            (None, Some(s)) => s.level.as_str(),
+            (None, None) => "none",
+        };
         let standalone = grant.as_ref().is_some_and(Grant::standalone);
         let github = grant.map(|g| json!({ "login": g.login, "avatar_url": g.avatar_url, "id": g.id }));
-        json!({ "github": github, "editing": editing, "standalone": standalone })
+        json!({
+            "github": github,
+            "editing": editing,
+            "standalone": standalone,
+            "user": seen.as_ref().map(|s| s.username.clone()),
+            "level": level,
+            "account": seen.is_some_and(|s| s.account),
+        })
     }
 }
 
 pub(crate) async fn require_reader(State(gh): State<Arc<GitHubGate>>, req: Request, next: Next) -> Response {
-    if gh.reader(req.headers(), Instant::now()) {
+    let now = Instant::now();
+    if let Err(down) = gh.gate.refresh(req.headers(), now).await {
+        return down;
+    }
+    if gh.reader(req.headers(), now) {
         return next.run(req).await;
     }
     refuse(StatusCode::UNAUTHORIZED, SIGN_IN_FIRST)
@@ -424,7 +465,11 @@ pub(crate) async fn require_reader(State(gh): State<Arc<GitHubGate>>, req: Reque
 
 #[allow(dead_code)]
 pub(crate) async fn require_editor(State(gh): State<Arc<GitHubGate>>, mut req: Request, next: Next) -> Response {
-    match gh.check(req.headers(), Instant::now()) {
+    let now = Instant::now();
+    if let Err(down) = gh.gate.refresh(req.headers(), now).await {
+        return down;
+    }
+    match gh.check(req.headers(), now) {
         Ok(editor) => {
             req.extensions_mut().insert(editor);
             next.run(req).await
@@ -678,8 +723,12 @@ mod tests {
         assert!(good_verifier(&f["code_verifier"]));
         assert_eq!((f["code"].as_str(), f["redirect_uri"].as_str()), ("pl-code-x1", CALLBACK));
         assert_eq!(grant.id, BILLY);
-        assert_eq!(gh.check(&headers(&pw, Some(&token)), now).unwrap().login, "ZeroNerodaHero");
-        assert_eq!(gh.status(&headers(&pw, Some(&token))), json!({ "github": { "login": "ZeroNerodaHero", "avatar_url": "https://avatars.githubusercontent.com/u/1?v=4", "id": BILLY }, "editing": "on", "standalone": false }));
+        assert_eq!(gh.check(&headers(&pw, Some(&token)), now).unwrap().who(), "gh:ZeroNerodaHero");
+        let user = gh.gate.user().to_owned();
+        assert_eq!(
+            gh.status(&headers(&pw, Some(&token))),
+            json!({ "github": { "login": "ZeroNerodaHero", "avatar_url": "https://avatars.githubusercontent.com/u/1?v=4", "id": BILLY }, "editing": "on", "standalone": false, "user": user, "level": "edit", "account": false })
+        );
         let other = gh.gate.open(now);
         assert!(gh.check(&headers(&other, Some(&token)), now).is_err(), "bound to its password session");
         assert!(!gh.reader(&standalone_headers(&token), now), "a bound session never reads on its own");
@@ -698,7 +747,7 @@ mod tests {
         let h = standalone_headers(&token);
         assert!(gh.reader(&h, now));
         let ed = gh.check(&h, now).unwrap();
-        assert_eq!((ed.id, ed.login.as_str(), ed.standalone), (BILLY, "ZeroNerodaHero", true));
+        assert_eq!(ed, Editor::GitHub { id: BILLY, login: "ZeroNerodaHero".into(), standalone: true });
         assert_eq!(gh.status(&h)["standalone"], true);
         assert_eq!(gh.status(&h)["editing"], "on");
         gh.close(&h);
@@ -804,7 +853,7 @@ mod tests {
     async fn require_editor_guards_a_mutating_route() {
         let gh = Arc::new(GitHubGate::new(config("19499098"), password_gate()));
         let edits = Router::new()
-            .route("/api/monitor/thing", post(|axum::Extension(ed): axum::Extension<Editor>| async move { format!("{} {}", ed.id, ed.login) }))
+            .route("/api/monitor/thing", post(|axum::Extension(ed): axum::Extension<Editor>| async move { ed.who() }))
             .route_layer(axum::middleware::from_fn_with_state(gh.clone(), require_editor));
         let base = serve(edits).await;
         let url = format!("{base}/api/monitor/thing");
@@ -819,7 +868,7 @@ mod tests {
         let billy = open_for_test(&gh, Some(&pw), BILLY, "ZeroNerodaHero");
         let res = c.post(&url).header(header::COOKIE, format!("{}={pw}; {COOKIE}={billy}", monitor_gate::COOKIE)).send().await.unwrap();
         assert_eq!(res.status().as_u16(), 200);
-        assert_eq!(res.text().await.unwrap(), "19499098 ZeroNerodaHero");
+        assert_eq!(res.text().await.unwrap(), "gh:ZeroNerodaHero");
         let other = gh.gate.open(Instant::now());
         assert_eq!(status_of(&c, &url, &format!("{}={other}; {COOKIE}={billy}", monitor_gate::COOKIE)).await, 403);
         assert_eq!(status_of(&c, &url, &format!("{COOKIE}={billy}")).await, 401, "a bound session alone is nobody");
@@ -840,5 +889,45 @@ mod tests {
         assert_eq!(res.status().as_u16(), 401, "unconfigured means no github sessions at all");
         assert!(!off.reader(&standalone_headers(&alone), Instant::now()));
         assert!(off.begin(None, Instant::now()).is_err());
+    }
+
+    #[tokio::test]
+    async fn require_editor_lets_an_account_with_stats_edit_write_and_view_only_read() {
+        use crate::monitor_gate::tests::{mock_admin, Admin};
+        let admin = Admin::with(&[]);
+        let base = mock_admin(admin.clone()).await;
+        let mut gate = Gate::new("", "").with_accounts(Some(&base));
+        gate.recheck = Duration::ZERO;
+        let gate = Arc::new(gate);
+        for cfg in [config("19499098"), Config::from_vars(None, None, None, None)] {
+            let gh = Arc::new(GitHubGate::new(cfg, gate.clone()));
+            let edits = Router::new()
+                .route("/api/monitor/thing", post(|axum::Extension(ed): axum::Extension<Editor>| async move { ed.who() }))
+                .route_layer(axum::middleware::from_fn_with_state(gh.clone(), require_editor));
+            let url = format!("{}/api/monitor/thing", serve(edits).await);
+            let c = reqwest::Client::new();
+            admin.users.lock().unwrap().insert("pl-edith".into(), ("x".into(), "edit"));
+            admin.users.lock().unwrap().insert("pl-vic".into(), ("x".into(), "view"));
+            let edith = gate.open_account(admin_token(&admin, "pl-edith"), "pl-edith".into(), Level::Edit, Instant::now());
+            let vic = gate.open_account(admin_token(&admin, "pl-vic"), "pl-vic".into(), Level::View, Instant::now());
+            let res = c.post(&url).header(header::COOKIE, format!("{}={edith}", monitor_gate::COOKIE)).send().await.unwrap();
+            assert_eq!(res.status().as_u16(), 200, "stats edit writes, github set up or not");
+            assert_eq!(res.text().await.unwrap(), "pl-edith");
+            assert_eq!(status_of(&c, &url, &format!("{}={vic}", monitor_gate::COOKIE)).await, 403, "view only reads");
+            admin.level("pl-edith", "view");
+            assert_eq!(status_of(&c, &url, &format!("{}={edith}", monitor_gate::COOKIE)).await, 403, "a level drop lands on the recheck");
+            admin.level("pl-edith", "none");
+            assert_eq!(status_of(&c, &url, &format!("{}={edith}", monitor_gate::COOKIE)).await, 401, "stats none ends it");
+            assert_eq!(gh.status(&headers(&vic, None))["level"], "view");
+            *admin.answer.lock().unwrap() = Some(500);
+            assert_eq!(status_of(&c, &url, &format!("{}={vic}", monitor_gate::COOKIE)).await, 503, "admin down is a 503, not a pass");
+            *admin.answer.lock().unwrap() = None;
+        }
+    }
+
+    fn admin_token(admin: &crate::monitor_gate::tests::Admin, name: &str) -> String {
+        let t = random_hex();
+        admin.tokens.lock().unwrap().insert(t.clone(), name.to_owned());
+        t
     }
 }

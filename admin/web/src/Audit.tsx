@@ -12,7 +12,7 @@ const KINDS: { kind: AuditKind | null; label: string }[] = [
   { kind: null, label: 'all' },
   { kind: 'cap', label: 'group cap' },
   { kind: 'login', label: 'logins' },
-  { kind: 'admins', label: 'admins' }
+  { kind: 'accounts', label: 'accounts' }
 ];
 
 const TH = 'px-3 py-2 text-left text-xs font-semibold text-textTertiary';

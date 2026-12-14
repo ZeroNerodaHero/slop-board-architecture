@@ -58,7 +58,8 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("0052-group-automod", include_str!("../migrations/0052-group-automod.sql")),
     ("0053-mod-lists", include_str!("../migrations/0053-mod-lists.sql")),
     ("0054-group-badge-changed-at", include_str!("../migrations/0054-group-badge-changed-at.sql")),
-    ("0055-automod-censor", include_str!("../migrations/0055-automod-censor.sql")),
+    ("0055-shared-accounts", include_str!("../migrations/0055-shared-accounts.sql")),
+    ("0056-automod-censor", include_str!("../migrations/0056-automod-censor.sql")),
 ];
 
 pub(crate) async fn ensure(db: &PgPool) -> anyhow::Result<()> {
@@ -138,6 +139,17 @@ mod tests {
     #[test]
     fn the_schema_makes_the_table_it_is_checked_by() {
         assert!(SCHEMA.contains("CREATE TABLE streamers ("));
+    }
+
+    #[test]
+    fn shared_accounts_only_add_two_levels_that_start_at_view() {
+        let sql = MIGRATIONS.iter().find(|(n, _)| *n == "0055-shared-accounts").expect("0055 is listed").1;
+        for col in ["admin_level", "stats_level"] {
+            assert!(sql.contains(&format!("ADD COLUMN {col} text NOT NULL DEFAULT 'view' CHECK ({col} IN ('none', 'view', 'edit'))")), "{col}");
+        }
+        for word in ["DROP", "DELETE", "UPDATE", "RENAME"] {
+            assert!(!sql.contains(word), "append only: no {word}");
+        }
     }
 
     #[test]

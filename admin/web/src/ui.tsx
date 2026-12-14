@@ -5,14 +5,18 @@ import { AVATAR_SIZE } from './avatar-data';
 import { cn } from './cn';
 import { faceKey, paintFace } from './generated-face';
 
-type Variant = 'primary' | 'secondary' | 'outline';
+type Variant = 'primary' | 'secondary' | 'outline' | 'outline-danger';
 type Size = 'md' | 'sm';
 
 const VARIANTS: Record<Variant, string> = {
   primary: 'bg-primaryBlue border-primaryBlue text-background hover:bg-primaryBlueHover hover:border-primaryBlueHover disabled:hover:bg-primaryBlue disabled:hover:border-primaryBlue',
   secondary: 'bg-backgroundSecondary border-primaryStroke text-textPrimary hover:border-secondaryStroke hover:bg-backgroundTertiary disabled:hover:border-primaryStroke disabled:hover:bg-backgroundSecondary',
-  outline: 'bg-transparent border-primaryBlue text-primaryBlue hover:bg-primaryBlue/10 disabled:hover:bg-transparent'
+  outline: 'bg-transparent border-primaryBlue text-primaryBlue hover:bg-primaryBlue/10 disabled:hover:bg-transparent',
+  'outline-danger': 'bg-transparent border-decrease/60 text-decrease hover:border-decrease hover:bg-decrease/10 disabled:hover:bg-transparent'
 };
+
+export const FIELD =
+  'h-11 w-full rounded-control border border-primaryStroke bg-background px-3 text-sm text-textPrimary placeholder:text-textTertiary focus-visible:border-primaryBlue focus-visible:outline-none aria-[invalid=true]:border-decrease max-md:text-base';
 
 const SIZES: Record<Size, string> = {
   md: 'h-11 px-5 text-sm',
@@ -176,6 +180,173 @@ export function Notice({ id, open, text, onClose }: { id: string; open: boolean;
         </div>
       </div>
     </dialog>
+  );
+}
+
+const SHEET =
+  'rounded-panel border border-secondaryStroke bg-backgroundSecondary p-0 text-textPrimary backdrop:bg-background/70 max-md:mb-0 max-md:mt-auto max-md:w-full max-md:max-w-none max-md:rounded-b-none max-md:border-x-0 max-md:border-b-0';
+
+const CLOSE =
+  'absolute right-2 top-2 inline-flex h-8 w-8 items-center justify-center rounded-control border border-primaryStroke text-textSecondary transition-[color,background-color,border-color,transform] duration-100 hover:bg-backgroundTertiary hover:text-textPrimary active:scale-[0.97] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue disabled:opacity-50 motion-reduce:active:scale-100 max-md:h-11 max-md:w-11';
+
+export const MODAL_BODY =
+  'flex flex-col items-center justify-center gap-3 py-2 text-center text-sm [&_fieldset]:w-full [&_form]:w-full [&_input]:w-full [&_label]:w-full [&_table]:w-full [&_ul]:w-full';
+
+function useShown(open: boolean) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    if (open && !el.open) {
+      el.showModal();
+      const first = el.querySelector<HTMLElement>('input:not([hidden])');
+      (first ?? el).focus();
+    }
+    if (!open && el.open) el.close();
+  }, [open]);
+  return ref;
+}
+
+export function Modal({
+  id,
+  open,
+  heading,
+  busy = false,
+  wide = false,
+  onClose,
+  footer,
+  children
+}: {
+  id: string;
+  open: boolean;
+  heading: string;
+  busy?: boolean;
+  wide?: boolean;
+  onClose: () => void;
+  footer?: ReactNode;
+  children: ReactNode;
+}) {
+  const ref = useShown(open);
+  return (
+    <dialog
+      ref={ref}
+      id={id}
+      tabIndex={-1}
+      aria-labelledby={`${id}-title`}
+      onCancel={(e) => {
+        e.preventDefault();
+        if (!busy) onClose();
+      }}
+      className={cn('focus-visible:outline-none', wide ? 'w-[min(30rem,calc(100vw-2rem))]' : 'w-[min(24rem,calc(100vw-2rem))]', SHEET)}
+    >
+      <div className="relative flex flex-col gap-4 p-4 max-md:gap-5 max-md:pb-[calc(1rem+env(safe-area-inset-bottom))]">
+        <h2 id={`${id}-title`} className="border-l-2 border-primaryBlue pl-2 pr-12 text-sm font-semibold leading-5 max-md:pt-3">
+          {heading}
+        </h2>
+        <button id={`${id}-close`} type="button" aria-label="close" disabled={busy} onClick={onClose} className={CLOSE}>
+          <RiCloseLine aria-hidden size={16} />
+        </button>
+        <div className={MODAL_BODY}>{children}</div>
+        {footer && <div className="flex justify-end gap-2 max-md:[&>*]:flex-1">{footer}</div>}
+      </div>
+    </dialog>
+  );
+}
+
+export function ConfirmDialog({
+  id,
+  open,
+  heading,
+  text,
+  yes,
+  no = 'cancel',
+  danger = false,
+  busy,
+  onYes,
+  onNo,
+  children
+}: {
+  id: string;
+  open: boolean;
+  heading: string;
+  text?: string;
+  yes: string;
+  no?: string;
+  danger?: boolean;
+  busy: boolean;
+  onYes: () => void;
+  onNo: () => void;
+  children?: ReactNode;
+}) {
+  return (
+    <Modal
+      id={id}
+      open={open}
+      heading={heading}
+      busy={busy}
+      onClose={onNo}
+      footer={
+        <>
+          <Button id={`${id}-no`} size="md" disabled={busy} onClick={onNo}>
+            {no}
+          </Button>
+          <Button id={`${id}-yes`} size="md" variant={danger ? 'outline-danger' : 'primary'} disabled={busy} onClick={onYes}>
+            {yes}
+          </Button>
+        </>
+      }
+    >
+      {text && (
+        <p id={`${id}-text`} className="text-textSecondary">
+          {text}
+        </p>
+      )}
+      {children}
+    </Modal>
+  );
+}
+
+export function Segmented<T extends string>({
+  id,
+  label,
+  value,
+  options,
+  disabled = false,
+  onPick
+}: {
+  id: string;
+  label: string;
+  value: T;
+  options: readonly T[];
+  disabled?: boolean;
+  onPick: (v: T) => void;
+}) {
+  return (
+    <div id={id} role="radiogroup" aria-label={label} className="inline-flex shrink-0 gap-0.5 rounded-control border border-primaryStroke bg-background p-0.5">
+      {options.map((o) => {
+        const on = o === value;
+        return (
+          <button
+            key={o}
+            type="button"
+            role="radio"
+            aria-checked={on}
+            data-value={o}
+            disabled={disabled}
+            onClick={() => {
+              if (!on) onPick(o);
+            }}
+            className={cn(
+              'inline-flex h-10 min-w-12 items-center justify-center rounded-control border px-2.5 text-xs font-semibold transition-[color,background-color,border-color] duration-100 md:h-7',
+              'focus-visible:border-primaryBlue focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50',
+              on ? 'border-primaryBlue/60 bg-primaryBlue/10 text-primaryBlue' : 'border-transparent text-textSecondary hover:bg-backgroundTertiary hover:text-textPrimary'
+            )}
+          >
+            {o}
+          </button>
+        );
+      })}
+    </div>
   );
 }
 
