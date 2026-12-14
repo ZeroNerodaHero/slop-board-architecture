@@ -61,6 +61,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("0055-shared-accounts", include_str!("../migrations/0055-shared-accounts.sql")),
     ("0056-automod-censor", include_str!("../migrations/0056-automod-censor.sql")),
     ("0057-chat-image-sizes", include_str!("../migrations/0057-chat-image-sizes.sql")),
+    ("0059-ip-bans-vpn", include_str!("../migrations/0059-ip-bans-vpn.sql")),
 ];
 
 pub(crate) async fn ensure(db: &PgPool) -> anyhow::Result<()> {

@@ -425,6 +425,7 @@ export interface GroupMember {
   joined?: number;
   roles: { id: string; name: string; color: string }[];
   timeout?: number | null;
+  possible_alt?: boolean;
 }
 
 export type MemberLine = ChatLine & { channel: string };
@@ -435,6 +436,7 @@ export interface GroupBan {
   reason: string;
   banned_at: number;
   by: string | null;
+  possible_alt?: boolean;
 }
 
 export interface GroupTimeout {
@@ -963,6 +965,7 @@ export const api = {
   groups: () => request<Group[]>('GET', '/api/groups').then(learnedAll),
   createGroup: (group: NewGroup) => request<Group>('POST', '/api/groups', group),
   joinGroup: (name: string) => request<{ pending?: boolean } | null>('POST', `/api/groups/${encodeURIComponent(name)}/join`),
+  askPastIpBan: (name: string) => request<{ pending?: boolean } | null>('POST', `/api/groups/${encodeURIComponent(name)}/ip-appeal`),
   leaveGroup: (name: string) => request<null>('POST', `/api/groups/${encodeURIComponent(name)}/leave`),
   setPrimaryGroup: (name: string) => request<null>('PUT', `/api/groups/${encodeURIComponent(name)}/primary`),
   clearPrimaryGroup: (name: string) => request<null>('DELETE', `/api/groups/${encodeURIComponent(name)}/primary`),

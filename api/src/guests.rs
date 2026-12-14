@@ -70,6 +70,31 @@ pub(crate) fn ip_hash_with(key: &Key, ip: &str) -> Option<String> {
     Some(hex[..IP_HASH_CHARS].to_owned())
 }
 
+pub(crate) fn net_of(ip: &str) -> Option<String> {
+    let ip: std::net::IpAddr = ip.trim().parse().ok()?;
+    Some(match ip {
+        std::net::IpAddr::V4(v4) => format!("{v4}/32"),
+        std::net::IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => format!("{v4}/32"),
+            None => format!("{}/64", std::net::Ipv6Addr::from(u128::from(v6) & (u128::MAX << 64))),
+        },
+    })
+}
+
+pub(crate) fn net_hash_with(key: &Key, ip: &str) -> Option<String> {
+    let net = net_of(ip)?;
+    let sum = mac(key, &format!("net:{net}")).finalize().into_bytes();
+    let hex: String = sum.iter().map(|b| format!("{b:02x}")).collect();
+    Some(hex[..IP_HASH_CHARS].to_owned())
+}
+
+pub(crate) async fn net_hash(db: &PgPool, ip: &str) -> Result<Option<String>, sqlx::Error> {
+    if net_of(ip).is_none() {
+        return Ok(None);
+    }
+    Ok(net_hash_with(key(db).await?, ip))
+}
+
 fn settle(key: &Key, token: Option<&str>) -> (String, String) {
     if let Some((token, id)) = token.and_then(|t| verify_with(key, t).map(|id| (t.to_owned(), id))) {
         return (token, id);
@@ -154,5 +179,49 @@ mod tests {
         assert!(!hash.contains(ip));
         assert_eq!(ip_hash_with(&KEY_A, "?"), None, "no ip, no hash");
         assert_eq!(ip_hash_with(&KEY_A, ""), None);
+    }
+
+    #[test]
+    fn a_net_hash_is_stable_keyed_and_never_the_ip() {
+        let ip = "203.0.113.7";
+        let hash = net_hash_with(&KEY_A, ip).unwrap();
+        assert_eq!(hash.len(), IP_HASH_CHARS);
+        assert!(hash.bytes().all(|b| b.is_ascii_hexdigit()));
+        assert_eq!(net_hash_with(&KEY_A, ip).as_deref(), Some(hash.as_str()));
+        assert_eq!(net_hash_with(&KEY_A, " 203.0.113.7 ").as_deref(), Some(hash.as_str()));
+        assert_ne!(net_hash_with(&KEY_B, ip).as_deref(), Some(hash.as_str()), "another key, another hash");
+        assert_ne!(net_hash_with(&KEY_A, "203.0.113.8").as_deref(), Some(hash.as_str()), "ipv4 is the /32");
+        assert_ne!(ip_hash_with(&KEY_A, ip).as_deref(), Some(hash.as_str()), "a net hash is not an ip hash");
+        assert!(!hash.contains(ip));
+        assert!(!hash.contains("203"));
+    }
+
+    #[test]
+    fn a_net_hash_is_none_without_an_ip() {
+        assert_eq!(net_hash_with(&KEY_A, "?"), None);
+        assert_eq!(net_hash_with(&KEY_A, ""), None);
+        assert_eq!(net_hash_with(&KEY_A, "   "), None);
+        assert_eq!(net_hash_with(&KEY_A, "not an ip"), None);
+        assert_eq!(net_hash_with(&KEY_A, "203.0.113.7:443"), None);
+        assert_eq!(net_hash_with(&KEY_A, "10.0.0.0/8"), None);
+    }
+
+    #[test]
+    fn ipv6_neighbours_in_one_64_share_a_net_hash() {
+        let a = net_hash_with(&KEY_A, "2001:db8:1:2::1").unwrap();
+        let b = net_hash_with(&KEY_A, "2001:db8:1:2:ffff:ffff:ffff:ffff").unwrap();
+        let other = net_hash_with(&KEY_A, "2001:db8:1:3::1").unwrap();
+        assert_eq!(a, b, "same /64");
+        assert_ne!(a, other, "another /64");
+        assert_ne!(net_hash_with(&KEY_B, "2001:db8:1:2::1").unwrap(), a);
+        assert_eq!(net_of("2001:db8:1:2:abcd::9").as_deref(), Some("2001:db8:1:2::/64"));
+        assert!(!a.contains("2001"));
+    }
+
+    #[test]
+    fn an_ipv4_mapped_ipv6_is_its_ipv4() {
+        assert_eq!(net_of("::ffff:203.0.113.7").as_deref(), Some("203.0.113.7/32"));
+        assert_eq!(net_hash_with(&KEY_A, "::ffff:203.0.113.7"), net_hash_with(&KEY_A, "203.0.113.7"));
+        assert_ne!(net_hash_with(&KEY_A, "::ffff:203.0.113.8"), net_hash_with(&KEY_A, "203.0.113.7"));
     }
 }

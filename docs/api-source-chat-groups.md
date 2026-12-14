@@ -923,6 +923,22 @@ drops it. 204. 401, 404 `no such channel` (or one the caller does not see), 400 
 
 `async fn put_banner`: `PUT /api/groups/:group/banner`: the same, 1 mb, as `banner`.
 
+## `api/src/ip_bans.rs`
+
+Group ip bans by hashed network. See docs/ip-bans-and-vpn.md.
+
+`fn seen`: Records the account's current net in the background, at most once an hour (`record_net`).
+
+`async fn gate`: The one check every way into a group makes: `403 ip_banned` when the caller's net is banned there and the caller is neither exempt nor on `ip_allow`. Logs the refusal to `ip_block_log`.
+
+`async fn ban_nets`, `async fn lift`: The ban's and the unban's half, inside their transaction.
+
+`async fn possible_alts`: The names on a page that share a live banned net, in one query.
+
+`async fn appeal`: `POST /api/groups/:group/ip-appeal`, the modal's `ask keepers`.
+
+`async fn sweep`: Hourly, under a lease: `account_nets` and `ip_block_log` older than 30 days.
+
 ## `api/src/groups.rs`
 
 Groups: a login joins one, and its chat lines wear the group's badge. See docs/groups.md.

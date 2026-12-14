@@ -4,6 +4,7 @@ import { favoritesFirst, favoritesInOrder } from '@/app/home/arrange';
 import { api, type Explore, type Group, type NewGroup, type Server, messageOf } from '@/infra/api';
 import { meAtom } from '@/infra/atoms/auth-atoms';
 import { reconnectChat } from '@/infra/atoms/chat-atoms';
+import { showIpBan } from '@/infra/atoms/ip-ban-atoms';
 import { loadMyEmotes } from '@/infra/emotes';
 import { roomAtom } from '@/infra/atoms/room-atoms';
 import { queryClient } from '@/infra/query-client';
@@ -245,15 +246,21 @@ export function setGroupListed(name: string, isPublic: boolean): Promise<boolean
 export async function joinGroup(name: string): Promise<{ pending: boolean } | null> {
   store.set(joinErrorAtom, '');
   let pending = false;
+  let banned = false;
   const ok = await act(
     'joined',
     async () => {
-      pending = (await api.joinGroup(name))?.pending === true;
+      try {
+        pending = (await api.joinGroup(name))?.pending === true;
+      } catch (err) {
+        if (!showIpBan(err, name)) throw err;
+        banned = true;
+      }
     },
     true
   );
   if (!ok) store.set(joinErrorAtom, store.get(groupsStatusAtom));
-  return ok ? { pending } : null;
+  return ok && !banned ? { pending } : null;
 }
 
 export function leaveGroup(name: string): Promise<boolean> {

@@ -5,6 +5,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { messageOf } from '@/infra/api';
 import { meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
 import { reconnectChat } from '@/infra/atoms/chat-atoms';
+import { showIpBan } from '@/infra/atoms/ip-ban-atoms';
 import { groupPath } from '@/infra/group-slugs';
 import { groupApi, type InvitePreview } from '@/infra/shield/group-api';
 import { Button } from '@/shared-components/Button';
@@ -47,7 +48,7 @@ export function JoinPage() {
       reconnectChat();
       navigate(groupPath(preview.group));
     } catch (err) {
-      setError(messageOf(err));
+      if (!showIpBan(err, preview.group)) setError(messageOf(err));
     } finally {
       setBusy(false);
     }

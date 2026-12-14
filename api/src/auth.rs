@@ -452,6 +452,7 @@ async fn signup(State(s): State<AppState>, headers: HeaderMap, body: Result<Json
     };
     let me = Account { id, name };
     let token = open_login(&s.db, &me).await?;
+    crate::ip_bans::seen(&s.db, &s.redis, me.id, &client_ip(&headers));
     log::info!("{}: signed up", me.name);
     Ok(with_cookie(StatusCode::CREATED, set_cookie(&token), json!({ "id": me.id, "name": me.name })))
 }
@@ -491,6 +492,7 @@ async fn login(State(s): State<AppState>, headers: HeaderMap, body: Result<Json<
     let _: () = s.redis.clone().del(&name_key).await?;
     let me = Account { id, name };
     let token = open_login(&s.db, &me).await?;
+    crate::ip_bans::seen(&s.db, &s.redis, me.id, &ip);
     log::info!("{}: logged in", me.name);
     Ok(with_cookie(StatusCode::OK, set_cookie(&token), json!({ "id": me.id, "name": me.name })))
 }

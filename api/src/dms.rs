@@ -1,6 +1,6 @@
 use axum::extract::rejection::{JsonRejection, QueryRejection};
 use axum::extract::{Query, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post, put};
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
@@ -526,7 +526,16 @@ async fn send_mascot(s: &AppState, me: &Account, name: String, mascot: Mascot) -
     Ok((StatusCode::CREATED, Json(line)))
 }
 
-async fn send(State(s): State<AppState>, Name(name): Name, Me(me): Me, body: Result<Json<TextBody>, JsonRejection>) -> Result<(StatusCode, Json<Value>), ApiError> {
+async fn send(State(s): State<AppState>, Name(name): Name, Me(me): Me, headers: HeaderMap, body: Result<Json<TextBody>, JsonRejection>) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let who = me.as_ref().map(|m| m.id);
+    let sent = post_dm(s.clone(), name, me, body).await;
+    if let (Ok(_), Some(id)) = (&sent, who) {
+        crate::ip_bans::seen(&s.db, &s.redis, id, &crate::auth::client_ip(&headers));
+    }
+    sent
+}
+
+async fn post_dm(s: AppState, name: String, me: Option<Account>, body: Result<Json<TextBody>, JsonRejection>) -> Result<(StatusCode, Json<Value>), ApiError> {
     let me = me.ok_or_else(not_logged_in)?;
     let Json(body) = body?;
     if body.kind.as_deref() == Some("sealed") {

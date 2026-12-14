@@ -628,7 +628,7 @@ async fn create(State(s): State<AppState>, Me(me): Me, body: Result<Json<NewGrou
     Ok((StatusCode::CREATED, Json(group_json((slug.clone(), badge, color, about, Some(maker.name.clone()), 1, true, body.public, Some(title), Some(tag), None, false, false, text_color, slug)))))
 }
 
-async fn join(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me) -> Result<axum::response::Response, ApiError> {
+async fn join(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me, headers: axum::http::HeaderMap) -> Result<axum::response::Response, ApiError> {
     let me = me.ok_or_else(not_logged_in)?;
     let group = group_name(&group)?;
     if group == BOT_GROUP {
@@ -649,6 +649,7 @@ async fn join(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me) 
     if crate::group_mod::banned(&s.db, me.id, &group).await? {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "you are banned"));
     }
+    crate::ip_bans::gate(&s.db, &group, me.id, &crate::auth::client_ip(&headers), "join").await?;
     if let Some(asked) = crate::shield_groups::join_instead(&s, &me, &group).await? {
         return Ok(asked);
     }

@@ -250,9 +250,13 @@ on a phone (below 768px) the chat has no header bar (it is kept for screen reade
 
 With the flag off, a group already private still reads, sends, rotates and hands over keys; the flip, keepers, invites and join requests are 404s.
 
+### ip bans
+
+A ban also bans the account's recent networks from the group for 30 days, and every join, join request and invite checks the caller's network (`403 {"code": "ip_banned"}`). Accounts that share a banned network are flagged `possible_alt`, never kicked, and an ip banned caller can ask the keepers, who let them in for good. All of it is in [`ip-bans-and-vpn.md`](ip-bans-and-vpn.md).
+
 ## not here
 
-- invites and approvals for groups that are not private (shield). an unlisted group is still joined by anyone with the name.
+- invites and approvals for groups that are not private (shield), other than an ip ban appeal. an unlisted group is still joined by anyone with the name.
 - renaming a group, or changing its badge or its colour. the about line, the picture and the banner are the edit.
 - removing the picture or the banner. an owner changes it for another.
 - a rank among roles. powers are a flat set, and reach is by what the shaper holds, not by a ladder.

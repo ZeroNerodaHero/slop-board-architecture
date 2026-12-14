@@ -95,6 +95,8 @@ import {
 } from '@/infra/api';
 import { meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
 import { type ChatLine, loadChannelPins, reconnectChat, serverChat } from '@/infra/atoms/chat-atoms';
+import { showIpBan } from '@/infra/atoms/ip-ban-atoms';
+import { AltChip } from '@/shared-components/FlagChip';
 import { cropPicture } from '@/infra/atoms/crop-atoms';
 import { loadMyEmotes } from '@/infra/emotes';
 import type { TakeFiles } from '@/infra/file-drop';
@@ -1122,7 +1124,7 @@ export function ServerPage({ server }: { server: string }) {
       void loadMyEmotes();
       await reloadRoom();
     } catch (err) {
-      setActionError(messageOf(err));
+      if (!showIpBan(err, server)) setActionError(messageOf(err));
     } finally {
       setBusy(false);
     }
@@ -2295,7 +2297,7 @@ const MANAGE_TABS: {
     label: 'requests',
     group: 'group',
     icon: <RiUserAddLine aria-hidden size={18} />,
-    shown: (room) => !!room.shield?.keeper
+    shown: (room) => (room.shield ? room.shield.keeper : room.perms.ban)
   },
   {
     id: 'invites',
@@ -2531,7 +2533,7 @@ function ManageDialog({ server, channel, room, me, onClose }: { server: string; 
             {tab === 'roles' && <RolesSection server={server} room={room} run={run} head={roleHead} />}
             {tab === 'emotes' && <EmotesSection server={server} />}
             {tab === 'members' && <MembersSection server={server} room={room} me={me} run={run} />}
-            {tab === 'requests' && <JoinRequests server={server} run={run} />}
+            {tab === 'requests' && <JoinRequests server={server} sealed={!!room.shield} run={run} />}
             {tab === 'invites' && <InvitesSection server={server} run={run} />}
             {tab === 'timeouts' && <TimeoutsSection server={server} room={room} run={run} />}
             {tab === 'bans' && <BansSection server={server} room={room} run={run} />}
@@ -3138,6 +3140,7 @@ function MembersSection({ server, room, me, run }: ManageProps & { me: string | 
                 <div className="flex min-w-0 flex-1 items-center gap-2">
                   <span className="truncate font-medium">{member.name}</span>
                   {member.owner && <OwnerMark name={ownerRoleOf(room)} words size={12} />}
+                  {member.possible_alt && <AltChip id={`member-alt-${member.name}`} />}
                 </div>
                 {acts && (
                   <div data-acts className="flex shrink-0 items-center gap-1">
@@ -3539,6 +3542,16 @@ function BansSection({ server }: ManageProps) {
             name={item.name}
             avatar={item.avatar}
             q={list.asked}
+            head={
+              item.possible_alt
+                ? (marked) => (
+                    <>
+                      {marked}
+                      <AltChip id={`ban-alt-${item.name}`} className="ml-1.5" />
+                    </>
+                  )
+                : undefined
+            }
             line={`${item.reason || 'no reason'} · ${dayWords(item.banned_at, now)}`}
           >
             <Tooltip content="unban">
