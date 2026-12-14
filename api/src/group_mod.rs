@@ -23,8 +23,9 @@ pub(crate) const KICK: i32 = 8;
 pub(crate) const BAN: i32 = 16;
 pub(crate) const VOICE: i32 = 32;
 pub(crate) const EMOTES: i32 = 64;
+pub(crate) const FILTER: i32 = 128;
 
-const ALL: i32 = APPEARANCE | ROLES | CHANNELS | KICK | BAN | VOICE | EMOTES;
+const ALL: i32 = APPEARANCE | ROLES | CHANNELS | KICK | BAN | VOICE | EMOTES | FILTER;
 const MAX_ROLES: i64 = 20;
 const MAX_ICON: usize = 256 * 1024;
 const MAX_BANNER: usize = 1024 * 1024;
@@ -43,7 +44,8 @@ struct Held {
     perms: i32,
 }
 
-fn bits_of(appearance: bool, roles: bool, channels: bool, kick: bool, ban: bool, voice: bool, emotes: bool) -> i32 {
+#[allow(clippy::too_many_arguments)]
+fn bits_of(appearance: bool, roles: bool, channels: bool, kick: bool, ban: bool, voice: bool, emotes: bool, filter: bool) -> i32 {
     let mut bits = 0;
     if appearance {
         bits |= APPEARANCE;
@@ -66,6 +68,9 @@ fn bits_of(appearance: bool, roles: bool, channels: bool, kick: bool, ban: bool,
     if emotes {
         bits |= EMOTES;
     }
+    if filter {
+        bits |= FILTER;
+    }
     bits
 }
 
@@ -78,6 +83,7 @@ fn perms_json(bits: i32) -> Value {
         "ban": bits & BAN != 0,
         "voice": bits & VOICE != 0,
         "emotes": bits & EMOTES != 0,
+        "filter": bits & FILTER != 0,
     })
 }
 
@@ -251,11 +257,13 @@ struct PermsIn {
     voice: bool,
     #[serde(default)]
     emotes: bool,
+    #[serde(default)]
+    filter: bool,
 }
 
 impl PermsIn {
     fn bits(&self) -> i32 {
-        bits_of(self.appearance, self.roles, self.channels, self.kick, self.ban, self.voice, self.emotes) & ALL
+        bits_of(self.appearance, self.roles, self.channels, self.kick, self.ban, self.voice, self.emotes, self.filter) & ALL
     }
 }
 
@@ -2113,9 +2121,9 @@ mod tests {
 
     #[test]
     fn powers_pack() {
-        assert_eq!(bits_of(true, false, true, false, false, false, false), APPEARANCE | CHANNELS);
-        assert_eq!(bits_of(false, false, false, false, false, true, false), VOICE);
-        assert_eq!(bits_of(false, false, false, false, false, false, true), EMOTES);
+        assert_eq!(bits_of(true, false, true, false, false, false, false, false), APPEARANCE | CHANNELS);
+        assert_eq!(bits_of(false, false, false, false, false, true, false, false), VOICE);
+        assert_eq!(bits_of(false, false, false, false, false, false, true, false), EMOTES);
         assert_eq!(perms_json(EMOTES)["emotes"], json!(true));
         assert_eq!(PermsIn { kick: true, ban: true, ..PermsIn::default() }.bits(), KICK | BAN);
         assert_eq!(perms_json(ROLES)["roles"], json!(true));
@@ -2135,6 +2143,35 @@ mod tests {
         let old: PermsIn = serde_json::from_value(json!({ "kick": true, "ban": true })).unwrap();
         assert_eq!(old.bits() & EMOTES, 0, "a body that leaves it out gives none");
         assert_eq!(perms_json(ALL)["emotes"], json!(true));
+    }
+
+    #[test]
+    fn the_filter_bypass_is_its_own_bit_and_off_by_default() {
+        assert_eq!(FILTER, 128);
+        assert_eq!(bits_of(false, false, false, false, false, false, false, true), FILTER);
+        assert_eq!(ALL & FILTER, FILTER);
+        assert_eq!(perms_json(FILTER)["filter"], json!(true));
+        assert_eq!(perms_json(FILTER)["kick"], json!(false));
+        assert_eq!(perms_json(ALL & !FILTER)["filter"], json!(false));
+        assert_eq!(perms_json(ALL)["filter"], json!(true));
+        assert_eq!(PermsIn::default().bits() & FILTER, 0, "a new role starts without it");
+        let old: PermsIn = serde_json::from_value(json!({ "kick": true, "ban": true, "emotes": true })).unwrap();
+        assert_eq!(old.bits() & FILTER, 0, "a body that leaves it out gives none");
+        let on: PermsIn = serde_json::from_value(json!({ "filter": true })).unwrap();
+        assert_eq!(on.bits(), FILTER);
+        let back: PermsIn = serde_json::from_value(perms_json(FILTER | KICK)).unwrap();
+        assert_eq!(back.bits(), FILTER | KICK);
+        assert_eq!(MODERATE & FILTER, 0, "bypassing the filter is no moderation power");
+    }
+
+    #[test]
+    fn handing_out_the_filter_bypass_needs_it() {
+        let kicker = Shaper { owner: false, admin: false, perms: KICK | BAN | ROLES };
+        assert!(!kicker.reaches(FILTER));
+        assert!(!kicker.reaches(KICK | FILTER));
+        let holder = Shaper { owner: false, admin: false, perms: ROLES | FILTER };
+        assert!(holder.reaches(FILTER));
+        assert!(Shaper { owner: true, admin: false, perms: 0 }.reaches(FILTER));
     }
 
     #[test]
