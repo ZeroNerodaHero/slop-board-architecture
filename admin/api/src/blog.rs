@@ -1,9 +1,8 @@
 use axum::body::Body;
 use axum::extract::{Request, State};
 use axum::http::{header, HeaderMap, Method, StatusCode};
-use axum::response::{IntoResponse, Response};
+use axum::response::Response;
 
-use crate::accounts::Level;
 use crate::auth;
 use crate::github;
 use crate::{private, App, Refusal};
@@ -12,6 +11,7 @@ pub(crate) fn ready(app: &App) -> bool {
     !app.blog.base.is_empty() && !app.blog.token.is_empty()
 }
 
+#[derive(Clone)]
 pub(crate) struct Client {
     pub base: String,
     pub token: String,
@@ -71,10 +71,11 @@ pub(crate) async fn proxy(State(app): State<App>, headers: HeaderMap, req: Reque
         Refusal(StatusCode::BAD_GATEWAY, "blog did not answer", "retry")
     })?;
     let status = res.status();
+    let content_type = res.headers().get(header::CONTENT_TYPE).cloned();
     let mut out = Response::new(Body::from(res.bytes().await.unwrap_or_default()));
     *out.status_mut() = status;
-    if let Some(ct) = res.headers().get(header::CONTENT_TYPE) {
-        out.headers_mut().insert(header::CONTENT_TYPE, ct.clone());
+    if let Some(ct) = content_type {
+        out.headers_mut().insert(header::CONTENT_TYPE, ct);
     }
     Ok(private(out))
 }
