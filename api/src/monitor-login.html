@@ -24,22 +24,72 @@
   button:focus-visible { outline: 1px solid var(--blue); outline-offset: 1px; }
   button:disabled { cursor: progress; color: var(--t2); border-color: var(--stroke); }
   #why { min-height: 1.45em; margin: 0; color: var(--down); font-size: 13px; }
+  .or { display: flex; align-items: center; gap: 8px; color: var(--t3); font-size: 12px; }
+  .or::before, .or::after { content: ""; flex: 1; border-top: 1px solid var(--stroke); }
+  #gh-start { display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+  #gh-start svg { display: block; width: 16px; height: 16px; fill: currentColor; }
+  body[data-github="off"] #gh-start { cursor: not-allowed; color: var(--t3); border-color: var(--stroke); background: var(--bg); }
+  #gh-off { min-height: 1.45em; margin: -6px 0 0; color: var(--t3); font-size: 12px; text-align: center; }
+  body[data-github="on"] #gh-off { visibility: hidden; }
+  #gh-denied { background: var(--bg2); color: var(--t1); border: 1px solid var(--t3); padding: 16px; width: min(22rem, calc(100vw - 2rem)); }
+  #gh-denied::backdrop { background: rgb(15 17 21 / .7); }
+  #gh-denied p { margin: 18px 0 14px; text-align: center; font-weight: 600; }
+  #gh-denied .foot { display: flex; justify-content: flex-end; }
+  #gh-denied .x { position: absolute; top: 6px; right: 6px; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; color: var(--t2); background: none; border-color: var(--stroke); }
+  #gh-denied .x:hover { color: var(--t1); border-color: var(--t3); }
+  #gh-denied .x svg { display: block; width: 14px; height: 14px; stroke: currentColor; stroke-width: 2; }
+  @media (max-width: 767px) {
+    #gh-denied { margin: auto 0 0; width: 100%; max-width: 100%; border-width: 1px 0 0; padding-bottom: calc(16px + env(safe-area-inset-bottom)); }
+    #gh-denied p { margin: 28px 0 24px; }
+    #gh-denied .foot button { flex: 1; min-height: 44px; }
+    #gh-denied .x { width: 44px; height: 44px; }
+  }
 </style>
 </head>
-<body>
+<body data-github="off">
 <form id="login" autocomplete="on">
   <span class="brand"><img src="/icon.png" alt="" width="22" height="22">stats</span>
   <label>user<input id="user" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
   <label>password<input id="password" name="password" type="password" autocomplete="current-password" required></label>
   <button id="go" type="submit">sign in</button>
   <p id="why" role="alert"></p>
+  <div class="or" aria-hidden="true">or</div>
+  <button id="gh-start" type="button" aria-disabled="true" aria-describedby="gh-off"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>sign in with github</button>
+  <p id="gh-off">github sign-in is not set up</p>
 </form>
+<dialog id="gh-denied" aria-labelledby="gh-denied-text">
+  <button id="gh-denied-x" type="button" class="x" aria-label="close"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button>
+  <p id="gh-denied-text">that github account can't get in</p>
+  <div class="foot"><button id="gh-denied-ok" type="button">ok</button></div>
+</dialog>
 <script>
 (() => {
   const form = document.getElementById('login');
   const go = document.getElementById('go');
   const why = document.getElementById('why');
+  const gh = document.getElementById('gh-start');
+  const github = document.body.dataset.github === 'on';
+  if (github) {
+    gh.removeAttribute('aria-disabled');
+    gh.removeAttribute('aria-describedby');
+  }
+  gh.addEventListener('click', () => {
+    if (github) location.assign('/api/monitor/github/start');
+  });
   document.getElementById('user').focus();
+  const url = new URL(location.href);
+  if (url.searchParams.has('github')) {
+    const denied = url.searchParams.get('github') === 'denied';
+    url.searchParams.delete('github');
+    history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+    if (denied) {
+      const d = document.getElementById('gh-denied');
+      document.getElementById('gh-denied-ok').addEventListener('click', () => d.close());
+      document.getElementById('gh-denied-x').addEventListener('click', () => d.close());
+      d.showModal();
+      document.getElementById('gh-denied-ok').focus();
+    }
+  }
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     go.disabled = true;

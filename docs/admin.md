@@ -11,8 +11,11 @@ While the site is being built it has one shared login, a username and a password
 shared login is closed (no one gets in with it) and the api logs so at start. The per-admin accounts
 below still work. OAuth with the main site's accounts comes later and replaces it.
 
-The password login only reads. Every change (the group cap, adding, resetting or revoking an admin)
-also needs a GitHub sign-in on top, from an allowlisted GitHub account: see `github-edit.md`.
+There are two ways in, both on the login screen: the password form, and `sign in with github`
+for an allowlisted GitHub account. The password login only reads; every change (the group cap,
+adding, resetting or revoking an admin) needs a GitHub session, either straight from the login
+screen (no password needed, it reads and edits) or as a second step on top of a password session
+from the header. See `github-edit.md`.
 
 - `POST /api/login {username, password}`: both are compared as sha-256 digests in constant time,
   and both are always compared. a wrong pair is `401 wrong username or password`.
@@ -22,11 +25,14 @@ also needs a GitHub sign-in on top, from an allowlisted GitHub account: see `git
   `adminsite:session:<sha256 of the token>` for 12 h, holding a mark of the current username and
   password, so changing either in `.env` and redeploying closes every open session.
 - `POST /api/logout` deletes the session and clears the cookie.
-- `POST /api/logout` also ends the GitHub edit session and clears `__Host-admin_gh`.
-- `GET /api/me` is `{"user": "<name>" | null, "github": {"login", "avatar_url", "id"} | null, "editing": "on" | "off" | "unconfigured"}`.
+- `POST /api/logout` also ends the GitHub session (bound or standalone) and clears `__Host-admin_gh`.
+- `GET /api/me` is `{"user": "<name>" | null, "github": {"login", "avatar_url", "id"} | null, "editing": "on" | "off" | "unconfigured", "standalone": bool}`.
+  Logged out it still answers, with `user` and `github` null, so the login screen knows whether the
+  github button is live.
 
-Every data call (`/api/users`, `/api/groups`) checks the session server-side; without one it is
-`403 log in needed`. There is no signup.
+Every data call (`/api/users`, `/api/groups`, ...) checks server-side for a password session or a
+standalone GitHub session whose id is still allowlisted; without one it is `403 log in needed`.
+There is no signup.
 
 ## admin accounts
 
@@ -45,7 +51,8 @@ later sign-in through the main site. Rows are never deleted.
 - an account session keeps `acct:<id>:<generation>` in redis and is checked against the row on
   every call. new password and revoke both change the generation, and revoke sets `revoked_at`,
   so that account's open sessions end on their next call. a new password for yourself sets you a
-  fresh cookie.
+  fresh cookie. "yourself" only means a password account session (with its GitHub session bound to
+  it); from a standalone GitHub session no admin row is yours, so every row is someone else's.
 - `409` refusals: `you can't revoke yourself`, `can't revoke the last admin` (active accounts in
   the table; the env login doesn't count and can't be revoked), `already revoked`,
   `that admin is revoked`, `that name is taken` (the env username is taken too). revokes take

@@ -16,9 +16,10 @@ use sha2::{Digest, Sha256};
 
 use crate::audit::line;
 use crate::auth::{self, hash, is_token, new_token, same, Admin};
-use crate::{private, signed_in_admin, with_cookie, App, Refusal};
+use crate::{private, with_cookie, App, Refusal};
 
 pub(crate) const COOKIE: &str = "__Host-admin_gh";
+pub(crate) const PRE_COOKIE: &str = "__Host-admin_pre";
 pub(crate) const SESSION_SECS: u64 = 8 * 3600;
 pub(crate) const STATE_SECS: u64 = 600;
 pub(crate) const CALLBACK: &str = "https://admin.nodentity.xyz/api/github/callback";
@@ -28,6 +29,7 @@ const TOKEN_URL: &str = "https://github.com/login/oauth/access_token";
 const API_URL: &str = "https://api.github.com";
 const USER_AGENT: &str = "admin.nodentity.xyz";
 const MAX_PARAM: usize = 512;
+pub(crate) const STARTS_PER_WINDOW: i64 = 30;
 #[cfg(test)]
 const MAX_MEMORY: usize = 1000;
 
@@ -37,6 +39,8 @@ pub(crate) const OFF: &str = "editing is off: github sign-in is not set up";
 pub(crate) const NEEDED: &str = "sign in with github to edit";
 pub(crate) const NOT_ALLOWED: &str = "that github account can't edit";
 pub(crate) const EXPIRED: &str = "sign-in expired, try again";
+pub(crate) const LOG_IN: &str = "log in needed";
+const TOO_MANY: &str = "too many tries, wait a bit";
 const MISMATCH: &str = "sign-in was for another session, try again";
 const GITHUB_FAILED: &str = "github sign-in failed, try again";
 
@@ -148,6 +152,28 @@ impl Kv {
         }
     }
 
+    async fn bump(&self, key: &str, secs: u64) -> Result<i64, redis::RedisError> {
+        match self {
+            Kv::Redis(r) => {
+                let n: i64 = redis::cmd("INCR").arg(key).query_async(&mut r.clone()).await?;
+                if n == 1 {
+                    let _: () = redis::cmd("EXPIRE").arg(key).arg(secs).query_async(&mut r.clone()).await?;
+                }
+                Ok(n)
+            }
+            #[cfg(test)]
+            Kv::Memory(m) => {
+                let mut m = Kv::held(m);
+                let until = m.get(key).map(|(_, until)| *until).unwrap_or_else(|| std::time::Instant::now() + Duration::from_secs(secs));
+                let n = m.get(key).and_then(|(v, _)| v.parse::<i64>().ok()).unwrap_or(0) + 1;
+                m.insert(key.to_owned(), (n.to_string(), until));
+                Ok(n)
+            }
+            #[cfg(test)]
+            Kv::Broken => Err(std::io::Error::other("down").into()),
+        }
+    }
+
     async fn del(&self, key: &str) -> Result<(), redis::RedisError> {
         match self {
             Kv::Redis(r) => redis::cmd("DEL").arg(key).query_async(&mut r.clone()).await,
@@ -165,7 +191,10 @@ impl Kv {
 #[derive(Serialize, Deserialize)]
 struct Pending {
     verifier: String,
-    session: String,
+    #[serde(default)]
+    session: Option<String>,
+    #[serde(default)]
+    pre: String,
     created: i64,
 }
 
@@ -174,12 +203,23 @@ pub(crate) struct Grant {
     pub(crate) id: u64,
     pub(crate) login: String,
     pub(crate) avatar_url: String,
-    session: String,
+    #[serde(default)]
+    session: Option<String>,
+}
+
+impl Grant {
+    pub(crate) fn standalone(&self) -> bool {
+        self.session.is_none()
+    }
+
+    pub(crate) fn actor(&self) -> String {
+        format!("gh:{}", self.login)
+    }
 }
 
 #[derive(Clone, Debug)]
 pub(crate) struct Editor {
-    pub(crate) admin: Admin,
+    pub(crate) admin: Option<Admin>,
     pub(crate) id: u64,
     pub(crate) login: String,
 }
@@ -189,16 +229,24 @@ impl Editor {
         format!("gh:{}", self.login)
     }
 
+    pub(crate) fn who(&self) -> String {
+        self.admin.as_ref().map(|a| a.name.clone()).unwrap_or_else(|| self.actor())
+    }
+
+    pub(crate) fn admin_id(&self) -> Option<uuid::Uuid> {
+        self.admin.as_ref().and_then(|a| a.id)
+    }
+
     pub(crate) fn stamp(&self, entry: &mut Value) {
         entry["github"] = json!(self.login);
         entry["github_id"] = json!(self.id);
-        entry["admin"] = json!(self.admin.name);
+        entry["admin"] = json!(self.admin.as_ref().map(|a| a.name.clone()));
     }
 }
 
 #[derive(Debug)]
 pub(crate) enum Finished {
-    Denied { id: u64, login: String },
+    Denied { id: u64, login: String, bound: bool },
     Signed { token: String, grant: Grant },
 }
 
@@ -262,6 +310,10 @@ fn grant_key(token: &str) -> String {
     format!("adminsite:gh:{}", hash(token))
 }
 
+fn starts_key(ip: &str) -> String {
+    format!("adminsite:ghstarts:{}", hash(ip))
+}
+
 pub(crate) fn cookie(token: Option<&str>) -> String {
     match token {
         Some(t) => format!("{COOKIE}={t}; Path=/; Max-Age={SESSION_SECS}; HttpOnly; Secure; SameSite=Strict"),
@@ -269,8 +321,23 @@ pub(crate) fn cookie(token: Option<&str>) -> String {
     }
 }
 
+pub(crate) fn pre_cookie(token: Option<&str>) -> String {
+    match token {
+        Some(t) => format!("{PRE_COOKIE}={t}; Path=/; Max-Age={STATE_SECS}; HttpOnly; Secure; SameSite=Strict"),
+        None => format!("{PRE_COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict"),
+    }
+}
+
 fn grant_token(headers: &HeaderMap) -> Option<String> {
-    let prefix = format!("{COOKIE}=");
+    read_cookie(headers, COOKIE)
+}
+
+fn pre_token(headers: &HeaderMap) -> Option<String> {
+    read_cookie(headers, PRE_COOKIE)
+}
+
+fn read_cookie(headers: &HeaderMap, name: &str) -> Option<String> {
+    let prefix = format!("{name}=");
     headers
         .get_all(header::COOKIE)
         .iter()
@@ -309,26 +376,31 @@ impl GitHub {
         }
     }
 
-    pub(crate) async fn begin(&self, session: &str) -> Result<String, Refusal> {
+    pub(crate) async fn begin(&self, session: Option<&str>, ip: &str) -> Result<(String, String), Refusal> {
         if !self.cfg.ready() {
             return Err(off());
         }
+        if self.kv.bump(&starts_key(ip), STATE_SECS).await? > STARTS_PER_WINDOW {
+            return Err(Refusal(StatusCode::TOO_MANY_REQUESTS, TOO_MANY, "retry"));
+        }
         let state = random_hex();
         let verifier = verifier();
-        let pending = Pending { verifier: verifier.clone(), session: session.to_owned(), created: Utc::now().timestamp() };
+        let pre = random_hex();
+        let pending = Pending { verifier: verifier.clone(), session: session.map(str::to_owned), pre: hash(&pre), created: Utc::now().timestamp() };
         let body = serde_json::to_string(&pending).expect("json");
         self.kv.put(&state_key(&state), &body, STATE_SECS).await?;
-        Ok(format!(
+        let to = format!(
             "{}?client_id={}&redirect_uri={}&state={}&code_challenge={}&code_challenge_method=S256&scope=&allow_signup=false",
             self.cfg.authorize_url,
             pct(&self.cfg.client_id),
             pct(&self.cfg.callback),
             pct(&state),
             pct(&challenge(&verifier)),
-        ))
+        );
+        Ok((to, pre))
     }
 
-    pub(crate) async fn finish(&self, session: &str, code: &str, state: &str) -> Result<Finished, Refusal> {
+    pub(crate) async fn finish(&self, session: Option<&str>, pre: Option<&str>, code: &str, state: &str) -> Result<Finished, Refusal> {
         if !self.cfg.ready() {
             return Err(off());
         }
@@ -344,8 +416,16 @@ impl GitHub {
         if Utc::now().timestamp().saturating_sub(pending.created) > STATE_SECS as i64 {
             return Err(bad(EXPIRED));
         }
-        if !same(pending.session.as_bytes(), session.as_bytes()) {
+        let Some(pre) = pre else {
+            return Err(bad(EXPIRED));
+        };
+        if !same(pending.pre.as_bytes(), hash(pre).as_bytes()) {
             return Err(bad(MISMATCH));
+        }
+        if let Some(want) = &pending.session {
+            if !session.is_some_and(|s| same(want.as_bytes(), s.as_bytes())) {
+                return Err(bad(MISMATCH));
+            }
         }
         if !good_verifier(&pending.verifier) {
             return Err(bad(EXPIRED));
@@ -386,22 +466,31 @@ impl GitHub {
         }
         let user: UserAnswer = res.json().await.map_err(|e| failed("user answer", e))?;
         if !self.cfg.allows(user.id) {
-            return Ok(Finished::Denied { id: user.id, login: user.login });
+            return Ok(Finished::Denied { id: user.id, login: user.login, bound: pending.session.is_some() });
         }
-        let grant = Grant { id: user.id, login: user.login, avatar_url: user.avatar_url.unwrap_or_default(), session: session.to_owned() };
+        let grant = Grant { id: user.id, login: user.login, avatar_url: user.avatar_url.unwrap_or_default(), session: pending.session };
         let token = new_token();
         self.kv.put(&grant_key(&token), &serde_json::to_string(&grant).expect("json"), SESSION_SECS).await?;
         Ok(Finished::Signed { token, grant })
     }
 
     pub(crate) async fn grant(&self, session: Option<&str>, headers: &HeaderMap) -> Result<Option<Grant>, Refusal> {
-        let (Some(session), Some(token)) = (session, grant_token(headers)) else { return Ok(None) };
+        let Some(token) = grant_token(headers) else { return Ok(None) };
         let Some(raw) = self.kv.get(&grant_key(&token)).await? else { return Ok(None) };
         let Ok(grant) = serde_json::from_str::<Grant>(&raw) else { return Ok(None) };
-        if !same(grant.session.as_bytes(), session.as_bytes()) {
+        let held = match (&grant.session, session) {
+            (None, _) => true,
+            (Some(want), Some(have)) => same(want.as_bytes(), have.as_bytes()),
+            (Some(_), None) => false,
+        };
+        Ok(held.then_some(grant))
+    }
+
+    pub(crate) async fn standalone(&self, headers: &HeaderMap) -> Result<Option<Grant>, Refusal> {
+        if !self.cfg.ready() {
             return Ok(None);
         }
-        Ok(Some(grant))
+        Ok(self.grant(None, headers).await?.filter(|g| g.standalone() && self.cfg.allows(g.id)))
     }
 
     pub(crate) async fn check(&self, session: Option<&str>, headers: &HeaderMap) -> Result<Grant, Refusal> {
@@ -419,9 +508,13 @@ impl GitHub {
 
     pub(crate) async fn rebind(&self, headers: &HeaderMap, session: &str) -> Result<Option<String>, Refusal> {
         let Some(old) = grant_token(headers) else { return Ok(None) };
-        let Some(raw) = self.kv.take(&grant_key(&old)).await? else { return Ok(None) };
+        let Some(raw) = self.kv.get(&grant_key(&old)).await? else { return Ok(None) };
         let Ok(mut grant) = serde_json::from_str::<Grant>(&raw) else { return Ok(None) };
-        grant.session = session.to_owned();
+        if grant.standalone() {
+            return Ok(None);
+        }
+        self.kv.del(&grant_key(&old)).await?;
+        grant.session = Some(session.to_owned());
         let token = new_token();
         self.kv.put(&grant_key(&token), &serde_json::to_string(&grant).expect("json"), SESSION_SECS).await?;
         Ok(Some(token))
@@ -435,22 +528,33 @@ impl GitHub {
     }
 }
 
+pub(crate) fn login_needed() -> Refusal {
+    Refusal(StatusCode::FORBIDDEN, LOG_IN, "login")
+}
+
+pub(crate) fn editor_from(admin: Option<Admin>, checked: Result<Grant, Refusal>) -> Result<Editor, Refusal> {
+    match (admin, checked) {
+        (_, Err(r)) if r.0 == StatusCode::SERVICE_UNAVAILABLE => Err(r),
+        (None, Err(_)) => Err(login_needed()),
+        (Some(_), Err(r)) => Err(r),
+        (admin, Ok(grant)) => Ok(Editor { admin: admin.filter(|_| !grant.standalone()), id: grant.id, login: grant.login }),
+    }
+}
+
 pub(crate) async fn editor(app: &App, headers: &HeaderMap) -> Result<Editor, Refusal> {
-    let admin = signed_in_admin(app, headers).await?;
-    let session = auth::session_hash(headers);
-    let grant = app.github.check(session.as_deref(), headers).await?;
-    Ok(Editor { admin, id: grant.id, login: grant.login })
+    let admin = auth::signed_in_as(app, headers).await?;
+    let session = admin.as_ref().and_then(|_| auth::session_hash(headers));
+    let checked = app.github.check(session.as_deref(), headers).await;
+    editor_from(admin, checked)
 }
 
 pub(crate) async fn status(app: &App, headers: &HeaderMap, signed_in: bool) -> Result<Value, Refusal> {
-    let grant = if signed_in && app.github.cfg.ready() {
-        app.github.grant(auth::session_hash(headers).as_deref(), headers).await?.filter(|g| app.github.cfg.allows(g.id))
-    } else {
-        None
-    };
+    let session = if signed_in { auth::session_hash(headers) } else { None };
+    let grant = if app.github.cfg.ready() { app.github.grant(session.as_deref(), headers).await?.filter(|g| app.github.cfg.allows(g.id)) } else { None };
     let editing = app.github.editing(grant.as_ref());
+    let standalone = grant.as_ref().is_some_and(Grant::standalone);
     let github = grant.map(|g| json!({ "login": g.login, "avatar_url": g.avatar_url, "id": g.id }));
-    Ok(json!({ "github": github, "editing": editing }))
+    Ok(json!({ "github": github, "editing": editing, "standalone": standalone }))
 }
 
 fn found(to: &str) -> Response {
@@ -462,13 +566,15 @@ fn found(to: &str) -> Response {
 }
 
 pub(crate) async fn start(State(app): State<App>, headers: HeaderMap) -> Result<Response, Refusal> {
-    let admin = signed_in_admin(&app, &headers).await?;
-    let Some(session) = auth::session_hash(&headers) else {
-        return Err(Refusal(StatusCode::FORBIDDEN, "log in needed", "login"));
-    };
-    let to = app.github.begin(&session).await?;
-    log::info!("{} starts github sign-in from {}", admin.name, auth::client_ip(&headers));
-    Ok(found(&to))
+    let admin = auth::signed_in_as(&app, &headers).await?;
+    let session = admin.as_ref().and_then(|_| auth::session_hash(&headers));
+    let ip = auth::client_ip(&headers);
+    let (to, pre) = app.github.begin(session.as_deref(), &ip).await?;
+    match &admin {
+        Some(a) => log::info!("{} starts github sign-in to edit from {ip}", a.name),
+        None => log::info!("github sign-in starts from {ip}"),
+    }
+    Ok(with_cookie(found(&to), &pre_cookie(Some(&pre))))
 }
 
 #[derive(Deserialize)]
@@ -496,26 +602,47 @@ pub(crate) async fn callback(Query(back): Query<Back>) -> Response {
     bounce(FINISH, back.code.as_deref(), back.state.as_deref())
 }
 
-pub(crate) async fn finish(State(app): State<App>, headers: HeaderMap, Query(back): Query<Back>) -> Result<Response, Refusal> {
-    let admin = signed_in_admin(&app, &headers).await?;
-    let Some(session) = auth::session_hash(&headers) else {
-        return Err(Refusal(StatusCode::FORBIDDEN, "log in needed", "login"));
+pub(crate) async fn finish(State(app): State<App>, headers: HeaderMap, Query(back): Query<Back>) -> Response {
+    let res = match finished(&app, &headers, &back).await {
+        Ok(res) => res,
+        Err(r) => r.into_response(),
     };
-    let done = app.github.finish(&session, back.code.as_deref().unwrap_or(""), back.state.as_deref().unwrap_or("")).await?;
+    with_cookie(res, &pre_cookie(None))
+}
+
+fn mode(bound: bool) -> &'static str {
+    if bound {
+        "bound"
+    } else {
+        "standalone"
+    }
+}
+
+async fn finished(app: &App, headers: &HeaderMap, back: &Back) -> Result<Response, Refusal> {
+    let admin = auth::signed_in_as(app, headers).await?;
+    let session = admin.as_ref().and_then(|_| auth::session_hash(headers));
+    let pre = pre_token(headers);
+    let done = app.github.finish(session.as_deref(), pre.as_deref(), back.code.as_deref().unwrap_or(""), back.state.as_deref().unwrap_or("")).await?;
     match done {
-        Finished::Denied { id, login } => {
-            log::warn!("{} tried github account {login} ({id}), which is not in ADMIN_GITHUB_ALLOWED_IDS", admin.name);
-            let mut entry = line(&admin.name, &headers, "github.denied");
+        Finished::Denied { id, login, bound } => {
+            let admin = admin.filter(|_| bound);
+            log::warn!("github account {login} ({id}) is not in ADMIN_GITHUB_ALLOWED_IDS ({})", mode(bound));
+            let mut entry = line(&admin.as_ref().map(|a| a.name.clone()).unwrap_or_default(), headers, "github.denied");
             entry["github"] = json!(login);
             entry["github_id"] = json!(id);
+            entry["mode"] = json!(mode(bound));
             app.audit.try_write(&entry).await;
             Ok(found("/?github=denied"))
         }
         Finished::Signed { token, grant } => {
-            log::info!("{} signed in with github as {} ({})", admin.name, grant.login, grant.id);
-            let mut entry = line(&admin.name, &headers, "github.login");
+            let bound = !grant.standalone();
+            let admin = admin.filter(|_| bound);
+            log::info!("github sign-in as {} ({}), {}", grant.login, grant.id, mode(bound));
+            let mut entry = line(&admin.as_ref().map(|a| a.name.clone()).unwrap_or_else(|| grant.actor()), headers, "github.signin");
             entry["github"] = json!(grant.login);
             entry["github_id"] = json!(grant.id);
+            entry["mode"] = json!(mode(bound));
+            entry["admin"] = json!(admin.map(|a| a.name));
             app.audit.try_write(&entry).await;
             Ok(with_cookie(found("/"), &cookie(Some(&token))))
         }
@@ -523,13 +650,20 @@ pub(crate) async fn finish(State(app): State<App>, headers: HeaderMap, Query(bac
 }
 
 pub(crate) async fn logout(State(app): State<App>, headers: HeaderMap) -> Result<Response, Refusal> {
+    let grant = app.github.grant(None, &headers).await?;
     app.github.close(&headers).await?;
+    if let Some(g) = grant {
+        let mut entry = line(&g.actor(), &headers, "logout");
+        entry["github"] = json!(g.login);
+        entry["github_id"] = json!(g.id);
+        app.audit.try_write(&entry).await;
+    }
     Ok(with_cookie(StatusCode::NO_CONTENT.into_response(), &cookie(None)))
 }
 
 #[cfg(test)]
-pub(crate) async fn open_for_test(gh: &GitHub, session: &str, id: u64, login: &str) -> String {
-    let grant = Grant { id, login: login.to_owned(), avatar_url: String::new(), session: session.to_owned() };
+pub(crate) async fn open_for_test(gh: &GitHub, session: Option<&str>, id: u64, login: &str) -> String {
+    let grant = Grant { id, login: login.to_owned(), avatar_url: String::new(), session: session.map(str::to_owned) };
     let token = new_token();
     gh.kv.put(&grant_key(&token), &serde_json::to_string(&grant).unwrap(), SESSION_SECS).await.unwrap();
     token
@@ -667,10 +801,40 @@ mod tests {
         assert!(gone.starts_with("__Host-admin_gh=;") && gone.contains("Max-Age=0") && gone.contains("Path=/") && gone.contains("Secure") && !gone.to_lowercase().contains("domain"));
     }
 
+    const IP: &str = "10.9.9.7";
+
+    async fn begin(gh: &GitHub, s: Option<&str>) -> (String, String, String) {
+        let (url, pre) = gh.begin(s, IP).await.unwrap();
+        let q = query(&url);
+        (unpct(&q["state"]), pre, q["code_challenge"].clone())
+    }
+
+    fn with_pre(pre: &str) -> HeaderMap {
+        let mut h = HeaderMap::new();
+        h.insert(header::COOKIE, HeaderValue::from_str(&format!("{PRE_COOKIE}={pre}")).unwrap());
+        h
+    }
+
+    #[test]
+    fn the_pre_cookie_is_host_only_http_only_secure_strict_and_short() {
+        let c = pre_cookie(Some("ab"));
+        assert!(c.starts_with("__Host-admin_pre=ab;"));
+        for part in ["Path=/", "HttpOnly", "Secure", "SameSite=Strict", "Max-Age=600"] {
+            assert!(c.split("; ").any(|p| p == part), "{c} has no {part}");
+        }
+        assert!(!c.to_lowercase().contains("domain"));
+        let gone = pre_cookie(None);
+        assert!(gone.starts_with("__Host-admin_pre=;") && gone.contains("Max-Age=0"));
+        let tok = random_hex();
+        assert_eq!(pre_token(&with_pre(&tok)), Some(tok));
+        assert_eq!(pre_token(&with_pre("short")), None);
+    }
+
     #[tokio::test]
     async fn start_redirects_to_github_with_pkce_and_no_scope() {
         let gh = GitHub::new(config("19499098"), Kv::memory());
-        let url = gh.begin(&session()).await.unwrap();
+        let (url, pre) = gh.begin(None, IP).await.unwrap();
+        assert!(is_token(&pre));
         assert!(url.starts_with("https://github.com/login/oauth/authorize?"));
         let q = query(&url);
         assert_eq!(q["client_id"], "Iv-fake-client");
@@ -686,23 +850,30 @@ mod tests {
     #[tokio::test]
     async fn not_configured_refuses_start_finish_and_edits() {
         let gh = GitHub::new(Config::from_vars(None, None, Some("19499098".into()), None), Kv::memory());
-        assert_eq!(gh.begin(&session()).await.unwrap_err().1, OFF);
-        assert_eq!(gh.finish(&session(), "c", "s").await.unwrap_err().1, OFF);
+        assert_eq!(gh.begin(Some(&session()), IP).await.unwrap_err().1, OFF);
+        assert_eq!(gh.begin(None, IP).await.unwrap_err().1, OFF);
+        assert_eq!(gh.finish(Some(&session()), Some(&random_hex()), "c", "s").await.unwrap_err().1, OFF);
+        assert_eq!(gh.finish(None, Some(&random_hex()), "c", "s").await.unwrap_err().1, OFF);
         let s = session();
-        let token = open_for_test(&gh, &s, BILLY, "ZeroNerodaHero").await;
+        let token = open_for_test(&gh, Some(&s), BILLY, "ZeroNerodaHero").await;
         let err = gh.check(Some(&s), &with_grant(&token)).await.unwrap_err();
         assert_eq!((err.0, err.1), (StatusCode::FORBIDDEN, OFF));
         assert_eq!(gh.editing(None), "unconfigured");
+        let alone = open_for_test(&gh, None, BILLY, "ZeroNerodaHero").await;
+        assert!(gh.standalone(&with_grant(&alone)).await.unwrap().is_none(), "no github sessions at all while unconfigured");
+        let err = editor_from(None, gh.check(None, &with_grant(&alone)).await).unwrap_err();
+        assert_eq!((err.0, err.1), (StatusCode::FORBIDDEN, LOG_IN));
     }
 
     #[tokio::test]
     async fn the_verifier_is_sent_and_matches_the_challenge_and_an_allowlisted_id_gets_a_session() {
         let (gh, seen) = mocked("19499098", BILLY, "ZeroNerodaHero").await;
         let s = session();
-        let url = gh.begin(&s).await.unwrap();
+        let (url, pre) = gh.begin(Some(&s), IP).await.unwrap();
         let q = query(&url);
         let state = unpct(&q["state"]);
-        let Finished::Signed { token, grant } = gh.finish(&s, "pl-code-x1", &state).await.unwrap() else { panic!("not signed in") };
+        let Finished::Signed { token, grant } = gh.finish(Some(&s), Some(&pre), "pl-code-x1", &state).await.unwrap() else { panic!("not signed in") };
+        assert!(!grant.standalone(), "started with a password session, so bound to it");
         let forms = seen.form.lock().unwrap().clone();
         assert_eq!(forms.len(), 1);
         let f = &forms[0];
@@ -720,6 +891,7 @@ mod tests {
         let other = session();
         assert_eq!(gh.check(Some(&other), &with_grant(&token)).await.unwrap_err().1, NEEDED, "bound to its password session");
         assert_eq!(gh.check(None, &with_grant(&token)).await.unwrap_err().1, NEEDED);
+        assert!(gh.standalone(&with_grant(&token)).await.unwrap().is_none(), "a bound session never reads on its own");
         assert!(gh.kv.get(&grant_key(&token)).await.unwrap().unwrap().contains("ZeroNerodaHero"));
         assert!(!gh.kv.get(&grant_key(&token)).await.unwrap().unwrap().contains("pl-token-x1"), "the github token is not kept");
         gh.close(&with_grant(&token)).await.unwrap();
@@ -730,38 +902,142 @@ mod tests {
     async fn an_id_off_the_allowlist_is_denied_without_a_session() {
         let (gh, _) = mocked("19499098", 42, "someone").await;
         let s = session();
-        let state = unpct(&query(&gh.begin(&s).await.unwrap())["state"]);
-        assert!(matches!(gh.finish(&s, "pl-code-x1", &state).await.unwrap(), Finished::Denied { id: 42, .. }));
-        let token = open_for_test(&gh, &s, 42, "someone").await;
+        let (state, pre, _) = begin(&gh, Some(&s)).await;
+        assert!(matches!(gh.finish(Some(&s), Some(&pre), "pl-code-x1", &state).await.unwrap(), Finished::Denied { id: 42, bound: true, .. }));
+        let (state, pre, _) = begin(&gh, None).await;
+        assert!(matches!(gh.finish(None, Some(&pre), "pl-code-x1", &state).await.unwrap(), Finished::Denied { id: 42, bound: false, .. }));
+        let Kv::Memory(m) = &gh.kv else { panic!() };
+        assert!(!m.lock().unwrap().keys().any(|k| k.starts_with("adminsite:gh:")), "no session is kept for a stranger");
+        let token = open_for_test(&gh, Some(&s), 42, "someone").await;
         let err = gh.check(Some(&s), &with_grant(&token)).await.unwrap_err();
         assert_eq!((err.0, err.1), (StatusCode::FORBIDDEN, NOT_ALLOWED));
     }
 
     #[tokio::test]
-    async fn an_id_dropped_from_the_allowlist_stops_editing_at_once() {
+    async fn an_allowlisted_id_from_the_login_screen_gets_a_standalone_session_that_reads_and_writes() {
+        let (gh, seen) = mocked("19499098", BILLY, "ZeroNerodaHero").await;
+        let (state, pre, challenged) = begin(&gh, None).await;
+        let Finished::Signed { token, grant } = gh.finish(None, Some(&pre), "pl-code-x1", &state).await.unwrap() else { panic!("not signed in") };
+        assert!(grant.standalone());
+        assert_eq!(challenge(&seen.form.lock().unwrap()[0]["code_verifier"]), challenged);
+        let h = with_grant(&token);
+        assert_eq!(gh.standalone(&h).await.unwrap().unwrap().id, BILLY, "reads");
+        let ed = editor_from(None, gh.check(None, &h).await).unwrap();
+        assert_eq!((ed.id, ed.login.as_str(), ed.admin.is_none(), ed.who()), (BILLY, "ZeroNerodaHero", true, "gh:ZeroNerodaHero".to_owned()), "writes");
+        let mut entry = json!({});
+        ed.stamp(&mut entry);
+        assert_eq!(entry, json!({ "github": "ZeroNerodaHero", "github_id": BILLY, "admin": null }));
+        let someone = Admin { name: "pl-admin".into(), id: None };
+        let ed = editor_from(Some(someone), gh.check(Some(&session()), &h).await).unwrap();
+        assert!(ed.admin.is_none(), "a standalone session never borrows a password admin's name");
+        assert_eq!(gh.rebind(&h, &session()).await.unwrap(), None, "a standalone session is not moved");
+        assert!(gh.standalone(&h).await.unwrap().is_some());
+        gh.close(&h).await.unwrap();
+        assert!(gh.standalone(&h).await.unwrap().is_none());
+        assert_eq!(editor_from(None, gh.check(None, &h).await).unwrap_err().1, LOG_IN);
+    }
+
+    #[tokio::test]
+    async fn the_editor_needs_a_github_session_bound_to_this_password_session_or_standalone() {
         let gh = GitHub::new(config("19499098"), Kv::memory());
         let s = session();
-        let token = open_for_test(&gh, &s, BILLY, "ZeroNerodaHero").await;
+        let admin = Admin { name: "pl-admin".into(), id: None };
+        let err = editor_from(None, gh.check(None, &HeaderMap::new()).await).unwrap_err();
+        assert_eq!((err.0, err.1), (StatusCode::FORBIDDEN, LOG_IN), "nobody at all");
+        let err = editor_from(Some(admin.clone()), gh.check(Some(&s), &HeaderMap::new()).await).unwrap_err();
+        assert_eq!((err.0, err.1), (StatusCode::FORBIDDEN, NEEDED), "a password session alone only reads");
+        let bound = open_for_test(&gh, Some(&s), BILLY, "ZeroNerodaHero").await;
+        let ed = editor_from(Some(admin.clone()), gh.check(Some(&s), &with_grant(&bound)).await).unwrap();
+        assert_eq!(ed.admin.as_ref().map(|a| a.name.as_str()), Some("pl-admin"));
+        assert_eq!((ed.actor(), ed.who()), ("gh:ZeroNerodaHero".to_owned(), "pl-admin".to_owned()));
+        let mut entry = json!({});
+        ed.stamp(&mut entry);
+        assert_eq!(entry["admin"], "pl-admin");
+        let err = editor_from(None, gh.check(None, &with_grant(&bound)).await).unwrap_err();
+        assert_eq!(err.1, LOG_IN, "a bound session without its password session is nothing");
+        let err = editor_from(Some(admin), gh.check(Some(&session()), &with_grant(&bound)).await).unwrap_err();
+        assert_eq!(err.1, NEEDED, "nor under another password session");
+        let down = Refusal(StatusCode::SERVICE_UNAVAILABLE, "sessions are busy", "retry");
+        assert_eq!(editor_from(None, Err(down)).unwrap_err().0, StatusCode::SERVICE_UNAVAILABLE);
+    }
+
+    #[tokio::test]
+    async fn an_old_grant_without_the_standalone_shape_stays_bound() {
+        let gh = GitHub::new(config("19499098"), Kv::memory());
+        let s = session();
+        let token = random_hex();
+        let old = json!({ "id": BILLY, "login": "ZeroNerodaHero", "avatar_url": "", "session": s });
+        gh.kv.put(&grant_key(&token), &old.to_string(), SESSION_SECS).await.unwrap();
+        assert!(gh.standalone(&with_grant(&token)).await.unwrap().is_none());
         assert!(gh.check(Some(&s), &with_grant(&token)).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn an_id_dropped_from_the_allowlist_stops_editing_and_standalone_reading_at_once() {
+        let gh = GitHub::new(config("19499098"), Kv::memory());
+        let s = session();
+        let token = open_for_test(&gh, Some(&s), BILLY, "ZeroNerodaHero").await;
+        let alone = open_for_test(&gh, None, BILLY, "ZeroNerodaHero").await;
+        assert!(gh.check(Some(&s), &with_grant(&token)).await.is_ok());
+        assert!(gh.standalone(&with_grant(&alone)).await.unwrap().is_some());
         let later = GitHub { cfg: Arc::new(config("42")), kv: gh.kv.clone(), http: gh.http.clone() };
         assert_eq!(later.check(Some(&s), &with_grant(&token)).await.unwrap_err().1, NOT_ALLOWED);
+        assert!(later.standalone(&with_grant(&alone)).await.unwrap().is_none(), "no reads");
+        assert_eq!(editor_from(None, later.check(None, &with_grant(&alone)).await).unwrap_err().1, LOG_IN, "no writes");
     }
 
     #[tokio::test]
     async fn the_state_is_one_time_bound_to_the_session_and_unknown_ones_fail() {
         let (gh, seen) = mocked("19499098", BILLY, "ZeroNerodaHero").await;
         let s = session();
-        let err = gh.finish(&s, "pl-code-x1", &random_hex()).await.unwrap_err();
+        let err = gh.finish(Some(&s), Some(&random_hex()), "pl-code-x1", &random_hex()).await.unwrap_err();
         assert_eq!((err.0, err.1), (StatusCode::BAD_REQUEST, EXPIRED));
-        let state = unpct(&query(&gh.begin(&s).await.unwrap())["state"]);
-        let err = gh.finish(&session(), "pl-code-x1", &state).await.unwrap_err();
+        let (state, pre, _) = begin(&gh, Some(&s)).await;
+        let err = gh.finish(Some(&session()), Some(&pre), "pl-code-x1", &state).await.unwrap_err();
         assert_eq!((err.0, err.1), (StatusCode::BAD_REQUEST, MISMATCH));
-        let err = gh.finish(&s, "pl-code-x1", &state).await.unwrap_err();
+        let err = gh.finish(Some(&s), Some(&pre), "pl-code-x1", &state).await.unwrap_err();
         assert_eq!(err.1, EXPIRED, "a state is gone after one try, even a failed one");
-        let state = unpct(&query(&gh.begin(&s).await.unwrap())["state"]);
-        assert!(gh.finish(&s, "pl-code-x1", &state).await.is_ok());
-        assert_eq!(gh.finish(&s, "pl-code-x1", &state).await.unwrap_err().1, EXPIRED);
+        let (state, pre, _) = begin(&gh, Some(&s)).await;
+        let err = gh.finish(None, Some(&pre), "pl-code-x1", &state).await.unwrap_err();
+        assert_eq!((err.0, err.1), (StatusCode::BAD_REQUEST, MISMATCH), "made with a password session, never finished without it");
+        let (state, pre, _) = begin(&gh, Some(&s)).await;
+        assert!(gh.finish(Some(&s), Some(&pre), "pl-code-x1", &state).await.is_ok());
+        assert_eq!(gh.finish(Some(&s), Some(&pre), "pl-code-x1", &state).await.unwrap_err().1, EXPIRED);
         assert_eq!(seen.form.lock().unwrap().len(), 1, "only the good one reached github");
+    }
+
+    #[tokio::test]
+    async fn the_state_is_bound_to_the_pre_login_cookie() {
+        let (gh, seen) = mocked("19499098", BILLY, "ZeroNerodaHero").await;
+        let (state, _, _) = begin(&gh, None).await;
+        let err = gh.finish(None, None, "pl-code-x1", &state).await.unwrap_err();
+        assert_eq!((err.0, err.1), (StatusCode::BAD_REQUEST, EXPIRED), "no pre cookie");
+        assert_eq!(gh.finish(None, None, "pl-code-x1", &state).await.unwrap_err().1, EXPIRED);
+        let (state, pre, _) = begin(&gh, None).await;
+        let err = gh.finish(None, Some(&random_hex()), "pl-code-x1", &state).await.unwrap_err();
+        assert_eq!((err.0, err.1), (StatusCode::BAD_REQUEST, MISMATCH), "another browser's pre cookie");
+        assert_eq!(gh.finish(None, Some(&pre), "pl-code-x1", &state).await.unwrap_err().1, EXPIRED, "and the state is spent");
+        let (_, pre_a, _) = begin(&gh, None).await;
+        let (state_b, _, _) = begin(&gh, None).await;
+        assert_eq!(gh.finish(None, Some(&pre_a), "pl-code-x1", &state_b).await.unwrap_err().1, MISMATCH);
+        let (state, pre, _) = begin(&gh, None).await;
+        let Finished::Signed { grant, .. } = gh.finish(Some(&session()), Some(&pre), "pl-code-x1", &state).await.unwrap() else { panic!() };
+        assert!(grant.standalone(), "begun without a password session, it stays standalone");
+        assert_eq!(seen.form.lock().unwrap().len(), 1);
+        let old = json!({ "verifier": verifier(), "created": Utc::now().timestamp() });
+        let state = random_hex();
+        gh.kv.put(&state_key(&state), &old.to_string(), STATE_SECS).await.unwrap();
+        assert_eq!(gh.finish(None, Some(&random_hex()), "pl-code-x1", &state).await.unwrap_err().1, MISMATCH, "a state with no pre hash never passes");
+    }
+
+    #[tokio::test]
+    async fn starts_are_limited_per_address() {
+        let gh = GitHub::new(config("19499098"), Kv::memory());
+        for _ in 0..STARTS_PER_WINDOW {
+            assert!(gh.begin(None, IP).await.is_ok());
+        }
+        assert_eq!(gh.begin(None, IP).await.unwrap_err().0, StatusCode::TOO_MANY_REQUESTS);
+        assert!(gh.begin(None, "10.9.9.6").await.is_ok());
     }
 
     #[tokio::test]
@@ -769,9 +1045,10 @@ mod tests {
         let (gh, seen) = mocked("19499098", BILLY, "ZeroNerodaHero").await;
         let s = session();
         let state = random_hex();
-        let old = Pending { verifier: verifier(), session: s.clone(), created: Utc::now().timestamp() - STATE_SECS as i64 - 5 };
+        let pre = random_hex();
+        let old = Pending { verifier: verifier(), session: Some(s.clone()), pre: hash(&pre), created: Utc::now().timestamp() - STATE_SECS as i64 - 5 };
         gh.kv.put(&state_key(&state), &serde_json::to_string(&old).unwrap(), STATE_SECS).await.unwrap();
-        assert_eq!(gh.finish(&s, "pl-code-x1", &state).await.unwrap_err().1, EXPIRED);
+        assert_eq!(gh.finish(Some(&s), Some(&pre), "pl-code-x1", &state).await.unwrap_err().1, EXPIRED);
         assert!(seen.form.lock().unwrap().is_empty());
     }
 
@@ -779,10 +1056,16 @@ mod tests {
     async fn a_missing_or_empty_verifier_is_refused() {
         let (gh, seen) = mocked("19499098", BILLY, "ZeroNerodaHero").await;
         let s = session();
-        for body in [json!({ "verifier": "", "session": s, "created": Utc::now().timestamp() }), json!({ "session": s, "created": Utc::now().timestamp() }), json!({ "verifier": "short", "session": s, "created": Utc::now().timestamp() })] {
+        let pre = random_hex();
+        let now = Utc::now().timestamp();
+        for body in [
+            json!({ "verifier": "", "session": s, "pre": hash(&pre), "created": now }),
+            json!({ "session": s, "pre": hash(&pre), "created": now }),
+            json!({ "verifier": "short", "session": s, "pre": hash(&pre), "created": now }),
+        ] {
             let state = random_hex();
             gh.kv.put(&state_key(&state), &body.to_string(), STATE_SECS).await.unwrap();
-            let err = gh.finish(&s, "pl-code-x1", &state).await.unwrap_err();
+            let err = gh.finish(Some(&s), Some(&pre), "pl-code-x1", &state).await.unwrap_err();
             assert_eq!(err.0, StatusCode::BAD_REQUEST, "{body}");
         }
         assert!(seen.form.lock().unwrap().is_empty());
@@ -795,8 +1078,11 @@ mod tests {
         let s = session();
         let err = gh.check(Some(&s), &with_grant(&random_hex())).await.unwrap_err();
         assert_eq!(err.0, StatusCode::SERVICE_UNAVAILABLE);
-        assert_eq!(gh.begin(&s).await.unwrap_err().0, StatusCode::SERVICE_UNAVAILABLE);
-        assert_eq!(gh.finish(&s, "c", &random_hex()).await.unwrap_err().0, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(gh.standalone(&with_grant(&random_hex())).await.unwrap_err().0, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(editor_from(None, gh.check(None, &with_grant(&random_hex())).await).unwrap_err().0, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(gh.begin(Some(&s), IP).await.unwrap_err().0, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(gh.begin(None, IP).await.unwrap_err().0, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(gh.finish(Some(&s), Some(&random_hex()), "c", &random_hex()).await.unwrap_err().0, StatusCode::SERVICE_UNAVAILABLE);
     }
 
     #[tokio::test]
@@ -813,10 +1099,22 @@ mod tests {
         assert!(body.contains("url=/\""));
     }
 
-    async fn stub(State(gh): State<GitHub>, headers: HeaderMap) -> Result<Response, Refusal> {
+    fn password(headers: &HeaderMap) -> (Option<Admin>, Option<String>) {
         let session = headers.get("x-session").and_then(|v| v.to_str().ok()).map(str::to_owned);
-        let grant = gh.check(session.as_deref(), &headers).await?;
-        Ok(Json(json!({ "edited_by": grant.login })).into_response())
+        (session.as_ref().map(|_| Admin { name: "pl-admin".into(), id: None }), session)
+    }
+
+    async fn stub(State(gh): State<GitHub>, headers: HeaderMap) -> Result<Response, Refusal> {
+        let (admin, session) = password(&headers);
+        let ed = editor_from(admin, gh.check(session.as_deref(), &headers).await)?;
+        Ok(Json(json!({ "edited_by": ed.login, "admin": ed.admin.map(|a| a.name) })).into_response())
+    }
+
+    async fn read_stub(State(gh): State<GitHub>, headers: HeaderMap) -> Result<Response, Refusal> {
+        if password(&headers).0.is_some() || gh.standalone(&headers).await?.is_some() {
+            return Ok("seen".into_response());
+        }
+        Err(login_needed())
     }
 
     async fn serve(app: Router) -> String {
@@ -826,29 +1124,60 @@ mod tests {
         format!("http://{addr}/thing")
     }
 
-    async fn call(url: &str, method: reqwest::Method, session: &str, token: Option<&str>) -> StatusCode {
-        let mut req = reqwest::Client::new().request(method, url).header("x-session", session);
+    async fn call(url: &str, method: reqwest::Method, session: Option<&str>, token: Option<&str>) -> StatusCode {
+        let mut req = reqwest::Client::new().request(method, url);
+        if let Some(s) = session {
+            req = req.header("x-session", s);
+        }
         if let Some(t) = token {
             req = req.header(header::COOKIE, format!("{COOKIE}={t}"));
         }
         StatusCode::from_u16(req.send().await.unwrap().status().as_u16()).unwrap()
     }
 
+    fn routes(gh: GitHub) -> Router {
+        Router::new().route("/thing", put(stub).get(read_stub)).with_state(gh)
+    }
+
     #[tokio::test]
     async fn a_guarded_route_refuses_without_github_and_off_the_list_and_lets_the_listed_id_in() {
         use reqwest::Method;
         let gh = GitHub::new(config("19499098"), Kv::memory());
-        let url = serve(Router::new().route("/thing", put(stub).get(|| async { "seen" })).with_state(gh.clone())).await;
+        let url = serve(routes(gh.clone())).await;
         let s = session();
-        assert_eq!(call(&url, Method::PUT, &s, None).await, StatusCode::FORBIDDEN);
-        let stranger = open_for_test(&gh, &s, 42, "someone").await;
-        assert_eq!(call(&url, Method::PUT, &s, Some(&stranger)).await, StatusCode::FORBIDDEN);
-        let billy = open_for_test(&gh, &s, BILLY, "ZeroNerodaHero").await;
-        assert_eq!(call(&url, Method::PUT, &s, Some(&billy)).await, StatusCode::OK);
-        assert_eq!(call(&url, Method::PUT, &session(), Some(&billy)).await, StatusCode::FORBIDDEN);
+        let s = Some(s.as_str());
+        assert_eq!(call(&url, Method::GET, None, None).await, StatusCode::FORBIDDEN, "no session reads nothing");
+        assert_eq!(call(&url, Method::PUT, None, None).await, StatusCode::FORBIDDEN);
+        assert_eq!(call(&url, Method::GET, s, None).await, StatusCode::OK, "a password session reads");
+        assert_eq!(call(&url, Method::PUT, s, None).await, StatusCode::FORBIDDEN, "but does not write");
+        let stranger = open_for_test(&gh, s, 42, "someone").await;
+        assert_eq!(call(&url, Method::PUT, s, Some(&stranger)).await, StatusCode::FORBIDDEN);
+        let billy = open_for_test(&gh, s, BILLY, "ZeroNerodaHero").await;
+        assert_eq!(call(&url, Method::PUT, s, Some(&billy)).await, StatusCode::OK, "password plus bound github writes");
+        assert_eq!(call(&url, Method::PUT, Some(&session()), Some(&billy)).await, StatusCode::FORBIDDEN);
+        assert_eq!(call(&url, Method::GET, None, Some(&billy)).await, StatusCode::FORBIDDEN, "a bound session alone reads nothing");
+        let alone = open_for_test(&gh, None, BILLY, "ZeroNerodaHero").await;
+        assert_eq!(call(&url, Method::GET, None, Some(&alone)).await, StatusCode::OK, "standalone reads");
+        assert_eq!(call(&url, Method::PUT, None, Some(&alone)).await, StatusCode::OK, "standalone writes");
+        let stray = open_for_test(&gh, None, 42, "someone").await;
+        assert_eq!(call(&url, Method::GET, None, Some(&stray)).await, StatusCode::FORBIDDEN);
+        assert_eq!(call(&url, Method::PUT, None, Some(&stray)).await, StatusCode::FORBIDDEN);
+
+        let dropped = GitHub { cfg: Arc::new(config("42")), kv: gh.kv.clone(), http: gh.http.clone() };
+        let url = serve(routes(dropped)).await;
+        assert_eq!(call(&url, Method::GET, None, Some(&alone)).await, StatusCode::FORBIDDEN, "off the list, the standalone session is cut off");
+        assert_eq!(call(&url, Method::PUT, None, Some(&alone)).await, StatusCode::FORBIDDEN);
+
         let off = GitHub::new(Config::from_vars(None, None, None, None), gh.kv.clone());
-        let url = serve(Router::new().route("/thing", put(stub).get(|| async { "seen" })).with_state(off)).await;
-        assert_eq!(call(&url, Method::PUT, &s, Some(&billy)).await, StatusCode::FORBIDDEN);
-        assert_eq!(call(&url, Method::GET, &s, None).await, StatusCode::OK);
+        let url = serve(routes(off)).await;
+        assert_eq!(call(&url, Method::PUT, s, Some(&billy)).await, StatusCode::FORBIDDEN);
+        assert_eq!(call(&url, Method::GET, None, Some(&alone)).await, StatusCode::FORBIDDEN);
+        assert_eq!(call(&url, Method::PUT, None, Some(&alone)).await, StatusCode::FORBIDDEN);
+        assert_eq!(call(&url, Method::GET, s, None).await, StatusCode::OK, "unconfigured, password reads still work");
+
+        let broken = GitHub::new(config("19499098"), Kv::Broken);
+        let url = serve(routes(broken)).await;
+        assert_eq!(call(&url, Method::GET, None, Some(&alone)).await, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(call(&url, Method::PUT, s, Some(&billy)).await, StatusCode::SERVICE_UNAVAILABLE);
     }
 }
