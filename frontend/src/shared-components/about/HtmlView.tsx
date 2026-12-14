@@ -7,7 +7,7 @@ import { cn } from '@/utils/cn';
 export const FROM = 'the streamer posted this link.';
 
 export const SIZED =
-  '[&_[data-size=xs]]:text-[length:0.75em] [&_[data-size=sm]]:text-[length:0.875em] [&_[data-size=lg]]:text-[length:1.25em] [&_[data-size=xl]]:text-[length:1.5em] [&_[data-size=2xl]]:text-[length:2em]';
+  '[&_[data-size="xs"]]:text-[length:0.75em] [&_[data-size="sm"]]:text-[length:0.875em] [&_[data-size="lg"]]:text-[length:1.25em] [&_[data-size="xl"]]:text-[length:1.5em] [&_[data-size="2xl"]]:text-[length:2em]';
 
 const TAGS: Record<string, string> = {
   p: '',
