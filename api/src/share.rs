@@ -22,6 +22,7 @@ use crate::profile::{self, Profile};
 use crate::{is_live, valid_name, AppState};
 
 mod about;
+mod bury;
 
 const GEIST_BOLD: &[u8] = include_bytes!("share/Geist-Bold.ttf");
 const GEIST_SEMIBOLD: &[u8] = include_bytes!("share/Geist-SemiBold.ttf");
@@ -41,7 +42,7 @@ pub(crate) const SITE: &str = "nodentity";
 const DOMAIN: &str = "nodentity.xyz";
 const SITE_DESCRIPTION: &str = "A less-than-anonymous modern day Mongolian basket weaving forum.";
 const SITE_MARK: &str = "join, no account needed";
-const GROUP_RENDER: &str = "6";
+const GROUP_RENDER: &str = "7";
 const CARD_BANNER: f32 = 340.0;
 const CARD_SEAM: f32 = 3.0;
 const CARD_INSET: f32 = 56.0;
@@ -731,7 +732,7 @@ pub(crate) struct GroupArt {
     pub(crate) accent: [u8; 3],
     pub(crate) ink: Option<[u8; 3]>,
     pub(crate) icon: Option<Vec<u8>>,
-    pub(crate) slug: String,
+    pub(crate) seed: String,
     pub(crate) name: String,
     pub(crate) members: String,
     pub(crate) about: String,
@@ -781,11 +782,11 @@ pub(crate) fn group_svg(art: &GroupArt) -> String {
         .map(|img| img.resize_to_fill(WIDTH, CARD_BANNER as u32, FilterType::Triangle))
         .and_then(|img| data_uri(&img, ImageFormat::Jpeg))
         .map(|uri| format!("<image x=\"0\" y=\"0\" width=\"{w}\" height=\"{CARD_BANNER}\" preserveAspectRatio=\"xMidYMid slice\" xlink:href=\"{uri}\"/>"))
-        .unwrap_or_default();
+        .unwrap_or_else(|| bury::banner(WIDTH, CARD_BANNER as u32, art.accent, &art.seed));
     let inner = CARD_ICON - CARD_ICON_BORDER * 2.0;
     let (icon_uri, pixelated) = match art.icon.as_deref().and_then(decode) {
         Some(img) => (data_uri(&img.resize_to_fill(inner as u32, inner as u32, FilterType::Lanczos3), ImageFormat::Png), false),
-        None => (data_uri(&DynamicImage::ImageRgba8(face(&art.slug)), ImageFormat::Png), true),
+        None => (data_uri(&DynamicImage::ImageRgba8(bury::mark(inner as u32, art.accent, &art.seed)), ImageFormat::Png), true),
     };
     let (ix, iy) = (CARD_INSET + CARD_ICON_BORDER, CARD_ICON_TOP + CARD_ICON_BORDER);
     let inner_radius = (CARD_ICON_RADIUS - CARD_ICON_BORDER).max(0.0);
@@ -1084,7 +1085,7 @@ async fn group_image(State(s): State<AppState>, Path(file): Path<String>) -> Res
     }
     let icon = if card.icon.is_some() { crate::group_mod::picture_bytes(&s, &name, false).await } else { None };
     let background = if card.banner.is_some() { crate::group_mod::picture_bytes(&s, &name, true).await } else { None };
-    let art = GroupArt { background, accent: accent_of(&card.color), ink: card.ink(), icon, name: card.title(), members: card.members_words(), about: card.about.clone(), slug: card.slug.clone() };
+    let art = GroupArt { background, accent: accent_of(&card.color), ink: card.ink(), icon, name: card.title(), members: card.members_words(), about: card.about.clone(), seed: card.name.clone() };
     draw(key, move || render_group(&art)).await
 }
 
@@ -1735,7 +1736,7 @@ mod tests {
             accent: rgb_of("#5865f2"),
             ink: None,
             icon: None,
-            slug: "t4t-7236".into(),
+            seed: "t4t-7236".into(),
             name: "t4t".into(),
             members: "2 members".into(),
             about: "trans for trans, be nice".into(),

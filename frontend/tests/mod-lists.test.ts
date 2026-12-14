@@ -3,7 +3,19 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-import { addLabel, clockShape, clockWords, dayWords, joined, listedTwin, markedParts, secondsLeft, withFirst } from '../src/app/explore/mod-lists.ts';
+import {
+  clockShape,
+  clockWords,
+  dayWords,
+  joined,
+  listedTwin,
+  listPhase,
+  markedParts,
+  reshelved,
+  secondsLeft,
+  tickets,
+  withFirst
+} from '../src/app/explore/mod-lists.ts';
 
 const root = join(import.meta.dirname, '../src');
 const src = (path: string) => readFileSync(join(root, path), 'utf8');
@@ -64,10 +76,73 @@ test('local edits prepend once and pages append without repeats', () => {
   assert.deepEqual(joined([{ k: 'c' }, { k: 'a' }], [{ k: 'a' }, { k: 'z' }], key), [{ k: 'c' }, { k: 'a' }, { k: 'z' }]);
 });
 
-test('the add button names the term only when nothing matches', () => {
-  assert.equal(addLabel('', false), 'add');
-  assert.equal(addLabel('uwu', false), 'add');
-  assert.equal(addLabel('uwu', true), 'add “uwu”');
+test('a list only reads as loading before its first page lands', () => {
+  assert.equal(listPhase(null, false), 'loading');
+  assert.equal(listPhase(null, true), 'failed');
+  assert.equal(listPhase([], false), 'empty');
+  assert.equal(listPhase([], true), 'empty');
+  assert.equal(listPhase([{ k: 'a' }], true), 'list');
+});
+
+test('adding while a search is typed shows the full list with the new word first', () => {
+  const key = (s: { k: string }) => s.k;
+  const page = { items: [{ k: 'cope' }, { k: 'seethe' }], next_cursor: 'c1', total: 41 };
+  const full = { items: page.items, last: page, next: page.next_cursor, total: page.total };
+  const searched = { items: [] as { k: string }[], asked: 'uwu' };
+  assert.equal(listPhase(searched.items, false), 'empty');
+  const shown = reshelved(full, (list) => withFirst(list, { k: 'uwu' }, key));
+  assert.deepEqual(shown.items.map(key), ['uwu', 'cope', 'seethe']);
+  assert.equal(shown.total, 42);
+  assert.equal(shown.next, 'c1');
+  assert.equal(shown.last, page);
+  assert.equal(listPhase(shown.items, false), 'list');
+  assert.deepEqual(full.items.map(key), ['cope', 'seethe']);
+});
+
+test('a remove during a search keeps the full list and count in step', () => {
+  const key = (s: { k: string }) => s.k;
+  const full = { items: [{ k: 'cope' }, { k: 'seethe' }], last: null, next: null, total: 2 };
+  const gone = reshelved(full, (list) => list.filter((w) => key(w) !== 'cope'), -1);
+  assert.deepEqual(gone.items.map(key), ['seethe']);
+  assert.equal(gone.total, 1);
+  assert.equal(reshelved({ ...full, total: 0 }, (list) => list.slice(1), -1).total, 0);
+});
+
+test('a search answer that started before the add can not land after it', () => {
+  const t = tickets();
+  const search = t.take();
+  assert.equal(t.live(search), true);
+  t.drop();
+  assert.equal(t.live(search), false);
+  const refetch = t.take();
+  assert.equal(t.live(refetch), true);
+  assert.equal(t.live(search), false);
+  const newer = t.take();
+  assert.equal(t.live(refetch), false);
+  assert.equal(t.live(newer), true);
+});
+
+test('the paged hook guards every answer with a ticket and adds onto the full list', () => {
+  assert.match(lists, /const mine = ticket\.take\(\);/);
+  assert.match(lists, /if \(ctl\.signal\.aborted \|\| !ticket\.live\(mine\)\) return;/);
+  assert.match(lists, /if \(!q\) whole\.current = \{ items: page\.items, last: page, next: page\.next_cursor, total: page\.total \};/);
+  const putFull = lists.slice(lists.indexOf('const putFull = useCallback('), lists.indexOf('const holds = useCallback('));
+  assert.match(putFull, /ticket\.drop\(\);/);
+  assert.match(putFull, /keep\(after\.items\);\s*setLast\(after\.last\);\s*setAsked\(''\);/);
+  assert.doesNotMatch(putFull, /setItems\(null\)/);
+  assert.doesNotMatch(lists, /setItems\(null\)/);
+});
+
+test('a plain list box draws no ghosts when empty and pins the note to the top', () => {
+  const box = lists.slice(lists.indexOf('export function ListBox('));
+  const plain = box.slice(box.indexOf('empty && plain ?'), box.indexOf(') : empty ? ('));
+  assert.match(
+    plain,
+    /<EmptyNote id=\{`\$\{id\}-empty`\} empty=\{empty\} query=\{query\} className="flex h-40 flex-col items-center justify-center gap-2 px-4 text-center" \/>/
+  );
+  assert.doesNotMatch(plain, /GhostLayer|absolute/);
+  assert.ok(box.indexOf('empty && plain ?') < box.indexOf('<GhostLayer kind={kind} faded />'));
+  assert.match(lists, /plain = false,/);
 });
 
 test('the api pages the three lists', () => {

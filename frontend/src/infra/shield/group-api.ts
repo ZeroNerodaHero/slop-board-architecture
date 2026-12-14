@@ -66,6 +66,7 @@ export const groupApi = {
   keepers: (group: string, names: string[]) => request<{ keepers: string[] }>('PUT', `${g(group)}/keepers`, { names }),
   invites: (group: string) => request<GroupInvite[]>('GET', `${g(group)}/invites`),
   invite: (group: string, body: { max_uses?: number; expires_in_secs?: number; auto_approve?: boolean }) => request<GroupInvite>('POST', `${g(group)}/invites`, body),
+  shareInvite: (group: string) => request<GroupInvite>('POST', `${g(group)}/invites/share`),
   revokeInvite: (group: string, code: string) => request<null>('DELETE', `${g(group)}/invites/${encodeURIComponent(code)}`),
   preview: (code: string) => request<InvitePreview>('GET', `/api/groups/join/${encodeURIComponent(code)}`, undefined, quiet),
   joinByCode: (code: string, note?: string) =>

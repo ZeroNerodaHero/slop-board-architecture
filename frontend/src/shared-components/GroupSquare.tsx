@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom';
 import { groupBanner, groupWords, type Server } from '@/infra/api';
 import { FavoriteButton } from '@/shared-components/FavoriteButton';
 import { GroupMark } from '@/shared-components/GroupMark';
-import { BerryWall } from '@/shared-components/berries';
+import { BuryWall } from '@/shared-components/bury-wall';
 import { cn } from '@/utils/cn';
 import { groupPath } from '@/infra/group-slugs';
 
@@ -22,7 +22,7 @@ export function GroupSquareFace({ server, corner, compact }: { server: Server; c
         {banner ? (
           <img src={banner.src} srcSet={banner.srcSet} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover" />
         ) : (
-          <BerryWall color={server.color} className="block h-full w-full" />
+          <BuryWall color={server.color} seed={server.name} className="block h-full w-full" />
         )}
       </span>
       <span className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-black/10" />
