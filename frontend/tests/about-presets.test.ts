@@ -134,14 +134,28 @@ test('the editor wires reset, presets and the split publish', () => {
   assert.match(settings, /e\.stopPropagation\(\);\s*onClearPreset\(i\);/);
   assert.match(settings, /border-dashed/);
   const parts = src('shared-components/about/PresetParts.tsx');
-  assert.match(parts, /label="save to preset"/);
   assert.match(parts, /RiArrowDownSLine/);
-  assert.match(parts, /'replace'|>replace</);
-  assert.match(parts, />empty</);
+  assert.match(parts, /<PresetSlotMenu/);
+  assert.doesNotMatch(parts, /height: string|border-l-background/);
+  const menu = src('shared-components/about/PresetSlotMenu.tsx');
+  assert.match(menu, /label="save to preset"/);
+  assert.match(menu, /id=\{`\$\{id\}-\$\{i \+ 1\}`\}/);
+  assert.match(menu, /role="menuitem"/);
+  assert.match(menu, /<Tooltip content=\{label\}>/);
+  assert.match(menu, /aria-label=\{label\}/);
+  assert.match(menu, /RiSaveLine size=\{16\}/);
+  assert.match(menu, /if \(slot\) setReplacing\(i\);\s*else onSave\(i\);/);
+  const confirm = src('shared-components/about/ReplacePresetConfirm.tsx');
+  assert.match(confirm, /id="about-replace-preset"/);
+  assert.match(confirm, /footer="split"/);
+  assert.match(confirm, /yes="replace"/);
+  assert.match(confirm, /no="cancel"/);
+  assert.match(confirm, /<PresetThumb/);
+  assert.doesNotMatch(confirm, /shadow|ring-|z-\d|zIndex|<Tooltip|^\s*\/\/|\{\/\*/m);
   const preview = src('shared-components/about/AboutPreview.tsx');
   assert.match(preview, /id="about-preview-discard"[\s\S]*?variant="outline-danger"/);
   assert.match(preview, /<SplitPublish id="about-preview-save-preset"/);
-  for (const f of ['AboutSettings.tsx', 'PresetParts.tsx', 'AboutPreview.tsx'])
+  for (const f of ['AboutSettings.tsx', 'PresetParts.tsx', 'AboutPreview.tsx', 'PresetSlotMenu.tsx'])
     assert.doesNotMatch(src(`shared-components/about/${f}`), /\btitle=\{|\stitle="(?!remove all)|shadow|ring-|z-\d|zIndex|<select|^\s*\/\/|\{\/\*/m, f);
 });
 
