@@ -17,6 +17,7 @@ interface ConfirmDialogProps {
   className?: string;
   footer?: 'end' | 'split';
   icon?: ReactNode;
+  hero?: ReactNode;
   closable?: boolean;
   message?: string;
   children?: ReactNode;
@@ -55,6 +56,7 @@ function ConfirmBox({
   className,
   footer = 'end',
   icon,
+  hero,
   closable = false,
   message,
   children,
@@ -140,8 +142,9 @@ function ConfirmBox({
           <RiCloseLine size={14} aria-hidden />
         </button>
       )}
-      {(message || children) && (
+      {(hero || message || children) && (
         <div data-modal-body="" className={cn('mt-5', MODAL_BODY)}>
+          {hero}
           {message && (
             <p id={`${id}-message`} className={cn('text-textSecondary', closable && 'text-sm')}>
               {message}

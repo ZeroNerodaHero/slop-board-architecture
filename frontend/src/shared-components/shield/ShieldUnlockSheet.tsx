@@ -1,4 +1,4 @@
-import { RiCameraLine, RiCloseLine, RiKey2Line, RiLockLine } from '@remixicon/react';
+import { RiCameraLine, RiCloseLine, RiKey2Line, RiShieldLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import { lazy, type MouseEvent, type PointerEvent, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -19,7 +19,7 @@ import { dismissNudge, nudgeDue, PASSKEY_WORDS, type PrfSupport, prfSupport } fr
 import { isPhone, probeDevice, sheetOptions, type UnlockOption } from '@/infra/shield/unlock-logic';
 import { TOOL } from '@/shared-components/about/BlockTools';
 import { Button } from '@/shared-components/Button';
-import { focusOnOpen, SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet';
+import { focusOnOpen, SHEET_ACTIONS, SHEET_DIALOG, SHEET_PINNED, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet';
 import { useStackedWindow } from '@/shared-components/useStackedWindow';
 import { FaceIdHero } from '@/shared-components/shield/FaceIdHero';
 import { PasskeyUnsupported } from '@/shared-components/shield/PasskeyUnsupported';
@@ -28,8 +28,9 @@ import { WordsUnlock } from '@/shared-components/shield/WordsUnlock';
 import { cn } from '@/utils/cn';
 
 const SHEET = 'open:flex flex-col h-[25rem] max-h-[calc(100dvh-2rem)] max-md:h-[33rem]';
-const REMEMBER_SHEET = 'h-[30rem] max-md:h-[38rem]';
+const REMEMBER_SHEET = 'h-[27.25rem] max-md:h-[35.25rem]';
 const BODY = 'mt-4 flex min-h-0 flex-1 flex-col';
+const ZONE = 'relative flex min-h-0 flex-1 flex-col';
 
 const LinkReceiver = lazy(() => import('@/shared-components/shield/LinkReceiver').then((m) => ({ default: m.LinkReceiver })));
 
@@ -147,6 +148,7 @@ function Sheet() {
 
   const stuck = said && (said.result === 'stale' || said.result === 'gcm') && said.cred;
   const centered = view === 'passkey' && !words;
+  const remember = SHIELD_REMEMBER && <RememberCheck id="shield-remember" className="mt-1" />;
 
   const back = () => {
     setWords(false);
@@ -202,53 +204,66 @@ function Sheet() {
         'm-auto w-[min(27rem,calc(100vw-3rem))] md:rounded-panel border border-primaryStroke bg-backgroundSecondary p-5 text-base text-textPrimary backdrop:bg-black/60',
         SHEET_DIALOG,
         SHEET,
-        SHIELD_REMEMBER && REMEMBER_SHEET
+        SHIELD_REMEMBER && REMEMBER_SHEET,
+        SHEET_PINNED
       )}
     >
       <SheetGrab onDismiss={close} />
       <h2 id="shield-unlock-title" className="flex items-center gap-2 border-l-4 border-primaryBlue pl-3 pr-10 text-xl font-semibold leading-tight">
-        <RiLockLine aria-hidden size={20} />
+        <RiShieldLine aria-hidden size={20} />
         {nudge ? 'skip the words next time' : 'unlock private messages'}
       </h2>
       <button id="shield-sheet-close" type="button" aria-label="close" onClick={close} className={cn(TOOL, 'absolute right-3.5 top-3.5')}>
         <RiCloseLine size={14} aria-hidden />
       </button>
       {scanning ? (
-        <div className={cn(BODY, 'justify-end gap-2')}>
-          <Suspense fallback={null}>
-            <LinkReceiver entry={null} onDone={closeUnlockSheet} />
-          </Suspense>
-          {state !== 'ready' && (
-            <Button id="shield-sheet-back" size="sm" className="self-center" onClick={() => setScanning(false)}>
-              back
-            </Button>
+        <div className={cn(BODY, 'gap-2')}>
+          <div id="shield-sheet-scan-zone" className={cn(ZONE, 'justify-end max-md:justify-center')}>
+            <Suspense fallback={null}>
+              <LinkReceiver entry={null} onDone={closeUnlockSheet} />
+            </Suspense>
+          </div>
+          {(state !== 'ready' || remember) && (
+            <div className={SHEET_ACTIONS}>
+              {state !== 'ready' && (
+                <Button id="shield-sheet-back" size="sm" className="self-center" onClick={() => setScanning(false)}>
+                  back
+                </Button>
+              )}
+              {remember}
+            </div>
           )}
         </div>
       ) : nudge ? (
-        <div className={cn(BODY, 'justify-end gap-2')}>
-          <Button id="shield-nudge-on" data-first variant="primary" className="h-12 w-full" disabled={nudge === 'busy'} onClick={() => void turnOn()}>
-            turn on passkey unlock
-          </Button>
-          <Button
-            id="shield-nudge-later"
-            size="sm"
-            onClick={() => {
-              dismissNudge();
-              closeUnlockSheet();
-            }}
-          >
-            not now
-          </Button>
-          {nudge !== 'ask' && nudge !== 'busy' && (
-            <p id="shield-nudge-status" role="status" className="text-center text-sm text-textSecondary">
-              {PASSKEY_WORDS[nudge === 'ok' ? 'cancelled' : nudge]}
-            </p>
-          )}
+        <div className={cn(BODY, 'gap-2')}>
+          <div id="shield-nudge-zone" className={ZONE}>
+            {nudge !== 'ask' && nudge !== 'busy' && (
+              <p id="shield-nudge-status" role="status" className="absolute inset-x-0 bottom-0 text-center text-sm text-textSecondary">
+                {PASSKEY_WORDS[nudge === 'ok' ? 'cancelled' : nudge]}
+              </p>
+            )}
+          </div>
+          <div className={SHEET_ACTIONS}>
+            <Button id="shield-nudge-on" data-first variant="primary" className="h-12 w-full" disabled={nudge === 'busy'} onClick={() => void turnOn()}>
+              turn on passkey unlock
+            </Button>
+            <Button
+              id="shield-nudge-later"
+              size="sm"
+              onClick={() => {
+                dismissNudge();
+                closeUnlockSheet();
+              }}
+            >
+              not now
+            </Button>
+            {remember}
+          </div>
         </div>
       ) : centered ? (
         <div className={cn(BODY, 'mt-0')}>
-          <div id="shield-sheet-hero" className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden py-8">
-            <FaceIdHero className="size-28 max-md:size-32" />
+          <div id="shield-sheet-hero" className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden py-8 max-md:[container-type:size]">
+            <FaceIdHero className="size-28 max-md:size-[min(8rem,100cqh)]" />
             {(said || stuck) && (
               <div className="absolute inset-x-0 bottom-1 flex flex-col items-center gap-1.5">
                 {said && (
@@ -270,7 +285,7 @@ function Sheet() {
               </div>
             )}
           </div>
-          <div className="flex flex-col gap-2">
+          <div className={SHEET_ACTIONS}>
             {passkey}
             {scan}
             <button
@@ -285,6 +300,7 @@ function Sheet() {
             >
               use recovery words
             </button>
+            {remember}
           </div>
         </div>
       ) : (
@@ -302,7 +318,7 @@ function Sheet() {
           />
         </div>
       )}
-      {SHIELD_REMEMBER && <RememberCheck id="shield-remember" className="mt-3" />}
+      {SHIELD_REMEMBER && !scanning && !nudge && !centered && <RememberCheck id="shield-remember" className="mt-3" />}
       {nope && <PasskeyUnsupported id="shield-passkey-unsupported" onClose={() => setNope(false)} />}
     </dialog>
   );

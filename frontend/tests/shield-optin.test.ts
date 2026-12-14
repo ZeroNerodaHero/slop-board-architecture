@@ -1,7 +1,16 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { noticeWords, OPTIN_ON_WORDS, OPTIN_SUBTEXT, optinMode, pendingFromFrame } from '../src/infra/shield/dm-logic.ts';
+import {
+  noticeWords,
+  OPTIN_OFF_LABEL,
+  OPTIN_ON_DETAIL,
+  OPTIN_ON_LABEL,
+  OPTIN_ON_WORDS,
+  OPTIN_SUBTEXT,
+  optinMode,
+  pendingFromFrame
+} from '../src/infra/shield/dm-logic.ts';
 
 const off = { on: false, by: null, at: null };
 
@@ -43,4 +52,12 @@ test('the shield on line reads as encrypted from here only with opt-in on', () =
 test('the shield prompt says it in one short line', () => {
   assert.equal(OPTIN_SUBTEXT, 'private dms');
   assert.ok(OPTIN_SUBTEXT.split(/\s+/).length <= 8);
+});
+
+test('the shield marker pill splits into a label and a detail that rebuild the words', () => {
+  assert.equal(OPTIN_ON_LABEL, 'shield on');
+  assert.equal(OPTIN_ON_DETAIL, 'encrypted from here');
+  assert.equal(OPTIN_ON_WORDS, 'shield on · encrypted from here');
+  assert.equal(OPTIN_OFF_LABEL, 'shield off');
+  for (const w of [OPTIN_ON_LABEL, OPTIN_ON_DETAIL, OPTIN_OFF_LABEL]) assert.equal(w, w.toLowerCase());
 });

@@ -147,7 +147,13 @@ export function BlockModal({
   const rich = WANTS[b.kind].md === true && b.kind !== 'schedule' && b.kind !== 'text';
 
   return createPortal(
-    <div ref={root} id="about-block-modal" onKeyDown={onKey} className={cn('fixed inset-0 flex justify-center', small ? 'items-end' : 'items-center p-4')}>
+    <div
+      ref={root}
+      id="about-block-modal"
+      data-modal-layer=""
+      onKeyDown={onKey}
+      className={cn('fixed inset-0 flex justify-center', small ? 'items-end' : 'items-center p-4')}
+    >
       <div ref={shade} id="about-modal-backdrop" aria-hidden onClick={onClose} className="absolute inset-0 bg-black/60" />
       <section
         ref={box}

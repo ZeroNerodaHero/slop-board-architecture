@@ -1,4 +1,4 @@
-import { RiCheckboxCircleFill, RiCheckLine, RiCloseCircleFill, RiCloseLine, RiLockLine } from '@remixicon/react';
+import { RiCheckboxCircleFill, RiCheckLine, RiCloseCircleFill, RiCloseLine, RiShieldLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import {
   type FormEvent,
@@ -23,7 +23,7 @@ import { TOOL } from '@/shared-components/about/BlockTools';
 import { Button } from '@/shared-components/Button';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { INPUT } from '@/shared-components/input';
-import { focusOnOpen, SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet';
+import { focusOnOpen, SHEET_DIALOG, SHEET_PINNED, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet';
 import { RememberCheck } from '@/shared-components/shield/RememberCheck';
 import { cn } from '@/utils/cn';
 
@@ -114,7 +114,8 @@ function SetupDialog({ reset }: { reset: boolean }) {
       }}
       className={cn(
         'm-auto w-[min(27rem,calc(100vw-3rem))] md:rounded-panel border border-primaryStroke bg-backgroundSecondary p-5 text-base text-textPrimary backdrop:bg-black/30',
-        SHEET_DIALOG
+        SHEET_DIALOG,
+        SHEET_PINNED
       )}
     >
       <SheetGrab onDismiss={leave} />
@@ -196,7 +197,7 @@ function Intro({ n, onNext, onCancel }: { n: number; onNext: () => void; onCance
   return (
     <div className={STEP}>
       <div className={cn(BODY, 'items-center gap-3 text-center')}>
-        <RiLockLine aria-hidden size={40} className="text-primaryBlue" />
+        <RiShieldLine aria-hidden size={40} className="text-primaryBlue max-md:size-16" />
         <p id="shield-intro" className="text-sm text-textSecondary">
           only your devices hold the keys
         </p>

@@ -1,4 +1,16 @@
-import { RiAddLine, RiArrowLeftSLine, RiArrowUpLine, RiCloseLine, RiHand, RiLoader4Line, RiLockLine, RiPhoneFill, RiPhoneLine, RiSearchLine } from '@remixicon/react';
+import {
+  RiAddLine,
+  RiArrowLeftSLine,
+  RiArrowUpLine,
+  RiCloseLine,
+  RiHand,
+  RiLoader4Line,
+  RiPhoneFill,
+  RiPhoneLine,
+  RiSearchLine,
+  RiShieldCheckFill,
+  RiShieldLine
+} from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import {
   type CSSProperties,
@@ -112,13 +124,14 @@ import { useStackedWindow } from '@/shared-components/useStackedWindow';
 import { cn } from '@/utils/cn';
 import { Mascot, useMascotColor } from '@/shared-components/Mascot';
 import { useTabTitle } from '@/infra/use-tab-title';
-import { noticeWords, plainHere, PRIVATE_PREVIEW, unencryptedIds } from '@/infra/shield/dm-logic';
+import { noticeWords, OPTIN_OFF_LABEL, OPTIN_ON_DETAIL, OPTIN_ON_LABEL, plainHere, PRIVATE_PREVIEW, unencryptedIds } from '@/infra/shield/dm-logic';
 import { KeysChangedNotice } from '@/shared-components/shield/KeysChangedNotice';
 import { SealedMark, UnsealedMark } from '@/shared-components/shield/SealedMark';
 import { SealedMedia } from '@/shared-components/shield/SealedMedia';
 import { SealedPlaceholder } from '@/shared-components/shield/SealedPlaceholder';
 import { SealedRaw } from '@/shared-components/shield/SealedRaw';
 import { ShieldAsk, ShieldToggle } from '@/shared-components/shield/ShieldToggle';
+import { cantGrab } from '@/infra/modal-guard';
 
 const NO_IDS: ReadonlySet<number> = new Set();
 
@@ -474,7 +487,7 @@ function useSheet(active: boolean, onDismiss: () => void) {
 
   const grip: SheetGrip = {
     onPointerDown(e) {
-      if (e.button !== 0 || held.current || (e.target as Element).closest('button, input, textarea, a, [contenteditable="true"]')) return;
+      if (e.button !== 0 || held.current || cantGrab(e) || (e.target as Element).closest('button, input, textarea, a, [contenteditable="true"]')) return;
       e.currentTarget.setPointerCapture(e.pointerId);
       held.current = { id: e.pointerId, y: e.clientY, lastY: e.clientY, lastT: e.timeStamp, speed: 0 };
     },
@@ -724,10 +737,49 @@ function MascotWords({ line, kind, me }: { line: DmLine; kind: MascotKind; me: s
   );
 }
 
+function ShieldMarker({ line, me, optin }: { line: DmLine; me: string | null | undefined; optin: boolean }) {
+  const on = line.notice === 'shield_on';
+  const Icon = on ? RiShieldCheckFill : RiShieldLine;
+  const label = optin ? (on ? OPTIN_ON_LABEL : OPTIN_OFF_LABEL) : noticeWords(on ? 'shield_on' : 'shield_off', line.from, me, false);
+  return (
+    <div
+      data-id={line.id}
+      data-notice={line.notice}
+      data-sealed={line.sealed ? '1' : undefined}
+      data-shield-marker={on ? 'on' : 'off'}
+      className="my-3 flex items-center gap-2 px-1 [container-type:inline-size]"
+    >
+      <span aria-hidden className={on ? 'h-px min-w-3 flex-1 bg-increase/30' : 'h-px min-w-3 flex-1 bg-textTertiary/30'} />
+      <p
+        className={
+          on
+            ? 'inline-flex h-6 min-w-0 shrink items-center gap-1.5 whitespace-nowrap rounded-control border border-increase/35 bg-increase/[0.12] px-2.5 text-xs'
+            : 'inline-flex h-6 min-w-0 shrink items-center gap-1.5 whitespace-nowrap rounded-control border border-textTertiary/35 bg-textTertiary/[0.12] px-2.5 text-xs'
+        }
+      >
+        <Icon aria-hidden size={14} className={on ? 'shrink-0 text-increaseInk' : 'shrink-0 text-textSecondary'} />
+        <span className={on ? 'min-w-0 truncate font-medium text-increaseInk' : 'min-w-0 truncate font-medium text-textSecondary'}>{label}</span>
+        {on && optin && (
+          <span data-shield-detail className="shrink-0 text-textSecondary [@container(max-width:300px)]:hidden">
+            · {OPTIN_ON_DETAIL}
+          </span>
+        )}
+        <Tooltip content={stamp(line.at)}>
+          <time dateTime={new Date(line.at).toISOString()} className="shrink-0 tabular-nums text-textSecondary">
+            {clock(line.at)}
+          </time>
+        </Tooltip>
+      </p>
+      <span aria-hidden className={on ? 'h-px min-w-3 flex-1 bg-increase/30' : 'h-px min-w-3 flex-1 bg-textTertiary/30'} />
+    </div>
+  );
+}
+
 function NoticeLine({ line, me }: { line: DmLine; me: string | null | undefined }) {
   const optin = useAtomValue(shieldOptinAtom);
   if (!line.notice) return null;
   const bad = line.sealed && line.lock && line.lock !== 'ok' && line.lock !== 'pending' && line.lock !== 'locked' ? line.lock : null;
+  if (!bad && (line.notice === 'shield_on' || line.notice === 'shield_off')) return <ShieldMarker line={line} me={me} optin={optin} />;
   return (
     <p
       data-id={line.id}
@@ -735,7 +787,7 @@ function NoticeLine({ line, me }: { line: DmLine; me: string | null | undefined 
       data-sealed={line.sealed ? '1' : undefined}
       className="flex items-center gap-1.5 px-1 py-0.5 text-xs text-textTertiary"
     >
-      <RiLockLine aria-hidden size={12} className="shrink-0" />
+      <RiShieldLine aria-hidden size={12} className="shrink-0" />
       <span className="min-w-0 truncate">{bad ? <SealedPlaceholder state={bad} /> : noticeWords(line.notice, line.from, me, optin)}</span>
       <Tooltip content={stamp(line.at)}>
         <time dateTime={new Date(line.at).toISOString()} className="shrink-0 tabular-nums">
@@ -1155,7 +1207,7 @@ export function FriendChat() {
 
   function press(e: ReactPointerEvent, kind: 'move' | 'resize', sx = 0, sy = 0) {
     const el = ref.current;
-    if (e.button !== 0 || stop.current || !el) return;
+    if (e.button !== 0 || stop.current || !el || cantGrab(e)) return;
     if ((e.target as Element).closest('button, input, textarea, a, [contenteditable="true"]')) return;
     e.preventDefault();
     const rect = el.getBoundingClientRect();

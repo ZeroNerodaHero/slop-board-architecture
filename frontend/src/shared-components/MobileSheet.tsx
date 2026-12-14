@@ -18,6 +18,10 @@ export const SHEET_DIALOG = cn(
   'max-md:border-x-0 max-md:border-b-0 max-md:pt-0 max-md:pb-[calc(1.25rem+env(safe-area-inset-bottom))] max-md:[html[data-keyboard]_&]:pb-5'
 );
 
+export const SHEET_PINNED = 'max-md:px-4 max-md:pb-[max(16px,env(safe-area-inset-bottom))]';
+
+export const SHEET_ACTIONS = 'flex shrink-0 flex-col gap-2';
+
 export const PAGE_DIALOG = 'max-md:m-0 max-md:mt-[var(--vvt,0px)] max-md:h-[var(--vvh,100dvh)] max-md:max-h-none max-md:w-full max-md:max-w-none max-md:border-0';
 
 export const SHEET_CLOSE = 'max-md:h-11 max-md:w-11';
