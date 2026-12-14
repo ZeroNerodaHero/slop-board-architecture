@@ -2,10 +2,11 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use axum::extract::rejection::JsonRejection;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
-use axum::routing::{get, post, put};
+use axum::routing::{delete, get};
 use axum::{Json, Router};
+use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -13,6 +14,7 @@ use uuid::Uuid;
 use crate::auth::Me;
 use crate::automod::{self, Banned, Matcher, Settings, WordFault, MAX_WORDS, MAX_WORD_CHARS};
 use crate::group_mod::{login, need, server, MODERATE};
+use crate::mod_pages::{self, Cursor, ListQuery, Page};
 use crate::{ApiError, ApiResult, AppState};
 
 pub(crate) const NOT_ALLOWED: &str = "that word isn't allowed here";
@@ -26,8 +28,8 @@ const DEFAULTS: Settings = Settings { warns_before_timeout: 3, window_minutes: 1
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/groups/{group}/automod", get(get_automod).put(put_automod))
-        .route("/api/groups/{group}/automod/words", post(add_word))
-        .route("/api/groups/{group}/automod/words/{normalized}", put(set_whole).delete(remove_word))
+        .route("/api/groups/{group}/automod/words", get(list_words).post(add_word))
+        .route("/api/groups/{group}/automod/words/{normalized}", delete(remove_word))
 }
 
 #[derive(Deserialize)]
@@ -39,20 +41,9 @@ struct SettingsIn {
     warns_before_ban: i32,
 }
 
-fn yes() -> bool {
-    true
-}
-
 #[derive(Deserialize)]
 struct WordIn {
     word: String,
-    #[serde(default = "yes")]
-    whole_word: bool,
-}
-
-#[derive(Deserialize)]
-struct WholeIn {
-    whole_word: bool,
 }
 
 fn bad(words: impl Into<String>) -> ApiError {
@@ -97,8 +88,12 @@ fn settings_json(enabled: bool, st: &Settings) -> Value {
     })
 }
 
-fn word_json((word, normalized, whole_word, created_at): (String, String, bool, i64)) -> Value {
-    json!({ "word": word, "normalized": normalized, "whole_word": whole_word, "created_at": created_at })
+fn word_json(word: &str, normalized: &str, created_at: DateTime<Utc>, nq: Option<&str>) -> Value {
+    let mut out = json!({ "word": word, "normalized": normalized, "created_at": created_at.timestamp() });
+    if let Some((start, end)) = nq.and_then(|nq| automod::match_range(word, nq)) {
+        out["match"] = json!([start, end]);
+    }
+    out
 }
 
 type SettingsRow = (bool, i32, i32, i32, i32, i64);
@@ -118,14 +113,56 @@ async fn settings_row(db: &sqlx::PgPool, group: &str) -> Result<(bool, Settings,
     })
 }
 
-async fn words_of(db: &sqlx::PgPool, group: &str) -> Result<Vec<(String, String, bool, i64)>, sqlx::Error> {
-    sqlx::query_as(
-        "SELECT word, normalized, whole_word, (EXTRACT(EPOCH FROM created_at))::bigint FROM group_banned_words
-         WHERE group_name = $1 ORDER BY created_at, normalized",
+async fn words_of(db: &sqlx::PgPool, group: &str) -> Result<Vec<(String, String)>, sqlx::Error> {
+    sqlx::query_as("SELECT word, normalized FROM group_banned_words WHERE group_name = $1 ORDER BY created_at, normalized").bind(group).fetch_all(db).await
+}
+
+fn search_of(page: &Page) -> Option<String> {
+    page.q.as_deref().map(automod::normalize).filter(|nq| !nq.is_empty())
+}
+
+async fn words_page(db: &sqlx::PgPool, group: &str, page: &Page) -> Result<Value, ApiError> {
+    let nq = search_of(page);
+    let pattern = nq.as_deref().map(mod_pages::like);
+    let (at, key) = match &page.after {
+        Some(c) => (Some(c.at()?), Some(c.k.clone())),
+        None => (None, None),
+    };
+    let mut rows: Vec<(String, String, DateTime<Utc>)> = sqlx::query_as(
+        "SELECT word, normalized, created_at FROM group_banned_words
+         WHERE group_name = $1
+           AND ($2::text IS NULL OR normalized LIKE $2 ESCAPE '\\')
+           AND ($3::timestamptz IS NULL OR (created_at, normalized) < ($3, $4::text))
+         ORDER BY created_at DESC, normalized DESC
+         LIMIT $5",
     )
     .bind(group)
+    .bind(&pattern)
+    .bind(at)
+    .bind(key)
+    .bind(page.limit + 1)
     .fetch_all(db)
-    .await
+    .await?;
+    let total: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM group_banned_words WHERE group_name = $1 AND ($2::text IS NULL OR normalized LIKE $2 ESCAPE '\\')",
+    )
+    .bind(group)
+    .bind(&pattern)
+    .fetch_one(db)
+    .await?;
+    let next = mod_pages::cut(&mut rows, page.limit, |(_, normalized, at)| Cursor::of(*at, normalized.clone()));
+    let items = rows.iter().map(|(word, normalized, at)| word_json(word, normalized, *at, nq.as_deref())).collect();
+    let mut out = mod_pages::reply(items, next, total);
+    if let Some(nq) = nq {
+        out["q_normalized"] = json!(nq);
+    }
+    Ok(out)
+}
+
+async fn list_words(State(s): State<AppState>, Path(group): Path<String>, Query(q): Query<ListQuery>, Me(me): Me) -> ApiResult {
+    let (_, group) = moderator(&s, me, &group).await?;
+    let page = mod_pages::page(&q)?;
+    Ok(Json(words_page(&s.db, &group, &page).await?))
 }
 
 async fn bump<'c, E: sqlx::PgExecutor<'c>>(db: E, group: &str) -> Result<(), sqlx::Error> {
@@ -146,10 +183,7 @@ async fn moderator(s: &AppState, me: Option<crate::auth::Account>, group: &str) 
 async fn get_automod(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me) -> ApiResult {
     let (_, group) = moderator(&s, me, &group).await?;
     let (enabled, st, _) = settings_row(&s.db, &group).await?;
-    let words: Vec<Value> = words_of(&s.db, &group).await?.into_iter().map(word_json).collect();
-    let mut out = settings_json(enabled, &st);
-    out["words"] = Value::Array(words);
-    Ok(Json(out))
+    Ok(Json(settings_json(enabled, &st)))
 }
 
 async fn put_automod(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me, body: Result<Json<SettingsIn>, JsonRejection>) -> ApiResult {
@@ -190,15 +224,14 @@ async fn add_word(
     if held >= MAX_WORDS {
         return Err(bad(format!("{MAX_WORDS} words at most")));
     }
-    let made: Option<i64> = sqlx::query_scalar(
-        "INSERT INTO group_banned_words (group_name, word, normalized, whole_word, created_by) VALUES ($1, $2, $3, $4, $5)
+    let made: Option<DateTime<Utc>> = sqlx::query_scalar(
+        "INSERT INTO group_banned_words (group_name, word, normalized, created_by) VALUES ($1, $2, $3, $4)
          ON CONFLICT (group_name, normalized) DO NOTHING
-         RETURNING (EXTRACT(EPOCH FROM created_at))::bigint",
+         RETURNING created_at",
     )
     .bind(&group)
     .bind(&word)
     .bind(&normalized)
-    .bind(body.whole_word)
     .bind(who.id)
     .fetch_optional(&mut *tx)
     .await?;
@@ -209,32 +242,7 @@ async fn add_word(
     tx.commit().await?;
     automod::forget(&group);
     log::info!("{}: banned a word in {group}", who.name);
-    Ok((StatusCode::CREATED, Json(word_json((word, normalized, body.whole_word, created_at)))))
-}
-
-async fn set_whole(
-    State(s): State<AppState>,
-    Path((group, normalized)): Path<(String, String)>,
-    Me(me): Me,
-    body: Result<Json<WholeIn>, JsonRejection>,
-) -> ApiResult {
-    let (_, group) = moderator(&s, me, &group).await?;
-    let Json(body) = body?;
-    let mut tx = s.db.begin().await?;
-    let row: Option<(String, String, bool, i64)> = sqlx::query_as(
-        "UPDATE group_banned_words SET whole_word = $3 WHERE group_name = $1 AND normalized = $2
-         RETURNING word, normalized, whole_word, (EXTRACT(EPOCH FROM created_at))::bigint",
-    )
-    .bind(&group)
-    .bind(&normalized)
-    .bind(body.whole_word)
-    .fetch_optional(&mut *tx)
-    .await?;
-    let row = row.ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "no such word"))?;
-    bump(&mut *tx, &group).await?;
-    tx.commit().await?;
-    automod::forget(&group);
-    Ok(Json(word_json(row)))
+    Ok((StatusCode::CREATED, Json(word_json(&word, &normalized, created_at, None))))
 }
 
 async fn remove_word(State(s): State<AppState>, Path((group, normalized)): Path<(String, String)>, Me(me): Me) -> Result<StatusCode, ApiError> {
@@ -255,8 +263,7 @@ pub(crate) async fn matcher_for(db: &sqlx::PgPool, group: &str, version: i64) ->
         return Ok(found);
     }
     let (_, st, version) = settings_row(db, group).await?;
-    let words: Vec<Banned> =
-        words_of(db, group).await?.into_iter().map(|(word, normalized, whole_word, _)| Banned { word, normalized, whole_word }).collect();
+    let words: Vec<Banned> = words_of(db, group).await?.into_iter().map(|(word, normalized)| Banned { word, normalized }).collect();
     let built = Arc::new(Matcher::new(&words, st, version));
     automod::keep(group, built.clone());
     Ok(built)
@@ -396,6 +403,163 @@ mod tests {
         assert!(second.is_empty());
         sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
         automod::forget(&group);
+    }
+
+    fn page_of(q: Option<&str>, cursor: Option<&str>, limit: i64) -> Page {
+        mod_pages::page(&ListQuery { q: q.map(str::to_owned), cursor: cursor.map(str::to_owned), limit: Some(limit) }).unwrap()
+    }
+
+    fn words(v: &Value) -> Vec<String> {
+        v["items"].as_array().unwrap().iter().map(|i| i["word"].as_str().unwrap().to_owned()).collect()
+    }
+
+    async fn fresh_group(pool: &sqlx::PgPool, tag: &str) -> String {
+        let group = format!("{tag}{}", std::process::id());
+        sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(pool).await.unwrap();
+        sqlx::query("INSERT INTO groups (name, badge, color) VALUES ($1, 'AW', '#5865f2')").bind(&group).execute(pool).await.unwrap();
+        group
+    }
+
+    async fn ban_word(pool: &sqlx::PgPool, group: &str, word: &str, mins_ago: i32) {
+        let (word, normalized) = word_of(word).unwrap();
+        sqlx::query("INSERT INTO group_banned_words (group_name, word, normalized, created_at) VALUES ($1, $2, $3, now() - make_interval(mins => $4))")
+            .bind(group)
+            .bind(word)
+            .bind(normalized)
+            .bind(mins_ago)
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn words_page_newest_first_and_search_the_normalized_form() {
+        let pool = crate::auth::tests::test_db().await;
+        let group = fresh_group(&pool, "aw").await;
+        let list = ["touch grass", "fr33 r0bux", "discord.gg", "copium", "ratio", "bot", "c.o.p.e", "50%_off"];
+        for (i, w) in list.iter().enumerate() {
+            ban_word(&pool, &group, w, i as i32 * 10).await;
+        }
+        sqlx::query("UPDATE group_banned_words SET created_at = (SELECT created_at FROM group_banned_words WHERE group_name = $1 AND word = 'ratio') WHERE group_name = $1 AND word = 'bot'")
+            .bind(&group)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let whole = words_page(&pool, &group, &page_of(None, None, 100)).await.unwrap();
+        assert_eq!(whole["total"], 8);
+        assert!(whole["next_cursor"].is_null());
+        assert_eq!(words(&whole)[..4], ["touch grass", "fr33 r0bux", "discord.gg", "copium"]);
+        assert_eq!(words(&whole)[4..6], ["ratio", "bot"], "a tie falls to the normalized form, descending");
+        assert!(whole["items"][0].get("match").is_none(), "no match without a search");
+        let mut seen = Vec::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let v = words_page(&pool, &group, &page_of(None, cursor.as_deref(), 3)).await.unwrap();
+            assert_eq!(v["total"], 8);
+            seen.extend(words(&v));
+            match v["next_cursor"].as_str() {
+                Some(c) => cursor = Some(c.to_owned()),
+                None => break,
+            }
+        }
+        assert_eq!(seen, words(&whole), "the walk sees every word once, in order");
+
+        let c0 = words_page(&pool, &group, &page_of(Some("c0"), None, 30)).await.unwrap();
+        assert_eq!(words(&c0), ["discord.gg", "copium", "c.o.p.e"]);
+        assert_eq!(c0["total"], 3);
+        assert_eq!(c0["q_normalized"], "co");
+        assert!(whole.get("q_normalized").is_none());
+        assert_eq!(c0["items"][0]["match"], json!([3, 5]));
+        assert_eq!(c0["items"][1]["match"], json!([0, 2]));
+        assert_eq!(c0["items"][2]["match"], json!([0, 3]));
+        let robux = words_page(&pool, &group, &page_of(Some("robux"), None, 30)).await.unwrap();
+        assert_eq!(words(&robux), ["fr33 r0bux"]);
+        assert_eq!(robux["items"][0]["match"], json!([5, 10]));
+        let leet = words_page(&pool, &group, &page_of(Some("fr3e"), None, 30)).await.unwrap();
+        assert_eq!(leet["items"][0]["match"], json!([0, 4]));
+        let odd = words_page(&pool, &group, &page_of(Some("%_"), None, 30)).await.unwrap();
+        assert_eq!(odd["total"], 8, "a search with no letters is everything");
+        let none = words_page(&pool, &group, &page_of(Some("zzz"), None, 30)).await.unwrap();
+        assert_eq!((none["total"].as_i64(), words(&none).len()), (Some(0), 0));
+        let two = words_page(&pool, &group, &page_of(Some("o"), None, 2)).await.unwrap();
+        let rest = words_page(&pool, &group, &page_of(Some("o"), two["next_cursor"].as_str(), 30)).await.unwrap();
+        assert_eq!(two["total"], rest["total"]);
+        assert!(rest["next_cursor"].is_null());
+        sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn the_migration_makes_every_word_whole_and_bumps_the_version() {
+        let pool = crate::auth::tests::test_db().await;
+        let (group, bare, quiet) = ("mw-one", "mw-bare", "mw-quiet");
+        let mut conn = pool.acquire().await.unwrap();
+        for sql in [
+            "CREATE TEMP TABLE group_banned_words (LIKE public.group_banned_words INCLUDING DEFAULTS)",
+            "CREATE TEMP TABLE group_automod (LIKE public.group_automod INCLUDING DEFAULTS INCLUDING CONSTRAINTS INCLUDING INDEXES)",
+        ] {
+            sqlx::query(sql).execute(&mut *conn).await.unwrap();
+        }
+        sqlx::query("INSERT INTO pg_temp.group_banned_words (group_name, word, normalized, whole_word) VALUES ($1, 'ass', 'ass', false), ($2, 'bot', 'bot', false), ($1, 'cope', 'cope', true)")
+            .bind(group)
+            .bind(bare)
+            .execute(&mut *conn)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO pg_temp.group_automod (group_name, version) VALUES ($1, 4), ($2, 7)").bind(group).bind(quiet).execute(&mut *conn).await.unwrap();
+        let sql = include_str!("../migrations/0053-mod-lists.sql");
+        for stmt in sql.split(';').map(str::trim).filter(|s| s.starts_with("UPDATE") || s.starts_with("INSERT")) {
+            sqlx::query(stmt).execute(&mut *conn).await.unwrap();
+        }
+        let parts: i64 = sqlx::query_scalar("SELECT count(*) FROM pg_temp.group_banned_words WHERE NOT whole_word").fetch_one(&mut *conn).await.unwrap();
+        assert_eq!(parts, 0);
+        let version = |g: &'static str| sqlx::query_scalar::<_, i64>("SELECT version FROM pg_temp.group_automod WHERE group_name = $1").bind(g);
+        assert_eq!(version(group).fetch_one(&mut *conn).await.unwrap(), 5);
+        assert_eq!(version(bare).fetch_one(&mut *conn).await.unwrap(), 1, "a group with words and no settings gets a version");
+        assert_eq!(version(quiet).fetch_one(&mut *conn).await.unwrap(), 7, "a group with no words keeps its version");
+        for sql in ["DROP TABLE pg_temp.group_banned_words", "DROP TABLE pg_temp.group_automod"] {
+            sqlx::query(sql).execute(&mut *conn).await.unwrap();
+        }
+        drop(conn);
+        let made: bool = sqlx::query_scalar("SELECT column_default IS NOT NULL FROM information_schema.columns WHERE table_name = 'timeouts' AND column_name = 'created_at'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert!(made);
+        let indexes: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_indexes WHERE indexname IN ('timeouts_recent_idx', 'bans_recent_idx', 'group_banned_words_recent_idx')",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(indexes, 3);
+    }
+
+    #[test]
+    fn an_old_client_s_whole_word_is_ignored() {
+        let body: WordIn = serde_json::from_value(json!({ "word": "copium", "whole_word": false })).unwrap();
+        assert_eq!(body.word, "copium");
+    }
+
+    fn claimed(path: &str, method: fn(fn() -> std::future::Ready<StatusCode>) -> axum::routing::MethodRouter<AppState>) -> bool {
+        let fresh: fn() -> std::future::Ready<StatusCode> = || std::future::ready(StatusCode::OK);
+        std::panic::catch_unwind(|| routes().route(path, method(fresh))).is_err()
+    }
+
+    #[test]
+    fn the_whole_word_switch_is_gone() {
+        let one = "/api/groups/{group}/automod/words/{normalized}";
+        let list = "/api/groups/{group}/automod/words";
+        let hook = std::panic::take_hook();
+        std::panic::set_hook(Box::new(|_| {}));
+        let put_free = !claimed(one, axum::routing::put);
+        let delete_kept = claimed(one, axum::routing::delete);
+        let get_kept = claimed(list, axum::routing::get);
+        let post_kept = claimed(list, axum::routing::post);
+        std::panic::set_hook(hook);
+        assert!(put_free, "nothing answers a put on a word, so it is a 405");
+        assert!(delete_kept && get_kept && post_kept);
     }
 
     #[test]

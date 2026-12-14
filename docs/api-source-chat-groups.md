@@ -858,13 +858,16 @@ leaving and joining again does not end it; the expired rows of the group are swe
 also when there was none; the name needs an account (404), not a membership, since a timeout
 outlives a leave. A `timeout` fact with `until` null.
 
-`async fn list_timeouts`: `GET /api/groups/:group/timeouts`: every timeout still running, the soonest to end first:
-`[{ name, avatar, until, reason, by, member }]`. `until` is unix seconds; `by` is null when
-whoever set it is gone; `member` is false for one who left while timed out, since it
-outlives a leave. The kick power, the one that sets and lifts them, as the bans list is the
-ban power's.
+`async fn list_timeouts`: `GET /api/groups/:group/timeouts?q=&cursor=&limit=`: the timeouts still running, newest
+first, a page at a time: `{ items: [{ name, avatar, until, reason, by, member, created_at }], next_cursor, total }`
+(`mod_pages.rs`). `until` is unix seconds; `by` is null when whoever set it is gone; `member` is false for one
+who left while timed out, since it outlives a leave. The kick power, the one that sets and lifts them, as the
+bans list is the ban power's.
 
-`async fn bans_of`: Who is banned, newest ban first, with the reason given.
+`async fn ban_count`: How many are banned, for the room payload's `ban_count`.
+
+`async fn list_bans`: `GET /api/groups/:group/bans?q=&cursor=&limit=`: who is banned, newest ban first, with the
+reason and who banned them, paged the same way.
 
 `pub`: True when this account is banned from the group. Join asks.
 
