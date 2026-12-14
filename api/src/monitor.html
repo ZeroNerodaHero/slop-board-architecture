@@ -134,6 +134,8 @@
   ul { list-style: none; margin: 0; padding: 0; }
   li { padding: 3px 0; border-top: 1px solid var(--stroke); } li:first-child { border-top: 0; }
   .when { color: var(--t3); margin-right: 10px; }
+  .evlist li { padding-left: 6px; border-left: 2px solid transparent; transition: background-color .12s; }
+  .evlist li.lit { background: rgb(79 139 255 / .14); border-left-color: var(--blue); }
   .ev-down, .ev-agent-down { color: var(--down); } .ev-up, .ev-agent-up { color: var(--up); } .ev-restart { color: var(--warn); } .ev-build { color: var(--blue); } .ev-cpu-hot { color: var(--down); } .ev-cpu-cool { color: var(--up); }
   table { width: 100%; border-collapse: collapse; }
   td, th { padding: 3px 8px 3px 0; border-top: 1px solid var(--stroke); vertical-align: top; text-align: left; }
@@ -1122,6 +1124,19 @@
       g.fillStyle = COLORS.red;
       c.marks.forEach((v, i) => { if (v > 0 && t[i] !== undefined) g.fillRect(Math.round(x(t[i])) - 1, h - 5, 2, 5); });
     }
+    if (c.events) {
+      g.fillStyle = COLORS.t2;
+      for (const ts of c.events) if (ts >= t0 && ts <= t1) g.fillRect(Math.round(x(ts)), 0, 1, 4);
+    }
+    if ((hover === null || hover === undefined) && has(c.cursor) && c.cursor >= t0 && c.cursor <= t1) {
+      const cx = Math.round(x(c.cursor)) + 0.5;
+      g.strokeStyle = COLORS.hover;
+      g.setLineDash([2, 2]);
+      g.beginPath();
+      g.moveTo(cx, 0); g.lineTo(cx, h);
+      g.stroke();
+      g.setLineDash([]);
+    }
     if (hover !== null && hover !== undefined && t[hover] !== undefined) {
       const hx = Math.round(x(t[hover])) + 0.5;
       g.strokeStyle = COLORS.hover;
@@ -1155,6 +1170,54 @@
   function watchSize(c) {
     sized.set(c.canvas, c);
     sizeWatch.observe(c.canvas);
+  }
+
+  const EVENT_NEAR_SECS = 60;
+  const SCROLL_EVERY_MS = 150;
+  let hoverLink = null;
+  let scrollWant = null, scrollTimer = 0, scrollLast = 0, scrolledTo = null;
+  function linkCursor(c, ts) {
+    hoverLink = ts === null || !c.box ? null : { box: c.box, at: ts, win: Math.max(EVENT_NEAR_SECS, (c.gap || 0) / 2) };
+    c.cursor = null;
+    for (const o of charts) {
+      if (o === c || !o.box) continue;
+      const want = hoverLink && o.box === hoverLink.box ? ts : null;
+      if ((o.cursor ?? null) === want) continue;
+      o.cursor = want;
+      if (o.canvas.isConnected) draw(o);
+    }
+    lightEvents(hoverLink);
+  }
+  function lightEvents(link) {
+    for (const ul of document.querySelectorAll('ul.evlist')) {
+      const on = !!link && ul.dataset.box === link.box;
+      let best = null, bestD = Infinity;
+      for (const li of ul.children) {
+        const d = on ? Math.abs(Number(li.dataset.at) - link.at) : Infinity;
+        const lit = d <= (on ? link.win : -1);
+        li.classList.toggle('lit', lit);
+        if (lit && d < bestD) { best = li; bestD = d; }
+      }
+      if (best) scrollNear(best);
+    }
+    if (!link) { scrollWant = null; scrolledTo = null; }
+  }
+  function scrollNear(li) {
+    scrollWant = li;
+    if (scrollTimer) return;
+    scrollTimer = setTimeout(() => {
+      scrollTimer = 0;
+      scrollLast = performance.now();
+      const want = scrollWant;
+      scrollWant = null;
+      if (!want || !want.isConnected || want === scrolledTo) return;
+      scrolledTo = want;
+      const pane = want.closest('.side');
+      if (!pane) return;
+      const b = pane.getBoundingClientRect(), r = want.getBoundingClientRect();
+      if (r.top >= b.top && r.bottom <= b.bottom) return;
+      pane.scrollTo({ top: pane.scrollTop + r.top - b.top - (pane.clientHeight - r.height) / 2, behavior: 'smooth' });
+    }, Math.max(0, SCROLL_EVERY_MS - (performance.now() - scrollLast)));
   }
 
   function chart({ label, lines, max, now, value, read, thin, small, src, store, log, tip, marks, span }) {
@@ -1199,14 +1262,18 @@
     }
     const box = tip ? el('div', 'ctip') : null;
     if (box) { box.hidden = true; tile.append(box); }
-    canvas.addEventListener('mousemove', (e) => {
-      if (!t.length) return;
+    let moved = null, frame = 0;
+    const onMove = () => {
+      frame = 0;
+      const e = moved;
+      if (!e || !t.length || !canvas.isConnected) return;
       const r = canvas.getBoundingClientRect();
       const at = t0 + ((e.clientX - r.left) / r.width) * (t1 - t0);
       let best = 0;
       for (let i = 1; i < t.length; i++) if (Math.abs(t[i] - at) < Math.abs(t[best] - at)) best = i;
       c.hover = best;
       draw(c);
+      linkCursor(c, t[best]);
       if (!box) {
         if (!$value.classList.contains('hov')) {
           $value.style.minHeight = `${$value.offsetHeight}px`;
@@ -1230,8 +1297,17 @@
       const left = px + 14 + box.offsetWidth > tr.width ? px - 14 - box.offsetWidth : px + 14;
       box.style.left = `${Math.max(0, left)}px`;
       box.style.top = `${Math.max(0, canvas.offsetTop + 4)}px`;
+    };
+    canvas.addEventListener('mousemove', (e) => { moved = e; if (!frame) frame = requestAnimationFrame(onMove); });
+    canvas.addEventListener('mouseleave', () => {
+      moved = null;
+      if (frame) { cancelAnimationFrame(frame); frame = 0; }
+      c.hover = null;
+      draw(c);
+      rest();
+      if (box) box.hidden = true;
+      linkCursor(c, null);
     });
-    canvas.addEventListener('mouseleave', () => { c.hover = null; draw(c); rest(); if (box) box.hidden = true; });
     return tile;
   }
 
@@ -1366,9 +1442,14 @@
     card.append(el('h3', null, 'events'));
     if (!t.events.length) card.append(el('div', 'empty', 'none yet'));
     else {
-      const ul = el('ul');
+      const ul = el('ul', 'evlist');
+      ul.dataset.box = t.name;
+      const link = hoverLink && hoverLink.box === t.name ? hoverLink : null;
       for (const e of t.events) {
         const li = el('li', `ev-${e.kind}`);
+        const at = Date.parse(e.at) / 1000;
+        li.dataset.at = String(at);
+        if (link && Math.abs(at - link.at) <= link.win) li.classList.add('lit');
         li.append(el('span', 'when mono', clock(e.at)), el('span', 'when mono', e.machine || t.name), el('span', null, e.text));
         ul.append(li);
       }
@@ -1501,9 +1582,21 @@
     charts2.append(meta);
     const S = (s && s.host) || {};
     const disk = (H.disk || [])[0];
+    const evAt = list(t.events).map((e) => Date.parse(e.at) / 1000).filter(Number.isFinite);
+    const evKey = evAt.join(',');
+    const mark = (cs) => {
+      for (const c of cs) {
+        c.box = t.name;
+        if (c.evKey === evKey) continue;
+        c.evKey = evKey;
+        c.events = evAt;
+        c.dirty = true;
+      }
+    };
     const cached = hostBuilt.get(t.name);
     if (s && cached && cached.series === s && cached.range === sel.range) {
       for (const c of cached.cs) charts.push(c);
+      mark(cached.cs);
       charts2.append(...cached.tiles);
       return wrap;
     }
@@ -1531,6 +1624,7 @@
         lines: [{ name: 'network', v: S.net_ms, color: COLORS.blue }, { name: 'server', v: S.server_ms, color: COLORS.green }, { name: 'round trip', v: S.rtt_ms, color: COLORS.violet }] }));
     }
     charts2.append(...tiles);
+    mark(charts.slice(base));
     for (const c of charts.slice(base)) watchSize(c);
     if (s) hostBuilt.set(t.name, { series: s, range: sel.range, tiles, cs: charts.slice(base) });
     else hostBuilt.delete(t.name);
@@ -1826,7 +1920,9 @@
         return it.node;
       }
       const node = chart(spec);
-      bucket.items.set(id, { node, c: charts[charts.length - 1] });
+      const c = charts[charts.length - 1];
+      c.box = box;
+      bucket.items.set(id, { node, c });
       return node;
     };
     const words = sel.cq.toLowerCase().split(/\s+/).filter(Boolean);
@@ -4592,6 +4688,7 @@
         if (!c.dirty) continue;
         try { draw(c); c.dirty = false; } catch (e) { console.error('chart', e); }
       }
+      if (hoverLink && !document.querySelector('canvas:hover')) linkCursor({}, null);
     });
   }
 

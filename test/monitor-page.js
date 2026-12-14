@@ -845,7 +845,72 @@ async function architectureEveryMachine(browser, MON) {
   }
 }
 
-module.exports = { pageSurvivesOddAnswers, loginGate, machineRowAndSidebar, architectureEveryMachine, deploysTab, deploysThousand, cardsStayFixed, sensorsPanel, timingsFixture, signIn, signedIn };
+async function hoverLightsEvents(browser, MON) {
+  const context = await signedIn(browser, MON, { viewport: { width: 1440, height: 700 } });
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  let box = null;
+  await page.route(/\/api\/monitor$/, rewrite((j) => {
+    const t = (j.targets || []).find((x) => x.metrics && x.metrics.host);
+    if (!t) return;
+    box = t.name;
+    const now = Date.parse(j.now);
+    const at = (secs) => new Date(now - secs * 1000).toISOString();
+    t.events = [
+      { at: at(600), kind: 'build', text: 'build a → b', machine: t.name },
+      { at: at(1200), kind: 'cpu-hot', text: 'cpu 91°C for 2 min', machine: t.name },
+      { at: at(1230), kind: 'restart', text: 'api restarted', machine: t.name },
+      { at: at(2400), kind: 'down', text: 'down: 502 from caddy', machine: t.name },
+      ...Array.from({ length: 26 }, (_, i) => ({ at: at(7200 + i * 600), kind: 'restart', text: `old restart ${i}`, machine: t.name })),
+    ];
+  }));
+  const hover = async (label, secsAgo) => {
+    const tile = page.locator(`.host .charts > .tile:has(.label:text-is("${label}")) canvas`);
+    const b = await tile.boundingBox();
+    const x = b.x + ((3600 - secsAgo) / 3600) * b.width;
+    await page.mouse.move(x - 2, b.y + b.height / 2);
+    await page.mouse.move(x, b.y + b.height / 2, { steps: 2 });
+    await page.waitForTimeout(500);
+    return page.evaluate(() => ({
+      lit: [...document.querySelectorAll('.host .side ul.evlist li.lit')].map((li) => li.lastChild.textContent),
+      seen: [...document.querySelectorAll('.host .side ul.evlist li.lit')].every((li) => {
+        const s = li.closest('.side').getBoundingClientRect(), r = li.getBoundingClientRect();
+        return r.top >= s.top - 1 && r.bottom <= s.bottom + 1;
+      }),
+      page: document.scrollingElement.scrollTop,
+      charts: document.querySelector('.host .hcharts').scrollTop,
+    }));
+  };
+  try {
+    await page.goto(`${MON}/#tab=host`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.mcard', { timeout: 20000 });
+    expect(box, 'no box with host numbers to hover');
+    await page.goto(`${MON}/#tab=host&box=${encodeURIComponent(box)}`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.host .charts > .tile:has(.label:text-is("cpu")) canvas', { timeout: 20000 });
+    await page.waitForSelector('.host .side ul.evlist li', { timeout: 20000 });
+    await page.waitForTimeout(800);
+    const far = await hover('cpu', 2400);
+    expect(far.lit.join('|') === 'down: 502 from caddy', `a hover 40 minutes back lights ${JSON.stringify(far.lit)}`);
+    const near = await hover('memory', 1215);
+    expect(near.lit.join('|') === 'cpu 91°C for 2 min|api restarted', `a hover 20 minutes back lights ${JSON.stringify(near.lit)}`);
+    expect(near.seen, 'the lit events are not scrolled into view in the sidebar');
+    expect(near.page === 0 && near.charts === 0, `the hover scrolled the page (${near.page}) or the graphs (${near.charts})`);
+    const none = await hover('load', 1800);
+    expect(none.lit.length === 0, `a hover with no event within a minute lights ${JSON.stringify(none.lit)}`);
+    await hover('cpu', 600);
+    await page.mouse.move(700, 10);
+    await page.waitForTimeout(300);
+    const left = await page.$$eval('.host .side ul.evlist li.lit', (ls) => ls.length);
+    expect(left === 0, `${left} events stay lit after the mouse leaves the graph`);
+    expect(!errors.length, `page errors: ${errors.join('; ')}`);
+    return 'a hover on a graph lights the events within a minute, scrolls only the sidebar, and clears on leave';
+  } finally {
+    await context.close();
+  }
+}
+
+module.exports = { pageSurvivesOddAnswers, loginGate, machineRowAndSidebar, architectureEveryMachine, deploysTab, deploysThousand, cardsStayFixed, sensorsPanel, hoverLightsEvents, timingsFixture, signIn, signedIn };
 
 if (require.main === module) {
   (async () => {
@@ -853,7 +918,7 @@ if (require.main === module) {
     const opts = process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: process.env.BROWSER_CHANNEL || 'chrome' };
     const browser = await chromium.launch({ ...opts, headless: true });
     try {
-      for (const t of [loginGate, machineRowAndSidebar, deploysTab, deploysThousand, cardsStayFixed, sensorsPanel, pageSurvivesOddAnswers]) {
+      for (const t of [loginGate, machineRowAndSidebar, deploysTab, deploysThousand, cardsStayFixed, sensorsPanel, hoverLightsEvents, pageSurvivesOddAnswers]) {
         try {
           console.log(`PASS  ${await t(browser, MON)}`);
         } catch (e) {
