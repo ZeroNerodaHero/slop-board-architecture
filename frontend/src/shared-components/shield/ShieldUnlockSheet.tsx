@@ -1,4 +1,4 @@
-import { RiCameraLine, RiCloseLine, RiKey2Line, RiLockLine } from '@remixicon/react';
+import { RiCameraLine, RiCloseLine, RiKey2Line, RiShieldLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import { lazy, type MouseEvent, type PointerEvent, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -207,7 +207,7 @@ function Sheet() {
     >
       <SheetGrab onDismiss={close} />
       <h2 id="shield-unlock-title" className="flex items-center gap-2 border-l-4 border-primaryBlue pl-3 pr-10 text-xl font-semibold leading-tight">
-        <RiLockLine aria-hidden size={20} />
+        <RiShieldLine aria-hidden size={20} />
         {nudge ? 'skip the words next time' : 'unlock private messages'}
       </h2>
       <button id="shield-sheet-close" type="button" aria-label="close" onClick={close} className={cn(TOOL, 'absolute right-3.5 top-3.5')}>

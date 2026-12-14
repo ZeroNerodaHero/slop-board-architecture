@@ -1,4 +1,4 @@
-import { RiAtLine, RiBroadcastLine, RiChat3Line, RiCloseLine, RiHashtag, RiLockLine, RiNotification3Line, RiSettings3Line, RiUserFollowLine } from '@remixicon/react';
+import { RiAtLine, RiBroadcastLine, RiChat3Line, RiCloseLine, RiHashtag, RiNotification3Line, RiSettings3Line, RiShieldLine, RiUserFollowLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
@@ -53,7 +53,7 @@ const KIND_ICON: Record<NotificationKind, typeof RiBroadcastLine> = {
   dm: RiChat3Line,
   chat: RiHashtag,
   mention: RiAtLine,
-  shield: RiLockLine
+  shield: RiShieldLine
 };
 const KIND_WORDS: Record<NotificationKind, string> = { live: 'went live', follow: 'followed you', dm: '', chat: '', mention: 'mentioned you', shield: 'private messages' };
 

@@ -1,4 +1,4 @@
-import { RiCheckboxCircleFill, RiCheckLine, RiCloseCircleFill, RiCloseLine, RiLockLine } from '@remixicon/react';
+import { RiCheckboxCircleFill, RiCheckLine, RiCloseCircleFill, RiCloseLine, RiShieldLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import {
   type FormEvent,
@@ -196,7 +196,7 @@ function Intro({ n, onNext, onCancel }: { n: number; onNext: () => void; onCance
   return (
     <div className={STEP}>
       <div className={cn(BODY, 'items-center gap-3 text-center')}>
-        <RiLockLine aria-hidden size={40} className="text-primaryBlue" />
+        <RiShieldLine aria-hidden size={40} className="text-primaryBlue" />
         <p id="shield-intro" className="text-sm text-textSecondary">
           only your devices hold the keys
         </p>
