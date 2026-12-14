@@ -886,7 +886,7 @@ function Rich({ b, ink, className }: { b: AboutBlock; ink: Inline; className?: s
       bar={ink.bar}
       onChange={(md) => ink.onPatch({ md })}
       className={className}
-      boldOnly={b.kind === 'text'}
+      kit={b.kind === 'text' ? 'marks' : 'full'}
     />
   );
 }

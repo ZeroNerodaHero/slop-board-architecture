@@ -1,10 +1,13 @@
 import { type ReactNode, useMemo } from 'react';
 
-import { httpUrl } from '@/infra/about-blocks';
+import { httpUrl, textSize } from '@/infra/about-blocks';
 import { ExternalLink } from '@/shared-components/ExternalLink';
 import { cn } from '@/utils/cn';
 
 export const FROM = 'the streamer posted this link.';
+
+export const SIZED =
+  '[&_[data-size=xs]]:text-[length:0.75em] [&_[data-size=sm]]:text-[length:0.875em] [&_[data-size=lg]]:text-[length:1.25em] [&_[data-size=xl]]:text-[length:1.5em] [&_[data-size=2xl]]:text-[length:2em]';
 
 const TAGS: Record<string, string> = {
   p: '',
@@ -43,6 +46,13 @@ function render(node: Node, key: string, plain: boolean): ReactNode {
       </ExternalLink>
     );
   }
+  const size = tag === 'span' ? textSize(node.getAttribute('data-size')) : null;
+  if (size)
+    return (
+      <span key={key} data-size={size}>
+        {kids}
+      </span>
+    );
   const cls = TAGS[tag];
   if (cls === undefined) return <span key={key}>{kids}</span>;
   const Tag = tag as 'p';
@@ -59,5 +69,5 @@ export function HtmlView({ html, className, plain = false }: { html: string; cla
     const doc = new DOMParser().parseFromString(html, 'text/html');
     return Array.from(doc.body.childNodes, (child, i) => render(child, String(i), plain));
   }, [html, plain]);
-  return <div className={cn('about-md flex flex-col gap-1.5 text-sm leading-relaxed text-textSecondary [overflow-wrap:anywhere]', className)}>{nodes}</div>;
+  return <div className={cn('about-md flex flex-col gap-1.5 text-sm leading-relaxed text-textSecondary [overflow-wrap:anywhere]', SIZED, className)}>{nodes}</div>;
 }
