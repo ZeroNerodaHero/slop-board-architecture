@@ -18,13 +18,13 @@ Object.assign(globalThis, {
   cancelAnimationFrame: () => {}
 });
 
-const { landScroll, noteScroll, pageOf, topFor } = await import('../src/infra/scroll-memory.ts');
+const { freshTop, landScroll, noteScroll, pageOf, topFor } = await import('../src/infra/scroll-memory.ts');
 
 const at = (pathname: string, key: string, hash = '') => ({ pathname, search: '', hash, state: null, key });
 const none = () => undefined;
 
-function tick() {
-  while (frames.length) frames.shift()?.();
+function tick(limit = 1000) {
+  while (frames.length && limit-- > 0) frames.shift()?.();
 }
 
 test('a group is one page across its channels', () => {
@@ -33,20 +33,28 @@ test('a group is one page across its channels', () => {
   assert.equal(pageOf('/'), '/');
 });
 
-test('a push to another page starts at the top', () => {
-  assert.equal(topFor(at('/', 'a'), at('/groups/art', 'b'), 'PUSH', none), 0);
-  assert.equal(
-    topFor(at('/groups/art', 'b'), at('/', 'c'), 'PUSH', () => 900),
-    0
-  );
+test('a fresh group lands at its room and every other page at the top', () => {
+  assert.equal(freshTop('/groups/art'), 'mark');
+  assert.equal(freshTop('/groups/art/memes'), 'mark');
+  assert.equal(freshTop('/'), 0);
+  assert.equal(freshTop('/groups'), 0);
 });
 
-test('a pop goes back to where that entry was left', () => {
+test('a push lands fresh: a group at its room, home at the top', () => {
+  assert.equal(topFor(at('/', 'a'), at('/groups/art', 'b'), 'PUSH', none), 'mark');
+  assert.equal(topFor(at('/groups/art', 'a'), at('/groups/cozy', 'b'), 'PUSH', () => 900), 'mark');
+  assert.equal(topFor(at('/groups/art', 'b'), at('/', 'c'), 'PUSH', () => 900), 0);
+});
+
+test('a pop goes back to where that entry was left, or lands fresh', () => {
   assert.equal(
     topFor(at('/groups/art', 'b'), at('/', 'a'), 'POP', (key) => (key === 'a' ? 1500 : undefined)),
     1500
   );
   assert.equal(topFor(at('/groups/art', 'b'), at('/', 'a'), 'POP', none), 0);
+  assert.equal(topFor(at('/', 'a'), at('/groups/art', 'b'), 'POP', none), 'mark');
+  assert.equal(topFor(null, at('/groups/art', 'b'), 'POP', none), 'mark');
+  assert.equal(topFor(null, at('/groups/art', 'b'), 'POP', () => 0), 0);
 });
 
 test('channels, replaces and hashes leave the scroll alone', () => {
@@ -55,28 +63,57 @@ test('channels, replaces and hashes leave the scroll alone', () => {
   assert.equal(topFor(at('/', 'a'), at('/people', 'b', '#x'), 'PUSH', none), null);
 });
 
-test('home to a group and back: the group opens at the top and home comes back where it was', () => {
+test('home to a group and back: the group lands at its room once the room is final, home at the top', () => {
   noteScroll(at('/', 'home'), 'POP');
   landScroll('home');
   page.scrollY = 1500;
 
+  const marks: ({ y: number; final: boolean } | null)[] = [null, null, { y: 308, final: false }, { y: 308, final: false }, { y: 329, final: true }];
+  let frame = 0;
+  const seen: number[] = [];
   noteScroll(at('/groups/art', 'group'), 'PUSH');
-  page.max = 400;
-  landScroll('group');
+  landScroll('group', () => {
+    const mark = marks[Math.min(frame++, marks.length - 1)];
+    seen.push(page.scrollY);
+    return mark;
+  });
+  tick();
+  assert.equal(page.scrollY, 329);
+  assert.deepEqual(seen.slice(0, 3), [1500, 1500, 1500]);
+  assert.equal(frames.length, 0);
+
+  noteScroll(at('/', 'home2'), 'PUSH');
+  landScroll('home2');
   tick();
   assert.equal(page.scrollY, 0);
 
-  page.scrollY = 250;
-  noteScroll(at('/', 'home'), 'POP');
+  noteScroll(at('/groups/art', 'group'), 'POP');
+  landScroll('group', () => ({ y: 329, final: true }));
+  tick();
+  assert.equal(page.scrollY, 329);
+
+  page.scrollY = 0;
+  noteScroll(at('/', 'home2'), 'POP');
+  landScroll('home2');
+  noteScroll(at('/groups/art', 'group'), 'POP');
+  landScroll('group', () => ({ y: 329, final: true }));
+  tick();
+  assert.equal(page.scrollY, 0);
+});
+
+test('back to a page left lower comes back there once it is tall enough', () => {
+  noteScroll(at('/people', 'people'), 'PUSH');
+  landScroll('people');
+  tick();
+  page.scrollY = 1200;
+  noteScroll(at('/', 'home3'), 'PUSH');
+  landScroll('home3');
+  page.scrollY = 700;
+  noteScroll(at('/people', 'people'), 'POP');
   page.max = 0;
-  landScroll('home');
+  landScroll('people');
   assert.equal(page.scrollY, 0);
   page.max = 5000;
   tick();
-  assert.equal(page.scrollY, 1500);
-
-  noteScroll(at('/groups/art', 'group'), 'POP');
-  landScroll('group');
-  tick();
-  assert.equal(page.scrollY, 250);
+  assert.equal(page.scrollY, 1200);
 });

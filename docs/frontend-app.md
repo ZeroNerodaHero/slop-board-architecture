@@ -171,12 +171,17 @@ panel shows. The banner and the picture sit over the channel list and a chat tha
 a room, not as the stream's panel. Whoever is live is a tile under the channels, on the
 left (`LiveFace`, at most FACES playing); with every camera off the column is the channels alone.
 
-The page is two views, and snaps between them: the top, the banner, the picture, the name
-and the line about it, which is where the page lands when it opens, and the room, the height
-of the window under the title row (ROOM_HEIGHT), a scroll down away. The window is the
+The page is two views, and snaps between them: the room, the height of the window under the
+title row (ROOM_HEIGHT), which is where the page lands when it opens, and the top, the banner,
+the picture, the name and the line about it, a scroll up away. The window is the
 page's scroller, so the snap type goes on <html> while the page is up; each view is a
 `snap-start` area (TOP_VIEW, `#group-room`; stacked, each block of the room).
 
-The window's scroll is kept per history entry (`infra/scroll-memory.ts`): a push to another
-page starts at the top, back or forward puts the page where it was left, and a channel
-switch inside a group, a replace or a link with a hash leaves it alone.
+The window's scroll follows one rule (`infra/scroll-memory.ts`). A new entry lands fresh: a group
+page lands with its room (`[data-landing]`: the skeleton's grid, then `#group-room`) at the top of the
+window, just under the title row, with the banner, picture, name and about a scroll up away; every
+other page lands at the top. Back or forward puts an entry where it was left, and lands fresh when
+nothing was saved for it. A channel switch inside a group, a replace or a link with a hash leaves
+the scroll alone. The landing is redone every frame, before paint, until the room itself (not the
+skeleton) has held still for a few frames or the person scrolls, taps or types, so the room never
+jumps when the real group replaces the skeleton.
