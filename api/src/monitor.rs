@@ -1602,7 +1602,7 @@ async fn page(State(app): State<App>, headers: axum::http::HeaderMap) -> Respons
 
 fn login_page(github: bool) -> String {
     if github {
-        LOGIN.replacen(r#"data-github="off""#, r#"data-github="on""#, 1)
+        LOGIN.replacen(r#"<body data-github="off">"#, r#"<body data-github="on">"#, 1)
     } else {
         LOGIN.to_owned()
     }
@@ -3252,7 +3252,7 @@ mod tests {
         assert!(login.headers()["cache-control"].to_str().unwrap().contains("no-store"));
         let html = login.text().await.unwrap();
         assert!(html.contains(r#"id="login""#) && html.contains("/api/monitor/login"));
-        assert!(html.contains(r#"data-github="off""#) && html.contains(r#"id="gh-start""#), "the github button is there, off");
+        assert!(html.contains(r#"<body data-github="off">"#) && html.contains(r#"id="gh-start""#), "the github button is there, off");
         for leak in ["prod", "203.0.113.9", "/api/monitor/metrics", "setInterval"] {
             assert!(!html.contains(leak), "the login page has {leak} in it");
         }
@@ -3378,7 +3378,7 @@ mod tests {
         let base = serve(router(with_github(gated(Gate::new("billy", "hunter2")), &mock, "19499098"))).await;
         let c = quick(false);
         let html = c.get(format!("{base}/")).send().await.unwrap().text().await.unwrap();
-        assert!(html.contains(r#"data-github="on""#) && html.contains("/api/monitor/github/start"));
+        assert!(html.contains(r#"<body data-github="on">"#) && html.contains(r#"body[data-github="off"] #gh-start"#) && html.contains("/api/monitor/github/start"));
 
         let (state, _) = github_start(&c, &base, None).await;
         let cb = c.get(format!("{base}/api/monitor/github/callback?code=x1&state={state}")).send().await.unwrap();
