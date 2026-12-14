@@ -20,6 +20,10 @@ warn() { printf '\nWARN: %s\n' "$*" >&2; }
 die()  { printf '\nERROR: %s\n' "$*" >&2; exit 1; }
 have() { command -v "$1" >/dev/null 2>&1; }
 
+if [ "${1:-}" = blog ]; then
+  shift
+  exec "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/blog.sh" "$@"
+fi
 if [ "${1:-}" = admin ]; then
   shift
   exec "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/admin.sh" "$@"

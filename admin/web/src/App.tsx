@@ -2,6 +2,7 @@ import { RiGithubFill } from '@remixicon/react';
 import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 
 import { Accounts } from './Accounts';
+import { Blog } from './Blog';
 import { ApiError, type Editing, getMe, GITHUB_START, gitHubLogOut, logIn, logOut, type Me } from './api';
 import { AuditPanel } from './Audit';
 import { ChangePassword } from './ChangePassword';
@@ -95,7 +96,18 @@ export function App() {
   const canEdit = state.me.editing === 'on';
   const manager = Boolean(state.me.manager);
   const account = state.me.account ?? null;
-  const tab: Tab = route.kind === 'group' ? 'groups' : route.kind === 'user' ? 'users' : route.kind === 'search' ? route.list : route.kind === 'accounts' && manager ? 'accounts' : 'overview';
+  const tab: Tab =
+    route.kind === 'group'
+      ? 'groups'
+      : route.kind === 'user'
+        ? 'users'
+        : route.kind === 'search'
+          ? route.list
+          : route.kind === 'blog'
+            ? 'blog'
+            : route.kind === 'accounts' && manager
+              ? 'accounts'
+              : 'overview';
   const shownKind: Kind = route.kind === 'search' ? route.list : kind;
   const pick = (t: Tab) => {
     if (t === 'users' || t === 'groups') setKind(t);
@@ -122,6 +134,7 @@ export function App() {
       {route.kind === 'user' && <UserPage id={route.id} canEdit={canEdit} onRefused={refresh} />}
       {route.kind === 'group' && <GroupPage key={route.name} slug={route.name} onRefused={refresh} />}
       {route.kind === 'accounts' && manager && <Accounts onRefused={refresh} />}
+      {route.kind === 'blog' && canEdit && <Blog onRefused={refresh} />}
       <AuditPanel open={auditOpen} onClose={() => setAuditOpen(false)} onRefused={refresh} />
       <Notice id="github-denied" open={denied} text="that github account can't edit" onClose={() => setDenied(false)} />
       {account && <ChangePassword open={changing} user={account.username} onClose={() => setChanging(false)} onRefused={refresh} />}

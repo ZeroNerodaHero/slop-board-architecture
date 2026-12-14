@@ -93,6 +93,22 @@ https://stats.nodentity.xyz {
 	}
 }
 
+https://blog.nodentity.xyz {
+	tls /certs/cert.pem /certs/key.pem
+	log
+	encode zstd gzip
+
+	header {
+		X-Frame-Options DENY
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+	}
+
+	reverse_proxy {$BLOG_UPSTREAM:10.66.7.2:4701} {
+		import real_ip
+	}
+}
+
 https://admin.nodentity.xyz {
 	tls /certs/cert.pem /certs/key.pem
 	log

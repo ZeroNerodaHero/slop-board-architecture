@@ -1,6 +1,7 @@
 mod accounts;
 mod audit;
 mod auth;
+mod blog;
 mod cap;
 mod github;
 mod group;
@@ -17,7 +18,7 @@ use std::path::PathBuf;
 use axum::extract::State;
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post, put};
+use axum::routing::{any, get, post, put};
 use axum::{Json, Router};
 use redis::aio::ConnectionManager;
 use serde::Deserialize;
@@ -41,6 +42,7 @@ pub(crate) struct App {
     pub(crate) login: Login,
     pub(crate) probes: site::Probes,
     pub(crate) github: github::GitHub,
+    pub(crate) blog: blog::Client,
 }
 
 #[derive(Debug)]
@@ -242,6 +244,7 @@ pub(crate) fn router(app: App) -> Router {
         .route("/api/shared/session", post(shared::session))
         .route("/api/shared/password", post(shared::password))
         .route("/api/shared/logout", post(shared::logout))
+        .route("/api/blog/{*rest}", any(blog::proxy))
         .with_state(app)
 }
 
@@ -274,7 +277,19 @@ async fn main() {
     let kv = github::Kv::Redis(redis.clone());
     let github = github::GitHub::new(gh, kv.clone());
     let accounts = accounts::Store::Pg { ro: db.clone(), rw: rw.clone() };
-    let app = App { db, rw, groups_per_owner, audit: Audit::new(audit_path), redis, kv, accounts, login, probes: site::Probes::from_env(), github };
+    let app = App {
+        db,
+        rw,
+        groups_per_owner,
+        audit: Audit::new(audit_path),
+        redis,
+        kv,
+        accounts,
+        login,
+        probes: site::Probes::from_env(),
+        github,
+        blog: blog::Client::from_env(),
+    };
     let addr = SocketAddr::from(([0, 0, 0, 0], port));
     let listener = tokio::net::TcpListener::bind(addr).await.expect("bind");
     log::info!("admin api on {addr}");
@@ -361,6 +376,7 @@ pub(crate) fn test_app() -> (App, PathBuf) {
         login,
         probes: site::Probes::from_env(),
         github,
+        blog: blog::Client::from_env(),
     };
     (app, dir)
 }

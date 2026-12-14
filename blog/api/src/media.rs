@@ -1,0 +1,115 @@
+use axum::body::Body;
+use axum::extract::{Path, State};
+use axum::http::{header, HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::Json;
+use rand::RngCore;
+use serde_json::json;
+
+use crate::posts::ApiError;
+use crate::s3::{self, Store};
+use crate::App;
+
+const MAX_BYTES: usize = 5 * 1024 * 1024;
+
+pub async fn serve(State(app): State<App>, Path(key): Path<String>) -> Result<Response, ApiError> {
+    let key = key.trim_start_matches('/');
+    if key.is_empty() || key.contains("..") {
+        return Err(ApiError::NotFound);
+    }
+    let bytes = s3::get(&app.s3, key).await.map_err(|e| {
+        log::warn!("s3 get {key}: {e}");
+        ApiError::Busy
+    })?;
+    let Some(bytes) = bytes else {
+        return Err(ApiError::NotFound);
+    };
+    let mime = guess_mime(key);
+    let mut res = Response::new(Body::from(bytes));
+    *res.status_mut() = StatusCode::OK;
+    res.headers_mut().insert(header::CONTENT_TYPE, mime.parse().unwrap());
+    res.headers_mut()
+        .insert(header::CACHE_CONTROL, "public, max-age=31536000, immutable".parse().unwrap());
+    Ok(res)
+}
+
+pub async fn upload(State(app): State<App>, headers: HeaderMap, body: axum::body::Bytes) -> Result<Json<serde_json::Value>, ApiError> {
+    let _author = posts_admin(&app, &headers)?;
+    if body.len() > MAX_BYTES {
+        return Err(ApiError::Bad("image too big"));
+    }
+    let (mime, ext) = sniff(&body)?;
+    if body.len() < 12 {
+        return Err(ApiError::Bad("not an image"));
+    }
+    let mut raw = [0u8; 16];
+    rand::thread_rng().fill_bytes(&mut raw);
+    let name = hex(&raw);
+    let key = format!("{name}.{ext}");
+    s3::put(&app.s3, &key, &body, mime).await.map_err(|e| {
+        log::error!("s3 put: {e}");
+        ApiError::Busy
+    })?;
+    let url = format!("/media/{key}");
+    Ok(Json(json!({ "url": url, "key": key })))
+}
+
+fn posts_admin(app: &App, headers: &HeaderMap) -> Result<(), ApiError> {
+    let token = headers
+        .get("x-blog-admin-token")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    if token.is_empty() || token != app.admin_token {
+        return Err(ApiError::Forbidden);
+    }
+    Ok(())
+}
+
+fn sniff(body: &[u8]) -> Result<(&'static str, &'static str), ApiError> {
+    if body.starts_with(&[0xff, 0xd8, 0xff]) {
+        return Ok(("image/jpeg", "jpg"));
+    }
+    if body.starts_with(&[0x89, b'P', b'N', b'G']) {
+        return Ok(("image/png", "png"));
+    }
+    if body.len() >= 12 && &body[0..4] == b"RIFF" && &body[8..12] == b"WEBP" {
+        return Ok(("image/webp", "webp"));
+    }
+    if body.starts_with(b"GIF87a") || body.starts_with(b"GIF89a") {
+        return Ok(("image/gif", "gif"));
+    }
+    Err(ApiError::Bad("not an image"))
+}
+
+fn guess_mime(key: &str) -> &'static str {
+    if key.ends_with(".png") {
+        "image/png"
+    } else if key.ends_with(".webp") {
+        "image/webp"
+    } else if key.ends_with(".gif") {
+        "image/gif"
+    } else {
+        "image/jpeg"
+    }
+}
+
+fn hex(raw: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(raw.len() * 2);
+    for b in raw {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0xf) as usize] as char);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sniff_png() {
+        let png = [0x89, b'P', b'N', b'G', 0, 0, 0, 0];
+        assert_eq!(sniff(&png).unwrap().0, "image/png");
+    }
+}
