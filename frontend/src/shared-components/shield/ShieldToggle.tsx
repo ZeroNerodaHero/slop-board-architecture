@@ -97,8 +97,8 @@ function OptinToggle({ name, className, size, mode }: { name: string; className:
                   'pointer-events-none absolute h-2.5 w-2.5 border-2 border-backgroundSecondary soft:rounded-[3px] bubble:rounded-avatar',
                   size > 16 ? 'right-2.5 top-2.5' : 'right-px top-px',
                   mode === 'pending-theirs'
-                    ? 'bg-caution'
-                    : 'bg-backgroundSecondary after:absolute after:inset-0 after:rounded-[inherit] after:border-[1.5px] after:border-caution'
+                    ? 'bg-textTertiary'
+                    : 'bg-backgroundSecondary after:absolute after:inset-0 after:rounded-[inherit] after:border-[1.5px] after:border-textTertiary'
                 )}
               />
             )}
@@ -191,7 +191,7 @@ function AskCard({ name, mine }: { name: string; mine: boolean }) {
       className="absolute inset-x-0 -top-px border-t border-primaryStroke bg-backgroundSecondary bubble:border-transparent"
     >
       <div className="flex h-8 items-center gap-2 border-b border-primaryBlue/20 bg-primaryBlue/[0.09] px-3 text-xs text-textPrimary">
-        <RiShieldLine aria-hidden size={14} className={cn('shrink-0', mine ? 'text-caution' : 'text-primaryBlue')} />
+        <RiShieldLine aria-hidden size={14} className={cn('shrink-0', mine ? 'text-textTertiary' : 'text-primaryBlue')} />
         <span className="min-w-0 flex-1 truncate">private dm pending</span>
         {mine ? (
           <Button

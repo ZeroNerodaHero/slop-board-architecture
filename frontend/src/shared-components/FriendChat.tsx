@@ -24,7 +24,6 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
-  useMemo,
   useRef,
   useState
 } from 'react';
@@ -124,16 +123,15 @@ import { useStackedWindow } from '@/shared-components/useStackedWindow';
 import { cn } from '@/utils/cn';
 import { Mascot, useMascotColor } from '@/shared-components/Mascot';
 import { useTabTitle } from '@/infra/use-tab-title';
-import { noticeWords, OPTIN_OFF_LABEL, OPTIN_ON_DETAIL, OPTIN_ON_LABEL, plainHere, PRIVATE_PREVIEW, unencryptedIds } from '@/infra/shield/dm-logic';
+import { noticeWords, OPTIN_OFF_LABEL, OPTIN_ON_DETAIL, OPTIN_ON_LABEL, plainHere, PRIVATE_PREVIEW } from '@/infra/shield/dm-logic';
 import { KeysChangedNotice } from '@/shared-components/shield/KeysChangedNotice';
-import { SealedMark, UnsealedMark } from '@/shared-components/shield/SealedMark';
+import { SealedMark } from '@/shared-components/shield/SealedMark';
 import { SealedMedia } from '@/shared-components/shield/SealedMedia';
 import { SealedPlaceholder } from '@/shared-components/shield/SealedPlaceholder';
 import { SealedRaw } from '@/shared-components/shield/SealedRaw';
 import { ShieldAsk, ShieldToggle } from '@/shared-components/shield/ShieldToggle';
 import { cantGrab } from '@/infra/modal-guard';
 
-const NO_IDS: ReadonlySet<number> = new Set();
 
 const GRIP = 'touch-none select-none [-webkit-touch-callout:none]';
 const MIN_W = 300;
@@ -568,7 +566,7 @@ interface DmRowProps {
   bucket: boolean;
   last: boolean;
   flashed: boolean;
-  unencrypted: boolean;
+  shieldVerified: boolean;
   onReply: (line: DmLine) => void;
   onJump: (id: number) => void;
 }
@@ -586,7 +584,7 @@ const DmRow = memo(function DmRow({
   bucket,
   last,
   flashed,
-  unencrypted,
+  shieldVerified,
   onReply,
   onJump
 }: DmRowProps) {
@@ -621,12 +619,11 @@ const DmRow = memo(function DmRow({
         ) : text ? (
           <span className="whitespace-pre-wrap">
             <LinkedText text={text} mentions={line.mentions} />
-            {unencrypted && <span className="ml-1.5 text-xs text-caution">sent unencrypted</span>}
             {line.skew && <span className="ml-1.5 text-xs text-textTertiary">time doesn&apos;t match</span>}
           </span>
         ) : null
       }
-      mark={line.sealed ? <SealedMark /> : unencrypted ? <UnsealedMark /> : undefined}
+      mark={line.sealed ? <SealedMark verified={shieldVerified} /> : undefined}
       media={
         line.images.length > 0 || line.video ? (
           <SealedMedia media={line.sealedMedia} ids={line.video ? [...line.images, line.video.id, line.video.poster] : line.images}>
@@ -689,8 +686,7 @@ const DmRow = memo(function DmRow({
         'data-id': line.id,
         'data-mine': mine || undefined,
         'data-reply-to': line.reply?.id,
-        'data-sealed': line.sealed ? '1' : undefined,
-        'data-unencrypted': unencrypted || undefined
+        'data-sealed': line.sealed ? '1' : undefined
       }}
       first={first}
       bucket={bucket}
@@ -869,7 +865,6 @@ export function FriendChat() {
   const thread = name ? threads[name] : undefined;
   const lines = thread?.lines ?? [];
   const shieldOn = thread?.shield?.on;
-  const plainIds = useMemo(() => (shieldOn === undefined || !thread ? NO_IDS : unencryptedIds(thread.lines, shieldOn)), [thread, shieldOn]);
   const draft = (name && drafts[name]) || '';
   const attach = dmAttach(name ?? '');
   const pictures = useAtomValue(attach.picturesAtom);
@@ -1474,7 +1469,7 @@ export function FriendChat() {
                       bucket={place.bucket}
                       last={!next || !!next.call || !!next.notice || placeOf(next.at, line.at, next.from === line.from && !line.call).first}
                       flashed={flash === line.id}
-                      unencrypted={plainIds.has(line.id)}
+                      shieldVerified={!!thread?.verified}
                       onReply={setReply}
                       onJump={jumpTo}
                     />
