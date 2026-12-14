@@ -40,6 +40,7 @@ export function Stepper({
     if (next !== value) onChange(next);
   };
   const shown = show?.(value);
+  const stepButton = cn(STEP, disabled && 'cursor-not-allowed active:scale-100');
   return (
     <div className={cn('flex h-7 shrink-0 items-stretch rounded-control border border-primaryStroke bg-backgroundSecondary max-md:h-10', className)}>
       <Tooltip content={`less ${word}`}>
@@ -49,7 +50,7 @@ export function Stepper({
           aria-label={`less ${word}`}
           disabled={disabled || !canLess(value, min)}
           onClick={() => set(value - step)}
-          className={STEP}
+          className={stepButton}
         >
           <RiSubtractLine size={14} aria-hidden />
         </button>
@@ -65,7 +66,10 @@ export function Stepper({
         aria-valuemax={max}
         aria-disabled={disabled || undefined}
         onKeyDown={onKeyDown}
-        className="flex min-w-6 flex-1 items-center justify-center text-sm tabular-nums text-textPrimary outline-none focus-visible:text-primaryBlue"
+        className={cn(
+          'flex min-w-6 flex-1 items-center justify-center text-sm tabular-nums text-textPrimary outline-none focus-visible:text-primaryBlue',
+          disabled && 'cursor-not-allowed'
+        )}
       >
         {shown ?? value}
       </span>
@@ -76,7 +80,7 @@ export function Stepper({
           aria-label={`more ${word}`}
           disabled={disabled || !canMore(value, max)}
           onClick={() => set(value + step)}
-          className={STEP}
+          className={stepButton}
         >
           <RiAddLine size={14} aria-hidden />
         </button>

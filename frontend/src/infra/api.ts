@@ -346,6 +346,7 @@ export interface RolePerms {
   kick: boolean;
   ban: boolean;
   emotes?: boolean;
+  filter?: boolean;
 }
 
 export interface GroupRole {
