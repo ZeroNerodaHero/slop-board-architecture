@@ -1,97 +1,122 @@
-import { RiAddLine, RiArrowLeftLine, RiEmotionHappyLine, RiEmotionLine, RiImageLine, RiMicLine } from '@remixicon/react';
+import { RiAddLine, RiEmotionHappyLine, RiEmotionLine, RiImageLine, RiMicLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
-import { type KeyboardEvent, type ReactNode, type RefObject, useLayoutEffect, useRef, useState } from 'react';
+import { type KeyboardEvent, type ReactNode, type RefObject, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import { meAtom } from '@/infra/atoms/auth-atoms';
-import { type Emote, emotePickerEmpty, emoteSections, emoteSrc, gridMove, notePicked, useMyEmoteGroup, useMyEmotes } from '@/infra/emotes';
+import { ATTACH_CLOSED, ATTACH_TITLES, attachCount, attachEscape, type AttachNav, attachPick, attachToggle, type AttachView } from '@/infra/attach-menu';
 import type { Mood } from '@/infra/mascot';
+import { MOBILE_QUERY } from '@/infra/mobile';
+import { type AttachImages, AttachHeader, type AttachVoice, EmotesView, ImageView, VoiceView } from '@/shared-components/AttachViews';
 import type { ComposerElement } from '@/shared-components/ChatTextBox';
-import { EMOTE_TIP, EmoteCard } from '@/shared-components/EmoteCard';
 import { MoodGrid } from '@/shared-components/MoodGrid';
-import { Tooltip } from '@/shared-components/Tooltip';
+import { NoticeDialog } from '@/shared-components/NoticeDialog';
 import { useStackedWindow } from '@/shared-components/useStackedWindow';
 import { cn } from '@/utils/cn';
 
-export const ATTACH_GAP = 6;
-export const EMOTE_COLUMNS = 5;
-const EDGE = 4;
-const PRESS = 'transition-[border-color,background-color,color,transform] duration-100 active:scale-[0.97] motion-reduce:active:scale-100 focus-visible:outline-none';
-const ROW = cn(
-  'flex w-full items-center gap-2 rounded-control border border-primaryStroke bg-background px-3 py-1.5 text-left text-textPrimary hover:border-primaryBlue hover:bg-backgroundTertiary focus-visible:border-primaryBlue max-md:min-h-11',
-  PRESS
-);
-const CELL = cn(
-  'flex h-11 w-11 items-center justify-center overflow-hidden rounded-emote border border-primaryStroke bg-background p-1.5 hover:border-primaryBlue hover:bg-backgroundTertiary focus-visible:border-primaryBlue',
-  PRESS
-);
+export type { AttachImages, AttachVoice } from '@/shared-components/AttachViews';
 
-type View = 'menu' | 'emotes' | 'mood';
+export const ATTACH_GAP = 6;
+const EDGE = 4;
+const PHONE_INSET = 10;
+const ROW =
+  'flex h-9 w-full items-center gap-2.5 rounded-control px-2.5 text-left text-sm text-textPrimary transition-[background-color,color,transform] duration-100 hover:bg-backgroundTertiary focus-visible:bg-backgroundTertiary focus-visible:outline-none active:scale-[0.97] motion-reduce:active:scale-100 max-md:h-11';
+
+export interface AttachHandle {
+  show: (view: AttachView) => void;
+  close: () => void;
+}
 
 interface Row {
-  key: string;
+  key: Exclude<AttachView, 'menu'>;
   label: string;
   icon: ReactNode;
-  onPick?: () => void;
 }
+
+type Focus = 'first' | 'view' | Exclude<AttachView, 'menu'> | null;
 
 export function AttachMenu({
   id,
   className,
   iconSize = 20,
-  onImage,
-  onVoice,
+  images,
+  voice,
   composer,
   group,
-  mood
+  mood,
+  over = false,
+  error,
+  onError,
+  handle
 }: {
   id: string;
   className: string;
   iconSize?: number;
-  onImage?: () => void;
-  onVoice?: () => void;
+  images?: AttachImages;
+  voice?: AttachVoice;
   composer?: RefObject<ComposerElement | null>;
   group?: string | null;
   mood?: { me: string; onPick: (mood: Mood) => void };
+  over?: boolean;
+  error: string | null;
+  onError: (words: string | null) => void;
+  handle?: RefObject<AttachHandle | null>;
 }) {
-  const mine = useMyEmotes();
-  const mineFrom = useMyEmoteGroup();
   const signedIn = !!useAtomValue(meAtom);
-  const sections = composer ? emoteSections(mine, group) : [];
-  const flat = sections.flatMap((s) => s.emotes);
-  const starts = sections.map((_, i) => sections.slice(0, i).reduce((n, s) => n + s.emotes.length, 0));
-  const [open, setOpen] = useState(false);
-  const [view, setView] = useState<View>('menu');
-  const [lit, setLit] = useState(0);
+  const [nav, setNav] = useState<AttachNav>(ATTACH_CLOSED);
   const [host, setHost] = useState<HTMLElement | null>(null);
   const button = useRef<HTMLButtonElement | null>(null);
   const pop = useRef<HTMLDivElement | null>(null);
-  const focusNext = useRef<'first' | 'emotes' | 'mood' | 'cell' | 'mood-cell' | null>(null);
-  const shown = open && host !== null;
+  const focusNext = useRef<Focus>(null);
+  const failedSeen = useRef<Set<string>>(new Set());
+  const shown = nav.open && host !== null;
+  const view = nav.view;
+  const phase = voice?.recorder.phase ?? 'idle';
+  const busyVoice = phase !== 'idle';
+  const count = attachCount({
+    pictures: images?.pictures.length ?? 0,
+    video: !!images?.video,
+    voice: !!voice?.pending || phase === 'stopped'
+  });
   useStackedWindow(pop, 'attach', shown);
 
-  function openEmotes() {
-    focusNext.current = 'cell';
-    setLit(0);
-    setView('emotes');
-  }
-
-  function openMood() {
-    focusNext.current = 'mood-cell';
-    setView('mood');
-  }
+  const hostNow = () => button.current?.closest<HTMLElement>('dialog:modal, [data-sheet-open]') ?? document.body;
 
   const close = (back = false) => {
-    setOpen(false);
-    setView('menu');
+    setNav(ATTACH_CLOSED);
     if (back) button.current?.focus({ preventScroll: true });
   };
 
+  const goTo = (to: AttachView, focus: Focus) => {
+    setHost(hostNow());
+    focusNext.current = focus;
+    setNav(attachPick(to));
+  };
+
+  useImperativeHandle(handle, () => ({
+    show: (to: AttachView) => goTo(to, null),
+    close: () => setNav(ATTACH_CLOSED)
+  }));
+
+  const pictures = images?.pictures;
+  const clip = images?.video;
+  const pending = voice?.pending;
+  useEffect(() => {
+    const failed: [string, string][] = [
+      ...(pictures ?? []).filter((p) => p.status === 'error').map((p): [string, string] => [p.key, p.error ?? 'that picture did not go up']),
+      ...(clip?.status === 'error' ? [[clip.key, clip.error ?? 'that video did not go up'] as [string, string]] : []),
+      ...(pending?.status === 'error' ? [[pending.key, pending.error ?? 'that voice message did not go up'] as [string, string]] : [])
+    ];
+    const fresh = failed.find(([key]) => !failedSeen.current.has(key));
+    failedSeen.current = new Set(failed.map(([key]) => key));
+    if (fresh) onError(fresh[1]);
+  }, [pictures, clip, pending, onError]);
+
   const rows: Row[] = [];
-  if (onImage) rows.push({ key: 'image', label: 'image', icon: <RiImageLine aria-hidden size={16} />, onPick: onImage });
-  if (onVoice) rows.push({ key: 'voice', label: 'voice message', icon: <RiMicLine aria-hidden size={16} />, onPick: onVoice });
-  if (mood) rows.push({ key: 'mood', label: 'mood', icon: <RiEmotionLine aria-hidden size={16} /> });
-  if (composer && (flat.length > 0 || signedIn)) rows.push({ key: 'emotes', label: 'emotes', icon: <RiEmotionHappyLine aria-hidden size={16} /> });
+  if (images) rows.push({ key: 'image', label: 'image', icon: <RiImageLine aria-hidden size={18} /> });
+  if (voice) rows.push({ key: 'voice', label: 'voice message', icon: <RiMicLine aria-hidden size={18} /> });
+  if (mood) rows.push({ key: 'mood', label: 'mood', icon: <RiEmotionLine aria-hidden size={18} /> });
+  if (composer && signedIn) rows.push({ key: 'emotes', label: 'emotes', icon: <RiEmotionHappyLine aria-hidden size={18} /> });
 
   useLayoutEffect(() => {
     const el = pop.current;
@@ -101,7 +126,8 @@ export function AttachMenu({
       if (!a) return;
       const vw = document.documentElement.clientWidth;
       const vh = document.documentElement.clientHeight;
-      const left = Math.max(EDGE, Math.min(a.left, vw - el.offsetWidth - EDGE));
+      const phone = window.matchMedia(MOBILE_QUERY).matches;
+      const left = phone ? PHONE_INSET : Math.max(EDGE, Math.min(a.left, vw - el.offsetWidth - EDGE));
       const bottom = a.top - ATTACH_GAP;
       el.style.maxHeight = `${Math.max(0, bottom - EDGE)}px`;
       el.style.left = `${left}px`;
@@ -116,13 +142,16 @@ export function AttachMenu({
     window.addEventListener('scroll', place, true);
     window.addEventListener('resize', place);
     window.visualViewport?.addEventListener('resize', place);
+    const kept = (target: EventTarget | null) =>
+      target instanceof Node &&
+      (!!pop.current?.contains(target) || !!button.current?.contains(target) || (target instanceof Element && !!target.closest(`[id="${id}-error"]`)));
     const outside = (e: PointerEvent) => {
-      if (e.target instanceof Node && (pop.current?.contains(e.target) || button.current?.contains(e.target))) return;
+      if (kept(e.target)) return;
       close();
     };
     const escape = (e: globalThis.KeyboardEvent) => {
       if (e.key !== 'Escape' || e.defaultPrevented) return;
-      if (pop.current?.contains(document.activeElement)) return;
+      if (pop.current?.contains(document.activeElement) || kept(document.activeElement)) return;
       close();
     };
     document.addEventListener('pointerdown', outside, true);
@@ -142,60 +171,36 @@ export function AttachMenu({
     const want = focusNext.current;
     if (!shown || !el || !want) return;
     focusNext.current = null;
-    if (want === 'first') el.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus({ preventScroll: true });
-    else if (want === 'emotes' || want === 'mood') el.querySelector<HTMLButtonElement>(`[data-pick="${want}"]`)?.focus({ preventScroll: true });
-    else if (want === 'mood-cell') el.querySelector<HTMLButtonElement>('[data-mood-cell="0"]')?.focus({ preventScroll: true });
-    else (el.querySelector<HTMLButtonElement>(`[data-emote-cell="${lit}"]`) ?? el.querySelector<HTMLButtonElement>(`[id="${id}-emotes-back"]`))?.focus();
-  }, [shown, view, lit]);
-
-  function pick(emote: Emote, keep: boolean, keyboard: boolean) {
-    notePicked(emote);
-    composer?.current?.insertText(`:${emote.name}:`);
-    if (!keep) {
-      close();
-      return;
-    }
-    if (keyboard) pop.current?.querySelector<HTMLButtonElement>(`[data-emote-cell="${lit}"]`)?.focus({ preventScroll: true });
-  }
+    const find = (selector: string) => el.querySelector<HTMLElement>(selector);
+    if (want === 'first') find('[role="menuitem"]')?.focus({ preventScroll: true });
+    else if (want === 'view')
+      (find('[data-attach-autofocus]:not(:disabled)') ?? find('[data-mood-cell="0"]') ?? find('[data-attach-back]'))?.focus({ preventScroll: true });
+    else find(`[data-pick="${want}"]`)?.focus({ preventScroll: true });
+  }, [shown, view]);
 
   function keys(e: KeyboardEvent<HTMLDivElement>) {
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
-      if (view !== 'menu') {
-        focusNext.current = view;
-        setView('menu');
-      } else close(true);
+      const next = attachEscape(nav);
+      if (next.focus === 'trigger') close(true);
+      else {
+        focusNext.current = next.focus;
+        setNav(next.nav);
+      }
       return;
     }
-    if (view === 'menu') {
-      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
-      e.preventDefault();
-      const all = Array.from(pop.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? []);
-      const i = all.indexOf(document.activeElement as HTMLButtonElement);
-      all[(i + (e.key === 'ArrowDown' ? 1 : -1) + all.length) % all.length]?.focus();
-      return;
-    }
-    const cell = (document.activeElement as HTMLElement | null)?.getAttribute('data-emote-cell');
-    if (cell === null || cell === undefined) return;
-    if (e.key === 'Enter') {
-      const emote = flat[lit];
-      if (!emote) return;
-      e.preventDefault();
-      pick(emote, e.shiftKey, true);
-      return;
-    }
-    const next = gridMove(
-      sections.map((s) => s.emotes.length),
-      lit,
-      e.key,
-      EMOTE_COLUMNS
-    );
-    if (next === lit && !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)) return;
+    if (view !== 'menu' || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return;
     e.preventDefault();
-    focusNext.current = 'cell';
-    setLit(next);
+    const all = Array.from(pop.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? []);
+    const i = all.indexOf(document.activeElement as HTMLButtonElement);
+    all[(i + (e.key === 'ArrowDown' ? 1 : -1) + all.length) % all.length]?.focus();
   }
+
+  const back = () => {
+    focusNext.current = view === 'menu' ? null : view;
+    setNav(attachPick('menu'));
+  };
 
   return (
     <>
@@ -205,134 +210,96 @@ export function AttachMenu({
         type="button"
         aria-label="attach"
         aria-haspopup="menu"
-        aria-expanded={open}
-        aria-controls={open ? `${id}-menu` : undefined}
+        aria-expanded={nav.open}
+        aria-controls={nav.open ? `${id}-menu` : undefined}
+        aria-describedby={count > 0 || busyVoice ? `${id}-count` : undefined}
+        data-attached={count > 0 ? count : undefined}
+        data-recording={phase === 'recording' || undefined}
         onClick={() => {
-          setHost(button.current?.closest<HTMLElement>('dialog:modal, [data-sheet-open]') ?? document.body);
-          setView('menu');
-          focusNext.current = 'first';
-          setOpen((was) => !was);
+          const next = attachToggle(nav, busyVoice && !!voice);
+          if (next.open) setHost(hostNow());
+          focusNext.current = next.open ? (next.view === 'menu' ? 'first' : 'view') : null;
+          setNav(next);
         }}
-        className={className}
+        className={cn(className, 'relative', (nav.open || count > 0 || busyVoice) && 'text-primaryBlue', nav.open && 'bg-backgroundTertiary')}
       >
         <RiAddLine size={iconSize} aria-hidden />
+        {phase === 'recording' ? (
+          <span aria-hidden className="pointer-events-none absolute right-0.5 top-0.5 h-2 w-2 rounded-avatar bg-decrease motion-safe:animate-pulse" />
+        ) : (
+          count > 0 && (
+            <span
+              aria-hidden
+              className="pointer-events-none absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-avatar bg-primaryBlue px-1 text-[10px] font-semibold leading-none tabular-nums text-background"
+            >
+              {count}
+            </span>
+          )
+        )}
       </button>
+      {(count > 0 || busyVoice) && (
+        <span id={`${id}-count`} className="sr-only">
+          {phase === 'recording' ? 'recording' : `${count} attached`}
+        </span>
+      )}
       {shown &&
         createPortal(
           <div
             ref={pop}
             id={`${id}-menu`}
             data-attach-view={view}
+            data-over={over || undefined}
             onKeyDown={keys}
-            onMouseDown={(e) => e.preventDefault()}
+            onMouseDown={(e) => {
+              if (!(e.target instanceof HTMLInputElement)) e.preventDefault();
+            }}
             onBlur={(e) => {
               const to = e.relatedTarget;
               if (!(to instanceof Node) || pop.current?.contains(to) || button.current === to) return;
-              if (to instanceof Element && to.closest('[data-composer]')) return;
+              if (to instanceof Element && (to.closest('[data-composer]') || to.closest(`[id="${id}-error"]`))) return;
               close();
             }}
-            className="fixed left-0 flex flex-col overflow-hidden rounded-panel border border-primaryStroke bg-backgroundSecondary p-1 text-sm"
+            className={cn(
+              'fixed left-0 flex flex-col overflow-hidden rounded-panel border border-primaryStroke bg-backgroundSecondary text-sm transition-colors duration-100 motion-safe:animate-attach-in max-md:w-[calc(100vw-20px)]',
+              view === 'menu' ? 'w-[11.5rem] p-1' : 'h-[272px] w-80 max-md:h-[300px]',
+              over && 'border-primaryBlue bg-primaryBlue/5'
+            )}
           >
             {view === 'menu' ? (
-              <ul role="menu" aria-label="attach" className="flex min-h-0 min-w-32 flex-col gap-1 overflow-y-auto">
+              <ul role="menu" aria-label="attach" className="flex min-h-0 flex-col overflow-y-auto">
                 {rows.map((row) => (
                   <li key={row.key} role="none">
-                    <button
-                      role="menuitem"
-                      type="button"
-                      id={`${id}-${row.key}`}
-                      data-pick={row.key}
-                      className={ROW}
-                      onClick={() => {
-                        if (row.key === 'emotes') {
-                          openEmotes();
-                          return;
-                        }
-                        if (row.key === 'mood') {
-                          openMood();
-                          return;
-                        }
-                        close();
-                        row.onPick?.();
-                      }}
-                    >
-                      {row.icon}
+                    <button role="menuitem" type="button" id={`${id}-${row.key}`} data-pick={row.key} className={ROW} onClick={() => goTo(row.key, 'view')}>
+                      <span className="flex text-textSecondary">{row.icon}</span>
                       {row.label}
                     </button>
                   </li>
                 ))}
               </ul>
             ) : (
-              <div className="flex min-h-0 flex-col gap-1">
-                <div className="flex shrink-0 items-center gap-2">
-                  <Tooltip content="back">
-                    <button
-                      type="button"
-                      id={`${id}-${view}-back`}
-                      aria-label="back"
-                      onClick={() => {
-                        focusNext.current = view === 'mood' ? 'mood' : 'emotes';
-                        setView('menu');
+              <>
+                <AttachHeader id={id} view={view} label={ATTACH_TITLES[view]} onBack={back} />
+                {view === 'image' && images && <ImageView id={id} images={images} over={over} />}
+                {view === 'voice' && voice && <VoiceView id={id} voice={voice} onSent={() => close()} />}
+                {view === 'emotes' && composer && <EmotesView id={id} composer={composer} group={group} onDone={() => close()} />}
+                {view === 'mood' && mood && (
+                  <div id={`${id}-mood-view`} role="group" aria-label="mood" className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
+                    <MoodGrid
+                      id={`${id}-mood`}
+                      me={mood.me}
+                      onPick={(picked) => {
+                        close(true);
+                        mood.onPick(picked);
                       }}
-                      className={cn(
-                        'flex h-7 w-7 shrink-0 items-center justify-center rounded-control border border-primaryStroke bg-background text-textSecondary hover:border-primaryBlue hover:text-textPrimary focus-visible:border-primaryBlue',
-                        PRESS
-                      )}
-                    >
-                      <RiArrowLeftLine aria-hidden size={16} />
-                    </button>
-                  </Tooltip>
-                  <span className="font-semibold text-textPrimary">{view}</span>
-                </div>
-                {view === 'mood' && mood ? (
-                  <MoodGrid
-                    id={`${id}-mood`}
-                    me={mood.me}
-                    onPick={(picked) => {
-                      close(true);
-                      mood.onPick(picked);
-                    }}
-                  />
-                ) : (
-                  <div id={`${id}-emotes`} role="group" aria-label="emotes" className="max-h-[188px] min-h-0 overflow-y-auto">
-                    {sections.map((section, si) => (
-                      <div key={section.group} data-emote-group={section.group}>
-                        {sections.length > 1 && <p className="truncate px-0.5 pb-1 pt-1.5 text-xs font-semibold text-textTertiary first:pt-0">{section.group}</p>}
-                        <div className="grid grid-cols-[repeat(5,2.75rem)] gap-1">
-                          {section.emotes.map((emote, ei) => {
-                            const i = (starts[si] ?? 0) + ei;
-                            return (
-                              <Tooltip key={emote.id} content={<EmoteCard id={emote.id} name={emote.name} info={emote} />} className={EMOTE_TIP}>
-                                <button
-                                  type="button"
-                                  data-emote-cell={i}
-                                  data-emote={emote.name}
-                                  aria-label={`:${emote.name}:`}
-                                  tabIndex={i === lit ? 0 : -1}
-                                  onFocus={() => setLit(i)}
-                                  onClick={(e) => pick(emote, e.shiftKey, e.detail === 0)}
-                                  className={CELL}
-                                >
-                                  <img src={emoteSrc(emote.id)} alt="" draggable={false} loading="lazy" className="h-auto max-h-full w-auto max-w-full rounded-emote" />
-                                </button>
-                              </Tooltip>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    ))}
-                    {flat.length === 0 && (
-                      <p id={`${id}-emotes-empty`} className="px-1 py-2 text-xs text-textTertiary">
-                        {emotePickerEmpty(mineFrom)}
-                      </p>
-                    )}
+                    />
                   </div>
                 )}
-              </div>
+              </>
             )}
           </div>,
           host
         )}
+      {error && <NoticeDialog id={`${id}-error`} title={error} onClose={() => onError(null)} />}
     </>
   );
 }
