@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-import { addLabel, ageWords, clockShape, clockWords, dayWords, joined, listedTwin, markedParts, secondsLeft, withFirst } from '../src/app/explore/mod-lists.ts';
+import { addLabel, clockShape, clockWords, dayWords, joined, listedTwin, markedParts, secondsLeft, withFirst } from '../src/app/explore/mod-lists.ts';
 
 const root = join(import.meta.dirname, '../src');
 const src = (path: string) => readFileSync(join(root, path), 'utf8');
@@ -14,21 +14,6 @@ const atoms = src('infra/atoms/room-atoms.ts');
 const section = (name: string) => room.slice(room.indexOf(`function ${name}(`), room.indexOf('\n}\n', room.indexOf(`function ${name}(`)));
 const timeouts = section('TimeoutsSection');
 const bans = section('BansSection');
-
-test('an age is one short unit', () => {
-  const now = Date.UTC(2026, 11, 13, 12);
-  const ago = (secs: number) => now / 1000 - secs;
-  assert.equal(ageWords(ago(5), now), '1m');
-  assert.equal(ageWords(ago(42 * 60), now), '42m');
-  assert.equal(ageWords(ago(3600), now), '1h');
-  assert.equal(ageWords(ago(3 * 3600), now), '3h');
-  assert.equal(ageWords(ago(86400), now), '1d');
-  assert.equal(ageWords(ago(6 * 86400), now), '6d');
-  assert.equal(ageWords(ago(7 * 86400), now), '1w');
-  assert.equal(ageWords(ago(14 * 86400), now), '2w');
-  assert.equal(ageWords(ago(60 * 86400), now), '2mo');
-  assert.equal(ageWords(ago(800 * 86400), now), '2y');
-});
 
 test('a ban day reads like dec 13', () => {
   const now = new Date(2026, 11, 14, 9).getTime();

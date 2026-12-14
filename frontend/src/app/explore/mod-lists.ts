@@ -4,18 +4,6 @@ export const WORD_CAP = 500;
 
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 
-export function ageWords(unix: number, now: number): string {
-  const mins = Math.max(0, Math.floor((now / 1000 - unix) / 60));
-  if (mins < 60) return `${Math.max(1, mins)}m`;
-  const hours = Math.floor(mins / 60);
-  if (hours < 24) return `${hours}h`;
-  const days = Math.floor(hours / 24);
-  if (days < 7) return `${days}d`;
-  if (days < 35) return `${Math.floor(days / 7)}w`;
-  if (days < 365) return `${Math.floor(days / 30)}mo`;
-  return `${Math.floor(days / 365)}y`;
-}
-
 export function dayWords(unix: number, now: number): string {
   const at = new Date(unix * 1000);
   const day = `${MONTHS[at.getMonth()]} ${at.getDate()}`;

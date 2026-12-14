@@ -69,9 +69,9 @@ test('one field searches and adds', () => {
   assert.match(section, /count=\{words\.count === null \? '—' : `\$\{words\.count\}\/\$\{WORD_CAP\}`\}/);
 });
 
-test('a bold match and an age sit in every chip', () => {
+test('a chip is the word and its remove x, with no age', () => {
   assert.match(section, /<Marked text=\{item\.word\} at=\{item\.match\} on=\{searched\} \/>/);
-  assert.match(section, /<span className="shrink-0 text-xs tabular-nums text-textTertiary">\{ageWords\(item\.created_at, now\)\}<\/span>/);
+  assert.doesNotMatch(section, /ageWords|created_at|useClock/);
   assert.match(
     section,
     /const CHIP = 'inline-flex h-7 max-w-full items-center gap-1\.5 rounded-control border border-primaryStroke bg-backgroundSecondary pl-2\.5 text-\[13px\] font-medium'/
