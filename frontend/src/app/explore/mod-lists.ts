@@ -33,8 +33,8 @@ export function clockWords(secs: number): string {
   return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
 }
 
-export function clockWidth(secs: number): string {
-  return secs >= 36000 ? 'min-w-[13ch]' : secs >= 3600 ? 'min-w-[12ch]' : 'min-w-[10ch]';
+export function clockShape(secs: number): string {
+  return clockWords(secs).replace(/\d/g, '0');
 }
 
 export function listedTwin(items: readonly { normalized: string }[], page: { q_normalized?: string; exact?: boolean } | null, gone: string | null): boolean {

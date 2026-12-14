@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-import { addLabel, ageWords, clockWidth, clockWords, dayWords, joined, listedTwin, markedParts, secondsLeft, withFirst } from '../src/app/explore/mod-lists.ts';
+import { addLabel, ageWords, clockShape, clockWords, dayWords, joined, listedTwin, markedParts, secondsLeft, withFirst } from '../src/app/explore/mod-lists.ts';
 
 const root = join(import.meta.dirname, '../src');
 const src = (path: string) => readFileSync(join(root, path), 'utf8');
@@ -42,12 +42,11 @@ test('a countdown is a clock that never changes width while it ticks', () => {
   assert.equal(clockWords(41), '0:41');
   assert.equal(clockWords(3138), '52:18');
   assert.equal(clockWords(7080), '1:58:00');
-  assert.equal(clockWidth(522), 'min-w-[10ch]');
-  assert.equal(clockWidth(3138), 'min-w-[10ch]');
-  assert.equal(clockWidth(7080), 'min-w-[12ch]');
-  assert.equal(clockWidth(36000), 'min-w-[13ch]');
-  assert.equal(`${clockWords(3599)} left`.length <= 10, true);
-  assert.equal(`${clockWords(35999)} left`.length <= 12, true);
+  assert.equal(clockShape(522), '0:00');
+  assert.equal(clockShape(3138), '00:00');
+  assert.equal(clockShape(7080), '0:00:00');
+  assert.equal(clockShape(36000), '00:00:00');
+  for (const [a, b] of [[600, 3599], [60, 599], [3600, 35999]]) assert.equal(clockShape(a), clockShape(b));
   assert.equal(secondsLeft(1000, 999_500), 1);
   assert.equal(secondsLeft(1000, 2_000_000), 0);
 });
@@ -142,14 +141,17 @@ test('cards hold a face, a name, one muted line and a boxed action', () => {
   assert.match(lists, /<div className="truncate text-xs text-textTertiary">\{line\}<\/div>/);
   assert.match(lists, /const CARD_GRID = 'grid grid-cols-2 content-start gap-2 p-2\.5 max-sm:grid-cols-1';/);
   assert.match(lists, /export const CARD_ACTION = '!h-6 !px-2 !py-0 text-xs max-md:!min-h-0';/);
-  assert.match(timeouts, /<span className=\{cn\('inline-block tabular-nums text-decrease', clockWidth\(secs\)\)\}>\{clockWords\(secs\)\} left<\/span>/);
+  assert.match(timeouts, /<span className="inline-grid tabular-nums text-decrease">\s*<span aria-hidden className="invisible col-start-1 row-start-1">\s*\{clockShape\(secs\)\} left\s*<\/span>\s*<span className="col-start-1 row-start-1">\{clockWords\(secs\)\} left<\/span>/);
+  assert.doesNotMatch(timeouts + lists, /min-w-\[\d+ch\]/);
+  assert.match(lists, /<div className="truncate text-sm font-semibold">\{head \? head\(marked\) : marked\}<\/div>/);
   assert.match(timeouts, /\{!item\.member && ' · left group'\}/);
   assert.match(bans, /line=\{`\$\{item\.reason \|\| 'no reason'\} · \$\{dayWords\(item\.banned_at, now\)\}`\}/);
 });
 
 test('every action is a labelled button with a tooltip', () => {
   assert.match(timeouts, /<Tooltip content="lift">\s*<Button[^>]*?aria-label=\{`lift \$\{item\.name\}`\}/);
-  assert.match(timeouts, /<Tooltip content="extend">\s*<HoverMenu label=\{`extend \$\{item\.name\}`\}/);
+  assert.match(timeouts, /head=\{\s*item\.member && more\.length > 0\s*\? \(marked\) => \(\s*<Tooltip content="extend">\s*<HoverMenu label=\{`extend \$\{item\.name\}`\} items=\{more\} onPick=\{\(add\) => extend\(item, add\)\} className=\{NAME_MENU\}>\s*\{marked\}/);
+  assert.doesNotMatch(timeouts, />\s*extend\s*<\/HoverMenu>/);
   assert.match(bans, /<Tooltip content="unban">\s*<Button[^>]*?aria-label=\{`unban \$\{item\.name\}`\}/);
   assert.match(bans, /<Button id="ban-submit" type="submit" size="sm" variant="danger" disabled=\{!who \|\| listed \|\| banning\} className="w-16 shrink-0">/);
   assert.match(bans, /<ConfirmDialog\s+id="unban-confirm"/);

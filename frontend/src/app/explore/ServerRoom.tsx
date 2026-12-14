@@ -63,7 +63,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 
 import { AutomodSection } from '@/app/explore/AutomodSection';
 import { EmotesSection } from '@/app/explore/EmotesSection';
-import { clockWidth, clockWords, dayWords, secondsLeft, withFirst } from '@/app/explore/mod-lists';
+import { clockShape, clockWords, dayWords, secondsLeft, withFirst } from '@/app/explore/mod-lists';
 import { CARD_ACTION, clearOnEscape, ListBox, ModCard, ModField, nameMatch, useClock, useModEvents, usePaged, useSlashFocus } from '@/app/explore/ModLists';
 import { type Drill, drillIn, drillOut } from '@/app/explore/role-drill';
 import { NSFW_TIP, nsfwLock, privacyToggle } from '@/app/explore/group-privacy';
@@ -135,7 +135,7 @@ import { clickInput, type Upload, useUpload } from '@/infra/upload';
 import { useTabTitle } from '@/infra/use-tab-title';
 import { drawerPlace, voiceAfterRename } from '@/infra/voice-call';
 import { Badge } from '@/shared-components/Badge';
-import { Button, buttonClassName, PRESS } from '@/shared-components/Button';
+import { Button, PRESS } from '@/shared-components/Button';
 import { type ChatSearch, SearchField, SearchFilters, useChatSearch } from '@/shared-components/ChatSearch';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { GroupShieldSection } from '@/shared-components/shield/GroupShieldSection';
@@ -357,6 +357,8 @@ const EXTENDS: { key: string; label: string }[] = [
 ];
 
 const TIMEOUT_MAX_SECS = 7 * 86400;
+
+const NAME_MENU = 'block max-w-full truncate rounded-control text-left hover:underline focus-visible:underline';
 
 function timedOut(member: GroupMember): boolean {
   return (member.timeout ?? 0) * 1000 > Date.now();
@@ -3231,19 +3233,28 @@ function TimeoutsSection({ server }: ManageProps) {
               q={list.asked}
               line={
                 <>
-                  <span className={cn('inline-block tabular-nums text-decrease', clockWidth(secs))}>{clockWords(secs)} left</span>
+                  <span className="inline-grid tabular-nums text-decrease">
+                    <span aria-hidden className="invisible col-start-1 row-start-1">
+                      {clockShape(secs)} left
+                    </span>
+                    <span className="col-start-1 row-start-1">{clockWords(secs)} left</span>
+                  </span>
                   {item.by && ` · ${item.by}`}
                   {!item.member && ' · left group'}
                 </>
               }
+              head={
+                item.member && more.length > 0
+                  ? (marked) => (
+                      <Tooltip content="extend">
+                        <HoverMenu label={`extend ${item.name}`} items={more} onPick={(add) => extend(item, add)} className={NAME_MENU}>
+                          {marked}
+                        </HoverMenu>
+                      </Tooltip>
+                    )
+                  : undefined
+              }
             >
-              {item.member && more.length > 0 && (
-                <Tooltip content="extend">
-                  <HoverMenu label={`extend ${item.name}`} items={more} onPick={(add) => extend(item, add)} className={buttonClassName('secondary', CARD_ACTION, 'sm')}>
-                    extend
-                  </HoverMenu>
-                </Tooltip>
-              )}
               <Tooltip content="lift">
                 <Button
                   id={`timeouts-lift-${item.name}`}

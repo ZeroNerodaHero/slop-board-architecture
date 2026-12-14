@@ -360,17 +360,17 @@ interface CardProps {
   avatar: number | null;
   q: string;
   line: ReactNode;
+  head?: (marked: ReactNode) => ReactNode;
   children: ReactNode;
 }
 
-export function ModCard({ id, name, avatar, q, line, children }: CardProps) {
+export function ModCard({ id, name, avatar, q, line, head, children }: CardProps) {
+  const marked = <Marked text={name} at={nameMatch(name, q)} on={q !== ''} />;
   return (
     <li id={id} className="flex h-14 min-w-0 items-center gap-2.5 rounded-card border border-primaryStroke bg-background px-2.5">
       <Face name={name} version={avatar} className="h-8 w-8 shrink-0" />
       <div className="min-w-0 flex-1">
-        <div className="truncate text-sm font-semibold">
-          <Marked text={name} at={nameMatch(name, q)} on={q !== ''} />
-        </div>
+        <div className="truncate text-sm font-semibold">{head ? head(marked) : marked}</div>
         <div className="truncate text-xs text-textTertiary">{line}</div>
       </div>
       <div className="flex shrink-0 items-center gap-1.5">{children}</div>
