@@ -30,7 +30,7 @@ pub(crate) struct Audit {
 pub(crate) enum Kind {
     Cap,
     Login,
-    Admins,
+    Accounts,
     Other,
     Changes,
 }
@@ -39,7 +39,7 @@ pub(crate) fn kind_of(action: &str) -> Kind {
     match action {
         "groups_cap.set" | "groups_cap.refused" => Kind::Cap,
         "login" | "login.failed" | "logout" | "github.login" | "github.signin" | "github.denied" => Kind::Login,
-        "admin.created" | "admin.password_reset" | "admin.revoked" | "admin.refused" => Kind::Admins,
+        a if a.starts_with("account.") || a.starts_with("admin.") => Kind::Accounts,
         _ => Kind::Other,
     }
 }
@@ -236,9 +236,22 @@ mod tests {
         assert_eq!(kind_of("login.failed"), Kind::Login);
         assert_eq!(kind_of("logout"), Kind::Login);
         assert_eq!(kind_of("group.add"), Kind::Other);
-        for a in ["admin.created", "admin.password_reset", "admin.revoked", "admin.refused"] {
-            assert_eq!(kind_of(a), Kind::Admins);
+        for a in [
+            "admin.created",
+            "admin.password_reset",
+            "admin.revoked",
+            "admin.refused",
+            "account.created",
+            "account.levels_set",
+            "account.password_reset",
+            "account.password_changed",
+            "account.removed",
+            "account.refused",
+        ] {
+            assert_eq!(kind_of(a), Kind::Accounts, "{a}");
         }
+        assert_eq!(serde_json::from_value::<Kind>(json!("accounts")).unwrap(), Kind::Accounts);
+        assert!(serde_json::from_value::<Kind>(json!("admins")).is_err());
     }
 
     #[test]
