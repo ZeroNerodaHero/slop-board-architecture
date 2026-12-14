@@ -52,7 +52,7 @@ function None({ children = 'none' }: { children?: ReactNode }) {
   return <p className="text-sm text-textTertiary">{children}</p>;
 }
 
-export function UserPage({ id, onRefused }: { id: string; onRefused: () => void }) {
+export function UserPage({ id, canEdit, onRefused }: { id: string; canEdit: boolean; onRefused: () => void }) {
   const [detail, setDetail] = useState<UserDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -85,12 +85,12 @@ export function UserPage({ id, onRefused }: { id: string; onRefused: () => void 
           loading
         </p>
       )}
-      {detail && <Detail d={detail} onChanged={load} />}
+      {detail && <Detail d={detail} canEdit={canEdit} onChanged={load} />}
     </div>
   );
 }
 
-function Detail({ d, onChanged }: { d: UserDetail; onChanged: () => void }) {
+function Detail({ d, canEdit, onChanged }: { d: UserDetail; canEdit: boolean; onChanged: () => void }) {
   const u = d.user;
   const display = d.oauth.find((o) => o.display_name)?.display_name ?? null;
   return (
@@ -144,7 +144,7 @@ function Detail({ d, onChanged }: { d: UserDetail; onChanged: () => void }) {
           <Field label="followers">
             {d.counts.followers} · follows {d.counts.following}
           </Field>
-          <GroupsTile d={d} onChanged={onChanged} />
+          <GroupsTile d={d} canEdit={canEdit} onChanged={onChanged} />
         </dl>
       </section>
 
@@ -269,7 +269,7 @@ function GroupLine({ g }: { g: Membership }) {
 const CAP_FIELD =
   'h-11 w-16 rounded-control border border-primaryStroke bg-backgroundSecondary px-2 text-sm tabular-nums text-textPrimary placeholder:text-textTertiary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue md:h-8';
 
-function GroupsTile({ d, onChanged }: { d: UserDetail; onChanged: () => void }) {
+function GroupsTile({ d, canEdit, onChanged }: { d: UserDetail; canEdit: boolean; onChanged: () => void }) {
   const current = d.user.groups_cap;
   const fallback = d.groups_cap_default;
   const now = current ?? fallback;
@@ -328,12 +328,13 @@ function GroupsTile({ d, onChanged }: { d: UserDetail; onChanged: () => void }) 
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && changed && !busy) setAsk(wanted);
+            if (e.key === 'Enter' && changed && !busy && canEdit) setAsk(wanted);
           }}
           aria-invalid={!valid || undefined}
-          className={CAP_FIELD}
+          disabled={!canEdit}
+          className={cn(CAP_FIELD, 'disabled:cursor-not-allowed disabled:opacity-50')}
         />
-        <Button id="group-cap-save" variant="primary" disabled={!changed || busy} onClick={() => setAsk(wanted)}>
+        <Button id="group-cap-save" variant="primary" disabled={!canEdit || !changed || busy} onClick={() => setAsk(wanted)}>
           save
         </Button>
         <Chip tone={current == null ? 'plain' : 'blue'}>{current == null ? 'default' : 'custom'}</Chip>
@@ -343,7 +344,7 @@ function GroupsTile({ d, onChanged }: { d: UserDetail; onChanged: () => void }) 
               id="group-cap-reset"
               type="button"
               aria-label={`reset to default ${fallback}`}
-              disabled={busy}
+              disabled={!canEdit || busy}
               onClick={() => setAsk(null)}
               className={cn(buttonClass('secondary', 'sm'), 'w-8 px-0 max-md:w-11')}
             >

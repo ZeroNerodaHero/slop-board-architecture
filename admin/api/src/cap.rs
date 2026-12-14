@@ -8,7 +8,7 @@ use sqlx::Row;
 
 use crate::audit::line;
 use crate::user::{no_user, user_id};
-use crate::{private, signed_in, App, Refusal};
+use crate::{private, App, Refusal};
 
 pub(crate) const MAX_CAP: i64 = 100;
 pub(crate) const DEFAULT_CAP: i64 = 2;
@@ -47,7 +47,7 @@ pub(crate) struct CapBody {
 }
 
 pub(crate) async fn set(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>, body: Option<Json<CapBody>>) -> Result<Response, Refusal> {
-    let actor = signed_in(&app, &headers).await?;
+    let editor = crate::github::editor(&app, &headers).await?;
     let id = user_id(&id)?;
     let Some(Json(body)) = body else {
         return Err(Refusal(StatusCode::BAD_REQUEST, "cap needed", "cap"));
@@ -63,7 +63,8 @@ pub(crate) async fn set(State(app): State<App>, headers: HeaderMap, Path(id): Pa
     let name: String = row.get("name");
     let before: Option<i32> = row.get("groups_cap");
     let owned: i64 = row.get("owned");
-    let mut entry = line(&actor, &headers, "groups_cap.set");
+    let mut entry = line(&editor.actor(), &headers, "groups_cap.set");
+    editor.stamp(&mut entry);
     entry["target_id"] = json!(id);
     entry["target_name"] = json!(name);
     entry["from"] = json!(before);
@@ -136,8 +137,9 @@ mod tests {
         let db = sqlx::PgPool::connect(&ro).await.unwrap();
         let rw = sqlx::PgPool::connect(&rw).await.unwrap();
         let redis = redis::aio::ConnectionManager::new(redis::Client::open(redis_url).unwrap()).await.unwrap();
-        let login = crate::auth::Login { user: "test".into(), password: "test".into() };
-        Some((App { db, rw, groups_per_owner: 2, audit, redis, login, probes: crate::site::Probes::from_env() }, owner))
+        let login = crate::auth::Login::from_vars(Some(format!("pl-user-{}", crate::github::random_hex())), Some(crate::github::random_hex()));
+        let github = crate::github::GitHub::new(crate::github::Config::from_vars(Some("Iv-fake-client".into()), Some(crate::github::random_hex()), Some("19499098".into()), None), crate::github::Kv::memory());
+        Some((App { db, rw, groups_per_owner: 2, audit, redis, login, probes: crate::site::Probes::from_env(), github }, owner))
     }
 
     async fn someone(owner: &sqlx::PgPool, owned: usize) -> (uuid::Uuid, String) {
@@ -154,8 +156,9 @@ mod tests {
 
     async fn signed_in_headers(app: &App) -> HeaderMap {
         let token = crate::auth::open_session(app).await.unwrap();
+        let gh = crate::github::open_for_test(&app.github, &crate::auth::hash(&token), 19499098, "ZeroNerodaHero").await;
         let mut h = HeaderMap::new();
-        h.insert(axum::http::header::COOKIE, format!("admin_session={token}").parse().unwrap());
+        h.insert(axum::http::header::COOKIE, format!("admin_session={token}; {}={gh}", crate::github::COOKIE).parse().unwrap());
         h.insert("x-forwarded-for", "10.9.9.9".parse().unwrap());
         h
     }
@@ -185,7 +188,9 @@ mod tests {
         assert_eq!(rows.len(), 1);
         let r = &rows[0];
         assert_eq!(r["action"], "groups_cap.set");
-        assert_eq!(r["actor"], "test");
+        assert_eq!(r["actor"], "gh:ZeroNerodaHero");
+        assert_eq!(r["github_id"], 19499098);
+        assert_eq!(r["admin"], app.login.user);
         assert_eq!(r["ip"], "10.9.9.9");
         assert_eq!(r["target_id"], id.to_string());
         assert_eq!(r["target_name"], name);

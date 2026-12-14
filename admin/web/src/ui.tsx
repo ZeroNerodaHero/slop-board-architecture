@@ -136,6 +136,39 @@ export function Confirm({ id, open, text, error, busy, onConfirm, onCancel }: { 
   );
 }
 
+export function Notice({ id, open, text, onClose }: { id: string; open: boolean; text: string; onClose: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    if (open && !el.open) el.showModal();
+    if (!open && el.open) el.close();
+  }, [open]);
+  return (
+    <dialog
+      ref={ref}
+      id={id}
+      aria-labelledby={`${id}-text`}
+      onCancel={(e) => {
+        e.preventDefault();
+        onClose();
+      }}
+      className="w-[min(22rem,calc(100vw-2rem))] rounded-panel border border-secondaryStroke bg-backgroundSecondary p-4 text-textPrimary backdrop:bg-background/70"
+    >
+      <div className="flex flex-col gap-3">
+        <p id={`${id}-text`} className="py-2 text-center text-sm font-semibold">
+          {text}
+        </p>
+        <div className="flex justify-end">
+          <Button id={`${id}-ok`} variant="primary" onClick={onClose}>
+            ok
+          </Button>
+        </div>
+      </div>
+    </dialog>
+  );
+}
+
 export function Chip({ children, tone = 'plain' }: { children: ReactNode; tone?: 'plain' | 'blue' | 'red' | 'green' }) {
   const tones = {
     plain: 'border-primaryStroke text-textSecondary',

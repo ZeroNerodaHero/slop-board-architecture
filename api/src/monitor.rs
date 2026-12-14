@@ -17,6 +17,7 @@ use tokio::sync::Mutex;
 use tokio::task::JoinSet;
 
 use crate::agent::{round, ApiHealth, ApiRun, Container, Link, Sample};
+use crate::github_gate::GitHubGate;
 use crate::monitor_gate::Gate;
 use crate::timings;
 
@@ -133,6 +134,7 @@ struct App {
     reach: reqwest::Client,
     hooks: reqwest::Client,
     gate: Arc<Gate>,
+    github: Arc<GitHubGate>,
     deploy_log: Arc<Mutex<DeployCache>>,
 }
 
@@ -1594,6 +1596,10 @@ async fn page(State(app): State<App>, headers: axum::http::HeaderMap) -> Respons
     ([(axum::http::header::VARY, "Cookie")], Html(html)).into_response()
 }
 
+async fn me(State(app): State<App>, headers: axum::http::HeaderMap) -> Json<Value> {
+    Json(app.github.status(&headers))
+}
+
 async fn icon_small() -> impl IntoResponse {
     ([(axum::http::header::CONTENT_TYPE, "image/png")], ICON_32)
 }
@@ -2335,8 +2341,12 @@ pub async fn run() -> anyhow::Result<()> {
         log::info!("probing every {}s, an http answer under 500 counts as up: {}", cfg.check_every.as_secs(), cfg.probes.iter().map(|t| format!("{}={}", t.name, t.url)).collect::<Vec<_>>().join(", "));
     }
     let gate = Arc::new(Gate::from_env());
-    if gate.is_demo() {
-        log::warn!("STATS_PASSWORD is the demo password: anyone can sign in to this page as {} / test. set STATS_USER and STATS_PASSWORD in .env", gate.user());
+    if !gate.is_set() {
+        log::warn!("sign-in is closed until STATS_USER and STATS_PASSWORD are set in .env");
+    }
+    let github = Arc::new(GitHubGate::new(crate::github_gate::Config::from_env(), gate.clone()));
+    if !github.cfg.ready() {
+        log::warn!("editing is off until STATS_GITHUB_CLIENT_ID, STATS_GITHUB_CLIENT_SECRET and STATS_GITHUB_ALLOWED_IDS are set");
     }
     if env::var("PUBLIC").is_ok_and(|p| p.trim() == "true") {
         log::warn!("PUBLIC=true is ignored: the page always asks for STATS_USER and STATS_PASSWORD");
@@ -2381,6 +2391,7 @@ pub async fn run() -> anyhow::Result<()> {
         reach: reqwest::Client::builder().timeout(PROBE_TIMEOUT).redirect(reqwest::redirect::Policy::none()).build()?,
         hooks: reqwest::Client::builder().timeout(PROBE_TIMEOUT).build()?,
         gate,
+        github,
         deploy_log: Arc::default(),
     };
     tokio::spawn(check_loop(app.clone()));
@@ -2420,11 +2431,16 @@ fn router(app: App) -> Router {
         .route("/api/monitor/architecture", get(architecture))
         .route("/api/monitor/machines", get(machines))
         .route("/api/monitor/deploys", get(deploys))
+        .route("/api/monitor/me", get(me))
         .route_layer(axum::middleware::from_fn_with_state(app.gate.clone(), crate::monitor_gate::require));
-    let doors = Router::new()
-        .route("/api/monitor/login", post(crate::monitor_gate::login))
-        .route("/api/monitor/logout", post(crate::monitor_gate::logout))
-        .with_state(app.gate.clone());
+    let doors = Router::new().route("/api/monitor/login", post(crate::monitor_gate::login)).with_state(app.gate.clone());
+    let github = Router::new()
+        .route("/api/monitor/logout", post(crate::github_gate::password_logout))
+        .route("/api/monitor/github/start", get(crate::github_gate::start))
+        .route("/api/monitor/github/callback", get(crate::github_gate::callback))
+        .route("/api/monitor/github/finish", get(crate::github_gate::finish))
+        .route("/api/monitor/github/logout", post(crate::github_gate::logout))
+        .with_state(app.github.clone());
     Router::new()
         .route("/", get(page))
         .route("/favicon.ico", get(icon_small))
@@ -2434,6 +2450,7 @@ fn router(app: App) -> Router {
         .merge(data)
         .with_state(app)
         .merge(doors)
+        .merge(github)
         .route_layer(axum::middleware::from_fn_with_state(crate::ratelimit::Local::default(), crate::ratelimit::local))
         .layer(axum::middleware::map_response(crate::agent::no_store))
 }
@@ -3157,6 +3174,7 @@ mod tests {
     }
 
     fn gated(gate: Gate) -> App {
+        let gate = Arc::new(gate);
         let target = Target { name: "prod".into(), url: "http://127.0.0.1:9".into(), token: None, off: false, fleet: false };
         let mut t = TargetState { name: "prod".into(), url: target.url.clone(), ..Default::default() };
         merge_errors(&mut t, vec![json!({ "id": 1, "ip": "203.0.113.9", "name": "billy" })]);
@@ -3190,13 +3208,15 @@ mod tests {
             fleet_http: fleet_client().unwrap(),
             reach: quick(false),
             hooks: quick(false),
-            gate: Arc::new(gate),
+            github: Arc::new(GitHubGate::new(crate::github_gate::Config::from_vars(None, None, None, None), gate.clone())),
+            gate,
             deploy_log: Arc::default(),
         }
     }
 
-    const DATA: [&str; 8] = [
+    const DATA: [&str; 9] = [
         "/api/monitor",
+        "/api/monitor/me",
         "/api/monitor/metrics?target=prod&range=1h",
         "/api/monitor/timings?range=1h",
         "/api/monitor/timings/series?target=prod&range=1h&key=x",
@@ -3264,9 +3284,18 @@ mod tests {
         let ms: Value = c.get(format!("{base}/api/monitor/machines")).header("cookie", &cookie).send().await.unwrap().json().await.unwrap();
         assert_eq!((ms["machines"][0]["name"].as_str(), ms["machines"][0]["role"].as_str(), ms["machines"][0]["ip"].as_str(), ms["machines"][0]["priority"].as_u64()), (Some("prod"), Some("hub"), Some("10.66.0.1"), Some(100)));
 
+        let me: Value = c.get(format!("{base}/api/monitor/me")).header("cookie", &cookie).send().await.unwrap().json().await.unwrap();
+        assert_eq!(me, json!({ "github": null, "editing": "unconfigured" }));
+        let start = c.get(format!("{base}/api/monitor/github/start")).header("cookie", &cookie).send().await.unwrap();
+        assert_eq!(start.status(), 403);
+        assert_eq!(start.json::<Value>().await.unwrap()["error"], crate::github_gate::OFF);
+        assert_eq!(c.get(format!("{base}/api/monitor/github/start")).send().await.unwrap().status(), 401);
+
         let out = c.post(format!("{base}/api/monitor/logout")).header("cookie", &cookie).send().await.unwrap();
         assert_eq!(out.status(), 204);
-        assert!(out.headers()["set-cookie"].to_str().unwrap().contains("Max-Age=0"));
+        let cleared: Vec<&str> = out.headers().get_all("set-cookie").iter().map(|v| v.to_str().unwrap()).collect();
+        assert!(cleared.iter().any(|c| c.starts_with("stats_session=;") && c.contains("Max-Age=0")), "{cleared:?}");
+        assert!(cleared.iter().any(|c| c.starts_with("__Host-stats_gh=;") && c.contains("Max-Age=0")), "{cleared:?}");
         assert_eq!(c.get(format!("{base}/api/monitor")).header("cookie", &cookie).send().await.unwrap().status(), 401);
         let again = c.get(format!("{base}/")).header("cookie", &cookie).send().await.unwrap().text().await.unwrap();
         assert!(again.contains(r#"id="login""#), "signed out, / is the form again");

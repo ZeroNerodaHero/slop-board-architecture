@@ -1,11 +1,73 @@
-import { RiArrowLeftLine, RiHistoryLine } from '@remixicon/react';
+import { RiArrowLeftLine, RiGithubFill, RiHistoryLine, RiLogoutBoxRLine } from '@remixicon/react';
 
+import { type Editing, GITHUB_START, type GitHubUser } from './api';
 import { cn } from './cn';
 import { SiteStats } from './SiteStats';
 import { ICON_BUTTON, ThemeToggle } from './theme';
-import { Button, Tooltip } from './ui';
+import { Button, Chip, Tooltip } from './ui';
 
-export function Header({ name, onOut, onBack, onAudit, auditOpen }: { name: string; onOut: () => void; onBack?: () => void; onAudit: () => void; auditOpen: boolean }) {
+function GitHubSlot({ github, editing, onGitHubOut }: { github: GitHubUser | null; editing: Editing; onGitHubOut: () => void }) {
+  if (github && editing === 'on') {
+    return (
+      <span id="github" className="flex min-w-0 items-center gap-2 max-md:order-last max-md:w-full">
+        <span aria-hidden className="inline-flex h-6 w-6 shrink-0 overflow-hidden rounded-avatar border border-primaryStroke bg-backgroundTertiary">
+          <img id="github-avatar" src={github.avatar_url} alt="" width={24} height={24} className="h-full w-full object-cover" />
+        </span>
+        <span id="github-login" className="truncate text-sm font-semibold text-textPrimary">
+          @{github.login}
+        </span>
+        <Tooltip content="github log out">
+          <button id="github-logout" type="button" aria-label="github log out" onClick={onGitHubOut} className={ICON_BUTTON}>
+            <RiLogoutBoxRLine aria-hidden size={16} />
+          </button>
+        </Tooltip>
+      </span>
+    );
+  }
+  const off = editing === 'unconfigured';
+  return (
+    <span id="github" className="flex items-center gap-2 max-md:order-last max-md:w-full">
+      <span id="read-only">
+        <Chip>read-only</Chip>
+      </span>
+      {off ? (
+        <Tooltip content="github sign-in is not set up">
+          <span tabIndex={0} className="inline-flex rounded-control max-md:flex-1">
+            <Button id="github-start" disabled className="pointer-events-none max-md:flex-1">
+              <RiGithubFill aria-hidden size={16} />
+              sign in with github to edit
+            </Button>
+          </span>
+        </Tooltip>
+      ) : (
+        <Button id="github-start" variant="outline" className="max-md:flex-1" onClick={() => window.location.assign(GITHUB_START)}>
+          <RiGithubFill aria-hidden size={16} />
+          sign in with github to edit
+        </Button>
+      )}
+    </span>
+  );
+}
+
+export function Header({
+  name,
+  github,
+  editing,
+  onOut,
+  onGitHubOut,
+  onBack,
+  onAudit,
+  auditOpen
+}: {
+  name: string;
+  github: GitHubUser | null;
+  editing: Editing;
+  onOut: () => void;
+  onGitHubOut: () => void;
+  onBack?: () => void;
+  onAudit: () => void;
+  auditOpen: boolean;
+}) {
   return (
     <header className="flex flex-wrap items-center gap-2 md:flex-nowrap md:gap-3">
       {onBack && (
@@ -20,6 +82,7 @@ export function Header({ name, onOut, onBack, onAudit, auditOpen }: { name: stri
       <span className="ml-auto truncate text-sm text-textSecondary" id="who">
         {name}
       </span>
+      <GitHubSlot github={github} editing={editing} onGitHubOut={onGitHubOut} />
       <ThemeToggle />
       <Tooltip content="audit log">
         <button

@@ -42,7 +42,7 @@ function confirmText(p: Pending | null): string {
   return `revoke ${p.row.username}? they get logged out`;
 }
 
-export function Admins({ onRefused }: { onRefused: () => void }) {
+export function Admins({ canEdit, onRefused }: { canEdit: boolean; onRefused: () => void }) {
   const [list, setList] = useState<AdminList | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [name, setName] = useState('');
@@ -53,7 +53,7 @@ export function Admins({ onRefused }: { onRefused: () => void }) {
 
   const fail = useCallback(
     (err: unknown, set: (m: string) => void) => {
-      if (err instanceof ApiError && err.status === 403) {
+      if (err instanceof ApiError && err.status === 403 && err.need !== 'github') {
         setPending(null);
         onRefused();
         return;
@@ -79,7 +79,7 @@ export function Admins({ onRefused }: { onRefused: () => void }) {
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (!nameOk) return;
+    if (!nameOk || !canEdit) return;
     setConfirmError(null);
     setPending({ kind: 'add', name: clean });
   };
@@ -131,7 +131,7 @@ export function Admins({ onRefused }: { onRefused: () => void }) {
             className="h-11 w-full rounded-control border border-primaryStroke bg-backgroundSecondary px-3 text-sm text-textPrimary placeholder:text-textTertiary aria-[invalid=true]:border-decrease md:h-8"
           />
         </label>
-        <Button id="admin-add-submit" type="submit" variant="primary" disabled={!nameOk}>
+        <Button id="admin-add-submit" type="submit" variant="primary" disabled={!nameOk || !canEdit}>
           <RiAddLine aria-hidden size={16} />
           add admin
         </Button>
@@ -144,7 +144,7 @@ export function Admins({ onRefused }: { onRefused: () => void }) {
         {error}
       </p>
 
-      {list && <Table list={list} onReset={(row) => ask({ kind: 'reset', row })} onRevoke={(row) => ask({ kind: 'revoke', row })} />}
+      {list && <Table list={list} canEdit={canEdit} onReset={(row) => ask({ kind: 'reset', row })} onRevoke={(row) => ask({ kind: 'revoke', row })} />}
 
       <Confirm
         id="admin-confirm"
@@ -163,7 +163,7 @@ export function Admins({ onRefused }: { onRefused: () => void }) {
   );
 }
 
-function Table({ list, onReset, onRevoke }: { list: AdminList; onReset: (r: AdminRow) => void; onRevoke: (r: AdminRow) => void }) {
+function Table({ list, canEdit, onReset, onRevoke }: { list: AdminList; canEdit: boolean; onReset: (r: AdminRow) => void; onRevoke: (r: AdminRow) => void }) {
   return (
     <div className="overflow-x-auto rounded-card border border-primaryStroke">
       <table id="admins" className="w-full text-sm md:min-w-[680px]">
@@ -221,11 +221,11 @@ function Table({ list, onReset, onRevoke }: { list: AdminList; onReset: (r: Admi
                       <span className="text-textTertiary">none</span>
                     ) : (
                       <>
-                        <Button className="admin-reset" onClick={() => onReset(r)}>
+                        <Button className="admin-reset" disabled={!canEdit} onClick={() => onReset(r)}>
                           new password
                         </Button>
                         {!me && (
-                          <Button className="admin-revoke text-decrease" onClick={() => onRevoke(r)}>
+                          <Button className="admin-revoke text-decrease" disabled={!canEdit} onClick={() => onRevoke(r)}>
                             revoke
                           </Button>
                         )}
