@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { listedTwin, listPhase, WORD_CAP, withFirst } from '@/app/explore/mod-lists';
 import { clearOnEscape, ListBox, Marked, ModField, usePaged, useSlashFocus } from '@/app/explore/ModLists';
-import { api, type GroupAutomodSettings, type GroupBannedWord, messageOf, statusOf, type WordsPage } from '@/infra/api';
+import { api, type AutomodMode, type GroupAutomodSettings, type GroupBannedWord, messageOf, statusOf, type WordsPage } from '@/infra/api';
 import { Button } from '@/shared-components/Button';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { DisabledGroup } from '@/shared-components/group-disabled';
@@ -24,6 +24,11 @@ const LENGTHS = [
 ] as const;
 
 type Length = (typeof LENGTHS)[number]['value'];
+
+const MODES: readonly { value: AutomodMode; label: string }[] = [
+  { value: 'censor', label: 'censor' },
+  { value: 'block', label: 'block' }
+];
 
 const ROW = 'grid grid-cols-1 gap-1.5 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center';
 const KEY = 'text-sm font-semibold text-textSecondary';
@@ -141,6 +146,8 @@ export function AutomodSection({ server }: { server: string }) {
   }
 
   const on = settings.enabled;
+  const censoring = settings.mode === 'censor';
+  const escalates = on && !censoring;
   const list = words.items ?? [];
   const searched = words.asked !== '';
 
@@ -159,57 +166,78 @@ export function AutomodSection({ server }: { server: string }) {
       >
         <DisabledGroup off={!on}>
           <div className={ROW}>
-            <span className={KEY}>warns before timeout</span>
-            <Stepper
-              id="automod-warns"
-              word="warns before timeout"
-              value={settings.warns_before_timeout}
-              min={0}
-              max={20}
-              show={warnsWords}
-              onChange={(n) => change({ warns_before_timeout: n })}
-              disabled={!on}
-              className="max-sm:w-full"
-            />
-          </div>
-          <div className={ROW}>
-            <span className={KEY}>window (minutes)</span>
-            <Stepper
-              id="automod-window"
-              word="window minutes"
-              value={settings.window_minutes}
-              min={1}
-              max={1440}
-              onChange={(n) => change({ window_minutes: n })}
-              disabled={!on}
-              className="max-sm:w-full"
-            />
-          </div>
-          <div className={ROW}>
-            <span className={KEY}>timeout length</span>
+            <span className={KEY}>mode</span>
             <Segmented
-              id="automod-length"
-              label="timeout length"
-              options={LENGTHS}
-              value={lengthOf(settings.timeout_seconds)}
-              onChange={(value) => change({ timeout_seconds: Number(value) })}
+              id="automod-mode"
+              label="filter mode"
+              options={MODES}
+              value={settings.mode}
+              onChange={(mode) => change({ mode })}
               disabled={!on}
               className="w-56 max-md:h-10 max-sm:w-full"
             />
           </div>
-          <div className={ROW}>
-            <span className={KEY}>warns before ban</span>
-            <Stepper
-              id="automod-ban"
-              word="warns before ban"
-              value={settings.warns_before_ban}
-              min={0}
-              max={50}
-              show={warnsWords}
-              onChange={(n) => change({ warns_before_ban: n })}
-              disabled={!on}
-              className="max-sm:w-full"
-            />
+          <div
+            id="automod-escalation"
+            data-locked={(on && censoring) || undefined}
+            aria-disabled={(on && censoring) || undefined}
+            className={cn('flex flex-col gap-4 transition-opacity duration-150', on && censoring ? 'opacity-40' : 'opacity-100')}
+          >
+            <DisabledGroup off={!escalates}>
+              <div className={ROW}>
+                <span className={KEY}>warns before timeout</span>
+                <Stepper
+                  id="automod-warns"
+                  word="warns before timeout"
+                  value={settings.warns_before_timeout}
+                  min={0}
+                  max={20}
+                  show={warnsWords}
+                  onChange={(n) => change({ warns_before_timeout: n })}
+                  disabled={!escalates}
+                  className="max-sm:w-full"
+                />
+              </div>
+              <div className={ROW}>
+                <span className={KEY}>window (minutes)</span>
+                <Stepper
+                  id="automod-window"
+                  word="window minutes"
+                  value={settings.window_minutes}
+                  min={1}
+                  max={1440}
+                  onChange={(n) => change({ window_minutes: n })}
+                  disabled={!escalates}
+                  className="max-sm:w-full"
+                />
+              </div>
+              <div className={ROW}>
+                <span className={KEY}>timeout length</span>
+                <Segmented
+                  id="automod-length"
+                  label="timeout length"
+                  options={LENGTHS}
+                  value={lengthOf(settings.timeout_seconds)}
+                  onChange={(value) => change({ timeout_seconds: Number(value) })}
+                  disabled={!escalates}
+                  className="w-56 max-md:h-10 max-sm:w-full"
+                />
+              </div>
+              <div className={ROW}>
+                <span className={KEY}>warns before ban</span>
+                <Stepper
+                  id="automod-ban"
+                  word="warns before ban"
+                  value={settings.warns_before_ban}
+                  min={0}
+                  max={50}
+                  show={warnsWords}
+                  onChange={(n) => change({ warns_before_ban: n })}
+                  disabled={!escalates}
+                  className="max-sm:w-full"
+                />
+              </div>
+            </DisabledGroup>
           </div>
           <div className="flex flex-col gap-2.5 border-t border-primaryStroke pt-4">
             <form

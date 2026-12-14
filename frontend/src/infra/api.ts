@@ -479,8 +479,11 @@ function pageQuery({ q, cursor, limit }: PageAsk): string {
   return text ? `?${text}` : '';
 }
 
+export type AutomodMode = 'censor' | 'block';
+
 export interface GroupAutomodSettings {
   enabled: boolean;
+  mode: AutomodMode;
   warns_before_timeout: number;
   window_minutes: number;
   timeout_seconds: number;

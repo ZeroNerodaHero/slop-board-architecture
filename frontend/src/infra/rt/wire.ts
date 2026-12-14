@@ -33,6 +33,7 @@ export interface Ack {
   type: 'ack';
   rid: string;
   id?: string;
+  text?: string;
 }
 
 export interface Nack {
