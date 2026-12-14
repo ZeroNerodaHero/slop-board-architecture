@@ -859,8 +859,8 @@ test('a day description input is one line and keeps old long text', () => {
   assert.match(fields, /maxLength=\{DAY_INPUT_MAX\}/);
   assert.match(fields, /placeholder="description"/);
   assert.match(fields, /aria-label=\{`\$\{word\} description`\}/);
-  assert.match(fields, /<label htmlFor=\{id\}/);
-  assert.match(fields, /dim && 'opacity-40'/);
+  assert.match(fields, /<PrefixField/);
+  assert.match(fields, /!on\[i\] && 'opacity-40'/);
   assert.match(fields, /useWeekdays\(name\)/);
   assert.doesNotMatch(fields, /\btitle=|shadow|ring-|z-\d|zIndex|<select|^\s*\/\/|\{\/\*/m);
   assert.match(aboutSrc('BlockTools.tsx'), /\{schedule && <DayFields b=\{b\} name=\{name\} onPatch=\{onPatch\} \/>\}/);
