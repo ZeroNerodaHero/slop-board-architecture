@@ -36,7 +36,7 @@ export default {
         primaryStroke: 'rgb(var(--primary-stroke) / <alpha-value>)',
         secondaryStroke: 'rgb(var(--secondary-stroke) / <alpha-value>)',
         increase: 'rgb(var(--increase) / <alpha-value>)',
-        increaseInk: 'light-dark(color-mix(in srgb, rgb(var(--increase)) 70%, black), rgb(var(--increase)))',
+        increaseInk: 'color-mix(in srgb, rgb(var(--increase)) var(--increase-ink), black)',
         increaseHover: 'color-mix(in srgb, rgb(var(--increase)) 85%, black)',
         decrease: 'rgb(var(--decrease) / <alpha-value>)',
         caution: 'rgb(var(--caution) / <alpha-value>)'
