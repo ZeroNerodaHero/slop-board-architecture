@@ -54,19 +54,48 @@ test('a word chip removes through a confirm, never in place', () => {
 });
 
 test('one field searches and adds', () => {
-  assert.match(
-    section,
-    /<Button\s+id="automod-word-add"[\s\S]*?className="w-\[136px\] shrink-0 gap-1\.5"\s*>\s*<RiAddLine aria-hidden size=\{16\}[^>]*\/>\s*<span className="min-w-0 truncate">\{label\}<\/span>/
-  );
-  assert.match(section, /<Tooltip content=\{label\}>/);
-  assert.match(section, /const label = addLabel\(term, noMatches\);/);
   assert.match(section, /const duplicate = settled && listedTwin\(words\.items \?\? \[\], words\.last, dropped\?\.page === words\.last \? dropped\.key : null\);/);
   assert.match(section, /setDropped\(\{ page: words\.last, key: item\.normalized \}\);/);
   assert.match(api, /q_normalized\?: string;\s*exact\?: boolean;/);
-  assert.match(section, /words\.put\(\(list\) => withFirst\(list, made, wordKey\)\);\s*setDraft\(''\);/);
+  assert.match(section, /words\.putFull\(\(list\) => withFirst\(list, made, wordKey\)\);\s*setDraft\(''\);/);
   assert.match(section, /onKeyDown=\{clearOnEscape\(draft, \(\) => setDraft\(''\)\)\}/);
   assert.match(section, /useSlashFocus\(\(\) => field\.current\);/);
   assert.match(section, /count=\{words\.count === null \? '—' : `\$\{words\.count\}\/\$\{WORD_CAP\}`\}/);
+});
+
+test('the add button is a fixed plus and add, as tall as the field', () => {
+  const button = section.slice(section.indexOf('<Button\n'), section.indexOf('</Button>') + '</Button>'.length);
+  assert.match(button, /id="automod-word-add"/);
+  assert.match(button, /variant="outline"/);
+  assert.match(button, /className="h-7 w-20 shrink-0 gap-1\.5 py-0 max-md:h-11"/);
+  assert.match(button, />\s*<RiAddLine aria-hidden size=\{16\} className="shrink-0" \/>\s*add\s*<\/Button>/);
+  assert.doesNotMatch(button, /\{term\}|\{draft\}|\{label\}|truncate|active:|scale/);
+  assert.doesNotMatch(section, /addLabel|<Tooltip content=\{label\}>/);
+  assert.doesNotMatch(src('app/explore/mod-lists.ts'), /addLabel/);
+  const lists = src('app/explore/ModLists.tsx');
+  assert.match(lists, /export const MOD_FIELD =\s*'flex h-7 [^']*max-md:h-11'/);
+  assert.match(src('shared-components/Button.tsx'), /active:scale-\[0\.97\]/);
+});
+
+test('after an add the field clears onto the full list, never a skeleton', () => {
+  assert.match(section, /const phase = listPhase\(words\.items, words\.failed\);/);
+  assert.match(section, /loading=\{phase === 'loading'\}/);
+  assert.match(section, /kind="chips"\s+loading=\{phase === 'loading'\}\s+plain/);
+  assert.match(section, /phase === 'failed'\s*\? \{ icon: <RiErrorWarningLine/);
+  assert.doesNotMatch(section, /words\.put\(\(list\) => withFirst/);
+});
+
+test('a duplicate or a full list opens a modal instead of adding', () => {
+  const add = section.slice(section.indexOf('async function add()'), section.indexOf('async function remove('));
+  assert.match(add, /if \(!word \|\| sending\.current \|\| !latest\.current\?\.enabled\) return;/);
+  assert.match(add, /if \(duplicate\) \{\s*setAlready\(word\);\s*return;\s*\}/);
+  assert.match(add, /if \(words\.count !== null && words\.count >= WORD_CAP\) \{\s*setFull\(true\);\s*return;\s*\}/);
+  assert.ok(add.indexOf('setFull(true)') < add.indexOf('api.addBannedWord'));
+  assert.match(add, /else if \(statusOf\(err\) === 400 && messageOf\(err\)\.endsWith\('words at most'\)\) setFull\(true\);/);
+  assert.match(
+    section,
+    /<NoticeDialog\s+id="automod-full-dialog"\s+title="word list is full"\s+message=\{`\$\{WORD_CAP\} words max, remove one first`\}\s+icon=\{<RiErrorWarningLine[^}]*\/>\}\s+hero/
+  );
 });
 
 test('a chip is the word and its remove x, with no age', () => {
@@ -95,8 +124,8 @@ test('turning the filter off locks everything below the toggle', () => {
     assert.ok(below.includes(id), id);
   }
   assert.equal(below.match(/disabled=\{!on\}/g)?.length, 6);
-  assert.match(below, /disabled=\{!on \|\| !term \|\| adding \|\| duplicate\}/);
-  assert.match(section, /!word \|\| adding \|\| duplicate \|\| !latest\.current\?\.enabled/);
+  assert.match(below, /disabled=\{!on \|\| !term \|\| adding\}/);
+  assert.match(section, /!word \|\| sending\.current \|\| !latest\.current\?\.enabled/);
   assert.doesNotMatch(section, /(?<!enabled:)\bhover:border-decrease|(?<!enabled:|motion-reduce:)\bactive:scale/);
 });
 
