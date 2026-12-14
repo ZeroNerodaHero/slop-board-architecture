@@ -151,7 +151,7 @@ import { GroupShareCopy } from '@/shared-components/GroupShareCopy';
 import { GroupSharePreview } from '@/shared-components/GroupSharePreview';
 import { groupTitle } from '@/shared-components/group-card';
 import { GroupMark } from '@/shared-components/GroupMark';
-import { BerryWall } from '@/shared-components/berries';
+import { BuryWall } from '@/shared-components/bury-wall';
 import { GroupModHost, lineModItems, useCardMod } from '@/shared-components/GroupMod';
 import { PAGE_DIALOG, SHEET_CLOSE, SHEET_DIALOG, SheetGrab, focusOnOpen, useSheetBack } from '@/shared-components/MobileSheet';
 import { BAR_BUTTON, when } from '@/shared-components/ChatLine';
@@ -1193,7 +1193,7 @@ export function ServerPage({ server }: { server: string }) {
             {banner ? (
               <img src={banner.src} srcSet={banner.srcSet} sizes="max(100vw, 36rem)" alt="" className="h-full w-full object-cover" />
             ) : (
-              <BerryWall color={color} className="block h-full w-full" />
+              <BuryWall color={color} seed={server} className="block h-full w-full" />
             )}
             {canPicture && (
               <PicturePick
@@ -2616,7 +2616,7 @@ function PicturesSection({ server, room, draft, pictures }: ManageProps & { draf
               {banner ? (
                 <img src={banner.src} srcSet={banner.srcSet} sizes="max(100vw, 24rem)" alt="" className="h-full w-full object-cover" />
               ) : (
-                <BerryWall color={color} className="block h-full w-full" />
+                <BuryWall color={color} seed={server} className="block h-full w-full" />
               )}
               <PicturePick
                 id="manage-banner-pick"
