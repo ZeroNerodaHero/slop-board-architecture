@@ -41,6 +41,13 @@ export interface GroupEmote {
   at: number;
 }
 
+export const EMOTE_SIDE = 256;
+
+export function emoteNativeSize(width: number, height: number): { width: number; height: number } | null {
+  if (!(width > 0) || !(height > 0) || Math.max(width, height) >= EMOTE_SIDE) return null;
+  return { width, height };
+}
+
 export const EMOTE_NAME = /^[a-z0-9_]{2,32}$/;
 export const EMOTE_NAME_RULE = '2 to 32 of a-z 0-9 _';
 export const MAX_EMOTES = 50;
@@ -155,21 +162,30 @@ export function matchEmotes(mine: readonly Emote[], query: string, limit = 8): E
   return [...starts, ...holds].slice(0, limit);
 }
 
-export interface EmoteSection {
+export interface MineSection {
   group: string;
+  badge: EmoteBadge | null;
   emotes: Emote[];
 }
 
-export function emoteSections(mine: readonly Emote[], current?: string | null): EmoteSection[] {
-  const by = new Map<string, Emote[]>();
-  for (const e of mine) {
-    const list = by.get(e.group);
-    if (list) list.push(e);
-    else by.set(e.group, [e]);
-  }
-  const groups = [...by.keys()];
-  const first = current && by.has(current) ? [current, ...groups.filter((g) => g !== current)] : groups;
-  return first.map((group) => ({ group, emotes: by.get(group) ?? [] }));
+export interface MineAnswer {
+  emotes: Emote[];
+  group?: string | null;
+  sections?: MineSection[];
+}
+
+function lower(list: readonly Emote[]): Emote[] {
+  return list.map((e) => ({ ...e, id: e.id.toLowerCase() }));
+}
+
+export function mineSections(answer: MineAnswer): MineSection[] {
+  if (answer.sections) return answer.sections.map((s) => ({ group: s.group, badge: s.badge ?? null, emotes: lower(s.emotes) }));
+  if (!answer.group) return [];
+  return [{ group: answer.group, badge: answer.emotes[0]?.badge ?? null, emotes: lower(answer.emotes) }];
+}
+
+export function sectionEmotes(sections: readonly MineSection[]): Emote[] {
+  return sections.flatMap((s) => s.emotes);
 }
 
 export function gridMove(sizes: readonly number[], at: number, key: string, cols: number): number {

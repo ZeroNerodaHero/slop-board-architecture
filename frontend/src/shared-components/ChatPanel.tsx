@@ -616,6 +616,7 @@ const ChatRow = memo(function ChatRow({
             text={line.text}
             onDelete={deletes ? () => room.deleteOwn(line) : undefined}
             menu={deletes ? lineMenu?.(line).filter((item) => item.key !== 'delete') : lineMenu?.(line)}
+            emoteGroup={room.server}
           />
         )
       }
@@ -1141,7 +1142,7 @@ export function ChatPanel({
   const shake = useAtomValue(room.shakeAtom);
   const wait = useCountdown(useAtomValue(room.waitAtom));
   const aside = useAtomValue(room.guestAtom) && !guest;
-  const emotes = useEmoteComplete({ value: draft, onChange: (next) => room.setDraft(next), input: textRef, id: 'chat-emotes' });
+  const emotes = useEmoteComplete({ value: draft, onChange: (next) => room.setDraft(next), input: textRef, id: 'chat-emotes', group: server ? name : null });
   const mentions = useMentionComplete({
     value: draft,
     onChange: (next) => room.setDraft(next),
@@ -1571,6 +1572,7 @@ export function ChatPanel({
                   placeholder={slot.placeholder}
                   aria-label={`comment as ${asStreamer ? name : speaker}`}
                   autoComplete="off"
+                  emoteGroup={server ? name : null}
                   className={cn(INPUT, 'min-h-8 min-w-0 flex-1 text-sm', IN_PILL, slot.className)}
                 />
               )}

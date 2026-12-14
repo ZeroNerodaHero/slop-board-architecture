@@ -1529,6 +1529,38 @@ mod tests {
     }
 
     #[test]
+    fn a_schedule_card_lists_described_days_then_the_footer() {
+        let mut s = block("schedule", 1, 1, 8, 4);
+        s.title = "when".into();
+        s.md = "see you there".into();
+        s.days = vec![String::new(), "  just\nchatting ".into(), " ".into(), String::new(), String::new(), String::new(), "art".into()];
+        assert_eq!(about::described(&s), vec![("tu", "just chatting".to_owned()), ("su", "art".to_owned())]);
+        let svg = about::page_svg(&page_art(vec![s.clone()], HashMap::new(), None));
+        let tu = svg.find(">just chatting</text>").unwrap();
+        let su = svg.find(">art</text>").unwrap();
+        let foot = svg.find(">see you there</text>").unwrap();
+        assert!(tu < su && su < foot);
+        assert!(svg.contains("font-weight=\"600\" font-size=\"14\" fill=\"#f2f3f5\">tu</text>"));
+        assert!(svg.contains("font-weight=\"500\" font-size=\"14\" fill=\"#9aa3b2\">just chatting</text>"));
+        assert!(!svg.contains("fill=\"#f2f3f5\">we</text>"));
+        s.days[1] = "x".repeat(400);
+        s.align = "right".into();
+        let long = about::page_svg(&page_art(vec![s.clone()], HashMap::new(), None));
+        assert!(long.contains("…</text>") && !long.contains(&"x".repeat(400)));
+        s.h = 1;
+        s.days = vec!["a".into(); 7];
+        let short = about::page_svg(&page_art(vec![s.clone()], HashMap::new(), None));
+        assert!(!short.contains("fill=\"#9aa3b2\">a</text>"));
+        s.h = 2;
+        let two = about::page_svg(&page_art(vec![s.clone()], HashMap::new(), None));
+        let lines = two.matches("fill=\"#9aa3b2\">a</text>").count();
+        assert!(lines > 0 && lines < 7, "{lines}");
+        assert!(rasterize(&short).is_ok());
+        let old = about::page_svg(&page_art(vec![block("schedule", 1, 1, 8, 4)], HashMap::new(), None));
+        assert!(!old.contains("fill=\"#f2f3f5\">mo</text>"));
+    }
+
+    #[test]
     fn every_other_card_keeps_its_words() {
         let mut g = group(true);
         g.about = "girls only".into();
