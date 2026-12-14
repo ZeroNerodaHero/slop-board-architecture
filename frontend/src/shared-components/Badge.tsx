@@ -9,7 +9,7 @@ import { cn } from '@/utils/cn';
 import { compactCount } from '@/utils/count';
 import { groupTitle, memberWords } from '@/shared-components/group-card';
 import { GroupMark } from '@/shared-components/GroupMark';
-import { BerryWall } from '@/shared-components/berries';
+import { BuryWall } from '@/shared-components/bury-wall';
 import { Tooltip } from '@/shared-components/Tooltip';
 
 const MARK = { xs: 'h-3.5 w-3.5 text-[9px] leading-none', sm: 'h-4 w-4 text-[10px] leading-none', md: 'h-6 w-6 text-xs leading-none' };
@@ -78,7 +78,7 @@ function GroupCard({ group, icon }: { group: GroupBadge; icon: number | null | u
         <img src={banner} alt="" loading="lazy" decoding="async" className="h-[104px] w-full border-b border-primaryStroke object-cover" />
       ) : (
         <span aria-hidden className="block h-[104px] w-full overflow-hidden border-b border-primaryStroke">
-          <BerryWall color={group.color} className="block h-full w-full" />
+          <BuryWall color={group.color} seed={group.name} className="block h-full w-full" />
         </span>
       )}
       <span className="flex flex-col px-[14px] pb-[22px]" style={{ backgroundColor: band }}>
