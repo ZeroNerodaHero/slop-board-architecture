@@ -57,7 +57,6 @@ export function noticeWords(notice: DmNotice, from: string, me: string | null | 
 }
 
 export const SEALED_ELSEWHERE = 'encrypted on another device';
-export const UNSEALED_MARK = 'unencrypted';
 
 export const plainHere = (state: string): boolean => state === 'locked' || state === 'off' || state === 'unsupported';
 
@@ -127,18 +126,6 @@ export function isMyPlaintext(line: WindowLine & { from: string }, me: string): 
 
 export function withoutLines<T extends { id: number; reply?: { id: number; gone?: boolean } | null }>(lines: readonly T[], ids: ReadonlySet<number>): T[] {
   return lines.filter((l) => !ids.has(l.id)).map((l) => (l.reply && ids.has(l.reply.id) && !l.reply.gone ? { ...l, reply: { id: l.reply.id, gone: true } } : l));
-}
-
-export function unencryptedIds(lines: readonly WindowLine[], onNow: boolean): Set<number> {
-  const firstFlip = lines.find((l) => l.notice === 'shield_on' || l.notice === 'shield_off');
-  let on = firstFlip ? firstFlip.notice === 'shield_off' : onNow;
-  const out = new Set<number>();
-  for (const line of lines) {
-    if (line.notice === 'shield_on') on = true;
-    else if (line.notice === 'shield_off') on = false;
-    else if (on && !line.notice && !line.sealed && !line.call && line.kind !== 'mascot') out.add(line.id);
-  }
-  return out;
 }
 
 export function mentionsOf(text: string): string[] {
