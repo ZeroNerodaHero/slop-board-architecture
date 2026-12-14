@@ -60,6 +60,33 @@
     #gh-denied div button { flex: 1; min-height: 44px; }
     #gh-denied .x { width: 44px; height: 44px; }
   }
+  .me { flex: none; display: flex; align-items: center; gap: 8px; font-size: 12px; white-space: nowrap; }
+  .me .who { color: var(--t2); max-width: 140px; overflow: hidden; text-overflow: ellipsis; }
+  .me:empty { display: none; }
+  #pw, #note { background: var(--bg2); color: var(--t1); border: 1px solid var(--t3); padding: 16px; box-sizing: border-box; }
+  #pw { width: min(24rem, calc(100vw - 2rem)); }
+  #note { width: min(22rem, calc(100vw - 2rem)); }
+  #pw::backdrop, #note::backdrop { background: rgb(15 17 21 / .7); }
+  #pw .title { margin: 0 36px 14px 0; padding-left: 8px; border-left: 2px solid var(--blue); font-weight: 600; line-height: 1.2; }
+  #pw form { display: flex; flex-direction: column; gap: 10px; }
+  #pw input { width: 100%; font: inherit; font-size: 14px; color: var(--t1); background: var(--bg); border: 1px solid var(--stroke); padding: 7px 9px; }
+  #pw input:focus { outline: none; border-color: var(--blue); }
+  #pw .foot, #note .foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+  #pw .foot button, #note .foot button { padding: 4px 12px; font-size: 13px; }
+  #pw .save { color: var(--blue); border-color: var(--blue); }
+  #pw .save:hover { color: var(--t1); background: rgb(79 139 255 / .12); }
+  #note p { margin: 18px 0 14px; text-align: center; font-weight: 600; }
+  #pw .x, #note .x { position: absolute; top: 6px; right: 6px; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; }
+  #pw .x svg, #note .x svg { display: block; width: 12px; height: 12px; stroke: currentColor; stroke-width: 2; }
+  @media (max-width: 767px) {
+    #pw, #note { margin: auto 0 0; width: 100%; max-width: 100%; border-width: 1px 0 0; padding-bottom: calc(16px + env(safe-area-inset-bottom)); }
+    #pw input { min-height: 44px; font-size: 16px; }
+    #pw .foot, #note .foot { margin-top: 12px; }
+    #pw .foot button, #note .foot button { flex: 1; min-height: 44px; }
+    #pw .x, #note .x { width: 44px; height: 44px; }
+    #pw .title { margin: 6px 52px 18px 0; }
+    #note p { margin: 28px 0 24px; }
+  }
   .seg { display: flex; border: 1px solid var(--stroke); }
   .seg button { background: var(--bg2); border: 0; border-left: 1px solid var(--stroke); padding: 3px 10px; color: var(--t2); font-size: 13px; }
   .seg button:first-child { border-left: 0; }
@@ -528,9 +555,22 @@
     <input id="q" type="search" placeholder="search" spellcheck="false" autocomplete="off" aria-label="search this tab; every word must match; press / to focus">
     <span id="status" class="dot" role="status" aria-label="refresh status"></span>
     <span id="gh" class="gh"></span>
+    <span id="me" class="me"></span>
     <button id="signout" type="button" class="signout">sign out</button>
   </header>
   <dialog id="gh-denied" aria-labelledby="gh-denied-text"><button id="gh-denied-x" type="button" class="signout x" aria-label="close"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button><p id="gh-denied-text">that github account can't edit</p><div><button id="gh-denied-ok" type="button" class="signout">ok</button></div></dialog>
+  <dialog id="pw" aria-labelledby="pw-title">
+    <button id="pw-x" type="button" class="signout x" aria-label="close"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button>
+    <p id="pw-title" class="title">change password</p>
+    <form id="pw-form" autocomplete="on">
+      <input id="pw-username" name="username" autocomplete="username" hidden>
+      <input id="pw-old" name="old" type="password" autocomplete="current-password" placeholder="current" aria-label="current password">
+      <input id="pw-new" name="new" type="password" autocomplete="new-password" placeholder="new" aria-label="new password">
+      <input id="pw-again" name="again" type="password" autocomplete="new-password" placeholder="again" aria-label="new password again">
+      <div class="foot"><button id="pw-cancel" type="button" class="signout">cancel</button><button id="pw-save" type="submit" class="signout save">save</button></div>
+    </form>
+  </dialog>
+  <dialog id="note" aria-labelledby="note-text"><button id="note-x" type="button" class="signout x" aria-label="close"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button><p id="note-text"></p><div class="foot"><button id="note-ok" type="button" class="signout">ok</button></div></dialog>
   <main id="main" role="tabpanel"></main>
 </div>
 <script>
@@ -544,6 +584,11 @@
   const $main = document.getElementById('main');
   const $signout = document.getElementById('signout');
   const $gh = document.getElementById('gh');
+  const $me = document.getElementById('me');
+  const $pw = document.getElementById('pw');
+  const $pwForm = document.getElementById('pw-form');
+  const $pwSave = document.getElementById('pw-save');
+  const $note = document.getElementById('note');
 
   const RANGES = { '1h': { secs: 3600, every: 15000 }, '24h': { secs: 86400, every: 60000 }, '7d': { secs: 604800, every: 300000 } };
   const ALL = '';
@@ -4734,7 +4779,71 @@
     await loadVisible(false);
   }
 
+  function renderMe(me) {
+    if (!me.account || !me.user) {
+      $me.replaceChildren();
+      return;
+    }
+    const who = el('span', 'who', me.user);
+    who.id = 'me-user';
+    const open = el('button', 'signout', 'change password');
+    open.id = 'pw-open';
+    open.type = 'button';
+    open.addEventListener('click', openPassword);
+    document.getElementById('pw-username').value = me.user;
+    $me.replaceChildren(who, open);
+  }
+
+  function note(text) {
+    document.getElementById('note-text').textContent = text;
+    $note.showModal();
+    document.getElementById('note-ok').focus();
+  }
+
+  function openPassword() {
+    $pwForm.reset();
+    $pwSave.disabled = false;
+    $pw.showModal();
+    document.getElementById('pw-old').focus();
+  }
+
+  async function savePassword(e) {
+    e.preventDefault();
+    if ($pwSave.disabled) return;
+    $pwSave.disabled = true;
+    const body = { old: $pwForm.old.value, new: $pwForm.new.value, confirm: $pwForm.again.value };
+    try {
+      const res = await fetch('/api/monitor/account/password', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), cache: 'no-store', credentials: 'same-origin' });
+      if (res.ok) {
+        $pw.close();
+        note('password changed');
+        return;
+      }
+      let why = '';
+      try { why = (await res.json()).error || ''; } catch (err) { why = ''; }
+      if (res.status === 401 && why === 'sign in first') {
+        signedOut();
+        return;
+      }
+      note(why || `could not change it (${res.status})`);
+    } catch (err) {
+      note('could not reach the monitor');
+    } finally {
+      $pwSave.disabled = false;
+    }
+  }
+
+  $pwForm.addEventListener('submit', savePassword);
+  for (const id of ['pw-x', 'pw-cancel']) document.getElementById(id).addEventListener('click', () => $pw.close());
+  for (const id of ['note-x', 'note-ok']) document.getElementById(id).addEventListener('click', () => $note.close());
+
   function renderGitHub(me) {
+    if (me.account && me.level === 'edit' && !me.github) {
+      const can = el('span', 'ro', 'can edit');
+      can.id = 'gh-can-edit';
+      $gh.replaceChildren(can);
+      return;
+    }
     if (me.github && me.editing === 'on') {
       const face = el('img');
       face.id = 'gh-avatar';
@@ -4768,7 +4877,14 @@
   }
 
   async function loadGitHub() {
-    try { renderGitHub(await getJson('/api/monitor/me')); } catch (e) { $gh.replaceChildren(); }
+    try {
+      const me = await getJson('/api/monitor/me');
+      renderGitHub(me);
+      renderMe(me);
+    } catch (e) {
+      $gh.replaceChildren();
+      $me.replaceChildren();
+    }
   }
 
   function githubDenied() {

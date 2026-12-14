@@ -1,0 +1,170 @@
+# shared accounts (admin and stats)
+
+One account works on both admin.nodentity.xyz and stats.nodentity.xyz, with its own level on
+each. Billy (the GitHub owner) manages them from admin's `accounts` page. Every password user can
+change their own password from either site.
+
+## design
+
+- **One store.** `admin_accounts` on eve (the main database) is the only place accounts live.
+  Migration `0054-shared-accounts` adds `admin_level` and `stats_level`
+  (`none` | `view` | `edit`, default `view`, so every account that existed before is view on both).
+- **Stats asks admin.** The monitor (`api monitor` on the edge) has no database. For a password
+  that is not its own `STATS_USER` pair, it posts to admin's `/api/shared/*` over the tunnel it
+  already has (`ADMIN_ACCOUNTS_URL`, default `http://10.66.7.2:4600`, admin-web's caddy, which
+  proxies `/api/*` to admin-api). There is **no new secret**: stats proves nothing about itself;
+  it passes on what the user typed, and admin checks it exactly as its own login form does.
+- **What is public.** `/api/shared/*` also answers through admin.nodentity.xyz. That is fine: they
+  are no stronger than the login form (the same argon2 check, the same dummy hash for unknown or
+  removed names, the same per-ip and per-username counters and lockout), and a stats token only
+  reads `{username, level}` or changes the holder's own password, which needs the old one.
+- **GitHub stays the owner's way in.** An allowlisted GitHub id (`19499098`) is full edit on both
+  sites, and only a counted GitHub session (standalone, or bound to the password session it was
+  started from) is a **manager**. No password account, whatever its levels, can manage accounts.
+- **The env logins stay.** `ADMIN_LOGIN_USER`/`ADMIN_LOGIN_PASSWORD` are view on admin,
+  `STATS_USER`/`STATS_PASSWORD` are view on stats. They can't change their password (the menu item
+  isn't drawn and the server answers `403 the shared login can't change its password`), and
+  admin's pair is not accepted by `/api/shared/login`.
+
+## levels
+
+| level | admin | stats |
+|---|---|---|
+| `none` | login refused, `403 no access to this site` (only after the password checked out; a wrong pair is the plain `401`) | the same, from `/api/shared/login` and so from the stats form |
+| `view` | reads | reads |
+| `edit` | reads and writes (the group cap), **no GitHub step** | reads, and passes `require_editor` |
+
+Levels are read from the row on every admin call, so a change lands on the next request. Stats
+rechecks an account session with admin at most every 30 s, so a change there lands within 30 s.
+
+## routes (admin)
+
+| route | who | what |
+|---|---|---|
+| `GET /api/accounts` | manager | rows (`id, username, admin, stats, created_at, created_by, password_set_at, last_login_at, revoked_at, revoked_by`), `shared` (the env login as a fixed row), `me` (the manager's own bound account id or null) |
+| `POST /api/accounts {username, password?, admin?, stats?}` | manager | `password` typed (12 to 256 characters) or empty for a 32-byte one shown once; levels default `view`/`view`. answers `{id, username, password: <made one> \| null, admin, stats}` |
+| `PUT /api/accounts/{id}/levels {admin, stats}` | manager | sets both |
+| `POST /api/accounts/{id}/password {password?}` | manager | reset, the same typed-or-made rule. new generation: every session of that user on both sites ends |
+| `POST /api/accounts/{id}/remove` | manager | `revoked_at`/`revoked_by`, new generation. rows are never deleted |
+| `POST /api/account/password {old, new, confirm}` | the account itself | change own password |
+| `POST /api/shared/login {username, password}` | anyone (stats) | `{token, username, level}` |
+| `POST /api/shared/session {token}` | anyone (stats) | `{username, level}` or `401` |
+| `POST /api/shared/password {token, old, new, confirm}` | the token's holder | `{token, username, level}`, a fresh token |
+| `POST /api/shared/logout {token}` | anyone | `204` |
+
+Not a manager: `403 only the owner can manage users`; no session at all: `403 log in needed`.
+Refusals on the account routes are `409`: `that name is taken` (the env username too),
+`that user is removed`, `already revoked`, `you can't remove yourself` (only when the GitHub
+session is bound to that very account). The old "can't revoke the last admin" rule is gone: the
+GitHub owner can always sign in and add an account back, so the table may be empty.
+
+`/api/admins*` and the `admins` page are gone; `/accounts` (tab `accounts`, drawn only when
+`manager`) replaced them. The tab is not called `users` because `users` is already the site user
+search.
+
+## change password
+
+Old, new, confirm (placeholders `current`, `new`, `again`). In order: the per-ip and per-username
+lockout, `new == confirm` (`400 new passwords don't match`), 12 to 256 characters
+(`400 12 to 256 characters`), `new != old` (`400 pick a new password`), then argon2 on the old one:
+wrong is `401 wrong password` and counts as a failed login (10 in 10 minutes per ip and per name
+lock both the login and the change). Success writes the new hash and a new generation, so every
+other session of that user on admin and stats ends at its next call, and gives the current session
+a fresh one (a new `admin_session` cookie on admin, with a bound GitHub session moved along; a fresh
+admin token behind the same `stats_session` on stats, and the user's other stats sessions dropped
+at once).
+
+## sessions and invalidation
+
+- admin: `admin_session` → redis `adminsite:session:<sha-256>` = `acct:<id>:<generation>`, 12 h.
+- stats: `stats_session` → the monitor's memory, holding either the env login or
+  `{admin token, username, level, last checked}`, 7 days. The admin token is 32 random bytes; admin
+  keeps `adminsite:shared:<sha-256 of it>` = `acct:<id>:<generation>` with `EX` 7 days, never the
+  token itself.
+- A session holds while the row is not removed and its generation matches; stats tokens also need
+  `stats_level != none`. Reset, change and remove all change the generation.
+- Stats rechecks with `/api/shared/session` at most every 30 s per session: `401` ends the stats
+  session; admin unreachable is `503 accounts are unreachable, try again` for that request and the
+  session is kept. Sign out ends the admin token too (best effort).
+- Redis down on admin is `503`, never a pass.
+
+## rate limits
+
+- admin counts fails per ip (`adminsite:fails:<ip>`) and per username
+  (`adminsite:fails:u:<sha-256 of the name>`), 10 in 10 minutes, then `429 too many tries, wait a bit`.
+  The admin login, `/api/shared/login` and both password changes share these counters.
+- The ip is the one admin-web's caddy sets in `X-Forwarded-For` (it trusts private ranges). Stats
+  forwards its own client's ip in `X-Forwarded-For`, so a stats user is counted by their address,
+  not the edge's.
+- Stats keeps its own per-ip limiter in front (10 wrong in 10 minutes). Admin's `401` counts there,
+  `403`, `429` and `503` do not.
+
+## stats answers
+
+| admin says | stats answers |
+|---|---|
+| `200` | session, cookie |
+| `401` | `401 wrong user or password` |
+| `403` | `403 no access to this site` |
+| `429` | `429 too many tries, wait a bit` |
+| anything else, or no answer in 5 s | `503 accounts are unreachable, try again` |
+
+`/api/monitor/me` adds `user`, `level` and `account` (bool). `ADMIN_ACCOUNTS_URL`: unset or empty
+means `http://10.66.7.2:4600`; `off` or `none` turns shared accounts off (only `STATS_USER` signs
+in). No prod env change is needed.
+
+## audit (admin)
+
+`account.created` (`admin_level`, `stats_level`), `account.levels_set` (`from`, `to`, each
+`{admin, stats}`), `account.password_reset`, `account.password_changed` (`site`),
+`account.removed`, `account.refused` (`attempt`, `reason`, and `site` for a wrong old password).
+All carry `target_name` and `account_id`; the manager's lines also `github`, `github_id`, `admin`.
+`login`, `login.failed` (with `reason` when it was `no access`) and `logout` carry
+`site: admin | stats`. Older `admin.*` lines still render. The audit filter `accounts` covers both.
+No password, hash or token is ever written.
+
+## grants
+
+`scripts/admin.sh` grants, once `0054` is in: admin_ro `SELECT (admin_level, stats_level)`;
+admin_rw `SELECT`, `INSERT` and `UPDATE (admin_level, stats_level)`, plus `SELECT (generation)`
+(the password change only applies to the generation it read). Before `0054` it says so and skips
+those grants.
+
+## deploy order
+
+1. The main api applies `0054` at boot. Deploy it first (the usual app deploy).
+2. Then `./scripts/deploy.sh admin` on eve: it grants the new columns and starts the admin that
+   reads them. Run before 0054, admin logins and the accounts page fail with `503` until the api
+   has migrated and `./scripts/deploy.sh admin role` (or a redeploy) has granted.
+3. Then `./scripts/deploy.sh --images <tag> stats` on the edge. A stats on the old build just keeps
+   using `STATS_USER` only.
+
+Break glass on eve: `./scripts/deploy.sh admin add <name> [<admin level> <stats level>]`
+(default `view view`) prints a made password once.
+
+## retiring the test logins
+
+Not now. Once Billy has made real accounts and checked they work on both sites:
+
+1. blank `ADMIN_LOGIN_USER` and `ADMIN_LOGIN_PASSWORD` in eve's `.env`, then `./scripts/deploy.sh admin` on eve;
+2. blank `STATS_USER` and `STATS_PASSWORD` in the edge `.env`, then
+   `./scripts/deploy.sh --images <tag> stats` on the edge.
+
+With both blank, admin's password login takes only accounts, and stats takes only shared accounts
+(plus GitHub on both).
+
+## tests
+
+- `cd admin/api && cargo test`: the accounts store runs in memory (`Store::Memory`) and sessions in
+  `Kv::memory()`, so every route test runs with no database: the manager gate on every
+  `/api/accounts` route (GitHub standalone and bound pass; env login, edit account, view account,
+  bound GitHub without its password session, a stranger's GitHub and no session are refused),
+  levels (`none` refuses login after the password, a level drop lands at once), edit accounts
+  passing the cap gate without GitHub and view ones not, change password, and the shared endpoints
+  (stats none, removed, generation change, lockout, broken redis). One test also runs the store
+  against postgres when `ADMIN_TEST_RO_URL` and `ADMIN_TEST_RW_URL` are set.
+- `cd api && cargo test --bin api monitor` (covers `monitor_gate` too), `cargo test --bin api github_gate`
+  and `cargo test --bin api schema`: a mock admin (axum on
+  `127.0.0.1:0`) checks the env pair, account login, the 401/403/429/unreachable mapping, the
+  forwarded ip, rechecks ending a session, `require_editor` with stats edit, the password change
+  swapping the token and dropping the user's other sessions, and `ADMIN_ACCOUNTS_URL=off`.

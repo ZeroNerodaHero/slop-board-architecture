@@ -6,6 +6,7 @@ mod github;
 mod group;
 mod overview;
 mod search;
+mod shared;
 mod site;
 mod user;
 
@@ -24,6 +25,7 @@ use serde_json::json;
 use sqlx::postgres::PgPoolOptions;
 use sqlx::PgPool;
 
+use crate::accounts::{Level, Site, NO_ACCESS};
 use crate::audit::Audit;
 use crate::auth::{cookie, Admin, Login};
 
@@ -34,6 +36,8 @@ pub(crate) struct App {
     pub(crate) groups_per_owner: i64,
     pub(crate) audit: Audit,
     pub(crate) redis: ConnectionManager,
+    pub(crate) kv: github::Kv,
+    pub(crate) accounts: accounts::Store,
     pub(crate) login: Login,
     pub(crate) probes: site::Probes,
     pub(crate) github: github::GitHub,
@@ -84,13 +88,6 @@ impl Viewer {
             Viewer::GitHub(g) => g.actor(),
         }
     }
-
-    pub(crate) fn admin_id(&self) -> Option<uuid::Uuid> {
-        match self {
-            Viewer::Admin(a) => a.id,
-            Viewer::GitHub(_) => None,
-        }
-    }
 }
 
 pub(crate) async fn reader(app: &App, headers: &HeaderMap) -> Result<Viewer, Refusal> {
@@ -123,10 +120,40 @@ async fn health() -> &'static str {
     "ok"
 }
 
+pub(crate) fn editing(ready: bool, counted: bool, account_edits: bool) -> &'static str {
+    match (ready, counted, account_edits) {
+        (_, _, true) | (true, true, _) => "on",
+        (false, _, _) => "unconfigured",
+        (true, false, false) => "off",
+    }
+}
+
+pub(crate) fn effective(counted: bool, admin: Option<&Admin>) -> Level {
+    match admin {
+        _ if counted => Level::Edit,
+        Some(a) if a.edits() => Level::Edit,
+        Some(_) => Level::View,
+        None => Level::None,
+    }
+}
+
 async fn me(State(app): State<App>, headers: HeaderMap) -> Result<Response, Refusal> {
-    let user = auth::signed_in_as(&app, &headers).await?.map(|a| a.name);
-    let mut body = github::status(&app, &headers, user.is_some()).await?;
-    body["user"] = json!(user);
+    let admin = auth::signed_in_as(&app, &headers).await?;
+    let grant = github::counted(&app, &headers, admin.is_some()).await?;
+    let account = match admin.as_ref().and_then(|a| a.id) {
+        Some(id) => app.accounts.by_id(id).await?.map(|r| json!({ "username": r.username, "admin": r.admin, "stats": r.stats })),
+        None => None,
+    };
+    let account_edits = admin.as_ref().is_some_and(Admin::edits);
+    let body = json!({
+        "user": admin.as_ref().map(|a| a.name.clone()),
+        "github": grant.as_ref().map(|g| json!({ "login": g.login, "avatar_url": g.avatar_url, "id": g.id })),
+        "editing": editing(app.github.cfg.ready(), grant.is_some(), account_edits),
+        "standalone": grant.as_ref().is_some_and(github::Grant::standalone),
+        "account": account,
+        "level": effective(grant.is_some(), admin.as_ref()),
+        "manager": grant.is_some(),
+    });
     Ok(private(Json(body).into_response()))
 }
 
@@ -142,28 +169,28 @@ async fn log_in(State(app): State<App>, headers: HeaderMap, body: Option<Json<Lo
     };
     auth::too_many_fails(&app, &headers, &body.username).await?;
     let found = if app.login.matches(&body.username, &body.password) {
-        Some((Admin { name: app.login.user.clone(), id: None }, None))
+        Some((Admin { name: app.login.user.clone(), id: None, level: Level::View }, None))
     } else {
-        accounts::check(&app.db, &body.username, &body.password).await?.map(|f| (Admin { name: f.name, id: Some(f.id) }, Some(f.generation)))
+        accounts::check(&app.accounts, &body.username, &body.password).await?.map(|r| (Admin { name: r.username, id: Some(r.id), level: r.admin }, Some(r.generation)))
     };
     let Some((admin, generation)) = found else {
         auth::count_fail(&app, &headers, &body.username).await?;
-        let mut entry = audit::line("", &headers, "login.failed");
-        entry["username"] = json!(accounts::shown_name(&body.username));
-        app.audit.try_write(&entry).await;
+        shared::failed_login(&app, &headers, &body.username, Site::Admin, None).await;
         log::warn!("a failed admin login from {}", auth::client_ip(&headers));
-        return Err(Refusal(StatusCode::UNAUTHORIZED, "wrong username or password", "login"));
+        return Err(Refusal(StatusCode::UNAUTHORIZED, shared::WRONG, "login"));
     };
+    if admin.level == Level::None {
+        shared::failed_login(&app, &headers, &admin.name, Site::Admin, Some(NO_ACCESS)).await;
+        return Err(shared::no_access());
+    }
     let token = match (admin.id, generation) {
         (Some(id), Some(generation)) => {
-            accounts::touch(&app.rw, id).await;
+            app.accounts.touch(id).await;
             auth::open_account_session(&app, id, generation).await?
         }
         _ => auth::open_session(&app).await?,
     };
-    let mut entry = audit::line(&admin.name, &headers, "login");
-    entry["username"] = json!(admin.name);
-    app.audit.try_write(&entry).await;
+    shared::logged_in(&app, &headers, &admin.name, Site::Admin).await;
     log::info!("{} logged in from {}", admin.name, auth::client_ip(&headers));
     Ok(with_cookie(Json(json!({ "user": admin.name })).into_response(), &cookie(Some(&token))))
 }
@@ -176,11 +203,13 @@ async fn log_out(State(app): State<App>, headers: HeaderMap) -> Result<Response,
     if let Some(user) = user {
         let mut entry = audit::line(&user.name, &headers, "logout");
         entry["username"] = json!(user.name);
+        entry["site"] = json!(Site::Admin.as_str());
         app.audit.try_write(&entry).await;
     } else if let Some(g) = grant {
         let mut entry = audit::line(&g.actor(), &headers, "logout");
         entry["github"] = json!(g.login);
         entry["github_id"] = json!(g.id);
+        entry["site"] = json!(Site::Admin.as_str());
         app.audit.try_write(&entry).await;
     }
     Ok(with_cookie(with_cookie(StatusCode::NO_CONTENT.into_response(), &cookie(None)), &github::cookie(None)))
@@ -192,6 +221,7 @@ pub(crate) fn router(app: App) -> Router {
         .route("/api/me", get(me))
         .route("/api/login", post(log_in))
         .route("/api/logout", post(log_out))
+        .route("/api/account/password", post(accounts::own_password))
         .route("/api/github/start", get(github::start))
         .route("/api/github/callback", get(github::callback))
         .route("/api/github/finish", get(github::finish))
@@ -204,9 +234,14 @@ pub(crate) fn router(app: App) -> Router {
         .route("/api/audit", get(audit::list))
         .route("/api/overview", get(overview::overview))
         .route("/api/site", get(site::stats))
-        .route("/api/admins", get(accounts::list).post(accounts::create))
-        .route("/api/admins/{id}/password", post(accounts::reset))
-        .route("/api/admins/{id}/revoke", post(accounts::revoke))
+        .route("/api/accounts", get(accounts::list).post(accounts::create))
+        .route("/api/accounts/{id}/levels", put(accounts::set_levels))
+        .route("/api/accounts/{id}/password", post(accounts::reset))
+        .route("/api/accounts/{id}/remove", post(accounts::remove))
+        .route("/api/shared/login", post(shared::login))
+        .route("/api/shared/session", post(shared::session))
+        .route("/api/shared/password", post(shared::password))
+        .route("/api/shared/logout", post(shared::logout))
         .with_state(app)
 }
 
@@ -222,7 +257,7 @@ async fn main() {
     let port: u16 = env::var("PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(4700);
     let login = Login::from_env();
     if !login.is_set() {
-        log::warn!("password login is closed until ADMIN_LOGIN_USER and ADMIN_LOGIN_PASSWORD are set");
+        log::warn!("the shared password login is closed until ADMIN_LOGIN_USER and ADMIN_LOGIN_PASSWORD are set");
     }
     let audit_path = PathBuf::from(env::var("ADMIN_AUDIT_FILE").unwrap_or_else(|_| "/var/lib/admin-audit/actions.jsonl".into()));
     let rw_url = env::var("ADMIN_RW_DATABASE_URL").expect("ADMIN_RW_DATABASE_URL");
@@ -234,10 +269,12 @@ async fn main() {
     accounts::warm();
     let gh = github::Config::from_env();
     if !gh.ready() {
-        log::warn!("editing is off until ADMIN_GITHUB_CLIENT_ID, ADMIN_GITHUB_CLIENT_SECRET and ADMIN_GITHUB_ALLOWED_IDS are set");
+        log::warn!("github sign-in is off until ADMIN_GITHUB_CLIENT_ID, ADMIN_GITHUB_CLIENT_SECRET and ADMIN_GITHUB_ALLOWED_IDS are set: only accounts with edit can change things, and nobody can manage users");
     }
-    let github = github::GitHub::new(gh, github::Kv::Redis(redis.clone()));
-    let app = App { db, rw, groups_per_owner, audit: Audit::new(audit_path), redis, login, probes: site::Probes::from_env(), github };
+    let kv = github::Kv::Redis(redis.clone());
+    let github = github::GitHub::new(gh, kv.clone());
+    let accounts = accounts::Store::Pg { ro: db.clone(), rw: rw.clone() };
+    let app = App { db, rw, groups_per_owner, audit: Audit::new(audit_path), redis, kv, accounts, login, probes: site::Probes::from_env(), github };
     let addr = SocketAddr::from(([0, 0, 0, 0], port));
     let listener = tokio::net::TcpListener::bind(addr).await.expect("bind");
     log::info!("admin api on {addr}");
@@ -249,30 +286,45 @@ async fn main() {
         .expect("serve");
 }
 
+const USAGE: &str = "usage: admin-api add <name> [<admin level> <stats level>], levels none, view or edit";
+
+pub(crate) fn cli_levels(rest: &[String]) -> Option<(Level, Level)> {
+    match rest {
+        [] => Some((Level::View, Level::View)),
+        [admin, stats] => Some((Level::parse(admin)?, Level::parse(stats)?)),
+        _ => None,
+    }
+}
+
 async fn cli(args: &[String]) -> i32 {
-    let [cmd, name] = args else {
-        eprintln!("usage: admin-api add <name>");
+    let [cmd, name, rest @ ..] = args else {
+        eprintln!("{USAGE}");
         return 2;
     };
-    if cmd != "add" {
-        eprintln!("usage: admin-api add <name>");
+    let (true, Some((admin, stats))) = (cmd == "add", cli_levels(rest)) else {
+        eprintln!("{USAGE}");
         return 2;
-    }
+    };
     let Ok(rw_url) = env::var("ADMIN_RW_DATABASE_URL") else {
         eprintln!("no ADMIN_RW_DATABASE_URL");
         return 2;
     };
-    let rw = match PgPoolOptions::new().max_connections(1).connect(&rw_url).await {
-        Ok(p) => p,
-        Err(e) => {
+    let Ok(ro_url) = env::var("DATABASE_URL") else {
+        eprintln!("no DATABASE_URL");
+        return 2;
+    };
+    let (rw, ro) = match (PgPoolOptions::new().max_connections(1).connect(&rw_url).await, PgPoolOptions::new().max_connections(1).connect(&ro_url).await) {
+        (Ok(rw), Ok(ro)) => (rw, ro),
+        (Err(e), _) | (_, Err(e)) => {
             eprintln!("could not reach the database: {e}");
             return 1;
         }
     };
     let audit = Audit::new(PathBuf::from(env::var("ADMIN_AUDIT_FILE").unwrap_or_else(|_| "/var/lib/admin-audit/actions.jsonl".into())));
-    match accounts::cli_add(name, &rw, &audit, &env::var("ADMIN_LOGIN_USER").unwrap_or_default()).await {
+    let store = accounts::Store::Pg { ro, rw };
+    match accounts::cli_add(name, admin, stats, &store, &audit, &env::var("ADMIN_LOGIN_USER").unwrap_or_default()).await {
         Ok(password) => {
-            eprintln!("admin {} made. its password, shown this once:", name.trim().to_lowercase());
+            eprintln!("user {} made, admin {}, stats {}. its password, shown this once:", name.trim().to_lowercase(), admin.as_str(), stats.as_str());
             println!("{password}");
             0
         }
@@ -280,5 +332,128 @@ async fn cli(args: &[String]) -> i32 {
             eprintln!("{why}");
             1
         }
+    }
+}
+
+#[cfg(test)]
+pub(crate) const BILLY: u64 = 19499098;
+
+#[cfg(test)]
+pub(crate) fn test_app() -> (App, PathBuf) {
+    let dir = env::temp_dir().join(format!("admin-test-{}", github::random_hex()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let nowhere = "postgres://pl-nobody@127.0.0.1:1/pl-none";
+    let db = PgPoolOptions::new().max_connections(1).connect_lazy(nowhere).unwrap();
+    let redis = ConnectionManager::new_lazy_with_config(redis::Client::open("redis://127.0.0.1:1").unwrap(), redis::aio::ConnectionManagerConfig::new()).unwrap();
+    let kv = github::Kv::memory();
+    let login = Login::from_vars(Some(format!("pl-user-{}", &github::random_hex()[..8])), Some(github::random_hex()));
+    let github = github::GitHub::new(github::Config::from_vars(Some("Iv-fake-client".into()), Some(github::random_hex()), Some(BILLY.to_string()), None), kv.clone());
+    let app = App {
+        db: db.clone(),
+        rw: db,
+        groups_per_owner: 2,
+        audit: Audit::new(dir.join("actions.jsonl")),
+        redis,
+        kv,
+        accounts: accounts::Store::memory(),
+        login,
+        probes: site::Probes::from_env(),
+        github,
+    };
+    (app, dir)
+}
+
+#[cfg(test)]
+pub(crate) async fn log_in_for_test(app: &App, ip: &str, username: &str, password: &str) -> Result<Response, Refusal> {
+    let mut h = HeaderMap::new();
+    h.insert("x-forwarded-for", ip.parse().unwrap());
+    log_in(State(app.clone()), h, Some(Json(LoginBody { username: username.into(), password: password.into() }))).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::accounts::tests::{add, body, cookie_headers, fresh_cookie, owner};
+
+    #[test]
+    fn editing_is_on_for_counted_github_or_an_edit_account() {
+        assert_eq!(editing(true, true, false), "on");
+        assert_eq!(editing(true, false, true), "on");
+        assert_eq!(editing(false, false, true), "on", "an edit account edits with github not set up");
+        assert_eq!(editing(true, false, false), "off");
+        assert_eq!(editing(false, false, false), "unconfigured");
+    }
+
+    #[test]
+    fn the_cli_takes_two_levels_or_none() {
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        assert_eq!(cli_levels(&s(&[])), Some((Level::View, Level::View)));
+        assert_eq!(cli_levels(&s(&["edit", "none"])), Some((Level::Edit, Level::None)));
+        assert_eq!(cli_levels(&s(&["edit"])), None);
+        assert_eq!(cli_levels(&s(&["owner", "view"])), None);
+    }
+
+    async fn me_of(app: &App, h: &HeaderMap) -> serde_json::Value {
+        body(me(State(app.clone()), h.clone()).await.unwrap()).await.1
+    }
+
+    #[tokio::test]
+    async fn me_says_the_account_its_level_and_whether_this_is_the_owner() {
+        let (app, dir) = test_app();
+        let billy = owner(&app).await;
+        let m = me_of(&app, &billy).await;
+        assert_eq!((m["user"].clone(), m["account"].clone(), m["level"].clone(), m["manager"].clone(), m["editing"].clone(), m["standalone"].clone()), (json!(null), json!(null), json!("edit"), json!(true), json!("on"), json!(true)));
+        let m = me_of(&app, &HeaderMap::new()).await;
+        assert_eq!((m["user"].clone(), m["level"].clone(), m["manager"].clone(), m["editing"].clone()), (json!(null), json!("none"), json!(false), json!("off")));
+
+        add(&app, &billy, "pl-jo", Some("pl-jo-password-1"), Level::Edit, Level::View).await.unwrap();
+        let res = log_in_for_test(&app, "10.7.0.1", "pl-jo", "pl-jo-password-1").await.unwrap();
+        let jo = cookie_headers(&format!("admin_session={}", fresh_cookie(&res).unwrap()), "10.7.0.1");
+        let m = me_of(&app, &jo).await;
+        assert_eq!(m["user"], "pl-jo");
+        assert_eq!(m["account"], json!({ "username": "pl-jo", "admin": "edit", "stats": "view" }));
+        assert_eq!((m["level"].clone(), m["manager"].clone(), m["editing"].clone(), m["github"].clone()), (json!("edit"), json!(false), json!("on"), json!(null)));
+
+        let res = log_in_for_test(&app, "10.7.0.2", &app.login.user, &app.login.password).await.unwrap();
+        let env = cookie_headers(&format!("admin_session={}", fresh_cookie(&res).unwrap()), "10.7.0.2");
+        let m = me_of(&app, &env).await;
+        assert_eq!((m["user"].clone(), m["account"].clone(), m["level"].clone(), m["manager"].clone(), m["editing"].clone()), (json!(app.login.user), json!(null), json!("view"), json!(false), json!("off")));
+
+        let lines = app.audit.find(&crate::audit::Filter::default()).await.rows;
+        assert!(lines.iter().filter(|l| l["action"] == "login").all(|l| l["site"] == "admin"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn admin_none_refuses_the_login_only_after_the_password_checks_out() {
+        let (app, _dir) = test_app();
+        let billy = owner(&app).await;
+        add(&app, &billy, "pl-kim", Some("pl-kim-password-1"), Level::None, Level::Edit).await.unwrap();
+        let err = log_in_for_test(&app, "10.7.0.3", "pl-kim", "pl-wrong-password").await.unwrap_err();
+        assert_eq!((err.0, err.1), (StatusCode::UNAUTHORIZED, shared::WRONG));
+        let err = log_in_for_test(&app, "10.7.0.3", "pl-kim", "pl-kim-password-1").await.unwrap_err();
+        assert_eq!((err.0, err.1), (StatusCode::FORBIDDEN, NO_ACCESS));
+        let fails = app.kv.get(&auth::name_fails_key("pl-kim")).await.unwrap();
+        assert_eq!(fails.as_deref(), Some("1"), "the right password with no access is not a fail");
+    }
+
+    #[tokio::test]
+    async fn an_edit_account_passes_the_cap_gate_without_github_and_a_view_account_does_not() {
+        let (app, _dir) = test_app();
+        let billy = owner(&app).await;
+        add(&app, &billy, "pl-lee", Some("pl-lee-password-1"), Level::Edit, Level::View).await.unwrap();
+        add(&app, &billy, "pl-max", Some("pl-max-password-1"), Level::View, Level::Edit).await.unwrap();
+        let lee = crate::accounts::tests::account_session(&app, "pl-lee", "pl-lee-password-1").await.unwrap();
+        let max = crate::accounts::tests::account_session(&app, "pl-max", "pl-max-password-1").await.unwrap();
+        let put = |h: HeaderMap| cap::set(State(app.clone()), h, axum::extract::Path(uuid::Uuid::from_u128(5).to_string()), Some(Json(cap::body(Some(3)))));
+        let err = put(lee.clone()).await.unwrap_err();
+        assert_eq!(err.0, StatusCode::SERVICE_UNAVAILABLE, "past the gate, it reached the (absent) database");
+        let err = put(max).await.unwrap_err();
+        assert_eq!((err.0, err.1), (StatusCode::FORBIDDEN, github::NEEDED), "view reads only");
+        let res = log_in_for_test(&app, "10.7.0.4", &app.login.user, &app.login.password).await.unwrap();
+        let env = cookie_headers(&format!("admin_session={}", fresh_cookie(&res).unwrap()), "10.7.0.4");
+        assert_eq!(put(env).await.unwrap_err().1, github::NEEDED, "the env login is view only");
+        crate::accounts::set_levels(State(app.clone()), billy, axum::extract::Path(app.accounts.by_name("pl-lee").await.unwrap().unwrap().id.to_string()), Some(Json(crate::accounts::tests::levels(Level::View, Level::View)))).await.unwrap();
+        assert_eq!(put(lee).await.unwrap_err().1, github::NEEDED, "a level drop applies on the next call");
     }
 }

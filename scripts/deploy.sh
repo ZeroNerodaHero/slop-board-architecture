@@ -1247,9 +1247,19 @@ env_file_raw() {
 
 stats_user() { env_file_value STATS_USER; }
 
-stats_closed() { [ -z "$(env_file_value STATS_USER)" ] || [ -z "$(env_file_value STATS_PASSWORD)" ]; }
+stats_env_login() { [ -n "$(env_file_value STATS_USER)" ] && [ -n "$(env_file_value STATS_PASSWORD)" ]; }
 
-stats_sign_in() { if stats_closed; then echo "sign-in closed until STATS_USER and STATS_PASSWORD are set"; else echo "sign-in as $(stats_user)"; fi; }
+stats_accounts_off() { case "$(env_file_value ADMIN_ACCOUNTS_URL | tr '[:upper:]' '[:lower:]')" in off|none) return 0 ;; *) return 1 ;; esac; }
+
+stats_closed() { stats_accounts_off && ! stats_env_login; }
+
+stats_sign_in() {
+  if stats_closed; then echo "sign-in closed until STATS_USER and STATS_PASSWORD are set"
+  elif stats_accounts_off; then echo "sign-in as $(stats_user)"
+  elif stats_env_login; then echo "sign-in as $(stats_user) or a shared account"
+  else echo "sign-in with a shared account"
+  fi
+}
 
 check_stats_env() {
   local k raw
@@ -1263,7 +1273,7 @@ check_stats_env() {
     fi
   done
   if stats_closed; then
-    warn "sign-in to https://$STATS_HOST is closed until STATS_USER and STATS_PASSWORD are set in $ENV_FILE, then ./scripts/deploy.sh stats"
+    warn "sign-in to https://$STATS_HOST is closed: ADMIN_ACCOUNTS_URL is off and STATS_USER and STATS_PASSWORD are empty in $ENV_FILE (docs/shared-accounts.md)"
   fi
   if [ -z "$(env_file_value STATS_GITHUB_CLIENT_ID)" ] || [ -z "$(env_file_value STATS_GITHUB_CLIENT_SECRET)" ] || [ -z "$(env_file_value STATS_GITHUB_ALLOWED_IDS)" ]; then
     note "https://$STATS_HOST is read-only until STATS_GITHUB_CLIENT_ID, STATS_GITHUB_CLIENT_SECRET and STATS_GITHUB_ALLOWED_IDS are set (docs/github-edit.md)"

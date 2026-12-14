@@ -4,17 +4,26 @@ use rand::RngCore;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
+use crate::accounts::Level;
 use crate::{App, Refusal};
 
 pub(crate) const SESSION_SECS: u64 = 12 * 3600;
+pub(crate) const SHARED_SECS: u64 = 7 * 24 * 3600;
 const COOKIE: &str = "admin_session";
-const FAIL_WINDOW_SECS: i64 = 600;
+const FAIL_WINDOW_SECS: u64 = 600;
 const MAX_FAILS: i64 = 10;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Admin {
     pub(crate) name: String,
     pub(crate) id: Option<Uuid>,
+    pub(crate) level: Level,
+}
+
+impl Admin {
+    pub(crate) fn edits(&self) -> bool {
+        self.id.is_some() && self.level == Level::Edit
+    }
 }
 
 const ACCOUNT_MARK: &str = "acct:";
@@ -110,21 +119,45 @@ fn session_key(token: &str) -> String {
 
 pub(crate) async fn signed_in_as(app: &App, headers: &HeaderMap) -> Result<Option<Admin>, Refusal> {
     let Some(token) = session_token(headers) else { return Ok(None) };
-    let mark: Option<String> = redis::cmd("GET").arg(session_key(&token)).query_async(&mut app.redis.clone()).await?;
-    let Some(mark) = mark else { return Ok(None) };
+    let Some(mark) = app.kv.get(&session_key(&token)).await? else { return Ok(None) };
     if let Some((id, generation)) = account_of(&mark) {
-        return Ok(crate::accounts::live(&app.db, id, generation).await?.map(|name| Admin { name, id: Some(id) }));
+        let live = crate::accounts::live(&app.accounts, id, generation).await?;
+        return Ok(live.filter(|l| l.admin != Level::None).map(|l| Admin { name: l.name, id: Some(id), level: l.admin }));
     }
     if app.login.is_set() && same(mark.as_bytes(), app.login.mark().as_bytes()) {
-        return Ok(Some(Admin { name: app.login.user.clone(), id: None }));
+        return Ok(Some(Admin { name: app.login.user.clone(), id: None, level: Level::View }));
     }
     Ok(None)
 }
 
 async fn open_with(app: &App, mark: &str) -> Result<String, redis::RedisError> {
     let token = new_token();
-    let _: () = redis::cmd("SET").arg(session_key(&token)).arg(mark).arg("EX").arg(SESSION_SECS).query_async(&mut app.redis.clone()).await?;
+    app.kv.put(&session_key(&token), mark, SESSION_SECS).await?;
     Ok(token)
+}
+
+pub(crate) fn shared_key(token: &str) -> String {
+    format!("adminsite:shared:{}", hash(token))
+}
+
+pub(crate) async fn open_shared(app: &App, id: Uuid, generation: i32) -> Result<String, redis::RedisError> {
+    let token = new_token();
+    app.kv.put(&shared_key(&token), &account_mark(id, generation), SHARED_SECS).await?;
+    Ok(token)
+}
+
+pub(crate) async fn shared_mark(app: &App, token: &str) -> Result<Option<(Uuid, i32)>, redis::RedisError> {
+    if !is_token(token) {
+        return Ok(None);
+    }
+    Ok(app.kv.get(&shared_key(token)).await?.as_deref().and_then(account_of))
+}
+
+pub(crate) async fn close_shared(app: &App, token: &str) -> Result<(), redis::RedisError> {
+    if !is_token(token) {
+        return Ok(());
+    }
+    app.kv.del(&shared_key(token)).await
 }
 
 pub(crate) async fn open_session(app: &App) -> Result<String, redis::RedisError> {
@@ -137,7 +170,7 @@ pub(crate) async fn open_account_session(app: &App, id: Uuid, generation: i32) -
 
 pub(crate) async fn close_session(app: &App, headers: &HeaderMap) -> Result<(), redis::RedisError> {
     if let Some(t) = session_token(headers) {
-        let _: () = redis::cmd("DEL").arg(session_key(&t)).query_async(&mut app.redis.clone()).await?;
+        app.kv.del(&session_key(&t)).await?;
     }
     Ok(())
 }
@@ -162,8 +195,8 @@ pub(crate) fn name_fails_key(name: &str) -> String {
 
 pub(crate) async fn too_many_fails(app: &App, headers: &HeaderMap, name: &str) -> Result<(), Refusal> {
     for key in [fails_key(headers), name_fails_key(name)] {
-        let n: Option<i64> = redis::cmd("GET").arg(&key).query_async(&mut app.redis.clone()).await?;
-        if n.unwrap_or(0) >= MAX_FAILS {
+        let n = app.kv.get(&key).await?.and_then(|v| v.parse::<i64>().ok()).unwrap_or(0);
+        if n >= MAX_FAILS {
             return Err(Refusal(StatusCode::TOO_MANY_REQUESTS, "too many tries, wait a bit", "login"));
         }
     }
@@ -172,10 +205,7 @@ pub(crate) async fn too_many_fails(app: &App, headers: &HeaderMap, name: &str) -
 
 pub(crate) async fn count_fail(app: &App, headers: &HeaderMap, name: &str) -> Result<(), redis::RedisError> {
     for key in [fails_key(headers), name_fails_key(name)] {
-        let n: i64 = redis::cmd("INCR").arg(&key).query_async(&mut app.redis.clone()).await?;
-        if n == 1 {
-            let _: () = redis::cmd("EXPIRE").arg(&key).arg(FAIL_WINDOW_SECS).query_async(&mut app.redis.clone()).await?;
-        }
+        app.kv.bump(&key, FAIL_WINDOW_SECS).await?;
     }
     Ok(())
 }

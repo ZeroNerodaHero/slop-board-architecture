@@ -46,6 +46,11 @@ pub(crate) struct CapBody {
     cap: Option<i64>,
 }
 
+#[cfg(test)]
+pub(crate) fn body(cap: Option<i64>) -> CapBody {
+    CapBody { cap }
+}
+
 pub(crate) async fn set(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>, body: Option<Json<CapBody>>) -> Result<Response, Refusal> {
     let editor = crate::github::editor(&app, &headers).await?;
     let id = user_id(&id)?;
@@ -137,9 +142,9 @@ mod tests {
         let db = sqlx::PgPool::connect(&ro).await.unwrap();
         let rw = sqlx::PgPool::connect(&rw).await.unwrap();
         let redis = redis::aio::ConnectionManager::new(redis::Client::open(redis_url).unwrap()).await.unwrap();
-        let login = crate::auth::Login::from_vars(Some(format!("pl-user-{}", crate::github::random_hex())), Some(crate::github::random_hex()));
-        let github = crate::github::GitHub::new(crate::github::Config::from_vars(Some("Iv-fake-client".into()), Some(crate::github::random_hex()), Some("19499098".into()), None), crate::github::Kv::memory());
-        Some((App { db, rw, groups_per_owner: 2, audit, redis, login, probes: crate::site::Probes::from_env(), github }, owner))
+        let (mut app, _) = crate::test_app();
+        app.accounts = crate::accounts::Store::Pg { ro: db.clone(), rw: rw.clone() };
+        Some((App { db, rw, audit, redis, ..app }, owner))
     }
 
     async fn someone(owner: &sqlx::PgPool, owned: usize) -> (uuid::Uuid, String) {

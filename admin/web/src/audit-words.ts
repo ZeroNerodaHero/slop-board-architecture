@@ -1,7 +1,7 @@
 import type { AuditEntry } from './api';
 
-function capText(n: number | null | undefined, fallback: number | undefined): string {
-  if (n != null) return String(n);
+function capText(n: unknown, fallback: number | undefined): string {
+  if (typeof n === 'number') return String(n);
   return fallback == null ? 'default' : String(fallback);
 }
 
@@ -12,11 +12,11 @@ export function actionWords(a: AuditEntry): string {
     case 'groups_cap.refused':
       return `group cap ${capText(a.from, a.default)} → ${capText(a.to, a.default)}`;
     case 'login':
-      return 'logged in';
+      return a.site === 'stats' ? 'logged in to stats' : 'logged in';
     case 'logout':
       return 'logged out';
     case 'login.failed':
-      return a.username ? `login failed as ${a.username}` : 'login failed';
+      return `${a.site === 'stats' ? 'stats login' : 'login'} failed${a.username ? ` as ${a.username}` : ''}`;
     case 'github.login':
     case 'github.signin':
       return a.github ? `github sign-in as @${a.github}` : 'github sign-in';
@@ -34,13 +34,31 @@ export function actionWords(a: AuditEntry): string {
       return `revoked admin ${a.target_name ?? ''}`.trim();
     case 'admin.refused':
       return a.reason ?? 'admin change refused';
+    case 'account.created':
+      return `added user ${a.target_name ?? ''}`.trim();
+    case 'account.levels_set':
+      return `levels for ${a.target_name ?? 'a user'}: ${levelsText(a.from)} → ${levelsText(a.to)}`;
+    case 'account.password_reset':
+      return `reset password for ${a.target_name ?? 'a user'}`;
+    case 'account.password_changed':
+      return a.site === 'stats' ? 'changed password on stats' : 'changed password';
+    case 'account.removed':
+      return `removed user ${a.target_name ?? ''}`.trim();
+    case 'account.refused':
+      return a.reason ?? 'account change refused';
     default:
       return (a.action ?? 'unknown').replace(/[._]/g, ' ');
   }
 }
 
+function levelsText(v: unknown): string {
+  if (!v || typeof v !== 'object') return '?';
+  const l = v as { admin?: string; stats?: string };
+  return `admin ${l.admin ?? '?'}, stats ${l.stats ?? '?'}`;
+}
+
 export function refused(a: AuditEntry): boolean {
-  return a.action === 'groups_cap.refused' || a.action === 'login.failed' || a.action === 'admin.refused' || a.action === 'github.denied';
+  return a.action === 'groups_cap.refused' || a.action === 'login.failed' || a.action === 'admin.refused' || a.action === 'account.refused' || a.action === 'github.denied';
 }
 
 export function actorOf(a: AuditEntry): string {

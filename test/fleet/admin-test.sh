@@ -75,7 +75,7 @@ monitor() {
   shift 2
   mkdir -p "$dir"
   env -i PATH="$PATH" PORT="$port" DATA_DIR="$dir" TARGETS="hub=http://127.0.0.1:9" PROBES="" OPS_TOKEN="$OPS_TOKEN" \
-    STATS_USER=t STATS_PASSWORD=t-t-t-t-t-t TARGETS_URL="http://127.0.0.1:$FLEET_PORT/stats-targets" RUST_LOG=info "$@" \
+    STATS_USER=t STATS_PASSWORD=t-t-t-t-t-t ADMIN_ACCOUNTS_URL=off TARGETS_URL="http://127.0.0.1:$FLEET_PORT/stats-targets" RUST_LOG=info "$@" \
     "$BIN" monitor > "$dir/log" 2>&1 &
   PIDS+=("$!")
   for _ in $(seq 1 40); do grep -q "monitor on" "$dir/log" 2>/dev/null && break; sleep 0.25; done
