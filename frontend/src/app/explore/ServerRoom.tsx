@@ -2263,35 +2263,35 @@ const MANAGE_TABS: {
   {
     id: 'members',
     label: 'members',
-    group: 'members',
+    group: 'group',
     icon: <RiGroupLine aria-hidden size={18} />,
     shown: (room) => manages(room)
   },
   {
     id: 'requests',
     label: 'requests',
-    group: 'members',
+    group: 'group',
     icon: <RiUserAddLine aria-hidden size={18} />,
     shown: (room) => !!room.shield?.keeper
   },
   {
     id: 'invites',
     label: 'invites',
-    group: 'members',
+    group: 'group',
     icon: <RiLinksLine aria-hidden size={18} />,
     shown: (room) => !!room.shield?.keeper
   },
   {
     id: 'timeouts',
     label: 'timeouts',
-    group: 'members',
+    group: 'mod',
     icon: <RiTimerLine aria-hidden size={18} />,
     shown: (room) => room.perms.kick
   },
   {
     id: 'bans',
     label: 'bans',
-    group: 'members',
+    group: 'mod',
     icon: <RiForbidLine aria-hidden size={18} />,
     shown: (room) => room.perms.ban
   }
