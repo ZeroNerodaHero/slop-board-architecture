@@ -1,4 +1,4 @@
-import { RiAddLine, RiEmotionHappyLine, RiEmotionLine, RiImageLine, RiMicLine } from '@remixicon/react';
+import { RiAddLine, RiEmotionHappyLine, RiImageLine, RiMicLine, RiUserSmileLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import { type KeyboardEvent, type ReactNode, type RefObject, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -115,7 +115,7 @@ export function AttachMenu({
   const rows: Row[] = [];
   if (images) rows.push({ key: 'image', label: 'image', icon: <RiImageLine aria-hidden size={18} /> });
   if (voice) rows.push({ key: 'voice', label: 'voice message', icon: <RiMicLine aria-hidden size={18} /> });
-  if (mood) rows.push({ key: 'mood', label: 'mood', icon: <RiEmotionLine aria-hidden size={18} /> });
+  if (mood) rows.push({ key: 'mood', label: 'mood', icon: <RiUserSmileLine aria-hidden size={18} /> });
   if (composer && signedIn) rows.push({ key: 'emotes', label: 'emotes', icon: <RiEmotionHappyLine aria-hidden size={18} /> });
 
   useLayoutEffect(() => {

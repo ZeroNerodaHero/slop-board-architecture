@@ -17,13 +17,13 @@ import { type KeyboardEvent, type ReactNode, type RefObject, useEffect, useMemo,
 
 import { emoteColumns, filterSections, imageState, uploadPercent, voiceClock, voiceState } from '@/infra/attach-menu';
 import type { PendingClip, PendingPicture, PendingVoice } from '@/infra/chat-attach';
-import { type Emote, emotePickerEmpty, emoteSrc, gridMove, type MineSection, notePicked, useEmoteSections, useMyEmoteGroup } from '@/infra/emotes';
+import { type Emote, emotePickerEmpty, gridMove, type MineSection, notePicked, useEmoteSections, useMyEmoteGroup } from '@/infra/emotes';
 import { useIsMobile } from '@/infra/mobile';
 import { Button } from '@/shared-components/Button';
 import { AudioPlayer } from '@/shared-components/ChatAudioPlayer';
 import type { ComposerElement } from '@/shared-components/ChatTextBox';
 import { LiveBars } from '@/shared-components/ChatVoice';
-import { EMOTE_TIP, EmoteCard } from '@/shared-components/EmoteCard';
+import { EMOTE_TIP, EmoteCard, EmotePicture } from '@/shared-components/EmoteCard';
 import { GroupMark } from '@/shared-components/GroupMark';
 import { SearchInput } from '@/shared-components/SearchInput';
 import { Bone } from '@/shared-components/Skeleton';
@@ -132,7 +132,7 @@ function Remove({ label, onRemove }: { label: string; onRemove: () => void }) {
 
 function Tile({ status, attrs, children }: { status: string; attrs: Record<string, string | undefined>; children: ReactNode }) {
   return (
-    <div {...attrs} data-status={status} className="relative aspect-[4/3] overflow-hidden rounded-card bg-backgroundTertiary">
+    <div {...attrs} data-status={status} className="relative min-h-0 overflow-hidden rounded-card bg-backgroundTertiary">
       {children}
     </div>
   );
@@ -153,7 +153,7 @@ export function ImageView({ id, images, over }: { id: string; images: AttachImag
           </Button>
         </div>
       ) : (
-        <div id={`${id}-image-grid`} className="grid min-h-0 flex-1 auto-rows-min grid-cols-2 gap-1.5 overflow-y-auto px-2 pb-2 pt-1.5">
+        <div id={`${id}-image-grid`} className="grid min-h-0 flex-1 auto-rows-[calc((100%-0.375rem)/2)] grid-cols-2 gap-1.5 overflow-y-auto px-2 pb-2 pt-1.5">
           {video && (
             <Tile status={video.status} attrs={{ id: `${id}-video-preview`, 'data-video': video.video?.id }}>
               <video src={video.previewUrl} muted playsInline preload="metadata" className="h-full w-full object-cover" />
@@ -185,7 +185,7 @@ export function ImageView({ id, images, over }: { id: string; images: AttachImag
                 aria-label="add image"
                 data-attach-autofocus=""
                 onClick={browse}
-                className="flex aspect-[4/3] items-center justify-center rounded-card bg-backgroundTertiary text-textSecondary transition-colors duration-100 hover:text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primaryBlue"
+                className="flex min-h-0 items-center justify-center rounded-card bg-backgroundTertiary text-textSecondary transition-colors duration-100 hover:text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primaryBlue"
               >
                 <RiAddLine aria-hidden size={22} />
               </button>
@@ -471,7 +471,9 @@ export function EmotesView({ id, composer, group, onDone }: { id: string; compos
                         onClick={(e) => pick(emote, e.shiftKey, e.detail === 0)}
                         className={CELL}
                       >
-                        <img src={emoteSrc(emote.id)} alt="" draggable={false} loading="lazy" className="h-auto max-h-7 w-auto max-w-7 rounded-emote" />
+                        <span className="flex h-7 w-7 items-center justify-center">
+                          <EmotePicture id={emote.id} lazy />
+                        </span>
                       </button>
                     </Tooltip>
                   );
