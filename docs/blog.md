@@ -1,0 +1,59 @@
+# blog.nodentity.xyz
+
+A small tech blog on the stack: Rust `blog-api`, Vite React `blog-web`, Postgres database `blog`, SeaweedFS bucket `blog`, own compose project `blog/`. Posts are Markdown in the database; pictures live in S3 and are served at `/media/<key>` on the blog host.
+
+## public site
+
+```
+browser ─ Cloudflare (blog CNAME, proxied) ─ edge caddy ─ wg ─ data node :4701 blog-web (caddy) ─ blog-api :4800 ─ database.blog, s3 bucket blog
+```
+
+- `frontend/Caddyfile.edge`: `https://blog.nodentity.xyz` → `{$BLOG_UPSTREAM:10.66.7.2:4701}`.
+- `blog/docker-compose.yml`: `blog-web` listens on `BLOG_BIND` (tunnel address); `blog-api` has no published port, on `stream_default` with `database` and `s3`.
+- Routes: `/` post index, `/<slug>` post (SPA), `/feed.xml` RSS, `/api/posts`, `/media/*`.
+
+## admin
+
+The **blog** tab on admin.nodentity.xyz (editors only): list, Markdown editor with side preview, toolbar, autosave, image upload (file, drag, paste). It calls `/api/blog/*` on admin-api, which proxies to `blog-api` with `BLOG_ADMIN_TOKEN`.
+
+Env on **admin** and **blog** must share the same `BLOG_ADMIN_TOKEN`. On admin-api set `BLOG_API_URL=http://blog-api:4800` when both stacks run on the same Docker network.
+
+## deploy (current box)
+
+On the data node, from the repo:
+
+```
+./scripts/deploy.sh blog deploy
+./scripts/deploy.sh admin
+```
+
+`blog.sh` creates `BLOG_DB_PASSWORD` and `BLOG_ADMIN_TOKEN` in `.env` if missing, creates database `blog` and role `blog`, builds `blog-api` and `blog-web`, starts the stack. Reload edge caddy after `Caddyfile.edge` changes.
+
+## moving to another host
+
+1. **Postgres**: `pg_dump -Fc -U blog -d blog > blog.dump` on the old host; on the new host create role and database as in `scripts/blog.sh`, then `pg_restore -U blog -d blog blog.dump`.
+2. **Bucket**: `rclone sync old:blog new:blog` or `aws s3 sync s3://old/blog s3://new/blog` (same keys; post Markdown keeps `/media/...` urls).
+3. Copy `.env` lines: `BLOG_*`, `S3_*` / `BLOG_S3_*`, `BLOG_PUBLIC_URL`, `BLOG_ADMIN_TOKEN`.
+4. On the new host: `./scripts/deploy.sh blog deploy`; point DNS / `BLOG_UPSTREAM` on the edge at the new tunnel IP and port.
+5. Redeploy admin on the data node if only the blog moved (set `BLOG_API_URL` to the new internal URL or tunnel).
+
+## env (repo `.env.example` names)
+
+| Variable | Role |
+|----------|------|
+| `BLOG_BIND` | Tunnel IP for `blog-web` (like `ADMIN_BIND`) |
+| `BLOG_PORT` | Default `4701` |
+| `BLOG_DB_PASSWORD` | Postgres role `blog` |
+| `BLOG_DB_HOST` | Default `database` |
+| `BLOG_ADMIN_TOKEN` | Shared secret; admin proxy and `blog-api` |
+| `BLOG_API_URL` | On admin-api, default `http://blog-api:4800` |
+| `BLOG_PUBLIC_URL` | Canonical site URL for RSS/OG, default `https://blog.nodentity.xyz` |
+| `BLOG_S3_BUCKET` | Default `blog` |
+| `BLOG_S3_ENDPOINT` | Falls back to `S3_ENDPOINT` |
+| `BLOG_UPSTREAM` | On edge, `host:4701` for the blog web caddy |
+
+## outside the repo
+
+- Cloudflare: proxied CNAME `blog` → `nodentity.xyz` (or A record), SSL mode **Full**.
+- Edge: `BLOG_UPSTREAM` aimed at the ThinkPad (or new host) tunnel IP.
+- First deploy: empty `blog` database and bucket created by `blog.sh` / `blog-api` startup (local S3).

@@ -1,6 +1,12 @@
 import { useEffect, useState } from 'react';
 
-export type Route = { kind: 'overview' } | { kind: 'accounts' } | { kind: 'search'; list: 'users' | 'groups' } | { kind: 'user'; id: string } | { kind: 'group'; name: string };
+export type Route =
+  | { kind: 'overview' }
+  | { kind: 'accounts' }
+  | { kind: 'blog' }
+  | { kind: 'search'; list: 'users' | 'groups' }
+  | { kind: 'user'; id: string }
+  | { kind: 'group'; name: string };
 
 export function isAuditPath(path: string): boolean {
   return /^\/audit\/?$/.test(path);
@@ -10,6 +16,7 @@ export function routeOf(path: string): Route {
   if (/^\/users\/?$/.test(path)) return { kind: 'search', list: 'users' };
   if (/^\/groups\/?$/.test(path)) return { kind: 'search', list: 'groups' };
   if (/^\/accounts\/?$/.test(path)) return { kind: 'accounts' };
+  if (/^\/blog\/?$/.test(path)) return { kind: 'blog' };
   const m = /^\/users\/([0-9a-f-]{36})\/?$/i.exec(path);
   if (m) return { kind: 'user', id: m[1].toLowerCase() };
   const g = /^\/groups\/([^/]+)\/?$/.exec(path);

@@ -48,6 +48,7 @@ the database is one file, `api/schema.sql`, applied by the api at boot to an emp
 - `voice.md` — built, off on the live box. voice channels in a group: who is in each on the group page's right, the call where the chat is, cameras and screens in it, `video voice` as the server.
 - `keyframes.md` — built. how video gets a joining watcher its first picture: keyframe requests to the publisher, not a cache of the last keyframe.
 - `vp9.md` — built. the camera in vp9 simulcast when the browser encodes it well, a small vp8 copy for watchers that cannot decode vp9, how each watcher's codec is picked from its own offer, the numbers.
+- `blog.md` — blog.nodentity.xyz: Markdown posts, Postgres `blog` database, S3 bucket `blog`, admin editor tab, moving the stack to another host.
 - `admin.md` — admin.nodentity.xyz: user and group search, a user detail page with group add and remove (audited), its temporary username and password login, its own compose project in `admin/`.
 - `github-edit.md` — GitHub sign-in on top of the password login on admin and stats: every change needs an allowlisted GitHub account; the two OAuth apps, their env vars and callbacks, the flow, what fails closed.
 - `jannies.md` — who may clean a stream's chat, and only its chat. `api/src/janny.rs`.

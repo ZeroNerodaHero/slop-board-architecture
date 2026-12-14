@@ -1,4 +1,4 @@
-import { RiDashboardLine, RiGroupLine, RiUserLine } from '@remixicon/react';
+import { RiArticleLine, RiDashboardLine, RiGroupLine, RiUserLine } from '@remixicon/react';
 import type { ReactNode } from 'react';
 
 import { AccountsIcon } from './Accounts';
@@ -6,12 +6,13 @@ import type { Editing, GitHubUser } from './api';
 import { cn } from './cn';
 import { Header } from './Header';
 
-export type Tab = 'overview' | 'users' | 'groups' | 'accounts';
+export type Tab = 'overview' | 'users' | 'groups' | 'accounts' | 'blog';
 
 const TABS: { tab: Tab; Icon: typeof RiUserLine }[] = [
   { tab: 'overview', Icon: RiDashboardLine },
   { tab: 'users', Icon: RiUserLine },
   { tab: 'groups', Icon: RiGroupLine },
+  { tab: 'blog', Icon: RiArticleLine },
   { tab: 'accounts', Icon: AccountsIcon }
 ];
 
@@ -63,7 +64,7 @@ export function Shell({
       <div className="flex min-h-0 flex-1 flex-col gap-4 md:grid md:grid-cols-[9rem_minmax(0,1fr)] md:items-start">
         <nav aria-label="admin" className="flex flex-col gap-1 md:sticky md:top-4">
           <div role="tablist" className="flex gap-1 overflow-x-auto md:flex-col">
-            {TABS.filter(({ tab: t }) => t !== 'accounts' || manager).map(({ tab: t, Icon }) => (
+            {TABS.filter(({ tab: t }) => (t !== 'accounts' || manager) && (t !== 'blog' || editing === 'on')).map(({ tab: t, Icon }) => (
               <button
                 key={t}
                 id={`tab-${t}`}

@@ -32,6 +32,8 @@ services:
       ADMIN_GITHUB_CALLBACK_URL: ${ADMIN_GITHUB_CALLBACK_URL:-}
       ADMIN_VIDEO_ADDR: ${ADMIN_VIDEO_ADDR:-video:7880}
       ADMIN_VOICE_ADDR: ${ADMIN_VOICE_ADDR:-voice:7881}
+      BLOG_API_URL: ${BLOG_API_URL:-http://blog-api:4800}
+      BLOG_ADMIN_TOKEN: ${BLOG_ADMIN_TOKEN:-}
       PORT: "4700"
       RUST_LOG: info
     volumes:

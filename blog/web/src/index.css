@@ -1,0 +1,82 @@
+@import '@fontsource-variable/geist/index.css';
+@import '@fontsource-variable/geist-mono/index.css';
+@import 'highlight.js/styles/github-dark.css';
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+  --background: 15 17 21;
+  --background-secondary: 24 27 34;
+  --background-tertiary: 32 36 46;
+  --text-primary: 242 243 245;
+  --text-secondary: 154 163 178;
+  --text-tertiary: 110 118 132;
+  --primary-color: 255 140 58;
+  --primary-color-hover: 255 166 102;
+  --primary-stroke: 42 47 58;
+  --secondary-stroke: 58 64 78;
+  --r-panel: 0px;
+  --r-control: 0px;
+  --r-card: 0px;
+}
+
+:root[data-theme='paper'] {
+  color-scheme: light;
+  --background: 247 243 235;
+  --background-secondary: 240 235 225;
+  --background-tertiary: 231 225 213;
+  --text-primary: 38 32 26;
+  --text-secondary: 104 94 82;
+  --text-tertiary: 132 121 107;
+  --primary-color: 160 62 0;
+  --primary-color-hover: 132 50 0;
+  --primary-stroke: 212 204 189;
+  --secondary-stroke: 188 179 163;
+}
+
+body {
+  @apply bg-background font-sans text-base leading-relaxed text-textPrimary antialiased;
+}
+
+.prose {
+  @apply max-w-none text-textPrimary;
+}
+.prose :where(h1, h2, h3, h4):not(:where([class~='not-prose'] *)) {
+  @apply font-semibold text-textPrimary;
+}
+.prose :where(h1):not(:where([class~='not-prose'] *)) {
+  @apply mb-4 mt-8 text-3xl;
+}
+.prose :where(h2):not(:where([class~='not-prose'] *)) {
+  @apply mb-3 mt-8 text-2xl border-b border-primaryStroke pb-2;
+}
+.prose :where(h3):not(:where([class~='not-prose'] *)) {
+  @apply mb-2 mt-6 text-xl;
+}
+.prose :where(p, ul, ol, blockquote, pre, table):not(:where([class~='not-prose'] *)) {
+  @apply mb-4 text-textSecondary;
+}
+.prose :where(a):not(:where([class~='not-prose'] *)) {
+  @apply text-primaryBlue underline-offset-2 hover:underline;
+}
+.prose :where(code):not(:where([class~='not-prose'] *)):not(:where(pre *)) {
+  @apply rounded-control bg-backgroundTertiary px-1 py-0.5 font-code text-sm text-textPrimary;
+}
+.prose :where(pre):not(:where([class~='not-prose'] *)) {
+  @apply overflow-x-auto rounded-panel border border-primaryStroke bg-backgroundSecondary p-4 font-code text-sm;
+}
+.prose :where(img):not(:where([class~='not-prose'] *)) {
+  @apply my-6 max-h-[32rem] w-full rounded-panel border border-primaryStroke object-contain;
+}
+.prose :where(table):not(:where([class~='not-prose'] *)) {
+  @apply w-full border-collapse text-sm;
+}
+.prose :where(th, td):not(:where([class~='not-prose'] *)) {
+  @apply border border-primaryStroke px-3 py-2 text-left;
+}
+.prose :where(blockquote):not(:where([class~='not-prose'] *)) {
+  @apply border-l-2 border-primaryBlue pl-4 italic;
+}
