@@ -1619,7 +1619,7 @@ async fn say_standing(db: &PgPool, server: &str, channel: &str, id: Uuid, admin:
     Ok((shielded, cooldowns, watched))
 }
 
-async fn screen(s: &ChatState, server: &str, id: Uuid, version: i64, text: &str) -> Result<(), Refused> {
+async fn screen(s: &ChatState, server: &str, id: Uuid, version: i64, text: &str) -> Result<Option<String>, Refused> {
     let matcher = match crate::group_automod::matcher_for(&s.db, server, version).await {
         Ok(matcher) => matcher,
         Err(e) => {
@@ -1628,9 +1628,12 @@ async fn screen(s: &ChatState, server: &str, id: Uuid, version: i64, text: &str)
         }
     };
     if matcher.is_empty() {
-        return Ok(());
+        return Ok(None);
     }
-    let Some(hit) = matcher.find(text) else { return Ok(()) };
+    if matcher.settings.mode == crate::automod::Mode::Censor {
+        return Ok(matcher.censor(text));
+    }
+    let Some(hit) = matcher.find(text) else { return Ok(None) };
     match crate::group_automod::punish(&s.db, &s.redis, server, id, &matcher, &hit.word).await {
         Ok(crate::group_automod::Verdict::Warned { count, of }) => Err(crate::group_automod::warn_words(count, of).into()),
         Ok(crate::group_automod::Verdict::TimedOut(ms)) => Err(Refused::Wait(TIMED_OUT, ms)),
@@ -1677,8 +1680,14 @@ pub(crate) async fn may_say(db: &PgPool, redis: &Redis, server: &str, channel: &
     spend_cooldowns(redis, &format!("{server}/{channel}"), &cooldowns).await
 }
 
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Said {
+    pub(crate) id: Option<String>,
+    pub(crate) censored: Option<String>,
+}
+
 #[allow(clippy::too_many_arguments)]
-pub(crate) async fn accept(s: &ChatState, room: &str, server: Option<&str>, w: &Who, text: &str, images: &[String], (video, audio): (Option<&str>, Option<&str>), reply: Option<&str>) -> Result<Option<String>, Refused> {
+pub(crate) async fn accept(s: &ChatState, room: &str, server: Option<&str>, w: &Who, text: &str, images: &[String], (video, audio): (Option<&str>, Option<&str>), reply: Option<&str>) -> Result<Said, Refused> {
     let mut cooldowns: Cooldowns = Vec::new();
     let mut watched: Option<(&str, Uuid, i64)> = None;
     if let Some(server) = server {
@@ -1711,9 +1720,13 @@ pub(crate) async fn accept(s: &ChatState, room: &str, server: Option<&str>, w: &
         }
     };
     pictures_allowed(&s.db, room, server, images, video.as_ref()).await?;
-    let settled = crate::emotes::settle(&s.db, w.user_id.filter(|_| w.verified), text, server).await;
+    let mut settled = crate::emotes::settle(&s.db, w.user_id.filter(|_| w.verified), text, server).await;
+    let mut censored = false;
     if let Some((server, id, version)) = watched {
-        screen(s, server, id, version, text).await?;
+        if let Some(masked) = screen(s, server, id, version, &settled).await? {
+            settled = masked;
+            censored = true;
+        }
     }
     let text = settled.as_str();
     let reply = match reply {
@@ -1804,7 +1817,7 @@ pub(crate) async fn accept(s: &ChatState, room: &str, server: Option<&str>, w: &
     if let Some(actor) = w.user_id {
         notify_line(s, server, room, actor, text, named);
     }
-    Ok(id)
+    Ok(Said { id, censored: censored.then_some(settled) })
 }
 
 const BANNED: &str = "you are banned from this chat";
@@ -3828,7 +3841,7 @@ mod tests {
         _stop: watch::Sender<bool>,
     }
 
-    async fn rig() -> Rig {
+    async fn test_state() -> (ChatState, watch::Sender<bool>) {
         let pool = crate::auth::tests::test_db().await;
         let url = std::env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6379/15".into());
         let redis = crate::connect_redis(&url).await;
@@ -3850,6 +3863,12 @@ mod tests {
             persist: false,
             admins: Vec::new(),
         };
+        (state, stop)
+    }
+
+    async fn rig() -> Rig {
+        let (state, stop) = test_state().await;
+        let (pool, redis) = (state.db.clone(), state.redis.clone());
         let limits = crate::ratelimit::ByIp { redis: redis.clone(), rule: crate::ratelimit::chat_rule };
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -4220,6 +4239,63 @@ mod tests {
 
     fn account_who(name: &str, id: Uuid) -> Who {
         Who { from: name.to_owned(), streamer: false, verified: true, groups: Vec::new(), user_id: Some(id), guest: None }
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn censor_mode_stars_the_word_and_sends_it_while_block_refuses_and_warns() {
+        let (s, _stop) = test_state().await;
+        let pool = s.db.clone();
+        let run = std::process::id();
+        let group = format!("cz{run}");
+        let name = format!("cz{run}u");
+        sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM streamers WHERE name = $1").bind(&name).execute(&pool).await.unwrap();
+        let user = crate::auth::tests::row(&pool, &name, Some("h")).await;
+        sqlx::query("INSERT INTO groups (name, badge, color) VALUES ($1, 'CZ', '#5865f2')").bind(&group).execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO channels (server, name) VALUES ($1, 'talk')").bind(&group).execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO memberships (name, group_name, user_id) VALUES ($1, $2, $3)").bind(&name).bind(&group).bind(user).execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO group_automod (group_name, enabled, version) VALUES ($1, true, 1)").bind(&group).execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO group_banned_words (group_name, word, normalized) VALUES ($1, 'nigger', 'nigger'), ($1, 'ass', 'ass')")
+            .bind(&group)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let room = format!("{group}/talk");
+        let mut r = s.redis.clone();
+        let _: () = r.del(room_key(&room)).await.unwrap();
+        let w = account_who(&name, user);
+        let last_text = |r: &mut Redis| {
+            let mut r = r.clone();
+            let key = room_key(&room);
+            async move {
+                let reply: StreamRangeReply = r.xrevrange_count(key, "+", "-", 1).await.unwrap();
+                reply.ids[0].get::<String>("text").unwrap()
+            }
+        };
+        let warns = || sqlx::query_scalar::<_, i64>("SELECT count(*) FROM group_automod_warns WHERE group_name = $1 AND user_id = $2").bind(&group).bind(user);
+
+        let said = accept(&s, &room, Some(&group), &w, "hello N1GG3R and my ass", &[], (None, None), None).await.ok().unwrap();
+        assert!(said.id.is_some());
+        assert_eq!(said.censored.as_deref(), Some("hello N*GG*R and my *ss"));
+        assert_eq!(last_text(&mut r).await, "hello N*GG*R and my *ss");
+        let clean = accept(&s, &room, Some(&group), &w, "hello there", &[], (None, None), None).await.ok().unwrap();
+        assert_eq!(clean.censored, None);
+        assert_eq!(last_text(&mut r).await, "hello there");
+        assert_eq!(warns().fetch_one(&pool).await.unwrap(), 0, "censor mode never warns");
+
+        sqlx::query("UPDATE group_automod SET mode = 'block', version = 2 WHERE group_name = $1").bind(&group).execute(&pool).await.unwrap();
+        match accept(&s, &room, Some(&group), &w, "hello nigger", &[], (None, None), None).await {
+            Err(Refused::Words(words)) => assert_eq!(words, "that word isn't allowed here (warn 1/3)"),
+            _ => panic!("block mode refuses"),
+        }
+        assert_eq!(last_text(&mut r).await, "hello there", "nothing was sent");
+        assert_eq!(warns().fetch_one(&pool).await.unwrap(), 1);
+
+        let _: () = r.del(room_key(&room)).await.unwrap();
+        sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM streamers WHERE id = $1").bind(user).execute(&pool).await.unwrap();
+        crate::automod::forget(&group);
     }
 
     #[tokio::test]

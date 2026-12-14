@@ -18,7 +18,7 @@ import { rtPerfAnswer, rtPerfBegin, rtPerfMark, rtPerfSay } from '@/infra/rt/per
 import type { Release } from '@/infra/rt/refs';
 import { channelOf, chatTopicOf, HOLD_MS, restartDelay, type RtFrame, type Subbed } from '@/infra/rt/wire';
 import { store } from '@/infra/store';
-import { fromWire, picturesOf } from '@/infra/chat-wire';
+import { censoredAs, fromWire, picturesOf } from '@/infra/chat-wire';
 import { ACCOUNTS_ONLY, type ChatMode, chatModeOf, type ChatStanding, FOLLOW_AGE, FOLLOWERS_ONLY, standingOf } from '@/infra/chat-standing';
 import type { ChatSourceLine } from '@/infra/chat-source';
 import { clampWords, type ComposerFlash, FLASH_MS as NOTICE_MS, type SealHold } from '@/infra/composer-state';
@@ -855,7 +855,7 @@ export class ChatRoom {
       void rtAsk({ ...say, type: 'say', topic }).then((answer) => {
         rtPerfAnswer(key, answer.type === 'ack');
         if (answer.type === 'ack') {
-          if (typeof answer.id === 'string') this.onAck(key, answer.id);
+          if (typeof answer.id === 'string') this.onAck(key, answer.id, typeof answer.text === 'string' ? answer.text : null);
           return;
         }
         const at = this.inFlight.findIndex((sent) => sent.key === key);
@@ -1079,9 +1079,10 @@ export class ChatRoom {
     }
   }
 
-  private onAck(key: string, id: string) {
+  private onAck(key: string, id: string, censored: string | null) {
     const at = this.inFlight.findIndex((p) => p.key === key);
     if (at < 0) return;
+    if (censored !== null) this.censorPending(at, censored);
     const seen = store.get(this.linesAtom).some((line) => line.id === id) || [...this.tails.values()].some((lines) => lines.some((line) => line.id === id));
     if (!seen) {
       this.acked.set(id, key);
@@ -1112,7 +1113,7 @@ export class ChatRoom {
       if (sent < 0)
         sent = this.inFlight.findIndex(
           (p) =>
-            p.text === said &&
+            censoredAs(p.text, said) &&
             samePictures(p.images, picturesOf(msg)) &&
             (p.video?.video?.id ?? null) === (videoOf(msg.video)?.id ?? null) &&
             (p.voice?.audio?.id ?? null) === (audioOf(msg.audio)?.id ?? null)
@@ -1296,6 +1297,12 @@ export class ChatRoom {
       this.hangUp();
       if (refused && me) void signOutIfGone();
     }
+  }
+
+  private censorPending(at: number, text: string) {
+    const sent = this.inFlight[at]!;
+    this.inFlight[at] = { ...sent, text: tokensAsTyped(text) };
+    store.set(this.pendingAtom, store.get(this.pendingAtom).map((line) => (line.id === sent.key ? { ...line, text } : line)));
   }
 
   private dropPending(key: string) {

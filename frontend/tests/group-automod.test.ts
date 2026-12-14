@@ -94,7 +94,8 @@ test('turning the filter off locks everything below the toggle', () => {
   for (const id of ['automod-warns', 'automod-window', 'automod-length', 'automod-ban', 'automod-word', 'automod-word-add', 'automod-remove-', 'automod-words']) {
     assert.ok(below.includes(id), id);
   }
-  assert.equal(below.match(/disabled=\{!on\}/g)?.length, 6);
+  assert.equal(below.match(/disabled=\{!on\}/g)?.length, 3);
+  assert.equal(below.match(/disabled=\{!escalates\}/g)?.length, 4);
   assert.match(below, /disabled=\{!on \|\| !term \|\| adding \|\| duplicate\}/);
   assert.match(section, /!word \|\| adding \|\| duplicate \|\| !latest\.current\?\.enabled/);
   assert.doesNotMatch(section, /(?<!enabled:)\bhover:border-decrease|(?<!enabled:|motion-reduce:)\bactive:scale/);
@@ -117,10 +118,10 @@ test('a disabled filter greys out evenly, with no second dim on the controls', (
   assert.match(group, /export const useGroupDisabled = \(\) => useContext\(GroupDisabled\);/);
   assert.match(below, /data-group-disabled=\{!on \|\| undefined\}/);
   assert.match(below, /^[^]*?>\s*<DisabledGroup off=\{!on\}>/);
-  assert.ok(below.indexOf('</DisabledGroup>') > below.indexOf('</ListBox>'));
-  for (const id of ['automod-warns', 'automod-length', 'automod-word"', 'automod-word-add', 'automod-remove-']) {
+  assert.ok(below.lastIndexOf('</DisabledGroup>') > below.indexOf('</ListBox>'));
+  for (const id of ['automod-mode', 'automod-warns', 'automod-length', 'automod-word"', 'automod-word-add', 'automod-remove-']) {
     const at = below.indexOf(id);
-    assert.ok(at > below.indexOf('<DisabledGroup') && at < below.indexOf('</DisabledGroup>'), id);
+    assert.ok(at > below.indexOf('<DisabledGroup') && at < below.lastIndexOf('</DisabledGroup>'), id);
   }
   assert.ok(section.indexOf('id="automod-enabled"') < section.indexOf('<DisabledGroup'));
 
@@ -150,4 +151,39 @@ test('errors open a modal and nothing says saved', () => {
   assert.match(section, /<TextNotice id="automod-error-dialog" text=\{error\}/);
   assert.doesNotMatch(section, /<(button|span|li)[^>]*\btitle=|saved|shadow|<select/);
   assert.doesNotMatch(section, /\/\/|\/\*/);
+});
+
+test('the filter censors or blocks, and censor locks the warn steps in place', () => {
+  assert.match(api, /export type AutomodMode = 'censor' \| 'block';/);
+  assert.match(api, /export interface GroupAutomodSettings \{\s*enabled: boolean;\s*mode: AutomodMode;/);
+  assert.match(section, /\{ value: 'censor', label: 'censor' \},\s*\{ value: 'block', label: 'block' \}/);
+  assert.match(section, /<Segmented\s+id="automod-mode"\s+label="filter mode"\s+options=\{MODES\}\s+value=\{settings\.mode\}\s+onChange=\{\(mode\) => change\(\{ mode \}\)\}/);
+  assert.match(section, /const escalates = on && !censoring;/);
+  assert.match(section, /<DisabledGroup off=\{!escalates\}>/);
+  for (const id of ['automod-warns', 'automod-window', 'automod-length', 'automod-ban']) {
+    assert.match(section, new RegExp(`id="${id}"[\\s\\S]*?disabled=\\{!escalates\\}`), id);
+  }
+  assert.doesNotMatch(section, /\{censoring && </, 'nothing is added or removed when the mode flips');
+  assert.doesNotMatch(section, /<select\b/);
+});
+
+test('a censored echo still matches the line that was sent', async () => {
+  const { censoredAs } = await import('../src/infra/chat-wire.ts');
+  assert.ok(censoredAs('hello', 'hello'));
+  assert.ok(censoredAs('hello nigger bye', 'hello n*gg*r bye'));
+  assert.ok(censoredAs('N1GG3R', 'N*GG*R'));
+  assert.ok(censoredAs('nïggér', 'n*gg*r'));
+  assert.ok(censoredAs('ok brb', 'ok b*b'));
+  assert.ok(!censoredAs('hello', 'hellp'));
+  assert.ok(!censoredAs('hello', 'hell'));
+  assert.ok(!censoredAs('hi', 'hi there'));
+});
+
+test('the ack carries the censored text to the pending line', () => {
+  const atoms = src('infra/atoms/chat-atoms.ts');
+  const wire = src('infra/rt/wire.ts');
+  assert.match(wire, /type: 'ack';\s*rid: string;\s*id\?: string;\s*text\?: string;/);
+  assert.match(atoms, /this\.onAck\(key, answer\.id, typeof answer\.text === 'string' \? answer\.text : null\)/);
+  assert.match(atoms, /if \(censored !== null\) this\.censorPending\(at, censored\);/);
+  assert.match(atoms, /censoredAs\(p\.text, said\)/);
 });

@@ -264,8 +264,34 @@ struct Pattern {
     word: String,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Mode {
+    #[default]
+    Censor,
+    Block,
+}
+
+impl Mode {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Mode::Censor => "censor",
+            Mode::Block => "block",
+        }
+    }
+
+    pub(crate) fn of(raw: &str) -> Mode {
+        if raw == "block" {
+            Mode::Block
+        } else {
+            Mode::Censor
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Settings {
+    pub(crate) mode: Mode,
     pub(crate) warns_before_timeout: i32,
     pub(crate) window_minutes: i32,
     pub(crate) timeout_seconds: i32,
@@ -314,7 +340,24 @@ impl Matcher {
     }
 
     pub(crate) fn find(&self, text: &str) -> Option<Hit> {
-        let ac = self.ac.as_ref()?;
+        self.scan(text, false).into_iter().next()
+    }
+
+    pub(crate) fn find_all(&self, text: &str) -> Vec<Hit> {
+        self.scan(text, true)
+    }
+
+    pub(crate) fn censor(&self, text: &str) -> Option<String> {
+        let hits = self.find_all(text);
+        if hits.is_empty() {
+            return None;
+        }
+        Some(mask(text, &hits))
+    }
+
+    fn scan(&self, text: &str, all: bool) -> Vec<Hit> {
+        let mut out = Vec::new();
+        let Some(ac) = self.ac.as_ref() else { return out };
         let entries = collapse(text);
         let mut hay = String::with_capacity(entries.len());
         let mut at: Vec<u32> = Vec::with_capacity(entries.len());
@@ -330,12 +373,80 @@ impl Matcher {
             let span = &entries[from..to];
             for p in &self.groups[m.pattern().as_usize()] {
                 if let Some((start, end)) = accept(span, p) {
-                    return Some(Hit { word: p.word.clone(), start, end });
+                    out.push(Hit { word: p.word.clone(), start, end });
+                    if !all {
+                        return out;
+                    }
+                    break;
                 }
             }
         }
-        None
+        out
     }
+}
+
+fn l_alike(c: char) -> bool {
+    matches!(c, 'l' | 'ł' | 'ǀ' | 'ӏ')
+}
+
+fn is_vowel(src: char) -> bool {
+    if invisible(src) {
+        return false;
+    }
+    let mut vowel = false;
+    decompose_compatible(src, |d| {
+        if is_combining_mark(d) || invisible(d) {
+            return;
+        }
+        for l in d.to_lowercase() {
+            if is_combining_mark(l) || l_alike(l) {
+                continue;
+            }
+            fold(l, &mut |c, kind| {
+                if matches!(kind, Kind::Letter | Kind::Ambig) && matches!(c, 'a' | 'e' | 'i' | 'o' | 'u') {
+                    vowel = true;
+                }
+            });
+        }
+    });
+    vowel
+}
+
+pub(crate) fn mask(text: &str, hits: &[Hit]) -> String {
+    let mut spans: Vec<(usize, usize)> = hits.iter().map(|h| (h.start, h.end)).collect();
+    spans.sort_unstable();
+    let mut merged: Vec<(usize, usize)> = Vec::with_capacity(spans.len());
+    for (start, end) in spans {
+        match merged.last_mut() {
+            Some(last) if start <= last.1 => last.1 = last.1.max(end),
+            _ => merged.push((start, end)),
+        }
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    for (start, end) in merged {
+        out.push_str(&text[at..start]);
+        let span = &text[start..end];
+        if span.chars().any(is_vowel) {
+            let mut masked = false;
+            for c in span.chars() {
+                if masked && is_combining_mark(c) {
+                    continue;
+                }
+                masked = is_vowel(c);
+                out.push(if masked { '*' } else { c });
+            }
+        } else {
+            let n = span.chars().count();
+            for (i, c) in span.chars().enumerate() {
+                let keep = (n > 1 && i == 0) || (n > 2 && i == n - 1);
+                out.push(if keep { c } else { '*' });
+            }
+        }
+        at = end;
+    }
+    out.push_str(&text[at..]);
+    out
 }
 
 fn accept(span: &[Entry], p: &Pattern) -> Option<(usize, usize)> {
@@ -497,6 +608,57 @@ mod tests {
         let m = matcher(&[]);
         assert!(m.is_empty());
         assert!(m.find("anything").is_none());
+    }
+
+    fn censored(words: &[&str], text: &str) -> Option<String> {
+        matcher(words).censor(text)
+    }
+
+    #[test]
+    fn censor_stars_the_vowels_and_keeps_the_case() {
+        assert_eq!(censored(&["nigger"], "nigger").as_deref(), Some("n*gg*r"));
+        assert_eq!(censored(&["nigger"], "NIGGER").as_deref(), Some("N*GG*R"));
+        assert_eq!(censored(&["nigger"], "NiGgEr").as_deref(), Some("N*Gg*r"));
+        assert_eq!(censored(&["nigger"], "hello nigger bye").as_deref(), Some("hello n*gg*r bye"));
+        assert_eq!(censored(&["nigger"], "niiiigger").as_deref(), Some("n****gg*r"));
+        assert_eq!(censored(&["nigger"], "hello there"), None);
+    }
+
+    #[test]
+    fn censor_stars_leetspeak_and_look_alikes() {
+        let m = matcher(&["nigger"]);
+        assert_eq!(m.censor("n1gg3r").as_deref(), Some("n*gg*r"));
+        assert_eq!(m.censor("N!GG3R").as_deref(), Some("N*GG*R"));
+        assert_eq!(m.censor("yo n.i.g.g.e.r.").as_deref(), Some("yo n.*.g.g.*.r."));
+        assert_eq!(m.censor("n\u{00EF}gg\u{00E9}r").as_deref(), Some("n*gg*r"));
+        assert_eq!(m.censor("ni\u{0308}gge\u{0301}r").as_deref(), Some("n*gg*r"));
+        assert_eq!(m.censor("ｎｉｇｇｅｒ").as_deref(), Some("ｎ*ｇｇ*ｒ"));
+        assert_eq!(m.censor("n\u{0456}gg\u{0435}r").as_deref(), Some("n*gg*r"));
+        assert_eq!(censored(&["ass"], "@ss and 4$$").as_deref(), Some("*ss and *$$"));
+        assert_eq!(censored(&["kill yourself"], "just KILL YOURSELF now").as_deref(), Some("just K*LL Y**RS*LF now"));
+    }
+
+    #[test]
+    fn censor_stars_every_hit() {
+        let m = matcher(&["nigger", "ass"]);
+        assert_eq!(m.find_all("nigger ass n1gg3r").len(), 3);
+        assert_eq!(m.censor("nigger, my ass, N1GG3R!").as_deref(), Some("n*gg*r, my *ss, N*GG*R!"));
+    }
+
+    #[test]
+    fn censor_keeps_to_whole_words() {
+        let m = matcher(&["ass"]);
+        assert_eq!(m.censor("a classic class"), None);
+        assert_eq!(m.censor("class ass").as_deref(), Some("class *ss"));
+        assert_eq!(m.censor("a s s").as_deref(), Some("* s s"));
+    }
+
+    #[test]
+    fn censor_hides_the_inside_of_a_word_with_no_vowel() {
+        assert_eq!(censored(&["brb"], "ok brb").as_deref(), Some("ok b*b"));
+        assert_eq!(censored(&["shh"], "SHHHH").as_deref(), Some("S***H"));
+        assert_eq!(censored(&["fk"], "fk").as_deref(), Some("f*"));
+        assert_eq!(censored(&["zz"], "z").as_deref(), None);
     }
 
     #[test]

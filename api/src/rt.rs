@@ -190,6 +190,8 @@ pub(crate) enum RtOut<'a> {
         rid: &'a str,
         #[serde(skip_serializing_if = "Option::is_none")]
         id: Option<&'a str>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        text: Option<&'a str>,
     },
     Nack {
         rid: &'a str,
@@ -802,7 +804,7 @@ impl Conn {
                 self.answer(socket, &rid, answer).await?;
             }
             Ok(In::React { rid, topic, id, emoji, on }) => {
-                let answer = self.react(&topic, &id, &emoji, on).await.map(|()| None);
+                let answer = self.react(&topic, &id, &emoji, on).await.map(|()| chat::Said::default());
                 self.answer(socket, &rid, answer).await?;
             }
             Ok(In::Auth { ticket, nick, guest }) => self.auth(socket, &ticket, (nick, guest)).await?,
@@ -812,9 +814,9 @@ impl Conn {
         Ok(())
     }
 
-    async fn answer(&self, socket: &mut WebSocket, rid: &str, answer: Result<Option<String>, (&'static str, Option<u64>)>) -> Result<(), Broken> {
+    async fn answer(&self, socket: &mut WebSocket, rid: &str, answer: Result<chat::Said, (&'static str, Option<u64>)>) -> Result<(), Broken> {
         let sent = match &answer {
-            Ok(id) => send(socket, &RtOut::Ack { rid, id: id.as_deref() }).await,
+            Ok(said) => send(socket, &RtOut::Ack { rid, id: said.id.as_deref(), text: said.censored.as_deref() }).await,
             Err((error, wait)) => send(socket, &RtOut::Nack { rid, error, wait: *wait }).await,
         };
         sent.map_err(|_| ())
@@ -1057,7 +1059,7 @@ impl Conn {
         images: Vec<String>,
         (video, audio): (Option<String>, Option<String>),
         reply: Option<String>,
-    ) -> Result<Option<String>, (&'static str, Option<u64>)> {
+    ) -> Result<chat::Said, (&'static str, Option<u64>)> {
         let r = self.joined_room(topic)?;
         let (text, images, video, audio) = match chat::parse_say(text, image, images, video, audio) {
             Ok(Some(say)) => say,
@@ -1497,7 +1499,8 @@ mod tests {
         let refused = [Refusal { topic: "chat:x".into(), error: NO_SUCH_CHANNEL }];
         let subbed = serde_json::to_value(RtOut::Subbed { rev: 4, topics: vec!["chat:a".into()], refused: &refused, evicted: vec!["chat:b".into()] }).unwrap();
         assert_eq!(subbed, json!({"type":"subbed","rev":4,"topics":["chat:a"],"refused":[{"topic":"chat:x","error":"no such channel"}],"evicted":["chat:b"]}));
-        assert_eq!(serde_json::to_value(RtOut::Ack { rid: "r1", id: Some("1-0") }).unwrap(), json!({"type":"ack","rid":"r1","id":"1-0"}));
+        assert_eq!(serde_json::to_value(RtOut::Ack { rid: "r1", id: Some("1-0"), text: None }).unwrap(), json!({"type":"ack","rid":"r1","id":"1-0"}));
+        assert_eq!(serde_json::to_value(RtOut::Ack { rid: "r1", id: Some("1-0"), text: Some("n*gg*r") }).unwrap(), json!({"type":"ack","rid":"r1","id":"1-0","text":"n*gg*r"}));
         assert_eq!(serde_json::to_value(RtOut::Nack { rid: "r1", error: "slow down", wait: Some(900) }).unwrap(), json!({"type":"nack","rid":"r1","error":"slow down","wait":900}));
         assert_eq!(serde_json::to_value(RtOut::Behind).unwrap(), json!({"type":"behind"}));
         assert_eq!(serde_json::to_value(RtOut::Gap { topic: "chat:a", missed: None }).unwrap(), json!({"type":"gap","topic":"chat:a"}));

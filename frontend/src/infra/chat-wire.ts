@@ -41,3 +41,24 @@ export function fromWire<T extends WireLine>(line: T): T {
     source: sourceOf(line.source)
   };
 }
+const MARK = /\p{M}/u;
+
+export function censoredAs(sent: string, said: string): boolean {
+  if (sent === said) return true;
+  const a = [...sent];
+  const b = [...said];
+  let i = 0;
+  let j = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) {
+      i++;
+      j++;
+      continue;
+    }
+    if (b[j] !== '*') return false;
+    i++;
+    j++;
+    while (i < a.length && MARK.test(a[i]!)) i++;
+  }
+  return i === a.length && j === b.length;
+}
