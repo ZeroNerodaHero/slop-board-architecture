@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use axum::body::Bytes;
 use axum::extract::rejection::{BytesRejection, FailedToBufferBody};
-use axum::extract::{DefaultBodyLimit, OriginalUri, Path, RawQuery, State};
+use axum::extract::{DefaultBodyLimit, FromRequest, OriginalUri, Path, RawQuery, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -63,9 +63,12 @@ pub(crate) fn peaks_of(raw: Option<&str>) -> Result<Option<Peaks>, &'static str>
     Peaks::of(&levels).map(Some).ok_or(BAD_PEAKS)
 }
 
-async fn upload(State(s): State<AppState>, Me(me): Me, RawQuery(query): RawQuery, headers: HeaderMap, body: Result<Bytes, BytesRejection>) -> ApiResult {
+async fn upload(State(s): State<AppState>, Me(me): Me, RawQuery(query): RawQuery, headers: HeaderMap, req: Request) -> ApiResult {
     let me = me.ok_or_else(|| ApiError::new(StatusCode::UNAUTHORIZED, "log in to send a voice message"))?;
     let peaks = peaks_of(query.as_deref()).map_err(|why| ApiError::new(StatusCode::BAD_REQUEST, why))?;
+    let kind = crate::vpn::upload_kind(query.as_deref());
+    crate::vpn::upload(&s, me.id, &headers, kind, "chat audio upload").await?;
+    let body: Result<Bytes, BytesRejection> = Bytes::from_request(req, &s).await;
     let body = match body {
         Ok(body) => body,
         Err(BytesRejection::FailedToBufferBody(FailedToBufferBody::LengthLimitError(_))) => return Err(too_big()),
@@ -74,8 +77,8 @@ async fn upload(State(s): State<AppState>, Me(me): Me, RawQuery(query): RawQuery
     let ready = processed(&s, &me, body).await?;
     let ip = crate::ratelimit::forwarded_ip(&headers);
     let id: Uuid = match sqlx::query_scalar(
-        "INSERT INTO chat_audio (id, mime, bytes, duration_ms, created_by, sha256, uploader_ip, peaks)
-         VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7) RETURNING id",
+        "INSERT INTO chat_audio (id, mime, bytes, duration_ms, created_by, sha256, uploader_ip, peaks, intended_kind)
+         VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, $8) RETURNING id",
     )
     .bind(ready.mime)
     .bind(ready.audio.len() as i32)
@@ -84,6 +87,7 @@ async fn upload(State(s): State<AppState>, Me(me): Me, RawQuery(query): RawQuery
     .bind(media::sha256_hex(&ready.audio))
     .bind(ip.as_deref())
     .bind(peaks.as_ref().map(Peaks::kept))
+    .bind(kind)
     .fetch_one(&s.db)
     .await
     {

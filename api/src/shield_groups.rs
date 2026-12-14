@@ -1555,9 +1555,13 @@ async fn tell_channel(s: &AppState, server: &str, channel: &str, what: &str, dat
 
 async fn send_sealed(State(s): State<AppState>, Path((group, channel)): Path<(String, String)>, Me(me): Me, headers: HeaderMap, body: Result<Json<SealedBody>, JsonRejection>) -> Done {
     let who = me.as_ref().map(|m| m.id);
+    let ip = crate::auth::client_ip(&headers);
+    if let Some(id) = who {
+        crate::vpn::gate(&s, Some(id), &ip, crate::chat::VPN_GROUP_ROUTE, Some(&group)).await?;
+    }
     let sent = post_sealed(s.clone(), group, channel, me, body).await;
     if let (Ok(_), Some(id)) = (&sent, who) {
-        crate::ip_bans::seen(&s.db, &s.redis, id, &crate::auth::client_ip(&headers));
+        crate::ip_bans::seen(&s.db, &s.redis, id, &ip);
     }
     sent
 }

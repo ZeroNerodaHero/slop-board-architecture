@@ -18,6 +18,7 @@ import { rtPerfAnswer, rtPerfBegin, rtPerfMark, rtPerfSay } from '@/infra/rt/per
 import type { Release } from '@/infra/rt/refs';
 import { channelOf, chatTopicOf, HOLD_MS, restartDelay, type RtFrame, type Subbed } from '@/infra/rt/wire';
 import { store } from '@/infra/store';
+import { noticeVpn, VPN_WORDS } from '@/infra/vpn';
 import { censoredAs, fromWire, picturesOf } from '@/infra/chat-wire';
 import { ACCOUNTS_ONLY, type ChatMode, chatModeOf, type ChatStanding, FOLLOW_AGE, FOLLOWERS_ONLY, standingOf } from '@/infra/chat-standing';
 import type { ChatSourceLine } from '@/infra/chat-source';
@@ -190,6 +191,7 @@ type Wire = {
   messages?: ChatLine[];
   count?: number;
   error?: string;
+  code?: string;
   wait?: number;
   channel?: string;
   emoji?: string;
@@ -330,6 +332,7 @@ export class ChatRoom {
   readonly countAtom: PrimitiveAtom<number> = atom(0);
   readonly draftAtom: PrimitiveAtom<string> = atom('');
   readonly attach: Attachments = new Attachments(
+    () => (this.server ? 'group' : 'stream'),
     (text) => this.showNotice(text),
     () => this.seal?.sealing() ?? null
   );
@@ -862,6 +865,10 @@ export class ChatRoom {
         }
         const at = this.inFlight.findIndex((sent) => sent.key === key);
         const [lost] = at >= 0 ? this.inFlight.splice(at, 1) : [];
+        if (noticeVpn(answer)) {
+          this.keepForVpn(lost);
+          return;
+        }
         if (lost) this.restore(lost, answer.error);
         this.onError(answer.error, answer.wait, typeof this.me === 'string' ? this.me : null, false);
       });
@@ -940,7 +947,7 @@ export class ChatRoom {
       if (!store.get(this.draftAtom)) store.set(this.draftAtom, text);
       store.set(this.replyAtom, reply);
       this.attach.restore(taken);
-      this.showNotice(error);
+      if (error !== VPN_WORDS) this.showNotice(error);
     } finally {
       store.set(this.sendingAtom, false);
     }
@@ -1143,6 +1150,8 @@ export class ChatRoom {
       this.removeLine(msg.id, tagged);
     } else if (msg.type === 'embed' && typeof msg.id === 'string') {
       this.setEmbed(msg.id, linkEmbedOf(msg.embed), tagged);
+    } else if (msg.type === 'error' && noticeVpn(msg)) {
+      this.keepForVpn(this.inFlight.shift());
     } else if (msg.type === 'error' && msg.error && typeof msg.react === 'string') {
       this.showNotice(REACT_WORDS[msg.error] ?? msg.error);
     } else if (msg.type === 'error' && msg.error) {
@@ -1323,6 +1332,14 @@ export class ChatRoom {
       store.get(this.pendingAtom).map((line) => (line.id === key ? { ...line, pending: 'failed' as const } : line))
     );
     setTimeout(() => this.dropPending(key), FAILED_SHOWN_MS);
+  }
+
+  private keepForVpn(lost: ({ key: string; text: string; reply: ChatLine | null } & Attached) | undefined) {
+    if (!lost) return;
+    this.dropPending(lost.key);
+    if (lost.text && !store.get(this.draftAtom)) store.set(this.draftAtom, lost.text);
+    this.attach.restore(lost);
+    if (lost.reply && !store.get(this.replyAtom)) store.set(this.replyAtom, lost.reply);
   }
 
   private restore(lost: { key: string; text: string; reply: ChatLine | null } & Attached, error: string | null) {

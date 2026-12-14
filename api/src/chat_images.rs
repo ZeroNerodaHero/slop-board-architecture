@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use axum::body::Bytes;
 use axum::extract::rejection::{BytesRejection, FailedToBufferBody};
-use axum::extract::{DefaultBodyLimit, OriginalUri, Path, Query, RawQuery, State};
+use axum::extract::{DefaultBodyLimit, FromRequest, OriginalUri, Path, Query, RawQuery, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -37,8 +37,11 @@ pub(crate) fn routes() -> Router<AppState> {
         .layer(DefaultBodyLimit::max(MAX_SOURCE_BYTES.max(MAX_ANIMATED_BYTES)))
 }
 
-async fn upload(State(s): State<AppState>, Me(me): Me, headers: HeaderMap, body: Result<Bytes, BytesRejection>) -> ApiResult {
+async fn upload(State(s): State<AppState>, Me(me): Me, RawQuery(query): RawQuery, headers: HeaderMap, req: Request) -> ApiResult {
     let me = me.ok_or_else(|| ApiError::new(StatusCode::UNAUTHORIZED, "log in to send a picture"))?;
+    let kind = crate::vpn::upload_kind(query.as_deref());
+    crate::vpn::upload(&s, me.id, &headers, kind, "chat image upload").await?;
+    let body: Result<Bytes, BytesRejection> = Bytes::from_request(req, &s).await;
     let body = match body {
         Ok(body) => body,
         Err(BytesRejection::FailedToBufferBody(FailedToBufferBody::LengthLimitError(_))) => {
@@ -47,7 +50,7 @@ async fn upload(State(s): State<AppState>, Me(me): Me, headers: HeaderMap, body:
         Err(_) => return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad body")),
     };
     let stored = processed(&s, &me, body).await?;
-    let id = store(&s, &me, UploadKind::ChatImage, pictures::WEBP, &stored.bytes, crate::ratelimit::forwarded_ip(&headers).as_deref()).await?;
+    let id = store(&s, &me, UploadKind::ChatImage, pictures::WEBP, &stored.bytes, crate::ratelimit::forwarded_ip(&headers).as_deref(), kind).await?;
     let size = pictures::dimensions(&stored.bytes);
     Ok(Json(json!({ "id": id, "width": size.map(|(w, _)| w), "height": size.map(|(_, h)| h) })))
 }
@@ -101,16 +104,16 @@ fn too_big(animated: bool, len: usize) -> Result<(), ApiError> {
     }
 }
 
-pub(crate) async fn store(s: &AppState, me: &crate::auth::Account, kind: UploadKind, mime: &str, body: &[u8], ip: Option<&str>) -> Result<Uuid, ApiError> {
+pub(crate) async fn store(s: &AppState, me: &crate::auth::Account, kind: UploadKind, mime: &str, body: &[u8], ip: Option<&str>, intended: Option<&str>) -> Result<Uuid, ApiError> {
     let sha = media::sha256_hex(body);
     let passed = moderate::check(s, moderate::Upload { kind, who: Some(me.id), ip, mime, key: None, sha: Some(&sha) }, body).await?;
-    store_checked(s, me, mime, body, &sha, ip, passed).await
+    store_checked(s, me, mime, body, &sha, (ip, intended), passed).await
 }
 
-pub(crate) async fn store_checked(s: &AppState, me: &crate::auth::Account, mime: &str, body: &[u8], sha: &str, ip: Option<&str>, passed: moderate::Passed) -> Result<Uuid, ApiError> {
+pub(crate) async fn store_checked(s: &AppState, me: &crate::auth::Account, mime: &str, body: &[u8], sha: &str, (ip, intended): (Option<&str>, Option<&str>), passed: moderate::Passed) -> Result<Uuid, ApiError> {
     let size = pictures::dimensions(body).and_then(stored_size);
     let id: Uuid = match sqlx::query_scalar(
-        "INSERT INTO chat_images (id, mime, created_by, sha256, uploader_ip, nsfw, graphic, moderated, width, height) VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id",
+        "INSERT INTO chat_images (id, mime, created_by, sha256, uploader_ip, nsfw, graphic, moderated, width, height, intended_kind) VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id",
     )
     .bind(mime)
     .bind(me.id)
@@ -121,6 +124,7 @@ pub(crate) async fn store_checked(s: &AppState, me: &crate::auth::Account, mime:
     .bind(passed.checked)
     .bind(size.map(|(w, _)| w))
     .bind(size.map(|(_, h)| h))
+    .bind(intended)
     .fetch_one(&s.db)
     .await
     {

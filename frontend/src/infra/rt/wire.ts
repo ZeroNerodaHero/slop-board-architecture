@@ -41,6 +41,7 @@ export interface Nack {
   rid: string;
   error: string;
   wait?: number;
+  code?: string;
 }
 
 export type Answer = Ack | Nack;

@@ -682,6 +682,8 @@ enum Out<'a> {
     Error { error: &'a str },
     #[serde(rename = "error")]
     Slow { error: &'a str, wait: u64 },
+    #[serde(rename = "error")]
+    Coded { error: &'a str, code: &'a str },
     React(&'a React),
     Delete { id: &'a str },
     #[serde(rename = "delete")]
@@ -707,6 +709,10 @@ enum Out<'a> {
         wait: Option<u64>,
     },
 }
+
+pub(crate) const VPN_STREAM_ROUTE: &str = "stream chat";
+pub(crate) const VPN_GROUP_ROUTE: &str = "group chat";
+const VPN_FRAME: Out<'static> = Out::Coded { error: crate::vpn::WORDS, code: crate::vpn::CODE };
 
 fn slow(wait: Duration) -> Out<'static> {
     Out::Slow { error: SLOW_DOWN, wait: (wait.as_secs_f64() * 1000.0).ceil() as u64 }
@@ -750,6 +756,7 @@ pub async fn run(db: PgPool, redis_url: &str, port: u16) -> anyhow::Result<()> {
     let rooms = state.rooms.clone();
     let counts = state.redis.clone();
     tokio::spawn(rooms.clone().keep_counts(counts.clone()));
+    crate::vpn::start(state.db.clone(), redis_url);
     let router = router(state, limits);
 
     let addr: SocketAddr = crate::listen_on(port);
@@ -1195,6 +1202,7 @@ async fn handle(s: ChatState, name: String, server: Option<String>, ip: String, 
     let mut speaker = Speaker::of(who.as_ref(), &hello, &ip, test_room);
     let mut beat = Heartbeat::standard();
     let mut shutdown = s.shutdown.clone();
+    let mut vpn = crate::vpn::Once::default();
     loop {
         tokio::select! {
             event = rx.recv() => match event {
@@ -1291,6 +1299,11 @@ async fn handle(s: ChatState, name: String, server: Option<String>, ip: String, 
                     }
                 }
                 let Some(w) = who.as_ref() else { continue };
+                let route = if server.is_some() { VPN_GROUP_ROUTE } else { VPN_STREAM_ROUTE };
+                if vpn.check(&s, w.user_id, &ip, route, server.as_deref()).await.blocked() {
+                    let _ = send(&mut socket, &VPN_FRAME).await;
+                    continue;
+                }
                 if let Err(why) = accept(&s, &name, server.as_deref(), w, &text, &images, (video.as_deref(), audio.as_deref()), reply.as_deref()).await {
                     let _ = send(&mut socket, &why.frame()).await;
                     continue;
@@ -2339,6 +2352,7 @@ async fn handle_server(s: ChatState, server: String, ip: String, headers: Header
     let mut speaker = Speaker::of(who.as_ref(), &hello, &ip, test_room);
     let mut beat = Heartbeat::standard();
     let mut shutdown = s.shutdown.clone();
+    let mut vpn = crate::vpn::Once::default();
     loop {
         tokio::select! {
             tagged = rx.recv() => match tagged {
@@ -2470,6 +2484,10 @@ async fn handle_server(s: ChatState, server: String, ip: String, headers: Header
                             }
                         }
                         let Some(w) = who.as_ref() else { continue };
+                        if vpn.check(&s, w.user_id, &ip, VPN_GROUP_ROUTE, Some(&server)).await.blocked() {
+                            let _ = send(&mut socket, &VPN_FRAME).await;
+                            continue;
+                        }
                         let room = format!("{server}/{channel}");
                         if let Err(why) = accept(&s, &room, Some(&server), w, &text, &images, (video.as_deref(), audio.as_deref()), reply.as_deref()).await {
                             let _ = send(&mut socket, &why.frame()).await;
@@ -3488,6 +3506,7 @@ mod tests {
     fn a_refused_line_says_how_long() {
         assert_eq!(serde_json::to_string(&slow(Duration::from_micros(1_234_500))).unwrap(), r#"{"type":"error","error":"slow down","wait":1235}"#);
         assert_eq!(serde_json::to_string(&slow(Duration::from_secs(30))).unwrap(), r#"{"type":"error","error":"slow down","wait":30000}"#);
+        assert_eq!(serde_json::to_string(&VPN_FRAME).unwrap(), r#"{"type":"error","error":"turn off your vpn to post. you can still read.","code":"vpn"}"#);
     }
 
     #[test]
