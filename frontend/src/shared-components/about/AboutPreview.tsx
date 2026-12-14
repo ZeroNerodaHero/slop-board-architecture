@@ -321,7 +321,13 @@ export function AboutPreview({
   );
 
   return createPortal(
-    <div ref={root} id="about-preview-modal" onKeyDown={onKey} className={cn('fixed inset-0 flex justify-center', small ? 'items-stretch' : 'items-center p-4')}>
+    <div
+      ref={root}
+      id="about-preview-modal"
+      data-modal-layer=""
+      onKeyDown={onKey}
+      className={cn('fixed inset-0 flex justify-center', small ? 'items-stretch' : 'items-center p-4')}
+    >
       <div id="about-preview-backdrop" aria-hidden onClick={onClose} className="absolute inset-0 bg-black/60" />
       <section
         ref={box}

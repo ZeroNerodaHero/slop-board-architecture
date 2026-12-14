@@ -132,6 +132,7 @@ import { SealedMedia } from '@/shared-components/shield/SealedMedia';
 import { SealedPlaceholder } from '@/shared-components/shield/SealedPlaceholder';
 import { SealedRaw } from '@/shared-components/shield/SealedRaw';
 import { ShieldAsk, ShieldToggle } from '@/shared-components/shield/ShieldToggle';
+import { cantGrab } from '@/infra/modal-guard';
 
 const NO_IDS: ReadonlySet<number> = new Set();
 
@@ -487,7 +488,7 @@ function useSheet(active: boolean, onDismiss: () => void) {
 
   const grip: SheetGrip = {
     onPointerDown(e) {
-      if (e.button !== 0 || held.current || (e.target as Element).closest('button, input, textarea, a, [contenteditable="true"]')) return;
+      if (e.button !== 0 || held.current || cantGrab(e) || (e.target as Element).closest('button, input, textarea, a, [contenteditable="true"]')) return;
       e.currentTarget.setPointerCapture(e.pointerId);
       held.current = { id: e.pointerId, y: e.clientY, lastY: e.clientY, lastT: e.timeStamp, speed: 0 };
     },
@@ -1207,7 +1208,7 @@ export function FriendChat() {
 
   function press(e: ReactPointerEvent, kind: 'move' | 'resize', sx = 0, sy = 0) {
     const el = ref.current;
-    if (e.button !== 0 || stop.current || !el) return;
+    if (e.button !== 0 || stop.current || !el || cantGrab(e)) return;
     if ((e.target as Element).closest('button, input, textarea, a, [contenteditable="true"]')) return;
     e.preventDefault();
     const rect = el.getBoundingClientRect();
