@@ -3,7 +3,8 @@ import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import { clockOf } from '@/infra/chat-audio';
-import { type ChatVideo, type MediaGone, posterSrc, shownSrc, videoSrc, whyGone } from '@/infra/chat-video';
+import { type ChatVideo, posterSrc, shownSrc, videoSrc, whyGone } from '@/infra/chat-video';
+import { type GoneMark, goneNow, useMediaAccess } from '@/infra/media-access';
 import { sealedSensitive } from '@/infra/sealed-urls';
 import { FRAME_CLASS, frameOf, ratioOf, secondsOk } from '@/infra/chat-video-card';
 import { MEDIA_SIZED } from '@/infra/keyboard';
@@ -61,7 +62,9 @@ function useSeconds(video: ChatVideo, on: boolean): number | null {
 export function ChatVideoPlayer({ video, small = false }: { video: ChatVideo; small?: boolean }) {
   const flush = useMediaFlush();
   const openMedia = useOpenMedia();
-  const [gone, setGone] = useState<MediaGone | null>(null);
+  const access = useMediaAccess();
+  const [mark, setMark] = useState<GoneMark | null>(null);
+  const gone = goneNow(mark, access);
   const [sensitive, setSensitive] = useState<boolean | null>(() => (sealedSensitive(video.poster) || sealedSensitive(video.id) ? false : null));
   const [posterRatio, setPosterRatio] = useState<number | null>(null);
   const [host, setHost] = useState<HTMLElement | null>(null);
@@ -74,7 +77,7 @@ export function ChatVideoPlayer({ video, small = false }: { video: ChatVideo; sm
       void whyGone(posterSrc(video.poster)).then((why) => {
         if (!live || !why) return;
         if (why === 'sensitive') setSensitive(false);
-        else setGone(why);
+        else setMark({ why, access });
       });
     probe.addEventListener('error', onError, { once: true });
     probe.src = posterSrc(video.poster);
@@ -83,7 +86,7 @@ export function ChatVideoPlayer({ video, small = false }: { video: ChatVideo; sm
       probe.removeEventListener('error', onError);
       probe.src = '';
     };
-  }, [video.poster]);
+  }, [video.poster, access]);
   if (gone) return <MediaGoneNote why={gone} className={flush ? 'm-0 w-[220px] max-w-full justify-center py-3' : undefined} />;
   const poster = sensitive === null ? posterSrc(video.poster) : shownSrc(posterSrc(video.poster));
   const frame = cn('relative block max-w-full shrink-0 overflow-hidden bg-black', FRAME_CLASS[frameOf(ratio)], small && 'max-h-48', !flush && 'mt-1 rounded-card');

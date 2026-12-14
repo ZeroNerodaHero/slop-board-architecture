@@ -44,7 +44,8 @@ import { EQUES, showWelcomesAtom, type Welcome } from '@/infra/atoms/welcome-ato
 import { chatBlockOf, FOLLOW_AGE_MS } from '@/infra/chat-standing';
 import { trimBlankLines } from '@/infra/code-text';
 import { chatBlockState, type ComposerState, fieldDisabled, groupHoldState, READY, standingState } from '@/infra/composer-state';
-import { type MediaGone, pictureSrc, shownSrc, whyGone } from '@/infra/chat-video';
+import { pictureSrc, shownSrc, whyGone } from '@/infra/chat-video';
+import { type GoneMark, goneNow, useMediaAccess } from '@/infra/media-access';
 import { sealedSensitive } from '@/infra/sealed-urls';
 import { pictureKey } from '@/infra/media-gallery';
 import { Badge } from '@/shared-components/Badge';
@@ -271,13 +272,14 @@ export function ChatImages({ ids, small = false }: { ids: string[]; small?: bool
   const flush = useMediaFlush();
   const openMedia = useOpenMedia();
   const [view, setView] = useState<{ at: number; host: HTMLElement } | null>(null);
-  const [gone, setGone] = useState<Record<string, MediaGone>>({});
+  const access = useMediaAccess();
+  const [gone, setGone] = useState<Record<string, GoneMark>>({});
   const [sensitive, setSensitive] = useState<Record<string, boolean>>(() => Object.fromEntries(ids.filter(sealedSensitive).map((id) => [id, false])));
   const srcOf = (id: string) => (id in sensitive ? shownSrc(pictureSrc(id)) : pictureSrc(id));
   const failed = (id: string) =>
     void whyGone(srcOf(id)).then((w) => {
       if (w === 'sensitive') setSensitive((all) => (id in all ? all : { ...all, [id]: false }));
-      else if (w) setGone((all) => ({ ...all, [id]: w }));
+      else if (w) setGone((all) => ({ ...all, [id]: { why: w, access } }));
     });
   const open = (i: number, el: HTMLElement) => {
     const id = ids[i];
@@ -307,7 +309,7 @@ export function ChatImages({ ids, small = false }: { ids: string[]; small?: bool
         {ids.map((id, i) => {
           const wide = odd && i === ids.length - 1;
           const cell = cn('relative block w-full overflow-hidden', many && (wide ? 'col-span-2 aspect-[2/1]' : 'aspect-square'));
-          const why = gone[id];
+          const why = goneNow(gone[id], access);
           if (why) return <MediaGoneNote key={id} why={why} className={cn(cell, 'm-0 justify-center py-3', many && 'flex items-center')} />;
           if (sensitive[id] === false) {
             return (
@@ -350,7 +352,7 @@ export function ChatImages({ ids, small = false }: { ids: string[]; small?: bool
         <span key={r} className={cn('flex gap-1', many && (small ? 'h-16' : 'h-24'))}>
           {row.map((id, j) => {
             const i = r * first + j;
-            const why = gone[id];
+            const why = goneNow(gone[id], access);
             if (why) return <MediaGoneNote key={id} why={why} className={many ? 'min-w-0 flex-1 justify-center' : undefined} />;
             if (sensitive[id] === false) {
               return (
