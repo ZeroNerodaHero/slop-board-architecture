@@ -112,7 +112,7 @@ fn is_moderation(method: &Method, path: &str) -> bool {
     match rest {
         "" => method == Method::DELETE,
         "/join" | "/leave" => false,
-        "/shield/epochs" | "/shield/rotation/claim" | "/shield/wraps" | "/join-requests/mine" => false,
+        "/shield/epochs" | "/shield/rotation/claim" | "/shield/wraps" | "/join-requests/mine" | "/invites/share" => false,
         "/channels/{channel}/sealed" | "/channels/{channel}/sealed/{id}/react" => false,
         r if r.ends_with("/read") || r.ends_with("/mute") => false,
         r if r.starts_with("/voice/") => false,
@@ -488,6 +488,7 @@ mod tests {
         assert_eq!(api_rule(&post, "/api/groups/{group}/invites"), MODERATE);
         assert_eq!(api_rule(&get, "/api/groups/{group}/invites"), READ);
         assert_eq!(api_rule(&del, "/api/groups/{group}/invites/{code}"), MODERATE);
+        assert_eq!(api_rule(&post, "/api/groups/{group}/invites/share"), WRITE);
         assert_eq!(api_rule(&get, "/api/groups/join/{code}"), READ);
         assert_eq!(api_rule(&post, "/api/groups/join/{code}"), WRITE);
         assert_eq!(api_rule(&get, "/api/groups/{group}/join-requests"), READ);
