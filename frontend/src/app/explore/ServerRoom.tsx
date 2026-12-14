@@ -420,10 +420,12 @@ function HoverMenu({
   const menu = useRef<HTMLUListElement | null>(null);
   const closing = useRef<ReturnType<typeof setTimeout> | null>(null);
   const focusFirst = useRef(false);
+  const shownAt = useRef(0);
 
   const show = () => {
     if (closing.current) clearTimeout(closing.current);
     closing.current = null;
+    if (!open) shownAt.current = performance.now();
     setHost(plus.current?.closest<HTMLElement>('dialog:modal') ?? document.body);
     setOpen(true);
   };
@@ -498,7 +500,7 @@ function HoverMenu({
         }}
         onPointerLeave={hide}
         onClick={() => {
-          if (open) return close();
+          if (open && performance.now() - shownAt.current > 500) return close();
           focusFirst.current = true;
           show();
         }}
@@ -2921,6 +2923,9 @@ function NsfwTip() {
   );
 }
 
+const MEMBER_ACT =
+  'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-control border border-primaryStroke text-textTertiary transition-[color,border-color,transform] duration-100 hover:border-secondaryStroke hover:text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-primaryBlue active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100';
+
 function MembersSection({ server, room, me, run }: ManageProps & { me: string | null }) {
   const [handing, setHanding] = useState<string | null>(null);
   const members = room.roster ?? [];
@@ -2964,92 +2969,143 @@ function MembersSection({ server, room, me, run }: ManageProps & { me: string | 
           const removable = member.name !== me && (!member.owner || (room.owner && owners > 1));
           const handable = room.owner && !member.owner && member.name !== me;
           const quiet = timedOut(member);
-          const acts = handable || (removable && (room.perms.kick || room.perms.ban || (room.owner && member.owner)));
+          const kickable = room.perms.kick && removable;
+          const bannable = room.perms.ban && removable;
+          const unowned = room.owner && member.owner && removable;
+          const acts = kickable || bannable || unowned || handable;
+          const second = member.roles.length > 0 || offer.length > 0;
           return (
             <li
               key={member.name}
               data-member={member.name}
               data-owner={member.owner || undefined}
-              className="flex items-start gap-2 rounded-card border border-primaryStroke px-2 py-1.5"
+              className="flex flex-col gap-2 rounded-card border border-primaryStroke p-3"
             >
-              <Face name={member.name} version={member.avatar ?? null} className="h-8 w-8 shrink-0" />
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-semibold">{member.name}</span>
+              <div className="flex items-center gap-2">
+                <Face name={member.name} version={member.avatar ?? null} className="h-8 w-8 shrink-0" />
+                <div className="flex min-w-0 flex-1 items-center gap-2">
+                  <span className="truncate font-medium">{member.name}</span>
                   {member.owner && <OwnerMark name={ownerRoleOf(room)} words size={12} />}
-                  {member.roles.map((role) => (
-                    <span key={role.id} data-held={role.name} className="flex items-center text-xs" style={{ color: role.color }}>
-                      {role.name}
-                      {touch && reaches(room, permsOf(role.id)) && (
-                        <button
-                          type="button"
-                          className="ml-1 text-textTertiary hover:text-textPrimary"
-                          aria-label={`take ${role.name} from ${member.name}`}
-                          onClick={() => void run(() => api.takeRole(server, role.id, member.name))}
-                        >
-                          ×
-                        </button>
-                      )}
-                    </span>
-                  ))}
-                  <HoverMenu
-                    label={`give ${member.name} a role`}
-                    items={offer.map((role) => ({ key: role.id, label: role.name, color: role.color }))}
-                    onPick={(id) => void run(() => api.giveRole(server, id, member.name))}
-                    className="flex h-5 w-5 shrink-0 items-center justify-center rounded-control border border-transparent text-textTertiary hover:border-primaryStroke hover:text-textPrimary focus-visible:border-primaryBlue focus-visible:outline-none"
-                  >
-                    <RiAddLine aria-hidden size={14} />
-                  </HoverMenu>
                 </div>
                 {acts && (
-                  <div className="mt-1 flex flex-wrap items-center gap-2">
-                    {room.perms.kick && removable && (
-                      <button type="button" className="text-textTertiary" onClick={() => void run(() => api.kickMember(server, member.name))}>
-                        kick
-                      </button>
-                    )}
-                    {room.perms.kick &&
-                      removable &&
+                  <div data-acts className="flex shrink-0 items-center gap-1">
+                    {kickable &&
                       (quiet ? (
-                        <span data-timed-out className="flex items-center gap-2 text-decrease">
-                          timed out until {untilWords(member.timeout ?? 0)}
+                        <Tooltip content={`lift timeout · until ${untilWords(member.timeout ?? 0)}`}>
                           <button
                             id={`timeout-lift-${member.name}`}
                             type="button"
-                            className="text-textTertiary hover:text-textPrimary"
+                            data-timed-out
+                            aria-label={`lift ${member.name}'s timeout`}
+                            className={cn(MEMBER_ACT, 'border-decrease/50 text-decrease hover:border-decrease hover:text-decrease')}
                             onClick={() => void run(() => api.liftTimeout(server, member.name))}
                           >
-                            lift
+                            <RiTimerLine aria-hidden size={16} />
                           </button>
-                        </span>
+                        </Tooltip>
                       ) : (
-                        <HoverMenu
-                          label={`time ${member.name} out`}
-                          items={TIMEOUTS}
-                          onPick={(seconds) => void run(() => api.timeoutMember(server, member.name, Number(seconds)))}
-                          className="text-textTertiary hover:text-textPrimary focus-visible:text-primaryBlue focus-visible:outline-none"
-                        >
-                          time out
-                        </HoverMenu>
+                        <Tooltip content="time out">
+                          <HoverMenu
+                            label={`time ${member.name} out`}
+                            items={TIMEOUTS}
+                            onPick={(seconds) => void run(() => api.timeoutMember(server, member.name, Number(seconds)))}
+                            className={MEMBER_ACT}
+                          >
+                            <RiTimerLine aria-hidden size={16} />
+                          </HoverMenu>
+                        </Tooltip>
                       ))}
-                    {room.perms.ban && removable && (
-                      <button type="button" className="text-decrease" onClick={() => void run(() => api.banMember(server, member.name, ''))}>
-                        ban
-                      </button>
+                    {kickable && (
+                      <Tooltip content="kick">
+                        <button
+                          type="button"
+                          aria-label={`kick ${member.name}`}
+                          className={MEMBER_ACT}
+                          onClick={() => void run(() => api.kickMember(server, member.name))}
+                        >
+                          <RiLogoutBoxRLine aria-hidden size={16} />
+                        </button>
+                      </Tooltip>
                     )}
-                    {room.owner && member.owner && removable && (
-                      <button type="button" className="text-textTertiary" onClick={() => void run(() => api.revokeOwner(server, member.name))}>
-                        remove owner
-                      </button>
+                    {bannable && (
+                      <Tooltip content="ban">
+                        <button
+                          type="button"
+                          aria-label={`ban ${member.name}`}
+                          className={cn(MEMBER_ACT, 'text-decrease hover:border-decrease hover:text-decrease')}
+                          onClick={() => void run(() => api.banMember(server, member.name, ''))}
+                        >
+                          <RiForbidLine aria-hidden size={16} />
+                        </button>
+                      </Tooltip>
+                    )}
+                    {unowned && (
+                      <Tooltip content="remove owner">
+                        <button
+                          type="button"
+                          aria-label={`remove ${member.name} as owner`}
+                          className={MEMBER_ACT}
+                          onClick={() => void run(() => api.revokeOwner(server, member.name))}
+                        >
+                          <RiUserUnfollowLine aria-hidden size={16} />
+                        </button>
+                      </Tooltip>
                     )}
                     {handable && (
-                      <button id={`transfer-owner-${member.name}`} type="button" className="text-textTertiary" onClick={() => setHanding(member.name)}>
-                        transfer ownership
-                      </button>
+                      <Tooltip content="transfer ownership">
+                        <button
+                          id={`transfer-owner-${member.name}`}
+                          type="button"
+                          aria-label={`transfer ownership to ${member.name}`}
+                          className={MEMBER_ACT}
+                          onClick={() => setHanding(member.name)}
+                        >
+                          <RiVipCrownLine aria-hidden size={16} />
+                        </button>
+                      </Tooltip>
                     )}
                   </div>
                 )}
               </div>
+              {second && (
+                <div data-roles className="flex flex-wrap items-center gap-1.5 pl-10">
+                  {member.roles.map((role) => (
+                    <span
+                      key={role.id}
+                      data-held={role.name}
+                      className="inline-flex h-6 max-w-full items-center gap-1.5 rounded-control border border-primaryStroke px-2 text-xs font-medium text-textPrimary"
+                    >
+                      {role.color && <span aria-hidden className="h-2 w-2 shrink-0 rounded-cell" style={{ backgroundColor: role.color }} />}
+                      <span className="truncate">{role.name}</span>
+                      {touch && reaches(room, permsOf(role.id)) && (
+                        <Tooltip content="remove role">
+                          <button
+                            type="button"
+                            data-icon14
+                            className="-mr-1 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-control text-textTertiary transition-[color,transform] duration-100 hover:text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-primaryBlue active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
+                            aria-label={`take ${role.name} from ${member.name}`}
+                            onClick={() => void run(() => api.takeRole(server, role.id, member.name))}
+                          >
+                            <RiCloseLine aria-hidden size={12} />
+                          </button>
+                        </Tooltip>
+                      )}
+                    </span>
+                  ))}
+                  {offer.length > 0 && (
+                    <Tooltip content="add role">
+                      <HoverMenu
+                        label={`give ${member.name} a role`}
+                        items={offer.map((role) => ({ key: role.id, label: role.name, color: role.color }))}
+                        onPick={(id) => void run(() => api.giveRole(server, id, member.name))}
+                        className={cn(MEMBER_ACT, 'h-6 w-6')}
+                      >
+                        <RiAddLine aria-hidden size={14} />
+                      </HoverMenu>
+                    </Tooltip>
+                  )}
+                </div>
+              )}
             </li>
           );
         })}
