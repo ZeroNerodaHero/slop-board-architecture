@@ -160,6 +160,7 @@ export const MD_MAX = 10_000;
 export const ITEMS_MAX = 12;
 export const LINK_MAX = 500;
 export const DAY_MAX = 500;
+export const DAY_INPUT_MAX = 40;
 
 export const GRID_PRESET_NAMES = Object.keys(GRID_PRESETS) as GridPreset[];
 
@@ -332,9 +333,9 @@ export function startRows(kind: BlockKind, cols: number): number {
 
 export const GROWS: ReadonlySet<BlockKind> = new Set(['text', 'quote', 'panel', 'schedule']);
 
-function textRows(b: Pick<AboutBlock, 'kind' | 'title' | 'md'>, w: number, cols: number): number {
+function textRows(b: Pick<AboutBlock, 'kind' | 'title' | 'md' | 'days'>, w: number, cols: number): number {
   const per = Math.max(8, Math.floor((w * CHARS_PER_CELL * LEGACY_COLS) / cols));
-  let lines = ((b.kind === 'panel' || b.kind === 'schedule') && b.title.trim() ? 1 : 0) + (b.kind === 'schedule' ? 1 : 0);
+  let lines = ((b.kind === 'panel' || b.kind === 'schedule') && b.title.trim() ? 1 : 0) + (b.kind === 'schedule' ? 1 + dayLines(b).length : 0);
   for (const l of b.md.split(/\r\n|\r|\n/)) {
     const n = [...l.trim()].length;
     if (n > 0) lines += Math.ceil(n / per);
@@ -343,7 +344,7 @@ function textRows(b: Pick<AboutBlock, 'kind' | 'title' | 'md'>, w: number, cols:
   return Math.floor(((lines * 20 + 28) * cols + unit - 1) / unit);
 }
 
-export function rowsFor(b: Pick<AboutBlock, 'kind' | 'title' | 'md'>, w: number, cols: number): number {
+export function rowsFor(b: Pick<AboutBlock, 'kind' | 'title' | 'md' | 'days'>, w: number, cols: number): number {
   const d = defaultRows(b.kind);
   return GROWS.has(b.kind) ? Math.min(hMax(cols), Math.max(d, textRows(b, w, cols))) : d;
 }
@@ -739,16 +740,26 @@ export function dayStep(at: number, key: string): number | null {
   return null;
 }
 
-export type DayShows = 'day' | 'shared' | 'none';
+export interface DayLine {
+  day: number;
+  word: (typeof WEEKDAYS)[number];
+  text: string;
+}
 
-export function dayShows(notes: readonly string[], day: number, md: string): DayShows {
-  if (notes[day]?.trim()) return 'day';
-  return md.trim() ? 'shared' : 'none';
+export function dayLines(b: Pick<AboutBlock, 'days'>): DayLine[] {
+  return WEEKDAYS.flatMap((word, day) => {
+    const text = (b.days?.[day] ?? '').replace(/\s+/g, ' ').trim();
+    return text ? [{ day, word, text }] : [];
+  });
+}
+
+export function dayInput(text: string): string {
+  return capText(text.replace(/\t/g, ' '), DAY_MAX);
 }
 
 export function withDay(b: Pick<AboutBlock, 'days'>, at: number, text: string): string[] {
   const notes = dayNotes(b);
-  notes[at] = capLines(text, DAY_MAX);
+  notes[at] = dayInput(text);
   return notes.some((n) => n.trim() !== '') ? notes : [];
 }
 

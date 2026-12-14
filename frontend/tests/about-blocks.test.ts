@@ -80,7 +80,9 @@ import {
   hasNotes,
   todayIndex,
   withDay,
-  dayShows,
+  dayLines,
+  dayInput,
+  DAY_INPUT_MAX,
   grown,
   reach
 } from '../src/infra/about-blocks.ts';
@@ -759,10 +761,10 @@ test('old schedule blocks have no day descriptions and stay that way', () => {
 test('editing a day keeps the rest and caps the length', () => {
   const b = blankBlock('schedule');
   const one = withDay(b, 2, 'just chatting\r\nlate\tnight');
-  assert.deepEqual(one, ['', '', 'just chatting\nlate night', '', '', '', '']);
+  assert.deepEqual(one, ['', '', 'just chatting late night', '', '', '', '']);
   const two = withDay({ days: one }, 5, 'x'.repeat(900));
   assert.equal(DAY_MAX, 500);
-  assert.equal(two[2], 'just chatting\nlate night');
+  assert.equal(two[2], 'just chatting late night');
   assert.equal(two[5]?.length, DAY_MAX);
   assert.deepEqual(withDay({ days: one }, 2, ''), []);
 });
@@ -834,15 +836,53 @@ test('phones render the same grid as desktop, scaled to fit', () => {
     assert.doesNotMatch(aboutSrc(f), /phone=\{|pcols=|about-view|PHONE_PRESETS/, f);
 });
 
-test('a schedule day is the whole body and falls back to the old shared text', () => {
-  const notes = ['gaming', '', '', '', '', '', ''];
-  assert.equal(dayShows(notes, 0, 'old text'), 'day');
-  assert.equal(dayShows(notes, 1, 'old text'), 'shared');
-  assert.equal(dayShows(notes, 1, '  '), 'none');
-  assert.equal(dayShows(['  ', '', '', '', '', '', ''], 0, ''), 'none');
+test('a schedule lists every described day in order, one line each', () => {
+  assert.deepEqual(dayLines({}), []);
+  assert.deepEqual(dayLines({ days: ['  ', '', '', '', '', '', ''] }), []);
+  assert.deepEqual(dayLines({ days: ['', 'just  chatting\nlate', '', '', '', '', ' art '] }), [
+    { day: 1, word: 'tu', text: 'just chatting late' },
+    { day: 6, word: 'su', text: 'art' }
+  ]);
+  assert.deepEqual(
+    dayLines({ days: ['a', 'b'] }).map((l) => l.word),
+    ['mo', 'tu']
+  );
+});
+
+test('a day description input is one line and keeps old long text', () => {
+  assert.equal(DAY_INPUT_MAX, 40);
+  assert.equal(dayInput('a\nb\r\nc\td'), 'a b c d');
+  assert.equal(dayInput('x'.repeat(120)).length, 120);
+  assert.equal(dayInput('x'.repeat(900)).length, DAY_MAX);
+  const fields = aboutSrc('DayFields.tsx');
+  assert.match(fields, /id=\{`about-day-desc-\$\{word\}`\}/);
+  assert.match(fields, /maxLength=\{DAY_INPUT_MAX\}/);
+  assert.match(fields, /placeholder="description"/);
+  assert.match(fields, /aria-label=\{`\$\{word\} description`\}/);
+  assert.match(fields, /<label htmlFor=\{id\}/);
+  assert.match(fields, /dim && 'opacity-40'/);
+  assert.match(fields, /useWeekdays\(name\)/);
+  assert.doesNotMatch(fields, /\btitle=|shadow|ring-|z-\d|zIndex|<select|^\s*\/\/|\{\/\*/m);
+  assert.match(aboutSrc('BlockTools.tsx'), /\{schedule && <DayFields b=\{b\} name=\{name\} onPatch=\{onPatch\} \/>\}/);
+});
+
+test('schedule chips are pressed buttons that light their line, never tabs', () => {
   const view = aboutSrc('BlockView.tsx');
-  assert.doesNotMatch(view, /<ul aria-label="days streamed/);
-  assert.doesNotMatch(aboutSrc('BlockTools.tsx'), /about-set-day/);
+  const schedule = /export function DayChips[\s\S]*?\nfunction Player/.exec(view)?.[0] ?? '';
+  assert.doesNotMatch(schedule, /role="tab|tabpanel|aria-selected|withDay|DAY_MAX/);
+  assert.match(schedule, /role="group" data-days=""/);
+  assert.match(schedule, /aria-pressed=\{picked\}/);
+  assert.match(schedule, /aria-describedby=\{lined\.has\(i\) \? `\$\{id\}-line-\$\{d\}` : undefined\}/);
+  assert.match(schedule, /lit=\{\(d\) => d === day \|\| d === hot\}/);
+  assert.match(schedule, /onChange=\{\(md\) => ink\.onPatch\(\{ md \}\)\}/);
+  assert.match(schedule, /min-h-0 list-none flex-col flex-wrap overflow-hidden/);
+});
+
+test('described days grow a schedule block by one line each', () => {
+  const plain = blankBlock('schedule', { title: 'when', md: 'see you' });
+  const busy = { ...plain, days: ['a', 'b', 'c', 'd', 'e', 'f', 'g'] };
+  assert.deepEqual([rowsFor(busy, 4, L), rowsFor(plain, 4, L)], [4, 3]);
+  assert.equal(rowsFor({ ...plain, days: [' ', '', '', '', '', '', ''] }, 4, L), rowsFor(plain, 4, L));
 });
 
 test('resize grows from every edge and corner within the grid', () => {
