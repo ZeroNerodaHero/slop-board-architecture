@@ -1,15 +1,14 @@
 import { useAtomValue } from 'jotai';
 import { useEffect } from 'react';
 
-import { askUnlockOnOpen, forgetUnlockAsk, passkeyLoginOnAtom, shieldStateAtom } from '@/infra/atoms/shield-state';
+import { askUnlockOnOpen, forgetUnlockAsk, shieldStateAtom } from '@/infra/atoms/shield-state';
 
 export function useUnlockOnOpen(chat: string | null) {
   const state = useAtomValue(shieldStateAtom);
-  const on = useAtomValue(passkeyLoginOnAtom);
 
   useEffect(() => {
-    if (chat && on) askUnlockOnOpen(chat);
-  }, [chat, state, on]);
+    if (chat) askUnlockOnOpen(chat);
+  }, [chat, state]);
 
   useEffect(() => {
     if (!chat) return;

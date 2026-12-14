@@ -28,7 +28,6 @@ async function open(browser, viewport, mobile, size, locked) {
   await context.addInitScript((size) => {
     delete window.SharedWorker;
     delete window.RTCPeerConnection;
-    sessionStorage.setItem('shield:sheet-auto', '00000000-0000-0000-0000-000000000001');
     if (sessionStorage.getItem('seeded')) return;
     sessionStorage.setItem('seeded', '1');
     localStorage.clear();

@@ -32,7 +32,6 @@ import { ProviderIcon, providerBrandStyle } from '@/shared-components/OAuthButto
 import { FaceIdHero } from '@/shared-components/shield/FaceIdHero';
 import { PasskeyUnsupported } from '@/shared-components/shield/PasskeyUnsupported';
 import { AccountGate } from '@/shared-components/user-modal/AccountGate';
-import { LoginPasskeys } from '@/shared-components/user-modal/LoginPasskeys';
 import { ShieldSettingsSection } from '@/shared-components/shield/ShieldSettingsSection';
 import { OAUTH_MARK_WORDS } from '@/shared-components/OAuthMark';
 import { SaveTip } from '@/shared-components/SaveTip';
@@ -190,8 +189,6 @@ function LoggedIn({ me }: { me: string }) {
           <Status id="sec-status" text={status} quiet />
         </form>
       </Block>
-
-      <LoginPasskeys />
 
       <LinkedLogins />
 

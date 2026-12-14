@@ -142,7 +142,6 @@ dependencies = [
  "libc",
  "libwebp-sys",
  "log",
- "p256",
  "rand 0.8.8",
  "redis",
  "reqwest",

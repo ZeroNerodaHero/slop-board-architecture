@@ -18,6 +18,8 @@ it the answer is `429` with `Retry-After` (seconds) and `{"error": "...", "retry
 - **Off switch.** `RATE_LIMITS=off` in `.env` turns the route limits off (load tests, seeding).
   `scripts/seed.sh` and `scripts/dummy-groups.sh` also clear `rl:route:*`.
 - **Redis down.** Route limits let the request through and log a warning.
+- **Login passkeys.** `/api/login/passkey*` and `/api/passkeys*` were removed (`shield.md`);
+  login is a password or OAuth only, so they have no limits here.
 
 Expected usage is an estimate from reading the code and frontend (poll intervals, per page
 load, per action), not a measurement.
