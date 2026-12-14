@@ -1,11 +1,11 @@
-import { RiCheckLine, RiFileCopyLine, RiShieldUserLine, RiUserAddLine } from '@remixicon/react';
+import { RiCheckLine, RiFileCopyLine, RiGithubFill, RiShieldUserLine, RiUserAddLine } from '@remixicon/react';
 import { type FormEvent, useCallback, useEffect, useState } from 'react';
 
 import { type AccountList, type AccountRow, addAccount, ApiError, type Level, LEVELS, listAccounts, removeAccount, resetAccount, setLevels } from './api';
 import { cn } from './cn';
 import { ago } from './Search';
 import { ICON_BUTTON } from './theme';
-import { Button, Chip, ConfirmDialog, FIELD, Modal, Notice, Segmented, Tooltip } from './ui';
+import { Avatar, Button, Chip, ConfirmDialog, FIELD, Modal, Notice, Segmented, Tooltip } from './ui';
 
 export const AccountsIcon = RiShieldUserLine;
 
@@ -212,6 +212,39 @@ function Table({
               <td className={cn(TD, 'text-right text-textTertiary')}>none</td>
             </tr>
           ))}
+          {(list.github ?? []).map((g) => {
+            const name = g.login ?? String(g.id);
+            return (
+              <tr key={`github-${g.id}`} data-github-id={g.id} className="account-github border-b border-primaryStroke last:border-b-0">
+                <td className={TD}>
+                  <span className="flex items-center gap-2">
+                    <Avatar name={name} src={g.avatar_url} size={24} />
+                    <Tooltip content={`github id ${g.id}`}>
+                      <span tabIndex={0} className="account-github-login truncate font-semibold">
+                        {g.login ? `@${g.login}` : name}
+                      </span>
+                    </Tooltip>
+                    <Tooltip content="signs in with github">
+                      <span tabIndex={0} aria-label="github" className="inline-flex">
+                        <Chip tone="blue">
+                          <RiGithubFill aria-hidden size={14} />
+                        </Chip>
+                      </span>
+                    </Tooltip>
+                  </span>
+                </td>
+                <td className={TD}>
+                  <Chip>{g.admin}</Chip>
+                </td>
+                <td className={TD}>
+                  <Chip>{g.stats}</Chip>
+                </td>
+                <td className={cn(TD, 'text-textTertiary max-md:hidden')}>from .env</td>
+                <td className={cn(TD, 'whitespace-nowrap text-textSecondary max-md:hidden')}>{g.last_login_at ? <When at={g.last_login_at} /> : <span className="text-textTertiary">never</span>}</td>
+                <td className={cn(TD, 'whitespace-nowrap text-right text-textTertiary')}>managed in env</td>
+              </tr>
+            );
+          })}
           {list.rows.map((r) => {
             const gone = r.revoked_at !== null;
             const me = r.id === list.me;
