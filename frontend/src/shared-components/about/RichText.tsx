@@ -1,17 +1,15 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
-import { boldHeads, htmlToMarkdown, httpUrl, markdownToHtml, MD_MAX } from '@/infra/about-blocks';
+import { boldHeads, htmlToMarkdown, httpUrl, levelSize, markdownToHtml, MD_MAX, SPANS_MAX } from '@/infra/about-blocks';
 import { cn } from '@/utils/cn';
 
-import { toolState, type ToolState } from './format';
+import { applySize, type Kit, NO_TOOLS, SIZE_EVENT, sizedCount, steppedSize, type Tool, toolState, type ToolState } from './format';
 import { FormatTools, useLinkEdit } from './FormatTools';
+import { SIZED } from './HtmlView';
 
-export const RICH =
-  'about-md flex flex-col gap-1.5 text-sm leading-relaxed text-textSecondary outline-none [overflow-wrap:anywhere] [&_a]:text-primaryBlue [&_b]:font-bold [&_b]:text-textPrimary [&_blockquote]:border-l-2 [&_blockquote]:border-primaryStroke [&_blockquote]:pl-3 [&_em]:italic [&_h2]:text-base [&_h2]:font-bold [&_h2]:text-textPrimary [&_h3]:text-sm [&_h3]:font-bold [&_h3]:text-textPrimary [&_i]:italic [&_ol]:list-decimal [&_ol]:pl-5 [&_s]:line-through [&_strong]:font-bold [&_strong]:text-textPrimary [&_u]:underline [&_ul]:list-disc [&_ul]:pl-5';
+export const RICH = `about-md flex flex-col gap-1.5 text-sm leading-relaxed text-textSecondary outline-none [overflow-wrap:anywhere] [&_a]:text-primaryBlue [&_b]:font-bold [&_b]:text-textPrimary [&_blockquote]:border-l-2 [&_blockquote]:border-primaryStroke [&_blockquote]:pl-3 [&_em]:italic [&_h2]:text-base [&_h2]:font-bold [&_h2]:text-textPrimary [&_h3]:text-sm [&_h3]:font-bold [&_h3]:text-textPrimary [&_i]:italic [&_ol]:list-decimal [&_ol]:pl-5 [&_s]:line-through [&_strike]:line-through [&_strong]:font-bold [&_strong]:text-textPrimary [&_u]:underline [&_ul]:list-disc [&_ul]:pl-5 ${SIZED}`;
 
 export const EMPTY_HINT = 'data-[empty]:before:pointer-events-none data-[empty]:before:opacity-50 data-[empty]:before:content-[attr(data-placeholder)]';
-
-const NONE: ToolState = { bold: false, italic: false, list: false, link: false };
 
 const LINE_MARKS: readonly [string, string, string?][] = [
   ['### ', 'formatBlock', '<h3>'],
@@ -20,11 +18,13 @@ const LINE_MARKS: readonly [string, string, string?][] = [
   ['1. ', 'insertOrderedList']
 ];
 
-const INLINE_MARKS: readonly [RegExp, (m: RegExpExecArray) => HTMLElement | null][] = [
-  [/\*\*([^*\n]+)\*\*$/, (m) => wrapped('b', m[1] ?? '')],
-  [/(?<![*\w])\*([^*\s][^*\n]*)\*$/, (m) => wrapped('i', m[1] ?? '')],
-  [/(?<![_\w])_([^_\s][^_\n]*)_$/, (m) => wrapped('i', m[1] ?? '')],
+const INLINE_MARKS: readonly [Tool, RegExp, (m: RegExpExecArray) => HTMLElement | null][] = [
+  ['bold', /\*\*([^*\n]+)\*\*$/, (m) => wrapped('b', m[1] ?? '')],
+  ['italic', /(?<![*\w])\*([^*\s][^*\n]*)\*$/, (m) => wrapped('i', m[1] ?? '')],
+  ['italic', /(?<![_\w])_([^_\s][^_\n]*)_$/, (m) => wrapped('i', m[1] ?? '')],
+  ['strike', /~~([^~\n]+)~~$/, (m) => wrapped('s', m[1] ?? '')],
   [
+    'link',
     /\[([^\]\n]+)\]\(([^)\s]+)\)$/,
     (m) => {
       const href = httpUrl(m[2] ?? '');
@@ -35,6 +35,9 @@ const INLINE_MARKS: readonly [RegExp, (m: RegExpExecArray) => HTMLElement | null
     }
   ]
 ];
+
+const KIT_MARKS: Record<Kit, ReadonlySet<Tool>> = { full: new Set(['bold', 'italic', 'link']), marks: new Set(['bold', 'italic', 'strike']) };
+const KIT_KEYS: Record<Kit, string> = { full: '*_)', marks: '*_~' };
 
 function wrapped(tag: string, text: string): HTMLElement {
   const el = document.createElement(tag);
@@ -68,12 +71,13 @@ function lineShortcut(root: HTMLElement): boolean {
   return true;
 }
 
-function inlineShortcut(boldOnly: boolean): boolean {
+function inlineShortcut(kit: Kit): boolean {
   const at = caretText();
   if (!at) return false;
   const [node, offset] = at;
   const before = node.data.slice(0, offset);
-  for (const [re, make] of boldOnly ? INLINE_MARKS.slice(0, 1) : INLINE_MARKS) {
+  for (const [tool, re, make] of INLINE_MARKS) {
+    if (!KIT_MARKS[kit].has(tool)) continue;
     const m = re.exec(before);
     if (!m) continue;
     const el = make(m);
@@ -92,21 +96,17 @@ function inlineShortcut(boldOnly: boolean): boolean {
   return false;
 }
 
+function resize(root: HTMLElement, level: number): boolean {
+  const before = root.innerHTML;
+  if (!applySize(root, levelSize(level))) return false;
+  if (sizedCount(root) <= SPANS_MAX && htmlToMarkdown(root.innerHTML).length <= MD_MAX) return true;
+  root.innerHTML = before;
+  return false;
+}
+
 type Spot = { x: number; y: number; min: number; max: number };
 
-function FormatBar({
-  spot,
-  state,
-  link,
-  onChange,
-  boldOnly
-}: {
-  spot: Spot;
-  state: ToolState;
-  link: ReturnType<typeof useLinkEdit>;
-  onChange: () => void;
-  boldOnly: boolean;
-}) {
+function FormatBar({ spot, state, link, onChange, kit }: { spot: Spot; state: ToolState; link: ReturnType<typeof useLinkEdit>; onChange: () => void; kit: Kit }) {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = ref.current;
@@ -125,7 +125,7 @@ function FormatBar({
       aria-label="format"
       className="pointer-events-auto fixed inset-auto m-0 flex items-center rounded-control border border-secondaryStroke bg-background p-[3px] text-textPrimary"
     >
-      <FormatTools state={state} big={false} link={link} onChange={onChange} boldOnly={boldOnly} />
+      <FormatTools state={state} big={false} link={link} onChange={onChange} kit={kit} />
     </div>
   );
 }
@@ -139,7 +139,7 @@ export function RichText({
   bar,
   onChange,
   className,
-  boldOnly = false
+  kit = 'full'
 }: {
   id: string;
   md: string;
@@ -149,12 +149,12 @@ export function RichText({
   bar: boolean;
   onChange: (md: string) => void;
   className?: string;
-  boldOnly?: boolean;
+  kit?: Kit;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const last = useRef<string | null>(null);
   const [spot, setSpot] = useState<Spot | null>(null);
-  const [state, setState] = useState<ToolState>(NONE);
+  const [state, setState] = useState<ToolState>(NO_TOOLS);
   const emit = () => {
     const el = ref.current;
     if (!el) return;
@@ -169,8 +169,8 @@ export function RichText({
     const el = ref.current;
     if (!el || last.current === md) return;
     last.current = md;
-    el.innerHTML = markdownToHtml(boldOnly ? boldHeads(md) : md);
-  }, [md, boldOnly]);
+    el.innerHTML = markdownToHtml(kit === 'marks' ? boldHeads(md) : md);
+  }, [md, kit]);
 
   useEffect(() => {
     const el = ref.current;
@@ -188,6 +188,16 @@ export function RichText({
   }, [editable]);
 
   useEffect(() => {
+    const el = ref.current;
+    if (!el || !editable || kit !== 'marks') return;
+    const size = (e: Event) => {
+      if (e instanceof CustomEvent && typeof e.detail === 'number' && resize(el, e.detail)) emit();
+    };
+    el.addEventListener(SIZE_EVENT, size);
+    return () => el.removeEventListener(SIZE_EVENT, size);
+  });
+
+  useEffect(() => {
     if (!editable) return;
     const track = () => {
       const el = ref.current;
@@ -195,7 +205,7 @@ export function RichText({
       if (document.activeElement?.closest('#about-format-bar')) return;
       const s = window.getSelection();
       const inside = s && s.rangeCount > 0 && el.contains(s.anchorNode);
-      setState(inside ? toolState() : NONE);
+      setState(inside ? toolState() : NO_TOOLS);
       if (!bar || !inside || s.isCollapsed) {
         setSpot(null);
         return;
@@ -221,12 +231,12 @@ export function RichText({
         contentEditable={editable || undefined}
         suppressContentEditableWarning
         data-placeholder={placeholder}
-        data-empty={(editable || boldOnly) && !md.trim() ? '' : undefined}
+        data-empty={(editable || kit === 'marks') && !md.trim() ? '' : undefined}
         onFocus={() => document.execCommand('defaultParagraphSeparator', false, 'p')}
         onInput={(e) => {
           const native = e.nativeEvent as InputEvent;
-          if (native.inputType === 'insertText' && native.data === ' ' && !boldOnly) lineShortcut(e.currentTarget);
-          else if (native.inputType === 'insertText' && native.data && (boldOnly ? '*' : '*_)').includes(native.data)) inlineShortcut(boldOnly);
+          if (native.inputType === 'insertText' && native.data === ' ' && kit === 'full') lineShortcut(e.currentTarget);
+          else if (native.inputType === 'insertText' && native.data && KIT_KEYS[kit].includes(native.data)) inlineShortcut(kit);
           emit();
         }}
         onKeyDown={(e) => {
@@ -238,7 +248,19 @@ export function RichText({
             emit();
             return;
           }
-          if (boldOnly && mod && (k === 'i' || k === 'u' || k === 'k')) {
+          if (kit === 'marks' && mod && (k === 'i' || (e.shiftKey && k === 'x'))) {
+            e.preventDefault();
+            document.execCommand(k === 'i' ? 'italic' : 'strikeThrough');
+            emit();
+            return;
+          }
+          const by = e.code === 'Period' || k === '>' ? 1 : e.code === 'Comma' || k === '<' ? -1 : 0;
+          if (kit === 'marks' && mod && e.shiftKey && by) {
+            e.preventDefault();
+            if (resize(e.currentTarget, steppedSize(e.currentTarget, by))) emit();
+            return;
+          }
+          if (kit === 'marks' && mod && (k === 'u' || k === 'k')) {
             e.preventDefault();
             return;
           }
@@ -253,14 +275,12 @@ export function RichText({
           if (room <= 0) return;
           const html = e.clipboardData.getData('text/html');
           const text = e.clipboardData.getData('text/plain');
-          if (html && !boldOnly) document.execCommand('insertHTML', false, markdownToHtml(htmlToMarkdown(html).slice(0, room)));
+          if (html && kit === 'full') document.execCommand('insertHTML', false, markdownToHtml(htmlToMarkdown(html).slice(0, room)));
           else document.execCommand('insertText', false, text.slice(0, room));
         }}
         className={cn(RICH, EMPTY_HINT, editable && 'pointer-events-auto cursor-text select-text', className)}
       />
-      {editable && bar && (spot || link.linking) && (
-        <FormatBar spot={spot ?? { x: 0, y: 0, min: 0, max: 0 }} state={state} link={link} onChange={emit} boldOnly={boldOnly} />
-      )}
+      {editable && bar && (spot || link.linking) && <FormatBar spot={spot ?? { x: 0, y: 0, min: 0, max: 0 }} state={state} link={link} onChange={emit} kit={kit} />}
     </>
   );
 }
