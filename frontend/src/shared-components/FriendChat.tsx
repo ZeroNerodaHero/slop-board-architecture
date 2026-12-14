@@ -75,15 +75,15 @@ import { usePrefetchOnPointerDown } from '@/infra/prefetch';
 import { plainEmotes } from '@/infra/emotes';
 import { store } from '@/infra/store';
 import { Button } from '@/shared-components/Button';
-import { ATTACH_ACCEPT, pasteFiles, PendingThumb, PendingVideo, splitFiles } from '@/shared-components/ChatAttach';
+import { ATTACH_ACCEPT, pasteFiles, splitFiles } from '@/shared-components/ChatAttach';
 import { ChatLineShape, clock, LineActions, placeOf, quoteWords, ReplyQuote, stamp } from '@/shared-components/ChatLine';
 import { ChatEmbeds } from '@/shared-components/ChatEmbeds';
 import { ChatAudioPlayer } from '@/shared-components/ChatAudioPlayer';
 import { LinkEmbed } from '@/shared-components/LinkEmbed';
 import { ChatVideoPlayer } from '@/shared-components/ChatVideoPlayer';
 import { MediaGallery } from '@/shared-components/MediaGallery';
-import { AttachMenu } from '@/shared-components/AttachMenu';
-import { PendingVoiceChip, VoiceBar } from '@/shared-components/ChatVoice';
+import { type AttachHandle, AttachMenu } from '@/shared-components/AttachMenu';
+import { fitPictures } from '@/infra/attach-menu';
 import { ChatImages } from '@/shared-components/ChatPanel';
 import { SearchField, SearchFilters, SearchHit, SearchResults, useChatSearch } from '@/shared-components/ChatSearch';
 import { ChatLatestButton, ChatPausedBar, isEndKey, FOLLOW_PX, smoothOnPhone, smoothResume, useSettledPause } from '@/shared-components/ChatPausedBar';
@@ -107,7 +107,7 @@ import { COMPOSER_SLOT as SLOT, FIELD_BUTTON, FIELD_BUTTON_SQUARE, FIELD_TAP, IN
 import { ChatTextBox, type ComposerElement, isSendKey } from '@/shared-components/ChatTextBox';
 import { ComposerSlot } from '@/shared-components/ComposerSlot';
 import { Tooltip } from '@/shared-components/Tooltip';
-import { useVoiceRecorder } from '@/shared-components/useVoiceRecorder';
+import { type RecordedClip, useVoiceRecorder } from '@/shared-components/useVoiceRecorder';
 import { useStackedWindow } from '@/shared-components/useStackedWindow';
 import { cn } from '@/utils/cn';
 import { Mascot, useMascotColor } from '@/shared-components/Mascot';
@@ -823,7 +823,10 @@ export function FriendChat() {
   const pictures = useAtomValue(attach.picturesAtom);
   const video = useAtomValue(attach.videoAtom);
   const voice = useAtomValue(attach.voiceAtom);
-  const recorder = useVoiceRecorder(showDmNotice);
+  const attachRef = useRef<AttachHandle | null>(null);
+  const [attachError, setAttachError] = useState<string | null>(null);
+  const showAttachError = setAttachError;
+  const recorder = useVoiceRecorder(showAttachError);
   const recording = recorder.phase !== 'idle';
   const mediaOn = useAtomValue(shieldMediaAtom);
   const shieldState = useAtomValue(shieldStateAtom);
@@ -1042,11 +1045,39 @@ export function FriendChat() {
     if (!name || noMedia) return;
     const into = dmAttach(name);
     const [first] = videos;
-    if (first) into.addVideo(first, videos.length > 1);
-    into.addPictures(still);
-    if (still.length > 0 || first) input.current?.focus();
+    const clip = first && !into.video() ? first : null;
+    if (first && (into.video() || videos.length > 1)) showAttachError('one video at a time');
+    if (clip) into.addVideo(clip);
+    const fit = fitPictures(into.pictures().length, still.length, MAX_CHAT_IMAGES);
+    if (fit.over) showAttachError(`${MAX_CHAT_IMAGES} pictures at most`);
+    into.addPictures(still.slice(0, fit.take));
+    if (!clip && fit.take === 0) return;
+    input.current?.focus();
+    attachRef.current?.show('image');
   }
   dropInto.current = pickFiles;
+
+  function sendVoice(clip: RecordedClip) {
+    if (!name) return;
+    dmAttach(name).addVoice(clip.blob, clip.durationMs, clip.peaks);
+    void send();
+  }
+
+  function sendAll(e?: FormEvent) {
+    e?.preventDefault();
+    attachRef.current?.close();
+    if (!name) return;
+    if (recorder.phase === 'recording') {
+      recorder.stopThen(sendVoice);
+      return;
+    }
+    const clip = recorder.phase === 'stopped' ? recorder.clip : null;
+    if (clip) {
+      dmAttach(name).addVoice(clip.blob, clip.durationMs, clip.peaks);
+      recorder.discard();
+    }
+    void send();
+  }
 
   async function send(e?: FormEvent) {
     e?.preventDefault();
@@ -1438,7 +1469,7 @@ export function FriendChat() {
             </div>
             <form
               ref={form}
-              onSubmit={(e) => void send(e)}
+              onSubmit={sendAll}
               onPaste={(e) => pasteFiles(e, pickFiles)}
               className={cn('border-t border-primaryStroke p-2 bubble:border-transparent bubble:md:p-[7px]', mobile && cn('shrink-0', COMPOSER_BOTTOM))}
               data-dock={mobile || undefined}
@@ -1469,19 +1500,6 @@ export function FriendChat() {
                       <RiCloseLine aria-hidden size={14} />
                     </button>
                   </Tooltip>
-                </div>
-              )}
-              {voice && (
-                <div className="mb-2 flex">
-                  <PendingVoiceChip voice={voice} sending={sending} idPrefix="friend-chat" onRemove={() => attach.removeVoice()} onRetry={() => attach.retryVoice()} />
-                </div>
-              )}
-              {(pictures.length > 0 || video) && (
-                <div id="friend-chat-picture-preview" className="mb-2 flex flex-wrap gap-2">
-                  {video && <PendingVideo clip={video} sending={sending} idPrefix="friend-chat" size="h-16 w-16" onRemove={() => attach.removeVideo()} />}
-                  {pictures.map((picture) => (
-                    <PendingThumb key={picture.key} picture={picture} sending={sending} size="h-16 w-16" onRemove={() => attach.removePicture(picture.key)} />
-                  ))}
                 </div>
               )}
               <ComposerSlot
@@ -1515,36 +1533,43 @@ export function FriendChat() {
                   </>
                 }
                 attach={
-                  !recording && (
-                    <AttachMenu
-                      id="friend-chat-picture"
-                      iconSize={18}
-                      className={cn(SLOT, IN_PILL, FIELD_BUTTON, FIELD_BUTTON_SQUARE)}
-                      onImage={
-                        noMedia ? undefined : () => (pictures.length >= MAX_CHAT_IMAGES ? showDmNotice(`${MAX_CHAT_IMAGES} pictures at most`) : fileRef.current?.click())
-                      }
-                      onVoice={noMedia ? undefined : recorder.start}
-                      composer={input}
-                      mood={me ? { me, onPick: (picked) => void sendMascot(name, picked) } : undefined}
-                    />
-                  )
-                }
-                replace={
-                  recording
-                    ? (error) => (
-                        <VoiceBar
-                          recorder={recorder}
-                          idPrefix="friend-chat"
-                          sendClassName={sendSquare}
-                          sendSlot={error}
-                          onSend={(clip) => {
-                            if (!name) return;
-                            dmAttach(name).addVoice(clip.blob, clip.durationMs, clip.peaks);
-                            void send();
-                          }}
-                        />
-                      )
-                    : undefined
+                  <AttachMenu
+                    id="friend-chat-picture"
+                    handle={attachRef}
+                    iconSize={18}
+                    className={cn(SLOT, IN_PILL, FIELD_BUTTON, FIELD_BUTTON_SQUARE)}
+                    images={
+                      noMedia
+                        ? undefined
+                        : {
+                            pictures,
+                            video,
+                            max: MAX_CHAT_IMAGES,
+                            input: fileRef,
+                            onRemovePicture: (key) => attach.removePicture(key),
+                            onRetryPicture: (key) => attach.retryPicture(key),
+                            onRemoveVideo: () => attach.removeVideo(),
+                            onRetryVideo: () => attach.retryVideo()
+                          }
+                    }
+                    voice={
+                      noMedia
+                        ? undefined
+                        : {
+                            recorder,
+                            pending: voice,
+                            onStart: recorder.start,
+                            onSend: sendVoice,
+                            onRemove: () => attach.removeVoice(),
+                            onRetry: () => attach.retryVoice()
+                          }
+                    }
+                    composer={input}
+                    mood={me ? { me, onPick: (picked) => void sendMascot(name, picked) } : undefined}
+                    over={drop.over}
+                    error={attachError}
+                    onError={setAttachError}
+                  />
                 }
                 lists={
                   <>
