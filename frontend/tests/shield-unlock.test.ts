@@ -225,6 +225,7 @@ test('U-23 with the toggle off there is no link copy, and wipe clears the self s
 
 test('U-26 phone detection', () => {
   assert.equal(isPhone({ coarse: true, screenW: 390, screenH: 844 }), true);
+  assert.ok(STORES.includes('device'));
   assert.equal(isPhone({ coarse: true, screenW: 820, screenH: 1180 }), false);
   assert.equal(isPhone({ coarse: true, screenW: 744, screenH: 1133 }), true);
   assert.equal(isPhone({ coarse: false, screenW: 390, screenH: 844 }), false);

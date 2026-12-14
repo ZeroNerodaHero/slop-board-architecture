@@ -46,7 +46,8 @@ test('add passkey sits at the footer start of the last unlocked device modal', (
 test('the unlock sheet centers a big hero and pins its actions to the bottom', () => {
   const sheet = src('shield/ShieldUnlockSheet.tsx');
   assert.match(sheet, /const SHEET = 'open:flex flex-col h-\[25rem\] max-h-\[calc\(100dvh-2rem\)\] max-md:h-\[33rem\]'/);
-  assert.match(sheet, /SHEET_DIALOG,\s*SHEET\n/);
+  assert.match(sheet, /SHEET_DIALOG,\s*SHEET,\s*SHIELD_REMEMBER && REMEMBER_SHEET\n/);
+  assert.match(sheet, /const REMEMBER_SHEET = 'h-\[30rem\] max-md:h-\[38rem\]'/);
   assert.match(sheet, /const BODY = 'mt-4 flex min-h-0 flex-1 flex-col'/);
   assert.match(sheet, /id="shield-sheet-hero" className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden py-8">\s*<FaceIdHero className="size-28 max-md:size-32" \/>/);
   assert.match(src('shield/FaceIdHero.tsx'), /size-\[27%\][\s\S]*size-\[56%\]/);
