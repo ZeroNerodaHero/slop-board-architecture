@@ -67,3 +67,13 @@ test('a power tile is 56px with an 18px icon over a 13px name and keeps its tips
   assert.match(tile, /powerTip\(power\)/);
   assert.doesNotMatch(roles + tile, /shadow|\bring-|(?<!Section)\stitle=|z-\d|z-\[|^\s*\/\/|\{\/\*/m);
 });
+
+test('bypass filter is a power tile that opens no management', () => {
+  assert.match(room, /\{ key: 'filter', label: 'bypass filter', description: 'skip the chat filter', Icon: RiFilterOffLine \}/);
+  assert.match(room, /const MANAGE_POWERS = POWERS\.filter\(\(power\) => power\.key !== 'filter'\);/);
+  assert.match(room, /const NO_PERMS: RolePerms = \{[^}]*filter: false/);
+  assert.match(room, /const ALL_PERMS: RolePerms = \{[^}]*filter: true/);
+  assert.match(room, /function reaches\(room: GroupRoom, perms: RolePerms\): boolean \{\s*return [^;]*POWERS\.every/);
+  assert.doesNotMatch(room, /(?<!MANAGE_)POWERS\.some\(\(\w+\) => (?:power\.key !== 'emotes' && )?\w+\.perms\[/);
+  assert.equal(room.match(/MANAGE_POWERS\.some\(/g)?.length, 3);
+});

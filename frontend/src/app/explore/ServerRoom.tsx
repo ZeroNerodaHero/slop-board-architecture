@@ -9,6 +9,7 @@ import {
   RiEmotionLine,
   RiErrorWarningLine,
   RiEyeOffLine,
+  RiFilterOffLine,
   RiForbidLine,
   RiGlobalLine,
   RiGroupLine,
@@ -239,8 +240,11 @@ const POWERS: { key: keyof RolePerms; label: string; description: string; Icon: 
   },
   { key: 'kick', label: 'kick', description: 'kick members and time them out', Icon: RiUserUnfollowLine },
   { key: 'ban', label: 'ban', description: 'ban and unban members', Icon: RiForbidLine },
-  { key: 'emotes', label: 'emotes', description: "upload, rename and delete the group's custom emotes", Icon: RiEmotionLine }
+  { key: 'emotes', label: 'emotes', description: "upload, rename and delete the group's custom emotes", Icon: RiEmotionLine },
+  { key: 'filter', label: 'bypass filter', description: 'skip the chat filter', Icon: RiFilterOffLine }
 ];
+
+const MANAGE_POWERS = POWERS.filter((power) => power.key !== 'filter');
 
 function powerTip(power: (typeof POWERS)[number]): string {
   return `${power.label}: ${power.description}`;
@@ -310,7 +314,7 @@ function PowerTile({
   );
 }
 
-const TILE_SPAN = POWERS.map(() => 'col-span-2 md:col-span-1');
+const TILE_SPAN = POWERS.map((power) => (power.key === 'filter' ? 'col-span-6' : 'col-span-2 md:col-span-1'));
 
 function roleInk(color: string): string {
   return color.toLowerCase() === '#f2cc60' ? `light-dark(color-mix(in srgb, ${color} 58%, black), ${color})` : color;
@@ -322,7 +326,8 @@ const NO_PERMS: RolePerms = {
   channels: false,
   kick: false,
   ban: false,
-  emotes: false
+  emotes: false,
+  filter: false
 };
 
 const COOLDOWNS = [0, 5, 15, 30, 60, 300];
@@ -370,7 +375,7 @@ function reaches(room: GroupRoom, perms: RolePerms): boolean {
 }
 
 function manages(room: GroupRoom): boolean {
-  return room.owner || POWERS.some((power) => power.key !== 'emotes' && room.perms[power.key]);
+  return room.owner || MANAGE_POWERS.some((power) => power.key !== 'emotes' && room.perms[power.key]);
 }
 
 function ownerRoleOf(room: GroupRoom): string {
@@ -1068,7 +1073,7 @@ export function ServerPage({ server }: { server: string }) {
 
   if (askedManage !== manageTaken && (roomHere || !askedManage)) {
     setManageTaken(askedManage);
-    if (askedManage && roomHere && (roomHere.owner || POWERS.some((item) => roomHere.perms[item.key]) || managesChannels(roomHere) || roomHere.shield?.keeper))
+    if (askedManage && roomHere && (roomHere.owner || MANAGE_POWERS.some((item) => roomHere.perms[item.key]) || managesChannels(roomHere) || roomHere.shield?.keeper))
       setManaging(true);
   }
 
@@ -1172,7 +1177,7 @@ export function ServerPage({ server }: { server: string }) {
   const banner = groupBanner(server, room.banner, 'wide');
   const mine = room.mine;
   const noChannel = !found;
-  const power = room.owner || POWERS.some((item) => room.perms[item.key]);
+  const power = room.owner || MANAGE_POWERS.some((item) => room.perms[item.key]);
   const awaitingKeys = keys?.group === server && keys.state === 'awaiting';
   const canManage = power || managesChannels(room) || !!room.shield?.keeper;
   const lastMember = mine && room.members <= 1;
@@ -4124,4 +4129,4 @@ const SWATCHES: string[] = COLORS.slice(0, 3).map((color) => color.toLowerCase()
 const SWATCH = 'h-[30px] w-[30px] shrink-0 rounded-control border-2';
 const SWATCH_ON = 'border-textPrimary outline outline-2 -outline-offset-4 outline-background';
 
-const ALL_PERMS: RolePerms = { appearance: true, roles: true, channels: true, kick: true, ban: true, emotes: true };
+const ALL_PERMS: RolePerms = { appearance: true, roles: true, channels: true, kick: true, ban: true, emotes: true, filter: true };
