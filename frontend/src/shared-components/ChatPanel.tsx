@@ -49,7 +49,7 @@ import { sealedSensitive } from '@/infra/sealed-urls';
 import { pictureKey } from '@/infra/media-gallery';
 import { Badge } from '@/shared-components/Badge';
 import { Button } from '@/shared-components/Button';
-import { ATTACH_ACCEPT, pasteFiles, PendingThumb, PendingVideo, PICTURE_ACCEPT, splitFiles, STREAM_CHAT_VIDEO, STREAM_VIDEO_OFF } from '@/shared-components/ChatAttach';
+import { ATTACH_ACCEPT, pasteFiles, PICTURE_ACCEPT, splitFiles, STREAM_CHAT_VIDEO, STREAM_VIDEO_OFF } from '@/shared-components/ChatAttach';
 import { ChatEmbeds } from '@/shared-components/ChatEmbeds';
 import { LinkEmbed } from '@/shared-components/LinkEmbed';
 import { MediaView } from '@/shared-components/MediaView';
@@ -66,8 +66,8 @@ import { ChatVideoPlayer } from '@/shared-components/ChatVideoPlayer';
 import { useMediaFlush, useOpenMedia } from '@/shared-components/media-context';
 import { MediaGallery } from '@/shared-components/MediaGallery';
 import { MediaGoneNote } from '@/shared-components/MediaGoneNote';
-import { AttachMenu } from '@/shared-components/AttachMenu';
-import { PendingVoiceChip, VoiceBar } from '@/shared-components/ChatVoice';
+import { type AttachHandle, AttachMenu } from '@/shared-components/AttachMenu';
+import { fitPictures } from '@/infra/attach-menu';
 import { useEmoteComplete } from '@/shared-components/EmoteComplete';
 import { Face } from '@/shared-components/Face';
 import { DropTarget, useFileDrop, useOfferDrop } from '@/shared-components/FileDrop';
@@ -88,7 +88,7 @@ import { ChatTextBox, type ComposerElement, isSendKey } from '@/shared-component
 import { ChatSkeleton } from '@/shared-components/ChatSkeleton';
 import { ChatEmpty } from '@/shared-components/ChatEmpty';
 import { Tooltip } from '@/shared-components/Tooltip';
-import { useVoiceRecorder } from '@/shared-components/useVoiceRecorder';
+import { type RecordedClip, useVoiceRecorder } from '@/shared-components/useVoiceRecorder';
 import { keepFocus, userScrolling, watchScrollIntent } from '@/infra/keyboard';
 import { cn } from '@/utils/cn';
 
@@ -1169,13 +1169,29 @@ export function ChatPanel({
 
   const open = () => room.open();
   const resume = () => room.resume(touch ? smoothOnPhone() : smoothResume(linesRef.current?.querySelector<HTMLElement>('[data-virtuoso-scroller]') ?? null));
-  const showNotice = useCallback((words: string) => room.showNotice(words), [room]);
-  const recorder = useVoiceRecorder(showNotice);
+  const attachRef = useRef<AttachHandle | null>(null);
+  const [attachError, setAttachError] = useState<string | null>(null);
+  const showAttachError = setAttachError;
+  const recorder = useVoiceRecorder(showAttachError);
   const recording = recorder.phase !== 'idle';
 
-  function pickImage() {
-    if (pictures.length >= MAX_CHAT_IMAGES) room.showNotice(`${MAX_CHAT_IMAGES} pictures at most`);
-    else fileRef.current?.click();
+  function sendVoice(clip: RecordedClip) {
+    room.attach.addVoice(clip.blob, clip.durationMs, clip.peaks);
+    void room.send();
+  }
+
+  function sendAll() {
+    attachRef.current?.close();
+    if (recorder.phase === 'recording') {
+      recorder.stopThen(sendVoice);
+      return;
+    }
+    const clip = recorder.phase === 'stopped' ? recorder.clip : null;
+    if (clip) {
+      room.attach.addVoice(clip.blob, clip.durationMs, clip.peaks);
+      recorder.discard();
+    }
+    void room.send();
   }
 
   function pickVoice() {
@@ -1188,12 +1204,17 @@ export function ChatPanel({
   }, [replyTo]);
 
   function pickFiles(list: FileList | File[] | null) {
-    const { pictures, videos } = splitFiles(list ? [...list] : []);
+    const { pictures: still, videos } = splitFiles(list ? [...list] : []);
     if (fileRef.current) fileRef.current.value = '';
     const [first] = videos;
-    if (first && !takesVideos) room.showNotice(STREAM_VIDEO_OFF);
-    else if (first) room.addVideo(first, videos.length > 1);
-    room.addPictures(pictures);
+    const clip = first && takesVideos && !video ? first : null;
+    if (first && !takesVideos) showAttachError(STREAM_VIDEO_OFF);
+    else if (first && (video || videos.length > 1)) showAttachError('one video at a time');
+    if (clip) room.addVideo(clip);
+    const fit = fitPictures(pictures.length, still.length, MAX_CHAT_IMAGES);
+    if (fit.over) showAttachError(`${MAX_CHAT_IMAGES} pictures at most`);
+    room.addPictures(still.slice(0, fit.take));
+    if (clip || fit.take > 0) attachRef.current?.show('image');
   }
 
   const needsNick = !owner && !me && (me === null || server) && (phase === 'off' || reader);
@@ -1470,19 +1491,6 @@ export function ChatPanel({
                 </Tooltip>
               </div>
             )}
-            {voice && (
-              <div className="mb-2 flex">
-                <PendingVoiceChip voice={voice} sending={sending} idPrefix="chat" onRemove={() => room.attach.removeVoice()} onRetry={() => room.attach.retryVoice()} />
-              </div>
-            )}
-            {(pictures.length > 0 || video) && (
-              <div id="chat-picture-preview" className="mb-2 flex flex-wrap gap-2">
-                {video && <PendingVideo clip={video} sending={sending} onRemove={() => room.removeVideo()} />}
-                {pictures.map((picture) => (
-                  <PendingThumb key={picture.key} picture={picture} sending={sending} onRemove={() => room.removePicture(picture.key)} />
-                ))}
-              </div>
-            )}
             <ComposerSlot
               id="chat"
               state={composerState}
@@ -1516,32 +1524,34 @@ export function ChatPanel({
                 </>
               }
               attach={
-                !recording && (
-                  <AttachMenu
-                    id="chat-picture"
-                    className={cn(COMPOSER_SLOT, IN_PILL, FIELD_BUTTON, FIELD_BUTTON_SQUARE)}
-                    onImage={pickImage}
-                    onVoice={pickVoice}
-                    composer={textRef}
-                    group={server ? name : null}
-                  />
-                )
-              }
-              replace={
-                recording
-                  ? (error) => (
-                      <VoiceBar
-                        recorder={recorder}
-                        idPrefix="chat"
-                        sendClassName={SEND_SQUARE}
-                        sendSlot={error}
-                        onSend={(clip) => {
-                          room.attach.addVoice(clip.blob, clip.durationMs, clip.peaks);
-                          void room.send();
-                        }}
-                      />
-                    )
-                  : undefined
+                <AttachMenu
+                  id="chat-picture"
+                  handle={attachRef}
+                  className={cn(COMPOSER_SLOT, IN_PILL, FIELD_BUTTON, FIELD_BUTTON_SQUARE)}
+                  images={{
+                    pictures,
+                    video,
+                    max: MAX_CHAT_IMAGES,
+                    input: fileRef,
+                    onRemovePicture: (key) => room.removePicture(key),
+                    onRetryPicture: (key) => room.attach.retryPicture(key),
+                    onRemoveVideo: () => room.removeVideo(),
+                    onRetryVideo: () => room.attach.retryVideo()
+                  }}
+                  voice={{
+                    recorder,
+                    pending: voice,
+                    onStart: pickVoice,
+                    onSend: sendVoice,
+                    onRemove: () => room.attach.removeVoice(),
+                    onRetry: () => room.attach.retryVoice()
+                  }}
+                  composer={textRef}
+                  group={server ? name : null}
+                  over={drop.over}
+                  error={attachError}
+                  onError={setAttachError}
+                />
               }
               field={(slot) => (
                 <ChatTextBox
@@ -1564,7 +1574,7 @@ export function ChatPanel({
                     }
                     if (!isSendKey(e)) return;
                     e.preventDefault();
-                    if (!stopped) void room.send();
+                    if (!stopped) sendAll();
                   }}
                   disabled={slot.disabled}
                   aria-describedby={slot['aria-describedby']}
@@ -1595,7 +1605,7 @@ export function ChatPanel({
                       keepFocus(e);
                     }}
                     onClick={() => {
-                      void room.send();
+                      sendAll();
                       if (sendKeepsFocus.current) textRef.current?.focus();
                       sendKeepsFocus.current = false;
                     }}

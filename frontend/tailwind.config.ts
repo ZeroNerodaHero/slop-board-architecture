@@ -79,6 +79,9 @@ export default {
         },
         'update-status': {
           from: { opacity: '0', transform: 'translateY(6px)' }
+        },
+        'attach-in': {
+          from: { opacity: '0', transform: 'translateY(4px)' }
         }
       },
       animation: {
@@ -88,7 +91,8 @@ export default {
         'update-sweep': `update-sweep 1.4s ${EASE_MOVE} infinite`,
         'update-breathe': 'update-breathe 1.6s ease-in-out infinite',
         'update-sheen': 'update-sheen 1.8s ease-in-out infinite',
-        'update-status': `update-status 260ms ${EASE_OUT}`
+        'update-status': `update-status 260ms ${EASE_OUT}`,
+        'attach-in': `attach-in 120ms ${EASE_OUT}`
       }
     }
   },

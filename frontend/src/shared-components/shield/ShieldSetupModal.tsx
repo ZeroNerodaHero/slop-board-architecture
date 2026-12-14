@@ -15,6 +15,7 @@ import {
 
 import { confirmSetup, resetShield, shieldBusyAtom, shieldErrorAtom } from '@/infra/atoms/shield-atoms';
 import { closeShieldSetup, shieldOfferAtom, shieldPasskeysOnAtom, shieldSetupAtom, shieldUnlockOnAtom } from '@/infra/atoms/shield-state';
+import { SHIELD_REMEMBER } from '@/infra/shield/flags';
 import { prfSupport, resetNudge } from '@/infra/shield/passkey';
 import { confirmPositions, newPhrase, normalize } from '@/infra/shield/phrase';
 import { store } from '@/infra/store';
@@ -23,6 +24,7 @@ import { Button } from '@/shared-components/Button';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { INPUT } from '@/shared-components/input';
 import { focusOnOpen, SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet';
+import { RememberCheck } from '@/shared-components/shield/RememberCheck';
 import { cn } from '@/utils/cn';
 
 type Step = { kind: 'intro' } | { kind: 'words'; phrase: string } | { kind: 'confirm'; phrase: string; ask: number[] };
@@ -126,6 +128,7 @@ function SetupDialog({ reset }: { reset: boolean }) {
       <div className="mt-4 grid">
         <div aria-hidden inert className={cn(STEP, 'invisible')}>
           <Words words={GHOST} footer={<GhostFooter n={n} />} />
+          {SHIELD_REMEMBER && <RememberCheck className="mt-4" />}
         </div>
         {step.kind === 'intro' && <Intro n={n} onCancel={close} onNext={() => setStep({ kind: 'words', phrase: newPhrase() })} />}
         {step.kind === 'words' && (
@@ -351,6 +354,7 @@ function Confirm({ n, phrase, ask, reset, onBack, onDone }: { n: number; phrase:
           </p>
         </div>
       </div>
+      {SHIELD_REMEMBER && <RememberCheck id="shield-setup-remember" className="mt-4" />}
       <div className={FOOTER}>
         <div className="justify-self-start">
           <Button id="shield-back" size="sm" onClick={onBack}>

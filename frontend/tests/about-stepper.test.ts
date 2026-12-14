@@ -35,7 +35,8 @@ test('stepper keys move the value and stay in range', () => {
 test('stepper disables less at 1 and more at max', () => {
   assert.match(stepper, /disabled=\{disabled \|\| !canLess\(value, min\)\}/);
   assert.match(stepper, /disabled=\{disabled \|\| !canMore\(value, max\)\}/);
-  assert.match(stepper, /const STEP =\s*'[^']*disabled:opacity-40[^']*active:scale-\[0\.97\]|const STEP =\s*'[^']*active:scale-\[0\.97\][^']*disabled:opacity-40/);
+  assert.match(stepper, /const STEP =\s*'[^']*active:scale-\[0\.97\]/);
+  assert.match(stepper, /cn\(STEP, !grouped && 'disabled:opacity-40'/);
   assert.equal(canLess(1), false);
   assert.equal(canLess(2), true);
   assert.equal(canMore(16, 16), false);

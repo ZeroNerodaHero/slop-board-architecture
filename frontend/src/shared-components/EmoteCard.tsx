@@ -19,7 +19,7 @@ interface Size {
   height: number;
 }
 
-export function EmotePicture({ id, onSize, className }: { id: string; onSize?: (size: Size) => void; className?: string }) {
+export function EmotePicture({ id, onSize, lazy, className }: { id: string; onSize?: (size: Size) => void; lazy?: boolean; className?: string }) {
   const [size, setSize] = useState<Size | null>(null);
   const native = size ? emoteNativeSize(size.width, size.height) : null;
   const loaded = (e: SyntheticEvent<HTMLImageElement>) => {
@@ -32,6 +32,7 @@ export function EmotePicture({ id, onSize, className }: { id: string; onSize?: (
       src={emoteSrc(id)}
       alt=""
       draggable={false}
+      loading={lazy ? 'lazy' : undefined}
       onLoad={loaded}
       data-emote-native={native ? '' : undefined}
       style={native ? { width: native.width, height: native.height } : undefined}
@@ -45,15 +46,13 @@ export function EmoteCard({
   name,
   info,
   link = false,
-  phone = false,
-  by
+  phone = false
 }: {
   id: string;
   name: string;
   info: Emote | null | undefined;
   link?: boolean;
   phone?: boolean;
-  by?: string | null;
 }) {
   const words = emoteCardWords(name, info);
   const colors = useAtomValue(groupColorsAtom);
@@ -65,7 +64,6 @@ export function EmoteCard({
   const color = group ? (colors.get(group) ?? badge?.color ?? null) : null;
   const icon = group ? (icons.has(group) ? icons.get(group) : badge?.icon) : undefined;
   const ink = emoteGroupInk(color, palette.backgroundSecondary);
-  const manage = by !== undefined;
   const from = group ? (
     <>
       <GroupMark name={group} color={color ?? 'rgb(var(--text-tertiary))'} icon={icon} className="h-4 w-4 shrink-0 rounded-avatar text-[9px] leading-none" />
@@ -88,8 +86,7 @@ export function EmoteCard({
       </span>
       <span data-emote-card-foot className="flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-primaryStroke px-3 py-2.5">
         <span className="min-w-0 text-[15px] font-semibold leading-5 text-textPrimary [overflow-wrap:anywhere]">{words.name}</span>
-        {manage && <span className="ml-auto min-w-0 truncate text-xs text-textTertiary">{by ? `by ${by}` : 'by a gone account'}</span>}
-        {!manage && from && words.href && link && (
+        {from && words.href && link && (
           <Link
             to={words.href}
             data-emote-from={group}
@@ -102,7 +99,7 @@ export function EmoteCard({
             {from}
           </Link>
         )}
-        {!manage && from && !link && (
+        {from && !link && (
           <span data-emote-from={group} className={cn(ROW, 'ml-auto')}>
             {from}
           </span>

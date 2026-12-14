@@ -360,18 +360,19 @@ function Panel({ b, name, ink }: { b: AboutBlock; name: string; ink?: Inline }) 
   );
 }
 
-function Picture({ b, name, edit }: { b: AboutBlock; name: string; edit: boolean }) {
+function Picture({ b, name, edit, still }: { b: AboutBlock; name: string; edit: boolean; still: boolean }) {
   if (b.file === 0) return edit ? <Missing icon={<RiImageLine size={16} aria-hidden />} word="picture or video" /> : null;
   if (isVideo(b))
     return (
       <Shell b={b} name={name}>
-        <Player src={fileSrc(name, b.file)} className="h-full min-h-0" fit="object-cover" />
+        <Player src={fileSrc(name, b.file)} className="h-full min-h-0" fit="object-cover" still={still} />
       </Shell>
     );
   const img = (
     <img
       src={fileSrc(name, b.file)}
       alt={b.title}
+      loading={still ? 'lazy' : undefined}
       draggable={false}
       className="block h-full min-h-0 w-full rounded-card border border-primaryStroke bg-black object-cover"
     />
@@ -667,10 +668,16 @@ function Schedule({ b, name, ink }: { b: AboutBlock; name: string; ink?: Inline 
   );
 }
 
-function Player({ src, className, fit }: { src: string; className: string; fit?: string }) {
+function Player({ src, className, fit, still = false }: { src: string; className: string; fit?: string; still?: boolean }) {
   const ref = useRef<HTMLVideoElement>(null);
   const [on, setOn] = useState(false);
   const [length, setLength] = useState(0);
+  if (still)
+    return (
+      <div className={cn('flex w-full items-center justify-center overflow-hidden rounded-card border border-primaryStroke bg-black text-white', className)}>
+        <PlayGlyph size={40} />
+      </div>
+    );
   return (
     <div className={cn('relative w-full overflow-hidden rounded-card border border-primaryStroke bg-black', className)}>
       <video
@@ -701,17 +708,17 @@ function Player({ src, className, fit }: { src: string; className: string; fit?:
   );
 }
 
-function Clip({ b, name, edit, ink }: { b: AboutBlock; name: string; edit: boolean; ink?: Inline }) {
+function Clip({ b, name, edit, ink, still }: { b: AboutBlock; name: string; edit: boolean; ink?: Inline; still: boolean }) {
   if (b.file === 0) return edit ? <Missing icon={<RiVideoLine size={16} aria-hidden />} word="clip" /> : null;
   return (
     <Shell b={b} name={name}>
       <TitleRow b={b} ink={ink} />
-      <Player src={fileSrc(name, b.file)} className="aspect-video" />
+      <Player src={fileSrc(name, b.file)} className="aspect-video" still={still} />
     </Shell>
   );
 }
 
-function Sound({ b, name, edit, ink }: { b: AboutBlock; name: string; edit: boolean; ink?: Inline }) {
+function Sound({ b, name, edit, ink, still }: { b: AboutBlock; name: string; edit: boolean; ink?: Inline; still: boolean }) {
   const audio = useRef<HTMLAudioElement | null>(null);
   const [playing, setPlaying] = useState(false);
   const [time, setTime] = useState(0);
@@ -726,17 +733,19 @@ function Sound({ b, name, edit, ink }: { b: AboutBlock; name: string; edit: bool
   return (
     <Shell b={b} name={name}>
       <TitleRow b={b} ink={ink} />
-      <audio
-        ref={audio}
-        src={fileSrc(name, b.file)}
-        preload="metadata"
-        onPlay={() => setPlaying(true)}
-        onPause={() => setPlaying(false)}
-        onEnded={() => setPlaying(false)}
-        onTimeUpdate={(e) => setTime(e.currentTarget.currentTime)}
-        onLoadedMetadata={(e) => setLength(e.currentTarget.duration)}
-        onError={() => setBroken(true)}
-      />
+      {!still && (
+        <audio
+          ref={audio}
+          src={fileSrc(name, b.file)}
+          preload="metadata"
+          onPlay={() => setPlaying(true)}
+          onPause={() => setPlaying(false)}
+          onEnded={() => setPlaying(false)}
+          onTimeUpdate={(e) => setTime(e.currentTarget.currentTime)}
+          onLoadedMetadata={(e) => setLength(e.currentTarget.duration)}
+          onError={() => setBroken(true)}
+        />
+      )}
       <div className="flex items-center gap-2">
         <Tooltip content={broken ? 'cannot play this sound' : playing ? 'pause' : 'play'}>
           <button
@@ -927,7 +936,21 @@ function TextBlock({ b, name, edit, ink }: { b: AboutBlock; name: string; edit: 
   );
 }
 
-export function BlockView({ b, name, meta, edit = false, ink }: { b: AboutBlock; name: string; meta: PageMeta; edit?: boolean; ink?: Inline }) {
+export function BlockView({
+  b,
+  name,
+  meta,
+  edit = false,
+  ink,
+  still = false
+}: {
+  b: AboutBlock;
+  name: string;
+  meta: PageMeta;
+  edit?: boolean;
+  ink?: Inline;
+  still?: boolean;
+}) {
   switch (b.kind) {
     case 'heading':
       return <Heading b={b} name={name} meta={meta} ink={ink} />;
@@ -936,7 +959,7 @@ export function BlockView({ b, name, meta, edit = false, ink }: { b: AboutBlock;
     case 'panel':
       return <Panel b={b} name={name} ink={ink} />;
     case 'image':
-      return <Picture b={b} name={name} edit={edit} />;
+      return <Picture b={b} name={name} edit={edit} still={still} />;
     case 'gallery':
       return b.items.length === 0 && edit ? <Missing icon={<RiImageLine size={16} aria-hidden />} word="gallery" /> : <Gallery b={b} name={name} edit={edit} />;
     case 'buttons':
@@ -946,9 +969,9 @@ export function BlockView({ b, name, meta, edit = false, ink }: { b: AboutBlock;
     case 'schedule':
       return <Schedule b={b} name={name} ink={ink} />;
     case 'clip':
-      return <Clip b={b} name={name} edit={edit} ink={ink} />;
+      return <Clip b={b} name={name} edit={edit} ink={ink} still={still} />;
     case 'sound':
-      return <Sound b={b} name={name} edit={edit} ink={ink} />;
+      return <Sound b={b} name={name} edit={edit} ink={ink} still={still} />;
     case 'stats':
       return <Stats b={b} name={name} meta={meta} />;
     case 'quote':

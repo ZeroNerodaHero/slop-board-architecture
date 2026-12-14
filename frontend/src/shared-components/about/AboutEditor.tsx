@@ -1421,8 +1421,11 @@ export function AboutEditor({
         onDensity={pickDensity}
         presets={presets}
         onLoadPreset={loadPreset}
+        onSavePreset={savePreset}
         onClearPreset={clearPreset}
         onRemoveAll={removeAll}
+        name={name}
+        meta={meta}
       />
       <div className="flex shrink-0 gap-1">
         <Tooltip content="undo">
