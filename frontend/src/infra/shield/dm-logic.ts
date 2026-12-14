@@ -25,7 +25,10 @@ export const isNotice = (x: unknown): x is DmNotice => x === 'shield_on' || x ==
 
 export const OPTIN_SUBTEXT = 'private dms';
 export const OPTIN_SETUP_SUBTEXT = 'set up private dms';
-export const OPTIN_ON_WORDS = 'shield on · encrypted from here';
+export const OPTIN_ON_LABEL = 'shield on';
+export const OPTIN_ON_DETAIL = 'encrypted from here';
+export const OPTIN_ON_WORDS = OPTIN_ON_LABEL + ' · ' + OPTIN_ON_DETAIL;
+export const OPTIN_OFF_LABEL = 'shield off';
 
 export type OptinMode = 'none' | 'legacy' | 'request' | 'pending-mine' | 'pending-theirs' | 'on';
 
