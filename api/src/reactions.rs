@@ -49,9 +49,9 @@ pub(crate) fn shaped(emoji: &str) -> Option<String> {
     emote_of(emoji).map(|id| id.to_string())
 }
 
-pub(crate) async fn may_put(db: &PgPool, user: Uuid, emoji: &str) -> Result<bool, sqlx::Error> {
+pub(crate) async fn may_put(db: &PgPool, user: Uuid, emoji: &str, group: Option<&str>) -> Result<bool, sqlx::Error> {
     match emote_of(emoji) {
-        Some(id) => crate::emotes::usable(db, user, id).await,
+        Some(id) => crate::emotes::usable(db, user, id, group).await,
         None => Ok(true),
     }
 }

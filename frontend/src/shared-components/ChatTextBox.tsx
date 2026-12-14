@@ -27,7 +27,7 @@ import {
   snapOffset,
   undoEdit
 } from '@/infra/composer-text';
-import { composerEmoteIds, type Emote, useMyEmotes } from '@/infra/emotes';
+import { composerEmoteIds, type Emote, useUsableEmotes } from '@/infra/emotes';
 import { composerSelection, EMOTE_NAME_ATTR, flatPieces, isComposerEmote, paintComposer, readComposer, selectComposer } from '@/shared-components/composer-dom';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
@@ -110,6 +110,7 @@ type Props = Omit<HTMLAttributes<HTMLDivElement>, 'onChange' | 'onSelect' | 'onK
   maxLength?: number;
   disabled?: boolean;
   autoComplete?: string;
+  emoteGroup?: string | null;
 };
 
 interface Tip {
@@ -148,10 +149,11 @@ export function ChatTextBox({
   maxLength,
   disabled = false,
   autoComplete: _autoComplete,
+  emoteGroup,
   className,
   ...rest
 }: Props) {
-  const mine = useMyEmotes();
+  const mine = useUsableEmotes(emoteGroup);
   const ids = composerEmoteIds(mine);
   const idsKey = [...ids].map(([n, id]) => `${n}=${id}`).join(',');
   const box = useRef<HTMLDivElement | null>(null);

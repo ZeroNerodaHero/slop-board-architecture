@@ -101,7 +101,8 @@ export function Segmented<T extends string>({
               'relative rounded-control border border-transparent px-2.5 outline-none transition-colors duration-100 focus-visible:border-primaryBlue',
               iconOnly && 'flex w-7 items-center justify-center px-0 max-md:w-10',
               labeled && o.icon && 'flex min-w-0 items-center justify-center gap-1.5 px-2',
-              on ? 'text-textPrimary' : cn('text-textSecondary', !disabled && 'hover:text-textPrimary')
+              on ? 'text-textPrimary' : cn('text-textSecondary', !disabled && 'hover:text-textPrimary'),
+              disabled && 'cursor-not-allowed'
             )}
           >
             {labeled && o.icon ? (

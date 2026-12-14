@@ -1570,6 +1570,10 @@ const CHANNEL_COOLDOWN: &str = "channel cooldown";
 type Membership = (bool, bool, Option<i64>, i32, i32, bool, bool, Option<i64>);
 type Cooldowns = Vec<(String, i64, &'static str)>;
 
+fn filter_skips(owner: bool, bypass: bool) -> bool {
+    owner || bypass
+}
+
 async fn say_standing(db: &PgPool, server: &str, channel: &str, id: Uuid, admin: bool) -> Result<(bool, Cooldowns, Option<i64>), Refused> {
     let standing: Result<Option<Membership>, sqlx::Error> = sqlx::query_as(
         "SELECT m.owner,
@@ -1589,10 +1593,10 @@ async fn say_standing(db: &PgPool, server: &str, channel: &str, id: Uuid, admin:
     .bind(id)
     .bind(server)
     .bind(channel)
-    .bind(crate::group_mod::MODERATE)
+    .bind(crate::group_mod::FILTER)
     .fetch_optional(db)
     .await;
-    let (owner, manages, timed_out, role_secs, channel_secs, shielded, moderates, automod) = match standing {
+    let (owner, manages, timed_out, role_secs, channel_secs, shielded, bypass, automod) = match standing {
         Ok(Some(standing)) => standing,
         Ok(None) => return Err("join the server first".into()),
         Err(e) => {
@@ -1611,7 +1615,7 @@ async fn say_standing(db: &PgPool, server: &str, channel: &str, id: Uuid, admin:
     if channel_secs > 0 && !free && !manages {
         cooldowns.push((format!("cdc:{server}/{channel}:{id}"), i64::from(channel_secs) * 1000, CHANNEL_COOLDOWN));
     }
-    let watched = automod.filter(|_| !(free || moderates));
+    let watched = automod.filter(|_| !filter_skips(owner, bypass));
     Ok((shielded, cooldowns, watched))
 }
 
@@ -1707,7 +1711,7 @@ pub(crate) async fn accept(s: &ChatState, room: &str, server: Option<&str>, w: &
         }
     };
     pictures_allowed(&s.db, room, server, images, video.as_ref()).await?;
-    let settled = crate::emotes::settle(&s.db, w.user_id.filter(|_| w.verified), text).await;
+    let settled = crate::emotes::settle(&s.db, w.user_id.filter(|_| w.verified), text, server).await;
     if let Some((server, id, version)) = watched {
         screen(s, server, id, version, text).await?;
     }
@@ -2076,7 +2080,7 @@ pub(crate) async fn react(s: &ChatState, room: &str, server: Option<&str>, w: &W
         }
     }
     if on {
-        match reactions::may_put(&s.db, user, emoji).await {
+        match reactions::may_put(&s.db, user, emoji, server).await {
             Ok(true) => {}
             Ok(false) => return Err(reactions::NOT_YOURS),
             Err(e) => {
@@ -2755,6 +2759,14 @@ fn is_combining(c: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_owner_and_a_bypass_role_skip_the_filter() {
+        assert!(filter_skips(true, false), "the owner");
+        assert!(filter_skips(false, true), "a role that bypasses the filter");
+        assert!(filter_skips(true, true));
+        assert!(!filter_skips(false, false), "everyone else, kick, ban and site admins included");
+    }
 
     #[test]
     fn the_drain_waits_for_history_inserts_in_flight() {
