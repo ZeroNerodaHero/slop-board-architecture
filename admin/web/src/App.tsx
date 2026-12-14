@@ -1,9 +1,10 @@
 import { RiGithubFill } from '@remixicon/react';
 import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 
-import { Admins } from './Admins';
+import { Accounts } from './Accounts';
 import { ApiError, type Editing, getMe, GITHUB_START, gitHubLogOut, logIn, logOut, type Me } from './api';
 import { AuditPanel } from './Audit';
+import { ChangePassword } from './ChangePassword';
 import { GroupPage } from './GroupPage';
 import { go, isAuditPath, useRoute } from './nav';
 import { Overview } from './Overview';
@@ -26,6 +27,7 @@ export function App() {
   const [auditOpen, setAuditOpen] = useState(() => isAuditPath(window.location.pathname));
   const shownPath = useRef(window.location.pathname);
   const [denied, setDenied] = useState(() => new URLSearchParams(window.location.search).get('github') === 'denied');
+  const [changing, setChanging] = useState(false);
 
   useEffect(() => {
     const url = new URL(window.location.href);
@@ -91,7 +93,9 @@ export function App() {
     );
   }
   const canEdit = state.me.editing === 'on';
-  const tab: Tab = route.kind === 'group' ? 'groups' : route.kind === 'user' ? 'users' : route.kind === 'search' ? route.list : route.kind === 'admins' ? 'admins' : 'overview';
+  const manager = Boolean(state.me.manager);
+  const account = state.me.account ?? null;
+  const tab: Tab = route.kind === 'group' ? 'groups' : route.kind === 'user' ? 'users' : route.kind === 'search' ? route.list : route.kind === 'accounts' && manager ? 'accounts' : 'overview';
   const shownKind: Kind = route.kind === 'search' ? route.list : kind;
   const pick = (t: Tab) => {
     if (t === 'users' || t === 'groups') setKind(t);
@@ -103,6 +107,8 @@ export function App() {
       github={state.me.github}
       editing={state.me.editing}
       standalone={!state.user && Boolean(state.me.standalone)}
+      manager={manager}
+      onPassword={account ? () => setChanging(true) : undefined}
       tab={tab}
       onTab={pick}
       onOut={out}
@@ -111,13 +117,14 @@ export function App() {
       onAudit={() => setAuditOpen((v) => !v)}
       auditOpen={auditOpen}
     >
-      <Overview onRefused={refresh} hidden={route.kind !== 'overview'} />
+      <Overview onRefused={refresh} hidden={route.kind !== 'overview' && !(route.kind === 'accounts' && !manager)} />
       <Search kind={shownKind} onRefused={refresh} hidden={route.kind !== 'search'} />
       {route.kind === 'user' && <UserPage id={route.id} canEdit={canEdit} onRefused={refresh} />}
       {route.kind === 'group' && <GroupPage key={route.name} slug={route.name} onRefused={refresh} />}
-      {route.kind === 'admins' && <Admins canEdit={canEdit} onRefused={refresh} />}
+      {route.kind === 'accounts' && manager && <Accounts onRefused={refresh} />}
       <AuditPanel open={auditOpen} onClose={() => setAuditOpen(false)} onRefused={refresh} />
       <Notice id="github-denied" open={denied} text="that github account can't edit" onClose={() => setDenied(false)} />
+      {account && <ChangePassword open={changing} user={account.username} onClose={() => setChanging(false)} onRefused={refresh} />}
     </Shell>
   );
 }

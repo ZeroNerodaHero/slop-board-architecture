@@ -40,6 +40,7 @@ pub(crate) const NEEDED: &str = "sign in with github to edit";
 pub(crate) const NOT_ALLOWED: &str = "that github account can't edit";
 pub(crate) const EXPIRED: &str = "sign-in expired, try again";
 pub(crate) const LOG_IN: &str = "log in needed";
+pub(crate) const NOT_OWNER: &str = "only the owner can manage users";
 const TOO_MANY: &str = "too many tries, wait a bit";
 const MISMATCH: &str = "sign-in was for another session, try again";
 const GITHUB_FAILED: &str = "github sign-in failed, try again";
@@ -113,7 +114,7 @@ impl Kv {
         m
     }
 
-    async fn put(&self, key: &str, value: &str, secs: u64) -> Result<(), redis::RedisError> {
+    pub(crate) async fn put(&self, key: &str, value: &str, secs: u64) -> Result<(), redis::RedisError> {
         match self {
             Kv::Redis(r) => redis::cmd("SET").arg(key).arg(value).arg("EX").arg(secs).query_async(&mut r.clone()).await,
             #[cfg(test)]
@@ -132,7 +133,7 @@ impl Kv {
         }
     }
 
-    async fn get(&self, key: &str) -> Result<Option<String>, redis::RedisError> {
+    pub(crate) async fn get(&self, key: &str) -> Result<Option<String>, redis::RedisError> {
         match self {
             Kv::Redis(r) => redis::cmd("GET").arg(key).query_async(&mut r.clone()).await,
             #[cfg(test)]
@@ -152,7 +153,7 @@ impl Kv {
         }
     }
 
-    async fn bump(&self, key: &str, secs: u64) -> Result<i64, redis::RedisError> {
+    pub(crate) async fn bump(&self, key: &str, secs: u64) -> Result<i64, redis::RedisError> {
         match self {
             Kv::Redis(r) => {
                 let n: i64 = redis::cmd("INCR").arg(key).query_async(&mut r.clone()).await?;
@@ -174,7 +175,7 @@ impl Kv {
         }
     }
 
-    async fn del(&self, key: &str) -> Result<(), redis::RedisError> {
+    pub(crate) async fn del(&self, key: &str) -> Result<(), redis::RedisError> {
         match self {
             Kv::Redis(r) => redis::cmd("DEL").arg(key).query_async(&mut r.clone()).await,
             #[cfg(test)]
@@ -217,16 +218,29 @@ impl Grant {
     }
 }
 
-#[derive(Clone, Debug)]
-pub(crate) struct Editor {
-    pub(crate) admin: Option<Admin>,
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Signer {
     pub(crate) id: u64,
     pub(crate) login: String,
 }
 
+#[derive(Clone, Debug)]
+pub(crate) struct Editor {
+    pub(crate) admin: Option<Admin>,
+    pub(crate) github: Option<Signer>,
+}
+
 impl Editor {
+    fn signed(admin: Option<Admin>, grant: Grant) -> Editor {
+        Editor { admin: admin.filter(|_| !grant.standalone()), github: Some(Signer { id: grant.id, login: grant.login }) }
+    }
+
     pub(crate) fn actor(&self) -> String {
-        format!("gh:{}", self.login)
+        match (&self.github, &self.admin) {
+            (Some(g), _) => format!("gh:{}", g.login),
+            (None, Some(a)) => a.name.clone(),
+            (None, None) => String::new(),
+        }
     }
 
     pub(crate) fn who(&self) -> String {
@@ -238,8 +252,8 @@ impl Editor {
     }
 
     pub(crate) fn stamp(&self, entry: &mut Value) {
-        entry["github"] = json!(self.login);
-        entry["github_id"] = json!(self.id);
+        entry["github"] = json!(self.github.as_ref().map(|g| g.login.clone()));
+        entry["github_id"] = json!(self.github.as_ref().map(|g| g.id));
         entry["admin"] = json!(self.admin.as_ref().map(|a| a.name.clone()));
     }
 }
@@ -366,14 +380,6 @@ impl GitHub {
     pub(crate) fn new(cfg: Config, kv: Kv) -> GitHub {
         let http = reqwest::Client::builder().timeout(Duration::from_secs(10)).redirect(reqwest::redirect::Policy::none()).build().expect("an http client");
         GitHub { cfg: Arc::new(cfg), kv, http }
-    }
-
-    pub(crate) fn editing(&self, grant: Option<&Grant>) -> &'static str {
-        match (self.cfg.ready(), grant) {
-            (false, _) => "unconfigured",
-            (true, Some(_)) => "on",
-            (true, None) => "off",
-        }
     }
 
     pub(crate) async fn begin(&self, session: Option<&str>, ip: &str) -> Result<(String, String), Refusal> {
@@ -535,26 +541,49 @@ pub(crate) fn login_needed() -> Refusal {
 pub(crate) fn editor_from(admin: Option<Admin>, checked: Result<Grant, Refusal>) -> Result<Editor, Refusal> {
     match (admin, checked) {
         (_, Err(r)) if r.0 == StatusCode::SERVICE_UNAVAILABLE => Err(r),
+        (Some(a), Err(_)) if a.edits() => Ok(Editor { admin: Some(a), github: None }),
         (None, Err(_)) => Err(login_needed()),
         (Some(_), Err(r)) => Err(r),
-        (admin, Ok(grant)) => Ok(Editor { admin: admin.filter(|_| !grant.standalone()), id: grant.id, login: grant.login }),
+        (admin, Ok(grant)) => Ok(Editor::signed(admin, grant)),
     }
 }
 
-pub(crate) async fn editor(app: &App, headers: &HeaderMap) -> Result<Editor, Refusal> {
+pub(crate) fn manager_from(admin: Option<Admin>, checked: Result<Grant, Refusal>) -> Result<Editor, Refusal> {
+    match (admin, checked) {
+        (_, Err(r)) if r.0 == StatusCode::SERVICE_UNAVAILABLE => Err(r),
+        (None, Err(_)) => Err(login_needed()),
+        (Some(_), Err(_)) => Err(not_owner()),
+        (admin, Ok(grant)) => Ok(Editor::signed(admin, grant)),
+    }
+}
+
+pub(crate) fn not_owner() -> Refusal {
+    Refusal(StatusCode::FORBIDDEN, NOT_OWNER, "owner")
+}
+
+async fn checked(app: &App, headers: &HeaderMap) -> Result<(Option<Admin>, Result<Grant, Refusal>), Refusal> {
     let admin = auth::signed_in_as(app, headers).await?;
     let session = admin.as_ref().and_then(|_| auth::session_hash(headers));
     let checked = app.github.check(session.as_deref(), headers).await;
+    Ok((admin, checked))
+}
+
+pub(crate) async fn editor(app: &App, headers: &HeaderMap) -> Result<Editor, Refusal> {
+    let (admin, checked) = checked(app, headers).await?;
     editor_from(admin, checked)
 }
 
-pub(crate) async fn status(app: &App, headers: &HeaderMap, signed_in: bool) -> Result<Value, Refusal> {
+pub(crate) async fn manager(app: &App, headers: &HeaderMap) -> Result<Editor, Refusal> {
+    let (admin, checked) = checked(app, headers).await?;
+    manager_from(admin, checked)
+}
+
+pub(crate) async fn counted(app: &App, headers: &HeaderMap, signed_in: bool) -> Result<Option<Grant>, Refusal> {
+    if !app.github.cfg.ready() {
+        return Ok(None);
+    }
     let session = if signed_in { auth::session_hash(headers) } else { None };
-    let grant = if app.github.cfg.ready() { app.github.grant(session.as_deref(), headers).await?.filter(|g| app.github.cfg.allows(g.id)) } else { None };
-    let editing = app.github.editing(grant.as_ref());
-    let standalone = grant.as_ref().is_some_and(Grant::standalone);
-    let github = grant.map(|g| json!({ "login": g.login, "avatar_url": g.avatar_url, "id": g.id }));
-    Ok(json!({ "github": github, "editing": editing, "standalone": standalone }))
+    Ok(app.github.grant(session.as_deref(), headers).await?.filter(|g| app.github.cfg.allows(g.id)))
 }
 
 fn found(to: &str) -> Response {
@@ -672,6 +701,7 @@ pub(crate) async fn open_for_test(gh: &GitHub, session: Option<&str>, id: u64, l
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::accounts::Level;
     use std::collections::HashMap;
     use std::sync::Mutex;
     use axum::routing::{get, post, put};
@@ -858,7 +888,7 @@ mod tests {
         let token = open_for_test(&gh, Some(&s), BILLY, "ZeroNerodaHero").await;
         let err = gh.check(Some(&s), &with_grant(&token)).await.unwrap_err();
         assert_eq!((err.0, err.1), (StatusCode::FORBIDDEN, OFF));
-        assert_eq!(gh.editing(None), "unconfigured");
+        assert_eq!(crate::editing(gh.cfg.ready(), false, false), "unconfigured");
         let alone = open_for_test(&gh, None, BILLY, "ZeroNerodaHero").await;
         assert!(gh.standalone(&with_grant(&alone)).await.unwrap().is_none(), "no github sessions at all while unconfigured");
         let err = editor_from(None, gh.check(None, &with_grant(&alone)).await).unwrap_err();
@@ -887,7 +917,7 @@ mod tests {
         assert!(is_token(&token));
         let got = gh.check(Some(&s), &with_grant(&token)).await.unwrap();
         assert_eq!(got.id, BILLY);
-        assert_eq!(gh.editing(Some(&got)), "on");
+        assert_eq!(crate::editing(gh.cfg.ready(), true, false), "on");
         let other = session();
         assert_eq!(gh.check(Some(&other), &with_grant(&token)).await.unwrap_err().1, NEEDED, "bound to its password session");
         assert_eq!(gh.check(None, &with_grant(&token)).await.unwrap_err().1, NEEDED);
@@ -923,11 +953,11 @@ mod tests {
         let h = with_grant(&token);
         assert_eq!(gh.standalone(&h).await.unwrap().unwrap().id, BILLY, "reads");
         let ed = editor_from(None, gh.check(None, &h).await).unwrap();
-        assert_eq!((ed.id, ed.login.as_str(), ed.admin.is_none(), ed.who()), (BILLY, "ZeroNerodaHero", true, "gh:ZeroNerodaHero".to_owned()), "writes");
+        assert_eq!((ed.github.clone(), ed.admin.is_none(), ed.who()), (Some(Signer { id: BILLY, login: "ZeroNerodaHero".into() }), true, "gh:ZeroNerodaHero".to_owned()), "writes");
         let mut entry = json!({});
         ed.stamp(&mut entry);
         assert_eq!(entry, json!({ "github": "ZeroNerodaHero", "github_id": BILLY, "admin": null }));
-        let someone = Admin { name: "pl-admin".into(), id: None };
+        let someone = env_admin();
         let ed = editor_from(Some(someone), gh.check(Some(&session()), &h).await).unwrap();
         assert!(ed.admin.is_none(), "a standalone session never borrows a password admin's name");
         assert_eq!(gh.rebind(&h, &session()).await.unwrap(), None, "a standalone session is not moved");
@@ -941,7 +971,7 @@ mod tests {
     async fn the_editor_needs_a_github_session_bound_to_this_password_session_or_standalone() {
         let gh = GitHub::new(config("19499098"), Kv::memory());
         let s = session();
-        let admin = Admin { name: "pl-admin".into(), id: None };
+        let admin = env_admin();
         let err = editor_from(None, gh.check(None, &HeaderMap::new()).await).unwrap_err();
         assert_eq!((err.0, err.1), (StatusCode::FORBIDDEN, LOG_IN), "nobody at all");
         let err = editor_from(Some(admin.clone()), gh.check(Some(&s), &HeaderMap::new()).await).unwrap_err();
@@ -959,6 +989,61 @@ mod tests {
         assert_eq!(err.1, NEEDED, "nor under another password session");
         let down = Refusal(StatusCode::SERVICE_UNAVAILABLE, "sessions are busy", "retry");
         assert_eq!(editor_from(None, Err(down)).unwrap_err().0, StatusCode::SERVICE_UNAVAILABLE);
+    }
+
+    fn env_admin() -> Admin {
+        Admin { name: "pl-admin".into(), id: None, level: Level::View }
+    }
+
+    fn account(level: Level) -> Admin {
+        Admin { name: "pl-account".into(), id: Some(uuid::Uuid::from_u128(9)), level }
+    }
+
+    #[tokio::test]
+    async fn an_account_with_edit_writes_without_github_and_view_does_not() {
+        let gh = GitHub::new(config("19499098"), Kv::memory());
+        let s = session();
+        let ed = editor_from(Some(account(Level::Edit)), gh.check(Some(&s), &HeaderMap::new()).await).unwrap();
+        assert_eq!((ed.github.clone(), ed.actor(), ed.who()), (None, "pl-account".to_owned(), "pl-account".to_owned()));
+        let mut entry = json!({});
+        ed.stamp(&mut entry);
+        assert_eq!(entry, json!({ "github": null, "github_id": null, "admin": "pl-account" }));
+        let err = editor_from(Some(account(Level::View)), gh.check(Some(&s), &HeaderMap::new()).await).unwrap_err();
+        assert_eq!((err.0, err.1), (StatusCode::FORBIDDEN, NEEDED), "view only reads");
+        let err = editor_from(Some(Admin { level: Level::Edit, ..env_admin() }), gh.check(Some(&s), &HeaderMap::new()).await).unwrap_err();
+        assert_eq!(err.1, NEEDED, "the env login never edits on its own");
+        let off = GitHub::new(Config::from_vars(None, None, None, None), Kv::memory());
+        assert!(editor_from(Some(account(Level::Edit)), off.check(Some(&s), &HeaderMap::new()).await).is_ok(), "github not set up, edit accounts still write");
+        let bound = open_for_test(&gh, Some(&s), BILLY, "ZeroNerodaHero").await;
+        let ed = editor_from(Some(account(Level::View)), gh.check(Some(&s), &with_grant(&bound)).await).unwrap();
+        assert_eq!((ed.actor(), ed.who()), ("gh:ZeroNerodaHero".to_owned(), "pl-account".to_owned()), "a view account plus bound github writes as before");
+        let down = Refusal(StatusCode::SERVICE_UNAVAILABLE, "sessions are busy", "retry");
+        assert_eq!(editor_from(Some(account(Level::Edit)), Err(down)).unwrap_err().0, StatusCode::SERVICE_UNAVAILABLE);
+    }
+
+    #[tokio::test]
+    async fn only_a_counted_github_session_manages_users() {
+        let gh = GitHub::new(config("19499098"), Kv::memory());
+        let s = session();
+        let alone = open_for_test(&gh, None, BILLY, "ZeroNerodaHero").await;
+        let ed = manager_from(None, gh.check(None, &with_grant(&alone)).await).unwrap();
+        assert_eq!((ed.admin.is_none(), ed.who()), (true, "gh:ZeroNerodaHero".to_owned()), "standalone");
+        let bound = open_for_test(&gh, Some(&s), BILLY, "ZeroNerodaHero").await;
+        let ed = manager_from(Some(account(Level::View)), gh.check(Some(&s), &with_grant(&bound)).await).unwrap();
+        assert_eq!(ed.admin_id(), Some(uuid::Uuid::from_u128(9)), "bound to a password session");
+        for (who, admin) in [("env login", env_admin()), ("account with edit", account(Level::Edit)), ("account with view", account(Level::View))] {
+            let err = manager_from(Some(admin), gh.check(Some(&s), &HeaderMap::new()).await).unwrap_err();
+            assert_eq!((err.0, err.1), (StatusCode::FORBIDDEN, NOT_OWNER), "{who}");
+        }
+        let err = manager_from(None, gh.check(None, &with_grant(&bound)).await).unwrap_err();
+        assert_eq!((err.0, err.1), (StatusCode::FORBIDDEN, LOG_IN), "bound without its password session");
+        let err = manager_from(None, gh.check(None, &HeaderMap::new()).await).unwrap_err();
+        assert_eq!((err.0, err.1), (StatusCode::FORBIDDEN, LOG_IN), "no session");
+        let stranger = open_for_test(&gh, None, 42, "someone").await;
+        assert_eq!(manager_from(None, gh.check(None, &with_grant(&stranger)).await).unwrap_err().1, LOG_IN);
+        let down = Refusal(StatusCode::SERVICE_UNAVAILABLE, "sessions are busy", "retry");
+        assert_eq!(manager_from(Some(account(Level::Edit)), Err(down)).unwrap_err().0, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(NOT_OWNER.split_whitespace().count(), 6);
     }
 
     #[tokio::test]
@@ -1101,13 +1186,13 @@ mod tests {
 
     fn password(headers: &HeaderMap) -> (Option<Admin>, Option<String>) {
         let session = headers.get("x-session").and_then(|v| v.to_str().ok()).map(str::to_owned);
-        (session.as_ref().map(|_| Admin { name: "pl-admin".into(), id: None }), session)
+        (session.as_ref().map(|_| env_admin()), session)
     }
 
     async fn stub(State(gh): State<GitHub>, headers: HeaderMap) -> Result<Response, Refusal> {
         let (admin, session) = password(&headers);
         let ed = editor_from(admin, gh.check(session.as_deref(), &headers).await)?;
-        Ok(Json(json!({ "edited_by": ed.login, "admin": ed.admin.map(|a| a.name) })).into_response())
+        Ok(Json(json!({ "edited_by": ed.actor(), "admin": ed.admin.map(|a| a.name) })).into_response())
     }
 
     async fn read_stub(State(gh): State<GitHub>, headers: HeaderMap) -> Result<Response, Refusal> {

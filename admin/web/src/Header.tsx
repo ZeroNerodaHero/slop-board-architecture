@@ -1,4 +1,4 @@
-import { RiArrowLeftLine, RiGithubFill, RiHistoryLine, RiLogoutBoxRLine } from '@remixicon/react';
+import { RiArrowLeftLine, RiGithubFill, RiHistoryLine, RiLockPasswordLine, RiLogoutBoxRLine } from '@remixicon/react';
 
 import { type Editing, GITHUB_START, type GitHubUser } from './api';
 import { cn } from './cn';
@@ -7,6 +7,15 @@ import { ICON_BUTTON, ThemeToggle } from './theme';
 import { Button, Chip, Tooltip } from './ui';
 
 function GitHubSlot({ github, editing, standalone, onGitHubOut }: { github: GitHubUser | null; editing: Editing; standalone: boolean; onGitHubOut: () => void }) {
+  if (!github && editing === 'on') {
+    return (
+      <span id="github" className="flex items-center gap-2">
+        <span id="can-edit">
+          <Chip tone="blue">can edit</Chip>
+        </span>
+      </span>
+    );
+  }
   if (github && editing === 'on') {
     return (
       <span id="github" className="flex min-w-0 items-center gap-2 max-md:order-last max-md:w-full">
@@ -60,7 +69,8 @@ export function Header({
   onGitHubOut,
   onBack,
   onAudit,
-  auditOpen
+  auditOpen,
+  onPassword
 }: {
   name: string | null;
   github: GitHubUser | null;
@@ -71,6 +81,7 @@ export function Header({
   onBack?: () => void;
   onAudit: () => void;
   auditOpen: boolean;
+  onPassword?: () => void;
 }) {
   return (
     <header className="flex flex-wrap items-center gap-2 md:flex-nowrap md:gap-3">
@@ -87,6 +98,13 @@ export function Header({
         {name}
       </span>
       <GitHubSlot github={github} editing={editing} standalone={standalone} onGitHubOut={onGitHubOut} />
+      {onPassword && (
+        <Tooltip content="change password">
+          <button id="password-open" type="button" aria-label="change password" aria-haspopup="dialog" onClick={onPassword} className={ICON_BUTTON}>
+            <RiLockPasswordLine aria-hidden size={16} />
+          </button>
+        </Tooltip>
+      )}
       <ThemeToggle />
       <Tooltip content="audit log">
         <button

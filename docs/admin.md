@@ -12,10 +12,11 @@ shared login is closed (no one gets in with it) and the api logs so at start. Th
 below still work. OAuth with the main site's accounts comes later and replaces it.
 
 There are two ways in, both on the login screen: the password form, and `sign in with github`
-for an allowlisted GitHub account. The password login only reads; every change (the group cap,
-adding, resetting or revoking an admin) needs a GitHub session, either straight from the login
-screen (no password needed, it reads and edits) or as a second step on top of a password session
-from the header. See `github-edit.md`.
+for an allowlisted GitHub account. What a password session may do depends on its account's admin
+level (`shared-accounts.md`): `view` reads, `edit` also changes the group cap with no GitHub step, `none`
+can't log in. The env login is always `view`. Managing accounts needs a GitHub session, straight
+from the login screen (no password needed) or bound to a password session from the header. See
+`github-edit.md`.
 
 - `POST /api/login {username, password}`: both are compared as sha-256 digests in constant time,
   and both are always compared. a wrong pair is `401 wrong username or password`.
@@ -26,7 +27,9 @@ from the header. See `github-edit.md`.
   password, so changing either in `.env` and redeploying closes every open session.
 - `POST /api/logout` deletes the session and clears the cookie.
 - `POST /api/logout` also ends the GitHub session (bound or standalone) and clears `__Host-admin_gh`.
-- `GET /api/me` is `{"user": "<name>" | null, "github": {"login", "avatar_url", "id"} | null, "editing": "on" | "off" | "unconfigured", "standalone": bool}`.
+- `GET /api/me` is `{"user": "<name>" | null, "github": {"login", "avatar_url", "id"} | null, "editing": "on" | "off" | "unconfigured", "standalone": bool, "account": {"username", "admin", "stats"} | null, "level": "none" | "view" | "edit", "manager": bool}`.
+  `level` is the effective level on admin (a counted GitHub session or an edit account is `edit`),
+  `editing` is `on` for either, and `manager` is true only for a counted GitHub session.
   Logged out it still answers, with `user` and `github` null, so the login screen knows whether the
   github button is live.
 
@@ -34,39 +37,41 @@ Every data call (`/api/users`, `/api/groups`, ...) checks server-side for a pass
 standalone GitHub session whose id is still allowlisted; without one it is `403 log in needed`.
 There is no signup.
 
-## admin accounts
+## accounts (shared with stats)
 
-Next to the env login, admins can have their own accounts, in `admin_accounts` (migration
-`0045-admin-accounts`): username, an argon2id hash (the main api's params: m=19456 KiB, t=2, p=1),
-a `generation`, who made it, last login, revoked at and by, and a `streamer_id` left empty for a
-later sign-in through the main site. Rows are never deleted.
+Next to the env login, people have their own accounts, in `admin_accounts` (migrations
+`0045-admin-accounts` and `0055-shared-accounts`): username, an argon2id hash (the main api's
+params: m=19456 KiB, t=2, p=1), a `generation`, an `admin_level` and a `stats_level`
+(`none`/`view`/`edit`), who made it, last login, removed at and by, and a `streamer_id` left empty
+for a later sign-in through the main site. Rows are never deleted. The same account signs in to
+stats.nodentity.xyz, which asks admin over the tunnel. The whole design, routes, levels, password
+changes, sessions, limits and deploy order: `shared-accounts.md`.
 
-- the admins page (`/admins`) lists them with the env login on top. add admin, new password and
-  revoke each go through a confirm. add and new password show a 32-byte random password
-  (base64url, 43 characters) once in a modal with a copy button. it is not stored, logged or sent
-  again, only its hash is kept.
-- `POST /api/login` tries the env pair first, then the account. a missing or revoked account still
+- the `accounts` page (`/accounts`, a tab drawn only for the GitHub owner; the server gates every
+  route with `403 only the owner can manage users`) lists them with the env login on top as a
+  fixed `shared` row. Each row has an admin and a stats level control, password set, last login,
+  `reset password` and `remove`. `add user` opens a modal (name, password, both levels); a level
+  change, a reset and a remove each go through a confirm modal. An empty password makes a 32-byte
+  random one (base64url, 43 characters), shown once in a modal with a copy button; a typed one
+  (12 to 256 characters) is never sent back. Errors and notices open a modal, never inline text.
+- every account user has `change password` (the lock button in the header): current, new, again.
+- `POST /api/login` tries the env pair first, then the account. a missing or removed account still
   runs one argon2 check against a dummy hash. fails count per ip and per username
-  (`adminsite:fails:u:<sha256 of the name>`), 10 in 10 min each.
-- an account session keeps `acct:<id>:<generation>` in redis and is checked against the row on
-  every call. new password and revoke both change the generation, and revoke sets `revoked_at`,
-  so that account's open sessions end on their next call. a new password for yourself sets you a
-  fresh cookie. "yourself" only means a password account session (with its GitHub session bound to
-  it); from a standalone GitHub session no admin row is yours, so every row is someone else's.
-- `409` refusals: `you can't revoke yourself`, `can't revoke the last admin` (active accounts in
-  the table; the env login doesn't count and can't be revoked), `already revoked`,
-  `that admin is revoked`, `that name is taken` (the env username is taken too). revokes take
-  an advisory lock so two at once can't drop the last one.
-- the audit log gets `admin.created`, `admin.password_reset`, `admin.revoked` and `admin.refused`
-  (with `attempt` and `reason`), each with `target_name` and `admin_id`. `login`, `login.failed`
-  and `logout` carry `username`.
-- break glass, on the node: `./scripts/deploy.sh admin add <name>` runs `admin-api add <name>` in
-  the container and prints the new password once.
+  (`adminsite:fails:u:<sha256 of the name>`), 10 in 10 min each. `admin_level none` is
+  `403 no access to this site` after the password checked out.
+- an account session keeps `acct:<id>:<generation>` in redis and is checked against the row, its
+  level included, on every call. reset, change and remove all change the generation, so that
+  account's open sessions on admin and stats end on their next call. a reset or change of your own
+  password sets you a fresh cookie.
+- there is no last-admin rule any more: the GitHub owner manages accounts and can always add one.
+- break glass, on the node: `./scripts/deploy.sh admin add <name> [<admin level> <stats level>]`
+  runs `admin-api add` in the container (default `view view`) and prints the new password once.
 
-admin_rw may `SELECT (id, revoked_at)`, `INSERT (id, username, password_hash, created_by)` and
-`UPDATE (password_hash, password_set_at, generation, revoked_at, revoked_by, last_login_at)` on
-`admin_accounts`, never `DELETE`. admin_ro reads its columns. `scripts/admin.sh` grants them once
-the table exists.
+admin_rw may `SELECT (id, revoked_at, generation, admin_level, stats_level)`,
+`INSERT (id, username, password_hash, created_by, admin_level, stats_level)` and
+`UPDATE (password_hash, password_set_at, generation, revoked_at, revoked_by, last_login_at, admin_level, stats_level)`
+on `admin_accounts`, never `DELETE`. admin_ro reads its columns. `scripts/admin.sh` grants the
+first set once the table exists and the levels once `0055` is in.
 
 The first version's gate password plus main-site handoff (`ADMIN_GATE_PASSWORD`, `ADMIN_NAMES`) is
 gone from the admin service. `GET /api/admin-site/enter` is still in the main api, unused, so the
@@ -191,4 +196,5 @@ Turn editing on: set `ADMIN_GITHUB_CLIENT_ID`, `ADMIN_GITHUB_CLIENT_SECRET` and
 The edge needs only its caddy reloaded after a pull that changes `frontend/Caddyfile.edge`.
 
 The api must be on `0037-groups-cap` before `./scripts/deploy.sh admin` runs, since the grants name
-`groups_cap`.
+`groups_cap`, and on `0055-shared-accounts` before an admin that reads the levels is deployed
+(`shared-accounts.md`, "deploy order").

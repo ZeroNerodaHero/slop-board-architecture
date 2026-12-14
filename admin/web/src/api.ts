@@ -8,11 +8,18 @@ export interface GitHubUser {
   id: number;
 }
 
+export type Level = 'none' | 'view' | 'edit';
+
+export const LEVELS: Level[] = ['none', 'view', 'edit'];
+
 export interface Me {
   user: string | null;
   github: GitHubUser | null;
   editing: Editing;
   standalone?: boolean;
+  account?: { username: string; admin: Level; stats: Level } | null;
+  level?: Level;
+  manager?: boolean;
 }
 
 export interface UserRow {
@@ -90,7 +97,7 @@ export interface AuditLine {
   to?: number | null;
 }
 
-export type AuditKind = 'cap' | 'login' | 'admins';
+export type AuditKind = 'cap' | 'login' | 'accounts';
 
 export interface AuditEntry {
   id: number;
@@ -100,8 +107,8 @@ export interface AuditEntry {
   target_id?: string;
   target_name?: string;
   group?: string;
-  from?: number | null;
-  to?: number | null;
+  from?: number | null | { admin?: Level; stats?: Level };
+  to?: number | null | { admin?: Level; stats?: Level };
   default?: number;
   owned?: number;
   username?: string;
@@ -110,11 +117,14 @@ export interface AuditEntry {
   reason?: string;
   github?: string;
   github_id?: number;
+  site?: 'admin' | 'stats';
 }
 
-export interface AdminRow {
+export interface AccountRow {
   id: string;
   username: string;
+  admin: Level;
+  stats: Level;
   created_at: string;
   created_by: string;
   last_login_at: string | null;
@@ -123,16 +133,23 @@ export interface AdminRow {
   revoked_by: string | null;
 }
 
-export interface AdminList {
-  rows: AdminRow[];
-  env: string | null;
+export interface SharedLogin {
+  username: string;
+  site: 'admin' | 'stats';
+  admin: Level;
+  stats: Level;
+}
+
+export interface AccountList {
+  rows: AccountRow[];
+  shared: SharedLogin[];
   me: string | null;
 }
 
-export interface NewPassword {
+export interface Made {
   id: string;
   username: string;
-  password: string;
+  password: string | null;
 }
 
 export interface AuditPage {
@@ -275,10 +292,15 @@ export const getAudit = (q: { before?: number; actor?: string; kind?: AuditKind 
 };
 export const getSite = () => call<SiteStats>('/api/site');
 const audited = <T,>(p: Promise<T>) => p.finally(() => window.dispatchEvent(new Event(AUDIT_EVENT)));
-export const listAdmins = () => call<AdminList>('/api/admins');
-export const addAdmin = (username: string) => audited(call<NewPassword>('/api/admins', { method: 'POST', body: JSON.stringify({ username }) }));
-export const resetAdmin = (id: string) => audited(call<NewPassword>(`/api/admins/${encodeURIComponent(id)}/password`, { method: 'POST' }));
-export const revokeAdmin = (id: string) => audited(call<{ id: string; revoked: boolean }>(`/api/admins/${encodeURIComponent(id)}/revoke`, { method: 'POST' }));
+const account = (id: string) => `/api/accounts/${encodeURIComponent(id)}`;
+export const listAccounts = () => call<AccountList>('/api/accounts');
+export const addAccount = (username: string, password: string, admin: Level, stats: Level) =>
+  audited(call<Made>('/api/accounts', { method: 'POST', body: JSON.stringify({ username, password: password || null, admin, stats }) }));
+export const setLevels = (id: string, admin: Level, stats: Level) => audited(call<{ id: string; admin: Level; stats: Level }>(`${account(id)}/levels`, { method: 'PUT', body: JSON.stringify({ admin, stats }) }));
+export const resetAccount = (id: string, password: string) => audited(call<Made>(`${account(id)}/password`, { method: 'POST', body: JSON.stringify({ password: password || null }) }));
+export const removeAccount = (id: string) => audited(call<{ id: string; revoked: boolean }>(`${account(id)}/remove`, { method: 'POST' }));
+export const changePassword = (old: string, next: string, confirm: string) =>
+  audited(call<{ user: string }>('/api/account/password', { method: 'POST', body: JSON.stringify({ old, new: next, confirm }) }));
 export const getGroup = (name: string) => call<GroupDetail>(`/api/groups/${encodeURIComponent(name)}`);
 
 export type Range = '24h' | '7d' | '30d';
