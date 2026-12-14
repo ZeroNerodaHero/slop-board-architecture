@@ -810,14 +810,63 @@ const WORD = /[\p{L}\p{N}]/u;
 const isWord = (c: string | undefined) => c !== undefined && WORD.test(c);
 
 const MARKS: readonly [string, string][] = [
-  ['**', 'strong'],
   ['__', 'u'],
   ['~~', 's'],
-  ['*', 'em'],
   ['_', 'em']
 ];
 
+function starRun(s: string, i: number): number {
+  let n = 0;
+  while (s[i + n] === '*') n += 1;
+  return n;
+}
+
+function starClose(s: string, from: number, strong: boolean): [number, boolean] | null {
+  let i = from;
+  let other = false;
+  while (i < s.length) {
+    if (s[i] === '\\') {
+      i += 2;
+      continue;
+    }
+    if (s[i] !== '*') {
+      i += 1;
+      continue;
+    }
+    const n = starRun(s, i);
+    if (n >= 3) return [other ? i + (strong ? 1 : 2) : i, true];
+    if (n === (strong ? 2 : 1)) return [i, !other];
+    other = !other;
+    i += n;
+  }
+  return null;
+}
+
+function starSpan(s: string, i: number, strong: boolean, links: boolean): [string, number, boolean] | null {
+  const len = strong ? 2 : 1;
+  const start = i + len;
+  const hit = starClose(s, start, strong);
+  if (!hit) return null;
+  const inner = s.slice(start, hit[0]);
+  if (!inner || /^\s/u.test(inner) || /\s$/u.test(inner)) return null;
+  const tag = strong ? 'strong' : 'em';
+  return [`<${tag}>${inline(inner, links)}</${tag}>`, hit[0] + len, hit[1]];
+}
+
+function stars(s: string, i: number, links: boolean): [string, number] | null {
+  const n = starRun(s, i);
+  const order = n >= 3 ? [true, false] : [n === 2];
+  let pick: [string, number, boolean] | null = null;
+  for (const strong of order) {
+    const hit = starSpan(s, i, strong, links);
+    if (hit?.[2]) return [hit[0], hit[1]];
+    pick ??= hit;
+  }
+  return pick && [pick[0], pick[1]];
+}
+
 function emphasis(s: string, i: number, links: boolean): [string, number] | null {
+  if (s[i] === '*') return stars(s, i, links);
   for (const [mark, tag] of MARKS) {
     if (!s.startsWith(mark, i)) continue;
     if (mark.length === 1 && s.startsWith(mark, i + 1)) continue;
@@ -832,6 +881,60 @@ function emphasis(s: string, i: number, links: boolean): [string, number] | null
     return [`<${tag}>${inline(inner, links)}</${tag}>`, after];
   }
   return null;
+}
+
+export const TEXT_SIZES = ['xs', 'sm', 'lg', 'xl', '2xl'] as const;
+export type TextSize = (typeof TEXT_SIZES)[number];
+export const SIZE_LEVELS = ['xs', 'sm', '', 'lg', 'xl', '2xl'] as const;
+export const SIZE_BASE = SIZE_LEVELS.indexOf('');
+export const SPANS_MAX = 200;
+
+export const SIZE_WORDS = ['xs', 'sm', 'md', 'lg', 'xl', '2xl'] as const;
+
+export function textSize(raw: string | null | undefined): TextSize | null {
+  return TEXT_SIZES.find((s) => s === raw) ?? null;
+}
+
+export function sizeLevel(size: TextSize | null): number {
+  return size ? SIZE_LEVELS.indexOf(size) : SIZE_BASE;
+}
+
+export function levelSize(level: number): TextSize | null {
+  return textSize(SIZE_LEVELS[Math.min(SIZE_LEVELS.length - 1, Math.max(0, Math.round(level)))]);
+}
+
+export function sameSize(sizes: readonly (TextSize | null)[]): TextSize | null {
+  const first = sizes[0] ?? null;
+  return sizes.every((s) => s === first) ? first : null;
+}
+
+function sizeHead(s: string): TextSize | null {
+  return TEXT_SIZES.find((size) => s.startsWith(`${size}|`)) ?? null;
+}
+
+function braceClose(s: string, from: number): number {
+  let depth = 0;
+  for (let i = from; i < s.length; i += 1) {
+    const c = s[i];
+    if (c === '\\') i += 1;
+    else if (c === '{') depth += 1;
+    else if (c === '}') {
+      if (depth === 0) return i;
+      depth -= 1;
+    }
+  }
+  return -1;
+}
+
+function sized(s: string, i: number, links: boolean): [string, number] | null {
+  const size = sizeHead(s.slice(i + 1, i + 5));
+  if (!size) return null;
+  const start = i + size.length + 2;
+  const end = braceClose(s, start);
+  if (end < 0) return null;
+  const inner = s.slice(start, end);
+  if (!inner.trim()) return null;
+  return [`<span data-size="${size}">${inline(inner, links)}</span>`, end + 1];
 }
 
 function bracketLink(s: string, i: number, links: boolean): [string, number] | null {
@@ -868,7 +971,16 @@ export function inline(s: string, links = true): string {
       i += 2;
       continue;
     }
-    const hit = c === '[' ? bracketLink(s, i, links) : c === '*' || c === '_' || c === '~' ? emphasis(s, i, links) : links && c === 'h' ? bareLink(s, i) : null;
+    const hit =
+      c === '['
+        ? bracketLink(s, i, links)
+        : c === '{'
+          ? sized(s, i, links)
+          : c === '*' || c === '_' || c === '~'
+            ? emphasis(s, i, links)
+            : links && c === 'h'
+              ? bareLink(s, i)
+              : null;
     if (hit) {
       out += hit[0];
       i = hit[1];
@@ -984,7 +1096,7 @@ export function blockWord(b: AboutBlock): string {
   return word ? `${kindWord(b.kind)} · ${word.slice(0, 40)}` : kindWord(b.kind);
 }
 
-type HNode = string | { tag: string; href: string; kids: HNode[] };
+type HNode = string | { tag: string; href: string; size: TextSize | null; kids: HNode[] };
 type HEl = Exclude<HNode, string>;
 
 const VOID_TAGS = new Set(['br', 'img', 'hr', 'meta', 'link', 'input', 'wbr']);
@@ -1025,7 +1137,7 @@ function decodeEntities(s: string): string {
 }
 
 function parseHtml(html: string): HNode[] {
-  const root: HEl = { tag: '#root', href: '', kids: [] };
+  const root: HEl = { tag: '#root', href: '', size: null, kids: [] };
   const stack: HEl[] = [root];
   let skip = 0;
   const re = /<!--[\s\S]*?-->|<(\/?)([a-zA-Z][a-zA-Z0-9]*)([^>]*)>|([^<]+|<)/g;
@@ -1048,7 +1160,8 @@ function parseHtml(html: string): HNode[] {
       continue;
     }
     const href = /href\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(m[3] ?? '');
-    const el: HEl = { tag, href: decodeEntities(href?.[1] ?? href?.[2] ?? href?.[3] ?? ''), kids: [] };
+    const size = tag === 'span' ? /(?:^|\s)data-size\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>/]+))/i.exec(m[3] ?? '') : null;
+    const el: HEl = { tag, href: decodeEntities(href?.[1] ?? href?.[2] ?? href?.[3] ?? ''), size: textSize(size?.[1] ?? size?.[2] ?? size?.[3]), kids: [] };
     top.kids.push(el);
     if (!VOID_TAGS.has(tag) && !/\/\s*$/.test(m[3] ?? '')) stack.push(el);
   }
@@ -1057,29 +1170,32 @@ function parseHtml(html: string): HNode[] {
 
 const MD_MARKS: Record<string, string> = { b: '**', strong: '**', i: '*', em: '*', u: '__', s: '~~', strike: '~~', del: '~~' };
 
-function wrapMark(mark: string, inner: string): string {
+function wrapMark(mark: string, inner: string, end = mark): string {
   const m = /^(\s*)([\s\S]*?)(\s*)$/.exec(inner);
   if (!m || !m[2]) return inner;
-  return `${m[1]}${mark}${m[2]}${mark}${m[3]}`;
+  return `${m[1]}${mark}${m[2]}${end}${m[3]}`;
 }
 
-function inlineMd(nodes: HNode[]): string {
+function inlineMd(nodes: HNode[], sized = false): string {
   let out = '';
   for (const n of nodes) {
     if (typeof n === 'string') {
-      out += n
+      const text = n
         .replace(/\u200b/g, '')
         .replace(/\u00a0/g, ' ')
-        .replace(/[\t\n\r]+/g, ' ');
+        .replace(/[\t\n\r]+/g, ' ')
+        .replace(/\{(?=(?:xs|sm|lg|xl|2xl)\|)/g, '\\{');
+      out += sized ? text.replace(/\}/g, '\\}') : text;
       continue;
     }
     if (n.tag === 'br') {
       out += '\n';
       continue;
     }
-    const inner = inlineMd(n.kids);
+    const inner = inlineMd(n.kids, sized || (n.tag === 'span' && n.size !== null));
     const mark = MD_MARKS[n.tag];
     if (mark) out += wrapMark(mark, inner);
+    else if (n.tag === 'span' && n.size) out += wrapMark(`{${n.size}|`, inner, '}');
     else if (n.tag === 'a') {
       const href = httpUrl(n.href);
       out += href && inner.trim() ? `[${inner.trim()}](${href})` : inner;

@@ -9,7 +9,7 @@ import { cn } from '@/utils/cn';
 
 import { BlockSettings, type Size, TOOL, type Upload } from './BlockTools';
 import { BlockView, type PageMeta } from './BlockView';
-import { FormatRow } from './FormatTools';
+import { FormatRow, MarkRow } from './FormatTools';
 import { KIND_ICON } from './GridParts';
 
 type Fit = { w: number; h: number; k: number };
@@ -144,7 +144,7 @@ export function BlockModal({
   };
 
   const word = kindWord(b.kind);
-  const rich = WANTS[b.kind].md === true && b.kind !== 'schedule';
+  const rich = WANTS[b.kind].md === true && b.kind !== 'schedule' && b.kind !== 'text';
 
   return createPortal(
     <div ref={root} id="about-block-modal" onKeyDown={onKey} className={cn('fixed inset-0 flex justify-center', small ? 'items-end' : 'items-center p-4')}>
@@ -166,7 +166,7 @@ export function BlockModal({
             </span>
             <span className="min-w-0 truncate">{word}</span>
           </h2>
-          {rich && <FormatRow root={pop} boldOnly={b.kind === 'text'} big={small} />}
+          {rich && <FormatRow root={pop} big={small} />}
           <button id="about-modal-close" type="button" aria-label="close" onClick={onClose} className={TOOL}>
             <RiCloseLine size={16} aria-hidden />
           </button>
@@ -216,6 +216,7 @@ export function BlockModal({
               onDuplicate={onDuplicate}
               onPicture={onPicture}
               onRemove={onRemove}
+              format={b.kind === 'text' ? <MarkRow root={pop} /> : undefined}
             />
           </aside>
         </div>

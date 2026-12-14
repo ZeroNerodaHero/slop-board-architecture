@@ -19,6 +19,7 @@ export function Stepper({
   step = 1,
   disabled = false,
   show,
+  keys,
   className
 }: {
   id: string;
@@ -30,6 +31,7 @@ export function Stepper({
   step?: number;
   disabled?: boolean;
   show?: (n: number) => string;
+  keys?: [string, string];
   className?: string;
 }) {
   const grouped = useGroupDisabled();
@@ -45,7 +47,7 @@ export function Stepper({
   const stepButton = cn(STEP, !grouped && 'disabled:opacity-40', disabled && 'cursor-not-allowed active:scale-100');
   return (
     <div className={cn('flex h-7 shrink-0 items-stretch rounded-control border border-primaryStroke bg-backgroundSecondary max-md:h-10', className)}>
-      <Tooltip content={`less ${word}`}>
+      <Tooltip content={keys ? `less ${word} ${keys[0]}` : `less ${word}`}>
         <button
           id={`${id}-less`}
           type="button"
@@ -75,7 +77,7 @@ export function Stepper({
       >
         {shown ?? value}
       </span>
-      <Tooltip content={`more ${word}`}>
+      <Tooltip content={keys ? `more ${word} ${keys[1]}` : `more ${word}`}>
         <button
           id={`${id}-more`}
           type="button"

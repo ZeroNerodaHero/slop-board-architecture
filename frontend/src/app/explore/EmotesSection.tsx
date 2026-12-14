@@ -332,7 +332,7 @@ function EmoteView({
     const dialog = dialogRef.current;
     if (!dialog || dialog.open) return;
     dialog.showModal();
-    dialog.querySelector<HTMLElement>('#emote-view-close')?.focus();
+    dialog.focus();
     return () => {
       if (dialog.open) dialog.close();
     };
@@ -348,6 +348,7 @@ function EmoteView({
       data-sheet=""
       data-emote={emote.name}
       aria-label={`:${emote.name}:`}
+      tabIndex={-1}
       onPointerDown={(e: PointerEvent<HTMLDialogElement>) => {
         pressedBackdrop.current = e.target === e.currentTarget;
       }}
@@ -360,13 +361,19 @@ function EmoteView({
         onCloseRef.current();
       }}
       className={cn(
-        'm-auto w-[340px] max-w-[calc(100vw-3rem)] flex-col items-center gap-3 border border-primaryStroke bg-backgroundSecondary p-6 text-center text-base text-textPrimary backdrop:bg-black/60 open:flex md:rounded-panel',
+        'm-auto w-[340px] max-w-[calc(100vw-3rem)] flex-col items-center gap-3 border border-primaryStroke bg-backgroundSecondary p-6 text-center text-base text-textPrimary outline-none backdrop:bg-black/60 open:flex md:rounded-panel',
         SHEET_DIALOG,
         'max-md:h-[min(600px,90dvh)]'
       )}
     >
       <SheetGrab onDismiss={close} className="self-stretch" />
-      <button id="emote-view-close" type="button" aria-label="close" onClick={close} className={cn(TOOL, 'absolute right-3.5 top-3.5', SHEET_CLOSE)}>
+      <button
+        id="emote-view-close"
+        type="button"
+        aria-label="close"
+        onClick={close}
+        className={cn(TOOL, 'absolute right-3.5 top-3.5 outline-none focus-visible:border-primaryBlue focus-visible:text-textPrimary', SHEET_CLOSE)}
+      >
         <RiCloseLine size={14} aria-hidden />
       </button>
       <div className="flex items-center justify-center max-md:min-h-0 max-md:flex-1 max-md:py-8">
