@@ -875,7 +875,9 @@ test('schedule chips are pressed buttons that light their line, never tabs', () 
   assert.match(schedule, /aria-describedby=\{lined\.has\(i\) \? `\$\{id\}-line-\$\{d\}` : undefined\}/);
   assert.match(schedule, /lit=\{\(d\) => d === day \|\| d === hot\}/);
   assert.match(schedule, /onChange=\{\(md\) => ink\.onPatch\(\{ md \}\)\}/);
-  assert.match(schedule, /min-h-0 list-none flex-col flex-wrap overflow-hidden/);
+  assert.match(schedule, /min-h-0 grow-\[999\] basis-0 list-none flex-col flex-wrap overflow-hidden/);
+  assert.match(schedule, /maxHeight: `\$\{lines\.length \* 1\.25\}rem`/);
+  assert.match(schedule, /flex-\[1_0_auto\]/);
 });
 
 test('described days grow a schedule block by one line each', () => {

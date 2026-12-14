@@ -6,7 +6,7 @@ import { useWeekdays } from './BlockView';
 
 const FIELD = cn(
   INPUT.replace('rounded-control', 'rounded-r-control'),
-  'h-9 min-w-0 flex-1 border-l-0 px-2.5 font-code text-sm font-semibold transition-colors duration-200 placeholder:font-sans placeholder:font-normal placeholder:text-textTertiary placeholder:opacity-60 max-md:min-h-9'
+  'h-9 min-w-0 flex-1 border-l-0 px-2.5 text-sm transition-colors duration-200 placeholder:text-textTertiary placeholder:opacity-60 max-md:min-h-9'
 );
 const TAG = 'flex w-7 shrink-0 items-center justify-center rounded-l-control font-code text-xs font-bold tabular-nums transition-colors duration-200';
 const TAG_TONE = 'bg-backgroundTertiary text-textTertiary';

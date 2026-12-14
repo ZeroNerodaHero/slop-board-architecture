@@ -605,7 +605,11 @@ export function DayChips({
 function DayList({ id, lines, align, lit }: { id: string; lines: readonly DayLine[]; align: AboutBlock['align']; lit: (day: number) => boolean }) {
   if (lines.length === 0) return null;
   return (
-    <ul id={`${id}-list`} className="m-0 -mx-1 flex min-h-0 list-none flex-col flex-wrap overflow-hidden p-0 text-sm">
+    <ul
+      id={`${id}-list`}
+      style={{ maxHeight: `${lines.length * 1.25}rem` }}
+      className="m-0 -mx-1 flex min-h-0 grow-[999] basis-0 list-none flex-col flex-wrap overflow-hidden p-0 text-sm"
+    >
       {lines.map((l) => {
         const on = lit(l.day);
         return (
@@ -642,7 +646,7 @@ function Schedule({ b, name, ink }: { b: AboutBlock; name: string; ink?: Inline 
         onHot={setHot}
       />
       <DayList id={id} lines={lines} align={b.align} lit={(d) => d === day || d === hot} />
-      <div className="relative min-h-0 flex-1 text-sm whitespace-pre-wrap text-textSecondary [overflow-wrap:anywhere]">
+      <div className="relative flex-[1_0_auto] text-sm whitespace-pre-wrap text-textSecondary [overflow-wrap:anywhere]">
         {ink?.editable ? (
           <InlineText
             id={`${id}-text`}
