@@ -9,10 +9,11 @@ import {
   attachOpen,
   attachPick,
   attachToggle,
-  emoteColumns,
+  emoteRow,
   filterSections,
   fitPictures,
   imageState,
+  rowMove,
   uploadPercent,
   voiceClock,
   voiceState
@@ -48,9 +49,25 @@ test('the + toggles, and reopens on the voice view while a recording is alive', 
   assert.deepEqual(attachToggle(attachPick('emotes'), false), ATTACH_CLOSED);
 });
 
-test('the emote grid has 7 columns on desktop and 8 on a phone', () => {
-  assert.equal(emoteColumns(false), 7);
-  assert.equal(emoteColumns(true), 8);
+test('the row moves left, right, home and end, and stays inside its ends', () => {
+  assert.equal(rowMove(5, 0, 'ArrowRight'), 1);
+  assert.equal(rowMove(5, 4, 'ArrowRight'), 4);
+  assert.equal(rowMove(5, 2, 'ArrowLeft'), 1);
+  assert.equal(rowMove(5, 0, 'ArrowLeft'), 0);
+  assert.equal(rowMove(5, 3, 'Home'), 0);
+  assert.equal(rowMove(5, 1, 'End'), 4);
+  assert.equal(rowMove(5, 9, 'ArrowLeft'), 3);
+  assert.equal(rowMove(5, 2, 'ArrowDown'), 2);
+  assert.equal(rowMove(0, 3, 'End'), 0);
+});
+
+test('the emote row puts a group mark before each group and numbers emotes straight through', () => {
+  const row = emoteRow(SECTIONS);
+  assert.deepEqual(
+    row.map((item) => (item.kind === 'group' ? `#${item.section.group}` : `${item.index}:${item.emote.name}`)),
+    ['#slopcore', '0:grin', '1:fire', '2:skull', '#lostincause', '3:salute', '4:firework']
+  );
+  assert.deepEqual(emoteRow([]), []);
 });
 
 test('emote search filters by name, drops empty groups and ignores colons and case', () => {
@@ -126,6 +143,11 @@ test('the panel is flat: no strip above the composer, no shadow, ring, z-index o
   assert.match(views, /useEmoteSections\(group\)/);
   assert.match(views, /aria-busy=\{loading \|\| undefined\}/);
   assert.match(views, /<Bone\b/);
+  assert.match(views, /id=\{`\$\{id\}-attach-row`\} data-attach-row=""/);
+  assert.match(views, /data-attach-tile=""/);
+  assert.doesNotMatch(views, /grid-cols|flex-wrap|gridMove/);
+  assert.equal((views.match(/<AttachRow\b/g) ?? []).length, 3, 'image, voice and emotes share one row');
+  assert.doesNotMatch(menu, /'h-\[272px\] w-80 max-md:h-\[300px\]',/);
   assert.doesNotMatch(views, /useAttachEmotes|useMyEmotes\b|emoteSections\(/);
   for (const path of ['shared-components/ChatPanel.tsx', 'shared-components/FriendChat.tsx']) {
     const src = read(path);

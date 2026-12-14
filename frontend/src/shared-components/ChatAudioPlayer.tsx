@@ -58,6 +58,7 @@ export function AudioPlayer({
   id,
   label = 'voice message',
   size = 'sent',
+  bars: count = PEAK_COUNT,
   className,
   onFailed
 }: {
@@ -67,6 +68,7 @@ export function AudioPlayer({
   id?: string;
   label?: string;
   size?: StripSize;
+  bars?: number;
   className?: string;
   onFailed?: () => void;
 }) {
@@ -80,7 +82,7 @@ export function AudioPlayer({
   const total = learned ?? durationMs;
   const end = Math.max(total, at, 1);
   const part = Math.min(1, at / end);
-  const bars = barsOf(peaks, PEAK_COUNT);
+  const bars = barsOf(peaks, count);
   const lit = at > 0 ? Math.round(part * bars.length) : 0;
   const look = SIZES[size];
 

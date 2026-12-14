@@ -5,7 +5,6 @@ import {
   RiCloseLine,
   RiDeleteBinLine,
   RiEmotionUnhappyLine,
-  RiImageAddLine,
   RiLoader4Line,
   RiMicFill,
   RiPlayFill,
@@ -13,12 +12,11 @@ import {
   RiStarFill,
   RiStopFill
 } from '@remixicon/react';
-import { type KeyboardEvent, type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from 'react';
+import { type HTMLAttributes, type KeyboardEvent, type ReactNode, type Ref, type RefObject, useEffect, useMemo, useRef, useState } from 'react';
 
-import { emoteColumns, filterSections, imageState, uploadPercent, voiceClock, voiceState } from '@/infra/attach-menu';
-import type { PendingClip, PendingPicture, PendingVoice } from '@/infra/chat-attach';
-import { type Emote, emotePickerEmpty, gridMove, type MineSection, notePicked, useEmoteSections, useMyEmoteGroup } from '@/infra/emotes';
-import { useIsMobile } from '@/infra/mobile';
+import { emoteRow, filterSections, imageState, ROW_KEYS, rowMove, uploadPercent, voiceClock, voiceState } from '@/infra/attach-menu';
+import type { AttachStatus, PendingClip, PendingPicture, PendingVoice } from '@/infra/chat-attach';
+import { type Emote, emotePickerEmpty, type MineSection, notePicked, useEmoteSections, useMyEmoteGroup } from '@/infra/emotes';
 import { Button } from '@/shared-components/Button';
 import { AudioPlayer } from '@/shared-components/ChatAudioPlayer';
 import type { ComposerElement } from '@/shared-components/ChatTextBox';
@@ -57,17 +55,30 @@ export const ATTACH_HOVER =
 export const ATTACH_ICON = cn('flex shrink-0 items-center justify-center rounded-control', ATTACH_HOVER, PRESS);
 const TILE_ICON =
   'flex items-center justify-center rounded-control bg-background/85 text-textPrimary transition-colors duration-100 hover:bg-background focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue max-md:after:absolute max-md:after:-inset-2.5';
-const CELL = cn(
-  'flex aspect-square items-center justify-center rounded-emote transition-colors duration-100 hover:bg-backgroundTertiary focus-visible:bg-backgroundTertiary focus-visible:outline-none'
-);
-const CENTER = 'flex min-h-0 flex-1 flex-col items-center justify-center gap-2.5 px-3.5 text-sm text-textSecondary';
 const ICON_SEND = 'h-9 w-9 px-0 py-0 max-md:h-11 max-md:w-11';
 const GROUP_COLOR = '#5865f2';
-const SKELETON_ROWS = 4;
-const EMOTE_GRID = 'grid grid-cols-7 gap-0.5 max-md:grid-cols-8';
+const SKELETON_TILES = 6;
+const MEMO_BARS = 16;
 const NO_SECTIONS: readonly MineSection[] = [];
 
-export function AttachHeader({ id, view, label, onBack }: { id: string; view: string; label: string; onBack: () => void }) {
+const ROW = 'flex h-[112px] shrink-0 snap-x scroll-px-3 items-start gap-2 overflow-x-auto overflow-y-hidden overscroll-x-contain p-3 max-md:h-[104px]';
+const TILE_SIZE = {
+  square: 'w-[88px] max-md:w-20',
+  wide: 'w-[220px] max-md:w-[200px]',
+  live: 'w-full min-w-[220px] max-md:min-w-[200px]',
+  mark: 'w-9'
+} as const;
+const TILE_ROUND = { card: 'rounded-card', emote: 'rounded-emote' } as const;
+export type TileShape = keyof typeof TILE_SIZE;
+export const tileClass = (shape: TileShape = 'square', round: keyof typeof TILE_ROUND = 'card') =>
+  cn('relative flex h-[88px] shrink-0 snap-start overflow-hidden max-md:h-20', TILE_SIZE[shape], TILE_ROUND[round]);
+const ADD_TILE =
+  'items-center justify-center bg-backgroundTertiary text-textSecondary transition-colors duration-100 hover:text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primaryBlue';
+const ACTION_TILE =
+  'items-center justify-center bg-primaryBlue text-white transition-[background-color,transform] duration-100 hover:bg-primaryBlueHover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue active:scale-[0.97] disabled:opacity-60 motion-reduce:active:scale-100';
+const ROW_NOTE = 'flex h-full w-full shrink-0 items-center justify-center gap-2 px-1 text-center text-sm text-textSecondary';
+
+export function AttachHeader({ id, view, label, onBack, children }: { id: string; view: string; label: string; onBack: () => void; children?: ReactNode }) {
   return (
     <div className="flex h-10 shrink-0 items-center gap-1.5 px-1.5 text-sm font-semibold text-textPrimary max-md:h-12">
       <Tooltip content="back">
@@ -82,7 +93,38 @@ export function AttachHeader({ id, view, label, onBack }: { id: string; view: st
           <RiArrowLeftLine aria-hidden size={18} />
         </button>
       </Tooltip>
-      <span className="truncate">{label}</span>
+      {children ?? <span className="truncate">{label}</span>}
+    </div>
+  );
+}
+
+export function AttachRow({
+  id,
+  rowRef,
+  onKeyDown,
+  children
+}: {
+  id: string;
+  rowRef?: Ref<HTMLDivElement>;
+  onKeyDown?: (e: KeyboardEvent<HTMLDivElement>) => void;
+  children: ReactNode;
+}) {
+  return (
+    <div ref={rowRef} id={`${id}-attach-row`} data-attach-row="" onKeyDown={onKeyDown} className={ROW}>
+      {children}
+    </div>
+  );
+}
+
+export function AttachTile({
+  shape = 'square',
+  className,
+  children,
+  ...rest
+}: { shape?: TileShape; className?: string; children: ReactNode } & HTMLAttributes<HTMLDivElement>) {
+  return (
+    <div {...rest} data-attach-tile="" className={cn(tileClass(shape), 'bg-backgroundTertiary', className)}>
+      {children}
     </div>
   );
 }
@@ -91,50 +133,59 @@ function Uploading({ percent, label }: { percent: number; label: string }) {
   return (
     <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-background/45 text-xs font-semibold tabular-nums text-white">
       {percent}%
-      <span
-        role="progressbar"
-        aria-label={label}
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={percent}
-        className="absolute inset-x-0 bottom-0 h-[3px] bg-background/60"
-      >
-        <span className="absolute inset-y-0 left-0 bg-primaryBlue transition-[width] duration-150" style={{ width: `${percent}%` }} />
-      </span>
+      <Progress percent={percent} label={label} />
     </span>
+  );
+}
+
+function Progress({ id, percent, label }: { id?: string; percent: number; label: string }) {
+  return (
+    <span
+      id={id}
+      role="progressbar"
+      aria-label={label}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={percent}
+      className="pointer-events-none absolute inset-x-0 bottom-0 h-[3px] bg-background/60"
+    >
+      <span className="absolute inset-y-0 left-0 bg-primaryBlue transition-[width] duration-150" style={{ width: `${percent}%` }} />
+    </span>
+  );
+}
+
+function FailedEdge() {
+  return <span aria-hidden className="pointer-events-none absolute inset-0 rounded-[inherit] border border-decrease" />;
+}
+
+function Retry({ id, className, onRetry }: { id?: string; className: string; onRetry: () => void }) {
+  return (
+    <Tooltip content="retry">
+      <button type="button" id={id} aria-label="retry" data-icon14="" onClick={onRetry} className={cn(TILE_ICON, 'relative text-decrease', className)}>
+        <RiRefreshLine aria-hidden size={16} />
+      </button>
+    </Tooltip>
   );
 }
 
 function Failed({ onRetry }: { onRetry: () => void }) {
   return (
     <>
-      <span aria-hidden className="pointer-events-none absolute inset-0 rounded-[inherit] border border-decrease" />
+      <FailedEdge />
       <span className="absolute inset-0 flex items-center justify-center">
-        <Tooltip content="retry">
-          <button type="button" aria-label="retry" data-icon14="" onClick={onRetry} className={cn(TILE_ICON, 'relative h-8 w-8 text-decrease')}>
-            <RiRefreshLine aria-hidden size={16} />
-          </button>
-        </Tooltip>
+        <Retry className="h-8 w-8" onRetry={onRetry} />
       </span>
     </>
   );
 }
 
-function Remove({ label, onRemove }: { label: string; onRemove: () => void }) {
+function Remove({ id, label, onRemove }: { id?: string; label: string; onRemove: () => void }) {
   return (
     <Tooltip content="remove">
-      <button type="button" aria-label={label} data-icon14="" onClick={onRemove} className={cn(TILE_ICON, 'absolute right-1 top-1 h-6 w-6')}>
+      <button type="button" id={id} aria-label={label} data-icon14="" onClick={onRemove} className={cn(TILE_ICON, 'absolute right-1 top-1 h-6 w-6')}>
         <RiCloseLine aria-hidden size={14} />
       </button>
     </Tooltip>
-  );
-}
-
-function Tile({ status, attrs, children }: { status: string; attrs: Record<string, string | undefined>; children: ReactNode }) {
-  return (
-    <div {...attrs} data-status={status} className="relative min-h-0 overflow-hidden rounded-card bg-backgroundTertiary">
-      {children}
-    </div>
   );
 }
 
@@ -143,67 +194,109 @@ export function ImageView({ id, images, over }: { id: string; images: AttachImag
   const state = imageState([...(video ? [video.status] : []), ...pictures.map((p) => p.status)]);
   const browse = () => images.input.current?.click();
   return (
-    <div id={`${id}-image-view`} role="group" aria-label="image" data-attach-state={state} data-over={over || undefined} className="flex min-h-0 flex-1 flex-col">
-      {state === 'empty' ? (
-        <div className={CENTER}>
-          <RiImageAddLine aria-hidden size={32} />
-          <p>drop images here</p>
-          <Button id={`${id}-image-browse`} size="sm" data-attach-autofocus="" onClick={browse}>
-            browse
-          </Button>
-        </div>
-      ) : (
-        <div id={`${id}-image-grid`} className="grid min-h-0 flex-1 auto-rows-[calc((100%-0.375rem)/2)] grid-cols-2 gap-1.5 overflow-y-auto px-2 pb-2 pt-1.5">
-          {video && (
-            <Tile status={video.status} attrs={{ id: `${id}-video-preview`, 'data-video': video.video?.id }}>
-              <video src={video.previewUrl} muted playsInline preload="metadata" className="h-full w-full object-cover" />
-              {video.status !== 'uploading' && (
-                <span aria-hidden className="pointer-events-none absolute inset-0 flex items-center justify-center">
-                  <span className="flex h-7 w-7 items-center justify-center rounded-control bg-background/85 text-textPrimary">
-                    <RiPlayFill size={16} />
-                  </span>
+    <div id={`${id}-image-view`} role="group" aria-label="image" data-attach-state={state} data-over={over || undefined} className="flex shrink-0 flex-col">
+      <AttachRow id={id}>
+        {video && (
+          <AttachTile id={`${id}-video-preview`} data-video={video.video?.id} data-status={video.status}>
+            <video src={video.previewUrl} muted playsInline preload="metadata" className="h-full w-full object-cover" />
+            {video.status !== 'uploading' && (
+              <span aria-hidden className="pointer-events-none absolute inset-0 flex items-center justify-center">
+                <span className="flex h-7 w-7 items-center justify-center rounded-control bg-background/85 text-textPrimary">
+                  <RiPlayFill size={16} />
                 </span>
-              )}
-              {video.status === 'uploading' && <Uploading percent={uploadPercent(video.progress)} label="video sent" />}
-              {video.status === 'error' && <Failed onRetry={images.onRetryVideo} />}
-              <Remove label="remove video" onRemove={images.onRemoveVideo} />
-            </Tile>
-          )}
-          {pictures.map((picture) => (
-            <Tile key={picture.key} status={picture.status} attrs={{ 'data-picture': picture.key }}>
-              <img src={picture.previewUrl} alt="" className="h-full w-full object-cover" />
-              {picture.status === 'uploading' && <Uploading percent={uploadPercent(picture.sent)} label="image sent" />}
-              {picture.status === 'error' && <Failed onRetry={() => images.onRetryPicture(picture.key)} />}
-              <Remove label="remove image" onRemove={() => images.onRemovePicture(picture.key)} />
-            </Tile>
-          ))}
-          {pictures.length < max && (
-            <Tooltip content="add image">
-              <button
-                type="button"
-                id={`${id}-image-add`}
-                aria-label="add image"
-                data-attach-autofocus=""
-                onClick={browse}
-                className="flex min-h-0 items-center justify-center rounded-card bg-backgroundTertiary text-textSecondary transition-colors duration-100 hover:text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primaryBlue"
-              >
-                <RiAddLine aria-hidden size={22} />
-              </button>
-            </Tooltip>
-          )}
-        </div>
-      )}
+              </span>
+            )}
+            {video.status === 'uploading' && <Uploading percent={uploadPercent(video.progress)} label="video sent" />}
+            {video.status === 'error' && <Failed onRetry={images.onRetryVideo} />}
+            <Remove label="remove video" onRemove={images.onRemoveVideo} />
+          </AttachTile>
+        )}
+        {pictures.map((picture) => (
+          <AttachTile key={picture.key} data-picture={picture.key} data-status={picture.status}>
+            <img src={picture.previewUrl} alt="" className="h-full w-full object-cover" />
+            {picture.status === 'uploading' && <Uploading percent={uploadPercent(picture.sent)} label="image sent" />}
+            {picture.status === 'error' && <Failed onRetry={() => images.onRetryPicture(picture.key)} />}
+            <Remove label="remove image" onRemove={() => images.onRemovePicture(picture.key)} />
+          </AttachTile>
+        ))}
+        {pictures.length < max && (
+          <Tooltip content="add image">
+            <button
+              type="button"
+              id={`${id}-image-add`}
+              aria-label="add image"
+              data-attach-tile=""
+              data-attach-autofocus=""
+              onClick={browse}
+              className={cn(tileClass(), ADD_TILE, over && 'text-primaryBlue')}
+            >
+              <RiAddLine aria-hidden size={22} />
+            </button>
+          </Tooltip>
+        )}
+      </AttachRow>
     </div>
   );
 }
 
-function SendIcon({ id, disabled, onClick }: { id: string; disabled?: boolean; onClick: () => void }) {
+function SendIcon({ id, onClick }: { id: string; onClick: () => void }) {
   return (
     <Tooltip content="send" hideOnPress>
-      <Button id={id} size="sm" variant="primary" aria-label="send voice message" data-icon14="" disabled={disabled} onClick={onClick} className={ICON_SEND}>
+      <Button id={id} size="sm" variant="primary" aria-label="send voice message" data-icon14="" onClick={onClick} className={ICON_SEND}>
         <RiArrowUpLine aria-hidden size={18} />
       </Button>
     </Tooltip>
+  );
+}
+
+interface Memo {
+  key: string;
+  tileId?: string;
+  removeId: string;
+  removeLabel: string;
+  label?: string;
+  src: string;
+  durationMs: number;
+  peaks?: readonly number[];
+  status: 'recorded' | AttachStatus;
+  progress: number;
+  audio?: string;
+  onRemove: () => void;
+}
+
+function MemoTile({ id, memo, onRetry, onSend }: { id: string; memo: Memo; onRetry: () => void; onSend?: () => void }) {
+  return (
+    <AttachTile id={memo.tileId} shape="wide" data-status={memo.status} data-audio={memo.audio} className="items-center gap-1.5 py-1.5 pl-1.5 pr-7">
+      {memo.status === 'error' && <Retry id={`${id}-voice-retry`} className="h-6 w-6 shrink-0 max-md:h-8 max-md:w-8" onRetry={onRetry} />}
+      <AudioPlayer
+        src={memo.src}
+        durationMs={memo.durationMs}
+        peaks={memo.peaks}
+        label={memo.label}
+        size="bar"
+        bars={MEMO_BARS}
+        className="mt-0 h-8 min-w-0 flex-1 gap-1.5 border-0 bg-transparent pl-0 pr-0 max-md:h-11"
+      />
+      {onSend && (
+        <Tooltip content="send" hideOnPress>
+          <Button
+            id={`${id}-voice-send`}
+            size="sm"
+            variant="primary"
+            aria-label="send voice message"
+            data-icon14=""
+            data-attach-autofocus=""
+            onClick={onSend}
+            className="h-6 w-6 shrink-0 px-0 py-0 max-md:h-8 max-md:w-8"
+          >
+            <RiArrowUpLine aria-hidden size={14} />
+          </Button>
+        </Tooltip>
+      )}
+      {memo.status === 'uploading' && <Progress id={`${id}-voice-progress`} percent={uploadPercent(memo.progress)} label="voice message sent" />}
+      {memo.status === 'error' && <FailedEdge />}
+      <Remove id={memo.removeId} label={memo.removeLabel} onRemove={memo.onRemove} />
+    </AttachTile>
   );
 }
 
@@ -227,140 +320,112 @@ export function VoiceView({ id, voice, onSent }: { id: string; voice: AttachVoic
     recorder.discard();
     onSent();
   };
+  const memos: Memo[] = [];
+  if (pending)
+    memos.push({
+      key: pending.key,
+      tileId: `${id}-voice-preview`,
+      removeId: `${id}-voice-remove`,
+      removeLabel: 'remove voice message',
+      src: pending.previewUrl,
+      durationMs: pending.durationMs,
+      peaks: pending.peaks,
+      status: pending.status,
+      progress: pending.progress,
+      audio: pending.audio?.id,
+      onRemove: voice.onRemove
+    });
+  if (state === 'recorded' && recorder.clip)
+    memos.push({
+      key: recorder.clip.url,
+      tileId: `${id}-voice-clip`,
+      removeId: `${id}-voice-discard`,
+      removeLabel: 'discard recording',
+      label: 'recording',
+      src: recorder.clip.url,
+      durationMs: recorder.clip.durationMs,
+      peaks: recorder.clip.peaks,
+      status: 'recorded',
+      progress: 0,
+      onRemove: recorder.discard
+    });
   return (
-    <div ref={root} id={`${id}-voice-view`} role="group" aria-label="voice message" data-attach-state={state} className="flex min-h-0 flex-1 flex-col">
-      {(state === 'idle' || state === 'asking') && (
-        <div className={CENTER}>
-          <Tooltip content="record" hideOnPress>
+    <div ref={root} id={`${id}-voice-view`} role="group" aria-label="voice message" data-attach-state={state} className="flex shrink-0 flex-col">
+      <AttachRow id={id}>
+        {memos.map((memo) => (
+          <MemoTile key={memo.key} id={id} memo={memo} onRetry={voice.onRetry} onSend={memo.status === 'recorded' ? sendClip : undefined} />
+        ))}
+        {(state === 'idle' || state === 'asking') && (
+          <Tooltip content={state === 'asking' ? 'allow the microphone' : 'record'} hideOnPress>
             <button
               type="button"
               id={`${id}-voice-record`}
               aria-label="record"
               data-icon14=""
+              data-attach-tile=""
               data-attach-autofocus=""
               disabled={state === 'asking'}
               onClick={voice.onStart}
-              className="flex h-16 w-16 items-center justify-center rounded-control bg-primaryBlue text-white transition-[background-color,transform] duration-100 hover:bg-primaryBlueHover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue active:scale-[0.97] disabled:opacity-60 motion-reduce:active:scale-100"
+              className={cn(tileClass(), ACTION_TILE)}
             >
               {state === 'asking' ? <RiLoader4Line aria-hidden size={28} className="motion-safe:animate-spin" /> : <RiMicFill aria-hidden size={28} />}
             </button>
           </Tooltip>
-          <p>{state === 'asking' ? 'allow the microphone' : 'tap to record'}</p>
-        </div>
-      )}
-      {state === 'recording' && (
-        <div className={cn(CENTER, 'gap-3.5')}>
-          <div role="timer" aria-live="off" className="relative flex items-center gap-2">
-            <span aria-hidden className="h-2 w-2 rounded-avatar bg-decrease motion-safe:animate-pulse" />
-            <span className="sr-only">recording </span>
-            <span id={`${id}-voice-clock`} className="inline-block min-w-[3.25rem] text-right text-[22px] font-semibold tabular-nums text-textPrimary">
-              {clock.now}
-            </span>
-            <span className="text-[13px] tabular-nums text-textTertiary">{clock.max}</span>
-          </div>
-          <LiveBars levels={recorder.levels} tall={40} className="w-full flex-none" />
-          <div className="flex items-center gap-2">
-            <Tooltip content="cancel" hideOnPress>
-              <Button id={`${id}-voice-cancel`} size="sm" variant="outline-danger" aria-label="cancel" data-icon14="" onClick={recorder.cancel} className={ICON_SEND}>
-                <RiDeleteBinLine aria-hidden size={16} />
-              </Button>
-            </Tooltip>
-            <Button id={`${id}-voice-stop`} size="sm" variant="outline-danger" data-attach-autofocus="" onClick={recorder.stop} className="h-9 gap-2 py-0">
-              <RiStopFill aria-hidden size={14} />
-              stop
-            </Button>
-            <SendIcon id={`${id}-voice-send`} onClick={sendLive} />
-          </div>
-        </div>
-      )}
-      {state === 'recorded' && recorder.clip && (
-        <div className={cn(CENTER, 'gap-3.5')}>
-          <AudioPlayer
-            src={recorder.clip.url}
-            durationMs={recorder.clip.durationMs}
-            peaks={recorder.clip.peaks}
-            label="recording"
-            size="bar"
-            className="mt-0 h-10 w-full border-0 bg-transparent max-md:h-11"
-          />
-          <div className="flex items-center gap-2">
-            <Button id={`${id}-voice-discard`} size="sm" variant="outline-danger" onClick={recorder.discard} className="h-9 gap-2 py-0">
-              <RiDeleteBinLine aria-hidden size={16} />
-              discard
-            </Button>
-            <Button id={`${id}-voice-send`} size="sm" variant="primary" data-attach-autofocus="" onClick={sendClip} className="h-9 gap-2 py-0">
-              <RiArrowUpLine aria-hidden size={16} />
-              send
-            </Button>
-          </div>
-        </div>
-      )}
-      {(state === 'uploading' || state === 'failed') && pending && (
-        <div className={cn(CENTER, 'gap-3.5')}>
-          <span
-            id={`${id}-voice-preview`}
-            data-status={pending.status}
-            data-audio={pending.audio?.id}
-            className={cn('relative flex w-full overflow-hidden rounded-card', state === 'failed' && 'border border-decrease')}
-          >
-            <AudioPlayer
-              src={pending.previewUrl}
-              durationMs={pending.durationMs}
-              peaks={pending.peaks}
-              size="bar"
-              className="mt-0 h-10 w-full border-0 bg-transparent max-md:h-11"
-            />
-            {state === 'uploading' && (
-              <span
-                id={`${id}-voice-progress`}
-                role="progressbar"
-                aria-label="voice message sent"
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={uploadPercent(pending.progress)}
-                className="absolute inset-x-0 bottom-0 h-[3px] bg-background/60"
-              >
-                <span className="absolute inset-y-0 left-0 bg-primaryBlue transition-[width] duration-150" style={{ width: `${uploadPercent(pending.progress)}%` }} />
+        )}
+        {state === 'recording' && (
+          <AttachTile id={`${id}-voice-live`} shape="live" className="flex-col justify-between p-2 max-md:p-1.5">
+            <div role="timer" aria-live="off" className="relative flex h-6 shrink-0 items-center gap-2 max-md:h-5">
+              <span aria-hidden className="h-2 w-2 shrink-0 rounded-avatar bg-decrease motion-safe:animate-pulse" />
+              <span className="sr-only">recording </span>
+              <span id={`${id}-voice-clock`} className="inline-block min-w-[2.5rem] text-right text-base font-semibold leading-none tabular-nums text-textPrimary">
+                {clock.now}
               </span>
-            )}
-          </span>
-          <div className="flex items-center gap-2">
-            <Button id={`${id}-voice-remove`} size="sm" variant="outline-danger" onClick={voice.onRemove} className="h-9 gap-2 py-0">
-              <RiDeleteBinLine aria-hidden size={16} />
-              discard
-            </Button>
-            <Button
-              id={`${id}-voice-retry`}
-              size="sm"
-              variant="outline"
-              data-attach-autofocus=""
-              disabled={state !== 'failed'}
-              onClick={voice.onRetry}
-              className="h-9 gap-2 py-0"
-            >
-              <RiRefreshLine aria-hidden size={16} />
-              retry
-            </Button>
-          </div>
-        </div>
-      )}
+              <span className="shrink-0 text-xs tabular-nums text-textTertiary">{clock.max}</span>
+              <LiveBars levels={recorder.levels} tall={20} className="ml-1" />
+            </div>
+            <div className="flex shrink-0 items-center justify-end gap-2">
+              <Tooltip content="cancel" hideOnPress>
+                <Button id={`${id}-voice-cancel`} size="sm" variant="outline-danger" aria-label="cancel" data-icon14="" onClick={recorder.cancel} className={ICON_SEND}>
+                  <RiDeleteBinLine aria-hidden size={16} />
+                </Button>
+              </Tooltip>
+              <Button id={`${id}-voice-stop`} size="sm" variant="outline-danger" data-attach-autofocus="" onClick={recorder.stop} className="h-9 gap-2 py-0">
+                <RiStopFill aria-hidden size={14} />
+                stop
+              </Button>
+              <SendIcon id={`${id}-voice-send`} onClick={sendLive} />
+            </div>
+          </AttachTile>
+        )}
+      </AttachRow>
     </div>
   );
 }
 
-export function EmotesView({ id, composer, group, onDone }: { id: string; composer: RefObject<ComposerElement | null>; group?: string | null; onDone: () => void }) {
+export function EmotesView({
+  id,
+  composer,
+  group,
+  onBack,
+  onDone
+}: {
+  id: string;
+  composer: RefObject<ComposerElement | null>;
+  group?: string | null;
+  onBack: () => void;
+  onDone: () => void;
+}) {
   const loaded = useEmoteSections(group);
   const primary = useMyEmoteGroup();
   const loading = loaded === null;
-  const cols = emoteColumns(useIsMobile());
   const [query, setQuery] = useState('');
   const [lit, setLit] = useState(0);
   const box = useRef<HTMLDivElement | null>(null);
   const search = useRef<HTMLInputElement | null>(null);
   const all = useMemo(() => filterSections(loaded ?? NO_SECTIONS, ''), [loaded]);
   const sections = useMemo(() => filterSections(all, query), [all, query]);
+  const items = useMemo(() => emoteRow(sections), [sections]);
   const flat = sections.flatMap((s) => s.emotes);
-  const starts = sections.map((_, i) => sections.slice(0, i).reduce((n, s) => n + s.emotes.length, 0));
   const cellAt = (i: number) => box.current?.querySelector<HTMLButtonElement>(`[data-emote-cell="${i}"]`) ?? null;
 
   function pick(emote: Emote, keep: boolean, keyboard: boolean) {
@@ -373,7 +438,7 @@ export function EmotesView({ id, composer, group, onDone }: { id: string; compos
     if (keyboard) cellAt(lit)?.focus({ preventScroll: true });
   }
 
-  function gridKeys(e: KeyboardEvent<HTMLDivElement>) {
+  function rowKeys(e: KeyboardEvent<HTMLDivElement>) {
     const cell = (e.target as HTMLElement).getAttribute('data-emote-cell');
     if (cell === null) return;
     if (e.key === 'Enter') {
@@ -384,22 +449,25 @@ export function EmotesView({ id, composer, group, onDone }: { id: string; compos
       pick(emote, e.shiftKey, true);
       return;
     }
-    if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)) return;
-    e.preventDefault();
-    e.stopPropagation();
-    const next = gridMove(
-      sections.map((s) => s.emotes.length),
-      lit,
-      e.key,
-      cols
-    );
-    if (e.key === 'ArrowUp' && next === lit) {
+    if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      e.stopPropagation();
       search.current?.focus();
       return;
     }
+    if (!ROW_KEYS.includes(e.key)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const next = rowMove(flat.length, lit, e.key);
     setLit(next);
     cellAt(next)?.focus();
   }
+
+  const reset = (to: string) => {
+    setQuery(to);
+    setLit(0);
+    if (box.current) box.current.scrollLeft = 0;
+  };
 
   return (
     <div
@@ -408,92 +476,94 @@ export function EmotesView({ id, composer, group, onDone }: { id: string; compos
       aria-label="emotes"
       aria-busy={loading || undefined}
       data-attach-state={loading ? 'loading' : flat.length > 0 ? 'picked' : 'empty'}
-      className="flex min-h-0 flex-1 flex-col"
+      className="flex shrink-0 flex-col"
     >
-      <SearchInput
-        ref={search}
-        id={`${id}-emotes-search`}
-        label="search emotes"
-        value={query}
-        autoComplete="off"
-        data-attach-autofocus=""
-        onChange={(e) => {
-          setQuery(e.target.value);
-          setLit(0);
-        }}
-        onClear={() => {
-          setQuery('');
-          setLit(0);
-        }}
-        onKeyDown={(e) => {
-          if (e.key !== 'ArrowDown' || flat.length === 0) return;
-          e.preventDefault();
-          e.stopPropagation();
-          setLit(0);
-          cellAt(0)?.focus();
-        }}
-        className="mx-2 mb-1 mt-0.5 shrink-0"
-      />
-      <div id={`${id}-emotes`} ref={box} onKeyDown={gridKeys} className="relative min-h-0 flex-1 overflow-y-auto px-2 pb-2">
+      <AttachHeader id={id} view="emotes" label="emotes" onBack={onBack}>
+        <SearchInput
+          ref={search}
+          id={`${id}-emotes-search`}
+          label="search emotes"
+          value={query}
+          autoComplete="off"
+          data-attach-autofocus=""
+          onChange={(e) => reset(e.target.value)}
+          onClear={() => reset('')}
+          onKeyDown={(e) => {
+            if (e.key !== 'ArrowDown' || flat.length === 0) return;
+            e.preventDefault();
+            e.stopPropagation();
+            const at = Math.min(lit, flat.length - 1);
+            setLit(at);
+            cellAt(at)?.focus();
+          }}
+          className="mr-0.5 min-w-0 flex-1 font-normal"
+        />
+      </AttachHeader>
+      <AttachRow id={id} rowRef={box} onKeyDown={rowKeys}>
         {loading && (
-          <div id={`${id}-emotes-loading`} className={cn(EMOTE_GRID, 'pt-7')}>
-            {Array.from({ length: cols * SKELETON_ROWS }, (_, i) => (
-              <Bone key={i} className="aspect-square rounded-emote" />
+          <span id={`${id}-emotes-loading`} className="contents">
+            {Array.from({ length: SKELETON_TILES }, (_, i) => (
+              <Bone key={i} className={tileClass('square', 'emote')} />
             ))}
-          </div>
+          </span>
         )}
-        {sections.map((section, si) => {
-          const badge = section.badge;
+        {items.map((item) => {
+          if (item.kind === 'group') {
+            const { section } = item;
+            const title = section.badge?.title || section.group;
+            const top = section.group === primary;
+            return (
+              <Tooltip key={`group-${section.group}`} content={top ? `${title} · primary` : title}>
+                <span
+                  role="img"
+                  aria-label={top ? `${title}, primary` : title}
+                  data-attach-tile=""
+                  data-emote-group={section.group}
+                  data-emote-group-head=""
+                  className={cn(tileClass('mark'), 'flex-col items-center justify-center gap-1.5 border border-primaryStroke text-textTertiary')}
+                >
+                  <GroupMark name={section.group} color={section.badge?.color ?? GROUP_COLOR} icon={section.badge?.icon} className="h-5 w-5 rounded-avatar" />
+                  {top && <RiStarFill data-emote-primary="" aria-hidden size={11} />}
+                </span>
+              </Tooltip>
+            );
+          }
+          const { emote, index } = item;
           return (
-            <div key={section.group} data-emote-group={section.group}>
-              <p data-emote-group-head="" className="sticky top-0 flex h-7 items-center gap-1.5 bg-backgroundSecondary text-xs font-semibold text-textTertiary">
-                <GroupMark name={section.group} color={badge?.color ?? GROUP_COLOR} icon={badge?.icon} className="h-4 w-4 rounded-avatar" />
-                <span className="truncate">{badge?.title || section.group}</span>
-                {section.group === primary && (
-                  <span data-emote-primary="" className="ml-auto flex shrink-0 items-center gap-[3px] text-[10px]">
-                    <RiStarFill aria-hidden size={11} />
-                    primary
-                  </span>
+            <Tooltip key={emote.id} content={<EmoteCard id={emote.id} name={emote.name} info={emote} />} className={EMOTE_TIP}>
+              <button
+                type="button"
+                data-attach-tile=""
+                data-emote-cell={index}
+                data-emote={emote.name}
+                aria-label={`:${emote.name}:`}
+                tabIndex={index === lit ? 0 : -1}
+                onFocus={() => setLit(index)}
+                onClick={(e) => pick(emote, e.shiftKey, e.detail === 0)}
+                className={cn(
+                  tileClass('square', 'emote'),
+                  'items-center justify-center transition-colors duration-100 hover:bg-backgroundTertiary focus-visible:bg-backgroundTertiary focus-visible:outline-none'
                 )}
-              </p>
-              <div className={EMOTE_GRID}>
-                {section.emotes.map((emote, ei) => {
-                  const i = (starts[si] ?? 0) + ei;
-                  return (
-                    <Tooltip key={emote.id} content={<EmoteCard id={emote.id} name={emote.name} info={emote} />} className={EMOTE_TIP}>
-                      <button
-                        type="button"
-                        data-emote-cell={i}
-                        data-emote={emote.name}
-                        aria-label={`:${emote.name}:`}
-                        tabIndex={i === lit ? 0 : -1}
-                        onFocus={() => setLit(i)}
-                        onClick={(e) => pick(emote, e.shiftKey, e.detail === 0)}
-                        className={CELL}
-                      >
-                        <span className="flex h-7 w-7 items-center justify-center">
-                          <EmotePicture id={emote.id} lazy />
-                        </span>
-                      </button>
-                    </Tooltip>
-                  );
-                })}
-              </div>
-            </div>
+              >
+                <span className="flex h-14 w-14 items-center justify-center max-md:h-12 max-md:w-12">
+                  <EmotePicture id={emote.id} lazy />
+                </span>
+              </button>
+            </Tooltip>
           );
         })}
         {flat.length === 0 && all.length > 0 && (
-          <div id={`${id}-emotes-none`} className="flex h-full flex-col items-center justify-center gap-2 text-sm text-textSecondary">
-            <RiEmotionUnhappyLine aria-hidden size={24} />
+          <div id={`${id}-emotes-none`} className={ROW_NOTE}>
+            <RiEmotionUnhappyLine aria-hidden size={20} />
             <p>no emotes found</p>
           </div>
         )}
         {!loading && all.length === 0 && (
-          <p id={`${id}-emotes-empty`} className="flex h-full items-center justify-center px-1 text-center text-sm text-textTertiary">
+          <p id={`${id}-emotes-empty`} className={cn(ROW_NOTE, 'text-textTertiary')}>
             {emotePickerEmpty(primary)}
           </p>
         )}
-      </div>
+      </AttachRow>
     </div>
   );
 }
