@@ -26,6 +26,8 @@ const MAX_KEEPERS: usize = 10;
 const MAX_INVITE_SECS: i64 = 30 * 24 * 60 * 60;
 const MAX_INVITE_USES: i32 = 1000;
 const INVITES_PER_HOUR: i64 = 20;
+const SHARE_INVITE_SECS: i64 = 7 * 24 * 60 * 60;
+const SHARE_INVITE_KEEP_SECS: i64 = 24 * 60 * 60;
 const HOUR_SECS: i64 = 60 * 60;
 const SEALED_BURST: i64 = 3;
 const SEALED_WINDOW_SECS: i64 = 10;
@@ -1107,13 +1109,28 @@ async fn put_keepers(State(s): State<AppState>, Path(group): Path<String>, Me(me
 async fn keeper_of(s: &AppState, me: Option<Account>, raw: &str) -> Result<(Account, String), Fail> {
     let me = flagged(s, me)?;
     let group = group_arg(s, raw).await?;
-    if shielded(&s.db, &group).await?.is_none() {
+    keeper_gate(&s.db, me.id, &group).await?;
+    Ok((me, group))
+}
+
+async fn keeper_gate(db: &PgPool, me: Uuid, group: &str) -> Result<(), Fail> {
+    if shielded(db, group).await?.is_none() {
         return Err(err(StatusCode::NOT_FOUND, NOT_PRIVATE));
     }
-    if !standing(&s.db, me.id, &group).await?.keeps() {
+    if !standing(db, me, group).await?.keeps() {
         return Err(err(StatusCode::FORBIDDEN, "only an owner or keeper does that"));
     }
-    Ok((me, group))
+    Ok(())
+}
+
+async fn sharer_gate(db: &PgPool, me: Uuid, group: &str) -> Result<(), Fail> {
+    if shielded(db, group).await?.is_none() {
+        return Err(err(StatusCode::NOT_FOUND, NOT_PRIVATE));
+    }
+    if !standing(db, me, group).await?.member {
+        return Err(err(StatusCode::FORBIDDEN, NOT_MEMBER));
+    }
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -1166,6 +1183,48 @@ async fn make_invite(State(s): State<AppState>, Path(group): Path<String>, Me(me
     .await?;
     let row: InviteRow = sqlx::query_as(&format!("SELECT {INVITE_COLUMNS} WHERE i.code = $1")).bind(&code).fetch_one(&s.db).await?;
     log::info!("{}: made an invite to {group}", me.name);
+    Ok(no_store(StatusCode::CREATED, invite_json(row)))
+}
+
+async fn reusable_share(db: &PgPool, group: &str, me: Uuid) -> Result<Option<InviteRow>, sqlx::Error> {
+    sqlx::query_as(&format!(
+        "SELECT {INVITE_COLUMNS}
+         WHERE i.group_name = $1 AND i.created_by = $2 AND NOT i.auto_approve AND i.revoked_at IS NULL
+           AND i.expires_at > now() + make_interval(secs => $3::bigint) AND (i.max_uses IS NULL OR i.uses < i.max_uses)
+         ORDER BY i.expires_at DESC LIMIT 1"
+    ))
+    .bind(group)
+    .bind(me)
+    .bind(SHARE_INVITE_KEEP_SECS)
+    .fetch_optional(db)
+    .await
+}
+
+async fn new_share(db: &PgPool, group: &str, me: Uuid) -> Result<InviteRow, sqlx::Error> {
+    let code = invite_code();
+    sqlx::query(
+        "INSERT INTO group_invites (code, group_name, created_by, max_uses, auto_approve, expires_at)
+         VALUES ($1, $2, $3, NULL, false, now() + make_interval(secs => $4::bigint))",
+    )
+    .bind(&code)
+    .bind(group)
+    .bind(me)
+    .bind(SHARE_INVITE_SECS)
+    .execute(db)
+    .await?;
+    sqlx::query_as(&format!("SELECT {INVITE_COLUMNS} WHERE i.code = $1")).bind(&code).fetch_one(db).await
+}
+
+async fn share_invite(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me) -> Done {
+    let me = flagged(&s, me)?;
+    let group = group_arg(&s, &group).await?;
+    sharer_gate(&s.db, me.id, &group).await?;
+    if let Some(row) = reusable_share(&s.db, &group, me.id).await? {
+        return Ok(no_store(StatusCode::OK, invite_json(row)));
+    }
+    crate::auth::limit(&s, &format!("rl:invite-share:{}", me.id), HOUR_SECS, INVITES_PER_HOUR, "too many invites").await?;
+    let row = new_share(&s.db, &group, me.id).await?;
+    log::info!("{}: made a share invite to {group}", me.name);
     Ok(no_store(StatusCode::CREATED, invite_json(row)))
 }
 
@@ -1656,6 +1715,7 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/api/groups/{group}/shield/wraps", post(post_wraps))
         .route("/api/groups/{group}/keepers", put(put_keepers))
         .route("/api/groups/{group}/invites", get(list_invites).post(make_invite))
+        .route("/api/groups/{group}/invites/share", post(share_invite))
         .route("/api/groups/{group}/invites/{code}", axum::routing::delete(revoke_invite))
         .route("/api/groups/join/{code}", get(preview_invite).post(redeem))
         .route("/api/groups/{group}/join-requests", get(join_requests))
@@ -1909,6 +1969,16 @@ mod tests {
         assert_eq!(missing.body()["missing"], json!(["bob"]));
     }
 
+    #[test]
+    fn a_plain_member_shares_but_keeps_nothing_and_a_stranger_does_neither() {
+        let member = Standing { member: true, owner: false, keeper: false };
+        assert!(member.member && !member.keeps());
+        let stranger = Standing::default();
+        assert!(!stranger.member && !stranger.keeps());
+        assert!(Standing { member: true, owner: false, keeper: true }.keeps());
+        assert!(Standing { member: true, owner: true, keeper: false }.keeps());
+    }
+
     mod db {
         use super::*;
         use crate::auth::tests::{row, test_db};
@@ -2023,6 +2093,44 @@ mod tests {
             assert_eq!((g.epoch, g.rotate_since), (2, None));
             let (gone, since) = remove(&r.pool, r.bob.id, &r.group).await.unwrap();
             assert!(!gone && since.is_none(), "removing a non-member rotates nothing");
+            r.drop().await;
+        }
+
+        async fn share_core(db: &PgPool, group: &str, me: Uuid) -> Result<InviteRow, Fail> {
+            sharer_gate(db, me, group).await?;
+            if let Some(row) = reusable_share(db, group, me).await? {
+                return Ok(row);
+            }
+            Ok(new_share(db, group, me).await?)
+        }
+
+        #[tokio::test]
+        #[ignore]
+        async fn shield_groups_a_member_shares_an_invite_but_never_lists_or_revokes() {
+            let r = room("s").await;
+            assert_eq!(share_core(&r.pool, &r.group, r.bob.id).await.unwrap_err().status(), StatusCode::NOT_FOUND, "no shield, no invites");
+            let sid = Uuid::from_u128(rand::random::<u128>() & !(0xf << 76) & !(0x3 << 62) | (0x4 << 76) | (0x2 << 62));
+            flip_core(&r.pool, &r.group, r.owner.id, &r.flip_body(sid, &[&r.owner, &r.bob]), 500).await.unwrap();
+            let stand = standing(&r.pool, r.bob.id, &r.group).await.unwrap();
+            assert!(stand.member && !stand.keeps(), "bob is a plain member");
+
+            let first = share_core(&r.pool, &r.group, r.bob.id).await.unwrap();
+            let again = share_core(&r.pool, &r.group, r.bob.id).await.unwrap();
+            assert_eq!(first.0, again.0, "the same live invite comes back");
+            assert!(!first.3, "a keeper still approves");
+            assert!(first.4.is_some_and(|at| at > chrono::Utc::now() + chrono::Duration::days(6)));
+            assert_eq!(first.7.as_deref(), Some(r.names[1].as_str()));
+
+            assert_eq!(keeper_gate(&r.pool, r.bob.id, &r.group).await.unwrap_err().status(), StatusCode::FORBIDDEN, "listing and revoking stay keeper-only");
+            keeper_gate(&r.pool, r.owner.id, &r.group).await.unwrap();
+            assert_eq!(share_core(&r.pool, &r.group, r.carol.id).await.unwrap_err().status(), StatusCode::FORBIDDEN, "a stranger gets no invite");
+
+            let carol = r.account(2, &r.carol);
+            assert!(matches!(redeem_core(&r.pool, &first.0, &carol).await.unwrap().1, Redeemed::Pending), "the shared invite works and asks a keeper");
+
+            sqlx::query("UPDATE group_invites SET revoked_at = now() WHERE code = $1").bind(&first.0).execute(&r.pool).await.unwrap();
+            let fresh = share_core(&r.pool, &r.group, r.bob.id).await.unwrap();
+            assert_ne!(fresh.0, first.0, "a revoked invite is never handed out again");
             r.drop().await;
         }
 
