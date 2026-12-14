@@ -42,7 +42,9 @@ Nothing changes until both are set on the api:
 | `RELAY_PUBLIC_IP`, `RELAY_BIND_IP` | node | on a fleet node: via the hub, the hub's public ip and the node's tunnel address (`slop-node --relay-via-hub`); direct, set with `--relay-public-ip` and `--relay-bind-ip`. Kept in `/etc/slop-node/node.env` |
 | `WEBRTC_IPS_FROM_INTERFACES` | relay | `false` offers only `PUBLIC_IP` in ICE, not the container's own addresses. A node via the hub sets it; unset is `true`, as before |
 
-The relay service is in the `relay` compose profile, so `scripts/deploy.sh` never builds or starts it.
+The relay service is in the `relay` compose profile. `scripts/deploy.sh relay`, a full deploy, or a changed `docker-compose.yml` brings it up when `RELAY_SECRET` and `RELAY_URL` are in `.env`; without them deploy.sh leaves it alone.
+
+**Today it runs on the edge** (OVH, `docs/edge.md`). `fleet/edge.yml` points it at the data node's api over WireGuard (`API_URL=http://CORE_IP:4000`) and sets `WEBRTC_IPS_FROM_INTERFACES=false`, so ICE offers only the edge's `PUBLIC_IP`. The hub forwards nothing (`slop-fleet-hub relay-forward off`), fleet leaves `relay.nodentity.xyz` on the edge's own `relay:8889`, the media lands on the edge's udp 8189, and the ffmpeg pushes leave from the edge.
 
 ## Measured cost
 

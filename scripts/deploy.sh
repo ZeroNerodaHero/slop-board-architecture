@@ -571,10 +571,11 @@ compose_up() {
   say "${DOCKER[*]} compose up -d ${UP_FLAGS[*]:-}"
   "${DOCKER[@]}" compose up -d ${UP_FLAGS[@]+"${UP_FLAGS[@]}"}
   up_voice
+  up_relay
   sync_caddy
 }
 
-APP_IMAGE_SERVICES="pages api video dummy"
+APP_IMAGE_SERVICES="pages api video dummy relay"
 
 app_image_repos() {
   local s
@@ -1238,6 +1239,15 @@ up_voice() {
   "${DOCKER[@]}" compose --profile voice up -d --no-deps ${UP_FLAGS[@]+"${UP_FLAGS[@]}"} voice
 }
 
+relay_on() { [ -n "$(env_file_value RELAY_SECRET)" ] && [ -n "$(env_file_value RELAY_URL)" ]; }
+
+up_relay() {
+  if ! relay_on; then note "relay is off (no RELAY_SECRET or RELAY_URL in $ENV_FILE), leaving it alone"; return 0; fi
+  build_one relay
+  say "bringing the restream relay up (a swap drops every restream in progress; streamers press start again)"
+  "${DOCKER[@]}" compose --profile relay up -d --no-deps ${UP_FLAGS[@]+"${UP_FLAGS[@]}"} relay
+}
+
 STATS_HOST="stats.nodentity.xyz"
 
 env_file_raw() {
@@ -1348,7 +1358,7 @@ redeploy_stats() {
 }
 
 redeploy_targets() {
-  local t voice=0
+  local t voice=0 relay=0
   for t in ${TARGETS[@]+"${TARGETS[@]}"}; do
     case "$t" in
       frontend) redeploy_frontend; sync_caddy; purge_html_cache ;;
@@ -1360,8 +1370,10 @@ redeploy_targets() {
       compose) say "docker-compose.yml changed, applying it"; "${DOCKER[@]}" compose up -d ${UP_FLAGS[@]+"${UP_FLAGS[@]}"} ;;
     esac
     case "$t" in video|voice|compose) voice=1 ;; esac
+    case "$t" in relay|compose) relay=1 ;; esac
   done
   [ "$voice" = 0 ] || up_voice
+  [ "$relay" = 0 ] || up_relay
 }
 
 swapped_containers() {
@@ -1373,10 +1385,12 @@ swapped_containers() {
       video) out="$out video" ;;
       dummy) out="$out dummy video api" ;;
       stats) out="$out frontend agent" ;;
+      relay) ! relay_on || out="$out relay" ;;
       caddy) out="$out frontend" ;;
       compose) out="$out frontend $(app_instances) database redis video dummy s3 agent" ;;
     esac
     case "$t" in video|voice|compose) ! voice_on || out="$out voice" ;; esac
+    case "$t" in compose) ! relay_on || out="$out relay" ;; esac
   done
   printf '%s\n' $out | awk 'NF && !seen[$0]++' | tr '\n' ' '
 }
@@ -1462,6 +1476,7 @@ changed_services() {
       frontend/.dockerignore) echo frontend ;;
       api/*) echo api ;;
       video/*) printf 'video\ndummy\n' ;;
+      relay/*) echo relay ;;
       random-media/gifs/*) echo dummy ;;
       random-media/vrms/*) echo models ;;
       frontend/Caddyfile|frontend/Caddyfile.edge|frontend/maintenance.html|frontend/edge-cache.conf) echo caddy ;;
@@ -1490,7 +1505,7 @@ usage() {
     N="$(tput sgr0 2>/dev/null || printf '\033[0m')"
   fi
   cat <<EOF
-${B}usage:${N} ./scripts/deploy.sh [--pull] [--prune-deploy] [--build | --images [TAG]] [PUBLIC_IP] [frontend|api|video|dummy|voice|stats ...]
+${B}usage:${N} ./scripts/deploy.sh [--pull] [--prune-deploy] [--build | --images [TAG]] [PUBLIC_IP] [frontend|api|video|dummy|voice|relay|stats ...]
        ./scripts/deploy.sh passwd <name>
        ./scripts/deploy.sh prune
        ./scripts/deploy.sh admin [deploy|status|logs|role]   the admin site, its own compose project (docs/admin.md)
@@ -1547,6 +1562,9 @@ ${B}notes${N}
   voice = the voice channels: the video image under the compose profile voice, media on udp 7883. on only
   with VOICE_SECRET in .env (docs/voice.md); without it voice is skipped. whenever video is redeployed (a
   full deploy, video, a changed docker-compose.yml) voice is brought to the same image, which drops every voice call.
+  relay = the restream relay (docs/relay.md): the relay image under the compose profile relay, whip 8889 behind
+  relay.nodentity.xyz, media on udp 8189. on only with RELAY_SECRET and RELAY_URL in .env; without them relay is
+  skipped. a full deploy, relay, or a changed docker-compose.yml brings it up, which drops every restream in progress.
   stats = https://stats.nodentity.xyz, the monitor page behind its own sign-in (STATS_USER and STATS_PASSWORD in
   .env; unset, sign-in is closed): the api image as its own compose project, monitor
   (monitor/docker-compose.yml + monitor/beside-app.yml). every /api/monitor* answer needs the session cookie.
@@ -1571,7 +1589,7 @@ parse_args() {
     if [ "$want_tag" = 1 ]; then
       want_tag=0
       case "$a" in
-        -*|frontend|api|video|dummy|voice|stats|pages|chat|events|home|agent|passwd|prune) ;;
+        -*|frontend|api|video|dummy|voice|relay|stats|pages|chat|events|home|agent|passwd|prune) ;;
         *) if ! is_ipv4 "$a" && [[ "$a" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]]; then TAG="$a"; continue; fi ;;
       esac
     fi
@@ -1584,12 +1602,12 @@ parse_args() {
       --build) BUILD_MODE=1 ;;
       passwd) want_name=1 ;;
       prune) PRUNE_ONLY=1 ;;
-      frontend|api|video|dummy|voice|stats) TARGETS+=("$a") ;;
+      frontend|api|video|dummy|voice|relay|stats) TARGETS+=("$a") ;;
       pages) TARGETS+=("frontend") ;;
       chat|events|home|agent) TARGETS+=("api") ;;
       *)
         if is_ipv4 "$a"; then IP_ARG="$a"
-        else die "don't know what '$a' is. services are: frontend api video dummy voice stats. see ./scripts/deploy.sh --help"
+        else die "don't know what '$a' is. services are: frontend api video dummy voice relay stats. see ./scripts/deploy.sh --help"
         fi ;;
     esac
   done
