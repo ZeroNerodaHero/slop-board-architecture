@@ -1,10 +1,14 @@
-import { RiLockLine } from '@remixicon/react';
 import { useState } from 'react';
 
 import { turnOffChatShield } from '@/infra/atoms/dm-atoms';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
+import { BrokenShield } from '@/shared-components/icons/BrokenShield';
+import { BracketFrame } from '@/shared-components/shield/FaceIdHero';
 
 const TURN_OFF_LINE = "new messages won't be encrypted";
+
+const PHONE_SHEET =
+  'max-md:open:flex max-md:flex-col max-md:h-[26rem] max-md:pb-[max(16px,env(safe-area-inset-bottom))] max-md:[&>[data-modal-body]]:min-h-0 max-md:[&>[data-modal-body]]:flex-1';
 
 export function TurnOffChat({
   name,
@@ -28,8 +32,16 @@ export function TurnOffChat({
     <ConfirmDialog
       id="shield-chat-off-confirm"
       title="turn off shield?"
-      icon={<RiLockLine aria-hidden size={20} />}
+      className={PHONE_SHEET}
+      footer="split"
       closable
+      hero={
+        <div id="shield-chat-off-hero" className="flex items-center justify-center max-md:min-h-0 max-md:flex-1">
+          <BracketFrame className="size-28 text-decrease max-md:size-32">
+            <BrokenShield className="size-[56%]" />
+          </BracketFrame>
+        </div>
+      }
       message={error ?? TURN_OFF_LINE}
       yes="turn off"
       no="keep"
