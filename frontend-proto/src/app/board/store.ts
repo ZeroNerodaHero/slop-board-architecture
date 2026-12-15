@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react'
 
+import { makeThreadSlug } from '@/app/board/slug'
 import { BOARDS, type FeedItem, type Post, type PostImage, type Thread, type ThreadCard } from '@/contracts/model'
 
 const PIC_KEYS = ['curve', 'lamp', 'wagon', 'desk', 'album', 'kitchen'] as const
@@ -32,7 +33,7 @@ interface Spec {
 const SPECS: Spec[] = [
   {
     board: 'tech',
-    slug: 'fan-curve-2401',
+    slug: 'linux-fan-curve-k3x9q2',
     subject: 'linux fan curve',
     ids: [24011, 24012, 24013, 24014],
     pic: 'curve',
@@ -47,19 +48,19 @@ const SPECS: Spec[] = [
   },
   {
     board: 'tech',
-    slug: 'nix-flake-2402',
+    slug: 'nix-flake-will-not-build-m8p4v1',
     subject: 'nix flake will not build',
     lines: ['a flake that built last week now wants a newer input', 'update that one input, then commit the lock', 'i froze the nixpkgs rev instead']
   },
   {
     board: 'tech',
-    slug: 'small-ups-2403',
+    slug: 'ups-for-a-small-server-r7t2n5',
     subject: 'ups for a small server',
     lines: ['a small ups for the server and the router', 'one that speaks usb can shut the box down', 'mine rides through short blinks']
   },
   {
     board: 'tech',
-    slug: 'old-distro-2501',
+    slug: 'old-distro-notes-w5b9c4',
     subject: 'old distro notes',
     archived: true,
     closed: true,
@@ -67,66 +68,66 @@ const SPECS: Spec[] = [
   },
   {
     board: 'meta',
-    slug: 'phone-sheets-1101',
+    slug: 'phone-sheets-jump-d4f8h2',
     subject: 'phone sheets jump',
     lines: ['the sheet grows and the buttons hop', 'keep one height and pin the buttons']
   },
   {
     board: 'meta',
-    slug: 'tripcode-toggle-1102',
+    slug: 'tripcode-on-or-off-j6k3m9',
     subject: 'tripcode on or off',
     lines: ['anon by default. tripcode is a switch', 'off means no trip is stored']
   },
   {
     board: 'random',
-    slug: 'rain-on-glass-1201',
+    slug: 'rain-on-the-glass-p2q7s5',
     subject: 'rain on the glass',
     lines: ['grey rain and the street is a mirror', 'good day to stay in']
   },
   {
     board: 'random',
-    slug: 'desk-lamp-1203',
+    slug: 'desk-lamp-died-v9w4x1',
     subject: 'desk lamp died',
     pic: 'lamp',
     lines: ['the lamp flickered and quit', 'it was the switch']
   },
   {
     board: 'games',
-    slug: 'friday-coop-2602',
+    slug: 'friday-co-op-b3c8d6',
     subject: 'friday co-op',
     lines: ['who is around friday for something slow', 'i can do two hours']
   },
   {
     board: 'games',
-    slug: 'patch-argument-2601',
+    slug: 'patch-notes-argument-f5g2h7',
     subject: 'patch notes argument',
     sunk: true,
     lines: ['the patch slowed the early game', 'the numbers are lower', 'it can sit at the bottom']
   },
   {
     board: 'auto',
-    slug: 'civic-oil-2701',
+    slug: 'civic-oil-spot-n8p3q6',
     subject: 'civic oil spot',
     pic: 'desk',
     lines: ['a small spot after it sits overnight', 'it was the drain plug washer']
   },
   {
     board: 'auto',
-    slug: 'green-wagon-2704',
+    slug: 'green-wagon-spotted-t4v9w2',
     subject: 'green wagon spotted',
     pic: 'wagon',
     lines: ['a dark green wagon by the bakery', 'no plates in the photo']
   },
   {
     board: 'anime',
-    slug: 'season-recs-2801',
+    slug: 'season-recs-x7y2z5',
     subject: 'season recs',
     pic: 'kitchen',
     lines: ['what are you finishing. no spoilers', 'a quiet show about a kitchen']
   },
   {
     board: 'anime',
-    slug: 'old-general-2804',
+    slug: 'old-season-general-c9d4f8',
     subject: 'old season general',
     archived: true,
     closed: true,
@@ -134,35 +135,35 @@ const SPECS: Spec[] = [
   },
   {
     board: 'music',
-    slug: 'this-year-2901',
+    slug: 'album-from-this-year-h2j6k3',
     subject: 'album from this year',
     pic: 'album',
     lines: ['an album that still gets a full play', 'the second half is the one']
   },
   {
     board: 'music',
-    slug: 'cheap-box-2903',
+    slug: 'cheap-audio-box-m5n9p4',
     subject: 'cheap audio box',
     lines: ['is the small box enough for guitar and voice', 'yes if you do not need more mics']
   },
   {
     board: 'soc',
-    slug: 'intro-thread-3101',
+    slug: 'intro-thread-q8r3s7',
     subject: 'intro thread',
     lines: ['say what you want to talk about', 'here for the groups']
   },
   {
     board: 'soc',
-    slug: 'who-wants-to-hang-3104',
+    slug: 'who-wants-to-hang-v2w6x9',
     subject: 'who wants to hang',
-    continuedIn: 'hang-again-3105',
+    continuedIn: 'hang-again-y4z8b3',
     lines: ['this one is full', 'continued so the old posts stay']
   },
   {
     board: 'soc',
-    slug: 'hang-again-3105',
+    slug: 'hang-again-y4z8b3',
     subject: 'hang again',
-    continuesFrom: 'who-wants-to-hang-3104',
+    continuesFrom: 'who-wants-to-hang-v2w6x9',
     lines: ['same rules as the full thread', 'evenings if you want a slow chat']
   }
 ]
@@ -264,6 +265,14 @@ function commit() {
 
 const LINES = ['a new line landed on this thread', 'still here. the last note holds', 'adding this under the same subject']
 
+function uniqueSlug(board: string, subject: string): string {
+  for (let i = 0; i < 8; i++) {
+    const slug = makeThreadSlug(subject)
+    if (!threads.some((item) => item.board === board && item.slug === slug)) return slug
+  }
+  return makeThreadSlug(subject)
+}
+
 function tripMark(secret: string): string {
   let n = 2166136261
   for (let i = 0; i < secret.length; i++) n = Math.imul(n ^ secret.charCodeAt(i), 16777619)
@@ -293,7 +302,7 @@ function push(kind: 'thread' | 'reply') {
     return
   }
   const id = seq++
-  const slug = `fresh-${id}`
+  const slug = uniqueSlug(thread.board, 'fresh thread')
   const made: Thread = {
     id: slug,
     board: thread.board,
@@ -394,7 +403,7 @@ export const boardStore = {
   },
   open(board: string, subject: string, text: string, image: PostImage, author?: string, tripcode?: string) {
     const id = seq++
-    const slug = `thread-${id}`
+    const slug = uniqueSlug(board, subject)
     const at = Date.now()
     const made: Thread = {
       id: slug,

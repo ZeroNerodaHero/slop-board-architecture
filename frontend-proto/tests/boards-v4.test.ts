@@ -3,15 +3,20 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
+import { makeThreadSlug, slugifySubject } from '../src/app/board/slug.ts'
+
 const read = (path: string) => readFileSync(join(import.meta.dirname, '../src', path), 'utf8')
 
 const home = read('app/home/HomePage.tsx')
 const feed = read('app/home/boards-feed.tsx')
 const board = read('app/board/BoardPage.tsx')
 const thread = read('app/board/ThreadPage.tsx')
+const sidebar = read('app/board/ThreadSidebar.tsx')
 const compose = read('app/board/compose.tsx')
 const prefs = read('app/board/prefs.tsx')
 const clock = read('app/board/clock.ts')
+const slugSrc = read('app/board/slug.ts')
+const storeSrc = read('app/board/store.ts')
 
 test('new posts replaces live posts across home', () => {
   assert.doesNotMatch(home, /live posts/i)
@@ -55,13 +60,47 @@ test('thread images reserve aspect ratio and expand inline', () => {
   assert.match(thread, /<PostImageView/)
 })
 
+test('thread page has a fixed-width layout-stable sidebar on desktop and a bottom sheet on phones', () => {
+  assert.match(thread, /<ThreadSidebar/)
+  assert.match(thread, /<ThreadListSheet/)
+  assert.match(thread, /id="thread-list-open"/)
+  assert.match(sidebar, /id="thread-sidebar"/)
+  assert.match(sidebar, /w-\[280px\] shrink-0/)
+  assert.match(sidebar, /overflow-y-auto/)
+  assert.match(sidebar, /aria-current=\{active \? 'page' : undefined\}/)
+  assert.match(sidebar, /id="thread-sidebar-archive-toggle"/)
+  assert.match(sidebar, /SHEET_DIALOG/)
+  assert.match(sidebar, /open:flex/)
+})
+
+test('thread slugs append a random 6-char lowercase base36 suffix and seeded slugs match', () => {
+  assert.equal(slugifySubject('Linux Fan Curve!'), 'linux-fan-curve')
+  assert.equal(slugifySubject('   friday co-op   '), 'friday-co-op')
+  assert.equal(slugifySubject('???'), 'thread')
+
+  const a = makeThreadSlug('linux fan curve')
+  const b = makeThreadSlug('linux fan curve')
+  assert.match(a, /^linux-fan-curve-[0-9a-z]{6}$/)
+  assert.match(b, /^linux-fan-curve-[0-9a-z]{6}$/)
+  assert.notEqual(a, b)
+
+  const seeded = [...storeSrc.matchAll(/slug:\s*'([^']+)'/g)].map((m) => m[1]!)
+  assert.ok(seeded.length >= 19)
+  for (const slug of seeded) {
+    assert.match(slug, /^[a-z0-9]+(?:-[a-z0-9]+)*-[0-9a-z]{6}$/, slug)
+  }
+  assert.match(storeSrc, /uniqueSlug\(board, subject\)/)
+})
+
 test('board files follow repo rules', () => {
   for (const [name, src] of [
     ['board', board],
     ['thread', thread],
+    ['sidebar', sidebar],
     ['compose', compose],
     ['prefs', prefs],
-    ['clock', clock]
+    ['clock', clock],
+    ['slug', slugSrc]
   ]) {
     assert.doesNotMatch(src, /shadow-|box-shadow|ring-|<select|<[a-z][^>]*\btitle=|\/\/ |\/\*[\s\S]*?\*\//, name)
     assert.doesNotMatch(src, /rounded-(sm|md|lg|xl|2xl|full)\b|rounded-\[(?!inherit\])/, name)
