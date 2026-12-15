@@ -251,8 +251,8 @@ const GROUPS_GUESS = 6;
 const GROUPS_PHONE = 6;
 const GROUPS_EAGER = 8;
 const GROUP_ROW =
-  'group relative flex h-16 items-center gap-3 overflow-hidden md:h-[56px] md:gap-3 md:pl-4 md:pr-2 rounded-card border border-primaryStroke bg-backgroundSecondary pl-4 pr-3 outline-none transition-[border-color,transform] duration-150 hover:border-primaryBlue focus-visible:border-primaryBlue active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100 bubble:border-transparent bubble:hover:border-primaryBlue bubble:focus-visible:border-primaryBlue';
-const GROUP_LIST = 'flex flex-col gap-2 md:grid md:gap-1.5';
+  'group relative flex h-16 items-center gap-3 overflow-hidden md:h-full md:min-h-[56px] md:gap-3 md:pl-4 md:pr-2 rounded-card border border-primaryStroke bg-backgroundSecondary pl-4 pr-3 outline-none transition-[border-color,transform] duration-150 hover:border-primaryBlue focus-visible:border-primaryBlue active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100 bubble:border-transparent bubble:hover:border-primaryBlue bubble:focus-visible:border-primaryBlue';
+const GROUP_LIST = 'flex flex-col gap-2 md:grid md:min-h-0 md:flex-1 md:gap-1.5';
 const MEMBER_CHIP = 'relative flex h-6 shrink-0 items-center gap-1 rounded-card bg-backgroundSecondary/85 px-2 text-xs font-semibold tabular-nums text-textSecondary';
 
 function groupsSkeletonCount(): number {
@@ -353,7 +353,7 @@ function Groups({ rows: fit }: { rows: number }) {
   const groups: TrendingGroup[] = useMemo(() => (query.data ? query.data.groups.filter((group) => group.public !== false) : []), [query.data]);
   const loading = !query.data && !query.error;
   const rows = groups.slice(0, phone ? GROUPS_PHONE : fit);
-  const grid = phone ? undefined : { gridTemplateRows: `repeat(${fit}, ${ROW_H}px)` };
+  const grid = phone ? undefined : { gridTemplateRows: `repeat(${fit}, minmax(${ROW_H}px, 1fr))` };
 
   useEffect(() => {
     if (!query.data) return;
@@ -374,12 +374,12 @@ function Groups({ rows: fit }: { rows: number }) {
       label="all groups"
       linkId="home-groups-more"
       className="flex min-w-0 flex-col md:order-first"
-      bodyClassName="relative min-h-0 flex-1 md:mb-6 md:pb-0"
+      bodyClassName="relative min-h-0 flex-1 md:mb-6 md:flex md:flex-col md:pb-0"
     >
       {loading && (
         <Skeleton id="home-groups-loading" className={GROUP_LIST} style={grid}>
           {Array.from({ length: phone ? Math.max(skeletonCount, 1) : fit }, (_, i) => (
-            <Bone key={i} className="h-16 shrink-0 rounded-card md:h-[56px]" />
+            <Bone key={i} className="h-16 shrink-0 rounded-card md:h-auto md:min-h-[56px]" />
           ))}
         </Skeleton>
       )}
