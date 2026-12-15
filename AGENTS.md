@@ -6,7 +6,7 @@ Every floating or draggable window registers with the shared window stack (`useS
 
 User-facing UI text is 8 words or fewer, with no explainer sentences; anything longer needs Billy's OK first (`.cursor/rules/ui-copy-length.mdc`).
 
-Every setting, button and label says what it does on its own, with at most 6 words of helper text and no jargon; if a label can't explain it, redesign the control, and never show one action twice on a screen (`.cursor/rules/self-explaining-labels.mdc`).
+Every setting, button and label says what it does on its own and passes the 6-word-memory test (makes sense within 6 words; show, don't tell), with no jargon; if a label can't explain it, redesign the control, and never show one action twice on a screen (`.cursor/rules/self-explaining-labels.mdc`).
 
 Once a component has rendered, nothing is added inline that shifts the layout: notices, errors, "copied" or "saved" go in a modal or a fixed reserved slot, and confirms open a modal (`.cursor/rules/layout-stability.mdc`).
 
