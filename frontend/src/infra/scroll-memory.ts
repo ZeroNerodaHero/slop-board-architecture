@@ -9,6 +9,7 @@ const KEY = 'scroll-tops';
 const KEEP = 50;
 const TRIES = 60;
 const SETTLE_TRIES = 240;
+const WAIT_TRIES = 1800;
 const STEADY = 10;
 const STOP = ['wheel', 'touchstart', 'keydown', 'pointerdown'] as const;
 const LANDING = 'data-landing';
@@ -49,7 +50,8 @@ export function freshTop(path: string): Landing {
 export function topFor(prev: Location | null, next: Location, action: Action, saved: (key: string) => number | undefined): Landing | null {
   if (next.hash) return null;
   if (prev && (action === 'REPLACE' || pageOf(prev.pathname) === pageOf(next.pathname))) return null;
-  if (!prev || action === 'POP') return saved(next.key) ?? freshTop(next.pathname);
+  if (!prev) return freshTop(next.pathname) === 'mark' ? 'mark' : (saved(next.key) ?? 0);
+  if (action === 'POP') return saved(next.key) ?? freshTop(next.pathname);
   return freshTop(next.pathname);
 }
 
@@ -83,6 +85,7 @@ export function landScroll(key: string, find: () => { y: number; final: boolean 
   wanted = null;
   quit();
   let tries = to === 'mark' ? SETTLE_TRIES : TRIES;
+  let waits = to === 'mark' ? WAIT_TRIES : 0;
   let steady = 0;
   const stop = () => {
     cancelAnimationFrame(chase);
@@ -99,8 +102,8 @@ export function landScroll(key: string, find: () => { y: number; final: boolean 
       steady = there && spot.final ? steady + 1 : 0;
       if (to !== 'mark' && there) return stop();
       if (steady >= STEADY) return stop();
-    }
-    if (--tries <= 0) return stop();
+      if (--tries <= 0) return stop();
+    } else if (--waits <= 0) return stop();
     chase = requestAnimationFrame(step);
   };
   step();
