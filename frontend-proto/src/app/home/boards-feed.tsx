@@ -11,8 +11,8 @@ import { Tooltip } from '@/shared-components/Tooltip'
 import { cn } from '@/utils/cn'
 import { ago } from '@/utils/since'
 
-const ROW =
-  'flex h-8 items-center gap-2 rounded-card border border-primaryStroke bg-backgroundSecondary px-2 outline-none hover:border-primaryBlue focus-visible:border-primaryBlue'
+const TILE =
+  'flex aspect-square items-center justify-center rounded-card border border-primaryStroke px-1 text-center text-sm font-semibold text-textPrimary outline-none hover:border-primaryBlue focus-visible:border-primaryBlue'
 
 export function BoardsList() {
   const boards = getBoards().boards
@@ -23,12 +23,11 @@ export function BoardsList() {
           boards
         </span>
       </h2>
-      <ul className="flex flex-col gap-1">
+      <ul className="grid grid-cols-4 gap-1.5">
         {boards.map((board) => (
-          <li key={board.slug}>
-            <Link to={`/board/${board.slug}`} className={ROW}>
-              <span aria-hidden className="h-4 w-1 shrink-0 rounded-control" style={{ backgroundColor: `hsl(${board.hue} 55% 55%)` }} />
-              <span className="truncate text-sm font-semibold">/{board.title}/</span>
+          <li key={board.slug} className="min-w-0">
+            <Link to={`/board/${board.slug}`} className={TILE} style={{ backgroundColor: `hsl(${board.hue} 42% 28%)` }}>
+              <span className="truncate">/{board.title}/</span>
             </Link>
           </li>
         ))}
