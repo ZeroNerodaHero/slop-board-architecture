@@ -170,7 +170,7 @@ Index: `boards_live_idx` on `(position, slug)` where `archived_at` is null.
 | --- | --- | --- |
 | id | uuid pk | |
 | board_id | uuid not null | fk `boards(id)` on delete restrict |
-| slug | text not null | unique with `board_id`. subject slug plus 8 hex |
+| slug | text not null | unique with `board_id`. slugified subject, at most 40 characters, plus `-` and 6 random base36 characters. the same subject can be posted again |
 | subject | text not null | 1 to 80 chars |
 | author_id | uuid null | fk `streamers(id)` on delete set null. null when logged out or ghost |
 | poster_hash | bytea not null | |
@@ -514,11 +514,13 @@ Auth poster. Turnstile required when Turnstile is configured, same as signup: mi
 
 `continues` accepts a path `/board/:slug/:thread`, a `slug/thread` pair, or a thread uuid. It may point at a dead thread. One parent only.
 
+The thread slug is `{slugify(subject)}-{6 base36}`. `linux fan curve` becomes `linux-fan-curve-k3x9q2`. The stem stops at 40 characters. A clash on `(board_id, slug)` retries with a new suffix. The same subject can open another thread.
+
 201:
 
 ```json
 {
-  "slug": "linux-fan-curve-a1b2c3d4",
+  "slug": "linux-fan-curve-k3x9q2",
   "post": { "id": 24011, "anon": "a4e91c20", "trip": null, "you": true, "image": {}, "at": 1710000000000, "text": "...", "board": "tech" }
 }
 ```

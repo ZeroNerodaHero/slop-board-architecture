@@ -637,22 +637,7 @@ async fn open_thread(State(s): State<AppState>, headers: HeaderMap, Path(slug): 
     sqlx::query("SELECT id FROM boards WHERE id = $1 FOR UPDATE").bind(board.0).execute(&mut *tx).await?;
     let image_size = claim_image(&mut tx, image, &slug, &poster.hash).await?;
     let (bump_limit, auto_archive): (i32, bool) = sqlx::query_as("SELECT bump_limit, auto_archive FROM boards WHERE id = $1").bind(board.0).fetch_one(&mut *tx).await?;
-    let thread_slug = unique_slug(&mut tx, board.0, &slugify(subject)).await?;
-    let thread_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO board_threads (board_id, slug, subject, author_id, poster_hash, bump_limit, auto_archive, op_excerpt, thumb_image_id, image_count)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 1) RETURNING id",
-    )
-    .bind(board.0)
-    .bind(&thread_slug)
-    .bind(subject)
-    .bind(poster.account)
-    .bind(&poster.hash)
-    .bind(bump_limit)
-    .bind(auto_archive)
-    .bind(excerpt_of(&text))
-    .bind(image)
-    .fetch_one(&mut *tx)
-    .await?;
+    let (thread_id, thread_slug) = insert_thread(&mut tx, board.0, subject, poster.account, &poster.hash, bump_limit, auto_archive, &excerpt_of(&text), image).await?;
     let anon = ensure_anon(&mut tx, thread_id, &poster.hash).await?;
     let public_id: i64 = sqlx::query_scalar(
         "INSERT INTO board_posts (thread_id, author_id, poster_hash, anon, is_op, body, trip, image_id, net_hash)
@@ -872,6 +857,10 @@ fn excerpt_of(text: &str) -> String {
     text.chars().take(140).collect()
 }
 
+const SLUG_STEM_MAX: usize = 40;
+const SLUG_TRIES: usize = 8;
+const BASE36: &[u8] = b"0123456789abcdefghijklmnopqrstuvwxyz";
+
 pub(crate) fn slugify(subject: &str) -> String {
     let mut out = String::new();
     let mut dash = false;
@@ -884,7 +873,7 @@ pub(crate) fn slugify(subject: &str) -> String {
             out.push('-');
             dash = true;
         }
-        if out.len() >= 40 {
+        if out.len() >= SLUG_STEM_MAX {
             break;
         }
     }
@@ -892,17 +881,41 @@ pub(crate) fn slugify(subject: &str) -> String {
     if out.is_empty() { "thread".into() } else { out }
 }
 
-async fn unique_slug(tx: &mut Transaction<'_, Postgres>, board: Uuid, base: &str) -> Result<String, ApiError> {
-    for n in 0..20 {
-        let slug = if n == 0 { base.to_owned() } else { format!("{base}-{n}") };
-        let taken: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM board_threads WHERE board_id = $1 AND slug = $2)").bind(board).bind(&slug).fetch_one(&mut **tx).await?;
-        if !taken {
-            return Ok(slug);
+fn slug_suffix() -> String {
+    let mut raw = [0u8; 6];
+    OsRng.fill_bytes(&mut raw);
+    raw.iter().map(|b| BASE36[(*b as usize) % 36] as char).collect()
+}
+
+pub(crate) fn thread_slug(subject: &str) -> String {
+    format!("{}-{}", slugify(subject), slug_suffix())
+}
+
+async fn insert_thread(tx: &mut Transaction<'_, Postgres>, board: Uuid, subject: &str, author: Option<Uuid>, poster: &[u8], bump_limit: i32, auto_archive: bool, excerpt: &str, image: Uuid) -> Result<(Uuid, String), ApiError> {
+    for _ in 0..SLUG_TRIES {
+        let thread_slug = thread_slug(subject);
+        let inserted: Option<Uuid> = sqlx::query_scalar(
+            "INSERT INTO board_threads (board_id, slug, subject, author_id, poster_hash, bump_limit, auto_archive, op_excerpt, thumb_image_id, image_count)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 1)
+             ON CONFLICT (board_id, slug) DO NOTHING
+             RETURNING id",
+        )
+        .bind(board)
+        .bind(&thread_slug)
+        .bind(subject)
+        .bind(author)
+        .bind(poster)
+        .bind(bump_limit)
+        .bind(auto_archive)
+        .bind(excerpt)
+        .bind(image)
+        .fetch_optional(&mut **tx)
+        .await?;
+        if let Some(id) = inserted {
+            return Ok((id, thread_slug));
         }
     }
-    let mut raw = [0u8; 4];
-    OsRng.fill_bytes(&mut raw);
-    Ok(format!("{base}-{}", hex_of(&raw)))
+    Err(coded(StatusCode::CONFLICT, "could not open", "slug_collision"))
 }
 
 pub(crate) fn quotes_in(body: &str) -> Vec<i64> {
@@ -2063,6 +2076,27 @@ mod tests {
         assert_eq!(slugify("Linux help!!"), "linux-help");
         assert_eq!(slugify("  "), "thread");
         assert_eq!(slugify("---cars---"), "cars");
+        assert!(slugify(&"word ".repeat(30)).len() <= 40);
+    }
+
+    #[test]
+    fn the_same_subject_gets_a_different_slug() {
+        let first = thread_slug("Linux fan curve");
+        let second = thread_slug("Linux fan curve");
+        assert_ne!(first, second);
+        for slug in [first, second] {
+            let (stem, tail) = slug.rsplit_once('-').unwrap();
+            assert_eq!(stem, "linux-fan-curve");
+            assert!(stem.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'));
+            assert_eq!(tail.len(), 6);
+            assert!(tail.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()));
+            assert!(slug_matches(&slug));
+        }
+    }
+
+    fn slug_matches(slug: &str) -> bool {
+        let Some((stem, tail)) = slug.rsplit_once('-') else { return false };
+        !stem.is_empty() && stem.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') && tail.len() == 6 && tail.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
     }
 
     #[test]
