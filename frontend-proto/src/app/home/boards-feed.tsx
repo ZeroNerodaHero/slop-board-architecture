@@ -68,7 +68,7 @@ export function LivePill() {
             </>
           )}
         </span>
-        live posts
+        new posts
       </button>
     </Tooltip>
   )
@@ -77,6 +77,7 @@ export function LivePill() {
 export function LiveFeed() {
   const posts = useFeed()
   const { filters } = useFilters()
+  const [now, setNow] = useState(() => Date.now())
   const shown = posts.filter((post) => kept(filters, post.board, `${post.subject} ${post.text} ${post.quote ?? ''}`))
   const box = useRef<HTMLDivElement>(null)
   const stick = useRef(true)
@@ -84,7 +85,10 @@ export function LiveFeed() {
   const [hoverImage, setHoverImage] = useState<{ src: string; alt: string; x: number; y: number } | null>(null)
 
   useEffect(() => {
-    const id = window.setInterval(() => boardStore.tick(), 7000)
+    const id = window.setInterval(() => {
+      boardStore.tick()
+      setNow(Date.now())
+    }, 7000)
     return () => window.clearInterval(id)
   }, [])
 
@@ -123,7 +127,7 @@ export function LiveFeed() {
                     <span className={cn('min-w-0 flex-1 truncate', post.kind === 'thread' ? 'font-semibold text-textPrimary' : 'text-textTertiary')}>{post.subject}</span>
                     <Tooltip content={new Date(post.at).toLocaleString()}>
                       <time dateTime={new Date(post.at).toISOString()} className="shrink-0 text-textTertiary">
-                        {ago(new Date(post.at).toISOString(), Date.now())}
+                        {ago(new Date(post.at).toISOString(), now)}
                       </time>
                     </Tooltip>
                   </span>

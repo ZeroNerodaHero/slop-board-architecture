@@ -236,9 +236,11 @@ let paused = false
 let hover = false
 let queued = 0
 let tick = 0
+let rev = 0
 const listeners = new Set<() => void>()
 
 function emit() {
+  rev += 1
   listeners.forEach((fn) => fn())
 }
 
@@ -328,6 +330,7 @@ export const boardStore = {
     return () => listeners.delete(fn)
   },
   get: () => feed,
+  version: () => rev,
   paused: () => paused,
   queued: () => queued,
   boards: () => BOARDS,
@@ -425,4 +428,8 @@ export function useFeed() {
 
 export function usePaused() {
   return useSyncExternalStore(boardStore.subscribe, boardStore.paused, boardStore.paused)
+}
+
+export function useBoardVersion() {
+  return useSyncExternalStore(boardStore.subscribe, boardStore.version, boardStore.version)
 }
