@@ -81,6 +81,8 @@ export interface FeedItem {
   text: string
   quote: string | null
   image: PostImage | null
+  replies: number
+  images: number
   at: number
 }
 

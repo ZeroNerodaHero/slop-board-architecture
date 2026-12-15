@@ -9,6 +9,7 @@ const read = (path: string) => readFileSync(join(import.meta.dirname, '../src', 
 
 const home = read('app/home/HomePage.tsx')
 const feed = read('app/home/boards-feed.tsx')
+const row = read('app/board/stream-row.tsx')
 const board = read('app/board/BoardPage.tsx')
 const thread = read('app/board/ThreadPage.tsx')
 const sidebar = read('app/board/ThreadSidebar.tsx')
@@ -26,13 +27,15 @@ test('new posts replaces live posts across home', () => {
   assert.match(feed, /new posts/)
 })
 
-test('board page is an image-first catalog with drop/new tile first and no inline board chips or hide-word form', () => {
-  assert.doesNotMatch(board, /FiltersBar|BOARDS\.map|hide word/i)
+test('board page is a flat divider list with no vote controls', () => {
+  assert.doesNotMatch(board, /FiltersBar|BOARDS\.map|hide word|aspect-\[4\/3\]|upvote|downvote/i)
   assert.match(board, /aside=\{<BoardMenu \/>\}/)
   assert.match(board, /id="board-new-thread"/)
-  assert.ok(board.indexOf('id="board-new-thread"') < board.indexOf('active.map'), 'new thread tile sits first in the catalog grid')
+  assert.match(board, /StreamRow/)
+  assert.match(row, /border-b border-primaryStroke/)
   assert.match(board, /useFileDrop/)
-  assert.match(board, /aspect-\[4\/3\]/)
+  assert.match(feed, /StreamRow/)
+  assert.doesNotMatch(feed, /upvote|downvote/)
 })
 
 test('hide words lives in an overflow menu opening a ConfirmDialog', () => {
@@ -114,6 +117,7 @@ test('thread slugs append a random 6-char lowercase base36 suffix and seeded slu
 test('board files follow repo rules', () => {
   for (const [name, src] of [
     ['board', board],
+    ['row', row],
     ['thread', thread],
     ['sidebar', sidebar],
     ['compose', compose],

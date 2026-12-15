@@ -1,11 +1,12 @@
 import { RiPauseLine, RiPlayLine } from '@remixicon/react'
 import { useQuery } from '@tanstack/react-query'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef } from 'react'
 import { Link } from 'react-router-dom'
 
 import { useNow } from '@/app/board/clock'
 import { boardStore, useFeed, usePaused } from '@/app/board/store'
 import { kept, useFilters } from '@/app/board/prefs'
+import { StreamRow } from '@/app/board/stream-row'
 import { ROW_H } from '@/app/home/fit-rows'
 import { getBoards } from '@/contracts/get-boards'
 import { getSiteNews } from '@/contracts/get-site-news'
@@ -13,7 +14,6 @@ import { ExternalLink } from '@/shared-components/ExternalLink'
 import { LIVE_LINE, OFFLINE_LINE, SECTION_TITLE } from '@/shared-components/section'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { cn } from '@/utils/cn'
-import { ago } from '@/utils/since'
 
 const TILE =
   'flex aspect-square items-center justify-center rounded-card border border-primaryStroke px-1 text-center text-sm font-semibold text-textPrimary outline-none hover:border-primaryBlue focus-visible:border-primaryBlue'
@@ -83,7 +83,6 @@ export function LiveFeed() {
   const box = useRef<HTMLDivElement>(null)
   const stick = useRef(true)
   const height = useRef(0)
-  const [hoverImage, setHoverImage] = useState<{ src: string; alt: string; x: number; y: number } | null>(null)
 
   useEffect(() => {
     const id = window.setInterval(() => boardStore.tick(), 7000)
@@ -112,52 +111,23 @@ export function LiveFeed() {
         onPointerEnter={() => boardStore.setHover(true)}
         onPointerLeave={() => boardStore.setHover(false)}
       >
-        <ul className="flex flex-col gap-2">
+        <ul id="home-feed-rows">
           {shown.map((post) => (
-            <li key={post.postId}>
-              <Link
-                to={`/board/${post.board}/${post.slug}#p${post.postId}`}
-                className="flex gap-2 rounded-card border border-primaryStroke bg-backgroundSecondary p-2 hover:border-primaryBlue focus-visible:border-primaryBlue focus-visible:outline-none"
-              >
-                <span className="min-w-0 flex-1">
-                  <span className="flex items-baseline gap-2 text-xs">
-                    <span className="font-semibold text-primaryBlue">/{post.board}/</span>
-                    <span className={cn('min-w-0 flex-1 truncate', post.kind === 'thread' ? 'font-semibold text-textPrimary' : 'text-textTertiary')}>{post.subject}</span>
-                    <Tooltip content={new Date(post.at).toLocaleString()}>
-                      <time dateTime={new Date(post.at).toISOString()} className="shrink-0 text-textTertiary">
-                        {ago(new Date(post.at).toISOString(), now)}
-                      </time>
-                    </Tooltip>
-                  </span>
-                  {post.quote && <span className="mt-1 block truncate text-xs text-textTertiary">{post.quote}</span>}
-                  <span className="mt-0.5 line-clamp-2 block text-sm text-textPrimary">{post.text}</span>
-                </span>
-                {post.image && (
-                  <span className="relative h-12 w-16 shrink-0 overflow-hidden rounded-card border border-primaryStroke bg-background">
-                    <img
-                      src={post.image.src}
-                      alt={post.image.alt}
-                      width={post.image.w}
-                      height={post.image.h}
-                      className="h-full w-full object-cover"
-                      onPointerEnter={(e) => {
-                        if (e.pointerType === 'touch' || !post.image) return
-                        setHoverImage({ src: post.image.src, alt: post.image.alt, x: e.clientX, y: e.clientY })
-                      }}
-                      onPointerLeave={() => setHoverImage(null)}
-                    />
-                  </span>
-                )}
-              </Link>
-            </li>
+            <StreamRow
+              key={post.postId}
+              href={`/board/${post.board}/${post.slug}#p${post.postId}`}
+              board={post.board}
+              at={post.at}
+              now={now}
+              subject={post.subject}
+              body={post.text}
+              thumb={post.image}
+              replies={post.replies}
+              images={post.images}
+            />
           ))}
         </ul>
       </div>
-      {hoverImage && (
-        <span className="pointer-events-none fixed z-[60] overflow-hidden rounded-card border border-primaryStroke bg-background" style={{ left: Math.min(hoverImage.x + 12, window.innerWidth - 280), top: Math.max(8, hoverImage.y - 160) }}>
-          <img src={hoverImage.src} alt={hoverImage.alt} className="h-40 w-64 object-cover" />
-        </span>
-      )}
     </div>
   )
 }

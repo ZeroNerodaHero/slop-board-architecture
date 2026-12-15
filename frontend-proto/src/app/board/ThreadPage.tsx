@@ -12,7 +12,6 @@ import { getThreads } from '@/contracts/get-threads'
 import type { Post, PostAccount, PostImage } from '@/contracts/model'
 import { faceHash } from '@/infra/generated-face'
 import { meAtom } from '@/infra/atoms/auth-atoms'
-import { chatStyleAtom, type ChatStyle } from '@/infra/atoms/settings-atoms'
 import { FACE_SIZE } from '@/infra/chat-face'
 import type { Sender } from '@/infra/media-gallery'
 import { dropSealed, holdSealed } from '@/infra/sealed-urls'
@@ -21,7 +20,7 @@ import { Badge } from '@/shared-components/Badge'
 import { BuryMark } from '@/shared-components/bury-wall'
 import { Button, buttonClassName } from '@/shared-components/Button'
 import { AudioPlayer } from '@/shared-components/ChatAudioPlayer'
-import { ChatLineShape, LineActions, ReplyQuote } from '@/shared-components/ChatLine'
+import { clock, LineActions, ReplyQuote, stamp } from '@/shared-components/ChatLine'
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog'
 import { Face } from '@/shared-components/Face'
 import { LinkedText } from '@/shared-components/LinkedText'
@@ -31,7 +30,10 @@ import { PageFrame } from '@/shared-components/PageFrame'
 import { PersonCard } from '@/shared-components/PersonCard'
 import { usePeek } from '@/shared-components/peek'
 import { ProfileLink } from '@/shared-components/ProfileLink'
+import { Tooltip } from '@/shared-components/Tooltip'
 import { cn } from '@/utils/cn'
+
+const AVATAR = FACE_SIZE.blocks
 
 const PEEK_MS = 200
 
@@ -69,7 +71,7 @@ function Shot({ image, op, onOpen }: { image: PostImage; op: boolean; onOpen: ()
   )
 }
 
-function AccountFace({ account, shape, postId }: { account: PostAccount; shape: ChatStyle; postId: number }) {
+function AccountFace({ account, postId }: { account: PostAccount; postId: number }) {
   const peek = usePeek(PEEK_MS)
   const person = { name: account.name, verified: true, oauth_verified: account.oauth, avatar: account.avatar, groups: account.groups }
   const watch = {
@@ -82,7 +84,7 @@ function AccountFace({ account, shape, postId }: { account: PostAccount; shape: 
   return (
     <span className="inline-flex" {...watch}>
       <ProfileLink person={person} twin className="flex">
-        <Face name={account.name} version={account.avatar} className={FACE_SIZE[shape]} />
+        <Face name={account.name} version={account.avatar} className={AVATAR} />
       </ProfileLink>
       {peek.at && <PersonCard id={`post-peek-${postId}`} person={person} at={peek.at} hold={peek.hold} follow />}
     </span>
@@ -118,7 +120,6 @@ function AccountName({ account, postId }: { account: PostAccount; postId: number
 function PostLine({
   post,
   op,
-  shape,
   me,
   quoted,
   onOpen,
@@ -128,7 +129,6 @@ function PostLine({
 }: {
   post: Post
   op: boolean
-  shape: ChatStyle
   me: string | null
   quoted: Post | null
   onOpen: (offset: number) => void
@@ -148,84 +148,66 @@ function PostLine({
       }
     : null
   return (
-    <div id={`p${post.id}`} className="scroll-mt-24">
-      <ChatLineShape
-        shape={shape}
-        mine={mine}
-        at={post.at}
-        name={labelOf(post)}
-        crowd
-        faced
-        first
-        bucket
-        last
-        who={
-          account ? (
-            <>
-              <AccountName account={account} postId={post.id} />
-              <span className="ml-1 inline-flex items-center gap-1 align-middle">
-                {account.groups.map((group) => (
-                  <Badge key={group.name} group={group} card size={shape === 'bubbles' ? 'xs' : 'sm'} />
-                ))}
-                {mine && shape !== 'bubbles' && <span className="rounded-control bg-primaryBlue/15 px-1 text-xs uppercase text-primaryBlue">you</span>}
-              </span>
-            </>
-          ) : (
-            <span className="font-semibold text-decrease">anonymous</span>
-          )
-        }
-        face={
-          account ? (
-            <AccountFace account={account} shape={shape} postId={post.id} />
-          ) : (
-            <BuryFace seed={post.anon ?? 'anonymous'} className={FACE_SIZE[shape]} />
-          )
-        }
-        quote={
-          quote ? (
-            <ReplyQuote
-              shape={shape}
-              quote={quote}
-              onJump={() => {
-                if (quoted) onJump(quoted.id)
-              }}
-            />
-          ) : undefined
-        }
-        words={
-          post.text ? (
-            <span className="whitespace-pre-wrap">
+    <article id={`p${post.id}`} data-post={post.id} className="group/line relative scroll-mt-24 border-b border-primaryStroke py-5">
+      <div className="pointer-events-none absolute right-0 top-3 opacity-0 transition-opacity duration-150 focus-within:pointer-events-auto focus-within:opacity-100 group-hover/line:pointer-events-auto group-hover/line:opacity-100">
+        <span className="pointer-events-auto flex items-center overflow-hidden rounded-control border border-primaryStroke bg-backgroundSecondary">
+          <LineActions onReply={() => onReply(post)} text={post.text} menu={[{ key: 'report', label: 'report post', onPick: () => onReport(post.id) }]} />
+        </span>
+      </div>
+      <div className="flex gap-3">
+        {account ? <AccountFace account={account} postId={post.id} /> : <BuryFace seed={post.anon ?? 'anonymous'} className={AVATAR} />}
+        <div className="min-w-0 flex-1">
+          <div className="flex min-w-0 items-baseline gap-2 pr-16">
+            {account ? (
+              <>
+                <AccountName account={account} postId={post.id} />
+                <span className="inline-flex items-center gap-1 align-middle">
+                  {account.groups.map((group) => (
+                    <Badge key={group.name} group={group} card size="sm" />
+                  ))}
+                  {mine && <span className="rounded-control bg-primaryBlue/15 px-1 text-xs uppercase text-primaryBlue">you</span>}
+                </span>
+              </>
+            ) : (
+              <span className="font-semibold text-decrease">anonymous</span>
+            )}
+            <Tooltip content={stamp(post.at)}>
+              <time dateTime={new Date(post.at).toISOString()} className="shrink-0 text-xs tabular-nums text-textTertiary">
+                {clock(post.at)}
+              </time>
+            </Tooltip>
+          </div>
+          {quote && (
+            <div className="mt-2 max-w-[65ch]">
+              <ReplyQuote shape="blocks" quote={quote} onJump={() => quoted && onJump(quoted.id)} />
+            </div>
+          )}
+          {post.text && (
+            <div className="mt-3 max-w-[65ch] whitespace-pre-wrap text-[15px] leading-7 text-textPrimary">
               <LinkedText text={post.text} />
-            </span>
-          ) : null
-        }
-        media={
-          post.images.length > 0 ? (
-            <span className="mt-1 flex max-w-full flex-wrap gap-1">
+            </div>
+          )}
+          {post.images.length > 0 && (
+            <span className="mt-3 flex max-w-full flex-wrap gap-2">
               {post.images.map((image, i) => (
                 <Shot key={`${post.id}-${i}`} image={image} op={op && i === 0} onOpen={() => onOpen(i)} />
               ))}
             </span>
-          ) : undefined
-        }
-        pictures={post.voice ? <AudioPlayer src={post.voice.src} durationMs={post.voice.durationMs} peaks={post.voice.peaks} label="voice message" /> : undefined}
-        actions={
-          <LineActions
-            onReply={() => onReply(post)}
-            text={post.text}
-            menu={[{ key: 'report', label: 'report post', onPick: () => onReport(post.id) }]}
-          />
-        }
-        attrs={{ 'data-post': post.id }}
-      />
-    </div>
+          )}
+          {post.voice && (
+            <div className="mt-3">
+              <AudioPlayer src={post.voice.src} durationMs={post.voice.durationMs} peaks={post.voice.peaks} label="voice message" />
+            </div>
+          )}
+        </div>
+      </div>
+    </article>
   )
 }
 
 export function ThreadPage() {
   const { board = '', slug = '' } = useParams()
   useBoardVersion()
-  const shape = useAtomValue(chatStyleAtom)
   const me = useAtomValue(meAtom)
   const { filters } = useFilters()
   const found = getThread(board, slug).thread
@@ -281,7 +263,7 @@ export function ThreadPage() {
     <PageFrame wide shell title={thread.subject} titleId="thread-title">
       <div className="flex items-start gap-6">
         <ThreadSidebar board={board} active={active} archived={archived} currentSlug={slug} />
-        <div className="min-w-0 max-w-3xl flex-1">
+        <div className="min-w-0 flex-1">
           <div className="mb-2 flex items-center gap-2 lg:hidden">
             <Link to={`/board/${board}`} className={buttonClassName('secondary', 'gap-0.5 px-2.5 py-1 text-xs', 'sm')}>
               <RiArrowLeftSLine aria-hidden size={15} />/{board}/
@@ -291,7 +273,7 @@ export function ThreadPage() {
               threads
             </Button>
           </div>
-          <div id="thread" data-style={shape} className="px-1 text-sm">
+          <div id="thread" className="w-full">
             {thread.posts.map((post, index) => {
               const start = cursor
               cursor += post.images.length
@@ -301,7 +283,6 @@ export function ThreadPage() {
                   key={post.id}
                   post={post}
                   op={index === 0}
-                  shape={shape}
                   me={meName}
                   quoted={quoted}
                   onOpen={(offset) => openShot(start + offset)}

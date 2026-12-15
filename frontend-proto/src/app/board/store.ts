@@ -244,7 +244,9 @@ function toFeed(thread: Thread, post: Post, index: number): FeedItem {
     kind: index === 0 ? 'thread' : 'reply',
     text: post.text,
     quote: index === 0 ? null : quoteOf(thread, post),
-    image: post.images[0] ?? null,
+    image: thread.posts.find((item) => item.images.length > 0)?.images[0] ?? null,
+    replies: Math.max(0, thread.posts.length - 1),
+    images: thread.posts.reduce((sum, item) => sum + item.images.length, 0),
     at: post.at
   }
 }
