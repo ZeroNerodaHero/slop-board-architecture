@@ -10,6 +10,7 @@ const read = (path: string) => readFileSync(join(import.meta.dirname, '../src', 
 const home = read('app/home/HomePage.tsx')
 const feed = read('app/home/boards-feed.tsx')
 const board = read('app/board/BoardPage.tsx')
+const row = read('app/board/stream-row.tsx')
 const thread = read('app/board/ThreadPage.tsx')
 const sidebar = read('app/board/ThreadSidebar.tsx')
 const compose = read('app/board/compose.tsx')
@@ -26,13 +27,13 @@ test('new posts replaces live posts across home', () => {
   assert.match(feed, /new posts/)
 })
 
-test('board page is an image-first catalog with drop/new tile first and no inline board chips or hide-word form', () => {
-  assert.doesNotMatch(board, /FiltersBar|BOARDS\.map|hide word/i)
+test('board page is a divider list with no boxed catalog', () => {
+  assert.doesNotMatch(board, /FiltersBar|BOARDS\.map|hide word|aspect-\[4\/3\]|drop or pick/i)
   assert.match(board, /aside=\{<BoardMenu \/>\}/)
   assert.match(board, /id="board-new-thread"/)
-  assert.ok(board.indexOf('id="board-new-thread"') < board.indexOf('active.map'), 'new thread tile sits first in the catalog grid')
+  assert.match(board, /StreamRow/)
   assert.match(board, /useFileDrop/)
-  assert.match(board, /aspect-\[4\/3\]/)
+  assert.match(board, /onAnimationEnd/)
 })
 
 test('hide words lives in an overflow menu opening a ConfirmDialog', () => {
@@ -70,8 +71,14 @@ test('replies use the group composer and the group reply bar', () => {
   assert.match(compose, /AttachMenu/)
   assert.match(compose, /useVoiceRecorder/)
   assert.match(compose, /replying to/)
+  assert.match(thread, /useLongPress/)
+  assert.match(thread, /scroll-mt-\[var\(--page-top\)\]/)
+  assert.match(thread, /last:border-b-0/)
   assert.match(thread, /LineActions/)
-  assert.match(thread, /ReplyQuote/)
+  assert.match(thread, /ReplyQuote shape="bubbles"/)
+  assert.match(thread, /pr-16 max-md:pr-24/)
+  assert.match(thread, /cursor-pointer overflow-hidden rounded-card border border-transparent hover:border-primaryStroke/)
+  assert.doesNotMatch(thread, /pointer-events-auto/)
   assert.match(thread, /report post/)
   assert.doesNotMatch(thread, />>/)
   assert.doesNotMatch(compose, /aria-label="replace"|replace image/)
@@ -82,7 +89,7 @@ test('thread page has a fixed-width layout-stable sidebar on desktop and a botto
   assert.match(thread, /<ThreadListSheet/)
   assert.match(thread, /id="thread-list-open"/)
   assert.match(sidebar, /id="thread-sidebar"/)
-  assert.match(sidebar, /w-\[min\(300px,calc\(100vw-12rem\)\)\] shrink-0/)
+  assert.match(sidebar, /lg:w-\[176px\] xl:w-\[220px\]/)
   assert.match(sidebar, /overflow-y-auto/)
   assert.match(sidebar, /aria-current=\{active \? 'page' : undefined\}/)
   assert.match(sidebar, /h-\[calc\(2rem\+2px\)\]/)
@@ -123,6 +130,7 @@ test('thread slugs append a random 6-char lowercase base36 suffix and seeded slu
 test('board files follow repo rules', () => {
   for (const [name, src] of [
     ['board', board],
+    ['row', row],
     ['thread', thread],
     ['sidebar', sidebar],
     ['compose', compose],

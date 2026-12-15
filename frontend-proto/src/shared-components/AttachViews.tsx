@@ -258,13 +258,16 @@ export function ImageView({ id, images, over }: { id: string; images: AttachImag
             key={picture.key}
             data-picture={picture.key}
             data-status={picture.status}
-            className="group/tile"
-            onDragOver={(e) => {
-              if (!images.onReplacePicture) return;
-              e.preventDefault();
-              e.stopPropagation();
-            }}
-            onDrop={(e) => takeDrop(picture.key, e)}
+            className={images.onReplacePicture ? 'group/tile' : undefined}
+            onDragOver={
+              images.onReplacePicture
+                ? (e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                  }
+                : undefined
+            }
+            onDrop={images.onReplacePicture ? (e) => takeDrop(picture.key, e) : undefined}
           >
             {images.onReplacePicture ? (
               <button
@@ -274,12 +277,12 @@ export function ImageView({ id, images, over }: { id: string; images: AttachImag
                   swap.current = picture.key;
                   swapInput.current?.click();
                 }}
-                className="absolute inset-0 rounded-[inherit] border border-transparent focus-visible:border-primaryBlue focus-visible:outline-none"
+                className="group/swap absolute inset-0 rounded-[inherit] border border-transparent focus-visible:border-primaryBlue focus-visible:outline-none"
               >
                 <img src={picture.previewUrl} alt="" className="pointer-events-none h-full w-full object-cover" />
                 <span
                   aria-hidden
-                  className="pointer-events-none absolute inset-0 hidden items-center justify-center rounded-[inherit] bg-black/50 text-white opacity-0 transition-opacity duration-150 group-hover/tile:opacity-100 group-has-[:focus-visible]/tile:opacity-100 [@media(hover:hover)]:flex"
+                  className="pointer-events-none absolute inset-0 hidden items-center justify-center rounded-[inherit] bg-black/50 text-white opacity-0 transition-opacity duration-150 group-hover/tile:opacity-100 group-focus-visible/swap:opacity-100 [@media(hover:hover)]:flex"
                 >
                   <RiCameraLine size={16} />
                 </span>
@@ -295,7 +298,7 @@ export function ImageView({ id, images, over }: { id: string; images: AttachImag
               className={
                 images.onReplacePicture
                   ? 'pointer-events-none opacity-0 transition-opacity duration-100 focus-visible:pointer-events-auto focus-visible:opacity-100 group-hover/tile:pointer-events-auto group-hover/tile:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100'
-                  : 'pointer-events-none opacity-0 transition-opacity duration-100 focus-visible:pointer-events-auto focus-visible:opacity-100 group-hover/tile:pointer-events-auto group-hover/tile:opacity-100 max-md:pointer-events-auto max-md:opacity-100'
+                  : undefined
               }
             />
           </AttachTile>

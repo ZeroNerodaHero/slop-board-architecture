@@ -108,7 +108,7 @@ export function ThreadSidebar({
     <aside
       id="thread-sidebar"
       aria-label={`/${board}/ threads`}
-      className="sticky top-[var(--page-top,5.5rem)] hidden max-h-[calc(100dvh-var(--page-top,5.5rem)-1.5rem)] w-[min(300px,calc(100vw-12rem))] shrink-0 flex-col self-start overflow-hidden rounded-panel border border-primaryStroke bg-backgroundSecondary pt-2 lg:flex"
+      className="sticky top-[var(--page-top,5.5rem)] hidden max-h-[calc(100dvh-var(--page-top,5.5rem)-1.5rem)] shrink-0 flex-col self-start overflow-hidden rounded-panel border border-primaryStroke bg-backgroundSecondary pt-2 lg:flex lg:w-[176px] xl:w-[220px]"
     >
       <Head board={board} count={active.length} />
       <div className="mx-2 mt-2 h-px bg-primaryStroke" />

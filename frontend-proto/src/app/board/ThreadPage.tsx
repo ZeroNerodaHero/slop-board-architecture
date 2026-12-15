@@ -23,6 +23,7 @@ import { Badge } from '@/shared-components/Badge'
 import { BuryMark } from '@/shared-components/bury-wall'
 import { AudioPlayer } from '@/shared-components/ChatAudioPlayer'
 import { clock, LineActions, ReplyQuote, stamp } from '@/shared-components/ChatLine'
+import { ACTIONS_HIDDEN, ACTIONS_SHOWN, useLongPress } from '@/shared-components/ChatLineParts'
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog'
 import { Face } from '@/shared-components/Face'
 import { LinkedText } from '@/shared-components/LinkedText'
@@ -60,7 +61,7 @@ function ThreadImages({
           key={`${id}-${i}`}
           type="button"
           aria-label={`open image ${at + i + 1} of ${total}`}
-          className="block max-w-full overflow-hidden rounded-card border border-transparent focus-visible:border-primaryBlue focus-visible:outline-none"
+          className="block max-w-full cursor-pointer overflow-hidden rounded-card border border-transparent hover:border-primaryStroke focus-visible:border-primaryBlue focus-visible:outline-none"
           style={boxStyle({ size: sizes[id], max: THUMB_MAX })}
           onClick={() => open?.(pictureKey(id))}
         >
@@ -149,6 +150,7 @@ function PostLine({
   onReport: (id: number) => void
   onJump: (id: number) => void
 }) {
+  const press = useLongPress<HTMLElement>()
   const account = post.account
   const mine = !!account && account.name === me
   const quote = quoted
@@ -162,16 +164,29 @@ function PostLine({
       }
     : null
   return (
-    <article id={`p${post.id}`} data-post={post.id} className="group/line relative scroll-mt-24 border-b border-primaryStroke py-5">
-      <div className="pointer-events-none absolute right-0 top-3 opacity-0 transition-opacity duration-150 focus-within:pointer-events-auto focus-within:opacity-100 group-hover/line:pointer-events-auto group-hover/line:opacity-100">
-        <span className="pointer-events-auto flex items-center overflow-hidden rounded-control border border-primaryStroke bg-backgroundSecondary">
-          <LineActions onReply={() => onReply(post)} text={post.text} menu={[{ key: 'report', label: 'report post', onPick: () => onReport(post.id) }]} />
-        </span>
-      </div>
+    <article
+      id={`p${post.id}`}
+      data-post={post.id}
+      ref={press.ref}
+      {...press.handlers}
+      className={cn(
+        'group/line relative scroll-mt-[var(--page-top)] border-b border-primaryStroke py-5 last:border-b-0 [-webkit-touch-callout:none] [@media(hover:none)]:select-none',
+        press.open && 'bg-primaryStroke/15'
+      )}
+    >
+      <span
+        data-line-actions
+        className={cn(
+          'absolute right-0 top-3 flex items-center overflow-hidden rounded-control border border-primaryStroke bg-backgroundSecondary',
+          press.open ? ACTIONS_SHOWN : ACTIONS_HIDDEN
+        )}
+      >
+        <LineActions onReply={() => onReply(post)} text={post.text} menu={[{ key: 'report', label: 'report post', onPick: () => onReport(post.id) }]} />
+      </span>
       <div className="flex gap-3">
         {account ? <AccountFace account={account} shape="blocks" postId={post.id} /> : <BuryFace seed={post.anon ?? 'anonymous'} className={FACE_SIZE.blocks} />}
         <div className="min-w-0 flex-1">
-          <div className="flex min-w-0 items-baseline gap-2 pr-16">
+          <div className="flex min-w-0 items-baseline gap-2 pr-16 max-md:pr-24">
             {account ? (
               <>
                 <AccountName account={account} postId={post.id} />
@@ -193,12 +208,16 @@ function PostLine({
           </div>
           {quote && (
             <div className="mt-2 max-w-[65ch]">
-              <ReplyQuote shape="blocks" quote={quote} onJump={() => quoted && onJump(quoted.id)} />
+              <ReplyQuote shape="bubbles" quote={quote} onJump={() => quoted && onJump(quoted.id)} />
             </div>
           )}
           {post.text && (
-            <div className="mt-3 max-w-[65ch] whitespace-pre-wrap text-[15px] leading-7 text-textPrimary">
-              <LinkedText text={post.text} />
+            <div className="mt-1 flex max-w-[65ch] flex-col gap-[0.5lh] text-[15px] leading-relaxed text-textPrimary">
+              {post.text.split(/\n\n+/).map((para, i) => (
+                <p key={i} className="whitespace-pre-wrap">
+                  <LinkedText text={para} />
+                </p>
+              ))}
             </div>
           )}
           {post.images.length > 0 && (

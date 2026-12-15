@@ -111,12 +111,12 @@ export function LiveFeed() {
         onPointerEnter={() => boardStore.setHover(true)}
         onPointerLeave={() => boardStore.setHover(false)}
       >
-        <ul className="flex flex-col gap-2">
+        <ul className="flex flex-col">
           {shown.map((post) => (
             <li key={post.postId}>
               <Link
                 to={`/board/${post.board}/${post.slug}#p${post.postId}`}
-                className="flex gap-2 rounded-card border border-primaryStroke bg-backgroundSecondary p-2 hover:border-primaryBlue focus-visible:border-primaryBlue focus-visible:outline-none"
+                className="flex gap-2 rounded-control border-b border-primaryStroke px-2 py-3 outline-none hover:bg-backgroundTertiary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue"
               >
                 <span className="min-w-0 flex-1">
                   <span className="flex items-baseline gap-2 text-xs">
