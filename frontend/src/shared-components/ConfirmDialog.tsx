@@ -1,4 +1,4 @@
-import { RiCloseLine, RiLoader4Line } from '@remixicon/react';
+import { type RemixiconComponentType, RiCloseLine, RiLoader4Line } from '@remixicon/react';
 import { type MouseEvent, type PointerEvent, type ReactNode, type SyntheticEvent, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
@@ -18,6 +18,8 @@ interface ConfirmDialogProps {
   footer?: 'end' | 'split';
   icon?: ReactNode;
   hero?: ReactNode;
+  heroIcon?: RemixiconComponentType;
+  heroDanger?: boolean;
   closable?: boolean;
   message?: string;
   children?: ReactNode;
@@ -57,6 +59,8 @@ function ConfirmBox({
   footer = 'end',
   icon,
   hero,
+  heroIcon: HeroIcon,
+  heroDanger = false,
   closable = false,
   message,
   children,
@@ -92,6 +96,12 @@ function ConfirmBox({
       onNo();
     };
   }, []);
+
+  const said = message && (
+    <p id={`${id}-message`} className={cn('text-textSecondary', closable && 'text-sm')}>
+      {message}
+    </p>
+  );
 
   const close = () => {
     if (!busy) dialogRef.current?.close();
@@ -142,13 +152,20 @@ function ConfirmBox({
           <RiCloseLine size={14} aria-hidden />
         </button>
       )}
-      {(hero || message || children) && (
+      {(hero || HeroIcon || message || children) && (
         <div data-modal-body="" className={cn('mt-5', MODAL_BODY)}>
-          {hero}
-          {message && (
-            <p id={`${id}-message`} className={cn('text-textSecondary', closable && 'text-sm')}>
-              {message}
-            </p>
+          {HeroIcon ? (
+            <div className="flex flex-col items-center gap-3 self-center max-md:min-h-56 max-md:self-stretch">
+              <span id={`${id}-icon`} className={cn('flex items-center justify-center max-md:flex-1 max-md:py-8', heroDanger ? 'text-decrease' : 'text-textSecondary')}>
+                <HeroIcon aria-hidden className="size-11 max-md:size-24" />
+              </span>
+              {said}
+            </div>
+          ) : (
+            <>
+              {hero}
+              {said}
+            </>
           )}
           {children}
         </div>
@@ -158,7 +175,7 @@ function ConfirmBox({
       </p>
       {error && error !== closedError && <TextNotice id={`${id}-error-dialog`} text={error} onClose={() => setClosedError(error)} />}
       {alone ? (
-        <div className={cn(FOOT, (message || children) && 'mt-5')}>
+        <div className={cn(FOOT, (HeroIcon || message || children) && 'mt-5')}>
           <Button id={`${id}-ok`} size="sm" variant="primary" onClick={close}>
             {yes}
           </Button>
@@ -180,7 +197,7 @@ function ConfirmBox({
           </Button>
         </div>
       ) : stayOpen ? (
-        <div className={cn(FOOT, 'gap-3', footerStart && 'flex-wrap justify-between', (message || children) && 'mt-5')}>
+        <div className={cn(FOOT, 'gap-3', footerStart && 'flex-wrap justify-between', (HeroIcon || message || children) && 'mt-5')}>
           {footerStart}
           <span className="ml-auto flex items-center gap-3">
             {no !== null && (
@@ -206,7 +223,7 @@ function ConfirmBox({
           </span>
         </div>
       ) : (
-        <div className={cn(FOOT, 'gap-3', (message || children) && 'mt-5')}>
+        <div className={cn(FOOT, 'gap-3', (HeroIcon || message || children) && 'mt-5')}>
           <button id={`${id}-no`} type="button" className="text-base font-semibold text-textTertiary" onClick={close}>
             {no}
           </button>

@@ -1,4 +1,4 @@
-import { RiCameraLine, RiCameraOffLine, RiErrorWarningLine, RiStopFill } from '@remixicon/react';
+import { RiCameraLine, RiCameraOffLine, RiErrorWarningLine, RiMicLine, RiStopFill, RiVolumeUpLine, type RemixiconComponentType } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import { type KeyboardEvent as KeyEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
@@ -44,7 +44,6 @@ import { FLOOR_DB } from '@/infra/mic-level';
 import { modeOffered } from '@/infra/voice-mic';
 import { Button } from '@/shared-components/Button';
 import { LevelMeter } from '@/shared-components/LevelMeter';
-import { Select } from '@/shared-components/Select';
 import { Slider } from '@/shared-components/Slider';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { Block, Checkbox, Info, Status } from '@/shared-components/user-modal/parts';
@@ -111,28 +110,22 @@ export function VoiceTab() {
     <div className="divide-y divide-primaryStroke">
       <div className="grid grid-cols-1 divide-y divide-primaryStroke py-4 first:pt-0 last:pb-0 sm:grid-cols-2 sm:divide-x sm:divide-y-0">
         <div className="min-w-0 pb-4 sm:pb-0 sm:pr-4">
-          <Block title="input" tip="the mic a voice call talks with">
+          <Block title="input">
             <div className="relative flex flex-col gap-3">
-              {!devices.micNamed && (
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-                  <Button id="voice-allow-mic" size="sm" variant="outline" onClick={allow}>
-                    allow mic
-                  </Button>
+              {devices.micNamed ? (
+                <DeviceList id="voice-input" label="input" icon={RiMicLine} value={shownOf(input, devices.inputs)} options={optionsOf(devices.inputs)} onChange={setVoiceInput} />
+              ) : (
+                <div id="voice-input-locked" className={cn(LIST_BOX, 'overflow-hidden')}>
+                  {[0, 1, 2].map((i) => (
+                    <div key={i} aria-hidden className={cn(ROW_BOX, 'last:border-b-0')} />
+                  ))}
+                  <div className="absolute inset-0 flex items-center justify-center">
+                    <Button id="voice-allow-mic" size="sm" variant="outline" onClick={allow}>
+                      allow mic
+                    </Button>
+                  </div>
                 </div>
               )}
-              <div className="flex flex-col gap-1">
-                <span aria-hidden className="text-sm font-semibold text-textSecondary">
-                  microphone
-                </span>
-                <Select
-                  id="voice-input"
-                  label="microphone"
-                  value={shownOf(input, devices.inputs)}
-                  options={optionsOf(devices.inputs)}
-                  onChange={setVoiceInput}
-                  className="w-full min-w-0 px-4"
-                />
-              </div>
               {held && <InputMeter />}
               <Status id="voice-input-note" text={note} quiet />
             </div>
@@ -140,28 +133,19 @@ export function VoiceTab() {
         </div>
 
         <div className="min-w-0 pt-4 sm:pl-4 sm:pt-0">
-          <Block title="output" tip="the speakers a voice call plays through">
-            <div className="flex flex-col gap-1">
-              <span aria-hidden className="text-sm font-semibold text-textSecondary">
-                speakers
-              </span>
-              <div className="flex items-center gap-2">
-                <Tooltip content={SINK_SUPPORTED ? null : `not supported in ${HERE}`}>
-                  <Select
-                    id="voice-output"
-                    label="speakers"
-                    value={SINK_SUPPORTED ? shownOf(output, devices.outputs) : DEFAULT_DEVICE}
-                    options={optionsOf(SINK_SUPPORTED ? devices.outputs : [])}
-                    onChange={setVoiceOutput}
-                    disabled={!SINK_SUPPORTED}
-                    className="min-w-0 flex-1 px-4"
-                  />
-                </Tooltip>
-                <Button id="voice-test-output" size="sm" onClick={() => void playTestTone().catch(() => undefined)}>
+          <Block title="output">
+            <Tooltip content={SINK_SUPPORTED ? null : 'not supported in ' + HERE}>
+              <DeviceList
+                  id="voice-output"
+                  label="output"
+                  icon={RiVolumeUpLine}
+                  value={SINK_SUPPORTED ? shownOf(output, devices.outputs) : DEFAULT_DEVICE}
+                  options={SINK_SUPPORTED && devices.micNamed ? optionsOf(devices.outputs) : [{ value: DEFAULT_DEVICE, label: 'default' }]}
+                  onChange={setVoiceOutput}
+                  disabled={!SINK_SUPPORTED}
                   test
-                </Button>
-              </div>
-            </div>
+              />
+            </Tooltip>
           </Block>
         </div>
       </div>
@@ -612,6 +596,189 @@ function CameraRow({ id, label, selected, active, onPick }: { id: string; label:
         <span ref={name} className="min-w-0 flex-1 truncate">
           {label}
         </span>
+      </div>
+    </Tooltip>
+  );
+}
+
+const LIST_BOX = 'relative h-[146px] w-full min-w-0 overflow-y-auto overflow-x-hidden overscroll-contain rounded-card border border-primaryStroke bg-background focus-visible:border-primaryBlue focus-visible:outline-none sm:h-36 sm:flex-1';
+
+const ROW_BOX = 'flex h-12 items-center gap-2 whitespace-nowrap border-b border-primaryStroke px-3 text-sm sm:h-[calc(142px/3)]';
+
+function DeviceList({
+  id,
+  label,
+  icon,
+  value,
+  options,
+  onChange,
+  disabled = false,
+  test = false
+}: {
+  id: string;
+  label: string;
+  icon: RemixiconComponentType;
+  value: string;
+  options: readonly CameraOption[];
+  onChange: (value: string) => void;
+  disabled?: boolean;
+  test?: boolean;
+}) {
+  const list = useRef<HTMLDivElement>(null);
+  const chosen = Math.max(
+    0,
+    options.findIndex((o) => o.value === value)
+  );
+  const [active, setActive] = useState(-1);
+
+  const reveal = (i: number, center: boolean) => {
+    const el = list.current;
+    const row = el?.querySelectorAll<HTMLElement>('[role="option"]')[i];
+    if (!el || !row) return;
+    if (center) {
+      el.scrollTop = row.offsetTop - (el.clientHeight - row.offsetHeight) / 2;
+      return;
+    }
+    if (row.offsetTop < el.scrollTop) el.scrollTop = row.offsetTop;
+    else if (row.offsetTop + row.offsetHeight > el.scrollTop + el.clientHeight) el.scrollTop = row.offsetTop + row.offsetHeight - el.clientHeight;
+  };
+
+  useLayoutEffect(() => {
+    const el = list.current;
+    const row = el?.querySelectorAll<HTMLElement>('[role="option"]')[chosen];
+    if (!el || !row) return;
+    if (row.offsetTop < el.scrollTop || row.offsetTop + row.offsetHeight > el.scrollTop + el.clientHeight) reveal(chosen, true);
+  }, [chosen, options.length]);
+
+  const move = (i: number) => {
+    const next = Math.min(options.length - 1, Math.max(0, i));
+    setActive(next);
+    reveal(next, false);
+  };
+
+  const onKey = (e: KeyEvent<HTMLDivElement>) => {
+    if (disabled || e.target !== e.currentTarget) return;
+    const at = active < 0 ? chosen : active;
+    if (e.key === 'ArrowDown') move(at + 1);
+    else if (e.key === 'ArrowUp') move(at - 1);
+    else if (e.key === 'Home') move(0);
+    else if (e.key === 'End') move(options.length - 1);
+    else if (e.key === 'Enter' || e.key === ' ') {
+      const pick = options[at];
+      if (pick) onChange(pick.value);
+    } else return;
+    e.preventDefault();
+  };
+
+  return (
+    <div
+      ref={list}
+      id={id}
+      role="listbox"
+      aria-label={label}
+      aria-disabled={disabled || undefined}
+      tabIndex={disabled ? -1 : 0}
+      aria-activedescendant={active < 0 ? undefined : id + '-' + active}
+      onFocus={() => setActive(chosen)}
+      onBlur={() => setActive(-1)}
+      onKeyDown={onKey}
+      className={cn(LIST_BOX, disabled && 'cursor-not-allowed opacity-50')}
+    >
+      {options.map((o, i) => (
+        <DeviceRow
+          key={o.value}
+          id={id + '-' + i}
+          icon={icon}
+          label={o.label}
+          selected={i === chosen}
+          active={i === active}
+          disabled={disabled}
+          test={test && i === chosen}
+          onPick={() => {
+            setActive(i);
+            onChange(o.value);
+          }}
+        />
+      ))}
+      {Array.from({ length: Math.max(0, 3 - options.length) }, (_, i) => (
+        <div key={'blank-' + i} aria-hidden className="h-12 border-b border-primaryStroke last:border-b-0 sm:h-[calc(142px/3)]" />
+      ))}
+    </div>
+  );
+}
+
+function DeviceRow({
+  id,
+  icon: Icon,
+  label,
+  selected,
+  active,
+  disabled,
+  test,
+  onPick
+}: {
+  id: string;
+  icon: RemixiconComponentType;
+  label: string;
+  selected: boolean;
+  active: boolean;
+  disabled: boolean;
+  test: boolean;
+  onPick: () => void;
+}) {
+  const name = useRef<HTMLSpanElement>(null);
+  const [cut, setCut] = useState(false);
+
+  useLayoutEffect(() => {
+    const el = name.current;
+    if (!el) return;
+    const check = () => setCut(el.scrollWidth > el.clientWidth);
+    check();
+    const observer = new ResizeObserver(check);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [label]);
+
+  return (
+    <Tooltip content={cut ? label : null} className="max-w-xs whitespace-normal break-words">
+      <div
+        id={id}
+        role="option"
+        aria-selected={selected}
+        aria-disabled={disabled || undefined}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={disabled ? undefined : onPick}
+        className={cn(
+          ROW_BOX,
+          'select-none transition-colors duration-150 last:border-b-0',
+          disabled ? 'cursor-not-allowed' : 'cursor-pointer',
+          selected
+            ? 'bg-primaryBlue/10 text-primaryBlue'
+            : active
+              ? 'bg-backgroundTertiary text-textPrimary'
+              : 'text-textSecondary',
+          !selected && !disabled && 'hover:bg-backgroundTertiary hover:text-textPrimary'
+        )}
+      >
+        <Icon aria-hidden size={16} className={cn('shrink-0', !selected && 'text-textTertiary')} />
+        <span ref={name} className="min-w-0 flex-1 truncate">
+          {label}
+        </span>
+        {test && (
+          <Button
+            id="voice-test-output"
+            size="sm"
+            aria-label="test"
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              void playTestTone().catch(() => undefined);
+            }}
+            className="-my-2 -mr-1 h-8 w-8 shrink-0 px-0 py-0 max-md:h-11 max-md:w-11"
+          >
+            <RiVolumeUpLine aria-hidden size={16} />
+          </Button>
+        )}
       </div>
     </Tooltip>
   );

@@ -1653,6 +1653,8 @@ export function AboutEditor({
         <ConfirmDialog
           id="about-discard-confirm"
           title="discard changes?"
+          heroIcon={RiDeleteBinLine}
+          heroDanger
           yes="discard"
           no="keep"
           onYes={() => {
@@ -1666,6 +1668,8 @@ export function AboutEditor({
         <ConfirmDialog
           id="about-remove-all-confirm"
           title="remove all blocks?"
+          heroIcon={RiDeleteBinLine}
+          heroDanger
           yes="remove all"
           no="cancel"
           onYes={() => {
@@ -1675,7 +1679,7 @@ export function AboutEditor({
           onNo={() => setWiping(false)}
         />
       )}
-      {presetError && <NoticeDialog id="about-preset-error" title={presetError} hero onClose={() => setPresetError('')} />}
+      {presetError && <NoticeDialog id="about-preset-error" title={presetError} onClose={() => setPresetError('')} />}
       <input ref={pictureInput} id="about-picture-file" type="file" accept="image/*,video/mp4,video/webm" className="hidden" onChange={(e) => void onPicture(e)} />
     </div>
   );

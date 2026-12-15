@@ -1,3 +1,4 @@
+import { RiRestartLine, RiStopCircleLine } from '@remixicon/react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { type FormEvent, type ReactNode, lazy, Suspense, useEffect, useState } from 'react';
 
@@ -233,6 +234,7 @@ function Containers({ machine, onShell }: { machine: string; onShell: (c: FleetC
         <ConfirmDialog
           id="fleet-confirm"
           title={`${pending.what} ${pending.c.name} on ${machine}?`}
+          heroIcon={pending.what === 'stop' ? RiStopCircleLine : RiRestartLine}
           message={pending.what === 'stop' ? 'it stays stopped until you start it again.' : 'it restarts in a few seconds.'}
           yes={pending.what}
           stayOpen

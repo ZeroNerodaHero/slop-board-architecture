@@ -217,7 +217,8 @@ function ResetDialog({ onClose }: { onClose: () => void }) {
     <ConfirmDialog
       id="shield-reset"
       title="reset private messages"
-      icon={<RiRestartLine aria-hidden size={20} />}
+      heroIcon={RiRestartLine}
+      heroDanger
       closable
       message="old messages stay locked forever"
       yes="reset"
@@ -305,7 +306,8 @@ function Ready({ support }: { support: PrfSupport | null }) {
         <ConfirmDialog
           id="shield-off-confirm"
           title="turn off private messages"
-          icon={<RiShieldLine aria-hidden size={20} />}
+          heroIcon={RiShieldLine}
+          heroDanger
           closable
           message="old messages stay locked forever"
           yes="turn off"
@@ -519,7 +521,8 @@ function PasskeyRow({ passkey, last }: { passkey: ShieldPasskey; last: boolean }
         <ConfirmDialog
           id={`shield-passkey-remove-${id}`}
           title="remove passkey"
-          icon={<RiKey2Line aria-hidden size={20} />}
+          heroIcon={RiKey2Line}
+          heroDanger
           closable
           message={last ? "you'll still have this device and your kit" : 'also delete it in your password manager'}
           yes="remove"

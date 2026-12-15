@@ -35,5 +35,5 @@ test('the bracket frame is shared by the fingerprint and the broken shield', () 
 test('confirm dialog puts the hero above the message inside the modal body', () => {
   const dialog = src('ConfirmDialog.tsx');
   assert.match(dialog, /hero\?: ReactNode/);
-  assert.match(dialog, /\{hero\}\s*\{message && \(/);
+  assert.match(dialog, /\{hero\}\s*\{said\}/);
 });

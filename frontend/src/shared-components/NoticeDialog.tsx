@@ -1,5 +1,4 @@
-import { RiErrorWarningLine } from '@remixicon/react';
-import type { ReactNode } from 'react';
+import { type RemixiconComponentType, RiCameraOffLine, RiErrorWarningLine, RiMicOffLine } from '@remixicon/react';
 
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 
@@ -7,9 +6,19 @@ interface NoticeDialogProps {
   id: string;
   title: string;
   message?: string;
-  icon?: ReactNode;
-  hero?: boolean;
+  icon?: RemixiconComponentType;
   onClose: () => void;
+}
+
+const NOTICE_ICONS: readonly [RegExp, RemixiconComponentType][] = [
+  [/\b(mic|microphone)\b/, RiMicOffLine],
+  [/\bcamera\b/, RiCameraOffLine],
+  [/^not\b|\b(did|does|do|could|would) not\b|\bcannot\b|\bcan't\b|\bfailed\b|\bblocked\b|\bbroke\b/, RiErrorWarningLine]
+];
+
+export function noticeIcon(title: string, message?: string): RemixiconComponentType | undefined {
+  const text = `${title}: ${message ?? ''}`.toLowerCase();
+  return NOTICE_ICONS.find(([words]) => words.test(text))?.[1];
 }
 
 export function noticeParts(text: string): { title: string; message?: string } {
@@ -18,27 +27,14 @@ export function noticeParts(text: string): { title: string; message?: string } {
   return { title: text.slice(0, at), message: text.slice(at + 2) || undefined };
 }
 
-export function NoticeDialog({ id, title, message, icon, hero = false, onClose }: NoticeDialogProps) {
-  if (hero)
-    return (
-      <ConfirmDialog id={id} title={title} closable alone yes="ok" onYes={onClose} onNo={onClose}>
-        <div className="flex flex-col items-center gap-3 self-center max-md:min-h-56 max-md:self-stretch">
-          <span id={`${id}-icon`} className="flex items-center justify-center text-decrease max-md:flex-1 max-md:py-8">
-            {icon ?? <RiErrorWarningLine aria-hidden className="size-10 max-md:size-24" />}
-          </span>
-          {message && (
-            <p id={`${id}-message`} className="text-sm text-textSecondary">
-              {message}
-            </p>
-          )}
-        </div>
-      </ConfirmDialog>
-    );
+export function NoticeDialog({ id, title, message, icon, onClose }: NoticeDialogProps) {
+  const hero = icon ?? noticeIcon(title, message);
   return (
     <ConfirmDialog
       id={id}
       title={title}
-      icon={icon ?? <RiErrorWarningLine aria-hidden size={20} />}
+      icon={hero ? undefined : <RiErrorWarningLine aria-hidden size={20} />}
+      heroIcon={hero}
       closable
       alone
       message={message}
