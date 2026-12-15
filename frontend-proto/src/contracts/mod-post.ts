@@ -5,4 +5,4 @@ export interface ModPostRequest {
   action: ModAction
 }
 
-export const endpoint = 'POST /api/admin/boards/posts/:id'
+export const endpoint = 'DELETE /api/admin/boards/:slug/threads/:thread/posts/:postId'

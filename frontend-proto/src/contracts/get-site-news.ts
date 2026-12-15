@@ -1,4 +1,4 @@
-export const SITE_NEWS_PATH = '/api/site-news'
+export const SITE_NEWS_PATH = '/api/news'
 
 export interface SiteNewsItem {
   id: string

@@ -7,6 +7,7 @@ export interface GetThreadsResponse {
 }
 
 export const endpoint = 'GET /api/boards/:board/threads'
+export const archiveEndpoint = 'GET /api/boards/:board/archive'
 
 export function getThreads(board: string): GetThreadsResponse {
   return boardStore.threadsFor(board)

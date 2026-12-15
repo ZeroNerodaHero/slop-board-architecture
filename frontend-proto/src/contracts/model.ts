@@ -34,6 +34,12 @@ export interface Post {
   you: boolean
 }
 
+export interface ThreadLink {
+  board: string
+  slug: string
+  subject: string
+}
+
 export interface Thread {
   id: string
   board: string
@@ -44,8 +50,9 @@ export interface Thread {
   archived: boolean
   closed: boolean
   sunk: boolean
-  continuesFrom: string | null
-  continuedIn: string | null
+  sticky: boolean
+  continuesFrom: ThreadLink | null
+  continuedIn: ThreadLink[]
   posts: Post[]
 }
 

@@ -7,8 +7,8 @@ export interface WatchList {
   threads: WatchEntry[]
 }
 
-export const GET_WATCH = 'GET /api/boards/watch'
-export const PUT_WATCH = 'PUT /api/boards/watch'
+export const GET_WATCH = 'GET /api/me/watches'
+export const PUT_WATCH = 'PUT /api/me/watches/:board/:slug'
 
 const EMPTY: WatchList = { threads: [] }
 const KEY = 'boards:watch'

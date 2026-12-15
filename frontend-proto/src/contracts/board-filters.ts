@@ -3,8 +3,8 @@ export interface BoardFilters {
   words: string[]
 }
 
-export const GET_FILTERS = 'GET /api/boards/filters'
-export const PUT_FILTERS = 'PUT /api/boards/filters'
+export const GET_FILTERS = 'GET /api/me/board-filters'
+export const PUT_FILTERS = 'PUT /api/me/board-filters'
 
 const EMPTY: BoardFilters = { hidden_boards: [], words: [] }
 const KEY = 'boards:filters'

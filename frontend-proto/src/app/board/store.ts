@@ -184,7 +184,7 @@ function build(now: number): Thread[] {
       board: spec.board,
       slug: spec.slug,
       anon: spec.you === i ? 'c0ffee01' : ANONS[(index + i) % ANONS.length]!,
-      trip: spec.trip === i ? 'm4n7q2px' : null,
+      trip: spec.trip === i ? 'm4n7q2pxaa' : null,
       text,
       image: i === 0 ? pic : null,
       at: start + i * step,
@@ -200,8 +200,9 @@ function build(now: number): Thread[] {
       archived: spec.archived ?? false,
       closed: spec.closed ?? false,
       sunk: spec.sunk ?? false,
-      continuesFrom: spec.continuesFrom ?? null,
-      continuedIn: spec.continuedIn ?? null,
+      sticky: false,
+      continuesFrom: spec.continuesFrom ? { board: spec.board, slug: spec.continuesFrom, subject: spec.continuesFrom } : null,
+      continuedIn: spec.continuedIn ? [{ board: spec.board, slug: spec.continuedIn, subject: spec.continuedIn }] : [],
       posts
     }
   })
@@ -264,7 +265,7 @@ const LINES = ['a new line landed on this thread', 'still here. the last note ho
 function tripMark(secret: string): string {
   let n = 2166136261
   for (let i = 0; i < secret.length; i++) n = Math.imul(n ^ secret.charCodeAt(i), 16777619)
-  return (n >>> 0).toString(36).slice(0, 8)
+  return (n >>> 0).toString(36).padStart(10, '0').slice(0, 10)
 }
 
 function push(kind: 'thread' | 'reply') {
@@ -301,8 +302,9 @@ function push(kind: 'thread' | 'reply') {
     archived: false,
     closed: false,
     sunk: false,
+    sticky: false,
     continuesFrom: null,
-    continuedIn: null,
+    continuedIn: [],
     posts: [
       {
         id,
@@ -396,8 +398,9 @@ export const boardStore = {
       archived: false,
       closed: false,
       sunk: false,
+      sticky: false,
       continuesFrom: null,
-      continuedIn: null,
+      continuedIn: [],
       posts: [{ id, board, slug, anon: ANONS[id % ANONS.length]!, trip: tripcode ? tripMark(tripcode) : null, text, image, at, you: !!author }]
     }
     threads = [made, ...threads]
