@@ -59,6 +59,7 @@ async fn main() {
         .route("/api/admin/posts/{id}/unpublish", post(posts::admin_unpublish))
         .route("/api/admin/posts/{id}/autosave", put(posts::admin_save))
         .route("/api/admin/media", post(media::upload))
+        .route("/api/admin/media/{*key}", get(media::serve_admin))
         .with_state(app);
     let addr = SocketAddr::from(([0, 0, 0, 0], port));
     let listener = tokio::net::TcpListener::bind(addr).await.expect("bind");

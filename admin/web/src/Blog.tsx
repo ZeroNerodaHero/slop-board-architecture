@@ -3,6 +3,8 @@ import { type DragEvent, useCallback, useEffect, useRef, useState } from 'react'
 
 import { ApiError, call } from './api';
 import { cn } from './cn';
+import { groupImages } from './blog-images';
+import { TagPicker } from './TagPicker';
 import { Button, ConfirmDialog, Notice } from './ui';
 
 type Post = {
@@ -11,10 +13,13 @@ type Post = {
   title: string;
   description: string;
   body_md: string;
+  tags: string[];
   published_at: string | null;
   updated_at: string;
   author: string;
 };
+
+const TOOL = 'h-8 text-sm max-md:h-11';
 
 const blog = <T,>(path: string, init?: RequestInit) => call<T>(`/api/blog${path}`, init);
 
@@ -25,11 +30,14 @@ export function Blog({ onRefused }: { onRefused: () => void }) {
   const [slug, setSlug] = useState('');
   const [description, setDescription] = useState('');
   const [md, setMd] = useState('');
+  const [tags, setTags] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [drop, setDrop] = useState<Post | null>(null);
   const area = useRef<HTMLTextAreaElement>(null);
   const saveTimer = useRef<number | null>(null);
+  const previewRef = useRef<HTMLDivElement>(null);
+  const saveKey = useRef<() => void>(() => {});
 
   const reload = useCallback(() => {
     blog<Post[]>('/posts')
@@ -49,12 +57,14 @@ export function Blog({ onRefused }: { onRefused: () => void }) {
       setSlug('');
       setDescription('');
       setMd('');
+      setTags([]);
       return;
     }
     setTitle(p.title);
     setSlug(p.slug);
     setDescription(p.description);
     setMd(p.body_md);
+    setTags(p.tags ?? []);
   };
 
   const insert = (before: string, after = '') => {
@@ -120,7 +130,7 @@ export function Blog({ onRefused }: { onRefused: () => void }) {
     try {
       const p = await blog<Post>(`/posts/${id}`, {
         method: 'PUT',
-        body: JSON.stringify({ title, slug, description, body_md: md })
+        body: JSON.stringify({ title, slug, description, body_md: md, tags })
       });
       setActive(p);
       reload();
@@ -139,7 +149,7 @@ export function Blog({ onRefused }: { onRefused: () => void }) {
     try {
       const p = await blog<Post>('/posts', {
         method: 'POST',
-        body: JSON.stringify({ title, description, body_md: md, slug: slug || undefined })
+        body: JSON.stringify({ title, description, body_md: md, slug: slug || undefined, tags })
       });
       setActive(p);
       reload();
@@ -174,7 +184,31 @@ export function Blog({ onRefused }: { onRefused: () => void }) {
     }
   };
 
+  saveKey.current = () => {
+    if (!active || busy) return;
+    if (saveTimer.current) window.clearTimeout(saveTimer.current);
+    if (active === 'new') {
+      if (title.trim()) void create();
+      return;
+    }
+    void save(active.id);
+  };
+
+  useEffect(() => {
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.key.toLowerCase() !== 's') return;
+      e.preventDefault();
+      saveKey.current();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
   const previewHtml = preview(md);
+
+  useEffect(() => {
+    if (previewRef.current) groupImages(previewRef.current);
+  }, [previewHtml, active]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4 lg:flex-row">
@@ -231,27 +265,35 @@ export function Blog({ onRefused }: { onRefused: () => void }) {
               placeholder="seo line"
               className="h-10 min-w-[10rem] flex-1 rounded-control border border-primaryStroke bg-backgroundSecondary px-3 text-sm"
             />
+            <TagPicker
+              tags={tags}
+              known={[...new Set((posts ?? []).flatMap((p) => p.tags ?? []))]}
+              onChange={(next) => {
+                setTags(next);
+                scheduleSave();
+              }}
+            />
           </div>
-          <div className="flex flex-wrap gap-2">
-            <Button size="sm" onClick={() => insert('**', '**')}>
+          <div className="flex flex-wrap items-stretch gap-2">
+            <Button size="sm" className={TOOL} onClick={() => insert('**', '**')}>
               bold
             </Button>
-            <Button size="sm" onClick={() => insert('*', '*')}>
+            <Button size="sm" className={TOOL} onClick={() => insert('*', '*')}>
               em
             </Button>
-            <Button size="sm" onClick={() => insert('`', '`')}>
+            <Button size="sm" className={TOOL} onClick={() => insert('`', '`')}>
               code
             </Button>
-            <Button size="sm" onClick={() => insert('## ')}>
+            <Button size="sm" className={TOOL} onClick={() => insert('## ')}>
               h2
             </Button>
-            <Button size="sm" onClick={() => insert('- ')}>
+            <Button size="sm" className={TOOL} onClick={() => insert('- ')}>
               list
             </Button>
-            <Button size="sm" onClick={() => insert('[](https://)')}>
+            <Button size="sm" className={TOOL} onClick={() => insert('[](https://)')}>
               link
             </Button>
-            <label className="inline-flex h-9 cursor-pointer items-center gap-1 rounded-control border border-primaryStroke px-3 text-xs font-semibold text-textSecondary hover:bg-backgroundTertiary">
+            <label className="inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-control border border-primaryStroke bg-backgroundSecondary px-3 text-sm font-semibold text-textPrimary hover:border-secondaryStroke hover:bg-backgroundTertiary max-md:h-11">
               <RiImageAddLine aria-hidden size={16} />
               image
               <input
@@ -266,20 +308,20 @@ export function Blog({ onRefused }: { onRefused: () => void }) {
               />
             </label>
             {active === 'new' ? (
-              <Button variant="primary" size="sm" disabled={busy || !title.trim()} onClick={() => void create()}>
+              <Button variant="primary" size="sm" className={TOOL} disabled={busy || !title.trim()} onClick={() => void create()}>
                 create
               </Button>
             ) : (
               <>
-                <Button size="sm" disabled={busy} onClick={() => void save(active.id)}>
+                <Button size="sm" className={TOOL} disabled={busy} onClick={() => void save(active.id)}>
                   <RiSaveLine aria-hidden size={16} />
                   save
                 </Button>
-                <Button size="sm" onClick={() => void togglePub(active)}>
+                <Button size="sm" className={TOOL} onClick={() => void togglePub(active)}>
                   <RiEyeLine aria-hidden size={16} />
                   {active.published_at ? 'unpublish' : 'publish'}
                 </Button>
-                <Button size="sm" variant="outline-danger" onClick={() => setDrop(active)}>
+                <Button size="sm" variant="outline-danger" className={TOOL} onClick={() => setDrop(active)}>
                   <RiDeleteBinLine aria-hidden size={16} />
                   delete
                 </Button>
@@ -288,7 +330,7 @@ export function Blog({ onRefused }: { onRefused: () => void }) {
                     href={`https://blog.nodentity.xyz/${active.slug}`}
                     target="_blank"
                     rel="noreferrer"
-                    className="inline-flex h-9 items-center rounded-control border border-primaryStroke px-3 text-xs font-semibold text-textSecondary hover:bg-backgroundTertiary"
+                    className="inline-flex h-8 shrink-0 items-center justify-center rounded-control border border-primaryStroke bg-backgroundSecondary px-3 text-sm font-semibold text-textPrimary hover:border-secondaryStroke hover:bg-backgroundTertiary max-md:h-11"
                   >
                     open live
                   </a>
@@ -310,6 +352,7 @@ export function Blog({ onRefused }: { onRefused: () => void }) {
               className="min-h-[20rem] w-full resize-y rounded-panel border border-primaryStroke bg-backgroundSecondary p-3 font-code text-sm leading-relaxed focus-visible:border-primaryBlue focus-visible:outline-none"
             />
             <div
+              ref={previewRef}
               className="prose-admin min-h-[20rem] overflow-auto rounded-panel border border-primaryStroke bg-backgroundSecondary p-3 text-sm"
               dangerouslySetInnerHTML={{ __html: previewHtml }}
             />
@@ -340,7 +383,7 @@ function preview(md: string): string {
       .replace(/^### (.+)$/gm, '<h3>$1</h3>')
       .replace(/^## (.+)$/gm, '<h2>$1</h2>')
       .replace(/^# (.+)$/gm, '<h1>$1</h1>')
-      .replace(/!\[([^\]]*)\]\((\/media\/[^)]+)\)/g, '<img src="$2" alt="$1" />')
+      .replace(/!\[([^\]]*)\]\((\/media\/[^)]+)\)/g, '<img src="/api/blog$2" alt="$1" />')
       .replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '<a href="$2">$1</a>')
       .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
       .replace(/\*([^*]+)\*/g, '<em>$1</em>')

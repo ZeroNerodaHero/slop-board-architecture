@@ -80,3 +80,13 @@ body {
 .prose :where(blockquote):not(:where([class~='not-prose'] *)) {
   @apply border-l-2 border-primaryBlue pl-4 italic;
 }
+
+.prose .blog-image {
+  cursor: zoom-in;
+}
+.prose .blog-image-row {
+  @apply mb-4 flex gap-2 overflow-x-auto;
+}
+.prose .blog-image-row > img {
+  @apply my-0 h-40 w-auto min-w-0 flex-1 basis-0 object-cover md:h-56;
+}

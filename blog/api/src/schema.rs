@@ -1,7 +1,7 @@
 use sqlx::postgres::PgPool;
 use sqlx::{Connection, Executor};
 
-const MIGRATIONS: &[(&str, &str)] = &[("0001-posts", include_str!("../migrations/0001-posts.sql"))];
+const MIGRATIONS: &[(&str, &str)] = &[("0001-posts", include_str!("../migrations/0001-posts.sql")), ("0002-tags", include_str!("../migrations/0002-tags.sql"))];
 
 pub async fn ensure(db: &PgPool) -> anyhow::Result<()> {
     let mut conn = db.acquire().await?;
