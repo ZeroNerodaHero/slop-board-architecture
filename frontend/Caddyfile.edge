@@ -65,6 +65,7 @@
 	@signed_out {
 		method GET HEAD
 		not header Cookie *login=*
+		not header Cookie *board_poster=*
 		not header Authorization *
 	}
 }

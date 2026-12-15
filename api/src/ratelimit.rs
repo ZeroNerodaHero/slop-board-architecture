@@ -73,6 +73,8 @@ pub(crate) fn api_rule(method: &Method, path: &str) -> Rule {
         "/api/oauth/signup" | "/api/oauth/handoff" if !read => OAUTH,
         "/api/names/{name}" if read => SEARCH,
         p if read && p != "/api/search" && p.ends_with("/search") => SEARCH,
+        "/api/feed" if read => rule("board-feed", 60, 60, Key::Ip),
+        "/api/blog" if read => rule("blog", 30, 60, Key::Ip),
         _ if read => READ,
         "/api/chat-videos" | "/api/shield/media/check/video" => VIDEO_UPLOAD,
         p if is_upload(method, p) => UPLOAD,
@@ -94,7 +96,7 @@ fn is_upload(method: &Method, path: &str) -> bool {
                 | "/api/groups/{group}/icon"
                 | "/api/groups/{group}/banner"
         );
-    let post_file = method == Method::POST && matches!(path, "/api/chat-images" | "/api/chat-audio" | "/api/groups/{group}/emotes" | "/api/shield/media/check" | "/api/shield/blobs");
+    let post_file = method == Method::POST && matches!(path, "/api/chat-images" | "/api/board-images" | "/api/chat-audio" | "/api/groups/{group}/emotes" | "/api/shield/media/check" | "/api/shield/blobs");
     put_file || post_file
 }
 

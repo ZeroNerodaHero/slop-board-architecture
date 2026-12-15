@@ -5,7 +5,7 @@ use argon2::{Algorithm, Argon2, Params, Version};
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{FromRef, FromRequestParts, State};
 use axum::http::request::Parts;
-use axum::http::{header, HeaderMap, StatusCode};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -414,7 +414,16 @@ fn from_here(headers: &HeaderMap) -> bool {
 }
 
 fn with_cookie(status: StatusCode, cookie: String, body: Value) -> Response {
-    (status, [(header::SET_COOKIE, cookie)], Json(body)).into_response()
+    let mut res = (status, Json(body)).into_response();
+    if let Ok(value) = HeaderValue::from_str(&cookie) {
+        res.headers_mut().append(header::SET_COOKIE, value);
+    }
+    res.headers_mut().append(header::SET_COOKIE, clear_board_poster());
+    res
+}
+
+pub(crate) fn clear_board_poster() -> HeaderValue {
+    HeaderValue::from_static("board_poster=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax")
 }
 
 pub(crate) async fn limit_signup(s: &AppState, headers: &HeaderMap) -> Result<(), ApiError> {
@@ -507,7 +516,7 @@ async fn logout(State(s): State<AppState>, headers: HeaderMap) -> Result<Respons
             .execute(&s.db)
             .await?;
     }
-    Ok((StatusCode::NO_CONTENT, [(header::SET_COOKIE, clear_cookie())]).into_response())
+    Ok(cleared_session())
 }
 
 async fn logout_all(State(s): State<AppState>, Me(me): Me) -> Result<Response, ApiError> {
@@ -518,7 +527,16 @@ async fn logout_all(State(s): State<AppState>, Me(me): Me) -> Result<Response, A
         .await?;
     crate::voice::cut_grants(&s, me.id).await;
     crate::voice::drop_everywhere(&s, me.id).await;
-    Ok((StatusCode::NO_CONTENT, [(header::SET_COOKIE, clear_cookie())]).into_response())
+    Ok(cleared_session())
+}
+
+fn cleared_session() -> Response {
+    let mut res = StatusCode::NO_CONTENT.into_response();
+    if let Ok(value) = HeaderValue::from_str(&clear_cookie()) {
+        res.headers_mut().append(header::SET_COOKIE, value);
+    }
+    res.headers_mut().append(header::SET_COOKIE, clear_board_poster());
+    res
 }
 
 async fn me(State(s): State<AppState>, Me(me): Me) -> ApiResult {

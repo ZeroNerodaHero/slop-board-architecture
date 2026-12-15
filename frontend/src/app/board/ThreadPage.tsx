@@ -6,7 +6,6 @@ import { Link, Navigate, useParams } from 'react-router-dom';
 import { Backlinks, boardPath, ContLinks, PostBody, PostImage, rememberYours, threadPath, YouMark, yoursLocal } from '@/app/board/bits';
 import { ApiError, api, type BoardPost, messageOf } from '@/infra/api';
 import { uploadBoardImage } from '@/infra/chat-attach';
-import { meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
 import { onEvents, holdPresence, releasePresence } from '@/infra/events';
 import { flagsAtom } from '@/infra/flags';
 import { Button } from '@/shared-components/Button';
@@ -17,15 +16,9 @@ import { homeNowAtom } from '@/infra/atoms/home-atoms';
 import { useTabTitle } from '@/infra/use-tab-title';
 import { ago } from '@/utils/since';
 
-function marked(post: BoardPost, thread: string): BoardPost {
-  const yours = post.yours || yoursLocal(thread, post.no);
-  return yours === post.yours ? post : { ...post, yours };
-}
-
 export function ThreadPage() {
   const { slug = '', thread: threadSlug = '' } = useParams<{ slug: string; thread: string }>();
   const boardsOn = useAtomValue(flagsAtom).boards_enabled;
-  const me = useAtomValue(meAtom);
   const now = useAtomValue(homeNowAtom);
   const client = useQueryClient();
   const query = useQuery({
@@ -44,36 +37,34 @@ export function ThreadPage() {
 
   useEffect(() => {
     if (!query.data) return;
-    setPosts(query.data.posts.map((post) => marked(post, threadSlug)));
+    setPosts(query.data.thread.posts);
     setClosed(query.data.thread.closed);
-  }, [query.data, threadSlug]);
+  }, [query.data]);
 
   useEffect(() => {
-    holdPresence('*');
-    return () => releasePresence('*');
-  }, []);
+    const topic = `board:${slug}:${threadSlug}`;
+    holdPresence(topic);
+    return () => releasePresence(topic);
+  }, [slug, threadSlug]);
 
   useEffect(() => {
     return onEvents((event) => {
-      if (event.type !== 'board' || event.board !== slug || event.thread !== threadSlug) return;
+      if (event.type === 'board_thread_state' && event.board === slug && event.slug === threadSlug) {
+        setClosed(event.closed);
+        return;
+      }
+      if (event.type === 'board_post_removed' && event.board === slug && event.slug === threadSlug) {
+        setPosts((current) => (current ?? []).filter((post) => post.id !== event.postId));
+        return;
+      }
+      if (event.type !== 'board_post' || event.board !== slug || event.slug !== threadSlug) return;
       const box = list.current;
       const stuck = box ? box.scrollHeight - box.scrollTop - box.clientHeight < 48 : false;
       const top = box?.scrollTop ?? 0;
       setPosts((current) => {
         const listNow = current ?? [];
-        if (listNow.some((post) => post.no === event.no)) return listNow;
-        const post: BoardPost = {
-          no: event.no,
-          anon: event.anon,
-          body: event.body,
-          image: event.image ?? null,
-          at: new Date(event.at).toISOString(),
-          yours: yoursLocal(threadSlug, event.no),
-          to_you: false
-        };
-        const yoursNos = new Set(listNow.filter((item) => item.yours || yoursLocal(threadSlug, item.no)).map((item) => item.no));
-        post.to_you = !post.yours && [...event.body.matchAll(/>>(\d+)/g)].some((hit) => yoursNos.has(Number(hit[1])));
-        return [...listNow, post];
+        if (listNow.some((post) => post.id === event.post.id)) return listNow;
+        return [...listNow, event.post];
       });
       if (event.closed) setClosed(true);
       requestAnimationFrame(() => {
@@ -91,14 +82,10 @@ export function ThreadPage() {
 
   const send = async (event: FormEvent) => {
     event.preventDefault();
-    if (me === null || me === undefined) {
-      openAuthDialog('login');
-      return;
-    }
     setBusy(true);
     try {
-      const made = await api.replyThread(slug, threadSlug, { body, image: image ?? undefined });
-      rememberYours(threadSlug, made.no);
+      const made = await api.replyThread(slug, threadSlug, { text: body, imageId: image ?? undefined });
+      rememberYours(threadSlug, made.post.id);
       setBody('');
       setImage(null);
       if (made.closed) setClosed(true);
@@ -130,8 +117,8 @@ export function ThreadPage() {
       </div>
       {data && (
         <div className="mb-4 flex flex-col gap-1">
-          <ContLinks label="continued from" links={data.thread.from} />
-          <ContLinks label="continued in" links={data.thread.into} />
+          <ContLinks label="continued from" links={data.thread.continuesFrom ? [data.thread.continuesFrom] : []} />
+          <ContLinks label="continued in" links={data.thread.continuedIn} />
         </div>
       )}
       {query.isPending && (
@@ -143,24 +130,23 @@ export function ThreadPage() {
       )}
       <div ref={list} className="flex flex-col gap-3">
         {shown.map((post) => {
-          const you = post.yours || yoursLocal(threadSlug, post.no);
+          const you = yoursLocal(threadSlug, post.id);
           const toYou =
-            post.to_you ||
-            (!you &&
-              [...post.body.matchAll(/>>(\d+)/g)].some((hit) => shown.some((item) => item.no === Number(hit[1]) && (item.yours || yoursLocal(threadSlug, item.no)))));
+            !you && [...post.text.matchAll(/>>(\d+)/g)].some((hit) => shown.some((item) => item.id === Number(hit[1]) && yoursLocal(threadSlug, item.id)));
           return (
-            <article key={post.no} id={`post-${post.no}`} className="rounded-card border border-primaryStroke bg-backgroundSecondary p-4">
+            <article key={post.id} id={`post-${post.id}`} className="rounded-card border border-primaryStroke bg-backgroundSecondary p-4">
               <header className="mb-2 flex flex-wrap items-baseline gap-x-2 text-xs text-textTertiary">
                 <span className="font-semibold text-textSecondary">anon {post.anon}</span>
-                <a href={`#post-${post.no}`} className="hover:text-primaryBlue">
-                  #{post.no}
+                {post.trip && <span>!!{post.trip}</span>}
+                <a href={`#post-${post.id}`} className="hover:text-primaryBlue">
+                  #{post.id}
                 </a>
                 <span>{ago(post.at, now)}</span>
                 <YouMark on={you || toYou} />
               </header>
-              <PostBody body={post.body} posts={shown} />
-              {post.image && <PostImage id={post.image} alt="" />}
-              <Backlinks no={post.no} posts={shown} />
+              <PostBody body={post.text} posts={shown} />
+              {post.image && <PostImage id={post.image.id} alt="" />}
+              <Backlinks no={post.id} posts={shown} />
             </article>
           );
         })}
@@ -179,11 +165,10 @@ export function ThreadPage() {
               onChange={(event) => setBody(event.target.value)}
               placeholder="message"
               rows={4}
-              maxLength={data?.board.post_max}
+              maxLength={data?.board.postMax}
               className="w-full resize-none rounded-control border border-primaryStroke bg-background px-3 py-2 text-sm outline-none focus-visible:border-primaryBlue"
             />
-            {data?.board.images !== false && (
-              <div className="flex h-16 items-center gap-3">
+            <div className="flex h-16 items-center gap-3">
                 <label className="relative cursor-pointer rounded-control border border-primaryStroke px-3 py-1.5 text-sm text-textSecondary hover:border-primaryBlue">
                   image
                   <input
@@ -199,9 +184,8 @@ export function ThreadPage() {
                 </label>
                 {image && <PostImage id={image} alt="" />}
               </div>
-            )}
             <div>
-              <Button type="submit" variant="primary" disabled={busy || body.trim().length === 0}>
+              <Button type="submit" variant="primary" disabled={busy || (body.trim().length === 0 && !image)}>
                 reply
               </Button>
             </div>
@@ -227,7 +211,6 @@ export function ThreadPage() {
 export function NewThreadPage() {
   const { slug = '' } = useParams<{ slug: string }>();
   const boardsOn = useAtomValue(flagsAtom).boards_enabled;
-  const me = useAtomValue(meAtom);
   const board = useQuery({ queryKey: ['board', slug, 'live'], queryFn: () => api.board(slug), enabled: boardsOn && slug.length > 0 });
   const archive = useQuery({ queryKey: ['board', slug, 'archive'], queryFn: () => api.boardArchive(slug), enabled: boardsOn && slug.length > 0 });
   const [subject, setSubject] = useState('');
@@ -244,15 +227,12 @@ export function NewThreadPage() {
 
   const send = async (event: FormEvent) => {
     event.preventDefault();
-    if (!me) {
-      openAuthDialog('login');
-      return;
-    }
+    if (!image) return;
     setBusy(true);
     try {
-      const opened = await api.openThread(slug, { subject, body, image: image ?? undefined, continues: continues.trim() || undefined });
-      rememberYours(opened.slug, opened.no);
-      setMade(opened.slug);
+      const opened = await api.openThread(slug, { subject, text: body, imageId: image, continues: continues.trim() || undefined });
+      rememberYours(opened.thread.slug, opened.post.id);
+      setMade(opened.thread.slug);
     } catch (err) {
       setError(err instanceof ApiError ? messageOf(err) : 'could not post');
     } finally {
@@ -285,7 +265,7 @@ export function NewThreadPage() {
             onChange={(event) => setBody(event.target.value)}
             placeholder="message"
             rows={6}
-            maxLength={board.data?.board.post_max}
+            maxLength={board.data?.board.postMax}
             className="rounded-control border border-primaryStroke bg-background px-3 py-2 outline-none focus-visible:border-primaryBlue"
           />
         </label>
@@ -323,7 +303,7 @@ export function NewThreadPage() {
           </label>
         </div>
         <div>
-          <Button type="submit" variant="primary" disabled={busy || subject.trim().length === 0 || body.trim().length === 0}>
+          <Button type="submit" variant="primary" disabled={busy || subject.trim().length === 0 || !image}>
             post
           </Button>
         </div>
@@ -332,11 +312,11 @@ export function NewThreadPage() {
         <ConfirmDialog id="pick-thread" title="continued from" yes="done" alone closable onYes={() => setPicking(false)} onNo={() => setPicking(false)}>
           <ul className="flex max-h-64 w-full flex-col gap-1 overflow-y-auto text-left">
             {(archive.data?.threads ?? []).map((item) => (
-              <li key={item.id}>
+              <li key={item.slug}>
                 <button
                   type="button"
                   onClick={() => {
-                    setContinues(`/board/${slug}/${item.slug}`);
+                    setContinues(`${slug}/${item.slug}`);
                     setPicking(false);
                   }}
                   className="w-full rounded-control border border-transparent px-2 py-2 text-left text-sm hover:border-primaryStroke"

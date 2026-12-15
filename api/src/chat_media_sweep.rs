@@ -137,7 +137,7 @@ pub(crate) async fn claim(tx: &mut Transaction<'_, Postgres>, older_than_secs: i
     let images: Vec<(Uuid, String)> = sqlx::query_as(
         "SELECT i.id, i.mime FROM chat_images i
          WHERE i.posted_at IS NULL
-           AND (i.id = ANY($1) OR i.created_at < now() - make_interval(secs => $3))
+           AND (i.id = ANY($1) OR (i.intended_kind = 'board' AND i.created_at < now() - interval '30 minutes') OR (i.intended_kind IS DISTINCT FROM 'board' AND i.created_at < now() - make_interval(secs => $3)))
            AND NOT EXISTS (SELECT 1 FROM chat_videos v WHERE v.poster = i.id AND v.id <> ALL($2))
          ORDER BY i.id = ANY($1) DESC, i.created_at LIMIT $4 FOR UPDATE OF i SKIP LOCKED",
     )

@@ -627,18 +627,18 @@ export interface SiteFlags {
 
 export interface BoardCard {
   slug: string;
-  name: string;
+  title: string;
   description: string;
   belong: string;
   dont: string;
   note: string;
+  hue: number;
   slots: number;
-  bump_limit: number;
-  post_max: number;
-  images: boolean;
-  strict_sfw: boolean;
-  auto_archive: boolean;
-  site_mods_only: boolean;
+  bumpLimit: number;
+  postMax: number;
+  strictSfw: boolean;
+  autoArchive: boolean;
+  siteModsOnly: boolean;
   threads: number;
   archived: number;
 }
@@ -649,82 +649,89 @@ export interface BoardLink {
   subject: string;
 }
 
-export interface BoardOp {
-  anon: string;
-  body: string;
-  image: string | null;
-  no: number;
+export interface BoardThreadCard {
+  slug: string;
+  board: string;
+  subject: string;
+  bumpedAt: number;
+  replies: number;
+  images: number;
+  archived: boolean;
+  closed: boolean;
+  sunk: boolean;
+  sticky: boolean;
+  excerpt: string;
+  thumb: string | null;
 }
 
-export interface BoardThreadCard {
+export interface BoardImage {
   id: string;
-  slug: string;
-  subject: string;
-  bumped_at: string;
-  created_at: string;
-  replies: number;
-  bumps: number;
-  closed: boolean;
-  op: BoardOp;
-  from: BoardLink[];
-  into: BoardLink[];
+  src: string;
+  alt: string;
+  w: number;
+  h: number;
 }
 
 export interface BoardPost {
-  no: number;
+  id: number;
   anon: string;
-  body: string;
-  image: string | null;
-  at: string;
-  yours: boolean;
-  to_you: boolean;
-}
-
-export interface BoardMe {
-  can_thread: boolean;
-  can_reply: boolean;
+  trip: string | null;
+  text: string;
+  image: BoardImage | null;
+  at: number;
+  op: boolean;
 }
 
 export interface BoardPageData {
   board: BoardCard;
   threads: BoardThreadCard[];
-  me: BoardMe | null;
+  next: string | null;
 }
 
 export interface ThreadPageData {
-  board: { slug: string; name: string; post_max: number; images: boolean; bump_limit: number };
+  board: BoardCard;
   thread: {
     id: string;
     slug: string;
     subject: string;
-    bumped_at: string;
-    replies: number;
-    bumps: number;
+    bumpedAt: number;
+    createdAt: number;
+    archived: boolean;
     closed: boolean;
-    from: BoardLink[];
-    into: BoardLink[];
+    sunk: boolean;
+    sticky: boolean;
+    replies: number;
+    images: number;
+    continuesFrom: BoardLink | null;
+    continuedIn: BoardLink[];
+    op: BoardPost | null;
+    posts: BoardPost[];
+    hasMoreBefore: boolean;
+    hasMoreAfter: boolean;
   };
-  posts: BoardPost[];
-  me: BoardMe | null;
 }
 
 export interface FeedPost {
+  postId: number;
   board: string;
-  thread: string;
+  slug: string;
   subject: string;
   anon: string;
-  body: string;
-  no: number;
-  image: string | null;
-  at: string;
+  kind: 'thread' | 'reply';
+  text: string;
+  quote: string | null;
+  image: { id: string; src: string; w: number; h: number } | null;
+  at: number;
+  closed: boolean;
+  sunk: boolean;
 }
 
-export interface NewsPost {
+export interface BlogCard {
   slug: string;
   title: string;
-  description: string;
-  published_at: string | null;
+  excerpt: string;
   url: string;
+  publishedAt: number | null;
 }
 
 export interface MeInfo {
@@ -815,12 +822,14 @@ function uploadWithProgress<T>(
   body: Blob | FormData,
   onProgress: Progress,
   tooBig: string | null = null,
-  failed = 'could not reach the server'
+  failed = 'could not reach the server',
+  extra?: Record<string, string>
 ): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open(method, path);
     if (body instanceof Blob && body.type) xhr.setRequestHeader('content-type', body.type);
+    if (extra) for (const [key, value] of Object.entries(extra)) xhr.setRequestHeader(key, value);
     xhr.upload.onprogress = (e) => {
       if (e.lengthComputable && e.total > 0) onProgress?.(e.loaded / e.total);
     };
@@ -1022,16 +1031,16 @@ export type ShieldKeyBody = { kid: string; x25519: string; ed25519: string; bind
 
 export const api = {
   flags: () => request<SiteFlags>('GET', '/api/flags'),
-  boards: () => request<{ boards: BoardCard[]; me: BoardMe | null }>('GET', '/api/boards'),
-  board: (slug: string) => request<BoardPageData>('GET', `/api/boards/${encodeURIComponent(slug)}`),
+  boards: () => request<{ boards: BoardCard[] }>('GET', '/api/boards'),
+  board: (slug: string) => request<BoardPageData>('GET', `/api/boards/${encodeURIComponent(slug)}/threads`),
   boardArchive: (slug: string) => request<BoardPageData>('GET', `/api/boards/${encodeURIComponent(slug)}/archive`),
   boardThread: (slug: string, thread: string) => request<ThreadPageData>('GET', `/api/boards/${encodeURIComponent(slug)}/threads/${encodeURIComponent(thread)}`),
-  boardFeed: () => request<{ posts: FeedPost[] }>('GET', '/api/boards/feed'),
-  boardNews: () => request<{ posts: NewsPost[] }>('GET', '/api/boards/news'),
-  openThread: (slug: string, body: { subject: string; body: string; image?: string; continues?: string }) =>
-    request<{ slug: string; no: number; anon: string }>('POST', `/api/boards/${encodeURIComponent(slug)}/threads`, body),
-  replyThread: (slug: string, thread: string, body: { body: string; image?: string }) =>
-    request<{ no: number; anon: string; closed: boolean }>('POST', `/api/boards/${encodeURIComponent(slug)}/threads/${encodeURIComponent(thread)}/replies`, body),
+  boardFeed: () => request<{ posts: FeedPost[]; next: number | null }>('GET', '/api/feed'),
+  boardBlog: () => request<{ posts: BlogCard[] }>('GET', '/api/blog'),
+  openThread: (slug: string, body: { subject: string; text: string; imageId: string; trip?: string; continues?: string; turnstileToken?: string }) =>
+    request<{ thread: { slug: string }; post: BoardPost }>('POST', `/api/boards/${encodeURIComponent(slug)}/threads`, body),
+  replyThread: (slug: string, thread: string, body: { text: string; imageId?: string; trip?: string; turnstileToken?: string }) =>
+    request<{ post: BoardPost; closed: boolean; sunk: boolean }>('POST', `/api/boards/${encodeURIComponent(slug)}/threads/${encodeURIComponent(thread)}/posts`, body),
   me: () => request<MeInfo>('GET', '/api/me'),
   shieldConfig: () => request<ShieldConfig>('GET', '/api/shield/config', undefined, { report: false }),
   shieldMe: () => request<ShieldMe>('GET', '/api/shield/me', undefined, { report: false }),
@@ -1232,6 +1241,16 @@ export const api = {
     request<Mention[]>('GET', `/api/mentions?ctx=${encodeURIComponent(ctx)}&q=${encodeURIComponent(q)}&limit=${limit}`, undefined, { signal }),
   uploadChatImage: (picture: Blob, kind: UploadKind, onProgress?: Progress) =>
     uploadWithProgress<{ id: string; width?: number | null; height?: number | null }>('POST', withKind('/api/chat-images', kind), picture, onProgress),
+  uploadBoardImage: (picture: Blob, turnstileToken?: string) =>
+    uploadWithProgress<{ id: string; w: number; h: number }>(
+      'POST',
+      '/api/board-images',
+      picture,
+      undefined,
+      'image too big',
+      'could not send the picture',
+      turnstileToken ? { 'x-turnstile-token': turnstileToken } : undefined
+    ),
   uploadChatVideo: (video: Blob, kind: UploadKind, onProgress?: Progress) =>
     uploadWithProgress<{ id: string; poster: string; duration_ms?: number; width?: number | null; height?: number | null; bytes?: number }>(
       'POST',

@@ -478,7 +478,7 @@ async fn checked(s: &AppState, me: &Account, headers: &HeaderMap, kind: BlobKind
 async fn make(s: &AppState, me: &Account, ip: Option<&str>, kind: BlobKind, body: Bytes) -> Result<(Checked, Option<Checked>, Value), ApiError> {
     match kind {
         BlobKind::Image | BlobKind::Poster => {
-            let stored = chat_images::processed(s, me, body).await?;
+            let stored = chat_images::processed(s, &me.id.to_string(), body).await?;
             let sha = media::sha256_hex(&stored.bytes);
             refuse_known_bad(&s.db, &[&sha]).await?;
             let passed = moderate::check(s, upload(UploadKind::ShieldImage, me.id, ip, crate::pictures::WEBP, &sha), &stored.bytes).await?;

@@ -21,7 +21,7 @@ import { ago } from '@/utils/since';
 const FEED_CAP = 80;
 
 function feedKey(post: FeedPost): string {
-  return `${post.board}/${post.thread}/${post.no}`;
+  return `${post.board}/${post.slug}/${post.postId}`;
 }
 
 function useFeed() {
@@ -37,26 +37,30 @@ function useFeed() {
   const hold = paused || hover;
 
   useEffect(() => {
-    if (query.data) setPosts(query.data.posts.slice(-FEED_CAP));
+    if (query.data) setPosts(query.data.posts.slice(0, FEED_CAP));
   }, [query.data]);
 
   useEffect(() => {
-    holdPresence('*');
-    return () => releasePresence('*');
+    holdPresence('board:feed');
+    return () => releasePresence('board:feed');
   }, []);
 
   useEffect(() => {
     return onEvents((event) => {
-      if (event.type !== 'board') return;
+      if (event.type !== 'board_feed') return;
       const post: FeedPost = {
+        postId: event.postId,
         board: event.board,
-        thread: event.thread,
+        slug: event.slug,
         subject: event.subject,
-        anon: event.anon,
-        body: event.body,
-        no: event.no,
+        anon: '',
+        kind: event.kind === 'thread' ? 'thread' : 'reply',
+        text: event.text,
+        quote: event.quote ?? null,
         image: event.image ?? null,
-        at: new Date(event.at).toISOString()
+        at: event.at,
+        closed: event.closed,
+        sunk: event.sunk
       };
       const scroller = box.current;
       const away = scroller ? scroller.scrollTop > 8 : false;
@@ -109,7 +113,7 @@ function FeedRow({ post }: { post: FeedPost }) {
   return (
     <li>
       <Link
-        to={threadPath(post.board, post.thread)}
+        to={threadPath(post.board, post.slug)}
         className="block rounded-card border border-transparent px-3 py-2 outline-none hover:border-primaryStroke hover:bg-backgroundSecondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue"
       >
         <span className="flex items-baseline gap-2 text-xs text-textTertiary">
@@ -118,7 +122,7 @@ function FeedRow({ post }: { post: FeedPost }) {
           <span className="shrink-0">{ago(post.at, now)}</span>
         </span>
         <span className="mt-1 line-clamp-2 block text-sm text-textPrimary">
-          <span className="text-textTertiary">anon {post.anon}</span> {post.body}
+          {post.text}
         </span>
       </Link>
     </li>
@@ -130,11 +134,11 @@ export function BoardsHome() {
   const boardsOn = useAtomValue(flagsAtom).boards_enabled;
   const boards = useQuery({
     queryKey: ['boards'],
-    queryFn: () => takePrefetched<{ boards: { slug: string; name: string; description: string; threads: number }[] }>('boards:list')?.answer ?? api.boards(),
+    queryFn: () => takePrefetched<Awaited<ReturnType<typeof api.boards>>>('boards:list')?.answer ?? api.boards(),
     enabled: boardsOn
   });
   const groups = useQuery({ queryKey: ['trending'], queryFn: () => api.trendingGroups(), enabled: boardsOn });
-  const news = useQuery({ queryKey: ['board-news'], queryFn: () => api.boardNews(), enabled: boardsOn });
+  const news = useQuery({ queryKey: ['board-blog'], queryFn: () => api.boardBlog(), enabled: boardsOn });
   const feed = useFeed();
   const featured = (groups.data?.groups ?? []).filter((group) => group.public !== false).slice(0, 3);
   const list = boards.data?.boards ?? [];
@@ -157,7 +161,7 @@ export function BoardsHome() {
                     className="flex items-baseline gap-2 rounded-control border border-transparent px-2 py-1.5 outline-none hover:border-primaryStroke hover:bg-backgroundSecondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue"
                   >
                     <span className="font-semibold">/{board.slug}/</span>
-                    <span className="min-w-0 flex-1 truncate text-sm text-textSecondary">{board.name}</span>
+                    <span className="min-w-0 flex-1 truncate text-sm text-textSecondary">{board.title}</span>
                     <span className="text-xs text-textTertiary">{board.threads}</span>
                   </Link>
                 </li>

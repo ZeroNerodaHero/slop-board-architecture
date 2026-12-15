@@ -1206,6 +1206,15 @@ async fn main() {
     let groups_per_owner = groups::groups_per_owner_from_env();
     log::info!("a login may own {groups_per_owner} group(s) (GROUPS_PER_OWNER)");
     let (live_public, boards_enabled) = flags::from_env();
+    if boards_enabled {
+        for key in ["BOARD_ANON_KEY", "BOARD_TRIP_KEY", "BOARD_POSTER_KEY"] {
+            let ok = env::var(key).ok().is_some_and(|v| v.trim().len() >= 16);
+            if !ok {
+                log::error!("{key} is missing while BOARDS_ENABLED is on");
+                std::process::exit(1);
+            }
+        }
+    }
 
     let s3 = s3::from_env().unwrap_or_else(|e| {
         log::error!("{e}");

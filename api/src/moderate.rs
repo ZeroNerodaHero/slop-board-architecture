@@ -45,6 +45,7 @@ pub(crate) enum UploadKind {
     ShieldImage,
     ShieldPoster,
     ShieldPreview,
+    BoardImage,
 }
 
 impl UploadKind {
@@ -64,6 +65,7 @@ impl UploadKind {
             UploadKind::ShieldImage => "shield_image",
             UploadKind::ShieldPoster => "shield_video",
             UploadKind::ShieldPreview => "shield_preview",
+            UploadKind::BoardImage => "board_image",
         }
     }
 
@@ -91,7 +93,8 @@ pub(crate) const fn policy(kind: UploadKind) -> Policy {
         | UploadKind::GroupIcon
         | UploadKind::GroupBanner
         | UploadKind::Emote
-        | UploadKind::ModelThumb => PUBLIC,
+        | UploadKind::ModelThumb
+        | UploadKind::BoardImage => PUBLIC,
         UploadKind::ChatImage | UploadKind::VideoPoster | UploadKind::ShieldImage | UploadKind::ShieldPoster | UploadKind::ShieldPreview => CHAT,
     }
 }

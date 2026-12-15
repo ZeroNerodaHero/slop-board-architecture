@@ -55,9 +55,9 @@ function QuoteBody({ post }: { post: BoardPost }) {
   return (
     <span className="block max-w-xs whitespace-normal text-left font-normal">
       <span className="font-semibold text-textSecondary">
-        anon {post.anon} #{post.no}
+        anon {post.anon} #{post.id}
       </span>
-      <span className="mt-1 block whitespace-pre-wrap text-textPrimary">{post.body}</span>
+      <span className="mt-1 block whitespace-pre-wrap text-textPrimary">{post.text}</span>
     </span>
   );
 }
@@ -70,7 +70,7 @@ export function PostBody({ body, posts }: { body: string; posts: readonly BoardP
         const hit = /^>>(\d+)$/.exec(part);
         if (!hit) return <span key={i}>{part}</span>;
         const no = Number(hit[1]);
-        const post = posts.find((item) => item.no === no);
+        const post = posts.find((item) => item.id === no);
         const link = (
           <a href={`#post-${no}`} className="text-primaryBlue hover:underline">
             {part}
@@ -88,14 +88,14 @@ export function PostBody({ body, posts }: { body: string; posts: readonly BoardP
 }
 
 export function Backlinks({ no, posts }: { no: number; posts: readonly BoardPost[] }) {
-  const hits = posts.filter((post) => new RegExp(`(^|\\D)>>${no}(?!\\d)`).test(post.body));
+  const hits = posts.filter((post) => new RegExp(`(^|\\D)>>${no}(?!\\d)`).test(post.text));
   if (hits.length === 0) return null;
   return (
     <p className="mt-2 flex flex-wrap gap-x-2 text-xs text-textTertiary">
       <span>replies</span>
       {hits.map((post) => (
-        <a key={post.no} href={`#post-${post.no}`} className="text-primaryBlue hover:underline">
-          &gt;&gt;{post.no}
+        <a key={post.id} href={`#post-${post.id}`} className="text-primaryBlue hover:underline">
+          &gt;&gt;{post.id}
         </a>
       ))}
     </p>

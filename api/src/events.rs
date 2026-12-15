@@ -38,7 +38,11 @@ fn group_topic(watch: &str) -> Option<&str> {
 }
 
 fn is_topic(watch: &str) -> bool {
-    watch == EVERYONE || watch.starts_with(GROUP_TOPIC)
+    watch == EVERYONE || watch.starts_with(GROUP_TOPIC) || watch.starts_with("board:")
+}
+
+fn board_topic(watch: &str) -> bool {
+    watch == "board:feed" || watch.strip_prefix("board:").is_some_and(|rest| rest.contains(':') && rest.len() <= 80 && !rest.contains(' '))
 }
 
 type SocketId = u64;
@@ -298,18 +302,25 @@ enum Out {
         data: serde_json::Map<String, Value>,
     },
     Error { error: &'static str },
-    Board {
-        board: String,
-        thread: String,
-        subject: String,
-        anon: String,
-        body: String,
-        no: i64,
-        at: i64,
-        bump: bool,
-        closed: bool,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        image: Option<String>,
+    #[serde(rename = "board_feed")]
+    BoardFeed {
+        #[serde(flatten)]
+        data: serde_json::Map<String, Value>,
+    },
+    #[serde(rename = "board_post")]
+    BoardPost {
+        #[serde(flatten)]
+        data: serde_json::Map<String, Value>,
+    },
+    #[serde(rename = "board_post_removed")]
+    BoardPostRemoved {
+        #[serde(flatten)]
+        data: serde_json::Map<String, Value>,
+    },
+    #[serde(rename = "board_thread_state")]
+    BoardThreadState {
+        #[serde(flatten)]
+        data: serde_json::Map<String, Value>,
     },
 }
 
@@ -1013,18 +1024,23 @@ impl Gateway {
                 let to: Vec<&str> = to.iter().map(String::as_str).collect();
                 self.tell(&to, Out::Group { group: name.clone(), what, data }).await;
             }
-            "board" => {
-                let (Some(thread), Some(subject), Some(anon), Some(body)): (Option<String>, Option<String>, Option<String>, Option<String>) =
-                    (entry.get("thread"), entry.get("subject"), entry.get("anon"), entry.get("body"))
-                else {
-                    return;
+            "board_feed" | "board_post" | "board_post_removed" | "board_thread_state" => {
+                let Some(raw) = entry.get::<String>("data") else { return };
+                let Ok(Value::Object(data)) = serde_json::from_str::<Value>(&raw) else { return };
+                let topic = if kind == "board_feed" {
+                    "board:feed".to_owned()
+                } else {
+                    let board = entry.get::<String>("board").unwrap_or_else(|| name.clone());
+                    let slug = entry.get::<String>("slug").unwrap_or_default();
+                    format!("board:{board}:{slug}")
                 };
-                let at: i64 = entry.get("at").unwrap_or(0);
-                let no: i64 = entry.get("no").unwrap_or(0);
-                let bump = entry.get::<String>("bump").as_deref() == Some("1");
-                let closed = entry.get::<String>("closed").as_deref() == Some("1");
-                let image: Option<String> = entry.get("image").filter(|id: &String| !id.is_empty());
-                self.fan(EVERYONE, Out::Board { board: name, thread, subject, anon, body, no, at, bump, closed, image }).await;
+                let out = match kind.as_str() {
+                    "board_feed" => Out::BoardFeed { data },
+                    "board_post" => Out::BoardPost { data },
+                    "board_post_removed" => Out::BoardPostRemoved { data },
+                    _ => Out::BoardThreadState { data },
+                };
+                self.tell_topic(&topic, out, None).await;
             }
             "call" => {
                 let (Some(caller), Some(what)): (Option<String>, Option<String>) = (entry.get("caller"), entry.get("what")) else { return };
@@ -1178,7 +1194,7 @@ async fn handle(g: Gateway, headers: HeaderMap, mut socket: WebSocket) {
                 match serde_json::from_str::<In>(&text) {
                     Ok(In::Watch { name: n }) => {
                         let n = n.trim().to_lowercase();
-                        if n == EVERYONE || valid_name(&n) || group_topic(&n).is_some() { g.watch(id, &n).await; }
+                        if n == EVERYONE || valid_name(&n) || group_topic(&n).is_some() || board_topic(&n) { g.watch(id, &n).await; }
                     }
                     Ok(In::Unwatch { name: n }) => g.unwatch(id, &n.trim().to_lowercase()).await,
                     _ => {}

@@ -1,16 +1,13 @@
 import { useQuery } from '@tanstack/react-query';
 import { useAtomValue } from 'jotai';
-import { useState } from 'react';
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
 
-import { archivePath, boardPath, ContLinks, PostImage, threadPath } from '@/app/board/bits';
+import { archivePath, boardPath, PostImage, threadPath } from '@/app/board/bits';
 import { ApiError, api, messageOf, type BoardThreadCard } from '@/infra/api';
-import { meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
 import { homeNowAtom } from '@/infra/atoms/home-atoms';
 import { flagsAtom } from '@/infra/flags';
 import { onPrefetch, prefetch } from '@/infra/prefetch';
 import { Button } from '@/shared-components/Button';
-import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { PageFrame } from '@/shared-components/PageFrame';
 import { Bone } from '@/shared-components/Skeleton';
 import { useTabTitle } from '@/infra/use-tab-title';
@@ -32,16 +29,13 @@ function ThreadCard({ board, thread }: { board: string; thread: BoardThreadCard 
           {thread.subject}
         </Link>
         <span className="text-xs text-textTertiary">
-          anon {thread.op.anon} · {thread.replies} replies · {ago(thread.bumped_at, now)}
+          {thread.replies} replies · {thread.images} images · {ago(thread.bumpedAt, now)}
         </span>
         {thread.closed && <span className="text-xs font-semibold text-textSecondary">comments closed</span>}
+        {thread.sunk && !thread.closed && <span className="text-xs font-semibold text-textSecondary">sunk</span>}
       </div>
-      {thread.op.image && <PostImage id={thread.op.image} alt="" />}
-      <p className="mt-2 whitespace-pre-wrap text-sm text-textPrimary">{thread.op.body}</p>
-      <div className="mt-2 flex flex-col gap-1">
-        <ContLinks label="continued from" links={thread.from} />
-        <ContLinks label="continued in" links={thread.into} />
-      </div>
+      {thread.thumb && <PostImage id={thread.thumb.split('/').pop() ?? ''} alt="" />}
+      <p className="mt-2 whitespace-pre-wrap text-sm text-textPrimary">{thread.excerpt}</p>
     </article>
   );
 }
@@ -49,9 +43,7 @@ function ThreadCard({ board, thread }: { board: string; thread: BoardThreadCard 
 export function BoardPage({ archived = false }: { archived?: boolean }) {
   const { slug = '' } = useParams<{ slug: string }>();
   const boardsOn = useAtomValue(flagsAtom).boards_enabled;
-  const me = useAtomValue(meAtom);
   const navigate = useNavigate();
-  const [blocked, setBlocked] = useState(false);
   const query = useQuery({
     queryKey: ['board', slug, archived ? 'archive' : 'live'],
     queryFn: () => (archived ? api.boardArchive(slug) : api.board(slug)),
@@ -60,7 +52,6 @@ export function BoardPage({ archived = false }: { archived?: boolean }) {
   useTabTitle(query.data ? `/${query.data.board.slug}/` : 'board');
   if (!boardsOn) return <Navigate to="/" replace />;
   const board = query.data?.board;
-  const canThread = query.data?.me?.can_thread === true;
   return (
     <PageFrame title={board ? `/${board.slug}/` : 'board'} titleId="board-title" wide>
       {query.isPending && (
@@ -77,7 +68,7 @@ export function BoardPage({ archived = false }: { archived?: boolean }) {
             <div className="min-w-0">
               <p className="text-sm text-textSecondary">{board.description}</p>
               <p className="mt-1 text-xs text-textTertiary">
-                {board.slots} threads · bump {board.bump_limit} · {board.post_max} chars
+                {board.slots} threads · bump {board.bumpLimit} · {board.postMax} chars
               </p>
             </div>
             <div className="flex gap-2">
@@ -95,17 +86,7 @@ export function BoardPage({ archived = false }: { archived?: boolean }) {
                   id="board-new"
                   size="sm"
                   variant="outline"
-                  onClick={() => {
-                    if (me === null || me === undefined) {
-                      openAuthDialog('login');
-                      return;
-                    }
-                    if (!canThread) {
-                      setBlocked(true);
-                      return;
-                    }
-                    navigate(`${boardPath(board.slug)}/new`);
-                  }}
+                  onClick={() => navigate(`${boardPath(board.slug)}/new`)}
                 >
                   new thread
                 </Button>
@@ -131,24 +112,12 @@ export function BoardPage({ archived = false }: { archived?: boolean }) {
           {query.data && query.data.threads.length === 0 && <p className="text-sm text-textSecondary">{archived ? 'archive is empty' : 'nothing yet'}</p>}
           <div className="flex flex-col gap-3">
             {query.data?.threads.map((thread) => (
-              <ThreadCard key={thread.id} board={board.slug} thread={thread} />
+              <ThreadCard key={thread.slug} board={board.slug} thread={thread} />
             ))}
           </div>
         </div>
       )}
       {query.error instanceof ApiError && query.error.status === 404 && <p className="text-sm text-textSecondary">no such board</p>}
-      {blocked && (
-        <ConfirmDialog
-          id="board-too-new"
-          title="too new to start"
-          message="new accounts can reply"
-          yes="ok"
-          alone
-          closable
-          onYes={() => setBlocked(false)}
-          onNo={() => setBlocked(false)}
-        />
-      )}
     </PageFrame>
   );
 }

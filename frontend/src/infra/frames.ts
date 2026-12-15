@@ -140,18 +140,29 @@ export type ServerFrame =
   | ({ type: 'group'; group: string } & GroupChange)
   | ({ type: 'call'; caller: string; callee: string } & CallChange)
   | {
-      type: 'board';
+      type: 'board_feed';
+      postId: number;
       board: string;
-      thread: string;
+      slug: string;
       subject: string;
-      anon: string;
-      body: string;
-      no: number;
+      kind: string;
+      text: string;
+      quote?: string | null;
+      image?: { id: string; src: string; w: number; h: number } | null;
       at: number;
-      bump: boolean;
       closed: boolean;
-      image?: string | null;
+      sunk: boolean;
     }
+  | {
+      type: 'board_post';
+      board: string;
+      slug: string;
+      post: { id: number; anon: string; trip: string | null; text: string; image: { id: string; src: string; alt: string; w: number; h: number } | null; at: number; op: boolean };
+      closed: boolean;
+      sunk: boolean;
+    }
+  | { type: 'board_post_removed'; board: string; slug: string; postId: number }
+  | { type: 'board_thread_state'; board: string; slug: string; archived: boolean; closed: boolean; sunk: boolean; sticky: boolean }
   | { type: 'error'; error: string };
 
 export type LinkPhase = 'off' | 'connecting' | 'open' | 'closed';

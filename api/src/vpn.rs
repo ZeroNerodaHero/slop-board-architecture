@@ -1122,6 +1122,7 @@ mod tests {
             ("chat_images.rs", "upload"),
             ("chat_videos.rs", "upload"),
             ("chat_audio.rs", "upload"),
+            ("boards.rs", "gate_out"),
         ]
         .into_iter()
         .collect();
