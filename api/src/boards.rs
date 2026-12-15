@@ -23,6 +23,8 @@ use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
 use crate::auth::{self, Account, Me};
+use crate::chat::{self, Peaks};
+use crate::chat_audio;
 use crate::chat_images::{self, prepare};
 use crate::media::{self, Kind};
 use crate::moderate::{self, UploadKind};
@@ -33,7 +35,6 @@ use crate::{unique_violation, ApiError, AppState};
 type HmacSha256 = Hmac<Sha256>;
 
 const SUBJECT_MAX: usize = 80;
-const TRIP_MAX: usize = 64;
 const FEED_DEFAULT: i64 = 40;
 const CARD_DEFAULT: i64 = 50;
 const POST_PAGE: i64 = 200;
@@ -51,6 +52,7 @@ struct BlogCache {
 
 pub(crate) fn routes() -> Router<AppState> {
     let images = Router::new().route("/api/board-images", post(upload_image)).layer(DefaultBodyLimit::max(10 * 1024 * 1024));
+    let audio = Router::new().route("/api/board-audio", post(upload_audio)).layer(DefaultBodyLimit::max(chat_audio::MAX_BYTES + 256 * 1024));
     Router::new()
         .route("/api/boards", get(list_boards))
         .route("/api/boards/{slug}/threads", get(catalogue).post(open_thread))
@@ -98,6 +100,7 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/api/admin/news", post(admin_news_create))
         .route("/api/admin/news/{id}", patch(admin_news_patch))
         .merge(images)
+        .merge(audio)
 }
 
 fn coded(status: StatusCode, message: &'static str, code: &'static str) -> ApiError {
@@ -145,12 +148,6 @@ fn poster_digest(key: &[u8], kind: &str, id: &str) -> Vec<u8> {
 pub(crate) fn anon_hex(key: &[u8], thread: Uuid, poster: &[u8], n: u8) -> String {
     let n = [n];
     hex_of(&mac_bytes(key, &[thread.as_bytes(), poster, &n])).chars().take(16).collect()
-}
-
-pub(crate) fn trip_public(key: &[u8], secret: &str) -> String {
-    let bytes = mac_bytes(key, &[secret.trim().as_bytes()]);
-    const ABC: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-";
-    bytes.iter().take(10).map(|b| ABC[(*b as usize) % 64] as char).collect()
 }
 
 fn read_poster_cookie(headers: &HeaderMap) -> Option<String> {
@@ -239,16 +236,18 @@ async fn banned(s: &AppState, account: Option<Uuid>, hash: &[u8], ip: &str) -> R
     }
 }
 
-fn trip_of(raw: Option<&str>) -> Result<Option<String>, ApiError> {
-    let Some(raw) = raw.map(str::trim).filter(|t| !t.is_empty()) else { return Ok(None) };
-    if raw.chars().count() > TRIP_MAX {
-        return Err(coded(StatusCode::BAD_REQUEST, "tripcode too long", "trip_too_long"));
+fn shown_account(as_account: bool, logged_in: bool) -> Result<bool, StatusCode> {
+    if !as_account {
+        return Ok(false);
     }
-    Ok(Some(trip_public(&key_env("BOARD_TRIP_KEY")?, raw)))
+    if !logged_in {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    Ok(true)
 }
 
-fn text_ok(text: &str, max: i32, image: bool) -> Result<(), ApiError> {
-    if text.trim().is_empty() && !image {
+fn text_ok(text: &str, max: i32, media: bool) -> Result<(), ApiError> {
+    if text.trim().is_empty() && !media {
         return Err(coded(StatusCode::BAD_REQUEST, "post is empty", "text_empty"));
     }
     if text.chars().count() > max as usize {
@@ -510,24 +509,28 @@ fn thread_json(found: &FoundThread, from: Option<&Vec<Value>>, into: Option<&Vec
     })
 }
 
+type PostRow = (i64, String, String, DateTime<Utc>, bool, bool, Option<Uuid>, Uuid, Option<i64>);
+
+const POST_COLS: &str = "p.public_id, p.anon, p.body, p.created_at, p.is_op, p.as_account, p.author_id, p.id, p.reply_to";
+
 async fn page_posts(s: &AppState, thread: Uuid, after: Option<i64>, before: Option<i64>, limit: i64) -> Result<(Vec<Value>, bool, bool), ApiError> {
-    let rows: Vec<(i64, String, Option<String>, String, Option<Uuid>, Option<i32>, Option<i32>, DateTime<Utc>, bool)> = if let Some(after) = after {
-        sqlx::query_as(
-            "SELECT p.public_id, p.anon, p.trip, p.body, p.image_id, i.width, i.height, p.created_at, p.is_op
-             FROM board_posts p LEFT JOIN chat_images i ON i.id = p.image_id
+    let rows: Vec<PostRow> = if let Some(after) = after {
+        sqlx::query_as(&format!(
+            "SELECT {POST_COLS}
+             FROM board_posts p
              WHERE p.thread_id = $1 AND p.public_id > $2 ORDER BY p.public_id ASC LIMIT $3",
-        )
+        ))
         .bind(thread)
         .bind(after)
         .bind(limit + 1)
         .fetch_all(&s.db)
         .await?
     } else if let Some(before) = before {
-        let mut rows: Vec<(i64, String, Option<String>, String, Option<Uuid>, Option<i32>, Option<i32>, DateTime<Utc>, bool)> = sqlx::query_as(
-            "SELECT p.public_id, p.anon, p.trip, p.body, p.image_id, i.width, i.height, p.created_at, p.is_op
-             FROM board_posts p LEFT JOIN chat_images i ON i.id = p.image_id
+        let mut rows: Vec<PostRow> = sqlx::query_as(&format!(
+            "SELECT {POST_COLS}
+             FROM board_posts p
              WHERE p.thread_id = $1 AND p.public_id < $2 ORDER BY p.public_id DESC LIMIT $3",
-        )
+        ))
         .bind(thread)
         .bind(before)
         .bind(limit + 1)
@@ -536,11 +539,11 @@ async fn page_posts(s: &AppState, thread: Uuid, after: Option<i64>, before: Opti
         rows.reverse();
         rows
     } else {
-        let mut rows: Vec<(i64, String, Option<String>, String, Option<Uuid>, Option<i32>, Option<i32>, DateTime<Utc>, bool)> = sqlx::query_as(
-            "SELECT p.public_id, p.anon, p.trip, p.body, p.image_id, i.width, i.height, p.created_at, p.is_op
-             FROM board_posts p LEFT JOIN chat_images i ON i.id = p.image_id
+        let mut rows: Vec<PostRow> = sqlx::query_as(&format!(
+            "SELECT {POST_COLS}
+             FROM board_posts p
              WHERE p.thread_id = $1 ORDER BY p.public_id DESC LIMIT $2",
-        )
+        ))
         .bind(thread)
         .bind(limit + 1)
         .fetch_all(&s.db)
@@ -558,15 +561,224 @@ async fn page_posts(s: &AppState, thread: Uuid, after: Option<i64>, before: Opti
         extra
     };
     let has_after = after.is_some() && extra;
-    let posts = rows.iter().map(|row| post_json(row.0, &row.1, row.2.as_deref(), &row.3, row.4, row.5, row.6, row.7, row.8)).collect();
+    let post_ids: Vec<Uuid> = rows.iter().map(|row| row.7).collect();
+    let pictures = pictures_of(&s.db, &post_ids).await?;
+    let voices = voices_of(&s.db, &post_ids).await?;
+    let reply_ids: Vec<i64> = rows.iter().filter_map(|row| row.8).collect();
+    let targets = reply_targets(&s.db, &reply_ids).await?;
+    let mut ids: Vec<Uuid> = rows.iter().filter(|row| row.5).filter_map(|row| row.6).collect();
+    ids.extend(targets.values().filter(|target| target.show).filter_map(|target| target.author_id));
+    let authors = authors_of(&s.db, &ids).await?;
+    let posts = rows
+        .iter()
+        .map(|row| {
+            let author = author_on(row.5, row.6, &authors);
+            let images = pictures.get(&row.7).map(Vec::as_slice).unwrap_or(&[]);
+            let reply = row.8.and_then(|id| targets.get(&id).map(|target| reply_json(id, target, &authors)));
+            post_json(row.0, &row.1, &row.2, images, voices.get(&row.7), row.8, reply.as_ref(), row.3, row.4, author.as_ref())
+        })
+        .collect();
     Ok((posts, has_before, has_after))
 }
 
-fn post_json(id: i64, anon: &str, trip: Option<&str>, text: &str, image: Option<Uuid>, w: Option<i32>, h: Option<i32>, at: DateTime<Utc>, op: bool) -> Value {
+fn author_json(name: &str, avatar: Option<i64>, verified: bool, oauth_verified: bool, groups: &[crate::groups::Badge]) -> Value {
+    let badge = groups.iter().find(|group| group.name != crate::groups::BOT_GROUP).cloned();
     json!({
-        "id": id, "anon": anon, "trip": trip, "text": text, "at": ms(at), "op": op,
-        "image": image.map(|id| json!({ "id": id, "src": format!("/api/chat-images/{id}"), "alt": "", "w": w.unwrap_or(0), "h": h.unwrap_or(0) })),
+        "name": name,
+        "avatar": avatar,
+        "verified": verified,
+        "oauth_verified": oauth_verified,
+        "groups": groups,
+        "badge": badge,
     })
+}
+
+fn tombstone_author() -> Value {
+    author_json("deleted", None, false, false, &[])
+}
+
+fn author_on(show: bool, id: Option<Uuid>, authors: &HashMap<Uuid, Value>) -> Option<Value> {
+    if !show {
+        return None;
+    }
+    Some(id.and_then(|id| authors.get(&id).cloned()).unwrap_or_else(tombstone_author))
+}
+
+async fn authors_of(db: &sqlx::PgPool, ids: &[Uuid]) -> Result<HashMap<Uuid, Value>, ApiError> {
+    let mut wanted = ids.to_vec();
+    wanted.sort();
+    wanted.dedup();
+    if wanted.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows: Vec<(Uuid, String, Option<i64>, bool, bool)> = sqlx::query_as(concat!(
+        "SELECT s.id, s.name, (EXTRACT(EPOCH FROM s.avatar_at))::bigint, s.password_hash IS NOT NULL, ",
+        crate::oauth::linked_sql!("s"),
+        " FROM streamers s WHERE s.id = ANY($1)",
+    ))
+    .bind(&wanted)
+    .fetch_all(db)
+    .await?;
+    let names: Vec<String> = rows.iter().filter(|row| row.3).map(|row| row.1.clone()).collect();
+    let badges = crate::groups::badges_by_name(db, &names).await?;
+    let mut out = HashMap::new();
+    for (id, name, avatar, verified, linked) in rows {
+        let groups = badges.get(&name).cloned().into_iter().collect::<Vec<_>>();
+        out.insert(id, author_json(&name, avatar, verified, linked && verified, &groups));
+    }
+    for id in wanted {
+        out.entry(id).or_insert_with(tombstone_author);
+    }
+    Ok(out)
+}
+
+async fn author_now(db: &sqlx::PgPool, show: bool, id: Option<Uuid>) -> Option<Value> {
+    if !show {
+        return None;
+    }
+    let Some(id) = id else { return Some(tombstone_author()) };
+    match authors_of(db, &[id]).await {
+        Ok(map) => Some(map.get(&id).cloned().unwrap_or_else(tombstone_author)),
+        Err(e) => {
+            log::warn!("board author: {e:?}");
+            Some(tombstone_author())
+        }
+    }
+}
+
+struct HeldImage {
+    id: Uuid,
+    w: i32,
+    h: i32,
+}
+
+struct HeldAudio {
+    id: Uuid,
+    duration_ms: i32,
+    peaks: Option<Vec<i16>>,
+}
+
+fn aspect_of(w: i32, h: i32) -> Option<f64> {
+    if w <= 0 || h <= 0 {
+        return None;
+    }
+    Some((w as f64 / h as f64 * 1000.0).round() / 1000.0)
+}
+
+fn image_json(id: Uuid, w: i32, h: i32) -> Value {
+    let mut image = json!({
+        "id": id,
+        "src": format!("/api/chat-images/{id}"),
+        "alt": "",
+    });
+    if let Some(aspect) = aspect_of(w, h) {
+        image["aspect"] = json!(aspect);
+    }
+    image
+}
+
+fn audio_json(audio: &HeldAudio) -> Value {
+    let mut out = json!({
+        "id": audio.id,
+        "src": format!("/api/chat-audio/{}", audio.id),
+        "durationMs": audio.duration_ms.max(0),
+    });
+    if let Some(peaks) = audio.peaks.as_deref().and_then(Peaks::of_kept) {
+        out["peaks"] = serde_json::to_value(&peaks).unwrap_or(Value::Null);
+    }
+    out
+}
+
+fn post_json(id: i64, anon: &str, text: &str, images: &[HeldImage], audio: Option<&HeldAudio>, reply_to: Option<i64>, reply: Option<&Value>, at: DateTime<Utc>, op: bool, author: Option<&Value>) -> Value {
+    let mut post = json!({
+        "id": id, "anon": anon, "text": text, "at": ms(at), "op": op,
+        "images": images.iter().map(|image| image_json(image.id, image.w, image.h)).collect::<Vec<_>>(),
+        "audio": audio.map(audio_json),
+        "replyTo": reply_to,
+        "reply": reply,
+    });
+    if let Some(author) = author {
+        post["author"] = author.clone();
+    }
+    post
+}
+
+struct ReplyTarget {
+    anon: String,
+    text: String,
+    images: i64,
+    audio: bool,
+    show: bool,
+    author_id: Option<Uuid>,
+}
+
+async fn reply_targets(db: &sqlx::PgPool, ids: &[i64]) -> Result<HashMap<i64, ReplyTarget>, ApiError> {
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows: Vec<(i64, String, String, i64, bool, bool, Option<Uuid>)> = sqlx::query_as(
+        "SELECT p.public_id, p.anon, left(p.body, 120),
+                (SELECT count(*) FROM board_post_images i WHERE i.post_id = p.id),
+                p.audio_id IS NOT NULL, p.as_account, p.author_id
+         FROM board_posts p WHERE p.public_id = ANY($1)",
+    )
+    .bind(ids)
+    .fetch_all(db)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| (row.0, ReplyTarget { anon: row.1, text: row.2, images: row.3, audio: row.4, show: row.5, author_id: row.6 }))
+        .collect())
+}
+
+fn reply_json(id: i64, target: &ReplyTarget, authors: &HashMap<Uuid, Value>) -> Value {
+    let mut reply = json!({
+        "id": id,
+        "anon": target.anon,
+        "text": target.text,
+        "images": target.images,
+        "audio": target.audio,
+    });
+    if let Some(author) = author_on(target.show, target.author_id, authors) {
+        reply["author"] = author;
+    }
+    reply
+}
+
+async fn reply_of(db: &sqlx::PgPool, id: Option<i64>) -> Result<Option<Value>, ApiError> {
+    let Some(id) = id else { return Ok(None) };
+    let targets = reply_targets(db, &[id]).await?;
+    let Some(target) = targets.get(&id) else { return Ok(None) };
+    let ids: Vec<Uuid> = target.show.then_some(target.author_id).flatten().into_iter().collect();
+    let authors = authors_of(db, &ids).await?;
+    Ok(Some(reply_json(id, target, &authors)))
+}
+
+async fn pictures_of(db: &sqlx::PgPool, posts: &[Uuid]) -> Result<HashMap<Uuid, Vec<HeldImage>>, ApiError> {
+    let rows: Vec<(Uuid, Uuid, Option<i32>, Option<i32>)> = sqlx::query_as(
+        "SELECT i.post_id, i.image_id, c.width, c.height
+         FROM board_post_images i JOIN chat_images c ON c.id = i.image_id
+         WHERE i.post_id = ANY($1)
+         ORDER BY i.position",
+    )
+    .bind(posts)
+    .fetch_all(db)
+    .await?;
+    let mut map: HashMap<Uuid, Vec<HeldImage>> = HashMap::new();
+    for (post, id, w, h) in rows {
+        map.entry(post).or_default().push(HeldImage { id, w: w.unwrap_or(0), h: h.unwrap_or(0) });
+    }
+    Ok(map)
+}
+
+async fn voices_of(db: &sqlx::PgPool, posts: &[Uuid]) -> Result<HashMap<Uuid, HeldAudio>, ApiError> {
+    let rows: Vec<(Uuid, Uuid, i32, Option<Vec<i16>>)> = sqlx::query_as(
+        "SELECT p.id, a.id, a.duration_ms, a.peaks FROM board_posts p JOIN chat_audio a ON a.id = p.audio_id WHERE p.id = ANY($1)",
+    )
+    .bind(posts)
+    .fetch_all(db)
+    .await?;
+    Ok(rows.into_iter().map(|(post, id, duration_ms, peaks)| (post, HeldAudio { id, duration_ms, peaks })).collect())
 }
 
 async fn links_of(s: &AppState, ids: &[Uuid]) -> Result<(HashMap<Uuid, Vec<Value>>, HashMap<Uuid, Vec<Value>>), ApiError> {
@@ -598,8 +810,12 @@ struct WriteBody {
     subject: Option<String>,
     text: Option<String>,
     image_id: Option<String>,
-    #[serde(default, alias = "tripcode")]
-    trip: Option<String>,
+    #[serde(default)]
+    image_ids: Vec<String>,
+    audio_id: Option<String>,
+    reply_to: Option<i64>,
+    #[serde(default)]
+    as_account: bool,
     continues: Option<String>,
     #[serde(default, alias = "turnstile_token", alias = "turnstile")]
     turnstile_token: Option<String>,
@@ -607,6 +823,7 @@ struct WriteBody {
 
 async fn open_thread(State(s): State<AppState>, headers: HeaderMap, Path(slug): Path<String>, Me(me): Me, Json(body): Json<WriteBody>) -> Result<Response, ApiError> {
     on(&s)?;
+    let show = shown_account(body.as_account, me.is_some()).map_err(|status| coded(status, "log in", "login_required"))?;
     let ip = auth::client_ip(&headers);
     if me.is_none() {
         gate_out(&s, &headers, &ip, body.turnstile_token.as_deref()).await?;
@@ -617,11 +834,14 @@ async fn open_thread(State(s): State<AppState>, headers: HeaderMap, Path(slug): 
     if subject.is_empty() || subject.chars().count() > SUBJECT_MAX {
         return Err(coded(StatusCode::BAD_REQUEST, "bad subject", "bad_subject"));
     }
-    let image = body.image_id.as_deref().and_then(|id| Uuid::parse_str(id).ok()).ok_or_else(|| coded(StatusCode::BAD_REQUEST, "image required", "image_required"))?;
+    let images = chosen_images(body.image_id, body.image_ids)?;
+    if images.is_empty() {
+        return Err(coded(StatusCode::BAD_REQUEST, "image required", "image_required"));
+    }
+    let audio = chosen_audio(body.audio_id)?;
     let text = body.text.unwrap_or_default();
     let board = load_board(&s, &slug, false).await?;
     text_ok(&text, board.1.9, true)?;
-    let trip = trip_of(body.trip.as_deref())?;
     if board_flag(&s, board.0, "site_mods_only").await? && !crate::debug::is_admin(&s, &headers).await? {
         return Err(coded(StatusCode::FORBIDDEN, "mods only", "mods_only"));
     }
@@ -635,40 +855,33 @@ async fn open_thread(State(s): State<AppState>, headers: HeaderMap, Path(slug): 
     let net = crate::guests::net_hash(&s.db, &ip).await?;
     let mut tx = s.db.begin().await?;
     sqlx::query("SELECT id FROM boards WHERE id = $1 FOR UPDATE").bind(board.0).execute(&mut *tx).await?;
-    let image_size = claim_image(&mut tx, image, &slug, &poster.hash).await?;
+    let held = claim_images(&mut tx, &images, &slug, &poster.hash).await?;
+    let voice = match audio {
+        Some(id) => Some(claim_audio(&mut tx, id, &slug, &poster.hash).await?),
+        None => None,
+    };
     let (bump_limit, auto_archive): (i32, bool) = sqlx::query_as("SELECT bump_limit, auto_archive FROM boards WHERE id = $1").bind(board.0).fetch_one(&mut *tx).await?;
-    let (thread_id, thread_slug) = insert_thread(&mut tx, board.0, subject, poster.account, &poster.hash, bump_limit, auto_archive, &excerpt_of(&text), image).await?;
+    let (thread_id, thread_slug) = insert_thread(&mut tx, board.0, subject, poster.account, &poster.hash, bump_limit, auto_archive, &excerpt_of(&text), held[0].id, held.len() as i32).await?;
     let anon = ensure_anon(&mut tx, thread_id, &poster.hash).await?;
-    let public_id: i64 = sqlx::query_scalar(
-        "INSERT INTO board_posts (thread_id, author_id, poster_hash, anon, is_op, body, trip, image_id, net_hash)
-         VALUES ($1, $2, $3, $4, true, $5, $6, $7, $8) RETURNING public_id",
-    )
-    .bind(thread_id)
-    .bind(poster.account)
-    .bind(&poster.hash)
-    .bind(&anon)
-    .bind(&text)
-    .bind(&trip)
-    .bind(image)
-    .bind(&net)
-    .fetch_one(&mut *tx)
-    .await?;
+    let public_id = save_post(&mut tx, thread_id, poster.account, &poster.hash, &anon, true, &text, &net, show, &held, voice.as_ref(), None).await?.public_id;
     sqlx::query("UPDATE board_threads SET last_public_id = $2 WHERE id = $1").bind(thread_id).bind(public_id).execute(&mut *tx).await?;
     if let Some(continues) = body.continues.as_deref() {
         link_parent(&mut tx, &slug, continues, thread_id).await?;
     }
     prune(&mut tx, board.0).await?;
     tx.commit().await?;
-    let post = post_json(public_id, &anon, trip.as_deref(), &text, Some(image), Some(image_size.0), Some(image_size.1), Utc::now(), true);
-    let made = json!({ "thread": { "slug": thread_slug, "subject": subject, "posts": [post] }, "post": post });
+    let author = author_now(&s.db, show, poster.account).await;
+    let post = post_json(public_id, &anon, &text, &held, voice.as_ref(), None, None, Utc::now(), true, author.as_ref());
+    let made = json!({ "thread": { "slug": thread_slug, "subject": subject, "posts": [post.clone()] }, "post": post.clone() });
     idem_store(&s, &poster.hash, "thread", idem.as_deref(), &made).await;
-    publish(&s, "board_feed", &slug, &thread_slug, feed_event(public_id, &slug, &thread_slug, subject, "thread", &text, None, Some(image), image_size, false, false)).await;
+    publish(&s, "board_feed", &slug, &thread_slug, feed_event(public_id, &slug, &thread_slug, subject, "thread", &text, &held, voice.as_ref(), None, None, false, false, author.as_ref())).await;
     publish(&s, "board_post", &slug, &thread_slug, json!({ "board": slug, "slug": thread_slug, "post": post, "closed": false, "sunk": false })).await;
     Ok(private_json(StatusCode::CREATED, made, poster.set_cookie))
 }
 
 async fn reply(State(s): State<AppState>, headers: HeaderMap, Path((slug, thread)): Path<(String, String)>, Me(me): Me, Json(body): Json<WriteBody>) -> Result<Response, ApiError> {
     on(&s)?;
+    let show = shown_account(body.as_account, me.is_some()).map_err(|status| coded(status, "log in", "login_required"))?;
     let ip = auth::client_ip(&headers);
     if me.is_none() {
         gate_out(&s, &headers, &ip, body.turnstile_token.as_deref()).await?;
@@ -679,9 +892,17 @@ async fn reply(State(s): State<AppState>, headers: HeaderMap, Path((slug, thread
         return Err(coded(StatusCode::CONFLICT, "comments closed", "comments_closed"));
     }
     let text = body.text.unwrap_or_default();
-    let image = body.image_id.as_deref().and_then(|id| Uuid::parse_str(id).ok());
-    text_ok(&text, found.post_max, image.is_some())?;
-    let trip = trip_of(body.trip.as_deref())?;
+    let images = chosen_images(body.image_id, body.image_ids)?;
+    let audio = chosen_audio(body.audio_id)?;
+    let reply_to = match body.reply_to {
+        Some(id) if id > 0 => {
+            let hit: Option<i64> = sqlx::query_scalar("SELECT public_id FROM board_posts WHERE thread_id = $1 AND public_id = $2").bind(found.id).bind(id).fetch_optional(&s.db).await?;
+            Some(hit.ok_or_else(|| coded(StatusCode::BAD_REQUEST, "no such post", "reply_missing"))?)
+        }
+        Some(_) => return Err(coded(StatusCode::BAD_REQUEST, "no such post", "reply_missing")),
+        None => None,
+    };
+    text_ok(&text, found.post_max, !images.is_empty() || audio.is_some())?;
     let idem = idem_header(&headers)?;
     if let Some(hit) = idem_hit(&s, &poster.hash, "reply", idem.as_deref()).await? {
         return Ok(private_json(StatusCode::CREATED, hit, poster.set_cookie));
@@ -698,29 +919,23 @@ async fn reply(State(s): State<AppState>, headers: HeaderMap, Path((slug, thread
     if open.is_none_or(|(archived, locked)| archived.is_some() || locked.is_some()) {
         return Err(coded(StatusCode::CONFLICT, "comments closed", "comments_closed"));
     }
-    let size = match image {
-        Some(id) => Some(claim_image(&mut tx, id, &slug, &poster.hash).await?),
+    let held = claim_images(&mut tx, &images, &slug, &poster.hash).await?;
+    let voice = match audio {
+        Some(id) => Some(claim_audio(&mut tx, id, &slug, &poster.hash).await?),
         None => None,
     };
     let anon = ensure_anon(&mut tx, found.id, &poster.hash).await?;
-    let public_id: i64 = sqlx::query_scalar(
-        "INSERT INTO board_posts (thread_id, author_id, poster_hash, anon, is_op, body, trip, image_id, net_hash)
-         VALUES ($1, $2, $3, $4, false, $5, $6, $7, $8) RETURNING public_id",
-    )
-    .bind(found.id)
-    .bind(poster.account)
-    .bind(&poster.hash)
-    .bind(&anon)
-    .bind(&text)
-    .bind(&trip)
-    .bind(image)
-    .bind(&net)
-    .fetch_one(&mut *tx)
-    .await?;
+    if let Some(id) = reply_to {
+        let still: Option<i64> = sqlx::query_scalar("SELECT public_id FROM board_posts WHERE thread_id = $1 AND public_id = $2").bind(found.id).bind(id).fetch_optional(&mut *tx).await?;
+        if still.is_none() {
+            return Err(coded(StatusCode::BAD_REQUEST, "no such post", "reply_missing"));
+        }
+    }
+    let public_id = save_post(&mut tx, found.id, poster.account, &poster.hash, &anon, false, &text, &net, show, &held, voice.as_ref(), reply_to).await?.public_id;
     let bumped: (bool, bool) = sqlx::query_as(
         "UPDATE board_threads SET
             reply_count = reply_count + 1,
-            image_count = image_count + CASE WHEN $2::uuid IS NULL THEN 0 ELSE 1 END,
+            image_count = image_count + $2,
             bump_count = CASE WHEN sunk OR bump_count >= bump_limit THEN bump_count ELSE bump_count + 1 END,
             bumped_at = CASE WHEN sunk OR bump_count >= bump_limit THEN bumped_at ELSE clock_timestamp() END,
             sunk = CASE WHEN NOT auto_archive AND bump_count + 1 >= bump_limit THEN true ELSE sunk END,
@@ -731,16 +946,17 @@ async fn reply(State(s): State<AppState>, headers: HeaderMap, Path((slug, thread
          RETURNING (archived_at IS NOT NULL), sunk",
     )
     .bind(found.id)
-    .bind(image)
+    .bind(held.len() as i32)
     .bind(public_id)
     .fetch_one(&mut *tx)
     .await?;
     tx.commit().await?;
-    let post = post_json(public_id, &anon, trip.as_deref(), &text, image, size.map(|s| s.0), size.map(|s| s.1), Utc::now(), false);
-    let quote = first_quote(&s, found.id, &text).await?;
-    let made = json!({ "post": post, "closed": bumped.0, "sunk": bumped.1 });
+    let author = author_now(&s.db, show, poster.account).await;
+    let reply = reply_of(&s.db, reply_to).await?;
+    let post = post_json(public_id, &anon, &text, &held, voice.as_ref(), reply_to, reply.as_ref(), Utc::now(), false, author.as_ref());
+    let made = json!({ "post": post.clone(), "closed": bumped.0, "sunk": bumped.1 });
     idem_store(&s, &poster.hash, "reply", idem.as_deref(), &made).await;
-    publish(&s, "board_feed", &slug, &thread, feed_event(public_id, &slug, &thread, &found.subject, "reply", &text, quote.as_deref(), image, size.unwrap_or((0, 0)), bumped.0, bumped.1)).await;
+    publish(&s, "board_feed", &slug, &thread, feed_event(public_id, &slug, &thread, &found.subject, "reply", &text, &held, voice.as_ref(), reply_to, reply.as_ref(), bumped.0, bumped.1, author.as_ref())).await;
     publish(&s, "board_post", &slug, &thread, json!({ "board": slug, "slug": thread, "post": post, "closed": bumped.0, "sunk": bumped.1 })).await;
     if bumped.0 || bumped.1 {
         publish(&s, "board_thread_state", &slug, &thread, json!({ "board": slug, "slug": thread, "archived": bumped.0, "closed": bumped.0, "sunk": bumped.1, "sticky": found.sticky })).await;
@@ -748,14 +964,20 @@ async fn reply(State(s): State<AppState>, headers: HeaderMap, Path((slug, thread
     Ok(private_json(StatusCode::CREATED, made, poster.set_cookie))
 }
 
-fn feed_event(id: i64, board: &str, slug: &str, subject: &str, kind: &str, text: &str, quote: Option<&str>, image: Option<Uuid>, size: (i32, i32), closed: bool, sunk: bool) -> Value {
+fn feed_event(id: i64, board: &str, slug: &str, subject: &str, kind: &str, text: &str, images: &[HeldImage], audio: Option<&HeldAudio>, reply_to: Option<i64>, reply: Option<&Value>, closed: bool, sunk: bool, author: Option<&Value>) -> Value {
     let text: String = text.chars().take(280).collect();
-    json!({
+    let mut event = json!({
         "postId": id, "board": board, "slug": slug, "subject": subject, "kind": kind, "text": text,
-        "quote": quote.map(|q| q.chars().take(80).collect::<String>()),
-        "image": image.map(|id| json!({ "id": id, "src": format!("/api/chat-images/{id}"), "w": size.0, "h": size.1 })),
+        "images": images.iter().map(|image| image_json(image.id, image.w, image.h)).collect::<Vec<_>>(),
+        "audio": audio.map(audio_json),
+        "replyTo": reply_to,
+        "reply": reply,
         "at": Utc::now().timestamp_millis(), "closed": closed, "sunk": sunk,
-    })
+    });
+    if let Some(author) = author {
+        event["author"] = author.clone();
+    }
+    event
 }
 
 async fn claim_image(tx: &mut Transaction<'_, Postgres>, id: Uuid, room: &str, hash: &[u8]) -> Result<(i32, i32), ApiError> {
@@ -786,6 +1008,98 @@ async fn claim_image(tx: &mut Transaction<'_, Postgres>, id: Uuid, room: &str, h
         return Err(coded(StatusCode::CONFLICT, "image already used", "image_used"));
     }
     Ok((w.unwrap_or(0), h.unwrap_or(0)))
+}
+
+async fn claim_images(tx: &mut Transaction<'_, Postgres>, ids: &[Uuid], room: &str, hash: &[u8]) -> Result<Vec<HeldImage>, ApiError> {
+    let mut out = Vec::with_capacity(ids.len());
+    for id in ids {
+        let (w, h) = claim_image(tx, *id, room, hash).await?;
+        out.push(HeldImage { id: *id, w, h });
+    }
+    Ok(out)
+}
+
+async fn claim_audio(tx: &mut Transaction<'_, Postgres>, id: Uuid, room: &str, hash: &[u8]) -> Result<HeldAudio, ApiError> {
+    let row: Option<(Option<String>, Option<String>, Option<Vec<u8>>, Option<DateTime<Utc>>, i32, Option<Vec<i16>>)> = sqlx::query_as(
+        "SELECT posted_kind, intended_kind, claim_poster_hash, claim_expires_at, duration_ms, peaks FROM chat_audio WHERE id = $1 FOR UPDATE",
+    )
+    .bind(id)
+    .fetch_optional(&mut **tx)
+    .await?;
+    let Some((posted, intended, claim, exp, duration_ms, peaks)) = row else { return Err(coded(StatusCode::NOT_FOUND, "no such voice", "audio_missing")) };
+    if claim.as_deref() != Some(hash) {
+        return Err(coded(StatusCode::FORBIDDEN, "not your voice", "audio_not_yours"));
+    }
+    if intended.as_deref() != Some("board") || posted.is_some() || exp.is_none_or(|t| t <= Utc::now()) {
+        return Err(coded(StatusCode::CONFLICT, "voice already used", "audio_used"));
+    }
+    let n = sqlx::query(
+        "UPDATE chat_audio SET posted_kind = 'stream', posted_room = $2, posted_at = now()
+         WHERE id = $1 AND posted_kind IS NULL AND intended_kind = 'board' AND claim_poster_hash = $3 AND claim_expires_at > now()",
+    )
+    .bind(id)
+    .bind(room)
+    .bind(hash)
+    .execute(&mut **tx)
+    .await?
+    .rows_affected();
+    if n != 1 {
+        return Err(coded(StatusCode::CONFLICT, "voice already used", "audio_used"));
+    }
+    Ok(HeldAudio { id, duration_ms, peaks })
+}
+
+struct SavedPost {
+    public_id: i64,
+}
+
+async fn save_post(tx: &mut Transaction<'_, Postgres>, thread: Uuid, author: Option<Uuid>, poster: &[u8], anon: &str, op: bool, text: &str, net: &Option<String>, show: bool, images: &[HeldImage], audio: Option<&HeldAudio>, reply_to: Option<i64>) -> Result<SavedPost, ApiError> {
+    let row: (Uuid, i64) = sqlx::query_as(
+        "INSERT INTO board_posts (thread_id, author_id, poster_hash, anon, is_op, body, image_id, audio_id, net_hash, as_account, reply_to)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id, public_id",
+    )
+    .bind(thread)
+    .bind(author)
+    .bind(poster)
+    .bind(anon)
+    .bind(op)
+    .bind(text)
+    .bind(images.first().map(|image| image.id))
+    .bind(audio.map(|audio| audio.id))
+    .bind(net)
+    .bind(show)
+    .bind(reply_to)
+    .fetch_one(&mut **tx)
+    .await?;
+    for (position, image) in images.iter().enumerate() {
+        sqlx::query("INSERT INTO board_post_images (post_id, image_id, position) VALUES ($1, $2, $3)")
+            .bind(row.0)
+            .bind(image.id)
+            .bind(position as i16)
+            .execute(&mut **tx)
+            .await?;
+    }
+    Ok(SavedPost { public_id: row.1 })
+}
+
+fn chosen_images(one: Option<String>, many: Vec<String>) -> Result<Vec<Uuid>, ApiError> {
+    let raw = if many.is_empty() { one.into_iter().collect::<Vec<_>>() } else { many };
+    if raw.len() > chat::MAX_IMAGES {
+        return Err(coded(StatusCode::BAD_REQUEST, "too many images", "too_many_images"));
+    }
+    let mut out = Vec::new();
+    for raw in raw {
+        let Ok(id) = Uuid::parse_str(raw.trim()) else { return Err(coded(StatusCode::BAD_REQUEST, "bad image", "bad_image")) };
+        if !out.contains(&id) {
+            out.push(id);
+        }
+    }
+    Ok(out)
+}
+
+fn chosen_audio(raw: Option<String>) -> Result<Option<Uuid>, ApiError> {
+    let Some(raw) = raw.map(|raw| raw.trim().to_owned()).filter(|raw| !raw.is_empty()) else { return Ok(None) };
+    Uuid::parse_str(&raw).map(Some).map_err(|_| coded(StatusCode::BAD_REQUEST, "bad voice", "bad_audio"))
 }
 
 async fn ensure_anon(tx: &mut Transaction<'_, Postgres>, thread: Uuid, hash: &[u8]) -> Result<String, ApiError> {
@@ -891,12 +1205,12 @@ pub(crate) fn thread_slug(subject: &str) -> String {
     format!("{}-{}", slugify(subject), slug_suffix())
 }
 
-async fn insert_thread(tx: &mut Transaction<'_, Postgres>, board: Uuid, subject: &str, author: Option<Uuid>, poster: &[u8], bump_limit: i32, auto_archive: bool, excerpt: &str, image: Uuid) -> Result<(Uuid, String), ApiError> {
+async fn insert_thread(tx: &mut Transaction<'_, Postgres>, board: Uuid, subject: &str, author: Option<Uuid>, poster: &[u8], bump_limit: i32, auto_archive: bool, excerpt: &str, image: Uuid, images: i32) -> Result<(Uuid, String), ApiError> {
     for _ in 0..SLUG_TRIES {
         let thread_slug = thread_slug(subject);
         let inserted: Option<Uuid> = sqlx::query_scalar(
             "INSERT INTO board_threads (board_id, slug, subject, author_id, poster_hash, bump_limit, auto_archive, op_excerpt, thumb_image_id, image_count)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 1)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
              ON CONFLICT (board_id, slug) DO NOTHING
              RETURNING id",
         )
@@ -909,6 +1223,7 @@ async fn insert_thread(tx: &mut Transaction<'_, Postgres>, board: Uuid, subject:
         .bind(auto_archive)
         .bind(excerpt)
         .bind(image)
+        .bind(images)
         .fetch_optional(&mut **tx)
         .await?;
         if let Some(id) = inserted {
@@ -916,34 +1231,6 @@ async fn insert_thread(tx: &mut Transaction<'_, Postgres>, board: Uuid, subject:
         }
     }
     Err(coded(StatusCode::CONFLICT, "could not open", "slug_collision"))
-}
-
-pub(crate) fn quotes_in(body: &str) -> Vec<i64> {
-    let mut out = Vec::new();
-    let bytes = body.as_bytes();
-    let mut i = 0;
-    while i + 2 < bytes.len() {
-        if bytes[i] == b'>' && bytes[i + 1] == b'>' && bytes[i + 2].is_ascii_digit() {
-            let start = i + 2;
-            let mut end = start;
-            while end < bytes.len() && bytes[end].is_ascii_digit() {
-                end += 1;
-            }
-            if let Ok(n) = body[start..end].parse::<i64>() {
-                out.push(n);
-            }
-            i = end;
-        } else {
-            i += 1;
-        }
-    }
-    out
-}
-
-async fn first_quote(s: &AppState, thread: Uuid, body: &str) -> Result<Option<String>, ApiError> {
-    let Some(id) = quotes_in(body).into_iter().next() else { return Ok(None) };
-    let row: Option<String> = sqlx::query_scalar("SELECT left(body, 80) FROM board_posts WHERE thread_id = $1 AND public_id = $2").bind(thread).bind(id).fetch_optional(&s.db).await?;
-    Ok(row)
 }
 
 fn idem_header(headers: &HeaderMap) -> Result<Option<String>, ApiError> {
@@ -1038,20 +1325,78 @@ async fn upload_image(State(s): State<AppState>, headers: HeaderMap, Me(me): Me,
         return Err(e.into());
     }
     moderate::set_key(&s.db, passed.row, &key).await;
-    let (w, h) = size.unwrap_or((0, 0));
-    Ok(private_json(StatusCode::CREATED, json!({ "id": id, "w": w, "h": h }), poster.set_cookie))
+    let mut body = json!({ "id": id });
+    if let Some((w, h)) = size {
+        if let Some(aspect) = aspect_of(w as i32, h as i32) {
+            body["aspect"] = json!(aspect);
+        }
+    }
+    Ok(private_json(StatusCode::CREATED, body, poster.set_cookie))
+}
+
+async fn upload_audio(State(s): State<AppState>, headers: HeaderMap, Me(me): Me, req: Request) -> Result<Response, ApiError> {
+    on(&s)?;
+    let peaks = chat_audio::peaks_of(req.uri().query()).map_err(|_| coded(StatusCode::BAD_REQUEST, "bad waveform", "bad_peaks"))?;
+    let ip = auth::client_ip(&headers);
+    let token = headers.get("x-turnstile-token").and_then(|v| v.to_str().ok()).map(str::to_owned);
+    if me.is_none() {
+        gate_out(&s, &headers, &ip, token.as_deref()).await?;
+    }
+    let poster = poster_from(&headers, me.as_ref(), true)?.ok_or_else(|| coded(StatusCode::SERVICE_UNAVAILABLE, "boards keys missing", "boards_unconfigured"))?;
+    let body: Result<Bytes, BytesRejection> = Bytes::from_request(req, &s).await;
+    let body = match body {
+        Ok(body) => body,
+        Err(BytesRejection::FailedToBufferBody(FailedToBufferBody::LengthLimitError(_))) => return Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "voice message too big. 2 mb at most")),
+        Err(_) => return Err(coded(StatusCode::BAD_REQUEST, "bad body", "bad_body")),
+    };
+    banned(&s, poster.account, &poster.hash, &ip).await?;
+    auth::limit(&s, &format!("rl:board:audio:who:{}", hex_of(&poster.hash)), 600, 10, "slow down").await?;
+    auth::limit(&s, &format!("rl:board:audio:ip:{ip}"), 600, 10, "slow down").await?;
+    let ready = chat_audio::ingest(&s, "board", None, body).await?;
+    let mut raw = [0u8; 16];
+    OsRng.fill_bytes(&mut raw);
+    raw[6] = (raw[6] & 0x0f) | 0x40;
+    raw[8] = (raw[8] & 0x3f) | 0x80;
+    let id = Uuid::from_bytes(raw);
+    let key = chat_audio::key_of(id, ready.mime);
+    s3::put(&s.s3, &key, &ready.audio, ready.mime).await.map_err(|_| ApiError::new(StatusCode::BAD_GATEWAY, "could not save the voice message"))?;
+    let net = crate::guests::net_hash(&s.db, &ip).await?;
+    let saved = sqlx::query(
+        "INSERT INTO chat_audio (id, mime, bytes, duration_ms, created_by, sha256, peaks, intended_kind, claim_poster_hash, claim_net_hash, claim_expires_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, 'board', $8, $9, now() + make_interval(mins => $10))",
+    )
+    .bind(id)
+    .bind(ready.mime)
+    .bind(ready.audio.len() as i32)
+    .bind(ready.duration_ms as i32)
+    .bind(poster.account)
+    .bind(media::sha256_hex(&ready.audio))
+    .bind(peaks.as_ref().map(Peaks::kept))
+    .bind(&poster.hash)
+    .bind(&net)
+    .bind(CLAIM_MINUTES)
+    .execute(&s.db)
+    .await;
+    if let Err(e) = saved {
+        let _ = s3::delete(&s.s3, &key).await;
+        return Err(e.into());
+    }
+    let mut out = json!({ "id": id, "durationMs": ready.duration_ms });
+    if let Some(peaks) = peaks {
+        out["peaks"] = serde_json::to_value(&peaks).unwrap_or(Value::Null);
+    }
+    Ok(private_json(StatusCode::CREATED, out, poster.set_cookie))
 }
 
 async fn feed(State(s): State<AppState>, Query(q): Query<ListQuery>) -> Result<Response, ApiError> {
     on(&s)?;
     let limit = clamp(q.limit, FEED_DEFAULT, 50);
-    let rows: Vec<(i64, String, String, String, String, bool, Option<Uuid>, Option<i32>, Option<i32>, DateTime<Utc>, bool, bool, Uuid, String)> = sqlx::query_as(
-        "SELECT p.public_id, b.slug, t.slug, t.subject, p.body, p.is_op, p.image_id, i.width, i.height, p.created_at,
-                (t.archived_at IS NOT NULL OR t.locked_at IS NOT NULL), t.sunk, p.thread_id, p.anon
+    let rows: Vec<(i64, String, String, String, String, bool, DateTime<Utc>, bool, bool, Uuid, String, bool, Option<Uuid>, Uuid, Option<i64>)> = sqlx::query_as(
+        "SELECT p.public_id, b.slug, t.slug, t.subject, p.body, p.is_op, p.created_at,
+                (t.archived_at IS NOT NULL OR t.locked_at IS NOT NULL), t.sunk, p.thread_id, p.anon, p.as_account, p.author_id, p.id, p.reply_to
          FROM board_posts p
          JOIN board_threads t ON t.id = p.thread_id
          JOIN boards b ON b.id = t.board_id
-         LEFT JOIN chat_images i ON i.id = p.image_id
          WHERE b.archived_at IS NULL AND t.archived_at IS NULL
            AND ($1::bigint IS NULL OR p.public_id < $1)
            AND ($2::text IS NULL OR b.slug = $2)
@@ -1063,16 +1408,32 @@ async fn feed(State(s): State<AppState>, Query(q): Query<ListQuery>) -> Result<R
     .bind(limit)
     .fetch_all(&s.db)
     .await?;
+    let post_ids: Vec<Uuid> = rows.iter().map(|row| row.13).collect();
+    let pictures = pictures_of(&s.db, &post_ids).await?;
+    let voices = voices_of(&s.db, &post_ids).await?;
+    let reply_ids: Vec<i64> = rows.iter().filter_map(|row| row.14).collect();
+    let targets = reply_targets(&s.db, &reply_ids).await?;
+    let mut ids: Vec<Uuid> = rows.iter().filter(|row| row.11).filter_map(|row| row.12).collect();
+    ids.extend(targets.values().filter(|target| target.show).filter_map(|target| target.author_id));
+    let authors = authors_of(&s.db, &ids).await?;
     let mut posts = Vec::new();
     for row in &rows {
-        let quote = first_quote(&s, row.12, &row.4).await?;
         let text: String = row.4.chars().take(280).collect();
-        posts.push(json!({
-            "postId": row.0, "board": row.1, "slug": row.2, "subject": row.3, "anon": row.13,
-            "kind": if row.5 { "thread" } else { "reply" }, "text": text, "quote": quote,
-            "image": row.6.map(|id| json!({ "id": id, "src": format!("/api/chat-images/{id}"), "w": row.7.unwrap_or(0), "h": row.8.unwrap_or(0) })),
-            "at": ms(row.9), "closed": row.10, "sunk": row.11,
-        }));
+        let author = author_on(row.11, row.12, &authors);
+        let images = pictures.get(&row.13).map(Vec::as_slice).unwrap_or(&[]);
+        let reply = row.14.and_then(|id| targets.get(&id).map(|target| reply_json(id, target, &authors)));
+        let mut item = json!({
+            "postId": row.0, "board": row.1, "slug": row.2, "subject": row.3, "anon": row.10,
+            "kind": if row.5 { "thread" } else { "reply" }, "text": text,
+            "images": images.iter().map(|image| image_json(image.id, image.w, image.h)).collect::<Vec<_>>(),
+            "audio": voices.get(&row.13).map(audio_json),
+            "replyTo": row.14, "reply": reply,
+            "at": ms(row.6), "closed": row.7, "sunk": row.8,
+        });
+        if let Some(author) = author {
+            item["author"] = author;
+        }
+        posts.push(item);
     }
     let next = posts.last().and_then(|p| p.get("postId")).cloned();
     let next = if (rows.len() as i64) == limit { next.unwrap_or(Value::Null) } else { Value::Null };
@@ -1460,8 +1821,8 @@ fn audit(action: &str, actor: &str, detail: &str) {
 
 async fn inspect_post(State(s): State<AppState>, headers: HeaderMap, Path((slug, thread, post_id)): Path<(String, String, i64)>) -> Result<Response, ApiError> {
     let actor = actor(&s, &headers).await?;
-    let row: Option<(i64, Uuid, String, Option<Uuid>, Option<String>, Vec<u8>, Option<String>, Option<Uuid>, String, DateTime<Utc>)> = sqlx::query_as(
-        "SELECT p.public_id, p.thread_id, p.anon, p.author_id, s.name, p.poster_hash, p.net_hash, p.image_id, p.body, p.created_at
+    let row: Option<(i64, Uuid, String, Option<Uuid>, Option<String>, Vec<u8>, Option<String>, Uuid, String, DateTime<Utc>, bool, Option<Uuid>, Option<i64>)> = sqlx::query_as(
+        "SELECT p.public_id, p.thread_id, p.anon, p.author_id, s.name, p.poster_hash, p.net_hash, p.id, p.body, p.created_at, p.as_account, p.audio_id, p.reply_to
          FROM board_posts p
          JOIN board_threads t ON t.id = p.thread_id
          JOIN boards b ON b.id = t.board_id
@@ -1474,15 +1835,16 @@ async fn inspect_post(State(s): State<AppState>, headers: HeaderMap, Path((slug,
     .fetch_optional(&s.db)
     .await?;
     let Some(row) = row else { return Err(coded(StatusCode::NOT_FOUND, "no such post", "not_found")) };
+    let image_ids: Vec<Uuid> = sqlx::query_scalar("SELECT image_id FROM board_post_images WHERE post_id = $1 ORDER BY position").bind(row.7).fetch_all(&s.db).await?;
     audit("post.inspect", &actor, &format!("post={post_id}"));
     Ok(private_json(
         StatusCode::OK,
         json!({
-            "postId": row.0, "threadId": row.1, "anon": row.2,
+            "postId": row.0, "threadId": row.1, "anon": row.2, "asAccount": row.10,
             "author": row.3.map(|id| json!({ "id": id, "name": row.4 })),
             "posterHashPrefix": hex_of(&row.5).chars().take(8).collect::<String>(),
             "netHashPrefix": row.6.map(|n| n.chars().take(8).collect::<String>()),
-            "imageId": row.7, "text": row.8, "createdAt": ms(row.9),
+            "imageIds": image_ids, "audioId": row.11, "replyTo": row.12, "text": row.8, "createdAt": ms(row.9),
         }),
         None,
     ))
@@ -1491,32 +1853,52 @@ async fn inspect_post(State(s): State<AppState>, headers: HeaderMap, Path((slug,
 async fn delete_post(State(s): State<AppState>, headers: HeaderMap, Path((slug, thread, post_id)): Path<(String, String, i64)>) -> Result<Response, ApiError> {
     let actor = actor(&s, &headers).await?;
     let found = find_thread(&s, &slug, &thread).await?;
-    let row: Option<(bool, Option<Uuid>, String)> = sqlx::query_as(
-        "SELECT p.is_op, p.image_id, COALESCE(i.mime, 'image/webp') FROM board_posts p LEFT JOIN chat_images i ON i.id = p.image_id WHERE p.thread_id = $1 AND p.public_id = $2",
-    )
-    .bind(found.id)
-    .bind(post_id)
-    .fetch_optional(&s.db)
-    .await?;
-    let Some((is_op, image, mime)) = row else { return Err(coded(StatusCode::NOT_FOUND, "no such post", "not_found")) };
+    let row: Option<(bool, Uuid, Option<Uuid>)> = sqlx::query_as("SELECT is_op, id, audio_id FROM board_posts WHERE thread_id = $1 AND public_id = $2").bind(found.id).bind(post_id).fetch_optional(&s.db).await?;
+    let Some((is_op, post, audio)) = row else { return Err(coded(StatusCode::NOT_FOUND, "no such post", "not_found")) };
     if is_op {
         return Err(coded(StatusCode::CONFLICT, "delete the thread", "cannot_delete_op"));
     }
+    let images: Vec<(Uuid, String)> = sqlx::query_as(
+        "SELECT c.id, c.mime FROM board_post_images i JOIN chat_images c ON c.id = i.image_id WHERE i.post_id = $1 ORDER BY i.position",
+    )
+    .bind(post)
+    .fetch_all(&s.db)
+    .await?;
+    let audio_mime: Option<String> = match audio {
+        Some(id) => sqlx::query_scalar("SELECT mime FROM chat_audio WHERE id = $1").bind(id).fetch_optional(&s.db).await?,
+        None => None,
+    };
+    let image_ids: Vec<Uuid> = images.iter().map(|(id, _)| *id).collect();
     let mut tx = s.db.begin().await?;
-    sqlx::query("INSERT INTO board_post_removals (public_id, thread_id, image_id, actor) VALUES ($1, $2, $3, $4)").bind(post_id).bind(found.id).bind(image).bind(&actor).execute(&mut *tx).await?;
-    sqlx::query("UPDATE board_threads SET reply_count = GREATEST(reply_count - 1, 0), image_count = GREATEST(image_count - CASE WHEN $2::uuid IS NULL THEN 0 ELSE 1 END, 0) WHERE id = $1")
+    sqlx::query("INSERT INTO board_post_removals (public_id, thread_id, image_id, audio_id, actor) VALUES ($1, $2, $3, $4, $5)")
+        .bind(post_id)
         .bind(found.id)
-        .bind(image)
+        .bind(image_ids.first().copied())
+        .bind(audio)
+        .bind(&actor)
         .execute(&mut *tx)
         .await?;
+    sqlx::query("UPDATE board_threads SET reply_count = GREATEST(reply_count - 1, 0), image_count = GREATEST(image_count - $2, 0) WHERE id = $1")
+        .bind(found.id)
+        .bind(image_ids.len() as i32)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM board_post_images WHERE post_id = $1").bind(post).execute(&mut *tx).await?;
     sqlx::query("DELETE FROM board_posts WHERE public_id = $1").bind(post_id).execute(&mut *tx).await?;
-    if let Some(image) = image {
-        sqlx::query("DELETE FROM chat_images WHERE id = $1").bind(image).execute(&mut *tx).await?;
+    if !image_ids.is_empty() {
+        sqlx::query("DELETE FROM chat_images WHERE id = ANY($1)").bind(&image_ids).execute(&mut *tx).await?;
+    }
+    if let Some(audio) = audio {
+        sqlx::query("DELETE FROM chat_audio WHERE id = $1").bind(audio).execute(&mut *tx).await?;
     }
     tx.commit().await?;
-    if let Some(image) = image {
-        let _ = s3::delete(&s.s3, &chat_images::key_of(image, &mime)).await;
-        media::purge(Kind::Image, image);
+    for (image, mime) in &images {
+        let _ = s3::delete(&s.s3, &chat_images::key_of(*image, mime)).await;
+        media::purge(Kind::Image, *image);
+    }
+    if let (Some(audio), Some(mime)) = (audio, audio_mime) {
+        let _ = s3::delete(&s.s3, &chat_audio::key_of(audio, &mime)).await;
+        media::purge(Kind::Audio, audio);
     }
     audit("post.delete", &actor, &format!("post={post_id}"));
     publish(&s, "board_post_removed", &slug, &thread, json!({ "board": slug, "slug": thread, "postId": post_id })).await;
@@ -2100,13 +2482,31 @@ mod tests {
     }
 
     #[test]
-    fn quotes_are_the_post_numbers() {
-        assert_eq!(quotes_in("see >>12 and >>3, not >> and >4"), vec![12, 3]);
-        assert!(quotes_in("no quotes").is_empty());
+    fn a_post_keeps_aspect_and_a_reply_target() {
+        let images = [HeldImage { id: Uuid::nil(), w: 320, h: 180 }];
+        let audio = HeldAudio { id: Uuid::nil(), duration_ms: 1500, peaks: Some(vec![10, 40]) };
+        let reply = json!({ "id": 9, "anon": "abcdabcdabcdabcd", "text": "earlier", "images": 1, "audio": false });
+        let post = post_json(1, "a4e91c20b7d3e1f0", "hi", &images, Some(&audio), Some(9), Some(&reply), Utc::now(), false, None);
+        assert!(post["images"][0].get("w").is_none());
+        assert!(post["images"][0].get("h").is_none());
+        let aspect = post["images"][0]["aspect"].as_f64().unwrap();
+        assert!((aspect - 1.778).abs() < 0.0001);
+        assert_eq!(post["audio"]["durationMs"], 1500);
+        assert!(post["audio"].get("w").is_none());
+        assert_eq!(post["replyTo"], 9);
+        assert_eq!(post["reply"]["id"], 9);
+        assert!(post.get("quote").is_none());
+        let too_many: Vec<String> = (0..=chat::MAX_IMAGES).map(|_| Uuid::nil().to_string()).collect();
+        assert_eq!(chosen_images(None, too_many).unwrap_err().status(), StatusCode::BAD_REQUEST);
+        assert_eq!(chat::MAX_IMAGES, 10);
+        assert!(chosen_images(Some(Uuid::nil().to_string()), vec![]).unwrap().len() == 1);
+        assert!(chosen_audio(Some("nope".into())).is_err());
+        assert!(text_ok("", 100, true).is_ok());
+        assert!(text_ok("", 100, false).is_err());
     }
 
     #[test]
-    fn anon_is_16_hex_and_trip_is_10() {
+    fn anon_is_16_hex() {
         let key = b"0123456789abcdef";
         let thread = Uuid::nil();
         let poster = b"poster-hash-bytes";
@@ -2114,9 +2514,61 @@ mod tests {
         assert_eq!(anon.len(), 16);
         assert!(anon.chars().all(|c| c.is_ascii_hexdigit()));
         assert_ne!(anon, anon_hex(key, thread, poster, 1));
-        let trip = trip_public(key, " secret ");
-        assert_eq!(trip.chars().count(), 10);
-        assert_eq!(trip, trip_public(key, "secret"));
+    }
+
+    #[test]
+    fn an_anon_post_never_exposes_an_author() {
+        let post = post_json(1, "a4e91c20b7d3e1f0", "hi", &[], None, None, None, Utc::now(), false, None);
+        assert!(post.get("author").is_none());
+        assert!(post.get("you").is_none());
+        assert!(post["replyTo"].is_null());
+        assert_eq!(post["anon"], "a4e91c20b7d3e1f0");
+        let event = feed_event(1, "tech", "linux-fan-curve-k3x9q2", "linux fan curve", "reply", "hi", &[], None, None, None, false, false, None);
+        assert!(event.get("author").is_none());
+        assert!(event.get("you").is_none());
+        assert!(event["replyTo"].is_null());
+    }
+
+    #[test]
+    fn an_account_post_needs_a_login() {
+        assert_eq!(shown_account(true, false), Err(StatusCode::UNAUTHORIZED));
+        assert_eq!(shown_account(false, false), Ok(false));
+        assert_eq!(shown_account(false, true), Ok(false));
+        assert_eq!(shown_account(true, true), Ok(true));
+    }
+
+    #[test]
+    fn an_account_post_exposes_the_chat_author() {
+        let badge = crate::groups::Badge {
+            name: "vip".into(),
+            badge: "VIP".into(),
+            color: "#ff00aa".into(),
+            icon: Some(1700000000),
+            about: None,
+            members: None,
+            banner: None,
+            title: None,
+            text_color: None,
+        };
+        let author = author_json("bob", Some(7), true, false, &[badge.clone()]);
+        assert!(author.get("id").is_none());
+        assert_eq!(author["name"], "bob");
+        assert_eq!(author["avatar"], 7);
+        assert_eq!(author["verified"], true);
+        assert_eq!(author["oauth_verified"], false);
+        assert_eq!(author["badge"], serde_json::to_value(&badge).unwrap());
+        assert_eq!(author["groups"], serde_json::to_value(vec![badge]).unwrap());
+        let post = post_json(2, "a4e91c20b7d3e1f0", "hi", &[], None, None, None, Utc::now(), false, Some(&author));
+        assert_eq!(post["author"], author);
+        assert!(post.get("you").is_none());
+        let gone = tombstone_author();
+        assert_eq!(gone["name"], "deleted");
+        assert!(gone["avatar"].is_null());
+        assert_eq!(gone["verified"], false);
+        assert_eq!(gone["oauth_verified"], false);
+        assert!(gone["badge"].is_null());
+        assert_eq!(gone["groups"], json!([]));
+        assert!(gone.get("id").is_none());
     }
 
     #[test]
@@ -2129,5 +2581,15 @@ mod tests {
         assert!(sql.contains("4000"));
         assert!(sql.contains("ON DELETE RESTRICT"));
         assert!(sql.contains("public_id"));
+        assert!(sql.contains("as_account boolean NOT NULL DEFAULT false"));
+        assert!(sql.contains("reply_to bigint"));
+        assert!(sql.contains("board_post_images"));
+        assert!(sql.contains("position < 10"));
+        let seed = include_str!("../../scripts/seed-boards.sql");
+        assert!(seed.contains("as_account"));
+        assert!(seed.contains("'seed'"));
+        assert!(seed.contains("reply_to"));
+        assert!(seed.contains("board_post_images"));
+        assert!(seed.contains("chat_audio"));
     }
 }

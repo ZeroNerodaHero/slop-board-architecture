@@ -96,7 +96,7 @@ fn is_upload(method: &Method, path: &str) -> bool {
                 | "/api/groups/{group}/icon"
                 | "/api/groups/{group}/banner"
         );
-    let post_file = method == Method::POST && matches!(path, "/api/chat-images" | "/api/board-images" | "/api/chat-audio" | "/api/groups/{group}/emotes" | "/api/shield/media/check" | "/api/shield/blobs");
+    let post_file = method == Method::POST && matches!(path, "/api/chat-images" | "/api/board-images" | "/api/board-audio" | "/api/chat-audio" | "/api/groups/{group}/emotes" | "/api/shield/media/check" | "/api/shield/blobs");
     put_file || post_file
 }
 
@@ -432,6 +432,8 @@ mod tests {
         assert_eq!(api_rule(&put, "/api/streamers/{name}/about-file"), UPLOAD);
         assert_eq!(api_rule(&put, "/api/groups/{group}/icon"), UPLOAD);
         assert_eq!(api_rule(&post, "/api/chat-images"), UPLOAD);
+        assert_eq!(api_rule(&post, "/api/board-images"), UPLOAD);
+        assert_eq!(api_rule(&post, "/api/board-audio"), UPLOAD);
         assert_eq!(api_rule(&post, "/api/chat-videos"), VIDEO_UPLOAD);
         assert_eq!(api_rule(&get, "/api/chat-videos/{id}"), READ);
         assert_eq!(api_rule(&get, "/api/chat-images/{id}"), READ);

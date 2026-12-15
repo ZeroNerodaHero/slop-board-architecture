@@ -115,6 +115,10 @@ async fn upload(State(s): State<AppState>, Me(me): Me, RawQuery(query): RawQuery
 }
 
 pub(crate) async fn processed(s: &AppState, me: &crate::auth::Account, body: Bytes) -> Result<Ready, ApiError> {
+    ingest(s, &me.name, Some(&format!("rl:chataudio:{}", me.id)), body).await
+}
+
+pub(crate) async fn ingest(s: &AppState, label: &str, rate_key: Option<&str>, body: Bytes) -> Result<Ready, ApiError> {
     if body.is_empty() {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "empty voice message"));
     }
@@ -125,7 +129,9 @@ pub(crate) async fn processed(s: &AppState, me: &crate::auth::Account, body: Byt
     if probe.duration_ms.is_some_and(|ms| ms > MAX_MS + SLACK_MS) {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, TOO_LONG));
     }
-    crate::auth::limit(s, &format!("rl:chataudio:{}", me.id), RATE_WINDOW_SECS, RATE_PER_WINDOW, "slow down").await?;
+    if let Some(rate_key) = rate_key {
+        crate::auth::limit(s, rate_key, RATE_WINDOW_SECS, RATE_PER_WINDOW, "slow down").await?;
+    }
     let ready = {
         let _job = JOBS.acquire().await.map_err(|_| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "try again"))?;
         let mime = probe.mime;
@@ -138,7 +144,7 @@ pub(crate) async fn processed(s: &AppState, me: &crate::auth::Account, body: Byt
         Ok(ready) => ready,
         Err(Failed::Refused(why)) => return Err(ApiError::new(StatusCode::BAD_REQUEST, why)),
         Err(Failed::Broken(why)) => {
-            log::warn!("{}: chat audio: {why}", me.name);
+            log::warn!("{label}: chat audio: {why}");
             return Err(ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, UNREADABLE));
         }
     };

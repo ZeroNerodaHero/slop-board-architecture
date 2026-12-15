@@ -1,4 +1,4 @@
-import type { GroupBadge } from '@/infra/api';
+import type { BoardPost, GroupBadge } from '@/infra/api';
 import { jittered, restartDelay } from './rt/wire.ts';
 
 export type Presence = 'offline' | 'online' | 'dnd' | 'streaming';
@@ -147,17 +147,20 @@ export type ServerFrame =
       subject: string;
       kind: string;
       text: string;
-      quote?: string | null;
-      image?: { id: string; src: string; w: number; h: number } | null;
+      images?: BoardPost['images'];
+      audio?: BoardPost['audio'];
+      replyTo?: number | null;
+      reply?: BoardPost['reply'];
       at: number;
       closed: boolean;
       sunk: boolean;
+      author?: BoardPost['author'];
     }
   | {
       type: 'board_post';
       board: string;
       slug: string;
-      post: { id: number; anon: string; trip: string | null; text: string; image: { id: string; src: string; alt: string; w: number; h: number } | null; at: number; op: boolean };
+      post: BoardPost;
       closed: boolean;
       sunk: boolean;
     }

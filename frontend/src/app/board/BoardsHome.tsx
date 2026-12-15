@@ -3,7 +3,7 @@ import { useAtomValue } from 'jotai';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 
-import { boardPath, threadPath } from '@/app/board/bits';
+import { boardPath, PostAuthor, threadPath } from '@/app/board/bits';
 import { api, groupBanner, groupWords, type FeedPost, type TrendingGroup } from '@/infra/api';
 import { homeNowAtom } from '@/infra/atoms/home-atoms';
 import { onEvents, holdPresence, releasePresence } from '@/infra/events';
@@ -54,10 +54,13 @@ function useFeed() {
         slug: event.slug,
         subject: event.subject,
         anon: '',
+        author: event.author,
         kind: event.kind === 'thread' ? 'thread' : 'reply',
         text: event.text,
-        quote: event.quote ?? null,
-        image: event.image ?? null,
+        images: event.images ?? [],
+        audio: event.audio ?? null,
+        replyTo: event.replyTo ?? null,
+        reply: event.reply ?? null,
         at: event.at,
         closed: event.closed,
         sunk: event.sunk
@@ -116,7 +119,8 @@ function FeedRow({ post }: { post: FeedPost }) {
         to={threadPath(post.board, post.slug)}
         className="block rounded-card border border-transparent px-3 py-2 outline-none hover:border-primaryStroke hover:bg-backgroundSecondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue"
       >
-        <span className="flex items-baseline gap-2 text-xs text-textTertiary">
+        <span className="flex items-center gap-2 text-xs text-textTertiary">
+          {post.author && <PostAuthor author={post.author} />}
           <span className="font-semibold text-primaryBlue">/{post.board}/</span>
           <span className="min-w-0 flex-1 truncate text-textSecondary">{post.subject}</span>
           <span className="shrink-0">{ago(post.at, now)}</span>

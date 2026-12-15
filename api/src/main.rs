@@ -1207,7 +1207,7 @@ async fn main() {
     log::info!("a login may own {groups_per_owner} group(s) (GROUPS_PER_OWNER)");
     let (live_public, boards_enabled) = flags::from_env();
     if boards_enabled {
-        for key in ["BOARD_ANON_KEY", "BOARD_TRIP_KEY", "BOARD_POSTER_KEY"] {
+        for key in ["BOARD_ANON_KEY", "BOARD_POSTER_KEY"] {
             let ok = env::var(key).ok().is_some_and(|v| v.trim().len() >= 16);
             if !ok {
                 log::error!("{key} is missing while BOARDS_ENABLED is on");

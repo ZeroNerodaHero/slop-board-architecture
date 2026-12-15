@@ -3,13 +3,15 @@ import { useAtomValue } from 'jotai';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { Link, Navigate, useParams } from 'react-router-dom';
 
-import { Backlinks, boardPath, ContLinks, PostBody, PostImage, rememberYours, threadPath, YouMark, yoursLocal } from '@/app/board/bits';
+import { boardPath, ContLinks, PostAuthor, PostBody, PostImage, ReplyJump, rememberYours, threadPath, YouMark, yoursLocal } from '@/app/board/bits';
 import { ApiError, api, type BoardPost, messageOf } from '@/infra/api';
+import { meAtom } from '@/infra/atoms/auth-atoms';
 import { uploadBoardImage } from '@/infra/chat-attach';
 import { onEvents, holdPresence, releasePresence } from '@/infra/events';
 import { flagsAtom } from '@/infra/flags';
 import { Button } from '@/shared-components/Button';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
+import { Checkbox } from '@/shared-components/user-modal/parts';
 import { PageFrame } from '@/shared-components/PageFrame';
 import { Bone } from '@/shared-components/Skeleton';
 import { homeNowAtom } from '@/infra/atoms/home-atoms';
@@ -19,6 +21,7 @@ import { ago } from '@/utils/since';
 export function ThreadPage() {
   const { slug = '', thread: threadSlug = '' } = useParams<{ slug: string; thread: string }>();
   const boardsOn = useAtomValue(flagsAtom).boards_enabled;
+  const me = useAtomValue(meAtom);
   const now = useAtomValue(homeNowAtom);
   const client = useQueryClient();
   const query = useQuery({
@@ -30,6 +33,7 @@ export function ThreadPage() {
   const [closed, setClosed] = useState(false);
   const [body, setBody] = useState('');
   const [image, setImage] = useState<string | null>(null);
+  const [asYou, setAsYou] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const list = useRef<HTMLDivElement | null>(null);
@@ -84,7 +88,7 @@ export function ThreadPage() {
     event.preventDefault();
     setBusy(true);
     try {
-      const made = await api.replyThread(slug, threadSlug, { text: body, imageId: image ?? undefined });
+      const made = await api.replyThread(slug, threadSlug, { text: body, imageId: image ?? undefined, asAccount: me && asYou ? true : undefined });
       rememberYours(threadSlug, made.post.id);
       setBody('');
       setImage(null);
@@ -131,22 +135,27 @@ export function ThreadPage() {
       <div ref={list} className="flex flex-col gap-3">
         {shown.map((post) => {
           const you = yoursLocal(threadSlug, post.id);
-          const toYou =
-            !you && [...post.text.matchAll(/>>(\d+)/g)].some((hit) => shown.some((item) => item.id === Number(hit[1]) && yoursLocal(threadSlug, item.id)));
+          const toYou = !you && post.replyTo != null && yoursLocal(threadSlug, post.replyTo);
           return (
             <article key={post.id} id={`post-${post.id}`} className="rounded-card border border-primaryStroke bg-backgroundSecondary p-4">
-              <header className="mb-2 flex flex-wrap items-baseline gap-x-2 text-xs text-textTertiary">
-                <span className="font-semibold text-textSecondary">anon {post.anon}</span>
-                {post.trip && <span>!!{post.trip}</span>}
-                <a href={`#post-${post.id}`} className="hover:text-primaryBlue">
-                  #{post.id}
-                </a>
+              <header className="mb-2 flex flex-wrap items-center gap-x-2 text-xs text-textTertiary">
+                {post.author ? <PostAuthor author={post.author} /> : <span className="font-semibold text-textSecondary">anon {post.anon}</span>}
                 <span>{ago(post.at, now)}</span>
                 <YouMark on={you || toYou} />
               </header>
-              <PostBody body={post.text} posts={shown} />
-              {post.image && <PostImage id={post.image.id} alt="" />}
-              <Backlinks no={post.id} posts={shown} />
+              <ReplyJump reply={post.reply} />
+              <PostBody body={post.text} />
+              {post.images.map((image) => (
+                <PostImage key={image.id} id={image.id} alt={image.alt} aspect={image.aspect} />
+              ))}
+              {post.audio && (
+                <audio
+                  src={post.audio.src}
+                  controls
+                  preload="none"
+                  className="mt-2 w-full rounded-card focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue"
+                />
+              )}
             </article>
           );
         })}
@@ -184,10 +193,16 @@ export function ThreadPage() {
                 </label>
                 {image && <PostImage id={image} alt="" />}
               </div>
-            <div>
+            <div className="flex h-10 items-center gap-3">
               <Button type="submit" variant="primary" disabled={busy || (body.trim().length === 0 && !image)}>
                 reply
               </Button>
+              {me && (
+                <label className="inline-flex items-center gap-2 text-sm text-textSecondary">
+                  <Checkbox checked={asYou} onChange={(event) => setAsYou(event.target.checked)} />
+                  post as you
+                </label>
+              )}
             </div>
           </form>
         )}
@@ -211,12 +226,14 @@ export function ThreadPage() {
 export function NewThreadPage() {
   const { slug = '' } = useParams<{ slug: string }>();
   const boardsOn = useAtomValue(flagsAtom).boards_enabled;
+  const me = useAtomValue(meAtom);
   const board = useQuery({ queryKey: ['board', slug, 'live'], queryFn: () => api.board(slug), enabled: boardsOn && slug.length > 0 });
   const archive = useQuery({ queryKey: ['board', slug, 'archive'], queryFn: () => api.boardArchive(slug), enabled: boardsOn && slug.length > 0 });
   const [subject, setSubject] = useState('');
   const [body, setBody] = useState('');
   const [image, setImage] = useState<string | null>(null);
   const [continues, setContinues] = useState('');
+  const [asYou, setAsYou] = useState(false);
   const [picking, setPicking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -230,7 +247,7 @@ export function NewThreadPage() {
     if (!image) return;
     setBusy(true);
     try {
-      const opened = await api.openThread(slug, { subject, text: body, imageId: image, continues: continues.trim() || undefined });
+      const opened = await api.openThread(slug, { subject, text: body, imageId: image, continues: continues.trim() || undefined, asAccount: me && asYou ? true : undefined });
       rememberYours(opened.thread.slug, opened.post.id);
       setMade(opened.thread.slug);
     } catch (err) {
@@ -302,10 +319,16 @@ export function NewThreadPage() {
             />
           </label>
         </div>
-        <div>
+        <div className="flex h-10 items-center gap-3">
           <Button type="submit" variant="primary" disabled={busy || subject.trim().length === 0 || !image}>
             post
           </Button>
+          {me && (
+            <label className="inline-flex items-center gap-2 text-sm text-textSecondary">
+              <Checkbox checked={asYou} onChange={(event) => setAsYou(event.target.checked)} />
+              post as you
+            </label>
+          )}
         </div>
       </form>
       {picking && (

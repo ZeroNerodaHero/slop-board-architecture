@@ -1,8 +1,10 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 
-import type { BoardLink, BoardPost } from '@/infra/api';
-import { Tooltip } from '@/shared-components/Tooltip';
+import type { BoardAuthor, BoardLink, BoardPost } from '@/infra/api';
+import { Badge } from '@/shared-components/Badge';
+import { Face } from '@/shared-components/Face';
+import { Who } from '@/shared-components/PersonRow';
 import { cn } from '@/utils/cn';
 
 const YOURS = 'board-yours';
@@ -10,6 +12,19 @@ const YOURS = 'board-yours';
 export const boardPath = (slug: string) => `/board/${encodeURIComponent(slug)}`;
 export const threadPath = (board: string, thread: string) => `/board/${encodeURIComponent(board)}/${encodeURIComponent(thread)}`;
 export const archivePath = (slug: string) => `/board/${encodeURIComponent(slug)}/archive`;
+
+export function PostAuthor({ author }: { author: BoardAuthor }) {
+  const marks = author.groups.length > 0 ? author.groups : author.badge ? [author.badge] : [];
+  return (
+    <span className="inline-flex min-w-0 items-center gap-1">
+      <Face name={author.name} version={author.avatar} className="h-4 w-4 rounded-avatar" />
+      <Who name={author.name} verified={author.verified} oauthVerified={author.oauth_verified} className="text-xs" />
+      {marks.map((group) => (
+        <Badge key={group.name} group={group} size="xs" />
+      ))}
+    </span>
+  );
+}
 
 export function rememberYours(thread: string, no: number): void {
   const key = `${thread}:${no}`;
@@ -32,7 +47,7 @@ export function yoursLocal(thread: string, no: number): boolean {
   }
 }
 
-export function PostImage({ id, alt }: { id: string; alt: string }) {
+export function PostImage({ id, alt, aspect }: { id: string; alt: string; aspect?: number }) {
   const [open, setOpen] = useState(false);
   return (
     <button
@@ -45,60 +60,24 @@ export function PostImage({ id, alt }: { id: string; alt: string }) {
       <img
         src={`/api/chat-images/${encodeURIComponent(id)}`}
         alt={alt}
+        style={aspect ? { aspectRatio: String(aspect) } : undefined}
         className={cn('max-w-full rounded-card border border-primaryStroke object-contain', open ? 'max-h-[70vh]' : 'max-h-48')}
       />
     </button>
   );
 }
 
-function QuoteBody({ post }: { post: BoardPost }) {
-  return (
-    <span className="block max-w-xs whitespace-normal text-left font-normal">
-      <span className="font-semibold text-textSecondary">
-        anon {post.anon} #{post.id}
-      </span>
-      <span className="mt-1 block whitespace-pre-wrap text-textPrimary">{post.text}</span>
-    </span>
-  );
+export function PostBody({ body }: { body: string }) {
+  return <p className="whitespace-pre-wrap break-words text-sm text-textPrimary">{body}</p>;
 }
 
-export function PostBody({ body, posts }: { body: string; posts: readonly BoardPost[] }) {
-  const parts = body.split(/(>>\d+)/g);
+export function ReplyJump({ reply }: { reply: BoardPost['reply'] }) {
+  if (!reply) return null;
+  const who = reply.author?.name ?? 'anon';
   return (
-    <p className="whitespace-pre-wrap break-words text-sm text-textPrimary">
-      {parts.map((part, i) => {
-        const hit = /^>>(\d+)$/.exec(part);
-        if (!hit) return <span key={i}>{part}</span>;
-        const no = Number(hit[1]);
-        const post = posts.find((item) => item.id === no);
-        const link = (
-          <a href={`#post-${no}`} className="text-primaryBlue hover:underline">
-            {part}
-          </a>
-        );
-        if (!post) return <span key={i}>{link}</span>;
-        return (
-          <Tooltip key={i} beside content={<QuoteBody post={post} />} className="whitespace-normal px-3 py-2 font-normal">
-            {link}
-          </Tooltip>
-        );
-      })}
-    </p>
-  );
-}
-
-export function Backlinks({ no, posts }: { no: number; posts: readonly BoardPost[] }) {
-  const hits = posts.filter((post) => new RegExp(`(^|\\D)>>${no}(?!\\d)`).test(post.text));
-  if (hits.length === 0) return null;
-  return (
-    <p className="mt-2 flex flex-wrap gap-x-2 text-xs text-textTertiary">
-      <span>replies</span>
-      {hits.map((post) => (
-        <a key={post.id} href={`#post-${post.id}`} className="text-primaryBlue hover:underline">
-          &gt;&gt;{post.id}
-        </a>
-      ))}
-    </p>
+    <a href={`#post-${reply.id}`} className="mb-2 block rounded-control border border-primaryStroke px-2 py-1 text-xs text-textSecondary hover:border-primaryBlue focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue">
+      <span className="font-semibold text-textPrimary">{who}</span> {reply.text}
+    </a>
   );
 }
 

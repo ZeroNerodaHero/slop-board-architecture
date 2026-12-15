@@ -148,7 +148,10 @@ pub(crate) async fn claim(tx: &mut Transaction<'_, Postgres>, older_than_secs: i
     .fetch_all(&mut **tx)
     .await?;
     let audio: Vec<(Uuid, String)> = sqlx::query_as(
-        "SELECT id, mime FROM chat_audio WHERE posted_at IS NULL AND created_at < now() - make_interval(secs => $1)
+        "SELECT id, mime FROM chat_audio
+         WHERE posted_at IS NULL
+           AND ((intended_kind = 'board' AND created_at < now() - interval '30 minutes')
+             OR (intended_kind IS DISTINCT FROM 'board' AND created_at < now() - make_interval(secs => $1)))
          ORDER BY created_at LIMIT $2 FOR UPDATE SKIP LOCKED",
     )
     .bind(older_than_secs as f64)

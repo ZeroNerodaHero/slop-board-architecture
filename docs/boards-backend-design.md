@@ -4,7 +4,7 @@ The schema is `api/migrations/0061-boards.sql`, rewritten in place. The branch h
 
 Public routes stay behind `BOARDS_ENABLED`. Unset means 404. Admin routes are on the main API at `/api/admin/...`, checked with the same site-admin gate as the rest of the API (`ADMIN_NAMES` or `OPS_TOKEN`). The actor stored on a ban, a removal, or a news row is that account's name, or `ops`. Each admin write logs `audit board action=...`.
 
-The public site never shows an account name on a board post. The name is kept so bans, watches, and reveal can work. A missing author is a logged-out poster, not a deleted row. This API never deletes a `streamers` row. Every foreign key to `streamers` is `ON DELETE RESTRICT`.
+An anonymous post shows only its anon id. A post sent with `asAccount` also shows the account's name, picture, and group badge. `author_id` is still stored for a logged-in anon post and is not returned on a public read. A missing public author is a logged-out poster or an anon post, not a deleted row. This API never deletes a `streamers` row. Every foreign key to `streamers` is `ON DELETE RESTRICT`.
 
 JSON for these routes is camelCase. Times are epoch milliseconds. Errors are `{ "error", "code" }`.
 
@@ -14,7 +14,7 @@ Schema. Accept means the fix is in `0061`.
 
 1. Accept. Author, watch, filter, ban, diary, and removal foreign keys are `ON DELETE RESTRICT`. Logged-out posts have a null author. `board_anons` has no `user_id`.
 2. Accept. Image claims are `claim_poster_hash`, `claim_net_hash`, and `claim_expires_at`. Posts store `net_hash` from `guests::net_hash`. Board inserts leave `uploader_ip` null.
-3. Accept. One image per post, the opening post must have one, the claim runs in the post transaction, and a removed post's image is deleted and purged. `boards.images` is constrained on.
+3. Accept. A post holds up to 10 images, the same cap as a chat message, in `board_post_images`. The opening post still needs at least one. One voice note is optional, stored in `chat_audio` and claimed the same way as an image. The claim runs in the post transaction. A removed post deletes and purges every image and the voice note. `boards.images` is constrained on. The public image object is `{ id, src, alt, aspect }`. Pixel width and height stay in `chat_images` and are not on the UI contract. `aspect` is width divided by height, rounded to three decimals, and only present when both are positive.
 4. Accept. `archived_at`, `archive_reason`, `sunk`, `sticky`, and `locked_at` live on the thread. Catalogue, archive, and prune indexes match the review. There is no `board_archive` table.
 5. Accept. The reply locks the board row, then the thread, and updates the counters in one statement from the old `bump_count`. `live_count` is a trigger. Prune is one `UPDATE ... OFFSET slot_cap`, non-sticky first.
 6. Accept. `public_id` is the site-wide post number. Per-thread `no` is gone. `is_op` marks the opening post. A delete writes `board_post_removals` first.
@@ -30,7 +30,7 @@ Schema. Accept means the fix is in `0061`.
 Endpoints.
 
 1. Accept. Public thread reads have no `you`. `GET .../mine` is `private, no-store` and returns `postIds`. Public reads set `Cache-Control` (`s-maxage` 30, 5, 60, 2, 60, 60). The edge matcher also skips `board_poster`.
-2. Accept. `POST /api/board-images` requires Turnstile and the VPN check when logged out, uses the upload rate tier plus 10 per 10 minutes, runs `UploadKind::BoardImage` (public policy, refused before S3), and returns `{ id, w, h }`. Unposted board images are swept after 30 minutes. The preview is the browser's object URL.
+2. Accept. `POST /api/board-images` requires Turnstile and the VPN check when logged out, uses the upload rate tier plus 10 per 10 minutes, runs `UploadKind::BoardImage` (public policy, refused before S3), and returns `{ id, aspect }`. `POST /api/board-audio` reuses the chat voice encode path, stores a `chat_audio` row with `intended_kind = board`, and returns `{ id, durationMs, peaks }`. Logged-out voice uses the same Turnstile and VPN gate. Unposted board images and voice notes are swept after 30 minutes. The preview is the browser's object URL.
 3. Accept. The claim is one `UPDATE` inside the post transaction. A miss is `image_missing`, `image_not_yours`, or `image_used`.
 4. Adapt. Every logged-out write (new thread, reply, image, ask) requires Turnstile and the VPN check, including a browser that already has `board_poster`. Reply limits are 6/min per poster, 10/min per IP, and 4/min per thread and IP.
 5. Accept. Logout, logout-all, login, and signup clear `board_poster`. A logged-in request ignores the cookie. The hash is domain-separated.
@@ -40,7 +40,7 @@ Endpoints.
 9. Adapt. Admin writes stay on the main API, not `admin/api`, because that service signs in with a GitHub grant and has no `streamers` id. The actor is text. The audit line is the process log. The 120/10min limit is on these routes. Sticky, lock, sink, archive, and restore are included.
 10. Accept. The ban check runs on image upload, new threads, replies, asks, accept, chat messages, and diary. A net-only ban skips `ip_allow`.
 11. Adapt. `GET /api/profile/:name` adds diary and a rename redirect. It does not replace `GET /api/streamers/:name`. A ghost waits for offboarding: this migration does not add `gone_at`. Diary delete is allowed. Board posts still cannot be deleted by their author.
-12. Accept. The feed is newest-first. A quote is the first `>>` that hits a post in the same thread. The number is parsed as `i64`.
+12. Accept. The feed is newest-first. A reply carries `replyTo`, the target post's `public_id` in the same thread. The body is not scanned for quote marks. The read adds `reply`: `{ id, anon, text, images, audio, author? }`. `text` is the target body cut at 120 characters. `images` is a count. `author` is present only when that post is an account post. A missing target is `replyTo: null` and `reply: null`. Deleting the target sets `reply_to` null.
 13. Adapt. Catalogue and archive cursors are base64url of the sort key plus the id. The thread page takes `after`, `before`, and `limit`. Anon chat and diary are paged. The profile's first ten diary lines are inline.
 14. Accept. `image_count`, `op_excerpt`, and `thumb_image_id` are on the thread. Continuations are one query.
 15. Accept. Watch paths include the board and the slug. The cap is 100. A new watch marks seen at the latest post unless the body says otherwise.
@@ -49,7 +49,7 @@ Endpoints.
 18. Adapt. There is a chat list, a close, and `youRevealed`. Asks are also limited per IP, and a logged-out ask with a new cookie still solves Turnstile. Live ask notifications are not on the websocket yet.
 19. Accept. `/api/feed` is 60/min per IP, `/api/blog` is 30/min per IP, and board images are the upload tier. Validation runs before the post rate limit. The blog cache is single-flight, keeps the last good payload for an hour, and uses the plain excerpt when description is empty.
 20. Accept. `Idempotency-Key` is optional, 60 seconds, scoped to the poster and the path. A new thread returns the thread and the post. A reply may omit text when it has an image. Both empty is `text_empty`.
-21. Adapt. The field is `trip` (alias `tripcode`), trimmed, empty means null, longer than 64 is `trip_too_long`, and the stored value is 10 url-safe characters. Startup exits if `BOARDS_ENABLED` is on and `BOARD_ANON_KEY`, `BOARD_TRIP_KEY`, or `BOARD_POSTER_KEY` is missing or shorter than 16 characters. The anon re-probe covers a 16-hex clash.
+21. Dropped. The removed post-signature feature has no column, no startup key, and no request field. A post has `as_account boolean not null default false`. `asAccount: true` is accepted only for a logged-in user. Signed out, that write is `401 login_required`. Signed-out writes stay anonymous. A public post includes `author` only when `as_account` is true. That object uses the chat author fields: `name`, `avatar`, `verified`, `oauth_verified`, `groups`, and `badge`. An anon post has no `author` key, on the thread, the feed, the websocket, and `/mine`. Admin inspect still returns the account either way. Startup requires `BOARD_ANON_KEY` and `BOARD_POSTER_KEY` when boards are on. The anon re-probe covers a 16-hex clash.
 22. Accept. News returns `body` and a checked `href`. Publishing does not reset `published_at`. A thread can have at most 10 continuations, and an admin can unlink one. Prune is set-based and runs when the slot cap drops.
 
 ## Routes
@@ -60,7 +60,7 @@ Endpoints.
 - `GET /api/boards/:slug/threads/:threadSlug` (`after`, `before`, `limit`)
 - `GET /api/boards/:slug/threads/:threadSlug/mine`
 - `POST /api/boards/:slug/threads/:threadSlug/posts`
-- `POST /api/board-images`
+- `POST /api/board-images` and `POST /api/board-audio`
 - `GET /api/feed`, `GET /api/news`, `GET /api/blog`
 - `GET /api/me/watches`, `PUT` and `DELETE /api/me/watches/:board/:slug`, `POST .../seen`
 - `GET` and `PUT /api/me/board-filters`, plus `/boards/:slug`, `/words`, and `/threads/:board/:slug`
@@ -78,14 +78,14 @@ The contracts in `frontend-proto/src/contracts/` are the shapes the mock speaks.
 | Prototype | Problem | What the API does | What the frontend changes |
 | --- | --- | --- | --- |
 | `GET /api/feed` returns `paused` and `queued` | Those are the viewer's pause button and hover, not server state | The feed is posts only. Pause and the "n new" count stay in the browser | Stop reading `paused` and `queued` from the response. Keep them in the store |
-| `POST` reply body repeats `board` and `slug`, and sends a `PostImage` `{src, alt, w, h}` | The path already names the thread. `src` is a picture the browser already has, not an upload | Body is `text`, optional `trip`, optional `imageId`. The response is the new post | Upload first, then post the id. Render the returned post instead of `{ok: true}` |
+| `POST` reply body repeats `board` and `slug`, and sends a `PostImage` `{src, alt, w, h}` | The path already names the thread. `src` is a picture the browser already has, not an upload | Body is `text`, optional `asAccount`, optional `imageIds` (or one `imageId`), optional `audioId`, optional `replyTo`. The response is the new post | Upload first, then post the ids. Render the returned post instead of `{ok: true}` |
 | `Thread.continuedIn` is one slug | One dead thread can be continued more than once, including from another board | `continuesFrom` is one `{board, slug, subject}` or null. `continuedIn` is a list of those | Change `model.ts`. A string slug cannot name a thread on another board |
 | `GET /api/boards/:board/threads` returns every archived thread beside the catalogue | The archive grows. The catalogue is capped by `slot_cap` | Catalogue is the live threads. Archive is its own page | Keep the two lists in the UI, but load the archive from `GET .../archive` |
 | `GET /api/boards` is `slug`, `title`, `hue` only | Boards are database rows an admin edits, with rules and limits | The list includes the row the admin saved, plus hue for the home tiles | Read `title` and `hue` from the response. Drop the hardcoded `BOARDS` array |
 | `SiteNews` fetches `/blog-api/api/posts` and falls back to fake internal links | Site news and the blog are different things. Billy writes site news in the admin site. The blog stays at blog.nodentity.xyz | `GET /api/news` is site news. `GET /api/blog` is the latest blog posts | Two lists, or one card that calls both. Do not invent site news by failing the blog fetch |
 | Post `id` is a client counter, and `you` is on the wire for everyone | A broadcast cannot say `you` for every viewer | `id` is a site-wide post number. `you` is only on responses to the poster who just wrote, and on `GET` thread for the current poster | Other clients treat a live event as `you: false`. The tab that posted uses the POST response |
-| New thread is not a contract, and replies can open a thread with no picture | Every board is an image board. A new thread needs one image. A reply's image is optional | `POST /api/boards/:slug/threads` requires `imageId` and a Turnstile token | The new-thread form uploads one image and sends the Turnstile token. It does not call `uploadChatImage`, which requires a login |
-| No watcher, filters, tripcode, diary, anon request, or ghost | The mock never stored them | Endpoints below | Add the calls when those screens leave the mock |
+| New thread is not a contract, and replies can open a thread with no picture | Every board is an image board. A new thread needs at least one image. A reply's images and voice note are optional | `POST /api/boards/:slug/threads` requires `imageIds` or `imageId`, at most 10, and a Turnstile token | The new-thread form uploads images and sends the Turnstile token. It does not call `uploadChatImage`, which requires a login |
+| No watcher, filters, account posts, diary, anon request, or ghost | The mock never stored them | Endpoints below | Add the calls when those screens leave the mock |
 
 ## Poster identity
 
@@ -96,35 +96,62 @@ A post may have no account. It always has a poster key.
 
 The anon id shown in a thread is 16 hex characters from `HMAC-SHA256(BOARD_ANON_KEY, thread_id || poster_hash || counter)`. It is stored on the post when the post is written. The same poster in the same thread always gets the same anon. A different thread gets a different anon. The raw cookie and the account id are not stored on the post. `poster_hash` is `HMAC-SHA256(BOARD_POSTER_KEY, "acct:" || account_id)` or `HMAC-SHA256(BOARD_POSTER_KEY, "anon:" || cookie)`. That key is not `BOARD_ANON_KEY`.
 
-`you` is not on a public read. `GET .../mine` returns the post ids for the current poster. A write response is private and is the only place a client learns which new post is theirs, besides its own `POST`.
+`you` is not on a public read. `GET .../mine` returns the post ids for the current poster and nothing else. A write response is private and is the only place a client learns which new post is theirs, besides its own `POST`.
 
-A tripcode is optional on each post. The client sends the secret once. The server stores only `HMAC-SHA256(BOARD_TRIP_KEY, secret)` trimmed to 10 characters from the url-safe alphabet, and returns that as `trip`. The secret is not stored and not logged. Empty or omitted means `trip: null`. The thread page already draws it as `!!` plus `trip`.
+`asAccount` is optional on a new thread and on a reply. Omitted or false stores `as_account = false`. The post still keeps `author_id` when the writer is logged in, and the public JSON stays `{ anon }` with no `author` key. `asAccount: true` while signed out is `401` `{ "error": "log in", "code": "login_required" }`. A logged-in `asAccount: true` stores `as_account = true` and the public post adds `author`.
 
-## Images
+`author` is the same object for every viewer. It is built from the live `streamers` row the way a chat line reads a face, plus the primary group badge from `groups::badges_by_name`:
 
-A new thread requires one image. A reply may have one image or none. There is no multi-image post.
+```json
+{
+  "name": "bob",
+  "avatar": 1700000000,
+  "verified": true,
+  "oauth_verified": false,
+  "groups": [{ "name": "vip", "badge": "VIP", "color": "#ff00aa" }],
+  "badge": { "name": "vip", "badge": "VIP", "color": "#ff00aa" }
+}
+```
 
-`POST /api/chat-images` stays login-only. Logged-out board posts need a sibling:
+`avatar` is the epoch of `avatar_at`, or null. `verified` is `password_hash IS NOT NULL`. `oauth_verified` uses the same linked-account check as a chat line, and only when `verified` is true. `groups` and `badge` are the chat `Badge` serializer. There is no account id, no poster hash, and no field that changes per viewer, so the public `GET` stays `Cache-Control: public`.
+
+A tombstoned account stays a `streamers` row. The foreign key stays `ON DELETE RESTRICT`. The post shows that row's current name, picture, and badge, the same read chat and profile already use. A row that is gone anyway, which this foreign key is there to prevent, is `{ "name": "deleted", "avatar": null, "verified": false, "oauth_verified": false, "groups": [], "badge": null }`.
+
+## Images and voice
+
+A new thread requires at least one image and accepts up to 10, the chat message cap (`chat::MAX_IMAGES`). A reply may have zero to 10 images. A post may also have one voice note. The opening post still needs an image even when it has a voice note.
+
+`POST /api/chat-images` and `POST /api/chat-audio` stay login-only. Logged-out board posts use:
 
 `POST /api/board-images`
 
-Same bytes, same webp fit, same `moderate::check` path as a chat image (known-bad hash, `sexual/minors` refused, sexual and graphic refused, `/soc/` also refuses an unchecked image when moderation is on). The row is a `chat_images` row with `created_by` null and `posted_kind` null until a post claims it. The response is `{ "id", "w", "h" }`. The upload is tied to the poster hash and the IP for 30 minutes. A later post from a different poster or a different IP gets `not your image`. After the post is saved the image is marked posted as a public stream image (`posted_kind = stream`, room `board/<slug>`), which is how the existing image route becomes world-readable.
+`POST /api/board-audio`
 
-The feed and the thread return
+Image bytes follow the chat webp fit and the same `moderate::check` path (known-bad hash, `sexual/minors` refused, sexual and graphic refused, `/soc/` also refuses an unchecked image when moderation is on). The row is a `chat_images` row with `created_by` null when logged out and `posted_kind` null until a post claims it. The response is `{ "id", "aspect" }`. Voice reuses `chat_audio::encode` (webm, ogg, or m4a, 2 MB, 2 minutes) and inserts `chat_audio` with `intended_kind = board`. The response is `{ "id", "durationMs", "peaks" }`. Both uploads are tied to the poster hash for 30 minutes. A later post from a different poster gets `not your image` or `not your voice`. After the post is saved each file is marked posted as a public stream file (`posted_kind = stream`, room the board slug), which is how the existing media routes become world-readable. Unposted board images and voice notes are swept after 30 minutes.
+
+The feed and the thread return images as an array. `aspect` is present only so the layout can reserve the ratio. Pixel size is not returned.
 
 ```json
-{ "id": "uuid", "src": "/api/chat-images/uuid", "alt": "", "w": 320, "h": 180 }
+{ "id": "uuid", "src": "/api/chat-images/uuid", "alt": "", "aspect": 1.778 }
+```
+
+A voice note on the post:
+
+```json
+{ "id": "uuid", "src": "/api/chat-audio/uuid", "durationMs": 1800, "peaks": [0.2, 0.6, 0.4] }
 ```
 
 `alt` stays empty unless we add a caption later. The prototype's `alt` strings are mock copy.
+
+A reply body may include `replyTo`, the `public_id` of another post in the same thread. The server does not read quote marks out of the text. The stored column is `reply_to`. Reads add `reply` with the target's anon, a 120-character text cut, an image count, and whether it has audio. An account target also adds `author`. Deleting the target sets `reply_to` to null.
 
 ## Ghosts and the diary
 
 Offboarding owns account deletion and the 30 day name hold. This API does not delete `streamers` rows.
 
-`author_id` is null for a logged-out post and `ON DELETE RESTRICT` when it is set. A ghost profile waits for offboarding to mark an account gone. This migration does not add that column. A held name that still points at a live account is a rename redirect, not a ghost. Board posts show the stored anon id. They never show the account name.
+`author_id` is null for a logged-out post and `ON DELETE RESTRICT` when it is set. `as_account` decides whether that account is public. A ghost profile waits for offboarding to mark an account gone. This migration does not add that column. A held name that still points at a live account is a rename redirect, not a ghost. An anon board post shows the stored anon id. An account post shows the live streamer row.
 
-The diary is the only public place a name is the author. `GET /api/profile/:name` returns the about page plus diary entries. If the name is held or the account is gone, the response is a tombstone and the diary is empty:
+`GET /api/profile/:name` returns the about page plus diary entries. If the name is held or the account is gone, the response is a tombstone and the diary is empty:
 
 ```json
 { "name": "oldname", "ghost": true, "about": null, "diary": [] }
@@ -172,7 +199,7 @@ Index: `boards_live_idx` on `(position, slug)` where `archived_at` is null.
 | board_id | uuid not null | fk `boards(id)` on delete restrict |
 | slug | text not null | unique with `board_id`. slugified subject, at most 40 characters, plus `-` and 6 random base36 characters. the same subject can be posted again |
 | subject | text not null | 1 to 80 chars |
-| author_id | uuid null | fk `streamers(id)` on delete set null. null when logged out or ghost |
+| author_id | uuid null | fk `streamers(id)` on delete restrict. null when logged out |
 | poster_hash | bytea not null | |
 | bumped_at | timestamptz not null | |
 | reply_count | integer not null default 0 | replies, not counting the opening post |
@@ -192,15 +219,17 @@ A thread is sunk when its board has `auto_archive = false` and `bump_count >= bu
 | column | type | notes |
 | --- | --- | --- |
 | id | uuid pk | internal |
-| public_id | bigint generated always as identity unique | the prototype's `Post.id` and the `>>` number |
+| public_id | bigint generated always as identity unique | stable post id. replies point at it with `reply_to`. it is not shown as a quote control |
 | thread_id | uuid not null | fk threads on delete restrict |
-| author_id | uuid null | fk streamers on delete set null |
+| author_id | uuid null | fk streamers on delete restrict. set for a logged-in poster, shown only when `as_account` |
 | poster_hash | bytea not null | |
 | anon | text not null | 8 hex, stored at insert |
 | no | integer not null | position in the thread, starting at 1. unique with `thread_id` |
 | body | text not null | length limited by the board's `post_max` |
-| trip | text null | public tripcode, never the secret |
-| image_id | uuid null | fk `chat_images(id)` on delete set null. the opening post of a new thread is refused without one |
+| as_account | boolean not null default false | public author object only when true |
+| image_id | uuid null | first image, fk `chat_images(id)` on delete restrict. the opening post is refused without one. every image also has a `board_post_images` row |
+| audio_id | uuid null | optional voice note, fk `chat_audio(id)` on delete restrict. one per post |
+| reply_to | bigint null | fk `board_posts(public_id)` on delete set null. same thread only. opening posts leave it null |
 | created_at | timestamptz not null | |
 
 Index `board_posts_public_idx` unique on `public_id`. Index `board_posts_recent_idx` on `(created_at desc)`. Index `board_posts_thread_idx` on `(thread_id, no)`.
@@ -473,29 +502,40 @@ Auth none. The poster cookie is read so `you` can be set. It is not created by a
         "id": 24011,
         "board": "tech",
         "slug": "fan-curve-2401",
-        "anon": "a4e91c20",
-        "trip": "m4n7q2px",
+        "anon": "a4e91c20b7d3e1f0",
         "text": "the fan sits at zero until 70c",
-        "image": { "id": "uuid", "src": "/api/chat-images/uuid", "alt": "", "w": 320, "h": 180 },
-        "at": 1700000000000,
-        "you": false
+        "images": [{ "id": "uuid", "src": "/api/chat-images/uuid", "alt": "", "aspect": 1.778 }],
+        "audio": null,
+        "replyTo": null,
+        "reply": null,
+        "at": 1700000000000
       }
     ]
   }
 }
 ```
 
-404 `no such thread`. A removed post is omitted. `>>` of a removed id has no target.
+404 `no such thread`. A removed post is omitted. A reply whose target was deleted has `replyTo` null.
 
 ### POST /api/board-images
 
-Auth poster. Body is the raw image, same limits as chat images. Rate 10 per 10 minutes per IP, and 10 per 10 minutes per account when logged in.
+Auth poster. Body is the raw image, same limits as chat images. Rate 10 per 10 minutes per poster hash, and 10 per 10 minutes per IP.
 
 ```json
-{ "id": "uuid", "w": 320, "h": 180 }
+{ "id": "uuid", "aspect": 1.778 }
 ```
 
 400 `empty picture`, `not a picture`. 413 `picture too big`. 422 `image was refused`, `image was not checked`. 503 `image checks are down` when moderation is on and the checker is down.
+
+### POST /api/board-audio
+
+Auth poster. Body is the raw voice note, same encode path as chat audio. Optional `peaks` query, the same list chat accepts. Rate 10 per 10 minutes per poster hash, and 10 per 10 minutes per IP. Logged out, Turnstile and the VPN check run first.
+
+```json
+{ "id": "uuid", "durationMs": 1800, "peaks": [0.2, 0.6, 0.4] }
+```
+
+400 `bad waveform`, `empty voice message`, `not a webm, ogg or m4a voice message`. 413 `voice message too big. 2 mb at most`.
 
 ### POST /api/boards/:slug/threads
 
@@ -505,8 +545,9 @@ Auth poster. Turnstile required when Turnstile is configured, same as signup: mi
 {
   "subject": "linux fan curve",
   "text": "the fan sits at zero until 70c",
-  "imageId": "uuid",
-  "trip": "optional secret",
+  "imageIds": ["uuid", "uuid"],
+  "audioId": "uuid",
+  "asAccount": true,
   "continues": "/board/soc/who-wants-to-hang-3104",
   "turnstile": "token"
 }
@@ -521,11 +562,11 @@ The thread slug is `{slugify(subject)}-{6 base36}`. `linux fan curve` becomes `l
 ```json
 {
   "slug": "linux-fan-curve-k3x9q2",
-  "post": { "id": 24011, "anon": "a4e91c20", "trip": null, "you": true, "image": {}, "at": 1710000000000, "text": "...", "board": "tech" }
+  "post": { "id": 24011, "anon": "a4e91c20b7d3e1f0", "text": "...", "images": [], "audio": null, "replyTo": null, "reply": null, "at": 1710000000000, "op": true, "author": { "name": "bob", "avatar": null, "verified": true, "oauth_verified": false, "groups": [], "badge": null } }
 }
 ```
 
-400 `subject is empty`, `subject is too long`, `post is empty`, `post is too long`, `image required`, `no such thread`, `bad image`. 403 `banned`, `turnstile failed`. 404 `no such board`. 422 image errors as above. After insert, if the live count is over `slot_cap` and the board auto-archives, the least-bumped thread is archived with reason `cap`.
+400 `subject is empty`, `subject is too long`, `post is empty`, `post is too long`, `image required`, `too many images`, `bad image`, `bad voice`, `no such thread`. 401 `log in` when `asAccount` is true and the writer is signed out. 403 `banned`, `turnstile failed`, `not your image`, `not your voice`. 404 `no such board`. 409 `image already used`, `voice already used`. 422 image errors as above. A single `imageId` is accepted when `imageIds` is omitted. After insert, if the live count is over `slot_cap` and the board auto-archives, the least-bumped thread is archived with reason `cap`. An omitted `asAccount` is an anon post, including for a logged-in writer.
 
 There is no account-age check.
 
@@ -534,10 +575,10 @@ There is no account-age check.
 Auth poster. No Turnstile. Rate 6 per minute per account, 10 per minute per IP.
 
 ```json
-{ "text": ">>24011 same laptop", "imageId": null, "trip": null }
+{ "text": "same laptop", "imageIds": [], "audioId": null, "replyTo": 24011, "asAccount": false }
 ```
 
-201 is the new `Post`. 400 `post is empty`, `post is too long`, `comments closed`. 403 `banned`. 404 `no such thread`.
+201 is the new `Post`. An account post adds `author`. An anon post does not. 400 `post is empty`, `post is too long`, `comments closed`. 401 `log in` when `asAccount` is true and the writer is signed out. 403 `banned`. 404 `no such thread`.
 
 A reply bumps `bumped_at` and `bump_count` while `bump_count < bump_limit` and the thread is not sunk. The reply that reaches the limit is the last bump. On a board with `auto_archive`, that reply also archives the thread with reason `end` and later replies get `comments closed`. On `/meta/`, the thread stays in the catalogue, `sunk` becomes true, and further replies do not bump.
 
@@ -554,16 +595,18 @@ Auth none. Rate 60 per minute per IP. The latest 40 posts across boards that are
       "slug": "fan-curve-2401",
       "subject": "linux fan curve",
       "kind": "reply",
-      "text": ">>24012 that graph is the one i copied",
-      "quote": "this is the curve i settled on",
-      "image": null,
+      "text": "that graph is the one i copied",
+      "images": [],
+      "audio": null,
+      "replyTo": 24012,
+      "reply": { "id": 24012, "anon": "a4e91c20b7d3e1f0", "text": "this is the curve i settled on", "images": 1, "audio": false },
       "at": 1710000000000
     }
   ]
 }
 ```
 
-`kind` is `thread` for the opening post and `reply` otherwise. `quote` is the quoted post's text with `>>` numbers stripped, trimmed, cut at 80 characters. Null when there is no `>>` or the target is gone. This is the thread context the feed card needs: board, slug, subject, and the quote snippet, plus the image.
+`kind` is `thread` for the opening post and `reply` otherwise. `reply` is the target post, cut at 120 characters, or null. This is the thread context the feed card needs: board, slug, subject, the images, and the reply target. An account post adds the same public `author` object as a thread post. An anon post has no `author` key.
 
 ### Websocket
 
@@ -578,8 +621,10 @@ The events stream already fans `*` to the home page. A new post publishes:
   "subject": "linux fan curve",
   "kind": "reply",
   "text": "...",
-  "quote": "snippet or null",
-  "image": null,
+  "images": [],
+  "audio": null,
+  "replyTo": null,
+  "reply": null,
   "at": 1710000000000,
   "closed": false,
   "sunk": false
@@ -726,7 +771,7 @@ These are on the admin service (`admin/api`), session cookie `admin_session`, le
 
 There is no endpoint for a poster to delete their own post or thread.
 
-Board delete is archive. Thread delete is an admin archive plus lock, and the posts remain for the admin record. Post delete is the one hard remove, and it keeps `public_id` in `board_post_removals` so quotes do not come back under a new post.
+Board delete is archive. Thread delete is an admin archive plus lock, and the posts remain for the admin record. Post delete is the one hard remove, and it keeps `public_id` in `board_post_removals` so a later post does not reuse that id. Replies that pointed at it have `reply_to` set null.
 
 ## Churn rules
 
@@ -743,6 +788,6 @@ Spam. Logged-out posting plus a required image is still cheap to automate. Mitig
 
 CSAM and sexual images. Board images are public. Mitigation: the existing moderation check, refusal of `sexual/minors` and of any known-bad hash, refusal of sexual and graphic flags on every board, and a stricter unchecked-image refusal on `/soc/`. When the checker is down, the upload is refused rather than stored. Admin post delete is the path for something that still gets through. Hashes of refused uploads stay in `uploads`, which is the table the known-bad check already reads.
 
-Feed scaling. A global newest-40 query and a websocket event per post will be fine at the size of eight small boards and will not be fine if every reply wakes every connected home page with a fat payload. Mitigation: the event is one short json object, quote text is cut at 80 characters, and the feed read is indexed by `created_at`. The fan-out is the existing `*` watch, which already sends live presence to every home page. If that socket falls behind, the events gateway already drops a slow client. Do not add a second bus. Do not filter the feed per user on the server; that would turn one publish into one query per connection. Filters run in the browser.
+Feed scaling. A global newest-40 query and a websocket event per post will be fine at the size of eight small boards and will not be fine if every reply wakes every connected home page with a fat payload. Mitigation: the event is one short json object, reply text is cut at 120 characters, and the feed read is newest `public_id` first. The fan-out is the existing `*` watch, which already sends live presence to every home page. If that socket falls behind, the events gateway already drops a slow client. Do not add a second bus. Do not filter the feed per user on the server; that would turn one publish into one query per connection. Filters run in the browser.
 
-Websocket fan-out. Every board post is published to everyone watching `*`, including people who are not looking at boards. Mitigation: the payload stays small and has no account id, no poster hash, and no trip secret. Clients that are not on the home or a thread ignore `type: board`. If the home page is the only `*` watcher, the cost matches today's live-stream events. A flood of replies can still fill the per-socket queue; the existing drop-when-behind behavior is the backpressure. Pause on the client does not pause the server, so a paused tab keeps receiving and only delays rendering.
+Websocket fan-out. Every board post is published to everyone watching `*`, including people who are not looking at boards. Mitigation: the payload stays small and has no account id and no poster hash. An account post may include the public `author` object, which is the same for every viewer. Clients that are not on the home or a thread ignore `type: board`. If the home page is the only `*` watcher, the cost matches today's live-stream events. A flood of replies can still fill the per-socket queue; the existing drop-when-behind behavior is the backpressure. Pause on the client does not pause the server, so a paused tab keeps receiving and only delays rendering.

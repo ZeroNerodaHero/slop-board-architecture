@@ -75,8 +75,10 @@ CREATE TABLE board_posts (
     anon text NOT NULL,
     is_op boolean NOT NULL DEFAULT false,
     body text NOT NULL DEFAULT '',
-    trip text,
+    as_account boolean NOT NULL DEFAULT false,
     image_id uuid,
+    audio_id uuid,
+    reply_to bigint REFERENCES board_posts (public_id) ON DELETE SET NULL,
     net_hash text,
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     CONSTRAINT board_posts_op_image CHECK (NOT is_op OR image_id IS NOT NULL),
@@ -87,6 +89,7 @@ CREATE UNIQUE INDEX board_posts_one_image ON board_posts (image_id) WHERE image_
 CREATE INDEX board_posts_thread_idx ON board_posts (thread_id, public_id);
 CREATE INDEX board_posts_poster_idx ON board_posts (poster_hash, public_id DESC);
 CREATE INDEX board_posts_net_idx ON board_posts (net_hash) WHERE net_hash IS NOT NULL;
+CREATE INDEX board_posts_reply_idx ON board_posts (reply_to) WHERE reply_to IS NOT NULL;
 ALTER SEQUENCE board_posts_public_id_seq CACHE 32;
 
 ALTER TABLE chat_images DROP CONSTRAINT IF EXISTS chat_images_intended_kind_check;
@@ -99,11 +102,33 @@ ALTER TABLE chat_images
 CREATE INDEX chat_images_claim_expiry_idx ON chat_images (claim_expires_at) WHERE posted_at IS NULL AND claim_expires_at IS NOT NULL;
 ALTER TABLE board_posts
     ADD CONSTRAINT board_posts_image_fkey FOREIGN KEY (image_id) REFERENCES chat_images(id) ON DELETE RESTRICT;
+ALTER TABLE board_posts
+    ADD CONSTRAINT board_posts_audio_fkey FOREIGN KEY (audio_id) REFERENCES chat_audio(id) ON DELETE RESTRICT;
+CREATE UNIQUE INDEX board_posts_one_audio ON board_posts (audio_id) WHERE audio_id IS NOT NULL;
+
+CREATE TABLE board_post_images (
+    post_id uuid NOT NULL REFERENCES board_posts(id) ON DELETE RESTRICT,
+    image_id uuid NOT NULL REFERENCES chat_images(id) ON DELETE RESTRICT,
+    position smallint NOT NULL,
+    PRIMARY KEY (post_id, position),
+    UNIQUE (image_id),
+    CHECK (position >= 0 AND position < 10)
+);
+
+ALTER TABLE chat_audio DROP CONSTRAINT IF EXISTS chat_audio_intended_kind_check;
+ALTER TABLE chat_audio ADD CONSTRAINT chat_audio_intended_kind_check CHECK (intended_kind IS NULL OR intended_kind IN ('dm', 'stream', 'group', 'board'));
+ALTER TABLE chat_audio
+    ADD COLUMN claim_poster_hash bytea,
+    ADD COLUMN claim_net_hash text,
+    ADD COLUMN claim_expires_at timestamptz,
+    ADD CONSTRAINT chat_audio_board_claim_check CHECK ((claim_poster_hash IS NULL) = (claim_expires_at IS NULL));
+CREATE INDEX chat_audio_claim_expiry_idx ON chat_audio (claim_expires_at) WHERE posted_at IS NULL AND claim_expires_at IS NOT NULL;
 
 CREATE TABLE board_post_removals (
     public_id bigint PRIMARY KEY,
     thread_id uuid NOT NULL REFERENCES board_threads(id) ON DELETE RESTRICT,
     image_id uuid,
+    audio_id uuid,
     actor text NOT NULL,
     removed_at timestamptz NOT NULL DEFAULT now()
 );

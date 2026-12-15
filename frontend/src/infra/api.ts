@@ -668,18 +668,45 @@ export interface BoardImage {
   id: string;
   src: string;
   alt: string;
-  w: number;
-  h: number;
+  aspect?: number;
+}
+
+export interface BoardAudio {
+  id: string;
+  src: string;
+  durationMs: number;
+  peaks?: number[];
+}
+
+export interface BoardReply {
+  id: number;
+  anon: string;
+  text: string;
+  images: number;
+  audio: boolean;
+  author?: BoardAuthor;
+}
+
+export interface BoardAuthor {
+  name: string;
+  avatar: number | null;
+  verified: boolean;
+  oauth_verified: boolean;
+  groups: GroupBadge[];
+  badge: GroupBadge | null;
 }
 
 export interface BoardPost {
   id: number;
   anon: string;
-  trip: string | null;
   text: string;
-  image: BoardImage | null;
+  images: BoardImage[];
+  audio: BoardAudio | null;
+  replyTo: number | null;
+  reply: BoardReply | null;
   at: number;
   op: boolean;
+  author?: BoardAuthor;
 }
 
 export interface BoardPageData {
@@ -717,10 +744,13 @@ export interface FeedPost {
   slug: string;
   subject: string;
   anon: string;
+  author?: BoardAuthor;
   kind: 'thread' | 'reply';
   text: string;
-  quote: string | null;
-  image: { id: string; src: string; w: number; h: number } | null;
+  images: BoardImage[];
+  audio: BoardAudio | null;
+  replyTo: number | null;
+  reply: BoardReply | null;
   at: number;
   closed: boolean;
   sunk: boolean;
@@ -1037,9 +1067,9 @@ export const api = {
   boardThread: (slug: string, thread: string) => request<ThreadPageData>('GET', `/api/boards/${encodeURIComponent(slug)}/threads/${encodeURIComponent(thread)}`),
   boardFeed: () => request<{ posts: FeedPost[]; next: number | null }>('GET', '/api/feed'),
   boardBlog: () => request<{ posts: BlogCard[] }>('GET', '/api/blog'),
-  openThread: (slug: string, body: { subject: string; text: string; imageId: string; trip?: string; continues?: string; turnstileToken?: string }) =>
+  openThread: (slug: string, body: { subject: string; text: string; imageId?: string; imageIds?: string[]; audioId?: string; asAccount?: boolean; continues?: string; turnstileToken?: string }) =>
     request<{ thread: { slug: string }; post: BoardPost }>('POST', `/api/boards/${encodeURIComponent(slug)}/threads`, body),
-  replyThread: (slug: string, thread: string, body: { text: string; imageId?: string; trip?: string; turnstileToken?: string }) =>
+  replyThread: (slug: string, thread: string, body: { text: string; imageId?: string; imageIds?: string[]; audioId?: string; replyTo?: number; asAccount?: boolean; turnstileToken?: string }) =>
     request<{ post: BoardPost; closed: boolean; sunk: boolean }>('POST', `/api/boards/${encodeURIComponent(slug)}/threads/${encodeURIComponent(thread)}/posts`, body),
   me: () => request<MeInfo>('GET', '/api/me'),
   shieldConfig: () => request<ShieldConfig>('GET', '/api/shield/config', undefined, { report: false }),
@@ -1242,7 +1272,7 @@ export const api = {
   uploadChatImage: (picture: Blob, kind: UploadKind, onProgress?: Progress) =>
     uploadWithProgress<{ id: string; width?: number | null; height?: number | null }>('POST', withKind('/api/chat-images', kind), picture, onProgress),
   uploadBoardImage: (picture: Blob, turnstileToken?: string) =>
-    uploadWithProgress<{ id: string; w: number; h: number }>(
+    uploadWithProgress<{ id: string; aspect?: number }>(
       'POST',
       '/api/board-images',
       picture,

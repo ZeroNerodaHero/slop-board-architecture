@@ -2645,7 +2645,7 @@ pub(crate) async fn latest(s: &ChatState, name: &str) -> Result<Vec<Line>, redis
     Ok(lines)
 }
 
-const MAX_IMAGES: usize = 10;
+pub(crate) const MAX_IMAGES: usize = 10;
 
 pub(crate) fn picture_ids(image: Option<String>, images: Vec<String>) -> Result<Vec<String>, &'static str> {
     let raw = if images.is_empty() { image.into_iter().collect::<Vec<_>>() } else { images };
