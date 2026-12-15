@@ -919,7 +919,6 @@ export const api = {
   shieldConfig: () => request<ShieldConfig>('GET', '/api/shield/config', undefined, { report: false }),
   shieldMe: () => request<ShieldMe>('GET', '/api/shield/me', undefined, { report: false }),
   putShieldKeys: (body: ShieldKeyBody) => request<{ key: ShieldKey }>('PUT', '/api/shield/keys', body, { report: false }),
-  deleteShieldKeys: () => request<null>('DELETE', '/api/shield/keys', undefined, { report: false }),
   shieldKeysOf: (name: string) => request<ShieldKey>('GET', `/api/shield/keys/${encodeURIComponent(name)}`, undefined, { report: false }),
   shieldKeyHistory: (kid: string) => request<ShieldKey>('GET', `/api/shield/keys/history/${encodeURIComponent(kid)}`, undefined, { report: false }),
   shieldPasskeys: () => request<{ passkeys: ShieldPasskey[] }>('GET', '/api/shield/passkeys', undefined, { report: false }),

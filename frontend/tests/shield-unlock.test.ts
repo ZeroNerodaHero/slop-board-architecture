@@ -263,8 +263,8 @@ test('the recovery kit file holds the name, date and numbered words', () => {
   assert.match(text, /made: 2026-12-09/);
   assert.match(text, /^ 1\. abandon$/m);
   assert.match(text, /^12\. about$/m);
-  assert.match(text, /Anyone with these words can read your private messages/);
-  assert.equal(kitFileName('alice'), 'nodentity-recovery-kit-alice.txt');
+  assert.match(text, /anyone with this secret phrase can read your private messages/);
+  assert.equal(kitFileName('alice'), 'nodentity-secret-phrase-alice.txt');
 });
 
 const createdMs = 1767225600000;

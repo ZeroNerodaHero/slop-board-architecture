@@ -211,7 +211,7 @@ function Sheet() {
       <SheetGrab onDismiss={close} />
       <h2 id="shield-unlock-title" className="flex items-center gap-2 border-l-4 border-primaryBlue pl-3 pr-10 text-xl font-semibold leading-tight">
         <RiShieldLine aria-hidden size={20} />
-        {nudge ? 'skip the words next time' : 'unlock private messages'}
+        {nudge ? 'fingerprint or face' : 'unlock private messages'}
       </h2>
       <button id="shield-sheet-close" type="button" aria-label="close" onClick={close} className={cn(TOOL, 'absolute right-3.5 top-3.5')}>
         <RiCloseLine size={14} aria-hidden />
@@ -245,7 +245,7 @@ function Sheet() {
           </div>
           <div className={SHEET_ACTIONS}>
             <Button id="shield-nudge-on" data-first variant="primary" className="h-12 w-full" disabled={nudge === 'busy'} onClick={() => void turnOn()}>
-              turn on passkey unlock
+              set up
             </Button>
             <Button
               id="shield-nudge-later"
@@ -298,7 +298,7 @@ function Sheet() {
                 requestAnimationFrame(() => dialogRef.current?.querySelector<HTMLElement>('#shield-sheet-word-1')?.focus());
               }}
             >
-              use recovery words
+              use secret phrase
             </button>
             {remember}
           </div>
