@@ -80,4 +80,6 @@ export interface ThreadCard {
   sunk: boolean
   excerpt: string
   thumb: string | null
+  thumbW?: number
+  thumbH?: number
 }

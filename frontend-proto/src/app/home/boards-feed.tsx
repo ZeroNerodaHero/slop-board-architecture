@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 
+import { useNow } from '@/app/board/clock'
 import { boardStore, useFeed, usePaused } from '@/app/board/store'
 import { kept, useFilters } from '@/app/board/prefs'
 import { ROW_H } from '@/app/home/fit-rows'
@@ -68,7 +69,7 @@ export function LivePill() {
             </>
           )}
         </span>
-        live posts
+        new posts
       </button>
     </Tooltip>
   )
@@ -76,6 +77,7 @@ export function LivePill() {
 
 export function LiveFeed() {
   const posts = useFeed()
+  const now = useNow()
   const { filters } = useFilters()
   const shown = posts.filter((post) => kept(filters, post.board, `${post.subject} ${post.text} ${post.quote ?? ''}`))
   const box = useRef<HTMLDivElement>(null)
@@ -123,7 +125,7 @@ export function LiveFeed() {
                     <span className={cn('min-w-0 flex-1 truncate', post.kind === 'thread' ? 'font-semibold text-textPrimary' : 'text-textTertiary')}>{post.subject}</span>
                     <Tooltip content={new Date(post.at).toLocaleString()}>
                       <time dateTime={new Date(post.at).toISOString()} className="shrink-0 text-textTertiary">
-                        {ago(new Date(post.at).toISOString(), Date.now())}
+                        {ago(new Date(post.at).toISOString(), now)}
                       </time>
                     </Tooltip>
                   </span>

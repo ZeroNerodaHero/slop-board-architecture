@@ -254,9 +254,11 @@ function feedOf(): FeedItem[] {
 }
 
 let feed = feedOf()
+let rev = 0
 
 function commit() {
   feed = feedOf()
+  rev += 1
   emit()
 }
 
@@ -327,6 +329,7 @@ export const boardStore = {
     listeners.add(fn)
     return () => listeners.delete(fn)
   },
+  version: () => rev,
   get: () => feed,
   paused: () => paused,
   queued: () => queued,
@@ -361,19 +364,24 @@ export const boardStore = {
   },
   threadsFor(board: string): { active: ThreadCard[]; archived: ThreadCard[] } {
     const mine = threads.filter((thread) => thread.board === board)
-    const card = (thread: Thread): ThreadCard => ({
-      slug: thread.slug,
-      board: thread.board,
-      subject: thread.subject,
-      bumpedAt: thread.bumpedAt,
-      replies: Math.max(0, thread.posts.length - 1),
-      images: thread.posts.filter((post) => post.image).length,
-      archived: thread.archived,
-      closed: thread.closed,
-      sunk: thread.sunk,
-      excerpt: thread.posts[0]?.text ?? '',
-      thumb: thread.posts.find((post) => post.image)?.image?.src ?? null
-    })
+    const card = (thread: Thread): ThreadCard => {
+      const pic = thread.posts.find((post) => post.image)?.image ?? null
+      return {
+        slug: thread.slug,
+        board: thread.board,
+        subject: thread.subject,
+        bumpedAt: thread.bumpedAt,
+        replies: Math.max(0, thread.posts.length - 1),
+        images: thread.posts.filter((post) => post.image).length,
+        archived: thread.archived,
+        closed: thread.closed,
+        sunk: thread.sunk,
+        excerpt: thread.posts[0]?.text ?? '',
+        thumb: pic?.src ?? null,
+        thumbW: pic?.w,
+        thumbH: pic?.h
+      }
+    }
     const active = mine
       .filter((thread) => !thread.archived)
       .sort((a, b) => (a.sunk === b.sunk ? b.bumpedAt - a.bumpedAt : a.sunk ? 1 : -1))
@@ -425,4 +433,8 @@ export function useFeed() {
 
 export function usePaused() {
   return useSyncExternalStore(boardStore.subscribe, boardStore.paused, boardStore.paused)
+}
+
+export function useBoardVersion() {
+  return useSyncExternalStore(boardStore.subscribe, boardStore.version, boardStore.version)
 }

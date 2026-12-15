@@ -1,26 +1,59 @@
-import { useEffect, useState } from 'react'
+import { RiArrowLeftSLine } from '@remixicon/react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { Link, Navigate, useParams } from 'react-router-dom'
 
-import { readPostImage } from '@/app/board/image'
-import { useAuthor, useTrip } from '@/app/board/compose'
+import { useNow } from '@/app/board/clock'
+import { PostImageView, ReplyComposer } from '@/app/board/compose'
 import { WatchButton } from '@/app/board/prefs'
-import { postReply } from '@/contracts/post-reply'
+import { useBoardVersion } from '@/app/board/store'
 import { getThread } from '@/contracts/get-thread'
-import type { PostImage } from '@/contracts/model'
-import { Button, buttonClassName } from '@/shared-components/Button'
+import { buttonClassName } from '@/shared-components/Button'
 import { PageFrame } from '@/shared-components/PageFrame'
+import { Tooltip } from '@/shared-components/Tooltip'
 import { cn } from '@/utils/cn'
 import { ago } from '@/utils/since'
 
+function PostBody({ text, postIds }: { text: string; postIds: Set<number> }) {
+  const parts = text.split(/(>>\d+)/g)
+  return (
+    <p className="mt-2.5 whitespace-pre-wrap text-[15px] leading-relaxed text-textPrimary">
+      {parts.map((part, i) => {
+        const match = /^>>(\d+)$/.exec(part)
+        if (!match) return <Fragment key={i}>{part}</Fragment>
+        const target = Number(match[1])
+        if (!postIds.has(target)) return <Fragment key={i}>{part}</Fragment>
+        return (
+          <a
+            key={i}
+            href={`#p${target}`}
+            className="rounded-control font-code text-sm text-primaryBlue hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue"
+            onClick={(e) => {
+              e.preventDefault()
+              const el = document.getElementById(`p${target}`)
+              if (!el) return
+              el.scrollIntoView({ block: 'center', behavior: 'smooth' })
+              el.dataset.hit = '1'
+              window.setTimeout(() => {
+                delete el.dataset.hit
+              }, 1600)
+            }}
+          >
+            {part}
+          </a>
+        )
+      })}
+    </p>
+  )
+}
+
 export function ThreadPage() {
   const { board = '', slug = '' } = useParams()
+  useBoardVersion()
+  const now = useNow()
   const found = getThread(board, slug).thread
-  const [text, setText] = useState('')
-  const [image, setImage] = useState<PostImage | null>(null)
-  const [bad, setBad] = useState(false)
-  const [open, setOpen] = useState<number | null>(null)
-  const author = useAuthor()
-  const trip = useTrip()
+  const [expanded, setExpanded] = useState<Record<number, boolean>>({})
+  const quoteRef = useRef<((id: number) => void) | null>(null)
+
   useEffect(() => {
     const id = window.location.hash.replace('#', '')
     if (!id) return
@@ -33,114 +66,80 @@ export function ThreadPage() {
     }, 1600)
     return () => window.clearTimeout(timer)
   }, [board, slug])
+
   if (!found) return <Navigate to={`/board/${board}`} replace />
   const thread = found
+  const postIds = new Set(thread.posts.map((post) => post.id))
+  const replies = Math.max(0, thread.posts.length - 1)
+  const images = thread.posts.filter((post) => post.image).length
+  const closed = thread.closed || thread.archived
+
   return (
     <PageFrame wide shell title={thread.subject} titleId="thread-title">
-      <div className="mb-3 flex items-center gap-3 text-sm">
-        <Link to={`/board/${board}`} className="rounded-control border border-transparent text-primaryBlue hover:border-primaryBlue focus-visible:border-primaryBlue focus-visible:outline-none">
-          /{board}/
-        </Link>
-        <WatchButton board={board} slug={slug} />
-      </div>
-      <ol id="thread" className="flex max-w-3xl flex-col gap-3">
-        {thread.posts.map((post, index) => (
-          <li
-            key={post.id}
-            id={`p${post.id}`}
-            className={cn(
-              'scroll-mt-24 rounded-card border border-primaryStroke bg-backgroundSecondary p-3 data-[hit]:bg-primaryBlue/10',
-              index === 0 && 'border-l-4 border-l-primaryBlue'
-            )}
-          >
-            <header className="flex flex-wrap items-center gap-2 text-xs text-textTertiary">
-              <span className="font-mono text-textSecondary">{post.anon}</span>
-              {post.trip && <span className="font-mono">!!{post.trip}</span>}
-              {post.you && <span className="text-primaryBlue">(you)</span>}
-              <time dateTime={new Date(post.at).toISOString()}>{ago(new Date(post.at).toISOString(), Date.now())}</time>
-              <span className="ml-auto font-mono">#{post.id}</span>
-            </header>
-            {post.image && (
-              <button
-                type="button"
-                aria-label={open === post.id ? 'collapse image' : 'expand image'}
-                onClick={() => setOpen((id) => (id === post.id ? null : post.id))}
-                className="mt-2 overflow-hidden rounded-card border border-primaryStroke focus-visible:border-primaryBlue focus-visible:outline-none"
-              >
-                <img src={post.image.src} alt={post.image.alt} className={cn(open === post.id ? 'max-h-[70vh] w-full object-contain' : 'h-36 w-48 object-cover')} />
-              </button>
-            )}
-            <p className="mt-2 whitespace-pre-wrap text-sm">{post.text}</p>
-          </li>
-        ))}
-      </ol>
-      <div className="mt-4 max-w-3xl">
-        {thread.closed || thread.archived ? (
-          <p className="rounded-card border border-primaryStroke bg-backgroundSecondary px-3 py-6 text-center text-sm font-semibold text-textSecondary">comments closed</p>
-        ) : (
-          <form
-            className="flex flex-col gap-2"
-            onSubmit={(e) => {
-              e.preventDefault()
-              if (!text.trim()) {
-                setBad(true)
-                return
-              }
-              postReply({
-                board,
-                slug,
-                text: text.trim(),
-                image,
-                ...(author ? { author } : {}),
-                ...(trip.tripcode ? { tripcode: trip.tripcode } : {})
-              })
-              setText('')
-              setImage(null)
-              trip.clear()
-            }}
-          >
-            <label className="sr-only" htmlFor="reply-text">
-              text
-            </label>
-            <textarea
-              id="reply-text"
-              value={text}
-              rows={3}
-              placeholder="text"
-              aria-invalid={bad || undefined}
-              onChange={(e) => {
-                setText(e.target.value)
-                setBad(false)
-              }}
-              className="w-full rounded-control border border-primaryStroke bg-background px-3 py-2 text-sm outline-none focus-visible:border-primaryBlue aria-invalid:border-decrease aria-invalid:animate-shake"
-            />
-            {trip.field}
-            <div className="flex items-center gap-2">
-              <label className={buttonClassName('secondary', 'relative cursor-pointer has-[:focus-visible]:border-primaryBlue', 'sm')}>
-                image
-                <input
-                  type="file"
-                  accept="image/*"
-                  className="absolute inset-0 cursor-pointer opacity-0"
-                  onChange={(e) => {
-                    const file = e.target.files?.[0]
-                    e.target.value = ''
-                    if (!file) return
-                    readPostImage(file).then(
-                      (next) => setImage(next),
-                      () => setImage(null)
-                    )
-                  }}
+      <div className="max-w-4xl">
+        <div className="mb-4 flex items-center gap-3 text-xs text-textSecondary">
+          <Link to={`/board/${board}`} className={buttonClassName('secondary', 'gap-0.5 px-2.5 py-1 text-xs', 'sm')}>
+            <RiArrowLeftSLine aria-hidden size={15} />
+            /{board}/
+          </Link>
+          <span className="tabular-nums text-textTertiary">
+            {replies} {replies === 1 ? 'reply' : 'replies'} · {images} {images === 1 ? 'image' : 'images'}
+          </span>
+          <span className="ml-auto">
+            <WatchButton board={board} slug={slug} />
+          </span>
+        </div>
+        <ol id="thread" className="flex flex-col gap-3">
+          {thread.posts.map((post, index) => (
+            <li
+              key={post.id}
+              id={`p${post.id}`}
+              className={cn(
+                'scroll-mt-24 rounded-card border border-primaryStroke bg-backgroundSecondary transition-colors duration-150 data-[hit]:bg-primaryBlue/10',
+                index === 0 ? 'border-l-4 border-l-primaryBlue p-4 max-md:p-3' : 'p-3.5 max-md:p-3'
+              )}
+            >
+              <header className="flex flex-wrap items-center gap-2 text-xs text-textTertiary">
+                <span className="font-code text-textSecondary">{post.anon}</span>
+                {post.trip && <span className="font-code text-textPrimary">!!{post.trip}</span>}
+                {post.you && <span className="font-semibold text-primaryBlue">(you)</span>}
+                <Tooltip content={new Date(post.at).toLocaleString()}>
+                  <time dateTime={new Date(post.at).toISOString()} className="tabular-nums">
+                    {ago(new Date(post.at).toISOString(), now)}
+                  </time>
+                </Tooltip>
+                {closed ? (
+                  <span className="ml-auto font-code tabular-nums">#{post.id}</span>
+                ) : (
+                  <Tooltip content="quote">
+                    <button
+                      type="button"
+                      onClick={() => quoteRef.current?.(post.id)}
+                      className="ml-auto rounded-control border border-transparent px-1.5 py-0.5 font-code tabular-nums text-textTertiary transition-colors duration-100 hover:border-primaryStroke hover:bg-backgroundTertiary hover:text-textPrimary focus-visible:border-primaryBlue focus-visible:outline-none"
+                    >
+                      #{post.id}
+                    </button>
+                  </Tooltip>
+                )}
+              </header>
+              {post.image && (
+                <PostImageView
+                  image={post.image}
+                  variant={index === 0 ? 'op' : 'reply'}
+                  expanded={!!expanded[post.id]}
+                  onToggle={() => setExpanded((prev) => ({ ...prev, [post.id]: !prev[post.id] }))}
                 />
-              </label>
-              <span className="h-8 w-8 shrink-0 overflow-hidden rounded-control border border-primaryStroke bg-background">
-                {image && <img src={image.src} alt="" className="h-full w-full object-cover" />}
-              </span>
-              <Button type="submit" variant="primary" size="sm" className="ml-auto">
-                reply
-              </Button>
-            </div>
-          </form>
+              )}
+              {post.text && <PostBody text={post.text} postIds={postIds} />}
+            </li>
+          ))}
+        </ol>
+        {closed ? (
+          <p className="mt-5 rounded-card border border-primaryStroke bg-backgroundSecondary px-3 py-6 text-center text-sm font-semibold text-textSecondary">
+            comments closed
+          </p>
+        ) : (
+          <ReplyComposer board={board} slug={slug} quoteRef={quoteRef} />
         )}
       </div>
     </PageFrame>
