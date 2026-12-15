@@ -1,7 +1,7 @@
-import { RiKickLine, RiLinkM, RiLinkUnlinkM, RiLogoutBoxRLine, type RemixiconComponentType, RiTwitchLine, RiYoutubeLine } from '@remixicon/react';
+import { RiCheckLine, RiKickLine, RiLinkM, RiLinkUnlinkM, RiLogoutBoxRLine, type RemixiconComponentType, RiTwitchLine, RiYoutubeLine } from '@remixicon/react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useAtomValue } from 'jotai';
-import { type FormEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type FormEvent, useEffect, useState } from 'react';
 
 import { api, type DestinationPlatform, messageOf, type OAuthIdentities } from '@/infra/api';
 import {
@@ -24,7 +24,7 @@ import { logoutCheck, logoutToastAtom, logoutWarnKindAtom, logoutWarningAtom, PA
 import { PASSKEY_WORDS } from '@/infra/shield/passkey';
 import { store } from '@/infra/store';
 import { providerLabel, rememberReturn } from '@/infra/oauth';
-import { newPasswordProblem } from '@/infra/password';
+import { passwordChecks, passwordOk } from '@/infra/password';
 import { Button, buttonClassName } from '@/shared-components/Button';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { DESTINATION_WORDS, DESTINATIONS_KEY, useDestinations } from '@/shared-components/live/modules/Destinations';
@@ -112,28 +112,72 @@ function LogoutWarning({ kind }: { kind: 'last' | 'note' | 'words' }) {
   );
 }
 
+function Mark({ on }: { on: boolean }) {
+  return on ? (
+    <RiCheckLine aria-hidden size={13} className="text-increase" />
+  ) : (
+    <span aria-hidden className="block size-2 rounded-full border border-textTertiary" />
+  );
+}
+
+type CheckKey = 'length' | 'number' | 'symbol' | 'match';
+
+const CHECKS: { key: CheckKey; word: string }[] = [
+  { key: 'length', word: '8–128' },
+  { key: 'number', word: 'number' },
+  { key: 'symbol', word: 'symbol' },
+  { key: 'match', word: 'match' }
+];
+
+function PasswordChecks({ id, fresh, again }: { id: string; fresh: string; again: string }) {
+  const base = passwordChecks(fresh);
+  const state: Record<CheckKey, boolean> = { ...base, match: !!again && again === fresh };
+  return (
+    <ul id={id} className="grid grid-cols-4 gap-1" aria-label="new password needs">
+      {CHECKS.map((it) => {
+        const on = state[it.key];
+        const bad = it.key === 'match' && !!again && !on;
+        return (
+          <li key={it.key} id={`${id}-${it.key}`} data-on={on} className="flex flex-col gap-1">
+            <span className={cn('h-1.5 rounded-control transition-colors duration-150', on ? 'bg-increase' : bad ? 'bg-decrease' : 'bg-secondaryStroke')} />
+            <span className={cn('flex items-center gap-1 text-xs font-semibold transition-colors duration-150', on ? 'text-increase' : bad ? 'text-decrease' : 'text-textTertiary')}>
+              <span className="flex size-3.5 shrink-0 items-center justify-center">
+                <Mark on={on} />
+              </span>
+              {it.word}
+            </span>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 function LoggedIn({ me }: { me: string }) {
   const hasPassword = useAtomValue(hasPasswordAtom);
   const busy = useAtomValue(passwordBusyAtom);
   const status = useAtomValue(passwordStatusAtom);
   const [old, setOld] = useState('');
   const [fresh, setFresh] = useState('');
+  const [again, setAgain] = useState('');
   const [sure, setSure] = useState(false);
   const warn = useAtomValue(logoutWarningAtom);
   const warnKind = useAtomValue(logoutWarnKindAtom);
   const passkeysOn = useAtomValue(shieldPasskeysOnAtom);
-  const problem = fresh ? newPasswordProblem(fresh) : null;
-  const changeRef = useSaveShortcut({ dirty: !!fresh, busy, save: change });
+  const ready = passwordOk(passwordChecks(fresh)) && again === fresh && (!hasPassword || !!old);
+  const changeRef = useSaveShortcut({ dirty: ready, busy, save: change });
 
   useEffect(() => {
     clearPasswordStatus();
   }, []);
 
   async function change() {
-    if (problem) return;
+    if (!ready || busy) return;
     if (await changePassword(hasPassword ? old : '', fresh)) {
       setOld('');
       setFresh('');
+      setAgain('');
+      store.set(passwordStatusAtom, hasPassword ? 'password changed' : 'password set');
     }
   }
 
@@ -144,48 +188,58 @@ function LoggedIn({ me }: { me: string }) {
 
   return (
     <>
-      <Block
-        title="password"
-        note={<PasswordHint id="sec-new-hint" text={problem ?? `${hasPassword ? '' : 'no password yet · '}8–128 · a number and a symbol · no reset`} bad={!!problem} />}
-      >
+      <Block title="password" note={!hasPassword ? <p className="ml-auto min-w-0 truncate text-xs text-textTertiary">no password yet</p> : undefined}>
         <form onSubmit={(e) => void submit(e)}>
           <input type="text" name="username" value={me} autoComplete="username" readOnly tabIndex={-1} aria-hidden className="sr-only" />
-          <div className="flex flex-wrap gap-1.5">
-            {hasPassword && (
+          <div className="flex flex-col gap-2">
+            <div className="flex flex-col gap-1.5 md:flex-row">
+              {hasPassword && (
+                <PasswordInput
+                  id="sec-old"
+                  value={old}
+                  onChange={setOld}
+                  autoComplete="current-password"
+                  placeholder="current"
+                  label="current password"
+                  className="min-w-0 md:flex-1"
+                />
+              )}
               <PasswordInput
-                id="sec-old"
-                value={old}
-                onChange={setOld}
-                autoComplete="current-password"
-                placeholder="current"
-                label="current password"
-                className="min-w-0 flex-1 basis-40"
+                id="sec-new"
+                value={fresh}
+                onChange={setFresh}
+                autoComplete="new-password"
+                minLength={8}
+                placeholder="new"
+                label="new password"
+                describedBy="sec-checks"
+                className="min-w-0 md:flex-1"
               />
-            )}
-            <PasswordInput
-              id="sec-new"
-              value={fresh}
-              onChange={setFresh}
-              autoComplete="new-password"
-              minLength={8}
-              placeholder="new"
-              label="new password"
-              describedBy="sec-new-hint"
-              className="min-w-0 flex-1 basis-40"
-            />
-            <SaveTip label={hasPassword ? 'change' : 'set'}>
-              <Button
-                ref={changeRef}
-                id="sec-change"
-                type="submit"
-                size="sm"
-                variant="outline"
-                className="max-md:min-h-10"
-                disabled={busy || (hasPassword && !old) || !fresh || !!problem}
-              >
-                {hasPassword ? 'change' : 'set'}
-              </Button>
-            </SaveTip>
+              <PasswordInput
+                id="sec-again"
+                value={again}
+                onChange={setAgain}
+                autoComplete="new-password"
+                placeholder="again"
+                label="new password again"
+                describedBy="sec-checks"
+                className="min-w-0 md:flex-1"
+              />
+              <SaveTip label={hasPassword ? 'change' : 'set'}>
+                <Button
+                  ref={changeRef}
+                  id="sec-change"
+                  type="submit"
+                  size="sm"
+                  variant="outline"
+                  className="shrink-0 max-md:min-h-10 max-md:self-end"
+                  disabled={busy || !ready}
+                >
+                  {hasPassword ? 'change' : 'set'}
+                </Button>
+              </SaveTip>
+            </div>
+            <PasswordChecks id="sec-checks" fresh={fresh} again={again} />
           </div>
           <Status id="sec-status" text={status} quiet />
         </form>
@@ -252,34 +306,6 @@ const SESSION_SEG = cn(SEGMENT, FOCUS, 'py-1.5 first:border-l-0 max-md:px-2.5 ac
 const CHIP =
   'flex min-w-0 items-center gap-2 rounded-control border border-primaryStroke bg-backgroundSecondary py-1.5 pl-1.5 pr-3 text-sm font-semibold leading-5 text-textPrimary max-md:min-h-11';
 const UNLINK = 'text-textSecondary hover:border-decrease hover:bg-decrease/10 hover:text-decrease';
-
-function PasswordHint({ id, text, bad }: { id: string; text: string; bad: boolean }) {
-  const line = useRef<HTMLParagraphElement | null>(null);
-  const [cut, setCut] = useState(false);
-
-  useLayoutEffect(() => {
-    const el = line.current;
-    if (!el) return;
-    const measure = () => setCut(el.scrollWidth > el.clientWidth);
-    measure();
-    const watch = new ResizeObserver(measure);
-    watch.observe(el);
-    return () => watch.disconnect();
-  }, [text]);
-
-  return (
-    <Tooltip content={cut ? text : null} className="max-w-72 whitespace-normal">
-      <p
-        ref={line}
-        id={id}
-        tabIndex={cut ? 0 : undefined}
-        className={cn('ml-auto min-w-0 truncate rounded-control text-xs', bad ? 'text-decrease' : 'text-textTertiary', FOCUS)}
-      >
-        {text}
-      </p>
-    </Tooltip>
-  );
-}
 
 function LinkedPicture({ provider, src }: { provider: string; src?: string | null }) {
   const [broken, setBroken] = useState<string | null>(null);
