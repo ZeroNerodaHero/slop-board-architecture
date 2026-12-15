@@ -34,7 +34,7 @@ One app frame. Routes render inside it. A page does not bring its own top bar, i
 | Shape | `data-shape` via `frontend/src/infra/shape.ts`. Default `bubble` |
 | Theme | `PRESETS` in `frontend/src/infra/theme.ts`. Tokens only |
 | Type | Geist Variable, body `text-[1.25rem]` in `frontend/src/app/globals.css` |
-| Radii | `tailwind.config.ts` `borderRadius` maps to `--r-*` |
+| Radii | `frontend/tailwind.config.ts` `borderRadius` maps to `--r-*` |
 
 `Shell` is a row: banner, then `UserPanel` plus the page. `panelSideAtom` flips the row. Floating windows (DM, notifications, voice, debug) mount as siblings, not as bars.
 
@@ -116,7 +116,7 @@ List row (`Row` and `GroupRow`):
 - Mark: `h-8 w-8` square (`rounded-control` on a group). Phone `h-10 w-10`.
 - Name: one line, `truncate text-sm font-semibold leading-tight`. A quiet extra (`text-xs text-textTertiary`) sits on that same baseline, as the group tag does.
 - Inset on the `<li>`: `pl-[calc(0.75rem-1px)] pr-2` (`INSET.left`).
-- There is no selected card. A current row, when a list needs one, is the same box with `border-primaryBlue`. Not `bg-primaryBlue/10`. Not a second line of icons.
+- There is no selected fill. A current row, when a list needs one, is that same box with `border-primaryBlue`. Not `bg-primaryBlue/10`. Not `bg-primaryStroke/40`. That wash is the group channel list (`ServerRoom.tsx` around line 1600). Billy named the app sidebar, and the subject stays one truncated line.
 
 The group channel list is a different, shorter row (`text-sm leading-7`, no thumb, `bg-primaryStroke/40` when current). Do not copy it for a thread list. Billy named the app sidebar.
 
@@ -164,15 +164,15 @@ Body is Geist, 20px, `leading-relaxed`. UI text inside controls is usually `text
 
 Import `PageFrame`. Pass a mode that already exists. Put actions in `aside`, `titleEnd`, or `mobileEnd`. Do not add a bar above or under the header.
 
-**Board catalog.** Same frame as groups: `<PageFrame wide section="offline" title=… titleId=…>`. Crumb on the left, bell and go live on the right. A new thread is a `Button` `size="sm"` in `aside` or `titleEnd`, not a dashed tile in the grid. Rows are either the groups square row or a list row. They are not a 5-column card catalog and not a home mosaic. The mosaic is for live video.
+**Board catalog.** Same frame as groups: `<PageFrame wide section="offline" title=… titleId=…>`. Crumb on the left, bell and go live on the right. A new thread is a `Button` `size="sm"` in `aside` or `titleEnd`. Whether each thread is a card or a flat divider row is not decided. Do not score either one. The home mosaic is for live video.
 
 **Thread page.** Same frame as a group room: `<PageFrame wide fluid shell fill>` inside `PHONE_SHELL` on a phone, with `bleed` when the column should run to the edges. Title is the board link plus the subject, the way `ServerRoom` puts the group name and the channel in the shell title. `HomeLink` still goes home. The way back to the board is that title link, not a second toolbar.
 
 The thread list is the app sidebar row. Use the class strings on `Row` / `GroupRow` / `Head` in `Friends.tsx`. See the hard criterion. Desktop: a `panelClassName` column in the room grid's side track (176 / 220), not a new 280px card stack. Phone: the list is a `SwipeDrawer` or the `mobileEnd` control that opens the sheet the room already uses. It is not a text button under the header.
 
-**Post row.** A `ChatLineShape` row, not a card with a hex id and a post number. The face is `SpeakerFace` size (`FACE_SIZE` in `frontend/src/infra/chat-face.ts`). A signed-in poster uses their account `Face`. A guest uses `BuryMark` (`bury-wall.ts`), seeded with `buryMarkPal(seed)` the way `GroupMark` seeds a mark, and the seed is not shown. The name is a person. Tapping the name or the face calls `openProfilePopup`, the same card as chat (`Speaker` / `SpeakerFace` in `ChatPanel.tsx`). No new card.
+**Post row.** The chat pieces, inside whatever container the open comparison is using. Do not score a box against a divider. The face is `SpeakerFace` size (`FACE_SIZE` in `frontend/src/infra/chat-face.ts`). A signed-in poster uses their account `Face`. A guest uses `BuryMark` (`bury-wall.ts`), seeded with `buryMarkPal(seed)` the way `GroupMark` seeds a mark, and the seed is not shown. A signed-in name or face calls `openProfilePopup` (`Speaker` / `SpeakerFace` in `ChatPanel.tsx`). `PersonCard` is only the hover card. A guest is not tappable. No new card.
 
-Actions are `LineActions` on the hover bar (`data-line-actions`): the reply `BarButton`, and a `menu` item `report`. Later mod actions go in that menu, the way `lineModItems` does. There is no `#` button, no "quote" tooltip, and no post number on the row.
+Actions are `LineActions` on the hover bar (`data-line-actions`): the reply `BarButton`, and a `menu` item `report`. Do not pass `onReact`. Do not render `ReactionChips`. No like, no vote, no score. Later mod actions go in that menu, the way `lineModItems` does. There is no `#` button, no "quote" tooltip, and no post number on the row.
 
 The picture is a fixed reserved thumb, the way `ChatImages` reserves a box before the file arrives. Click does not change that box. There is no resolution badge and no expand icon.
 
@@ -182,7 +182,7 @@ The picture is a fixed reserved thumb, the way `ChatImages` reserves a box befor
 
 **Composer.** The group chat footer, not a new box. Import `ComposerSlot`, `ChatTextBox`, and `AttachMenu` and pass them the way `ChatPanel` does (`id="chat"`, `PILL`, `COMPOSER_SLOT`, `IN_PILL`, `FIELD_BUTTON`, `FIELD_BUTTON_SQUARE`). The lead control is the `+` (`RiAddLine`, `aria-label="attach"`). The menu rows are the ones `AttachMenu` already builds: image, and voice message. Enter sends (`isSendKey`); Shift+Enter is a newline. The send button is the square `#chat-send`. A quote is the `chat-replying` strip above the pill, not a second field. Pin that footer to the bottom of the fill column the way watch phone pins `ChatPanel`. Nothing is added under the field.
 
-**Pictures and voice on a post.** Same attachment path as chat. Several pictures, up to `MAX_CHAT_IMAGES`, through `AttachImages`. A voice note through `AttachVoice` and `VoiceView`. What the person sees is the thumbnail row in `ImageView`: `AttachTile`, 88px square (80px on a phone), `object-cover`. No filename, no pixel size, no resolution. There is no replace button anywhere on the page. Hovering a thumbnail replaces that one image (click or drop while hovered). Remove is the small `Remove` control already in `AttachViews.tsx` (`h-6 w-6`, top right, close glyph). It stays hidden until hover, and on a phone it stays visible (`[@media(hover:none)]:opacity-100`) with the larger hit `TILE_ICON` already uses. Tapping the thumbnail is how a phone replaces it, the same idea as `#profile-avatar-open`. A failed send opens `ConfirmDialog`, not a line.
+**Pictures and voice on a post.** Same attachment path as chat. Several pictures, up to `MAX_CHAT_IMAGES`, through `AttachImages`. A voice note through `AttachVoice` and `VoiceView`. What the person sees is the thumbnail row in `ImageView`: `AttachTile`, 88px square (80px on a phone), `object-cover`. No filename, no pixel size, no resolution. There is no replace button anywhere on the page. Hovering a thumbnail replaces that one image (click or drop while hovered). Remove is `Remove` in `AttachViews.tsx`: always painted, `absolute right-1 top-1 h-6 w-6`, close glyph 14, class `TILE_ICON`. It is not hidden until hover. The phone hit grows from `TILE_ICON`'s `max-md:after:-inset-2.5`. Tapping the thumbnail is how a phone replaces it, the same idea as `#profile-avatar-open`. A failed send opens `ConfirmDialog`, not a line.
 
 **Empty.** Centered remix icon plus one line of 8 words or fewer. `ConfirmDialog` already centers. No "be the first" sentence.
 
@@ -193,13 +193,15 @@ The picture is a fixed reserved thumb, the way `ChatImages` reserves a box befor
 - A new width (`max-w-4xl`, `max-w-3xl`, `max-w-prose`, an arbitrary `max-w-[…]`).
 - A new `PageFrame` prop that locks the document (`fit`, `h-dvh`, `overflow-hidden` on `main`). Home already fills the first screen by measuring rows.
 - Hiding go live, moving the bell, or replacing home's two columns. Boards get routes (`/board/…`). They do not take the home grid, the streams column, or the below-fold list.
-- `z-[…]` on a window, a hover card, or a page section. Stack the window or portal a tooltip.
+- A `z-` class on a window. Stack it with `useStackedWindow`. Tooltips and portaled menus use `z-[70]`, which is `STACK_CEILING`. That number is allowed on those, and on nothing else.
 - Hardcoded colors (`hsl(…)`, `bg-black/75`, `text-white`, `border-white/…`) on chrome. Over a photo, the live-card pill in `live-cards.tsx` is the one existing dark chip. Do not spread it onto rows that sit on `background`.
 - Inline error text, a toast, a helper under a field, a card that exists only to say a minor state ("comments closed", "draft").
 - A control that shows the same action twice (a back caret in the shell and another back under it).
 - A replace button, anywhere. Not on an image, not in a menu, not as a tooltip. Hover or drop replaces. A phone taps the picture.
 - An inline expand on a post image, a resolution badge, an expand icon, or a second lightbox. The only viewer is `MediaView`.
 - A hex poster id, a post number, a `#` quote button, or a `>>` quote in the body. Posters are people. Replies are chat replies.
+- A reaction chip, a like, a vote, or a score.
+- A rule that the catalog or a post must be a card, or must be a divider row. That comparison is still open.
 - The removed post-signature feature. Do not add it. Do not name it. A commit that contains it fails the gate.
 
 ## Anti-patterns already in the boards tree
@@ -208,7 +210,7 @@ The picture is a fixed reserved thumb, the way `ChatImages` reserves a box befor
 
 - Home (`frontend-proto/src/app/home/HomePage.tsx`, `boards-feed.tsx`) replaces streams and groups with a board tile grid, a post feed, a news column, and a blog column. `fit` locks `main` to `h-dvh` and `overflow-hidden`. Go live is removed when the path is `/`. A fixed "boards mock" chip sits at `bottom-2 right-2 z-30`.
 - Board tiles are `aspect-square` with an `hsl()` fill. That ignores every theme, including Yotsuba.
-- `BoardPage.tsx` is a card grid (`grid-cols-2` up to 5) plus a dashed "new thread" tile (`min-h-[220px]`) in the first cell. Thumbs are `aspect-[4/3]` (fixed, good) with `bg-black/75 text-white` chips (bad). Hover scales the photo to `1.02`.
+- `BoardPage.tsx` is a card grid (`grid-cols-2` up to 5) plus a dashed "new thread" tile (`min-h-[220px]`) in the first cell. The grid versus a divider list is not a miss. The dashed tile, the `hsl()` fills, the `bg-black/75 text-white` chips, and the `scale-[1.02]` hover are.
 - `ThreadPage.tsx` prints `post.anon` (a hex id, `05a-hex-userid.png`) and a `#id` button whose tooltip is "quote" (`05b-quote-button.png`). `PostBody` splits the text on `>>` plus a number and turns it into a link (`05c-greater-than-quote.png`). `ReplyComposer` inserts that same token into the field. There is no `BuryMark`, no `openProfilePopup`, no `LineActions`, no `#chat-replying`, and no `ReplyQuote`.
 - `ThreadPage.tsx` uses the shell title, then adds another row: a back link, a "threads" button, counts, and a watch button. The reading column is `max-w-4xl`. Posts are `rounded-card` with `gap-3` and `p-4`. Body copy is `text-[15px]`. `scroll-mt-24` ignores `--title-row`.
 - `ThreadSidebar.tsx` is the fat list Billy rejected. Rows are `rounded-card` with `p-1.5`, a `h-12 w-16` thumb, a two-line subject (`line-clamp-2`), and counts on a second line. The current row is `border-primaryBlue bg-primaryBlue/10`. The header is `px-3 py-2.5 text-sm font-semibold` with a bottom border. Phone hides that list and opens `ThreadListSheet` from the extra row. Shot of what he hates: the feedback image he attached (tall thumbs, blue selected card, counts underneath).
@@ -216,7 +218,7 @@ The picture is a fixed reserved thumb, the way `ChatImages` reserves a box befor
 - `ReplyComposer` in `compose.tsx` is a separate textarea card: an image button, a key button, and a send pill. Attaching a picture inserts a row above the field with the filename, the pixel size, a replace button, and a remove button. That is the reply he rejected (`03a-reply-box.png`, `03b-reply-box-with-image.png`, `03c-image-attachment-row.png`). The new-thread dialog repeats it, and it is its own `<dialog>` instead of `ConfirmDialog`. A hover preview in the feed is `fixed z-[60]`.
 - The removed post-signature feature is in `compose.tsx`, `ThreadPage.tsx`, `store.ts`, and `frontend-proto/tests/boards-v4.test.ts`.
 
-Critic section 8 said "dense rows, not a card feed." That part lines up with the sidebar decision and with chat lines. The rest of section 8 (greentext, a catalog that looks like a board site) is inference. Do not build that. Density comes from `Friends` rows and from chat, and the paint comes from the tokens so Yotsuba and paper work without a special case.
+Critic section 8 is inference. The thread list beside a thread still follows the app sidebar (decision 01). A `>>` quote is still out (decision 05). Whether a catalog or a post is a card or a divider row is open, so neither is a fail. Paint stays on the tokens so Yotsuba and paper work without a special case.
 
 ## Rubric
 
@@ -231,7 +233,7 @@ Landing needs four things: 90 or more on this rubric, 8/8 on item 18, 10/10 on i
 5. **App rail and page columns (4).** `UserPanel` is unchanged. An in-page column uses `panelClassName` and the room grid tracks (176 / 220 and 224 / 56) or a single reading column inside `SHELL`. It does not invent a width. Check: diff does not edit `UserPanel.tsx` unless the task is the rail; new columns use those tracks.
 6. **Phone frame (4).** Under 768px the rail is the drawer, not a collapsed `w-14`. A fill page uses `PHONE_SHELL`, `bleed`, and `mobileEnd` for the one extra action. Hits are at least 44px (`h-11`). Check at 390px: `01-home-phone.png`, `01-groups-phone.png`, `01-profile-phone.png`.
 7. **Spacing, radii, type (3).** Gaps and padding are the existing steps (4, 8, 12, 16, 24). Radii are `rounded-control`, `rounded-card`, `rounded-panel`, `rounded-avatar`, or `rounded-[inherit]`. Type is `text-xs`, `text-sm`, `text-base`, `text-xl`, or the shell's `text-[1.75rem]`. No `text-[11px]` / `text-[15px]` / `text-[10px]`. Check: grep, and the shape audit.
-8. **Z-index and scroll (3).** Sticky page chrome is `z-30` and uses `top-[var(--banner-h)]` or `--page-top`. Windows use `useStackedWindow`. No `z-[`. Scroll-margin uses `--title-row` or `--page-top`, not a raw `scroll-mt-24`. A fill room scrolls inside the pane. The document scrolls everywhere else. Check: grep `z-` and `scroll-mt` in the diff.
+8. **Z-index and scroll (3).** Sticky page chrome is `z-30` and uses `top-[var(--banner-h)]` or `--page-top`. A window has no `z-` class. It uses `useStackedWindow`. Tooltips and portaled menus may use `z-[70]` because that is `STACK_CEILING`. No other `z-[`. Scroll-margin uses `--title-row` or `--page-top`, not a raw `scroll-mt-24`. A fill room scrolls inside the pane. The document scrolls everywhere else. Check: a window in the diff has no `z-` class, and `scroll-mt` is not a raw offset.
 9. **Layout stability (3).** Nothing inserted after render pushes the header, the list, or the composer. Pictures sit in a fixed box before they load and keep that box. Errors and confirms are `ConfirmDialog`. No toast, no helper line under a field. Skeletons match the final row height. Check: load the page, expand a picture, fail a send, and confirm the composer and the rows did not move.
 10. **Tokens, shapes, themes (3).** Colors are tokens. The page is right in block, soft, and bubble, and in dark, paper, and Yotsuba, with no `hsl()`, hex, or `white` / `black` chrome. Check: set `settings.shape` and `settings.theme` to `{kind:'preset', name:'yotsuba'}` and look. `01-groups-yotsuba.png` is the shell done right.
 11. **Daily-use UX (12).** Six checks, 2 each. Zero on a check that needs a hunt, a dead control, or an extra modal.
@@ -243,12 +245,12 @@ Landing needs four things: 90 or more on this rubric, 8/8 on item 18, 10/10 on i
     - Back and go live do the thing the rest of the app does. Back in the shell goes home. The board link in the title goes to the board. Go live is where it always is.
 12. **Restraint (5).** The new UI is `PageFrame` plus rows, a `panelClassName` column, and the chat footer. No feed, news, blog, mock chip, pause button, or second dialog system. A reviewer can point at a main file for every block. Fail if a human using those pieces would need noticeably fewer lines. `compose.tsx` at 575 lines and a rewritten `HomePage` fail this.
 13. **Refinement (4).** One rhythm. Rows share a height. Header, list, and composer line up to the same inset. Hover and focus match `Button` and the sidebar (border, 100ms, ease-out, press `scale-[0.97]`). No second type size, no photo zoom on hover, no chip that restates a visible word. Check beside `01-groups-desktop.png` and the open rail.
-14. **Would Billy use this (7).** Score 8 only if he would leave this page open every day: fast to read, fast to reply, nothing in the way. Score 0 if the page is a demo of a genre (card catalog, fat thread cards, a home that is no longer his home). His words on the current thread UI: lazy, sloppy, over-built, not something he wants to use. That is a 0 or a 1, not a 5.
+14. **Would Billy use this (7).** Score 7 only if he would leave this page open every day: fast to read, fast to reply, nothing in the way. A card catalog is not, by itself, a reason for 0. Score 0 if the thread list is the fat one he rejected, or the home is no longer his home. His words on the current thread UI: lazy, sloppy, over-built, not something he wants to use. That is a 0 or a 1, not a 5.
 15. **Thread list is a sidebar row (10, hard).** Judged against `Friends.tsx` `Row`, `GroupRow`, and `Head`, not against the channel list and not against the boards-v4 sidebar. If the row is a card, the thumb is larger than 32px on either side, or the row is taller than `ROW_H`, this whole item is 0.
     - Row box is `ROW_H` (`h-[calc(2rem+2px)]`, phone `h-[calc(2.5rem+4px)]`), `gap-2`, `rounded-control`, `border border-transparent`, hover `border-primaryStroke`, focus `border-primaryBlue`. No `rounded-card`, no inner padding. (3)
     - Thumb is `h-8 w-8` (`max-md:h-10 max-md:w-10`), `rounded-control`. (2)
-    - One line: subject `truncate text-sm font-semibold`. Counts stay, as `text-xs tabular-nums text-textTertiary` on that line. One extra fact (a short opening snippet or the last reply's age) may sit on that same baseline, `text-xs text-textTertiary`, truncated. No second line. (2)
-    - Current row is `border-primaryBlue` on that same box. Not a blue wash. (1)
+    - One line only: subject `truncate text-sm font-semibold`. Counts stay, as `text-xs tabular-nums text-textTertiary` on that line. One extra fact (a short opening snippet or the last reply's age) may sit on that same baseline, `text-xs text-textTertiary`, truncated. A second line, including `line-clamp-2`, zeros this chunk. (2)
+    - Current row is `border-primaryBlue` on that same box. Not `bg-primaryBlue/10`. Not `bg-primaryStroke/40`. The channel list is the wrong highlight. (1)
     - Header matches `Head`: 16px tall, `text-xs font-semibold uppercase tracking-wider text-textTertiary`, count on that line, `INSET.left`. (2)
 
     Visual check: put the open rail (`01-home-sidebar.png`) beside the thread list. Row height, thumb, and type should match. The feedback shot of `/music/` does not.
@@ -263,7 +265,7 @@ Landing needs four things: 90 or more on this rubric, 8/8 on item 18, 10/10 on i
 17. **Attachments are thumbnails, and there is no replace button (6, hard).** If a picture row shows a filename, a pixel size, or a resolution, or if any control is a replace button (visible text, tooltip, or `aria-label`), this whole item is 0. That ban is the whole diff, not just the composer.
     - Several pictures, capped at `MAX_CHAT_IMAGES`, through `AttachImages`. Each one is an `AttachTile` thumb (88px, 80px on a phone, `object-cover`) inside `ImageView`. No text beside it. (2)
     - A voice note is `AttachVoice` and `VoiceView`, the same recorder chat uses. Not a new mic button on the pill. (2)
-    - Hovering a thumb replaces that image, by click or by drop. Remove is the existing `Remove` (`h-6 w-6`, top right, close glyph), hidden until hover. On a phone the x stays shown (`[@media(hover:none)]:opacity-100`) and the hit grows the way `TILE_ICON` does. A tap on the thumb replaces it, as `#profile-avatar-open` does. (2)
+    - Hovering a thumb replaces that image, by click or by drop. Remove is the existing `Remove`: always painted, top right, `h-6 w-6`. Do not hide it until hover. The phone hit is the `max-md:after:-inset-2.5` already on `TILE_ICON`. A tap on the thumb replaces it, as `#profile-avatar-open` does. (2)
 
     Visual check: an attached picture looks like a chat thumb, not like `03b-reply-box-with-image.png` or `03c-image-attachment-row.png`.
 
@@ -276,11 +278,11 @@ Landing needs four things: 90 or more on this rubric, 8/8 on item 18, 10/10 on i
 
 19. **Posters are people and replies are chat replies (10, hard).** Judged against `ChatLine` / `LineActions` / `ReplyQuote` and against `05a-hex-userid.png`, `05b-quote-button.png`, and `05c-greater-than-quote.png`. If a hex id, a post number, or a `>>` quote is shown, this whole item is 0. Under 10/10 the commit does not land.
     - No hex id in the post. A guest face is `BuryMark`, seeded with `buryMarkPal` per poster, at `FACE_SIZE`. A signed-in poster uses that account's `Face`. The seed is not printed. (3)
-    - Tapping the name or the face calls `openProfilePopup`. No new profile card. (2)
-    - The row uses `LineActions` on `data-line-actions`. Reply is the reply `BarButton`. Report is a `menu` item labeled `report`. Later mod actions join that menu. No `#` control and no "quote" tooltip. (2)
+    - A signed-in name or face calls `openProfilePopup`. A guest is not a control. `PersonCard` is the hover card only. No new profile card. (2)
+    - The row uses `LineActions` on `data-line-actions`. Reply is the reply `BarButton`. Report is a `menu` item labeled `report`. Later mod actions join that menu. No `#` control, no "quote" tooltip, no `ReactionChips`, no like, no vote, no score. (2)
     - Reply sets the target the way `room.setReply` does. `#chat-replying` previews the post. Escape clears it. The sent reply is `ReplyQuote` with `data-reply-to` set to the post id, and a click jumps to it. `PostBody`'s `>>` split, the token inserted into the composer, and any quote-only hover preview are gone. (3)
 
-    Visual check: a post row looks like a chat line. It does not look like `05a`, `05b`, or `05c`.
+    Visual check: the face, the name, the menu, and the quote match chat. A box versus a divider is not part of this item. It does not look like `05a`, `05b`, or `05c`.
 
 ### Gate
 
