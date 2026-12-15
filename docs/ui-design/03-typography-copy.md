@@ -2,6 +2,8 @@
 
 Gate for a boards or thread commit: 90 or more on the rubric below, criteria 18, 19, 20, and 21 not zero, and the automatic fail not tripped. A zero on 18, 19, 20, or 21 caps the commit at 88.
 
+Experiments 06 and 07 (divider rows on the home feed, the board list, and the thread) are a comparison, not a rule. A boxed post, a card catalog, or a feed without a divider scores on this rubric as written. The box is not a miss and not a gate. Criterion 18 still judges the thread sidebar against the slim sidebar row.
+
 Screenshots are the live main app (bubble, dark, unless the name says otherwise), mock API, desktop 1440×900 and phone 390×844.
 
 ## How it is built

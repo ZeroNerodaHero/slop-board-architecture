@@ -11,6 +11,8 @@ Commit `2afde117` (`boards v4: thread page sidebar and random-suffix thread slug
 
 Rubric from `docs/ui-design/03-typography-copy.md`. Gate score is **0**. The commit contains the removed post-signature feature, which is an automatic fail. The rubric total underneath that is **18 / 100**. Criteria 18, 19, 20, and 21 are each 0, so the commit would also sit under 88 with the name deleted.
 
+The boxed catalog, the boxed home feed, and the boxed thread are the baseline. Experiments 06 and 07 are not applied, and the boxes do not add or remove points.
+
 | # | Criterion | Score |
 | --- | --- | --- |
 | 1 | Geist only | 1 / 2 |
@@ -49,7 +51,7 @@ Rubric from `docs/ui-design/03-typography-copy.md`. Gate score is **0**. The com
 10. Thread time uses `ago` plus a `toLocaleString` tooltip, which matches the stamp pattern. `newsDate` (`boards-feed.tsx` line 181) is a second date formatter. The viewer, which does not exist here, would have used `clock`.
 11. Reply and image counts are raw integers with singular and plural (`ThreadPage.tsx` lines 100–101) and `tabular-nums`. They do not use `compactCount`.
 12. Archive titles `truncate`. Catalog subjects `line-clamp-2`, which is fine on a card. Post body wraps. The sidebar subject is `line-clamp-2` (`ThreadSidebar.tsx` line 46), which is the fat row, scored on 18.
-13. Each post is a card with `gap-3` (`ThreadPage.tsx` lines 107–115). Meta uses `flex-wrap`, so the time drops a line. The composer is a form under the thread (`compose.tsx` lines 465–474), not the dock. Who is speaking, and how a reply quotes, is criterion 21.
+13. Meta uses `flex-wrap`, so the time drops a line (`ThreadPage.tsx` lines 107–115). The composer is a form under the thread (`compose.tsx` lines 465–474). The post sitting in a box is the baseline. Who is speaking, and how a reply quotes, is criterion 21.
 14. A phone `threads` button and a sidebar exist (`ThreadPage.tsx` lines 96–99). The list is the fat one, and the count line is `max-lg:hidden`.
 15. `compose.tsx` is about 575 lines: its own image box, its own dialog, the signature field, a replace button, and `useNow` (`clock.ts`) beside `ago`. A thread page built from `PageFrame`, `ChatTextBox`, `AttachMenu`, and `MediaView` would not look like this.
 16. Mixed 11, 12, 14, and 15px. Meta wraps. The picture changes size when opened. Helper lines sit under buttons.
