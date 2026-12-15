@@ -33,6 +33,15 @@ pub async fn serve(State(app): State<App>, Path(key): Path<String>) -> Result<Re
     Ok(res)
 }
 
+pub async fn serve_admin(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Path(key): Path<String>,
+) -> Result<Response, ApiError> {
+    posts_admin(&app, &headers)?;
+    serve(State(app), Path(key)).await
+}
+
 pub async fn upload(State(app): State<App>, headers: HeaderMap, body: axum::body::Bytes) -> Result<Json<serde_json::Value>, ApiError> {
     let _author = posts_admin(&app, &headers)?;
     if body.len() > MAX_BYTES {

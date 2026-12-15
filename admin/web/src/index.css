@@ -58,3 +58,13 @@ body {
   inset: unset;
   margin: 0;
 }
+
+.prose-admin img {
+  @apply my-3 max-h-72 max-w-full rounded-panel border border-primaryStroke object-contain;
+}
+.prose-admin .blog-image-row {
+  @apply my-3 flex gap-2 overflow-x-auto;
+}
+.prose-admin .blog-image-row > img {
+  @apply my-0 h-28 w-auto min-w-0 flex-1 basis-0 object-cover;
+}

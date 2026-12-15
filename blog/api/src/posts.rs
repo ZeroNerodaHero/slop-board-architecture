@@ -13,15 +13,6 @@ use crate::md;
 use crate::App;
 
 #[derive(Clone, Serialize, FromRow)]
-pub struct PostCard {
-    slug: String,
-    title: String,
-    description: String,
-    published_at: Option<DateTime<Utc>>,
-    updated_at: DateTime<Utc>,
-}
-
-#[derive(Clone, Serialize, FromRow)]
 pub struct PostPublic {
     slug: String,
     title: String,
@@ -30,7 +21,9 @@ pub struct PostPublic {
     published_at: Option<DateTime<Utc>>,
     updated_at: DateTime<Utc>,
     author: String,
+    tags: Vec<String>,
 }
+
 
 #[derive(Clone, Serialize, FromRow)]
 pub struct PostAdmin {
@@ -42,6 +35,7 @@ pub struct PostAdmin {
     published_at: Option<DateTime<Utc>>,
     updated_at: DateTime<Utc>,
     author: String,
+    tags: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -50,6 +44,7 @@ pub struct SaveBody {
     title: String,
     description: Option<String>,
     body_md: Option<String>,
+    tags: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -57,9 +52,9 @@ pub struct ListQuery {
     q: Option<String>,
 }
 
-pub async fn public_list(State(app): State<App>) -> Result<Json<Vec<PostCard>>, ApiError> {
-    let rows: Vec<PostCard> = sqlx::query_as(
-        "SELECT slug, title, description, published_at, updated_at FROM blog_posts
+pub async fn public_list(State(app): State<App>) -> Result<Json<Vec<PostPublic>>, ApiError> {
+    let rows: Vec<PostPublic> = sqlx::query_as(
+        "SELECT slug, title, description, body_html, published_at, updated_at, author, tags FROM blog_posts
          WHERE published_at IS NOT NULL AND published_at <= NOW()
          ORDER BY published_at DESC",
     )
@@ -70,7 +65,7 @@ pub async fn public_list(State(app): State<App>) -> Result<Json<Vec<PostCard>>, 
 
 pub async fn public_one(State(app): State<App>, Path(slug): Path<String>) -> Result<Response, ApiError> {
     let row: Option<PostPublic> = sqlx::query_as(
-        "SELECT slug, title, description, body_html, published_at, updated_at, author FROM blog_posts
+        "SELECT slug, title, description, body_html, published_at, updated_at, author, tags FROM blog_posts
          WHERE slug = $1 AND published_at IS NOT NULL AND published_at <= NOW()",
     )
     .bind(slug.to_ascii_lowercase())
@@ -87,7 +82,7 @@ pub async fn admin_list(State(app): State<App>, headers: HeaderMap, Query(q): Qu
     let like = q.q.as_ref().map(|s| format!("%{}%", s.trim().to_ascii_lowercase()));
     let rows: Vec<PostAdmin> = if let Some(like) = like.filter(|s| s.len() > 2) {
         sqlx::query_as(
-            "SELECT id, slug, title, description, body_md, published_at, updated_at, author FROM blog_posts
+            "SELECT id, slug, title, description, body_md, published_at, updated_at, author, tags FROM blog_posts
              WHERE lower(title) LIKE $1 OR lower(slug) LIKE $1 ORDER BY updated_at DESC",
         )
         .bind(like)
@@ -95,7 +90,7 @@ pub async fn admin_list(State(app): State<App>, headers: HeaderMap, Query(q): Qu
         .await?
     } else {
         sqlx::query_as(
-            "SELECT id, slug, title, description, body_md, published_at, updated_at, author FROM blog_posts
+            "SELECT id, slug, title, description, body_md, published_at, updated_at, author, tags FROM blog_posts
              ORDER BY updated_at DESC",
         )
         .fetch_all(&app.db)
@@ -116,9 +111,10 @@ pub async fn admin_create(State(app): State<App>, headers: HeaderMap, Json(body)
     let description = trim_opt(body.description.as_deref(), 500);
     let body_md = body.body_md.unwrap_or_default();
     let body_html = md::render(&body_md);
+    let tags = clean_tags(body.tags.clone().unwrap_or_default());
     let id = Uuid::new_v4();
     sqlx::query(
-        "INSERT INTO blog_posts (id, slug, title, description, body_md, body_html, author) VALUES ($1,$2,$3,$4,$5,$6,$7)",
+        "INSERT INTO blog_posts (id, slug, title, description, body_md, body_html, author, tags) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
     )
     .bind(id)
     .bind(&slug)
@@ -127,6 +123,7 @@ pub async fn admin_create(State(app): State<App>, headers: HeaderMap, Json(body)
     .bind(&body_md)
     .bind(&body_html)
     .bind(&author)
+    .bind(&tags)
     .execute(&app.db)
     .await
     .map_err(|e| map_unique(e, slug))?;
@@ -141,7 +138,7 @@ pub async fn admin_save(
 ) -> Result<Json<PostAdmin>, ApiError> {
     admin_auth(&app, &headers)?;
     let row: PostAdmin = sqlx::query_as(
-        "SELECT id, slug, title, description, body_md, published_at, updated_at, author FROM blog_posts WHERE id=$1",
+        "SELECT id, slug, title, description, body_md, published_at, updated_at, author, tags FROM blog_posts WHERE id=$1",
     )
     .bind(id)
     .fetch_optional(&app.db)
@@ -161,8 +158,9 @@ pub async fn admin_save(
     let description = body.description.as_ref().map(|d| trim_opt(Some(d.as_str()), 500)).unwrap_or(row.description);
     let body_md = body.body_md.clone().unwrap_or(row.body_md);
     let body_html = md::render(&body_md);
+    let tags = body.tags.clone().map(clean_tags).unwrap_or(row.tags);
     sqlx::query(
-        "UPDATE blog_posts SET slug=$2, title=$3, description=$4, body_md=$5, body_html=$6, updated_at=NOW()
+        "UPDATE blog_posts SET slug=$2, title=$3, description=$4, body_md=$5, body_html=$6, tags=$7, updated_at=NOW()
          WHERE id=$1",
     )
     .bind(id)
@@ -171,6 +169,7 @@ pub async fn admin_save(
     .bind(&description)
     .bind(&body_md)
     .bind(&body_html)
+    .bind(&tags)
     .execute(&app.db)
     .await
     .map_err(|e| map_unique(e, slug))?;
@@ -208,7 +207,7 @@ pub async fn admin_delete(State(app): State<App>, headers: HeaderMap, Path(id): 
 
 async fn load_admin(db: &PgPool, id: Uuid) -> Result<Json<PostAdmin>, ApiError> {
     let row: Option<PostAdmin> = sqlx::query_as(
-        "SELECT id, slug, title, description, body_md, published_at, updated_at, author FROM blog_posts WHERE id=$1",
+        "SELECT id, slug, title, description, body_md, published_at, updated_at, author, tags FROM blog_posts WHERE id=$1",
     )
     .bind(id)
     .fetch_optional(db)
@@ -229,6 +228,29 @@ fn admin_auth(app: &App, headers: &HeaderMap) -> Result<String, ApiError> {
         .and_then(|v| v.to_str().ok())
         .unwrap_or("admin")
         .to_owned())
+}
+
+fn clean_tags(raw: Vec<String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for tag in raw {
+        let mut t = String::new();
+        for ch in tag.trim().to_lowercase().chars() {
+            if ch.is_ascii_alphanumeric() {
+                t.push(ch);
+            } else if (ch == '-' || ch == ' ' || ch == '_') && !t.ends_with('-') && !t.is_empty() {
+                t.push('-');
+            }
+        }
+        let t = t.trim_matches('-').chars().take(32).collect::<String>();
+        let t = t.trim_matches('-').to_owned();
+        if !t.is_empty() && !out.contains(&t) {
+            out.push(t);
+        }
+        if out.len() >= 12 {
+            break;
+        }
+    }
+    out
 }
 
 fn slugify(raw: &str) -> String {

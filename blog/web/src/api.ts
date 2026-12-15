@@ -9,16 +9,19 @@ export type PostCard = {
 export type Post = PostCard & {
   body_html: string;
   author: string;
+  tags: string[];
 };
 
-export async function listPosts(): Promise<PostCard[]> {
+export async function listPosts(): Promise<Post[]> {
   const res = await fetch('/api/posts');
   if (!res.ok) throw new Error('list failed');
-  return res.json();
+  const rows = (await res.json()) as Post[];
+  return rows.map((row) => ({ ...row, tags: row.tags ?? [] }));
 }
 
 export async function getPost(slug: string): Promise<Post> {
-  const res = await fetch(`/api/posts/${encodeURIComponent(slug)}`);
+  const res = await fetch('/api/posts/' + encodeURIComponent(slug));
   if (!res.ok) throw new Error('post missing');
-  return res.json();
+  const row = (await res.json()) as Post;
+  return { ...row, tags: row.tags ?? [] };
 }
