@@ -2,10 +2,13 @@ import { useSyncExternalStore } from 'react'
 
 import { BOARDS, type FeedItem, type Post, type PostImage, type Thread, type ThreadCard } from '@/contracts/model'
 
-function picture(label: string, hue: number, w: number, h: number): PostImage {
-  const safe = label.replace(/[<>&"]/g, '')
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><rect width="100%" height="100%" fill="hsl(${hue} 42% 32%)"/><text x="50%" y="54%" fill="white" font-size="28" font-family="sans-serif" text-anchor="middle">${safe}</text></svg>`
-  return { src: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`, alt: safe.toLowerCase(), w, h }
+const PICS: Record<string, PostImage> = {
+  curve: { src: '/board/curve.png', alt: 'fan curve', w: 320, h: 180 },
+  lamp: { src: '/board/lamp.png', alt: 'desk lamp', w: 240, h: 320 },
+  wagon: { src: '/board/wagon.png', alt: 'green wagon', w: 360, h: 200 },
+  desk: { src: '/board/desk.png', alt: 'desk', w: 280, h: 180 },
+  album: { src: '/board/album.png', alt: 'album', w: 220, h: 220 },
+  kitchen: { src: '/board/kitchen.png', alt: 'kitchen', w: 300, h: 200 }
 }
 
 interface Spec {
@@ -13,8 +16,7 @@ interface Spec {
   slug: string
   subject: string
   lines: string[]
-  image?: number
-  size?: [number, number]
+  pic?: keyof typeof PICS
   archived?: boolean
   closed?: boolean
   sunk?: boolean
@@ -31,8 +33,7 @@ const SPECS: Spec[] = [
     slug: 'fan-curve-2401',
     subject: 'linux fan curve',
     ids: [24011, 24012, 24013, 24014],
-    image: 1,
-    size: [960, 540],
+    pic: 'curve',
     trip: 1,
     you: 3,
     lines: [
@@ -52,8 +53,6 @@ const SPECS: Spec[] = [
     board: 'tech',
     slug: 'small-ups-2403',
     subject: 'ups for a small server',
-    image: 0,
-    size: [800, 800],
     lines: ['a small ups for the server and the router', 'one that speaks usb can shut the box down', 'mine rides through short blinks']
   },
   {
@@ -86,8 +85,7 @@ const SPECS: Spec[] = [
     board: 'random',
     slug: 'desk-lamp-1203',
     subject: 'desk lamp died',
-    image: 0,
-    size: [640, 480],
+    pic: 'lamp',
     lines: ['the lamp flickered and quit', 'it was the switch']
   },
   {
@@ -107,22 +105,21 @@ const SPECS: Spec[] = [
     board: 'auto',
     slug: 'civic-oil-2701',
     subject: 'civic oil spot',
-    image: 0,
-    size: [1200, 500],
+    pic: 'desk',
     lines: ['a small spot after it sits overnight', 'it was the drain plug washer']
   },
   {
     board: 'auto',
     slug: 'green-wagon-2704',
     subject: 'green wagon spotted',
-    image: 1,
-    size: [480, 720],
+    pic: 'wagon',
     lines: ['a dark green wagon by the bakery', 'no plates in the photo']
   },
   {
     board: 'anime',
     slug: 'season-recs-2801',
     subject: 'season recs',
+    pic: 'kitchen',
     lines: ['what are you finishing. no spoilers', 'a quiet show about a kitchen']
   },
   {
@@ -137,14 +134,13 @@ const SPECS: Spec[] = [
     board: 'music',
     slug: 'this-year-2901',
     subject: 'album from this year',
+    pic: 'album',
     lines: ['an album that still gets a full play', 'the second half is the one']
   },
   {
     board: 'music',
     slug: 'cheap-box-2903',
     subject: 'cheap audio box',
-    image: 0,
-    size: [700, 400],
     lines: ['is the small box enough for guitar and voice', 'yes if you do not need more mics']
   },
   {
@@ -173,11 +169,14 @@ const ANONS = ['a4e91c20', 'b71d88aa', '09fc33e1', 'd2a6b704', 'e85c19ff', '14ab
 let seq = 50000
 
 function build(now: number): Thread[] {
+  const order = ['meta', 'random', 'tech', 'games', 'auto', 'anime', 'music', 'soc']
   return SPECS.map((spec, index) => {
-    const hue = BOARDS.find((board) => board.slug === spec.board)?.hue ?? 200
+    const slot = Math.max(0, order.indexOf(spec.board))
+    const nth = SPECS.filter((item) => item.board === spec.board).indexOf(spec)
     const step = 11 * 60 * 1000
-    const end = now - index * 40 * 60 * 1000
+    const end = now - (slot * 9 + nth * 75) * 60 * 1000
     const start = end - (spec.lines.length - 1) * step
+    const pic = spec.pic ? PICS[spec.pic] : null
     const posts: Post[] = spec.lines.map((text, i) => ({
       id: spec.ids?.[i] ?? seq++,
       board: spec.board,
@@ -185,7 +184,7 @@ function build(now: number): Thread[] {
       anon: spec.you === i ? 'c0ffee01' : ANONS[(index + i) % ANONS.length]!,
       trip: spec.trip === i ? 'm4n7q2px' : null,
       text,
-      image: spec.image === i ? picture(spec.subject, hue, spec.size?.[0] ?? 800, spec.size?.[1] ?? 500) : null,
+      image: pic && i === spec.lines.length - 1 ? pic : null,
       at: start + i * step,
       you: spec.you === i
     }))

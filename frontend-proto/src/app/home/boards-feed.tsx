@@ -18,12 +18,12 @@ export function BoardsList() {
   const boards = getBoards().boards
   return (
     <section aria-labelledby="home-boards-title" className="shrink-0">
-      <h2 className="flex h-12 items-center">
+      <h2 className="flex h-16 items-center">
         <span id="home-boards-title" className={cn(SECTION_TITLE, OFFLINE_LINE)}>
           boards
         </span>
       </h2>
-      <ul className="flex flex-col gap-1 overflow-hidden">
+      <ul className="flex flex-col gap-1">
         {boards.map((board) => (
           <li key={board.slug}>
             <Link to={`/board/${board.slug}`} className={ROW}>
@@ -109,8 +109,8 @@ export function LiveFeed() {
                   {post.quote && <span className="mt-1 block truncate text-xs text-textTertiary">{post.quote}</span>}
                   <span className="mt-0.5 line-clamp-2 block text-sm text-textPrimary">{post.text}</span>
                 </span>
-                <span className="relative h-12 w-16 shrink-0 overflow-hidden rounded-card border border-primaryStroke bg-background">
-                  {post.image && (
+                {post.image && (
+                  <span className="relative h-12 w-16 shrink-0 overflow-hidden rounded-card border border-primaryStroke bg-background">
                     <img
                       src={post.image.src}
                       alt={post.image.alt}
@@ -123,8 +123,8 @@ export function LiveFeed() {
                       }}
                       onPointerLeave={() => setHoverImage(null)}
                     />
-                  )}
-                </span>
+                  </span>
+                )}
               </Link>
             </li>
           ))}
@@ -140,10 +140,16 @@ export function LiveFeed() {
 }
 
 const MOCK_NEWS = [
-  { slug: 'boards', title: 'boards are open', href: '/board/meta' },
-  { slug: 'meta', title: 'meta stays up', href: '/board/meta' },
-  { slug: 'groups', title: 'groups stay', href: '/groups' }
+  { slug: 'boards', title: 'boards are open', href: '/board/meta', at: '2026-12-14T12:00:00Z' },
+  { slug: 'meta', title: 'meta stays up', href: '/board/meta', at: '2026-12-13T12:00:00Z' },
+  { slug: 'groups', title: 'groups stay', href: '/groups', at: '2026-12-12T12:00:00Z' }
 ]
+
+function newsDate(iso: string): string {
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return ''
+  return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }).toLowerCase()
+}
 
 export function SiteNews() {
   const query = useQuery({
@@ -152,13 +158,14 @@ export function SiteNews() {
     queryFn: async () => {
       const res = await fetch('/blog-api/api/posts')
       if (!res.ok) throw new Error('news')
-      return (await res.json()) as { slug: string; title: string }[]
+      return (await res.json()) as { slug: string; title: string; published_at: string | null }[]
     }
   })
   const live = query.data?.map((post) => ({
     slug: post.slug,
     title: post.title,
     href: `https://blog.nodentity.xyz/${post.slug}`,
+    at: post.published_at ?? '',
     external: true
   }))
   const items = live && live.length > 0 ? live : MOCK_NEWS.map((item) => ({ ...item, external: false }))
@@ -171,16 +178,19 @@ export function SiteNews() {
       </h2>
       <ul className="flex flex-col">
         {items.slice(0, 4).map((item) => (
-          <li key={item.slug}>
+          <li key={item.slug} className="flex h-6 items-baseline gap-3">
             {item.external ? (
-              <a href={item.href} className="block truncate rounded-control border border-transparent px-1 text-sm hover:border-primaryBlue focus-visible:border-primaryBlue focus-visible:outline-none">
+              <a href={item.href} className="min-w-0 flex-1 truncate rounded-control border border-transparent px-1 text-sm hover:border-primaryBlue focus-visible:border-primaryBlue focus-visible:outline-none">
                 {item.title}
               </a>
             ) : (
-              <Link to={item.href} className="block truncate rounded-control border border-transparent px-1 text-sm hover:border-primaryBlue focus-visible:border-primaryBlue focus-visible:outline-none">
+              <Link to={item.href} className="min-w-0 flex-1 truncate rounded-control border border-transparent px-1 text-sm hover:border-primaryBlue focus-visible:border-primaryBlue focus-visible:outline-none">
                 {item.title}
               </Link>
             )}
+            <time dateTime={item.at} className="shrink-0 text-xs text-textTertiary">
+              {newsDate(item.at)}
+            </time>
           </li>
         ))}
       </ul>
