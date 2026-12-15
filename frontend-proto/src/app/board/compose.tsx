@@ -14,6 +14,7 @@ import { imageFiles } from '@/infra/file-drop'
 import { TOOL } from '@/shared-components/about/BlockTools'
 import { AttachMenu } from '@/shared-components/AttachMenu'
 import { Button } from '@/shared-components/Button'
+import { quoteWords } from '@/shared-components/ChatLine'
 import { ChatTextBox, type ComposerElement, isSendKey } from '@/shared-components/ChatTextBox'
 import { ComposerSlot } from '@/shared-components/ComposerSlot'
 import { Face } from '@/shared-components/Face'
@@ -33,6 +34,14 @@ interface Draft {
   images: PostImage[]
   voice: PostVoice | null
   account: PostAccount | null
+}
+
+export interface ReplyTarget {
+  id: number
+  name: string
+  text: string
+  images: number
+  audio: boolean
 }
 
 function useAccount(): PostAccount | null {
@@ -99,7 +108,7 @@ function BoardComposer({
   id: string
   mode: 'thread' | 'reply'
   seed?: File | null
-  reply?: { id: number; name: string } | null
+  reply?: ReplyTarget | null
   onClearReply?: () => void
   onSend: (draft: Draft) => void
 }) {
@@ -188,9 +197,10 @@ function BoardComposer({
   return (
     <div className="relative" onPaste={paste} {...drop.handlers}>
       {reply && (
-        <div id={`${id}-replying`} data-reply-to={reply.id} className="mb-1.5 flex items-center gap-2 border-l-2 border-primaryBlue bg-backgroundTertiary py-0.5 pl-2 text-xs">
+        <div id="chat-replying" data-reply-to={reply.id} className="mb-1.5 flex items-center gap-2 border-l-2 border-primaryBlue bg-backgroundTertiary py-0.5 pl-2 text-xs">
           <span className="min-w-0 flex-1 truncate text-textSecondary">
             replying to <span className="font-semibold text-textPrimary">{reply.name}</span>
+            <span className="text-textTertiary">: {quoteWords({ text: reply.text, images: reply.images, audio: reply.audio })}</span>
           </span>
           <Tooltip content="cancel reply">
             <button
@@ -411,7 +421,7 @@ export function ReplyComposer({
 }: {
   board: string
   slug: string
-  reply: { id: number; name: string } | null
+  reply: ReplyTarget | null
   onClearReply: () => void
   onSent: (id: number) => void
 }) {

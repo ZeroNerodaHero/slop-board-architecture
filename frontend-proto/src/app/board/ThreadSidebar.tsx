@@ -8,7 +8,7 @@ import { SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/Mobil
 import { cn } from '@/utils/cn'
 
 const ROW =
-  'flex h-[calc(2rem+2px)] min-w-0 flex-1 items-center gap-2 rounded-control border border-transparent px-1 outline-none hover:border-primaryStroke focus-visible:border-primaryBlue max-md:h-[calc(2.5rem+4px)]'
+  'relative flex h-[calc(2rem+2px)] min-w-0 flex-1 items-center gap-2 rounded-control border border-transparent outline-none hover:border-primaryStroke focus-visible:border-primaryBlue max-md:h-[calc(2.5rem+4px)] max-md:py-px'
 
 function ThreadRow({ board, card, active, onPick }: { board: string; card: ThreadCard; active: boolean; onPick?: () => void }) {
   return (
@@ -17,7 +17,7 @@ function ThreadRow({ board, card, active, onPick }: { board: string; card: Threa
         to={`/board/${board}/${card.slug}`}
         aria-current={active ? 'page' : undefined}
         onClick={onPick ? () => queueMicrotask(onPick) : undefined}
-        className={cn(ROW, active && 'bg-primaryStroke/40')}
+        className={cn(ROW, active && 'border-primaryBlue')}
       >
         <span className="h-8 w-8 shrink-0 overflow-hidden rounded-control border border-primaryStroke bg-background max-md:h-10 max-md:w-10">
           {card.thumb && <img src={card.thumb} alt="" width={card.thumbW} height={card.thumbH} className="h-full w-full object-cover" />}

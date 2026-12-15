@@ -3,7 +3,7 @@ import { useAtomValue } from 'jotai'
 import { type CSSProperties, type FocusEvent, type PointerEvent as ReactPointerEvent, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link, Navigate, useParams } from 'react-router-dom'
 
-import { ReplyComposer } from '@/app/board/compose'
+import { ReplyComposer, type ReplyTarget } from '@/app/board/compose'
 import { kept, useFilters } from '@/app/board/prefs'
 import { useBoardVersion } from '@/app/board/store'
 import { ThreadListSheet, ThreadSidebar } from '@/app/board/ThreadSidebar'
@@ -232,7 +232,7 @@ export function ThreadPage() {
   const lists = getThreads(board)
   const [listOpen, setListOpen] = useState(false)
   const [at, setAt] = useState<number | null>(null)
-  const [reply, setReply] = useState<{ id: number; name: string } | null>(null)
+  const [reply, setReply] = useState<ReplyTarget | null>(null)
   const [report, setReport] = useState<number | null>(null)
   const follow = useRef(false)
   const meName = typeof me === 'string' ? me : null
@@ -305,7 +305,9 @@ export function ThreadPage() {
                   me={meName}
                   quoted={quoted}
                   onOpen={(offset) => openShot(start + offset)}
-                  onReply={(item) => setReply({ id: item.id, name: labelOf(item) })}
+                  onReply={(item) =>
+                    setReply({ id: item.id, name: labelOf(item), text: item.text, images: item.images.length, audio: !!item.voice })
+                  }
                   onReport={setReport}
                   onJump={jump}
                 />
