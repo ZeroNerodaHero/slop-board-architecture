@@ -11,7 +11,7 @@ Commit `2afde117` (`boards v4: thread page sidebar and random-suffix thread slug
 
 Rubric from `docs/ui-design/03-typography-copy.md`. Gate score is **0**. The commit contains the removed post-signature feature, which is an automatic fail. The rubric total underneath that is **18 / 100**. Criteria 18, 19, 20, and 21 are each 0, so the commit would also sit under 88 with the name deleted.
 
-The boxed catalog, the boxed home feed, and the boxed thread are the baseline. Experiments 06 and 07 are not applied, and the boxes do not add or remove points.
+The boxed catalog, the boxed home feed, and the boxed thread are the baseline. Experiments 06 and 07 are not applied. Boxes, divider rows, and a card catalog do not add or remove points.
 
 | # | Criterion | Score |
 | --- | --- | --- |
@@ -70,8 +70,8 @@ Delete the board-specific pieces first. Then wire the main components. Do not re
 - Delete `PostImageView` (lines 68–101) and `imageBox` sizes that change (lines 60–66). The post thumb is one fixed box. Click calls the thread's open handler. `aria-label` is `open image`. No expand icon, no `{w}×{h}`.
 - Delete the hook that starts at line 104, the password field, its placeholder, its tooltip, and the control it renders in the reply row (line 567). Delete every stored value and call site the guard would flag: this file at lines 108, 116, 118, 120–123, 132, 135–136, 150, 164, 191, 247, 384, 409, 457, 462, 567; `store.ts` lines 30, 40, 77–79, 188, 293, 325, 404, 421, 427, 431; `contracts/model.ts` line 30; `contracts/open-thread.ts` lines 11–12 and 20; `contracts/post-reply.ts` lines 10–11 and 19; `tests/boards-v4.test.ts` lines 45, 47–48; `ThreadPage.tsx` line 119 (the extra signature beside the name).
 - Replace the reply form (lines 465–569) with `ComposerSlot`, `ChatTextBox`, and `AttachMenu`, copied in structure from the `ChatPanel` footer whose id is `chat`. Placeholder `comment`. Send is the square button, tooltip `send`. Images and voice go through the `+` menu, up to `MAX_CHAT_IMAGES`.
-- Delete the attachment row (lines 476–514): filename, dimensions, `reply-image-replace`. Hover or drop on a composer thumb replaces it with `PicturePick`. Remove is the hover x (`opacity-0` until hover or focus, `[@media(hover:none)]:opacity-100`).
-- New-thread picture (lines 294–350): delete the replace button (lines 307–317) and the dimension chip (lines 303–305). Delete `drop, paste, or pick` (line 349). The button label is enough.
+- Delete the attachment row (lines 476–514): filename, dimensions, `reply-image-replace`. Hover or drop on a composer thumb replaces it with `PicturePick`. Remove is `AttachViews` `Remove`, painted at rest (`absolute right-1 top-1 h-6 w-6`), not an x that fades in on hover.
+- New thread (lines 294–350) is the same inline dock, not a dialog. Delete the replace button (lines 307–317), the dimension chip (lines 303–305), and `drop, paste, or pick` (line 349). The picture is an `ImageView` thumb.
 
 `frontend-proto/src/app/board/ThreadPage.tsx`
 
@@ -79,14 +79,14 @@ Delete the board-specific pieces first. Then wire the main components. Do not re
 - On image click, portal `MediaView` from `frontend/src/shared-components/MediaView.tsx`. `items` is every image in the thread, post order. Each item is `{ kind: 'picture', id, sender: { from, avatar, at } }` as `mediaOf` builds a `MediaItem`. `at` is the clicked index. `onStep` wraps. Do not draw a header, arrows, download, or close. Those are inside `MediaView` (`chat-media-sender`, `chat-media-download`, `chat-picture-close`, `chat-picture-prev`, `chat-picture-next`).
 - Delete `PostBody`'s arrow-number split (lines 18–45) and `quoteRef` (line 60, used at lines 129–136). Do not insert `>>` digits into the field.
 - Post body (line 21): `text-sm leading-snug`. A reply renders `ReplyQuote` from `ChatLine.tsx` above the text (`text-xs leading-4`, face, name semibold, body truncated). Click jumps to the original. A missing original says `original message was deleted`. The stored link is `reply_to`, not markup in the text.
-- Meta (lines 117–138): delete the hex id and the `#` number button. One row, no wrap: `BuryMark` (seeded per poster, `buryMarkPal` / `buryPixels`, the `GroupMark` path) or `Face` when the poster is signed in, then the name `truncate font-semibold`. Time is `ago` or `when` with `stamp` as the tooltip. Tapping the name or the face opens `PersonCard` the way `ChatPanel` does.
+- Meta (lines 117–138): delete the hex id and the `#` number button. One row, no wrap: `BuryMark` (seeded per poster, `buryMarkPal` / `buryPixels`, the `GroupMark` path) or `Face` when the poster is signed in, then the name `truncate font-semibold`. Time is `ago` or `when` with `stamp` as the tooltip. Hover on a signed-in name opens `PersonCard`. A tap calls `openProfilePopup` (`ChatPanel.tsx` `useSpeakerPress`). A guest name and bury face are not tappable.
 - Actions: `LineActions` inside `Corner` (`data-line-actions`). Reply button label `reply`. Report is a more-menu item, label `report`. Picking reply sets the same reply target the room uses and shows `#chat-replying` (`replying to` plus the name). Escape clears it.
 - `comments closed` (lines 152–155) must not be a new block. Use a fixed slot or a modal. The composer is the dock and does not move.
 - Counts (lines 100–101): `compactCount` once they can reach four digits. Keep singular and plural.
 
 `frontend-proto/src/app/board/ThreadSidebar.tsx`
 
-- `ThreadRow` (lines 21–62): `Friends` `ROW_H`, mark `h-8 w-8 rounded-control` (phone `h-10 w-10`), title `truncate text-sm font-semibold` on one line, counts and age as `text-xs text-textTertiary tabular-nums` on that baseline. Hover `border-primaryStroke`. Current row `bg-primaryStroke/40`. No `rounded-card`, no `bg-primaryBlue/10`, no `text-[11px]`, no `line-clamp-2`, no 48×64 thumb.
+- `ThreadRow` (lines 21–62): `Friends` `ROW_H`, mark `h-8 w-8 rounded-control` (phone `h-10 w-10`), title `truncate text-sm font-semibold` on one line, counts and age as `text-xs text-textTertiary tabular-nums` on that same baseline. Hover `border-primaryStroke`. Current row `border-primaryBlue` with no fill. No `bg-primaryStroke/40`, no `rounded-card`, no `bg-primaryBlue/10`, no `text-[11px]`, no `line-clamp-2`, no second line, no 48×64 thumb.
 - Header (lines 130–137): `Head` style, `text-xs font-semibold uppercase leading-none tracking-wider`, word and count in one 16px line.
 - Drop `sunk`. `closed` is already a word the app uses.
 
