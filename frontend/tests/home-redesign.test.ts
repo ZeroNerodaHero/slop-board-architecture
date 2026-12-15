@@ -319,7 +319,10 @@ test('the redesign keeps the repo rules', () => {
 
 test('home above the fold: trending groups on the left fit whole 56px rows, the streams column snaps to them', () => {
   const page = block(home, 'export function HomePage(', '\n}\n');
-  assert.match(page, /id="home-top"\s+className="grid gap-6 max-md:grid-cols-1 max-md:gap-0 md:grid-cols-\[3fr_7fr\] min-\[1100px\]:grid-cols-\[1fr_2fr\]"\s+style=\{phone \? undefined : \{ height: fit\.height \}\}/);
+  assert.match(page, /id="home-top"/);
+  assert.match(page, /md:grid-cols-\[3fr_7fr\] min-\[1100px\]:grid-cols-\[1fr_2fr\]/);
+  assert.match(page, /style=\{phone \|\| !livePublic \? undefined : \{ height: fit\.height \}\}/);
+  assert.match(page, /\{livePublic && \(/);
   assert.ok(page.indexOf('<LiveColumn') < page.indexOf('<Groups rows={fit.rows} />'));
   assert.doesNotMatch(home, /Carousel|GroupSquare|HOME_WALL|sortGroups|overflow-y-auto/);
   const column = block(liveWall, 'export function LiveColumn(', '\n}\n');

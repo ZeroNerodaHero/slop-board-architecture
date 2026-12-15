@@ -5,6 +5,7 @@ import { Link, Navigate, useParams } from 'react-router-dom';
 
 import { Backlinks, boardPath, ContLinks, PostBody, PostImage, rememberYours, threadPath, YouMark, yoursLocal } from '@/app/board/bits';
 import { ApiError, api, type BoardPost, messageOf } from '@/infra/api';
+import { uploadBoardImage } from '@/infra/chat-attach';
 import { meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
 import { onEvents, holdPresence, releasePresence } from '@/infra/events';
 import { flagsAtom } from '@/infra/flags';
@@ -112,7 +113,7 @@ export function ThreadPage() {
   const pick = async (file: File | undefined) => {
     if (!file) return;
     try {
-      const made = await api.uploadChatImage(file, 'stream');
+      const made = await uploadBoardImage(file);
       setImage(made.id);
     } catch (err) {
       setError(err instanceof ApiError ? messageOf(err) : 'could not post');
@@ -314,8 +315,7 @@ export function NewThreadPage() {
                 const file = event.target.files?.[0];
                 event.target.value = '';
                 if (!file) return;
-                void api
-                  .uploadChatImage(file, 'stream')
+                void uploadBoardImage(file)
                   .then((madeImage) => setImage(madeImage.id))
                   .catch((err: unknown) => setError(messageOf(err)));
               }}
