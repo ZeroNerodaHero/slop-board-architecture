@@ -5,12 +5,14 @@ export interface PostReplyBody {
   board: string
   slug: string
   text: string
-  image: PostImage | null
+  image?: PostImage | null
+  author?: string
+  tripcode?: string
 }
 
 export const endpoint = 'POST /api/boards/:board/threads/:slug/posts'
 
 export function postReply(body: PostReplyBody): { ok: true } {
-  boardStore.reply(body.board, body.slug, body.text, body.image)
+  boardStore.reply(body.board, body.slug, body.text, body.image ?? null, body.author, body.tripcode)
   return { ok: true }
 }

@@ -2,7 +2,9 @@ import { useSyncExternalStore } from 'react'
 
 import { BOARDS, type FeedItem, type Post, type PostImage, type Thread, type ThreadCard } from '@/contracts/model'
 
-const PICS: Record<string, PostImage> = {
+const PIC_KEYS = ['curve', 'lamp', 'wagon', 'desk', 'album', 'kitchen'] as const
+
+const PICS: Record<(typeof PIC_KEYS)[number], PostImage> = {
   curve: { src: '/board/curve.png', alt: 'fan curve', w: 320, h: 180 },
   lamp: { src: '/board/lamp.png', alt: 'desk lamp', w: 240, h: 320 },
   wagon: { src: '/board/wagon.png', alt: 'green wagon', w: 360, h: 200 },
@@ -16,7 +18,7 @@ interface Spec {
   slug: string
   subject: string
   lines: string[]
-  pic?: keyof typeof PICS
+  pic?: (typeof PIC_KEYS)[number]
   archived?: boolean
   closed?: boolean
   sunk?: boolean
@@ -176,7 +178,7 @@ function build(now: number): Thread[] {
     const step = 11 * 60 * 1000
     const end = now - (slot * 9 + nth * 75) * 60 * 1000
     const start = end - (spec.lines.length - 1) * step
-    const pic = spec.pic ? PICS[spec.pic] : null
+    const pic = PICS[spec.pic ?? PIC_KEYS[index % PIC_KEYS.length]!]!
     const posts: Post[] = spec.lines.map((text, i) => ({
       id: spec.ids?.[i] ?? seq++,
       board: spec.board,
@@ -184,7 +186,7 @@ function build(now: number): Thread[] {
       anon: spec.you === i ? 'c0ffee01' : ANONS[(index + i) % ANONS.length]!,
       trip: spec.trip === i ? 'm4n7q2px' : null,
       text,
-      image: pic && i === spec.lines.length - 1 ? pic : null,
+      image: i === 0 ? pic : null,
       at: start + i * step,
       you: spec.you === i
     }))
@@ -259,6 +261,12 @@ function commit() {
 
 const LINES = ['a new line landed on this thread', 'still here. the last note holds', 'adding this under the same subject']
 
+function tripMark(secret: string): string {
+  let n = 2166136261
+  for (let i = 0; i < secret.length; i++) n = Math.imul(n ^ secret.charCodeAt(i), 16777619)
+  return (n >>> 0).toString(36).slice(0, 8)
+}
+
 function push(kind: 'thread' | 'reply') {
   const open = threads.filter((thread) => !thread.closed && !thread.archived)
   const thread = open[tick % open.length]
@@ -303,7 +311,7 @@ function push(kind: 'thread' | 'reply') {
         anon: ANONS[tick % ANONS.length]!,
         trip: null,
         text: 'opening line for a new thread',
-        image: null,
+        image: PICS[PIC_KEYS[tick % PIC_KEYS.length]!]!,
         at: Date.now(),
         you: false
       }
@@ -374,10 +382,33 @@ export const boardStore = {
   thread(board: string, slug: string) {
     return threads.find((thread) => thread.board === board && thread.slug === slug) ?? null
   },
-  reply(board: string, slug: string, text: string, image: PostImage | null) {
+  open(board: string, subject: string, text: string, image: PostImage, author?: string, tripcode?: string) {
+    const id = seq++
+    const slug = `thread-${id}`
+    const at = Date.now()
+    const made: Thread = {
+      id: slug,
+      board,
+      slug,
+      subject,
+      createdAt: at,
+      bumpedAt: at,
+      archived: false,
+      closed: false,
+      sunk: false,
+      continuesFrom: null,
+      continuedIn: null,
+      posts: [{ id, board, slug, anon: ANONS[id % ANONS.length]!, trip: tripcode ? tripMark(tripcode) : null, text, image, at, you: !!author }]
+    }
+    threads = [made, ...threads]
+    commit()
+    return slug
+  },
+  reply(board: string, slug: string, text: string, image: PostImage | null, author?: string, tripcode?: string) {
     const thread = threads.find((item) => item.board === board && item.slug === slug)
     if (!thread || thread.closed || thread.archived) return
-    const post: Post = { id: seq++, board, slug, anon: 'c0ffee01', trip: null, text, image, at: Date.now(), you: true }
+    const id = seq++
+    const post: Post = { id, board, slug, anon: ANONS[id % ANONS.length]!, trip: tripcode ? tripMark(tripcode) : null, text, image, at: Date.now(), you: !!author }
     thread.posts = [...thread.posts, post]
     thread.bumpedAt = post.at
     threads = threads.map((item) => (item.slug === slug ? thread : item))
@@ -387,4 +418,8 @@ export const boardStore = {
 
 export function useFeed() {
   return useSyncExternalStore(boardStore.subscribe, boardStore.get, boardStore.get)
+}
+
+export function usePaused() {
+  return useSyncExternalStore(boardStore.subscribe, boardStore.paused, boardStore.paused)
 }

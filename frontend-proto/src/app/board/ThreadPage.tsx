@@ -1,9 +1,13 @@
 import { useEffect, useState } from 'react'
 import { Link, Navigate, useParams } from 'react-router-dom'
 
+import { readPostImage } from '@/app/board/image'
+import { useAuthor, useTrip } from '@/app/board/compose'
+import { WatchButton } from '@/app/board/prefs'
 import { postReply } from '@/contracts/post-reply'
 import { getThread } from '@/contracts/get-thread'
-import { Button } from '@/shared-components/Button'
+import type { PostImage } from '@/contracts/model'
+import { Button, buttonClassName } from '@/shared-components/Button'
 import { PageFrame } from '@/shared-components/PageFrame'
 import { cn } from '@/utils/cn'
 import { ago } from '@/utils/since'
@@ -12,8 +16,11 @@ export function ThreadPage() {
   const { board = '', slug = '' } = useParams()
   const found = getThread(board, slug).thread
   const [text, setText] = useState('')
+  const [image, setImage] = useState<PostImage | null>(null)
   const [bad, setBad] = useState(false)
   const [open, setOpen] = useState<number | null>(null)
+  const author = useAuthor()
+  const trip = useTrip()
   useEffect(() => {
     const id = window.location.hash.replace('#', '')
     if (!id) return
@@ -30,10 +37,11 @@ export function ThreadPage() {
   const thread = found
   return (
     <PageFrame wide shell title={thread.subject} titleId="thread-title">
-      <div className="mb-3 text-sm">
+      <div className="mb-3 flex items-center gap-3 text-sm">
         <Link to={`/board/${board}`} className="rounded-control border border-transparent text-primaryBlue hover:border-primaryBlue focus-visible:border-primaryBlue focus-visible:outline-none">
           /{board}/
         </Link>
+        <WatchButton board={board} slug={slug} />
       </div>
       <ol id="thread" className="flex max-w-3xl flex-col gap-3">
         {thread.posts.map((post, index) => (
@@ -78,8 +86,17 @@ export function ThreadPage() {
                 setBad(true)
                 return
               }
-              postReply({ board, slug, text: text.trim(), image: null })
+              postReply({
+                board,
+                slug,
+                text: text.trim(),
+                image,
+                ...(author ? { author } : {}),
+                ...(trip.tripcode ? { tripcode: trip.tripcode } : {})
+              })
               setText('')
+              setImage(null)
+              trip.clear()
             }}
           >
             <label className="sr-only" htmlFor="reply-text">
@@ -97,9 +114,32 @@ export function ThreadPage() {
               }}
               className="w-full rounded-control border border-primaryStroke bg-background px-3 py-2 text-sm outline-none focus-visible:border-primaryBlue aria-invalid:border-decrease aria-invalid:animate-shake"
             />
-            <Button type="submit" variant="primary" size="sm" className="self-end">
-              reply
-            </Button>
+            {trip.field}
+            <div className="flex items-center gap-2">
+              <label className={buttonClassName('secondary', 'relative cursor-pointer has-[:focus-visible]:border-primaryBlue', 'sm')}>
+                image
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="absolute inset-0 cursor-pointer opacity-0"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0]
+                    e.target.value = ''
+                    if (!file) return
+                    readPostImage(file).then(
+                      (next) => setImage(next),
+                      () => setImage(null)
+                    )
+                  }}
+                />
+              </label>
+              <span className="h-8 w-8 shrink-0 overflow-hidden rounded-control border border-primaryStroke bg-background">
+                {image && <img src={image.src} alt="" className="h-full w-full object-cover" />}
+              </span>
+              <Button type="submit" variant="primary" size="sm" className="ml-auto">
+                reply
+              </Button>
+            </div>
           </form>
         )}
       </div>

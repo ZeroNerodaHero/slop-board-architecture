@@ -17,7 +17,7 @@ import { Bone, Skeleton } from '@/shared-components/Skeleton';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 import { compactCount } from '@/utils/count';
-import { BoardsList, FeedPause, LiveFeed, MockToggle, SiteNews } from '@/app/home/boards-feed';
+import { BoardsList, LiveFeed, LivePill, MockToggle, SiteNews } from '@/app/home/boards-feed';
 
 
 const TITLE_LINK =
@@ -35,7 +35,7 @@ function Part({
   linkId,
   className,
   bodyClassName,
-  extra,
+  titleControl,
   children
 }: {
   id: string;
@@ -47,13 +47,15 @@ function Part({
   linkId?: string;
   className?: string;
   bodyClassName?: string;
-  extra?: ReactNode;
+  titleControl?: ReactNode;
   children: ReactNode;
 }) {
   return (
     <section id={id} aria-labelledby={`${id}-title`} data-title={title} className={className}>
       <h2 className="sticky top-[var(--banner-h,0px)] z-30 flex h-16 w-fit items-center gap-2 max-md:static">
-        {to && label ? (
+        {titleControl ? (
+          titleControl
+        ) : to && label ? (
           <Tooltip content={label}>
             <Link id={linkId} to={to} className={cn(SECTION_TITLE, line, TITLE_LINK)}>
               <span id={`${id}-title`} className="flex items-baseline gap-2">
@@ -67,7 +69,6 @@ function Part({
             {heading}
           </span>
         )}
-        {extra}
       </h2>
       <div className={cn('pb-6', bodyClassName)}>{children}</div>
     </section>
@@ -255,7 +256,7 @@ export function HomePage() {
             title="live posts"
             line={LIVE_LINE}
             heading="live posts"
-            extra={<FeedPause />}
+            titleControl={<LivePill />}
             className="flex min-h-0 min-w-0 flex-1 flex-col max-md:h-[70dvh]"
             bodyClassName="min-h-0 flex-1 overflow-hidden pb-0"
           >

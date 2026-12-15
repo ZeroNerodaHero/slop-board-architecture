@@ -3,10 +3,13 @@ import { useQuery } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 
-import { boardStore, useFeed } from '@/app/board/store'
+import { boardStore, useFeed, usePaused } from '@/app/board/store'
+import { kept, useFilters } from '@/app/board/prefs'
+import { ROW_H } from '@/app/home/fit-rows'
 import { getBoards } from '@/contracts/get-boards'
-import { buttonClassName } from '@/shared-components/Button'
-import { OFFLINE_LINE, SECTION_TITLE } from '@/shared-components/section'
+import { getSiteNews } from '@/contracts/get-site-news'
+import { ExternalLink } from '@/shared-components/ExternalLink'
+import { LIVE_LINE, OFFLINE_LINE, SECTION_TITLE } from '@/shared-components/section'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { cn } from '@/utils/cn'
 import { ago } from '@/utils/since'
@@ -36,14 +39,12 @@ export function BoardsList() {
   )
 }
 
-export function FeedPause() {
-  useFeed()
-  const paused = boardStore.paused()
-  const queued = boardStore.queued()
+export function LivePill() {
+  const paused = usePaused()
   return (
-    <span className="flex items-center gap-2">
-      <span className={cn('w-14 text-xs font-semibold tabular-nums text-primaryBlue', queued > 0 ? '' : 'invisible')}>{queued} new</span>
+    <Tooltip content={paused ? 'resume' : 'pause'}>
       <button
+        id="live-title"
         type="button"
         aria-pressed={paused}
         onClick={() => {
@@ -51,17 +52,32 @@ export function FeedPause() {
           boardStore.setPaused(next)
           if (!next) boardStore.flush()
         }}
-        className={buttonClassName('secondary', 'w-24 px-2 py-1 text-sm', 'sm')}
+        className={cn(
+          SECTION_TITLE,
+          'group rounded-control bubble:before:hidden focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue',
+          paused ? OFFLINE_LINE : LIVE_LINE
+        )}
       >
-        {paused ? <RiPlayLine aria-hidden size={14} /> : <RiPauseLine aria-hidden size={14} />}
-        {paused ? 'resume' : 'pause'}
+        <span aria-hidden className="relative hidden h-4 w-4 shrink-0 bubble:inline-block">
+          {paused ? (
+            <RiPlayLine size={14} className="absolute left-px top-px text-textTertiary" />
+          ) : (
+            <>
+              <span className="absolute left-1 top-1 h-2 w-2 rounded-control bg-increase group-hover:hidden" />
+              <RiPauseLine size={14} className="absolute left-px top-px hidden text-increase group-hover:block" />
+            </>
+          )}
+        </span>
+        live posts
       </button>
-    </span>
+    </Tooltip>
   )
 }
 
 export function LiveFeed() {
   const posts = useFeed()
+  const { filters } = useFilters()
+  const shown = posts.filter((post) => kept(filters, post.board, `${post.subject} ${post.text} ${post.quote ?? ''}`))
   const box = useRef<HTMLDivElement>(null)
   const stick = useRef(true)
   const height = useRef(0)
@@ -79,7 +95,7 @@ export function LiveFeed() {
     const prev = height.current
     if (prev && !stick.current) el.scrollTop += next - prev
     height.current = el.scrollHeight
-  }, [posts])
+  }, [shown])
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -95,7 +111,7 @@ export function LiveFeed() {
         onPointerLeave={() => boardStore.setHover(false)}
       >
         <ul className="flex flex-col gap-2">
-          {posts.map((post) => (
+          {shown.map((post) => (
             <li key={post.postId}>
               <Link
                 to={`/board/${post.board}/${post.slug}#p${post.postId}`}
@@ -144,11 +160,21 @@ export function LiveFeed() {
   )
 }
 
-const MOCK_NEWS = [
-  { slug: 'boards', title: 'boards are open', href: '/board/meta', at: '2026-12-14T12:00:00Z' },
-  { slug: 'meta', title: 'meta stays up', href: '/board/meta', at: '2026-12-13T12:00:00Z' },
-  { slug: 'groups', title: 'groups stay', href: '/groups', at: '2026-12-12T12:00:00Z' }
+const ROW_GAP = 6
+const DESK_H = 4 * ROW_H + 3 * ROW_GAP
+
+const MOCK_BLOG = [
+  { slug: 'clone', title: 'im basically building a gay discord clone', excerpt: '', at: '2026-12-15T00:00:00Z' },
+  { slug: 'doing', title: 'what am i doing', excerpt: '', at: '2026-12-15T00:00:00Z' }
 ]
+
+interface BlogPost {
+  slug: string
+  title: string
+  description: string
+  body_html: string
+  published_at: string | null
+}
 
 function newsDate(iso: string): string {
   const date = new Date(iso)
@@ -156,50 +182,73 @@ function newsDate(iso: string): string {
   return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }).toLowerCase()
 }
 
+function plain(html: string): string {
+  return html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
+}
+
+const ROW_LINK =
+  'block rounded-control border border-transparent px-1 outline-none hover:border-primaryBlue focus-visible:border-primaryBlue'
+
 export function SiteNews() {
+  const news = getSiteNews()
   const query = useQuery({
     queryKey: ['blog-posts'],
     retry: false,
     queryFn: async () => {
       const res = await fetch('/blog-api/api/posts')
-      if (!res.ok) throw new Error('news')
-      return (await res.json()) as { slug: string; title: string; published_at: string | null }[]
+      if (!res.ok) throw new Error('blog')
+      return (await res.json()) as BlogPost[]
     }
   })
   const live = query.data?.map((post) => ({
     slug: post.slug,
     title: post.title,
-    href: `https://blog.nodentity.xyz/${post.slug}`,
-    at: post.published_at ?? '',
-    external: true
+    excerpt: post.description.trim() || plain(post.body_html),
+    at: post.published_at ?? ''
   }))
-  const items = live && live.length > 0 ? live : MOCK_NEWS.map((item) => ({ ...item, external: false }))
+  const posts = live && live.length > 0 ? live : MOCK_BLOG
   return (
-    <section aria-labelledby="home-news-title" className="mt-2 h-28 shrink-0 overflow-hidden">
-      <h2 className="flex h-8 items-center">
-        <span id="home-news-title" className={cn(SECTION_TITLE, OFFLINE_LINE, 'text-base')}>
-          site news
-        </span>
-      </h2>
-      <ul className="flex flex-col">
-        {items.slice(0, 4).map((item) => (
-          <li key={item.slug} className="flex h-6 items-baseline gap-3">
-            {item.external ? (
-              <a href={item.href} className="min-w-0 flex-1 truncate rounded-control border border-transparent px-1 text-sm hover:border-primaryBlue focus-visible:border-primaryBlue focus-visible:outline-none">
-                {item.title}
-              </a>
-            ) : (
-              <Link to={item.href} className="min-w-0 flex-1 truncate rounded-control border border-transparent px-1 text-sm hover:border-primaryBlue focus-visible:border-primaryBlue focus-visible:outline-none">
-                {item.title}
-              </Link>
-            )}
-            <time dateTime={item.at} className="shrink-0 text-xs text-textTertiary">
-              {newsDate(item.at)}
-            </time>
-          </li>
-        ))}
-      </ul>
-    </section>
+    <div className="mt-2 grid shrink-0 grid-cols-2 gap-4" style={{ height: DESK_H }}>
+      <section aria-labelledby="home-news-title" className="flex min-h-0 min-w-0 flex-col overflow-hidden">
+        <h2 className="flex h-10 shrink-0 items-center">
+          <span id="home-news-title" className={cn(SECTION_TITLE, OFFLINE_LINE)}>
+            site news
+          </span>
+        </h2>
+        <ul className="flex min-h-0 flex-col">
+          {news.map((item) => (
+            <li key={item.id} className="flex h-7 items-baseline gap-2">
+              <span className="min-w-0 flex-1 truncate text-sm">{item.title}</span>
+              <time dateTime={item.created_at} className="shrink-0 text-xs text-textTertiary">
+                {newsDate(item.created_at)}
+              </time>
+            </li>
+          ))}
+        </ul>
+      </section>
+      <section aria-labelledby="home-blog-title" className="flex min-h-0 min-w-0 flex-col overflow-hidden">
+        <h2 className="flex h-10 shrink-0 items-center">
+          <span id="home-blog-title" className={cn(SECTION_TITLE, OFFLINE_LINE)}>
+            blog
+          </span>
+        </h2>
+        <ul className="flex min-h-0 flex-col gap-1 overflow-hidden">
+          {posts.map((post) => (
+            <li key={post.slug}>
+              <ExternalLink href={`https://blog.nodentity.xyz/${post.slug}`} className={ROW_LINK}>
+                <span className="flex items-baseline gap-2">
+                  <span className="min-w-0 flex-1 truncate text-sm">{post.title}</span>
+                  <time dateTime={post.at} className="shrink-0 text-xs text-textTertiary">
+                    {newsDate(post.at)}
+                  </time>
+                </span>
+                {post.excerpt ? <span className="line-clamp-1 text-xs text-textTertiary">{post.excerpt}</span> : null}
+              </ExternalLink>
+            </li>
+          ))}
+        </ul>
+      </section>
+    </div>
   )
 }
 
