@@ -1,6 +1,6 @@
 # boards-v4 against the media rubric
 
-Reviewed `frontend-proto/` on `boards-v4`. `frontend/` is unchanged. Landed score is 0. The points below are the media reading before the gates. Any one gate is enough to stop the commit.
+Reviewed `frontend-proto/` on `boards-v4`. `frontend/` is unchanged. Landed score is 0. The points below are the media reading before the gates. Any one gate is enough to stop the commit. Cards and bubbles are the baseline. A missing divider is not a deduction.
 
 Gates that are 0:
 

@@ -138,6 +138,8 @@ What never to hand-roll: `MediaBox`, `boxStyle`, `ChatImages`, `MediaView`, `Med
 
 100 points. Daily-use, restraint, refinement, and whether Billy would use it are 25 together. Each hard row is a gate: 0 on it and the commit does not land.
 
+Divider rows with no boxes are not a criterion. The home post list, the board catalog, and the thread are scored as written above. A card or a bubble is not a fail for lacking a divider, and a missing divider is not a fail.
+
 The removed post-signature feature is a separate gate, not part of the 100. If its name, or the whole word built the same way, appears anywhere in the commit, the score is 0. False positives of the kind the build already ignores (a longer word such as strip, or a round measurement) do not count. Renaming the feature counts as it still being there. Delete it.
 
 | # | Criterion | Pts | Check |
