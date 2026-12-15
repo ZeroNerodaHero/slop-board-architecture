@@ -86,7 +86,7 @@ test('the popover stacks through the window stack with a 1px border and no shado
 
 test('settings no longer has the offline screen section, and keeps status and username', () => {
   assert.doesNotMatch(settings, /offline screen|profile-offline|OfflineNote|saveMyOffline|removeMyOffline/);
-  assert.match(settings, /<Block title="status"/);
+  assert.match(settings, /<StatusBubble /);
   assert.match(settings, /<Block title="username"/);
   assert.doesNotMatch(profile, /saveMyOffline|removeMyOffline|profileOffline/);
 });
