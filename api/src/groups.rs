@@ -474,9 +474,9 @@ pub(crate) async fn tell(s: &AppState, group: &str, what: &str, data: Value) {
     presence::publish_group(&mut s.redis.clone(), group, what, &data).await;
 }
 
-type GroupRow = (String, String, String, String, Option<String>, i64, bool, bool, Option<String>, Option<i32>, Option<i64>, bool, bool, Option<String>, String);
+type GroupRow = (String, String, String, String, Option<String>, i64, bool, bool, Option<String>, Option<i32>, Option<i64>, Option<i64>, bool, bool, Option<String>, String);
 
-fn group_json((name, badge, color, about, made_by, members, mine, public, title, tag, icon, primary, favorite, text_color, slug): GroupRow) -> Value {
+fn group_json((name, badge, color, about, made_by, members, mine, public, title, tag, icon, banner, primary, favorite, text_color, slug): GroupRow) -> Value {
     json!({
         "name": name,
         "slug": slug,
@@ -491,6 +491,7 @@ fn group_json((name, badge, color, about, made_by, members, mine, public, title,
         "title": title,
         "tag": tag,
         "icon": icon,
+        "banner": banner,
         "primary": primary,
         "favorite": favorite,
         "automatic": name == BOT_GROUP,
@@ -507,7 +508,7 @@ async fn listed(db: &PgPool, me: Option<Uuid>) -> Result<Vec<GroupRow>, sqlx::Er
         "SELECT g.name, g.badge, g.color, g.about, maker.name,
                 (SELECT count(*) FROM memberships m WHERE m.group_name = g.name),
                 EXISTS (SELECT 1 FROM memberships m WHERE m.group_name = g.name AND m.user_id = $1),
-                g.public, g.title, g.tag, (EXTRACT(EPOCH FROM g.icon_at))::bigint,
+                g.public, g.title, g.tag, (EXTRACT(EPOCH FROM g.icon_at))::bigint, (EXTRACT(EPOCH FROM g.banner_at))::bigint,
                 EXISTS (SELECT 1 FROM memberships m WHERE m.group_name = g.name AND m.user_id = $1 AND m.is_primary),
                 EXISTS (SELECT 1 FROM user_group_favorites f WHERE f.group_name = g.name AND f.user_id = $1),
                 g.text_color, COALESCE(g.slug, g.name)
@@ -625,7 +626,7 @@ async fn create(State(s): State<AppState>, Me(me): Me, body: Result<Json<NewGrou
         sqlx::query("UPDATE groups SET text_color = $2 WHERE name = $1").bind(&slug).bind(&text_color).execute(&s.db).await?;
     }
     log::info!("{}: made the group {slug} ({badge})", maker.name);
-    Ok((StatusCode::CREATED, Json(group_json((slug.clone(), badge, color, about, Some(maker.name.clone()), 1, true, body.public, Some(title), Some(tag), None, false, false, text_color, slug)))))
+    Ok((StatusCode::CREATED, Json(group_json((slug.clone(), badge, color, about, Some(maker.name.clone()), 1, true, body.public, Some(title), Some(tag), None, None, false, false, text_color, slug)))))
 }
 
 async fn join(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me, headers: axum::http::HeaderMap) -> Result<axum::response::Response, ApiError> {
@@ -1627,6 +1628,17 @@ mod tests {
         assert_eq!(by["a"], vec!["general".to_string(), "memes".to_string()]);
         assert_eq!(by["b"], vec!["clips".to_string()]);
         assert!(mutes_by_server(Vec::new()).is_empty());
+    }
+
+    #[test]
+    fn listed_group_carries_banner() {
+        let row = |banner| -> GroupRow {
+            ("club-0042".into(), "CLB".into(), "#ff0000".into(), "".into(), None, 3, true, true, Some("club".into()), Some(42), Some(7), banner, false, false, None, "club-0042".into())
+        };
+        let shown = group_json(row(Some(1_700_000_000)));
+        assert_eq!(shown["banner"], json!(1_700_000_000));
+        assert_eq!(shown["icon"], json!(7));
+        assert!(group_json(row(None))["banner"].is_null());
     }
 
     #[tokio::test]
