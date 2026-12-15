@@ -42,7 +42,7 @@ Radii are tokens. Block is 0. Soft is 6px on control, bubble, card, panel. Bubbl
 
 ## the thread list
 
-Match `Friends.tsx`. `ROW_H` is `h-[calc(2rem+2px)]` and on the phone `max-md:h-[calc(2.5rem+4px)]`. The thumb is `RAIL_FACE`: `h-8 w-8`, phone `h-10 w-10`, square. The friends classes stay: `flex min-w-0 flex-1 items-center gap-2 rounded-control border outline-none hover:border-primaryStroke focus-visible:border-primaryBlue`. A row that is not open keeps `border-transparent`. The open thread swaps that for `border-primaryBlue` at rest and puts `aria-current="page"` on the link. `border-primaryStroke` is the hover colour. `TAB_ON` in `frontend/src/utils/tabs.ts` is the selected border, `border-primaryBlue`. The border is 1px in both states, so the row does not shift. There is no fill. A fill scores 0, and `bg-primaryStroke/40` scores 0. The subject is one line, `truncate text-sm font-semibold leading-tight`. It does not wrap to a second line. Reply count and image count are `text-xs text-textTertiary` on that same line. One more token fits on that line: a short opening snippet, or the age of the last reply.
+Match `Friends.tsx`. `ROW_H` is `h-[calc(2rem+2px)]` and on the phone `max-md:h-[calc(2.5rem+4px)]`. The thumb is `RAIL_FACE`: `h-8 w-8`, phone `h-10 w-10`, square. The friends classes stay: `flex min-w-0 flex-1 items-center gap-2 rounded-control border outline-none hover:border-primaryStroke focus-visible:border-primaryBlue`. A row that is not open keeps `border-transparent`. The open thread swaps that for `border-primaryBlue` at rest and puts `aria-current="page"` on the link. `border-primaryStroke` is the hover colour. `TAB_ON` in `frontend/src/utils/tabs.ts` is the selected border, `border-primaryBlue`. The border is 1px in both states, so the row does not shift. There is no fill. A fill scores 0, and `bg-primaryStroke/40` scores 0. The subject is one line, `truncate text-sm font-semibold leading-tight`. It does not wrap to a second line. Reply count and image count are `text-xs text-textTertiary` on that same line. There is no excerpt, no snippet, and no age.
 
 The header is `Head`: height `HEAD_PX` (16), icon 16, `text-xs font-semibold uppercase tracking-wider text-textTertiary`, the count in the same phrase as the word (`friends 2`). A back caret to the board uses that type. A `px-3 py-2.5 text-sm` bar with the count split off fails.
 
@@ -54,9 +54,11 @@ The dock sits where `data-dock` sits: under the log, in space that is already th
 
 Voice is the menu row `voice message`, then `VoiceView`: record, a memo tile, send, remove. One pending voice, the way chat holds one. Pictures are the menu's `ImageView`, up to `MAX_CHAT_IMAGES` (10). A tile is `h-[88px] w-[88px]` (`max-md:h-20 max-md:w-20`) `rounded-card`, `object-cover`. The tile shows the picture. It does not show a filename, a pixel size, or a caption.
 
-Remove is `Remove` in `AttachViews.tsx`. It is always painted: `TILE_ICON` plus `absolute right-1 top-1 h-6 w-6`, close icon 14, tooltip `remove`. It has no opacity class. The phone hit area is the one already on `TILE_ICON`: `max-md:after:-inset-2.5`.
+On main, `Remove` in `AttachViews.tsx` is always painted: `TILE_ICON` plus `absolute right-1 top-1 h-6 w-6`, close icon 14, tooltip `remove`, and the phone hit area is `max-md:after:-inset-2.5`. Main's `ImageView` does not swap a file. `PicturePick` is the profile and banner picker.
 
-An `ImageView` tile is the picture plus `Remove`. It does not swap the file on hover, click, or drop. Hover-replace lives in `PicturePick`: a desktop overlay (`bg-black/50`, camera icon, hidden until hover or focus) and, where hover is absent, a corner chip (`bg-black/60`). The click picks the new file. There is no replace button. No tooltip `replace`, no `aria-label` that says replace, no refresh icon whose job is to swap a file. A drop on the dock still adds, the way chat drop adds. The file input is `className="hidden"`. A failed upload keeps the existing retry control (`aria-label="retry"`). That control is not a replace button.
+A board tile follows decision 03. The tile is the hit area. Hovering it, then clicking or dropping, replaces that file. There is no visible replace button, no camera chip, and no control whose label says replace or change image. The hidden file input stays `className="hidden"`. A drop on the empty dock still adds. A failed upload keeps the retry control (`aria-label="retry"`).
+
+The board `×` is the same `h-6 w-6` corner control. On a pointer that hovers it is `opacity-0` until hover or `focus-visible`. Under `@media (hover: none)` it is always painted. The phone hit area stays `TILE_ICON`'s `max-md:after:-inset-2.5`.
 
 A new thread uses this same `ComposerSlot`, `ChatTextBox`, and `AttachMenu`. It can sit in an inline dock or in a dialog. Either container scores. A second image button, or a word button labelled `reply`, is a different composer.
 
@@ -95,10 +97,10 @@ Delete the board expand: `PostImageView`, `imageBox`, and the expanded map. Do n
 - A code-font anon or a `(you)` word. A boxed post and a divider post are both allowed.
 - An image that grows in place, a zoom cursor, an expand icon, or a size badge. `05-post-image-inline.png`.
 - A viewer that is not `MediaView`, or arrows that only walk one post.
-- A reply box that is a `textarea` card, an image button beside the field, a word button `reply`, a filename, a pixel size, or a swap control.
+- A reply box that is a `textarea` card, an image button beside the field, a word button `reply`, a filename, a pixel size, or a visible replace button.
 - A replace button anywhere on the boards screens.
 - The removed post-signature feature, in any spelling, in the diff.
-- A thread list row taller than `ROW_H`, a thumb wider than 32px, a two-line title, counts on their own line, a current row with a fill, or `bg-primaryStroke/40`. `05-sidebar-fat.png`.
+- A thread list row taller than `ROW_H`, a thumb wider than 32px, a two-line title, an excerpt, counts on their own line, a current row with a fill, or `bg-primaryStroke/40`. `05-sidebar-fat.png`.
 - A header that is `text-sm` with a separated count.
 - A hover loupe, a second copy of the thumb, a hardcoded `z-[60]`, or an `hsl()` tile. Overlay chips that match `VideoControls` `CHIP` (`border-white/10 bg-black/70 text-white`), the live-card pill, and `MediaView` score. `LinkEmbed` uses `from-black/75`.
 - A shadow, a native select, a browser focus ring, a hardcoded window z-index, an explainer sentence, a toast, a line that appears under a control and pushes the dock.
@@ -192,7 +194,7 @@ The sent reply renders `ReplyQuote` above the text. Click runs `onJump` to the o
 
 - Row height is `ROW_H`. Thumb is `RAIL_FACE` (`h-8 w-8`, phone `h-10 w-10`).
 - Subject is one truncated `text-sm font-semibold` line.
-- Reply count and image count are `text-xs text-textTertiary` on that line, plus one snippet or one age, still on that line.
+- Reply count and image count are `text-xs text-textTertiary` on that same line. An excerpt, a snippet, or an age scores 0.
 - The classes are the friends row: `rounded-control border outline-none hover:border-primaryStroke focus-visible:border-primaryBlue`. The open thread uses `border-primaryBlue` at rest and `aria-current="page"` on the link. No fill. `bg-primaryStroke/40` scores 0.
 - Header is `Head`: 16px, `text-xs uppercase tracking-wider`, count inline with the label.
 
@@ -203,5 +205,5 @@ The sent reply renders `ReplyQuote` above the text. Click runs `onJump` to the o
 - Images use `ImageView` tiles, up to 10, thumbnail only.
 - No filename, no pixel size, no caption beside the thumb.
 - Voice is the `voice message` menu row and `VoiceView`.
-- Remove is the `×` at the tile's top right. It is always painted. The phone hit target is `TILE_ICON`'s `max-md:after:-inset-2.5`.
-- An `ImageView` tile does not replace the file. Hover-replace of one picture is `PicturePick`. A replace button scores 0.
+- The `×` sits at the tile's top right. It is hover-only on a pointer that hovers, and always painted under `@media (hover: none)`. The phone hit target is `TILE_ICON`'s `max-md:after:-inset-2.5`.
+- The tile is the hit area. A click or a drop while it is hovered replaces that file. A visible replace button scores 0.
