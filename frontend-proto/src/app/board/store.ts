@@ -36,15 +36,15 @@ const SPECS: Spec[] = [
     board: 'tech',
     slug: 'linux-fan-curve-k3x9q2',
     subject: 'linux fan curve',
-    ids: [24011, 24012, 24013, 24014],
+    ids: [24011, 24012, 24013, 24014, 24015],
     pic: 'curve',
-    also: 2,
-    replies: [null, null, 24011, 24012],
+    replies: [null, null, 24011, null, 24012],
     lines: [
-      'the fan sits at zero until 70c then slams to full. what curve are you using on a thinkpad',
-      'this is the curve i settled on. quiet in a call, loud only while compiling',
-      'same laptop. flat until 65 then a line to 100 at 90',
-      'that graph is the one i copied'
+      'the fan sits at zero until the cpu hits 70c, then it jumps to full and stays there. on a call that sounds like a vacuum in the room.\n\ni tried a straight line from 55c to 90c. it stays quiet while the machine is idle and only gets loud when a compile is actually hot.\n\nthe stock curve is a step. a line is easier to live with, and the laptop still finishes the build.\n\nif you have a thinkpad, tell me the curve you settled on. i care more about a call than about shaving a minute off a kernel build.',
+      'i logged the same box for a week with the lid open and the lid shut. the sensor that matters is the one under the keyboard, not the package number the tool prints first.\n\na flat line until 60c keeps the fan off during mail and a call. after that i want a slope, not a cliff, because a cliff is what makes people mute themselves.\n\npwm below 30 percent just rattles. i start the slope where the fan is already smooth and let it reach full only at 92c.\n\nthe dust in the fin stack changes this more than the bios does. i blew it out once and the same curve ran five degrees cooler.\n\nso the picture is the curve, and the rest of this is the reason it looks like that. copy it if your thinkpad sounds the same.',
+      'flat until 65, then a line to full at 90.',
+      'i left the stock step in place for a month because i thought the firmware knew the fan better than i did. it does not. it only knows a temperature where it panics.\n\nonce the slope is in, the machine is boring in the best way. calls stay quiet. builds get loud late, and only while they are actually hot.\n\nif the room is already warm the whole line has to move up. i shift the start by two degrees in summer and leave the top where it is.',
+      'that graph is the one i copied.'
     ]
   },
   {
