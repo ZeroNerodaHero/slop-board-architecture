@@ -7,6 +7,7 @@ import type { ChatVideo } from '@/infra/chat-video';
 import type { CallMark } from '@/infra/dm-call';
 import type { Emote, GroupEmote, MineAnswer } from '@/infra/emotes';
 import type { Slugged } from '@/infra/group-slug-map';
+import { groupImage } from '@/infra/group-image';
 import { learnSlugs } from '@/infra/group-slugs';
 import type { LinkEmbed } from '@/infra/link-embed';
 import type { Mascot } from '@/infra/mascot';
@@ -524,10 +525,7 @@ export function groupMatches(group: { name: string; badge: string; about: string
   return `${named} ${group.name} ${group.badge} ${group.about}`.toLowerCase().includes(query);
 }
 
-export function groupImage(name: string, kind: 'icon' | 'banner', version?: number | null): string | null {
-  if (version == null) return null;
-  return `/api/groups/${encodeURIComponent(name)}/${kind}?v=${version}`;
-}
+export { groupImage };
 
 const BANNER_WIDTHS = [640, 1280, 1920] as const;
 const BANNER_FULL_WIDTH = 2560;
