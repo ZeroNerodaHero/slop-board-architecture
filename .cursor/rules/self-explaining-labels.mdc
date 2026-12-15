@@ -8,6 +8,10 @@ alwaysApply: false
 
 Billy's rule: a setting, button or label says what it does by itself. If he can't understand it from the label, it's wrong.
 
+## The test
+
+Picture a reader with a 6-word memory: by the 7th word they've forgotten the first. Every label must make sense within 6 words. They can look around the UI, though, so show, don't tell: let the setting point at what it affects (a live preview, demo, icon, or highlighting the thing it changes) instead of describing it in words.
+
 - Name the result, not the mechanism: "ask for my phrase every visit", not "remember on this device"; "unlock with fingerprint or face", not "skip the words next time".
 - Write so anyone gets it on first read: describe what happens to the user, not product or feature names (no 'shield', 'unlocked', 'passkey' alone).
 - Don't name platform-only features (face id) for cross-platform actions.
