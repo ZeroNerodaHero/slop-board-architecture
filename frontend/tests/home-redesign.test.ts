@@ -330,7 +330,7 @@ test('home above the fold: trending groups on the left fit whole 56px rows, the 
   assert.match(groups, /queryKey: \['trending'\], queryFn: homeGroups/);
   assert.match(groups, /className="flex min-w-0 flex-col md:order-first"/);
   assert.match(groups, /groups\.slice\(0, phone \? GROUPS_PHONE : fit\)/);
-  assert.match(groups, /gridTemplateRows: \x60repeat\(\$\{fit\}, \$\{ROW_H\}px\)\x60/);
+  assert.match(groups, /gridTemplateRows: \x60repeat\(\$\{fit\}, minmax\(\$\{ROW_H\}px, 1fr\)\)\x60/);
   assert.doesNotMatch(home, /MakeCell|home-groups-make-cell|\bspare\b|function Followed|followingAtom|id="followed/);
   assert.match(page, /<PageFrame wide shell>/);
   assert.match(groups, /id="home-groups-all"[^>]*md:hidden/);
@@ -341,18 +341,20 @@ test('home above the fold: trending groups on the left fit whole 56px rows, the 
   assert.match(row, /\{live > 0 && \(/);
   assert.match(row, /\{server\.mine && <span aria-hidden className="absolute inset-y-0 left-0 w-1 bg-primaryBlue" \/>\}/);
   assert.match(row, /compactCount\(server\.members\)/);
-  assert.match(home, /const GROUP_ROW =\s*'group relative flex h-16 [^']*md:h-\[56px\][^']*md:pl-4[^']*active:scale-\[0\.97\]/);
+  assert.match(home, /const GROUP_ROW =\s*'group relative flex h-16 [^']*md:h-full md:min-h-\[56px\][^']*md:pl-4[^']*active:scale-\[0\.97\]/);
   assert.match(liveWall, /const COLUMN = 'grid grid-cols-2 gap-3 md:h-full md:grid-rows-\[minmax\(0,1fr\)_auto\]';/);
   assert.match(explore, /const makeName = making \?\? \(wantsMake && canMake \? '' : null\);/);
 });
 
-test('fitRows snaps the top section to whole 56px rows with 6px gaps', async () => {
+test('fitRows fills the viewport and counts whole 56px rows with 6px gaps', async () => {
   const { fitRows } = await import('../src/app/home/fit-rows.ts');
   assert.deepEqual(fitRows(640, 0), { rows: 9, height: 640 });
-  assert.deepEqual(fitRows(800, 0), { rows: 11, height: 764 });
-  assert.deepEqual(fitRows(900, 0), { rows: 13, height: 888 });
-  assert.deepEqual(fitRows(1080, 0), { rows: 16, height: 1074 });
-  assert.deepEqual(fitRows(1400, 0), { rows: 18, height: 1198 });
-  assert.deepEqual(fitRows(300, 0), { rows: 7, height: 516 });
+  assert.deepEqual(fitRows(800, 0), { rows: 11, height: 800 });
+  assert.deepEqual(fitRows(900, 0), { rows: 13, height: 900 });
+  assert.deepEqual(fitRows(1080, 0), { rows: 16, height: 1080 });
+  assert.deepEqual(fitRows(1400, 0), { rows: 21, height: 1400 });
+  assert.deepEqual(fitRows(300, 0), { rows: 7, height: 520 });
   assert.equal(fitRows(800, 40).rows, 10);
+  assert.equal(fitRows(800, 40).height, 760);
+  assert.equal(fitRows(2400, 0).height, 1600);
 });
