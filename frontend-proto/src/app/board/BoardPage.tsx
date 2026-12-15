@@ -57,6 +57,7 @@ export function BoardPage() {
                 setSeedFile(null)
                 setComposerOpen(true)
               }}
+              onAnimationEnd={() => setDropBad(false)}
               className={cn(
                 'flex h-full min-h-[220px] w-full flex-col items-center justify-center gap-2 rounded-card border border-dashed p-4 text-center text-sm font-semibold transition-[border-color,background-color,color,transform] duration-100 focus-visible:border-primaryBlue focus-visible:outline-none active:scale-[0.97] motion-reduce:active:scale-100',
                 drop.over
@@ -85,15 +86,15 @@ export function BoardPage() {
                       alt={card.subject}
                       width={card.thumbW}
                       height={card.thumbH}
-                      className="h-full w-full object-cover transition-transform duration-150 group-hover:scale-[1.02] motion-reduce:group-hover:scale-100"
+                      className="h-full w-full object-cover"
                     />
                   )}
                   {card.sunk && (
-                    <span className="absolute left-2 top-2 rounded-control border border-white/10 bg-black/75 px-1.5 py-0.5 text-[11px] font-semibold text-caution">
+                    <span className="absolute left-2 top-2 rounded-control border border-white/10 bg-black/70 px-1.5 py-0.5 text-xs font-semibold text-caution backdrop-blur-sm">
                       sunk
                     </span>
                   )}
-                  <span className="absolute bottom-2 right-2 flex items-center gap-2 rounded-control border border-white/10 bg-black/75 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-white">
+                  <span className="absolute bottom-2 right-2 flex items-center gap-2 rounded-control border border-white/10 bg-black/70 px-2 py-0.5 text-xs font-semibold tabular-nums text-white backdrop-blur-sm">
                     <span className="inline-flex items-center gap-1">
                       <RiChat3Line aria-hidden size={12} />
                       {card.replies}
@@ -105,9 +106,9 @@ export function BoardPage() {
                   </span>
                 </span>
                 <span className="flex flex-1 flex-col gap-1 px-3 py-2.5">
-                  <span className="line-clamp-2 text-sm font-semibold leading-snug text-textPrimary">{card.subject}</span>
+                  <span className="truncate text-sm font-semibold leading-snug text-textPrimary">{card.subject}</span>
                   <span className="line-clamp-1 text-xs text-textTertiary">{card.excerpt}</span>
-                  <span className="mt-auto pt-1 text-[11px] tabular-nums text-textTertiary">{ago(new Date(card.bumpedAt).toISOString(), now)}</span>
+                  <span className="mt-auto pt-1 text-xs tabular-nums text-textTertiary">{ago(new Date(card.bumpedAt).toISOString(), now)}</span>
                 </span>
               </Link>
             </li>

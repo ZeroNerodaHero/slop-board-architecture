@@ -47,7 +47,8 @@ export function AttachMenu({
   over = false,
   error,
   onError,
-  handle
+  handle,
+  extra
 }: {
   id: string;
   className: string;
@@ -61,6 +62,7 @@ export function AttachMenu({
   error: string | null;
   onError: (words: string | null) => void;
   handle?: RefObject<AttachHandle | null>;
+  extra?: ReactNode;
 }) {
   const signedIn = !!useAtomValue(meAtom);
   const [nav, setNav] = useState<AttachNav>(ATTACH_CLOSED);
@@ -275,6 +277,7 @@ export function AttachMenu({
                     </button>
                   </li>
                 ))}
+                {extra}
               </ul>
             ) : (
               <>

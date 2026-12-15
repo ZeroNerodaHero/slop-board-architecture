@@ -1,17 +1,18 @@
 import { RiArrowUpLine, RiCloseLine } from '@remixicon/react'
 import { useAtomValue } from 'jotai'
-import { type ClipboardEvent, type FormEvent, type MouseEvent, type PointerEvent, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { type ClipboardEvent, type FormEvent, type MouseEvent, type PointerEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 
 import type { PostAccount, PostImage, PostVoice } from '@/contracts/model'
 import { openThread } from '@/contracts/open-thread'
 import { postReply } from '@/contracts/post-reply'
+import { chars, MAX_CHAT_CHARS } from '@/infra/atoms/chat-atoms'
 import { meAtom, oauthVerifiedAtom } from '@/infra/atoms/auth-atoms'
+import { trimBlankLines } from '@/infra/code-text'
 import { myGroupsAtom } from '@/infra/atoms/groups-atoms'
 import { myAvatarVersionAtom } from '@/infra/atoms/profile-atoms'
 import { MAX_CHAT_IMAGES, type PendingPicture } from '@/infra/chat-attach'
 import { imageFiles } from '@/infra/file-drop'
-import { TOOL } from '@/shared-components/about/BlockTools'
 import { AttachMenu } from '@/shared-components/AttachMenu'
 import { Button } from '@/shared-components/Button'
 import { quoteWords } from '@/shared-components/ChatLine'
@@ -19,9 +20,10 @@ import { ChatTextBox, type ComposerElement, isSendKey } from '@/shared-component
 import { ComposerSlot } from '@/shared-components/ComposerSlot'
 import { Face } from '@/shared-components/Face'
 import { DropTarget, useFileDrop } from '@/shared-components/FileDrop'
-import { COMPOSER_SLOT, FIELD_BUTTON, FIELD_BUTTON_SQUARE, INPUT, PILL } from '@/shared-components/input'
-import { focusOnOpen, SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet'
-import { READY } from '@/infra/composer-state'
+import { COMPOSER_SLOT, FIELD_BUTTON, FIELD_BUTTON_SQUARE, FIELD_TAP, IN_PILL, INPUT, PILL } from '@/shared-components/input'
+import { ICON_BUTTON } from '@/shared-components/live/Collapsible'
+import { focusOnOpen, SHEET_CLOSE, SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet'
+import { type ComposerFlash, READY } from '@/infra/composer-state'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { useTurnstile } from '@/shared-components/Turnstile'
 import { useVoiceRecorder, type RecordedClip } from '@/shared-components/useVoiceRecorder'
@@ -41,6 +43,7 @@ export interface ReplyTarget {
   name: string
   text: string
   images: number
+  video: boolean
   audio: boolean
 }
 
@@ -116,20 +119,43 @@ function BoardComposer({
   const [asAccount, setAsAccount] = useState(false)
   const [text, setText] = useState('')
   const [pictures, setPictures] = useState<PendingPicture[]>([])
-  const [error, setError] = useState<string | null>(null)
+  const [flash, setFlash] = useState<ComposerFlash | null>(null)
   const fileRef = useRef<HTMLInputElement | null>(null)
   const textRef = useRef<ComposerElement | null>(null)
   const kept = useRef(new Set<string>())
   const picturesRef = useRef(pictures)
-  picturesRef.current = pictures
-  const recorder = useVoiceRecorder((words) => setError(words))
+  const fail = (words: string | null) => setFlash(words ? { kind: 'error', words, at: Date.now() } : null)
+  const recorder = useVoiceRecorder((words) => fail(words))
   const seeded = useRef(false)
+  const left = MAX_CHAT_CHARS - chars(trimBlankLines(text))
+
+  useEffect(() => {
+    picturesRef.current = pictures
+  }, [pictures])
+
+  const addFiles = useCallback((files: File[]) => {
+    const images = files.filter((file) => file.type.startsWith('image/'))
+    if (images.length === 0) return
+    setPictures((prev) => {
+      const room = MAX_CHAT_IMAGES - prev.length
+      if (images.length > room) setFlash({ kind: 'error', words: `${MAX_CHAT_IMAGES} pictures at most`, at: Date.now() })
+      const added = images.slice(0, Math.max(0, room)).map(
+        (file): PendingPicture => ({
+          key: crypto.randomUUID(),
+          file,
+          previewUrl: URL.createObjectURL(file),
+          status: 'ready'
+        })
+      )
+      return added.length ? [...prev, ...added] : prev
+    })
+  }, [])
 
   useEffect(() => {
     if (seeded.current || !seed) return
     seeded.current = true
     addFiles([seed])
-  }, [seed])
+  }, [seed, addFiles])
 
   useEffect(
     () => () => {
@@ -140,23 +166,12 @@ function BoardComposer({
     []
   )
 
-  const addFiles = (files: File[]) => {
-    const images = files.filter((file) => file.type.startsWith('image/'))
-    if (images.length === 0) return
-    setPictures((prev) => {
-      const left = MAX_CHAT_IMAGES - prev.length
-      if (images.length > left) setError(`${MAX_CHAT_IMAGES} pictures at most`)
-      const added = images.slice(0, Math.max(0, left)).map(
-        (file): PendingPicture => ({
-          key: crypto.randomUUID(),
-          file,
-          previewUrl: URL.createObjectURL(file),
-          status: 'ready'
-        })
-      )
-      return added.length ? [...prev, ...added] : prev
-    })
-  }
+  useEffect(() => {
+    if (!reply) return
+    const box = textRef.current
+    box?.scrollIntoView({ block: 'nearest' })
+    box?.focus()
+  }, [reply])
 
   const drop = useFileDrop((files) => addFiles(imageFiles(files)))
 
@@ -164,7 +179,7 @@ function BoardComposer({
 
   const publish = async (clip: RecordedClip | null) => {
     if (mode === 'thread' && pictures.length === 0) {
-      setError('add image')
+      fail('add image')
       return
     }
     if (mode === 'reply' && text.trim().length === 0 && pictures.length === 0 && !clip) return
@@ -181,9 +196,9 @@ function BoardComposer({
       onSend({ text: text.trim(), images, voice, account: asAccount ? account : null })
       setPictures([])
       setText('')
-      setError(null)
+      setFlash(null)
     } catch {
-      setError('bad image')
+      fail('bad image')
     }
   }
 
@@ -197,10 +212,14 @@ function BoardComposer({
   return (
     <div className="relative" onPaste={paste} {...drop.handlers}>
       {reply && (
-        <div id="chat-replying" data-reply-to={reply.id} className="mb-1.5 flex items-center gap-2 border-l-2 border-primaryBlue bg-backgroundTertiary py-0.5 pl-2 text-xs">
+        <div
+          id={`${id}-replying`}
+          data-reply-to={reply.id}
+          className="mb-1.5 flex items-center gap-2 border-l-2 border-primaryBlue bg-backgroundTertiary py-0.5 pl-2 text-xs"
+        >
           <span className="min-w-0 flex-1 truncate text-textSecondary">
             replying to <span className="font-semibold text-textPrimary">{reply.name}</span>
-            <span className="text-textTertiary">: {quoteWords({ text: reply.text, images: reply.images, audio: reply.audio })}</span>
+            <span className="text-textSecondary">: {quoteWords({ text: reply.text, images: reply.images, video: reply.video, audio: reply.audio })}</span>
           </span>
           <Tooltip content="cancel reply">
             <button
@@ -208,7 +227,10 @@ function BoardComposer({
               type="button"
               aria-label="cancel reply"
               className="flex h-6 w-6 shrink-0 items-center justify-center rounded-control text-textTertiary hover:text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue max-md:h-11 max-md:w-11"
-              onClick={onClearReply}
+              onClick={() => {
+                onClearReply?.()
+                textRef.current?.focus()
+              }}
             >
               <RiCloseLine aria-hidden size={14} />
             </button>
@@ -218,34 +240,43 @@ function BoardComposer({
       <ComposerSlot
         id={id}
         state={READY}
+        flash={flash}
+        onFlashClear={() => setFlash(null)}
         empty={!text}
+        count={left}
+        countId={`${id}-left`}
         placeholder="comment"
-        className={cn('flex items-end gap-2', PILL)}
-        slotClassName={cn(COMPOSER_SLOT, FIELD_BUTTON, FIELD_BUTTON_SQUARE)}
+        className={cn('flex items-end gap-2', PILL, 'bubble:has-[[data-composer][data-multi]]:rounded-card')}
+        slotClassName={cn(COMPOSER_SLOT, IN_PILL, FIELD_BUTTON, FIELD_BUTTON_SQUARE)}
         sendClassName={SEND}
         actionClassName={SEND}
+        fieldClassName={FIELD_TAP}
         lead={
-          <>
-            <input
-              ref={fileRef}
-              id={`${id}-image-file`}
-              type="file"
-              accept="image/*"
-              multiple
-              className="sr-only"
-              onChange={(e) => {
-                const files = [...(e.target.files ?? [])]
-                e.target.value = ''
-                addFiles(files)
-              }}
-            />
-            <PostAs id={`${id}-as`} account={account} on={asAccount} setOn={setAsAccount} />
-          </>
+          <input
+            ref={fileRef}
+            id={`${id}-image-file`}
+            type="file"
+            accept="image/*"
+            multiple
+            className="hidden"
+            onChange={(e) => {
+              const files = [...(e.target.files ?? [])]
+              e.target.value = ''
+              addFiles(files)
+            }}
+          />
         }
         attach={
           <AttachMenu
             id={`${id}-attach`}
-            className={cn(COMPOSER_SLOT, FIELD_BUTTON, FIELD_BUTTON_SQUARE)}
+            className={cn(COMPOSER_SLOT, IN_PILL, FIELD_BUTTON, FIELD_BUTTON_SQUARE)}
+            extra={
+              account ? (
+                <li role="none">
+                  <PostAs id={`${id}-as`} account={account} on={asAccount} setOn={setAsAccount} />
+                </li>
+              ) : null
+            }
             images={{
               pictures,
               video: null,
@@ -279,8 +310,8 @@ function BoardComposer({
             }}
             composer={textRef}
             over={drop.over}
-            error={error}
-            onError={setError}
+            error={flash?.kind === 'error' ? flash.words : null}
+            onError={fail}
           />
         }
         field={(slot) => (
@@ -306,7 +337,7 @@ function BoardComposer({
               e.preventDefault()
               if (ready) void publish(recorder.clip)
             }}
-            className={cn(INPUT, 'min-h-8 min-w-0 flex-1 text-sm', slot.className)}
+            className={cn(INPUT, 'min-h-8 min-w-0 flex-1 text-sm', IN_PILL, slot.className)}
           />
         )}
         send={
@@ -341,11 +372,12 @@ export function NewThreadDialog({ board, initialFile, onClose }: { board: string
 
   useSheetBack(onClose)
 
+  const close = () => dialogRef.current?.close()
   const onPointerDown = (e: PointerEvent<HTMLDialogElement>) => {
     pressedBackdrop.current = e.target === e.currentTarget
   }
   const onClick = (e: MouseEvent<HTMLDialogElement>) => {
-    if (pressedBackdrop.current && e.target === e.currentTarget) onClose()
+    if (pressedBackdrop.current && e.target === e.currentTarget) close()
   }
 
   return (
@@ -358,16 +390,16 @@ export function NewThreadDialog({ board, initialFile, onClose }: { board: string
       onClick={onClick}
       onClose={onClose}
       className={cn(
-        'm-auto max-h-[calc(100dvh-2rem)] w-[min(520px,calc(100vw-3rem))] overflow-y-auto border border-primaryStroke bg-backgroundSecondary p-5 text-base text-textPrimary backdrop:bg-black/60 md:rounded-panel',
+        'm-auto hidden max-h-[calc(100dvh-2rem)] w-[min(520px,calc(100vw-3rem))] flex-col overflow-y-auto border border-primaryStroke bg-backgroundSecondary p-5 text-base text-textPrimary backdrop:bg-black/60 open:flex md:rounded-panel',
         SHEET_DIALOG
       )}
     >
-      <SheetGrab onDismiss={onClose} />
+      <SheetGrab onDismiss={close} />
       <div className="flex items-center justify-between gap-3">
         <h2 id="new-thread-title" className="border-l-4 border-primaryBlue pl-3 text-xl font-semibold leading-tight">
           new thread
         </h2>
-        <button id="new-thread-close" type="button" aria-label="close" onClick={onClose} className={cn(TOOL, 'shrink-0')}>
+        <button id="new-thread-close" type="button" aria-label="close" onClick={close} className={cn(ICON_BUTTON, SHEET_CLOSE, 'shrink-0')}>
           <RiCloseLine size={14} aria-hidden />
         </button>
       </div>

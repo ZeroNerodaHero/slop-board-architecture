@@ -1,7 +1,7 @@
-import { RiArrowLeftSLine, RiListUnordered } from '@remixicon/react'
+import { RiFlagLine } from '@remixicon/react'
 import { useAtomValue } from 'jotai'
-import { type CSSProperties, type FocusEvent, type PointerEvent as ReactPointerEvent, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Link, Navigate, useParams } from 'react-router-dom'
+import { type FocusEvent, type PointerEvent as ReactPointerEvent, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Navigate, useParams } from 'react-router-dom'
 
 import { ReplyComposer, type ReplyTarget } from '@/app/board/compose'
 import { kept, useFilters } from '@/app/board/prefs'
@@ -9,22 +9,23 @@ import { useBoardVersion } from '@/app/board/store'
 import { ThreadListSheet, ThreadSidebar } from '@/app/board/ThreadSidebar'
 import { getThread } from '@/contracts/get-thread'
 import { getThreads } from '@/contracts/get-threads'
-import type { Post, PostAccount, PostImage } from '@/contracts/model'
+import type { Post, PostAccount } from '@/contracts/model'
 import { faceHash } from '@/infra/generated-face'
 import { meAtom } from '@/infra/atoms/auth-atoms'
 import { chatStyleAtom, type ChatStyle } from '@/infra/atoms/settings-atoms'
 import { FACE_SIZE } from '@/infra/chat-face'
-import type { Sender } from '@/infra/media-gallery'
-import { dropSealed, holdSealed } from '@/infra/sealed-urls'
+import { COMPOSER_BOTTOM } from '@/infra/mobile'
+import { pictureKey, type Sender } from '@/infra/media-gallery'
 import { BG } from '@/shared-components/avatar-data'
 import { Badge } from '@/shared-components/Badge'
 import { BuryMark } from '@/shared-components/bury-wall'
-import { Button, buttonClassName } from '@/shared-components/Button'
 import { AudioPlayer } from '@/shared-components/ChatAudioPlayer'
+import { ChatImages } from '@/shared-components/ChatPanel'
 import { ChatLineShape, LineActions, ReplyQuote } from '@/shared-components/ChatLine'
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog'
 import { Face } from '@/shared-components/Face'
 import { LinkedText } from '@/shared-components/LinkedText'
+import { OpenMediaContext } from '@/shared-components/media-context'
 import { MediaView } from '@/shared-components/MediaView'
 import { OAuthMark } from '@/shared-components/OAuthMark'
 import { PageFrame } from '@/shared-components/PageFrame'
@@ -35,15 +36,8 @@ import { cn } from '@/utils/cn'
 
 const PEEK_MS = 200
 
-function frame(image: PostImage, maxW: number, maxH: number): CSSProperties {
-  const w = Math.max(1, image.w)
-  const h = Math.max(1, image.h)
-  const width = Math.min(maxW, Math.round(maxH * (w / h)))
-  return { width, maxWidth: '100%', aspectRatio: `${w} / ${h}` }
-}
-
 function BuryFace({ seed, className }: { seed: string; className?: string }) {
-  const color = BG[faceHash(seed) % BG.length] ?? '#7a8cff'
+  const color = BG[faceHash(seed) % BG.length] ?? BG[0]!
   return (
     <span className={cn('flex shrink-0 overflow-hidden rounded-avatar border border-primaryStroke', className)}>
       <BuryMark color={color} seed={seed} className="block h-full w-full" />
@@ -53,20 +47,6 @@ function BuryFace({ seed, className }: { seed: string; className?: string }) {
 
 function labelOf(post: Post): string {
   return post.account?.name ?? 'anonymous'
-}
-
-function Shot({ image, op, onOpen }: { image: PostImage; op: boolean; onOpen: () => void }) {
-  return (
-    <button
-      type="button"
-      aria-label="open image"
-      onClick={onOpen}
-      style={frame(image, op ? 320 : 160, op ? 220 : 120)}
-      className="relative block max-w-full overflow-hidden rounded-card border border-primaryStroke bg-background focus-visible:border-primaryBlue focus-visible:outline-none"
-    >
-      <img src={image.src} alt="" width={image.w} height={image.h} className="block h-full w-full object-cover" />
-    </button>
-  )
 }
 
 function AccountFace({ account, shape, postId }: { account: PostAccount; shape: ChatStyle; postId: number }) {
@@ -117,21 +97,21 @@ function AccountName({ account, postId }: { account: PostAccount; postId: number
 
 function PostLine({
   post,
-  op,
   shape,
   me,
   quoted,
-  onOpen,
+  start,
+  total,
   onReply,
   onReport,
   onJump
 }: {
   post: Post
-  op: boolean
   shape: ChatStyle
   me: string | null
   quoted: Post | null
-  onOpen: (offset: number) => void
+  start: number
+  total: number
   onReply: (post: Post) => void
   onReport: (id: number) => void
   onJump: (id: number) => void
@@ -201,11 +181,11 @@ function PostLine({
         }
         media={
           post.images.length > 0 ? (
-            <span className="mt-1 flex max-w-full flex-wrap gap-1">
-              {post.images.map((image, i) => (
-                <Shot key={`${post.id}-${i}`} image={image} op={op && i === 0} onOpen={() => onOpen(i)} />
-              ))}
-            </span>
+            <ChatImages
+              ids={post.images.map((image) => image.src)}
+              sizes={Object.fromEntries(post.images.map((image) => [image.src, [image.w, image.h] as const]))}
+              span={{ at: start, of: total }}
+            />
           ) : undefined
         }
         pictures={post.voice ? <AudioPlayer src={post.voice.src} durationMs={post.voice.durationMs} peaks={post.voice.peaks} label="voice message" /> : undefined}
@@ -263,88 +243,110 @@ export function ThreadPage() {
   const archived = lists.archived.filter((card) => card.slug === slug || kept(filters, board, card.subject))
   const closed = thread.closed || thread.archived
 
-  const openShot = (index: number) => {
-    void Promise.all(shots.map((shot) => holdSealed(shot.image.src, async () => ({ state: 'ok' as const, url: shot.image.src, sensitive: false })))).then(() =>
-      setAt(index)
-    )
-  }
-  const closeShot = () => {
-    for (const shot of shots) dropSealed(shot.image.src)
-    setAt(null)
+  const closeShot = () => setAt(null)
+  const openMedia = (key: string) => {
+    const index = shots.findIndex((shot) => pictureKey(shot.image.src) === key)
+    if (index < 0) return false
+    setAt(index)
+    return true
   }
   const jump = (id: number) => {
     document.getElementById(`p${id}`)?.scrollIntoView({ block: 'center' })
   }
+  const starts = thread.posts.map((_, index) => thread.posts.slice(0, index).reduce((sum, item) => sum + item.images.length, 0))
 
-  let cursor = 0
   return (
-    <PageFrame wide shell title={thread.subject} titleId="thread-title">
-      <div className="flex items-start gap-6">
-        <ThreadSidebar board={board} active={active} archived={archived} currentSlug={slug} />
-        <div className="min-w-0 max-w-3xl flex-1">
-          <div className="mb-2 flex items-center gap-2 lg:hidden">
-            <Link to={`/board/${board}`} className={buttonClassName('secondary', 'gap-0.5 px-2.5 py-1 text-xs', 'sm')}>
-              <RiArrowLeftSLine aria-hidden size={15} />/{board}/
-            </Link>
-            <Button id="thread-list-open" size="sm" onClick={() => setListOpen(true)} className="gap-1.5 px-2.5 py-1 text-xs">
-              <RiListUnordered aria-hidden size={15} />
-              threads
-            </Button>
-          </div>
-          <div id="thread" data-style={shape} className="px-1 text-sm">
-            {thread.posts.map((post, index) => {
-              const start = cursor
-              cursor += post.images.length
-              const quoted = post.replyTo ? (byId.get(post.replyTo) ?? null) : null
-              return (
-                <PostLine
-                  key={post.id}
-                  post={post}
-                  op={index === 0}
-                  shape={shape}
-                  me={meName}
-                  quoted={quoted}
-                  onOpen={(offset) => openShot(start + offset)}
-                  onReply={(item) =>
-                    setReply({ id: item.id, name: labelOf(item), text: item.text, images: item.images.length, audio: !!item.voice })
-                  }
-                  onReport={setReport}
-                  onJump={jump}
-                />
-              )
-            })}
-          </div>
-          {closed ? (
-            <p className="mt-4 text-center text-sm font-semibold text-textSecondary">comments closed</p>
-          ) : (
-            <div className="mt-3">
-              <ReplyComposer
-                key={`${board}:${slug}`}
-                board={board}
-                slug={slug}
-                reply={reply}
-                onClearReply={() => setReply(null)}
-                onSent={() => {
-                  follow.current = true
-                  setReply(null)
-                }}
-              />
+    <PageFrame
+      wide
+      shell
+      fit
+      titleId="thread-title"
+      title={
+        <button
+          type="button"
+          id="thread-list-open"
+          className="min-w-0 max-w-full truncate rounded-control border border-transparent text-left outline-none focus-visible:border-primaryBlue lg:pointer-events-none"
+          onClick={() => setListOpen(true)}
+        >
+          {thread.subject}
+        </button>
+      }
+    >
+      <OpenMediaContext.Provider value={openMedia}>
+        <div className="flex h-full min-h-0 items-stretch gap-6 max-md:h-[calc(100dvh-var(--page-top,5.5rem))]">
+          <ThreadSidebar board={board} active={active} archived={archived} currentSlug={slug} />
+          <div className="flex min-h-0 min-w-0 max-w-3xl flex-1 flex-col">
+            <div id="thread" data-style={shape} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-1 text-sm">
+              {thread.posts.map((post, index) => {
+                const quoted = post.replyTo ? (byId.get(post.replyTo) ?? null) : null
+                return (
+                  <PostLine
+                    key={post.id}
+                    post={post}
+                    shape={shape}
+                    me={meName}
+                    quoted={quoted}
+                    start={starts[index] ?? 0}
+                    total={shots.length}
+                    onReply={(item) =>
+                      setReply({
+                        id: item.id,
+                        name: labelOf(item),
+                        text: item.text,
+                        images: item.images.length,
+                        video: false,
+                        audio: !!item.voice
+                      })
+                    }
+                    onReport={setReport}
+                    onJump={jump}
+                  />
+                )
+              })}
             </div>
-          )}
+            {closed ? (
+              <p className="shrink-0 py-4 text-center text-sm font-semibold text-textSecondary">comments closed</p>
+            ) : (
+              <div data-dock className={cn('shrink-0 border-t border-primaryStroke p-2 bubble:border-transparent', COMPOSER_BOTTOM)}>
+                <ReplyComposer
+                  key={`${board}:${slug}`}
+                  board={board}
+                  slug={slug}
+                  reply={reply}
+                  onClearReply={() => setReply(null)}
+                  onSent={() => {
+                    follow.current = true
+                    setReply(null)
+                  }}
+                />
+              </div>
+            )}
+          </div>
         </div>
-      </div>
-      {listOpen && <ThreadListSheet board={board} active={active} archived={archived} currentSlug={slug} onClose={() => setListOpen(false)} />}
-      {at !== null && (
-        <MediaView
-          items={shots.map((shot) => ({ kind: 'picture' as const, id: shot.image.src, sender: shot.sender }))}
-          at={at}
-          onStep={shots.length > 1 ? (by) => setAt((cur) => (cur === null ? cur : (cur + by + shots.length) % shots.length)) : undefined}
-          onClose={closeShot}
-        />
-      )}
-      {report !== null && (
-        <ConfirmDialog id="report-post" title="report post" yes="report" no="cancel" onYes={() => setReport(null)} onNo={() => setReport(null)} />
-      )}
+        {listOpen && <ThreadListSheet board={board} active={active} archived={archived} currentSlug={slug} onClose={() => setListOpen(false)} />}
+        {at !== null && (
+          <MediaView
+            items={shots.map((shot) => ({ kind: 'picture' as const, id: shot.image.src, sender: shot.sender }))}
+            at={at}
+            shown={shots.map((shot) => shot.image.src)}
+            onStep={shots.length > 1 ? (by) => setAt((cur) => (cur === null ? cur : (cur + by + shots.length) % shots.length)) : undefined}
+            onClose={closeShot}
+          />
+        )}
+        {report !== null && (
+          <ConfirmDialog
+            id="report-post"
+            title="report post"
+            closable
+            heroIcon={RiFlagLine}
+            heroDanger
+            yes="report"
+            no="cancel"
+            onYes={() => setReport(null)}
+            onNo={() => setReport(null)}
+          />
+        )}
+      </OpenMediaContext.Provider>
     </PageFrame>
   )
 }

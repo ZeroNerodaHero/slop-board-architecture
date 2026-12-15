@@ -30,7 +30,7 @@ export function BoardsList() {
       <ul className="grid grid-cols-4 gap-1.5">
         {boards.map((board) => (
           <li key={board.slug} className="min-w-0">
-            <Link to={`/board/${board.slug}`} className={TILE} style={{ backgroundColor: `hsl(${board.hue} 42% 28%)` }}>
+            <Link to={`/board/${board.slug}`} className={cn(TILE, 'bg-backgroundTertiary')}>
               <span className="truncate">/{board.title}/</span>
             </Link>
           </li>

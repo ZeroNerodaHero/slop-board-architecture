@@ -53,7 +53,7 @@ function HideWordsDialog({ onClose }: { onClose: () => void }) {
           hide
         </Button>
       </form>
-      <div className="min-h-14 w-full">
+      <div className="h-24 w-full overflow-y-auto">
         {filters.words.length === 0 ? (
           <p className="py-3 text-center text-xs text-textTertiary">no hidden words</p>
         ) : (
@@ -66,7 +66,7 @@ function HideWordsDialog({ onClose }: { onClose: () => void }) {
                     type="button"
                     aria-label={`remove ${item}`}
                     onClick={() => putFilters(author, { ...filters, words: filters.words.filter((w) => w !== item) })}
-                    className="flex h-5 w-5 items-center justify-center rounded-control text-textTertiary transition-colors duration-100 hover:bg-backgroundTertiary hover:text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue"
+                    className="relative flex h-5 w-5 items-center justify-center rounded-control text-textTertiary transition-colors duration-100 hover:bg-backgroundTertiary hover:text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue max-md:after:absolute max-md:after:-inset-2.5 max-md:after:content-['']"
                   >
                     <RiCloseLine aria-hidden size={12} />
                   </button>
@@ -119,7 +119,7 @@ export function BoardMenu() {
         {count > 0 && (
           <span
             aria-hidden
-            className="pointer-events-none absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-avatar bg-primaryBlue px-1 text-[10px] font-semibold leading-none tabular-nums text-background"
+            className="pointer-events-none absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-control bg-primaryBlue px-1 text-[10px] font-semibold leading-none tabular-nums text-background"
           >
             {count}
           </span>
