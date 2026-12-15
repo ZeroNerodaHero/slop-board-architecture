@@ -898,20 +898,25 @@ function GroupName({ words }: { words: { title: string; tag: string | null } }) 
 
 function RoomSkeleton() {
   const membersOpen = useAtomValue(roomMembersOpenAtom);
+  const mobile = useIsMobile();
   return (
     <Skeleton id="group-loading" label="loading the group">
-      <div className={cn('relative mb-16', TOP_VIEW)}>
-        <div className="relative h-36 overflow-hidden rounded-panel border border-primaryStroke">
-          <Bone className="absolute inset-0 rounded-none" />
-        </div>
-        <div className="absolute -bottom-12 left-4 h-24 w-24 overflow-hidden rounded-avatar border-4 border-background">
-          <Bone className="h-full rounded-none" />
-        </div>
-      </div>
-      <div className="mb-7 flex flex-col gap-2 pl-4">
-        <Bone className="h-6 w-56 max-w-full" />
-        <Bone className="h-4 w-80 max-w-full" />
-      </div>
+      {!mobile && (
+        <>
+          <div className={cn('relative mb-16', TOP_VIEW)}>
+            <div className="relative h-36 overflow-hidden rounded-panel border border-primaryStroke">
+              <Bone className="absolute inset-0 rounded-none" />
+            </div>
+            <div className="absolute -bottom-12 left-4 h-24 w-24 overflow-hidden rounded-avatar border-4 border-background">
+              <Bone className="h-full rounded-none" />
+            </div>
+          </div>
+          <div className="mb-7 flex flex-col gap-2 pl-4">
+            <Bone className="h-6 w-56 max-w-full" />
+            <Bone className="h-4 w-80 max-w-full" />
+          </div>
+        </>
+      )}
       <div data-landing="skeleton" className={cn(ROOM_GRID, roomColumns(membersOpen), 'max-md:gap-4')}>
         <div className={cn('flex flex-col rounded-panel border border-primaryStroke bg-backgroundSecondary p-1 bubble:border-transparent', STACKED_SNAP)}>
           <div className="flex h-6 items-center px-2">
@@ -1465,7 +1470,11 @@ export function ServerPage({ server }: { server: string }) {
           <DropSinkContext.Provider value={offerDrop}>
             <div id="group-drop" className="contents" {...groupDrop.handlers}>
               {!mobile && groupHead}
-              <div id="group-room" data-landing="room" className={cn('relative', ROOM_GRID, roomColumns(membersOpen), mobile && 'flex min-h-0 flex-1 flex-col items-stretch')}>
+              <div
+                id="group-room"
+                data-landing="room"
+                className={cn('relative', ROOM_GRID, roomColumns(membersOpen), mobile && 'flex min-h-0 flex-1 flex-col items-stretch')}
+              >
                 {!mobile && (
                   <div className={cn('flex min-w-0 flex-col gap-3', STACKED_SNAP)}>
                     {channelList}

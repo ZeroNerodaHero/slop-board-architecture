@@ -54,7 +54,10 @@ test('a pop goes back to where that entry was left, or lands fresh', () => {
   assert.equal(topFor(at('/groups/art', 'b'), at('/', 'a'), 'POP', none), 0);
   assert.equal(topFor(at('/', 'a'), at('/groups/art', 'b'), 'POP', none), 'mark');
   assert.equal(topFor(null, at('/groups/art', 'b'), 'POP', none), 'mark');
-  assert.equal(topFor(null, at('/groups/art', 'b'), 'POP', () => 0), 0);
+  assert.equal(topFor(null, at('/groups/art', 'b'), 'POP', () => 0), 'mark');
+  assert.equal(topFor(null, at('/groups/art/memes', 'b'), 'PUSH', () => 1200), 'mark');
+  assert.equal(topFor(null, at('/', 'a'), 'POP', () => 1500), 1500);
+  assert.equal(topFor(null, at('/people', 'a'), 'POP', none), 0);
 });
 
 test('channels, replaces and hashes leave the scroll alone', () => {
