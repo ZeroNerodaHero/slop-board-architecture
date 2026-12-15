@@ -8,7 +8,7 @@ const src = (file: string) => readFileSync(join(import.meta.dirname, '../src', f
 test('private messages settings confirm in a modal, never by swapping row buttons', () => {
   const settings = src('shared-components/shield/ShieldSettingsSection.tsx');
   assert.doesNotMatch(settings, />\s*sure\?/);
-  for (const id of ['shield-reset', 'shield-off-confirm', 'shield-passkey-remove-']) assert.match(settings, new RegExp(`<ConfirmDialog\\s+id=\\{?[\`"]${id}`), id);
+  for (const id of ['shield-reset', 'shield-passkey-remove-']) assert.match(settings, new RegExp(`<ConfirmDialog\\s+id=\\{?[\`"]${id}`), id);
   assert.match(settings, /title="reset private messages"/);
   assert.match(settings, /message="old messages stay locked forever"/);
 });

@@ -67,7 +67,7 @@ export function WordsUnlock({ idPrefix, first, hidden, onTry, onWords, action = 
     const phrase = cells.join(' ');
     setSaid('');
     if (!validate(phrase)) {
-      miss('these words don\u2019t make a valid kit');
+      miss('not a valid secret phrase');
       return;
     }
     onTry?.(phrase);
@@ -78,7 +78,7 @@ export function WordsUnlock({ idPrefix, first, hidden, onTry, onWords, action = 
       return;
     }
     const done = await unlockShield(phrase);
-    miss(done === 'mismatch' ? 'wrong words for this account' : done === null ? store.get(shieldErrorAtom) : '');
+    miss(done === 'mismatch' ? 'wrong secret phrase for this account' : done === null ? store.get(shieldErrorAtom) : '');
     if (done === 'ok') setCells(EMPTY);
   }
 
@@ -128,7 +128,7 @@ export function WordsUnlock({ idPrefix, first, hidden, onTry, onWords, action = 
       <ol
         ref={grid}
         id={`${idPrefix}-word-grid`}
-        aria-label="your 12 words"
+        aria-label="your secret phrase"
         onAnimationEnd={() => setShaking(false)}
         className={cn(
           'grid min-h-0 grid-cols-[repeat(auto-fill,minmax(max(calc(8ch_+_3rem_+_1px),calc((100%_-_1rem)_/_3)),1fr))] content-start gap-2 overflow-y-auto font-code text-sm max-md:my-auto',

@@ -7,14 +7,13 @@ const src = (file: string) => readFileSync(join(import.meta.dirname, '../src', f
 
 test('private messages settings put failures in a modal and keep rows still', () => {
   const settings = src('shared-components/shield/ShieldSettingsSection.tsx');
-  assert.match(settings, /<Status id="shield-offer-status" text=\{words\} quiet \/>/);
   assert.doesNotMatch(settings, /!words && 'sr-only'/);
-  assert.match(settings, /<Status id="shield-nudge-status" [^>]*quiet \/>/);
+  assert.doesNotMatch(settings, /shield-nudge/);
   assert.match(settings, /<Status id="shield-passkey-status" [^>]*quiet \/>/);
   assert.match(settings, /<TextNotice id="shield-status-dialog" text=\{error\} onClose=\{\(\) => store\.set\(shieldErrorAtom, ''\)\} \/>/);
   assert.doesNotMatch(settings, /support !== null && \(/);
   assert.match(settings, /disabled=\{busy \|\| support === null\}/);
-  assert.match(settings, /passkeys === null && 'invisible'/);
+  assert.doesNotMatch(settings, /no passkeys yet|skip the words|recovery kit|REMEMBER_WARNING/);
 });
 
 test('link a phone opens a closable sheet instead of growing the row', () => {

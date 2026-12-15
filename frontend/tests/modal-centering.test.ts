@@ -63,7 +63,7 @@ test('phone shield sheets pin their actions to the bottom with safe-area padding
   assert.match(src('shield/ShieldSetupModal.tsx'), /SHEET_DIALOG,\s*SHEET_PINNED\n/);
   const sheet = src('shield/ShieldUnlockSheet.tsx');
   const hero = sheet.slice(sheet.indexOf('id="shield-sheet-hero"'), sheet.indexOf('id="shield-sheet-words-slot"'));
-  assert.match(hero, /<div className=\{SHEET_ACTIONS\}>\s*\{passkey\}\s*\{scan\}[\s\S]*use recovery words\s*<\/button>\s*\{remember\}\s*<\/div>/);
+  assert.match(hero, /<div className=\{SHEET_ACTIONS\}>\s*\{passkey\}\s*\{scan\}[\s\S]*use secret phrase\s*<\/button>\s*\{remember\}\s*<\/div>/);
   const nudge = sheet.slice(sheet.indexOf('id="shield-nudge-zone"'), sheet.indexOf('id="shield-sheet-hero"'));
   assert.match(nudge, /id="shield-nudge-status" role="status" className="absolute inset-x-0 bottom-0/);
   assert.match(nudge, /<div className=\{SHEET_ACTIONS\}>\s*<Button id="shield-nudge-on"[\s\S]*\{remember\}\s*<\/div>/);

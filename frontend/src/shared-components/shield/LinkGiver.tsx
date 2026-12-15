@@ -1,9 +1,10 @@
+import { RiSmartphoneLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { api, type ShieldLinkPeer, type ShieldLinkView } from '@/infra/api';
 import { meAtom, myIdAtom } from '@/infra/atoms/auth-atoms';
-import { type GiveSeed, seedFromCopy, seedFromPasskey, seedFromWords, shieldBusyAtom } from '@/infra/atoms/shield-atoms';
+import { type GiveSeed, seedFromCopy, seedFromPasskey, seedFromWords, setLinkPhones, shieldBusyAtom, shieldCanLinkAtom } from '@/infra/atoms/shield-atoms';
 import { shieldPasskeysAtom, shieldPasskeysOnAtom } from '@/infra/atoms/shield-state';
 import { type Bytes, b64u, random } from '@/infra/shield/codec';
 import {
@@ -69,6 +70,7 @@ export function LinkGiver() {
   const busy = useAtomValue(shieldBusyAtom);
   const passkeysOn = useAtomValue(shieldPasskeysOnAtom);
   const passkeys = useAtomValue(shieldPasskeysAtom);
+  const canLink = useAtomValue(shieldCanLinkAtom);
   const [phase, setPhase] = useState<Phase>('idle');
   const [why, setWhy] = useState<LinkStop>('expired');
   const [joined, setJoined] = useState<Joined | null>(null);
@@ -228,8 +230,8 @@ export function LinkGiver() {
 
   async function fromWords(phrase: string): Promise<string> {
     const got = await seedFromWords(phrase);
-    if (got === 'bad') return 'not 12 valid words';
-    if (got === 'stale') return 'wrong words for this account';
+    if (got === 'bad') return 'not a valid secret phrase';
+    if (got === 'stale') return 'wrong secret phrase for this account';
     await seal(got);
     return '';
   }
@@ -261,11 +263,20 @@ export function LinkGiver() {
   };
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 py-1.5">
-      <span className="text-sm font-semibold text-textPrimary">phones</span>
-      <Button id="shield-link-start" size="sm" variant="outline" disabled={phase !== 'idle'} onClick={() => void start()}>
-        link a phone
-      </Button>
+    <div className="flex min-h-11 items-center justify-between gap-x-3 py-1">
+      <span className="flex min-w-0 items-center gap-2.5 text-sm font-semibold text-textPrimary">
+        <RiSmartphoneLine aria-hidden size={18} className="shrink-0 text-textSecondary" />
+        <span>phones</span>
+      </span>
+      <span className="flex shrink-0 items-center gap-1.5">
+        <label htmlFor="shield-can-link" className="mr-1 flex items-center gap-1.5 text-sm font-semibold text-textSecondary">
+          <Checkbox id="shield-can-link" checked={canLink} onChange={(e) => void setLinkPhones(e.target.checked)} />
+          can add
+        </label>
+        <Button id="shield-link-start" size="sm" variant="outline" disabled={phase !== 'idle'} onClick={() => void start()}>
+          add
+        </Button>
+      </span>
       {phase !== 'idle' && phase !== 'making' && (
         <LinkDialog id="shield-link-dialog" title={sure ? `link a phone to @${name}` : 'link a phone'} busy={phase === 'giving'} onClose={dismiss}>
           <div id="shield-link" data-phase={phase} className="flex flex-col items-center gap-3 self-stretch">
