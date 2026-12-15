@@ -8,7 +8,7 @@ Gates, before the points. A 0 on criterion 5, 7, 15, 16 or 17 rejects the commit
 
 ## how a row is built
 
-`ChatLineShape` in `frontend/src/shared-components/ChatLine.tsx` is the row. Group and stream chat render it from `ChatLog` in `ChatPanel.tsx` with `bare` and `rowTopPad`. DMs use the same shape from `FriendChat` `DmRow`, in a log with `p-2.5` and `gap-0.5`.
+`ChatLineShape` in `frontend/src/shared-components/ChatLine.tsx` is the row. Group and stream chat render it from `ChatLog` inside `ChatPanel.tsx`, with `bare` and `rowTopPad`. Both stay private to that file. The exports a board can import are `RoomLines` and `ChatPanel`. DMs use the same shape from `FriendChat` `DmRow`, in a column with `p-2.5`. Log uses `gap-1`. The other styles use `gap-0.5`.
 
 Chat style is `settings.chatStyle` (`chatStyleAtom`), default `bubbles`. The three are `log`, `bubbles`, `blocks`. Site shape is `settings.shape`, default `bubble`: no `data-shape` is block, `data-shape="soft"`, `data-shape="bubble"`. Theme presets include `dark`, `paper`, `yotsuba`, `stawbury`.
 
@@ -16,13 +16,13 @@ Grouping is `placeOf`. `RUN_MS` is 5 minutes. `samePrev` is the same speaker, th
 
 The gutter is `w-8`. Faces (`frontend/src/infra/chat-face.ts`): log `h-4 w-4`, bubbles `h-6 w-6`, blocks `h-8 w-8`. `faceShown`: blocks on the first line of a run; bubbles on the first line from someone else when the line is faced; log on every faced line. Crowd (a group or a stream) prints the name on the first bubble. A DM omits crowd, so the bubble name is `sr-only`. Mine sits on the right, with no face, on `OWN_BUBBLE` (`border-ownBubble bg-ownBubble`), the colour from `ownBubbleOf`.
 
-Name colour: streamer `text-increase`, verified `text-primaryBlue` or the role tint, anon `text-decrease`. Marks on the name: `OAuthMark`, `Badge`, `LiveMark` (square, no radius). The you pill is `rounded-control bg-primaryBlue/15 px-1 text-xs uppercase text-primaryBlue`, and only when the line is mine and the style is not bubbles. DMs use `ProfileLink`, mine is `text-primaryBlue`, no you pill, `SealedMark` when the line is sealed.
+Name colour: streamer `text-increase`, verified `text-primaryBlue` or the role tint, anon `text-decrease`. Marks on the name: `OAuthMark`, `Badge`, `LiveMark` (square, no radius). The you pill is `rounded-control bg-primaryBlue/15 px-1 text-xs uppercase text-primaryBlue`, and only when the line is mine and the style is not bubbles. DMs use `ProfileLink`, mine is `text-primaryBlue`, and there is no you pill. `SealedMark` shows on a sealed DM line and on a group line that is sealed and not pending.
 
 Time is `clock` in the gutter when the minute changes, and the full stamp is the tooltip on that clock. Hover actions are `LineActions`: `BAR_BUTTON` is `h-7 w-7` (`max-md:h-11 max-md:w-11`), `rounded-control`. In group chat the order is react, reply, extra, more. On a board post the controls are reply and the more menu (`report post`). No reaction chip, no like, no vote. The bar is `opacity-0` until hover or focus (`ACTIONS_HIDDEN`), or a 450ms long-press. The line hover is `bg-primaryStroke/10` across the row. Group chat also draws `ReactionChips`. A board post does not. A quote is `ReplyQuote` (a left bar in bubbles, a tie in blocks and log). The reply above the composer is `#chat-replying`: `border-l-2 border-primaryBlue`, one truncated line, a cancel control.
 
-Pending send is `opacity-50`. A failed send is `opacity-70` plus the words `not sent` in the reserved line. Composer errors are the `ComposerSlot` flash: shake, `border-decrease`, no line of text under the field. Attach failures open `NoticeDialog`.
+Pending send is `opacity-50`. A failed send is `opacity-70`, and the words `not sent` sit inline on the text (`ml-1.5 text-xs text-decrease`). Composer errors are the `ComposerSlot` flash: shake, `border-decrease`, no line of text under the field. Attach failures open `NoticeDialog`.
 
-Pictures in a line are `ChatImages`. One picture is at most 448×120 (`SINGLE_MAX`), a flush column is 240×320, a mosaic is `w-[28rem]` with rows `h-24`. Video frames (`FRAME_CLASS`): tall `w-[220px] aspect-[9/16]`, square `w-[240px]`, wide `w-[360px] aspect-video`. A link card is `w-[360px]`. A voice clip in the line is `h-9 w-64`. Clicking a picture calls `MediaView`.
+Pictures in a line are `ChatImages`. One picture is at most 448×120 (`SINGLE_MAX`), a flush column is 240×320, a mosaic is `w-[28rem]` with rows `h-24`. Video frames (`FRAME_CLASS`): tall `w-[220px] aspect-[9/16]`, square `w-[240px]`, wide `w-[360px] aspect-video`. A link card is `w-[360px]`. A voice clip in the line is `h-9 w-64`. A click asks `OpenMediaContext` first. When that returns true, the provider's `MediaView` opens. `ChatImages` opens its own viewer only when no provider claims the click.
 
 The chat column is 340px or 360px (`ChatSlot`). A group room grid is `lg` 176px | 1fr | 224px, `xl` 220px. Lines sit in `#chat-lines` at `px-2 py-1 text-sm`. A panel is `rounded-panel border border-primaryStroke bg-backgroundSecondary`.
 
@@ -42,13 +42,13 @@ Radii are tokens. Block is 0. Soft is 6px on control, bubble, card, panel. Bubbl
 
 ## the thread list
 
-Match `Friends.tsx`. `ROW_H` is `h-[calc(2rem+2px)]` and on the phone `max-md:h-[calc(2.5rem+4px)]`. The thumb is `RAIL_FACE`: `h-8 w-8`, phone `h-10 w-10`, square. The row is `gap-2`, `rounded-control`, `border border-transparent`, `hover:border-primaryStroke`, `focus-visible:border-primaryBlue`. The subject is one line, `truncate text-sm font-semibold leading-tight`. It does not wrap to a second line. Reply count and image count are `text-xs text-textTertiary` on that same line. One more token fits on that line: a short opening snippet, or the age of the last reply. Hover and current use the friends row and nothing else: `rounded-control border border-transparent hover:border-primaryStroke focus-visible:border-primaryBlue`. The friends row has no fill. The current thread does not use `bg-primaryStroke/40` and it does not use a blue filled card.
+Match `Friends.tsx`. `ROW_H` is `h-[calc(2rem+2px)]` and on the phone `max-md:h-[calc(2.5rem+4px)]`. The thumb is `RAIL_FACE`: `h-8 w-8`, phone `h-10 w-10`, square. The friends classes stay: `flex min-w-0 flex-1 items-center gap-2 rounded-control border outline-none hover:border-primaryStroke focus-visible:border-primaryBlue`. A row that is not open keeps `border-transparent`. The open thread swaps that for `border-primaryBlue` at rest and puts `aria-current="page"` on the link. `border-primaryStroke` is the hover colour. `TAB_ON` in `frontend/src/utils/tabs.ts` is the selected border, `border-primaryBlue`. The border is 1px in both states, so the row does not shift. There is no fill. A fill scores 0, and `bg-primaryStroke/40` scores 0. The subject is one line, `truncate text-sm font-semibold leading-tight`. It does not wrap to a second line. Reply count and image count are `text-xs text-textTertiary` on that same line. One more token fits on that line: a short opening snippet, or the age of the last reply.
 
 The header is `Head`: height `HEAD_PX` (16), icon 16, `text-xs font-semibold uppercase tracking-wider text-textTertiary`, the count in the same phrase as the word (`friends 2`). A back caret to the board uses that type. A `px-3 py-2.5 text-sm` bar with the count split off fails.
 
 ## the reply dock
 
-The reply composer is the group chat footer in `ChatPanel.tsx`. The pieces are `ComposerSlot`, `ChatTextBox`, and `AttachMenu`. The lead control is the `+` (`aria-label="attach"`, `RiAddLine`), class `COMPOSER_SLOT`: `h-8 w-8 rounded-control border border-primaryStroke`. The menu rows are `h-9` (`max-md:h-11`) `rounded-control text-sm`: image, voice message, emotes when there is a login. Send is `Button` with `RiArrowUpLine`, `h-8 w-8`, tooltip `send`. Enter sends (`isSendKey`: Enter, not shift, not while composing). The placeholder is the one word `comment`. The field is `ChatTextBox` at `min-h-8 text-sm`. On the phone the `+` and the send grow with `FIELD_BUTTON` (`max-md:h-10`, bubble `h-8`).
+The reply composer is the group chat footer in `ChatPanel.tsx`. The pieces are `ComposerSlot`, `ChatTextBox`, and `AttachMenu`. The lead control is the `+` (`aria-label="attach"`, `RiAddLine`, `iconSize` 20). Its class is `COMPOSER_SLOT` plus `IN_PILL` plus `FIELD_BUTTON` plus `FIELD_BUTTON_SQUARE`: `h-8 w-8 rounded-control border border-primaryStroke`, and in bubble `IN_PILL` clears that border. The menu rows are `h-9` (`max-md:h-11`) `rounded-control text-sm`: image, voice message, mood when `mood` is passed, emotes when there is a login. The group footer does not pass `mood`. Send is `Button` with `RiArrowUpLine`, `h-8 w-8`, tooltip `send`. Enter sends (`isSendKey`: Enter, not shift, not while composing). The placeholder is the one word `comment`. The field is `ChatTextBox` at `min-h-8 text-sm`, with `IN_PILL`. On the phone the `+` and the send grow with `FIELD_BUTTON` (`max-md:h-10`, bubble `h-8`).
 
 The dock sits where `data-dock` sits: under the log, in space that is already there. A reply in progress is the `#chat-replying` strip, not a quote marker typed into the field. Errors are the slot flash or `NoticeDialog`.
 
@@ -56,31 +56,32 @@ Voice is the menu row `voice message`, then `VoiceView`: record, a memo tile, se
 
 Remove is `Remove` in `AttachViews.tsx`. It is always painted: `TILE_ICON` plus `absolute right-1 top-1 h-6 w-6`, close icon 14, tooltip `remove`. It has no opacity class. The phone hit area is the one already on `TILE_ICON`: `max-md:after:-inset-2.5`.
 
-There is no replace button. No tooltip `replace`, no `aria-label` that says replace, no refresh icon whose job is to swap a file. Hovering a tile (or focusing it) and clicking, or dropping a file on it, swaps that one file. A drop on the dock still adds, the way chat drop adds. The file input is `className="hidden"`. A failed upload keeps the existing retry control (`aria-label="retry"`). That control is not a replace button.
+An `ImageView` tile is the picture plus `Remove`. It does not swap the file on hover, click, or drop. Hover-replace lives in `PicturePick`: a desktop overlay (`bg-black/50`, camera icon, hidden until hover or focus) and, where hover is absent, a corner chip (`bg-black/60`). The click picks the new file. There is no replace button. No tooltip `replace`, no `aria-label` that says replace, no refresh icon whose job is to swap a file. A drop on the dock still adds, the way chat drop adds. The file input is `className="hidden"`. A failed upload keeps the existing retry control (`aria-label="retry"`). That control is not a replace button.
 
-This section is the reply composer. It does not require the new-thread dialog to be the same dock. A second image button, or a word button labelled `reply`, on the reply composer is a different composer.
+A new thread uses this same `ComposerSlot`, `ChatTextBox`, and `AttachMenu`. It can sit in an inline dock or in a dialog. Either container scores. A second image button, or a word button labelled `reply`, is a different composer.
 
 The removed post-signature feature is absent. No key icon, no secret field, no extra name on the post.
 
 ## post images
 
-Clicking a picture opens `MediaView` (`frontend/src/shared-components/MediaView.tsx`), the viewer `ChatPanel` and `MediaGallery` already mount:
+Clicking a picture in `ChatImages` calls `useOpenMedia()` first. When the provider's `open` returns true, `ChatImages` stops. `MediaGallery` is that provider for one line: it takes `{ line, children }`, builds `items` with `mediaOf`, and mounts one `MediaView`. `onStep` walks that line. A thread that steps every image provides `OpenMediaContext` and one `MediaView` whose `items` are the thread. `ChatImages` inside that provider does not open its own viewer. Wrapping each post in `MediaGallery` steps that post only.
 
 ```tsx
-<MediaView items={items} at={index} shown={shown} onStep={step} onClose={close} />
+<OpenMediaContext.Provider value={open}>
+  {posts}
+  {shown && <MediaView items={items} at={index} shown={sensitive} onStep={step} onClose={close} />}
+</OpenMediaContext.Provider>
 ```
 
-`items` is every image in the thread, in post order. Each item is `{ kind: 'picture', id, sender }` with `sender` `{ from, avatar, at }` from `frontend/src/infra/media-gallery.ts`. The header chip `#chat-media-sender` is then the face (`h-7 w-7`), the name, and `clock(at)`. Download is `#chat-media-download`. Close is `#chat-picture-close`. With more than one image, `onStep` is set, so `#chat-picture-prev`, `#chat-picture-next`, the `n / total` chip, and the arrow keys step through the thread. The dialog is `#chat-picture-view`, `fixed inset-0`, `bg-neutral-700/85`. Clicking the empty field closes it. Escape closes it.
+`items` is every image in the thread, in post order. Each item is `{ kind: 'picture', id, sender }` with `sender` `{ from, avatar, at }` from `frontend/src/infra/media-gallery.ts`. The header chip `#chat-media-sender` is then the face (`h-7 w-7`), the name, and `clock(at)`. Download is `#chat-media-download`. Close is `#chat-picture-close`. With more than one image, `onStep` is set, so `#chat-picture-prev`, `#chat-picture-next`, the `n / total` chip, and the arrow keys step through the thread. The dialog is `#chat-picture-view`, `fixed inset-0`, `bg-neutral-700/85`. Clicking the empty field closes it. Escape closes it. The chips are `CHIP` from `VideoControls.tsx`: `border-white/10 bg-black/70 text-white`.
 
-The thread is one opener for that whole list, the same contract as `MediaGallery`, with the list being the thread rather than one line. A per-post gallery that only steps that post's pictures fails when the thread has more.
-
-The thumbnail in the post is `ChatImages` (one picture at most 448×120, a run of them the `w-[28rem]` mosaic, flush 240 wide). Its box is the same size before the click and after the viewer closes. The click does not set an expanded flag, does not change width or aspect, and does not push the next post. `aria-label` is `open image`. There is no expand glyph and no `220×220` (or any other size) on the picture.
+The thumbnail in the post is `ChatImages` (one picture at most 448×120, a run of them the `w-[28rem]` mosaic, flush 240 wide). Its box is the same size before the click and after the viewer closes. The click does not set an expanded flag, does not change width or aspect, and does not push the next post. The `aria-label` is `open image N of M` when the line has more than one picture, and `open image` when it has one. There is no expand glyph and no `220×220` (or any other size) on the picture.
 
 Delete the board expand: `PostImageView`, `imageBox`, and the expanded map. Do not add a second lightbox or a native dialog viewer of your own.
 
 ## a forum post, in order
 
-1. The page frame stays the room frame. The log is `ChatLog` or the same `bare` list with `rowTopPad`.
+1. The page frame stays the room frame. The log is `RoomLines` or `ChatPanel`. `ChatLog` and `rowTopPad` stay inside `ChatPanel`.
 2. Each post carries the chat pieces: face, name, `LineActions`, `ReplyQuote`. The outer container, box or divider, is the open comparison and is not scored.
 3. Pictures are `ChatImages`. The click opens the thread-wide `MediaView`.
 4. A poster is a face and a name. A signed-in poster is their account. Anyone else is a `BuryMark` seeded for that poster, and the seed is not drawn. Reply uses `replyAtom` and `ReplyQuote`. The field stays the words the person typed.
@@ -97,9 +98,9 @@ Delete the board expand: `PostImageView`, `imageBox`, and the expanded map. Do n
 - A reply box that is a `textarea` card, an image button beside the field, a word button `reply`, a filename, a pixel size, or a swap control.
 - A replace button anywhere on the boards screens.
 - The removed post-signature feature, in any spelling, in the diff.
-- A thread list row taller than `ROW_H`, a thumb wider than 32px, a two-line title, counts on their own line, or a selected row of `border-primaryBlue bg-primaryBlue/10`. `05-sidebar-fat.png`.
+- A thread list row taller than `ROW_H`, a thumb wider than 32px, a two-line title, counts on their own line, a current row with a fill, or `bg-primaryStroke/40`. `05-sidebar-fat.png`.
 - A header that is `text-sm` with a separated count.
-- A hover loupe, a second copy of the thumb, `z-[60]`, `hsl(...)` tiles, `bg-black/75`, `border-white/10`, `text-white` on a chip.
+- A hover loupe, a second copy of the thumb, a hardcoded `z-[60]`, or an `hsl()` tile. Overlay chips that match `VideoControls` `CHIP` (`border-white/10 bg-black/70 text-white`), the live-card pill, and `MediaView` score. `LinkEmbed` uses `from-black/75`.
 - A shadow, a native select, a browser focus ring, a hardcoded window z-index, an explainer sentence, a toast, a line that appears under a control and pushes the dock.
 - `ChatNotice` on a chat line. `PresenceSquare` on a message row. `GroupMod` `LogLine` as a post.
 
@@ -109,13 +110,13 @@ The board keeps the feeling of a board. The 2000s imageboard chrome goes. A post
 
 Signed-in posters use the account. The face is `Face` (`name`, `avatar`) at `FACE_SIZE`. The name uses the speaker colours in `Speaker` (`ChatPanel.tsx`): streamer `text-increase`, verified `text-primaryBlue` or the role tint, otherwise `text-decrease`. `OAuthMark`, `Badge`, and `LiveMark` sit on that name. Hover opens `PersonCard` (`frontend/src/shared-components/PersonCard.tsx`). That card is the hover card only. The click opens `openProfilePopup`.
 
-A poster with no account gets `BuryMark` from `frontend/src/shared-components/bury-wall.ts`, the same paint `GroupMark` uses: `buryMarkPal(seed)` and `buryPixels`, `seed` stable for that poster. The seed is not drawn. The guest face and the guest name are not buttons. No hex id, no `font-code` anon, no raw id in the row. `05-hex-userid.png`.
+A poster with no account gets `BuryMark({ color, seed })` from `frontend/src/shared-components/bury-wall.ts`. `GroupMark` paints it as `BuryMark` with `color` and `seed={name}`. `buryMarkPal(seed)` and `buryPixels` are the paint. The seed is stable for that poster and is not drawn. The guest face and the guest name are not buttons. No hex id, no `font-code` anon, no raw id in the row. `05-hex-userid.png`.
 
 There is no post number in the UI. No `#50029`, no tooltip that says quote on a number. `05-quote-button.png`.
 
 Actions are `LineActions`, same component, same place, same `BAR_BUTTON`s. Reply is the reply button and calls `room.setReply` (`replyAtom`). The more menu is `LineMenuItem`s and includes `report post`. Later mod actions are more items in that menu. There is no react control, no `ReactionChips`, no like, and no vote. A custom toolbar scores 0.
 
-The dock shows `#chat-replying`: `replying to`, the speaker, and the `sr-only` text from `quoteWords` of the whole post. Escape and the cancel control call `setReply(null)`.
+The dock shows `#chat-replying`: `replying to`, the speaker, then `quoteWords` of the whole post. On a board that last span is visible `text-textTertiary`, inside the existing truncating span, after the name, where main keeps an `sr-only` span. It stays one line and ellipsizes with the span. The cancel button is `h-6`, and that sets the height. Leave `ChatPanel.tsx` and `FriendChat.tsx` as they are. Escape and the cancel control call `setReply(null)`.
 
 The sent reply renders `ReplyQuote` above the text. Click runs `onJump` to the original. The post stores `reply_to` as an id. The body has no quote marker. Delete the `>>` splitter in `PostBody`, the inserter in `ReplyComposer` (`compose.tsx` around the `quoteRef`), and any backlink list or hover preview of those markers. `05-quote-marker.png`.
 
@@ -153,20 +154,20 @@ The sent reply renders `ReplyQuote` above the text. Click runs `onJump` to the o
 
 **5. posters are people, replies are group replies (11). Hard: any miss scores 0 and rejects the commit.** All of these are true:
 
-- A signed-in poster is `Face` plus the account name. Anyone else is `BuryMark` (`buryMarkPal` / `buryPixels`), seeded per poster, in the `FACE_SIZE` slot. The seed is not drawn.
+- A signed-in poster is `Face` plus the account name. Anyone else is `BuryMark({ color, seed })` in the `FACE_SIZE` slot. The seed is not drawn.
 - No hex id and no other raw id is visible on the post.
 - Hover on a signed-in poster opens `PersonCard`. The click opens `openProfilePopup`. A guest poster is not tappable.
 - Actions are `LineActions`: the reply button and a more menu that includes `report post`. No react control, no reaction chip, no like, no vote. Later mod actions are items in that menu.
 - No post number is shown. No `#id` button, no quote tooltip on a number.
-- Reply sets `replyAtom`. The dock shows `#chat-replying` for the whole post. Escape clears it.
+- Reply sets `replyAtom`. The dock shows `#chat-replying`. After the name, `quoteWords` is a visible `text-textTertiary` span inside the truncating line. Escape clears it.
 - The sent reply is `ReplyQuote` with `onJump`. The stored link is `reply_to`. The body has no quote marker, no backlink list, and no hover preview of one.
 
 **6. grouping (1).** Group chat uses `placeOf` / `samePrev` / `rowTopPad`. A board that keeps one row per post, boxed or divided, scores this point.
 
 **7. post image opens MediaView (11). Hard: any miss scores 0 and rejects the commit.** All of these are true:
 
-- The click renders `MediaView` from `shared-components/MediaView.tsx`. No other lightbox, no extra `<dialog>` viewer, no inline grow.
-- `items` is every image in the thread, post order. Each has `sender` so `#chat-media-sender` shows face, name, and `clock`.
+- The click goes through `OpenMediaContext`. One provider and one `MediaView` show the thread. No other lightbox, no extra `<dialog>` viewer, no inline grow. `MediaGallery` on each post steps that post only.
+- `items` is every image in the thread, post order. Each has `sender` so `#chat-media-sender` shows face, name, and `clock`. The thumb `aria-label` is `open image N of M` when that line has more than one picture.
 - `onStep` is set when the thread has more than one image. Prev, next, `n / total`, and arrow keys step the thread.
 - Download and close are the viewer's own controls.
 - The thumb box does not change size when the viewer opens or closes. No `expanded` state, no `aria-expanded` on the picture, no zoom cursor.
@@ -175,7 +176,7 @@ The sent reply renders `ReplyQuote` above the text. Click runs `onJump` to the o
 
 **8. system rows (2).** Closed, missed, shield, and similar lines use the notice/call/shield row, one line, in space that already exists. A centered card scores 0.
 
-**9. tokens, type, copy, no shadow (3).** Geist, the colour tokens, no `box-shadow`, no native select, no hardcoded window z-index, copy at 8 words or fewer, lowercase, no explainer. One hardcoded `hsl`, `bg-black/75`, or `z-[60]` on a board surface scores 0.
+**9. tokens, type, copy, no shadow (3).** Geist, the colour tokens, no `box-shadow`, no native select, no hardcoded window z-index, copy at 8 words or fewer, lowercase, no explainer. One hardcoded `hsl()` or a `z-[60]` window scores 0. `border-white/10`, `text-white`, and `bg-black/70` on a chip that matches `VideoControls` `CHIP`, the live-card pill, or `MediaView` score. `LinkEmbed`'s `from-black/75` scores.
 
 **10. layout stays put (3).** Nothing added after first paint pushes another row or the dock. Errors are the slot flash or a modal. The picture box is reserved. A pop-in attachment row or a growing picture scores 0.
 
@@ -192,10 +193,10 @@ The sent reply renders `ReplyQuote` above the text. Click runs `onJump` to the o
 - Row height is `ROW_H`. Thumb is `RAIL_FACE` (`h-8 w-8`, phone `h-10 w-10`).
 - Subject is one truncated `text-sm font-semibold` line.
 - Reply count and image count are `text-xs text-textTertiary` on that line, plus one snippet or one age, still on that line.
-- Hover and current are `rounded-control border border-transparent hover:border-primaryStroke focus-visible:border-primaryBlue`. No fill. Not `bg-primaryStroke/40`.
+- The classes are the friends row: `rounded-control border outline-none hover:border-primaryStroke focus-visible:border-primaryBlue`. The open thread uses `border-primaryBlue` at rest and `aria-current="page"` on the link. No fill. `bg-primaryStroke/40` scores 0.
 - Header is `Head`: 16px, `text-xs uppercase tracking-wider`, count inline with the label.
 
-**16. reply dock is the chat composer (11). Hard: any miss scores 0 and rejects the commit.** The reply composer is `ComposerSlot` + `ChatTextBox` + `AttachMenu`. The only lead button is `+`. Send is the up arrow. Enter sends. Placeholder is `comment`. The dock does not push the thread. The removed post-signature feature is absent. A `textarea` card, an image button on the dock, or a `reply` word button scores 0. The new-thread dialog is outside this gate.
+**16. reply dock is the chat composer (11). Hard: any miss scores 0 and rejects the commit.** The reply composer is `ComposerSlot` + `ChatTextBox` + `AttachMenu`. The only lead button is `+`. Send is the up arrow. Enter sends. Placeholder is `comment`. The dock does not push the thread. The removed post-signature feature is absent. A `textarea` card, an image button on the dock, or a `reply` word button scores 0. A new thread uses those same three pieces, in an inline dock or in a dialog. Either container scores.
 
 **17. attachments are thumbs, voice, many (11). Hard: any miss scores 0 and rejects the commit.** All of these are true:
 
@@ -203,4 +204,4 @@ The sent reply renders `ReplyQuote` above the text. Click runs `onJump` to the o
 - No filename, no pixel size, no caption beside the thumb.
 - Voice is the `voice message` menu row and `VoiceView`.
 - Remove is the `×` at the tile's top right. It is always painted. The phone hit target is `TILE_ICON`'s `max-md:after:-inset-2.5`.
-- Replacing a picture is hover plus click, or a drop on the tile. There is no replace button anywhere on the boards screens.
+- An `ImageView` tile does not replace the file. Hover-replace of one picture is `PicturePick`. A replace button scores 0.
