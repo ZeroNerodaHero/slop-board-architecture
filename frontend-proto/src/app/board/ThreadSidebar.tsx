@@ -7,54 +7,35 @@ import { TOOL } from '@/shared-components/about/BlockTools'
 import { SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet'
 import { cn } from '@/utils/cn'
 
-function ThreadRow({
-  board,
-  card,
-  active,
-  onPick
-}: {
-  board: string
-  card: ThreadCard
-  active: boolean
-  onPick?: () => void
-}) {
+const ROW =
+  'flex h-[calc(2rem+2px)] min-w-0 flex-1 items-center gap-2 rounded-control border border-transparent px-1 outline-none hover:border-primaryStroke focus-visible:border-primaryBlue max-md:h-[calc(2.5rem+4px)]'
+
+function ThreadRow({ board, card, active, onPick }: { board: string; card: ThreadCard; active: boolean; onPick?: () => void }) {
   return (
     <li>
       <Link
         to={`/board/${board}/${card.slug}`}
         aria-current={active ? 'page' : undefined}
         onClick={onPick ? () => queueMicrotask(onPick) : undefined}
-        className={cn(
-          'flex items-center gap-2.5 rounded-card border p-1.5 transition-colors duration-100 focus-visible:border-primaryBlue focus-visible:outline-none',
-          active
-            ? 'border-primaryBlue bg-primaryBlue/10'
-            : 'border-transparent hover:border-primaryStroke hover:bg-backgroundTertiary'
-        )}
+        className={cn(ROW, active && 'bg-primaryStroke/40')}
       >
-        <span className="relative h-12 w-16 shrink-0 overflow-hidden rounded-card border border-primaryStroke bg-background">
-          {card.thumb && (
-            <img
-              src={card.thumb}
-              alt=""
-              width={card.thumbW}
-              height={card.thumbH}
-              className={cn('h-full w-full object-cover', card.archived && 'opacity-70')}
-            />
-          )}
+        <span className="h-8 w-8 shrink-0 overflow-hidden rounded-control border border-primaryStroke bg-background max-md:h-10 max-md:w-10">
+          {card.thumb && <img src={card.thumb} alt="" width={card.thumbW} height={card.thumbH} className="h-full w-full object-cover" />}
         </span>
-        <span className="min-w-0 flex-1">
-          <span className="line-clamp-2 block text-xs font-semibold leading-snug text-textPrimary">{card.subject}</span>
-          <span className="mt-1 flex items-center gap-2 text-[11px] tabular-nums text-textTertiary">
-            <span className="inline-flex items-center gap-0.5">
+        <span className="flex min-w-0 flex-1 flex-col justify-center overflow-hidden">
+          <span className="truncate text-sm font-semibold leading-4 text-textPrimary">{card.subject}</span>
+          <span className="flex min-w-0 items-center gap-1.5 text-[11px] leading-3 text-textTertiary">
+            <span className="min-w-0 flex-1 truncate">{card.excerpt}</span>
+            {card.sunk && <span className="shrink-0 text-caution">sunk</span>}
+            {card.archived && <span className="shrink-0">closed</span>}
+            <span className="inline-flex shrink-0 items-center gap-0.5 tabular-nums">
               <RiChat3Line aria-hidden size={11} />
               {card.replies}
             </span>
-            <span className="inline-flex items-center gap-0.5">
+            <span className="inline-flex shrink-0 items-center gap-0.5 tabular-nums">
               <RiImageLine aria-hidden size={11} />
               {card.images}
             </span>
-            {card.sunk && <span className="text-caution">sunk</span>}
-            {card.archived && <span>closed</span>}
           </span>
         </span>
       </Link>
@@ -76,29 +57,28 @@ function ThreadSidebarList({
   onPick?: () => void
 }) {
   const [archiveOpen, setArchiveOpen] = useState(() => archived.some((item) => item.slug === currentSlug))
-
   return (
     <div className="flex flex-col gap-2">
-      <ul className="flex flex-col gap-1">
+      <ul className="flex flex-col gap-0.5">
         {active.map((card) => (
           <ThreadRow key={card.slug} board={board} card={card} active={card.slug === currentSlug} onPick={onPick} />
         ))}
       </ul>
       {archived.length > 0 && (
-        <div className="border-t border-primaryStroke pt-2">
+        <div className="border-t border-primaryStroke pt-1">
           <button
             type="button"
             id="thread-sidebar-archive-toggle"
             aria-expanded={archiveOpen}
             onClick={() => setArchiveOpen((was) => !was)}
-            className="flex w-full items-center gap-1.5 rounded-control border border-transparent px-2 py-1.5 text-xs font-semibold text-textSecondary transition-colors duration-100 hover:bg-backgroundTertiary hover:text-textPrimary focus-visible:border-primaryBlue focus-visible:outline-none max-md:min-h-11"
+            className="flex h-4 w-full items-center gap-1 rounded-control border border-transparent px-1 text-xs font-semibold uppercase tracking-wider text-textTertiary outline-none hover:text-textPrimary focus-visible:border-primaryBlue max-md:h-8"
           >
             <RiArrowRightSLine aria-hidden size={14} className={cn('shrink-0 transition-transform duration-150', archiveOpen && 'rotate-90')} />
             <span>archive</span>
-            <span className="ml-auto tabular-nums text-textTertiary">{archived.length}</span>
+            <span className="ml-auto tabular-nums">{archived.length}</span>
           </button>
           {archiveOpen && (
-            <ul id="thread-sidebar-archive" className="mt-1 flex flex-col gap-1">
+            <ul id="thread-sidebar-archive" className="mt-0.5 flex flex-col gap-0.5">
               {archived.map((card) => (
                 <ThreadRow key={card.slug} board={board} card={card} active={card.slug === currentSlug} onPick={onPick} />
               ))}
@@ -106,6 +86,21 @@ function ThreadSidebarList({
           )}
         </div>
       )}
+    </div>
+  )
+}
+
+function Head({ board, count }: { board: string; count: number }) {
+  return (
+    <div className="flex h-4 shrink-0 items-center gap-1 px-2 text-xs font-semibold uppercase tracking-wider text-textTertiary">
+      <Link
+        to={`/board/${board}`}
+        className="flex min-w-0 flex-1 items-center gap-0.5 rounded-control border border-transparent outline-none hover:text-textPrimary focus-visible:border-primaryBlue"
+      >
+        <RiArrowLeftSLine aria-hidden size={14} />
+        <span className="truncate">/{board}/</span>
+      </Link>
+      <span className="shrink-0 tabular-nums">{count}</span>
     </div>
   )
 }
@@ -125,18 +120,11 @@ export function ThreadSidebar({
     <aside
       id="thread-sidebar"
       aria-label={`/${board}/ threads`}
-      className="sticky top-[var(--page-top,5.5rem)] hidden max-h-[calc(100dvh-var(--page-top,5.5rem)-1.5rem)] w-[280px] shrink-0 flex-col overflow-hidden rounded-panel border border-primaryStroke bg-backgroundSecondary lg:flex"
+      className="sticky top-[var(--page-top,5.5rem)] hidden max-h-[calc(100dvh-var(--page-top,5.5rem)-1.5rem)] w-[280px] shrink-0 flex-col overflow-hidden rounded-panel border border-primaryStroke bg-backgroundSecondary pt-2 lg:flex"
     >
-      <div className="flex shrink-0 items-center justify-between border-b border-primaryStroke px-3 py-2.5">
-        <Link
-          to={`/board/${board}`}
-          className="inline-flex items-center gap-1 rounded-control border border-transparent px-1.5 py-0.5 text-sm font-semibold text-textPrimary transition-colors duration-100 hover:border-primaryBlue hover:text-primaryBlue focus-visible:border-primaryBlue focus-visible:outline-none"
-        >
-          <RiArrowLeftSLine aria-hidden size={16} />/{board}/
-        </Link>
-        <span className="text-xs tabular-nums text-textTertiary">{active.length}</span>
-      </div>
-      <nav aria-label="threads" className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2">
+      <Head board={board} count={active.length} />
+      <div className="mx-2 mt-2 h-px bg-primaryStroke" />
+      <nav aria-label="threads" className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1">
         <ThreadSidebarList board={board} active={active} archived={archived} currentSlug={currentSlug} />
       </nav>
     </aside>
@@ -193,15 +181,16 @@ export function ThreadListSheet({
       )}
     >
       <SheetGrab onDismiss={onClose} />
-      <div className="flex shrink-0 items-center justify-between gap-3">
-        <h2 id="thread-list-sheet-title" className="border-l-4 border-primaryBlue pl-3 text-xl font-semibold leading-tight">
+      <div className="relative flex shrink-0 items-center justify-between gap-3">
+        <h2 id="thread-list-sheet-title" className="sr-only">
           /{board}/
         </h2>
+        <Head board={board} count={active.length} />
         <button id="thread-list-sheet-close" type="button" aria-label="close" onClick={onClose} className={cn(TOOL, 'shrink-0')}>
           <RiCloseLine size={14} aria-hidden />
         </button>
       </div>
-      <nav aria-label="threads" className="mt-4 min-h-0 flex-1 overflow-y-auto overscroll-contain">
+      <nav aria-label="threads" className="mt-3 min-h-0 flex-1 overflow-y-auto overscroll-contain">
         <ThreadSidebarList board={board} active={active} archived={archived} currentSlug={currentSlug} onPick={onClose} />
       </nav>
     </dialog>

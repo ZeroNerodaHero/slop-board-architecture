@@ -1,3 +1,5 @@
+import type { GroupBadge } from '@/infra/api'
+
 export interface Board {
   slug: string
   title: string
@@ -22,16 +24,30 @@ export interface PostImage {
   h: number
 }
 
+export interface PostVoice {
+  src: string
+  durationMs: number
+  peaks?: number[]
+}
+
+export interface PostAccount {
+  name: string
+  avatar: number | null
+  oauth: boolean
+  groups: GroupBadge[]
+}
+
 export interface Post {
   id: number
   board: string
   slug: string
-  anon: string
-  trip: string | null
+  anon: string | null
+  account: PostAccount | null
   text: string
-  image: PostImage | null
+  images: PostImage[]
+  voice: PostVoice | null
+  replyTo: number | null
   at: number
-  you: boolean
 }
 
 export interface ThreadLink {

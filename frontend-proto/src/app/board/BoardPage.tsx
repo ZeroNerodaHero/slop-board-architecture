@@ -8,7 +8,7 @@ import { readPostImage } from '@/app/board/image'
 import { BoardMenu, kept, useFilters } from '@/app/board/prefs'
 import { useBoardVersion } from '@/app/board/store'
 import { getThreads } from '@/contracts/get-threads'
-import { BOARDS, type PostImage } from '@/contracts/model'
+import { BOARDS } from '@/contracts/model'
 import { imageFiles } from '@/infra/file-drop'
 import { useFileDrop } from '@/shared-components/FileDrop'
 import { PageFrame } from '@/shared-components/PageFrame'
@@ -22,7 +22,7 @@ export function BoardPage() {
   const now = useNow()
   const { filters } = useFilters()
   const [composerOpen, setComposerOpen] = useState(false)
-  const [seedImage, setSeedImage] = useState<PostImage | null>(null)
+  const [seedFile, setSeedFile] = useState<File | null>(null)
   const [dropBad, setDropBad] = useState(false)
 
   const drop = useFileDrop((files) => {
@@ -30,8 +30,9 @@ export function BoardPage() {
     if (!first) return
     readPostImage(first).then(
       (next) => {
+        URL.revokeObjectURL(next.src)
         setDropBad(false)
-        setSeedImage(next)
+        setSeedFile(first)
         setComposerOpen(true)
       },
       () => setDropBad(true)
@@ -53,7 +54,7 @@ export function BoardPage() {
               type="button"
               onClick={() => {
                 setDropBad(false)
-                setSeedImage(null)
+                setSeedFile(null)
                 setComposerOpen(true)
               }}
               className={cn(
@@ -139,10 +140,10 @@ export function BoardPage() {
       {composerOpen && (
         <NewThreadDialog
           board={slug}
-          initialImage={seedImage}
+          initialFile={seedFile}
           onClose={() => {
             setComposerOpen(false)
-            setSeedImage(null)
+            setSeedFile(null)
           }}
         />
       )}

@@ -12,7 +12,7 @@ import {
   RiStarFill,
   RiStopFill
 } from '@remixicon/react';
-import { type HTMLAttributes, type KeyboardEvent, type ReactNode, type Ref, type RefObject, useEffect, useMemo, useRef, useState } from 'react';
+import { type DragEvent, type HTMLAttributes, type KeyboardEvent, type ReactNode, type Ref, type RefObject, useEffect, useMemo, useRef, useState } from 'react';
 
 import { emoteRow, filterSections, imageState, ROW_KEYS, rowMove, uploadPercent, voiceClock, voiceState } from '@/infra/attach-menu';
 import type { AttachStatus, PendingClip, PendingPicture, PendingVoice } from '@/infra/chat-attach';
@@ -35,6 +35,7 @@ export interface AttachImages {
   max: number;
   input: RefObject<HTMLInputElement | null>;
   onRemovePicture: (key: string) => void;
+  onReplacePicture?: (key: string, file: File) => void;
   onRetryPicture: (key: string) => void;
   onRemoveVideo: () => void;
   onRetryVideo: () => void;
@@ -179,22 +180,67 @@ function Failed({ onRetry }: { onRetry: () => void }) {
   );
 }
 
-function Remove({ id, label, onRemove }: { id?: string; label: string; onRemove: () => void }) {
+function Remove({ id, label, onRemove, className }: { id?: string; label: string; onRemove: () => void; className?: string }) {
   return (
     <Tooltip content="remove">
-      <button type="button" id={id} aria-label={label} data-icon14="" onClick={onRemove} className={cn(TILE_ICON, 'absolute right-1 top-1 h-6 w-6')}>
+      <button
+        type="button"
+        id={id}
+        aria-label={label}
+        data-icon14=""
+        onClick={(e) => {
+          e.stopPropagation();
+          onRemove();
+        }}
+        className={cn(TILE_ICON, 'absolute right-1 top-1 h-6 w-6', className)}
+      >
         <RiCloseLine aria-hidden size={14} />
       </button>
     </Tooltip>
   );
 }
 
+function droppedImage(list: FileList | null): File | null {
+  if (!list) return null;
+  for (const file of list) if (file.type.startsWith('image/')) return file;
+  return null;
+}
+
 export function ImageView({ id, images, over }: { id: string; images: AttachImages; over: boolean }) {
   const { pictures, video, max } = images;
   const state = imageState([...(video ? [video.status] : []), ...pictures.map((p) => p.status)]);
+  const swap = useRef<string | null>(null);
+  const swapInput = useRef<HTMLInputElement | null>(null);
   const browse = () => images.input.current?.click();
+  const choose = (key: string) => {
+    if (!images.onReplacePicture) return;
+    swap.current = key;
+    swapInput.current?.click();
+  };
+  const takeDrop = (key: string, e: DragEvent<HTMLDivElement>) => {
+    if (!images.onReplacePicture) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const file = droppedImage(e.dataTransfer.files);
+    if (file) images.onReplacePicture(key, file);
+  };
   return (
-    <div id={`${id}-image-view`} role="group" aria-label="image" data-attach-state={state} data-over={over || undefined} className="flex shrink-0 flex-col">
+    <div id={`${id}-image-view`} role="group" aria-label="image" data-attach-state={state} data-over={over || undefined} className="relative flex shrink-0 flex-col">
+      {images.onReplacePicture && (
+        <input
+          ref={swapInput}
+          type="file"
+          accept="image/*"
+          className="sr-only"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            const key = swap.current;
+            e.target.value = '';
+            swap.current = null;
+            if (file && key) images.onReplacePicture?.(key, file);
+          }}
+        />
+      )}
       <AttachRow id={id}>
         {video && (
           <AttachTile id={`${id}-video-preview`} data-video={video.video?.id} data-status={video.status}>
@@ -212,11 +258,35 @@ export function ImageView({ id, images, over }: { id: string; images: AttachImag
           </AttachTile>
         )}
         {pictures.map((picture) => (
-          <AttachTile key={picture.key} data-picture={picture.key} data-status={picture.status}>
-            <img src={picture.previewUrl} alt="" className="h-full w-full object-cover" />
+          <AttachTile
+            key={picture.key}
+            data-picture={picture.key}
+            data-status={picture.status}
+            className="group/tile"
+            onDragOver={(e) => {
+              if (!images.onReplacePicture) return;
+              e.preventDefault();
+              e.stopPropagation();
+            }}
+            onDrop={(e) => takeDrop(picture.key, e)}
+          >
+            {images.onReplacePicture ? (
+              <button
+                type="button"
+                aria-label="change image"
+                onClick={() => choose(picture.key)}
+                className="h-full w-full rounded-[inherit] focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue"
+              >
+                <img src={picture.previewUrl} alt="" className="h-full w-full object-cover" />
+              </button>
+            ) : (
+              <img src={picture.previewUrl} alt="" className="h-full w-full object-cover" />
+            )}
             {picture.status === 'uploading' && <Uploading percent={uploadPercent(picture.sent)} label="image sent" />}
             {picture.status === 'error' && <Failed onRetry={() => images.onRetryPicture(picture.key)} />}
-            <Remove label="remove image" onRemove={() => images.onRemovePicture(picture.key)} />
+            <Remove label="remove image" onRemove={() => images.onRemovePicture(picture.key)}
+              className="pointer-events-none opacity-0 transition-opacity duration-100 focus-visible:pointer-events-auto focus-visible:opacity-100 group-hover/tile:pointer-events-auto group-hover/tile:opacity-100 max-md:pointer-events-auto max-md:opacity-100"
+            />
           </AttachTile>
         ))}
         {pictures.length < max && (

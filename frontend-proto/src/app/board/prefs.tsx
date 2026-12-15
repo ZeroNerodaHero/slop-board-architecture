@@ -1,9 +1,8 @@
-import { RiBookmarkFill, RiBookmarkLine, RiCloseLine, RiFilter3Line, RiMore2Fill } from '@remixicon/react'
+import { RiCloseLine, RiFilter3Line, RiMore2Fill } from '@remixicon/react'
 import { useAtomValue } from 'jotai'
 import { useState, useSyncExternalStore } from 'react'
 
 import { allows, getFilters, putFilters, subscribeFilters, type BoardFilters } from '@/contracts/board-filters'
-import { getWatch, putWatch, subscribeWatch, type WatchList } from '@/contracts/board-watch'
 import { meAtom } from '@/infra/atoms/auth-atoms'
 import { Button, buttonClassName } from '@/shared-components/Button'
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog'
@@ -12,42 +11,16 @@ import { MenuButton, type MenuItem } from '@/shared-components/MenuButton'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { cn } from '@/utils/cn'
 
-const EMPTY_WATCH: WatchList = { threads: [] }
 const EMPTY_FILTERS: BoardFilters = { hidden_boards: [], words: [] }
 
 function authorOf(me: string | null | undefined): string | null {
   return typeof me === 'string' ? me : null
 }
 
-export function useWatchList() {
-  const author = authorOf(useAtomValue(meAtom))
-  const list = useSyncExternalStore(subscribeWatch, () => getWatch(author), () => EMPTY_WATCH)
-  return { author, list }
-}
-
 export function useFilters() {
   const author = authorOf(useAtomValue(meAtom))
   const filters = useSyncExternalStore(subscribeFilters, () => getFilters(author), () => EMPTY_FILTERS)
   return { author, filters }
-}
-
-export function WatchButton({ board, slug }: { board: string; slug: string }) {
-  const { author, list } = useWatchList()
-  const on = list.threads.some((item) => item.board === board && item.slug === slug)
-  return (
-    <Button
-      size="sm"
-      className={cn('w-28 gap-1.5', on && 'border-primaryBlue text-primaryBlue')}
-      aria-pressed={on}
-      onClick={() => {
-        const threads = on ? list.threads.filter((item) => item.board !== board || item.slug !== slug) : [...list.threads, { board, slug }]
-        putWatch(author, { threads })
-      }}
-    >
-      {on ? <RiBookmarkFill aria-hidden size={14} /> : <RiBookmarkLine aria-hidden size={14} />}
-      {on ? 'watching' : 'watch'}
-    </Button>
-  )
 }
 
 function HideWordsDialog({ onClose }: { onClose: () => void }) {

@@ -42,22 +42,37 @@ test('hide words lives in an overflow menu opening a ConfirmDialog', () => {
   assert.doesNotMatch(prefs, /BOARDS\.map/)
 })
 
-test('tripcode has one opt-in field with no checkbox duplication', () => {
+test('a post is anonymous or the account, with one toggle', () => {
   assert.doesNotMatch(compose, /Checkbox|type="checkbox"/)
-  assert.match(compose, /id=\{`\$\{idPrefix\}-trip-toggle`\}/)
-  assert.match(compose, /id=\{`\$\{idPrefix\}-trip`\}/)
+  assert.match(compose, /anonymous/)
+  assert.match(compose, /aria-pressed/)
+  assert.match(compose, /if \(!account\) return null/)
 })
 
 test('opening post requires an image while replies do not', () => {
-  assert.match(compose, /id="thread-submit"[^>]*disabled=\{!image\}/)
-  assert.match(compose, /const canSend = text\.trim\(\)\.length > 0 \|\| image !== null/)
-  assert.match(compose, /id="reply-submit"[^>]*disabled=\{!canSend\}/)
+  assert.match(compose, /mode === 'thread' \? pictures\.length > 0/)
+  assert.match(compose, /id=\{`\$\{id\}-send`\}/)
+  assert.match(compose, /disabled=\{!ready\}/)
 })
 
-test('thread images reserve aspect ratio and expand inline', () => {
-  assert.match(compose, /aspectRatio: `\$\{w\} \/ \$\{h\}`/)
-  assert.match(compose, /aria-label=\{expanded \? 'collapse image' : 'expand image'\}/)
-  assert.match(thread, /<PostImageView/)
+test('thread images keep a fixed ratio and open in the group viewer', () => {
+  assert.match(thread, /aspectRatio: `\$\{w\} \/ \$\{h\}`/)
+  assert.match(thread, /<MediaView/)
+  assert.doesNotMatch(thread, /expand image|collapse image/)
+  assert.doesNotMatch(compose, /expand image|collapse image/)
+})
+
+test('replies use the group composer and the group reply bar', () => {
+  assert.match(compose, /ComposerSlot/)
+  assert.match(compose, /ChatTextBox/)
+  assert.match(compose, /AttachMenu/)
+  assert.match(compose, /useVoiceRecorder/)
+  assert.match(compose, /replying to/)
+  assert.match(thread, /LineActions/)
+  assert.match(thread, /ReplyQuote/)
+  assert.match(thread, /report post/)
+  assert.doesNotMatch(thread, />>/)
+  assert.doesNotMatch(compose, /aria-label="replace"|replace image/)
 })
 
 test('thread page has a fixed-width layout-stable sidebar on desktop and a bottom sheet on phones', () => {
@@ -68,6 +83,10 @@ test('thread page has a fixed-width layout-stable sidebar on desktop and a botto
   assert.match(sidebar, /w-\[280px\] shrink-0/)
   assert.match(sidebar, /overflow-y-auto/)
   assert.match(sidebar, /aria-current=\{active \? 'page' : undefined\}/)
+  assert.match(sidebar, /h-\[calc\(2rem\+2px\)\]/)
+  assert.match(sidebar, /h-8 w-8/)
+  assert.match(sidebar, /hover:border-primaryStroke/)
+  assert.doesNotMatch(sidebar, /h-12 w-16/)
   assert.match(sidebar, /id="thread-sidebar-archive-toggle"/)
   assert.match(sidebar, /SHEET_DIALOG/)
   assert.match(sidebar, /open:flex/)

@@ -5,12 +5,12 @@
   "type": "module",
   "scripts": {
     "dev": "node scripts/inochi.mjs --dev && vite",
-    "build": "node scripts/inochi.mjs && sh scripts/no-box-shadow.sh && sh scripts/no-native-select.sh && sh scripts/no-inner-html.sh && node scripts/shape-audit.mjs && tsc --noEmit && vite build && node scripts/no-inline-script.mjs && node scripts/precompress.mjs",
+    "build": "node ../scripts/word-guard.mjs && node scripts/inochi.mjs && sh scripts/no-box-shadow.sh && sh scripts/no-native-select.sh && sh scripts/no-inner-html.sh && node scripts/shape-audit.mjs && tsc --noEmit && vite build && node scripts/no-inline-script.mjs && node scripts/precompress.mjs",
     "preview": "vite preview",
     "inochi": "node scripts/inochi.mjs",
     "typecheck": "tsc --noEmit",
     "test": "node --test --experimental-strip-types tests/*.test.ts",
-    "lint": "sh scripts/no-box-shadow.sh && sh scripts/no-native-select.sh && sh scripts/no-inner-html.sh && sh scripts/permissions-policy.sh && node scripts/shape-audit.mjs && oxlint --quiet",
+    "lint": "node ../scripts/word-guard.mjs && sh scripts/no-box-shadow.sh && sh scripts/no-native-select.sh && sh scripts/no-inner-html.sh && sh scripts/permissions-policy.sh && node scripts/shape-audit.mjs && oxlint --quiet",
     "format": "oxfmt ./src",
     "format:check": "oxfmt --check ./src"
   },

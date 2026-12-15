@@ -1,22 +1,19 @@
-import type { PostImage } from '@/contracts/model'
+import type { PostAccount, PostImage, PostVoice } from '@/contracts/model'
 import { boardStore } from '@/app/board/store'
 
 export interface OpenThreadRequest {
   board: string
   subject: string
   text: string
-  imageId?: string
-  image: PostImage
-  author?: string
-  trip?: string
-  tripcode?: string
+  images: PostImage[]
+  voice?: PostVoice | null
+  account?: PostAccount | null
   turnstileToken?: string
-  continues?: string
 }
 
 export const endpoint = 'POST /api/boards/:board/threads'
 
 export function openThread(body: OpenThreadRequest): { ok: true; slug: string } {
-  const slug = boardStore.open(body.board, body.subject, body.text, body.image, body.author, body.trip ?? body.tripcode)
+  const slug = boardStore.open(body.board, body.subject, body.text, body.images, body.voice ?? null, body.account ?? null)
   return { ok: true, slug }
 }

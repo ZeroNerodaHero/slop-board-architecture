@@ -1,0 +1,13 @@
+name: word-guard
+
+on:
+  pull_request:
+  push:
+    branches: [main, boards-v4, boards-v4-wip]
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: node scripts/word-guard.mjs

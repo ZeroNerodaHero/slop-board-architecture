@@ -1,7 +1,8 @@
 import { useSyncExternalStore } from 'react'
 
 import { makeThreadSlug } from '@/app/board/slug'
-import { BOARDS, type FeedItem, type Post, type PostImage, type Thread, type ThreadCard } from '@/contracts/model'
+import { BOARDS, type FeedItem, type Post, type PostAccount, type PostImage, type PostVoice, type Thread, type ThreadCard } from '@/contracts/model'
+import type { GroupBadge } from '@/infra/api'
 
 const PIC_KEYS = ['curve', 'lamp', 'wagon', 'desk', 'album', 'kitchen'] as const
 
@@ -26,8 +27,8 @@ interface Spec {
   continuesFrom?: string
   continuedIn?: string
   ids?: number[]
-  you?: number
-  trip?: number
+  replies?: (number | null)[]
+  also?: number
 }
 
 const SPECS: Spec[] = [
@@ -37,13 +38,13 @@ const SPECS: Spec[] = [
     subject: 'linux fan curve',
     ids: [24011, 24012, 24013, 24014],
     pic: 'curve',
-    trip: 1,
-    you: 3,
+    also: 2,
+    replies: [null, null, 24011, 24012],
     lines: [
       'the fan sits at zero until 70c then slams to full. what curve are you using on a thinkpad',
       'this is the curve i settled on. quiet in a call, loud only while compiling',
-      '>>24011 same laptop. flat until 65 then a line to 100 at 90',
-      '>>24012 that graph is the one i copied'
+      'same laptop. flat until 65 then a line to 100 at 90',
+      'that graph is the one i copied'
     ]
   },
   {
@@ -74,9 +75,9 @@ const SPECS: Spec[] = [
   },
   {
     board: 'meta',
-    slug: 'tripcode-on-or-off-j6k3m9',
-    subject: 'tripcode on or off',
-    lines: ['anon by default. tripcode is a switch', 'off means no trip is stored']
+    slug: 'anon-or-your-name-j6k3m9',
+    subject: 'anon or your name',
+    lines: ['anonymous unless you post as you', 'the face is the bury one']
   },
   {
     board: 'random',
@@ -168,8 +169,26 @@ const SPECS: Spec[] = [
   }
 ]
 
-const ANONS = ['a4e91c20', 'b71d88aa', '09fc33e1', 'd2a6b704', 'e85c19ff', '14ab77c0']
+const SEEDS = ['maple', 'cedar', 'birch', 'alder', 'holly', 'rowan']
+const T4T: GroupBadge = { name: 't4t-7236', badge: 'T4T', color: '#5865f2', icon: 1796612139, title: 'gay' }
+const BUNNI: GroupBadge = { name: 'bunni-9264', badge: 'bunni', color: '#5865f2', icon: 1796612012, title: 'bunni' }
+const YURI: GroupBadge = { name: 'yuri-9294', badge: 'yuri', color: '#3fb950', icon: 1796806335, title: 'yuri' }
+const ACCOUNTS: PostAccount[] = [
+  { name: 'cockkiller', avatar: 1796794682, oauth: false, groups: [T4T] },
+  { name: 'lostincause', avatar: null, oauth: true, groups: [BUNNI] },
+  { name: 'real-admin', avatar: null, oauth: true, groups: [YURI] },
+  { name: 'blugush', avatar: null, oauth: true, groups: [T4T] }
+]
 let seq = 50000
+
+function freshSeed(n: number): string {
+  return (Math.imul(n, 0x9e3779b1) >>> 0).toString(36).padStart(6, '0').slice(0, 6)
+}
+
+function identity(index: number, i: number, account: boolean): Pick<Post, 'anon' | 'account'> {
+  if (!account) return { anon: SEEDS[(index + i) % SEEDS.length]!, account: null }
+  return { anon: null, account: ACCOUNTS[(index + i) % ACCOUNTS.length]! }
+}
 
 function build(now: number): Thread[] {
   const order = ['meta', 'random', 'tech', 'games', 'auto', 'anime', 'music', 'soc']
@@ -184,12 +203,12 @@ function build(now: number): Thread[] {
       id: spec.ids?.[i] ?? seq++,
       board: spec.board,
       slug: spec.slug,
-      anon: spec.you === i ? 'c0ffee01' : ANONS[(index + i) % ANONS.length]!,
-      trip: spec.trip === i ? 'm4n7q2pxaa' : null,
+      ...identity(index, i, i % 2 === 0),
       text,
-      image: i === 0 ? pic : null,
-      at: start + i * step,
-      you: spec.you === i
+      images: i === 0 ? [pic] : spec.also === i ? [PICS.desk] : [],
+      voice: null,
+      replyTo: spec.replies?.[i] ?? null,
+      at: start + i * step
     }))
     return {
       id: spec.slug,
@@ -209,13 +228,11 @@ function build(now: number): Thread[] {
   })
 }
 
-function quoteOf(thread: Thread, text: string): string | null {
-  const match = />>(\d+)/.exec(text)
-  if (!match) return null
-  const post = thread.posts.find((item) => item.id === Number(match[1]))
-  if (!post) return null
-  const line = post.text.replace(/>>\d+/g, '').trim()
-  return line.slice(0, 80)
+function quoteOf(thread: Thread, post: Post): string | null {
+  if (!post.replyTo) return null
+  const quoted = thread.posts.find((item) => item.id === post.replyTo)
+  if (!quoted) return null
+  return quoted.text.trim().slice(0, 80) || null
 }
 
 function toFeed(thread: Thread, post: Post, index: number): FeedItem {
@@ -226,8 +243,8 @@ function toFeed(thread: Thread, post: Post, index: number): FeedItem {
     subject: thread.subject,
     kind: index === 0 ? 'thread' : 'reply',
     text: post.text,
-    quote: index === 0 ? null : quoteOf(thread, post.text),
-    image: post.image,
+    quote: index === 0 ? null : quoteOf(thread, post),
+    image: post.images[0] ?? null,
     at: post.at
   }
 }
@@ -273,12 +290,6 @@ function uniqueSlug(board: string, subject: string): string {
   return makeThreadSlug(subject)
 }
 
-function tripMark(secret: string): string {
-  let n = 2166136261
-  for (let i = 0; i < secret.length; i++) n = Math.imul(n ^ secret.charCodeAt(i), 16777619)
-  return (n >>> 0).toString(36).padStart(10, '0').slice(0, 10)
-}
-
 function push(kind: 'thread' | 'reply') {
   const open = threads.filter((thread) => !thread.closed && !thread.archived)
   const thread = open[tick % open.length]
@@ -289,12 +300,12 @@ function push(kind: 'thread' | 'reply') {
       id: seq++,
       board: thread.board,
       slug: thread.slug,
-      anon: ANONS[tick % ANONS.length]!,
-      trip: null,
-      text: tick % 3 === 0 ? `>>${thread.posts[0]?.id ?? 0} ${LINES[tick % LINES.length]}` : LINES[tick % LINES.length]!,
-      image: null,
-      at: Date.now(),
-      you: false
+      ...identity(tick, 1, tick % 2 === 0),
+      text: LINES[tick % LINES.length]!,
+      images: [],
+      voice: null,
+      replyTo: tick % 3 === 0 ? (thread.posts[0]?.id ?? null) : null,
+      at: Date.now()
     }
     thread.posts = [...thread.posts, post]
     if (!thread.sunk) thread.bumpedAt = post.at
@@ -321,12 +332,12 @@ function push(kind: 'thread' | 'reply') {
         id,
         board: thread.board,
         slug,
-        anon: ANONS[tick % ANONS.length]!,
-        trip: null,
+        ...identity(tick, 0, true),
         text: 'opening line for a new thread',
-        image: PICS[PIC_KEYS[tick % PIC_KEYS.length]!]!,
-        at: Date.now(),
-        you: false
+        images: [PICS[PIC_KEYS[tick % PIC_KEYS.length]!]!],
+        voice: null,
+        replyTo: null,
+        at: Date.now()
       }
     ]
   }
@@ -374,14 +385,14 @@ export const boardStore = {
   threadsFor(board: string): { active: ThreadCard[]; archived: ThreadCard[] } {
     const mine = threads.filter((thread) => thread.board === board)
     const card = (thread: Thread): ThreadCard => {
-      const pic = thread.posts.find((post) => post.image)?.image ?? null
+      const pic = thread.posts.find((post) => post.images.length > 0)?.images[0] ?? null
       return {
         slug: thread.slug,
         board: thread.board,
         subject: thread.subject,
         bumpedAt: thread.bumpedAt,
         replies: Math.max(0, thread.posts.length - 1),
-        images: thread.posts.filter((post) => post.image).length,
+        images: thread.posts.reduce((sum, post) => sum + post.images.length, 0),
         archived: thread.archived,
         closed: thread.closed,
         sunk: thread.sunk,
@@ -401,7 +412,7 @@ export const boardStore = {
   thread(board: string, slug: string) {
     return threads.find((thread) => thread.board === board && thread.slug === slug) ?? null
   },
-  open(board: string, subject: string, text: string, image: PostImage, author?: string, tripcode?: string) {
+  open(board: string, subject: string, text: string, images: PostImage[], voice: PostVoice | null, account: PostAccount | null) {
     const id = seq++
     const slug = uniqueSlug(board, subject)
     const at = Date.now()
@@ -418,21 +429,22 @@ export const boardStore = {
       sticky: false,
       continuesFrom: null,
       continuedIn: [],
-      posts: [{ id, board, slug, anon: ANONS[id % ANONS.length]!, trip: tripcode ? tripMark(tripcode) : null, text, image, at, you: !!author }]
+      posts: [{ id, board, slug, anon: account ? null : freshSeed(id), account, text, images, voice, replyTo: null, at }]
     }
     threads = [made, ...threads]
     commit()
     return slug
   },
-  reply(board: string, slug: string, text: string, image: PostImage | null, author?: string, tripcode?: string) {
+  reply(board: string, slug: string, text: string, images: PostImage[], voice: PostVoice | null, account: PostAccount | null, replyTo: number | null) {
     const thread = threads.find((item) => item.board === board && item.slug === slug)
-    if (!thread || thread.closed || thread.archived) return
+    if (!thread || thread.closed || thread.archived) return 0
     const id = seq++
-    const post: Post = { id, board, slug, anon: ANONS[id % ANONS.length]!, trip: tripcode ? tripMark(tripcode) : null, text, image, at: Date.now(), you: !!author }
+    const post: Post = { id, board, slug, anon: account ? null : freshSeed(id), account, text, images, voice, replyTo, at: Date.now() }
     thread.posts = [...thread.posts, post]
     thread.bumpedAt = post.at
     threads = threads.map((item) => (item.slug === slug ? thread : item))
     commit()
+    return id
   }
 }
 
