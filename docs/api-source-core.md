@@ -207,8 +207,7 @@ the account that left it (its login is under the new name; it renames back inste
 `pub`: The login the rate limiter already looked up for this request (ratelimit.rs), so `Me`
 does not ask postgres a second time.
 
-`pub`: One more in redis, window from the first. Returns the count. One atomic round
-trip: INCR and EXPIRE NX (a ttl only when the key has none, redis 7) together,
+`pub`: One more in redis, window from the first. Returns the count. One atomic round trip: INCR and EXPIRE NX (a ttl only when the key has none, redis 7) together,
 so a crash between them can never leave a counter that never expires.
 
 `pub`: `bump`, and past `max` a 429 with `message` that says how long is left (`Retry-After`).
@@ -590,7 +589,7 @@ in the database.
 A limit on every route, per caller (docs/rate-limits.md has the table).
 
 Each route belongs to one tier: a count per window, kept in redis (`hit`: INCR and
-EXPIRE NX in one trip, like `auth::bump`). The caller is the login when the cookie is a
+EXPIRE NX in one go, like `auth::bump`). The caller is the login when the cookie is a
 real one, else the address caddy saw. Past the count: 429, `Retry-After` the seconds
 left in the window. The handlers' own tighter limits (signup, login, dms, follows,
 search, chat images, error reports) still apply on top of these.

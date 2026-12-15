@@ -2,14 +2,8 @@ name: frontend-check
 
 on:
   pull_request:
-    paths:
-      - 'frontend/**'
-      - '.github/workflows/frontend-check.yml'
   push:
     branches: [main]
-    paths:
-      - 'frontend/**'
-      - '.github/workflows/frontend-check.yml'
 
 concurrency:
   group: frontend-check-${{ github.ref }}

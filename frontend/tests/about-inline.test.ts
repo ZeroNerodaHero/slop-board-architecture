@@ -13,7 +13,7 @@ const SAMPLES = [
   'snake_case_word and 2 * 3 * 4'
 ];
 
-test('markdown survives a trip through the editor html', () => {
+test('markdown survives a pass through the editor html', () => {
   for (const md of SAMPLES) {
     const back = htmlToMarkdown(markdownToHtml(md));
     assert.equal(markdownToHtml(back), markdownToHtml(md), md);

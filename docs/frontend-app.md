@@ -24,7 +24,7 @@ close or a reload all leave you there.
 `export function OAuthPage`: Where the api sends the browser back after Google or Discord (api/src/oauth.rs):
 `?done=<p>` logged in, `?linked=<p>` attached to this account, `?pick=<p>` new here and
 picking a name, `?error=<words>` it did not work. Logged in or linked, the page goes back to
-where the trip started (a link from the security tab opens it again, showing the new login
+where it started (a link from the security tab opens it again, showing the new login
 and the verified mark). See docs/accounts.md.
 
 ## `frontend/src/app/explore/EmotesSection.tsx`

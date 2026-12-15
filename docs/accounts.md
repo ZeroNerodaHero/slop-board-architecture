@@ -5,7 +5,7 @@ username + password, in postgres, and/or a linked Google or Discord login (see
 
 ## the short answer
 
-- the browser does **not** encrypt or hash the password. https already encrypts the trip.
+- the browser does **not** encrypt or hash the password. https already encrypts the request.
 - the api hashes it with **argon2id** and forgets the original. the database only ever sees the hash.
 - a stolen database gives names, bios and argon2 hashes. argon2 is built to make those slow to crack.
 
@@ -187,8 +187,8 @@ changed:
   - chat lines, live and history (`chat.rs` `face_now` at the say, written to the stream as `o`; `with_faces` out of redis and history.rs's join out of postgres re-read it as the row is now, the way the picture is): beside the speaker's name.
   - `GET /api/search`, `/api/people`, `/api/recent`, `/api/following`: the rows in search, /people's list, home's recently offline, and the sidebar's followed list.
   - not yet: home's live cards (the `live` fact), dms, the inbox, the server-rendered watch shell.
-- **pages.** "continue with Google / Discord" (with the provider's icon) under the log in / sign up forms and the security tab's (only the providers turned on). `/oauth` (`OAuthPage.tsx`) is where the api sends the browser back: `?done`, `?linked`, `?pick` (the name box), `?error=<words>`; logged in or linked, it goes back to the page the trip started on (`infra/oauth.ts`, session storage), and a link started in settings opens the settings on security again.
-- **linking from settings.** settings, security, "linked logins": every provider turned on, with its icon. not linked: `link Google` (a trip to the provider with `?link=1`, and back to the tab). linked: `linked` and `unlink`, which asks `sure?` first. the last way in (no password, one provider) cannot be unlinked: the row says so instead of offering the button, and the api refuses it anyway (409). a line on top says whether the account is verified and how to be. the profile tab, under the username, says `link Google or Discord to get the blue verified mark` with a way to the security tab until the account is.
+- **pages.** "continue with Google / Discord" (with the provider's icon) under the log in / sign up forms and the security tab's (only the providers turned on). `/oauth` (`OAuthPage.tsx`) is where the api sends the browser back: `?done`, `?linked`, `?pick` (the name box), `?error=<words>`; logged in or linked, it goes back to the page it started on (`infra/oauth.ts`, session storage), and a link started in settings opens the settings on security again.
+- **linking from settings.** settings, security, "linked logins": every provider turned on, with its icon. not linked: `link Google` (a visit to the provider with `?link=1`, and back to the tab). linked: `linked` and `unlink`, which asks `sure?` first. the last way in (no password, one provider) cannot be unlinked: the row says so instead of offering the button, and the api refuses it anyway (409). a line on top says whether the account is verified and how to be. the profile tab, under the username, says `link Google or Discord to get the blue verified mark` with a way to the security tab until the account is.
 - **rate limits.** start, callback, signup and unlink are the `oauth` tier: 30 per ip per minute (`rate-limits.md`).
 
 ## not here

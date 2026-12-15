@@ -46,7 +46,7 @@ impl Replica {
         self.ok.load(Ordering::Relaxed) && at >= self.broken_until.load(Ordering::Relaxed)
     }
 
-    pub(crate) fn trip(&self, at: i64) {
+    pub(crate) fn mark_down(&self, at: i64) {
         if self.broken_until.swap(at + BREAKER_SECS, Ordering::Relaxed) < at {
             log::warn!("read replica failed: reading from the primary for {BREAKER_SECS}s");
         }
@@ -118,14 +118,14 @@ pub(crate) async fn reads(s: &AppState, headers: &HeaderMap) -> Option<Arc<Repli
         Ok(Ok(true)) => Some(r),
         Ok(Ok(false)) => None,
         _ => {
-            r.trip(at);
+            r.mark_down(at);
             None
         }
     }
 }
 
 pub(crate) fn failed(r: &Replica) {
-    r.trip(now());
+    r.mark_down(now());
 }
 
 #[cfg(test)]
@@ -147,7 +147,7 @@ mod tests {
         assert!(!r.usable(100));
         r.set_ok(true);
         assert!(r.usable(100));
-        r.trip(100);
+        r.mark_down(100);
         assert!(!r.usable(129));
         assert!(r.usable(130));
     }
