@@ -1,4 +1,4 @@
-import { RiCheckboxCircleFill, RiCheckLine, RiCloseCircleFill, RiCloseLine, RiShieldLine } from '@remixicon/react';
+import { RiCheckboxCircleFill, RiCheckLine, RiCloseCircleFill, RiCloseLine, RiDeleteBinLine, RiShieldLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import {
   type FormEvent,
@@ -178,7 +178,7 @@ function SetupDialog({ reset }: { reset: boolean }) {
           />
         )}
       </div>
-      {asking && <ConfirmDialog id="shield-discard" title="discard setup?" yes="discard" no="keep" onYes={close} onNo={keep} />}
+      {asking && <ConfirmDialog id="shield-discard" title="discard setup?" heroIcon={RiDeleteBinLine} heroDanger yes="discard" no="keep" onYes={close} onNo={keep} />}
     </dialog>
   );
 }

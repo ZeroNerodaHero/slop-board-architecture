@@ -1,3 +1,4 @@
+import { RiStopCircleLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import { useRef } from 'react';
 import { useLocation } from 'react-router-dom';
@@ -87,7 +88,7 @@ export function LiveCorner() {
       }}
       closeLabel="stop streaming"
       onClose={endLive}
-      closeConfirm={{ title: 'stop streaming?', message: 'everyone watching sees it end.', yes: 'yes, stop' }}
+      closeConfirm={{ title: 'stop streaming?', message: 'everyone watching sees it end.', yes: 'yes, stop', heroIcon: RiStopCircleLine }}
       badge={
         <>
           {publishing && <MicMeter id="live-pip-mic" streamAtom={cameraAtom} className={CORNER_BADGE} />}

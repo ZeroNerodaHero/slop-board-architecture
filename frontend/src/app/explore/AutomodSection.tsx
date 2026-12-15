@@ -1,4 +1,4 @@
-import { RiAddLine, RiChatOffLine, RiCloseLine, RiErrorWarningLine, RiFileCopyLine, RiSearchLine } from '@remixicon/react';
+import { RiAddLine, RiChatOffLine, RiCloseLine, RiDeleteBinLine, RiErrorWarningLine, RiFileCopyLine, RiSearchLine } from '@remixicon/react';
 import { useEffect, useRef, useState } from 'react';
 
 import { listedTwin, listPhase, WORD_CAP, withFirst } from '@/app/explore/mod-lists';
@@ -325,6 +325,8 @@ export function AutomodSection({ server }: { server: string }) {
         <ConfirmDialog
           id="automod-remove-confirm"
           title="remove this word?"
+          heroIcon={RiDeleteBinLine}
+          heroDanger
           message={removing.word}
           yes="remove"
           yesVariant="danger"
@@ -335,23 +337,13 @@ export function AutomodSection({ server }: { server: string }) {
           onNo={() => setRemoving(null)}
         />
       )}
-      {already && (
-        <NoticeDialog
-          id="automod-already-dialog"
-          title="already on the list"
-          message={`“${already}”`}
-          icon={<RiFileCopyLine aria-hidden className="size-10 text-textSecondary max-md:size-24" />}
-          hero
-          onClose={() => setAlready('')}
-        />
-      )}
+      {already && <NoticeDialog id="automod-already-dialog" title="already on the list" message={`“${already}”`} icon={RiFileCopyLine} onClose={() => setAlready('')} />}
       {full && (
         <NoticeDialog
           id="automod-full-dialog"
           title="word list is full"
           message={`${WORD_CAP} words max, remove one first`}
-          icon={<RiErrorWarningLine aria-hidden className="size-10 text-textSecondary max-md:size-24" />}
-          hero
+          icon={RiErrorWarningLine}
           onClose={() => setFull(false)}
         />
       )}

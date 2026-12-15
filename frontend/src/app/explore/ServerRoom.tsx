@@ -1360,6 +1360,8 @@ export function ServerPage({ server }: { server: string }) {
         <ConfirmDialog
           id="room-leave-confirm"
           title={`leave ${words.title}?`}
+          heroIcon={RiLogoutBoxRLine}
+          heroDanger={lastMember}
           message={lastMember ? "you're the last one, so it's deleted." : room.public === false ? "it's private. rejoining needs its link." : 'you can rejoin later.'}
           no="keep"
           yes={lastMember ? 'leave and delete' : 'leave'}
@@ -3281,6 +3283,8 @@ function MembersSection({ server, room, me, run }: ManageProps & { me: string | 
         <ConfirmDialog
           id={`transfer-owner-${handing}-confirm`}
           title={`transfer ownership to ${handing}?`}
+          heroIcon={RiVipCrownLine}
+          heroDanger
           message={`you stop being ${ownerRoleOf(room)}. only they can undo.`}
           yes="yes, transfer"
           onYes={() => {
@@ -4033,6 +4037,8 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
           <ConfirmDialog
             id={`manage-channel-delete-${sure}`}
             title={`delete ${sureVoice ? '' : '#'}${sure}?`}
+            heroIcon={RiDeleteBinLine}
+            heroDanger
             message="the channel goes."
             yes="yes, delete"
             onYes={() => {

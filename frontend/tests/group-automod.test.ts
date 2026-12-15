@@ -94,7 +94,7 @@ test('a duplicate or a full list opens a modal instead of adding', () => {
   assert.match(add, /else if \(statusOf\(err\) === 400 && messageOf\(err\)\.endsWith\('words at most'\)\) setFull\(true\);/);
   assert.match(
     section,
-    /<NoticeDialog\s+id="automod-full-dialog"\s+title="word list is full"\s+message=\{`\$\{WORD_CAP\} words max, remove one first`\}\s+icon=\{<RiErrorWarningLine[^}]*\/>\}\s+hero/
+    /<NoticeDialog\s+id="automod-full-dialog"\s+title="word list is full"\s+message=\{`\$\{WORD_CAP\} words max, remove one first`\}\s+icon=\{RiErrorWarningLine\}/
   );
 });
 
@@ -110,7 +110,7 @@ test('a chip is the word and its remove x, with no age', () => {
 
 test('a word already on the list opens a modal, never an inline line', () => {
   assert.match(section, /if \(statusOf\(err\) === 409\) setAlready\(word\);/);
-  assert.match(section, /<NoticeDialog\s+id="automod-already-dialog"\s+title="already on the list"\s+message=\{`“\$\{already\}”`\}\s+icon=\{<RiFileCopyLine/);
+  assert.match(section, /<NoticeDialog\s+id="automod-already-dialog"\s+title="already on the list"\s+message=\{`“\$\{already\}”`\}\s+icon=\{RiFileCopyLine\}/);
 });
 
 test('turning the filter off locks everything below the toggle', () => {

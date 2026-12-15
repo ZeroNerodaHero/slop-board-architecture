@@ -322,6 +322,8 @@ function ShieldPop({
         <ConfirmDialog
           id="friend-chat-delete-plaintext-confirm"
           title={PURGE_LABEL + '?'}
+          heroIcon={RiDeleteBinLine}
+          heroDanger
           yes="delete"
           no="cancel"
           stayOpen

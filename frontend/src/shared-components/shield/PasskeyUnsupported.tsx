@@ -7,7 +7,7 @@ export function PasskeyUnsupported({ id, onClose }: { id: string; onClose: () =>
     <ConfirmDialog
       id={id}
       title="passkeys not supported"
-      icon={<RiKey2Line aria-hidden size={20} />}
+      heroIcon={RiKey2Line}
       closable
       alone
       message="try another browser or device"
