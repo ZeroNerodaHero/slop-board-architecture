@@ -79,5 +79,5 @@ export interface ThreadCard {
   closed: boolean
   sunk: boolean
   excerpt: string
-  thumb: string | null
+  thumb: PostImage | null
 }

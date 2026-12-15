@@ -253,9 +253,9 @@ export function HomePage() {
         <div className="flex min-h-0 flex-col">
           <Part
             id="live"
-            title="live posts"
+            title="new posts"
             line={LIVE_LINE}
-            heading="live posts"
+            heading="new posts"
             titleControl={<LivePill />}
             className="flex min-h-0 min-w-0 flex-1 flex-col max-md:h-[70dvh]"
             bodyClassName="min-h-0 flex-1 overflow-hidden pb-0"

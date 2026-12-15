@@ -372,7 +372,7 @@ export const boardStore = {
       closed: thread.closed,
       sunk: thread.sunk,
       excerpt: thread.posts[0]?.text ?? '',
-      thumb: thread.posts.find((post) => post.image)?.image?.src ?? null
+      thumb: thread.posts.find((post) => post.image)?.image ?? null
     })
     const active = mine
       .filter((thread) => !thread.archived)

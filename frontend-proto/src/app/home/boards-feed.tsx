@@ -8,7 +8,9 @@ import { kept, useFilters } from '@/app/board/prefs'
 import { ROW_H } from '@/app/home/fit-rows'
 import { getBoards } from '@/contracts/get-boards'
 import { getSiteNews } from '@/contracts/get-site-news'
+import { boxStyle } from '@/infra/picture-size'
 import { ExternalLink } from '@/shared-components/ExternalLink'
+import { MediaBox } from '@/shared-components/MediaBox'
 import { LIVE_LINE, OFFLINE_LINE, SECTION_TITLE } from '@/shared-components/section'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { cn } from '@/utils/cn'
@@ -68,7 +70,7 @@ export function LivePill() {
             </>
           )}
         </span>
-        live posts
+        new posts
       </button>
     </Tooltip>
   )
@@ -81,7 +83,7 @@ export function LiveFeed() {
   const box = useRef<HTMLDivElement>(null)
   const stick = useRef(true)
   const height = useRef(0)
-  const [hoverImage, setHoverImage] = useState<{ src: string; alt: string; x: number; y: number } | null>(null)
+  const [hoverImage, setHoverImage] = useState<{ src: string; alt: string; w: number; h: number; x: number; y: number } | null>(null)
 
   useEffect(() => {
     const id = window.setInterval(() => boardStore.tick(), 7000)
@@ -131,19 +133,15 @@ export function LiveFeed() {
                   <span className="mt-0.5 line-clamp-2 block text-sm text-textPrimary">{post.text}</span>
                 </span>
                 {post.image && (
-                  <span className="relative h-12 w-16 shrink-0 overflow-hidden rounded-card border border-primaryStroke bg-background">
-                    <img
-                      src={post.image.src}
-                      alt={post.image.alt}
-                      width={post.image.w}
-                      height={post.image.h}
-                      className="h-full w-full object-cover"
-                      onPointerEnter={(e) => {
-                        if (e.pointerType === 'touch' || !post.image) return
-                        setHoverImage({ src: post.image.src, alt: post.image.alt, x: e.clientX, y: e.clientY })
-                      }}
-                      onPointerLeave={() => setHoverImage(null)}
-                    />
+                  <span
+                    className="relative shrink-0"
+                    onPointerEnter={(e) => {
+                      if (e.pointerType === 'touch' || !post.image) return
+                      setHoverImage({ src: post.image.src, alt: post.image.alt, w: post.image.w, h: post.image.h, x: e.clientX, y: e.clientY })
+                    }}
+                    onPointerLeave={() => setHoverImage(null)}
+                  >
+                    <MediaBox src={post.image.src} alt={post.image.alt} size={[post.image.w, post.image.h]} max={[72, 48]} className="rounded-card border border-primaryStroke" />
                   </span>
                 )}
               </Link>
@@ -152,8 +150,18 @@ export function LiveFeed() {
         </ul>
       </div>
       {hoverImage && (
-        <span className="pointer-events-none fixed z-[60] overflow-hidden rounded-card border border-primaryStroke bg-background" style={{ left: Math.min(hoverImage.x + 12, window.innerWidth - 280), top: Math.max(8, hoverImage.y - 160) }}>
-          <img src={hoverImage.src} alt={hoverImage.alt} className="h-40 w-64 object-cover" />
+        <span
+          className="pointer-events-none fixed z-[60] overflow-hidden rounded-card border border-primaryStroke bg-background"
+          style={{ left: Math.min(hoverImage.x + 12, window.innerWidth - 300), top: Math.max(8, hoverImage.y - 180) }}
+        >
+          <img
+            src={hoverImage.src}
+            alt={hoverImage.alt}
+            width={hoverImage.w}
+            height={hoverImage.h}
+            style={boxStyle({ size: [hoverImage.w, hoverImage.h], max: [280, 200] })}
+            className="block object-cover"
+          />
         </span>
       )}
     </div>

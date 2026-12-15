@@ -12,3 +12,7 @@ export function readPostImage(file: File): Promise<PostImage> {
     img.src = src
   })
 }
+
+export function releaseImage(image: PostImage | null) {
+  if (image?.src.startsWith('blob:')) URL.revokeObjectURL(image.src)
+}
