@@ -1,6 +1,6 @@
 import { RiPauseLine, RiPlayLine } from '@remixicon/react'
 import { useQuery } from '@tanstack/react-query'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef } from 'react'
 import { Link } from 'react-router-dom'
 
 import { useNow } from '@/app/board/clock'
@@ -83,7 +83,6 @@ export function LiveFeed() {
   const box = useRef<HTMLDivElement>(null)
   const stick = useRef(true)
   const height = useRef(0)
-  const [hoverImage, setHoverImage] = useState<{ src: string; alt: string; x: number; y: number } | null>(null)
 
   useEffect(() => {
     const id = window.setInterval(() => boardStore.tick(), 7000)
@@ -134,18 +133,7 @@ export function LiveFeed() {
                 </span>
                 {post.image && (
                   <span className="relative h-12 w-16 shrink-0 overflow-hidden rounded-card border border-primaryStroke bg-background">
-                    <img
-                      src={post.image.src}
-                      alt={post.image.alt}
-                      width={post.image.w}
-                      height={post.image.h}
-                      className="h-full w-full object-cover"
-                      onPointerEnter={(e) => {
-                        if (e.pointerType === 'touch' || !post.image) return
-                        setHoverImage({ src: post.image.src, alt: post.image.alt, x: e.clientX, y: e.clientY })
-                      }}
-                      onPointerLeave={() => setHoverImage(null)}
-                    />
+                    <img src={post.image.src} alt={post.image.alt} width={post.image.w} height={post.image.h} className="h-full w-full object-cover" />
                   </span>
                 )}
               </Link>
@@ -153,11 +141,6 @@ export function LiveFeed() {
           ))}
         </ul>
       </div>
-      {hoverImage && (
-        <span className="pointer-events-none fixed z-[60] overflow-hidden rounded-card border border-primaryStroke bg-background" style={{ left: Math.min(hoverImage.x + 12, window.innerWidth - 280), top: Math.max(8, hoverImage.y - 160) }}>
-          <img src={hoverImage.src} alt={hoverImage.alt} className="h-40 w-64 object-cover" />
-        </span>
-      )}
     </div>
   )
 }
@@ -178,10 +161,9 @@ interface BlogPost {
   published_at: string | null
 }
 
-function newsDate(iso: string): string {
-  const date = new Date(iso)
-  if (Number.isNaN(date.getTime())) return ''
-  return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }).toLowerCase()
+function newsDate(iso: string, now: number): string {
+  if (!iso || Number.isNaN(new Date(iso).getTime())) return ''
+  return ago(iso, now)
 }
 
 function plain(html: string): string {
@@ -192,6 +174,7 @@ const ROW_LINK =
   'block rounded-control border border-transparent px-1 outline-none hover:border-primaryBlue focus-visible:border-primaryBlue'
 
 export function SiteNews() {
+  const now = useNow()
   const news = getSiteNews()
   const query = useQuery({
     queryKey: ['blog-posts'],
@@ -222,7 +205,7 @@ export function SiteNews() {
             <li key={item.id} className="flex h-7 items-baseline gap-2">
               <span className="min-w-0 flex-1 truncate text-sm">{item.title}</span>
               <time dateTime={item.created_at} className="shrink-0 text-xs text-textTertiary">
-                {newsDate(item.created_at)}
+                {newsDate(item.created_at, now)}
               </time>
             </li>
           ))}
@@ -241,7 +224,7 @@ export function SiteNews() {
                 <span className="flex items-baseline gap-2">
                   <span className="min-w-0 flex-1 truncate text-sm">{post.title}</span>
                   <time dateTime={post.at} className="shrink-0 text-xs text-textTertiary">
-                    {newsDate(post.at)}
+                    {newsDate(post.at, now)}
                   </time>
                 </span>
                 {post.excerpt ? <span className="line-clamp-1 text-xs text-textTertiary">{post.excerpt}</span> : null}

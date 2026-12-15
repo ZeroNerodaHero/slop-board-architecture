@@ -70,7 +70,6 @@ export function BoardPage() {
                 <RiImageAddLine aria-hidden size={20} />
               </span>
               <span>{drop.over ? 'drop image' : 'new thread'}</span>
-              <span className="text-xs font-normal text-textTertiary">drop or pick</span>
             </button>
           </li>
           {active.map((card) => (

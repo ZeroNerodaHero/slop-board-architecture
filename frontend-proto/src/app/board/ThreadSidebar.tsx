@@ -1,4 +1,4 @@
-import { RiArrowLeftSLine, RiArrowRightSLine, RiCloseLine } from '@remixicon/react'
+import { RiArrowLeftSLine, RiArrowRightSLine, RiChat3Line, RiCloseLine } from '@remixicon/react'
 import { type MouseEvent, type PointerEvent, useLayoutEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 
@@ -23,8 +23,9 @@ function ThreadRow({ board, card, active, onPick }: { board: string; card: Threa
           {card.thumb && <img src={card.thumb} alt="" width={card.thumbW} height={card.thumbH} className="h-full w-full object-cover" />}
         </span>
         <span className="min-w-0 flex-1 truncate text-sm font-semibold text-textPrimary">{card.subject}</span>
-        <span className="shrink-0 text-xs tabular-nums text-textTertiary">
-          {card.replies} {card.images}
+        <span className="inline-flex shrink-0 items-center gap-0.5 text-xs tabular-nums text-textTertiary" role="img" aria-label={`${card.replies} replies`}>
+          <RiChat3Line aria-hidden size={12} />
+          {card.replies}
         </span>
       </Link>
     </li>
@@ -86,9 +87,8 @@ function Head({ board, count }: { board: string; count: number }) {
         className="flex min-w-0 flex-1 items-center gap-0.5 rounded-control border border-transparent outline-none hover:text-textPrimary focus-visible:border-primaryBlue"
       >
         <RiArrowLeftSLine aria-hidden size={14} />
-        <span className="truncate">/{board}/</span>
+        <span className="truncate">/{board}/ {count}</span>
       </Link>
-      <span className="shrink-0 tabular-nums">{count}</span>
     </div>
   )
 }
@@ -108,7 +108,7 @@ export function ThreadSidebar({
     <aside
       id="thread-sidebar"
       aria-label={`/${board}/ threads`}
-      className="sticky top-[var(--page-top,5.5rem)] hidden max-h-[calc(100dvh-var(--page-top,5.5rem)-1.5rem)] w-[280px] shrink-0 flex-col overflow-hidden rounded-panel border border-primaryStroke bg-backgroundSecondary pt-2 lg:flex"
+      className="sticky top-[var(--page-top,5.5rem)] hidden max-h-[calc(100dvh-var(--page-top,5.5rem)-1.5rem)] w-[min(300px,calc(100vw-12rem))] shrink-0 flex-col self-start overflow-hidden rounded-panel border border-primaryStroke bg-backgroundSecondary pt-2 lg:flex"
     >
       <Head board={board} count={active.length} />
       <div className="mx-2 mt-2 h-px bg-primaryStroke" />
@@ -181,7 +181,7 @@ export function ThreadListSheet({
         </button>
       </div>
       <nav aria-label="threads" className="mt-3 min-h-0 flex-1 overflow-y-auto overscroll-contain">
-        <ThreadSidebarList board={board} active={active} archived={archived} currentSlug={currentSlug} onPick={onClose} />
+        <ThreadSidebarList board={board} active={active} archived={archived} currentSlug={currentSlug} onPick={close} />
       </nav>
     </dialog>
   )

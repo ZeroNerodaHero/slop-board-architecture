@@ -275,17 +275,7 @@ const SINGLE_MAX: PictureSize = [448, 120];
 const SINGLE_MAX_SMALL: PictureSize = [256, 80];
 const FLUSH_MAX: PictureSize = [240, 320];
 
-export function ChatImages({
-  ids,
-  sizes,
-  small = false,
-  span
-}: {
-  ids: string[];
-  sizes?: PictureSizes;
-  small?: boolean;
-  span?: { at: number; of: number };
-}) {
+export function ChatImages({ ids, sizes, small = false }: { ids: string[]; sizes?: PictureSizes; small?: boolean }) {
   const flush = useMediaFlush();
   const pending = useMediaPending();
   const openMedia = useOpenMedia();
@@ -308,7 +298,6 @@ export function ChatImages({
 
   if (ids.length === 0) return null;
   const many = ids.length > 1;
-  const imageLabel = (i: number) => (span ? `open image ${span.at + i + 1} of ${span.of}` : many ? `open image ${i + 1} of ${ids.length}` : 'open image');
   const viewer =
     view &&
     createPortal(
@@ -350,7 +339,7 @@ export function ChatImages({
               key={id}
               type="button"
               disabled={pending}
-              aria-label={imageLabel(i)}
+              aria-label={many ? `open image ${i + 1} of ${ids.length}` : 'open image'}
               className={cn(THUMB_HOVER, cell, 'focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primaryBlue')}
               style={single}
               onClick={(e) => open(i, e.currentTarget)}
@@ -381,7 +370,7 @@ export function ChatImages({
                 key={id}
                 type="button"
                 disabled={pending}
-                aria-label={imageLabel(i)}
+                aria-label={many ? `open image ${i + 1} of ${ids.length}` : 'open image'}
                 className={cn(THUMB_HOVER, 'block overflow-hidden', slot)}
                 style={single}
                 onClick={(e) => open(i, e.currentTarget)}

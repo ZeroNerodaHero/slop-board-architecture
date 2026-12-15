@@ -16,7 +16,7 @@ import { imageFiles } from '@/infra/file-drop'
 import { AttachMenu } from '@/shared-components/AttachMenu'
 import { Button } from '@/shared-components/Button'
 import { quoteWords } from '@/shared-components/ChatLine'
-import { ChatTextBox, type ComposerElement, isSendKey } from '@/shared-components/ChatTextBox'
+import { ChatTextBox, type ComposerElement, fitComposer, isSendKey } from '@/shared-components/ChatTextBox'
 import { ComposerSlot } from '@/shared-components/ComposerSlot'
 import { Face } from '@/shared-components/Face'
 import { DropTarget, useFileDrop } from '@/shared-components/FileDrop'
@@ -213,17 +213,17 @@ function BoardComposer({
     <div className="relative" onPaste={paste} {...drop.handlers}>
       {reply && (
         <div
-          id={`${id}-replying`}
+          id="chat-replying"
           data-reply-to={reply.id}
           className="mb-1.5 flex items-center gap-2 border-l-2 border-primaryBlue bg-backgroundTertiary py-0.5 pl-2 text-xs"
         >
           <span className="min-w-0 flex-1 truncate text-textSecondary">
             replying to <span className="font-semibold text-textPrimary">{reply.name}</span>
-            <span className="text-textSecondary">: {quoteWords({ text: reply.text, images: reply.images, video: reply.video, audio: reply.audio })}</span>
+            <span className="text-textTertiary">: {quoteWords({ text: reply.text, images: reply.images, video: reply.video, audio: reply.audio })}</span>
           </span>
           <Tooltip content="cancel reply">
             <button
-              id={`${id}-reply-cancel`}
+              id="chat-reply-cancel"
               type="button"
               aria-label="cancel reply"
               className="flex h-6 w-6 shrink-0 items-center justify-center rounded-control text-textTertiary hover:text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue max-md:h-11 max-md:w-11"
@@ -310,7 +310,7 @@ function BoardComposer({
             }}
             composer={textRef}
             over={drop.over}
-            error={flash?.kind === 'error' ? flash.words : null}
+            error={null}
             onError={fail}
           />
         }
@@ -358,17 +358,25 @@ export function NewThreadDialog({ board, initialFile, onClose }: { board: string
   const dialogRef = useRef<HTMLDialogElement | null>(null)
   const pressedBackdrop = useRef(false)
   const [subject, setSubject] = useState('')
+  const [shown, setShown] = useState(false)
   const human = useTurnstile('thread-turnstile')
 
   useLayoutEffect(() => {
     const dialog = dialogRef.current
     if (!dialog || dialog.open) return
     dialog.showModal()
+    setShown(true)
     focusOnOpen(dialog, '#thread-subject')
     return () => {
       if (dialog.open) dialog.close()
     }
   }, [])
+
+  useLayoutEffect(() => {
+    if (!shown) return
+    const el = dialogRef.current?.querySelector<HTMLElement>('#thread-text')
+    if (el) fitComposer(el, true)
+  }, [shown])
 
   useSheetBack(onClose)
 
@@ -420,6 +428,7 @@ export function NewThreadDialog({ board, initialFile, onClose }: { board: string
           className={cn(INPUT, 'text-sm font-semibold')}
         />
         {human.widget}
+        {shown && (
         <BoardComposer
           id="thread"
           mode="thread"
@@ -439,6 +448,7 @@ export function NewThreadDialog({ board, initialFile, onClose }: { board: string
             navigate(`/board/${board}/${slug}`)
           }}
         />
+        )}
       </form>
     </dialog>
   )

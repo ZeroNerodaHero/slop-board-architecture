@@ -1,4 +1,4 @@
-import { RiFlagLine } from '@remixicon/react'
+import { RiArrowDownSLine, RiFlagLine } from '@remixicon/react'
 import { useAtomValue } from 'jotai'
 import { type FocusEvent, type PointerEvent as ReactPointerEvent, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Navigate, useParams } from 'react-router-dom'
@@ -15,26 +15,61 @@ import { meAtom } from '@/infra/atoms/auth-atoms'
 import { chatStyleAtom, type ChatStyle } from '@/infra/atoms/settings-atoms'
 import { FACE_SIZE } from '@/infra/chat-face'
 import { COMPOSER_BOTTOM } from '@/infra/mobile'
+import { pictureSrc } from '@/infra/chat-video'
 import { pictureKey, type Sender } from '@/infra/media-gallery'
+import { boxStyle } from '@/infra/picture-size'
 import { BG } from '@/shared-components/avatar-data'
 import { Badge } from '@/shared-components/Badge'
 import { BuryMark } from '@/shared-components/bury-wall'
 import { AudioPlayer } from '@/shared-components/ChatAudioPlayer'
-import { ChatImages } from '@/shared-components/ChatPanel'
-import { ChatLineShape, LineActions, ReplyQuote } from '@/shared-components/ChatLine'
+import { clock, LineActions, ReplyQuote, stamp } from '@/shared-components/ChatLine'
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog'
 import { Face } from '@/shared-components/Face'
 import { LinkedText } from '@/shared-components/LinkedText'
-import { OpenMediaContext } from '@/shared-components/media-context'
+import { MediaBox } from '@/shared-components/MediaBox'
+import { OpenMediaContext, useOpenMedia } from '@/shared-components/media-context'
 import { MediaView } from '@/shared-components/MediaView'
 import { OAuthMark } from '@/shared-components/OAuthMark'
 import { PageFrame } from '@/shared-components/PageFrame'
+import { Tooltip } from '@/shared-components/Tooltip'
 import { PersonCard } from '@/shared-components/PersonCard'
 import { usePeek } from '@/shared-components/peek'
 import { ProfileLink } from '@/shared-components/ProfileLink'
 import { cn } from '@/utils/cn'
 
 const PEEK_MS = 200
+const THUMB_MAX = [448, 120] as const
+
+function ThreadImages({
+  ids,
+  sizes,
+  at,
+  total
+}: {
+  ids: string[]
+  sizes: Record<string, readonly [number, number]>
+  at: number
+  total: number
+}) {
+  const open = useOpenMedia()
+  if (ids.length === 0) return null
+  return (
+    <span className="mt-1 flex max-w-full flex-wrap gap-1">
+      {ids.map((id, i) => (
+        <button
+          key={`${id}-${i}`}
+          type="button"
+          aria-label={`open image ${at + i + 1} of ${total}`}
+          className="block max-w-full overflow-hidden rounded-card border border-transparent focus-visible:border-primaryBlue focus-visible:outline-none"
+          style={boxStyle({ size: sizes[id], max: THUMB_MAX })}
+          onClick={() => open?.(pictureKey(id))}
+        >
+          <MediaBox src={pictureSrc(id)} className="h-full w-full" />
+        </button>
+      ))}
+    </span>
+  )
+}
 
 function BuryFace({ seed, className }: { seed: string; className?: string }) {
   const color = BG[faceHash(seed) % BG.length] ?? BG[0]!
@@ -97,7 +132,6 @@ function AccountName({ account, postId }: { account: PostAccount; postId: number
 
 function PostLine({
   post,
-  shape,
   me,
   quoted,
   start,
@@ -107,7 +141,6 @@ function PostLine({
   onJump
 }: {
   post: Post
-  shape: ChatStyle
   me: string | null
   quoted: Post | null
   start: number
@@ -124,81 +157,68 @@ function PostLine({
         text: quoted.text,
         avatar: quoted.account?.avatar ?? null,
         images: quoted.images.length,
+        video: false,
         audio: !!quoted.voice
       }
     : null
   return (
-    <div id={`p${post.id}`} className="scroll-mt-24">
-      <ChatLineShape
-        shape={shape}
-        mine={mine}
-        at={post.at}
-        name={labelOf(post)}
-        crowd
-        faced
-        first
-        bucket
-        last
-        who={
-          account ? (
-            <>
-              <AccountName account={account} postId={post.id} />
-              <span className="ml-1 inline-flex items-center gap-1 align-middle">
-                {account.groups.map((group) => (
-                  <Badge key={group.name} group={group} card size={shape === 'bubbles' ? 'xs' : 'sm'} />
-                ))}
-                {mine && shape !== 'bubbles' && <span className="rounded-control bg-primaryBlue/15 px-1 text-xs uppercase text-primaryBlue">you</span>}
-              </span>
-            </>
-          ) : (
-            <span className="font-semibold text-decrease">anonymous</span>
-          )
-        }
-        face={
-          account ? (
-            <AccountFace account={account} shape={shape} postId={post.id} />
-          ) : (
-            <BuryFace seed={post.anon ?? 'anonymous'} className={FACE_SIZE[shape]} />
-          )
-        }
-        quote={
-          quote ? (
-            <ReplyQuote
-              shape={shape}
-              quote={quote}
-              onJump={() => {
-                if (quoted) onJump(quoted.id)
-              }}
-            />
-          ) : undefined
-        }
-        words={
-          post.text ? (
-            <span className="whitespace-pre-wrap">
+    <article id={`p${post.id}`} data-post={post.id} className="group/line relative scroll-mt-24 border-b border-primaryStroke py-5">
+      <div className="pointer-events-none absolute right-0 top-3 opacity-0 transition-opacity duration-150 focus-within:pointer-events-auto focus-within:opacity-100 group-hover/line:pointer-events-auto group-hover/line:opacity-100">
+        <span className="pointer-events-auto flex items-center overflow-hidden rounded-control border border-primaryStroke bg-backgroundSecondary">
+          <LineActions onReply={() => onReply(post)} text={post.text} menu={[{ key: 'report', label: 'report post', onPick: () => onReport(post.id) }]} />
+        </span>
+      </div>
+      <div className="flex gap-3">
+        {account ? <AccountFace account={account} shape="blocks" postId={post.id} /> : <BuryFace seed={post.anon ?? 'anonymous'} className={FACE_SIZE.blocks} />}
+        <div className="min-w-0 flex-1">
+          <div className="flex min-w-0 items-baseline gap-2 pr-16">
+            {account ? (
+              <>
+                <AccountName account={account} postId={post.id} />
+                <span className="inline-flex items-center gap-1 align-middle">
+                  {account.groups.map((group) => (
+                    <Badge key={group.name} group={group} card size="sm" />
+                  ))}
+                  {mine && <span className="rounded-control bg-primaryBlue/15 px-1 text-xs uppercase text-primaryBlue">you</span>}
+                </span>
+              </>
+            ) : (
+              <span className="font-semibold text-decrease">anonymous</span>
+            )}
+            <Tooltip content={stamp(post.at)}>
+              <time dateTime={new Date(post.at).toISOString()} className="shrink-0 text-xs tabular-nums text-textTertiary">
+                {clock(post.at)}
+              </time>
+            </Tooltip>
+          </div>
+          {quote && (
+            <div className="mt-2 max-w-[65ch]">
+              <ReplyQuote shape="blocks" quote={quote} onJump={() => quoted && onJump(quoted.id)} />
+            </div>
+          )}
+          {post.text && (
+            <div className="mt-3 max-w-[65ch] whitespace-pre-wrap text-[15px] leading-7 text-textPrimary">
               <LinkedText text={post.text} />
-            </span>
-          ) : null
-        }
-        media={
-          post.images.length > 0 ? (
-            <ChatImages
-              ids={post.images.map((image) => image.src)}
-              sizes={Object.fromEntries(post.images.map((image) => [image.src, [image.w, image.h] as const]))}
-              span={{ at: start, of: total }}
-            />
-          ) : undefined
-        }
-        pictures={post.voice ? <AudioPlayer src={post.voice.src} durationMs={post.voice.durationMs} peaks={post.voice.peaks} label="voice message" /> : undefined}
-        actions={
-          <LineActions
-            onReply={() => onReply(post)}
-            text={post.text}
-            menu={[{ key: 'report', label: 'report post', onPick: () => onReport(post.id) }]}
-          />
-        }
-        attrs={{ 'data-post': post.id }}
-      />
-    </div>
+            </div>
+          )}
+          {post.images.length > 0 && (
+            <div className="mt-3">
+              <ThreadImages
+                ids={post.images.map((image) => image.src)}
+                sizes={Object.fromEntries(post.images.map((image) => [image.src, [image.w, image.h] as const]))}
+                at={start}
+                total={total}
+              />
+            </div>
+          )}
+          {post.voice && (
+            <div className="mt-3">
+              <AudioPlayer src={post.voice.src} durationMs={post.voice.durationMs} peaks={post.voice.peaks} label="voice message" />
+            </div>
+          )}
+        </div>
+      </div>
+    </article>
   )
 }
 
@@ -262,14 +282,20 @@ export function ThreadPage() {
       fit
       titleId="thread-title"
       title={
-        <button
-          type="button"
-          id="thread-list-open"
-          className="min-w-0 max-w-full truncate rounded-control border border-transparent text-left outline-none focus-visible:border-primaryBlue lg:pointer-events-none"
-          onClick={() => setListOpen(true)}
-        >
-          {thread.subject}
-        </button>
+        <>
+          <span className="hidden min-w-0 truncate lg:inline">{thread.subject}</span>
+          <button
+            type="button"
+            id="thread-list-open"
+            aria-haspopup="dialog"
+            aria-expanded={listOpen}
+            className="inline-flex min-w-0 max-w-full items-center gap-1 truncate rounded-control border border-transparent text-left outline-none focus-visible:border-primaryBlue max-md:min-h-11 lg:hidden"
+            onClick={() => setListOpen(true)}
+          >
+            <span className="min-w-0 truncate">{thread.subject}</span>
+            <RiArrowDownSLine aria-hidden size={16} className="shrink-0" />
+          </button>
+        </>
       }
     >
       <OpenMediaContext.Provider value={openMedia}>
@@ -283,7 +309,6 @@ export function ThreadPage() {
                   <PostLine
                     key={post.id}
                     post={post}
-                    shape={shape}
                     me={meName}
                     quoted={quoted}
                     start={starts[index] ?? 0}
@@ -305,7 +330,7 @@ export function ThreadPage() {
               })}
             </div>
             {closed ? (
-              <p className="shrink-0 py-4 text-center text-sm font-semibold text-textSecondary">comments closed</p>
+              <p className="shrink-0 py-4 text-xs text-textTertiary">comments closed</p>
             ) : (
               <div data-dock className={cn('shrink-0 border-t border-primaryStroke p-2 bubble:border-transparent', COMPOSER_BOTTOM)}>
                 <ReplyComposer
