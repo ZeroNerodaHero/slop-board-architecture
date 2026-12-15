@@ -140,6 +140,77 @@ https://relay.nodentity.xyz {
 	}
 }
 
+(slot_preview) {
+	tls /certs/cert.pem /certs/key.pem
+	log
+	header {
+		Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' data: blob:; worker-src 'self' blob:; child-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'"
+		Referrer-Policy "no-referrer"
+		>Set-Cookie Domain=[^;]*;?\s* ""
+	}
+	@slotgate path /_slot/*
+	handle @slotgate {
+		reverse_proxy slot-gate:8090 {
+			header_up Host {http.request.host}
+			header_up -X-Forwarded-Host
+		}
+	}
+	handle /ws {
+		forward_auth slot-gate:8090 {
+			uri /_slot/auth
+			header_up Host {http.request.host}
+			header_up -X-Forwarded-Host
+		}
+		reverse_proxy video:7880
+	}
+	handle /voice {
+		forward_auth slot-gate:8090 {
+			uri /_slot/auth
+			header_up Host {http.request.host}
+			header_up -X-Forwarded-Host
+		}
+		rewrite * /ws
+		reverse_proxy voice:7881
+	}
+	handle /thumb/* {
+		forward_auth slot-gate:8090 {
+			uri /_slot/auth
+			header_up Host {http.request.host}
+			header_up -X-Forwarded-Host
+		}
+		reverse_proxy video:7880
+	}
+	handle {
+		forward_auth slot-gate:8090 {
+			uri /_slot/auth
+			header_up Host {http.request.host}
+			header_up -X-Forwarded-Host
+		}
+		reverse_proxy {args[0]} {
+			header_up Host {http.request.host}
+			header_up X-Forwarded-Host {http.request.host}
+			header_up X-Forwarded-Proto https
+		}
+	}
+}
+
+https://alpha.nodentity.xyz {
+	import slot_preview 10.66.7.2:14011
+}
+
+https://beta.nodentity.xyz {
+	import slot_preview 10.66.7.2:14012
+}
+
+https://charlie.nodentity.xyz {
+	import slot_preview 10.66.7.2:14013
+}
+
+https://*.nodentity.xyz {
+	tls /certs/cert.pem /certs/key.pem
+	respond "no such site" 404
+}
+
 :443 {
 	tls /certs/cert.pem /certs/key.pem
 	log

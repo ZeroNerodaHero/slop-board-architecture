@@ -200,6 +200,8 @@ struct Pending {
     #[serde(default)]
     pre: String,
     created: i64,
+    #[serde(default)]
+    next: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -272,7 +274,7 @@ impl Editor {
 #[derive(Debug)]
 pub(crate) enum Finished {
     Denied { id: u64, login: String, bound: bool },
-    Signed { token: String, grant: Grant },
+    Signed { token: String, grant: Grant, next: Option<String> },
 }
 
 #[derive(Clone)]
@@ -398,6 +400,10 @@ impl GitHub {
     }
 
     pub(crate) async fn begin(&self, session: Option<&str>, ip: &str) -> Result<(String, String), Refusal> {
+        self.begin_to(session, ip, None).await
+    }
+
+    pub(crate) async fn begin_to(&self, session: Option<&str>, ip: &str, next: Option<&str>) -> Result<(String, String), Refusal> {
         if !self.cfg.ready() {
             return Err(off());
         }
@@ -407,7 +413,8 @@ impl GitHub {
         let state = random_hex();
         let verifier = verifier();
         let pre = random_hex();
-        let pending = Pending { verifier: verifier.clone(), session: session.map(str::to_owned), pre: hash(&pre), created: Utc::now().timestamp() };
+        let next = next.filter(|n| slot_of(n).is_some()).map(str::to_owned);
+        let pending = Pending { verifier: verifier.clone(), session: session.map(str::to_owned), pre: hash(&pre), created: Utc::now().timestamp(), next };
         let body = serde_json::to_string(&pending).expect("json");
         self.kv.put(&state_key(&state), &body, STATE_SECS).await?;
         let to = format!(
@@ -489,11 +496,12 @@ impl GitHub {
         if !self.cfg.allows(user.id) {
             return Ok(Finished::Denied { id: user.id, login: user.login, bound: pending.session.is_some() });
         }
+        let next = pending.next.clone().filter(|n| slot_of(n).is_some());
         let grant = Grant { id: user.id, login: user.login, avatar_url: user.avatar_url.unwrap_or_default(), session: pending.session };
         self.remember(grant.id, &Profile { login: Some(grant.login.clone()), avatar_url: Some(grant.avatar_url.clone()).filter(|u| !u.is_empty()) }, PROFILE_SECS).await;
         let token = new_token();
         self.kv.put(&grant_key(&token), &serde_json::to_string(&grant).expect("json"), SESSION_SECS).await?;
-        Ok(Finished::Signed { token, grant })
+        Ok(Finished::Signed { token, grant, next })
     }
 
     async fn remember(&self, id: u64, profile: &Profile, secs: u64) {
@@ -667,11 +675,18 @@ fn found(to: &str) -> Response {
     private(res)
 }
 
-pub(crate) async fn start(State(app): State<App>, headers: HeaderMap) -> Result<Response, Refusal> {
+#[derive(Deserialize)]
+pub(crate) struct StartQuery {
+    #[serde(default)]
+    next: Option<String>,
+}
+
+pub(crate) async fn start(State(app): State<App>, headers: HeaderMap, Query(q): Query<StartQuery>) -> Result<Response, Refusal> {
     let admin = auth::signed_in_as(&app, &headers).await?;
     let session = admin.as_ref().and_then(|_| auth::session_hash(&headers));
     let ip = auth::client_ip(&headers);
-    let (to, pre) = app.github.begin(session.as_deref(), &ip).await?;
+    let next = q.next.as_deref().filter(|n| slot_of(n).is_some());
+    let (to, pre) = app.github.begin_to(session.as_deref(), &ip, next).await?;
     match &admin {
         Some(a) => log::info!("{} starts github sign-in to edit from {ip}", a.name),
         None => log::info!("github sign-in starts from {ip}"),
@@ -736,7 +751,7 @@ async fn finished(app: &App, headers: &HeaderMap, back: &Back) -> Result<Respons
             app.audit.try_write(&entry).await;
             Ok(found("/?github=denied"))
         }
-        Finished::Signed { token, grant } => {
+        Finished::Signed { token, grant, next } => {
             let bound = !grant.standalone();
             let admin = admin.filter(|_| bound);
             log::info!("github sign-in as {} ({}), {}", grant.login, grant.id, mode(bound));
@@ -746,9 +761,58 @@ async fn finished(app: &App, headers: &HeaderMap, back: &Back) -> Result<Respons
             entry["mode"] = json!(mode(bound));
             entry["admin"] = json!(admin.map(|a| a.name));
             app.audit.try_write(&entry).await;
-            Ok(with_cookie(found("/"), &cookie(Some(&token))))
+            let to = next.filter(|n| slot_of(&n).is_some()).unwrap_or_else(|| "/".into());
+            Ok(with_cookie(found(&to), &cookie(Some(&token))))
         }
     }
+}
+
+fn slot_of(next: &str) -> Option<&'static str> {
+    match next {
+        "/api/github/slot-start?slot=alpha" => Some("alpha"),
+        "/api/github/slot-start?slot=beta" => Some("beta"),
+        "/api/github/slot-start?slot=charlie" => Some("charlie"),
+        _ => None,
+    }
+}
+
+fn preview_slot(slot: &str) -> Option<&'static str> {
+    match slot {
+        "alpha" => Some("alpha"),
+        "beta" => Some("beta"),
+        "charlie" => Some("charlie"),
+        _ => None,
+    }
+}
+
+fn handoff_key(code: &str) -> String {
+    format!("slotgate:code:{:x}", Sha256::digest(code.as_bytes()))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct SlotQuery {
+    #[serde(default)]
+    slot: String,
+}
+
+pub(crate) async fn slot_start(State(app): State<App>, headers: HeaderMap, Query(q): Query<SlotQuery>) -> Result<Response, Refusal> {
+    let Some(slot) = preview_slot(&q.slot) else {
+        return Err(bad("bad slot"));
+    };
+    if !app.github.cfg.ready() {
+        return Err(off());
+    }
+    let grant = app.github.grant(None, &headers).await?.filter(|g| app.github.cfg.allows(g.id));
+    let Some(grant) = grant else {
+        let next = format!("/api/github/slot-start?slot={slot}");
+        return Ok(found(&format!("/api/github/start?next={}", pct(&next))));
+    };
+    let code = random_hex();
+    let body = json!({ "slot": slot, "id": grant.id }).to_string();
+    if app.github.kv.put(&handoff_key(&code), &body, 60).await.is_err() {
+        return Err(Refusal(StatusCode::FORBIDDEN, "closed", "github"));
+    }
+    Ok(found(&format!("https://{slot}.nodentity.xyz/_slot/finish?code={code}")))
 }
 
 pub(crate) async fn logout(State(app): State<App>, headers: HeaderMap) -> Result<Response, Refusal> {
@@ -898,6 +962,16 @@ mod tests {
     }
 
     #[test]
+    fn a_slot_return_is_one_of_three_paths() {
+        assert_eq!(slot_of("/api/github/slot-start?slot=alpha"), Some("alpha"));
+        assert_eq!(slot_of("/api/github/slot-start?slot=beta"), Some("beta"));
+        assert_eq!(slot_of("/api/github/slot-start?slot=charlie"), Some("charlie"));
+        assert_eq!(slot_of("/api/github/slot-start?slot=main"), None);
+        assert_eq!(slot_of("/api/github/slot-start?slot=alpha&next=https://evil.example"), None);
+        assert_eq!(slot_of("https://evil.example/api/github/slot-start?slot=alpha"), None);
+    }
+
+    #[test]
     fn the_cookie_is_host_only_http_only_secure_and_strict() {
         let c = cookie(Some("ab"));
         assert!(c.starts_with("__Host-admin_gh=ab;"));
@@ -980,7 +1054,8 @@ mod tests {
         let (url, pre) = gh.begin(Some(&s), IP).await.unwrap();
         let q = query(&url);
         let state = unpct(&q["state"]);
-        let Finished::Signed { token, grant } = gh.finish(Some(&s), Some(&pre), "pl-code-x1", &state).await.unwrap() else { panic!("not signed in") };
+        let Finished::Signed { token, grant, next } = gh.finish(Some(&s), Some(&pre), "pl-code-x1", &state).await.unwrap() else { panic!("not signed in") };
+        assert!(next.is_none());
         assert!(!grant.standalone(), "started with a password session, so bound to it");
         let forms = seen.form.lock().unwrap().clone();
         assert_eq!(forms.len(), 1);
@@ -1054,7 +1129,8 @@ mod tests {
     async fn an_allowlisted_id_from_the_login_screen_gets_a_standalone_session_that_reads_and_writes() {
         let (gh, seen) = mocked("19499098", BILLY, "ZeroNerodaHero").await;
         let (state, pre, challenged) = begin(&gh, None).await;
-        let Finished::Signed { token, grant } = gh.finish(None, Some(&pre), "pl-code-x1", &state).await.unwrap() else { panic!("not signed in") };
+        let Finished::Signed { token, grant, next } = gh.finish(None, Some(&pre), "pl-code-x1", &state).await.unwrap() else { panic!("not signed in") };
+        assert!(next.is_none());
         assert!(grant.standalone());
         assert_eq!(challenge(&seen.form.lock().unwrap()[0]["code_verifier"]), challenged);
         let h = with_grant(&token);
@@ -1238,7 +1314,7 @@ mod tests {
         let s = session();
         let state = random_hex();
         let pre = random_hex();
-        let old = Pending { verifier: verifier(), session: Some(s.clone()), pre: hash(&pre), created: Utc::now().timestamp() - STATE_SECS as i64 - 5 };
+        let old = Pending { verifier: verifier(), session: Some(s.clone()), pre: hash(&pre), created: Utc::now().timestamp() - STATE_SECS as i64 - 5, next: None };
         gh.kv.put(&state_key(&state), &serde_json::to_string(&old).unwrap(), STATE_SECS).await.unwrap();
         assert_eq!(gh.finish(Some(&s), Some(&pre), "pl-code-x1", &state).await.unwrap_err().1, EXPIRED);
         assert!(seen.form.lock().unwrap().is_empty());

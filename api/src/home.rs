@@ -234,7 +234,8 @@ async fn tail(home: Home) {
         };
         let options = StreamReadOptions::default().block(READ_BLOCK_MS).count(100);
         loop {
-            let reply: Option<StreamReadReply> = match con.xread_options(&[EVENTS_KEY], &[&last], &options).await {
+            let events_key = crate::slots::key(EVENTS_KEY);
+            let reply: Option<StreamReadReply> = match con.xread_options(&[events_key.as_ref()], &[&last], &options).await {
                 Ok(reply) => reply,
                 Err(e) => {
                     log::warn!("home: xread: {e}");

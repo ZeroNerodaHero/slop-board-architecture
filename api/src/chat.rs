@@ -2562,8 +2562,8 @@ async fn last_id<C: AsyncCommands>(r: &mut C, key: &str) -> Option<String> {
 }
 
 async fn reader(client: redis::Client, rooms: Rooms, name: String, start: Option<String>, react_start: Option<String>, tx: broadcast::Sender<Event>) {
-    let key = room_key(&name);
-    let rkey = react_key(&name);
+    let key = crate::slots::key(&room_key(&name)).into_owned();
+    let rkey = crate::slots::key(&react_key(&name)).into_owned();
     let topic = crate::rt::chat_topic(&name);
     let config = crate::socket::blocking_config(READ_BLOCK_MS);
     let mut con = loop {

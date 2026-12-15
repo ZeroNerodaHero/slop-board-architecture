@@ -49,6 +49,9 @@ services:
       PORT: "3002"
       PUSH_PORT: ${STATS_PUSH_PORT:-3003}
       DATA_DIR: /data
+      SLOTS_DEPLOY_TOKEN: ${SLOTS_DEPLOY_TOKEN:-}
+      SLOTS_RUNNER_URL: ${SLOTS_RUNNER_URL:-}
+      SLOTS_RUNNER_TOKEN: ${SLOTS_RUNNER_TOKEN:-}
       RUST_LOG: info
     ports:
       - "127.0.0.1:${MONITOR_PORT:-3002}:3002"
