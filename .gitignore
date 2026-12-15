@@ -1,6 +1,7 @@
 target/
 node_modules/
 frontend/dist/
+frontend-proto/dist/
 .DS_Store
 
 .env
