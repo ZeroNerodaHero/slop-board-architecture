@@ -72,6 +72,8 @@ mod release;
 mod room_count;
 mod rt;
 mod s3;
+mod slot_ctl;
+mod slots;
 mod socket;
 mod ssrf;
 mod test_streamers;
@@ -1077,6 +1079,16 @@ async fn main() {
         return;
     }
 
+    if env::args().nth(1).as_deref() == Some("slot-gate") {
+        slot_ctl::serve_gate().await.expect("slot-gate");
+        return;
+    }
+
+    if env::args().nth(1).as_deref() == Some("slots-runner") {
+        slot_ctl::serve_runner().await.expect("slots-runner");
+        return;
+    }
+
     if env::args().nth(1).as_deref() == Some("models") {
         let args: Vec<String> = env::args().skip(2).collect();
         if let Err(e) = models::upload(&args).await {
@@ -1121,7 +1133,47 @@ async fn main() {
         return;
     }
 
-    schema::ensure(&db).await.expect("schema");
+    let slot = env::args().nth(1).as_deref().filter(|a| *a == "slot").map(|_| env::var("SLOT").unwrap_or_default());
+    let slot_migrates = if let Some(name) = slot.as_deref() {
+        match slots::prepare_slot(name, &env::var("SLOT_REDIS_PREFIX").unwrap_or_default(), &env::var("SLOT_MIGRATE").unwrap_or_default()) {
+            Ok(on) => Some(on),
+            Err(e) => {
+                log::error!("slot: {e}");
+                std::process::exit(1);
+            }
+        }
+    } else {
+        None
+    };
+    if slot_migrates == Some(false) {
+        schema::wait_for_migrations(&db, schema::WAIT_FOR_MIGRATIONS).await;
+    } else {
+        schema::ensure(&db).await.expect("schema");
+    }
+    if slot.is_some() {
+        let chat_db = db.clone();
+        let events_db = db.clone();
+        let home_db = db.clone();
+        let chat_redis = redis_url.clone();
+        let events_redis = redis_url.clone();
+        let home_redis = redis_url.clone();
+        let home_video = video_url.clone();
+        tokio::spawn(async move {
+            if let Err(e) = chat::run(chat_db, &chat_redis, 4101).await {
+                log::error!("slot chat: {e}");
+            }
+        });
+        tokio::spawn(async move {
+            if let Err(e) = events::run(events_db, &events_redis, 4102).await {
+                log::error!("slot events: {e}");
+            }
+        });
+        tokio::spawn(async move {
+            if let Err(e) = home::run(home_db, &home_redis, &home_video, 4103).await {
+                log::error!("slot home: {e}");
+            }
+        });
+    }
     moderate::warn_if_keyless();
     cf_purge::warn_if_off();
 

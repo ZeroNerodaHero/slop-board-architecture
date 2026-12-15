@@ -130,7 +130,8 @@ async fn work(s: AppState, redis_url: String) {
             continue;
         };
         let Ok(slot) = slots.clone().acquire_owned().await else { return };
-        let popped: Result<Option<(String, String)>, _> = c.brpop(QUEUE, POP_SECS).await;
+        let queue = crate::slots::key(QUEUE);
+        let popped: Result<Option<(String, String)>, _> = c.brpop(queue.as_ref(), POP_SECS).await;
         let raw = match popped {
             Ok(Some((_, raw))) => raw,
             Ok(None) => continue,

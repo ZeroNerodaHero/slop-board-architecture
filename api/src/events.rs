@@ -1208,7 +1208,8 @@ async fn tail(g: Gateway) {
             if *g.shutdown.borrow() {
                 return;
             }
-            let reply: Option<StreamReadReply> = match con.xread_options(&[EVENTS_KEY], &[&last], &options).await {
+            let events_key = crate::slots::key(EVENTS_KEY);
+            let reply: Option<StreamReadReply> = match con.xread_options(&[events_key.as_ref()], &[&last], &options).await {
                 Ok(reply) => reply,
                 Err(e) => {
                     log::warn!("events: xread: {e}");

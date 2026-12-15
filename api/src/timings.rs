@@ -582,7 +582,11 @@ impl redis::aio::ConnectionLike for Redis {
     fn req_packed_command<'a>(&'a mut self, cmd: &'a redis::Cmd) -> redis::RedisFuture<'a, redis::Value> {
         Box::pin(async move {
             let started = Instant::now();
-            let out = self.0.req_packed_command(cmd).await;
+            let owned = crate::slots::prefixed(cmd);
+            let out = match &owned {
+                Some(c) => self.0.req_packed_command(c).await,
+                None => self.0.req_packed_command(cmd).await,
+            };
             record_noted("redis", "", &redis_name(cmd), Dir::Inter, started.elapsed(), if out.is_err() { Outcome::Failed } else { Outcome::Ok }, || redis_why(&out));
             out
         })
@@ -591,7 +595,11 @@ impl redis::aio::ConnectionLike for Redis {
     fn req_packed_commands<'a>(&'a mut self, pipeline: &'a redis::Pipeline, offset: usize, count: usize) -> redis::RedisFuture<'a, Vec<redis::Value>> {
         Box::pin(async move {
             let started = Instant::now();
-            let out = self.0.req_packed_commands(pipeline, offset, count).await;
+            let owned = crate::slots::prefixed_pipe(pipeline);
+            let out = match &owned {
+                Some(p) => self.0.req_packed_commands(p, offset, count).await,
+                None => self.0.req_packed_commands(pipeline, offset, count).await,
+            };
             record_noted("redis", "", &pipeline_name(pipeline), Dir::Inter, started.elapsed(), if out.is_err() { Outcome::Failed } else { Outcome::Ok }, || redis_why(&out));
             out
         })

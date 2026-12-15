@@ -534,6 +534,24 @@
   .afchip:hover .x { color: var(--t1); }
   .afclear { background: none; border: 1px solid var(--stroke); padding: 1px 8px; font-size: 12px; color: var(--t2); }
   .afclear:hover { color: var(--t1); border-color: var(--t3); }
+  .afclear[aria-pressed="true"] { color: var(--t1); border-color: var(--blue); }
+  .dps tr.pick { cursor: pointer; }
+  .dpopen { padding: 8px 10px 10px; display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--t2); }
+  .dpopen .line { display: flex; gap: 8px; align-items: baseline; }
+  .dpopen b { flex: none; width: 76px; color: var(--t1); font-weight: 500; }
+  .dpopen .acts { display: flex; flex-wrap: wrap; gap: 6px; }
+  .slotflags { margin-top: 18px; }
+  .slotflags input { width: auto; }
+  #slot-deploy, #slot-promote { width: min(24rem, calc(100vw - 2rem)); background: var(--bg2); color: var(--t1); border: 1px solid var(--t3); padding: 16px; box-sizing: border-box; }
+  #slot-deploy::backdrop, #slot-promote::backdrop { background: rgb(15 17 21 / .7); }
+  #slot-deploy .title, #slot-promote .title { margin: 0 36px 14px 0; padding-left: 8px; border-left: 2px solid var(--blue); font-weight: 600; line-height: 1.2; }
+  #slot-deploy form, #slot-promote form { display: flex; flex-direction: column; gap: 10px; }
+  #slot-deploy input[type="text"] { width: 100%; font: inherit; font-size: 14px; color: var(--t1); background: var(--bg); border: 1px solid var(--stroke); padding: 7px 9px; }
+  #slot-deploy input:focus, #slot-promote input:focus { outline: none; border-color: var(--blue); }
+  #slot-deploy .foot, #slot-promote .foot { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+  #slot-deploy .x, #slot-promote .x { position: absolute; top: 6px; right: 6px; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; }
+  #slot-deploy .x svg, #slot-promote .x svg { display: block; width: 12px; height: 12px; stroke: currentColor; stroke-width: 2; }
+  #slot-deploy label, #slot-promote label { display: flex; align-items: center; gap: 8px; font-size: 13px; }
   .agrpw { display: inline-flex; align-items: center; gap: 8px; flex: none; white-space: nowrap; }
   .aglab { font-size: 12px; color: var(--t2); }
   .agrp { display: inline-flex; align-items: stretch; height: 26px; }
@@ -613,6 +631,8 @@
   </dialog>
   <dialog id="note" aria-labelledby="note-text"><button id="note-x" type="button" class="signout x" aria-label="close"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button><p id="note-text"></p><div class="foot"><button id="note-ok" type="button" class="signout">ok</button></div></dialog>
   <dialog id="ask" aria-labelledby="ask-text"><button id="ask-x" type="button" class="signout x" aria-label="close"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button><p id="ask-text"></p><div class="foot"><button id="ask-no" type="button" class="signout">cancel</button><button id="ask-yes" type="button" class="signout bad"></button></div></dialog>
+  <dialog id="slot-deploy" aria-labelledby="slot-deploy-title"><button id="slot-deploy-x" type="button" class="signout x" aria-label="close"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button><p id="slot-deploy-title" class="title">deploy a version</p><form id="slot-deploy-form"><input id="slot-deploy-version" type="text" name="version" autocomplete="off" placeholder="v12" aria-label="version"><div class="foot" id="slot-deploy-slots"><button type="button" class="afclear" data-slot="alpha">alpha</button><button type="button" class="afclear" data-slot="beta">beta</button><button type="button" class="afclear" data-slot="charlie">charlie</button></div><div class="foot"><button type="button" id="slot-deploy-cancel" class="signout">cancel</button><button type="submit" class="signout save">deploy</button></div></form></dialog>
+  <dialog id="slot-promote" aria-labelledby="slot-promote-title"><button id="slot-promote-x" type="button" class="signout x" aria-label="close"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button><p id="slot-promote-title" class="title">promote</p><form id="slot-promote-form"><label><input id="slot-promote-video" type="checkbox"> include video</label><label><input id="slot-promote-voice" type="checkbox"> include voice</label><div class="foot"><button type="button" id="slot-promote-no" class="signout">cancel</button><button type="submit" class="signout save">promote</button></div></form></dialog>
   <main id="main" role="tabpanel"></main>
 </div>
 <script>
@@ -816,7 +836,7 @@
   const tm = { data: null, error: null, at: 0, key: '' };
   const mc = { data: null, error: null, at: 0 };
   const MACHINES_EVERY = 5000;
-  const dp = { data: null, error: null, at: 0, built: null, sig: '', all: false };
+  const dp = { data: null, error: null, at: 0, built: null, sig: '', all: false, slot: 'all', open: '', slots: null, pick: 'beta', promote: '' };
   const DEPLOYS_SHOWN = 100;
   const DEPLOYS_EVERY = 30000;
   const REPO = 'https://github.com/ZeroNerodaHero/slop-stream-architecture';
@@ -4498,7 +4518,8 @@
     data.deploys.forEach((d, i) => { if (d.build && !firstOf.has(d.build)) firstOf.set(d.build, i); });
     const frag = document.createDocumentFragment();
     shown.forEach((d, i) => {
-      const tr = el('tr', i === 0 ? 'cur' : null);
+      const here = i === 0 && ((dp.slot || 'all') === 'all' || dp.slot === 'main');
+      const tr = el('tr', here ? 'cur pick' : 'pick');
       const commit = el('td', 'mono');
       if (d.commit) {
         const a = el('a', null, d.commit.slice(0, 7));
@@ -4520,7 +4541,7 @@
       const servedTd = el('td', 'mono');
       const anyKept = keptOn.some((r) => r && r.present > 0);
       const anyReport = keptOn.some((r) => r !== undefined);
-      if (i === 0) servedTd.append(el('span', 'pill ok', 'current'));
+      if (here) servedTd.append(el('span', 'pill ok', 'current'));
       else if (!d.build && !anyKept) servedTd.append(el('span', 'dim', '—'));
       else if (d.build && d.build === data.deploys[0].build) servedTd.append(el('span', 'muted', 'same build'));
       else if (anyKept) servedTd.append(el('span', 'on-disk', 'served'));
@@ -4555,8 +4576,21 @@
         n(c.chunk_stuck, 'bad'),
         el('td', 'dsub', d.subject),
       );
+      tr.addEventListener('click', (ev) => {
+        if (ev.target.closest('a, button, input, label')) return;
+        dp.open = dp.open === d.release ? '' : d.release;
+        render();
+      });
       frag.append(tr);
+      if (dp.open && dp.open === d.release) frag.append(slotDetail(d, 10 + machines.length));
     });
+    if (!shown.length && data.deploys.length) {
+      const tr = el('tr');
+      const td = el('td', 'empty', 'nothing on this slot');
+      td.colSpan = 10 + machines.length;
+      tr.append(td);
+      tbody.append(tr);
+    }
     tbody.append(frag);
     return table;
   }
@@ -4660,11 +4694,117 @@
     return blk;
   }
 
+  function slotInfo() {
+    const raw = dp.slots;
+    if (!raw || typeof raw !== 'object') return { slots: [], services: [], events: [] };
+    return raw;
+  }
+
+  function line(name, value) {
+    const row = el('div', 'line');
+    row.append(el('b', null, name), el('span', null, value || '—'));
+    return row;
+  }
+
+  function slotDetail(d, span) {
+    const tr = el('tr');
+    const td = el('td');
+    td.colSpan = span;
+    const box = el('div', 'dpopen');
+    const info = slotInfo();
+    const slot = dp.slot || 'all';
+    const events = info.events.filter((e) => e.version === d.release && (slot === 'all' || e.slot === slot || (slot === 'main' && e.slot === 'main')));
+    const latest = events[0];
+    const on = info.slots.filter((s) => s.version && s.version === d.release).map((s) => s.slot);
+    box.append(line('commit', d.commit), line('message', d.subject), line('branch', '—'), line('image', d.release || d.build));
+    box.append(line('slots', on.join(', ')));
+    box.append(line('by', `${(latest && latest.by) || d.by || '—'} ${(latest && latest.at) || d.at ? ctTime((latest && latest.at) || d.at) : ''}`.trim()));
+    box.append(line('duration', latest && latest.duration_ms ? `${Math.max(1, Math.round(latest.duration_ms / 1000))}s` : '—'));
+    box.append(line('services', latest ? `${latest.status || '—'}${latest.services.length ? `: ${latest.services.join(', ')}` : ''}` : '—'));
+    const acts = el('div', 'acts');
+    acts.append(button('afclear', 'promote', () => openPromote(d.release)));
+    for (const name of ['alpha', 'beta', 'charlie']) acts.append(button('afclear', `deploy to ${name}`, () => deploySlot(d.release, name)));
+    box.append(acts);
+    td.append(box);
+    tr.append(td);
+    return tr;
+  }
+
+  function slotFlags() {
+    const info = slotInfo();
+    if (!info.services.length) return el('div');
+    const blk = el('div', 'slotflags');
+    blk.append(el('h2', null, 'services'));
+    const table = el('table', 'dps');
+    const head = el('tr');
+    head.append(el('th', null, 'service'), el('th', null, 'ai can deploy'), el('th', null, 'follows main promote'));
+    const thead = el('thead');
+    thead.append(head);
+    const body = el('tbody');
+    for (const row of info.services) {
+      const tr = el('tr');
+      const ai = document.createElement('input');
+      ai.type = 'checkbox';
+      ai.checked = row.ai;
+      ai.setAttribute('aria-label', `${row.service} ai can deploy`);
+      ai.addEventListener('change', () => saveFlag(row.service, ai.checked, row.promote, ai));
+      const follow = document.createElement('input');
+      follow.type = 'checkbox';
+      follow.checked = row.promote;
+      follow.setAttribute('aria-label', `${row.service} follows main promote`);
+      follow.addEventListener('change', () => saveFlag(row.service, row.ai, follow.checked, follow));
+      const aiTd = el('td');
+      const followTd = el('td');
+      aiTd.append(ai);
+      followTd.append(follow);
+      tr.append(el('td', 'mono', row.service), aiTd, followTd);
+      body.append(tr);
+    }
+    table.append(thead, body);
+    blk.append(table);
+    return blk;
+  }
+
+  async function deploySlot(version, slot) {
+    try {
+      const r = await sendJson('/api/monitor/slots/deploy', { slot, version });
+      if (!r.ok) {
+        note(str(r.data.error) || 'could not deploy');
+        return;
+      }
+      dp.at = 0;
+      await loadDeploys(true);
+      render();
+    } catch (e) {
+      if (e.message !== 'signed out') note('could not reach stats');
+    }
+  }
+
+  async function saveFlag(service, ai, promote, box) {
+    try {
+      const r = await sendJson('/api/monitor/slots/flags', { services: [{ service, ai, promote }] });
+      if (!r.ok) {
+        box.checked = !box.checked;
+        note(str(r.data.error) || 'could not save');
+        return;
+      }
+      const row = slotInfo().services.find((s) => s.service === service);
+      if (row) {
+        row.ai = ai;
+        row.promote = promote;
+      }
+    } catch (e) {
+      box.checked = !box.checked;
+      if (e.message !== 'signed out') note('could not reach stats');
+    }
+  }
+
   function deploysTab() {
     const d0 = dp.data;
+    const info = slotInfo();
     const sig = d0
-      ? JSON.stringify([d0.version, d0.deploys.length, dp.all, d0.hasLog, d0.from, d0.tried, d0.events, d0.machines.map((m) => [m.name, m.reported, m.pages && m.pages.scannedAt]), dp.error])
-      : `none|${dp.error || ''}`;
+      ? JSON.stringify([d0.version, d0.deploys.length, dp.all, d0.hasLog, d0.from, d0.tried, d0.events, d0.machines.map((m) => [m.name, m.reported, m.pages && m.pages.scannedAt]), dp.error, dp.slot, dp.open, info.slots, info.services, info.events.length])
+      : `none|${dp.error || ''}|${dp.slot}`;
     if (dp.built && dp.sig === sig) return dp.built;
     const sec = el('section', 'grow dpsec');
     const bar = el('div', 'tbar');
@@ -4681,7 +4821,17 @@
     if (!data.hasLog && data.tried.length) notes.append(el('span', 'note', ` · ${data.tried.map((t) => `${t.target}: ${t.error}`).join(' · ')}`));
     if (dp.error) notes.append(el('span', 'note', ` · ${dp.error}`));
     notes.title = notes.textContent;
-    bar.append(notes);
+    const right = el('div', 'afright');
+    right.append(el('span', 'dim', info.slots.length ? info.slots.map((s) => `${s.slot} ${s.version || '—'}`).join(' · ') : 'no slots yet'));
+    for (const name of ['all', 'main', 'alpha', 'beta', 'charlie']) {
+      const b = button('afclear', name, () => { dp.slot = name; render(); });
+      b.setAttribute('aria-pressed', String((dp.slot || 'all') === name));
+      right.append(b);
+    }
+    const add = button('afclear', '+', openSlotDeploy);
+    add.setAttribute('aria-label', 'deploy a version');
+    right.append(add);
+    bar.append(notes, right);
     const pane = el('div', 'pane grow');
     pane.dataset.scroll = 'deploys';
     const body = el('div', 'dpane');
@@ -4696,7 +4846,14 @@
     for (const d of data.deploys) if (d.build) tagMap.set(d.build, [...(tagMap.get(d.build) || []), d.release]);
     data.tagsOf = (build) => (tagMap.has(build) ? tagMap.get(build) : data.deploys.filter((d) => buildMatches(build, d)).map((d) => d.release));
     const many = data.deploys.length > DEPLOYS_SHOWN;
-    const shown = many && !dp.all ? data.deploys.slice(0, DEPLOYS_SHOWN) : data.deploys;
+    const slot = dp.slot || 'all';
+    let shown = many && !dp.all ? data.deploys.slice(0, DEPLOYS_SHOWN) : data.deploys;
+    if (slot !== 'all' && slot !== 'main') {
+      const want = new Set(info.events.filter((e) => e.slot === slot).map((e) => e.version));
+      const cur = info.slots.find((s) => s.slot === slot);
+      if (cur && cur.version) want.add(cur.version);
+      shown = shown.filter((d) => want.has(d.release));
+    }
     const dblk = el('div', 'dpblk');
     const h = el('h2', null, 'Deploys');
     h.append(el('span', 'dim', `${many && !dp.all ? `newest ${shown.length} of ` : ''}${data.deploys.length} recorded${reporting.length ? ` · assets checked on ${reporting.map((m) => m.name).join(', ')}` : ''}`));
@@ -4705,7 +4862,7 @@
       t.setAttribute('aria-pressed', String(dp.all));
       h.append(t);
     }
-    dblk.append(h, deployTable(data, reporting, counts, shown));
+    dblk.append(h, deployTable(data, reporting, counts, shown), slotFlags());
     body.append(dblk);
     for (const m of [...data.machines].sort((a, b) => (b.hub - a.hub) || (!!b.pages - !!a.pages) || a.name.localeCompare(b.name))) body.append(releasesTable(m, data, counts));
     body.append(eventsTable(data));
@@ -5225,6 +5382,20 @@
     try {
       const have = dp.data && dp.data.version ? `?have=${dp.data.version}` : '';
       dp.data = normDeploys(await getJson(`/api/monitor/deploys${have}`), dp.data);
+      try {
+        const raw = obj(await getJson('/api/monitor/slots'));
+        dp.slots = {
+          slots: list(raw.slots).filter((s) => s && s.slot).map((s) => ({ slot: str(s.slot), version: str(s.version), by: str(s.by), at: str(s.at) })),
+          services: list(raw.services).filter((s) => s && s.service).map((s) => ({ service: str(s.service), ai: s.ai === true, promote: s.promote === true })),
+          events: list(raw.events).filter((e) => e && e.op).map((e) => ({
+            id: nz(e.id), op: str(e.op), slot: str(e.slot), version: str(e.version),
+            services: list(e.services).map(str), by: str(e.by), at: str(e.at), status: str(e.status),
+            error: str(e.error), duration_ms: nz(e.duration_ms),
+          })),
+        };
+      } catch (err) {
+        if (err.message === 'signed out') throw err;
+      }
       dp.error = null;
       problems.delete('deploys');
     } catch (e) {
@@ -5446,6 +5617,61 @@
   });
   $ask.addEventListener('cancel', (e) => { if ($askYes.disabled) e.preventDefault(); });
   for (const id of ['ask-x', 'ask-no']) document.getElementById(id).addEventListener('click', () => { if (!$askYes.disabled) $ask.close(); });
+
+  const $slotDeploy = document.getElementById('slot-deploy');
+  const $slotPromote = document.getElementById('slot-promote');
+  function slotTitle() {
+    const version = document.getElementById('slot-deploy-version').value.trim() || 'a version';
+    document.getElementById('slot-deploy-title').textContent = `deploy ${version} to ${dp.pick}`;
+  }
+  function openSlotDeploy() {
+    document.getElementById('slot-deploy-form').reset();
+    dp.pick = ['alpha', 'beta', 'charlie'].includes(dp.slot) ? dp.slot : (dp.pick || 'beta');
+    for (const b of document.querySelectorAll('#slot-deploy-slots button')) b.setAttribute('aria-pressed', String(b.dataset.slot === dp.pick));
+    slotTitle();
+    $slotDeploy.showModal();
+    document.getElementById('slot-deploy-version').focus();
+  }
+  function openPromote(version) {
+    dp.promote = version;
+    document.getElementById('slot-promote-title').textContent = `promote ${version}`;
+    document.getElementById('slot-promote-video').checked = false;
+    document.getElementById('slot-promote-voice').checked = false;
+    $slotPromote.showModal();
+  }
+  document.getElementById('slot-deploy-version').addEventListener('input', slotTitle);
+  for (const b of document.querySelectorAll('#slot-deploy-slots button')) {
+    b.addEventListener('click', () => {
+      dp.pick = b.dataset.slot;
+      for (const other of document.querySelectorAll('#slot-deploy-slots button')) other.setAttribute('aria-pressed', String(other === b));
+      slotTitle();
+    });
+  }
+  for (const id of ['slot-deploy-x', 'slot-deploy-cancel']) document.getElementById(id).addEventListener('click', () => $slotDeploy.close());
+  for (const id of ['slot-promote-x', 'slot-promote-no']) document.getElementById(id).addEventListener('click', () => $slotPromote.close());
+  document.getElementById('slot-deploy-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const version = document.getElementById('slot-deploy-version').value.trim();
+    await deploySlot(version, dp.pick);
+    if ($slotDeploy.open) $slotDeploy.close();
+  });
+  document.getElementById('slot-promote-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const version = dp.promote;
+    try {
+      const r = await sendJson('/api/monitor/slots/promote', { version, video: document.getElementById('slot-promote-video').checked, voice: document.getElementById('slot-promote-voice').checked });
+      if (!r.ok) {
+        note(str(r.data.error) || 'could not promote');
+        return;
+      }
+      $slotPromote.close();
+      dp.at = 0;
+      await loadDeploys(true);
+      render();
+    } catch (err) {
+      if (err.message !== 'signed out') note('could not reach stats');
+    }
+  });
 
   function renderGitHub(me) {
     if (me.account && me.level === 'edit' && !me.github) {

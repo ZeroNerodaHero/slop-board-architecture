@@ -226,6 +226,7 @@ pub(crate) fn router(app: App) -> Router {
         .route("/api/logout", post(log_out))
         .route("/api/account/password", post(accounts::own_password))
         .route("/api/github/start", get(github::start))
+        .route("/api/github/slot-start", get(github::slot_start))
         .route("/api/github/callback", get(github::callback))
         .route("/api/github/finish", get(github::finish))
         .route("/api/github/logout", post(github::logout))
