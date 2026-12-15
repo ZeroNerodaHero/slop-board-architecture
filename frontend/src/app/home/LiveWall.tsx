@@ -6,6 +6,7 @@ import { Link } from 'react-router-dom';
 import { HOME_WALL, oddLast, type Tile, type TileSize, wall as wallTiles } from '@/app/home/arrange';
 import { Face, HeroCaption, hoverOf, LiveBadge, PILL, StreamPicture, Uptime, useCardHover, useHovered, useRanked, ViewersPill, watchPath } from '@/app/home/live-cards';
 import { type LiveStream } from '@/infra/api';
+import { flagsAtom } from '@/infra/flags';
 import { enterHome, homeErrorAtom, homeStreamsAtom, leaveHome } from '@/infra/atoms/home-atoms';
 import { buttonClassName } from '@/shared-components/Button';
 import { Bone, Skeleton } from '@/shared-components/Skeleton';
@@ -57,6 +58,7 @@ export type Live = ReturnType<typeof useLiveStreams>;
 
 function LiveState({ live, skeleton, empty, children }: { live: Live; skeleton: ReactNode; empty?: ReactNode; children: ReactNode }) {
   const { streams, error, list } = live;
+  const livePublic = useAtomValue(flagsAtom).live_public;
   return (
     <>
       {error && (
@@ -69,9 +71,11 @@ function LiveState({ live, skeleton, empty, children }: { live: Live; skeleton: 
       {list?.length === 0 && !empty && (
         <div id="empty" className="rounded-card border border-dashed border-secondaryStroke px-6 py-16 text-center" aria-live="polite">
           <p className="text-textSecondary">nobody is live</p>
-          <Link to="/live" className={buttonClassName('primary', 'mt-5')}>
-            go live
-          </Link>
+          {livePublic && (
+            <Link to="/live" className={buttonClassName('primary', 'mt-5')}>
+              go live
+            </Link>
+          )}
         </div>
       )}
       <div id="list" className={cn('md:h-full', !list?.length && 'hidden')}>
@@ -198,6 +202,7 @@ function ColumnBoxes({ id, className, children }: { id?: string; className?: str
 }
 
 function ColumnEmpty() {
+  const livePublic = useAtomValue(flagsAtom).live_public;
   return (
     <div className="relative md:h-full">
       <ColumnBoxes className="invisible">{(place, at) => <div key={at} className={place} />}</ColumnBoxes>
@@ -208,9 +213,11 @@ function ColumnEmpty() {
       >
         <RiLiveLine aria-hidden size={32} className="text-textTertiary" />
         <p className="text-textSecondary">nobody is live</p>
-        <Link id="empty-go-live" to="/live" className={buttonClassName('primary', 'mt-2')}>
-          go live
-        </Link>
+        {livePublic && (
+          <Link id="empty-go-live" to="/live" className={buttonClassName('primary', 'mt-2')}>
+            go live
+          </Link>
+        )}
       </div>
     </div>
   );

@@ -1,6 +1,8 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 
+import { profilePath } from '@/shared-components/ProfileLink';
+
 import { type Presence, PRESENCE_TEXT, PRESENCE_WORD } from '@/infra/atoms/presence-atoms';
 import { Face } from '@/shared-components/Face';
 import { OAuthMark } from '@/shared-components/OAuthMark';
@@ -51,14 +53,11 @@ export function PersonRow({ id, name, verified, oauthVerified, avatar, bio, pres
   return (
     <Link
       id={id}
-      to={`/watch/${encodeURIComponent(name)}`}
+      to={profilePath(name)}
       state={presence === 'streaming' ? { live: true } : undefined}
       onClick={onPick}
       title={bio || name}
-      className={cn(
-        'flex min-w-0 flex-1 items-center gap-2.5 rounded-card border border-transparent outline-none focus-visible:border-primaryBlue',
-        card && 'gap-3'
-      )}
+      className={cn('flex min-w-0 flex-1 items-center gap-2.5 rounded-card border border-transparent outline-none focus-visible:border-primaryBlue', card && 'gap-3')}
     >
       <span className="relative flex shrink-0">
         <Face name={name} version={avatar} className={card ? 'h-12 w-12 text-lg' : 'h-8 w-8 text-sm'} />

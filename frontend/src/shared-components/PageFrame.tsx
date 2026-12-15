@@ -1,6 +1,9 @@
 import { RiArrowLeftLine, RiArrowLeftSLine, RiHome5Line } from '@remixicon/react';
+import { useAtomValue } from 'jotai';
 import { type MouseEvent, type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
+
+import { flagsAtom } from '@/infra/flags';
 
 import { callBarSlotAtom } from '@/infra/atoms/voice-pip-atoms';
 import { useIsMobile } from '@/infra/mobile';
@@ -119,11 +122,12 @@ function useOnLivePage(): boolean {
 
 function TopActions({ bell = true, home = false }: { bell?: boolean; home?: boolean }) {
   const onLivePage = useOnLivePage();
+  const livePublic = useAtomValue(flagsAtom).live_public;
   return (
     <div className={cn('ml-auto flex shrink-0 items-center', home ? 'gap-1' : 'gap-2')}>
       {bell && <NotificationsBell />}
       {home && <MobileHomeLink />}
-      {!onLivePage && (
+      {!onLivePage && livePublic && (
         <Link id="go-live" to="/live" className={buttonClassName('primary', 'px-3 py-1.5 text-sm max-md:h-11')}>
           go live
         </Link>

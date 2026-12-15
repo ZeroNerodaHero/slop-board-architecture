@@ -5,7 +5,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { openProfilePopup, type ProfilePopupTarget } from '@/infra/atoms/profile-popup-atoms';
 import { profilePopupEnabledAtom } from '@/infra/atoms/settings-atoms';
 
-export const profilePath = (name: string) => `/watch/${encodeURIComponent(name)}`;
+export const profilePath = (name: string) => `/profile/${encodeURIComponent(name)}`;
 
 const liveState = (live: boolean) => (live ? { live: true } : undefined);
 

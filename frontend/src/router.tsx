@@ -16,6 +16,7 @@ import { logoutToastAtom, shieldSetupAtom, unlockSheetAtom } from '@/infra/atoms
 import { userModalOpenAtom } from '@/infra/atoms/user-modal-atoms';
 import { voiceCallAtom } from '@/infra/atoms/voice-state';
 import { connectLanding } from '@/infra/destination-connect';
+import { flagsAtom } from '@/infra/flags';
 import { keyIn, pathIn, slugIn } from '@/infra/group-slug-map';
 import { groupSlugsAtom } from '@/infra/group-slugs';
 import { useIsMobile } from '@/infra/mobile';
@@ -212,7 +213,19 @@ function Shell() {
 
 function WatchRoute() {
   const { name } = useParams<{ name: string }>();
+  const livePublic = useAtomValue(flagsAtom).live_public;
+  if (!livePublic && name) return <Navigate to={`/profile/${encodeURIComponent(name)}`} replace />;
   return <WatchPage key={name} />;
+}
+
+function HomeRoute() {
+  const boards = useAtomValue(flagsAtom).boards_enabled;
+  return boards ? <BoardsHome /> : <HomePage />;
+}
+
+function AboutRedirect() {
+  const { name = '' } = useParams<{ name: string }>();
+  return <Navigate to={`/profile/${encodeURIComponent(name)}`} replace />;
 }
 
 function ExploreRedirect() {
@@ -234,7 +247,11 @@ const PeoplePage = lazy(() => import('@/app/people/PeoplePage').then((m) => ({ d
 const AdminPage = lazy(() => import('@/app/admin/AdminPage').then((m) => ({ default: m.AdminPage })));
 const JoinPage = lazy(() => import('@/app/join/JoinPage').then((m) => ({ default: m.JoinPage })));
 const LinkPage = lazy(() => import('@/app/link/LinkPage').then((m) => ({ default: m.LinkPage })));
-const AboutMePage = lazy(() => import('@/app/about-me/AboutMePage').then((m) => ({ default: m.AboutMePage })));
+const BoardsHome = lazy(() => import('@/app/board/BoardsHome').then((m) => ({ default: m.BoardsHome })));
+const BoardPage = lazy(() => import('@/app/board/BoardPage').then((m) => ({ default: m.BoardPage })));
+const ThreadPage = lazy(() => import('@/app/board/ThreadPage').then((m) => ({ default: m.ThreadPage })));
+const NewThreadPage = lazy(() => import('@/app/board/ThreadPage').then((m) => ({ default: m.NewThreadPage })));
+const ProfilePage = lazy(() => import('@/app/profile/ProfilePage').then((m) => ({ default: m.ProfilePage })));
 const FleetPage = lazy(() => import('@/app/fleet/FleetPage').then((m) => ({ default: m.FleetPage })));
 
 function ServerRoute() {
@@ -259,7 +276,16 @@ function ServerRoute() {
 
 function LiveRoute() {
   const [landing] = useState(connectLanding);
-  return landing ? <ConnectDone landing={landing} /> : <LivePage />;
+  const studio = useAtomValue(flagsAtom).studio;
+  if (landing) return <ConnectDone landing={landing} />;
+  if (!studio) return <Navigate to="/" replace />;
+  return <LivePage />;
+}
+
+function ActiveRoute() {
+  const livePublic = useAtomValue(flagsAtom).live_public;
+  if (!livePublic) return <Navigate to="/" replace />;
+  return <ActivePage />;
 }
 
 export const router = createBrowserRouter([
@@ -275,18 +301,19 @@ export const router = createBrowserRouter([
   {
     path: '/about-me/:name',
     errorElement: <CrashPage />,
-    element: (
-      <Suspense fallback={null}>
-        <AboutMePage />
-      </Suspense>
-    )
+    element: <AboutRedirect />
   },
   {
     element: <Shell />,
     errorElement: <CrashPage />,
     children: [
-      { path: '/', element: <HomePage /> },
-      { path: '/active', element: <ActivePage /> },
+      { path: '/', element: <HomeRoute /> },
+      { path: '/active', element: <ActiveRoute /> },
+      { path: '/board/:slug/new', element: <NewThreadPage /> },
+      { path: '/board/:slug/archive', element: <BoardPage archived /> },
+      { path: '/board/:slug/:thread', element: <ThreadPage /> },
+      { path: '/board/:slug', element: <BoardPage /> },
+      { path: '/profile/:name', element: <ProfilePage /> },
       { path: '/groups', element: <ExplorePage /> },
       { path: '/groups/:server/:channel?', element: <ServerRoute /> },
       { path: '/explore', element: <Navigate to="/groups" replace /> },

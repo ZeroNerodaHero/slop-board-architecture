@@ -4,6 +4,8 @@ import { RiCheckLine, RiCloseLine, RiTimeLine } from '@remixicon/react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 
 import { api, ApiError, messageOf } from '@/infra/api';
+import { flagsAtom } from '@/infra/flags';
+import { profilePath } from '@/shared-components/ProfileLink';
 import { meAtom, reloadMe } from '@/infra/atoms/auth-atoms';
 import { identityChanged } from '@/infra/atoms/profile-atoms';
 import { openUserModal } from '@/infra/atoms/user-modal-atoms';
@@ -307,21 +309,28 @@ function PickName() {
 }
 
 function Claimed({ name, onLook }: { name: string; onLook: () => void }) {
+  const livePublic = useAtomValue(flagsAtom).live_public;
   return (
     <section id="oauth-done" aria-label={name} className={SCREEN}>
       <div className="m-auto flex w-full max-w-[452px] flex-col items-center px-4 py-10">
         <GeneratedAvatar name={name} className={FACE} />
         <p className="mt-6 max-w-full break-all text-center text-[28px] font-semibold leading-tight text-primaryBlue max-md:text-[24px]">{name}</p>
         <p className="mt-2 max-w-full break-all text-center text-sm text-textTertiary">
-          {location.host}/watch/{name}
+          {location.host}/profile/{name}
         </p>
         <div className="mt-6 grid w-full grid-cols-2 gap-3">
           <Button id="oauth-look" variant="secondary" className={BUTTON} onClick={onLook}>
             look around
           </Button>
-          <Link id="oauth-go-live" to="/live" replace className={buttonClassName('primary', BUTTON)}>
-            go live
-          </Link>
+          {livePublic ? (
+            <Link id="oauth-go-live" to="/live" replace className={buttonClassName('primary', BUTTON)}>
+              go live
+            </Link>
+          ) : (
+            <Link id="oauth-profile" to={profilePath(name)} replace className={buttonClassName('primary', BUTTON)}>
+              your page
+            </Link>
+          )}
         </div>
       </div>
     </section>

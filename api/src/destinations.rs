@@ -1077,6 +1077,9 @@ async fn callback(State(s): State<AppState>, Path(slug): Path<String>, Query(q):
 }
 
 async fn list(State(s): State<AppState>, Me(me): Me) -> ApiResult {
+    if !s.live_public {
+        return Err(ApiError::new(StatusCode::NOT_FOUND, "no such route"));
+    }
     let cfg = gate(&s)?;
     let me = signed_in(me)?;
     let dests = dests_of(&s.db, me.id).await?;
@@ -1132,6 +1135,9 @@ pub(crate) fn check_key(raw: &str) -> Result<&str, &'static str> {
 }
 
 async fn add_custom(State(s): State<AppState>, Me(me): Me, body: Result<Json<CustomBody>, JsonRejection>) -> Result<(StatusCode, Json<Value>), ApiError> {
+    if !s.live_public {
+        return Err(ApiError::new(StatusCode::NOT_FOUND, "no such route"));
+    }
     let cfg = gate(&s)?;
     let me = signed_in(me)?;
     let Json(body) = body?;
@@ -1159,6 +1165,9 @@ async fn put_custom(cfg: &Config, db: &sqlx::PgPool, user: Uuid, name: &str, url
 }
 
 async fn remove(State(s): State<AppState>, Path(id): Path<Uuid>, Me(me): Me) -> Result<StatusCode, ApiError> {
+    if !s.live_public {
+        return Err(ApiError::new(StatusCode::NOT_FOUND, "no such route"));
+    }
     let cfg = gate(&s)?;
     let me = signed_in(me)?;
     let Some(d) = dest_of(&s.db, me.id, id).await? else {
@@ -1183,6 +1192,9 @@ struct EnabledBody {
 }
 
 async fn set_enabled(State(s): State<AppState>, Path(id): Path<Uuid>, Me(me): Me, body: Result<Json<EnabledBody>, JsonRejection>) -> ApiResult {
+    if !s.live_public {
+        return Err(ApiError::new(StatusCode::NOT_FOUND, "no such route"));
+    }
     gate(&s)?;
     let me = signed_in(me)?;
     let Json(body) = body?;
@@ -1200,6 +1212,9 @@ async fn switch(db: &sqlx::PgPool, user: Uuid, id: Uuid, on: bool) -> Result<Opt
 }
 
 async fn refresh_route(State(s): State<AppState>, Path(id): Path<Uuid>, Me(me): Me) -> ApiResult {
+    if !s.live_public {
+        return Err(ApiError::new(StatusCode::NOT_FOUND, "no such route"));
+    }
     let cfg = gate(&s)?;
     let me = signed_in(me)?;
     let mut d = dest_of(&s.db, me.id, id).await?.ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "no such destination"))?;
@@ -1232,6 +1247,9 @@ pub(crate) fn clean_title(raw: &str) -> Option<String> {
 }
 
 async fn go_live(State(s): State<AppState>, Me(me): Me, body: Result<Json<LiveBody>, JsonRejection>) -> ApiResult {
+    if !s.live_public {
+        return Err(ApiError::new(StatusCode::NOT_FOUND, "no such route"));
+    }
     let cfg = gate(&s)?;
     let me = signed_in(me)?;
     let Json(body) = body?;
@@ -1265,6 +1283,9 @@ pub(crate) async fn announce(cfg: &Config, db: &sqlx::PgPool, user: Uuid, title:
 }
 
 async fn stop_live(State(s): State<AppState>, Me(me): Me) -> ApiResult {
+    if !s.live_public {
+        return Err(ApiError::new(StatusCode::NOT_FOUND, "no such route"));
+    }
     let cfg = gate(&s)?;
     let me = signed_in(me)?;
     auth::limit(&s, &format!("dest:stop:{}", me.id), 60, 10, "slow down").await?;

@@ -3,6 +3,8 @@ import { useAtom, useAtomValue } from 'jotai';
 import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 
+import { profilePath } from '@/shared-components/ProfileLink';
+
 import { type Followed, groupMatches, groupWords, type Server } from '@/infra/api';
 import { meAtom } from '@/infra/atoms/auth-atoms';
 import { dmsAtom, openDm } from '@/infra/atoms/dm-atoms';
@@ -190,7 +192,7 @@ function Row({ id, person, side, open, folded = false, onPick, children }: RowPr
     >
       <Link
         id={id}
-        to={`/watch/${encodeURIComponent(person.name)}`}
+        to={profilePath(person.name)}
         state={person.presence === 'streaming' ? { live: true } : undefined}
         onClick={onPick}
         draggable={false}

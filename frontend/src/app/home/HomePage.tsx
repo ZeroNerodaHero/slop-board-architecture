@@ -9,6 +9,7 @@ import { HoverPreviews } from '@/app/home/live-cards';
 import { liveCount } from '@/app/home/arrange';
 import { fitRows, ROW_H } from '@/app/home/fit-rows';
 import { api, groupBanner, groupWords, messageOf, type Recent, type TrendingGroup } from '@/infra/api';
+import { flagsAtom } from '@/infra/flags';
 import { groupPath } from '@/infra/group-slugs';
 import { useIsMobile } from '@/infra/mobile';
 import { buttonClassName } from '@/shared-components/Button';
@@ -414,6 +415,7 @@ function Groups({ rows: fit }: { rows: number }) {
 }
 
 export function HomePage() {
+  const livePublic = useAtomValue(flagsAtom).live_public;
   const live = useLiveStreams();
   const { error, list, namesKey, lead } = live;
   const fit = useHomeFit();
@@ -423,35 +425,37 @@ export function HomePage() {
     <PageFrame wide shell>
       <div
         id="home-top"
-        className="grid gap-6 max-md:grid-cols-1 max-md:gap-0 md:grid-cols-[3fr_7fr] min-[1100px]:grid-cols-[1fr_2fr]"
-        style={phone ? undefined : { height: fit.height }}
+        className={cn('grid gap-6 max-md:grid-cols-1 max-md:gap-0', livePublic ? 'md:grid-cols-[3fr_7fr] min-[1100px]:grid-cols-[1fr_2fr]' : 'grid-cols-1')}
+        style={phone || !livePublic ? undefined : { height: fit.height }}
       >
-        <Part
-          id="live"
-          title="active streams"
-          line={LIVE_LINE}
-          to="/active"
-          label="all active streams"
-          linkId="home-live-more"
-          className="flex min-w-0 flex-col"
-          bodyClassName="min-h-0 flex-1"
-          heading={
-            <>
-              active streams
-              {list && (
-                <span id="live-count" className={SECTION_COUNT}>
-                  {list.length}
-                </span>
-              )}
-            </>
-          }
-        >
-          <LiveColumn live={live} />
-        </Part>
-        {!error && <Groups rows={fit.rows} />}
+        {livePublic && (
+          <Part
+            id="live"
+            title="active streams"
+            line={LIVE_LINE}
+            to="/active"
+            label="all active streams"
+            linkId="home-live-more"
+            className="flex min-w-0 flex-col"
+            bodyClassName="min-h-0 flex-1"
+            heading={
+              <>
+                active streams
+                {list && (
+                  <span id="live-count" className={SECTION_COUNT}>
+                    {list.length}
+                  </span>
+                )}
+              </>
+            }
+          >
+            <LiveColumn live={live} />
+          </Part>
+        )}
+        {(!livePublic || !error) && <Groups rows={fit.rows} />}
       </div>
-      <HoverPreviews names={namesKey} playing={lead} />
-      {!error && <RecentlyOffline liveKey={list ? namesKey : null} />}
+      {livePublic && <HoverPreviews names={namesKey} playing={lead} />}
+      {livePublic && !error && <RecentlyOffline liveKey={list ? namesKey : null} />}
     </PageFrame>
   );
 }

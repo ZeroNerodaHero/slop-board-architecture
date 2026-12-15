@@ -224,6 +224,9 @@ struct StartBody {
 }
 
 async fn start(State(s): State<AppState>, Me(me): Me, body: Result<Json<StartBody>, JsonRejection>) -> ApiResult {
+    if !s.live_public {
+        return Err(ApiError::new(StatusCode::GONE, "live is off"));
+    }
     let (relay, dest) = gate(&s)?;
     let Json(body) = body?;
     let (me, id) = begin(&s, dest, me, &body).await?;
@@ -235,6 +238,9 @@ async fn start(State(s): State<AppState>, Me(me): Me, body: Result<Json<StartBod
 }
 
 async fn direct(State(s): State<AppState>, Me(me): Me, body: Result<Json<StartBody>, JsonRejection>) -> Result<(HeaderMap, Json<Value>), ApiError> {
+    if !s.live_public {
+        return Err(ApiError::new(StatusCode::GONE, "live is off"));
+    }
     let dest = gate_direct(&s)?;
     let Json(body) = body?;
     let (me, id) = begin(&s, dest, me, &body).await?;
@@ -312,6 +318,9 @@ async fn begin(s: &AppState, dest: &crate::destinations::Config, me: Option<auth
 }
 
 async fn stop(State(s): State<AppState>, Me(me): Me) -> ApiResult {
+    if !s.live_public {
+        return Err(ApiError::new(StatusCode::GONE, "live is off"));
+    }
     gate_any(&s)?;
     let me = me.ok_or_else(|| ApiError::new(StatusCode::UNAUTHORIZED, "not logged in"))?;
     let id: Option<String> = redis::cmd("GET").arg(mine_key(me.id)).query_async(&mut s.redis.clone()).await?;
@@ -337,6 +346,9 @@ struct AuthBody {
 }
 
 async fn check(State(s): State<AppState>, headers: HeaderMap, body: Result<Json<AuthBody>, JsonRejection>) -> ApiResult {
+    if !s.live_public {
+        return Err(ApiError::new(StatusCode::GONE, "live is off"));
+    }
     inside(&s, &headers)?;
     let Json(body) = body?;
     let refused = || ApiError::new(StatusCode::FORBIDDEN, "no such relay session");
@@ -358,6 +370,9 @@ struct TargetsQuery {
 }
 
 async fn targets(State(s): State<AppState>, headers: HeaderMap, Query(q): Query<TargetsQuery>) -> ApiResult {
+    if !s.live_public {
+        return Err(ApiError::new(StatusCode::GONE, "live is off"));
+    }
     inside(&s, &headers)?;
     let Some(session) = session_of(&s, &q.session).await? else {
         return Err(ApiError::new(StatusCode::NOT_FOUND, "no such relay session"));
@@ -378,6 +393,9 @@ struct StatusBody {
 }
 
 async fn status(State(s): State<AppState>, headers: HeaderMap, body: Result<Json<StatusBody>, JsonRejection>) -> ApiResult {
+    if !s.live_public {
+        return Err(ApiError::new(StatusCode::GONE, "live is off"));
+    }
     inside(&s, &headers)?;
     let Json(body) = body?;
     if !STATES.contains(&body.state.as_str()) {

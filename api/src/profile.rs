@@ -1342,6 +1342,10 @@ async fn watch_page(State(s): State<AppState>, headers: HeaderMap, Path(rest): P
     if trimmed.contains('/') || !valid_name(&name) {
         return page(StatusCode::NOT_FOUND, shell);
     }
+    if !s.live_public {
+        let to = auth::renamed_to(&s.db, &name).await.ok().flatten().unwrap_or(name);
+        return (StatusCode::MOVED_PERMANENTLY, [(header::LOCATION, format!("/profile/{to}")), (header::CACHE_CONTROL, "no-cache".to_owned())]).into_response();
+    }
     if let Ok(Some(to)) = auth::renamed_to(&s.db, &name).await {
         return (StatusCode::FOUND, [(header::LOCATION, format!("/watch/{to}")), (header::CACHE_CONTROL, "no-cache".to_owned())]).into_response();
     }

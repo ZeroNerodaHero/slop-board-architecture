@@ -4,6 +4,7 @@ import { api, type LiveStream, messageOf, type Trending } from '@/infra/api';
 import { onEvents, unwatchPresence, watchPresence } from '@/infra/events';
 import type { ServerFrame } from '@/infra/frames';
 import { onPrefetch, prefetch, PREFETCH_TTL_MS, takePrefetched } from '@/infra/prefetch';
+import { flagsAtom } from '@/infra/flags';
 import { store } from '@/infra/store';
 
 export const homeStreamsAtom = atom<LiveStream[] | null>(null);
@@ -116,6 +117,11 @@ export const homeGroups = () => takePrefetched<Trending>('home:trending')?.answe
 
 onPrefetch('home', () => {
   if (open > 0) return;
+  if (store.get(flagsAtom).boards_enabled) {
+    prefetch('boards:list', null, 'drop', () => api.boards());
+    prefetch('boards:feed', null, 'drop', () => api.boardFeed());
+    return;
+  }
   prefetch(SNAPSHOT, EVERYONE, 'hold', () => api.streams());
   prefetch('home:trending', null, 'drop', () => api.trendingGroups());
 });

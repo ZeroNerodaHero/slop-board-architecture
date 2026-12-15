@@ -139,6 +139,19 @@ export type ServerFrame =
   | { type: 'chat_read'; name: string; room: string }
   | ({ type: 'group'; group: string } & GroupChange)
   | ({ type: 'call'; caller: string; callee: string } & CallChange)
+  | {
+      type: 'board';
+      board: string;
+      thread: string;
+      subject: string;
+      anon: string;
+      body: string;
+      no: number;
+      at: number;
+      bump: boolean;
+      closed: boolean;
+      image?: string | null;
+    }
   | { type: 'error'; error: string };
 
 export type LinkPhase = 'off' | 'connecting' | 'open' | 'closed';
@@ -248,8 +261,7 @@ export function makeEntry(source: string, dir: FrameEntry['dir'], frame: unknown
       const parsed = JSON.parse(frame) as unknown;
       type = typeOf(parsed);
       text = JSON.stringify(redact(parsed));
-    } catch {
-    }
+    } catch {}
   } else {
     type = typeOf(frame);
     text = JSON.stringify(redact(frame)) ?? String(frame);

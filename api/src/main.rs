@@ -7,6 +7,7 @@ mod analytics;
 mod architecture;
 mod auth;
 mod automod;
+mod boards;
 mod cf_purge;
 mod csp_report;
 mod chat;
@@ -22,6 +23,7 @@ mod dms;
 mod emotes;
 mod events;
 mod fault_log;
+mod flags;
 mod fleet;
 mod fleet_gate;
 mod fleet_sign;
@@ -130,6 +132,8 @@ pub(crate) struct AppState {
     pub(crate) dummy_prefix: String,
     pub(crate) dummy_password: Option<String>,
     pub(crate) hide_test: bool,
+    pub(crate) live_public: bool,
+    pub(crate) boards_enabled: bool,
     pub(crate) env_name: String,
     build: String,
     started: Instant,
@@ -456,6 +460,16 @@ async fn video_health(s: &AppState) -> Option<VideoHealth> {
 
 pub(crate) const OPTIONAL_PROBE: Duration = Duration::from_millis(1500);
 
+async fn flags(State(s): State<AppState>, headers: axum::http::HeaderMap) -> ApiResult {
+    let me = auth::whoami(&s.db, &headers).await?;
+    let admin = me.is_some_and(|m| s.admins.iter().any(|a| a.id == m.id));
+    Ok(Json(json!({
+        "live_public": s.live_public,
+        "boards_enabled": s.boards_enabled,
+        "studio": s.live_public || admin,
+    })))
+}
+
 async fn health(State(s): State<AppState>) -> Response {
     let (deploy, redis, debug_db, video, errors_dropped, s3_ok, emotes, pages) = tokio::join!(
         release::current(&s.db),
@@ -676,6 +690,9 @@ async fn go_live(
     me: Me,
     secret: DummySecret,
 ) -> ApiResult {
+    if !s.live_public {
+        return Err(ApiError::new(StatusCode::GONE, "live is off"));
+    }
     may_write(&s, &name, me.name(), secret.0.as_deref()).await?;
     if test_streamers::hidden(&s.db, s.hide_test, &name).await? {
         return Err(test_streamers::refused());
@@ -913,6 +930,7 @@ fn router(state: AppState) -> Router {
 fn routes(state: AppState) -> Router {
     Router::new()
         .merge(auth::routes())
+        .merge(boards::routes())
         .merge(admin_site::routes())
         .merge(oauth::routes())
         .merge(destinations::routes())
@@ -953,6 +971,7 @@ fn routes(state: AppState) -> Router {
         .merge(janny::routes())
         .merge(analytics::routes())
         .route("/api/health", get(health))
+        .route("/api/flags", get(flags))
         .route("/api/streamers/{name}", get(get_streamer).layer(axum::middleware::from_fn(crate::media::anon_public)).put(put_streamer))
         .route("/api/streamers/{name}/sessions", get(list_sessions).layer(axum::middleware::map_response(crate::media::public_cache(crate::media::SESSIONS_CACHE))))
         .route("/api/streams/{name}/go-live", post(go_live))
@@ -1186,6 +1205,7 @@ async fn main() {
     log::info!("env {env_name}, build {build}");
     let groups_per_owner = groups::groups_per_owner_from_env();
     log::info!("a login may own {groups_per_owner} group(s) (GROUPS_PER_OWNER)");
+    let (live_public, boards_enabled) = flags::from_env();
 
     let s3 = s3::from_env().unwrap_or_else(|e| {
         log::error!("{e}");
@@ -1202,6 +1222,8 @@ async fn main() {
         dummy_prefix: env::var("DUMMY_PREFIX").unwrap_or_else(|_| "dummy-".into()),
         dummy_password: env::var("DUMMY_PASSWORD").ok().filter(|p| !p.trim().is_empty()),
         hide_test: test_streamers::hide_from_env(),
+        live_public,
+        boards_enabled,
         env_name,
         build,
         started: Instant::now(),
@@ -1255,6 +1277,8 @@ pub(crate) async fn test_state(db: PgPool, shield: shield::Config) -> AppState {
         dummy_prefix: "dummy-".into(),
         dummy_password: None,
         hide_test: false,
+        live_public: true,
+        boards_enabled: false,
         env_name: "test".into(),
         build: "test".into(),
         started: Instant::now(),

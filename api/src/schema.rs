@@ -63,6 +63,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("0057-chat-image-sizes", include_str!("../migrations/0057-chat-image-sizes.sql")),
     ("0058-chat-media-unposted", include_str!("../migrations/0058-chat-media-unposted.sql")),
     ("0059-ip-bans-vpn", include_str!("../migrations/0059-ip-bans-vpn.sql")),
+    ("0061-boards", include_str!("../migrations/0061-boards.sql")),
 ];
 
 pub(crate) async fn ensure(db: &PgPool) -> anyhow::Result<()> {

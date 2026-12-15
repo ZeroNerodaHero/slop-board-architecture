@@ -298,6 +298,19 @@ enum Out {
         data: serde_json::Map<String, Value>,
     },
     Error { error: &'static str },
+    Board {
+        board: String,
+        thread: String,
+        subject: String,
+        anon: String,
+        body: String,
+        no: i64,
+        at: i64,
+        bump: bool,
+        closed: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        image: Option<String>,
+    },
 }
 
 struct Refused(&'static str);
@@ -999,6 +1012,19 @@ impl Gateway {
                 let to: Vec<String> = entry.get::<String>("to").and_then(|to| serde_json::from_str(&to).ok()).unwrap_or_default();
                 let to: Vec<&str> = to.iter().map(String::as_str).collect();
                 self.tell(&to, Out::Group { group: name.clone(), what, data }).await;
+            }
+            "board" => {
+                let (Some(thread), Some(subject), Some(anon), Some(body)): (Option<String>, Option<String>, Option<String>, Option<String>) =
+                    (entry.get("thread"), entry.get("subject"), entry.get("anon"), entry.get("body"))
+                else {
+                    return;
+                };
+                let at: i64 = entry.get("at").unwrap_or(0);
+                let no: i64 = entry.get("no").unwrap_or(0);
+                let bump = entry.get::<String>("bump").as_deref() == Some("1");
+                let closed = entry.get::<String>("closed").as_deref() == Some("1");
+                let image: Option<String> = entry.get("image").filter(|id: &String| !id.is_empty());
+                self.fan(EVERYONE, Out::Board { board: name, thread, subject, anon, body, no, at, bump, closed, image }).await;
             }
             "call" => {
                 let (Some(caller), Some(what)): (Option<String>, Option<String>) = (entry.get("caller"), entry.get("what")) else { return };

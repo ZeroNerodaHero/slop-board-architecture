@@ -15,6 +15,7 @@ import { useIsMobile } from '@/infra/mobile';
 import { previewStreamsAtom, setPopupPreview } from '@/infra/preview';
 import { cleanSocials } from '@/infra/socials';
 import { store } from '@/infra/store';
+import { profilePath } from '@/shared-components/ProfileLink';
 import { useTopic } from '@/infra/use-topic';
 import { Badge } from '@/shared-components/Badge';
 import { BlurredPicture } from '@/shared-components/BlurredPicture';
@@ -223,7 +224,7 @@ export function ProfileCard({
   const backdrop = thumb !== null || avatar !== null ? <BlurredPicture name={name} version={avatar} src={thumb} /> : null;
   const picture = live || offline !== null || backdrop !== null;
   const socials = useMemo(() => cleanSocials(card?.socials), [card?.socials]);
-  const page = `/watch/${encodeURIComponent(name)}`;
+  const page = profilePath(name);
   const lastLive = card?.last_live ?? null;
   const pills = (
     <>

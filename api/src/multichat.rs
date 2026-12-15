@@ -476,6 +476,9 @@ pub(crate) struct ModeBody {
 }
 
 pub(crate) async fn put_mode(State(s): State<AppState>, Me(me): Me, body: Result<Json<ModeBody>, JsonRejection>) -> ApiResult {
+    if !s.live_public {
+        return Err(ApiError::new(StatusCode::NOT_FOUND, "no such route"));
+    }
     if !s.destinations.on() {
         return Err(ApiError::new(StatusCode::NOT_FOUND, "not found"));
     }

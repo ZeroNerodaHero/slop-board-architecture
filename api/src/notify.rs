@@ -156,6 +156,9 @@ async fn tell(redis: &Redis, kind: Kind, actor: &Actor, made: &Made) {
 type LiveRow = (i64, String, Uuid, i64);
 
 pub(crate) async fn stream_started(s: &AppState, name: &str, session: i64) {
+    if !s.live_public {
+        return;
+    }
     if let Err(e) = live_rows(s, name, session).await {
         log::warn!("notify: {name} live: {}", e.message());
     }

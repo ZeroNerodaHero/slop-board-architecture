@@ -94,6 +94,7 @@ import {
   VOICE_CHANNEL_CAP
 } from '@/infra/api';
 import { meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
+import { flagsAtom } from '@/infra/flags';
 import { type ChatLine, loadChannelPins, reconnectChat, serverChat } from '@/infra/atoms/chat-atoms';
 import { showIpBan } from '@/infra/atoms/ip-ban-atoms';
 import { AltChip } from '@/shared-components/FlagChip';
@@ -1020,7 +1021,8 @@ export function ServerPage({ server }: { server: string }) {
   };
   const [pinSheet, setPinSheet] = useState(false);
   const membersOpen = useAtomValue(roomMembersOpenAtom);
-  const live = room?.live ?? [];
+  const livePublic = useAtomValue(flagsAtom).live_public;
+  const live = livePublic ? (room?.live ?? []) : [];
   const shown = live.slice(0, FACES);
   const previewKey = shown.join(',');
   const channels = (room?.channels ?? []).filter((item) => !isVoice(item));
@@ -1258,17 +1260,19 @@ export function ServerPage({ server }: { server: string }) {
                 <RiGroupLine aria-hidden size={16} />
               </span>
             </Tooltip>
-            <Tooltip content={liveWords}>
-              <span
-                id="group-live-count"
-                role="img"
-                aria-label={liveWords}
-                className={cn('flex items-center gap-1 text-sm font-normal text-textTertiary', mobile && 'shrink-0')}
-              >
-                {live.length}
-                <RiLiveLine aria-hidden size={16} />
-              </span>
-            </Tooltip>
+            {livePublic && (
+              <Tooltip content={liveWords}>
+                <span
+                  id="group-live-count"
+                  role="img"
+                  aria-label={liveWords}
+                  className={cn('flex items-center gap-1 text-sm font-normal text-textTertiary', mobile && 'shrink-0')}
+                >
+                  {live.length}
+                  <RiLiveLine aria-hidden size={16} />
+                </span>
+              </Tooltip>
+            )}
           </h2>
           {!mobile && room.about && (
             <p id="group-about-line" className="mt-2 max-w-xl text-textSecondary">

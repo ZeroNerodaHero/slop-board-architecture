@@ -619,6 +619,114 @@ export interface SessionRow {
   ended_by?: 'stop' | 'video' | 'sweep' | null;
 }
 
+export interface SiteFlags {
+  live_public: boolean;
+  boards_enabled: boolean;
+  studio: boolean;
+}
+
+export interface BoardCard {
+  slug: string;
+  name: string;
+  description: string;
+  belong: string;
+  dont: string;
+  note: string;
+  slots: number;
+  bump_limit: number;
+  post_max: number;
+  images: boolean;
+  strict_sfw: boolean;
+  auto_archive: boolean;
+  site_mods_only: boolean;
+  threads: number;
+  archived: number;
+}
+
+export interface BoardLink {
+  board: string;
+  slug: string;
+  subject: string;
+}
+
+export interface BoardOp {
+  anon: string;
+  body: string;
+  image: string | null;
+  no: number;
+}
+
+export interface BoardThreadCard {
+  id: string;
+  slug: string;
+  subject: string;
+  bumped_at: string;
+  created_at: string;
+  replies: number;
+  bumps: number;
+  closed: boolean;
+  op: BoardOp;
+  from: BoardLink[];
+  into: BoardLink[];
+}
+
+export interface BoardPost {
+  no: number;
+  anon: string;
+  body: string;
+  image: string | null;
+  at: string;
+  yours: boolean;
+  to_you: boolean;
+}
+
+export interface BoardMe {
+  can_thread: boolean;
+  can_reply: boolean;
+}
+
+export interface BoardPageData {
+  board: BoardCard;
+  threads: BoardThreadCard[];
+  me: BoardMe | null;
+}
+
+export interface ThreadPageData {
+  board: { slug: string; name: string; post_max: number; images: boolean; bump_limit: number };
+  thread: {
+    id: string;
+    slug: string;
+    subject: string;
+    bumped_at: string;
+    replies: number;
+    bumps: number;
+    closed: boolean;
+    from: BoardLink[];
+    into: BoardLink[];
+  };
+  posts: BoardPost[];
+  me: BoardMe | null;
+}
+
+export interface FeedPost {
+  board: string;
+  thread: string;
+  subject: string;
+  anon: string;
+  body: string;
+  no: number;
+  image: string | null;
+  at: string;
+}
+
+export interface NewsPost {
+  slug: string;
+  title: string;
+  description: string;
+  published_at: string | null;
+  url: string;
+}
+
 export interface MeInfo {
   id: string | null;
   name: string | null;
@@ -913,6 +1021,17 @@ export type ShieldMe = { key: ShieldKey | null; history: string[]; logins: numbe
 export type ShieldKeyBody = { kid: string; x25519: string; ed25519: string; binding_sig: string; created_ms: number };
 
 export const api = {
+  flags: () => request<SiteFlags>('GET', '/api/flags'),
+  boards: () => request<{ boards: BoardCard[]; me: BoardMe | null }>('GET', '/api/boards'),
+  board: (slug: string) => request<BoardPageData>('GET', `/api/boards/${encodeURIComponent(slug)}`),
+  boardArchive: (slug: string) => request<BoardPageData>('GET', `/api/boards/${encodeURIComponent(slug)}/archive`),
+  boardThread: (slug: string, thread: string) => request<ThreadPageData>('GET', `/api/boards/${encodeURIComponent(slug)}/threads/${encodeURIComponent(thread)}`),
+  boardFeed: () => request<{ posts: FeedPost[] }>('GET', '/api/boards/feed'),
+  boardNews: () => request<{ posts: NewsPost[] }>('GET', '/api/boards/news'),
+  openThread: (slug: string, body: { subject: string; body: string; image?: string; continues?: string }) =>
+    request<{ slug: string; no: number; anon: string }>('POST', `/api/boards/${encodeURIComponent(slug)}/threads`, body),
+  replyThread: (slug: string, thread: string, body: { body: string; image?: string }) =>
+    request<{ no: number; anon: string; closed: boolean }>('POST', `/api/boards/${encodeURIComponent(slug)}/threads/${encodeURIComponent(thread)}/replies`, body),
   me: () => request<MeInfo>('GET', '/api/me'),
   shieldConfig: () => request<ShieldConfig>('GET', '/api/shield/config', undefined, { report: false }),
   shieldMe: () => request<ShieldMe>('GET', '/api/shield/me', undefined, { report: false }),

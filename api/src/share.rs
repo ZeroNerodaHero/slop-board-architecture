@@ -442,7 +442,7 @@ pub(crate) fn about_head(origin: &str, p: &Profile, layout: Option<&str>) -> Hea
         title: format!("{} · about · {SITE}", p.name),
         og_title: String::new(),
         description: String::new(),
-        url: format!("{origin}/about-me/{}", p.name),
+        url: format!("{origin}/profile/{}", p.name),
         image: format!("{origin}/api/og/about/{}.png?v={version}", p.name),
         sized: true,
         theme: None,
@@ -469,7 +469,7 @@ pub(crate) fn route_of(path: &str) -> Route {
                 Route::Site
             }
         }
-        (Some("about-me"), Some(name), None) => {
+        (Some("about-me" | "profile"), Some(name), None) => {
             let name = name.to_lowercase();
             if valid_name(&name) {
                 Route::About(name)
@@ -1339,6 +1339,7 @@ mod tests {
         assert_eq!(route_of(""), Route::Site);
         assert_eq!(route_of("live"), Route::Site);
         assert_eq!(route_of("watch/bob"), Route::Site);
+        assert_eq!(route_of("profile/Bob"), Route::About("bob".into()));
         assert_eq!(route_of("about-me/Bob"), Route::About("bob".into()));
         assert_eq!(route_of("/about-me/bob/"), Route::About("bob".into()));
         assert_eq!(route_of("about-me/bob/x"), Route::Site);
@@ -1388,7 +1389,7 @@ mod tests {
     fn an_about_card_is_the_picture_alone() {
         let h = about_head("https://x", &profile("making beats", "back at 9"), None);
         assert_eq!(h.title, "bob · about · nodentity");
-        assert_eq!(h.url, "https://x/about-me/bob");
+        assert_eq!(h.url, "https://x/profile/bob");
         assert!(h.image.starts_with("https://x/api/og/about/bob.png?v="));
         assert!(h.sized && h.image_only);
         let html = h.html();
@@ -1397,9 +1398,9 @@ mod tests {
         }
         for kept in [
             "<title>bob · about · nodentity</title>",
-            r#"<link rel="canonical" href="https://x/about-me/bob">"#,
+            r#"<link rel="canonical" href="https://x/profile/bob">"#,
             r#"<meta property="og:type" content="website">"#,
-            r#"<meta property="og:url" content="https://x/about-me/bob">"#,
+            r#"<meta property="og:url" content="https://x/profile/bob">"#,
             r#"<meta property="og:image" content="https://x/api/og/about/bob.png?v="#,
             r#"<meta property="og:image:width" content="1200">"#,
             r#"<meta property="og:image:height" content="630">"#,

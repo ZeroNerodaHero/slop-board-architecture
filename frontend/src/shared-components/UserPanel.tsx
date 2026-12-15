@@ -16,6 +16,7 @@ import { logoutCheck, logoutToastAtom, logoutWarnKindAtom, logoutWarningAtom, PA
 import { openUserModal } from '@/infra/atoms/user-modal-atoms';
 import { useIsMobile } from '@/infra/mobile';
 import { isValidName } from '@/infra/names';
+import { profilePath } from '@/shared-components/ProfileLink';
 import { store } from '@/infra/store';
 import { Badge } from '@/shared-components/Badge';
 import { Button } from '@/shared-components/Button';
@@ -261,7 +262,7 @@ export function UserPanel() {
   }
   const mirrored = side === 'right' && !mobile;
   const wide = friendsOpen || mobile;
-  const myPage = isValidName(myName) ? `/watch/${myName}` : null;
+  const myPage = isValidName(myName) ? profilePath(myName) : null;
   const guestDrawer = mobile && !me;
   const youLabel = !me ? 'you: pick a name' : `you: ${myPage ? 'your page' : 'pick a name'}. ${PRESENCE_WORD[presence]}`;
   const youTitle = !me ? 'pick a name' : `${myPage ? 'your page' : 'pick a name'} · ${PRESENCE_WORD[presence]}`;
@@ -329,7 +330,7 @@ export function UserPanel() {
         <>
           <span className={cn('min-w-0 flex-1 whitespace-nowrap', mirrored && 'text-right', !wide && 'invisible')}>
             <Link
-              to={`/watch/${me}`}
+              to={profilePath(me)}
               draggable={false}
               onClick={closeFriends}
               className={cn(

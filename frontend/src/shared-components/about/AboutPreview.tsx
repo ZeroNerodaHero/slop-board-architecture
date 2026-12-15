@@ -44,7 +44,7 @@ const SITE = 'https://nodentity.xyz';
 const STAGE = 880;
 
 export function aboutMeUrl(name: string): string {
-  return `${SITE}/about-me/${encodeURIComponent(name)}`;
+  return `${SITE}/profile/${encodeURIComponent(name)}`;
 }
 
 function stopDead(e: SyntheticEvent) {

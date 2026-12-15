@@ -17,7 +17,9 @@ import {
   notificationsOpenAtom
 } from '@/infra/atoms/notification-atoms';
 import { openUserModal } from '@/infra/atoms/user-modal-atoms';
+import { flagsAtom } from '@/infra/flags';
 import type { NotificationKind } from '@/infra/frames';
+import { profilePath } from '@/shared-components/ProfileLink';
 import { useIsMobile } from '@/infra/mobile';
 import { plainEmotes } from '@/infra/emotes';
 import { store } from '@/infra/store';
@@ -55,7 +57,14 @@ const KIND_ICON: Record<NotificationKind, typeof RiBroadcastLine> = {
   mention: RiAtLine,
   shield: RiShieldLine
 };
-const KIND_WORDS: Record<NotificationKind, string> = { live: 'went live', follow: 'followed you', dm: '', chat: '', mention: 'mentioned you', shield: 'private messages' };
+const KIND_WORDS: Record<NotificationKind, string> = {
+  live: 'went live',
+  follow: 'followed you',
+  dm: '',
+  chat: '',
+  mention: 'mentioned you',
+  shield: 'private messages'
+};
 
 function channelPath(at: { server: string; channel: string }): string {
   const server = encodeURIComponent(at.server);
@@ -97,6 +106,7 @@ function Row({ n, fresh, now, onPick }: RowProps) {
   const stream = n.kind === 'mention' && !at && n.room ? n.room : null;
   const lined = n.kind === 'dm' || n.kind === 'chat' || n.kind === 'mention' || n.kind === 'shield';
   const servers = useAtomValue(myServersAtom);
+  const livePublic = useAtomValue(flagsAtom).live_public;
   const found = at ? (n.badge ?? servers?.find((s) => s.name === at.server)) : null;
   const group = found?.badge ? found : null;
   const className = cn(
@@ -169,7 +179,7 @@ function Row({ n, fresh, now, onPick }: RowProps) {
       <Tooltip content={tip(`open ${stream}'s chat`)}>
         <Link
           id={`notification-${n.id}`}
-          to={`/watch/${encodeURIComponent(stream)}`}
+          to={livePublic ? `/watch/${encodeURIComponent(stream)}` : profilePath(stream)}
           data-kind={n.kind}
           data-fresh={fresh || undefined}
           data-room={stream}
@@ -204,7 +214,7 @@ function Row({ n, fresh, now, onPick }: RowProps) {
     <Tooltip content={tip(n.kind === 'live' ? `watch ${n.name}` : `${n.name}'s page`)}>
       <Link
         id={`notification-${n.id}`}
-        to={`/watch/${encodeURIComponent(n.name)}`}
+        to={n.kind === 'live' && livePublic ? `/watch/${encodeURIComponent(n.name)}` : profilePath(n.name)}
         data-kind={n.kind}
         data-fresh={fresh || undefined}
         onClick={onPick}
