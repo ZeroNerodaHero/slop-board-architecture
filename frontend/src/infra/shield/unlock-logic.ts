@@ -42,14 +42,14 @@ export const logoutWarningFrom = (o: { ready: boolean; passkeysOn: boolean; pass
 
 export const kitText = (name: string, words: string[], date: Date): string =>
   [
-    'nodentity recovery kit',
+    'nodentity secret phrase',
     `account: ${name}`,
     `made: ${date.toISOString().slice(0, 10)}`,
     '',
     ...words.map((w, i) => `${String(i + 1).padStart(2, ' ')}. ${w}`),
     '',
-    'Anyone with these words can read your private messages',
+    'anyone with this secret phrase can read your private messages',
     ''
   ].join('\n');
 
-export const kitFileName = (name: string): string => `nodentity-recovery-kit-${name.replace(/[^a-z0-9_-]/gi, '')}.txt`;
+export const kitFileName = (name: string): string => `nodentity-secret-phrase-${name.replace(/[^a-z0-9_-]/gi, '')}.txt`;

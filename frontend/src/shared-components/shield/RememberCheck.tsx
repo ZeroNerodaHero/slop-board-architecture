@@ -4,8 +4,7 @@ import { setShieldRemember, shieldRememberAtom } from '@/infra/atoms/shield-atom
 import { Checkbox } from '@/shared-components/user-modal/parts';
 import { cn } from '@/utils/cn';
 
-export const REMEMBER_LABEL = 'remember on this device';
-export const REMEMBER_WARNING = 'anyone using this browser can read your shielded chats. uncheck on shared computers.';
+export const REMEMBER_LABEL = 'remember passkey';
 
 export function RememberCheck({ id, className }: { id?: string; className?: string }) {
   const on = useAtomValue(shieldRememberAtom);

@@ -29,7 +29,7 @@ import { cn } from '@/utils/cn';
 
 type Step = { kind: 'intro' } | { kind: 'words'; phrase: string } | { kind: 'confirm'; phrase: string; ask: number[] };
 
-const TITLES = { intro: 'private messages', words: 'recovery words', confirm: 'quick check' } as const;
+const TITLES = { intro: 'private messages', words: 'secret phrase', confirm: 'quick check' } as const;
 const NUMBER = { intro: 1, words: 2, confirm: 3 } as const;
 const GHOST = Array.from({ length: 12 }, () => 'word');
 const FOOTER = 'mt-auto grid grid-cols-[1fr_auto_1fr] items-center gap-3 pt-5';
@@ -225,7 +225,7 @@ function Words({ id, words, footer }: { id?: string; words: string[]; footer: Re
       <div className={BODY}>
         <ol
           id={id}
-          aria-label="your 12 words"
+          aria-label="your secret phrase"
           className="grid grid-cols-[repeat(auto-fill,minmax(max(calc(8ch_+_3rem_+_1px),calc((100%_-_1rem)_/_3)),1fr))] gap-2 font-code text-sm"
         >
           {words.map((word, i) => (
@@ -302,7 +302,7 @@ function Confirm({ n, phrase, ask, reset, onBack, onDone }: { n: number; phrase:
     <form className={STEP} onSubmit={(e) => void submit(e)}>
       <div className={cn(BODY, 'justify-start')}>
         <p id="shield-confirm-ask" className="text-sm text-textSecondary">
-          from your recovery words
+          from your secret phrase
         </p>
         <div className="mt-3 flex flex-col gap-2.5">
           {ask.map((at, i) => (

@@ -349,13 +349,6 @@ export const resetShield = (phrase: string) => busy(() => useWords(phrase, null)
 
 export const lockShield = () => busy(() => forget('locked'));
 
-export const turnOffShield = () =>
-  busy(async () => {
-    await api.deleteShieldKeys();
-    store.set(shieldMeAtom, { ...(store.get(shieldMeAtom) ?? { history: [], logins: 1 }), key: null });
-    await forget('off');
-  });
-
 let lastId = store.get(myIdAtom);
 store.sub(myIdAtom, () => {
   const id = store.get(myIdAtom);

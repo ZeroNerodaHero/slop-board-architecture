@@ -1,23 +1,18 @@
-import { RiKey2Line, RiRestartLine, RiShieldLine } from '@remixicon/react';
+import { RiFingerprintLine, RiKey2Line, RiLockLine, RiRefreshLine, RiRestartLine, RiShieldLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import { type FormEvent, lazy, Suspense, useEffect, useState } from 'react';
 
 import {
   addShieldPasskey,
-  hasLinkCopy,
   loadShield,
   lockShield,
   type PasskeyUnlock,
   removeShieldPasskey,
   renameShieldPasskey,
-  setLinkPhones,
   setShieldRemember,
   shieldBusyAtom,
-  shieldCanLinkAtom,
   shieldErrorAtom,
   shieldRememberAtom,
-  shieldStorageAtom,
-  turnOffShield
 } from '@/infra/atoms/shield-atoms';
 import { loadDms, shieldedDmsAtom } from '@/infra/atoms/dm-atoms';
 import { setShieldPreviews, shieldPreviewsAtom } from '@/infra/atoms/settings-atoms';
@@ -28,8 +23,6 @@ import {
   shieldConfigAtom,
   shieldDmsAtom,
   shieldLinkOnAtom,
-  shieldMeAtom,
-  shieldOfferAtom,
   shieldPasskeysAtom,
   shieldPasskeysOnAtom,
   shieldStateAtom,
@@ -37,7 +30,7 @@ import {
 } from '@/infra/atoms/shield-state';
 import type { ShieldPasskey } from '@/infra/api';
 import { SHIELD_REMEMBER } from '@/infra/shield/flags';
-import { dismissNudge, nudgeDue, PASSKEY_WORDS, type PrfSupport, prfSupport } from '@/infra/shield/passkey';
+import { PASSKEY_WORDS, type PrfSupport, prfSupport } from '@/infra/shield/passkey';
 import { store } from '@/infra/store';
 import { Button } from '@/shared-components/Button';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
@@ -45,7 +38,7 @@ import { Face } from '@/shared-components/Face';
 import { INPUT } from '@/shared-components/input';
 import { TextNotice } from '@/shared-components/NoticeDialog';
 import { PasskeyUnsupported } from '@/shared-components/shield/PasskeyUnsupported';
-import { REMEMBER_LABEL, REMEMBER_WARNING } from '@/shared-components/shield/RememberCheck';
+import { REMEMBER_LABEL } from '@/shared-components/shield/RememberCheck';
 import { TurnOffChat } from '@/shared-components/shield/TurnOffChat';
 import { Switch } from '@/shared-components/Switch';
 import { useSaveShortcut } from '@/shared-components/useSaveShortcut';
@@ -54,7 +47,9 @@ import { cn } from '@/utils/cn';
 
 const LinkGiver = lazy(() => import('@/shared-components/shield/LinkGiver').then((m) => ({ default: m.LinkGiver })));
 
-const ROW = 'flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 py-1.5';
+const ROW = 'flex min-h-11 items-center justify-between gap-x-3 py-1';
+const LABEL = 'flex min-w-0 items-center gap-2.5 text-sm font-semibold text-textPrimary';
+const ICON = 'shrink-0 text-textSecondary';
 
 const passkeyWords = (result: PasskeyUnlock | null): string => (result && result !== 'ok' ? PASSKEY_WORDS[result] : '');
 
@@ -74,7 +69,6 @@ export function ShieldSettingsSection() {
   const state = useAtomValue(shieldStateAtom);
   const unlockOn = useAtomValue(shieldUnlockOnAtom);
   const passkeysOn = useAtomValue(shieldPasskeysOnAtom);
-  const offer = useAtomValue(shieldOfferAtom);
   const support = usePrfSupport(passkeysOn);
   const dmsOn = useAtomValue(shieldDmsAtom);
 
@@ -88,31 +82,22 @@ export function ShieldSettingsSection() {
 
   if (state === 'hidden') return null;
 
-  const offering = offer !== null && state === 'ready' && unlockOn && passkeysOn && support === 'maybe';
-
   return (
     <>
       <Block
         id="shield-settings"
         title="private messages"
-        inline={state === 'off' || state === 'unsupported' || state === 'locked' || offering}
-        tip={
-          offering
-            ? 'unlock with face id or fingerprint next time'
-            : unlockOn
-              ? 'unlock with a passkey, recovery kit as backup'
-              : 'your 12 words unlock private messages'
-        }
+        inline={state === 'off' || state === 'unsupported' || state === 'locked'}
+        tip={unlockOn ? 'a passkey opens private dms, your secret phrase is the backup' : 'your secret phrase opens private dms'}
       >
         {state === 'unsupported' && <p className="text-sm text-textSecondary">this browser can&apos;t do private messages</p>}
         {state === 'off' && (
           <Button id="shield-setup" size="sm" variant="primary" onClick={() => openShieldSetup()}>
-            set up
+            turn on
           </Button>
         )}
-        {state === 'locked' && <Locked lost={unlockOn ? 'lost my recovery kit' : 'lost my words'} short={unlockOn ? 'lost my kit' : 'lost words'} />}
-        {offering && <Offer phrase={offer} onDone={() => store.set(shieldOfferAtom, null)} />}
-        {state === 'ready' && !offering && <Ready support={support} />}
+        {state === 'locked' && <Locked lost="lost my secret phrase" short="lost phrase" />}
+        {state === 'ready' && <Ready support={support} />}
       </Block>
       {state === 'ready' && dmsOn && <ShieldedChats />}
     </>
@@ -153,7 +138,7 @@ function ShieldedChatsDialog({ onClose }: { onClose: () => void }) {
           <li key={d.name} id={`shield-chat-${d.name}`} className="flex items-center justify-between gap-3 py-1.5">
             <span className="flex min-w-0 items-center gap-2 text-sm font-semibold text-textPrimary">
               <Face name={d.name} version={d.avatar} className="h-6 w-6 shrink-0 text-xs" />
-              <span className="truncate">{d.name}</span>
+              <span>{d.name}</span>
             </span>
             <Button id={`shield-chat-off-${d.name}`} size="sm" variant="outline-danger" className="shrink-0" onClick={() => setSure(d.name)}>
               turn off
@@ -171,34 +156,6 @@ function ShieldedChatsDialog({ onClose }: { onClose: () => void }) {
         />
       )}
     </ConfirmDialog>
-  );
-}
-
-function Offer({ phrase, onDone }: { phrase: string; onDone: () => void }) {
-  const busy = useAtomValue(shieldBusyAtom);
-  const [said, setSaid] = useState<PasskeyUnlock | null>(null);
-  const [nope, setNope] = useState(false);
-  async function turnOn() {
-    setSaid(null);
-    const result = await addShieldPasskey(phrase);
-    if (result === 'ok') onDone();
-    else if (result === 'unsupported') setNope(true);
-    else setSaid(result);
-  }
-  const words = passkeyWords(said);
-  return (
-    <>
-      <span className="relative flex">
-        <Status id="shield-offer-status" text={words} quiet />
-        <Button id="shield-offer-on" size="sm" variant="primary" disabled={busy} onClick={() => void turnOn()}>
-          turn on passkey unlock
-        </Button>
-      </span>
-      <Button id="shield-offer-later" size="sm" onClick={onDone}>
-        not now
-      </Button>
-      {nope && <PasskeyUnsupported id="shield-passkey-unsupported" onClose={() => setNope(false)} />}
-    </>
   );
 }
 
@@ -250,31 +207,38 @@ function Locked({ lost, short }: { lost: string; short: string }) {
 function Ready({ support }: { support: PrfSupport | null }) {
   const busy = useAtomValue(shieldBusyAtom);
   const error = useAtomValue(shieldErrorAtom);
-  const storage = useAtomValue(shieldStorageAtom);
-  const kid = useAtomValue(shieldMeAtom)?.key?.kid ?? '';
   const unfurl = !!useAtomValue(shieldConfigAtom)?.enabled.unfurl;
   const unlockOn = useAtomValue(shieldUnlockOnAtom);
   const passkeysOn = useAtomValue(shieldPasskeysOnAtom);
   const linkOn = useAtomValue(shieldLinkOnAtom);
   const previews = useAtomValue(shieldPreviewsAtom);
-  const [sure, setSure] = useState<'off' | 'new' | null>(null);
+  const [sure, setSure] = useState(false);
 
   return (
     <div className="relative flex flex-col">
-      {unlockOn && passkeysOn && <Nudge support={support} />}
       <div className={ROW}>
-        <p id="shield-on" className="flex flex-wrap items-baseline gap-1.5 text-sm font-semibold">
-          <span className="text-increase">on · this device</span>
-          <span className="font-mono text-xs text-textTertiary">{kid.slice(0, 8)}</span>
-          {storage === 'basic' && <span className="text-xs text-textTertiary">basic key storage</span>}
+        <p id="shield-on" className="flex min-w-0 items-center gap-2.5 text-sm font-semibold">
+          <RiShieldLine aria-hidden size={18} className="shrink-0 text-increase" />
+          <span className="text-increase">private dms on</span>
         </p>
         {!SHIELD_REMEMBER && (
           <Button id="shield-lock" size="sm" disabled={busy} onClick={() => void lockShield()}>
-            lock this device
+            ask for passkey now
           </Button>
         )}
       </div>
-      {SHIELD_REMEMBER && <RememberRow busy={busy} />}
+      {SHIELD_REMEMBER && <RememberRow />}
+      {SHIELD_REMEMBER && (
+        <div className={ROW}>
+          <span className={LABEL}>
+            <RiLockLine aria-hidden size={18} className={ICON} />
+            <span>passkey</span>
+          </span>
+          <Button id="shield-lock" size="sm" disabled={busy} onClick={() => void lockShield()}>
+            ask for passkey now
+          </Button>
+        </div>
+      )}
       {unfurl && (
         <div className={ROW}>
           <label htmlFor="shield-previews" className="text-sm font-semibold text-textPrimary">
@@ -289,35 +253,16 @@ function Ready({ support }: { support: PrfSupport | null }) {
           <LinkGiver />
         </Suspense>
       )}
-      {unlockOn && <LinkToggle />}
       <div className={ROW}>
-        <span className="text-sm font-semibold text-textPrimary">{unlockOn ? 'recovery kit' : 'your 12 words'}</span>
-        <span className="flex flex-wrap gap-1.5">
-          <Button id="shield-new" size="sm" variant="outline" onClick={() => setSure('new')}>
-            {unlockOn ? 'make a new kit' : 'new words'}
-          </Button>
-          <Button id="shield-off" size="sm" variant="outline-danger" onClick={() => setSure('off')}>
-            turn off
-          </Button>
+        <span className={LABEL}>
+          <RiKey2Line aria-hidden size={18} className={ICON} />
+          <span>secret phrase</span>
         </span>
+        <Button id="shield-new" size="sm" variant="outline" onClick={() => setSure(true)}>
+          new
+        </Button>
       </div>
-      {sure === 'new' && <ResetDialog onClose={() => setSure(null)} />}
-      {sure === 'off' && (
-        <ConfirmDialog
-          id="shield-off-confirm"
-          title="turn off private messages"
-          heroIcon={RiShieldLine}
-          heroDanger
-          closable
-          message="old messages stay locked forever"
-          yes="turn off"
-          no="keep"
-          stayOpen
-          busy={busy}
-          onYes={() => void turnOffShield().then(() => setSure(null))}
-          onNo={() => setSure(null)}
-        />
-      )}
+      {sure && <ResetDialog onClose={() => setSure(false)} />}
       <p id="shield-status" aria-live="polite" className="sr-only">
         {error}
       </p>
@@ -326,90 +271,17 @@ function Ready({ support }: { support: PrfSupport | null }) {
   );
 }
 
-function RememberRow({ busy }: { busy: boolean }) {
+function RememberRow() {
   const on = useAtomValue(shieldRememberAtom);
   return (
-    <div className="relative flex flex-col gap-1 py-1.5">
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5">
-        <span className="flex items-center gap-2">
-          <Switch id="shield-remember-toggle" checked={on} label={REMEMBER_LABEL} onChange={(next) => void setShieldRemember(next)} />
-          <label htmlFor="shield-remember-toggle" className="text-sm font-semibold text-textPrimary">
-            {REMEMBER_LABEL}
-          </label>
-        </span>
-        <Button id="shield-lock" size="sm" disabled={busy} onClick={() => void lockShield()}>
-          lock now
-        </Button>
-      </div>
-      <p id="shield-remember-hint" className="text-xs text-textTertiary">
-        {REMEMBER_WARNING}
-      </p>
-    </div>
-  );
-}
-
-function LinkToggle() {
-  const on = useAtomValue(shieldCanLinkAtom);
-  return (
     <div className={ROW}>
-      <label htmlFor="shield-can-link" className="text-sm font-semibold text-textPrimary">
-        this device can link phones
-      </label>
-      <Checkbox id="shield-can-link" checked={on} onChange={(e) => void setLinkPhones(e.target.checked)} />
-    </div>
-  );
-}
-
-function Nudge({ support }: { support: PrfSupport | null }) {
-  const passkeys = useAtomValue(shieldPasskeysAtom);
-  const busy = useAtomValue(shieldBusyAtom);
-  const [linked, setLinked] = useState(false);
-  const [gone, setGone] = useState(() => !nudgeDue());
-  const [said, setSaid] = useState<PasskeyUnlock | null>(null);
-  const [nope, setNope] = useState(false);
-
-  useEffect(() => {
-    let live = true;
-    void hasLinkCopy().then((has) => live && setLinked(has));
-    return () => {
-      live = false;
-    };
-  }, [passkeys]);
-
-  if (gone || support !== 'maybe' || passkeys === null || passkeys.length > 0 || !linked) return null;
-  return (
-    <div id="shield-nudge" className="relative mb-2 flex flex-col gap-2 rounded-card border border-primaryStroke bg-backgroundTertiary/40 p-3">
-      <p className="text-sm font-semibold text-textPrimary">skip the words next time</p>
-      <div className="flex flex-wrap gap-1.5">
-        <Button
-          id="shield-nudge-on"
-          size="sm"
-          variant="primary"
-          disabled={busy}
-          onClick={() => {
-            setSaid(null);
-            void addShieldPasskey().then((result) => {
-              if (result === 'unsupported') setNope(true);
-              else setSaid(result);
-              if (result === 'ok') setGone(true);
-            });
-          }}
-        >
-          turn on passkey unlock
-        </Button>
-        <Button
-          id="shield-nudge-later"
-          size="sm"
-          onClick={() => {
-            dismissNudge();
-            setGone(true);
-          }}
-        >
-          not now
-        </Button>
-      </div>
-      <Status id="shield-nudge-status" text={passkeyWords(said)} quiet />
-      {nope && <PasskeyUnsupported id="shield-passkey-unsupported" onClose={() => setNope(false)} />}
+      <span className={LABEL}>
+        <RiRefreshLine aria-hidden size={18} className={ICON} />
+        <label htmlFor="shield-remember-toggle">
+          {REMEMBER_LABEL}
+        </label>
+      </span>
+      <Switch id="shield-remember-toggle" checked={on} label={REMEMBER_LABEL} onChange={(next) => void setShieldRemember(next)} />
     </div>
   );
 }
@@ -424,9 +296,12 @@ function Passkeys({ support }: { support: PrfSupport | null }) {
   const list = passkeys ?? [];
 
   return (
-    <div id="shield-passkeys" className="relative flex flex-col gap-1.5 py-1.5">
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5">
-        <span className="text-sm font-semibold text-textPrimary">passkeys</span>
+    <div id="shield-passkeys" className="relative flex flex-col gap-1.5 py-1">
+      <div className={ROW}>
+        <span className={LABEL}>
+          <RiFingerprintLine aria-hidden size={18} className={ICON} />
+          <span>fingerprint or face</span>
+        </span>
         <Button
           id="shield-passkey-add"
           size="sm"
@@ -442,12 +317,11 @@ function Passkeys({ support }: { support: PrfSupport | null }) {
               });
           }}
         >
-          add a passkey
+          set up
         </Button>
       </div>
-      {list.length === 0 && <p className={cn('text-sm text-textTertiary', passkeys === null && 'invisible')}>no passkeys yet</p>}
       {list.length > 0 && (
-        <ul className="flex flex-col gap-1.5">
+        <ul className="flex flex-col gap-1.5 pl-[1.75rem]">
           {list.map((p) => (
             <PasskeyRow key={p.cred_hash} passkey={p} last={list.length === 1} />
           ))}
@@ -524,7 +398,7 @@ function PasskeyRow({ passkey, last }: { passkey: ShieldPasskey; last: boolean }
           heroIcon={RiKey2Line}
           heroDanger
           closable
-          message={last ? "you'll still have this device and your kit" : 'also delete it in your password manager'}
+          message={last ? "you'll still have this browser and your secret phrase" : 'also delete it in your password manager'}
           yes="remove"
           no="keep"
           stayOpen

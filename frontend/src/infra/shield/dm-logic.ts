@@ -3,7 +3,7 @@ export type DmNotice = 'shield_on' | 'shield_off' | 'shield_nudge';
 
 export const PLACEHOLDER: Record<Exclude<SealedState, 'ok'>, string> = {
   pending: '🔒 decrypting…',
-  locked: '🔒 enter your 12 words to read',
+  locked: '🔒 enter your secret phrase to read',
   bad: "🔒 couldn't verify this message",
   update: '🔒 update the app to read this',
   nokey: '🔒 sent for an older key'
