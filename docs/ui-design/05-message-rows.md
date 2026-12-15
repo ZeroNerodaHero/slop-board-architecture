@@ -4,7 +4,7 @@ A post, a chat line, a thread in the side list, and the box you reply in are the
 
 The pictures of rows are the real components (the api was down, so live rooms had no history). Shell shots are the empty pages. `05-home-phone.png`, `05-groups.png`, `05-watch.png` and `05-group-room.png` were taken after a theme write and can show yotsuba; the row shots named below are dark except the yotsuba one.
 
-Gates, before the points. A 0 on criterion 9, 17, 18 or 19 rejects the commit, and the weights put that total at 89 even if every other point lands. Any occurrence of the removed post-signature feature in a boards commit rejects it. A total under 90 does not land.
+Gates, before the points. A 0 on criterion 5, 8, 16, 17 or 18 rejects the commit, and the weights put that total at 89 even if every other point lands. Any occurrence of the removed post-signature feature in a boards commit rejects it. A total under 90 does not land.
 
 ## how a row is built
 
@@ -83,14 +83,15 @@ Delete the board expand: `PostImageView`, `imageBox`, and the expanded map. Do n
 1. The page frame stays the room frame. The log is `ChatLog` or the same `bare` list with `rowTopPad`.
 2. Each post is `ChatLineShape`. The opening post is the first line of a run. Replies group with `placeOf` when the speaker and the five minutes say so.
 3. Pictures are `ChatImages`. The click opens the thread-wide `MediaView`.
-4. A quote of another post is `ReplyQuote` plus the reply strip. The field stays the words the person typed.
+4. A poster is a face and a name. A signed-in poster is their account. Anyone else is a `BuryMark` seeded for that poster, and the seed is not drawn. Reply uses `replyAtom` and `ReplyQuote`. The field stays the words the person typed.
 5. A closed thread is a system row in the reserved line style (`NoticeLine`), one short line, not a card.
 6. The dock is the chat footer. It is on screen from the first paint. It does not grow a second card when you attach something.
 7. The side list is `ROW_H` rows. The header is `Head`.
 
 ## what fails
 
-- A post as a `rounded-card` with its own header, a code-font name, a `(you)` word, and a `#id` button.
+- A hex id where a name should be, a `#id` quote button, or a quote marker typed into the field. `05-hex-userid.png`, `05-quote-button.png`, `05-quote-marker.png`.
+- A post as a `rounded-card` with its own header, a code-font name, and a `(you)` word.
 - An image that grows in place, a zoom cursor, an expand icon, or a size badge. `05-post-image-inline.png`.
 - A viewer that is not `MediaView`, or arrows that only walk one post.
 - A reply box that is a `textarea` card, an image button beside the field, a word button `reply`, a filename, a pixel size, or a swap control.
@@ -102,49 +103,70 @@ Delete the board expand: `PostImageView`, `imageBox`, and the expanded map. Do n
 - A shadow, a native select, a browser focus ring, a hardcoded window z-index, an explainer sentence, a toast, a line that appears under a control and pushes the dock.
 - `ChatNotice` on a chat line. `PresenceSquare` on a message row. `GroupMod` `LogLine` as a post.
 
+## posters and replies
+
+The board keeps the feeling of a board. The 2000s imageboard chrome goes. A poster is a person, and a reply is a group-chat reply.
+
+Signed-in posters use the account. The face is `Face` (`name`, `avatar`) at `FACE_SIZE`. The name uses the speaker colours in `Speaker` (`ChatPanel.tsx`): streamer `text-increase`, verified `text-primaryBlue` or the role tint, otherwise `text-decrease`. `OAuthMark`, `Badge`, and `LiveMark` sit on that name. Hover opens `PersonCard` (`frontend/src/shared-components/PersonCard.tsx`, the follow action and the same card group chat uses). Click uses `openProfilePopup` through `useSpeakerPress` / `ProfileLink`.
+
+A poster with no account gets `BuryMark` from `frontend/src/shared-components/bury-wall.ts`, the same paint `GroupMark` uses: `buryMarkPal(seed)` and `buryPixels`, `seed` stable for that poster. The seed is not drawn. No hex id, no `font-code` anon, no raw id in the row. `05-hex-userid.png`.
+
+There is no post number in the UI. No `#50029`, no tooltip that says quote on a number. `05-quote-button.png`.
+
+Actions are `LineActions`, same component, same place, same `BAR_BUTTON`s. Reply is the reply button and calls `room.setReply` (`replyAtom`). The more menu is `LineMenuItem`s and includes `report post`. Later mod actions are more items in that menu. A custom toolbar scores 0.
+
+The dock shows `#chat-replying`: `replying to`, the speaker, and the `sr-only` text from `quoteWords` of the whole post. Escape and the cancel control call `setReply(null)`.
+
+The sent reply renders `ReplyQuote` above the text. Click runs `onJump` to the original. The post stores `reply_to` as an id. The body has no quote marker. Delete the `>>` splitter in `PostBody`, the inserter in `ReplyComposer` (`compose.tsx` around the `quoteRef`), and any backlink list or hover preview of those markers. `05-quote-marker.png`.
+
 ## rubric
 
-100 points, 19 criteria. Daily use, restraint, refinement, and whether Billy would use it are 26. A 0 on 9, 17, 18 or 19 rejects the commit.
+100 points, 18 criteria. Daily use, restraint, refinement, and whether Billy would use it are 26. A 0 on 5, 8, 16, 17 or 18 rejects the commit.
 
 | # | criterion | pts |
 | --- | --- | --- |
-| 1 | one row primitive | 4 |
-| 2 | three chat styles | 3 |
+| 1 | one row primitive | 3 |
+| 2 | three chat styles | 2 |
 | 3 | shape tokens | 2 |
-| 4 | face size and place | 2 |
-| 5 | name row | 4 |
-| 6 | grouping | 2 |
-| 7 | quotes | 2 |
-| 8 | reactions and hover bar | 3 |
-| 9 | post image opens MediaView | 11 |
-| 10 | system rows | 2 |
-| 11 | tokens, type, copy, no shadow | 3 |
-| 12 | layout stays put | 3 |
-| 13 | daily use | 10 |
-| 14 | restraint | 7 |
-| 15 | refinement | 5 |
-| 16 | would Billy use this | 4 |
-| 17 | thread list matches the sidebar | 11 |
-| 18 | reply dock is the chat composer | 11 |
-| 19 | attachments are thumbs, voice, many | 11 |
+| 4 | face size and place | 1 |
+| 5 | posters are people, replies are group replies | 11 |
+| 6 | grouping | 1 |
+| 7 | reactions | 2 |
+| 8 | post image opens MediaView | 11 |
+| 9 | system rows | 2 |
+| 10 | tokens, type, copy, no shadow | 3 |
+| 11 | layout stays put | 3 |
+| 12 | daily use | 10 |
+| 13 | restraint | 7 |
+| 14 | refinement | 5 |
+| 15 | would Billy use this | 4 |
+| 16 | thread list matches the sidebar | 11 |
+| 17 | reply dock is the chat composer | 11 |
+| 18 | attachments are thumbs, voice, many | 11 |
 
-**1. one row primitive (4).** Every post is `ChatLineShape` (or `DmRow` / `ChatRow`, which render it). A hand-rolled `<li>` card scores 0.
+**1. one row primitive (3).** Every post is `ChatLineShape` (or `DmRow` / `ChatRow`, which render it). A hand-rolled `<li>` card scores 0.
 
-**2. three chat styles (3).** The row follows `chatStyleAtom`: bubbles, blocks, and log, including mine on the right in bubbles and the you pill only outside bubbles. A single hardcoded card scores 0.
+**2. three chat styles (2).** The row follows `chatStyleAtom`: bubbles, blocks, and log, including mine on the right in bubbles and the you pill only outside bubbles. A single hardcoded card scores 0.
 
 **3. shape tokens (2).** Radii are `rounded-control`, `rounded-card`, `rounded-panel`, `rounded-bubble`, `rounded-avatar`. Block is square, soft is 6px, bubble uses the bubble tokens. A fixed px radius on a highlight scores 0.
 
-**4. face size and place (2).** Faces use `FACE_SIZE` and `faceShown`. A missing face, or a face on every bubble including yours, scores 0.
+**4. face size and place (1).** Faces use `FACE_SIZE` and `faceShown`. A missing face, or a face on every bubble including yours, scores 0. Who the face is belongs to criterion 5.
 
-**5. name row (4).** Streamer, verified, anon, oauth, badge, and live mark follow the colours and components above. Time is `clock` plus the stamp tooltip. The you pill matches the rule. A code-font anon, a `(you)` word, or the removed post-signature feature on the name scores 0.
+**5. posters are people, replies are group replies (11). Hard: any miss scores 0 and rejects the commit.** All of these are true:
 
-**6. grouping (2).** `placeOf` / `samePrev` / `rowTopPad`. Every post painted as a full separated card scores 0.
+- A signed-in poster is `Face` plus the account name. Anyone else is `BuryMark` (`buryMarkPal` / `buryPixels`), seeded per poster, in the `FACE_SIZE` slot. The seed is not drawn.
+- No hex id and no other raw id is visible on the post.
+- Tap and hover use `PersonCard` and `openProfilePopup`, the same path as `Speaker` / `SpeakerFace`. No new card.
+- Actions are `LineActions`: the reply button and a more menu that includes `report post`. Later mod actions are items in that menu.
+- No post number is shown. No `#id` button, no quote tooltip on a number.
+- Reply sets `replyAtom`. The dock shows `#chat-replying` for the whole post. Escape clears it.
+- The sent reply is `ReplyQuote` with `onJump`. The stored link is `reply_to`. The body has no quote marker, no backlink list, and no hover preview of one.
 
-**7. quotes (2).** `ReplyQuote` in the row and the `#chat-replying` strip on the dock. A quote marker inserted into the field scores 0.
+**6. grouping (1).** `placeOf` / `samePrev` / `rowTopPad`. Every post painted as a full separated card scores 0.
 
-**8. reactions and hover bar (3).** `ReactionChips` and `LineActions` with `BAR_BUTTON`. No bar, or a bar that is a new control set, scores 0.
+**7. reactions (2).** `ReactionChips` on the row, from the react control in `LineActions`. A missing chip row scores 0. The menu itself is criterion 5.
 
-**9. post image opens MediaView (11). Hard: any miss scores 0 and rejects the commit.** All of these are true:
+**8. post image opens MediaView (11). Hard: any miss scores 0 and rejects the commit.** All of these are true:
 
 - The click renders `MediaView` from `shared-components/MediaView.tsx`. No other lightbox, no extra `<dialog>` viewer, no inline grow.
 - `items` is every image in the thread, post order. Each has `sender` so `#chat-media-sender` shows face, name, and `clock`.
@@ -154,21 +176,21 @@ Delete the board expand: `PostImageView`, `imageBox`, and the expanded map. Do n
 - The thumb has no size text and no expand or collapse icon.
 - `PostImageView` and `imageBox` are gone.
 
-**10. system rows (2).** Closed, missed, shield, and similar lines use the notice/call/shield row, one line, in space that already exists. A centered card scores 0.
+**9. system rows (2).** Closed, missed, shield, and similar lines use the notice/call/shield row, one line, in space that already exists. A centered card scores 0.
 
-**11. tokens, type, copy, no shadow (3).** Geist, the colour tokens, no `box-shadow`, no native select, no hardcoded window z-index, copy at 8 words or fewer, lowercase, no explainer. One hardcoded `hsl`, `bg-black/75`, or `z-[60]` on a board surface scores 0.
+**10. tokens, type, copy, no shadow (3).** Geist, the colour tokens, no `box-shadow`, no native select, no hardcoded window z-index, copy at 8 words or fewer, lowercase, no explainer. One hardcoded `hsl`, `bg-black/75`, or `z-[60]` on a board surface scores 0.
 
-**12. layout stays put (3).** Nothing added after first paint pushes another row or the dock. Errors are the slot flash or a modal. The picture box is reserved. A pop-in attachment row or a growing picture scores 0.
+**11. layout stays put (3).** Nothing added after first paint pushes another row or the dock. Errors are the slot flash or a modal. The picture box is reserved. A pop-in attachment row or a growing picture scores 0.
 
-**13. daily use (10).** Reading a long thread, replying, quoting, flipping images, and jumping threads is the chat path: the dock is already there, Enter sends, a picture opens the viewer, the side list is a slim row. A dead click, an extra modal, or a hunt for the reply box costs points. 0 if a normal reply takes a different composer than group chat.
+**12. daily use (10).** Reading a long thread, replying, quoting, flipping images, and jumping threads is the chat path: the dock is already there, Enter sends, a picture opens the viewer, the side list is a slim row. A dead click, an extra modal, or a hunt for the reply box costs points. 0 if a normal reply takes a different composer than group chat.
 
-**14. restraint (7).** The page adds no control group chat does not have. A second composer, a file row, a secret field, a loupe, or a size badge costs points. 0 if the boards UI invents a control and also keeps the chat one.
+**13. restraint (7).** The page adds no control group chat does not have. A second composer, a file row, a secret field, a loupe, or a size badge costs points. 0 if the boards UI invents a control and also keeps the chat one.
 
-**15. refinement (5).** Type, spacing, and alignment match the cited classes (`text-sm`, `ROW_H`, `COMPOSER_SLOT`, `BAR_BUTTON`). Rough but token-correct work scores 2. A form that only looks boxed scores 0.
+**14. refinement (5).** Type, spacing, and alignment match the cited classes (`text-sm`, `ROW_H`, `COMPOSER_SLOT`, `BAR_BUTTON`). Rough but token-correct work scores 2. A form that only looks boxed scores 0.
 
-**16. would Billy use this (4).** 4 if he would read and reply here the way he uses group chat. 0 if the thread is a card stack, the reply box is a form, or the pictures grow in place. He said that UI is lazy and he would rather build a thinner one.
+**15. would Billy use this (4).** 4 if he would read and reply here the way he uses group chat. 0 if the thread is a card stack, the reply box is a form, or the pictures grow in place. He said that UI is lazy and he would rather build a thinner one.
 
-**17. thread list matches the sidebar (11). Hard: any miss scores 0 and rejects the commit.** All of these are true:
+**16. thread list matches the sidebar (11). Hard: any miss scores 0 and rejects the commit.** All of these are true:
 
 - Row height is `ROW_H`. Thumb is `RAIL_FACE` (`h-8 w-8`, phone `h-10 w-10`).
 - Subject is one truncated `text-sm font-semibold` line.
@@ -176,9 +198,9 @@ Delete the board expand: `PostImageView`, `imageBox`, and the expanded map. Do n
 - Hover is `border-transparent` / `hover:border-primaryStroke` / `rounded-control`. Current is `bg-primaryStroke/40`.
 - Header is `Head`: 16px, `text-xs uppercase tracking-wider`, count inline with the label.
 
-**18. reply dock is the chat composer (11). Hard: any miss scores 0 and rejects the commit.** The reply composer and the new-thread composer are `ComposerSlot` + `ChatTextBox` + `AttachMenu`. The only lead button is `+`. Send is the up arrow. Enter sends. Placeholder is `comment`. The dock does not push the thread. The removed post-signature feature is absent. A `textarea` card, an image button on the dock, or a `reply` word button scores 0.
+**17. reply dock is the chat composer (11). Hard: any miss scores 0 and rejects the commit.** The reply composer and the new-thread composer are `ComposerSlot` + `ChatTextBox` + `AttachMenu`. The only lead button is `+`. Send is the up arrow. Enter sends. Placeholder is `comment`. The dock does not push the thread. The removed post-signature feature is absent. A `textarea` card, an image button on the dock, or a `reply` word button scores 0.
 
-**19. attachments are thumbs, voice, many (11). Hard: any miss scores 0 and rejects the commit.** All of these are true:
+**18. attachments are thumbs, voice, many (11). Hard: any miss scores 0 and rejects the commit.** All of these are true:
 
 - Images use `ImageView` tiles, up to 10, thumbnail only.
 - No filename, no pixel size, no caption beside the thumb.
