@@ -1,6 +1,15 @@
-import { RiCameraLine, RiCheckboxBlankCircleLine, RiEyeOffLine, RiIndeterminateCircleLine, RiLiveLine, RiTimeLine, RiUserSmileLine } from '@remixicon/react';
+import {
+  RiCloseLine,
+  RiCameraLine,
+  RiCheckboxBlankCircleLine,
+  RiEyeOffLine,
+  RiIndeterminateCircleLine,
+  RiLiveLine,
+  RiTimeLine,
+  RiUserSmileLine
+} from '@remixicon/react';
 import { useAtomValue } from 'jotai';
-import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react';
+import { type FormEvent, type ReactNode, type Ref, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 
 import {
@@ -176,6 +185,124 @@ function Rename({ me }: { me: string }) {
 }
 
 const MAX_BIO_CHARS = 200;
+
+function fitBubble(el: HTMLTextAreaElement | null) {
+  if (!el) return;
+  el.style.height = 'auto';
+  el.style.height = `${el.scrollHeight}px`;
+}
+
+function StatusBubble({
+  name,
+  avatar,
+  bio,
+  left,
+  dirty,
+  canEdit,
+  saveRef
+}: {
+  name: string;
+  avatar: number | null;
+  bio: string;
+  left: number;
+  dirty: boolean;
+  canEdit: boolean;
+  saveRef: Ref<HTMLButtonElement>;
+}) {
+  const area = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    fitBubble(area.current);
+  }, [bio]);
+  const hasText = bio.length > 0;
+  function clear() {
+    store.set(profileBioAtom, '');
+    if (store.get(profileBioStatusAtom)) store.set(profileBioStatusAtom, '');
+    area.current?.focus();
+  }
+  return (
+    <div>
+      <div className="flex items-center gap-3.5">
+        <div id="profile-status-face" className="flex shrink-0">
+          <Face name={name} version={avatar} className="h-14 w-14 text-2xl max-md:h-11 max-md:w-11 max-md:text-xl" />
+        </div>
+        <div className="group/bubble relative min-w-0 flex-1">
+          <div
+            className={cn(
+              'flex min-h-14 items-center rounded-control border border-primaryStroke bg-background py-1.5 pl-3.5 pr-1 focus-within:border-primaryBlue bubble:rounded-card',
+              !canEdit && 'opacity-40'
+            )}
+          >
+            <textarea
+              ref={area}
+              id="profile-bio"
+              rows={1}
+              value={bio}
+              onChange={(e) => {
+                store.set(profileBioAtom, e.target.value.replace(/[\r\n]+/g, ' '));
+                if (store.get(profileBioStatusAtom)) store.set(profileBioStatusAtom, '');
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  if (dirty) void saveMyBio();
+                }
+              }}
+              aria-label="status"
+              placeholder="status"
+              maxLength={MAX_BIO_CHARS}
+              disabled={!canEdit}
+              autoComplete="off"
+              aria-describedby="profile-bio-count"
+              className="block min-w-0 flex-1 resize-none overflow-hidden bg-transparent py-1 text-base leading-snug text-textPrimary outline-none placeholder:text-textTertiary max-md:text-[length:max(1rem,16px)]"
+            />
+            <Tooltip content={hasText && canEdit ? 'clear' : null}>
+              <button
+                id="profile-bio-clear"
+                type="button"
+                aria-label="clear"
+                tabIndex={hasText && canEdit ? 0 : -1}
+                aria-hidden={!(hasText && canEdit)}
+                disabled={!canEdit}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={clear}
+                className={cn(
+                  'flex h-8 w-8 shrink-0 items-center justify-center self-center rounded-control text-textSecondary transition-[color,transform] duration-100 hover:text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-primaryBlue active:scale-[0.97] motion-reduce:active:scale-100 max-md:h-11 max-md:w-11',
+                  !(hasText && canEdit) && 'invisible'
+                )}
+              >
+                <RiCloseLine aria-hidden size={16} />
+              </button>
+            </Tooltip>
+          </div>
+          <span
+            aria-hidden
+            className="pointer-events-none absolute -left-[5px] top-1/2 h-2.5 w-2.5 -translate-y-1/2 rotate-45 border-b border-l border-primaryStroke bg-background group-focus-within/bubble:border-primaryBlue"
+          />
+        </div>
+      </div>
+      <div className="mt-2.5 flex items-center justify-between gap-2">
+        <span id="profile-bio-count" className={cn('text-xs tabular-nums text-textTertiary', left < 20 && 'text-decrease')}>
+          {left}
+        </span>
+        <SaveTip>
+          <Button
+            ref={saveRef}
+            id="profile-save-bio"
+            size="sm"
+            variant="outline"
+            disabled={!canEdit}
+            tabIndex={dirty ? 0 : -1}
+            aria-hidden={!dirty}
+            onClick={() => void saveMyBio()}
+            className={cn(!dirty && 'invisible')}
+          >
+            save
+          </Button>
+        </SaveTip>
+      </div>
+    </div>
+  );
+}
 
 const PRESENCE_OPTIONS: readonly { choice: PresenceChoice; label: string; icon: ReactNode }[] = [
   {
@@ -378,34 +505,7 @@ export function ProfileTab() {
       )}
 
       <Block title="status">
-        <div className="flex gap-1.5">
-          <input
-            id="profile-bio"
-            value={bio}
-            onChange={(e) => {
-              store.set(profileBioAtom, e.target.value);
-              if (store.get(profileBioStatusAtom)) store.set(profileBioStatusAtom, '');
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') void saveMyBio();
-            }}
-            aria-label="status"
-            placeholder="status"
-            maxLength={MAX_BIO_CHARS}
-            disabled={!canEdit}
-            autoComplete="off"
-            aria-describedby="profile-bio-count"
-            className={cn(INPUT, 'min-w-0 flex-1')}
-          />
-          <span id="profile-bio-count" className={cn('self-center text-xs tabular-nums text-textTertiary', left < 20 && 'text-decrease')}>
-            {left}
-          </span>
-          <SaveTip>
-            <Button ref={bioRef} id="profile-save-bio" size="sm" variant="outline" disabled={!canEdit} onClick={() => void saveMyBio()}>
-              save
-            </Button>
-          </SaveTip>
-        </div>
+        <StatusBubble name={name} avatar={avatar} bio={bio} left={left} dirty={bioDirty} canEdit={canEdit} saveRef={bioRef} />
         <Status id="profile-bio-status" text={bioStatus} quiet />
       </Block>
     </div>
