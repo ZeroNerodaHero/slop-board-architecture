@@ -1,35 +1,35 @@
 # boards frontend proto
 
-A standalone preview of nodentity as an anonymous board site. It does not write to production.
+A copy of the site frontend. `npm run dev` serves it on port **63891**. `GET /api` is proxied to https://nodentity.xyz. Other methods are refused. Board data is mocked in `src/contracts/`. Blog news is `GET /blog-api/api/posts`.
 
 ## run
 
-```sh
-cd frontend-proto
+```
 npm install
 npm run dev
 ```
 
-The dev server binds **port 63891** with `strictPort`. `npm start` is the same command. `npm run build` typechecks and builds. `npm run preview` serves the build on the same port.
+http://localhost:63891.
 
-## real reads
+The copied app notes below still describe the original frontend tree.
 
-`GET` and `HEAD` under `/api` are proxied to `https://nodentity.xyz`. The preview uses those reads for trending groups, explore, a group, its messages and members, a person, and about blocks.
+`SHOW_DOCS=1` in the **repo root** `.env` serves `docs/tech-docs` at http://localhost:42069/tech-docs. only vite does this.
 
-Any other method is refused by the dev server and by the page itself, before it can leave the machine. Sockets are not opened. Follows, joins, posts, and messages stay in the browser.
+## scripts
 
-If a read needs a login or fails, that part of the page uses mock data. In dev, **mock off / mock on** forces every read onto the mock path.
+- `npm run build` — no-box-shadow and no-native-select checks, `tsc --noEmit`, vite build
+- `npm run lint` — the same two checks, then oxlint
+- `npm run format` / `format:check` — oxfmt
 
-## mocked
+## layout
 
-Boards, threads, posts, the live home feed, anon ids, tripcodes, anon requests, anon chats, news, diary, notifications, and direct messages.
+- `src/router.tsx` — routes and the shell (sidebar, players, modal)
+- `src/app/` — pages: home, live, watch, groups, auth, admin
+- `src/infra/` — api client, events worker, atoms, face/model/scene
+- `src/shared-components/` — ui, including `live/` and `user-modal/`
+- `Caddyfile` — bind-mounted into the `frontend` container; not in the pages image
+- `Dockerfile` — build the pages, then a tiny image that copies them into a volume (`publish-pages.sh`)
 
-The home feed adds a post on a timer. **Pause**, or hover the list, holds new posts in a counter and releases them together.
+## conventions
 
-## contracts
-
-One module per future endpoint lives in `src/contracts/`. Each file names the method and path and exports the typed call the page uses. The in-memory store is `src/mocks/world.ts`, seeded from `src/mocks/seed.ts`. Swap a contract function for a `GET` or a local write when the backend exists. Do not point those writes at production.
-
-## routes
-
-`/live` and `/active` go home. `/watch/:name` and `/about-me/:name` go to `/profile/:name`. `/profile/ghost-mira-4k2x` is the erased-name mock.
+read `.cursor/rules` before changing tsx: no box shadows, text for small actions, a relative parent around `absolute` / `sr-only`, tooltips on icon-only controls, the site `Select` instead of a native `<select>`. hooks will refuse an edit that breaks the first and the last.

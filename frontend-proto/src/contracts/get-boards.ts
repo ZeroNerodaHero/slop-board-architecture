@@ -1,4 +1,4 @@
-import { BOARDS, type Board } from './model'
+import { BOARDS, type Board } from '@/contracts/model'
 
 export interface GetBoardsResponse {
   boards: Board[]

@@ -1,5 +1,5 @@
-import type { FeedItem } from './model'
-import { world } from '@/mocks/world'
+import type { FeedItem } from '@/contracts/model'
+import { boardStore } from '@/app/board/store'
 
 export interface GetFeedResponse {
   posts: FeedItem[]
@@ -10,5 +10,5 @@ export interface GetFeedResponse {
 export const endpoint = 'GET /api/feed'
 
 export function getFeed(): GetFeedResponse {
-  return { posts: world.feed(), paused: world.paused(), queued: world.queued() }
+  return { posts: boardStore.get(), paused: boardStore.paused(), queued: boardStore.queued() }
 }

@@ -1,12 +1,16 @@
-import type { CreateReplyBody, Post } from './model'
-import { world } from '@/mocks/world'
+import type { PostImage } from '@/contracts/model'
+import { boardStore } from '@/app/board/store'
 
-export interface PostReplyResponse {
-  post: Post | null
+export interface PostReplyBody {
+  board: string
+  slug: string
+  text: string
+  image: PostImage | null
 }
 
 export const endpoint = 'POST /api/boards/:board/threads/:slug/posts'
 
-export function postReply(body: CreateReplyBody): PostReplyResponse {
-  return { post: world.createReply(body) }
+export function postReply(body: PostReplyBody): { ok: true } {
+  boardStore.reply(body.board, body.slug, body.text, body.image)
+  return { ok: true }
 }
