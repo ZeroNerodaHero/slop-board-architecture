@@ -198,3 +198,5 @@ Design spec and audit rubric for radii, shapes, pills, cards/tiles/panels, borde
 | 17 | **"Would Billy use this?" test (Billy Follow-up — Core)** | **6** | **Honest Holistic Verdict**: Ignoring politeness and checklist gaming — would Billy actually open this page every day to browse boards and read/reply to threads, or does it feel lazy, sloppy, generic, and vibe-coded compared to hand-building it in 5 hours? Score brutally (`0–1` vibe-coded slop, `2–3` usable but rough/bloated, `4–5` solid daily driver with minor nits, `6` sharp, fast, restrained, unmistakable `main` craft). |
 
 *Billy follow-up weight: Criteria 14–17 = **29 / 100 points** (exceeds the 25-point minimum), plus Criteria 7 (7 pts), 8 (8 pts), 9 (7 pts), 10 (8 pts), and AF-5 enforcing Decisions 01–05.*
+
+*Non-gating note (`experiment-06/07`): flat 1px-divider rows without boxes on the home feed, board list, and thread view are an open visual comparison experiment, **not** a rule or rubric gate. Do not penalize boxed baselines for having boxes or lacking dividers (votes/likes/share/join pills remain rejected as unasked-for clutter under Criteria 13 & 15).*
