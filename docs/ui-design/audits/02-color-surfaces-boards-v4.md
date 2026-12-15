@@ -82,7 +82,7 @@ Delete code before adding. Every fix below names the exact `frontend-proto/src/`
     - `ComposerSlot` (`frontend/src/shared-components/ComposerSlot.tsx`) for zero-shift error messaging.
     - `ChatTextBox` (`frontend/src/shared-components/ChatTextBox.tsx`) with `PILL` / `IN_PILL` / `COMPOSER_SLOT` (`frontend/src/shared-components/input.ts`).
     - `AttachMenu` (`frontend/src/shared-components/AttachMenu.tsx`) `+` button supporting multiple images and voice notes (`VoiceRecorder`).
-    - `AttachViews` (`frontend/src/shared-components/AttachViews.tsx` `AttachTile` 88×88 / 80×80, `bg-backgroundTertiary`): **thumbnails only** — zero filename, zero `{w}×{h}` dimensions, zero replace buttons anywhere (in either reply composer or new-thread modal). Hovering/clicking or dropping onto a thumbnail replaces it (`PicturePick.tsx`, with its `[@media(hover:none)]` corner affordance on phones); top-right `×` removes it (always painted as in `AttachViews.tsx:182-190`).
+    - `AttachViews` (`frontend/src/shared-components/AttachViews.tsx` `AttachTile` 88×88 / 80×80, `bg-backgroundTertiary`): **thumbnails only** — zero filename, zero `{w}×{h}` dimensions, zero replace buttons anywhere (in either reply composer or new-thread modal). The tile is the replace hit area (no visible button, no camera chip). The top-right `×` is hover-only on a pointer that hovers, and painted under `@media (hover: none)`.
 
 ### 5. Replace Inline Image Expand with `main`'s `MediaView` (Decision 04 — HARD)
 
