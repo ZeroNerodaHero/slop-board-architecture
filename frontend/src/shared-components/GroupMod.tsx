@@ -1,4 +1,16 @@
-import { RiAddLine, RiCloseLine, RiForbidLine, RiInformationLine, RiMicLine, RiMicOffLine, RiLogoutBoxRLine, RiTimerLine, RiUserUnfollowLine } from '@remixicon/react';
+import {
+  type RemixiconComponentType,
+  RiAddLine,
+  RiCloseLine,
+  RiDeleteBinLine,
+  RiForbidLine,
+  RiInformationLine,
+  RiMicLine,
+  RiMicOffLine,
+  RiLogoutBoxRLine,
+  RiTimerLine,
+  RiUserUnfollowLine
+} from '@remixicon/react';
 import { atom, useAtomValue } from 'jotai';
 import { type MouseEvent, type PointerEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -158,13 +170,13 @@ export function GroupModHost({ server }: { server: string }) {
   );
 }
 
-const TITLES: Record<ModKind, (name: string) => { title: string; yes: string }> = {
-  delete: () => ({ title: 'delete message?', yes: 'delete' }),
-  kick: (name) => ({ title: `kick ${name}?`, yes: 'kick' }),
+const TITLES: Record<ModKind, (name: string) => { title: string; yes: string; heroIcon?: RemixiconComponentType; heroDanger?: boolean }> = {
+  delete: () => ({ title: 'delete message?', yes: 'delete', heroIcon: RiDeleteBinLine, heroDanger: true }),
+  kick: (name) => ({ title: `kick ${name}?`, yes: 'kick', heroIcon: RiUserUnfollowLine, heroDanger: true }),
   timeout: (name) => ({ title: `timeout ${name}?`, yes: 'timeout' }),
   ban: (name) => ({ title: `ban ${name}?`, yes: 'ban' }),
-  mute: (name) => ({ title: `mute ${name}?`, yes: 'mute' }),
-  disconnect: (name) => ({ title: `disconnect ${name}?`, yes: 'disconnect' })
+  mute: (name) => ({ title: `mute ${name}?`, yes: 'mute', heroIcon: RiMicOffLine }),
+  disconnect: (name) => ({ title: `disconnect ${name}?`, yes: 'disconnect', heroIcon: RiLogoutBoxRLine })
 };
 
 function ModConfirm({ server, ask, onDone }: { server: string; ask: ModAsk; onDone: () => void }) {
@@ -191,6 +203,8 @@ function ModConfirm({ server, ask, onDone }: { server: string; ask: ModAsk; onDo
     <ConfirmDialog
       id={`mod-${ask.kind}`}
       title={words.title}
+      heroIcon={words.heroIcon}
+      heroDanger={words.heroDanger}
       yes={words.yes}
       onYes={() => {
         onDone();

@@ -278,6 +278,8 @@ export function EmotesSection({ server }: { server: string }) {
         <ConfirmDialog
           id="emote-delete-confirm"
           title={`delete :${deleting.name}:?`}
+          heroIcon={RiDeleteBinLine}
+          heroDanger
           message="old lines show :name:, reactions go."
           yes="delete"
           onYes={() => {

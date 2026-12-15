@@ -79,7 +79,8 @@ function LogoutWarning({ kind }: { kind: 'last' | 'note' | 'words' }) {
       <ConfirmDialog
         id="sec-last-device"
         title={words.title}
-        icon={<RiLogoutBoxRLine aria-hidden size={20} />}
+        icon={words.add ? <RiLogoutBoxRLine aria-hidden size={20} /> : undefined}
+        heroIcon={words.add ? undefined : RiLogoutBoxRLine}
         closable
         message={words.add ? undefined : words.message}
         yes={words.yes}
@@ -399,7 +400,7 @@ function LinkedLogins() {
         <ConfirmDialog
           id="sec-unlink-confirm"
           title={`unlink ${providerLabel(sure)}`}
-          icon={<RiLinkUnlinkM aria-hidden size={20} />}
+          heroIcon={RiLinkUnlinkM}
           closable
           yes="unlink"
           no="keep"
@@ -484,7 +485,7 @@ function StreamDestinations() {
         <ConfirmDialog
           id="sec-disconnect-confirm"
           title={`disconnect ${asked.name || DESTINATION_WORDS[asked.platform]}`}
-          icon={<RiLinkUnlinkM aria-hidden size={20} />}
+          heroIcon={RiLinkUnlinkM}
           closable
           yes="disconnect"
           no="keep"

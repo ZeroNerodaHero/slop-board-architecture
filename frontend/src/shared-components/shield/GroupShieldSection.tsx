@@ -1,3 +1,4 @@
+import { RiLockLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import { useState } from 'react';
 
@@ -88,6 +89,7 @@ export function GroupShieldSection({ server, room }: { server: string; room: Gro
         <ConfirmDialog
           id="group-shield-confirm"
           title="make this group private?"
+          heroIcon={RiLockLine}
           message="it can't go public again."
           yes="next"
           no="cancel"

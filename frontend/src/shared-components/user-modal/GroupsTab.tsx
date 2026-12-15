@@ -1,4 +1,4 @@
-import { RiArrowRightLine, RiCloseLine, RiGroupLine } from '@remixicon/react';
+import { RiArrowRightLine, RiCloseLine, RiGroupLine, RiLogoutBoxRLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -175,6 +175,8 @@ function GroupPick({ group, server, busy, mobile }: { group: Group; server: Serv
         <ConfirmDialog
           id={`group-leave-${group.name}-confirm`}
           title={`leave ${words.title}?`}
+          heroIcon={RiLogoutBoxRLine}
+          heroDanger={group.members <= 1}
           message={group.members <= 1 ? "you're the last one: it gets deleted." : 'your badge goes. rejoin from its page.'}
           yes={group.members <= 1 ? 'yes, leave and delete' : 'yes, leave'}
           onYes={() => {

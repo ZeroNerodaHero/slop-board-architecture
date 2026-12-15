@@ -1,3 +1,4 @@
+import type { RemixiconComponentType } from '@remixicon/react';
 import type { Atom } from 'jotai';
 import {
   type CSSProperties,
@@ -135,7 +136,7 @@ interface CornerPlayerProps {
   chat: CornerChat;
   closeLabel: string;
   onClose: () => void;
-  closeConfirm?: { title: string; message: string; yes: string };
+  closeConfirm?: { title: string; message: string; yes: string; heroIcon?: RemixiconComponentType };
   center?: ReactNode;
   scene?: {
     layers: readonly Layer[];
@@ -382,6 +383,7 @@ export function CornerPlayer({
       id={`${prefix}-confirm`}
       title={closeConfirm.title}
       message={closeConfirm.message}
+      heroIcon={closeConfirm.heroIcon}
       yes={closeConfirm.yes}
       onYes={() => {
         setAsking(false);

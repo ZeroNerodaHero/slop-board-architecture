@@ -135,7 +135,7 @@ test('remove all blocks lives in the toolbar and asks first', () => {
   assert.ok(ed.indexOf('id="about-remove-all"') < ed.indexOf('id="about-undo"'));
   assert.match(
     ed,
-    /\{wiping && \(\s*<ConfirmDialog\s*id="about-remove-all-confirm"\s*title="remove all blocks\?"\s*yes="remove all"\s*no="cancel"\s*onYes=\{\(\) => \{\s*setWiping\(false\);\s*removeAll\(\);/
+    /\{wiping && \(\s*<ConfirmDialog\s*id="about-remove-all-confirm"\s*title="remove all blocks\?"\s*heroIcon=\{RiDeleteBinLine\}\s*heroDanger\s*yes="remove all"\s*no="cancel"\s*onYes=\{\(\) => \{\s*setWiping\(false\);\s*removeAll\(\);/
   );
   const settings = src('shared-components/about/AboutSettings.tsx');
   assert.doesNotMatch(settings, />\s*reset\s*<\/h3>|about-remove-all|remove all|onRemoveAll|ConfirmDialog|setAsking/);
