@@ -9,7 +9,7 @@ import {
   RiUserSmileLine
 } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
-import { type FormEvent, type ReactNode, type Ref, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type FormEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 
 import {
@@ -40,6 +40,7 @@ import {
   profileBioAtom,
   profileBioDirtyAtom,
   profileBioStatusAtom,
+  profileForAtom,
   saveMyBio,
   whyNotEditAtom
 } from '@/infra/atoms/profile-atoms';
@@ -185,121 +186,111 @@ function Rename({ me }: { me: string }) {
 }
 
 const MAX_BIO_CHARS = 200;
+const COUNTER_FROM = 100;
+const SAVE_DELAY_MS = 800;
+const BUBBLE_LINE = 22;
 
-function fitBubble(el: HTMLTextAreaElement | null) {
-  if (!el) return;
+function fitBubble(el: HTMLTextAreaElement) {
   el.style.height = 'auto';
-  el.style.height = `${el.scrollHeight}px`;
+  el.style.height = `${Math.min(BUBBLE_LINE * 2, Math.max(BUBBLE_LINE, el.scrollHeight))}px`;
 }
 
-function StatusBubble({
-  name,
-  avatar,
-  bio,
-  left,
-  dirty,
-  canEdit,
-  saveRef
-}: {
-  name: string;
-  avatar: number | null;
-  bio: string;
-  left: number;
-  dirty: boolean;
-  canEdit: boolean;
-  saveRef: Ref<HTMLButtonElement>;
-}) {
+function StatusBubble({ bio, canEdit }: { bio: string; canEdit: boolean }) {
   const area = useRef<HTMLTextAreaElement>(null);
+  const timer = useRef<number | undefined>(undefined);
+  const failed = useRef<string | null>(null);
+  const used = chars(bio.trim());
+  const left = MAX_BIO_CHARS - used;
+  const live = bio.length > 0 && canEdit;
+
   useLayoutEffect(() => {
-    fitBubble(area.current);
+    if (area.current) fitBubble(area.current);
   }, [bio]);
-  const hasText = bio.length > 0;
-  function clear() {
-    store.set(profileBioAtom, '');
-    if (store.get(profileBioStatusAtom)) store.set(profileBioStatusAtom, '');
-    area.current?.focus();
+
+  useEffect(() => {
+    const el = area.current;
+    const box = el?.parentElement;
+    if (!el || !box) return;
+    const watch = new ResizeObserver(() => fitBubble(el));
+    watch.observe(box);
+    return () => watch.disconnect();
+  }, []);
+
+  async function flush() {
+    window.clearTimeout(timer.current);
+    timer.current = undefined;
+    const typed = store.get(profileBioAtom).trim();
+    if (!store.get(canEditProfileAtom) || !store.get(profileBioDirtyAtom) || typed === failed.current) return;
+    await saveMyBio();
+    failed.current = store.get(profileBioStatusAtom) ? typed : null;
   }
+
+  useEffect(
+    () => () => {
+      if (timer.current !== undefined && store.get(profileForAtom) === store.get(myNameAtom)) void flush();
+    },
+    []
+  );
+
+  function change(value: string) {
+    store.set(profileBioAtom, value.replace(/[\r\n]+/g, ' '));
+    if (store.get(profileBioStatusAtom)) store.set(profileBioStatusAtom, '');
+    failed.current = null;
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => void flush(), SAVE_DELAY_MS);
+  }
+
   return (
-    <div>
-      <div className="flex items-center gap-3.5">
-        <div id="profile-status-face" className="flex shrink-0">
-          <Face name={name} version={avatar} className="h-14 w-14 text-2xl max-md:h-11 max-md:w-11 max-md:text-xl" />
-        </div>
-        <div className="group/bubble relative min-w-0 flex-1">
-          <div
-            className={cn(
-              'flex min-h-14 items-center rounded-control border border-primaryStroke bg-background py-1.5 pl-3.5 pr-1 focus-within:border-primaryBlue bubble:rounded-card',
-              !canEdit && 'opacity-40'
-            )}
-          >
-            <textarea
-              ref={area}
-              id="profile-bio"
-              rows={1}
-              value={bio}
-              onChange={(e) => {
-                store.set(profileBioAtom, e.target.value.replace(/[\r\n]+/g, ' '));
-                if (store.get(profileBioStatusAtom)) store.set(profileBioStatusAtom, '');
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  if (dirty) void saveMyBio();
-                }
-              }}
-              aria-label="status"
-              placeholder="status"
-              maxLength={MAX_BIO_CHARS}
-              disabled={!canEdit}
-              autoComplete="off"
-              aria-describedby="profile-bio-count"
-              className="block min-w-0 flex-1 resize-none overflow-hidden bg-transparent py-1 text-base leading-snug text-textPrimary outline-none placeholder:text-textTertiary max-md:text-[length:max(1rem,16px)]"
-            />
-            <Tooltip content={hasText && canEdit ? 'clear' : null}>
-              <button
-                id="profile-bio-clear"
-                type="button"
-                aria-label="clear"
-                tabIndex={hasText && canEdit ? 0 : -1}
-                aria-hidden={!(hasText && canEdit)}
-                disabled={!canEdit}
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={clear}
-                className={cn(
-                  'flex h-8 w-8 shrink-0 items-center justify-center self-center rounded-control text-textSecondary transition-[color,transform] duration-100 hover:text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-primaryBlue active:scale-[0.97] motion-reduce:active:scale-100 max-md:h-11 max-md:w-11',
-                  !(hasText && canEdit) && 'invisible'
-                )}
-              >
-                <RiCloseLine aria-hidden size={16} />
-              </button>
-            </Tooltip>
-          </div>
-          <span
-            aria-hidden
-            className="pointer-events-none absolute -left-[5px] top-1/2 h-2.5 w-2.5 -translate-y-1/2 rotate-45 border-b border-l border-primaryStroke bg-background group-focus-within/bubble:border-primaryBlue"
-          />
-        </div>
-      </div>
-      <div className="mt-2.5 flex items-center justify-between gap-2">
-        <span id="profile-bio-count" className={cn('text-xs tabular-nums text-textTertiary', left < 20 && 'text-decrease')}>
+    <div className="group/bubble relative mt-3.5">
+      <div className="flex h-16 items-center rounded-control border border-primaryStroke bg-background pl-3.5 pr-1 focus-within:border-primaryBlue bubble:rounded-card">
+        <textarea
+          ref={area}
+          id="profile-bio"
+          rows={1}
+          value={bio}
+          onChange={(e) => change(e.target.value)}
+          onBlur={() => void flush()}
+          onKeyDown={(e) => {
+            if (e.key !== 'Enter') return;
+            e.preventDefault();
+            void flush();
+          }}
+          aria-label="status"
+          placeholder="status"
+          maxLength={MAX_BIO_CHARS}
+          disabled={!canEdit}
+          autoComplete="off"
+          aria-describedby="profile-bio-count"
+          className="block min-w-0 flex-1 resize-none overflow-y-auto bg-transparent p-0 text-base leading-[22px] text-textPrimary outline-none [scrollbar-gutter:stable] [scrollbar-width:thin] placeholder:text-textTertiary disabled:cursor-not-allowed max-md:text-[length:max(1rem,16px)]"
+        />
+        <span
+          id="profile-bio-count"
+          className={cn('mr-0.5 w-7 shrink-0 text-right text-xs tabular-nums text-textTertiary', left < 20 && 'text-decrease', used < COUNTER_FROM && 'invisible')}
+        >
           {left}
         </span>
-        <SaveTip>
-          <Button
-            ref={saveRef}
-            id="profile-save-bio"
-            size="sm"
-            variant="outline"
-            disabled={!canEdit}
-            tabIndex={dirty ? 0 : -1}
-            aria-hidden={!dirty}
-            onClick={() => void saveMyBio()}
-            className={cn(!dirty && 'invisible')}
-          >
-            save
-          </Button>
-        </SaveTip>
+        <button
+          id="profile-bio-clear"
+          type="button"
+          aria-label="clear"
+          disabled={!live}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => {
+            change('');
+            area.current?.focus();
+          }}
+          className={cn(
+            'flex h-8 w-8 shrink-0 items-center justify-center rounded-control text-textSecondary transition-[color,transform] duration-100 hover:text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-primaryBlue active:scale-[0.97] motion-reduce:active:scale-100 max-md:h-11 max-md:w-11',
+            !live && 'invisible'
+          )}
+        >
+          <RiCloseLine aria-hidden size={16} />
+        </button>
       </div>
+      <span
+        aria-hidden
+        className="pointer-events-none absolute -top-1.5 left-[23px] h-2.5 w-2.5 rotate-45 border-l border-t border-primaryStroke bg-background group-focus-within/bubble:border-primaryBlue"
+      />
     </div>
   );
 }
@@ -338,8 +329,6 @@ export function ProfileTab() {
   const bioStatus = useAtomValue(profileBioStatusAtom);
   const canEdit = useAtomValue(canEditProfileAtom);
   const whyNot = useAtomValue(whyNotEditAtom);
-  const bioDirty = useAtomValue(profileBioDirtyAtom);
-  const bioRef = useSaveShortcut({ dirty: bioDirty, save: saveMyBio });
   const badges = useAtomValue(myBadgesAtom);
   const choice = useAtomValue(presenceChoiceAtom);
   const presenceNote = useAtomValue(presenceChoiceNoteAtom);
@@ -351,7 +340,6 @@ export function ProfileTab() {
     if (me) void loadGroups();
   }, []);
 
-  const left = MAX_BIO_CHARS - chars(bio.trim());
   const named = isValidName(name);
 
   function commitNick() {
@@ -360,92 +348,96 @@ export function ProfileTab() {
 
   return (
     <div className="divide-y divide-primaryStroke">
-      <section className="flex flex-wrap items-center gap-3 pb-4">
-        {canEdit ? (
-          <button
-            id="profile-avatar-open"
-            type="button"
-            aria-label="change picture"
-            aria-haspopup="dialog"
-            onClick={() => setPicking(true)}
-            className="group/avatar relative flex shrink-0 rounded-avatar transition-transform duration-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue active:scale-[0.97] motion-reduce:active:scale-100"
-          >
-            <Face name={name} version={avatar} className="h-14 w-14 text-2xl" />
-            <span aria-hidden className="absolute inset-0 overflow-hidden rounded-avatar">
-              <span className="absolute inset-0 flex items-center justify-center rounded-avatar bg-black/50 text-white opacity-0 transition-opacity duration-150 group-hover/avatar:opacity-100 group-focus-visible/avatar:opacity-100 group-active/avatar:opacity-100">
-                <RiCameraLine size={12} />
-              </span>
-            </span>
-          </button>
-        ) : (
-          <div className="flex shrink-0">
-            <Face name={name} version={avatar} className="h-14 w-14 text-2xl" />
-          </div>
-        )}
-        {picking && <AvatarDialog name={name} version={avatar} custom={customAvatar} onClose={() => setPicking(false)} />}
-        <div className="min-w-0 flex-1 select-none">
-          <p className="flex items-center gap-1.5 font-semibold leading-tight">
-            <span className={cn('truncate', !name && 'font-normal text-textTertiary')}>{me ?? (nick || 'pick a name')}</span>
-            {me ? (
-              <Tooltip content="logged in: this name is yours">
-                <span role="img" aria-label="logged in" className="shrink-0 text-increase">
-                  ✓
+      <section className="pb-4">
+        <div className="flex flex-wrap items-center gap-3">
+          {canEdit ? (
+            <button
+              id="profile-avatar-open"
+              type="button"
+              aria-label="change picture"
+              aria-haspopup="dialog"
+              onClick={() => setPicking(true)}
+              className="group/avatar relative flex shrink-0 rounded-avatar transition-transform duration-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue active:scale-[0.97] motion-reduce:active:scale-100"
+            >
+              <Face name={name} version={avatar} className="h-14 w-14 text-2xl" />
+              <span aria-hidden className="absolute inset-0 overflow-hidden rounded-avatar">
+                <span className="absolute inset-0 flex items-center justify-center rounded-avatar bg-black/50 text-white opacity-0 transition-opacity duration-150 group-hover/avatar:opacity-100 group-focus-visible/avatar:opacity-100 group-active/avatar:opacity-100">
+                  <RiCameraLine size={12} />
                 </span>
-              </Tooltip>
-            ) : (
-              <span className="shrink-0 rounded-control border border-primaryStroke px-1.5 text-xs font-semibold uppercase leading-5 tracking-wider text-textTertiary">
-                guest
               </span>
-            )}
-            {me && oauthVerified && <OAuthMark id="profile-oauth-verified" size={14} />}
-            {me &&
-              badges.map((group) => {
-                const words = groupWords(group);
-                return (
-                  <Tooltip key={group.name} content={`${words.title}${words.tag ? ` #${words.tag}` : ''}: change it in groups`}>
-                    <button type="button" onClick={() => pickTab('groups')} className="shrink-0">
-                      <Badge group={group} />
-                    </button>
-                  </Tooltip>
-                );
-              })}
-          </p>
-          {named && (
-            <div className="mt-1 flex gap-1.5">
-              <Link
-                id="profile-your-page"
-                to={`/watch/${name}`}
-                onClick={closeUserModal}
-                className="inline-flex h-[22px] items-center gap-1 rounded-control border border-primaryStroke px-1.5 text-xs font-semibold leading-none text-primaryBlue transition-transform duration-100 hover:bg-primaryBlue/10 active:scale-[0.97] motion-reduce:active:scale-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue"
-              >
-                <RiLiveLine aria-hidden size={12} />
-                watch
-              </Link>
-              <Link
-                id="profile-about-me"
-                to={`/about-me/${encodeURIComponent(name)}`}
-                onClick={closeUserModal}
-                className="inline-flex h-[22px] items-center gap-1 rounded-control border border-primaryStroke px-1.5 text-xs font-semibold leading-none text-primaryBlue transition-transform duration-100 hover:bg-primaryBlue/10 active:scale-[0.97] motion-reduce:active:scale-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue"
-              >
-                <RiUserSmileLine aria-hidden size={12} />
-                about me
-              </Link>
+            </button>
+          ) : (
+            <div className="flex shrink-0">
+              <Face name={name} version={avatar} className="h-14 w-14 text-2xl" />
             </div>
           )}
-          {!canEdit && (
-            <p id="profile-why-not" className="truncate text-sm text-textSecondary">
-              {whyNot}
+          {picking && <AvatarDialog name={name} version={avatar} custom={customAvatar} onClose={() => setPicking(false)} />}
+          <div className="min-w-0 flex-1 select-none">
+            <p className="flex items-center gap-1.5 font-semibold leading-tight">
+              <span className={cn('truncate', !name && 'font-normal text-textTertiary')}>{me ?? (nick || 'pick a name')}</span>
+              {me ? (
+                <Tooltip content="logged in: this name is yours">
+                  <span role="img" aria-label="logged in" className="shrink-0 text-increase">
+                    ✓
+                  </span>
+                </Tooltip>
+              ) : (
+                <span className="shrink-0 rounded-control border border-primaryStroke px-1.5 text-xs font-semibold uppercase leading-5 tracking-wider text-textTertiary">
+                  guest
+                </span>
+              )}
+              {me && oauthVerified && <OAuthMark id="profile-oauth-verified" size={14} />}
+              {me &&
+                badges.map((group) => {
+                  const words = groupWords(group);
+                  return (
+                    <Tooltip key={group.name} content={`${words.title}${words.tag ? ` #${words.tag}` : ''}: change it in groups`}>
+                      <button type="button" onClick={() => pickTab('groups')} className="shrink-0">
+                        <Badge group={group} />
+                      </button>
+                    </Tooltip>
+                  );
+                })}
             </p>
-          )}
-          <Status id="profile-avatar-status" text={avatarStatus} quiet />
-        </div>
-        {me && !oauthVerified && !!oauthProviders?.length && (
-          <div className="flex flex-wrap gap-1.5">
-            <Button id="profile-get-verified" size="sm" variant="outline" onClick={() => pickTab('security')}>
-              get verified
-            </Button>
+            {named && (
+              <div className="mt-1 flex gap-1.5">
+                <Link
+                  id="profile-your-page"
+                  to={`/watch/${name}`}
+                  onClick={closeUserModal}
+                  className="inline-flex h-[22px] items-center gap-1 rounded-control border border-primaryStroke px-1.5 text-xs font-semibold leading-none text-primaryBlue transition-transform duration-100 hover:bg-primaryBlue/10 active:scale-[0.97] motion-reduce:active:scale-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue"
+                >
+                  <RiLiveLine aria-hidden size={12} />
+                  watch
+                </Link>
+                <Link
+                  id="profile-about-me"
+                  to={`/about-me/${encodeURIComponent(name)}`}
+                  onClick={closeUserModal}
+                  className="inline-flex h-[22px] items-center gap-1 rounded-control border border-primaryStroke px-1.5 text-xs font-semibold leading-none text-primaryBlue transition-transform duration-100 hover:bg-primaryBlue/10 active:scale-[0.97] motion-reduce:active:scale-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue"
+                >
+                  <RiUserSmileLine aria-hidden size={12} />
+                  about me
+                </Link>
+              </div>
+            )}
+            {!canEdit && (
+              <p id="profile-why-not" className="truncate text-sm text-textSecondary">
+                {whyNot}
+              </p>
+            )}
+            <Status id="profile-avatar-status" text={avatarStatus} quiet />
           </div>
-        )}
+          {me && !oauthVerified && !!oauthProviders?.length && (
+            <div className="flex flex-wrap gap-1.5">
+              <Button id="profile-get-verified" size="sm" variant="outline" onClick={() => pickTab('security')}>
+                get verified
+              </Button>
+            </div>
+          )}
+        </div>
+        <StatusBubble bio={bio} canEdit={canEdit} />
+        <Status id="profile-bio-status" text={bioStatus} quiet />
       </section>
 
       <Block title="presence" tip="live shows streaming, whatever you pick">
@@ -503,11 +495,6 @@ export function ProfileTab() {
           </p>
         </Block>
       )}
-
-      <Block title="status">
-        <StatusBubble name={name} avatar={avatar} bio={bio} left={left} dirty={bioDirty} canEdit={canEdit} saveRef={bioRef} />
-        <Status id="profile-bio-status" text={bioStatus} quiet />
-      </Block>
     </div>
   );
 }
