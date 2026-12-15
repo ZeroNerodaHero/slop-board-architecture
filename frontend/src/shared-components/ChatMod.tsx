@@ -1,4 +1,4 @@
-import { RiDeleteBinLine, RiForbidLine, RiTimerLine } from '@remixicon/react';
+import { type RemixiconComponentType, RiDeleteBinLine, RiForbidLine, RiTimerLine } from '@remixicon/react';
 import { type ReactNode, useState } from 'react';
 
 import { api, messageOf } from '@/infra/api';
@@ -37,10 +37,16 @@ export function ChatModActions({ name, line, me }: { name: string; line: ChatLin
       room.showNotice(messageOf(err));
     }
   };
-  const words: Record<Ask, { title: string; message: string; yes: string }> = {
-    delete: { title: `delete ${line.from}'s line?`, message: 'gone for everyone; mod log keeps a copy.', yes: 'yes, delete' },
-    timeout: { title: `time out ${line.from}?`, message: "they can't chat for 10 minutes.", yes: 'yes, time out' },
-    ban: { title: `ban ${line.from}?`, message: 'they cannot chat until unbanned', yes: 'yes, ban' }
+  const words: Record<Ask, { title: string; message: string; yes: string; heroIcon: RemixiconComponentType; heroDanger: boolean }> = {
+    delete: {
+      title: `delete ${line.from}'s line?`,
+      message: 'gone for everyone; mod log keeps a copy.',
+      yes: 'yes, delete',
+      heroIcon: RiDeleteBinLine,
+      heroDanger: true
+    },
+    timeout: { title: `time out ${line.from}?`, message: "they can't chat for 10 minutes.", yes: 'yes, time out', heroIcon: RiTimerLine, heroDanger: false },
+    ban: { title: `ban ${line.from}?`, message: 'they cannot chat until unbanned', yes: 'yes, ban', heroIcon: RiForbidLine, heroDanger: true }
   };
   const button = (what: Ask, label: string, icon: ReactNode) => (
     <Tooltip content={label}>
