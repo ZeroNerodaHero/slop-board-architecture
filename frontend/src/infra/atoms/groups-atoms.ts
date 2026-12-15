@@ -35,6 +35,18 @@ export const groupIconsAtom = atom((get) => {
   if (room) heard(room.name, room.icon);
   return icons;
 });
+export const groupBannersAtom = atom((get) => {
+  const banners = new Map<string, number | null>();
+  const heard = (name: string, banner: number | null | undefined) => {
+    if (banner !== undefined) banners.set(name, banner);
+  };
+  for (const group of get(groupsAtom)) heard(group.name, group.banner);
+  for (const server of get(publicServersAtom) ?? []) heard(server.name, server.banner);
+  for (const server of get(myServersAtom) ?? []) heard(server.name, server.banner);
+  const room = get(roomAtom);
+  if (room) heard(room.name, room.banner);
+  return banners;
+});
 export const groupColorsAtom = atom((get) => {
   const colors = new Map<string, string>();
   for (const group of get(groupsAtom)) colors.set(group.name, group.color);

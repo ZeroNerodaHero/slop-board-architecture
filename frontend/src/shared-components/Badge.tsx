@@ -2,14 +2,14 @@ import { RiUserLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 
 import { type GroupBadge, groupImage } from '@/infra/api';
+import { heardBanner } from '@/infra/group-image';
 import { BOT_GROUP } from '@/infra/atoms/chat-atoms';
-import { groupColorsAtom, groupIconsAtom, groupInksAtom, groupTickersAtom } from '@/infra/atoms/groups-atoms';
+import { groupBannersAtom, groupColorsAtom, groupIconsAtom, groupInksAtom, groupTickersAtom } from '@/infra/atoms/groups-atoms';
 import { groupInk } from '@/infra/group-ink';
 import { cn } from '@/utils/cn';
 import { compactCount } from '@/utils/count';
 import { groupTitle, memberWords } from '@/shared-components/group-card';
 import { GroupMark } from '@/shared-components/GroupMark';
-import { BuryWall } from '@/shared-components/bury-wall';
 import { Tooltip } from '@/shared-components/Tooltip';
 
 const MARK = { xs: 'h-3.5 w-3.5 text-[9px] leading-none', sm: 'h-4 w-4 text-[10px] leading-none', md: 'h-6 w-6 text-xs leading-none' };
@@ -29,6 +29,7 @@ interface BadgeProps {
 export function Badge({ group: carried, src, card, preview, bare, size = 'sm', id, className }: BadgeProps) {
   const icons = useAtomValue(groupIconsAtom);
   const icon = icons.has(carried.name) ? icons.get(carried.name) : carried.icon;
+  const banner = heardBanner(useAtomValue(groupBannersAtom), carried);
   const heard = useAtomValue(groupColorsAtom).get(carried.name);
   const heardInk = useAtomValue(groupInksAtom).get(carried.name);
   const heardTicker = useAtomValue(groupTickersAtom).get(carried.name);
@@ -51,7 +52,7 @@ export function Badge({ group: carried, src, card, preview, bare, size = 'sm', i
   if (bare) return pill;
   if (!card) return pill;
   return (
-    <Tooltip content={<GroupCard group={group} icon={icon} />} beside className="w-[340px] max-w-[calc(100vw-16px)] whitespace-normal p-0 text-sm font-normal">
+    <Tooltip content={<GroupCard group={group} icon={icon} banner={banner} />} beside className="w-[340px] max-w-[calc(100vw-16px)] whitespace-normal p-0 text-sm font-normal">
       {pill}
     </Tooltip>
   );
@@ -68,8 +69,8 @@ function Pill({ group, className }: { group: GroupBadge; className?: string }) {
   );
 }
 
-function GroupCard({ group, icon }: { group: GroupBadge; icon: number | null | undefined }) {
-  const banner = groupImage(group.name, 'banner', group.banner);
+function GroupCard({ group, icon, banner: version }: { group: GroupBadge; icon: number | null | undefined; banner: number | null | undefined }) {
+  const banner = groupImage(group.name, 'banner', version);
   const members = group.name !== BOT_GROUP && typeof group.members === 'number' ? group.members : null;
   const title = groupTitle(group);
   const band = `light-dark(color-mix(in srgb, ${group.color} 14%, rgb(var(--background-secondary))), color-mix(in srgb, ${group.color} 20%, rgb(var(--background-secondary))))`;
@@ -78,9 +79,7 @@ function GroupCard({ group, icon }: { group: GroupBadge; icon: number | null | u
       {banner ? (
         <img src={banner} alt="" loading="lazy" decoding="async" className="h-[104px] w-full border-b border-primaryStroke object-cover" />
       ) : (
-        <span aria-hidden className="block h-[104px] w-full overflow-hidden border-b border-primaryStroke">
-          <BuryWall color={group.color} seed={group.name} className="block h-full w-full" />
-        </span>
+        <span id="group-badge-band" aria-hidden className="block h-[104px] w-full border-b border-primaryStroke" style={{ backgroundColor: band }} />
       )}
       <span className="flex flex-col px-[14px] pb-[22px]" style={{ backgroundColor: band }}>
         <span className="flex gap-3">
