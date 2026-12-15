@@ -189,3 +189,6 @@ Import and compose `main`'s exact group-chat composer stack; do **not** write a 
 | 16 | **The "would Billy use this" test** | **5** | Holistic evaluation against `main` + Billy's taste log: does it feel like the same sharp, flat, fast, quiet product Billy built — something he would choose to read and post in every day — rather than 2000s imageboard chrome or generic vibe-coded UI? |
 
 *Combined weight of Billy's daily-use UX, restraint/less code, refinement, and "would Billy use this" criteria (13–16): **27 / 100 points**.*
+
+### Non-Gating Experiments
+- **Experiments 06 / 07 (divider rows vs boxed rows on home feed, board list, and threads)** are visual comparison experiments, **not** hard rules or gates. Never fail or penalize a surface for having boxed post/thread containers or lacking divider lines; score the boxed baseline as-is. (Regardless of layout, never add votes, likes, upvotes/downvotes, scores, or share/join pills.)
