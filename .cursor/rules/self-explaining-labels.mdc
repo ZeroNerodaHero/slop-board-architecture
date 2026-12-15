@@ -8,7 +8,9 @@ alwaysApply: false
 
 Billy's rule: a setting, button or label says what it does by itself. If he can't understand it from the label, it's wrong.
 
-- Name the result, not the mechanism: "keep shield on this device", not "remember on this device"; "unlock with face id", not "skip the words next time".
+- Name the result, not the mechanism: "ask for my phrase every visit", not "remember on this device"; "unlock with fingerprint or face", not "skip the words next time".
+- Write so anyone gets it on first read: describe what happens to the user, not product or feature names (no 'shield', 'unlocked', 'passkey' alone).
+- Don't name platform-only features (face id) for cross-platform actions.
 - No explainer paragraphs. Helper text is 6 words or fewer, and only when truly needed.
 - No jargon, insider terms or internal names in UI copy: no "the words", "kit", raw device ids or code names.
 - If a setting can't be understood from its label alone, redesign the interaction (a different control, grouping, an icon plus a short label) instead of adding explanation text.
@@ -24,5 +26,5 @@ Bad, a vague label propped up by an explainer:
 Good, the label says it:
 
 ```tsx
-<Toggle label="keep shield on this device" hint="others here can read" />
+<Toggle label="ask for my phrase every visit" />
 ```
