@@ -18,7 +18,7 @@ export function BoardsList() {
   const boards = getBoards().boards
   return (
     <section aria-labelledby="home-boards-title" className="shrink-0">
-      <h2 className="flex h-16 items-center">
+      <h2 className="sticky top-[var(--banner-h,0px)] z-30 flex h-16 w-fit items-center max-md:static">
         <span id="home-boards-title" className={cn(SECTION_TITLE, OFFLINE_LINE)}>
           boards
         </span>
@@ -36,10 +36,32 @@ export function BoardsList() {
   )
 }
 
-export function LiveFeed() {
-  const posts = useFeed()
+export function FeedPause() {
+  useFeed()
   const paused = boardStore.paused()
   const queued = boardStore.queued()
+  return (
+    <span className="flex items-center gap-2">
+      <span className={cn('w-14 text-xs font-semibold tabular-nums text-primaryBlue', queued > 0 ? '' : 'invisible')}>{queued} new</span>
+      <button
+        type="button"
+        aria-pressed={paused}
+        onClick={() => {
+          const next = !boardStore.paused()
+          boardStore.setPaused(next)
+          if (!next) boardStore.flush()
+        }}
+        className={buttonClassName('secondary', 'w-24 px-2 py-1 text-sm', 'sm')}
+      >
+        {paused ? <RiPlayLine aria-hidden size={14} /> : <RiPauseLine aria-hidden size={14} />}
+        {paused ? 'resume' : 'pause'}
+      </button>
+    </span>
+  )
+}
+
+export function LiveFeed() {
+  const posts = useFeed()
   const box = useRef<HTMLDivElement>(null)
   const stick = useRef(true)
   const height = useRef(0)
@@ -61,22 +83,6 @@ export function LiveFeed() {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="mb-1 flex h-8 shrink-0 items-center justify-end gap-2">
-        <span className={cn('w-14 text-xs font-semibold tabular-nums text-primaryBlue', queued > 0 ? '' : 'invisible')}>{queued} new</span>
-        <button
-          type="button"
-          aria-pressed={paused}
-          onClick={() => {
-            const next = !boardStore.paused()
-            boardStore.setPaused(next)
-            if (!next) boardStore.flush()
-          }}
-          className={buttonClassName('secondary', 'w-24 px-2 py-1 text-sm', 'sm')}
-        >
-          {paused ? <RiPlayLine aria-hidden size={14} /> : <RiPauseLine aria-hidden size={14} />}
-          {paused ? 'resume' : 'pause'}
-        </button>
-      </div>
       <div
         id="home-feed"
         ref={box}

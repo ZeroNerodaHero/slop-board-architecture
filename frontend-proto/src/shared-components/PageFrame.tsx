@@ -352,7 +352,7 @@ export function PageFrame({
       >
         <ShellRow
           headerRef={headerRef}
-          className={cn(titled ? cn('mb-6', SHELL_LINE) : fit ? 'md:mb-0' : '-mb-16', fit && 'md:shrink-0')}
+          className={cn(titled ? cn('mb-6', SHELL_LINE) : '-mb-16', fit && 'md:shrink-0')}
           start={
             title && (
               <div className="flex min-w-0 items-center gap-4">
@@ -365,7 +365,7 @@ export function PageFrame({
           }
           end={aside && <div className="max-w-full shrink-0">{aside}</div>}
         />
-        {fit ? <div className="md:min-h-0 md:flex-1 md:overflow-hidden">{children}</div> : children}
+        {fit ? <div className="md:min-h-0 md:flex-1">{children}</div> : children}
       </main>
     );
   }

@@ -17,7 +17,7 @@ import { Bone, Skeleton } from '@/shared-components/Skeleton';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 import { compactCount } from '@/utils/count';
-import { BoardsList, LiveFeed, MockToggle, SiteNews } from '@/app/home/boards-feed';
+import { BoardsList, FeedPause, LiveFeed, MockToggle, SiteNews } from '@/app/home/boards-feed';
 
 
 const TITLE_LINK =
@@ -35,6 +35,7 @@ function Part({
   linkId,
   className,
   bodyClassName,
+  extra,
   children
 }: {
   id: string;
@@ -46,11 +47,12 @@ function Part({
   linkId?: string;
   className?: string;
   bodyClassName?: string;
+  extra?: ReactNode;
   children: ReactNode;
 }) {
   return (
     <section id={id} aria-labelledby={`${id}-title`} data-title={title} className={className}>
-      <h2 className="sticky top-[var(--banner-h,0px)] z-30 flex h-16 w-fit items-center max-md:static">
+      <h2 className="sticky top-[var(--banner-h,0px)] z-30 flex h-16 w-fit items-center gap-2 max-md:static">
         {to && label ? (
           <Tooltip content={label}>
             <Link id={linkId} to={to} className={cn(SECTION_TITLE, line, TITLE_LINK)}>
@@ -65,6 +67,7 @@ function Part({
             {heading}
           </span>
         )}
+        {extra}
       </h2>
       <div className={cn('pb-6', bodyClassName)}>{children}</div>
     </section>
@@ -239,19 +242,20 @@ export function HomePage() {
 
   return (
     <PageFrame wide shell fit>
-      <div id="home-top" className="grid h-auto gap-6 max-md:grid-cols-1 md:h-full md:min-h-0 md:grid-cols-[minmax(240px,1fr)_minmax(0,2fr)] md:overflow-hidden">
-        <div className="flex min-h-0 flex-col md:overflow-hidden">
+      <div id="home-top" className="grid h-auto gap-6 max-md:grid-cols-1 md:h-full md:min-h-0 md:grid-cols-[minmax(240px,1fr)_minmax(0,2fr)]">
+        <div className="flex min-h-0 flex-col">
           <BoardsList />
           <div ref={box} className="min-h-0 flex-1 overflow-hidden max-md:min-h-64">
             <Groups rows={phone ? 6 : groupRows} />
           </div>
         </div>
-        <div className="flex min-h-0 flex-col md:overflow-hidden">
+        <div className="flex min-h-0 flex-col">
           <Part
             id="live"
             title="live posts"
             line={LIVE_LINE}
             heading="live posts"
+            extra={<FeedPause />}
             className="flex min-h-0 min-w-0 flex-1 flex-col max-md:h-[70dvh]"
             bodyClassName="min-h-0 flex-1 overflow-hidden pb-0"
           >
