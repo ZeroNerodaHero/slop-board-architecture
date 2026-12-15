@@ -40,7 +40,8 @@ export function Badge({ group: carried, src, card, preview, bare, size = 'sm', i
       id={id}
       data-group={group.name}
       tabIndex={card ? 0 : undefined}
-      aria-label={card ? `group ${groupTitle(group)}` : undefined}
+      role={card ? undefined : 'img'}
+      aria-label={`group ${groupTitle(group)}`}
       className={cn('inline-flex items-center overflow-hidden rounded-control align-middle', card && 'cursor-default', className)}
     >
       <GroupMark name={group.name} color={group.color} icon={icon} src={src} ink={group.text_color} className={MARK[size]} />
@@ -48,7 +49,7 @@ export function Badge({ group: carried, src, card, preview, bare, size = 'sm', i
     </span>
   );
   if (bare) return pill;
-  if (!card) return <Tooltip content={`in the group ${groupTitle(group)}`}>{pill}</Tooltip>;
+  if (!card) return pill;
   return (
     <Tooltip content={<GroupCard group={group} icon={icon} />} beside className="w-[340px] max-w-[calc(100vw-16px)] whitespace-normal p-0 text-sm font-normal">
       {pill}
