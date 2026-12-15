@@ -2,37 +2,38 @@
 
 Commit: `origin/boards-v4` at `2afde117a750b0ac59b3e076a1fb8c3f6f73ea1b`.
 
-The board, thread, and catalog UI is in `frontend-proto/`, not in `frontend/`. `frontend/` on this commit is not the surface under review. Rubric: `docs/ui-design/01-layout-shell.md`. Pass is 90, and the gate at the bottom has to be clean.
+The board, thread, and catalog UI is in `frontend-proto/`, not in `frontend/`. `frontend/` on this commit is not the surface under review. Rubric: `docs/ui-design/01-layout-shell.md`. Landing needs 90, a full 8/8 on item 18, and a clean signature gate.
 
-**Score: 21/100. Does not land.** The gate also fails, so the number would not matter at 90 either.
+**Score: 19/100. Does not land.** Item 18 is 0/8, and the signature gate fails. Either one is enough.
 
 | # | Criterion | Score |
 | --- | --- | --- |
-| 1 | One shell | 3/5 |
-| 2 | No second bar | 2/6 |
-| 3 | Variant and width | 1/5 |
+| 1 | One shell | 2/4 |
+| 2 | No second bar | 2/5 |
+| 3 | Variant and width | 1/4 |
 | 4 | Header chrome | 2/3 |
 | 5 | App rail and page columns | 2/4 |
 | 6 | Phone frame | 1/5 |
-| 7 | Spacing, radii, type | 1/4 |
+| 7 | Spacing, radii, type | 1/3 |
 | 8 | Z-index and scroll | 1/3 |
-| 9 | Layout stability | 1/6 |
+| 9 | Layout stability | 1/4 |
 | 10 | Tokens, shapes, themes | 1/4 |
 | 11 | Daily-use UX | 2/12 |
 | 12 | Restraint | 1/6 |
-| 13 | Refinement | 2/7 |
+| 13 | Refinement | 1/5 |
 | 14 | Would Billy use this | 1/8 |
 | 15 | Thread list is a sidebar row | 0/10 |
 | 16 | Reply composer is the group chat composer | 0/6 |
 | 17 | Attachments are thumbnails, no replace button | 0/6 |
+| 18 | A post image opens the group chat viewer | 0/8 |
 
 ## Scores
 
-1. **3/5.** `BoardPage`, `ThreadPage`, and the proto `HomePage` render `PageFrame` inside `Shell`. `PageFrame` grew a `fit` prop (`md:h-dvh md:overflow-hidden` on `main`). That is a new shell mode. Home opts into it.
+1. **2/4.** `BoardPage`, `ThreadPage`, and the proto `HomePage` render `PageFrame` inside `Shell`. `PageFrame` grew a `fit` prop (`md:h-dvh md:overflow-hidden` on `main`). That is a new shell mode. Home opts into it.
 
-2. **2/6.** The shell title is real. `ThreadPage.tsx` then adds a second row (`mb-4`): a back link, a "threads" button, reply and image counts, and `WatchButton`. `TopActions` hides go live when the path is `/` as well as `/live` (`!onLivePage && !onHome`).
+2. **2/5.** The shell title is real. `ThreadPage.tsx` then adds a second row (`mb-4`): a back link, a "threads" button, reply and image counts, and `WatchButton`. `TopActions` hides go live when the path is `/` as well as `/live` (`!onLivePage && !onHome`).
 
-3. **1/5.** Board and thread pass `wide shell`, which is the 1600 frame, but the thread reading column is `max-w-4xl`. The catalog is a card grid, not `section`. Home uses `fit` instead of the measured first screen.
+3. **1/4.** Board and thread pass `wide shell`, which is the 1600 frame, but the thread reading column is `max-w-4xl`. The catalog is a card grid, not `section`. Home uses `fit` instead of the measured first screen.
 
 4. **2/3.** Board title is the blue bar (`title={`/${board.title}/`}`). The thread subject is the shell h1, then the extra row repeats navigation the shell already has. Section crumb is never used.
 
@@ -40,11 +41,11 @@ The board, thread, and catalog UI is in `frontend-proto/`, not in `frontend/`. `
 
 6. **1/5.** The app drawer still opens. The thread page does not use `PHONE_SHELL`, `bleed`, or `fill`. Under `lg` the list is a button that opens `ThreadListSheet`. Hits on that row are `text-xs` buttons, not the phone header slot.
 
-7. **1/4.** Radii are mostly tokens. Type leaves the scale: post body `text-[15px]`, card chips and sidebar counts `text-[11px]`. Gaps mix `gap-2`, `gap-2.5`, `gap-3`, `gap-6`, and `p-1.5` on the thread row.
+7. **1/3.** Radii are mostly tokens. Type leaves the scale: post body `text-[15px]`, card chips and sidebar counts `text-[11px]`. Gaps mix `gap-2`, `gap-2.5`, `gap-3`, `gap-6`, and `p-1.5` on the thread row.
 
 8. **1/3.** Home's feed is its own scroller inside `fit`. The hover preview is `fixed z-[60]` in `boards-feed.tsx`. Posts use `scroll-mt-24` instead of `--title-row` / `--page-top`.
 
-9. **1/6.** Catalog thumbs are `aspect-[4/3]` and stay put. Post pictures do not: `imageBox()` sizes to the file (max 560×380, 340×240, or 960×720 once expanded), so the thread jumps. The reply form grows when a picture is attached. "comments closed" is a card inserted under the list.
+9. **1/4.** Catalog thumbs are `aspect-[4/3]` and stay put. Post pictures do not: `imageBox()` sizes to the file (max 560×380, 340×240, or 960×720 once expanded), so the thread jumps. The reply form grows when a picture is attached. "comments closed" is a card inserted under the list. The click-to-grow itself is item 18.
 
 10. **1/4.** Board tiles are `hsl(${hue} 42% 28%)`. Chips are `bg-black/75 text-white border-white/10`. Those ignore paper, Yotsuba, and the rest of the presets.
 
@@ -58,7 +59,7 @@ The board, thread, and catalog UI is in `frontend-proto/`, not in `frontend/`. `
 
 12. **1/6.** `Button`, `PageFrame`, `INPUT`, and `MenuButton` are reused. The home is rewritten (`BoardsList`, `LiveFeed`, `LivePill`, `SiteNews`, `MockToggle`). `compose.tsx` is 575 lines and does not use the chat composer. A thread built from `PageFrame`, the sidebar row, the room grid, and the chat footer would be a much smaller diff.
 
-13. **2/7.** The shell header is the one clean band. Under it: a card per post, a second header row, a fat list, photo zoom on catalog hover (`scale-[1.02]`), and a fixed mock chip.
+13. **1/5.** The shell header is the one clean band. Under it: a card per post, a second header row, a fat list, photo zoom on catalog hover (`scale-[1.02]`), and a fixed mock chip.
 
 14. **1/8.** He called this thread lazy, sloppy, and over-built, and the reply box is the one in `03a-reply-box.png`. The familiar top chrome is the only reason this is not 0. He would not leave it open.
 
@@ -68,9 +69,11 @@ The board, thread, and catalog UI is in `frontend-proto/`, not in `frontend/`. `
 
 17. **0/6.** One picture per post. The attached row shows the filename and the pixel size (`1440×960` in `03c-image-attachment-row.png`), plus `#thread-image-replace` / `#reply-image-replace` (`aria-label="replace image"`, tooltip "replace") and a remove button. The picture button's label flips to "replace image" once a file is set. No `AttachImages`, no `VoiceView`, no thumbnail row. The replace buttons alone zero the item, and they are not only in the composer.
 
+18. **0/8.** `PostImageView` toggles `expanded` and restyles with `imageBox`. The control is `aria-label` "expand image" / "collapse image", with `RiExpandDiagonalLine`, and the badge prints the pixel size (`220×220` in `04a-thread-image-inline.png`). There is no `MediaView`. Clicking changes the post. The thread's images are not one `items` list. This is under 8/8, so the commit does not land on this item alone.
+
 ## Gate
 
-Fail. The removed post-signature feature is in `frontend-proto/src/app/board/compose.tsx`, `ThreadPage.tsx`, `store.ts`, and `frontend-proto/tests/boards-v4.test.ts`. The commit does not land.
+Fail, twice. The removed post-signature feature is in `frontend-proto/src/app/board/compose.tsx`, `ThreadPage.tsx`, `store.ts`, and `frontend-proto/tests/boards-v4.test.ts`. Item 18 is 0/8. The commit does not land.
 
 ## Fixes
 
@@ -83,7 +86,8 @@ Use the piece named on the right. Do not restyle it.
 | `BoardPage.tsx` | Catalog is a section page. New thread is a `Button` `size="sm"` in `aside` or `titleEnd`, not a dashed 220px tile. Drop the `hsl()` tiles and the black chips. | `ExplorePage` / `ActivePage` with `section`, plus `GroupRow` density or the groups square row |
 | `ThreadPage.tsx` | `wide fluid shell fill` inside `PHONE_SHELL` on a phone. Title is the board link plus the subject. Delete the `mb-4` row, `max-w-4xl`, and `scroll-mt-24`. | `ServerRoom` frame. Quote strip from `ChatPanel` (`#chat-replying`) |
 | `ThreadSidebar.tsx` | Replace `ThreadRow` and the header with the rail row. Phone list is the same rows in a drawer, not `ThreadListSheet`. Update the test that locks 280px. | `Friends.tsx` `Row`, `GroupRow`, `Head` |
-| `compose.tsx` | Delete both custom forms. Reply and new thread render `ComposerSlot`, `ChatTextBox`, and `AttachMenu` with the chat pill classes. Several pictures via `AttachImages` (`MAX_CHAT_IMAGES`). Voice via `AttachVoice` / `VoiceView`. Thumbs only. Hover or drop on a thumb replaces it. Remove is `AttachViews` `Remove`, hover-only, always shown when hover is unavailable. Delete every replace button, including the picture button whose label becomes "replace image". Delete `imageBox`. Open pictures in `MediaView`. | `ChatPanel.tsx` footer from the `data-dock` block. `ImageView`, `VoiceView` |
+| `compose.tsx` | Delete both custom forms. Reply and new thread render `ComposerSlot`, `ChatTextBox`, and `AttachMenu` with the chat pill classes. Several pictures via `AttachImages` (`MAX_CHAT_IMAGES`). Voice via `AttachVoice` / `VoiceView`. Thumbs only. Hover or drop on a thumb replaces it. Remove is `AttachViews` `Remove`, hover-only, always shown when hover is unavailable. Delete every replace button, including the picture button whose label becomes "replace image". | `ChatPanel.tsx` footer from the `data-dock` block. `ImageView`, `VoiceView` |
+| `compose.tsx` `PostImageView`, `ThreadPage.tsx` | Delete `imageBox`, the expand state, the pixel-size badge, and the expand icon. A click portals `MediaView` with every thread image in post order, `sender` set, `onStep` moving through that list. The thumb box does not change. | `MediaView` as `ChatImages` and `MediaGallery` open it |
 | `compose.tsx`, `ThreadPage.tsx`, `store.ts`, `boards-v4.test.ts` | Delete the removed post-signature feature. Do not rename it. | nothing. it does not come back |
 | `boards-feed.tsx` | Delete the `z-[60]` hover preview. | no hover card. a window would use `useStackedWindow` |
 
