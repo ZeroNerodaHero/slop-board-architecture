@@ -57,6 +57,44 @@ const HAND_BANNERS: Record<string, { from: string; file: string; pos: string }[]
     { from: 'o', file: '1796825904608434.jpg', pos: 'center 55%' },
     { from: 'o', file: '1795119062600771.jpg', pos: 'center' },
     { from: 'o', file: '1797283916755789.jpg', pos: 'center' }
+  ],
+  games: [
+    { from: 'v', file: '1797378303824715.jpg', pos: 'center 40%' },
+    { from: 'v', file: '1797383258038294.jpg', pos: 'center' },
+    { from: 'vg', file: '1797376699336794.png', pos: 'center' },
+    { from: 'vg', file: '1797381149731772.jpg', pos: 'center' }
+  ],
+  anime: [
+    { from: 'a', file: '1797275923477852.jpg', pos: 'center' },
+    { from: 'a', file: '1797361213552870.jpg', pos: 'center' },
+    { from: 'a', file: '1797179511497385.jpg', pos: 'center' },
+    { from: 'c', file: '1796306708391678.jpg', pos: 'center 30%' },
+    { from: 'c', file: '1774039385207666.png', pos: 'center' }
+  ],
+  music: [
+    { from: 'mu', file: '1797316540959531.jpg', pos: 'center' },
+    { from: 'mu', file: '1796894522983303.png', pos: 'center' },
+    { from: 'mu', file: '1797369675147887.jpg', pos: 'center 35%' }
+  ],
+  meta: [
+    { from: 'qst', file: '1796885670891836.jpg', pos: 'center' },
+    { from: 'qst', file: '1797094393871995.jpg', pos: 'center' },
+    { from: 'qst', file: '1796027346348854.jpg', pos: 'center' },
+    { from: 'qst', file: '1795802409205896.png', pos: 'center' }
+  ],
+  random: [
+    { from: 'trv', file: '1790563683704107.jpg', pos: 'center' },
+    { from: 'trv', file: '1790166494469464.jpg', pos: 'center' },
+    { from: 'ck', file: '1797368336230673.jpg', pos: 'center' },
+    { from: 'ck', file: '1797383826338567.jpg', pos: 'center' },
+    { from: 'ck', file: '1797262987550716.jpg', pos: 'center' }
+  ],
+  soc: [
+    { from: 'fit', file: '1797387560485663.jpg', pos: 'center' },
+    { from: 'fit', file: '1797386856679749.jpg', pos: 'center 40%' },
+    { from: 'diy', file: '1791112312116150.jpg', pos: 'center' },
+    { from: 'diy', file: '1792003187799956.jpg', pos: 'center' },
+    { from: 'diy', file: '1795620336635364.jpg', pos: 'center' }
   ]
 }
 
@@ -74,7 +112,13 @@ export function boardSubject(sub: string): string {
     .replace(/&amp;/g, '&')
     .replace(/\s+/g, ' ')
     .trim()
-  return text.replace(TAG, '').trim() || 'thread'
+  let next = text
+  let prev = ''
+  while (next && next !== prev) {
+    prev = next
+    next = next.replace(TAG, '').trim()
+  }
+  return next || 'thread'
 }
 
 let manifest: SeedManifest | null = null
