@@ -182,7 +182,8 @@ function PostLine({
       ref={press.ref}
       {...press.handlers}
       className={cn(
-        'group/line relative scroll-mt-[var(--page-top)] border-b border-primaryStroke py-5 last:border-b-0 transition-colors duration-100 [-webkit-touch-callout:none] [@media(hover:none)]:select-none',
+        'group/line relative scroll-mt-[var(--page-top)] border-b border-primaryStroke last:border-b-0 transition-colors duration-100 [-webkit-touch-callout:none] [@media(hover:none)]:select-none',
+        op ? 'py-4' : 'py-2',
         press.open && 'bg-primaryStroke/15'
       )}
     >
@@ -195,31 +196,38 @@ function PostLine({
       >
         <LineActions onReply={() => onReply(post)} text={post.text} menu={[{ key: 'report', label: 'report post', onPick: () => onReport(post.id) }]} />
       </span>
-      <div className="flex gap-3">
-        {account ? <AccountFace account={account} shape="blocks" postId={post.id} /> : <BuryFace seed={post.anon ?? 'anonymous'} className={FACE_SIZE.blocks} />}
+      <div className={cn('flex', op && 'gap-3')}>
+        {op && (account ? <AccountFace account={account} shape="blocks" postId={post.id} /> : <BuryFace seed={post.anon ?? 'anonymous'} className={FACE_SIZE.blocks} />)}
         <div className="min-w-0 flex-1 flow-root">
-          <div className="flex min-w-0 items-baseline gap-2 pr-16 max-md:pr-24">
-            {account ? (
-              <>
-                <AccountName account={account} postId={post.id} />
-                <span className="inline-flex items-center gap-1 align-middle">
-                  {account.groups.map((group) => (
-                    <Badge key={group.name} group={group} card size="sm" />
-                  ))}
-                  {mine && <span className="rounded-control bg-primaryBlue/15 px-1 text-xs uppercase text-primaryBlue">you</span>}
-                </span>
-              </>
-            ) : (
-              <span className="font-semibold text-decrease">anonymous</span>
-            )}
-            <Tooltip content={stamp(post.at)}>
-              <time dateTime={new Date(post.at).toISOString()} className="shrink-0 text-xs tabular-nums text-textTertiary">
-                {clock(post.at)}
-              </time>
-            </Tooltip>
-            <span className="shrink-0 font-code text-xs text-textTertiary">No.{post.id}</span>
-            {replies > 0 && <span className="shrink-0 font-code text-xs text-textTertiary">{`>>${replies} replies`}</span>}
-          </div>
+          {op ? (
+            <div className="flex min-w-0 items-baseline gap-2 pr-16 max-md:pr-24">
+              {account ? (
+                <>
+                  <AccountName account={account} postId={post.id} />
+                  <span className="inline-flex items-center gap-1 align-middle">
+                    {account.groups.map((group) => (
+                      <Badge key={group.name} group={group} card size="sm" />
+                    ))}
+                    {mine && <span className="rounded-control bg-primaryBlue/15 px-1 text-xs uppercase text-primaryBlue">you</span>}
+                  </span>
+                </>
+              ) : (
+                <span className="font-semibold text-decrease">anonymous</span>
+              )}
+              <Tooltip content={stamp(post.at)}>
+                <time dateTime={new Date(post.at).toISOString()} className="shrink-0 font-code text-xs text-textTertiary">
+                  {clock(post.at)}
+                </time>
+              </Tooltip>
+              <span className="shrink-0 font-code text-xs text-textTertiary">No.{post.id}</span>
+              {replies > 0 && <span className="shrink-0 font-code text-xs text-textTertiary">{`>>${replies} replies`}</span>}
+            </div>
+          ) : (
+            <p className="pr-16 font-code text-xs text-textTertiary max-md:pr-24">
+              <span className={account ? 'text-textPrimary' : 'text-decrease'}>{labelOf(post)}</span> {clock(post.at)} No.{post.id}
+              {replies > 0 && ` >>${replies} replies`}
+            </p>
+          )}
           {quote && (
             <div className="mt-2 max-w-[65ch]">
               <ReplyQuote shape="bubbles" quote={quote} onJump={() => quoted && onJump(quoted.id)} />
