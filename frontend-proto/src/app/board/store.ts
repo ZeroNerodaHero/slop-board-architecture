@@ -216,9 +216,75 @@ function identity(index: number, i: number, account: boolean): Pick<Post, 'anon'
   return { anon: null, account: ACCOUNTS[(index + i) % ACCOUNTS.length]! }
 }
 
+function countThreads(now: number): Thread[] {
+  const boards = ['meta', 'random', 'tech', 'games', 'auto', 'anime', 'music', 'soc']
+  const out: Thread[] = []
+  let n = 800000
+  boards.forEach((board) => {
+    ;[1, 5, 20].forEach((replies, nth) => {
+      const slug = `replies-${replies}-${board}-${freshSeed(replies * 17 + board.length)}`
+      const subject = replies === 20 ? 'a long one' : replies === 5 ? 'a few notes' : 'one note'
+      const start = now - (replies + 3) * 60_000
+      const posts: Post[] = []
+      const opId = n++
+      const opener = ACCOUNTS[nth % ACCOUNTS.length]!
+      posts.push({
+        id: opId,
+        board,
+        slug,
+        anon: null,
+        account: opener,
+        text: 'opening note',
+        images: [imageFor(board, opId)],
+        voice: null,
+        replyTo: null,
+        at: start
+      })
+      for (let i = 0; i < replies; i += 1) {
+        const id = n++
+        const account = i % 3 === 1 ? null : ACCOUNTS[i % ACCOUNTS.length]!
+        const prev = posts[posts.length - 1]!.id
+        const quote = i % 4 === 2
+        const green = i % 4 === 3
+        posts.push({
+          id,
+          board,
+          slug,
+          anon: account ? null : freshSeed(id),
+          account,
+          text: quote ? `>>${prev}\n>same read` : green ? '>worth a look' : 'still here',
+          images: i === replies - 1 && replies > 1 ? [imageFor(board, id)] : [],
+          voice: null,
+          replyTo: quote ? prev : null,
+          at: start + (i + 1) * 60_000
+        })
+      }
+      const images = posts.reduce((sum, post) => sum + post.images.length, 0)
+      out.push({
+        id: slug,
+        board,
+        slug,
+        subject,
+        createdAt: start,
+        bumpedAt: now - nth * 1000,
+        archived: false,
+        closed: false,
+        sunk: false,
+        sticky: false,
+        listedReplies: replies,
+        listedImages: images,
+        continuesFrom: null,
+        continuedIn: [],
+        posts
+      })
+    })
+  })
+  return out
+}
+
 function build(now: number): Thread[] {
   const order = ['meta', 'random', 'tech', 'games', 'auto', 'anime', 'music', 'soc']
-  return SPECS.map((spec, index) => {
+  const made = SPECS.map((spec, index) => {
     const slot = Math.max(0, order.indexOf(spec.board))
     const nth = SPECS.filter((item) => item.board === spec.board).indexOf(spec)
     const step = 11 * 60 * 1000
@@ -252,6 +318,7 @@ function build(now: number): Thread[] {
       posts
     }
   })
+  return [...made, ...countThreads(now)]
 }
 
 function quoteOf(thread: Thread, post: Post): string | null {
@@ -429,8 +496,8 @@ export const boardStore = {
         board: thread.board,
         subject: thread.subject,
         bumpedAt: thread.bumpedAt,
-        replies: thread.listedReplies ?? Math.max(0, thread.posts.length - 1),
-        images: thread.listedImages ?? thread.posts.reduce((sum, post) => sum + post.images.length, 0),
+        replies: Math.max(0, thread.posts.length - 1),
+        images: thread.posts.reduce((sum, post) => sum + post.images.length, 0),
         archived: thread.archived,
         closed: thread.closed,
         sunk: thread.sunk,
@@ -611,8 +678,8 @@ function threadsFromSeed(now: number): Thread[] | null {
         closed: archived,
         sunk: false,
         sticky: item.sticky && !archived,
-        listedReplies: item.replies,
-        listedImages: item.images,
+        listedReplies: 0,
+        listedImages: 0,
         continuesFrom: null,
         continuedIn: [],
         posts: [
@@ -634,7 +701,12 @@ function threadsFromSeed(now: number): Thread[] | null {
       })
     })
   })
-  return out.length ? out : null
+  const seeded = out.map((thread) => ({
+    ...thread,
+    listedReplies: Math.max(0, thread.posts.length - 1),
+    listedImages: thread.posts.reduce((sum, post) => sum + post.images.length, 0)
+  }))
+  return seeded.length ? [...seeded, ...countThreads(now)] : null
 }
 
 subscribeSeed(() => {
