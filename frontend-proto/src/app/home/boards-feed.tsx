@@ -21,9 +21,9 @@ export function BoardsList() {
   return (
     <section aria-labelledby="home-boards-title" className="shrink-0">
       <h2 className="sticky top-[var(--banner-h,0px)] z-30 flex h-16 w-fit items-center max-md:static">
-        <span id="home-boards-title" className={cn(SECTION_TITLE, OFFLINE_LINE, 'text-sm')}>
+        <Link id="home-boards-title" to="/board" className={cn(SECTION_TITLE, OFFLINE_LINE, 'rounded-control text-sm outline-none hover:border-textPrimary focus-visible:border-textPrimary')}>
           boards
-        </span>
+        </Link>
       </h2>
       <ul className="grid grid-cols-4 gap-1.5">
         {boards.map((board) => (
