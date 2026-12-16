@@ -38,35 +38,33 @@ import { ProfileLink } from '@/shared-components/ProfileLink'
 import { cn } from '@/utils/cn'
 
 const PEEK_MS = 200
-const THUMB_MAX = [448, 120] as const
+const THUMB_MAX = [360, 150] as const
 
 function ThreadImages({
   ids,
   sizes,
   at,
-  total,
-  wide
+  total
 }: {
   ids: string[]
   sizes: Record<string, readonly [number, number]>
   at: number
   total: number
-  wide?: boolean
 }) {
   const open = useOpenMedia()
   if (ids.length === 0) return null
   return (
-    <span className="mt-1 flex max-w-full flex-wrap gap-1">
+    <span className="mt-1 flex max-w-full flex-wrap items-start gap-1">
       {ids.map((id, i) => (
         <button
           key={`${id}-${i}`}
           type="button"
           aria-label={`open image ${at + i + 1} of ${total}`}
-          className="block w-full max-w-full cursor-pointer overflow-hidden rounded-card border border-transparent hover:border-primaryStroke focus-visible:border-primaryBlue focus-visible:outline-none"
-          style={wide ? { aspectRatio: sizes[id] ? `${sizes[id][0]} / ${sizes[id][1]}` : '4 / 3' } : boxStyle({ size: sizes[id], max: THUMB_MAX })}
+          className="block max-w-full bg-backgroundTertiary cursor-pointer overflow-hidden rounded-card border border-transparent hover:border-primaryStroke focus-visible:border-primaryBlue focus-visible:outline-none"
+          style={boxStyle({ size: sizes[id], max: THUMB_MAX })}
           onClick={() => open?.(pictureKey(id))}
         >
-          <MediaBox src={pictureSrc(id)} className="h-full w-full" />
+          <MediaBox src={pictureSrc(id)} fit="contain" className="h-full w-full" />
         </button>
       ))}
     </span>
@@ -224,13 +222,12 @@ function PostLine({
             </div>
           )}
           {post.images.length > 0 && (
-            <div className={cn('mb-2', op ? 'float-left mr-3 w-[240px] max-md:float-none max-md:mr-0 max-md:w-full' : 'float-left mr-2 w-28')}>
+            <div className="mb-2">
               <ThreadImages
                 ids={post.images.map((image) => image.src)}
                 sizes={Object.fromEntries(post.images.map((image) => [image.src, [image.w, image.h] as const]))}
                 at={start}
                 total={total}
-                wide={op}
               />
             </div>
           )}

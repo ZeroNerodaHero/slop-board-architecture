@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react'
 
 import { makeThreadSlug } from '@/app/board/slug'
-import { boardSubject, postsOf, shotImage, shotThumb, subscribeSeed } from '@/app/board/seed-images'
+import { boardSubject, postsOf, shotImage, shotsOf, shotThumb, subscribeSeed } from '@/app/board/seed-images'
 import { BOARDS, type FeedItem, type Post, type PostAccount, type PostFile, type PostImage, type PostVoice, type Thread, type ThreadCard } from '@/contracts/model'
 import type { GroupBadge } from '@/infra/api'
 
@@ -328,7 +328,21 @@ function quoteOf(thread: Thread, post: Post): string | null {
   return quoted.text.trim().slice(0, 80) || null
 }
 
+function shownSubject(raw: string, com: string): string {
+  const head = boardSubject(raw || '').replace(/\s+/g, ' ').trim()
+  const first = (com || '').split('\n').map((line) => line.replace(/\s+/g, ' ').trim()).find(Boolean) ?? ''
+  const missing = !head || head === 'thread'
+  const dumped = !!first && (head.startsWith('>') || head.length >= 100) && (first === head || first.startsWith(head))
+  if (!missing && !dumped) return head
+  const source = !missing ? head : first
+  return source.split(/\s+/).filter(Boolean).slice(0, 6).join(' ') || 'thread'
+}
+
 function toFeed(thread: Thread, post: Post, index: number): FeedItem {
+  const op = thread.posts[0]
+  const quoted = index === 0 || !post.replyTo || post.replyTo === op?.id ? null : quoteOf(thread, post)
+  const subject = thread.subject.replace(/\s+/g, ' ').trim()
+  const quote = quoted && quoted.replace(/\s+/g, ' ').trim() !== subject ? quoted : null
   return {
     postId: post.id,
     board: thread.board,
@@ -336,7 +350,7 @@ function toFeed(thread: Thread, post: Post, index: number): FeedItem {
     subject: thread.subject,
     kind: index === 0 ? 'thread' : 'reply',
     text: post.text,
-    quote: index === 0 ? null : quoteOf(thread, post),
+    quote,
     image: post.images[0] ?? null,
     at: post.at
   }
@@ -369,31 +383,50 @@ function feedOf(): FeedItem[] {
 }
 
 function arrangeFeed(now: number): void {
-  const openings: { thread: Thread; post: Post }[] = []
-  const replies: { thread: Thread; post: Post }[] = []
-  for (const thread of threads) {
-    if (thread.archived || thread.subject === 'attachment dump') continue
-    thread.posts.forEach((post, index) => (index === 0 ? openings : replies).push({ thread, post }))
-  }
-  const picked: { thread: Thread; post: Post }[] = []
-  let oi = 0
-  let ri = 0
+  type Slot = { thread: Thread; post: Post; index: number }
+  const buckets = threads
+    .filter((thread) => !thread.archived && thread.subject !== 'attachment dump' && thread.posts[0])
+    .map((thread) => ({ thread, opening: false, replies: thread.posts.slice(1), at: 0 }))
+  const picked: Slot[] = []
+  let cursor = 0
   let replyN = 0
-  while (picked.length < 72 && (oi < openings.length || ri < replies.length)) {
-    if ((picked.length % 5 === 0 && oi < openings.length) || ri >= replies.length) {
-      const item = openings[oi]
-      if (!item) break
-      oi += 1
-      picked.push(item)
-      continue
+  const banned = () => {
+    if (picked.length < 2) return ''
+    const last = picked[picked.length - 1]!
+    const prev = picked[picked.length - 2]!
+    return last.thread.id === prev.thread.id ? last.thread.id : ''
+  }
+  const take = (openings: boolean, force: boolean): Slot | null => {
+    const ban = force ? '' : banned()
+    for (let n = 0; n < buckets.length; n += 1) {
+      const bucket = buckets[(cursor + n) % buckets.length]!
+      if (!force && bucket.thread.id === ban) continue
+      if (openings && !bucket.opening) {
+        cursor = (cursor + n + 1) % buckets.length
+        bucket.opening = true
+        return { thread: bucket.thread, post: bucket.thread.posts[0]!, index: 0 }
+      }
+      if (!openings && bucket.at < bucket.replies.length) {
+        const post = bucket.replies[bucket.at]!
+        bucket.at += 1
+        cursor = (cursor + n + 1) % buckets.length
+        return { thread: bucket.thread, post, index: bucket.at }
+      }
     }
-    const item = replies[ri]
+    return null
+  }
+  let sinceOpen = 4
+  while (picked.length < 72 && buckets.length > 0) {
+    const wantOpen = sinceOpen >= 4
+    const item = take(wantOpen, false) ?? take(!wantOpen, false) ?? take(wantOpen, true) ?? take(!wantOpen, true)
     if (!item) break
-    ri += 1
-    if (replyN % 4 === 3 && item.post.images.length === 0) item.post.images = [imageFor(item.thread.board, item.post.id)]
-    if (replyN % 4 !== 3) item.post.images = []
-    if (!item.post.replyTo) item.post.replyTo = item.thread.posts[0]?.id ?? null
-    replyN += 1
+    if (item.index === 0) sinceOpen = 0
+    else {
+      sinceOpen += 1
+      if (replyN % 4 === 3 && item.post.images.length === 0) item.post.images = [imageFor(item.thread.board, item.post.id)]
+      if (replyN % 4 !== 3) item.post.images = []
+      replyN += 1
+    }
     picked.push(item)
   }
   const chosen = new Set(picked.map((item) => item.post.id))
@@ -596,6 +629,34 @@ export const boardStore = {
   }
 }
 
+function seedShapes(): { small: PostImage; tall: PostImage; wide: PostImage; gif: PostImage } {
+  const fallback = {
+    small: { src: '/board/small.png', alt: '', w: 160, h: 120 },
+    tall: { src: '/board/tall.png', alt: '', w: 200, h: 520 },
+    wide: { src: '/board/wide.png', alt: '', w: 640, h: 180 },
+    gif: { src: '/board/loop.gif', alt: '', w: 160, h: 120 }
+  }
+  const seen = new Set<string>()
+  const pics: PostImage[] = []
+  for (const board of ['tech', 'games', 'anime', 'auto', 'music', 'meta', 'random', 'soc']) {
+    for (const shot of shotsOf(board)) {
+      if (!shot.src || seen.has(shot.src) || shot.w < 1 || shot.h < 1) continue
+      seen.add(shot.src)
+      pics.push({ src: shot.src, alt: '', w: shot.w, h: shot.h })
+    }
+  }
+  const usable = pics.filter((pic) => pic.w > 180 && pic.h > 180)
+  if (usable.length < 3) return fallback
+  const gif = pics.find((pic) => /\.gif($|\?)/i.test(pic.src)) ?? fallback.gif
+  const rest = usable.filter((pic) => pic.src !== gif.src)
+  const tall = rest.filter((pic) => pic.h / pic.w > 1.25).sort((a, b) => b.h / b.w - a.h / a.w)[0] ?? fallback.tall
+  const wide = rest.filter((pic) => pic.src !== tall.src && pic.w / pic.h > 1.5).sort((a, b) => b.w / b.h - a.w / a.h)[0] ?? fallback.wide
+  const small =
+    rest.filter((pic) => pic.src !== tall.src && pic.src !== wide.src && pic.w / pic.h > 0.75 && pic.w / pic.h < 1.35).sort((a, b) => a.w * a.h - b.w * b.h)[0] ??
+    fallback.small
+  return { small, tall, wide, gif }
+}
+
 function attachmentDump(before: number): Thread {
   const board = 'tech'
   const slug = 'attachment-dump-k7m2p9'
@@ -605,10 +666,11 @@ function attachmentDump(before: number): Thread {
   const admin = ACCOUNTS.find((item) => item.name === 'real-admin') ?? null
   const who = (id: number, account: PostAccount | null): Pick<Post, 'anon' | 'account'> =>
     account ? { anon: null, account } : { anon: freshSeed(id), account: null }
-  const small: PostImage = { src: '/board/small.png', alt: '', w: 160, h: 120 }
-  const tall: PostImage = { src: '/board/tall.png', alt: '', w: 200, h: 520 }
-  const wide: PostImage = { src: '/board/wide.png', alt: '', w: 640, h: 180 }
-  const gif: PostImage = { src: '/board/loop.gif', alt: '', w: 160, h: 120 }
+  const placed = seedShapes()
+  const small = placed.small
+  const tall = placed.tall
+  const wide = placed.wide
+  const gif = placed.gif
   for (const image of [small, tall, wide, gif]) thumbBySrc.set(image.src, image)
   const start = before - 8 * 60_000
   const at = (i: number) => start + i * 60_000
@@ -790,7 +852,7 @@ function threadsFromSeed(now: number): Thread[] | null {
         id: slug,
         board,
         slug,
-        subject: boardSubject(item.sub || 'thread'),
+        subject: shownSubject(item.sub || '', item.com || ''),
         createdAt: at,
         bumpedAt: at,
         archived,
