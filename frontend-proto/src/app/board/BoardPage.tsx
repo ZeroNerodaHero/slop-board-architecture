@@ -4,13 +4,13 @@ import { Link, Navigate, useMatch, useParams } from 'react-router-dom'
 import { boardSnapClass, BoardHead, BoardTitle, CatalogGrid, useBoardBanner } from '@/app/board/catalog'
 import { useNow } from '@/app/board/clock'
 import { NewThreadDialog } from '@/app/board/compose'
+import { boardKind } from '@/app/board/files'
 import { readPostImage } from '@/app/board/image'
 import { HideWordsButton, kept, useFilters } from '@/app/board/prefs'
 import { useBoardVersion } from '@/app/board/store'
 import { StreamRow } from '@/app/board/stream-row'
 import { getThreads } from '@/contracts/get-threads'
 import { BOARDS } from '@/contracts/model'
-import { imageFiles } from '@/infra/file-drop'
 import { useIsMobile } from '@/infra/mobile'
 import { Button } from '@/shared-components/Button'
 import { useFileDrop } from '@/shared-components/FileDrop'
@@ -48,8 +48,14 @@ export function BoardPage() {
   const [view, setView] = useState<BoardView>(readView)
 
   const drop = useFileDrop((files) => {
-    const first = imageFiles(files)[0]
+    const first = files.find((file) => boardKind(file))
     if (!first) return
+    if (boardKind(first) !== 'image') {
+      setDropBad(false)
+      setSeedFile(first)
+      setComposerOpen(true)
+      return
+    }
     readPostImage(first).then(
       (next) => {
         URL.revokeObjectURL(next.src)

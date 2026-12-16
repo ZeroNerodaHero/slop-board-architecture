@@ -6,6 +6,7 @@ import { Navigate, useParams, useSearchParams } from 'react-router-dom'
 import { ReplyComposer, type ReplyTarget } from '@/app/board/compose'
 import { kept, useFilters } from '@/app/board/prefs'
 import { BoardTitle, useBoardBanner } from '@/app/board/catalog'
+import { BoardFiles } from '@/app/board/FileCard'
 import { backlinkCount, PostText } from '@/app/board/quotes'
 import { seedReady, subscribeSeed } from '@/app/board/seed-images'
 import { useBoardVersion } from '@/app/board/store'
@@ -331,6 +332,7 @@ function PostLine({
               <PostText text={post.text} known={known} onJump={onJump} />
             </div>
           )}
+          {post.files && post.files.length > 0 && <BoardFiles files={post.files} />}
           {post.voice && (
             <div className="mt-3">
               <AudioPlayer src={post.voice.src} durationMs={post.voice.durationMs} peaks={post.voice.peaks} label="voice message" />

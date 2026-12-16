@@ -3,7 +3,8 @@ import { useAtomValue } from 'jotai'
 import { type ClipboardEvent, type FormEvent, type MouseEvent, type PointerEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 
-import type { PostAccount, PostImage, PostVoice } from '@/contracts/model'
+import { BOARD_ACCEPT, boardKind, pdfPages, videoFrame, type BoardKind } from '@/app/board/files'
+import type { PostAccount, PostFile, PostImage, PostVoice } from '@/contracts/model'
 import { openThread } from '@/contracts/open-thread'
 import { postReply } from '@/contracts/post-reply'
 import { chars, MAX_CHAT_CHARS } from '@/infra/atoms/chat-atoms'
@@ -12,8 +13,8 @@ import { trimBlankLines } from '@/infra/code-text'
 import { myGroupsAtom } from '@/infra/atoms/groups-atoms'
 import { myAvatarVersionAtom } from '@/infra/atoms/profile-atoms'
 import { MAX_CHAT_IMAGES, type PendingPicture } from '@/infra/chat-attach'
-import { imageFiles } from '@/infra/file-drop'
 import { AttachMenu } from '@/shared-components/AttachMenu'
+import { AttachTile } from '@/shared-components/AttachViews'
 import { Button } from '@/shared-components/Button'
 import { quoteWords } from '@/shared-components/ChatLine'
 import { ChatTextBox, type ComposerElement, fitComposer, isSendKey } from '@/shared-components/ChatTextBox'
@@ -34,8 +35,16 @@ const SEND = cn('h-8 w-8 shrink-0 px-0 py-0', FIELD_BUTTON, FIELD_BUTTON_SQUARE)
 interface Draft {
   text: string
   images: PostImage[]
+  files: PostFile[]
   voice: PostVoice | null
   account: PostAccount | null
+}
+
+interface Held {
+  key: string
+  file: File
+  kind: BoardKind
+  url: string
 }
 
 export interface ReplyTarget {
@@ -120,36 +129,32 @@ function BoardComposer({
   const account = useAccount()
   const [asAccount, setAsAccount] = useState(false)
   const [text, setText] = useState('')
-  const [pictures, setPictures] = useState<PendingPicture[]>([])
+  const [files, setFiles] = useState<Held[]>([])
   const [flash, setFlash] = useState<ComposerFlash | null>(null)
   const fileRef = useRef<HTMLInputElement | null>(null)
   const textRef = useRef<ComposerElement | null>(null)
   const kept = useRef(new Set<string>())
-  const picturesRef = useRef(pictures)
+  const filesRef = useRef(files)
   const fail = (words: string | null) => setFlash(words ? { kind: 'error', words, at: Date.now() } : null)
   const recorder = useVoiceRecorder((words) => fail(words))
   const seeded = useRef(false)
   const left = MAX_CHAT_CHARS - chars(trimBlankLines(text))
 
   useEffect(() => {
-    picturesRef.current = pictures
-  }, [pictures])
+    filesRef.current = files
+  }, [files])
 
-  const addFiles = useCallback((files: File[]) => {
-    const images = files.filter((file) => file.type.startsWith('image/'))
-    if (images.length === 0) return
-    setPictures((prev) => {
+  const addFiles = useCallback((list: File[]) => {
+    const held = list.flatMap((file): Held[] => {
+      const kind = boardKind(file)
+      if (!kind) return []
+      return [{ key: crypto.randomUUID(), file, kind, url: URL.createObjectURL(file) }]
+    })
+    if (held.length === 0) return
+    setFiles((prev) => {
       const room = MAX_CHAT_IMAGES - prev.length
-      if (images.length > room) setFlash({ kind: 'error', words: `${MAX_CHAT_IMAGES} pictures at most`, at: Date.now() })
-      const added = images.slice(0, Math.max(0, room)).map(
-        (file): PendingPicture => ({
-          key: crypto.randomUUID(),
-          file,
-          previewUrl: URL.createObjectURL(file),
-          status: 'ready'
-        })
-      )
-      return added.length ? [...prev, ...added] : prev
+      if (held.length > room) setFlash({ kind: 'error', words: `${MAX_CHAT_IMAGES} pictures at most`, at: Date.now() })
+      return room > 0 ? [...prev, ...held.slice(0, room)] : prev
     })
   }, [])
 
@@ -161,8 +166,8 @@ function BoardComposer({
 
   useEffect(
     () => () => {
-      for (const picture of picturesRef.current) {
-        if (!kept.current.has(picture.previewUrl)) URL.revokeObjectURL(picture.previewUrl)
+      for (const item of filesRef.current) {
+        if (!kept.current.has(item.url)) URL.revokeObjectURL(item.url)
       }
     },
     []
@@ -182,28 +187,67 @@ function BoardComposer({
     textRef.current?.focus()
   }, [quoteAt])
 
-  const drop = useFileDrop((files) => addFiles(imageFiles(files)))
+  const drop = useFileDrop((dropped) => addFiles(dropped))
 
-  const ready = mode === 'thread' ? pictures.length > 0 : text.trim().length > 0 || pictures.length > 0 || !!recorder.clip
+  const ready = mode === 'thread' ? files.length > 0 : text.trim().length > 0 || files.length > 0 || !!recorder.clip
 
   const publish = async (clip: RecordedClip | null) => {
-    if (mode === 'thread' && pictures.length === 0) {
+    if (mode === 'thread' && files.length === 0) {
       fail('add image')
       return
     }
-    if (mode === 'reply' && text.trim().length === 0 && pictures.length === 0 && !clip) return
+    if (mode === 'reply' && text.trim().length === 0 && files.length === 0 && !clip) return
     const voice = clip ? voiceOf(clip) : null
     if (clip) recorder.discard()
     try {
-      const images = await Promise.all(
-        pictures.map(async (picture) => {
-          const box = await sized(picture.previewUrl)
-          kept.current.add(picture.previewUrl)
-          return { src: picture.previewUrl, alt: '', w: box.w, h: box.h }
+      const images: PostImage[] = []
+      const attached: PostFile[] = []
+      for (const item of files) {
+        if (item.kind === 'image') {
+          const box = await sized(item.url)
+          kept.current.add(item.url)
+          images.push({ src: item.url, alt: '', w: box.w, h: box.h })
+          continue
+        }
+        if (item.kind === 'video') {
+          const frame = await videoFrame(item.url).catch(() => ({ poster: '', w: 16, h: 9 }))
+          kept.current.add(item.url)
+          attached.push({
+            kind: 'video',
+            name: item.file.name || 'video',
+            size: item.file.size,
+            src: item.url,
+            mime: item.file.type || 'video/mp4',
+            poster: frame.poster || undefined,
+            w: frame.w,
+            h: frame.h
+          })
+          continue
+        }
+        if (item.kind === 'pdf') {
+          const pages = await pdfPages(item.url).catch(() => 1)
+          kept.current.add(item.url)
+          attached.push({
+            kind: 'pdf',
+            name: item.file.name || 'file.pdf',
+            size: item.file.size,
+            src: item.url,
+            mime: 'application/pdf',
+            pages
+          })
+          continue
+        }
+        kept.current.add(item.url)
+        attached.push({
+          kind: 'text',
+          name: item.file.name || 'notes.txt',
+          size: item.file.size,
+          src: item.url,
+          mime: 'text/plain'
         })
-      )
-      onSend({ text: text.trim(), images, voice, account: asAccount ? account : null })
-      setPictures([])
+      }
+      onSend({ text: text.trim(), images, files: attached, voice, account: asAccount ? account : null })
+      setFiles([])
       setText('')
       setFlash(null)
     } catch {
@@ -212,11 +256,21 @@ function BoardComposer({
   }
 
   const paste = (e: ClipboardEvent) => {
-    const files = imageFiles([...(e.clipboardData?.files ?? [])])
-    if (files.length === 0) return
+    const dropped = [...(e.clipboardData?.files ?? [])]
+    if (!dropped.some((file) => boardKind(file))) return
     e.preventDefault()
-    addFiles(files)
+    addFiles(dropped)
   }
+
+  const removeFile = (key: string) => {
+    setFiles((prev) => {
+      const gone = prev.find((item) => item.key === key)
+      if (gone && !kept.current.has(gone.url)) URL.revokeObjectURL(gone.url)
+      return prev.filter((item) => item.key !== key)
+    })
+  }
+
+  const pictures: PendingPicture[] = files.map((item) => ({ key: item.key, file: item.file, previewUrl: item.url, status: 'ready' }))
 
   return (
     <div className="relative" onPaste={paste} {...drop.handlers}>
@@ -246,6 +300,31 @@ function BoardComposer({
           </Tooltip>
         </div>
       )}
+      {files.length > 0 && (
+        <div className="mb-2 flex gap-2 overflow-x-auto">
+          {files.map((item) => (
+            <AttachTile key={item.key}>
+              {item.kind === 'image' ? (
+                <img src={item.url} alt="" className="h-full w-full object-cover" />
+              ) : item.kind === 'video' ? (
+                <video src={item.url} muted playsInline preload="metadata" className="h-full w-full object-cover" />
+              ) : (
+                <span className="flex h-full w-full items-center justify-center px-1 text-center text-xs text-textSecondary">{item.file.name}</span>
+              )}
+              <Tooltip content="remove">
+                <button
+                  type="button"
+                  aria-label="remove"
+                  className="absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-control bg-background/85 text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue"
+                  onClick={() => removeFile(item.key)}
+                >
+                  <RiCloseLine aria-hidden size={14} />
+                </button>
+              </Tooltip>
+            </AttachTile>
+          ))}
+        </div>
+      )}
       <ComposerSlot
         id={id}
         state={READY}
@@ -265,13 +344,13 @@ function BoardComposer({
             ref={fileRef}
             id={`${id}-image-file`}
             type="file"
-            accept="image/*"
+            accept={BOARD_ACCEPT}
             multiple
             className="hidden"
             onChange={(e) => {
-              const files = [...(e.target.files ?? [])]
+              const picked = [...(e.target.files ?? [])]
               e.target.value = ''
-              addFiles(files)
+              addFiles(picked)
             }}
           />
         }
@@ -286,25 +365,13 @@ function BoardComposer({
                 </li>
               ) : null
             }
+            boardFiles
             images={{
               pictures,
               video: null,
               max: MAX_CHAT_IMAGES,
               input: fileRef,
-              onRemovePicture: (key) =>
-                setPictures((prev) => {
-                  const gone = prev.find((picture) => picture.key === key)
-                  if (gone && !kept.current.has(gone.previewUrl)) URL.revokeObjectURL(gone.previewUrl)
-                  return prev.filter((picture) => picture.key !== key)
-                }),
-              onReplacePicture: (key, file) =>
-                setPictures((prev) =>
-                  prev.map((picture) => {
-                    if (picture.key !== key) return picture
-                    if (!kept.current.has(picture.previewUrl)) URL.revokeObjectURL(picture.previewUrl)
-                    return { ...picture, file, previewUrl: URL.createObjectURL(file), status: 'ready' }
-                  })
-                ),
+              onRemovePicture: removeFile,
               onRetryPicture: () => undefined,
               onRemoveVideo: () => undefined,
               onRetryVideo: () => undefined
@@ -448,6 +515,7 @@ export function NewThreadDialog({ board, initialFile, onClose }: { board: string
               subject: subject.trim() || 'image',
               text: draft.text,
               images: draft.images,
+              files: draft.files,
               voice: draft.voice,
               account: draft.account,
               ...(human.token ? { turnstileToken: human.token } : {})
@@ -491,6 +559,7 @@ export function ReplyComposer({
           slug,
           text: draft.text,
           images: draft.images,
+          files: draft.files,
           voice: draft.voice,
           account: draft.account,
           replyTo: reply?.id ?? null

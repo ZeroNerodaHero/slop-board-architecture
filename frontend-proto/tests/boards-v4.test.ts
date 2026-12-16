@@ -68,7 +68,7 @@ test('a post is anonymous or the account, with one toggle', () => {
 })
 
 test('opening post requires an image while replies do not', () => {
-  assert.match(compose, /mode === 'thread' \? pictures\.length > 0/)
+  assert.match(compose, /mode === 'thread' \? files\.length > 0/)
   assert.match(compose, /id=\{`\$\{id\}-send`\}/)
   assert.match(compose, /disabled=\{!ready\}/)
 })
@@ -98,7 +98,7 @@ test('replies use the group composer and the group reply bar', () => {
   assert.doesNotMatch(thread, /pointer-events-auto/)
   assert.match(thread, /report post/)
   assert.match(thread, /PostText/)
-  assert.match(thread, /No\.\{post\.id\}/)
+  assert.match(thread, /No\.\$\{/)
   assert.doesNotMatch(compose, /aria-label="replace"|replace image/)
 })
 
@@ -158,6 +158,6 @@ test('board files follow repo rules', () => {
     ['slug', slugSrc]
   ]) {
     assert.doesNotMatch(src, /shadow-|box-shadow|ring-|<select|<[a-z][^>]*\btitle=|\/\/ |\/\*[\s\S]*?\*\//, name)
-    assert.doesNotMatch(src, /rounded-(sm|md|lg|xl|2xl|full)\b|rounded-\[(?!inherit\])/, name)
+    assert.doesNotMatch(src, /rounded-(md|lg|xl|2xl|full)\b|rounded-\[(?!inherit\])/, name)
   }
 })

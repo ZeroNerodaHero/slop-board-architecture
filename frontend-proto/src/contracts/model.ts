@@ -38,6 +38,18 @@ export interface PostImage {
   h: number
 }
 
+export interface PostFile {
+  kind: 'text' | 'pdf' | 'video'
+  name: string
+  size: number
+  src: string
+  mime: string
+  pages?: number
+  poster?: string
+  w?: number
+  h?: number
+}
+
 export interface PostVoice {
   src: string
   durationMs: number
@@ -59,6 +71,7 @@ export interface Post {
   account: PostAccount | null
   text: string
   images: PostImage[]
+  files?: PostFile[]
   voice: PostVoice | null
   replyTo: number | null
   at: number

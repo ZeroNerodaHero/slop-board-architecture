@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react'
 
 import { makeThreadSlug } from '@/app/board/slug'
 import { boardSubject, postsOf, shotImage, shotThumb, subscribeSeed } from '@/app/board/seed-images'
-import { BOARDS, type FeedItem, type Post, type PostAccount, type PostImage, type PostVoice, type Thread, type ThreadCard } from '@/contracts/model'
+import { BOARDS, type FeedItem, type Post, type PostAccount, type PostFile, type PostImage, type PostVoice, type Thread, type ThreadCard } from '@/contracts/model'
 import type { GroupBadge } from '@/infra/api'
 
 const PIC_KEYS = ['curve', 'lamp', 'wagon', 'desk', 'album', 'kitchen'] as const
@@ -454,7 +454,7 @@ export const boardStore = {
   thread(board: string, slug: string) {
     return threads.find((thread) => thread.board === board && thread.slug === slug) ?? null
   },
-  open(board: string, subject: string, text: string, images: PostImage[], voice: PostVoice | null, account: PostAccount | null) {
+  open(board: string, subject: string, text: string, images: PostImage[], voice: PostVoice | null, account: PostAccount | null, files: PostFile[] = []) {
     const id = seq++
     const slug = uniqueSlug(board, subject)
     const at = Date.now()
@@ -471,17 +471,17 @@ export const boardStore = {
       sticky: false,
       continuesFrom: null,
       continuedIn: [],
-      posts: [{ id, board, slug, anon: account ? null : freshSeed(id), account, text, images, voice, replyTo: null, at }]
+      posts: [{ id, board, slug, anon: account ? null : freshSeed(id), account, text, images, files, voice, replyTo: null, at }]
     }
     threads = [made, ...threads]
     commit()
     return slug
   },
-  reply(board: string, slug: string, text: string, images: PostImage[], voice: PostVoice | null, account: PostAccount | null, replyTo: number | null) {
+  reply(board: string, slug: string, text: string, images: PostImage[], voice: PostVoice | null, account: PostAccount | null, replyTo: number | null, files: PostFile[] = []) {
     const thread = threads.find((item) => item.board === board && item.slug === slug)
     if (!thread || thread.closed || thread.archived) return 0
     const id = seq++
-    const post: Post = { id, board, slug, anon: account ? null : freshSeed(id), account, text, images, voice, replyTo, at: Date.now() }
+    const post: Post = { id, board, slug, anon: account ? null : freshSeed(id), account, text, images, files, voice, replyTo, at: Date.now() }
     thread.posts = [...thread.posts, post]
     thread.bumpedAt = post.at
     threads = threads.map((item) => (item.slug === slug ? thread : item))
@@ -557,6 +557,46 @@ function threadsFromSeed(now: number): Thread[] | null {
                 voice: null,
                 replyTo: null,
                 at: at + 6 * 60_000
+              },
+              {
+                id: 50038,
+                board,
+                slug,
+                anon: freshSeed(50038),
+                account: null,
+                text: 'notes',
+                images: [],
+                files: [
+                  { kind: 'text', name: 'notes.txt', size: 462, src: '/board/notes.txt', mime: 'text/plain' },
+                  { kind: 'pdf', name: 'notes.pdf', size: 841, src: '/board/notes.pdf', mime: 'application/pdf', pages: 2 }
+                ],
+                voice: null,
+                replyTo: null,
+                at: at + 8 * 60_000
+              },
+              {
+                id: 50039,
+                board,
+                slug,
+                anon: null,
+                account: lost,
+                text: 'clip',
+                images: [],
+                files: [
+                  {
+                    kind: 'video',
+                    name: 'clip.mp4',
+                    size: 22606,
+                    src: '/board/clip.mp4',
+                    mime: 'video/mp4',
+                    poster: '/board/clip.jpg',
+                    w: 640,
+                    h: 360
+                  }
+                ],
+                voice: null,
+                replyTo: null,
+                at: at + 10 * 60_000
               }
             ]
           : []
