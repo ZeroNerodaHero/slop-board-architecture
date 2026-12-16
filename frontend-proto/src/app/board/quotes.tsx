@@ -1,8 +1,10 @@
+import { RiUserLine } from '@remixicon/react'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 
 import { greenLine } from '@/app/board/catalog'
 import type { Post } from '@/contracts/model'
+import { Face } from '@/shared-components/Face'
 import { SHEET_DIALOG } from '@/shared-components/MobileSheet'
 import { cn } from '@/utils/cn'
 
@@ -83,12 +85,24 @@ export function PostText({
   )
 }
 
+export function AuthorMark({ post }: { post: Post }) {
+  if (post.account) return <Face name={post.account.name} version={post.account.avatar} className="h-5 w-5 shrink-0 rounded-sm" />
+  return (
+    <span aria-hidden className="flex h-5 w-5 shrink-0 items-center justify-center rounded-sm text-decrease">
+      <RiUserLine size={14} />
+    </span>
+  )
+}
+
 function QuoteBody({ post }: { post: Post | undefined }) {
   if (!post) return <p className="text-textTertiary">missing</p>
   return (
-    <div>
-      <p className="font-code text-xs text-textTertiary">No.{post.id}</p>
-      {post.text && <p className="mt-1 line-clamp-6 whitespace-pre-wrap text-sm text-textPrimary">{previewText(post.text)}</p>}
+    <div className="flex items-start gap-1.5">
+      <AuthorMark post={post} />
+      <div className="min-w-0">
+        <p className="font-code text-xs text-textTertiary">No.{post.id}</p>
+        {post.text && <p className="mt-1 line-clamp-6 whitespace-pre-wrap text-sm text-textPrimary">{previewText(post.text)}</p>}
+      </div>
     </div>
   )
 }

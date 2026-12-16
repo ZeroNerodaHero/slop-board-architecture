@@ -1,13 +1,13 @@
-import { RiArrowDownSLine, RiFlagLine, RiUserLine } from '@remixicon/react'
+import { RiArrowDownSLine, RiFlagLine } from '@remixicon/react'
 import { useAtomValue } from 'jotai'
-import { type FocusEvent, type PointerEvent as ReactPointerEvent, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Navigate, useParams, useSearchParams } from 'react-router-dom'
 
 import { ReplyComposer, type ReplyTarget } from '@/app/board/compose'
 import { kept, useFilters } from '@/app/board/prefs'
 import { BoardTitle, useBoardBanner } from '@/app/board/catalog'
 import { BoardFiles } from '@/app/board/FileCard'
-import { backlinkCount, PostText } from '@/app/board/quotes'
+import { AuthorMark, backlinkCount, PostText } from '@/app/board/quotes'
 import { seedReady, subscribeSeed } from '@/app/board/seed-images'
 import { useBoardVersion } from '@/app/board/store'
 import { ThreadListSheet, ThreadSidebar } from '@/app/board/ThreadSidebar'
@@ -15,22 +15,17 @@ import { getThread } from '@/contracts/get-thread'
 import { BOARDS } from '@/contracts/model'
 import { getThreads } from '@/contracts/get-threads'
 import type { Post, PostAccount } from '@/contracts/model'
-import { faceHash } from '@/infra/generated-face'
 import { meAtom } from '@/infra/atoms/auth-atoms'
-import { chatStyleAtom, type ChatStyle } from '@/infra/atoms/settings-atoms'
-import { FACE_SIZE } from '@/infra/chat-face'
+import { chatStyleAtom } from '@/infra/atoms/settings-atoms'
 import { COMPOSER_BOTTOM } from '@/infra/mobile'
 import { pictureSrc } from '@/infra/chat-video'
 import { pictureKey, type Sender } from '@/infra/media-gallery'
 import { boxStyle } from '@/infra/picture-size'
-import { BG } from '@/shared-components/avatar-data'
 import { Badge } from '@/shared-components/Badge'
-import { BuryMark } from '@/shared-components/bury-wall'
 import { AudioPlayer } from '@/shared-components/ChatAudioPlayer'
 import { clock, LineActions, ReplyQuote, stamp } from '@/shared-components/ChatLine'
 import { ACTIONS_HIDDEN, ACTIONS_SHOWN, useLongPress } from '@/shared-components/ChatLineParts'
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog'
-import { Face } from '@/shared-components/Face'
 import { MediaBox } from '@/shared-components/MediaBox'
 import { OpenMediaContext, useOpenMedia } from '@/shared-components/media-context'
 import { MediaView } from '@/shared-components/MediaView'
@@ -78,15 +73,6 @@ function ThreadImages({
   )
 }
 
-function BuryFace({ seed, className }: { seed: string; className?: string }) {
-  const color = BG[faceHash(seed) % BG.length] ?? BG[0]!
-  return (
-    <span className={cn('flex shrink-0 overflow-hidden rounded-avatar border border-primaryStroke', className)}>
-      <BuryMark color={color} seed={seed} className="block h-full w-full" />
-    </span>
-  )
-}
-
 function labelOf(post: Post): string {
   return post.account?.name ?? 'anonymous'
 }
@@ -96,15 +82,6 @@ type MetaPlace = 'a' | 'b' | 'c'
 function metaPlace(raw: string | null): MetaPlace | null {
   if (!import.meta.env.DEV) return null
   return raw === 'a' || raw === 'b' || raw === 'c' ? raw : null
-}
-
-function PostMark({ post }: { post: Post }) {
-  if (post.account) return <Face name={post.account.name} version={post.account.avatar} className="mr-0 h-5 w-5 shrink-0 rounded-sm" />
-  return (
-    <span aria-hidden className="flex h-5 w-5 shrink-0 items-center justify-center rounded-sm text-decrease">
-      <RiUserLine size={14} />
-    </span>
-  )
 }
 
 function PostNo({ id, onQuote }: { id: number; onQuote: (id: number) => void }) {
@@ -145,26 +122,6 @@ function PostMeta({ post, place, onQuote }: { post: Post; place: MetaPlace; onQu
           {num}
         </>
       )}
-    </span>
-  )
-}
-
-function AccountFace({ account, shape, postId }: { account: PostAccount; shape: ChatStyle; postId: number }) {
-  const peek = usePeek(PEEK_MS)
-  const person = { name: account.name, verified: true, oauth_verified: account.oauth, avatar: account.avatar, groups: account.groups }
-  const watch = {
-    onPointerEnter: (e: ReactPointerEvent<HTMLElement>) => peek.show(e, e.currentTarget.closest('#thread')),
-    onPointerLeave: (e: ReactPointerEvent<HTMLElement>) => peek.leave(e.currentTarget),
-    onFocus: (e: FocusEvent<HTMLElement>) => peek.focus(e, e.currentTarget.closest('#thread')),
-    onBlur: peek.blur,
-    onKeyDown: peek.keyDown
-  }
-  return (
-    <span className="inline-flex" {...watch}>
-      <ProfileLink person={person} twin className="flex">
-        <Face name={account.name} version={account.avatar} className={FACE_SIZE[shape]} />
-      </ProfileLink>
-      {peek.at && <PersonCard id={`post-peek-${postId}`} person={person} at={peek.at} hold={peek.hold} follow />}
     </span>
   )
 }
@@ -258,14 +215,12 @@ function PostLine({
       >
         <LineActions onReply={() => onReply(post)} text={post.text} menu={[{ key: 'report', label: 'report post', onPick: () => onReport(post.id) }]} />
       </span>
-      <div className={cn('flex', op && 'gap-3')}>
-        {op && (account ? <AccountFace account={account} shape="blocks" postId={post.id} /> : <BuryFace seed={post.anon ?? 'anonymous'} className={FACE_SIZE.blocks} />)}
-        <div className="min-w-0 flex-1 flow-root">
+      <div className="min-w-0 flow-root">
           {meta ? (
             <div className="flex min-w-0 flex-nowrap items-baseline gap-2 pr-16 max-md:pr-24">
               {meta === 'c' && <PostMeta post={post} place={meta} onQuote={onQuote} />}
               <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
-                <PostMark post={post} />
+                <AuthorMark post={post} />
                 {account ? (
                   <>
                     <span className="inline-flex min-w-0 items-center [&_a]:truncate">
@@ -286,11 +241,14 @@ function PostLine({
               {meta !== 'c' && <PostMeta post={post} place={meta} onQuote={onQuote} />}
             </div>
           ) : op ? (
-            <div className="flex min-w-0 items-baseline gap-2 pr-16 max-md:pr-24">
+            <div className="flex min-w-0 flex-nowrap items-baseline gap-1.5 pr-16 max-md:pr-24">
+              <AuthorMark post={post} />
               {account ? (
                 <>
-                  <AccountName account={account} postId={post.id} />
-                  <span className="inline-flex items-center gap-1 align-middle">
+                  <span className="inline-flex min-w-0 items-center [&_a]:truncate">
+                    <AccountName account={account} postId={post.id} />
+                  </span>
+                  <span className="inline-flex shrink-0 items-center gap-1 align-middle">
                     {account.groups.map((group) => (
                       <Badge key={group.name} group={group} card size="sm" />
                     ))}
@@ -298,17 +256,19 @@ function PostLine({
                   </span>
                 </>
               ) : (
-                <span className="font-semibold text-decrease">anonymous</span>
+                <span className="min-w-0 truncate font-semibold text-decrease">anonymous</span>
               )}
               <PostWhen at={post.at} />
               <PostNo id={post.id} onQuote={onQuote} />
               {replies > 0 && <span className="shrink-0 font-code text-xs text-textTertiary">{`>>${replies} replies`}</span>}
             </div>
           ) : (
-            <p className="pr-16 font-code text-xs text-textTertiary max-md:pr-24">
-              <span className={account ? 'text-textPrimary' : 'text-decrease'}>{labelOf(post)}</span> <PostWhen at={post.at} />{' '}
+            <p className="flex min-w-0 flex-nowrap items-baseline gap-1.5 pr-16 font-code text-xs text-textTertiary max-md:pr-24">
+              <AuthorMark post={post} />
+              <span className={cn('min-w-0 truncate', account ? 'text-textPrimary' : 'text-decrease')}>{labelOf(post)}</span>
+              <PostWhen at={post.at} />
               <PostNo id={post.id} onQuote={onQuote} />
-              {replies > 0 && ` >>${replies} replies`}
+              {replies > 0 && <span className="shrink-0">{`>>${replies} replies`}</span>}
             </p>
           )}
           {quote && (
@@ -338,7 +298,6 @@ function PostLine({
               <AudioPlayer src={post.voice.src} durationMs={post.voice.durationMs} peaks={post.voice.peaks} label="voice message" />
             </div>
           )}
-        </div>
       </div>
     </article>
   )
