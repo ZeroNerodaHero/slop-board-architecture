@@ -170,14 +170,14 @@ function PostLine({
       ref={press.ref}
       {...press.handlers}
       className={cn(
-        'group/line relative scroll-mt-[var(--page-top)] border-b border-primaryStroke py-5 last:border-b-0 [-webkit-touch-callout:none] [@media(hover:none)]:select-none',
+        'group/line relative scroll-mt-[var(--page-top)] border-b border-primaryStroke py-5 last:border-b-0 transition-colors duration-100 [-webkit-touch-callout:none] [@media(hover:none)]:select-none',
         press.open && 'bg-primaryStroke/15'
       )}
     >
       <span
         data-line-actions
         className={cn(
-          'absolute right-0 top-3 flex items-center overflow-hidden rounded-control border border-primaryStroke bg-backgroundSecondary',
+          'absolute right-2 -top-3.5 z-10 flex items-center overflow-hidden rounded-control border border-primaryStroke bg-backgroundSecondary group-first/line:top-0',
           press.open ? ACTIONS_SHOWN : ACTIONS_HIDDEN
         )}
       >
@@ -320,7 +320,7 @@ export function ThreadPage() {
       <OpenMediaContext.Provider value={openMedia}>
         <div className="flex h-full min-h-0 items-stretch gap-6 max-md:h-[calc(100dvh-var(--page-top,5.5rem))]">
           <ThreadSidebar board={board} active={active} archived={archived} currentSlug={slug} />
-          <div className="flex min-h-0 min-w-0 max-w-3xl flex-1 flex-col">
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
             <div id="thread" data-style={shape} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-1 text-sm">
               {thread.posts.map((post, index) => {
                 const quoted = post.replyTo ? (byId.get(post.replyTo) ?? null) : null

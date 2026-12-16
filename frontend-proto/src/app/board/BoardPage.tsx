@@ -69,7 +69,6 @@ export function BoardPage() {
             <StreamRow
               key={card.slug}
               href={`/board/${slug}/${card.slug}`}
-              board={slug}
               at={card.bumpedAt}
               now={now}
               subject={card.subject}
@@ -88,14 +87,12 @@ export function BoardPage() {
                 <StreamRow
                   key={card.slug}
                   href={`/board/${slug}/${card.slug}`}
-                  board={slug}
                   at={card.bumpedAt}
                   now={now}
                   subject={card.subject}
                   body={card.excerpt}
                   thumb={card.thumb ? { src: card.thumb, w: card.thumbW, h: card.thumbH } : null}
                   replies={card.replies}
-                  note="closed"
                 />
               ))}
             </ul>

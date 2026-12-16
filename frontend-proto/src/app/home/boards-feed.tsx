@@ -1,6 +1,6 @@
 import { RiPauseLine, RiPlayLine } from '@remixicon/react'
 import { useQuery } from '@tanstack/react-query'
-import { useEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 
 import { useNow } from '@/app/board/clock'
@@ -83,6 +83,7 @@ export function LiveFeed() {
   const box = useRef<HTMLDivElement>(null)
   const stick = useRef(true)
   const height = useRef(0)
+  const [fitH, setFitH] = useState<number | null>(null)
 
   useEffect(() => {
     const id = window.setInterval(() => boardStore.tick(), 7000)
@@ -98,12 +99,35 @@ export function LiveFeed() {
     height.current = el.scrollHeight
   }, [shown])
 
+  useLayoutEffect(() => {
+    const el = box.current
+    const parent = el?.parentElement
+    if (!el || !parent) return
+    const fit = () => {
+      const available = parent.clientHeight
+      const items = [...el.querySelectorAll(':scope > ul > li')]
+      let used = 0
+      for (const item of items) {
+        const h = (item as HTMLElement).offsetHeight
+        if (used + h > available) break
+        used += h
+      }
+      const next = used > 0 ? used : null
+      setFitH((was) => (was === next ? was : next))
+    }
+    fit()
+    const watch = new ResizeObserver(fit)
+    watch.observe(parent)
+    return () => watch.disconnect()
+  }, [shown])
+
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div
         id="home-feed"
         ref={box}
-        className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden"
+        style={fitH ? { height: fitH } : undefined}
+        className="min-h-0 overflow-y-auto overflow-x-hidden"
         onScroll={() => {
           const el = box.current
           if (el) stick.current = el.scrollTop < 8
@@ -113,10 +137,10 @@ export function LiveFeed() {
       >
         <ul className="flex flex-col">
           {shown.map((post) => (
-            <li key={post.postId}>
+            <li key={post.postId} className="border-b border-primaryStroke last:border-b-0">
               <Link
                 to={`/board/${post.board}/${post.slug}#p${post.postId}`}
-                className="flex gap-2 rounded-control border-b border-primaryStroke px-2 py-3 outline-none hover:bg-backgroundTertiary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue"
+                className="flex gap-2 rounded-card px-2 py-3 outline-none hover:bg-backgroundTertiary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue"
               >
                 <span className="min-w-0 flex-1">
                   <span className="flex items-baseline gap-2 text-xs">
@@ -129,7 +153,7 @@ export function LiveFeed() {
                     </Tooltip>
                   </span>
                   {post.quote && <span className="mt-1 block truncate text-xs text-textTertiary">{post.quote}</span>}
-                  <span className="mt-0.5 line-clamp-2 block text-sm text-textPrimary">{post.text}</span>
+                  <span className="mt-0.5 line-clamp-2 text-sm text-textPrimary">{post.text}</span>
                 </span>
                 {post.image && (
                   <span className="relative h-12 w-16 shrink-0 overflow-hidden rounded-card border border-primaryStroke bg-background">

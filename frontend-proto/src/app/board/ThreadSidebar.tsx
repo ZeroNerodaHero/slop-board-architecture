@@ -111,7 +111,6 @@ export function ThreadSidebar({
       className="sticky top-[var(--page-top,5.5rem)] hidden max-h-[calc(100dvh-var(--page-top,5.5rem)-1.5rem)] shrink-0 flex-col self-start overflow-hidden rounded-panel border border-primaryStroke bg-backgroundSecondary pt-2 lg:flex lg:w-[176px] xl:w-[220px]"
     >
       <Head board={board} count={active.length} />
-      <div className="mx-2 mt-2 h-px bg-primaryStroke" />
       <nav aria-label="threads" className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1">
         <ThreadSidebarList board={board} active={active} archived={archived} currentSlug={currentSlug} />
       </nav>

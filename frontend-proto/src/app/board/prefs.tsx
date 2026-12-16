@@ -119,7 +119,7 @@ export function BoardMenu() {
         {count > 0 && (
           <span
             aria-hidden
-            className="pointer-events-none absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-control bg-primaryBlue px-1 text-[10px] font-semibold leading-none tabular-nums text-background"
+            className="pointer-events-none absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-control bg-primaryBlue px-1 text-xs font-semibold leading-none tabular-nums text-background"
           >
             {count}
           </span>
