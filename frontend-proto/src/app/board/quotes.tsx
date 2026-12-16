@@ -4,8 +4,10 @@ import { createPortal } from 'react-dom'
 
 import { greenLine } from '@/app/board/catalog'
 import type { Post } from '@/contracts/model'
+import { clock, stamp } from '@/shared-components/ChatLine'
 import { Face } from '@/shared-components/Face'
 import { SHEET_DIALOG } from '@/shared-components/MobileSheet'
+import { Tooltip } from '@/shared-components/Tooltip'
 import { cn } from '@/utils/cn'
 
 const QUOTE = />>(\d+)/g
@@ -97,12 +99,20 @@ export function AuthorMark({ post }: { post: Post }) {
 function QuoteBody({ post }: { post: Post | undefined }) {
   if (!post) return <p className="text-textTertiary">missing</p>
   return (
-    <div className="flex items-start gap-1.5">
-      <AuthorMark post={post} />
-      <div className="min-w-0">
-        <p className="font-code text-xs text-textTertiary">No.{post.id}</p>
-        {post.text && <p className="mt-1 line-clamp-6 whitespace-pre-wrap text-sm text-textPrimary">{previewText(post.text)}</p>}
+    <div>
+      <div className="flex min-w-0 flex-nowrap items-baseline gap-1.5">
+        <AuthorMark post={post} />
+        <span className={cn('min-w-0 flex-1 truncate font-semibold', post.account ? 'text-textPrimary' : 'text-decrease')}>
+          {post.account?.name ?? 'anonymous'}
+        </span>
+        <span className="inline-flex shrink-0 items-baseline gap-1.5 whitespace-nowrap font-code text-xs text-textTertiary">
+          {`No.${post.id}`}
+          <Tooltip content={stamp(post.at)}>
+            <time dateTime={new Date(post.at).toISOString()}>{clock(post.at)}</time>
+          </Tooltip>
+        </span>
       </div>
+      {post.text && <p className="mt-1 line-clamp-6 whitespace-pre-wrap text-sm text-textPrimary">{previewText(post.text)}</p>}
     </div>
   )
 }

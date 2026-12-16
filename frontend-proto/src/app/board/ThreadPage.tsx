@@ -1,7 +1,7 @@
 import { RiArrowDownSLine, RiFlagLine } from '@remixicon/react'
 import { useAtomValue } from 'jotai'
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { Navigate, useParams, useSearchParams } from 'react-router-dom'
+import { Navigate, useParams } from 'react-router-dom'
 
 import { ReplyComposer, type ReplyTarget } from '@/app/board/compose'
 import { kept, useFilters } from '@/app/board/prefs'
@@ -77,13 +77,6 @@ function labelOf(post: Post): string {
   return post.account?.name ?? 'anonymous'
 }
 
-type MetaPlace = 'a' | 'b' | 'c'
-
-function metaPlace(raw: string | null): MetaPlace | null {
-  if (!import.meta.env.DEV) return null
-  return raw === 'a' || raw === 'b' || raw === 'c' ? raw : null
-}
-
 function PostNo({ id, onQuote }: { id: number; onQuote: (id: number) => void }) {
   return (
     <button
@@ -106,22 +99,11 @@ function PostWhen({ at }: { at: number }) {
   )
 }
 
-function PostMeta({ post, place, onQuote }: { post: Post; place: MetaPlace; onQuote: (id: number) => void }) {
-  const num = <PostNo id={post.id} onQuote={onQuote} />
-  const time = <PostWhen at={post.at} />
+function PostMeta({ post, onQuote }: { post: Post; onQuote: (id: number) => void }) {
   return (
-    <span className={cn('inline-flex shrink-0 items-baseline gap-1.5 whitespace-nowrap', place === 'c' && 'w-[22ch]')}>
-      {place === 'a' ? (
-        <>
-          {num}
-          {time}
-        </>
-      ) : (
-        <>
-          {time}
-          {num}
-        </>
-      )}
+    <span className="inline-flex shrink-0 items-baseline gap-1.5 whitespace-nowrap">
+      <PostNo id={post.id} onQuote={onQuote} />
+      <PostWhen at={post.at} />
     </span>
   )
 }
@@ -164,8 +146,7 @@ function PostLine({
   onQuote,
   known,
   replies,
-  op,
-  meta
+  op
 }: {
   post: Post
   me: string | null
@@ -179,7 +160,6 @@ function PostLine({
   known: ReadonlyMap<number, Post>
   replies: number
   op: boolean
-  meta: MetaPlace | null
 }) {
   const press = useLongPress<HTMLElement>()
   const account = post.account
@@ -216,32 +196,8 @@ function PostLine({
         <LineActions onReply={() => onReply(post)} text={post.text} menu={[{ key: 'report', label: 'report post', onPick: () => onReport(post.id) }]} />
       </span>
       <div className="min-w-0 flow-root">
-          {meta ? (
-            <div className="flex min-w-0 flex-nowrap items-baseline gap-2 pr-16 max-md:pr-24">
-              {meta === 'c' && <PostMeta post={post} place={meta} onQuote={onQuote} />}
-              <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
-                <AuthorMark post={post} />
-                {account ? (
-                  <>
-                    <span className="inline-flex min-w-0 items-center [&_a]:truncate">
-                      <AccountName account={account} postId={post.id} />
-                    </span>
-                    <span className="inline-flex shrink-0 items-center gap-1 align-middle">
-                      {account.groups.map((group) => (
-                        <Badge key={group.name} group={group} card size="sm" />
-                      ))}
-                      {mine && <span className="rounded-control bg-primaryBlue/15 px-1 text-xs uppercase text-primaryBlue">you</span>}
-                    </span>
-                  </>
-                ) : (
-                  <span className="min-w-0 truncate font-semibold text-decrease">anonymous</span>
-                )}
-                {replies > 0 && <span className="shrink-0 font-code text-xs text-textTertiary">{`>>${replies} replies`}</span>}
-              </div>
-              {meta !== 'c' && <PostMeta post={post} place={meta} onQuote={onQuote} />}
-            </div>
-          ) : op ? (
-            <div className="flex min-w-0 flex-nowrap items-baseline gap-1.5 pr-16 max-md:pr-24">
+          <div className="flex min-w-0 flex-nowrap items-baseline gap-2 pr-16 max-md:pr-24">
+            <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
               <AuthorMark post={post} />
               {account ? (
                 <>
@@ -258,19 +214,10 @@ function PostLine({
               ) : (
                 <span className="min-w-0 truncate font-semibold text-decrease">anonymous</span>
               )}
-              <PostWhen at={post.at} />
-              <PostNo id={post.id} onQuote={onQuote} />
               {replies > 0 && <span className="shrink-0 font-code text-xs text-textTertiary">{`>>${replies} replies`}</span>}
             </div>
-          ) : (
-            <p className="flex min-w-0 flex-nowrap items-baseline gap-1.5 pr-16 font-code text-xs text-textTertiary max-md:pr-24">
-              <AuthorMark post={post} />
-              <span className={cn('min-w-0 truncate', account ? 'text-textPrimary' : 'text-decrease')}>{labelOf(post)}</span>
-              <PostWhen at={post.at} />
-              <PostNo id={post.id} onQuote={onQuote} />
-              {replies > 0 && <span className="shrink-0">{`>>${replies} replies`}</span>}
-            </p>
-          )}
+            <PostMeta post={post} onQuote={onQuote} />
+          </div>
           {quote && (
             <div className="mt-2 max-w-[65ch]">
               <ReplyQuote shape="bubbles" quote={quote} onJump={() => quoted && onJump(quoted.id)} />
@@ -305,8 +252,6 @@ function PostLine({
 
 export function ThreadPage() {
   const { board = '', slug = '' } = useParams()
-  const [search] = useSearchParams()
-  const meta = metaPlace(search.get('meta'))
   const [quoteAt, setQuoteAt] = useState<{ id: number; n: number } | null>(null)
   useBoardVersion()
   const seeded = useSyncExternalStore(subscribeSeed, seedReady, () => true)
@@ -433,7 +378,6 @@ export function ThreadPage() {
                     known={byId}
                     replies={backlinkCount(thread.posts, post.id)}
                     op={index === 0}
-                    meta={meta}
                   />
                 )
               })}
