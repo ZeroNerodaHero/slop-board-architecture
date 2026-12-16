@@ -3,7 +3,7 @@ import { useAtomValue } from 'jotai'
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Navigate, useParams } from 'react-router-dom'
 
-import { ReplyComposer, type ReplyTarget } from '@/app/board/compose'
+import { BoardDropZone, ReplyComposer, type ReplyTarget } from '@/app/board/compose'
 import { kept, useFilters } from '@/app/board/prefs'
 import { BoardTitle, useBoardBanner } from '@/app/board/catalog'
 import { BoardFiles } from '@/app/board/FileCard'
@@ -391,7 +391,7 @@ export function ThreadPage() {
             currentSlug={slug}
             color={`rgb(${(BOARDS.find((item) => item.slug === board)?.accent ?? [79, 139, 255]).join(' ')})`}
           />
-          <div ref={pane} className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <BoardDropZone ref={pane} id="thread-drop" off={closed} className="flex min-h-0 min-w-0 flex-1 flex-col">
             <div
               id="thread"
               data-style={shape}
@@ -449,7 +449,7 @@ export function ThreadPage() {
                 />
               </div>
             )}
-          </div>
+          </BoardDropZone>
         </div>
         {listOpen && <ThreadListSheet board={board} active={active} currentSlug={slug} onClose={() => setListOpen(false)} />}
         {at !== null && (

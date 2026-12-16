@@ -1,6 +1,22 @@
-import { RiArrowUpLine, RiCloseLine, RiUserLine } from '@remixicon/react'
+import { RiArrowUpLine, RiCloseLine, RiUpload2Line, RiUserLine } from '@remixicon/react'
 import { useAtomValue } from 'jotai'
-import { type ClipboardEvent, type FormEvent, type MouseEvent, type PointerEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import {
+  createContext,
+  forwardRef,
+  useContext,
+  type ClipboardEvent,
+  type DragEvent,
+  type FormEvent,
+  type MouseEvent,
+  type PointerEvent,
+  type ReactNode,
+  type Ref,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState
+} from 'react'
 import { useNavigate } from 'react-router-dom'
 
 import { BOARD_ACCEPT, boardKind, pdfPages, videoFrame, type BoardKind } from '@/app/board/files'
@@ -20,7 +36,7 @@ import { quoteWords } from '@/shared-components/ChatLine'
 import { ChatTextBox, type ComposerElement, fitComposer, isSendKey } from '@/shared-components/ChatTextBox'
 import { ComposerSlot } from '@/shared-components/ComposerSlot'
 import { Face } from '@/shared-components/Face'
-import { DropTarget, useFileDrop } from '@/shared-components/FileDrop'
+import { isFileDrag } from '@/infra/file-drop'
 import { COMPOSER_SLOT, FIELD_BUTTON, FIELD_BUTTON_SQUARE, FIELD_TAP, IN_PILL, INPUT, PILL } from '@/shared-components/input'
 import { ICON_BUTTON } from '@/shared-components/live/Collapsible'
 import { focusOnOpen, SHEET_CLOSE, SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet'
@@ -31,6 +47,105 @@ import { useVoiceRecorder, type RecordedClip } from '@/shared-components/useVoic
 import { cn } from '@/utils/cn'
 
 const SEND = cn('h-8 w-8 shrink-0 px-0 py-0', FIELD_BUTTON, FIELD_BUTTON_SQUARE)
+
+type TakeFiles = (files: File[]) => void
+type BoardDropApi = { bind: (take: TakeFiles) => () => void; over: boolean }
+const BoardAttachContext = createContext<BoardDropApi | null>(null)
+
+function clipboardFiles(data: DataTransfer | null): File[] {
+  if (!data) return []
+  const listed = [...data.files]
+  if (listed.length > 0) return listed
+  return [...data.items].flatMap((item) => {
+    if (item.kind !== 'file') return []
+    const file = item.getAsFile()
+    return file ? [file] : []
+  })
+}
+
+function useBoardDrop(take: TakeFiles | null) {
+  const [over, setOver] = useState(false)
+  const depth = useRef(0)
+  const latest = useRef(take)
+  useLayoutEffect(() => {
+    latest.current = take
+  })
+  useEffect(() => {
+    if (!over) return
+    const reset = () => {
+      depth.current = 0
+      setOver(false)
+    }
+    window.addEventListener('drop', reset)
+    window.addEventListener('dragend', reset)
+    return () => {
+      window.removeEventListener('drop', reset)
+      window.removeEventListener('dragend', reset)
+    }
+  }, [over])
+  if (!take) return { over: false, handlers: {} }
+  return {
+    over,
+    handlers: {
+      onDragEnter: (e: DragEvent) => {
+        if (!isFileDrag(e.dataTransfer)) return
+        e.preventDefault()
+        depth.current += 1
+        setOver(true)
+      },
+      onDragOver: (e: DragEvent) => {
+        if (!isFileDrag(e.dataTransfer)) return
+        e.preventDefault()
+        e.dataTransfer.dropEffect = 'copy'
+      },
+      onDragLeave: (e: DragEvent) => {
+        if (!isFileDrag(e.dataTransfer)) return
+        depth.current = Math.max(0, depth.current - 1)
+        if (depth.current === 0) setOver(false)
+      },
+      onDrop: (e: DragEvent) => {
+        if (!isFileDrag(e.dataTransfer)) return
+        depth.current = 0
+        setOver(false)
+        e.preventDefault()
+        e.stopPropagation()
+        const files = [...e.dataTransfer.files]
+        if (files.length > 0) latest.current?.(files)
+      }
+    }
+  }
+}
+
+export const BoardDropZone = forwardRef(function BoardDropZone(
+  { id, className, off, children }: { id: string; className?: string; off?: boolean; children: ReactNode },
+  ref: Ref<HTMLDivElement>
+) {
+  const take = useRef<TakeFiles>(() => {})
+  const bind = useCallback((fn: TakeFiles) => {
+    take.current = fn
+    return () => {
+      if (take.current === fn) take.current = () => {}
+    }
+  }, [])
+  const drop = useBoardDrop(off ? null : (files) => take.current(files))
+  return (
+    <BoardAttachContext.Provider value={{ bind, over: drop.over }}>
+      <div ref={ref} className={cn('relative', className)} {...drop.handlers}>
+        {children}
+        {drop.over && (
+          <div
+            id={id}
+            data-drop-target=""
+            aria-hidden
+            className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-[inherit] border-2 border-dashed border-primaryBlue bg-background/70"
+          >
+            <RiUpload2Line aria-hidden size={28} className="text-primaryBlue" />
+          </div>
+        )}
+      </div>
+    </BoardAttachContext.Provider>
+  )
+})
 
 interface Draft {
   text: string
@@ -170,6 +285,7 @@ function BoardComposer({
   onSend: (draft: Draft) => void
 }) {
   const account = useAccount()
+  const boardDrop = useContext(BoardAttachContext)
   const [asAccount, setAsAccount] = useState(() => readPostAs(board))
   const [text, setText] = useState('')
   const [files, setFiles] = useState<Held[]>([])
@@ -207,6 +323,12 @@ function BoardComposer({
     addFiles([seed])
   }, [seed, addFiles])
 
+  const bind = boardDrop?.bind
+  useEffect(() => {
+    if (!bind) return
+    return bind(addFiles)
+  }, [bind, addFiles])
+
   useEffect(
     () => () => {
       for (const item of filesRef.current) {
@@ -229,8 +351,6 @@ function BoardComposer({
     setText((prev) => (prev.split('\n').includes(line) ? prev : prev ? `${line}\n${prev}` : `${line}\n`))
     textRef.current?.focus()
   }, [quoteAt])
-
-  const drop = useFileDrop((dropped) => addFiles(dropped))
 
   const ready = mode === 'thread' ? files.length > 0 : text.trim().length > 0 || files.length > 0 || !!recorder.clip
 
@@ -299,7 +419,7 @@ function BoardComposer({
   }
 
   const paste = (e: ClipboardEvent) => {
-    const dropped = [...(e.clipboardData?.files ?? [])]
+    const dropped = clipboardFiles(e.clipboardData)
     if (!dropped.some((file) => boardKind(file))) return
     e.preventDefault()
     addFiles(dropped)
@@ -316,7 +436,7 @@ function BoardComposer({
   const pictures: PendingPicture[] = files.map((item) => ({ key: item.key, file: item.file, previewUrl: item.url, status: 'ready' }))
 
   return (
-    <div className="relative" onPaste={paste} {...drop.handlers}>
+    <div className="relative" onPaste={paste}>
       {reply && (
         <div
           id="chat-replying"
@@ -423,7 +543,7 @@ function BoardComposer({
               onRetry: () => undefined
             }}
             composer={textRef}
-            over={drop.over}
+            over={boardDrop?.over ?? false}
             error={null}
             onError={fail}
           />
@@ -463,7 +583,6 @@ function BoardComposer({
           </Tooltip>
         }
       />
-      <DropTarget id={`${id}-drop`} shown={drop.over} />
     </div>
   )
 }
@@ -526,8 +645,9 @@ export function NewThreadDialog({ board, initialFile, onClose }: { board: string
           <RiCloseLine size={14} aria-hidden />
         </button>
       </div>
+      <BoardDropZone id="new-thread-drop" className="mt-4">
       <form
-        className="mt-4 flex flex-col gap-3"
+        className="flex flex-col gap-3"
         onSubmit={(e: FormEvent) => {
           e.preventDefault()
         }}
@@ -567,6 +687,7 @@ export function NewThreadDialog({ board, initialFile, onClose }: { board: string
         />
         )}
       </form>
+      </BoardDropZone>
     </dialog>
   )
 }
