@@ -1,5 +1,6 @@
 import { RiCloseLine } from '@remixicon/react'
 import { type MouseEvent, type PointerEvent, type ReactNode, useLayoutEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { Link, useSearchParams } from 'react-router-dom'
 
 import type { ThreadCard } from '@/contracts/model'
@@ -9,15 +10,51 @@ import { Tooltip } from '@/shared-components/Tooltip'
 import { cn } from '@/utils/cn'
 
 type ListVariant = 'a' | 'b' | 'c' | 'd' | 'e' | 'f'
+type Band = 'a' | 'e' | 'f2' | 'f3'
 
-function listVariant(raw: string | null): ListVariant {
-  if (raw === 'a' || raw === 'b' || raw === 'c' || raw === 'd' || raw === 'f') return raw
-  return 'e'
+const EDGE_A = 240
+const EDGE_E = 340
+const EDGE_F = 440
+const BAND_HYST = 8
+
+function bandAt(width: number): Band {
+  if (width < EDGE_A) return 'a'
+  if (width < EDGE_E) return 'e'
+  if (width < EDGE_F) return 'f2'
+  return 'f3'
 }
 
-function useListVariant(): ListVariant {
+function bandNext(width: number, prev: Band): Band {
+  const up = (band: Band): Band => {
+    if (band === 'a' && width >= EDGE_A) return up('e')
+    if (band === 'e' && width >= EDGE_E) return up('f2')
+    if (band === 'f2' && width >= EDGE_F) return 'f3'
+    return band
+  }
+  const down = (band: Band): Band => {
+    if (band === 'f3' && width < EDGE_F - BAND_HYST) return down('f2')
+    if (band === 'f2' && width < EDGE_E - BAND_HYST) return down('e')
+    if (band === 'e' && width < EDGE_A - BAND_HYST) return 'a'
+    return band
+  }
+  return down(up(prev))
+}
+
+function manualVariant(raw: string | null): ListVariant | null {
+  if (raw === 'a' || raw === 'b' || raw === 'c' || raw === 'd' || raw === 'e' || raw === 'f') return raw
+  return null
+}
+
+function useManualVariant(): ListVariant | null {
   const [params] = useSearchParams()
-  return listVariant(params.get('list'))
+  return manualVariant(params.get('list'))
+}
+
+function layoutOf(manual: ListVariant | null, band: Band): { variant: ListVariant; cols: 2 | 3 } {
+  if (manual) return { variant: manual, cols: manual === 'f' && band === 'f3' ? 3 : 2 }
+  if (band === 'a') return { variant: 'a', cols: 2 }
+  if (band === 'e') return { variant: 'e', cols: 2 }
+  return { variant: 'f', cols: band === 'f3' ? 3 : 2 }
 }
 
 function shortAgo(at: number, now: number): string {
@@ -67,7 +104,7 @@ function ThreadRow({
 }) {
   const [params] = useSearchParams()
   const list = params.get('list')
-  const keep = list === 'a' || list === 'b' || list === 'c' || list === 'd' || list === 'f' ? `?list=${list}` : ''
+  const keep = list === 'a' || list === 'b' || list === 'c' || list === 'd' || list === 'e' || list === 'f' ? `?list=${list}` : ''
   const count = (
     <span className="shrink-0 text-xs tabular-nums text-textTertiary" role="img" aria-label={`${card.replies} replies`}>
       {card.replies}
@@ -222,18 +259,18 @@ function ThreadSidebarList({
   board,
   active,
   currentSlug,
-  width,
+  variant,
+  cols,
   onPick
 }: {
   board: string
   active: ThreadCard[]
   currentSlug: string
-  width?: number
+  variant: ListVariant
+  cols: 2 | 3
   onPick?: () => void
 }) {
-  const variant = useListVariant()
   const [now] = useState(() => Date.now())
-  const cols = (width ?? 0) >= 360 ? 3 : 2
   return (
     <div className="flex flex-col gap-2">
       <ul
@@ -280,6 +317,45 @@ function saveListWidth(w: number) {
   }
 }
 
+function useMeasuredBand(ref: { readonly current: HTMLElement | null }, initial: number) {
+  const [band, setBand] = useState<Band>(() => bandAt(initial))
+  const bandRef = useRef(band)
+  const applyRef = useRef<(width: number, sync: boolean) => void>(() => {})
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return
+    let seen = false
+    const apply = (width: number, sync: boolean) => {
+      if (width < LIST_W_MIN) return
+      const next = seen ? bandNext(width, bandRef.current) : bandAt(width)
+      seen = true
+      if (next === bandRef.current) return
+      bandRef.current = next
+      if (sync) flushSync(() => setBand(next))
+      else setBand(next)
+    }
+    applyRef.current = apply
+    let live = false
+    apply(Math.round(el.offsetWidth), false)
+    const ro = new ResizeObserver((entries) => {
+      const entry = entries[0]
+      if (!entry) return
+      const inline = entry.borderBoxSize?.[0]?.inlineSize
+      apply(Math.round(inline || el.offsetWidth), live)
+    })
+    ro.observe(el)
+    live = true
+    return () => ro.disconnect()
+  }, [ref])
+  return [
+    band,
+    () => {
+      const el = ref.current
+      if (el) applyRef.current(Math.round(el.offsetWidth), false)
+    }
+  ] as const
+}
+
 function Head({ board, count, color }: { board: string; count: number; color?: string }) {
   return (
     <div className="flex h-4 shrink-0 items-center gap-1 px-2 text-xs font-semibold uppercase tracking-wider text-textTertiary">
@@ -303,7 +379,52 @@ export function ThreadSidebar({
 }) {
   const [width, setWidth] = useState(storedListWidth)
   const [dragging, setDragging] = useState(false)
+  const asideRef = useRef<HTMLElement>(null)
+  const navRef = useRef<HTMLElement>(null)
+  const anchor = useRef<number | null>(null)
+  const lock = useRef(false)
   const drag = useRef<{ id: number; x: number; w: number; now: number } | null>(null)
+  const manual = useManualVariant()
+  const [band] = useMeasuredBand(asideRef, width)
+  const laid = layoutOf(manual, band)
+  const holdKey = `${laid.variant}-${laid.cols}-${width}`
+  const held = useRef(holdKey)
+  const threadHeld = useRef(currentSlug)
+  useLayoutEffect(() => {
+    const nav = navRef.current
+    if (!nav || nav.clientHeight < 1) return
+    const row = nav.querySelector('[aria-current="page"]')
+    if (!(row instanceof HTMLElement)) return
+    const layoutChanged = held.current !== holdKey
+    const sameThread = threadHeld.current === currentSlug
+    if (layoutChanged && sameThread && anchor.current != null) {
+      const pane = nav.getBoundingClientRect()
+      const wasInView = anchor.current >= 0 && anchor.current < nav.clientHeight
+      const delta = row.getBoundingClientRect().top - pane.top - anchor.current
+      if (Math.abs(delta) >= 0.5) {
+        lock.current = true
+        nav.scrollTop += delta
+        lock.current = false
+      }
+      const box = row.getBoundingClientRect()
+      if (wasInView && (box.bottom < pane.top || box.top > pane.bottom)) {
+        lock.current = true
+        nav.scrollTop += box.top - pane.top - anchor.current
+        lock.current = false
+      }
+    } else {
+      anchor.current = row.getBoundingClientRect().top - nav.getBoundingClientRect().top
+    }
+    held.current = holdKey
+    threadHeld.current = currentSlug
+  }, [holdKey, currentSlug, active.length])
+  const onNavScroll = () => {
+    if (lock.current) return
+    const nav = navRef.current
+    const row = nav?.querySelector('[aria-current="page"]')
+    if (!nav || !(row instanceof HTMLElement)) return
+    anchor.current = row.getBoundingClientRect().top - nav.getBoundingClientRect().top
+  }
   const finish = () => {
     const d = drag.current
     if (!d) return
@@ -317,14 +438,20 @@ export function ThreadSidebar({
   }
   return (
     <aside
+      ref={asideRef}
       id="thread-sidebar"
       aria-label={`/${board}/ threads`}
       style={{ width }}
       className="relative sticky top-[var(--page-top,5.5rem)] hidden max-h-[calc(100dvh-var(--page-top,5.5rem)-1.5rem)] shrink-0 flex-col self-start overflow-hidden rounded-panel border border-primaryStroke bg-backgroundSecondary pt-2 lg:flex"
     >
       <Head board={board} count={active.length} color={color} />
-      <nav aria-label="threads" className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        <ThreadSidebarList board={board} active={active} currentSlug={currentSlug} width={width} />
+      <nav
+        ref={navRef}
+        aria-label="threads"
+        onScroll={onNavScroll}
+        className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      >
+        <ThreadSidebarList board={board} active={active} currentSlug={currentSlug} variant={laid.variant} cols={laid.cols} />
       </nav>
       <div
         role="separator"
@@ -397,11 +524,17 @@ export function ThreadListSheet({
 }) {
   const dialogRef = useRef<HTMLDialogElement | null>(null)
   const pressedBackdrop = useRef(false)
+  const manual = useManualVariant()
+  const [band, measureBand] = useMeasuredBand(dialogRef, storedListWidth())
+  const laid = layoutOf(manual, band)
+  const measureRef = useRef(measureBand)
+  measureRef.current = measureBand
 
   useLayoutEffect(() => {
     const dialog = dialogRef.current
     if (!dialog || dialog.open) return
     dialog.showModal()
+    measureRef.current()
     focusOnOpen(dialog, '#thread-list-sheet-close')
     return () => {
       if (dialog.open) dialog.close()
@@ -444,7 +577,7 @@ export function ThreadListSheet({
         </button>
       </div>
       <nav aria-label="threads" className="mt-3 min-h-0 flex-1 overflow-y-auto overscroll-contain">
-        <ThreadSidebarList board={board} active={active} currentSlug={currentSlug} onPick={close} />
+        <ThreadSidebarList board={board} active={active} currentSlug={currentSlug} variant={laid.variant} cols={laid.cols} onPick={close} />
       </nav>
     </dialog>
   )
