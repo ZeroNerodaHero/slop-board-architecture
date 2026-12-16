@@ -18,6 +18,7 @@ import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 import { compactCount } from '@/utils/count';
 import { BoardsList, LiveFeed, LivePill, SiteNews } from '@/app/home/boards-feed';
+import { HomeSide } from '@/app/home/side';
 
 
 const TITLE_LINK =
@@ -243,7 +244,7 @@ export function HomePage() {
 
   return (
     <PageFrame wide shell fit>
-      <div id="home-top" className="grid h-auto gap-6 max-md:grid-cols-1 md:h-full md:min-h-0 md:grid-cols-[minmax(240px,1fr)_minmax(0,2fr)]">
+      <div id="home-top" className="grid h-auto gap-6 max-md:grid-cols-1 md:h-full md:min-h-0 md:grid-cols-[minmax(200px,1fr)_minmax(0,2fr)_18rem]">
         <div className="flex min-h-0 flex-col">
           <BoardsList />
           <div ref={box} className="min-h-0 flex-1 overflow-hidden max-md:min-h-64">
@@ -264,6 +265,7 @@ export function HomePage() {
           </Part>
           <SiteNews />
         </div>
+        <HomeSide />
       </div>
     </PageFrame>
   );
