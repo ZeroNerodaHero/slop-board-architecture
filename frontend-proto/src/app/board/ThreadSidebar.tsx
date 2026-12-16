@@ -379,11 +379,11 @@ export function ThreadSidebar({
 }) {
   const [width, setWidth] = useState(storedListWidth)
   const [dragging, setDragging] = useState(false)
-  const asideRef = useRef<HTMLElement>(null)
+  const asideRef = useRef<HTMLDivElement>(null)
   const navRef = useRef<HTMLElement>(null)
   const anchor = useRef<number | null>(null)
   const lock = useRef(false)
-  const drag = useRef<{ id: number; x: number; w: number; now: number } | null>(null)
+  const drag = useRef<{ id: number; now: number; stop: () => void } | null>(null)
   const manual = useManualVariant()
   const [band] = useMeasuredBand(asideRef, width)
   const laid = layoutOf(manual, band)
@@ -429,6 +429,7 @@ export function ThreadSidebar({
     const d = drag.current
     if (!d) return
     drag.current = null
+    d.stop()
     document.body.style.removeProperty('user-select')
     document.body.style.removeProperty('cursor')
     setDragging(false)
@@ -436,13 +437,27 @@ export function ThreadSidebar({
     setWidth(next)
     saveListWidth(next)
   }
+  useLayoutEffect(
+    () => () => {
+      const d = drag.current
+      if (!d) return
+      drag.current = null
+      d.stop()
+      document.body.style.removeProperty('user-select')
+      document.body.style.removeProperty('cursor')
+    },
+    []
+  )
   return (
-    <aside
+    <div
       ref={asideRef}
       id="thread-sidebar"
-      aria-label={`/${board}/ threads`}
       style={{ width }}
-      className="relative sticky top-[var(--page-top,5.5rem)] hidden max-h-[calc(100dvh-var(--page-top,5.5rem)-1.5rem)] shrink-0 flex-col self-start overflow-hidden rounded-panel border border-primaryStroke bg-backgroundSecondary pt-2 lg:flex"
+      className="sticky top-[var(--page-top,5.5rem)] hidden min-w-0 shrink-0 self-start lg:block"
+    >
+    <aside
+      aria-label={`/${board}/ threads`}
+      className="flex max-h-[calc(100dvh-var(--page-top,5.5rem)-1.5rem)] min-h-0 w-full min-w-0 flex-col overflow-hidden rounded-panel border border-primaryStroke bg-backgroundSecondary pt-2"
     >
       <Head board={board} count={active.length} color={color} />
       <nav
@@ -453,6 +468,7 @@ export function ThreadSidebar({
       >
         <ThreadSidebarList board={board} active={active} currentSlug={currentSlug} variant={laid.variant} cols={laid.cols} />
       </nav>
+    </aside>
       <div
         role="separator"
         aria-orientation="vertical"
@@ -464,25 +480,37 @@ export function ThreadSidebar({
         onPointerDown={(e) => {
           if (e.button !== 0 || drag.current) return
           e.preventDefault()
-          drag.current = { id: e.pointerId, x: e.clientX, w: width, now: width }
+          const pointerId = e.pointerId
+          const originX = e.clientX
+          const originW = width
+          const move = (ev: globalThis.PointerEvent) => {
+            const d = drag.current
+            if (!d || ev.pointerId !== pointerId) return
+            d.now = fitListWidth(originW + (ev.clientX - originX))
+            setWidth(d.now)
+          }
+          const up = (ev: globalThis.PointerEvent) => {
+            if (ev.pointerId !== pointerId) return
+            finish()
+          }
+          const stop = () => {
+            window.removeEventListener('pointermove', move, true)
+            window.removeEventListener('pointerup', up, true)
+            window.removeEventListener('pointercancel', up, true)
+          }
+          drag.current = { id: pointerId, now: originW, stop }
           document.body.style.userSelect = 'none'
           document.body.style.cursor = 'col-resize'
           setDragging(true)
+          window.addEventListener('pointermove', move, true)
+          window.addEventListener('pointerup', up, true)
+          window.addEventListener('pointercancel', up, true)
           try {
-            e.currentTarget.setPointerCapture(e.pointerId)
+            e.currentTarget.setPointerCapture(pointerId)
           } catch {
             return
           }
         }}
-        onPointerMove={(e) => {
-          const d = drag.current
-          if (!d || e.pointerId !== d.id) return
-          d.now = fitListWidth(d.w + (e.clientX - d.x))
-          setWidth(d.now)
-        }}
-        onPointerUp={finish}
-        onPointerCancel={finish}
-        onLostPointerCapture={finish}
         onKeyDown={(e) => {
           let w: number | null = null
           if (e.key === 'ArrowRight') w = width + 16
@@ -495,19 +523,19 @@ export function ThreadSidebar({
           setWidth(next)
           saveListWidth(next)
         }}
-        className="group/resize absolute inset-y-0 right-0 w-1.5 cursor-col-resize touch-none outline-none"
+        className="group/resize absolute inset-y-0 -right-[3px] w-1.5 cursor-col-resize touch-none outline-none"
       >
         <span
           aria-hidden
           className={cn(
-            'absolute inset-y-0 right-0 w-px rounded-control transition-opacity duration-150',
+            'absolute inset-y-0 left-[calc(50%-0.5px)] w-px rounded-control transition-opacity duration-150',
             dragging
               ? 'bg-primaryBlue opacity-100'
               : 'bg-primaryStroke opacity-0 group-hover/resize:opacity-100 group-focus-visible/resize:bg-primaryBlue group-focus-visible/resize:opacity-100'
           )}
         />
       </div>
-    </aside>
+    </div>
   )
 }
 
