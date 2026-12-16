@@ -1,4 +1,4 @@
-import { RiArrowUpLine, RiCloseLine } from '@remixicon/react'
+import { RiArrowUpLine, RiCloseLine, RiUserLine } from '@remixicon/react'
 import { useAtomValue } from 'jotai'
 import { type ClipboardEvent, type FormEvent, type MouseEvent, type PointerEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -80,19 +80,60 @@ function useAccount(): PostAccount | null {
   }
 }
 
-function PostAs({ id, account, on, setOn }: { id: string; account: PostAccount | null; on: boolean; setOn: (next: boolean) => void }) {
+const POST_AS = 'board.postAs.'
+
+function readPostAs(board: string): boolean {
+  try {
+    return localStorage.getItem(POST_AS + board) === 'account'
+  } catch {
+    return false
+  }
+}
+
+function writePostAs(board: string, account: boolean) {
+  try {
+    localStorage.setItem(POST_AS + board, account ? 'account' : 'anon')
+  } catch {
+    return
+  }
+}
+
+function PostAs({
+  id,
+  board,
+  account,
+  on,
+  setOn
+}: {
+  id: string
+  board: string
+  account: PostAccount | null
+  on: boolean
+  setOn: (next: boolean) => void
+}) {
   if (!account) return null
+  const tip = on ? `post as ${account.name}` : 'post as anon'
   return (
-    <Button id={id} size="sm" aria-pressed={on} onClick={() => setOn(!on)} className="h-8 max-w-36 gap-1.5 px-2 max-md:h-10">
-      {on ? (
-        <>
-          <Face name={account.name} version={account.avatar} className="h-4 w-4 text-[9px]" />
-          <span className="min-w-0 truncate">{account.name}</span>
-        </>
-      ) : (
-        'anonymous'
-      )}
-    </Button>
+    <Tooltip content={tip}>
+      <button
+        id={id}
+        type="button"
+        aria-pressed={on}
+        aria-label={tip}
+        onClick={() => {
+          const next = !on
+          setOn(next)
+          writePostAs(board, next)
+        }}
+        className={cn(COMPOSER_SLOT, IN_PILL, FIELD_BUTTON, FIELD_BUTTON_SQUARE, 'rounded-avatar')}
+      >
+        {on ? (
+          <Face name={account.name} version={account.avatar} className="h-5 w-5 rounded-avatar text-[9px]" />
+        ) : (
+          <RiUserLine aria-hidden size={18} className="text-decrease" />
+        )}
+      </button>
+    </Tooltip>
   )
 }
 
@@ -112,6 +153,7 @@ function voiceOf(clip: RecordedClip): PostVoice {
 function BoardComposer({
   id,
   mode,
+  board,
   seed,
   reply,
   quoteAt,
@@ -120,6 +162,7 @@ function BoardComposer({
 }: {
   id: string
   mode: 'thread' | 'reply'
+  board: string
   seed?: File | null
   reply?: ReplyTarget | null
   quoteAt?: { id: number; n: number } | null
@@ -127,7 +170,7 @@ function BoardComposer({
   onSend: (draft: Draft) => void
 }) {
   const account = useAccount()
-  const [asAccount, setAsAccount] = useState(false)
+  const [asAccount, setAsAccount] = useState(() => readPostAs(board))
   const [text, setText] = useState('')
   const [files, setFiles] = useState<Held[]>([])
   const [flash, setFlash] = useState<ComposerFlash | null>(null)
@@ -355,16 +398,11 @@ function BoardComposer({
           />
         }
         attach={
-          <AttachMenu
+          <>
+            <PostAs id={`${id}-as`} board={board} account={account} on={asAccount} setOn={setAsAccount} />
+            <AttachMenu
             id={`${id}-attach`}
             className={cn(COMPOSER_SLOT, IN_PILL, FIELD_BUTTON, FIELD_BUTTON_SQUARE)}
-            extra={
-              account ? (
-                <li role="none">
-                  <PostAs id={`${id}-as`} account={account} on={asAccount} setOn={setAsAccount} />
-                </li>
-              ) : null
-            }
             boardFiles
             images={{
               pictures,
@@ -389,6 +427,7 @@ function BoardComposer({
             error={null}
             onError={fail}
           />
+          </>
         }
         field={(slot) => (
           <ChatTextBox
@@ -508,6 +547,7 @@ export function NewThreadDialog({ board, initialFile, onClose }: { board: string
         <BoardComposer
           id="thread"
           mode="thread"
+          board={board}
           seed={initialFile}
           onSend={(draft) => {
             const slug = openThread({
@@ -550,6 +590,7 @@ export function ReplyComposer({
     <BoardComposer
       id="reply"
       mode="reply"
+      board={board}
       reply={reply}
       quoteAt={quoteAt}
       onClearReply={onClearReply}

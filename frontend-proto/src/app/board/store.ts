@@ -610,7 +610,7 @@ export const boardStore = {
       sticky: false,
       continuesFrom: null,
       continuedIn: [],
-      posts: [{ id, board, slug, anon: account ? null : freshSeed(id), account, text, images, files, voice, replyTo: null, at }]
+      posts: [{ id, board, slug, anon: account ? null : freshSeed(id), account, text, images, files, voice, replyTo: null, at, isMine: true }]
     }
     threads = [made, ...threads]
     commit()
@@ -620,7 +620,7 @@ export const boardStore = {
     const thread = threads.find((item) => item.board === board && item.slug === slug)
     if (!thread || thread.closed || thread.archived) return 0
     const id = seq++
-    const post: Post = { id, board, slug, anon: account ? null : freshSeed(id), account, text, images, files, voice, replyTo, at: Date.now() }
+    const post: Post = { id, board, slug, anon: account ? null : freshSeed(id), account, text, images, files, voice, replyTo, at: Date.now(), isMine: true }
     thread.posts = [...thread.posts, post]
     thread.bumpedAt = post.at
     threads = threads.map((item) => (item.slug === slug ? thread : item))

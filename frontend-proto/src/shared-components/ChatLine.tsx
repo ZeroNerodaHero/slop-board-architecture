@@ -211,7 +211,19 @@ export function LineActions({
       }
     });
   if (onDelete) items.push({ key: 'delete', label: 'delete', confirm: 'sure?', danger: true, onPick: onDelete });
-  items.push(...menu);
+  items.push(
+    ...menu.map((item) =>
+      item.flash
+        ? {
+            ...item,
+            onPick: () => {
+              item.onPick();
+              setNote(item.flash ?? null);
+            }
+          }
+        : item
+    )
+  );
   return (
     <>
       {onReact ? (

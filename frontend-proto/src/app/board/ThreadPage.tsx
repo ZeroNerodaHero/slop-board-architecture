@@ -14,6 +14,7 @@ import { ThreadListSheet, ThreadSidebar } from '@/app/board/ThreadSidebar'
 import { getThread } from '@/contracts/get-thread'
 import { BOARDS } from '@/contracts/model'
 import { getThreads } from '@/contracts/get-threads'
+import { friendRequestPending, friendRequestVersion, sendFriendRequest, subscribeFriendRequests } from '@/contracts/send-friend-request'
 import type { Post, PostAccount } from '@/contracts/model'
 import { meAtom } from '@/infra/atoms/auth-atoms'
 import { chatStyleAtom } from '@/infra/atoms/settings-atoms'
@@ -180,7 +181,7 @@ function PostLine({
       {...press.handlers}
       className={cn(
         'group/line relative scroll-mt-[var(--page-top)] border-b border-primaryStroke last:border-b-0 transition-colors duration-100 [-webkit-touch-callout:none] [@media(hover:none)]:select-none',
-        op ? 'py-4' : 'py-2',
+        op ? 'py-2' : 'py-1.5',
         press.open && 'bg-primaryStroke/15'
       )}
     >
@@ -191,7 +192,26 @@ function PostLine({
           press.open ? ACTIONS_SHOWN : ACTIONS_HIDDEN
         )}
       >
-        <LineActions onReply={() => onReply(post)} text={post.text} menu={[{ key: 'report', label: 'report post', onPick: () => onReport(post.id) }]} />
+        <LineActions
+          onReply={() => onReply(post)}
+          text={post.text}
+          menu={[
+            ...(post.isMine
+              ? []
+              : [
+                  {
+                    key: 'friend',
+                    label: friendRequestPending(post.id) ? 'request sent' : 'add friend',
+                    disabled: friendRequestPending(post.id),
+                    flash: friendRequestPending(post.id) ? undefined : 'request sent',
+                    onPick: () => {
+                      sendFriendRequest({ postId: post.id })
+                    }
+                  }
+                ]),
+            { key: 'report', label: 'report post', danger: true, onPick: () => onReport(post.id) }
+          ]}
+        />
       </span>
       <div className="min-w-0 flow-root">
           <div className="flex min-w-0 flex-nowrap items-baseline gap-2 pr-16 max-md:pr-24">
@@ -264,6 +284,29 @@ export function ThreadPage() {
   const follow = useRef(false)
   const meName = typeof me === 'string' ? me : null
   const tail = found?.posts[found.posts.length - 1]?.id
+  const pane = useRef<HTMLDivElement>(null)
+  const posts = useRef<HTMLDivElement>(null)
+  const dock = useRef<HTMLDivElement>(null)
+  const [pinned, setPinned] = useState(true)
+  useSyncExternalStore(subscribeFriendRequests, friendRequestVersion, () => 0)
+  const dockKey = seeded && found ? `${board}:${slug}:${found.posts.length}` : ''
+
+  useLayoutEffect(() => {
+    const paneEl = pane.current
+    const postsEl = posts.current
+    const dockEl = dock.current
+    if (!paneEl || !postsEl || !dockEl) return
+    const measure = () => {
+      const next = postsEl.scrollHeight + dockEl.offsetHeight > paneEl.clientHeight + 1
+      setPinned((cur) => (cur === next ? cur : next))
+    }
+    measure()
+    const ro = new ResizeObserver(measure)
+    ro.observe(paneEl)
+    ro.observe(postsEl)
+    ro.observe(dockEl)
+    return () => ro.disconnect()
+  }, [dockKey])
 
   useEffect(() => {
     const id = window.location.hash.replace('#', '')
@@ -311,6 +354,7 @@ export function ThreadPage() {
       noGoLive
       fit
       boardHead
+      backTo={`/board/${board}`}
       titleId="thread-title"
       title={
         spec ? (
@@ -347,8 +391,13 @@ export function ThreadPage() {
             currentSlug={slug}
             color={`rgb(${(BOARDS.find((item) => item.slug === board)?.accent ?? [79, 139, 255]).join(' ')})`}
           />
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-            <div id="thread" data-style={shape} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-1 text-sm">
+          <div ref={pane} className="flex min-h-0 min-w-0 flex-1 flex-col">
+            <div
+              id="thread"
+              data-style={shape}
+              className={cn('min-h-0 px-1 text-sm', pinned ? 'flex-1 overflow-y-auto overscroll-contain' : 'overflow-visible')}
+            >
+              <div ref={posts}>
               {thread.posts.map((post, index) => {
                 const quoted = post.replyTo ? (byId.get(post.replyTo) ?? null) : null
                 return (
@@ -378,11 +427,14 @@ export function ThreadPage() {
                   />
                 )
               })}
+              </div>
             </div>
             {closed ? (
-              <p className="shrink-0 py-4 text-xs text-textTertiary">comments closed</p>
+              <p ref={dock} className="shrink-0 border-t border-primaryStroke px-2 py-1.5 text-xs text-textTertiary">
+                comments closed
+              </p>
             ) : (
-              <div data-dock className={cn('shrink-0 border-t border-primaryStroke p-2 bubble:border-transparent', COMPOSER_BOTTOM)}>
+              <div ref={dock} data-dock className={cn('shrink-0 border-t border-primaryStroke px-2 py-1.5 bubble:border-transparent', COMPOSER_BOTTOM)}>
                 <ReplyComposer
                   key={`${board}:${slug}`}
                   board={board}

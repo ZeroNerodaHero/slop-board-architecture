@@ -75,6 +75,7 @@ export interface Post {
   voice: PostVoice | null
   replyTo: number | null
   at: number
+  isMine?: boolean
 }
 
 export interface ThreadLink {

@@ -32,10 +32,12 @@ interface PageFrameProps {
   fit?: boolean;
   noGoLive?: boolean;
   boardHead?: boolean;
+  backTo?: string;
   children: ReactNode;
 }
 
-export function HomeLink({ reload = false, square = false, className }: { reload?: boolean; square?: boolean; className?: string }) {
+export function HomeLink({ reload = false, square = false, className, to }: { reload?: boolean; square?: boolean; className?: string; to?: string }) {
+  if (to) return <HomeAnchor to={to} label="back" square={square} className={className} />;
   return reload ? <HomeAnchor to="/" label="home" reload square={square} className={className} /> : <BackLink square={square} className={className} />;
 }
 
@@ -74,17 +76,17 @@ function HomeAnchor({
   );
 }
 
-function MobileHomeLink({ caret = false }: { caret?: boolean }) {
+function MobileHomeLink({ caret = false, to }: { caret?: boolean; to?: string }) {
   const back = useBackTarget();
   return (
     <Link
       id="home"
-      to={back.to}
-      aria-label={back.label}
-      onClick={back.onClick}
+      to={to ?? back.to}
+      aria-label={to ? 'back' : back.label}
+      onClick={to ? undefined : back.onClick}
       className="flex h-11 w-11 shrink-0 items-center justify-center rounded-control border border-transparent text-textSecondary focus-visible:border-primaryBlue focus-visible:outline-none"
     >
-      {caret ? <RiArrowLeftSLine aria-hidden size={24} /> : <RiHome5Line aria-hidden size={22} />}
+      {to || caret ? <RiArrowLeftSLine aria-hidden size={24} /> : <RiHome5Line aria-hidden size={22} />}
     </Link>
   );
 }
@@ -115,7 +117,7 @@ function SectionCrumb({ titleId, title, className }: { titleId?: string; title: 
 const BUBBLE_HEADER =
   'bubble:border-transparent bubble:px-3 bubble:pt-4 bubble:before:absolute bubble:before:inset-x-0 bubble:before:bottom-0 bubble:before:top-2 bubble:before:-z-10 bubble:before:rounded-panel bubble:before:bg-backgroundSecondary';
 
-function TopActions({ bell = true, home = false, goLive = true }: { bell?: boolean; home?: boolean; goLive?: boolean }) {
+function TopActions({ bell = true, home = false, goLive = true, backTo }: { bell?: boolean; home?: boolean; goLive?: boolean; backTo?: string }) {
   const { pathname } = useLocation();
   const path = pathname.replace(/\/$/, '') || '/';
   const onLivePage = path === '/live';
@@ -123,7 +125,7 @@ function TopActions({ bell = true, home = false, goLive = true }: { bell?: boole
   return (
     <div className={cn('ml-auto flex shrink-0 items-center', home ? 'gap-1' : 'gap-2')}>
       {bell && <NotificationsBell />}
-      {home && <MobileHomeLink />}
+      {home && <MobileHomeLink to={backTo} />}
       {goLive && !onLivePage && !onHome && (
         <Link id="go-live" to="/live" className={buttonClassName('primary', 'px-3 py-1.5 text-sm max-md:h-11')}>
           go live
@@ -228,6 +230,7 @@ export function PageFrame({
   fit = false,
   noGoLive = false,
   boardHead = false,
+  backTo,
   children
 }: PageFrameProps) {
   const titled = Boolean(title || aside);
@@ -306,7 +309,7 @@ export function PageFrame({
                 {mobileEnd}
               </div>
             ) : (
-              <TopActions bell={false} home={homeByGoLive && !section} goLive={goLive} />
+              <TopActions bell={false} home={homeByGoLive && !section} goLive={goLive} backTo={backTo} />
             )}
           </header>
           <CallBarSlot className={bleed ? undefined : '-mx-4'} />
@@ -378,7 +381,7 @@ export function PageFrame({
           start={
             title && (
               <div className="flex min-w-0 items-center gap-4">
-                <HomeLink />
+                <HomeLink to={backTo} />
                 <h1
                   id={titleId}
                   className={

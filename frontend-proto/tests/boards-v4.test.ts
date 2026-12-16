@@ -62,9 +62,11 @@ test('hide words lives in an overflow menu opening a ConfirmDialog', () => {
 
 test('a post is anonymous or the account, with one toggle', () => {
   assert.doesNotMatch(compose, /Checkbox|type="checkbox"/)
-  assert.match(compose, /anonymous/)
+  assert.match(compose, /post as anon/)
+  assert.match(compose, /post as \$\{account\.name\}/)
   assert.match(compose, /aria-pressed/)
   assert.match(compose, /if \(!account\) return null/)
+  assert.match(compose, /localStorage/)
 })
 
 test('opening post requires an image while replies do not', () => {
@@ -107,7 +109,13 @@ test('thread page has a fixed-width layout-stable sidebar on desktop and a botto
   assert.match(thread, /<ThreadListSheet/)
   assert.match(thread, /id="thread-list-open"/)
   assert.match(sidebar, /id="thread-sidebar"/)
-  assert.match(sidebar, /lg:w-\[176px\] xl:w-\[220px\]/)
+  assert.match(sidebar, /LIST_W_MIN = 200/)
+  assert.match(sidebar, /LIST_W_MAX = 480/)
+  assert.match(sidebar, /cursor-col-resize/)
+  assert.match(sidebar, /localStorage/)
+  assert.match(sidebar, /\[scrollbar-width:none\]/)
+  assert.match(sidebar, /\[&::-webkit-scrollbar\]:hidden/)
+  assert.doesNotMatch(sidebar, /RiArrowLeftSLine/)
   assert.match(sidebar, /overflow-y-auto/)
   assert.match(sidebar, /aria-current=\{active \? 'page' : undefined\}/)
   assert.match(sidebar, /h-\[calc\(2rem\+2px\)\]/)
