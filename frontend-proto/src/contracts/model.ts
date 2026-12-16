@@ -118,6 +118,7 @@ export interface ThreadCard {
   slug: string
   board: string
   subject: string
+  no: number
   bumpedAt: number
   replies: number
   images: number

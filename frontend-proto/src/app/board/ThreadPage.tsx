@@ -107,19 +107,20 @@ function PostMeta({ post, onQuote }: { post: Post; onQuote: (id: number) => void
   )
 }
 
-function AccountName({ account, postId }: { account: PostAccount; postId: number }) {
+function AccountName({ account, postId, post }: { account: PostAccount; postId: number; post: Post }) {
   const peek = usePeek(PEEK_MS)
   const person = { name: account.name, verified: true, oauth_verified: account.oauth, avatar: account.avatar, groups: account.groups }
   return (
     <>
       <span
-        className="inline-flex min-w-0"
+        className="inline-flex min-w-0 items-center gap-1.5"
         onPointerEnter={(e) => peek.show(e, e.currentTarget.closest('#thread'))}
         onPointerLeave={(e) => peek.leave(e.currentTarget)}
         onFocus={(e) => peek.focus(e, e.currentTarget.closest('#thread'))}
         onBlur={peek.blur}
         onKeyDown={peek.keyDown}
       >
+        <AuthorMark post={post} />
         <ProfileLink
           person={person}
           className="rounded-control font-semibold text-primaryBlue focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue"
@@ -216,11 +217,10 @@ function PostLine({
       <div className="min-w-0 flow-root">
           <div className="flex min-w-0 flex-nowrap items-baseline gap-2 pr-16 max-md:pr-24">
             <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
-              <AuthorMark post={post} />
               {account ? (
                 <>
                   <span className="inline-flex min-w-0 items-center [&_a]:truncate">
-                    <AccountName account={account} postId={post.id} />
+                    <AccountName account={account} postId={post.id} post={post} />
                   </span>
                   <span className="inline-flex shrink-0 items-center gap-1 align-middle">
                     {account.groups.map((group) => (
@@ -230,7 +230,10 @@ function PostLine({
                   </span>
                 </>
               ) : (
-                <span className="min-w-0 truncate font-semibold text-decrease">anonymous</span>
+                <>
+                  <AuthorMark post={post} />
+                  <span className="min-w-0 truncate font-semibold text-decrease">anonymous</span>
+                </>
               )}
               {replies > 0 && <span className="shrink-0 font-code text-xs text-textTertiary">{`>>${replies} replies`}</span>}
             </div>

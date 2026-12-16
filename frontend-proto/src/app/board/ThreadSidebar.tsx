@@ -1,33 +1,152 @@
-import { RiChat3Line, RiCloseLine } from '@remixicon/react'
-import { type MouseEvent, type PointerEvent, useLayoutEffect, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { RiCloseLine } from '@remixicon/react'
+import { type MouseEvent, type PointerEvent, type ReactNode, useLayoutEffect, useRef, useState } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
 
 import type { ThreadCard } from '@/contracts/model'
 import { ICON_BUTTON } from '@/shared-components/live/Collapsible'
 import { focusOnOpen, SHEET_CLOSE, SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet'
+import { Tooltip } from '@/shared-components/Tooltip'
 import { cn } from '@/utils/cn'
 
-const ROW =
-  'relative flex h-[calc(2rem+2px)] min-w-0 flex-1 items-center gap-2 rounded-control border px-1 pr-2 outline-none focus-visible:border-primaryBlue max-md:h-[calc(2.5rem+4px)] max-md:py-px'
+type ListVariant = 'a' | 'b' | 'c' | 'd'
 
-function ThreadRow({ board, card, active, onPick }: { board: string; card: ThreadCard; active: boolean; onPick?: () => void }) {
+function listVariant(raw: string | null): ListVariant {
+  return raw === 'b' || raw === 'c' || raw === 'd' ? raw : 'a'
+}
+
+function useListVariant(): ListVariant {
+  const [params] = useSearchParams()
+  return listVariant(params.get('list'))
+}
+
+function shortAgo(at: number, now: number): string {
+  const mins = Math.max(0, Math.floor((now - at) / 60000))
+  if (mins < 1) return 'now'
+  if (mins < 60) return `${mins}m`
+  const hours = Math.floor(mins / 60)
+  if (hours < 24) return `${hours}h`
+  return `${Math.floor(hours / 24)}d`
+}
+
+function RowTitle({ text, className }: { text: string; className: string }) {
+  const ref = useRef<HTMLSpanElement>(null)
+  const [cut, setCut] = useState(false)
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const measure = () => setCut(el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1)
+    measure()
+    const ro = new ResizeObserver(measure)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [text, className])
+  const node = (
+    <span ref={ref} className={className}>
+      {text}
+    </span>
+  )
+  if (!cut) return node
+  return <Tooltip content={text}>{node}</Tooltip>
+}
+
+function ThreadRow({
+  board,
+  card,
+  active,
+  variant,
+  now,
+  onPick
+}: {
+  board: string
+  card: ThreadCard
+  active: boolean
+  variant: ListVariant
+  now: number
+  onPick?: () => void
+}) {
+  const [params] = useSearchParams()
+  const list = params.get('list')
+  const keep = list === 'b' || list === 'c' || list === 'd' ? `?list=${list}` : ''
+  const count = (
+    <span className="shrink-0 text-xs tabular-nums text-textTertiary" role="img" aria-label={`${card.replies} replies`}>
+      {card.replies}
+    </span>
+  )
+  const title = (className: string) => <RowTitle text={card.subject} className={className} />
+  const link = (className: string, body: ReactNode) => (
+    <Link
+      to={`/board/${board}/${card.slug}${keep}`}
+      aria-current={active ? 'page' : undefined}
+      onClick={onPick ? () => queueMicrotask(onPick) : undefined}
+      className={className}
+    >
+      {body}
+    </Link>
+  )
+  if (variant === 'b') {
+    return (
+      <li>
+        {link(
+          cn(
+            'flex h-6 min-w-0 items-center gap-1.5 rounded-control border px-1 outline-none focus-visible:border-primaryBlue',
+            active ? 'border-primaryBlue' : 'border-transparent hover:border-primaryStroke'
+          ),
+          <>
+            <span className="h-5 w-5 shrink-0 overflow-hidden rounded-control border border-primaryStroke bg-background">
+              {card.thumb && <img src={card.thumb} alt="" width={card.thumbW} height={card.thumbH} className="h-full w-full object-cover" />}
+            </span>
+            {title('min-w-0 flex-1 truncate text-xs font-normal text-textPrimary')}
+            {card.replies > 0 && count}
+          </>
+        )}
+      </li>
+    )
+  }
+  if (variant === 'c') {
+    return (
+      <li>
+        {link(
+          cn(
+            'flex min-w-0 flex-col gap-0.5 rounded-control border-l-2 px-1.5 py-1 outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue',
+            active ? 'border-l-primaryBlue' : 'border-l-transparent hover:bg-backgroundTertiary'
+          ),
+          <>
+            {title('line-clamp-2 text-sm font-normal leading-4 text-textPrimary')}
+            <span className="text-xs tabular-nums text-textTertiary">{`${card.replies} · ${shortAgo(card.bumpedAt, now)}`}</span>
+          </>
+        )}
+      </li>
+    )
+  }
+  if (variant === 'd') {
+    return (
+      <li className="border-b border-primaryStroke last:border-b-0">
+        {link(
+          cn(
+            'flex min-w-0 items-baseline gap-1 rounded-control px-1 py-1 outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue',
+            active ? 'text-primaryBlue' : 'text-textPrimary'
+          ),
+          <>
+            <span className="shrink-0 font-code text-xs text-textTertiary">{`No.${card.no}`}</span>
+            {title('min-w-0 flex-1 truncate text-sm font-normal')}
+            <span className="shrink-0 text-xs tabular-nums text-textTertiary">{`(${card.replies})`}</span>
+          </>
+        )}
+      </li>
+    )
+  }
   return (
     <li>
-      <Link
-        to={`/board/${board}/${card.slug}`}
-        aria-current={active ? 'page' : undefined}
-        onClick={onPick ? () => queueMicrotask(onPick) : undefined}
-        className={cn(ROW, active ? 'border-primaryBlue' : 'border-transparent hover:border-primaryStroke')}
-      >
-        <span className="h-8 w-8 shrink-0 overflow-hidden rounded-control border border-primaryStroke bg-background max-md:h-10 max-md:w-10">
-          {card.thumb && <img src={card.thumb} alt="" width={card.thumbW} height={card.thumbH} className="h-full w-full object-cover" />}
-        </span>
-        <span className="min-w-0 flex-1 truncate text-sm font-semibold text-textPrimary">{card.subject}</span>
-        <span className="inline-flex shrink-0 items-center gap-0.5 text-xs tabular-nums text-textTertiary" role="img" aria-label={`${card.replies} replies`}>
-          <RiChat3Line aria-hidden size={12} />
-          {card.replies}
-        </span>
-      </Link>
+      {link(
+        cn(
+          'flex min-w-0 items-start gap-2 rounded-control border px-1.5 py-1 outline-none focus-visible:border-primaryBlue',
+          active ? 'border-primaryBlue' : 'border-transparent hover:border-primaryStroke'
+        ),
+        <>
+          {title('min-w-0 flex-1 line-clamp-2 text-sm font-normal leading-4 text-textPrimary')}
+          {count}
+        </>
+      )}
     </li>
   )
 }
@@ -43,11 +162,13 @@ function ThreadSidebarList({
   currentSlug: string
   onPick?: () => void
 }) {
+  const variant = useListVariant()
+  const [now] = useState(() => Date.now())
   return (
     <div className="flex flex-col gap-2">
-      <ul className="flex flex-col gap-0.5">
+      <ul className={cn('flex flex-col', variant === 'b' || variant === 'd' ? 'gap-0' : 'gap-0.5')}>
         {active.map((card) => (
-          <ThreadRow key={card.slug} board={board} card={card} active={card.slug === currentSlug} onPick={onPick} />
+          <ThreadRow key={card.slug} board={board} card={card} active={card.slug === currentSlug} variant={variant} now={now} onPick={onPick} />
         ))}
       </ul>
     </div>

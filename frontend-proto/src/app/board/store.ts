@@ -567,6 +567,7 @@ export const boardStore = {
         slug: thread.slug,
         board: thread.board,
         subject: thread.subject,
+        no: thread.posts[0]?.id ?? 0,
         bumpedAt: thread.bumpedAt,
         replies: Math.max(0, thread.posts.length - 1),
         images: thread.posts.reduce((sum, post) => sum + post.images.length, 0),
