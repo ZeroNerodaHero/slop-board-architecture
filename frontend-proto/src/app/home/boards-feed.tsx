@@ -5,7 +5,6 @@ import { Link } from 'react-router-dom'
 import { useNow } from '@/app/board/clock'
 import { boardStore, useFeed, usePaused } from '@/app/board/store'
 import { kept, useFilters } from '@/app/board/prefs'
-import { ROW_H } from '@/app/home/fit-rows'
 import { getBoards } from '@/contracts/get-boards'
 import { getSiteNews } from '@/contracts/get-site-news'
 import { ExternalLink } from '@/shared-components/ExternalLink'
@@ -152,9 +151,6 @@ export function LiveFeed() {
   )
 }
 
-const ROW_GAP = 6
-const DESK_H = 4 * ROW_H + 3 * ROW_GAP
-
 const MOCK_BLOG = [
   { slug: 'clone', title: 'im basically building a gay discord clone', excerpt: '', at: '2026-12-15T00:00:00Z' },
   { slug: 'doing', title: 'what am i doing', excerpt: '', at: '2026-12-15T00:00:00Z' }
@@ -179,6 +175,8 @@ function plain(html: string): string {
 
 const ROW_LINK =
   'block rounded-control border border-transparent px-1 outline-none hover:border-primaryBlue focus-visible:border-primaryBlue'
+const MORE =
+  'mb-1 ml-auto shrink-0 rounded-control text-xs text-primaryBlue underline-offset-2 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue'
 
 export function SiteNews() {
   const now = useNow()
@@ -198,18 +196,22 @@ export function SiteNews() {
     excerpt: post.description.trim() || plain(post.body_html),
     at: post.published_at ?? ''
   }))
-  const posts = live && live.length > 0 ? live : MOCK_BLOG
+  const posts = (live && live.length > 0 ? live : MOCK_BLOG).slice(0, 3)
+  const headlines = news.slice(0, 3)
   return (
-    <div className="mt-2 grid shrink-0 grid-cols-2 gap-4" style={{ height: DESK_H }}>
-      <section aria-labelledby="home-news-title" className="flex min-h-0 min-w-0 flex-col overflow-hidden">
-        <h2 className="flex h-10 shrink-0 items-center">
+    <div className="mt-1 grid shrink-0 grid-cols-2 gap-4 max-md:grid-cols-1">
+      <section aria-labelledby="home-news-title" className="flex min-h-0 min-w-0 flex-col">
+        <h2 className="flex items-end">
           <span id="home-news-title" className={cn(SECTION_TITLE, OFFLINE_LINE, 'text-sm')}>
             site news
           </span>
+          <Link to="/news" className={MORE}>
+            more
+          </Link>
         </h2>
-        <ul className="flex min-h-0 flex-col">
-          {news.map((item) => (
-            <li key={item.id} className="flex h-7 items-baseline gap-2">
+        <ul className="mt-1 flex flex-col">
+          {headlines.map((item) => (
+            <li key={item.id} className="flex h-6 items-baseline gap-2">
               <span className="min-w-0 flex-1 truncate text-sm">{item.title}</span>
               <time dateTime={item.created_at} className="shrink-0 text-xs text-textTertiary">
                 {newsDate(item.created_at, now)}
@@ -218,13 +220,16 @@ export function SiteNews() {
           ))}
         </ul>
       </section>
-      <section aria-labelledby="home-blog-title" className="flex min-h-0 min-w-0 flex-col overflow-hidden">
-        <h2 className="flex h-10 shrink-0 items-center">
+      <section aria-labelledby="home-blog-title" className="flex min-h-0 min-w-0 flex-col">
+        <h2 className="flex items-end">
           <span id="home-blog-title" className={cn(SECTION_TITLE, OFFLINE_LINE, 'text-sm')}>
             blog
           </span>
+          <ExternalLink href="https://blog.nodentity.xyz" className={MORE}>
+            more
+          </ExternalLink>
         </h2>
-        <ul className="flex min-h-0 flex-col gap-1 overflow-hidden">
+        <ul className="mt-1 flex flex-col">
           {posts.map((post) => (
             <li key={post.slug}>
               <ExternalLink href={`https://blog.nodentity.xyz/${post.slug}`} className={ROW_LINK}>
@@ -244,10 +249,3 @@ export function SiteNews() {
   )
 }
 
-export function MockToggle() {
-  return (
-    <span className="pointer-events-none fixed bottom-2 right-2 z-30 rounded-control border border-primaryStroke bg-backgroundSecondary px-2 py-0.5 text-[10px] font-semibold text-textTertiary">
-      boards mock
-    </span>
-  )
-}

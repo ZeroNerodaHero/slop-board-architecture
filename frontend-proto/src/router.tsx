@@ -223,6 +223,7 @@ function ExploreRedirect() {
 
 const HomePage = lazy(() => loadHomePage().then((m) => ({ default: m.HomePage })));
 const BoardPage = lazy(() => import('@/app/board/BoardPage').then((m) => ({ default: m.BoardPage })));
+const NewsPage = lazy(() => import('@/app/home/NewsPage').then((m) => ({ default: m.NewsPage })));
 const ThreadPage = lazy(() => import('@/app/board/ThreadPage').then((m) => ({ default: m.ThreadPage })));
 const ActivePage = lazy(() => loadActivePage().then((m) => ({ default: m.ActivePage })));
 const WatchPage = lazy(() => loadWatchPage().then((m) => ({ default: m.WatchPage })));
@@ -301,6 +302,7 @@ export const router = createBrowserRouter([
     errorElement: <CrashPage />,
     children: [
       { path: '/', element: <HomePage /> },
+      { path: '/news', element: <NewsPage /> },
       { path: '/board/:board/archive', element: <BoardRoute /> },
       { path: '/board/:board', element: <BoardRoute /> },
       { path: '/board/:board/:slug', element: <ThreadPage /> },

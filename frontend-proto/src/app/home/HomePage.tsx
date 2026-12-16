@@ -17,7 +17,7 @@ import { Bone, Skeleton } from '@/shared-components/Skeleton';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 import { compactCount } from '@/utils/count';
-import { BoardsList, LiveFeed, LivePill, MockToggle, SiteNews } from '@/app/home/boards-feed';
+import { BoardsList, LiveFeed, LivePill, SiteNews } from '@/app/home/boards-feed';
 
 
 const TITLE_LINK =
@@ -265,7 +265,6 @@ export function HomePage() {
           <SiteNews />
         </div>
       </div>
-      {import.meta.env.DEV && <MockToggle />}
     </PageFrame>
   );
 }
