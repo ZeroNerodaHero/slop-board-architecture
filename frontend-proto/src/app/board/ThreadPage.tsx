@@ -5,7 +5,7 @@ import { Navigate, useParams } from 'react-router-dom'
 
 import { BoardDropZone, ReplyComposer, type ReplyTarget } from '@/app/board/compose'
 import { kept, useFilters } from '@/app/board/prefs'
-import { BoardTitle, useBoardBanner } from '@/app/board/catalog'
+import { BoardTitle } from '@/app/board/catalog'
 import { BoardFiles } from '@/app/board/FileCard'
 import { AuthorMark, backlinkCount, PostText } from '@/app/board/quotes'
 import { seedReady, subscribeSeed } from '@/app/board/seed-images'
@@ -340,7 +340,6 @@ export function ThreadPage({
   }, [board, slug])
 
   const spec = BOARDS.find((item) => item.slug === board) ?? null
-  const banner = useBoardBanner(board, false)
   if (!seeded) return null
   if (!found) return <Navigate to={`/board/${board}`} replace />
   const thread = found
@@ -477,7 +476,6 @@ export function ThreadPage({
         spec ? (
           <BoardTitle
             board={spec}
-            banner={banner}
             subject={
               <>
                 <span className="hidden min-w-0 truncate text-lg font-semibold leading-none lg:block">{thread.subject}</span>

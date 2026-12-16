@@ -520,7 +520,7 @@ export function ThreadSidebar({
       style={{ width: catalog ? '100%' : width }}
       className={cn(
         'min-h-0 min-w-0',
-        catalog ? 'flex h-full w-full flex-1 flex-col' : 'relative h-full min-w-0 shrink-0 self-start max-lg:hidden',
+        catalog ? 'w-full' : 'relative h-full min-w-0 shrink-0 self-start max-lg:hidden',
         animate && 'transition-[width] duration-[220ms] ease-out motion-reduce:transition-none'
       )}
     >
@@ -528,7 +528,7 @@ export function ThreadSidebar({
       aria-label={`/${board}/ threads`}
       className={cn(
         'flex min-h-0 w-full min-w-0 flex-col',
-        catalog ? 'h-full flex-1' : 'h-full overflow-hidden rounded-panel border border-primaryStroke bg-backgroundSecondary pt-2'
+        catalog ? '' : 'h-full overflow-hidden rounded-panel border border-primaryStroke bg-backgroundSecondary pt-2'
       )}
     >
       {!catalog && <Head board={board} count={active.length} color={color} />}
@@ -542,7 +542,10 @@ export function ThreadSidebar({
           onNavScroll()
           if (catalog) catalogScroll.current = e.currentTarget.scrollTop
         }}
-        className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        className={cn(
+          'p-1',
+          catalog ? 'overflow-visible' : 'min-h-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden'
+        )}
       >
         {catalog && accent ? (
           <CatalogGrid id="board-catalog" cards={active} accent={accent} />

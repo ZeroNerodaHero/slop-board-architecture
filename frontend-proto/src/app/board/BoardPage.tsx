@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from 'react'
+import { type ReactNode, useLayoutEffect, useRef, useState } from 'react'
 import { Link, Navigate, useMatch, useParams } from 'react-router-dom'
 
 import { boardSnapClass, BoardHead, BoardTitle, CatalogGrid, useBoardBanner } from '@/app/board/catalog'
@@ -76,12 +76,38 @@ export function BoardColumn({
     )
   })
 
-  if (!board) return <Navigate to="/" replace />
   const lists = getThreads(slug)
   const active = lists.active.filter((card) => kept(filters, slug, `${card.subject} ${card.excerpt}`))
   const archived = lists.archived.filter((card) => kept(filters, slug, card.subject))
   const shown = archivedPage ? archived : active
   const postCount = shown.reduce((sum, card) => sum + card.replies + 1, 0)
+  const scroller = useRef<HTMLDivElement>(null)
+  const toolbar = useRef<HTMLDivElement>(null)
+  const inner = useRef<HTMLDivElement>(null)
+  const parked = useRef<Record<string, number>>({})
+  const placed = useRef<string | null>(null)
+  const prev = useRef({ slug, open })
+  useLayoutEffect(() => {
+    if (open) {
+      prev.current = { slug, open: true }
+      return
+    }
+    const box = scroller.current
+    const bar = toolbar.current
+    const body = inner.current
+    if (!box || !bar || !body) return
+    const need = bar.offsetTop + box.clientHeight
+    if (body.offsetHeight < need) body.style.minHeight = `${need}px`
+    const back = prev.current.slug === slug && prev.current.open
+    if (back && parked.current[slug] != null) box.scrollTop = parked.current[slug]
+    else if (placed.current !== slug) {
+      box.scrollTop = bar.offsetTop
+      parked.current[slug] = box.scrollTop
+      placed.current = slug
+    }
+    prev.current = { slug, open: false }
+  }, [slug, open, shown.length, view])
+  if (!board) return <Navigate to="/" replace />
   const pick = (next: BoardView) => {
     setView(next)
     try {
@@ -97,9 +123,17 @@ export function BoardColumn({
       className={cn('relative flex h-full min-h-0 min-w-0 flex-col', open ? 'shrink-0 max-lg:hidden' : 'flex-1')}
       {...(!open ? drop.handlers : undefined)}
     >
-      {!open && !mobile && <BoardHead board={board} banner={banner} threads={shown.length} posts={postCount} archived={archivedPage} />}
+      <div
+        ref={scroller}
+        onScroll={() => {
+          if (!open && scroller.current) parked.current[slug] = scroller.current.scrollTop
+        }}
+        className={cn('min-h-0 flex-1', open ? 'flex flex-col overflow-hidden' : 'overflow-y-auto overscroll-contain')}
+      >
+      <div ref={inner} className={cn(open && 'flex min-h-0 flex-1 flex-col')}>
+      {!open && <BoardHead board={board} banner={banner} threads={shown.length} posts={postCount} archived={archivedPage} />}
       {!open && (
-        <div className="mb-2 flex items-center gap-2">
+        <div ref={toolbar} id="board-toolbar" className="mb-2 flex items-center gap-2">
           <span className="mr-1 shrink-0 text-sm font-semibold" style={{ color: `rgb(${board.accent.join(' ')})` }}>
             /{board.title}/
           </span>
@@ -130,7 +164,7 @@ export function BoardColumn({
           <HideWordsButton />
         </div>
       )}
-      <div className={cn('flex min-h-0 flex-1 flex-col', listView && 'hidden')}>{children}</div>
+      <div className={cn(open ? 'flex min-h-0 flex-1 flex-col' : '', listView && 'hidden')}>{children}</div>
       {listView && (
         <ul id="board-list" className="min-h-0 flex-1 overflow-y-auto">
           {shown.map((card) => (
@@ -148,6 +182,8 @@ export function BoardColumn({
           ))}
         </ul>
       )}
+      </div>
+      </div>
       {composerOpen && (
         <NewThreadDialog
           board={slug}
@@ -166,10 +202,9 @@ export function BoardPage() {
   const { board: slug = '' } = useParams()
   const archivedPage = !!useMatch('/board/:board/archive')
   const board = BOARDS.find((item) => item.slug === slug)
-  const banner = useBoardBanner(slug, false)
   if (!board) return <Navigate to="/" replace />
   return (
-    <PageFrame wide shell noGoLive boardHead title={<BoardTitle board={board} banner={banner} />} titleId="board-title">
+    <PageFrame wide shell noGoLive boardHead title={<BoardTitle board={board} />} titleId="board-title">
       <div data-landing="room" className={boardSnapClass()}>
         <BoardColumn slug={slug} archivedPage={archivedPage} open={false}>
           <CatalogGrid id="board-catalog" cards={[]} accent={board.accent} />

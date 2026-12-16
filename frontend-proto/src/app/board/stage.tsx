@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useMatch, useParams } from 'react-router-dom'
 
 import { BoardColumn } from '@/app/board/BoardPage'
-import { BoardTitle, boardMotion, useBoardBanner } from '@/app/board/catalog'
+import { BoardTitle, boardMotion } from '@/app/board/catalog'
 import { kept, useFilters } from '@/app/board/prefs'
 import { useBoardVersion } from '@/app/board/store'
 import { ThreadPage } from '@/app/board/ThreadPage'
@@ -43,7 +43,6 @@ export function BoardStage() {
     return () => window.clearTimeout(id)
   }, [open, live, motion, mobile])
   const board = BOARDS.find((item) => item.slug === slug)
-  const banner = useBoardBanner(slug, !open)
   useBoardVersion()
   const { filters } = useFilters()
   if (!board) return null
@@ -62,7 +61,6 @@ export function BoardStage() {
       title={
         <BoardTitle
           board={board}
-          banner={banner}
           subject={
             open ? (
               <>

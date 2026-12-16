@@ -113,17 +113,13 @@ export function useBoardBanner(slug: string, spin: boolean): (PostImage & { pos:
   return list.find((item) => item.src === src) ?? null
 }
 
-const MARK = 'flex h-6 w-6 shrink-0 items-center justify-center self-center overflow-hidden rounded-control bg-backgroundTertiary'
 const NAME = 'inline-flex h-6 items-center font-code text-lg font-bold leading-[1] tracking-tight'
 
-export function BoardTitle({ board, banner, subject }: { board: Board; banner: (PostImage & { pos: string }) | null; subject?: ReactNode }) {
+export function BoardTitle({ board, subject }: { board: Board; subject?: ReactNode }) {
   const color = `rgb(${board.accent.join(' ')})`
   const name = `/${board.title}/`
   return (
     <span className="inline-flex h-10 min-w-0 items-center gap-2 leading-[1]">
-      <span className={MARK}>
-        {banner && <img src={banner.src} alt="" className="h-full w-full object-cover" />}
-      </span>
       {subject ? (
         <Link
           to={`/board/${board.slug}`}
