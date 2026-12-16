@@ -596,6 +596,86 @@ export const boardStore = {
   }
 }
 
+function attachmentDump(before: number): Thread {
+  const board = 'tech'
+  const slug = 'attachment-dump-k7m2p9'
+  const cock = ACCOUNTS.find((item) => item.name === 'cockkiller') ?? null
+  const lost = ACCOUNTS.find((item) => item.name === 'lostincause') ?? null
+  const blu = ACCOUNTS.find((item) => item.name === 'blugush') ?? null
+  const admin = ACCOUNTS.find((item) => item.name === 'real-admin') ?? null
+  const who = (id: number, account: PostAccount | null): Pick<Post, 'anon' | 'account'> =>
+    account ? { anon: null, account } : { anon: freshSeed(id), account: null }
+  const small: PostImage = { src: '/board/small.png', alt: '', w: 160, h: 120 }
+  const tall: PostImage = { src: '/board/tall.png', alt: '', w: 200, h: 520 }
+  const wide: PostImage = { src: '/board/wide.png', alt: '', w: 640, h: 180 }
+  const gif: PostImage = { src: '/board/loop.gif', alt: '', w: 160, h: 120 }
+  for (const image of [small, tall, wide, gif]) thumbBySrc.set(image.src, image)
+  const start = before - 8 * 60_000
+  const at = (i: number) => start + i * 60_000
+  const clip: PostFile = {
+    kind: 'video',
+    name: 'clip.mp4',
+    size: 22606,
+    src: '/board/clip.mp4',
+    mime: 'video/mp4',
+    poster: '/board/clip.jpg',
+    w: 640,
+    h: 360
+  }
+  const longNote: PostFile = { kind: 'text', name: 'long.txt', size: 292, src: '/board/long.txt', mime: 'text/plain' }
+  const shortNote: PostFile = { kind: 'text', name: 'short.txt', size: 32, src: '/board/short.txt', mime: 'text/plain' }
+  const pages: PostFile = { kind: 'pdf', name: 'notes.pdf', size: 1140, src: '/board/notes.pdf', mime: 'application/pdf', pages: 2 }
+  const posts: Post[] = [
+    { id: 50110, board, slug, ...who(50110, cock), text: 'images', images: [small, tall, wide], voice: null, replyTo: null, at: at(0) },
+    { id: 50111, board, slug, ...who(50111, null), text: 'gif', images: [gif], voice: null, replyTo: null, at: at(1) },
+    { id: 50112, board, slug, ...who(50112, lost), text: 'clip', images: [], files: [clip], voice: null, replyTo: null, at: at(2) },
+    { id: 50113, board, slug, ...who(50113, null), text: 'long note', images: [], files: [longNote], voice: null, replyTo: null, at: at(3) },
+    { id: 50114, board, slug, ...who(50114, blu), text: 'short note', images: [], files: [shortNote], voice: null, replyTo: null, at: at(4) },
+    { id: 50115, board, slug, ...who(50115, admin), text: 'pages', images: [], files: [pages], voice: null, replyTo: null, at: at(5) },
+    {
+      id: 50116,
+      board,
+      slug,
+      ...who(50116, null),
+      text: 'voice',
+      images: [],
+      voice: { src: '/board/voice.wav', durationMs: 2000, peaks: [0.2, 0.6, 0.4, 0.9, 0.3, 0.7, 0.5, 0.8] },
+      replyTo: null,
+      at: at(6)
+    },
+    {
+      id: 50117,
+      board,
+      slug,
+      ...who(50117, lost),
+      text: 'together',
+      images: [small],
+      files: [shortNote, pages],
+      voice: null,
+      replyTo: null,
+      at: at(7)
+    }
+  ]
+  const images = posts.reduce((sum, post) => sum + post.images.length, 0)
+  return {
+    id: slug,
+    board,
+    slug,
+    subject: 'attachment dump',
+    createdAt: start,
+    bumpedAt: before - 1,
+    archived: false,
+    closed: false,
+    sunk: false,
+    sticky: true,
+    listedReplies: posts.length - 1,
+    listedImages: images,
+    continuesFrom: null,
+    continuedIn: [],
+    posts
+  }
+}
+
 function threadsFromSeed(now: number): Thread[] | null {
   if (postsOf('tech').length < 8 && postsOf('auto').length < 8) return null
   const names = ['tech', 'meta', 'games', 'anime', 'music', 'soc', 'auto', 'random']
@@ -745,7 +825,9 @@ function threadsFromSeed(now: number): Thread[] | null {
     listedReplies: Math.max(0, thread.posts.length - 1),
     listedImages: thread.posts.reduce((sum, post) => sum + post.images.length, 0)
   }))
-  return seeded.length ? [...seeded, ...countThreads(now)] : null
+  const top = seeded.filter((thread) => thread.board === 'tech' && thread.sticky).reduce((max, thread) => Math.max(max, thread.bumpedAt), 0)
+  const dump = attachmentDump(top || now)
+  return seeded.length ? [dump, ...seeded, ...countThreads(now)] : null
 }
 
 subscribeSeed(() => {
