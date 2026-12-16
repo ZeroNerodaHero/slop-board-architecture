@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useMatch, useParams } from 'react-router-dom'
 
 import { BoardColumn } from '@/app/board/BoardPage'
-import { BoardTitle, boardMotion, threadMatches, useBoardQuery } from '@/app/board/catalog'
+import { BoardTitle, SQUASH_MS, boardMotion, threadMatches, useBoardQuery } from '@/app/board/catalog'
 import { kept, useFilters } from '@/app/board/prefs'
 import { useBoardVersion } from '@/app/board/store'
 import { ThreadPage } from '@/app/board/ThreadPage'
@@ -23,25 +23,24 @@ export function BoardStage() {
   const mobile = useIsMobile()
   const [listOpen, setListOpen] = useState(false)
   const [live, setLive] = useState(false)
-  const [pane, setPane] = useState(open)
-  const [enter, setEnter] = useState(false)
-  const wasOpen = useRef(open)
+  const [phase, setPhase] = useState<'idle' | 'in' | 'out'>('idle')
+  const booted = useRef(false)
+  const prevOpen = useRef(open)
   useEffect(() => setLive(true), [])
   useEffect(() => {
-    if (!live) return
-    setEnter(open && !wasOpen.current)
-    wasOpen.current = open
-    if (open) {
-      setPane(true)
-      return
-    }
-    if (!motion || mobile) {
-      setPane(false)
-      return
-    }
-    const id = window.setTimeout(() => setPane(false), 220)
+    booted.current = true
+  }, [])
+  if (booted.current && motion && !mobile && prevOpen.current !== open) {
+    prevOpen.current = open
+    setPhase(open ? 'in' : 'out')
+  } else if (prevOpen.current !== open) {
+    prevOpen.current = open
+  }
+  useEffect(() => {
+    if (phase === 'idle') return
+    const id = window.setTimeout(() => setPhase('idle'), SQUASH_MS)
     return () => window.clearTimeout(id)
-  }, [open, live, motion, mobile])
+  }, [phase])
   const board = BOARDS.find((item) => item.slug === slug)
   useBoardVersion()
   const { filters } = useFilters()
@@ -93,14 +92,15 @@ export function BoardStage() {
             accent={board.accent}
             catalog={!open || mobile}
             animate={live && motion && !mobile}
+            phase={mobile ? 'idle' : phase}
           />
         </BoardColumn>
-        {pane && (
+        {(open || phase === 'out') && (
           <div
             className={cn(
               'flex min-h-0 min-w-0 flex-1 flex-col max-md:h-full',
-              enter && 'motion-safe:animate-[thread-pane-in_220ms_ease-out_both]',
-              live && motion && !mobile && !open && 'motion-safe:animate-[thread-pane-out_220ms_ease-out_forwards]'
+              phase === 'in' && 'squash-pane-in',
+              phase === 'out' && 'squash-pane-out'
             )}
           >
             <ThreadPage embedded listOpen={listOpen} onList={setListOpen} />

@@ -6,6 +6,7 @@ import { bannersOf, seedReady, subscribeSeed } from '@/app/board/seed-images'
 import { boardStore } from '@/app/board/store'
 import { SECTION_SNAP, TOP_VIEW } from '@/infra/page-snap'
 import type { Board, PostImage, ThreadCard } from '@/contracts/model'
+import { buttonClassName } from '@/shared-components/Button'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { cn } from '@/utils/cn'
 
@@ -22,6 +23,10 @@ export function greenLine(line: string): boolean {
 export function boardMotion(): boolean {
   return typeof document.startViewTransition === 'function' && !window.matchMedia('(prefers-reduced-motion: reduce)').matches
 }
+
+export const SQUASH_MS = 320
+export const SQUASH_IN = 'cubic-bezier(0.22, 1, 0.36, 1)'
+export const SQUASH_BACK = 'cubic-bezier(0.64, 0, 0.78, 0)'
 
 export function opLines(text: string): string[] {
   return stripUrls(text)
@@ -190,6 +195,55 @@ export function BoardTitle({ board, subject }: { board: Board; subject?: ReactNo
 const CORNER =
   'flex h-7 w-7 shrink-0 items-center justify-center rounded-control border border-transparent bg-backgroundSecondary/80 text-textSecondary outline-none hover:text-textPrimary focus-visible:border-primaryBlue focus-visible:outline-none'
 
+export function BoardSearch({ board, id, ghost = false }: { board: string; id: string; ghost?: boolean }) {
+  const query = useBoardQuery(board)
+  const [searching, setSearching] = useState(false)
+  const field = useRef<HTMLInputElement>(null)
+  useLayoutEffect(() => {
+    if (searching) field.current?.focus()
+  }, [searching])
+  const close = () => {
+    setBoardQuery(board, '')
+    setSearching(false)
+  }
+  return (
+    <>
+      {searching && (
+        <input
+          ref={field}
+          id={`board-search-${id}`}
+          value={query}
+          placeholder="search"
+          aria-label="search"
+          autoComplete="off"
+          onChange={(e) => setBoardQuery(board, e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') close()
+          }}
+          className={cn(
+            'h-7 min-w-0 rounded-control border border-transparent px-2 text-xs text-textPrimary outline-none placeholder:text-textTertiary focus-visible:border-primaryBlue max-md:text-base',
+            ghost ? 'flex-1 bg-backgroundSecondary/80' : 'w-28 shrink bg-background'
+          )}
+        />
+      )}
+      <Tooltip content="search">
+        <button
+          type="button"
+          aria-label="search"
+          aria-expanded={searching}
+          onClick={() => {
+            if (searching) close()
+            else setSearching(true)
+          }}
+          className={ghost ? CORNER : buttonClassName('secondary', 'h-7 w-7 shrink-0 p-0', 'sm')}
+        >
+          <RiSearchLine aria-hidden size={ghost ? 16 : 14} />
+        </button>
+      </Tooltip>
+    </>
+  )
+}
+
 export function BoardHead({
   board,
   threads,
@@ -206,13 +260,7 @@ export function BoardHead({
   searchId?: string
 }) {
   const chosen = useBoardBanner(board.slug, spin)
-  const query = useBoardQuery(board.slug)
-  const [searching, setSearching] = useState(false)
-  const field = useRef<HTMLInputElement>(null)
   const color = `rgb(${board.accent.join(' ')})`
-  useLayoutEffect(() => {
-    if (searching) field.current?.focus()
-  }, [searching])
   return (
     <section className={cn(TOP_VIEW, 'mb-6')}>
       <div className="relative h-36 overflow-hidden rounded-card bg-backgroundTertiary">
@@ -220,41 +268,7 @@ export function BoardHead({
           <img src={chosen.src} alt="" width={chosen.w} height={chosen.h} className="h-full w-full object-cover" style={{ objectPosition: chosen.pos }} />
         )}
         <div className="absolute inset-x-2 bottom-2 flex items-center justify-end gap-1">
-          {searching && (
-            <input
-              ref={field}
-              id={`board-search-${searchId}`}
-              value={query}
-              placeholder="search"
-              aria-label="search"
-              autoComplete="off"
-              onChange={(e) => setBoardQuery(board.slug, e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key !== 'Escape') return
-                setBoardQuery(board.slug, '')
-                setSearching(false)
-              }}
-              className="h-7 min-w-0 flex-1 rounded-control border border-transparent bg-backgroundSecondary/80 px-2 text-xs text-textPrimary outline-none placeholder:text-textTertiary focus-visible:border-primaryBlue max-md:text-base"
-            />
-          )}
-          <Tooltip content="search">
-            <button
-              type="button"
-              aria-label="search"
-              aria-expanded={searching}
-              onClick={() => {
-                if (searching) {
-                  setBoardQuery(board.slug, '')
-                  setSearching(false)
-                  return
-                }
-                setSearching(true)
-              }}
-              className={CORNER}
-            >
-              <RiSearchLine aria-hidden size={16} />
-            </button>
-          </Tooltip>
+          <BoardSearch board={board.slug} id={searchId} ghost />
           {!archived && (
             <Tooltip content="archive">
               <Link to={`/board/${board.slug}/archive`} aria-label="archive" className={CORNER}>

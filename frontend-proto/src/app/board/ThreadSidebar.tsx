@@ -1,9 +1,10 @@
-import { RiCloseLine } from '@remixicon/react'
+import { RiChat3Line, RiCloseLine, RiImageLine } from '@remixicon/react'
 import { type MouseEvent, type PointerEvent, type ReactNode, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { Link, useSearchParams } from 'react-router-dom'
 
-import { BoardHead, CatalogGrid, OpText, opLines } from '@/app/board/catalog'
+import { BoardHead, BoardSearch, CatalogGrid, OpText, SQUASH_BACK, SQUASH_IN, SQUASH_MS, opLines } from '@/app/board/catalog'
+import { HideWordsButton } from '@/app/board/prefs'
 import { BOARDS, type ThreadCard } from '@/contracts/model'
 import { ICON_BUTTON } from '@/shared-components/live/Collapsible'
 import { focusOnOpen, SHEET_CLOSE, SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet'
@@ -56,6 +57,34 @@ function layoutOf(manual: ListVariant | null, band: Band): { variant: ListVarian
   if (band === 'a') return { variant: 'a', cols: 2 }
   if (band === 'e') return { variant: 'e', cols: 2 }
   return { variant: 'f', cols: band === 'f3' ? 3 : 2 }
+}
+
+function CardStats({ card, now }: { card: ThreadCard; now: number }) {
+  const when = shortAgo(card.bumpedAt, now)
+  const chip = 'pointer-events-auto inline-flex items-center gap-0.5 tabular-nums'
+  return (
+    <span className="pointer-events-none absolute right-1 top-1 flex items-center gap-1 rounded-control bg-black/60 px-1.5 py-0.5 font-code text-[10px] leading-none text-white">
+      <Tooltip content="replies">
+        <span className={chip}>
+          <RiChat3Line aria-hidden size={10} />
+          {card.replies}
+        </span>
+      </Tooltip>
+      <span aria-hidden>·</span>
+      <Tooltip content="images">
+        <span className={chip}>
+          <RiImageLine aria-hidden size={10} />
+          {card.images}
+        </span>
+      </Tooltip>
+      <span aria-hidden>·</span>
+      <Tooltip content="last bump">
+        <time dateTime={new Date(card.bumpedAt).toISOString()} className={chip}>
+          {when}
+        </time>
+      </Tooltip>
+    </span>
+  )
 }
 
 function shortAgo(at: number, now: number): string {
@@ -148,7 +177,7 @@ function ThreadRow({
           ),
           <>
             {card.thumb && (
-              <span className="block aspect-[8/5] w-full overflow-hidden bg-background">
+              <span className="relative block aspect-[8/5] w-full overflow-hidden bg-background">
                 <img
                   src={card.thumb}
                   alt=""
@@ -158,11 +187,11 @@ function ThreadRow({
                   decoding="async"
                   className="h-full w-full object-cover"
                 />
+                <CardStats card={card} now={now} />
               </span>
             )}
-            <span className="flex items-start gap-2 px-1.5 py-1">
-              {title('min-w-0 flex-1 line-clamp-2 text-sm font-normal leading-4 text-textPrimary')}
-              {count}
+            <span className="flex items-start px-1.5 py-1">
+              {title('min-w-0 w-full line-clamp-2 text-sm font-normal leading-4 text-textPrimary')}
             </span>
           </>
         )}
@@ -179,7 +208,7 @@ function ThreadRow({
           ),
           <>
             {card.thumb ? (
-              <span className="block aspect-square w-full overflow-hidden rounded-card bg-background">
+              <span className="relative block aspect-square w-full overflow-hidden rounded-card bg-background">
                 <img
                   src={card.thumb}
                   alt=""
@@ -189,15 +218,16 @@ function ThreadRow({
                   decoding="async"
                   className="h-full w-full object-cover"
                 />
+                <CardStats card={card} now={now} />
               </span>
             ) : (
-              <span className="flex aspect-square w-full items-center justify-center overflow-hidden rounded-card bg-backgroundTertiary p-1 text-center text-xs leading-4 text-textSecondary">
+              <span className="relative flex aspect-square w-full items-center justify-center overflow-hidden rounded-card bg-backgroundTertiary p-1 text-center text-xs leading-4 text-textSecondary">
                 <span className="line-clamp-4">{card.subject}</span>
+                <CardStats card={card} now={now} />
               </span>
             )}
-            <span className="flex items-start gap-1 px-0.5">
-              {title('min-w-0 flex-1 line-clamp-2 text-xs font-normal leading-4 text-textPrimary')}
-              {count}
+            <span className="flex items-start px-0.5">
+              {title('min-w-0 w-full line-clamp-2 text-xs font-normal leading-4 text-textPrimary')}
             </span>
           </>
         )}
@@ -402,7 +432,8 @@ export function ThreadSidebar({
   currentSlug,
   accent,
   catalog = false,
-  animate = false
+  animate = false,
+  phase = 'idle'
 }: {
   board: string
   active: ThreadCard[]
@@ -410,11 +441,14 @@ export function ThreadSidebar({
   accent?: [number, number, number]
   catalog?: boolean
   animate?: boolean
+  phase?: 'idle' | 'in' | 'out'
 }) {
   const [width, setWidth] = useState(storedListWidth)
   const [dragging, setDragging] = useState(false)
   const asideRef = useRef<HTMLDivElement>(null)
   const navRef = useRef<HTMLElement>(null)
+  const layer = useRef<HTMLDivElement>(null)
+  const flipW = useRef(0)
   const catalogScroll = useRef(0)
   const wasCatalog = useRef(catalog)
   const seenThread = useRef(false)
@@ -429,10 +463,13 @@ export function ThreadSidebar({
   const laid = layoutOf(manual, band)
   const spec = BOARDS.find((item) => item.slug === board) ?? null
   const posts = active.reduce((sum, card) => sum + card.replies + 1, 0)
+  const showGrid = catalog || phase === 'in' || phase === 'out'
+  const showList = !catalog || phase === 'out'
   const holdKey = `${laid.variant}-${laid.cols}-${width}`
   const held = useRef(holdKey)
   const threadHeld = useRef(currentSlug)
   useLayoutEffect(() => {
+    if (phase !== 'idle') return
     const nav = navRef.current
     if (!nav || nav.clientHeight < 1) return
     const row = nav.querySelector('[aria-current="page"]')
@@ -465,8 +502,9 @@ export function ThreadSidebar({
     }
     held.current = holdKey
     threadHeld.current = currentSlug
-  }, [holdKey, currentSlug, active.length])
+  }, [holdKey, currentSlug, active.length, phase])
   useLayoutEffect(() => {
+    if (phase !== 'idle') return
     const nav = navRef.current
     const opened = !catalog && wasCatalog.current
     if (nav && catalog && !wasCatalog.current) nav.scrollTop = catalogScroll.current
@@ -517,7 +555,38 @@ export function ThreadSidebar({
       ro.observe(nav)
     }
     return () => ro?.disconnect()
-  }, [catalog, currentSlug, laid.variant, laid.cols, dragging])
+  }, [catalog, currentSlug, laid.variant, laid.cols, dragging, phase])
+  useLayoutEffect(() => {
+    const shell = asideRef.current
+    if (!shell) return
+    const layerEl = layer.current
+    if (phase === 'idle' || !animate) {
+      if (layerEl) layerEl.style.cssText = ''
+      shell.style.overflow = ''
+      flipW.current = shell.getBoundingClientRect().width
+      return
+    }
+    const shellW = shell.getBoundingClientRect().width
+    const parentW = shell.parentElement?.getBoundingClientRect().width ?? shellW
+    const from = flipW.current
+    const entering = phase === 'in'
+    const target = entering ? shellW : parentW
+    if (!layerEl || from < 2 || target < 2 || Math.abs(from - target) < 2) return
+    layerEl.style.width = `${entering ? from : target}px`
+    layerEl.style.transformOrigin = 'top left'
+    layerEl.style.transition = 'none'
+    layerEl.style.transform = `scale(${entering ? 1 : from / target})`
+    shell.style.overflow = 'visible'
+    layerEl.getBoundingClientRect()
+    layerEl.style.transition = `transform ${SQUASH_MS}ms ${entering ? SQUASH_IN : SQUASH_BACK}`
+    layerEl.style.transform = `scale(${entering ? target / from : 1})`
+    const id = window.setTimeout(() => {
+      layerEl.style.cssText = ''
+      shell.style.overflow = ''
+      flipW.current = shell.getBoundingClientRect().width
+    }, SQUASH_MS + 40)
+    return () => window.clearTimeout(id)
+  }, [phase, animate, catalog])
   const onNavScroll = () => {
     if (lock.current) return
     const nav = navRef.current
@@ -552,20 +621,21 @@ export function ThreadSidebar({
     <div
       ref={asideRef}
       id="thread-sidebar"
-      style={{ width: catalog ? '100%' : width }}
+      style={{ width: catalog && phase !== 'out' ? '100%' : width }}
       className={cn(
         'min-h-0 min-w-0',
-        catalog ? 'w-full' : 'relative h-full min-w-0 shrink-0 self-start max-lg:hidden',
-        animate && 'transition-[width] duration-[220ms] ease-out motion-reduce:transition-none'
+        catalog ? 'w-full' : 'relative h-full min-w-0 shrink-0 self-start max-lg:hidden'
       )}
     >
     <aside
       aria-label={`/${board}/ threads`}
       className={cn(
         'flex min-h-0 w-full min-w-0 flex-col',
-        catalog ? '' : 'h-full overflow-hidden rounded-panel border border-primaryStroke bg-backgroundSecondary'
+        !catalog && phase === 'idle' && 'h-full overflow-hidden rounded-panel border border-primaryStroke bg-backgroundSecondary',
+        phase === 'in' && 'relative h-full'
       )}
     >
+      {showList && (
       <nav
         ref={navRef}
         aria-label="threads"
@@ -576,25 +646,48 @@ export function ThreadSidebar({
           onNavScroll()
           if (catalog) catalogScroll.current = e.currentTarget.scrollTop
         }}
+        style={phase === 'out' ? { width: flipW.current || undefined } : undefined}
         className={cn(
-          catalog ? 'overflow-visible p-1' : 'min-h-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden'
+          phase === 'out'
+            ? 'pointer-events-none absolute left-0 top-0 h-full overflow-hidden rounded-panel border border-primaryStroke bg-backgroundSecondary squash-list-out'
+            : 'min-h-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
+          phase === 'in' && 'squash-list-in'
         )}
       >
-        {catalog && accent ? (
-          <CatalogGrid id="board-catalog" cards={active} accent={accent} />
-        ) : (
           <div data-side-body>
             {spec && (
               <div className="px-2 pt-2">
                 <BoardHead board={spec} threads={active.length} posts={posts} spin={false} searchId="side" />
               </div>
             )}
-            <div data-list-start className="p-1">
-              <ThreadSidebarList board={board} active={active} currentSlug={currentSlug} variant={laid.variant} cols={laid.cols} />
+            <div data-list-start>
+              <div className="sticky top-0 z-30 flex items-center gap-1 bg-backgroundSecondary px-2 pb-3 pt-1">
+                <span
+                  className="min-w-0 flex-1 truncate text-xs font-semibold uppercase tracking-wider text-textTertiary"
+                  style={spec ? { color: `rgb(${spec.accent.join(' ')})` } : undefined}
+                >
+                  /{board}/ {active.length}
+                </span>
+                <HideWordsButton id="board-side-filter" />
+                <BoardSearch board={board} id="side-bar" />
+              </div>
+              <div className="px-1 pb-1">
+                <ThreadSidebarList board={board} active={active} currentSlug={currentSlug} variant={laid.variant} cols={laid.cols} />
+              </div>
             </div>
           </div>
-        )}
       </nav>
+      )}
+      {showGrid && accent && (
+        <div
+          ref={layer}
+          className={cn(phase === 'in' && 'absolute left-0 top-0 squash-fade-late', phase === 'out' && 'pointer-events-none')}
+        >
+          <div className="p-1">
+            <CatalogGrid id="board-catalog" cards={active} accent={accent} />
+          </div>
+        </div>
+      )}
     </aside>
     {!catalog && (
       <div

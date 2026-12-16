@@ -1,7 +1,7 @@
 import { type ReactNode, useLayoutEffect, useRef, useState } from 'react'
 import { Link, Navigate, useMatch, useParams } from 'react-router-dom'
 
-import { boardSnapClass, BoardHead, BoardTitle, CatalogGrid, threadMatches, useBoardQuery } from '@/app/board/catalog'
+import { boardSnapClass, BoardHead, BoardTitle, CatalogGrid, SQUASH_MS, boardMotion, threadMatches, useBoardQuery } from '@/app/board/catalog'
 import { useNow } from '@/app/board/clock'
 import { NewThreadDialog } from '@/app/board/compose'
 import { boardKind } from '@/app/board/files'
@@ -89,6 +89,7 @@ export function BoardColumn({
   const parked = useRef<Record<string, number>>({})
   const placed = useRef<string | null>(null)
   const prev = useRef({ slug, open })
+  const later = useRef(0)
   useLayoutEffect(() => {
     if (open) {
       prev.current = { slug, open: true }
@@ -101,13 +102,21 @@ export function BoardColumn({
     const need = bar.offsetTop + box.clientHeight
     if (body.offsetHeight < need) body.style.minHeight = `${need}px`
     const back = prev.current.slug === slug && prev.current.open
-    if (back && parked.current[slug] != null) box.scrollTop = parked.current[slug]
-    else if (placed.current !== slug) {
-      box.scrollTop = bar.offsetTop
-      parked.current[slug] = box.scrollTop
-      placed.current = slug
-    }
     prev.current = { slug, open: false }
+    const apply = () => {
+      if (back && parked.current[slug] != null) box.scrollTop = parked.current[slug]
+      else if (!back && placed.current !== slug) {
+        box.scrollTop = bar.offsetTop
+        parked.current[slug] = box.scrollTop
+        placed.current = slug
+      }
+    }
+    window.clearTimeout(later.current)
+    if (back && boardMotion()) {
+      later.current = window.setTimeout(apply, SQUASH_MS)
+      return
+    }
+    apply()
   }, [slug, open, shown.length, view])
   if (!board) return <Navigate to="/" replace />
   const pick = (next: BoardView) => {

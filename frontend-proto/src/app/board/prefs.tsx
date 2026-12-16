@@ -80,7 +80,7 @@ function HideWordsDialog({ onClose }: { onClose: () => void }) {
   )
 }
 
-export function HideWordsButton() {
+export function HideWordsButton({ id = 'board-hide-words' }: { id?: string }) {
   const [wordsOpen, setWordsOpen] = useState(false)
   const count = useFilters().filters.words.length
   return (
@@ -88,7 +88,7 @@ export function HideWordsButton() {
       <Tooltip content="hide words">
         <button
           type="button"
-          id="board-hide-words"
+          id={id}
           aria-label="hide words"
           onClick={() => setWordsOpen(true)}
           className={buttonClassName('secondary', cn('relative h-7 w-7 p-0', count > 0 && 'border-primaryBlue text-primaryBlue'), 'sm')}
