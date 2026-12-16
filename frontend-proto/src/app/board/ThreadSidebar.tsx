@@ -8,10 +8,11 @@ import { focusOnOpen, SHEET_CLOSE, SHEET_DIALOG, SheetGrab, useSheetBack } from 
 import { Tooltip } from '@/shared-components/Tooltip'
 import { cn } from '@/utils/cn'
 
-type ListVariant = 'a' | 'b' | 'c' | 'd'
+type ListVariant = 'a' | 'b' | 'c' | 'd' | 'e' | 'f'
 
 function listVariant(raw: string | null): ListVariant {
-  return raw === 'b' || raw === 'c' || raw === 'd' ? raw : 'a'
+  if (raw === 'a' || raw === 'b' || raw === 'c' || raw === 'd' || raw === 'f') return raw
+  return 'e'
 }
 
 function useListVariant(): ListVariant {
@@ -66,7 +67,7 @@ function ThreadRow({
 }) {
   const [params] = useSearchParams()
   const list = params.get('list')
-  const keep = list === 'b' || list === 'c' || list === 'd' ? `?list=${list}` : ''
+  const keep = list === 'a' || list === 'b' || list === 'c' || list === 'd' || list === 'f' ? `?list=${list}` : ''
   const count = (
     <span className="shrink-0 text-xs tabular-nums text-textTertiary" role="img" aria-label={`${card.replies} replies`}>
       {card.replies}
@@ -83,6 +84,72 @@ function ThreadRow({
       {body}
     </Link>
   )
+  if (variant === 'e') {
+    return (
+      <li>
+        {link(
+          cn(
+            'flex min-w-0 flex-col overflow-hidden rounded-card border outline-none focus-visible:border-primaryBlue',
+            active ? 'border-primaryBlue' : 'border-transparent hover:border-primaryStroke'
+          ),
+          <>
+            {card.thumb && (
+              <span className="block aspect-[8/5] w-full overflow-hidden bg-background">
+                <img
+                  src={card.thumb}
+                  alt=""
+                  width={card.thumbW || 160}
+                  height={card.thumbH || 100}
+                  loading="lazy"
+                  decoding="async"
+                  className="h-full w-full object-cover"
+                />
+              </span>
+            )}
+            <span className="flex items-start gap-2 px-1.5 py-1">
+              {title('min-w-0 flex-1 line-clamp-2 text-sm font-normal leading-4 text-textPrimary')}
+              {count}
+            </span>
+          </>
+        )}
+      </li>
+    )
+  }
+  if (variant === 'f') {
+    return (
+      <li>
+        {link(
+          cn(
+            'flex min-w-0 flex-col gap-1 rounded-card border p-0.5 outline-none focus-visible:border-primaryBlue',
+            active ? 'border-primaryBlue' : 'border-transparent hover:border-primaryStroke'
+          ),
+          <>
+            {card.thumb ? (
+              <span className="block aspect-square w-full overflow-hidden rounded-card bg-background">
+                <img
+                  src={card.thumb}
+                  alt=""
+                  width={card.thumbW || 80}
+                  height={card.thumbH || 80}
+                  loading="lazy"
+                  decoding="async"
+                  className="h-full w-full object-cover"
+                />
+              </span>
+            ) : (
+              <span className="flex aspect-square w-full items-center justify-center overflow-hidden rounded-card bg-backgroundTertiary p-1 text-center text-xs leading-4 text-textSecondary">
+                <span className="line-clamp-4">{card.subject}</span>
+              </span>
+            )}
+            <span className="flex items-start gap-1 px-0.5">
+              {title('min-w-0 flex-1 line-clamp-2 text-xs font-normal leading-4 text-textPrimary')}
+              {count}
+            </span>
+          </>
+        )}
+      </li>
+    )
+  }
   if (variant === 'b') {
     return (
       <li>
@@ -155,18 +222,29 @@ function ThreadSidebarList({
   board,
   active,
   currentSlug,
+  width,
   onPick
 }: {
   board: string
   active: ThreadCard[]
   currentSlug: string
+  width?: number
   onPick?: () => void
 }) {
   const variant = useListVariant()
   const [now] = useState(() => Date.now())
+  const cols = (width ?? 0) >= 360 ? 3 : 2
   return (
     <div className="flex flex-col gap-2">
-      <ul className={cn('flex flex-col', variant === 'b' || variant === 'd' ? 'gap-0' : 'gap-0.5')}>
+      <ul
+        className={cn(
+          variant === 'f' && (cols === 3 ? 'grid grid-cols-3 gap-1.5' : 'grid grid-cols-2 gap-1.5'),
+          variant === 'e' && 'flex flex-col gap-2',
+          variant !== 'e' && variant !== 'f' && 'flex flex-col',
+          (variant === 'b' || variant === 'd') && 'gap-0',
+          (variant === 'a' || variant === 'c') && 'gap-0.5'
+        )}
+      >
         {active.map((card) => (
           <ThreadRow key={card.slug} board={board} card={card} active={card.slug === currentSlug} variant={variant} now={now} onPick={onPick} />
         ))}
@@ -246,7 +324,7 @@ export function ThreadSidebar({
     >
       <Head board={board} count={active.length} color={color} />
       <nav aria-label="threads" className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        <ThreadSidebarList board={board} active={active} currentSlug={currentSlug} />
+        <ThreadSidebarList board={board} active={active} currentSlug={currentSlug} width={width} />
       </nav>
       <div
         role="separator"
