@@ -20,14 +20,6 @@ export function greenLine(line: string): boolean {
   return line.startsWith('>') && !/^>>\d/.test(line)
 }
 
-export function boardMotion(): boolean {
-  return typeof document.startViewTransition === 'function' && !window.matchMedia('(prefers-reduced-motion: reduce)').matches
-}
-
-export const SQUASH_MS = 320
-export const SQUASH_IN = 'cubic-bezier(0.22, 1, 0.36, 1)'
-export const SQUASH_BACK = 'cubic-bezier(0.64, 0, 0.78, 0)'
-
 export function opLines(text: string): string[] {
   return stripUrls(text)
     .split(/\n+/)

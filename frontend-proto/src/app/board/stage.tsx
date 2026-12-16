@@ -1,9 +1,9 @@
 import { RiArrowDownSLine } from '@remixicon/react'
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import { useMatch, useParams } from 'react-router-dom'
 
 import { BoardColumn } from '@/app/board/BoardPage'
-import { BoardTitle, SQUASH_MS, boardMotion, threadMatches, useBoardQuery } from '@/app/board/catalog'
+import { BoardTitle, threadMatches, useBoardQuery } from '@/app/board/catalog'
 import { kept, useFilters } from '@/app/board/prefs'
 import { useBoardVersion } from '@/app/board/store'
 import { ThreadPage } from '@/app/board/ThreadPage'
@@ -12,35 +12,14 @@ import { getThreads } from '@/contracts/get-threads'
 import { BOARDS } from '@/contracts/model'
 import { useIsMobile } from '@/infra/mobile'
 import { PageFrame } from '@/shared-components/PageFrame'
-import { cn } from '@/utils/cn'
 
 export function BoardStage() {
   const { board: slug = '', slug: threadSlug = '' } = useParams()
   const archive = !!useMatch('/board/:board/archive')
   const thread = !archive && threadSlug ? threadSlug : ''
   const open = thread.length > 0
-  const motion = boardMotion()
   const mobile = useIsMobile()
   const [listOpen, setListOpen] = useState(false)
-  const [live, setLive] = useState(false)
-  const [phase, setPhase] = useState<'idle' | 'in' | 'out'>('idle')
-  const booted = useRef(false)
-  const prevOpen = useRef(open)
-  useEffect(() => setLive(true), [])
-  useEffect(() => {
-    booted.current = true
-  }, [])
-  if (booted.current && motion && !mobile && prevOpen.current !== open) {
-    prevOpen.current = open
-    setPhase(open ? 'in' : 'out')
-  } else if (prevOpen.current !== open) {
-    prevOpen.current = open
-  }
-  useEffect(() => {
-    if (phase === 'idle') return
-    const id = window.setTimeout(() => setPhase('idle'), SQUASH_MS)
-    return () => window.clearTimeout(id)
-  }, [phase])
   const board = BOARDS.find((item) => item.slug === slug)
   useBoardVersion()
   const { filters } = useFilters()
@@ -91,18 +70,10 @@ export function BoardStage() {
             currentSlug={thread}
             accent={board.accent}
             catalog={!open || mobile}
-            animate={live && motion && !mobile}
-            phase={mobile ? 'idle' : phase}
           />
         </BoardColumn>
-        {(open || phase === 'out') && (
-          <div
-            className={cn(
-              'flex min-h-0 min-w-0 flex-1 flex-col max-md:h-full',
-              phase === 'in' && 'squash-pane-in',
-              phase === 'out' && 'squash-pane-out'
-            )}
-          >
+        {open && (
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col max-md:h-full">
             <ThreadPage embedded listOpen={listOpen} onList={setListOpen} />
           </div>
         )}

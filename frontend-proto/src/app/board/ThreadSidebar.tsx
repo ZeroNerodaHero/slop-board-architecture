@@ -3,7 +3,7 @@ import { type MouseEvent, type PointerEvent, type ReactNode, useLayoutEffect, us
 import { flushSync } from 'react-dom'
 import { Link, useSearchParams } from 'react-router-dom'
 
-import { BoardHead, BoardSearch, CatalogGrid, OpText, SQUASH_BACK, SQUASH_IN, SQUASH_MS, opLines } from '@/app/board/catalog'
+import { BoardHead, BoardSearch, CatalogGrid, OpText, opLines } from '@/app/board/catalog'
 import { HideWordsButton } from '@/app/board/prefs'
 import { BOARDS, type ThreadCard } from '@/contracts/model'
 import { ICON_BUTTON } from '@/shared-components/live/Collapsible'
@@ -403,10 +403,6 @@ function useMeasuredBand(ref: { readonly current: HTMLElement | null }, initial:
   ] as const
 }
 
-function reducedMotion(): boolean {
-  return window.matchMedia('(prefers-reduced-motion: reduce)').matches
-}
-
 function sideFloor(el: HTMLElement): number {
   const mark = el.querySelector('[data-list-start]')
   if (!(mark instanceof HTMLElement)) return 0
@@ -431,25 +427,18 @@ export function ThreadSidebar({
   active,
   currentSlug,
   accent,
-  catalog = false,
-  animate = false,
-  phase = 'idle'
+  catalog = false
 }: {
   board: string
   active: ThreadCard[]
   currentSlug: string
   accent?: [number, number, number]
   catalog?: boolean
-  animate?: boolean
-  phase?: 'idle' | 'in' | 'out'
 }) {
   const [width, setWidth] = useState(storedListWidth)
   const [dragging, setDragging] = useState(false)
   const asideRef = useRef<HTMLDivElement>(null)
   const navRef = useRef<HTMLElement>(null)
-  const layer = useRef<HTMLDivElement>(null)
-  const flipW = useRef(0)
-  const catalogScroll = useRef(0)
   const wasCatalog = useRef(catalog)
   const seenThread = useRef(false)
   const fromList = useRef(false)
@@ -463,13 +452,10 @@ export function ThreadSidebar({
   const laid = layoutOf(manual, band)
   const spec = BOARDS.find((item) => item.slug === board) ?? null
   const posts = active.reduce((sum, card) => sum + card.replies + 1, 0)
-  const showGrid = catalog || phase === 'in' || phase === 'out'
-  const showList = !catalog || phase === 'out'
   const holdKey = `${laid.variant}-${laid.cols}-${width}`
   const held = useRef(holdKey)
   const threadHeld = useRef(currentSlug)
   useLayoutEffect(() => {
-    if (phase !== 'idle') return
     const nav = navRef.current
     if (!nav || nav.clientHeight < 1) return
     const row = nav.querySelector('[aria-current="page"]')
@@ -502,12 +488,10 @@ export function ThreadSidebar({
     }
     held.current = holdKey
     threadHeld.current = currentSlug
-  }, [holdKey, currentSlug, active.length, phase])
+  }, [holdKey, currentSlug, active.length])
   useLayoutEffect(() => {
-    if (phase !== 'idle') return
     const nav = navRef.current
     const opened = !catalog && wasCatalog.current
-    if (nav && catalog && !wasCatalog.current) nav.scrollTop = catalogScroll.current
     wasCatalog.current = catalog
     if (catalog) return
     const picked = fromList.current
@@ -521,7 +505,6 @@ export function ThreadSidebar({
     seenThread.current = true
     if (!first && !opened && !layoutChanged && !slugChanged) return
     const clip = picked && !opened && !layoutChanged && !first
-    const smooth = !first && !reducedMotion() && !dragging
     let ro: ResizeObserver | null = null
     const run = () => {
       const el = navRef.current
@@ -541,11 +524,8 @@ export function ThreadSidebar({
       if (Math.abs(top - el.scrollTop) < 1) return true
       anchor.current = box.top - paneTop - (top - el.scrollTop)
       lock.current = true
-      if (smooth) el.scrollTo({ top, behavior: 'smooth' })
-      else el.scrollTop = top
-      window.setTimeout(() => {
-        lock.current = false
-      }, smooth ? 480 : 0)
+      el.scrollTop = top
+      lock.current = false
       return true
     }
     if (!run() && nav) {
@@ -555,38 +535,7 @@ export function ThreadSidebar({
       ro.observe(nav)
     }
     return () => ro?.disconnect()
-  }, [catalog, currentSlug, laid.variant, laid.cols, dragging, phase])
-  useLayoutEffect(() => {
-    const shell = asideRef.current
-    if (!shell) return
-    const layerEl = layer.current
-    if (phase === 'idle' || !animate) {
-      if (layerEl) layerEl.style.cssText = ''
-      shell.style.overflow = ''
-      flipW.current = shell.getBoundingClientRect().width
-      return
-    }
-    const shellW = shell.getBoundingClientRect().width
-    const parentW = shell.parentElement?.getBoundingClientRect().width ?? shellW
-    const from = flipW.current
-    const entering = phase === 'in'
-    const target = entering ? shellW : parentW
-    if (!layerEl || from < 2 || target < 2 || Math.abs(from - target) < 2) return
-    layerEl.style.width = `${entering ? from : target}px`
-    layerEl.style.transformOrigin = 'top left'
-    layerEl.style.transition = 'none'
-    layerEl.style.transform = `scale(${entering ? 1 : from / target})`
-    shell.style.overflow = 'visible'
-    layerEl.getBoundingClientRect()
-    layerEl.style.transition = `transform ${SQUASH_MS}ms ${entering ? SQUASH_IN : SQUASH_BACK}`
-    layerEl.style.transform = `scale(${entering ? target / from : 1})`
-    const id = window.setTimeout(() => {
-      layerEl.style.cssText = ''
-      shell.style.overflow = ''
-      flipW.current = shell.getBoundingClientRect().width
-    }, SQUASH_MS + 40)
-    return () => window.clearTimeout(id)
-  }, [phase, animate, catalog])
+  }, [catalog, currentSlug, laid.variant, laid.cols])
   const onNavScroll = () => {
     if (lock.current) return
     const nav = navRef.current
@@ -621,7 +570,7 @@ export function ThreadSidebar({
     <div
       ref={asideRef}
       id="thread-sidebar"
-      style={{ width: catalog && phase !== 'out' ? '100%' : width }}
+      style={{ width: catalog ? '100%' : width }}
       className={cn(
         'min-h-0 min-w-0',
         catalog ? 'w-full' : 'relative h-full min-w-0 shrink-0 self-start max-lg:hidden'
@@ -631,28 +580,22 @@ export function ThreadSidebar({
       aria-label={`/${board}/ threads`}
       className={cn(
         'flex min-h-0 w-full min-w-0 flex-col',
-        !catalog && phase === 'idle' && 'h-full overflow-hidden rounded-panel border border-primaryStroke bg-backgroundSecondary',
-        phase === 'in' && 'relative h-full'
+        !catalog && 'h-full overflow-hidden rounded-panel border border-primaryStroke bg-backgroundSecondary'
       )}
     >
-      {showList && (
+      {catalog && accent ? (
+        <div className="p-1">
+          <CatalogGrid id="board-catalog" cards={active} accent={accent} />
+        </div>
+      ) : (
       <nav
         ref={navRef}
         aria-label="threads"
         onClick={(e) => {
           if ((e.target as HTMLElement).closest('a')) fromList.current = true
         }}
-        onScroll={(e) => {
-          onNavScroll()
-          if (catalog) catalogScroll.current = e.currentTarget.scrollTop
-        }}
-        style={phase === 'out' ? { width: flipW.current || undefined } : undefined}
-        className={cn(
-          phase === 'out'
-            ? 'pointer-events-none absolute left-0 top-0 h-full overflow-hidden rounded-panel border border-primaryStroke bg-backgroundSecondary squash-list-out'
-            : 'min-h-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
-          phase === 'in' && 'squash-list-in'
-        )}
+        onScroll={onNavScroll}
+        className="min-h-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
           <div data-side-body>
             {spec && (
@@ -677,16 +620,6 @@ export function ThreadSidebar({
             </div>
           </div>
       </nav>
-      )}
-      {showGrid && accent && (
-        <div
-          ref={layer}
-          className={cn(phase === 'in' && 'absolute left-0 top-0 squash-fade-late', phase === 'out' && 'pointer-events-none')}
-        >
-          <div className="p-1">
-            <CatalogGrid id="board-catalog" cards={active} accent={accent} />
-          </div>
-        </div>
       )}
     </aside>
     {!catalog && (
