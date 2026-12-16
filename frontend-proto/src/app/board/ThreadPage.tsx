@@ -1,7 +1,7 @@
-import { RiArrowDownSLine, RiFlagLine } from '@remixicon/react'
+import { RiArrowDownSLine, RiFlagLine, RiUserLine } from '@remixicon/react'
 import { useAtomValue } from 'jotai'
 import { type FocusEvent, type PointerEvent as ReactPointerEvent, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { Navigate, useParams } from 'react-router-dom'
+import { Navigate, useParams, useSearchParams } from 'react-router-dom'
 
 import { ReplyComposer, type ReplyTarget } from '@/app/board/compose'
 import { kept, useFilters } from '@/app/board/prefs'
@@ -90,6 +90,64 @@ function labelOf(post: Post): string {
   return post.account?.name ?? 'anonymous'
 }
 
+type MetaPlace = 'a' | 'b' | 'c'
+
+function metaPlace(raw: string | null): MetaPlace | null {
+  if (!import.meta.env.DEV) return null
+  return raw === 'a' || raw === 'b' || raw === 'c' ? raw : null
+}
+
+function PostMark({ post }: { post: Post }) {
+  if (post.account) return <Face name={post.account.name} version={post.account.avatar} className="mr-0 h-5 w-5 shrink-0 rounded-sm" />
+  return (
+    <span aria-hidden className="flex h-5 w-5 shrink-0 items-center justify-center rounded-sm text-decrease">
+      <RiUserLine size={14} />
+    </span>
+  )
+}
+
+function PostNo({ id, onQuote }: { id: number; onQuote: (id: number) => void }) {
+  return (
+    <button
+      type="button"
+      className="shrink-0 rounded-control font-code text-xs text-textTertiary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue"
+      onClick={() => onQuote(id)}
+    >
+      {`No.${id}`}
+    </button>
+  )
+}
+
+function PostWhen({ at }: { at: number }) {
+  return (
+    <Tooltip content={stamp(at)}>
+      <time dateTime={new Date(at).toISOString()} className="shrink-0 font-code text-xs text-textTertiary">
+        {clock(at)}
+      </time>
+    </Tooltip>
+  )
+}
+
+function PostMeta({ post, place, onQuote }: { post: Post; place: MetaPlace; onQuote: (id: number) => void }) {
+  const num = <PostNo id={post.id} onQuote={onQuote} />
+  const time = <PostWhen at={post.at} />
+  return (
+    <span className={cn('inline-flex shrink-0 items-baseline gap-1.5 whitespace-nowrap', place === 'c' && 'w-[22ch]')}>
+      {place === 'a' ? (
+        <>
+          {num}
+          {time}
+        </>
+      ) : (
+        <>
+          {time}
+          {num}
+        </>
+      )}
+    </span>
+  )
+}
+
 function AccountFace({ account, shape, postId }: { account: PostAccount; shape: ChatStyle; postId: number }) {
   const peek = usePeek(PEEK_MS)
   const person = { name: account.name, verified: true, oauth_verified: account.oauth, avatar: account.avatar, groups: account.groups }
@@ -145,9 +203,11 @@ function PostLine({
   onReply,
   onReport,
   onJump,
+  onQuote,
   known,
   replies,
-  op
+  op,
+  meta
 }: {
   post: Post
   me: string | null
@@ -157,9 +217,11 @@ function PostLine({
   onReply: (post: Post) => void
   onReport: (id: number) => void
   onJump: (id: number) => void
+  onQuote: (id: number) => void
   known: ReadonlyMap<number, Post>
   replies: number
   op: boolean
+  meta: MetaPlace | null
 }) {
   const press = useLongPress<HTMLElement>()
   const account = post.account
@@ -198,7 +260,31 @@ function PostLine({
       <div className={cn('flex', op && 'gap-3')}>
         {op && (account ? <AccountFace account={account} shape="blocks" postId={post.id} /> : <BuryFace seed={post.anon ?? 'anonymous'} className={FACE_SIZE.blocks} />)}
         <div className="min-w-0 flex-1 flow-root">
-          {op ? (
+          {meta ? (
+            <div className="flex min-w-0 flex-nowrap items-baseline gap-2 pr-16 max-md:pr-24">
+              {meta === 'c' && <PostMeta post={post} place={meta} onQuote={onQuote} />}
+              <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
+                <PostMark post={post} />
+                {account ? (
+                  <>
+                    <span className="inline-flex min-w-0 items-center [&_a]:truncate">
+                      <AccountName account={account} postId={post.id} />
+                    </span>
+                    <span className="inline-flex shrink-0 items-center gap-1 align-middle">
+                      {account.groups.map((group) => (
+                        <Badge key={group.name} group={group} card size="sm" />
+                      ))}
+                      {mine && <span className="rounded-control bg-primaryBlue/15 px-1 text-xs uppercase text-primaryBlue">you</span>}
+                    </span>
+                  </>
+                ) : (
+                  <span className="min-w-0 truncate font-semibold text-decrease">anonymous</span>
+                )}
+                {replies > 0 && <span className="shrink-0 font-code text-xs text-textTertiary">{`>>${replies} replies`}</span>}
+              </div>
+              {meta !== 'c' && <PostMeta post={post} place={meta} onQuote={onQuote} />}
+            </div>
+          ) : op ? (
             <div className="flex min-w-0 items-baseline gap-2 pr-16 max-md:pr-24">
               {account ? (
                 <>
@@ -213,17 +299,14 @@ function PostLine({
               ) : (
                 <span className="font-semibold text-decrease">anonymous</span>
               )}
-              <Tooltip content={stamp(post.at)}>
-                <time dateTime={new Date(post.at).toISOString()} className="shrink-0 font-code text-xs text-textTertiary">
-                  {clock(post.at)}
-                </time>
-              </Tooltip>
-              <span className="shrink-0 font-code text-xs text-textTertiary">No.{post.id}</span>
+              <PostWhen at={post.at} />
+              <PostNo id={post.id} onQuote={onQuote} />
               {replies > 0 && <span className="shrink-0 font-code text-xs text-textTertiary">{`>>${replies} replies`}</span>}
             </div>
           ) : (
             <p className="pr-16 font-code text-xs text-textTertiary max-md:pr-24">
-              <span className={account ? 'text-textPrimary' : 'text-decrease'}>{labelOf(post)}</span> {clock(post.at)} No.{post.id}
+              <span className={account ? 'text-textPrimary' : 'text-decrease'}>{labelOf(post)}</span> <PostWhen at={post.at} />{' '}
+              <PostNo id={post.id} onQuote={onQuote} />
               {replies > 0 && ` >>${replies} replies`}
             </p>
           )}
@@ -261,6 +344,9 @@ function PostLine({
 
 export function ThreadPage() {
   const { board = '', slug = '' } = useParams()
+  const [search] = useSearchParams()
+  const meta = metaPlace(search.get('meta'))
+  const [quoteAt, setQuoteAt] = useState<{ id: number; n: number } | null>(null)
   useBoardVersion()
   const seeded = useSyncExternalStore(subscribeSeed, seedReady, () => true)
   const shape = useAtomValue(chatStyleAtom)
@@ -382,9 +468,11 @@ export function ThreadPage() {
                     }
                     onReport={setReport}
                     onJump={jump}
+                    onQuote={(id) => setQuoteAt({ id, n: Date.now() })}
                     known={byId}
                     replies={backlinkCount(thread.posts, post.id)}
                     op={index === 0}
+                    meta={meta}
                   />
                 )
               })}
@@ -398,6 +486,7 @@ export function ThreadPage() {
                   board={board}
                   slug={slug}
                   reply={reply}
+                  quoteAt={quoteAt}
                   onClearReply={() => setReply(null)}
                   onSent={() => {
                     follow.current = true

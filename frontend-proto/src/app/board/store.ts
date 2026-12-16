@@ -517,6 +517,49 @@ function threadsFromSeed(now: number): Thread[] | null {
               at: at + 60_000
             }
           : null
+      const lost = ACCOUNTS.find((item) => item.name === 'lostincause') ?? null
+      const blu = ACCOUNTS.find((item) => item.name === 'blugush') ?? null
+      const samples: Post[] =
+        i === 0 && !archived && board === 'tech' && lost && blu
+          ? [
+              {
+                id: 50035,
+                board,
+                slug,
+                anon: null,
+                account: lost,
+                text: `>>${id}\n>same read`,
+                images: item.src ? [full] : [],
+                voice: null,
+                replyTo: id,
+                at: at + 2 * 60_000
+              },
+              {
+                id: 50036,
+                board,
+                slug,
+                anon: freshSeed(50036),
+                account: null,
+                text: '>>50035\nstill here',
+                images: [],
+                voice: null,
+                replyTo: 50035,
+                at: at + 4 * 60_000
+              },
+              {
+                id: 50037,
+                board,
+                slug,
+                anon: null,
+                account: blu,
+                text: '>worth a look',
+                images: [],
+                voice: null,
+                replyTo: null,
+                at: at + 6 * 60_000
+              }
+            ]
+          : []
       out.push({
         id: slug,
         board,
@@ -545,7 +588,8 @@ function threadsFromSeed(now: number): Thread[] | null {
             replyTo: null,
             at
           },
-          ...(quote ? [quote] : [])
+          ...(quote ? [quote] : []),
+          ...samples
         ]
       })
     })

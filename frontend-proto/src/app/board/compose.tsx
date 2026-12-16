@@ -105,6 +105,7 @@ function BoardComposer({
   mode,
   seed,
   reply,
+  quoteAt,
   onClearReply,
   onSend
 }: {
@@ -112,6 +113,7 @@ function BoardComposer({
   mode: 'thread' | 'reply'
   seed?: File | null
   reply?: ReplyTarget | null
+  quoteAt?: { id: number; n: number } | null
   onClearReply?: () => void
   onSend: (draft: Draft) => void
 }) {
@@ -172,6 +174,13 @@ function BoardComposer({
     box?.scrollIntoView({ block: 'nearest' })
     box?.focus()
   }, [reply])
+
+  useEffect(() => {
+    if (!quoteAt) return
+    const line = `>>${quoteAt.id}`
+    setText((prev) => (prev.split('\n').includes(line) ? prev : prev ? `${line}\n${prev}` : `${line}\n`))
+    textRef.current?.focus()
+  }, [quoteAt])
 
   const drop = useFileDrop((files) => addFiles(imageFiles(files)))
 
@@ -458,12 +467,14 @@ export function ReplyComposer({
   board,
   slug,
   reply,
+  quoteAt,
   onClearReply,
   onSent
 }: {
   board: string
   slug: string
   reply: ReplyTarget | null
+  quoteAt?: { id: number; n: number } | null
   onClearReply: () => void
   onSent: (id: number) => void
 }) {
@@ -472,6 +483,7 @@ export function ReplyComposer({
       id="reply"
       mode="reply"
       reply={reply}
+      quoteAt={quoteAt}
       onClearReply={onClearReply}
       onSend={(draft) => {
         const id = postReply({
