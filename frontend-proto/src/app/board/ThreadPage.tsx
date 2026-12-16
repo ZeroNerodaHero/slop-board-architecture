@@ -5,6 +5,7 @@ import { Navigate, useParams } from 'react-router-dom'
 
 import { ReplyComposer, type ReplyTarget } from '@/app/board/compose'
 import { kept, useFilters } from '@/app/board/prefs'
+import { BoardTitle, useBoardBanner } from '@/app/board/catalog'
 import { backlinkCount, PostText } from '@/app/board/quotes'
 import { seedReady, subscribeSeed } from '@/app/board/seed-images'
 import { useBoardVersion } from '@/app/board/store'
@@ -287,6 +288,8 @@ export function ThreadPage() {
     document.getElementById(`p${tail}`)?.scrollIntoView({ block: 'nearest' })
   }, [tail])
 
+  const spec = BOARDS.find((item) => item.slug === board) ?? null
+  const banner = useBoardBanner(board, false)
   if (!seeded) return null
   if (!found) return <Navigate to={`/board/${board}`} replace />
   const thread = found
@@ -318,22 +321,36 @@ export function ThreadPage() {
       shell
       noGoLive
       fit
+      boardHead
       titleId="thread-title"
       title={
-        <>
-          <span className="hidden min-w-0 truncate lg:inline">{thread.subject}</span>
-          <button
-            type="button"
-            id="thread-list-open"
-            aria-haspopup="dialog"
-            aria-expanded={listOpen}
-            className="inline-flex min-w-0 max-w-full items-center gap-1 truncate rounded-control border border-transparent text-left outline-none focus-visible:border-primaryBlue max-md:min-h-11 lg:hidden"
-            onClick={() => setListOpen(true)}
-          >
-            <span className="min-w-0 truncate">{thread.subject}</span>
-            <RiArrowDownSLine aria-hidden size={16} className="shrink-0" />
-          </button>
-        </>
+        spec ? (
+          <BoardTitle
+            board={spec}
+            banner={banner}
+            subject={
+              <>
+                <span aria-hidden className="shrink-0 text-[1.75rem] font-semibold leading-none text-textTertiary">
+                  /
+                </span>
+                <span className="hidden min-w-0 truncate text-[1.75rem] font-semibold leading-none lg:block">{thread.subject}</span>
+                <button
+                  type="button"
+                  id="thread-list-open"
+                  aria-haspopup="dialog"
+                  aria-expanded={listOpen}
+                  className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-control border border-transparent text-left text-[1.75rem] font-semibold leading-none outline-none focus-visible:border-primaryBlue max-md:min-h-11 lg:hidden"
+                  onClick={() => setListOpen(true)}
+                >
+                  <span className="min-w-0 truncate">{thread.subject}</span>
+                  <RiArrowDownSLine aria-hidden size={16} className="shrink-0" />
+                </button>
+              </>
+            }
+          />
+        ) : (
+          thread.subject
+        )
       }
     >
       <OpenMediaContext.Provider value={openMedia}>

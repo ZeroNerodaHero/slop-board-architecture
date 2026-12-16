@@ -31,6 +31,7 @@ interface PageFrameProps {
   titleEnd?: ReactNode;
   fit?: boolean;
   noGoLive?: boolean;
+  boardHead?: boolean;
   children: ReactNode;
 }
 
@@ -226,6 +227,7 @@ export function PageFrame({
   titleEnd,
   fit = false,
   noGoLive = false,
+  boardHead = false,
   children
 }: PageFrameProps) {
   const titled = Boolean(title || aside);
@@ -284,6 +286,10 @@ export function PageFrame({
                 </h1>
                 <p className="truncate text-xs leading-4 text-textSecondary">{mobileSub}</p>
               </div>
+            ) : headed && boardHead ? (
+              <h1 id={titleId} className="flex min-w-0 flex-1 items-center gap-2">
+                {named}
+              </h1>
             ) : headed ? (
               <h1 id={titleId} className="min-w-0 flex-1 truncate text-xl font-semibold leading-tight">
                 {named}
@@ -373,7 +379,14 @@ export function PageFrame({
             title && (
               <div className="flex min-w-0 items-center gap-4">
                 <HomeLink />
-                <h1 id={titleId} className="min-w-0 truncate border-l-4 border-primaryBlue pl-3 text-[1.75rem] font-semibold leading-tight">
+                <h1
+                  id={titleId}
+                  className={
+                    boardHead
+                      ? 'flex min-w-0 items-center gap-2'
+                      : 'min-w-0 truncate border-l-4 border-primaryBlue pl-3 text-[1.75rem] font-semibold leading-tight'
+                  }
+                >
                   {title}
                 </h1>
               </div>

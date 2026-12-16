@@ -1,8 +1,9 @@
 import { RiPushpinLine } from '@remixicon/react'
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { type ReactNode, useEffect, useSyncExternalStore } from 'react'
 import { Link } from 'react-router-dom'
 
 import { bannersOf, seedReady, subscribeSeed } from '@/app/board/seed-images'
+import { boardStore } from '@/app/board/store'
 import { SECTION_SNAP, TOP_VIEW } from '@/infra/page-snap'
 import type { Board, PostImage, ThreadCard } from '@/contracts/model'
 import { cn } from '@/utils/cn'
@@ -70,28 +71,82 @@ function CatalogTile({ card, color }: { card: ThreadCard; color: string }) {
   )
 }
 
+const picks = new Map<string, string>()
+const pickListeners = new Set<() => void>()
+
+function emitPick() {
+  pickListeners.forEach((fn) => fn())
+}
+
+export function useBoardBanner(slug: string, spin: boolean): (PostImage & { pos: string }) | null {
+  const ready = useSyncExternalStore(subscribeSeed, seedReady, () => true)
+  const list = bannersOf(slug, boardStore.fallbackPics())
+  const key = list.map((item) => item.src).join('|')
+  const src = useSyncExternalStore(
+    (fn) => {
+      pickListeners.add(fn)
+      return () => pickListeners.delete(fn)
+    },
+    () => picks.get(slug) ?? '',
+    () => ''
+  )
+  useEffect(() => {
+    if (!ready) return
+    const banners = bannersOf(slug, boardStore.fallbackPics())
+    if (banners.length === 0) return
+    const have = picks.get(slug)
+    if (!spin && have && banners.some((item) => item.src === have)) return
+    const next = banners[Math.floor(Math.random() * banners.length)]
+    if (!next || have === next.src) return
+    picks.set(slug, next.src)
+    emitPick()
+  }, [ready, slug, spin, key])
+  return list.find((item) => item.src === src) ?? null
+}
+
+const MARK = 'h-7 w-7 shrink-0 overflow-hidden rounded-control bg-backgroundTertiary'
+const NAME = 'font-code text-[2rem] font-bold leading-none tracking-tight'
+
+export function BoardTitle({ board, banner, subject }: { board: Board; banner: (PostImage & { pos: string }) | null; subject?: ReactNode }) {
+  const color = `rgb(${board.accent.join(' ')})`
+  const name = `/${board.title}/`
+  return (
+    <>
+      <span className={MARK}>
+        {banner && <img src={banner.src} alt="" className="h-full w-full object-cover" />}
+      </span>
+      {subject ? (
+        <Link
+          to={`/board/${board.slug}`}
+          className={cn(NAME, 'shrink-0 rounded-control focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue')}
+          style={{ color }}
+        >
+          {name}
+        </Link>
+      ) : (
+        <span className={cn(NAME, 'truncate')} style={{ color }}>
+          {name}
+        </span>
+      )}
+      {subject}
+    </>
+  )
+}
+
 export function BoardHead({
   board,
-  fallback,
+  banner,
   threads,
   posts,
   archived
 }: {
   board: Board
-  fallback: PostImage[]
+  banner: (PostImage & { pos: string }) | null
   threads: number
   posts: number
   archived?: boolean
 }) {
-  const ready = useSyncExternalStore(subscribeSeed, seedReady, () => true)
-  const banners = bannersOf(board.slug, fallback)
-  const [pick, setPick] = useState(0)
-  const key = banners.map((item) => item.src).join('|')
-  useEffect(() => {
-    if (!ready || banners.length === 0) return
-    setPick(Math.floor(Math.random() * banners.length))
-  }, [ready, board.slug, key, banners.length])
-  const chosen = banners.length > 0 ? banners[pick % banners.length] : null
+  const chosen = banner
   const color = `rgb(${board.accent.join(' ')})`
   return (
     <section className={cn(TOP_VIEW, 'mb-6')}>

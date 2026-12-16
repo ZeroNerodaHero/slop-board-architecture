@@ -1,12 +1,12 @@
 import { useState } from 'react'
 import { Link, Navigate, useMatch, useParams } from 'react-router-dom'
 
-import { boardSnapClass, BoardHead, CatalogGrid } from '@/app/board/catalog'
+import { boardSnapClass, BoardHead, BoardTitle, CatalogGrid, useBoardBanner } from '@/app/board/catalog'
 import { useNow } from '@/app/board/clock'
 import { NewThreadDialog } from '@/app/board/compose'
 import { readPostImage } from '@/app/board/image'
 import { HideWordsButton, kept, useFilters } from '@/app/board/prefs'
-import { boardStore, useBoardVersion } from '@/app/board/store'
+import { useBoardVersion } from '@/app/board/store'
 import { StreamRow } from '@/app/board/stream-row'
 import { getThreads } from '@/contracts/get-threads'
 import { BOARDS } from '@/contracts/model'
@@ -61,6 +61,7 @@ export function BoardPage() {
     )
   })
 
+  const banner = useBoardBanner(slug, true)
   if (!board) return <Navigate to="/" replace />
   const lists = getThreads(slug)
   const active = lists.active.filter((card) => kept(filters, slug, `${card.subject} ${card.excerpt}`))
@@ -77,10 +78,10 @@ export function BoardPage() {
   }
 
   return (
-    <PageFrame wide shell noGoLive title={`/${board.title}/`} titleId="board-title">
+    <PageFrame wide shell noGoLive boardHead title={<BoardTitle board={board} banner={banner} />} titleId="board-title">
       <div className="relative" {...drop.handlers}>
         {!mobile && (
-          <BoardHead board={board} fallback={boardStore.fallbackPics()} threads={shown.length} posts={postCount} archived={archivedPage} />
+          <BoardHead board={board} banner={banner} threads={shown.length} posts={postCount} archived={archivedPage} />
         )}
         <div data-landing="room" className={boardSnapClass()}>
         <div className="mb-2 flex items-center gap-2">
