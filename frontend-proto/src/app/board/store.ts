@@ -186,6 +186,12 @@ const ACCOUNTS: PostAccount[] = [
 let seq = 50000
 
 const thumbBySrc = new Map<string, PostImage>()
+const cardBySlug = new Map<string, ThreadCard>()
+
+function sameCard(a: ThreadCard, b: ThreadCard): boolean {
+  const keys = Object.keys(a) as (keyof ThreadCard)[]
+  return keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key])
+}
 
 function imageFor(board: string, n: number): PostImage {
   const fallback = PICS[PIC_KEYS[Math.abs(n) % PIC_KEYS.length]!]!
@@ -563,7 +569,7 @@ export const boardStore = {
     const card = (thread: Thread): ThreadCard => {
       const pic = thread.posts.find((post) => post.images.length > 0)?.images[0] ?? null
       const shown = pic ? (thumbBySrc.get(pic.src) ?? pic) : null
-      return {
+      const next: ThreadCard = {
         slug: thread.slug,
         board: thread.board,
         subject: thread.subject,
@@ -580,6 +586,11 @@ export const boardStore = {
         thumbW: shown?.w,
         thumbH: shown?.h
       }
+      const key = `${thread.board}/${thread.slug}`
+      const prev = cardBySlug.get(key)
+      if (prev && sameCard(prev, next)) return prev
+      cardBySlug.set(key, next)
+      return next
     }
     const active = mine
       .filter((thread) => !thread.archived)

@@ -1,5 +1,5 @@
 import { RiChat3Line, RiCloseLine, RiImageLine } from '@remixicon/react'
-import { type MouseEvent, type PointerEvent, type ReactNode, useLayoutEffect, useRef, useState } from 'react'
+import { memo, type MouseEvent, type PointerEvent, type ReactNode, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { Link, useSearchParams } from 'react-router-dom'
 
@@ -117,12 +117,13 @@ function RowTitle({ text, className, plain }: { text: string; className: string;
   return <Tooltip content={text}>{node}</Tooltip>
 }
 
-function ThreadRow({
+const ThreadRow = memo(function ThreadRow({
   board,
   card,
   active,
   variant,
   now,
+  keep,
   onPick
 }: {
   board: string
@@ -130,11 +131,9 @@ function ThreadRow({
   active: boolean
   variant: ListVariant
   now: number
+  keep: string
   onPick?: () => void
 }) {
-  const [params] = useSearchParams()
-  const list = params.get('list')
-  const keep = list === 'a' || list === 'b' || list === 'c' || list === 'd' || list === 'e' || list === 'f' ? `?list=${list}` : ''
   const count = (
     <span className="shrink-0 text-xs tabular-nums text-textTertiary" role="img" aria-label={`${card.replies} replies`}>
       {card.replies}
@@ -300,7 +299,7 @@ function ThreadRow({
       )}
     </li>
   )
-}
+})
 
 function ThreadSidebarList({
   board,
@@ -318,6 +317,9 @@ function ThreadSidebarList({
   onPick?: () => void
 }) {
   const [now] = useState(() => Date.now())
+  const [params] = useSearchParams()
+  const list = params.get('list')
+  const keep = list === 'a' || list === 'b' || list === 'c' || list === 'd' || list === 'e' || list === 'f' ? `?list=${list}` : ''
   return (
     <div className="flex flex-col gap-2">
       <ul
@@ -330,7 +332,7 @@ function ThreadSidebarList({
         )}
       >
         {active.map((card) => (
-          <ThreadRow key={card.slug} board={board} card={card} active={card.slug === currentSlug} variant={variant} now={now} onPick={onPick} />
+          <ThreadRow key={card.slug} board={board} card={card} active={card.slug === currentSlug} variant={variant} now={now} keep={keep} onPick={onPick} />
         ))}
       </ul>
     </div>

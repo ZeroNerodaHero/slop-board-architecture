@@ -1,5 +1,5 @@
 import { RiArchiveLine, RiPushpinLine, RiSearchLine } from '@remixicon/react'
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { memo, type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Link } from 'react-router-dom'
 
 import { bannersOf, seedReady, subscribeSeed } from '@/app/board/seed-images'
@@ -89,7 +89,7 @@ export function CatalogGrid({ id, cards, accent }: { id: string; cards: ThreadCa
   )
 }
 
-function CatalogTile({ card, color }: { card: ThreadCard; color: string }) {
+const CatalogTile = memo(function CatalogTile({ card, color }: { card: ThreadCard; color: string }) {
   const lines = opLines(card.excerpt)
   const w = card.thumbW ?? 4
   const h = card.thumbH ?? 3
@@ -124,7 +124,7 @@ function CatalogTile({ card, color }: { card: ThreadCard; color: string }) {
       )}
     </Link>
   )
-}
+})
 
 const picks = new Map<string, string>()
 const pickListeners = new Set<() => void>()
