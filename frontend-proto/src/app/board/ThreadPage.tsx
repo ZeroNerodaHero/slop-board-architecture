@@ -1,11 +1,12 @@
 import { RiArrowDownSLine, RiFlagLine } from '@remixicon/react'
 import { useAtomValue } from 'jotai'
-import { type FocusEvent, type PointerEvent as ReactPointerEvent, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { type FocusEvent, type PointerEvent as ReactPointerEvent, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Navigate, useParams } from 'react-router-dom'
 
 import { ReplyComposer, type ReplyTarget } from '@/app/board/compose'
 import { kept, useFilters } from '@/app/board/prefs'
 import { backlinkCount, PostText } from '@/app/board/quotes'
+import { seedReady, subscribeSeed } from '@/app/board/seed-images'
 import { useBoardVersion } from '@/app/board/store'
 import { ThreadListSheet, ThreadSidebar } from '@/app/board/ThreadSidebar'
 import { getThread } from '@/contracts/get-thread'
@@ -64,14 +65,11 @@ function ThreadImages({
           key={`${id}-${i}`}
           type="button"
           aria-label={`open image ${at + i + 1} of ${total}`}
-          className={cn(
-            'block max-w-full cursor-pointer overflow-hidden rounded-card border border-transparent hover:border-primaryStroke focus-visible:border-primaryBlue focus-visible:outline-none',
-            wide && 'w-full'
-          )}
-          style={wide ? undefined : boxStyle({ size: sizes[id], max: THUMB_MAX })}
+          className="block w-full max-w-full cursor-pointer overflow-hidden rounded-card border border-transparent hover:border-primaryStroke focus-visible:border-primaryBlue focus-visible:outline-none"
+          style={wide ? { aspectRatio: sizes[id] ? `${sizes[id][0]} / ${sizes[id][1]}` : '4 / 3' } : boxStyle({ size: sizes[id], max: THUMB_MAX })}
           onClick={() => open?.(pictureKey(id))}
         >
-          <MediaBox src={pictureSrc(id)} className={wide ? 'h-auto w-full' : 'h-full w-full'} />
+          <MediaBox src={pictureSrc(id)} className="h-full w-full" />
         </button>
       ))}
     </span>
@@ -263,6 +261,7 @@ function PostLine({
 export function ThreadPage() {
   const { board = '', slug = '' } = useParams()
   useBoardVersion()
+  const seeded = useSyncExternalStore(subscribeSeed, seedReady, () => true)
   const shape = useAtomValue(chatStyleAtom)
   const me = useAtomValue(meAtom)
   const { filters } = useFilters()
@@ -288,6 +287,7 @@ export function ThreadPage() {
     document.getElementById(`p${tail}`)?.scrollIntoView({ block: 'nearest' })
   }, [tail])
 
+  if (!seeded) return null
   if (!found) return <Navigate to={`/board/${board}`} replace />
   const thread = found
   const byId = new Map(thread.posts.map((post) => [post.id, post]))
