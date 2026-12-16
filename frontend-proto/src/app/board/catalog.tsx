@@ -1,4 +1,4 @@
-import { RiPushpinLine } from '@remixicon/react'
+import { RiArchiveLine, RiPushpinLine } from '@remixicon/react'
 import { type ReactNode, useEffect, useSyncExternalStore } from 'react'
 import { Link } from 'react-router-dom'
 
@@ -6,6 +6,7 @@ import { bannersOf, seedReady, subscribeSeed } from '@/app/board/seed-images'
 import { boardStore } from '@/app/board/store'
 import { SECTION_SNAP, TOP_VIEW } from '@/infra/page-snap'
 import type { Board, PostImage, ThreadCard } from '@/contracts/model'
+import { Tooltip } from '@/shared-components/Tooltip'
 import { cn } from '@/utils/cn'
 
 const URLS = /(?:https?:\/\/|www\.)\S+/gi
@@ -150,35 +151,36 @@ export function BoardHead({
   const color = `rgb(${board.accent.join(' ')})`
   return (
     <section className={cn(TOP_VIEW, 'mb-6')}>
-      <div className="h-36 overflow-hidden rounded-card bg-backgroundTertiary">
+      <div className="relative h-36 overflow-hidden rounded-card bg-backgroundTertiary">
         {chosen && (
           <img src={chosen.src} alt="" width={chosen.w} height={chosen.h} className="h-full w-full object-cover" style={{ objectPosition: chosen.pos }} />
         )}
-      </div>
-      <div className="mt-3 flex flex-wrap items-end justify-between gap-3">
-        <div className="min-w-0">
-          <h2 className="text-base font-semibold leading-tight" style={{ color }}>
-            /{board.title}/
-          </h2>
-          <p className="mt-1 text-xs text-textTertiary">
-            <span className="tabular-nums">{threads}</span> threads
-            <span className="px-1.5">·</span>
-            <span className="tabular-nums">{posts}</span> posts
-          </p>
-        </div>
         {!archived && (
-          <Link
-            to={`/board/${board.slug}/archive`}
-            className="inline-flex h-7 items-center rounded-control border border-primaryStroke bg-backgroundSecondary px-2.5 text-xs font-semibold text-textSecondary outline-none hover:text-textPrimary focus-visible:border-primaryBlue"
-          >
-            archive
-          </Link>
+          <Tooltip content="archive">
+            <Link
+              to={`/board/${board.slug}/archive`}
+              aria-label="archive"
+              className="absolute bottom-2 right-2 flex h-7 w-7 items-center justify-center rounded-control border border-transparent bg-backgroundSecondary/80 text-textSecondary outline-none hover:text-textPrimary focus-visible:border-primaryBlue focus-visible:outline-none"
+            >
+              <RiArchiveLine aria-hidden size={16} />
+            </Link>
+          </Tooltip>
         )}
+      </div>
+      <div className="mt-3 min-w-0">
+        <h2 className="text-base font-semibold leading-tight" style={{ color }}>
+          /{board.title}/
+        </h2>
+        <p className="mt-1 text-xs text-textTertiary">
+          <span className="tabular-nums">{threads}</span> threads
+          <span className="px-1.5">·</span>
+          <span className="tabular-nums">{posts}</span> posts
+        </p>
       </div>
     </section>
   )
 }
 
 export function boardSnapClass() {
-  return SECTION_SNAP
+  return cn(SECTION_SNAP, 'min-h-[calc(100dvh-var(--title-row,4rem)-var(--banner-h,0px))]')
 }

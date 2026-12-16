@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react'
 
 import { makeThreadSlug } from '@/app/board/slug'
-import { postsOf, shotImage, shotThumb, subscribeSeed } from '@/app/board/seed-images'
+import { boardSubject, postsOf, shotImage, shotThumb, subscribeSeed } from '@/app/board/seed-images'
 import { BOARDS, type FeedItem, type Post, type PostAccount, type PostImage, type PostVoice, type Thread, type ThreadCard } from '@/contracts/model'
 import type { GroupBadge } from '@/infra/api'
 
@@ -564,7 +564,7 @@ function threadsFromSeed(now: number): Thread[] | null {
         id: slug,
         board,
         slug,
-        subject: item.sub || 'thread',
+        subject: boardSubject(item.sub || 'thread'),
         createdAt: at,
         bumpedAt: at,
         archived,

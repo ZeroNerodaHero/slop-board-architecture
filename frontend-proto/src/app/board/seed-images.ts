@@ -26,31 +26,13 @@ export interface SeedPost {
 }
 
 interface SeedManifest {
-  g: SeedShot[]
-  o: SeedShot[]
-  threads?: { g?: SeedPost[]; o?: SeedPost[] }
+  g?: SeedShot[]
+  o?: SeedShot[]
+  shots?: Record<string, SeedShot[]>
+  threads?: Record<string, SeedPost[]>
 }
 
-type Pool = 'g' | 'o'
-
-const HAND_BANNERS: Record<Pool, { file: string; pos: string }[]> = {
-  g: [
-    { file: '1795646713642410.jpg', pos: 'center 28%' },
-    { file: '1796743823950275.jpg', pos: 'center 45%' },
-    { file: '1795795565899910.jpg', pos: 'center 72%' },
-    { file: '1797191895800565.jpg', pos: 'center 98%' },
-    { file: '1797382894365052.jpg', pos: 'center 45%' }
-  ],
-  o: [
-    { file: '1797377210418593.jpg', pos: 'center 55%' },
-    { file: '1797189418796723.jpg', pos: 'center' },
-    { file: '1796825904608434.jpg', pos: 'center 55%' },
-    { file: '1795119062600771.jpg', pos: 'center' },
-    { file: '1797283916755789.jpg', pos: 'center' }
-  ]
-}
-
-const POOL: Record<string, Pool> = {
+const LEGACY: Record<string, 'g' | 'o'> = {
   tech: 'g',
   meta: 'g',
   games: 'g',
@@ -59,6 +41,40 @@ const POOL: Record<string, Pool> = {
   soc: 'g',
   auto: 'o',
   random: 'o'
+}
+
+const HAND_BANNERS: Record<string, { from: string; file: string; pos: string }[]> = {
+  tech: [
+    { from: 'g', file: '1795646713642410.jpg', pos: 'center 28%' },
+    { from: 'g', file: '1796743823950275.jpg', pos: 'center 45%' },
+    { from: 'g', file: '1795795565899910.jpg', pos: 'center 72%' },
+    { from: 'g', file: '1797191895800565.jpg', pos: 'center 98%' },
+    { from: 'g', file: '1797382894365052.jpg', pos: 'center 45%' }
+  ],
+  auto: [
+    { from: 'o', file: '1797377210418593.jpg', pos: 'center 55%' },
+    { from: 'o', file: '1797189418796723.jpg', pos: 'center' },
+    { from: 'o', file: '1796825904608434.jpg', pos: 'center 55%' },
+    { from: 'o', file: '1795119062600771.jpg', pos: 'center' },
+    { from: 'o', file: '1797283916755789.jpg', pos: 'center' }
+  ]
+}
+
+const TAG = /^\/[a-z0-9]+\/\s*(?:[-–—:]\s*)?/i
+
+export function boardSubject(sub: string): string {
+  const text = sub
+    .replace(/<[^>]+>/g, '')
+    .replace(/&#x([0-9a-f]+);/gi, (_, h: string) => String.fromCodePoint(parseInt(h, 16)))
+    .replace(/&#(\d+);/g, (_, n: string) => String.fromCodePoint(Number(n)))
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;|&#0*39;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&')
+    .replace(/\s+/g, ' ')
+    .trim()
+  return text.replace(TAG, '').trim() || 'thread'
 }
 
 let manifest: SeedManifest | null = null
@@ -79,13 +95,22 @@ export function subscribeSeed(fn: () => void): () => void {
 }
 
 export function postsOf(board: string): SeedPost[] {
-  const key = POOL[board] ?? 'g'
-  return manifest?.threads?.[key] ?? []
+  const threads = manifest?.threads
+  if (!threads) return []
+  const direct = threads[board]
+  if (direct?.length) return direct
+  if (threads.tech?.length) return []
+  const key = LEGACY[board]
+  return key ? (threads[key] ?? []) : []
 }
 
 export function shotsOf(board: string): SeedShot[] {
-  const key = POOL[board] ?? 'g'
-  return manifest?.[key] ?? []
+  const posts = postsOf(board)
+  if (posts.length) {
+    return posts.map((post) => ({ src: post.src, thumb: post.thumb, w: post.w, h: post.h, tw: post.tw, th: post.th }))
+  }
+  const key = LEGACY[board] ?? 'g'
+  return manifest?.shots?.[key] ?? manifest?.[key] ?? []
 }
 
 export function shotImage(board: string, n: number, fallback: PostImage): PostImage {
@@ -103,9 +128,14 @@ export function shotThumb(board: string, n: number, fallback: PostImage): PostIm
 }
 
 export function bannersOf(board: string, fallback: PostImage[]): (PostImage & { pos: string })[] {
-  const key = POOL[board] ?? 'g'
-  const picked = HAND_BANNERS[key].map((item) => ({ src: `/seed/4chan/${key}/${item.file}`, alt: '', w: 1200, h: 400, pos: item.pos }))
-  if (manifest && (manifest[key]?.length ?? 0) > 0) return picked
+  const hand = HAND_BANNERS[board]
+  const shots = shotsOf(board)
+  if (hand?.length && shots.length > 0) {
+    return hand.map((item) => ({ src: `/seed/4chan/${item.from}/${item.file}`, alt: '', w: 1200, h: 400, pos: item.pos }))
+  }
+  const wide = shots.filter((shot) => shot.w > 0 && shot.h > 0 && shot.w / shot.h >= 1.15 && shot.w / shot.h <= 2.1)
+  const pool = (wide.length >= 3 ? wide : shots).slice(0, 5)
+  if (pool.length > 0) return pool.map((shot) => ({ src: shot.src, alt: '', w: shot.w, h: shot.h, pos: 'center' }))
   return fallback.map((item) => ({ ...item, pos: 'center' }))
 }
 
@@ -117,7 +147,7 @@ export function loadSeed(): void {
   fetch('/seed/4chan/manifest.json')
     .then((res) => (res.ok ? (res.json() as Promise<SeedManifest>) : null))
     .then((data) => {
-      if (data && Array.isArray(data.g) && Array.isArray(data.o)) manifest = data
+      if (data && (Array.isArray(data.g) || data.threads)) manifest = data
     })
     .catch(() => undefined)
     .finally(() => {
