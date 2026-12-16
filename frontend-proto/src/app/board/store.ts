@@ -292,10 +292,12 @@ function holding() {
 }
 
 function feedOf(): FeedItem[] {
-  const items = threads.flatMap((thread) => thread.posts.map((post, index) => toFeed(thread, post, index)))
-  const replies = items.filter((item) => item.kind === 'reply')
-  const openings = items.filter((item) => item.kind === 'thread')
-  return [...replies, ...openings.slice(0, Math.max(2, Math.ceil(replies.length / 6)))].sort((a, b) => b.at - a.at).slice(0, 40)
+  const openings = threads.flatMap((thread) => {
+    const post = thread.posts[0]
+    if (thread.archived || !post) return []
+    return [toFeed(thread, post, 0)]
+  })
+  return openings.sort((a, b) => (((a.postId * 2654435761) >>> 0) % 100000) - (((b.postId * 2654435761) >>> 0) % 100000)).slice(0, 72)
 }
 
 let feed = feedOf()
