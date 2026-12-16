@@ -45,12 +45,14 @@ function ThreadImages({
   ids,
   sizes,
   at,
-  total
+  total,
+  wide
 }: {
   ids: string[]
   sizes: Record<string, readonly [number, number]>
   at: number
   total: number
+  wide?: boolean
 }) {
   const open = useOpenMedia()
   if (ids.length === 0) return null
@@ -61,11 +63,14 @@ function ThreadImages({
           key={`${id}-${i}`}
           type="button"
           aria-label={`open image ${at + i + 1} of ${total}`}
-          className="block max-w-full cursor-pointer overflow-hidden rounded-card border border-transparent hover:border-primaryStroke focus-visible:border-primaryBlue focus-visible:outline-none"
-          style={boxStyle({ size: sizes[id], max: THUMB_MAX })}
+          className={cn(
+            'block max-w-full cursor-pointer overflow-hidden rounded-card border border-transparent hover:border-primaryStroke focus-visible:border-primaryBlue focus-visible:outline-none',
+            wide && 'w-full'
+          )}
+          style={wide ? undefined : boxStyle({ size: sizes[id], max: THUMB_MAX })}
           onClick={() => open?.(pictureKey(id))}
         >
-          <MediaBox src={pictureSrc(id)} className="h-full w-full" />
+          <MediaBox src={pictureSrc(id)} className={wide ? 'h-auto w-full' : 'h-full w-full'} />
         </button>
       ))}
     </span>
@@ -141,7 +146,8 @@ function PostLine({
   onReport,
   onJump,
   known,
-  replies
+  replies,
+  op
 }: {
   post: Post
   me: string | null
@@ -153,6 +159,7 @@ function PostLine({
   onJump: (id: number) => void
   known: ReadonlyMap<number, Post>
   replies: number
+  op: boolean
 }) {
   const press = useLongPress<HTMLElement>()
   const account = post.account
@@ -189,7 +196,7 @@ function PostLine({
       </span>
       <div className="flex gap-3">
         {account ? <AccountFace account={account} shape="blocks" postId={post.id} /> : <BuryFace seed={post.anon ?? 'anonymous'} className={FACE_SIZE.blocks} />}
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 flow-root">
           <div className="flex min-w-0 items-baseline gap-2 pr-16 max-md:pr-24">
             {account ? (
               <>
@@ -217,19 +224,20 @@ function PostLine({
               <ReplyQuote shape="bubbles" quote={quote} onJump={() => quoted && onJump(quoted.id)} />
             </div>
           )}
-          {post.text && (
-            <div className="mt-1 flex max-w-[65ch] flex-col gap-[0.5lh] text-[15px] leading-relaxed text-textPrimary">
-              <PostText text={post.text} known={known} onJump={onJump} />
-            </div>
-          )}
           {post.images.length > 0 && (
-            <div className="mt-3">
+            <div className={cn('mb-2', op ? 'float-left mr-3 w-[240px] max-md:float-none max-md:mr-0 max-md:w-full' : 'float-left mr-2 w-28')}>
               <ThreadImages
                 ids={post.images.map((image) => image.src)}
                 sizes={Object.fromEntries(post.images.map((image) => [image.src, [image.w, image.h] as const]))}
                 at={start}
                 total={total}
+                wide={op}
               />
+            </div>
+          )}
+          {post.text && (
+            <div className="mt-1 flex max-w-[65ch] flex-col gap-[0.5lh] text-[15px] leading-relaxed text-textPrimary">
+              <PostText text={post.text} known={known} onJump={onJump} />
             </div>
           )}
           {post.voice && (
@@ -348,6 +356,7 @@ export function ThreadPage() {
                     onJump={jump}
                     known={byId}
                     replies={backlinkCount(thread.posts, post.id)}
+                    op={index === 0}
                   />
                 )
               })}
