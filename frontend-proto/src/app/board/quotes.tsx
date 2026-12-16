@@ -1,6 +1,7 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 
+import { greenLine } from '@/app/board/catalog'
 import type { Post } from '@/contracts/model'
 import { SHEET_DIALOG } from '@/shared-components/MobileSheet'
 import { cn } from '@/utils/cn'
@@ -43,7 +44,7 @@ export function PostText({
       {paras.map((para, i) => (
         <p key={i} className="whitespace-pre-wrap">
           {para.split('\n').map((line, j) => (
-            <span key={j} className="block">
+            <span key={j} className={cn('block', greenLine(line) && 'text-increase')}>
               {pieces(line, known, onJump, setHover, setSheet)}
             </span>
           ))}
