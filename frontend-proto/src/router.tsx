@@ -222,9 +222,8 @@ function ExploreRedirect() {
 }
 
 const HomePage = lazy(() => loadHomePage().then((m) => ({ default: m.HomePage })));
-const BoardPage = lazy(() => import('@/app/board/BoardPage').then((m) => ({ default: m.BoardPage })));
+const BoardStage = lazy(() => import('@/app/board/stage').then((m) => ({ default: m.BoardStage })));
 const NewsPage = lazy(() => import('@/app/home/NewsPage').then((m) => ({ default: m.NewsPage })));
-const ThreadPage = lazy(() => import('@/app/board/ThreadPage').then((m) => ({ default: m.ThreadPage })));
 const ActivePage = lazy(() => loadActivePage().then((m) => ({ default: m.ActivePage })));
 const WatchPage = lazy(() => loadWatchPage().then((m) => ({ default: m.WatchPage })));
 const ExplorePage = lazy(() => import('@/app/explore/ExplorePage').then((m) => ({ default: m.ExplorePage })));
@@ -250,7 +249,7 @@ function BoardRoute() {
       root.style.scrollSnapType = '';
     };
   }, [mobile]);
-  return <BoardPage />;
+  return <BoardStage />;
 }
 
 function ServerRoute() {
@@ -303,9 +302,15 @@ export const router = createBrowserRouter([
     children: [
       { path: '/', element: <HomePage /> },
       { path: '/news', element: <NewsPage /> },
-      { path: '/board/:board/archive', element: <BoardRoute /> },
-      { path: '/board/:board', element: <BoardRoute /> },
-      { path: '/board/:board/:slug', element: <ThreadPage /> },
+      {
+        path: '/board/:board',
+        element: <BoardRoute />,
+        children: [
+          { index: true, element: null },
+          { path: 'archive', element: null },
+          { path: ':slug', element: null }
+        ]
+      },
       { path: '/active', element: <ActivePage /> },
       { path: '/groups', element: <ExplorePage /> },
       { path: '/groups/:server/:channel?', element: <ServerRoute /> },

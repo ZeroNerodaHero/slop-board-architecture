@@ -3,6 +3,7 @@ import { type MouseEvent, type PointerEvent, type ReactNode, useLayoutEffect, us
 import { flushSync } from 'react-dom'
 import { Link, useSearchParams } from 'react-router-dom'
 
+import { boardMotion, CatalogGrid, tileName } from '@/app/board/catalog'
 import type { ThreadCard } from '@/contracts/model'
 import { ICON_BUTTON } from '@/shared-components/live/Collapsible'
 import { focusOnOpen, SHEET_CLOSE, SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet'
@@ -93,7 +94,8 @@ function ThreadRow({
   active,
   variant,
   now,
-  onPick
+  onPick,
+  shift
 }: {
   board: string
   card: ThreadCard
@@ -101,6 +103,7 @@ function ThreadRow({
   variant: ListVariant
   now: number
   onPick?: () => void
+  shift?: boolean
 }) {
   const [params] = useSearchParams()
   const list = params.get('list')
@@ -111,6 +114,7 @@ function ThreadRow({
     </span>
   )
   const title = (className: string) => <RowTitle text={card.subject} className={className} />
+  const tile = shift ? { viewTransitionName: tileName(card.slug) } : undefined
   const link = (className: string, body: ReactNode) => (
     <Link
       to={`/board/${board}/${card.slug}${keep}`}
@@ -123,7 +127,7 @@ function ThreadRow({
   )
   if (variant === 'e') {
     return (
-      <li>
+      <li style={tile}>
         {link(
           cn(
             'flex min-w-0 flex-col overflow-hidden rounded-card border outline-none focus-visible:border-primaryBlue',
@@ -154,7 +158,7 @@ function ThreadRow({
   }
   if (variant === 'f') {
     return (
-      <li>
+      <li style={tile}>
         {link(
           cn(
             'flex min-w-0 flex-col gap-1 rounded-card border p-0.5 outline-none focus-visible:border-primaryBlue',
@@ -189,7 +193,7 @@ function ThreadRow({
   }
   if (variant === 'b') {
     return (
-      <li>
+      <li style={tile}>
         {link(
           cn(
             'flex h-6 min-w-0 items-center gap-1.5 rounded-control border px-1 outline-none focus-visible:border-primaryBlue',
@@ -208,7 +212,7 @@ function ThreadRow({
   }
   if (variant === 'c') {
     return (
-      <li>
+      <li style={tile}>
         {link(
           cn(
             'flex min-w-0 flex-col gap-0.5 rounded-control border-l-2 px-1.5 py-1 outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue',
@@ -224,7 +228,7 @@ function ThreadRow({
   }
   if (variant === 'd') {
     return (
-      <li className="border-b border-primaryStroke last:border-b-0">
+      <li style={tile} className="border-b border-primaryStroke last:border-b-0">
         {link(
           cn(
             'flex min-w-0 items-baseline gap-1 rounded-control px-1 py-1 outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue',
@@ -240,7 +244,7 @@ function ThreadRow({
     )
   }
   return (
-    <li>
+    <li style={tile}>
       {link(
         cn(
           'flex min-w-0 items-start gap-2 rounded-control border px-1.5 py-1 outline-none focus-visible:border-primaryBlue',
@@ -261,7 +265,8 @@ function ThreadSidebarList({
   currentSlug,
   variant,
   cols,
-  onPick
+  onPick,
+  shift
 }: {
   board: string
   active: ThreadCard[]
@@ -269,6 +274,7 @@ function ThreadSidebarList({
   variant: ListVariant
   cols: 2 | 3
   onPick?: () => void
+  shift?: boolean
 }) {
   const [now] = useState(() => Date.now())
   return (
@@ -283,7 +289,7 @@ function ThreadSidebarList({
         )}
       >
         {active.map((card) => (
-          <ThreadRow key={card.slug} board={board} card={card} active={card.slug === currentSlug} variant={variant} now={now} onPick={onPick} />
+          <ThreadRow key={card.slug} board={board} card={card} active={card.slug === currentSlug} variant={variant} now={now} onPick={onPick} shift={shift} />
         ))}
       </ul>
     </div>
@@ -293,7 +299,7 @@ function ThreadSidebarList({
 const LIST_W_KEY = 'board.threadListWidth'
 const LIST_W_MIN = 200
 const LIST_W_MAX = 480
-const LIST_W_DEFAULT = 220
+const LIST_W_DEFAULT = 290
 
 function fitListWidth(w: number): number {
   return Math.round(Math.min(LIST_W_MAX, Math.max(LIST_W_MIN, w)))
@@ -356,6 +362,10 @@ function useMeasuredBand(ref: { readonly current: HTMLElement | null }, initial:
   ] as const
 }
 
+function reducedMotion(): boolean {
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches
+}
+
 function Head({ board, count, color }: { board: string; count: number; color?: string }) {
   return (
     <div className="flex h-4 shrink-0 items-center gap-1 px-2 text-xs font-semibold uppercase tracking-wider text-textTertiary">
@@ -370,17 +380,29 @@ export function ThreadSidebar({
   board,
   active,
   currentSlug,
-  color
+  color,
+  accent,
+  catalog = false,
+  named
 }: {
   board: string
   active: ThreadCard[]
   currentSlug: string
   color?: string
+  accent?: [number, number, number]
+  catalog?: boolean
+  named?: boolean
 }) {
   const [width, setWidth] = useState(storedListWidth)
   const [dragging, setDragging] = useState(false)
   const asideRef = useRef<HTMLDivElement>(null)
   const navRef = useRef<HTMLElement>(null)
+  const catalogScroll = useRef(0)
+  const wasCatalog = useRef(catalog)
+  const seenThread = useRef(false)
+  const fromList = useRef(false)
+  const heldLayout = useRef('')
+  const prevSlug = useRef(currentSlug)
   const anchor = useRef<number | null>(null)
   const lock = useRef(false)
   const drag = useRef<{ id: number; now: number; stop: () => void } | null>(null)
@@ -418,6 +440,54 @@ export function ThreadSidebar({
     held.current = holdKey
     threadHeld.current = currentSlug
   }, [holdKey, currentSlug, active.length])
+  useLayoutEffect(() => {
+    const nav = navRef.current
+    const opened = !catalog && wasCatalog.current
+    if (nav && catalog && !wasCatalog.current) nav.scrollTop = catalogScroll.current
+    wasCatalog.current = catalog
+    if (catalog) return
+    const picked = fromList.current
+    fromList.current = false
+    const layoutKey = `${laid.variant}-${laid.cols}`
+    const layoutChanged = heldLayout.current !== '' && heldLayout.current !== layoutKey
+    heldLayout.current = layoutKey
+    const slugChanged = prevSlug.current !== currentSlug
+    prevSlug.current = currentSlug
+    const first = !seenThread.current
+    seenThread.current = true
+    if (!first && !opened && !layoutChanged && !slugChanged) return
+    const clip = picked && !opened && !layoutChanged && !first
+    const smooth = !first && !reducedMotion() && !dragging
+    let ro: ResizeObserver | null = null
+    const run = () => {
+      const el = navRef.current
+      if (!el || el.clientHeight < 2) return false
+      const row = el.querySelector('[aria-current="page"]')
+      if (!(row instanceof HTMLElement)) return false
+      const paneTop = el.getBoundingClientRect().top
+      const box = row.getBoundingClientRect()
+      const clipped = box.top < paneTop - 1 || box.bottom > paneTop + el.clientHeight + 1
+      if (clip && !clipped) return true
+      const delta = box.top - paneTop - (el.clientHeight - box.height) / 2
+      const top = Math.max(0, Math.min(Math.max(0, el.scrollHeight - el.clientHeight), el.scrollTop + delta))
+      if (Math.abs(top - el.scrollTop) < 1) return true
+      anchor.current = box.top - paneTop - (top - el.scrollTop)
+      lock.current = true
+      if (smooth) el.scrollTo({ top, behavior: 'smooth' })
+      else el.scrollTop = top
+      window.setTimeout(() => {
+        lock.current = false
+      }, smooth ? 480 : 0)
+      return true
+    }
+    if (!run() && nav) {
+      ro = new ResizeObserver(() => {
+        if (run()) ro?.disconnect()
+      })
+      ro.observe(nav)
+    }
+    return () => ro?.disconnect()
+  }, [catalog, currentSlug, laid.variant, laid.cols, dragging])
   const onNavScroll = () => {
     if (lock.current) return
     const nav = navRef.current
@@ -448,27 +518,45 @@ export function ThreadSidebar({
     },
     []
   )
+  const shift = named ?? boardMotion()
   return (
     <div
       ref={asideRef}
       id="thread-sidebar"
-      style={{ width }}
-      className="sticky top-[var(--page-top,5.5rem)] hidden min-w-0 shrink-0 self-start lg:block"
+      style={{ width: catalog ? '100%' : width }}
+      className={cn(
+        'min-h-0 min-w-0',
+        catalog ? 'flex h-full w-full flex-1 flex-col' : 'relative h-full min-w-0 shrink-0 self-start max-lg:hidden'
+      )}
     >
     <aside
       aria-label={`/${board}/ threads`}
-      className="flex max-h-[calc(100dvh-var(--page-top,5.5rem)-1.5rem)] min-h-0 w-full min-w-0 flex-col overflow-hidden rounded-panel border border-primaryStroke bg-backgroundSecondary pt-2"
+      className={cn(
+        'flex min-h-0 w-full min-w-0 flex-col',
+        catalog ? 'h-full flex-1' : 'h-full overflow-hidden rounded-panel border border-primaryStroke bg-backgroundSecondary pt-2'
+      )}
     >
-      <Head board={board} count={active.length} color={color} />
+      {!catalog && <Head board={board} count={active.length} color={color} />}
       <nav
         ref={navRef}
         aria-label="threads"
-        onScroll={onNavScroll}
+        onClick={(e) => {
+          if ((e.target as HTMLElement).closest('a')) fromList.current = true
+        }}
+        onScroll={(e) => {
+          onNavScroll()
+          if (catalog) catalogScroll.current = e.currentTarget.scrollTop
+        }}
         className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
-        <ThreadSidebarList board={board} active={active} currentSlug={currentSlug} variant={laid.variant} cols={laid.cols} />
+        {catalog && accent ? (
+          <CatalogGrid id="board-catalog" cards={active} accent={accent} shift={shift} />
+        ) : (
+          <ThreadSidebarList board={board} active={active} currentSlug={currentSlug} variant={laid.variant} cols={laid.cols} shift={shift} />
+        )}
       </nav>
     </aside>
+    {!catalog && (
       <div
         role="separator"
         aria-orientation="vertical"
@@ -535,6 +623,7 @@ export function ThreadSidebar({
           )}
         />
       </div>
+    )}
     </div>
   )
 }

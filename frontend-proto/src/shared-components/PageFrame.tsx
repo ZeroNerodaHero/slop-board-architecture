@@ -33,11 +33,24 @@ interface PageFrameProps {
   noGoLive?: boolean;
   boardHead?: boolean;
   backTo?: string;
+  viewTransition?: boolean;
   children: ReactNode;
 }
 
-export function HomeLink({ reload = false, square = false, className, to }: { reload?: boolean; square?: boolean; className?: string; to?: string }) {
-  if (to) return <HomeAnchor to={to} label="back" square={square} className={className} />;
+export function HomeLink({
+  reload = false,
+  square = false,
+  className,
+  to,
+  viewTransition
+}: {
+  reload?: boolean;
+  square?: boolean;
+  className?: string;
+  to?: string;
+  viewTransition?: boolean;
+}) {
+  if (to) return <HomeAnchor to={to} label="back" square={square} className={className} viewTransition={viewTransition} />;
   return reload ? <HomeAnchor to="/" label="home" reload square={square} className={className} /> : <BackLink square={square} className={className} />;
 }
 
@@ -52,7 +65,8 @@ function HomeAnchor({
   reload = false,
   onClick,
   square,
-  className
+  className,
+  viewTransition
 }: {
   to: string;
   label: string;
@@ -60,6 +74,7 @@ function HomeAnchor({
   onClick?: (e: MouseEvent<HTMLAnchorElement>) => void;
   square: boolean;
   className?: string;
+  viewTransition?: boolean;
 }) {
   return (
     <Link
@@ -67,6 +82,8 @@ function HomeAnchor({
       to={to}
       aria-label={label}
       onClick={onClick}
+      viewTransition={viewTransition || undefined}
+      preventScrollReset={viewTransition || undefined}
       reloadDocument={reload || undefined}
       data-prefetch={reload ? 'off' : undefined}
       className={buttonClassName('secondary', cn('shrink-0 gap-1 text-sm', square ? 'h-10 w-10 p-0' : 'px-3 py-1.5', className))}
@@ -76,13 +93,15 @@ function HomeAnchor({
   );
 }
 
-function MobileHomeLink({ caret = false, to }: { caret?: boolean; to?: string }) {
+function MobileHomeLink({ caret = false, to, viewTransition }: { caret?: boolean; to?: string; viewTransition?: boolean }) {
   const back = useBackTarget();
   return (
     <Link
       id="home"
       to={to ?? back.to}
       aria-label={to ? 'back' : back.label}
+      viewTransition={viewTransition || undefined}
+      preventScrollReset={viewTransition || undefined}
       onClick={to ? undefined : back.onClick}
       className="flex h-11 w-11 shrink-0 items-center justify-center rounded-control border border-transparent text-textSecondary focus-visible:border-primaryBlue focus-visible:outline-none"
     >
@@ -117,7 +136,19 @@ function SectionCrumb({ titleId, title, className }: { titleId?: string; title: 
 const BUBBLE_HEADER =
   'bubble:border-transparent bubble:px-3 bubble:pt-4 bubble:before:absolute bubble:before:inset-x-0 bubble:before:bottom-0 bubble:before:top-2 bubble:before:-z-10 bubble:before:rounded-panel bubble:before:bg-backgroundSecondary';
 
-function TopActions({ bell = true, home = false, goLive = true, backTo }: { bell?: boolean; home?: boolean; goLive?: boolean; backTo?: string }) {
+function TopActions({
+  bell = true,
+  home = false,
+  goLive = true,
+  backTo,
+  viewTransition
+}: {
+  bell?: boolean;
+  home?: boolean;
+  goLive?: boolean;
+  backTo?: string;
+  viewTransition?: boolean;
+}) {
   const { pathname } = useLocation();
   const path = pathname.replace(/\/$/, '') || '/';
   const onLivePage = path === '/live';
@@ -125,7 +156,7 @@ function TopActions({ bell = true, home = false, goLive = true, backTo }: { bell
   return (
     <div className={cn('ml-auto flex shrink-0 items-center', home ? 'gap-1' : 'gap-2')}>
       {bell && <NotificationsBell />}
-      {home && <MobileHomeLink to={backTo} />}
+      {home && <MobileHomeLink to={backTo} viewTransition={viewTransition} />}
       {goLive && !onLivePage && !onHome && (
         <Link id="go-live" to="/live" className={buttonClassName('primary', 'px-3 py-1.5 text-sm max-md:h-11')}>
           go live
@@ -231,6 +262,7 @@ export function PageFrame({
   noGoLive = false,
   boardHead = false,
   backTo,
+  viewTransition,
   children
 }: PageFrameProps) {
   const titled = Boolean(title || aside);
@@ -309,7 +341,7 @@ export function PageFrame({
                 {mobileEnd}
               </div>
             ) : (
-              <TopActions bell={false} home={homeByGoLive && !section} goLive={goLive} backTo={backTo} />
+              <TopActions bell={false} home={homeByGoLive && !section} goLive={goLive} backTo={backTo} viewTransition={viewTransition} />
             )}
           </header>
           <CallBarSlot className={bleed ? undefined : '-mx-4'} />
@@ -381,7 +413,7 @@ export function PageFrame({
           start={
             title && (
               <div className="flex min-w-0 items-center gap-4">
-                <HomeLink to={backTo} />
+                <HomeLink to={backTo} viewTransition={viewTransition} />
                 <h1
                   id={titleId}
                   className={

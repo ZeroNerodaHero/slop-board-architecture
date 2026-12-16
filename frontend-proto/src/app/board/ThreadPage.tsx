@@ -5,7 +5,7 @@ import { Navigate, useParams } from 'react-router-dom'
 
 import { BoardDropZone, ReplyComposer, type ReplyTarget } from '@/app/board/compose'
 import { kept, useFilters } from '@/app/board/prefs'
-import { BoardTitle, useBoardBanner } from '@/app/board/catalog'
+import { BoardTitle, boardMotion, useBoardBanner } from '@/app/board/catalog'
 import { BoardFiles } from '@/app/board/FileCard'
 import { AuthorMark, backlinkCount, PostText } from '@/app/board/quotes'
 import { seedReady, subscribeSeed } from '@/app/board/seed-images'
@@ -270,7 +270,15 @@ function PostLine({
   )
 }
 
-export function ThreadPage() {
+export function ThreadPage({
+  embedded = false,
+  listOpen: listOpenProp,
+  onList
+}: {
+  embedded?: boolean
+  listOpen?: boolean
+  onList?: (open: boolean) => void
+}) {
   const { board = '', slug = '' } = useParams()
   const [quoteAt, setQuoteAt] = useState<{ id: number; n: number } | null>(null)
   useBoardVersion()
@@ -280,7 +288,9 @@ export function ThreadPage() {
   const { filters } = useFilters()
   const found = getThread(board, slug).thread
   const lists = getThreads(board)
-  const [listOpen, setListOpen] = useState(false)
+  const [listOwn, setListOwn] = useState(false)
+  const listOpen = listOpenProp ?? listOwn
+  const setListOpen = onList ?? setListOwn
   const [at, setAt] = useState<number | null>(null)
   const [reply, setReply] = useState<ReplyTarget | null>(null)
   const [report, setReport] = useState<number | null>(null)
@@ -323,6 +333,12 @@ export function ThreadPage() {
     document.getElementById(`p${tail}`)?.scrollIntoView({ block: 'nearest' })
   }, [tail])
 
+  useEffect(() => {
+    setReply(null)
+    setReport(null)
+    setQuoteAt(null)
+  }, [board, slug])
+
   const spec = BOARDS.find((item) => item.slug === board) ?? null
   const banner = useBoardBanner(board, false)
   if (!seeded) return null
@@ -350,50 +366,18 @@ export function ThreadPage() {
   }
   const starts = thread.posts.map((_, index) => thread.posts.slice(0, index).reduce((sum, item) => sum + item.images.length, 0))
 
-  return (
-    <PageFrame
-      wide
-      shell
-      noGoLive
-      fit
-      boardHead
-      backTo={`/board/${board}`}
-      titleId="thread-title"
-      title={
-        spec ? (
-          <BoardTitle
-            board={spec}
-            banner={banner}
-            subject={
-              <>
-                <span className="hidden min-w-0 truncate text-lg font-semibold leading-none lg:block">{thread.subject}</span>
-                <button
-                  type="button"
-                  id="thread-list-open"
-                  aria-haspopup="dialog"
-                  aria-expanded={listOpen}
-                  className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-control border border-transparent text-left text-lg font-semibold leading-none outline-none focus-visible:border-primaryBlue max-md:min-h-11 lg:hidden"
-                  onClick={() => setListOpen(true)}
-                >
-                  <span className="min-w-0 truncate">{thread.subject}</span>
-                  <RiArrowDownSLine aria-hidden size={16} className="shrink-0" />
-                </button>
-              </>
-            }
-          />
-        ) : (
-          thread.subject
-        )
-      }
-    >
+  const frame = (
       <OpenMediaContext.Provider value={openMedia}>
-        <div className="flex h-full min-h-0 items-stretch gap-6 max-md:h-[calc(100dvh-var(--page-top,5.5rem))]">
+        <div className={cn('flex h-full min-h-0 items-stretch', embedded ? 'min-w-0 flex-1 flex-col' : 'gap-6 max-md:h-[calc(100dvh-var(--page-top,5.5rem))]')}>
+          {!embedded && (
           <ThreadSidebar
             board={board}
             active={active}
             currentSlug={slug}
+            accent={spec?.accent}
             color={`rgb(${(BOARDS.find((item) => item.slug === board)?.accent ?? [79, 139, 255]).join(' ')})`}
           />
+          )}
           <BoardDropZone ref={pane} id="thread-drop" off={closed} className="flex min-h-0 min-w-0 flex-1 flex-col">
             <div
               id="thread"
@@ -478,6 +462,46 @@ export function ThreadPage() {
           />
         )}
       </OpenMediaContext.Provider>
+  )
+  if (embedded) return frame
+  return (
+    <PageFrame
+      wide
+      shell
+      noGoLive
+      fit
+      boardHead
+      backTo={`/board/${board}`}
+      viewTransition={boardMotion()}
+      titleId="thread-title"
+      title={
+        spec ? (
+          <BoardTitle
+            board={spec}
+            banner={banner}
+            subject={
+              <>
+                <span className="hidden min-w-0 truncate text-lg font-semibold leading-none lg:block">{thread.subject}</span>
+                <button
+                  type="button"
+                  id="thread-list-open"
+                  aria-haspopup="dialog"
+                  aria-expanded={listOpen}
+                  className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-control border border-transparent text-left text-lg font-semibold leading-none outline-none focus-visible:border-primaryBlue max-md:min-h-11 lg:hidden"
+                  onClick={() => setListOpen(true)}
+                >
+                  <span className="min-w-0 truncate">{thread.subject}</span>
+                  <RiArrowDownSLine aria-hidden size={16} className="shrink-0" />
+                </button>
+              </>
+            }
+          />
+        ) : (
+          thread.subject
+        )
+      }
+    >
+      {frame}
     </PageFrame>
   )
 }

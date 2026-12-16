@@ -19,20 +19,38 @@ export function greenLine(line: string): boolean {
   return line.startsWith('>') && !/^>>\d/.test(line)
 }
 
-export function CatalogGrid({ id, cards, accent }: { id: string; cards: ThreadCard[]; accent: [number, number, number] }) {
+export function tileName(slug: string): string {
+  return `tile-${slug.replace(/[^a-z0-9_-]/gi, '')}`
+}
+
+export function boardMotion(): boolean {
+  return typeof document.startViewTransition === 'function' && !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+}
+
+export function CatalogGrid({
+  id,
+  cards,
+  accent,
+  shift
+}: {
+  id: string
+  cards: ThreadCard[]
+  accent: [number, number, number]
+  shift?: boolean
+}) {
   const color = `rgb(${accent.join(' ')})`
   return (
     <ul id={id} className="grid grid-cols-2 gap-x-1 gap-y-3 min-[420px]:grid-cols-3 lg:grid-cols-6">
       {cards.map((card) => (
-        <li key={card.slug} className="min-w-0">
-          <CatalogTile card={card} color={color} />
+        <li key={card.slug} className="min-w-0" style={shift ? { viewTransitionName: tileName(card.slug) } : undefined}>
+          <CatalogTile card={card} color={color} shift={shift} />
         </li>
       ))}
     </ul>
   )
 }
 
-function CatalogTile({ card, color }: { card: ThreadCard; color: string }) {
+function CatalogTile({ card, color, shift }: { card: ThreadCard; color: string; shift?: boolean }) {
   const lines = stripUrls(card.excerpt)
     .split(/\n+/)
     .map((line) => line.replace(/\s+/g, ' ').trim())
@@ -40,7 +58,12 @@ function CatalogTile({ card, color }: { card: ThreadCard; color: string }) {
   const w = card.thumbW ?? 4
   const h = card.thumbH ?? 3
   return (
-    <Link to={`/board/${card.board}/${card.slug}`} className="group block text-left outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue">
+    <Link
+      to={`/board/${card.board}/${card.slug}`}
+      viewTransition={shift || undefined}
+      preventScrollReset
+      className="group block text-left outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue"
+    >
       <span className="flex h-[150px] w-full items-center justify-center overflow-hidden bg-backgroundTertiary">
         {card.thumb && (
           <img
