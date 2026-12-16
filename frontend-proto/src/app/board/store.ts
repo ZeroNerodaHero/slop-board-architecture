@@ -252,6 +252,7 @@ function toFeed(thread: Thread, post: Post, index: number): FeedItem {
 let threads = build(Date.now())
 let paused = false
 let hover = false
+let away = false
 let queued = 0
 let tick = 0
 const listeners = new Set<() => void>()
@@ -261,7 +262,7 @@ function emit() {
 }
 
 function holding() {
-  return paused || hover
+  return paused || hover || away
 }
 
 function feedOf(): FeedItem[] {
@@ -366,6 +367,13 @@ export const boardStore = {
     if (!holding()) queued = 0
     emit()
   },
+  setAway(next: boolean) {
+    if (away === next) return
+    away = next
+    if (!holding()) queued = 0
+    emit()
+  },
+  held: () => holding(),
   tick() {
     const kind: 'thread' | 'reply' = tick % 5 === 0 ? 'thread' : 'reply'
     if (holding()) {
@@ -453,7 +461,7 @@ export function useFeed() {
 }
 
 export function usePaused() {
-  return useSyncExternalStore(boardStore.subscribe, boardStore.paused, boardStore.paused)
+  return useSyncExternalStore(boardStore.subscribe, boardStore.held, boardStore.held)
 }
 
 export function useBoardVersion() {

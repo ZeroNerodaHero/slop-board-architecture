@@ -1,4 +1,3 @@
-import { RiPauseLine, RiPlayLine } from '@remixicon/react'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
@@ -43,35 +42,10 @@ export function BoardsList() {
 export function LivePill() {
   const paused = usePaused()
   return (
-    <Tooltip content={paused ? 'resume' : 'pause'}>
-      <button
-        id="live-title"
-        type="button"
-        aria-pressed={paused}
-        onClick={() => {
-          const next = !boardStore.paused()
-          boardStore.setPaused(next)
-          if (!next) boardStore.flush()
-        }}
-        className={cn(
-          SECTION_TITLE,
-          'group rounded-control bubble:before:hidden focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue',
-          paused ? OFFLINE_LINE : LIVE_LINE
-        )}
-      >
-        <span aria-hidden className="relative hidden h-4 w-4 shrink-0 bubble:inline-block">
-          {paused ? (
-            <RiPlayLine size={14} className="absolute left-px top-px text-textTertiary" />
-          ) : (
-            <>
-              <span className="absolute left-1 top-1 h-2 w-2 rounded-control bg-increase group-hover:hidden" />
-              <RiPauseLine size={14} className="absolute left-px top-px hidden text-increase group-hover:block" />
-            </>
-          )}
-        </span>
-        new posts
-      </button>
-    </Tooltip>
+    <span id="live-title" className={cn(SECTION_TITLE, 'bubble:before:hidden', paused ? OFFLINE_LINE : LIVE_LINE)}>
+      <span aria-hidden className={cn('h-2 w-2 shrink-0 rounded-control', paused ? 'bg-textTertiary' : 'bg-increase')} />
+      new posts
+    </span>
   )
 }
 
@@ -130,10 +104,19 @@ export function LiveFeed() {
         className="min-h-0 overflow-y-auto overflow-x-hidden"
         onScroll={() => {
           const el = box.current
-          if (el) stick.current = el.scrollTop < 8
+          if (!el) return
+          const atTop = el.scrollTop < 8
+          stick.current = atTop
+          if (window.matchMedia('(hover: none)').matches) boardStore.setAway(!atTop)
         }}
-        onPointerEnter={() => boardStore.setHover(true)}
-        onPointerLeave={() => boardStore.setHover(false)}
+        onPointerEnter={(e) => {
+          if (e.pointerType === 'touch') return
+          boardStore.setHover(true)
+        }}
+        onPointerLeave={(e) => {
+          if (e.pointerType === 'touch') return
+          boardStore.setHover(false)
+        }}
       >
         <ul className="flex flex-col">
           {shown.map((post) => (

@@ -25,6 +25,10 @@ test('new posts replaces live posts across home', () => {
   assert.match(home, /title="new posts"/)
   assert.match(home, /heading="new posts"/)
   assert.match(feed, /new posts/)
+  assert.match(feed, /<span id="live-title"/)
+  assert.doesNotMatch(feed, /id="live-title"[\s\S]{0,400}<button|resume|RiPlayLine|RiPauseLine|setPaused|aria-pressed/)
+  assert.match(feed, /setHover\(true\)/)
+  assert.match(feed, /setAway\(!atTop\)/)
 })
 
 test('board page is a divider list with no boxed catalog', () => {
