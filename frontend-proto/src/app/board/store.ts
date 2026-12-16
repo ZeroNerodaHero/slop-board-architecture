@@ -343,6 +343,7 @@ function toFeed(thread: Thread, post: Post, index: number): FeedItem {
 }
 
 let threads = build(Date.now())
+arrangeFeed(Date.now())
 let paused = false
 let hover = false
 let away = false
@@ -359,12 +360,50 @@ function holding() {
 }
 
 function feedOf(): FeedItem[] {
-  const openings = threads.flatMap((thread) => {
-    const post = thread.posts[0]
-    if (thread.archived || !post) return []
-    return [toFeed(thread, post, 0)]
+  const items: FeedItem[] = []
+  for (const thread of threads) {
+    if (thread.archived) continue
+    thread.posts.forEach((post, index) => items.push(toFeed(thread, post, index)))
+  }
+  return items.sort((a, b) => b.at - a.at || b.postId - a.postId).slice(0, 72)
+}
+
+function arrangeFeed(now: number): void {
+  const openings: { thread: Thread; post: Post }[] = []
+  const replies: { thread: Thread; post: Post }[] = []
+  for (const thread of threads) {
+    if (thread.archived || thread.subject === 'attachment dump') continue
+    thread.posts.forEach((post, index) => (index === 0 ? openings : replies).push({ thread, post }))
+  }
+  const picked: { thread: Thread; post: Post }[] = []
+  let oi = 0
+  let ri = 0
+  let replyN = 0
+  while (picked.length < 72 && (oi < openings.length || ri < replies.length)) {
+    if ((picked.length % 5 === 0 && oi < openings.length) || ri >= replies.length) {
+      const item = openings[oi]
+      if (!item) break
+      oi += 1
+      picked.push(item)
+      continue
+    }
+    const item = replies[ri]
+    if (!item) break
+    ri += 1
+    if (replyN % 4 === 3 && item.post.images.length === 0) item.post.images = [imageFor(item.thread.board, item.post.id)]
+    if (replyN % 4 !== 3) item.post.images = []
+    if (!item.post.replyTo) item.post.replyTo = item.thread.posts[0]?.id ?? null
+    replyN += 1
+    picked.push(item)
+  }
+  const chosen = new Set(picked.map((item) => item.post.id))
+  const rest = threads.flatMap((thread) => thread.posts.filter((post) => !chosen.has(post.id))).sort((a, b) => b.at - a.at)
+  rest.forEach((post, index) => {
+    post.at = now - (90 + index) * 60_000
   })
-  return openings.sort((a, b) => (((a.postId * 2654435761) >>> 0) % 100000) - (((b.postId * 2654435761) >>> 0) % 100000)).slice(0, 72)
+  picked.forEach((item, index) => {
+    item.post.at = now - index * 45_000
+  })
 }
 
 let feed = feedOf()
@@ -398,7 +437,7 @@ function push(kind: 'thread' | 'reply') {
       slug: thread.slug,
       ...identity(tick, 1, tick % 2 === 0),
       text: LINES[tick % LINES.length]!,
-      images: [],
+      images: tick % 4 === 0 ? [imageFor(thread.board, tick)] : [],
       voice: null,
       replyTo: tick % 3 === 0 ? (thread.posts[0]?.id ?? null) : null,
       at: Date.now()
@@ -635,7 +674,7 @@ function threadsFromSeed(now: number): Thread[] | null {
                 images: [],
                 files: [
                   { kind: 'text', name: 'notes.txt', size: 462, src: '/board/notes.txt', mime: 'text/plain' },
-                  { kind: 'pdf', name: 'notes.pdf', size: 841, src: '/board/notes.pdf', mime: 'application/pdf', pages: 2 }
+                  { kind: 'pdf', name: 'notes.pdf', size: 1140, src: '/board/notes.pdf', mime: 'application/pdf', pages: 2 }
                 ],
                 voice: null,
                 replyTo: null,
@@ -713,6 +752,7 @@ subscribeSeed(() => {
   const made = threadsFromSeed(Date.now())
   if (made) threads = made
   else retint()
+  arrangeFeed(Date.now())
   commit()
 })
 
