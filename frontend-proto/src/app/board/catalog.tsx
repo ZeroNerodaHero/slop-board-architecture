@@ -1,5 +1,5 @@
-import { RiArchiveLine, RiPushpinLine } from '@remixicon/react'
-import { type ReactNode, useEffect, useSyncExternalStore } from 'react'
+import { RiArchiveLine, RiPushpinLine, RiSearchLine } from '@remixicon/react'
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Link } from 'react-router-dom'
 
 import { bannersOf, seedReady, subscribeSeed } from '@/app/board/seed-images'
@@ -23,6 +23,62 @@ export function boardMotion(): boolean {
   return typeof document.startViewTransition === 'function' && !window.matchMedia('(prefers-reduced-motion: reduce)').matches
 }
 
+export function opLines(text: string): string[] {
+  return stripUrls(text)
+    .split(/\n+/)
+    .map((line) => line.replace(/\s+/g, ' ').trim())
+    .filter(Boolean)
+}
+
+export function OpText({ text }: { text: string }) {
+  const lines = opLines(text).slice(0, 6)
+  if (lines.length === 0) return null
+  return (
+    <>
+      {lines.map((line, i) => (
+        <span key={i} className={cn('block', greenLine(line) && 'text-increase')}>
+          {line}
+        </span>
+      ))}
+    </>
+  )
+}
+
+const queries = new Map<string, string>()
+const queryListeners = new Set<() => void>()
+
+function emitQuery() {
+  queryListeners.forEach((fn) => fn())
+}
+
+export function useBoardQuery(slug: string): string {
+  return useSyncExternalStore(
+    (fn) => {
+      queryListeners.add(fn)
+      return () => queryListeners.delete(fn)
+    },
+    () => queries.get(slug) ?? '',
+    () => ''
+  )
+}
+
+export function setBoardQuery(slug: string, value: string) {
+  const prev = queries.get(slug) ?? ''
+  if (prev === value) return
+  if (value) queries.set(slug, value)
+  else queries.delete(slug)
+  emitQuery()
+}
+
+export function threadMatches(query: string, card: ThreadCard, keepSlug = ''): boolean {
+  if (keepSlug && card.slug === keepSlug) return true
+  const q = query.trim().toLowerCase()
+  if (!q) return true
+  const found = boardStore.thread(card.board, card.slug)
+  const text = found ? `${found.subject}\n${found.posts.map((post) => post.text).join('\n')}` : `${card.subject}\n${card.excerpt}`
+  return text.toLowerCase().includes(q)
+}
+
 export function CatalogGrid({ id, cards, accent }: { id: string; cards: ThreadCard[]; accent: [number, number, number] }) {
   const color = `rgb(${accent.join(' ')})`
   return (
@@ -37,10 +93,7 @@ export function CatalogGrid({ id, cards, accent }: { id: string; cards: ThreadCa
 }
 
 function CatalogTile({ card, color }: { card: ThreadCard; color: string }) {
-  const lines = stripUrls(card.excerpt)
-    .split(/\n+/)
-    .map((line) => line.replace(/\s+/g, ' ').trim())
-    .filter(Boolean)
+  const lines = opLines(card.excerpt)
   const w = card.thumbW ?? 4
   const h = card.thumbH ?? 3
   return (
@@ -69,11 +122,7 @@ function CatalogTile({ card, color }: { card: ThreadCard; color: string }) {
       </span>
       {lines.length > 0 && (
         <span className="mt-0.5 block max-h-[4.8em] overflow-hidden text-xs leading-[1.2] text-textPrimary">
-          {lines.slice(0, 6).map((line, i) => (
-            <span key={i} className={cn('block', greenLine(line) && 'text-increase')}>
-              {line}
-            </span>
-          ))}
+          <OpText text={card.excerpt} />
         </span>
       )}
     </Link>
@@ -138,38 +187,82 @@ export function BoardTitle({ board, subject }: { board: Board; subject?: ReactNo
   )
 }
 
+const CORNER =
+  'flex h-7 w-7 shrink-0 items-center justify-center rounded-control border border-transparent bg-backgroundSecondary/80 text-textSecondary outline-none hover:text-textPrimary focus-visible:border-primaryBlue focus-visible:outline-none'
+
 export function BoardHead({
   board,
-  banner,
   threads,
   posts,
-  archived
+  archived,
+  spin = true,
+  searchId = 'page'
 }: {
   board: Board
-  banner: (PostImage & { pos: string }) | null
   threads: number
   posts: number
   archived?: boolean
+  spin?: boolean
+  searchId?: string
 }) {
-  const chosen = banner
+  const chosen = useBoardBanner(board.slug, spin)
+  const query = useBoardQuery(board.slug)
+  const [searching, setSearching] = useState(false)
+  const field = useRef<HTMLInputElement>(null)
   const color = `rgb(${board.accent.join(' ')})`
+  useLayoutEffect(() => {
+    if (searching) field.current?.focus()
+  }, [searching])
   return (
     <section className={cn(TOP_VIEW, 'mb-6')}>
       <div className="relative h-36 overflow-hidden rounded-card bg-backgroundTertiary">
         {chosen && (
           <img src={chosen.src} alt="" width={chosen.w} height={chosen.h} className="h-full w-full object-cover" style={{ objectPosition: chosen.pos }} />
         )}
-        {!archived && (
-          <Tooltip content="archive">
-            <Link
-              to={`/board/${board.slug}/archive`}
-              aria-label="archive"
-              className="absolute bottom-2 right-2 flex h-7 w-7 items-center justify-center rounded-control border border-transparent bg-backgroundSecondary/80 text-textSecondary outline-none hover:text-textPrimary focus-visible:border-primaryBlue focus-visible:outline-none"
+        <div className="absolute inset-x-2 bottom-2 flex items-center justify-end gap-1">
+          {searching && (
+            <input
+              ref={field}
+              id={`board-search-${searchId}`}
+              value={query}
+              placeholder="search"
+              aria-label="search"
+              autoComplete="off"
+              onChange={(e) => setBoardQuery(board.slug, e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key !== 'Escape') return
+                setBoardQuery(board.slug, '')
+                setSearching(false)
+              }}
+              className="h-7 min-w-0 flex-1 rounded-control border border-transparent bg-backgroundSecondary/80 px-2 text-xs text-textPrimary outline-none placeholder:text-textTertiary focus-visible:border-primaryBlue max-md:text-base"
+            />
+          )}
+          <Tooltip content="search">
+            <button
+              type="button"
+              aria-label="search"
+              aria-expanded={searching}
+              onClick={() => {
+                if (searching) {
+                  setBoardQuery(board.slug, '')
+                  setSearching(false)
+                  return
+                }
+                setSearching(true)
+              }}
+              className={CORNER}
             >
-              <RiArchiveLine aria-hidden size={16} />
-            </Link>
+              <RiSearchLine aria-hidden size={16} />
+            </button>
           </Tooltip>
-        )}
+          {!archived && (
+            <Tooltip content="archive">
+              <Link to={`/board/${board.slug}/archive`} aria-label="archive" className={CORNER}>
+                <RiArchiveLine aria-hidden size={16} />
+              </Link>
+            </Tooltip>
+          )}
+        </div>
       </div>
       <div className="mt-3 min-w-0">
         <h2 className="text-base font-semibold leading-tight" style={{ color }}>

@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useMatch, useParams } from 'react-router-dom'
 
 import { BoardColumn } from '@/app/board/BoardPage'
-import { BoardTitle, boardMotion } from '@/app/board/catalog'
+import { BoardTitle, boardMotion, threadMatches, useBoardQuery } from '@/app/board/catalog'
 import { kept, useFilters } from '@/app/board/prefs'
 import { useBoardVersion } from '@/app/board/store'
 import { ThreadPage } from '@/app/board/ThreadPage'
@@ -45,10 +45,12 @@ export function BoardStage() {
   const board = BOARDS.find((item) => item.slug === slug)
   useBoardVersion()
   const { filters } = useFilters()
+  const query = useBoardQuery(slug)
   if (!board) return null
   const lists = getThreads(slug)
-  const cards = (archive ? lists.archived : lists.active).filter((card) => kept(filters, slug, `${card.subject} ${card.excerpt}`))
-  const color = `rgb(${board.accent.join(' ')})`
+  const cards = (archive ? lists.archived : lists.active).filter(
+    (card) => kept(filters, slug, `${card.subject} ${card.excerpt}`) && threadMatches(query, card, thread)
+  )
   return (
     <PageFrame
       wide
@@ -83,12 +85,11 @@ export function BoardStage() {
       }
     >
       <div className="flex h-full min-h-0 items-stretch gap-6 overflow-clip max-md:block max-md:h-[calc(100dvh-var(--page-top,5.5rem))]">
-        <BoardColumn slug={slug} archivedPage={archive} open={open && !mobile}>
+        <BoardColumn slug={slug} archivedPage={archive} open={open && !mobile} tuck={open && mobile}>
           <ThreadSidebar
             board={slug}
             active={cards}
             currentSlug={thread}
-            color={color}
             accent={board.accent}
             catalog={!open || mobile}
             animate={live && motion && !mobile}

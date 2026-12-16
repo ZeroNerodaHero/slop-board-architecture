@@ -5,7 +5,7 @@ import { Navigate, useParams } from 'react-router-dom'
 
 import { BoardDropZone, ReplyComposer, type ReplyTarget } from '@/app/board/compose'
 import { kept, useFilters } from '@/app/board/prefs'
-import { BoardTitle } from '@/app/board/catalog'
+import { BoardTitle, threadMatches, useBoardQuery } from '@/app/board/catalog'
 import { BoardFiles } from '@/app/board/FileCard'
 import { AuthorMark, backlinkCount, PostText } from '@/app/board/quotes'
 import { seedReady, subscribeSeed } from '@/app/board/seed-images'
@@ -286,6 +286,7 @@ export function ThreadPage({
   const shape = useAtomValue(chatStyleAtom)
   const me = useAtomValue(meAtom)
   const { filters } = useFilters()
+  const query = useBoardQuery(board)
   const found = getThread(board, slug).thread
   const lists = getThreads(board)
   const [listOwn, setListOwn] = useState(false)
@@ -350,7 +351,9 @@ export function ThreadPage({
       sender: { from: labelOf(post), avatar: post.account?.avatar ?? null, at: post.at } satisfies Sender
     }))
   )
-  const active = lists.active.filter((card) => card.slug === slug || kept(filters, board, `${card.subject} ${card.excerpt}`))
+  const active = lists.active.filter(
+    (card) => (card.slug === slug || kept(filters, board, `${card.subject} ${card.excerpt}`)) && threadMatches(query, card, slug)
+  )
   const closed = thread.closed || thread.archived
 
   const closeShot = () => setAt(null)
@@ -374,7 +377,6 @@ export function ThreadPage({
             active={active}
             currentSlug={slug}
             accent={spec?.accent}
-            color={`rgb(${(BOARDS.find((item) => item.slug === board)?.accent ?? [79, 139, 255]).join(' ')})`}
           />
           )}
           <BoardDropZone ref={pane} id="thread-drop" off={closed} className="flex min-h-0 min-w-0 flex-1 flex-col">

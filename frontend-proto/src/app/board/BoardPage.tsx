@@ -1,7 +1,7 @@
 import { type ReactNode, useLayoutEffect, useRef, useState } from 'react'
 import { Link, Navigate, useMatch, useParams } from 'react-router-dom'
 
-import { boardSnapClass, BoardHead, BoardTitle, CatalogGrid, useBoardBanner } from '@/app/board/catalog'
+import { boardSnapClass, BoardHead, BoardTitle, CatalogGrid, threadMatches, useBoardQuery } from '@/app/board/catalog'
 import { useNow } from '@/app/board/clock'
 import { NewThreadDialog } from '@/app/board/compose'
 import { boardKind } from '@/app/board/files'
@@ -38,11 +38,13 @@ export function BoardColumn({
   slug,
   archivedPage,
   open,
+  tuck = false,
   children
 }: {
   slug: string
   archivedPage: boolean
   open: boolean
+  tuck?: boolean
   children: ReactNode
 }) {
   const mobile = useIsMobile()
@@ -54,7 +56,7 @@ export function BoardColumn({
   const [seedFile, setSeedFile] = useState<File | null>(null)
   const [dropBad, setDropBad] = useState(false)
   const [view, setView] = useState<BoardView>(readView)
-  const banner = useBoardBanner(slug, true)
+  const query = useBoardQuery(slug)
 
   const drop = useFileDrop((files) => {
     const first = files.find((file) => boardKind(file))
@@ -79,7 +81,7 @@ export function BoardColumn({
   const lists = getThreads(slug)
   const active = lists.active.filter((card) => kept(filters, slug, `${card.subject} ${card.excerpt}`))
   const archived = lists.archived.filter((card) => kept(filters, slug, card.subject))
-  const shown = archivedPage ? archived : active
+  const shown = (archivedPage ? archived : active).filter((card) => threadMatches(query, card))
   const postCount = shown.reduce((sum, card) => sum + card.replies + 1, 0)
   const scroller = useRef<HTMLDivElement>(null)
   const toolbar = useRef<HTMLDivElement>(null)
@@ -120,7 +122,7 @@ export function BoardColumn({
 
   return (
     <div
-      className={cn('relative flex h-full min-h-0 min-w-0 flex-col', open ? 'shrink-0 max-lg:hidden' : 'flex-1')}
+      className={cn('relative flex h-full min-h-0 min-w-0 flex-col', open ? 'shrink-0 max-lg:hidden' : 'flex-1', tuck && 'max-md:hidden')}
       {...(!open ? drop.handlers : undefined)}
     >
       <div
@@ -131,12 +133,19 @@ export function BoardColumn({
         className={cn('min-h-0 flex-1', open ? 'flex flex-col overflow-hidden' : 'overflow-y-auto overscroll-contain')}
       >
       <div ref={inner} className={cn(open && 'flex min-h-0 flex-1 flex-col')}>
-      {!open && <BoardHead board={board} banner={banner} threads={shown.length} posts={postCount} archived={archivedPage} />}
+      {!open && <BoardHead board={board} threads={shown.length} posts={postCount} archived={archivedPage} />}
       {!open && (
-        <div ref={toolbar} id="board-toolbar" className="mb-2 flex items-center gap-2">
-          <span className="mr-1 shrink-0 text-sm font-semibold" style={{ color: `rgb(${board.accent.join(' ')})` }}>
-            /{board.title}/
-          </span>
+        <div ref={toolbar} id="board-toolbar" className="sticky top-0 z-30 flex items-center gap-2 bg-background pb-2 max-md:gap-1">
+          {!archivedPage && <Segmented id="board-view" label="view" options={VIEWS} value={view} onChange={pick} className="shrink-0 text-sm" />}
+          <HideWordsButton />
+          {mobile && !archivedPage && (
+            <Link
+              to={`/board/${board.slug}/archive`}
+              className="inline-flex h-11 shrink-0 items-center rounded-control border border-primaryStroke bg-backgroundSecondary px-2.5 text-xs font-semibold text-textSecondary outline-none focus-visible:border-primaryBlue"
+            >
+              archive
+            </Link>
+          )}
           <Button
             id="board-new-thread"
             size="sm"
@@ -148,20 +157,10 @@ export function BoardColumn({
               setSeedFile(null)
               setComposerOpen(true)
             }}
-            className={cn(drop.over && 'border-primaryBlue text-primaryBlue', dropBad && 'border-decrease motion-safe:animate-shake')}
+            className={cn('ml-auto shrink-0', drop.over && 'border-primaryBlue text-primaryBlue', dropBad && 'border-decrease motion-safe:animate-shake')}
           >
             {drop.over ? 'drop image' : 'new thread'}
           </Button>
-          {!archivedPage && <Segmented id="board-view" label="view" options={VIEWS} value={view} onChange={pick} className="text-sm" />}
-          {mobile && !archivedPage && (
-            <Link
-              to={`/board/${board.slug}/archive`}
-              className="inline-flex h-11 items-center rounded-control border border-primaryStroke bg-backgroundSecondary px-2.5 text-xs font-semibold text-textSecondary outline-none focus-visible:border-primaryBlue"
-            >
-              archive
-            </Link>
-          )}
-          <HideWordsButton />
         </div>
       )}
       <div className={cn(open ? 'flex min-h-0 flex-1 flex-col' : '', listView && 'hidden')}>{children}</div>

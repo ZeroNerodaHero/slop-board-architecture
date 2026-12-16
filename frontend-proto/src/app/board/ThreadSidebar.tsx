@@ -3,8 +3,8 @@ import { type MouseEvent, type PointerEvent, type ReactNode, useLayoutEffect, us
 import { flushSync } from 'react-dom'
 import { Link, useSearchParams } from 'react-router-dom'
 
-import { CatalogGrid } from '@/app/board/catalog'
-import type { ThreadCard } from '@/contracts/model'
+import { BoardHead, CatalogGrid, OpText, opLines } from '@/app/board/catalog'
+import { BOARDS, type ThreadCard } from '@/contracts/model'
 import { ICON_BUTTON } from '@/shared-components/live/Collapsible'
 import { focusOnOpen, SHEET_CLOSE, SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet'
 import { Tooltip } from '@/shared-components/Tooltip'
@@ -67,7 +67,7 @@ function shortAgo(at: number, now: number): string {
   return `${Math.floor(hours / 24)}d`
 }
 
-function RowTitle({ text, className }: { text: string; className: string }) {
+function RowTitle({ text, className, plain }: { text: string; className: string; plain?: boolean }) {
   const ref = useRef<HTMLSpanElement>(null)
   const [cut, setCut] = useState(false)
   useLayoutEffect(() => {
@@ -84,7 +84,7 @@ function RowTitle({ text, className }: { text: string; className: string }) {
       {text}
     </span>
   )
-  if (!cut) return node
+  if (plain || !cut) return node
   return <Tooltip content={text}>{node}</Tooltip>
 }
 
@@ -111,17 +111,33 @@ function ThreadRow({
       {card.replies}
     </span>
   )
-  const title = (className: string) => <RowTitle text={card.subject} className={className} />
-  const link = (className: string, body: ReactNode) => (
-    <Link
-      to={`/board/${board}/${card.slug}${keep}`}
-      aria-current={active ? 'page' : undefined}
-      onClick={onPick ? () => queueMicrotask(onPick) : undefined}
-      className={className}
-    >
-      {body}
-    </Link>
-  )
+  const lines = opLines(card.excerpt)
+  const title = (className: string) => <RowTitle text={card.subject} className={className} plain={lines.length > 0} />
+  const link = (className: string, body: ReactNode) => {
+    const node = (
+      <Link
+        to={`/board/${board}/${card.slug}${keep}`}
+        aria-current={active ? 'page' : undefined}
+        onClick={onPick ? () => queueMicrotask(onPick) : undefined}
+        className={className}
+      >
+        {body}
+      </Link>
+    )
+    if (lines.length === 0) return node
+    return (
+      <Tooltip
+        content={
+          <span className="block max-h-[4.8em] overflow-hidden text-left text-xs font-normal leading-[1.2]">
+            <OpText text={card.excerpt} />
+          </span>
+        }
+        className="w-64 whitespace-normal px-2 py-1.5 font-normal"
+      >
+        {node}
+      </Tooltip>
+    )
+  }
   if (variant === 'e') {
     return (
       <li>
@@ -361,6 +377,15 @@ function reducedMotion(): boolean {
   return window.matchMedia('(prefers-reduced-motion: reduce)').matches
 }
 
+function sideFloor(el: HTMLElement): number {
+  const mark = el.querySelector('[data-list-start]')
+  if (!(mark instanceof HTMLElement)) return 0
+  const floor = Math.max(0, mark.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop)
+  const body = el.querySelector('[data-side-body]')
+  if (body instanceof HTMLElement && body.offsetHeight < floor + el.clientHeight) body.style.minHeight = `${Math.ceil(floor + el.clientHeight)}px`
+  return floor
+}
+
 function Head({ board, count, color }: { board: string; count: number; color?: string }) {
   return (
     <div className="flex h-4 shrink-0 items-center gap-1 px-2 text-xs font-semibold uppercase tracking-wider text-textTertiary">
@@ -375,7 +400,6 @@ export function ThreadSidebar({
   board,
   active,
   currentSlug,
-  color,
   accent,
   catalog = false,
   animate = false
@@ -383,7 +407,6 @@ export function ThreadSidebar({
   board: string
   active: ThreadCard[]
   currentSlug: string
-  color?: string
   accent?: [number, number, number]
   catalog?: boolean
   animate?: boolean
@@ -404,6 +427,8 @@ export function ThreadSidebar({
   const manual = useManualVariant()
   const [band] = useMeasuredBand(asideRef, width)
   const laid = layoutOf(manual, band)
+  const spec = BOARDS.find((item) => item.slug === board) ?? null
+  const posts = active.reduce((sum, card) => sum + card.replies + 1, 0)
   const holdKey = `${laid.variant}-${laid.cols}-${width}`
   const held = useRef(holdKey)
   const threadHeld = useRef(currentSlug)
@@ -427,6 +452,12 @@ export function ThreadSidebar({
       if (wasInView && (box.bottom < pane.top || box.top > pane.bottom)) {
         lock.current = true
         nav.scrollTop += box.top - pane.top - anchor.current
+        lock.current = false
+      }
+      const floor = sideFloor(nav)
+      if (nav.scrollTop < floor) {
+        lock.current = true
+        nav.scrollTop = floor
         lock.current = false
       }
     } else {
@@ -457,14 +488,18 @@ export function ThreadSidebar({
     const run = () => {
       const el = navRef.current
       if (!el || el.clientHeight < 2) return false
+      const floor = sideFloor(el)
       const row = el.querySelector('[aria-current="page"]')
-      if (!(row instanceof HTMLElement)) return false
+      if (!(row instanceof HTMLElement)) {
+        if (floor > 0 && el.scrollTop < floor) el.scrollTop = floor
+        return floor > 0
+      }
       const paneTop = el.getBoundingClientRect().top
       const box = row.getBoundingClientRect()
       const clipped = box.top < paneTop - 1 || box.bottom > paneTop + el.clientHeight + 1
       if (clip && !clipped) return true
       const delta = box.top - paneTop - (el.clientHeight - box.height) / 2
-      const top = Math.max(0, Math.min(Math.max(0, el.scrollHeight - el.clientHeight), el.scrollTop + delta))
+      const top = Math.max(floor, Math.min(Math.max(floor, el.scrollHeight - el.clientHeight), el.scrollTop + delta))
       if (Math.abs(top - el.scrollTop) < 1) return true
       anchor.current = box.top - paneTop - (top - el.scrollTop)
       lock.current = true
@@ -528,10 +563,9 @@ export function ThreadSidebar({
       aria-label={`/${board}/ threads`}
       className={cn(
         'flex min-h-0 w-full min-w-0 flex-col',
-        catalog ? '' : 'h-full overflow-hidden rounded-panel border border-primaryStroke bg-backgroundSecondary pt-2'
+        catalog ? '' : 'h-full overflow-hidden rounded-panel border border-primaryStroke bg-backgroundSecondary'
       )}
     >
-      {!catalog && <Head board={board} count={active.length} color={color} />}
       <nav
         ref={navRef}
         aria-label="threads"
@@ -543,14 +577,22 @@ export function ThreadSidebar({
           if (catalog) catalogScroll.current = e.currentTarget.scrollTop
         }}
         className={cn(
-          'p-1',
-          catalog ? 'overflow-visible' : 'min-h-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden'
+          catalog ? 'overflow-visible p-1' : 'min-h-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden'
         )}
       >
         {catalog && accent ? (
           <CatalogGrid id="board-catalog" cards={active} accent={accent} />
         ) : (
-          <ThreadSidebarList board={board} active={active} currentSlug={currentSlug} variant={laid.variant} cols={laid.cols} />
+          <div data-side-body>
+            {spec && (
+              <div className="px-2 pt-2">
+                <BoardHead board={spec} threads={active.length} posts={posts} spin={false} searchId="side" />
+              </div>
+            )}
+            <div data-list-start className="p-1">
+              <ThreadSidebarList board={board} active={active} currentSlug={currentSlug} variant={laid.variant} cols={laid.cols} />
+            </div>
+          </div>
         )}
       </nav>
     </aside>
@@ -638,7 +680,10 @@ export function ThreadListSheet({
   onClose: () => void
 }) {
   const dialogRef = useRef<HTMLDialogElement | null>(null)
+  const navRef = useRef<HTMLElement | null>(null)
   const pressedBackdrop = useRef(false)
+  const spec = BOARDS.find((item) => item.slug === board) ?? null
+  const posts = active.reduce((sum, card) => sum + card.replies + 1, 0)
   const manual = useManualVariant()
   const [band, measureBand] = useMeasuredBand(dialogRef, storedListWidth())
   const laid = layoutOf(manual, band)
@@ -655,6 +700,21 @@ export function ThreadListSheet({
       if (dialog.open) dialog.close()
     }
   }, [])
+
+  useLayoutEffect(() => {
+    const nav = navRef.current
+    if (!nav || nav.clientHeight < 2) return
+    const floor = sideFloor(nav)
+    const row = nav.querySelector('[aria-current="page"]')
+    if (!(row instanceof HTMLElement)) {
+      nav.scrollTop = floor
+      return
+    }
+    const paneTop = nav.getBoundingClientRect().top
+    const box = row.getBoundingClientRect()
+    const delta = box.top - paneTop - (nav.clientHeight - box.height) / 2
+    nav.scrollTop = Math.max(floor, Math.min(Math.max(floor, nav.scrollHeight - nav.clientHeight), nav.scrollTop + delta))
+  }, [currentSlug, active.length])
 
   useSheetBack(onClose)
 
@@ -691,8 +751,13 @@ export function ThreadListSheet({
           <RiCloseLine size={14} aria-hidden />
         </button>
       </div>
-      <nav aria-label="threads" className="mt-3 min-h-0 flex-1 overflow-y-auto overscroll-contain">
-        <ThreadSidebarList board={board} active={active} currentSlug={currentSlug} variant={laid.variant} cols={laid.cols} onPick={close} />
+      <nav ref={navRef} aria-label="threads" className="mt-3 min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        <div data-side-body>
+          {spec && <BoardHead board={spec} threads={active.length} posts={posts} spin={false} searchId="sheet" />}
+          <div data-list-start>
+            <ThreadSidebarList board={board} active={active} currentSlug={currentSlug} variant={laid.variant} cols={laid.cols} onPick={close} />
+          </div>
+        </div>
       </nav>
     </dialog>
   )
