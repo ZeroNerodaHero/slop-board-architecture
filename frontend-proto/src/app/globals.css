@@ -892,26 +892,6 @@ body {
   }
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  ::view-transition-group(*),
-  ::view-transition-old(*),
-  ::view-transition-new(*) {
-    animation-duration: 220ms;
-    animation-timing-function: ease-out;
-  }
-  ::view-transition-group(root),
-  ::view-transition-old(root),
-  ::view-transition-new(root) {
-    animation: none;
-  }
-  ::view-transition-new(thread-pane) {
-    animation-name: thread-pane-in;
-  }
-  ::view-transition-old(thread-pane) {
-    animation-name: thread-pane-out;
-  }
-}
-
 @keyframes thread-pane-in {
   from {
     opacity: 0;

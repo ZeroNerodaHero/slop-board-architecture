@@ -1,7 +1,6 @@
 import { RiChat3Line } from '@remixicon/react'
 import { Link } from 'react-router-dom'
 
-import { boardMotion } from '@/app/board/catalog'
 import { ago } from '@/utils/since'
 
 const ROW =
@@ -28,7 +27,7 @@ export function StreamRow({
 }) {
   return (
     <li className="border-b border-primaryStroke last:border-b-0">
-      <Link to={href} viewTransition={boardMotion() || undefined} preventScrollReset className={ROW}>
+      <Link to={href} preventScrollReset className={ROW}>
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="flex min-w-0 items-center gap-1.5">
             <span aria-hidden className="h-5 w-5 shrink-0 rounded-avatar bg-primaryBlue" />

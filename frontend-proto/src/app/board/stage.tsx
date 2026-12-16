@@ -1,5 +1,5 @@
 import { RiArrowDownSLine } from '@remixicon/react'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useMatch, useParams } from 'react-router-dom'
 
 import { BoardColumn } from '@/app/board/BoardPage'
@@ -12,6 +12,7 @@ import { getThreads } from '@/contracts/get-threads'
 import { BOARDS } from '@/contracts/model'
 import { useIsMobile } from '@/infra/mobile'
 import { PageFrame } from '@/shared-components/PageFrame'
+import { cn } from '@/utils/cn'
 
 export function BoardStage() {
   const { board: slug = '', slug: threadSlug = '' } = useParams()
@@ -21,6 +22,26 @@ export function BoardStage() {
   const motion = boardMotion()
   const mobile = useIsMobile()
   const [listOpen, setListOpen] = useState(false)
+  const [live, setLive] = useState(false)
+  const [pane, setPane] = useState(open)
+  const [enter, setEnter] = useState(false)
+  const wasOpen = useRef(open)
+  useEffect(() => setLive(true), [])
+  useEffect(() => {
+    if (!live) return
+    setEnter(open && !wasOpen.current)
+    wasOpen.current = open
+    if (open) {
+      setPane(true)
+      return
+    }
+    if (!motion || mobile) {
+      setPane(false)
+      return
+    }
+    const id = window.setTimeout(() => setPane(false), 220)
+    return () => window.clearTimeout(id)
+  }, [open, live, motion, mobile])
   const board = BOARDS.find((item) => item.slug === slug)
   const banner = useBoardBanner(slug, !open)
   useBoardVersion()
@@ -37,7 +58,6 @@ export function BoardStage() {
       fit
       boardHead
       backTo={open ? `/board/${slug}` : undefined}
-      viewTransition={open && motion}
       titleId={open ? 'thread-title' : 'board-title'}
       title={
         <BoardTitle
@@ -64,8 +84,8 @@ export function BoardStage() {
         />
       }
     >
-      <div className="flex h-full min-h-0 items-stretch gap-6 max-md:block max-md:h-[calc(100dvh-var(--page-top,5.5rem))]">
-        <BoardColumn slug={slug} archivedPage={archive} open={open && !mobile} motion={motion && !mobile}>
+      <div className="flex h-full min-h-0 items-stretch gap-6 overflow-clip max-md:block max-md:h-[calc(100dvh-var(--page-top,5.5rem))]">
+        <BoardColumn slug={slug} archivedPage={archive} open={open && !mobile}>
           <ThreadSidebar
             board={slug}
             active={cards}
@@ -73,12 +93,16 @@ export function BoardStage() {
             color={color}
             accent={board.accent}
             catalog={!open || mobile}
+            animate={live && motion && !mobile}
           />
         </BoardColumn>
-        {open && (
+        {pane && (
           <div
-            className="flex min-h-0 min-w-0 flex-1 flex-col max-md:h-full"
-            style={motion && !mobile ? { viewTransitionName: 'thread-pane' } : undefined}
+            className={cn(
+              'flex min-h-0 min-w-0 flex-1 flex-col max-md:h-full',
+              enter && 'motion-safe:animate-[thread-pane-in_220ms_ease-out_both]',
+              live && motion && !mobile && !open && 'motion-safe:animate-[thread-pane-out_220ms_ease-out_forwards]'
+            )}
           >
             <ThreadPage embedded listOpen={listOpen} onList={setListOpen} />
           </div>

@@ -322,7 +322,7 @@ export function PageFrame({
                 <p className="truncate text-xs leading-4 text-textSecondary">{mobileSub}</p>
               </div>
             ) : headed && boardHead ? (
-              <h1 id={titleId} className="flex min-w-0 flex-1 items-center gap-2">
+              <h1 id={titleId} className="flex h-10 min-w-0 flex-1 items-center gap-2 leading-[1]">
                 {named}
               </h1>
             ) : headed ? (
@@ -418,7 +418,7 @@ export function PageFrame({
                   id={titleId}
                   className={
                     boardHead
-                      ? 'flex min-w-0 items-center gap-2'
+                      ? 'flex h-10 min-w-0 items-center gap-2 leading-[1]'
                       : 'min-w-0 truncate border-l-4 border-primaryBlue pl-3 text-[1.75rem] font-semibold leading-tight'
                   }
                 >

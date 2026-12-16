@@ -1,4 +1,4 @@
-import { cloneElement, isValidElement, type ReactElement, type ReactNode, useState } from 'react'
+import { type ReactNode, useState } from 'react'
 import { Link, Navigate, useMatch, useParams } from 'react-router-dom'
 
 import { boardSnapClass, BoardHead, BoardTitle, CatalogGrid, useBoardBanner } from '@/app/board/catalog'
@@ -38,13 +38,11 @@ export function BoardColumn({
   slug,
   archivedPage,
   open,
-  motion,
   children
 }: {
   slug: string
   archivedPage: boolean
   open: boolean
-  motion: boolean
   children: ReactNode
 }) {
   const mobile = useIsMobile()
@@ -97,7 +95,6 @@ export function BoardColumn({
   return (
     <div
       className={cn('relative flex h-full min-h-0 min-w-0 flex-col', open ? 'shrink-0 max-lg:hidden' : 'flex-1')}
-      style={motion ? { viewTransitionName: 'board-rail' } : undefined}
       {...(!open ? drop.handlers : undefined)}
     >
       {!open && !mobile && <BoardHead board={board} banner={banner} threads={shown.length} posts={postCount} archived={archivedPage} />}
@@ -133,9 +130,7 @@ export function BoardColumn({
           <HideWordsButton />
         </div>
       )}
-      <div className={cn('flex min-h-0 flex-1 flex-col', listView && 'hidden')}>
-        {isValidElement(children) ? cloneElement(children as ReactElement<{ named?: boolean }>, { named: !listView && motion }) : children}
-      </div>
+      <div className={cn('flex min-h-0 flex-1 flex-col', listView && 'hidden')}>{children}</div>
       {listView && (
         <ul id="board-list" className="min-h-0 flex-1 overflow-y-auto">
           {shown.map((card) => (
@@ -176,7 +171,7 @@ export function BoardPage() {
   return (
     <PageFrame wide shell noGoLive boardHead title={<BoardTitle board={board} banner={banner} />} titleId="board-title">
       <div data-landing="room" className={boardSnapClass()}>
-        <BoardColumn slug={slug} archivedPage={archivedPage} open={false} motion={false}>
+        <BoardColumn slug={slug} archivedPage={archivedPage} open={false}>
           <CatalogGrid id="board-catalog" cards={[]} accent={board.accent} />
         </BoardColumn>
       </div>

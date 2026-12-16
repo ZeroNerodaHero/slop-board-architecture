@@ -19,38 +19,24 @@ export function greenLine(line: string): boolean {
   return line.startsWith('>') && !/^>>\d/.test(line)
 }
 
-export function tileName(slug: string): string {
-  return `tile-${slug.replace(/[^a-z0-9_-]/gi, '')}`
-}
-
 export function boardMotion(): boolean {
   return typeof document.startViewTransition === 'function' && !window.matchMedia('(prefers-reduced-motion: reduce)').matches
 }
 
-export function CatalogGrid({
-  id,
-  cards,
-  accent,
-  shift
-}: {
-  id: string
-  cards: ThreadCard[]
-  accent: [number, number, number]
-  shift?: boolean
-}) {
+export function CatalogGrid({ id, cards, accent }: { id: string; cards: ThreadCard[]; accent: [number, number, number] }) {
   const color = `rgb(${accent.join(' ')})`
   return (
     <ul id={id} className="grid grid-cols-2 gap-x-1 gap-y-3 min-[420px]:grid-cols-3 lg:grid-cols-6">
       {cards.map((card) => (
-        <li key={card.slug} className="min-w-0" style={shift ? { viewTransitionName: tileName(card.slug) } : undefined}>
-          <CatalogTile card={card} color={color} shift={shift} />
+        <li key={card.slug} className="min-w-0">
+          <CatalogTile card={card} color={color} />
         </li>
       ))}
     </ul>
   )
 }
 
-function CatalogTile({ card, color, shift }: { card: ThreadCard; color: string; shift?: boolean }) {
+function CatalogTile({ card, color }: { card: ThreadCard; color: string }) {
   const lines = stripUrls(card.excerpt)
     .split(/\n+/)
     .map((line) => line.replace(/\s+/g, ' ').trim())
@@ -60,7 +46,6 @@ function CatalogTile({ card, color, shift }: { card: ThreadCard; color: string; 
   return (
     <Link
       to={`/board/${card.board}/${card.slug}`}
-      viewTransition={shift || undefined}
       preventScrollReset
       className="group block text-left outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue"
     >
@@ -128,14 +113,14 @@ export function useBoardBanner(slug: string, spin: boolean): (PostImage & { pos:
   return list.find((item) => item.src === src) ?? null
 }
 
-const MARK = 'h-6 w-6 shrink-0 overflow-hidden rounded-control bg-backgroundTertiary'
-const NAME = 'font-code text-lg font-bold leading-none tracking-tight'
+const MARK = 'flex h-6 w-6 shrink-0 items-center justify-center self-center overflow-hidden rounded-control bg-backgroundTertiary'
+const NAME = 'inline-flex h-6 items-center font-code text-lg font-bold leading-[1] tracking-tight'
 
 export function BoardTitle({ board, banner, subject }: { board: Board; banner: (PostImage & { pos: string }) | null; subject?: ReactNode }) {
   const color = `rgb(${board.accent.join(' ')})`
   const name = `/${board.title}/`
   return (
-    <>
+    <span className="inline-flex h-10 min-w-0 items-center gap-2 leading-[1]">
       <span className={MARK}>
         {banner && <img src={banner.src} alt="" className="h-full w-full object-cover" />}
       </span>
@@ -148,12 +133,12 @@ export function BoardTitle({ board, banner, subject }: { board: Board; banner: (
           {name}
         </Link>
       ) : (
-        <span className={cn(NAME, 'truncate')} style={{ color }}>
+        <span className={cn(NAME, 'min-w-0 truncate')} style={{ color }}>
           {name}
         </span>
       )}
-      {subject}
-    </>
+      {subject ? <span className="inline-flex h-6 min-w-0 items-center leading-[1]">{subject}</span> : null}
+    </span>
   )
 }
 

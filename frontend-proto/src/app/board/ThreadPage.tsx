@@ -5,7 +5,7 @@ import { Navigate, useParams } from 'react-router-dom'
 
 import { BoardDropZone, ReplyComposer, type ReplyTarget } from '@/app/board/compose'
 import { kept, useFilters } from '@/app/board/prefs'
-import { BoardTitle, boardMotion, useBoardBanner } from '@/app/board/catalog'
+import { BoardTitle, useBoardBanner } from '@/app/board/catalog'
 import { BoardFiles } from '@/app/board/FileCard'
 import { AuthorMark, backlinkCount, PostText } from '@/app/board/quotes'
 import { seedReady, subscribeSeed } from '@/app/board/seed-images'
@@ -472,7 +472,6 @@ export function ThreadPage({
       fit
       boardHead
       backTo={`/board/${board}`}
-      viewTransition={boardMotion()}
       titleId="thread-title"
       title={
         spec ? (

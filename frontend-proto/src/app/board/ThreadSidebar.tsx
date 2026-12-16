@@ -3,7 +3,7 @@ import { type MouseEvent, type PointerEvent, type ReactNode, useLayoutEffect, us
 import { flushSync } from 'react-dom'
 import { Link, useSearchParams } from 'react-router-dom'
 
-import { boardMotion, CatalogGrid, tileName } from '@/app/board/catalog'
+import { CatalogGrid } from '@/app/board/catalog'
 import type { ThreadCard } from '@/contracts/model'
 import { ICON_BUTTON } from '@/shared-components/live/Collapsible'
 import { focusOnOpen, SHEET_CLOSE, SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet'
@@ -94,8 +94,7 @@ function ThreadRow({
   active,
   variant,
   now,
-  onPick,
-  shift
+  onPick
 }: {
   board: string
   card: ThreadCard
@@ -103,7 +102,6 @@ function ThreadRow({
   variant: ListVariant
   now: number
   onPick?: () => void
-  shift?: boolean
 }) {
   const [params] = useSearchParams()
   const list = params.get('list')
@@ -114,7 +112,6 @@ function ThreadRow({
     </span>
   )
   const title = (className: string) => <RowTitle text={card.subject} className={className} />
-  const tile = shift ? { viewTransitionName: tileName(card.slug) } : undefined
   const link = (className: string, body: ReactNode) => (
     <Link
       to={`/board/${board}/${card.slug}${keep}`}
@@ -127,7 +124,7 @@ function ThreadRow({
   )
   if (variant === 'e') {
     return (
-      <li style={tile}>
+      <li>
         {link(
           cn(
             'flex min-w-0 flex-col overflow-hidden rounded-card border outline-none focus-visible:border-primaryBlue',
@@ -158,7 +155,7 @@ function ThreadRow({
   }
   if (variant === 'f') {
     return (
-      <li style={tile}>
+      <li>
         {link(
           cn(
             'flex min-w-0 flex-col gap-1 rounded-card border p-0.5 outline-none focus-visible:border-primaryBlue',
@@ -193,7 +190,7 @@ function ThreadRow({
   }
   if (variant === 'b') {
     return (
-      <li style={tile}>
+      <li>
         {link(
           cn(
             'flex h-6 min-w-0 items-center gap-1.5 rounded-control border px-1 outline-none focus-visible:border-primaryBlue',
@@ -212,7 +209,7 @@ function ThreadRow({
   }
   if (variant === 'c') {
     return (
-      <li style={tile}>
+      <li>
         {link(
           cn(
             'flex min-w-0 flex-col gap-0.5 rounded-control border-l-2 px-1.5 py-1 outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue',
@@ -228,7 +225,7 @@ function ThreadRow({
   }
   if (variant === 'd') {
     return (
-      <li style={tile} className="border-b border-primaryStroke last:border-b-0">
+      <li className="border-b border-primaryStroke last:border-b-0">
         {link(
           cn(
             'flex min-w-0 items-baseline gap-1 rounded-control px-1 py-1 outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue',
@@ -244,7 +241,7 @@ function ThreadRow({
     )
   }
   return (
-    <li style={tile}>
+    <li>
       {link(
         cn(
           'flex min-w-0 items-start gap-2 rounded-control border px-1.5 py-1 outline-none focus-visible:border-primaryBlue',
@@ -265,8 +262,7 @@ function ThreadSidebarList({
   currentSlug,
   variant,
   cols,
-  onPick,
-  shift
+  onPick
 }: {
   board: string
   active: ThreadCard[]
@@ -274,7 +270,6 @@ function ThreadSidebarList({
   variant: ListVariant
   cols: 2 | 3
   onPick?: () => void
-  shift?: boolean
 }) {
   const [now] = useState(() => Date.now())
   return (
@@ -289,7 +284,7 @@ function ThreadSidebarList({
         )}
       >
         {active.map((card) => (
-          <ThreadRow key={card.slug} board={board} card={card} active={card.slug === currentSlug} variant={variant} now={now} onPick={onPick} shift={shift} />
+          <ThreadRow key={card.slug} board={board} card={card} active={card.slug === currentSlug} variant={variant} now={now} onPick={onPick} />
         ))}
       </ul>
     </div>
@@ -383,7 +378,7 @@ export function ThreadSidebar({
   color,
   accent,
   catalog = false,
-  named
+  animate = false
 }: {
   board: string
   active: ThreadCard[]
@@ -391,7 +386,7 @@ export function ThreadSidebar({
   color?: string
   accent?: [number, number, number]
   catalog?: boolean
-  named?: boolean
+  animate?: boolean
 }) {
   const [width, setWidth] = useState(storedListWidth)
   const [dragging, setDragging] = useState(false)
@@ -518,7 +513,6 @@ export function ThreadSidebar({
     },
     []
   )
-  const shift = named ?? boardMotion()
   return (
     <div
       ref={asideRef}
@@ -526,7 +520,8 @@ export function ThreadSidebar({
       style={{ width: catalog ? '100%' : width }}
       className={cn(
         'min-h-0 min-w-0',
-        catalog ? 'flex h-full w-full flex-1 flex-col' : 'relative h-full min-w-0 shrink-0 self-start max-lg:hidden'
+        catalog ? 'flex h-full w-full flex-1 flex-col' : 'relative h-full min-w-0 shrink-0 self-start max-lg:hidden',
+        animate && 'transition-[width] duration-[220ms] ease-out motion-reduce:transition-none'
       )}
     >
     <aside
@@ -550,9 +545,9 @@ export function ThreadSidebar({
         className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
         {catalog && accent ? (
-          <CatalogGrid id="board-catalog" cards={active} accent={accent} shift={shift} />
+          <CatalogGrid id="board-catalog" cards={active} accent={accent} />
         ) : (
-          <ThreadSidebarList board={board} active={active} currentSlug={currentSlug} variant={laid.variant} cols={laid.cols} shift={shift} />
+          <ThreadSidebarList board={board} active={active} currentSlug={currentSlug} variant={laid.variant} cols={laid.cols} />
         )}
       </nav>
     </aside>
