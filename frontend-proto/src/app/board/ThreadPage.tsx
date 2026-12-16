@@ -5,6 +5,7 @@ import { Navigate, useParams } from 'react-router-dom'
 
 import { ReplyComposer, type ReplyTarget } from '@/app/board/compose'
 import { kept, useFilters } from '@/app/board/prefs'
+import { backlinkCount, PostText } from '@/app/board/quotes'
 import { useBoardVersion } from '@/app/board/store'
 import { ThreadListSheet, ThreadSidebar } from '@/app/board/ThreadSidebar'
 import { getThread } from '@/contracts/get-thread'
@@ -26,7 +27,6 @@ import { clock, LineActions, ReplyQuote, stamp } from '@/shared-components/ChatL
 import { ACTIONS_HIDDEN, ACTIONS_SHOWN, useLongPress } from '@/shared-components/ChatLineParts'
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog'
 import { Face } from '@/shared-components/Face'
-import { LinkedText } from '@/shared-components/LinkedText'
 import { MediaBox } from '@/shared-components/MediaBox'
 import { OpenMediaContext, useOpenMedia } from '@/shared-components/media-context'
 import { MediaView } from '@/shared-components/MediaView'
@@ -139,7 +139,9 @@ function PostLine({
   total,
   onReply,
   onReport,
-  onJump
+  onJump,
+  known,
+  replies
 }: {
   post: Post
   me: string | null
@@ -149,6 +151,8 @@ function PostLine({
   onReply: (post: Post) => void
   onReport: (id: number) => void
   onJump: (id: number) => void
+  known: ReadonlyMap<number, Post>
+  replies: number
 }) {
   const press = useLongPress<HTMLElement>()
   const account = post.account
@@ -205,6 +209,8 @@ function PostLine({
                 {clock(post.at)}
               </time>
             </Tooltip>
+            <span className="shrink-0 font-code text-xs text-textTertiary">No.{post.id}</span>
+            {replies > 0 && <span className="shrink-0 font-code text-xs text-textTertiary">{`>>${replies} replies`}</span>}
           </div>
           {quote && (
             <div className="mt-2 max-w-[65ch]">
@@ -213,11 +219,7 @@ function PostLine({
           )}
           {post.text && (
             <div className="mt-1 flex max-w-[65ch] flex-col gap-[0.5lh] text-[15px] leading-relaxed text-textPrimary">
-              {post.text.split(/\n\n+/).map((para, i) => (
-                <p key={i} className="whitespace-pre-wrap">
-                  <LinkedText text={para} />
-                </p>
-              ))}
+              <PostText text={post.text} known={known} onJump={onJump} />
             </div>
           )}
           {post.images.length > 0 && (
@@ -344,6 +346,8 @@ export function ThreadPage() {
                     }
                     onReport={setReport}
                     onJump={jump}
+                    known={byId}
+                    replies={backlinkCount(thread.posts, post.id)}
                   />
                 )
               })}

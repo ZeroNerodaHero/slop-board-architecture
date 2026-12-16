@@ -500,6 +500,21 @@ function threadsFromSeed(now: number): Thread[] | null {
       const full: PostImage = { src: item.src, alt: '', w: item.w, h: item.h }
       thumbBySrc.set(full.src, { src: item.thumb || item.src, alt: '', w: item.tw || item.w, h: item.th || item.h })
       const at = now - (i + 1) * 3 * 60_000
+      const quote: Post | null =
+        i === 0 && !archived
+          ? {
+              id: id + 1,
+              board,
+              slug,
+              anon: freshSeed(id + 1),
+              account: null,
+              text: `>>${id}\n>same here`,
+              images: [],
+              voice: null,
+              replyTo: id,
+              at: at + 60_000
+            }
+          : null
       out.push({
         id: slug,
         board,
@@ -527,7 +542,8 @@ function threadsFromSeed(now: number): Thread[] | null {
             voice: null,
             replyTo: null,
             at
-          }
+          },
+          ...(quote ? [quote] : [])
         ]
       })
     })

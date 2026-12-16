@@ -97,7 +97,8 @@ test('replies use the group composer and the group reply bar', () => {
   assert.match(thread, /cursor-pointer overflow-hidden rounded-card border border-transparent hover:border-primaryStroke/)
   assert.doesNotMatch(thread, /pointer-events-auto/)
   assert.match(thread, /report post/)
-  assert.doesNotMatch(thread, />>/)
+  assert.match(thread, /PostText/)
+  assert.match(thread, /No\.\{post\.id\}/)
   assert.doesNotMatch(compose, /aria-label="replace"|replace image/)
 })
 
