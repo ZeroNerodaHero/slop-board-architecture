@@ -330,9 +330,6 @@ export function ThreadPage() {
             banner={banner}
             subject={
               <>
-                <span aria-hidden className="shrink-0 text-[1.75rem] font-semibold leading-none text-textTertiary">
-                  /
-                </span>
                 <span className="hidden min-w-0 truncate text-[1.75rem] font-semibold leading-none lg:block">{thread.subject}</span>
                 <button
                   type="button"
