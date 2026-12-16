@@ -447,6 +447,10 @@ export function ThreadSidebar({
   const anchor = useRef<number | null>(null)
   const lock = useRef(false)
   const drag = useRef<{ id: number; now: number; stop: () => void } | null>(null)
+  const sepRef = useRef<HTMLDivElement>(null)
+  const frame = useRef(0)
+  const painted = useRef(width)
+  const holdAt = useRef<(w: number) => void>(() => {})
   const manual = useManualVariant()
   const [band] = useMeasuredBand(asideRef, width)
   const laid = layoutOf(manual, band)
@@ -455,12 +459,12 @@ export function ThreadSidebar({
   const holdKey = `${laid.variant}-${laid.cols}-${width}`
   const held = useRef(holdKey)
   const threadHeld = useRef(currentSlug)
-  useLayoutEffect(() => {
+  const hold = (key: string) => {
     const nav = navRef.current
     if (!nav || nav.clientHeight < 1) return
     const row = nav.querySelector('[aria-current="page"]')
     if (!(row instanceof HTMLElement)) return
-    const layoutChanged = held.current !== holdKey
+    const layoutChanged = held.current !== key
     const sameThread = threadHeld.current === currentSlug
     if (layoutChanged && sameThread && anchor.current != null) {
       const pane = nav.getBoundingClientRect()
@@ -486,9 +490,13 @@ export function ThreadSidebar({
     } else {
       anchor.current = row.getBoundingClientRect().top - nav.getBoundingClientRect().top
     }
-    held.current = holdKey
+    held.current = key
     threadHeld.current = currentSlug
-  }, [holdKey, currentSlug, active.length])
+  }
+  useLayoutEffect(() => hold(holdKey), [holdKey, currentSlug, active.length])
+  useLayoutEffect(() => {
+    holdAt.current = (w: number) => hold(`${laid.variant}-${laid.cols}-${w}`)
+  })
   useLayoutEffect(() => {
     const nav = navRef.current
     const opened = !catalog && wasCatalog.current
@@ -543,11 +551,22 @@ export function ThreadSidebar({
     if (!nav || !(row instanceof HTMLElement)) return
     anchor.current = row.getBoundingClientRect().top - nav.getBoundingClientRect().top
   }
+  const paint = (w: number) => {
+    const el = asideRef.current
+    if (!el || w === painted.current) return
+    painted.current = w
+    el.style.width = `${w}px`
+    sepRef.current?.setAttribute('aria-valuenow', String(w))
+    holdAt.current(w)
+  }
   const finish = () => {
     const d = drag.current
     if (!d) return
     drag.current = null
     d.stop()
+    window.cancelAnimationFrame(frame.current)
+    frame.current = 0
+    paint(fitListWidth(d.now))
     document.body.style.removeProperty('user-select')
     document.body.style.removeProperty('cursor')
     setDragging(false)
@@ -558,6 +577,7 @@ export function ThreadSidebar({
   useLayoutEffect(
     () => () => {
       const d = drag.current
+      window.cancelAnimationFrame(frame.current)
       if (!d) return
       drag.current = null
       d.stop()
@@ -624,6 +644,7 @@ export function ThreadSidebar({
     </aside>
     {!catalog && (
       <div
+        ref={sepRef}
         role="separator"
         aria-orientation="vertical"
         aria-label="resize"
@@ -641,7 +662,12 @@ export function ThreadSidebar({
             const d = drag.current
             if (!d || ev.pointerId !== pointerId) return
             d.now = fitListWidth(originW + (ev.clientX - originX))
-            setWidth(d.now)
+            if (frame.current) return
+            frame.current = window.requestAnimationFrame(() => {
+              frame.current = 0
+              const live = drag.current
+              if (live) paint(live.now)
+            })
           }
           const up = (ev: globalThis.PointerEvent) => {
             if (ev.pointerId !== pointerId) return
@@ -653,6 +679,7 @@ export function ThreadSidebar({
             window.removeEventListener('pointercancel', up, true)
           }
           drag.current = { id: pointerId, now: originW, stop }
+          painted.current = originW
           document.body.style.userSelect = 'none'
           document.body.style.cursor = 'col-resize'
           setDragging(true)
