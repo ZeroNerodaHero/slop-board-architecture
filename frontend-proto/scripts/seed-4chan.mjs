@@ -58,10 +58,20 @@ function plain(html) {
 
 function subjectOf(sub, com) {
   const text = plain(sub).replace(/\s+/g, ' ').trim()
-  const stripped = text.replace(/^\/[a-z0-9]+\/\s*(?:[-–—:]\s*)?/i, '').trim()
+  let stripped = text
+  let prev = ''
+  while (stripped && stripped !== prev) {
+    prev = stripped
+    stripped = stripped.replace(/^\/[a-z0-9]+\/\s*(?:[-–—:]\s*)?/i, '').trim()
+  }
   if (stripped) return stripped.slice(0, 120)
-  const line = plain(com).split('\n').map((item) => item.trim()).find(Boolean) ?? ''
-  return line.replace(/^\/[a-z0-9]+\/\s*(?:[-–—:]\s*)?/i, '').trim().slice(0, 120) || 'thread'
+  let line = plain(com).split('\n').map((item) => item.trim()).find(Boolean) ?? ''
+  let prevLine = ''
+  while (line && line !== prevLine) {
+    prevLine = line
+    line = line.replace(/^\/[a-z0-9]+\/\s*(?:[-–—:]\s*)?/i, '').trim()
+  }
+  return line.slice(0, 120) || 'thread'
 }
 
 function slugOf(sub) {
