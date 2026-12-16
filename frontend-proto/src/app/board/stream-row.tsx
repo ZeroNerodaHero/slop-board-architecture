@@ -13,7 +13,8 @@ export function StreamRow({
   subject,
   body,
   thumb,
-  replies
+  replies,
+  color
 }: {
   href: string
   at: number
@@ -22,6 +23,7 @@ export function StreamRow({
   body: string
   thumb: { src: string; w?: number; h?: number } | null
   replies: number
+  color?: string
 }) {
   return (
     <li className="border-b border-primaryStroke last:border-b-0">
@@ -29,7 +31,9 @@ export function StreamRow({
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="flex min-w-0 items-center gap-1.5">
             <span aria-hidden className="h-5 w-5 shrink-0 rounded-avatar bg-primaryBlue" />
-            <span className="min-w-0 flex-1 truncate text-base font-semibold leading-snug text-textPrimary">{subject}</span>
+            <span className="min-w-0 flex-1 truncate text-base font-semibold leading-snug" style={{ color: color ?? 'var(--text-primary)' }}>
+              {subject}
+            </span>
           </span>
           {body && <span className="mt-1 line-clamp-2 text-sm leading-6 text-textSecondary">{body.replace(/\s+/g, ' ')}</span>}
           <span className="mt-auto flex items-center justify-end gap-2 self-end pt-1 text-xs text-textTertiary">

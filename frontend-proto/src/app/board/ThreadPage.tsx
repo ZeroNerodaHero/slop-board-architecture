@@ -9,6 +9,7 @@ import { backlinkCount, PostText } from '@/app/board/quotes'
 import { useBoardVersion } from '@/app/board/store'
 import { ThreadListSheet, ThreadSidebar } from '@/app/board/ThreadSidebar'
 import { getThread } from '@/contracts/get-thread'
+import { BOARDS } from '@/contracts/model'
 import { getThreads } from '@/contracts/get-threads'
 import type { Post, PostAccount } from '@/contracts/model'
 import { faceHash } from '@/infra/generated-face'
@@ -329,7 +330,12 @@ export function ThreadPage() {
     >
       <OpenMediaContext.Provider value={openMedia}>
         <div className="flex h-full min-h-0 items-stretch gap-6 max-md:h-[calc(100dvh-var(--page-top,5.5rem))]">
-          <ThreadSidebar board={board} active={active} currentSlug={slug} />
+          <ThreadSidebar
+            board={board}
+            active={active}
+            currentSlug={slug}
+            color={`rgb(${(BOARDS.find((item) => item.slug === board)?.accent ?? [79, 139, 255]).join(' ')})`}
+          />
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
             <div id="thread" data-style={shape} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-1 text-sm">
               {thread.posts.map((post, index) => {

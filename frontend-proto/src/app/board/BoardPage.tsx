@@ -125,6 +125,7 @@ export function BoardPage() {
                 body={card.excerpt}
                 thumb={card.thumb ? { src: card.thumb, w: card.thumbW, h: card.thumbH } : null}
                 replies={card.replies}
+                color={`rgb(${board.accent.join(' ')})`}
               />
             ))}
           </ul>

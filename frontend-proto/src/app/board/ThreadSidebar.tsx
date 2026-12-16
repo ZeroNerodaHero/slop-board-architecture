@@ -54,7 +54,7 @@ function ThreadSidebarList({
   )
 }
 
-function Head({ board, count }: { board: string; count: number }) {
+function Head({ board, count, color }: { board: string; count: number; color?: string }) {
   return (
     <div className="flex h-4 shrink-0 items-center gap-1 px-2 text-xs font-semibold uppercase tracking-wider text-textTertiary">
       <Link
@@ -62,7 +62,9 @@ function Head({ board, count }: { board: string; count: number }) {
         className="flex min-w-0 flex-1 items-center gap-0.5 rounded-control border border-transparent outline-none hover:text-textPrimary focus-visible:border-primaryBlue"
       >
         <RiArrowLeftSLine aria-hidden size={14} />
-        <span className="truncate">/{board}/ {count}</span>
+        <span className="truncate" style={color ? { color } : undefined}>
+          /{board}/ {count}
+        </span>
       </Link>
     </div>
   )
@@ -71,11 +73,13 @@ function Head({ board, count }: { board: string; count: number }) {
 export function ThreadSidebar({
   board,
   active,
-  currentSlug
+  currentSlug,
+  color
 }: {
   board: string
   active: ThreadCard[]
   currentSlug: string
+  color?: string
 }) {
   return (
     <aside
@@ -83,7 +87,7 @@ export function ThreadSidebar({
       aria-label={`/${board}/ threads`}
       className="sticky top-[var(--page-top,5.5rem)] hidden max-h-[calc(100dvh-var(--page-top,5.5rem)-1.5rem)] shrink-0 flex-col self-start overflow-hidden rounded-panel border border-primaryStroke bg-backgroundSecondary pt-2 lg:flex lg:w-[176px] xl:w-[220px]"
     >
-      <Head board={board} count={active.length} />
+      <Head board={board} count={active.length} color={color} />
       <nav aria-label="threads" className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1">
         <ThreadSidebarList board={board} active={active} currentSlug={currentSlug} />
       </nav>
