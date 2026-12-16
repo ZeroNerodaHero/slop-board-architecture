@@ -33,20 +33,20 @@ interface SeedManifest {
 
 type Pool = 'g' | 'o'
 
-const HAND_BANNERS: Record<Pool, string[]> = {
+const HAND_BANNERS: Record<Pool, { file: string; pos: string }[]> = {
   g: [
-    '1797191895800565.jpg',
-    '1795795565899910.jpg',
-    '1797077944441013.jpg',
-    '1796743823950275.jpg',
-    '1797376010065118.jpg'
+    { file: '1795646713642410.jpg', pos: 'center 28%' },
+    { file: '1796743823950275.jpg', pos: 'center 45%' },
+    { file: '1795795565899910.jpg', pos: 'center 72%' },
+    { file: '1797191895800565.jpg', pos: 'center 98%' },
+    { file: '1797382894365052.jpg', pos: 'center 45%' }
   ],
   o: [
-    '1797377210418593.jpg',
-    '1797189418796723.jpg',
-    '1796825904608434.jpg',
-    '1795119062600771.jpg',
-    '1797283916755789.jpg'
+    { file: '1797377210418593.jpg', pos: 'center 55%' },
+    { file: '1797189418796723.jpg', pos: 'center' },
+    { file: '1796825904608434.jpg', pos: 'center 55%' },
+    { file: '1795119062600771.jpg', pos: 'center' },
+    { file: '1797283916755789.jpg', pos: 'center' }
   ]
 }
 
@@ -102,11 +102,11 @@ export function shotThumb(board: string, n: number, fallback: PostImage): PostIm
   return { src: shot.thumb || shot.src, alt: '', w: shot.tw || shot.w, h: shot.th || shot.h }
 }
 
-export function bannersOf(board: string, fallback: PostImage[]): PostImage[] {
+export function bannersOf(board: string, fallback: PostImage[]): (PostImage & { pos: string })[] {
   const key = POOL[board] ?? 'g'
-  const picked = HAND_BANNERS[key].map((file) => ({ src: `/seed/4chan/${key}/${file}`, alt: '', w: 1200, h: 400 }))
+  const picked = HAND_BANNERS[key].map((item) => ({ src: `/seed/4chan/${key}/${item.file}`, alt: '', w: 1200, h: 400, pos: item.pos }))
   if (manifest && (manifest[key]?.length ?? 0) > 0) return picked
-  return fallback
+  return fallback.map((item) => ({ ...item, pos: 'center' }))
 }
 
 export function loadSeed(): void {

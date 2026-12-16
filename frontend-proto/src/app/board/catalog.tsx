@@ -96,7 +96,9 @@ export function BoardHead({
   return (
     <section className={cn(TOP_VIEW, 'mb-6')}>
       <div className="h-36 overflow-hidden rounded-card bg-backgroundTertiary">
-        {chosen && <img src={chosen.src} alt="" width={chosen.w} height={chosen.h} className="h-full w-full object-cover" />}
+        {chosen && (
+          <img src={chosen.src} alt="" width={chosen.w} height={chosen.h} className="h-full w-full object-cover" style={{ objectPosition: chosen.pos }} />
+        )}
       </div>
       <div className="mt-3 flex flex-wrap items-end justify-between gap-3">
         <div className="min-w-0">
