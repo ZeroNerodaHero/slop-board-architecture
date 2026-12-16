@@ -239,6 +239,19 @@ const LinkPage = lazy(() => import('@/app/link/LinkPage').then((m) => ({ default
 const AboutMePage = lazy(() => import('@/app/about-me/AboutMePage').then((m) => ({ default: m.AboutMePage })));
 const FleetPage = lazy(() => import('@/app/fleet/FleetPage').then((m) => ({ default: m.FleetPage })));
 
+function BoardRoute() {
+  const mobile = useIsMobile();
+  useEffect(() => {
+    if (mobile) return;
+    const root = document.documentElement;
+    root.style.scrollSnapType = 'y mandatory';
+    return () => {
+      root.style.scrollSnapType = '';
+    };
+  }, [mobile]);
+  return <BoardPage />;
+}
+
 function ServerRoute() {
   const { server, channel } = useParams<{ server: string; channel?: string }>();
   const { search, hash } = useLocation();
@@ -288,7 +301,8 @@ export const router = createBrowserRouter([
     errorElement: <CrashPage />,
     children: [
       { path: '/', element: <HomePage /> },
-      { path: '/board/:board', element: <BoardPage /> },
+      { path: '/board/:board/archive', element: <BoardRoute /> },
+      { path: '/board/:board', element: <BoardRoute /> },
       { path: '/board/:board/:slug', element: <ThreadPage /> },
       { path: '/active', element: <ActivePage /> },
       { path: '/groups', element: <ExplorePage /> },

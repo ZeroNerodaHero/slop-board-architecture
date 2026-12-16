@@ -9,12 +9,48 @@ export interface SeedShot {
   th: number
 }
 
+export interface SeedPost {
+  no: number
+  sub: string
+  com: string
+  replies: number
+  images: number
+  sticky: boolean
+  slug: string
+  src: string
+  thumb: string
+  w: number
+  h: number
+  tw: number
+  th: number
+}
+
 interface SeedManifest {
   g: SeedShot[]
   o: SeedShot[]
+  threads?: { g?: SeedPost[]; o?: SeedPost[] }
 }
 
-const POOL: Record<string, keyof SeedManifest> = {
+type Pool = 'g' | 'o'
+
+const HAND_BANNERS: Record<Pool, string[]> = {
+  g: [
+    '1797191895800565.jpg',
+    '1795795565899910.jpg',
+    '1797077944441013.jpg',
+    '1796743823950275.jpg',
+    '1797376010065118.jpg'
+  ],
+  o: [
+    '1797377210418593.jpg',
+    '1797189418796723.jpg',
+    '1796825904608434.jpg',
+    '1795119062600771.jpg',
+    '1797283916755789.jpg'
+  ]
+}
+
+const POOL: Record<string, Pool> = {
   tech: 'g',
   meta: 'g',
   games: 'g',
@@ -42,6 +78,11 @@ export function subscribeSeed(fn: () => void): () => void {
   return () => listeners.delete(fn)
 }
 
+export function postsOf(board: string): SeedPost[] {
+  const key = POOL[board] ?? 'g'
+  return manifest?.threads?.[key] ?? []
+}
+
 export function shotsOf(board: string): SeedShot[] {
   const key = POOL[board] ?? 'g'
   return manifest?.[key] ?? []
@@ -62,11 +103,10 @@ export function shotThumb(board: string, n: number, fallback: PostImage): PostIm
 }
 
 export function bannersOf(board: string, fallback: PostImage[]): PostImage[] {
-  const shots = shotsOf(board)
-  const wide = shots.filter((shot) => shot.w >= shot.h * 1.4)
-  const list = (wide.length >= 2 ? wide : shots).slice(0, 6)
-  if (list.length === 0) return fallback
-  return list.map((shot) => ({ src: shot.src, alt: '', w: shot.w, h: shot.h }))
+  const key = POOL[board] ?? 'g'
+  const picked = HAND_BANNERS[key].map((file) => ({ src: `/seed/4chan/${key}/${file}`, alt: '', w: 1200, h: 400 }))
+  if (manifest && (manifest[key]?.length ?? 0) > 0) return picked
+  return fallback
 }
 
 export function loadSeed(): void {

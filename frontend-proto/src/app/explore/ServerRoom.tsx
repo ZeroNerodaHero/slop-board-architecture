@@ -125,6 +125,7 @@ import { roomMembersOpenAtom } from '@/infra/atoms/settings-atoms';
 import { findMembers, type MemberOrder, orderOf } from '@/infra/member-list';
 import { usePinnedPage } from '@/infra/keyboard';
 import { PHONE_SHELL, useIsMobile } from '@/infra/mobile';
+import { SECTION_SNAP, TOP_VIEW } from '@/infra/page-snap';
 import { cleanName, isValidName } from '@/infra/names';
 import { GROUP_BANNER, GROUP_ICON } from '@/infra/picture';
 import { previewStreamsAtom, setHomePreviews } from '@/infra/preview';
@@ -200,7 +201,7 @@ const RESERVED = new Set(['before', 'search', 'by', 'around']);
 
 const ABOUT_CAP = 200;
 
-const ROOM_GRID = 'grid max-md:snap-start lg:snap-start items-start gap-2 py-[7px] -mb-10 max-md:mb-0 max-md:gap-0 max-md:py-0';
+const ROOM_GRID = `grid ${SECTION_SNAP} items-start gap-2 py-[7px] -mb-10 max-md:mb-0 max-md:gap-0 max-md:py-0`;
 const roomColumns = (membersOpen: boolean) =>
   membersOpen
     ? 'lg:grid-cols-[176px_minmax(0,1fr)_224px] xl:grid-cols-[220px_minmax(0,1fr)_224px]'
@@ -214,8 +215,6 @@ const ROOM_CHAT_MOBILE =
 const STACKED_SNAP = 'md:max-lg:snap-start md:max-lg:snap-always md:max-lg:scroll-mt-[7px]';
 const ROSTER_HEIGHT =
   'max-h-[calc(100dvh-var(--title-row,4rem)-var(--banner-h,0px)-14px)] lg:h-[calc(100dvh-var(--title-row,4rem)-var(--banner-h,0px)-14px)] lg:min-h-[420px]';
-
-const TOP_VIEW = 'snap-start scroll-mt-6';
 
 const ICON_BUTTON =
   'flex h-7 w-7 max-md:h-11 max-md:w-11 shrink-0 items-center justify-center rounded-control border border-transparent focus-visible:border-primaryBlue focus-visible:outline-none disabled:cursor-default disabled:opacity-40';

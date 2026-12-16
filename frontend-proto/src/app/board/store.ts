@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react'
 
 import { makeThreadSlug } from '@/app/board/slug'
-import { shotImage, shotThumb, subscribeSeed } from '@/app/board/seed-images'
+import { postsOf, shotImage, shotThumb, subscribeSeed } from '@/app/board/seed-images'
 import { BOARDS, type FeedItem, type Post, type PostAccount, type PostImage, type PostVoice, type Thread, type ThreadCard } from '@/contracts/model'
 import type { GroupBadge } from '@/infra/api'
 
@@ -427,8 +427,8 @@ export const boardStore = {
         board: thread.board,
         subject: thread.subject,
         bumpedAt: thread.bumpedAt,
-        replies: Math.max(0, thread.posts.length - 1),
-        images: thread.posts.reduce((sum, post) => sum + post.images.length, 0),
+        replies: thread.listedReplies ?? Math.max(0, thread.posts.length - 1),
+        images: thread.listedImages ?? thread.posts.reduce((sum, post) => sum + post.images.length, 0),
         archived: thread.archived,
         closed: thread.closed,
         sunk: thread.sunk,
@@ -488,8 +488,57 @@ export const boardStore = {
   }
 }
 
+function threadsFromSeed(now: number): Thread[] | null {
+  if (postsOf('tech').length < 8 && postsOf('auto').length < 8) return null
+  const names = ['tech', 'meta', 'games', 'anime', 'music', 'soc', 'auto', 'random']
+  const out: Thread[] = []
+  names.forEach((board, bi) => {
+    postsOf(board).forEach((item, i) => {
+      const archived = i >= 30
+      const id = item.no + (bi + 1) * 1_000_000_000
+      const slug = `${item.slug}-${item.no}`.replace(/[^a-z0-9-]+/g, '-').replace(/^-|-$/g, '').slice(0, 72)
+      const full: PostImage = { src: item.src, alt: '', w: item.w, h: item.h }
+      thumbBySrc.set(full.src, { src: item.thumb || item.src, alt: '', w: item.tw || item.w, h: item.th || item.h })
+      const at = now - (i + 1) * 3 * 60_000
+      out.push({
+        id: slug,
+        board,
+        slug,
+        subject: item.sub || 'thread',
+        createdAt: at,
+        bumpedAt: at,
+        archived,
+        closed: archived,
+        sunk: false,
+        sticky: item.sticky && !archived,
+        listedReplies: item.replies,
+        listedImages: item.images,
+        continuesFrom: null,
+        continuedIn: [],
+        posts: [
+          {
+            id,
+            board,
+            slug,
+            anon: freshSeed(id),
+            account: null,
+            text: item.com,
+            images: item.src ? [full] : [],
+            voice: null,
+            replyTo: null,
+            at
+          }
+        ]
+      })
+    })
+  })
+  return out.length ? out : null
+}
+
 subscribeSeed(() => {
-  retint()
+  const made = threadsFromSeed(Date.now())
+  if (made) threads = made
+  else retint()
   commit()
 })
 

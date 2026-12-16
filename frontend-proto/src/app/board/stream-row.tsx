@@ -1,11 +1,10 @@
 import { RiChat3Line } from '@remixicon/react'
 import { Link } from 'react-router-dom'
 
-import { Tooltip } from '@/shared-components/Tooltip'
 import { ago } from '@/utils/since'
 
 const ROW =
-  'flex min-w-0 flex-1 gap-3 rounded-card border border-transparent px-2 py-3 outline-none hover:border-primaryStroke focus-visible:border-primaryBlue'
+  'flex min-w-0 flex-1 items-stretch gap-3 rounded-card border border-transparent px-2 py-3 outline-none hover:border-primaryStroke focus-visible:border-primaryBlue'
 
 export function StreamRow({
   href,
@@ -14,8 +13,7 @@ export function StreamRow({
   subject,
   body,
   thumb,
-  replies,
-  note
+  replies
 }: {
   href: string
   at: number
@@ -24,30 +22,28 @@ export function StreamRow({
   body: string
   thumb: { src: string; w?: number; h?: number } | null
   replies: number
-  note?: string
 }) {
   return (
     <li className="border-b border-primaryStroke last:border-b-0">
       <Link to={href} className={ROW}>
-        <span className="min-w-0 flex-1">
-          <span className="flex items-center gap-1.5 text-xs text-textTertiary">
-            <span aria-hidden className="h-4 w-4 shrink-0 rounded-control bg-primaryBlue" />
-            <Tooltip content={new Date(at).toLocaleString()}>
-              <time dateTime={new Date(at).toISOString()} className="tabular-nums">
-                {ago(new Date(at).toISOString(), now)}
-              </time>
-            </Tooltip>
-            {note && <span>{note}</span>}
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="flex min-w-0 items-center gap-1.5">
+            <span aria-hidden className="h-5 w-5 shrink-0 rounded-avatar bg-primaryBlue" />
+            <span className="min-w-0 flex-1 truncate text-base font-semibold leading-snug text-textPrimary">{subject}</span>
           </span>
-          <span className="mt-1 block text-base font-semibold leading-snug text-textPrimary">{subject}</span>
           {body && <span className="mt-1 line-clamp-2 text-sm leading-6 text-textSecondary">{body.replace(/\s+/g, ' ')}</span>}
-          <span className="mt-2 inline-flex items-center gap-1 text-xs tabular-nums text-textTertiary" role="img" aria-label={`${replies} replies`}>
-            <RiChat3Line aria-hidden size={12} />
-            {replies}
+          <span className="mt-auto flex items-center justify-end gap-2 self-end pt-1 text-xs text-textTertiary">
+            <span className="inline-flex items-center gap-1 tabular-nums" role="img" aria-label={`${replies} replies`}>
+              <RiChat3Line aria-hidden size={12} />
+              {replies}
+            </span>
+            <time dateTime={new Date(at).toISOString()} className="tabular-nums">
+              {ago(new Date(at).toISOString(), now)}
+            </time>
           </span>
         </span>
         {thumb && (
-          <span className="h-16 w-16 shrink-0 overflow-hidden rounded-card border border-primaryStroke bg-background">
+          <span className="h-16 w-16 shrink-0 self-end overflow-hidden rounded-card border border-primaryStroke bg-background">
             <img src={thumb.src} alt="" width={thumb.w} height={thumb.h} className="h-full w-full object-cover" />
           </span>
         )}

@@ -1,16 +1,17 @@
 import { useState } from 'react'
-import { Navigate, useParams } from 'react-router-dom'
+import { Link, Navigate, useMatch, useParams } from 'react-router-dom'
 
-import { BoardHead, CatalogGrid } from '@/app/board/catalog'
+import { boardSnapClass, BoardHead, CatalogGrid } from '@/app/board/catalog'
 import { useNow } from '@/app/board/clock'
 import { NewThreadDialog } from '@/app/board/compose'
 import { readPostImage } from '@/app/board/image'
-import { BoardMenu, kept, useFilters } from '@/app/board/prefs'
+import { HideWordsButton, kept, useFilters } from '@/app/board/prefs'
 import { boardStore, useBoardVersion } from '@/app/board/store'
 import { StreamRow } from '@/app/board/stream-row'
 import { getThreads } from '@/contracts/get-threads'
 import { BOARDS } from '@/contracts/model'
 import { imageFiles } from '@/infra/file-drop'
+import { useIsMobile } from '@/infra/mobile'
 import { Button } from '@/shared-components/Button'
 import { useFileDrop } from '@/shared-components/FileDrop'
 import { PageFrame } from '@/shared-components/PageFrame'
@@ -35,6 +36,8 @@ function readView(): BoardView {
 
 export function BoardPage() {
   const { board: slug = '' } = useParams()
+  const archivedPage = !!useMatch('/board/:board/archive')
+  const mobile = useIsMobile()
   const board = BOARDS.find((item) => item.slug === slug)
   useBoardVersion()
   const now = useNow()
@@ -62,6 +65,8 @@ export function BoardPage() {
   const lists = getThreads(slug)
   const active = lists.active.filter((card) => kept(filters, slug, `${card.subject} ${card.excerpt}`))
   const archived = lists.archived.filter((card) => kept(filters, slug, card.subject))
+  const shown = archivedPage ? archived : active
+  const postCount = shown.reduce((sum, card) => sum + card.replies + 1, 0)
   const pick = (next: BoardView) => {
     setView(next)
     try {
@@ -72,10 +77,16 @@ export function BoardPage() {
   }
 
   return (
-    <PageFrame wide shell title={`/${board.title}/`} titleId="board-title" aside={<BoardMenu />}>
+    <PageFrame wide shell noGoLive title={`/${board.title}/`} titleId="board-title">
       <div className="relative" {...drop.handlers}>
-        <BoardHead board={board} fallback={boardStore.fallbackPics()} />
-        <div className="mb-3 flex items-center gap-2">
+        {!mobile && (
+          <BoardHead board={board} fallback={boardStore.fallbackPics()} threads={shown.length} posts={postCount} archived={archivedPage} />
+        )}
+        <div data-landing="room" className={boardSnapClass()}>
+        <div className="mb-2 flex items-center gap-2">
+          <span className="mr-1 shrink-0 text-sm font-semibold" style={{ color: `rgb(${board.accent.join(' ')})` }}>
+            /{board.title}/
+          </span>
           <Button
             id="board-new-thread"
             size="sm"
@@ -91,13 +102,20 @@ export function BoardPage() {
           >
             {drop.over ? 'drop image' : 'new thread'}
           </Button>
-          <Segmented id="board-view" label="view" options={VIEWS} value={view} onChange={pick} />
+          {!archivedPage && <Segmented id="board-view" label="view" options={VIEWS} value={view} onChange={pick} />}
+          {mobile && !archivedPage && (
+            <Link
+              to={`/board/${board.slug}/archive`}
+              className="inline-flex h-7 items-center rounded-control border border-primaryStroke bg-backgroundSecondary px-2.5 text-xs font-semibold text-textSecondary outline-none focus-visible:border-primaryBlue"
+            >
+              archive
+            </Link>
+          )}
+          <HideWordsButton />
         </div>
-        {view === 'catalog' ? (
-          <CatalogGrid id="board-catalog" cards={active} accent={board.accent} />
-        ) : (
+        {view === 'list' && !archivedPage ? (
           <ul id="board-list">
-            {active.map((card) => (
+            {shown.map((card) => (
               <StreamRow
                 key={card.slug}
                 href={`/board/${slug}/${card.slug}`}
@@ -107,34 +125,13 @@ export function BoardPage() {
                 body={card.excerpt}
                 thumb={card.thumb ? { src: card.thumb, w: card.thumbW, h: card.thumbH } : null}
                 replies={card.replies}
-                note={card.sunk ? 'sunk' : undefined}
               />
             ))}
           </ul>
+        ) : (
+          <CatalogGrid id="board-catalog" cards={shown} accent={board.accent} />
         )}
-        {archived.length > 0 && (
-          <section className="mt-8">
-            <h2 className="mb-1 text-xs font-semibold uppercase tracking-wider text-textTertiary">archive</h2>
-            {view === 'catalog' ? (
-              <CatalogGrid id="board-archive" cards={archived} accent={board.accent} />
-            ) : (
-              <ul>
-                {archived.map((card) => (
-                  <StreamRow
-                    key={card.slug}
-                    href={`/board/${slug}/${card.slug}`}
-                    at={card.bumpedAt}
-                    now={now}
-                    subject={card.subject}
-                    body={card.excerpt}
-                    thumb={card.thumb ? { src: card.thumb, w: card.thumbW, h: card.thumbH } : null}
-                    replies={card.replies}
-                  />
-                ))}
-              </ul>
-            )}
-          </section>
-        )}
+        </div>
       </div>
       {composerOpen && (
         <NewThreadDialog

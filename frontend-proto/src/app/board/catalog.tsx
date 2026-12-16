@@ -3,6 +3,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react'
 import { Link } from 'react-router-dom'
 
 import { bannersOf, seedReady, subscribeSeed } from '@/app/board/seed-images'
+import { SECTION_SNAP, TOP_VIEW } from '@/infra/page-snap'
 import type { Board, PostImage, ThreadCard } from '@/contracts/model'
 import { cn } from '@/utils/cn'
 
@@ -38,17 +39,17 @@ function CatalogTile({ card, color }: { card: ThreadCard; color: string }) {
   const h = card.thumbH ?? 3
   return (
     <Link to={`/board/${card.board}/${card.slug}`} className="group block text-left outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue">
-      {card.thumb && (
-        <span className="flex w-full max-h-36 min-w-0 items-center justify-center overflow-hidden bg-backgroundTertiary" style={{ aspectRatio: `${w} / ${h}` }}>
+      <span className="flex h-[150px] w-full items-center justify-center overflow-hidden bg-backgroundTertiary">
+        {card.thumb && (
           <img
             src={card.thumb}
             alt=""
             width={w}
             height={h}
-            className="max-h-36 max-w-full object-contain transition-[filter] duration-150 group-hover:brightness-110"
+            className="h-full w-full object-cover transition-[filter] duration-150 group-hover:brightness-110"
           />
-        </span>
-      )}
+        )}
+      </span>
       <span className="mt-1 block font-code text-xs text-textTertiary">
         R: {card.replies} / I: {card.images}
       </span>
@@ -69,7 +70,19 @@ function CatalogTile({ card, color }: { card: ThreadCard; color: string }) {
   )
 }
 
-export function BoardHead({ board, fallback }: { board: Board; fallback: PostImage[] }) {
+export function BoardHead({
+  board,
+  fallback,
+  threads,
+  posts,
+  archived
+}: {
+  board: Board
+  fallback: PostImage[]
+  threads: number
+  posts: number
+  archived?: boolean
+}) {
   const ready = useSyncExternalStore(subscribeSeed, seedReady, () => true)
   const banners = bannersOf(board.slug, fallback)
   const [pick, setPick] = useState(0)
@@ -79,14 +92,36 @@ export function BoardHead({ board, fallback }: { board: Board; fallback: PostIma
     setPick(Math.floor(Math.random() * banners.length))
   }, [ready, board.slug, key, banners.length])
   const chosen = banners.length > 0 ? banners[pick % banners.length] : null
+  const color = `rgb(${board.accent.join(' ')})`
   return (
-    <div className="mb-4">
-      <div className="aspect-[4/1] w-full overflow-hidden bg-backgroundTertiary">
+    <section className={cn(TOP_VIEW, 'mb-6')}>
+      <div className="h-36 overflow-hidden rounded-card bg-backgroundTertiary">
         {chosen && <img src={chosen.src} alt="" width={chosen.w} height={chosen.h} className="h-full w-full object-cover" />}
       </div>
-      <p className="mt-3 text-3xl font-semibold leading-tight" style={{ color: `rgb(${board.accent.join(' ')})` }}>
-        /{board.title}/
-      </p>
-    </div>
+      <div className="mt-3 flex flex-wrap items-end justify-between gap-3">
+        <div className="min-w-0">
+          <h2 className="text-xl font-semibold leading-tight" style={{ color }}>
+            /{board.title}/
+          </h2>
+          <p className="mt-1 text-xs text-textTertiary">
+            <span className="tabular-nums">{threads}</span> threads
+            <span className="px-1.5">·</span>
+            <span className="tabular-nums">{posts}</span> posts
+          </p>
+        </div>
+        {!archived && (
+          <Link
+            to={`/board/${board.slug}/archive`}
+            className="inline-flex h-7 items-center rounded-control border border-primaryStroke bg-backgroundSecondary px-2.5 text-xs font-semibold text-textSecondary outline-none hover:text-textPrimary focus-visible:border-primaryBlue"
+          >
+            archive
+          </Link>
+        )}
+      </div>
+    </section>
   )
+}
+
+export function boardSnapClass() {
+  return SECTION_SNAP
 }

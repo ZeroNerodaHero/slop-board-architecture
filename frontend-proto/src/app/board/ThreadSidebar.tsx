@@ -1,5 +1,5 @@
-import { RiArrowLeftSLine, RiArrowRightSLine, RiChat3Line, RiCloseLine } from '@remixicon/react'
-import { type MouseEvent, type PointerEvent, useLayoutEffect, useRef, useState } from 'react'
+import { RiArrowLeftSLine, RiChat3Line, RiCloseLine } from '@remixicon/react'
+import { type MouseEvent, type PointerEvent, useLayoutEffect, useRef } from 'react'
 import { Link } from 'react-router-dom'
 
 import type { ThreadCard } from '@/contracts/model'
@@ -35,17 +35,14 @@ function ThreadRow({ board, card, active, onPick }: { board: string; card: Threa
 function ThreadSidebarList({
   board,
   active,
-  archived,
   currentSlug,
   onPick
 }: {
   board: string
   active: ThreadCard[]
-  archived: ThreadCard[]
   currentSlug: string
   onPick?: () => void
 }) {
-  const [archiveOpen, setArchiveOpen] = useState(() => archived.some((item) => item.slug === currentSlug))
   return (
     <div className="flex flex-col gap-2">
       <ul className="flex flex-col gap-0.5">
@@ -53,28 +50,6 @@ function ThreadSidebarList({
           <ThreadRow key={card.slug} board={board} card={card} active={card.slug === currentSlug} onPick={onPick} />
         ))}
       </ul>
-      {archived.length > 0 && (
-        <div className="border-t border-primaryStroke pt-1">
-          <button
-            type="button"
-            id="thread-sidebar-archive-toggle"
-            aria-expanded={archiveOpen}
-            onClick={() => setArchiveOpen((was) => !was)}
-            className="flex h-4 w-full items-center gap-1 rounded-control border border-transparent px-1 text-xs font-semibold uppercase tracking-wider text-textTertiary outline-none hover:text-textPrimary focus-visible:border-primaryBlue max-md:h-8"
-          >
-            <RiArrowRightSLine aria-hidden size={14} className={cn('shrink-0 transition-transform duration-150', archiveOpen && 'rotate-90')} />
-            <span>archive</span>
-            <span className="ml-auto tabular-nums">{archived.length}</span>
-          </button>
-          {archiveOpen && (
-            <ul id="thread-sidebar-archive" className="mt-0.5 flex flex-col gap-0.5">
-              {archived.map((card) => (
-                <ThreadRow key={card.slug} board={board} card={card} active={card.slug === currentSlug} onPick={onPick} />
-              ))}
-            </ul>
-          )}
-        </div>
-      )}
     </div>
   )
 }
@@ -96,12 +71,10 @@ function Head({ board, count }: { board: string; count: number }) {
 export function ThreadSidebar({
   board,
   active,
-  archived,
   currentSlug
 }: {
   board: string
   active: ThreadCard[]
-  archived: ThreadCard[]
   currentSlug: string
 }) {
   return (
@@ -112,7 +85,7 @@ export function ThreadSidebar({
     >
       <Head board={board} count={active.length} />
       <nav aria-label="threads" className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1">
-        <ThreadSidebarList board={board} active={active} archived={archived} currentSlug={currentSlug} />
+        <ThreadSidebarList board={board} active={active} currentSlug={currentSlug} />
       </nav>
     </aside>
   )
@@ -121,13 +94,11 @@ export function ThreadSidebar({
 export function ThreadListSheet({
   board,
   active,
-  archived,
   currentSlug,
   onClose
 }: {
   board: string
   active: ThreadCard[]
-  archived: ThreadCard[]
   currentSlug: string
   onClose: () => void
 }) {
@@ -180,7 +151,7 @@ export function ThreadListSheet({
         </button>
       </div>
       <nav aria-label="threads" className="mt-3 min-h-0 flex-1 overflow-y-auto overscroll-contain">
-        <ThreadSidebarList board={board} active={active} archived={archived} currentSlug={currentSlug} onPick={close} />
+        <ThreadSidebarList board={board} active={active} currentSlug={currentSlug} onPick={close} />
       </nav>
     </dialog>
   )

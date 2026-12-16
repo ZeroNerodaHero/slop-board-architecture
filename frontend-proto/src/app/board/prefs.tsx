@@ -80,6 +80,27 @@ function HideWordsDialog({ onClose }: { onClose: () => void }) {
   )
 }
 
+export function HideWordsButton() {
+  const [wordsOpen, setWordsOpen] = useState(false)
+  const count = useFilters().filters.words.length
+  return (
+    <>
+      <Tooltip content="hide words">
+        <button
+          type="button"
+          id="board-hide-words"
+          aria-label="hide words"
+          onClick={() => setWordsOpen(true)}
+          className={buttonClassName('secondary', cn('relative h-7 w-7 p-0', count > 0 && 'border-primaryBlue text-primaryBlue'), 'sm')}
+        >
+          <RiFilter3Line aria-hidden size={14} />
+        </button>
+      </Tooltip>
+      {wordsOpen && <HideWordsDialog onClose={() => setWordsOpen(false)} />}
+    </>
+  )
+}
+
 export function BoardMenu() {
   const { author, filters } = useFilters()
   const [wordsOpen, setWordsOpen] = useState(false)

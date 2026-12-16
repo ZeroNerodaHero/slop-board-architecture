@@ -279,7 +279,6 @@ export function ThreadPage() {
     }))
   )
   const active = lists.active.filter((card) => card.slug === slug || kept(filters, board, `${card.subject} ${card.excerpt}`))
-  const archived = lists.archived.filter((card) => card.slug === slug || kept(filters, board, card.subject))
   const closed = thread.closed || thread.archived
 
   const closeShot = () => setAt(null)
@@ -298,6 +297,7 @@ export function ThreadPage() {
     <PageFrame
       wide
       shell
+      noGoLive
       fit
       titleId="thread-title"
       title={
@@ -319,7 +319,7 @@ export function ThreadPage() {
     >
       <OpenMediaContext.Provider value={openMedia}>
         <div className="flex h-full min-h-0 items-stretch gap-6 max-md:h-[calc(100dvh-var(--page-top,5.5rem))]">
-          <ThreadSidebar board={board} active={active} archived={archived} currentSlug={slug} />
+          <ThreadSidebar board={board} active={active} currentSlug={slug} />
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
             <div id="thread" data-style={shape} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-1 text-sm">
               {thread.posts.map((post, index) => {
@@ -367,7 +367,7 @@ export function ThreadPage() {
             )}
           </div>
         </div>
-        {listOpen && <ThreadListSheet board={board} active={active} archived={archived} currentSlug={slug} onClose={() => setListOpen(false)} />}
+        {listOpen && <ThreadListSheet board={board} active={active} currentSlug={slug} onClose={() => setListOpen(false)} />}
         {at !== null && (
           <MediaView
             items={shots.map((shot) => ({ kind: 'picture' as const, id: shot.image.src, sender: shot.sender }))}

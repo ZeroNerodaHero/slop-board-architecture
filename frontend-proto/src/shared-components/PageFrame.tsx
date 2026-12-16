@@ -30,6 +30,7 @@ interface PageFrameProps {
   section?: Section;
   titleEnd?: ReactNode;
   fit?: boolean;
+  noGoLive?: boolean;
   children: ReactNode;
 }
 
@@ -113,7 +114,7 @@ function SectionCrumb({ titleId, title, className }: { titleId?: string; title: 
 const BUBBLE_HEADER =
   'bubble:border-transparent bubble:px-3 bubble:pt-4 bubble:before:absolute bubble:before:inset-x-0 bubble:before:bottom-0 bubble:before:top-2 bubble:before:-z-10 bubble:before:rounded-panel bubble:before:bg-backgroundSecondary';
 
-function TopActions({ bell = true, home = false }: { bell?: boolean; home?: boolean }) {
+function TopActions({ bell = true, home = false, goLive = true }: { bell?: boolean; home?: boolean; goLive?: boolean }) {
   const { pathname } = useLocation();
   const path = pathname.replace(/\/$/, '') || '/';
   const onLivePage = path === '/live';
@@ -122,7 +123,7 @@ function TopActions({ bell = true, home = false }: { bell?: boolean; home?: bool
     <div className={cn('ml-auto flex shrink-0 items-center', home ? 'gap-1' : 'gap-2')}>
       {bell && <NotificationsBell />}
       {home && <MobileHomeLink />}
-      {!onLivePage && !onHome && (
+      {goLive && !onLivePage && !onHome && (
         <Link id="go-live" to="/live" className={buttonClassName('primary', 'px-3 py-1.5 text-sm max-md:h-11')}>
           go live
         </Link>
@@ -136,13 +137,25 @@ const SHELL_ROW = 'sticky top-[var(--banner-h,0px)] z-30 flex h-16 items-center 
 const SHELL_LINE =
   'after:absolute after:inset-x-0 after:bottom-0 after:h-px after:bg-primaryStroke bubble:after:content-none bubble:before:absolute bubble:before:-inset-x-3 bubble:before:bottom-0 bubble:before:top-2 bubble:before:-z-10 bubble:before:rounded-panel bubble:before:bg-backgroundSecondary';
 
-function ShellRow({ headerRef, className, start, end }: { headerRef: RefObject<HTMLElement | null>; className?: string; start?: ReactNode; end?: ReactNode }) {
+function ShellRow({
+  headerRef,
+  className,
+  start,
+  end,
+  goLive = true
+}: {
+  headerRef: RefObject<HTMLElement | null>;
+  className?: string;
+  start?: ReactNode;
+  end?: ReactNode;
+  goLive?: boolean;
+}) {
   return (
     <header ref={headerRef} className={cn(SHELL_ROW, className)}>
       {start}
       <div className="ml-auto flex shrink-0 items-center gap-2">
         {end}
-        <TopActions />
+        <TopActions goLive={goLive} />
       </div>
     </header>
   );
@@ -212,6 +225,7 @@ export function PageFrame({
   section,
   titleEnd,
   fit = false,
+  noGoLive = false,
   children
 }: PageFrameProps) {
   const titled = Boolean(title || aside);
@@ -237,6 +251,7 @@ export function PageFrame({
   }, [titled, mobile]);
 
   const width = fluid ? undefined : shell ? 'max-w-[1600px]' : wide ? 'max-w-[1360px]' : 'max-w-[960px]';
+  const goLive = !noGoLive;
 
   if (mobile) {
     const named = mobileTitle ?? title;
@@ -285,7 +300,7 @@ export function PageFrame({
                 {mobileEnd}
               </div>
             ) : (
-              <TopActions bell={false} home={homeByGoLive && !section} />
+              <TopActions bell={false} home={homeByGoLive && !section} goLive={goLive} />
             )}
           </header>
           <CallBarSlot className={bleed ? undefined : '-mx-4'} />
@@ -313,7 +328,7 @@ export function PageFrame({
           </div>
           {aside && <div className="shrink-0">{aside}</div>}
           {mobileEnd !== undefined && <div className="flex shrink-0 items-center gap-2">{mobileEnd}</div>}
-          <TopActions />
+          <TopActions goLive={goLive} />
         </header>
         {children}
       </main>
@@ -333,6 +348,7 @@ export function PageFrame({
             </>
           }
           end={aside}
+          goLive={goLive}
         />
         {children}
       </main>
@@ -364,6 +380,7 @@ export function PageFrame({
             )
           }
           end={aside && <div className="max-w-full shrink-0">{aside}</div>}
+          goLive={goLive}
         />
         {fit ? <div className="md:min-h-0 md:flex-1">{children}</div> : children}
       </main>
@@ -388,7 +405,7 @@ export function PageFrame({
           </div>
         )}
         {aside && <div className="max-w-full shrink-0">{aside}</div>}
-        <TopActions />
+        <TopActions goLive={goLive} />
       </header>
       {children}
     </main>

@@ -81,6 +81,8 @@ export interface Thread {
   closed: boolean
   sunk: boolean
   sticky: boolean
+  listedReplies?: number
+  listedImages?: number
   continuesFrom: ThreadLink | null
   continuedIn: ThreadLink[]
   posts: Post[]
