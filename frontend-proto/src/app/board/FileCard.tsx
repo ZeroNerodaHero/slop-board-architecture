@@ -144,18 +144,27 @@ function TextCard({ file }: { file: PostFile }) {
 
 function PdfThumb({ src }: { src: string }) {
   const ref = useRef<HTMLCanvasElement | null>(null)
+  const [ready, setReady] = useState(false)
   useEffect(() => {
     const canvas = ref.current
     if (!canvas) return
     let dead = false
-    paintPdf(src, 1, canvas, 96).catch(() => {
-      if (!dead) canvas.width = 0
-    })
+    setReady(false)
+    paintPdf(src, 1, canvas, 192)
+      .then(() => {
+        if (!dead) setReady(true)
+      })
+      .catch(() => undefined)
     return () => {
       dead = true
     }
   }, [src])
-  return <canvas ref={ref} className="h-full w-full object-contain" />
+  return (
+    <>
+      {!ready && <span aria-hidden className="absolute inset-0 animate-pulse bg-backgroundTertiary motion-reduce:animate-none" />}
+      <canvas ref={ref} className={cn('block h-full w-full bg-white object-contain', !ready && 'invisible')} />
+    </>
+  )
 }
 
 function PdfPages({ src }: { src: string }) {
@@ -181,7 +190,7 @@ function PdfCard({ file }: { file: PostFile }) {
   const pages = file.pages ?? 0
   return (
     <div className="mb-2 flex max-w-[65ch] gap-3 overflow-hidden rounded-card border border-primaryStroke bg-backgroundSecondary p-2">
-      <div className="h-32 w-24 shrink-0 overflow-hidden rounded-control bg-background">
+      <div className="relative aspect-[3/4] w-32 shrink-0 overflow-hidden rounded-card border border-primaryStroke bg-white">
         <PdfThumb src={file.src} />
       </div>
       <div className="flex min-w-0 flex-1 flex-col">

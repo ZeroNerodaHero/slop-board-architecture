@@ -1,6 +1,6 @@
 import { access, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', 'public', 'seed', '4chan')
 const UA = 'boards-proto-seed/1.0'
@@ -78,6 +78,52 @@ function slugOf(sub) {
   return subjectOf(sub, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48) || 'thread'
 }
 
+const BLOCK = [
+  /\bchild\s*porn(?:ography)?\b/i,
+  /\bchildporn\b/i,
+  /\bcp\b/i,
+  /\blolis?\b/i,
+  /\blolicon\b/i,
+  /\blolita\b/i,
+  /\bshotas?\b/i,
+  /\bshotacon\b/i,
+  /\bjailbait\b/i,
+  /\bunderage\b/i,
+  /\bpreteen\b/i,
+  /\b(?:pedo|paedo)(?:phile|philia|s)?\b/i,
+  /\bcsam\b/i,
+  /\bporn(?:ography|ographic|o|star|s)?\b/i,
+  /\bhentai\b/i,
+  /\bnsfw\b/i,
+  /\brule\s*34\b/i,
+  /\bnudes?\b/i,
+  /\bsex(?:ual|y|ting)?\b/i,
+  /\b(?:dicks?|cocks?|pussy|pussies|cunt|cum|jizz|fetish|ecchi|ahegao|onlyfans|boobs?|tits|titties)\b/i,
+  /\brap(?:e|ed|ist|ing)\b/i,
+  /\bn[i1]gg(?:er|a|as|ers|uh)\b/i,
+  /\bfagg?(?:ot|ots|y)?\b/i,
+  /\bretard(?:ed|s)?\b/i,
+  /\btrann(?:y|ies)\b/i,
+  /\bkikes?\b/i,
+  /\bspics?\b/i,
+  /\bchinks?(?:helds?)?\b/i,
+  /\bgooks?\b/i,
+  /\bwetbacks?\b/i,
+  /\bbeaners?\b/i,
+  /\bcoons?\b/i,
+  /\bjaps?\b/i
+]
+
+export function blockedText(text) {
+  return BLOCK.some((re) => re.test(text))
+}
+
+export function dropThread(thread) {
+  if (thread.spoiler) return true
+  const text = `${plain(thread.sub)} \n ${plain(thread.com)} \n ${thread.filename || ''}`
+  return blockedText(text)
+}
+
 async function catalog(board, want) {
   const res = await pull(`https://a.4cdn.org/${board}/catalog.json`, 'application/json')
   if (!res) return []
@@ -87,6 +133,10 @@ async function catalog(board, want) {
     for (const thread of page.threads ?? []) {
       if (!thread.tim || !thread.ext || !thread.w || !thread.h) continue
       if (!/^\.(jpe?g|png|gif|webp)$/i.test(thread.ext)) continue
+      if (dropThread(thread)) {
+        console.log(board, 'skip', thread.no)
+        continue
+      }
       posts.push(thread)
       if (posts.length >= want) return posts
     }
@@ -127,6 +177,7 @@ async function save(board, tim, ext) {
   return { name, thumbName }
 }
 
+async function main() {
 const fetched = {}
 for (const [board, want] of Object.entries(TAKE)) {
   const posts = await catalog(board, want)
@@ -192,3 +243,8 @@ await mkdir(ROOT, { recursive: true })
 await writeFile(join(ROOT, 'manifest.json'), JSON.stringify(manifest))
 const counts = Object.entries(threads).map(([key, list]) => `${key}:${list.length}`).join(' ')
 console.log('wrote', counts)
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  await main()
+}

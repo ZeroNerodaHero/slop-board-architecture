@@ -45,9 +45,15 @@ async function pdfjs() {
   return lib
 }
 
+const PDF_FONTS = '/pdfjs-fonts/'
+
+function openPdf(lib: typeof import('pdfjs-dist'), src: string) {
+  return lib.getDocument({ url: src, standardFontDataUrl: PDF_FONTS }).promise
+}
+
 export async function pdfPages(src: string): Promise<number> {
   const lib = await pdfjs()
-  const doc = await lib.getDocument(src).promise
+  const doc = await openPdf(lib, src)
   const pages = doc.numPages
   await doc.destroy()
   return pages
@@ -55,13 +61,18 @@ export async function pdfPages(src: string): Promise<number> {
 
 export async function paintPdf(src: string, pageNo: number, canvas: HTMLCanvasElement, width: number): Promise<void> {
   const lib = await pdfjs()
-  const doc = await lib.getDocument(src).promise
+  const doc = await openPdf(lib, src)
   try {
     const page = await doc.getPage(pageNo)
     const base = page.getViewport({ scale: 1 })
     const view = page.getViewport({ scale: Math.max(0.2, width / base.width) })
     canvas.width = Math.ceil(view.width)
     canvas.height = Math.ceil(view.height)
+    const ctx = canvas.getContext('2d')
+    if (ctx) {
+      ctx.fillStyle = '#ffffff'
+      ctx.fillRect(0, 0, canvas.width, canvas.height)
+    }
     await page.render({ canvas, viewport: view }).promise
   } finally {
     await doc.destroy()
@@ -70,7 +81,7 @@ export async function paintPdf(src: string, pageNo: number, canvas: HTMLCanvasEl
 
 export async function paintPdfDoc(src: string, host: HTMLElement): Promise<number> {
   const lib = await pdfjs()
-  const doc = await lib.getDocument(src).promise
+  const doc = await openPdf(lib, src)
   try {
     const width = Math.max(240, host.clientWidth - 16)
     for (let n = 1; n <= doc.numPages; n += 1) {
