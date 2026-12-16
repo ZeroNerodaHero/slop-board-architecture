@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react'
 
 import { makeThreadSlug } from '@/app/board/slug'
+import { shotImage, shotThumb, subscribeSeed } from '@/app/board/seed-images'
 import { BOARDS, type FeedItem, type Post, type PostAccount, type PostImage, type PostVoice, type Thread, type ThreadCard } from '@/contracts/model'
 import type { GroupBadge } from '@/infra/api'
 
@@ -29,6 +30,7 @@ interface Spec {
   ids?: number[]
   replies?: (number | null)[]
   also?: number
+  sticky?: boolean
 }
 
 const SPECS: Spec[] = [
@@ -38,9 +40,11 @@ const SPECS: Spec[] = [
     subject: 'linux fan curve',
     ids: [24011, 24012, 24013, 24014, 24015],
     pic: 'curve',
+    sticky: true,
+    also: 2,
     replies: [null, null, 24011, null, 24012],
     lines: [
-      'the fan sits at zero until the cpu hits 70c, then it jumps to full and stays there. on a call that sounds like a vacuum in the room.\n\ni tried a straight line from 55c to 90c. it stays quiet while the machine is idle and only gets loud when a compile is actually hot.\n\nthe stock curve is a step. a line is easier to live with, and the laptop still finishes the build.\n\nif you have a thinkpad, tell me the curve you settled on. i care more about a call than about shaving a minute off a kernel build.',
+      '>the stock curve is a step\n\nthe fan sits at zero until the cpu hits 70c, then it jumps to full and stays there. on a call that sounds like a vacuum in the room.\n\ni tried a straight line from 55c to 90c. it stays quiet while the machine is idle and only gets loud when a compile is actually hot.\n\na line is easier to live with, and the laptop still finishes the build.\n\nif you have a thinkpad, tell me the curve you settled on. i care more about a call than about shaving a minute off a kernel build.',
       'i logged the same box for a week with the lid open and the lid shut. the sensor that matters is the one under the keyboard, not the package number the tool prints first.\n\na flat line until 60c keeps the fan off during mail and a call. after that i want a slope, not a cliff, because a cliff is what makes people mute themselves.\n\npwm below 30 percent just rattles. i start the slope where the fan is already smooth and let it reach full only at 92c.\n\nthe dust in the fin stack changes this more than the bios does. i blew it out once and the same curve ran five degrees cooler.\n\nso the picture is the curve, and the rest of this is the reason it looks like that. copy it if your thinkpad sounds the same.',
       'flat until 65, then a line to full at 90.',
       'i left the stock step in place for a month because i thought the firmware knew the fan better than i did. it does not. it only knows a temperature where it panics.\n\nonce the slope is in, the machine is boring in the best way. calls stay quiet. builds get loud late, and only while they are actually hot.\n\nif the room is already warm the whole line has to move up. i shift the start by two degrees in summer and leave the top where it is.',
@@ -181,6 +185,28 @@ const ACCOUNTS: PostAccount[] = [
 ]
 let seq = 50000
 
+const thumbBySrc = new Map<string, PostImage>()
+
+function imageFor(board: string, n: number): PostImage {
+  const fallback = PICS[PIC_KEYS[Math.abs(n) % PIC_KEYS.length]!]!
+  const image = shotImage(board, n, fallback)
+  thumbBySrc.set(image.src, shotThumb(board, n, image))
+  return image
+}
+
+function retint() {
+  let n = 0
+  threads = threads.map((thread) => ({
+    ...thread,
+    posts: thread.posts.map((post) => {
+      if (post.images.length === 0) return post
+      const image = imageFor(thread.board, n)
+      n += 1
+      return { ...post, images: [image] }
+    })
+  }))
+}
+
 function freshSeed(n: number): string {
   return (Math.imul(n, 0x9e3779b1) >>> 0).toString(36).padStart(6, '0').slice(0, 6)
 }
@@ -198,14 +224,14 @@ function build(now: number): Thread[] {
     const step = 11 * 60 * 1000
     const end = now - (slot * 9 + nth * 75) * 60 * 1000
     const start = end - (spec.lines.length - 1) * step
-    const pic = PICS[spec.pic ?? PIC_KEYS[index % PIC_KEYS.length]!]!
+    const pic = imageFor(spec.board, index)
     const posts: Post[] = spec.lines.map((text, i) => ({
       id: spec.ids?.[i] ?? seq++,
       board: spec.board,
       slug: spec.slug,
       ...identity(index, i, i % 2 === 0),
       text,
-      images: i === 0 ? [pic] : spec.also === i ? [PICS.desk] : [],
+      images: i === 0 ? [pic] : spec.also === i ? [imageFor(spec.board, index + i + 1)] : [],
       voice: null,
       replyTo: spec.replies?.[i] ?? null,
       at: start + i * step
@@ -220,7 +246,7 @@ function build(now: number): Thread[] {
       archived: spec.archived ?? false,
       closed: spec.closed ?? false,
       sunk: spec.sunk ?? false,
-      sticky: false,
+      sticky: spec.sticky ?? false,
       continuesFrom: spec.continuesFrom ? { board: spec.board, slug: spec.continuesFrom, subject: spec.continuesFrom } : null,
       continuedIn: spec.continuedIn ? [{ board: spec.board, slug: spec.continuedIn, subject: spec.continuedIn }] : [],
       posts
@@ -335,7 +361,7 @@ function push(kind: 'thread' | 'reply') {
         slug,
         ...identity(tick, 0, true),
         text: 'opening line for a new thread',
-        images: [PICS[PIC_KEYS[tick % PIC_KEYS.length]!]!],
+        images: [imageFor(thread.board, tick)],
         voice: null,
         replyTo: null,
         at: Date.now()
@@ -355,6 +381,7 @@ export const boardStore = {
   paused: () => paused,
   queued: () => queued,
   boards: () => BOARDS,
+  fallbackPics: () => Object.values(PICS),
   setPaused(next: boolean) {
     paused = next
     if (!holding() && queued) {
@@ -394,6 +421,7 @@ export const boardStore = {
     const mine = threads.filter((thread) => thread.board === board)
     const card = (thread: Thread): ThreadCard => {
       const pic = thread.posts.find((post) => post.images.length > 0)?.images[0] ?? null
+      const shown = pic ? (thumbBySrc.get(pic.src) ?? pic) : null
       return {
         slug: thread.slug,
         board: thread.board,
@@ -404,15 +432,19 @@ export const boardStore = {
         archived: thread.archived,
         closed: thread.closed,
         sunk: thread.sunk,
+        sticky: thread.sticky,
         excerpt: thread.posts[0]?.text ?? '',
-        thumb: pic?.src ?? null,
-        thumbW: pic?.w,
-        thumbH: pic?.h
+        thumb: shown?.src ?? null,
+        thumbW: shown?.w,
+        thumbH: shown?.h
       }
     }
     const active = mine
       .filter((thread) => !thread.archived)
-      .sort((a, b) => (a.sunk === b.sunk ? b.bumpedAt - a.bumpedAt : a.sunk ? 1 : -1))
+      .sort((a, b) => {
+        if (a.sticky !== b.sticky) return a.sticky ? -1 : 1
+        return a.sunk === b.sunk ? b.bumpedAt - a.bumpedAt : a.sunk ? 1 : -1
+      })
       .map(card)
     const archived = mine.filter((thread) => thread.archived).map(card)
     return { active, archived }
@@ -455,6 +487,11 @@ export const boardStore = {
     return id
   }
 }
+
+subscribeSeed(() => {
+  retint()
+  commit()
+})
 
 export function useFeed() {
   return useSyncExternalStore(boardStore.subscribe, boardStore.get, boardStore.get)

@@ -10,6 +10,7 @@ const read = (path: string) => readFileSync(join(import.meta.dirname, '../src', 
 const home = read('app/home/HomePage.tsx')
 const feed = read('app/home/boards-feed.tsx')
 const board = read('app/board/BoardPage.tsx')
+const catalog = read('app/board/catalog.tsx')
 const row = read('app/board/stream-row.tsx')
 const thread = read('app/board/ThreadPage.tsx')
 const sidebar = read('app/board/ThreadSidebar.tsx')
@@ -31,13 +32,21 @@ test('new posts replaces live posts across home', () => {
   assert.match(feed, /setAway\(!atTop\)/)
 })
 
-test('board page is a divider list with no boxed catalog', () => {
+test('board catalog is the default dense grid and the list stays a divider', () => {
   assert.doesNotMatch(board, /FiltersBar|BOARDS\.map|hide word|aspect-\[4\/3\]|drop or pick/i)
   assert.match(board, /aside=\{<BoardMenu \/>\}/)
   assert.match(board, /id="board-new-thread"/)
   assert.match(board, /StreamRow/)
+  assert.match(board, /CatalogGrid/)
+  assert.match(board, /=== 'list' \? 'list' : 'catalog'/)
   assert.match(board, /useFileDrop/)
   assert.match(board, /onAnimationEnd/)
+  assert.match(catalog, /grid-cols-2 gap-x-1 gap-y-3 min-\[420px\]:grid-cols-3 lg:grid-cols-6/)
+  assert.match(catalog, /object-contain/)
+  assert.match(catalog, /R: \{card\.replies\} \/ I: \{card\.images\}/)
+  assert.match(catalog, /text-increase/)
+  assert.match(catalog, /aspect-\[4\/1\]/)
+  assert.doesNotMatch(catalog, /rounded-card|shadow-|ring-/)
 })
 
 test('hide words lives in an overflow menu opening a ConfirmDialog', () => {
@@ -134,6 +143,7 @@ test('thread slugs append a random 6-char lowercase base36 suffix and seeded slu
 test('board files follow repo rules', () => {
   for (const [name, src] of [
     ['board', board],
+    ['catalog', catalog],
     ['row', row],
     ['thread', thread],
     ['sidebar', sidebar],

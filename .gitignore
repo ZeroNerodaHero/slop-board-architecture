@@ -13,6 +13,7 @@ frontend-proto/dist/
 
 desktop/src-tauri/gen/
 frontend/inochi/pkg/
+frontend-proto/public/seed/
 __pycache__/
 .replicas.json
 .roll.json
