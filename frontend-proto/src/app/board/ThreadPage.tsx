@@ -244,7 +244,7 @@ function PostLine({
             </div>
           )}
           {post.text && (
-            <div className="mt-1 flex max-w-[65ch] flex-col gap-[0.5lh] text-[15px] leading-relaxed text-textPrimary">
+            <div className="mt-1 flex max-w-[65ch] flex-col gap-[0.5lh] text-sm leading-relaxed text-textPrimary">
               <PostText text={post.text} known={known} onJump={onJump} />
             </div>
           )}
@@ -330,13 +330,13 @@ export function ThreadPage() {
             banner={banner}
             subject={
               <>
-                <span className="hidden min-w-0 truncate text-[1.75rem] font-semibold leading-none lg:block">{thread.subject}</span>
+                <span className="hidden min-w-0 truncate text-lg font-semibold leading-none lg:block">{thread.subject}</span>
                 <button
                   type="button"
                   id="thread-list-open"
                   aria-haspopup="dialog"
                   aria-expanded={listOpen}
-                  className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-control border border-transparent text-left text-[1.75rem] font-semibold leading-none outline-none focus-visible:border-primaryBlue max-md:min-h-11 lg:hidden"
+                  className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-control border border-transparent text-left text-lg font-semibold leading-none outline-none focus-visible:border-primaryBlue max-md:min-h-11 lg:hidden"
                   onClick={() => setListOpen(true)}
                 >
                   <span className="min-w-0 truncate">{thread.subject}</span>

@@ -104,8 +104,8 @@ export function useBoardBanner(slug: string, spin: boolean): (PostImage & { pos:
   return list.find((item) => item.src === src) ?? null
 }
 
-const MARK = 'h-7 w-7 shrink-0 overflow-hidden rounded-control bg-backgroundTertiary'
-const NAME = 'font-code text-[2rem] font-bold leading-none tracking-tight'
+const MARK = 'h-6 w-6 shrink-0 overflow-hidden rounded-control bg-backgroundTertiary'
+const NAME = 'font-code text-lg font-bold leading-none tracking-tight'
 
 export function BoardTitle({ board, banner, subject }: { board: Board; banner: (PostImage & { pos: string }) | null; subject?: ReactNode }) {
   const color = `rgb(${board.accent.join(' ')})`
@@ -157,7 +157,7 @@ export function BoardHead({
       </div>
       <div className="mt-3 flex flex-wrap items-end justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="text-xl font-semibold leading-tight" style={{ color }}>
+          <h2 className="text-base font-semibold leading-tight" style={{ color }}>
             /{board.title}/
           </h2>
           <p className="mt-1 text-xs text-textTertiary">

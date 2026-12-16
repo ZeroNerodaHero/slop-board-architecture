@@ -31,7 +31,7 @@ export function StreamRow({
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="flex min-w-0 items-center gap-1.5">
             <span aria-hidden className="h-5 w-5 shrink-0 rounded-avatar bg-primaryBlue" />
-            <span className="min-w-0 flex-1 truncate text-base font-semibold leading-snug" style={{ color: color ?? 'var(--text-primary)' }}>
+            <span className="min-w-0 flex-1 truncate text-sm font-semibold leading-snug" style={{ color: color ?? 'var(--text-primary)' }}>
               {subject}
             </span>
           </span>

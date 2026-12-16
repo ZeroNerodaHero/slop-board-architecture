@@ -103,7 +103,7 @@ export function BoardPage() {
           >
             {drop.over ? 'drop image' : 'new thread'}
           </Button>
-          {!archivedPage && <Segmented id="board-view" label="view" options={VIEWS} value={view} onChange={pick} />}
+          {!archivedPage && <Segmented id="board-view" label="view" options={VIEWS} value={view} onChange={pick} className="text-sm" />}
           {mobile && !archivedPage && (
             <Link
               to={`/board/${board.slug}/archive`}

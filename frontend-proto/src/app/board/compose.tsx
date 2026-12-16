@@ -404,7 +404,7 @@ export function NewThreadDialog({ board, initialFile, onClose }: { board: string
     >
       <SheetGrab onDismiss={close} />
       <div className="flex items-center justify-between gap-3">
-        <h2 id="new-thread-title" className="border-l-4 border-primaryBlue pl-3 text-xl font-semibold leading-tight">
+        <h2 id="new-thread-title" className="border-l-4 border-primaryBlue pl-3 text-lg font-semibold leading-tight">
           new thread
         </h2>
         <button id="new-thread-close" type="button" aria-label="close" onClick={close} className={cn(ICON_BUTTON, SHEET_CLOSE, 'shrink-0')}>

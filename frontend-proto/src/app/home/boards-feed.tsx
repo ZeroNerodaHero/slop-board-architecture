@@ -22,7 +22,7 @@ export function BoardsList() {
   return (
     <section aria-labelledby="home-boards-title" className="shrink-0">
       <h2 className="sticky top-[var(--banner-h,0px)] z-30 flex h-16 w-fit items-center max-md:static">
-        <span id="home-boards-title" className={cn(SECTION_TITLE, OFFLINE_LINE)}>
+        <span id="home-boards-title" className={cn(SECTION_TITLE, OFFLINE_LINE, 'text-sm')}>
           boards
         </span>
       </h2>
@@ -42,7 +42,7 @@ export function BoardsList() {
 export function LivePill() {
   const paused = usePaused()
   return (
-    <span id="live-title" className={cn(SECTION_TITLE, 'bubble:before:hidden', paused ? OFFLINE_LINE : LIVE_LINE)}>
+    <span id="live-title" className={cn(SECTION_TITLE, 'bubble:before:hidden text-sm', paused ? OFFLINE_LINE : LIVE_LINE)}>
       <span aria-hidden className={cn('h-2 w-2 shrink-0 rounded-control', paused ? 'bg-textTertiary' : 'bg-increase')} />
       new posts
     </span>
@@ -203,7 +203,7 @@ export function SiteNews() {
     <div className="mt-2 grid shrink-0 grid-cols-2 gap-4" style={{ height: DESK_H }}>
       <section aria-labelledby="home-news-title" className="flex min-h-0 min-w-0 flex-col overflow-hidden">
         <h2 className="flex h-10 shrink-0 items-center">
-          <span id="home-news-title" className={cn(SECTION_TITLE, OFFLINE_LINE)}>
+          <span id="home-news-title" className={cn(SECTION_TITLE, OFFLINE_LINE, 'text-sm')}>
             site news
           </span>
         </h2>
@@ -220,7 +220,7 @@ export function SiteNews() {
       </section>
       <section aria-labelledby="home-blog-title" className="flex min-h-0 min-w-0 flex-col overflow-hidden">
         <h2 className="flex h-10 shrink-0 items-center">
-          <span id="home-blog-title" className={cn(SECTION_TITLE, OFFLINE_LINE)}>
+          <span id="home-blog-title" className={cn(SECTION_TITLE, OFFLINE_LINE, 'text-sm')}>
             blog
           </span>
         </h2>
