@@ -189,7 +189,7 @@ media is udp only, on one port, 7883 (`VOICE_UDP_PORT`; the websocket is 7881, `
 
 1. a secret in `.env`: `VOICE_SECRET=` set to the output of `openssl rand -hex 32`. the api and the voice container both read it ([docker-compose.yml](../docker-compose.yml)); never commit or paste it.
 2. 7883 is in `UDP_PORTS` in [scripts/deploy.sh](../scripts/deploy.sh) (`"7882 7883"`), so ufw and the firewall reminder have it.
-3. open 7883/udp in the VM's firewall (the cloud provider's: security group, VPC rule, cloud firewall),.
+3. open 7883/udp in the VM's firewall (the cloud provider's: security group, VPC rule, cloud firewall).
 4. recreate the api so it reads the secret, and start the voice server: `./scripts/deploy.sh api voice` (or by hand, `docker compose --profile voice up -d voice`).
 5. recreate the frontend so caddy has the `/voice` route ([frontend/Caddyfile](../frontend/Caddyfile)). `npm run dev` proxies `/voice` to the backend too ([vite.config.mts](../frontend/vite.config.mts)).
 
