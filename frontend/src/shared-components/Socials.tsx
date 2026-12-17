@@ -64,26 +64,25 @@ const CARD: Record<SocialsSize, string> = {
   large: 'gap-3 p-6 text-lg'
 };
 const LINK =
-  'rounded-control border border-primaryStroke bg-backgroundSecondary text-textPrimary hover:border-primaryBlue hover:text-primaryBlue focus-visible:border-primaryBlue focus-visible:outline-none';
+  'border border-primaryStroke bg-backgroundSecondary text-textPrimary hover:border-primaryBlue hover:text-primaryBlue focus-visible:border-primaryBlue focus-visible:outline-none';
 
 interface SocialsProps {
   name: string;
   doc: SocialsDoc;
   id?: string;
-  className?: string;
 }
 
-export function Socials({ name, doc, id = 'socials', className }: SocialsProps) {
+export function Socials({ name, doc, id = 'socials' }: SocialsProps) {
   const px = SOCIAL_ICON_PX[doc.size];
   if (doc.links.length === 0) {
     return (
-      <div id={id} data-layout={doc.layout} data-size={doc.size} data-empty className={cn('flex flex-wrap items-center gap-3 text-textSecondary', className)}>
+      <div id={id} data-layout={doc.layout} data-size={doc.size} data-empty className="flex flex-wrap items-center gap-3 text-textSecondary">
         <p>{name} has not put any links here yet.</p>
       </div>
     );
   }
   return (
-    <div id={id} data-layout={doc.layout} data-size={doc.size} className={cn('min-w-0', className)}>
+    <div id={id} data-layout={doc.layout} data-size={doc.size} className="min-w-0">
       <ul className={cn('m-0 list-none p-0', doc.layout === 'row' ? 'flex flex-wrap gap-2' : cn('grid', GRID[doc.size]))}>
         {doc.links.map((link, i) => {
           const Icon = SOCIAL_ICON[link.kind];
@@ -100,8 +99,8 @@ export function Socials({ name, doc, id = 'socials', className }: SocialsProps) 
                   className={cn(
                     LINK,
                     doc.layout === 'row'
-                      ? cn('inline-flex max-w-full items-center', CHIP[doc.size])
-                      : cn('flex h-full flex-col items-center justify-center text-center', CARD[doc.size])
+                      ? cn('inline-flex max-w-full items-center rounded-control', CHIP[doc.size])
+                      : cn('flex h-full flex-col items-center justify-center rounded-card text-center', CARD[doc.size])
                   )}
                 >
                   <Icon aria-hidden size={px} className="shrink-0" />

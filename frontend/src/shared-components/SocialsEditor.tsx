@@ -1,4 +1,4 @@
-import { RiCloseLine } from '@remixicon/react';
+import { RiCloseLine, RiDeleteBinLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import { useMemo, useRef, useState } from 'react';
 
@@ -28,11 +28,12 @@ import {
 } from '@/infra/socials';
 import { Button } from '@/shared-components/Button';
 import { ICON_BUTTON } from '@/shared-components/Collapsible';
+import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { INPUT } from '@/shared-components/input';
 import { DragHandle, type DragHandleProps, useReorder } from '@/shared-components/Reorderable';
 import { SOCIAL_ICON, SOCIAL_ICON_PX } from '@/shared-components/Socials';
 import { Tooltip } from '@/shared-components/Tooltip';
-import { OptionCard, SECTION_TITLE, Status } from '@/shared-components/user-modal/parts';
+import { OptionCard, Status } from '@/shared-components/user-modal/parts';
 import { useSaveShortcut } from '@/shared-components/useSaveShortcut';
 import { cn } from '@/utils/cn';
 
@@ -51,7 +52,7 @@ function LayoutPreview({ layout, kinds }: { layout: SocialsLayout; kinds: readon
       aria-hidden
       className={cn(
         'h-16 min-w-0 flex-1 content-start gap-1 overflow-hidden rounded-card border border-primaryStroke bg-background p-2',
-        layout === 'row' ? 'flex flex-wrap' : 'grid grid-cols-6'
+        layout === 'row' ? 'flex flex-wrap' : 'grid grid-cols-[repeat(auto-fill,minmax(1.75rem,1fr))]'
       )}
     >
       {shown.map((kind, i) => {
@@ -59,7 +60,7 @@ function LayoutPreview({ layout, kinds }: { layout: SocialsLayout; kinds: readon
         return (
           <span
             key={`${kind}-${i}`}
-            className={cn('flex items-center rounded-control border border-primaryStroke', layout === 'row' ? 'h-5 gap-1 px-1' : 'aspect-square flex-col justify-center gap-0.5')}
+            className={cn('flex items-center border border-primaryStroke', layout === 'row' ? 'h-5 gap-1 rounded-control px-1' : 'h-7 flex-col justify-center gap-0.5 rounded-card')}
           >
             <Icon size={10} />
             <span className={cn('h-1 bg-textTertiary', layout === 'row' ? 'w-5' : 'w-3')} />
@@ -114,11 +115,11 @@ function LinkRow({ link, i, focus, handle, item }: { link: SocialLink; i: number
         autoComplete="off"
         className={cn(INPUT, 'col-start-3 row-start-2 min-w-0 sm:col-start-4 sm:row-start-1')}
       />
-      <Tooltip content="remove">
+      <Tooltip content={`remove link ${i + 1}`}>
         <button
           id={`socials-remove-${i}`}
           type="button"
-          aria-label="remove"
+          aria-label={`remove link ${i + 1}`}
           onClick={() => removeSocial(i)}
           className={cn(ICON_BUTTON, 'col-start-4 row-start-1 hover:border-decrease hover:text-decrease sm:col-start-5')}
         >
@@ -134,6 +135,7 @@ export function SocialsEditor({ name, onSaved, onCancel }: { name: string; onSav
   const status = useAtomValue(profileSocialsStatusAtom);
   const dirty = useAtomValue(profileSocialsDirtyAtom);
   const [focusRow, setFocusRow] = useState(-1);
+  const [asking, setAsking] = useState(false);
   const kinds = useMemo(() => draft.links.map((l) => l.kind), [draft]);
   const keys = useMemo(() => draft.links.map((_, i) => String(i)), [draft]);
   const full = draft.links.length >= MAX_SOCIALS;
@@ -156,7 +158,7 @@ export function SocialsEditor({ name, onSaved, onCancel }: { name: string; onSav
 
   return (
     <div ref={root} id="socials-editor" className="flex flex-col gap-5 rounded-card border border-primaryStroke bg-backgroundSecondary p-4">
-      <h2 className={SECTION_TITLE}>your links</h2>
+      <h2 className="font-semibold text-textPrimary">your links</h2>
       {draft.links.length > 0 && (
         <div className="relative">
           <ul id="socials-list" {...reorder.list} className="m-0 list-none divide-y divide-primaryStroke rounded-card border border-primaryStroke bg-background p-0">
@@ -200,7 +202,7 @@ export function SocialsEditor({ name, onSaved, onCancel }: { name: string; onSav
 
       <fieldset className="m-0 border-0 p-0">
         <legend className={GROUP_LABEL}>layout</legend>
-        <div role="presentation" className="mt-1.5 grid grid-cols-2 gap-4">
+        <div role="presentation" className="mt-1.5 grid grid-cols-1 gap-4 sm:grid-cols-2">
           {LAYOUTS.map(({ layout, label }) => (
             <OptionCard
               key={layout}
@@ -217,7 +219,7 @@ export function SocialsEditor({ name, onSaved, onCancel }: { name: string; onSav
 
       <fieldset className="m-0 border-0 p-0">
         <legend className={GROUP_LABEL}>size</legend>
-        <div role="presentation" className="mt-1.5 grid grid-cols-3 gap-4">
+        <div role="presentation" className="mt-1.5 grid grid-cols-1 gap-4 sm:grid-cols-3">
           {SIZES.map((size) => (
             <OptionCard
               key={size}
@@ -240,11 +242,23 @@ export function SocialsEditor({ name, onSaved, onCancel }: { name: string; onSav
         <Button ref={saveRef} id="socials-save" size="sm" variant="outline" onClick={() => void save()}>
           save links
         </Button>
-        <Button id="socials-cancel" size="sm" onClick={onCancel}>
+        <Button id="socials-cancel" size="sm" onClick={() => (dirty ? setAsking(true) : onCancel())}>
           cancel
         </Button>
       </div>
       <Status id="socials-status" text={status} quiet />
+      {asking && (
+        <ConfirmDialog
+          id="socials-discard-confirm"
+          title="discard changes?"
+          heroIcon={RiDeleteBinLine}
+          heroDanger
+          yes="discard"
+          no="keep"
+          onYes={onCancel}
+          onNo={() => setAsking(false)}
+        />
+      )}
     </div>
   );
 }

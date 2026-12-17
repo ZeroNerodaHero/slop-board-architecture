@@ -45,8 +45,8 @@ const body = async (res) => {
     return null;
   }
 };
-const shown = (page, box = '#socials') =>
-  page.$$eval(`${box} a`, (as) =>
+const shown = (page) =>
+  page.$$eval('#socials a', (as) =>
     as.map((a) => ({
       href: a.getAttribute('href'),
       rel: a.getAttribute('rel'),

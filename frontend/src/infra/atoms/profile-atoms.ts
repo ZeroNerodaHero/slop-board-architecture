@@ -28,10 +28,10 @@ export const myNameAtom = atom((get) => get(meAtom) ?? cleanName(get(nickAtom)))
 export const profileForAtom = atom('');
 export const profileBioAtom = atom('');
 export const profileBioStatusAtom = atom('');
-export const profileAvatarAtom = atom<number | null>(null);
-export const profileCustomAvatarAtom = atom<number | null>(null);
+const profileAvatarAtom = atom<number | null>(null);
+const profileCustomAvatarAtom = atom<number | null>(null);
 export const profileAvatarStatusAtom = atom('');
-export const profileVerifiedAtom = atom(false);
+const profileVerifiedAtom = atom(false);
 export const profileSocialsAtom = atom<Socials>(EMPTY_SOCIALS);
 export const profileSocialsStatusAtom = atom('');
 const savedSocialsAtom = atom<Socials>(EMPTY_SOCIALS);
@@ -189,6 +189,7 @@ export function startSocials(doc: Socials) {
 }
 
 export async function saveMySocials(name: string): Promise<Socials | null> {
+  store.set(profileSocialsStatusAtom, '');
   const draft = store.get(profileSocialsAtom);
   const links: SocialLink[] = [];
   for (const [i, link] of draft.links.entries()) {
@@ -199,13 +200,9 @@ export async function saveMySocials(name: string): Promise<Socials | null> {
     }
     links.push({ kind: link.kind, url, label: link.label.trim() });
   }
-  store.set(profileSocialsStatusAtom, '');
   try {
     const saved = await api.saveSocials(name, { layout: draft.layout, size: draft.size, links });
-    const kept = cleanSocials(saved.socials);
-    store.set(savedSocialsAtom, kept);
-    if (store.get(profileSocialsAtom) === draft) store.set(profileSocialsAtom, kept);
-    return kept;
+    return cleanSocials(saved.socials);
   } catch (err) {
     store.set(profileSocialsStatusAtom, `not saved: ${messageOf(err)}`);
     return null;

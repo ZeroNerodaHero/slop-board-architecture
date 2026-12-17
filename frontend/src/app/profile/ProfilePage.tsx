@@ -16,6 +16,8 @@ import { PageFrame } from '@/shared-components/PageFrame';
 import { Socials } from '@/shared-components/Socials';
 import { SocialsEditor } from '@/shared-components/SocialsEditor';
 
+const SKIP = new Set(['stats', 'socials']);
+
 type Load = { kind: 'loading' } | { kind: 'page'; page: AboutPage } | { kind: 'none' } | { kind: 'failed' };
 
 function usePage(name: string) {
@@ -27,7 +29,7 @@ function usePage(name: string) {
     api
       .aboutBlocks(name)
       .then((page) => {
-        if (live) setLoad({ kind: 'page', page: { ...page, blocks: page.blocks.filter((block) => block.kind !== 'stats') } });
+        if (live) setLoad({ kind: 'page', page: { ...page, blocks: page.blocks.filter((block) => !SKIP.has(block.kind)) } });
       })
       .catch((err: unknown) => {
         if (!live) return;
@@ -59,7 +61,6 @@ function Loaded({ name, page, mine, onSaved }: { name: string; page: AboutPage; 
   const [editing, setEditing] = useState(false);
   const links = page.socials.links.length;
   const shown = page.blocks.filter((block) => !isBlank(block, links));
-  const inPage = shown.some((block) => block.kind === 'socials');
   const edit = mine && (
     <Button
       id="socials-edit"
@@ -79,7 +80,7 @@ function Loaded({ name, page, mine, onSaved }: { name: string; page: AboutPage; 
           <PageView blocks={page.blocks} cols={page.cols} meta={page} name={name} id={`profile-${name}`} />
         </section>
       )}
-      {editing ? (
+      {editing && mine ? (
         <SocialsEditor
           name={name}
           onSaved={(doc) => {
@@ -94,7 +95,7 @@ function Loaded({ name, page, mine, onSaved }: { name: string; page: AboutPage; 
         </Nothing>
       ) : (
         <>
-          {!inPage && links > 0 && <Socials name={name} doc={page.socials} />}
+          {links > 0 && <Socials name={name} doc={page.socials} />}
           {edit && <div>{edit}</div>}
         </>
       )}
