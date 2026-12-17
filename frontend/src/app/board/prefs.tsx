@@ -3,8 +3,8 @@ import { useQuery } from '@tanstack/react-query'
 import { useAtomValue } from 'jotai'
 import { useState, useSyncExternalStore } from 'react'
 
+import { boardKeys } from '@/app/board/data'
 import {
-  allows,
   type BoardFilters,
   getFilters,
   hideWord,
@@ -20,34 +20,31 @@ import { queryClient } from '@/infra/query-client'
 import { Button, buttonClassName } from '@/shared-components/Button'
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog'
 import { INPUT } from '@/shared-components/input'
-import { NoticeDialog } from '@/shared-components/NoticeDialog'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { cn } from '@/utils/cn'
 
-const FILTERS_KEY = ['board-filters'] as const
-
 export function useFilters() {
-  const signedIn = typeof useAtomValue(meAtom) === 'string'
+  const me = useAtomValue(meAtom)
+  const signedIn = typeof me === 'string'
   const local = useSyncExternalStore(subscribeLocalFilters, readLocalFilters, () => NO_FILTERS)
-  const remote = useQuery({ queryKey: FILTERS_KEY, queryFn: getFilters, enabled: signedIn })
+  const remote = useQuery({ queryKey: [...boardKeys.filters, me ?? ''], queryFn: getFilters, enabled: signedIn })
   const filters: BoardFilters = signedIn ? (remote.data ?? NO_FILTERS) : local
   const change = async (word: string, on: boolean) => {
     if (!signedIn) {
-      writeLocalFilters({ ...filters, words: on ? [...filters.words, word] : filters.words.filter((item) => item !== word) })
+      writeLocalFilters({ words: on ? [...filters.words, word] : filters.words.filter((item) => item !== word) })
       return
     }
     await (on ? hideWord(word) : showWord(word))
-    await queryClient.invalidateQueries({ queryKey: FILTERS_KEY })
+    await queryClient.invalidateQueries({ queryKey: boardKeys.filters })
   }
   return { filters, change }
 }
 
-function HideWordsDialog({ onClose }: { onClose: () => void }) {
+function HideWordsDialog({ onClose, onFailed }: { onClose: () => void; onFailed: (message: string) => void }) {
   const { filters, change } = useFilters()
   const [word, setWord] = useState('')
-  const [failed, setFailed] = useState<string | null>(null)
   const next = word.trim().toLowerCase()
-  const run = (target: string, on: boolean) => change(target, on).catch((err: unknown) => setFailed(messageOf(err)))
+  const run = (target: string, on: boolean) => change(target, on).catch((err: unknown) => onFailed(messageOf(err)))
   return (
     <ConfirmDialog id="board-hide-words" title="hide words" closable alone yes="done" onYes={onClose} onNo={onClose}>
       <form
@@ -97,13 +94,13 @@ function HideWordsDialog({ onClose }: { onClose: () => void }) {
           </ul>
         )}
       </div>
-      {failed && <NoticeDialog id="board-hide-words-failed" title="not saved" message={failed} onClose={() => setFailed(null)} />}
     </ConfirmDialog>
   )
 }
 
 export function HideWordsButton({ id = 'board-hide-words' }: { id?: string }) {
   const [wordsOpen, setWordsOpen] = useState(false)
+  const [failed, setFailed] = useState<string | null>(null)
   const count = useFilters().filters.words.length
   return (
     <>
@@ -118,11 +115,16 @@ export function HideWordsButton({ id = 'board-hide-words' }: { id?: string }) {
           <RiFilter3Line aria-hidden size={14} />
         </button>
       </Tooltip>
-      {wordsOpen && <HideWordsDialog onClose={() => setWordsOpen(false)} />}
+      {wordsOpen && (
+        <HideWordsDialog
+          onClose={() => setWordsOpen(false)}
+          onFailed={(message) => {
+            setWordsOpen(false)
+            setFailed(message)
+          }}
+        />
+      )}
+      {failed && <ConfirmDialog id={`${id}-failed`} title={failed} closable alone yes="ok" onYes={() => setFailed(null)} onNo={() => setFailed(null)} />}
     </>
   )
-}
-
-export function kept(filters: BoardFilters, board: string, text: string): boolean {
-  return allows(filters, board, text)
 }

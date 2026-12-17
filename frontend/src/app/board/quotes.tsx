@@ -88,7 +88,7 @@ export function PostText({
 }
 
 export function AuthorMark({ post }: { post: Post }) {
-  if (post.author) return <Face name={post.author.name} version={post.author.avatar} className="h-5 w-5 shrink-0 rounded-sm" />
+  if (post.author) return <Face name={post.author.name} version={post.author.avatar} className="h-5 w-5 shrink-0 rounded-avatar" />
   return (
     <span aria-hidden className="flex h-5 w-5 shrink-0 items-center justify-center rounded-sm text-decrease">
       <RiUserLine size={14} aria-hidden />

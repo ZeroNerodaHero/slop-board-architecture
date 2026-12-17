@@ -2,7 +2,7 @@ import { RiArchiveLine, RiPushpinLine, RiSearchLine } from '@remixicon/react'
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Link } from 'react-router-dom'
 
-import { boardColor } from '@/app/board/data'
+import { boardColor, useArchive, useThreads } from '@/app/board/data'
 import { SECTION_SNAP, TOP_VIEW } from '@/infra/page-snap'
 import type { Board, ThreadCard } from '@/contracts/model'
 import { buttonClassName } from '@/shared-components/Button'
@@ -95,7 +95,7 @@ function CatalogTile({ card, color }: { card: ThreadCard; color: string }) {
     >
       <span className="flex h-[150px] w-full items-center justify-center overflow-hidden bg-backgroundTertiary">
         {card.thumb && (
-          <img src={card.thumb} alt="" className="h-full w-full object-cover transition-[filter] duration-150 group-hover:brightness-110" />
+          <img src={card.thumb} alt="" className="h-full w-full object-cover group-hover:brightness-110" />
         )}
       </span>
       <span className="mt-1 block font-code text-xs text-textTertiary">
@@ -225,24 +225,22 @@ export function BoardSearch({ board, id, ghost = false }: { board: string; id: s
 
 export function BoardHead({
   board,
-  cards,
   archived,
   spin = true,
   searchId = 'page'
 }: {
   board: Board
-  cards: ThreadCard[]
   archived?: boolean
   spin?: boolean
   searchId?: string
 }) {
+  const cards = [...useThreads(board.slug), ...useArchive(board.slug, false).cards]
   const chosen = useBoardBanner(
     board.slug,
     cards.flatMap((card) => (card.thumb ? [card.thumb] : [])),
     spin
   )
   const color = boardColor(board.hue)
-  const posts = cards.reduce((sum, card) => sum + card.replies + 1, 0)
   return (
     <section className={cn(TOP_VIEW, 'mb-6')}>
       <div className="relative h-36 overflow-hidden rounded-card bg-backgroundTertiary">
@@ -263,9 +261,9 @@ export function BoardHead({
           /{board.title}/
         </h2>
         <p className="mt-1 text-xs text-textTertiary">
-          <span className="tabular-nums">{cards.length}</span> threads
+          <span className="tabular-nums">{archived ? board.archived : board.threads}</span> threads
           <span className="px-1.5">·</span>
-          <span className="tabular-nums">{posts}</span> posts
+          <span className="tabular-nums">{board.posts}</span> posts
         </p>
       </div>
     </section>

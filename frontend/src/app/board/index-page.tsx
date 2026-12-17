@@ -14,16 +14,16 @@ interface Sample {
   weight: number
 }
 
-interface Channel {
+interface Activity {
   samples: Sample[]
   thumbs: string[]
-  live: boolean
+  recent: boolean
   start: number
   end: number
 }
 
 const SPAN = 3 * 60 * 60_000
-const LIVE = 10 * 60_000
+const RECENT = 10 * 60_000
 const W = 600
 const H = 72
 const PAD = 6
@@ -38,19 +38,19 @@ function shortWhen(at: number, now: number): string {
   return `${Math.floor(hours / 24)}d`
 }
 
-function channelOf(cards: ThreadCard[], now: number): Channel {
+function activityOf(cards: ThreadCard[], now: number): Activity {
   const samples: Sample[] = cards.map((card) => ({ at: card.bumpedAt, subject: card.subject, weight: card.replies + 1 })).sort((a, b) => a.at - b.at)
   const thumbs = cards.flatMap((card) => (card.thumb ? [card.thumb] : [])).slice(0, 6)
   const last = cards.reduce((max, card) => Math.max(max, card.bumpedAt), 0)
   const end = Math.max(now, last)
-  return { samples, thumbs, live: last > 0 && now - last < LIVE, start: end - SPAN, end }
+  return { samples, thumbs, recent: last > 0 && now - last < RECENT, start: end - SPAN, end }
 }
 
-function traceOf(channel: Channel) {
-  const pts = channel.samples
-    .filter((s) => s.at >= channel.start && s.at <= channel.end)
+function traceOf(activity: Activity) {
+  const pts = activity.samples
+    .filter((s) => s.at >= activity.start && s.at <= activity.end)
     .map((s) => ({
-      x: ((s.at - channel.start) / (channel.end - channel.start)) * W,
+      x: ((s.at - activity.start) / (activity.end - activity.start)) * W,
       y: s.weight,
       subject: s.subject
     }))
@@ -59,8 +59,8 @@ function traceOf(channel: Channel) {
   return { pts: pts.map((p) => ({ ...p, y: scale(p.y) })), peak }
 }
 
-function Trace({ channel, color, id }: { channel: Channel; color: string; id: string }) {
-  const { pts } = traceOf(channel)
+function Trace({ activity, color, id }: { activity: Activity; color: string; id: string }) {
+  const { pts } = traceOf(activity)
   const base = H - PAD
   let line = `M0 ${base}`
   let bars = ''
@@ -91,15 +91,15 @@ function Trace({ channel, color, id }: { channel: Channel; color: string; id: st
   )
 }
 
-function Pulse({ live, color }: { live: boolean; color: string }) {
+function Pulse({ recent, color }: { recent: boolean; color: string }) {
   return (
     <span className="relative flex h-2.5 w-2.5 shrink-0 items-center justify-center" aria-hidden>
-      <span className={cn('relative h-1.5 w-1.5 rounded-avatar', !live && 'bg-textTertiary')} style={live ? { background: color } : undefined} />
+      <span className={cn('relative h-1.5 w-1.5 rounded-avatar', !recent && 'bg-textTertiary')} style={recent ? { background: color } : undefined} />
     </span>
   )
 }
 
-function Thumbs({ thumbs }: { thumbs: Channel['thumbs'] }) {
+function Thumbs({ thumbs }: { thumbs: Activity['thumbs'] }) {
   return (
     <span className="flex shrink-0 gap-1">
       {Array.from({ length: 6 }).map((_, i) => {
@@ -143,7 +143,7 @@ export function BoardIndex() {
       n: String(i + 1).padStart(2, '0'),
       when: last ? shortWhen(last, tick) : 'now',
       color: boardColor(board.hue),
-      channel: channelOf(active, tick)
+      activity: activityOf(active, tick)
     }
   })
   return (
@@ -171,7 +171,7 @@ export function BoardIndex() {
                 style={{ ['--scope' as string]: row.color }}
               >
                 <span className="flex items-center gap-2.5 md:w-auto">
-                  <Pulse live={row.channel.live} color={row.color} />
+                  <Pulse recent={row.activity.recent} color={row.color} />
                   <span className="w-6 shrink-0 font-code text-xs tabular-nums text-textTertiary">{row.n}</span>
                   <span className="min-w-0 flex-1 truncate font-code text-sm" style={{ color: row.color }}>
                     /{row.board.title}/
@@ -181,10 +181,10 @@ export function BoardIndex() {
                   </span>
                 </span>
                 <span className="block h-14 min-w-0 overflow-hidden md:mx-3 md:h-[60px]">
-                  <Trace channel={row.channel} color={row.color} id={row.board.slug} />
+                  <Trace activity={row.activity} color={row.color} id={row.board.slug} />
                 </span>
                 <span className="flex items-center justify-between gap-3 md:justify-end md:pr-3">
-                  <Thumbs thumbs={row.channel.thumbs} />
+                  <Thumbs thumbs={row.activity.thumbs} />
                   <span className="hidden md:block">
                     <Counts threads={row.board.threads} posts={row.board.posts} when={row.when} />
                   </span>

@@ -1,14 +1,10 @@
 import { request } from '@/infra/api'
 
 export interface AskRequest {
-  id: string
   board: string
   slug: string
   postId: number
-  status: 'pending' | 'accepted' | 'declined'
   incoming: boolean
-  chatId: string | null
-  createdAt: number
 }
 
 export interface GetAsksResponse {

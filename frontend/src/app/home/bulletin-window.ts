@@ -1,8 +1,8 @@
 import { useLayoutEffect, useState, type RefObject } from 'react'
 
-import { boardColor, useBoards, useEveryBoardThreads, useFeedEvents } from '@/app/board/data'
+import { boardColor, useBoards, useEveryBoardThreads } from '@/app/board/data'
 import { type BulletinLayout, classifiedThreads, composeBulletin, hashText } from '@/app/home/bulletin-service'
-import { useFeedPosts } from '@/app/home/feed-live'
+import { useFeedPosts } from '@/app/home/feed-hold'
 import { useIsMobile } from '@/infra/mobile'
 
 function readSeed(): number {
@@ -58,7 +58,6 @@ export function useBulletinLayout(ref: RefObject<HTMLDivElement | null>): { layo
   const boards = useBoards().data?.boards
   const threads = useEveryBoardThreads((boards ?? []).map((board) => board.slug))
   const feed = useFeedPosts()
-  useFeedEvents()
   const hues = new Map((boards ?? []).map((board) => [board.slug, board.hue]))
   const pool = classifiedThreads([...threads.values()].flat(), feed, (board) => boardColor(hues.get(board) ?? 0))
   const layout = box.width > 0 && boards ? composeBulletin({ width: box.width, height: box.height, seed, phone }, pool) : null

@@ -5,9 +5,10 @@ import { useMatch, useParams } from 'react-router-dom'
 import { BoardColumn } from '@/app/board/BoardPage'
 import { BoardTitle, threadMatches, useBoardQuery } from '@/app/board/catalog'
 import { useArchive, useBoard, useThreadPosts, useThreads } from '@/app/board/data'
-import { kept, useFilters } from '@/app/board/prefs'
+import { useFilters } from '@/app/board/prefs'
 import { ThreadPage } from '@/app/board/ThreadPage'
 import { ThreadSidebar } from '@/app/board/ThreadSidebar'
+import { allows } from '@/contracts/board-filters'
 import { useIsMobile } from '@/infra/mobile'
 import { PageFrame } from '@/shared-components/PageFrame'
 
@@ -26,7 +27,7 @@ export function BoardStage() {
   const subject = useThreadPosts(slug, thread).thread?.subject
   if (!board) return null
   const cards = (archive ? archived : active).filter(
-    (card) => kept(filters, slug, `${card.subject} ${card.excerpt}`) && threadMatches(query, card, thread)
+    (card) => allows(filters, `${card.subject} ${card.excerpt}`) && threadMatches(query, card, thread)
   )
   return (
     <PageFrame

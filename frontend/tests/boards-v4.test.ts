@@ -7,7 +7,7 @@ const read = (path: string) => readFileSync(join(import.meta.dirname, '../src', 
 
 const home = read('app/home/HomePage.tsx')
 const feed = read('app/home/boards-feed.tsx')
-const feedLive = read('app/home/feed-live.ts')
+const feedHold = read('app/home/feed-hold.ts')
 const side = read('app/home/side.tsx')
 const board = read('app/board/BoardPage.tsx')
 const catalog = read('app/board/catalog.tsx')
@@ -32,9 +32,12 @@ test('new posts replaces live posts across home', () => {
 })
 
 test('the home feed is the api feed, held while hovered and fed by board:feed', () => {
-  assert.match(feedLive, /getFeed\(\)/)
-  assert.match(feedLive, /useFeedEvents\(/)
-  assert.match(feedLive, /if \(held\(\)\) queued = \[post, \.\.\.queued\]/)
+  assert.match(feedHold, /getFeed\(\)/)
+  assert.match(feedHold, /useFeedEvents\(/)
+  assert.match(feedHold, /if \(held\(\)\) queued = \[post, \.\.\.queued\]/)
+  assert.match(home, /useHeldFeed\(\)/)
+  assert.doesNotMatch(read('app/home/bulletin-window.ts'), /useFeedEvents/)
+  assert.match(feed, /setFeedAway\(false\)/)
   assert.match(data, /onBoardFrame\('board:feed'/)
   assert.match(data, /`board:\$\{board\}:\$\{slug\}`/)
   assert.match(data, /'board_post'/)
@@ -44,14 +47,15 @@ test('the home feed is the api feed, held while hovered and fed by board:feed', 
 
 test('home stats show the api totals with one word labels', () => {
   assert.match(side, /data\?\.totals\.posts/)
-  for (const label of ['threads', 'images', 'archived']) assert.match(side, new RegExp(`label: '${label}', value: data\\?\\.totals\\.${label}`))
+  for (const label of ['threads', 'images']) assert.match(side, new RegExp(`label: '${label}', value: data\\?\\.totals\\.${label}`))
+  assert.match(side, /label: 'archive', value: data\?\.totals\.archived/)
   assert.match(side, /label: 'boards', value: data\?\.boards\.length/)
   assert.match(side, /\$\{board\.threads\} threads/)
   assert.doesNotMatch(side, /Ri[A-Z]\w+/)
 })
 
 test('a post file renders with the shared players', () => {
-  assert.match(files, /<ChatVideoPlayer video=\{videoOf\(file\)\} \/>/)
+  assert.match(files, /<ChatVideoPlayer video=\{chatVideoOf\(file\)\} \/>/)
   assert.match(files, /\?download=1/)
   assert.match(thread, /<BoardFile file=\{post\.file\} \/>/)
 })
@@ -105,8 +109,8 @@ test('a post uploads its files first, then sends their ids with a fresh human to
   assert.match(compose, /uploadAudio\(draft\.clip\.blob, draft\.clip\.peaks, await take\(\)\)/)
   assert.match(compose, /turnstileToken: await human\.take\(\)/)
   assert.match(compose, /turnstileToken: await take\(\)/)
-  assert.match(compose, /<NoticeDialog id=\{`\$\{id\}-failed`\}/)
-  assert.match(compose, /one file per post/)
+  assert.match(compose, /<ConfirmDialog id=\{`\$\{id\}-failed`\} title=\{failed\}/)
+  assert.doesNotMatch(compose, /one file per post|NoticeDialog/)
 })
 
 test('thread images keep a fixed ratio and open in the group viewer', () => {
@@ -128,7 +132,7 @@ test('replies use the group composer and the group reply bar', () => {
   assert.match(thread, /scroll-mt-\[var\(--page-top\)\]/)
   assert.match(thread, /last:border-b-0/)
   assert.match(thread, /LineActions/)
-  assert.match(thread, /ReplyQuote shape="bubbles"/)
+  assert.match(thread, /<ReplyQuote\s+shape="bubbles"/)
   assert.match(thread, /pr-16 max-md:pr-24/)
   assert.match(thread, /cursor-pointer overflow-hidden rounded-card border border-transparent hover:border-primaryStroke/)
   assert.doesNotMatch(thread, /pointer-events-auto/)
@@ -196,7 +200,7 @@ test('board files follow repo rules', () => {
     ['clock', clock],
     ['data', data],
     ['files', files],
-    ['feed', feedLive],
+    ['feed', feedHold],
     ['side', side]
   ]) {
     assert.doesNotMatch(src, /shadow-|box-shadow|ring-|<select|<[a-z][^>]*\btitle=|\/\/ |\/\*[\s\S]*?\*\//, name)

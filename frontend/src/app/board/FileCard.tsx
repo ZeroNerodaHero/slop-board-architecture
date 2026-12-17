@@ -1,7 +1,7 @@
 import { RiCheckLine, RiCloseLine, RiDownloadLine, RiFileCopyLine, RiFullscreenLine } from '@remixicon/react'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 
-import { BOARD_FILE_LIMITS, fileSize, paintPdf, paintPdfDoc, readText } from '@/app/board/files'
+import { fileSize, paintPdf, paintPdfDoc, PREVIEW_LINES, readText } from '@/app/board/files'
 import type { PostFile } from '@/contracts/model'
 import type { ChatVideo } from '@/infra/chat-video'
 import { ChatVideoPlayer } from '@/shared-components/ChatVideoPlayer'
@@ -102,7 +102,7 @@ function TextCard({ file }: { file: PostFile }) {
   const text = useText(file.src)
   const [open, setOpen] = useState(false)
   const lines = text.split('\n')
-  const preview = lines.slice(0, BOARD_FILE_LIMITS.previewLines)
+  const preview = lines.slice(0, PREVIEW_LINES)
   const clipped = lines.length > preview.length
   return (
     <div className="mb-2 max-w-[65ch] overflow-hidden rounded-card border border-primaryStroke bg-backgroundSecondary">
@@ -221,14 +221,14 @@ function lastPart(path: string | undefined): string {
   return path?.split('/').pop() ?? ''
 }
 
-export function videoOf(file: PostFile): ChatVideo {
+function chatVideoOf(file: PostFile): ChatVideo {
   return { id: lastPart(file.src), poster: lastPart(file.poster), duration_ms: file.durationMs, width: file.w, height: file.h, bytes: file.size }
 }
 
 export function BoardFile({ file }: { file: PostFile }) {
   return (
     <div className="mt-2">
-      {file.kind === 'video' ? <ChatVideoPlayer video={videoOf(file)} /> : file.kind === 'pdf' ? <PdfCard file={file} /> : <TextCard file={file} />}
+      {file.kind === 'video' ? <ChatVideoPlayer video={chatVideoOf(file)} /> : file.kind === 'pdf' ? <PdfCard file={file} /> : <TextCard file={file} />}
     </div>
   )
 }

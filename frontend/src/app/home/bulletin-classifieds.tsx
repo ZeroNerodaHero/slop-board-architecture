@@ -1,7 +1,7 @@
 import { useRef, type CSSProperties } from 'react'
 import { Link } from 'react-router-dom'
 
-import type { BulletinItem, BulletinPic, Placement } from '@/app/home/bulletin-service'
+import type { BulletinItem, Placement } from '@/app/home/bulletin-service'
 import { useBulletinLayout } from '@/app/home/bulletin-window'
 import { useIsMobile } from '@/infra/mobile'
 import { OFFLINE_LINE, SECTION_TITLE } from '@/shared-components/section'
@@ -48,22 +48,14 @@ function Counts({ item, className }: { item: BulletinItem; className?: string })
           <span className="text-textSecondary">{compactCount(item.replies)}</span> r
         </span>
       </Tooltip>
-      <Tooltip content={item.images + ' images'}>
-        <span>
-          <span className="text-textSecondary">{compactCount(item.images)}</span> i
-        </span>
-      </Tooltip>
     </span>
   )
 }
 
-function gallery(item: BulletinItem): BulletinPic[] {
-  const out: BulletinPic[] = []
-  const seen = new Set<string>()
+function gallery(item: BulletinItem): string[] {
+  const out: string[] = []
   for (const pic of [item.image, ...item.tail.map((reply) => reply.image)]) {
-    if (!pic || seen.has(pic.src)) continue
-    seen.add(pic.src)
-    out.push(pic)
+    if (pic && !out.includes(pic)) out.push(pic)
   }
   return out
 }
@@ -81,12 +73,12 @@ function bodyOf(item: BulletinItem): string[] {
   return own.length >= 3 ? own : [...own, ...replies]
 }
 
-function Strip({ pics, count, className, style }: { pics: BulletinPic[]; count: number; className?: string; style?: CSSProperties }) {
+function Strip({ pics, count, className, style }: { pics: string[]; count: number; className?: string; style?: CSSProperties }) {
   const shown = pics.slice(0, Math.max(1, count))
   return (
     <span className={cn('grid min-h-0 min-w-0 gap-1.5 overflow-hidden', className)} style={{ ...style, gridTemplateColumns: 'repeat(' + shown.length + ', minmax(0, 1fr))' }}>
       {shown.map((pic) => (
-        <Pic key={pic.src} src={pic.src} className="h-full w-full" />
+        <Pic key={pic} src={pic} className="h-full w-full" />
       ))}
     </span>
   )
@@ -113,7 +105,7 @@ function Display({ item, place, w, h }: { item: BulletinItem; place: Placement; 
         {pics.length && !tall ? (
           <span className="grid h-full w-[40%] shrink-0 gap-1.5 overflow-hidden" style={{ gridTemplateRows: 'repeat(' + sideCount + ', minmax(0, 1fr))' }}>
             {pics.slice(0, sideCount).map((pic) => (
-              <Pic key={pic.src} src={pic.src} className="h-full w-full" />
+              <Pic key={pic} src={pic} className="h-full w-full" />
             ))}
           </span>
         ) : null}
@@ -174,7 +166,7 @@ function Ad({ item, place, w, h, phone }: { item: BulletinItem; place: Placement
           {text ? <span className={cn('min-h-0 min-w-0 overflow-hidden', mode === 'side' ? 'flex-1' : 'shrink-0')}>{text}</span> : mode === 'side' ? <span className="flex-1" /> : null}
           {mode === 'side' && lead ? (
             <span className="block h-full shrink-0" style={{ width: sideW }}>
-              <Pic src={lead.src} className="h-full w-full" />
+              <Pic src={lead}className="h-full w-full" />
             </span>
           ) : null}
           {mode === 'poster' ? <Strip pics={pics} count={posterCount} className="w-full shrink-0" style={{ height: posterH }} /> : null}

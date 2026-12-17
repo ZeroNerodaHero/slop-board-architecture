@@ -4,7 +4,7 @@ import { test } from 'node:test'
 await import('./alias.ts')
 
 const { ask, askedPosts, getAsks } = await import('../src/contracts/ask.ts')
-const { allows, getFilters, hideWord, NO_FILTERS, putFilters, readLocalFilters, showWord, subscribeLocalFilters, writeLocalFilters } = await import('../src/contracts/board-filters.ts')
+const { allows, getFilters, hideWord, NO_FILTERS, readLocalFilters, showWord, subscribeLocalFilters, writeLocalFilters } = await import('../src/contracts/board-filters.ts')
 const { uploadAudio, uploadFile, uploadImage } = await import('../src/contracts/board-uploads.ts')
 const { getBlog } = await import('../src/contracts/get-blog.ts')
 const { getBoards } = await import('../src/contracts/get-boards.ts')
@@ -15,6 +15,8 @@ const { getArchive, getThreads } = await import('../src/contracts/get-threads.ts
 const { openThread } = await import('../src/contracts/open-thread.ts')
 const { postReply } = await import('../src/contracts/post-reply.ts')
 const { ApiError } = await import('../src/infra/api.ts')
+const { boardKind } = await import('../src/app/board/files.ts')
+const { classifiedThreads } = await import('../src/app/home/bulletin-service.ts')
 
 interface Call {
   method: string
@@ -86,7 +88,7 @@ test('catalogue and archive page by cursor', async () => {
   assert.equal(calls[1]!.method, 'GET')
 })
 
-test('thread page pages before and after, and asks which posts are mine', async () => {
+test('thread page pages back by post id, and asks which posts are mine', async () => {
   const thread = { id: 'u', slug: 'linux-fan-k3x9q2', subject: 'linux fan', bumpedAt: 2, createdAt: 1, archived: false, closed: false, sunk: false, sticky: false, replies: 0, images: 1, continuesFrom: null, continuedIn: [], op: POST, posts: [POST], hasMoreBefore: true, hasMoreAfter: false }
   serve({ board: BOARD, thread })
   const got = await getThread('tech', 'linux-fan-k3x9q2')
@@ -94,12 +96,8 @@ test('thread page pages before and after, and asks which posts are mine', async 
   assert.equal(got.thread.hasMoreBefore, true)
   assert.equal(got.thread.posts[0]!.file!.pages, 2)
   serve({ board: BOARD, thread })
-  await getThread('tech', 'linux-fan-k3x9q2', { before: 24011 })
-  await getThread('tech', 'linux-fan-k3x9q2', { after: 9 })
-  assert.deepEqual(
-    calls.map((call) => call.url),
-    ['/api/boards/tech/threads/linux-fan-k3x9q2?before=24011', '/api/boards/tech/threads/linux-fan-k3x9q2?after=9']
-  )
+  await getThread('tech', 'linux-fan-k3x9q2', 24011)
+  assert.equal(only().url, '/api/boards/tech/threads/linux-fan-k3x9q2?before=24011')
   serve({ postIds: [24011] })
   assert.deepEqual((await getMine('tech', 'linux-fan-k3x9q2')).postIds, [24011])
   assert.equal(only().url, '/api/boards/tech/threads/linux-fan-k3x9q2/mine')
@@ -119,14 +117,13 @@ test('open thread and reply send the WriteBody', async () => {
   const sent = await postReply('tech', 'fan-curve-abc123', { text: '>>24011', imageIds: [], replyTo: 24011, audioId: 'a-1' })
   assert.equal(only().url, '/api/boards/tech/threads/fan-curve-abc123/posts')
   assert.deepEqual(only().body, { text: '>>24011', imageIds: [], replyTo: 24011, audioId: 'a-1' })
-  assert.equal(sent.post.replyTo, 24011)
-  assert.equal(sent.sunk, true)
+  assert.equal(sent.post.id, 24012)
 })
 
 test('uploads send raw bytes with the human token header', async () => {
   const png = new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' })
   serve({ id: 'img-1', aspect: 1.5 })
-  assert.deepEqual(await uploadImage(png, 'tok'), { id: 'img-1', aspect: 1.5 })
+  assert.equal((await uploadImage(png, 'tok')).id, 'img-1')
   assert.equal(only().method, 'POST')
   assert.equal(only().url, '/api/board-images')
   assert.deepEqual(only().headers, { 'content-type': 'image/png', 'x-turnstile-token': 'tok' })
@@ -142,11 +139,11 @@ test('uploads send raw bytes with the human token header', async () => {
   assert.equal(only().url, '/api/board-files?name=my%20notes%20%C3%A9.pdf')
   assert.equal(only().headers['x-turnstile-token'], 'tok2')
   assert.equal(only().body, pdf)
-  assert.equal(file.kind, 'pdf')
+  assert.equal(file.id, 'f-1')
 
   const voice = new Blob([new Uint8Array([1, 2])], { type: 'audio/webm' })
   serve({ id: 'a-1', durationMs: 2000 })
-  assert.equal((await uploadAudio(voice, undefined)).durationMs, 2000)
+  assert.equal((await uploadAudio(voice, undefined)).id, 'a-1')
   assert.equal(only().url, '/api/board-audio')
   assert.equal(only().headers['x-turnstile-token'], undefined)
 })
@@ -155,10 +152,7 @@ test('feed, news and blog', async () => {
   serve({ posts: [{ postId: 9, board: 'tech', slug: 's', subject: 'x', kind: 'reply', text: 't', images: [], audio: null, file: null, replyTo: 8, reply: null, at: 1, closed: false, sunk: false }], next: 9 })
   const feed = await getFeed()
   assert.equal(only().url, '/api/feed')
-  assert.equal(feed.posts[0]!.replyTo, 8)
-  serve({ posts: [], next: null })
-  await getFeed('tech', 40)
-  assert.equal(only().url, '/api/feed?board=tech&before=40')
+  assert.equal(feed.posts[0]!.postId, 9)
 
   serve({ posts: [{ id: 'n1', slug: 'boards-open', title: 'boards are open', body: 'b', href: null, publishedAt: 5 }] })
   assert.equal((await getSiteNews()).posts[0]!.publishedAt, 5)
@@ -174,10 +168,6 @@ test('account filters use the api shape', async () => {
   serve(body)
   assert.deepEqual(await getFilters(), body)
   assert.equal(only().url, '/api/me/board-filters')
-  serve(body)
-  await putFilters(body)
-  assert.equal(only().method, 'PUT')
-  assert.deepEqual(only().body, body)
   serve(null, 204)
   await hideWord('spoiler')
   assert.deepEqual(only(), { method: 'POST', url: '/api/me/board-filters/words', headers: { 'content-type': 'application/json' }, body: { word: 'spoiler' } })
@@ -195,13 +185,12 @@ test('logged out filters stay in this browser', () => {
   assert.deepEqual(readLocalFilters(), NO_FILTERS)
   let told = 0
   const off = subscribeLocalFilters(() => told++)
-  writeLocalFilters({ ...NO_FILTERS, words: ['spoiler'] })
+  writeLocalFilters({ words: ['spoiler'] })
   off()
   assert.equal(told, 1)
-  assert.deepEqual(readLocalFilters().words, ['spoiler'])
-  assert.equal(allows(readLocalFilters(), 'tech', 'a big SPOILER here'), false)
-  assert.equal(allows(readLocalFilters(), 'tech', 'fine'), true)
-  assert.equal(allows({ ...NO_FILTERS, hiddenBoards: ['tech'] }, 'tech', 'fine'), false)
+  assert.deepEqual(readLocalFilters(), { words: ['spoiler'] })
+  assert.equal(allows(readLocalFilters(), 'a big SPOILER here'), false)
+  assert.equal(allows(readLocalFilters(), 'fine'), true)
 })
 
 test('ask posts the token and reads what was asked from the api', async () => {
@@ -225,4 +214,34 @@ test('ask posts the token and reads what was asked from the api', async () => {
   assert.equal(only().url, '/api/anon-requests')
   assert.deepEqual([...askedPosts(asks, 'tech', 'fan')], [24011])
   assert.deepEqual([...askedPosts(undefined, 'tech', 'fan')], [])
+})
+
+test('files over the api limit for their kind are refused before upload', () => {
+  const MB = 1024 * 1024
+  const sized = (name: string, type: string, bytes: number) => {
+    const file = new File([], name, { type })
+    Object.defineProperty(file, 'size', { value: bytes })
+    return file
+  }
+  assert.equal(boardKind(sized('a.png', 'image/png', 10 * MB)), 'image')
+  assert.equal(boardKind(sized('a.png', 'image/png', 10 * MB + 1)), null)
+  assert.equal(boardKind(sized('a.txt', 'text/plain', 64 * 1024)), 'text')
+  assert.equal(boardKind(sized('a.txt', 'text/plain', 64 * 1024 + 1)), null)
+  assert.equal(boardKind(sized('a.pdf', 'application/pdf', 25 * MB)), 'pdf')
+  assert.equal(boardKind(sized('a.pdf', 'application/pdf', 25 * MB + 1)), null)
+  assert.equal(boardKind(sized('a.mp4', 'video/mp4', 25 * MB)), 'video')
+  assert.equal(boardKind(sized('a.mp4', 'video/mp4', 25 * MB + 1)), null)
+  assert.equal(boardKind(sized('a.png', 'image/png', 0)), null)
+  assert.equal(boardKind(sized('a.zip', 'application/zip', 10)), null)
+})
+
+test('the bulletin ranks threads by replies and keeps image urls as strings', () => {
+  const card = (slug: string, replies: number, thumb: string | null) => ({ slug, board: 'tech', subject: slug, bumpedAt: 1, replies, images: 0, sticky: false, excerpt: 'body', thumb })
+  const items = classifiedThreads([card('a', 1, null), card('b', 5, '/api/chat-images/b')], [], () => 'hsl(1 55% 62%)')
+  assert.deepEqual(
+    items.map((item) => item.slug),
+    ['b', 'a']
+  )
+  assert.equal(items[0]!.image, '/api/chat-images/b')
+  assert.equal(items[0]!.color, 'hsl(1 55% 62%)')
 })

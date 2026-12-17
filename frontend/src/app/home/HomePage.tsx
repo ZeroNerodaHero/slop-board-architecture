@@ -18,6 +18,7 @@ import { cn } from '@/utils/cn';
 import { compactCount } from '@/utils/count';
 import { SiteNews } from '@/app/home/boards-feed';
 import { Bulletin } from '@/app/home/bulletin';
+import { useHeldFeed } from '@/app/home/feed-hold';
 import { BoardCats, HomeStats } from '@/app/home/side';
 
 
@@ -221,6 +222,7 @@ export function HomePage() {
   const phone = useIsMobile();
   const [params] = useSearchParams();
   const feedB = params.get('feed') === 'b';
+  useHeldFeed();
   const box = useRef<HTMLDivElement>(null);
   const [groupRows, setGroupRows] = useState(4);
   useLayoutEffect(() => {

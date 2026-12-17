@@ -2,14 +2,10 @@ import type { FeedPost, ThreadCard } from '@/contracts/model'
 
 export type SizeClass = 'big' | 'mid' | 'small'
 
-export interface BulletinPic {
-  src: string
-}
-
 export interface BulletinReply {
   id: number
   text: string
-  image: BulletinPic | null
+  image: string | null
 }
 
 export interface BulletinItem {
@@ -20,13 +16,11 @@ export interface BulletinItem {
   subject: string
   lines: string[]
   replies: number
-  images: number
-  image: BulletinPic | null
+  image: string | null
   tail: BulletinReply[]
   rows: number
   chars: number
   size: SizeClass
-  score: number
 }
 
 export interface BulletinWindow {
@@ -53,13 +47,6 @@ export interface BulletinLayout {
   placements: Placement[]
   items: Record<string, BulletinItem>
 }
-
-interface Cached {
-  sig: string
-  item: BulletinItem
-}
-
-const cache = new Map<string, Cached>()
 
 const GAP = 6
 
@@ -98,33 +85,25 @@ function buildItem(card: ThreadCard, replies: FeedPost[], color: string): Bullet
   if (first && subject && norm(first) === norm(subject)) lines = lines.slice(1)
   const chars = lines.join(' ').replace(/\s+/g, ' ').trim().length
   const rows = visualRows(lines, 60)
-  const image = card.thumb ? { src: card.thumb } : null
+  const image = card.thumb
   const tail = replies
     .filter((post) => post.text.trim() || post.images.length > 0)
     .slice(0, 6)
-    .map((post) => ({ id: post.postId, text: opLines(post.text).join(' '), image: post.images[0] ? { src: post.images[0].src } : null }))
-  const id = `${card.board}/${card.slug}`
-  const sig = [color, chars, rows, card.replies, card.images, image?.src ?? '', lines.length, tail.map((reply) => reply.id).join(',')].join(':')
-  const hit = cache.get(id)
-  if (hit && hit.sig === sig) return hit.item
-  const item: BulletinItem = {
-    id,
+    .map((post) => ({ id: post.postId, text: opLines(post.text).join(' '), image: post.images[0]?.src ?? null }))
+  return {
+    id: `${card.board}/${card.slug}`,
     board: card.board,
     color,
     slug: card.slug,
     subject,
     lines,
     replies: card.replies,
-    images: card.images,
     image,
     tail,
     rows,
     chars,
-    size: classify(rows, chars, Boolean(image)),
-    score: card.replies
+    size: classify(rows, chars, Boolean(image))
   }
-  cache.set(id, { sig, item })
-  return item
 }
 
 export function classifiedThreads(cards: ThreadCard[], feed: FeedPost[], colorOf: (board: string) => string): BulletinItem[] {
@@ -136,7 +115,7 @@ export function classifiedThreads(cards: ThreadCard[], feed: FeedPost[], colorOf
   }
   return cards
     .map((card) => buildItem(card, replies.get(`${card.board}/${card.slug}`) ?? [], colorOf(card.board)))
-    .sort((a, b) => b.score - a.score || a.slug.localeCompare(b.slug))
+    .sort((a, b) => b.replies - a.replies || a.slug.localeCompare(b.slug))
 }
 
 export function prng(seed: number): () => number {

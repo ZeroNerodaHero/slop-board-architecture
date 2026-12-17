@@ -7,8 +7,9 @@ import { NewThreadDialog } from '@/app/board/compose'
 import { boardColor, useArchive, useBoard, useFeedEvents, useThreads } from '@/app/board/data'
 import { boardKind } from '@/app/board/files'
 import { imageLoads } from '@/app/board/image'
-import { HideWordsButton, kept, useFilters } from '@/app/board/prefs'
+import { HideWordsButton, useFilters } from '@/app/board/prefs'
 import { ThreadRow } from '@/app/board/thread-row'
+import { allows } from '@/contracts/board-filters'
 import { useIsMobile } from '@/infra/mobile'
 import { Button } from '@/shared-components/Button'
 import { useFileDrop } from '@/shared-components/FileDrop'
@@ -46,7 +47,7 @@ export function BoardColumn({
   children: ReactNode
 }) {
   const mobile = useIsMobile()
-  const { board, loading } = useBoard(slug)
+  const { board, gone } = useBoard(slug)
   const now = useNow()
   const { filters } = useFilters()
   const [composerOpen, setComposerOpen] = useState(false)
@@ -77,8 +78,8 @@ export function BoardColumn({
     )
   })
 
-  const active = threads.filter((card) => kept(filters, slug, `${card.subject} ${card.excerpt}`))
-  const archived = archive.cards.filter((card) => kept(filters, slug, card.subject))
+  const active = threads.filter((card) => allows(filters, `${card.subject} ${card.excerpt}`))
+  const archived = archive.cards.filter((card) => allows(filters, card.subject))
   const shown = (archivedPage ? archived : active).filter((card) => threadMatches(query, card))
   const scroller = useRef<HTMLDivElement>(null)
   const toolbar = useRef<HTMLDivElement>(null)
@@ -106,7 +107,7 @@ export function BoardColumn({
       placed.current = slug
     }
   }, [slug, open, shown.length, view])
-  if (!board) return loading ? null : <Navigate to="/" replace />
+  if (!board) return gone ? <Navigate to="/" replace /> : null
   const color = boardColor(board.hue)
   const pick = (next: BoardView) => {
     setView(next)
@@ -134,7 +135,7 @@ export function BoardColumn({
         className={cn('min-h-0 flex-1', open ? 'flex flex-col overflow-hidden' : 'overflow-y-auto overscroll-contain')}
       >
       <div ref={inner} className={cn(open && 'flex min-h-0 flex-1 flex-col')}>
-      {!open && <BoardHead board={board} cards={shown} archived={archivedPage} />}
+      {!open && <BoardHead board={board} archived={archivedPage} />}
       {!open && (
         <div ref={toolbar} id="board-toolbar" className="sticky top-0 z-30 flex items-center gap-2 bg-background pb-2 max-md:gap-1">
           {!archivedPage && <Segmented id="board-view" label="view" options={VIEWS} value={view} onChange={pick} className="shrink-0 text-sm" />}

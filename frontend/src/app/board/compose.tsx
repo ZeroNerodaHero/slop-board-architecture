@@ -44,7 +44,7 @@ import { COMPOSER_SLOT, FIELD_BUTTON, FIELD_BUTTON_SQUARE, FIELD_TAP, IN_PILL, I
 import { ICON_BUTTON } from '@/shared-components/Collapsible'
 import { focusOnOpen, SHEET_CLOSE, SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet'
 import { type ComposerFlash, READY } from '@/infra/composer-state'
-import { NoticeDialog } from '@/shared-components/NoticeDialog'
+import { ConfirmDialog } from '@/shared-components/ConfirmDialog'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { useVoiceRecorder, type RecordedClip } from '@/shared-components/useVoiceRecorder'
 import { useHumanTokens } from '@/app/board/human'
@@ -303,17 +303,13 @@ function BoardComposer({
     })
     if (held.length === 0) return
     setFiles((prev) => {
-      let doc = prev.some((item) => item.kind !== 'image')
-      const fits = held.filter((item) => {
-        if (item.kind === 'image') return true
-        if (doc) return false
-        doc = true
-        return true
-      })
-      const room = MAX_CHAT_IMAGES - prev.length
-      if (fits.length < held.length) setFlash({ kind: 'error', words: 'one file per post', at: Date.now() })
-      else if (fits.length > room) setFlash({ kind: 'error', words: `${MAX_CHAT_IMAGES} pictures at most`, at: Date.now() })
-      return room > 0 ? [...prev, ...fits.slice(0, room)] : prev
+      const doc = held.findLast((item) => item.kind !== 'image')
+      const kept = doc ? prev.filter((item) => item.kind === 'image') : prev
+      const fits = held.filter((item) => item.kind === 'image' || item === doc)
+      for (const item of [...prev, ...held]) if (!kept.includes(item) && !fits.includes(item)) URL.revokeObjectURL(item.url)
+      const room = MAX_CHAT_IMAGES - kept.length
+      if (fits.length > room) setFlash({ kind: 'error', words: `${MAX_CHAT_IMAGES} pictures at most`, at: Date.now() })
+      return room > 0 ? [...kept, ...fits.slice(0, room)] : kept
     })
   }, [])
 
@@ -545,7 +541,7 @@ function BoardComposer({
           </Tooltip>
         }
       />
-      {failed && <NoticeDialog id={`${id}-failed`} title="not sent" message={failed} onClose={() => setFailed(null)} />}
+      {failed && <ConfirmDialog id={`${id}-failed`} title={failed} closable alone yes="ok" onYes={() => setFailed(null)} onNo={() => setFailed(null)} />}
     </div>
   )
 }

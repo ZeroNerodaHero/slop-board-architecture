@@ -1,7 +1,7 @@
 import { useRef, type CSSProperties } from 'react'
 import { Link } from 'react-router-dom'
 
-import type { BulletinItem, BulletinPic, Placement } from '@/app/home/bulletin-service'
+import type { BulletinItem, Placement } from '@/app/home/bulletin-service'
 import { useBulletinLayout } from '@/app/home/bulletin-window'
 import { useIsMobile } from '@/infra/mobile'
 import { OFFLINE_LINE, SECTION_TITLE } from '@/shared-components/section'
@@ -47,20 +47,14 @@ function Head({ item }: { item: BulletinItem }) {
       <Tooltip content={item.replies + ' replies'}>
         <span className="ml-auto tabular-nums">{compactCount(item.replies)} r</span>
       </Tooltip>
-      <Tooltip content={item.images + ' images'}>
-        <span className="tabular-nums">{compactCount(item.images)} i</span>
-      </Tooltip>
     </span>
   )
 }
 
-function gallery(item: BulletinItem): BulletinPic[] {
-  const out: BulletinPic[] = []
-  const seen = new Set<string>()
+function gallery(item: BulletinItem): string[] {
+  const out: string[] = []
   for (const pic of [item.image, ...item.tail.map((reply) => reply.image)]) {
-    if (!pic || seen.has(pic.src)) continue
-    seen.add(pic.src)
-    out.push(pic)
+    if (pic && !out.includes(pic)) out.push(pic)
   }
   return out
 }
@@ -78,10 +72,10 @@ function bodyOf(item: BulletinItem): string[] {
   return own.length >= 3 ? own : [...own, ...replies]
 }
 
-function Frame({ pic }: { pic: BulletinPic }) {
+function Frame({ pic }: { pic: string }) {
   return (
     <span className="block h-full w-full overflow-hidden rounded-card border border-primaryStroke">
-      <img src={pic.src} alt="" className="h-full w-full object-cover" />
+      <img src={pic} alt="" className="h-full w-full object-cover" />
     </span>
   )
 }
@@ -136,7 +130,7 @@ function Tile({ item, place, cellW, cellH }: { item: BulletinItem; place: Placem
       {mode === 'grid' ? (
         <span className="grid min-h-0 flex-1 gap-1.5 overflow-hidden" style={{ gridTemplateColumns: 'repeat(' + gridPics.length + ', minmax(0, 1fr))' }}>
           {gridPics.map((pic) => (
-            <Frame key={pic.src} pic={pic} />
+            <Frame key={pic} pic={pic} />
           ))}
         </span>
       ) : (
@@ -167,7 +161,7 @@ function Tile({ item, place, cellW, cellH }: { item: BulletinItem; place: Placem
               {pics.length >= 2 && posterH < innerW * 0.55 ? (
                 <span className="grid h-full gap-1.5" style={{ gridTemplateColumns: 'repeat(' + Math.min(pics.length, wide ? 3 : 2) + ', minmax(0, 1fr))' }}>
                   {pics.slice(0, wide ? 3 : 2).map((pic) => (
-                    <Frame key={pic.src} pic={pic} />
+                    <Frame key={pic} pic={pic} />
                   ))}
                 </span>
               ) : lead ? (

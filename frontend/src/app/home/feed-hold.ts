@@ -60,10 +60,9 @@ export function useFeedPosts(): FeedPost[] {
   return useQuery({ queryKey: FEED_KEY, queryFn: () => getFeed() }).data?.posts ?? []
 }
 
-export function useLiveFeed(): FeedPost[] {
+export function useHeldFeed() {
   useFeedEvents((post) => {
     if (held()) queued = [post, ...queued]
     else prepend([post])
   })
-  return useFeedPosts()
 }

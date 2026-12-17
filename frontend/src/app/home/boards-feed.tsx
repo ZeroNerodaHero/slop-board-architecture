@@ -3,8 +3,9 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 
 import { useNow } from '@/app/board/clock'
-import { kept, useFilters } from '@/app/board/prefs'
-import { setFeedAway, setFeedHover, useFeedHeld, useLiveFeed } from '@/app/home/feed-live'
+import { useFilters } from '@/app/board/prefs'
+import { setFeedAway, setFeedHover, useFeedHeld, useFeedPosts } from '@/app/home/feed-hold'
+import { allows } from '@/contracts/board-filters'
 import { getBlog } from '@/contracts/get-blog'
 import { getSiteNews } from '@/contracts/get-site-news'
 import type { FeedPost } from '@/contracts/model'
@@ -30,17 +31,23 @@ function quoteOf(post: FeedPost): string | null {
 }
 
 export function LiveFeed({ limit }: { limit?: number } = {}) {
-  const posts = useLiveFeed()
+  const posts = useFeedPosts()
   const now = useNow()
   const { filters } = useFilters()
-  const matched = posts.filter((post) => kept(filters, post.board, `${post.subject} ${post.text} ${quoteOf(post) ?? ''}`))
+  const matched = posts.filter((post) => allows(filters, `${post.subject} ${post.text} ${quoteOf(post) ?? ''}`))
   const shown = limit ? matched.slice(0, limit) : matched
   const box = useRef<HTMLDivElement>(null)
   const stick = useRef(true)
   const height = useRef(0)
   const [fitH, setFitH] = useState<number | null>(null)
 
-  useEffect(() => () => setFeedHover(false), [])
+  useEffect(
+    () => () => {
+      setFeedHover(false)
+      setFeedAway(false)
+    },
+    []
+  )
 
   useEffect(() => {
     const el = box.current

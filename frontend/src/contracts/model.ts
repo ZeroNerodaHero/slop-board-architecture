@@ -6,7 +6,6 @@ export interface Board {
   hue: number
   threads: number
   posts: number
-  images: number
   archived: number
 }
 
@@ -25,7 +24,6 @@ export interface PostImage {
 }
 
 export interface PostAudio {
-  id: string
   src: string
   durationMs: number
   peaks?: number[]
@@ -34,7 +32,6 @@ export interface PostAudio {
 export interface PostFile {
   id: string
   kind: 'pdf' | 'text' | 'video'
-  mime: string
   name: string
   size: number
   src: string
@@ -48,58 +45,37 @@ export interface PostFile {
 export interface Author {
   name: string
   avatar: number | null
+  verified: boolean
   oauth_verified: boolean
   groups: GroupBadge[]
 }
 
 export interface ReplyPreview {
   id: number
-  anon: string
   text: string
   images: number
   audio: boolean
-  file: boolean
   author?: Author
 }
 
 export interface Post {
   id: number
-  anon: string
   text: string
   at: number
   op: boolean
   images: PostImage[]
   audio: PostAudio | null
   file: PostFile | null
-  replyTo: number | null
   reply: ReplyPreview | null
   author?: Author
 }
 
-export interface ThreadLink {
-  board: string
-  slug: string
-  subject: string
-}
-
 export interface Thread {
-  id: string
-  slug: string
   subject: string
-  bumpedAt: number
-  createdAt: number
   archived: boolean
   closed: boolean
-  sunk: boolean
-  sticky: boolean
-  replies: number
-  images: number
-  continuesFrom: ThreadLink | null
-  continuedIn: ThreadLink[]
-  op: Post | null
   posts: Post[]
   hasMoreBefore: boolean
-  hasMoreAfter: boolean
 }
 
 export interface ThreadCard {
@@ -109,9 +85,6 @@ export interface ThreadCard {
   bumpedAt: number
   replies: number
   images: number
-  archived: boolean
-  closed: boolean
-  sunk: boolean
   sticky: boolean
   excerpt: string
   thumb: string | null
@@ -125,14 +98,8 @@ export interface FeedPost {
   kind: 'thread' | 'reply'
   text: string
   images: PostImage[]
-  audio: PostAudio | null
-  file: PostFile | null
-  replyTo: number | null
   reply: ReplyPreview | null
   at: number
-  closed: boolean
-  sunk: boolean
-  author?: Author
 }
 
 export interface WriteBody {
@@ -143,7 +110,6 @@ export interface WriteBody {
   fileId?: string
   replyTo?: number
   asAccount?: boolean
-  continues?: string
   turnstileToken?: string
 }
 
@@ -152,7 +118,6 @@ export interface BoardPostEvent {
   slug: string
   post: Post
   closed: boolean
-  sunk: boolean
 }
 
 export interface BoardPostRemoved {
@@ -166,6 +131,4 @@ export interface BoardThreadState {
   slug: string
   archived: boolean
   closed: boolean
-  sunk: boolean
-  sticky: boolean
 }

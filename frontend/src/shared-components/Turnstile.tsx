@@ -118,7 +118,9 @@ export function Turnstile({ id, onToken, resetKey }: TurnstileProps) {
           }) ?? null;
       })
       .catch(() => {
-        if (!gone) setFailed(true);
+        if (gone) return;
+        setFailed(true);
+        onTokenRef.current(null);
       });
     return () => {
       gone = true;
@@ -129,7 +131,6 @@ export function Turnstile({ id, onToken, resetKey }: TurnstileProps) {
 
   useEffect(() => {
     if (resetKey === 0 || !widgetRef.current) return;
-    onTokenRef.current(null);
     window.turnstile?.reset(widgetRef.current);
   }, [resetKey]);
 

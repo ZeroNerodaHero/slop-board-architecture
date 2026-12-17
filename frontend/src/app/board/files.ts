@@ -1,26 +1,33 @@
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 
-export const BOARD_FILE_LIMITS = {
-  maxBytes: 25 * 1024 * 1024,
-  textBytes: 64 * 1024,
-  previewLines: 8
-} as const
+export type BoardKind = 'image' | 'video' | 'text' | 'pdf'
+
+const MAX_BYTES: Record<BoardKind, number> = {
+  image: 10 * 1024 * 1024,
+  video: 25 * 1024 * 1024,
+  pdf: 25 * 1024 * 1024,
+  text: 64 * 1024
+}
+
+export const PREVIEW_LINES = 8
 
 export const BOARD_ACCEPT = 'image/*,video/*,.txt,text/plain,.pdf,application/pdf'
-
-export type BoardKind = 'image' | 'video' | 'text' | 'pdf'
 
 const PICTURE = /\.(png|jpe?g|gif|webp|avif|heic|heif)$/i
 const CLIP = /\.(mp4|webm|mov|m4v)$/i
 
-export function boardKind(file: File): BoardKind | null {
-  if (file.size <= 0 || file.size > BOARD_FILE_LIMITS.maxBytes) return null
+function kindOf(file: File): BoardKind | null {
   const name = file.name.toLowerCase()
   if (file.type.startsWith('image/') || PICTURE.test(name)) return 'image'
   if (file.type.startsWith('video/') || CLIP.test(name)) return 'video'
   if (file.type === 'text/plain' || name.endsWith('.txt')) return 'text'
   if (file.type === 'application/pdf' || name.endsWith('.pdf')) return 'pdf'
   return null
+}
+
+export function boardKind(file: File): BoardKind | null {
+  const kind = kindOf(file)
+  return kind && file.size > 0 && file.size <= MAX_BYTES[kind] ? kind : null
 }
 
 export function fileSize(bytes: number): string {
@@ -93,5 +100,5 @@ export async function readText(src: string): Promise<string> {
   const res = await fetch(src)
   if (!res.ok) return ''
   const blob = await res.blob()
-  return blob.slice(0, BOARD_FILE_LIMITS.textBytes).text()
+  return blob.slice(0, MAX_BYTES.text).text()
 }

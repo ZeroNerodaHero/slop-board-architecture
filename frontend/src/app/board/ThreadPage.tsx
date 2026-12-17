@@ -5,13 +5,14 @@ import { Navigate, useParams } from 'react-router-dom'
 
 import { BoardDropZone, ReplyComposer, type ReplyTarget } from '@/app/board/compose'
 import { boardKeys, useAsks, useBoard, useMine, useThreadEvents, useThreadPosts, useThreads } from '@/app/board/data'
-import { kept, useFilters } from '@/app/board/prefs'
+import { useFilters } from '@/app/board/prefs'
 import { BoardTitle, threadMatches, useBoardQuery } from '@/app/board/catalog'
 import { BoardFile } from '@/app/board/FileCard'
 import { useHumanTokens } from '@/app/board/human'
 import { AuthorMark, backlinkCount, PostText } from '@/app/board/quotes'
 import { ThreadListSheet, ThreadSidebar } from '@/app/board/ThreadSidebar'
 import { ask, askedPosts } from '@/contracts/ask'
+import { allows } from '@/contracts/board-filters'
 import type { Author, Post } from '@/contracts/model'
 import { ApiError, messageOf } from '@/infra/api'
 import { meAtom } from '@/infra/atoms/auth-atoms'
@@ -29,7 +30,6 @@ import { ConfirmDialog } from '@/shared-components/ConfirmDialog'
 import { MediaBox } from '@/shared-components/MediaBox'
 import { OpenMediaContext, useOpenMedia } from '@/shared-components/media-context'
 import { MediaView } from '@/shared-components/MediaView'
-import { NoticeDialog } from '@/shared-components/NoticeDialog'
 import { OAuthMark } from '@/shared-components/OAuthMark'
 import { PageFrame } from '@/shared-components/PageFrame'
 import { Tooltip } from '@/shared-components/Tooltip'
@@ -63,7 +63,7 @@ function ThreadImages({ post, at, total }: { post: Post; at: number; total: numb
   )
 }
 
-function labelOf(post: Post): string {
+function labelOf(post: { author?: Author }): string {
   return post.author?.name ?? 'anonymous'
 }
 
@@ -100,7 +100,15 @@ function PostMeta({ post, onQuote }: { post: Post; onQuote: (id: number) => void
 
 function AuthorName({ author, post }: { author: Author; post: Post }) {
   const peek = usePeek(PEEK_MS)
-  const person = { name: author.name, verified: true, oauth_verified: author.oauth_verified, avatar: author.avatar, groups: author.groups }
+  if (!author.verified) {
+    return (
+      <span className="inline-flex min-w-0 items-center gap-1.5">
+        <AuthorMark post={post} />
+        <span className="font-semibold text-primaryBlue">{author.name}</span>
+      </span>
+    )
+  }
+  const person = { name: author.name, verified: author.verified, oauth_verified: author.oauth_verified, avatar: author.avatar, groups: author.groups }
   return (
     <>
       <span
@@ -160,16 +168,6 @@ function PostLine({
   const author = post.author
   const you = !!author && author.name === me
   const reply = post.reply
-  const quote = reply
-    ? {
-        from: reply.author?.name ?? 'anonymous',
-        text: reply.text,
-        avatar: reply.author?.avatar ?? null,
-        images: reply.images,
-        video: false,
-        audio: reply.audio
-      }
-    : null
   return (
     <article
       id={`p${post.id}`}
@@ -233,9 +231,13 @@ function PostLine({
             </div>
             <PostMeta post={post} onQuote={onQuote} />
           </div>
-          {quote && reply && (
+          {reply && (
             <div className="mt-2 max-w-[65ch]">
-              <ReplyQuote shape="bubbles" quote={quote} onJump={() => onJump(reply.id)} />
+              <ReplyQuote
+                shape="bubbles"
+                quote={{ from: labelOf(reply), text: reply.text, avatar: reply.author?.avatar ?? null, images: reply.images, audio: reply.audio }}
+                onJump={() => onJump(reply.id)}
+              />
             </div>
           )}
           {post.images.length > 0 && (
@@ -355,7 +357,7 @@ export function ThreadPage({
     }))
   )
   const active = cards.filter(
-    (card) => (card.slug === slug || kept(filters, board, `${card.subject} ${card.excerpt}`)) && threadMatches(query, card, slug)
+    (card) => (card.slug === slug || allows(filters, `${card.subject} ${card.excerpt}`)) && threadMatches(query, card, slug)
   )
   const closed = thread.closed || thread.archived
 
@@ -427,13 +429,15 @@ export function ThreadPage({
               ))}
               </div>
             </div>
-            {closed ? (
-              <p ref={dock} className="shrink-0 border-t border-primaryStroke px-2 py-1.5 text-xs text-textTertiary">
-                comments closed
-              </p>
-            ) : (
-              <div ref={dock} data-dock className={cn('shrink-0 border-t border-primaryStroke px-2 py-1.5 bubble:border-transparent', COMPOSER_BOTTOM)}>
-                {human.widget}
+            <div
+              ref={dock}
+              data-dock={!closed || undefined}
+              className={cn('shrink-0 border-t border-primaryStroke px-2 py-1.5', !closed && ['bubble:border-transparent', COMPOSER_BOTTOM])}
+            >
+              {human.widget}
+              {closed ? (
+                <p className="text-xs text-textTertiary">comments closed</p>
+              ) : (
                 <ReplyComposer
                   key={`${board}:${slug}`}
                   board={board}
@@ -447,8 +451,8 @@ export function ThreadPage({
                     setReply(null)
                   }}
                 />
-              </div>
-            )}
+              )}
+            </div>
           </BoardDropZone>
         </div>
         {listOpen && spec && <ThreadListSheet board={spec} active={active} currentSlug={slug} onClose={() => setListOpen(false)} />}
@@ -474,7 +478,7 @@ export function ThreadPage({
             onNo={() => setReport(null)}
           />
         )}
-        {askFailed && <NoticeDialog id="ask-failed" title="not sent" message={askFailed} onClose={() => setAskFailed(null)} />}
+        {askFailed && <ConfirmDialog id="ask-failed" title={askFailed} closable alone yes="ok" onYes={() => setAskFailed(null)} onNo={() => setAskFailed(null)} />}
       </OpenMediaContext.Provider>
   )
   if (embedded) return frame
