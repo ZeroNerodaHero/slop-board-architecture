@@ -66,7 +66,7 @@ needs node and google chrome.
 ./scripts/deploy.sh api            # only the api
 ./scripts/deploy.sh frontend       # only the pages
 ./scripts/deploy.sh voice          # ends every call
-docker compose down                # stop. add -v to also drop the database
+docker compose down                # stop. add -v to also drop all data
 ```
 
 there is no email password reset: `./scripts/deploy.sh passwd <name>` prints a new one.

@@ -13,7 +13,7 @@ needs node and google chrome. a fake camera is used.
 
 the default suite is listed in `scripts/test.sh`: chat, auth, groups, follows, dms, notifications, errors, presence, about, socials, rt, rt-page, voice (`VOICE=1` for its voice server part). a local docker stack also runs monitor.
 
-`voice-video.js` and `voice-spike.js` are not in the default suite; `./scripts/test.sh voice-video` runs the first. `voice-spike.js` needs `video voice` running with VOICE_DEV_OPEN=1 (VOICE_URL, default ws://127.0.0.1:7881/ws) and checks two browsers hear each other.
+`voice-video.js` and `voice-spike.js` are not in the default suite; `./scripts/test.sh voice-video` runs the first. `voice-spike.js` needs `voice` running with VOICE_DEV_OPEN=1 (VOICE_URL, default ws://127.0.0.1:7881/ws) and checks two browsers hear each other.
 
 `about-drag.js` is not in the default suite and needs no server stack: it loads the watch page from a vite dev server of `frontend/` (`BASE_URL`, default http://localhost:5173) with an empty about, opens the editor and drags a block from the add list straight onto the empty page, then drags another onto the first, at a wide and a narrow size.
 

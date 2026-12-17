@@ -14,7 +14,7 @@
 # A fake camera is used, so nothing is recorded and no permission prompt appears.
 #
 # What runs:
-#   chat      two viewers talk, history survives a reload, 501 chars refused, streamer lines marked
+#   chat       two viewers talk, history survives a reload, 501 chars refused
 #   auth       sign up, log in, log out, a claimed name is only its owner's, verified chat lines, 429 after 10 tries
 #   groups     bot is built in, a login makes a group, another joins and leaves, badges on chat lines, a bot's lines wear BOT and the panel hides them, only the maker deletes, the groups tab;
 #              the pictures are the owner's whatever the roles say (no remove) and a role reaches only the powers its holder has;
@@ -55,6 +55,8 @@
 #              layout and the size, nothing fetched from elsewhere, the owner editing them on that tab (the editor under the strip: the
 #              cards, a row from its square, the arrows, ×; the strip follows the draft, done shows the saved document); the corner
 #              panel's picture is your page and the gear is in it
+#   rt         the /rt socket: a hello, sets answered and refusals named, says acked or nacked, sockets counted, since, eviction, tickets, beats
+#   rt-page    real browsers: two tabs and a second browser in one room, lines between them, one socket per browser, a closed tab, no SharedWorker
 #   voice      a voice channel (kind voice; no chat: its socket and search say no such channel), the voice power reached like any other,
 #              the join route's answers (401, 403, 404 for none or hidden, 400 for text, a 64-hex grant for /voice) and the internal routes
 #              404 from outside; locally, presence written to redis for already in voice, channel full and the room's voice (hidden channels
