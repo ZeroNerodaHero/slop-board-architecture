@@ -98,7 +98,10 @@ impl Kind {
 
 pub(crate) fn purge_paths(kind: Kind, id: Uuid) -> Vec<String> {
     let base = format!("/api/{}/{id}", kind.route());
-    vec![base.clone(), format!("{base}?show=1")]
+    match kind {
+        Kind::File => vec![base.clone(), format!("{base}?download=1")],
+        _ => vec![base.clone(), format!("{base}?show=1")],
+    }
 }
 
 pub(crate) fn is_canonical_path(kind: Kind, id: Uuid, path: &str) -> bool {
@@ -251,11 +254,7 @@ pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
 }
 
-pub(crate) async fn remember_removed(db: &PgPool, kind: Kind, id: Uuid, by: Uuid) -> Result<(), sqlx::Error> {
-    remember_removed_by(db, kind, id, Some(by)).await
-}
-
-pub(crate) async fn remember_removed_by(db: &PgPool, kind: Kind, id: Uuid, by: Option<Uuid>) -> Result<(), sqlx::Error> {
+pub(crate) async fn remember_removed(db: impl sqlx::PgExecutor<'_>, kind: Kind, id: Uuid, by: Option<Uuid>) -> Result<(), sqlx::Error> {
     sqlx::query("INSERT INTO media_removed (id, kind, removed_by) VALUES ($1, $2, $3) ON CONFLICT (id) DO NOTHING")
         .bind(id)
         .bind(kind.word())
@@ -333,7 +332,7 @@ mod tests {
         );
         assert_eq!(
             purge_paths(Kind::File, id),
-            vec![format!("/api/board-files/{id}"), format!("/api/board-files/{id}?show=1")]
+            vec![format!("/api/board-files/{id}"), format!("/api/board-files/{id}?download=1")]
         );
     }
 
@@ -467,7 +466,7 @@ mod tests {
 
         let video = upload(&pool, Kind::Video, alice).await;
         let poster: Uuid = sqlx::query_scalar("SELECT poster FROM chat_videos WHERE id = $1").bind(video).fetch_one(&pool).await.unwrap();
-        remember_removed(&pool, Kind::Image, poster, alice).await.unwrap();
+        remember_removed(&pool, Kind::Image, poster, Some(alice)).await.unwrap();
         sqlx::query("DELETE FROM chat_images WHERE id = $1").bind(poster).execute(&pool).await.unwrap();
         let left: Option<Uuid> = sqlx::query_scalar("SELECT poster FROM chat_videos WHERE id = $1").bind(video).fetch_one(&pool).await.unwrap();
         assert_eq!(left, None);

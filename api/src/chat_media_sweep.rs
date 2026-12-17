@@ -133,34 +133,29 @@ where
 }
 
 pub(crate) async fn claim(tx: &mut Transaction<'_, Postgres>, older_than_secs: i64, batch: i64) -> Result<(Claimed, bool), sqlx::Error> {
-    let mut videos: Vec<(Uuid, String, Option<Uuid>)> = sqlx::query_as(
-        "SELECT id, mime, poster FROM chat_videos
-         WHERE posted_at IS NULL
-           AND ((intended_kind = 'board' AND created_at < now() - interval '30 minutes')
-             OR (intended_kind IS DISTINCT FROM 'board' AND created_at < now() - make_interval(secs => $1)))
-         ORDER BY created_at LIMIT $2 FOR UPDATE SKIP LOCKED",
+    let files: Vec<(Uuid, Option<String>, Option<Uuid>)> = sqlx::query_as(
+        "SELECT id, s3_key, video_id FROM board_post_files
+         WHERE posted_at IS NULL AND post_id IS NULL AND created_at < now() - interval '30 minutes'
+         ORDER BY created_at LIMIT $1 FOR UPDATE SKIP LOCKED",
     )
-    .bind(older_than_secs as f64)
     .bind(batch)
     .fetch_all(&mut **tx)
     .await?;
-    let ids: Vec<Uuid> = videos.iter().map(|(id, _, _)| *id).collect();
-    let files: Vec<(Uuid, Option<String>, Option<Uuid>)> = sqlx::query_as(
-        "SELECT id, s3_key, video_id FROM board_post_files
-         WHERE posted_at IS NULL AND post_id IS NULL
-           AND (video_id = ANY($1) OR created_at < now() - interval '30 minutes')
-         ORDER BY video_id = ANY($1) DESC, created_at LIMIT $2 FOR UPDATE SKIP LOCKED",
+    let file_videos: Vec<Uuid> = files.iter().filter_map(|(_, _, video)| *video).collect();
+    let videos: Vec<(Uuid, String, Option<Uuid>)> = sqlx::query_as(
+        "SELECT id, mime, poster FROM chat_videos
+         WHERE posted_at IS NULL
+           AND (id = ANY($3)
+             OR (((intended_kind = 'board' AND created_at < now() - interval '30 minutes')
+                  OR (intended_kind IS DISTINCT FROM 'board' AND created_at < now() - make_interval(secs => $1)))
+                 AND NOT EXISTS (SELECT 1 FROM board_post_files f WHERE f.video_id = chat_videos.id)))
+         ORDER BY id = ANY($3) DESC, created_at LIMIT $2 FOR UPDATE SKIP LOCKED",
     )
-    .bind(&ids)
-    .bind(batch + ids.len() as i64)
+    .bind(older_than_secs as f64)
+    .bind(batch + file_videos.len() as i64)
+    .bind(&file_videos)
     .fetch_all(&mut **tx)
     .await?;
-    let held: Vec<Uuid> = files.iter().filter_map(|(_, _, video)| *video).filter(|video| !ids.contains(video)).collect();
-    if !held.is_empty() {
-        let more: Vec<(Uuid, String, Option<Uuid>)> =
-            sqlx::query_as("SELECT id, mime, poster FROM chat_videos WHERE id = ANY($1) AND posted_at IS NULL FOR UPDATE SKIP LOCKED").bind(&held).fetch_all(&mut **tx).await?;
-        videos.extend(more);
-    }
     let ids: Vec<Uuid> = videos.iter().map(|(id, _, _)| *id).collect();
     let posters: Vec<Uuid> = videos.iter().filter_map(|(_, _, poster)| *poster).collect();
     let images: Vec<(Uuid, String)> = sqlx::query_as(
@@ -187,7 +182,7 @@ pub(crate) async fn claim(tx: &mut Transaction<'_, Postgres>, older_than_secs: i
     .bind(batch)
     .fetch_all(&mut **tx)
     .await?;
-    let files = files.into_iter().map(|(id, key, _)| (id, key)).collect();
+    let files = files.into_iter().filter(|(_, _, video)| video.is_none_or(|v| ids.contains(&v))).map(|(id, key, _)| (id, key)).collect();
     let claimed = Claimed { images, videos: videos.into_iter().map(|(id, mime, _)| (id, mime)).collect(), audio, files };
     let more = full(&claimed, posters.len(), batch);
     Ok((claimed, more))

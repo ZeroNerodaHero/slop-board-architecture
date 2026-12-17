@@ -462,13 +462,12 @@ impl Unzip4 for Option<(bool, bool, DateTime<Utc>, Uuid)> {
 }
 
 async fn load_board(s: &AppState, slug: &str, allow_archived: bool) -> Result<(Uuid, BoardRow), ApiError> {
-    let row: Option<(Uuid, bool)> = sqlx::query_as("SELECT b.id, b.archived_at IS NOT NULL FROM boards b WHERE b.slug = $1").bind(slug).fetch_optional(&s.db).await?;
-    let Some((id, archived)) = row else { return Err(coded(StatusCode::NOT_FOUND, "no such board", "not_found")) };
-    if archived && !allow_archived {
+    let row = sqlx::query(&format!("SELECT {BOARD_COLS}, b.id, b.archived_at IS NOT NULL FROM boards b WHERE b.slug = $1")).bind(slug).fetch_optional(&s.db).await?;
+    let Some(row) = row else { return Err(coded(StatusCode::NOT_FOUND, "no such board", "not_found")) };
+    if row.try_get::<bool, _>(18)? && !allow_archived {
         return Err(coded(StatusCode::NOT_FOUND, "no such board", "not_found"));
     }
-    let board = sqlx::query_as(&format!("SELECT {BOARD_COLS} FROM boards b WHERE b.id = $1")).bind(id).fetch_one(&s.db).await?;
-    Ok((id, board))
+    Ok((row.try_get(17)?, BoardRow::from_row(&row)?))
 }
 
 fn encode_catalogue(sticky: bool, sunk: bool, at: DateTime<Utc>, id: Uuid) -> String {
@@ -732,6 +731,7 @@ struct HeldAudio {
     peaks: Option<Vec<i16>>,
 }
 
+#[derive(sqlx::FromRow)]
 pub(crate) struct HeldFile {
     pub(crate) id: Uuid,
     pub(crate) kind: String,
@@ -747,24 +747,6 @@ pub(crate) struct HeldFile {
 }
 
 const FILE_COLS: &str = "f.id, f.kind, f.mime, f.name, f.bytes, f.pages, f.video_id, f.poster, f.width, f.height, f.duration_ms";
-
-impl FromRow<'_, PgRow> for HeldFile {
-    fn from_row(row: &PgRow) -> Result<Self, sqlx::Error> {
-        Ok(HeldFile {
-            id: row.try_get("id")?,
-            kind: row.try_get("kind")?,
-            mime: row.try_get("mime")?,
-            name: row.try_get("name")?,
-            bytes: row.try_get("bytes")?,
-            pages: row.try_get("pages")?,
-            video_id: row.try_get("video_id")?,
-            poster: row.try_get("poster")?,
-            width: row.try_get("width")?,
-            height: row.try_get("height")?,
-            duration_ms: row.try_get("duration_ms")?,
-        })
-    }
-}
 
 fn aspect_of(w: i32, h: i32) -> Option<f64> {
     if w <= 0 || h <= 0 {
@@ -841,6 +823,7 @@ struct ReplyTarget {
     text: String,
     images: i64,
     audio: bool,
+    file: bool,
     show: bool,
     author_id: Option<Uuid>,
 }
@@ -849,10 +832,10 @@ async fn reply_targets(db: &sqlx::PgPool, ids: &[i64]) -> Result<HashMap<i64, Re
     if ids.is_empty() {
         return Ok(HashMap::new());
     }
-    let rows: Vec<(i64, String, String, i64, bool, bool, Option<Uuid>)> = sqlx::query_as(
+    let rows: Vec<(i64, String, String, i64, bool, bool, bool, Option<Uuid>)> = sqlx::query_as(
         "SELECT p.public_id, p.anon, left(p.body, 120),
                 (SELECT count(*) FROM board_post_images i WHERE i.post_id = p.id),
-                p.audio_id IS NOT NULL, p.as_account, p.author_id
+                p.audio_id IS NOT NULL, EXISTS (SELECT 1 FROM board_post_files f WHERE f.post_id = p.id), p.as_account, p.author_id
          FROM board_posts p WHERE p.public_id = ANY($1)",
     )
     .bind(ids)
@@ -860,7 +843,7 @@ async fn reply_targets(db: &sqlx::PgPool, ids: &[i64]) -> Result<HashMap<i64, Re
     .await?;
     Ok(rows
         .into_iter()
-        .map(|row| (row.0, ReplyTarget { anon: row.1, text: row.2, images: row.3, audio: row.4, show: row.5, author_id: row.6 }))
+        .map(|row| (row.0, ReplyTarget { anon: row.1, text: row.2, images: row.3, audio: row.4, file: row.5, show: row.6, author_id: row.7 }))
         .collect())
 }
 
@@ -871,6 +854,7 @@ fn reply_json(id: i64, target: &ReplyTarget, authors: &HashMap<Uuid, Value>) -> 
         "text": target.text,
         "images": target.images,
         "audio": target.audio,
+        "file": target.file,
     });
     if let Some(author) = author_on(target.show, target.author_id, authors) {
         reply["author"] = author;
@@ -2019,12 +2003,14 @@ fn audit(action: &str, actor: &str, detail: &str) {
 
 async fn inspect_post(State(s): State<AppState>, headers: HeaderMap, Path((slug, thread, post_id)): Path<(String, String, i64)>) -> Result<Response, ApiError> {
     let actor = actor(&s, &headers).await?;
-    let row: Option<(i64, Uuid, String, Option<Uuid>, Option<String>, Vec<u8>, Option<String>, Uuid, String, DateTime<Utc>, bool, Option<Uuid>, Option<i64>)> = sqlx::query_as(
-        "SELECT p.public_id, p.thread_id, p.anon, p.author_id, s.name, p.poster_hash, p.net_hash, p.id, p.body, p.created_at, p.as_account, p.audio_id, p.reply_to
+    #[allow(clippy::type_complexity)]
+    let row: Option<(i64, Uuid, String, Option<Uuid>, Option<String>, Vec<u8>, Option<String>, Uuid, String, DateTime<Utc>, bool, Option<Uuid>, Option<i64>, Option<Uuid>, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT p.public_id, p.thread_id, p.anon, p.author_id, s.name, p.poster_hash, p.net_hash, p.id, p.body, p.created_at, p.as_account, p.audio_id, p.reply_to, f.id, f.kind, f.name
          FROM board_posts p
          JOIN board_threads t ON t.id = p.thread_id
          JOIN boards b ON b.id = t.board_id
          LEFT JOIN streamers s ON s.id = p.author_id
+         LEFT JOIN board_post_files f ON f.post_id = p.id
          WHERE b.slug = $1 AND t.slug = $2 AND p.public_id = $3",
     )
     .bind(&slug)
@@ -2043,6 +2029,7 @@ async fn inspect_post(State(s): State<AppState>, headers: HeaderMap, Path((slug,
             "posterHashPrefix": hex_of(&row.5).chars().take(8).collect::<String>(),
             "netHashPrefix": row.6.map(|n| n.chars().take(8).collect::<String>()),
             "imageIds": image_ids, "audioId": row.11, "replyTo": row.12, "text": row.8, "createdAt": ms(row.9),
+            "file": row.13.map(|id| json!({ "fileId": id, "kind": row.14, "name": row.15 })),
         }),
         None,
     ))
@@ -2110,22 +2097,26 @@ async fn delete_post(State(s): State<AppState>, headers: HeaderMap, Path((slug, 
     }
     if let Some((id, _)) = &poster {
         sqlx::query("DELETE FROM chat_images WHERE id = $1").bind(id).execute(&mut *tx).await?;
+        media::remember_removed(&mut *tx, Kind::Image, *id, None).await?;
+    }
+    if let Some(id) = file_id {
+        media::remember_removed(&mut *tx, Kind::File, id, None).await?;
+    }
+    if let Some((id, _)) = &video {
+        media::remember_removed(&mut *tx, Kind::Video, *id, None).await?;
     }
     tx.commit().await?;
     if let Some(id) = file_id {
-        media::remember_removed_by(&s.db, Kind::File, id, None).await?;
         if let Some(key) = &file_key {
             let _ = s3::delete(&s.s3, key).await;
         }
         media::purge(Kind::File, id);
     }
     if let Some((id, mime)) = &video {
-        media::remember_removed_by(&s.db, Kind::Video, *id, None).await?;
         let _ = s3::delete(&s.s3, &chat_videos::key_of(*id, mime)).await;
         media::purge(Kind::Video, *id);
     }
     if let Some((id, mime)) = &poster {
-        media::remember_removed_by(&s.db, Kind::Image, *id, None).await?;
         let _ = s3::delete(&s.s3, &chat_images::key_of(*id, mime)).await;
         media::purge(Kind::Image, *id);
     }

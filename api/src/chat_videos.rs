@@ -287,7 +287,7 @@ pub(crate) async fn remove_without_poster(s: &AppState, me: &crate::auth::Accoun
         log::warn!("{}: take down chat video {id}: {e}", me.name);
         return Err(ApiError::new(StatusCode::BAD_GATEWAY, "could not delete the video"));
     }
-    media::remember_removed(&s.db, Kind::Video, id, me.id).await?;
+    media::remember_removed(&s.db, Kind::Video, id, Some(me.id)).await?;
     sqlx::query("DELETE FROM chat_videos WHERE id = $1").bind(id).execute(&s.db).await?;
     if posted == Some("stream") {
         media::purge(Kind::Video, id);
@@ -809,8 +809,8 @@ fn limit(_: &mut Command) {}
 
 #[derive(Debug, PartialEq)]
 pub(crate) struct Probe {
-    pub(crate) mime: &'static str,
-    pub(crate) duration_ms: Option<u64>,
+    mime: &'static str,
+    duration_ms: Option<u64>,
 }
 
 pub(crate) const WRONG_TYPE: &str = "not an mp4 or webm";

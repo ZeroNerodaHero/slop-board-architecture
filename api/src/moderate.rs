@@ -467,12 +467,11 @@ async fn judge(s: &AppState, up: Upload<'_>, bytes: &[u8], frames: Option<Vec<Ve
     }
 }
 
-pub(crate) async fn check_text(s: &AppState, up: Upload<'_>, text: &str) -> Result<Passed, ApiError> {
+pub(crate) async fn check_text(s: &AppState, up: Upload<'_>, sha: &str, text: &str) -> Result<Passed, ApiError> {
     if !enabled() {
         return Ok(Passed::default());
     }
     limit(s, &up).await?;
-    let sha = up.sha.map_or_else(|| Cow::Owned(crate::media::sha256_hex(text.as_bytes())), Cow::Borrowed);
     let from = format!("{sha} from {}", up.ip.unwrap_or("?"));
     let answer = ask_text(text).await;
     let flags = match &answer {
@@ -482,18 +481,13 @@ pub(crate) async fn check_text(s: &AppState, up: Upload<'_>, text: &str) -> Resu
             return Err(ApiError::new(StatusCode::SERVICE_UNAVAILABLE, TEXT_CHECKS_DOWN));
         }
     };
-    match decide(policy(up.kind), &answer) {
-        Decision::Unavailable => Err(ApiError::new(StatusCode::SERVICE_UNAVAILABLE, TEXT_CHECKS_DOWN)),
-        Decision::Reject { because } => {
-            log::warn!("moderation rejected {} {from} ({}): {}", up.kind.word(), because.join(", "), flags.categories);
-            record(&s.db, &up, &sha, text.len(), flags, "rejected").await;
-            Err(ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, TEXT_REJECTED))
-        }
-        Decision::Accept { nsfw, graphic, .. } => {
-            let row = record(&s.db, &up, &sha, text.len(), flags, "accepted").await;
-            Ok(Passed { nsfw, graphic, checked: true, row })
-        }
+    if let Decision::Reject { because } = decide(policy(up.kind), &answer) {
+        log::warn!("moderation rejected {} {from} ({}): {}", up.kind.word(), because.join(", "), flags.categories);
+        record(&s.db, &up, sha, text.len(), flags, "rejected").await;
+        return Err(ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, TEXT_REJECTED));
     }
+    let row = record(&s.db, &up, sha, text.len(), flags, "accepted").await;
+    Ok(Passed { nsfw: flags.sexual, graphic: flags.graphic, checked: true, row })
 }
 
 pub(crate) async fn check_offline(kind: UploadKind, mime: &str, bytes: &[u8]) -> Result<(), String> {

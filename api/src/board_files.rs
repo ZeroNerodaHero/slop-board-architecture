@@ -6,6 +6,8 @@ use axum::extract::rejection::{BytesRejection, FailedToBufferBody};
 use axum::extract::{FromRequest, Path, RawQuery, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
+use tokio::sync::Semaphore;
+use serde_json::json;
 use uuid::Uuid;
 
 use crate::auth::{self, Me};
@@ -21,6 +23,7 @@ pub(crate) const MAX_BYTES: usize = 25 * 1024 * 1024;
 pub(crate) const TEXT_MAX_BYTES: usize = 64 * 1024;
 pub(crate) const PDF_MAX_PAGES: i32 = 50;
 pub(crate) const SERVE_CSP: &str = "default-src 'none'; sandbox";
+pub(crate) const PDF_CSP: &str = "default-src 'none'; object-src 'self'; frame-ancestors 'self'";
 
 const PDF: &str = "application/pdf";
 const TEXT: &str = "text/plain";
@@ -38,10 +41,12 @@ const PDFINFO_TIMEOUT: Duration = Duration::from_secs(15);
 const RENDER_TIMEOUT: Duration = Duration::from_secs(60);
 const NAME_MAX: usize = 120;
 
+static PDF_JOBS: Semaphore = Semaphore::const_new(2);
+
 #[derive(Debug, PartialEq)]
 pub(crate) enum Sniffed {
     Pdf,
-    Video(&'static str),
+    Video,
     Text,
 }
 
@@ -52,10 +57,9 @@ pub(crate) fn sniff(bytes: &[u8]) -> Result<Sniffed, &'static str> {
     if bytes.starts_with(b"%PDF-") {
         return if bytes.len() > MAX_BYTES { Err(TOO_BIG) } else { Ok(Sniffed::Pdf) };
     }
-    match chat_videos::probe(bytes) {
-        Ok(probe) => return if bytes.len() > MAX_BYTES { Err(TOO_BIG) } else { Ok(Sniffed::Video(probe.mime)) },
-        Err(why) if why != chat_videos::WRONG_TYPE => return Err(why),
-        Err(_) => {}
+    let video = chat_videos::probe(bytes);
+    if video.is_ok() {
+        return if bytes.len() > MAX_BYTES { Err(TOO_BIG) } else { Ok(Sniffed::Video) };
     }
     match std::str::from_utf8(bytes) {
         Ok(text) if text.chars().all(plain) => {
@@ -65,7 +69,10 @@ pub(crate) fn sniff(bytes: &[u8]) -> Result<Sniffed, &'static str> {
                 Ok(Sniffed::Text)
             }
         }
-        _ => Err(UNSUPPORTED),
+        _ => Err(match video {
+            Err(why) if why != chat_videos::WRONG_TYPE => why,
+            _ => UNSUPPORTED,
+        }),
     }
 }
 
@@ -174,6 +181,7 @@ pub(crate) fn pdf_prepare(bytes: &[u8], render_frames: bool) -> Result<PdfReady,
 
 async fn pdf_ready(body: Bytes, render_frames: bool) -> Result<PdfReady, ApiError> {
     let down = || boards::coded(StatusCode::SERVICE_UNAVAILABLE, PDF_CHECKS_DOWN, "file_checks_down");
+    let _job = PDF_JOBS.acquire().await.map_err(|_| down())?;
     match tokio::task::spawn_blocking(move || pdf_prepare(&body, render_frames)).await {
         Ok(Ok(ready)) => Ok(ready),
         Ok(Err(PdfFault::Refused(why))) => Err(boards::coded(StatusCode::BAD_REQUEST, why, "bad_file")),
@@ -206,7 +214,7 @@ pub(crate) fn serve_headers(mime: &str, name: &str, download: bool, public: bool
     let content_type = if mime.starts_with("text/") { format!("{mime}; charset=utf-8") } else { mime.to_owned() };
     out.insert(header::CONTENT_TYPE, HeaderValue::from_str(&content_type).unwrap_or(HeaderValue::from_static("application/octet-stream")));
     out.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
-    out.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(SERVE_CSP));
+    out.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(if !download && mime == PDF { PDF_CSP } else { SERVE_CSP }));
     let how = if download { "attachment" } else { "inline" };
     if let Ok(v) = HeaderValue::from_str(&format!("{how}; filename=\"{}\"; filename*=UTF-8''{}", ascii_name(name), encoded_name(name))) {
         out.insert(header::CONTENT_DISPOSITION, v);
@@ -267,17 +275,19 @@ pub(crate) async fn upload(State(s): State<AppState>, headers: HeaderMap, Me(me)
     let net = crate::guests::net_hash(&s.db, &ip).await?;
     let claim = Claim { poster: &poster, ip: &ip, net, name };
     let file = match sniffed {
-        Sniffed::Video(_) => store_video(&s, &claim, body).await?,
+        Sniffed::Video => store_video(&s, &claim, body).await?,
         Sniffed::Pdf => store_pdf(&s, &claim, body).await?,
         Sniffed::Text => store_text(&s, &claim, body).await?,
     };
-    Ok(boards::private_json(StatusCode::CREATED, boards::file_json(&file), poster.set_cookie))
+    let mut out = boards::file_json(&file);
+    out["src"] = json!(format!("/api/board-files/{}", file.id));
+    Ok(boards::private_json(StatusCode::CREATED, out, poster.set_cookie))
 }
 
 async fn insert_file(db: impl sqlx::PgExecutor<'_>, claim: &Claim<'_>, file: &HeldFile, sha: &str, key: Option<&str>) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "INSERT INTO board_post_files (id, kind, mime, name, bytes, sha256, s3_key, video_id, poster, width, height, pages, duration_ms, created_by, claim_poster_hash, claim_net_hash, claim_expires_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, now() + make_interval(mins => $17))",
+        "INSERT INTO board_post_files (id, kind, mime, name, bytes, sha256, s3_key, video_id, poster, width, height, pages, duration_ms, created_by, uploader_ip, claim_poster_hash, claim_net_hash, claim_expires_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, now() + make_interval(mins => $18))",
     )
     .bind(file.id)
     .bind(&file.kind)
@@ -293,6 +303,7 @@ async fn insert_file(db: impl sqlx::PgExecutor<'_>, claim: &Claim<'_>, file: &He
     .bind(file.pages)
     .bind(file.duration_ms)
     .bind(claim.poster.account)
+    .bind(claim.ip)
     .bind(&claim.poster.hash)
     .bind(&claim.net)
     .bind(boards::CLAIM_MINUTES)
@@ -343,24 +354,22 @@ async fn store_video(s: &AppState, claim: &Claim<'_>, body: Bytes) -> Result<Hel
         s3::put(&s.s3, &video_key, &ready.video, ready.mime).await.map_err(|e| not_saved("video", e))?;
         let mut tx = s.db.begin().await?;
         sqlx::query(
-            "INSERT INTO chat_images (id, mime, created_by, sha256, nsfw, graphic, moderated, width, height, intended_kind, claim_poster_hash, claim_net_hash, claim_expires_at)
-             VALUES ($1, $2, $3, $4, false, false, $5, $6, $7, 'board', $8, $9, now() + make_interval(mins => $10))",
+            "INSERT INTO chat_images (id, mime, created_by, sha256, uploader_ip, nsfw, graphic, moderated, width, height)
+             VALUES ($1, $2, $3, $4, $5, false, false, $6, $7, $8)",
         )
         .bind(poster_id)
         .bind(WEBP)
         .bind(claim.poster.account)
         .bind(&poster_sha)
+        .bind(claim.ip)
         .bind(passed.checked)
         .bind(poster_size.and_then(|(w, _)| positive(w)))
         .bind(poster_size.and_then(|(_, h)| positive(h)))
-        .bind(&claim.poster.hash)
-        .bind(&claim.net)
-        .bind(boards::CLAIM_MINUTES)
         .execute(&mut *tx)
         .await?;
         sqlx::query(
-            "INSERT INTO chat_videos (id, mime, bytes, duration_ms, poster, created_by, sha256, width, height, intended_kind, claim_poster_hash, claim_net_hash, claim_expires_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'board', $10, $11, now() + make_interval(mins => $12))",
+            "INSERT INTO chat_videos (id, mime, bytes, duration_ms, poster, created_by, sha256, uploader_ip, width, height, intended_kind, claim_poster_hash, claim_net_hash, claim_expires_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'board', $11, $12, now() + make_interval(mins => $13))",
         )
         .bind(video_id)
         .bind(ready.mime)
@@ -369,6 +378,7 @@ async fn store_video(s: &AppState, claim: &Claim<'_>, body: Bytes) -> Result<Hel
         .bind(poster_id)
         .bind(claim.poster.account)
         .bind(&video_sha)
+        .bind(claim.ip)
         .bind(file.width.unwrap_or(0))
         .bind(file.height.unwrap_or(0))
         .bind(&claim.poster.hash)
@@ -427,8 +437,8 @@ async fn store_text(s: &AppState, claim: &Claim<'_>, body: Bytes) -> Result<Held
     if blocked_word_hit(text, &site_blocked_words()).is_some() {
         return Err(boards::coded(StatusCode::UNPROCESSABLE_ENTITY, BLOCKED, "blocked_word"));
     }
-    let up = moderate::Upload { kind: UploadKind::BoardText, who: claim.poster.account, ip: Some(claim.ip), mime: TEXT, key: None, sha: Some(&sha) };
-    let passed = moderate::check_text(s, up, text).await?;
+    let up = moderate::Upload { kind: UploadKind::BoardText, who: claim.poster.account, ip: Some(claim.ip), mime: TEXT, key: None, sha: None };
+    let passed = moderate::check_text(s, up, &sha, text).await?;
     let file = HeldFile {
         id: boards::fresh_id(),
         kind: "text".into(),
@@ -476,7 +486,8 @@ pub(crate) async fn show(State(s): State<AppState>, headers: HeaderMap, Me(me): 
         }
     }
     let key = match (kind.as_str(), video, key) {
-        ("video", Some(video), _) => return Ok(Redirect::temporary(&format!("/api/chat-videos/{video}")).into_response()),
+        ("video", Some(video), _) if public => return Ok(Redirect::temporary(&format!("/api/chat-videos/{video}")).into_response()),
+        ("video", Some(video), _) => chat_videos::key_of(video, &mime),
         (_, _, Some(key)) => key,
         _ => return Err(boards::coded(StatusCode::NOT_FOUND, "no such file", "not_found")),
     };
@@ -488,6 +499,13 @@ pub(crate) async fn show(State(s): State<AppState>, headers: HeaderMap, Me(me): 
             return Err(ApiError::new(StatusCode::BAD_GATEWAY, "could not load the file"));
         }
     };
+    if kind == "video" {
+        let mut out = HeaderMap::new();
+        out.insert(header::CONTENT_TYPE, HeaderValue::from_str(&mime).unwrap_or(HeaderValue::from_static("application/octet-stream")));
+        out.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+        out.insert(header::CACHE_CONTROL, HeaderValue::from_static(media::PRIVATE_CACHE));
+        return Ok((StatusCode::OK, out, bytes).into_response());
+    }
     let download = query.as_deref().is_some_and(|q| q.split('&').any(|pair| pair == "download=1"));
     Ok((StatusCode::OK, serve_headers(&mime, &name, download, public), bytes).into_response())
 }
@@ -534,10 +552,15 @@ mod tests {
     #[test]
     fn the_real_bytes_decide_the_kind() {
         assert_eq!(sniff(b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n"), Ok(Sniffed::Pdf));
-        assert_eq!(sniff(&mp4()), Ok(Sniffed::Video("video/mp4")));
-        assert_eq!(sniff(&webm()), Ok(Sniffed::Video("video/webm")));
+        assert_eq!(sniff(&mp4()), Ok(Sniffed::Video));
+        assert_eq!(sniff(&webm()), Ok(Sniffed::Video));
         assert_eq!(sniff("hello\tworld\r\n\x0cpage two ünïcode ✓".as_bytes()), Ok(Sniffed::Text));
         assert_eq!(sniff(b""), Err(EMPTY));
+    }
+
+    #[test]
+    fn text_that_mentions_ftyp_is_still_text() {
+        assert_eq!(sniff(b"abcdftyp hello"), Ok(Sniffed::Text));
     }
 
     #[test]
@@ -607,7 +630,11 @@ mod tests {
         assert_eq!(h[header::CACHE_CONTROL], media::CHAT_MEDIA_CACHE);
         let h = serve_headers(PDF, "report.pdf", true, false);
         assert_eq!(h[header::CONTENT_TYPE], PDF);
+        assert_eq!(h[header::CONTENT_SECURITY_POLICY], SERVE_CSP);
         assert_eq!(h[header::CONTENT_DISPOSITION], "attachment; filename=\"report.pdf\"; filename*=UTF-8''report.pdf");
         assert_eq!(h[header::CACHE_CONTROL], media::PRIVATE_CACHE);
+        let h = serve_headers(PDF, "report.pdf", false, true);
+        assert_eq!(h[header::CONTENT_SECURITY_POLICY], PDF_CSP);
+        assert_eq!(h[header::CONTENT_DISPOSITION], "inline; filename=\"report.pdf\"; filename*=UTF-8''report.pdf");
     }
 }
