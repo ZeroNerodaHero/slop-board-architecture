@@ -20,6 +20,7 @@ pub(crate) struct Claimed {
     pub(crate) images: Vec<(Uuid, String)>,
     pub(crate) videos: Vec<(Uuid, String)>,
     pub(crate) audio: Vec<(Uuid, String)>,
+    pub(crate) files: Vec<(Uuid, Option<String>)>,
 }
 
 impl Claimed {
@@ -27,7 +28,12 @@ impl Claimed {
         let images = self.images.iter().map(|(id, mime)| (Kind::Image, *id, chat_images::key_of(*id, mime)));
         let videos = self.videos.iter().map(|(id, mime)| (Kind::Video, *id, chat_videos::key_of(*id, mime)));
         let audio = self.audio.iter().map(|(id, mime)| (Kind::Audio, *id, chat_audio::key_of(*id, mime)));
-        videos.chain(images).chain(audio).collect()
+        let files = self.files.iter().filter_map(|(id, key)| Some((Kind::File, *id, key.clone()?)));
+        videos.chain(images).chain(audio).chain(files).collect()
+    }
+
+    fn keyless(&self) -> Vec<(Kind, Uuid)> {
+        self.files.iter().filter(|(_, key)| key.is_none()).map(|(id, _)| (Kind::File, *id)).collect()
     }
 }
 
@@ -36,26 +42,28 @@ pub(crate) struct Swept {
     pub(crate) pictures: u64,
     pub(crate) videos: u64,
     pub(crate) voice: u64,
+    pub(crate) files: u64,
 }
 
 impl Swept {
     fn total(self) -> u64 {
-        self.pictures + self.videos + self.voice
+        self.pictures + self.videos + self.voice + self.files
     }
 
     fn add(&mut self, more: Swept) {
         self.pictures += more.pictures;
         self.videos += more.videos;
         self.voice += more.voice;
+        self.files += more.files;
     }
 }
 
 fn line(swept: Swept) -> String {
-    format!("chat media sweep: {} pictures, {} videos, {} voice notes deleted", swept.pictures, swept.videos, swept.voice)
+    format!("chat media sweep: {} pictures, {} videos, {} voice notes, {} files deleted", swept.pictures, swept.videos, swept.voice, swept.files)
 }
 
 fn full(claimed: &Claimed, posters: usize, batch: i64) -> bool {
-    claimed.videos.len() as i64 >= batch || claimed.audio.len() as i64 >= batch || claimed.images.len() as i64 >= batch + posters as i64
+    claimed.videos.len() as i64 >= batch || claimed.audio.len() as i64 >= batch || claimed.files.len() as i64 >= batch || claimed.images.len() as i64 >= batch + posters as i64
 }
 
 pub(crate) async fn sweep(s: AppState) {
@@ -117,21 +125,42 @@ where
 {
     let mut tx = db.begin().await?;
     let (claimed, more) = claim(&mut tx, older_than_secs, batch).await?;
-    let done = delete_objects(claimed.objects(), delete).await;
+    let mut done = delete_objects(claimed.objects(), delete).await;
+    done.extend(claimed.keyless());
     let swept = drop_rows(&mut tx, &done).await?;
     tx.commit().await?;
     Ok((more, swept))
 }
 
 pub(crate) async fn claim(tx: &mut Transaction<'_, Postgres>, older_than_secs: i64, batch: i64) -> Result<(Claimed, bool), sqlx::Error> {
-    let videos: Vec<(Uuid, String, Option<Uuid>)> = sqlx::query_as(
-        "SELECT id, mime, poster FROM chat_videos WHERE posted_at IS NULL AND created_at < now() - make_interval(secs => $1)
+    let mut videos: Vec<(Uuid, String, Option<Uuid>)> = sqlx::query_as(
+        "SELECT id, mime, poster FROM chat_videos
+         WHERE posted_at IS NULL
+           AND ((intended_kind = 'board' AND created_at < now() - interval '30 minutes')
+             OR (intended_kind IS DISTINCT FROM 'board' AND created_at < now() - make_interval(secs => $1)))
          ORDER BY created_at LIMIT $2 FOR UPDATE SKIP LOCKED",
     )
     .bind(older_than_secs as f64)
     .bind(batch)
     .fetch_all(&mut **tx)
     .await?;
+    let ids: Vec<Uuid> = videos.iter().map(|(id, _, _)| *id).collect();
+    let files: Vec<(Uuid, Option<String>, Option<Uuid>)> = sqlx::query_as(
+        "SELECT id, s3_key, video_id FROM board_post_files
+         WHERE posted_at IS NULL AND post_id IS NULL
+           AND (video_id = ANY($1) OR created_at < now() - interval '30 minutes')
+         ORDER BY video_id = ANY($1) DESC, created_at LIMIT $2 FOR UPDATE SKIP LOCKED",
+    )
+    .bind(&ids)
+    .bind(batch + ids.len() as i64)
+    .fetch_all(&mut **tx)
+    .await?;
+    let held: Vec<Uuid> = files.iter().filter_map(|(_, _, video)| *video).filter(|video| !ids.contains(video)).collect();
+    if !held.is_empty() {
+        let more: Vec<(Uuid, String, Option<Uuid>)> =
+            sqlx::query_as("SELECT id, mime, poster FROM chat_videos WHERE id = ANY($1) AND posted_at IS NULL FOR UPDATE SKIP LOCKED").bind(&held).fetch_all(&mut **tx).await?;
+        videos.extend(more);
+    }
     let ids: Vec<Uuid> = videos.iter().map(|(id, _, _)| *id).collect();
     let posters: Vec<Uuid> = videos.iter().filter_map(|(_, _, poster)| *poster).collect();
     let images: Vec<(Uuid, String)> = sqlx::query_as(
@@ -158,7 +187,8 @@ pub(crate) async fn claim(tx: &mut Transaction<'_, Postgres>, older_than_secs: i
     .bind(batch)
     .fetch_all(&mut **tx)
     .await?;
-    let claimed = Claimed { images, videos: videos.into_iter().map(|(id, mime, _)| (id, mime)).collect(), audio };
+    let files = files.into_iter().map(|(id, key, _)| (id, key)).collect();
+    let claimed = Claimed { images, videos: videos.into_iter().map(|(id, mime, _)| (id, mime)).collect(), audio, files };
     let more = full(&claimed, posters.len(), batch);
     Ok((claimed, more))
 }
@@ -187,10 +217,11 @@ where
 
 async fn drop_rows(tx: &mut Transaction<'_, Postgres>, done: &[(Kind, Uuid)]) -> Result<Swept, sqlx::Error> {
     let of = |want: Kind| -> Vec<Uuid> { done.iter().filter(|(kind, _)| *kind == want).map(|(_, id)| *id).collect() };
+    let files = sqlx::query("DELETE FROM board_post_files WHERE id = ANY($1) AND posted_at IS NULL AND post_id IS NULL").bind(of(Kind::File)).execute(&mut **tx).await?.rows_affected();
     let videos = sqlx::query("DELETE FROM chat_videos WHERE id = ANY($1) AND posted_at IS NULL").bind(of(Kind::Video)).execute(&mut **tx).await?.rows_affected();
     let pictures = sqlx::query("DELETE FROM chat_images WHERE id = ANY($1) AND posted_at IS NULL").bind(of(Kind::Image)).execute(&mut **tx).await?.rows_affected();
     let voice = sqlx::query("DELETE FROM chat_audio WHERE id = ANY($1) AND posted_at IS NULL").bind(of(Kind::Audio)).execute(&mut **tx).await?.rows_affected();
-    Ok(Swept { pictures, videos, voice })
+    Ok(Swept { pictures, videos, voice, files })
 }
 
 #[cfg(test)]
@@ -214,6 +245,7 @@ mod tests {
             images: vec![(id(1), "image/webp".into()), (id(2), "image/jpeg".into())],
             videos: vec![(id(3), "video/mp4".into())],
             audio: vec![(id(4), "audio/ogg".into())],
+            files: vec![(id(5), Some(format!("board-files/{}.pdf", id(5)))), (id(6), None), (id(7), Some(format!("board-files/{}.txt", id(7))))],
         };
         let keys: Vec<(Kind, Uuid, String)> = claimed.objects();
         assert_eq!(
@@ -223,27 +255,32 @@ mod tests {
                 (Kind::Image, id(1), format!("chat/{}.webp", id(1))),
                 (Kind::Image, id(2), format!("chat/{}.jpg", id(2))),
                 (Kind::Audio, id(4), format!("chat-audio/{}.ogg", id(4))),
+                (Kind::File, id(5), format!("board-files/{}.pdf", id(5))),
+                (Kind::File, id(7), format!("board-files/{}.txt", id(7))),
             ]
         );
+        assert_eq!(claimed.keyless(), vec![(Kind::File, id(6))]);
     }
 
     #[test]
     fn the_log_line_counts_each_kind() {
         let mut swept = Swept::default();
-        swept.add(Swept { pictures: 2, videos: 1, voice: 0 });
-        swept.add(Swept { pictures: 1, videos: 0, voice: 4 });
-        assert_eq!(swept.total(), 8);
-        assert_eq!(line(swept), "chat media sweep: 3 pictures, 1 videos, 4 voice notes deleted");
+        swept.add(Swept { pictures: 2, videos: 1, voice: 0, files: 1 });
+        swept.add(Swept { pictures: 1, videos: 0, voice: 4, files: 2 });
+        assert_eq!(swept.total(), 11);
+        assert_eq!(line(swept), "chat media sweep: 3 pictures, 1 videos, 4 voice notes, 3 files deleted");
     }
 
     #[test]
     fn a_round_is_full_when_any_kind_hit_its_batch() {
         let rows = |n: u128| -> Vec<(Uuid, String)> { (0..n).map(|i| (id(i), String::new())).collect() };
-        assert!(!full(&Claimed { images: rows(2), videos: rows(1), audio: rows(1) }, 1, 2));
-        assert!(full(&Claimed { images: rows(0), videos: rows(2), audio: rows(0) }, 2, 2));
-        assert!(full(&Claimed { images: rows(0), videos: rows(0), audio: rows(2) }, 0, 2));
-        assert!(full(&Claimed { images: rows(3), videos: rows(1), audio: rows(0) }, 1, 2));
-        assert!(!full(&Claimed { images: rows(2), videos: rows(1), audio: rows(0) }, 1, 2));
+        let files = |n: u128| -> Vec<(Uuid, Option<String>)> { (0..n).map(|i| (id(i), None)).collect() };
+        assert!(!full(&Claimed { images: rows(2), videos: rows(1), audio: rows(1), files: files(1) }, 1, 2));
+        assert!(full(&Claimed { images: rows(0), videos: rows(2), audio: rows(0), files: files(0) }, 2, 2));
+        assert!(full(&Claimed { images: rows(0), videos: rows(0), audio: rows(2), files: files(0) }, 0, 2));
+        assert!(full(&Claimed { images: rows(3), videos: rows(1), audio: rows(0), files: files(0) }, 1, 2));
+        assert!(full(&Claimed { images: rows(0), videos: rows(0), audio: rows(0), files: files(2) }, 0, 2));
+        assert!(!full(&Claimed { images: rows(2), videos: rows(1), audio: rows(0), files: files(1) }, 1, 2));
     }
 
     async fn image(pool: &PgPool, age: i64, posted: bool) -> Uuid {

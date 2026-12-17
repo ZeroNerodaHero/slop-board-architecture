@@ -7,6 +7,7 @@ mod analytics;
 mod architecture;
 mod auth;
 mod automod;
+mod board_files;
 mod boards;
 mod cf_purge;
 mod csp_report;

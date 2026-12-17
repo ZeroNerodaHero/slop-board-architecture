@@ -19,12 +19,15 @@ use redis::AsyncCommands;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::Sha256;
-use sqlx::{Postgres, Transaction};
+use sqlx::postgres::PgRow;
+use sqlx::{FromRow, Postgres, Row, Transaction};
 use uuid::Uuid;
 
 use crate::auth::{self, Account, Me};
+use crate::board_files;
 use crate::chat::{self, Peaks};
 use crate::chat_audio;
+use crate::chat_videos;
 use crate::chat_images::{self, prepare};
 use crate::media::{self, Kind};
 use crate::moderate::{self, UploadKind};
@@ -42,7 +45,7 @@ const WATCH_CAP: i64 = 100;
 const BLOG_FRESH: Duration = Duration::from_secs(60);
 const BLOG_STALE: Duration = Duration::from_secs(3600);
 const BLOG_FALLBACK: &str = "https://blog.nodentity.xyz";
-const CLAIM_MINUTES: i64 = 30;
+pub(crate) const CLAIM_MINUTES: i64 = 30;
 const RESERVED: &[&str] = &["feed", "news", "blog", "watch", "watches", "filters", "archive", "new", "admin", "api", "me"];
 
 struct BlogCache {
@@ -53,6 +56,7 @@ struct BlogCache {
 pub(crate) fn routes() -> Router<AppState> {
     let images = Router::new().route("/api/board-images", post(upload_image)).layer(DefaultBodyLimit::max(10 * 1024 * 1024));
     let audio = Router::new().route("/api/board-audio", post(upload_audio)).layer(DefaultBodyLimit::max(chat_audio::MAX_BYTES + 256 * 1024));
+    let files = Router::new().route("/api/board-files", post(board_files::upload)).layer(DefaultBodyLimit::max(board_files::MAX_BYTES));
     Router::new()
         .route("/api/boards", get(list_boards))
         .route("/api/boards/{slug}/threads", get(catalogue).post(open_thread))
@@ -63,6 +67,7 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/api/boards/{slug}/threads/{thread}/posts/{post_id}", get(inspect_post).delete(delete_post))
         .route("/api/boards/{slug}/threads/{thread}/posts/{post_id}/ask", post(ask))
         .route("/api/boards/{slug}/threads/{thread}/continuations/{to_id}", delete(unlink))
+        .route("/api/board-files/{id}", get(board_files::show))
         .route("/api/feed", get(feed))
         .route("/api/news", get(news))
         .route("/api/blog", get(blog))
@@ -101,13 +106,14 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/api/admin/news/{id}", patch(admin_news_patch))
         .merge(images)
         .merge(audio)
+        .merge(files)
 }
 
-fn coded(status: StatusCode, message: &'static str, code: &'static str) -> ApiError {
+pub(crate) fn coded(status: StatusCode, message: &'static str, code: &'static str) -> ApiError {
     ApiError::new(status, message).code(code)
 }
 
-fn on(s: &AppState) -> Result<(), ApiError> {
+pub(crate) fn on(s: &AppState) -> Result<(), ApiError> {
     if s.boards_enabled {
         Ok(())
     } else {
@@ -119,7 +125,7 @@ fn ms(at: DateTime<Utc>) -> i64 {
     at.timestamp_millis()
 }
 
-fn hex_of(bytes: &[u8]) -> String {
+pub(crate) fn hex_of(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -169,13 +175,13 @@ fn mint_cookie() -> (String, String) {
     (token, header)
 }
 
-struct Poster {
-    hash: Vec<u8>,
-    account: Option<Uuid>,
-    set_cookie: Option<String>,
+pub(crate) struct Poster {
+    pub(crate) hash: Vec<u8>,
+    pub(crate) account: Option<Uuid>,
+    pub(crate) set_cookie: Option<String>,
 }
 
-fn poster_from(headers: &HeaderMap, me: Option<&Account>, mint: bool) -> Result<Option<Poster>, ApiError> {
+pub(crate) fn poster_from(headers: &HeaderMap, me: Option<&Account>, mint: bool) -> Result<Option<Poster>, ApiError> {
     let key = key_env("BOARD_POSTER_KEY")?;
     if let Some(me) = me {
         return Ok(Some(Poster { hash: poster_digest(&key, "acct", &me.id.to_string()), account: Some(me.id), set_cookie: None }));
@@ -190,7 +196,7 @@ fn poster_from(headers: &HeaderMap, me: Option<&Account>, mint: bool) -> Result<
     Ok(Some(Poster { hash: poster_digest(&key, "anon", &token), account: None, set_cookie: Some(header) }))
 }
 
-async fn gate_out(s: &AppState, _headers: &HeaderMap, ip: &str, token: Option<&str>) -> Result<(), ApiError> {
+pub(crate) async fn gate_out(s: &AppState, _headers: &HeaderMap, ip: &str, token: Option<&str>) -> Result<(), ApiError> {
     match crate::vpn::verdict(s, None, ip, "board write", None).await {
         crate::vpn::Verdict::Allow => {}
         crate::vpn::Verdict::Block { .. } => return Err(crate::vpn::refusal()),
@@ -198,11 +204,27 @@ async fn gate_out(s: &AppState, _headers: &HeaderMap, ip: &str, token: Option<&s
     crate::turnstile::verify(s, token, ip).await.map_err(|e| ApiError::new(e.status(), e.message()).code("turnstile_failed"))
 }
 
+pub(crate) fn fresh_id() -> Uuid {
+    let mut raw = [0u8; 16];
+    OsRng.fill_bytes(&mut raw);
+    raw[6] = (raw[6] & 0x0f) | 0x40;
+    raw[8] = (raw[8] & 0x3f) | 0x80;
+    Uuid::from_bytes(raw)
+}
+
+pub(crate) fn turnstile_header(headers: &HeaderMap) -> Option<&str> {
+    headers.get("x-turnstile-token").and_then(|v| v.to_str().ok())
+}
+
+fn turnstile_token<'a>(body: Option<&'a str>, headers: &'a HeaderMap) -> Option<&'a str> {
+    body.or_else(|| turnstile_header(headers))
+}
+
 fn inet_of(ip: &str) -> Option<String> {
     ip.parse::<std::net::IpAddr>().ok().map(|ip| ip.to_string())
 }
 
-async fn banned(s: &AppState, account: Option<Uuid>, hash: &[u8], ip: &str) -> Result<(), ApiError> {
+pub(crate) async fn banned(s: &AppState, account: Option<Uuid>, hash: &[u8], ip: &str) -> Result<(), ApiError> {
     let net = crate::guests::net_hash(&s.db, ip).await?.unwrap_or_default();
     let row: Option<(Option<DateTime<Utc>>,)> = sqlx::query_as(
         "SELECT expires_at FROM board_bans
@@ -269,7 +291,7 @@ fn cached(body: Value, secs: u64) -> Response {
     res
 }
 
-fn private_json(status: StatusCode, body: Value, cookie: Option<String>) -> Response {
+pub(crate) fn private_json(status: StatusCode, body: Value, cookie: Option<String>) -> Response {
     let mut res = (status, Json(body)).into_response();
     res.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
     if let Some(cookie) = cookie.and_then(|c| HeaderValue::from_str(&c).ok()) {
@@ -278,21 +300,77 @@ fn private_json(status: StatusCode, body: Value, cookie: Option<String>) -> Resp
     res
 }
 
-fn board_json(row: &(String, String, String, String, String, String, i16, i32, i32, i32, bool, bool, bool, i32, i64)) -> Value {
+struct BoardRow {
+    slug: String,
+    title: String,
+    description: String,
+    belong: String,
+    dont: String,
+    note: String,
+    hue: i16,
+    slots: i32,
+    bump_limit: i32,
+    post_max: i32,
+    strict_sfw: bool,
+    auto_archive: bool,
+    site_mods_only: bool,
+    threads: i32,
+    posts: i64,
+    images: i64,
+    archived: i64,
+}
+
+impl FromRow<'_, PgRow> for BoardRow {
+    fn from_row(row: &PgRow) -> Result<Self, sqlx::Error> {
+        Ok(BoardRow {
+            slug: row.try_get(0)?,
+            title: row.try_get(1)?,
+            description: row.try_get(2)?,
+            belong: row.try_get(3)?,
+            dont: row.try_get(4)?,
+            note: row.try_get(5)?,
+            hue: row.try_get(6)?,
+            slots: row.try_get(7)?,
+            bump_limit: row.try_get(8)?,
+            post_max: row.try_get(9)?,
+            strict_sfw: row.try_get(10)?,
+            auto_archive: row.try_get(11)?,
+            site_mods_only: row.try_get(12)?,
+            threads: row.try_get(13)?,
+            posts: row.try_get(14)?,
+            images: row.try_get(15)?,
+            archived: row.try_get(16)?,
+        })
+    }
+}
+
+fn board_json(row: &BoardRow) -> Value {
     json!({
-        "slug": row.0, "title": row.1, "description": row.2, "belong": row.3, "dont": row.4, "note": row.5,
-        "hue": row.6, "slots": row.7, "bumpLimit": row.8, "postMax": row.9, "strictSfw": row.10,
-        "autoArchive": row.11, "siteModsOnly": row.12, "threads": row.13, "archived": row.14,
+        "slug": row.slug, "title": row.title, "description": row.description, "belong": row.belong, "dont": row.dont, "note": row.note,
+        "hue": row.hue, "slots": row.slots, "bumpLimit": row.bump_limit, "postMax": row.post_max, "strictSfw": row.strict_sfw,
+        "autoArchive": row.auto_archive, "siteModsOnly": row.site_mods_only, "threads": row.threads,
+        "posts": row.posts, "images": row.images, "archived": row.archived,
     })
 }
 
-const BOARD_COLS: &str = "b.slug, b.name, b.description, b.belong, b.dont, b.note, b.hue, b.slot_cap, b.bump_limit, b.post_max, b.strict_sfw, b.auto_archive, b.site_mods_only, b.live_count, (SELECT count(*) FROM board_threads t WHERE t.board_id = b.id AND t.archived_at IS NOT NULL)";
+fn site_totals(boards: &[BoardRow]) -> Value {
+    json!({
+        "threads": boards.iter().map(|b| i64::from(b.threads)).sum::<i64>(),
+        "posts": boards.iter().map(|b| b.posts).sum::<i64>(),
+        "images": boards.iter().map(|b| b.images).sum::<i64>(),
+        "archived": boards.iter().map(|b| b.archived).sum::<i64>(),
+    })
+}
+
+const BOARD_COLS: &str = "b.slug, b.name, b.description, b.belong, b.dont, b.note, b.hue, b.slot_cap, b.bump_limit, b.post_max, b.strict_sfw, b.auto_archive, b.site_mods_only, b.live_count,
+    (SELECT count(*) + COALESCE(sum(t.reply_count), 0) FROM board_threads t WHERE t.board_id = b.id AND t.archived_at IS NULL)::bigint,
+    (SELECT COALESCE(sum(t.image_count), 0) FROM board_threads t WHERE t.board_id = b.id AND t.archived_at IS NULL)::bigint,
+    (SELECT count(*) FROM board_threads t WHERE t.board_id = b.id AND t.archived_at IS NOT NULL)";
 
 async fn list_boards(State(s): State<AppState>) -> Result<Response, ApiError> {
     on(&s)?;
-    let rows: Vec<(String, String, String, String, String, String, i16, i32, i32, i32, bool, bool, bool, i32, i64)> =
-        sqlx::query_as(&format!("SELECT {BOARD_COLS} FROM boards b WHERE b.archived_at IS NULL ORDER BY b.position, b.slug")).fetch_all(&s.db).await?;
-    Ok(cached(json!({ "boards": rows.iter().map(board_json).collect::<Vec<_>>() }), 30))
+    let rows: Vec<BoardRow> = sqlx::query_as(&format!("SELECT {BOARD_COLS} FROM boards b WHERE b.archived_at IS NULL ORDER BY b.position, b.slug")).fetch_all(&s.db).await?;
+    Ok(cached(json!({ "boards": rows.iter().map(board_json).collect::<Vec<_>>(), "totals": site_totals(&rows) }), 30))
 }
 
 #[derive(Deserialize)]
@@ -383,19 +461,14 @@ impl Unzip4 for Option<(bool, bool, DateTime<Utc>, Uuid)> {
     }
 }
 
-async fn load_board(s: &AppState, slug: &str, allow_archived: bool) -> Result<(Uuid, (String, String, String, String, String, String, i16, i32, i32, i32, bool, bool, bool, i32, i64)), ApiError> {
-    let row: Option<(Uuid, String, String, String, String, String, String, i16, i32, i32, i32, bool, bool, bool, i32, bool)> = sqlx::query_as(
-        "SELECT b.id, b.slug, b.name, b.description, b.belong, b.dont, b.note, b.hue, b.slot_cap, b.bump_limit, b.post_max, b.strict_sfw, b.auto_archive, b.site_mods_only, b.live_count, b.archived_at IS NOT NULL FROM boards b WHERE b.slug = $1",
-    )
-    .bind(slug)
-    .fetch_optional(&s.db)
-    .await?;
-    let Some(row) = row else { return Err(coded(StatusCode::NOT_FOUND, "no such board", "not_found")) };
-    if row.15 && !allow_archived {
+async fn load_board(s: &AppState, slug: &str, allow_archived: bool) -> Result<(Uuid, BoardRow), ApiError> {
+    let row: Option<(Uuid, bool)> = sqlx::query_as("SELECT b.id, b.archived_at IS NOT NULL FROM boards b WHERE b.slug = $1").bind(slug).fetch_optional(&s.db).await?;
+    let Some((id, archived)) = row else { return Err(coded(StatusCode::NOT_FOUND, "no such board", "not_found")) };
+    if archived && !allow_archived {
         return Err(coded(StatusCode::NOT_FOUND, "no such board", "not_found"));
     }
-    let archived: i64 = sqlx::query_scalar("SELECT count(*) FROM board_threads WHERE board_id = $1 AND archived_at IS NOT NULL").bind(row.0).fetch_one(&s.db).await?;
-    Ok((row.0, (row.1, row.2, row.3, row.4, row.5, row.6, row.7, row.8, row.9, row.10, row.11, row.12, row.13, row.14, archived)))
+    let board = sqlx::query_as(&format!("SELECT {BOARD_COLS} FROM boards b WHERE b.id = $1")).bind(id).fetch_one(&s.db).await?;
+    Ok((id, board))
 }
 
 fn encode_catalogue(sticky: bool, sunk: bool, at: DateTime<Utc>, id: Uuid) -> String {
@@ -464,7 +537,7 @@ struct FoundThread {
     sunk: bool,
     sticky: bool,
     post_max: i32,
-    board: (String, String, String, String, String, String, i16, i32, i32, i32, bool, bool, bool, i32, i64),
+    board: BoardRow,
 }
 
 async fn find_thread(s: &AppState, board: &str, slug: &str) -> Result<FoundThread, ApiError> {
@@ -564,6 +637,7 @@ async fn page_posts(s: &AppState, thread: Uuid, after: Option<i64>, before: Opti
     let post_ids: Vec<Uuid> = rows.iter().map(|row| row.7).collect();
     let pictures = pictures_of(&s.db, &post_ids).await?;
     let voices = voices_of(&s.db, &post_ids).await?;
+    let files = files_of(&s.db, &post_ids).await?;
     let reply_ids: Vec<i64> = rows.iter().filter_map(|row| row.8).collect();
     let targets = reply_targets(&s.db, &reply_ids).await?;
     let mut ids: Vec<Uuid> = rows.iter().filter(|row| row.5).filter_map(|row| row.6).collect();
@@ -575,7 +649,7 @@ async fn page_posts(s: &AppState, thread: Uuid, after: Option<i64>, before: Opti
             let author = author_on(row.5, row.6, &authors);
             let images = pictures.get(&row.7).map(Vec::as_slice).unwrap_or(&[]);
             let reply = row.8.and_then(|id| targets.get(&id).map(|target| reply_json(id, target, &authors)));
-            post_json(row.0, &row.1, &row.2, images, voices.get(&row.7), row.8, reply.as_ref(), row.3, row.4, author.as_ref())
+            post_json(row.0, &row.1, &row.2, images, voices.get(&row.7), files.get(&row.7), row.8, reply.as_ref(), row.3, row.4, author.as_ref())
         })
         .collect();
     Ok((posts, has_before, has_after))
@@ -658,6 +732,40 @@ struct HeldAudio {
     peaks: Option<Vec<i16>>,
 }
 
+pub(crate) struct HeldFile {
+    pub(crate) id: Uuid,
+    pub(crate) kind: String,
+    pub(crate) mime: String,
+    pub(crate) name: String,
+    pub(crate) bytes: i32,
+    pub(crate) pages: Option<i32>,
+    pub(crate) video_id: Option<Uuid>,
+    pub(crate) poster: Option<Uuid>,
+    pub(crate) width: Option<i32>,
+    pub(crate) height: Option<i32>,
+    pub(crate) duration_ms: Option<i32>,
+}
+
+const FILE_COLS: &str = "f.id, f.kind, f.mime, f.name, f.bytes, f.pages, f.video_id, f.poster, f.width, f.height, f.duration_ms";
+
+impl FromRow<'_, PgRow> for HeldFile {
+    fn from_row(row: &PgRow) -> Result<Self, sqlx::Error> {
+        Ok(HeldFile {
+            id: row.try_get("id")?,
+            kind: row.try_get("kind")?,
+            mime: row.try_get("mime")?,
+            name: row.try_get("name")?,
+            bytes: row.try_get("bytes")?,
+            pages: row.try_get("pages")?,
+            video_id: row.try_get("video_id")?,
+            poster: row.try_get("poster")?,
+            width: row.try_get("width")?,
+            height: row.try_get("height")?,
+            duration_ms: row.try_get("duration_ms")?,
+        })
+    }
+}
+
 fn aspect_of(w: i32, h: i32) -> Option<f64> {
     if w <= 0 || h <= 0 {
         return None;
@@ -689,11 +797,36 @@ fn audio_json(audio: &HeldAudio) -> Value {
     out
 }
 
-fn post_json(id: i64, anon: &str, text: &str, images: &[HeldImage], audio: Option<&HeldAudio>, reply_to: Option<i64>, reply: Option<&Value>, at: DateTime<Utc>, op: bool, author: Option<&Value>) -> Value {
+pub(crate) fn file_json(file: &HeldFile) -> Value {
+    let src = match file.video_id {
+        Some(video) => format!("/api/chat-videos/{video}"),
+        None => format!("/api/board-files/{}", file.id),
+    };
+    let mut out = json!({ "id": file.id, "kind": file.kind, "mime": file.mime, "name": file.name, "size": file.bytes, "src": src });
+    if let Some(pages) = file.pages {
+        out["pages"] = json!(pages);
+    }
+    if let Some(poster) = file.poster {
+        out["poster"] = json!(format!("/api/chat-images/{poster}"));
+    }
+    if let Some(w) = file.width {
+        out["w"] = json!(w);
+    }
+    if let Some(h) = file.height {
+        out["h"] = json!(h);
+    }
+    if let Some(ms) = file.duration_ms {
+        out["durationMs"] = json!(ms);
+    }
+    out
+}
+
+fn post_json(id: i64, anon: &str, text: &str, images: &[HeldImage], audio: Option<&HeldAudio>, file: Option<&HeldFile>, reply_to: Option<i64>, reply: Option<&Value>, at: DateTime<Utc>, op: bool, author: Option<&Value>) -> Value {
     let mut post = json!({
         "id": id, "anon": anon, "text": text, "at": ms(at), "op": op,
         "images": images.iter().map(|image| image_json(image.id, image.w, image.h)).collect::<Vec<_>>(),
         "audio": audio.map(audio_json),
+        "file": file.map(file_json),
         "replyTo": reply_to,
         "reply": reply,
     });
@@ -781,6 +914,15 @@ async fn voices_of(db: &sqlx::PgPool, posts: &[Uuid]) -> Result<HashMap<Uuid, He
     Ok(rows.into_iter().map(|(post, id, duration_ms, peaks)| (post, HeldAudio { id, duration_ms, peaks })).collect())
 }
 
+async fn files_of(db: &sqlx::PgPool, posts: &[Uuid]) -> Result<HashMap<Uuid, HeldFile>, ApiError> {
+    let rows = sqlx::query(&format!("SELECT f.post_id, {FILE_COLS} FROM board_post_files f WHERE f.post_id = ANY($1)")).bind(posts).fetch_all(db).await?;
+    let mut out = HashMap::new();
+    for row in rows {
+        out.insert(row.try_get("post_id")?, HeldFile::from_row(&row)?);
+    }
+    Ok(out)
+}
+
 async fn links_of(s: &AppState, ids: &[Uuid]) -> Result<(HashMap<Uuid, Vec<Value>>, HashMap<Uuid, Vec<Value>>), ApiError> {
     let rows: Vec<(Uuid, Uuid, String, String, String, String, String, String)> = sqlx::query_as(
         "SELECT c.from_id, c.to_id, fb.slug, ft.slug, ft.subject, tb.slug, tt.slug, tt.subject
@@ -813,6 +955,7 @@ struct WriteBody {
     #[serde(default)]
     image_ids: Vec<String>,
     audio_id: Option<String>,
+    file_id: Option<String>,
     reply_to: Option<i64>,
     #[serde(default)]
     as_account: bool,
@@ -826,7 +969,7 @@ async fn open_thread(State(s): State<AppState>, headers: HeaderMap, Path(slug): 
     let show = shown_account(body.as_account, me.is_some()).map_err(|status| coded(status, "log in", "login_required"))?;
     let ip = auth::client_ip(&headers);
     if me.is_none() {
-        gate_out(&s, &headers, &ip, body.turnstile_token.as_deref()).await?;
+        gate_out(&s, &headers, &ip, turnstile_token(body.turnstile_token.as_deref(), &headers)).await?;
     }
     let poster = poster_from(&headers, me.as_ref(), true)?.ok_or_else(|| coded(StatusCode::SERVICE_UNAVAILABLE, "boards keys missing", "boards_unconfigured"))?;
     let subject = body.subject.unwrap_or_default();
@@ -839,9 +982,10 @@ async fn open_thread(State(s): State<AppState>, headers: HeaderMap, Path(slug): 
         return Err(coded(StatusCode::BAD_REQUEST, "image required", "image_required"));
     }
     let audio = chosen_audio(body.audio_id)?;
+    let file = chosen_file(body.file_id)?;
     let text = body.text.unwrap_or_default();
     let board = load_board(&s, &slug, false).await?;
-    text_ok(&text, board.1.9, true)?;
+    text_ok(&text, board.1.post_max, true)?;
     if board_flag(&s, board.0, "site_mods_only").await? && !crate::debug::is_admin(&s, &headers).await? {
         return Err(coded(StatusCode::FORBIDDEN, "mods only", "mods_only"));
     }
@@ -863,7 +1007,12 @@ async fn open_thread(State(s): State<AppState>, headers: HeaderMap, Path(slug): 
     let (bump_limit, auto_archive): (i32, bool) = sqlx::query_as("SELECT bump_limit, auto_archive FROM boards WHERE id = $1").bind(board.0).fetch_one(&mut *tx).await?;
     let (thread_id, thread_slug) = insert_thread(&mut tx, board.0, subject, poster.account, &poster.hash, bump_limit, auto_archive, &excerpt_of(&text), held[0].id, held.len() as i32).await?;
     let anon = ensure_anon(&mut tx, thread_id, &poster.hash).await?;
-    let public_id = save_post(&mut tx, thread_id, poster.account, &poster.hash, &anon, true, &text, &net, show, &held, voice.as_ref(), None).await?.public_id;
+    let saved = save_post(&mut tx, thread_id, poster.account, &poster.hash, &anon, true, &text, &net, show, &held, voice.as_ref(), None).await?;
+    let public_id = saved.public_id;
+    let attached = match file {
+        Some(id) => Some(claim_file(&mut tx, id, saved.id, &slug, &poster.hash).await?),
+        None => None,
+    };
     sqlx::query("UPDATE board_threads SET last_public_id = $2 WHERE id = $1").bind(thread_id).bind(public_id).execute(&mut *tx).await?;
     if let Some(continues) = body.continues.as_deref() {
         link_parent(&mut tx, &slug, continues, thread_id).await?;
@@ -871,10 +1020,10 @@ async fn open_thread(State(s): State<AppState>, headers: HeaderMap, Path(slug): 
     prune(&mut tx, board.0).await?;
     tx.commit().await?;
     let author = author_now(&s.db, show, poster.account).await;
-    let post = post_json(public_id, &anon, &text, &held, voice.as_ref(), None, None, Utc::now(), true, author.as_ref());
+    let post = post_json(public_id, &anon, &text, &held, voice.as_ref(), attached.as_ref(), None, None, Utc::now(), true, author.as_ref());
     let made = json!({ "thread": { "slug": thread_slug, "subject": subject, "posts": [post.clone()] }, "post": post.clone() });
     idem_store(&s, &poster.hash, "thread", idem.as_deref(), &made).await;
-    publish(&s, "board_feed", &slug, &thread_slug, feed_event(public_id, &slug, &thread_slug, subject, "thread", &text, &held, voice.as_ref(), None, None, false, false, author.as_ref())).await;
+    publish(&s, "board_feed", &slug, &thread_slug, feed_event(public_id, &slug, &thread_slug, subject, "thread", &text, &held, voice.as_ref(), attached.as_ref(), None, None, false, false, author.as_ref())).await;
     publish(&s, "board_post", &slug, &thread_slug, json!({ "board": slug, "slug": thread_slug, "post": post, "closed": false, "sunk": false })).await;
     Ok(private_json(StatusCode::CREATED, made, poster.set_cookie))
 }
@@ -884,7 +1033,7 @@ async fn reply(State(s): State<AppState>, headers: HeaderMap, Path((slug, thread
     let show = shown_account(body.as_account, me.is_some()).map_err(|status| coded(status, "log in", "login_required"))?;
     let ip = auth::client_ip(&headers);
     if me.is_none() {
-        gate_out(&s, &headers, &ip, body.turnstile_token.as_deref()).await?;
+        gate_out(&s, &headers, &ip, turnstile_token(body.turnstile_token.as_deref(), &headers)).await?;
     }
     let poster = poster_from(&headers, me.as_ref(), true)?.ok_or_else(|| coded(StatusCode::SERVICE_UNAVAILABLE, "boards keys missing", "boards_unconfigured"))?;
     let found = find_thread(&s, &slug, &thread).await?;
@@ -894,6 +1043,7 @@ async fn reply(State(s): State<AppState>, headers: HeaderMap, Path((slug, thread
     let text = body.text.unwrap_or_default();
     let images = chosen_images(body.image_id, body.image_ids)?;
     let audio = chosen_audio(body.audio_id)?;
+    let file = chosen_file(body.file_id)?;
     let reply_to = match body.reply_to {
         Some(id) if id > 0 => {
             let hit: Option<i64> = sqlx::query_scalar("SELECT public_id FROM board_posts WHERE thread_id = $1 AND public_id = $2").bind(found.id).bind(id).fetch_optional(&s.db).await?;
@@ -902,7 +1052,7 @@ async fn reply(State(s): State<AppState>, headers: HeaderMap, Path((slug, thread
         Some(_) => return Err(coded(StatusCode::BAD_REQUEST, "no such post", "reply_missing")),
         None => None,
     };
-    text_ok(&text, found.post_max, !images.is_empty() || audio.is_some())?;
+    text_ok(&text, found.post_max, !images.is_empty() || audio.is_some() || file.is_some())?;
     let idem = idem_header(&headers)?;
     if let Some(hit) = idem_hit(&s, &poster.hash, "reply", idem.as_deref()).await? {
         return Ok(private_json(StatusCode::CREATED, hit, poster.set_cookie));
@@ -931,7 +1081,12 @@ async fn reply(State(s): State<AppState>, headers: HeaderMap, Path((slug, thread
             return Err(coded(StatusCode::BAD_REQUEST, "no such post", "reply_missing"));
         }
     }
-    let public_id = save_post(&mut tx, found.id, poster.account, &poster.hash, &anon, false, &text, &net, show, &held, voice.as_ref(), reply_to).await?.public_id;
+    let saved = save_post(&mut tx, found.id, poster.account, &poster.hash, &anon, false, &text, &net, show, &held, voice.as_ref(), reply_to).await?;
+    let public_id = saved.public_id;
+    let attached = match file {
+        Some(id) => Some(claim_file(&mut tx, id, saved.id, &slug, &poster.hash).await?),
+        None => None,
+    };
     let bumped: (bool, bool) = sqlx::query_as(
         "UPDATE board_threads SET
             reply_count = reply_count + 1,
@@ -953,10 +1108,10 @@ async fn reply(State(s): State<AppState>, headers: HeaderMap, Path((slug, thread
     tx.commit().await?;
     let author = author_now(&s.db, show, poster.account).await;
     let reply = reply_of(&s.db, reply_to).await?;
-    let post = post_json(public_id, &anon, &text, &held, voice.as_ref(), reply_to, reply.as_ref(), Utc::now(), false, author.as_ref());
+    let post = post_json(public_id, &anon, &text, &held, voice.as_ref(), attached.as_ref(), reply_to, reply.as_ref(), Utc::now(), false, author.as_ref());
     let made = json!({ "post": post.clone(), "closed": bumped.0, "sunk": bumped.1 });
     idem_store(&s, &poster.hash, "reply", idem.as_deref(), &made).await;
-    publish(&s, "board_feed", &slug, &thread, feed_event(public_id, &slug, &thread, &found.subject, "reply", &text, &held, voice.as_ref(), reply_to, reply.as_ref(), bumped.0, bumped.1, author.as_ref())).await;
+    publish(&s, "board_feed", &slug, &thread, feed_event(public_id, &slug, &thread, &found.subject, "reply", &text, &held, voice.as_ref(), attached.as_ref(), reply_to, reply.as_ref(), bumped.0, bumped.1, author.as_ref())).await;
     publish(&s, "board_post", &slug, &thread, json!({ "board": slug, "slug": thread, "post": post, "closed": bumped.0, "sunk": bumped.1 })).await;
     if bumped.0 || bumped.1 {
         publish(&s, "board_thread_state", &slug, &thread, json!({ "board": slug, "slug": thread, "archived": bumped.0, "closed": bumped.0, "sunk": bumped.1, "sticky": found.sticky })).await;
@@ -964,12 +1119,13 @@ async fn reply(State(s): State<AppState>, headers: HeaderMap, Path((slug, thread
     Ok(private_json(StatusCode::CREATED, made, poster.set_cookie))
 }
 
-fn feed_event(id: i64, board: &str, slug: &str, subject: &str, kind: &str, text: &str, images: &[HeldImage], audio: Option<&HeldAudio>, reply_to: Option<i64>, reply: Option<&Value>, closed: bool, sunk: bool, author: Option<&Value>) -> Value {
+fn feed_event(id: i64, board: &str, slug: &str, subject: &str, kind: &str, text: &str, images: &[HeldImage], audio: Option<&HeldAudio>, file: Option<&HeldFile>, reply_to: Option<i64>, reply: Option<&Value>, closed: bool, sunk: bool, author: Option<&Value>) -> Value {
     let text: String = text.chars().take(280).collect();
     let mut event = json!({
         "postId": id, "board": board, "slug": slug, "subject": subject, "kind": kind, "text": text,
         "images": images.iter().map(|image| image_json(image.id, image.w, image.h)).collect::<Vec<_>>(),
         "audio": audio.map(audio_json),
+        "file": file.map(file_json),
         "replyTo": reply_to,
         "reply": reply,
         "at": Utc::now().timestamp_millis(), "closed": closed, "sunk": sunk,
@@ -1049,7 +1205,52 @@ async fn claim_audio(tx: &mut Transaction<'_, Postgres>, id: Uuid, room: &str, h
     Ok(HeldAudio { id, duration_ms, peaks })
 }
 
+async fn claim_file(tx: &mut Transaction<'_, Postgres>, id: Uuid, post: Uuid, room: &str, hash: &[u8]) -> Result<HeldFile, ApiError> {
+    let row = sqlx::query(&format!("SELECT {FILE_COLS}, f.posted_at, f.claim_poster_hash, f.claim_expires_at FROM board_post_files f WHERE f.id = $1 FOR UPDATE"))
+        .bind(id)
+        .fetch_optional(&mut **tx)
+        .await?;
+    let Some(row) = row else { return Err(coded(StatusCode::NOT_FOUND, "no such file", "file_missing")) };
+    let posted: Option<DateTime<Utc>> = row.try_get("posted_at")?;
+    let claim: Option<Vec<u8>> = row.try_get("claim_poster_hash")?;
+    let exp: Option<DateTime<Utc>> = row.try_get("claim_expires_at")?;
+    if claim.as_deref() != Some(hash) {
+        return Err(coded(StatusCode::FORBIDDEN, "not your file", "file_not_yours"));
+    }
+    if posted.is_some() || exp.is_none_or(|t| t <= Utc::now()) {
+        return Err(coded(StatusCode::CONFLICT, "file already used", "file_used"));
+    }
+    let file = HeldFile::from_row(&row)?;
+    let n = sqlx::query(
+        "UPDATE board_post_files SET post_id = $2, posted_at = now()
+         WHERE id = $1 AND posted_at IS NULL AND post_id IS NULL AND claim_poster_hash = $3 AND claim_expires_at > now()",
+    )
+    .bind(id)
+    .bind(post)
+    .bind(hash)
+    .execute(&mut **tx)
+    .await?
+    .rows_affected();
+    if n != 1 {
+        return Err(coded(StatusCode::CONFLICT, "file already used", "file_used"));
+    }
+    if let Some(video) = file.video_id {
+        sqlx::query("UPDATE chat_videos SET posted_kind = 'stream', posted_room = $2, posted_at = now() WHERE id = $1 AND posted_kind IS NULL")
+            .bind(video)
+            .bind(room)
+            .execute(&mut **tx)
+            .await?;
+        sqlx::query("UPDATE chat_images SET posted_kind = 'stream', posted_room = $2, posted_at = now() WHERE id = $1 AND posted_kind IS NULL")
+            .bind(file.poster)
+            .bind(room)
+            .execute(&mut **tx)
+            .await?;
+    }
+    Ok(file)
+}
+
 struct SavedPost {
+    id: Uuid,
     public_id: i64,
 }
 
@@ -1079,7 +1280,7 @@ async fn save_post(tx: &mut Transaction<'_, Postgres>, thread: Uuid, author: Opt
             .execute(&mut **tx)
             .await?;
     }
-    Ok(SavedPost { public_id: row.1 })
+    Ok(SavedPost { id: row.0, public_id: row.1 })
 }
 
 fn chosen_images(one: Option<String>, many: Vec<String>) -> Result<Vec<Uuid>, ApiError> {
@@ -1095,6 +1296,11 @@ fn chosen_images(one: Option<String>, many: Vec<String>) -> Result<Vec<Uuid>, Ap
         }
     }
     Ok(out)
+}
+
+fn chosen_file(raw: Option<String>) -> Result<Option<Uuid>, ApiError> {
+    let Some(raw) = raw.map(|raw| raw.trim().to_owned()).filter(|raw| !raw.is_empty()) else { return Ok(None) };
+    Uuid::parse_str(&raw).map(Some).map_err(|_| coded(StatusCode::BAD_REQUEST, "bad file", "bad_file"))
 }
 
 fn chosen_audio(raw: Option<String>) -> Result<Option<Uuid>, ApiError> {
@@ -1269,9 +1475,8 @@ async fn publish(s: &AppState, kind: &str, board: &str, slug: &str, data: Value)
 async fn upload_image(State(s): State<AppState>, headers: HeaderMap, Me(me): Me, req: Request) -> Result<Response, ApiError> {
     on(&s)?;
     let ip = auth::client_ip(&headers);
-    let token = headers.get("x-turnstile-token").and_then(|v| v.to_str().ok()).map(str::to_owned);
     if me.is_none() {
-        gate_out(&s, &headers, &ip, token.as_deref()).await?;
+        gate_out(&s, &headers, &ip, turnstile_header(&headers)).await?;
     }
     let poster = poster_from(&headers, me.as_ref(), true)?.ok_or_else(|| coded(StatusCode::SERVICE_UNAVAILABLE, "boards keys missing", "boards_unconfigured"))?;
     let body: Result<Bytes, BytesRejection> = Bytes::from_request(req, &s).await;
@@ -1295,11 +1500,7 @@ async fn upload_image(State(s): State<AppState>, headers: HeaderMap, Me(me): Me,
     if passed.nsfw || passed.graphic || (moderate::enabled() && !passed.checked) {
         return Err(coded(StatusCode::UNPROCESSABLE_ENTITY, "image was refused", "image_refused"));
     }
-    let mut raw = [0u8; 16];
-    OsRng.fill_bytes(&mut raw);
-    raw[6] = (raw[6] & 0x0f) | 0x40;
-    raw[8] = (raw[8] & 0x3f) | 0x80;
-    let id = Uuid::from_bytes(raw);
+    let id = fresh_id();
     let key = chat_images::key_of(id, pictures::WEBP);
     s3::put(&s.s3, &key, &stored.bytes, pictures::WEBP).await.map_err(|_| ApiError::new(StatusCode::BAD_GATEWAY, "could not save the picture"))?;
     let size = pictures::dimensions(&stored.bytes);
@@ -1338,9 +1539,8 @@ async fn upload_audio(State(s): State<AppState>, headers: HeaderMap, Me(me): Me,
     on(&s)?;
     let peaks = chat_audio::peaks_of(req.uri().query()).map_err(|_| coded(StatusCode::BAD_REQUEST, "bad waveform", "bad_peaks"))?;
     let ip = auth::client_ip(&headers);
-    let token = headers.get("x-turnstile-token").and_then(|v| v.to_str().ok()).map(str::to_owned);
     if me.is_none() {
-        gate_out(&s, &headers, &ip, token.as_deref()).await?;
+        gate_out(&s, &headers, &ip, turnstile_header(&headers)).await?;
     }
     let poster = poster_from(&headers, me.as_ref(), true)?.ok_or_else(|| coded(StatusCode::SERVICE_UNAVAILABLE, "boards keys missing", "boards_unconfigured"))?;
     let body: Result<Bytes, BytesRejection> = Bytes::from_request(req, &s).await;
@@ -1353,11 +1553,7 @@ async fn upload_audio(State(s): State<AppState>, headers: HeaderMap, Me(me): Me,
     auth::limit(&s, &format!("rl:board:audio:who:{}", hex_of(&poster.hash)), 600, 10, "slow down").await?;
     auth::limit(&s, &format!("rl:board:audio:ip:{ip}"), 600, 10, "slow down").await?;
     let ready = chat_audio::ingest(&s, "board", None, body).await?;
-    let mut raw = [0u8; 16];
-    OsRng.fill_bytes(&mut raw);
-    raw[6] = (raw[6] & 0x0f) | 0x40;
-    raw[8] = (raw[8] & 0x3f) | 0x80;
-    let id = Uuid::from_bytes(raw);
+    let id = fresh_id();
     let key = chat_audio::key_of(id, ready.mime);
     s3::put(&s.s3, &key, &ready.audio, ready.mime).await.map_err(|_| ApiError::new(StatusCode::BAD_GATEWAY, "could not save the voice message"))?;
     let net = crate::guests::net_hash(&s.db, &ip).await?;
@@ -1411,6 +1607,7 @@ async fn feed(State(s): State<AppState>, Query(q): Query<ListQuery>) -> Result<R
     let post_ids: Vec<Uuid> = rows.iter().map(|row| row.13).collect();
     let pictures = pictures_of(&s.db, &post_ids).await?;
     let voices = voices_of(&s.db, &post_ids).await?;
+    let files = files_of(&s.db, &post_ids).await?;
     let reply_ids: Vec<i64> = rows.iter().filter_map(|row| row.14).collect();
     let targets = reply_targets(&s.db, &reply_ids).await?;
     let mut ids: Vec<Uuid> = rows.iter().filter(|row| row.11).filter_map(|row| row.12).collect();
@@ -1427,6 +1624,7 @@ async fn feed(State(s): State<AppState>, Query(q): Query<ListQuery>) -> Result<R
             "kind": if row.5 { "thread" } else { "reply" }, "text": text,
             "images": images.iter().map(|image| image_json(image.id, image.w, image.h)).collect::<Vec<_>>(),
             "audio": voices.get(&row.13).map(audio_json),
+            "file": files.get(&row.13).map(file_json),
             "replyTo": row.14, "reply": reply,
             "at": ms(row.6), "closed": row.7, "sunk": row.8,
         });
@@ -1868,13 +2066,26 @@ async fn delete_post(State(s): State<AppState>, headers: HeaderMap, Path((slug, 
         Some(id) => sqlx::query_scalar("SELECT mime FROM chat_audio WHERE id = $1").bind(id).fetch_optional(&s.db).await?,
         None => None,
     };
+    let file: Option<(Uuid, Option<String>, Option<Uuid>, Option<Uuid>)> =
+        sqlx::query_as("SELECT id, s3_key, video_id, poster FROM board_post_files WHERE post_id = $1").bind(post).fetch_optional(&s.db).await?;
+    let file_id = file.as_ref().map(|f| f.0);
+    let file_key = file.as_ref().and_then(|f| f.1.clone());
+    let video: Option<(Uuid, String)> = match file.as_ref().and_then(|f| f.2) {
+        Some(id) => sqlx::query_scalar("SELECT mime FROM chat_videos WHERE id = $1").bind(id).fetch_optional(&s.db).await?.map(|mime| (id, mime)),
+        None => None,
+    };
+    let poster: Option<(Uuid, String)> = match file.as_ref().and_then(|f| f.3) {
+        Some(id) => sqlx::query_scalar("SELECT mime FROM chat_images WHERE id = $1").bind(id).fetch_optional(&s.db).await?.map(|mime| (id, mime)),
+        None => None,
+    };
     let image_ids: Vec<Uuid> = images.iter().map(|(id, _)| *id).collect();
     let mut tx = s.db.begin().await?;
-    sqlx::query("INSERT INTO board_post_removals (public_id, thread_id, image_id, audio_id, actor) VALUES ($1, $2, $3, $4, $5)")
+    sqlx::query("INSERT INTO board_post_removals (public_id, thread_id, image_id, audio_id, file_id, actor) VALUES ($1, $2, $3, $4, $5, $6)")
         .bind(post_id)
         .bind(found.id)
         .bind(image_ids.first().copied())
         .bind(audio)
+        .bind(file_id)
         .bind(&actor)
         .execute(&mut *tx)
         .await?;
@@ -1884,6 +2095,9 @@ async fn delete_post(State(s): State<AppState>, headers: HeaderMap, Path((slug, 
         .execute(&mut *tx)
         .await?;
     sqlx::query("DELETE FROM board_post_images WHERE post_id = $1").bind(post).execute(&mut *tx).await?;
+    if let Some(id) = file_id {
+        sqlx::query("DELETE FROM board_post_files WHERE id = $1").bind(id).execute(&mut *tx).await?;
+    }
     sqlx::query("DELETE FROM board_posts WHERE public_id = $1").bind(post_id).execute(&mut *tx).await?;
     if !image_ids.is_empty() {
         sqlx::query("DELETE FROM chat_images WHERE id = ANY($1)").bind(&image_ids).execute(&mut *tx).await?;
@@ -1891,7 +2105,30 @@ async fn delete_post(State(s): State<AppState>, headers: HeaderMap, Path((slug, 
     if let Some(audio) = audio {
         sqlx::query("DELETE FROM chat_audio WHERE id = $1").bind(audio).execute(&mut *tx).await?;
     }
+    if let Some((id, _)) = &video {
+        sqlx::query("DELETE FROM chat_videos WHERE id = $1").bind(id).execute(&mut *tx).await?;
+    }
+    if let Some((id, _)) = &poster {
+        sqlx::query("DELETE FROM chat_images WHERE id = $1").bind(id).execute(&mut *tx).await?;
+    }
     tx.commit().await?;
+    if let Some(id) = file_id {
+        media::remember_removed_by(&s.db, Kind::File, id, None).await?;
+        if let Some(key) = &file_key {
+            let _ = s3::delete(&s.s3, key).await;
+        }
+        media::purge(Kind::File, id);
+    }
+    if let Some((id, mime)) = &video {
+        media::remember_removed_by(&s.db, Kind::Video, *id, None).await?;
+        let _ = s3::delete(&s.s3, &chat_videos::key_of(*id, mime)).await;
+        media::purge(Kind::Video, *id);
+    }
+    if let Some((id, mime)) = &poster {
+        media::remember_removed_by(&s.db, Kind::Image, *id, None).await?;
+        let _ = s3::delete(&s.s3, &chat_images::key_of(*id, mime)).await;
+        media::purge(Kind::Image, *id);
+    }
     for (image, mime) in &images {
         let _ = s3::delete(&s.s3, &chat_images::key_of(*image, mime)).await;
         media::purge(Kind::Image, *image);
@@ -2001,8 +2238,7 @@ fn slug_ok(slug: &str) -> Result<(), ApiError> {
 
 async fn admin_boards(State(s): State<AppState>, headers: HeaderMap) -> Result<Response, ApiError> {
     let _actor = actor(&s, &headers).await?;
-    let rows: Vec<(String, String, String, String, String, String, i16, i32, i32, i32, bool, bool, bool, i32, i64)> =
-        sqlx::query_as(&format!("SELECT {BOARD_COLS} FROM boards b ORDER BY b.position, b.slug")).fetch_all(&s.db).await?;
+    let rows: Vec<BoardRow> = sqlx::query_as(&format!("SELECT {BOARD_COLS} FROM boards b ORDER BY b.position, b.slug")).fetch_all(&s.db).await?;
     Ok(private_json(StatusCode::OK, json!({ "boards": rows.iter().map(board_json).collect::<Vec<_>>() }), None))
 }
 
@@ -2486,7 +2722,7 @@ mod tests {
         let images = [HeldImage { id: Uuid::nil(), w: 320, h: 180 }];
         let audio = HeldAudio { id: Uuid::nil(), duration_ms: 1500, peaks: Some(vec![10, 40]) };
         let reply = json!({ "id": 9, "anon": "abcdabcdabcdabcd", "text": "earlier", "images": 1, "audio": false });
-        let post = post_json(1, "a4e91c20b7d3e1f0", "hi", &images, Some(&audio), Some(9), Some(&reply), Utc::now(), false, None);
+        let post = post_json(1, "a4e91c20b7d3e1f0", "hi", &images, Some(&audio), None, Some(9), Some(&reply), Utc::now(), false, None);
         assert!(post["images"][0].get("w").is_none());
         assert!(post["images"][0].get("h").is_none());
         let aspect = post["images"][0]["aspect"].as_f64().unwrap();
@@ -2505,6 +2741,117 @@ mod tests {
         assert!(text_ok("", 100, false).is_err());
     }
 
+    fn board(threads: i32, posts: i64, images: i64, archived: i64) -> BoardRow {
+        BoardRow {
+            slug: "tech".into(),
+            title: "Tech".into(),
+            description: String::new(),
+            belong: String::new(),
+            dont: String::new(),
+            note: String::new(),
+            hue: 200,
+            slots: 150,
+            bump_limit: 300,
+            post_max: 2000,
+            strict_sfw: false,
+            auto_archive: true,
+            site_mods_only: false,
+            threads,
+            posts,
+            images,
+            archived,
+        }
+    }
+
+    #[test]
+    fn site_totals_add_up_every_board() {
+        let boards = [board(3, 40, 12, 7), board(0, 0, 0, 2), board(5, 9, 5, 0)];
+        assert_eq!(site_totals(&boards), json!({ "threads": 8, "posts": 49, "images": 17, "archived": 9 }));
+        assert_eq!(site_totals(&[]), json!({ "threads": 0, "posts": 0, "images": 0, "archived": 0 }));
+        let one = board_json(&boards[0]);
+        assert_eq!((one["threads"].clone(), one["posts"].clone(), one["images"].clone(), one["archived"].clone()), (json!(3), json!(40), json!(12), json!(7)));
+    }
+
+    #[test]
+    fn posts_and_images_count_live_threads_and_archived_counts_the_rest() {
+        let live = "WHERE t.board_id = b.id AND t.archived_at IS NULL";
+        let gone = "WHERE t.board_id = b.id AND t.archived_at IS NOT NULL";
+        assert!(BOARD_COLS.contains(&format!("(SELECT count(*) + COALESCE(sum(t.reply_count), 0) FROM board_threads t {live})")));
+        assert!(BOARD_COLS.contains(&format!("(SELECT COALESCE(sum(t.image_count), 0) FROM board_threads t {live})")));
+        assert!(BOARD_COLS.contains(&format!("(SELECT count(*) FROM board_threads t {gone})")));
+        let posts = BOARD_COLS.find("sum(t.reply_count)").unwrap();
+        let images = BOARD_COLS.find("sum(t.image_count)").unwrap();
+        let archived = BOARD_COLS.find(gone).unwrap();
+        assert!(posts < images && images < archived, "the columns line up with BoardRow");
+    }
+
+    #[test]
+    fn a_file_is_one_uuid_or_nothing() {
+        let id = Uuid::from_u128(5);
+        assert_eq!(chosen_file(None).unwrap(), None);
+        assert_eq!(chosen_file(Some("  ".into())).unwrap(), None);
+        assert_eq!(chosen_file(Some(format!(" {id} "))).unwrap(), Some(id));
+        assert_eq!(chosen_file(Some("nope".into())).unwrap_err().status(), StatusCode::BAD_REQUEST);
+        assert!(text_ok("", 100, chosen_file(Some(id.to_string())).unwrap().is_some()).is_ok());
+    }
+
+    #[test]
+    fn a_file_says_what_it_is_and_where_it_lives() {
+        let id = Uuid::from_u128(1);
+        let pdf = HeldFile {
+            id,
+            kind: "pdf".into(),
+            mime: "application/pdf".into(),
+            name: "notes.pdf".into(),
+            bytes: 2048,
+            pages: Some(3),
+            video_id: None,
+            poster: None,
+            width: None,
+            height: None,
+            duration_ms: None,
+        };
+        assert_eq!(
+            file_json(&pdf),
+            json!({ "id": id, "kind": "pdf", "mime": "application/pdf", "name": "notes.pdf", "size": 2048, "src": format!("/api/board-files/{id}"), "pages": 3 })
+        );
+        let (video, poster) = (Uuid::from_u128(2), Uuid::from_u128(3));
+        let clip = HeldFile {
+            id,
+            kind: "video".into(),
+            mime: "video/mp4".into(),
+            name: "clip.mp4".into(),
+            bytes: 9000,
+            pages: None,
+            video_id: Some(video),
+            poster: Some(poster),
+            width: Some(640),
+            height: Some(360),
+            duration_ms: Some(90_000),
+        };
+        let out = file_json(&clip);
+        assert_eq!(out["src"], format!("/api/chat-videos/{video}"));
+        assert_eq!(out["poster"], format!("/api/chat-images/{poster}"));
+        assert_eq!((out["w"].clone(), out["h"].clone(), out["durationMs"].clone()), (json!(640), json!(360), json!(90_000)));
+        assert!(out.get("pages").is_none());
+        let post = post_json(1, "a4e91c20b7d3e1f0", "", &[], None, Some(&clip), None, None, Utc::now(), false, None);
+        assert_eq!(post["file"], out);
+        let event = feed_event(1, "tech", "t", "s", "reply", "", &[], None, Some(&pdf), None, None, false, false, None);
+        assert_eq!(event["file"]["pages"], 3);
+        assert!(post_json(1, "a4e91c20b7d3e1f0", "hi", &[], None, None, None, None, Utc::now(), false, None)["file"].is_null());
+    }
+
+    #[test]
+    fn the_turnstile_token_comes_from_the_body_then_the_header() {
+        let mut headers = HeaderMap::new();
+        assert_eq!(turnstile_token(None, &headers), None);
+        assert_eq!(turnstile_token(Some("body"), &headers), Some("body"));
+        headers.insert("x-turnstile-token", HeaderValue::from_static("header"));
+        assert_eq!(turnstile_token(None, &headers), Some("header"));
+        assert_eq!(turnstile_token(Some("body"), &headers), Some("body"));
+        assert_eq!(turnstile_header(&headers), Some("header"));
+    }
+
     #[test]
     fn anon_is_16_hex() {
         let key = b"0123456789abcdef";
@@ -2518,12 +2865,12 @@ mod tests {
 
     #[test]
     fn an_anon_post_never_exposes_an_author() {
-        let post = post_json(1, "a4e91c20b7d3e1f0", "hi", &[], None, None, None, Utc::now(), false, None);
+        let post = post_json(1, "a4e91c20b7d3e1f0", "hi", &[], None, None, None, None, Utc::now(), false, None);
         assert!(post.get("author").is_none());
         assert!(post.get("you").is_none());
         assert!(post["replyTo"].is_null());
         assert_eq!(post["anon"], "a4e91c20b7d3e1f0");
-        let event = feed_event(1, "tech", "linux-fan-curve-k3x9q2", "linux fan curve", "reply", "hi", &[], None, None, None, false, false, None);
+        let event = feed_event(1, "tech", "linux-fan-curve-k3x9q2", "linux fan curve", "reply", "hi", &[], None, None, None, None, false, false, None);
         assert!(event.get("author").is_none());
         assert!(event.get("you").is_none());
         assert!(event["replyTo"].is_null());
@@ -2558,7 +2905,7 @@ mod tests {
         assert_eq!(author["oauth_verified"], false);
         assert_eq!(author["badge"], serde_json::to_value(&badge).unwrap());
         assert_eq!(author["groups"], serde_json::to_value(vec![badge]).unwrap());
-        let post = post_json(2, "a4e91c20b7d3e1f0", "hi", &[], None, None, None, Utc::now(), false, Some(&author));
+        let post = post_json(2, "a4e91c20b7d3e1f0", "hi", &[], None, None, None, None, Utc::now(), false, Some(&author));
         assert_eq!(post["author"], author);
         assert!(post.get("you").is_none());
         let gone = tombstone_author();
