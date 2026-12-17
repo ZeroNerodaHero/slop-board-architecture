@@ -296,7 +296,7 @@ pub(crate) async fn remove_without_poster(s: &AppState, me: &crate::auth::Accoun
     media::remember_removed(&mut *tx, Kind::Video, id, Some(me.id)).await?;
     sqlx::query("DELETE FROM chat_videos WHERE id = $1").bind(id).execute(&mut *tx).await?;
     tx.commit().await?;
-    if posted == Some("stream") || file.is_some() {
+    if posted == Some("stream") {
         media::purge(Kind::Video, id);
     }
     if let Some(file) = file {

@@ -125,7 +125,6 @@ fn parse_pdfinfo_pages(stdout: &str) -> Option<i32> {
     stdout.lines().find_map(|line| line.strip_prefix("Pages:")).and_then(|n| n.trim().parse().ok())
 }
 
-#[derive(Debug, PartialEq)]
 enum PdfFault {
     Refused(&'static str),
     Unavailable(String),

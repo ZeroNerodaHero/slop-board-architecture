@@ -2064,6 +2064,7 @@ async fn delete_post(State(s): State<AppState>, headers: HeaderMap, Path((slug, 
     sqlx::query("DELETE FROM board_post_images WHERE post_id = $1").bind(post).execute(&mut *tx).await?;
     if let Some(id) = file_id {
         sqlx::query("DELETE FROM board_post_files WHERE id = $1").bind(id).execute(&mut *tx).await?;
+        media::remember_removed(&mut *tx, Kind::File, id, None).await?;
     }
     sqlx::query("DELETE FROM board_posts WHERE public_id = $1").bind(post_id).execute(&mut *tx).await?;
     if !image_ids.is_empty() {
@@ -2079,9 +2080,6 @@ async fn delete_post(State(s): State<AppState>, headers: HeaderMap, Path((slug, 
     if let Some((id, _)) = &poster {
         sqlx::query("DELETE FROM chat_images WHERE id = $1").bind(id).execute(&mut *tx).await?;
         media::remember_removed(&mut *tx, Kind::Image, *id, None).await?;
-    }
-    if let Some(id) = file_id {
-        media::remember_removed(&mut *tx, Kind::File, id, None).await?;
     }
     tx.commit().await?;
     if let Some(id) = file_id {
