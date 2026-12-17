@@ -108,7 +108,7 @@ outage: 503, and the upload is refused.
 | kind (`uploads.kind`) | where it is put | `sexual` | `violence/graphic` | `violence`, `self-harm*` |
 | --- | --- | --- | --- | --- |
 | `avatar` | profile.rs `put_avatar` | block | block | log |
-| `about_file` (pictures only) | about_page.rs `put_file` | block | block | log |
+| `about_file` (pictures only) | about_files.rs `put_file` | block | block | log |
 | `group_icon`, `group_banner` | group_mod.rs `write_picture` | block | block | log |
 | `emote` | emotes.rs `screen` | block | block | log |
 | `chat_image`, `video_poster` in a **group channel**, adult content off (the default) | chat.rs `accept` | block | log, blurred | log |

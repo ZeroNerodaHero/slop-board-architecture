@@ -60,7 +60,7 @@ it before hunting. The short version of where the meat is:
   `format!`-into-SQL sites (`group_mod.rs`, `notify.rs`, `history.rs`) interpolate *hardcoded
   constants*; user values are bound params. The rule to apply, not a bug to report: an
   interpolated identifier is a vuln **only if its value can come from a request**. Trace it.
-- **Frontend / XSS** (`frontend/src/infra/about.ts`, `About.tsx`, `api/src/about_page.rs`) — the
+- **Frontend / XSS** (`frontend/src/infra/about.ts`, `About.tsx`, `api/src/about_files.rs`) — the
   hand-rolled html fragment sanitizer (`sanitizeHtml` in the page, `sanitize_html` in the api) and
   `linkHref` are the juiciest client target. The about editor writes `innerHTML` from cleaned
   html; attack the gaps between the api's cleaning, the browser's parser and what renders.

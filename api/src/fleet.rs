@@ -163,7 +163,7 @@ pub(crate) fn read_probe(status: u16, body: &str) -> Probe {
     let field = |k: &str| v.as_ref().and_then(|v| v.get(k));
     let not_false = |k: &str| field(k).and_then(Value::as_bool) != Some(false);
     let build = field("build").and_then(Value::as_str).filter(|b| !b.is_empty() && b.len() <= 64).map(str::to_owned);
-    Probe { ok: (200..300).contains(&status) && not_false("ok") && not_false("pages"), build }
+    Probe { ok: (200..300).contains(&status) && field("ok").and_then(Value::as_bool) == Some(true) && not_false("pages"), build }
 }
 
 pub(crate) fn stale_builds(info: &NodeInfo, hub_build: &str) -> BTreeMap<String, String> {
@@ -435,7 +435,6 @@ pub(crate) fn allowed(node: &Node, services: &[String]) -> Result<BTreeSet<Strin
 pub(crate) struct Config {
     pub(crate) dir: PathBuf,
     data: PathBuf,
-    legacy: Option<PathBuf>,
     port: u16,
     caddy: Option<String>,
     scale_realtime: bool,
@@ -539,36 +538,6 @@ pub(crate) fn write_state(data: &Path, body: &[u8]) -> std::io::Result<()> {
     f.sync_all()?;
     drop(f);
     std::fs::rename(&tmp, data.join(STATE_FILE))
-}
-
-pub(crate) fn adopt(legacy: &Path, data: &Path) {
-    if legacy == data || !legacy.is_dir() {
-        return;
-    }
-    let from = legacy.join(STATE_FILE);
-    let to = data.join(STATE_FILE);
-    if !to.exists() && from.is_file() {
-        match std::fs::copy(&from, &to) {
-            Ok(_) => log::info!("fleet: took {} over from {}", STATE_FILE, legacy.display()),
-            Err(e) => log::error!("fleet: can't copy {} to {}: {e}", from.display(), to.display()),
-        }
-    }
-    let Ok(entries) = std::fs::read_dir(legacy.join("totp")) else { return };
-    let dir = data.join("totp");
-    for e in entries.flatten() {
-        let dest = dir.join(e.file_name());
-        if dest.exists() || !e.path().is_file() {
-            continue;
-        }
-        let copied = std::fs::create_dir_all(&dir).and_then(|_| std::fs::copy(e.path(), &dest)).and_then(|_| {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o600))
-        });
-        match copied {
-            Ok(()) => log::info!("fleet: took the fleet page's 2fa for {} over from {}", e.file_name().to_string_lossy(), legacy.display()),
-            Err(err) => log::error!("fleet: can't copy {}: {err}", e.path().display()),
-        }
-    }
 }
 
 async fn save(app: &App) {
@@ -1301,7 +1270,6 @@ fn config() -> Config {
     Config {
         dir: PathBuf::from(get("FLEET_DIR").unwrap_or_else(|| "/fleet".into())),
         data: PathBuf::from(get("DATA_DIR").unwrap_or_else(|| "/data".into())),
-        legacy: get("LEGACY_DATA_DIR").map(PathBuf::from),
         port: get("PORT").and_then(|p| p.parse().ok()).unwrap_or(4400),
         caddy: get("CADDY_ADMIN_SOCKET"),
         scale_realtime: get("FLEET_SCALE_REALTIME").as_deref() == Some("1"),
@@ -1381,9 +1349,6 @@ fn router(app: App) -> Router {
 pub async fn run() -> anyhow::Result<()> {
     let cfg = Arc::new(config());
     tokio::fs::create_dir_all(&cfg.data).await?;
-    if let Some(legacy) = cfg.legacy.as_deref() {
-        adopt(legacy, &cfg.data);
-    }
     if cfg.caddy.is_none() {
         log::warn!("no CADDY_ADMIN_SOCKET: fleet tracks health but doesn't change routing");
     }
@@ -1565,23 +1530,6 @@ mod tests {
         let f = load(&dir);
         assert!(f.nodes["pc"].checks["api"].healthy);
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn the_old_volume_is_taken_over_once() {
-        let legacy = scratch("legacy");
-        let data = scratch("data");
-        std::fs::write(legacy.join(STATE_FILE), "{}").unwrap();
-        std::fs::create_dir_all(legacy.join("totp")).unwrap();
-        std::fs::write(legacy.join("totp").join("billy"), "KEY").unwrap();
-        adopt(&legacy, &data);
-        assert_eq!(std::fs::read_to_string(data.join(STATE_FILE)).unwrap(), "{}");
-        assert_eq!(std::fs::read_to_string(data.join("totp").join("billy")).unwrap(), "KEY");
-        std::fs::write(legacy.join(STATE_FILE), "{\"nodes\":{}}").unwrap();
-        adopt(&legacy, &data);
-        assert_eq!(std::fs::read_to_string(data.join(STATE_FILE)).unwrap(), "{}", "a state file of its own is never overwritten");
-        let _ = std::fs::remove_dir_all(&legacy);
-        let _ = std::fs::remove_dir_all(&data);
     }
 
     #[test]
@@ -2004,7 +1952,8 @@ mod tests {
         assert!(!read_probe(200, r#"{"ok":true,"pages":false,"build":"c1223e4"}"#).ok, "pages not published yet");
         assert!(!read_probe(200, r#"{"ok":false,"pages":true}"#).ok);
         assert!(!read_probe(503, "").ok);
-        assert!(read_probe(200, "ok").ok, "plain text health from an older image still counts");
+        assert!(!read_probe(200, "ok").ok, "a health answer must say ok: true");
+        assert!(!read_probe(200, r#"{"pages":true}"#).ok);
         assert_eq!(read_probe(200, r#"{"ok":true,"build":"c1223e4"}"#).build.as_deref(), Some("c1223e4"));
     }
 

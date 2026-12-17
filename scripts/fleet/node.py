@@ -635,13 +635,11 @@ class Node:
             code, text = self.fleet_call("/node/roll", body, timeout=30)
             if code == 200:
                 return True, None
-            if code is not None and code != 404 and code < 500:
+            if code is not None and code < 500:
                 try:
                     return False, json.loads(text).get("error") or text
                 except (ValueError, AttributeError):
                     return False, text
-            if code == 404:
-                return False, "fleet has no /node/roll any more"
             if time.time() >= deadline:
                 return False, f"fleet didn't answer done for {TIMES['done']:.0f}s ({text})"
             time.sleep(TIMES["retry"])

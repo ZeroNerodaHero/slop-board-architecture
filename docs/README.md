@@ -42,8 +42,6 @@ the database starts from one migration, `api/migrations/0001-baseline.sql`, appl
 - `shield.md` — Shield (end-to-end encrypted dms and groups) for operators: flags, `SHIELD_TOKEN_KEY`, the rollback runbook, what the server sees, monitoring.
 - `rate-limits.md` — every route's limit (`api/src/ratelimit.rs`, `voice/src/limits.rs`), the `429` with `Retry-After`, the numbers.
 - `image-moderation.md` — every uploaded picture checked by openai's moderation endpoint before the api keeps it (`api/src/moderate.rs`, `api/migrations/0001-baseline.sql`), the adult lock on groups, the follow-ups not built.
-- `chat-audit.md` — a dated audit (2026-11-19): why picture in picture showed the wrong chat, every chat surface, the bugs and the fixes. a record; the names in it are that day's.
-
 ## running it
 
 - `cloudflare-cache-rules.md` — the cache rules to set up by hand for `nodentity.xyz`, what to check after, how a takedown and a deploy purge, how to back it out.

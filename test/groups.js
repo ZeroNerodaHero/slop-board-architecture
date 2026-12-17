@@ -8,7 +8,6 @@ const MAKER = 'maker' + RUN;
 const MEMBER = 'member' + RUN;
 const GROUP = 'grp' + RUN;
 let slug = GROUP;
-const ROOM = 'grouproom' + RUN;
 const PW = 'correct horse battery 9!';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const ARGS = ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--ignore-certificate-errors'];
@@ -282,45 +281,24 @@ const dropAll = async (ctx, names) => {
   const fresh = async () => (await browser.newContext({ ignoreHTTPSErrors: true })).newPage();
   let p;
 
-  await step('chat as a member: the line wears the group\'s badge', async () => {
+  await step('chat as a member in the room: the line wears the group\'s badge', async () => {
     p = await fresh();
-    await p.goto(`${BASE}/login?next=/watch/${ROOM}`, { waitUntil: 'domcontentloaded' });
+    await p.goto(`${BASE}/login?next=/groups/${slug}`, { waitUntil: 'domcontentloaded' });
     await p.fill('#auth-name', MEMBER);
     await p.fill('#auth-password', PW);
     await p.click('#auth-submit');
-    await p.waitForSelector('#chat-text', { timeout: 15000 });
-    await p.waitForFunction(() => /live/.test(document.querySelector('#chat-count').textContent), null, { timeout: 10000 });
+    await p.waitForSelector('#chat[data-phase="open"]', { timeout: 15000 });
     await p.fill('#chat-text', 'hi from a member');
     await p.click('#chat-send');
     await p.waitForFunction(
-      ({ group, name }) => [...document.querySelectorAll('#chat-lines p')].some((l) => l.dataset.groups === group && l.dataset.verified === 'true' && l.textContent.includes(name) && l.textContent.includes('hi from a member')),
+      ({ group, name }) => [...document.querySelectorAll('#chat-lines [data-id]')].some((l) => l.dataset.groups === group && l.dataset.verified === 'true' && l.textContent.includes(name) && l.textContent.includes('hi from a member')),
       { group: slug, name: MEMBER },
       { timeout: 10000 }
     );
-    const badge = await p.$eval(`#chat-lines p[data-groups="${slug}"] [data-group="${slug}"]`, (el) => ({ text: el.textContent, color: el.style.backgroundColor }));
+    const badge = await p.$eval(`#chat-lines [data-groups="${slug}"] [data-group="${slug}"]`, (el) => ({ text: el.textContent, color: el.style.backgroundColor }));
     expect(badge.text === 'vip', `badge reads "${badge.text}"`);
     expect(/242,\s*204,\s*96/.test(badge.color), `badge colour is ${badge.color}`);
     return `${MEMBER} ✓ [${badge.text}]`;
-  });
-
-  await step('the watch page: the badge their chat lines wear sits beside the name in the header; a free name has none', async () => {
-    const grant = await body(await anon.post(`/api/streams/${MEMBER}/watch`));
-    const card = await body(await anon.get(`/api/users/${MEMBER}`));
-    expect(grant && grant.badge && grant.badge.name === card.badge.name && grant.badge.badge === card.badge.badge, `the grant's badge ${JSON.stringify(grant && grant.badge)}, the card's ${JSON.stringify(card && card.badge)}`);
-    const free = await body(await anon.post(`/api/streams/${ROOM}/watch`));
-    expect(free && free.badge === null, `a free name's grant says badge ${JSON.stringify(free && free.badge)}`);
-    const w = await fresh();
-    await w.goto(`${BASE}/watch/${MEMBER}`, { waitUntil: 'domcontentloaded' });
-    await w.waitForSelector('#who #watch-badge', { timeout: 10000 });
-    const shown = await w.$eval('#who #watch-badge', (el) => ({ group: el.dataset.group, text: el.textContent }));
-    expect(shown.group === grant.badge.name && shown.text.toUpperCase().includes(grant.badge.badge.toUpperCase()), `#watch-badge is ${JSON.stringify(shown)}`);
-    await w.goto(`${BASE}/watch/${ROOM}`, { waitUntil: 'domcontentloaded' });
-    await w.waitForSelector('#who', { timeout: 10000 });
-    await w.waitForTimeout(1000);
-    const none = !(await w.$('#who #watch-badge'));
-    await w.context().close();
-    expect(none, 'a free name has #watch-badge');
-    return `${MEMBER} [${shown.text}], ${ROOM} none`;
   });
 
   await step('a watcher of group:<name> on the events socket hears a channel added, the channels put in order, one renamed, and one deleted', async () => {
@@ -645,8 +623,6 @@ const dropAll = async (ctx, names) => {
       expect(nosuch.status === 404, `channel:nosuch got ${nosuch.status}`);
       const alone = await search(member, 'channel:staff');
       expect(alone.status === 400 && /say what/.test(alone.error || ''), `a channel alone got ${alone.status} ${JSON.stringify(alone.error)}`);
-      const stream = await anon.get(`/chat/${ROOM}/search?q=${encodeURIComponent('hi channel:general')}`);
-      expect(stream.status() === 400 && /group/.test((await body(stream))?.error || ''), `channel: on a stream's room got ${stream.status()} ${JSON.stringify(await body(stream))}`);
     }
     const taken = await maker.delete(`/api/groups/${slug}/roles/${staffers.id}/members/${MEMBER}`);
     expect(taken.status() === 204, `taking the role got ${taken.status()}`);
@@ -1037,7 +1013,7 @@ const dropAll = async (ctx, names) => {
     await q.click(row);
     await q.waitForSelector('#profile-popup-page', { timeout: 10000 });
     await q.click('#profile-popup-page');
-    await q.waitForURL((u) => u.pathname === `/watch/${MAKER}`, { timeout: 10000 });
+    await q.waitForURL((u) => u.pathname === `/profile/${MAKER}`, { timeout: 10000 });
     await q.waitForSelector('#profile-popup', { state: 'detached', timeout: 5000 });
     await q.goto(`${BASE}/groups/${slug}`, { waitUntil: 'domcontentloaded' });
     await q.waitForSelector(row, { timeout: 15000 });
@@ -1052,10 +1028,10 @@ const dropAll = async (ctx, names) => {
     await q.click('#user-modal-close');
     await q.waitForSelector('#user-modal', { state: 'detached', timeout: 5000 });
     await q.click(row);
-    await q.waitForURL((u) => u.pathname === `/watch/${MAKER}`, { timeout: 10000 });
+    await q.waitForURL((u) => u.pathname === `/profile/${MAKER}`, { timeout: 10000 });
     expect(!(await q.$('#profile-popup')), 'the popup opened with the setting off');
     await q.close();
-    return `${MAKER} over the room, ${speaker} from the chat; off, the row went to /watch/${MAKER}`;
+    return `${MAKER} over the room, ${speaker} from the chat; off, the row went to /profile/${MAKER}`;
   });
 
   await step('the sidebar search: letters find the group, its row first and the people under it; the row goes to its page', async () => {

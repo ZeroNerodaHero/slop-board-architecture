@@ -61,7 +61,7 @@ Intended: free name = anyone; claimed name = only its login; held name = nobody 
 - **Redis Lua** (`redis::cmd("EVAL")` in `main.rs`, `events.rs`): args are passed as `ARGV`, not
   concatenated into the script. Confirm no script is built with `format!` from input.
 
-## 4. Frontend / XSS — `api/src/about_blocks.rs`, `about_md.rs`, `about_page.rs`, `HtmlView.tsx` (+ `socials.ts`)
+## 4. Frontend / XSS — `api/src/about_blocks.rs`, `about_md.rs`, `about_files.rs`, `HtmlView.tsx` (+ `socials.ts`)
 
 Intended (docs/about.md): a grid of fixed block kinds saved with `PUT /api/users/<name>/about-blocks`
 and read with `GET /api/users/<name>/about-blocks`; a text block's `md` is rendered by `about_md`

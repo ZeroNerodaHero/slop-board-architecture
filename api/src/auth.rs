@@ -610,7 +610,7 @@ pub(crate) async fn take_free_row(conn: &mut PgConnection, free: Uuid, me: Uuid,
         sqlx::query_as("SELECT id, mime FROM about_files WHERE name = $1").bind(new).fetch_all(&mut *conn).await?;
     let mut orphaned = profile::picture_keys(free);
     for (id, mime) in &abouts {
-        orphaned.push(crate::about_page::about_key(free, *id, crate::about_page::ext_of(mime)));
+        orphaned.push(crate::about_files::about_key(free, *id, crate::about_files::ext_of(mime)));
     }
     sqlx::query("DELETE FROM about_files WHERE name = $1").bind(new).execute(&mut *conn).await?;
     sqlx::query(

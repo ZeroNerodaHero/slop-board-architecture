@@ -2,7 +2,7 @@
 
 the header comment of each file below and the doc comment of each top-level item, moved here when the source lost its comments (`.cursor/rules/no-comments.mdc`). the code is the truth; these say what a piece was written for at the time of the move, so check a detail against the code before trusting it. the other modules are in `api-source-core.md` and `api-source-realtime.md`.
 
-## `api/src/about_page.rs`
+## `api/src/about_files.rs`
 
 The about files (docs/about.md) and the html cleaner the about blocks share. A picture, a
 clip or a track goes up on its own (`PUT /api/users/<name>/about-file?type=`) and a block

@@ -293,14 +293,9 @@ class H(BaseHTTPRequestHandler):
         self.send(404, {})
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers.get("content-length") or 0)) or b"{}")
-        if flag("fleet-404"):
-            return self.send(404, {"error": "not found"})
         if self.path == "/node/register":
             note("fleet register " + json.dumps(body, sort_keys=True, separators=(",", ":")))
-            reply = {"ok": True, "services": body.get("services", [])}
-            if not flag("old-fleet"):
-                reply["replicas"] = body.get("replicas", {})
-            return self.send(200, reply)
+            return self.send(200, {"ok": True, "services": body.get("services", []), "replicas": body.get("replicas", {})})
         if self.path == "/node/roll":
             name = body["service"] if body["i"] == 1 else f"{body['service']}-{body['i']}"
             note(f"fleet roll {body['phase']} {name} {body['k']}/{body['n']}")
@@ -424,10 +419,6 @@ rnode --tag auto >/dev/null
 out="$(SLOP_NODE_DIR="$R" SLOP_FLEET_PORT=1 FAKE_STATE="$S" FAKE_LOG="$T/rdocker.log" SLOP_ROLL_FILE="$T/roll.json" python3 -B "$ROOT/scripts/fleet/node.py" --roll api 2>&1 || true)"
 check "fleet down: the roll stops before anything restarts" sh -c "printf '%s' \"\$1\" | grep -q \"fleet isn't answering on 127.0.0.1:1.*nothing was restarted\"" _ "$out"
 refuse "no recreate" grep -q -- '--force-recreate' "$T/rdocker.log"
-touch "$S/fleet-404"
-out="$(rnode --roll api 2>&1 || true)"
-check "an older fleet without /node/roll says deploy the hub first" sh -c "printf '%s' \"\$1\" | grep -q 'older and has no /node/roll: deploy the hub first'" _ "$out"
-rm -f "$S/fleet-404"
 : > "$T/rdocker.log"
 check "--force rolls without fleet" env SLOP_FLEET_PORT=1 SLOP_NODE_DIR="$R" FAKE_STATE="$S" FAKE_LOG="$T/rdocker.log" SLOP_ROLL_FILE="$T/roll.json" SLOP_NODE_HEALTH="http://127.0.0.1:$FPORT/health/{service}/{i}" SLOP_ROLL_TIMES="drain_api=0,drain=0,ready=1.5,soak=0,poll=0.1" python3 -B "$ROOT/scripts/fleet/node.py" --roll api --force
 is_eq "on the instance's own drain, 7s of grace" "$(grep -c '^env TAG=.* DRAIN_GRACE=7$' "$T/rdocker.log")" 3
@@ -446,11 +437,6 @@ fleet roll done api-2 1/1"
 check "--no-roll --start swaps the old way" rnode --no-roll --start
 check "every instance in the one up" grep -q 'up -d --no-deps --no-build agent agent-docker api api-2 api-3 chat ctl-docker node-ctl$' "$T/rdocker.log"
 refuse "with no fleet roll" grep -q 'fleet roll' "$T/rdocker.log"
-
-touch "$S/old-fleet"
-out="$(rnode --start 2>&1)"
-check "an older fleet's reply without replicas is said plainly" sh -c "printf '%s' \"\$1\" | grep -q \"the hub's fleet is older: only the first instance of each service gets traffic. deploy the hub first\"" _ "$out"
-rm -f "$S/old-fleet"
 
 : > "$T/rdocker.log"
 check "--replicas api=1 --start" rnode --replicas api=1 --start

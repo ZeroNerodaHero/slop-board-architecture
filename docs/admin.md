@@ -124,14 +124,19 @@ statement timeout, and `SELECT` on only these columns:
 | follows | follower_id, followed_id, followed_at |
 | roles | id, group_name, name, color |
 | role_members | user_id, role_id |
+| board_threads | id, board_id, slug, subject, bump_limit, auto_archive, bumped_at, reply_count, bump_count, image_count, last_public_id, thumb_image_id, sticky, sunk, sunk_at, locked_at, archived_at, archive_reason, created_at |
+| board_posts | id, public_id, thread_id, is_op, as_account, image_id, audio_id, reply_to, created_at |
+| board_post_files | id, kind, mime, name, bytes, sha256, s3_key, video_id, poster, width, height, pages, duration_ms, created_at, posted_at, claim_expires_at, post_id |
+| board_bans | id, reason, expires_at, lifted_at, actor, created_at |
 
-No password hashes, login tokens, oauth tokens, chat or dm text.
+No password hashes, login tokens, oauth tokens, chat, dm or board post text. No board column
+ties a post, file or ban to a login, a poster hash, a net hash or an ip.
 
 `admin_ro` also reads all of `group_ip_bans`, `ip_allow`, `ip_block_log` and
 `account_nets` for the stats mod tab. Of the hashes it shows only the first 8 characters.
 
-`admin_ro` also reads all of `boards`, `board_threads`, `board_posts`, `board_post_images`,
-`board_post_files`, `board_bans`, `board_post_removals` and `site_news`. nothing reads them yet.
+`admin_ro` also reads all of `boards`, `board_post_images`, `board_post_removals` and
+`site_news`. nothing reads the board tables yet.
 
 ## what it writes
 

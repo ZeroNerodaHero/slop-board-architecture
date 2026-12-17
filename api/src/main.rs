@@ -1,7 +1,7 @@
 mod about_blocks;
+mod about_files;
 mod admin_site;
 mod about_md;
-mod about_page;
 mod agent;
 mod architecture;
 mod auth;
@@ -353,7 +353,7 @@ fn routes(state: AppState) -> Router {
         .merge(turnstile::routes())
         .merge(profile::routes())
         .merge(share::routes())
-        .merge(about_page::routes())
+        .merge(about_files::routes())
         .merge(about_blocks::routes())
         .merge(trending::routes())
         .merge(groups::routes())

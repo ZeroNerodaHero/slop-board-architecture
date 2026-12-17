@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 use sqlx::{Connection, PgConnection};
 
 use crate::about_md::render;
-use crate::about_page::{about_key, ext_of, file_src, http_url, BLOCKS_MAX};
+use crate::about_files::{about_key, ext_of, file_src, http_url, BLOCKS_MAX};
 use crate::auth::Me;
 use crate::chat::clean_text;
 use crate::s3;

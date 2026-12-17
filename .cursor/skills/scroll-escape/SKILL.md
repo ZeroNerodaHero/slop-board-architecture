@@ -48,7 +48,7 @@ The surfaces of this site, logged out:
 node .cursor/skills/scroll-escape/scripts/probe.cjs \
   '#settings' '#tab-profile' '#tab-groups' '#tab-security' '#tab-notifications' \
   '#tab-appearance' '#tab-chat' '#tab-sidebar' '#tab-advanced' '#user-modal-close' \
-  '#notifications' 'goto:/groups' 'goto:/live' 'goto:/watch/a' 'goto:/login'
+  '#notifications' 'goto:/groups' 'goto:/profile/a' 'goto:/login'
 ```
 
 Logged in (`LOGIN=name:password` goes through `/login` first; make the account with `POST /api/signup` the way `test/*.js` does, or use one you have): add `'#friend-chat-<friend>'` (a friend's chat button in the sidebar; the login needs one friend, a follow both ways) for the friend chat window, `'#notifications'` for the inbox, and the group pages under `goto:/groups/<server>`.

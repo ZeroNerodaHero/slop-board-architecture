@@ -1,4 +1,4 @@
-use crate::about_page::{http_url, sanitize_html, SIZES};
+use crate::about_files::{http_url, sanitize_html, SIZES};
 
 pub(crate) fn render(md: &str) -> String {
     if md.trim().is_empty() {
@@ -472,7 +472,7 @@ mod tests {
     }
 
     #[test]
-    fn about_legacy_marks_render_as_before() {
+    fn stars_and_underscores_render() {
         let cases = [
             ("plain", "<p>plain</p>"),
             ("**bold**", "<p><strong>bold</strong></p>"),
@@ -493,7 +493,7 @@ mod tests {
     fn about_sizes_cap_the_spans_per_block() {
         let md = "{lg|w} ".repeat(250);
         let html = render(&md);
-        assert_eq!(html.matches("<span").count(), crate::about_page::SPAN_MAX);
+        assert_eq!(html.matches("<span").count(), crate::about_files::SPAN_MAX);
         assert_eq!(html.matches('w').count(), 250);
     }
 }

@@ -1280,7 +1280,7 @@ async fn prune(tx: &mut Transaction<'_, Postgres>, board: Uuid) -> Result<(), Ap
         "UPDATE board_threads SET archived_at = clock_timestamp(), archive_reason = 'cap'
          WHERE board_id = $1 AND archived_at IS NULL AND id IN (
            SELECT id FROM board_threads WHERE board_id = $1 AND archived_at IS NULL
-           ORDER BY sticky ASC, bumped_at ASC, id ASC OFFSET $2
+           ORDER BY sticky DESC, bumped_at DESC, id DESC OFFSET $2
          )",
     )
     .bind(board)
@@ -3031,6 +3031,30 @@ mod tests {
         }
         assert_eq!(admin_boards(State(s.clone()), ops()).await.unwrap().status(), StatusCode::OK);
         assert_eq!(admin_threads(State(s.clone()), ops(), Path("nosuchboard".into()), first()).await.unwrap_err().status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn the_cap_archives_the_oldest_threads_and_keeps_stickies() {
+        let s = admin_state().await;
+        let db = s.db.clone();
+        let slug = format!("cap{}", std::process::id());
+        let board: Uuid = sqlx::query_scalar("INSERT INTO boards (slug, name, hue, slot_cap, bump_limit, post_max, position) VALUES ($1, $1, 1, 2, 10, 100, 78) RETURNING id").bind(&slug).fetch_one(&db).await.unwrap();
+        for (t, sticky, age) in [("pinned", true, 300.0), ("old", false, 200.0), ("mid", false, 100.0), ("new", false, 0.0)] {
+            sqlx::query("INSERT INTO board_threads (board_id, slug, subject, poster_hash, bump_limit, auto_archive, sticky, bumped_at) VALUES ($1, $2, $2, '\x01', 10, true, $3, now() - make_interval(secs => $4))")
+                .bind(board)
+                .bind(t)
+                .bind(sticky)
+                .bind(age)
+                .execute(&db)
+                .await
+                .unwrap();
+        }
+        let mut tx = db.begin().await.unwrap();
+        prune(&mut tx, board).await.unwrap();
+        tx.commit().await.unwrap();
+        let kept: Vec<String> = sqlx::query_scalar("SELECT slug FROM board_threads WHERE board_id = $1 AND archived_at IS NULL ORDER BY slug").bind(board).fetch_all(&db).await.unwrap();
+        assert_eq!(kept, ["new", "pinned"]);
     }
 
     #[tokio::test]

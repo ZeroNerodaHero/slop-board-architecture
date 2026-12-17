@@ -27,7 +27,7 @@ channel's lines on the one socket, each tagged with its channel, so the room pag
 channels on screen (`showChannel`) and opens nothing. The lines of the channels not on screen
 wait on a shelf; the api's last lines of every channel seed it (`seedChannels`), and the
 socket is told the newest id it has per channel (`since`) so nothing falls between the two.
-See docs/chat.md, docs/groups.md and docs/chat-audit.md.
+See docs/chat.md and docs/groups.md.
 
 Every room is a `ChatRoom` of its own, kept by its key (`chatRoomFor`): `<server>/*`. Its
 lines, its draft, its socket, its shelf and its scroll are its own, so two panels on two rooms

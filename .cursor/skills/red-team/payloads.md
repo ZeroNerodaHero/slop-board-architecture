@@ -90,7 +90,7 @@ curl -b "$J" -I "$BASE/api/users/redteam-a/avatar?v=<version>"
 ## About-blocks html — the client showcase
 
 A text block's `md` is rendered to html by `api/src/about_md.rs` and cleaned by `sanitize_html`
-(`api/src/about_page.rs`); the browser parses that html in `HtmlView.tsx`. Test both:
+(`api/src/about_files.rs`); the browser parses that html in `HtmlView.tsx`. Test both:
 
 - On the api: `PUT /api/users/<a name you own>/about-blocks` with a text block whose `md` is the
   payload, then `GET /api/users/<name>/about-blocks/draft` (or publish and `GET .../about-blocks`)

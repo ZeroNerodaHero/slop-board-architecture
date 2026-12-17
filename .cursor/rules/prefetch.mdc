@@ -1,30 +1,29 @@
 ---
-description: Every way to `/`, `/watch/<name>` or `/groups/<server>` asks for the page's data on pointerdown through infra/prefetch.ts (a stream's page warms its peer and video socket too), and those pages' loaders take the pressed answer before asking
+description: Every way to `/` or `/groups/<server>` asks for the page's data on pointerdown through infra/prefetch.ts (a group also peeks its chat topic), and those pages' loaders take the pressed answer before asking
 globs: frontend/src/**/*.tsx,frontend/src/**/*.ts
 alwaysApply: false
 ---
 
 # Prefetch on press
 
-A press on a way to home, a stream's page or a group asks the api for that page's first data on `pointerdown`, ~100-200ms before the click and the route land (docs/spec.md "Prefetch on press"). **One** path does it: `frontend/src/infra/prefetch.ts`.
+A press on a way to home or a group asks the api for that page's first data on `pointerdown`, ~100-200ms before the click and the route land (docs/spec.md "Prefetch on press"). **One** path does it: `frontend/src/infra/prefetch.ts`. `prefetchRouteOf` knows two kinds: `home` (`/`) and `group` (`/groups/<server>`). Every other path is not prefetched.
 
-- **A link** (`<Link to=…>`, any `<a href>` to one of those paths) needs nothing: the one capturing listener on the document (`installPrefetch`, main.tsx) sees it. A link whose click does something else instead (opens a popup, reloads the document) says `data-prefetch="off"`, as `ProfileLink` does while the popup is on.
-- **Anything else that navigates there by hand** (`navigate('/')`, `navigate(profilePath(name))`, a card or button with an `onClick`) spreads `usePrefetchOnPointerDown(path)` on the element; pass `null` while the click would not navigate.
+- **A link** (`<Link to=…>`, any `<a href>` to one of those paths) needs nothing: the one capturing listener on the document (`installPrefetch`, main.tsx) sees it. A link whose click does something else instead (opens a popup, reloads the document) says `data-prefetch="off"`, as `ProfileLink` does while the popup is on and `PageFrame` does on a reload link.
+- **Anything else that navigates there by hand** (`navigate('/')`, a card or button with an `onClick`) spreads `usePrefetchOnPointerDown(path)` on the element; pass `null` while the click would not navigate.
 - **No other prefetching.** No `onMouseEnter` fetches, no `queryClient.prefetchQuery`, no second cache, no hand-rolled `pointerdown` handler calling `api.*`.
-- **A page's loader** owns what is asked, beside itself: `onPrefetch(kind, fn)` in its atom module calls `prefetch(key, topic, 'drop' | 'hold', ask)` with the same request the loader makes, and the loader asks `takePrefetched(key)?.answer ?? api.…()` after it has watched its topic. A new first request on one of those pages goes in both places with the same key.
-- **A stream's chat lines** are the one exception to "beside itself": `chat-atoms.ts` must not import `prefetch.ts` (`events.ts` imports `chat-atoms.ts`, and `prefetch.ts` calls `onEvents` as it loads, so the cycle throws). watch-atoms.ts's `onPrefetch('watch')` asks `chat:<name>` with chat-atoms' `askLatest`, and hands the room the taker through `takeHistoryFrom`.
-- **Reads, and the watch page's warm peer.** A press that goes nowhere costs GETs (and the grant, a read despite its `POST`) that expire in 5s. The things beyond reads: `/watch/<name>` also makes its peer with the offer set and opens the video socket (`warmOnPress` in watch-atoms.ts), and opens the room's chat socket (`warmChat` in chat-atoms.ts), sending nothing on either, one of each at a time (a press on the same stream keeps it, another stream's closes it), closed after 5s unless the page takes it (`takeWarmChat` in `ChatRoom.connect`). A chat socket that has not said hello is not in the room and is not one of the ip's 8 there. Never a write on a press, never a setup frame or a hello, and no peer or socket for any other page.
-- **A new route** joins by adding its kind to `prefetchRouteOf` and an `onPrefetch` beside its loader. A route whose page is a lazy chunk (`router.tsx`) has its chunk loaded by `prefetchRoute` too, through the same loader the router uses (`loadServerPage` for a group).
-- **A stream's page loaded straight** has no press: index.html's boot script asks for the grant and warms the peer and socket instead, and `start` takes them (`takeBoot`). It also asks the chat's newest lines (`window.__bootChat`, taken by `takeBootChat` in chat-atoms.ts, on every browser, peer or not), and on every page `/api/me` (`window.__bootMe`, taken by `loadMe`, which main.tsx starts before the first render). A new first request on that page goes there too.
+- **A page's loader** owns what is asked, beside itself: `onPrefetch(kind, fn)` in its atom module calls `prefetch(key, topic, 'drop' | 'hold', ask)` with the same request the loader makes, and the loader asks `takePrefetched(key)?.answer ?? api.…()` after it has watched its topic. A new first request on one of those pages goes in both places with the same key. Home: `home:trending` in `home-atoms.ts`. A group: the room (`group:<server>?roster=<n>`, its `group:<server>` topic) and the last lines (`group-lines:<server>?limit=<n>`) in `room-atoms.ts`.
+- **Reads, and the group's chat peek.** A press that goes nowhere costs GETs that expire in 5s. The one thing beyond reads: a group press also peeks the server's chat topic on `/rt` (`warmServerChat` in chat-atoms.ts), which is not counted and is dropped after its ttl unless the page takes it. Never a write on a press, never a hello or a say, and no socket of its own.
+- **A new route** joins by adding its kind to `prefetchRouteOf`, `pageLoaders` and `prefetcherLoaders`, and an `onPrefetch` beside its loader. A route whose page is a lazy chunk (`router.tsx`) has its chunk loaded by `prefetchRoute` too, through the same loader the router uses (`loadServerPage` for a group, `loadHomePage` for home).
+- **A page loaded straight** has no press: `src/boot/prefetch.js` asks `/api/me` before the bundle (`window.__bootMe`, taken by `loadMe`), and main.tsx loads the first page's chunk (`loadFirstPage`) before the first render.
 
 ```tsx
 // ❌ BAD — a press-time fetch of its own, and a button that waits for the click
-<div onMouseDown={() => void api.watch(name)} onClick={() => navigate(`/watch/${name}`)} />
+<div onMouseDown={() => void api.group(name)} onClick={() => navigate(groupPath(name))} />
 
 // ✅ GOOD — a link: nothing to add
-<Link to={`/watch/${encodeURIComponent(name)}`}>{name}</Link>
+<Link to={groupPath(name)}>{name}</Link>
 
 // ✅ GOOD — a button that navigates
 const press = usePrefetchOnPointerDown('/');
-<IconButton label="picture in picture" {...press} onClick={toCorner} />
+<IconButton label="home" {...press} onClick={goHome} />
 ```

@@ -43,7 +43,6 @@ struct Config {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Heard {
     Knows(BTreeSet<String>),
-    Old,
     Down,
 }
 
@@ -71,7 +70,6 @@ pub(crate) fn due(wanted: &BTreeSet<String>, heard: &Heard, since: Option<Durati
     let stale = since.is_none_or(|d| d >= crate::fleet::REREGISTER_EVERY);
     match heard {
         Heard::Down => false,
-        Heard::Old => stale,
         Heard::Knows(k) => k != wanted || stale,
     }
 }
@@ -100,9 +98,8 @@ async fn hear(http: &reqwest::Client, cfg: &Config, name: &str) -> Heard {
         Ok((200, body)) => {
             let v: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
             let known = v.get("services").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect());
-            known.map(Heard::Knows).unwrap_or(Heard::Old)
+            known.map(Heard::Knows).unwrap_or(Heard::Down)
         }
-        Ok((404, _)) => Heard::Old,
         _ => Heard::Down,
     }
 }
@@ -531,8 +528,6 @@ mod tests {
         assert!(!due(&want, &Heard::Knows(want.clone()), soon));
         assert!(due(&want, &Heard::Knows(want.clone()), Some(minute)));
         assert!(due(&want, &Heard::Knows(want.clone()), None), "the first time after node-ctl starts");
-        assert!(!due(&want, &Heard::Old, soon), "an older fleet without /node/hello gets it every minute");
-        assert!(due(&want, &Heard::Old, Some(minute)));
         assert!(!due(&want, &Heard::Down, None), "nothing is sent while fleet can't be reached");
     }
 

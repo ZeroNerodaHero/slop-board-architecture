@@ -310,7 +310,7 @@ all five are in the repo; the order is still the deploy order: the api, then the
 3. **the pages** — `events.ts`, the worker, the fallback, `presence-atoms.ts`, the square, the three cards, `reconnectEvents` in `identityChanged`. about 450 lines of ts.
 4. **the inspector** — the ring in the worker, the taps, the redaction, the panel, the setting. about 350 lines of ts.
 5. **tests and docs** — `test/presence.js`; the docs below.
-6. **later** — chat rooms over the one socket (a `join` frame), fewer sockets for a page with two chats on screen (each `ChatRoom` has its own today, docs/chat-audit.md); the first notification reading `dnd`; `/admin` showing `XRANGE events`; a Web Locks leader as the android fallback if one socket per browser ever matters there.
+6. **later** — chat rooms over the one socket (a `join` frame), fewer sockets for a page with two chats on screen (each `ChatRoom` has its own today); the first notification reading `dnd`; `/admin` showing `XRANGE events`; a Web Locks leader as the android fallback if one socket per browser ever matters there.
 
 each phase deploys alone. 1 is already `curl`-able presence; 1 + 2 is a gateway any client can use.
 

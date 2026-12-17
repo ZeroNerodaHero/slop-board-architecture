@@ -1,6 +1,8 @@
 const { chromium } = require('playwright');
 const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, '');
-const NAME = 'billy';
+const NAME = 'jitter';
+const PERMS = { appearance: false, roles: false, channels: false, kick: false, ban: false };
+const ROOM = { name: NAME, badge: 'jit', color: '#f2cc60', about: '', members: 1, mine: false, owner: false, icon: null, banner: null, perms: PERMS, roles: [], channels: [{ name: 'general', about: '', home: true, can_delete: false }], roster: [], roster_next: null };
 const T0 = Date.UTC(2026, 11, 7, 9, 0, 0);
 const results = [];
 async function step(name, fn) {
@@ -36,8 +38,10 @@ async function open(browser, view, mobile) {
   await context.route(/^https?:\/\/[^/]+\/(api|chat|thumb|avatars?|media|u|hls|events)\//, (route) =>
     route.fulfill({ status: route.request().method() === 'GET' ? 404 : 403, contentType: 'application/json', body: 'null' })
   );
+  await context.route(new RegExp(`^https?://[^/]+/api/groups/${NAME}(\\?.*)?$`), (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(ROOM) }));
+  await context.route(new RegExp(`^https?://[^/]+/api/groups/${NAME}/messages(\\?.*)?$`), (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{}' }));
   const page = await context.newPage();
-  await page.goto(`${BASE}/watch/${NAME}`, { waitUntil: 'domcontentloaded' });
+  await page.goto(`${BASE}/groups/${NAME}`, { waitUntil: 'domcontentloaded' });
   await page.waitForSelector('#chat-lines', { timeout: 30000, state: 'attached' });
   await page.waitForTimeout(800);
   if (mobile) {
@@ -46,15 +50,12 @@ async function open(browser, view, mobile) {
   }
   await page.evaluate(
     async ([name, t0]) => {
-      const { store } = await import('/src/infra/store.ts');
-      const w = await import('/src/infra/atoms/watch-state.ts');
-      store.set(w.watchWelcomeAtom, { on: true, message: 'welcome in' });
       const m = await import('/src/infra/atoms/chat-atoms.ts');
-      const room = m.chatRoomFor(name);
+      const room = m.serverChat(name);
       const words = ['that turn was clean', 'lol', 'gg', 'what car is that', 'the rev match tho', 'first time here hi', 'pog', 'a longer line that wraps onto a second row in a narrow chat panel for sure'];
       let k = 0;
       window.__add = (n) => {
-        for (let i = 0; i < n; i++, k++) room.appendLine({ id: `j${k}`, from: `viewer${(k >> 1) % 5}`, text: `${words[k % 8]} ${k}`, verified: false, groups: [], avatar: k % 3 ? null : 1000 + k, at: t0 + k * 1000, images: [] });
+        for (let i = 0; i < n; i++, k++) room.appendLine({ id: `j${k}`, from: `user${(k >> 1) % 5}`, channel: 'general', text: `${words[k % 8]} ${k}`, verified: false, groups: [], avatar: k % 3 ? null : 1000 + k, at: t0 + k * 1000, images: [] });
       };
       window.__add(60);
     },

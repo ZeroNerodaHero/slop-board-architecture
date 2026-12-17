@@ -35,8 +35,7 @@ pub(crate) fn routes() -> Router<AppState> {
 #[derive(Deserialize)]
 struct SettingsIn {
     enabled: bool,
-    #[serde(default)]
-    mode: Option<Mode>,
+    mode: Mode,
     warns_before_timeout: i32,
     window_minutes: i32,
     timeout_seconds: i32,
@@ -66,7 +65,7 @@ fn settings_of(body: &SettingsIn) -> Result<Settings, ApiError> {
         return Err(bad(format!("warns before ban: 0 to {MAX_BAN_WARNS}")));
     }
     Ok(Settings {
-        mode: body.mode.unwrap_or_default(),
+        mode: body.mode,
         warns_before_timeout: body.warns_before_timeout,
         window_minutes: body.window_minutes,
         timeout_seconds: body.timeout_seconds,
@@ -199,26 +198,24 @@ async fn get_automod(State(s): State<AppState>, Path(group): Path<String>, Me(me
 async fn put_automod(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me, body: Result<Json<SettingsIn>, JsonRejection>) -> ApiResult {
     let (who, group) = moderator(&s, me, &group).await?;
     let Json(body) = body?;
-    let mut st = settings_of(&body)?;
-    let mode: String = sqlx::query_scalar(
+    let st = settings_of(&body)?;
+    sqlx::query(
         "INSERT INTO group_automod (group_name, enabled, mode, warns_before_timeout, window_minutes, timeout_seconds, warns_before_ban, version)
-         VALUES ($1, $2, COALESCE($3, 'censor'), $4, $5, $6, $7, 1)
-         ON CONFLICT (group_name) DO UPDATE SET enabled = EXCLUDED.enabled, mode = COALESCE($3, group_automod.mode),
+         VALUES ($1, $2, $3, $4, $5, $6, $7, 1)
+         ON CONFLICT (group_name) DO UPDATE SET enabled = EXCLUDED.enabled, mode = EXCLUDED.mode,
              warns_before_timeout = EXCLUDED.warns_before_timeout,
              window_minutes = EXCLUDED.window_minutes, timeout_seconds = EXCLUDED.timeout_seconds,
-             warns_before_ban = EXCLUDED.warns_before_ban, version = group_automod.version + 1
-         RETURNING mode",
+             warns_before_ban = EXCLUDED.warns_before_ban, version = group_automod.version + 1",
     )
     .bind(&group)
     .bind(body.enabled)
-    .bind(body.mode.map(Mode::as_str))
+    .bind(st.mode.as_str())
     .bind(st.warns_before_timeout)
     .bind(st.window_minutes)
     .bind(st.timeout_seconds)
     .bind(st.warns_before_ban)
-    .fetch_one(&s.db)
+    .execute(&s.db)
     .await?;
-    st.mode = Mode::of(&mode);
     automod::forget(&group);
     log::info!("{}: automod in {group} is {} ({})", who.name, if body.enabled { "on" } else { "off" }, st.mode.as_str());
     Ok(Json(settings_json(body.enabled, &st)))
@@ -360,7 +357,7 @@ mod tests {
     use super::*;
 
     fn body(t: i32, w: i32, secs: i32, b: i32) -> SettingsIn {
-        SettingsIn { enabled: true, mode: None, warns_before_timeout: t, window_minutes: w, timeout_seconds: secs, warns_before_ban: b }
+        SettingsIn { enabled: true, mode: Mode::Censor, warns_before_timeout: t, window_minutes: w, timeout_seconds: secs, warns_before_ban: b }
     }
 
     #[test]
@@ -518,34 +515,12 @@ mod tests {
     }
 
     #[test]
-    fn a_put_without_a_mode_keeps_the_mode() {
-        let old: SettingsIn = serde_json::from_value(json!({ "enabled": true, "warns_before_timeout": 3, "window_minutes": 10, "timeout_seconds": 600, "warns_before_ban": 0 })).unwrap();
-        assert_eq!(old.mode, None);
-        assert_eq!(settings_of(&old).unwrap().mode, Mode::Censor);
+    fn a_put_must_say_its_mode() {
+        assert!(serde_json::from_value::<SettingsIn>(json!({ "enabled": true, "warns_before_timeout": 3, "window_minutes": 10, "timeout_seconds": 600, "warns_before_ban": 0 })).is_err());
         let block: SettingsIn = serde_json::from_value(json!({ "enabled": true, "mode": "block", "warns_before_timeout": 3, "window_minutes": 10, "timeout_seconds": 600, "warns_before_ban": 0 })).unwrap();
-        assert_eq!(block.mode, Some(Mode::Block));
+        assert_eq!(settings_of(&block).unwrap().mode, Mode::Block);
         assert!(serde_json::from_value::<SettingsIn>(json!({ "enabled": true, "mode": "mute", "warns_before_timeout": 3, "window_minutes": 10, "timeout_seconds": 600, "warns_before_ban": 0 })).is_err());
         assert_eq!(settings_json(true, &DEFAULTS)["mode"], "censor");
-    }
-
-    fn claimed(path: &str, method: fn(fn() -> std::future::Ready<StatusCode>) -> axum::routing::MethodRouter<AppState>) -> bool {
-        let fresh: fn() -> std::future::Ready<StatusCode> = || std::future::ready(StatusCode::OK);
-        std::panic::catch_unwind(|| routes().route(path, method(fresh))).is_err()
-    }
-
-    #[test]
-    fn the_whole_word_switch_is_gone() {
-        let one = "/api/groups/{group}/automod/words/{normalized}";
-        let list = "/api/groups/{group}/automod/words";
-        let hook = std::panic::take_hook();
-        std::panic::set_hook(Box::new(|_| {}));
-        let put_free = !claimed(one, axum::routing::put);
-        let delete_kept = claimed(one, axum::routing::delete);
-        let get_kept = claimed(list, axum::routing::get);
-        let post_kept = claimed(list, axum::routing::post);
-        std::panic::set_hook(hook);
-        assert!(put_free, "nothing answers a put on a word, so it is a 405");
-        assert!(delete_kept && get_kept && post_kept);
     }
 
     #[test]

@@ -611,7 +611,6 @@ CREATE TABLE public.group_banned_words (
     group_name text NOT NULL,
     word text NOT NULL,
     normalized text NOT NULL,
-    whole_word boolean DEFAULT true NOT NULL,
     created_by uuid,
     created_at timestamp with time zone DEFAULT now() NOT NULL
 );

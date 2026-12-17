@@ -75,15 +75,15 @@ Css only, in `style.css`, reached by class. A page is words and boxes. No `<img>
 
 | Class | Shows | Use it for |
 |---|---|---|
-| `.pic` + `.box` + `.flow` | boxes with a line between, dots travelling along it. `data-say` labels the line. `.flow.back` reverses, `.flow.both` goes both ways, a second `<i>` is a second packet | data moving: a stream in and copies out, a fact on the wire, a write into a store |
+| `.pic` + `.box` + `.flow` | boxes with a line between, dots travelling along it. `data-say` labels the line. `.flow.back` reverses, `.flow.both` goes both ways, a second `<i>` is a second packet | data moving: a post in and copies out, a fact on the wire, a write into a store |
 | `.pic.stack` | the same, top to bottom | a sequence in time, or a tall picture on a narrow screen |
 | `.box.hot` `.box.store` `.box.ghost` | blue stroke: the box the section is about. dashed: it remembers things. dotted and grey: optional or not built | telling the boxes apart without colour alone |
-| `.sq.on` `.sq.stream` `.sq.dnd` `.sq.off` | the presence square: green, blue, red, grey. `.sq.live` blinks | presence, live |
+| `.sq.on` `.sq.dnd` `.sq.off` | the presence square: green, red, grey | presence |
 | `.pulse` | the stroke breathes blue | a box doing work right now |
 | `.type` with `--n` | the words appear as if typed, a cursor blinking at the end | a line being written: a chat line, a command |
-| `.steps` | list items appear one after another | a sequence: what happens when you click go live |
+| `.steps` | list items appear one after another | a sequence: what happens when you click make it |
 | `.bar` with `--t` | a bar fills over `--t` seconds, then empties, then again | a limit filling: 500 lines, one line a second, a week |
-| `.count` with `--to` | a number counts up to `--to` | how many: watchers, followers, 30 things in the inbox |
+| `.count` with `--to` | a number counts up to `--to` | how many: members, followers, 30 things in the inbox |
 | `.shake` | a box shakes once on hover or focus | a refusal: too long, too fast, not yours |
 
 The only `style=` a page carries is one custom property for one of these: `style="--n: 21"`, `style="--t: 5s"`, `style="--to: 30"`. Anything else is a class in `style.css`.
