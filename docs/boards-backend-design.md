@@ -36,7 +36,7 @@ Endpoints.
 5. Accept. Logout, logout-all, login, and signup clear `board_poster`. A logged-in request ignores the cookie. The hash is domain-separated.
 6. Accept. Posts store `net_hash`. Admin inspect is `GET /api/boards/:slug/threads/:thread/posts/:postId`. Bans take a post id and a scope, or an account name. Deleting the opening post is `409 cannot_delete_op`. A removed image is deleted from storage and purged.
 7. Accept. `board:feed` gets the slim event. `board:<slug>:<threadSlug>` gets the full post, the removal, and the thread state. Nothing board-shaped is published to `*`. Catch-up is `GET` the thread with `?after=`.
-8. Adapt. Paths and camelCase match the list below. `retry_after` stays on the shared 429 helper. `turnstileToken` also accepts `turnstile_token` and `turnstile`. The three-day gate and the login requirement are gone.
+8. Adapt. Paths and camelCase match the list below. `retry_after` stays on the shared 429 helper. JSON writes accept `turnstileToken` in the body; binary uploads accept `x-turnstile-token` in the header. The three-day gate and the login requirement are gone.
 9. Adapt. Admin writes stay on the main API, not `admin/api`, because that service signs in with a GitHub grant and has no `users` id. The actor is text. The audit line is the process log. The 120/10min limit is on these routes. Sticky, lock, sink, archive, and restore are included.
 10. Accept. The ban check runs on image upload, new threads, replies, asks, accept, chat messages, and diary. A net-only ban skips `ip_allow`.
 11. Adapt. `GET /api/profile/:name` adds diary and a rename redirect. It does not replace `GET /api/users/:name`. A ghost waits for offboarding: this migration does not add `gone_at`. Diary delete is allowed. Board posts still cannot be deleted by their author.
@@ -550,7 +550,7 @@ Auth poster. Turnstile required when Turnstile is configured, same as signup: mi
   "audioId": "uuid",
   "asAccount": true,
   "continues": "/board/soc/who-wants-to-hang-3104",
-  "turnstile": "token"
+  "turnstileToken": "token"
 }
 ```
 

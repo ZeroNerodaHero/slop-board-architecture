@@ -3001,7 +3001,7 @@ mod tests {
     }
 
     #[test]
-    fn the_turnstile_token_comes_from_the_body_then_the_header() {
+    fn the_turnstile_token_is_body_camel_case_or_upload_header() {
         let body: WriteBody = serde_json::from_value(json!({ "turnstileToken": "body" })).unwrap();
         assert_eq!(body.turnstile_token.as_deref(), Some("body"));
         for old in ["turnstile_token", "turnstile"] {
