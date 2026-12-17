@@ -66,7 +66,7 @@ jobs:
           - name: api
             context: .
             file: api/Dockerfile
-          - name: video
+          - name: voice
             context: .
             file: voice/Dockerfile
           - name: relay
