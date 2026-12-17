@@ -24,7 +24,7 @@ PUBLIC_URL = os.environ.get("SLOP_STATS_PUBLIC_URL", "https://nodentity.xyz/api/
 HUB_IFACE = os.environ.get("SLOP_STATS_HUB_IFACE", "wg0")
 STALE_HANDSHAKE = 180
 HIST = 240
-SERIES = ("cpu", "iowait", "mem", "rx", "tx", "ffmpeg", "viewers", "live", "hub_ms", "net_ms", "api_ms")
+SERIES = ("cpu", "iowait", "mem", "rx", "tx", "ffmpeg", "browsers", "calls", "hub_ms", "net_ms", "api_ms")
 ERROR_RE = re.compile(r"\b(error|panic|panicked|fatal|failed|refused|timed out|warn)\b", re.I)
 MASKS = [
     (re.compile(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]+"), r"\1 ***"),
@@ -412,7 +412,7 @@ class Collector:
             h = smp.get("host") or {}
             net = h.get("net") or {}
             site = smp.get("site") or {}
-            for key, v in (("cpu", h.get("cpu_pct")), ("iowait", h.get("iowait_pct")), ("mem", h.get("mem_used")), ("viewers", site.get("viewers")), ("live", site.get("live"))):
+            for key, v in (("cpu", h.get("cpu_pct")), ("iowait", h.get("iowait_pct")), ("mem", h.get("mem_used")), ("browsers", site.get("browsers")), ("calls", site.get("calls"))):
                 if isinstance(v, (int, float)):
                     cols[key].append(float(v))
             for key, v in (("rx", net.get("rx_bps")), ("tx", net.get("tx_bps"))):
@@ -575,8 +575,8 @@ class Collector:
             if last.get("at") != self.last_sample_at:
                 self.last_sample_at = last.get("at")
                 site = last.get("site") or {}
-                self.push("viewers", site.get("viewers"))
-                self.push("live", site.get("live"))
+                self.push("browsers", site.get("browsers"))
+                self.push("calls", site.get("calls"))
         self.put("local", {"api": api, "api_json": as_json(api) if api.get("ok") else {}, "agent": agent, "agent_json": as_json(agent) if agent.get("ok") else {}, "metrics": metrics})
 
     def hub(self):
@@ -710,7 +710,7 @@ def header_lines(c):
         api, aj = loc["api"], loc["api_json"]
         if api.get("ok"):
             bits = [f"api ok {api['ms']:.0f}ms"]
-            for k in ("build", "version", "live"):
+            for k in ("build", "version"):
                 if aj.get(k) is not None and not isinstance(aj.get(k), (dict, list)):
                     bits.append(f"{k} {aj[k]}")
             api_t = " ".join(bits)
@@ -839,7 +839,7 @@ def check_rows(c):
     if loc:
         api, aj = loc["api"], loc["api_json"]
         if api.get("ok"):
-            bits = [f"ok {api['ms']:.0f}ms"] + [f"{k} {aj[k]}" for k in ("build", "version", "live") if aj.get(k) is not None and not isinstance(aj.get(k), (dict, list))]
+            bits = [f"ok {api['ms']:.0f}ms"] + [f"{k} {aj[k]}" for k in ("build", "version") if aj.get(k) is not None and not isinstance(aj.get(k), (dict, list))]
             rows.append({"label": "api", "text": " ".join(bits), "kind": "", "series": "api_ms"})
         else:
             rows.append({"label": "api", "text": f"{'http ' + str(api['code']) if api.get('code') else 'not answering'}", "kind": "bad", "series": "api_ms"})
@@ -1038,13 +1038,13 @@ def draw_site(scr, c, y, x, bh, bw):
     if m and m.get("ok"):
         samples = m["json"].get("samples") or []
         site = (samples[-1] if samples else {}).get("site") or {}
-    right = f"live {site.get('live', '?')}  viewers {site.get('viewers', '?')}" if site else ""
+    right = f"browsers {site.get('browsers', '?')}  calls {site.get('calls', '?')}" if site else ""
     td.box(scr, y, x, bh, bw, "site", right=right)
     ih = bh - 2
     if ih <= 0:
         return
     side = 20 if bw >= 44 else 0
-    vw = c.series("viewers")
+    vw = c.series("browsers")
     chw = bw - 4 - (side + 2 if side else 0)
     if vw:
         td.chart(scr, y + 1, x + 2, chw, ih - (1 if not site and ih > 1 else 0), vw, [C["green"]], min(vw) * 0.8)
@@ -1055,12 +1055,12 @@ def draw_site(scr, c, y, x, bh, bw):
     if not side:
         return
     sx = x + bw - side - 2
-    keys = [k for k in ("viewers", "live", "browsers", "named", "calls", "voice") if site.get(k) is not None]
+    keys = [k for k in ("browsers", "named", "calls", "voice") if site.get(k) is not None]
     for i, k in enumerate(keys[:max(0, ih - 1)]):
         td.put(scr, y + 1 + i, sx, f"{k:<9}", C["dim"])
         td.put(scr, y + 1 + i, sx + 9, f"{site[k]:>6}", C["fg"] | td.A_BOLD)
     if ih > len(keys):
-        td.put(scr, y + ih, sx, td.spark(c.series("live"), side - 2, 0), C["green"])
+        td.put(scr, y + ih, sx, td.spark(c.series("calls"), side - 2, 0), C["green"])
 
 
 def draw_checks(scr, c, y, x, bh, bw):

@@ -57,7 +57,7 @@ printf 'x' > "$D/fleet/nodes/pc2/ops_token"
 "${ENGINE[@]}" run -d --name rpt-replica --network "$NET" --ip "$NODE" --entrypoint sleep postgres:17-alpine infinity >/dev/null
 if hub grant pc2 5432 >/dev/null 2>&1; then bad "grant 5432 by hand is refused (F13)"; else ok "grant 5432 by hand is refused (F13)"; fi
 is "so nothing is granted and no pg_hba line is written" "$(sudo cat "$D/fleet/grants.tsv")|$("${ENGINE[@]}" exec rpt-database sh -c 'ls /var/lib/postgresql/data/fleet_hba.d 2>/dev/null | wc -l' | tr -d ' ')" "|0"
-if "${ENGINE[@]}" exec -e PGPASSWORD=nodentityrpt-replica psql -h "$HUB" -U nodentity -d nodentity -qtA -c "COPY (SELECT 1) TO PROGRAM 'id > /tmp/rce'" >/dev/null 2>&1; then
+if "${ENGINE[@]}" exec -e PGPASSWORD=nodentity rpt-replica psql -h "$HUB" -U nodentity -d nodentity -qtA -c "COPY (SELECT 1) TO PROGRAM 'id > /tmp/rce'" >/dev/null 2>&1; then
   bad "the old nodentity/nodentity login is gone (F13 repro)"
 else
   ok "the old nodentity/nodentity login is gone (F13 repro)"
@@ -101,7 +101,7 @@ is "the api's health probe says streaming with no lag" "$(on_node "SELECT EXISTS
 lsn="$(on_hub "SELECT pg_current_wal_lsn()::text")"
 until_true "the api's read-your-writes check passes once the node catches up" bash -c "[ \"\$(${ENGINE[*]} exec rpt-replica psql -U nodentity -d nodentity -qtA -c \"SELECT pg_last_wal_replay_lsn() >= '$lsn'::pg_lsn\")\" = t ]"
 
-if "${ENGINE[@]}" exec -e PGPASSWORD=nodentityrpt-replica psql -h "$HUB" -U nodentity -d nodentity -qtA -c "SELECT 1" >/dev/null 2>&1; then
+if "${ENGINE[@]}" exec -e PGPASSWORD=nodentity rpt-replica psql -h "$HUB" -U nodentity -d nodentity -qtA -c "SELECT 1" >/dev/null 2>&1; then
   bad "the old shared nodentity password does not log in"
 else
   ok "the old shared nodentity password does not log in"

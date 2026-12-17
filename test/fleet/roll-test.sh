@@ -153,8 +153,8 @@ printf '<!doctype html><title>roll-test</title>\n' > "$D/pages/index.html"
 cat > "$P/app.env" <<ENV
 DATABASE_URL=postgres://nodentity:rolltestpw@127.0.0.1:$PG_PORT/nodentity
 REDIS_URL=redis://127.0.0.1:$REDIS_PORT/0
-BOARD_ANON_KEY=$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')
-BOARD_POSTER_KEY=$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')
+BOARD_ANON_KEY=rolltest-anon-key
+BOARD_POSTER_KEY=rolltest-poster-key
 S3_ENDPOINT=http://127.0.0.1:9
 S3_ACCESS_KEY=rolltest
 S3_SECRET_KEY=rolltest

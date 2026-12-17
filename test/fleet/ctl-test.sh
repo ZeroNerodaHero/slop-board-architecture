@@ -29,18 +29,18 @@ trap cleanup EXIT
 [ -x "$BIN" ] || { echo "build the api first: cargo build -p api" >&2; exit 1; }
 proxy() {
   sed "s/bind :2375/bind 127.0.0.1:$2/" "$ROOT/fleet/$1.cfg" > "$D/$1.cfg"
-  "${ENGINE[@]}" run -d --name "$3" --network host --user root --label com.docker.compose.project=nodentity--label "com.docker.compose.service=$1" \
+  "${ENGINE[@]}" run -d --name "$3" --network host --user root --label com.docker.compose.project=nodentity --label "com.docker.compose.service=$1" \
     -v "$D/$1.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro" -v "$SOCK:/var/run/docker.sock" haproxy:2.9-alpine >/dev/null
 }
 proxy ctl-docker "$PROXY_PORT" "$TAG-ctl"
 proxy agent-docker "$AGENT_PROXY_PORT" "$TAG-agent"
-"${ENGINE[@]}" run -d --name "$TAG-app" --label com.docker.compose.project=nodentity--label com.docker.compose.service=api --stop-timeout 1 alpine:3.20 sleep 100000 >/dev/null
+"${ENGINE[@]}" run -d --name "$TAG-app" --label com.docker.compose.project=nodentity --label com.docker.compose.service=api --stop-timeout 1 alpine:3.20 sleep 100000 >/dev/null
 "${ENGINE[@]}" run -d --name "$TAG-other" --stop-timeout 1 alpine:3.20 sleep 100000 >/dev/null
-"${ENGINE[@]}" run -d --name "$TAG-agentsvc" --label com.docker.compose.project=nodentity--label com.docker.compose.service=agent --stop-timeout 1 alpine:3.20 sleep 100000 >/dev/null
-"${ENGINE[@]}" run -d --name "$TAG-disguised" --label com.docker.compose.project=nodentity--label com.docker.compose.service=api -v "$SOCK:/var/run/docker.sock" --stop-timeout 1 alpine:3.20 sleep 100000 >/dev/null
-"${ENGINE[@]}" run -d --name "$TAG-api2" --label com.docker.compose.project=nodentity--label com.docker.compose.service=api-2 --label slop.role=api --label slop.instance=2 --stop-timeout 1 alpine:3.20 sleep 100000 >/dev/null
-"${ENGINE[@]}" run -d --name "$TAG-unlabelled2" --label com.docker.compose.project=nodentity--label com.docker.compose.service=api-2 --stop-timeout 1 alpine:3.20 sleep 100000 >/dev/null
-"${ENGINE[@]}" run -d --name "$TAG-holder2" --label com.docker.compose.project=nodentity--label com.docker.compose.service=api-2 --label slop.role=api -v "$SOCK:/var/run/docker.sock" --stop-timeout 1 alpine:3.20 sleep 100000 >/dev/null
+"${ENGINE[@]}" run -d --name "$TAG-agentsvc" --label com.docker.compose.project=nodentity --label com.docker.compose.service=agent --stop-timeout 1 alpine:3.20 sleep 100000 >/dev/null
+"${ENGINE[@]}" run -d --name "$TAG-disguised" --label com.docker.compose.project=nodentity --label com.docker.compose.service=api -v "$SOCK:/var/run/docker.sock" --stop-timeout 1 alpine:3.20 sleep 100000 >/dev/null
+"${ENGINE[@]}" run -d --name "$TAG-api2" --label com.docker.compose.project=nodentity --label com.docker.compose.service=api-2 --label slop.role=api --label slop.instance=2 --stop-timeout 1 alpine:3.20 sleep 100000 >/dev/null
+"${ENGINE[@]}" run -d --name "$TAG-unlabelled2" --label com.docker.compose.project=nodentity --label com.docker.compose.service=api-2 --stop-timeout 1 alpine:3.20 sleep 100000 >/dev/null
+"${ENGINE[@]}" run -d --name "$TAG-holder2" --label com.docker.compose.project=nodentity --label com.docker.compose.service=api-2 --label slop.role=api -v "$SOCK:/var/run/docker.sock" --stop-timeout 1 alpine:3.20 sleep 100000 >/dev/null
 for _ in $(seq 1 20); do [ "$(code "127.0.0.1:$PROXY_PORT/_ping")" = 403 ] && break; sleep 0.5; done
 
 echo "the docker proxies"

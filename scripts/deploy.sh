@@ -453,21 +453,10 @@ sync_env_keys() {
 }
 
 ensure_db_password() {
-  local pw cid
+  local pw
   pw="$(env_file_value POSTGRES_PASSWORD)"
   [ -z "$pw" ] || return 0
   pw="$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')"
-  cid="$("${DOCKER[@]}" compose ps -a -q database 2>/dev/null || true)"
-  if [ -n "$cid" ]; then
-    note "the database already has data: moving it off the old shared password"
-    "${DOCKER[@]}" start "$cid" >/dev/null
-    for _ in $(seq 1 30); do
-      "${DOCKER[@]}" exec "$cid" pg_isready -U nodentity -d nodentity >/dev/null 2>&1 && break
-      sleep 1
-    done
-    printf "ALTER ROLE nodentity PASSWORD '%s';\n" "$pw" | "${DOCKER[@]}" exec -i "$cid" psql -v ON_ERROR_STOP=1 -U nodentity -d nodentity -q >/dev/null \
-      || die "could not give the database its new password. nothing was changed in $ENV_FILE"
-  fi
   set_env_key POSTGRES_PASSWORD "$pw"
   say "made a database password: POSTGRES_PASSWORD in $ENV_FILE"
 }
@@ -1399,18 +1388,12 @@ changed_services() {
       frontend/.dockerignore) echo frontend ;;
       api/*) echo api ;;
       voice/*) echo voice ;;
-      random-media/vrms/*) echo models ;;
       frontend/Caddyfile|frontend/Caddyfile.edge|frontend/maintenance.html|frontend/edge-cache.conf) echo caddy ;;
       frontend/*) echo frontend ;;
       docker-compose.yml) echo compose ;;
       monitor/*) echo monitor ;;
     esac
   done | sort -u
-}
-
-sync_models() {
-  [ -f scripts/models.sh ] && [ -d random-media/vrms ] || return 0
-  DOCKER_CMD="${DOCKER[*]-}" bash ./scripts/models.sh --if-changed || warn "the demo models did not go up (above). the stack is fine; ./scripts/models.sh tries again"
 }
 
 passwd_account() {
@@ -1491,8 +1474,6 @@ ${B}notes${N}
   (also a --pull that finds nothing to redeploy). passwd touches nothing.
   every run that ends well records its release (the highest v<n> tag reaching HEAD, the action's
   number for that push) in the database; /api/health says it under "version".
-  after the health check, the demo models (random-media/vrms) go into the bucket when that folder changed since
-  they last did (./scripts/models.sh --help). that never fails a run.
 EOF
 }
 
@@ -1698,7 +1679,6 @@ full_deploy() {
   purge_html_cache
   local ok=1
   wait_for_health || ok=0
-  if [ "$ok" -eq 1 ]; then sync_models; fi
   post_deploy_prune "$ok"
   show_result "$ok"
   if [ "$ok" -eq 1 ]; then record_deployed; record_release; fi
@@ -1726,7 +1706,6 @@ partial_deploy() {
   [ ${#swapped[@]} -eq 0 ] || check_swapped "${swapped[@]}"
   local ok=1
   wait_for_health || ok=0
-  if [ "$ok" -eq 1 ]; then sync_models; fi
   post_deploy_prune "$ok"
   say "containers"
   "${DOCKER[@]}" compose ps || true
@@ -1782,7 +1761,6 @@ main() {
       if [ "$OLD_HEAD" = "$NEW_HEAD" ]; then
         say "nothing changed since the last deploy, nothing to redeploy"
         refresh_env
-        sync_models
         [ "$PRUNE" = 0 ] || { pick_docker_cmd; prune_for_deploy; }
         exit 0
       fi
@@ -1795,11 +1773,8 @@ main() {
         if grep -qx "$svc" <<< "$changed"; then TARGETS+=("$svc"); fi
       done
       if [ ${#TARGETS[@]} -eq 0 ]; then
-        local what="docs only?"
-        ! grep -qx models <<< "$changed" || what="demo models"
-        say "$(git rev-parse --short "$OLD_HEAD") -> $(git rev-parse --short "$NEW_HEAD") changed no service files ($what), nothing to redeploy"
+        say "$(git rev-parse --short "$OLD_HEAD") -> $(git rev-parse --short "$NEW_HEAD") changed no service files (docs only?), nothing to redeploy"
         refresh_env
-        sync_models
         if [ -f "$DEPLOYED_FILE" ] && [ "$(tr -d '[:space:]' < "$DEPLOYED_FILE")" = "$OLD_HEAD" ]; then record_deployed; fi
         [ "$PRUNE" = 0 ] || { pick_docker_cmd; prune_for_deploy; }
         exit 0

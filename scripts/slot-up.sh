@@ -68,17 +68,14 @@ docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$src" | while IFS
   esac
   printf '%s\n' "$line" >> "$envfile"
 done
+for k in BOARD_ANON_KEY BOARD_POSTER_KEY; do
+  grep -q "^$k=." "$envfile" || { echo "api has no $k" >&2; exit 1; }
+done
 
 dburl="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$src" | sed -n 's/^DATABASE_URL=//p' | head -n 1)"
 redisurl="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$src" | sed -n 's/^REDIS_URL=//p' | head -n 1)"
 if [ -z "$dburl" ] || [ -z "$redisurl" ]; then
   echo "api has no database or redis url" >&2
-  exit 1
-fi
-anonkey="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$src" | sed -n 's/^BOARD_ANON_KEY=//p' | head -n 1)"
-posterkey="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$src" | sed -n 's/^BOARD_POSTER_KEY=//p' | head -n 1)"
-if [ -z "$anonkey" ] || [ -z "$posterkey" ]; then
-  echo "api has no board keys" >&2
   exit 1
 fi
 
@@ -108,6 +105,5 @@ esac
 export IMAGES="$images" TAG="$version" SLOT="$slot" SLOT_PORT="$port" SLOT_BIND="$bind"
 export SLOT_REDIS_PREFIX="$prefix" SLOT_MIGRATE="$migrate" SLOT_DATABASE_URL="$dburl"
 export SLOT_REDIS_URL="$redisurl" SLOT_NETWORK="$net" SLOT_ENV_FILE="$envfile"
-export BOARD_ANON_KEY="$anonkey" BOARD_POSTER_KEY="$posterkey"
 
 docker compose -p "slot-${slot}" -f fleet/slots.yml up -d --force-recreate --remove-orphans

@@ -710,10 +710,7 @@ keep_old_pairing() {
   old_hub="$(as_root cat "$NODE_DIR/pair.env" | awk -F= '$1 == "HUB_IP" { print $2; exit }')"
   in_fleet_net "$old_hub" || die "the old pair.env has no usable HUB_IP"
   say "keeping the old tunnel to $old_hub as $KEEP_OLD"
-  tmp="$(mktemp)"
-  as_root cat "$conf" | grep -v -e '--sport 8189' > "$tmp"
-  as_root install -m 0600 "$tmp" "$old_conf"
-  rm -f "$tmp"
+  as_root install -m 0600 "$conf" "$old_conf"
   old_dir="$NODE_DIR/old-$(date +%Y%m%d-%H%M%S)"
   as_root install -d -m 0700 "$old_dir"
   for f in pair.env node_secret ops_token wg.key hub_ssh hub_ssh.pub known_hosts secrets node.env wanted replicas.json; do

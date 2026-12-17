@@ -323,12 +323,6 @@ services:
       API_URL: http://api:4000
       VOICE_SECRET: ${VOICE_SECRET:-}
       RUST_LOG: "warn,voice=info,webrtc_ice=error"
-    healthcheck:
-      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/7881 && printf 'GET /health HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q ' 200 ' <&3"]
-      interval: 15s
-      timeout: 3s
-      start_period: 5s
-      retries: 3
     ports:
       - "7883:7883/udp"
 

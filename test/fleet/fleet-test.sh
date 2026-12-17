@@ -93,13 +93,13 @@ cat > "$D/Caddyfile" <<CADDY
 			stream_close_delay 1h
 		}
 	}
-	handle /ws {
-		reverse_proxy voice:17880 {
+	handle /voice {
+		reverse_proxy voice:17881 {
 			stream_close_delay 1h
 		}
 	}
-	handle /ws-nodelay {
-		reverse_proxy voice:17880
+	handle /voice-nodelay {
+		reverse_proxy voice:17881
 	}
 	handle_errors {
 		@api_down {
@@ -120,7 +120,7 @@ NODE_PID=$!
 PIDS+=("$NODE_PID")
 python3 "$ROOT/test/fleet/fake_node.py" "$D/hub-down" - 127.0.0.5 hub-api &
 PIDS+=($!)
-python3 "$ROOT/test/fleet/ws_echo.py" 17880 &
+python3 "$ROOT/test/fleet/ws_echo.py" 17881 &
 PIDS+=($!)
 "${ENGINE[@]}" run -d --name slop-fleet-caddy --network host --add-host api:127.0.0.5 --add-host voice:127.0.0.1 -e CADDY_ADMIN=unix//run/caddy-admin/admin.sock \
   -v "$D/Caddyfile:/etc/caddy/Caddyfile:ro" -v "$D/caddy:/run/caddy-admin" caddy:2-alpine >/dev/null
@@ -182,7 +182,7 @@ lands "and the node answers" node-api
 echo "== websockets stay open across fleet pushes (A1)"
 "${ENGINE[@]}" exec slop-fleet-caddy caddy list-modules 2>/dev/null | grep selection_policies | sed 's/^/  caddy has /' || true
 rm -f "$D/ws-go"
-python3 "$ROOT/test/fleet/ws_hold.py" "$CADDY_PORT" "$D/ws-go" /ws /ws-nodelay > "$D/ws-out" 2>&1 &
+python3 "$ROOT/test/fleet/ws_hold.py" "$CADDY_PORT" "$D/ws-go" /voice /voice-nodelay > "$D/ws-out" 2>&1 &
 WS=$!
 for _ in $(seq 1 20); do [ -s "$D/ws-out" ] && break; sleep 0.25; done
 is "a socket with stream_close_delay and one without are open through caddy" "$(head -n1 "$D/ws-out")" "alive alive"

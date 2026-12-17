@@ -66,9 +66,9 @@ class H(BaseHTTPRequestHandler):
         if kind == "agent" and self.path.startswith("/api/metrics"):
             if self.headers.get("authorization") != "Bearer opstoken-SECRET-0123456789":
                 return self.send(401, {"error": "token refused"})
-            return self.send(200, {"agent": {"build": "524b0e1"}, "samples": [{"problems": ["events-node9 exited"], "site": {"live": 6}}]})
+            return self.send(200, {"agent": {"build": "524b0e1"}, "samples": [{"problems": ["events-node9 exited"], "site": {"browsers": 6}}]})
         if kind == "api" and self.path == "/api/health":
-            return self.send(200, {"ok": True, "build": "524b0e1", "live": 6})
+            return self.send(200, {"ok": True, "build": "524b0e1", "version": "v42"})
         if kind == "hub" and self.path == "/health":
             return self.send(200, {"ok": True})
         self.send(404, {})
@@ -100,6 +100,7 @@ has "the tunnel handshake" "$out" "tunnel wg-slop handshake 12s ago"
 has "the hub answers" "$out" "hub 127.0.0.2:4400 ok"
 has "the internet answers" "$out" "internet ok"
 has "the local api and its build" "$out" "api ok"
+has "the local api's version" "$out" "version v42"
 has "the local agent" "$out" "agent ok build 524b0e1 up 36m00s 144 samples"
 has "the agent's problems, with the ops token" "$out" "1 problem: events-node9 exited"
 has "ffmpeg processes and their cpu" "$out" "ffmpeg 2 running"

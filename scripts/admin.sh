@@ -166,15 +166,16 @@ wait_healthy() {
   die "admin did not come up on http://$ip:$PORT"
 }
 
-media_addr() {
-  local key="$1" name="$2" port="$3" ip="$4" v
-  v="${!key:-$(env_value "$key")}"
+voice_addr() {
+  local v ip
+  v="${ADMIN_VOICE_ADDR:-$(env_value ADMIN_VOICE_ADDR)}"
   if [ -z "$v" ]; then
-    if "${DOCKER[@]}" ps --format '{{.Names}}' | grep -qx "$name"; then
-      v="$name:$port"
+    if "${DOCKER[@]}" ps --format '{{.Names}}' | grep -qx voice; then
+      v="voice:7881"
     else
+      ip="$(bind_ip)"
       v="$(env_value ADMIN_HUB_IP)"
-      v="${v:-${ip%.*}.1}:$port"
+      v="${v:-${ip%.*}.1}:7881"
     fi
   fi
   printf '%s' "$v"
@@ -183,7 +184,7 @@ media_addr() {
 deploy() {
   local ip voice
   ip="$(bind_ip)"
-  voice="$(media_addr ADMIN_VOICE_ADDR voice 7881 "$ip")"
+  voice="$(voice_addr)"
   note "site stats from voice $voice"
   ensure_db_password
   check_login
