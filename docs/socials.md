@@ -4,9 +4,9 @@ built. where else to find them: on their page, `/profile/<name>` (`ProfilePage.t
 
 ```mermaid
 flowchart LR
-  editor["/profile/:name, my own page · the editor: rows, the squares, the cards"] -->|"PUT /api/streamers/:name/socials · the bio's gate"| door["clean_socials · http(s) with a host, a kind off the list refused, 20 at most"]
+  editor["/profile/:name, my own page · the editor: rows, the squares, the cards"] -->|"PUT /api/users/:name/socials · the bio's gate"| door["clean_socials · http(s) with a host, a kind off the list refused, 20 at most"]
   door -->|"one jsonb, replaced whole"| row[("users.socials")]
-  row --> read["GET /api/streamers/:name/about-blocks · the page's read"]
+  row --> read["GET /api/users/:name/about-blocks · the page's read"]
   read --> page["/profile/:name · cleanSocials again, then anchors: target=_blank, rel=noopener noreferrer nofollow"]
   editor -.->|"a save lands on the page at once"| page
 ```
@@ -53,17 +53,17 @@ one column, the first jsonb on `users` (`chat_lines.badges` is the precedent). w
 
 | | route | does |
 |---|---|---|
-| PUT | `/api/streamers/:name/socials[?password=]` | body `{ layout?, size?, links: [{ kind, url, label? }] }`, replaced whole. the rules above; the first thing wrong is the answer: 400 `bad url. http or https, 500 characters at most`, `bad kind`, `bad layout. one of row, grid`, `bad size. one of small, medium, large`, `too many links. 20 at most`, `bad json body` for a body of another shape. the bio's gate: 403 `that name has an account. log in as it`, 403 `reserved name`. → `{ name, socials }` as kept (the struct, not the row's json: postgres orders keys its own way, and the three readers must agree byte for byte) |
-| GET | `/api/streamers/:name` | gains `socials`, the document. the profile popup's read |
-| GET | `/api/streamers/:name/about-blocks` | carries `socials`. the page's read, and the editor's seed |
+| PUT | `/api/users/:name/socials[?password=]` | body `{ layout?, size?, links: [{ kind, url, label? }] }`, replaced whole. the rules above; the first thing wrong is the answer: 400 `bad url. http or https, 500 characters at most`, `bad kind`, `bad layout. one of row, grid`, `bad size. one of small, medium, large`, `too many links. 20 at most`, `bad json body` for a body of another shape. the bio's gate: 403 `that name has an account. log in as it`, 403 `reserved name`. → `{ name, socials }` as kept (the struct, not the row's json: postgres orders keys its own way, and the three readers must agree byte for byte) |
+| GET | `/api/users/:name` | gains `socials`, the document. the profile popup's read |
+| GET | `/api/users/:name/about-blocks` | carries `socials`. the page's read, and the editor's seed |
 
 the home card, the people, the search, the following list and the chats do not carry it (`home.rs`, `follows.rs`, `dms.rs` run their own selects): a link is a thing on the person's page, not a thing beside their face in a list.
 
 ## pages
 
-**the page.** `/profile/<name>` reads `GET /api/streamers/<name>/about-blocks`, which carries `socials`. under the about page, `#socials` (`Socials.tsx`) with `data-layout` and `data-size` on the box. a `socials` block in the about page draws them there instead and the list is left out, so the links show once. a row: a chip per link, the icon and the word side by side, in a line that wraps, the host in a tooltip. a grid: `repeat(auto-fill, minmax(…))` of squares, the icon over the word over the host. three sizes: the icon at 16, 28 or 40, the chip's padding and type with it. the word is the label, else the kind. no links and no about page: the empty face, `nothing here yet`.
+**the page.** `/profile/<name>` reads `GET /api/users/<name>/about-blocks`, which carries `socials`. under the about page, `#socials` (`Socials.tsx`) with `data-layout` and `data-size` on the box. a `socials` block in the about page draws them there instead and the list is left out, so the links show once. a row: a chip per link, the icon and the word side by side, in a line that wraps, the host in a tooltip. a grid: `repeat(auto-fill, minmax(…))` of squares, the icon over the word over the host. three sizes: the icon at 16, 28 or 40, the chip's padding and type with it. the word is the label, else the kind. no links and no about page: the empty face, `nothing here yet`.
 
-**the editor.** only on your own page: the login, or a name with no account that is your nick. `#socials-edit` reads `edit links`, or `add links` with none, and opens `#socials-editor` (`SocialsEditor.tsx`) in the links' place, seeded from what the page shows; the draft is the editor's own, so nothing outlives it. while a `socials` block draws the links, it follows the draft and the layout and size cards are left out, since the block draws its own way. top to bottom: the rows (`#socials-list`, a left drag handle that also moves by keyboard, the kind's icon, the url box, the label box, ×), the kinds to add (`#socials-add-<kind>`, `n of 20` under them), the layout cards and the size cards.
+**the editor.** only on your own page, logged in as that name. `#socials-edit` reads `edit links`, or `add links` with none, and opens `#socials-editor` (`SocialsEditor.tsx`) in the links' place, seeded from what the page shows; the draft is the editor's own, so nothing outlives it. while a `socials` block draws the links, it follows the draft and the layout and size cards are left out, since the block draws its own way. top to bottom: the rows (`#socials-list`, a left drag handle that also moves by keyboard, the kind's icon, the url box, the label box, ×), the kinds to add (`#socials-add-<kind>`, `n of 20` under them), the layout cards and the size cards.
 
 **the save model.** one document, one button: `save links` (`#socials-save`, or ctrl/cmd+s while the draft differs) checks every row first (`not saved: link 3 is not a url`, in a notice, the editor stays), puts the whole document, and closes the editor on the kept one, which the page shows at once; a second press while one is on its way does nothing, and a draft changed meanwhile stays open. `cancel` (`#socials-cancel`) closes it, asking `discard changes?` first when the draft differs (`ConfirmDialog`), and the next `edit links` starts again from the page.
 

@@ -63,10 +63,8 @@ import {
   hsvToHex,
   inkOn,
   cleanLink,
-  compactCount,
   httpUrl,
   isBlank,
-  joinedWord,
   kindWord,
   markdownToHtml,
   moved,
@@ -138,15 +136,6 @@ test('ids fit the server rule', () => {
   for (let i = 0; i < 50; i++) assert.match(newId(), /^b[a-z0-9]{10}$/);
 });
 
-test('numbers and dates read short', () => {
-  assert.equal(compactCount(214), '214');
-  assert.equal(compactCount(1234), '1.2K');
-  assert.equal(compactCount(48_200), '48K');
-  assert.equal(compactCount(2_350_000), '2.3M');
-  assert.equal(joinedWord('2026-10-04T12:00:00Z'), "OCT '26");
-  assert.equal(joinedWord(null), '');
-});
-
 test('moving keeps every block', () => {
   assert.deepEqual(moved(['a', 'b', 'c'], 0, 2), ['b', 'c', 'a']);
   assert.deepEqual(moved(['a', 'b', 'c'], 2, 0), ['c', 'a', 'b']);
@@ -159,7 +148,6 @@ test('blank blocks stay off the viewer page', () => {
   assert.equal(isBlank(blankBlock('socials'), 0), true);
   assert.equal(isBlank(blankBlock('socials'), 2), false);
   assert.equal(isBlank(blankBlock('image'), 0), true);
-  assert.equal(isBlank(blankBlock('stats'), 0), false);
   assert.equal(blockWord(blankBlock('text', { md: '### hi there' })), 'text · hi there');
   assert.equal(kindWord('buttons'), 'links');
   assert.equal(kindWord('gallery'), 'gallery');
@@ -399,9 +387,9 @@ test('old rows stack by their tallest block, the same as the server', () => {
     ['image', 6],
     ['socials', 4],
     ['heading', 12],
-    ['stats', 4],
-    ['stats', 4],
-    ['stats', 4],
+    ['sound', 4],
+    ['sound', 4],
+    ['sound', 4],
     ['text', 8]
   ];
   const out = flowed(kinds.map(([kind, span], i) => ({ ...blankBlock(kind, { id: `b${i}` }), span })));
@@ -535,8 +523,7 @@ test('new blocks start at the same physical height at every density', () => {
 
 test('the add picker offers every kind except heading and the retired ones', () => {
   for (const k of ['heading', 'quote', 'divider', 'gallery', 'panel', 'buttons', 'clip', 'sound'] as const) assert.ok(!ADD_KINDS.includes(k));
-  assert.deepEqual(ADD_KINDS, ['text', 'image', 'socials', 'stats']);
-  assert.equal(ADD_KINDS.length, 4);
+  assert.deepEqual(ADD_KINDS, ['text', 'image', 'socials']);
 });
 
 test('the add picker does not offer sound', () => {
@@ -664,7 +651,7 @@ test('picker arrow keys step by the rendered column count', () => {
   assert.match(src, /e\.key === 'ArrowDown' \? PICK_COLS : e\.key === 'ArrowUp' \? -PICK_COLS/);
   assert.match(src, /id="about-cell-picker"[\s\S]*?PICK_GRID\[PICK_COLS\]\s*\)\}\s*>\s*\{ADD_KINDS\.map/);
   assert.doesNotMatch(src, /const PICK_COLS =/);
-  assert.equal(PICK_COLS, 4);
+  assert.equal(PICK_COLS, 3);
   assert.equal(Math.ceil(ADD_KINDS.length / PICK_COLS), 1);
   assert.match(aboutSrc('AboutEditor.tsx'), /cn\('grid gap-2 pb-2', PICK_GRID\[PICK_COLS\]\)\}>\s*\{ADD_KINDS\.map/);
 });

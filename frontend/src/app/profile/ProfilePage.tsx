@@ -5,7 +5,6 @@ import { useParams } from 'react-router-dom';
 import { type AboutPage, isBlank } from '@/infra/about-blocks';
 import { ApiError, api } from '@/infra/api';
 import { meAtom } from '@/infra/atoms/auth-atoms';
-import { myNameAtom } from '@/infra/atoms/profile-atoms';
 import { cleanName, isValidName } from '@/infra/names';
 import { type SocialLink, socialHref, type Socials as SocialsDoc } from '@/infra/socials';
 import { useTabTitle } from '@/infra/use-tab-title';
@@ -27,7 +26,7 @@ function usePage(name: string) {
     api
       .aboutBlocks(name)
       .then((page) => {
-        if (live) setLoad({ kind: 'page', page: { ...page, blocks: page.blocks.filter((block) => block.kind !== 'stats') } });
+        if (live) setLoad({ kind: 'page', page });
       })
       .catch((err: unknown) => {
         if (!live) return;
@@ -109,8 +108,7 @@ function Loaded({ name, page, mine, onSaved }: { name: string; page: AboutPage; 
 function Body({ name }: { name: string }) {
   const { load, retry, saved } = usePage(name);
   const me = useAtomValue(meAtom);
-  const myName = useAtomValue(myNameAtom);
-  const mine = load.kind === 'page' && myName === name && (me === name || load.page.joined === null);
+  const mine = me === name;
   useTabTitle(name);
   return (
     <PageFrame title={name} titleId="profile-title" wide>

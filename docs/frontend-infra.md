@@ -23,7 +23,7 @@ account you are the name in `nickAtom` (localstorage), see chat-atoms.
 ## `atoms/calendar-atoms.ts`
 
 The calendar on the watch page: a week of the name's sessions from
-`GET /api/streamers/:name/sessions?from=&to=`, as rows; `Calendar.tsx` turns them into blocks
+`GET /api/users/:name/sessions?from=&to=`, as rows; `Calendar.tsx` turns them into blocks
 in the viewer's zone. A week runs monday to sunday: `page` 0 is the one with today in it, 1
 the week before, and so on. The rows are asked again when the stream on screen starts or
 ends, so the open block appears and closes with no reload, and when the grid is opened on
@@ -88,7 +88,7 @@ asks again behind it. Search goes to `GET /api/search` a beat after the last let
 (`setSearchQuery`), and what it answered is kept a short while, so letters it has seen, or
 more letters than an answer that was complete, are shown without asking. What the person
 card needs past what its row holds (a chat line's speaker: the word and the status) comes
-from `GET /api/streamers/:name` when a card shows, kept a short while per name. A guest
+from `GET /api/users/:name` when a card shows, kept a short while per name. A guest
 follows too, in this browser alone (the last part of this file): the names are kept here,
 localstorage like the nick, and told to nobody, and how each of them is comes from that
 same profile read, a name each.
@@ -254,7 +254,7 @@ The chat welcome (docs/chat.md): a line from the bot `Eques` at the top of a str
 when it is opened, drawn on that viewer's screen alone (ChatPanel.tsx `WelcomeLine`). Never
 sent, never in the room's lines: no history, no unread, no mention. The streamer keeps whether
 it is said and the words (`welcome_on`, `welcome` on the profile read and the watch grant;
-`PUT /api/streamers/:name/welcome`); a viewer may turn every stream's off for this browser.
+`PUT /api/users/:name/welcome`); a viewer may turn every stream's off for this browser.
 
 ## `calendar.ts`
 

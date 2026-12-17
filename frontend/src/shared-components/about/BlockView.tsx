@@ -8,11 +8,9 @@ import {
   SUB_MAX,
   TITLE_MAX,
   blockStyle,
-  compactCount,
   fileSrc,
   inkOn,
   isVideo,
-  joinedWord,
   markdownToHtml,
   type TextFit,
   textFit
@@ -629,45 +627,6 @@ function Sound({ b, name, edit, ink, still }: { b: AboutBlock; name: string; edi
   );
 }
 
-const STAT_ROOM = 'min-h-0 flex-1 [container-type:size]';
-const STAT_FIT: Record<number, string> = {
-  1: '[--f:min(24px,46cqh,30.3cqw)]',
-  2: '[--f:min(24px,21.3cqh,30.3cqw)] [@container(min-aspect-ratio:151/100)]:grid-cols-2 [@container(min-aspect-ratio:151/100)]:[--f:min(24px,46cqh,14.1cqw)]'
-};
-const STAT_GRID = 'grid h-full grid-cols-1 content-center items-center gap-x-[calc(var(--f)/2)] gap-y-[calc(var(--f)/3)]';
-const STAT_ITEM = 'flex min-w-0 flex-col items-stretch gap-[calc(var(--f)/12)]';
-const STAT_VALUE = 'whitespace-nowrap text-[length:var(--f)] font-extrabold leading-[1.334] tabular-nums text-textPrimary';
-const STAT_WORD = 'whitespace-nowrap text-[length:calc(var(--f)*5/12)] font-semibold uppercase leading-[1.6] tracking-wider text-textTertiary';
-
-function Stats({ b, name, meta }: { b: AboutBlock; name: string; meta: PageMeta }) {
-  const figures: [string, string][] = [
-    [compactCount(meta.followers), 'followers']
-  ];
-  const joined = joinedWord(meta.joined);
-  if (joined) figures.push([joined, 'joined']);
-  return (
-    <Shell b={b} name={name}>
-      <div className={STAT_ROOM}>
-        <dl className={cn(STAT_GRID, STAT_FIT[figures.length])}>
-          {figures.map(([value, word]) => (
-            <div key={word} className={cn('flex min-w-0', JUSTIFY[b.align])}>
-              <div className={STAT_ITEM}>
-                <dt className={cn('order-2', STAT_WORD)}>{word}</dt>
-                <dd className={cn('order-1', STAT_VALUE)}>{value}</dd>
-              </div>
-            </div>
-          ))}
-        </dl>
-      </div>
-      {b.socials && meta.socials.links.length > 0 && (
-        <div className={cn('flex', JUSTIFY[b.align])}>
-          <Chips name={name} meta={meta} />
-        </div>
-      )}
-    </Shell>
-  );
-}
-
 function Quote({ b, name, ink }: { b: AboutBlock; name: string; ink?: Inline }) {
   const html = htmlOf(b);
   if (!html && !ink) return null;
@@ -808,8 +767,6 @@ export function BlockView({
       return <Clip b={b} name={name} edit={edit} ink={ink} still={still} />;
     case 'sound':
       return <Sound b={b} name={name} edit={edit} ink={ink} still={still} />;
-    case 'stats':
-      return <Stats b={b} name={name} meta={meta} />;
     case 'quote':
       return <Quote b={b} name={name} ink={ink} />;
     case 'divider':

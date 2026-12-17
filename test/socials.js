@@ -55,8 +55,8 @@ const shown = (page) =>
   const me = await request.newContext({ baseURL: BASE, ignoreHTTPSErrors: true });
   const nosy = await request.newContext({ baseURL: BASE, ignoreHTTPSErrors: true });
   const anon = await request.newContext({ baseURL: BASE, ignoreHTTPSErrors: true });
-  const putSocials = (ctx, name, doc) => ctx.put(`/api/streamers/${name}/socials`, { data: doc });
-  const socialsOf = async (name) => (await body(await anon.get(`/api/streamers/${name}`)))?.socials;
+  const putSocials = (ctx, name, doc) => ctx.put(`/api/users/${name}/socials`, { data: doc });
+  const socialsOf = async (name) => (await body(await anon.get(`/api/users/${name}`)))?.socials;
 
   await step('a name with no links: the empty document on the profile read, not a missing field', async () => {
     for (const [who, ctx] of [

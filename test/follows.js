@@ -42,10 +42,10 @@ const find = (list, name) => (Array.isArray(list) ? list.find((f) => f.name === 
   await step('nobody: follow 401, the list 401, a profile says 0 followers and not following, search answers', async () => {
     const up = await star.post('/api/signup', { data: { name: STAR, password: PW } });
     expect(up.status() === 201, `signup of ${STAR} got ${up.status()}`);
-    const f = await anon.post(`/api/streamers/${STAR}/follow`);
+    const f = await anon.post(`/api/users/${STAR}/follow`);
     const l = await anon.get('/api/following');
     expect(f.status() === 401 && l.status() === 401, `nobody got ${f.status()} and ${l.status()}`);
-    const p = await body(await anon.get(`/api/streamers/${STAR}`));
+    const p = await body(await anon.get(`/api/users/${STAR}`));
     expect(p.followers === 0 && p.following === false, `profile says ${JSON.stringify(p)}`);
     const hits = await body(await anon.get(`/api/search?q=${STAR.slice(0, 6)}`));
     expect(Array.isArray(hits) && find(hits, STAR) && find(hits, STAR).following === false, `search says ${JSON.stringify(hits)}`);
@@ -55,13 +55,13 @@ const find = (list, name) => (Array.isArray(list) ? list.find((f) => f.name === 
   await step('fan follows star: 204, twice 204, self 400; the counts and the flag', async () => {
     const up = await fan.post('/api/signup', { data: { name: FAN, password: PW } });
     expect(up.status() === 201, `signup of ${FAN} got ${up.status()}`);
-    const one = await fan.post(`/api/streamers/${STAR}/follow`);
-    const two = await fan.post(`/api/streamers/${STAR}/follow`);
-    const self = await fan.post(`/api/streamers/${FAN}/follow`);
+    const one = await fan.post(`/api/users/${STAR}/follow`);
+    const two = await fan.post(`/api/users/${STAR}/follow`);
+    const self = await fan.post(`/api/users/${FAN}/follow`);
     expect(one.status() === 204 && two.status() === 204, `follow got ${one.status()} then ${two.status()}`);
     expect(self.status() === 400, `following yourself got ${self.status()}`);
-    const mine = await body(await fan.get(`/api/streamers/${STAR}`));
-    const theirs = await body(await anon.get(`/api/streamers/${STAR}`));
+    const mine = await body(await fan.get(`/api/users/${STAR}`));
+    const theirs = await body(await anon.get(`/api/users/${STAR}`));
     expect(mine.followers === 1 && mine.following === true, `as fan: ${JSON.stringify(mine)}`);
     expect(theirs.followers === 1 && theirs.following === false, `as nobody: ${JSON.stringify(theirs)}`);
     expect(mine.follows_you === false && theirs.follows_you === false, `follows_you: ${mine.follows_you} / ${theirs.follows_you}`);
@@ -78,29 +78,29 @@ const find = (list, name) => (Array.isArray(list) ? list.find((f) => f.name === 
     const list = await body(await fan.get('/api/following'));
     const s = find(list, STAR);
     expect(s && typeof s.presence === 'string' && s.live === false && s.verified === true && s.mutual === false, `the list: ${JSON.stringify(list)}`);
-    const before = await body(await anon.get(`/api/streamers/${FREE}`));
+    const before = await body(await anon.get(`/api/users/${FREE}`));
     expect(before.verified === false && before.followers === 0, `free before: ${JSON.stringify(before)}`);
-    const f = await fan.post(`/api/streamers/${FREE}/follow`);
+    const f = await fan.post(`/api/users/${FREE}/follow`);
     expect(f.status() === 204, `following a free name got ${f.status()}`);
-    const after = await body(await anon.get(`/api/streamers/${FREE}`));
+    const after = await body(await anon.get(`/api/users/${FREE}`));
     expect(after.followers === 1, `free after: ${JSON.stringify(after)}`);
     expect(after.joined_at === null, `a free name says joined_at ${JSON.stringify(after.joined_at)}`);
     const again = await body(await fan.get('/api/following'));
     expect(again.length === 2 && find(again, FREE), `the list now: ${again.map((f) => f.name).join(' ')}`);
-    const back = await star.post(`/api/streamers/${FAN}/follow`);
+    const back = await star.post(`/api/users/${FAN}/follow`);
     expect(back.status() === 204, `star following fan got ${back.status()}`);
     const mutual = find(await body(await fan.get('/api/following')), STAR);
     const freeMutual = find(await body(await fan.get('/api/following')), FREE);
     expect(mutual && mutual.mutual === true, `star should be a friend: ${JSON.stringify(mutual)}`);
     expect(freeMutual && freeMutual.mutual === false, `a free name cannot follow back: ${JSON.stringify(freeMutual)}`);
-    const friend = await body(await fan.get(`/api/streamers/${STAR}`));
-    const stranger = await body(await anon.get(`/api/streamers/${STAR}`));
+    const friend = await body(await fan.get(`/api/users/${STAR}`));
+    const stranger = await body(await anon.get(`/api/users/${STAR}`));
     expect(friend.follows_you === true && stranger.follows_you === false, `follows_you as fan ${friend.follows_you}, as nobody ${stranger.follows_you}`);
-    const undo = await star.post(`/api/streamers/${FAN}/unfollow`);
+    const undo = await star.post(`/api/users/${FAN}/unfollow`);
     expect(undo.status() === 204, `star unfollowing fan got ${undo.status()}`);
     const plain = find(await body(await fan.get('/api/following')), STAR);
     expect(plain && plain.mutual === false, `after star unfollows: ${JSON.stringify(plain)}`);
-    const unfriended = await body(await fan.get(`/api/streamers/${STAR}`));
+    const unfriended = await body(await fan.get(`/api/users/${STAR}`));
     expect(unfriended.follows_you === false, `after star unfollows the profile says follows_you ${unfriended.follows_you}`);
     return `${STAR} is ${s.presence}; ${FREE} has a row and 1 follower; mutual and follows_you flip`;
   });
@@ -152,7 +152,7 @@ const find = (list, name) => (Array.isArray(list) ? list.find((f) => f.name === 
 
   await step('the card: the pointer resting on a row shows the face with the word on it, the name and their status; nothing counted', async () => {
     const STATUS = 'hello from the card test';
-    const put = await star.put(`/api/streamers/${STAR}`, { data: { bio: STATUS } });
+    const put = await star.put(`/api/users/${STAR}`, { data: { bio: STATUS } });
     expect(put.status() === 200, `setting star's status got ${put.status()}`);
     await fanPage.mouse.move(600, 100);
     await fanPage.waitForSelector('#user-panel[data-open="false"]', { timeout: 5000 });
@@ -200,11 +200,11 @@ const find = (list, name) => (Array.isArray(list) ? list.find((f) => f.name === 
     await fanPage.click('#follow');
     await fanPage.waitForFunction(() => document.querySelector('#follow')?.dataset.following === 'false', null, { timeout: 10000 });
     await fanPage.waitForFunction(() => /^0 followers$/.test(document.querySelector('#followers')?.textContent?.trim() || ''), null, { timeout: 10000 });
-    const gone = await body(await anon.get(`/api/streamers/${STAR}`));
+    const gone = await body(await anon.get(`/api/users/${STAR}`));
     expect(gone.followers === 0, `after unfollow the api says ${gone.followers}`);
     await fanPage.click('#follow');
     await fanPage.waitForFunction(() => document.querySelector('#follow')?.dataset.following === 'true', null, { timeout: 10000 });
-    const back = await body(await anon.get(`/api/streamers/${STAR}`));
+    const back = await body(await anon.get(`/api/users/${STAR}`));
     expect(back.followers === 1, `after following again the api says ${back.followers}`);
     return 'following → follow → following, 1 → 0 → 1';
   });
@@ -243,7 +243,7 @@ const find = (list, name) => (Array.isArray(list) ? list.find((f) => f.name === 
     expect(!(await p.$('#sec-name')), 'the security tab opened for a follow that needs no account');
     await p.reload({ waitUntil: 'domcontentloaded' });
     await p.waitForSelector(`#friends-list #friend-${STAR}`, { timeout: 15000 });
-    const theirs = await body(await anon.get(`/api/streamers/${STAR}`));
+    const theirs = await body(await anon.get(`/api/users/${STAR}`));
     const word = await p.$eval(`#friend-${STAR}`, (el) => el.closest('li')?.dataset.presence || '');
     expect(word === theirs.presence, `the row reads ${word}, the api says ${theirs.presence}`);
     expect(theirs.followers === 1, `a guest's follow moved the count: ${theirs.followers} followers`);
@@ -268,7 +268,7 @@ const find = (list, name) => (Array.isArray(list) ? list.find((f) => f.name === 
     expect(res.status() === 200, `rename got ${res.status()} ${JSON.stringify(await body(res))}`);
     const list = await body(await fan.get('/api/following'));
     expect(find(list, RENAMED) && !find(list, STAR), `the list after the rename: ${list.map((f) => f.name).join(' ')}`);
-    const p = await body(await fan.get(`/api/streamers/${RENAMED}`));
+    const p = await body(await fan.get(`/api/users/${RENAMED}`));
     expect(p.followers === 1 && p.following === true, `the new name says ${JSON.stringify(p)}`);
     return `${STAR} → ${RENAMED}, still followed`;
   });
@@ -285,7 +285,7 @@ const find = (list, name) => (Array.isArray(list) ? list.find((f) => f.name === 
     expect(typeof r.presence === 'string' && age >= 0 && age < 10 * 60 * 1000, `ended_at ${r.ended_at} is ${Math.round(age / 1000)}s old`);
     const at = (p) => new Date(p.ended_at).getTime();
     for (let i = 1; i < recent.length; i++) expect(at(recent[i - 1]) >= at(recent[i]), `not newest first: ${recent[i - 1].name} then ${recent[i].name}`);
-    const p = await body(await anon.get(`/api/streamers/${RENAMED}`));
+    const p = await body(await anon.get(`/api/users/${RENAMED}`));
     expect(p.last_live && new Date(p.last_live).getTime() === at(r), `the profile says last_live ${p.last_live}, recent says ${r.ended_at}`);
     await fanPage.goto(`${BASE}/`, { waitUntil: 'domcontentloaded' });
     await fanPage.waitForSelector(`#recent-${RENAMED}`, { timeout: 15000 });
@@ -301,11 +301,11 @@ const find = (list, name) => (Array.isArray(list) ? list.find((f) => f.name === 
     await fanPage.waitForSelector(`#friend-unfollow-${RENAMED}`, { timeout: 10000 });
     await fanPage.click(`#friend-unfollow-${RENAMED}`);
     await fanPage.waitForSelector(`#friend-${RENAMED}`, { state: 'detached', timeout: 10000 });
-    const again = await fan.post(`/api/streamers/${RENAMED}/unfollow`);
+    const again = await fan.post(`/api/users/${RENAMED}/unfollow`);
     expect(again.status() === 204, `unfollowing again got ${again.status()}`);
-    const p = await body(await anon.get(`/api/streamers/${RENAMED}`));
+    const p = await body(await anon.get(`/api/users/${RENAMED}`));
     expect(p.followers === 0, `after unfollow: ${JSON.stringify(p)}`);
-    for (const n of [FREE, 'pal' + RUN]) await fan.post(`/api/streamers/${n}/unfollow`);
+    for (const n of [FREE, 'pal' + RUN]) await fan.post(`/api/users/${n}/unfollow`);
     const list = await body(await fan.get('/api/following'));
     expect(list.length === 0, `the list is not empty: ${list.map((f) => f.name).join(' ')}`);
     return 'nobody followed';

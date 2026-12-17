@@ -134,7 +134,7 @@ while [ "$made" -lt "$COUNT" ]; do
   tries=$((tries + 1)); [ "$tries" -le $((COUNT * 6)) ] || die "ran out of free names after $tries tries. made $made"
   name="${ADJ[$(rand ${#ADJ[@]})]}-${NOUN[$(rand ${#NOUN[@]})]}"
   [ "$tries" -gt 40 ] && name="$name$(rand 100)"
-  if curl -sk --max-time 10 "$BASE/api/streamers/$name" | grep -q '"verified":true'; then continue; fi
+  if curl -sk --max-time 10 "$BASE/api/users/$name" | grep -q '"verified":true'; then continue; fi
 
   out="$(docker compose exec -T -e RUST_LOG=warn api api passwd "$name" 2>&1)" || { note "skip $name: ${out##*$'\n'}"; continue; }
   pw="$(printf '%s\n' "$out" | sed -n 's/.*new password is[[:space:]]*//p' | head -n 1 | tr -d '[:space:]')"
@@ -146,19 +146,19 @@ while [ "$made" -lt "$COUNT" ]; do
   [ "$code" = 200 ] || { warn "$name: login got $code"; continue; }
 
   bio="$(random_bio)"
-  code="$(status -b "$JAR" -X PUT "$BASE/api/streamers/$name" -H 'content-type: application/json' -d "{\"bio\":$(json_string "$bio")}")"
+  code="$(status -b "$JAR" -X PUT "$BASE/api/users/$name" -H 'content-type: application/json' -d "{\"bio\":$(json_string "$bio")}")"
   [ "$code" = 200 ] || warn "$name: bio got $code"
 
   a="${FILES[$(rand ${#FILES[@]})]}"; b="${FILES[$(rand ${#FILES[@]})]}"
   [ ${#FILES[@]} -gt 1 ] && while [ "$b" = "$a" ]; do b="${FILES[$(rand ${#FILES[@]})]}"; done
   if cut_picture "$a" 256:256 "$TMP/avatar.jpg"; then
-    code="$(status -b "$JAR" -X PUT "$BASE/api/streamers/$name/avatar" -H 'content-type: image/jpeg' --data-binary "@$TMP/avatar.jpg")"
+    code="$(status -b "$JAR" -X PUT "$BASE/api/users/$name/avatar" -H 'content-type: image/jpeg' --data-binary "@$TMP/avatar.jpg")"
     [ "$code" = 200 ] || warn "$name: picture got $code"
   else
     warn "$name: could not cut a picture from $(basename "$a")"
   fi
   if cut_picture "$b" 640:360 "$TMP/thumb.jpg"; then
-    code="$(status -b "$JAR" -X PUT "$BASE/api/streamers/$name/thumbs" -H 'content-type: image/jpeg' --data-binary "@$TMP/thumb.jpg")"
+    code="$(status -b "$JAR" -X PUT "$BASE/api/users/$name/thumbs" -H 'content-type: image/jpeg' --data-binary "@$TMP/thumb.jpg")"
     [ "$code" = 200 ] || warn "$name: thumbnail got $code"
   else
     warn "$name: could not cut a thumbnail from $(basename "$b")"

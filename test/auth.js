@@ -78,11 +78,11 @@ const body = async (res) => {
   });
 
   await step('the bio of a claimed name: anonymous 403, the owner 200', async () => {
-    const no = await anon.put(`/api/streamers/${NAME}`, { data: { bio: 'not mine' } });
+    const no = await anon.put(`/api/users/${NAME}`, { data: { bio: 'not mine' } });
     expect(no.status() === 403, `anonymous got ${no.status()}`);
-    const yes = await owner.put(`/api/streamers/${NAME}`, { data: { bio: 'mine' } });
+    const yes = await owner.put(`/api/users/${NAME}`, { data: { bio: 'mine' } });
     expect(yes.status() === 200, `owner got ${yes.status()}`);
-    const read = await body(await anon.get(`/api/streamers/${NAME}`));
+    const read = await body(await anon.get(`/api/users/${NAME}`));
     expect(read.bio === 'mine', `bio is ${JSON.stringify(read)}`);
     return 'bio stays "mine"';
   });
@@ -312,8 +312,8 @@ const body = async (res) => {
     expect(grant && grant.name === NEW, `the grant says ${JSON.stringify(grant)}`);
     const again = await owner.post('/api/name', { data: { name: 'again' + RUN, password: PW2 } });
     expect(again.status() === 403 && /again from/.test((await body(again)).error), `a second rename got ${again.status()}`);
-    const old = await body(await anon.get(`/api/streamers/${NAME}`));
-    const now = await body(await anon.get(`/api/streamers/${NEW}`));
+    const old = await body(await anon.get(`/api/users/${NAME}`));
+    const now = await body(await anon.get(`/api/users/${NEW}`));
     expect(old.verified === false && now.verified === true, `old verified ${old.verified}, new ${now.verified}`);
     return `302 → /watch/${NEW}; the grant is for ${grant.name}`;
   });

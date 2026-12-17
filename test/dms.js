@@ -52,7 +52,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
     const stranger = await ann.post(`/api/dm/${BEN}`, { data: { text: 'hi' } });
     expect(stranger.status() === 403, `a stranger's line got ${stranger.status()}`);
     expect(/not friends/.test((await body(stranger))?.error || ''), `the refusal says ${JSON.stringify(await body(stranger))}`);
-    const follow = await ann.post(`/api/streamers/${BEN}/follow`);
+    const follow = await ann.post(`/api/users/${BEN}/follow`);
     expect(follow.status() === 204, `ann following ben got ${follow.status()}`);
     const oneWay = await ann.post(`/api/dm/${BEN}`, { data: { text: 'hi' } });
     expect(oneWay.status() === 403, `a one-way follow's line got ${oneWay.status()}`);
@@ -64,7 +64,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
   });
 
   await step('friends: 201 with the line; the thread and the list, with 1 new for ben; the limits', async () => {
-    const back = await ben.post(`/api/streamers/${ANN}/follow`);
+    const back = await ben.post(`/api/users/${ANN}/follow`);
     expect(back.status() === 204, `ben following ann got ${back.status()}`);
     const sent = await ann.post(`/api/dm/${BEN}`, { data: { text: '  hi ben \u200b ' } });
     expect(sent.status() === 201, `a friend's line got ${sent.status()}: ${JSON.stringify(await body(sent))}`);
@@ -445,7 +445,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
   await step('pictures over the api: a picture alone is a line with its id and no words, read back everywhere; a bad id, an unknown one and eleven are refused', picturesOverTheApi);
 
   await step('a stranger again: unfollowed, the thread still reads but a line is refused with the words in the composer; the line button goes', async () => {
-    const undo = await ben.post(`/api/streamers/${ANN}/unfollow`);
+    const undo = await ben.post(`/api/users/${ANN}/unfollow`);
     expect(undo.status() === 204, `ben unfollowing ann got ${undo.status()}`);
     const thread = await body(await ann.get(`/api/dm/${BEN}`));
     expect(thread.friends === false && thread.lines.length === 50, `the thread after the unfollow: friends ${thread.friends}, ${thread.lines.length} lines`);
@@ -469,7 +469,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
   });
 
   await step('cleanup', async () => {
-    await ann.post(`/api/streamers/${BEN}/unfollow`);
+    await ann.post(`/api/users/${BEN}/unfollow`);
     await browser.close();
     return 'unfollowed';
   });
