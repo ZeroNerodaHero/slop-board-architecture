@@ -19,7 +19,7 @@ use redis::AsyncCommands;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::Sha256;
-use sqlx::{Postgres, Transaction};
+use sqlx::{Postgres, Row, Transaction};
 use uuid::Uuid;
 
 use crate::auth::{self, Account, Me};
@@ -87,18 +87,22 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/api/anon-chats/{id}/close", post(anon_close))
         .route("/api/anon-chats/{id}/reveal", post(anon_reveal))
         .route("/api/admin/boards", get(admin_boards).post(admin_board_create))
+        .route("/api/admin/board-order", put(admin_board_order))
+        .route("/api/admin/board-uploads", get(admin_uploads))
         .route("/api/admin/boards/{slug}", patch(admin_board_patch))
+        .route("/api/admin/boards/{slug}/threads", get(admin_threads))
         .route("/api/admin/boards/{slug}/archive", post(admin_board_archive))
         .route("/api/admin/boards/{slug}/restore", post(admin_board_restore))
         .route("/api/admin/boards/{slug}/threads/{thread}", delete(admin_thread_close))
+        .route("/api/admin/boards/{slug}/threads/{thread}/posts", get(admin_posts))
         .route("/api/admin/boards/{slug}/threads/{thread}/restore", post(admin_thread_restore))
         .route("/api/admin/boards/{slug}/threads/{thread}/sticky", post(admin_sticky))
         .route("/api/admin/boards/{slug}/threads/{thread}/lock", post(admin_lock))
         .route("/api/admin/boards/{slug}/threads/{thread}/sink", post(admin_sink))
         .route("/api/admin/board-bans", get(admin_bans).post(admin_ban))
         .route("/api/admin/board-bans/{id}", delete(admin_unban))
-        .route("/api/admin/news", post(admin_news_create))
-        .route("/api/admin/news/{id}", patch(admin_news_patch))
+        .route("/api/admin/news", get(admin_news).post(admin_news_create))
+        .route("/api/admin/news/{id}", patch(admin_news_patch).delete(admin_news_delete))
         .merge(images)
         .merge(audio)
 }
@@ -2001,9 +2005,15 @@ fn slug_ok(slug: &str) -> Result<(), ApiError> {
 
 async fn admin_boards(State(s): State<AppState>, headers: HeaderMap) -> Result<Response, ApiError> {
     let _actor = actor(&s, &headers).await?;
-    let rows: Vec<(String, String, String, String, String, String, i16, i32, i32, i32, bool, bool, bool, i32, i64)> =
-        sqlx::query_as(&format!("SELECT {BOARD_COLS} FROM boards b ORDER BY b.position, b.slug")).fetch_all(&s.db).await?;
-    Ok(private_json(StatusCode::OK, json!({ "boards": rows.iter().map(board_json).collect::<Vec<_>>() }), None))
+    let rows = sqlx::query(&format!("SELECT {BOARD_COLS}, b.position, b.archived_at FROM boards b ORDER BY b.position, b.slug")).fetch_all(&s.db).await?;
+    let mut boards = Vec::with_capacity(rows.len());
+    for row in &rows {
+        let mut board = board_json(&sqlx::FromRow::from_row(row)?);
+        board["position"] = json!(row.try_get::<i32, _>("position")?);
+        board["archivedAt"] = json!(row.try_get::<Option<DateTime<Utc>>, _>("archived_at")?.map(ms));
+        boards.push(board);
+    }
+    Ok(private_json(StatusCode::OK, json!({ "boards": boards }), None))
 }
 
 async fn admin_board_create(State(s): State<AppState>, headers: HeaderMap, Json(body): Json<BoardWrite>) -> Result<Response, ApiError> {
@@ -2218,6 +2228,149 @@ async fn admin_news_patch(State(s): State<AppState>, headers: HeaderMap, Path(id
     .execute(&s.db)
     .await?;
     audit("news.patch", &actor, &format!("id={id}"));
+    Ok(private_json(StatusCode::NO_CONTENT, Value::Null, None))
+}
+
+const ADMIN_PAGE: i64 = 100;
+
+#[derive(Deserialize)]
+struct PageQuery {
+    page: Option<i64>,
+}
+
+fn page_of(q: &PageQuery) -> (i64, i64) {
+    let page = q.page.unwrap_or(0).max(0);
+    (page, page * ADMIN_PAGE)
+}
+
+fn paged(mut rows: Vec<Value>, page: i64) -> Value {
+    let more = rows.len() as i64 > ADMIN_PAGE;
+    rows.truncate(ADMIN_PAGE as usize);
+    json!({ "rows": rows, "page": page, "more": more })
+}
+
+async fn admin_board_id(s: &AppState, slug: &str) -> Result<Uuid, ApiError> {
+    let id: Option<Uuid> = sqlx::query_scalar("SELECT id FROM boards WHERE slug = $1").bind(slug).fetch_optional(&s.db).await?;
+    id.ok_or_else(|| coded(StatusCode::NOT_FOUND, "no such board", "not_found"))
+}
+
+async fn admin_threads(State(s): State<AppState>, headers: HeaderMap, Path(slug): Path<String>, Query(q): Query<PageQuery>) -> Result<Response, ApiError> {
+    let _actor = actor(&s, &headers).await?;
+    let board = admin_board_id(&s, &slug).await?;
+    let (page, offset) = page_of(&q);
+    let rows: Vec<(String, String, i32, i32, DateTime<Utc>, DateTime<Utc>, bool, bool, bool, Option<DateTime<Utc>>, Option<String>)> = sqlx::query_as(
+        "SELECT slug, subject, reply_count, image_count, bumped_at, created_at, sticky, locked_at IS NOT NULL, sunk, archived_at, archive_reason
+         FROM board_threads WHERE board_id = $1
+         ORDER BY bumped_at DESC, id LIMIT $2 OFFSET $3",
+    )
+    .bind(board)
+    .bind(ADMIN_PAGE + 1)
+    .bind(offset)
+    .fetch_all(&s.db)
+    .await?;
+    let threads = rows.into_iter().map(|row| json!({
+        "slug": row.0, "subject": row.1, "replies": row.2, "images": row.3, "bumpedAt": ms(row.4), "createdAt": ms(row.5),
+        "sticky": row.6, "locked": row.7, "sunk": row.8, "archivedAt": row.9.map(ms), "archiveReason": row.10,
+    })).collect();
+    Ok(private_json(StatusCode::OK, paged(threads, page), None))
+}
+
+async fn admin_posts(State(s): State<AppState>, headers: HeaderMap, Path((slug, thread)): Path<(String, String)>, Query(q): Query<PageQuery>) -> Result<Response, ApiError> {
+    let _actor = actor(&s, &headers).await?;
+    let found = find_thread(&s, &slug, &thread).await?;
+    let (page, offset) = page_of(&q);
+    let rows: Vec<(i64, Option<String>, Option<String>, Option<String>, Option<DateTime<Utc>>, Vec<Uuid>, bool, Option<String>, Option<DateTime<Utc>>)> = sqlx::query_as(
+        "SELECT p.public_id, p.anon, p.body, u.name, p.created_at, ARRAY(SELECT i.image_id FROM board_post_images i WHERE i.post_id = p.id ORDER BY i.position), p.audio_id IS NOT NULL, NULL::text, NULL::timestamptz
+         FROM board_posts p LEFT JOIN users u ON u.id = p.author_id WHERE p.thread_id = $1
+         UNION ALL
+         SELECT r.public_id, NULL, NULL, NULL, NULL, '{}'::uuid[], false, r.actor, r.removed_at
+         FROM board_post_removals r WHERE r.thread_id = $1
+         ORDER BY 1 LIMIT $2 OFFSET $3",
+    )
+    .bind(found.id)
+    .bind(ADMIN_PAGE + 1)
+    .bind(offset)
+    .fetch_all(&s.db)
+    .await?;
+    let posts = rows.into_iter().map(|row| match row.8 {
+        Some(at) => json!({ "id": row.0, "removedBy": row.7, "removedAt": ms(at) }),
+        None => json!({ "id": row.0, "anon": row.1, "text": row.2, "author": row.3, "at": row.4.map(ms), "images": row.5, "audio": row.6 }),
+    }).collect();
+    Ok(private_json(StatusCode::OK, paged(posts, page), None))
+}
+
+async fn admin_uploads(State(s): State<AppState>, headers: HeaderMap, Query(q): Query<PageQuery>) -> Result<Response, ApiError> {
+    let _actor = actor(&s, &headers).await?;
+    let (page, offset) = page_of(&q);
+    let rows: Vec<(Uuid, String, DateTime<Utc>, Option<String>, Option<String>, Option<String>, Option<i64>)> = sqlx::query_as(
+        "SELECT f.id, f.kind, f.created_at, u.name, b.slug, t.slug, p.public_id FROM (
+             SELECT i.id, 'image' AS kind, i.created_at, i.created_by, (SELECT pi.post_id FROM board_post_images pi WHERE pi.image_id = i.id) AS post_id FROM chat_images i WHERE i.intended_kind = 'board'
+             UNION ALL
+             SELECT a.id, 'audio', a.created_at, a.created_by, (SELECT bp.id FROM board_posts bp WHERE bp.audio_id = a.id) FROM chat_audio a WHERE a.intended_kind = 'board'
+             UNION ALL
+             SELECT bf.id, bf.kind, bf.created_at, bf.created_by, bf.post_id FROM board_post_files bf
+         ) f
+         LEFT JOIN users u ON u.id = f.created_by
+         LEFT JOIN board_posts p ON p.id = f.post_id
+         LEFT JOIN board_threads t ON t.id = p.thread_id
+         LEFT JOIN boards b ON b.id = t.board_id
+         ORDER BY f.created_at DESC, f.id LIMIT $1 OFFSET $2",
+    )
+    .bind(ADMIN_PAGE + 1)
+    .bind(offset)
+    .fetch_all(&s.db)
+    .await?;
+    let uploads = rows.into_iter().map(|row| json!({
+        "id": row.0, "kind": row.1, "createdAt": ms(row.2), "user": row.3, "board": row.4, "thread": row.5, "post": row.6,
+    })).collect();
+    Ok(private_json(StatusCode::OK, paged(uploads, page), None))
+}
+
+#[derive(Deserialize)]
+struct BoardOrder {
+    slugs: Vec<String>,
+}
+
+async fn admin_board_order(State(s): State<AppState>, headers: HeaderMap, Json(body): Json<BoardOrder>) -> Result<Response, ApiError> {
+    let actor = actor(&s, &headers).await?;
+    let mut tx = s.db.begin().await?;
+    let total: i64 = sqlx::query_scalar("SELECT count(*) FROM boards").fetch_one(&mut *tx).await?;
+    let moved = sqlx::query("UPDATE boards b SET position = o.n::int FROM unnest($1::text[]) WITH ORDINALITY AS o(slug, n) WHERE b.slug = o.slug")
+        .bind(&body.slugs)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+    if moved as i64 != total || body.slugs.len() as i64 != total {
+        return Err(coded(StatusCode::BAD_REQUEST, "list every board once", "bad_order"));
+    }
+    tx.commit().await?;
+    audit("board.order", &actor, &format!("slugs={}", body.slugs.join(",")));
+    Ok(private_json(StatusCode::NO_CONTENT, Value::Null, None))
+}
+
+async fn admin_news(State(s): State<AppState>, headers: HeaderMap, Query(q): Query<PageQuery>) -> Result<Response, ApiError> {
+    let _actor = actor(&s, &headers).await?;
+    let (page, offset) = page_of(&q);
+    let rows: Vec<(Uuid, String, String, String, Option<String>, Option<DateTime<Utc>>, String, DateTime<Utc>)> = sqlx::query_as(
+        "SELECT id, slug, title, body, href, published_at, actor, created_at FROM site_news ORDER BY created_at DESC, id LIMIT $1 OFFSET $2",
+    )
+    .bind(ADMIN_PAGE + 1)
+    .bind(offset)
+    .fetch_all(&s.db)
+    .await?;
+    let news = rows.into_iter().map(|row| json!({
+        "id": row.0, "slug": row.1, "title": row.2, "body": row.3, "href": row.4, "publishedAt": row.5.map(ms), "actor": row.6, "createdAt": ms(row.7),
+    })).collect();
+    Ok(private_json(StatusCode::OK, paged(news, page), None))
+}
+
+async fn admin_news_delete(State(s): State<AppState>, headers: HeaderMap, Path(id): Path<Uuid>) -> Result<Response, ApiError> {
+    let actor = actor(&s, &headers).await?;
+    let gone = sqlx::query("DELETE FROM site_news WHERE id = $1").bind(id).execute(&s.db).await?.rows_affected();
+    if gone == 0 {
+        return Err(coded(StatusCode::NOT_FOUND, "no such news", "not_found"));
+    }
+    audit("news.delete", &actor, &format!("id={id}"));
     Ok(private_json(StatusCode::NO_CONTENT, Value::Null, None))
 }
 
@@ -2591,5 +2744,130 @@ mod tests {
         assert!(seed.contains("reply_to"));
         assert!(seed.contains("board_post_images"));
         assert!(seed.contains("chat_audio"));
+    }
+
+    async fn admin_state() -> AppState {
+        let mut s = crate::test_state(crate::auth::tests::test_db().await, crate::shield::Config::from_vars(|_| None)).await;
+        s.ops_token = Some("admin-test-token".into());
+        s.boards_enabled = true;
+        s
+    }
+
+    fn ops() -> HeaderMap {
+        let mut h = HeaderMap::new();
+        h.insert(header::AUTHORIZATION, HeaderValue::from_static("Bearer admin-test-token"));
+        h
+    }
+
+    async fn body_of(res: Response) -> Value {
+        assert!(res.status().is_success(), "{}", res.status());
+        serde_json::from_slice(&axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap()).unwrap()
+    }
+
+    fn first() -> Query<PageQuery> {
+        Query(PageQuery { page: None })
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn admin_lists_and_writes_need_an_admin() {
+        let s = admin_state().await;
+        let nobody = HeaderMap::new();
+        let mut wrong = HeaderMap::new();
+        wrong.insert(header::AUTHORIZATION, HeaderValue::from_static("Bearer nope"));
+        for h in [nobody, wrong] {
+            let refused = [
+                admin_boards(State(s.clone()), h.clone()).await.unwrap_err(),
+                admin_threads(State(s.clone()), h.clone(), Path("meta".into()), first()).await.unwrap_err(),
+                admin_posts(State(s.clone()), h.clone(), Path(("meta".into(), "x".into())), first()).await.unwrap_err(),
+                admin_uploads(State(s.clone()), h.clone(), first()).await.unwrap_err(),
+                admin_news(State(s.clone()), h.clone(), first()).await.unwrap_err(),
+                admin_news_delete(State(s.clone()), h.clone(), Path(Uuid::nil())).await.unwrap_err(),
+                admin_board_order(State(s.clone()), h.clone(), Json(BoardOrder { slugs: vec![] })).await.unwrap_err(),
+            ];
+            for err in refused {
+                assert_eq!(err.status(), StatusCode::FORBIDDEN);
+            }
+        }
+        assert_eq!(admin_boards(State(s.clone()), ops()).await.unwrap().status(), StatusCode::OK);
+        assert_eq!(admin_threads(State(s.clone()), ops(), Path("nosuchboard".into()), first()).await.unwrap_err().status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn admin_lists_include_archived_and_removed() {
+        let s = admin_state().await;
+        let db = s.db.clone();
+        let run = std::process::id();
+        let slug = format!("adm{run}");
+        let thread = format!("old-thread-{run}");
+        let name = format!("adm{run}");
+        let who = crate::auth::tests::row(&db, &name, None).await;
+        let board: Uuid = sqlx::query_scalar("INSERT INTO boards (slug, name, hue, slot_cap, bump_limit, post_max, position, archived_at) VALUES ($1, $1, 1, 10, 10, 100, 77, now()) RETURNING id").bind(&slug).fetch_one(&db).await.unwrap();
+        let tid: Uuid = sqlx::query_scalar("INSERT INTO board_threads (board_id, slug, subject, poster_hash, bump_limit, auto_archive, archived_at, archive_reason) VALUES ($1, $2, 'old', '\x01', 10, true, now(), 'admin') RETURNING id").bind(board).bind(&thread).fetch_one(&db).await.unwrap();
+        sqlx::query("INSERT INTO board_anons (thread_id, poster_hash, anon) VALUES ($1, '\x01', 'a1')").bind(tid).execute(&db).await.unwrap();
+        let image: Uuid = sqlx::query_scalar("INSERT INTO chat_images (id, mime, created_by, intended_kind) VALUES (gen_random_uuid(), 'image/webp', $1, 'board') RETURNING id").bind(who).fetch_one(&db).await.unwrap();
+        let (post, kept): (Uuid, i64) = sqlx::query_as("INSERT INTO board_posts (thread_id, author_id, poster_hash, anon, body, image_id) VALUES ($1, $2, '\x01', 'a1', 'kept', $3) RETURNING id, public_id").bind(tid).bind(who).bind(image).fetch_one(&db).await.unwrap();
+        sqlx::query("INSERT INTO board_post_images (post_id, image_id, position) VALUES ($1, $2, 0)").bind(post).bind(image).execute(&db).await.unwrap();
+        let gone: i64 = sqlx::query_scalar("INSERT INTO board_post_removals (public_id, thread_id, actor) VALUES (nextval('board_posts_public_id_seq'), $1, 'ops') RETURNING public_id").bind(tid).fetch_one(&db).await.unwrap();
+
+        let boards = body_of(admin_boards(State(s.clone()), ops()).await.unwrap()).await;
+        let mine = boards["boards"].as_array().unwrap().iter().find(|b| b["slug"] == slug.as_str()).expect("archived board listed").clone();
+        assert_eq!(mine["position"], 77);
+        assert!(mine["archivedAt"].is_i64());
+        assert_eq!(mine["archived"], 1);
+
+        let threads = body_of(admin_threads(State(s.clone()), ops(), Path(slug.clone()), first()).await.unwrap()).await;
+        assert_eq!(threads["more"], false);
+        assert_eq!(threads["rows"][0]["slug"], thread.as_str());
+        assert!(threads["rows"][0]["archivedAt"].is_i64());
+        assert_eq!(threads["rows"][0]["archiveReason"], "admin");
+
+        let posts = body_of(admin_posts(State(s.clone()), ops(), Path((slug.clone(), thread.clone())), first()).await.unwrap()).await;
+        let rows = posts["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0]["id"], kept);
+        assert_eq!(rows[0]["text"], "kept");
+        assert_eq!(rows[0]["author"], name.as_str());
+        assert_eq!(rows[0]["images"], json!([image]));
+        assert_eq!(rows[1]["id"], gone);
+        assert_eq!(rows[1]["removedBy"], "ops");
+        assert!(rows[1]["removedAt"].is_i64());
+        assert!(rows[1].get("text").is_none());
+
+        let uploads = body_of(admin_uploads(State(s.clone()), ops(), first()).await.unwrap()).await;
+        let up = uploads["rows"].as_array().unwrap().iter().find(|u| u["id"] == json!(image)).expect("upload listed").clone();
+        assert_eq!((up["kind"].as_str(), up["user"].as_str(), up["board"].as_str(), up["thread"].as_str(), up["post"].as_i64()), (Some("image"), Some(name.as_str()), Some(slug.as_str()), Some(thread.as_str()), Some(kept)));
+
+        let made = body_of(admin_news_create(State(s.clone()), ops(), Json(NewsWrite { slug: Some(format!("draft-{run}")), title: Some("draft".into()), body: None, href: None, publish: None })).await.unwrap()).await;
+        let news = body_of(admin_news(State(s.clone()), ops(), first()).await.unwrap()).await;
+        let draft = news["rows"].as_array().unwrap().iter().find(|n| n["id"] == made["id"]).expect("draft listed").clone();
+        assert!(draft["publishedAt"].is_null());
+        let id: Uuid = serde_json::from_value(made["id"].clone()).unwrap();
+        assert_eq!(admin_news_delete(State(s.clone()), ops(), Path(id)).await.unwrap().status(), StatusCode::NO_CONTENT);
+        assert_eq!(admin_news_delete(State(s.clone()), ops(), Path(id)).await.unwrap_err().status(), StatusCode::NOT_FOUND);
+
+        let all: Vec<String> = sqlx::query_scalar("SELECT slug FROM boards ORDER BY position, slug").fetch_all(&db).await.unwrap();
+        let bad = admin_board_order(State(s.clone()), ops(), Json(BoardOrder { slugs: vec![slug.clone(), slug.clone()] })).await.unwrap_err();
+        assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
+        let mut dupes = all.clone();
+        dupes[0] = dupes[1].clone();
+        assert_eq!(admin_board_order(State(s.clone()), ops(), Json(BoardOrder { slugs: dupes })).await.unwrap_err().status(), StatusCode::BAD_REQUEST);
+        let unchanged: Vec<String> = sqlx::query_scalar("SELECT slug FROM boards ORDER BY position, slug").fetch_all(&db).await.unwrap();
+        assert_eq!(unchanged, all);
+        let reversed: Vec<String> = all.iter().rev().cloned().collect();
+        assert_eq!(admin_board_order(State(s.clone()), ops(), Json(BoardOrder { slugs: reversed.clone() })).await.unwrap().status(), StatusCode::NO_CONTENT);
+        let now: Vec<String> = sqlx::query_scalar("SELECT slug FROM boards ORDER BY position, slug").fetch_all(&db).await.unwrap();
+        assert_eq!(now, reversed);
+        admin_board_order(State(s.clone()), ops(), Json(BoardOrder { slugs: all })).await.unwrap();
+
+        sqlx::query("DELETE FROM board_post_images WHERE post_id = $1").bind(post).execute(&db).await.unwrap();
+        sqlx::query("DELETE FROM board_posts WHERE id = $1").bind(post).execute(&db).await.unwrap();
+        sqlx::query("DELETE FROM board_post_removals WHERE thread_id = $1").bind(tid).execute(&db).await.unwrap();
+        sqlx::query("DELETE FROM board_anons WHERE thread_id = $1").bind(tid).execute(&db).await.unwrap();
+        sqlx::query("DELETE FROM board_threads WHERE id = $1").bind(tid).execute(&db).await.unwrap();
+        sqlx::query("DELETE FROM boards WHERE id = $1").bind(board).execute(&db).await.unwrap();
+        sqlx::query("DELETE FROM chat_images WHERE id = $1").bind(image).execute(&db).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = $1").bind(who).execute(&db).await.unwrap();
     }
 }
