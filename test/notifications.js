@@ -1850,7 +1850,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
         }),
       { server, channel, text }
     );
-  const chatRows = (items, room) => items.filter((n) => n.kind === 'chat' && n.room === room);
+  const chatRows = (items, room) => items.filter((n) => n.kind === 'chat' && n.channel === room);
 
   await step("a line in a channel is one chat row in each other member's inbox, none in the speaker's; the next line replaces it; the read route reads it", async () => {
     for (const [ctx, name] of [
@@ -1884,7 +1884,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const gbRow = await until(async () => chatRows((await inbox(gb)).items, room).find((n) => n.text === first));
     expect(gbRow, `${GB}'s inbox has no chat row for the line: ${JSON.stringify((await inbox(gb)).items)}`);
     expect(
-      gbRow.name === GA && gbRow.verified === true && gbRow.read === false && gbRow.session === null && gbRow.room === room,
+      gbRow.name === GA && gbRow.verified === true && gbRow.read === false && gbRow.session === null && gbRow.channel === room,
       `the chat row: ${JSON.stringify(gbRow)}`
     );
     const gmRow = await until(async () => chatRows((await inbox(gm)).items, room).find((n) => n.text === first));
@@ -1967,7 +1967,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await gbPage.click('#notifications');
     await gbPage.waitForSelector('#notifications-list [data-kind="chat"]', { timeout: 10000 });
     const rows = await gbPage.$$eval('#notifications-list [data-kind="chat"]', (els) =>
-      els.map((e) => ({ href: e.getAttribute('href'), room: e.dataset.room, fresh: e.hasAttribute('data-fresh'), text: e.textContent || '' }))
+      els.map((e) => ({ href: e.getAttribute('href'), room: e.dataset.channel, fresh: e.hasAttribute('data-fresh'), text: e.textContent || '' }))
     );
     const row = rows.find((r) => r.fresh);
     expect(row, `no fresh chat row on screen: ${JSON.stringify(rows)}`);

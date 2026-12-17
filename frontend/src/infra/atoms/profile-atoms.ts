@@ -8,19 +8,6 @@ import type { AvatarPick } from '@/infra/avatar-pick';
 import { onEvents, reconnectEvents } from '@/infra/events';
 import { cleanName, isValidName } from '@/infra/names';
 import { AVATAR_PICTURE } from '@/infra/picture';
-import {
-  cleanSocials,
-  EMPTY_SOCIALS,
-  kindOfUrl,
-  MAX_SOCIALS,
-  type SocialKind,
-  type SocialLink,
-  type Socials,
-  socialHref,
-  socialsKey,
-  type SocialsLayout,
-  type SocialsSize
-} from '@/infra/socials';
 import { store } from '@/infra/store';
 
 export const myNameAtom = atom((get) => get(meAtom) ?? cleanName(get(nickAtom)));
@@ -28,30 +15,16 @@ export const myNameAtom = atom((get) => get(meAtom) ?? cleanName(get(nickAtom)))
 export const profileForAtom = atom('');
 export const profileBioAtom = atom('');
 export const profileBioStatusAtom = atom('');
-export const profileAvatarAtom = atom<number | null>(null);
-export const profileCustomAvatarAtom = atom<number | null>(null);
+const profileAvatarAtom = atom<number | null>(null);
+const profileCustomAvatarAtom = atom<number | null>(null);
 export const profileAvatarStatusAtom = atom('');
-export const profileVerifiedAtom = atom(false);
-export const profileSocialsAtom = atom<Socials>(EMPTY_SOCIALS);
-export const profileSocialsStatusAtom = atom('');
-const loadedSocialsAtom = atom(socialsKey(EMPTY_SOCIALS));
-export const profileSocialsDirtyAtom = atom((get) => socialsKey(get(profileSocialsAtom)) !== get(loadedSocialsAtom));
 
 export const myAvatarVersionAtom = atom((get) => (get(profileForAtom) === get(myNameAtom) ? get(profileAvatarAtom) : null));
 export const myCustomAvatarAtom = atom((get) => (get(profileForAtom) === get(myNameAtom) ? get(profileCustomAvatarAtom) : null));
 
-export const canEditProfileAtom = atom((get) => {
-  const name = get(myNameAtom);
-  if (!isValidName(name)) return false;
-  return !get(profileVerifiedAtom) || get(meAtom) === name;
-});
+export const canEditProfileAtom = atom((get) => Boolean(get(meAtom)));
 
-export const whyNotEditAtom = atom((get) => {
-  const name = get(myNameAtom);
-  if (!isValidName(name)) return 'pick a name first.';
-  if (get(profileVerifiedAtom) && get(meAtom) !== name) return 'log in as that name to edit.';
-  return '';
-});
+export const whyNotEditAtom = atom((get) => (get(meAtom) ? '' : 'log in as that name to edit.'));
 
 const loadedBioAtom = atom('');
 export const profileBioDirtyAtom = atom((get) => get(profileBioAtom).trim() !== get(loadedBioAtom));
@@ -62,14 +35,10 @@ export async function loadMyProfile(): Promise<void> {
   const mine = ++generation;
   if (store.get(profileForAtom) !== name) {
     if (store.get(profileBioAtom).trim() === store.get(loadedBioAtom)) store.set(profileBioAtom, '');
-    if (socialsKey(store.get(profileSocialsAtom)) === store.get(loadedSocialsAtom)) store.set(profileSocialsAtom, EMPTY_SOCIALS);
     store.set(profileBioStatusAtom, '');
     store.set(profileAvatarStatusAtom, '');
     store.set(profileAvatarAtom, null);
     store.set(profileCustomAvatarAtom, null);
-    store.set(profileSocialsStatusAtom, '');
-    store.set(loadedSocialsAtom, socialsKey(EMPTY_SOCIALS));
-    store.set(profileVerifiedAtom, false);
     store.set(profileForAtom, name);
     store.set(loadedBioAtom, '');
   }
@@ -79,12 +48,8 @@ export async function loadMyProfile(): Promise<void> {
     if (mine !== generation) return;
     store.set(loadedBioAtom, p.bio ?? '');
     if (!store.get(profileBioAtom)) store.set(profileBioAtom, store.get(loadedBioAtom));
-    const socials = cleanSocials(p.socials);
-    store.set(loadedSocialsAtom, socialsKey(socials));
-    if (socialsKey(store.get(profileSocialsAtom)) === socialsKey(EMPTY_SOCIALS)) store.set(profileSocialsAtom, socials);
     store.set(profileAvatarAtom, p.avatar ?? null);
     if (p.avatar != null) store.set(profileCustomAvatarAtom, p.avatar);
-    store.set(profileVerifiedAtom, p.verified === true);
     if (!store.get(canEditProfileAtom)) return;
     const now = await api.avatarInUse(name);
     if (mine !== generation) return;
@@ -138,83 +103,6 @@ export async function pickMyAvatar(pick: AvatarPick): Promise<boolean> {
     return true;
   } catch (err) {
     store.set(profileAvatarStatusAtom, `not saved: ${messageOf(err)}`);
-    return false;
-  }
-}
-
-function editSocials(change: (doc: Socials) => Socials) {
-  store.set(profileSocialsAtom, change(store.get(profileSocialsAtom)));
-  if (store.get(profileSocialsStatusAtom)) store.set(profileSocialsStatusAtom, '');
-}
-
-export function addSocial(kind: SocialKind): number {
-  const at = store.get(profileSocialsAtom).links.length;
-  if (at >= MAX_SOCIALS) return -1;
-  editSocials((doc) => ({ ...doc, links: [...doc.links, { kind, url: '', label: '' }] }));
-  return at;
-}
-
-export function editSocial(i: number, patch: Partial<Pick<SocialLink, 'url' | 'label'>>) {
-  editSocials((doc) => ({
-    ...doc,
-    links: doc.links.map((link, n) => {
-      if (n !== i) return link;
-      const next = { ...link, ...patch };
-      if (patch.url !== undefined && link.kind === 'web') next.kind = kindOfUrl(socialHref(patch.url) ?? '') ?? 'web';
-      return next;
-    })
-  }));
-}
-
-export function removeSocial(i: number) {
-  editSocials((doc) => ({ ...doc, links: doc.links.filter((_, n) => n !== i) }));
-}
-
-export function moveSocial(from: number, to: number) {
-  editSocials((doc) => {
-    const link = doc.links[from];
-    if (!link || to < 0 || to >= doc.links.length || to === from) return doc;
-    const links = doc.links.filter((_, i) => i !== from);
-    links.splice(to, 0, link);
-    return { ...doc, links };
-  });
-}
-
-export function setSocialsLayout(layout: SocialsLayout) {
-  editSocials((doc) => ({ ...doc, layout }));
-}
-
-export function setSocialsSize(size: SocialsSize) {
-  editSocials((doc) => ({ ...doc, size }));
-}
-
-export async function saveMySocials(): Promise<boolean> {
-  const name = store.get(myNameAtom);
-  if (!isValidName(name)) {
-    store.set(profileSocialsStatusAtom, 'pick a name first');
-    return false;
-  }
-  const draft = store.get(profileSocialsAtom);
-  const links: SocialLink[] = [];
-  for (const [i, link] of draft.links.entries()) {
-    const url = socialHref(link.url);
-    if (!url) {
-      store.set(profileSocialsStatusAtom, `not saved: link ${i + 1} is not a url`);
-      return false;
-    }
-    links.push({ kind: link.kind, url, label: link.label.trim() });
-  }
-  store.set(profileSocialsStatusAtom, '');
-  try {
-    const saved = await api.saveSocials(name, { layout: draft.layout, size: draft.size, links });
-    const kept = cleanSocials(saved.socials);
-    if (store.get(profileForAtom) === name) {
-      store.set(loadedSocialsAtom, socialsKey(kept));
-      if (store.get(profileSocialsAtom) === draft) store.set(profileSocialsAtom, kept);
-    }
-    return true;
-  } catch (err) {
-    store.set(profileSocialsStatusAtom, `not saved: ${messageOf(err)}`);
     return false;
   }
 }

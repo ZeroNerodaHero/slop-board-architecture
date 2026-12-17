@@ -886,10 +886,10 @@ export const api = {
   siteJannies: () => request<Janny[]>('GET', '/api/jannies'),
   addSiteJanny: (who: string) => request<null>('POST', '/api/jannies', { name: who }),
   removeSiteJanny: (who: string) => request<null>('DELETE', `/api/jannies/${encodeURIComponent(who)}`),
-  streamer: (name: string) => request<Streamer>('GET', `/api/streamers/${name}`),
+  streamer: (name: string) => request<Streamer>('GET', `/api/users/${name}`),
   following: () => request<Followed[]>('GET', '/api/following'),
-  follow: (name: string) => request<null>('POST', `/api/streamers/${encodeURIComponent(name)}/follow`),
-  unfollow: (name: string) => request<null>('POST', `/api/streamers/${encodeURIComponent(name)}/unfollow`),
+  follow: (name: string) => request<null>('POST', `/api/users/${encodeURIComponent(name)}/follow`),
+  unfollow: (name: string) => request<null>('POST', `/api/users/${encodeURIComponent(name)}/unfollow`),
   search: (q: string) => request<SearchHit[]>('GET', `/api/search?q=${encodeURIComponent(q)}`),
   mentions: (ctx: string, q: string, limit: number, signal?: AbortSignal) =>
     request<Mention[]>('GET', `/api/mentions?ctx=${encodeURIComponent(ctx)}&q=${encodeURIComponent(q)}&limit=${limit}`, undefined, { signal }),
@@ -958,27 +958,27 @@ export const api = {
   readNotifications: (id: number) => request<null>('PUT', '/api/notifications/read', { id }),
   dismissNotification: (id: number) => request<null>('DELETE', `/api/notifications/${id}`),
   saveNotifySettings: (settings: NotifySettings) => request<NotifySettings>('PUT', '/api/notifications/settings', settings),
-  saveBio: (name: string, bio: string) => request<{ name: string; bio: string }>('PUT', `/api/streamers/${name}`, { bio }),
-  aboutBlocks: (name: string) => request<AboutPage>('GET', `/api/streamers/${encodeURIComponent(name)}/about-blocks`).then(withCols),
-  aboutDraft: (name: string) => request<AboutPage>('GET', `/api/streamers/${encodeURIComponent(name)}/about-blocks/draft`).then(withCols),
+  saveBio: (name: string, bio: string) => request<{ name: string; bio: string }>('PUT', `/api/users/${name}`, { bio }),
+  aboutBlocks: (name: string) => request<AboutPage>('GET', `/api/users/${encodeURIComponent(name)}/about-blocks`).then(withCols),
+  aboutDraft: (name: string) => request<AboutPage>('GET', `/api/users/${encodeURIComponent(name)}/about-blocks/draft`).then(withCols),
   saveAboutDraft: (name: string, blocks: AboutBlock[], cols: number, pcols?: number) =>
-    request<AboutPage>('PUT', `/api/streamers/${encodeURIComponent(name)}/about-blocks`, { blocks, cols, ...(pcols === undefined ? {} : { pcols }) }).then(withCols),
-  publishAbout: (name: string) => request<AboutPage>('POST', `/api/streamers/${encodeURIComponent(name)}/about-blocks/publish`).then(withCols),
-  aboutPresets: (name: string) => request<unknown>('GET', `/api/streamers/${encodeURIComponent(name)}/about-blocks/presets`).then(slotsOf),
+    request<AboutPage>('PUT', `/api/users/${encodeURIComponent(name)}/about-blocks`, { blocks, cols, ...(pcols === undefined ? {} : { pcols }) }).then(withCols),
+  publishAbout: (name: string) => request<AboutPage>('POST', `/api/users/${encodeURIComponent(name)}/about-blocks/publish`).then(withCols),
+  aboutPresets: (name: string) => request<unknown>('GET', `/api/users/${encodeURIComponent(name)}/about-blocks/presets`).then(slotsOf),
   saveAboutPreset: (name: string, slot: number, blocks: AboutBlock[], cols: number, pcols?: number) =>
-    request<unknown>('PUT', `/api/streamers/${encodeURIComponent(name)}/about-blocks/presets/${slot}`, { blocks, cols, ...(pcols === undefined ? {} : { pcols }) }).then(
+    request<unknown>('PUT', `/api/users/${encodeURIComponent(name)}/about-blocks/presets/${slot}`, { blocks, cols, ...(pcols === undefined ? {} : { pcols }) }).then(
       slotsOf
     ),
-  clearAboutPreset: (name: string, slot: number) => request<unknown>('DELETE', `/api/streamers/${encodeURIComponent(name)}/about-blocks/presets/${slot}`).then(slotsOf),
+  clearAboutPreset: (name: string, slot: number) => request<unknown>('DELETE', `/api/users/${encodeURIComponent(name)}/about-blocks/presets/${slot}`).then(slotsOf),
   saveAboutFile: (name: string, type: 'image' | 'video' | 'sound', file: Blob, onProgress?: Progress) =>
-    uploadWithProgress<{ id: number; type: string; src: string }>('PUT', `/api/streamers/${encodeURIComponent(name)}/about-file?type=${type}`, file, onProgress),
+    uploadWithProgress<{ id: number; type: string; src: string }>('PUT', `/api/users/${encodeURIComponent(name)}/about-file?type=${type}`, file, onProgress),
   saveAvatar: (name: string, jpeg: Blob, onProgress?: Progress) =>
-    uploadWithProgress<{ name: string; avatar: number }>('PUT', `/api/streamers/${name}/avatar`, jpeg, onProgress),
-  avatarInUse: (name: string) => request<AvatarInUse>('GET', `/api/streamers/${name}/avatar/use`),
-  useAvatar: (name: string, pick: AvatarPick) => request<AvatarInUse>('PUT', `/api/streamers/${name}/avatar/use`, { use: pick }),
-  saveSocials: (name: string, socials: Socials) => request<{ name: string; socials: Socials }>('PUT', `/api/streamers/${name}/socials`, socials),
-  setPresence: (name: string, status: PresenceChoice) => request<{ status: PresenceChoice; presence: Presence }>('PUT', `/api/streamers/${name}/presence`, { status }),
-  avatarUrl: (name: string, version: number) => `/api/streamers/${encodeURIComponent(name)}/avatar?v=${version}`,
+    uploadWithProgress<{ name: string; avatar: number }>('PUT', `/api/users/${name}/avatar`, jpeg, onProgress),
+  avatarInUse: (name: string) => request<AvatarInUse>('GET', `/api/users/${name}/avatar/use`),
+  useAvatar: (name: string, pick: AvatarPick) => request<AvatarInUse>('PUT', `/api/users/${name}/avatar/use`, { use: pick }),
+  saveSocials: (name: string, socials: Socials) => request<{ name: string; socials: Socials }>('PUT', `/api/users/${name}/socials`, socials),
+  setPresence: (name: string, status: PresenceChoice) => request<{ status: PresenceChoice; presence: Presence }>('PUT', `/api/users/${name}/presence`, { status }),
+  avatarUrl: (name: string, version: number) => `/api/users/${encodeURIComponent(name)}/avatar?v=${version}`,
   health: async (): Promise<Health> => {
     const res = await fetch('/api/health', { cache: 'no-store' });
     if (!res.headers.get('content-type')?.includes('json')) throw new ApiError(`http ${res.status}`, res.status);

@@ -30,8 +30,7 @@ function ago(iso: string, now: number): string {
   return `${Math.floor(secs / 86400)}d`;
 }
 
-function up(secs: number | null | undefined): string {
-  if (secs === null || secs === undefined) return '—';
+function up(secs: number): string {
   const d = Math.floor(secs / 86400);
   const h = Math.floor((secs % 86400) / 3600);
   const m = Math.floor((secs % 3600) / 60);

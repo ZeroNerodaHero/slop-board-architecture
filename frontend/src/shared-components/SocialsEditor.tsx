@@ -1,61 +1,40 @@
-import { RiCloseLine } from '@remixicon/react';
-import { useAtomValue } from 'jotai';
+import { RiCloseLine, RiDeleteBinLine } from '@remixicon/react';
 import { useMemo, useRef, useState } from 'react';
 
-import {
-  addSocial,
-  canEditProfileAtom,
-  editSocial,
-  loadMyProfile,
-  moveSocial,
-  profileSocialsAtom,
-  profileSocialsDirtyAtom,
-  profileSocialsStatusAtom,
-  removeSocial,
-  saveMySocials,
-  setSocialsLayout,
-  setSocialsSize,
-  whyNotEditAtom
-} from '@/infra/atoms/profile-atoms';
+import { api, messageOf } from '@/infra/api';
 import {
   cleanSocials,
-  EMPTY_SOCIALS,
+  kindOfUrl,
   MAX_SOCIAL_LABEL_CHARS,
   MAX_SOCIAL_URL_CHARS,
   MAX_SOCIALS,
-  SOCIAL_EXAMPLE,
   SOCIAL_KINDS,
+  SOCIALS_LAYOUTS,
+  SOCIALS_SIZES,
   type SocialKind,
   type SocialLink,
   socialHref,
   type Socials as SocialsDoc,
   socialsKey,
-  type SocialsLayout,
-  type SocialsSize
+  type SocialsLayout
 } from '@/infra/socials';
-import { store } from '@/infra/store';
 import { Button } from '@/shared-components/Button';
-import { INPUT } from '@/shared-components/input';
-import { OptionCard, SECTION_TITLE, Status } from '@/shared-components/user-modal/parts';
 import { ICON_BUTTON } from '@/shared-components/Collapsible';
-import { DragHandle, type DragHandleProps, useReorder } from '@/shared-components/Reorderable';
-import { SOCIAL_ICON, SOCIAL_ICON_PX, Socials } from '@/shared-components/Socials';
+import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
+import { INPUT } from '@/shared-components/input';
+import { TextNotice } from '@/shared-components/NoticeDialog';
+import { DragHandle, type DragHandleProps, movedTo, useReorder } from '@/shared-components/Reorderable';
+import { SOCIAL_ICON, SOCIAL_ICON_PX } from '@/shared-components/Socials';
 import { Tooltip } from '@/shared-components/Tooltip';
+import { OptionCard, SECTION_TITLE } from '@/shared-components/user-modal/parts';
 import { useSaveShortcut } from '@/shared-components/useSaveShortcut';
 import { cn } from '@/utils/cn';
-import { monthOf } from '@/utils/since';
 
-const LAYOUT_OPTIONS: readonly { layout: SocialsLayout; label: string; detail: string }[] = [
-  { layout: 'row', label: 'a row', detail: 'icon and word, wrapping' },
-  { layout: 'grid', label: 'a grid', detail: 'icon over word, squares' }
-];
-const SIZE_OPTIONS: readonly { size: SocialsSize; label: string; detail: string }[] = [
-  { size: 'small', label: 'small', detail: 'a line of text tall' },
-  { size: 'medium', label: 'medium', detail: 'the usual' },
-  { size: 'large', label: 'large', detail: 'buttons a thumb can hit' }
-];
-const SAMPLE_KINDS: readonly SocialKind[] = ['twitch', 'youtube', 'discord', 'x', 'web'];
-const GROUP_LABEL = 'text-sm font-semibold text-textSecondary';
+const SAMPLE_KINDS: readonly SocialKind[] = ['youtube', 'discord', 'x', 'github', 'web'];
+
+function withUrl(link: SocialLink, url: string): SocialLink {
+  return { ...link, url, kind: link.kind === 'web' ? (kindOfUrl(socialHref(url) ?? '') ?? 'web') : link.kind };
+}
 
 function LayoutPreview({ layout, kinds }: { layout: SocialsLayout; kinds: readonly SocialKind[] }) {
   const shown = (kinds.length > 0 ? kinds : SAMPLE_KINDS).slice(0, 6);
@@ -63,21 +42,22 @@ function LayoutPreview({ layout, kinds }: { layout: SocialsLayout; kinds: readon
     <span
       aria-hidden
       className={cn(
-        'flex min-w-0 flex-1 rounded-card border border-primaryStroke bg-background p-2',
-        layout === 'row' ? 'h-16 flex-wrap content-start gap-1' : 'grid grid-cols-3 gap-1'
+        'h-16 min-w-0 flex-1 content-start gap-1 overflow-hidden rounded-card border border-primaryStroke bg-background p-2',
+        layout === 'row' ? 'flex flex-wrap' : 'grid grid-cols-[repeat(auto-fill,minmax(1.75rem,1fr))]'
       )}
     >
       {shown.map((kind, i) => {
         const Icon = SOCIAL_ICON[kind];
-        return layout === 'row' ? (
-          <span key={`${kind}-${i}`} className="flex h-5 items-center gap-1 rounded-control border border-primaryStroke px-1">
+        return (
+          <span
+            key={`${kind}-${i}`}
+            className={cn(
+              'flex items-center border border-primaryStroke',
+              layout === 'row' ? 'h-5 gap-1 rounded-control px-1' : 'h-7 flex-col justify-center gap-0.5 rounded-card'
+            )}
+          >
             <Icon size={10} />
-            <span className="h-1 w-5 bg-textTertiary" />
-          </span>
-        ) : (
-          <span key={`${kind}-${i}`} className="flex flex-col items-center gap-0.5 rounded-control border border-primaryStroke py-1">
-            <Icon size={10} />
-            <span className="h-1 w-4 bg-textTertiary" />
+            <span className={cn('h-1 bg-textTertiary', layout === 'row' ? 'w-5' : 'w-3')} />
           </span>
         );
       })}
@@ -85,31 +65,41 @@ function LayoutPreview({ layout, kinds }: { layout: SocialsLayout; kinds: readon
   );
 }
 
-function LinkRow({ link, i, focus, handle, item }: { link: SocialLink; i: number; focus: boolean; handle: DragHandleProps; item: { 'data-reorder-item': string } }) {
+interface LinkRowProps {
+  link: SocialLink;
+  i: number;
+  focus: boolean;
+  handle: DragHandleProps;
+  item: { 'data-reorder-item': string };
+  onChange: (link: SocialLink) => void;
+  onRemove: () => void;
+}
+
+function LinkRow({ link, i, focus, handle, item, onChange, onRemove }: LinkRowProps) {
   const Icon = SOCIAL_ICON[link.kind];
-  const word = link.label.trim() || link.kind;
   const bad = link.url.trim() !== '' && socialHref(link.url) === null;
   return (
     <li
       id={`socials-row-${i}`}
       data-kind={link.kind}
       {...item}
-      className={cn('flex flex-wrap items-center gap-2 px-3 py-2 sm:flex-nowrap', handle.held && 'bg-backgroundTertiary')}
+      className={cn(
+        'grid grid-cols-[auto_auto_minmax(0,1fr)_auto] items-center gap-2 px-3 py-2 sm:grid-cols-[auto_auto_minmax(0,1fr)_9rem_auto]',
+        handle.held && 'bg-backgroundTertiary'
+      )}
     >
       <DragHandle id={`socials-drag-${i}`} {...handle} />
       <Tooltip content={link.kind}>
-        <span role="img" aria-label={link.kind} className="flex h-9 w-9 shrink-0 items-center justify-center text-textSecondary">
+        <span role="img" aria-label={link.kind} className="flex h-9 w-9 items-center justify-center text-textSecondary">
           <Icon aria-hidden size={20} />
         </span>
       </Tooltip>
-      <label htmlFor={`socials-url-${i}`} className="sr-only">
-        link {i + 1}: the address
-      </label>
       <input
         id={`socials-url-${i}`}
+        aria-label={`link ${i + 1} url`}
         value={link.url}
-        onChange={(e) => editSocial(i, { url: e.target.value })}
-        placeholder={SOCIAL_EXAMPLE[link.kind]}
+        onChange={(e) => onChange(withUrl(link, e.target.value))}
+        placeholder="link"
         inputMode="url"
         maxLength={MAX_SOCIAL_URL_CHARS}
         autoFocus={focus}
@@ -117,218 +107,225 @@ function LinkRow({ link, i, focus, handle, item }: { link: SocialLink; i: number
         autoCapitalize="off"
         spellCheck={false}
         aria-invalid={bad || undefined}
-        className={cn(INPUT, 'min-w-0 flex-1 basis-48', bad && 'border-decrease')}
+        className={cn(INPUT, 'min-w-0', bad && 'border-decrease')}
       />
-      <label htmlFor={`socials-label-${i}`} className="sr-only">
-        link {i + 1}: the words on it
-      </label>
       <input
         id={`socials-label-${i}`}
+        aria-label={`link ${i + 1} label`}
         value={link.label}
-        onChange={(e) => editSocial(i, { label: e.target.value })}
+        onChange={(e) => onChange({ ...link, label: e.target.value })}
         placeholder={link.kind}
         maxLength={MAX_SOCIAL_LABEL_CHARS}
         autoComplete="off"
-        className={cn(INPUT, 'min-w-0 flex-1 basis-28 sm:max-w-[9rem]')}
+        className={cn(INPUT, 'col-start-3 row-start-2 min-w-0 sm:col-start-4 sm:row-start-1')}
       />
-      <span className="flex shrink-0 items-center">
-        <Tooltip content="remove">
-          <button
-            id={`socials-remove-${i}`}
-            type="button"
-            aria-label={`remove ${word}`}
-            onClick={() => removeSocial(i)}
-            className={cn(ICON_BUTTON, 'hover:border-decrease hover:text-decrease')}
-          >
-            <RiCloseLine aria-hidden size={16} />
-          </button>
-        </Tooltip>
-      </span>
+      <Tooltip content={`remove link ${i + 1}`}>
+        <button
+          id={`socials-remove-${i}`}
+          type="button"
+          aria-label={`remove link ${i + 1}`}
+          onClick={onRemove}
+          className={cn(ICON_BUTTON, 'col-start-4 row-start-1 hover:border-decrease hover:text-decrease sm:col-start-5')}
+        >
+          <RiCloseLine aria-hidden size={16} />
+        </button>
+      </Tooltip>
     </li>
   );
 }
 
 interface SocialsEditorProps {
-  canEdit: boolean;
-  whyNot: string;
+  name: string;
+  doc: SocialsDoc;
+  styled: boolean;
+  onDraft: (doc: SocialsDoc) => void;
+  onSaved: (doc: SocialsDoc) => void;
   onDone: () => void;
 }
 
-export function SocialsEditor({ canEdit, whyNot, onDone }: SocialsEditorProps) {
-  const draft = useAtomValue(profileSocialsAtom);
-  const status = useAtomValue(profileSocialsStatusAtom);
+export function SocialsEditor({ name, doc, styled, onDraft, onSaved, onDone }: SocialsEditorProps) {
+  const [draft, setDraftState] = useState(doc);
+  const [saved, setSaved] = useState(doc);
+  const [notice, setNotice] = useState('');
+  const [asking, setAsking] = useState(false);
   const [focusRow, setFocusRow] = useState(-1);
+  const latest = useRef(draft);
+  const saving = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const dirty = socialsKey(draft) !== socialsKey(saved);
   const kinds = useMemo(() => draft.links.map((l) => l.kind), [draft]);
-  const full = draft.links.length >= MAX_SOCIALS;
   const keys = useMemo(() => draft.links.map((_, i) => String(i)), [draft]);
+  const full = draft.links.length >= MAX_SOCIALS;
+
+  const setDraft = (next: SocialsDoc) => {
+    latest.current = next;
+    setDraftState(next);
+    onDraft(next);
+  };
+  const setLinks = (links: SocialLink[]) => setDraft({ ...latest.current, links });
+
   const reorder = useReorder({
     keys,
-    name: (key) => {
-      const link = draft.links[Number(key)];
-      return link ? link.label.trim() || link.kind : 'link';
-    },
-    onMove: (key, to) => moveSocial(Number(key), to),
+    name: (key) => `link ${Number(key) + 1}`,
+    onMove: (key, to) => setLinks(movedTo(keys, key, to).flatMap((k) => latest.current.links[Number(k)] ?? [])),
     keyedByIndex: true
   });
 
-  const dirty = useAtomValue(profileSocialsDirtyAtom);
+  const save = async () => {
+    if (saving.current) return;
+    const sent = latest.current;
+    const links: SocialLink[] = [];
+    for (const [i, link] of sent.links.entries()) {
+      const url = socialHref(link.url);
+      if (!url) {
+        setNotice(`not saved: link ${i + 1} is not a url`);
+        return;
+      }
+      links.push({ kind: link.kind, url, label: link.label.trim() });
+    }
+    saving.current = true;
+    setBusy(true);
+    try {
+      const kept = cleanSocials((await api.saveSocials(name, { layout: sent.layout, size: sent.size, links })).socials);
+      onSaved(kept);
+      if (latest.current === sent) onDone();
+      else setSaved(sent);
+    } catch (err) {
+      setNotice(`not saved: ${messageOf(err)}`);
+    } finally {
+      saving.current = false;
+      setBusy(false);
+    }
+  };
   const root = useRef<HTMLDivElement | null>(null);
-  const saveRef = useSaveShortcut({ dirty, root, press: false, save: saveMySocials });
+  const saveRef = useSaveShortcut({ dirty, root, press: false, save });
+  const SizeIcon = SOCIAL_ICON[kinds[0] ?? 'web'];
 
   return (
-    <div ref={root} id="socials-editor" className="relative rounded-card border border-primaryStroke bg-backgroundSecondary p-4">
-      <fieldset disabled={!canEdit} className="m-0 border-0 p-0 disabled:opacity-60">
-        <legend className={SECTION_TITLE}>your links</legend>
-        <p className="mt-1 text-textSecondary">
-          pick a place, paste the link. up to {MAX_SOCIALS}. the links above follow as you type; nothing is kept until <span className="font-semibold">save links</span>.
+    <div ref={root} id="socials-editor" className="flex flex-col gap-5 rounded-card border border-primaryStroke bg-backgroundSecondary p-4">
+      <h2 className="font-semibold text-textPrimary">your links</h2>
+      {draft.links.length > 0 && (
+        <div className="relative">
+          <ul id="socials-list" {...reorder.list} className="m-0 list-none divide-y divide-primaryStroke rounded-card border border-primaryStroke bg-background p-0">
+            {reorder.order.map((key) => {
+              const i = Number(key);
+              const link = draft.links[i];
+              return (
+                link && (
+                  <LinkRow
+                    key={key}
+                    link={link}
+                    i={i}
+                    focus={i === focusRow}
+                    handle={reorder.handle(key)}
+                    item={reorder.item(key)}
+                    onChange={(next) => setLinks(latest.current.links.map((l, n) => (n === i ? next : l)))}
+                    onRemove={() => setLinks(latest.current.links.filter((_, n) => n !== i))}
+                  />
+                )
+              );
+            })}
+          </ul>
+          {reorder.status}
+        </div>
+      )}
+
+      <div className="flex flex-col gap-1.5">
+        <span id="socials-kinds-label" className={SECTION_TITLE}>
+          add a link
+        </span>
+        <div role="group" aria-labelledby="socials-kinds-label" className="flex flex-wrap gap-2">
+          {SOCIAL_KINDS.map((kind) => {
+            const Icon = SOCIAL_ICON[kind];
+            return (
+              <Tooltip key={kind} content={`add ${kind}`}>
+                <button
+                  id={`socials-add-${kind}`}
+                  type="button"
+                  aria-label={`add ${kind}`}
+                  disabled={full}
+                  onClick={() => {
+                    setFocusRow(latest.current.links.length);
+                    setLinks([...latest.current.links, { kind, url: '', label: '' }]);
+                  }}
+                  className="flex h-10 w-10 items-center justify-center rounded-control border border-primaryStroke bg-background text-textSecondary hover:border-primaryBlue hover:text-primaryBlue focus-visible:border-primaryBlue focus-visible:outline-none disabled:cursor-default disabled:opacity-40 disabled:hover:border-primaryStroke disabled:hover:text-textSecondary"
+                >
+                  <Icon aria-hidden size={20} />
+                </button>
+              </Tooltip>
+            );
+          })}
+        </div>
+        <p id="socials-count" className="text-sm text-textTertiary">
+          {draft.links.length} of {MAX_SOCIALS}
         </p>
-        <div className="mt-4 flex flex-col gap-5">
-          {draft.links.length === 0 ? (
-            <div className="flex items-center justify-center rounded-card border border-dashed border-secondaryStroke p-4 text-center text-sm text-textTertiary">
-              no links yet. pick a place below and a row appears here.
-            </div>
-          ) : (
-            <div className="relative">
-              <ul id="socials-list" {...reorder.list} className="m-0 list-none divide-y divide-primaryStroke rounded-card border border-primaryStroke bg-background p-0">
-                {reorder.order.map((key) => {
-                  const i = Number(key);
-                  const link = draft.links[i];
-                  return link && <LinkRow key={key} link={link} i={i} focus={i === focusRow} handle={reorder.handle(key)} item={reorder.item(key)} />;
-                })}
-              </ul>
-              {reorder.status}
-            </div>
-          )}
+      </div>
 
-          <div className="flex flex-col gap-1.5">
-            <span id="socials-kinds-label" className={GROUP_LABEL}>
-              add a link
-            </span>
-            <div role="group" aria-labelledby="socials-kinds-label" className="flex flex-wrap gap-2">
-              {SOCIAL_KINDS.map((kind) => {
-                const Icon = SOCIAL_ICON[kind];
-                return (
-                  <Tooltip key={kind} content={kind}>
-                    <button
-                      id={`socials-add-${kind}`}
-                      type="button"
-                      aria-label={`add a ${kind} link`}
-                      disabled={full}
-                      onClick={() => setFocusRow(addSocial(kind))}
-                      className="flex h-10 w-10 items-center justify-center rounded-control border border-primaryStroke bg-background text-textSecondary transition-colors duration-150 hover:border-primaryBlue hover:text-primaryBlue focus-visible:border-primaryBlue focus-visible:outline-none disabled:cursor-default disabled:opacity-40 disabled:hover:border-primaryStroke disabled:hover:text-textSecondary"
-                    >
-                      <Icon aria-hidden size={20} />
-                    </button>
-                  </Tooltip>
-                );
-              })}
-            </div>
-            <p className="text-sm text-textTertiary">{full ? `${MAX_SOCIALS} at most. remove one first.` : `${draft.links.length} of ${MAX_SOCIALS}`}</p>
-          </div>
-
+      {styled && (
+        <>
           <fieldset className="m-0 border-0 p-0">
-            <legend className={GROUP_LABEL}>how they sit</legend>
-            <div role="presentation" className="mt-1.5 grid grid-cols-1 gap-4 sm:grid-cols-2">
-              {LAYOUT_OPTIONS.map(({ layout, label, detail }) => (
+            <legend className={SECTION_TITLE}>layout</legend>
+            <div role="presentation" className="mt-1.5 grid grid-cols-2 gap-4 max-md:gap-2">
+              {SOCIALS_LAYOUTS.map((layout) => (
                 <OptionCard
                   key={layout}
                   id={`socials-layout-${layout}`}
                   name="socials-layout"
                   checked={layout === draft.layout}
-                  onChange={() => setSocialsLayout(layout)}
+                  onChange={() => setDraft({ ...latest.current, layout })}
                   picture={<LayoutPreview layout={layout} kinds={kinds} />}
-                  label={label}
-                  detail={detail}
+                  label={layout}
+                  compact
                 />
               ))}
             </div>
           </fieldset>
 
           <fieldset className="m-0 border-0 p-0">
-            <legend className={GROUP_LABEL}>how big</legend>
-            <div role="presentation" className="mt-1.5 grid grid-cols-1 gap-4 sm:grid-cols-3">
-              {SIZE_OPTIONS.map(({ size, label, detail }) => {
-                const Icon = SOCIAL_ICON[kinds[0] ?? 'twitch'];
-                return (
-                  <OptionCard
-                    key={size}
-                    id={`socials-size-${size}`}
-                    name="socials-size"
-                    checked={size === draft.size}
-                    onChange={() => setSocialsSize(size)}
-                    picture={
-                      <span className="flex h-10 items-center">
-                        <Icon aria-hidden size={SOCIAL_ICON_PX[size]} />
-                      </span>
-                    }
-                    label={label}
-                    detail={detail}
-                  />
-                );
-              })}
+            <legend className={SECTION_TITLE}>size</legend>
+            <div role="presentation" className="mt-1.5 grid grid-cols-3 gap-4 max-md:gap-2">
+              {SOCIALS_SIZES.map((size) => (
+                <OptionCard
+                  key={size}
+                  id={`socials-size-${size}`}
+                  name="socials-size"
+                  checked={size === draft.size}
+                  onChange={() => setDraft({ ...latest.current, size })}
+                  picture={
+                    <span className="flex h-10 items-center">
+                      <SizeIcon aria-hidden size={SOCIAL_ICON_PX[size]} />
+                    </span>
+                  }
+                  label={size}
+                  compact
+                />
+              ))}
             </div>
           </fieldset>
-        </div>
-      </fieldset>
+        </>
+      )}
 
-      <div className="mt-5 flex flex-wrap items-center gap-3">
-        <Button ref={saveRef} id="socials-save" size="sm" variant="outline" disabled={!canEdit} onClick={() => void saveMySocials().then((kept) => kept && onDone())}>
+      <div className="flex flex-wrap items-center gap-3">
+        <Button ref={saveRef} id="socials-save" size="sm" variant="outline" onClick={() => void save()}>
           save links
         </Button>
-        <Button id="socials-done" size="sm" onClick={onDone}>
-          done
+        <Button id="socials-cancel" size="sm" disabled={busy} onClick={() => (dirty ? setAsking(true) : onDone())}>
+          cancel
         </Button>
-        {!canEdit && <Status id="socials-why-not" text={whyNot} />}
       </div>
-      <Status id="socials-status" text={status} quiet />
-    </div>
-  );
-}
-
-function draftAsShown(draft: SocialsDoc): SocialsDoc {
-  const links: SocialLink[] = [];
-  for (const link of draft.links) {
-    const url = socialHref(link.url);
-    if (url) links.push({ kind: link.kind, url, label: link.label.trim() });
-  }
-  return cleanSocials({ ...draft, links });
-}
-
-interface SocialsTabProps {
-  name: string;
-  doc: SocialsDoc;
-  joined: string | null;
-  mine: boolean;
-}
-
-export function SocialsTab({ name, doc, joined, mine }: SocialsTabProps) {
-  const [opened, setOpened] = useState(false);
-  const draft = useAtomValue(profileSocialsAtom);
-  const canEdit = useAtomValue(canEditProfileAtom);
-  const whyNot = useAtomValue(whyNotEditAtom);
-  const editing = opened && mine;
-  const shown = useMemo(() => (editing ? draftAsShown(draft) : doc), [editing, draft, doc]);
-
-  const open = () => {
-    if (socialsKey(store.get(profileSocialsAtom)) === socialsKey(EMPTY_SOCIALS)) store.set(profileSocialsAtom, doc);
-    void loadMyProfile();
-    setOpened(true);
-  };
-
-  return (
-    <div className="flex flex-col gap-5">
-      <div className="flex flex-col gap-3">
-        {joined && (
-          <p id="socials-joined" className="text-sm text-textSecondary">
-            joined{' '}
-            <time dateTime={joined} title={new Date(joined).toLocaleDateString()}>
-              {monthOf(joined)}
-            </time>
-          </p>
-        )}
-        {(!editing || shown.links.length > 0) && <Socials name={name} doc={shown} onEdit={mine && !editing ? open : undefined} />}
-      </div>
-      {editing && <SocialsEditor canEdit={canEdit} whyNot={whyNot} onDone={() => setOpened(false)} />}
+      {notice && <TextNotice id="socials-status-dialog" text={notice} onClose={() => setNotice('')} />}
+      {asking && (
+        <ConfirmDialog
+          id="socials-discard-confirm"
+          title="discard changes?"
+          heroIcon={RiDeleteBinLine}
+          heroDanger
+          yes="discard"
+          no="keep"
+          onYes={onDone}
+          onNo={() => setAsking(false)}
+        />
+      )}
     </div>
   );
 }

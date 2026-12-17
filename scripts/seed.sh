@@ -7,9 +7,9 @@
 #   ./scripts/seed.sh 3 --pictures DIR    cut the pictures from DIR instead of random-media/random-pfps
 #
 # each one gets a two-word name (quiet-otter, neon-heron), an account with a random password,
-# a bio put together from random pieces and a profile picture, a random file from
-# random-media/random-pfps (jpg, png, gif or webp, any size): ffmpeg, in docker, cuts the
-# 256x256 jpeg the pages would have made. names and passwords are appended to
+# a bio put together from random pieces, and a profile picture, a random file
+# from random-media/random-pfps (jpg, png, gif or webp, any size): ffmpeg, in docker, cuts the
+# 256x256 jpeg the page would have made. names and passwords are appended to
 # .seeded-users (gitignored), one per line, so you can log in as any of them.
 #
 # the account comes from `api passwd <name>`, the path ./scripts/deploy.sh passwd uses: no signup

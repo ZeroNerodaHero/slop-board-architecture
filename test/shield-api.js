@@ -656,7 +656,7 @@ const controlInner = (shield) => ({ ...textInner(''), kind: 'control', control: 
       const lines = (await body(plain))?.lines ?? [];
       expect(lines.length === 1 && lines[0].sealed.epoch === 2 && !JSON.stringify(lines).includes(SENTINEL), `sealed page: ${lines.length} lines`);
       const notes = await body(await ben.get('/api/notifications'));
-      const mention = notes.items.find((n) => n.kind === 'mention' && n.room?.startsWith(group));
+      const mention = notes.items.find((n) => n.kind === 'mention' && n.channel?.startsWith(group));
       expect(mention && mention.text === '' && mention.sealed === true, `ben's mention: ${JSON.stringify(mention)}`);
       return 'flip, kick, epoch 2';
     });

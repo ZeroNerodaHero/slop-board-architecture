@@ -150,7 +150,7 @@ The units and the rounding of `since`, and the same `now`. The recently offline 
 home say when the last stream ended with it.
 
 `export function monthOf`: The month something happened, in the viewer's time zone: "october 2026". No clock: a month
-does not age the way `ago` does. The socials tab says when an account was made with it.
+does not age the way `ago` does.
 
 ## `frontend/src/utils/tabs.ts`
 

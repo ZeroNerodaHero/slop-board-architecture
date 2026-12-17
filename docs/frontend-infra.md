@@ -20,6 +20,17 @@ Who is logged in. The cookie is httponly, so the page never sees it; it asks
 /api/me once and remembers the answer. Nobody has to log in: without an
 account you are the name in `nickAtom` (localstorage), see chat-atoms.
 
+## `atoms/calendar-atoms.ts`
+
+The calendar on the watch page: a week of the name's sessions from
+`GET /api/users/:name/sessions?from=&to=`, as rows; `Calendar.tsx` turns them into blocks
+in the viewer's zone. A week runs monday to sunday: `page` 0 is the one with today in it, 1
+the week before, and so on. The rows are asked again when the stream on screen starts or
+ends, so the open block appears and closes with no reload, and when the grid is opened on
+another name or another page. The profile popup (ProfilePopup.tsx) has the same grid for
+whoever it is about, over a page that may be showing its own: each has its own rows
+(`CalendarScope`), so the one does not blank the other.
+
 ## `atoms/chat-atoms.ts`
 
 The text chat next to a stream, and in a server's channels. A room is one websocket: at
@@ -138,11 +149,9 @@ here guesses. Same shape as the other atom modules. See docs/status.md.
 ## `atoms/profile-atoms.ts`
 
 My profile, from anywhere: the status (one line beside the name; `bio` on the wire, since
-`status` is the presence choice's word, docs/status.md), the picture, and where
-else to find me (the links, docs/socials.md), edited on my own page under the player. All saved under the name I am, which is the login, else the nick
-lowercased (every valid nick is a valid name). The user modal's profile tab edits the
-first two and the corner panel shows the picture. The links are bridged to the watch page below, so my own
-page follows a save.
+`status` is the presence choice's word, docs/status.md), and the picture. Read under
+the name I am (`myNameAtom`: the login, else the nick lowercased), written only while logged
+in. The user modal's profile tab edits them and the corner panel shows the picture.
 
 ## `atoms/profile-popup-atoms.ts`
 
@@ -235,6 +244,22 @@ connection states are held, the phase stays `loading`, and no timer runs. Then:
 A name known to be offline makes no peer, and the handshake starts after a live grant.
 Every attempt checks `attempt` and its own `pc` after each wait, so a stale one does
 nothing, and `teardown` closes the warm socket and peer it was using.
+
+## `atoms/welcome-atoms.ts`
+
+The chat welcome (docs/chat.md): a line from the bot `Eques` at the top of a stream's chat
+when it is opened, drawn on that viewer's screen alone (ChatPanel.tsx `WelcomeLine`). Never
+sent, never in the room's lines: no history, no unread, no mention. The streamer keeps whether
+it is said and the words (`welcome_on`, `welcome` on the profile read and the watch grant;
+`PUT /api/users/:name/welcome`); a viewer may turn every stream's off for this browser.
+
+## `calendar.ts`
+
+The calendar's arithmetic: the api's session rows become blocks (sessions
+merged across a gap under five minutes: one stream whose connection dropped, as long as the
+whole, gap and all), blocks become pieces on day columns (cut at the viewer's midnights), and
+a week of blocks becomes the line `streamed tuesday and thursday around 8pm`. Pure; the
+viewer's clock and zone come in as arguments, and nothing here reads one.
 
 ## `emotes.ts`
 
@@ -636,7 +661,7 @@ the result on both sides from the same fractions.
 
 ## `socials.ts`
 
-Where else to find them (docs/socials.md): the links under the player, as one document the
+Where else to find them (docs/socials.md): the links on `/profile/<name>`, as one document the
 owner replaces whole, like the bio. How the links sit (`row` or `grid`), how big, and the
 links themselves: a kind from a fixed list (the icon the page draws), an http(s) url, and
 words of theirs if they gave any. The api checks every field at the door; the page checks

@@ -65,7 +65,7 @@ const FONT_LOOK: Record<AboutBlock['font'], string> = {
   serif: 'font-serif',
   display: 'font-sans font-extrabold tracking-wide'
 };
-const MORE: ReadonlySet<BlockKind> = new Set(['sound', 'stats']);
+const MORE: ReadonlySet<BlockKind> = new Set(['sound']);
 const UNSTYLED: ReadonlySet<BlockKind> = new Set(['image']);
 const ALIGN_ICON: Record<AboutBlock['align'], ReactNode> = {
   left: <RiAlignLeft size={15} aria-hidden />,
@@ -412,21 +412,6 @@ export function BlockSettings({
             upload={uploads[key('file')]}
             onPick={(f) => void send(wants.file ?? 'image', f, 'file', (file) => onPatch({ file }))}
             onClear={() => onPatch({ file: 0 })}
-          />
-        </Row>
-      )}
-      {b.kind === 'stats' && (
-        <Row label="socials">
-          <Segmented
-            id={id('socials')}
-            label="show socials"
-            value={b.socials ? 'on' : 'off'}
-            options={[
-              { value: 'on', label: 'show' },
-              { value: 'off', label: 'hide' }
-            ]}
-            onChange={(v) => onPatch({ socials: v === 'on' })}
-            className="w-full"
           />
         </Row>
       )}

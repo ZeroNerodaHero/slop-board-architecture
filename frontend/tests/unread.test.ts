@@ -16,7 +16,7 @@ test('counts read 1 to 99 and 99+ above that', () => {
 const note = (channel: string, read = false, kind = 'chat') => ({ kind, read, channel });
 
 test('a group counts its unread chat and mention notifications', () => {
-  const counts = groupUnread([note('a/general'), note('a/memes', false, 'mention'), note('b/general'), note('a/old', true), { kind: 'dm', read: false, channel: null }, { kind: 'live', read: false }], new Map());
+  const counts = groupUnread([note('a/general'), note('a/memes', false, 'mention'), note('b/general'), note('a/old', true), { kind: 'dm', read: false, channel: null }, { kind: 'follow', read: false }], new Map());
   assert.equal(counts.get('a'), 2);
   assert.equal(counts.get('b'), 1);
   assert.equal(counts.size, 2);

@@ -1452,7 +1452,18 @@ bucket is bytes still in the row: either is served from where it is and copied t
 the id's key on that read. Only the name's owner may change it, the same rule as
 the bio.
 
-Socials are where else to find them (docs/socials.md): the `socials` tab under the player.
+Thumbnails are the pictures on that name's card on home: up to six, each a
+960x540 jpeg the browser made, at `thumbs/<id>/<n>.jpg` (before ids:
+`thumbs/<name>/<n>.jpg`, lifted the same way). The row is written first and
+dropped again if the bucket does not take the bytes. None means home shows the
+camera, the way it always has.
+
+The offline picture is what the watch page shows where the player would be while the
+name is not live: a 1920x1080 jpeg the browser made, at `offline/<id>.jpg`, its save time
+in `offline_at` as the `?v=`. Newer than ids, so there is no name key to lift. With it
+goes a line under the word, `offline_note`. Both through the bio's gate.
+
+Socials are where else to find them (docs/socials.md): their links on `/profile/<name>`.
 One jsonb document on the row, replaced whole like the bio: how the links sit (`row` or
 `grid`), how big, and the links, each a kind from a fixed list (the icon the page draws),
 an http(s) url and a label of theirs. Checked at the door, every field: a url that is not

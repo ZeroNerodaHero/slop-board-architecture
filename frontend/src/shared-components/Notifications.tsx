@@ -152,7 +152,7 @@ function Row({ n, fresh, now, onPick }: RowProps) {
           to={channelPath(at)}
           data-kind={n.kind}
           data-fresh={fresh || undefined}
-          data-room={n.channel ?? undefined}
+          data-channel={n.channel ?? undefined}
           onClick={onPick}
           className={className}
         >

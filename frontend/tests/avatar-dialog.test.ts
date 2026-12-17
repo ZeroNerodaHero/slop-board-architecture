@@ -62,5 +62,5 @@ test('the owner read fills the kept upload and the switch goes through avatar/us
   const api = src('infra/api.ts');
   assert.match(atoms, /await api\.avatarInUse\(name\)/);
   assert.match(atoms, /await api\.useAvatar\(name, pick\)/);
-  assert.match(api, /'PUT', `\/api\/streamers\/\$\{name\}\/avatar\/use`, \{ use: pick \}/);
+  assert.match(api, /'PUT', `\/api\/users\/\$\{name\}\/avatar\/use`, \{ use: pick \}/);
 });
