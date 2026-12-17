@@ -1,7 +1,7 @@
 import { type AboutBlock, type AboutPage, withCols } from '@/infra/about-blocks';
 import { slotsOf } from '@/infra/about-presets';
 import type { AvatarInUse, AvatarPick } from '@/infra/avatar-pick';
-import type { ChatLine, ChatMode } from '@/infra/atoms/chat-atoms';
+import type { ChatLine } from '@/infra/atoms/chat-atoms';
 import { type ChatAudio, peaksQuery } from '@/infra/chat-audio';
 import type { ChatVideo } from '@/infra/chat-video';
 import type { CallMark } from '@/infra/dm-call';
@@ -31,17 +31,6 @@ export class ApiError extends Error {
   }
 }
 
-export interface LiveStream {
-  name: string;
-  bio: string;
-  since: string | null;
-  verified: boolean;
-  avatar: number | null;
-  thumbs?: number[];
-  viewers: number | null;
-  badge?: GroupBadge | null;
-}
-
 interface OAuthVerified {
   oauth_verified?: boolean;
 }
@@ -51,18 +40,12 @@ export interface Streamer extends OAuthVerified {
   bio: string;
   verified: boolean;
   avatar: number | null;
-  thumbs?: number[];
-  offline?: number | null;
-  offline_note?: string;
   socials?: Socials;
   about?: string;
-  welcome_on?: boolean;
-  welcome?: string;
   presence: Presence;
   followers?: number;
   following?: boolean;
   follows_you?: boolean;
-  last_live?: string | null;
   joined_at?: string | null;
   badge?: GroupBadge | null;
 }
@@ -135,7 +118,6 @@ export interface DmThread {
   verified: boolean;
   avatar: number | null;
   bio: string;
-  live: boolean;
   presence: Presence;
   last: DmLine;
   unread: number;
@@ -166,7 +148,6 @@ export function roomOf(n: { kind: NotificationKind; room?: string | null }): { s
 }
 
 export interface NotifySettings {
-  live: boolean;
   follow: boolean;
   dm: boolean;
   chat: boolean;
@@ -178,7 +159,6 @@ export interface Followed extends OAuthVerified {
   verified: boolean;
   avatar: number | null;
   bio: string;
-  live: boolean;
   presence: Presence;
   followed_at: string;
   mutual?: boolean;
@@ -209,7 +189,6 @@ export interface SearchHit extends OAuthVerified {
   verified: boolean;
   avatar: number | null;
   bio: string;
-  live: boolean;
   presence: Presence;
   following: boolean;
 }
@@ -232,17 +211,6 @@ export function cleanSearch(raw: string): string {
 
 export function nameMatches(name: string, q: string): boolean {
   return q.length < SEARCH_ANYWHERE_FROM ? name.startsWith(q) : name.includes(q);
-}
-
-export interface DemoModel {
-  id: string;
-  name: string;
-  author: string;
-  licence: string;
-  vrm: string;
-  bytes: number;
-  v: string;
-  thumb: boolean;
 }
 
 export interface GroupBadge {
@@ -338,7 +306,6 @@ export interface Server {
   joined_at?: number | null;
   created_at?: number;
   favorite?: boolean;
-  live?: string[];
   channels: Channel[];
   muted?: string[];
 }
@@ -399,7 +366,6 @@ export interface GroupRoom {
   channels?: Channel[];
   muted?: string[];
   pins?: Record<string, string[]>;
-  live?: string[];
   voice?: Record<string, VoiceMember[]>;
   roster?: GroupMember[] | null;
   roster_next?: string | null;
@@ -542,7 +508,7 @@ export function groupBanner(name: string, version: number | null | undefined, cu
 
 export type TrendingGroup = Pick<
   Server,
-  'name' | 'slug' | 'title' | 'tag' | 'badge' | 'color' | 'text_color' | 'icon' | 'banner' | 'public' | 'members' | 'live' | 'mine'
+  'name' | 'slug' | 'title' | 'tag' | 'badge' | 'color' | 'text_color' | 'icon' | 'banner' | 'public' | 'members' | 'mine'
 > & {
   score: number;
 };
@@ -569,199 +535,9 @@ export interface Grant {
   token: number;
 }
 
-export interface WatchGrant extends OAuthVerified {
-  url: string;
-  name?: string;
-  bio: string;
-  live: boolean;
-  verified: boolean;
-  avatar: number | null;
-  presence: Presence;
-  offline?: number | null;
-  offline_note?: string;
-  socials?: Socials;
-  about?: string;
-  welcome_on?: boolean;
-  welcome?: string;
-  followers?: number;
-  following?: boolean;
-  joined_at?: string | null;
-  badge?: GroupBadge | null;
-  can_moderate?: boolean;
-}
-
 export interface Janny {
   name: string;
   added_at: string;
-}
-
-export interface StreamBans {
-  bans: { kind?: 'ban' | 'ip ban'; name: string; guest?: string; by: string | null; reason: string; at: string; ends?: string | null }[];
-  timeouts: { kind?: 'timeout'; name: string; guest?: string; by: string | null; until: string; reason?: string; at?: string }[];
-}
-
-export interface ModLogRow {
-  at: string;
-  actor: string;
-  action: 'delete' | 'ban' | 'unban' | 'timeout' | 'untimeout' | 'janny' | 'unjanny' | string;
-  target: string;
-  guest?: string;
-  line_id: string | null;
-  snapshot: (Partial<ChatLine> & { reason?: string; seconds?: number }) | null;
-}
-
-export interface SessionRow {
-  id: number;
-  name: string;
-  started_at: string;
-  ended_at: string | null;
-  last_beat_at?: string | null;
-  ended_by?: 'stop' | 'video' | 'sweep' | null;
-}
-
-export interface SiteFlags {
-  live_public: boolean;
-  boards_enabled: boolean;
-  studio: boolean;
-}
-
-export interface BoardCard {
-  slug: string;
-  title: string;
-  description: string;
-  belong: string;
-  dont: string;
-  note: string;
-  hue: number;
-  slots: number;
-  bumpLimit: number;
-  postMax: number;
-  strictSfw: boolean;
-  autoArchive: boolean;
-  siteModsOnly: boolean;
-  threads: number;
-  archived: number;
-}
-
-export interface BoardLink {
-  board: string;
-  slug: string;
-  subject: string;
-}
-
-export interface BoardThreadCard {
-  slug: string;
-  board: string;
-  subject: string;
-  bumpedAt: number;
-  replies: number;
-  images: number;
-  archived: boolean;
-  closed: boolean;
-  sunk: boolean;
-  sticky: boolean;
-  excerpt: string;
-  thumb: string | null;
-}
-
-export interface BoardImage {
-  id: string;
-  src: string;
-  alt: string;
-  aspect?: number;
-}
-
-export interface BoardAudio {
-  id: string;
-  src: string;
-  durationMs: number;
-  peaks?: number[];
-}
-
-export interface BoardReply {
-  id: number;
-  anon: string;
-  text: string;
-  images: number;
-  audio: boolean;
-  author?: BoardAuthor;
-}
-
-export interface BoardAuthor {
-  name: string;
-  avatar: number | null;
-  verified: boolean;
-  oauth_verified: boolean;
-  groups: GroupBadge[];
-  badge: GroupBadge | null;
-}
-
-export interface BoardPost {
-  id: number;
-  anon: string;
-  text: string;
-  images: BoardImage[];
-  audio: BoardAudio | null;
-  replyTo: number | null;
-  reply: BoardReply | null;
-  at: number;
-  op: boolean;
-  author?: BoardAuthor;
-}
-
-export interface BoardPageData {
-  board: BoardCard;
-  threads: BoardThreadCard[];
-  next: string | null;
-}
-
-export interface ThreadPageData {
-  board: BoardCard;
-  thread: {
-    id: string;
-    slug: string;
-    subject: string;
-    bumpedAt: number;
-    createdAt: number;
-    archived: boolean;
-    closed: boolean;
-    sunk: boolean;
-    sticky: boolean;
-    replies: number;
-    images: number;
-    continuesFrom: BoardLink | null;
-    continuedIn: BoardLink[];
-    op: BoardPost | null;
-    posts: BoardPost[];
-    hasMoreBefore: boolean;
-    hasMoreAfter: boolean;
-  };
-}
-
-export interface FeedPost {
-  postId: number;
-  board: string;
-  slug: string;
-  subject: string;
-  anon: string;
-  author?: BoardAuthor;
-  kind: 'thread' | 'reply';
-  text: string;
-  images: BoardImage[];
-  audio: BoardAudio | null;
-  replyTo: number | null;
-  reply: BoardReply | null;
-  at: number;
-  closed: boolean;
-  sunk: boolean;
-}
-
-export interface BlogCard {
-  slug: string;
-  title: string;
-  excerpt: string;
-  url: string;
-  publishedAt: number | null;
 }
 
 export interface MeInfo {
@@ -800,7 +576,6 @@ export interface Health {
   video: boolean;
   video_up_secs: number | null;
   video_build: string | null;
-  live: number | null;
   s3?: boolean;
   s3_bucket?: string;
   s3_endpoint?: string;
@@ -815,7 +590,6 @@ export interface ClientError {
   build: string | null;
   kind: string;
   page: string;
-  stream: string | null;
   phase: string | null;
   me: string | null;
   ip: string | null;
@@ -852,14 +626,12 @@ function uploadWithProgress<T>(
   body: Blob | FormData,
   onProgress: Progress,
   tooBig: string | null = null,
-  failed = 'could not reach the server',
-  extra?: Record<string, string>
+  failed = 'could not reach the server'
 ): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open(method, path);
     if (body instanceof Blob && body.type) xhr.setRequestHeader('content-type', body.type);
-    if (extra) for (const [key, value] of Object.entries(extra)) xhr.setRequestHeader(key, value);
     xhr.upload.onprogress = (e) => {
       if (e.lengthComputable && e.total > 0) onProgress?.(e.loaded / e.total);
     };
@@ -905,98 +677,6 @@ async function answerOf<T>(method: string, path: string, response: Promise<Respo
   }
   return data as T;
 }
-
-export type StatsDays = 7 | 30;
-
-export interface StreamStatsRow {
-  id: number;
-  name: string;
-  started_at: string;
-  ended_at: string | null;
-  live: boolean;
-  duration_secs: number;
-  peak_viewers: number;
-  avg_viewers: number | null;
-  watch_secs: number;
-  unique_viewers: number;
-}
-
-export interface StreamDetail extends StreamStatsRow {
-  points: [number, number][];
-  account_viewers: number;
-  anon_viewers: number;
-  new_follows: number;
-  chat_messages: number;
-  chatters: number;
-}
-
-export interface StatsSummary {
-  days: StatsDays;
-  streams: number;
-  live_secs: number;
-  avg_viewers: number | null;
-  peak_viewers: number;
-  watch_secs: number;
-  unique_viewers: number;
-  new_follows: number;
-}
-
-export interface Stats {
-  summary: StatsSummary;
-  streams: StreamStatsRow[];
-  last: StreamDetail | null;
-}
-
-function ownerQuery(owner: Owner): string {
-  return `session=${owner.session}&token=${owner.token}`;
-}
-
-export type DestinationPlatform = 'twitch' | 'kick' | 'youtube' | 'custom';
-
-export interface Destination {
-  id: string;
-  platform: DestinationPlatform;
-  name: string | null;
-  enabled: boolean;
-  has_key: boolean;
-  connected_at: string;
-  relay?: RelayStatus;
-  chat?: RelayStatus;
-}
-
-export interface RelayStatus {
-  state: 'connecting' | 'live' | 'error' | 'off';
-  message?: string | null;
-  note?: string | null;
-}
-
-export interface Destinations {
-  platforms: DestinationPlatform[];
-  relay?: boolean;
-  direct?: boolean;
-  external_chat?: ExternalChat;
-  destinations: Destination[];
-}
-
-export type ExternalChat = 'off' | 'studio' | 'everyone';
-
-export interface ChatSources {
-  sources: unknown;
-  external_chat?: ExternalChat | null;
-}
-
-export interface DirectGrant {
-  session: string;
-  targets: { id: string; platform: DestinationPlatform; url: string; key: string }[];
-}
-
-export interface RelayGrant {
-  session: string;
-  token: string;
-  whip: string;
-}
-
-export const destinationStartUrl = (platform: Exclude<DestinationPlatform, 'custom'>) => `/api/auth/${platform}/start`;
 
 export type ShieldFlags = {
   keys: boolean;
@@ -1060,17 +740,6 @@ export type ShieldMe = { key: ShieldKey | null; history: string[]; logins: numbe
 export type ShieldKeyBody = { kid: string; x25519: string; ed25519: string; binding_sig: string; created_ms: number };
 
 export const api = {
-  flags: () => request<SiteFlags>('GET', '/api/flags'),
-  boards: () => request<{ boards: BoardCard[] }>('GET', '/api/boards'),
-  board: (slug: string) => request<BoardPageData>('GET', `/api/boards/${encodeURIComponent(slug)}/threads`),
-  boardArchive: (slug: string) => request<BoardPageData>('GET', `/api/boards/${encodeURIComponent(slug)}/archive`),
-  boardThread: (slug: string, thread: string) => request<ThreadPageData>('GET', `/api/boards/${encodeURIComponent(slug)}/threads/${encodeURIComponent(thread)}`),
-  boardFeed: () => request<{ posts: FeedPost[]; next: number | null }>('GET', '/api/feed'),
-  boardBlog: () => request<{ posts: BlogCard[] }>('GET', '/api/blog'),
-  openThread: (slug: string, body: { subject: string; text: string; imageId?: string; imageIds?: string[]; audioId?: string; asAccount?: boolean; continues?: string; turnstileToken?: string }) =>
-    request<{ thread: { slug: string }; post: BoardPost }>('POST', `/api/boards/${encodeURIComponent(slug)}/threads`, body),
-  replyThread: (slug: string, thread: string, body: { text: string; imageId?: string; imageIds?: string[]; audioId?: string; replyTo?: number; asAccount?: boolean; turnstileToken?: string }) =>
-    request<{ post: BoardPost; closed: boolean; sunk: boolean }>('POST', `/api/boards/${encodeURIComponent(slug)}/threads/${encodeURIComponent(thread)}/posts`, body),
   me: () => request<MeInfo>('GET', '/api/me'),
   shieldConfig: () => request<ShieldConfig>('GET', '/api/shield/config', undefined, { report: false }),
   shieldMe: () => request<ShieldMe>('GET', '/api/shield/me', undefined, { report: false }),
@@ -1091,22 +760,6 @@ export const api = {
   shieldLink: (id: string) => request<ShieldLinkView>('GET', `/api/shield/links/${encodeURIComponent(id)}`, undefined, { report: false, cache: 'no-store' }),
   doneShieldLink: (id: string) => request<null>('POST', `/api/shield/links/${encodeURIComponent(id)}/done`, undefined, { report: false }),
   stopShieldLink: (id: string, reason: 'mismatch' | 'cancel') => request<null>('DELETE', `/api/shield/links/${encodeURIComponent(id)}`, { reason }, { report: false }),
-  destinations: () => request<Destinations>('GET', '/api/destinations', undefined, { report: false }),
-  setExternalChat: (mode: ExternalChat) => request<{ external_chat: ExternalChat }>('PUT', '/api/destinations/external-chat', { mode }),
-  chatSources: (name: string) => request<ChatSources>('GET', `/api/streamers/${encodeURIComponent(name)}/chat-sources`, undefined, { report: false }),
-  addCustomDestination: (url: string, key: string, name?: string) => request<Destination>('POST', '/api/destinations/custom', { url, key, name }),
-  removeDestination: (id: string) => request<null>('DELETE', `/api/destinations/${encodeURIComponent(id)}`),
-  setDestinationEnabled: (id: string, enabled: boolean) => request<Destination>('POST', `/api/destinations/${encodeURIComponent(id)}/enabled`, { enabled }),
-  refreshDestination: (id: string) => request<Destination>('POST', `/api/destinations/${encodeURIComponent(id)}/refresh`),
-  goLiveDestinations: (title: string, category?: string, privacy?: 'unlisted' | 'public' | 'private') =>
-    request<{ results: { id: string; platform: DestinationPlatform; ok: boolean; error?: string }[] }>('POST', '/api/destinations/live', { title, category, privacy }),
-  relayStart: (name: string, session: number, token: number, title?: string) =>
-    request<RelayGrant>('POST', '/api/relay/start', { name, session, token, title }, { report: false }),
-  relayDirect: (name: string, session: number, token: number, title?: string) =>
-    request<DirectGrant>('POST', '/api/relay/direct', { name, session, token, title }, { report: false }),
-  relayStop: () => request<{ ok: boolean }>('POST', '/api/relay/stop', undefined, { report: false }),
-  stopDestinations: () =>
-    request<{ results: { id: string; platform: DestinationPlatform; ok: boolean; ended?: number; error?: string }[] }>('POST', '/api/destinations/stop'),
   meAsked: (response: Promise<Response>) => answerOf<MeInfo>('GET', '/api/me', response),
   signup: (name: string, password: string, turnstile_token?: string) => request<{ name: string }>('POST', '/api/signup', { name, password, turnstile_token }),
   login: (name: string, password: string, turnstile_token?: string) => request<{ name: string }>('POST', '/api/login', { name, password, turnstile_token }),
@@ -1231,38 +884,12 @@ export const api = {
   addBannedWord: (group: string, word: string) => request<GroupBannedWord>('POST', `/api/groups/${encodeURIComponent(group)}/automod/words`, { word }),
   removeBannedWord: (group: string, normalized: string) =>
     request<null>('DELETE', `/api/groups/${encodeURIComponent(group)}/automod/words/${encodeURIComponent(normalized)}`),
-  deleteChatLine: (name: string, id: string) => request<null>('DELETE', `/api/streams/${encodeURIComponent(name)}/chat/${encodeURIComponent(id)}`),
-  hideStreamEmbed: (name: string, id: string) => request<null>('POST', `/api/streams/${encodeURIComponent(name)}/chat/${encodeURIComponent(id)}/embed/hide`),
   hideGroupEmbed: (group: string, channel: string, id: string) =>
     request<null>('POST', `/api/groups/${encodeURIComponent(group)}/channels/${encodeURIComponent(channel)}/messages/${encodeURIComponent(id)}/embed/hide`),
-  banFromChat: (name: string, who: string, reason = '', guest?: string) =>
-    request<null>('POST', `/api/streams/${encodeURIComponent(name)}/bans`, { name: who, reason, ...(guest ? { guest } : {}) }),
-  unbanFromChat: (name: string, who: string) => request<null>('DELETE', `/api/streams/${encodeURIComponent(name)}/bans/${encodeURIComponent(who)}`),
-  unbanGuestFromChat: (name: string, guest: string) => request<null>('DELETE', `/api/streams/${encodeURIComponent(name)}/bans/guest/${encodeURIComponent(guest)}`),
-  timeoutInChat: (name: string, who: string, seconds: number, guest?: string, reason = '') =>
-    request<null>('POST', `/api/streams/${encodeURIComponent(name)}/timeouts`, { name: who, seconds, reason, ...(guest ? { guest } : {}) }),
-  adjustChatTimeout: (name: string, who: string, seconds: number, guest?: string) =>
-    request<{ left: number | null }>('PATCH', `/api/streams/${encodeURIComponent(name)}/timeouts`, { name: who, seconds, ...(guest ? { guest } : {}) }),
-  liftChatTimeout: (name: string, who: string) => request<null>('DELETE', `/api/streams/${encodeURIComponent(name)}/timeouts/${encodeURIComponent(who)}`),
-  liftGuestChatTimeout: (name: string, guest: string) => request<null>('DELETE', `/api/streams/${encodeURIComponent(name)}/timeouts/guest/${encodeURIComponent(guest)}`),
-  chatMode: (name: string) => request<{ mode: ChatMode }>('GET', `/api/streams/${encodeURIComponent(name)}/chat-mode`),
-  setChatMode: (name: string, mode: ChatMode) => request<null>('PUT', `/api/streams/${encodeURIComponent(name)}/chat-mode`, { mode }),
-  chatBans: (name: string) => request<StreamBans>('GET', `/api/streams/${encodeURIComponent(name)}/bans`),
-  modLog: (name: string) => request<ModLogRow[]>('GET', `/api/streams/${encodeURIComponent(name)}/mod-log`),
-  streamJannies: (name: string) => request<Janny[]>('GET', `/api/streams/${encodeURIComponent(name)}/jannies`),
-  addStreamJanny: (name: string, who: string) => request<null>('POST', `/api/streams/${encodeURIComponent(name)}/jannies`, { name: who }),
-  removeStreamJanny: (name: string, who: string) => request<null>('DELETE', `/api/streams/${encodeURIComponent(name)}/jannies/${encodeURIComponent(who)}`),
   siteJannies: () => request<Janny[]>('GET', '/api/jannies'),
   addSiteJanny: (who: string) => request<null>('POST', '/api/jannies', { name: who }),
   removeSiteJanny: (who: string) => request<null>('DELETE', `/api/jannies/${encodeURIComponent(who)}`),
-  streams: () => request<LiveStream[]>('GET', '/api/streams', undefined, { cache: 'no-store' }),
-  streamsAsked: (response: Promise<Response>) => answerOf<LiveStream[]>('GET', '/api/streams', response),
   streamer: (name: string) => request<Streamer>('GET', `/api/streamers/${name}`),
-  sessions: (name: string, from: Date, to: Date) =>
-    request<SessionRow[]>(
-      'GET',
-      `/api/streamers/${encodeURIComponent(name)}/sessions?from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}`
-    ),
   following: () => request<Followed[]>('GET', '/api/following'),
   follow: (name: string) => request<null>('POST', `/api/streamers/${encodeURIComponent(name)}/follow`),
   unfollow: (name: string) => request<null>('POST', `/api/streamers/${encodeURIComponent(name)}/unfollow`),
@@ -1271,16 +898,6 @@ export const api = {
     request<Mention[]>('GET', `/api/mentions?ctx=${encodeURIComponent(ctx)}&q=${encodeURIComponent(q)}&limit=${limit}`, undefined, { signal }),
   uploadChatImage: (picture: Blob, kind: UploadKind, onProgress?: Progress) =>
     uploadWithProgress<{ id: string; width?: number | null; height?: number | null }>('POST', withKind('/api/chat-images', kind), picture, onProgress),
-  uploadBoardImage: (picture: Blob, turnstileToken?: string) =>
-    uploadWithProgress<{ id: string; aspect?: number }>(
-      'POST',
-      '/api/board-images',
-      picture,
-      undefined,
-      'image too big',
-      'could not send the picture',
-      turnstileToken ? { 'x-turnstile-token': turnstileToken } : undefined
-    ),
   uploadChatVideo: (video: Blob, kind: UploadKind, onProgress?: Progress) =>
     uploadWithProgress<{ id: string; poster: string; duration_ms?: number; width?: number | null; height?: number | null; bytes?: number }>(
       'POST',
@@ -1362,39 +979,9 @@ export const api = {
     uploadWithProgress<{ name: string; avatar: number }>('PUT', `/api/streamers/${name}/avatar`, jpeg, onProgress),
   avatarInUse: (name: string) => request<AvatarInUse>('GET', `/api/streamers/${name}/avatar/use`),
   useAvatar: (name: string, pick: AvatarPick) => request<AvatarInUse>('PUT', `/api/streamers/${name}/avatar/use`, { use: pick }),
-  saveStreamThumb: (name: string, jpeg: Blob, onProgress?: Progress) => uploadWithProgress<{ id: number }>('PUT', `/api/streamers/${name}/thumbs`, jpeg, onProgress),
-  deleteStreamThumb: (name: string, id: number) => request<null>('DELETE', `/api/streamers/${name}/thumbs/${id}`),
-  streamThumbUrl: (name: string, id: number) => `/api/streamers/${encodeURIComponent(name)}/thumbs/${id}`,
-  saveAsset: (name: string, file: Blob, onProgress?: Progress) =>
-    uploadWithProgress<{ id: number; mime: string; bytes: number }>('PUT', `/api/streamers/${name}/assets`, file, onProgress),
-  deleteAsset: (name: string, id: number) => request<null>('DELETE', `/api/streamers/${name}/assets/${id}`),
-  listAssets: (name: string) => request<{ assets: { id: number; mime: string; bytes: number }[] }>('GET', `/api/streamers/${name}/assets`),
-  assetUrl: (name: string, id: number) => `/api/streamers/${encodeURIComponent(name)}/assets/${id}`,
-  demoModels: () => request<{ models: DemoModel[] }>('GET', '/api/models'),
-  demoModelUrl: (model: Pick<DemoModel, 'id' | 'v'>) => `/api/models/${encodeURIComponent(model.id)}?v=${encodeURIComponent(model.v)}`,
-  demoModelThumbUrl: (model: Pick<DemoModel, 'id' | 'v'>) => `/api/models/${encodeURIComponent(model.id)}/thumb?v=${encodeURIComponent(model.v)}`,
-  saveOffline: (name: string, jpeg: Blob, onProgress?: Progress) =>
-    uploadWithProgress<{ name: string; offline: number }>('PUT', `/api/streamers/${name}/offline`, jpeg, onProgress),
-  deleteOffline: (name: string) => request<null>('DELETE', `/api/streamers/${name}/offline`),
-  offlineUrl: (name: string, version: number) => `/api/streamers/${encodeURIComponent(name)}/offline?v=${version}`,
-  saveOfflineNote: (name: string, note: string) => request<{ name: string; offline_note: string }>('PUT', `/api/streamers/${name}/offline-note`, { note }),
-  saveWelcome: (name: string, welcome: { on: boolean; message: string }) =>
-    request<{ name: string; welcome_on: boolean; welcome: string }>('PUT', `/api/streamers/${name}/welcome`, welcome),
   saveSocials: (name: string, socials: Socials) => request<{ name: string; socials: Socials }>('PUT', `/api/streamers/${name}/socials`, socials),
   setPresence: (name: string, status: PresenceChoice) => request<{ status: PresenceChoice; presence: Presence }>('PUT', `/api/streamers/${name}/presence`, { status }),
   avatarUrl: (name: string, version: number) => `/api/streamers/${encodeURIComponent(name)}/avatar?v=${version}`,
-  goLive: (name: string) => request<Grant>('POST', `/api/streams/${name}/go-live`),
-  heartbeat: (owner: Owner) => request<{ ok: boolean }>('POST', `/api/streams/${owner.name}/heartbeat?${ownerQuery(owner)}`),
-  stop: (owner: Owner) => request<{ ok: boolean }>('POST', `/api/streams/${owner.name}/stop?${ownerQuery(owner)}`),
-  stopBeacon: (owner: Owner) => navigator.sendBeacon(`/api/streams/${owner.name}/stop?${ownerQuery(owner)}`),
-  watch: (name: string) => request<WatchGrant>('POST', `/api/streams/${name}/watch`, undefined, { timeoutMs: 15000 }),
-  watchAsked: (name: string, response: Promise<Response>) => answerOf<WatchGrant>('POST', `/api/streams/${name}/watch`, response),
-  watching: (name: string, anon: string) =>
-    request<{ ok: boolean; counted: boolean }>('POST', `/api/streams/${name}/watching?anon=${encodeURIComponent(anon)}`, undefined, { report: false }),
-  watchingBeacon: (name: string, anon: string) => navigator.sendBeacon(`/api/streams/${name}/watching?anon=${encodeURIComponent(anon)}&leave=1`),
-  stats: (days: StatsDays) => request<Stats>('GET', `/api/stats?days=${days}`),
-  statsStream: (id: number) => request<StreamDetail>('GET', `/api/stats/streams/${id}`),
-  thumbUrl: (name: string, bucket: number) => `/thumb/${encodeURIComponent(name)}.jpg?t=${bucket}`,
   health: async (): Promise<Health> => {
     const res = await fetch('/api/health', { cache: 'no-store' });
     if (!res.headers.get('content-type')?.includes('json')) throw new ApiError(`http ${res.status}`, res.status);

@@ -1,8 +1,8 @@
-export type WindowId = 'messages' | 'timings' | 'quality';
+export type WindowId = 'messages' | 'timings';
 export type WindowsOpen = Record<WindowId, boolean>;
 
 export const WINDOWS_KEY = 'settings.debugWindows';
-export const WINDOW_IDS: readonly WindowId[] = ['messages', 'timings', 'quality'];
+export const WINDOW_IDS: readonly WindowId[] = ['messages', 'timings'];
 
 export const pick = <T>(f: (id: WindowId) => T) => Object.fromEntries(WINDOW_IDS.map((id) => [id, f(id)])) as Record<WindowId, T>;
 

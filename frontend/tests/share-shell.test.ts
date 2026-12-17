@@ -11,7 +11,6 @@ test('the edge shell swaps the one title for the share head include', () => {
   assert.equal(shell.split(SHARE_HEAD).length, 2);
   assert.equal(shell.split('[[og').length, 2);
   assert.ok(shell.indexOf(SHARE_HEAD) < shell.indexOf('</head>'));
-  assert.ok(shell.includes('<template id="watch-shell">'));
 });
 
 test('the edge shell refuses an index it cannot place the head in', () => {

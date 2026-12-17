@@ -1,61 +1,25 @@
-import { RiArrowRightSLine, RiCompass3Line, RiTimeLine, RiUserLine } from '@remixicon/react';
+import { RiArrowRightSLine, RiCompass3Line, RiUserLine } from '@remixicon/react';
 import { useQuery } from '@tanstack/react-query';
-import { useAtomValue } from 'jotai';
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Link } from 'react-router-dom';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 
-import { CARD_LINK } from '@/app/home/cards';
-import { HoverPreviews } from '@/app/home/live-cards';
-import { liveCount } from '@/app/home/arrange';
-import { fitRows, ROW_H } from '@/app/home/fit-rows';
-import { api, groupBanner, groupWords, messageOf, type Recent, type TrendingGroup } from '@/infra/api';
-import { flagsAtom } from '@/infra/flags';
+import { ROW_H } from '@/app/home/fit-rows';
+import { groupBanner, groupWords, messageOf, type TrendingGroup } from '@/infra/api';
 import { groupPath } from '@/infra/group-slugs';
 import { useIsMobile } from '@/infra/mobile';
 import { buttonClassName } from '@/shared-components/Button';
 import { GroupMark } from '@/shared-components/GroupMark';
-import { homeGroups, homeNowAtom } from '@/infra/atoms/home-atoms';
-import { Face as PersonFace } from '@/shared-components/Face';
-import { FollowButton } from '@/shared-components/FollowButton';
+import { homeGroups } from '@/infra/atoms/home-atoms';
 import { PageFrame } from '@/shared-components/PageFrame';
-import { usePeek } from '@/shared-components/peek';
-import { Who } from '@/shared-components/PersonRow';
-import { ProfileLink, useShowProfile } from '@/shared-components/ProfileLink';
-import { PresenceSquare } from '@/shared-components/PresenceSquare';
-import { LIVE_LINE, OFFLINE_LINE, SECTION_COUNT, SECTION_TITLE } from '@/shared-components/section';
+import { OFFLINE_LINE, SECTION_TITLE } from '@/shared-components/section';
 import { Bone, Skeleton } from '@/shared-components/Skeleton';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 import { compactCount } from '@/utils/count';
-import { ago } from '@/utils/since';
-import { LiveColumn, useLiveStreams } from '@/app/home/LiveWall';
+import { SiteNews } from '@/app/home/boards-feed';
+import { Bulletin } from '@/app/home/bulletin';
+import { BoardCats, HomeStats } from '@/app/home/side';
 
-const PEOPLE_POLL_MS = 10_000;
-const PEEK_MS = 200;
-
-const RECENT_GRID = 'grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-3';
-const RECENT_GUESS = 6;
-
-const RECENT_COUNT_KEY = 'home:recent-count';
-function recentSkeletonCount(): number {
-  try {
-    const raw = localStorage.getItem(RECENT_COUNT_KEY);
-    if (raw !== null) {
-      const n = parseInt(raw, 10);
-      if (Number.isFinite(n) && n >= 0) return Math.min(n, 48);
-    }
-  } catch {
-    return RECENT_GUESS;
-  }
-  return RECENT_GUESS;
-}
-
-const PersonCard = lazy(() => import('@/shared-components/PersonCard').then((m) => ({ default: m.PersonCard })));
-
-function TimeAgo({ at }: { at: string }) {
-  const now = useAtomValue(homeNowAtom);
-  return <>{ago(at, now)}</>;
-}
 
 const TITLE_LINK =
   'group/title outline-none transition-[background-color,border-color,transform] duration-150 hover:border-textPrimary focus-visible:border-textPrimary active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100 bubble:hover:bg-secondaryStroke bubble:focus-visible:bg-secondaryStroke';
@@ -72,6 +36,7 @@ function Part({
   linkId,
   className,
   bodyClassName,
+  titleControl,
   children
 }: {
   id: string;
@@ -83,22 +48,25 @@ function Part({
   linkId?: string;
   className?: string;
   bodyClassName?: string;
+  titleControl?: ReactNode;
   children: ReactNode;
 }) {
   return (
     <section id={id} aria-labelledby={`${id}-title`} data-title={title} className={className}>
-      <h2 className="sticky top-[var(--banner-h,0px)] z-30 flex h-16 w-fit items-center max-md:static">
-        {to && label ? (
+      <h2 className="sticky top-[var(--banner-h,0px)] z-30 flex h-16 w-fit items-center gap-2 max-md:static">
+        {titleControl ? (
+          titleControl
+        ) : to && label ? (
           <Tooltip content={label}>
-            <Link id={linkId} to={to} className={cn(SECTION_TITLE, line, TITLE_LINK)}>
+            <Link id={linkId} to={to} className={cn(SECTION_TITLE, line, 'text-sm', TITLE_LINK)}>
               <span id={`${id}-title`} className="flex items-baseline gap-2">
                 {heading}
               </span>
-              <RiArrowRightSLine aria-hidden size={16} className={TITLE_ARROW} />
+              <RiArrowRightSLine aria-hidden size={14} className={TITLE_ARROW} />
             </Link>
           </Tooltip>
         ) : (
-          <span id={`${id}-title`} className={cn(SECTION_TITLE, line)}>
+          <span id={`${id}-title`} className={cn(SECTION_TITLE, line, 'text-sm')}>
             {heading}
           </span>
         )}
@@ -108,144 +76,6 @@ function Part({
   );
 }
 
-function RecentCard({ person: p }: { person: Recent }) {
-  const peek = usePeek(PEEK_MS);
-  const { show } = useShowProfile();
-  const target = { name: p.name, verified: p.verified, oauth_verified: p.oauth_verified, avatar: p.avatar };
-  const open = () => {
-    peek.close();
-    show(target);
-  };
-  return (
-    <article
-      id={`recent-${p.name}`}
-      data-presence={p.presence}
-      className={cn(CARD_LINK, 'relative flex cursor-pointer items-center gap-2 p-2.5')}
-      onPointerEnter={(e) => peek.show(e, e.currentTarget)}
-      onPointerLeave={(e) => peek.leave(e.currentTarget)}
-      onPointerDown={(e) => {
-        if (e.target instanceof Element && e.target.closest('button, a') && !e.target.closest('[data-peek-hold]')) peek.close();
-      }}
-      onFocus={(e) => {
-        if (!e.target.closest('button')) peek.focus(e, e.currentTarget);
-      }}
-      onBlur={peek.blur}
-      onKeyDown={peek.keyDown}
-    >
-      <div className="relative flex shrink-0">
-        <PersonFace name={p.name} version={p.avatar} className="h-10 w-10 text-base" />
-        <PresenceSquare status={p.presence} className="border-backgroundSecondary" />
-      </div>
-      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <ProfileLink
-          id={`recent-link-${p.name}`}
-          person={target}
-          className="flex min-w-0 rounded-card border border-transparent outline-none after:absolute after:inset-0 focus-visible:border-primaryBlue"
-        >
-          <Who name={p.name} verified={p.verified} oauthVerified={p.oauth_verified} className="text-base" />
-        </ProfileLink>
-        <div className="flex items-center gap-1.5 text-xs text-textTertiary">
-          <RiTimeLine aria-hidden size={12} className="shrink-0" />
-          <Tooltip content={new Date(p.ended_at).toLocaleString()}>
-            <span id={`recent-when-${p.name}`} className="relative z-10 whitespace-nowrap" onClick={open}>
-              <TimeAgo at={p.ended_at} />
-            </span>
-          </Tooltip>
-          <span aria-hidden>·</span>
-          <Tooltip content={`${p.followers} ${p.followers === 1 ? 'follower' : 'followers'}`}>
-            <span
-              id={`recent-followers-${p.name}`}
-              role="img"
-              aria-label={`${p.followers} ${p.followers === 1 ? 'follower' : 'followers'}`}
-              className="relative z-10 flex items-center gap-1 tabular-nums"
-              onClick={open}
-            >
-              <RiUserLine aria-hidden size={12} />
-              {compactCount(p.followers)}
-            </span>
-          </Tooltip>
-        </div>
-      </div>
-      <FollowButton id={`recent-follow-${p.name}`} name={p.name} compact className="relative z-10 shrink-0 self-center" />
-      {peek.at && (
-        <Suspense fallback={null}>
-          <PersonCard id={`recent-peek-${p.name}`} person={p} at={peek.at} follow hold={peek.hold} />
-        </Suspense>
-      )}
-    </article>
-  );
-}
-
-function RecentlyOffline({ liveKey }: { liveKey: string | null }) {
-  const recent = useQuery({
-    queryKey: ['recent'],
-    queryFn: api.recent,
-    refetchInterval: PEOPLE_POLL_MS
-  });
-  const seenKey = useRef<string | null>(null);
-  const { refetch } = recent;
-  const [skeletonCount] = useState(recentSkeletonCount);
-
-  useEffect(() => {
-    if (liveKey === null) return;
-    if (seenKey.current !== null && seenKey.current !== liveKey) void refetch();
-    seenKey.current = liveKey;
-  }, [liveKey, refetch]);
-
-  const list: Recent[] = recent.data ?? [];
-
-  useEffect(() => {
-    if (!recent.data) return;
-    try {
-      localStorage.setItem(RECENT_COUNT_KEY, String(list.length));
-    } catch {
-      return;
-    }
-  }, [recent.data, list.length]);
-
-  const loading = !recent.data && !recent.error;
-  if (loading) {
-    if (skeletonCount === 0) return null;
-    return (
-      <Part id="recent" title="recently offline" line={OFFLINE_LINE} heading="recently offline">
-        <Skeleton id="recent-loading" className={RECENT_GRID}>
-          {Array.from({ length: skeletonCount }, (_, i) => (
-            <div key={i} className={cn(CARD_LINK, 'flex items-center gap-2 p-2.5')}>
-              <Bone className="h-10 w-10 shrink-0 rounded-avatar" />
-              <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                <Bone className="h-6 w-20 max-w-full" />
-                <Bone className="h-4 w-28 max-w-full" />
-              </div>
-              <Bone className="h-11 w-16 shrink-0" />
-            </div>
-          ))}
-        </Skeleton>
-      </Part>
-    );
-  }
-  if (!recent.data || list.length === 0) return null;
-  return (
-    <Part
-      id="recent"
-      title="recently offline"
-      line={OFFLINE_LINE}
-      heading={
-        <>
-          recently offline
-          <span id="recent-count" className={SECTION_COUNT}>
-            {list.length}
-          </span>
-        </>
-      }
-    >
-      <div className={RECENT_GRID}>
-        {list.map((p) => (
-          <RecentCard key={p.name} person={p} />
-        ))}
-      </div>
-    </Part>
-  );
-}
 
 const GROUPS_COUNT_KEY = 'home:groups-count';
 const GROUPS_GUESS = 6;
@@ -269,40 +99,17 @@ function groupsSkeletonCount(): number {
   return GROUPS_GUESS;
 }
 
-function measureFit(): { rows: number; height: number } {
-  const banner = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--banner-h')) || 0;
-  return fitRows(window.innerHeight, banner);
-}
-
-function useHomeFit(): { rows: number; height: number } {
-  const [fit, setFit] = useState(measureFit);
-  useLayoutEffect(() => {
-    const update = () => {
-      const next = measureFit();
-      setFit((was) => (was.rows === next.rows && was.height === next.height ? was : next));
-    };
-    const styled = new MutationObserver(update);
-    styled.observe(document.documentElement, { attributes: true, attributeFilter: ['style'] });
-    window.addEventListener('resize', update);
-    return () => {
-      styled.disconnect();
-      window.removeEventListener('resize', update);
-    };
-  }, []);
-  return fit;
-}
 
 function GroupRow({ server, eager }: { server: TrendingGroup; eager: boolean }) {
   const banner = groupBanner(server.name, server.banner, 'wide');
   const words = groupWords(server);
-  const live = liveCount(server);
   const members = server.members === 1 ? '1 member' : `${server.members} members`;
   return (
     <li>
       <Link
         id={`home-group-row-${server.name}`}
         to={groupPath(server.name)}
-        aria-label={`${words.title}, ${members}${live > 0 ? `, ${live} live` : ''}${server.mine ? ', joined' : ''}`}
+        aria-label={`${words.title}, ${members}${server.mine ? ', joined' : ''}`}
         data-mine={server.mine || undefined}
         className={GROUP_ROW}
       >
@@ -331,12 +138,6 @@ function GroupRow({ server, eager }: { server: TrendingGroup; eager: boolean }) 
             <span className="truncate">{words.title}</span>
             {words.tag && <span className="shrink-0 font-normal text-textSecondary">#{words.tag}</span>}
           </span>
-          {live > 0 && (
-            <span id={`home-group-live-${server.name}`} className="flex min-w-0 items-center gap-1 text-xs font-semibold text-increase">
-              <span className="h-1.5 w-1.5 shrink-0 bg-increase bubble:rounded-avatar" />
-              {live} live
-            </span>
-          )}
         </span>
         <span aria-hidden id={`home-group-members-${server.name}`} className={MEMBER_CHIP}>
           <RiUserLine size={13} />
@@ -346,6 +147,8 @@ function GroupRow({ server, eager }: { server: TrendingGroup; eager: boolean }) 
     </li>
   );
 }
+
+const PEOPLE_POLL_MS = 10_000;
 
 function Groups({ rows: fit }: { rows: number }) {
   const query = useQuery({ queryKey: ['trending'], queryFn: homeGroups, refetchInterval: PEOPLE_POLL_MS });
@@ -374,8 +177,8 @@ function Groups({ rows: fit }: { rows: number }) {
       to="/groups"
       label="all groups"
       linkId="home-groups-more"
-      className="flex min-w-0 flex-col md:order-first"
-      bodyClassName="relative min-h-0 flex-1 md:mb-6 md:flex md:flex-col md:pb-0"
+      className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+      bodyClassName="relative min-h-0 flex-1 md:mb-0 md:flex md:flex-col md:overflow-hidden md:pb-0"
     >
       {loading && (
         <Skeleton id="home-groups-loading" className={GROUP_LIST} style={grid}>
@@ -415,47 +218,55 @@ function Groups({ rows: fit }: { rows: number }) {
 }
 
 export function HomePage() {
-  const livePublic = useAtomValue(flagsAtom).live_public;
-  const live = useLiveStreams();
-  const { error, list, namesKey, lead } = live;
-  const fit = useHomeFit();
   const phone = useIsMobile();
+  const [params] = useSearchParams();
+  const feedB = params.get('feed') === 'b';
+  const box = useRef<HTMLDivElement>(null);
+  const [groupRows, setGroupRows] = useState(4);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el || phone) return;
+    const measure = () => {
+      const list = el.clientHeight - 64;
+      const rows = Math.max(1, Math.floor((list + 6) / (ROW_H + 6)));
+      setGroupRows((was) => (was === rows ? was : rows));
+    };
+    measure();
+    const watch = new ResizeObserver(measure);
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [phone]);
 
   return (
-    <PageFrame wide shell>
-      <div
-        id="home-top"
-        className={cn('grid gap-6 max-md:grid-cols-1 max-md:gap-0', livePublic ? 'md:grid-cols-[3fr_7fr] min-[1100px]:grid-cols-[1fr_2fr]' : 'grid-cols-1')}
-        style={phone || !livePublic ? undefined : { height: fit.height }}
-      >
-        {livePublic && (
-          <Part
-            id="live"
-            title="active streams"
-            line={LIVE_LINE}
-            to="/active"
-            label="all active streams"
-            linkId="home-live-more"
-            className="flex min-w-0 flex-col"
-            bodyClassName="min-h-0 flex-1"
-            heading={
-              <>
-                active streams
-                {list && (
-                  <span id="live-count" className={SECTION_COUNT}>
-                    {list.length}
-                  </span>
-                )}
-              </>
-            }
-          >
-            <LiveColumn live={live} />
-          </Part>
-        )}
-        {(!livePublic || !error) && <Groups rows={fit.rows} />}
-      </div>
-      {livePublic && <HoverPreviews names={namesKey} playing={lead} />}
-      {livePublic && !error && <RecentlyOffline liveKey={list ? namesKey : null} />}
+    <PageFrame wide shell fit>
+      <div id="home-top" className="grid h-auto gap-6 max-md:grid-cols-1 md:h-full md:min-h-0 md:grid-cols-[minmax(240px,1fr)_minmax(0,2fr)]">
+          <div className="flex min-h-0 flex-col">
+            <Part
+              id="home-boards"
+              title="boards"
+              line={OFFLINE_LINE}
+              heading="boards"
+              titleControl={
+                <Link id="home-boards-title" to="/board" className={cn(SECTION_TITLE, OFFLINE_LINE, 'rounded-control text-sm outline-none hover:border-textPrimary focus-visible:border-textPrimary')}>
+                  boards
+                </Link>
+              }
+              className="shrink-0"
+            >
+              <BoardCats />
+            </Part>
+            <Part id="home-stats" title="stats" line={OFFLINE_LINE} heading="stats" className="shrink-0">
+              <HomeStats />
+            </Part>
+            <div ref={box} className="min-h-0 flex-1 overflow-hidden max-md:overflow-visible max-md:min-h-64">
+              <Groups rows={phone ? 6 : groupRows} />
+            </div>
+          </div>
+          <div className="flex min-h-0 flex-col gap-6 md:h-full">
+            <Bulletin />
+            <SiteNews live={!feedB} />
+          </div>
+        </div>
     </PageFrame>
   );
 }

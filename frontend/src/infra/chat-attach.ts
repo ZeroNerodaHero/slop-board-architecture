@@ -73,10 +73,6 @@ export interface Sealing {
   voice: (blob: Blob, durationMs: number, peaks: number[] | undefined, onProgress: (sent: number) => void) => Promise<unknown>;
 }
 
-export function uploadBoardImage(file: Blob, turnstileToken?: string): Promise<{ id: string }> {
-  return api.uploadBoardImage(file, turnstileToken);
-}
-
 export async function uploadVideo(file: File, kind: UploadKind, onProgress: (sent: number) => void): Promise<ChatVideo> {
   await readVideo(file);
   const saved = await api.uploadChatVideo(file, kind, onProgress);

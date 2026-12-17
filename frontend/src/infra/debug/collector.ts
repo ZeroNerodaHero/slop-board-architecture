@@ -1,8 +1,6 @@
 import type { DebugSink } from '../debug-flag.ts';
-import type { StreamStats } from '../stream-stats.ts';
-import { QualityRing, RouteTimings, Timings } from './rings.ts';
+import { RouteTimings, Timings } from './rings.ts';
 import { apiKey } from './routes.ts';
-import { SessionLog } from './timeline.ts';
 
 export interface FeedDeps {
   schedule: (fn: () => void) => void;
@@ -14,15 +12,6 @@ export interface TimingsDeps extends FeedDeps {
   origin: () => string;
   clock: () => number;
 }
-
-export interface QualityDeps extends FeedDeps {
-  watch: (fn: (stats: StreamStats | null) => void) => () => void;
-  name: () => string;
-  avatar?: () => number | null;
-  now: () => number;
-}
-
-const num = (v: number | null) => v ?? Number.NaN;
 
 class Feed {
   version = 0;
@@ -137,73 +126,6 @@ export class TimingsCollector extends Feed {
     this.api?.clear();
     this.timings = null;
     this.api = null;
-    this.bump();
-  }
-}
-
-export class QualityCollector extends Feed {
-  quality: QualityRing | null = null;
-  sessions: SessionLog | null = null;
-  stats: StreamStats | null = null;
-  private readonly deps: QualityDeps;
-  private off: (() => void) | null = null;
-
-  constructor(deps: QualityDeps) {
-    super(deps.schedule);
-    this.deps = deps;
-  }
-
-  get running(): boolean {
-    return this.off !== null;
-  }
-
-  start(): void {
-    if (this.off) return;
-    this.quality = new QualityRing();
-    this.sessions = new SessionLog();
-    this.off = this.deps.watch((stats) => this.sample(stats));
-  }
-
-  stop(): void {
-    const off = this.off;
-    if (!off) return;
-    this.off = null;
-    off();
-    this.quality?.clear();
-    this.sessions?.clear();
-    this.quality = null;
-    this.sessions = null;
-    this.stats = null;
-    this.bump();
-  }
-
-  private sample(stats: StreamStats | null): void {
-    this.stats = stats;
-    const sessions = this.sessions;
-    const now = this.deps.now();
-    if (!stats) {
-      sessions?.end(now);
-    } else if (sessions && this.quality) {
-      const name = this.deps.name();
-      const current = sessions.current;
-      const session = current && current.name === name ? current : sessions.begin(name, now, this.deps.avatar?.() ?? null);
-      const v = stats.video;
-      this.quality.push(
-        {
-          t: now,
-          session: session.id,
-          width: v.width,
-          height: v.height,
-          fps: v.fps,
-          bitrate: v.bitrate,
-          lossPct: num(v.lossPct),
-          droppedPerSec: num(v.droppedPerSec),
-          jitterMs: num(v.jitterMs),
-          rttMs: num(stats.rttMs)
-        },
-        stats.path
-      );
-    }
     this.bump();
   }
 }

@@ -26,8 +26,6 @@ export interface UserRow {
   id: string;
   name: string;
   created_at: string;
-  test: boolean;
-  janny: boolean;
   providers: string[];
   last_active: string | null;
   here: boolean;
@@ -36,8 +34,6 @@ export interface UserRow {
 
 export interface SiteStats {
   online: number;
-  live: number | null;
-  watching: number | null;
   voice: number | null;
 }
 
@@ -56,7 +52,7 @@ export interface GroupRow {
 }
 
 export function avatarUrl(name: string, version: number | null): string | null {
-  return version == null ? null : `${MAIN_SITE}/api/streamers/${encodeURIComponent(name)}/avatar?v=${version}`;
+  return version == null ? null : `${MAIN_SITE}/api/users/${encodeURIComponent(name)}/avatar?v=${version}`;
 }
 
 export function groupIconUrl(name: string, version: number | null): string | null {
@@ -79,12 +75,6 @@ export interface Membership {
   primary: boolean;
   joined_at: string;
   roles: Role[];
-}
-
-export interface Person {
-  id: string;
-  name: string;
-  avatar: number | null;
 }
 
 export interface AuditLine {
@@ -118,6 +108,8 @@ export interface AuditEntry {
   github?: string;
   github_id?: number;
   site?: 'admin' | 'stats';
+  path?: string;
+  body?: unknown;
 }
 
 export interface AccountRow {
@@ -177,16 +169,10 @@ export interface UserDetail {
     bio: string;
     about: string;
     status: string;
-    offline_note: string;
     created_at: string;
     renamed_at: string | null;
-    offline_at: string | null;
     last_seen: string | null;
-    test: boolean;
-    chat_mode: string;
-    external_chat: string;
     avatar: number | null;
-    janny_since: string | null;
     groups_cap: number | null;
   };
   groups_cap_default: number;
@@ -196,10 +182,6 @@ export interface UserDetail {
   groups: Membership[];
   bans: { group: string; reason: string; at: string; by: string | null }[];
   timeouts: { group: string; until: string; reason: string }[];
-  stream_bans: { stream: string; reason: string; at: string }[];
-  stream_timeouts: { stream: string; until: string; reason: string }[];
-  mod_of: Person[];
-  stream: { live: boolean; sessions: number; last_started: string | null; peak_viewers: number; destinations: { platform: string; name: string | null; enabled: boolean }[] };
   counts: { messages: number; dms_sent: number; dms_received: number; followers: number; following: number; groups: number };
   audit: AuditLine[];
 }
@@ -315,26 +297,23 @@ export const getGroup = (name: string) => call<GroupDetail>(`/api/groups/${encod
 
 export type Range = '24h' | '7d' | '30d';
 
-export type CountedKey = 'signups' | 'groups' | 'joins' | 'follows' | 'links' | 'channels' | 'emotes' | 'bans' | 'stream_bans' | 'destinations' | 'streams';
+export type CountedKey = 'signups' | 'groups' | 'joins' | 'follows' | 'links' | 'channels' | 'emotes' | 'bans';
 
 export interface Overview {
   range: Range;
   start: number;
   step: number;
   n: number;
-  series: Record<CountedKey | 'live' | 'peak_viewers', number[]>;
-  cumulative: Record<'signups' | 'groups' | 'joins' | 'follows' | 'channels' | 'emotes' | 'streams', number[]>;
-  messages: { per: number[]; rooms: number; floor: boolean } | null;
+  series: Record<CountedKey, number[]>;
+  cumulative: Record<'signups' | 'groups' | 'joins' | 'follows' | 'channels' | 'emotes', number[]>;
+  messages: { per: number[]; channels: number; floor: boolean } | null;
   totals: {
     users: number;
-    real_users: number;
     groups: number;
     joins: number;
     follows: number;
     dms: number;
     messages: number;
-    streams: number;
-    live_now: number;
     active_24h: number;
     active_7d: number;
     channels: number;
@@ -343,3 +322,125 @@ export interface Overview {
 }
 
 export const getOverview = (range: Range) => call<Overview>(`/api/overview?${new URLSearchParams({ range, tz: String(-new Date().getTimezoneOffset()) })}`);
+
+export interface BoardFields {
+  title: string;
+  description: string;
+  belong: string;
+  dont: string;
+  note: string;
+  hue: number;
+  slots: number;
+  bumpLimit: number;
+  postMax: number;
+  strictSfw: boolean;
+  autoArchive: boolean;
+  siteModsOnly: boolean;
+}
+
+export interface Board extends BoardFields {
+  slug: string;
+  threads: number;
+  position: number;
+  archivedAt: number | null;
+}
+
+export interface BoardThread {
+  slug: string;
+  subject: string;
+  replies: number;
+  images: number;
+  bumpedAt: number;
+  createdAt: number;
+  sticky: boolean;
+  locked: boolean;
+  sunk: boolean;
+  archivedAt: number | null;
+  archiveReason: 'cap' | 'end' | 'admin' | null;
+}
+
+export interface BoardPost {
+  id: number;
+  anon: string | null;
+  text: string | null;
+  author: string | null;
+  at: number | null;
+  images: string[];
+  audio: boolean;
+  file: 'pdf' | 'text' | 'video' | null;
+}
+
+export interface RemovedPost {
+  id: number;
+  removedBy: string | null;
+  removedAt: number;
+}
+
+export interface BoardBan {
+  id: string;
+  user: string | null;
+  posterHashPrefix: string;
+  netHashPrefix: string | null;
+  expiresAt: number | null;
+  createdAt: number;
+}
+
+export type BanScope = 'poster' | 'net';
+
+export type BanAsk = ({ user: string } | { postId: number; scope: BanScope[] }) & { reason?: string; expiresAt?: number };
+
+export interface NewsItem {
+  id: string;
+  slug: string;
+  title: string;
+  body: string;
+  href: string | null;
+  publishedAt: number | null;
+  actor: string;
+  createdAt: number;
+}
+
+export interface NewsFields {
+  title: string;
+  body: string;
+  href: string;
+  publish: boolean;
+}
+
+export interface BoardUpload {
+  id: string;
+  kind: 'image' | 'audio' | 'pdf' | 'text' | 'video';
+  createdAt: number;
+  board: string | null;
+  thread: string | null;
+  post: number | null;
+}
+
+export type ThreadFlag = 'sticky' | 'lock' | 'sink';
+
+const boards = <T,>(path: string, init?: RequestInit) => call<T>(`/api/boards-admin/${path}`, init);
+const boardWrite = <T = void,>(method: string, path: string, body?: unknown) =>
+  audited(boards<T>(path, { method, body: body === undefined ? undefined : JSON.stringify(body) }));
+const boardApi = (slug: string) => `boards/${encodeURIComponent(slug)}`;
+const threadPath = (slug: string, thread: string) => `${boardApi(slug)}/threads/${encodeURIComponent(thread)}`;
+
+export const listBoards = () => boards<{ boards: Board[] }>('boards');
+export const createBoard = (b: BoardFields & { slug: string }) => boardWrite<{ slug: string }>('POST', 'boards', b);
+export const patchBoard = (slug: string, b: Partial<BoardFields>) => boardWrite('PATCH', boardApi(slug), b);
+export const archiveBoard = (slug: string) => boardWrite('POST', `${boardApi(slug)}/archive`);
+export const restoreBoard = (slug: string) => boardWrite('POST', `${boardApi(slug)}/restore`);
+export const setBoardOrder = (slugs: string[]) => boardWrite('PUT', 'board-order', { slugs });
+export const listThreads = (slug: string, page: number) => boards<Page<BoardThread>>(`${boardApi(slug)}/threads?page=${page}`);
+export const closeThread = (slug: string, thread: string) => boardWrite('DELETE', threadPath(slug, thread));
+export const restoreThread = (slug: string, thread: string) => boardWrite('POST', `${threadPath(slug, thread)}/restore`);
+export const flagThread = (slug: string, thread: string, flag: ThreadFlag, on: boolean) => boardWrite('POST', `${threadPath(slug, thread)}/${flag}`, { on });
+export const listPosts = (slug: string, thread: string, page: number) => boards<Page<BoardPost | RemovedPost>>(`${threadPath(slug, thread)}/posts?page=${page}`);
+export const listBans = (page: number) => boards<Page<BoardBan>>(`board-bans?page=${page}`);
+export const addBan = (b: BanAsk) => boardWrite<{ id: string }>('POST', 'board-bans', b);
+export const liftBan = (id: string) => boardWrite('DELETE', `board-bans/${encodeURIComponent(id)}`);
+export const listNews = (page: number) => boards<Page<NewsItem>>(`news?page=${page}`);
+export const addNews = (n: Omit<NewsFields, 'href'> & { slug: string; href: string | null }) => boardWrite<{ id: string }>('POST', 'news', n);
+export const patchNews = (id: string, n: Partial<NewsFields>) => boardWrite('PATCH', `news/${encodeURIComponent(id)}`, n);
+export const deleteNews = (id: string) => boardWrite('DELETE', `news/${encodeURIComponent(id)}`);
+export const listUploads = (page: number) => boards<Page<BoardUpload>>(`board-uploads?page=${page}`);
+export const boardImageUrl = (id: string) => `${MAIN_SITE}/api/chat-images/${encodeURIComponent(id)}?show=1`;

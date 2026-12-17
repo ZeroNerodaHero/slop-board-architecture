@@ -74,7 +74,7 @@ why these shapes:
 
 - **`bigserial`, not a uuid.** the feed is "newer than what i have" and "older than what i have": a cursor. a bigint sorts by insert and *is* the cursor, `?before=<id>`, one column, 8 bytes, an index that grows to the right. a v4 uuid (`gen_random_uuid()`, what `streamers.id` uses) does not sort, so paging would need `(created_at, id)` and a two-column cursor; a v7 would, and postgres 17 (`docker-compose.yml`) has no `uuidv7()`, that is 18. the id leaks how many posts there are. nobody minds.
 - **two indexes, two questions.** a name's posts newest first, and a post's replies oldest first. the feed is the first index run once per followed name and merged (below). nothing else is asked of the table.
-- **the picture is a column, not a table.** one per post, one key per post, `image_at` the way `avatar_at` and `offline_at` say "there is one, since then". two pictures would be a `post_images` table; `idea.md` does not want a gallery.
+- **the picture is a column, not a table.** one per post, one key per post, `image_at` the way `avatar_at` and `offline_at` say "there is one, since then". two pictures would be a `post_images` table.
 - **a reply is a column, not a table.** a `replies` table would be `posts` again with one more column. the partial index indexes only the rows that are replies, so the top-level majority costs it nothing.
 - **a like is a table.** `(post, user)` pairs: an array column on the post is `follows.md`'s rejected shape (a scan for "what did billy like", a race between two likes on one row). the primary key reads one way (the count, the probe), the second index the other (billy's likes).
 

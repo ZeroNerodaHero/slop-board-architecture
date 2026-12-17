@@ -2,6 +2,7 @@ import { RiArrowLeftLine, RiGithubFill, RiHistoryLine, RiLockPasswordLine, RiLog
 
 import { type Editing, GITHUB_START, type GitHubUser } from './api';
 import { cn } from './cn';
+import { go } from './nav';
 import { SiteStats } from './SiteStats';
 import { ICON_BUTTON, ThemeToggle } from './theme';
 import { Button, Chip, Tooltip } from './ui';
@@ -67,7 +68,7 @@ export function Header({
   standalone,
   onOut,
   onGitHubOut,
-  onBack,
+  back,
   onAudit,
   auditOpen,
   onPassword
@@ -78,16 +79,16 @@ export function Header({
   standalone: boolean;
   onOut: () => void;
   onGitHubOut: () => void;
-  onBack?: () => void;
+  back?: { label: string; path: string };
   onAudit: () => void;
   auditOpen: boolean;
   onPassword?: () => void;
 }) {
   return (
     <header className="flex flex-wrap items-center gap-2 md:flex-nowrap md:gap-3">
-      {onBack && (
-        <Tooltip content="back to search">
-          <button id="back" type="button" aria-label="back to search" onClick={onBack} className={ICON_BUTTON}>
+      {back && (
+        <Tooltip content={back.label}>
+          <button id="back" type="button" aria-label={back.label} onClick={() => go(back.path)} className={ICON_BUTTON}>
             <RiArrowLeftLine aria-hidden size={16} />
           </button>
         </Tooltip>

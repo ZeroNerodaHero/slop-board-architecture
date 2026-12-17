@@ -1,7 +1,7 @@
 export const VPN = 'vpn';
 export const VPN_WORDS = 'turn off your vpn to post. you can still read.';
 
-export type UploadKind = 'dm' | 'stream' | 'group';
+export type UploadKind = 'dm' | 'group';
 
 export function withKind(path: string, kind: UploadKind): string {
   return `${path}${path.includes('?') ? '&' : '?'}kind=${kind}`;

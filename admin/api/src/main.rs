@@ -2,6 +2,7 @@ mod accounts;
 mod audit;
 mod auth;
 mod blog;
+mod boards;
 mod cap;
 mod github;
 mod group;
@@ -41,9 +42,10 @@ pub(crate) struct App {
     pub(crate) kv: github::Kv,
     pub(crate) accounts: accounts::Store,
     pub(crate) login: Login,
-    pub(crate) probes: site::Probes,
+    pub(crate) voice_addr: String,
     pub(crate) github: github::GitHub,
     pub(crate) blog: blog::Client,
+    pub(crate) boards: boards::Client,
 }
 
 #[derive(Debug)]
@@ -253,6 +255,7 @@ pub(crate) fn router(app: App) -> Router {
         .route("/api/shared/mod/ip-bans/{id}/lift", post(ipmod::ip_ban_lift))
         .route("/api/shared/mod/blocks", get(ipmod::blocks))
         .route("/api/blog/{*rest}", any(blog::proxy))
+        .route("/api/boards-admin/{*rest}", any(boards::proxy))
         .with_state(app)
 }
 
@@ -294,9 +297,10 @@ async fn main() {
         kv,
         accounts,
         login,
-        probes: site::Probes::from_env(),
+        voice_addr: site::voice_addr(),
         github,
         blog: blog::Client::from_env(),
+        boards: boards::Client::from_env(),
     };
     let addr = SocketAddr::from(([0, 0, 0, 0], port));
     let listener = tokio::net::TcpListener::bind(addr).await.expect("bind");
@@ -382,9 +386,10 @@ pub(crate) fn test_app() -> (App, PathBuf) {
         kv,
         accounts: accounts::Store::memory(),
         login,
-        probes: site::Probes::from_env(),
+        voice_addr: site::voice_addr(),
         github,
         blog: blog::Client::from_env(),
+        boards: boards::Client::from_env(),
     };
     (app, dir)
 }
