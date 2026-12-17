@@ -137,7 +137,6 @@ export function BoardForm({ board, onClose, onSaved, onRefused }: { board: Board
 
 const BY = ['account', 'post'] as const;
 const SCOPES: { scope: BanScope; label: string }[] = [
-  { scope: 'account', label: 'their account' },
   { scope: 'poster', label: 'this poster' },
   { scope: 'net', label: 'their network' }
 ];

@@ -8,7 +8,7 @@ import { cn } from './cn';
 import { boardPath, linkClick } from './nav';
 import { Button, Chip } from './ui';
 
-const banned = (b: BoardBan) => b.user ?? (b.netHashPrefix ? `network ${b.netHashPrefix}` : b.account ? `account of poster ${b.posterHashPrefix}` : `poster ${b.posterHashPrefix}`);
+const banned = (b: BoardBan) => b.user ?? (b.netHashPrefix ? `network ${b.netHashPrefix}` : `poster ${b.posterHashPrefix}`);
 
 export function BansView({ tabs, onRefused }: { tabs: ReactNode; onRefused: () => void }) {
   const bans = usePaged('bans-note', listBans, byId, onRefused);

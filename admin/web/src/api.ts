@@ -383,10 +383,9 @@ export interface BoardBan {
   netHashPrefix: string | null;
   expiresAt: number | null;
   createdAt: number;
-  account: boolean;
 }
 
-export type BanScope = 'account' | 'poster' | 'net';
+export type BanScope = 'poster' | 'net';
 
 export type BanAsk = ({ user: string } | { postId: number; scope: BanScope[] }) & { reason?: string; expiresAt?: number };
 

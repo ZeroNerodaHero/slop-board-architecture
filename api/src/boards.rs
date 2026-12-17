@@ -1937,15 +1937,10 @@ async fn admin_ban(State(s): State<AppState>, headers: HeaderMap, Json(body): Js
         return Ok(private_json(StatusCode::CREATED, json!({ "id": ban }), None));
     }
     let Some(post_id) = body.post_id else { return Err(coded(StatusCode::BAD_REQUEST, "name the post", "bad_ban")) };
-    let row: Option<(Option<Uuid>, Vec<u8>, Option<String>)> = sqlx::query_as("SELECT author_id, poster_hash, net_hash FROM board_posts WHERE public_id = $1").bind(post_id).fetch_optional(&s.db).await?;
-    let Some((author, hash, net)) = row else { return Err(coded(StatusCode::NOT_FOUND, "no such post", "not_found")) };
+    let row: Option<(Vec<u8>, Option<String>)> = sqlx::query_as("SELECT poster_hash, net_hash FROM board_posts WHERE public_id = $1").bind(post_id).fetch_optional(&s.db).await?;
+    let Some((hash, net)) = row else { return Err(coded(StatusCode::NOT_FOUND, "no such post", "not_found")) };
     let scope = body.scope.unwrap_or_else(|| vec!["poster".into()]);
     let mut id = None;
-    if scope.iter().any(|s| s == "account") {
-        if let Some(author) = author {
-            id = Some(sqlx::query_scalar::<_, Uuid>("INSERT INTO board_bans (user_id, poster_hash, reason, expires_at, actor) VALUES ($1, $2, $3, $4, $5) RETURNING id").bind(author).bind(&hash).bind(&reason).bind(expires).bind(&actor).fetch_one(&s.db).await?);
-        }
-    }
     if scope.iter().any(|s| s == "poster") {
         id = Some(sqlx::query_scalar::<_, Uuid>("INSERT INTO board_bans (poster_hash, reason, expires_at, actor) VALUES ($1, $2, $3, $4) RETURNING id").bind(&hash).bind(&reason).bind(expires).bind(&actor).fetch_one(&s.db).await?);
     }
@@ -1962,8 +1957,8 @@ async fn admin_ban(State(s): State<AppState>, headers: HeaderMap, Json(body): Js
 async fn admin_bans(State(s): State<AppState>, headers: HeaderMap, Query(q): Query<PageQuery>) -> Result<Response, ApiError> {
     let _actor = actor(&s, &headers).await?;
     let (page, offset) = page_of(&q);
-    let rows: Vec<(Uuid, Option<String>, Option<String>, String, Option<DateTime<Utc>>, DateTime<Utc>, bool)> = sqlx::query_as(
-        "SELECT b.id, CASE WHEN b.poster_hash IS NULL THEN s.name END, encode(b.poster_hash, 'hex'), COALESCE(b.net_hash, ''), b.expires_at, b.created_at, b.user_id IS NOT NULL
+    let rows: Vec<(Uuid, Option<String>, Option<String>, String, Option<DateTime<Utc>>, DateTime<Utc>)> = sqlx::query_as(
+        "SELECT b.id, s.name, encode(b.poster_hash, 'hex'), COALESCE(b.net_hash, ''), b.expires_at, b.created_at
          FROM board_bans b LEFT JOIN streamers s ON s.id = b.user_id
          WHERE b.lifted_at IS NULL
          ORDER BY b.created_at DESC, b.id LIMIT $1 OFFSET $2",
@@ -1975,7 +1970,7 @@ async fn admin_bans(State(s): State<AppState>, headers: HeaderMap, Query(q): Que
     let bans: Vec<Value> = rows.into_iter().map(|row| json!({
         "id": row.0, "user": row.1, "posterHashPrefix": row.2.unwrap_or_default().chars().take(8).collect::<String>(),
         "netHashPrefix": if row.3.is_empty() { Value::Null } else { json!(row.3.chars().take(8).collect::<String>()) },
-        "expiresAt": row.4.map(ms), "createdAt": ms(row.5), "account": row.6,
+        "expiresAt": row.4.map(ms), "createdAt": ms(row.5),
     })).collect();
     Ok(private_json(StatusCode::OK, paged(bans, page), None))
 }
@@ -2879,15 +2874,14 @@ mod tests {
         let last: Vec<String> = sqlx::query_scalar("SELECT slug FROM boards ORDER BY position DESC, slug DESC LIMIT 1").fetch_all(&db).await.unwrap();
         assert_eq!(last, vec![added.clone()]);
         sqlx::query("DELETE FROM boards WHERE slug = $1").bind(&added).execute(&db).await.unwrap();
-        let by_post = body_of(admin_ban(State(s.clone()), ops(), Json(BanBody { post_id: Some(kept), user: None, scope: Some(vec!["account".into()]), reason: None, expires_at: None })).await.unwrap()).await;
+        let by_post = body_of(admin_ban(State(s.clone()), ops(), Json(BanBody { post_id: Some(kept), user: None, scope: Some(vec!["poster".into()]), reason: None, expires_at: None })).await.unwrap()).await;
         let by_name = body_of(admin_ban(State(s.clone()), ops(), Json(BanBody { post_id: None, user: Some(name.clone()), scope: None, reason: None, expires_at: None })).await.unwrap()).await;
         let bans = body_of(admin_bans(State(s.clone()), ops(), first()).await.unwrap()).await;
         assert!(bans["rows"].is_array() && bans["more"].is_boolean());
         let ban_of = |id: &Value| bans["rows"].as_array().unwrap().iter().find(|b| b["id"] == *id).expect("ban listed").clone();
         assert!(ban_of(&by_post["id"])["user"].is_null());
         assert_eq!(ban_of(&by_name["id"])["user"], name.as_str());
-        assert_eq!((ban_of(&by_post["id"])["account"].as_bool(), ban_of(&by_name["id"])["account"].as_bool()), (Some(true), Some(true)));
-        sqlx::query("DELETE FROM board_bans WHERE user_id = $1").bind(who).execute(&db).await.unwrap();
+        sqlx::query("DELETE FROM board_bans WHERE user_id = $1 OR id::text = $2").bind(who).bind(by_post["id"].as_str().unwrap()).execute(&db).await.unwrap();
 
         sqlx::query("DELETE FROM board_post_images WHERE post_id = $1").bind(post).execute(&db).await.unwrap();
         sqlx::query("DELETE FROM board_posts WHERE id = $1").bind(post).execute(&db).await.unwrap();
