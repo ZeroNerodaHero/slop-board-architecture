@@ -1,8 +1,11 @@
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicI64, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, LazyLock, Mutex, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use axum::extract::{MatchedPath, Request};
+use axum::middleware::Next;
+use axum::response::Response;
 use axum::routing::get;
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
@@ -12,7 +15,7 @@ const SUB_BITS: usize = 3;
 const SUB: usize = 1 << SUB_BITS;
 const BUCKETS: usize = 240;
 const MAX_KEYS: usize = 200;
-pub const PORT: u16 = 9300;
+const PORT: u16 = 9300;
 const KEEP_FAULTS: usize = 100;
 const MAX_NOTE: usize = 300;
 
@@ -26,6 +29,7 @@ fn bucket(us: u64) -> usize {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Dir {
+    In,
     Out,
     Inter,
 }
@@ -33,6 +37,7 @@ pub enum Dir {
 impl Dir {
     fn as_str(self) -> &'static str {
         match self {
+            Dir::In => "in",
             Dir::Out => "out",
             Dir::Inter => "inter",
         }
@@ -65,8 +70,7 @@ fn redact(word: &str) -> Option<&'static str> {
             return Some("<email>");
         }
     }
-    let bare = core.split_once("://").map_or(core, |(_, rest)| rest);
-    let host = bare.rsplit_once(':').filter(|(_, port)| port.chars().all(|c| c.is_ascii_digit())).map_or(bare, |(h, _)| h);
+    let host = core.rsplit_once(':').filter(|(_, port)| port.chars().all(|c| c.is_ascii_digit())).map_or(core, |(h, _)| h);
     if host.trim_matches(['[', ']']).parse::<std::net::IpAddr>().is_ok() {
         return Some("<ip>");
     }
@@ -133,7 +137,7 @@ fn reqwest_why(res: &reqwest::Result<reqwest::Response>) -> (String, String) {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Outcome {
+pub enum Outcome {
     Ok,
     Client,
     Server,
@@ -148,7 +152,7 @@ fn outcome(status: u16) -> Outcome {
     }
 }
 
-struct Entry {
+pub struct Entry {
     kind: &'static str,
     method: String,
     name: String,
@@ -206,7 +210,7 @@ impl Entry {
         }
     }
 
-    fn add_noted(&self, took: Duration, outcome: Outcome, why: impl FnOnce() -> (String, String)) {
+    pub fn add_noted(&self, took: Duration, outcome: Outcome, why: impl FnOnce() -> (String, String)) {
         self.add(took, outcome);
         if outcome != Outcome::Ok {
             let (code, msg) = why();
@@ -231,7 +235,7 @@ impl Entry {
         all
     }
 
-    fn add(&self, took: Duration, outcome: Outcome) {
+    pub fn add(&self, took: Duration, outcome: Outcome) {
         let us = took.as_micros().min(u64::MAX as u128) as u64;
         self.n.fetch_add(1, Relaxed);
         self.sum_us.fetch_add(us, Relaxed);
@@ -250,6 +254,11 @@ impl Entry {
                 self.err.fetch_add(1, Relaxed);
             }
         }
+    }
+
+    pub fn count(&self, msgs: u64, bytes: u64) {
+        self.msgs.fetch_add(msgs, Relaxed);
+        self.bytes.fetch_add(bytes, Relaxed);
     }
 
     fn read(&self) -> Row {
@@ -277,73 +286,101 @@ struct Registry {
     map: RwLock<HashMap<String, Arc<Entry>>>,
 }
 
-static REG: LazyLock<Registry> = LazyLock::new(|| Registry { started: now_ms(), map: RwLock::new(HashMap::new()) });
+static REG: LazyLock<Registry> = LazyLock::new(|| Registry {
+    started: now_ms(),
+    map: RwLock::new(HashMap::new()),
+});
 
 fn line_key(kind: &str, method: &str, name: &str, dir: &str) -> String {
     format!("{kind}\u{1f}{method}\u{1f}{name}\u{1f}{dir}")
 }
 
-fn line(kind: &'static str, method: &str, name: &str, dir: Dir) -> Arc<Entry> {
+pub fn line(kind: &'static str, method: &str, name: &str, dir: Dir) -> Arc<Entry> {
     let key = line_key(kind, method, name, dir.as_str());
     if let Some(e) = REG.map.read().unwrap_or_else(|e| e.into_inner()).get(&key) {
         return e.clone();
     }
     let mut map = REG.map.write().unwrap_or_else(|e| e.into_inner());
     if map.len() >= MAX_KEYS && !map.contains_key(&key) {
-        let other = line_key(kind, "", "(other)", dir.as_str());
+        let other = format!("{kind}\u{1f}\u{1f}(other)\u{1f}{}", dir.as_str());
         return map.entry(other).or_insert_with(|| Arc::new(Entry::new(kind, "", "(other)", dir))).clone();
     }
     map.entry(key).or_insert_with(|| Arc::new(Entry::new(kind, method, name, dir))).clone()
 }
 
-pub fn open_pushes() -> u64 {
-    REG.map.read().unwrap_or_else(|e| e.into_inner()).values().filter(|e| e.kind == "session").map(|e| e.open.load(Relaxed).max(0) as u64).sum()
-}
-
-pub struct Push {
-    entry: Arc<Entry>,
-    out: Arc<Entry>,
+pub struct Session {
+    inbound: Arc<Entry>,
     started: Instant,
+    failed: AtomicBool,
     why: Mutex<Option<String>>,
 }
 
-impl Push {
-    pub fn open(platform: &str) -> Push {
-        let entry = line("session", "rtmp", platform, Dir::Inter);
-        let out = line("session", "rtmp", platform, Dir::Out);
-        entry.open.fetch_add(1, Relaxed);
-        Push { entry, out, started: Instant::now(), why: Mutex::new(None) }
-    }
-
-    pub fn sent(&self, bytes: u64) {
-        if bytes > 0 {
-            self.out.bytes.fetch_add(bytes, Relaxed);
-        }
+impl Session {
+    pub fn open(proto: &'static str, name: &str) -> Session {
+        let inbound = line("session", proto, name, Dir::In);
+        inbound.open.fetch_add(1, Relaxed);
+        Session { inbound, started: Instant::now(), failed: AtomicBool::new(false), why: Mutex::new(None) }
     }
 
     pub fn fail(&self, why: &str) {
+        self.failed.store(true, Relaxed);
         *self.why.lock().unwrap_or_else(|e| e.into_inner()) = Some(why.to_owned());
     }
 }
 
-impl Drop for Push {
+impl Drop for Session {
     fn drop(&mut self) {
-        self.entry.open.fetch_sub(1, Relaxed);
-        let why = self.why.lock().unwrap_or_else(|e| e.into_inner()).take();
-        let outcome = if why.is_some() { Outcome::Failed } else { Outcome::Ok };
-        self.entry.add_noted(self.started.elapsed(), outcome, || ("dropped".into(), why.unwrap_or_default()));
+        self.inbound.open.fetch_sub(1, Relaxed);
+        let outcome = if self.failed.load(Relaxed) { Outcome::Failed } else { Outcome::Ok };
+        let why = self.why.lock().unwrap_or_else(|e| e.into_inner()).take().unwrap_or_default();
+        self.inbound.add_noted(self.started.elapsed(), outcome, || ("dropped".into(), why));
     }
 }
 
-pub async fn call(method: &'static str, name: &'static str, req: reqwest::RequestBuilder) -> reqwest::Result<reqwest::Response> {
-    let started = Instant::now();
-    let res = req.send().await;
-    let out = match &res {
-        Ok(r) => outcome(r.status().as_u16()),
-        Err(_) => Outcome::Failed,
-    };
-    line("api", method, name, Dir::Inter).add_noted(started.elapsed(), out, || reqwest_why(&res));
-    res
+pub struct Setup {
+    entry: Arc<Entry>,
+    started: Instant,
+    settled: AtomicBool,
+}
+
+impl Setup {
+    pub fn start(proto: &'static str, name: &str) -> Setup {
+        Setup { entry: line("setup", proto, name, Dir::In), started: Instant::now(), settled: AtomicBool::new(false) }
+    }
+
+    pub fn done(&self, ok: bool) {
+        if ok {
+            self.settle(Outcome::Ok, "");
+        } else {
+            self.settle(Outcome::Failed, "ended before it connected");
+        }
+    }
+
+    pub fn fail(&self, why: &str) {
+        self.settle(Outcome::Failed, why);
+    }
+
+    fn settle(&self, outcome: Outcome, why: &str) {
+        if !self.settled.swap(true, Relaxed) {
+            self.entry.add_noted(self.started.elapsed(), outcome, || ("failed".into(), why.to_owned()));
+        }
+    }
+}
+
+impl Drop for Setup {
+    fn drop(&mut self) {
+        self.done(false);
+    }
+}
+
+pub fn packet_bytes(payload: usize) -> u64 {
+    payload as u64 + 12
+}
+
+pub fn delivered(out: &Entry, written: usize, one: u64) {
+    if written > 0 && one > 0 {
+        out.count((written as u64).div_ceil(one), written as u64);
+    }
 }
 
 #[derive(Deserialize)]
@@ -367,14 +404,72 @@ fn faults_of(q: &FaultQuery) -> Value {
 }
 
 fn snapshot() -> Value {
-    let rows: Vec<Row> = REG.map.read().unwrap_or_else(|e| e.into_inner()).values().map(|e| e.read()).filter(|r| r.n > 0 || r.msgs > 0 || r.bytes > 0 || r.open > 0).collect();
+    let rows: Vec<Row> = REG
+        .map
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .values()
+        .map(|e| e.read())
+        .filter(|r| r.n > 0 || r.msgs > 0 || r.bytes > 0 || r.open > 0)
+        .collect();
     json!({ "started": REG.started, "rows": rows })
 }
 
-pub fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
-    Router::new()
-        .route("/timings", get(|| async { Json(snapshot()) }))
-        .route("/timings/errors", get(|axum::extract::Query(q): axum::extract::Query<FaultQuery>| async move { Json(faults_of(&q)) }))
+fn method_name(m: &axum::http::Method) -> &'static str {
+    match m.as_str() {
+        "GET" => "GET",
+        "POST" => "POST",
+        "PUT" => "PUT",
+        "PATCH" => "PATCH",
+        "DELETE" => "DELETE",
+        "HEAD" => "HEAD",
+        "OPTIONS" => "OPTIONS",
+        _ => "OTHER",
+    }
+}
+
+pub async fn http(req: Request, next: Next) -> Response {
+    let method = method_name(req.method());
+    let path = req.extensions().get::<MatchedPath>().map(|p| p.as_str().to_owned());
+    let dir = if req.headers().contains_key("x-forwarded-for") { Dir::In } else { Dir::Inter };
+    let started = Instant::now();
+    let res = next.run(req).await;
+    let status = res.status().as_u16();
+    let kind = if status == 101 { "ws" } else { "http" };
+    line(kind, method, path.as_deref().unwrap_or("(no route)"), dir).add_noted(started.elapsed(), outcome(status), || status_why(status));
+    res
+}
+
+pub async fn call(method: &'static str, name: &str, req: reqwest::RequestBuilder) -> reqwest::Result<reqwest::Response> {
+    let started = Instant::now();
+    let res = req.send().await;
+    let out = match &res {
+        Ok(r) => outcome(r.status().as_u16()),
+        Err(_) => Outcome::Failed,
+    };
+    line("api", method, name, Dir::Inter).add_noted(started.elapsed(), out, || reqwest_why(&res));
+    res
+}
+
+pub fn serve() {
+    let port = std::env::var("TIMINGS_PORT").ok().and_then(|p| p.trim().parse::<u16>().ok()).unwrap_or(PORT);
+    if port == 0 {
+        return;
+    }
+    tokio::spawn(async move {
+        let router = Router::new()
+            .route("/timings", get(|| async { Json(snapshot()) }))
+            .route("/timings/errors", get(|axum::extract::Query(q): axum::extract::Query<FaultQuery>| async move { Json(faults_of(&q)) }));
+        match tokio::net::TcpListener::bind(("0.0.0.0", port)).await {
+            Ok(listener) => {
+                log::info!("timings on 0.0.0.0:{port}/timings, for the agent");
+                if let Err(e) = axum::serve(listener, router).await {
+                    log::warn!("timings server stopped: {e}");
+                }
+            }
+            Err(e) => log::warn!("timings: cannot listen on {port} ({e}), so the agent gets none from this process"),
+        }
+    });
 }
 
 #[cfg(test)]
@@ -390,32 +485,48 @@ mod tests {
     }
 
     #[test]
-    fn a_push_is_a_session_between_services_with_its_drop_noted() {
+    fn a_session_and_its_setup_read_back() {
+        let out = line("session", "webrtc", "test-call", Dir::Out);
         {
-            let p = Push::open("test-twitch");
-            p.sent(4000);
-            p.sent(0);
-            assert!(open_pushes() >= 1);
+            let s = Session::open("webrtc", "test-call");
+            let setup = Setup::start("webrtc", "test-call");
+            setup.done(true);
+            setup.done(false);
+            delivered(&out, 2400, packet_bytes(1188));
+            s.fail("peer gone");
             let rows = snapshot()["rows"].as_array().unwrap().clone();
-            let r = rows.iter().find(|r| r["name"] == "test-twitch" && r["dir"] == "inter").unwrap();
-            assert_eq!((r["kind"].as_str(), r["method"].as_str()), (Some("session"), Some("rtmp")));
-            assert_eq!((r["open"].as_u64(), r["n"].as_u64()), (Some(1), Some(0)));
-            let o = rows.iter().find(|r| r["name"] == "test-twitch" && r["dir"] == "out").unwrap();
-            assert_eq!((o["kind"].as_str(), o["method"].as_str(), o["bytes"].as_u64(), o["open"].as_u64()), (Some("session"), Some("rtmp"), Some(4000), Some(0)));
-            p.fail("Connection to tcp://203.0.113.9:1935 failed: Connection refused");
-        }
-        {
-            let _clean = Push::open("test-twitch");
+            let open = rows.iter().find(|r| r["kind"] == "session" && r["name"] == "test-call" && r["dir"] == "in").unwrap();
+            assert_eq!((open["open"].as_u64(), open["n"].as_u64()), (Some(1), Some(0)));
         }
         let rows = snapshot()["rows"].as_array().unwrap().clone();
-        let r = rows.iter().find(|r| r["name"] == "test-twitch" && r["dir"] == "inter").unwrap();
-        assert_eq!((r["open"].as_u64(), r["n"].as_u64(), r["err"].as_u64()), (Some(0), Some(2), Some(1)));
-        let q = FaultQuery { kind: "session".into(), method: "rtmp".into(), name: "test-twitch".into(), dir: "inter".into() };
-        let notes = faults_of(&q)["rows"].as_array().unwrap().clone();
-        assert_eq!(notes.len(), 1);
-        assert_eq!(notes[0]["code"], "dropped");
-        assert!(notes[0]["msg"].as_str().unwrap().contains("<ip>"), "{}", notes[0]["msg"]);
-        let unaddressed = FaultQuery { kind: "session".into(), method: "rtmp".into(), name: "test-twitch".into(), dir: String::new() };
-        assert_eq!(faults_of(&unaddressed)["rows"].as_array().unwrap().len(), 0);
+        let find = |kind: &str, dir: &str| rows.iter().find(|r| r["kind"] == kind && r["name"] == "test-call" && r["dir"] == dir).unwrap().clone();
+        let s = find("session", "in");
+        assert_eq!((s["open"].as_u64(), s["n"].as_u64(), s["err"].as_u64()), (Some(0), Some(1), Some(1)));
+        let o = find("session", "out");
+        assert_eq!((o["msgs"].as_u64(), o["bytes"].as_u64()), (Some(2), Some(2400)));
+        let st = find("setup", "in");
+        assert_eq!((st["n"].as_u64(), st["err"].as_u64()), (Some(1), Some(0)), "one setup, settled once");
+        drop(Setup::start("webrtc", "test-never"));
+        let rows = snapshot()["rows"].as_array().unwrap().clone();
+        let never = rows.iter().find(|r| r["kind"] == "setup" && r["name"] == "test-never").unwrap();
+        assert_eq!(never["err"], 1, "a setup that never connected is a failed one");
+    }
+
+    #[test]
+    fn a_dropped_session_and_a_failed_call_leave_a_note() {
+        drop({
+            let s = Session::open("webrtc", "test-faults");
+            s.fail("peer gone from 192.168.1.20:5000");
+            s
+        });
+        let q = |kind: &str, dir: &str| FaultQuery { kind: kind.into(), method: "webrtc".into(), name: "test-faults".into(), dir: dir.into() };
+        let rows = faults_of(&q("session", ""))["rows"].as_array().unwrap().clone();
+        assert_eq!(rows.len(), 1);
+        assert_eq!((rows[0]["code"].as_str(), rows[0]["msg"].as_str()), (Some("dropped"), Some("peer gone from <ip>")));
+        Setup::start("webrtc", "test-faults").fail("peer failed before it connected");
+        assert_eq!(faults_of(&q("setup", "in"))["rows"][0]["msg"], "peer failed before it connected");
+        drop(Session::open("webrtc", "test-faults-clean"));
+        let clean = FaultQuery { kind: "session".into(), method: "webrtc".into(), name: "test-faults-clean".into(), dir: String::new() };
+        assert_eq!(faults_of(&clean)["rows"].as_array().unwrap().len(), 0);
     }
 }
