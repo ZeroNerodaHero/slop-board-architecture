@@ -1201,7 +1201,7 @@ box stops there, so only a script sends more.
 
 ## `api/src/profile.rs`
 
-The profile picture, the about me and the socials.
+The profile picture and the socials.
 
 The picture is stored in the bucket at `avatars/<id>.jpg`,
 keyed by the row's id (docs/ids.md), so a name can change and nothing moves.
@@ -1215,9 +1215,7 @@ One jsonb document on the row, replaced whole like the bio: how the links sit (`
 an http(s) url and a label of theirs. Checked at the door, every field: a url that is not
 http(s) with a host never reaches the row, so the page can draw what the row holds.
 
-About me (docs/about.md) is the longer piece of words first on the `about` tab: a few
-paragraphs, `about` on the row, replaced whole through the bio's gate like the rest. The
-bio itself is the status, one line beside the name (main.rs `put_user`).
+The bio itself is the status, one line beside the name (main.rs `put_user`).
 
 `const MAX_AVATAR_BYTES`: The ceiling on an uploaded picture.
 
@@ -1225,7 +1223,7 @@ bio itself is the status, one line beside the name (main.rs `put_user`).
 
 `type ProfileRow`: bio, picture, account, joined, socials, oauth verified
 
-`pub`: Bio, picture version, account flag, oauth-verified flag, when the account was made, the links and the about me, in one query. A name nobody saved anything for is all defaults.
+`pub`: Bio, picture version, account flag, oauth-verified flag, when the account was made and the links, in one query. A name nobody saved anything for is all defaults.
 
 `pub`: Every key a row's pictures can sit under: for a rename that takes a free name's row away.
 

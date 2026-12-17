@@ -54,7 +54,7 @@
         <tr><td><code>frontend</code></td><td>the front door. serves the pages. sends each path to its box. http → https.</td><td>nothing</td></tr>
         <tr><td><code>pages</code></td><td>builds the react pages into a folder. hands it to frontend. quits.</td><td>the built pages</td></tr>
         <tr><td><code>certs</code></td><td>makes the https cert for your ip. quits. runs again only if the ip changed.</td><td>the cert</td></tr>
-        <tr><td><code>api</code></td><td>boards, accounts, groups, dms, follows, the inbox. save a status, an about me, a picture. <code>/api/health</code>, <code>/api/errors</code>.</td><td>nothing itself</td></tr>
+        <tr><td><code>api</code></td><td>boards, accounts, groups, dms, follows, the inbox. save a status, an about page, a picture. <code>/api/health</code>, <code>/api/errors</code>.</td><td>nothing itself</td></tr>
         <tr><td><code>chat</code></td><td>the text chat. one socket per person per room. same program as api, run as <code>api chat</code>. see <a href="chat.html">chat</a>.</td><td>nothing itself</td></tr>
         <tr><td><code>events</code></td><td>the data wire. one socket per browser, on every page. who is here, and the pushes. run as <code>api events</code>.</td><td>nothing. a restart: browsers come back in 3 s, it replays the last 10 s</td></tr>
         <tr><td><code>agent</code></td><td>this computer's numbers. a sample every 15 s. run as <code>api agent</code>.</td><td>the last 240 samples, in memory</td></tr>

@@ -159,7 +159,7 @@ leave Cloudflare serving it. `api/src/cf_purge.rs` purges those urls by url when
 something down:
 
 - Fires when the owner (uploader) **or an admin** deletes a public chat picture,
-  chat video, emote, avatar or about-page file.
+  chat video, emote, avatar or about file.
 - Calls `POST https://api.cloudflare.com/client/v4/zones/$CF_ZONE_ID/purge_cache` with
   `{"files": [...]}`, 30 urls per call (the Free plan's limit), each url being
   `$PUBLIC_URL` + the path.

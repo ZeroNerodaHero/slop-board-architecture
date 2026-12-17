@@ -830,7 +830,7 @@ each picture the name, how they are, unfollow, chat for a friend, and your actio
 in: your account name and a ✓, and under it the badge you picked (`#you-badge`, your primary group's), none if you picked none. Not logged in: a name box (localstorage,
 used in chat) that reads as plain text until you point at it, with
 sign up and log in under it. Nobody has to. At the far end of your row, boxed icons: a phone's bell, the gear, and log out. The picture, and a login's name, are the way to
-your own page, `/profile/<you>`: your status, your about me, your links as everyone sees them (the about me and the links are written there too); the
+your own page, `/profile/<you>`: your status, your about page, your links as everyone sees them (the links are written there too); the
 gear is the way to the user modal (profile, groups,
 security, notifications; appearance, chat, voice, sidebar, advanced). The friend chat window opens
 from a friend's chat button on their row (Friends.tsx).

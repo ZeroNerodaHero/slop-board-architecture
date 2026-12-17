@@ -70,7 +70,7 @@ no new query: the column rides the profile read and the about page read that alr
 
 ## tests
 
-`test/socials.js`, after `about` in `./scripts/test.sh`. two signups per run (`soc<run>`, `nos<run>`), a viewer context and an owner context.
+`test/socials.js`, after `presence` in `./scripts/test.sh`. two signups per run (`soc<run>`, `nos<run>`), a viewer context and an owner context.
 
 1. a name with no links: the empty document on the profile read, not a missing field.
 2. the login puts a document: 200, the document as kept (an empty label left off the wire), and the profile read carries it, byte for byte.
