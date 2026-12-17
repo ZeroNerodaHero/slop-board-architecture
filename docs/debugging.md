@@ -149,7 +149,7 @@ in the pages, for a name in `ADMIN_NAMES`. the droplet's own `/api/health` at th
 
 ## the monitor box
 
-`monitor/docker-compose.yml` runs the api image as `api monitor` (`api/src/monitor.rs`), compose project `monitor`: one container, one volume, `restart: unless-stopped`, and a caddy in front under the profile `tls`. on test-machine `./scripts/deploy.sh stats` runs it with `monitor/beside-app.yml`, which puts it on the app's `stream_stats` network as `stats`. on a box of its own (an e2-micro does: it pulls the image, nothing to compile):
+`monitor/docker-compose.yml` runs the api image as `api monitor` (`api/src/monitor.rs`), compose project `monitor`: one container, one volume, `restart: unless-stopped`, and a caddy in front under the profile `tls`. on test-machine `./scripts/deploy.sh stats` runs it with `monitor/beside-app.yml`, which puts it on the app's `nodentity_stats` network as `stats`. on a box of its own (an e2-micro does: it pulls the image, nothing to compile):
 
 ```
 git clone <repo> && cd slop-stream-architecture/monitor

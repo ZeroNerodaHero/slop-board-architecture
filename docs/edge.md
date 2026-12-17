@@ -157,7 +157,7 @@ the node as `wg-gcp` until GCP is gone: `sudo systemctl disable --now wg-quick@w
 ## backups
 
 `slop-backup.timer` on the edge (03:17 America/Chicago, `systemctl list-timers slop-backup.timer`)
-runs `scripts/backup-pull.sh` as `debian`. It pulls `stream.dump`, `debug.dump` (pg_dump `-Fc`) and `s3.tar.gz` into `/srv/backups/<date>`, keeps
+runs `scripts/backup-pull.sh` as `debian`. It pulls `nodentity.dump`, `debug.dump` (pg_dump `-Fc`) and `s3.tar.gz` into `/srv/backups/<date>`, keeps
 14 days, `/srv/backups/latest` is the newest. Restore on a fresh node:
 
 ```
