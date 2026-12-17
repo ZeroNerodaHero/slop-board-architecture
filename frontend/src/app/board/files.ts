@@ -1,30 +1,44 @@
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 
-export const BOARD_FILE_LIMITS = {
-  maxBytes: 25 * 1024 * 1024,
-  textBytes: 64 * 1024,
-  previewLines: 8
-} as const
-
-export const BOARD_ACCEPT = 'image/*,video/*,.txt,text/plain,.pdf,application/pdf'
-
 export type BoardKind = 'image' | 'video' | 'text' | 'pdf'
 
-const PICTURE = /\.(png|jpe?g|gif|webp|avif|heic|heif)$/i
+const MAX_BYTES: Record<BoardKind, number> = {
+  image: 10 * 1024 * 1024,
+  video: 25 * 1024 * 1024,
+  pdf: 25 * 1024 * 1024,
+  text: 64 * 1024
+}
+
+const MAX_VIDEO_MS = 2 * 60 * 1000
+const MAX_PDF_PAGES = 50
+
+export const PREVIEW_LINES = 8
+
+const TOO_BIG: Record<BoardKind, string> = {
+  image: 'picture too big. 10 mb at most',
+  video: 'video too big. 25 mb at most',
+  pdf: 'file too big. 25 mb at most',
+  text: 'text too big. 64 kb at most'
+}
+
+const PICTURE_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp']
+
+export const BOARD_ACCEPT = `${PICTURE_TYPES.join(',')},video/*,.txt,text/plain,.pdf,application/pdf`
+
+const PICTURE = /\.(png|jpe?g|gif|webp)$/i
 const CLIP = /\.(mp4|webm|mov|m4v)$/i
 
-export function boardKind(file: File): BoardKind | null {
-  if (file.size <= 0 || file.size > BOARD_FILE_LIMITS.maxBytes) return null
+function kindOf(file: File): BoardKind | null {
   const name = file.name.toLowerCase()
-  if (file.type.startsWith('image/') || PICTURE.test(name)) return 'image'
+  if (PICTURE_TYPES.includes(file.type) || (!file.type.startsWith('image/') && PICTURE.test(name))) return 'image'
   if (file.type.startsWith('video/') || CLIP.test(name)) return 'video'
   if (file.type === 'text/plain' || name.endsWith('.txt')) return 'text'
   if (file.type === 'application/pdf' || name.endsWith('.pdf')) return 'pdf'
   return null
 }
 
-export function boardFiles(files: readonly File[]): File[] {
-  return files.filter((file) => boardKind(file) !== null)
+export function boardKind(file: File): BoardKind | null {
+  return file.size > 0 ? kindOf(file) : null
 }
 
 export function fileSize(bytes: number): string {
@@ -49,14 +63,6 @@ const PDF_FONTS = '/pdfjs-fonts/'
 
 function openPdf(lib: typeof import('pdfjs-dist'), src: string) {
   return lib.getDocument({ url: src, standardFontDataUrl: PDF_FONTS }).promise
-}
-
-export async function pdfPages(src: string): Promise<number> {
-  const lib = await pdfjs()
-  const doc = await openPdf(lib, src)
-  const pages = doc.numPages
-  await doc.destroy()
-  return pages
 }
 
 export async function paintPdf(src: string, pageNo: number, canvas: HTMLCanvasElement, width: number): Promise<void> {
@@ -101,39 +107,37 @@ export async function paintPdfDoc(src: string, host: HTMLElement): Promise<numbe
   }
 }
 
-export async function readText(src: string): Promise<string> {
-  const res = await fetch(src)
-  if (!res.ok) return ''
-  const blob = await res.blob()
-  return blob.slice(0, BOARD_FILE_LIMITS.textBytes).text()
+async function pdfPages(file: File): Promise<number> {
+  const lib = await pdfjs()
+  const doc = await lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()), standardFontDataUrl: PDF_FONTS }).promise
+  try {
+    return doc.numPages
+  } finally {
+    await doc.destroy()
+  }
 }
 
-export async function videoFrame(src: string): Promise<{ poster: string; w: number; h: number }> {
-  return new Promise((resolve, reject) => {
-    const video = document.createElement('video')
-    video.preload = 'auto'
-    video.muted = true
-    video.playsInline = true
-    video.src = src
-    const fail = () => reject(new Error('video'))
-    video.onerror = fail
-    const paint = () => {
-      const w = video.videoWidth || 16
-      const h = video.videoHeight || 9
-      const canvas = document.createElement('canvas')
-      canvas.width = w
-      canvas.height = h
-      canvas.getContext('2d')?.drawImage(video, 0, 0, w, h)
-      resolve({ poster: canvas.toDataURL('image/jpeg', 0.8), w, h })
-    }
-    video.onloadeddata = () => {
-      const seek = Math.min(0.1, (video.duration || 0) / 2)
-      if (seek > 0) {
-        video.onseeked = paint
-        video.currentTime = seek
-        return
-      }
-      paint()
-    }
-  })
+function videoMs(file: File): Promise<number> {
+  const url = URL.createObjectURL(file)
+  const video = document.createElement('video')
+  video.preload = 'metadata'
+  return new Promise<number>((done) => {
+    video.onloadedmetadata = () => done(Number.isFinite(video.duration) ? video.duration * 1000 : 0)
+    video.onerror = () => done(0)
+    video.src = url
+  }).finally(() => URL.revokeObjectURL(url))
+}
+
+export async function refusalOf(file: File, kind: BoardKind): Promise<string | null> {
+  if (file.size > MAX_BYTES[kind]) return TOO_BIG[kind]
+  if (kind === 'video' && (await videoMs(file)) > MAX_VIDEO_MS) return 'video too long. 2 minutes at most'
+  if (kind === 'pdf' && (await pdfPages(file).catch(() => 0)) > MAX_PDF_PAGES) return 'pdf too long. 50 pages at most'
+  return null
+}
+
+export async function readText(src: string): Promise<string | null> {
+  const res = await fetch(src)
+  if (!res.ok) return null
+  const blob = await res.blob()
+  return blob.slice(0, MAX_BYTES.text).text()
 }

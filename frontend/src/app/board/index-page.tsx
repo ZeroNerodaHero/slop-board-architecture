@@ -2,9 +2,9 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 
 import { useNow } from '@/app/board/clock'
-import { postsOf } from '@/app/board/seed-images'
-import { boardStore, useBoardVersion } from '@/app/board/store'
-import { BOARDS, type Board } from '@/contracts/model'
+import { boardColor, useBoards, useEveryBoardThreads, useFeedFrames } from '@/app/board/data'
+import { BoardError, failureOf } from '@/app/board/failure'
+import type { ThreadCard } from '@/contracts/model'
 import { PageFrame } from '@/shared-components/PageFrame'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { cn } from '@/utils/cn'
@@ -15,17 +15,16 @@ interface Sample {
   weight: number
 }
 
-interface Channel {
+interface Activity {
   samples: Sample[]
-  posts: number
-  thumbs: { src: string; w: number; h: number }[]
-  live: boolean
+  thumbs: string[]
+  recent: boolean
   start: number
   end: number
 }
 
 const SPAN = 3 * 60 * 60_000
-const LIVE = 10 * 60_000
+const RECENT = 10 * 60_000
 const W = 600
 const H = 72
 const PAD = 6
@@ -40,41 +39,19 @@ function shortWhen(at: number, now: number): string {
   return `${Math.floor(hours / 24)}d`
 }
 
-function seedNo(board: string, no: number): number {
-  const names = ['tech', 'meta', 'games', 'anime', 'music', 'soc', 'auto', 'random']
-  const bi = names.indexOf(board)
-  return bi < 0 ? no : no - (bi + 1) * 1_000_000_000
-}
-
-function channelOf(board: Board, now: number): Channel {
-  const seed = new Map(postsOf(board.slug).map((item) => [item.no, item.replies]))
-  const { active, archived } = boardStore.threadsFor(board.slug)
-  const cards = active.concat(archived)
-  const samples: Sample[] = []
-  let posts = 0
-  for (const card of cards) {
-    const thread = boardStore.thread(board.slug, card.slug)
-    if (!thread) continue
-    const listed = seed.get(seedNo(board.slug, card.no)) ?? 0
-    const replies = Math.max(card.replies, listed)
-    posts += replies + 1
-    samples.push({ at: thread.createdAt, subject: card.subject, weight: replies + 1 })
-  }
-  samples.sort((a, b) => a.at - b.at)
-  const thumbs = active
-    .filter((card) => card.thumb)
-    .slice(0, 6)
-    .map((card) => ({ src: card.thumb as string, w: card.thumbW || 40, h: card.thumbH || 40 }))
+function activityOf(cards: ThreadCard[], now: number): Activity {
+  const samples: Sample[] = cards.map((card) => ({ at: card.bumpedAt, subject: card.subject, weight: card.replies + 1 })).sort((a, b) => a.at - b.at)
+  const thumbs = cards.flatMap((card) => (card.thumb ? [card.thumb] : [])).slice(0, 6)
   const last = cards.reduce((max, card) => Math.max(max, card.bumpedAt), 0)
   const end = Math.max(now, last)
-  return { samples, posts, thumbs, live: last > 0 && now - last < LIVE, start: end - SPAN, end }
+  return { samples, thumbs, recent: last > 0 && now - last < RECENT, start: end - SPAN, end }
 }
 
-function traceOf(channel: Channel) {
-  const pts = channel.samples
-    .filter((s) => s.at >= channel.start && s.at <= channel.end)
+function traceOf(activity: Activity) {
+  const pts = activity.samples
+    .filter((s) => s.at >= activity.start && s.at <= activity.end)
     .map((s) => ({
-      x: ((s.at - channel.start) / (channel.end - channel.start)) * W,
+      x: ((s.at - activity.start) / (activity.end - activity.start)) * W,
       y: s.weight,
       subject: s.subject
     }))
@@ -83,8 +60,8 @@ function traceOf(channel: Channel) {
   return { pts: pts.map((p) => ({ ...p, y: scale(p.y) })), peak }
 }
 
-function Trace({ channel, color, id }: { channel: Channel; color: string; id: string }) {
-  const { pts } = traceOf(channel)
+function Trace({ activity, color, id }: { activity: Activity; color: string; id: string }) {
+  const { pts } = traceOf(activity)
   const base = H - PAD
   let line = `M0 ${base}`
   let bars = ''
@@ -115,22 +92,22 @@ function Trace({ channel, color, id }: { channel: Channel; color: string; id: st
   )
 }
 
-function Pulse({ live, color }: { live: boolean; color: string }) {
+function Pulse({ recent, color }: { recent: boolean; color: string }) {
   return (
     <span className="relative flex h-2.5 w-2.5 shrink-0 items-center justify-center" aria-hidden>
-      <span className={cn('relative h-1.5 w-1.5 rounded-avatar', !live && 'bg-textTertiary')} style={live ? { background: color } : undefined} />
+      <span className={cn('relative h-1.5 w-1.5 rounded-avatar', !recent && 'bg-textTertiary')} style={recent ? { background: color } : undefined} />
     </span>
   )
 }
 
-function Thumbs({ thumbs }: { thumbs: Channel['thumbs'] }) {
+function Thumbs({ thumbs }: { thumbs: Activity['thumbs'] }) {
   return (
     <span className="flex shrink-0 gap-1">
       {Array.from({ length: 6 }).map((_, i) => {
         const shot = thumbs[i]
         return (
           <span key={i} className="block h-9 w-9 overflow-hidden rounded-control bg-backgroundTertiary md:h-10 md:w-10">
-            {shot && <img src={shot.src} alt="" width={shot.w} height={shot.h} className="h-full w-full object-cover opacity-80 group-hover:opacity-100" />}
+            {shot && <img src={shot} alt="" className="h-full w-full object-cover opacity-80 group-hover:opacity-100" />}
           </span>
         )
       })}
@@ -155,18 +132,20 @@ function Counts({ threads, posts, when }: { threads: number; posts: number; when
 
 export function BoardIndex() {
   const now = useNow()
-  useBoardVersion()
   const [tick] = useState(now)
-  const rows = BOARDS.map((board, i) => {
-    const { active } = boardStore.threadsFor(board.slug)
+  const listed = useBoards()
+  const threads = useEveryBoardThreads(listed.data?.boards ?? [])
+  useFeedFrames()
+  const error = listed.failure ?? threads.failure
+  const failure = error ? failureOf(error) : null
+  const rows = threads.lists.map(({ board, cards: active }, i) => {
     const last = active.reduce((max, card) => Math.max(max, card.bumpedAt), 0)
     return {
       board,
       n: String(i + 1).padStart(2, '0'),
-      threads: active.length,
-      when: last ? shortWhen(last, tick) : 'now',
-      color: `rgb(${board.accent.join(' ')})`,
-      channel: channelOf(board, tick)
+      when: last ? shortWhen(last, tick) : '',
+      color: boardColor(board.hue),
+      activity: activityOf(active, tick)
     }
   })
   return (
@@ -194,22 +173,22 @@ export function BoardIndex() {
                 style={{ ['--scope' as string]: row.color }}
               >
                 <span className="flex items-center gap-2.5 md:w-auto">
-                  <Pulse live={row.channel.live} color={row.color} />
+                  <Pulse recent={row.activity.recent} color={row.color} />
                   <span className="w-6 shrink-0 font-code text-xs tabular-nums text-textTertiary">{row.n}</span>
                   <span className="min-w-0 flex-1 truncate font-code text-sm" style={{ color: row.color }}>
                     /{row.board.title}/
                   </span>
                   <span className="md:hidden">
-                    <Counts threads={row.threads} posts={row.channel.posts} when={row.when} />
+                    <Counts threads={row.board.threads} posts={row.board.posts} when={row.when} />
                   </span>
                 </span>
                 <span className="block h-14 min-w-0 overflow-hidden md:mx-3 md:h-[60px]">
-                  <Trace channel={row.channel} color={row.color} id={row.board.slug} />
+                  <Trace activity={row.activity} color={row.color} id={row.board.slug} />
                 </span>
                 <span className="flex items-center justify-between gap-3 md:justify-end md:pr-3">
-                  <Thumbs thumbs={row.channel.thumbs} />
+                  <Thumbs thumbs={row.activity.thumbs} />
                   <span className="hidden md:block">
-                    <Counts threads={row.threads} posts={row.channel.posts} when={row.when} />
+                    <Counts threads={row.board.threads} posts={row.board.posts} when={row.when} />
                   </span>
                 </span>
               </Link>
@@ -217,6 +196,16 @@ export function BoardIndex() {
           ))}
         </ul>
       </div>
+      {failure && (
+        <BoardError
+          id="boards-failed"
+          words={failure}
+          onClose={() => {
+            void listed.retry()
+            threads.retry()
+          }}
+        />
+      )}
     </PageFrame>
   )
 }

@@ -22,12 +22,13 @@ import { noticeVpn, type UploadKind, withKind } from '@/infra/vpn';
 import type { Reaction } from '@/shared-components/reaction-list';
 
 export class ApiError extends Error {
-  constructor(
-    message: string,
-    readonly status: number,
-    readonly data: unknown = null
-  ) {
+  readonly status: number;
+  readonly data: unknown;
+
+  constructor(message: string, status: number, data: unknown = null) {
     super(message);
+    this.status = status;
+    this.data = data;
   }
 }
 
@@ -601,13 +602,14 @@ interface RequestOptions {
   timeoutMs?: number;
   cache?: RequestCache;
   signal?: AbortSignal;
+  headers?: Record<string, string>;
 }
 
 export async function request<T>(method: string, path: string, body?: unknown, options: RequestOptions = {}): Promise<T> {
   const raw = body instanceof Blob;
   const res = fetch(path, {
     method,
-    headers: body === undefined ? {} : { 'content-type': raw ? body.type : 'application/json' },
+    headers: { ...(body === undefined ? {} : { 'content-type': raw ? body.type : 'application/json' }), ...options.headers },
     body: body === undefined ? undefined : raw ? body : JSON.stringify(body),
     signal: options.signal ?? (options.timeoutMs === undefined ? undefined : AbortSignal.timeout(options.timeoutMs)),
     cache: options.cache

@@ -21,7 +21,7 @@ export function ThreadRow({
   now: number
   subject: string
   body: string
-  thumb: { src: string; w?: number; h?: number } | null
+  thumb: string | null
   replies: number
   color?: string
 }) {
@@ -48,7 +48,7 @@ export function ThreadRow({
         </span>
         {thumb && (
           <span className="h-16 w-16 shrink-0 self-end overflow-hidden rounded-card border border-primaryStroke bg-background">
-            <img src={thumb.src} alt="" width={thumb.w} height={thumb.h} className="h-full w-full object-cover" />
+            <img src={thumb} alt="" className="h-full w-full object-cover" />
           </span>
         )}
       </Link>

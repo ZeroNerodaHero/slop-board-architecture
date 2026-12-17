@@ -26,14 +26,12 @@ test('the home groups heading pill is the link, with a trailing arrow and a tool
   assert.match(part, /<RiArrowRightSLine aria-hidden size=\{14\} className=\{TITLE_ARROW\} \/>/);
   assert.doesNotMatch(part, /\stitle=/);
   const link = block(home, 'const TITLE_LINK', ';\n');
-  assert.match(link, /active:scale-\[0\.97\]/);
   assert.match(link, /bubble:hover:bg-secondaryStroke/);
   assert.match(link, /hover:border-textPrimary/);
-  assert.doesNotMatch(link, /shadow|ring-|translate/);
+  assert.doesNotMatch(link, /shadow|ring-|translate|active:scale|transition-/);
   const arrow = block(home, 'const TITLE_ARROW', ';\n');
-  assert.match(arrow, /group-hover\/title:translate-x-0\.5/);
-  assert.match(arrow, /group-focus-visible\/title:translate-x-0\.5/);
-  assert.match(arrow, /motion-reduce:group-hover\/title:translate-x-0/);
+  assert.match(arrow, /group-hover\/title:text-textPrimary/);
+  assert.doesNotMatch(arrow, /translate|transition-/);
   assert.match(part, /flex h-16 w-fit items-center gap-2 max-md:static/);
 });
 
@@ -54,7 +52,7 @@ test('create group is gone from the home groups section', () => {
 });
 
 test('home and the section header share one section title module', () => {
-  assert.doesNotMatch(home, /const (SECTION_TITLE|LIVE_LINE|OFFLINE_LINE|SECTION_COUNT) =/);
+  assert.doesNotMatch(home, /const (SECTION_TITLE|NEW_LINE|OFFLINE_LINE|SECTION_COUNT) =/);
   assert.match(home, /from '@\/shared-components\/section'/);
   assert.match(frame, /from '@\/shared-components\/section'/);
   assert.match(SECTION_TITLE, /border-b-4/);
