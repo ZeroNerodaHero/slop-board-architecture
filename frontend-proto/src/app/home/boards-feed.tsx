@@ -48,11 +48,12 @@ export function LivePill() {
   )
 }
 
-export function LiveFeed() {
+export function LiveFeed({ limit }: { limit?: number } = {}) {
   const posts = useFeed()
   const now = useNow()
   const { filters } = useFilters()
-  const shown = posts.filter((post) => kept(filters, post.board, `${post.subject} ${post.text} ${post.quote ?? ''}`))
+  const matched = posts.filter((post) => kept(filters, post.board, `${post.subject} ${post.text} ${post.quote ?? ''}`))
+  const shown = limit ? matched.slice(0, limit) : matched
   const box = useRef<HTMLDivElement>(null)
   const stick = useRef(true)
   const height = useRef(0)
@@ -73,6 +74,7 @@ export function LiveFeed() {
   }, [shown])
 
   useLayoutEffect(() => {
+    if (limit) return
     const el = box.current
     const parent = el?.parentElement
     if (!el || !parent) return
@@ -92,10 +94,10 @@ export function LiveFeed() {
     const watch = new ResizeObserver(fit)
     watch.observe(parent)
     return () => watch.disconnect()
-  }, [shown])
+  }, [shown, limit])
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div className={cn('flex min-h-0 flex-col', limit ? '' : 'h-full')}>
       <div
         id="home-feed"
         ref={box}
@@ -178,7 +180,7 @@ const ROW_LINK =
 const MORE =
   'mb-1 ml-auto shrink-0 rounded-control text-xs text-primaryBlue underline-offset-2 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue'
 
-export function SiteNews() {
+export function SiteNews({ live = false }: { live?: boolean } = {}) {
   const now = useNow()
   const news = getSiteNews()
   const query = useQuery({
@@ -190,13 +192,13 @@ export function SiteNews() {
       return (await res.json()) as BlogPost[]
     }
   })
-  const live = query.data?.map((post) => ({
+  const blog = query.data?.map((post) => ({
     slug: post.slug,
     title: post.title,
     excerpt: post.description.trim() || plain(post.body_html),
     at: post.published_at ?? ''
   }))
-  const posts = (live && live.length > 0 ? live : MOCK_BLOG).slice(0, 3)
+  const posts = (blog && blog.length > 0 ? blog : MOCK_BLOG).slice(0, 3)
   const headlines = news.slice(0, 3)
   return (
     <div className="mt-1 grid shrink-0 grid-cols-2 gap-4 max-md:grid-cols-1">
@@ -220,6 +222,14 @@ export function SiteNews() {
           ))}
         </ul>
       </section>
+      {live ? (
+        <section aria-labelledby="live-title" className="flex min-h-0 min-w-0 flex-col">
+          <h2 className="flex items-end">
+            <LivePill />
+          </h2>
+          <LiveFeed limit={3} />
+        </section>
+      ) : (
       <section aria-labelledby="home-blog-title" className="flex min-h-0 min-w-0 flex-col">
         <h2 className="flex items-end">
           <span id="home-blog-title" className={cn(SECTION_TITLE, OFFLINE_LINE, 'text-sm')}>
@@ -245,6 +255,7 @@ export function SiteNews() {
           ))}
         </ul>
       </section>
+      )}
     </div>
   )
 }
