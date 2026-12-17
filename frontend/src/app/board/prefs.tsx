@@ -13,6 +13,7 @@ import {
   readLocalFilters,
   showWord,
   subscribeLocalFilters,
+  wordOk,
   writeLocalFilters
 } from '@/contracts/board-filters'
 import { meAtom } from '@/infra/atoms/auth-atoms'
@@ -44,6 +45,7 @@ function HideWordsDialog({ onClose, onFailed }: { onClose: () => void; onFailed:
   const { filters, change } = useFilters()
   const [word, setWord] = useState('')
   const next = word.trim().toLowerCase()
+  const ok = wordOk(next)
   const run = (target: string, on: boolean) =>
     change(target, on).catch((err: unknown) => {
       const words = failureOf(err)
@@ -55,8 +57,9 @@ function HideWordsDialog({ onClose, onFailed }: { onClose: () => void; onFailed:
         className="relative flex w-full items-center gap-2"
         onSubmit={(e) => {
           e.preventDefault()
+          if (!ok) return
           setWord('')
-          if (!next || filters.words.includes(next)) return
+          if (filters.words.includes(next)) return
           void run(next, true)
         }}
       >
@@ -71,7 +74,7 @@ function HideWordsDialog({ onClose, onFailed }: { onClose: () => void; onFailed:
           onChange={(e) => setWord(e.target.value)}
           className={cn(INPUT, 'h-9 min-w-0 flex-1 text-sm')}
         />
-        <Button type="submit" size="sm" variant="outline" disabled={!next}>
+        <Button type="submit" size="sm" variant="outline" disabled={!ok}>
           hide
         </Button>
       </form>
@@ -88,7 +91,7 @@ function HideWordsDialog({ onClose, onFailed }: { onClose: () => void; onFailed:
                     type="button"
                     aria-label={`remove ${item}`}
                     onClick={() => void run(item, false)}
-                    className="relative flex h-5 w-5 items-center justify-center rounded-control text-textTertiary transition-colors duration-100 hover:bg-backgroundTertiary hover:text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue max-md:after:absolute max-md:after:-inset-2.5 max-md:after:content-['']"
+                    className="relative flex h-5 w-5 items-center justify-center rounded-control text-textTertiary hover:bg-backgroundTertiary hover:text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue max-md:after:absolute max-md:after:-inset-2.5 max-md:after:content-['']"
                   >
                     <RiCloseLine aria-hidden size={12} />
                   </button>

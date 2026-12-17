@@ -19,13 +19,14 @@ import {
 } from 'react'
 import { useNavigate } from 'react-router-dom'
 
-import { addPost, boardKeys } from '@/app/board/data'
+import { boardKeys, takePost } from '@/app/board/data'
 import { failureOf } from '@/app/board/failure'
 import { BOARD_ACCEPT, boardKind, type BoardKind, refusalOf } from '@/app/board/files'
 import { uploadAudio, uploadFile, uploadImage } from '@/contracts/board-uploads'
 import type { WriteBody } from '@/contracts/model'
 import { openThread } from '@/contracts/open-thread'
 import { postReply } from '@/contracts/post-reply'
+import { ApiError } from '@/infra/api'
 import { chars, MAX_CHAT_CHARS } from '@/infra/atoms/chat-atoms'
 import { meAtom } from '@/infra/atoms/auth-atoms'
 import { trimBlankLines } from '@/infra/code-text'
@@ -354,18 +355,30 @@ function BoardComposer({
 
   const ready = !busy && (mode === 'thread' ? files.length > 0 : text.trim().length > 0 || files.length > 0 || !!recorder.clip)
 
-  const upload = async (item: Held): Promise<string> => {
-    if (item.id) return item.id
+  const upload = async (item: Held, fresh: boolean): Promise<string> => {
+    if (item.id && !fresh) return item.id
     const { id: made } = item.kind === 'image' ? await uploadImage(item.file, await take()) : await uploadFile(item.file, await take())
     setFiles((prev) => prev.map((held) => (held.key === item.key ? { ...held, id: made } : held)))
     return made
   }
 
-  const uploadClip = async (clip: RecordedClip): Promise<string> => {
-    if (voice?.clip === clip) return voice.id
+  const uploadClip = async (clip: RecordedClip, fresh: boolean): Promise<string> => {
+    if (voice?.clip === clip && !fresh) return voice.id
     const { id: made } = await uploadAudio(clip.blob, clip.peaks, await take())
     setVoice({ clip, id: made })
     return made
+  }
+
+  const send = async (clip: RecordedClip | null, fresh: boolean) => {
+    const imageIds: string[] = []
+    let fileId: string | undefined
+    for (const item of files) {
+      const made = await upload(item, fresh)
+      if (item.kind === 'image') imageIds.push(made)
+      else fileId = made
+    }
+    const audioId = clip ? await uploadClip(clip, fresh) : undefined
+    await onSend({ text: text.trim(), imageIds, fileId, audioId, asAccount: !!account && asAccount })
   }
 
   const publish = async (clip: RecordedClip | null) => {
@@ -376,16 +389,14 @@ function BoardComposer({
     }
     if (mode === 'reply' && text.trim().length === 0 && files.length === 0 && !clip) return
     setBusy(true)
+    const remembered = files.some((item) => item.id) || (!!clip && voice?.clip === clip)
     try {
-      const imageIds: string[] = []
-      let fileId: string | undefined
-      for (const item of files) {
-        const made = await upload(item)
-        if (item.kind === 'image') imageIds.push(made)
-        else fileId = made
-      }
-      const audioId = clip ? await uploadClip(clip) : undefined
-      await onSend({ text: text.trim(), imageIds, fileId, audioId, asAccount: !!account && asAccount })
+      await send(clip, false).catch((err: unknown) => {
+        if (!remembered || !(err instanceof ApiError && (err.status === 404 || err.status === 409))) throw err
+        setFiles((prev) => prev.map((held) => ({ ...held, id: null })))
+        setVoice(null)
+        return send(clip, true)
+      })
       if (clip) recorder.discard()
       for (const item of files) URL.revokeObjectURL(item.url)
       setFiles([])
@@ -694,7 +705,7 @@ export function ReplyComposer({
       onClearReply={onClearReply}
       onSend={async (draft) => {
         const made = await postReply(board, slug, { ...draft, replyTo: reply?.id, turnstileToken: await take() })
-        addPost(board, slug, made.post)
+        takePost(board, slug, made.post)
         void queryClient.invalidateQueries({ queryKey: boardKeys.mine(board, slug) })
         onSent(made.post.id)
       }}

@@ -1,23 +1,9 @@
 import { useLayoutEffect, useState, type RefObject } from 'react'
 
 import { boardColor, useBoards, useEveryBoardThreads } from '@/app/board/data'
-import { type BulletinLayout, classifiedThreads, composeBulletin, hashText } from '@/app/home/bulletin-service'
+import { type BulletinLayout, classifiedThreads, composeBulletin } from '@/app/home/bulletin-service'
 import { useFeedPosts } from '@/app/home/feed-hold'
 import { useIsMobile } from '@/infra/mobile'
-
-function readSeed(): number {
-  const raw = new URLSearchParams(window.location.search).get('seed')
-  if (raw !== null && raw.trim() !== '') {
-    const n = Number(raw)
-    return Number.isFinite(n) ? Math.floor(Math.abs(n)) >>> 0 : hashText(raw)
-  }
-  return Math.floor(Math.random() * 2 ** 32) >>> 0
-}
-
-export function useSeed(): number {
-  const [seed] = useState(readSeed)
-  return seed
-}
 
 export function useBulletinWindow(ref: RefObject<HTMLDivElement | null>, phone: boolean): { width: number; height: number } {
   const [box, setBox] = useState({ width: 0, height: 0 })
@@ -53,7 +39,7 @@ export function useBulletinWindow(ref: RefObject<HTMLDivElement | null>, phone: 
 
 export function useBulletinLayout(ref: RefObject<HTMLDivElement | null>): { layout: BulletinLayout | null; box: { width: number; height: number } } {
   const phone = useIsMobile()
-  const seed = useSeed()
+  const [seed] = useState(() => Math.floor(Math.random() * 2 ** 32) >>> 0)
   const box = useBulletinWindow(ref, phone)
   const boards = useBoards().data?.boards
   const threads = useEveryBoardThreads(boards ?? [])

@@ -15,6 +15,7 @@ export function useHumanTokens(id: string, shown: boolean) {
   const config = useAtomValue(turnstileConfigAtom)
   const signedIn = typeof useAtomValue(meAtom) === 'string'
   const [round, setRound] = useState(0)
+  const [tries, setTries] = useState(0)
   const [wanted, setWanted] = useState(false)
   const token = useRef<string | null>(null)
   const gone = useRef(false)
@@ -30,16 +31,16 @@ export function useHumanTokens(id: string, shown: boolean) {
 
   useEffect(() => {
     if (!on) return
-    let live = true
+    let current = true
     loadScript().catch(() => {
-      if (!live) return
+      if (!current) return
       gone.current = true
       waiting.current.splice(0).forEach((waiter) => waiter.fail(HUMAN_GONE))
     })
     return () => {
-      live = false
+      current = false
     }
-  }, [on])
+  }, [on, tries])
 
   const onToken = (next: string | null) => {
     token.current = null
@@ -62,10 +63,13 @@ export function useHumanTokens(id: string, shown: boolean) {
       fresh()
       return Promise.resolve(ready)
     }
-    if (gone.current) return Promise.reject(HUMAN_GONE)
+    if (gone.current) {
+      gone.current = false
+      setTries((n) => n + 1)
+    }
     setWanted(true)
     return new Promise((give, fail) => waiting.current.push({ give, fail }))
   }
 
-  return { widget: mounted ? <Turnstile id={id} onToken={onToken} resetKey={round} /> : null, take }
+  return { widget: mounted ? <Turnstile key={tries} id={id} onToken={onToken} resetKey={round} /> : null, take }
 }

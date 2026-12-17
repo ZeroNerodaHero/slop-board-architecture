@@ -1,7 +1,8 @@
-import type { ThreadCard } from '@/contracts/model'
+import type { Board, ThreadCard } from '@/contracts/model'
 import { request } from '@/infra/api'
 
 export interface GetThreadsResponse {
+  board: Board
   threads: ThreadCard[]
   next: string | null
 }

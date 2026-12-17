@@ -10,7 +10,7 @@ import { getBlog } from '@/contracts/get-blog'
 import { getSiteNews } from '@/contracts/get-site-news'
 import type { FeedPost } from '@/contracts/model'
 import { ExternalLink } from '@/shared-components/ExternalLink'
-import { LIVE_LINE, OFFLINE_LINE, SECTION_TITLE } from '@/shared-components/section'
+import { NEW_LINE, OFFLINE_LINE, SECTION_TITLE } from '@/shared-components/section'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { cn } from '@/utils/cn'
 import { ago } from '@/utils/since'
@@ -18,7 +18,7 @@ import { ago } from '@/utils/since'
 export function NewPill() {
   const paused = useFeedHeld()
   return (
-    <span id="new-title" className={cn(SECTION_TITLE, 'bubble:before:hidden text-sm', paused ? 'border-decrease bubble:before:bg-decrease' : LIVE_LINE)}>
+    <span id="new-title" className={cn(SECTION_TITLE, 'bubble:before:hidden text-sm', paused ? 'border-decrease bubble:before:bg-decrease' : NEW_LINE)}>
       <span aria-hidden className={cn('h-2 w-2 shrink-0 rounded-control', paused ? 'bg-decrease' : 'bg-increase')} />
       new posts
     </span>
@@ -129,7 +129,7 @@ export function NewPosts({ limit }: { limit?: number } = {}) {
                   </span>
                   {image && (
                     <span className="relative h-12 w-16 shrink-0 overflow-hidden rounded-card border border-primaryStroke bg-background">
-                      <img src={image.src} alt={image.alt} className="h-full w-full object-cover" />
+                      <img src={image.src} alt="" className="h-full w-full object-cover" />
                     </span>
                   )}
                 </Link>

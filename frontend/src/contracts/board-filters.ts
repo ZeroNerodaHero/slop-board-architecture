@@ -6,6 +6,12 @@ export interface BoardFilters {
 
 export const NO_FILTERS: BoardFilters = { words: [] }
 
+const WORD = /^[a-z0-9]{1,32}$/
+
+export function wordOk(word: string): boolean {
+  return WORD.test(word)
+}
+
 export function getFilters(): Promise<BoardFilters> {
   return request<BoardFilters>('GET', '/api/me/board-filters')
 }

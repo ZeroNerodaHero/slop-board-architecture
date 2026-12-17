@@ -1,12 +1,30 @@
-import { type InfiniteData, useInfiniteQuery, useQueries, useQuery } from '@tanstack/react-query'
+import { useInfiniteQuery, useQueries, useQuery } from '@tanstack/react-query'
 import { useAtomValue } from 'jotai'
 import { useEffect, useRef } from 'react'
 
+import {
+  appendPosts,
+  bumpCards,
+  countBoards,
+  dropFeedPost,
+  dropPost,
+  findPost,
+  keepHeld,
+  markThread,
+  postCounts,
+  stateCards,
+  stateCounts,
+  tailOpen,
+  type ThreadPages,
+  unpostCards,
+  unpostCounts
+} from '@/app/board/patch'
 import { getAsks } from '@/contracts/ask'
-import { getBoards } from '@/contracts/get-boards'
-import { type GetThreadResponse, getMine, getThread } from '@/contracts/get-thread'
+import { getBoards, type GetBoardsResponse } from '@/contracts/get-boards'
+import type { GetFeedResponse } from '@/contracts/get-feed'
+import { getMine, getThread } from '@/contracts/get-thread'
 import { getArchive, getThreads, type GetThreadsResponse } from '@/contracts/get-threads'
-import type { Board, FeedPost, Post, ThreadCard } from '@/contracts/model'
+import type { Board, FeedPost, Post, SiteTotals, ThreadCard } from '@/contracts/model'
 import { ApiError } from '@/infra/api'
 import { meAtom } from '@/infra/atoms/auth-atoms'
 import { eventsPhaseAtom, holdTopic, onEvents } from '@/infra/events'
@@ -14,11 +32,10 @@ import type { ServerFrame } from '@/infra/frames'
 import { queryClient } from '@/infra/query-client'
 import { store } from '@/infra/store'
 
-type ThreadPages = InfiniteData<GetThreadResponse, number>
-
 export const boardKeys = {
   boards: ['boards'] as const,
   board: ['board'] as const,
+  feed: ['board', 'feed'] as const,
   threads: (board: string) => ['board', board, 'threads'] as const,
   archive: (board: string) => ['board', board, 'archive'] as const,
   thread: (board: string, slug: string) => ['board', board, 'thread', slug] as const,
@@ -39,14 +56,17 @@ function retryUnlessMissing(count: number, err: unknown): boolean {
   return count < 3 && !isMissing(err)
 }
 
+function failed(query: { error: unknown; isFetching: boolean }): unknown {
+  return query.error && !isMissing(query.error) && !query.isFetching ? query.error : null
+}
+
 export function useBoards() {
   return useQuery({ queryKey: boardKeys.boards, queryFn: getBoards })
 }
 
-export function useBoard(slug: string) {
-  const data = useBoards().data
-  const board = data?.boards.find((item) => item.slug === slug) ?? null
-  return { board, gone: !!data && !board }
+export function useListedBoard(slug: string) {
+  const query = useBoards()
+  return { board: query.data?.boards.find((item) => item.slug === slug) ?? null, loaded: !!query.data, failure: failed(query), retry: query.refetch }
 }
 
 async function everyThread(board: string): Promise<ThreadCard[]> {
@@ -60,16 +80,17 @@ async function everyThread(board: string): Promise<ThreadCard[]> {
   return [...cards.values()]
 }
 
-function threadsQuery(board: string) {
-  return { queryKey: boardKeys.threads(board), queryFn: () => everyThread(board) }
+function threadsQuery(board: string, listed: boolean) {
+  return { queryKey: boardKeys.threads(board), queryFn: () => everyThread(board), retry: retryUnlessMissing, enabled: listed }
 }
 
 export function useThreads(board: string): ThreadCard[] {
-  return useQuery(threadsQuery(board)).data ?? []
+  const listed = !!useListedBoard(board).board
+  return useQuery(threadsQuery(board, listed)).data ?? []
 }
 
 export function useEveryBoardThreads(boards: readonly Board[]): { board: Board; cards: ThreadCard[] }[] {
-  const results = useQueries({ queries: boards.map((board) => threadsQuery(board.slug)) })
+  const results = useQueries({ queries: boards.map((board) => threadsQuery(board.slug, true)) })
   return boards.map((board, i) => ({ board, cards: results[i]?.data ?? [] }))
 }
 
@@ -79,27 +100,69 @@ export function useArchive(board: string, on: boolean) {
     queryFn: ({ pageParam }) => getArchive(board, pageParam),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.next,
+    retry: retryUnlessMissing,
     enabled: on
   })
-  return { cards: query.data?.pages.flatMap((page) => page.threads) ?? [], more: query.hasNextPage && !query.isFetchingNextPage, next: query.fetchNextPage }
+  return {
+    board: query.data?.pages[0]?.board ?? null,
+    cards: query.data?.pages.flatMap((page) => page.threads) ?? [],
+    missing: isMissing(query.error),
+    more: query.hasNextPage && !query.isFetchingNextPage,
+    next: query.fetchNextPage
+  }
+}
+
+const ahead = new Map<string, Post[]>()
+
+function aheadKey(board: string, slug: string): string {
+  return `${board}/${slug}`
+}
+
+function placeAhead(board: string, slug: string) {
+  const key = aheadKey(board, slug)
+  const held = ahead.get(key)
+  if (!held || !tailOpen(queryClient.getQueryData<ThreadPages>(boardKeys.thread(board, slug)))) return
+  ahead.delete(key)
+  queryClient.setQueryData<ThreadPages>(boardKeys.thread(board, slug), (data) => appendPosts(data, held))
+}
+
+export function takePost(board: string, slug: string, post: Post) {
+  const key = aheadKey(board, slug)
+  ahead.set(key, [...(ahead.get(key) ?? []), post])
+  placeAhead(board, slug)
+}
+
+async function threadPage(board: string, slug: string, after: number) {
+  const page = await getThread(board, slug, after)
+  const held = queryClient.getQueryData<ThreadPages>(boardKeys.thread(board, slug))?.pages.flatMap((item) => item.thread.posts) ?? []
+  return keepHeld(page, held, after)
 }
 
 export function useThreadPosts(board: string, slug: string) {
   const query = useInfiniteQuery({
     queryKey: boardKeys.thread(board, slug),
-    queryFn: ({ pageParam }) => getThread(board, slug, pageParam),
+    queryFn: ({ pageParam }) => threadPage(board, slug, pageParam),
     initialPageParam: 0,
     getNextPageParam: (last, _pages, lastParam) => (last.thread.hasMoreAfter ? (last.thread.posts.at(-1)?.id ?? lastParam) : undefined),
     retry: retryUnlessMissing,
     enabled: !!board && !!slug
   })
+  useEffect(() => placeAhead(board, slug), [query.data, board, slug])
   const pages = query.data?.pages ?? []
   const last = pages.at(-1)
+  const { hasNextPage, fetchNextPage } = query
   return {
+    board: last?.board ?? null,
     thread: last ? { ...last.thread, posts: pages.flatMap((page) => page.thread.posts) } : null,
     missing: isMissing(query.error),
-    more: query.hasNextPage && !query.isFetching,
-    loadMore: query.fetchNextPage
+    failure: failed(query),
+    retry: query.refetch,
+    more: hasNextPage && !query.isFetching,
+    loadMore: fetchNextPage,
+    loadToEnd: async () => {
+      let more = hasNextPage
+      while (more) more = (await fetchNextPage()).hasNextPage
+    }
   }
 }
 
@@ -114,17 +177,12 @@ export function useAsks() {
   return useQuery({ queryKey: [...boardKeys.asks, me ?? ''], queryFn: getAsks })
 }
 
-export function addPost(board: string, slug: string, post: Post) {
-  queryClient.setQueryData<ThreadPages>(boardKeys.thread(board, slug), (data) => {
-    const last = data?.pages.at(-1)
-    if (!data || !last || last.thread.hasMoreAfter) return data
-    if (data.pages.some((page) => page.thread.posts.some((item) => item.id === post.id))) return data
-    return { ...data, pages: [...data.pages.slice(0, -1), { ...last, thread: { ...last.thread, posts: [...last.thread.posts, post] } }] }
-  })
+function cardIn(board: string, slug: string): ThreadCard | undefined {
+  return queryClient.getQueryData<ThreadCard[]>(boardKeys.threads(board))?.find((card) => card.slug === slug)
 }
 
-function patchThread(board: string, slug: string, patch: (pages: GetThreadResponse[]) => GetThreadResponse[]) {
-  queryClient.setQueryData<ThreadPages>(boardKeys.thread(board, slug), (data) => (data ? { ...data, pages: patch(data.pages) } : data))
+function count(board: string, by: SiteTotals) {
+  queryClient.setQueryData<GetBoardsResponse>(boardKeys.boards, (data) => countBoards(data, board, by))
 }
 
 function onBoardFrames(topics: string[], take: (frame: ServerFrame) => void): () => void {
@@ -147,23 +205,32 @@ function onBoardFrames(topics: string[], take: (frame: ServerFrame) => void): ()
 
 function feedFrame(frame: ServerFrame): FeedPost | null {
   if (frame.type !== 'board_feed') return null
-  void queryClient.invalidateQueries({ queryKey: boardKeys.threads(frame.board) })
-  void queryClient.invalidateQueries({ queryKey: boardKeys.boards })
+  count(frame.board, postCounts(frame, cardIn(frame.board, frame.slug)))
+  queryClient.setQueryData<ThreadCard[]>(boardKeys.threads(frame.board), (cards) => bumpCards(cards, frame))
   return frame
 }
 
 function threadFrame(board: string, slug: string, frame: ServerFrame) {
-  if (frame.type === 'board_post' && frame.board === board && frame.slug === slug) {
-    addPost(board, slug, frame.post)
-    patchThread(board, slug, (pages) => pages.map((page) => ({ ...page, thread: { ...page.thread, closed: frame.closed } })))
+  if (frame.type !== 'board_post' && frame.type !== 'board_post_removed' && frame.type !== 'board_thread_state') return
+  if (frame.board !== board || frame.slug !== slug) return
+  const key = boardKeys.thread(board, slug)
+  if (frame.type === 'board_post') {
+    takePost(board, slug, frame.post)
+    queryClient.setQueryData<ThreadPages>(key, (data) => markThread(data, { closed: frame.closed }))
   }
-  if (frame.type === 'board_post_removed' && frame.board === board && frame.slug === slug) {
-    patchThread(board, slug, (pages) => pages.map((page) => ({ ...page, thread: { ...page.thread, posts: page.thread.posts.filter((post) => post.id !== frame.postId) } })))
+  if (frame.type === 'board_post_removed') {
+    const post = findPost(queryClient.getQueryData<ThreadPages>(key), frame.postId)
+    if (post && !post.op) {
+      count(board, unpostCounts(post))
+      queryClient.setQueryData<ThreadCard[]>(boardKeys.threads(board), (cards) => unpostCards(cards, slug, post))
+    }
+    queryClient.setQueryData<ThreadPages>(key, (data) => dropPost(data, frame.postId))
+    queryClient.setQueryData<GetFeedResponse>(boardKeys.feed, (data) => dropFeedPost(data, frame.postId))
   }
-  if (frame.type === 'board_thread_state' && frame.board === board && frame.slug === slug) {
-    const { archived, closed } = frame
-    patchThread(board, slug, (pages) => pages.map((page) => ({ ...page, thread: { ...page.thread, archived, closed } })))
-    void queryClient.invalidateQueries({ queryKey: boardKeys.threads(board) })
+  if (frame.type === 'board_thread_state') {
+    count(board, stateCounts(frame, cardIn(board, slug)))
+    queryClient.setQueryData<ThreadCard[]>(boardKeys.threads(board), (cards) => stateCards(cards, frame))
+    queryClient.setQueryData<ThreadPages>(key, (data) => markThread(data, { archived: frame.archived, closed: frame.closed }))
   }
 }
 

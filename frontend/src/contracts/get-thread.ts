@@ -1,7 +1,8 @@
-import type { Thread } from '@/contracts/model'
+import type { Board, Thread } from '@/contracts/model'
 import { request } from '@/infra/api'
 
 export interface GetThreadResponse {
+  board: Board
   thread: Thread
 }
 

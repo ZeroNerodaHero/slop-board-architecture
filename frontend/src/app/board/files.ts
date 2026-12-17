@@ -14,14 +14,23 @@ const MAX_PDF_PAGES = 50
 
 export const PREVIEW_LINES = 8
 
-export const BOARD_ACCEPT = 'image/*,video/*,.txt,text/plain,.pdf,application/pdf'
+const TOO_BIG: Record<BoardKind, string> = {
+  image: 'picture too big. 10 mb at most',
+  video: 'video too big. 25 mb at most',
+  pdf: 'file too big. 25 mb at most',
+  text: 'text too big. 64 kb at most'
+}
 
-const PICTURE = /\.(png|jpe?g|gif|webp|avif|heic|heif)$/i
+const PICTURE_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp']
+
+export const BOARD_ACCEPT = `${PICTURE_TYPES.join(',')},video/*,.txt,text/plain,.pdf,application/pdf`
+
+const PICTURE = /\.(png|jpe?g|gif|webp)$/i
 const CLIP = /\.(mp4|webm|mov|m4v)$/i
 
 function kindOf(file: File): BoardKind | null {
   const name = file.name.toLowerCase()
-  if (file.type.startsWith('image/') || PICTURE.test(name)) return 'image'
+  if (PICTURE_TYPES.includes(file.type) || (!file.type.startsWith('image/') && PICTURE.test(name))) return 'image'
   if (file.type.startsWith('video/') || CLIP.test(name)) return 'video'
   if (file.type === 'text/plain' || name.endsWith('.txt')) return 'text'
   if (file.type === 'application/pdf' || name.endsWith('.pdf')) return 'pdf'
@@ -29,8 +38,7 @@ function kindOf(file: File): BoardKind | null {
 }
 
 export function boardKind(file: File): BoardKind | null {
-  const kind = kindOf(file)
-  return kind && file.size > 0 && file.size <= MAX_BYTES[kind] ? kind : null
+  return file.size > 0 ? kindOf(file) : null
 }
 
 export function fileSize(bytes: number): string {
@@ -99,7 +107,7 @@ export async function paintPdfDoc(src: string, host: HTMLElement): Promise<numbe
   }
 }
 
-export async function pdfPages(file: File): Promise<number> {
+async function pdfPages(file: File): Promise<number> {
   const lib = await pdfjs()
   const doc = await lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()), standardFontDataUrl: PDF_FONTS }).promise
   try {
@@ -121,6 +129,7 @@ function videoMs(file: File): Promise<number> {
 }
 
 export async function refusalOf(file: File, kind: BoardKind): Promise<string | null> {
+  if (file.size > MAX_BYTES[kind]) return TOO_BIG[kind]
   if (kind === 'video' && (await videoMs(file)) > MAX_VIDEO_MS) return 'video too long. 2 minutes at most'
   if (kind === 'pdf' && (await pdfPages(file).catch(() => 0)) > MAX_PDF_PAGES) return 'pdf too long. 50 pages at most'
   return null

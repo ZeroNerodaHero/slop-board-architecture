@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Navigate, useParams } from 'react-router-dom'
 
 import { BoardDropZone, ReplyComposer, type ReplyTarget } from '@/app/board/compose'
-import { boardKeys, useAsks, useBoard, useMine, useThreadPosts, useThreads } from '@/app/board/data'
+import { boardKeys, useAsks, useMine, useThreadPosts, useThreads } from '@/app/board/data'
 import { BoardError, failureOf } from '@/app/board/failure'
 import { useFilters } from '@/app/board/prefs'
 import { BoardTitle, threadMatches, useBoardQuery } from '@/app/board/catalog'
@@ -14,7 +14,7 @@ import { AuthorMark, backlinkCount, PostText } from '@/app/board/quotes'
 import { ThreadListSheet, ThreadSidebar } from '@/app/board/ThreadSidebar'
 import { ask, askedPosts } from '@/contracts/ask'
 import { allows } from '@/contracts/board-filters'
-import type { Author, Post } from '@/contracts/model'
+import type { Author, Board, Post } from '@/contracts/model'
 import { ApiError } from '@/infra/api'
 import { meAtom } from '@/infra/atoms/auth-atoms'
 import { chatStyleAtom } from '@/infra/atoms/settings-atoms'
@@ -44,7 +44,6 @@ const MORE_PX = 400
 
 function ThreadImages({ post, at, total }: { post: Post; at: number; total: number }) {
   const open = useOpenMedia()
-  if (post.images.length === 0) return null
   return (
     <span className="mt-1 flex max-w-full flex-wrap items-start gap-1">
       {post.images.map((image, i) => (
@@ -259,10 +258,12 @@ function PostLine({
 }
 
 export function ThreadPage({
+  spec,
   embedded = false,
   listOpen: listOpenProp,
   onList
 }: {
+  spec: Board
   embedded?: boolean
   listOpen?: boolean
   onList?: (open: boolean) => void
@@ -273,8 +274,7 @@ export function ThreadPage({
   const me = useAtomValue(meAtom)
   const { filters } = useFilters()
   const query = useBoardQuery(board)
-  const { board: spec } = useBoard(board)
-  const { thread: found, missing, more, loadMore } = useThreadPosts(board, slug)
+  const { thread: found, missing, failure, retry, more, loadMore, loadToEnd } = useThreadPosts(board, slug)
   const cards = useThreads(board)
   const mine = useMine(board, slug)
   const asked = askedPosts(useAsks().data, board, slug)
@@ -342,7 +342,10 @@ export function ThreadPage({
   }
 
   if (missing) return <Navigate to={`/board/${board}`} replace />
-  if (!found) return null
+  if (!found) {
+    const words = failure ? failureOf(failure) : null
+    return words ? <BoardError id="thread-failed" words={words} onClose={() => void retry()} /> : null
+  }
   const thread = found
   const byId = new Map(thread.posts.map((post) => [post.id, post]))
   const shots = thread.posts.flatMap((post) =>
@@ -382,7 +385,7 @@ export function ThreadPage({
   const frame = (
       <OpenMediaContext.Provider value={openMedia}>
         <div className={cn('flex h-full min-h-0 items-stretch', embedded ? 'min-w-0 flex-1 flex-col' : 'gap-6 max-md:h-[calc(100dvh-var(--page-top,5.5rem))]')}>
-          {!embedded && spec && <ThreadSidebar board={spec} active={active} currentSlug={slug} />}
+          {!embedded && <ThreadSidebar board={spec} active={active} currentSlug={slug} />}
           <BoardDropZone ref={pane} id="thread-drop" off={closed} className="flex min-h-0 min-w-0 flex-1 flex-col">
             <div
               id="thread"
@@ -441,13 +444,14 @@ export function ThreadPage({
                   onSent={() => {
                     follow.current = true
                     setReply(null)
+                    void loadToEnd()
                   }}
                 />
               )}
             </div>
           </BoardDropZone>
         </div>
-        {listOpen && spec && <ThreadListSheet board={spec} active={active} currentSlug={slug} onClose={() => setListOpen(false)} />}
+        {listOpen && <ThreadListSheet board={spec} active={active} currentSlug={slug} onClose={() => setListOpen(false)} />}
         {at !== null && (
           <MediaView
             items={shots.map((shot) => ({ kind: 'picture' as const, id: shot.image.id, sender: shot.sender }))}
@@ -469,29 +473,25 @@ export function ThreadPage({
       boardHead
       titleId="thread-title"
       title={
-        spec ? (
-          <BoardTitle
-            board={spec}
-            subject={
-              <>
-                <span className="hidden min-w-0 truncate text-lg font-semibold leading-none lg:block">{thread.subject}</span>
-                <button
-                  type="button"
-                  id="thread-list-open"
-                  aria-haspopup="dialog"
-                  aria-expanded={listOpen}
-                  className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-control border border-transparent text-left text-lg font-semibold leading-none outline-none focus-visible:border-primaryBlue max-md:min-h-11 lg:hidden"
-                  onClick={() => setListOpen(true)}
-                >
-                  <span className="min-w-0 truncate">{thread.subject}</span>
-                  <RiArrowDownSLine aria-hidden size={16} className="shrink-0" />
-                </button>
-              </>
-            }
-          />
-        ) : (
-          thread.subject
-        )
+        <BoardTitle
+          board={spec}
+          subject={
+            <>
+              <span className="hidden min-w-0 truncate text-lg font-semibold leading-none lg:block">{thread.subject}</span>
+              <button
+                type="button"
+                id="thread-list-open"
+                aria-haspopup="dialog"
+                aria-expanded={listOpen}
+                className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-control border border-transparent text-left text-lg font-semibold leading-none outline-none focus-visible:border-primaryBlue max-md:min-h-11 lg:hidden"
+                onClick={() => setListOpen(true)}
+              >
+                <span className="min-w-0 truncate">{thread.subject}</span>
+                <RiArrowDownSLine aria-hidden size={16} className="shrink-0" />
+              </button>
+            </>
+          }
+        />
       }
     >
       {frame}

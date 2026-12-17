@@ -4,7 +4,7 @@ import { test } from 'node:test'
 await import('./alias.ts')
 
 const { ask, askedPosts, getAsks } = await import('../src/contracts/ask.ts')
-const { allows, getFilters, hideWord, NO_FILTERS, readLocalFilters, showWord, subscribeLocalFilters, writeLocalFilters } = await import('../src/contracts/board-filters.ts')
+const { allows, getFilters, hideWord, NO_FILTERS, readLocalFilters, showWord, subscribeLocalFilters, wordOk, writeLocalFilters } = await import('../src/contracts/board-filters.ts')
 const { uploadAudio, uploadFile, uploadImage } = await import('../src/contracts/board-uploads.ts')
 const { getBlog } = await import('../src/contracts/get-blog.ts')
 const { getBoards } = await import('../src/contracts/get-boards.ts')
@@ -15,7 +15,7 @@ const { getArchive, getThreads } = await import('../src/contracts/get-threads.ts
 const { openThread } = await import('../src/contracts/open-thread.ts')
 const { postReply } = await import('../src/contracts/post-reply.ts')
 const { ApiError } = await import('../src/infra/api.ts')
-const { boardKind } = await import('../src/app/board/files.ts')
+const { BOARD_ACCEPT, boardKind, refusalOf } = await import('../src/app/board/files.ts')
 const { classifiedThreads } = await import('../src/app/home/bulletin-service.ts')
 
 interface Call {
@@ -58,7 +58,7 @@ const POST = {
   text: 'hi',
   at: 1_700_000_000_000,
   op: true,
-  images: [{ id: 'img-1', src: '/api/chat-images/img-1', alt: '', aspect: 1.778 }],
+  images: [{ id: 'img-1', src: '/api/chat-images/img-1', aspect: 1.778 }],
   audio: null,
   file: { id: 'f-1', kind: 'pdf', mime: 'application/pdf', name: 'notes.pdf', size: 1140, src: '/api/board-files/f-1', pages: 2 },
   replyTo: null,
@@ -79,6 +79,7 @@ test('catalogue and archive page by cursor', async () => {
   const page = await getThreads('tech', null)
   assert.equal(only().url, '/api/boards/tech/threads')
   assert.equal(page.next, 'abc')
+  assert.equal(page.board.slug, 'tech')
   assert.equal(page.threads[0]!.thumb, '/api/chat-images/t')
   serve({ board: BOARD, threads: [], next: null })
   await getThreads('tech', 'a/b=')
@@ -94,6 +95,7 @@ test('thread page pages forward from the op by post id, and asks which posts are
   const got = await getThread('tech', 'linux-fan-k3x9q2', 0)
   assert.equal(only().url, '/api/boards/tech/threads/linux-fan-k3x9q2?after=0')
   assert.equal(got.thread.hasMoreAfter, true)
+  assert.equal(got.board.archived, 2)
   assert.equal(got.thread.posts[0]!.file!.pages, 2)
   serve({ board: BOARD, thread })
   await getThread('tech', 'linux-fan-k3x9q2', 24011)
@@ -216,27 +218,42 @@ test('ask posts the token and reads what was asked from the api', async () => {
   assert.deepEqual([...askedPosts(undefined, 'tech', 'fan')], [])
 })
 
-test('files over the api limit for their kind are refused before upload', () => {
-  const MB = 1024 * 1024
-  const sized = (name: string, type: string, bytes: number) => {
-    const file = new File([], name, { type })
-    Object.defineProperty(file, 'size', { value: bytes })
-    return file
+const MB = 1024 * 1024
+
+function sized(name: string, type: string, bytes: number): File {
+  const file = new File([], name, { type })
+  Object.defineProperty(file, 'size', { value: bytes })
+  return file
+}
+
+test('only the picture types the api takes count as images', () => {
+  for (const [name, type] of [['a.jpg', 'image/jpeg'], ['a.png', 'image/png'], ['a.gif', 'image/gif'], ['a.webp', 'image/webp'], ['a.jpg', '']]) {
+    assert.equal(boardKind(sized(name!, type!, 10)), 'image', name)
   }
-  assert.equal(boardKind(sized('a.png', 'image/png', 10 * MB)), 'image')
-  assert.equal(boardKind(sized('a.png', 'image/png', 10 * MB + 1)), null)
-  assert.equal(boardKind(sized('a.txt', 'text/plain', 64 * 1024)), 'text')
-  assert.equal(boardKind(sized('a.txt', 'text/plain', 64 * 1024 + 1)), null)
-  assert.equal(boardKind(sized('a.pdf', 'application/pdf', 25 * MB)), 'pdf')
-  assert.equal(boardKind(sized('a.pdf', 'application/pdf', 25 * MB + 1)), null)
-  assert.equal(boardKind(sized('a.mp4', 'video/mp4', 25 * MB)), 'video')
-  assert.equal(boardKind(sized('a.mp4', 'video/mp4', 25 * MB + 1)), null)
+  for (const [name, type] of [['a.heic', 'image/heic'], ['a.avif', 'image/avif'], ['a.heif', ''], ['a.zip', 'application/zip']]) {
+    assert.equal(boardKind(sized(name!, type!, 10)), null, name)
+  }
   assert.equal(boardKind(sized('a.png', 'image/png', 0)), null)
-  assert.equal(boardKind(sized('a.zip', 'application/zip', 10)), null)
+  assert.equal(BOARD_ACCEPT, 'image/jpeg,image/png,image/gif,image/webp,video/*,.txt,text/plain,.pdf,application/pdf')
+})
+
+test('files over the api limit for their kind are refused in the api words', async () => {
+  assert.equal(await refusalOf(sized('a.png', 'image/png', 10 * MB), 'image'), null)
+  assert.equal(await refusalOf(sized('a.png', 'image/png', 10 * MB + 1), 'image'), 'picture too big. 10 mb at most')
+  assert.equal(await refusalOf(sized('a.txt', 'text/plain', 64 * 1024), 'text'), null)
+  assert.equal(await refusalOf(sized('a.txt', 'text/plain', 64 * 1024 + 1), 'text'), 'text too big. 64 kb at most')
+  assert.equal(await refusalOf(sized('a.pdf', 'application/pdf', 25 * MB + 1), 'pdf'), 'file too big. 25 mb at most')
+  assert.equal(await refusalOf(sized('a.mp4', 'video/mp4', 25 * MB + 1), 'video'), 'video too big. 25 mb at most')
+  assert.equal(boardKind(sized('a.mp4', 'video/mp4', 25 * MB + 1)), 'video')
+})
+
+test('hide words take what the api takes', () => {
+  for (const word of ['spoiler', 'abc123', 'a'.repeat(32)]) assert.equal(wordOk(word), true, word)
+  for (const word of ['', 'two words', 'émoji', 'a-b', 'Upper', 'a'.repeat(33)]) assert.equal(wordOk(word), false, word)
 })
 
 test('the bulletin ranks threads by replies and keeps image urls as strings', () => {
-  const card = (slug: string, replies: number, thumb: string | null) => ({ slug, board: 'tech', subject: slug, bumpedAt: 1, replies, images: 0, sticky: false, excerpt: 'body', thumb })
+  const card = (slug: string, replies: number, thumb: string | null) => ({ slug, board: 'tech', subject: slug, bumpedAt: 1, replies, images: 0, sticky: false, sunk: false, excerpt: 'body', thumb })
   const items = classifiedThreads([{ color: 'hsl(1 55% 62%)', cards: [card('a', 1, null), card('b', 5, '/api/chat-images/b')] }], [])
   assert.deepEqual(
     items.map((item) => item.slug),

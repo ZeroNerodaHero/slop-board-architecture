@@ -1,12 +1,12 @@
 import { useQuery } from '@tanstack/react-query'
 import { useSyncExternalStore } from 'react'
 
-import { useFeedEvents } from '@/app/board/data'
+import { boardKeys, useFeedEvents } from '@/app/board/data'
+import { prependFeed } from '@/app/board/patch'
 import { getFeed, type GetFeedResponse } from '@/contracts/get-feed'
 import type { FeedPost } from '@/contracts/model'
 import { queryClient } from '@/infra/query-client'
 
-const FEED_KEY = ['board', 'feed'] as const
 const FEED_MAX = 72
 
 let hover = false
@@ -19,12 +19,7 @@ function held(): boolean {
 }
 
 function prepend(posts: FeedPost[]) {
-  queryClient.setQueryData<GetFeedResponse>(FEED_KEY, (data) => {
-    if (!data) return data
-    const seen = new Set<number>()
-    const merged = [...posts, ...data.posts].filter((post) => !seen.has(post.postId) && !!seen.add(post.postId))
-    return { ...data, posts: merged.slice(0, FEED_MAX) }
-  })
+  queryClient.setQueryData<GetFeedResponse>(boardKeys.feed, (data) => prependFeed(data, posts, FEED_MAX))
 }
 
 function hold(next: { hover?: boolean; away?: boolean }) {
@@ -57,7 +52,7 @@ export function useFeedHeld(): boolean {
 }
 
 export function useFeedPosts(): FeedPost[] {
-  return useQuery({ queryKey: FEED_KEY, queryFn: getFeed }).data?.posts ?? []
+  return useQuery({ queryKey: boardKeys.feed, queryFn: getFeed }).data?.posts ?? []
 }
 
 export function useHeldFeed() {

@@ -10,17 +10,11 @@ export interface Board {
   archived: number
 }
 
-export interface SiteTotals {
-  threads: number
-  posts: number
-  images: number
-  archived: number
-}
+export type SiteTotals = Pick<Board, 'threads' | 'posts' | 'images' | 'archived'>
 
 export interface PostImage {
   id: string
   src: string
-  alt: string
   aspect?: number
 }
 
@@ -87,6 +81,7 @@ export interface ThreadCard {
   replies: number
   images: number
   sticky: boolean
+  sunk: boolean
   excerpt: string
   thumb: string | null
 }
@@ -101,6 +96,8 @@ export interface FeedPost {
   images: PostImage[]
   reply: ReplyPreview | null
   at: number
+  closed: boolean
+  sunk: boolean
 }
 
 export interface WriteBody {
@@ -132,4 +129,6 @@ export interface BoardThreadState {
   slug: string
   archived: boolean
   closed: boolean
+  sunk: boolean
+  sticky: boolean
 }

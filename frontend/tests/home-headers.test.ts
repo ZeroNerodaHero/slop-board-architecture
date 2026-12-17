@@ -54,7 +54,7 @@ test('create group is gone from the home groups section', () => {
 });
 
 test('home and the section header share one section title module', () => {
-  assert.doesNotMatch(home, /const (SECTION_TITLE|LIVE_LINE|OFFLINE_LINE|SECTION_COUNT) =/);
+  assert.doesNotMatch(home, /const (SECTION_TITLE|NEW_LINE|OFFLINE_LINE|SECTION_COUNT) =/);
   assert.match(home, /from '@\/shared-components\/section'/);
   assert.match(frame, /from '@\/shared-components\/section'/);
   assert.match(SECTION_TITLE, /border-b-4/);

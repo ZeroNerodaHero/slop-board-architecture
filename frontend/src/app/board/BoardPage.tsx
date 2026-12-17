@@ -1,15 +1,16 @@
 import { type ReactNode, useLayoutEffect, useRef, useState } from 'react'
-import { Link, Navigate } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 
 import { BoardHead, threadMatches, useBoardQuery } from '@/app/board/catalog'
 import { useNow } from '@/app/board/clock'
 import { NewThreadDialog } from '@/app/board/compose'
-import { boardColor, useArchive, useBoard, useThreads } from '@/app/board/data'
-import { boardKind } from '@/app/board/files'
+import { boardColor, useArchive, useThreads } from '@/app/board/data'
+import { boardKind, refusalOf } from '@/app/board/files'
 import { imageLoads } from '@/app/board/image'
 import { HideWordsButton, useFilters } from '@/app/board/prefs'
 import { ThreadRow } from '@/app/board/thread-row'
 import { allows } from '@/contracts/board-filters'
+import type { Board } from '@/contracts/model'
 import { useIsMobile } from '@/infra/mobile'
 import { Button } from '@/shared-components/Button'
 import { useFileDrop } from '@/shared-components/FileDrop'
@@ -34,20 +35,20 @@ function readView(): BoardView {
 }
 
 export function BoardColumn({
-  slug,
+  board,
   archivedPage,
   open,
   tuck = false,
   children
 }: {
-  slug: string
+  board: Board
   archivedPage: boolean
   open: boolean
   tuck?: boolean
   children: ReactNode
 }) {
   const mobile = useIsMobile()
-  const { board, gone } = useBoard(slug)
+  const slug = board.slug
   const now = useNow()
   const { filters } = useFilters()
   const [composerOpen, setComposerOpen] = useState(false)
@@ -60,21 +61,15 @@ export function BoardColumn({
 
   const drop = useFileDrop((files) => {
     const first = files.find((file) => boardKind(file))
-    if (!first) return
-    if (boardKind(first) !== 'image') {
-      setDropBad(false)
+    const kind = first && boardKind(first)
+    if (!first || !kind) return
+    const usable = async () => !(await refusalOf(first, kind)) && (kind !== 'image' || (await imageLoads(first).then(() => true, () => false)))
+    void usable().then((ok) => {
+      setDropBad(!ok)
+      if (!ok) return
       setSeedFile(first)
       setComposerOpen(true)
-      return
-    }
-    imageLoads(first).then(
-      () => {
-        setDropBad(false)
-        setSeedFile(first)
-        setComposerOpen(true)
-      },
-      () => setDropBad(true)
-    )
+    })
   })
 
   const active = threads.filter((card) => allows(filters, `${card.subject} ${card.excerpt}`))
@@ -106,7 +101,6 @@ export function BoardColumn({
       placed.current = slug
     }
   }, [slug, open, shown.length, view])
-  if (!board) return gone ? <Navigate to="/" replace /> : null
   const color = boardColor(board.hue)
   const pick = (next: BoardView) => {
     setView(next)
@@ -152,13 +146,12 @@ export function BoardColumn({
             size="sm"
             variant="outline"
             aria-invalid={dropBad || undefined}
-            onAnimationEnd={() => setDropBad(false)}
             onClick={() => {
               setDropBad(false)
               setSeedFile(null)
               setComposerOpen(true)
             }}
-            className={cn('ml-auto shrink-0', drop.over && 'border-primaryBlue text-primaryBlue', dropBad && 'border-decrease motion-safe:animate-shake')}
+            className={cn('ml-auto shrink-0', drop.over && 'border-primaryBlue text-primaryBlue', dropBad && 'border-decrease')}
           >
             {drop.over ? 'drop image' : 'new thread'}
           </Button>

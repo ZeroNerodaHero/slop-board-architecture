@@ -26,7 +26,7 @@ export function BoardCats() {
       {groups.map((group) => (
         <div key={group.name} className="grid grid-cols-[7.5rem_minmax(0,1fr)] items-start gap-x-2 px-1 py-1 max-sm:grid-cols-1 max-sm:py-2">
           <dt className="flex min-h-9 items-center font-code text-xs text-textTertiary max-sm:min-h-6">{group.name}</dt>
-          <dd className="flex h-11 min-w-0 gap-x-1 overflow-x-auto sm:h-9">
+          <dd className="flex min-h-11 min-w-0 flex-wrap gap-x-1 sm:min-h-9">
             {group.slugs.map((slug) => {
               const board = byslug.get(slug)
               if (!board) return null

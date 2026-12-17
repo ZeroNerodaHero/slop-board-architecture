@@ -2,7 +2,7 @@ import { RiArchiveLine, RiPushpinLine, RiSearchLine } from '@remixicon/react'
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Link } from 'react-router-dom'
 
-import { boardColor, useArchive, useThreads } from '@/app/board/data'
+import { boardColor, useThreads } from '@/app/board/data'
 import { TOP_VIEW } from '@/infra/page-snap'
 import type { Board, ThreadCard } from '@/contracts/model'
 import { buttonClassName } from '@/shared-components/Button'
@@ -234,7 +234,7 @@ export function BoardHead({
   spin?: boolean
   searchId?: string
 }) {
-  const cards = [...useThreads(board.slug), ...useArchive(board.slug, false).cards]
+  const cards = useThreads(board.slug)
   const chosen = useBoardBanner(
     board.slug,
     cards.flatMap((card) => (card.thumb ? [card.thumb] : [])),

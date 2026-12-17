@@ -1,10 +1,11 @@
 import { RiArrowDownSLine } from '@remixicon/react'
 import { useState } from 'react'
-import { useMatch, useParams } from 'react-router-dom'
+import { Navigate, useMatch, useParams } from 'react-router-dom'
 
 import { BoardColumn } from '@/app/board/BoardPage'
 import { BoardTitle, threadMatches, useBoardQuery } from '@/app/board/catalog'
-import { useArchive, useBoard, useBoardEvents, useThreadPosts, useThreads } from '@/app/board/data'
+import { useArchive, useBoardEvents, useListedBoard, useThreadPosts, useThreads } from '@/app/board/data'
+import { BoardError, failureOf } from '@/app/board/failure'
 import { useFilters } from '@/app/board/prefs'
 import { ThreadPage } from '@/app/board/ThreadPage'
 import { ThreadSidebar } from '@/app/board/ThreadSidebar'
@@ -19,15 +20,33 @@ export function BoardStage() {
   const open = thread.length > 0
   const mobile = useIsMobile()
   const [listOpen, setListOpen] = useState(false)
-  const { board } = useBoard(slug)
+  const listed = useListedBoard(slug)
   const { filters } = useFilters()
   const query = useBoardQuery(slug)
   const active = useThreads(slug)
-  const archived = useArchive(slug, archive).cards
-  const subject = useThreadPosts(slug, thread).thread?.subject
+  const archived = useArchive(slug, archive)
+  const posts = useThreadPosts(slug, thread)
+  const subject = posts.thread?.subject
   useBoardEvents(slug, thread)
-  if (!board) return null
-  const cards = (archive ? archived : active).filter(
+  const board = listed.board ?? posts.board ?? archived.board
+  if (!board) {
+    const error = listed.failure ?? posts.failure
+    const failure = error ? failureOf(error) : null
+    if (failure)
+      return (
+        <BoardError
+          id="board-failed"
+          words={failure}
+          onClose={() => {
+            void listed.retry()
+            if (open) void posts.retry()
+          }}
+        />
+      )
+    const gone = listed.loaded && (open ? posts.missing : !archive || archived.missing)
+    return gone ? <Navigate to="/" replace /> : null
+  }
+  const cards = (archive ? archived.cards : active).filter(
     (card) => allows(filters, `${card.subject} ${card.excerpt}`) && threadMatches(query, card, thread)
   )
   return (
@@ -62,7 +81,7 @@ export function BoardStage() {
       }
     >
       <div className="flex h-full min-h-0 items-stretch gap-6 overflow-clip max-md:block max-md:h-[calc(100dvh-var(--page-top,5.5rem))]">
-        <BoardColumn slug={slug} archivedPage={archive} open={open && !mobile} tuck={open && mobile}>
+        <BoardColumn board={board} archivedPage={archive} open={open && !mobile} tuck={open && mobile}>
           <ThreadSidebar
             board={board}
             active={cards}
@@ -72,7 +91,7 @@ export function BoardStage() {
         </BoardColumn>
         {open && (
           <div className="flex min-h-0 min-w-0 flex-1 flex-col max-md:h-full">
-            <ThreadPage embedded listOpen={listOpen} onList={setListOpen} />
+            <ThreadPage spec={board} embedded listOpen={listOpen} onList={setListOpen} />
           </div>
         )}
       </div>
