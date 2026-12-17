@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["video", "api"]
+members = ["voice", "api"]
 exclude = ["relay", "admin/api", "blog/api"]
 
 [profile.release]

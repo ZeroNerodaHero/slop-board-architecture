@@ -25,7 +25,7 @@ Delete what is unused. Report what only looks unused. Do not refactor, rename, o
 
 These are live even when nothing in Rust or TypeScript calls them. Report them as candidates, do not delete them.
 
-- **Process argv.** `api monitor`, `api models`, `api chat`, `api events`, `api home`, `api passwd` and `api release` are branches on `args().nth(1)` in `api/src/main.rs`. `video dummy` and `video voice` are the same in `video/src/main.rs`. The modules they call are entrypoints.
+- **Process argv.** `api monitor`, `api models`, `api chat`, `api events`, `api home`, `api passwd` and `api release` are branches on `args().nth(1)` in `api/src/main.rs`. The modules they call are entrypoints.
 - **HTTP routes.** A handler passed to `.route(...)` is used. The path string is the contract. `docs/spec.md`, `frontend/src/infra/api.ts`, and `test/*.js` all count as callers.
 - **Wire fields.** `serde` fields, `sqlx` row fields, JSON keys, websocket `type` / `role` / `event` strings, Redis keys, and env vars. An unread field can still be the protocol. `video` and `frontend/src/infra/` share the websocket vocabulary.
 - **Frontend entry.** `frontend/src/main.tsx`, `frontend/src/router.tsx`, and `frontend/src/infra/events.worker.ts`. The worker is imported as `@/infra/events.worker?sharedworker` from `events.ts`. A search that ignores the `?sharedworker` query will call the worker unused.

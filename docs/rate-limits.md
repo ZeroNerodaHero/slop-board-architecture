@@ -1,6 +1,6 @@
 # Rate limits
 
-Every route has a limit (api/src/ratelimit.rs; video/src/limits.rs for the video box). Past
+Every route has a limit (api/src/ratelimit.rs; voice/src/limits.rs for the video box). Past
 it the answer is `429` with `Retry-After` (seconds) and `{"error": "...", "retry_after": n}`.
 
 - **Key.** "account / IP" means the login when the cookie is a real one, else the address

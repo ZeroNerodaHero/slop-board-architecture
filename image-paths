@@ -1,8 +1,7 @@
 api
-video
+voice
 relay
 frontend
-random-media/gifs
 :(exclude)frontend/Caddyfile
 Cargo.toml
 Cargo.lock

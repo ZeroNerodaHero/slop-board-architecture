@@ -202,7 +202,7 @@ one screen high on every tab: the page itself never scrolls, only a long table o
 
 ## endpoint and call timings
 
-every api process (`api`, `chat`, `events`, `home`) times what it does and keeps a histogram per line, `api/src/timings.rs`, and so do `video` and `voice` (`video/src/timings.rs`, the same buckets and answer; a test in each crate pins the bucket of the same values) and the restream `relay` (`relay/src/timings.rs`, the same again, for its rtmp pushes and its calls to the api):
+every api process (`api`, `chat`, `events`, `home`) times what it does and keeps a histogram per line, `api/src/timings.rs`, and so do `video` and `voice` (`voice/src/timings.rs`, the same buckets and answer; a test in each crate pins the bucket of the same values) and the restream `relay` (`relay/src/timings.rs`, the same again, for its rtmp pushes and its calls to the api):
 
 | kind | one line per | timed |
 |---|---|---|
@@ -272,7 +272,7 @@ the tabs: **Endpoints** has what the processes serve, `http`, `ws` (the upgrade)
 
 ### the error history
 
-every line in every process (`api/src/timings.rs`, `video/src/timings.rs`) keeps its last 100 errors and, apart, its last 100 4xx answers, so a flood of 404s cannot push the 5xx out. each is `at` (ms), `code`, `msg` and `ms` (how long it took). nothing happens on a success: the note is made only when the outcome is not ok, so the success path is the atomics it always was. the two rings are empty `VecDeque`s until a line's first error, so a line that never fails holds no memory for it; at most 500 lines × 200 notes × about 400 bytes.
+every line in every process (`api/src/timings.rs`, `voice/src/timings.rs`) keeps its last 100 errors and, apart, its last 100 4xx answers, so a flood of 404s cannot push the 5xx out. each is `at` (ms), `code`, `msg` and `ms` (how long it took). nothing happens on a success: the note is made only when the outcome is not ok, so the success path is the atomics it always was. the two rings are empty `VecDeque`s until a line's first error, so a line that never fails holds no memory for it; at most 500 lines × 200 notes × about 400 bytes.
 
 | where | code | msg |
 |---|---|---|
