@@ -9,7 +9,7 @@ const PORT = 3012;
 const MON = `http://127.0.0.1:${PORT}`;
 const PROJECT = 'monitor-test';
 const CONTAINER = 'monitor-test';
-const STACK_NETWORK = 'stream_default';
+const STACK_NETWORK = 'nodentity_default';
 const ENV = {
   ...process.env,
   STATS_TARGETS: 'local=https://frontend,dead=https://127.0.0.1:9',
@@ -64,7 +64,7 @@ async function stateWhen(api, ready, what, ms = 40000) {
   }
   let log = '';
   try { log = compose('logs --no-log-prefix --tail 15 monitor'); } catch {}
-  const hint = /postgres not ready/.test(log) ? '\n      the stream-api image here predates the monitor (it tried to be the api). ./scripts/deploy.sh api builds the current one' : '';
+  const hint = /postgres not ready/.test(log) ? '\n      the nodentity-api image here predates the monitor (it tried to be the api). ./scripts/deploy.sh api builds the current one' : '';
   throw new Error(`${what} did not happen in ${ms / 1000}s. last state: ${last ? JSON.stringify(last.targets.map((t) => [t.name, t.status, t.reason])) : 'no answer'}${hint}\n      monitor log:\n      ${log.trim().split('\n').join('\n      ')}`);
 }
 
@@ -83,12 +83,12 @@ async function stateWhen(api, ready, what, ms = 40000) {
   };
   const signedPage = async (browser) => (await signedIn(browser, MON)).newPage();
 
-  await step('the monitor starts from the stream-api image already here, on the stack network', async () => {
+  await step('the monitor starts from the nodentity-api image already here, on the stack network', async () => {
     try { compose('down -v --remove-orphans'); } catch {}
     try {
       compose('up --no-build --no-start');
     } catch (e) {
-      throw new Error(`docker compose up: ${String(e.stderr || e.message).trim().split('\n').pop()} (no stream-api image? ./scripts/deploy.sh builds it)`);
+      throw new Error(`docker compose up: ${String(e.stderr || e.message).trim().split('\n').pop()} (no nodentity-api image? ./scripts/deploy.sh builds it)`);
     }
     cleanup = true;
     try {

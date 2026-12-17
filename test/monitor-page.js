@@ -851,13 +851,13 @@ function archFleet(j) {
   const at = j.now || new Date().toISOString();
   const node = (machine, name, tag, extra = {}) => ({
     id: `${machine}/${name}`, name, machine, service: name.replace(/-\d$/, ''), project: 'stream', image: `ghcr.io/x/stream-${name}:30302f9`, state: 'running', health: 'healthy',
-    tier: 2, networks: ['stream_default'], ports: [], cpu_pct: 3, mem_bytes: 2 ** 27, rx_bps: 1e4, tx_bps: 1e4, restarts: 0, up_since: at, outside: false,
+    tier: 2, networks: ['nodentity_default'], ports: [], cpu_pct: 3, mem_bytes: 2 ** 27, rx_bps: 1e4, tx_bps: 1e4, restarts: 0, up_since: at, outside: false,
     tag, revision: '30302f9d3342e0a4c2bfe132a16473e9e2fb7346', release: 'v750', at, ...extra,
   });
   const names = [['caddy', 'edge'], ['api', 'app'], ['chat', 'app'], ['events', 'app'], ['home', 'app'], ['pages', 'edge'], ['video', 'media'], ['voice', 'media'], ['database', 'data'], ['redis', 'data'], ['fleet', 'ops'], ['agent', 'ops']];
   j.nodes = ms.flatMap((m, i) => names.slice(0, i ? 7 : names.length).map(([n, t]) => node(m, n, t)));
   j.edges = [{ from: `${ms[0]}/caddy`, to: `${ms[0]}/api`, what: 'http', dir: 'inter', shared: true }];
-  j.networks = [{ name: 'stream_default', members: j.nodes.map((n) => n.id) }];
+  j.networks = [{ name: 'nodentity_default', members: j.nodes.map((n) => n.id) }];
   j.fleet = { controller: `${ms[0]}/fleet`, machine: ms[0], managed: ms, watched: [] };
   for (const m of j.machines) m.containers = j.nodes.filter((n) => n.machine === m.name).length;
 }

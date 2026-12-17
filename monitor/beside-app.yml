@@ -1,6 +1,6 @@
 services:
   monitor:
-    image: ${IMAGES:-}stream-api:${TAG:-latest}
+    image: ${IMAGES:-}nodentity-api:${TAG:-latest}
     environment:
       TARGETS: ${STATS_TARGETS:-${ENV_NAME:-local}=https://frontend}
     networks:
@@ -10,5 +10,5 @@ services:
 
 networks:
   app:
-    name: stream_stats
+    name: nodentity_stats
     external: true

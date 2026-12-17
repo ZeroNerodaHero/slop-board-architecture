@@ -13,7 +13,6 @@ RUN mkdir -p voice/src api/src \
  && echo 'fn main() {}' > api/src/main.rs \
  && cargo build --release --locked -p api
 
-COPY api/schema.sql api/schema.sql
 COPY api/migrations api/migrations
 COPY api/src api/src
 RUN touch api/src/main.rs \

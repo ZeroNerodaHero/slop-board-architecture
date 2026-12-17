@@ -1,4 +1,4 @@
-name: stream
+name: nodentity
 
 x-logging: &default-logging
   driver: json-file
@@ -24,7 +24,7 @@ services:
           exit 0
         fi
         openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
-          -days 825 -subj "/CN=stream $$PUBLIC_IP" \
+          -days 825 -subj "/CN=nodentity $$PUBLIC_IP" \
           -addext "subjectAltName=IP:$$PUBLIC_IP,IP:127.0.0.1,DNS:localhost" \
           -addext "extendedKeyUsage=serverAuth" \
           -keyout key.pem -out cert.pem 2>/dev/null
@@ -39,7 +39,7 @@ services:
       context: ./frontend
       args:
         BUILD: ${BUILD:-dev}
-    image: ${IMAGES:-}stream-pages:${TAG:-latest}
+    image: ${IMAGES:-}nodentity-pages:${TAG:-latest}
     container_name: pages
     restart: "no"
     volumes:
@@ -52,7 +52,6 @@ services:
     logging: *default-logging
     environment:
       PUBLIC_IP: ${PUBLIC_IP:-127.0.0.1}
-      RELAY_UPSTREAM: ${RELAY_UPSTREAM:-relay:8889}
       CSP_HEADER: ${CSP_HEADER:-Content-Security-Policy}
     ports:
       - "80:80"
@@ -73,8 +72,6 @@ services:
         condition: service_completed_successfully
       api:
         condition: service_started
-      video:
-        condition: service_started
 
   api:
     build:
@@ -83,7 +80,7 @@ services:
       args:
         CARGO_BUILD_JOBS: ${CARGO_BUILD_JOBS:-1}
         BUILD: ${BUILD:-dev}
-    image: ${IMAGES:-}stream-api:${TAG:-latest}
+    image: ${IMAGES:-}nodentity-api:${TAG:-latest}
     container_name: api
     restart: unless-stopped
     stop_grace_period: 40s
@@ -91,13 +88,10 @@ services:
     environment:
       MACHINE_NAME: ${MACHINE_NAME:-${ENV_NAME:-hub}}
       RATE_LIMITS: ${RATE_LIMITS:-}
-      DATABASE_URL: postgres://stream:${POSTGRES_PASSWORD:-}@database:5432/stream
-      DEBUG_DATABASE_URL: postgres://stream:${POSTGRES_PASSWORD:-}@database:5432/debug
+      DATABASE_URL: postgres://nodentity:${POSTGRES_PASSWORD:-}@database:5432/nodentity
+      DEBUG_DATABASE_URL: postgres://nodentity:${POSTGRES_PASSWORD:-}@database:5432/debug
       REDIS_URL: redis://redis:6379/0
-      VIDEO_URL: http://video:7880
       PORT: "4000"
-      DUMMY_PASSWORD: ${DUMMY_PASSWORD:-}
-      HIDE_TEST_STREAMERS: ${HIDE_TEST_STREAMERS:-}
       ENV_NAME: ${ENV_NAME:-}
       ADMIN_NAMES: ${ADMIN_NAMES:-}
       ADMIN_SITE_URL: ${ADMIN_SITE_URL:-}
@@ -111,21 +105,18 @@ services:
       TWITCH_CLIENT_SECRET: ${TWITCH_CLIENT_SECRET:-}
       KICK_CLIENT_ID: ${KICK_CLIENT_ID:-}
       KICK_CLIENT_SECRET: ${KICK_CLIENT_SECRET:-}
-      STREAM_KEY_ENC: ${STREAM_KEY_ENC:-}
-      YOUTUBE_ENABLED: ${YOUTUBE_ENABLED:-}
-      RELAY_URL: ${RELAY_URL:-}
-      RELAY_SECRET: ${RELAY_SECRET:-}
-      RESTREAM_DIRECT: ${RESTREAM_DIRECT:-}
       TURNSTILE_ENABLED: ${TURNSTILE_ENABLED:-false}
       TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY:-}
       TURNSTILE_SECRET: ${TURNSTILE_SECRET:-}
       CF_PURGE_TOKEN: ${CF_PURGE_TOKEN:-}
       CF_ZONE_ID: ${CF_ZONE_ID:-}
       GROUPS_PER_OWNER: ${GROUPS_PER_OWNER:-}
+      BOARD_ANON_KEY: ${BOARD_ANON_KEY:-}
+      BOARD_POSTER_KEY: ${BOARD_POSTER_KEY:-}
       VOICE_SECRET: ${VOICE_SECRET:-}
       VOICE_URL: http://voice:7881
       S3_ENDPOINT: ${S3_ENDPOINT:-off}
-      S3_BUCKET: ${S3_BUCKET:-stream}
+      S3_BUCKET: ${S3_BUCKET:-nodentity}
       S3_REGION: ${S3_REGION:-us-east-1}
       S3_ACCESS_KEY: ${S3_ACCESS_KEY:-}
       S3_SECRET_KEY: ${S3_SECRET_KEY:-}
@@ -159,7 +150,7 @@ services:
         condition: service_healthy
 
   chat:
-    image: ${IMAGES:-}stream-api:${TAG:-latest}
+    image: ${IMAGES:-}nodentity-api:${TAG:-latest}
     container_name: chat
     restart: unless-stopped
     stop_grace_period: 40s
@@ -168,12 +159,11 @@ services:
     environment:
       MACHINE_NAME: ${MACHINE_NAME:-${ENV_NAME:-hub}}
       RATE_LIMITS: ${RATE_LIMITS:-}
-      DATABASE_URL: postgres://stream:${POSTGRES_PASSWORD:-}@database:5432/stream
+      DATABASE_URL: postgres://nodentity:${POSTGRES_PASSWORD:-}@database:5432/nodentity
       REDIS_URL: redis://redis:6379/0
       PORT: "4100"
       CHAT_PERSIST: ${CHAT_PERSIST:-}
       ADMIN_NAMES: ${ADMIN_NAMES:-}
-      HIDE_TEST_STREAMERS: ${HIDE_TEST_STREAMERS:-}
       PROXYCHECK_KEY: ${PROXYCHECK_KEY:-}
       DRAIN_GRACE: ${DRAIN_GRACE:-}
       RUST_LOG: info
@@ -194,7 +184,7 @@ services:
         hard: 65536
 
   events:
-    image: ${IMAGES:-}stream-api:${TAG:-latest}
+    image: ${IMAGES:-}nodentity-api:${TAG:-latest}
     container_name: events
     restart: unless-stopped
     stop_grace_period: 40s
@@ -203,7 +193,7 @@ services:
     environment:
       MACHINE_NAME: ${MACHINE_NAME:-${ENV_NAME:-hub}}
       RATE_LIMITS: ${RATE_LIMITS:-}
-      DATABASE_URL: postgres://stream:${POSTGRES_PASSWORD:-}@database:5432/stream
+      DATABASE_URL: postgres://nodentity:${POSTGRES_PASSWORD:-}@database:5432/nodentity
       REDIS_URL: redis://redis:6379/0
       PORT: "4100"
       ADMIN_NAMES: ${ADMIN_NAMES:-}
@@ -225,37 +215,8 @@ services:
         soft: 65536
         hard: 65536
 
-  home:
-    image: ${IMAGES:-}stream-api:${TAG:-latest}
-    container_name: home
-    restart: unless-stopped
-    stop_grace_period: 40s
-    logging: *default-logging
-    command: ["home"]
-    environment:
-      MACHINE_NAME: ${MACHINE_NAME:-${ENV_NAME:-hub}}
-      RATE_LIMITS: ${RATE_LIMITS:-}
-      HIDE_TEST_STREAMERS: ${HIDE_TEST_STREAMERS:-}
-      DATABASE_URL: postgres://stream:${POSTGRES_PASSWORD:-}@database:5432/stream
-      REDIS_URL: redis://redis:6379/0
-      VIDEO_URL: http://video:7880
-      PORT: "4100"
-      DRAIN_GRACE: ${DRAIN_GRACE:-}
-      RUST_LOG: info
-    depends_on:
-      api:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-    healthcheck:
-      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/4100 && printf 'GET /health HTTP/1.0\\r\\n\\r\\n' >&3 && head -n1 <&3 | grep -q ' 200 '"]
-      interval: 15s
-      timeout: 3s
-      start_period: 5s
-      retries: 3
-
   agent:
-    image: ${IMAGES:-}stream-api:${TAG:-latest}
+    image: ${IMAGES:-}nodentity-api:${TAG:-latest}
     container_name: agent
     restart: unless-stopped
     logging: *default-logging
@@ -276,9 +237,9 @@ services:
       DISK_PATH: /disk
       PAGES_DIR: /pages
       DOCKER_SOCKET: /var/run/docker.sock
-      TIMINGS_FROM: api=http://api:9300,chat=http://chat:9300,events=http://events:9300,home=http://home:9300,video=http://video:9300,voice=http://voice:9300,relay=http://relay:9300
-      HEALTH_FROM: "${HEALTH_FROM:-chat=http://chat:4100/health,events=http://events:4100/health,home=http://home:4100/health,video=http://video:7880/health,voice=http://voice:7881/health,relay=http://relay:9300/health}"
-      COUNTS_FROM: "${COUNTS_FROM:-events=http://events:4100/online,chat=http://chat:4100/online,video=http://video:7880/health,voice=http://voice:7881/health}"
+      TIMINGS_FROM: api=http://api:9300,chat=http://chat:9300,events=http://events:9300,voice=http://voice:9300
+      HEALTH_FROM: "${HEALTH_FROM:-chat=http://chat:4100/health,events=http://events:4100/health,voice=http://voice:7881/health}"
+      COUNTS_FROM: "${COUNTS_FROM:-events=http://events:4100/online,chat=http://chat:4100/online,voice=http://voice:7881/health}"
       RUST_LOG: info
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
@@ -298,13 +259,13 @@ services:
     restart: unless-stopped
     logging: *default-logging
     environment:
-      POSTGRES_USER: stream
+      POSTGRES_USER: nodentity
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
-      POSTGRES_DB: stream
+      POSTGRES_DB: nodentity
     volumes:
       - database-data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U stream -d stream"]
+      test: ["CMD-SHELL", "pg_isready -U nodentity -d nodentity"]
       interval: 5s
       timeout: 3s
       retries: 10
@@ -329,9 +290,9 @@ services:
     entrypoint: ["weed"]
     command: ["mini", "-dir=/data"]
     environment:
-      AWS_ACCESS_KEY_ID: stream
-      AWS_SECRET_ACCESS_KEY: stream-s3
-      S3_BUCKET: ${S3_BUCKET:-stream}
+      AWS_ACCESS_KEY_ID: nodentity
+      AWS_SECRET_ACCESS_KEY: nodentity-s3
+      S3_BUCKET: ${S3_BUCKET:-nodentity}
     volumes:
       - s3-data:/data
     healthcheck:
@@ -341,72 +302,18 @@ services:
       retries: 10
       start_period: 5s
 
-  video:
-    build:
-      context: .
-      dockerfile: video/Dockerfile
-      args:
-        CARGO_BUILD_JOBS: ${CARGO_BUILD_JOBS:-1}
-        BUILD: ${BUILD:-dev}
-    image: ${IMAGES:-}stream-video:${TAG:-latest}
-    container_name: video
-    restart: unless-stopped
-    logging: *default-logging
-    pids_limit: 256
-    environment:
-      RATE_LIMITS: ${RATE_LIMITS:-}
-      PUBLIC_IP: ${PUBLIC_IP:-127.0.0.1}
-      WS_PORT: "7880"
-      UDP_PORT: "7882"
-      API_URL: http://api:4000
-      DUMMY_PASSWORD: ${DUMMY_PASSWORD:-}
-      THUMB_EVERY_SECS: "5"
-      RUST_LOG: "warn,video=info,webrtc_ice=error"
-    ports:
-      - "7882:7882/udp"
-
-  dummy:
-    build:
-      context: .
-      dockerfile: video/Dockerfile.dummy
-      args:
-        CARGO_BUILD_JOBS: ${CARGO_BUILD_JOBS:-1}
-        BUILD: ${BUILD:-dev}
-    image: ${IMAGES:-}stream-dummy:${TAG:-latest}
-    container_name: dummy
-    restart: unless-stopped
-    logging: *default-logging
-    pids_limit: 512
-    cpu_shares: 128
-    environment:
-      DUMMY_STREAMS: ${DUMMY_STREAMS:-0}
-      DUMMY_PASSWORD: ${DUMMY_PASSWORD:-}
-      DUMMY_NAMES: ${DUMMY_NAMES:-}
-      DUMMY_CHAT: ${DUMMY_CHAT:-}
-      DUMMY_CHAT_INTERVAL_MS: ${DUMMY_CHAT_INTERVAL_MS:-}
-      DUMMY_TEXT: ${DUMMY_TEXT:-}
-      DUMMY_RESOLUTION: ${DUMMY_RESOLUTION:-}
-      DUMMY_GROUP: ${DUMMY_GROUP:-}
-      DUMMY_FPS: ${DUMMY_FPS:-}
-      VIDEO_WS_URL: ws://video:7880/ws
-      API_URL: http://api:4000
-      CHAT_WS_URL: ws://chat:4100
-      RUST_LOG: "warn,video=info"
-    depends_on:
-      video:
-        condition: service_started
-      api:
-        condition: service_started
-      chat:
-        condition: service_started
-
   voice:
-    image: ${IMAGES:-}stream-video:${TAG:-latest}
+    build:
+      context: .
+      dockerfile: voice/Dockerfile
+      args:
+        CARGO_BUILD_JOBS: ${CARGO_BUILD_JOBS:-1}
+        BUILD: ${BUILD:-dev}
+    image: ${IMAGES:-}nodentity-voice:${TAG:-latest}
     container_name: voice
     profiles: ["voice"]
     restart: unless-stopped
     logging: *default-logging
-    command: ["voice"]
     pids_limit: 256
     environment:
       RATE_LIMITS: ${RATE_LIMITS:-}
@@ -415,45 +322,9 @@ services:
       VOICE_UDP_PORT: "7883"
       API_URL: http://api:4000
       VOICE_SECRET: ${VOICE_SECRET:-}
-      RUST_LOG: "warn,video=info,webrtc_ice=error"
-    healthcheck:
-      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/7881 && printf 'GET /health HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q ' 200 ' <&3"]
-      interval: 15s
-      timeout: 3s
-      start_period: 5s
-      retries: 3
+      RUST_LOG: "warn,voice=info,webrtc_ice=error"
     ports:
       - "7883:7883/udp"
-
-  relay:
-    build:
-      context: .
-      dockerfile: relay/Dockerfile
-      args:
-        CARGO_BUILD_JOBS: ${CARGO_BUILD_JOBS:-1}
-        BUILD: ${BUILD:-dev}
-    image: ${IMAGES:-}stream-relay:${TAG:-latest}
-    container_name: relay
-    profiles: ["relay"]
-    restart: unless-stopped
-    logging: *default-logging
-    pids_limit: 256
-    environment:
-      API_URL: ${RELAY_API_URL:-http://api:4000}
-      RELAY_SECRET: ${RELAY_SECRET:-}
-      PUBLIC_IP: ${RELAY_PUBLIC_IP:-${PUBLIC_IP:-}}
-      ALLOW_ORIGIN: ${PUBLIC_URL:-*}
-      WHIP_PORT: "8889"
-      WEBRTC_UDP_PORT: "8189"
-      RUST_LOG: info
-    healthcheck:
-      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/9300 && printf 'GET /health HTTP/1.0\\r\\n\\r\\n' >&3 && head -n1 <&3 | grep -q ' 200 '"]
-      interval: 15s
-      timeout: 3s
-      start_period: 10s
-      retries: 3
-    ports:
-      - "8189:8189/udp"
 
 networks:
   default:
