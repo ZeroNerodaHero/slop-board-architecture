@@ -20,12 +20,6 @@ services:
   events:
     profiles: ["core"]
 
-  home:
-    profiles: ["core"]
-
-  dummy:
-    profiles: ["core"]
-
   frontend:
     volumes: !override
       - ./frontend/Caddyfile.edge:/etc/caddy/Caddyfile:ro
@@ -63,7 +57,7 @@ services:
 
   fleet:
     environment:
-      DATABASE_URL: postgres://stream:${POSTGRES_PASSWORD:-}@${CORE_IP:?set CORE_IP to the data node's tunnel address}:5432/stream
+      DATABASE_URL: postgres://nodentity:${POSTGRES_PASSWORD:-}@${CORE_IP:?set CORE_IP to the data node's tunnel address}:5432/nodentity
       REDIS_URL: redis://${CORE_IP:?}:6379/0
       MAINT_FLAG: /maint/down
       FLEET_SCALE_REALTIME: "1"
@@ -71,29 +65,20 @@ services:
       - maint:/maint
     depends_on: !reset {}
 
-  video:
-    environment:
-      API_URL: http://frontend:8081
-
   voice:
     ports:
       - "${HUB_WG_IP:?}:7881:7881"
     environment:
       API_URL: http://frontend:8081
 
-  relay:
-    environment:
-      API_URL: http://${CORE_IP:?}:4000
-      WEBRTC_IPS_FROM_INTERFACES: "false"
-
   agent:
     environment:
-      TIMINGS_FROM: video=http://video:9300,voice=http://voice:9300,relay=http://relay:9300
-      HEALTH_FROM: video=http://video:7880/health,voice=http://voice:7881/health,relay=http://relay:9300/health
-      COUNTS_FROM: video=http://video:7880/health,voice=http://voice:7881/health
+      TIMINGS_FROM: voice=http://voice:9300
+      HEALTH_FROM: voice=http://voice:7881/health
+      COUNTS_FROM: voice=http://voice:7881/health
 
   slot-gate:
-    image: ${IMAGES:-}stream-api:${TAG:-latest}
+    image: ${IMAGES:-}nodentity-api:${TAG:-latest}
     container_name: slot-gate
     restart: unless-stopped
     read_only: true

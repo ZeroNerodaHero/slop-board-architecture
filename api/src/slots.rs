@@ -77,7 +77,6 @@ pub(crate) struct Plan {
     pub(crate) slot: String,
     pub(crate) version: String,
     pub(crate) services: Vec<String>,
-    pub(crate) voice: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -244,7 +243,7 @@ pub(crate) fn decide(who: Option<Who<'_>>, ask: Ask<'_>, flags: &BTreeMap<String
             if !version_ok(version) {
                 return Err(Deny::Version);
             }
-            Ok(Plan { op: "slot", slot: slot.to_owned(), version: version.to_owned(), services: vec!["frontend".into(), "backend".into()], voice: false })
+            Ok(Plan { op: "slot", slot: slot.to_owned(), version: version.to_owned(), services: vec!["frontend".into(), "backend".into()] })
         }
         Ask::Main { version, services } => {
             let Who::Token = who else { return Err(Deny::Promote) };
@@ -265,7 +264,7 @@ pub(crate) fn decide(who: Option<Who<'_>>, ask: Ask<'_>, flags: &BTreeMap<String
                 }
                 out.push(name.clone());
             }
-            Ok(Plan { op: "main", slot: "main".into(), version: version.to_owned(), services: out, voice: false })
+            Ok(Plan { op: "main", slot: "main".into(), version: version.to_owned(), services: out })
         }
         Ask::Promote { version, voice } => {
             let Who::Owner(_) = who else { return Err(Deny::Promote) };
@@ -287,7 +286,7 @@ pub(crate) fn decide(who: Option<Who<'_>>, ask: Ask<'_>, flags: &BTreeMap<String
             if services.is_empty() {
                 return Err(Deny::Empty);
             }
-            Ok(Plan { op: "promote", slot: "main".into(), version: version.to_owned(), services, voice })
+            Ok(Plan { op: "promote", slot: "main".into(), version: version.to_owned(), services })
         }
         Ask::Flags { changes } => {
             let Who::Owner(_) = who else { return Err(Deny::Promote) };
@@ -301,7 +300,7 @@ pub(crate) fn decide(who: Option<Who<'_>>, ask: Ask<'_>, flags: &BTreeMap<String
                 }
                 services.push((*name).to_owned());
             }
-            Ok(Plan { op: "flags", slot: "main".into(), version: String::new(), services, voice: false })
+            Ok(Plan { op: "flags", slot: "main".into(), version: String::new(), services })
         }
     }
 }
@@ -309,11 +308,10 @@ pub(crate) fn decide(who: Option<Who<'_>>, ask: Ask<'_>, flags: &BTreeMap<String
 pub(crate) fn validate_exec(plan: &Plan) -> bool {
     matches!(plan.op, "slot" | "main" | "promote")
         && (plan.op == "slot" && PREVIEW.contains(&plan.slot.as_str()) || plan.op != "slot" && plan.slot == "main")
-        && (plan.op == "flags" || version_ok(&plan.version))
+        && version_ok(&plan.version)
         && !plan.services.is_empty()
         && plan.services.iter().all(|s| s == "frontend" || s == "backend" || known_service(s))
         && plan.services.iter().all(|s| s.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-'))
-        && ((plan.voice && plan.services.iter().any(|s| s == "voice")) || !plan.voice)
 }
 
 pub(crate) fn slot_cookie(token: Option<&str>) -> String {
@@ -526,12 +524,11 @@ mod tests {
         assert!(plan.services.contains(&"api".into()));
         assert!(plan.services.contains(&"cache".into()));
         assert!(plan.services.contains(&"fleet".into()));
-        assert!(plan.services.contains(&"agent".into()));
         assert!(!plan.services.iter().any(|s| s == "voice" || s == "stats" || s == "blog" || s == "admin-web"));
         assert!(validate_exec(&plan));
         let ticked = decide(Some(Who::Owner("gh:billy")), Ask::Promote { version: "v9", voice: true }, &f).unwrap();
         assert!(ticked.services.contains(&"voice".into()));
-        assert!(ticked.voice);
+        assert!(validate_exec(&ticked));
         let mut on = f.clone();
         on.get_mut("voice").unwrap().promote = true;
         let still = decide(Some(Who::Owner("gh:billy")), Ask::Promote { version: "v9", voice: false }, &on).unwrap();
@@ -552,7 +549,7 @@ mod tests {
 
     #[test]
     fn a_plan_with_a_metacharacter_cannot_be_executed() {
-        let mut plan = Plan { op: "slot", slot: "beta".into(), version: "v12".into(), services: vec!["frontend".into(), "backend".into()], voice: false };
+        let mut plan = Plan { op: "slot", slot: "beta".into(), version: "v12".into(), services: vec!["frontend".into(), "backend".into()] };
         assert!(validate_exec(&plan));
         plan.version = "v12;rm -rf /".into();
         assert!(!validate_exec(&plan));
@@ -563,9 +560,7 @@ mod tests {
         plan.services = vec!["api;id".into()];
         assert!(!validate_exec(&plan));
         plan.op = "promote";
-        plan.slot = "main".into();
         plan.services = vec!["frontend".into()];
-        plan.voice = true;
         assert!(!validate_exec(&plan));
     }
 
@@ -606,8 +601,8 @@ mod tests {
     fn redis_keys_gain_the_slot_prefix_once() {
         let p = b"slot:beta:";
         let mut get = redis::cmd("GET");
-        get.arg("live:a");
-        assert_eq!(args_of(&super::rewrite_cmd(&get, p).unwrap())[1], b"slot:beta:live:a".to_vec());
+        get.arg("chat:a");
+        assert_eq!(args_of(&super::rewrite_cmd(&get, p).unwrap())[1], b"slot:beta:chat:a".to_vec());
         let mut eval = redis::cmd("EVAL");
         eval.arg("return 1").arg(1).arg("lock:1").arg("tok");
         let ev = args_of(&super::rewrite_cmd(&eval, p).unwrap());
@@ -624,8 +619,8 @@ mod tests {
         let ping = redis::cmd("PING");
         assert_eq!(args_of(&super::rewrite_cmd(&ping, p).unwrap()), vec![b"PING".to_vec()]);
         let mut already = redis::cmd("GET");
-        already.arg("slot:beta:live:a");
-        assert_eq!(args_of(&super::rewrite_cmd(&already, p).unwrap())[1], b"slot:beta:live:a".to_vec());
+        already.arg("slot:beta:chat:a");
+        assert_eq!(args_of(&super::rewrite_cmd(&already, p).unwrap())[1], b"slot:beta:chat:a".to_vec());
         let mut del = redis::cmd("DEL");
         del.arg("a").arg("b");
         let d = args_of(&super::rewrite_cmd(&del, p).unwrap());

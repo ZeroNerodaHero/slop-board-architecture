@@ -26,7 +26,7 @@ fi
 services=()
 for s in "$@"; do
   case "$s" in
-    frontend|backend|api|chat|events|home|cache|fleet|relay|agent|video|voice|dummy|admin-web|admin-api|blog|stats) services+=("$s") ;;
+    frontend|backend|api|chat|events|cache|fleet|agent|voice|admin-web|admin-api|blog|stats) services+=("$s") ;;
     *) echo "bad service" >&2; exit 2 ;;
   esac
 done
@@ -80,9 +80,8 @@ add() {
 
 for s in "${services[@]}"; do
   case "$s" in
-    frontend|video|voice|relay|stats) add "$s" ;;
-    api|chat|events|home|agent|fleet) add api; node+=("$s") ;;
-    dummy) add dummy ;;
+    frontend|voice|stats) add "$s" ;;
+    api|chat|events|agent|fleet) add api; node+=("$s") ;;
     cache) cache=1 ;;
     admin-web|admin-api) admin=1 ;;
     blog) blog=1 ;;
@@ -107,7 +106,7 @@ roll=()
 rseen=" "
 for s in "${node[@]}"; do
   case "$s" in
-    api|chat|events|home)
+    api|chat|events)
       case "$rseen" in
         *" $s "*) ;;
         *) rseen="$rseen$s "; roll+=("$s") ;;

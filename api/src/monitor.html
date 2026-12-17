@@ -2060,7 +2060,7 @@
       const name = el('td');
       name.append(el('span', null, c.name));
       if (c.service && c.service !== c.name) name.append(el('span', 'dim', ` ${c.service}`));
-      if (c.project && c.project !== 'stream') name.append(el('span', 'dim', ` (${c.project})`));
+      if (c.project && c.project !== 'nodentity') name.append(el('span', 'dim', ` (${c.project})`));
       name.title = c.image || '';
       const st = el('td', 'hcell');
       const dots = el('span', 'hdots');

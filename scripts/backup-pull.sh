@@ -11,7 +11,7 @@ die() { printf 'backup-pull: %s\n' "$*" >&2; exit 1; }
 case "${1:-}" in
   -h|--help)
     cat <<USAGE
-pull a backup of the data node (database, debug database, s3 bucket) onto this machine. docs/edge.md
+pull a backup of the data node (database, debug and blog databases, s3 bucket) onto this machine. docs/edge.md
 
   ./scripts/backup-pull.sh          one backup into $DIR/<date>, keeps $KEEP_DAYS days
   SLOP_BACKUP_HOST=thinkpad         ssh host of the data node (its user runs sudo docker without a password)
@@ -29,10 +29,13 @@ rm -rf "$part"
 mkdir -m 0700 "$part"
 trap 'rm -rf "$part"' EXIT
 
-"${SSH[@]}" 'sudo docker exec database pg_dump -U stream -Fc stream' > "$part/stream.dump" || die "pg_dump stream failed"
-[ "$(head -c 5 "$part/stream.dump")" = PGDMP ] || die "stream.dump is not a postgres dump"
-if "${SSH[@]}" 'sudo docker exec database psql -U stream -d stream -tAc "SELECT 1 FROM pg_database WHERE datname = '"'"'debug'"'"'"' | grep -q 1; then
-  "${SSH[@]}" 'sudo docker exec database pg_dump -U stream -Fc debug' > "$part/debug.dump" || die "pg_dump debug failed"
+"${SSH[@]}" 'sudo docker exec database pg_dump -U nodentity -Fc nodentity' > "$part/nodentity.dump" || die "pg_dump nodentity failed"
+[ "$(head -c 5 "$part/nodentity.dump")" = PGDMP ] || die "nodentity.dump is not a postgres dump"
+if "${SSH[@]}" 'sudo docker exec database psql -U nodentity -d nodentity -tAc "SELECT 1 FROM pg_database WHERE datname = '"'"'debug'"'"'"' | grep -q 1; then
+  "${SSH[@]}" 'sudo docker exec database pg_dump -U nodentity -Fc debug' > "$part/debug.dump" || die "pg_dump debug failed"
+fi
+if "${SSH[@]}" 'sudo docker exec database psql -U nodentity -d nodentity -tAc "SELECT 1 FROM pg_database WHERE datname = '"'"'blog'"'"'"' | grep -q 1; then
+  "${SSH[@]}" 'sudo docker exec database pg_dump -U nodentity -Fc blog' > "$part/blog.dump" || die "pg_dump blog failed"
 fi
 "${SSH[@]}" 'sudo docker exec s3 tar -C /data -cf - .' | gzip -1 > "$part/s3.tar.gz" || die "copying the s3 data failed"
 gzip -t "$part/s3.tar.gz" || die "s3.tar.gz is broken"

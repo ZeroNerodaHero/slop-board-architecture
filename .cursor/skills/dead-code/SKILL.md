@@ -33,7 +33,7 @@ These are live even when nothing in Rust or TypeScript calls them. Report them a
 - **Tests.** `#[cfg(test)]` modules and `test/*.js`. Production code used only from there is live.
 - **Scripts you run.** `scripts/deploy.sh`, `scripts/ship.sh`, `scripts/test.sh`, `scripts/seed.sh`, `scripts/manage.sh`, and `manage.py` (the screen behind manage). `frontend/publish-pages.sh` runs inside the pages image, not from a shell. Dockerfiles and compose files too. A person runs these. No in-repo caller does not make them dead.
 - **Plan docs.** `docs/README.md` says which docs are "a plan, not a build". A plan is not stale. Do not delete it.
-- **Tool directives.** Shebangs, lint and compiler directives (`#[allow(...)]`, `// @ts-expect-error`, `/// <reference ... />`) and the `--help` header blocks at the top of `scripts/ship.sh`, `test.sh`, `seed.sh`, `models.sh` and `manage.sh` (their `-h` prints that block with `awk`) are not dead and are not stray comments.
+- **Tool directives.** Shebangs, lint and compiler directives (`#[allow(...)]`, `// @ts-expect-error`, `/// <reference ... />`) and the `--help` header blocks at the top of `scripts/ship.sh`, `test.sh`, `seed.sh` and `manage.sh` (their `-h` prints that block with `awk`) are not dead and are not stray comments.
 
 ## Search
 

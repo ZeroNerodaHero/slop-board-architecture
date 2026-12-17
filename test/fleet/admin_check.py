@@ -20,7 +20,7 @@ SECRET = os.environ["TOTP_SECRET"]
 OPS = os.environ["OPS_TOKEN"]
 TARGETS = os.environ["TARGETS_TOKEN"]
 REGISTRY = os.environ["REGISTRY"]
-STREAM = os.environ["CTL_STREAM"]
+APP = os.environ["CTL_APP"]
 PROXY = os.environ["CTL_PROXY"]
 PSQL = os.environ["PSQL"].split()
 PASS = 0
@@ -76,7 +76,7 @@ def login(code=None, password=PASSWORD, name="billy"):
 
 
 async def shell(cookie, csrf):
-    s, t, _ = call("POST", "/fleet/api/exec-ticket", {"machine": "pc1", "container": STREAM}, cookie=cookie, csrf=csrf)
+    s, t, _ = call("POST", "/fleet/api/exec-ticket", {"machine": "pc1", "container": APP}, cookie=cookie, csrf=csrf)
     is_("a shell ticket comes back", s, 200)
     ticket = t["ticket"]
     url = f"ws://{HOST}/fleet/api/exec?ticket={ticket}"
@@ -85,7 +85,7 @@ async def shell(cookie, csrf):
             is_("a shell socket without the fleet origin is refused", "opened", "refused")
     except websockets.exceptions.InvalidStatus as e:
         is_("a shell socket without the fleet origin is refused", e.response.status_code, 403)
-    s, t, _ = call("POST", "/fleet/api/exec-ticket", {"machine": "pc1", "container": STREAM}, cookie=cookie, csrf=csrf)
+    s, t, _ = call("POST", "/fleet/api/exec-ticket", {"machine": "pc1", "container": APP}, cookie=cookie, csrf=csrf)
     ticket = t["ticket"]
     url = f"ws://{HOST}/fleet/api/exec?ticket={ticket}"
     async with websockets.connect(url, additional_headers={"cookie": cookie}, origin=ORIGIN) as ws:
@@ -155,13 +155,13 @@ def main():
     is_("machines are listed", (s, [x["name"] for x in m.get("machines", [])] if isinstance(m, dict) else m), (200, ["pc1"]))
     s, c, _ = call("GET", "/fleet/api/machines/pc1/containers", cookie=cookie)
     names = [x["name"] for x in c.get("containers", [])] if isinstance(c, dict) else c
-    is_("containers come from node-ctl", (s, sorted(names)), (200, sorted([STREAM, PROXY])))
+    is_("containers come from node-ctl", (s, sorted(names)), (200, sorted([APP, PROXY])))
     shells = {x["name"]: x.get("shell") for x in c.get("containers", [])} if isinstance(c, dict) else {}
-    is_("only the app container offers a shell, not the socket proxy", (shells.get(STREAM), shells.get(PROXY)), (True, False))
-    is_("restart without the csrf header is refused", call("POST", f"/fleet/api/machines/pc1/containers/{STREAM}/restart", cookie=cookie)[0], 403)
-    is_("restart from another origin is refused", call("POST", f"/fleet/api/machines/pc1/containers/{STREAM}/restart", cookie=cookie, csrf=csrf, origin="http://evil.example")[0], 403)
-    is_("restart with session, origin and csrf works", call("POST", f"/fleet/api/machines/pc1/containers/{STREAM}/restart", cookie=cookie, csrf=csrf)[0], 200)
-    is_("kill is not a thing", call("POST", f"/fleet/api/machines/pc1/containers/{STREAM}/kill", cookie=cookie, csrf=csrf)[0], 404)
+    is_("only the app container offers a shell, not the socket proxy", (shells.get(APP), shells.get(PROXY)), (True, False))
+    is_("restart without the csrf header is refused", call("POST", f"/fleet/api/machines/pc1/containers/{APP}/restart", cookie=cookie)[0], 403)
+    is_("restart from another origin is refused", call("POST", f"/fleet/api/machines/pc1/containers/{APP}/restart", cookie=cookie, csrf=csrf, origin="http://evil.example")[0], 403)
+    is_("restart with session, origin and csrf works", call("POST", f"/fleet/api/machines/pc1/containers/{APP}/restart", cookie=cookie, csrf=csrf)[0], 200)
+    is_("kill is not a thing", call("POST", f"/fleet/api/machines/pc1/containers/{APP}/kill", cookie=cookie, csrf=csrf)[0], 404)
     is_("an unknown machine is refused", call("GET", "/fleet/api/machines/nope/containers", cookie=cookie)[0], 404)
 
     asyncio.run(shell(cookie, csrf))

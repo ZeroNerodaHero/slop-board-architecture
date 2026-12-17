@@ -7,17 +7,13 @@ import subprocess
 import sys
 import tempfile
 
-REPLICABLE = ("api", "chat", "events", "home")
+REPLICABLE = ("api", "chat", "events")
 MAX = 8
-BLOCK = {"api": 4010, "chat": 4020, "events": 4030, "home": 4040}
-FIRST = {"api": 4000, "chat": 4100, "events": 4101, "home": 4102}
-INNER = {"api": 4000, "chat": 4100, "events": 4100, "home": 4100}
+BLOCK = {"api": 4010, "chat": 4020, "events": 4030}
+FIRST = {"api": 4000, "chat": 4100, "events": 4101}
+INNER = {"api": 4000, "chat": 4100, "events": 4100}
 DROPPED = ("container_name", "ports", "depends_on", "hostname", "build", "profiles", "links", "domainname")
 GENERATED_BY = "scripts/fleet/replicas.py"
-REFUSED = {
-    "relay": "relay runs once per machine: the hub's udp 8189 is forwarded to exactly one node",
-    "dummy": "dummy keeps one instance and its own restart",
-}
 
 
 def port_of(service, i):
@@ -40,8 +36,6 @@ def parse_counts(text):
         name = name.strip()
         if not sep:
             raise ValueError(f"'{part}' isn't service=count, e.g. api=3")
-        if name in REFUSED:
-            raise ValueError(f"{name} can't have replicas: {REFUSED[name]}")
         if name not in REPLICABLE:
             raise ValueError(f"'{name}' can't have replicas: only {', '.join(REPLICABLE)}")
         n = n.strip()
@@ -82,21 +76,6 @@ def env_of(svc):
     return dict(env)
 
 
-def networks_with_alias(svc, alias):
-    nets = svc.get("networks")
-    if isinstance(nets, list):
-        nets = {n: None for n in nets}
-    nets = dict(nets or {})
-    if not nets:
-        nets = {"default": None}
-    target = "default" if "default" in nets else next(iter(nets))
-    conf = dict(nets.get(target) or {})
-    aliases = [a for a in conf.get("aliases") or [] if a != alias]
-    conf["aliases"] = aliases + [alias]
-    nets[target] = conf
-    return nets
-
-
 def stamp(svc, service, i):
     labels = labels_of(svc)
     labels["slop.role"] = service
@@ -115,13 +94,12 @@ def copy_instance(base, service, i, node):
     if node:
         svc["ports"] = [f"${{NODE_IP:?}}:{port_of(service, i)}:{INNER[service]}"]
     svc["labels"], svc["environment"] = stamp(base, service, i)
-    svc["networks"] = networks_with_alias(base, f"{service}-any")
     return svc
 
 
 def first_instance(base, service):
     labels, env = stamp(base, service, 1)
-    return {"labels": labels, "environment": {"INSTANCE": env["INSTANCE"]}, "networks": networks_with_alias(base, f"{service}-any")}
+    return {"labels": labels, "environment": {"INSTANCE": env["INSTANCE"]}}
 
 
 def append_entries(value, entries):
@@ -167,8 +145,6 @@ def generate(services, counts, node):
                 add[key] = append_entries(env.get(key), entries)
         if add:
             out["agent"] = {"environment": add}
-    if node and "relay" in services and "api" in present:
-        out["relay"] = {"environment": {"API_URL": "http://api-any:4000"}}
     return {"x-generated-by": GENERATED_BY, "services": out}
 
 
@@ -199,7 +175,7 @@ def read_counts(path):
 
 
 def build(docker, project, root, files, counts, node, out, env_file=None):
-    wanted = list(REPLICABLE) + ["agent"] + (["relay"] if node else [])
+    wanted = list(REPLICABLE) + ["agent"]
     services = merged(docker, project, root, files, [], env_file)
     services = {k: v for k, v in services.items() if k in wanted}
     doc = generate(services, counts, node)
@@ -208,12 +184,12 @@ def build(docker, project, root, files, counts, node, out, env_file=None):
 
 
 def main():
-    p = argparse.ArgumentParser(description="write the compose services for the extra instances of api, chat, events and home (docs/rolling-deploys.md)")
+    p = argparse.ArgumentParser(description="write the compose services for the extra instances of api, chat and events (docs/rolling-deploys.md)")
     p.add_argument("counts", nargs="*", help="service=count, e.g. api=3 chat=2. a service not named runs 1")
     p.add_argument("-f", "--file", action="append", default=[], help="a compose file, in the order compose takes them")
     p.add_argument("--out", required=True, help="where the generated file goes")
     p.add_argument("--node", action="store_true", help="a fleet node: extra instances publish their ports on ${NODE_IP}")
-    p.add_argument("--project", default="stream")
+    p.add_argument("--project", default="nodentity")
     p.add_argument("--project-directory", default=os.getcwd())
     p.add_argument("--env-file")
     p.add_argument("--docker", default=os.environ.get("SLOP_DOCKER", "docker"))

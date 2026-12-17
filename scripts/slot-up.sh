@@ -30,8 +30,8 @@ fi
 
 image="$(docker inspect -f '{{.Config.Image}}' "$src")"
 case "$image" in
-  *stream-api:*) images="${image%%stream-api:*}" ;;
-  *) echo "the api image name is not stream-api" >&2; exit 1 ;;
+  *nodentity-api:*) images="${image%%nodentity-api:*}" ;;
+  *) echo "the api image name is not nodentity-api" >&2; exit 1 ;;
 esac
 if [ -n "$images" ] && ! printf '%s' "$images" | grep -Eq '^[A-Za-z0-9._:/-]+$'; then
   echo "bad image prefix" >&2
@@ -64,9 +64,12 @@ umask 077
 docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$src" | while IFS= read -r line; do
   name="${line%%=*}"
   case "$name" in
-    ''|*[!A-Za-z0-9_]*|SLOTS_*|ADMIN_GITHUB_*|STATS_*|CF_*|NODE_*|SLOT|SLOT_*|DATABASE_URL|REDIS_URL|PORT) continue ;;
+    ''|*[!A-Za-z0-9_]*|SLOTS_*|ADMIN_GITHUB_*|STATS_*|CF_*|NODE_*|SLOT|SLOT_*|DATABASE_URL|DEBUG_DATABASE_URL|REDIS_URL|PORT) continue ;;
   esac
   printf '%s\n' "$line" >> "$envfile"
+done
+for k in BOARD_ANON_KEY BOARD_POSTER_KEY; do
+  grep -q "^$k=." "$envfile" || { echo "api has no $k" >&2; exit 1; }
 done
 
 dburl="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$src" | sed -n 's/^DATABASE_URL=//p' | head -n 1)"
@@ -83,13 +86,13 @@ if [ "$slot" = beta ]; then
     *\?*) query="?${dburl#*\?}" ;;
   esac
   case "$base" in
-    */stream) base="${base%/stream}/stream_beta" ;;
+    */nodentity) base="${base%/nodentity}/nodentity_beta" ;;
     *) echo "cannot point beta at its own database" >&2; exit 1 ;;
   esac
   dburl="${base}${query}"
-  docker exec -i database psql -U stream -d postgres -v ON_ERROR_STOP=1 <<'SQL'
-SELECT 'CREATE DATABASE stream_beta'
-WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'stream_beta')\gexec
+  docker exec -i database psql -U nodentity -d postgres -v ON_ERROR_STOP=1 <<'SQL'
+SELECT 'CREATE DATABASE nodentity_beta'
+WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'nodentity_beta')\gexec
 SQL
 fi
 

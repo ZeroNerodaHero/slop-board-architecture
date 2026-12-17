@@ -14,7 +14,7 @@ services:
       args:
         CARGO_BUILD_JOBS: ${CARGO_BUILD_JOBS:-1}
         BUILD: ${BUILD:-dev}
-    image: ${MONITOR_IMAGE:-stream-api:latest}
+    image: ${MONITOR_IMAGE:-nodentity-api:latest}
     container_name: ${MONITOR_CONTAINER:-monitor}
     restart: unless-stopped
     logging: *default-logging
@@ -28,7 +28,7 @@ services:
       TARGETS_TOKEN: ${STATS_TARGETS_TOKEN:-}
       STATS_FLEET_NET: ${STATS_FLEET_NET:-}
       STATS_HUB_WG_IP: ${STATS_HUB_WG_IP:-}
-      PROBES: ${STATS_PROBES-relay=https://relay.nodentity.xyz}
+      PROBES: ${STATS_PROBES:-}
       OPS_TOKENS: ${STATS_TOKENS:-${OPS_TOKENS:-}}
       OPS_TOKEN: ${OPS_TOKEN:-}
       API_SOURCE: ${STATS_API_SOURCE:-}

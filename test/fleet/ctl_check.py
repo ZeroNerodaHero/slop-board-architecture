@@ -11,7 +11,7 @@ import websockets
 
 PORT = int(os.environ["CTL_PORT"])
 SECRET = os.environ["CTL_SECRET"].encode()
-STREAM = os.environ["CTL_STREAM"]
+APP = os.environ["CTL_APP"]
 OTHER = os.environ["CTL_OTHER"]
 INSTANCE = os.environ.get("CTL_INSTANCE", "")
 NO_SHELL = os.environ["CTL_NO_SHELL"].split(",")
@@ -57,7 +57,7 @@ def state(name):
     return None
 
 
-async def shell(target=STREAM, what="a stack container"):
+async def shell(target=APP, what="a stack container"):
     path = f"/exec/{target}"
     url = f"ws://127.0.0.1:{PORT}{path}"
     async with websockets.connect(url, additional_headers=headers("GET", path)) as ws:
@@ -74,7 +74,7 @@ async def shell(target=STREAM, what="a stack container"):
         is_(f"a shell runs commands in {what}", b"fleet-42" in seen, True)
         is_(f"resize reaches the terminal in {what}", b"30 100" in seen, True)
         await ws.send(b"exit\n")
-    if target != STREAM:
+    if target != APP:
         return
     try:
         async with websockets.connect(f"ws://127.0.0.1:{PORT}/exec/{OTHER}", additional_headers=headers("GET", f"/exec/{OTHER}")):
@@ -103,29 +103,29 @@ def main():
     first = call("GET", "/containers", h=h)[0]
     is_("a replayed request is refused", (first, call("GET", "/containers", h=h)[0]), (200, 401))
     is_("a signed request from the wrong address is refused", call("GET", "/containers", source="127.0.0.2")[0], 403)
-    sig_for_other_path = headers("POST", f"/containers/{STREAM}/start")
-    is_("a signature for one path does not open another", call("POST", f"/containers/{STREAM}/stop", h=sig_for_other_path)[0], 401)
+    sig_for_other_path = headers("POST", f"/containers/{APP}/start")
+    is_("a signature for one path does not open another", call("POST", f"/containers/{APP}/stop", h=sig_for_other_path)[0], 401)
 
     status, out = call("GET", "/containers")
     names = sorted(c["name"] for c in out["containers"]) if status == 200 else []
-    is_("the list only has stack containers", names, sorted([STREAM] + ([INSTANCE] if INSTANCE else []) + NO_SHELL))
+    is_("the list only has stack containers", names, sorted([APP] + ([INSTANCE] if INSTANCE else []) + NO_SHELL))
     shells = {c["name"]: c.get("shell") for c in out.get("containers", [])} if status == 200 else {}
-    is_("only the app containers offer a shell, an instance with slop.role too", sorted(n for n, ok in shells.items() if ok), sorted([STREAM] + ([INSTANCE] if INSTANCE else [])))
+    is_("only the app containers offer a shell, an instance with slop.role too", sorted(n for n, ok in shells.items() if ok), sorted([APP] + ([INSTANCE] if INSTANCE else [])))
     for name in SOCKET:
         is_(f"stop on {name}, which holds the docker socket, is refused", call("POST", f"/containers/{name}/stop")[0], 403)
 
     is_("stop outside the stack is refused", call("POST", f"/containers/{OTHER}/stop")[0], 403)
-    is_("kill is not a thing", call("POST", f"/containers/{STREAM}/kill")[0], 404)
+    is_("kill is not a thing", call("POST", f"/containers/{APP}/kill")[0], 404)
     is_("create is not a thing", call("POST", "/containers/create")[0], 404)
     is_("a bad id is refused", call("POST", "/containers/a%2F..%2Fx/stop")[0] in (400, 404), True)
     is_("other paths are 404", call("GET", "/images/json")[0], 404)
 
-    is_("stop works", call("POST", f"/containers/{STREAM}/stop")[0], 200)
-    is_("it is stopped", state(STREAM), "exited")
-    is_("start works", call("POST", f"/containers/{STREAM}/start")[0], 200)
-    is_("it is running", state(STREAM), "running")
-    is_("restart works", call("POST", f"/containers/{STREAM}/restart")[0], 200)
-    is_("it is running again", state(STREAM), "running")
+    is_("stop works", call("POST", f"/containers/{APP}/stop")[0], 200)
+    is_("it is stopped", state(APP), "exited")
+    is_("start works", call("POST", f"/containers/{APP}/start")[0], 200)
+    is_("it is running", state(APP), "running")
+    is_("restart works", call("POST", f"/containers/{APP}/restart")[0], 200)
+    is_("it is running again", state(APP), "running")
 
     asyncio.run(shell())
     if INSTANCE:

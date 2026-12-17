@@ -5,10 +5,9 @@ services:
       - "${NODE_IP:?}:4000:4000"
     environment:
       MACHINE_NAME: ${NODE_NAME:?}
-      DATABASE_URL: postgres://stream:${POSTGRES_PASSWORD:-}@${HUB_IP:?}:5432/stream
-      DEBUG_DATABASE_URL: postgres://stream:${POSTGRES_PASSWORD:-}@${HUB_IP:?}:5432/debug
+      DATABASE_URL: postgres://nodentity:${POSTGRES_PASSWORD:-}@${HUB_IP:?}:5432/nodentity
+      DEBUG_DATABASE_URL: postgres://nodentity:${POSTGRES_PASSWORD:-}@${HUB_IP:?}:5432/debug
       REDIS_URL: redis://${HUB_IP:?}:6379/0
-      VIDEO_URL: http://${HUB_IP:?}:7880
       VOICE_URL: http://${HUB_IP:?}:7881
       ENV_NAME: ${NODE_NAME:?}
       OPS_TOKEN: ${NODE_OPS_TOKEN:-}
@@ -26,7 +25,7 @@ services:
       - "${NODE_IP:?}:4100:4100"
     environment:
       MACHINE_NAME: ${NODE_NAME:?}
-      DATABASE_URL: postgres://stream:${POSTGRES_PASSWORD:-}@${HUB_IP:?}:5432/stream
+      DATABASE_URL: postgres://nodentity:${POSTGRES_PASSWORD:-}@${HUB_IP:?}:5432/nodentity
       REDIS_URL: redis://${HUB_IP:?}:6379/0
     depends_on: !reset {}
 
@@ -36,19 +35,8 @@ services:
       - "${NODE_IP:?}:4101:4100"
     environment:
       MACHINE_NAME: ${NODE_NAME:?}
-      DATABASE_URL: postgres://stream:${POSTGRES_PASSWORD:-}@${HUB_IP:?}:5432/stream
+      DATABASE_URL: postgres://nodentity:${POSTGRES_PASSWORD:-}@${HUB_IP:?}:5432/nodentity
       REDIS_URL: redis://${HUB_IP:?}:6379/0
-    depends_on: !reset {}
-
-  home:
-    container_name: home-${NODE_NAME:?}
-    ports: !override
-      - "${NODE_IP:?}:4102:4100"
-    environment:
-      MACHINE_NAME: ${NODE_NAME:?}
-      DATABASE_URL: postgres://stream:${POSTGRES_PASSWORD:-}@${HUB_IP:?}:5432/stream
-      REDIS_URL: redis://${HUB_IP:?}:6379/0
-      VIDEO_URL: http://${HUB_IP:?}:7880
     depends_on: !reset {}
 
   agent:
@@ -64,26 +52,11 @@ services:
       MACHINE_NAME: ${NODE_NAME:?}
       DOCKER_SOCKET: tcp://agent-docker:2375
       OPS_TOKEN: ${NODE_OPS_TOKEN:?}
-      TIMINGS_FROM: api=http://api:9300,chat=http://chat:9300,events=http://events:9300,home=http://home:9300,relay=http://relay:9300
-      HEALTH_FROM: chat=http://chat:4100/health,events=http://events:4100/health,home=http://home:4100/health,relay=http://relay:9300/health
+      TIMINGS_FROM: api=http://api:9300,chat=http://chat:9300,events=http://events:9300
+      HEALTH_FROM: chat=http://chat:4100/health,events=http://events:4100/health
       COUNTS_FROM: events=http://events:4100/online,chat=http://chat:4100/online
       PUSH_URL: http://${HUB_IP:?}:3003/push
       PUSH_PROBE: http://api:4000/api/health
-
-  dummy:
-    container_name: dummy-${NODE_NAME:?}
-    environment:
-      MACHINE_NAME: ${NODE_NAME:?}
-      DUMMY_STREAMS: ${NODE_DUMMY_STREAMS:-0}
-      DUMMY_TEXT: ${NODE_DUMMY_TEXT:-}
-      DUMMY_RESOLUTION: ${NODE_DUMMY_RESOLUTION:-}
-      DUMMY_GROUP: ${NODE_DUMMY_GROUP:-}
-      DUMMY_FPS: ${NODE_DUMMY_FPS:-}
-      DUMMY_NAMES: ""
-      VIDEO_WS_URL: ws://${HUB_IP:?}:7880/ws
-      API_URL: http://api:4000
-      CHAT_WS_URL: ws://chat:4100
-    depends_on: !reset {}
 
   database-replica:
     image: postgres:17-alpine
@@ -112,7 +85,7 @@ services:
     volumes:
       - replica-data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U stream -d stream"]
+      test: ["CMD-SHELL", "pg_isready -U nodentity -d nodentity"]
       interval: 5s
       timeout: 3s
       retries: 20
@@ -180,7 +153,7 @@ services:
         max-file: "3"
 
   node-ctl:
-    image: ${IMAGES:-}stream-api:${TAG:-latest}
+    image: ${IMAGES:-}nodentity-api:${TAG:-latest}
     container_name: node-ctl-${NODE_NAME:?}
     restart: unless-stopped
     command: ["node-ctl"]
@@ -199,7 +172,7 @@ services:
       NODE_SECRET_FILE: /run/node_secret
       HUB_IP: ${HUB_IP:?}
       CTL_CHECK_SOURCE: ${CTL_CHECK_SOURCE:-1}
-      COMPOSE_PROJECT: stream
+      COMPOSE_PROJECT: nodentity
       RUST_LOG: info
     volumes:
       - type: bind
@@ -231,25 +204,9 @@ services:
       - "${NODE_IP:?}:80:80"
       - "${NODE_IP:?}:443:443"
 
-  video:
-    ports: !override
-      - "${NODE_IP:?}:7882:7882/udp"
-
   voice:
     ports: !override
       - "${NODE_IP:?}:7883:7883/udp"
-
-  relay:
-    container_name: relay-${NODE_NAME:?}
-    ports: !override
-      - "${NODE_IP:?}:8889:8889"
-      - "${NODE_IP:?}:9300:9300"
-      - "${RELAY_BIND_IP:?}:8189:8189/udp"
-    profiles: !reset []
-    environment:
-      API_URL: http://api:4000
-      PUBLIC_IP: ${RELAY_PUBLIC_IP:?}
-      WEBRTC_IPS_FROM_INTERFACES: ${RELAY_INTERFACE_IPS:-true}
 
 networks:
   agent-dock:

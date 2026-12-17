@@ -41,7 +41,7 @@ wait_for() {
 }
 FLEET_PID=""
 start_fleet() {
-  sudo env RUST_LOG=warn BUILD=newbuild FLEET_DIR="$D/fleet" DATA_DIR="$D/data" PORT="$PORT" CADDY_ADMIN_SOCKET="$D/caddy/admin.sock" OPS_TOKEN=hubtok FLEET_HUB_PROBE_HOSTS=api=127.0.0.5,relay=127.0.0.5 "$BIN" fleet &
+  sudo env RUST_LOG=warn BUILD=newbuild FLEET_DIR="$D/fleet" DATA_DIR="$D/data" PORT="$PORT" CADDY_ADMIN_SOCKET="$D/caddy/admin.sock" OPS_TOKEN=hubtok FLEET_HUB_PROBE_HOSTS=api=127.0.0.5 "$BIN" fleet &
   FLEET_PID=$!
   PIDS+=("$FLEET_PID")
   for _ in $(seq 1 20); do curl -s -o /dev/null "http://127.0.0.1:$PORT/health" && break; sleep 0.5; done
@@ -54,7 +54,7 @@ stop_fleet() {
 sample_routes() {
   local out="$1" n="$2"
   : > "$out"
-  for _ in $(seq 1 "$n"); do printf '%s | %s\n' "$(upstreams 4000)" "$(upstreams 8889)" >> "$out"; sleep 0.25; done
+  for _ in $(seq 1 "$n"); do upstreams 4000 >> "$out"; sleep 0.25; done
 }
 routes_field() { curl -s -H 'authorization: Bearer hubtok' "http://127.0.0.1:$PORT/routes" | python3 -c "import sys,json; d=json.load(sys.stdin); print($1)"; }
 wait_field() {
@@ -93,18 +93,13 @@ cat > "$D/Caddyfile" <<CADDY
 			stream_close_delay 1h
 		}
 	}
-	handle /whip/* {
-		reverse_proxy relay:8889 {
+	handle /voice {
+		reverse_proxy voice:17881 {
 			stream_close_delay 1h
 		}
 	}
-	handle /ws {
-		reverse_proxy video:17880 {
-			stream_close_delay 1h
-		}
-	}
-	handle /ws-nodelay {
-		reverse_proxy video:17880
+	handle /voice-nodelay {
+		reverse_proxy voice:17881
 	}
 	handle_errors {
 		@api_down {
@@ -120,14 +115,14 @@ cat > "$D/Caddyfile" <<CADDY
 }
 CADDY
 
-python3 "$ROOT/test/fleet/fake_node.py" "$D/down" tok1 127.0.0.1 node-api 4000,4300,8889,9300,4012,4013 &
+python3 "$ROOT/test/fleet/fake_node.py" "$D/down" tok1 127.0.0.1 node-api 4000,4300,4012,4013 &
 NODE_PID=$!
 PIDS+=("$NODE_PID")
 python3 "$ROOT/test/fleet/fake_node.py" "$D/hub-down" - 127.0.0.5 hub-api &
 PIDS+=($!)
-python3 "$ROOT/test/fleet/ws_echo.py" 17880 &
+python3 "$ROOT/test/fleet/ws_echo.py" 17881 &
 PIDS+=($!)
-"${ENGINE[@]}" run -d --name slop-fleet-caddy --network host --add-host api:127.0.0.5 --add-host relay:127.0.0.5 --add-host video:127.0.0.1 -e CADDY_ADMIN=unix//run/caddy-admin/admin.sock \
+"${ENGINE[@]}" run -d --name slop-fleet-caddy --network host --add-host api:127.0.0.5 --add-host voice:127.0.0.1 -e CADDY_ADMIN=unix//run/caddy-admin/admin.sock \
   -v "$D/Caddyfile:/etc/caddy/Caddyfile:ro" -v "$D/caddy:/run/caddy-admin" caddy:2-alpine >/dev/null
 for _ in $(seq 1 20); do sudo test -S "$D/caddy/admin.sock" && break; sleep 0.5; done
 start_fleet
@@ -144,11 +139,6 @@ print(sign.call($PORT, '/node/register', 'pc2', '$S2', {'services': ['api']}, so
 is "a good registration passes, and replaying it is refused" "$(sign /node/register pc1 "$S1" '{"services":["api"]}' replay)" "200 401"
 is "/routes needs the hub token" "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT/routes")" 401
 is "/routes works with it" "$(curl -s -o /dev/null -w '%{http_code}' -H 'authorization: Bearer hubtok' "http://127.0.0.1:$PORT/routes")" 200
-relay_holder() { curl -s -H 'authorization: Bearer hubtok' "http://127.0.0.1:$PORT/routes" | python3 -c 'import sys,json; print(json.load(sys.stdin)["relay_forward"])'; }
-is "/routes says no node holds the relay forward" "$(relay_holder)" None
-printf 'pc1\n' | sudo tee "$D/fleet/relay-forward" >/dev/null
-is "and names the node once slop-fleet-hub relay-forward wrote it" "$(relay_holder)" pc1
-sudo rm -f "$D/fleet/relay-forward"
 
 echo "== routing: a new node waits behind the hub"
 wait_field "after 2 passing checks fleet calls pc1's api healthy" 'd["nodes"][0]["checks"]["api"]["healthy"]' True
@@ -192,7 +182,7 @@ lands "and the node answers" node-api
 echo "== websockets stay open across fleet pushes (A1)"
 "${ENGINE[@]}" exec slop-fleet-caddy caddy list-modules 2>/dev/null | grep selection_policies | sed 's/^/  caddy has /' || true
 rm -f "$D/ws-go"
-python3 "$ROOT/test/fleet/ws_hold.py" "$CADDY_PORT" "$D/ws-go" /ws /ws-nodelay > "$D/ws-out" 2>&1 &
+python3 "$ROOT/test/fleet/ws_hold.py" "$CADDY_PORT" "$D/ws-go" /voice /voice-nodelay > "$D/ws-out" 2>&1 &
 WS=$!
 for _ in $(seq 1 20); do [ -s "$D/ws-out" ] && break; sleep 0.25; done
 is "a socket with stream_close_delay and one without are open through caddy" "$(head -n1 "$D/ws-out")" "alive alive"
@@ -207,51 +197,42 @@ is "after 4 pushes the socket with the delay is still open, and the one without 
 echo "== only a node whose api has its pages gets traffic"
 touch "$D/down-nopages"
 wait_order "an api that says pages false is taken out" "api:4000 least_conn"
-lands "so /watch and the rest stay on the hub" hub-api
+lands "so the pages stay on the hub" hub-api
 rm -f "$D/down-nopages"
 wait_order "pages published again puts it back" "127.0.0.1:4000 least_conn"
 
 echo "== registrations survive a fleet restart (A0)"
 printf '%s' "$S1" > "$D/pc1-secret"
-printf '{"services":["agent","api","relay"]}\n' > "$D/wanted.json"
+printf '{"services":["agent","api"]}\n' > "$D/wanted.json"
 sudo env RUST_LOG=warn NODE_SECRET_FILE="$D/pc1-secret" MACHINE_NAME=pc1 HUB_IP=127.0.0.1 CTL_CHECK_SOURCE=0 PORT=14301 FLEET_URL="http://127.0.0.1:$PORT" WANTED_FILE="$D/wanted.json" DOCKER_HOST=tcp://127.0.0.1:1 "$BIN" node-ctl &
 PIDS+=($!)
-printf 'pc1\n' | sudo tee "$D/fleet/relay-forward" >/dev/null
-is "pc1 registers api and relay" "$(sign /node/register pc1 "$S1" '{"services":["agent","api","relay"]}')" 200
+is "pc1 registers agent and api" "$(sign /node/register pc1 "$S1" '{"services":["agent","api"]}')" 200
 wait_order "pc1's api is routed" "127.0.0.1:4000 least_conn"
-wait_for "the relay route goes to the node holding the forward, and only there" "127.0.0.1:8889" 8889
 is "fleet wrote its state to disk" "$(sudo test -s "$D/data/fleet.json" && echo yes)" yes
 stop_fleet
 sample_routes "$D/samples" 40 &
 SAMPLER=$!
 start_fleet
 wait "$SAMPLER"
-is "every sample across the restart kept pc1's api and relay" "$(sort -u "$D/samples")" "127.0.0.1:4000 | 127.0.0.1:8889"
-is "/routes still has pc1's services" "$(routes_field '" ".join(d["nodes"][0]["services"])')" "agent api relay"
+is "every sample across the restart kept pc1's api" "$(sort -u "$D/samples")" "127.0.0.1:4000"
+is "/routes still has pc1's services" "$(routes_field '" ".join(d["nodes"][0]["services"])')" "agent api"
 is "and says fleet saves its state and has finished a check round" "$(routes_field 'd["saving"], d["ready"]')" "True True"
 
 echo "== a fleet that lost its state is healed by the node (A0)"
 stop_fleet
 sudo rm -f "$D/data/fleet.json"
-sample_routes "$D/samples-lost" 24 &
-SAMPLER=$!
 start_fleet
-wait "$SAMPLER"
-is "the relay route never fell back to the hub's relay:8889, which doesn't exist" "$(cut -d'|' -f2 "$D/samples-lost" | sort -u | tr -d ' ')" "127.0.0.1:8889"
 wait_order "node-ctl sends pc1's registration again and its api is routed" "127.0.0.1:4000 least_conn" 60
-is "/routes has pc1's services again" "$(routes_field '" ".join(d["nodes"][0]["services"])')" "agent api relay"
-sudo rm -f "$D/fleet/relay-forward"
-wait_field "with no forward, fleet sees the hub has no relay of its own" 'd["hub"]["checks"]["relay"]["healthy"]' False
-wait_for "so the relay goes to the best healthy tier, pc1" "127.0.0.1:8889" 8889
+is "/routes has pc1's services again" "$(routes_field '" ".join(d["nodes"][0]["services"])')" "agent api"
 
 echo "== replicas: three api instances on pc1 share the traffic"
-printf '{"services":["agent","api","relay"],"replicas":{"api":3}}\n' > "$D/wanted.json"
-is "pc1 registers 3 api instances" "$(sign /node/register pc1 "$S1" '{"services":["agent","api","relay"],"replicas":{"api":3}}')" 200
-is "a count of 9 is refused" "$(sign /node/register pc1 "$S1" '{"services":["agent","api","relay"],"replicas":{"api":9}}')" 400
-is "and a count for a service it doesn't register" "$(sign /node/register pc1 "$S1" '{"services":["agent","relay"],"replicas":{"api":2}}')" 400
+printf '{"services":["agent","api"],"replicas":{"api":3}}\n' > "$D/wanted.json"
+is "pc1 registers 3 api instances" "$(sign /node/register pc1 "$S1" '{"services":["agent","api"],"replicas":{"api":3}}')" 200
+is "a count of 9 is refused" "$(sign /node/register pc1 "$S1" '{"services":["agent","api"],"replicas":{"api":9}}')" 400
+is "and a count for a service it doesn't register" "$(sign /node/register pc1 "$S1" '{"services":["agent"],"replicas":{"api":2}}')" 400
 wait_order "caddy gets all three instances, least_conn" "127.0.0.1:4000 127.0.0.1:4012 127.0.0.1:4013 least_conn"
 is "60 requests land on all three" "$(spread)" "node-api node-api:4012 node-api:4013"
-is "/routes has a check per instance" "$(routes_field '" ".join(sorted(d["nodes"][0]["checks"]))')" "api api-2 api-3 relay"
+is "/routes has a check per instance" "$(routes_field '" ".join(sorted(d["nodes"][0]["checks"]))')" "api api-2 api-3"
 is "and the count" "$(routes_field 'd["nodes"][0]["replicas"]["api"]')" 3
 touch "$D/down-4013"
 wait_order "one down leaves two" "127.0.0.1:4000 127.0.0.1:4012 least_conn"
@@ -263,12 +244,12 @@ wait_order "all three down: the hub's tier" "api:4000 least_conn"
 lands "and the hub answers" hub-api
 rm -f "$D/down"
 wait_order "all three back" "127.0.0.1:4000 127.0.0.1:4012 127.0.0.1:4013 least_conn"
-printf '{"services":["agent","api","relay"]}\n' > "$D/wanted.json"
-is "an older registration with no replicas means one" "$(sign /node/register pc1 "$S1" '{"services":["agent","api","relay"]}')" 200
+printf '{"services":["agent","api"]}\n' > "$D/wanted.json"
+is "an older registration with no replicas means one" "$(sign /node/register pc1 "$S1" '{"services":["agent","api"]}')" 200
 wait_order "so only the first instance stays" "127.0.0.1:4000 least_conn"
-is "and its other checks are gone" "$(routes_field '" ".join(sorted(d["nodes"][0]["checks"]))')" "api relay"
-printf '{"services":["agent","api","relay"],"replicas":{"api":3}}\n' > "$D/wanted.json"
-sign /node/register pc1 "$S1" '{"services":["agent","api","relay"],"replicas":{"api":3}}' >/dev/null
+is "and its other checks are gone" "$(routes_field '" ".join(sorted(d["nodes"][0]["checks"]))')" "api"
+printf '{"services":["agent","api"],"replicas":{"api":3}}\n' > "$D/wanted.json"
+sign /node/register pc1 "$S1" '{"services":["agent","api"],"replicas":{"api":3}}' >/dev/null
 wait_order "three again" "127.0.0.1:4000 127.0.0.1:4012 127.0.0.1:4013 least_conn"
 
 echo "== rolls: one drain at a time, never the last healthy instance"

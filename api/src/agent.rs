@@ -1302,12 +1302,12 @@ mod tests {
                 { "PrivatePort": 4000, "Type": "tcp" },
                 { "IP": "0.0.0.0", "PrivatePort": 7882, "PublicPort": 7882, "Type": "udp" }
             ],
-            "NetworkSettings": { "Networks": { "stream_stats": { "IPAddress": "172.18.0.4" }, "stream_default": { "IPAddress": "172.19.0.2" } } }
+            "NetworkSettings": { "Networks": { "nodentity_stats": { "IPAddress": "172.18.0.4" }, "nodentity_default": { "IPAddress": "172.19.0.2" } } }
         });
         let ports = parse_ports(&summary);
         let p = |port: u16, proto: &str, published: Option<u16>, loopback: bool| Port { port, proto: proto.into(), published, loopback };
         assert_eq!(ports, vec![p(443, "tcp", Some(443), false), p(3002, "tcp", Some(3002), true), p(4000, "tcp", None, false), p(7882, "udp", Some(7882), false)]);
-        assert_eq!(parse_networks(&summary), vec!["stream_default", "stream_stats"]);
+        assert_eq!(parse_networks(&summary), vec!["nodentity_default", "nodentity_stats"]);
         assert!(!serde_json::to_string(&ports).unwrap().contains("127.0.0.1"));
         assert_eq!(parse_depends_on(Some("redis:service_healthy:false,database:service_healthy:true")), vec!["database", "redis"]);
         assert!(parse_depends_on(None).is_empty());
