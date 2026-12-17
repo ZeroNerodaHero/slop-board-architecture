@@ -13,6 +13,8 @@ The description goes somewhere that stays when the box has text in it:
 - a `<label>` (visible, or `sr-only`) or an `aria-label` names the box for a screen reader. A placeholder is not a label: it goes away on the first key.
 - a hint line under the box (`Field`'s `hint`, or a small `text-xs text-textTertiary` `<p>` tied on with `aria-describedby`) carries a rule the typer needs while typing, like the allowed characters `a-z 0-9 _ -`.
 
+A link box may show a bare example as its one token (`https://twitch.tv/you`, `SOCIAL_EXAMPLE` in `infra/socials.ts`).
+
 ```tsx
 // ❌ BAD — the box's only name is a sentence that vanishes on the first key
 <input id="friends-search" placeholder="find someone or a group" />
