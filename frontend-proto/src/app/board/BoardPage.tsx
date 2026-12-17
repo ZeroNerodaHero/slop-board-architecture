@@ -100,11 +100,11 @@ export function BoardColumn({
     if (!box || !bar || !body) return
     const need = bar.offsetTop + box.clientHeight
     if (body.offsetHeight < need) body.style.minHeight = `${need}px`
-    const back = prev.current.slug === slug && prev.current.open
+    const returning = prev.current.slug === slug && prev.current.open
     prev.current = { slug, open: false }
-    if (back && parked.current[slug] != null) box.scrollTop = parked.current[slug]
-    else if (!back && placed.current !== slug) {
-      box.scrollTop = bar.offsetTop
+    if (placed.current !== slug || returning) {
+      const saved = parked.current[slug]
+      box.scrollTop = returning && saved != null ? saved : bar.offsetTop
       parked.current[slug] = box.scrollTop
       placed.current = slug
     }
