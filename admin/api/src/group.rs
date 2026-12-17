@@ -133,7 +133,7 @@ pub(crate) async fn detail(State(app): State<App>, headers: HeaderMap, Path(name
                 COALESCE((SELECT json_agg(json_build_object('id', r.id, 'name', r.name, 'color', r.color) ORDER BY r.name)
                           FROM role_members rm JOIN roles r ON r.id = rm.role_id
                           WHERE rm.user_id = m.user_id AND r.group_name = m.group_name), '[]'::json) AS roles
-         FROM memberships m JOIN streamers s ON s.id = m.user_id
+         FROM memberships m JOIN users s ON s.id = m.user_id
          WHERE m.group_name = $1
          ORDER BY m.owner DESC, m.joined_at, s.name
          LIMIT $2",
@@ -170,7 +170,7 @@ pub(crate) async fn detail(State(app): State<App>, headers: HeaderMap, Path(name
 
     let emotes: Vec<Value> = sqlx::query(
         "SELECT e.id, e.name, e.created_at, s.name AS by_name
-         FROM group_emotes e LEFT JOIN streamers s ON s.id = e.created_by
+         FROM group_emotes e LEFT JOIN users s ON s.id = e.created_by
          WHERE e.group_name = $1 ORDER BY e.name LIMIT $2",
     )
     .bind(&name)
@@ -247,7 +247,7 @@ mod tests {
     }
 
     #[test]
-    fn stream_ids_and_uids_are_read() {
+    fn line_ids_and_uids_are_read() {
         assert_eq!(line_ms("1796634589128-0"), Some(1796634589128));
         assert_eq!(line_ms("x"), None);
         let f: Vec<String> = ["from", "a", "uid", "u1", "text", "uid"].map(String::from).to_vec();

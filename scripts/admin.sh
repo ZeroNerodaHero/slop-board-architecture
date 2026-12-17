@@ -181,16 +181,15 @@ media_addr() {
 }
 
 deploy() {
-  local ip video voice
+  local ip voice
   ip="$(bind_ip)"
-  video="$(media_addr ADMIN_VIDEO_ADDR video 7880 "$ip")"
   voice="$(media_addr ADMIN_VOICE_ADDR voice 7881 "$ip")"
-  note "site stats from video $video and voice $voice"
+  note "site stats from voice $voice"
   ensure_db_password
   check_login
   ensure_role
   say "building and starting admin (compose project $PROJECT) on $ip:$PORT"
-  ADMIN_BIND="$ip" ADMIN_VIDEO_ADDR="$video" ADMIN_VOICE_ADDR="$voice" ADMIN_TAG="$(git rev-parse --short HEAD)" compose up -d --build --remove-orphans
+  ADMIN_BIND="$ip" ADMIN_VOICE_ADDR="$voice" ADMIN_TAG="$(git rev-parse --short HEAD)" compose up -d --build --remove-orphans
   wait_healthy "$ip"
   ADMIN_BIND="$ip" compose ps
 }

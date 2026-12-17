@@ -58,7 +58,7 @@ pub(crate) async fn set(State(app): State<App>, headers: HeaderMap, Path(id): Pa
         return Err(Refusal(StatusCode::BAD_REQUEST, "cap needed", "cap"));
     };
     let cap = clean(body.cap)?;
-    let Some(row) = sqlx::query("SELECT s.name, s.groups_cap, (SELECT count(*) FROM memberships m WHERE m.user_id = s.id AND m.owner) AS owned FROM streamers s WHERE s.id = $1")
+    let Some(row) = sqlx::query("SELECT s.name, s.groups_cap, (SELECT count(*) FROM memberships m WHERE m.user_id = s.id AND m.owner) AS owned FROM users s WHERE s.id = $1")
         .bind(id)
         .fetch_optional(&app.db)
         .await?
@@ -82,7 +82,7 @@ pub(crate) async fn set(State(app): State<App>, headers: HeaderMap, Path(id): Pa
         return Ok(refused);
     }
     let mut tx = app.rw.begin().await?;
-    let done = sqlx::query("UPDATE streamers SET groups_cap = $2 WHERE id = $1").bind(id).bind(cap).execute(&mut *tx).await?;
+    let done = sqlx::query("UPDATE users SET groups_cap = $2 WHERE id = $1").bind(id).bind(cap).execute(&mut *tx).await?;
     if done.rows_affected() == 0 {
         return Err(no_user());
     }
@@ -150,7 +150,7 @@ mod tests {
     async fn someone(owner: &sqlx::PgPool, owned: usize) -> (uuid::Uuid, String) {
         let id = uuid::Uuid::from_u128(rand::random());
         let name = format!("audit{}", &id.simple().to_string()[..10]);
-        sqlx::query("INSERT INTO streamers (id, name, password_hash) VALUES ($1, $2, 'x')").bind(id).bind(&name).execute(owner).await.unwrap();
+        sqlx::query("INSERT INTO users (id, name, password_hash) VALUES ($1, $2, 'x')").bind(id).bind(&name).execute(owner).await.unwrap();
         for i in 0..owned {
             let group = format!("{name}-{i}");
             sqlx::query("INSERT INTO groups (name, badge, color) VALUES ($1, 'AUD', '#ff8c3a')").bind(&group).execute(owner).await.unwrap();
@@ -169,7 +169,7 @@ mod tests {
     }
 
     async fn cap_of(owner: &sqlx::PgPool, id: uuid::Uuid) -> Option<i32> {
-        sqlx::query_scalar("SELECT groups_cap FROM streamers WHERE id = $1").bind(id).fetch_one(owner).await.unwrap()
+        sqlx::query_scalar("SELECT groups_cap FROM users WHERE id = $1").bind(id).fetch_one(owner).await.unwrap()
     }
 
     fn audit_dir() -> std::path::PathBuf {
