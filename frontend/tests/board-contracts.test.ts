@@ -74,13 +74,15 @@ test('boards: GET /api/boards with totals', async () => {
 })
 
 test('catalogue and archive page by cursor', async () => {
-  const card = { slug: 'linux-fan-k3x9q2', board: 'tech', subject: 'linux fan', bumpedAt: 1, replies: 4, images: 2, archived: false, closed: false, sunk: false, sticky: true, excerpt: 'x', thumb: '/api/chat-images/t' }
+  const card = { slug: 'linux-fan-k3x9q2', board: 'tech', subject: 'linux fan', opNum: 2401, createdAt: 1, bumpedAt: 1, replies: 4, images: 2, views: 9, archived: false, closed: false, sunk: false, sticky: true, excerpt: 'x', thumb: '/api/chat-images/t' }
   serve({ board: BOARD, threads: [card], next: 'abc' })
   const page = await getThreads('tech', null)
   assert.equal(only().url, '/api/boards/tech/threads')
   assert.equal(page.next, 'abc')
   assert.equal(page.board.slug, 'tech')
   assert.equal(page.threads[0]!.thumb, '/api/chat-images/t')
+  assert.equal(page.threads[0]!.opNum, 2401)
+  assert.equal(page.threads[0]!.views, 9)
   serve({ board: BOARD, threads: [], next: null })
   await getThreads('tech', 'a/b=')
   assert.equal(only().url, '/api/boards/tech/threads?cursor=a%2Fb%3D')
@@ -248,7 +250,7 @@ test('hide words take what the api takes', () => {
 })
 
 test('the bulletin ranks threads by replies and keeps image urls as strings', () => {
-  const card = (slug: string, replies: number, thumb: string | null) => ({ slug, board: 'tech', subject: slug, bumpedAt: 1, replies, images: 0, sticky: false, sunk: false, excerpt: 'body', thumb })
+  const card = (slug: string, replies: number, thumb: string | null) => ({ slug, board: 'tech', subject: slug, opNum: replies, createdAt: 1, bumpedAt: 1, replies, images: 0, views: 0, sticky: false, sunk: false, excerpt: 'body', thumb })
   const items = classifiedThreads([{ color: 'hsl(1 55% 62%)', cards: [card('a', 1, null), card('b', 5, '/api/chat-images/b')] }], [])
   assert.deepEqual(
     items.map((item) => item.slug),

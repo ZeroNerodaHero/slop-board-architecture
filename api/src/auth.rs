@@ -238,7 +238,7 @@ pub(crate) async fn whoami(db: &PgPool, headers: &HeaderMap) -> Result<Option<Ac
             UPDATE logins SET last_seen = now()
             WHERE token_hash = $1 AND expires_at > now() AND last_seen < now() - interval '1 hour'
          )
-         SELECT s.id, s.name FROM logins l JOIN users s ON s.id = l.user_id
+         SELECT u.id, u.name FROM logins l JOIN users u ON u.id = l.user_id
          WHERE l.token_hash = $1 AND l.expires_at > now()",
     )
     .bind(token_hash(&token))
@@ -250,7 +250,7 @@ pub(crate) async fn whoami(db: &PgPool, headers: &HeaderMap) -> Result<Option<Ac
 pub(crate) async fn whoami_readonly(db: &PgPool, headers: &HeaderMap) -> Result<Option<Account>, sqlx::Error> {
     let Some(token) = cookie_token(headers) else { return Ok(None) };
     let row: Option<AccountRow> = sqlx::query_as(
-        "SELECT s.id, s.name FROM logins l JOIN users s ON s.id = l.user_id
+        "SELECT u.id, u.name FROM logins l JOIN users u ON u.id = l.user_id
          WHERE l.token_hash = $1 AND l.expires_at > now()",
     )
     .bind(token_hash(&token))
@@ -271,7 +271,7 @@ pub(crate) async fn is_held(db: &PgPool, name: &str, except: Option<Uuid>) -> Re
 
 pub(crate) async fn renamed_to(db: &PgPool, name: &str) -> Result<Option<String>, sqlx::Error> {
     sqlx::query_scalar(
-        "SELECT s.name FROM held_names h JOIN users s ON s.id = h.user_id WHERE h.name = $1 AND h.until > now()",
+        "SELECT u.name FROM held_names h JOIN users u ON u.id = h.user_id WHERE h.name = $1 AND h.until > now()",
     )
     .bind(name)
     .fetch_optional(db)
@@ -532,7 +532,7 @@ async fn me(State(s): State<AppState>, Me(me): Me) -> ApiResult {
         return Ok(Json(json!({ "id": null, "name": null, "renamed_at": null, "has_password": null, "oauth_verified": null, "held": [] })));
     };
     let row: Option<(Option<DateTime<Utc>>, Option<String>, bool)> =
-        sqlx::query_as(concat!("SELECT s.renamed_at, s.password_hash, ", crate::oauth::linked_sql!("s"), " FROM users s WHERE s.id = $1"))
+        sqlx::query_as(concat!("SELECT u.renamed_at, u.password_hash, ", crate::oauth::linked_sql!("u"), " FROM users u WHERE u.id = $1"))
             .bind(me.id)
             .fetch_optional(&s.db)
             .await?;

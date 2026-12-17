@@ -3,8 +3,7 @@ import { useEffect, useState } from 'react';
 
 import { socketDetails, socketLine, SQUARE } from '@/infra/debug/socket-words';
 import { socketList } from '@/infra/debug/sockets';
-import { eventsTransportAtom } from '@/infra/events';
-import { rtOn, rtTransportAtom } from '@/infra/rt/client';
+import { rtTransportAtom } from '@/infra/rt/client';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
@@ -12,16 +11,15 @@ const WAY = { worker: 'one socket for the browser', tab: 'a socket for this tab'
 
 export function SocketRow() {
   const [now, setNow] = useState(() => Date.now());
-  const events = useAtomValue(eventsTransportAtom);
   const rt = useAtomValue(rtTransportAtom);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, []);
   const way: Record<string, string | null> = {
-    events: rtOn ? `carried by rt${rt !== 'none' ? ` · ${WAY[rt]}` : ''}` : events !== 'none' ? WAY[events] : null,
+    events: `carried by rt${rt !== 'none' ? ` · ${WAY[rt]}` : ''}`,
     rt: rt !== 'none' ? WAY[rt] : null,
-    chat: rtOn ? 'rooms are carried by rt' : null
+    chat: 'rooms are carried by rt'
   };
   return (
     <div id="inspector-sockets" className="flex flex-wrap gap-x-3 border-b border-primaryStroke px-3 py-1 font-mono text-[11px] leading-4">

@@ -259,6 +259,7 @@ CREATE TABLE public.board_threads (
     reply_count integer DEFAULT 0 NOT NULL,
     bump_count integer DEFAULT 0 NOT NULL,
     image_count integer DEFAULT 0 NOT NULL,
+    view_count integer DEFAULT 0 NOT NULL,
     last_public_id bigint DEFAULT 0 NOT NULL,
     op_excerpt text DEFAULT ''::text NOT NULL,
     thumb_image_id uuid,
@@ -1418,8 +1419,6 @@ CREATE INDEX board_threads_archive_idx ON public.board_threads USING btree (boar
 CREATE INDEX board_threads_author_idx ON public.board_threads USING btree (author_id, created_at DESC) WHERE (author_id IS NOT NULL);
 
 CREATE INDEX board_threads_catalogue_idx ON public.board_threads USING btree (board_id, sticky DESC, sunk, bumped_at DESC, id DESC) WHERE (archived_at IS NULL);
-
-CREATE INDEX board_threads_prune_idx ON public.board_threads USING btree (board_id, bumped_at, id) WHERE ((archived_at IS NULL) AND (NOT sticky));
 
 CREATE INDEX board_watches_user_idx ON public.board_watches USING btree (user_id, created_at DESC);
 

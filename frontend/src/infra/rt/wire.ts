@@ -141,10 +141,6 @@ export function restartDelay(random: () => number): number {
   return Math.round(RESTART_SPREAD_MS * random());
 }
 
-export function jittered(ms: number, random: () => number): number {
-  return Math.round(ms + ms * 0.5 * random());
-}
-
 export function rtSocketUrl(href: string): string {
   const u = new URL(RT_PATH, href);
   u.protocol = u.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -156,21 +152,4 @@ export async function fetchTicket(href: string): Promise<string> {
   const body = (await res.json().catch(() => null)) as { ticket?: unknown } | null;
   if (!res.ok || typeof body?.ticket !== 'string') throw new Error(`rt ticket: http ${res.status}`);
   return body.ticket;
-}
-
-export function rtWanted(href: string, storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null): boolean {
-  let flag: string | null = null;
-  try {
-    flag = new URL(href).searchParams.get('rt');
-  } catch {
-    flag = null;
-  }
-  try {
-    if (flag === '0') storage?.setItem('rt', '0');
-    else if (flag === '1') storage?.removeItem('rt');
-    if (flag === '0' || flag === '1') return flag === '1';
-    return storage?.getItem('rt') !== '0';
-  } catch {
-    return flag !== '0';
-  }
 }

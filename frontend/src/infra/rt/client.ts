@@ -15,7 +15,6 @@ import {
   type RtFrame,
   type RtPhase,
   rtSocketUrl,
-  rtWanted,
   TAB_PING_MS,
   wildcardOf,
   WORKER_WAIT_MS
@@ -23,16 +22,6 @@ import {
 import { store } from '@/infra/store';
 
 const SOURCE = '/rt';
-
-function storage(): Storage | null {
-  try {
-    return window.localStorage;
-  } catch {
-    return null;
-  }
-}
-
-export const rtOn = typeof window !== 'undefined' && rtWanted(window.location.href, storage());
 
 export const rtPhaseAtom = atom<RtPhase>('off');
 export const rtTransportAtom = atom<'worker' | 'tab' | 'none'>('none');

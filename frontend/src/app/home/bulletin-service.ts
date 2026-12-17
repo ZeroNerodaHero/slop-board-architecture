@@ -13,9 +13,11 @@ export interface BulletinItem {
   board: string
   color: string
   slug: string
+  opNum: number
   subject: string
   lines: string[]
   replies: number
+  views: number
   image: string | null
   tail: BulletinReply[]
   rows: number
@@ -95,9 +97,11 @@ function buildItem(card: ThreadCard, replies: FeedPost[], color: string): Bullet
     board: card.board,
     color,
     slug: card.slug,
+    opNum: card.opNum,
     subject,
     lines,
     replies: card.replies,
+    views: card.views,
     image,
     tail,
     rows,

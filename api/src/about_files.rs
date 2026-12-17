@@ -53,7 +53,7 @@ struct FileRow {
 
 async fn file_row(db: &PgPool, name: &str, id: i64) -> Result<Option<FileRow>, sqlx::Error> {
     let row: Option<(uuid::Uuid, String)> = sqlx::query_as(
-        "SELECT s.id, a.mime FROM about_files a JOIN users s ON s.name = a.name WHERE a.name = $1 AND a.id = $2",
+        "SELECT u.id, a.mime FROM about_files a JOIN users u ON u.name = a.name WHERE a.name = $1 AND a.id = $2",
     )
     .bind(name)
     .bind(id)

@@ -45,6 +45,11 @@ function Counts({ item, className }: { item: BulletinItem; className?: string })
           <span className="text-textSecondary">{compactCount(item.replies)}</span> r
         </span>
       </Tooltip>
+      <Tooltip content={item.views + ' views'}>
+        <span>
+          <span className="text-textSecondary">{compactCount(item.views)}</span> v
+        </span>
+      </Tooltip>
     </span>
   )
 }

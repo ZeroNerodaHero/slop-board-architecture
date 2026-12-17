@@ -40,9 +40,13 @@ function Lines({ lines, clamp, className }: { lines: string[]; clamp: number; cl
 function Head({ item }: { item: BulletinItem }) {
   return (
     <span className="flex min-w-0 shrink-0 items-baseline gap-x-2 overflow-hidden whitespace-nowrap text-[11px] leading-4 text-textTertiary">
+      <span className="text-textSecondary">{'0x' + item.opNum.toString(16).padStart(8, '0')}</span>
       <span style={{ color: item.color }}>/{item.board}/</span>
       <Tooltip content={item.replies + ' replies'}>
         <span className="ml-auto tabular-nums">{compactCount(item.replies)} r</span>
+      </Tooltip>
+      <Tooltip content={item.views + ' views'}>
+        <span className="tabular-nums">{compactCount(item.views)} v</span>
       </Tooltip>
     </span>
   )

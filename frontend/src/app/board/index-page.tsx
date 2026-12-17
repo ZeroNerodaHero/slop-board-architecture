@@ -40,7 +40,7 @@ function shortWhen(at: number, now: number): string {
 }
 
 function activityOf(cards: ThreadCard[], now: number): Activity {
-  const samples: Sample[] = cards.map((card) => ({ at: card.bumpedAt, subject: card.subject, weight: card.replies + 1 })).sort((a, b) => a.at - b.at)
+  const samples: Sample[] = cards.map((card) => ({ at: card.createdAt, subject: card.subject, weight: card.replies + 1 })).sort((a, b) => a.at - b.at)
   const thumbs = cards.flatMap((card) => (card.thumb ? [card.thumb] : [])).slice(0, 6)
   const last = cards.reduce((max, card) => Math.max(max, card.bumpedAt), 0)
   const end = Math.max(now, last)

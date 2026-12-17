@@ -226,7 +226,7 @@ api/src/events.rs    `api events`, the gateway on a listener of its own (the `ev
 api/src/presence.rs  the word and the choice: presence(), PUT /api/users/:name/presence, the facts onto the events stream
 api/src/socket.rs    the websocket plumbing chat.rs and events.rs share
 api/src/auth.rs      accounts: signup, login, the cookie, the rename (POST /api/name), `api passwd`. see docs/accounts.md, docs/ids.md
-api/src/oauth.rs     google and discord logins (one `PROVIDERS` list): pkce + state, the callback, the pick-a-name signup, link and unlink, the verified mark's sql. see docs/accounts.md
+api/src/oauth.rs     google, discord, twitch and kick logins (one `PROVIDERS` list): pkce + state, the callback, the pick-a-name signup, link and unlink, the verified mark's sql. see docs/accounts.md
 api/src/groups.rs    groups and their badges: /api/groups, the badges a chat socket wears. see docs/groups.md
 api/src/group_mod.rs owners, custom roles, kick and ban, the picture and the banner. see docs/groups.md
 api/src/follows.rs   follows: /api/users/:name/follow and /unfollow, /api/following, /api/search, /api/people. see docs/follows.md
@@ -270,7 +270,7 @@ frontend/
   src/main.tsx         QueryClientProvider + RouterProvider; startEvents() once per page load
   src/router.tsx       / , /news , /board , /board/:board (archive, :slug) , /groups , /groups/:server/:channel? , /login , /signup , /oauth , /people , /profile/:name , /join/:code , /link , /admin , * ; /fleet and /about-me/:name outside the shell
   src/app/             home, board, explore, profile, about-me, people, auth, admin, fleet, join, link, CrashPage, NotFoundPage, globals.css
-  src/infra/           api.ts, events.ts (the events socket from a tab: the worker's port, the per-tab fallback, the verbs), events.worker.ts (the shared worker: one socket per browser, the watches, the ring), frames.ts (the frames, the tab↔worker envelope, the ring; pure, so the worker can import it), report.ts (the pages' own failures → /api/errors), names.ts, socials.ts (where else to find them: the document, the kinds, the rule a link passes, the hosts a kind is at), store.ts, theme.ts (the palette: presets, the derivation from a background and an accent), atoms/
+  src/infra/           api.ts, events.ts (presence and the pushes over /rt, the verbs), frames.ts (the frames, the ring; pure), report.ts (the pages' own failures → /api/errors), names.ts, socials.ts (where else to find them: the document, the kinds, the rule a link passes, the hosts a kind is at), store.ts, theme.ts (the palette: presets, the derivation from a background and an accent), atoms/
   src/shared-components/  Button, Panel (the box look), Tooltip, PageFrame, UserPanel (who you are, pinned bottom left) + GeneratedAvatar (a picture made from the name) + Face (the picture, else the letter), UserModal + user-modal/ (the tabs), Notifications (`notifications.md`), Socials + SocialsEditor (the links' editor on your own /profile/<name>), ChatPanel, Avatar, ConfirmDialog, Inspector (the messages, floating)
 ```
 

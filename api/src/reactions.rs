@@ -169,9 +169,9 @@ pub(crate) async fn with_reactions<'a>(db: &PgPool, viewer: Option<Uuid>, lines:
     let rows: Vec<ReactionRow> = match tokio::time::timeout(
         Duration::from_secs(2),
         sqlx::query_as(
-            "SELECT r.channel, r.line_id, r.emoji, count(*), ((array_agg(s.name ORDER BY r.at, s.name))[1:$3])::text[],
+            "SELECT r.channel, r.line_id, r.emoji, count(*), ((array_agg(u.name ORDER BY r.at, u.name))[1:$3])::text[],
                     COALESCE(bool_or(r.user_id = $4), false)
-             FROM chat_reactions r JOIN users s ON s.id = r.user_id
+             FROM chat_reactions r JOIN users u ON u.id = r.user_id
              WHERE (r.channel, r.line_id) IN (SELECT * FROM unnest($1::text[], $2::text[]))
              GROUP BY r.channel, r.line_id, r.emoji
              ORDER BY min(r.at), r.emoji",

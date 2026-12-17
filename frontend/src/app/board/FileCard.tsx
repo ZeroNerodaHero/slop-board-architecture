@@ -233,12 +233,8 @@ function PdfCard({ file }: { file: PostFile }) {
   )
 }
 
-function lastPart(path: string | undefined): string {
-  return path?.split('/').pop() ?? ''
-}
-
 function chatVideoOf(file: PostFile): ChatVideo {
-  return { id: lastPart(file.src), poster: lastPart(file.poster), duration_ms: file.durationMs, width: file.w, height: file.h, bytes: file.size }
+  return { id: file.videoId ?? '', poster: file.posterId ?? '', duration_ms: file.durationMs, width: file.w, height: file.h, bytes: file.size }
 }
 
 export function BoardFile({ file }: { file: PostFile }) {

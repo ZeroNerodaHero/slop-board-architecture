@@ -30,8 +30,10 @@ export interface PostFile {
   name: string
   size: number
   src: string
+  videoId?: string
   pages?: number
   poster?: string
+  posterId?: string
   w?: number
   h?: number
   durationMs?: number
@@ -78,9 +80,12 @@ export interface ThreadCard {
   slug: string
   board: string
   subject: string
+  opNum: number
+  createdAt: number
   bumpedAt: number
   replies: number
   images: number
+  views: number
   sticky: boolean
   sunk: boolean
   excerpt: string

@@ -62,7 +62,6 @@ pub(crate) async fn load_profile(db: &PgPool, name: &str) -> Result<Profile, sql
     Ok(Profile { name: name.to_owned(), bio, avatar, verified, oauth_verified, joined, socials })
 }
 
-
 fn avatar_key(id: Uuid) -> String {
     format!("avatars/{id}.jpg")
 }

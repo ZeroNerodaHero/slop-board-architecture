@@ -24,7 +24,7 @@ import {
 import { getAsks, type GetAsksResponse } from '@/contracts/ask'
 import { getBoards, type GetBoardsResponse } from '@/contracts/get-boards'
 import type { GetFeedResponse } from '@/contracts/get-feed'
-import { getMine, getThread } from '@/contracts/get-thread'
+import { getMine, getThread, viewThread } from '@/contracts/get-thread'
 import { getArchive, getThreads, type GetThreadsResponse } from '@/contracts/get-threads'
 import type { Board, FeedPost, Post, SiteTotals, ThreadCard } from '@/contracts/model'
 import { ApiError } from '@/infra/api'
@@ -208,6 +208,12 @@ export function useMine(board: string, slug: string): Set<number> {
   const me = useAtomValue(meAtom)
   const query = useQuery({ queryKey: [...boardKeys.mine(board, slug), me ?? ''], queryFn: () => getMine(board, slug), enabled: !!board && !!slug })
   return new Set(query.data?.postIds ?? [])
+}
+
+export function useThreadView(board: string, slug: string) {
+  useEffect(() => {
+    if (board && slug) viewThread(board, slug).catch(() => undefined)
+  }, [board, slug])
 }
 
 export function askedPosts(asks: GetAsksResponse | undefined, board: string, slug: string): Set<number> {

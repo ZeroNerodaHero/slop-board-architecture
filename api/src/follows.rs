@@ -50,9 +50,9 @@ pub(crate) struct Stats {
 
 pub(crate) async fn stats(db: &PgPool, name: &str, me: Option<Uuid>) -> Result<Stats, sqlx::Error> {
     let (followers, following, follows_you) = sqlx::query_as(
-        "SELECT (SELECT count(*) FROM follows f JOIN users s ON s.id = f.followed_id WHERE s.name = $1),
-                EXISTS (SELECT 1 FROM follows f JOIN users s ON s.id = f.followed_id WHERE s.name = $1 AND f.follower_id = $2),
-                EXISTS (SELECT 1 FROM follows f JOIN users s ON s.id = f.follower_id WHERE s.name = $1 AND f.followed_id = $2)",
+        "SELECT (SELECT count(*) FROM follows f JOIN users u ON u.id = f.followed_id WHERE u.name = $1),
+                EXISTS (SELECT 1 FROM follows f JOIN users u ON u.id = f.followed_id WHERE u.name = $1 AND f.follower_id = $2),
+                EXISTS (SELECT 1 FROM follows f JOIN users u ON u.id = f.follower_id WHERE u.name = $1 AND f.followed_id = $2)",
     )
     .bind(name)
     .bind(me)
@@ -137,7 +137,7 @@ async fn unfollow(State(s): State<AppState>, Name(name): Name, Me(me): Me) -> Re
     let me = me.ok_or_else(not_logged_in)?;
     let name = auth::renamed_to(&s.db, &name).await?.unwrap_or(name);
     crate::auth::limit(&s, &format!("rl:follow:name:{}", me.name), CHURN_WINDOW_SECS, CHURN_PER_HOUR, "too many changes. wait an hour").await?;
-    let done = sqlx::query("DELETE FROM follows f USING users s WHERE s.id = f.followed_id AND f.follower_id = $1 AND s.name = $2")
+    let done = sqlx::query("DELETE FROM follows f USING users u WHERE u.id = f.followed_id AND f.follower_id = $1 AND u.name = $2")
         .bind(me.id)
         .bind(&name)
         .execute(&s.db)
@@ -154,10 +154,10 @@ fn followed_json((name, verified, avatar, bio, followed_at, mutual, _, oauth_ver
 
 async fn following_rows(db: &PgPool, me: Uuid) -> Result<Vec<FollowedRow>, sqlx::Error> {
     sqlx::query_as(concat!(
-        "SELECT s.name, s.password_hash IS NOT NULL, (EXTRACT(EPOCH FROM s.avatar_at))::bigint, s.bio, f.followed_at,
-                EXISTS (SELECT 1 FROM follows b WHERE b.follower_id = s.id AND b.followed_id = $1), s.status, ",
-        crate::oauth::linked_sql!("s"),
-        " FROM follows f JOIN users s ON s.id = f.followed_id
+        "SELECT u.name, u.password_hash IS NOT NULL, (EXTRACT(EPOCH FROM u.avatar_at))::bigint, u.bio, f.followed_at,
+                EXISTS (SELECT 1 FROM follows b WHERE b.follower_id = u.id AND b.followed_id = $1), u.status, ",
+        crate::oauth::linked_sql!("u"),
+        " FROM follows f JOIN users u ON u.id = f.followed_id
          WHERE f.follower_id = $1
          ORDER BY f.followed_at DESC",
     ))
@@ -206,12 +206,12 @@ type HitRow = (String, bool, Option<i64>, String, bool, String, bool);
 
 async fn search_rows(db: &PgPool, q: &str, me: Option<Uuid>) -> Result<Vec<HitRow>, sqlx::Error> {
     sqlx::query_as(concat!(
-        "SELECT s.name, s.password_hash IS NOT NULL, (EXTRACT(EPOCH FROM s.avatar_at))::bigint, s.bio,
-                EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = $2 AND f.followed_id = s.id), s.status, ",
-        crate::oauth::linked_sql!("s"),
-        " FROM users s
-         WHERE s.name LIKE $4
-         ORDER BY s.name = $1 DESC, starts_with(s.name, $1) DESC, (s.password_hash IS NOT NULL) DESC, s.name
+        "SELECT u.name, u.password_hash IS NOT NULL, (EXTRACT(EPOCH FROM u.avatar_at))::bigint, u.bio,
+                EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = $2 AND f.followed_id = u.id), u.status, ",
+        crate::oauth::linked_sql!("u"),
+        " FROM users u
+         WHERE u.name LIKE $4
+         ORDER BY u.name = $1 DESC, starts_with(u.name, $1) DESC, (u.password_hash IS NOT NULL) DESC, u.name
          LIMIT $3",
     ))
     .bind(q)
@@ -224,11 +224,11 @@ async fn search_rows(db: &PgPool, q: &str, me: Option<Uuid>) -> Result<Vec<HitRo
 
 async fn people_rows(db: &PgPool, me: Option<Uuid>) -> Result<Vec<HitRow>, sqlx::Error> {
     sqlx::query_as(concat!(
-        "SELECT s.name, s.password_hash IS NOT NULL, (EXTRACT(EPOCH FROM s.avatar_at))::bigint, s.bio,
-                EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = $1 AND f.followed_id = s.id), s.status, ",
-        crate::oauth::linked_sql!("s"),
-        " FROM users s
-         ORDER BY (s.password_hash IS NOT NULL) DESC, s.updated_at DESC
+        "SELECT u.name, u.password_hash IS NOT NULL, (EXTRACT(EPOCH FROM u.avatar_at))::bigint, u.bio,
+                EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = $1 AND f.followed_id = u.id), u.status, ",
+        crate::oauth::linked_sql!("u"),
+        " FROM users u
+         ORDER BY (u.password_hash IS NOT NULL) DESC, u.updated_at DESC
          LIMIT $2",
     ))
     .bind(me)

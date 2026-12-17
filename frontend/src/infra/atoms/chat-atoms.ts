@@ -12,7 +12,7 @@ import { audioOf, type ChatAudio } from '@/infra/chat-audio';
 import { trimBlankLines } from '@/infra/code-text';
 import { type ChatVideo, videoOf } from '@/infra/chat-video';
 import { wsUrl } from '@/infra/ws-url';
-import { acquireTopic, listenTopic, onRtFrame, onRtPhase, onRtResume, pressTopic, rtAsk, rtFill, rtFresh, rtHolds, rtIdentify, rtOn } from '@/infra/rt/client';
+import { acquireTopic, listenTopic, onRtFrame, onRtPhase, onRtResume, pressTopic, rtAsk, rtFill, rtFresh, rtHolds, rtIdentify } from '@/infra/rt/client';
 import { rtPerfAnswer, rtPerfBegin, rtPerfMark, rtPerfSay } from '@/infra/rt/perf';
 import type { Release } from '@/infra/rt/refs';
 import { channelOf, chatTopicOf, HOLD_MS, restartDelay, type RtFrame, type Subbed } from '@/infra/rt/wire';
@@ -228,7 +228,7 @@ function pressChat(topic: string) {
 }
 
 export function warmServerChat(server: string) {
-  if (!rtOn || (!store.get(meAtom) && !isValidNick(store.get(nickAtom).trim()))) return;
+  if (!store.get(meAtom) && !isValidNick(store.get(nickAtom).trim())) return;
   pressChat(chatTopicOf(`${server}/${EVERY_CHANNEL}`));
 }
 
@@ -401,7 +401,7 @@ export class ChatRoom {
     this.hangUp();
     if (!same) {
       this.bucket = { tokens: this.tier().burst, at: Date.now() };
-      if (rtOn) rtIdentify();
+      rtIdentify();
     }
     this.connect();
   }
@@ -923,7 +923,7 @@ export class ChatRoom {
       store.set(this.phaseAtom, 'off');
       return;
     }
-    if (rtOn && !owner) {
+    if (!owner) {
       this.connectRt(known, nick);
       return;
     }
@@ -1601,7 +1601,7 @@ export class ChatRoom {
 }
 
 export function reconnectChat() {
-  if (rtOn) rtIdentify();
+  rtIdentify();
   for (const room of rooms.values()) room.reconnect();
 }
 

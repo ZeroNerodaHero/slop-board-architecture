@@ -306,8 +306,8 @@ pub(crate) async fn thread(State(s): State<AppState>, Name(name): Name, Me(me): 
 
 pub(crate) async fn shield_of(db: &PgPool, a: Uuid, b: Uuid) -> Result<(bool, Option<String>, Option<i64>), sqlx::Error> {
     let row: Option<(bool, Option<String>, i64)> = sqlx::query_as(
-        "SELECT d.enabled, s.name, (EXTRACT(EPOCH FROM d.changed_at) * 1000)::bigint
-         FROM dm_shield d LEFT JOIN users s ON s.id = d.changed_by
+        "SELECT d.enabled, u.name, (EXTRACT(EPOCH FROM d.changed_at) * 1000)::bigint
+         FROM dm_shield d LEFT JOIN users u ON u.id = d.changed_by
          WHERE d.a = LEAST($1, $2) AND d.b = GREATEST($1, $2)",
     )
     .bind(a)
@@ -936,14 +936,14 @@ async fn list(State(s): State<AppState>, Me(me): Me) -> ApiResult {
             FROM dms WHERE from_id = $1 OR to_id = $1
             GROUP BY 1
          )
-         SELECT s.id, s.name, s.password_hash IS NOT NULL, (EXTRACT(EPOCH FROM s.avatar_at))::bigint, s.bio, s.status,
+         SELECT u.id, u.name, u.password_hash IS NOT NULL, (EXTRACT(EPOCH FROM u.avatar_at))::bigint, u.bio, u.status,
                 d.id, f.name, d.text, (EXTRACT(EPOCH FROM d.sent_at) * 1000)::bigint,
-                (SELECT count(*) FROM dms u
-                  WHERE u.from_id = m.peer_id AND u.to_id = $1
-                    AND u.id > COALESCE((SELECT r.last_read_id FROM dm_reads r WHERE r.reader_id = $1 AND r.peer_id = m.peer_id), 0)),
+                (SELECT count(*) FROM dms un
+                  WHERE un.from_id = m.peer_id AND un.to_id = $1
+                    AND un.id > COALESCE((SELECT r.last_read_id FROM dm_reads r WHERE r.reader_id = $1 AND r.peer_id = m.peer_id), 0)),
                 d.image, d.video, d.mentions, d.audio, d.mascot
          FROM mine m
-         JOIN users s ON s.id = m.peer_id
+         JOIN users u ON u.id = m.peer_id
          JOIN dms d ON d.id = m.last_id
          JOIN users f ON f.id = d.from_id
          ORDER BY d.id DESC
@@ -1091,8 +1091,8 @@ pub(crate) async fn set_shield(State(s): State<AppState>, Name(name): Name, Me(m
         return Ok((StatusCode::CONFLICT, Json(json!({ "error": shield_optin::STAYS_ON, "code": "stays_on" }))));
     }
     let now: Option<(bool, Option<String>, i64, Option<i64>)> = sqlx::query_as(
-        "SELECT d.enabled, s.name, (EXTRACT(EPOCH FROM d.changed_at) * 1000)::bigint, d.control_id
-         FROM dm_shield d LEFT JOIN users s ON s.id = d.changed_by
+        "SELECT d.enabled, u.name, (EXTRACT(EPOCH FROM d.changed_at) * 1000)::bigint, d.control_id
+         FROM dm_shield d LEFT JOIN users u ON u.id = d.changed_by
          WHERE d.a = LEAST($1, $2) AND d.b = GREATEST($1, $2)",
     )
     .bind(me.id)

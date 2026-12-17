@@ -50,6 +50,11 @@ pub(crate) enum Topic {
     Every(String),
     Presence(String),
     Group(String),
+    Board(String),
+}
+
+pub(crate) fn board_topic(rest: &str) -> bool {
+    rest == "feed" || (rest.contains(':') && rest.len() <= 80 && !rest.contains(' '))
 }
 
 impl Topic {
@@ -64,6 +69,7 @@ impl Topic {
             },
             "presence" => valid_name(rest).then(|| Topic::Presence(rest.to_owned())),
             "group" => valid_name(rest).then(|| Topic::Group(rest.to_owned())),
+            "board" => board_topic(rest).then(|| Topic::Board(rest.to_owned())),
             _ => None,
         }
     }
@@ -74,6 +80,7 @@ impl Topic {
             Topic::Every(server) => chat_topic(&format!("{server}/*")),
             Topic::Presence(name) => format!("presence:{name}"),
             Topic::Group(group) => format!("group:{group}"),
+            Topic::Board(board) => format!("board:{board}"),
         }
     }
 
@@ -85,6 +92,7 @@ impl Topic {
         match self {
             Topic::Presence(name) => Some(name.clone()),
             Topic::Group(group) => Some(format!("group:{group}")),
+            Topic::Board(board) => Some(format!("board:{board}")),
             _ => None,
         }
     }
@@ -1027,10 +1035,12 @@ mod tests {
         assert_eq!(Topic::parse("chat:cats/*"), Some(Topic::Every("cats".into())));
         assert_eq!(Topic::parse("presence:ann"), Some(Topic::Presence("ann".into())));
         assert_eq!(Topic::parse("group:cats"), Some(Topic::Group("cats".into())));
-        for bad in ["", "chat:", "chat:has space", "presence:*", "room:ann", "group:", "ann"] {
+        assert_eq!(Topic::parse("board:feed"), Some(Topic::Board("feed".into())));
+        assert_eq!(Topic::parse("Board:B:Some-Thread"), Some(Topic::Board("b:some-thread".into())));
+        for bad in ["", "chat:", "chat:has space", "presence:*", "room:ann", "group:", "ann", "board:", "board:b", "board:b:has space"] {
             assert_eq!(Topic::parse(bad), None, "{bad}");
         }
-        for t in ["chat:cats/general", "chat:cats/*", "presence:ann", "group:cats"] {
+        for t in ["chat:cats/general", "chat:cats/*", "presence:ann", "group:cats", "board:feed", "board:b:some-thread"] {
             assert_eq!(Topic::parse(t).unwrap().key(), t);
         }
         assert_eq!(chat_topic("cats/general"), "chat:cats/general");

@@ -122,10 +122,10 @@ pub(crate) async fn lift(conn: &mut PgConnection, group: &str, user: Uuid, by: &
     Ok(sqlx::query(LIFT_SQL).bind(group).bind(user).bind(by).execute(conn).await?.rows_affected())
 }
 
-pub(crate) const ALTS_SQL: &str = "SELECT DISTINCT s.name FROM users s
-     JOIN account_nets n ON n.user_id = s.id
+pub(crate) const ALTS_SQL: &str = "SELECT DISTINCT u.name FROM users u
+     JOIN account_nets n ON n.user_id = u.id
      JOIN group_ip_bans b ON b.net_hash = n.net_hash AND b.group_name = $1
-     WHERE s.name = ANY($2) AND b.user_id <> s.id AND b.lifted_at IS NULL AND b.expires_at > now()
+     WHERE u.name = ANY($2) AND b.user_id <> u.id AND b.lifted_at IS NULL AND b.expires_at > now()
        AND n.last_seen > now() - make_interval(days => $3)";
 
 pub(crate) async fn possible_alts(db: &PgPool, group: &str, names: &[String]) -> Result<HashSet<String>, sqlx::Error> {
@@ -297,9 +297,9 @@ mod tests {
 
     #[test]
     fn an_alt_is_someone_else_on_a_live_banned_net() {
-        assert!(ALTS_SQL.contains("b.user_id <> s.id"), "the banned account is not its own alt");
+        assert!(ALTS_SQL.contains("b.user_id <> u.id"), "the banned account is not its own alt");
         assert!(ALTS_SQL.contains("b.lifted_at IS NULL AND b.expires_at > now()"));
-        assert!(ALTS_SQL.contains("s.name = ANY($2)"), "one query per page");
+        assert!(ALTS_SQL.contains("u.name = ANY($2)"), "one query per page");
         assert!(ALTS_SQL.contains("n.last_seen > now() - make_interval(days => $3)"));
     }
 

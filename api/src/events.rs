@@ -40,7 +40,7 @@ fn is_topic(watch: &str) -> bool {
 }
 
 fn board_topic(watch: &str) -> bool {
-    watch == "board:feed" || watch.strip_prefix("board:").is_some_and(|rest| rest.contains(':') && rest.len() <= 80 && !rest.contains(' '))
+    watch.strip_prefix("board:").is_some_and(crate::rt::board_topic)
 }
 
 type SocketId = u64;
