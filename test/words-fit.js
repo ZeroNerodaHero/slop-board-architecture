@@ -47,7 +47,7 @@ async function open(browser, viewport, mobile, size, locked) {
     if (p === '/api/shield/passkeys') return json({ passkeys: locked ? [PASSKEY] : [] });
     if (p === '/api/notifications') return json({ settings: {}, items: [] });
     if (p === '/api/explore') return json({ yours: [], discover: [], groups_per_owner: 3 });
-    if (['/api/following', '/api/groups', '/api/search', '/api/streams', '/api/dms'].includes(p)) return json([]);
+    if (['/api/following', '/api/groups', '/api/search', '/api/dms'].includes(p)) return json([]);
     if (req.method() !== 'GET') return json(null, 403);
     return json(null, 404);
   });

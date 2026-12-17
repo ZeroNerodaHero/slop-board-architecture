@@ -11,15 +11,11 @@ HEADED=1 ./scripts/test.sh
 
 needs node and google chrome. a fake camera is used.
 
-the default suite is listed in `scripts/test.sh`: chat, auth, groups, follows, dms, notifications, errors, presence, socials, rt, rt-page, voice (`VOICE=1` for its voice server part). a local docker stack also runs monitor.
+the default suite is listed in `scripts/test.sh`: auth, groups, follows, dms, notifications, errors, presence, socials, rt, voice (`VOICE=1` for its voice server part). a local docker stack also runs monitor.
 
 `voice-video.js` and `voice-spike.js` are not in the default suite; `./scripts/test.sh voice-video` runs the first. `voice-spike.js` needs `voice` running with VOICE_DEV_OPEN=1 (VOICE_URL, default ws://127.0.0.1:7881/ws) and checks two browsers hear each other.
 
-`about-drag.js` is not in the default suite and needs no server stack: it loads the watch page from a vite dev server of `frontend/` (`BASE_URL`, default http://localhost:5173) with an empty about, opens the editor and drags a block from the add list straight onto the empty page, then drags another onto the first, at a wide and a narrow size.
-
 `chat-jitter.js` is not in the default suite and needs no server stack: it loads a group page (`/groups/jitter`, with the group api mocked) from a vite dev server of `frontend/` (`BASE_URL`, default http://localhost:5173), fills the chat with fake lines in every chat view on desktop and phone sizes, and checks frame by frame that typing one line never moves the chat, that new lines stay stuck to the bottom with no bounce, and that a scrolled-up chat does not move when lines arrive.
-
-`about-inline.js` is not in the default suite and needs no server stack: it loads the watch page from a vite dev server of `frontend/` (`BASE_URL`, default http://localhost:5173) with a mocked about, types the heading in place, leaves with esc, bolds through the format bar, makes a list with `- `, and on a phone checks tap to select, tap to type with the dock and `done`.
 
 `words-fit.js` is not in the default suite and needs no server stack: it loads a vite dev server of `frontend/` (`BASE_URL`, default http://localhost:5173) with a mocked api, opens the recovery words modal and the unlock sheet's word grid on desktop and at 390px at text sizes 100% and 125%, puts every 8-letter bip39 word into the view, quick check and input grids, and checks that no word is clipped or ellipsized (`scrollWidth <= clientWidth`), that the grid stays inside the modal, and that the view has 3 columns on desktop and 2 at 390px.
 

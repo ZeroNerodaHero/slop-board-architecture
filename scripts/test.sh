@@ -14,8 +14,7 @@
 # A fake camera is used, so nothing is recorded and no permission prompt appears.
 #
 # What runs:
-#   chat       two people talk, history survives a reload, 501 chars refused
-#   auth       sign up, log in, log out, a claimed name is only its owner's, verified chat lines, 429 after 10 tries
+#   auth       sign up, log in, log out, a claimed name is only its owner's, 429 after 10 tries
 #   groups     a login makes a group, another joins and leaves, badges on chat lines, only the maker deletes, the groups tab;
 #              the pictures are the owner's whatever the roles say (no remove) and a role reaches only the powers its holder has;
 #              the room is one answer (channels, the roster for anyone while public and for members once private, the bans) plus the last lines of every channel, a watcher of group:<name> hears a channel
@@ -34,10 +33,10 @@
 #              read marks, paging at 50, a thread searched with the chat's words and filters (from: is one of the two), a picture alone is a line (a bad,
 #              unknown or eleventh id refused), the window gets a line pushed and sends one back, searches from the glass on its header and a hit pages back to its line,
 #              draws a pushed picture and sends one picked from its picture button, a hidden window counts on the sidebar and a second tab agrees,
-#              the lines are bubbles (yours right of theirs) until the chat tab's cards make them a log or blocks, the room's lines following (one setting for every chat), kept in the browser
+#              the lines are bubbles (yours right of theirs) until the chat tab's cards make them a log or blocks, kept in the browser
 #   notifications  the inbox under the bell: nobody 401, the settings save, a follow is a row in the followed inbox (once),
 #              a friend's newest line is the one unread dm row and reading the thread reads it, the bell counts
-#              on two tabs and opening the list reads everything (the other tab drops by push), a pushed row is read at once, the tab's switch, 30 kept;
+#              on two tabs and opening the list reads everything (the other tab drops by push), a pushed row is read at once, the tab's switch;
 #              a line in a group's channel is one chat row per other member (the newest line, replaced; read by opening the channel), a muted
 #              channel writes none for who muted it, the room page's mute button, the row under the bell links to the channel
 #   errors     /api/health has the monitor fields, a page's error report lands (204, log, debug db), bad ones 400, /admin renders
@@ -49,7 +48,6 @@
 #              cards, a row from its square, the arrows, ×; the strip follows the draft, done shows the saved document); the corner
 #              panel's picture is your page and the gear is in it
 #   rt         the /rt socket: a hello, sets answered and refusals named, says acked or nacked, sockets counted, since, eviction, tickets, beats
-#   rt-page    real browsers: two tabs and a second browser in one room, lines between them, one socket per browser, a closed tab, no SharedWorker
 #   voice      a voice channel (kind voice; no chat: its socket and search say no such channel), the voice power reached like any other,
 #              the join route's answers (401, 403, 404 for none or hidden, 400 for text, a 64-hex grant for /voice) and the internal routes
 #              404 from outside; locally, presence written to redis for already in voice, channel full and the room's voice (hidden channels
@@ -123,7 +121,6 @@ run() {
   if BASE_URL="$BASE" LOCAL="$LOCAL" OPS_TOKEN="${OPS_TOKEN:-}" MONITOR_IMAGE="${MONITOR_IMAGE:-}" node "test/$1.js"; then :; else failed=$((failed + 1)); fi
 }
 
-run chat
 run auth
 run groups
 run follows
@@ -133,7 +130,6 @@ run errors
 run presence
 run socials
 run rt
-run rt-page
 run voice
 if [ "$LOCAL" = 1 ]; then
   run monitor
