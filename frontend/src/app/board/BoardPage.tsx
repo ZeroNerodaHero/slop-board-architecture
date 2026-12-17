@@ -4,7 +4,7 @@ import { Link, Navigate } from 'react-router-dom'
 import { BoardHead, threadMatches, useBoardQuery } from '@/app/board/catalog'
 import { useNow } from '@/app/board/clock'
 import { NewThreadDialog } from '@/app/board/compose'
-import { boardColor, useArchive, useBoard, useFeedEvents, useThreads } from '@/app/board/data'
+import { boardColor, useArchive, useBoard, useThreads } from '@/app/board/data'
 import { boardKind } from '@/app/board/files'
 import { imageLoads } from '@/app/board/image'
 import { HideWordsButton, useFilters } from '@/app/board/prefs'
@@ -57,7 +57,6 @@ export function BoardColumn({
   const query = useBoardQuery(slug)
   const threads = useThreads(slug)
   const archive = useArchive(slug, archivedPage)
-  useFeedEvents()
 
   const drop = useFileDrop((files) => {
     const first = files.find((file) => boardKind(file))

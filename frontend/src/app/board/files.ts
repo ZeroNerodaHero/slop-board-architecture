@@ -9,6 +9,9 @@ const MAX_BYTES: Record<BoardKind, number> = {
   text: 64 * 1024
 }
 
+const MAX_VIDEO_MS = 2 * 60 * 1000
+const MAX_PDF_PAGES = 50
+
 export const PREVIEW_LINES = 8
 
 export const BOARD_ACCEPT = 'image/*,video/*,.txt,text/plain,.pdf,application/pdf'
@@ -94,6 +97,33 @@ export async function paintPdfDoc(src: string, host: HTMLElement): Promise<numbe
   } finally {
     await doc.destroy()
   }
+}
+
+export async function pdfPages(file: File): Promise<number> {
+  const lib = await pdfjs()
+  const doc = await lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()), standardFontDataUrl: PDF_FONTS }).promise
+  try {
+    return doc.numPages
+  } finally {
+    await doc.destroy()
+  }
+}
+
+function videoMs(file: File): Promise<number> {
+  const url = URL.createObjectURL(file)
+  const video = document.createElement('video')
+  video.preload = 'metadata'
+  return new Promise<number>((done) => {
+    video.onloadedmetadata = () => done(Number.isFinite(video.duration) ? video.duration * 1000 : 0)
+    video.onerror = () => done(0)
+    video.src = url
+  }).finally(() => URL.revokeObjectURL(url))
+}
+
+export async function refusalOf(file: File, kind: BoardKind): Promise<string | null> {
+  if (kind === 'video' && (await videoMs(file)) > MAX_VIDEO_MS) return 'video too long. 2 minutes at most'
+  if (kind === 'pdf' && (await pdfPages(file).catch(() => 0)) > MAX_PDF_PAGES) return 'pdf too long. 50 pages at most'
+  return null
 }
 
 export async function readText(src: string): Promise<string> {

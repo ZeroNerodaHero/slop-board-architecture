@@ -20,12 +20,12 @@ import {
 import { useNavigate } from 'react-router-dom'
 
 import { addPost, boardKeys } from '@/app/board/data'
-import { BOARD_ACCEPT, boardKind, type BoardKind } from '@/app/board/files'
+import { failureOf } from '@/app/board/failure'
+import { BOARD_ACCEPT, boardKind, type BoardKind, refusalOf } from '@/app/board/files'
 import { uploadAudio, uploadFile, uploadImage } from '@/contracts/board-uploads'
 import type { WriteBody } from '@/contracts/model'
 import { openThread } from '@/contracts/open-thread'
 import { postReply } from '@/contracts/post-reply'
-import { messageOf } from '@/infra/api'
 import { chars, MAX_CHAT_CHARS } from '@/infra/atoms/chat-atoms'
 import { meAtom } from '@/infra/atoms/auth-atoms'
 import { trimBlankLines } from '@/infra/code-text'
@@ -44,7 +44,6 @@ import { COMPOSER_SLOT, FIELD_BUTTON, FIELD_BUTTON_SQUARE, FIELD_TAP, IN_PILL, I
 import { ICON_BUTTON } from '@/shared-components/Collapsible'
 import { focusOnOpen, SHEET_CLOSE, SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet'
 import { type ComposerFlash, READY } from '@/infra/composer-state'
-import { ConfirmDialog } from '@/shared-components/ConfirmDialog'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { useVoiceRecorder, type RecordedClip } from '@/shared-components/useVoiceRecorder'
 import { useHumanTokens } from '@/app/board/human'
@@ -156,27 +155,12 @@ interface Held {
   file: File
   kind: BoardKind
   url: string
+  id: string | null
 }
 
-interface Draft {
-  text: string
-  files: Held[]
-  clip: RecordedClip | null
-  asAccount: boolean
-}
+type Draft = Pick<WriteBody, 'text' | 'imageIds' | 'fileId' | 'audioId' | 'asAccount'>
 
 type TakeToken = () => Promise<string | undefined>
-
-async function attachments(draft: Draft, take: TakeToken): Promise<Pick<WriteBody, 'imageIds' | 'fileId' | 'audioId'>> {
-  const imageIds: string[] = []
-  let fileId: string | undefined
-  for (const item of draft.files) {
-    if (item.kind === 'image') imageIds.push((await uploadImage(item.file, await take())).id)
-    else fileId = (await uploadFile(item.file, await take())).id
-  }
-  const audioId = draft.clip ? (await uploadAudio(draft.clip.blob, draft.clip.peaks, await take())).id : undefined
-  return { imageIds, fileId, audioId }
-}
 
 interface Account {
   name: string
@@ -188,7 +172,7 @@ export interface ReplyTarget {
   name: string
   text: string
   images: number
-  video: boolean
+  file: boolean
   audio: boolean
 }
 
@@ -263,6 +247,7 @@ function BoardComposer({
   seed,
   reply,
   quoteAt,
+  take,
   onClearReply,
   onSend
 }: {
@@ -272,6 +257,7 @@ function BoardComposer({
   seed?: File | null
   reply?: ReplyTarget | null
   quoteAt?: { id: number; n: number } | null
+  take: TakeToken
   onClearReply?: () => void
   onSend: (draft: Draft) => Promise<void>
 }) {
@@ -280,9 +266,9 @@ function BoardComposer({
   const [asAccount, setAsAccount] = useState(() => readPostAs(board))
   const [text, setText] = useState('')
   const [files, setFiles] = useState<Held[]>([])
+  const [voice, setVoice] = useState<{ clip: RecordedClip; id: string } | null>(null)
   const [flash, setFlash] = useState<ComposerFlash | null>(null)
   const [busy, setBusy] = useState(false)
-  const [failed, setFailed] = useState<string | null>(null)
   const fileRef = useRef<HTMLInputElement | null>(null)
   const textRef = useRef<ComposerElement | null>(null)
   const filesRef = useRef(files)
@@ -295,23 +281,37 @@ function BoardComposer({
     filesRef.current = files
   }, [files])
 
-  const addFiles = useCallback((list: File[]) => {
-    const held = list.flatMap((file): Held[] => {
-      const kind = boardKind(file)
-      if (!kind) return []
-      return [{ key: crypto.randomUUID(), file, kind, url: URL.createObjectURL(file) }]
-    })
+  const hold = useCallback((held: Held[]) => {
     if (held.length === 0) return
     setFiles((prev) => {
       const doc = held.findLast((item) => item.kind !== 'image')
       const kept = doc ? prev.filter((item) => item.kind === 'image') : prev
-      const fits = held.filter((item) => item.kind === 'image' || item === doc)
+      const room = Math.max(0, MAX_CHAT_IMAGES - kept.filter((item) => item.kind === 'image').length)
+      const pictures = held.filter((item) => item.kind === 'image')
+      const fits = [...pictures.slice(0, room), ...(doc ? [doc] : [])]
       for (const item of [...prev, ...held]) if (!kept.includes(item) && !fits.includes(item)) URL.revokeObjectURL(item.url)
-      const room = MAX_CHAT_IMAGES - kept.length
-      if (fits.length > room) setFlash({ kind: 'error', words: `${MAX_CHAT_IMAGES} pictures at most`, at: Date.now() })
-      return room > 0 ? [...kept, ...fits.slice(0, room)] : kept
+      if (pictures.length > room) setFlash({ kind: 'error', words: `${MAX_CHAT_IMAGES} pictures at most`, at: Date.now() })
+      return [...kept, ...fits]
     })
   }, [])
+
+  const addFiles = useCallback(
+    (list: File[]) => {
+      void Promise.all(
+        list.map(async (file): Promise<Held[]> => {
+          const kind = boardKind(file)
+          if (!kind) return []
+          const refused = await refusalOf(file, kind)
+          if (refused) {
+            setFlash({ kind: 'error', words: refused, at: Date.now() })
+            return []
+          }
+          return [{ key: crypto.randomUUID(), file, kind, url: URL.createObjectURL(file), id: null }]
+        })
+      ).then((lists) => hold(lists.flat()))
+    },
+    [hold]
+  )
 
   useEffect(() => {
     if (seeded.current || !seed) return
@@ -354,23 +354,46 @@ function BoardComposer({
 
   const ready = !busy && (mode === 'thread' ? files.length > 0 : text.trim().length > 0 || files.length > 0 || !!recorder.clip)
 
+  const upload = async (item: Held): Promise<string> => {
+    if (item.id) return item.id
+    const { id: made } = item.kind === 'image' ? await uploadImage(item.file, await take()) : await uploadFile(item.file, await take())
+    setFiles((prev) => prev.map((held) => (held.key === item.key ? { ...held, id: made } : held)))
+    return made
+  }
+
+  const uploadClip = async (clip: RecordedClip): Promise<string> => {
+    if (voice?.clip === clip) return voice.id
+    const { id: made } = await uploadAudio(clip.blob, clip.peaks, await take())
+    setVoice({ clip, id: made })
+    return made
+  }
+
   const publish = async (clip: RecordedClip | null) => {
     if (busy) return
-    if (mode === 'thread' && files.length === 0) {
+    if (mode === 'thread' && !files.some((item) => item.kind === 'image')) {
       fail('add image')
       return
     }
     if (mode === 'reply' && text.trim().length === 0 && files.length === 0 && !clip) return
     setBusy(true)
     try {
-      await onSend({ text: text.trim(), files, clip, asAccount: !!account && asAccount })
+      const imageIds: string[] = []
+      let fileId: string | undefined
+      for (const item of files) {
+        const made = await upload(item)
+        if (item.kind === 'image') imageIds.push(made)
+        else fileId = made
+      }
+      const audioId = clip ? await uploadClip(clip) : undefined
+      await onSend({ text: text.trim(), imageIds, fileId, audioId, asAccount: !!account && asAccount })
       if (clip) recorder.discard()
       for (const item of files) URL.revokeObjectURL(item.url)
       setFiles([])
+      setVoice(null)
       setText('')
       setFlash(null)
     } catch (err) {
-      setFailed(messageOf(err))
+      fail(failureOf(err))
     } finally {
       setBusy(false)
     }
@@ -403,7 +426,7 @@ function BoardComposer({
         >
           <span className="min-w-0 flex-1 truncate text-textSecondary">
             replying to <span className="font-semibold text-textPrimary">{reply.name}</span>
-            <span className="text-textTertiary">: {quoteWords({ text: reply.text, images: reply.images, video: reply.video, audio: reply.audio })}</span>
+            <span className="text-textTertiary">: {quoteWords({ text: reply.text, images: reply.images, file: reply.file, audio: reply.audio })}</span>
           </span>
           <Tooltip content="cancel reply">
             <button
@@ -541,7 +564,6 @@ function BoardComposer({
           </Tooltip>
         }
       />
-      {failed && <ConfirmDialog id={`${id}-failed`} title={failed} closable alone yes="ok" onYes={() => setFailed(null)} onNo={() => setFailed(null)} />}
     </div>
   )
 }
@@ -552,7 +574,7 @@ export function NewThreadDialog({ board, initialFile, onClose }: { board: string
   const pressedBackdrop = useRef(false)
   const [subject, setSubject] = useState('')
   const [shown, setShown] = useState(false)
-  const human = useHumanTokens('thread-turnstile')
+  const human = useHumanTokens('thread-turnstile', true)
 
   useLayoutEffect(() => {
     const dialog = dialogRef.current
@@ -628,14 +650,9 @@ export function NewThreadDialog({ board, initialFile, onClose }: { board: string
           mode="thread"
           board={board}
           seed={initialFile}
+          take={human.take}
           onSend={async (draft) => {
-            const made = await openThread(board, {
-              subject: subject.trim() || 'image',
-              text: draft.text,
-              ...(await attachments(draft, human.take)),
-              asAccount: draft.asAccount,
-              turnstileToken: await human.take()
-            })
+            const made = await openThread(board, { subject: subject.trim() || 'image', ...draft, turnstileToken: await human.take() })
             void queryClient.invalidateQueries({ queryKey: boardKeys.threads(board) })
             void queryClient.invalidateQueries({ queryKey: boardKeys.boards })
             onClose()
@@ -673,15 +690,10 @@ export function ReplyComposer({
       board={board}
       reply={reply}
       quoteAt={quoteAt}
+      take={take}
       onClearReply={onClearReply}
       onSend={async (draft) => {
-        const made = await postReply(board, slug, {
-          text: draft.text,
-          ...(await attachments(draft, take)),
-          replyTo: reply?.id,
-          asAccount: draft.asAccount,
-          turnstileToken: await take()
-        })
+        const made = await postReply(board, slug, { ...draft, replyTo: reply?.id, turnstileToken: await take() })
         addPost(board, slug, made.post)
         void queryClient.invalidateQueries({ queryKey: boardKeys.mine(board, slug) })
         onSent(made.post.id)

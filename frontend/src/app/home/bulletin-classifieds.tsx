@@ -1,7 +1,8 @@
 import { useRef, type CSSProperties } from 'react'
 import { Link } from 'react-router-dom'
 
-import type { BulletinItem, Placement } from '@/app/home/bulletin-service'
+import { greenLine } from '@/app/board/catalog'
+import { type BulletinItem, gallery, type Placement } from '@/app/home/bulletin-service'
 import { useBulletinLayout } from '@/app/home/bulletin-window'
 import { useIsMobile } from '@/infra/mobile'
 import { OFFLINE_LINE, SECTION_TITLE } from '@/shared-components/section'
@@ -13,10 +14,6 @@ const GAP = 6
 
 const BOX =
   'flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-none border border-primaryStroke bg-backgroundSecondary outline-none hover:border-secondaryStroke focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue'
-
-function greenLine(line: string): boolean {
-  return line.startsWith('>') && !/^>>\d/.test(line)
-}
 
 function Lines({ lines, clamp, lineH, className }: { lines: string[]; clamp: number; lineH: number; className?: string }) {
   if (clamp <= 0 || lines.length === 0) return null
@@ -50,14 +47,6 @@ function Counts({ item, className }: { item: BulletinItem; className?: string })
       </Tooltip>
     </span>
   )
-}
-
-function gallery(item: BulletinItem): string[] {
-  const out: string[] = []
-  for (const pic of [item.image, ...item.tail.map((reply) => reply.image)]) {
-    if (pic && !out.includes(pic)) out.push(pic)
-  }
-  return out
 }
 
 function clean(line: string): string {
@@ -166,7 +155,7 @@ function Ad({ item, place, w, h, phone }: { item: BulletinItem; place: Placement
           {text ? <span className={cn('min-h-0 min-w-0 overflow-hidden', mode === 'side' ? 'flex-1' : 'shrink-0')}>{text}</span> : mode === 'side' ? <span className="flex-1" /> : null}
           {mode === 'side' && lead ? (
             <span className="block h-full shrink-0" style={{ width: sideW }}>
-              <Pic src={lead}className="h-full w-full" />
+              <Pic src={lead} className="h-full w-full" />
             </span>
           ) : null}
           {mode === 'poster' ? <Strip pics={pics} count={posterCount} className="w-full shrink-0" style={{ height: posterH }} /> : null}

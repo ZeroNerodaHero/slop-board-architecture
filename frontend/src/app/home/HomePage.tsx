@@ -266,7 +266,7 @@ export function HomePage() {
           </div>
           <div className="flex min-h-0 flex-col gap-6 md:h-full">
             <Bulletin />
-            <SiteNews live={!feedB} />
+            <SiteNews fresh={!feedB} />
           </div>
         </div>
     </PageFrame>

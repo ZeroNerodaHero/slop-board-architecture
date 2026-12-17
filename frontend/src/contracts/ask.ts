@@ -15,7 +15,7 @@ export function ask(board: string, slug: string, postId: number, turnstileToken?
   return request<{ id: string }>(
     'POST',
     `/api/boards/${encodeURIComponent(board)}/threads/${encodeURIComponent(slug)}/posts/${postId}/ask`,
-    turnstileToken ? { turnstileToken } : {}
+    { turnstileToken }
   )
 }
 

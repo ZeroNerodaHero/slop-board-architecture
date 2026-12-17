@@ -6,6 +6,7 @@ export interface Board {
   hue: number
   threads: number
   posts: number
+  images: number
   archived: number
 }
 
@@ -30,7 +31,6 @@ export interface PostAudio {
 }
 
 export interface PostFile {
-  id: string
   kind: 'pdf' | 'text' | 'video'
   name: string
   size: number
@@ -55,6 +55,7 @@ export interface ReplyPreview {
   text: string
   images: number
   audio: boolean
+  file: boolean
   author?: Author
 }
 
@@ -75,7 +76,7 @@ export interface Thread {
   archived: boolean
   closed: boolean
   posts: Post[]
-  hasMoreBefore: boolean
+  hasMoreAfter: boolean
 }
 
 export interface ThreadCard {

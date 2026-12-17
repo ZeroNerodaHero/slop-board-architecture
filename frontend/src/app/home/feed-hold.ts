@@ -57,7 +57,7 @@ export function useFeedHeld(): boolean {
 }
 
 export function useFeedPosts(): FeedPost[] {
-  return useQuery({ queryKey: FEED_KEY, queryFn: () => getFeed() }).data?.posts ?? []
+  return useQuery({ queryKey: FEED_KEY, queryFn: getFeed }).data?.posts ?? []
 }
 
 export function useHeldFeed() {

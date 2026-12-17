@@ -76,7 +76,7 @@ test('boards: GET /api/boards with totals', async () => {
 test('catalogue and archive page by cursor', async () => {
   const card = { slug: 'linux-fan-k3x9q2', board: 'tech', subject: 'linux fan', bumpedAt: 1, replies: 4, images: 2, archived: false, closed: false, sunk: false, sticky: true, excerpt: 'x', thumb: '/api/chat-images/t' }
   serve({ board: BOARD, threads: [card], next: 'abc' })
-  const page = await getThreads('tech')
+  const page = await getThreads('tech', null)
   assert.equal(only().url, '/api/boards/tech/threads')
   assert.equal(page.next, 'abc')
   assert.equal(page.threads[0]!.thumb, '/api/chat-images/t')
@@ -88,16 +88,16 @@ test('catalogue and archive page by cursor', async () => {
   assert.equal(calls[1]!.method, 'GET')
 })
 
-test('thread page pages back by post id, and asks which posts are mine', async () => {
-  const thread = { id: 'u', slug: 'linux-fan-k3x9q2', subject: 'linux fan', bumpedAt: 2, createdAt: 1, archived: false, closed: false, sunk: false, sticky: false, replies: 0, images: 1, continuesFrom: null, continuedIn: [], op: POST, posts: [POST], hasMoreBefore: true, hasMoreAfter: false }
+test('thread page pages forward from the op by post id, and asks which posts are mine', async () => {
+  const thread = { id: 'u', slug: 'linux-fan-k3x9q2', subject: 'linux fan', bumpedAt: 2, createdAt: 1, archived: false, closed: false, sunk: false, sticky: false, replies: 0, images: 1, continuesFrom: null, continuedIn: [], op: POST, posts: [POST], hasMoreBefore: true, hasMoreAfter: true }
   serve({ board: BOARD, thread })
-  const got = await getThread('tech', 'linux-fan-k3x9q2')
-  assert.equal(only().url, '/api/boards/tech/threads/linux-fan-k3x9q2')
-  assert.equal(got.thread.hasMoreBefore, true)
+  const got = await getThread('tech', 'linux-fan-k3x9q2', 0)
+  assert.equal(only().url, '/api/boards/tech/threads/linux-fan-k3x9q2?after=0')
+  assert.equal(got.thread.hasMoreAfter, true)
   assert.equal(got.thread.posts[0]!.file!.pages, 2)
   serve({ board: BOARD, thread })
   await getThread('tech', 'linux-fan-k3x9q2', 24011)
-  assert.equal(only().url, '/api/boards/tech/threads/linux-fan-k3x9q2?before=24011')
+  assert.equal(only().url, '/api/boards/tech/threads/linux-fan-k3x9q2?after=24011')
   serve({ postIds: [24011] })
   assert.deepEqual((await getMine('tech', 'linux-fan-k3x9q2')).postIds, [24011])
   assert.equal(only().url, '/api/boards/tech/threads/linux-fan-k3x9q2/mine')
@@ -237,7 +237,7 @@ test('files over the api limit for their kind are refused before upload', () => 
 
 test('the bulletin ranks threads by replies and keeps image urls as strings', () => {
   const card = (slug: string, replies: number, thumb: string | null) => ({ slug, board: 'tech', subject: slug, bumpedAt: 1, replies, images: 0, sticky: false, excerpt: 'body', thumb })
-  const items = classifiedThreads([card('a', 1, null), card('b', 5, '/api/chat-images/b')], [], () => 'hsl(1 55% 62%)')
+  const items = classifiedThreads([{ color: 'hsl(1 55% 62%)', cards: [card('a', 1, null), card('b', 5, '/api/chat-images/b')] }], [])
   assert.deepEqual(
     items.map((item) => item.slug),
     ['b', 'a']

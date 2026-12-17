@@ -133,15 +133,14 @@ export function BoardIndex() {
   const now = useNow()
   const [tick] = useState(now)
   const boards = useBoards().data?.boards ?? []
-  const threads = useEveryBoardThreads(boards.map((board) => board.slug))
+  const threads = useEveryBoardThreads(boards)
   useFeedEvents()
-  const rows = boards.map((board, i) => {
-    const active = threads.get(board.slug) ?? []
+  const rows = threads.map(({ board, cards: active }, i) => {
     const last = active.reduce((max, card) => Math.max(max, card.bumpedAt), 0)
     return {
       board,
       n: String(i + 1).padStart(2, '0'),
-      when: last ? shortWhen(last, tick) : 'now',
+      when: last ? shortWhen(last, tick) : '',
       color: boardColor(board.hue),
       activity: activityOf(active, tick)
     }

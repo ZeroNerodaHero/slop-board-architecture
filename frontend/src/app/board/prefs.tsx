@@ -4,6 +4,7 @@ import { useAtomValue } from 'jotai'
 import { useState, useSyncExternalStore } from 'react'
 
 import { boardKeys } from '@/app/board/data'
+import { BoardError, failureOf } from '@/app/board/failure'
 import {
   type BoardFilters,
   getFilters,
@@ -15,7 +16,6 @@ import {
   writeLocalFilters
 } from '@/contracts/board-filters'
 import { meAtom } from '@/infra/atoms/auth-atoms'
-import { messageOf } from '@/infra/api'
 import { queryClient } from '@/infra/query-client'
 import { Button, buttonClassName } from '@/shared-components/Button'
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog'
@@ -44,7 +44,11 @@ function HideWordsDialog({ onClose, onFailed }: { onClose: () => void; onFailed:
   const { filters, change } = useFilters()
   const [word, setWord] = useState('')
   const next = word.trim().toLowerCase()
-  const run = (target: string, on: boolean) => change(target, on).catch((err: unknown) => onFailed(messageOf(err)))
+  const run = (target: string, on: boolean) =>
+    change(target, on).catch((err: unknown) => {
+      const words = failureOf(err)
+      if (words) onFailed(words)
+    })
   return (
     <ConfirmDialog id="board-hide-words" title="hide words" closable alone yes="done" onYes={onClose} onNo={onClose}>
       <form
@@ -124,7 +128,7 @@ export function HideWordsButton({ id = 'board-hide-words' }: { id?: string }) {
           }}
         />
       )}
-      {failed && <ConfirmDialog id={`${id}-failed`} title={failed} closable alone yes="ok" onYes={() => setFailed(null)} onNo={() => setFailed(null)} />}
+      {failed && <BoardError id={`${id}-failed`} words={failed} onClose={() => setFailed(null)} />}
     </>
   )
 }

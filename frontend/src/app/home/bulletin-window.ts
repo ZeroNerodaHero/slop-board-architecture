@@ -56,10 +56,12 @@ export function useBulletinLayout(ref: RefObject<HTMLDivElement | null>): { layo
   const seed = useSeed()
   const box = useBulletinWindow(ref, phone)
   const boards = useBoards().data?.boards
-  const threads = useEveryBoardThreads((boards ?? []).map((board) => board.slug))
+  const threads = useEveryBoardThreads(boards ?? [])
   const feed = useFeedPosts()
-  const hues = new Map((boards ?? []).map((board) => [board.slug, board.hue]))
-  const pool = classifiedThreads([...threads.values()].flat(), feed, (board) => boardColor(hues.get(board) ?? 0))
+  const pool = classifiedThreads(
+    threads.map(({ board, cards }) => ({ color: boardColor(board.hue), cards })),
+    feed
+  )
   const layout = box.width > 0 && boards ? composeBulletin({ width: box.width, height: box.height, seed, phone }, pool) : null
   return { layout, box }
 }

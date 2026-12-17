@@ -4,7 +4,7 @@ import { useMatch, useParams } from 'react-router-dom'
 
 import { BoardColumn } from '@/app/board/BoardPage'
 import { BoardTitle, threadMatches, useBoardQuery } from '@/app/board/catalog'
-import { useArchive, useBoard, useThreadPosts, useThreads } from '@/app/board/data'
+import { useArchive, useBoard, useBoardEvents, useThreadPosts, useThreads } from '@/app/board/data'
 import { useFilters } from '@/app/board/prefs'
 import { ThreadPage } from '@/app/board/ThreadPage'
 import { ThreadSidebar } from '@/app/board/ThreadSidebar'
@@ -25,6 +25,7 @@ export function BoardStage() {
   const active = useThreads(slug)
   const archived = useArchive(slug, archive).cards
   const subject = useThreadPosts(slug, thread).thread?.subject
+  useBoardEvents(slug, thread)
   if (!board) return null
   const cards = (archive ? archived : active).filter(
     (card) => allows(filters, `${card.subject} ${card.excerpt}`) && threadMatches(query, card, thread)

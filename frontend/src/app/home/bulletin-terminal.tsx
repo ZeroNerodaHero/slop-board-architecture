@@ -1,7 +1,8 @@
 import { useRef, type CSSProperties } from 'react'
 import { Link } from 'react-router-dom'
 
-import type { BulletinItem, Placement } from '@/app/home/bulletin-service'
+import { greenLine } from '@/app/board/catalog'
+import { type BulletinItem, gallery, type Placement } from '@/app/home/bulletin-service'
 import { useBulletinLayout } from '@/app/home/bulletin-window'
 import { useIsMobile } from '@/infra/mobile'
 import { OFFLINE_LINE, SECTION_TITLE } from '@/shared-components/section'
@@ -14,10 +15,6 @@ const LINE = 17
 
 const TILE =
   'flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-card border border-primaryStroke bg-backgroundSecondary font-code outline-none hover:border-secondaryStroke focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue'
-
-function greenLine(line: string): boolean {
-  return line.startsWith('>') && !/^>>\d/.test(line)
-}
 
 function Lines({ lines, clamp, className }: { lines: string[]; clamp: number; className?: string }) {
   if (clamp <= 0 || lines.length === 0) return null
@@ -49,14 +46,6 @@ function Head({ item }: { item: BulletinItem }) {
       </Tooltip>
     </span>
   )
-}
-
-function gallery(item: BulletinItem): string[] {
-  const out: string[] = []
-  for (const pic of [item.image, ...item.tail.map((reply) => reply.image)]) {
-    if (pic && !out.includes(pic)) out.push(pic)
-  }
-  return out
 }
 
 function clean(line: string): string {

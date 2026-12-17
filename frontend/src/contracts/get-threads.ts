@@ -11,10 +11,10 @@ function listPath(board: string, list: 'threads' | 'archive', cursor: string | n
   return cursor ? `${path}?cursor=${encodeURIComponent(cursor)}` : path
 }
 
-export function getThreads(board: string, cursor: string | null = null): Promise<GetThreadsResponse> {
+export function getThreads(board: string, cursor: string | null): Promise<GetThreadsResponse> {
   return request<GetThreadsResponse>('GET', listPath(board, 'threads', cursor))
 }
 
-export function getArchive(board: string, cursor: string | null = null): Promise<GetThreadsResponse> {
+export function getArchive(board: string, cursor: string | null): Promise<GetThreadsResponse> {
   return request<GetThreadsResponse>('GET', listPath(board, 'archive', cursor))
 }

@@ -106,16 +106,24 @@ function buildItem(card: ThreadCard, replies: FeedPost[], color: string): Bullet
   }
 }
 
-export function classifiedThreads(cards: ThreadCard[], feed: FeedPost[], colorOf: (board: string) => string): BulletinItem[] {
+export function classifiedThreads(boards: { color: string; cards: ThreadCard[] }[], feed: FeedPost[]): BulletinItem[] {
   const replies = new Map<string, FeedPost[]>()
   for (const post of feed) {
     if (post.kind !== 'reply') continue
     const key = `${post.board}/${post.slug}`
     replies.set(key, [...(replies.get(key) ?? []), post])
   }
-  return cards
-    .map((card) => buildItem(card, replies.get(`${card.board}/${card.slug}`) ?? [], colorOf(card.board)))
+  return boards
+    .flatMap(({ color, cards }) => cards.map((card) => buildItem(card, replies.get(`${card.board}/${card.slug}`) ?? [], color)))
     .sort((a, b) => b.replies - a.replies || a.slug.localeCompare(b.slug))
+}
+
+export function gallery(item: BulletinItem): string[] {
+  const out: string[] = []
+  for (const pic of [item.image, ...item.tail.map((reply) => reply.image)]) {
+    if (pic && !out.includes(pic)) out.push(pic)
+  }
+  return out
 }
 
 export function prng(seed: number): () => number {

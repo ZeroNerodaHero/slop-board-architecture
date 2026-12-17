@@ -26,7 +26,7 @@ export function BoardCats() {
       {groups.map((group) => (
         <div key={group.name} className="grid grid-cols-[7.5rem_minmax(0,1fr)] items-start gap-x-2 px-1 py-1 max-sm:grid-cols-1 max-sm:py-2">
           <dt className="flex min-h-9 items-center font-code text-xs text-textTertiary max-sm:min-h-6">{group.name}</dt>
-          <dd className="flex min-w-0 flex-wrap gap-x-1">
+          <dd className="flex h-11 min-w-0 gap-x-1 overflow-x-auto sm:h-9">
             {group.slugs.map((slug) => {
               const board = byslug.get(slug)
               if (!board) return null
@@ -77,7 +77,7 @@ export function HomeStats() {
     return () => watch.disconnect()
   }, [hero.value, tight])
   return (
-    <dl id="home-stats-totals" className="grid grid-cols-3 grid-rows-2 gap-2">
+    <dl className="grid grid-cols-3 grid-rows-2 gap-2">
       <div className="col-span-1 row-span-2 flex min-w-0 flex-col justify-between rounded-card border border-secondaryStroke bg-backgroundTertiary px-3 py-2.5">
         <dt className="truncate font-code text-xs text-textSecondary">{hero.label}</dt>
         <dd ref={heroRef} className={`min-w-0 max-w-full overflow-hidden font-code leading-none tabular-nums text-textPrimary ${tight ? 'text-4xl' : 'text-5xl'}`}>

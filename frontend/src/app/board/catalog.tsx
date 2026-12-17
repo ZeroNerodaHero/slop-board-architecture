@@ -3,7 +3,7 @@ import { type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncEx
 import { Link } from 'react-router-dom'
 
 import { boardColor, useArchive, useThreads } from '@/app/board/data'
-import { SECTION_SNAP, TOP_VIEW } from '@/infra/page-snap'
+import { TOP_VIEW } from '@/infra/page-snap'
 import type { Board, ThreadCard } from '@/contracts/model'
 import { buttonClassName } from '@/shared-components/Button'
 import { Tooltip } from '@/shared-components/Tooltip'
@@ -262,14 +262,14 @@ export function BoardHead({
         </h2>
         <p className="mt-1 text-xs text-textTertiary">
           <span className="tabular-nums">{archived ? board.archived : board.threads}</span> threads
-          <span className="px-1.5">·</span>
-          <span className="tabular-nums">{board.posts}</span> posts
+          {!archived && (
+            <>
+              <span className="px-1.5">·</span>
+              <span className="tabular-nums">{board.posts}</span> posts
+            </>
+          )}
         </p>
       </div>
     </section>
   )
-}
-
-export function boardSnapClass() {
-  return cn(SECTION_SNAP, 'min-h-[calc(100dvh-var(--title-row,4rem)-var(--banner-h,0px))]')
 }

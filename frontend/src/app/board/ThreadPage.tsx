@@ -1,10 +1,11 @@
-import { RiArrowDownSLine, RiFlagLine } from '@remixicon/react'
+import { RiArrowDownSLine } from '@remixicon/react'
 import { useAtomValue } from 'jotai'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Navigate, useParams } from 'react-router-dom'
 
 import { BoardDropZone, ReplyComposer, type ReplyTarget } from '@/app/board/compose'
-import { boardKeys, useAsks, useBoard, useMine, useThreadEvents, useThreadPosts, useThreads } from '@/app/board/data'
+import { boardKeys, useAsks, useBoard, useMine, useThreadPosts, useThreads } from '@/app/board/data'
+import { BoardError, failureOf } from '@/app/board/failure'
 import { useFilters } from '@/app/board/prefs'
 import { BoardTitle, threadMatches, useBoardQuery } from '@/app/board/catalog'
 import { BoardFile } from '@/app/board/FileCard'
@@ -14,7 +15,7 @@ import { ThreadListSheet, ThreadSidebar } from '@/app/board/ThreadSidebar'
 import { ask, askedPosts } from '@/contracts/ask'
 import { allows } from '@/contracts/board-filters'
 import type { Author, Post } from '@/contracts/model'
-import { ApiError, messageOf } from '@/infra/api'
+import { ApiError } from '@/infra/api'
 import { meAtom } from '@/infra/atoms/auth-atoms'
 import { chatStyleAtom } from '@/infra/atoms/settings-atoms'
 import { COMPOSER_BOTTOM } from '@/infra/mobile'
@@ -26,7 +27,6 @@ import { Badge } from '@/shared-components/Badge'
 import { AudioPlayer } from '@/shared-components/ChatAudioPlayer'
 import { clock, LineActions, ReplyQuote, stamp } from '@/shared-components/ChatLine'
 import { ACTIONS_HIDDEN, ACTIONS_SHOWN, useLongPress } from '@/shared-components/ChatLineParts'
-import { ConfirmDialog } from '@/shared-components/ConfirmDialog'
 import { MediaBox } from '@/shared-components/MediaBox'
 import { OpenMediaContext, useOpenMedia } from '@/shared-components/media-context'
 import { MediaView } from '@/shared-components/MediaView'
@@ -40,7 +40,7 @@ import { cn } from '@/utils/cn'
 
 const PEEK_MS = 200
 const THUMB_MAX = [360, 150] as const
-const OLDER_PX = 400
+const MORE_PX = 400
 
 function ThreadImages({ post, at, total }: { post: Post; at: number; total: number }) {
   const open = useOpenMedia()
@@ -142,7 +142,6 @@ function PostLine({
   total,
   onReply,
   onAsk,
-  onReport,
   onJump,
   onQuote,
   known,
@@ -156,8 +155,7 @@ function PostLine({
   start: number
   total: number
   onReply: (post: Post) => void
-  onAsk: (id: number) => void
-  onReport: (id: number) => void
+  onAsk: (id: number) => Promise<void>
   onJump: (id: number) => void
   onQuote: (id: number) => void
   known: ReadonlyMap<number, Post>
@@ -190,8 +188,8 @@ function PostLine({
         <LineActions
           onReply={() => onReply(post)}
           text={post.text}
-          menu={[
-            ...(mine
+          menu={
+            mine
               ? []
               : [
                   {
@@ -201,9 +199,8 @@ function PostLine({
                     flash: asked ? undefined : 'request sent',
                     onPick: () => onAsk(post.id)
                   }
-                ]),
-            { key: 'report', label: 'report post', danger: true, onPick: () => onReport(post.id) }
-          ]}
+                ]
+          }
         />
       </span>
       <div className="min-w-0 flow-root">
@@ -235,7 +232,7 @@ function PostLine({
             <div className="mt-2 max-w-[65ch]">
               <ReplyQuote
                 shape="bubbles"
-                quote={{ from: labelOf(reply), text: reply.text, avatar: reply.author?.avatar ?? null, images: reply.images, audio: reply.audio }}
+                quote={{ from: labelOf(reply), text: reply.text, avatar: reply.author?.avatar ?? null, images: reply.images, file: reply.file, audio: reply.audio }}
                 onJump={() => onJump(reply.id)}
               />
             </div>
@@ -277,28 +274,25 @@ export function ThreadPage({
   const { filters } = useFilters()
   const query = useBoardQuery(board)
   const { board: spec } = useBoard(board)
-  const { thread: found, missing, older, loadOlder } = useThreadPosts(board, slug)
-  useThreadEvents(board, slug)
+  const { thread: found, missing, more, loadMore } = useThreadPosts(board, slug)
   const cards = useThreads(board)
   const mine = useMine(board, slug)
   const asked = askedPosts(useAsks().data, board, slug)
-  const human = useHumanTokens('reply-turnstile')
+  const closed = !!found && (found.closed || found.archived)
+  const human = useHumanTokens('reply-turnstile', !closed)
   const [listOwn, setListOwn] = useState(false)
   const listOpen = listOpenProp ?? listOwn
   const setListOpen = onList ?? setListOwn
   const [at, setAt] = useState<number | null>(null)
   const [reply, setReply] = useState<ReplyTarget | null>(null)
-  const [report, setReport] = useState<number | null>(null)
   const [askFailed, setAskFailed] = useState<string | null>(null)
   const follow = useRef(false)
   const meName = typeof me === 'string' ? me : null
   const tail = found?.posts[found.posts.length - 1]?.id
-  const head = found?.posts[0]?.id
   const pane = useRef<HTMLDivElement>(null)
   const scroller = useRef<HTMLDivElement>(null)
   const posts = useRef<HTMLDivElement>(null)
   const dock = useRef<HTMLDivElement>(null)
-  const before = useRef<number | null>(null)
   const [pinned, setPinned] = useState(true)
   const dockKey = found ? `${board}:${slug}:${found.posts.length}` : ''
 
@@ -331,18 +325,19 @@ export function ThreadPage({
     document.getElementById(`p${tail}`)?.scrollIntoView({ block: 'nearest' })
   }, [tail])
 
-  useLayoutEffect(() => {
+  const loadNear = () => {
     const el = scroller.current
-    if (!el || before.current === null) return
-    el.scrollTop += el.scrollHeight - before.current
-    before.current = null
-  }, [head])
+    if (!el || !more || el.scrollHeight - el.scrollTop - el.clientHeight > MORE_PX) return
+    void loadMore()
+  }
+
+  const loaded = found?.posts.length
+  useEffect(loadNear, [loaded])
 
   const [openThread, setOpenThread] = useState(`${board}/${slug}`)
   if (openThread !== `${board}/${slug}`) {
     setOpenThread(`${board}/${slug}`)
     setReply(null)
-    setReport(null)
     setQuoteAt(null)
   }
 
@@ -359,7 +354,6 @@ export function ThreadPage({
   const active = cards.filter(
     (card) => (card.slug === slug || allows(filters, `${card.subject} ${card.excerpt}`)) && threadMatches(query, card, slug)
   )
-  const closed = thread.closed || thread.archived
 
   const closeShot = () => setAt(null)
   const openMedia = (key: string) => {
@@ -375,9 +369,13 @@ export function ThreadPage({
     try {
       await ask(board, slug, id, await human.take())
     } catch (err) {
-      if (!(err instanceof ApiError && err.status === 409)) setAskFailed(messageOf(err))
+      if (!(err instanceof ApiError && err.status === 409)) {
+        setAskFailed(failureOf(err))
+        throw err
+      }
+    } finally {
+      void queryClient.invalidateQueries({ queryKey: boardKeys.asks })
     }
-    void queryClient.invalidateQueries({ queryKey: boardKeys.asks })
   }
   const starts = thread.posts.map((_, index) => thread.posts.slice(0, index).reduce((sum, item) => sum + item.images.length, 0))
 
@@ -390,12 +388,7 @@ export function ThreadPage({
               id="thread"
               ref={scroller}
               data-style={shape}
-              onScroll={(e) => {
-                const el = e.currentTarget
-                if (!older || el.scrollTop > OLDER_PX || before.current !== null) return
-                before.current = el.scrollHeight
-                void loadOlder()
-              }}
+              onScroll={loadNear}
               className={cn('min-h-0 px-1 text-sm', pinned ? 'flex-1 overflow-y-auto overscroll-contain' : 'overflow-visible')}
             >
               <div ref={posts}>
@@ -414,12 +407,11 @@ export function ThreadPage({
                       name: labelOf(item),
                       text: item.text,
                       images: item.images.length,
-                      video: item.file?.kind === 'video',
+                      file: !!item.file,
                       audio: !!item.audio
                     })
                   }
-                  onAsk={(id) => void sendAsk(id)}
-                  onReport={setReport}
+                  onAsk={sendAsk}
                   onJump={jump}
                   onQuote={(id) => setQuoteAt({ id, n: Date.now() })}
                   known={byId}
@@ -465,20 +457,7 @@ export function ThreadPage({
             onClose={closeShot}
           />
         )}
-        {report !== null && (
-          <ConfirmDialog
-            id="report-post"
-            title="report post"
-            closable
-            heroIcon={RiFlagLine}
-            heroDanger
-            yes="report"
-            no="cancel"
-            onYes={() => setReport(null)}
-            onNo={() => setReport(null)}
-          />
-        )}
-        {askFailed && <ConfirmDialog id="ask-failed" title={askFailed} closable alone yes="ok" onYes={() => setAskFailed(null)} onNo={() => setAskFailed(null)} />}
+        {askFailed && <BoardError id="ask-failed" words={askFailed} onClose={() => setAskFailed(null)} />}
       </OpenMediaContext.Provider>
   )
   if (embedded) return frame
