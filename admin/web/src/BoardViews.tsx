@@ -8,7 +8,7 @@ import { cn } from './cn';
 import { boardPath, linkClick } from './nav';
 import { Button, Chip } from './ui';
 
-const banned = (b: BoardBan) => b.user ?? (b.netHashPrefix ? `network ${b.netHashPrefix}` : `poster ${b.posterHashPrefix}`);
+const banned = (b: BoardBan) => b.user ?? (b.netHashPrefix ? `network ${b.netHashPrefix}` : b.account ? `account of poster ${b.posterHashPrefix}` : `poster ${b.posterHashPrefix}`);
 
 export function BansView({ tabs, onRefused }: { tabs: ReactNode; onRefused: () => void }) {
   const bans = usePaged('bans-note', listBans, byId, onRefused);
@@ -108,28 +108,20 @@ export function UploadsView({ tabs, onRefused }: { tabs: ReactNode; onRefused: (
       <Bar tabs={tabs} />
       <List id="uploads" rows={uploads.rows} error={uploads.error} empty="no uploads">
         {uploads.rows?.map((u) => {
-          const posted = u.board !== null && u.thread !== null && u.post !== null;
+          const at = u.board !== null && u.thread !== null && u.post !== null ? boardPath(u.board, u.thread) : null;
           return (
             <li key={u.id} className={ROW}>
-              {u.kind === 'image' && posted ? (
-                <Thumb id={u.id} />
-              ) : u.kind === 'image' ? (
-                <span className="inline-flex h-12 w-12 shrink-0 items-center justify-center border border-primaryStroke bg-backgroundTertiary text-[10px] font-semibold text-textTertiary">
-                  unposted
-                </span>
-              ) : (
-                <span className="inline-flex h-12 w-12 shrink-0 items-center justify-center">
-                  <Chip>{u.kind}</Chip>
-                </span>
-              )}
+              <span className="inline-flex h-12 w-12 shrink-0 items-center justify-center">
+                {u.kind === 'image' && at ? <Thumb id={u.id} /> : <Chip>{u.kind}</Chip>}
+              </span>
               <When at={u.createdAt} />
               <span className="ml-auto">
-                {u.board && u.thread && u.post !== null ? (
-                  <a href={boardPath(u.board, u.thread)} onClick={linkClick(boardPath(u.board, u.thread))} className={cn('font-code hover:text-primaryBlue', FOCUS)}>
+                {at ? (
+                  <a href={at} onClick={linkClick(at)} className={cn('font-code hover:text-primaryBlue', FOCUS)}>
                     /{u.board}/ &gt;&gt;{u.post}
                   </a>
                 ) : (
-                  u.kind !== 'image' && <Chip>unposted</Chip>
+                  <Chip>unposted</Chip>
                 )}
               </span>
             </li>

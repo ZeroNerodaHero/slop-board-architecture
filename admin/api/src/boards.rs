@@ -39,7 +39,7 @@ fn query_ok(query: &str) -> bool {
 
 fn passed(status: StatusCode) -> Result<StatusCode, Refusal> {
     if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
-        return Err(Refusal(StatusCode::BAD_GATEWAY, "api_refused", "retry"));
+        return Err(Refusal(StatusCode::BAD_GATEWAY, "the site api refused this", "retry"));
     }
     Ok(status)
 }
@@ -136,7 +136,7 @@ mod tests {
     fn an_api_refusal_is_not_a_lost_session() {
         for refused in [StatusCode::UNAUTHORIZED, StatusCode::FORBIDDEN] {
             let err = passed(refused).unwrap_err();
-            assert_eq!((err.0, err.1), (StatusCode::BAD_GATEWAY, "api_refused"));
+            assert_eq!((err.0, err.1), (StatusCode::BAD_GATEWAY, "the site api refused this"));
         }
         for kept in [StatusCode::OK, StatusCode::NO_CONTENT, StatusCode::NOT_FOUND, StatusCode::CONFLICT] {
             assert_eq!(passed(kept).unwrap(), kept);

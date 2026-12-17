@@ -383,6 +383,7 @@ export interface BoardBan {
   netHashPrefix: string | null;
   expiresAt: number | null;
   createdAt: number;
+  account: boolean;
 }
 
 export type BanScope = 'account' | 'poster' | 'net';

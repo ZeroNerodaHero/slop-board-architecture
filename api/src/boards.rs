@@ -1962,8 +1962,8 @@ async fn admin_ban(State(s): State<AppState>, headers: HeaderMap, Json(body): Js
 async fn admin_bans(State(s): State<AppState>, headers: HeaderMap, Query(q): Query<PageQuery>) -> Result<Response, ApiError> {
     let _actor = actor(&s, &headers).await?;
     let (page, offset) = page_of(&q);
-    let rows: Vec<(Uuid, Option<String>, Option<String>, String, Option<DateTime<Utc>>, DateTime<Utc>)> = sqlx::query_as(
-        "SELECT b.id, CASE WHEN b.poster_hash IS NULL THEN s.name END, encode(b.poster_hash, 'hex'), COALESCE(b.net_hash, ''), b.expires_at, b.created_at
+    let rows: Vec<(Uuid, Option<String>, Option<String>, String, Option<DateTime<Utc>>, DateTime<Utc>, bool)> = sqlx::query_as(
+        "SELECT b.id, CASE WHEN b.poster_hash IS NULL THEN s.name END, encode(b.poster_hash, 'hex'), COALESCE(b.net_hash, ''), b.expires_at, b.created_at, b.user_id IS NOT NULL
          FROM board_bans b LEFT JOIN streamers s ON s.id = b.user_id
          WHERE b.lifted_at IS NULL
          ORDER BY b.created_at DESC, b.id LIMIT $1 OFFSET $2",
@@ -1975,7 +1975,7 @@ async fn admin_bans(State(s): State<AppState>, headers: HeaderMap, Query(q): Que
     let bans: Vec<Value> = rows.into_iter().map(|row| json!({
         "id": row.0, "user": row.1, "posterHashPrefix": row.2.unwrap_or_default().chars().take(8).collect::<String>(),
         "netHashPrefix": if row.3.is_empty() { Value::Null } else { json!(row.3.chars().take(8).collect::<String>()) },
-        "expiresAt": row.4.map(ms), "createdAt": ms(row.5),
+        "expiresAt": row.4.map(ms), "createdAt": ms(row.5), "account": row.6,
     })).collect();
     Ok(private_json(StatusCode::OK, paged(bans, page), None))
 }
@@ -2886,6 +2886,7 @@ mod tests {
         let ban_of = |id: &Value| bans["rows"].as_array().unwrap().iter().find(|b| b["id"] == *id).expect("ban listed").clone();
         assert!(ban_of(&by_post["id"])["user"].is_null());
         assert_eq!(ban_of(&by_name["id"])["user"], name.as_str());
+        assert_eq!((ban_of(&by_post["id"])["account"].as_bool(), ban_of(&by_name["id"])["account"].as_bool()), (Some(true), Some(true)));
         sqlx::query("DELETE FROM board_bans WHERE user_id = $1").bind(who).execute(&db).await.unwrap();
 
         sqlx::query("DELETE FROM board_post_images WHERE post_id = $1").bind(post).execute(&db).await.unwrap();
