@@ -1813,8 +1813,14 @@ async fn actor(s: &AppState, headers: &HeaderMap) -> Result<String, ApiError> {
     if !crate::debug::is_admin(s, headers).await? {
         return Err(coded(StatusCode::FORBIDDEN, "not an admin", "not_admin"));
     }
-    let me = auth::whoami(&s.db, headers).await?;
-    let name = me.map(|m| m.name).unwrap_or_else(|| "ops".into());
+    let name = match auth::whoami(&s.db, headers).await? {
+        Some(me) => me.name,
+        None => headers
+            .get("x-admin-actor")
+            .and_then(|v| v.to_str().ok())
+            .filter(|v| !v.is_empty() && v.len() <= 64 && v.bytes().all(|b| b.is_ascii_graphic()))
+            .map_or_else(|| "ops".into(), str::to_owned),
+    };
     auth::limit(s, &format!("rl:board-admin:{name}"), 600, 120, "slow down").await?;
     Ok(name)
 }
@@ -1953,14 +1959,17 @@ async fn admin_ban(State(s): State<AppState>, headers: HeaderMap, Json(body): Js
     Ok(private_json(StatusCode::CREATED, json!({ "id": id }), None))
 }
 
-async fn admin_bans(State(s): State<AppState>, headers: HeaderMap, Query(_q): Query<ListQuery>) -> Result<Response, ApiError> {
+async fn admin_bans(State(s): State<AppState>, headers: HeaderMap, Query(q): Query<PageQuery>) -> Result<Response, ApiError> {
     let _actor = actor(&s, &headers).await?;
+    let (page, offset) = page_of(&q);
     let rows: Vec<(Uuid, Option<String>, Option<String>, String, Option<DateTime<Utc>>, DateTime<Utc>)> = sqlx::query_as(
         "SELECT b.id, s.name, encode(b.poster_hash, 'hex'), COALESCE(b.net_hash, ''), b.expires_at, b.created_at
          FROM board_bans b LEFT JOIN streamers s ON s.id = b.user_id
          WHERE b.lifted_at IS NULL
-         ORDER BY b.created_at DESC LIMIT 50",
+         ORDER BY b.created_at DESC, b.id LIMIT $1 OFFSET $2",
     )
+    .bind(ADMIN_PAGE + 1)
+    .bind(offset)
     .fetch_all(&s.db)
     .await?;
     let bans: Vec<Value> = rows.into_iter().map(|row| json!({
@@ -1968,7 +1977,7 @@ async fn admin_bans(State(s): State<AppState>, headers: HeaderMap, Query(_q): Qu
         "netHashPrefix": if row.3.is_empty() { Value::Null } else { json!(row.3.chars().take(8).collect::<String>()) },
         "expiresAt": row.4.map(ms), "createdAt": ms(row.5),
     })).collect();
-    Ok(private_json(StatusCode::OK, json!({ "bans": bans }), None))
+    Ok(private_json(StatusCode::OK, paged(bans, page), None))
 }
 
 async fn admin_unban(State(s): State<AppState>, headers: HeaderMap, Path(id): Path<Uuid>) -> Result<Response, ApiError> {
@@ -2025,8 +2034,8 @@ async fn admin_board_create(State(s): State<AppState>, headers: HeaderMap, Json(
         return Err(coded(StatusCode::BAD_REQUEST, "bad board", "bad_board"));
     }
     sqlx::query(
-        "INSERT INTO boards (slug, name, description, belong, dont, note, hue, slot_cap, bump_limit, post_max, strict_sfw, auto_archive, site_mods_only)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
+        "INSERT INTO boards (slug, name, description, belong, dont, note, hue, slot_cap, bump_limit, post_max, strict_sfw, auto_archive, site_mods_only, position)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, (SELECT COALESCE(max(position), 0) + 1 FROM boards))",
     )
     .bind(&slug)
     .bind(title.trim())
@@ -2050,8 +2059,7 @@ async fn admin_board_create(State(s): State<AppState>, headers: HeaderMap, Json(
 
 async fn admin_board_patch(State(s): State<AppState>, headers: HeaderMap, Path(slug): Path<String>, Json(body): Json<BoardWrite>) -> Result<Response, ApiError> {
     let actor = actor(&s, &headers).await?;
-    let id: Option<Uuid> = sqlx::query_scalar("SELECT id FROM boards WHERE slug = $1").bind(&slug).fetch_optional(&s.db).await?;
-    let Some(id) = id else { return Err(coded(StatusCode::NOT_FOUND, "no such board", "not_found")) };
+    let id = admin_board_id(&s, &slug).await?;
     sqlx::query(
         "UPDATE boards SET
             name = COALESCE($2, name), description = COALESCE($3, description), belong = COALESCE($4, belong), dont = COALESCE($5, dont), note = COALESCE($6, note),
@@ -2209,14 +2217,14 @@ async fn admin_news_create(State(s): State<AppState>, headers: HeaderMap, Json(b
 
 async fn admin_news_patch(State(s): State<AppState>, headers: HeaderMap, Path(id): Path<Uuid>, Json(body): Json<NewsWrite>) -> Result<Response, ApiError> {
     let actor = actor(&s, &headers).await?;
-    if let Some(href) = body.href.as_deref() {
+    if let Some(href) = body.href.as_deref().filter(|h| !h.is_empty()) {
         if !href_ok(href) {
             return Err(coded(StatusCode::BAD_REQUEST, "bad link", "bad_href"));
         }
     }
     sqlx::query(
         "UPDATE site_news SET
-            title = COALESCE($2, title), body = COALESCE($3, body), href = COALESCE($4, href),
+            title = COALESCE($2, title), body = COALESCE($3, body), href = CASE WHEN $4 = '' THEN NULL ELSE COALESCE($4, href) END,
             published_at = CASE WHEN $5::bool IS NULL THEN published_at WHEN $5 THEN COALESCE(published_at, now()) ELSE NULL END
          WHERE id = $1",
     )
@@ -2279,11 +2287,11 @@ async fn admin_posts(State(s): State<AppState>, headers: HeaderMap, Path((slug, 
     let _actor = actor(&s, &headers).await?;
     let found = find_thread(&s, &slug, &thread).await?;
     let (page, offset) = page_of(&q);
-    let rows: Vec<(i64, Option<String>, Option<String>, Option<String>, Option<DateTime<Utc>>, Vec<Uuid>, bool, Option<String>, Option<DateTime<Utc>>)> = sqlx::query_as(
-        "SELECT p.public_id, p.anon, p.body, u.name, p.created_at, ARRAY(SELECT i.image_id FROM board_post_images i WHERE i.post_id = p.id ORDER BY i.position), p.audio_id IS NOT NULL, NULL::text, NULL::timestamptz
-         FROM board_posts p LEFT JOIN users u ON u.id = p.author_id WHERE p.thread_id = $1
+    let rows: Vec<(i64, Option<String>, Option<String>, Option<String>, Option<DateTime<Utc>>, Vec<Uuid>, bool, Option<String>, Option<String>, Option<DateTime<Utc>>)> = sqlx::query_as(
+        "SELECT p.public_id, p.anon, p.body, CASE WHEN p.as_account THEN u.name END, p.created_at, ARRAY(SELECT i.image_id FROM board_post_images i WHERE i.post_id = p.id ORDER BY i.position), p.audio_id IS NOT NULL, f.kind, NULL::text, NULL::timestamptz
+         FROM board_posts p LEFT JOIN users u ON u.id = p.author_id LEFT JOIN board_post_files f ON f.post_id = p.id WHERE p.thread_id = $1
          UNION ALL
-         SELECT r.public_id, NULL, NULL, NULL, NULL, '{}'::uuid[], false, r.actor, r.removed_at
+         SELECT r.public_id, NULL, NULL, NULL, NULL, '{}'::uuid[], false, NULL, r.actor, r.removed_at
          FROM board_post_removals r WHERE r.thread_id = $1
          ORDER BY 1 LIMIT $2 OFFSET $3",
     )
@@ -2292,9 +2300,9 @@ async fn admin_posts(State(s): State<AppState>, headers: HeaderMap, Path((slug, 
     .bind(offset)
     .fetch_all(&s.db)
     .await?;
-    let posts = rows.into_iter().map(|row| match row.8 {
-        Some(at) => json!({ "id": row.0, "removedBy": row.7, "removedAt": ms(at) }),
-        None => json!({ "id": row.0, "anon": row.1, "text": row.2, "author": row.3, "at": row.4.map(ms), "images": row.5, "audio": row.6 }),
+    let posts = rows.into_iter().map(|row| match row.9 {
+        Some(at) => json!({ "id": row.0, "removedBy": row.8, "removedAt": ms(at) }),
+        None => json!({ "id": row.0, "anon": row.1, "text": row.2, "author": row.3, "at": row.4.map(ms), "images": row.5, "audio": row.6, "file": row.7 }),
     }).collect();
     Ok(private_json(StatusCode::OK, paged(posts, page), None))
 }
@@ -2302,15 +2310,14 @@ async fn admin_posts(State(s): State<AppState>, headers: HeaderMap, Path((slug, 
 async fn admin_uploads(State(s): State<AppState>, headers: HeaderMap, Query(q): Query<PageQuery>) -> Result<Response, ApiError> {
     let _actor = actor(&s, &headers).await?;
     let (page, offset) = page_of(&q);
-    let rows: Vec<(Uuid, String, DateTime<Utc>, Option<String>, Option<String>, Option<String>, Option<i64>)> = sqlx::query_as(
-        "SELECT f.id, f.kind, f.created_at, u.name, b.slug, t.slug, p.public_id FROM (
-             SELECT i.id, 'image' AS kind, i.created_at, i.created_by, (SELECT pi.post_id FROM board_post_images pi WHERE pi.image_id = i.id) AS post_id FROM chat_images i WHERE i.intended_kind = 'board'
+    let rows: Vec<(Uuid, String, DateTime<Utc>, Option<String>, Option<String>, Option<i64>)> = sqlx::query_as(
+        "SELECT f.id, f.kind, f.created_at, b.slug, t.slug, p.public_id FROM (
+             SELECT i.id, 'image' AS kind, i.created_at, (SELECT pi.post_id FROM board_post_images pi WHERE pi.image_id = i.id) AS post_id FROM chat_images i WHERE i.intended_kind = 'board'
              UNION ALL
-             SELECT a.id, 'audio', a.created_at, a.created_by, (SELECT bp.id FROM board_posts bp WHERE bp.audio_id = a.id) FROM chat_audio a WHERE a.intended_kind = 'board'
+             SELECT a.id, 'audio', a.created_at, (SELECT bp.id FROM board_posts bp WHERE bp.audio_id = a.id) FROM chat_audio a WHERE a.intended_kind = 'board'
              UNION ALL
-             SELECT bf.id, bf.kind, bf.created_at, bf.created_by, bf.post_id FROM board_post_files bf
+             SELECT bf.id, bf.kind, bf.created_at, bf.post_id FROM board_post_files bf
          ) f
-         LEFT JOIN users u ON u.id = f.created_by
          LEFT JOIN board_posts p ON p.id = f.post_id
          LEFT JOIN board_threads t ON t.id = p.thread_id
          LEFT JOIN boards b ON b.id = t.board_id
@@ -2321,7 +2328,7 @@ async fn admin_uploads(State(s): State<AppState>, headers: HeaderMap, Query(q): 
     .fetch_all(&s.db)
     .await?;
     let uploads = rows.into_iter().map(|row| json!({
-        "id": row.0, "kind": row.1, "createdAt": ms(row.2), "user": row.3, "board": row.4, "thread": row.5, "post": row.6,
+        "id": row.0, "kind": row.1, "createdAt": ms(row.2), "board": row.3, "thread": row.4, "post": row.5,
     })).collect();
     Ok(private_json(StatusCode::OK, paged(uploads, page), None))
 }
@@ -2828,7 +2835,8 @@ mod tests {
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0]["id"], kept);
         assert_eq!(rows[0]["text"], "kept");
-        assert_eq!(rows[0]["author"], name.as_str());
+        assert!(rows[0]["author"].is_null());
+        assert!(rows[0]["file"].is_null());
         assert_eq!(rows[0]["images"], json!([image]));
         assert_eq!(rows[1]["id"], gone);
         assert_eq!(rows[1]["removedBy"], "ops");
@@ -2837,21 +2845,26 @@ mod tests {
 
         let uploads = body_of(admin_uploads(State(s.clone()), ops(), first()).await.unwrap()).await;
         let up = uploads["rows"].as_array().unwrap().iter().find(|u| u["id"] == json!(image)).expect("upload listed").clone();
-        assert_eq!((up["kind"].as_str(), up["user"].as_str(), up["board"].as_str(), up["thread"].as_str(), up["post"].as_i64()), (Some("image"), Some(name.as_str()), Some(slug.as_str()), Some(thread.as_str()), Some(kept)));
+        assert_eq!((up["kind"].as_str(), up["board"].as_str(), up["thread"].as_str(), up["post"].as_i64()), (Some("image"), Some(slug.as_str()), Some(thread.as_str()), Some(kept)));
+        assert!(up.get("user").is_none());
 
-        let made = body_of(admin_news_create(State(s.clone()), ops(), Json(NewsWrite { slug: Some(format!("draft-{run}")), title: Some("draft".into()), body: None, href: None, publish: None })).await.unwrap()).await;
+        let mut editor = ops();
+        editor.insert("x-admin-actor", HeaderValue::from_static("pl-editor"));
+        let made = body_of(admin_news_create(State(s.clone()), editor.clone(), Json(NewsWrite { slug: Some(format!("draft-{run}")), title: Some("draft".into()), body: None, href: Some("/meta".into()), publish: None })).await.unwrap()).await;
+        let id: Uuid = serde_json::from_value(made["id"].clone()).unwrap();
+        admin_news_patch(State(s.clone()), editor, Path(id), Json(NewsWrite { slug: None, title: None, body: None, href: Some(String::new()), publish: None })).await.unwrap();
         let news = body_of(admin_news(State(s.clone()), ops(), first()).await.unwrap()).await;
         let draft = news["rows"].as_array().unwrap().iter().find(|n| n["id"] == made["id"]).expect("draft listed").clone();
         assert!(draft["publishedAt"].is_null());
-        let id: Uuid = serde_json::from_value(made["id"].clone()).unwrap();
+        assert!(draft["href"].is_null());
+        assert_eq!(draft["actor"], "pl-editor");
         assert_eq!(admin_news_delete(State(s.clone()), ops(), Path(id)).await.unwrap().status(), StatusCode::NO_CONTENT);
         assert_eq!(admin_news_delete(State(s.clone()), ops(), Path(id)).await.unwrap_err().status(), StatusCode::NOT_FOUND);
 
         let all: Vec<String> = sqlx::query_scalar("SELECT slug FROM boards ORDER BY position, slug").fetch_all(&db).await.unwrap();
         let bad = admin_board_order(State(s.clone()), ops(), Json(BoardOrder { slugs: vec![slug.clone(), slug.clone()] })).await.unwrap_err();
         assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
-        let mut dupes = all.clone();
-        dupes[0] = dupes[1].clone();
+        let dupes = vec![all[0].clone(); all.len()];
         assert_eq!(admin_board_order(State(s.clone()), ops(), Json(BoardOrder { slugs: dupes })).await.unwrap_err().status(), StatusCode::BAD_REQUEST);
         let unchanged: Vec<String> = sqlx::query_scalar("SELECT slug FROM boards ORDER BY position, slug").fetch_all(&db).await.unwrap();
         assert_eq!(unchanged, all);
@@ -2860,6 +2873,14 @@ mod tests {
         let now: Vec<String> = sqlx::query_scalar("SELECT slug FROM boards ORDER BY position, slug").fetch_all(&db).await.unwrap();
         assert_eq!(now, reversed);
         admin_board_order(State(s.clone()), ops(), Json(BoardOrder { slugs: all })).await.unwrap();
+        let added = format!("adn{run}");
+        let created = admin_board_create(State(s.clone()), ops(), Json(BoardWrite { slug: Some(added.clone()), title: Some("added".into()), hue: None, description: None, belong: None, dont: None, note: None, slots: None, bump_limit: None, post_max: None, strict_sfw: None, auto_archive: None, site_mods_only: None })).await.unwrap();
+        assert_eq!(created.status(), StatusCode::CREATED);
+        let last: Vec<String> = sqlx::query_scalar("SELECT slug FROM boards ORDER BY position DESC, slug DESC LIMIT 1").fetch_all(&db).await.unwrap();
+        assert_eq!(last, vec![added.clone()]);
+        sqlx::query("DELETE FROM boards WHERE slug = $1").bind(&added).execute(&db).await.unwrap();
+        let bans = body_of(admin_bans(State(s.clone()), ops(), first()).await.unwrap()).await;
+        assert!(bans["rows"].is_array() && bans["more"].is_boolean());
 
         sqlx::query("DELETE FROM board_post_images WHERE post_id = $1").bind(post).execute(&db).await.unwrap();
         sqlx::query("DELETE FROM board_posts WHERE id = $1").bind(post).execute(&db).await.unwrap();

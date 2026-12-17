@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use axum::body::Body;
 use axum::extract::{Path, Request, State};
 use axum::http::{header, HeaderMap, Method, StatusCode};
@@ -21,8 +23,8 @@ impl Client {
     pub(crate) fn from_env() -> Self {
         Client {
             base: std::env::var("API_URL").unwrap_or_default().trim_end_matches('/').to_owned(),
-            token: std::env::var("OPS_TOKEN").unwrap_or_default(),
-            http: reqwest::Client::new(),
+            token: std::env::var("OPS_TOKEN").unwrap_or_default().trim().to_owned(),
+            http: reqwest::Client::builder().timeout(Duration::from_secs(15)).build().expect("http client"),
         }
     }
 }
@@ -37,7 +39,7 @@ fn query_ok(query: &str) -> bool {
 
 pub(crate) async fn proxy(State(app): State<App>, headers: HeaderMap, Path(tail): Path<String>, req: Request) -> Result<Response, Refusal> {
     let editor = crate::github::editor(&app, &headers).await?;
-    if app.boards.base.is_empty() || app.boards.token.is_empty() {
+    if app.boards.base.is_empty() || app.boards.token.len() < 16 {
         return Err(Refusal(StatusCode::SERVICE_UNAVAILABLE, "boards are not wired", "retry"));
     }
     let (parts, body) = req.into_parts();
@@ -46,7 +48,7 @@ pub(crate) async fn proxy(State(app): State<App>, headers: HeaderMap, Path(tail)
         return Err(Refusal(StatusCode::NOT_FOUND, "no such route", "route"));
     }
     let bytes = axum::body::to_bytes(body, 64 * 1024).await.map_err(|_| Refusal(StatusCode::BAD_REQUEST, "body too big", "smaller"))?;
-    let mut forward = app.boards.http.request(parts.method.clone(), format!("{}/api/admin/{tail}{}{query}", app.boards.base, if query.is_empty() { "" } else { "?" })).bearer_auth(&app.boards.token);
+    let mut forward = app.boards.http.request(parts.method.clone(), format!("{}/api/admin/{tail}{}{query}", app.boards.base, if query.is_empty() { "" } else { "?" })).bearer_auth(&app.boards.token).header("x-admin-actor", editor.actor());
     if !bytes.is_empty() {
         forward = forward.header(header::CONTENT_TYPE, "application/json").body(bytes.clone());
     }
@@ -66,7 +68,11 @@ pub(crate) async fn proxy(State(app): State<App>, headers: HeaderMap, Path(tail)
     })?;
     let status = res.status();
     let content_type = res.headers().get(header::CONTENT_TYPE).cloned();
-    let mut out = Response::new(Body::from(res.bytes().await.unwrap_or_default()));
+    let bytes = res.bytes().await.map_err(|e| {
+        log::warn!("boards proxy: {e}");
+        Refusal(StatusCode::BAD_GATEWAY, "api did not answer", "retry")
+    })?;
+    let mut out = Response::new(Body::from(bytes));
     *out.status_mut() = status;
     if let Some(ct) = content_type {
         out.headers_mut().insert(header::CONTENT_TYPE, ct);
@@ -87,7 +93,7 @@ mod tests {
     #[tokio::test]
     async fn the_proxy_needs_an_editor_and_audits_before_it_forwards() {
         let (mut app, dir) = crate::test_app();
-        app.boards = Client { base: "http://127.0.0.1:1".into(), token: "t".into(), http: reqwest::Client::new() };
+        app.boards = Client { base: "http://127.0.0.1:1".into(), token: "t".repeat(16), http: reqwest::Client::new() };
         let send = |h: HeaderMap, method: &str, tail: &str| proxy(State(app.clone()), h, Path(tail.to_string()), call(method, tail));
         assert_eq!(send(HeaderMap::new(), "POST", "boards/tech/threads/x/sticky").await.unwrap_err().0, StatusCode::FORBIDDEN);
         let billy = owner(&app).await;
