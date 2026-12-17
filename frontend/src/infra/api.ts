@@ -979,7 +979,7 @@ export const api = {
     uploadWithProgress<{ name: string; avatar: number }>('PUT', `/api/streamers/${name}/avatar`, jpeg, onProgress),
   avatarInUse: (name: string) => request<AvatarInUse>('GET', `/api/streamers/${name}/avatar/use`),
   useAvatar: (name: string, pick: AvatarPick) => request<AvatarInUse>('PUT', `/api/streamers/${name}/avatar/use`, { use: pick }),
-  saveSocials: (name: string, socials: Socials) => request<{ name: string; socials: Socials }>('PUT', `/api/streamers/${encodeURIComponent(name)}/socials`, socials),
+  saveSocials: (name: string, socials: Socials) => request<{ name: string; socials: Socials }>('PUT', `/api/streamers/${name}/socials`, socials),
   setPresence: (name: string, status: PresenceChoice) => request<{ status: PresenceChoice; presence: Presence }>('PUT', `/api/streamers/${name}/presence`, { status }),
   avatarUrl: (name: string, version: number) => `/api/streamers/${encodeURIComponent(name)}/avatar?v=${version}`,
   health: async (): Promise<Health> => {

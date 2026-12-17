@@ -21,7 +21,6 @@ import {
 } from '@remixicon/react';
 
 import { hostOf, type SocialKind, type Socials as SocialsDoc, type SocialsSize } from '@/infra/socials';
-import { buttonClassName } from '@/shared-components/Button';
 import { ExternalLink } from '@/shared-components/ExternalLink';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
@@ -70,23 +69,16 @@ const LINK =
 interface SocialsProps {
   name: string;
   doc: SocialsDoc;
-  onEdit?: () => void;
   id?: string;
   className?: string;
 }
 
-export function Socials({ name, doc, onEdit, id = 'socials', className }: SocialsProps) {
+export function Socials({ name, doc, id = 'socials', className }: SocialsProps) {
   const px = SOCIAL_ICON_PX[doc.size];
   if (doc.links.length === 0) {
     return (
       <div id={id} data-layout={doc.layout} data-size={doc.size} data-empty className={cn('flex flex-wrap items-center gap-3 text-textSecondary', className)}>
-        {onEdit ? (
-          <button id="socials-edit" type="button" onClick={onEdit} className={buttonClassName('primary', 'px-3 py-1.5 text-sm')}>
-            add links
-          </button>
-        ) : (
-          <p>{name} has not put any links here yet.</p>
-        )}
+        <p>{name} has not put any links here yet.</p>
       </div>
     );
   }
@@ -99,7 +91,7 @@ export function Socials({ name, doc, onEdit, id = 'socials', className }: Social
           const host = hostOf(link.url);
           return (
             <li key={`${link.url}-${i}`} className="min-w-0">
-              <Tooltip content={`${word} · ${host}`}>
+              <Tooltip content={doc.layout === 'row' ? host : ''}>
                 <ExternalLink
                   href={link.url}
                   from={`${name} put this link here, not this site.`}
@@ -121,11 +113,6 @@ export function Socials({ name, doc, onEdit, id = 'socials', className }: Social
           );
         })}
       </ul>
-      {onEdit && (
-        <button id="socials-edit" type="button" onClick={onEdit} className={buttonClassName('secondary', 'mt-3 px-3 py-1.5 text-sm')}>
-          edit links
-        </button>
-      )}
     </div>
   );
 }

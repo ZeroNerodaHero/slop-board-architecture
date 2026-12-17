@@ -34,8 +34,8 @@ export const profileAvatarStatusAtom = atom('');
 export const profileVerifiedAtom = atom(false);
 export const profileSocialsAtom = atom<Socials>(EMPTY_SOCIALS);
 export const profileSocialsStatusAtom = atom('');
-const loadedSocialsAtom = atom(socialsKey(EMPTY_SOCIALS));
-export const profileSocialsDirtyAtom = atom((get) => socialsKey(get(profileSocialsAtom)) !== get(loadedSocialsAtom));
+const savedSocialsAtom = atom<Socials>(EMPTY_SOCIALS);
+export const profileSocialsDirtyAtom = atom((get) => socialsKey(get(profileSocialsAtom)) !== socialsKey(get(savedSocialsAtom)));
 
 export const myAvatarVersionAtom = atom((get) => (get(profileForAtom) === get(myNameAtom) ? get(profileAvatarAtom) : null));
 export const myCustomAvatarAtom = atom((get) => (get(profileForAtom) === get(myNameAtom) ? get(profileCustomAvatarAtom) : null));
@@ -62,13 +62,10 @@ export async function loadMyProfile(): Promise<void> {
   const mine = ++generation;
   if (store.get(profileForAtom) !== name) {
     if (store.get(profileBioAtom).trim() === store.get(loadedBioAtom)) store.set(profileBioAtom, '');
-    if (socialsKey(store.get(profileSocialsAtom)) === store.get(loadedSocialsAtom)) store.set(profileSocialsAtom, EMPTY_SOCIALS);
     store.set(profileBioStatusAtom, '');
     store.set(profileAvatarStatusAtom, '');
     store.set(profileAvatarAtom, null);
     store.set(profileCustomAvatarAtom, null);
-    store.set(profileSocialsStatusAtom, '');
-    store.set(loadedSocialsAtom, socialsKey(EMPTY_SOCIALS));
     store.set(profileVerifiedAtom, false);
     store.set(profileForAtom, name);
     store.set(loadedBioAtom, '');
@@ -79,9 +76,6 @@ export async function loadMyProfile(): Promise<void> {
     if (mine !== generation) return;
     store.set(loadedBioAtom, p.bio ?? '');
     if (!store.get(profileBioAtom)) store.set(profileBioAtom, store.get(loadedBioAtom));
-    const socials = cleanSocials(p.socials);
-    store.set(loadedSocialsAtom, socialsKey(socials));
-    if (socialsKey(store.get(profileSocialsAtom)) === socialsKey(EMPTY_SOCIALS)) store.set(profileSocialsAtom, socials);
     store.set(profileAvatarAtom, p.avatar ?? null);
     if (p.avatar != null) store.set(profileCustomAvatarAtom, p.avatar);
     store.set(profileVerifiedAtom, p.verified === true);
@@ -188,12 +182,13 @@ export function setSocialsSize(size: SocialsSize) {
   editSocials((doc) => ({ ...doc, size }));
 }
 
-export async function saveMySocials(): Promise<Socials | null> {
-  const name = store.get(myNameAtom);
-  if (!isValidName(name)) {
-    store.set(profileSocialsStatusAtom, 'pick a name first');
-    return null;
-  }
+export function startSocials(doc: Socials) {
+  store.set(savedSocialsAtom, doc);
+  store.set(profileSocialsAtom, doc);
+  store.set(profileSocialsStatusAtom, '');
+}
+
+export async function saveMySocials(name: string): Promise<Socials | null> {
   const draft = store.get(profileSocialsAtom);
   const links: SocialLink[] = [];
   for (const [i, link] of draft.links.entries()) {
@@ -208,10 +203,8 @@ export async function saveMySocials(): Promise<Socials | null> {
   try {
     const saved = await api.saveSocials(name, { layout: draft.layout, size: draft.size, links });
     const kept = cleanSocials(saved.socials);
-    if (store.get(profileForAtom) === name) {
-      store.set(loadedSocialsAtom, socialsKey(kept));
-      if (store.get(profileSocialsAtom) === draft) store.set(profileSocialsAtom, kept);
-    }
+    store.set(savedSocialsAtom, kept);
+    if (store.get(profileSocialsAtom) === draft) store.set(profileSocialsAtom, kept);
     return kept;
   } catch (err) {
     store.set(profileSocialsStatusAtom, `not saved: ${messageOf(err)}`);

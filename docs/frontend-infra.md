@@ -151,7 +151,7 @@ here guesses. Same shape as the other atom modules. See docs/status.md.
 My profile, from anywhere: the status (one line beside the name; `bio` on the wire, since
 `status` is the presence choice's word, docs/status.md), the picture, what my stream's page
 shows while I am not live (the offline picture and the line under the word), and where
-else to find me (the links, docs/socials.md), edited on my own page under the player. All saved under the name I am, which is the login, else the nick
+else to find me (the links, docs/socials.md), edited on my own `/profile/<name>`. All saved under the name I am, which is the login, else the nick
 lowercased (every valid nick is a valid name). The user modal's profile tab edits the
 first three and the corner panel shows the picture. Its own atoms, not the go live page's
 (that page keeps only the thumbnails and the picture library, under the name it streams as,
@@ -666,7 +666,7 @@ the result on both sides from the same fractions.
 
 ## `socials.ts`
 
-Where else to find them (docs/socials.md): the links under the player, as one document the
+Where else to find them (docs/socials.md): the links on `/profile/<name>`, as one document the
 owner replaces whole, like the bio. How the links sit (`row` or `grid`), how big, and the
 links themselves: a kind from a fixed list (the icon the page draws), an http(s) url, and
 words of theirs if they gave any. The api checks every field at the door; the page checks

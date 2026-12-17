@@ -22,9 +22,9 @@ export const SOCIAL_KINDS = [
   'web'
 ] as const;
 export type SocialKind = (typeof SOCIAL_KINDS)[number];
-export const SOCIALS_LAYOUTS = ['row', 'grid'] as const;
+const SOCIALS_LAYOUTS = ['row', 'grid'] as const;
 export type SocialsLayout = (typeof SOCIALS_LAYOUTS)[number];
-export const SOCIALS_SIZES = ['small', 'medium', 'large'] as const;
+const SOCIALS_SIZES = ['small', 'medium', 'large'] as const;
 export type SocialsSize = (typeof SOCIALS_SIZES)[number];
 
 export interface SocialLink {
@@ -66,7 +66,7 @@ const SOCIAL_HOSTS: [SocialKind, string[]][] = [
   ['steam', ['steamcommunity.com', 'steampowered.com']]
 ];
 
-export function isSocialKind(x: unknown): x is SocialKind {
+function isSocialKind(x: unknown): x is SocialKind {
   return typeof x === 'string' && (SOCIAL_KINDS as readonly string[]).includes(x);
 }
 
