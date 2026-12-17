@@ -527,6 +527,7 @@ async fn put_socials(
     .bind(serde_json::to_value(&socials).unwrap_or_else(|_| json!({})))
     .execute(&s.db)
     .await?;
+    crate::cf_purge::purge(vec![format!("/api/users/{name}/about-blocks")]);
     log::info!("{name}: {} links", socials.links.len());
     Ok(Json(json!({ "name": name, "socials": socials })))
 }
