@@ -1,9 +1,8 @@
 import type { Socials } from './socials.ts';
 
-export const BLOCK_KINDS = ['heading', 'text', 'panel', 'image', 'gallery', 'buttons', 'socials', 'schedule', 'clip', 'sound', 'stats', 'quote', 'divider'] as const;
+export const BLOCK_KINDS = ['heading', 'text', 'image', 'socials'] as const;
 export type BlockKind = (typeof BLOCK_KINDS)[number];
-export const RETIRED_KINDS: ReadonlySet<BlockKind> = new Set(['quote', 'divider', 'gallery', 'panel', 'buttons', 'clip', 'sound']);
-export const ADD_KINDS: readonly BlockKind[] = BLOCK_KINDS.filter((k) => k !== 'heading' && !RETIRED_KINDS.has(k));
+export const ADD_KINDS: readonly BlockKind[] = BLOCK_KINDS.filter((k) => k !== 'heading');
 
 export function pickCols(n: number): number {
   if (n <= 5) return n;
@@ -27,7 +26,7 @@ export const PAD_MAX = 48;
 export const PAD_STEP = 4;
 export const PAD_DEFAULT = 12;
 export const ACCENTS = ['', '#5b3ea6', '#1fa58c', '#c4772b', '#c43b5c', '#4f8bff'] as const;
-export type FileKind = 'image' | 'video' | 'sound';
+export type FileKind = 'image' | 'video';
 export const COLOR_KEYS = ['accent', 'paint', 'ink', 'edge', 'tint', 'from', 'to'] as const;
 export type ColorKey = (typeof COLOR_KEYS)[number];
 
@@ -141,7 +140,7 @@ export function inkOn(hex: string): string {
 
 export const GRID_PRESETS = { small: 8, normal: 16, large: 32 } as const;
 export type GridPreset = keyof typeof GRID_PRESETS;
-export const LEGACY_COLS = 10;
+const SCALE_COLS = 10;
 export const NEW_COLS = GRID_PRESETS.normal;
 export const SPARE_ROWS = 10;
 const ROWS_MAX = 100;
@@ -150,17 +149,11 @@ const UNIT_PX = 66;
 const CHARS_PER_CELL = 9;
 const GAP = 8;
 const TIGHT_GAP = 4;
-const OLD_COLS = 12;
-const OLD_MIN = 3;
 export const BLOCKS_MAX = 60;
 export const TITLE_MAX = 80;
 export const SUB_MAX = 160;
-export const LABEL_MAX = 40;
 export const MD_MAX = 10_000;
-export const ITEMS_MAX = 12;
 export const LINK_MAX = 500;
-export const DAY_MAX = 500;
-export const DAY_INPUT_MAX = 40;
 
 export const GRID_PRESET_NAMES = Object.keys(GRID_PRESETS) as GridPreset[];
 
@@ -169,7 +162,7 @@ export function presetOf(cols: number): GridPreset | null {
 }
 
 export function colsOf(raw: unknown): number {
-  return typeof raw === 'number' && (raw === LEGACY_COLS || presetOf(raw) !== null) ? raw : LEGACY_COLS;
+  return typeof raw === 'number' && presetOf(raw) !== null ? raw : NEW_COLS;
 }
 
 export function valignOf(raw: unknown): VAlign {
@@ -215,7 +208,7 @@ export function textFit(b: Partial<Pick<AboutBlock, 'valign' | 'pad'>>): TextFit
 }
 
 function scaled(n: number, cols: number): number {
-  return Math.floor((n * cols) / LEGACY_COLS);
+  return Math.floor((n * cols) / SCALE_COLS);
 }
 
 export function rowsMax(cols: number): number {
@@ -231,13 +224,11 @@ export function gapFor(cols: number): number {
 }
 
 export function unitPx(cols: number): number {
-  return (UNIT_PX * LEGACY_COLS) / cols;
+  return (UNIT_PX * SCALE_COLS) / cols;
 }
 
-export interface BlockItem {
-  file: number;
-  label: string;
-  href: string;
+export function spareFade(row: number, base: number, cols: number): number {
+  return row <= base ? 1 : Math.max(0.1, 0.5 - ((0.09 * SCALE_COLS) / cols) * (row - base - 1));
 }
 
 export interface AboutBlock {
@@ -266,11 +257,6 @@ export interface AboutBlock {
   md: string;
   file: number;
   bg: number;
-  label: string;
-  link: string;
-  socials: boolean;
-  items: BlockItem[];
-  days?: string[];
   html?: string;
   video?: boolean;
 }
@@ -279,9 +265,6 @@ export interface AboutPage {
   blocks: AboutBlock[];
   cols: number;
   pcols?: number;
-  followers: number;
-  streams: number;
-  joined: string | null;
   avatar: number | null;
   socials: Socials;
   changed?: boolean;
@@ -292,62 +275,42 @@ export interface Wants {
   sub?: boolean;
   md?: boolean;
   href?: boolean;
-  button?: boolean;
-  items?: boolean;
   file?: FileKind;
 }
 
 export const WANTS: Record<BlockKind, Wants> = {
   heading: { title: true, sub: true, href: true },
   text: { md: true, href: true },
-  panel: { title: true, md: true, href: true, button: true, file: 'image' },
   image: { href: true, file: 'image' },
-  gallery: { items: true },
-  buttons: { items: true },
-  socials: { title: true },
-  schedule: { md: true },
-  clip: { title: true, file: 'video' },
-  sound: { title: true, file: 'sound' },
-  stats: {},
-  quote: { md: true, sub: true },
-  divider: { title: true }
+  socials: { title: true }
 };
 
 export const FONT_WORD: Record<Font, string> = { geist: 'geist', mono: 'geist mono', serif: 'serif', display: 'display' };
 
-function oldSpan(kind: BlockKind): number {
-  if (kind === 'heading' || kind === 'gallery' || kind === 'divider') return 12;
-  if (kind === 'buttons' || kind === 'socials' || kind === 'schedule' || kind === 'sound' || kind === 'stats') return 4;
-  return 6;
-}
-
 export function defaultRows(kind: BlockKind): number {
-  if (kind === 'panel' || kind === 'image' || kind === 'gallery' || kind === 'schedule' || kind === 'clip') return 3;
-  if (kind === 'socials' || kind === 'sound' || kind === 'stats' || kind === 'divider') return 1;
+  if (kind === 'image') return 3;
+  if (kind === 'socials') return 1;
   return 2;
 }
 
 export function startRows(kind: BlockKind, cols: number): number {
-  return Math.max(1, Math.round((defaultRows(kind) * cols) / LEGACY_COLS));
+  return Math.max(1, Math.round((defaultRows(kind) * cols) / SCALE_COLS));
 }
 
-export const GROWS: ReadonlySet<BlockKind> = new Set(['text', 'quote', 'panel', 'schedule']);
+export const GROWS: ReadonlySet<BlockKind> = new Set(['text']);
 
-function textRows(b: Pick<AboutBlock, 'kind' | 'title' | 'md' | 'days'>, w: number, cols: number): number {
-  const per = Math.max(8, Math.floor((w * CHARS_PER_CELL * LEGACY_COLS) / cols));
-  let lines = (b.kind === 'panel' && b.title.trim() ? 1 : 0) + (b.kind === 'schedule' ? 1 : 0);
-  const days = b.kind === 'schedule' ? dayLines(b) : [];
-  if (days.length > 0) lines += Math.max(...days.map((d) => Math.ceil([...d.text].length / per)));
-  else
-    for (const l of b.md.split(/\r\n|\r|\n/)) {
-      const n = [...l.trim()].length;
-      if (n > 0) lines += Math.ceil(n / per);
-    }
-  const unit = UNIT_PX * LEGACY_COLS;
+function textRows(b: Pick<AboutBlock, 'md'>, w: number, cols: number): number {
+  const per = Math.max(8, Math.floor((w * CHARS_PER_CELL * SCALE_COLS) / cols));
+  let lines = 0;
+  for (const l of b.md.split(/\r\n|\r|\n/)) {
+    const n = [...l.trim()].length;
+    if (n > 0) lines += Math.ceil(n / per);
+  }
+  const unit = UNIT_PX * SCALE_COLS;
   return Math.floor(((lines * 20 + 28) * cols + unit - 1) / unit);
 }
 
-export function rowsFor(b: Pick<AboutBlock, 'kind' | 'title' | 'md' | 'days'>, w: number, cols: number): number {
+export function rowsFor(b: Pick<AboutBlock, 'kind' | 'md'>, w: number, cols: number): number {
   const d = defaultRows(b.kind);
   return GROWS.has(b.kind) ? Math.min(hMax(cols), Math.max(d, textRows(b, w, cols))) : d;
 }
@@ -555,40 +518,10 @@ export function rescaled<T extends Rect & { id: string }>(blocks: readonly T[], 
   return blocks.flatMap((b) => at.get(b.id) ?? []);
 }
 
-function toTen(x: number): number {
-  return Math.floor((x * LEGACY_COLS * 2 + OLD_COLS) / (OLD_COLS * 2));
-}
-
-type Loose = Omit<AboutBlock, 'col' | 'row' | 'w' | 'h'> & Partial<Rect> & { span?: number };
-
-export function flowed(blocks: readonly Loose[]): AboutBlock[] {
-  const out: AboutBlock[] = [];
-  let x = 0;
-  let row = 1;
-  let tallest = 0;
-  for (const b of blocks) {
-    const span = b.span && b.span > 0 ? Math.min(OLD_COLS, Math.max(OLD_MIN, Math.round(b.span))) : oldSpan(b.kind);
-    if (x + span > OLD_COLS) {
-      row += tallest;
-      x = 0;
-      tallest = 0;
-    }
-    const start = toTen(x);
-    const w = Math.max(1, toTen(x + span) - start);
-    const h = rowsFor(b, w, LEGACY_COLS);
-    const { span: _span, ...rest } = b;
-    out.push({ ...rest, col: start + 1, row, w, h });
-    x += span;
-    tallest = Math.max(tallest, h);
-  }
-  return out;
-}
-
-export function gridded(blocks: readonly Loose[], cols: number): AboutBlock[] {
-  const placed = blocks.length > 0 && blocks.every((b) => !b.col && !b.row && !b.w && !b.h) ? flowed(blocks) : (blocks as AboutBlock[]);
+export function gridded(blocks: readonly AboutBlock[], cols: number): AboutBlock[] {
   const out: AboutBlock[] = [];
   let used = 0;
-  for (const raw of placed) {
+  for (const raw of blocks) {
     const w = raw.w > 0 ? Math.min(cols, raw.w) : cols;
     const b = {
       ...raw,
@@ -613,7 +546,7 @@ export function cellPx(width: number, cols: number): number {
 }
 
 export function defaultFill(kind: BlockKind): Fill {
-  if (kind === 'image' || kind === 'gallery' || kind === 'buttons' || kind === 'divider' || kind === 'clip') return 'none';
+  if (kind === 'image') return 'none';
   return 'card';
 }
 
@@ -650,10 +583,6 @@ export function blankBlock(kind: BlockKind, over: Partial<AboutBlock> = {}): Abo
     md: '',
     file: 0,
     bg: 0,
-    label: '',
-    link: '',
-    socials: false,
-    items: [],
     ...over
   };
 }
@@ -661,11 +590,9 @@ export function blankBlock(kind: BlockKind, over: Partial<AboutBlock> = {}): Abo
 function starterParts(kind: BlockKind): Partial<AboutBlock> {
   switch (kind) {
     case 'heading':
-      return { title: 'my page', sub: 'what i do · when i stream' };
+      return { title: 'my page', sub: 'what i do' };
     case 'text':
       return { md: '' };
-    case 'stats':
-      return { socials: true };
     default:
       return {};
   }
@@ -700,9 +627,7 @@ export function wireBlock(b: AboutBlock): AboutBlock {
     valign: valignOf(b.valign),
     pad: padOf(b.pad),
     ...Object.fromEntries(COLOR_KEYS.map((k) => [k, cleanColor(b[k] ?? '', SEE_THROUGH_KEYS.has(k)) ?? ''])),
-    href: cleanLink(b.href) ?? '',
-    link: cleanLink(b.link) ?? '',
-    items: b.items.slice(0, ITEMS_MAX).map((item) => ({ ...item, href: cleanLink(item.href) ?? '' }))
+    href: cleanLink(b.href) ?? ''
   };
 }
 
@@ -716,94 +641,15 @@ export function blockStyle(b: Pick<AboutBlock, 'paint' | 'edge' | 'ink' | 'tint'
 }
 
 export function isVideo(b: Pick<AboutBlock, 'kind' | 'file' | 'video'>): boolean {
-  return b.file > 0 && (b.kind === 'clip' || (b.kind === 'image' && b.video === true));
+  return b.file > 0 && b.kind === 'image' && b.video === true;
 }
 
 export function fileSrc(name: string, id: number): string {
-  return `/api/streamers/${encodeURIComponent(name)}/about-file/${id}`;
+  return `/api/users/${encodeURIComponent(name)}/about-file/${id}`;
 }
 
 export function filesOf(blocks: readonly AboutBlock[]): number[] {
-  return blocks.flatMap((b) => [b.file, b.bg, ...b.items.map((i) => i.file)]).filter((id) => id > 0);
-}
-
-export function compactCount(n: number): string {
-  if (n < 1000) return String(n);
-  if (n < 10_000) return `${(Math.floor(n / 100) / 10).toString()}K`;
-  if (n < 1_000_000) return `${Math.floor(n / 1000)}K`;
-  return `${(Math.floor(n / 100_000) / 10).toString()}M`;
-}
-
-const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
-
-export function joinedWord(iso: string | null): string {
-  if (!iso) return '';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
-  return `${MONTHS[d.getMonth()]} '${String(d.getFullYear() % 100).padStart(2, '0')}`;
-}
-
-export const WEEKDAYS = ['mo', 'tu', 'we', 'th', 'fr', 'sa', 'su'] as const;
-
-export function weekdaysOf(starts: readonly string[]): boolean[] {
-  const on = WEEKDAYS.map(() => false);
-  for (const iso of starts) {
-    const d = new Date(iso);
-    if (Number.isNaN(d.getTime())) continue;
-    on[(d.getDay() + 6) % 7] = true;
-  }
-  return on;
-}
-
-export function dayNotes(b: Pick<AboutBlock, 'days'>): string[] {
-  return WEEKDAYS.map((_, i) => b.days?.[i] ?? '');
-}
-
-export function hasNotes(b: Pick<AboutBlock, 'days'>): boolean {
-  return dayNotes(b).some((n) => n.trim() !== '');
-}
-
-export function todayIndex(now: Date = new Date()): number {
-  return (now.getDay() + 6) % 7;
-}
-
-export function dayStep(at: number, key: string): number | null {
-  const n = WEEKDAYS.length;
-  if (key === 'ArrowRight') return (at + 1) % n;
-  if (key === 'ArrowLeft') return (at + n - 1) % n;
-  if (key === 'Home') return 0;
-  if (key === 'End') return n - 1;
-  return null;
-}
-
-export interface DayLine {
-  day: number;
-  word: (typeof WEEKDAYS)[number];
-  text: string;
-}
-
-export function dayLines(b: Pick<AboutBlock, 'days'>): DayLine[] {
-  return WEEKDAYS.flatMap((word, day) => {
-    const text = (b.days?.[day] ?? '').replace(/\s+/g, ' ').trim();
-    return text ? [{ day, word, text }] : [];
-  });
-}
-
-export type DayShows = 'day' | 'md' | 'none';
-
-export function dayShows(b: Pick<AboutBlock, 'days' | 'md'>, day: number): DayShows {
-  if (hasNotes(b)) return b.days?.[day]?.trim() ? 'day' : 'none';
-  return b.md.trim() ? 'md' : 'none';
-}
-
-export function dayInput(text: string): string {
-  return capText(text.replace(/\t/g, ' '), DAY_MAX);
-}
-
-export function withDay(b: Pick<AboutBlock, 'days'>, at: number, text: string): string[] {
-  const notes = dayNotes(b);
-  notes[at] = dayInput(text);
-  return notes.some((n) => n.trim() !== '') ? notes : [];
+  return blocks.flatMap((b) => [b.file, b.bg]).filter((id) => id > 0);
 }
 
 function escapeText(c: string): string {
@@ -1095,26 +941,17 @@ export function moved<T>(list: readonly T[], from: number, to: number): T[] {
 export function isBlank(b: AboutBlock, socials: number): boolean {
   switch (b.kind) {
     case 'text':
-    case 'quote':
       return !b.md.trim();
     case 'image':
-    case 'clip':
-    case 'sound':
       return b.file === 0;
-    case 'gallery':
-      return b.items.length === 0;
-    case 'buttons':
-      return !b.items.some((i) => i.label.trim());
     case 'socials':
       return socials === 0;
-    case 'panel':
-      return !b.title.trim() && !b.md.trim() && b.file === 0 && !b.label.trim();
     default:
       return false;
   }
 }
 
-const KIND_WORDS: Partial<Record<BlockKind, string>> = { buttons: 'links', image: 'media' };
+const KIND_WORDS: Partial<Record<BlockKind, string>> = { image: 'media' };
 
 export function kindWord(kind: BlockKind): string {
   return KIND_WORDS[kind] ?? kind;
@@ -1127,7 +964,7 @@ export function blockWord(b: AboutBlock): string {
       .find((l) => l.trim())
       ?.replace(/^[#>*\-+\d.)\s]+/, '')
       .replace(/[*_~[\]]/g, '') ?? '';
-  const word = (WANTS[b.kind].title ? b.title : '') || first || b.items.find((i) => i.label)?.label || '';
+  const word = (WANTS[b.kind].title ? b.title : '') || first;
   return word ? `${kindWord(b.kind)} · ${word.slice(0, 40)}` : kindWord(b.kind);
 }
 

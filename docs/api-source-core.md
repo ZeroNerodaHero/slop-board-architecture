@@ -1,94 +1,15 @@
 # api/ source: accounts, storage, limits, ops
 
-the header comment of each file below and the doc comment of each top-level item, plus the notes from `api/Cargo.toml`, `api/Dockerfile`, `api/schema.sql` and `api/src/monitor.html`, moved here when the source lost its comments (`.cursor/rules/no-comments.mdc`). the code is the truth; these say what a piece was written for at the time of the move, so check a detail against the code before trusting it. the realtime and social modules are in `api-source-realtime.md`. chat, groups, profiles, media, voice and boot are in `api-source-chat-groups.md`.
-
-## `api/src/analytics.rs`
-
-Stream analytics, the first version (docs/analytics.md): what a streamer's streams did, for
-that streamer's eyes alone. Three tables (migration 0014): `stream_sessions` (one per stream
-an account made, the `sessions` row's id), `viewer_samples` (the viewer count once a minute)
-and `watch_sessions` (one stretch of one viewer watching). Nothing here deletes.
-
-Writes:
-- go-live opens the stream's row (`open`); every way a stream ends reaches it through the
-  `sessions` row (`sync`, each minute and at boot, and `ended` from stop at once).
-- `sampler`: once a minute, on the minute, video's `/viewers` (the same call home.rs heals its
-  table from) is written for every open stream. Two api processes write the same minute once.
-- video's `POST /api/streams/:name/viewers` raises `peak_viewers` (`peak`): finer than a sample.
-- `POST /api/streams/:name/watching`: the watch page's beat, every minute while the video
-  plays and once on leaving. A login counts as its id, anyone else as the random id their
-  browser keeps (`?anon=`). Nothing checks that id yet: a script can make up viewers here,
-  it cannot touch the viewer counts, which are video's.
-
-Reads: `GET /api/stats?days=7|30` and `GET /api/stats/streams/:id`, the logged-in account's
-own streams and nobody else's. Nobody logged in gets a 401: a stream with no account is not
-recorded at all, so there is nothing to show and nobody it could be shown to.
-
-`const WATCH_GAP_SECS`: A watch stretch whose last beat is older than this is over: the next beat starts a new one.
-The page beats every 60s, so two missed beats and a little.
-
-`const LIST_LIMIT`: The most streams the list of a range answers, newest first.
-
-`const DAYS`: The ranges a summary is asked for.
-
-`pub`: The stream's row, at go-live, when an account went live (a free name's stream is nobody's to read).
-
-`pub`: The stream ended (stop): its end, from its `sessions` row, at once rather than at the next sync.
-
-`pub`: Video's count moved: the peak, when it is a new one. A write only then.
-
-`pub`: The rows put right with `sessions`, which is the truth for when a stream ran: an account's
-open stream with no row yet gets one (a go-live an older api took during a deploy), and an
-open row whose stream has ended takes its end (stop, video's word, the sweeper, a go-live that
-ended a stale one; any of them while this process was down). Returns how many rows it ended.
-
-`pub`: One sample per open stream that video has a count for, at the minute `at` falls in. A stream
-video does not list (seconds old, or gone and not ended yet) gets none for this minute.
-
-`pub`: The once-a-minute loop: sync at boot (whatever ended while this was down), then on every
-minute sync and sample. Video unreachable: that minute has no samples, nothing is guessed.
-
-`pub`: Who is watching: a login, or a browser's anonymous id.
-
-`pub`: One beat of the watch page for the name's open stream: the viewer's stretch goes on to now,
-or a new one starts when the last beat is past `WATCH_GAP_SECS` (a second tab of the same
-viewer goes on the same stretch). `leave` ends the stretch now and never starts one. Nothing
-for a name with no open stream, nor for the streamer watching themselves. True when written.
-
-`struct WatchingQuery`: `?anon=<uuid>&leave=1`. `anon` is ignored for a login.
-
-`fn owner`: The login asking, or the words a page shows a guest instead of stats.
-
-`type StreamRow`: id, name, started_at, ended_at, peak, avg, watch seconds, unique viewers
-
-`const STREAM_COLUMNS`: A stream's numbers, as the list and the detail both carry them. The peak is the higher of
-video's pushes and the samples; the average is the samples'.
-
-`async fn stream_detail`: One stream in full: the list's numbers, the graph's points (`[unix ms, viewers]`, oldest
-first), who watched split into logins and anonymous browsers, the follows the account got
-while it was live (and still has), and its chat, the lines kept (CHAT_PERSIST) from anyone
-but the streamer.
-
-`type SummaryRow`: streams, live seconds, avg, peak, watch seconds, unique viewers
-
-`async fn summary`: The last `days` together: every stream started in them, the average of all their samples (so
-a long stream weighs more than a short one), the highest peak, the watch time, the different
-viewers across all of them, and the follows the account got in the range, live or not.
-
-`async fn stats`: The stats tab: the range's summary and its streams (newest first, at most LIST_LIMIT), and the
-last stream in full, whenever it was (null for an account that never went live).
-
-`async fn stream`: One stream in full, the account's own: anyone else's (or none) is a 404, the same answer.
+the header comment of each file below and the doc comment of each top-level item, plus the notes from `api/Cargo.toml`, `api/Dockerfile`, `api/migrations/0001-baseline.sql` and `api/src/monitor.html`, moved here when the source lost its comments (`.cursor/rules/no-comments.mdc`). the code is the truth; these say what a piece was written for at the time of the move, so check a detail against the code before trusting it. the realtime and social modules are in `api-source-realtime.md`. chat, groups, profiles, media, voice and boot are in `api-source-chat-groups.md`.
 
 ## `api/src/auth.rs`
 
 Accounts: username + password. See docs/accounts.md.
 
 The password is hashed with argon2id and forgotten. A login is 32 random
-bytes in an httponly cookie; the database keeps their sha256. Nobody has to
-log in: a name without an account is free for anyone, like before. A name
-with one (a "claimed" name) can only go live, save a bio or talk in chat
-when the cookie says it is them.
+bytes in an httponly cookie; the database keeps their sha256. A name with an
+account (a "claimed" name) can only save a bio or talk in chat when the cookie
+says it is them.
 
 Behind every name is a row id, a uuid that never changes (docs/ids.md). The
 cookie resolves to the id and the name together (`Account`); logins point at
@@ -97,7 +18,7 @@ in. The old name is held for the account for a while, and a signup as it is
 refused like a taken one.
 
 `const RENAME_DAYS`: A name changes once in this many days, and the old one is held for the account as long:
-nobody else can sign up as it or rename onto it, and `/watch/<old>` leads to the new one.
+nobody else can sign up as it or rename onto it, and a lookup of the old one leads to the new one (`renamed_to`).
 
 `const LOGIN_PER_NAME`: Password tries in a window: per name from one ip (a right one clears that count),
 and per ip over every name. Keyed on the ip too, so a stranger's wrong guesses
@@ -183,24 +104,14 @@ not make a report wait, and a report is not a visit.
 given: an account may take its own old name back). A hold is a claim in waiting: a
 signup or a rename onto it gets `name taken`, the same words as for an account's name.
 
-`pub`: The name a held name became, while the hold lasts: `/watch/<old>` leads there.
+`pub`: The name a held name became, while the hold lasts (`renamed_to`): a profile, a follow
+or a dm asked by the old name leads there.
 
 `pub`: Is this name somebody's: it has an account, or an account renamed away from it and the
-hold is still on (`is_held`; a claim in waiting). The one answer for the write gates and
-both socket hellos, in one statement, so nobody can go live as, write or wear a held
-name while `/watch/<name>` leads to the account that left it (docs/ids.md).
-
-`pub`: The refusals for a name that is somebody's, the http one and the sockets' one. The word
-`account` is the wire contract: the pages recognise a refused nick by regex on this text
-(`/nick|account|fake/` in frontend/src/infra/events.worker.ts and events.ts,
-`/nick|account/` in frontend/src/infra/atoms/chat-atoms.ts) and only then stop re-sending
-it; docs/status.md, chat.md, accounts.md, spec.md and test/auth.js, presence.js quote it.
-A held name is held for an account, so the words hold for it too. Change them together
-with all of those, or not at all.
+hold is still on (`is_held`; a claim in waiting), in one statement (docs/ids.md).
 
 `pub`: The one rule the rest of the api asks: may whoever holds `me` act as `name`?
-A free name: anyone. A claimed name: only its own login. A held name: nobody, not even
-the account that left it (its login is under the new name; it renames back instead).
+Only its own login (`may_act_as`).
 
 `pub`: Who the cookie says this is. `None` for everyone without a (valid) login.
 
@@ -216,7 +127,7 @@ so a crash between them can never leave a counter that never expires.
 `pub`: Caddy sets X-Forwarded-For and nothing else reaches this port, so it is trusted.
 
 `fn wrong`: One answer for a wrong name and a wrong password, so a guess learns nothing about
-which it was. Not a secret that the name exists: GET /api/streamers/<name> says so.
+which it was. Not a secret that the name exists: GET /api/users/<name> says so.
 
 `fn name_taken`: Another account's, or held for one. One answer for both: a hold is a claim in waiting.
 
@@ -244,8 +155,8 @@ the hold at the same moment, a race with everyone else for the name. Otherwise o
 RENAME_DAYS.
 
 `pub`: Takes the free row (no account) under `new` for `me`, who is about to be renamed onto it:
-its followers move to `me` (they followed the name, docs/follows.md), then its thumbs and
-the row go. Returns its picture keys in the bucket, to drop after the commit. `name taken`
+its followers move to `me` (they followed the name, docs/follows.md), then the row
+goes. Returns its picture keys in the bucket, to drop after the commit. `name taken`
 when the row is not free any more: a signup claimed it between the check and here, and the
 caller's early return rolls the transaction back.
 
@@ -253,8 +164,7 @@ caller's early return rolls the transaction back.
 pictures stay, because they point at the id. Once in RENAME_DAYS (but back onto a name held
 for this account at any time, `rename_wait`), with the password (a stolen cookie must not
 walk off with the name; an account with no password, made with a provider, has only its
-cookie), never while live (the stream's url, key and room are the name). The old name is
-held HOLD_DAYS for this account. See docs/ids.md.
+cookie). The old name is held HOLD_DAYS for this account. See docs/ids.md.
 
 `pub`: A new random password for a name, printed once. The reset, since there is no
 email. Works on a name with no account too: it becomes one.
@@ -331,7 +241,7 @@ table may not be there yet (it came up late, or was wiped), so make them.
 
 `pub`: Reports the limits dropped in the current window, for /api/health. 0 when none, or redis is not answering.
 
-`pub`: Of `names`, the accounts that are admins. Each name is pinned (`admin_pins`, schema.sql)
+`pub`: Of `names`, the accounts that are admins. Each name is pinned (`admin_pins`, 0001-baseline.sql)
 to the account that had it the first time a boot saw it with an account, and from then on
 the admin is that account, by id, whatever it is called. So an admin who renames stays one
 across restarts, and whoever signs up as the released name later is not one: the pin points
@@ -373,12 +283,12 @@ picture or a video" and "takedown".
 
 An upload is its uploader's alone until a line names it: only the uploader may put it on a
 line, and the first line that does (`mark_posted`) says where it lives, kept on its row
-(`posted_kind` and the rest, migration 0013). A stream's chat is public. A group's channel is
+(`posted_kind` and the rest: `public`, `group` or `dm`). A `public` one is public. A group's channel is
 for the group's members, and a direct message for its two; anyone else is refused, and those
 answers are `private, no-store`. Its uploader is always served it (the box's preview of an
 upload not posted yet, and a member who has since left).
 
-`pub`: A stream's chat picture, as it is served now.
+`pub`: A `public` chat picture, as it is served now.
 
 `pub`: A group channel's or a direct message's: no cache but the viewer's own page keeps it.
 
@@ -596,12 +506,7 @@ left in the window. The handlers' own tighter limits (signup, login, dms, follow
 search, chat images, error reports) still apply on top of these.
 
 What is not counted: a request with no X-Forwarded-For. Caddy sets it on everything it
-passes, so one without it came from inside the compose network (video's heartbeat and
-`attached` for its publishers, the tests, the dummy box's internal calls). And a
-request carrying the dummy password (the `X-Dummy-Password` header, or `?password=`) on a
-route of a name under `DUMMY_PREFIX` (`/api/streamers/{name}...`, `/api/streams/{name}/...`):
-the fake streams' box. The password on any other route is counted (`test_streamers::skips_limits`,
-docs/test-streamers.md).
+passes, so one without it came from inside the compose network (the tests).
 
 `RATE_LIMITS=off` in the environment turns the route limits off (a load test, a seed run
 against a dev box). The handlers' own counts stay.
@@ -611,9 +516,9 @@ the reason the site is down; the handlers that need redis fail on their own.
 
 `pub`: Who a count is for.
 
-`pub`: `/api/health` asks postgres, redis, video and the bucket each time.
+`pub`: `/api/health` asks postgres, redis and the bucket each time.
 
-`pub`: `/watch/<name>`: html with a preview card, for people and link unfurlers.
+`pub`: `/api/og/head/...` (share.rs): html with a preview card, for people and link unfurlers.
 
 `pub`: Every other GET of the api.
 
@@ -629,20 +534,12 @@ outbound https calls. A person needs a handful.
 
 `pub`: A group's moderation and setup: kick, timeout, ban, roles, owners, channels, access.
 
-`pub`: Anything that puts a file in the bucket: avatar, card pictures, offline picture,
-scene assets, about page and its files, a group's icon and banner, a chat image, a group's emote.
+`pub`: Anything that puts a file in the bucket: avatar, about page and its files, a group's icon and banner, a chat image, a group's emote.
 
 `pub`: A chat video (chat_videos.rs): up to 10 mb each into a bucket on the box's own disk, so far
 fewer than the other uploads, on top of the handler's own 5 per 10 minutes.
 
-`pub`: Going live: a video probe and a session row each.
-
-`pub`: The publisher's own calls on its stream: heartbeat (every 15s), stop, attached, viewers.
-
 `pub`: A page's error reports, on top of debug.rs's own 60 per 10 minutes.
-
-`pub`: Free names one caller may write to in an hour (a bio, a picture, a status on a name
-nobody has written yet makes its row). A name already written this hour is free.
 
 `pub`: Opening a chat room's socket (`api chat`), on top of its 8 per room per address.
 
@@ -650,40 +547,30 @@ nobody has written yet makes its row). A name already written this hour is free.
 
 `pub`: Opening the events socket (`api events`), on top of its open-at-once cap.
 
-`pub`: The home list (`api home`).
+`pub`: Opening the `/rt` socket, and asking for an `/rt` ticket (`api chat`).
 
 `pub`: A container's `/health`.
 
 `pub`: The tier of an api route, by its method and the path as written in the router.
 
-`fn may_make_name`: Paths whose `{name}` a write may bring into being (`INSERT INTO streamers ... ON CONFLICT`).
-Following makes a row for the followed name too, but follows.rs counts those already.
-
 `pub`: Off only when RATE_LIMITS=off. Read once.
 
 `pub`: The address caddy saw. None: nobody went through caddy (see the module's words).
 
-`fn path_name`: The third segment of `/api/stream(er)s/<name>/...`, lowercased like `Name` does.
-
 `pub`: One more for `key`. The count, and the seconds left in its window.
-
-`async fn note_name`: `name` among the names `key` wrote this window. Refused (with the seconds left) when it
-is a new one past `max`; a name already in is always fine.
 
 `pub`: The answer past a limit: 429, `Retry-After`, and words a person can read.
 
-`async fn check`: Count and check one request against its rule, for `subject` (already "acct:<id>",
-"ip:<ip>" or "name:<n>:ip:<ip>"). Some(response) when it is over.
+`async fn check`: Count and check one request against its rule, for `subject` (already "acct:<id>"
+or "ip:<ip>"). Some(response) when it is over.
 
 `pub`: The api's limiter: `route_layer`ed onto the main router, so the path is the matched one.
 
-`pub`: The limiter for the processes that only know the address: `api chat`, `api events`, `api home`.
+`pub`: The limiter for the processes that only know the address: `api chat`, `api events`.
 
-`pub`: `api chat`'s routes: the two sockets, the history, `/health`.
+`pub`: `api chat`'s routes: the channel socket, `/rt` and its ticket, the history, `/health`.
 
 `pub`: `api events`'s routes: the socket, `/online` (inside only), `/health`.
-
-`pub`: `api home`'s routes: the list and `/health`.
 
 `pub`: Counts per address for one process, a fixed window each. Forgotten once their window is over.
 
@@ -692,12 +579,12 @@ is a new one past `max`; a name already in is always fine.
 ## `api/src/release.rs`
 
 The release this box runs. The github action (`.github/workflows/images.yml`) numbers every
-run that pushed the four images: `v1`, `v2`, ..., one more than the highest tag so far, put
-on the commit as a git tag and on the images as `stream-<x>:v<n>` beside `:<commit>`.
+run that pushed the images: `v1`, `v2`, ..., one more than the highest tag so far, put
+on the commit as a git tag and on the images as `nodentity-<x>:v<n>` beside `:<commit>`.
 `./scripts/deploy.sh` works out which release its tree is (the highest `v<n>` reachable
 from HEAD; `v<n>+<commit>` when the images are newer than that tag) and, once `/api/health`
 has answered 200, runs `api release <version> <commit>`: one row in `deploys`
-(`schema.sql`) per run that ended well. The newest row is what `/api/health` says under
+(`0001-baseline.sql`) per run that ended well. The newest row is what `/api/health` says under
 `version` and `deployed_at`.
 
 In the database, not the environment, on purpose: a release that moved only the pages
@@ -714,7 +601,7 @@ for a tree past the last tag (deploy.sh says which); any short printable word is
 One s3 bucket.
 
 `S3_ENDPOINT=off` (or empty) is the seaweedfs container in docker-compose: `http://s3:8333`,
-bucket from `S3_BUCKET`, login `stream` / `stream-s3`. Those two are the literals on
+bucket from `S3_BUCKET`, login `nodentity` / `nodentity-s3`. Those two are the literals on
 the `s3` service, not `S3_ACCESS_KEY`. Startup waits until the bucket answers, the
 same way postgres is waited on. The container creates the bucket; a missing one is
 created here too.
@@ -722,8 +609,7 @@ created here too.
 A url is someone else's bucket (aws, r2, another s3). The key and secret are
 required, the bucket is not created here, and a miss is a warning: the api still
 serves. `S3_PATH_STYLE` empty means path-style, except `*.amazonaws.com`, which
-wants virtual-hosted. Profile pictures are `avatars/<name>.jpg`. Stream
-thumbnails are `thumbs/<name>/<id>.jpg`.
+wants virtual-hosted. Profile pictures are `avatars/<name>.jpg`.
 
 `const LOCAL_ENDPOINT`: Same literals as `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` on the `s3` service.
 
@@ -785,30 +671,6 @@ the default 500ms response timeout would cut every block short.
 
 `pub`: "1729000000000-3" -> (1729000000000, 3). Orders the same way redis does.
 
-## `api/src/test_streamers.rs`
-
-The dummy box's names as test streamers (docs/test-streamers.md).
-
-`shown_sql!`: `NOT ($n::boolean AND <row>.is_test)`, the one fragment every list query adds; with
-the switch bound `false` it is true for every row, so the answer is what it was.
-
-`fn hide_from_env`: `HIDE_TEST_STREAMERS`, `1` or `true` in any case. Read once per process.
-
-`fn secret_ok`: The dummy password, compared in constant time.
-
-`fn given_secret`: The `X-Dummy-Password` header, else the `?password=` query.
-
-`fn skips_limits`: Whether the route limits let this request through uncounted: the right secret, a
-route of a name, and that name under the prefix.
-
-`async fn mark`: The row for a dummy name, flagged. Called by `may_write` once the password passed.
-
-`async fn hidden`: Whether this name is to be treated as nobody here. No query while the switch is off.
-
-`async fn tests_among`: Which of these names are test rows (home's live list).
-
-`struct DummySecret`: The extractor the write routes take in place of `Query<PasswordQuery>`.
-
 ## `api/src/turnstile.rs`
 
 Cloudflare Turnstile: a human check on signup and login. See docs/cloudflare-turnstile.md.
@@ -857,10 +719,9 @@ non-2xx, an answer that does not parse) is refused like a bad one.
 - /data is for `api monitor` (its one json file). owned by app here, so the named volume compose mounts there starts out writable by it (at `RUN useradd -r -u 10001 -s /usr/sbin/nologin app && mkdir /data && chown app:app`)
 - the commit this was built from, reported by /api/health. set by deploy.sh; "dev" by hand. (at `ARG BUILD=dev`)
 
-### `api/schema.sql`
+### `api/migrations/0001-baseline.sql`
 
-- The baseline: the whole database as of 2026-11-19. The api applies this file at boot to an empty database (one with no `streamers` table) in one transaction, then the migrations after it (api/migrations, listed in api/src/schema.rs `MIGRATIONS`). Do not edit it: a change to the tables is a new migration, which reaches an existing database at its next boot, no reset. (at `CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA public;`)
-- the one group every database has: the fake streams' pretend chatters wear its badge (at `INSERT INTO groups (name, badge, color, about)`)
+- The baseline: the whole database. The api applies it at boot like every migration (listed in api/src/schema.rs `MIGRATIONS`). Do not edit it: a change to the tables is a new migration, which reaches an existing database at its next boot, no reset. (at `CREATE EXTENSION pg_trgm WITH SCHEMA public;`)
 
 ### `api/src/monitor.html`
 

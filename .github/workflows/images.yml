@@ -5,10 +5,8 @@ on:
     branches: [main]
     paths:
       - api/**
-      - video/**
-      - relay/**
+      - voice/**
       - frontend/**
-      - random-media/gifs/**
       - '!frontend/Caddyfile'
       - Cargo.toml
       - Cargo.lock
@@ -52,7 +50,7 @@ jobs:
             version="v$(( ${last:-0} + 1 ))"
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "images: stream-<x>:$(git log -1 --format=%h --abbrev=7 -- "${paths[@]}") = $version"
+          echo "images: nodentity-<x>:$(git log -1 --format=%h --abbrev=7 -- "${paths[@]}") = $version"
 
   image:
     needs: version
@@ -67,15 +65,9 @@ jobs:
           - name: api
             context: .
             file: api/Dockerfile
-          - name: video
+          - name: voice
             context: .
-            file: video/Dockerfile
-          - name: dummy
-            context: .
-            file: video/Dockerfile.dummy
-          - name: relay
-            context: .
-            file: relay/Dockerfile
+            file: voice/Dockerfile
     steps:
       - uses: actions/checkout@v4
 
@@ -94,9 +86,9 @@ jobs:
           platforms: linux/amd64
           push: true
           tags: |
-            ghcr.io/${{ needs.version.outputs.owner }}/stream-${{ matrix.name }}:${{ needs.version.outputs.tag }}
-            ghcr.io/${{ needs.version.outputs.owner }}/stream-${{ matrix.name }}:${{ needs.version.outputs.version }}
-            ghcr.io/${{ needs.version.outputs.owner }}/stream-${{ matrix.name }}:latest
+            ghcr.io/${{ needs.version.outputs.owner }}/nodentity-${{ matrix.name }}:${{ needs.version.outputs.tag }}
+            ghcr.io/${{ needs.version.outputs.owner }}/nodentity-${{ matrix.name }}:${{ needs.version.outputs.version }}
+            ghcr.io/${{ needs.version.outputs.owner }}/nodentity-${{ matrix.name }}:latest
           build-args: |
             BUILD=${{ needs.version.outputs.tag }}
             CARGO_BUILD_JOBS=4
@@ -108,7 +100,7 @@ jobs:
           cache-to: type=gha,scope=${{ matrix.name }},mode=max
 
       - run: |
-          echo "pushed ghcr.io/${{ needs.version.outputs.owner }}/stream-${{ matrix.name }}:${{ needs.version.outputs.tag }} = ${{ needs.version.outputs.version }}"
+          echo "pushed ghcr.io/${{ needs.version.outputs.owner }}/nodentity-${{ matrix.name }}:${{ needs.version.outputs.tag }} = ${{ needs.version.outputs.version }}"
           echo "on the box:  ./scripts/deploy.sh --pull --images     (IMAGES=ghcr.io/${{ needs.version.outputs.owner }}/ in its .env)"
 
   release:
@@ -129,11 +121,12 @@ jobs:
           fi
           git tag "$v" "$GITHUB_SHA"
           git push origin "refs/tags/$v"
-          echo "released $v: stream-<x>:$v = stream-<x>:${{ needs.version.outputs.tag }}, on $GITHUB_SHA"
+          echo "released $v: nodentity-<x>:$v = nodentity-<x>:${{ needs.version.outputs.tag }}, on $GITHUB_SHA"
           echo "on the box:  ./scripts/deploy.sh --pull     (/api/health then says \"version\": \"$v\")"
 
   alpha:
     needs: [version, image, release]
+    if: vars.ALPHA_AUTO_DEPLOY == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: deploy alpha
@@ -142,10 +135,6 @@ jobs:
           TOKEN: ${{ secrets.SLOTS_DEPLOY_TOKEN }}
           VERSION: ${{ needs.version.outputs.version }}
         run: |
-          if [ -z "$URL" ] || [ -z "$TOKEN" ]; then
-            echo "alpha auto-deploy is off"
-            exit 0
-          fi
           case "$VERSION" in
             v[0-9]|v[0-9][0-9]|v[0-9][0-9][0-9]|v[0-9][0-9][0-9][0-9]|v[0-9][0-9][0-9][0-9][0-9]|v[0-9][0-9][0-9][0-9][0-9][0-9]|v[0-9][0-9][0-9][0-9][0-9][0-9][0-9]) ;;
             *) echo "bad version"; exit 1 ;;

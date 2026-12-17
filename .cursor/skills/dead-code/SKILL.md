@@ -25,15 +25,15 @@ Delete what is unused. Report what only looks unused. Do not refactor, rename, o
 
 These are live even when nothing in Rust or TypeScript calls them. Report them as candidates, do not delete them.
 
-- **Process argv.** `api monitor`, `api models`, `api chat`, `api events`, `api home`, `api passwd` and `api release` are branches on `args().nth(1)` in `api/src/main.rs`. `video dummy` and `video voice` are the same in `video/src/main.rs`. The modules they call are entrypoints.
+- **Process argv.** `api monitor`, `api models`, `api chat`, `api events`, `api home`, `api passwd` and `api release` are branches on `args().nth(1)` in `api/src/main.rs`. The modules they call are entrypoints.
 - **HTTP routes.** A handler passed to `.route(...)` is used. The path string is the contract. `docs/spec.md`, `frontend/src/infra/api.ts`, and `test/*.js` all count as callers.
-- **Wire fields.** `serde` fields, `sqlx` row fields, JSON keys, websocket `type` / `role` / `event` strings, Redis keys, and env vars. An unread field can still be the protocol. `video` and `frontend/src/infra/` share the websocket vocabulary.
-- **Frontend entry.** `frontend/src/main.tsx`, `frontend/src/router.tsx`, and `frontend/src/infra/events.worker.ts`. The worker is imported as `@/infra/events.worker?sharedworker` from `events.ts`. A search that ignores the `?sharedworker` query will call the worker unused.
+- **Wire fields.** `serde` fields, `sqlx` row fields, JSON keys, websocket `type` / `role` / `event` strings, Redis keys, and env vars. An unread field can still be the protocol. `voice` and `frontend/src/infra/` share the websocket vocabulary.
+- **Frontend entry.** `frontend/src/main.tsx`, `frontend/src/router.tsx`, and `frontend/src/infra/rt.worker.ts`. `rt/client.ts` starts the worker with `new SharedWorker(new URL('../rt.worker.ts', import.meta.url))`, not an import, so a search for imports alone will call it unused.
 - **Pages imported only by the router.** One importer is enough.
 - **Tests.** `#[cfg(test)]` modules and `test/*.js`. Production code used only from there is live.
 - **Scripts you run.** `scripts/deploy.sh`, `scripts/ship.sh`, `scripts/test.sh`, `scripts/seed.sh`, `scripts/manage.sh`, and `manage.py` (the screen behind manage). `frontend/publish-pages.sh` runs inside the pages image, not from a shell. Dockerfiles and compose files too. A person runs these. No in-repo caller does not make them dead.
 - **Plan docs.** `docs/README.md` says which docs are "a plan, not a build". A plan is not stale. Do not delete it.
-- **Tool directives.** Shebangs, lint and compiler directives (`#[allow(...)]`, `// @ts-expect-error`, `/// <reference ... />`) and the `--help` header blocks at the top of `scripts/ship.sh`, `test.sh`, `seed.sh`, `models.sh`, `manage.sh` and `dummy-groups.sh` (their `-h` prints that block with `awk`) are not dead and are not stray comments.
+- **Tool directives.** Shebangs, lint and compiler directives (`#[allow(...)]`, `// @ts-expect-error`, `/// <reference ... />`) and the `--help` header blocks at the top of `scripts/ship.sh`, `test.sh`, `seed.sh` and `manage.sh` (their `-h` prints that block with `awk`) are not dead and are not stray comments.
 
 ## Search
 

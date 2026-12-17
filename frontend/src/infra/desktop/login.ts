@@ -114,7 +114,7 @@ async function receive(raw: string | null | undefined): Promise<void> {
       return;
     }
     await reloadMe();
-    identityChanged('login');
+    identityChanged();
     navigateTo(takeReturn().path);
   } catch (err) {
     settle(messageOf(err));

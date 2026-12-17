@@ -1,4 +1,4 @@
-import { RiAtLine, RiBroadcastLine, RiChat3Line, RiHashtag, RiUserFollowLine } from '@remixicon/react';
+import { RiAtLine, RiChat3Line, RiHashtag, RiUserFollowLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import { type ReactNode, useEffect } from 'react';
 
@@ -18,11 +18,6 @@ import { SoundsSection } from '@/shared-components/user-modal/SoundsSection';
 import { cn } from '@/utils/cn';
 
 const KINDS: readonly { kind: Exclude<NotificationKind, 'shield'>; label: string; icon: ReactNode }[] = [
-  {
-    kind: 'live',
-    label: 'someone goes live',
-    icon: <RiBroadcastLine aria-hidden size={24} />
-  },
   {
     kind: 'follow',
     label: 'new follower',

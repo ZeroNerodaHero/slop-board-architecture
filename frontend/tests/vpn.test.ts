@@ -95,7 +95,7 @@ test('other refusals are not a vpn and open nothing', async () => {
 });
 
 test('uploads say where they are going', () => {
-  assert.equal(withKind('/api/chat-images', 'stream'), '/api/chat-images?kind=stream');
+  assert.equal(withKind('/api/chat-images', 'group'), '/api/chat-images?kind=group');
   assert.equal(withKind('/api/chat-videos', 'group'), '/api/chat-videos?kind=group');
   assert.equal(withKind('/api/chat-audio?peaks=0.1,0.2', 'dm'), '/api/chat-audio?peaks=0.1,0.2&kind=dm');
   const api = src('infra/api.ts');
@@ -109,7 +109,7 @@ test('uploads say where they are going', () => {
   assert.match(attach, /api\.uploadChatVideo\(file, kind, onProgress\)/);
   assert.match(attach, /api\.uploadChatAudio\(blob, peaks, kind, onProgress\)/);
   const chat = src('infra/atoms/chat-atoms.ts');
-  assert.match(chat, /new Attachments\(\s*\(\) => \(this\.server \? 'group' : 'stream'\),/, 'stream chat is stream, group chat is group');
+  assert.match(chat, /new Attachments\(\s*\(\) => 'group',/, 'group chat is group');
   const dm = src('infra/atoms/dm-atoms.ts');
   assert.match(dm, /new Attachments\(\(\) => 'dm', showDmNotice/, 'a dm is a dm');
   const root = join(import.meta.dirname, '../src');

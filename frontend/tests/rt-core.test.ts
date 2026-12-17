@@ -2,16 +2,16 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { LINGER_MS } from '../src/infra/rt/core.ts';
-import { HOLD_MS, retryDelay, RETRY_MAX_MS, TAB_DEAD_MS, TAB_PING_MS, WATCHDOG_MS, wildcardOf, covers, rtWanted } from '../src/infra/rt/wire.ts';
+import { HOLD_MS, retryDelay, RETRY_MAX_MS, TAB_DEAD_MS, TAB_PING_MS, WATCHDOG_MS, wildcardOf, covers } from '../src/infra/rt/wire.ts';
 import { rig } from './rt-harness.ts';
 
-test('the first tab opens one socket and says hello with its nick', () => {
+test('the first tab opens one socket and says hello', () => {
   const { sockets, tab, socket } = rig();
-  tab('cat');
-  tab('dog');
+  tab();
+  tab();
   assert.equal(sockets.length, 1);
   socket().opened();
-  assert.deepEqual(socket().sent[0], { type: 'hello', v: 1, nick: 'dog' });
+  assert.deepEqual(socket().sent[0], { type: 'hello', v: 1 });
 });
 
 test('the worker asks for the union of every tab, and only when it changes', () => {
@@ -90,7 +90,7 @@ test('bye on pagehide drops the tab at once; the socket lingers, then closes whe
 
 test('a tab from another build is told the worker is stale and is not attached', () => {
   const { core, tab } = rig();
-  const old = tab(null, 'b0');
+  const old = tab('b0');
   assert.deepEqual(old.got, [{ kind: 'stale', build: 'b1' }]);
   assert.equal(core.tabCount(), 0);
 });
@@ -373,20 +373,20 @@ test('an unanswered ask is nacked after 10s', () => {
   assert.deepEqual(a.answers(), [{ type: 'nack', rid: 'x', error: 'no answer' }]);
 });
 
-test('identify sends auth with a fresh ticket and the nick; a failed ticket redials', async () => {
+test('identify sends auth with a fresh ticket; a failed ticket redials', async () => {
   let fail = false;
   const { tab, up, sockets, clock } = rig(() => (fail ? Promise.reject(new Error('no')) : Promise.resolve('a'.repeat(32))));
-  const a = tab('cat');
+  const a = tab();
   const s = up();
-  a.send({ kind: 'identify', nick: 'dog' });
+  a.send({ kind: 'identify' });
   await Promise.resolve();
   await Promise.resolve();
   assert.deepEqual(
     s.sent.find((f) => f.type === 'auth'),
-    { type: 'auth', ticket: 'a'.repeat(32), nick: 'dog' }
+    { type: 'auth', ticket: 'a'.repeat(32) }
   );
   fail = true;
-  a.send({ kind: 'identify', nick: null });
+  a.send({ kind: 'identify' });
   await Promise.resolve();
   await Promise.resolve();
   clock.advance(1500);
@@ -427,21 +427,6 @@ test('topic helpers', () => {
   assert.equal(wildcardOf('chat:cats'), null);
   assert.ok(covers(new Set(['chat:g/*']), 'chat:g/x'));
   assert.ok(!covers(new Set(['chat:g/*']), 'chat:h/x'));
-  const store = new Map<string, string>();
-  const storage = {
-    getItem: (k: string) => store.get(k) ?? null,
-    setItem: (k: string, v: string) => void store.set(k, v),
-    removeItem: (k: string) => void store.delete(k)
-  };
-  assert.equal(rtWanted('https://x/watch/a', storage), true, 'on by default');
-  assert.equal(rtWanted('https://x/?rt=0', storage), false);
-  assert.equal(rtWanted('https://x/', storage), false, 'the opt-out is remembered');
-  assert.equal(rtWanted('https://x/watch/a?rt=1', storage), true);
-  assert.equal(rtWanted('https://x/', storage), true, 'and ?rt=1 forgets it');
-  storage.setItem('rt', '1');
-  assert.equal(rtWanted('https://x/', storage), true, 'the old opt-in still reads as on');
-  assert.equal(rtWanted('https://x/?rt=0', null), false);
-  assert.equal(rtWanted('https://x/', null), true);
 });
 
 test('a tab that asks for a topic the worker already holds is told the current subbed at once', () => {

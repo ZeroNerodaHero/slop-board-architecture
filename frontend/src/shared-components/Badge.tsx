@@ -3,7 +3,6 @@ import { useAtomValue } from 'jotai';
 
 import { type GroupBadge, groupImage } from '@/infra/api';
 import { heardBanner } from '@/infra/group-image';
-import { BOT_GROUP } from '@/infra/atoms/chat-atoms';
 import { groupBannersAtom, groupColorsAtom, groupIconsAtom, groupInksAtom, groupTickersAtom } from '@/infra/atoms/groups-atoms';
 import { groupInk } from '@/infra/group-ink';
 import { cn } from '@/utils/cn';
@@ -71,7 +70,7 @@ function Pill({ group, className }: { group: GroupBadge; className?: string }) {
 
 function GroupCard({ group, icon, banner: version }: { group: GroupBadge; icon: number | null | undefined; banner: number | null | undefined }) {
   const banner = groupImage(group.name, 'banner', version);
-  const members = group.name !== BOT_GROUP && typeof group.members === 'number' ? group.members : null;
+  const members = typeof group.members === 'number' ? group.members : null;
   const title = groupTitle(group);
   const band = `light-dark(color-mix(in srgb, ${group.color} 14%, rgb(var(--background-secondary))), color-mix(in srgb, ${group.color} 20%, rgb(var(--background-secondary))))`;
   return (

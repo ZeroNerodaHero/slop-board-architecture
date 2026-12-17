@@ -20,7 +20,7 @@ is_eq() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (got '$2', want '$3')";
 refuse() { local what="$1"; shift; if "$@" >/dev/null 2>&1; then bad "$what"; else ok "$what"; fi; }
 
 cleanup() {
-  e rm -f -t 1 hub node1 node2 node3 svc cli >/dev/null 2>&1 || true
+  e rm -f -t 1 hub node1 node2 node3 svc >/dev/null 2>&1 || true
   e network rm "$NET" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
@@ -57,7 +57,7 @@ check "and that node2 is" sh -c "printf '%s' \"\$1\" | grep -q 'trust: TRUSTED: 
 check "join output carries no node secret or ops token" sh -c "! printf '%s' \"\$1\" | grep -qE 'node_secret=|ops_token=|[0-9a-f]{64}'" _ "$j1$j2"
 inv() { x hub /repo/scripts/pair.sh --remote "bash -s" --endpoint "$HUB" --invite "$@" 2>&1; }
 out="$(inv trustme --trusted)"
-check "a trusted invite says TRUSTED and what it may run" sh -c "printf '%s' \"\$1\" | grep -q 'trust: TRUSTED: may run api, chat, events, home and relay'" _ "$out"
+check "a trusted invite says TRUSTED and what it may run" sh -c "printf '%s' \"\$1\" | grep -q 'trust: TRUSTED: may run api, chat and events'" _ "$out"
 out="$(inv plain --untrusted)"
 check "an --untrusted invite says NOT TRUSTED" sh -c "printf '%s' \"\$1\" | grep -q 'trust: NOT TRUSTED'" _ "$out"
 out="$(inv unsure)"
@@ -137,19 +137,9 @@ x node1 iptables -t nat -A PREROUTING -d "$ip1" -p tcp --dport 4302 -j DNAT --to
 sleep 1
 check "the hub reaches a port node1 forwards to a container, so the container's replies get out" x hub curl -s -m 3 -o /dev/null "http://$ip1:4302/"
 refuse "a host that isn't the hub can't open a connection to that port" x svc curl -s -m 3 -o /dev/null "http://$ip1:4302/"
-x node1 iptables -D DOCKER-USER ! -s 10.66.0.1 -m conntrack --ctorigdst "$ip1" --ctdir ORIGINAL -j DROP
-x node1 iptables -I DOCKER-USER ! -s 10.66.0.1 -m conntrack --ctorigdst "$ip1" -j DROP
-x node1 iptables -I DOCKER-USER ! -s 10.66.0.1 -m conntrack --ctorigdst "$ip1" -j DROP
-x node1 sh -c "sed -i 's/ --ctdir ORIGINAL//g' /etc/wireguard/wg-slop.conf"
-refuse "with the old node rule the hub's connections die (the bug)" x hub curl -s -m 3 -o /dev/null "http://$ip1:4302/"
-check "pair.sh --firewall fixes a node paired before the fix" x node1 /repo/scripts/pair.sh --firewall
-check "the hub reaches the forwarded port again" x hub curl -s -m 3 -o /dev/null "http://$ip1:4302/"
-is_eq "every copy of the old drop is gone" "$(du_count "$du_old")" 0
-is_eq "the new drop is there once" "$(du_count "$du_new")" 1
-check "wg-slop.conf now carries the new hooks" x node1 grep -q -- '--ctdir ORIGINAL' /etc/wireguard/wg-slop.conf
 check "pair.sh --firewall runs again" x node1 /repo/scripts/pair.sh --firewall
 is_eq "and adds nothing twice" "$(du_count "$du_new"):$(in_count)" 1:1
-is_eq "the conf keeps one set of hooks" "$(x node1 grep -c '^PostUp = ' /etc/wireguard/wg-slop.conf)" 5
+is_eq "the conf keeps one set of hooks" "$(x node1 grep -c '^PostUp = ' /etc/wireguard/wg-slop.conf)" 4
 x node1 sh -c 'wg-quick down wg-slop && wg-quick up wg-slop' >/dev/null 2>&1
 is_eq "a tunnel restart leaves one copy of each rule" "$(du_count "$du_new"):$(in_count)" 1:1
 check "and the hub still reaches the forwarded port" x hub curl -s -m 3 -o /dev/null "http://$ip1:4302/"
@@ -158,78 +148,7 @@ x node1 wg-quick up wg-slop >/dev/null 2>&1
 x node1 iptables -t nat -D PREROUTING -d "$ip1" -p tcp --dport 4302 -j DNAT --to-destination "$SVC:4302"
 e rm -f -t 1 svc >/dev/null
 
-echo "== relay media through the hub, no router port forward"
-CLI=172.31.66.40
-e run -d --name cli --hostname cli --network "$NET" --ip "$CLI" "$IMAGE" sleep infinity >/dev/null
-x -d node2 python3 -c '
-import socket, sys
-s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-s.bind((sys.argv[1], 8189))
-while True:
-    d, a = s.recvfrom(4096)
-    s.sendto(("saw %s %d " % (a[0], len(d))).encode() + d, a)
-' "$ip2" >/dev/null
-udp_ask() { x cli python3 -c '
-import socket, sys
-s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-s.settimeout(2)
-s.sendto(b"x" * int(sys.argv[2]), (sys.argv[1], 8189))
-d, a = s.recvfrom(4096)
-print("%s:%d %s" % (a[0], a[1], " ".join(d.decode().split()[:3])))
-' "$HUB" "${1:-32}"; }
-fwd_count() { x hub sh -c "iptables -t nat -S SLOP-FLEET-RELAY 2>/dev/null | grep -c -- '-j DNAT' || true"; }
-jump_count() { x hub sh -c "{ iptables -t nat -S PREROUTING; iptables -t nat -S POSTROUTING; iptables -S FORWARD; } | grep -c -- '-j SLOP-FLEET-RELAY' || true"; }
-x hub iptables -P FORWARD DROP
-refuse "before relay-forward, udp 8189 on the hub reaches nothing" udp_ask
-is_eq "and the hub has no relay rules" "$(fwd_count):$(jump_count)" 0:0
-is_eq "relay-forward with no name says off" "$(x hub slop-fleet-hub relay-forward | head -1)" relay_forward=off
-refuse "relay-forward refuses an untrusted node" x hub slop-fleet-hub relay-forward node1
-refuse "relay-forward refuses a node that isn't paired" x hub slop-fleet-hub relay-forward ghost
-refuse "relay-forward refuses a bad name" x hub slop-fleet-hub relay-forward 'a;rm'
-is_eq "and nothing got forwarded" "$(fwd_count):$(jump_count)" 0:0
-check "relay-forward node2" x hub slop-fleet-hub relay-forward node2
-check "relay-forward node2 again" x hub slop-fleet-hub relay-forward node2
-is_eq "one DNAT and one jump in each of PREROUTING, POSTROUTING and FORWARD" "$(fwd_count):$(jump_count)" 1:3
-is_eq "a client on the internet side gets an answer from the hub's address and port" "$(udp_ask | cut -d' ' -f1)" "$HUB:8189"
-is_eq "the node sees the hub's tunnel address, so the reply goes back through the tunnel" "$(udp_ask | cut -d' ' -f3)" 10.66.0.1
-is_eq "a 1300 byte datagram (bigger than webrtc's 1200) gets through whole" "$(udp_ask 1300 | cut -d' ' -f4)" 1300
-check "the hub firewall re-applies" x hub slop-fleet-hub firewall
-is_eq "and adds nothing twice" "$(fwd_count):$(jump_count)" 1:3
 check "wg0.conf runs the hub firewall on up and down" sh -c "${ENGINE[*]} exec hub grep -qx 'PostUp = /usr/local/sbin/slop-fleet-hub firewall' /etc/wireguard/wg0.conf && ${ENGINE[*]} exec hub grep -qx 'PostDown = /usr/local/sbin/slop-fleet-hub firewall-down' /etc/wireguard/wg0.conf"
-x hub slop-fleet-hub firewall-down
-is_eq "firewall-down (wg-quick down) takes the forward away" "$(fwd_count):$(jump_count)" 0:0
-check "but keeps which node holds it" x hub grep -qx node2 /etc/slop-fleet/relay-forward
-x hub slop-fleet-hub firewall
-is_eq "firewall (wg-quick up, so every boot) brings it back once" "$(fwd_count):$(jump_count)" 1:3
-is_eq "and it still answers" "$(udp_ask | cut -d' ' -f1)" "$HUB:8189"
-check "show names the node and says live" sh -c "${ENGINE[*]} exec hub slop-fleet-hub relay-forward | grep -qx relay_forward=node2 && ${ENGINE[*]} exec hub slop-fleet-hub relay-forward | grep -qx live=yes"
-check "node2's whoami says the hub forwards to it" sh -c "${ENGINE[*]} exec node2 /repo/scripts/pair.sh --whoami | grep -qx relay_forward=yes"
-check "node1's says it doesn't" sh -c "${ENGINE[*]} exec node1 /repo/scripts/pair.sh --whoami | grep -qx relay_forward=no"
-check "fleet can read which node holds it" x hub grep -qx node2 /etc/slop-fleet/relay-forward
-check "relay-forward off" x hub slop-fleet-hub relay-forward off
-check "relay-forward off again" x hub slop-fleet-hub relay-forward off
-is_eq "off takes every rule and jump away" "$(fwd_count):$(jump_count)" 0:0
-refuse "and the chains are gone" x hub sh -c 'iptables -S SLOP-FLEET-RELAY || iptables -t nat -S SLOP-FLEET-RELAY || iptables -t nat -S SLOP-FLEET-RELAY-POST'
-refuse "and udp 8189 reaches nothing again" udp_ask
-refuse "and the holder file is gone" x hub test -e /etc/slop-fleet/relay-forward
-x hub slop-fleet-hub firewall
-is_eq "off stays off when the firewall is applied again" "$(fwd_count):$(jump_count)" 0:0
-x hub iptables -P FORWARD ACCEPT
-leak_count() { x node2 sh -c "iptables -S DOCKER-USER | grep -c -- '--sport 8189' || true"; }
-x node2 sh -c 'printf "RELAY_MODE=hub\n" > /etc/slop-node/node.env'
-check "pair.sh --firewall on a node relaying via the hub" x node2 /repo/scripts/pair.sh --firewall
-is_eq "adds the drop for udp from port 8189 that isn't going into the tunnel, once" "$(leak_count)" 1
-x node2 /repo/scripts/pair.sh --firewall >/dev/null
-is_eq "and once after running again" "$(leak_count)" 1
-x node2 sh -c 'wg-quick down wg-slop && wg-quick up wg-slop' >/dev/null 2>&1
-is_eq "and once after a tunnel restart" "$(leak_count)" 1
-check "it is the rule node.py checks for" x node2 iptables -w -C DOCKER-USER -p udp -m udp --sport 8189 ! -o wg-slop -j DROP
-x node2 sh -c 'printf "RELAY_MODE=direct\n" > /etc/slop-node/node.env'
-x node2 /repo/scripts/pair.sh --firewall >/dev/null
-is_eq "direct mode takes it away again" "$(leak_count)" 0
-x node2 rm -f /etc/slop-node/node.env
-x hub slop-fleet-hub relay-forward node2 >/dev/null
-e rm -f -t 1 cli >/dev/null
 
 echo "== node priority"
 reg7() { x hub awk -F'\t' '$1 == "node1" { print $7 }' /etc/slop-fleet/registry.tsv; }
@@ -257,14 +176,13 @@ svcs = yaml.safe_load(open(sys.argv[1]))["services"]
 bad = [p for s in svcs.values() for p in (s or {}).get("ports") or [] if not str(p).startswith(sys.argv[2])]
 sys.exit(1 if bad else 0)
 PY
-check "every node port in fleet/node.yml binds the node's tunnel address, but relay's media port binds RELAY_BIND_IP only (F18)" python3 - "$ROOT/fleet/node.yml" "\${NODE_IP:?}:" "\${RELAY_BIND_IP:?}:8189:8189/udp" <<'PY'
+check "every node port in fleet/node.yml binds the node's tunnel address (F18)" python3 - "$ROOT/fleet/node.yml" "\${NODE_IP:?}:" <<'PY'
 import sys, yaml
 for tag in ("!override", "!reset"):
     yaml.SafeLoader.add_constructor(tag, lambda loader, node: loader.construct_sequence(node) if isinstance(node, yaml.SequenceNode) else None)
 svcs = yaml.safe_load(open(sys.argv[1]))["services"]
-ports = [(n, str(p)) for n, s in svcs.items() for p in (s or {}).get("ports") or []]
-media = [(n, p) for n, p in ports if not p.startswith(sys.argv[2])]
-sys.exit(1 if not ports or media != [("relay", sys.argv[3])] else 0)
+ports = [str(p) for s in svcs.values() for p in (s or {}).get("ports") or []]
+sys.exit(1 if not ports or any(not p.startswith(sys.argv[2]) for p in ports) else 0)
 PY
 
 check "every base port a node could start is replaced with one on the node's tunnel address (F18)" python3 - "$ROOT/docker-compose.yml" "$ROOT/fleet/node.yml" "\${NODE_IP:?}:" <<'PY'
@@ -278,8 +196,7 @@ Loader.add_constructor("!reset", lambda loader, node: None)
 base = yaml.load(open(sys.argv[1]), Loader)["services"]
 node = yaml.load(open(sys.argv[2]), Loader)["services"]
 published = [n for n, s in base.items() if (s or {}).get("ports")]
-allowed = lambda n, p: str(p).startswith(sys.argv[3]) or (n, str(p)) == ("relay", "${RELAY_BIND_IP:?}:8189:8189/udp")
-bad = [n for n in published if not isinstance((node.get(n) or {}).get("ports"), Over) or any(not allowed(n, p) for p in node[n]["ports"])]
+bad = [n for n in published if not isinstance((node.get(n) or {}).get("ports"), Over) or any(not str(p).startswith(sys.argv[3]) for p in node[n]["ports"])]
 print(published, bad)
 sys.exit(1 if bad or not published else 0)
 PY
@@ -292,59 +209,9 @@ n = node.Node.__new__(node.Node)
 n.trusted = n.replica = True
 n.pair = {"NODE_IP": "10.66.0.3"}
 n.state = {}
-everything = {"frontend", "video", "voice", "relay", "dummy", "api", "chat"}
-refused = [s for s in ["frontend", "video", "voice"] if not n.blocked(s, True, everything)]
+everything = {"frontend", "voice", "api", "chat"}
+refused = [s for s in ["frontend", "voice"] if not n.blocked(s, True, everything)]
 sys.exit(1 if refused or n.blocked("api", True, everything) or n.blocked("chat", True, everything) else 0)
-PY
-check "node.py runs the fake streams only on a trusted node that set a count, and they publish no ports" python3 - "$ROOT/scripts/fleet" "$ROOT/fleet/node.yml" <<'PY'
-import sys, yaml
-sys.dont_write_bytecode = True
-sys.path.insert(0, sys.argv[1])
-import node
-for tag in ("!override", "!reset"):
-    yaml.SafeLoader.add_constructor(tag, lambda loader, n: loader.construct_sequence(n) if isinstance(n, yaml.SequenceNode) else None)
-d = yaml.safe_load(open(sys.argv[2]))["services"]["dummy"]
-n = node.Node.__new__(node.Node)
-n.trusted = n.replica = True
-n.pair = {"NODE_IP": "10.66.0.3"}
-everything = {"dummy", "api", "chat"}
-n.state = {}
-unset = n.blocked("dummy", False, everything)
-n.state = {"DUMMY_STREAMS": "0"}
-zero = n.blocked("dummy", False, everything)
-n.state = {"DUMMY_STREAMS": "5"}
-good = n.blocked("dummy", False, everything)
-n.trusted = False
-untrusted = n.blocked("dummy", False, everything)
-sys.exit(0 if unset and zero and good is None and untrusted and not d.get("ports") and d["environment"]["VIDEO_WS_URL"] == "ws://${HUB_IP:?}:7880/ws" else 1)
-PY
-check "node.py runs relay only on a trusted node with a public ip and a lan bind address that aren't the tunnel's (F18)" python3 - "$ROOT/scripts/fleet" <<'PY'
-import sys
-sys.dont_write_bytecode = True
-sys.path.insert(0, sys.argv[1])
-import node
-n = node.Node.__new__(node.Node)
-n.pair = {"NODE_IP": "10.66.0.3", "NODE_NAME": "pc1", "HUB_IP": "10.66.0.1"}
-n.name = "pc1"
-n.trusted = n.replica = True
-n.images, n.tag = "ghcr.io/x/", "t"
-everything = {"relay", "api"}
-n.state = {}
-unset = n.blocked("relay", False, everything)
-fails = []
-for pub, bind in [("35.146.62.110", "0.0.0.0"), ("35.146.62.110", "10.66.0.3"), ("35.146.62.110", "10.66.0.9"), ("35.146.62.110", "127.0.0.1"), ("10.66.0.3", "192.168.1.50"), ("nope", "192.168.1.50"), ("35.146.62.110", "192.168.1.050")]:
-    n.state = {"RELAY_PUBLIC_IP": pub, "RELAY_BIND_IP": bind}
-    if not n.blocked("relay", False, everything):
-        fails.append((pub, bind))
-n.state = {"RELAY_PUBLIC_IP": "35.146.62.110", "RELAY_BIND_IP": "192.168.1.50"}
-good = n.blocked("relay", False, everything)
-n.trusted = False
-untrusted = n.blocked("relay", False, everything)
-n.trusted = True
-env = dict(l.split("=", 1) for l in n.env_text(["agent", "api", "relay"]).splitlines())
-idle = dict(l.split("=", 1) for l in n.env_text(["agent"]).splitlines())
-print(unset, fails, good, untrusted, env.get("RELAY_BIND_IP"), idle.get("RELAY_BIND_IP"))
-sys.exit(0 if unset and not fails and good is None and untrusted and env["RELAY_BIND_IP"] == "192.168.1.50" and env["RELAY_PUBLIC_IP"] == "35.146.62.110" and idle["RELAY_BIND_IP"] == "10.66.0.3" and idle["RELAY_PUBLIC_IP"] == "10.66.0.3" else 1)
 PY
 check "node containers are named <service>-<node name> and know their machine" python3 - "$ROOT/fleet/node.yml" <<'PY'
 import sys, yaml
@@ -352,8 +219,8 @@ for tag in ("!override", "!reset"):
     yaml.SafeLoader.add_constructor(tag, lambda loader, node: loader.construct_sequence(node) if isinstance(node, yaml.SequenceNode) else None)
 svcs = yaml.safe_load(open(sys.argv[1]))["services"]
 names = {n: (s or {}).get("container_name") for n, s in svcs.items() if (s or {}).get("container_name")}
-named = all(v == f"{n}-${{NODE_NAME:?}}" for n, v in names.items()) and {"api", "chat", "events", "home", "agent", "node-ctl"} <= set(names)
-tagged = all((svcs[n].get("environment") or {}).get("MACHINE_NAME") == "${NODE_NAME:?}" for n in ["api", "chat", "events", "home", "agent", "node-ctl"])
+named = all(v == f"{n}-${{NODE_NAME:?}}" for n, v in names.items()) and {"api", "chat", "events", "agent", "node-ctl"} <= set(names)
+tagged = all((svcs[n].get("environment") or {}).get("MACHINE_NAME") == "${NODE_NAME:?}" for n in ["api", "chat", "events", "agent", "node-ctl"])
 sys.exit(0 if named and tagged else 1)
 PY
 
@@ -428,8 +295,6 @@ x hub slop-fleet-hub remove fresh >/dev/null
 echo "== hub-side revoke (stolen node)"
 key2="$(x node2 sh -c 'wg pubkey < /etc/slop-node/wg.key')"
 check "revoke node2 from the hub alone" x hub slop-fleet-hub revoke node2
-refuse "revoking the relay-forward node drops the holder" x hub test -e /etc/slop-fleet/relay-forward
-is_eq "and its forward rules" "$(fwd_count):$(jump_count)" 0:0
 refuse "node2 is gone from wg show" sh -c "${ENGINE[*]} exec hub wg show wg0 peers | grep -qxF '$key2'"
 refuse "node2 can't reach the hub with its old key" x node2 ping -c1 -W2 10.66.0.1
 refuse "node2 can't ask the hub for anything any more (F14)" x node2 /repo/scripts/pair.sh --rotate

@@ -7,8 +7,8 @@ use sha2::{Digest, Sha256};
 const OPTIONAL_PROBE: Duration = Duration::from_secs(3);
 
 const LOCAL_ENDPOINT: &str = "http://s3:8333";
-const LOCAL_ACCESS_KEY: &str = "stream";
-const LOCAL_SECRET_KEY: &str = "stream-s3";
+const LOCAL_ACCESS_KEY: &str = "nodentity";
+const LOCAL_SECRET_KEY: &str = "nodentity-s3";
 const EMPTY_SHA256: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
 type HmacSha256 = Hmac<Sha256>;
@@ -33,7 +33,7 @@ struct Target {
 
 pub fn from_env() -> Result<Store, String> {
     let endpoint = std::env::var("S3_ENDPOINT").unwrap_or_default();
-    let bucket = std::env::var("S3_BUCKET").unwrap_or_else(|_| "stream".into());
+    let bucket = std::env::var("S3_BUCKET").unwrap_or_else(|_| "nodentity".into());
     let region = std::env::var("S3_REGION").unwrap_or_else(|_| "us-east-1".into());
     let access = std::env::var("S3_ACCESS_KEY").unwrap_or_default();
     let secret = std::env::var("S3_SECRET_KEY").unwrap_or_default();
@@ -341,7 +341,7 @@ impl Store {
         Store {
             http: reqwest::Client::new(),
             endpoint: endpoint.to_owned(),
-            bucket: "stream".into(),
+            bucket: "nodentity".into(),
             region: "us-east-1".into(),
             access_key: "test".into(),
             secret_key: "test".into(),
@@ -556,14 +556,14 @@ mod tests {
 
     #[test]
     fn off_is_the_container_and_ignores_a_real_key() {
-        let c = resolve("off", "stream", "us-east-1", "AKIA", "secret", "0").unwrap();
+        let c = resolve("off", "nodentity", "us-east-1", "AKIA", "secret", "0").unwrap();
         assert!(c.local);
         assert!(c.path_style);
         assert_eq!(c.endpoint, LOCAL_ENDPOINT);
         assert_eq!(c.access_key, LOCAL_ACCESS_KEY);
         assert_eq!(c.secret_key, LOCAL_SECRET_KEY);
         assert!(c.ignored_keys);
-        let bare = resolve("  ", "stream", "", "", "", "").unwrap();
+        let bare = resolve("  ", "nodentity", "", "", "", "").unwrap();
         assert!(bare.local);
         assert_eq!(bare.region, "us-east-1");
         assert!(!bare.ignored_keys);
@@ -618,7 +618,7 @@ mod tests {
 
     #[test]
     fn path_style_url_keeps_the_port_in_the_host() {
-        let c = resolve("off", "stream", "us-east-1", "", "", "").unwrap();
+        let c = resolve("off", "nodentity", "us-east-1", "", "", "").unwrap();
         let store = Store {
             http: reqwest::Client::new(),
             endpoint: c.endpoint,
@@ -630,12 +630,12 @@ mod tests {
             local: c.local,
         };
         let t = store.target(Some("a b/c")).unwrap();
-        assert_eq!(t.url, "http://s3:8333/stream/a%20b/c");
+        assert_eq!(t.url, "http://s3:8333/nodentity/a%20b/c");
         assert_eq!(t.host, "s3:8333");
-        assert_eq!(t.canonical_uri, "/stream/a%20b/c");
+        assert_eq!(t.canonical_uri, "/nodentity/a%20b/c");
         let root = store.target(None).unwrap();
-        assert_eq!(root.url, "http://s3:8333/stream");
-        assert_eq!(root.canonical_uri, "/stream");
+        assert_eq!(root.url, "http://s3:8333/nodentity");
+        assert_eq!(root.canonical_uri, "/nodentity");
     }
 
     #[test]
@@ -672,12 +672,12 @@ mod tests {
     fn local_login_matches_the_compose_file() {
         let compose = include_str!("../../../docker-compose.yml");
         assert!(
-            compose.contains("AWS_ACCESS_KEY_ID: stream"),
-            "s3.rs signs as stream"
+            compose.contains("AWS_ACCESS_KEY_ID: nodentity"),
+            "s3.rs signs as nodentity"
         );
         assert!(
-            compose.contains("AWS_SECRET_ACCESS_KEY: stream-s3"),
-            "s3.rs signs with stream-s3"
+            compose.contains("AWS_SECRET_ACCESS_KEY: nodentity-s3"),
+            "s3.rs signs with nodentity-s3"
         );
     }
 
@@ -696,7 +696,7 @@ mod tests {
         let store = Store {
             http: reqwest::Client::new(),
             endpoint: "http://127.0.0.1:8333".into(),
-            bucket: "stream".into(),
+            bucket: "nodentity".into(),
             region: "us-east-1".into(),
             access_key: LOCAL_ACCESS_KEY.into(),
             secret_key: LOCAL_SECRET_KEY.into(),

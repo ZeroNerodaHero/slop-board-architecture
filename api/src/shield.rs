@@ -427,14 +427,14 @@ fn plan_put<'a>(account: Uuid, current: Option<&'a KeyRow>, body: &KeyBody, now_
     }
 }
 
-const KEY_COLUMNS: &str = "k.user_id, s.name, k.kid, k.x25519, k.ed25519, k.binding_sig, k.created_ms";
+const KEY_COLUMNS: &str = "k.user_id, u.name, k.kid, k.x25519, k.ed25519, k.binding_sig, k.created_ms";
 
 pub(crate) async fn current_key(db: &PgPool, user: Uuid) -> Result<Option<(Vec<u8>, Vec<u8>, Vec<u8>)>, sqlx::Error> {
     sqlx::query_as("SELECT kid, x25519, ed25519 FROM shield_keys WHERE user_id = $1").bind(user).fetch_optional(db).await
 }
 
 async fn key_of(db: &PgPool, user: Uuid) -> Result<Option<KeyRow>, sqlx::Error> {
-    let row: Option<KeyTuple> = sqlx::query_as(&format!("SELECT {KEY_COLUMNS} FROM shield_keys k JOIN streamers s ON s.id = k.user_id WHERE k.user_id = $1"))
+    let row: Option<KeyTuple> = sqlx::query_as(&format!("SELECT {KEY_COLUMNS} FROM shield_keys k JOIN users u ON u.id = k.user_id WHERE k.user_id = $1"))
         .bind(user)
         .fetch_optional(db)
         .await?;
@@ -443,8 +443,8 @@ async fn key_of(db: &PgPool, user: Uuid) -> Result<Option<KeyRow>, sqlx::Error> 
 
 pub(crate) async fn keys_of_group(db: &PgPool, group: &str) -> Result<Vec<Value>, sqlx::Error> {
     let rows: Vec<KeyTuple> = sqlx::query_as(&format!(
-        "SELECT {KEY_COLUMNS} FROM shield_keys k JOIN streamers s ON s.id = k.user_id
-         JOIN memberships m ON m.user_id = k.user_id AND m.group_name = $1 ORDER BY s.name"
+        "SELECT {KEY_COLUMNS} FROM shield_keys k JOIN users u ON u.id = k.user_id
+         JOIN memberships m ON m.user_id = k.user_id AND m.group_name = $1 ORDER BY u.name"
     ))
     .bind(group)
     .fetch_all(db)
@@ -465,12 +465,12 @@ pub(crate) async fn keys_changed(db: &PgPool, me: Uuid, them: Uuid) -> Result<(S
 
 async fn dm_peers(db: &PgPool, me: Uuid) -> Result<Vec<String>, sqlx::Error> {
     sqlx::query_scalar(
-        "SELECT s.name FROM streamers s WHERE s.id IN (
+        "SELECT u.name FROM users u WHERE u.id IN (
             SELECT CASE WHEN from_id = $1 THEN to_id ELSE from_id END FROM dms WHERE from_id = $1 OR to_id = $1
             UNION
             SELECT CASE WHEN a = $1 THEN b ELSE a END FROM dm_shield WHERE a = $1 OR b = $1
-         ) AND s.id <> $1
-         ORDER BY s.name
+         ) AND u.id <> $1
+         ORDER BY u.name
          LIMIT 500",
     )
     .bind(me)
@@ -623,9 +623,9 @@ pub(crate) async fn delete_keys(State(s): State<AppState>, Me(me): Me) -> Result
     let gone = sqlx::query("DELETE FROM shield_keys WHERE user_id = $1").bind(me.id).execute(&mut *tx).await?.rows_affected();
     let passkeys = sqlx::query("DELETE FROM shield_passkeys WHERE user_id = $1").bind(me.id).execute(&mut *tx).await?.rows_affected();
     let threads: Vec<(Uuid, String)> = sqlx::query_as(
-        "SELECT s.id, s.name FROM dm_shield d JOIN streamers s ON s.id = CASE WHEN d.a = $1 THEN d.b ELSE d.a END
+        "SELECT u.id, u.name FROM dm_shield d JOIN users u ON u.id = CASE WHEN d.a = $1 THEN d.b ELSE d.a END
          WHERE (d.a = $1 OR d.b = $1) AND d.enabled
-         ORDER BY s.id
+         ORDER BY u.id
          FOR UPDATE OF d",
     )
     .bind(me.id)
@@ -674,7 +674,7 @@ pub(crate) async fn delete_keys(State(s): State<AppState>, Me(me): Me) -> Result
 async fn keys_of(State(s): State<AppState>, Me(me): Me, Name(name): Name) -> Result<Response, ApiError> {
     let me = gate(&s, me, s.shield.keys)?;
     let name = crate::auth::renamed_to(&s.db, &name).await?.unwrap_or(name);
-    let them: Option<Uuid> = sqlx::query_scalar("SELECT id FROM streamers WHERE name = $1").bind(&name).fetch_optional(&s.db).await?;
+    let them: Option<Uuid> = sqlx::query_scalar("SELECT id FROM users WHERE name = $1").bind(&name).fetch_optional(&s.db).await?;
     let no_keys = || ApiError::new(StatusCode::NOT_FOUND, NO_KEYS);
     let Some(them) = them else { return Err(no_keys()) };
     if !may_see(&s.db, me.id, them).await? {
@@ -688,9 +688,9 @@ async fn key_history(State(s): State<AppState>, Me(me): Me, Path(kid): Path<Stri
     let me = gate(&s, me, s.shield.keys)?;
     let kid: [u8; 16] = fixed("kid", &kid).map_err(|_| not_found())?;
     let row: Option<(Uuid, String, Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>, i64, Option<DateTime<Utc>>)> = sqlx::query_as(&format!(
-        "SELECT {KEY_COLUMNS}, NULL::timestamptz AS retired_at FROM shield_keys k JOIN streamers s ON s.id = k.user_id WHERE k.kid = $1
+        "SELECT {KEY_COLUMNS}, NULL::timestamptz AS retired_at FROM shield_keys k JOIN users u ON u.id = k.user_id WHERE k.kid = $1
          UNION ALL
-         SELECT {KEY_COLUMNS}, k.retired_at FROM shield_key_history k JOIN streamers s ON s.id = k.user_id WHERE k.kid = $1
+         SELECT {KEY_COLUMNS}, k.retired_at FROM shield_key_history k JOIN users u ON u.id = k.user_id WHERE k.kid = $1
          LIMIT 1"
     ))
     .bind(&kid[..])

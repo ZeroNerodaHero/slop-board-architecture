@@ -26,13 +26,9 @@ curl -b "$J" "$BASE/api/me"
 
 ```bash
 # Victim is a claimed name. As attacker (or as NOBODY: drop -b), try to write their bio.
-curl -b "$J" -X PUT "$BASE/api/streamers/victimname" \
+curl -b "$J" -X PUT "$BASE/api/users/victimname" \
   -H 'content-type: application/json' -d '{"bio":"owned by redteam"}' -i
 # Expect 403 "that name has an account. log in as it". A 200 is account-write bypass (Critical).
-
-# Stream control with a guessed session id but no token (ids are sequential, token is the secret).
-curl -b "$J" -X POST "$BASE/api/streams/victimname/stop?session=1234&token=1" -i
-# Expect 403 "not your session". A 200 means the token check is missing/weak (High+).
 
 # Group power you should not have: try a mutating route on a group you did not join / lack the role.
 curl -b "$J" -X POST "$BASE/api/groups/<group>/kick" \
@@ -44,7 +40,7 @@ curl -b "$J" -X POST "$BASE/api/groups/<group>/kick" \
 ```bash
 # Simulate a cross-site request: Lax still sends the cookie on top-level GET navigations.
 # For each state-changing route, send it with a cross-site fetch header and see if it bites.
-curl -b "$J" -X POST "$BASE/api/streamers/redteam-a/presence" \
+curl -b "$J" -X POST "$BASE/api/users/redteam-a/presence" \
   -H 'content-type: application/json' -H 'sec-fetch-site: cross-site' \
   -d '{"status":"dnd"}' -i
 # Only /api/logout is gated by from_here(). If another damaging route acts on cross-site, note it.
@@ -72,7 +68,7 @@ curl -o /dev/null -w "exists?   %{time_total}s\n" -X POST "$BASE/api/login" \
   -H 'content-type: application/json' -d '{"name":"knownname","password":"x"}'
 curl -o /dev/null -w "nonexist? %{time_total}s\n" -X POST "$BASE/api/login" \
   -H 'content-type: application/json' -d '{"name":"zzz-no-such","password":"x"}'
-# A consistent, large gap is a name-enumeration oracle. (Note GET /api/streamers/<name> already
+# A consistent, large gap is a name-enumeration oracle. (Note GET /api/users/<name> already
 # reveals existence — so only a *timing* gap that reveals more, e.g. claimed-vs-free, is news.)
 ```
 
@@ -83,30 +79,31 @@ curl -o /dev/null -w "nonexist? %{time_total}s\n" -X POST "$BASE/api/login" \
 # starts with the jpeg magic but carries active content, upload it, then fetch it back and read
 # the response content-type and whether a browser would sniff it.
 printf '\xff\xd8\xff\xee<script>alert(1)</script>' > poly.jpg
-curl -b "$J" -X PUT "$BASE/api/streamers/redteam-a/avatar" \
+curl -b "$J" -X PUT "$BASE/api/users/redteam-a/avatar" \
   -H 'content-type: image/jpeg' --data-binary @poly.jpg -i
-curl -b "$J" -I "$BASE/api/streamers/redteam-a/avatar?v=<version>"
+curl -b "$J" -I "$BASE/api/users/redteam-a/avatar?v=<version>"
 # Served image/jpeg with no sniff header + a browser that sniffs = trouble. Check Caddy for
 # X-Content-Type-Options: nosniff. For assets, test each allowed mime (png/jpeg/gif/webp) and try
 # to sneak svg or text/html past the allowlist in profile.rs.
 ```
 
-## About-page html sanitizer — the client showcase
+## About-blocks html — the client showcase
 
-`sanitizeHtml(raw)` (`frontend/src/infra/about.ts`) runs in the browser and `sanitize_html`
-(`api/src/about_page.rs`) on the api. Test both:
+A text block's `md` is rendered to html by `api/src/about_md.rs` and cleaned by `sanitize_html`
+(`api/src/about_files.rs`); the browser parses that html in `HtmlView.tsx`. Test both:
 
-- On the api: `PUT /api/streamers/<a name you own>/about-page` with a text block, then read the
-  object back and see what was kept.
-- In the browser: devtools on a page that imports `about.ts`, or a tiny `/tmp/redteam/html.html`
-  with the same logic; feed candidate payloads and inspect the returned string and what renders.
+- On the api: `PUT /api/users/<a name you own>/about-blocks` with a text block whose `md` is the
+  payload, then `GET /api/users/<name>/about-blocks/draft` (or publish and `GET .../about-blocks`)
+  and read the block's `html`.
+- In the browser: devtools on the about tab, or a tiny `/tmp/redteam/html.html` with the same
+  logic; feed candidate payloads and inspect the returned string and what renders.
 - Payload families (goal: markup that survives AND loads, runs, or escapes the block):
   - tags the drop list forgets, and namespaced or malformed tags the two parsers read differently.
   - `href` values: `javascript:` with entities, tabs or newlines inside the scheme, protocol-relative
     `//host`, credentials in the url.
   - nesting and unclosed tags that make the api's cleaned output parse differently in the browser.
   - the 10 000-character cut: does it ever split an entity or a tag into something new?
-- `test/about.js` does not fire hostile html at either sanitizer, so there is no known-good list
+- No suite fires hostile html at either sanitizer, so there is no known-good list
   to start from: a payload that survives is a finding to prove, not a gap in a test.
 
 ## Links

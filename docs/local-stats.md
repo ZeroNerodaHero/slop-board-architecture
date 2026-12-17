@@ -25,7 +25,7 @@ a btop-style dashboard (drawing helpers in `scripts/fleet/tuidraw.py`):
 | `cpu` | a braille chart of total cpu over the last 240 points, with total, iowait, ffmpeg count and cpu (plus a sparkline) and the busiest processes beside it |
 | `mem · disk` | ram used with a bar and a small chart, swap, and a bar per disk (`/`, `/var/lib/docker`) |
 | `net <iface>` | tx and rx charts, from `/proc/net/dev` deltas on the default-route interface (`SLOP_STATS_IFACE` picks another) |
-| `site` | a viewers chart and the agent's site counts (viewers, live, browsers, named, calls, voice) |
+| `site` | a browsers chart and the agent's site counts (browsers, named, calls, voice) |
 | `net checks` | tunnel handshake with a bar to the 180 s stale mark, hub, internet and local api with latency sparklines, the agent and its problems, and any warning (hub unreachable, pair.env unreadable, a crashed reader) |
 | `containers` | every container with state, cpu, a cpu sparkline, memory and a memory/limit bar, stopped and unhealthy first with a `!`, then a roll in progress |
 | `log errors` | the newest error lines beside the table |
@@ -37,7 +37,7 @@ history keeps 240 points per metric and per container. on start it is seeded fro
 | line | from |
 | --- | --- |
 | `host` | cpu (from `/proc/stat`), load, ram, disk of `/` and `/var/lib/docker`, uptime |
-| `ffmpeg` | how many ffmpeg processes and their cpu (one core is 100%), plus the busiest processes, from `/proc/<pid>/stat`. only the process name is read, never its command line or environment, so stream keys in ffmpeg's arguments never show |
+| `ffmpeg` | how many ffmpeg processes and their cpu (one core is 100%), plus the busiest processes, from `/proc/<pid>/stat`. only the process name is read, never its command line or environment |
 | `net` | the wireguard handshake (`wg-slop` on a node, every peer of `wg0` on the hub), the hub's fleet `/health` on `HUB_IP:4400` (nodes only) and `https://nodentity.xyz/api/health`, each with a 2 s timeout in its own thread. a dead one says `unreachable (why)` and the rest keeps going |
 | `local` | the local api `:4000/api/health` and agent `:4300/health`, tried on `127.0.0.1`, the node's tunnel ip, then the container's own docker ip, so they answer even when the tunnel address is gone |
 | `agent` | the agent's last sample: its problems and site counts, when the ops token is readable (`/etc/slop-node/ops_token` on a node, `OPS_TOKEN` in `.env` on the hub). the token is only sent to the agent, never drawn |
@@ -46,7 +46,7 @@ history keeps 240 points per metric and per container. on start it is seeded fro
 
 keys: `j`/`k` pick a container, `enter` its last 300 log lines, `e` all the error lines, `q` quit. nothing on the screen changes the machine: docker is only asked `ps`, `stats`, `inspect` and `logs`.
 
-every log line is masked before it is drawn: `token=`, `key=`, `password:` and the like, bearer headers, `rtmp(s)://`, `srt://`, `whip://` urls, logins in urls, and long hex or base64 runs become `***`.
+every log line is masked before it is drawn: `token=`, `key=`, `password:` and the like, bearer headers, logins in urls, `live_`, `sk_` and similar tokens, and long hex or base64 runs become `***`.
 
 ## settings
 

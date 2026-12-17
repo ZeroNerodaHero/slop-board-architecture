@@ -1,0 +1,342 @@
+import type { FeedPost, ThreadCard } from '@/contracts/model'
+
+type SizeClass = 'big' | 'mid' | 'small'
+
+interface BulletinReply {
+  id: number
+  text: string
+  image: string | null
+}
+
+export interface BulletinItem {
+  id: string
+  board: string
+  color: string
+  slug: string
+  opNum: number
+  subject: string
+  lines: string[]
+  replies: number
+  views: number
+  image: string | null
+  tail: BulletinReply[]
+  rows: number
+  chars: number
+  size: SizeClass
+}
+
+interface BulletinWindow {
+  width: number
+  height: number
+  seed: number
+  phone: boolean
+}
+
+export interface Placement {
+  id: string
+  col: number
+  row: number
+  colSpan: number
+  rowSpan: number
+  size: SizeClass
+}
+
+export interface BulletinLayout {
+  cols: number
+  rows: number
+  cellW: number
+  cellH: number
+  placements: Placement[]
+  items: Record<string, BulletinItem>
+}
+
+const GAP = 6
+
+function opLines(text: string): string[] {
+  const out: string[] = []
+  for (const raw of text.replace(/\r/g, '').split('\n')) {
+    const line = raw.replace(/[ \t]+/g, ' ').trim()
+    if (!line && (!out.length || !out[out.length - 1])) continue
+    out.push(line)
+  }
+  while (out.length && !out[out.length - 1]) out.pop()
+  return out
+}
+
+function norm(text: string): string {
+  return text.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+}
+
+function classify(rows: number, chars: number, hasImage: boolean): SizeClass {
+  if (chars === 0) return 'small'
+  if (rows >= 8 || chars >= 700 || (hasImage && (rows >= 5 || chars >= 420))) return 'big'
+  if (chars <= 90 && rows <= 2 && !(hasImage && chars > 60)) return 'small'
+  return 'mid'
+}
+
+function visualRows(lines: string[], width: number): number {
+  let rows = 0
+  for (const line of lines) rows += Math.max(1, Math.ceil(line.length / width))
+  return rows
+}
+
+function buildItem(card: ThreadCard, replies: FeedPost[], color: string): BulletinItem {
+  const subject = card.subject.trim()
+  let lines = opLines(card.excerpt)
+  const first = lines[0]
+  if (first && subject && norm(first) === norm(subject)) lines = lines.slice(1)
+  const chars = lines.join(' ').replace(/\s+/g, ' ').trim().length
+  const rows = visualRows(lines, 60)
+  const image = card.thumb
+  const tail = replies
+    .filter((post) => post.text.trim() || post.images.length > 0)
+    .slice(0, 6)
+    .map((post) => ({ id: post.postId, text: opLines(post.text).join(' '), image: post.images[0]?.src ?? null }))
+  return {
+    id: `${card.board}/${card.slug}`,
+    board: card.board,
+    color,
+    slug: card.slug,
+    opNum: card.opNum,
+    subject,
+    lines,
+    replies: card.replies,
+    views: card.views,
+    image,
+    tail,
+    rows,
+    chars,
+    size: classify(rows, chars, Boolean(image))
+  }
+}
+
+export function classifiedThreads(boards: { color: string; cards: ThreadCard[] }[], feed: FeedPost[]): BulletinItem[] {
+  const replies = new Map<string, FeedPost[]>()
+  for (const post of feed) {
+    if (post.kind !== 'reply') continue
+    const key = `${post.board}/${post.slug}`
+    replies.set(key, [...(replies.get(key) ?? []), post])
+  }
+  return boards
+    .flatMap(({ color, cards }) => cards.map((card) => buildItem(card, replies.get(`${card.board}/${card.slug}`) ?? [], color)))
+    .sort((a, b) => b.replies - a.replies || a.slug.localeCompare(b.slug))
+}
+
+function clean(line: string): string {
+  return line.replace(/https?:\/\/\S+/g, '').replace(/[ \t]+/g, ' ').trim()
+}
+
+export function bodyOf(item: BulletinItem): string[] {
+  const own = item.lines.map(clean).filter(Boolean)
+  const replies = item.tail
+    .map((reply) => clean(reply.text.replace(/^(>>\d+\s*)+/, '')))
+    .filter(Boolean)
+    .map((text) => '>> ' + text)
+  return own.length >= 3 ? own : [...own, ...replies]
+}
+
+export function gallery(item: BulletinItem): string[] {
+  const out: string[] = []
+  for (const pic of [item.image, ...item.tail.map((reply) => reply.image)]) {
+    if (pic && !out.includes(pic)) out.push(pic)
+  }
+  return out
+}
+
+function prng(seed: number): () => number {
+  let a = seed >>> 0 || 0x9e3779b9
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0
+    let t = a
+    t = Math.imul(t ^ (t >>> 15), t | 1)
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+function shuffle<T>(items: T[], rand: () => number): T[] {
+  const next = items.slice()
+  for (let i = next.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(rand() * (i + 1))
+    const left = next[i]
+    const right = next[j]
+    if (left === undefined || right === undefined) continue
+    next[i] = right
+    next[j] = left
+  }
+  return next
+}
+
+interface Rect {
+  colSpan: number
+  rowSpan: number
+}
+
+interface Slot extends Rect {
+  col: number
+  row: number
+  size: SizeClass
+}
+
+function slotSize(rect: Rect): SizeClass {
+  const area = rect.colSpan * rect.rowSpan
+  if (area >= 4) return 'big'
+  if (area >= 2) return 'mid'
+  return 'small'
+}
+
+type Cell = Rect & { x: number; y: number }
+
+function fillBlock(x: number, y: number, w: number, h: number, rand: () => number, out: Cell[]): void {
+  if (w === 2 && h === 2) {
+    const roll = rand()
+    if (roll < 0.42) {
+      out.push({ x, y, colSpan: 2, rowSpan: 2 })
+    } else if (roll < 0.64) {
+      out.push({ x, y, colSpan: 2, rowSpan: 1 }, { x, y: y + 1, colSpan: 2, rowSpan: 1 })
+    } else if (roll < 0.84) {
+      out.push({ x, y, colSpan: 1, rowSpan: 2 }, { x: x + 1, y, colSpan: 1, rowSpan: 2 })
+    } else if (roll < 0.92) {
+      if (rand() < 0.5) out.push({ x, y, colSpan: 2, rowSpan: 1 }, { x, y: y + 1, colSpan: 1, rowSpan: 1 }, { x: x + 1, y: y + 1, colSpan: 1, rowSpan: 1 })
+      else out.push({ x, y, colSpan: 1, rowSpan: 1 }, { x: x + 1, y, colSpan: 1, rowSpan: 1 }, { x, y: y + 1, colSpan: 2, rowSpan: 1 })
+    } else {
+      for (let dy = 0; dy < 2; dy += 1) for (let dx = 0; dx < 2; dx += 1) out.push({ x: x + dx, y: y + dy, colSpan: 1, rowSpan: 1 })
+    }
+    return
+  }
+  if (h === 1) {
+    let cx = x
+    let left = w
+    while (left > 0) {
+      const span = left >= 2 && rand() < 0.6 ? 2 : 1
+      out.push({ x: cx, y, colSpan: span, rowSpan: 1 })
+      cx += span
+      left -= span
+    }
+    return
+  }
+  let cy = y
+  let left = h
+  while (left > 0) {
+    const span = left >= 2 && rand() < 0.5 ? 2 : 1
+    out.push({ x, y: cy, colSpan: 1, rowSpan: span })
+    cy += span
+    left -= span
+  }
+}
+
+function shapesFor(cols: number, rows: number, rand: () => number): Cell[] {
+  const out: Cell[] = []
+  const yOff = rows % 2 === 1 && rand() < 0.5 ? 1 : 0
+  const xOff = cols % 2 === 1 && rand() < 0.5 ? 1 : 0
+  const yEnd = rows - ((rows - yOff) % 2)
+  const xEnd = cols - ((cols - xOff) % 2)
+  if (yOff) fillBlock(0, 0, cols, 1, rand, out)
+  if (xOff) fillBlock(0, yOff, 1, yEnd - yOff, rand, out)
+  for (let y = yOff; y < yEnd; y += 2) {
+    for (let x = xOff; x < xEnd; x += 2) fillBlock(x, y, 2, 2, rand, out)
+  }
+  if (xEnd < cols) fillBlock(xEnd, yOff, 1, yEnd - yOff, rand, out)
+  if (yEnd < rows) fillBlock(0, yEnd, cols, 1, rand, out)
+  return out
+}
+
+function covers(cells: Cell[], cols: number, rows: number): boolean {
+  const grid = Array.from({ length: rows }, () => Array<number>(cols).fill(0))
+  for (const c of cells) {
+    for (let y = c.y; y < c.y + c.rowSpan; y += 1) {
+      for (let x = c.x; x < c.x + c.colSpan; x += 1) {
+        const row = grid[y]
+        if (!row || y >= rows || x >= cols) return false
+        const was = row[x]
+        if (was === undefined) return false
+        row[x] = was + 1
+      }
+    }
+  }
+  return grid.every((line) => line.every((v) => v === 1))
+}
+
+function candidates(pool: BulletinItem[], size: SizeClass, used: Set<string>): BulletinItem[] {
+  const exact = pool.filter((item) => item.size === size && !used.has(item.id))
+  if (exact.length) return exact
+  const order: SizeClass[] = size === 'big' ? ['mid', 'small'] : size === 'mid' ? ['big', 'small'] : ['mid', 'big']
+  for (const alt of order) {
+    const list = pool.filter((item) => item.size === alt && !used.has(item.id))
+    if (list.length) return list
+  }
+  return pool.filter((item) => !used.has(item.id))
+}
+
+function assign(slots: Slot[], pool: BulletinItem[], rand: () => number): Map<Slot, BulletinItem> {
+  const used = new Set<string>()
+  const out = new Map<Slot, BulletinItem>()
+  const ranked: Record<SizeClass, BulletinItem[]> = {
+    big: shuffle(
+      pool.filter((i) => i.size === 'big').slice(0, 14),
+      rand
+    ),
+    mid: shuffle(
+      pool.filter((i) => i.size === 'mid').slice(0, 24),
+      rand
+    ),
+    small: shuffle(
+      pool.filter((i) => i.size === 'small').slice(0, 24),
+      rand
+    )
+  }
+  const sizes: SizeClass[] = ['big', 'mid', 'small']
+  for (const size of sizes) {
+    for (const slot of slots.filter((s) => s.size === size)) {
+      let pickFrom = ranked[size].filter((item) => !used.has(item.id))
+      if (!pickFrom.length) pickFrom = candidates(pool, size, used)
+      const item = pickFrom[0]
+      if (!item) continue
+      used.add(item.id)
+      out.set(slot, item)
+    }
+  }
+  return out
+}
+
+function gridFor(win: BulletinWindow): { cols: number; rows: number; cellW: number; cellH: number } {
+  const { phone } = win
+  const cols = phone ? 2 : win.width < 760 ? 3 : 4
+  const cellW = (win.width - GAP * (cols - 1)) / cols
+  const target = phone ? Math.max(120, cellW * 0.72) : Math.max(128, Math.min(176, cellW * 0.74))
+  let rows: number
+  if (phone || win.height <= 0) {
+    rows = phone ? 7 : 4
+  } else {
+    rows = Math.max(2, Math.round((win.height + GAP) / (target + GAP)))
+  }
+  const cellH = win.height > 0 && !phone ? (win.height - GAP * (rows - 1)) / rows : target
+  return { cols, rows, cellW, cellH }
+}
+
+export function composeBulletin(win: BulletinWindow, pool: BulletinItem[]): BulletinLayout {
+  const { cols, rows, cellW, cellH } = gridFor(win)
+  const rand = prng((win.seed >>> 0) * 2654435761 + cols * 31 + rows)
+  let rects: Cell[] = []
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    rects = shapesFor(cols, rows, rand)
+    if (covers(rects, cols, rows)) break
+  }
+  if (!covers(rects, cols, rows)) {
+    rects = []
+    for (let y = 0; y < rows; y += 1) for (let x = 0; x < cols; x += 1) rects.push({ x, y, colSpan: 1, rowSpan: 1 })
+  }
+  const slots: Slot[] = rects
+    .map((rect) => ({ col: rect.x + 1, row: rect.y + 1, colSpan: rect.colSpan, rowSpan: rect.rowSpan, size: slotSize(rect) }))
+    .sort((a, b) => a.row - b.row || a.col - b.col)
+  const chosen = assign(slots, pool, rand)
+  const placements: Placement[] = []
+  const items: Record<string, BulletinItem> = {}
+  for (const slot of slots) {
+    const item = chosen.get(slot)
+    if (!item) continue
+    placements.push({ id: item.id, col: slot.col, row: slot.row, colSpan: slot.colSpan, rowSpan: slot.rowSpan, size: slot.size })
+    items[item.id] = item
+  }
+  return { cols, rows, cellW, cellH, placements, items }
+}

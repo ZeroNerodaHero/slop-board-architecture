@@ -1,123 +1,21 @@
-import {
-  RiArrowRightUpLine,
-  RiCheckLine,
-  RiDoorOpenLine,
-  RiExternalLinkLine,
-  RiEyeOffLine,
-  RiLinkM,
-  RiProfileLine,
-  RiRobot2Line,
-  RiShieldCheckLine
-} from '@remixicon/react';
+import { RiArrowRightUpLine, RiCheckLine, RiExternalLinkLine, RiLinkM, RiProfileLine, RiShieldCheckLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import type { ReactNode } from 'react';
 
 import {
-  type ChatSide,
   type ChatStyle,
-  type PipChatPlace,
-  chatSideAtom,
   chatStyleAtom,
-  hideBotsAtom,
   linkWarningAtom,
-  pipChatPlaceAtom,
   profilePopupEnabledAtom,
-  setChatSide,
   setChatStyle,
-  setHideBots,
   setLinkWarning,
-  setPipChatPlace,
   setProfilePopupEnabled,
   setShowEmbeds,
   showEmbedsAtom
 } from '@/infra/atoms/settings-atoms';
-import { setShowWelcomes, showWelcomesAtom } from '@/infra/atoms/welcome-atoms';
-import { useIsMobile } from '@/infra/mobile';
 import { GeneratedAvatar } from '@/shared-components/GeneratedAvatar';
 import { FIELDSET, OptionCard, SECTION_TITLE } from '@/shared-components/user-modal/parts';
 import { cn } from '@/utils/cn';
-
-const CHAT_SIDE_OPTIONS: readonly { side: ChatSide; label: string }[] = [
-  { side: 'left', label: 'left of the stream' },
-  { side: 'right', label: 'right of the stream' },
-  { side: 'modal', label: 'in a window' }
-];
-
-const PIP_CHAT_OPTIONS: readonly { place: PipChatPlace; label: string }[] = [
-  { place: 'bottom', label: 'under the video' },
-  { place: 'left', label: 'left of the video' },
-  { place: 'right', label: 'right of the video' }
-];
-
-function PreviewChat({ className }: { className?: string }) {
-  return (
-    <span className={cn('flex min-h-0 flex-col gap-1 overflow-hidden bg-backgroundTertiary px-1.5 py-1', className)}>
-      <span className="text-[10px] font-semibold uppercase leading-none tracking-wider text-textSecondary">chat</span>
-      <span className="h-px w-4/5 bg-textTertiary" />
-      <span className="h-px w-2/3 bg-primaryBlue" />
-    </span>
-  );
-}
-
-function StreamChatPreview({ side }: { side: ChatSide }) {
-  if (side === 'modal') {
-    return (
-      <span aria-hidden className="relative flex h-24 min-w-0 flex-1 items-center justify-center overflow-hidden rounded-card border border-primaryStroke bg-background p-1.5">
-        <span className="absolute inset-1.5 bg-black" />
-        <span className="relative flex h-[78%] w-[58%] flex-col border border-primaryStroke soft:rounded-[4px] bubble:rounded-[8px] bg-backgroundSecondary">
-          <PreviewChat className="min-h-0 flex-1" />
-        </span>
-      </span>
-    );
-  }
-  return (
-    <span aria-hidden className="flex h-24 min-w-0 flex-1 overflow-hidden rounded-card border border-primaryStroke bg-background p-1.5">
-      <span className="flex min-h-0 w-full flex-row">
-        {side === 'left' && <PreviewChat className="w-[42%] border-r border-primaryStroke" />}
-        <span className="min-w-0 flex-1 bg-black" />
-        {side === 'right' && <PreviewChat className="w-[42%] border-l border-primaryStroke" />}
-      </span>
-    </span>
-  );
-}
-
-function PipChatPreview({ place }: { place: PipChatPlace }) {
-  const side = place === 'left' || place === 'right';
-  return (
-    <span aria-hidden className="flex h-24 min-w-0 flex-1 items-center justify-center overflow-hidden rounded-card border border-primaryStroke bg-background p-1.5">
-      <span className={cn('flex max-h-full', side ? 'w-full flex-row' : 'w-[46%] flex-col')}>
-        {place === 'left' && <PreviewChat className="w-[40%] border-r border-primaryStroke" />}
-        <span className="flex min-w-0 flex-1 flex-col">
-          <span className="relative aspect-video bg-black">
-            <span className="absolute bottom-1 left-1 h-1 w-3 bg-white" />
-            <span className="absolute right-1 top-1 text-[9px] leading-none text-white">×</span>
-          </span>
-          <span className="flex items-center justify-between border-t border-primaryStroke bg-backgroundSecondary px-1 py-1">
-            <span className="h-1 w-5 bg-textSecondary" />
-            <span className="h-1 w-3 bg-increase" />
-          </span>
-        </span>
-        {place === 'right' && <PreviewChat className="w-[40%] border-l border-primaryStroke" />}
-        {place === 'bottom' && <PreviewChat className="h-7 shrink-0 border-t border-primaryStroke" />}
-      </span>
-    </span>
-  );
-}
-
-const BOT_OPTIONS: readonly { hide: boolean; id: string; label: string; icon: ReactNode }[] = [
-  {
-    hide: false,
-    id: 'bots-show',
-    label: 'show the bots',
-    icon: <RiRobot2Line aria-hidden size={28} />
-  },
-  {
-    hide: true,
-    id: 'bots-hide',
-    label: 'hide the bots',
-    icon: <RiEyeOffLine aria-hidden size={28} />
-  }
-];
 
 const LINK_OPTIONS: readonly { ask: boolean; id: string; label: string; icon: ReactNode }[] = [
   {
@@ -240,62 +138,12 @@ function StylePreview({ style }: { style: ChatStyle }) {
 }
 
 export function ChatTab() {
-  const chatSide = useAtomValue(chatSideAtom);
-  const pipChat = useAtomValue(pipChatPlaceAtom);
-  const hideBots = useAtomValue(hideBotsAtom);
   const chatStyle = useAtomValue(chatStyleAtom);
   const profilePopup = useAtomValue(profilePopupEnabledAtom);
   const linkWarning = useAtomValue(linkWarningAtom);
-  const showWelcomes = useAtomValue(showWelcomesAtom);
   const showEmbeds = useAtomValue(showEmbedsAtom);
-  const mobile = useIsMobile();
   return (
     <div className="divide-y divide-primaryStroke">
-      {!mobile && (
-        <fieldset className={FIELDSET}>
-          <legend className={SECTION_TITLE}>on the watch page</legend>
-          <div role="presentation" className="mt-2 grid grid-cols-1 gap-4 sm:grid-cols-3">
-            {CHAT_SIDE_OPTIONS.map(({ side, label }) => (
-              <OptionCard
-                key={side}
-                id={`chat-side-${side}`}
-                name="chat-side"
-                checked={side === chatSide}
-                onChange={() => setChatSide(side)}
-                picture={<StreamChatPreview side={side} />}
-                label={label}
-                snug
-              />
-            ))}
-          </div>
-        </fieldset>
-      )}
-
-      {!mobile && (
-        <fieldset className={FIELDSET}>
-          <legend className={SECTION_TITLE}>on the corner player</legend>
-          <div role="presentation" className="mt-2 grid grid-cols-3 gap-2 sm:gap-4">
-            {PIP_CHAT_OPTIONS.map(({ place, label }) => (
-              <OptionCard
-                key={place}
-                id={`pip-chat-${place}`}
-                name="pip-chat-place"
-                checked={place === pipChat}
-                onChange={() => setPipChatPlace(place)}
-                picture={
-                  <span className="contents max-md:[&>span]:[zoom:0.6]">
-                    <PipChatPreview place={place} />
-                  </span>
-                }
-                compact
-                snug
-                label={label}
-              />
-            ))}
-          </div>
-        </fieldset>
-      )}
-
       <fieldset className={FIELDSET}>
         <legend className={SECTION_TITLE}>the lines</legend>
         <div role="presentation" className="mt-2 grid grid-cols-3 gap-2 sm:gap-4">
@@ -346,19 +194,9 @@ export function ChatTab() {
       </fieldset>
 
       <fieldset className={FIELDSET}>
-        <legend className={SECTION_TITLE}>hide bots</legend>
-        <div role="presentation" className="mt-2 grid grid-cols-2 gap-2 sm:gap-4">
-          {BOT_OPTIONS.map(({ hide, id, label, icon }) => (
-            <OptionCard key={id} id={id} name="bots" checked={hide === hideBots} onChange={() => setHideBots(hide)} picture={icon} label={label} compact />
-          ))}
-        </div>
-      </fieldset>
-
-      <fieldset className={FIELDSET}>
         <legend className={SECTION_TITLE}>show in chat</legend>
         <div role="presentation" className="mt-2 grid grid-cols-2 gap-2 sm:gap-4">
           <ShowTile id="show-embeds" label="embeds" icon={<RiLinkM aria-hidden size={20} />} on={showEmbeds} onChange={setShowEmbeds} />
-          <ShowTile id="show-welcomes" label="welcomes" icon={<RiDoorOpenLine aria-hidden size={20} />} on={showWelcomes} onChange={setShowWelcomes} />
         </div>
       </fieldset>
     </div>

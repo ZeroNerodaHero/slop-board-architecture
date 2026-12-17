@@ -1,27 +1,20 @@
 import { atom, type Atom, type PrimitiveAtom } from 'jotai';
-import { atomWithStorage } from 'jotai/utils';
 
-import { api, type GroupBadge, messageOf, type Owner, type PinnedLine } from '@/infra/api';
+import { api, type GroupBadge, messageOf, type PinnedLine } from '@/infra/api';
 import { meAtom, openAuthDialog, signOutIfGone } from '@/infra/atoms/auth-atoms';
 import { chatErrorAction } from '@/infra/session-check';
-import { record } from '@/infra/atoms/inspector-atoms';
-import { trackSocket } from '@/infra/debug/sockets';
 import { encodeEmotes, tokensAsTyped } from '@/infra/emotes';
-import { hideBotsAtom } from '@/infra/atoms/settings-atoms';
 import { type Attached, Attachments, idsOf, isPictureRefusal, MAX_CHAT_IMAGES, releaseAttached, type Sealing, sizesOfPictures, wordsOf } from '@/infra/chat-attach';
 import { audioOf, type ChatAudio } from '@/infra/chat-audio';
 import { trimBlankLines } from '@/infra/code-text';
 import { type ChatVideo, videoOf } from '@/infra/chat-video';
-import { relayUrl } from '@/infra/relay';
-import { acquireTopic, listenTopic, onRtFrame, onRtPhase, onRtResume, pressTopic, rtAsk, rtFill, rtFresh, rtHolds, rtIdentify, rtOn } from '@/infra/rt/client';
+import { acquireTopic, listenTopic, onRtFrame, onRtPhase, onRtResume, pressTopic, rtAsk, rtFill, rtFresh, rtHolds, rtIdentify } from '@/infra/rt/client';
 import { rtPerfAnswer, rtPerfBegin, rtPerfMark, rtPerfSay } from '@/infra/rt/perf';
 import type { Release } from '@/infra/rt/refs';
-import { channelOf, chatTopicOf, HOLD_MS, restartDelay, type RtFrame, type Subbed } from '@/infra/rt/wire';
+import { channelOf, chatTopicOf, compareIds, type RtFrame, type Subbed } from '@/infra/rt/wire';
 import { store } from '@/infra/store';
 import { noticeVpn, VPN_WORDS } from '@/infra/vpn';
 import { censoredAs, fromWire, picturesOf } from '@/infra/chat-wire';
-import { ACCOUNTS_ONLY, type ChatMode, chatModeOf, type ChatStanding, FOLLOW_AGE, FOLLOWERS_ONLY, standingOf } from '@/infra/chat-standing';
-import type { ChatSourceLine } from '@/infra/chat-source';
 import { clampWords, type ComposerFlash, FLASH_MS as NOTICE_MS, type SealHold } from '@/infra/composer-state';
 import { type LinkEmbed, linkEmbedOf } from '@/infra/link-embed';
 import type { SealedState } from '@/infra/shield/dm-logic';
@@ -33,7 +26,6 @@ export interface ChatLine {
   id: string;
   from: string;
   text: string;
-  streamer: boolean;
   verified: boolean;
   groups: GroupBadge[];
   avatar: number | null;
@@ -49,8 +41,6 @@ export interface ChatLine {
   mentions?: string[];
   reactions?: Reaction[];
   embed?: LinkEmbed | null;
-  source?: ChatSourceLine;
-  guest?: string;
   pending?: 'sending' | 'failed';
   sealed?: unknown;
   fromId?: string;
@@ -70,7 +60,6 @@ export interface ChatReply {
   id: string;
   from: string;
   text: string;
-  streamer?: boolean;
   verified?: boolean;
   avatar?: number | null;
   images?: number;
@@ -78,27 +67,16 @@ export interface ChatReply {
   audio?: boolean;
 }
 
-export const BOT_GROUP = 'bot';
-
-export function isBotLine(line: ChatLine): boolean {
-  return line.groups.some((g) => g.name === BOT_GROUP);
-}
-
 export type ChatPhase = 'off' | 'connecting' | 'open' | 'closed';
 
 export const MAX_CHAT_CHARS = 1500;
 export { MAX_CHAT_IMAGES };
 const KEEP_LINES = 500;
-const RETRY_FIRST_MS = 250;
-const RETRY_CAP_MS = 15_000;
 const FAILED_SHOWN_MS = 6000;
 const RETRY_SEND_MS = 5000;
 const OLDER_PAGE = 50;
 const MAX_LOADED = 2000;
 const LEAVE_MS = 100;
-const HISTORY_WAIT_MS = 4000;
-const BOOT_CHAT_MS = 10_000;
-const NO_LINE_YET = '0-0';
 
 function chatPath(room: string): string {
   return room
@@ -109,78 +87,23 @@ function chatPath(room: string): string {
 
 const latestPath = (name: string) => `/chat/${chatPath(name)}/before`;
 
-declare global {
-  interface Window {
-    __bootChat?: { name: string; born: number; lines: Promise<Response> };
-  }
-}
-
-function takeBootChat(name: string): Promise<ChatLine[]> | null {
-  const boot = window.__bootChat;
-  if (!boot) return null;
-  delete window.__bootChat;
-  if (boot.name !== name || performance.now() - boot.born > BOOT_CHAT_MS) return null;
-  return linesOf(boot.lines).catch(() => chatGet(latestPath(name)));
-}
-
-let takeEarly: (name: string) => Promise<ChatLine[]> | null = () => null;
-
-export function takeHistoryFrom(take: (name: string) => Promise<ChatLine[]> | null) {
-  takeEarly = take;
-}
-
-export function askLatest(name: string): Promise<ChatLine[]> {
-  return chatGet(latestPath(name));
-}
-
-function askHistory(name: string): Promise<ChatLine[]> {
-  return takeBootChat(name) ?? takeEarly(name) ?? askLatest(name);
-}
 const EVERY_CHANNEL = '*';
-const NICK_RE = /^[a-zA-Z0-9_-]{1,24}$/;
-
-export const nickAtom = atomWithStorage<string>('nick', '', undefined, {
-  getOnInit: true
-});
-export const nickIsValidAtom = atom((get) => NICK_RE.test(get(nickAtom).trim()));
-export const chatSpeakerAtom = atom((get) => get(meAtom) || get(nickAtom).trim());
 export const chatChannelAtom = atom('');
 
-export interface ChatTier {
-  burst: number;
-  window: number;
-  words: string;
-}
-const TIERS: { anon: ChatTier; login: ChatTier } = {
-  anon: {
-    burst: 2,
-    window: 60_000,
-    words: '2 lines a minute without an account'
-  },
-  login: { burst: 3, window: 10_000, words: '3 lines in 10 seconds' }
-};
-
-export type { ChatMode, ChatStanding } from '@/infra/chat-standing';
-const MODE_WORDS: Record<string, string> = {
-  [ACCOUNTS_ONLY]: ACCOUNTS_ONLY,
-  [FOLLOWERS_ONLY]: FOLLOWERS_ONLY,
-  [FOLLOW_AGE]: FOLLOW_AGE
-};
+export const CHAT_TIER = { burst: 3, window: 10_000, words: '3 lines in 10 seconds' };
 
 const NOTICE_WORDS: Record<string, string> = {
   cooldown: 'your role has a cooldown between lines',
   'channel cooldown': 'this channel has a cooldown between lines',
   'timed out': 'you are timed out here',
   'no such line': 'that line is gone, reply not sent',
-  'you are banned from this chat': 'you are banned from this chat',
-  ...MODE_WORDS
+  'you are banned from this chat': 'you are banned from this chat'
 };
 const REACT_WORDS: Record<string, string> = {
   'no such line': 'that line is gone',
   'timed out': 'you are timed out here',
   'you are banned from this chat': 'you are banned from this chat',
-  'too many reactions': 'that line is full of reactions',
-  ...MODE_WORDS
+  'too many reactions': 'that line is full of reactions'
 };
 const FLASH_MS = 1600;
 
@@ -188,22 +111,13 @@ type ScrollPlan = 'bottom' | 'smooth' | 'keep' | { id: string } | null;
 
 type Wire = {
   type?: string;
-  messages?: ChatLine[];
-  count?: number;
   error?: string;
   code?: string;
   wait?: number;
-  channel?: string;
   emoji?: string;
   who?: string;
   on?: boolean;
   react?: string;
-  reader?: boolean;
-  mode?: string;
-  standing?: unknown;
-  banned?: boolean;
-  timeout_ms?: number;
-  reason?: string;
 } & Partial<ChatLine>;
 
 interface RtHold {
@@ -215,40 +129,8 @@ interface RtHold {
 
 const EVICTED_WORDS = 'too many chats open. close one';
 
-export function isValidNick(nick: string): boolean {
-  return NICK_RE.test(nick.trim());
-}
-
 export function chars(text: string): number {
   return [...text].length;
-}
-
-export function setNick(raw: string) {
-  store.set(nickAtom, raw.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 24));
-}
-
-const GUEST_KEY = 'guest';
-
-export function guestToken(): string | null {
-  try {
-    return window.localStorage.getItem(GUEST_KEY) || null;
-  } catch {
-    return null;
-  }
-}
-
-export function keepGuestToken(token: unknown) {
-  if (typeof token !== 'string' || !token || token === guestToken()) return;
-  try {
-    window.localStorage.setItem(GUEST_KEY, token);
-  } catch {
-    return;
-  }
-}
-
-function guestHello(): { guest?: string } {
-  const guest = guestToken();
-  return guest ? { guest } : {};
 }
 
 const rooms = new Map<string, ChatRoom>();
@@ -260,63 +142,20 @@ function pressChat(topic: string) {
 }
 
 export function warmServerChat(server: string) {
-  if (!rtOn || (!store.get(meAtom) && !isValidNick(store.get(nickAtom).trim()))) return;
   pressChat(chatTopicOf(`${server}/${EVERY_CHANNEL}`));
 }
 
-const WARM_CHAT_MS = 5000;
-let warm: { name: string; ws: WebSocket; me: string | null | undefined; timer: ReturnType<typeof setTimeout> } | null = null;
-
-function dropWarm() {
-  if (!warm) return;
-  clearTimeout(warm.timer);
-  warm.ws.close();
-  warm = null;
-}
-
-export function warmChat(name: string) {
-  if (rtOn) {
-    pressChat(chatTopicOf(name));
-    return;
-  }
-  if (rooms.get(name)?.connected()) return;
-  if (warm?.name === name && warm.ws.readyState <= WebSocket.OPEN) {
-    clearTimeout(warm.timer);
-    warm.timer = setTimeout(dropWarm, WARM_CHAT_MS);
-    return;
-  }
-  dropWarm();
-  warm = {
-    name,
-    ws: trackSocket('chat', new WebSocket(relayUrl(`/chat/${chatPath(name)}`)), `/chat/${chatPath(name)}`),
-    me: store.get(meAtom),
-    timer: setTimeout(dropWarm, WARM_CHAT_MS)
-  };
-}
-
-function takeWarmChat(name: string): WebSocket | null {
-  const held = warm;
-  if (!held || held.name !== name) return null;
-  clearTimeout(held.timer);
-  warm = null;
-  const me = store.get(meAtom);
-  if (held.ws.readyState > WebSocket.OPEN || (held.me !== undefined && me !== undefined && held.me !== me)) {
-    held.ws.close();
-    return null;
-  }
-  return held.ws;
-}
 let shownServer: string | null = null;
 
-export function chatRoomKey(name: string, server: boolean): string {
-  return server ? `${name}/${EVERY_CHANNEL}` : name;
+function chatRoomKey(server: string): string {
+  return `${server}/${EVERY_CHANNEL}`;
 }
 
-export function chatRoomFor(name: string, server = false): ChatRoom {
-  const key = chatRoomKey(name, server);
+export function serverChat(server: string): ChatRoom {
+  const key = chatRoomKey(server);
   let room = rooms.get(key);
   if (!room) {
-    room = new ChatRoom(key, server ? name : null);
+    room = new ChatRoom(key, server);
     rooms.set(key, room);
   }
   return room;
@@ -324,15 +163,14 @@ export function chatRoomFor(name: string, server = false): ChatRoom {
 
 export class ChatRoom {
   readonly key: string;
-  readonly server: string | null;
+  readonly server: string;
 
   readonly phaseAtom: PrimitiveAtom<ChatPhase> = atom<ChatPhase>('off');
   readonly linesAtom: PrimitiveAtom<ChatLine[]> = atom<ChatLine[]>([]);
   readonly loadedAtom: PrimitiveAtom<boolean> = atom(false);
-  readonly countAtom: PrimitiveAtom<number> = atom(0);
   readonly draftAtom: PrimitiveAtom<string> = atom('');
   readonly attach: Attachments = new Attachments(
-    () => (this.server ? 'group' : 'stream'),
+    () => 'group',
     (text) => this.showNotice(text),
     () => this.seal?.sealing() ?? null
   );
@@ -346,7 +184,6 @@ export class ChatRoom {
   readonly readyIdsAtom = this.attach.readyIdsAtom;
   readonly sendingAtom: PrimitiveAtom<boolean> = atom(false);
   readonly noticeAtom: PrimitiveAtom<ComposerFlash | null> = atom<ComposerFlash | null>(null);
-  readonly asStreamerAtom: PrimitiveAtom<boolean> = atom(false);
   readonly waitAtom: PrimitiveAtom<number> = atom(0);
   readonly shakeAtom: PrimitiveAtom<number> = atom(0);
   readonly resultsAtom: PrimitiveAtom<ChatLine[] | null> = atom<ChatLine[] | null>(null);
@@ -355,40 +192,23 @@ export class ChatRoom {
   readonly behindAtom: PrimitiveAtom<number> = atom(0);
   readonly pausedAtom: PrimitiveAtom<boolean> = atom(false);
   readonly scrollAtom: PrimitiveAtom<number> = atom(0);
-  readonly guestAtom: PrimitiveAtom<boolean> = atom(false);
-  readonly readerAtom: PrimitiveAtom<boolean> = atom(false);
-  readonly modeAtom: PrimitiveAtom<ChatMode> = atom<ChatMode>('everyone');
-  readonly standingAtom: PrimitiveAtom<ChatStanding | null> = atom<ChatStanding | null>(null);
   readonly pendingAtom: PrimitiveAtom<ChatLine[]> = atom<ChatLine[]>([]);
   readonly channelAtom: PrimitiveAtom<string> = atom('');
   readonly replyAtom: PrimitiveAtom<ChatLine | null> = atom<ChatLine | null>(null);
   readonly flashAtom: PrimitiveAtom<string | null> = atom<string | null>(null);
 
   readonly visibleLinesAtom: Atom<ChatLine[]>;
-  readonly hiddenBotLinesAtom: Atom<number>;
-  readonly tierAtom: Atom<ChatTier>;
   readonly canSendAtom: Atom<boolean>;
 
-  private joins = new Map<symbol, Owner | null>();
-  private owner: Owner | null = null;
+  private joins = new Set<symbol>();
   private me: string | null | undefined = null;
-  private nick = '';
-  private history: Promise<void> | null = null;
-  private historyRun = 0;
-  private historyHeld = false;
-  private greeted = false;
-  private ws: WebSocket | null = null;
   private rt: RtHold | null = null;
-  private timer: ReturnType<typeof setTimeout> | null = null;
-  private hold: ReturnType<typeof setTimeout> | null = null;
-  private queued: { key: string; say: Record<string, unknown> }[] = [];
   private leaving: ReturnType<typeof setTimeout> | null = null;
   private noticeTimer: ReturnType<typeof setTimeout> | null = null;
   private bucket: { tokens: number; at: number };
   private inFlight: ({ key: string; text: string; images: string[]; reply: ChatLine | null } & Attached)[] = [];
   private sent = 0;
   private acked = new Map<string, string>();
-  private retries = 0;
   private flashTimer: ReturnType<typeof setTimeout> | null = null;
   private wasOpen = false;
 
@@ -402,41 +222,35 @@ export class ChatRoom {
   private behind = 0;
 
   private tails = new Map<string, ChatLine[]>();
-  private counts = new Map<string, number>();
   private channel = '';
 
-  constructor(key: string, server: string | null) {
+  constructor(key: string, server: string) {
     this.key = key;
     this.server = server;
-    this.bucket = { tokens: TIERS.anon.burst, at: Date.now() };
+    this.bucket = { tokens: CHAT_TIER.burst, at: Date.now() };
     const lines = this.linesAtom;
-    const asStreamer = this.asStreamerAtom;
     const pending = this.pendingAtom;
     const shownChannel = this.channelAtom;
     this.visibleLinesAtom = atom((get) => {
-      const all = get(lines);
-      const shown = get(hideBotsAtom) ? all.filter((line) => !isBotLine(line)) : all;
+      const shown = get(lines);
       const here = get(shownChannel);
       const mine = get(pending).filter((line) => (line.channel ?? '') === here);
       return mine.length > 0 ? [...shown, ...mine] : shown;
     });
-    this.hiddenBotLinesAtom = atom((get) => (get(hideBotsAtom) ? get(lines).filter(isBotLine).length : 0));
-    this.tierAtom = atom((get) => (get(meAtom) || get(asStreamer) ? TIERS.login : TIERS.anon));
     const draft = this.draftAtom;
     const attached = this.attach.anyAtom;
     const sending = this.sendingAtom;
     const phase = this.phaseAtom;
-    const reader = this.readerAtom;
     const sealed = this.sealedAtom;
     this.canSendAtom = atom((get) => {
       const length = chars(trimBlankLines(get(draft)));
-      return !get(sending) && (get(phase) === 'open' || get(sealed)) && !get(reader) && length <= MAX_CHAT_CHARS && (length > 0 || get(attached));
+      return !get(sending) && (get(phase) === 'open' || get(sealed)) && !!get(meAtom) && length <= MAX_CHAT_CHARS && (length > 0 || get(attached));
     });
   }
 
-  join(owner: Owner | null = null): () => void {
+  join(): () => void {
     const token = Symbol(this.key);
-    this.joins.set(token, owner);
+    this.joins.add(token);
     if (!rooms.has(this.key)) rooms.set(this.key, this);
     if (this.leaving) clearTimeout(this.leaving);
     this.leaving = null;
@@ -445,117 +259,29 @@ export class ChatRoom {
   }
 
   private leave(token: symbol) {
-    if (!this.joins.delete(token)) return;
-    if (this.joins.size > 0) {
-      if (!sameOwner(this.owner, this.wantedOwner())) this.open();
-      return;
-    }
-    if (this.leaving) return;
+    if (!this.joins.delete(token) || this.joins.size > 0 || this.leaving) return;
     this.leaving = setTimeout(() => {
       this.leaving = null;
       if (this.joins.size === 0) this.close();
     }, LEAVE_MS);
   }
 
-  private wantedOwner(): Owner | null {
-    let owner: Owner | null = null;
-    for (const o of this.joins.values()) if (o) owner = o;
-    return owner;
-  }
-
   open() {
-    const owner = this.wantedOwner();
     const me = store.get(meAtom);
-    const nick = me ? '' : store.get(nickAtom).trim();
-    this.loadHistory();
-    const same = sameOwner(this.owner, owner) && this.sameSpeaker(me, nick);
-    if ((this.ws || this.rt) && same) {
-      if (!this.greeted && me !== undefined) {
-        this.me = me;
-        this.nick = nick;
-      }
-      return;
-    }
-    this.owner = owner;
+    if (this.rt && (me === undefined || me === this.me)) return;
     this.hangUp();
-    if (!same) {
-      this.bucket = { tokens: this.tier().burst, at: Date.now() };
-      if (rtOn) rtIdentify();
-    }
+    this.bucket = { tokens: CHAT_TIER.burst, at: Date.now() };
     this.connect();
-  }
-
-  private sameSpeaker(me: string | null | undefined, nick: string): boolean {
-    if (me === undefined || (this.me === undefined && !this.greeted)) return true;
-    if (typeof me === 'string') return this.me === me;
-    return typeof this.me !== 'string' && this.nick === nick;
-  }
-
-  private loadHistory() {
-    if (this.server || this.history) return;
-    const run = ++this.historyRun;
-    this.history = askHistory(this.key).then(
-      (lines) => {
-        if (this.historyRun !== run) return;
-        this.historyHeld = true;
-        this.scrollPlan = 'bottom';
-        store.set(this.linesAtom, mergeLines(lines, store.get(this.linesAtom)));
-        store.set(this.loadedAtom, true);
-        if (this.rt) rtPerfMark(this.rt.topic, 'history');
-        this.rtSync();
-      },
-      (err: unknown) => {
-        if (this.historyRun !== run) return;
-        this.history = null;
-        store.set(this.loadedAtom, true);
-        this.showNotice(err instanceof Error ? err.message : 'could not load the chat');
-      }
-    );
-  }
-
-  private settled(): Promise<void> {
-    const history = this.history;
-    if (!history) return Promise.resolve();
-    return Promise.race([history, new Promise<void>((done) => setTimeout(done, HISTORY_WAIT_MS))]);
-  }
-
-  private sinceId(): string | undefined {
-    const tail = this.liveTail();
-    const last = tail[tail.length - 1];
-    if (last) return last.id;
-    return this.historyHeld ? NO_LINE_YET : undefined;
-  }
-
-  connected(): boolean {
-    return this.ws !== null || this.rt !== null;
   }
 
   reconnect() {
     if (this.joins.size === 0) return;
     this.hangUp();
-    this.bucket = { tokens: this.tier().burst, at: Date.now() };
+    this.bucket = { tokens: CHAT_TIER.burst, at: Date.now() };
     this.connect();
   }
 
-  setGuest(on: boolean) {
-    store.set(this.guestAtom, on);
-  }
-
-  endStanding(was: ChatStanding) {
-    if (store.get(this.standingAtom) === was && !was.banned && was.until <= Date.now()) store.set(this.standingAtom, null);
-  }
-
   private hangUp() {
-    if (this.timer) clearTimeout(this.timer);
-    this.timer = null;
-    if (this.hold) clearTimeout(this.hold);
-    this.hold = null;
-    this.queued = [];
-    if (this.ws) {
-      this.ws.onclose = null;
-      this.ws.close();
-    }
-    this.ws = null;
     this.dropRt();
     this.acked.clear();
     for (const lost of this.inFlight.splice(0)) this.restore(lost, null);
@@ -568,8 +294,6 @@ export class ChatRoom {
     this.hangUp();
     store.set(this.linesAtom, []);
     store.set(this.loadedAtom, false);
-    store.set(this.countAtom, 0);
-    store.set(this.asStreamerAtom, false);
     store.set(this.draftAtom, '');
     this.attach.clear();
     store.set(this.sendingAtom, false);
@@ -577,19 +301,9 @@ export class ChatRoom {
     store.set(this.flashAtom, null);
     this.clearNotice();
     store.set(this.waitAtom, 0);
-    store.set(this.guestAtom, false);
-    store.set(this.readerAtom, false);
     store.set(this.pendingAtom, []);
-    this.retries = 0;
-    this.owner = null;
     this.me = null;
-    this.nick = '';
-    this.greeted = false;
-    this.historyRun += 1;
-    this.history = null;
-    this.historyHeld = false;
     this.tails = new Map();
-    this.counts = new Map();
     this.wasOpen = false;
     this.channel = '';
     store.set(this.channelAtom, '');
@@ -644,26 +358,14 @@ export class ChatRoom {
       this.seal.react(line.channel ?? this.channel, line, emoji, on);
       return;
     }
-    if (this.rt) {
-      if (store.get(this.phaseAtom) !== 'open') {
-        this.showNotice('chat is down, try again');
-        return;
-      }
-      const topic = this.server ? chatTopicOf(`${this.server}/${line.channel ?? this.channel}`) : this.rt.topic;
-      void rtAsk({ type: 'react', topic, id: line.id, emoji, on }).then((answer) => {
-        if (answer.type === 'nack') this.showNotice(REACT_WORDS[answer.error] ?? answer.error);
-      });
-      return;
-    }
-    const ws = this.ws;
-    if (!ws || ws.readyState !== WebSocket.OPEN) {
+    if (!this.rt || store.get(this.phaseAtom) !== 'open') {
       this.showNotice('chat is down, try again');
       return;
     }
-    const frame: Record<string, unknown> = { type: 'react', id: line.id, emoji, on };
-    if (this.server) frame.channel = line.channel ?? this.channel;
-    record(`/chat/${this.key}`, 'out', frame);
-    ws.send(JSON.stringify(frame));
+    const topic = chatTopicOf(`${this.server}/${line.channel ?? this.channel}`);
+    void rtAsk({ type: 'react', topic, id: line.id, emoji, on }).then((answer) => {
+      if (answer.type === 'nack') this.showNotice(REACT_WORDS[answer.error] ?? answer.error);
+    });
   }
 
   applyReact(channel: string | null, id: string, emoji: string, who: string, on: boolean) {
@@ -728,25 +430,23 @@ export class ChatRoom {
   }
 
   hideEmbed(line: ChatLine) {
-    const channel = this.server ? (line.channel ?? this.channel) : null;
+    const channel = line.channel ?? this.channel;
     const was = line.embed ?? null;
     this.setEmbed(line.id, null, channel);
-    const asked = this.server && channel ? api.hideGroupEmbed(this.server, channel, line.id) : api.hideStreamEmbed(this.key, line.id);
-    asked.catch((err: unknown) => {
+    api.hideGroupEmbed(this.server, channel, line.id).catch((err: unknown) => {
       this.setEmbed(line.id, was, channel);
       this.showNotice(messageOf(err));
     });
   }
 
   deleteOwn(line: ChatLine) {
-    const channel = this.server ? (line.channel ?? this.channel) : null;
+    const channel = line.channel ?? this.channel;
     const lines = store.get(this.linesAtom);
     const at = lines.findIndex((l) => l.id === line.id);
     const results = store.get(this.resultsAtom);
     const hit = results?.findIndex((l) => l.id === line.id) ?? -1;
     this.removeLine(line.id, channel);
-    const asked = this.server && channel ? api.deleteGroupMessage(this.server, channel, line.id) : api.deleteChatLine(this.key, line.id);
-    asked.catch((err: unknown) => {
+    api.deleteGroupMessage(this.server, channel, line.id).catch((err: unknown) => {
       const now = store.get(this.linesAtom);
       if (at >= 0 && !now.some((l) => l.id === line.id)) store.set(this.linesAtom, [...now.slice(0, at), line, ...now.slice(at)]);
       const found = store.get(this.resultsAtom);
@@ -819,14 +519,13 @@ export class ChatRoom {
       return;
     }
     if (this.seal) return this.sendSealed(this.seal);
-    const ws = this.ws;
     const text = trimBlankLines(store.get(this.draftAtom));
     const pictures = this.attach.pictures();
     const images = idsOf(pictures);
     const clip = this.attach.video();
     const video = clip?.video ?? null;
     const audio = this.attach.voice()?.audio;
-    const live = this.rt ? store.get(this.phaseAtom) === 'open' : this.hold !== null || (ws !== null && ws.readyState === WebSocket.OPEN);
+    const live = this.rt !== null && store.get(this.phaseAtom) === 'open';
     if (!text && images.length === 0 && !video && !audio) return;
     if (!live) {
       this.showNotice('chat is down, try again', NOTICE_MS, () => this.sendWhenOpen());
@@ -836,7 +535,7 @@ export class ChatRoom {
       this.showNotice('too long');
       return;
     }
-    if (this.server && !this.channel) return;
+    if (!this.channel) return;
     const held = store.get(this.waitAtom) - Date.now();
     if (held > 0) {
       this.refuse(held);
@@ -854,37 +553,27 @@ export class ChatRoom {
     const reply = store.get(this.replyAtom);
     if (reply) say.reply = reply.id;
     const key = `pending-${++this.sent}`;
-    if (this.rt) {
-      const topic = this.server ? chatTopicOf(`${this.server}/${this.channel}`) : this.rt.topic;
-      rtPerfSay(key, undefined, topic);
-      void rtAsk({ ...say, type: 'say', topic }).then((answer) => {
-        rtPerfAnswer(key, answer.type === 'ack');
-        if (answer.type === 'ack') {
-          if (typeof answer.id === 'string') this.onAck(key, answer.id, typeof answer.text === 'string' ? answer.text : null);
-          return;
-        }
-        const at = this.inFlight.findIndex((sent) => sent.key === key);
-        const [lost] = at >= 0 ? this.inFlight.splice(at, 1) : [];
-        if (noticeVpn(answer)) {
-          this.keepForVpn(lost);
-          return;
-        }
-        if (lost) this.restore(lost, answer.error);
-        this.onError(answer.error, answer.wait, typeof this.me === 'string' ? this.me : null, false);
-      });
-    } else {
-      if (this.server) say.channel = this.channel;
-      if (this.hold === null && ws) {
-        record(`/chat/${this.key}`, 'out', say);
-        ws.send(JSON.stringify(say));
-      } else this.queued.push({ key, say });
-    }
-    const asStreamer = store.get(this.asStreamerAtom);
+    const topic = chatTopicOf(`${this.server}/${this.channel}`);
+    rtPerfSay(key, undefined, topic);
+    void rtAsk({ ...say, type: 'say', topic }).then((answer) => {
+      rtPerfAnswer(key, answer.type === 'ack');
+      if (answer.type === 'ack') {
+        if (typeof answer.id === 'string') this.onAck(key, answer.id, typeof answer.text === 'string' ? answer.text : null);
+        return;
+      }
+      const at = this.inFlight.findIndex((sent) => sent.key === key);
+      const [lost] = at >= 0 ? this.inFlight.splice(at, 1) : [];
+      if (noticeVpn(answer)) {
+        this.keepForVpn(lost);
+        return;
+      }
+      if (lost) this.restore(lost, answer.error);
+      this.onError(answer.error, answer.wait, typeof this.me === 'string' ? this.me : null, false);
+    });
     const line: ChatLine = {
       id: key,
-      from: asStreamer ? this.key : store.get(chatSpeakerAtom),
+      from: store.get(meAtom) ?? '',
       text: words,
-      streamer: asStreamer,
       verified: Boolean(store.get(meAtom)),
       groups: [],
       avatar: null,
@@ -895,7 +584,7 @@ export class ChatRoom {
       video,
       audio,
       reply: reply ? quoteOf(reply) : undefined,
-      channel: this.server ? this.channel : undefined,
+      channel: this.channel,
       pending: 'sending'
     };
     store.set(this.pendingAtom, [...store.get(this.pendingAtom), line]);
@@ -906,16 +595,11 @@ export class ChatRoom {
   }
 
   private sendWhenOpen() {
-    if (store.get(this.phaseAtom) === 'open' || this.hold !== null) {
+    if (store.get(this.phaseAtom) === 'open') {
       void this.send();
       return;
     }
-    if (!this.rt && !this.ws && this.joins.size > 0) {
-      if (this.timer) clearTimeout(this.timer);
-      this.timer = null;
-      this.retries = 0;
-      this.connect();
-    }
+    if (!this.rt && this.joins.size > 0) this.connect();
     const done = () => {
       off();
       clearTimeout(give);
@@ -970,12 +654,8 @@ export class ChatRoom {
     else store.set(this.linesAtom, fold(store.get(this.linesAtom)));
   }
 
-  private tier(): ChatTier {
-    return this.owner || store.get(meAtom) ? TIERS.login : TIERS.anon;
-  }
-
   private takeToken(): number {
-    const { burst, window } = this.tier();
+    const { burst, window } = CHAT_TIER;
     const now = Date.now();
     const b = this.bucket;
     b.tokens = Math.min(burst, b.tokens + ((now - b.at) * burst) / window);
@@ -994,99 +674,33 @@ export class ChatRoom {
 
   private connect() {
     const known = store.get(meAtom);
-    const owner = this.owner;
-    if (this.server && !owner && known === undefined) {
+    if (known === undefined) {
       store.set(this.phaseAtom, 'off');
       return;
     }
-    const me = known ?? null;
-    const nick = store.get(nickAtom).trim();
-    if (this.server && !owner && !me && !isValidNick(nick)) {
-      store.set(this.phaseAtom, 'off');
-      return;
-    }
-    if (rtOn && !owner) {
-      this.connectRt(known, nick);
-      return;
-    }
-
-    this.loadHistory();
-    if (this.hold === null) store.set(this.phaseAtom, 'connecting');
-    const ws =
-      (this.server ? null : takeWarmChat(this.key)) ?? trackSocket('chat', new WebSocket(relayUrl(`/chat/${chatPath(this.key)}`)), `/chat/${chatPath(this.key)}`);
-    this.ws = ws;
+    const topic = chatTopicOf(`${this.server}/${EVERY_CHANNEL}`);
     this.me = known;
-    this.nick = me ? '' : nick;
-    this.greeted = false;
-    store.set(this.readerAtom, false);
-    const source = `/chat/${this.key}`;
-
-    const greet = async () => {
-      if (!this.server) await this.settled();
-      if (this.ws !== ws || ws.readyState !== WebSocket.OPEN) return;
-      const speaker = store.get(meAtom);
-      if (speaker !== undefined) this.me = speaker;
-      const named = owner || typeof this.me === 'string' ? {} : isValidNick(this.nick) ? { nick: this.nick, ...guestHello() } : {};
-      const since = this.server ? undefined : this.sinceId();
-      const hello = {
-        type: 'hello',
-        ...(owner ? { nick, ...guestHello(), session: owner.session, token: owner.token } : named),
-        ...(since ? { since } : {})
-      };
-      record(source, 'out', hello);
-      ws.send(JSON.stringify(hello));
-      this.greeted = true;
-      if (this.hold) clearTimeout(this.hold);
-      this.hold = null;
-      for (const { say } of this.queued.splice(0)) {
-        record(source, 'out', say);
-        ws.send(JSON.stringify(say));
-      }
-      store.set(this.phaseAtom, 'open');
-      store.set(this.asStreamerAtom, owner !== null || this.me === this.key);
-      if (this.server) this.sendSince();
-      if (this.server && this.wasOpen) void this.refreshReactions();
-      if (!this.server && this.wasOpen) void this.refreshLatest();
-      this.wasOpen = true;
-    };
-    if (ws.readyState === WebSocket.OPEN) void greet();
-    else ws.onopen = greet;
-    ws.onmessage = (e) => {
-      if (this.ws !== ws) return;
-      let msg: Wire;
-      try {
-        msg = JSON.parse(String(e.data));
-      } catch {
-        return;
-      }
-      record(source, 'in', msg);
-      this.retries = 0;
-      this.onWire(msg, this.server && typeof msg.channel === 'string' ? msg.channel : null);
-    };
-    ws.onclose = (e) => {
-      if (this.ws !== ws) return;
-      if (store.get(this.phaseAtom) === 'open' && this.hold === null) this.hold = setTimeout(() => this.endHold(), HOLD_MS);
-      if (this.hold === null) store.set(this.phaseAtom, 'closed');
-      this.ws = null;
-      if (e.code === 1001) this.retries = 0;
-      this.timer = setTimeout(
-        () => {
-          this.timer = null;
-          if (this.joins.size > 0) this.connect();
-        },
-        e.code === 1001 ? restartDelay(Math.random) : retryAfter(this.retries++)
-      );
-    };
-  }
-
-  private endHold() {
-    this.hold = null;
-    if (store.get(this.phaseAtom) === 'open') store.set(this.phaseAtom, this.ws ? 'connecting' : 'closed');
-    for (const { key } of this.queued.splice(0)) {
-      const at = this.inFlight.findIndex((sent) => sent.key === key);
-      const [lost] = at >= 0 ? this.inFlight.splice(at, 1) : [];
-      if (lost) this.restore(lost, null);
-    }
+    store.set(this.phaseAtom, 'connecting');
+    rtPerfBegin(topic, 'mount');
+    const rt: RtHold = { topic, release: acquireTopic(topic), offs: [], synced: false };
+    this.rt = rt;
+    rt.offs.push(
+      listenTopic(topic, (frame) => {
+        if (this.rt === rt) this.onRt(frame);
+      }),
+      onRtFrame((frame) => {
+        if (this.rt === rt && frame.type === 'subbed') this.onRtSubbed(rt, frame as unknown as Subbed);
+      }),
+      onRtPhase((phase) => {
+        if (this.rt !== rt || phase === 'open') return;
+        rt.synced = false;
+        if (store.get(this.phaseAtom) === 'open') store.set(this.phaseAtom, 'closed');
+      }),
+      onRtResume(() => {
+        if (this.rt === rt && store.get(this.phaseAtom) === 'open') void this.refreshReactions();
+      })
+    );
+    if (rtHolds(topic)) this.rtOpened(rt);
   }
 
   private onAck(key: string, id: string, censored: string | null) {
@@ -1104,18 +718,7 @@ export class ChatRoom {
   }
 
   private onWire(msg: Wire, tagged: string | null) {
-    if (msg.type === 'ready') {
-      store.set(this.readerAtom, msg.reader === true);
-      if (!this.server) {
-        store.set(this.modeAtom, chatModeOf(msg.mode));
-        store.set(this.standingAtom, standingOf(msg.standing));
-      }
-      keepGuestToken(msg.guest);
-    } else if (msg.type === 'mode') {
-      store.set(this.modeAtom, chatModeOf(msg.mode));
-    } else if (msg.type === 'standing') {
-      if (!this.server) store.set(this.standingAtom, standingOf(msg));
-    } else if (msg.type === 'message' && msg.id) {
+    if (msg.type === 'message' && msg.id) {
       const said = tokensAsTyped(msg.text ?? '');
       const ackedKey = this.acked.get(msg.id);
       this.acked.delete(msg.id);
@@ -1139,11 +742,6 @@ export class ChatRoom {
         this.appendLine(line);
         if (sent >= 0) this.toLatest();
       }
-    } else if (msg.type === 'count' && typeof msg.count === 'number') {
-      if (tagged !== null) {
-        this.counts.set(tagged, msg.count);
-        if (tagged === this.channel) store.set(this.countAtom, msg.count);
-      } else store.set(this.countAtom, msg.count);
     } else if (msg.type === 'react' && typeof msg.id === 'string' && typeof msg.emoji === 'string' && typeof msg.who === 'string') {
       this.applyReact(tagged, msg.id, msg.emoji, msg.who, msg.on === true);
     } else if (msg.type === 'delete' && typeof msg.id === 'string') {
@@ -1157,38 +755,6 @@ export class ChatRoom {
     } else if (msg.type === 'error' && msg.error) {
       this.onError(msg.error, msg.wait, typeof this.me === 'string' ? this.me : null);
     }
-  }
-
-  private connectRt(known: string | null | undefined, nick: string) {
-    this.loadHistory();
-    const topic = chatTopicOf(this.server ? `${this.server}/${EVERY_CHANNEL}` : this.key);
-    this.me = known;
-    this.nick = typeof known === 'string' ? '' : nick;
-    this.greeted = true;
-    store.set(this.readerAtom, !this.server && typeof known !== 'string' && !isValidNick(nick));
-    store.set(this.phaseAtom, 'connecting');
-    rtPerfBegin(topic, 'mount');
-    const rt: RtHold = { topic, release: acquireTopic(topic), offs: [], synced: false };
-    this.rt = rt;
-    rt.offs.push(
-      listenTopic(topic, (frame) => {
-        if (this.rt === rt) this.onRt(frame);
-      }),
-      onRtFrame((frame) => {
-        if (this.rt === rt && frame.type === 'subbed') this.onRtSubbed(rt, frame as unknown as Subbed);
-      }),
-      onRtPhase((phase) => {
-        if (this.rt !== rt || phase === 'open') return;
-        rt.synced = false;
-        if (store.get(this.phaseAtom) === 'open') store.set(this.phaseAtom, 'closed');
-      }),
-      onRtResume(() => {
-        if (this.rt !== rt || store.get(this.phaseAtom) !== 'open') return;
-        if (this.server) void this.refreshReactions();
-        else void this.refreshLatest();
-      })
-    );
-    if (rtHolds(topic)) this.rtOpened(rt);
   }
 
   private dropRt() {
@@ -1223,11 +789,7 @@ export class ChatRoom {
     rtPerfMark(rt.topic, 'subbed');
     if (store.get(this.phaseAtom) !== 'open') {
       store.set(this.phaseAtom, 'open');
-      store.set(this.asStreamerAtom, this.me === this.key);
-      if (this.wasOpen) {
-        if (this.server) void this.refreshReactions();
-        else void this.refreshLatest();
-      }
+      if (this.wasOpen) void this.refreshReactions();
       this.wasOpen = true;
     }
     if (rt.synced) return;
@@ -1236,14 +798,7 @@ export class ChatRoom {
   }
 
   private rtSync() {
-    const rt = this.rt;
-    if (!rt || store.get(this.phaseAtom) !== 'open') return;
-    if (this.server) {
-      this.sendSince();
-      return;
-    }
-    const since = this.historyHeld ? this.sinceId() : undefined;
-    if (since) rtFill({ [rt.topic]: since });
+    if (this.rt && store.get(this.phaseAtom) === 'open') this.sendSince();
   }
 
   private onRt(frame: RtFrame) {
@@ -1255,42 +810,29 @@ export class ChatRoom {
     if (frame.type === 'message' && this.rt) rtPerfMark(this.rt.topic, 'first-line');
     const msg: Record<string, unknown> = { ...frame };
     delete msg.topic;
-    this.onWire(msg as Wire, this.server ? channelOf(topic) : null);
+    this.onWire(msg as Wire, channelOf(topic));
   }
 
   private async fillGap() {
     const server = this.server;
     const link = this.rt;
     try {
-      if (server) {
-        const pages = await api.groupMessages(server);
-        if (this.rt === link && this.server === server) this.seedChannels(pages);
-        return;
-      }
-      const fresh = await askLatest(this.key);
-      if (this.rt !== link) return;
-      if (this.pinned && this.savedTail) this.savedTail = mergeLines(this.savedTail, fresh);
-      else store.set(this.linesAtom, mergeLines(store.get(this.linesAtom), fresh));
+      const pages = await api.groupMessages(server);
+      if (this.rt === link) this.seedChannels(pages);
     } catch {
       return;
     }
   }
 
   private onError(error: string, wait: number | undefined, me: string | null, unmatched = true) {
-    const action = chatErrorAction(error, MODE_WORDS);
+    const action = chatErrorAction(error);
     const refused = action === 'recheck';
     const gone = action === 'hang-up';
-    if (!this.server && error === 'you are banned from this chat') store.set(this.standingAtom, { banned: true, until: 0, reason: '' });
-    if (!this.server && error === 'timed out' && typeof wait === 'number' && wait > 0) {
-      const had = store.get(this.standingAtom);
-      store.set(this.standingAtom, { banned: false, until: Date.now() + wait, reason: had && !had.banned ? had.reason : '' });
-    }
     this.showNotice(NOTICE_WORDS[error] ?? error, refused || gone ? 8000 : 3000);
     if (error === 'slow down') {
-      const tier = this.tier();
-      const ms = typeof wait === 'number' && wait > 0 ? wait : tier.window / tier.burst;
+      const ms = typeof wait === 'number' && wait > 0 ? wait : CHAT_TIER.window / CHAT_TIER.burst;
       this.bucket = {
-        tokens: Math.max(0, 1 - (ms * tier.burst) / tier.window),
+        tokens: Math.max(0, 1 - (ms * CHAT_TIER.burst) / CHAT_TIER.window),
         at: Date.now()
       };
       this.refuse(ms);
@@ -1298,7 +840,7 @@ export class ChatRoom {
     if (error in NOTICE_WORDS && typeof wait === 'number' && wait > 0) this.refuse(wait);
     if (
       unmatched &&
-      /slow down|cooldown|timed out|banned|chat is (busy|down|accounts only|followers only)|follow for 1h to chat|no such line|image rejected|never checked|picture/.test(
+      /slow down|cooldown|timed out|banned|chat is (busy|down)|no such line|image rejected|never checked|picture/.test(
         error
       )
     ) {
@@ -1350,7 +892,6 @@ export class ChatRoom {
   }
 
   showChannel(next: string) {
-    if (!this.server) return;
     shownServer = this.key;
     store.set(chatChannelAtom, next);
     if (next === this.channel) return;
@@ -1362,7 +903,6 @@ export class ChatRoom {
     this.resetHistory();
     this.scrollPlan = 'bottom';
     store.set(this.linesAtom, this.tails.get(next) ?? []);
-    store.set(this.countAtom, this.counts.get(next) ?? 0);
   }
 
   seedChannels(lines: Record<string, ChatLine[]>) {
@@ -1380,31 +920,19 @@ export class ChatRoom {
     this.sendSince();
   }
 
-  followChannel(name: string) {
-    if (this.rt) {
-      if (this.server) rtFresh(this.rt.topic);
-      return;
-    }
-    const ws = this.ws;
-    if (!this.server || !ws || ws.readyState !== WebSocket.OPEN) return;
-    const join = { type: 'join', channel: name };
-    record(`/chat/${this.key}`, 'out', join);
-    ws.send(JSON.stringify(join));
+  followChannel() {
+    if (this.rt) rtFresh(this.rt.topic);
   }
 
   dropChannel(name: string) {
     this.tails.delete(name);
-    this.counts.delete(name);
   }
 
   moveChannelLines(from: string, to: string) {
     if (from === to) return;
     const tail = this.tails.get(from);
-    const count = this.counts.get(from);
     this.tails.delete(from);
-    this.counts.delete(from);
     if (tail) this.tails.set(to, tail);
-    if (count !== undefined) this.counts.set(to, count);
     if (this.channel === from) {
       this.channel = to;
       store.set(this.channelAtom, to);
@@ -1417,15 +945,13 @@ export class ChatRoom {
   }
 
   private async refreshReactions() {
-    const server = this.server;
-    if (!server) return;
     let pages: Record<string, ChatLine[]>;
     try {
-      pages = await api.groupMessages(server);
+      pages = await api.groupMessages(this.server);
     } catch {
       return;
     }
-    if (this.server !== server || !(this.ws || this.rt)) return;
+    if (!this.rt) return;
     for (const [channel, raw] of Object.entries(pages)) {
       if (!Array.isArray(raw)) continue;
       const fresh = new Map(raw.map((line) => [line.id, reactionsOf(line.reactions)]));
@@ -1440,29 +966,6 @@ export class ChatRoom {
     }
   }
 
-  private async refreshLatest() {
-    const link = this.ws ?? this.rt;
-    let fresh: ChatLine[];
-    try {
-      fresh = await askLatest(this.key);
-    } catch {
-      return;
-    }
-    const first = fresh[0];
-    const last = fresh[fresh.length - 1];
-    if ((this.ws ?? this.rt) !== link || !first || !last) return;
-    const byId = new Map(fresh.map((line) => [line.id, line]));
-    const within = (id: string) => compareIds(id, first.id) >= 0 && compareIds(id, last.id) <= 0;
-    const wear = (lines: ChatLine[]) =>
-      lines.flatMap((line) => {
-        const now = byId.get(line.id);
-        if (now) return [{ ...line, reactions: now.reactions }];
-        return within(line.id) ? [] : [line];
-      });
-    store.set(this.linesAtom, wear(store.get(this.linesAtom)));
-    if (this.savedTail) this.savedTail = wear(this.savedTail);
-  }
-
   private shelfAppend(name: string, line: ChatLine) {
     const tail = this.tails.get(name) ?? [];
     if (tail.some((have) => have.id === line.id)) return;
@@ -1472,7 +975,6 @@ export class ChatRoom {
   }
 
   private sendSince() {
-    if (!this.server) return;
     const since: Record<string, string> = {};
     for (const [name, tail] of this.tails) {
       const last = tail.findLast((l) => !l.sealed);
@@ -1482,22 +984,12 @@ export class ChatRoom {
       const last = this.liveTail().findLast((l) => !l.sealed);
       if (last) since[this.channel] = last.id;
     }
-    if (Object.keys(since).length === 0) return;
-    if (this.rt) {
-      if (store.get(this.phaseAtom) !== 'open') return;
-      const server = this.server;
-      rtFill(Object.fromEntries(Object.entries(since).map(([channel, id]) => [chatTopicOf(`${server}/${channel}`), id])));
-      return;
-    }
-    const ws = this.ws;
-    if (!ws || ws.readyState !== WebSocket.OPEN) return;
-    const frame = { type: 'since', since };
-    record(`/chat/${this.key}`, 'out', frame);
-    ws.send(JSON.stringify(frame));
+    if (Object.keys(since).length === 0 || !this.rt || store.get(this.phaseAtom) !== 'open') return;
+    rtFill(Object.fromEntries(Object.entries(since).map(([channel, id]) => [chatTopicOf(`${this.server}/${channel}`), id])));
   }
 
   reface(name: string, avatar: number | null) {
-    const wear = (lines: ChatLine[]) => lines.map((line) => (line.from === name && (line.verified || line.streamer) ? { ...line, avatar } : line));
+    const wear = (lines: ChatLine[]) => lines.map((line) => (line.from === name && line.verified ? { ...line, avatar } : line));
     store.set(this.linesAtom, wear(store.get(this.linesAtom)));
     const results = store.get(this.resultsAtom);
     if (results) store.set(this.resultsAtom, wear(results));
@@ -1506,7 +998,6 @@ export class ChatRoom {
   }
 
   private httpRoom(): string | null {
-    if (!this.server) return this.key;
     return this.channel ? `${this.server}/${this.channel}` : null;
   }
 
@@ -1555,7 +1046,7 @@ export class ChatRoom {
   }
 
   fillShort() {
-    if (this.server) void this.loadOlder();
+    void this.loadOlder();
   }
 
   async loadOlder() {
@@ -1596,7 +1087,6 @@ export class ChatRoom {
     if (!name || !q) return;
     try {
       const lines = await chatGet(`/chat/${chatPath(name)}/search?q=${encodeURIComponent(q)}`);
-      if (!this.server && this.httpRoom() !== name) return;
       store.set(this.resultsAtom, lines);
       store.set(this.resultsForAtom, q);
     } catch (err) {
@@ -1611,7 +1101,7 @@ export class ChatRoom {
   }
 
   async openLine(id: string, inChannel?: string, missing?: string): Promise<boolean> {
-    if (inChannel !== undefined && this.server && inChannel !== this.channel) this.showChannel(inChannel);
+    if (inChannel !== undefined && inChannel !== this.channel) this.showChannel(inChannel);
     const name = this.httpRoom();
     if (!name) return false;
     if (store.get(this.linesAtom).some((l) => l.id === id)) {
@@ -1686,7 +1176,7 @@ export class ChatRoom {
 }
 
 export function reconnectChat() {
-  if (rtOn) rtIdentify();
+  rtIdentify();
   for (const room of rooms.values()) room.reconnect();
 }
 
@@ -1694,12 +1184,8 @@ export function refaceLines(name: string, avatar: number | null) {
   for (const room of rooms.values()) room.reface(name, avatar);
 }
 
-export function serverChat(server: string): ChatRoom {
-  return chatRoomFor(server, true);
-}
-
 export function findServerChat(server: string): ChatRoom | undefined {
-  return rooms.get(chatRoomKey(server, true));
+  return rooms.get(chatRoomKey(server));
 }
 
 export async function searchRoom(raw: string) {
@@ -1716,17 +1202,6 @@ export async function loadChannelPins(server: string, channel: string): Promise<
 function samePictures(sent: string[], back: string[]): boolean {
   if (sent.length === back.length) return sent.every((id, i) => id === back[i]);
   return sent.length > 1 && back.length === 1 && back[0] === sent[0];
-}
-
-function idParts(id: string): [number, number] {
-  const [ms, seq] = id.split('-');
-  return [Number(ms) || 0, Number(seq) || 0];
-}
-
-function compareIds(a: string, b: string): number {
-  const [ams, aseq] = idParts(a);
-  const [bms, bseq] = idParts(b);
-  return ams === bms ? aseq - bseq : ams - bms;
 }
 
 function lineOrder(a: ChatLine, b: ChatLine): number {
@@ -1758,25 +1233,15 @@ async function linesOf(response: Promise<Response>): Promise<ChatLine[]> {
   return (data?.lines ?? []).map(fromWire);
 }
 
-function retryAfter(tries: number): number {
-  const base = Math.min(RETRY_CAP_MS, RETRY_FIRST_MS * 2 ** tries);
-  return Math.round(base + Math.random() * base * 0.5);
-}
-
 function quoteOf(line: ChatLine): ChatReply {
   return {
     id: line.id,
     from: line.from,
     text: [...line.text].slice(0, 120).join(''),
-    streamer: line.streamer,
     verified: line.verified,
     avatar: line.avatar,
     images: line.images.length,
     video: Boolean(line.video),
     audio: Boolean(line.audio)
   };
-}
-
-function sameOwner(a: Owner | null, b: Owner | null): boolean {
-  return (a === null && b === null) || (a !== null && b !== null && a.session === b.session && a.token === b.token);
 }

@@ -3,10 +3,10 @@ import { createRoot } from 'react-dom/client';
 import { RouterProvider } from 'react-router-dom';
 
 import { loadMe } from '@/infra/atoms/auth-atoms';
+
 import { applyStoredShape, applyStoredTextSize, applyStoredTheme } from '@/infra/atoms/settings-atoms';
 import { installChunkReload } from '@/infra/chunk-reload';
 import { installDesktopLogin } from '@/infra/desktop/login';
-import { loadStreamerMode } from '@/infra/desktop/streamer-mode';
 import { startEvents } from '@/infra/events';
 import { installDropGuard } from '@/infra/file-drop';
 import { installMobileKeyboard } from '@/infra/keyboard';
@@ -42,8 +42,6 @@ installMobileKeyboard();
 installSaveShortcut();
 
 if (inTauri()) installDesktopLogin((path) => void router.navigate(path, { replace: true }));
-
-void loadStreamerMode();
 
 function startSounds() {
   void import('@/infra/sound-triggers').then((m) => m.installSounds());

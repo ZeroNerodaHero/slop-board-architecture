@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
 use serde::Serialize;
@@ -6,6 +6,14 @@ use sqlx::PgPool;
 
 const MAX_SUBJECT: usize = 200;
 const MAX_DEPLOYER: usize = 64;
+
+fn pages_dir() -> PathBuf {
+    PathBuf::from(std::env::var("PAGES_DIR").unwrap_or_else(|_| "/srv".into()))
+}
+
+pub(crate) async fn pages_published() -> bool {
+    tokio::fs::metadata(pages_dir().join("index.html")).await.is_ok_and(|m| m.is_file() && m.len() > 0)
+}
 
 pub(crate) async fn current(db: &PgPool) -> Result<Option<(String, DateTime<Utc>)>, sqlx::Error> {
     sqlx::query_as("SELECT release, deployed_at FROM deploys ORDER BY id DESC LIMIT 1").fetch_optional(db).await
@@ -50,7 +58,7 @@ pub(crate) async fn record(db: &PgPool, version: &str, commit: &str) -> anyhow::
     anyhow::ensure!(commit.len() <= 64 && commit.chars().all(|c| c.is_ascii_hexdigit()), "bad commit: hex, or nothing");
     let subject = clean(&std::env::var("DEPLOY_SUBJECT").unwrap_or_default(), MAX_SUBJECT);
     let by = clean(&std::env::var("DEPLOYED_BY").unwrap_or_default(), MAX_DEPLOYER);
-    let build = pages_build(Path::new(&std::env::var("PAGES_DIR").unwrap_or_else(|_| "/srv".into())));
+    let build = pages_build(&pages_dir());
     sqlx::query("INSERT INTO deploys (release, commit, subject, deployed_by, build) VALUES ($1, $2, $3, $4, $5)")
         .bind(version)
         .bind(commit)

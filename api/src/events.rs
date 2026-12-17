@@ -18,15 +18,13 @@ use sqlx::PgPool;
 use tokio::sync::{mpsc, watch, Mutex, Notify};
 use uuid::Uuid;
 
-use crate::auth::{is_claimed, whoami, NICK_HAS_ACCOUNT};
-use crate::chat::{clean_nick, valid_nick};
+use crate::auth::{whoami, Account};
 use crate::presence::{self, Presence, Status, EVENTS_KEEP, EVENTS_KEY, SEEN_TTL_SECS, SEEN_WINDOW_MS};
 use crate::socket::{first_text, frame_of, locked, ping, send, send_frame, Beat, Heartbeat, IpSlots, DRAIN_LIMIT, MAX_FRAME_BYTES, READ_BLOCK_MS, SEND_TIMEOUT};
-use crate::{live_key, valid_name};
+use crate::valid_name;
 
 const REPLAY_MS: i64 = 10_000;
 const RECHECK_EVERY: Duration = Duration::from_secs(30);
-const EVERYONE: &str = "*";
 const MAX_SOCKETS_PER_IP: usize = 20;
 pub(crate) const OUT_QUEUE: usize = 1024;
 const MAX_WATCHES: usize = 1000;
@@ -38,7 +36,11 @@ fn group_topic(watch: &str) -> Option<&str> {
 }
 
 fn is_topic(watch: &str) -> bool {
-    watch == EVERYONE || watch.starts_with(GROUP_TOPIC)
+    watch.starts_with(GROUP_TOPIC) || watch.starts_with("board:")
+}
+
+fn board_topic(watch: &str) -> bool {
+    watch.strip_prefix("board:").is_some_and(crate::rt::board_topic)
 }
 
 type SocketId = u64;
@@ -106,7 +108,6 @@ pub(crate) struct Gateway {
     redis: Redis,
     client: redis::Client,
     shutdown: watch::Receiver<bool>,
-    dummy_prefix: String,
     host: Arc<str>,
     next: Arc<AtomicU64>,
     registry: Registry,
@@ -179,7 +180,7 @@ impl Entry {
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 enum In {
-    Hello { nick: Option<String> },
+    Hello,
     Watch { name: String },
     Unwatch { name: String },
 }
@@ -189,14 +190,6 @@ enum In {
 enum Out {
     Me { name: Option<String>, presence: Presence, status: Status },
     Presence { name: String, presence: Presence },
-    Live {
-        name: String,
-        since: i64,
-        #[serde(flatten)]
-        card: serde_json::Map<String, Value>,
-    },
-    Ended { name: String },
-    Viewers { name: String, viewers: usize },
     Renamed { name: String, to: String },
     Dm {
         id: i64,
@@ -270,11 +263,10 @@ enum Out {
         avatar: Option<i64>,
         at: i64,
         text: String,
-        session: Option<i64>,
         #[serde(skip_serializing_if = "Option::is_none")]
         actor: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
-        room: Option<String>,
+        channel: Option<String>,
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         sealed: bool,
     },
@@ -283,7 +275,7 @@ enum Out {
     #[serde(rename = "notify_removed")]
     NotifyRemoved { name: String, id: i64 },
     #[serde(rename = "chat_read")]
-    ChatRead { name: String, room: String },
+    ChatRead { name: String, channel: String },
     Group {
         group: String,
         what: String,
@@ -298,9 +290,27 @@ enum Out {
         data: serde_json::Map<String, Value>,
     },
     Error { error: &'static str },
+    #[serde(rename = "board_feed")]
+    BoardFeed {
+        #[serde(flatten)]
+        data: serde_json::Map<String, Value>,
+    },
+    #[serde(rename = "board_post")]
+    BoardPost {
+        #[serde(flatten)]
+        data: serde_json::Map<String, Value>,
+    },
+    #[serde(rename = "board_post_removed")]
+    BoardPostRemoved {
+        #[serde(flatten)]
+        data: serde_json::Map<String, Value>,
+    },
+    #[serde(rename = "board_thread_state")]
+    BoardThreadState {
+        #[serde(flatten)]
+        data: serde_json::Map<String, Value>,
+    },
 }
-
-struct Refused(&'static str);
 
 impl Registry {
     fn lock(&self) -> std::sync::MutexGuard<'_, Sockets> {
@@ -356,7 +366,6 @@ pub(crate) async fn run(db: PgPool, redis_url: &str, port: u16) -> anyhow::Resul
     let client = redis::Client::open(redis_url)?;
     let redis = crate::connect_redis(redis_url).await;
     let (stop, shutdown) = watch::channel(false);
-    let dummy_prefix = std::env::var("DUMMY_PREFIX").unwrap_or_else(|_| "dummy-".into());
     let limits = crate::ratelimit::ByIp { redis: redis.clone(), rule: crate::ratelimit::events_rule };
     let admin_names: Vec<String> = std::env::var("ADMIN_NAMES")
         .unwrap_or_default()
@@ -366,7 +375,7 @@ pub(crate) async fn run(db: PgPool, redis_url: &str, port: u16) -> anyhow::Resul
         .collect();
     let admins: Vec<Uuid> = crate::debug::admins_with_accounts(&db, admin_names).await?.into_iter().map(|a| a.id).collect();
     let health_redis = redis.clone();
-    let gateway = Gateway::new(db, redis, client, shutdown, dummy_prefix, admins);
+    let gateway = Gateway::new(db, redis, client, shutdown, admins);
     let sockets = gateway.registry();
 
     let router = Router::new()
@@ -394,7 +403,7 @@ pub(crate) async fn run(db: PgPool, redis_url: &str, port: u16) -> anyhow::Resul
 }
 
 impl Gateway {
-    pub(crate) fn new(db: PgPool, redis: Redis, client: redis::Client, shutdown: watch::Receiver<bool>, dummy_prefix: String, admins: Vec<Uuid>) -> Self {
+    pub(crate) fn new(db: PgPool, redis: Redis, client: redis::Client, shutdown: watch::Receiver<bool>, admins: Vec<Uuid>) -> Self {
         let host = std::env::var("HOSTNAME").ok().filter(|h| !h.trim().is_empty()).unwrap_or_else(|| "events".into());
         let (leaves, left) = mpsc::unbounded_channel();
         let g = Gateway {
@@ -402,7 +411,6 @@ impl Gateway {
             redis,
             client,
             shutdown,
-            dummy_prefix,
             host: host.into(),
             next: Arc::new(AtomicU64::new(1)),
             registry: Registry::default(),
@@ -513,10 +521,6 @@ impl Gateway {
         self.unwatch(seat.id, key).await;
     }
 
-    pub(crate) async fn identity(&self, me: Result<Option<crate::auth::Account>, ()>, nick: Option<&str>) -> Result<(Option<String>, Option<Uuid>), &'static str> {
-        identify_as(self, me, nick).await.map_err(|Refused(why)| why)
-    }
-
     pub(crate) fn registry(&self) -> Registry {
         self.registry.clone()
     }
@@ -572,14 +576,13 @@ impl Gateway {
 
     async fn word(&self, name: &str, want_status: bool) -> (Presence, Status) {
         let mut r = self.redis.clone();
-        let live: bool = r.exists(live_key(name)).await.unwrap_or(false);
-        let here = if live { false } else { presence::here(&mut r, name).await.unwrap_or(false) };
-        let status = if want_status || (here && !live) {
+        let here = presence::here(&mut r, name).await.unwrap_or(false);
+        let status = if want_status || here {
             presence::status_of(&self.db, name).await.unwrap_or_default()
         } else {
             Status::default()
         };
-        (presence::derive(live, here, status), status)
+        (presence::derive(here, status), status)
     }
 
     async fn push(&self, name: &str) {
@@ -620,53 +623,8 @@ impl Gateway {
         }
     }
 
-    async fn fan(&self, name: &str, out: Out) {
-        let f = frame_of(&out);
-        let s = self.registry.lock();
-        let named = s.watchers.get(name).into_iter().flatten();
-        let all = s.watchers.get(EVERYONE).into_iter().flatten().filter(|id| !s.watchers.get(name).is_some_and(|set| set.contains(id)));
-        for id in named.chain(all) {
-            if let Some(e) = s.by_id.get(id) {
-                e.put_frame(f.clone());
-            }
-        }
-    }
-
     async fn tell_topic(&self, topic: &str, out: Out, only: Option<&[Uuid]>) {
         self.registry.tell_topic(topic, out, only);
-    }
-
-    async fn watched_groups_of(&self, name: &str) -> Vec<String> {
-        let watched: Vec<String> = {
-            let s = self.registry.lock();
-            s.watchers.keys().filter_map(|k| group_topic(k)).map(str::to_owned).collect()
-        };
-        if watched.is_empty() {
-            return Vec::new();
-        }
-        let groups: Result<Vec<String>, sqlx::Error> = sqlx::query_scalar(
-            "SELECT m.group_name FROM memberships m JOIN streamers s ON s.id = m.user_id
-             WHERE s.name = $1 AND m.group_name = ANY($2)",
-        )
-        .bind(name)
-        .bind(&watched)
-        .fetch_all(&self.db)
-        .await;
-        match groups {
-            Ok(groups) => groups,
-            Err(e) => {
-                log::warn!("events: cannot read the groups of {name}: {e}");
-                Vec::new()
-            }
-        }
-    }
-
-    async fn fan_groups(&self, name: &str, what: &str) {
-        for group in self.watched_groups_of(name).await {
-            let mut data = serde_json::Map::new();
-            data.insert("who".into(), Value::String(name.to_owned()));
-            self.tell_topic(&format!("{GROUP_TOPIC}{group}"), Out::Group { group, what: what.to_owned(), data }, None).await;
-        }
     }
 
     async fn group_gate(&self, group: &str, accounts: &[Uuid]) -> Option<GroupGate> {
@@ -819,30 +777,6 @@ impl Gateway {
     async fn deliver(&self, entry: StreamId) {
         let (Some(kind), Some(name)): (Option<String>, Option<String>) = (entry.get("type"), entry.get("name")) else { return };
         match kind.as_str() {
-            "live" => {
-                let since: i64 = entry.get("since").unwrap_or(0);
-                let card = entry
-                    .get::<String>("card")
-                    .and_then(|card| serde_json::from_str::<Value>(&card).ok())
-                    .and_then(|card| match card {
-                        Value::Object(map) => Some(map),
-                        _ => None,
-                    })
-                    .unwrap_or_default();
-                self.fan(&name, Out::Live { name: name.clone(), since, card }).await;
-                self.push(&name).await;
-                self.fan_groups(&name, "live").await;
-            }
-            "ended" => {
-                self.fan(&name, Out::Ended { name: name.clone() }).await;
-                self.push(&name).await;
-                self.fan_groups(&name, "ended").await;
-            }
-            "viewers" => {
-                if let Some(viewers) = entry.get::<usize>("viewers") {
-                    self.fan(&name, Out::Viewers { name: name.clone(), viewers }).await;
-                }
-            }
             "status" | "seen" => self.push(&name).await,
             "renamed" => {
                 let to: Option<String> = entry.get("to");
@@ -933,9 +867,8 @@ impl Gateway {
                 let text: String = entry.get("text").unwrap_or_default();
                 let verified = entry.get::<i64>("verified") == Some(1);
                 let avatar: Option<i64> = entry.get("avatar");
-                let session: Option<i64> = entry.get("session");
                 let actor: Option<String> = entry.get("actor").filter(|id: &String| !id.is_empty());
-                let room: Option<String> = entry.get("room").filter(|room: &String| !room.is_empty());
+                let channel: Option<String> = entry.get("channel").filter(|channel: &String| !channel.is_empty());
                 let sealed = entry.get::<String>("sealed").as_deref() == Some("1");
                 for (login, id) in to {
                     let Some(id) = id.as_i64() else { continue };
@@ -947,9 +880,8 @@ impl Gateway {
                         avatar,
                         at,
                         text: text.clone(),
-                        session,
                         actor: actor.clone(),
-                        room: room.clone(),
+                        channel: channel.clone(),
                         sealed,
                     };
                     self.tell(&[&login], frame).await;
@@ -964,8 +896,8 @@ impl Gateway {
                 self.tell(&[&name], Out::NotifyRemoved { name: name.clone(), id }).await;
             }
             "chat_read" => {
-                let Some(room): Option<String> = entry.get("room") else { return };
-                self.tell(&[&name], Out::ChatRead { name: name.clone(), room }).await;
+                let Some(channel): Option<String> = entry.get("channel") else { return };
+                self.tell(&[&name], Out::ChatRead { name: name.clone(), channel }).await;
             }
             "group" => {
                 let Some(what): Option<String> = entry.get("what") else { return };
@@ -999,6 +931,21 @@ impl Gateway {
                 let to: Vec<String> = entry.get::<String>("to").and_then(|to| serde_json::from_str(&to).ok()).unwrap_or_default();
                 let to: Vec<&str> = to.iter().map(String::as_str).collect();
                 self.tell(&to, Out::Group { group: name.clone(), what, data }).await;
+            }
+            "board_feed" | "board_post" | "board_post_removed" | "board_thread_state" => {
+                let Some(raw) = entry.get::<String>("data") else { return };
+                let Ok(Value::Object(data)) = serde_json::from_str::<Value>(&raw) else { return };
+                let board = entry.get::<String>("board").unwrap_or_else(|| name.clone());
+                let slug = entry.get::<String>("slug").unwrap_or_default();
+                let out = match kind.as_str() {
+                    "board_feed" => Out::BoardFeed { data },
+                    "board_post" => Out::BoardPost { data },
+                    "board_post_removed" => Out::BoardPostRemoved { data },
+                    _ => Out::BoardThreadState { data },
+                };
+                for topic in board_topics(&kind, &board, &slug) {
+                    self.tell_topic(&topic, out.clone(), None).await;
+                }
             }
             "call" => {
                 let (Some(caller), Some(what)): (Option<String>, Option<String>) = (entry.get("caller"), entry.get("what")) else { return };
@@ -1050,53 +997,22 @@ impl Gateway {
     }
 }
 
-fn guest_name(nick: Option<&str>, dummy_prefix: &str) -> Result<Option<String>, Refused> {
-    let Some(nick) = nick.map(clean_nick).filter(|n| !n.is_empty()) else { return Ok(None) };
-    if !valid_nick(&nick) {
-        return Err(Refused("bad nick. 1 to 24 letters, digits, _ -"));
-    }
-    let name = nick.to_lowercase();
-    if name.starts_with(dummy_prefix) {
-        return Err(Refused("that nick belongs to the fake streams. pick another"));
-    }
-    Ok(Some(name))
-}
-
-async fn identify(g: &Gateway, headers: &HeaderMap, nick: Option<&str>) -> Result<(Option<String>, Option<Uuid>), Refused> {
-    let me = whoami(&g.db, headers).await.map_err(|e| log::warn!("events: cannot read the login: {e}"));
-    identify_as(g, me, nick).await
-}
-
-async fn identify_as(g: &Gateway, me: Result<Option<crate::auth::Account>, ()>, nick: Option<&str>) -> Result<(Option<String>, Option<Uuid>), Refused> {
-    match me {
-        Ok(Some(me)) => return Ok((Some(me.name), Some(me.id))),
-        Ok(None) => {}
-        Err(()) => return Ok((None, None)),
-    }
-    let Some(name) = guest_name(nick, &g.dummy_prefix)? else { return Ok((None, None)) };
-    match is_claimed(&g.db, &name).await {
-        Ok(false) => Ok((Some(name), None)),
-        Ok(true) => Err(Refused(NICK_HAS_ACCOUNT)),
-        Err(e) => {
-            log::warn!("events: cannot check whether {name} is claimed: {e}");
-            Ok((None, None))
-        }
-    }
+async fn identify(g: &Gateway, headers: &HeaderMap) -> Option<Account> {
+    whoami(&g.db, headers).await.unwrap_or_else(|e| {
+        log::warn!("events: cannot read the login: {e}");
+        None
+    })
 }
 
 async fn handle(g: Gateway, headers: HeaderMap, mut socket: WebSocket) {
     let Some(first) = first_text(&mut socket).await else { return };
-    let Ok(In::Hello { nick }) = serde_json::from_str::<In>(&first) else {
+    let Ok(In::Hello) = serde_json::from_str::<In>(&first) else {
         let _ = send(&mut socket, &Out::Error { error: "say hello first" }).await;
         return;
     };
-    let (name, account) = match identify(&g, &headers, nick.as_deref()).await {
-        Ok(who) => who,
-        Err(Refused(why)) => {
-            let _ = send(&mut socket, &Out::Error { error: why }).await;
-            return;
-        }
-    };
+    let me = identify(&g, &headers).await;
+    let account = me.as_ref().map(|a| a.id);
+    let name = me.map(|a| a.name);
 
     let id = g.next.fetch_add(1, Ordering::Relaxed);
     let sid = format!("{}:{id}", g.host);
@@ -1152,7 +1068,7 @@ async fn handle(g: Gateway, headers: HeaderMap, mut socket: WebSocket) {
                 match serde_json::from_str::<In>(&text) {
                     Ok(In::Watch { name: n }) => {
                         let n = n.trim().to_lowercase();
-                        if n == EVERYONE || valid_name(&n) || group_topic(&n).is_some() { g.watch(id, &n).await; }
+                        if valid_name(&n) || group_topic(&n).is_some() || board_topic(&n) { g.watch(id, &n).await; }
                     }
                     Ok(In::Unwatch { name: n }) => g.unwatch(id, &n.trim().to_lowercase()).await,
                     _ => {}
@@ -1247,6 +1163,15 @@ async fn recheck(g: Gateway) {
     }
 }
 
+fn board_topics(kind: &str, board: &str, slug: &str) -> Vec<String> {
+    let thread = format!("board:{board}:{slug}");
+    match kind {
+        "board_feed" => vec!["board:feed".to_owned()],
+        "board_post_removed" => vec!["board:feed".to_owned(), thread],
+        _ => vec![thread],
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1265,12 +1190,20 @@ mod tests {
     }
 
     #[test]
+    fn board_events_route_to_the_feed_and_the_thread() {
+        assert_eq!(board_topics("board_feed", "b", "t"), vec!["board:feed"]);
+        assert_eq!(board_topics("board_post_removed", "b", "t"), vec!["board:feed", "board:b:t"]);
+        assert_eq!(board_topics("board_post", "b", "t"), vec!["board:b:t"]);
+        assert_eq!(board_topics("board_thread_state", "b", "t"), vec!["board:b:t"]);
+    }
+
+    #[test]
     fn a_seat_gives_back_its_registry_entry_and_its_presence_when_dropped() {
         let registry = Registry::default();
         let (leaves, mut left) = mpsc::unbounded_channel();
         let (seat, _rx, _) = seated(&registry, &leaves, 1, Some("ann"));
         watch_raw(&registry, 1, "bob");
-        watch_raw(&registry, 1, EVERYONE);
+        watch_raw(&registry, 1, "board:feed");
         drop(seat);
         assert!(registry.is_empty());
         let s = registry.lock();
@@ -1349,12 +1282,12 @@ mod tests {
         let s = registry.lock();
         let e = s.by_id.get(&1).unwrap();
         for _ in 0..OUT_QUEUE {
-            e.put(Out::Ended { name: "ann".into() });
+            e.put(Out::Presence { name: "ann".into(), presence: Presence::Online });
         }
         let kicked = kick.notified();
         tokio::pin!(kicked);
         assert!(futures_poll(kicked.as_mut()).is_pending(), "a full queue is not yet a kick");
-        e.put(Out::Ended { name: "ann".into() });
+        e.put(Out::Presence { name: "ann".into(), presence: Presence::Online });
         assert!(futures_poll(kicked.as_mut()).is_ready(), "one past the queue is");
         drop(s);
         let mut queued = 0;
@@ -1369,31 +1302,12 @@ mod tests {
         f.poll(&mut std::task::Context::from_waker(waker))
     }
 
-    fn named(nick: Option<&str>) -> Result<Option<String>, &'static str> {
-        guest_name(nick, "dummy-").map_err(|Refused(why)| why)
-    }
-
-    #[test]
-    fn a_guest_nick_is_cleaned_the_chats_way() {
-        let long = "A".repeat(30);
-        assert_eq!(named(Some(&long)), Ok(Some("a".repeat(24))));
-        assert_eq!(named(Some(&long)), Ok(Some(clean_nick(&long).to_lowercase())));
-        let full = "AbCdEfGhIjKlMnOpQrStUv_-";
-        assert_eq!(full.chars().count(), 24);
-        assert_eq!(named(Some(full)), Ok(Some(full.to_lowercase())));
-        assert_eq!(named(Some("bad nick!")), Err("bad nick. 1 to 24 letters, digits, _ -"));
-        assert_eq!(named(Some("   ")), Ok(None));
-        assert_eq!(named(None), Ok(None));
-        assert_eq!(named(Some("Dummy-x")), Err("that nick belongs to the fake streams. pick another"));
-    }
-
     #[test]
     fn a_group_topic_is_not_a_name() {
         assert_eq!(group_topic("group:gaming-0042"), Some("gaming-0042"));
         assert_eq!(group_topic("group:"), None);
         assert_eq!(group_topic("group:Has Space"), None);
         assert_eq!(group_topic("gaming-0042"), None);
-        assert!(is_topic("*"));
         assert!(is_topic("group:gaming-0042"));
         assert!(!is_topic("billy"));
         assert!(!valid_name("group:gaming-0042"));

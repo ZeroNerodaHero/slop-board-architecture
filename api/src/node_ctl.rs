@@ -43,7 +43,6 @@ struct Config {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Heard {
     Knows(BTreeSet<String>),
-    Old,
     Down,
 }
 
@@ -71,7 +70,6 @@ pub(crate) fn due(wanted: &BTreeSet<String>, heard: &Heard, since: Option<Durati
     let stale = since.is_none_or(|d| d >= crate::fleet::REREGISTER_EVERY);
     match heard {
         Heard::Down => false,
-        Heard::Old => stale,
         Heard::Knows(k) => k != wanted || stale,
     }
 }
@@ -100,9 +98,8 @@ async fn hear(http: &reqwest::Client, cfg: &Config, name: &str) -> Heard {
         Ok((200, body)) => {
             let v: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
             let known = v.get("services").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect());
-            known.map(Heard::Knows).unwrap_or(Heard::Old)
+            known.map(Heard::Knows).unwrap_or(Heard::Down)
         }
-        Ok((404, _)) => Heard::Old,
         _ => Heard::Down,
     }
 }
@@ -199,7 +196,7 @@ pub(crate) fn in_project(c: &Value, project: &str) -> bool {
     c.pointer("/Labels/com.docker.compose.project").or_else(|| c.pointer("/Config/Labels/com.docker.compose.project")).and_then(Value::as_str) == Some(project)
 }
 
-pub(crate) const EXEC_SERVICES: [&str; 4] = ["api", "chat", "events", "home"];
+pub(crate) const EXEC_SERVICES: [&str; 3] = ["api", "chat", "events"];
 
 fn service(c: &Value) -> &str {
     c.pointer("/Labels/com.docker.compose.service").or_else(|| c.pointer("/Config/Labels/com.docker.compose.service")).and_then(Value::as_str).unwrap_or("")
@@ -329,7 +326,7 @@ async fn exec(
     }
     match allowed(&app, &id).await {
         Ok(c) if shell_ok(&c) => {}
-        Ok(_) => return refuse(StatusCode::FORBIDDEN, "a shell only opens in api, chat, events or home"),
+        Ok(_) => return refuse(StatusCode::FORBIDDEN, "a shell only opens in api, chat or events"),
         Err(r) => return r,
     }
     let create = json!({ "AttachStdin": true, "AttachStdout": true, "AttachStderr": true, "Tty": true, "Cmd": SHELL, "Env": ["TERM=xterm-256color"] });
@@ -437,7 +434,7 @@ fn config() -> anyhow::Result<Config> {
         docker: get("DOCKER_HOST").unwrap_or_else(|| "tcp://ctl-docker:2375".into()),
         secret,
         hub_ip,
-        project: get("COMPOSE_PROJECT").unwrap_or_else(|| "stream".into()),
+        project: get("COMPOSE_PROJECT").unwrap_or_else(|| "nodentity".into()),
         name: get("MACHINE_NAME").filter(|n| crate::fleet::node_name_ok(n)),
         fleet_url: get("FLEET_URL").unwrap_or_else(|| format!("http://{hub}:4400")).trim_end_matches('/').to_owned(),
         wanted: PathBuf::from(get("WANTED_FILE").unwrap_or_else(|| "/run/wanted/registration.json".into())),
@@ -465,7 +462,7 @@ mod tests {
 
     #[test]
     fn a_shell_only_opens_in_app_services_without_the_docker_socket() {
-        let app = |svc: &str| json!({ "Labels": { "com.docker.compose.project": "stream", "com.docker.compose.service": svc }, "Mounts": [] });
+        let app = |svc: &str| json!({ "Labels": { "com.docker.compose.project": "nodentity", "com.docker.compose.service": svc }, "Mounts": [] });
         for svc in EXEC_SERVICES {
             assert!(shell_ok(&app(svc)), "{svc}");
         }
@@ -490,17 +487,17 @@ mod tests {
     #[test]
     fn an_app_instance_has_a_shell_when_its_role_label_says_so() {
         let inst = |svc: &str, role: Option<&str>| {
-            let mut labels = json!({ "com.docker.compose.project": "stream", "com.docker.compose.service": svc });
+            let mut labels = json!({ "com.docker.compose.project": "nodentity", "com.docker.compose.service": svc });
             if let Some(r) = role {
                 labels["slop.role"] = json!(r);
             }
             json!({ "Labels": labels, "Mounts": [] })
         };
-        for (svc, role) in [("api-2", "api"), ("chat-8", "chat"), ("events-3", "events"), ("home-2", "home")] {
+        for (svc, role) in [("api-2", "api"), ("chat-8", "chat"), ("events-3", "events")] {
             assert!(shell_ok(&inst(svc, Some(role))), "{svc}");
         }
         assert!(shell_ok(&json!({ "Config": { "Labels": { "com.docker.compose.service": "api-2", "slop.role": "api" } } })), "labels from an inspect");
-        for (svc, role) in [("api-2", None), ("api-2", Some("chat")), ("api-9", Some("api")), ("api-1", Some("api")), ("api-+2", Some("api")), ("api-02", Some("api")), ("agent-2", Some("agent")), ("relay-2", Some("relay")), ("node-ctl", Some("api")), ("ctl-docker-2", Some("ctl-docker"))] {
+        for (svc, role) in [("api-2", None), ("api-2", Some("chat")), ("api-9", Some("api")), ("api-1", Some("api")), ("api-+2", Some("api")), ("api-02", Some("api")), ("agent-2", Some("agent")), ("node-ctl", Some("api")), ("ctl-docker-2", Some("ctl-docker"))] {
             assert!(!shell_ok(&inst(svc, role)), "{svc} {role:?}");
         }
         let mut holder = inst("api-2", Some("api"));
@@ -510,9 +507,9 @@ mod tests {
 
     #[test]
     fn the_wanted_registration_is_sent_as_written_and_nothing_else() {
-        let (s, body) = wanted_body(r#"{"services":["api","relay","agent"],"replicas":{"api":3},"extra":"x"}"#).unwrap();
-        assert_eq!(s, ["agent", "api", "relay"].map(String::from).into());
-        assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), json!({ "services": ["agent", "api", "relay"], "replicas": { "api": 3 } }));
+        let (s, body) = wanted_body(r#"{"services":["api","events","agent"],"replicas":{"api":3},"extra":"x"}"#).unwrap();
+        assert_eq!(s, ["agent", "api", "events"].map(String::from).into());
+        assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), json!({ "services": ["agent", "api", "events"], "replicas": { "api": 3 } }));
         let (_, plain) = wanted_body(r#"{"services":[]}"#).unwrap();
         assert_eq!(serde_json::from_slice::<Value>(&plain).unwrap(), json!({ "services": [] }), "an old file has no replicas, and none are made up");
         assert!(wanted_body(r#"{"services":["API"]}"#).is_none());
@@ -523,7 +520,7 @@ mod tests {
 
     #[test]
     fn it_registers_again_when_fleet_forgot_or_a_minute_passed() {
-        let want: BTreeSet<String> = ["api", "relay"].map(String::from).into();
+        let want: BTreeSet<String> = ["api", "events"].map(String::from).into();
         let minute = crate::fleet::REREGISTER_EVERY;
         let soon = Some(Duration::from_secs(10));
         assert!(due(&want, &Heard::Knows(BTreeSet::new()), soon), "fleet restarted and lost it: right away");
@@ -531,14 +528,12 @@ mod tests {
         assert!(!due(&want, &Heard::Knows(want.clone()), soon));
         assert!(due(&want, &Heard::Knows(want.clone()), Some(minute)));
         assert!(due(&want, &Heard::Knows(want.clone()), None), "the first time after node-ctl starts");
-        assert!(!due(&want, &Heard::Old, soon), "an older fleet without /node/hello gets it every minute");
-        assert!(due(&want, &Heard::Old, Some(minute)));
         assert!(!due(&want, &Heard::Down, None), "nothing is sent while fleet can't be reached");
     }
 
     #[test]
     fn only_plain_ids() {
-        assert!(valid_id("stream-api-1"));
+        assert!(valid_id("nodentity-api-1"));
         assert!(valid_id("0123abcdef"));
         assert!(!valid_id(""));
         assert!(!valid_id("../create"));
@@ -549,14 +544,14 @@ mod tests {
 
     #[test]
     fn only_this_stacks_containers() {
-        let mine = json!({ "Id": "abc", "Names": ["/api"], "Labels": { "com.docker.compose.project": "stream", "com.docker.compose.service": "api" }, "State": "running", "Status": "Up 2 hours", "Image": "stream-api" });
+        let mine = json!({ "Id": "abc", "Names": ["/api"], "Labels": { "com.docker.compose.project": "nodentity", "com.docker.compose.service": "api" }, "State": "running", "Status": "Up 2 hours", "Image": "nodentity-api" });
         let other = json!({ "Id": "def", "Names": ["/x"], "Labels": { "com.docker.compose.project": "other" } });
-        let inspect = json!({ "Config": { "Labels": { "com.docker.compose.project": "stream" } } });
-        assert!(in_project(&mine, "stream"));
-        assert!(!in_project(&other, "stream"));
-        assert!(!in_project(&json!({}), "stream"));
-        assert!(in_project(&inspect, "stream"));
-        assert_eq!(summary(&mine), json!({ "id": "abc", "name": "api", "service": "api", "image": "stream-api", "state": "running", "status": "Up 2 hours", "shell": true }));
+        let inspect = json!({ "Config": { "Labels": { "com.docker.compose.project": "nodentity" } } });
+        assert!(in_project(&mine, "nodentity"));
+        assert!(!in_project(&other, "nodentity"));
+        assert!(!in_project(&json!({}), "nodentity"));
+        assert!(in_project(&inspect, "nodentity"));
+        assert_eq!(summary(&mine), json!({ "id": "abc", "name": "api", "service": "api", "image": "nodentity-api", "state": "running", "status": "Up 2 hours", "shell": true }));
     }
 
     #[test]

@@ -1,14 +1,5 @@
 import { RiEmotionLine, RiMoreFill, RiReplyLine } from '@remixicon/react';
-import {
-  type CSSProperties,
-  type HTMLAttributes,
-  type MouseEvent as ReactMouseEvent,
-  type PointerEvent as ReactPointerEvent,
-  type ReactNode,
-  useEffect,
-  useRef,
-  useState
-} from 'react';
+import { type CSSProperties, type HTMLAttributes, type PointerEvent as ReactPointerEvent, type ReactNode, useEffect, useState } from 'react';
 
 import type { ChatStyle } from '@/infra/atoms/settings-atoms';
 import { bubbleCorners, type Nook, nookOf } from '@/infra/bubble-run';
@@ -16,6 +7,7 @@ import { faceShown } from '@/infra/chat-face';
 import { unfence } from '@/infra/code-text';
 import { copyText } from '@/infra/copy-text';
 import { plainEmotes } from '@/infra/emotes';
+import { ACTIONS_HIDDEN, ACTIONS_SHOWN, useLongPress } from '@/shared-components/ChatLineParts';
 import { Face } from '@/shared-components/Face';
 import { MediaFlush } from '@/shared-components/media-context';
 import { MenuButton, type MenuItem } from '@/shared-components/MenuButton';
@@ -103,74 +95,6 @@ export interface ChatLineShapeProps extends Place {
   bare?: boolean;
   firstInList?: boolean;
   last?: boolean;
-}
-
-const ACTIONS_HIDDEN =
-  'pointer-events-none opacity-0 transition-opacity duration-150 focus-within:pointer-events-auto focus-within:opacity-100 group-hover/line:pointer-events-auto group-hover/line:opacity-100 [@media(hover:hover)]:[:has([data-mention]:hover)_&]:!pointer-events-none [@media(hover:hover)]:[:has([data-mention]:hover)_&]:!opacity-0';
-const ACTIONS_SHOWN = 'pointer-events-auto opacity-100';
-const LONG_PRESS_MS = 450;
-const PRESS_SLOP_PX = 10;
-const GHOST_CLICK_MS = 600;
-
-let closeOpenBar: (() => void) | null = null;
-
-function useLongPress() {
-  const [open, setOpen] = useState(false);
-  const line = useRef<HTMLParagraphElement | null>(null);
-  const press = useRef<{ timer: ReturnType<typeof setTimeout>; x: number; y: number } | null>(null);
-  const opened = useRef(0);
-  const cancel = () => {
-    if (press.current) clearTimeout(press.current.timer);
-    press.current = null;
-  };
-  useEffect(() => {
-    if (!open) return;
-    const outside = (e: PointerEvent) => {
-      const at = e.target;
-      if (at instanceof Element && (line.current?.contains(at) || at.closest('[data-line-menu]'))) return;
-      setOpen(false);
-    };
-    document.addEventListener('pointerdown', outside, true);
-    return () => document.removeEventListener('pointerdown', outside, true);
-  }, [open]);
-  useEffect(() => cancel, []);
-  return {
-    open,
-    ref: line,
-    handlers: {
-      onPointerDown: (e: ReactPointerEvent<HTMLParagraphElement>) => {
-        if (e.pointerType !== 'touch') return;
-        cancel();
-        const { clientX: x, clientY: y } = e;
-        press.current = {
-          x,
-          y,
-          timer: setTimeout(() => {
-            press.current = null;
-            opened.current = Date.now();
-            closeOpenBar?.();
-            closeOpenBar = () => setOpen(false);
-            setOpen(true);
-          }, LONG_PRESS_MS)
-        };
-      },
-      onPointerMove: (e: ReactPointerEvent<HTMLParagraphElement>) => {
-        const p = press.current;
-        if (p && Math.hypot(e.clientX - p.x, e.clientY - p.y) > PRESS_SLOP_PX) cancel();
-      },
-      onPointerUp: cancel,
-      onClickCapture: (e: ReactMouseEvent<HTMLParagraphElement>) => {
-        if (Date.now() - opened.current > GHOST_CLICK_MS) return;
-        opened.current = 0;
-        e.preventDefault();
-        e.stopPropagation();
-      },
-      onPointerCancel: cancel,
-      onContextMenu: (e: ReactMouseEvent<HTMLParagraphElement>) => {
-        if (open || press.current) e.preventDefault();
-      }
-    }
-  };
 }
 
 function underMention(bar: Element, x: number, y: number) {
@@ -287,7 +211,21 @@ export function LineActions({
       }
     });
   if (onDelete) items.push({ key: 'delete', label: 'delete', confirm: 'sure?', danger: true, onPick: onDelete });
-  items.push(...menu);
+  items.push(
+    ...menu.map((item) =>
+      item.flash
+        ? {
+            ...item,
+            onPick: () => {
+              void Promise.resolve(item.onPick()).then(
+                () => setNote(item.flash ?? null),
+                () => undefined
+              );
+            }
+          }
+        : item
+    )
+  );
   return (
     <>
       {onReact ? (
@@ -317,12 +255,14 @@ export interface Quoted {
   images: number;
   video?: boolean;
   audio?: boolean;
+  file?: boolean;
   gone?: boolean;
 }
 
-export function quoteWords(q: Pick<Quoted, 'text' | 'images' | 'video' | 'audio'>): string {
+export function quoteWords(q: Pick<Quoted, 'text' | 'images' | 'video' | 'audio' | 'file'>): string {
   if (q.text) return plainEmotes(q.text).replace(/\s+/g, ' ');
   if (q.video && q.images === 0) return 'a video';
+  if (q.file && q.images === 0) return 'a file';
   if (q.audio && q.images === 0) return 'a voice message';
   if (q.images > 1) return `${q.images} pictures`;
   if (q.images === 1) return 'a picture';

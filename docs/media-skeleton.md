@@ -14,7 +14,7 @@ Videos and link cards were mostly fine already (the api stores a video's size, a
 
 ### sizes are stored
 
-- migration `0057-chat-image-sizes.sql` adds nullable `width` and `height` to `chat_images` (`ADD COLUMN IF NOT EXISTS`, nothing dropped or rewritten). `api/schema.sql` is the frozen baseline (see `api/migrations/README.md`), so it is not edited.
+- `chat_images` has nullable `width` and `height` (`api/migrations/0001-baseline.sql`).
 - `chat_images::store_checked` reads the size of the webp it stores (`pictures::dimensions`) and writes it with the row. That covers chat pictures and video posters. `POST /api/chat-images` also answers `{ id, width, height }`.
 - old rows backfill themselves: the first time `GET /api/chat-images/:id` serves a row with no size it reads the size from the bytes it is already sending and writes it in the background. Until then the frontend uses a fallback box (below).
 

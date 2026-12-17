@@ -28,42 +28,44 @@ pub(crate) const SLOW_DOWN: &str = "too many uploads, slow down";
 pub(crate) const UNCHECKED: &str = "this picture was never checked, send it again";
 pub(crate) const TOO_BIG_TO_CHECK: &str = "picture too big to check. 20 mb at most";
 pub(crate) const HIDDEN: &str = "hidden";
+const TEXT_REJECTED: &str = "text rejected by moderation";
+const TEXT_CHECKS_DOWN: &str = "text checks are down, try again later";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum UploadKind {
     Avatar,
-    Offline,
-    Thumb,
-    Asset,
     AboutFile,
     GroupIcon,
     GroupBanner,
     Emote,
-    ModelThumb,
     ChatImage,
     VideoPoster,
     ShieldImage,
     ShieldPoster,
     ShieldPreview,
+    BoardImage,
+    BoardVideo,
+    BoardPdf,
+    BoardText,
 }
 
 impl UploadKind {
     pub(crate) fn word(self) -> &'static str {
         match self {
             UploadKind::Avatar => "avatar",
-            UploadKind::Offline => "offline",
-            UploadKind::Thumb => "thumb",
-            UploadKind::Asset => "asset",
             UploadKind::AboutFile => "about_file",
             UploadKind::GroupIcon => "group_icon",
             UploadKind::GroupBanner => "group_banner",
             UploadKind::Emote => "emote",
-            UploadKind::ModelThumb => "model_thumb",
             UploadKind::ChatImage => "chat_image",
             UploadKind::VideoPoster => "video_poster",
             UploadKind::ShieldImage => "shield_image",
             UploadKind::ShieldPoster => "shield_video",
             UploadKind::ShieldPreview => "shield_preview",
+            UploadKind::BoardImage => "board_image",
+            UploadKind::BoardVideo => "board_video",
+            UploadKind::BoardPdf => "board_pdf",
+            UploadKind::BoardText => "board_text",
         }
     }
 
@@ -84,28 +86,26 @@ const CHAT: Policy = Policy { block_sexual: false, block_graphic: false };
 pub(crate) const fn policy(kind: UploadKind) -> Policy {
     match kind {
         UploadKind::Avatar
-        | UploadKind::Offline
-        | UploadKind::Thumb
-        | UploadKind::Asset
         | UploadKind::AboutFile
         | UploadKind::GroupIcon
         | UploadKind::GroupBanner
         | UploadKind::Emote
-        | UploadKind::ModelThumb => PUBLIC,
+        | UploadKind::BoardImage
+        | UploadKind::BoardVideo
+        | UploadKind::BoardPdf
+        | UploadKind::BoardText => PUBLIC,
         UploadKind::ChatImage | UploadKind::VideoPoster | UploadKind::ShieldImage | UploadKind::ShieldPoster | UploadKind::ShieldPreview => CHAT,
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PlaceKind {
-    Stream,
     Group { adult: bool },
     Dm,
 }
 
 pub(crate) const fn place_policy(place: PlaceKind) -> Policy {
     match place {
-        PlaceKind::Stream => PUBLIC,
         PlaceKind::Group { adult } => Policy { block_sexual: !adult, block_graphic: false },
         PlaceKind::Dm => CHAT,
     }
@@ -286,16 +286,24 @@ pub(crate) async fn ask(mime: &str, bytes: &[u8]) -> Result<Flags, Down> {
     if bytes.len() > MAX_ASK_BYTES {
         return Err(Down::TooBig(bytes.len()));
     }
+    send(json!([{ "type": "image_url", "image_url": { "url": format!("data:{mime};base64,{}", base64(bytes)) } }])).await
+}
+
+pub(crate) async fn ask_text(text: &str) -> Result<Flags, Down> {
+    if text.len() > MAX_ASK_BYTES {
+        return Err(Down::TooBig(text.len()));
+    }
+    send(json!([{ "type": "text", "text": text }])).await
+}
+
+async fn send(input: Value) -> Result<Flags, Down> {
     let key = std::env::var("OPENAI_API_KEY").ok().filter(|k| !k.trim().is_empty()).ok_or(Down::NoKey)?;
     let client = client().ok_or(Down::NoClient)?;
     let _turn = match tokio::time::timeout(QUEUE_WAIT, ASKS.acquire()).await {
         Ok(Ok(turn)) => turn,
         _ => return Err(Down::Busy),
     };
-    let body = json!({
-        "model": MODEL,
-        "input": [{ "type": "image_url", "image_url": { "url": format!("data:{mime};base64,{}", base64(bytes)) } }],
-    });
+    let body = json!({ "model": MODEL, "input": input });
     let res = client.post(ENDPOINT).bearer_auth(key.trim()).json(&body).send().await.map_err(|e| Down::Unreachable(e.without_url().to_string()))?;
     let status = res.status().as_u16();
     let text = res.text().await.map_err(|e| Down::Unreachable(e.without_url().to_string()))?;
@@ -445,27 +453,28 @@ async fn judge(s: &AppState, up: Upload<'_>, bytes: &[u8], frames: Option<Vec<Ve
     }
 }
 
-pub(crate) async fn check_offline(kind: UploadKind, mime: &str, bytes: &[u8]) -> Result<(), String> {
+pub(crate) async fn check_text(s: &AppState, up: Upload<'_>, text: &str) -> Result<Passed, ApiError> {
     if !enabled() {
-        return Ok(());
+        return Ok(Passed::default());
     }
-    let sha = crate::media::sha256_hex(bytes);
-    let answer = if is_animated(bytes) {
-        let owned = bytes.to_vec();
-        match tokio::task::spawn_blocking(move || crate::pictures::sample_animation(&owned)).await {
-            Ok(Ok(frames)) => ask_frames(&frames).await,
-            Ok(Err(why)) => return Err(format!("{} {sha}: {why}", kind.word())),
-            Err(e) => return Err(format!("{} {sha}: {IMAGE_CHECKS_DOWN} ({e})", kind.word())),
+    let sha = up.sha.unwrap_or_default();
+    limit(s, &up).await?;
+    let from = format!("{sha} from {}", up.ip.unwrap_or("?"));
+    let answer = ask_text(text).await;
+    let flags = match &answer {
+        Ok(f) => f,
+        Err(why) => {
+            log::warn!("moderation down for {} {from}: {}", up.kind.word(), down_words(why));
+            return Err(ApiError::new(StatusCode::SERVICE_UNAVAILABLE, TEXT_CHECKS_DOWN));
         }
-    } else {
-        ask(mime, bytes).await
     };
-    match (decide(policy(kind), &answer), answer) {
-        (Decision::Accept { .. }, _) => Ok(()),
-        (Decision::Reject { because }, _) => Err(format!("{} {sha}: {REJECTED} ({})", kind.word(), because.join(", "))),
-        (Decision::Unavailable, Err(why)) => Err(format!("{} {sha}: {IMAGE_CHECKS_DOWN} ({})", kind.word(), down_words(&why))),
-        (Decision::Unavailable, Ok(_)) => Err(format!("{} {sha}: {IMAGE_CHECKS_DOWN}", kind.word())),
+    if let Decision::Reject { because } = decide(policy(up.kind), &answer) {
+        log::warn!("moderation rejected {} {from} ({}): {}", up.kind.word(), because.join(", "), flags.categories);
+        record(&s.db, &up, sha, text.len(), flags, "rejected").await;
+        return Err(ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, TEXT_REJECTED));
     }
+    let row = record(&s.db, &up, sha, text.len(), flags, "accepted").await;
+    Ok(Passed { nsfw: flags.sexual, graphic: flags.graphic, checked: true, row })
 }
 
 fn down_words(why: &Down) -> String {
@@ -484,7 +493,7 @@ async fn record(db: &PgPool, up: &Upload<'_>, sha: &str, len: usize, flags: &Fla
     let key = if status == "accepted" { up.key } else { None };
     match sqlx::query_scalar(
         "INSERT INTO uploads (key, kind, uploader_id, uploader_name, uploader_ip, sha256, bytes, mime, nsfw, graphic, categories, scores, status)
-         VALUES ($1, $2, $3, (SELECT name FROM streamers WHERE id = $3), $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id",
+         VALUES ($1, $2, $3, (SELECT name FROM users WHERE id = $3), $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id",
     )
     .bind(key)
     .bind(up.kind.word())
@@ -671,7 +680,7 @@ mod tests {
     #[test]
     fn violence_alone_is_accepted_and_logged() {
         assert_eq!(decided(UploadKind::Emote, with("violence")), Decision::Accept { nsfw: false, graphic: false, logged: vec!["violence"] });
-        assert_eq!(decided(UploadKind::Thumb, with("self-harm/intent")), Decision::Accept { nsfw: false, graphic: false, logged: vec!["self-harm"] });
+        assert_eq!(decided(UploadKind::GroupIcon, with("self-harm/intent")), Decision::Accept { nsfw: false, graphic: false, logged: vec!["self-harm"] });
     }
 
     #[test]
@@ -714,7 +723,7 @@ mod tests {
     #[test]
     fn every_public_kind_blocks_both() {
         use UploadKind::*;
-        for kind in [Avatar, Offline, Thumb, Asset, AboutFile, GroupIcon, GroupBanner, Emote, ModelThumb] {
+        for kind in [Avatar, AboutFile, GroupIcon, GroupBanner, Emote, BoardImage, BoardVideo, BoardPdf, BoardText] {
             assert_eq!(policy(kind), Policy { block_sexual: true, block_graphic: true }, "{kind:?}");
         }
     }
@@ -791,15 +800,6 @@ mod tests {
             assert_eq!(refusal_at(place, false, true, false), None, "{place:?}");
             assert_eq!(decided_at(place, with("violence/graphic")), Decision::Accept { nsfw: false, graphic: true, logged: vec!["violence/graphic"] }, "{place:?}");
         }
-    }
-
-    #[test]
-    fn a_stream_takes_neither_flag_nor_an_unchecked_picture() {
-        assert_eq!(place_policy(PlaceKind::Stream), PUBLIC);
-        assert_eq!(refusal_at(PlaceKind::Stream, true, false, false), Some(REJECTED));
-        assert_eq!(refusal_at(PlaceKind::Stream, false, true, false), Some(REJECTED));
-        assert_eq!(refusal_at(PlaceKind::Stream, false, false, true), Some(UNCHECKED));
-        assert_eq!(refusal_at(PlaceKind::Stream, false, false, false), None);
     }
 
     #[test]
@@ -977,7 +977,7 @@ mod tests {
     #[test]
     fn one_flagged_frame_flags_the_whole_upload() {
         let merged = combine(vec![frame(clean()), frame(with("sexual")), frame(clean())]);
-        assert_eq!(decide(policy(UploadKind::Asset), &merged), Decision::Reject { because: vec!["sexual"] });
+        assert_eq!(decide(policy(UploadKind::BoardImage), &merged), Decision::Reject { because: vec!["sexual"] });
         assert_eq!(decide(policy(UploadKind::ChatImage), &merged), Decision::Accept { nsfw: true, graphic: false, logged: vec!["sexual"] });
         let graphic = combine(vec![frame(with("violence/graphic")), frame(clean())]);
         assert_eq!(decide(policy(UploadKind::AboutFile), &graphic), Decision::Reject { because: vec!["violence/graphic"] });

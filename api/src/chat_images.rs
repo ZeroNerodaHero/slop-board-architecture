@@ -49,13 +49,13 @@ async fn upload(State(s): State<AppState>, Me(me): Me, RawQuery(query): RawQuery
         }
         Err(_) => return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad body")),
     };
-    let stored = processed(&s, &me, body).await?;
+    let stored = processed(&s, &me.id.to_string(), body).await?;
     let id = store(&s, &me, UploadKind::ChatImage, pictures::WEBP, &stored.bytes, crate::ratelimit::forwarded_ip(&headers).as_deref(), kind).await?;
     let size = pictures::dimensions(&stored.bytes);
     Ok(Json(json!({ "id": id, "width": size.map(|(w, _)| w), "height": size.map(|(_, h)| h) })))
 }
 
-pub(crate) async fn processed(s: &AppState, me: &crate::auth::Account, body: Bytes) -> Result<pictures::Stored, ApiError> {
+pub(crate) async fn processed(s: &AppState, rate_key: &str, body: Bytes) -> Result<pictures::Stored, ApiError> {
     if body.is_empty() {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "empty picture"));
     }
@@ -64,7 +64,19 @@ pub(crate) async fn processed(s: &AppState, me: &crate::auth::Account, body: Byt
     }
     let animated = moderate::is_animated(&body);
     too_big(animated, body.len())?;
-    crate::auth::limit(s, &format!("rl:chatimg:{}", me.id), RATE_WINDOW_SECS, RATE_PER_WINDOW, "slow down").await?;
+    crate::auth::limit(s, &format!("rl:chatimg:{rate_key}"), RATE_WINDOW_SECS, RATE_PER_WINDOW, "slow down").await?;
+    prepare(body).await
+}
+
+pub(crate) async fn prepare(body: Bytes) -> Result<pictures::Stored, ApiError> {
+    if body.is_empty() {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "empty picture"));
+    }
+    if pictures::format_of(&body).is_none() {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, if pictures::is_heic(&body) { pictures::HEIC } else { "not a picture" }));
+    }
+    let animated = moderate::is_animated(&body);
+    too_big(animated, body.len())?;
     let stored = match tokio::task::spawn_blocking(move || if animated { pictures::to_webp(&body, FIT).map(Ok) } else { still_webp(&body) }).await {
         Ok(Ok(Ok(stored))) => stored,
         Ok(Ok(Err(()))) => return Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, STILL_STORED_TOO_BIG)),
@@ -244,9 +256,9 @@ pub(crate) async fn remove(s: &AppState, me: &crate::auth::Account, id: Uuid, mi
         log::warn!("{}: take down chat picture {id}: {e}", me.name);
         return Err(ApiError::new(StatusCode::BAD_GATEWAY, "could not delete the picture"));
     }
-    media::remember_removed(&s.db, Kind::Image, id, me.id).await?;
+    media::remember_removed(&s.db, Kind::Image, id, Some(me.id)).await?;
     sqlx::query("DELETE FROM chat_images WHERE id = $1").bind(id).execute(&s.db).await?;
-    if posted.as_deref() == Some("stream") {
+    if posted.as_deref() == Some("public") {
         media::purge(Kind::Image, id);
     }
     Ok(())

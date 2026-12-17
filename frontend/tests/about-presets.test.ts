@@ -65,7 +65,7 @@ test('presets are always three slots', () => {
   assert.equal(four[0], null);
   assert.equal(four[1]?.cols, 8);
   assert.equal(four[2], null);
-  assert.equal(slotsOf({ slots: [{ cols: 99, blocks: [] }] })[0]?.cols, 10);
+  assert.equal(slotsOf({ slots: [{ cols: 99, blocks: [] }] })[0]?.cols, 16);
   assert.deepEqual([0, 1, 2].map(presetWord), ['preset 1', 'preset 2', 'preset 3']);
 });
 
@@ -92,7 +92,6 @@ test('loading a preset copies it and undo brings the old blocks back', () => {
     ['p1', 'p2']
   );
   assert.notEqual(loaded.blocks[0], slot.blocks[0]);
-  assert.notEqual(loaded.blocks[0]?.items, slot.blocks[0]?.items);
   e.undo();
   assert.equal(e.now(), before);
   e.redo();
@@ -224,8 +223,7 @@ test('a preset thumbnail is inert and plays nothing', () => {
   assert.doesNotMatch(parts.slice(parts.indexOf('class ThumbCatch')), /<Tooltip|tabIndex|onClick|autoPlay/);
   const view = src('shared-components/about/BlockView.tsx');
   assert.match(view, /if \(still\)\s*return \(\s*<div className=\{cn\('flex w-full items-center justify-center[^']*', className\)\}>\s*<PlayGlyph size=\{40\} \/>/);
-  assert.match(view, /\{!still && \(\s*<audio/);
-  assert.match(view, /<Clip b=\{b\} name=\{name\} edit=\{edit\} ink=\{ink\} still=\{still\} \/>/);
+  assert.match(view, /<Picture b=\{b\} name=\{name\} edit=\{edit\} still=\{still\} \/>/);
 });
 
 test('the replace preset confirm shows the slot preview with cancel and replace', () => {

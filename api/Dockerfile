@@ -5,15 +5,14 @@ ENV CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS} \
 WORKDIR /src
 
 COPY Cargo.toml Cargo.lock ./
-COPY video/Cargo.toml video/Cargo.toml
+COPY voice/Cargo.toml voice/Cargo.toml
 COPY api/Cargo.toml api/Cargo.toml
 
-RUN mkdir -p video/src api/src \
- && echo 'fn main() {}' > video/src/main.rs \
+RUN mkdir -p voice/src api/src \
+ && echo 'fn main() {}' > voice/src/main.rs \
  && echo 'fn main() {}' > api/src/main.rs \
  && cargo build --release --locked -p api
 
-COPY api/schema.sql api/schema.sql
 COPY api/migrations api/migrations
 COPY api/src api/src
 RUN touch api/src/main.rs \
@@ -21,7 +20,7 @@ RUN touch api/src/main.rs \
 
 FROM debian:bookworm-slim
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ffmpeg \
+ && apt-get install -y --no-install-recommends ffmpeg poppler-utils \
  && rm -rf /var/lib/apt/lists/*
 RUN useradd -r -u 10001 -s /usr/sbin/nologin app && mkdir /data && chown app:app /data
 COPY --from=build /src/target/release/api /usr/local/bin/api

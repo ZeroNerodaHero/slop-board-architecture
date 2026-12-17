@@ -1,0 +1,53 @@
+import { useLayoutEffect, useState, type RefObject } from 'react'
+
+import { boardColor, useBoards, useEveryBoardThreads } from '@/app/board/data'
+import { type BulletinLayout, classifiedThreads, composeBulletin } from '@/app/home/bulletin-service'
+import { useFeedPosts } from '@/app/home/feed-hold'
+import { useIsMobile } from '@/infra/mobile'
+
+export function useBulletinWindow(ref: RefObject<HTMLDivElement | null>, phone: boolean): { width: number; height: number } {
+  const [box, setBox] = useState({ width: 0, height: 0 })
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const measure = () => {
+      const width = Math.round(el.clientWidth)
+      let height = 0
+      if (!phone) {
+        const grid = el.firstElementChild instanceof HTMLElement ? el.firstElementChild : null
+        const chrome = grid ? getComputedStyle(grid) : null
+        const pad = chrome ? parseFloat(chrome.paddingTop) + parseFloat(chrome.paddingBottom) + parseFloat(chrome.borderTopWidth) + parseFloat(chrome.borderBottomWidth) : 0
+        height = Math.max(0, Math.round(el.clientHeight - pad))
+      }
+      setBox((was) => (was.width === width && was.height === height ? was : { width, height }))
+    }
+    measure()
+    const watch = new ResizeObserver(measure)
+    watch.observe(el)
+    const section = el.closest('section')
+    if (section) watch.observe(section)
+    const column = section?.parentElement
+    if (column) watch.observe(column)
+    window.addEventListener('resize', measure)
+    return () => {
+      watch.disconnect()
+      window.removeEventListener('resize', measure)
+    }
+  }, [ref, phone])
+  return box
+}
+
+export function useBulletinLayout(ref: RefObject<HTMLDivElement | null>): { layout: BulletinLayout | null; box: { width: number; height: number } } {
+  const phone = useIsMobile()
+  const [seed] = useState(() => Math.floor(Math.random() * 2 ** 32) >>> 0)
+  const box = useBulletinWindow(ref, phone)
+  const boards = useBoards().data?.boards
+  const threads = useEveryBoardThreads(boards ?? [])
+  const feed = useFeedPosts()
+  const pool = classifiedThreads(
+    threads.lists.map(({ board, cards }) => ({ color: boardColor(board.hue), cards })),
+    feed
+  )
+  const layout = box.width > 0 && boards ? composeBulletin({ width: box.width, height: box.height, seed, phone }, pool) : null
+  return { layout, box }
+}

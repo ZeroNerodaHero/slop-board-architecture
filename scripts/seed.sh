@@ -1,18 +1,15 @@
 #!/usr/bin/env bash
-# seed.sh: a few accounts that look like people, so there is somebody to find, to watch and,
-# once docs/follows.md is built, to follow. for a box you are styling or testing on.
+# seed.sh: a few accounts that look like people, so there is somebody to find and
+# follow. for a box you are styling or testing on.
 #
 #   ./scripts/seed.sh                     five of them
 #   ./scripts/seed.sh 12                  twelve
 #   ./scripts/seed.sh 3 --pictures DIR    cut the pictures from DIR instead of random-media/random-pfps
-#   ./scripts/seed.sh --dummies           no accounts: a bio, a face and a thumbnail for every fake stream (dummy-*) instead,
-#                                 with the dummy box's password (DUMMY_PASSWORD in .env), so they look like
-#                                 people on home and in search. the dummy must have run once (it makes the rows)
 #
 # each one gets a two-word name (quiet-otter, neon-heron), an account with a random password,
-# a bio put together from random pieces, a profile picture and one home-card thumbnail. the two pictures are two random files
+# a bio put together from random pieces, and a profile picture, a random file
 # from random-media/random-pfps (jpg, png, gif or webp, any size): ffmpeg, in docker, cuts the
-# 256x256 and 640x360 jpegs the pages would have made. names and passwords are appended to
+# 256x256 jpeg the page would have made. names and passwords are appended to
 # .seeded-users (gitignored), one per line, so you can log in as any of them.
 #
 # the account comes from `api passwd <name>`, the path ./scripts/deploy.sh passwd uses: no signup
@@ -28,7 +25,7 @@ warn() { printf '\nWARN: %s\n' "$*" >&2; }
 die()  { printf '\nERROR: %s\n' "$*" >&2; exit 1; }
 have() { command -v "$1" >/dev/null 2>&1; }
 
-COUNT=5; PICS="random-media/random-pfps"; DUMMIES=0
+COUNT=5; PICS="random-media/random-pfps"
 want_pics=0
 for a in "$@"; do
   if [ "$want_pics" = 1 ]; then PICS="$a"; want_pics=0; continue; fi
@@ -36,7 +33,6 @@ for a in "$@"; do
     -h|--help) awk 'NR == 1 { next } !/^#/ { exit } { sub(/^# ?/, ""); print }' "$0"; exit 0 ;;
     --pictures) want_pics=1 ;;
     --pictures=*) PICS="${a#--pictures=}" ;;
-    --dummies) DUMMIES=1 ;;
     *) if [[ "$a" =~ ^[0-9]+$ ]] && [ "$a" -ge 1 ] && [ "$a" -le 200 ]; then COUNT="$a"; else die "don't know what '$a' is. a count (1 to 200), or --pictures DIR. see ./scripts/seed.sh --help"; fi ;;
   esac
 done
@@ -62,17 +58,17 @@ FFMPEG_IMAGE="mwader/static-ffmpeg:7.1"
 ADJ=(quiet neon rusty velvet sleepy brave cosmic dusty gentle hollow lunar misty nimble polar rapid solar tidal witty amber crisp)
 NOUN=(otter heron fox lynx moth owl pike raven seal tern wren yak bison crane dingo egret finch gecko ibis koala)
 OPENERS=(
-  "streams whenever the coffee kicks in."
+  "posts whenever the coffee kicks in."
   "night owl."
   "learning in public."
-  "cozy streams from a very small apartment."
-  "weekend streamer, weekday human."
+  "cozy threads from a very small apartment."
+  "weekend poster, weekday human."
   "mostly here for the chat, honestly."
   "art, sometimes."
   "speedrunning my own todo list."
   "no schedule, no plan."
   "trying every hobby once so you don't have to."
-  "late starts, long streams."
+  "late starts, long threads."
   "building a thing. it is almost done. it has been almost done for a year."
   "retro games and bad takes."
   "a desk, a lamp, a microphone."
@@ -81,12 +77,12 @@ MIDDLES=(
   "mostly building things, sometimes breaking them."
   "bad jokes, decent music."
   "ask me anything, i probably don't know either."
-  "the cat shows up around hour two."
+  "the cat shows up in every thread."
   "it is not going well."
   "talking, always."
   "lo-fi and long silences."
   "expect tangents."
-  "i read every line of chat, eventually."
+  "i read every reply, eventually."
   "half of this is me looking for a file."
   "the plant in the corner is doing better than the project."
   "we take breaks seriously here."
@@ -94,8 +90,7 @@ MIDDLES=(
 CLOSERS=(
   "be nice."
   "say hi."
-  "no face cam, ever."
-  "the mic is fine, i promise."
+  "no selfies, ever."
   "come hang out."
   "" "" "" ""
 )
@@ -124,46 +119,12 @@ cut_picture() {
 
 status() { curl -sk -o /dev/null -w '%{http_code}' --max-time 15 "$@"; }
 
-urlencode() {
-  local s="$1" out="" c i
-  for (( i = 0; i < ${#s}; i++ )); do
-    c="${s:i:1}"
-    case "$c" in [a-zA-Z0-9.~_-]) out+="$c" ;; *) out+="$(printf '%%%02X' "'$c")" ;; esac
-  done
-  printf '%s' "$out"
-}
 
 clear_login_limit() {
   docker compose exec -T redis sh -c "for p in 'rl:login:*' 'rl:route:*'; do redis-cli --scan --pattern \"\$p\" | xargs -r redis-cli del; done" >/dev/null 2>&1 || true
 }
 
 docker image inspect "$FFMPEG_IMAGE" >/dev/null 2>&1 || { note "getting $FFMPEG_IMAGE once"; docker pull -q "$FFMPEG_IMAGE" >/dev/null || die "could not pull $FFMPEG_IMAGE"; }
-
-if [ "$DUMMIES" = 1 ]; then
-  dpw="$(sed -n 's/^[[:space:]]*DUMMY_PASSWORD=//p' .env 2>/dev/null | tail -n 1 | sed 's/[[:space:]]#.*$//' | tr -d "\"' \t\r")"
-  [ -n "$dpw" ] || die "no DUMMY_PASSWORD in .env: the fake streams' names are written with it"
-  names="$(curl -sk --max-time 10 "$BASE/api/search?q=dummy-" | grep -o '"name":"dummy-[^"]*"' | cut -d'"' -f4)"
-  [ -n "$names" ] || die "no dummy-* rows yet. set DUMMY_STREAMS in .env and ./scripts/deploy.sh dummy first"
-  say "faces for the fake streams at $BASE, pictures from $PICS"
-  pq="$(urlencode "$dpw")"
-  for name in $names; do
-    a="${FILES[$(rand ${#FILES[@]})]}"; b="${FILES[$(rand ${#FILES[@]})]}"
-    [ ${#FILES[@]} -gt 1 ] && while [ "$b" = "$a" ]; do b="${FILES[$(rand ${#FILES[@]})]}"; done
-    code="$(status -X PUT "$BASE/api/streamers/$name?password=$pq" -H 'content-type: application/json' -d "{\"bio\":$(json_string "$(random_bio)")}")"
-    [ "$code" = 200 ] || warn "$name: bio got $code"
-    if cut_picture "$a" 256:256 "$TMP/avatar.jpg"; then
-      code="$(status -X PUT "$BASE/api/streamers/$name/avatar?password=$pq" -H 'content-type: image/jpeg' --data-binary "@$TMP/avatar.jpg")"
-      [ "$code" = 200 ] || warn "$name: picture got $code"
-    fi
-    if cut_picture "$b" 640:360 "$TMP/thumb.jpg"; then
-      code="$(status -X PUT "$BASE/api/streamers/$name/thumbs?password=$pq" -H 'content-type: image/jpeg' --data-binary "@$TMP/thumb.jpg")"
-      [ "$code" = 200 ] || [ "$code" = 409 ] || warn "$name: thumbnail got $code"
-    fi
-    note "$name  ($(basename "$a") / $(basename "$b"))"
-  done
-  say "done. the fake streams have faces"
-  exit 0
-fi
 
 say "seeding $COUNT account(s) at $BASE, pictures from $PICS (${#FILES[@]} file(s))"
 
@@ -172,7 +133,7 @@ while [ "$made" -lt "$COUNT" ]; do
   tries=$((tries + 1)); [ "$tries" -le $((COUNT * 6)) ] || die "ran out of free names after $tries tries. made $made"
   name="${ADJ[$(rand ${#ADJ[@]})]}-${NOUN[$(rand ${#NOUN[@]})]}"
   [ "$tries" -gt 40 ] && name="$name$(rand 100)"
-  if curl -sk --max-time 10 "$BASE/api/streamers/$name" | grep -q '"verified":true'; then continue; fi
+  if curl -sk --max-time 10 "$BASE/api/users/$name" | grep -q '"verified":true'; then continue; fi
 
   out="$(docker compose exec -T -e RUST_LOG=warn api api passwd "$name" 2>&1)" || { note "skip $name: ${out##*$'\n'}"; continue; }
   pw="$(printf '%s\n' "$out" | sed -n 's/.*new password is[[:space:]]*//p' | head -n 1 | tr -d '[:space:]')"
@@ -184,28 +145,21 @@ while [ "$made" -lt "$COUNT" ]; do
   [ "$code" = 200 ] || { warn "$name: login got $code"; continue; }
 
   bio="$(random_bio)"
-  code="$(status -b "$JAR" -X PUT "$BASE/api/streamers/$name" -H 'content-type: application/json' -d "{\"bio\":$(json_string "$bio")}")"
+  code="$(status -b "$JAR" -X PUT "$BASE/api/users/$name" -H 'content-type: application/json' -d "{\"bio\":$(json_string "$bio")}")"
   [ "$code" = 200 ] || warn "$name: bio got $code"
 
-  a="${FILES[$(rand ${#FILES[@]})]}"; b="${FILES[$(rand ${#FILES[@]})]}"
-  [ ${#FILES[@]} -gt 1 ] && while [ "$b" = "$a" ]; do b="${FILES[$(rand ${#FILES[@]})]}"; done
+  a="${FILES[$(rand ${#FILES[@]})]}"
   if cut_picture "$a" 256:256 "$TMP/avatar.jpg"; then
-    code="$(status -b "$JAR" -X PUT "$BASE/api/streamers/$name/avatar" -H 'content-type: image/jpeg' --data-binary "@$TMP/avatar.jpg")"
+    code="$(status -b "$JAR" -X PUT "$BASE/api/users/$name/avatar" -H 'content-type: image/jpeg' --data-binary "@$TMP/avatar.jpg")"
     [ "$code" = 200 ] || warn "$name: picture got $code"
   else
     warn "$name: could not cut a picture from $(basename "$a")"
   fi
-  if cut_picture "$b" 640:360 "$TMP/thumb.jpg"; then
-    code="$(status -b "$JAR" -X PUT "$BASE/api/streamers/$name/thumbs" -H 'content-type: image/jpeg' --data-binary "@$TMP/thumb.jpg")"
-    [ "$code" = 200 ] || warn "$name: thumbnail got $code"
-  else
-    warn "$name: could not cut a thumbnail from $(basename "$b")"
-  fi
 
   printf '%s %s\n' "$name" "$pw" >> .seeded-users
   made=$((made + 1))
-  note "$name  ($(basename "$a") / $(basename "$b"))   $BASE/watch/$name"
+  note "$name  ($(basename "$a"))   $BASE/profile/$name"
 done
 
 say "done: $made account(s). names and passwords are in .seeded-users"
-note "log in as one at $BASE/login, or look at them: ./scripts/manage.sh --db  (the streamers table)"
+note "log in as one at $BASE/login, or look at them: ./scripts/manage.sh --db  (the users table)"

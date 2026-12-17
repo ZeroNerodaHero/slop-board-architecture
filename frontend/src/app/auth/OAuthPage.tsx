@@ -1,5 +1,5 @@
 import { useAtomValue } from 'jotai';
-import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
+import { type FormEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { RiCheckLine, RiCloseLine, RiTimeLine } from '@remixicon/react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 
@@ -84,7 +84,7 @@ export function OAuthPage() {
   useEffect(() => {
     if (done === null && linked === null) return;
     void reloadMe().then(() => {
-      identityChanged('login');
+      identityChanged();
       goBack();
     });
   }, [done, linked, goBack]);
@@ -125,7 +125,30 @@ export function OAuthPage() {
   );
 }
 
-const SCREEN = 'fixed inset-0 z-[60] flex flex-col overflow-y-auto bg-background text-textPrimary';
+function Screen({ id, label, onClose, children }: { id: string; label: string; onClose: () => void; children: ReactNode }) {
+  const ref = useRef<HTMLDialogElement | null>(null);
+  useLayoutEffect(() => {
+    const dialog = ref.current;
+    if (!dialog || dialog.open) return;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
+  return (
+    <dialog
+      ref={ref}
+      id={id}
+      aria-label={label}
+      onCancel={(e) => {
+        e.preventDefault();
+        onClose();
+      }}
+      className="m-0 hidden h-[100dvh] max-h-none w-screen max-w-none flex-col overflow-y-auto border-0 bg-background p-0 text-textPrimary open:flex"
+    >
+      {children}
+    </dialog>
+  );
+}
+
 const FACE = 'h-[148px] w-[148px] text-5xl max-md:h-[120px] max-md:w-[120px]';
 const COOLDOWN = '30 day cooldown on name changes';
 
@@ -145,10 +168,10 @@ function CloseScreen({ onClose }: { onClose: () => void }) {
   );
 }
 
-function WatchUrl({ name }: { name: string }) {
+function ProfileUrl({ name }: { name: string }) {
   return (
     <p id="oauth-url" className="mt-6 max-w-full break-all text-center text-[28px] leading-tight max-md:text-[22px]">
-      <span className="text-textTertiary">{location.host}/watch/</span>
+      <span className="text-textTertiary">{location.host}/profile/</span>
       <span className="font-semibold text-primaryBlue">{name}</span>
     </p>
   );
@@ -206,7 +229,7 @@ function PickName() {
     try {
       await api.oauthSignup(wanted, token);
       await reloadMe();
-      identityChanged('login');
+      identityChanged();
       setClaimed(wanted);
     } catch (err) {
       if (err instanceof ApiError && err.status === 409 && /name taken/.test(err.message)) setTakenOnClaim(wanted);
@@ -219,7 +242,7 @@ function PickName() {
   if (claimed) return <Claimed name={claimed} onLook={goBack} />;
 
   return (
-    <section id="oauth-pick" aria-label="pick your name" className={SCREEN}>
+    <Screen id="oauth-pick" label="pick your name" onClose={goBack}>
       <CloseScreen onClose={goBack} />
       <form onSubmit={(e) => void submit(e)} className="m-auto flex w-full max-w-[452px] flex-col items-center px-4 pb-20 pt-2">
         <GeneratedAvatar name={wanted} className={FACE} />
@@ -228,7 +251,7 @@ function PickName() {
             second account
           </span>
         )}
-        <WatchUrl name={wanted} />
+        <ProfileUrl name={wanted} />
         <div className="mt-8 flex w-full items-center gap-2 text-sm">
           <label htmlFor="oauth-name" className="font-semibold text-textSecondary">
             name
@@ -255,7 +278,7 @@ function PickName() {
               setName(typedName(e.target.value));
               setStatus('');
             }}
-            placeholder="one lowercase word"
+            placeholder="username"
             autoComplete="username"
             autoCapitalize="off"
             spellCheck={false}
@@ -302,28 +325,25 @@ function PickName() {
         </div>
         <Status id="oauth-status" text={status} />
       </form>
-    </section>
+    </Screen>
   );
 }
 
 function Claimed({ name, onLook }: { name: string; onLook: () => void }) {
   return (
-    <section id="oauth-done" aria-label={name} className={SCREEN}>
+    <Screen id="oauth-done" label={name} onClose={onLook}>
       <div className="m-auto flex w-full max-w-[452px] flex-col items-center px-4 py-10">
         <GeneratedAvatar name={name} className={FACE} />
         <p className="mt-6 max-w-full break-all text-center text-[28px] font-semibold leading-tight text-primaryBlue max-md:text-[24px]">{name}</p>
         <p className="mt-2 max-w-full break-all text-center text-sm text-textTertiary">
-          {location.host}/watch/{name}
+          {location.host}/profile/{name}
         </p>
-        <div className="mt-6 grid w-full grid-cols-2 gap-3">
+        <div className="mt-6 grid w-full grid-cols-1 gap-3">
           <Button id="oauth-look" variant="secondary" className={BUTTON} onClick={onLook}>
             look around
           </Button>
-          <Link id="oauth-go-live" to="/live" replace className={buttonClassName('primary', BUTTON)}>
-            go live
-          </Link>
         </div>
       </div>
-    </section>
+    </Screen>
   );
 }

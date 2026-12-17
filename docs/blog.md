@@ -9,7 +9,7 @@ browser ─ Cloudflare (blog CNAME, proxied) ─ edge caddy ─ wg ─ data node
 ```
 
 - `frontend/Caddyfile.edge`: `https://blog.nodentity.xyz` → `{$BLOG_UPSTREAM:10.66.7.2:4701}`.
-- `blog/docker-compose.yml`: `blog-web` listens on `BLOG_BIND` (tunnel address); `blog-api` has no published port, on `stream_default` with `database` and `s3`.
+- `blog/docker-compose.yml`: `blog-web` listens on `BLOG_BIND` (tunnel address); `blog-api` has no published port, on `nodentity_default` with `database` and `s3`.
 - Routes: `/` post index, `/<slug>` post (SPA), `/feed.xml` RSS, `/api/posts`, `/media/*`.
 
 ## admin

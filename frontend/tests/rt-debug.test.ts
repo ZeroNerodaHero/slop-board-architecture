@@ -22,10 +22,10 @@ function busy(r: ReturnType<typeof rig>, a: FakePort) {
 
 test('no tab has debug: nothing is tapped', async () => {
   const r = rig();
-  const a = r.tab('cat');
+  const a = r.tab();
   const b = r.tab();
   busy(r, a);
-  a.send({ kind: 'identify', nick: 'cat' });
+  a.send({ kind: 'identify' });
   await Promise.resolve();
   await Promise.resolve();
   assert.deepEqual(taps(a), []);
@@ -34,11 +34,11 @@ test('no tab has debug: nothing is tapped', async () => {
 
 test('one tab with debug gets every frame both ways, the other tab gets none', async () => {
   const r = rig();
-  const a = r.tab('cat');
+  const a = r.tab();
   const b = r.tab();
   a.send({ kind: 'debug', on: true });
   const s = busy(r, a);
-  a.send({ kind: 'identify', nick: 'cat' });
+  a.send({ kind: 'identify' });
   await Promise.resolve();
   await Promise.resolve();
   assert.ok(s.sent.some((f) => f.type === 'auth'));
@@ -103,7 +103,7 @@ test('a dead tab stops getting taps', () => {
 });
 
 test('a log entry hides ticket and token', () => {
-  const auth = makeEntry('/rt', 'out', { type: 'auth', ticket: 'secret-ticket', nick: 'cat' });
+  const auth = makeEntry('/rt', 'out', { type: 'auth', ticket: 'secret-ticket' });
   assert.equal(auth.type, 'auth');
   assert.ok(!auth.text.includes('secret-ticket'));
   assert.equal(JSON.parse(auth.text).ticket, '…');

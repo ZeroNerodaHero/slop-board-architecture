@@ -30,8 +30,7 @@ function ago(iso: string, now: number): string {
   return `${Math.floor(secs / 86400)}d`;
 }
 
-function up(secs: number | null | undefined): string {
-  if (secs === null || secs === undefined) return '—';
+function up(secs: number): string {
   const d = Math.floor(secs / 86400);
   const h = Math.floor((secs % 86400) / 3600);
   const m = Math.floor((secs % 3600) / 60);
@@ -78,24 +77,16 @@ function HealthCard({ health, error }: { health: Health | undefined; error: unkn
       <Flag on={health.postgres} label="postgres" />
       <Flag on={health.redis} label="redis" />
       <Flag on={health.debug_db} label="debug db" />
-      <Flag on={health.video} label="video" />
       {typeof health.s3 === 'boolean' && (
         <span title={health.s3_endpoint ? `${health.s3_endpoint} · ${health.s3_bucket ?? ''}` : undefined}>
           <Flag on={health.s3} label="s3" />
         </span>
       )}
-      <span className="text-textSecondary">
-        live <span className="font-semibold text-textPrimary">{health.live ?? '—'}</span>
-      </span>
       <span id="admin-emotes" className="text-textSecondary">
         emotes <span className="font-semibold text-textPrimary">{health.emotes ?? '—'}</span>
       </span>
       <span className="text-textSecondary" title="since the api process started. it going backwards means a restart">
         api up {up(health.up_secs)}
-      </span>
-      <span className="text-textSecondary" title="since the video process started">
-        video up {up(health.video_up_secs)}
-        {health.video_build && health.video_build !== health.build && <span className="ml-1 font-mono">({health.video_build})</span>}
       </span>
       {health.errors_dropped > 0 && (
         <span className="text-decrease" title="reports over the rate limit in the current 10 minute window. a page in a loop, or a flood">
@@ -132,7 +123,6 @@ function Row({ e, now }: { e: ClientError; now: number }) {
         <div className="mt-2 space-y-2 pl-[84px] text-sm">
           <p className="text-textTertiary">
             {when.toLocaleString()} · {e.ip ?? '?'} · build {e.build ?? '?'}
-            {e.stream && <> · stream {e.stream}</>}
             {e.phase && <> · phase {e.phase}</>}
           </p>
           {extra && (
@@ -181,7 +171,7 @@ function SiteJannies() {
     <section id="admin-jannies" className="mt-6">
       <h2 className="mb-1 text-xl font-semibold">site jannies</h2>
       <p className="mb-3 text-sm text-textSecondary">
-        can delete lines, time out and ban in every stream&apos;s chat. not the streamer, not admins, not each other. chat only.
+        can moderate any group chat
       </p>
       <form onSubmit={add} className="mb-2 flex max-w-[420px] gap-2">
         <input

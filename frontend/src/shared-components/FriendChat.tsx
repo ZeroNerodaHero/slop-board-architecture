@@ -132,7 +132,6 @@ import { SealedRaw } from '@/shared-components/shield/SealedRaw';
 import { ShieldAsk, ShieldToggle } from '@/shared-components/shield/ShieldToggle';
 import { cantGrab } from '@/infra/modal-guard';
 
-
 const GRIP = 'touch-none select-none [-webkit-touch-callout:none]';
 const MIN_W = 300;
 const MIN_H = 260;
@@ -229,7 +228,7 @@ function Tab({ dm, selected, reachable, side, onKey }: TabProps) {
         {...prefetch}
         onClick={() => {
           if (selected) {
-            profile.show(dm, dm.presence === 'streaming');
+            profile.show(dm);
             return;
           }
           selectDm(dm.name);
@@ -414,20 +413,21 @@ function Picker({ dms, list = false }: { dms: Dm[]; list?: boolean }) {
           <ul aria-label="friends" className="grid grid-cols-[repeat(auto-fill,minmax(72px,1fr))] gap-2">
             {friends.map((f) => (
               <li key={f.name}>
-                <button
-                  id={`friend-chat-pick-${f.name}`}
-                  type="button"
-                  aria-label={`chat with ${f.name}`}
-                  title={f.bio || f.name}
-                  onClick={() => openDm({ id: '', name: f.name, avatar: f.avatar, verified: f.verified, bio: f.bio, presence: f.presence })}
-                  className={cn(SQUARE, 'flex w-full flex-col items-center gap-1.5 rounded-card p-2', open.has(f.name) ? SQUARE_ON : SQUARE_OFF)}
-                >
-                  <span className="relative block">
-                    <Face name={f.name} version={f.avatar} />
-                    <PresenceSquare status={f.presence} className={RING} />
-                  </span>
-                  <span className="w-full truncate text-center text-xs">{f.name}</span>
-                </button>
+                <Tooltip content={f.bio || f.name}>
+                  <button
+                    id={`friend-chat-pick-${f.name}`}
+                    type="button"
+                    aria-label={`chat with ${f.name}`}
+                    onClick={() => openDm({ id: '', name: f.name, avatar: f.avatar, verified: f.verified, bio: f.bio, presence: f.presence })}
+                    className={cn(SQUARE, 'flex w-full flex-col items-center gap-1.5 rounded-card p-2', open.has(f.name) ? SQUARE_ON : SQUARE_OFF)}
+                  >
+                    <span className="relative block">
+                      <Face name={f.name} version={f.avatar} />
+                      <PresenceSquare status={f.presence} className={RING} />
+                    </span>
+                    <span className="w-full truncate text-center text-xs">{f.name}</span>
+                  </button>
+                </Tooltip>
               </li>
             ))}
           </ul>
@@ -1071,8 +1071,7 @@ export function FriendChat() {
     [name]
   );
 
-  const dropInto = useRef<(files: File[]) => void>(() => {});
-  const drop = useFileDrop(open && name && !recording && !noMedia ? (files) => dropInto.current(files) : null);
+  const drop = useFileDrop(open && name && !recording && !noMedia ? pickFiles : null);
 
   if (!open) return null;
 
@@ -1103,7 +1102,6 @@ export function FriendChat() {
     input.current?.focus();
     attachRef.current?.show('image');
   }
-  dropInto.current = pickFiles;
 
   function sendVoice(clip: RecordedClip) {
     if (!name) return;
@@ -1335,7 +1333,6 @@ export function FriendChat() {
                 <ProfileLink
                   id="friend-chat-profile"
                   person={dm}
-                  live={dm.presence === 'streaming'}
                   className={cn(
                     'min-w-0 rounded-control border border-transparent outline-none hover:border-primaryStroke focus-visible:border-primaryBlue',
                     mobile ? 'flex items-center gap-2.5 py-1 pr-1' : '-mx-2 -my-0.5 inline-flex max-w-[calc(100%+1rem)] items-center px-2 py-0.5'
@@ -1652,6 +1649,7 @@ export function FriendChat() {
                     placeholder={slot.placeholder}
                     disabled={slot.disabled}
                     aria-describedby={slot['aria-describedby']}
+                    aria-invalid={slot['aria-invalid']}
                     data-shake={slot['data-shake']}
                     aria-label={`message ${name}`}
                     maxLength={MAX_CHARS + 50}

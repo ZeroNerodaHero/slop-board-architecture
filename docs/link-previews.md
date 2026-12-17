@@ -1,6 +1,6 @@
 # link previews
 
-A chat line (a stream's chat, a group channel, a DM) whose text has an `http(s)` link gets a preview card under it: the site's name, the page's title (a link to the page), up to four lines of its description, and its picture. Only the first link of a line counts. A link the chat already plays inline (`ChatEmbeds`: youtube, vimeo, twitch, streamable, dailymotion, tiktok, a `.mp4`/`.webm`/`.mov` file) gets no card.
+A chat line (a group channel, a DM) whose text has an `http(s)` link gets a preview card under it: the site's name, the page's title (a link to the page), up to four lines of its description, and its picture. Only the first link of a line counts. A link the chat already plays inline (`ChatEmbeds`: youtube, vimeo, twitch, streamable, dailymotion, tiktok, a `.mp4`/`.webm`/`.mov` file) gets no card.
 
 ## how a card is made
 
@@ -11,7 +11,7 @@ A chat line (a stream's chat, a group channel, a DM) whose text has an `http(s)`
    A wikipedia article (`https://<lang>.wikipedia.org/wiki/<Title>`, or the `<lang>.m.` host; not `Special:`, `Talk:`, `File:` and the other namespaces, not `/w/index.php`) is read from the Wikimedia REST summary instead (`wiki::summary_url`: `https://<lang>.wikipedia.org/api/rest_v1/page/summary/<Title>`, through the same guard, caps and user agent): the title (`displaytitle` stripped of tags, else `title`), the lead `extract` as the description, `thumbnail.source` (else `originalimage.source`) as the picture, and `Wikipedia` as the site. If that fails the page itself is read as for any other link.
 5. The picture (`og:image`, else `og:image:url`/`og:image:secure_url`, else `twitter:image`): fetched through the same guard (png, jpeg, webp or gif, 4 MB at most, refused past that), decoded with size limits, shrunk to 864 px on its long side, re-encoded as a still jpeg (or a lossless webp when it is see-through) of 256 KB at most, and stored with `chat_images::store`: the chat picture path, so it is the same s3 key scheme, the same `chat_images` row and the same moderation (`moderate::check`, counted on the sayer). A picture flagged nsfw or graphic, or unchecked while checks are on, is discarded and the card goes without one. It is marked posted to the line's place, so it is seen by exactly who sees the line (`/api/chat-images/<id>`). It is cached per place: `unfurl:img:<place>:<sha256 of the picture url>`.
 6. The card is stored and sent live:
-   - a room line: a row in `chat_embeds (room, line_id, embed, hidden)` (migration `0023-link-embeds`), then an entry `emb=<id>, e=<json>` on the room's `chatr:<room>` stream, which the chat reader turns into an `embed` frame (`{ type: "embed", id, embed }`, with `channel` on a group socket and `topic` on rt).
+   - a room line: a row in `chat_embeds (channel, line_id, embed, hidden)`, then an entry `emb=<id>, e=<json>` on the room's `chatr:<room>` stream, which the chat reader turns into an `embed` frame (`{ type: "embed", id, embed }`, with `channel` on a group socket and `topic` on rt).
    - a DM: `dms.embed`, then a `dm_embed` fact to both (`{ type: "dm_embed", id, from, to, embed }`).
    The newest lines live in the redis stream and `chat_lines` is written only with `CHAT_PERSIST`, so a room line's card sits beside it in its own table, as reactions do (`chat_reactions`); every place that hands out lines with reactions hands out their cards too (`unfurl::with_embeds`: pages, history, search, the fill after a reconnect, pins).
 
@@ -19,7 +19,6 @@ All text in a card is plain text: entities decoded, tags stripped, control and i
 
 ## hiding a card
 
-- `POST /api/streams/{name}/chat/{id}/embed/hide`: the line's sayer, or a stream moderator who outranks them (the line delete's rule).
 - `POST /api/groups/{group}/channels/{channel}/messages/{id}/embed/hide`: whoever may delete the line (`group_mod::removable`).
 - `POST /api/dm/{name}/embed/hide` with `{ id }`: only the line's sender.
 
@@ -39,9 +38,9 @@ A hidden card is kept as `hidden` (a room line) or `embed_hidden` (a DM), so a l
 
 ## the card in the app
 
-`LinkEmbed` (`shared-components/LinkEmbed.tsx`) sits under the line's pictures, video, voice message and players in every chat: a stream's chat and a group's (`ChatPanel`'s `ChatRow`), a DM (`FriendChat`'s `DmRow`, the phone's too) and a group's pins list (no hide button there). Its text is text nodes only. The title is an `ExternalLink`, so the leave-site word covers it. The picture is lazy and sits in a box with the stored width and height as its aspect ratio (320 px tall at most), so nothing moves when it loads; a picture that fails is dropped and the card stays. The card is 27rem wide at most and the whole width on a phone; in a bubble it loses its own border and fill and takes the bubble's width. A `color` is a 2px left edge. A card with neither title nor description, a link the chat plays inline, or the `show embeds` setting off draws nothing.
+`LinkEmbed` (`shared-components/LinkEmbed.tsx`) sits under the line's pictures, video, voice message and players in every chat: a group's (`ChatPanel`'s `ChatRow`), a DM (`FriendChat`'s `DmRow`, the phone's too) and a group's pins list (no hide button there). Its text is text nodes only. The title is an `ExternalLink`, so the leave-site word covers it. The picture is lazy and sits in a box with the stored width and height as its aspect ratio (320 px tall at most), so nothing moves when it loads; a picture that fails is dropped and the card stays. The card is 27rem wide at most and the whole width on a phone; in a bubble it loses its own border and fill and takes the bubble's width. A `color` is a 2px left edge. A card with neither title nor description, a link the chat plays inline, or the `show embeds` setting off draws nothing.
 
-The `×` (a boxed button, tooltip `hide embed`) shows for the line's sayer and for whoever may remove the line: `ChatPanel`'s `embedMod` (the watch page and the streamer's own chat module pass it for a moderator; a group passes it when `lineModItems` has `delete`). It hides at once and puts the card back with the api's words if the api says no.
+The `×` (a boxed button, tooltip `hide embed`) shows for the line's sayer and for whoever may remove the line: `ChatPanel`'s `embedMod` (a group passes it when `lineModItems` has `delete`). It hides at once and puts the card back with the api's words if the api says no.
 
 `infra/link-embed.ts` reads a card off the wire (`linkEmbedOf`, through `fromWire` and the DM `lineOf`) and finds a line's first link (`firstLink`); `tests/link-embed.test.ts` covers both.
 

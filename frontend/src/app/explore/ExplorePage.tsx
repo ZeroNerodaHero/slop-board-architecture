@@ -6,12 +6,10 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 
 import { createAs, privateOwned, shownSections } from '@/app/explore/empty-states';
 import { EmptyBand } from '@/app/explore/EmptyBand';
-import { featuredGroup, GROUP_SORTS, type GroupSort, liveCount, liveInGroups, liveOf, sortGroups } from '@/app/home/arrange';
-import { Card, hoverOf, HoverPreviews, LiveBadge, PILL, StreamPicture, useCardHover, useRanked, watchPath } from '@/app/home/live-cards';
-import { api, groupBanner, groupMatches, groupWords, type LiveStream, mayMakeGroup, messageOf, type SearchHit, type Server } from '@/infra/api';
+import { featuredGroup, GROUP_SORTS, type GroupSort, sortGroups } from '@/app/home/arrange';
+import { api, groupBanner, groupMatches, groupWords, mayMakeGroup, messageOf, type SearchHit, type Server } from '@/infra/api';
 import { meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
 import { joinErrorAtom, joinGroup } from '@/infra/atoms/groups-atoms';
-import { enterHome, homeErrorAtom, homeStreamsAtom, leaveHome } from '@/infra/atoms/home-atoms';
 import { Button, buttonClassName } from '@/shared-components/Button';
 import { Carousel } from '@/shared-components/Carousel';
 import { GroupMark } from '@/shared-components/GroupMark';
@@ -35,9 +33,9 @@ const SUB_COUNT = 'font-normal text-textTertiary';
 const SORT_ICON: Record<GroupSort, RemixiconComponentType> = { members: RiGroupLine, recent: RiSortDesc, oldest: RiSortAsc };
 const SORT_BUTTON = 'h-8 w-8 shrink-0 p-0 text-textSecondary hover:text-textPrimary max-md:h-10 max-md:w-10';
 const GROUP_ROW = '[&>li]:w-[168px] max-md:[&>li]:w-[136px]';
-const LIVE_ROW = '[&>li]:w-[300px] max-md:[&>li]:w-[260px]';
+const PILL =
+  'relative flex items-center gap-1.5 rounded-control border border-white/10 bg-black/70 px-2 py-0.5 text-sm font-semibold text-white backdrop-blur-sm';
 const SQUARES_GUESS = 6;
-const FEATURED_STREAMS = 3;
 const FEATURED_CHANNELS = 3;
 const FEATURED_CHANNELS_PHONE = 2;
 
@@ -45,10 +43,6 @@ export function ExplorePage() {
   useTabTitle('groups');
   const query = useQuery({ queryKey: ['explore'], queryFn: api.explore });
   const me = useAtomValue(meAtom);
-  const streams = useAtomValue(homeStreamsAtom);
-  const streamsError = useAtomValue(homeErrorAtom);
-  const live = useRanked(streamsError ? undefined : (streams ?? undefined)) ?? [];
-  const cardHover = useCardHover();
   const [text, setText] = useState('');
   const [making, setMaking] = useState<string | null>(null);
   const [q, setQ] = useState('');
@@ -57,11 +51,6 @@ export function ExplorePage() {
   const joinError = useAtomValue(joinErrorAtom);
   const setJoinError = useSetAtom(joinErrorAtom);
 
-  useEffect(() => {
-    enterHome();
-    return leaveHome;
-  }, []);
-
   useEffect(() => () => setJoinError(''), [setJoinError]);
 
   useEffect(() => {
@@ -69,13 +58,15 @@ export function ExplorePage() {
     return () => window.clearTimeout(t);
   }, [text]);
 
+  const [searched, setSearched] = useState(q);
+  if (searched !== q) {
+    setSearched(q);
+    setPeople(q ? null : []);
+  }
+
   useEffect(() => {
-    if (!q) {
-      setPeople([]);
-      return;
-    }
+    if (!q) return;
     let gone = false;
-    setPeople(null);
     api
       .search(q)
       .then((hits) => {
@@ -98,12 +89,10 @@ export function ExplorePage() {
     (query.data?.discover ?? []).filter((server) => server.public !== false && groupMatches(server, q)),
     sort
   );
-  const inGroups = liveInGroups(shownGroups, live).filter(({ group }) => groupMatches(group, q));
   const canMake = !!me && !!query.data && mayMakeGroup(query.data);
   const owned = query.data ? query.data.yours.filter((server) => server.owner === true).length : 0;
   const cap = query.data?.groups_per_owner ?? 1;
-  const namesKey = live.map((stream) => stream.name).join(',');
-  const shown = shownSections({ q, people: people === null ? null : people.length, yours: yours.length, discover: listed.length, live: inGroups.length });
+  const shown = shownSections({ q, people: people === null ? null : people.length, yours: yours.length, discover: listed.length });
   const create = createAs(me, canMake);
   const location = useLocation();
   const navigate = useNavigate();
@@ -139,9 +128,8 @@ export function ExplorePage() {
 
   return (
     <PageFrame wide section="offline" titleId="groups-title" title="groups">
-      <HoverPreviews names={namesKey} playing="" />
       {!query.data && !query.error && <Bone className="mb-4 h-[300px] w-full rounded-card max-md:h-[280px]" />}
-      {featured && !q && <FeaturedGroup group={featured} streams={liveOf(featured, live)} />}
+      {featured && !q && <FeaturedGroup group={featured} />}
       <TextNotice id="groups-join-error" text={joinError} onClose={() => setJoinError('')} />
       <div className="mb-8 flex flex-wrap items-center gap-2">
         <SearchInput
@@ -267,26 +255,6 @@ export function ExplorePage() {
               )}
             </section>
           )}
-          {shown.live && (
-            <section id="live-groups" aria-label="live now in groups">
-              <Carousel
-                id="live-groups-row"
-                label="live now in groups"
-                title={
-                  <>
-                    live now in groups<span className={SUB_COUNT}>{inGroups.length}</span>
-                  </>
-                }
-                trackClassName={LIVE_ROW}
-              >
-                {inGroups.map(({ stream, group }) => (
-                  <li key={stream.name} data-group={group.name}>
-                    <Card stream={stream} featured={false} idPrefix="group-live-" corner={<GroupChip group={group} />} {...hoverOf(cardHover, stream.name)} />
-                  </li>
-                ))}
-              </Carousel>
-            </section>
-          )}
           {shown.discover && (
             <Section
               id="public"
@@ -312,14 +280,12 @@ export function ExplorePage() {
   );
 }
 
-function FeaturedGroup({ group, streams }: { group: Server; streams: LiveStream[] }) {
+function FeaturedGroup({ group }: { group: Server }) {
   const me = useAtomValue(meAtom);
   const navigate = useNavigate();
   const [busy, setBusy] = useState(false);
   const words = groupWords(group);
   const banner = groupBanner(group.name, group.banner, 'wide');
-  const live = liveCount(group);
-  const shown = streams.slice(0, FEATURED_STREAMS);
   const channels = group.channels.slice(0, FEATURED_CHANNELS);
   const more = group.channels.length - FEATURED_CHANNELS;
   const morePhone = group.channels.length - FEATURED_CHANNELS_PHONE;
@@ -341,7 +307,7 @@ function FeaturedGroup({ group, streams }: { group: Server; streams: LiveStream[
       id="featured-group"
       data-group={group.name}
       aria-labelledby="featured-group-title"
-      className={`group/featured relative isolate mb-4 grid overflow-hidden rounded-card border border-primaryStroke bg-clip-padding bubble:border-transparent md:min-h-[300px] has-[>a:focus-visible]:outline has-[>a:focus-visible]:outline-2 has-[>a:focus-visible]:outline-offset-2 has-[>a:focus-visible]:outline-primaryBlue ${shown.length > 0 ? 'md:grid-cols-[minmax(0,1fr)_minmax(0,520px)]' : ''}`}
+      className="group/featured relative isolate mb-4 grid overflow-hidden rounded-card border border-primaryStroke bg-clip-padding bubble:border-transparent md:min-h-[300px] has-[>a:focus-visible]:outline has-[>a:focus-visible]:outline-2 has-[>a:focus-visible]:outline-offset-2 has-[>a:focus-visible]:outline-primaryBlue"
       style={{ backgroundColor: group.color }}
     >
       <span aria-hidden className="absolute inset-0">
@@ -372,11 +338,6 @@ function FeaturedGroup({ group, streams }: { group: Server; streams: LiveStream[
         featured group
       </span>
       <div className="pointer-events-none relative flex min-w-0 flex-col justify-end px-7 pb-6 pt-16 text-white max-md:min-h-[280px] max-md:px-5 max-md:pb-5">
-        {live > 0 && (
-          <LiveBadge className="absolute left-5 top-5">
-            <span id="featured-group-live">{live} live now</span>
-          </LiveBadge>
-        )}
         <GroupMark
           name={group.name}
           color={group.color}
@@ -390,7 +351,7 @@ function FeaturedGroup({ group, streams }: { group: Server; streams: LiveStream[
           {words.tag && <span className="shrink-0 text-[22px] font-normal text-white/60">#{words.tag}</span>}
         </h2>
         {group.about && <p className="mt-1.5 line-clamp-2 max-w-xl text-[15px] text-white/80 [overflow-wrap:anywhere]">{group.about}</p>}
-        <div className={cn('mt-3 flex flex-wrap gap-2', !group.mine && 'max-md:pr-[84px]', shown.length === 0 && 'md:pr-36')}>
+        <div className={cn('mt-3 flex flex-wrap gap-2', !group.mine && 'max-md:pr-[84px]', 'md:pr-36')}>
           <span className={cn(PILL, 'tabular-nums')}>
             {compactCount(group.members)} {group.members === 1 ? 'member' : 'members'}
           </span>
@@ -428,37 +389,7 @@ function FeaturedGroup({ group, streams }: { group: Server; streams: LiveStream[
           <RiArrowRightLine size={18} />
         </span>
       </div>
-      {shown.length > 0 && (
-        <div className="pointer-events-none relative grid grid-cols-2 content-center gap-2 p-4 pt-12 max-md:hidden">
-          {shown.map((stream) => (
-            <Link
-              key={stream.name}
-              id={`featured-live-${stream.name}`}
-              to={watchPath(stream.name)}
-              state={{ live: true }}
-              aria-label={`watch ${stream.name}`}
-              className="pointer-events-auto relative z-10 aspect-video overflow-hidden rounded-card border border-transparent bg-black outline-none transition-[border-color] duration-150 hover:border-primaryBlue focus-visible:border-primaryBlue"
-            >
-              <StreamPicture stream={stream} playing={false} />
-              <span className={cn(PILL, 'absolute bottom-1.5 left-1.5 max-w-[calc(100%-0.75rem)] px-1.5 text-xs')}>
-                <span className="truncate">{stream.name}</span>
-                {stream.viewers !== null && <span className="shrink-0 tabular-nums text-white/75">· {compactCount(stream.viewers)}</span>}
-              </span>
-            </Link>
-          ))}
-        </div>
-      )}
     </article>
-  );
-}
-
-function GroupChip({ group }: { group: Server }) {
-  const words = groupWords(group);
-  return (
-    <span className="absolute bottom-3 left-3 z-10 flex max-w-[55%] items-center gap-1.5 rounded-control border border-white/10 bg-black/70 py-0.5 pl-0.5 pr-2 text-xs font-semibold text-white backdrop-blur-sm">
-      <GroupMark name={group.name} color={group.color} icon={group.icon} className="h-5 w-5 rounded-avatar text-[10px]" />
-      <span className="truncate">{words.title}</span>
-    </span>
   );
 }
 

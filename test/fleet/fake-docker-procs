@@ -125,10 +125,10 @@ case " $* " in
     for n in api api-2 api-3 api-4 chat chat-2 chat-3; do
       [ -e "$P/$n.pid" ] || continue
       if alive "$n"; then state=running; else state=exited; fi
-      printf '{"Service":"%s","Name":"%s","State":"%s","Health":"","Image":"test/stream-api:%s"}\n' "$n" "$(cname "$n")" "$state" "$(cat "$P/$n.build")"
+      printf '{"Service":"%s","Name":"%s","State":"%s","Health":"","Image":"test/nodentity-api:%s"}\n' "$n" "$(cname "$n")" "$state" "$(cat "$P/$n.build")"
     done
     exit 0 ;;
-  *" compose "*" config --services "*) printf '%s\n' api chat events home relay agent agent-docker node-ctl ctl-docker; exit 0 ;;
+  *" compose "*" config --services "*) printf '%s\n' api chat events agent agent-docker node-ctl ctl-docker; exit 0 ;;
   *" compose "*" config --hash "*) exit 0 ;;
   *" compose "*" config "*) cat "$P/config.json"; exit 0 ;;
   *" compose "*" logs "*)
@@ -144,7 +144,7 @@ case " $* " in
     case "$*" in
       *State.Status*) if alive "$n"; then echo "running 0"; else echo "exited 0"; fi ;;
       *Config.Labels*) echo "sha256:$build h1" ;;
-      *Config.Image*) echo "sha256:$build test/stream-api:$build" ;;
+      *Config.Image*) echo "sha256:$build test/nodentity-api:$build" ;;
       *) echo "sha256:$build" ;;
     esac
     exit 0 ;;

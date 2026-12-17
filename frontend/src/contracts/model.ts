@@ -1,0 +1,140 @@
+import type { GroupBadge } from '@/infra/api'
+
+export interface Board {
+  slug: string
+  title: string
+  hue: number
+  slots: number
+  threads: number
+  posts: number
+  images: number
+  archived: number
+}
+
+export type SiteTotals = Pick<Board, 'threads' | 'posts' | 'images' | 'archived'>
+
+export interface PostImage {
+  id: string
+  src: string
+  aspect?: number
+}
+
+export interface PostAudio {
+  src: string
+  durationMs: number
+  peaks?: number[]
+}
+
+export interface PostFile {
+  kind: 'pdf' | 'text' | 'video'
+  name: string
+  size: number
+  src: string
+  videoId?: string
+  pages?: number
+  poster?: string
+  posterId?: string
+  w?: number
+  h?: number
+  durationMs?: number
+}
+
+export interface Author {
+  name: string
+  avatar: number | null
+  verified: boolean
+  oauth_verified: boolean
+  groups: GroupBadge[]
+}
+
+export interface ReplyPreview {
+  id: number
+  text: string
+  images: number
+  audio: boolean
+  file: boolean
+  author?: Author
+}
+
+export interface Post {
+  id: number
+  text: string
+  at: number
+  op: boolean
+  images: PostImage[]
+  audio: PostAudio | null
+  file: PostFile | null
+  reply: ReplyPreview | null
+  author?: Author
+}
+
+export interface Thread {
+  subject: string
+  archived: boolean
+  closed: boolean
+  posts: Post[]
+  hasMoreAfter: boolean
+}
+
+export interface ThreadCard {
+  slug: string
+  board: string
+  subject: string
+  opNum: number
+  createdAt: number
+  bumpedAt: number
+  replies: number
+  images: number
+  views: number
+  sticky: boolean
+  sunk: boolean
+  excerpt: string
+  thumb: string | null
+}
+
+export interface FeedPost {
+  postId: number
+  board: string
+  slug: string
+  subject: string
+  kind: 'thread' | 'reply'
+  text: string
+  images: PostImage[]
+  reply: ReplyPreview | null
+  at: number
+  closed: boolean
+  sunk: boolean
+}
+
+export interface WriteBody {
+  subject?: string
+  text: string
+  imageIds: string[]
+  audioId?: string
+  fileId?: string
+  replyTo?: number
+  asAccount?: boolean
+  turnstileToken?: string
+}
+
+export interface BoardPostEvent {
+  board: string
+  slug: string
+  post: Post
+  closed: boolean
+}
+
+export interface BoardPostRemoved {
+  board: string
+  slug: string
+  postId: number
+}
+
+export interface BoardThreadState {
+  board: string
+  slug: string
+  archived: boolean
+  closed: boolean
+  sunk: boolean
+  sticky: boolean
+}

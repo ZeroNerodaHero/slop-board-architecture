@@ -87,7 +87,7 @@ export function AuthForm({ onDone }: AuthFormProps) {
       passwordOk: intent === 'signup' || passwordOk(passwordChecks(password))
     });
     if (outcome.done) {
-      identityChanged('login');
+      identityChanged();
       onDone();
     }
   }

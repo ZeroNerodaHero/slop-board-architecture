@@ -13,8 +13,7 @@ use serde_json::json;
 use sqlx::PgPool;
 
 use crate::auth::Me;
-use crate::test_streamers::DummySecret;
-use crate::{is_live, may_write, ApiError, ApiResult, AppState, Name};
+use crate::{ApiError, ApiResult, AppState, Name};
 
 pub(crate) const EVENTS_KEY: &str = "events";
 pub(crate) const EVENTS_KEEP: usize = 1000;
@@ -27,7 +26,6 @@ pub(crate) enum Presence {
     Offline,
     Online,
     Dnd,
-    Streaming,
 }
 
 impl Presence {
@@ -36,7 +34,6 @@ impl Presence {
             Presence::Offline => "offline",
             Presence::Online => "online",
             Presence::Dnd => "dnd",
-            Presence::Streaming => "streaming",
         }
     }
 
@@ -84,10 +81,7 @@ pub(crate) fn now_ms() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
-pub(crate) fn derive(live: bool, here: bool, status: Status) -> Presence {
-    if live {
-        return Presence::Streaming;
-    }
+pub(crate) fn derive(here: bool, status: Status) -> Presence {
     if !here {
         return Presence::Offline;
     }
@@ -104,26 +98,22 @@ pub(crate) async fn here<C: AsyncCommands>(r: &mut C, name: &str) -> Result<bool
 }
 
 pub(crate) async fn status_of(db: &PgPool, name: &str) -> Result<Status, sqlx::Error> {
-    let raw: Option<String> = sqlx::query_scalar("SELECT status FROM streamers WHERE name = $1")
+    let raw: Option<String> = sqlx::query_scalar("SELECT status FROM users WHERE name = $1")
         .bind(name)
         .fetch_optional(db)
         .await?;
     Ok(raw.as_deref().and_then(Status::parse).unwrap_or_default())
 }
 
-pub(crate) async fn presence_with(r: &mut Redis, db: &PgPool, name: &str, live: bool) -> Result<Presence, ApiError> {
-    if live {
-        return Ok(Presence::Streaming);
-    }
+pub(crate) async fn presence_with(r: &mut Redis, db: &PgPool, name: &str) -> Result<Presence, ApiError> {
     if !here(r, name).await? {
         return Ok(Presence::Offline);
     }
-    Ok(derive(false, true, status_of(db, name).await?))
+    Ok(derive(true, status_of(db, name).await?))
 }
 
 pub(crate) async fn presence(s: &AppState, name: &str) -> Result<Presence, ApiError> {
-    let live = is_live(s, name).await?;
-    presence_with(&mut s.redis.clone(), &s.db, name, live).await
+    presence_with(&mut s.redis.clone(), &s.db, name).await
 }
 
 pub(crate) async fn publish<C: AsyncCommands>(r: &mut C, fields: &[(&str, String)]) {
@@ -131,26 +121,6 @@ pub(crate) async fn publish<C: AsyncCommands>(r: &mut C, fields: &[(&str, String
     if let Err(e) = added {
         log::warn!("events: xadd: {e}");
     }
-}
-
-pub(crate) async fn publish_live<C: AsyncCommands>(r: &mut C, name: &str, since_ms: i64, session: i64, card: &serde_json::Value) {
-    publish(
-        r,
-        &[("type", "live".into()), ("name", name.into()), ("since", since_ms.to_string()), ("session", session.to_string()), ("card", card.to_string())],
-    )
-    .await;
-}
-
-pub(crate) async fn publish_viewers<C: AsyncCommands>(r: &mut C, name: &str, session: i64, viewers: usize) {
-    publish(r, &[("type", "viewers".into()), ("name", name.into()), ("session", session.to_string()), ("viewers", viewers.to_string())]).await;
-}
-
-pub(crate) async fn publish_ended<C: AsyncCommands>(r: &mut C, name: &str, session: Option<i64>, by: &str) {
-    let mut fields = vec![("type", "ended".to_owned()), ("name", name.to_owned()), ("by", by.to_owned())];
-    if let Some(session) = session {
-        fields.push(("session", session.to_string()));
-    }
-    publish(r, &fields).await;
 }
 
 pub(crate) async fn publish_status<C: AsyncCommands>(r: &mut C, name: &str, status: Status) {
@@ -347,8 +317,7 @@ pub(crate) async fn publish_notify<C: AsyncCommands>(
     to: &serde_json::Value,
     at_ms: i64,
     text: &str,
-    session: Option<i64>,
-    room: Option<&str>,
+    channel: Option<&str>,
     sealed: bool,
 ) {
     let mut fields = vec![
@@ -364,11 +333,8 @@ pub(crate) async fn publish_notify<C: AsyncCommands>(
     if let Some(avatar) = avatar {
         fields.push(("avatar", avatar.to_string()));
     }
-    if let Some(session) = session {
-        fields.push(("session", session.to_string()));
-    }
-    if let Some(room) = room {
-        fields.push(("room", room.to_owned()));
+    if let Some(channel) = channel {
+        fields.push(("channel", channel.to_owned()));
     }
     if sealed {
         fields.push(("sealed", "1".to_owned()));
@@ -384,8 +350,8 @@ pub(crate) async fn publish_notify_removed<C: AsyncCommands>(r: &mut C, owner: &
     publish(r, &[("type", "notify_removed".into()), ("name", owner.into()), ("id", id.to_string())]).await;
 }
 
-pub(crate) async fn publish_chat_read<C: AsyncCommands>(r: &mut C, reader: &str, room: &str) {
-    publish(r, &[("type", "chat_read".into()), ("name", reader.into()), ("room", room.into())]).await;
+pub(crate) async fn publish_chat_read<C: AsyncCommands>(r: &mut C, reader: &str, channel: &str) {
+    publish(r, &[("type", "chat_read".into()), ("name", reader.into()), ("channel", channel.into())]).await;
 }
 
 pub(crate) async fn publish_group_tell<C: AsyncCommands>(r: &mut C, group: &str, what: &str, data: &serde_json::Value, to: &[String]) {
@@ -408,19 +374,15 @@ async fn put_presence(
     State(s): State<AppState>,
     Name(name): Name,
     me: Me,
-    secret: DummySecret,
     body: Result<Json<StatusBody>, JsonRejection>,
 ) -> ApiResult {
     let Json(body) = body?;
     let Some(status) = Status::parse(body.status.trim()) else {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad status. one of online, dnd, invisible"));
     };
-    may_write(&s, &name, me.name(), secret.0.as_deref()).await?;
-    sqlx::query(
-        "INSERT INTO streamers (name, status) VALUES ($1, $2)
-         ON CONFLICT (name) DO UPDATE SET status = EXCLUDED.status",
-    )
-    .bind(&name)
+    let me = crate::auth::may_act_as(&name, &me)?;
+    sqlx::query("UPDATE users SET status = $2 WHERE id = $1")
+    .bind(me.id)
     .bind(status.as_str())
     .execute(&s.db)
     .await?;
@@ -432,7 +394,7 @@ async fn put_presence(
 }
 
 pub(crate) fn routes() -> Router<AppState> {
-    Router::new().route("/api/streamers/{name}/presence", put(put_presence))
+    Router::new().route("/api/users/{name}/presence", put(put_presence))
 }
 
 #[cfg(test)]
@@ -452,25 +414,17 @@ mod tests {
     }
 
     #[test]
-    fn live_wins_whatever_the_choice() {
-        for status in [Status::Online, Status::Dnd, Status::Invisible] {
-            assert_eq!(derive(true, false, status), Presence::Streaming);
-            assert_eq!(derive(true, true, status), Presence::Streaming);
-        }
-    }
-
-    #[test]
     fn nobody_here_is_offline() {
         for status in [Status::Online, Status::Dnd, Status::Invisible] {
-            assert_eq!(derive(false, false, status), Presence::Offline);
+            assert_eq!(derive(false, status), Presence::Offline);
         }
     }
 
     #[test]
     fn here_the_choice_decides() {
-        assert_eq!(derive(false, true, Status::Online), Presence::Online);
-        assert_eq!(derive(false, true, Status::Dnd), Presence::Dnd);
-        assert_eq!(derive(false, true, Status::Invisible), Presence::Offline);
+        assert_eq!(derive(true, Status::Online), Presence::Online);
+        assert_eq!(derive(true, Status::Dnd), Presence::Dnd);
+        assert_eq!(derive(true, Status::Invisible), Presence::Offline);
     }
 
     #[test]
@@ -479,6 +433,6 @@ mod tests {
         assert_eq!(Presence::Dnd.as_str(), "dnd");
         assert_eq!(Status::parse("dnd"), Some(Status::Dnd));
         assert_eq!(Status::parse("busy"), None);
-        assert_eq!(serde_json::to_string(&Presence::Streaming).unwrap(), "\"streaming\"");
+        assert_eq!(serde_json::to_string(&Presence::Dnd).unwrap(), "\"dnd\"");
     }
 }

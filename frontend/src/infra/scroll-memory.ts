@@ -44,7 +44,9 @@ export function pageOf(path: string): string {
 }
 
 export function freshTop(path: string): Landing {
-  return pageOf(path).startsWith('/groups/') ? 'mark' : 0;
+  if (pageOf(path).startsWith('/groups/')) return 'mark';
+  if (/^\/board\/[^/]+\/?$/.test(path) || /^\/board\/[^/]+\/archive\/?$/.test(path)) return 'mark';
+  return 0;
 }
 
 export function topFor(prev: Location | null, next: Location, action: Action, saved: (key: string) => number | undefined): Landing | null {

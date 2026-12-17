@@ -8,7 +8,6 @@ const MAKER = 'maker' + RUN;
 const MEMBER = 'member' + RUN;
 const GROUP = 'grp' + RUN;
 let slug = GROUP;
-const ROOM = 'grouproom' + RUN;
 const PW = 'correct horse battery 9!';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const ARGS = ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--ignore-certificate-errors'];
@@ -58,20 +57,16 @@ const dropAll = async (ctx, names) => {
   const member = await request.newContext({ baseURL: BASE, ignoreHTTPSErrors: true });
   const anon = await request.newContext({ baseURL: BASE, ignoreHTTPSErrors: true });
 
-  await step('the list has bot, automatic and nobody\'s; nobody cannot make or join', async () => {
+  await step('the list loads; nobody cannot make a group', async () => {
     const res = await anon.get('/api/groups');
     const list = await body(res);
     expect(res.status() === 200 && Array.isArray(list), `list got ${res.status()} ${JSON.stringify(list)}`);
-    const bot = find(list, 'bot');
-    expect(bot && bot.automatic === true && bot.made_by === null && bot.mine === false && bot.badge === 'BOT', `bot = ${JSON.stringify(bot)}`);
-    expect(list[0].name === 'bot', `bot is not first: ${list.map((g) => g.name).join(' ')}`);
     const make = await anon.post('/api/groups', { data: { name: GROUP, badge: 'vip', color: '#f2cc60' } });
-    const join = await anon.post('/api/groups/bot/join');
-    expect(make.status() === 401 && join.status() === 401, `nobody got ${make.status()} and ${join.status()}`);
-    return `${list.length} group(s), bot "${bot.badge}" ${bot.color}`;
+    expect(make.status() === 401, `nobody got ${make.status()}`);
+    return `${list.length} group(s)`;
   });
 
-  await step('a login makes a group: bad badge 400, bad colour 400, bot 409, good one 201 and mine; one past the cap 403', async () => {
+  await step('a login makes a group: bad badge 400, bad colour 400, good one 201 and mine; one past the cap 403', async () => {
     const up = await maker.post('/api/signup', { data: { name: MAKER, password: PW } });
     expect(up.status() === 201, `signup got ${up.status()} ${JSON.stringify(await body(up))}`);
     const noBadge = await maker.post('/api/groups', { data: { name: GROUP, badge: '  ', color: '#f2cc60' } });
@@ -79,13 +74,11 @@ const dropAll = async (ctx, names) => {
     const badColor = await maker.post('/api/groups', { data: { name: GROUP, badge: 'vip', color: 'yellow' } });
     const badName = await maker.post('/api/groups', { data: { name: 'Has Space', badge: 'vip', color: '#f2cc60' } });
     expect([noBadge, longBadge, badColor, badName].every((r) => r.status() === 400), `bad ones got ${[noBadge, longBadge, badColor, badName].map((r) => r.status()).join(' ')}`);
-    const taken = await maker.post('/api/groups', { data: { name: 'bot', badge: 'me', color: '#000000' } });
-    expect(taken.status() === 409, `bot got ${taken.status()}`);
     const res = await maker.post('/api/groups', { data: { name: GROUP, badge: ' vip ', color: '#F2CC60', about: 'the test group' } });
     const made = await body(res);
     expect(res.status() === 201, `make got ${res.status()} ${JSON.stringify(made)}`);
     const digits = String(made.tag).padStart(4, '0');
-    expect(made.title === GROUP && made.tag === Number(digits) && made.name === `${GROUP}-${digits}` && made.badge === 'vip' && made.color === '#f2cc60' && made.about === 'the test group' && made.made_by === MAKER && made.members === 1 && made.mine === true && made.automatic === false && made.public === true, `made = ${JSON.stringify(made)}`);
+    expect(made.title === GROUP && made.tag === Number(digits) && made.name === `${GROUP}-${digits}` && made.badge === 'vip' && made.color === '#f2cc60' && made.about === 'the test group' && made.made_by === MAKER && made.members === 1 && made.mine === true && made.public === true, `made = ${JSON.stringify(made)}`);
     slug = made.name;
     const found = await body(await maker.get('/api/explore'));
     expect(found && Number.isInteger(found.groups_per_owner) && found.groups_per_owner >= 1, `explore's cap ${JSON.stringify(found && found.groups_per_owner)}`);
@@ -101,7 +94,7 @@ const dropAll = async (ctx, names) => {
     return `${slug}: badge trimmed, colour lowercased, ${cap} owned then "${refused.error}"`;
   });
 
-  await step('explore: the maker has it in yours, as owner, with general and a live list', async () => {
+  await step('explore: the maker has it in yours, as owner, with general', async () => {
     const res = await maker.get('/api/explore');
     const data = await body(res);
     expect(res.status() === 200 && data && Array.isArray(data.yours) && Array.isArray(data.discover), `explore got ${res.status()} ${JSON.stringify(data)}`);
@@ -110,14 +103,13 @@ const dropAll = async (ctx, names) => {
     expect(server && !elsewhere, `placed ${JSON.stringify(server)}`);
     expect(server.owner === true, `owner ${JSON.stringify(server.owner)}`);
     expect(server.channels.some((c) => c.name === 'general' && c.can_delete === false), `channels ${JSON.stringify(server.channels)}`);
-    expect(Array.isArray(server.live), `live ${JSON.stringify(server.live)}`);
     const guest = await body(await anon.get('/api/explore'));
     const seen = [...guest.yours, ...guest.discover].find((s) => s.name === slug);
-    expect(seen && seen.mine === false && seen.owner === false && Array.isArray(seen.live), `a guest sees ${JSON.stringify(seen)}`);
-    return `${server.channels.length} channel(s), ${server.live.length} live`;
+    expect(seen && seen.mine === false && seen.owner === false, `a guest sees ${JSON.stringify(seen)}`);
+    return `${server.channels.length} channel(s)`;
   });
 
-  await step('another login makes the same title (another address), joins: 204, two members, again 204; bot 403, no such group 404', async () => {
+  await step('another login makes the same title (another address), joins: 204, two members, again 204; no such group 404', async () => {
     const up = await member.post('/api/signup', { data: { name: MEMBER, password: PW } });
     expect(up.status() === 201, `signup got ${up.status()}`);
     const same = await member.post('/api/groups', { data: { name: GROUP, badge: 'vip', color: '#f2cc60' } });
@@ -132,12 +124,11 @@ const dropAll = async (ctx, names) => {
     expect(named.status() === 403 && new RegExp(`${MEMBER} owns .*already`).test((await body(named)).error), `naming an owner at the cap got ${named.status()} ${JSON.stringify(await body(named))}`);
     await dropAll(member, [...extra, other.name]);
     const twice = await member.post(`/api/groups/${slug}/join`);
-    const bot = await member.post('/api/groups/bot/join');
     const none = await member.post(`/api/groups/nosuch${RUN}/join`);
-    expect(twice.status() === 204 && bot.status() === 403 && none.status() === 404, `again ${twice.status()}, bot ${bot.status()}, no such ${none.status()}`);
+    expect(twice.status() === 204 && none.status() === 404, `again ${twice.status()}, no such ${none.status()}`);
     const still = find(await body(await member.get('/api/groups')), slug);
     expect(still.members === 2, `joining twice counted twice: ${still.members}`);
-    return `"${(await body(bot)).error}"`;
+    return `"${(await body(none)).error}"`;
   });
 
   await step('the maker is the owner; a member cannot make a role, the maker can', async () => {
@@ -220,10 +211,9 @@ const dropAll = async (ctx, names) => {
     return `owner 200, member 403, remove ${remove.status()}; ban out of reach, the owner untouched`;
   });
 
-  await step('the room is one answer: channels, live, the roster for anyone while public and for a member once private; messages has every channel', async () => {
+  await step('the room is one answer: channels, the roster for anyone while public and for a member once private; messages has every channel', async () => {
     const mine = await body(await maker.get(`/api/groups/${slug}`));
     expect(mine && Array.isArray(mine.channels) && mine.channels.some((c) => c.name === 'general' && c.can_delete === false), `the maker's channels ${JSON.stringify(mine && mine.channels)}`);
-    expect(Array.isArray(mine.live), `live ${JSON.stringify(mine.live)}`);
     expect(mine.admin === false, `admin ${JSON.stringify(mine.admin)}`);
     expect(Array.isArray(mine.roster) && mine.roster.length === 2, `the maker's roster ${JSON.stringify(mine.roster)}`);
     const owner = mine.roster.find((m) => m.name === MAKER);
@@ -250,9 +240,8 @@ const dropAll = async (ctx, names) => {
     const lines = await anon.get(`/api/groups/${slug}/messages`);
     const byChannel = await body(lines);
     expect(lines.status() === 200 && byChannel && Array.isArray(byChannel.general) && Object.keys(byChannel).length === guest.channels.filter((c) => c.kind !== 'voice').length, `messages got ${lines.status()} ${JSON.stringify(byChannel)}`);
-    const bot = await anon.get('/api/groups/bot/messages');
     const none = await anon.get(`/api/groups/nosuch${RUN}/messages`);
-    expect(bot.status() === 404 && none.status() === 404, `bot ${bot.status()}, no such ${none.status()}`);
+    expect(none.status() === 404, `no such ${none.status()}`);
     return `${guest.channels.length} channel(s), the roster anyone's while public, the members' once private`;
   });
 
@@ -292,104 +281,24 @@ const dropAll = async (ctx, names) => {
   const fresh = async () => (await browser.newContext({ ignoreHTTPSErrors: true })).newPage();
   let p;
 
-  await step('chat as a member: the line wears the group\'s badge', async () => {
+  await step('chat as a member in the room: the line wears the group\'s badge', async () => {
     p = await fresh();
-    await p.goto(`${BASE}/login?next=/watch/${ROOM}`, { waitUntil: 'domcontentloaded' });
+    await p.goto(`${BASE}/login?next=/groups/${slug}`, { waitUntil: 'domcontentloaded' });
     await p.fill('#auth-name', MEMBER);
     await p.fill('#auth-password', PW);
     await p.click('#auth-submit');
-    await p.waitForSelector('#chat-text', { timeout: 15000 });
-    await p.waitForFunction(() => /live/.test(document.querySelector('#chat-count').textContent), null, { timeout: 10000 });
+    await p.waitForSelector('#chat[data-phase="open"]', { timeout: 15000 });
     await p.fill('#chat-text', 'hi from a member');
     await p.click('#chat-send');
     await p.waitForFunction(
-      ({ group, name }) => [...document.querySelectorAll('#chat-lines p')].some((l) => l.dataset.groups === group && l.dataset.verified === 'true' && l.textContent.includes(name) && l.textContent.includes('hi from a member')),
+      ({ group, name }) => [...document.querySelectorAll('#chat-lines [data-id]')].some((l) => l.dataset.groups === group && l.dataset.verified === 'true' && l.textContent.includes(name) && l.textContent.includes('hi from a member')),
       { group: slug, name: MEMBER },
       { timeout: 10000 }
     );
-    const badge = await p.$eval(`#chat-lines p[data-groups="${slug}"] [data-group="${slug}"]`, (el) => ({ text: el.textContent, color: el.style.backgroundColor }));
+    const badge = await p.$eval(`#chat-lines [data-groups="${slug}"] [data-group="${slug}"]`, (el) => ({ text: el.textContent, color: el.style.backgroundColor }));
     expect(badge.text === 'vip', `badge reads "${badge.text}"`);
     expect(/242,\s*204,\s*96/.test(badge.color), `badge colour is ${badge.color}`);
     return `${MEMBER} ✓ [${badge.text}]`;
-  });
-
-  await step('the watch page: the badge their chat lines wear sits beside the name in the header; a free name has none', async () => {
-    const grant = await body(await anon.post(`/api/streams/${MEMBER}/watch`));
-    const card = await body(await anon.get(`/api/streamers/${MEMBER}`));
-    expect(grant && grant.badge && grant.badge.name === card.badge.name && grant.badge.badge === card.badge.badge, `the grant's badge ${JSON.stringify(grant && grant.badge)}, the card's ${JSON.stringify(card && card.badge)}`);
-    const free = await body(await anon.post(`/api/streams/${ROOM}/watch`));
-    expect(free && free.badge === null, `a free name's grant says badge ${JSON.stringify(free && free.badge)}`);
-    const w = await fresh();
-    await w.goto(`${BASE}/watch/${MEMBER}`, { waitUntil: 'domcontentloaded' });
-    await w.waitForSelector('#who #watch-badge', { timeout: 10000 });
-    const shown = await w.$eval('#who #watch-badge', (el) => ({ group: el.dataset.group, text: el.textContent }));
-    expect(shown.group === grant.badge.name && shown.text.toUpperCase().includes(grant.badge.badge.toUpperCase()), `#watch-badge is ${JSON.stringify(shown)}`);
-    await w.goto(`${BASE}/watch/${ROOM}`, { waitUntil: 'domcontentloaded' });
-    await w.waitForSelector('#who', { timeout: 10000 });
-    await w.waitForTimeout(1000);
-    const none = !(await w.$('#who #watch-badge'));
-    await w.context().close();
-    expect(none, 'a free name has #watch-badge');
-    return `${MEMBER} [${shown.text}], ${ROOM} none`;
-  });
-
-  await step('a socket that says bot: true wears BOT, and the member\'s page sees it', async () => {
-    const b = await fresh();
-    await b.goto(`${BASE}/`, { waitUntil: 'domcontentloaded' });
-    const outcome = await b.evaluate(
-      ({ room, nick }) =>
-        new Promise((resolve) => {
-          const ws = new WebSocket(`wss://${location.host}/chat/${room}`);
-          const seen = [];
-          ws.onopen = () => ws.send(JSON.stringify({ type: 'hello', nick, bot: true }));
-          ws.onmessage = (e) => {
-            const msg = JSON.parse(e.data);
-            seen.push(msg.type);
-            if (msg.type === 'ready') ws.send(JSON.stringify({ type: 'say', text: 'beep boop' }));
-            if (msg.type === 'message' && msg.text === 'beep boop') {
-              ws.close();
-              resolve({ groups: msg.groups, from: msg.from });
-            }
-            if (msg.type === 'error') resolve({ error: msg.error, seen });
-          };
-          setTimeout(() => resolve({ timeout: true, seen }), 8000);
-        }),
-      { room: ROOM, nick: 'beepboop' + RUN }
-    );
-    await b.close();
-    expect(outcome.from === 'beepboop' + RUN && outcome.groups && outcome.groups.length === 1 && outcome.groups[0].name === 'bot' && outcome.groups[0].badge === 'BOT', `the bot's own line: ${JSON.stringify(outcome)}`);
-    await p.waitForFunction(() => [...document.querySelectorAll('#chat-lines p')].some((l) => l.dataset.bot === 'true' && l.textContent.includes('beep boop')), null, { timeout: 10000 });
-    const badge = await p.$eval('#chat-lines p[data-bot="true"] [data-group="bot"]', (el) => el.textContent);
-    expect(badge === 'BOT', `the badge reads "${badge}"`);
-    return `beepboop${RUN} [BOT]`;
-  });
-
-  await step('hide bots: the settings switch takes the line away, a reload keeps the choice, show brings it back', async () => {
-    const pickBots = async (id) => {
-      await p.hover('#user-panel');
-      await p.waitForSelector('#user-panel[data-open="true"]', { timeout: 10000 });
-      await p.click('#settings');
-      await p.waitForSelector('#user-modal[open]', { timeout: 5000 });
-      await p.click('#tab-chat');
-      await p.waitForSelector(`#${id}`, { state: 'attached', timeout: 5000 });
-      await p.click(`label[for="${id}"]`);
-      expect(await p.isChecked(`#${id}`), `the ${id} card is not the one on`);
-      await p.click('#user-modal-close');
-      await p.waitForSelector('#user-modal', { state: 'detached', timeout: 5000 });
-    };
-    expect((await p.$('#chat-hide-bots')) === null, 'the chat header still has a hide bots button');
-    await pickBots('bots-hide');
-    await p.waitForFunction(() => !document.querySelector('#chat-lines p[data-bot="true"]'), null, { timeout: 5000 });
-    expect((await p.evaluate(() => localStorage.getItem('settings.hideBots'))) === 'true', 'the choice was not kept in the browser');
-    const memberLine = await p.$(`#chat-lines p[data-groups="${slug}"]`);
-    expect(memberLine, 'the member\'s line went too');
-    await p.reload({ waitUntil: 'domcontentloaded' });
-    await p.waitForSelector('#chat-text', { timeout: 15000 });
-    await p.waitForFunction((group) => document.querySelector(`#chat-lines p[data-groups="${group}"]`), slug, { timeout: 10000 });
-    expect((await p.$('#chat-lines p[data-bot="true"]')) === null, 'the bot line is back after a reload');
-    await pickBots('bots-show');
-    await p.waitForSelector('#chat-lines p[data-bot="true"]', { timeout: 5000 });
-    return 'hidden, kept, shown';
   });
 
   await step('a watcher of group:<name> on the events socket hears a channel added, the channels put in order, one renamed, and one deleted', async () => {
@@ -661,7 +570,7 @@ const dropAll = async (ctx, names) => {
     expect(hidden.ok, `the owner's line in staff: ${JSON.stringify(hidden)}`);
     await new Promise((r) => setTimeout(r, 1500));
     const inboxBefore = await body(await member.get('/api/notifications'));
-    expect(!inboxBefore.items.some((i) => i.kind === 'chat' && i.room === `${slug}/staff`), `the member got a row for a channel they do not see: ${JSON.stringify(inboxBefore.items.filter((i) => i.kind === 'chat'))}`);
+    expect(!inboxBefore.items.some((i) => i.kind === 'chat' && i.channel === `${slug}/staff`), `the member got a row for a channel they do not see: ${JSON.stringify(inboxBefore.items.filter((i) => i.kind === 'chat'))}`);
     const given = await maker.post(`/api/groups/${slug}/roles/${staffers.id}/members`, { data: { name: MEMBER } });
     expect(given.status() === 204, `giving the role got ${given.status()}`);
     const nowSees = await body(await member.get(`/api/groups/${slug}`));
@@ -691,7 +600,7 @@ const dropAll = async (ctx, names) => {
     expect(seen.ok, `the owner's second line: ${JSON.stringify(seen)}`);
     await new Promise((r) => setTimeout(r, 1500));
     const inboxAfter = await body(await member.get('/api/notifications'));
-    expect(inboxAfter.items.some((i) => i.kind === 'chat' && i.room === `${slug}/staff` && /staff again/.test(i.text)), `with the role no row came: ${JSON.stringify(inboxAfter.items.filter((i) => i.kind === 'chat'))}`);
+    expect(inboxAfter.items.some((i) => i.kind === 'chat' && i.channel === `${slug}/staff` && /staff again/.test(i.text)), `with the role no row came: ${JSON.stringify(inboxAfter.items.filter((i) => i.kind === 'chat'))}`);
     const search = async (ctx, q) => {
       const res = await ctx.get(`/chat/${slug}/general/search?q=${encodeURIComponent(q)}`);
       const answer = await body(res);
@@ -714,8 +623,6 @@ const dropAll = async (ctx, names) => {
       expect(nosuch.status === 404, `channel:nosuch got ${nosuch.status}`);
       const alone = await search(member, 'channel:staff');
       expect(alone.status === 400 && /say what/.test(alone.error || ''), `a channel alone got ${alone.status} ${JSON.stringify(alone.error)}`);
-      const stream = await anon.get(`/chat/${ROOM}/search?q=${encodeURIComponent('hi channel:general')}`);
-      expect(stream.status() === 400 && /group/.test((await body(stream))?.error || ''), `channel: on a stream's room got ${stream.status()} ${JSON.stringify(await body(stream))}`);
     }
     const taken = await maker.delete(`/api/groups/${slug}/roles/${staffers.id}/members/${MEMBER}`);
     expect(taken.status() === 204, `taking the role got ${taken.status()}`);
@@ -1087,8 +994,7 @@ const dropAll = async (ctx, names) => {
     expect(title.includes(MAKER), `the popup's head reads "${title}"`);
     expect((await q.$('#profile-popup-follow')) && (await q.$('#profile-popup-followers')), 'the popup has no follow button, or no count beside it');
     expect(!(await q.$('#profile-popup #chat')), 'the popup has a chat in it');
-    await q.click('#profile-popup-tab-calendar');
-    await q.waitForSelector('#profile-popup-calendar[data-phase="ready"]', { timeout: 15000 });
+    await q.waitForSelector('#profile-popup-about', { timeout: 15000 });
     await q.click('#profile-popup-tab-socials');
     await q.waitForSelector('#profile-popup-socials', { timeout: 10000 });
     await q.keyboard.press('Escape');
@@ -1106,7 +1012,7 @@ const dropAll = async (ctx, names) => {
     await q.click(row);
     await q.waitForSelector('#profile-popup-page', { timeout: 10000 });
     await q.click('#profile-popup-page');
-    await q.waitForURL((u) => u.pathname === `/watch/${MAKER}`, { timeout: 10000 });
+    await q.waitForURL((u) => u.pathname === `/profile/${MAKER}`, { timeout: 10000 });
     await q.waitForSelector('#profile-popup', { state: 'detached', timeout: 5000 });
     await q.goto(`${BASE}/groups/${slug}`, { waitUntil: 'domcontentloaded' });
     await q.waitForSelector(row, { timeout: 15000 });
@@ -1121,10 +1027,10 @@ const dropAll = async (ctx, names) => {
     await q.click('#user-modal-close');
     await q.waitForSelector('#user-modal', { state: 'detached', timeout: 5000 });
     await q.click(row);
-    await q.waitForURL((u) => u.pathname === `/watch/${MAKER}`, { timeout: 10000 });
+    await q.waitForURL((u) => u.pathname === `/profile/${MAKER}`, { timeout: 10000 });
     expect(!(await q.$('#profile-popup')), 'the popup opened with the setting off');
     await q.close();
-    return `${MAKER} over the room, ${speaker} from the chat; off, the row went to /watch/${MAKER}`;
+    return `${MAKER} over the room, ${speaker} from the chat; off, the row went to /profile/${MAKER}`;
   });
 
   await step('the sidebar search: letters find the group, its row first and the people under it; the row goes to its page', async () => {
@@ -1161,11 +1067,10 @@ const dropAll = async (ctx, names) => {
     return 'name another owner first, then members back to 1';
   });
 
-  await step('delete is refused for a member, nobody, and bot', async () => {
+  await step('delete is refused for a member and nobody', async () => {
     const notMine = await member.delete(`/api/groups/${slug}`);
     const nobody = await anon.delete(`/api/groups/${slug}`);
-    const bot = await maker.delete('/api/groups/bot');
-    expect(notMine.status() === 403 && nobody.status() === 401 && bot.status() === 403, `member ${notMine.status()}, nobody ${nobody.status()}, bot ${bot.status()}`);
+    expect(notMine.status() === 403 && nobody.status() === 401, `member ${notMine.status()}, nobody ${nobody.status()}`);
     const still = find(await body(await maker.get('/api/groups')), slug);
     expect(still && still.mine === true && still.members === 1, `the group went: ${JSON.stringify(still)}`);
     return `"${(await body(notMine)).error}"`;

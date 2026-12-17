@@ -16,7 +16,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::auth::{Account, Me};
-use crate::groups::{self, BOT_GROUP};
+use crate::groups;
 use crate::shield::{self, enc, low_order_x25519, MAX_ENV_BYTES};
 use crate::{ApiError, AppState};
 
@@ -497,9 +497,9 @@ async fn locked(tx: &mut sqlx::PgConnection, group: &str) -> Result<Option<Shiel
 
 pub(crate) async fn roster<'e>(db: impl sqlx::PgExecutor<'e>, group: &str) -> Result<Vec<Member>, sqlx::Error> {
     let rows: Vec<(Uuid, String, bool, Option<Vec<u8>>)> = sqlx::query_as(
-        "SELECT m.user_id, s.name, m.owner, k.kid FROM memberships m JOIN streamers s ON s.id = m.user_id
+        "SELECT m.user_id, u.name, m.owner, k.kid FROM memberships m JOIN users u ON u.id = m.user_id
          LEFT JOIN shield_keys k ON k.user_id = m.user_id
-         WHERE m.group_name = $1 ORDER BY s.name",
+         WHERE m.group_name = $1 ORDER BY u.name",
     )
     .bind(group)
     .fetch_all(db)
@@ -612,14 +612,14 @@ async fn set_keepers(tx: &mut sqlx::PgConnection, group: &str, ids: &[Uuid], by:
 }
 
 pub(crate) async fn keeper_names<'e>(db: impl sqlx::PgExecutor<'e>, group: &str) -> Result<Vec<String>, sqlx::Error> {
-    sqlx::query_scalar("SELECT s.name FROM group_keepers k JOIN streamers s ON s.id = k.user_id WHERE k.group_name = $1 ORDER BY s.name").bind(group).fetch_all(db).await
+    sqlx::query_scalar("SELECT u.name FROM group_keepers k JOIN users u ON u.id = k.user_id WHERE k.group_name = $1 ORDER BY u.name").bind(group).fetch_all(db).await
 }
 
 async fn keepers_and_owners(db: &PgPool, group: &str) -> Result<Vec<String>, sqlx::Error> {
     sqlx::query_scalar(
-        "SELECT s.name FROM memberships m JOIN streamers s ON s.id = m.user_id
+        "SELECT u.name FROM memberships m JOIN users u ON u.id = m.user_id
          WHERE m.group_name = $1 AND (m.owner OR EXISTS (SELECT 1 FROM group_keepers k WHERE k.group_name = m.group_name AND k.user_id = m.user_id))
-         ORDER BY s.name",
+         ORDER BY u.name",
     )
     .bind(group)
     .fetch_all(db)
@@ -636,9 +636,6 @@ pub(crate) struct FlipBody {
 }
 
 pub(crate) async fn flip_core(db: &PgPool, group: &str, me: Uuid, body: &FlipBody, max: i64) -> Result<Uuid, Fail> {
-    if group == BOT_GROUP {
-        return Err(err(StatusCode::FORBIDDEN, "bot can't be private"));
-    }
     let sid = Uuid::parse_str(body.shield_id.trim()).ok().filter(|u| u.get_version_num() == 4).ok_or_else(|| err(StatusCode::BAD_REQUEST, "bad shield_id"))?;
     let (kid, ed) = my_key(db, me).await?;
     let by = Author { id: me, kid: &kid, ed: &ed };
@@ -831,7 +828,7 @@ pub(crate) async fn redeem_core(db: &PgPool, code: &str, me: &Account, ip: &str)
     }
     let group: Option<String> = sqlx::query_scalar("SELECT group_name FROM group_invites WHERE code = $1").bind(code).fetch_optional(db).await?;
     let group = group.ok_or_else(|| err(StatusCode::NOT_FOUND, NO_INVITE))?;
-    if group == BOT_GROUP || shielded(db, &group).await?.is_none() {
+    if shielded(db, &group).await?.is_none() {
         return Err(err(StatusCode::NOT_FOUND, NO_INVITE));
     }
     if groups::member(db, me.id, &group).await? {
@@ -878,8 +875,8 @@ pub(crate) async fn approve_core(db: &PgPool, group: &str, me: Uuid, name: &str,
         return Err(err(StatusCode::FORBIDDEN, "only an owner or keeper approves"));
     }
     let row: Option<(Uuid, Option<Vec<u8>>, bool)> = sqlx::query_as(
-        "SELECT r.user_id, k.kid, r.ip_banned FROM group_join_requests r JOIN streamers s ON s.id = r.user_id
-         LEFT JOIN shield_keys k ON k.user_id = r.user_id WHERE r.group_name = $1 AND s.name = $2",
+        "SELECT r.user_id, k.kid, r.ip_banned FROM group_join_requests r JOIN users u ON u.id = r.user_id
+         LEFT JOIN shield_keys k ON k.user_id = r.user_id WHERE r.group_name = $1 AND u.name = $2",
     )
     .bind(group)
     .bind(name)
@@ -919,8 +916,8 @@ pub(crate) async fn approve_core(db: &PgPool, group: &str, me: Uuid, name: &str,
 
 pub(crate) async fn approve_open(db: &PgPool, group: &str, me: Uuid, name: &str) -> Result<Uuid, Fail> {
     let row: Option<Uuid> = sqlx::query_scalar(
-        "SELECT r.user_id FROM group_join_requests r JOIN streamers s ON s.id = r.user_id
-         WHERE r.group_name = $1 AND s.name = $2 AND r.ip_banned",
+        "SELECT r.user_id FROM group_join_requests r JOIN users u ON u.id = r.user_id
+         WHERE r.group_name = $1 AND u.name = $2 AND r.ip_banned",
     )
     .bind(group)
     .bind(name)
@@ -991,10 +988,10 @@ pub(crate) async fn my_wraps(db: &PgPool, group: &str, me: Uuid) -> Result<Vec<V
 
 pub(crate) async fn pending_of(db: &PgPool, group: &str, epoch: i32) -> Result<Vec<(String, Uuid, Vec<u8>)>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT s.name, m.user_id, k.kid FROM memberships m JOIN streamers s ON s.id = m.user_id JOIN shield_keys k ON k.user_id = m.user_id
+        "SELECT u.name, m.user_id, k.kid FROM memberships m JOIN users u ON u.id = m.user_id JOIN shield_keys k ON k.user_id = m.user_id
          WHERE m.group_name = $1 AND NOT EXISTS (
             SELECT 1 FROM group_key_wraps w WHERE w.group_name = m.group_name AND w.epoch = $2 AND w.user_id = m.user_id AND w.recipient_kid = k.kid)
-         ORDER BY s.name",
+         ORDER BY u.name",
     )
     .bind(group)
     .bind(epoch)
@@ -1171,8 +1168,8 @@ struct InviteBody {
 
 type InviteRow = (String, Option<i32>, i32, bool, Option<chrono::DateTime<chrono::Utc>>, Option<chrono::DateTime<chrono::Utc>>, chrono::DateTime<chrono::Utc>, Option<String>);
 
-const INVITE_COLUMNS: &str = "i.code, i.max_uses, i.uses, i.auto_approve, i.expires_at, i.revoked_at, i.created_at, s.name
-                              FROM group_invites i LEFT JOIN streamers s ON s.id = i.created_by";
+const INVITE_COLUMNS: &str = "i.code, i.max_uses, i.uses, i.auto_approve, i.expires_at, i.revoked_at, i.created_at, u.name
+                              FROM group_invites i LEFT JOIN users u ON u.id = i.created_by";
 
 fn invite_json((code, max_uses, uses, auto, expires, revoked, created, by): InviteRow) -> Value {
     json!({
@@ -1344,8 +1341,8 @@ async fn asks_of(s: &AppState, me: Option<Account>, raw: &str) -> Result<(Accoun
 async fn join_requests(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me) -> Done {
     let (_, group, sealed) = asks_of(&s, me, &group).await?;
     let rows: Vec<RequestRow> = sqlx::query_as(
-        "SELECT s.name, (EXTRACT(EPOCH FROM s.avatar_at))::bigint, r.requested_at, r.invite_code, k.kid, r.note, r.ip_banned
-         FROM group_join_requests r JOIN streamers s ON s.id = r.user_id LEFT JOIN shield_keys k ON k.user_id = r.user_id
+        "SELECT u.name, (EXTRACT(EPOCH FROM u.avatar_at))::bigint, r.requested_at, r.invite_code, k.kid, r.note, r.ip_banned
+         FROM group_join_requests r JOIN users u ON u.id = r.user_id LEFT JOIN shield_keys k ON k.user_id = r.user_id
          WHERE r.group_name = $1 AND ($2 OR r.ip_banned) ORDER BY r.requested_at LIMIT 200",
     )
     .bind(&group)
@@ -1392,7 +1389,7 @@ async fn approve(State(s): State<AppState>, Path((group, name)): Path<(String, S
 async fn deny(State(s): State<AppState>, Path((group, name)): Path<(String, String)>, Me(me): Me) -> Done {
     let (me, group, _) = asks_of(&s, me, &group).await?;
     let name = name.trim().to_lowercase();
-    let done = sqlx::query("DELETE FROM group_join_requests r USING streamers s WHERE s.id = r.user_id AND r.group_name = $1 AND s.name = $2")
+    let done = sqlx::query("DELETE FROM group_join_requests r USING users u WHERE u.id = r.user_id AND r.group_name = $1 AND u.name = $2")
         .bind(&group)
         .bind(&name)
         .execute(&s.db)
@@ -1439,15 +1436,15 @@ pub(crate) async fn room_view(db: &PgPool, group: &str, user: Option<Uuid>, mine
 
 type SealedRow = (i64, String, Option<Uuid>, String, Option<i64>, Value, bool, i64);
 
-const SEALED_COLUMNS: &str = "l.id, l.channel, l.from_id, COALESCE(s.name, ''), (EXTRACT(EPOCH FROM s.avatar_at))::bigint, l.env, l.embed_hidden,
+const SEALED_COLUMNS: &str = "l.id, l.channel, l.from_id, COALESCE(u.name, ''), (EXTRACT(EPOCH FROM u.avatar_at))::bigint, l.env, l.embed_hidden,
                               (EXTRACT(EPOCH FROM l.sent_at) * 1000)::bigint
-                              FROM sealed_lines l LEFT JOIN streamers s ON s.id = l.from_id";
+                              FROM sealed_lines l LEFT JOIN users u ON u.id = l.from_id";
 
 async fn sealed_json(db: &PgPool, viewer: Option<Uuid>, rows: Vec<SealedRow>) -> Result<Vec<Value>, sqlx::Error> {
     let ids: Vec<i64> = rows.iter().map(|r| r.0).collect();
     let reacts: Vec<(i64, String, i64, Vec<String>, bool)> = sqlx::query_as(
-        "SELECT r.line_id, r.emoji, count(*), array_agg(s.name ORDER BY r.reacted_at), COALESCE(bool_or(r.user_id = $2), false)
-         FROM sealed_line_reactions r JOIN streamers s ON s.id = r.user_id
+        "SELECT r.line_id, r.emoji, count(*), array_agg(u.name ORDER BY r.reacted_at), COALESCE(bool_or(r.user_id = $2), false)
+         FROM sealed_line_reactions r JOIN users u ON u.id = r.user_id
          WHERE r.line_id = ANY($1) GROUP BY r.line_id, r.emoji ORDER BY min(r.reacted_at)",
     )
     .bind(&ids)
@@ -1457,7 +1454,7 @@ async fn sealed_json(db: &PgPool, viewer: Option<Uuid>, rows: Vec<SealedRow>) ->
     let mut badges: HashMap<Uuid, Value> = HashMap::new();
     for id in rows.iter().filter_map(|r| r.2) {
         if let std::collections::hash_map::Entry::Vacant(slot) = badges.entry(id) {
-            slot.insert(json!(groups::badges_of(db, Some(id), false).await?));
+            slot.insert(json!(groups::badges_of(db, id).await?));
         }
     }
     Ok(rows
@@ -1479,7 +1476,6 @@ async fn sealed_json(db: &PgPool, viewer: Option<Uuid>, rows: Vec<SealedRow>) ->
                 "from": from,
                 "from_id": from_id,
                 "verified": from_id.is_some(),
-                "streamer": false,
                 "oauth_verified": false,
                 "groups": from_id.and_then(|u| badges.get(&u).cloned()).unwrap_or_else(|| json!([])),
                 "avatar": avatar,
@@ -1589,7 +1585,7 @@ async fn post_sealed(s: AppState, group: String, channel: String, me: Option<Acc
     let id = insert_sealed(&s.db, &at, me.id, &body.sealed, &mid, &blobs).await?;
     let line = sealed_lines_by_id(&s.db, Some(me.id), &at.server, &[id]).await?.into_iter().next().ok_or_else(|| err(StatusCode::NOT_FOUND, "no such line"))?;
     let admins: Vec<Uuid> = s.admins.iter().map(|a| a.id).collect();
-    let told = crate::notify::mentioned_sealed(&s.db, &s.redis, crate::notify::Place::Channel(&at.server, &at.channel), me.id, &mentions, &admins).await;
+    let told = crate::notify::mentioned_sealed(&s.db, &s.redis, (&at.server, &at.channel), me.id, &mentions, &admins).await;
     crate::notify::channel_line_sealed(&s.db, &s.redis, &at.server, &at.channel, me.id, &admins, &told).await;
     tell_channel(&s, &at.server, &at.channel, "sealed", json!({ "channel": at.channel, "line": line })).await;
     log::info!("{}: sealed line in {}/{} ({} blobs)", me.name, at.server, at.channel, blobs.len());
@@ -2115,7 +2111,7 @@ mod tests {
 
             async fn drop(self) {
                 sqlx::query("DELETE FROM groups WHERE name = $1").bind(&self.group).execute(&self.pool).await.unwrap();
-                sqlx::query("DELETE FROM streamers WHERE id = ANY($1)").bind(vec![self.owner.id, self.bob.id, self.carol.id]).execute(&self.pool).await.unwrap();
+                sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![self.owner.id, self.bob.id, self.carol.id]).execute(&self.pool).await.unwrap();
             }
         }
 

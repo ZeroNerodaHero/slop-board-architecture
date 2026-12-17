@@ -1,9 +1,8 @@
-import { RiCheckLine, RiKickLine, RiLinkM, RiLinkUnlinkM, RiLogoutBoxRLine, type RemixiconComponentType, RiTwitchLine, RiYoutubeLine } from '@remixicon/react';
-import { useQueryClient } from '@tanstack/react-query';
+import { RiCheckLine, RiLinkUnlinkM, RiLogoutBoxRLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import { type FormEvent, useEffect, useState } from 'react';
 
-import { api, type DestinationPlatform, messageOf, type OAuthIdentities } from '@/infra/api';
+import { api, messageOf, type OAuthIdentities } from '@/infra/api';
 import {
   changePassword,
   hasPasswordAtom,
@@ -27,7 +26,6 @@ import { providerLabel, rememberReturn } from '@/infra/oauth';
 import { passwordChecks, passwordOk } from '@/infra/password';
 import { Button, buttonClassName } from '@/shared-components/Button';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
-import { DESTINATION_WORDS, DESTINATIONS_KEY, useDestinations } from '@/shared-components/live/modules/Destinations';
 import { ProviderIcon, providerBrandStyle } from '@/shared-components/OAuthButtons';
 import { FaceIdHero } from '@/shared-components/shield/FaceIdHero';
 import { PasskeyUnsupported } from '@/shared-components/shield/PasskeyUnsupported';
@@ -64,7 +62,7 @@ function LogoutWarning({ kind }: { kind: 'last' | 'note' | 'words' }) {
   const keep = () => store.set(logoutWarningAtom, false);
   const out = () => {
     keep();
-    void logout().then(() => identityChanged('login'));
+    void logout().then(() => identityChanged());
   };
   const add = () => {
     setSaid('');
@@ -247,8 +245,6 @@ function LoggedIn({ me }: { me: string }) {
 
       <LinkedLogins />
 
-      <StreamDestinations />
-
       <ShieldSettingsSection />
 
       <Block title="sessions" inline>
@@ -266,7 +262,7 @@ function LoggedIn({ me }: { me: string }) {
                   return;
                 }
                 if (w === 'toast') store.set(logoutToastAtom, PASSKEY_TOAST);
-                void logout().then(() => identityChanged('login'));
+                void logout().then(() => identityChanged());
               });
             }}
           >
@@ -279,7 +275,7 @@ function LoggedIn({ me }: { me: string }) {
                 type="button"
                 className={cn(SESSION_SEG, 'border-decrease bg-decrease text-white hover:opacity-90')}
                 onClick={() => {
-                  void logoutAll().then(() => identityChanged('login'));
+                  void logoutAll().then(() => identityChanged());
                 }}
               >
                 sure? every device
@@ -441,87 +437,3 @@ function LinkedLogins() {
   );
 }
 
-const DESTINATION_ICONS: Record<DestinationPlatform, RemixiconComponentType> = {
-  twitch: RiTwitchLine,
-  kick: RiKickLine,
-  youtube: RiYoutubeLine,
-  custom: RiLinkM
-};
-
-const DESTINATION_LABELS: Record<DestinationPlatform, string> = {
-  twitch: 'Twitch',
-  kick: 'Kick',
-  youtube: 'YouTube',
-  custom: DESTINATION_WORDS.custom
-};
-
-function StreamDestinations() {
-  const { data } = useDestinations();
-  const client = useQueryClient();
-  const [status, setStatus] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [sure, setSure] = useState<string | null>(null);
-  if (!data?.destinations.length) return null;
-  const asked = data.destinations.find((d) => d.id === sure);
-
-  async function disconnect(id: string) {
-    setBusy(true);
-    setStatus('');
-    try {
-      await api.removeDestination(id);
-      await client.invalidateQueries({ queryKey: DESTINATIONS_KEY });
-    } catch (err) {
-      setStatus(`not disconnected: ${messageOf(err)}`);
-    } finally {
-      setSure(null);
-      setBusy(false);
-    }
-  }
-
-  return (
-    <Block id="sec-destinations" title="stream destinations">
-      <ul className="flex flex-col">
-        {data.destinations.map((d) => {
-          const Icon = DESTINATION_ICONS[d.platform];
-          const name = d.name || DESTINATION_WORDS[d.platform];
-          return (
-            <li key={d.id} id={`sec-destination-${d.platform}`} className="flex items-center justify-between gap-x-4 gap-y-1.5 py-1.5">
-              <span className="flex shrink-0 items-center gap-2 text-sm font-semibold">
-                <Icon aria-hidden size={16} />
-                {DESTINATION_LABELS[d.platform]}
-              </span>
-              <span className={PILL}>
-                <span className="flex min-w-0 items-center py-1.5 pl-3 pr-3 text-textPrimary">
-                  <span className="min-w-0 max-w-[180px] truncate">{name}</span>
-                </span>
-                <button
-                  id={`sec-disconnect-${d.platform}`}
-                  type="button"
-                  className={`${SEGMENT} ${FOCUS} text-textSecondary hover:bg-decrease/10 hover:text-decrease`}
-                  onClick={() => setSure(d.id)}
-                >
-                  disconnect
-                </button>
-              </span>
-            </li>
-          );
-        })}
-      </ul>
-      {asked && (
-        <ConfirmDialog
-          id="sec-disconnect-confirm"
-          title={`disconnect ${asked.name || DESTINATION_WORDS[asked.platform]}`}
-          heroIcon={RiLinkUnlinkM}
-          closable
-          yes="disconnect"
-          no="keep"
-          stayOpen
-          busy={busy}
-          onYes={() => void disconnect(asked.id)}
-          onNo={() => setSure(null)}
-        />
-      )}
-      <Status id="sec-destinations-status" text={status} quiet />
-    </Block>
-  );
-}

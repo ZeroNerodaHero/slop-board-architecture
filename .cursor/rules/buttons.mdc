@@ -10,7 +10,7 @@ Every clickable action is a box: the shared `Button` (or `buttonClassName` on a 
 
 `Button` draws a 1px border and a fill, and a hover that changes a colour or the border: no shadow (no-box-shadow.mdc), and the only press movement is the shared `active:scale-[0.97]` (held still under reduced motion).
 
-- **A commit** (make it, go live, log in, the yes on a dialog): `variant="primary"`, the default size.
+- **A commit** (make it, post, log in, the yes on a dialog): `variant="primary"`, the default size.
 - **A small action in a row** (rename, add, kick, save, cancel, the no on a confirm): `size="sm"`. It is `px-3 py-1.5 text-sm`, a `primaryStroke` border that hovers to a lifted fill and a stronger stroke, a `primaryBlue` focus outline, `opacity-50` and no hover when disabled, and `max-md:min-h-11` so it stays a thumb's height on a phone. Pick the variant:
   - `variant="secondary"` (default): a neutral action.
   - `variant="outline"`: the one action in the row that moves things forward (add, save, join).

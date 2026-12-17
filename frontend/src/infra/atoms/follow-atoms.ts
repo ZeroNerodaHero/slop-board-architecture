@@ -1,12 +1,10 @@
 import { atom } from 'jotai';
 import { atomWithStorage } from 'jotai/utils';
 
-import { api, cleanSearch, type Followed, messageOf, nameMatches, type Recent, SEARCH_ANYWHERE_FROM, SEARCH_LIMIT, type SearchHit, type Streamer } from '@/infra/api';
+import { api, cleanSearch, type Followed, messageOf, nameMatches, SEARCH_ANYWHERE_FROM, SEARCH_LIMIT, type SearchHit, type UserCard } from '@/infra/api';
 import { loadMe, meAtom } from '@/infra/atoms/auth-atoms';
 import { PRESENCE_RANK } from '@/infra/atoms/presence-atoms';
-import { recount } from '@/infra/follower-count';
 import { isValidName } from '@/infra/names';
-import { queryClient } from '@/infra/query-client';
 import { store } from '@/infra/store';
 
 const loginFollowingAtom = atom<Followed[] | undefined>(undefined);
@@ -34,7 +32,7 @@ const answers = new Map<string, { hits: SearchHit[]; at: number }>();
 let searchTimer: number | undefined;
 
 export interface Peek {
-  card: Streamer;
+  card: UserCard;
   at: number;
 }
 export const peeksAtom = atom<Record<string, Peek>>({});
@@ -74,7 +72,7 @@ export function loadPeek(name: string): Promise<void> {
   let peek = peeking.get(name);
   if (!peek) {
     peek = api
-      .streamer(name)
+      .user(name)
       .then((card) => store.set(peeksAtom, { ...store.get(peeksAtom), [name]: { card, at: Date.now() } }))
       .catch(() => {
       })
@@ -99,11 +97,6 @@ function markPeek(name: string, following: boolean) {
   store.set(peeksAtom, { ...peeks, [name]: { ...had, card: { ...had.card, followers, following } } });
 }
 
-function markRecent(name: string, following: boolean) {
-  queryClient.setQueryData<Recent[]>(['recent'], (found) => found && recount(found, name, following));
-  void queryClient.invalidateQueries({ queryKey: ['recent'] });
-}
-
 export async function follow(name: string): Promise<boolean> {
   store.set(followNoteAtom, '');
   await loadMe();
@@ -118,12 +111,11 @@ export async function follow(name: string): Promise<boolean> {
   if (!list.some((f) => f.name === name)) {
     store.set(loginFollowingAtom, [
       ...list,
-      { name, verified: false, avatar: null, bio: '', live: false, presence: 'offline', followed_at: new Date().toISOString(), mutual: false }
+      { name, verified: false, avatar: null, bio: '', presence: 'offline', followed_at: new Date().toISOString(), mutual: false }
     ]);
   }
   markSearch(name, true);
   markPeek(name, true);
-  markRecent(name, true);
   void loadFollowing();
   return true;
 }
@@ -144,7 +136,6 @@ export async function unfollow(name: string): Promise<boolean> {
   );
   markSearch(name, false);
   markPeek(name, false);
-  markRecent(name, false);
   return true;
 }
 
@@ -246,7 +237,6 @@ const guestFollowingAtom = atom((get): Followed[] | undefined => {
         verified: card?.verified ?? false,
         avatar: card?.avatar ?? null,
         bio: card?.bio ?? '',
-        live: presence === 'streaming',
         presence,
         followed_at: at,
         mutual: false

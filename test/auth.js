@@ -61,28 +61,12 @@ const body = async (res) => {
     return 'and dummy- names are 403';
   });
 
-  await step('go live on a claimed name: anonymous 403, the owner 200', async () => {
-    const no = await anon.post(`/api/streams/${NAME}/go-live`);
-    const noBody = await body(no);
-    expect(no.status() === 403 && /account/.test(noBody && noBody.error), `anonymous got ${no.status()} ${JSON.stringify(noBody)}`);
-    const yes = await owner.post(`/api/streams/${NAME}/go-live`);
-    const grant = await body(yes);
-    expect(yes.status() === 200 && grant.session && grant.token, `owner got ${yes.status()} ${JSON.stringify(grant)}`);
-    const stop = await owner.post(`/api/streams/${NAME}/stop?session=${grant.session}&token=${grant.token}`);
-    expect(stop.status() === 200, `stop got ${stop.status()}`);
-    const free = await anon.post(`/api/streams/free${RUN}/go-live`);
-    const freeGrant = await body(free);
-    expect(free.status() === 200, `free name got ${free.status()}`);
-    await anon.post(`/api/streams/free${RUN}/stop?session=${freeGrant.session}&token=${freeGrant.token}`);
-    return `"${noBody.error}"`;
-  });
-
   await step('the bio of a claimed name: anonymous 403, the owner 200', async () => {
-    const no = await anon.put(`/api/streamers/${NAME}`, { data: { bio: 'not mine' } });
+    const no = await anon.put(`/api/users/${NAME}`, { data: { bio: 'not mine' } });
     expect(no.status() === 403, `anonymous got ${no.status()}`);
-    const yes = await owner.put(`/api/streamers/${NAME}`, { data: { bio: 'mine' } });
+    const yes = await owner.put(`/api/users/${NAME}`, { data: { bio: 'mine' } });
     expect(yes.status() === 200, `owner got ${yes.status()}`);
-    const read = await body(await anon.get(`/api/streamers/${NAME}`));
+    const read = await body(await anon.get(`/api/users/${NAME}`));
     expect(read.bio === 'mine', `bio is ${JSON.stringify(read)}`);
     return 'bio stays "mine"';
   });
@@ -161,20 +145,17 @@ const body = async (res) => {
 
   const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', headless: true, args: ARGS });
   const fresh = async () => (await browser.newContext({ ignoreHTTPSErrors: true })).newPage();
-  const ROOM = 'authroom' + RUN;
 
-  await step('the login page: the user panel shows me, go live streams as me', async () => {
+  await step('the login page: the user panel shows me, ?next= lands on that page', async () => {
     const p = await fresh();
-    await p.goto(`${BASE}/login?next=/live`, { waitUntil: 'domcontentloaded' });
+    await p.goto(`${BASE}/login?next=/people`, { waitUntil: 'domcontentloaded' });
     await p.fill('#auth-name', NAME);
     await p.fill('#auth-password', 'a brand new password 7!');
     await p.click('#auth-submit');
     await p.waitForFunction((n) => document.querySelector('#me')?.textContent === n, NAME, { timeout: 10000 });
-    expect(p.url().endsWith('/live'), `landed on ${p.url()}`);
-    await p.waitForSelector('#chat[data-phase]', { timeout: 10000 });
-    expect((await p.$('#pick-name')) === null, 'the page asks a login to pick a name');
+    await p.waitForURL((u) => u.pathname === '/people', { timeout: 10000 });
     await p.close();
-    return 'then /live';
+    return 'then /people';
   });
 
   await step('?next=/\\evil.com (a browser reads it as //evil.com) is not a place to land: home instead', async () => {
@@ -190,50 +171,6 @@ const body = async (res) => {
     return `landed on ${url.pathname}`;
   });
 
-  await step('chat as a login: no nick box, the line is marked verified', async () => {
-    const p = await fresh();
-    await p.goto(`${BASE}/login?next=/watch/${ROOM}`, { waitUntil: 'domcontentloaded' });
-    await p.fill('#auth-name', NAME);
-    await p.fill('#auth-password', 'a brand new password 7!');
-    await p.click('#auth-submit');
-    await p.waitForSelector('#chat-text', { timeout: 15000 });
-    expect((await p.$('#chat-nick')) === null, 'a nick box showed for a login');
-    await p.waitForFunction(() => /live/.test(document.querySelector('#chat-count').textContent), null, { timeout: 10000 });
-    await p.fill('#chat-text', 'hi from the account');
-    await p.click('#chat-send');
-    await p.waitForFunction((n) => [...document.querySelectorAll('#chat-lines p')].some((l) => l.dataset.verified === 'true' && l.textContent.includes(n) && l.textContent.includes('hi from the account')), NAME, { timeout: 10000 });
-    await p.close();
-    return `line from ${NAME} ✓`;
-  });
-
-  await step('anonymous with a claimed nick is refused and gets the nick box back', async () => {
-    const p = await fresh();
-    await p.goto(`${BASE}/watch/${ROOM}`, { waitUntil: 'domcontentloaded' });
-    await p.waitForSelector('#chat-nick', { timeout: 10000 });
-    await p.fill('#chat-nick', NAME);
-    await p.click('#chat-join');
-    await p.waitForFunction(() => /account/.test(document.querySelector('#chat-status')?.textContent || ''), null, { timeout: 10000 });
-    await p.waitForSelector('#chat-nick', { timeout: 5000 });
-    const notice = await p.textContent('#chat-status');
-    await p.fill('#chat-nick', 'someone' + RUN);
-    await p.click('#chat-join');
-    await p.waitForSelector('#chat-text', { timeout: 10000 });
-    await p.close();
-    return `"${notice}"`;
-  });
-
-  await step('anonymous with the claimed nick in capitals is refused too', async () => {
-    const p = await fresh();
-    await p.goto(`${BASE}/watch/${ROOM}`, { waitUntil: 'domcontentloaded' });
-    await p.waitForSelector('#chat-nick', { timeout: 10000 });
-    await p.fill('#chat-nick', NAME.toUpperCase());
-    await p.click('#chat-join');
-    await p.waitForFunction(() => /account/.test(document.querySelector('#chat-status')?.textContent || ''), null, { timeout: 10000 });
-    await p.waitForSelector('#chat-nick', { timeout: 5000 });
-    await p.close();
-    return `${NAME.toUpperCase()} refused`;
-  });
-
   await step('log out from the user panel: the name box is free again', async () => {
     const p = await fresh();
     await p.goto(`${BASE}/login`, { waitUntil: 'domcontentloaded' });
@@ -243,11 +180,11 @@ const body = async (res) => {
     await p.hover('#user-panel');
     await p.waitForSelector('#logout', { timeout: 10000 });
     await p.click('#logout');
-    await p.waitForSelector('#username', { timeout: 10000 });
+    await p.waitForSelector('#login-link', { timeout: 10000 });
     const me = await body(await anon.get('/api/me'));
     expect(me.name === null, 'anon context should still be nobody');
     await p.close();
-    return 'the panel shows the name box';
+    return 'the panel shows log in';
   });
 
   const PW2 = 'a brand new password 7!';
@@ -274,20 +211,10 @@ const body = async (res) => {
     return `id ${me.id.slice(0, 8)}…  403 400 403 409`;
   });
 
-  await step('rename while live is 409; stopped, it works: same id, the other device stays in, a watcher moves', async () => {
-    const live = await owner.post(`/api/streams/${NAME}/go-live`);
-    expect(live.status() === 200, `go-live got ${live.status()}`);
-    const grant = await body(live);
-    const busy = await owner.post('/api/name', { data: { name: NEW, password: PW2 } });
-    expect(busy.status() === 409 && /stop/.test((await body(busy)).error), `while live got ${busy.status()}`);
-    const stop = await owner.post(`/api/streams/${NAME}/stop?session=${grant.session}&token=${grant.token}`);
-    expect(stop.status() === 200, `stop got ${stop.status()}`);
+  await step('rename: same id, the other device stays in', async () => {
     const device = await request.newContext({ baseURL: BASE, ignoreHTTPSErrors: true });
     const second = await device.post('/api/login', { data: { name: NAME, password: PW2 } });
     expect(second.status() === 200, `the other device's login got ${second.status()}`);
-    const watcher = await fresh();
-    await watcher.goto(`${BASE}/watch/${NAME}`, { waitUntil: 'domcontentloaded' });
-    await watcher.waitForFunction(() => /not live|loading|checking/.test(document.querySelector('#status')?.textContent || ''), null, { timeout: 10000 });
     const before = await body(await owner.get('/api/me'));
     const res = await owner.post('/api/name', { data: { name: NEW, password: PW2 } });
     const got = await body(res);
@@ -297,25 +224,19 @@ const body = async (res) => {
     const other = await body(await device.get('/api/me'));
     expect(after.name === NEW && after.id === before.id, `me after: ${JSON.stringify(after)}`);
     expect(other.name === NEW && other.id === before.id, `the other device sees ${JSON.stringify(other)}`);
-    await watcher.waitForFunction((n) => location.pathname === `/watch/${n}`, NEW, { timeout: 10000 });
-    await watcher.close();
     await device.dispose();
     return `${NAME} → ${NEW}, id ${before.id.slice(0, 8)}… kept`;
   });
 
-  await step('the old name is held: signup 409, /watch/<old> is a 302, the grant says the new name, another rename waits', async () => {
+  await step('the old name is held: signup 409, another rename waits', async () => {
     const up = await anon.post('/api/signup', { data: { name: NAME, password: PW } });
     expect(up.status() === 409, `a signup on the held name got ${up.status()}`);
-    const doc = await anon.get(`/watch/${NAME}`, { maxRedirects: 0 });
-    expect(doc.status() === 302 && doc.headers()['location'] === `/watch/${NEW}`, `the document got ${doc.status()} → ${doc.headers()['location']}`);
-    const grant = await body(await anon.post(`/api/streams/${NAME}/watch`));
-    expect(grant && grant.name === NEW, `the grant says ${JSON.stringify(grant)}`);
     const again = await owner.post('/api/name', { data: { name: 'again' + RUN, password: PW2 } });
     expect(again.status() === 403 && /again from/.test((await body(again)).error), `a second rename got ${again.status()}`);
-    const old = await body(await anon.get(`/api/streamers/${NAME}`));
-    const now = await body(await anon.get(`/api/streamers/${NEW}`));
+    const old = await body(await anon.get(`/api/users/${NAME}`));
+    const now = await body(await anon.get(`/api/users/${NEW}`));
     expect(old.verified === false && now.verified === true, `old verified ${old.verified}, new ${now.verified}`);
-    return `302 → /watch/${NEW}; the grant is for ${grant.name}`;
+    return `${NAME} held for ${NEW}`;
   });
 
   await step('the pages: logging in as the new name shows it, and the profile tab has the name box', async () => {

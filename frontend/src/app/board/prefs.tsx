@@ -1,0 +1,137 @@
+import { RiCloseLine, RiFilter3Line } from '@remixicon/react'
+import { useQuery } from '@tanstack/react-query'
+import { useAtomValue } from 'jotai'
+import { useState, useSyncExternalStore } from 'react'
+
+import { boardKeys } from '@/app/board/data'
+import { BoardError, failureOf } from '@/app/board/failure'
+import {
+  type BoardFilters,
+  getFilters,
+  hideWord,
+  NO_FILTERS,
+  readLocalFilters,
+  showWord,
+  subscribeLocalFilters,
+  wordOk,
+  writeLocalFilters
+} from '@/contracts/board-filters'
+import { meAtom } from '@/infra/atoms/auth-atoms'
+import { queryClient } from '@/infra/query-client'
+import { Button, buttonClassName } from '@/shared-components/Button'
+import { ConfirmDialog } from '@/shared-components/ConfirmDialog'
+import { INPUT } from '@/shared-components/input'
+import { Tooltip } from '@/shared-components/Tooltip'
+import { cn } from '@/utils/cn'
+
+export function useFilters() {
+  const me = useAtomValue(meAtom)
+  const signedIn = typeof me === 'string'
+  const local = useSyncExternalStore(subscribeLocalFilters, readLocalFilters, () => NO_FILTERS)
+  const remote = useQuery({ queryKey: [...boardKeys.filters, me ?? ''], queryFn: getFilters, enabled: signedIn })
+  const filters: BoardFilters = signedIn ? (remote.data ?? NO_FILTERS) : local
+  const change = async (word: string, on: boolean) => {
+    if (!signedIn) {
+      writeLocalFilters({ words: on ? [...filters.words, word] : filters.words.filter((item) => item !== word) })
+      return
+    }
+    await (on ? hideWord(word) : showWord(word))
+    await queryClient.invalidateQueries({ queryKey: boardKeys.filters })
+  }
+  return { filters, change }
+}
+
+function HideWordsDialog({ onClose, onFailed }: { onClose: () => void; onFailed: (message: string) => void }) {
+  const { filters, change } = useFilters()
+  const [word, setWord] = useState('')
+  const next = word.trim().toLowerCase()
+  const ok = wordOk(next)
+  const run = (target: string, on: boolean) =>
+    change(target, on).catch((err: unknown) => {
+      const words = failureOf(err)
+      if (words) onFailed(words)
+    })
+  return (
+    <ConfirmDialog id="board-hide-words" title="hide words" closable alone yes="done" onYes={onClose} onNo={onClose}>
+      <form
+        className="relative flex w-full items-center gap-2"
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (!ok) return
+          setWord('')
+          if (filters.words.includes(next)) return
+          void run(next, true)
+        }}
+      >
+        <label htmlFor="hide-word-input" className="sr-only">
+          hide word
+        </label>
+        <input
+          id="hide-word-input"
+          value={word}
+          placeholder="word"
+          autoComplete="off"
+          onChange={(e) => setWord(e.target.value)}
+          className={cn(INPUT, 'h-9 min-w-0 flex-1 text-sm')}
+        />
+        <Button type="submit" size="sm" variant="outline" disabled={!ok}>
+          hide
+        </Button>
+      </form>
+      <div className="h-24 w-full overflow-y-auto">
+        {filters.words.length === 0 ? (
+          <p className="py-3 text-center text-xs text-textTertiary">no hidden words</p>
+        ) : (
+          <ul className="flex flex-wrap gap-1.5">
+            {filters.words.map((item) => (
+              <li key={item} className="inline-flex items-center gap-1 rounded-control border border-primaryStroke bg-background py-1 pl-2.5 pr-1 text-xs text-textPrimary">
+                <span>{item}</span>
+                <Tooltip content="remove">
+                  <button
+                    type="button"
+                    aria-label={`remove ${item}`}
+                    onClick={() => void run(item, false)}
+                    className="relative flex h-5 w-5 items-center justify-center rounded-control text-textTertiary hover:bg-backgroundTertiary hover:text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue max-md:after:absolute max-md:after:-inset-2.5 max-md:after:content-['']"
+                  >
+                    <RiCloseLine aria-hidden size={12} />
+                  </button>
+                </Tooltip>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </ConfirmDialog>
+  )
+}
+
+export function HideWordsButton({ id = 'board-hide-words' }: { id?: string }) {
+  const [wordsOpen, setWordsOpen] = useState(false)
+  const [failed, setFailed] = useState<string | null>(null)
+  const count = useFilters().filters.words.length
+  return (
+    <>
+      <Tooltip content="hide words">
+        <button
+          type="button"
+          id={id}
+          aria-label="hide words"
+          onClick={() => setWordsOpen(true)}
+          className={buttonClassName('secondary', cn('relative h-7 w-7 p-0', count > 0 && 'border-primaryBlue text-primaryBlue'), 'sm')}
+        >
+          <RiFilter3Line aria-hidden size={14} />
+        </button>
+      </Tooltip>
+      {wordsOpen && (
+        <HideWordsDialog
+          onClose={() => setWordsOpen(false)}
+          onFailed={(message) => {
+            setWordsOpen(false)
+            setFailed(message)
+          }}
+        />
+      )}
+      {failed && <BoardError id={`${id}-failed`} words={failed} onClose={() => setFailed(null)} />}
+    </>
+  )
+}

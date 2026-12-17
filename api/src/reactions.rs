@@ -80,7 +80,7 @@ async fn lock_line(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, line: &str) -
 
 pub(crate) async fn set_line(db: &PgPool, room: &str, line: &str, user: Uuid, emoji: &str, on: bool) -> Result<Set, sqlx::Error> {
     if !on {
-        let gone = sqlx::query("DELETE FROM chat_reactions WHERE room = $1 AND line_id = $2 AND emoji = $3 AND user_id = $4")
+        let gone = sqlx::query("DELETE FROM chat_reactions WHERE channel = $1 AND line_id = $2 AND emoji = $3 AND user_id = $4")
             .bind(room)
             .bind(line)
             .bind(emoji)
@@ -92,10 +92,10 @@ pub(crate) async fn set_line(db: &PgPool, room: &str, line: &str, user: Uuid, em
     let mut tx = db.begin().await?;
     lock_line(&mut tx, &format!("{room} {line}")).await?;
     let added = sqlx::query(
-        "INSERT INTO chat_reactions (room, line_id, emoji, user_id)
+        "INSERT INTO chat_reactions (channel, line_id, emoji, user_id)
          SELECT $1, $2, $3, $4
-          WHERE EXISTS (SELECT 1 FROM chat_reactions WHERE room = $1 AND line_id = $2 AND emoji = $3)
-             OR (SELECT count(DISTINCT emoji) FROM chat_reactions WHERE room = $1 AND line_id = $2) < $5
+          WHERE EXISTS (SELECT 1 FROM chat_reactions WHERE channel = $1 AND line_id = $2 AND emoji = $3)
+             OR (SELECT count(DISTINCT emoji) FROM chat_reactions WHERE channel = $1 AND line_id = $2) < $5
          ON CONFLICT DO NOTHING",
     )
     .bind(room)
@@ -109,7 +109,7 @@ pub(crate) async fn set_line(db: &PgPool, room: &str, line: &str, user: Uuid, em
     if added.rows_affected() > 0 {
         return Ok(Set::Changed);
     }
-    let mine: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM chat_reactions WHERE room = $1 AND line_id = $2 AND emoji = $3 AND user_id = $4)")
+    let mine: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM chat_reactions WHERE channel = $1 AND line_id = $2 AND emoji = $3 AND user_id = $4)")
         .bind(room)
         .bind(line)
         .bind(emoji)
@@ -169,11 +169,11 @@ pub(crate) async fn with_reactions<'a>(db: &PgPool, viewer: Option<Uuid>, lines:
     let rows: Vec<ReactionRow> = match tokio::time::timeout(
         Duration::from_secs(2),
         sqlx::query_as(
-            "SELECT r.room, r.line_id, r.emoji, count(*), ((array_agg(s.name ORDER BY r.at, s.name))[1:$3])::text[],
+            "SELECT r.channel, r.line_id, r.emoji, count(*), ((array_agg(u.name ORDER BY r.at, u.name))[1:$3])::text[],
                     COALESCE(bool_or(r.user_id = $4), false)
-             FROM chat_reactions r JOIN streamers s ON s.id = r.user_id
-             WHERE (r.room, r.line_id) IN (SELECT * FROM unnest($1::text[], $2::text[]))
-             GROUP BY r.room, r.line_id, r.emoji
+             FROM chat_reactions r JOIN users u ON u.id = r.user_id
+             WHERE (r.channel, r.line_id) IN (SELECT * FROM unnest($1::text[], $2::text[]))
+             GROUP BY r.channel, r.line_id, r.emoji
              ORDER BY min(r.at), r.emoji",
         )
         .bind(&rooms)
@@ -205,7 +205,7 @@ macro_rules! dm_reactions_sql {
     () => {
         "(SELECT COALESCE(json_agg(json_build_object('emoji', x.emoji, 'count', x.n, 'who', x.who) ORDER BY x.first, x.emoji), '[]'::json)
             FROM (SELECT r.emoji, count(*) AS n, (array_agg(rs.name ORDER BY r.at, rs.name))[1:25] AS who, min(r.at) AS first
-                    FROM dm_reactions r JOIN streamers rs ON rs.id = r.user_id
+                    FROM dm_reactions r JOIN users rs ON rs.id = r.user_id
                    WHERE r.dm_id = d.id GROUP BY r.emoji) x)"
     };
 }
@@ -272,7 +272,6 @@ mod tests {
             id: line.into(),
             from: alice_name.clone(),
             text: "hi".into(),
-            streamer: false,
             verified: true,
             groups: Vec::new(),
             avatar: None,
@@ -288,8 +287,6 @@ mod tests {
             reactions: Vec::new(),
             embed: None,
             sizes: Default::default(),
-            source: None,
-            guest: None,
         }];
         with_reactions(&pool, Some(bob), lines.iter_mut().map(|l| (room.as_str(), l))).await;
         let first = &lines[0].reactions[0];

@@ -18,31 +18,27 @@ function block(src: string, start: string, end: string): string {
   return src.slice(from, to);
 }
 
-test('the home live and groups heading pills are the links, with a trailing arrow and a tooltip', () => {
+test('the home groups heading pill is the link, with a trailing arrow and a tooltip', () => {
   assert.doesNotMatch(home, /MoreLink|aside=/);
-  assert.match(home, /to="\/active"\s+label="all active streams"\s+linkId="home-live-more"/);
   assert.match(home, /to="\/groups"\s+label="all groups"\s+linkId="home-groups-more"/);
   const part = block(home, 'function Part(', '\n}\n');
-  assert.match(part, /<Tooltip content=\{label\}>\s*<Link id=\{linkId\} to=\{to\} className=\{cn\(SECTION_TITLE, line, TITLE_LINK\)\}>/);
-  assert.match(part, /<RiArrowRightSLine aria-hidden size=\{16\} className=\{TITLE_ARROW\} \/>/);
+  assert.match(part, /<Tooltip content=\{label\}>\s*<Link id=\{linkId\} to=\{to\} className=\{cn\(SECTION_TITLE, line, 'text-sm', TITLE_LINK\)\}>/);
+  assert.match(part, /<RiArrowRightSLine aria-hidden size=\{14\} className=\{TITLE_ARROW\} \/>/);
   assert.doesNotMatch(part, /\stitle=/);
   const link = block(home, 'const TITLE_LINK', ';\n');
-  assert.match(link, /active:scale-\[0\.97\]/);
   assert.match(link, /bubble:hover:bg-secondaryStroke/);
   assert.match(link, /hover:border-textPrimary/);
-  assert.doesNotMatch(link, /shadow|ring-|translate/);
+  assert.doesNotMatch(link, /shadow|ring-|translate|active:scale|transition-/);
   const arrow = block(home, 'const TITLE_ARROW', ';\n');
-  assert.match(arrow, /group-hover\/title:translate-x-0\.5/);
-  assert.match(arrow, /group-focus-visible\/title:translate-x-0\.5/);
-  assert.match(arrow, /motion-reduce:group-hover\/title:translate-x-0/);
-  assert.match(part, /flex h-16 w-fit items-center max-md:static/);
+  assert.match(arrow, /group-hover\/title:text-textPrimary/);
+  assert.doesNotMatch(arrow, /translate|transition-/);
+  assert.match(part, /flex h-16 w-fit items-center gap-2 max-md:static/);
 });
 
-test('only the heading pills link out to /active and /groups', () => {
+test('only the heading pill links out to /groups', () => {
   assert.doesNotMatch(home, /id="active-home"|id="groups-home"/);
-  assert.equal(home.match(/to="\/active"/g)?.length, 1);
+  assert.doesNotMatch(home, /to="\/active"/);
   assert.equal(home.match(/to="\/groups"/g)?.length, 1);
-  assert.match(home, /heading=\{\s*<>\s*active streams\s*\{list &&/);
   assert.match(home, /heading="trending groups"/);
   assert.doesNotMatch(home, /id="groups-count"/);
 });
@@ -56,29 +52,28 @@ test('create group is gone from the home groups section', () => {
 });
 
 test('home and the section header share one section title module', () => {
-  assert.doesNotMatch(home, /const (SECTION_TITLE|LIVE_LINE|OFFLINE_LINE|SECTION_COUNT) =/);
+  assert.doesNotMatch(home, /const (SECTION_TITLE|NEW_LINE|OFFLINE_LINE|SECTION_COUNT) =/);
   assert.match(home, /from '@\/shared-components\/section'/);
   assert.match(frame, /from '@\/shared-components\/section'/);
   assert.match(SECTION_TITLE, /border-b-4/);
   assert.match(SECTION_TITLE, /bubble:rounded-control/);
 });
 
-test('home, active, groups and a group room share one page container and header row', () => {
+test('home, groups and a group room share one page container and header row', () => {
   assert.match(frame, /const SHELL = 'mx-auto w-full max-w-\[1600px\] px-6 pb-10 max-md:px-4';/);
   assert.match(frame, /const SHELL_ROW = 'sticky top-\[var\(--banner-h,0px\)\] z-30 flex h-16 items-center gap-4 bg-background py-3';/);
   const row = block(frame, 'function ShellRow(', '\n}\n');
   assert.match(row, /<div className="ml-auto flex shrink-0 items-center gap-2">\s*\{end\}\s*<TopActions \/>/);
   assert.doesNotMatch(block(frame, '  if (shell) {', '\n  }\n'), /BUBBLE_HEADER|flex-wrap|min-h-16|border-b /);
-  assert.match(home, /<PageFrame wide shell>/);
+  assert.match(home, /<PageFrame wide shell fit>/);
   const room = read('app/explore/ServerRoom.tsx');
   assert.equal(room.match(/<PageFrame\s+wide\s+fluid\s+shell\b/g)?.length, 2);
   assert.doesNotMatch(frame, /max-w-\[1360px\] px-5/);
 });
 
-test('active streams and groups opt into the section header', () => {
-  assert.match(block(read('app/home/ActivePage.tsx'), 'export function ActivePage', '\n}\n'), /section="live"/);
+test('groups opts into the section header', () => {
   assert.match(explore, /section="offline"/);
-  for (const page of ['app/watch/WatchPage.tsx', 'app/live/LivePage.tsx', 'app/admin/AdminPage.tsx', 'app/people/PeoplePage.tsx']) assert.doesNotMatch(read(page), /<PageFrame\b[^>]*\ssection=/, page);
+  for (const page of ['app/admin/AdminPage.tsx', 'app/people/PeoplePage.tsx']) assert.doesNotMatch(read(page), /<PageFrame\b[^>]*\ssection=/, page);
 });
 
 test('the section header is a segmented pill: a back to home segment, a divider and the static page label, actions at the right', () => {
@@ -105,9 +100,9 @@ test('the section header is a segmented pill: a back to home segment, a divider 
   assert.match(crumbCss, /const CRUMB_DIVIDER = 'my-2 w-px[^']*bg-primaryStroke[^']*group-has-\[#home:hover\]\/crumb:opacity-0/);
   assert.doesNotMatch(crumbCss, /shadow|ring-|cursor-pointer|scale-(?!\[0\.97\]|100)/);
   const mobile = block(frame, '  if (mobile) {', '\n  if (person) {');
-  assert.match(mobile, /\{title && !section && !homeByGoLive && !homeByEnd && <MobileHomeLink \/>\}/);
+  assert.match(mobile, /\{title && !section && !homeInActions && !homeByEnd && <MobileHomeLink \/>\}/);
   assert.match(mobile, /<SectionCrumb titleId=\{titleId\} title=\{title\} className="ml-1" \/>/);
-  assert.match(mobile, /home=\{homeByGoLive && !section\}/);
+  assert.match(mobile, /home=\{homeInActions && !section\}/);
   assert.match(mobile, /<\/div>\s*\{titleEnd && <div className="mb-3">\{titleEnd\}<\/div>\}\s*\{children\}/);
   assert.match(variant, /<SectionCrumb titleId=\{titleId\} title=\{title\} \/>\}\s*\{titleEnd\}\s*<\/>\s*}\s*end=\{aside\}/);
 });

@@ -10,7 +10,7 @@ use crate::search::private;
 use crate::{signed_in, App, Refusal};
 
 const MAX_TZ_MINUTES: i64 = 14 * 60;
-const MAX_ROOMS: usize = 2000;
+const MAX_CHANNELS: usize = 2000;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Window {
@@ -57,8 +57,8 @@ struct Counted {
     cumulative: bool,
 }
 
-const COUNTED: [Counted; 11] = [
-    Counted { key: "signups", table: "streamers", column: "created_at", cumulative: true },
+const COUNTED: [Counted; 8] = [
+    Counted { key: "signups", table: "users", column: "created_at", cumulative: true },
     Counted { key: "groups", table: "groups", column: "created_at", cumulative: true },
     Counted { key: "joins", table: "memberships", column: "joined_at", cumulative: true },
     Counted { key: "follows", table: "follows", column: "followed_at", cumulative: true },
@@ -66,9 +66,6 @@ const COUNTED: [Counted; 11] = [
     Counted { key: "channels", table: "channels", column: "created_at", cumulative: true },
     Counted { key: "emotes", table: "group_emotes", column: "created_at", cumulative: true },
     Counted { key: "bans", table: "bans", column: "banned_at", cumulative: false },
-    Counted { key: "stream_bans", table: "stream_bans", column: "banned_at", cumulative: false },
-    Counted { key: "destinations", table: "stream_destinations", column: "created_at", cumulative: false },
-    Counted { key: "streams", table: "stream_sessions", column: "started_at", cumulative: true },
 ];
 
 async fn per_bucket(app: &App, w: Window, table: &str, column: &str) -> Result<Vec<i64>, sqlx::Error> {
@@ -87,31 +84,12 @@ async fn before(app: &App, w: Window, table: &str, column: &str) -> Result<i64, 
     sqlx::query_scalar(&sql).bind(w.start as f64).fetch_one(&app.db).await
 }
 
-async fn live(app: &App, w: Window) -> Result<(Vec<i64>, Vec<i64>), sqlx::Error> {
-    let rows: Vec<(i32, i64, i64)> = sqlx::query_as(
-        "SELECT g.i, count(ss.started_at), COALESCE(max(ss.peak_viewers), 0)::bigint
-         FROM generate_series(0, $3::int - 1) AS g(i)
-         LEFT JOIN stream_sessions ss
-           ON ss.started_at < to_timestamp($1 + $2 * (g.i + 1))
-          AND (ss.ended_at IS NULL OR ss.ended_at >= to_timestamp($1 + $2 * g.i))
-         GROUP BY g.i",
-    )
-    .bind(w.start as f64)
-    .bind(w.step as f64)
-    .bind(w.n as i32)
-    .fetch_all(&app.db)
-    .await?;
-    let streams: Vec<(i32, i64)> = rows.iter().map(|&(i, c, _)| (i, c)).collect();
-    let peaks: Vec<(i32, i64)> = rows.iter().map(|&(i, _, p)| (i, p)).collect();
-    Ok((fill(w.n, &streams), fill(w.n, &peaks)))
-}
-
 pub(crate) fn bucket_of(w: Window, ms: i64) -> Option<i32> {
     let i = (ms.div_euclid(1000) - w.start).div_euclid(w.step);
     (0..w.n).contains(&i).then_some(i as i32)
 }
 
-async fn chat_rooms(app: &App) -> Result<Vec<String>, redis::RedisError> {
+async fn chat_channels(app: &App) -> Result<Vec<String>, redis::RedisError> {
     let mut r = app.redis.clone();
     let mut cursor: u64 = 0;
     let mut keys = Vec::new();
@@ -119,25 +97,25 @@ async fn chat_rooms(app: &App) -> Result<Vec<String>, redis::RedisError> {
         let (next, got): (u64, Vec<String>) = redis::cmd("SCAN").arg(cursor).arg("MATCH").arg("chat:*").arg("COUNT").arg(1000).arg("TYPE").arg("stream").query_async(&mut r).await?;
         keys.extend(got);
         cursor = next;
-        if cursor == 0 || keys.len() >= MAX_ROOMS {
+        if cursor == 0 || keys.len() >= MAX_CHANNELS {
             break;
         }
     }
     keys.sort();
     keys.dedup();
-    keys.truncate(MAX_ROOMS);
+    keys.truncate(MAX_CHANNELS);
     Ok(keys)
 }
 
 type Lines = Vec<(String, Vec<String>)>;
 
 async fn messages(app: &App, w: Window) -> Result<Value, redis::RedisError> {
-    let rooms = chat_rooms(app).await?;
-    if rooms.is_empty() {
-        return Ok(json!({ "per": vec![0; w.n as usize], "rooms": 0, "floor": false }));
+    let channels = chat_channels(app).await?;
+    if channels.is_empty() {
+        return Ok(json!({ "per": vec![0; w.n as usize], "channels": 0, "floor": false }));
     }
     let mut pipe = redis::pipe();
-    for k in &rooms {
+    for k in &channels {
         pipe.cmd("XRANGE").arg(k).arg(w.start * 1000).arg("+").arg("COUNT").arg(KEEP_LINES);
         pipe.cmd("XRANGE").arg(k).arg("-").arg("+").arg("COUNT").arg(1);
         pipe.cmd("XLEN").arg(k);
@@ -156,23 +134,20 @@ async fn messages(app: &App, w: Window) -> Result<Value, redis::RedisError> {
         }
         rows.extend(recent.iter().filter_map(|(id, _)| bucket_of(w, line_ms(id)?)).map(|i| (i, 1)));
     }
-    Ok(json!({ "per": fill(w.n, &rows), "rooms": rooms.len(), "floor": floor }))
+    Ok(json!({ "per": fill(w.n, &rows), "channels": channels.len(), "floor": floor }))
 }
 
-type Totals = (i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64);
+type Totals = (i64, i64, i64, i64, i64, i64, i64, i64, i64, i64);
 
 async fn totals(app: &App) -> Result<Value, sqlx::Error> {
     let t: Totals = sqlx::query_as(
         "SELECT
-            (SELECT count(*) FROM streamers),
-            (SELECT count(*) FROM streamers WHERE NOT is_test),
+            (SELECT count(*) FROM users),
             (SELECT count(*) FROM groups),
             (SELECT count(*) FROM memberships),
             (SELECT count(*) FROM follows),
             (SELECT count(*) FROM dms),
             (SELECT count(*) FROM chat_lines),
-            (SELECT count(*) FROM stream_sessions),
-            (SELECT count(*) FROM stream_sessions WHERE ended_at IS NULL),
             (SELECT count(DISTINCT user_id) FROM logins WHERE last_seen > now() - interval '24 hours'),
             (SELECT count(DISTINCT user_id) FROM logins WHERE last_seen > now() - interval '7 days'),
             (SELECT count(*) FROM channels),
@@ -181,8 +156,8 @@ async fn totals(app: &App) -> Result<Value, sqlx::Error> {
     .fetch_one(&app.db)
     .await?;
     Ok(json!({
-        "users": t.0, "real_users": t.1, "groups": t.2, "joins": t.3, "follows": t.4, "dms": t.5, "messages": t.6,
-        "streams": t.7, "live_now": t.8, "active_24h": t.9, "active_7d": t.10, "channels": t.11, "emotes": t.12
+        "users": t.0, "groups": t.1, "joins": t.2, "follows": t.3, "dms": t.4, "messages": t.5,
+        "active_24h": t.6, "active_7d": t.7, "channels": t.8, "emotes": t.9
     }))
 }
 
@@ -208,9 +183,6 @@ pub(crate) async fn overview(State(app): State<App>, headers: HeaderMap, Query(q
         }
         series.insert(c.key.into(), json!(per));
     }
-    let (streams, peaks) = live(&app, w).await?;
-    series.insert("live".into(), json!(streams));
-    series.insert("peak_viewers".into(), json!(peaks));
     let chat = match messages(&app, w).await {
         Ok(v) => v,
         Err(e) => {

@@ -42,17 +42,16 @@ CREATE TABLE IF NOT EXISTS client_errors (
     build text,
     kind text NOT NULL,
     page text NOT NULL,
-    stream text,
     phase text,
     me text,
     ip text,
     ua text,
     message text NOT NULL,
     stack text,
-    extra jsonb
+    extra jsonb,
+    machine text NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS client_errors_at_idx ON client_errors (at DESC);
-ALTER TABLE client_errors ADD COLUMN IF NOT EXISTS machine text NOT NULL DEFAULT '';
 ";
 
 pub(crate) async fn connect(main: &PgPool, url: &str) -> Option<PgPool> {
@@ -154,14 +153,14 @@ pub(crate) async fn dropped(s: &AppState) -> i64 {
 pub(crate) async fn admins_with_accounts(db: &PgPool, names: Vec<String>) -> Result<Vec<Account>, sqlx::Error> {
     sqlx::query(
         "INSERT INTO admin_pins (name, user_id)
-         SELECT name, id FROM streamers WHERE name = ANY($1) AND password_hash IS NOT NULL
+         SELECT name, id FROM users WHERE name = ANY($1) AND password_hash IS NOT NULL
          ON CONFLICT (name) DO NOTHING",
     )
     .bind(&names)
     .execute(db)
     .await?;
     let pinned: Vec<(String, Uuid, String)> = sqlx::query_as(
-        "SELECT p.name, s.id, s.name FROM admin_pins p JOIN streamers s ON s.id = p.user_id WHERE p.name = ANY($1)",
+        "SELECT p.name, u.id, u.name FROM admin_pins p JOIN users u ON u.id = p.user_id WHERE p.name = ANY($1)",
     )
     .bind(&names)
     .fetch_all(db)
@@ -193,8 +192,6 @@ struct Report {
     stack: Option<String>,
     #[serde(default)]
     page: Option<String>,
-    #[serde(default)]
-    stream: Option<String>,
     #[serde(default)]
     phase: Option<String>,
     #[serde(default)]
@@ -287,14 +284,13 @@ async fn post_error(State(s): State<AppState>, headers: HeaderMap, body: String)
         return Ok(StatusCode::NO_CONTENT);
     };
     let written = sqlx::query(
-        "INSERT INTO client_errors (env, build, kind, page, stream, phase, me, ip, ua, message, stack, extra, machine)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
+        "INSERT INTO client_errors (env, build, kind, page, phase, me, ip, ua, message, stack, extra, machine)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
     )
     .bind(&s.env_name)
     .bind(clip_opt(&r.build, 64))
     .bind(kind)
     .bind(&page)
-    .bind(clip_opt(&r.stream, 32))
     .bind(clip_opt(&r.phase, 32))
     .bind(&me)
     .bind(&ip)
@@ -328,7 +324,6 @@ struct ErrorRow {
     build: Option<String>,
     kind: String,
     page: String,
-    stream: Option<String>,
     phase: Option<String>,
     me: Option<String>,
     ip: Option<String>,
@@ -349,7 +344,6 @@ type ErrorTuple = (
     Option<String>,
     Option<String>,
     Option<String>,
-    Option<String>,
     String,
     Option<String>,
     Option<Value>,
@@ -357,8 +351,8 @@ type ErrorTuple = (
 );
 
 impl From<ErrorTuple> for ErrorRow {
-    fn from((id, at, env, build, kind, page, stream, phase, me, ip, ua, message, stack, extra, machine): ErrorTuple) -> Self {
-        Self { id, at, env, machine, build, kind, page, stream, phase, me, ip, ua, message, stack, extra }
+    fn from((id, at, env, build, kind, page, phase, me, ip, ua, message, stack, extra, machine): ErrorTuple) -> Self {
+        Self { id, at, env, machine, build, kind, page, phase, me, ip, ua, message, stack, extra }
     }
 }
 
@@ -404,7 +398,7 @@ async fn list_errors(State(s): State<AppState>, headers: HeaderMap, q: Result<Qu
     };
     let limit = q.limit.unwrap_or(DEFAULT_LIST).clamp(1, MAX_LIST);
     let rows: Vec<ErrorTuple> = sqlx::query_as(
-        "SELECT id, at, env, build, kind, page, stream, phase, me, ip, ua, message, stack, extra, machine
+        "SELECT id, at, env, build, kind, page, phase, me, ip, ua, message, stack, extra, machine
          FROM client_errors
          WHERE ($1::timestamptz IS NULL OR at > $1)
            AND ($2::text IS NULL OR kind = $2)
@@ -435,7 +429,7 @@ mod tests {
     fn a_list_filter_is_none_when_empty_and_refused_when_it_could_match_nothing() {
         assert_eq!(list_filter(None).unwrap(), None);
         assert_eq!(list_filter(Some(String::new())).unwrap(), None);
-        assert_eq!(list_filter(Some("/watch/bob".into())).unwrap().as_deref(), Some("/watch/bob"));
+        assert_eq!(list_filter(Some("/profile/bob".into())).unwrap().as_deref(), Some("/profile/bob"));
         assert!(list_filter(Some("é".repeat(MAX_FIELD_CHARS))).is_ok());
         let long = list_filter(Some("x".repeat(MAX_FIELD_CHARS + 1))).unwrap_err();
         assert_eq!((long.0, long.1.as_str()), (StatusCode::BAD_REQUEST, "filter: 300 characters at most"));

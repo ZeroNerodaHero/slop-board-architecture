@@ -17,12 +17,11 @@ export interface DmWindow {
 }
 
 interface ChatLayout {
-  stream: ChatBox | null;
   dm: ChatBox | null;
   dmWindow: DmWindow | null;
 }
 
-const EMPTY: ChatLayout = { stream: null, dm: null, dmWindow: null };
+const EMPTY: ChatLayout = { dm: null, dmWindow: null };
 
 const storedChatLayoutAtom = atomWithStorage<unknown>('settings.chatLayout.v1', EMPTY, undefined, { getOnInit: true });
 
@@ -45,15 +44,12 @@ function validDmWindow(raw: unknown): DmWindow | null {
 const chatLayoutAtom = atom((get): ChatLayout => {
   const raw = get(storedChatLayoutAtom);
   const kept = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
-  return { stream: validBox(kept.stream), dm: validBox(kept.dm), dmWindow: validDmWindow(kept.dmWindow) };
+  return { dm: validBox(kept.dm), dmWindow: validDmWindow(kept.dmWindow) };
 });
 
 function keep(part: Partial<ChatLayout>) {
   store.set(storedChatLayoutAtom, { ...store.get(chatLayoutAtom), ...part });
 }
-
-export const keptStreamBox = () => store.get(chatLayoutAtom).stream;
-export const keepStreamBox = (box: ChatBox | null) => keep({ stream: box });
 
 export const keptDmBox = () => store.get(chatLayoutAtom).dm;
 export const keepDmBox = (box: ChatBox | null) => keep({ dm: box });

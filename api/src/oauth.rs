@@ -45,7 +45,6 @@ pub(crate) struct Spec {
     scope: &'static str,
     authorize_extra: &'static [(&'static str, &'static str)],
     parse: fn(&Value) -> Option<Profile>,
-    callback_base: &'static str,
     client_id_header: bool,
 }
 
@@ -59,7 +58,6 @@ const GOOGLE: Spec = Spec {
     scope: "openid email profile",
     authorize_extra: &[("prompt", "select_account")],
     parse: parse_google,
-    callback_base: OAUTH_BASE,
     client_id_header: false,
 };
 
@@ -73,7 +71,6 @@ const DISCORD: Spec = Spec {
     scope: "identify email",
     authorize_extra: &[],
     parse: parse_discord,
-    callback_base: OAUTH_BASE,
     client_id_header: false,
 };
 
@@ -87,7 +84,6 @@ const TWITCH: Spec = Spec {
     scope: "user:read:email",
     authorize_extra: &[],
     parse: parse_twitch,
-    callback_base: SHARED_BASE,
     client_id_header: true,
 };
 
@@ -101,12 +97,10 @@ const KICK: Spec = Spec {
     scope: "user:read",
     authorize_extra: &[],
     parse: parse_kick,
-    callback_base: SHARED_BASE,
     client_id_header: false,
 };
 
 const OAUTH_BASE: &str = "/api/oauth";
-pub(crate) const SHARED_BASE: &str = "/api/auth";
 
 const PROVIDERS: &[Spec] = &[GOOGLE, DISCORD, TWITCH, KICK];
 
@@ -156,16 +150,8 @@ impl Provider {
         self.0.label
     }
 
-    fn streams(self) -> bool {
-        self.0.callback_base == SHARED_BASE
-    }
-
     fn taken(self) -> String {
-        if self.streams() {
-            format!("that {} is already linked to another account", self.slug())
-        } else {
-            format!("that {} account is linked to another account here", self.label())
-        }
+        format!("that {} account is linked to another account here", self.label())
     }
 }
 
@@ -231,7 +217,7 @@ impl Config {
     }
 
     fn redirect_uri(&self, p: Provider) -> Option<String> {
-        Some(format!("{}{}/{}/callback", self.public_url.as_ref()?, p.0.callback_base, p.slug()))
+        Some(format!("{}{OAUTH_BASE}/{}/callback", self.public_url.as_ref()?, p.slug()))
     }
 }
 
@@ -271,7 +257,7 @@ pub(crate) fn pkce_challenge(verifier: &str) -> String {
     base64url(&Sha256::digest(verifier.as_bytes()))
 }
 
-pub(crate) fn check_state<'a>(query: Option<&'a str>, cookie: Option<&str>) -> Result<&'a str, &'static str> {
+fn check_state<'a>(query: Option<&'a str>, cookie: Option<&str>) -> Result<&'a str, &'static str> {
     let query = query.filter(|s| is_token(s)).ok_or("that login link is broken. try again")?;
     let cookie = cookie.filter(|s| is_token(s)).ok_or("that login started in another browser, or ran out. try again")?;
     if same_secret(query, cookie) {
@@ -377,7 +363,7 @@ fn signup_key(token: &str) -> String {
     format!("oauth:signup:{token}")
 }
 
-pub(crate) fn cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
+fn cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
     let prefix = format!("{name}=");
     headers
         .get_all(header::COOKIE)
@@ -389,23 +375,11 @@ pub(crate) fn cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
 }
 
 fn short_cookie(name: &str, value: &str, secs: u64) -> String {
-    path_cookie(name, value, secs, OAUTH_BASE)
-}
-
-fn path_cookie(name: &str, value: &str, secs: u64, path: &str) -> String {
-    format!("{name}={value}; Path={path}; Max-Age={secs}; HttpOnly; Secure; SameSite=Lax")
+    format!("{name}={value}; Path={OAUTH_BASE}; Max-Age={secs}; HttpOnly; Secure; SameSite=Lax")
 }
 
 fn gone_cookie(name: &str) -> String {
-    path_cookie(name, "", 0, OAUTH_BASE)
-}
-
-fn gone_state() -> [String; 2] {
-    [path_cookie(STATE_COOKIE, "", 0, OAUTH_BASE), path_cookie(STATE_COOKIE, "", 0, SHARED_BASE)]
-}
-
-pub(crate) fn is_login_state(headers: &HeaderMap, state: Option<&str>) -> bool {
-    check_state(state, cookie_value(headers, STATE_COOKIE).as_deref()).is_ok()
+    short_cookie(name, "", 0)
 }
 
 fn redirect_with(to: &str, cookies: &[String]) -> Response {
@@ -427,7 +401,7 @@ fn page_url(key: &str, value: &str) -> String {
 }
 
 fn fail(words: &str) -> Response {
-    redirect_with(&page_url("error", words), &gone_state())
+    redirect_with(&page_url("error", words), &[gone_cookie(STATE_COOKIE)])
 }
 
 #[derive(Debug, PartialEq, Clone)]
@@ -606,7 +580,7 @@ async fn who_is_it(config: &Config, p: Provider, code: &str, verifier: &str) -> 
 
 pub(crate) async fn linked_account(db: &sqlx::PgPool, p: Provider, provider_user_id: &str) -> Result<Option<Account>, sqlx::Error> {
     let row: Option<(Uuid, String)> = sqlx::query_as(
-        "SELECT s.id, s.name FROM oauth_identities o JOIN streamers s ON s.id = o.user_id
+        "SELECT u.id, u.name FROM oauth_identities o JOIN users u ON u.id = o.user_id
          WHERE o.provider = $1 AND o.provider_user_id = $2",
     )
     .bind(p.slug())
@@ -616,36 +590,9 @@ pub(crate) async fn linked_account(db: &sqlx::PgPool, p: Provider, provider_user
     Ok(row.map(|(id, name)| Account { id, name }))
 }
 
-pub(crate) async fn streaming_owner(db: &sqlx::PgPool, p: Provider, provider_user_id: &str) -> Result<Option<Account>, sqlx::Error> {
-    if !p.streams() {
-        return Ok(None);
-    }
-    let row: Option<(Uuid, String)> = sqlx::query_as(
-        "SELECT s.id, s.name FROM stream_destinations d JOIN streamers s ON s.id = d.user_id
-         WHERE d.platform = $1 AND d.external_id = $2 ORDER BY d.created_at LIMIT 1",
-    )
-    .bind(p.slug())
-    .bind(provider_user_id)
-    .fetch_optional(db)
-    .await?;
-    Ok(row.map(|(id, name)| Account { id, name }))
-}
-
-pub(crate) async fn login_owner(db: &sqlx::PgPool, p: Provider, provider_user_id: &str, shown: &Shown<'_>) -> Result<Option<Account>, sqlx::Error> {
-    if let Some(account) = linked_account(db, p, provider_user_id).await? {
-        return Ok(Some(account));
-    }
-    let Some(owner) = streaming_owner(db, p, provider_user_id).await? else { return Ok(None) };
-    let mut conn = db.acquire().await?;
-    if link(&mut conn, owner.id, p, provider_user_id, shown).await? == Linked::Yes {
-        log::info!("{}: linked {} on its first login with it", owner.name, p.slug());
-    }
-    Ok(Some(owner))
-}
-
 #[cfg(test)]
 pub(crate) async fn is_verified(db: &sqlx::PgPool, user: Uuid) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar(concat!("SELECT ", linked_sql!("s"), " FROM streamers s WHERE s.id = $1"))
+    sqlx::query_scalar(concat!("SELECT ", linked_sql!("u"), " FROM users u WHERE u.id = $1"))
         .bind(user)
         .fetch_optional(db)
         .await
@@ -733,7 +680,7 @@ pub(crate) fn may_unlink(has_password: bool, linked: &[String], p: Provider) -> 
 
 pub(crate) async fn unlink(db: &sqlx::PgPool, user: Uuid, p: Provider) -> Result<Unlink, sqlx::Error> {
     let mut tx = db.begin().await?;
-    let hash: Option<Option<String>> = sqlx::query_scalar("SELECT password_hash FROM streamers WHERE id = $1 FOR UPDATE")
+    let hash: Option<Option<String>> = sqlx::query_scalar("SELECT password_hash FROM users WHERE id = $1 FOR UPDATE")
         .bind(user)
         .fetch_optional(&mut *tx)
         .await?;
@@ -750,9 +697,9 @@ pub(crate) async fn unlink(db: &sqlx::PgPool, user: Uuid, p: Provider) -> Result
 pub(crate) async fn create_account(db: &sqlx::PgPool, name: &str, p: Provider, provider_user_id: &str, shown: &Shown<'_>) -> Result<Uuid, ApiError> {
     let mut tx = db.begin().await?;
     let id: Option<Uuid> = sqlx::query_scalar(
-        "INSERT INTO streamers (name, password_hash) VALUES ($1, $2)
+        "INSERT INTO users (name, password_hash) VALUES ($1, $2)
          ON CONFLICT (name) DO UPDATE SET password_hash = EXCLUDED.password_hash
-         WHERE streamers.password_hash IS NULL AND NOT streamers.is_test
+         WHERE users.password_hash IS NULL
          RETURNING id",
     )
     .bind(name)
@@ -811,31 +758,24 @@ async fn start(State(s): State<AppState>, Path(slug): Path<String>, Query(q): Qu
         .append_pair("code_challenge", &pkce_challenge(&verifier))
         .append_pair("code_challenge_method", "S256");
     to.query_pairs_mut().extend_pairs(p.0.authorize_extra.iter().copied());
-    Ok(redirect_with(to.as_str(), &[path_cookie(STATE_COOKIE, &state, STATE_SECS, p.0.callback_base)]))
+    Ok(redirect_with(to.as_str(), &[short_cookie(STATE_COOKIE, &state, STATE_SECS)]))
 }
 
 #[derive(Deserialize)]
-pub(crate) struct CallbackQuery {
-    pub(crate) code: Option<String>,
-    pub(crate) state: Option<String>,
-    pub(crate) error: Option<String>,
+struct CallbackQuery {
+    code: Option<String>,
+    state: Option<String>,
+    error: Option<String>,
 }
 
 async fn callback(State(s): State<AppState>, Path(slug): Path<String>, Query(q): Query<CallbackQuery>, headers: HeaderMap) -> Result<Response, ApiError> {
-    match Provider::from_slug(&slug) {
-        Some(p) if !p.streams() => finish(&s, &slug, q, &headers).await,
-        _ => Ok(fail("that login is not set up here")),
-    }
-}
-
-pub(crate) async fn finish(s: &AppState, slug: &str, q: CallbackQuery, headers: &HeaderMap) -> Result<Response, ApiError> {
-    let Some(p) = Provider::from_slug(slug).filter(|p| s.oauth.client(*p).is_some()) else {
+    let Some(p) = Provider::from_slug(&slug).filter(|p| s.oauth.client(*p).is_some()) else {
         return Ok(fail("that login is not set up here"));
     };
     if q.error.is_some() {
         return Ok(fail(&format!("{} said no, or you cancelled", p.label())));
     }
-    let cookie = cookie_value(headers, STATE_COOKIE);
+    let cookie = cookie_value(&headers, STATE_COOKIE);
     let state = match check_state(q.state.as_deref(), cookie.as_deref()) {
         Ok(state) => state,
         Err(words) => return Ok(fail(words)),
@@ -857,27 +797,22 @@ pub(crate) async fn finish(s: &AppState, slug: &str, q: CallbackQuery, headers: 
     let linked = linked_account(&s.db, p, &profile.id).await?;
 
     if let Some(want) = started.link {
-        let me = auth::whoami(&s.db, headers).await?;
+        let me = auth::whoami(&s.db, &headers).await?;
         if me.as_ref().map(|m| m.id) != Some(want) {
             return Ok(fail("log in again, then link"));
         }
-        let is_linked = linked.is_some();
-        let owner = match linked {
-            Some(owner) => Some(owner),
-            None => streaming_owner(&s.db, p, &profile.id).await?,
-        };
-        return Ok(match (is_linked, owner) {
-            (true, Some(owner)) if owner.id == want => {
+        return Ok(match linked {
+            Some(owner) if owner.id == want => {
                 refresh(&s.db, p, &profile).await;
-                redirect_with(&page_url("linked", p.slug()), &gone_state())
+                redirect_with(&page_url("linked", p.slug()), &[gone_cookie(STATE_COOKIE)])
             }
-            (_, Some(owner)) if owner.id != want => fail(&p.taken()),
-            _ => {
+            Some(_) => fail(&p.taken()),
+            None => {
                 let mut conn = s.db.acquire().await?;
                 match link(&mut conn, want, p, &profile.id, &Shown::of(&profile)).await? {
                     Linked::Yes => {
                         log::info!("{}: linked {}", me.map(|m| m.name).unwrap_or_default(), p.slug());
-                        redirect_with(&page_url("linked", p.slug()), &gone_state())
+                        redirect_with(&page_url("linked", p.slug()), &[gone_cookie(STATE_COOKIE)])
                     }
                     Linked::Taken => fail(&p.taken()),
                     Linked::HasOne => fail(&format!("this account has a {} login already. unlink it first", p.label())),
@@ -886,21 +821,16 @@ pub(crate) async fn finish(s: &AppState, slug: &str, q: CallbackQuery, headers: 
         });
     }
 
-    let account = match linked {
-        Some(account) => Some(account),
-        None => login_owner(&s.db, p, &profile.id, &Shown::of(&profile)).await?,
-    };
-    if let Some(account) = account {
+    if let Some(account) = linked {
         refresh(&s.db, p, &profile).await;
         if let Some(desktop) = desktop {
             log::info!("{}: logged in with {} in the browser, for the app", account.name, p.slug());
-            return hand_off(s, desktop, HandoffKind::Login { user_id: account.id }, p).await;
+            return hand_off(&s, desktop, HandoffKind::Login { user_id: account.id }, p).await;
         }
         let token = auth::open_login(&s.db, &account).await?;
-        crate::ip_bans::seen(&s.db, &s.redis, account.id, &auth::client_ip(headers));
+        crate::ip_bans::seen(&s.db, &s.redis, account.id, &auth::client_ip(&headers));
         log::info!("{}: logged in with {}", account.name, p.slug());
-        let [a, b] = gone_state();
-        return Ok(redirect_with(&page_url("done", p.slug()), &[a, b, auth::set_cookie(&token)]));
+        return Ok(redirect_with(&page_url("done", p.slug()), &[gone_cookie(STATE_COOKIE), auth::set_cookie(&token)]));
     }
 
     let token = random_hex();
@@ -920,17 +850,16 @@ pub(crate) async fn finish(s: &AppState, slug: &str, q: CallbackQuery, headers: 
         .query_async(&mut s.redis.clone())
         .await?;
     if let Some(desktop) = desktop {
-        return hand_off(s, desktop, HandoffKind::Signup { token }, p).await;
+        return hand_off(&s, desktop, HandoffKind::Signup { token }, p).await;
     }
-    let [a, b] = gone_state();
-    Ok(redirect_with(&page_url("pick", p.slug()), &[a, b, short_cookie(SIGNUP_COOKIE, &token, SIGNUP_SECS)]))
+    Ok(redirect_with(&page_url("pick", p.slug()), &[gone_cookie(STATE_COOKIE), short_cookie(SIGNUP_COOKIE, &token, SIGNUP_SECS)]))
 }
 
 async fn hand_off(s: &AppState, state: String, kind: HandoffKind, p: Provider) -> Result<Response, ApiError> {
     let code = random_hex();
     let next = kind.next();
     put_handoff(&s.redis, &code, &Handoff { state: state.clone(), kind, provider: p.slug().to_owned() }, HANDOFF_SECS).await?;
-    Ok(redirect_with(&desktop_url(&code, &state, next, p.slug()), &gone_state()))
+    Ok(redirect_with(&desktop_url(&code, &state, next, p.slug()), &[gone_cookie(STATE_COOKIE)]))
 }
 
 #[derive(Deserialize)]
@@ -959,7 +888,7 @@ async fn handoff(State(s): State<AppState>, headers: HeaderMap, body: Result<Jso
     let p = Provider::from_slug(&h.provider).ok_or_else(handoff_gone)?;
     match h.kind {
         HandoffKind::Login { user_id } => {
-            let row: Option<(Uuid, String)> = sqlx::query_as("SELECT id, name FROM streamers WHERE id = $1").bind(user_id).fetch_optional(&s.db).await?;
+            let row: Option<(Uuid, String)> = sqlx::query_as("SELECT id, name FROM users WHERE id = $1").bind(user_id).fetch_optional(&s.db).await?;
             let Some((id, name)) = row else { return Err(handoff_gone()) };
             let account = Account { id, name };
             let token = auth::open_login(&s.db, &account).await?;
@@ -992,7 +921,7 @@ async fn signup_info(State(s): State<AppState>, headers: HeaderMap) -> ApiResult
 
 async fn name_check(State(s): State<AppState>, Path(raw): Path<String>) -> ApiResult {
     let name = raw.trim().to_lowercase();
-    Ok(Json(json!({ "free": auth::name_free(&s.db, &name, &s.dummy_prefix).await? })))
+    Ok(Json(json!({ "free": auth::name_free(&s.db, &name).await? })))
 }
 
 #[derive(Deserialize)]
@@ -1011,9 +940,6 @@ async fn signup_finish(State(s): State<AppState>, headers: HeaderMap, body: Resu
     let name = body.name.trim().to_lowercase();
     if !valid_name(&name) {
         return Err(ApiError::bad_name());
-    }
-    if name.starts_with(&s.dummy_prefix) {
-        return Err(ApiError::new(StatusCode::FORBIDDEN, "reserved name"));
     }
     crate::turnstile::verify(&s, body.turnstile_token.as_deref(), &auth::client_ip(&headers)).await?;
     auth::limit_signup(&s, &headers).await?;
@@ -1368,7 +1294,7 @@ mod tests {
             assert_eq!(Provider::from_slug(p.slug()), Some(p));
         }
         assert_eq!(Provider::from_slug("github"), None);
-        assert_eq!(Provider::from_slug("twitch"), Some(Provider::TWITCH), "twitch is back, through the shared callback");
+        assert_eq!(Provider::from_slug("twitch"), Some(Provider::TWITCH), "twitch logs in through oauth");
     }
 
     #[test]
@@ -1398,7 +1324,7 @@ mod tests {
         assert!(auth::is_claimed(&pool, &name).await.unwrap(), "but the name is claimed");
         let again = create_account(&pool, &format!("oa-new2-{run}"), Provider::GOOGLE, &format!("g-{run}"), &Shown::default()).await;
         assert_eq!(again.expect_err("linked already").into_response().status(), StatusCode::CONFLICT);
-        let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM streamers WHERE name = $1)").bind(format!("oa-new2-{run}")).fetch_one(&pool).await.unwrap();
+        let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM users WHERE name = $1)").bind(format!("oa-new2-{run}")).fetch_one(&pool).await.unwrap();
         assert!(!exists, "the rolled back account is not left behind");
         let taken = create_account(&pool, &name, Provider::DISCORD, &format!("d-{run}"), &Shown::default()).await;
         assert_eq!(taken.expect_err("taken").into_response().status(), StatusCode::CONFLICT);
@@ -1429,7 +1355,7 @@ mod tests {
         drop(conn);
         assert_eq!(unlink(&pool, other, Provider::DISCORD).await.unwrap(), Unlink::Yes);
         assert_eq!(unlink(&pool, other, Provider::GOOGLE).await.unwrap(), Unlink::LastWayIn);
-        let name: String = sqlx::query_scalar("SELECT name FROM streamers WHERE id = $1").bind(other).fetch_one(&pool).await.unwrap();
+        let name: String = sqlx::query_scalar("SELECT name FROM users WHERE id = $1").bind(other).fetch_one(&pool).await.unwrap();
         assert!(crate::profile::load_profile(&pool, &name).await.unwrap().oauth_verified);
         assert!(!crate::profile::load_profile(&pool, &format!("oa-pw-{run}")).await.unwrap().oauth_verified);
         assert!(!crate::profile::load_profile(&pool, &format!("oa-nobody-{run}")).await.unwrap().oauth_verified, "no row: no mark");
@@ -1461,7 +1387,7 @@ mod tests {
     }
 
     #[test]
-    fn twitch_and_kick_come_back_to_the_registered_callbacks() {
+    fn twitch_and_kick_come_back_through_oauth() {
         let c = vars(&[
             ("PUBLIC_URL", "https://nodentity.xyz"),
             ("TWITCH_CLIENT_ID", "t"),
@@ -1470,14 +1396,12 @@ mod tests {
             ("KICK_CLIENT_SECRET", "ks"),
         ]);
         assert_eq!(c.enabled(), vec![Provider::TWITCH, Provider::KICK]);
-        assert_eq!(c.redirect_uri(Provider::TWITCH).as_deref(), Some("https://nodentity.xyz/api/auth/twitch/callback"));
-        assert_eq!(c.redirect_uri(Provider::KICK).as_deref(), Some("https://nodentity.xyz/api/auth/kick/callback"));
+        assert_eq!(c.redirect_uri(Provider::TWITCH).as_deref(), Some("https://nodentity.xyz/api/oauth/twitch/callback"));
+        assert_eq!(c.redirect_uri(Provider::KICK).as_deref(), Some("https://nodentity.xyz/api/oauth/kick/callback"));
         assert_eq!(TWITCH.scope, "user:read:email");
         assert_eq!(KICK.scope, "user:read");
-        assert!(Provider::TWITCH.streams() && Provider::KICK.streams() && !Provider::GOOGLE.streams());
-        assert_eq!(Provider::TWITCH.taken(), "that twitch is already linked to another account");
-        assert!(path_cookie(STATE_COOKIE, "x", 600, SHARED_BASE).contains("Path=/api/auth;"));
-        assert!(gone_state().iter().any(|c| c.contains("Path=/api/auth;")) && gone_state().iter().any(|c| c.contains("Path=/api/oauth;")));
+        assert_eq!(Provider::TWITCH.taken(), "that Twitch account is linked to another account here");
+        assert!(gone_cookie(STATE_COOKIE).contains("Path=/api/oauth;"));
     }
 
     #[test]
@@ -1498,50 +1422,21 @@ mod tests {
         assert_eq!(elsewhere.avatar, None);
     }
 
-    async fn destination(pool: &sqlx::PgPool, user: Uuid, platform: &str, external_id: &str) -> Result<(), sqlx::Error> {
-        sqlx::query("INSERT INTO stream_destinations (user_id, platform, external_id, external_name) VALUES ($1, $2, $3, 'x')")
-            .bind(user)
-            .bind(platform)
-            .bind(external_id)
-            .execute(pool)
-            .await
-            .map(|_| ())
-    }
-
     #[tokio::test]
     #[ignore]
     async fn oauth_a_twitch_login_makes_one_account_and_finds_it_again() {
         let pool = auth::tests::test_db().await;
         let run = std::process::id();
         let tid = format!("tw-login-{run}");
-        assert_eq!(login_owner(&pool, Provider::TWITCH, &tid, &Shown::default()).await.unwrap(), None, "nobody yet: the pick a name page");
+        assert_eq!(linked_account(&pool, Provider::TWITCH, &tid).await.unwrap(), None, "nobody yet: the pick a name page");
         let name = format!("oa-tw-{run}");
         let id = create_account(&pool, &name, Provider::TWITCH, &tid, &Shown::default()).await.expect("made");
-        assert_eq!(login_owner(&pool, Provider::TWITCH, &tid, &Shown::default()).await.unwrap(), Some(Account { id, name: name.clone() }));
-        assert_eq!(login_owner(&pool, Provider::TWITCH, &tid, &Shown::default()).await.unwrap().map(|a| a.id), Some(id), "the second login reuses it");
+        assert_eq!(linked_account(&pool, Provider::TWITCH, &tid).await.unwrap(), Some(Account { id, name: name.clone() }));
+        assert_eq!(linked_account(&pool, Provider::TWITCH, &tid).await.unwrap().map(|a| a.id), Some(id), "the second login reuses it");
         let second = create_account(&pool, &format!("oa-tw2-{run}"), Provider::TWITCH, &tid, &Shown::default()).await;
         assert_eq!(second.expect_err("one account per twitch").into_response().status(), StatusCode::CONFLICT);
         let n: i64 = sqlx::query_scalar("SELECT count(*) FROM oauth_identities WHERE provider = 'twitch' AND provider_user_id = $1").bind(&tid).fetch_one(&pool).await.unwrap();
         assert_eq!(n, 1);
-    }
-
-    #[tokio::test]
-    #[ignore]
-    async fn oauth_a_twitch_connected_for_streaming_logs_into_its_owner() {
-        let pool = auth::tests::test_db().await;
-        let run = std::process::id();
-        let a = auth::tests::row(&pool, &format!("oa-dest-a-{run}"), Some("hash")).await;
-        let b = auth::tests::row(&pool, &format!("oa-dest-b-{run}"), Some("hash")).await;
-        let kid = format!("kick-{run}");
-        destination(&pool, a, "kick", &kid).await.unwrap();
-        let owner = login_owner(&pool, Provider::KICK, &kid, &Shown::default()).await.unwrap().expect("a");
-        assert_eq!(owner.id, a);
-        assert_eq!(linked_account(&pool, Provider::KICK, &kid).await.unwrap().map(|o| o.id), Some(a), "and it is a way in from now on");
-        let signup = create_account(&pool, &format!("oa-dest-new-{run}"), Provider::KICK, &kid, &Shown::default()).await;
-        assert_eq!(signup.expect_err("no second account").into_response().status(), StatusCode::CONFLICT);
-        let mut conn = pool.acquire().await.unwrap();
-        assert_eq!(link(&mut conn, b, Provider::KICK, &kid, &Shown::default()).await.unwrap(), Linked::Taken, "b cannot take a's kick");
-        assert!(destination(&pool, b, "kick", &kid).await.is_err_and(|e| unique_violation(&e)), "nor stream to it");
     }
 
     #[tokio::test]
@@ -1557,12 +1452,7 @@ mod tests {
         assert_eq!(link(&mut conn, a, Provider::TWITCH, &tid, &Shown::default()).await.unwrap(), Linked::Taken, "already there");
         assert_eq!(linked_account(&pool, Provider::TWITCH, &tid).await.unwrap().map(|o| o.id), Some(a));
         assert_eq!(link(&mut conn, b, Provider::TWITCH, &tid, &Shown::default()).await.unwrap(), Linked::Taken);
-        let err = destination(&pool, b, "twitch", &tid).await.expect_err("b cannot stream to a's twitch");
-        assert!(unique_violation(&err));
-        destination(&pool, a, "twitch", &tid).await.expect("a can");
         let other = format!("tw-other-{run}");
         assert_eq!(link(&mut conn, a, Provider::TWITCH, &other, &Shown::default()).await.unwrap(), Linked::HasOne);
-        let dup = sqlx::query("UPDATE stream_destinations SET user_id = $1 WHERE platform = 'twitch' AND external_id = $2").bind(b).bind(&tid).execute(&pool).await;
-        assert!(dup.is_err_and(|e| unique_violation(&e)), "moving it to b is refused too");
     }
 }

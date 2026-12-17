@@ -1000,7 +1000,7 @@ async fn attached(State(s): State<AppState>, headers: HeaderMap, body: Result<Js
         }
     };
     let dm = matches!(gate, Gate::Dm);
-    let (name, avatar): (String, Option<i64>) = sqlx::query_as("SELECT name, (EXTRACT(EPOCH FROM avatar_at))::bigint FROM streamers WHERE id = $1")
+    let (name, avatar): (String, Option<i64>) = sqlx::query_as("SELECT name, (EXTRACT(EPOCH FROM avatar_at))::bigint FROM users WHERE id = $1")
         .bind(user)
         .fetch_optional(&s.db)
         .await?
@@ -1384,7 +1384,7 @@ mod tests {
         let shaper = row(&pool, &n("s"), Some("h")).await;
         let outside = row(&pool, &n("x"), Some("h")).await;
         for user in [holder, plain, owner, shaper] {
-            sqlx::query("INSERT INTO memberships (name, group_name, user_id, owner) SELECT name, $1, id, id = $3 FROM streamers WHERE id = $2")
+            sqlx::query("INSERT INTO memberships (name, group_name, user_id, owner) SELECT name, $1, id, id = $3 FROM users WHERE id = $2")
                 .bind(&group)
                 .bind(user)
                 .bind(owner)
@@ -1405,7 +1405,7 @@ mod tests {
         assert_eq!(kept_to(&pool, &group, "gone").await.unwrap(), (None, vec![]), "a channel that is gone");
 
         sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
-        sqlx::query("DELETE FROM streamers WHERE id = ANY($1)").bind([holder, plain, owner, shaper, outside]).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind([holder, plain, owner, shaper, outside]).execute(&pool).await.unwrap();
     }
 
     #[test]
@@ -1779,7 +1779,7 @@ mod tests {
         assert_eq!(voiceof, None);
 
         sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
-        sqlx::query("DELETE FROM streamers WHERE id = $1").bind(user).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = $1").bind(user).execute(&pool).await.unwrap();
     }
 
     #[test]

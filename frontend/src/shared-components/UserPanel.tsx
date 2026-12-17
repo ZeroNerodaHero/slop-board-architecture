@@ -4,7 +4,6 @@ import { lazy, Suspense, useEffect, useRef } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 
 import { loadMe, logout, meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
-import { nickAtom, setNick } from '@/infra/atoms/chat-atoms';
 import { closeAllDms, loadDms } from '@/infra/atoms/dm-atoms';
 import { forgetFollowing, friendsOpenAtom, loadFollowing } from '@/infra/atoms/follow-atoms';
 import { forgetMyServers, loadGroups, loadMyServers, myGroupsAtom } from '@/infra/atoms/groups-atoms';
@@ -129,7 +128,7 @@ function LogoutButton() {
           void logoutCheck().then((w) => {
             if (w === 'none' || w === 'toast') {
               if (w === 'toast') store.set(logoutToastAtom, PASSKEY_TOAST);
-              return logout().then(() => identityChanged('login'));
+              return logout().then(() => identityChanged());
             }
             store.set(logoutWarnKindAtom, w);
             store.set(logoutWarningAtom, true);
@@ -175,7 +174,6 @@ export function DrawerOpener() {
 
 export function UserPanel() {
   const me = useAtomValue(meAtom);
-  const nick = useAtomValue(nickAtom);
   const myName = useAtomValue(myNameAtom);
   const avatar = useAtomValue(myAvatarVersionAtom);
   const presence = useAtomValue(myPresenceAtom);
@@ -184,7 +182,6 @@ export function UserPanel() {
   const mobile = useIsMobile();
   const { pathname } = useLocation();
   const panel = useRef<HTMLElement | null>(null);
-  const nickAtFocus = useRef('');
   const friendsOpen = useAtomValue(friendsOpenAtom);
   const leaving = useRef<number | null>(null);
   const hovered = useRef(false);
@@ -261,13 +258,13 @@ export function UserPanel() {
   }
   const mirrored = side === 'right' && !mobile;
   const wide = friendsOpen || mobile;
-  const myPage = isValidName(myName) ? `/watch/${myName}` : null;
+  const myPage = isValidName(myName) ? `/profile/${myName}` : null;
   const guestDrawer = mobile && !me;
-  const youLabel = !me ? 'you: pick a name' : `you: ${myPage ? 'your page' : 'pick a name'}. ${PRESENCE_WORD[presence]}`;
-  const youTitle = !me ? 'pick a name' : `${myPage ? 'your page' : 'pick a name'} · ${PRESENCE_WORD[presence]}`;
+  const youLabel = !me ? 'you: anonymous' : `you: ${myPage ? 'your page' : 'pick a name'}. ${PRESENCE_WORD[presence]}`;
+  const youTitle = !me ? 'anonymous' : `${myPage ? 'your page' : 'pick a name'} · ${PRESENCE_WORD[presence]}`;
   const face = (
     <>
-      <Face name={me ?? nick} version={avatar} className={RAIL_FACE} />
+      <Face name={myName} version={avatar} className={RAIL_FACE} />
       {me && <PresenceSquare id="my-presence" status={presence} className="border-background" />}
     </>
   );
@@ -329,7 +326,7 @@ export function UserPanel() {
         <>
           <span className={cn('min-w-0 flex-1 whitespace-nowrap', mirrored && 'text-right', !wide && 'invisible')}>
             <Link
-              to={`/watch/${me}`}
+              to={`/profile/${me}`}
               draggable={false}
               onClick={closeFriends}
               className={cn(
@@ -362,51 +359,7 @@ export function UserPanel() {
       ) : (
         <>
           <span className={cn('min-w-0 flex-1 whitespace-nowrap', mirrored && 'text-right', !wide && 'invisible')}>
-            <label htmlFor="username" className="sr-only">
-              your name
-            </label>
-            <span className={cn('-mx-1 flex min-w-0 items-center', mirrored && 'flex-row-reverse')}>
-              <Tooltip content="your name. click to change it">
-                <span className="inline-grid min-w-0 grid-cols-[minmax(0,auto)]">
-                  <span
-                    aria-hidden
-                    className={cn(NAME_LINE, 'invisible col-start-1 row-start-1 mx-0 overflow-hidden whitespace-pre', nick ? 'font-semibold' : 'font-normal')}
-                  >
-                    {nick || 'anonymous'}
-                  </span>
-                  <input
-                    id="username"
-                    value={nick}
-                    onChange={(e) => setNick(e.target.value)}
-                    onFocus={(e) => {
-                      nickAtFocus.current = e.currentTarget.value;
-                    }}
-                    onBlur={(e) => {
-                      if (e.currentTarget.value !== nickAtFocus.current) identityChanged('nick');
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') e.currentTarget.blur();
-                    }}
-                    placeholder="anonymous"
-                    size={1}
-                    maxLength={24}
-                    autoComplete="off"
-                    autoCapitalize="off"
-                    spellCheck={false}
-                    className={cn(
-                      NAME_LINE,
-                      'col-start-1 row-start-1 mx-0 w-full min-w-0 truncate bg-transparent font-semibold text-textPrimary placeholder:font-normal placeholder:text-textTertiary focus:border-primaryBlue focus:bg-background',
-                      mirrored && 'text-right'
-                    )}
-                  />
-                </span>
-              </Tooltip>
-              <Tooltip content="your name. click to change it">
-                <label htmlFor="username" aria-hidden className="shrink-0 cursor-text text-sm text-textTertiary">
-                  ✎
-                </label>
-              </Tooltip>
-            </span>
+            <span className={cn(NAME_LINE, 'truncate text-textTertiary')}>anonymous</span>
             {!mobile && (
               <span className={cn('flex items-center text-sm leading-5 text-textSecondary', mirrored && 'flex-row-reverse')}>
                 <Button id="signup-link" size="sm" variant="outline" onClick={() => openAuthDialog('signup')} className={BOX}>

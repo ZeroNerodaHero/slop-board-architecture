@@ -1,5 +1,5 @@
 import { useAtomValue } from 'jotai';
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect } from 'react';
 import { Navigate, Outlet, createBrowserRouter, useLocation, useParams } from 'react-router-dom';
 
 import { CrashPage } from '@/app/CrashPage';
@@ -8,23 +8,21 @@ import { authDialogAtom } from '@/infra/atoms/auth-atoms';
 import { cropRequestAtom } from '@/infra/atoms/crop-atoms';
 import { dmOpenAtom } from '@/infra/atoms/dm-atoms';
 import { dmCallAtom, dmRingAtom } from '@/infra/atoms/dm-call-atoms';
-import { inspectorOpenAtom, qualityOpenAtom, timingsOpenAtom } from '@/infra/atoms/inspector-atoms';
+import { inspectorOpenAtom, timingsOpenAtom } from '@/infra/atoms/inspector-atoms';
 import { notificationsOpenAtom } from '@/infra/atoms/notification-atoms';
 import { profilePopupAtom } from '@/infra/atoms/profile-popup-atoms';
 import { panelSideAtom, perfModeAtom } from '@/infra/atoms/settings-atoms';
 import { logoutToastAtom, shieldSetupAtom, unlockSheetAtom } from '@/infra/atoms/shield-state';
 import { userModalOpenAtom } from '@/infra/atoms/user-modal-atoms';
 import { voiceCallAtom } from '@/infra/atoms/voice-state';
-import { connectLanding } from '@/infra/destination-connect';
 import { keyIn, pathIn, slugIn } from '@/infra/group-slug-map';
 import { groupSlugsAtom } from '@/infra/group-slugs';
 import { useIsMobile } from '@/infra/mobile';
 import { cleanName } from '@/infra/names';
-import { loadActivePage, loadHomePage, loadServerPage, loadWatchPage } from '@/infra/prefetch';
+import { loadHomePage, loadServerPage } from '@/infra/prefetch';
+import { trackBackTrails } from '@/infra/back-trail';
 import { trackScroll, useScrollMemory } from '@/infra/scroll-memory';
-import { trackWatchOrigins } from '@/infra/watch-origin';
 import { IpBannedDialog } from '@/shared-components/IpBannedDialog';
-import { MiniPlayer } from '@/shared-components/MiniPlayer';
 import { UpdateBanner } from '@/shared-components/UpdateBanner';
 import { UserPanel } from '@/shared-components/UserPanel';
 import { VpnDialog } from '@/shared-components/VpnDialog';
@@ -35,7 +33,6 @@ const FriendChat = lazy(() => import('@/shared-components/FriendChat').then((m) 
 const Notifications = lazy(() => import('@/shared-components/Notifications').then((m) => ({ default: m.Notifications })));
 const Inspector = lazy(() => import('@/shared-components/Inspector').then((m) => ({ default: m.Inspector })));
 const TimingsWindow = lazy(() => import('@/shared-components/debug/TimingsWindow').then((m) => ({ default: m.TimingsWindow })));
-const QualityWindow = lazy(() => import('@/shared-components/debug/QualityWindow').then((m) => ({ default: m.QualityWindow })));
 const PerfHud = lazy(() => import('@/shared-components/debug/PerfHud').then((m) => ({ default: m.PerfHud })));
 const UserModal = lazy(() => import('@/shared-components/UserModal').then((m) => ({ default: m.UserModal })));
 const AuthDialog = lazy(() => import('@/shared-components/AuthDialog').then((m) => ({ default: m.AuthDialog })));
@@ -79,15 +76,6 @@ function TimingsWhenUsed() {
   return (
     <WhenUsed on={open}>
       <TimingsWindow />
-    </WhenUsed>
-  );
-}
-
-function QualityWhenUsed() {
-  const open = useAtomValue(qualityOpenAtom);
-  return (
-    <WhenUsed on={open}>
-      <QualityWindow />
     </WhenUsed>
   );
 }
@@ -185,7 +173,6 @@ function Shell() {
             <Outlet />
           </Suspense>
         </div>
-        <MiniPlayer />
         <FriendChatWhenUsed />
         <NotificationsWhenUsed />
         <UserModalWhenUsed />
@@ -199,7 +186,6 @@ function Shell() {
         <VpnDialog />
         <InspectorWhenUsed />
         <TimingsWhenUsed />
-        <QualityWhenUsed />
         {perf !== 'off' && (
           <Suspense fallback={null}>
             <PerfHud mode={perf} />
@@ -210,24 +196,12 @@ function Shell() {
   );
 }
 
-function WatchRoute() {
-  const { name } = useParams<{ name: string }>();
-  return <WatchPage key={name} />;
-}
-
-function ExploreRedirect() {
-  const { server, channel } = useParams<{ server?: string; channel?: string }>();
-  const to = channel ? `/groups/${server}/${channel}` : server ? `/groups/${server}` : '/groups';
-  return <Navigate to={to} replace />;
-}
-
 const HomePage = lazy(() => loadHomePage().then((m) => ({ default: m.HomePage })));
-const ActivePage = lazy(() => loadActivePage().then((m) => ({ default: m.ActivePage })));
-const WatchPage = lazy(() => loadWatchPage().then((m) => ({ default: m.WatchPage })));
+const BoardStage = lazy(() => import('@/app/board/stage').then((m) => ({ default: m.BoardStage })));
+const BoardIndex = lazy(() => import('@/app/board/index-page').then((m) => ({ default: m.BoardIndex })));
+const NewsPage = lazy(() => import('@/app/home/NewsPage').then((m) => ({ default: m.NewsPage })));
 const ExplorePage = lazy(() => import('@/app/explore/ExplorePage').then((m) => ({ default: m.ExplorePage })));
 const ServerPage = lazy(() => loadServerPage().then((m) => ({ default: m.ServerPage })));
-const LivePage = lazy(() => import('@/app/live/LivePage').then((m) => ({ default: m.LivePage })));
-const ConnectDone = lazy(() => import('@/app/live/ConnectDone').then((m) => ({ default: m.ConnectDone })));
 const AuthPage = lazy(() => import('@/app/auth/AuthPage').then((m) => ({ default: m.AuthPage })));
 const OAuthPage = lazy(() => import('@/app/auth/OAuthPage').then((m) => ({ default: m.OAuthPage })));
 const PeoplePage = lazy(() => import('@/app/people/PeoplePage').then((m) => ({ default: m.PeoplePage })));
@@ -236,14 +210,9 @@ const JoinPage = lazy(() => import('@/app/join/JoinPage').then((m) => ({ default
 const LinkPage = lazy(() => import('@/app/link/LinkPage').then((m) => ({ default: m.LinkPage })));
 const AboutMePage = lazy(() => import('@/app/about-me/AboutMePage').then((m) => ({ default: m.AboutMePage })));
 const FleetPage = lazy(() => import('@/app/fleet/FleetPage').then((m) => ({ default: m.FleetPage })));
+const ProfilePage = lazy(() => import('@/app/profile/ProfilePage').then((m) => ({ default: m.ProfilePage })));
 
-function ServerRoute() {
-  const { server, channel } = useParams<{ server: string; channel?: string }>();
-  const { search, hash } = useLocation();
-  const slugs = useAtomValue(groupSlugsAtom);
-  const asked = cleanName(server);
-  const key = keyIn(slugs, asked);
-  const canonical = slugIn(slugs, key);
+function useDesktopScrollSnap() {
   const mobile = useIsMobile();
   useEffect(() => {
     if (mobile) return;
@@ -253,13 +222,23 @@ function ServerRoute() {
       root.style.scrollSnapType = '';
     };
   }, [mobile]);
-  if (canonical !== asked) return <Navigate to={`${pathIn(slugs, key, channel)}${search}${hash}`} replace />;
-  return <ServerPage key={key} server={key} />;
 }
 
-function LiveRoute() {
-  const [landing] = useState(connectLanding);
-  return landing ? <ConnectDone landing={landing} /> : <LivePage />;
+function BoardRoute() {
+  useDesktopScrollSnap();
+  return <BoardStage />;
+}
+
+function ServerRoute() {
+  const { server, channel } = useParams<{ server: string; channel?: string }>();
+  const { search, hash } = useLocation();
+  const slugs = useAtomValue(groupSlugsAtom);
+  const asked = cleanName(server);
+  const key = keyIn(slugs, asked);
+  const canonical = slugIn(slugs, key);
+  useDesktopScrollSnap();
+  if (canonical !== asked) return <Navigate to={`${pathIn(slugs, key, channel)}${search}${hash}`} replace />;
+  return <ServerPage key={key} server={key} />;
 }
 
 export const router = createBrowserRouter([
@@ -286,18 +265,24 @@ export const router = createBrowserRouter([
     errorElement: <CrashPage />,
     children: [
       { path: '/', element: <HomePage /> },
-      { path: '/active', element: <ActivePage /> },
+      { path: '/news', element: <NewsPage /> },
+      { path: '/board', element: <BoardIndex /> },
+      {
+        path: '/board/:board',
+        element: <BoardRoute />,
+        children: [
+          { index: true, element: null },
+          { path: 'archive', element: null },
+          { path: ':slug', element: null }
+        ]
+      },
       { path: '/groups', element: <ExplorePage /> },
       { path: '/groups/:server/:channel?', element: <ServerRoute /> },
-      { path: '/explore', element: <Navigate to="/groups" replace /> },
-      { path: '/explore/:server', element: <ExploreRedirect /> },
-      { path: '/explore/:server/:channel', element: <ExploreRedirect /> },
-      { path: '/live', element: <LiveRoute /> },
-      { path: '/watch/:name', element: <WatchRoute /> },
       { path: '/login', element: <AuthPage mode="login" /> },
       { path: '/signup', element: <AuthPage mode="signup" /> },
       { path: '/oauth', element: <OAuthPage /> },
       { path: '/people', element: <PeoplePage /> },
+      { path: '/profile/:name', element: <ProfilePage /> },
       { path: '/join/:code', element: <JoinPage /> },
       { path: '/link', element: <LinkPage /> },
       { path: '/admin', element: <AdminPage /> },
@@ -305,5 +290,5 @@ export const router = createBrowserRouter([
     ]
   }
 ]);
-trackWatchOrigins(router);
+trackBackTrails(router);
 trackScroll(router);

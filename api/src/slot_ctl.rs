@@ -73,8 +73,6 @@ struct DeployBody {
 struct PromoteBody {
     version: String,
     #[serde(default)]
-    video: bool,
-    #[serde(default)]
     voice: bool,
 }
 
@@ -96,8 +94,6 @@ struct Wire {
     slot: String,
     version: String,
     services: Vec<String>,
-    video: bool,
-    voice: bool,
 }
 
 enum Caller {
@@ -258,7 +254,7 @@ async fn view(State(ctl): State<Arc<Ctl>>, headers: HeaderMap) -> Result<Json<Va
         return Err((StatusCode::TOO_MANY_REQUESTS, Json(json!({ "error": "too many tries" }))));
     }
     if !can_view(&ctl, &headers) {
-        ctl.audit(&event_from(0, &Plan { op: "view", slot: String::new(), version: String::new(), services: vec![], video: false, voice: false }, "anon", &ip, "denied", Deny::Auth.message(), 0));
+        ctl.audit(&event_from(0, &Plan { op: "view", slot: String::new(), version: String::new(), services: vec![] }, "anon", &ip, "denied", Deny::Auth.message(), 0));
         return Err(refuse(Deny::Auth));
     }
     let disk = ctl.load();
@@ -292,18 +288,18 @@ async fn deploy(State(ctl): State<Arc<Ctl>>, headers: HeaderMap, body: Result<Js
 }
 
 async fn promote(State(ctl): State<Arc<Ctl>>, headers: HeaderMap, body: Result<Json<PromoteBody>, axum::extract::rejection::JsonRejection>) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    act(&ctl, &headers, body.map(|j| j.0).map_err(|_| Deny::Version), |b| Ask::Promote { version: &b.version, video: b.video, voice: b.voice }).await
+    act(&ctl, &headers, body.map(|j| j.0).map_err(|_| Deny::Version), |b| Ask::Promote { version: &b.version, voice: b.voice }).await
 }
 
 async fn flags(State(ctl): State<Arc<Ctl>>, headers: HeaderMap, body: Result<Json<FlagsBody>, axum::extract::rejection::JsonRejection>) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let Json(body) = body.map_err(|_| Deny::Service).map_err(refuse)?;
     let ip = crate::auth::client_ip(&headers);
     if !ctl.allow_change(&ip) {
-        ctl.audit(&event_from(0, &Plan { op: "flags", slot: "main".into(), version: String::new(), services: vec![], video: false, voice: false }, "anon", &ip, "denied", "too many tries", 0));
+        ctl.audit(&event_from(0, &Plan { op: "flags", slot: "main".into(), version: String::new(), services: vec![] }, "anon", &ip, "denied", "too many tries", 0));
         return Err((StatusCode::TOO_MANY_REQUESTS, Json(json!({ "error": "too many tries" }))));
     }
     let Some(who) = caller(&ctl, &headers) else {
-        ctl.audit(&event_from(0, &Plan { op: "flags", slot: "main".into(), version: String::new(), services: vec![], video: false, voice: false }, "anon", &ip, "denied", Deny::Auth.message(), 0));
+        ctl.audit(&event_from(0, &Plan { op: "flags", slot: "main".into(), version: String::new(), services: vec![] }, "anon", &ip, "denied", Deny::Auth.message(), 0));
         return Err(refuse(Deny::Auth));
     };
     let by = match &who { Caller::Owner(n) => n.clone(), Caller::Token => "token".into() };
@@ -311,7 +307,7 @@ async fn flags(State(ctl): State<Arc<Ctl>>, headers: HeaderMap, body: Result<Jso
     let plan = match slots::decide(Some(who_of(&who)), Ask::Flags { changes: &pairs }, &ctl.load().flags) {
         Ok(plan) => plan,
         Err(deny) => {
-            ctl.audit(&event_from(0, &Plan { op: "flags", slot: "main".into(), version: String::new(), services: vec![], video: false, voice: false }, &by, &ip, "denied", deny.message(), 0));
+            ctl.audit(&event_from(0, &Plan { op: "flags", slot: "main".into(), version: String::new(), services: vec![] }, &by, &ip, "denied", deny.message(), 0));
             return Err(refuse(deny));
         }
     };
@@ -332,18 +328,18 @@ async fn flags(State(ctl): State<Arc<Ctl>>, headers: HeaderMap, body: Result<Jso
 async fn act<B>(ctl: &Arc<Ctl>, headers: &HeaderMap, body: Result<B, Deny>, ask: impl for<'a> FnOnce(&'a B) -> Ask<'a>) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let ip = crate::auth::client_ip(headers);
     if !ctl.allow_change(&ip) {
-        ctl.audit(&event_from(0, &Plan { op: "deny", slot: String::new(), version: String::new(), services: vec![], video: false, voice: false }, "anon", &ip, "denied", "too many tries", 0));
+        ctl.audit(&event_from(0, &Plan { op: "deny", slot: String::new(), version: String::new(), services: vec![] }, "anon", &ip, "denied", "too many tries", 0));
         return Err((StatusCode::TOO_MANY_REQUESTS, Json(json!({ "error": "too many tries" }))));
     }
     let Some(who) = caller(ctl, headers) else {
-        ctl.audit(&event_from(0, &Plan { op: "deny", slot: String::new(), version: String::new(), services: vec![], video: false, voice: false }, "anon", &ip, "denied", Deny::Auth.message(), 0));
+        ctl.audit(&event_from(0, &Plan { op: "deny", slot: String::new(), version: String::new(), services: vec![] }, "anon", &ip, "denied", Deny::Auth.message(), 0));
         return Err(refuse(Deny::Auth));
     };
     let by = match &who { Caller::Owner(n) => n.clone(), Caller::Token => "token".into() };
     let body = match body {
         Ok(body) => body,
         Err(deny) => {
-            ctl.audit(&event_from(0, &Plan { op: "deny", slot: String::new(), version: String::new(), services: vec![], video: false, voice: false }, &by, &ip, "denied", deny.message(), 0));
+            ctl.audit(&event_from(0, &Plan { op: "deny", slot: String::new(), version: String::new(), services: vec![] }, &by, &ip, "denied", deny.message(), 0));
             return Err(refuse(deny));
         }
     };
@@ -351,7 +347,7 @@ async fn act<B>(ctl: &Arc<Ctl>, headers: &HeaderMap, body: Result<B, Deny>, ask:
     let plan = match slots::decide(Some(who_of(&who)), ask(&body), &flags) {
         Ok(plan) => plan,
         Err(deny) => {
-            ctl.audit(&event_from(0, &Plan { op: "deny", slot: String::new(), version: String::new(), services: vec![], video: false, voice: false }, &by, &ip, "denied", deny.message(), 0));
+            ctl.audit(&event_from(0, &Plan { op: "deny", slot: String::new(), version: String::new(), services: vec![] }, &by, &ip, "denied", deny.message(), 0));
             return Err(refuse(deny));
         }
     };
@@ -388,7 +384,7 @@ async fn call_runner(ctl: &Ctl, plan: &Plan) -> Result<(), String> {
     if ctl.runner_url.is_empty() || ctl.runner_token.len() < 32 {
         return Err("runner is not configured".into());
     }
-    let wire = Wire { op: plan.op.into(), slot: plan.slot.clone(), version: plan.version.clone(), services: plan.services.clone(), video: plan.video, voice: plan.voice };
+    let wire = Wire { op: plan.op.into(), slot: plan.slot.clone(), version: plan.version.clone(), services: plan.services.clone() };
     let res = ctl
         .http
         .post(ctl.runner_url.trim_end_matches('/'))
@@ -452,7 +448,7 @@ async fn run_plan(State(runner): State<Arc<Runner>>, headers: HeaderMap, Json(wi
         "promote" => "promote",
         _ => return Err((StatusCode::BAD_REQUEST, Json(json!({ "error": "bad slot" })))),
     };
-    let plan = Plan { op, slot: wire.slot, version: wire.version, services: wire.services, video: wire.video, voice: wire.voice };
+    let plan = Plan { op, slot: wire.slot, version: wire.version, services: wire.services };
     if !slots::validate_exec(&plan) {
         return Err((StatusCode::BAD_REQUEST, Json(json!({ "error": "bad version" }))));
     }
@@ -733,9 +729,9 @@ mod tests {
         assert_eq!(body["error"], "bad version");
         let (status, _) = post_json(&base, "/api/monitor/slots/deploy", Some("0123456789abcdef"), json!({ "slot": "main", "version": "v12", "services": ["api"] })).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
-        let (status, _) = post_json(&base, "/api/monitor/slots/deploy", Some("0123456789abcdef"), json!({ "slot": "main", "version": "v12", "services": ["video"] })).await;
+        let (status, _) = post_json(&base, "/api/monitor/slots/deploy", Some("0123456789abcdef"), json!({ "slot": "main", "version": "v12", "services": ["voice"] })).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
-        let (status, _) = post_json(&base, "/api/monitor/slots/promote", Some("0123456789abcdef"), json!({ "version": "v12", "video": true })).await;
+        let (status, _) = post_json(&base, "/api/monitor/slots/promote", Some("0123456789abcdef"), json!({ "version": "v12", "voice": true })).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
         let (status, _) = post_json(&base, "/api/monitor/slots/flags", Some("0123456789abcdef"), json!({ "services": [{ "service": "api", "ai": true, "promote": true }] })).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
@@ -823,7 +819,7 @@ mod tests {
 
     #[test]
     fn the_runner_plan_rejects_a_shell_fragment() {
-        let plan = Plan { op: "slot", slot: "beta".into(), version: "v12$(id)".into(), services: vec!["frontend".into()], video: false, voice: false };
+        let plan = Plan { op: "slot", slot: "beta".into(), version: "v12$(id)".into(), services: vec!["frontend".into()] };
         assert!(!slots::validate_exec(&plan));
     }
 }

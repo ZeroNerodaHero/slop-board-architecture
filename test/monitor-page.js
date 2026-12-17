@@ -295,7 +295,7 @@ const TIMING_FIXTURE = (() => {
   for (const target of ['test-machine', 'eve-thinkpad-t490']) {
     rows.push(
       line(target, 'http', 'in', 'GET', '/api/health', 'api', 1200, 600, 2),
-      line(target, 'http', 'in', 'GET', '/api/streamers/{name}', 'api', 800, 9600, 60, { e4: 12 }),
+      line(target, 'http', 'in', 'GET', '/api/users/{name}', 'api', 800, 9600, 60, { e4: 12 }),
       line(target, 'http', 'in', 'POST', '/api/errors', 'api', 40, 520, 30, { e5: 1 }),
       line(target, 'ws', 'in', 'GET', '/rt', 'events', 300, 2100, 25),
       line(target, 'session', 'in', 'ws', '/rt', 'events', 120, 3600000, 900000, { open: 14, msgs: 9000, bytes: 4e6, msgs_rate: 2.5, bytes_rate: 1100 }),
@@ -340,7 +340,7 @@ async function cardsStayFixed(browser, MON) {
     const before = await cards();
     const ids = before.map((c) => c.split('=')[0]);
     expect(['in|http', 'in|ws', 'in|session-ws', 'out|session-ws', 'inter|http'].every((id) => ids.includes(id)), `the cards are ${ids.join(', ')}`);
-    for (const q of ['few', 'health', 'streamers', 'video']) {
+    for (const q of ['few', 'health', 'users', 'video']) {
       await search(q);
       const now = await cards();
       expect(JSON.stringify(now) === JSON.stringify(before), `a search of "${q}" changed the cards: ${now.join(' / ')}`);
@@ -355,9 +355,9 @@ async function cardsStayFixed(browser, MON) {
     const httpRows = await tableRows();
     expect(httpRows.length === 6 && httpRows.every((r) => /\/api\//.test(r)), `the http card left ${httpRows.length} rows`);
     expect(JSON.stringify((await cards()).map((c) => c.split('=')[0])) === JSON.stringify(ids), 'a click moved the cards');
-    await search('streamers');
+    await search('users');
     const both = await tableRows();
-    expect(both.length === 2 && both.every((r) => r.includes('/api/streamers/{name}')), `the card and the search together left ${both.length} rows`);
+    expect(both.length === 2 && both.every((r) => r.includes('/api/users/{name}')), `the card and the search together left ${both.length} rows`);
     await search('rt');
     expect(!(await tableRows()).length && JSON.stringify(await pressed()) === '["in|http"]', 'a search outside the picked card did not leave an empty table with the card still picked');
     await search('');
@@ -850,14 +850,14 @@ function archFleet(j) {
   if (!ms.length) return;
   const at = j.now || new Date().toISOString();
   const node = (machine, name, tag, extra = {}) => ({
-    id: `${machine}/${name}`, name, machine, service: name.replace(/-\d$/, ''), project: 'stream', image: `ghcr.io/x/stream-${name}:30302f9`, state: 'running', health: 'healthy',
-    tier: 2, networks: ['stream_default'], ports: [], cpu_pct: 3, mem_bytes: 2 ** 27, rx_bps: 1e4, tx_bps: 1e4, restarts: 0, up_since: at, outside: false,
+    id: `${machine}/${name}`, name, machine, service: name.replace(/-\d$/, ''), project: 'nodentity', image: `ghcr.io/x/nodentity-${name}:30302f9`, state: 'running', health: 'healthy',
+    tier: 2, networks: ['nodentity_default'], ports: [], cpu_pct: 3, mem_bytes: 2 ** 27, rx_bps: 1e4, tx_bps: 1e4, restarts: 0, up_since: at, outside: false,
     tag, revision: '30302f9d3342e0a4c2bfe132a16473e9e2fb7346', release: 'v750', at, ...extra,
   });
   const names = [['caddy', 'edge'], ['api', 'app'], ['chat', 'app'], ['events', 'app'], ['home', 'app'], ['pages', 'edge'], ['video', 'media'], ['voice', 'media'], ['database', 'data'], ['redis', 'data'], ['fleet', 'ops'], ['agent', 'ops']];
   j.nodes = ms.flatMap((m, i) => names.slice(0, i ? 7 : names.length).map(([n, t]) => node(m, n, t)));
   j.edges = [{ from: `${ms[0]}/caddy`, to: `${ms[0]}/api`, what: 'http', dir: 'inter', shared: true }];
-  j.networks = [{ name: 'stream_default', members: j.nodes.map((n) => n.id) }];
+  j.networks = [{ name: 'nodentity_default', members: j.nodes.map((n) => n.id) }];
   j.fleet = { controller: `${ms[0]}/fleet`, machine: ms[0], managed: ms, watched: [] };
   for (const m of j.machines) m.containers = j.nodes.filter((n) => n.machine === m.name).length;
 }

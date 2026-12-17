@@ -261,8 +261,8 @@ fn emote_json((id, name, by, at): &EmoteRow) -> Value {
     json!({ "id": id, "name": name, "by": by, "at": at })
 }
 
-const EMOTE_SELECT: &str = "SELECT e.id, e.name, s.name, (EXTRACT(EPOCH FROM e.created_at))::bigint
-     FROM group_emotes e LEFT JOIN streamers s ON s.id = e.created_by";
+const EMOTE_SELECT: &str = "SELECT e.id, e.name, u.name, (EXTRACT(EPOCH FROM e.created_at))::bigint
+     FROM group_emotes e LEFT JOIN users u ON u.id = e.created_by";
 
 async fn one(db: &PgPool, group: &str, id: Uuid) -> Result<EmoteRow, ApiError> {
     let row: Option<EmoteRow> = sqlx::query_as(&format!("{EMOTE_SELECT} WHERE e.group_name = $1 AND e.id = $2"))
@@ -434,7 +434,7 @@ pub(crate) async fn total(db: &PgPool) -> Option<i64> {
 
 type Described = (Uuid, String, String, Option<String>);
 
-const DESCRIBED: &str = "SELECT e.id, e.name, e.group_name, s.name FROM group_emotes e LEFT JOIN streamers s ON s.id = e.created_by";
+const DESCRIBED: &str = "SELECT e.id, e.name, e.group_name, u.name FROM group_emotes e LEFT JOIN users u ON u.id = e.created_by";
 
 pub(crate) async fn primary_of(db: &PgPool, user: Uuid) -> Result<Option<String>, sqlx::Error> {
     sqlx::query_scalar(crate::groups::BADGE_GROUP).bind(user).fetch_optional(db).await
@@ -610,7 +610,7 @@ mod tests {
         let alice = row(&pool, &format!("alice-e{run}"), Some("h")).await;
         let bob = row(&pool, &format!("bob-e{run}"), Some("h")).await;
         sqlx::query("INSERT INTO groups (name, badge, color) VALUES ($1, 'EMO', '#5865f2')").bind(&group).execute(&pool).await.unwrap();
-        sqlx::query("INSERT INTO memberships (name, group_name, user_id) SELECT name, $1, id FROM streamers WHERE id = $2")
+        sqlx::query("INSERT INTO memberships (name, group_name, user_id) SELECT name, $1, id FROM users WHERE id = $2")
             .bind(&group)
             .bind(alice)
             .execute(&pool)
@@ -638,7 +638,7 @@ mod tests {
         assert_eq!(crate::reactions::set_line(&pool, &room, "1-0", alice, &id.to_string(), true).await.unwrap(), crate::reactions::Set::Changed);
         sqlx::query("DELETE FROM group_emotes WHERE id = $1").bind(id).execute(&pool).await.unwrap();
         crate::reactions::drop_emote(&pool, id).await.unwrap();
-        let left: i64 = sqlx::query_scalar("SELECT count(*) FROM chat_reactions WHERE room = $1").bind(&room).fetch_one(&pool).await.unwrap();
+        let left: i64 = sqlx::query_scalar("SELECT count(*) FROM chat_reactions WHERE channel = $1").bind(&room).fetch_one(&pool).await.unwrap();
         assert_eq!(left, 0);
         assert_eq!(settle(&pool, Some(alice), &typed, None).await, "gg :old: wp");
 
@@ -662,7 +662,7 @@ mod tests {
         let mut ids = Vec::new();
         for (group, emote) in [(&first, "aaa"), (&second, "bbb")] {
             sqlx::query("INSERT INTO groups (name, badge, color) VALUES ($1, 'EMP', '#5865f2')").bind(group).execute(&pool).await.unwrap();
-            sqlx::query("INSERT INTO memberships (name, group_name, user_id) SELECT name, $1, id FROM streamers WHERE id = $2")
+            sqlx::query("INSERT INTO memberships (name, group_name, user_id) SELECT name, $1, id FROM users WHERE id = $2")
                 .bind(group)
                 .bind(carol)
                 .execute(&pool)
@@ -719,7 +719,7 @@ mod tests {
         for (group, emote, members) in [(&home, "hhh", vec![erin, frank]), (&room, "rrr", vec![erin])] {
             sqlx::query("INSERT INTO groups (name, badge, color) VALUES ($1, 'EMR', '#5865f2')").bind(group).execute(&pool).await.unwrap();
             for user in members {
-                sqlx::query("INSERT INTO memberships (name, group_name, user_id) SELECT name, $1, id FROM streamers WHERE id = $2")
+                sqlx::query("INSERT INTO memberships (name, group_name, user_id) SELECT name, $1, id FROM users WHERE id = $2")
                     .bind(group)
                     .bind(user)
                     .execute(&pool)

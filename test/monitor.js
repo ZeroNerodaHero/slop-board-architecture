@@ -9,7 +9,7 @@ const PORT = 3012;
 const MON = `http://127.0.0.1:${PORT}`;
 const PROJECT = 'monitor-test';
 const CONTAINER = 'monitor-test';
-const STACK_NETWORK = 'stream_default';
+const STACK_NETWORK = 'nodentity_default';
 const ENV = {
   ...process.env,
   STATS_TARGETS: 'local=https://frontend,dead=https://127.0.0.1:9',
@@ -64,7 +64,7 @@ async function stateWhen(api, ready, what, ms = 40000) {
   }
   let log = '';
   try { log = compose('logs --no-log-prefix --tail 15 monitor'); } catch {}
-  const hint = /postgres not ready/.test(log) ? '\n      the stream-api image here predates the monitor (it tried to be the api). ./scripts/deploy.sh api builds the current one' : '';
+  const hint = /postgres not ready/.test(log) ? '\n      the nodentity-api image here predates the monitor (it tried to be the api). ./scripts/deploy.sh api builds the current one' : '';
   throw new Error(`${what} did not happen in ${ms / 1000}s. last state: ${last ? JSON.stringify(last.targets.map((t) => [t.name, t.status, t.reason])) : 'no answer'}${hint}\n      monitor log:\n      ${log.trim().split('\n').join('\n      ')}`);
 }
 
@@ -83,12 +83,12 @@ async function stateWhen(api, ready, what, ms = 40000) {
   };
   const signedPage = async (browser) => (await signedIn(browser, MON)).newPage();
 
-  await step('the monitor starts from the stream-api image already here, on the stack network', async () => {
+  await step('the monitor starts from the nodentity-api image already here, on the stack network', async () => {
     try { compose('down -v --remove-orphans'); } catch {}
     try {
       compose('up --no-build --no-start');
     } catch (e) {
-      throw new Error(`docker compose up: ${String(e.stderr || e.message).trim().split('\n').pop()} (no stream-api image? ./scripts/deploy.sh builds it)`);
+      throw new Error(`docker compose up: ${String(e.stderr || e.message).trim().split('\n').pop()} (no nodentity-api image? ./scripts/deploy.sh builds it)`);
     }
     cleanup = true;
     try {
@@ -160,17 +160,17 @@ async function stateWhen(api, ready, what, ms = 40000) {
 
   await step("the local box's endpoint and call timings come through the agent, and the page lists them", async () => {
     if (!OPS_TOKEN) return { skip: 'no OPS_TOKEN in .env, so the agent is not asked' };
-    for (let i = 0; i < 5; i++) await api.get(`${BASE}/api/streamers/timing-probe-${i}`);
+    for (let i = 0; i < 5; i++) await api.get(`${BASE}/api/users/timing-probe-${i}`);
     const until = Date.now() + 45000;
     let rows = [];
     while (Date.now() < until) {
       const res = await api.get(`${MON}/api/monitor/timings?range=1h&target=local`);
       if (res.ok()) rows = (await res.json()).rows;
-      if (rows.some((r) => r.name === '/api/streamers/{name}') && rows.some((r) => r.kind === 'db')) break;
+      if (rows.some((r) => r.name === '/api/users/{name}') && rows.some((r) => r.kind === 'db')) break;
       await sleep(1000);
     }
-    const route = rows.find((r) => r.kind === 'http' && r.method === 'GET' && r.name === '/api/streamers/{name}');
-    expect(route, `no GET /api/streamers/{name} line in ${rows.length} rows (is TIMINGS_FROM set on the agent, and does the stack run this build?)`);
+    const route = rows.find((r) => r.kind === 'http' && r.method === 'GET' && r.name === '/api/users/{name}');
+    expect(route, `no GET /api/users/{name} line in ${rows.length} rows (is TIMINGS_FROM set on the agent, and does the stack run this build?)`);
     expect(route.n >= 5 && route.p50 > 0 && route.p99 >= route.p50 && route.max >= route.p99, `the route line: ${JSON.stringify(route)}`);
     expect(!rows.some((r) => r.name.includes('timing-probe')), 'a raw path made it into the names');
     expect(rows.some((r) => r.kind === 'db') && rows.some((r) => r.kind === 'redis'), `kinds: ${[...new Set(rows.map((r) => r.kind))]}`);
@@ -179,11 +179,11 @@ async function stateWhen(api, ready, what, ms = 40000) {
     const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', headless: true });
     try {
       const page = await signedPage(browser);
-      await page.goto(`${MON}/#box=local&tab=endpoints&q=streamers`, { waitUntil: 'domcontentloaded' });
+      await page.goto(`${MON}/#box=local&tab=endpoints&q=users`, { waitUntil: 'domcontentloaded' });
       await page.waitForSelector('table.eps tr.ep', { timeout: 20000 });
       await page.locator('table.eps th', { hasText: 'p99' }).first().click();
       expect(/sort=-p99/.test(page.url()), `the url does not carry the sort: ${page.url()}`);
-      await page.locator('table.eps tr.ep', { hasText: '/api/streamers/{name}' }).first().click();
+      await page.locator('table.eps tr.ep', { hasText: '/api/users/{name}' }).first().click();
       await page.waitForSelector('.drawer.on .dr-body canvas', { timeout: 15000 });
       expect(/row=/.test(page.url()), `the url does not carry the open row: ${page.url()}`);
       await page.keyboard.press('Escape');
@@ -194,7 +194,7 @@ async function stateWhen(api, ready, what, ms = 40000) {
     const totals = (await (await api.get(`${MON}/api/monitor/timings?range=1h&target=local`)).json()).totals;
     const http = totals.find((t) => t.kind === 'http');
     expect(http && http.n >= 5 && http.sum_ms > 0 && http.p95 > 0, `the http total: ${JSON.stringify(http)}`);
-    return `${rows.length} lines, ${[...new Set(rows.map((r) => r.kind))].join('/')} · GET /api/streamers/{name} p50 ${route.p50} ms p99 ${route.p99} ms · http p95 ${http.p95} ms`;
+    return `${rows.length} lines, ${[...new Set(rows.map((r) => r.kind))].join('/')} · GET /api/users/{name} p50 ${route.p50} ms p99 ${route.p99} ms · http p95 ${http.p95} ms`;
   });
 
   await step("the local box's containers as a graph, with no addresses in it", async () => {

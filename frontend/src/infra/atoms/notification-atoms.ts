@@ -11,7 +11,7 @@ import { store } from '@/infra/store';
 
 export const KEEP = 30;
 
-const ALL_ON: NotifySettings = { live: true, follow: true, dm: true, chat: true, mention: true };
+const ALL_ON: NotifySettings = { follow: true, dm: true, chat: true, mention: true };
 
 function inRoom(n: Pick<Notification, 'kind'>): boolean {
   return n.kind === 'chat' || n.kind === 'mention';
@@ -184,16 +184,16 @@ function viewedRoom(): { server: string; channel: string } | null {
   return { server: room.name, channel };
 }
 
-function viewingRoom(n: Pick<Notification, 'kind' | 'room'>): boolean {
+function viewingRoom(n: Pick<Notification, 'kind' | 'channel'>): boolean {
   const viewed = viewedRoom();
-  return viewed !== null && inRoom(n) && n.room === `${viewed.server}/${viewed.channel}`;
+  return viewed !== null && inRoom(n) && n.channel === `${viewed.server}/${viewed.channel}`;
 }
 
 function readChannelNotifications(server: string, channel: string) {
   if (!store.get(meAtom)) return;
   const list = store.get(notificationsAtom);
   const room = `${server}/${channel}`;
-  const hit = (n: Notification) => inRoom(n) && n.room === room && !n.read;
+  const hit = (n: Notification) => inRoom(n) && n.channel === room && !n.read;
   if (!list?.some(hit)) return;
   const ids = new Set(list.filter(hit).map((n) => n.id));
   store.set(
@@ -237,7 +237,7 @@ function arrived(frame: {
   text: string;
   session: number | null;
   actor?: string;
-  room?: string;
+  channel?: string;
   sealed?: boolean;
 }) {
   if (!store.get(meAtom)) return;
@@ -273,10 +273,10 @@ function rowOf(frame: {
   text: string;
   session: number | null;
   actor?: string;
-  room?: string;
+  channel?: string;
   sealed?: boolean;
 }): Notification {
-  const room = frame.room ?? null;
+  const channel = frame.channel ?? null;
   if (frame.sealed) return sealedRow({ ...rowOf({ ...frame, sealed: false }), sealed: true });
   return {
     id: frame.id,
@@ -286,10 +286,10 @@ function rowOf(frame: {
     verified: frame.verified,
     avatar: frame.avatar,
     at: frame.at,
-    read: (frame.kind === 'dm' && viewingDm(frame.name)) || viewingRoom({ kind: frame.kind, room }),
+    read: (frame.kind === 'dm' && viewingDm(frame.name)) || viewingRoom({ kind: frame.kind, channel }),
     text: frame.text,
     session: frame.session,
-    room
+    channel
   };
 }
 
@@ -300,8 +300,8 @@ function place(list: Notification[], row: Notification): Notification[] {
   if (actor) rest = rest.map((n) => (n.actor === actor && n.name !== row.name ? { ...n, name: row.name } : n));
   if (row.kind === 'dm') {
     rest = rest.filter((n) => !(n.kind === 'dm' && !n.read && (actor ? n.actor === actor : n.name === row.name)));
-  } else if (inRoom(row) && row.room) {
-    rest = rest.filter((n) => !(n.kind === row.kind && !n.read && n.room === row.room));
+  } else if (inRoom(row) && row.channel) {
+    rest = rest.filter((n) => !(n.kind === row.kind && !n.read && n.channel === row.channel));
   }
   return [row, ...rest].slice(0, KEEP);
 }
@@ -343,10 +343,10 @@ function dmReadElsewhere(frame: { name: string; peer: string; peer_id?: string }
   );
 }
 
-function chatReadElsewhere(frame: { name: string; room: string }) {
+function chatReadElsewhere(frame: { name: string; channel: string }) {
   if (frame.name !== store.get(meAtom)) return;
   const list = store.get(notificationsAtom);
-  const hit = (n: Notification) => inRoom(n) && !n.read && n.room === frame.room;
+  const hit = (n: Notification) => inRoom(n) && !n.read && n.channel === frame.channel;
   if (!list?.some(hit)) return;
   store.set(
     notificationsAtom,

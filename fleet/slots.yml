@@ -1,6 +1,6 @@
 services:
   pages:
-    image: ${IMAGES:-}stream-pages:${TAG:?}
+    image: ${IMAGES:-}nodentity-pages:${TAG:?}
     container_name: slot-${SLOT:?}-pages
     restart: "no"
     volumes:
@@ -24,7 +24,7 @@ services:
       - slotnet
 
   backend:
-    image: ${IMAGES:-}stream-api:${TAG:?}
+    image: ${IMAGES:-}nodentity-api:${TAG:?}
     container_name: slot-${SLOT:?}-backend
     restart: unless-stopped
     command: ["slot"]

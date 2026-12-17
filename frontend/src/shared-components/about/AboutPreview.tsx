@@ -1,47 +1,37 @@
 import { RiCheckLine, RiCloseLine, RiExternalLinkLine, RiFileCopyLine, RiGlobalLine } from '@remixicon/react';
-import { type CSSProperties, type KeyboardEvent, type ReactNode, type SyntheticEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type KeyboardEvent, type ReactNode, type SyntheticEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import type { AboutBlock } from '@/infra/about-blocks';
 import type { PresetSlots } from '@/infra/about-presets';
-import { api } from '@/infra/api';
 import { copyText } from '@/infra/copy-text';
 import { useIsMobile } from '@/infra/mobile';
-import { offlinePictureUrl } from '@/infra/offline-edit';
 import { About } from '@/shared-components/About';
-import { BlurredPicture } from '@/shared-components/BlurredPicture';
 import { Button, buttonClassName } from '@/shared-components/Button';
 import { Face } from '@/shared-components/Face';
-import { LastLivePill, OfflinePill } from '@/shared-components/PlayerPills';
 import { ProfileCard, type ProfilePeek, useProfileCard } from '@/shared-components/ProfilePopup';
 import { Segmented } from '@/shared-components/Segmented';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { useStackedWindow } from '@/shared-components/useStackedWindow';
 import { cn } from '@/utils/cn';
-import { TAB, TAB_OFF, TAB_ON } from '@/utils/tabs';
 
 import { AboutDoc } from './AboutDoc';
-import { useWidth } from './AboutGrid';
 import { TOOL } from './BlockTools';
 import type { PageMeta } from './BlockView';
 import { SplitPublish, splitSide } from './PresetParts';
 
-export type PreviewView = 'stream' | 'phone' | 'profile';
+export type PreviewView = 'profile' | 'phone';
 
 const VIEWS: readonly { value: PreviewView; label: string }[] = [
-  { value: 'stream', label: 'stream' },
-  { value: 'phone', label: 'mobile' },
-  { value: 'profile', label: 'profile' }
+  { value: 'profile', label: 'profile' },
+  { value: 'phone', label: 'mobile' }
 ];
-const DESK_TABS = ['about', 'calendar', 'socials'] as const;
-const PHONE_TABS = [...DESK_TABS, 'chat'] as const;
+const PHONE_TABS = ['about', 'socials'] as const;
 const PHONE_TAB =
   '-mb-px min-h-11 whitespace-nowrap border-b-2 px-3 text-sm font-semibold leading-tight bubble:mb-0 bubble:min-h-10 bubble:rounded-control bubble:border-b-0';
 const FOCUSABLE = 'button:not(:disabled), a[href], [tabindex="0"]';
-const LIVE_IN_PREVIEW = '[data-kind="schedule"] [data-days]';
 const DEAD = 'a, button, [role=button], [role=tab], [role=link], input, textarea, label, summary, [tabindex]';
 const SITE = 'https://nodentity.xyz';
-const STAGE = 880;
 
 export function aboutMeUrl(name: string): string {
   return `${SITE}/about-me/${encodeURIComponent(name)}`;
@@ -50,20 +40,18 @@ export function aboutMeUrl(name: string): string {
 function stopDead(e: SyntheticEvent) {
   const at = e.target;
   if (!(at instanceof Element)) return;
-  if (at.closest(LIVE_IN_PREVIEW)) return;
   if (!at.closest(DEAD)) return;
   e.preventDefault();
   e.stopPropagation();
 }
 
-function ReadOnly({ children, className, style }: { children: ReactNode; className?: string; style?: CSSProperties }) {
+function ReadOnly({ children, className }: { children: ReactNode; className?: string }) {
   return (
     <div
       data-read-only=""
       onClickCapture={stopDead}
       onAuxClickCapture={stopDead}
       onDragStartCapture={(e) => e.preventDefault()}
-      style={style}
       className={cn('[&_audio]:pointer-events-none [&_iframe]:pointer-events-none [&_video]:pointer-events-none', className)}
     >
       {children}
@@ -71,55 +59,7 @@ function ReadOnly({ children, className, style }: { children: ReactNode; classNa
   );
 }
 
-function Player({ name, peek, now, phone }: { name: string; peek: ProfilePeek; now: number; phone: boolean }) {
-  const card = peek.card;
-  const avatar = card?.avatar ?? null;
-  const picture = offlinePictureUrl(api, name, card?.offline ?? null, card?.thumbs?.[0]);
-  const note = card?.offline_note ?? '';
-  const lastLive = card?.last_live ?? null;
-  return (
-    <div
-      id={phone ? 'about-preview-phone-player' : 'about-preview-stream-player'}
-      className={cn(
-        'relative aspect-video w-full overflow-hidden bg-black',
-        phone ? 'border-b border-primaryStroke' : 'rounded-panel border border-primaryStroke bubble:border-transparent'
-      )}
-    >
-      {picture ? (
-        <img src={picture} alt="" draggable={false} className="absolute inset-0 h-full w-full object-cover" />
-      ) : (
-        <BlurredPicture name={name} version={avatar} strong />
-      )}
-      <OfflinePill note={note || undefined} />
-      {lastLive && <LastLivePill id={phone ? 'about-preview-phone-last-live' : 'about-preview-stream-last-live'} at={lastLive} now={now} className="right-2" />}
-    </div>
-  );
-}
-
-function StreamView({ name, peek, now }: { name: string; peek: ProfilePeek; now: number }) {
-  return (
-    <div id="about-preview-stream" className="mx-auto flex w-full max-w-[880px] flex-col">
-      <Player name={name} peek={peek} now={now} phone={false} />
-      <div className="mt-2 w-full pb-4 bubble:rounded-panel bubble:bg-backgroundSecondary bubble:px-3 bubble:pt-2">
-        <div className="flex min-h-12 items-end gap-4 border-b border-primaryStroke bubble:items-center bubble:border-transparent">
-          <span className="min-w-0 flex-1 truncate pb-2 text-sm font-semibold text-textPrimary bubble:pb-0">{name}</span>
-          <div role="tablist" aria-label="about them" className="flex shrink-0 gap-1">
-            {DESK_TABS.map((t) => (
-              <span key={t} role="tab" aria-selected={t === 'about'} className={cn(TAB, t === 'about' ? TAB_ON : TAB_OFF)}>
-                {t}
-              </span>
-            ))}
-          </div>
-        </div>
-        <div className="pt-4">
-          <About name={name} id="about-preview-stream-about" />
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function PhoneView({ name, peek, now }: { name: string; peek: ProfilePeek; now: number }) {
+function PhoneView({ name, peek }: { name: string; peek: ProfilePeek }) {
   return (
     <div
       id="about-preview-phone"
@@ -131,7 +71,6 @@ function PhoneView({ name, peek, now }: { name: string; peek: ProfilePeek; now: 
       </div>
       <div id="about-preview-phone-scroll" className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         <ReadOnly>
-          <Player name={name} peek={peek} now={now} phone />
           <div className="flex border-b border-primaryStroke px-1 bubble:border-transparent">
             {PHONE_TABS.map((t) => (
               <span
@@ -139,7 +78,6 @@ function PhoneView({ name, peek, now }: { name: string; peek: ProfilePeek; now: 
                 className={cn(
                   PHONE_TAB,
                   'flex items-center',
-                  t === 'chat' && 'ml-auto',
                   t === 'about' ? 'border-primaryBlue text-textPrimary bubble:bg-backgroundTertiary' : 'border-transparent text-textSecondary'
                 )}
               >
@@ -244,14 +182,10 @@ export function AboutPreview({
 }) {
   const root = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLElement>(null);
-  const [view, setView] = useState<PreviewView>('stream');
+  const [view, setView] = useState<PreviewView>('profile');
   const small = useIsMobile();
   const peek = useProfileCard(name);
-  const [now] = useState(() => Date.now());
   const doc = useMemo(() => ({ blocks, cols, meta }), [blocks, cols, meta]);
-  const [stage, setStage] = useState<HTMLDivElement | null>(null);
-  const room = useWidth(stage);
-  const fit = room > 0 && room < STAGE ? room / STAGE : 1;
   useStackedWindow(root, 'about-preview');
 
   useLayoutEffect(() => {
@@ -356,18 +290,11 @@ export function AboutPreview({
             data-view={view}
             className={cn(
               'min-h-0 flex-1 bg-backgroundSecondary',
-              view === 'phone' ? (small ? 'overflow-hidden' : 'overflow-hidden p-4') : 'overflow-y-auto overscroll-contain p-4 max-md:p-2',
-              view === 'stream' && 'bg-background'
+              view === 'phone' ? (small ? 'overflow-hidden' : 'overflow-hidden p-4') : 'overflow-y-auto overscroll-contain p-4 max-md:p-2'
             )}
           >
-            {view === 'stream' ? (
-              <div ref={setStage} className="w-full">
-                <ReadOnly style={fit < 1 ? { width: STAGE, zoom: fit } : undefined}>
-                  <StreamView name={name} peek={peek} now={now} />
-                </ReadOnly>
-              </div>
-            ) : view === 'phone' ? (
-              <PhoneView name={name} peek={peek} now={now} />
+            {view === 'phone' ? (
+              <PhoneView name={name} peek={peek} />
             ) : (
               <ProfileView name={name} peek={peek} avatar={meta.avatar} />
             )}

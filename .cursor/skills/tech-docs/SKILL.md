@@ -38,8 +38,8 @@ Caveman. Not a joke, a constraint: a reader with no time and no jargon.
 - Ten words or fewer a sentence. One idea a sentence. A full stop, then the next.
 - Words a child knows. box, not container. talk, not communicate. remember, not persist. forget, not expire. copy, not relay. keep, not store.
 - A real name is said once, in `<code>`, then explained in small words, then the small words are used. `<code>redis</code>. a fast memory box. it forgets when it restarts.` Then: "the memory box".
-- Verbs in their plain form, articles dropped where the sentence still reads. `api save bio. video copy stream. one upload in, many copies out.` Keep the article when dropping it reads wrong.
-- `you` is the reader. `streamer` and `watcher` are the two roles. No "me", no "ugh", no grunting.
+- Verbs in their plain form, articles dropped where the sentence still reads. `api save bio. api keep post. one upload in, many copies out.` Keep the article when dropping it reads wrong.
+- `you` is the reader. `poster` and `reader` are the two roles. No "me", no "ugh", no grunting.
 - Every number from the long doc survives: 500 lines, one line a second, 30 things, a week. A number is a fact, not jargon.
 - Lowercase, like the long docs. No emoji. No exclamation marks.
 - What is a plan and not built says so first: `not built yet. plan only.` in an `<aside class="plan">`.
@@ -54,14 +54,13 @@ Caveman. Not a joke, a constraint: a reader with no time and no jargon.
 
 | Page | Retells |
 |---|---|
-| `index.html` | the map. one animated picture of the whole thing, one line per page, the date it last looked |
+| `index.html` | the map. one line on what this is, one line per page, the date it last looked |
 | `start.html` | what this is, how to run it, how to work on it (`overview.md`) |
 | `boxes.html` | every container and what talks to what (`docker-compose.yml`, `overview.md`, `architecture-picture.md`) |
-| `stream.html` | a stream's life: go live, video, watchers, the picture, viewers, sources and layers, the calendar (`status.md`, `viewers.md`, `screen.md`, `calendar.md`) |
-| `chat.html` | the three chats and their limits (`chat.md`, `chats.md`) |
+| `chat.html` | the chats and their limits (`chat.md`, `chats.md`) |
 | `people.html` | accounts, presence, names and ids, follows, friends, dms, the inbox (`accounts.md`, `status.md`, `ids.md`, `follows.md`, `dms.md`, `notifications.md`) |
 | `groups.html` | groups as servers: badges, roles, owners, rooms (`groups.md`) |
-| `pages.html` | the screens: home, go live, watch and its tabs, the side column, the user modal (`overview.md`, `about.md`, `socials.md`) |
+| `pages.html` | the screens: home, the profile and its tabs, the side column, the user modal (`overview.md`, `about.md`, `socials.md`) |
 | `ops.html` | deploy, update, the `.env` knobs, health, errors, the look-inside tools (`overview.md`, `debugging.md`, `.env.example`) |
 | `plans.html` | what is a plan, not a build (`docs/README.md`) |
 | `new.html` | what moved lately: the range, grouped by topic, in the voice, dated |
@@ -76,15 +75,15 @@ Css only, in `style.css`, reached by class. A page is words and boxes. No `<img>
 
 | Class | Shows | Use it for |
 |---|---|---|
-| `.pic` + `.box` + `.flow` | boxes with a line between, dots travelling along it. `data-say` labels the line. `.flow.back` reverses, `.flow.both` goes both ways, a second `<i>` is a second packet | data moving: a stream in and copies out, a fact on the wire, a write into a store |
+| `.pic` + `.box` + `.flow` | boxes with a line between, dots travelling along it. `data-say` labels the line. `.flow.back` reverses, `.flow.both` goes both ways, a second `<i>` is a second packet | data moving: a post in and copies out, a fact on the wire, a write into a store |
 | `.pic.stack` | the same, top to bottom | a sequence in time, or a tall picture on a narrow screen |
 | `.box.hot` `.box.store` `.box.ghost` | blue stroke: the box the section is about. dashed: it remembers things. dotted and grey: optional or not built | telling the boxes apart without colour alone |
-| `.sq.on` `.sq.stream` `.sq.dnd` `.sq.off` | the presence square: green, blue, red, grey. `.sq.live` blinks | presence, live |
+| `.sq.on` `.sq.dnd` `.sq.off` | the presence square: green, red, grey | presence |
 | `.pulse` | the stroke breathes blue | a box doing work right now |
 | `.type` with `--n` | the words appear as if typed, a cursor blinking at the end | a line being written: a chat line, a command |
-| `.steps` | list items appear one after another | a sequence: what happens when you click go live |
+| `.steps` | list items appear one after another | a sequence: what happens when you click make it |
 | `.bar` with `--t` | a bar fills over `--t` seconds, then empties, then again | a limit filling: 500 lines, one line a second, a week |
-| `.count` with `--to` | a number counts up to `--to` | how many: watchers, followers, 30 things in the inbox |
+| `.count` with `--to` | a number counts up to `--to` | how many: members, followers, 30 things in the inbox |
 | `.shake` | a box shakes once on hover or focus | a refusal: too long, too fast, not yours |
 
 The only `style=` a page carries is one custom property for one of these: `style="--n: 21"`, `style="--t: 5s"`, `style="--to: 30"`. Anything else is a class in `style.css`.

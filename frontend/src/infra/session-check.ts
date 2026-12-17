@@ -1,7 +1,7 @@
 export type ChatErrorAction = 'none' | 'hang-up' | 'recheck';
 
-export const chatErrorAction = (error: string, modeWords: Record<string, string>): ChatErrorAction => {
-  if (/nick|account/.test(error) && !(error in modeWords)) return 'recheck';
+export const chatErrorAction = (error: string): ChatErrorAction => {
+  if (error === 'log in to talk') return 'recheck';
   if (/no such channel|not a server|that name is reserved|bad name/.test(error)) return 'hang-up';
   return 'none';
 };

@@ -127,7 +127,6 @@ checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 name = "api"
 version = "0.1.0"
 dependencies = [
- "aes-gcm",
  "aho-corasick",
  "anyhow",
  "argon2",
@@ -147,7 +146,6 @@ dependencies = [
  "redis",
  "reqwest",
  "resvg",
- "rsa",
  "serde",
  "serde_json",
  "sha1",
@@ -2849,7 +2847,6 @@ dependencies = [
  "pkcs1",
  "pkcs8",
  "rand_core 0.6.4",
- "sha2",
  "signature",
  "spki",
  "subtle",
@@ -3999,22 +3996,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
-name = "video"
+name = "voice"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "async-trait",
  "axum",
- "bytes",
  "env_logger",
- "futures-util",
  "log",
  "reqwest",
  "serde",
  "serde_json",
  "socket2 0.5.10",
  "tokio",
- "tokio-tungstenite",
  "webrtc",
 ]
 

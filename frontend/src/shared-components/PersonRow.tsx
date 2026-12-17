@@ -51,8 +51,7 @@ export function PersonRow({ id, name, verified, oauthVerified, avatar, bio, pres
   return (
     <Link
       id={id}
-      to={`/watch/${encodeURIComponent(name)}`}
-      state={presence === 'streaming' ? { live: true } : undefined}
+      to={`/profile/${encodeURIComponent(name)}`}
       onClick={onPick}
       title={bio || name}
       className={cn(

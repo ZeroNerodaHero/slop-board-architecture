@@ -83,10 +83,6 @@ pub(crate) struct Site {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) named: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) live: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) viewers: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) calls: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) voice: Option<u64>,
@@ -188,7 +184,7 @@ impl Container {
 
 pub(crate) fn role_of(name: &str) -> &str {
     match name.rsplit_once('-') {
-        Some((base, i)) if matches!(base, "api" | "chat" | "events" | "home") && i.parse::<u8>().is_ok_and(|i| (2..=8).contains(&i)) => base,
+        Some((base, i)) if matches!(base, "api" | "chat" | "events") && i.parse::<u8>().is_ok_and(|i| (2..=8).contains(&i)) => base,
         _ => name,
     }
 }
@@ -405,10 +401,6 @@ impl Site {
                 let open: u64 = timings.iter().filter(|t| t.kind == "session" && PRESENCE_SOCKETS.contains(&t.name.as_str()) && crate::timings::dir_of(&t.kind, &t.dir) == "in").map(|t| t.open).sum();
                 self.named = Some(names.len() as u64);
                 self.browsers = Some(open.max(named_sockets));
-            }
-            "video" => {
-                self.live = body.get("live").and_then(Value::as_u64);
-                self.viewers = body.get("viewers").and_then(Value::as_u64);
             }
             "voice" => {
                 self.calls = body.get("rooms").and_then(Value::as_u64);
@@ -840,7 +832,7 @@ async fn one_container(socket: String, summary: Value) -> Option<(String, Contai
         networks: parse_networks(&summary),
         ports: parse_ports(&summary),
         depends_on: parse_depends_on(label("com.docker.compose.depends_on").as_deref()),
-        role: label("slop.role").filter(|r| matches!(r.as_str(), "api" | "chat" | "events" | "home")),
+        role: label("slop.role").filter(|r| matches!(r.as_str(), "api" | "chat" | "events")),
         instance: label("slop.instance").and_then(|i| i.parse::<u8>().ok()).filter(|i| (1..=8).contains(i)),
         revision: label("org.opencontainers.image.revision").as_deref().and_then(short_hex),
         release: label("org.opencontainers.image.version").filter(|v| release_ok(v)),
@@ -1310,12 +1302,12 @@ mod tests {
                 { "PrivatePort": 4000, "Type": "tcp" },
                 { "IP": "0.0.0.0", "PrivatePort": 7882, "PublicPort": 7882, "Type": "udp" }
             ],
-            "NetworkSettings": { "Networks": { "stream_stats": { "IPAddress": "172.18.0.4" }, "stream_default": { "IPAddress": "172.19.0.2" } } }
+            "NetworkSettings": { "Networks": { "nodentity_stats": { "IPAddress": "172.18.0.4" }, "nodentity_default": { "IPAddress": "172.19.0.2" } } }
         });
         let ports = parse_ports(&summary);
         let p = |port: u16, proto: &str, published: Option<u16>, loopback: bool| Port { port, proto: proto.into(), published, loopback };
         assert_eq!(ports, vec![p(443, "tcp", Some(443), false), p(3002, "tcp", Some(3002), true), p(4000, "tcp", None, false), p(7882, "udp", Some(7882), false)]);
-        assert_eq!(parse_networks(&summary), vec!["stream_default", "stream_stats"]);
+        assert_eq!(parse_networks(&summary), vec!["nodentity_default", "nodentity_stats"]);
         assert!(!serde_json::to_string(&ports).unwrap().contains("127.0.0.1"));
         assert_eq!(parse_depends_on(Some("redis:service_healthy:false,database:service_healthy:true")), vec!["database", "redis"]);
         assert!(parse_depends_on(None).is_empty());
@@ -1373,7 +1365,7 @@ mod tests {
     fn a_health_url_shows_only_its_path() {
         assert_eq!(path_of("http://chat:4100/health"), "/health");
         assert_eq!(path_of("https://user:pw@box.example/api/health?token=abc"), "/api/health");
-        assert_eq!(path_of("http://video:7880"), "/");
+        assert_eq!(path_of("http://voice:7881"), "/");
     }
 
     #[test]
@@ -1382,10 +1374,9 @@ mod tests {
         let timings = [open("/events", 5), open("/rt", 9)];
         let mut site = Site::default();
         assert!(site.fill("events", &json!({ "al": 2, "bo": 1 }), &timings));
-        assert!(site.fill("video", &json!({ "ok": true, "live": 3, "viewers": 118 }), &timings));
         assert!(site.fill("voice", &json!({ "ok": true, "rooms": 2, "peers": 7 }), &timings));
         assert!(!site.fill("chat", &json!({}), &timings));
-        assert_eq!(site, Site { browsers: Some(14), named: Some(2), live: Some(3), viewers: Some(118), calls: Some(2), voice: Some(7) });
+        assert_eq!(site, Site { browsers: Some(14), named: Some(2), calls: Some(2), voice: Some(7) });
         let text = serde_json::to_string(&site).unwrap();
         assert!(!text.contains("\"al\"") && !text.contains("\"bo\""), "{text}");
         let mut few = Site::default();
@@ -1406,7 +1397,7 @@ mod tests {
         let from = ["chat", "chat-2", "events"].map(|k| (k.to_owned(), format!("{base}/{k}/online"))).to_vec();
         let counts = Counts { client: reqwest::Client::new(), from };
         let open = |name: &str, n: u64| crate::timings::Timing { kind: "session".into(), method: "ws".into(), name: name.into(), dir: "in".into(), open: n, ..Default::default() };
-        let site = counts.read(&["chat", "chat-2", "events"], &[open("/rt", 3), open("/chat/{name}", 40)]).await.unwrap();
+        let site = counts.read(&["chat", "chat-2", "events"], &[open("/rt", 3), open("/chat/{server}/{channel}", 40)]).await.unwrap();
         assert_eq!((site.named, site.browsers), (Some(3), Some(5)), "al on two chat instances is one name, five sockets beat three timed ones, chat rooms are not presence");
         let only_rt = counts.read(&["chat"], &[open("/rt", 9)]).await.unwrap();
         assert_eq!((only_rt.named, only_rt.browsers), (Some(2), Some(9)));
@@ -1416,7 +1407,7 @@ mod tests {
     fn probes_attach_by_name_or_service() {
         let mut p = ApiProbes { client: reqwest::Client::new(), from: vec![("chat".into(), "http://chat:4100/health".into())], runs: HashMap::new() };
         p.runs.insert("chat".into(), VecDeque::from([ApiRun { ok: true, status: Some(200), ms: 3, ..Default::default() }]));
-        let mut cs = vec![Container { name: "stream-chat-1".into(), service: Some("chat".into()), ..Default::default() }, Container { name: "redis".into(), ..Default::default() }];
+        let mut cs = vec![Container { name: "nodentity-chat-1".into(), service: Some("chat".into()), ..Default::default() }, Container { name: "redis".into(), ..Default::default() }];
         p.attach(&mut cs, 15);
         let a = cs[0].api.as_ref().unwrap();
         assert_eq!((a.from.as_str(), a.path.as_str(), a.every_secs, a.runs.len()), ("agent", "/health", 15, 1));
@@ -1439,7 +1430,7 @@ mod tests {
         assert_eq!(role_of("events-8"), "events");
         assert_eq!(role_of("events-9"), "events-9");
         assert_eq!(role_of("agent-docker"), "agent-docker");
-        assert_eq!(role_of("relay"), "relay");
+        assert_eq!(role_of("voice"), "voice");
     }
 
     #[test]

@@ -57,11 +57,11 @@ else
   e rm -f -t 1 pd-deps >/dev/null
 fi
 
-echo "== build the hub and a stand-in stream-api image"
+echo "== build the hub and a stand-in nodentity-api image"
 e build -q --network host -t "$HUB_IMAGE" "$ROOT/test/fleet" >/dev/null
-e build -q --network host -t docker.io/test/stream-api:t1 "$ROOT/test/fleet/fake-api" >/dev/null
+e build -q --network host -t docker.io/test/nodentity-api:t1 "$ROOT/test/fleet/fake-api" >/dev/null
 e image exists docker.io/library/haproxy:2.9-alpine 2>/dev/null || e pull -q docker.io/library/haproxy:2.9-alpine >/dev/null
-e save -q -o "$W/api.tar" docker.io/test/stream-api:t1 >/dev/null
+e save -q -o "$W/api.tar" docker.io/test/nodentity-api:t1 >/dev/null
 e save -q -o "$W/haproxy.tar" docker.io/library/haproxy:2.9-alpine >/dev/null
 
 e network create --subnet "$SUBNET" "$NET" >/dev/null
@@ -116,7 +116,7 @@ sec="$(x pd-node cat /etc/slop-node/node_secret)"
 check "join output carries no ops token, node secret or hub .env value" sh -c "! printf '%s' \"\$1\" | grep -qF -e '$ops' -e '$sec' -e hub-only-secret" _ "$out"
 check "secrets on the node are 0600 files" sh -c "[ \"\$(${ENGINE[*]} exec pd-node stat -c %a /etc/slop-node/ops_token /etc/slop-node/node_secret /etc/slop-node/pair.env /etc/slop-node/secrets/agent.env /etc/wireguard/wg-slop.conf | sort -u)\" = 600 ]"
 check "agent, agent-docker, node-ctl and ctl-docker run" wait_running
-is_eq "they run the hub's image tag, not this checkout's" "$(x pd-node sh -c "docker inspect -f '{{.Config.Image}}' agent-deb1 node-ctl-deb1 | sort -u")" test/stream-api:t1
+is_eq "they run the hub's image tag, not this checkout's" "$(x pd-node sh -c "docker inspect -f '{{.Config.Image}}' agent-deb1 node-ctl-deb1 | sort -u")" test/nodentity-api:t1
 check "the published ports are on the tunnel address only" sh -c "${ENGINE[*]} exec pd-node docker ps --format '{{.Ports}}' | grep -o '[0-9.]*:430[01]' | sort -u | grep -qxv '$ip:430[01]' && exit 1 || exit 0"
 check "the hub reaches agent itself" x pd-hub curl -sf -m 3 "http://$ip:4300/health"
 check "and node-ctl" x pd-hub curl -sf -m 3 "http://$ip:4301/health"
@@ -164,22 +164,6 @@ x pd-node /usr/local/sbin/slop-node-firewall up >/dev/null
 is_eq "the unit's script puts a wiped DOCKER-USER back" "$(du_drop)" 1
 x pd-node /usr/local/sbin/slop-node-firewall up >/dev/null
 is_eq "and running it again adds nothing" "$(du_drop)" 1
-
-echo "== the old rule that ate the SYN-ACKs is caught and fixed"
-x pd-node sh -c "iptables -D DOCKER-USER -m conntrack --ctorigdst $ip --ctdir ORIGINAL ! -s 10.66.0.1 -j DROP; iptables -I DOCKER-USER -m conntrack --ctorigdst $ip ! -s 10.66.0.1 -j DROP"
-bugged="$(check_node 0 || true)"
-has "--check fails with the old rule" "$bugged" "FAIL  hub -> $ip:4300 agent"
-has "and points at the fix" "$bugged" "pair.sh --firewall"
-check "pair.sh --firewall" x pd-node /repo/scripts/pair.sh --firewall
-has "fixes it" "$(check_node)" "PASS  hub -> $ip:4300 agent"
-
-echo "== relay media port on the lan address stays open to the internet side"
-x pd-node docker run -d --name udp -p "$NODE:8189:8189/udp" test/stream-api:t1 udp >/dev/null
-sleep 1
-x pd-other sh -c 'printf hello | nc -u -w1 '"$NODE"' 8189' >/dev/null 2>&1 || true
-sleep 1
-is_eq "a packet from a non-hub host reaches the relay's 8189/udp" "$(x pd-node docker exec udp cat /tmp/got 2>/dev/null || true)" hello
-x pd-node docker rm -f udp >/dev/null
 
 echo "== unpair takes it all away"
 check "pair.sh --unpair" x pd-node /repo/scripts/pair.sh --unpair

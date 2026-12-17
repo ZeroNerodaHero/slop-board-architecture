@@ -53,27 +53,6 @@ export const AVATAR_PICTURE: PictureSpec = {
   animates: true
 };
 
-export const THUMB_PICTURE: PictureSpec = {
-  title: 'a thumbnail',
-  size: { width: 960, height: 540 },
-  qualities: [0.8, 0.7],
-  max: 256 * 1024
-};
-
-export const OFFLINE_PICTURE: PictureSpec = {
-  title: 'the offline picture',
-  size: { width: 1920, height: 1080 },
-  qualities: [0.8, 0.7, 0.6],
-  max: 1024 * 1024
-};
-
-export const SCENE_PICTURE: PictureSpec = {
-  title: 'a picture for the stream',
-  size: null,
-  qualities: [0.92, 0.85, 0.75, 0.6],
-  max: 2 * 1024 * 1024
-};
-
 export function aspectOf(spec: PictureSpec): number | null {
   return spec.size ? spec.size.width / spec.size.height : null;
 }

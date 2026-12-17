@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 
 use crate::auth::Me;
 use crate::chat::clean_text;
-use crate::groups::{self, BOT_GROUP};
+use crate::groups;
 use crate::mod_pages;
 use crate::s3;
 use crate::{ApiError, ApiResult, AppState};
@@ -188,14 +188,11 @@ fn no_power() -> ApiError {
 
 pub(crate) async fn server(db: &sqlx::PgPool, raw: &str) -> Result<String, ApiError> {
     let name = groups::group_name(raw)?;
-    if name == BOT_GROUP {
-        return Err(ApiError::new(StatusCode::NOT_FOUND, "bot is not a server"));
-    }
     groups::key_of(db, &name).await?.ok_or_else(missing)
 }
 
 async fn account(db: &sqlx::PgPool, name: &str) -> Result<uuid::Uuid, ApiError> {
-    let id: Option<uuid::Uuid> = sqlx::query_scalar("SELECT id FROM streamers WHERE name = $1 AND password_hash IS NOT NULL")
+    let id: Option<uuid::Uuid> = sqlx::query_scalar("SELECT id FROM users WHERE name = $1 AND password_hash IS NOT NULL")
         .bind(name)
         .fetch_optional(db)
         .await?;
@@ -204,8 +201,8 @@ async fn account(db: &sqlx::PgPool, name: &str) -> Result<uuid::Uuid, ApiError> 
 
 async fn member_id(db: &sqlx::PgPool, group: &str, name: &str) -> Result<(uuid::Uuid, bool), ApiError> {
     let row: Option<(uuid::Uuid, bool)> = sqlx::query_as(
-        "SELECT m.user_id, m.owner FROM memberships m JOIN streamers s ON s.id = m.user_id
-         WHERE m.group_name = $1 AND s.name = $2",
+        "SELECT m.user_id, m.owner FROM memberships m JOIN users u ON u.id = m.user_id
+         WHERE m.group_name = $1 AND u.name = $2",
     )
     .bind(group)
     .bind(name)
@@ -451,7 +448,6 @@ pub(crate) async fn room(State(s): State<AppState>, Path(group): Path<String>, Q
     let roles = roles_of(&s.db, &group).await?;
     let channels = groups::channels_of(&s, &group, user, admin).await?;
     let sees = crate::moderate::sees_group(public, adult, mine, admin);
-    let live = if sees { groups::live_in(&s, &group).await? } else { Vec::new() };
     let muted = groups::muted_in(&s.db, user, &group).await?;
     let seen = groups::visible_channels(&s.db, &group, user, admin).await?;
     let pins = crate::pins::pinned_ids(&s.db, &group, &seen).await?;
@@ -498,7 +494,6 @@ pub(crate) async fn room(State(s): State<AppState>, Path(group): Path<String>, Q
         "channels": channels,
         "muted": muted,
         "pins": pins,
-        "live": live,
         "voice": voice,
         "roster": roster,
         "roster_next": roster_next,
@@ -541,7 +536,7 @@ async fn faces_of(db: &sqlx::PgPool, fields: &std::collections::HashMap<String, 
     if ids.is_empty() {
         return Ok(Faces::new());
     }
-    let rows: Vec<(uuid::Uuid, String, Option<i64>)> = sqlx::query_as("SELECT id, name, (EXTRACT(EPOCH FROM avatar_at))::bigint FROM streamers WHERE id = ANY($1)")
+    let rows: Vec<(uuid::Uuid, String, Option<i64>)> = sqlx::query_as("SELECT id, name, (EXTRACT(EPOCH FROM avatar_at))::bigint FROM users WHERE id = ANY($1)")
         .bind(&ids)
         .fetch_all(db)
         .await?;
@@ -733,10 +728,10 @@ async fn roles_of(db: &sqlx::PgPool, group: &str) -> Result<Vec<Value>, sqlx::Er
 
 async fn holders_of(db: &sqlx::PgPool, group: &str) -> Result<Value, sqlx::Error> {
     let rows: Vec<(uuid::Uuid, String)> = sqlx::query_as(
-        "SELECT rm.role_id, s.name FROM role_members rm
+        "SELECT rm.role_id, u.name FROM role_members rm
          JOIN roles r ON r.id = rm.role_id
-         JOIN streamers s ON s.id = rm.user_id
-         WHERE r.group_name = $1 ORDER BY s.name",
+         JOIN users u ON u.id = rm.user_id
+         WHERE r.group_name = $1 ORDER BY u.name",
     )
     .bind(group)
     .fetch_all(db)
@@ -1229,13 +1224,13 @@ async fn members_where(db: &sqlx::PgPool, group: &str, order: &str, page: Option
     #[allow(clippy::type_complexity)]
     let mut rows: Vec<(String, bool, Option<i64>, i64, Option<i64>, i64)> = sqlx::query_as(
         "SELECT name, owner, avatar, joined, timeout, j FROM (
-             SELECT s.name, m.owner, (EXTRACT(EPOCH FROM s.avatar_at))::bigint AS avatar, (EXTRACT(EPOCH FROM m.joined_at))::bigint AS joined,
+             SELECT u.name, m.owner, (EXTRACT(EPOCH FROM u.avatar_at))::bigint AS avatar, (EXTRACT(EPOCH FROM m.joined_at))::bigint AS joined,
                     (SELECT (EXTRACT(EPOCH FROM t.until))::bigint FROM timeouts t WHERE t.group_name = m.group_name AND t.user_id = m.user_id AND t.until > now()) AS timeout,
                     (EXTRACT(EPOCH FROM m.joined_at) * 1000000)::bigint AS j
-             FROM memberships m JOIN streamers s ON s.id = m.user_id
+             FROM memberships m JOIN users u ON u.id = m.user_id
              WHERE m.group_name = $1
-               AND ($9::text IS NULL OR s.name = $9)
-               AND ($7::text IS NULL OR s.name ILIKE $7 OR EXISTS (
+               AND ($9::text IS NULL OR u.name = $9)
+               AND ($7::text IS NULL OR u.name ILIKE $7 OR EXISTS (
                     SELECT 1 FROM role_members rm JOIN roles r ON r.id = rm.role_id
                     WHERE rm.user_id = m.user_id AND r.group_name = m.group_name AND r.name ILIKE $7))
          ) x
@@ -1269,10 +1264,10 @@ async fn members_where(db: &sqlx::PgPool, group: &str, order: &str, page: Option
     };
     let names: Vec<String> = rows.iter().map(|row| row.0.clone()).collect();
     let roles: Vec<(String, uuid::Uuid, String, String)> = sqlx::query_as(
-        "SELECT s.name, r.id, r.name, r.color FROM role_members rm
+        "SELECT u.name, r.id, r.name, r.color FROM role_members rm
          JOIN roles r ON r.id = rm.role_id
-         JOIN streamers s ON s.id = rm.user_id
-         WHERE r.group_name = $1 AND s.name = ANY($2) ORDER BY r.created_at, r.name",
+         JOIN users u ON u.id = rm.user_id
+         WHERE r.group_name = $1 AND u.name = ANY($2) ORDER BY r.created_at, r.name",
     )
     .bind(group)
     .bind(&names)
@@ -1429,12 +1424,12 @@ async fn timeouts_page(db: &sqlx::PgPool, group: &str, page: &mod_pages::Page) -
     let (at, key) = after_user(page)?;
     #[allow(clippy::type_complexity)]
     let mut rows: Vec<(String, Option<i64>, i64, String, Option<String>, bool, DateTime<Utc>, uuid::Uuid)> = sqlx::query_as(
-        "SELECT s.name, (EXTRACT(EPOCH FROM s.avatar_at))::bigint, (EXTRACT(EPOCH FROM t.until))::bigint, t.reason, b.name,
+        "SELECT u.name, (EXTRACT(EPOCH FROM u.avatar_at))::bigint, (EXTRACT(EPOCH FROM t.until))::bigint, t.reason, b.name,
                 EXISTS (SELECT 1 FROM memberships m WHERE m.group_name = t.group_name AND m.user_id = t.user_id),
                 t.created_at, t.user_id
-         FROM timeouts t JOIN streamers s ON s.id = t.user_id LEFT JOIN streamers b ON b.id = t.by_id
+         FROM timeouts t JOIN users u ON u.id = t.user_id LEFT JOIN users b ON b.id = t.by_id
          WHERE t.group_name = $1 AND t.until > now()
-           AND ($2::text IS NULL OR s.name ILIKE $2 ESCAPE '\\')
+           AND ($2::text IS NULL OR u.name ILIKE $2 ESCAPE '\\')
            AND ($3::timestamptz IS NULL OR (t.created_at, t.user_id) < ($3, $4::uuid))
          ORDER BY t.created_at DESC, t.user_id DESC
          LIMIT $5",
@@ -1447,8 +1442,8 @@ async fn timeouts_page(db: &sqlx::PgPool, group: &str, page: &mod_pages::Page) -
     .fetch_all(db)
     .await?;
     let total: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM timeouts t JOIN streamers s ON s.id = t.user_id
-         WHERE t.group_name = $1 AND t.until > now() AND ($2::text IS NULL OR s.name ILIKE $2 ESCAPE '\\')",
+        "SELECT count(*) FROM timeouts t JOIN users u ON u.id = t.user_id
+         WHERE t.group_name = $1 AND t.until > now() AND ($2::text IS NULL OR u.name ILIKE $2 ESCAPE '\\')",
     )
     .bind(group)
     .bind(&pattern)
@@ -1537,10 +1532,10 @@ async fn bans_page(db: &sqlx::PgPool, group: &str, page: &mod_pages::Page) -> Re
     let (at, key) = after_user(page)?;
     #[allow(clippy::type_complexity)]
     let mut rows: Vec<(String, Option<i64>, String, DateTime<Utc>, Option<String>, uuid::Uuid)> = sqlx::query_as(
-        "SELECT s.name, (EXTRACT(EPOCH FROM s.avatar_at))::bigint, b.reason, b.banned_at, w.name, b.user_id
-         FROM bans b JOIN streamers s ON s.id = b.user_id LEFT JOIN streamers w ON w.id = b.by_id
+        "SELECT u.name, (EXTRACT(EPOCH FROM u.avatar_at))::bigint, b.reason, b.banned_at, w.name, b.user_id
+         FROM bans b JOIN users u ON u.id = b.user_id LEFT JOIN users w ON w.id = b.by_id
          WHERE b.group_name = $1
-           AND ($2::text IS NULL OR s.name ILIKE $2 ESCAPE '\\')
+           AND ($2::text IS NULL OR u.name ILIKE $2 ESCAPE '\\')
            AND ($3::timestamptz IS NULL OR (b.banned_at, b.user_id) < ($3, $4::uuid))
          ORDER BY b.banned_at DESC, b.user_id DESC
          LIMIT $5",
@@ -1553,8 +1548,8 @@ async fn bans_page(db: &sqlx::PgPool, group: &str, page: &mod_pages::Page) -> Re
     .fetch_all(db)
     .await?;
     let total: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM bans b JOIN streamers s ON s.id = b.user_id
-         WHERE b.group_name = $1 AND ($2::text IS NULL OR s.name ILIKE $2 ESCAPE '\\')",
+        "SELECT count(*) FROM bans b JOIN users u ON u.id = b.user_id
+         WHERE b.group_name = $1 AND ($2::text IS NULL OR u.name ILIKE $2 ESCAPE '\\')",
     )
     .bind(group)
     .bind(&pattern)
@@ -2354,7 +2349,7 @@ mod tests {
         let (was, now) = (format!("vf{run}-a"), format!("vf{run}-b"));
         let renamed = row(&pool, &was, Some("h")).await;
         let plain = row(&pool, &format!("vf{run}-c"), Some("h")).await;
-        sqlx::query("UPDATE streamers SET name = $2, avatar_at = to_timestamp(1700000000) WHERE id = $1").bind(renamed).bind(&now).execute(&pool).await.unwrap();
+        sqlx::query("UPDATE users SET name = $2, avatar_at = to_timestamp(1700000000) WHERE id = $1").bind(renamed).bind(&now).execute(&pool).await.unwrap();
         let mut fields = std::collections::HashMap::new();
         fields.insert(renamed.to_string(), json!({ "name": was, "channel": "lounge", "since": 10 }).to_string());
         fields.insert(plain.to_string(), json!({ "name": "c", "channel": "lounge", "since": 20 }).to_string());
@@ -2370,7 +2365,7 @@ mod tests {
         assert_eq!(voice["lounge"][2]["name"], "gone");
         assert!(faces_of(&pool, &std::collections::HashMap::new()).await.unwrap().is_empty());
 
-        sqlx::query("DELETE FROM streamers WHERE id = ANY($1)").bind([renamed, plain]).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind([renamed, plain]).execute(&pool).await.unwrap();
     }
 
     fn names(v: &Value) -> Vec<String> {
@@ -2471,7 +2466,7 @@ mod tests {
         sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
         let mut all = ids.clone();
         all.push(gone);
-        sqlx::query("DELETE FROM streamers WHERE id = ANY($1)").bind(&all).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(&all).execute(&pool).await.unwrap();
     }
 
     #[test]
@@ -2528,7 +2523,7 @@ mod tests {
 
     fn line(id: &str, text: &str) -> crate::chat::Line {
         serde_json::from_value(json!({
-            "id": id, "from": "al", "text": text, "streamer": false, "verified": true, "groups": [],
+            "id": id, "from": "al", "text": text, "verified": true, "groups": [],
             "avatar": null, "oauth_verified": false, "at": 0
         }))
         .unwrap()
@@ -2592,7 +2587,7 @@ mod tests {
         let al = row(&pool, &format!("hog{run}-al"), Some("h")).await;
         let bo = row(&pool, &format!("hog{run}-bo"), Some("h")).await;
         for user in [al, bo] {
-            sqlx::query("INSERT INTO memberships (name, group_name, user_id, owner) SELECT name, $1, id, id = $3 FROM streamers WHERE id = $2")
+            sqlx::query("INSERT INTO memberships (name, group_name, user_id, owner) SELECT name, $1, id, id = $3 FROM users WHERE id = $2")
                 .bind(&group)
                 .bind(user)
                 .bind(al)
@@ -2613,7 +2608,7 @@ mod tests {
         assert!(!groups::may_see(&pool, &group, "lounge", Some(al), false).await.unwrap(), "a new role nobody holds keeps the channel from the members in it");
 
         sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
-        sqlx::query("DELETE FROM streamers WHERE id = ANY($1)").bind(vec![al, bo]).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![al, bo]).execute(&pool).await.unwrap();
     }
 
     #[tokio::test]
@@ -2666,6 +2661,6 @@ mod tests {
         assert!(hidden_to(facts, stranger));
 
         sqlx::query("DELETE FROM chat_images WHERE id = $1").bind(picture).execute(&pool).await.unwrap();
-        sqlx::query("DELETE FROM streamers WHERE id = ANY($1)").bind(vec![owner, admin]).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![owner, admin]).execute(&pool).await.unwrap();
     }
 }

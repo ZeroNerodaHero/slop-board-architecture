@@ -9,22 +9,12 @@ use uuid::Uuid;
 use crate::search::private;
 use crate::{signed_in, App, Refusal};
 
-const MAX_ABOUT_CHARS: usize = 2000;
-
 pub(crate) fn user_id(raw: &str) -> Result<Uuid, Refusal> {
     Uuid::parse_str(raw.trim()).map_err(|_| Refusal(StatusCode::BAD_REQUEST, "not a user id", "user"))
 }
 
 pub(crate) fn no_user() -> Refusal {
     Refusal(StatusCode::NOT_FOUND, "no such user", "user")
-}
-
-fn clip(s: String, n: usize) -> String {
-    if s.chars().count() <= n {
-        s
-    } else {
-        s.chars().take(n).collect()
-    }
 }
 
 pub(crate) fn mask_email(email: &str) -> String {
@@ -40,12 +30,10 @@ pub(crate) async fn detail(State(app): State<App>, headers: HeaderMap, Path(id):
     signed_in(&app, &headers).await?;
     let id = user_id(&id)?;
     let Some(u) = sqlx::query(
-        "SELECT s.id, s.name, s.bio, s.about, s.status, s.offline_note, s.created_at, s.renamed_at, s.offline_at, s.is_test,
-                s.chat_mode, s.external_chat, s.groups_cap,
-                (EXTRACT(EPOCH FROM s.avatar_at))::bigint AS avatar,
-                (SELECT max(l.last_seen) FROM logins l WHERE l.user_id = s.id) AS last_seen,
-                (SELECT j.added_at FROM site_jannies j WHERE j.user_id = s.id) AS janny_since
-         FROM streamers s WHERE s.id = $1",
+        "SELECT u.id, u.name, u.bio, u.status, u.created_at, u.renamed_at, u.groups_cap,
+                (EXTRACT(EPOCH FROM u.avatar_at))::bigint AS avatar,
+                (SELECT max(l.last_seen) FROM logins l WHERE l.user_id = u.id) AS last_seen
+         FROM users u WHERE u.id = $1",
     )
     .bind(id)
     .fetch_optional(&app.db)
@@ -100,7 +88,7 @@ pub(crate) async fn detail(State(app): State<App>, headers: HeaderMap, Path(id):
 
     let bans: Vec<Value> = sqlx::query(
         "SELECT b.group_name, b.reason, b.banned_at, by_s.name AS by_name
-         FROM bans b LEFT JOIN streamers by_s ON by_s.id = b.by_id
+         FROM bans b LEFT JOIN users by_s ON by_s.id = b.by_id
          WHERE b.user_id = $1 ORDER BY b.banned_at DESC",
     )
     .bind(id)
@@ -116,56 +104,6 @@ pub(crate) async fn detail(State(app): State<App>, headers: HeaderMap, Path(id):
         .await?
         .iter()
         .map(|r| json!({ "group": r.get::<String, _>("group_name"), "until": r.get::<DateTime<Utc>, _>("until"), "reason": r.get::<String, _>("reason") }))
-        .collect();
-
-    let stream_bans: Vec<Value> = sqlx::query(
-        "SELECT st.name, sb.reason, sb.banned_at FROM stream_bans sb JOIN streamers st ON st.id = sb.stream_id
-         WHERE sb.user_id = $1 ORDER BY sb.banned_at DESC",
-    )
-    .bind(id)
-    .fetch_all(&app.db)
-    .await?
-    .iter()
-    .map(|r| json!({ "stream": r.get::<String, _>("name"), "reason": r.get::<String, _>("reason"), "at": r.get::<DateTime<Utc>, _>("banned_at") }))
-    .collect();
-
-    let stream_timeouts: Vec<Value> = sqlx::query(
-        "SELECT st.name, t.until, t.reason FROM stream_timeouts t JOIN streamers st ON st.id = t.stream_id
-         WHERE t.user_id = $1 AND t.until > now() ORDER BY t.until DESC",
-    )
-    .bind(id)
-    .fetch_all(&app.db)
-    .await?
-    .iter()
-    .map(|r| json!({ "stream": r.get::<String, _>("name"), "until": r.get::<DateTime<Utc>, _>("until"), "reason": r.get::<String, _>("reason") }))
-    .collect();
-
-    let mod_of: Vec<Value> = sqlx::query(
-        "SELECT st.id, st.name, (EXTRACT(EPOCH FROM st.avatar_at))::bigint AS avatar
-         FROM stream_jannies sj JOIN streamers st ON st.id = sj.stream_id
-         WHERE sj.user_id = $1 ORDER BY st.name",
-    )
-    .bind(id)
-    .fetch_all(&app.db)
-    .await?
-    .iter()
-    .map(|r| json!({ "id": r.get::<Uuid, _>("id"), "name": r.get::<String, _>("name"), "avatar": r.get::<Option<i64>, _>("avatar") }))
-    .collect();
-
-    let stream = sqlx::query(
-        "SELECT count(*) AS sessions, max(started_at) AS last_started, COALESCE(max(peak_viewers), 0) AS peak,
-                COALESCE(bool_or(ended_at IS NULL), false) AS live
-         FROM stream_sessions WHERE streamer = $1",
-    )
-    .bind(id)
-    .fetch_one(&app.db)
-    .await?;
-    let destinations: Vec<Value> = sqlx::query("SELECT platform, external_name, enabled FROM stream_destinations WHERE user_id = $1 ORDER BY platform, created_at")
-        .bind(id)
-        .fetch_all(&app.db)
-        .await?
-        .iter()
-        .map(|r| json!({ "platform": r.get::<String, _>("platform"), "name": r.get::<Option<String>, _>("external_name"), "enabled": r.get::<bool, _>("enabled") }))
         .collect();
 
     let counts = sqlx::query(
@@ -186,18 +124,11 @@ pub(crate) async fn detail(State(app): State<App>, headers: HeaderMap, Path(id):
             "id": u.get::<Uuid, _>("id"),
             "name": u.get::<String, _>("name"),
             "bio": u.get::<String, _>("bio"),
-            "about": clip(u.get::<String, _>("about"), MAX_ABOUT_CHARS),
             "status": u.get::<String, _>("status"),
-            "offline_note": u.get::<String, _>("offline_note"),
             "created_at": u.get::<DateTime<Utc>, _>("created_at"),
             "renamed_at": u.get::<Option<DateTime<Utc>>, _>("renamed_at"),
-            "offline_at": u.get::<Option<DateTime<Utc>>, _>("offline_at"),
             "last_seen": u.get::<Option<DateTime<Utc>>, _>("last_seen"),
-            "test": u.get::<bool, _>("is_test"),
-            "chat_mode": u.get::<String, _>("chat_mode"),
-            "external_chat": u.get::<String, _>("external_chat"),
             "avatar": u.get::<Option<i64>, _>("avatar"),
-            "janny_since": u.get::<Option<DateTime<Utc>>, _>("janny_since"),
             "groups_cap": u.get::<Option<i32>, _>("groups_cap"),
         },
         "groups_cap_default": app.groups_per_owner,
@@ -207,16 +138,6 @@ pub(crate) async fn detail(State(app): State<App>, headers: HeaderMap, Path(id):
         "groups": groups,
         "bans": bans,
         "timeouts": timeouts,
-        "stream_bans": stream_bans,
-        "stream_timeouts": stream_timeouts,
-        "mod_of": mod_of,
-        "stream": {
-            "live": stream.get::<bool, _>("live"),
-            "sessions": stream.get::<i64, _>("sessions"),
-            "last_started": stream.get::<Option<DateTime<Utc>>, _>("last_started"),
-            "peak_viewers": stream.get::<i32, _>("peak"),
-            "destinations": destinations,
-        },
         "counts": {
             "messages": counts.get::<i64, _>("messages"),
             "dms_sent": counts.get::<i64, _>("dms_sent"),

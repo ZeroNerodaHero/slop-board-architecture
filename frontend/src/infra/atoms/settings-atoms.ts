@@ -20,50 +20,6 @@ import {
   toCssVars
 } from '@/infra/theme';
 
-export const restreamDirectAtom = atomWithStorage<boolean>('settings.restreamDirect', true, undefined, { getOnInit: true });
-export const setRestreamDirect = (on: boolean) => store.set(restreamDirectAtom, on);
-
-export type ChatSide = 'left' | 'right' | 'modal';
-
-export const CHAT_SIDES: readonly ChatSide[] = ['left', 'right', 'modal'];
-
-const storedChatSideAtom = atomWithStorage<string>('settings.chatSide', 'right', undefined, { getOnInit: true });
-export const chatSideAtom = atom((get) => {
-  const side = get(storedChatSideAtom);
-  return (CHAT_SIDES as readonly string[]).includes(side) ? (side as ChatSide) : 'right';
-});
-
-export function setChatSide(side: ChatSide) {
-  store.set(storedChatSideAtom, side);
-  store.set(chatModalOpenAtom, true);
-}
-
-export const chatModalOpenAtom = atom(true);
-
-export function setChatModalOpen(open: boolean) {
-  store.set(chatModalOpenAtom, open);
-}
-
-const storedChatClearAtom = atomWithStorage<unknown>('settings.chatClear', true, undefined, { getOnInit: true });
-export const chatClearAtom = atom((get) => get(storedChatClearAtom) !== false);
-
-export function setChatClear(clear: boolean) {
-  store.set(storedChatClearAtom, clear);
-}
-
-export type PipChatPlace = 'bottom' | 'left' | 'right';
-
-export const PIP_CHAT_PLACES: readonly PipChatPlace[] = ['bottom', 'left', 'right'];
-
-const storedPipChatPlaceAtom = atomWithStorage<string>('settings.pipChatPlace', 'bottom', undefined, { getOnInit: true });
-export const pipChatPlaceAtom = atom((get) => {
-  const place = get(storedPipChatPlaceAtom);
-  return (PIP_CHAT_PLACES as readonly string[]).includes(place) ? (place as PipChatPlace) : 'bottom';
-});
-
-export function setPipChatPlace(place: PipChatPlace) {
-  store.set(storedPipChatPlaceAtom, place);
-}
 
 export type PanelSide = 'left' | 'right';
 
@@ -166,26 +122,6 @@ export function setSidebarFolded(list: SidebarList, folded: boolean) {
 
 export const roomMembersOpenAtom = atomWithStorage('settings.roomMembersOpen', true, undefined, { getOnInit: true });
 
-const DESTINATION_ROWS = ['twitch', 'kick', 'youtube', 'custom'] as const;
-export type DestinationRow = (typeof DESTINATION_ROWS)[number];
-const storedHiddenDestinationsAtom = atomWithStorage<unknown>('settings.hiddenDestinations', [], undefined, { getOnInit: true });
-export const hiddenDestinationsAtom = atom((get): DestinationRow[] => {
-  const raw = get(storedHiddenDestinationsAtom);
-  return Array.isArray(raw) ? DESTINATION_ROWS.filter((r) => raw.includes(r)) : [];
-});
-
-export function setDestinationHidden(row: DestinationRow, hidden: boolean) {
-  const rest = store.get(hiddenDestinationsAtom).filter((r) => r !== row);
-  store.set(storedHiddenDestinationsAtom, hidden ? [...rest, row] : rest);
-}
-
-const storedRevealHiddenDestinationsAtom = atomWithStorage<unknown>('settings.revealHiddenDestinations', false, undefined, { getOnInit: true });
-export const revealHiddenDestinationsAtom = atom((get) => get(storedRevealHiddenDestinationsAtom) === true);
-
-export function setRevealHiddenDestinations(on: boolean) {
-  store.set(storedRevealHiddenDestinationsAtom, on);
-}
-
 try {
   migrateDebugSettings(localStorage);
 } catch {
@@ -205,25 +141,11 @@ export function setTimingsEnabled(on: boolean) {
   store.set(storedTimingsAtom, on);
 }
 
-const storedQualityAtom = atomWithStorage<unknown>(DEBUG_KEYS.quality, false, undefined, { getOnInit: true });
-export const qualityEnabledAtom = atom((get) => get(storedQualityAtom) === true);
-
-export function setQualityEnabled(on: boolean) {
-  store.set(storedQualityAtom, on);
-}
-
 const storedPerfAtom = atomWithStorage<unknown>(PERF_KEY, 'off', undefined, { getOnInit: true });
 export const perfModeAtom = atom((get) => perfModeOf(get(storedPerfAtom)));
 
 export function setPerfMode(mode: PerfMode) {
   store.set(storedPerfAtom, mode);
-}
-
-const storedHideBotsAtom = atomWithStorage<unknown>('settings.hideBots', false, undefined, { getOnInit: true });
-export const hideBotsAtom = atom((get) => get(storedHideBotsAtom) === true);
-
-export function setHideBots(hide: boolean) {
-  store.set(storedHideBotsAtom, hide);
 }
 
 export type ChatStyle = 'log' | 'bubbles' | 'blocks';

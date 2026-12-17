@@ -5,7 +5,7 @@ use argon2::{Algorithm, Argon2, Params, Version};
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{FromRef, FromRequestParts, State};
 use axum::http::request::Parts;
-use axum::http::{header, HeaderMap, StatusCode};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -21,7 +21,7 @@ use tokio::sync::Semaphore;
 use unicode_normalization::UnicodeNormalization;
 use uuid::Uuid;
 
-use crate::{is_live, live_key, presence, profile, unique_violation, valid_name, ApiError, ApiResult, AppState};
+use crate::{presence, profile, unique_violation, valid_name, ApiError, ApiResult, AppState};
 
 const COOKIE: &str = "login";
 const LOGIN_DAYS: i64 = 30;
@@ -76,7 +76,7 @@ pub(crate) fn is_password(stored: &str) -> bool {
 }
 
 pub(crate) async fn has_password(db: &PgPool, id: Uuid) -> Result<bool, sqlx::Error> {
-    let stored: Option<Option<String>> = sqlx::query_scalar("SELECT password_hash FROM streamers WHERE id = $1").bind(id).fetch_optional(db).await?;
+    let stored: Option<Option<String>> = sqlx::query_scalar("SELECT password_hash FROM users WHERE id = $1").bind(id).fetch_optional(db).await?;
     Ok(stored.flatten().as_deref().is_some_and(is_password))
 }
 
@@ -125,13 +125,13 @@ async fn verify_blocking(password: String, hash: Option<String>) -> Verdict {
 }
 
 pub(crate) async fn password_matches(db: &PgPool, id: Uuid, password: &str) -> bool {
-    let stored: Option<String> = sqlx::query_scalar("SELECT password_hash FROM streamers WHERE id = $1").bind(id).fetch_optional(db).await.ok().flatten().flatten();
+    let stored: Option<String> = sqlx::query_scalar("SELECT password_hash FROM users WHERE id = $1").bind(id).fetch_optional(db).await.ok().flatten().flatten();
     let stored = stored.filter(|h| is_password(h));
     matches!(verify_blocking(password.to_owned(), stored).await, Verdict::Right { .. })
 }
 
 async fn upgrade_hash(db: &PgPool, id: Uuid, old: &str, new: &str) {
-    let result = sqlx::query("UPDATE streamers SET password_hash = $3 WHERE id = $1 AND password_hash = $2")
+    let result = sqlx::query("UPDATE users SET password_hash = $3 WHERE id = $1 AND password_hash = $2")
         .bind(id)
         .bind(old)
         .bind(new)
@@ -238,7 +238,7 @@ pub(crate) async fn whoami(db: &PgPool, headers: &HeaderMap) -> Result<Option<Ac
             UPDATE logins SET last_seen = now()
             WHERE token_hash = $1 AND expires_at > now() AND last_seen < now() - interval '1 hour'
          )
-         SELECT s.id, s.name FROM logins l JOIN streamers s ON s.id = l.user_id
+         SELECT u.id, u.name FROM logins l JOIN users u ON u.id = l.user_id
          WHERE l.token_hash = $1 AND l.expires_at > now()",
     )
     .bind(token_hash(&token))
@@ -250,7 +250,7 @@ pub(crate) async fn whoami(db: &PgPool, headers: &HeaderMap) -> Result<Option<Ac
 pub(crate) async fn whoami_readonly(db: &PgPool, headers: &HeaderMap) -> Result<Option<Account>, sqlx::Error> {
     let Some(token) = cookie_token(headers) else { return Ok(None) };
     let row: Option<AccountRow> = sqlx::query_as(
-        "SELECT s.id, s.name FROM logins l JOIN streamers s ON s.id = l.user_id
+        "SELECT u.id, u.name FROM logins l JOIN users u ON u.id = l.user_id
          WHERE l.token_hash = $1 AND l.expires_at > now()",
     )
     .bind(token_hash(&token))
@@ -271,7 +271,7 @@ pub(crate) async fn is_held(db: &PgPool, name: &str, except: Option<Uuid>) -> Re
 
 pub(crate) async fn renamed_to(db: &PgPool, name: &str) -> Result<Option<String>, sqlx::Error> {
     sqlx::query_scalar(
-        "SELECT s.name FROM held_names h JOIN streamers s ON s.id = h.user_id WHERE h.name = $1 AND h.until > now()",
+        "SELECT u.name FROM held_names h JOIN users u ON u.id = h.user_id WHERE h.name = $1 AND h.until > now()",
     )
     .bind(name)
     .fetch_optional(db)
@@ -280,7 +280,7 @@ pub(crate) async fn renamed_to(db: &PgPool, name: &str) -> Result<Option<String>
 
 pub(crate) async fn is_claimed(db: &PgPool, name: &str) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM streamers WHERE name = $1 AND password_hash IS NOT NULL)
+        "SELECT EXISTS (SELECT 1 FROM users WHERE name = $1 AND password_hash IS NOT NULL)
              OR EXISTS (SELECT 1 FROM held_names WHERE name = $1 AND until > now())",
     )
     .bind(name)
@@ -288,34 +288,25 @@ pub(crate) async fn is_claimed(db: &PgPool, name: &str) -> Result<bool, sqlx::Er
     .await
 }
 
-pub(crate) async fn name_free(db: &PgPool, name: &str, dummy_prefix: &str) -> Result<bool, sqlx::Error> {
-    if !crate::valid_name(name) || name.starts_with(dummy_prefix) {
+pub(crate) async fn name_free(db: &PgPool, name: &str) -> Result<bool, sqlx::Error> {
+    if !crate::valid_name(name) {
         return Ok(false);
     }
-    let test: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM streamers WHERE name = $1 AND is_test)").bind(name).fetch_one(db).await?;
-    Ok(!test && !is_claimed(db, name).await?)
+    Ok(!is_claimed(db, name).await?)
 }
 
-pub(crate) const NAME_HAS_ACCOUNT: &str = "that name has an account. log in as it";
-pub(crate) const NICK_HAS_ACCOUNT: &str = "that name has an account. log in as it, or pick another";
-
-pub(crate) async fn may_act_as(db: &PgPool, name: &str, me: Option<&str>) -> Result<(), ApiError> {
-    if me == Some(name) || !is_claimed(db, name).await? {
-        return Ok(());
+pub(crate) fn may_act_as<'a>(name: &str, me: &'a Me) -> Result<&'a Account, ApiError> {
+    match &me.0 {
+        Some(a) if a.name == name => Ok(a),
+        Some(_) => Err(ApiError::new(StatusCode::FORBIDDEN, "that is not your name")),
+        None => Err(not_logged_in()),
     }
-    Err(ApiError::new(StatusCode::FORBIDDEN, NAME_HAS_ACCOUNT))
 }
 
 pub(crate) struct Me(pub(crate) Option<Account>);
 
 #[derive(Clone)]
 pub(crate) struct Seen(pub(crate) Option<Account>);
-
-impl Me {
-    pub(crate) fn name(&self) -> Option<&str> {
-        self.0.as_ref().map(|a| a.name.as_str())
-    }
-}
 
 impl<S> FromRequestParts<S> for Me
 where
@@ -414,7 +405,16 @@ fn from_here(headers: &HeaderMap) -> bool {
 }
 
 fn with_cookie(status: StatusCode, cookie: String, body: Value) -> Response {
-    (status, [(header::SET_COOKIE, cookie)], Json(body)).into_response()
+    let mut res = (status, Json(body)).into_response();
+    if let Ok(value) = HeaderValue::from_str(&cookie) {
+        res.headers_mut().append(header::SET_COOKIE, value);
+    }
+    res.headers_mut().append(header::SET_COOKIE, clear_board_poster());
+    res
+}
+
+pub(crate) fn clear_board_poster() -> HeaderValue {
+    HeaderValue::from_static("board_poster=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax")
 }
 
 pub(crate) async fn limit_signup(s: &AppState, headers: &HeaderMap) -> Result<(), ApiError> {
@@ -427,9 +427,6 @@ async fn signup(State(s): State<AppState>, headers: HeaderMap, body: Result<Json
     if !valid_name(&name) {
         return Err(ApiError::bad_name());
     }
-    if name.starts_with(&s.dummy_prefix) {
-        return Err(ApiError::new(StatusCode::FORBIDDEN, "reserved name"));
-    }
     let password = clean_new_password(&body.password)?;
     crate::turnstile::verify(&s, body.turnstile_token.as_deref(), &client_ip(&headers)).await?;
     limit_signup(&s, &headers).await?;
@@ -438,9 +435,9 @@ async fn signup(State(s): State<AppState>, headers: HeaderMap, body: Result<Json
     }
     let hash = hash_blocking(password).await?;
     let claimed: Option<Uuid> = sqlx::query_scalar(
-        "INSERT INTO streamers (name, password_hash) VALUES ($1, $2)
+        "INSERT INTO users (name, password_hash) VALUES ($1, $2)
          ON CONFLICT (name) DO UPDATE SET password_hash = EXCLUDED.password_hash
-         WHERE streamers.password_hash IS NULL AND NOT streamers.is_test
+         WHERE users.password_hash IS NULL
          RETURNING id",
     )
     .bind(&name)
@@ -474,7 +471,7 @@ async fn login(State(s): State<AppState>, headers: HeaderMap, body: Result<Json<
         let wait = if from_ip > LOGIN_PER_IP { ip_ttl.max(name_ttl) } else { name_ttl };
         return Err(too_many().retry_after(if wait > 0 { wait } else { LOGIN_WINDOW_SECS }));
     }
-    let stored: Option<(Uuid, Option<String>)> = sqlx::query_as("SELECT id, password_hash FROM streamers WHERE name = $1")
+    let stored: Option<(Uuid, Option<String>)> = sqlx::query_as("SELECT id, password_hash FROM users WHERE name = $1")
         .bind(&name)
         .fetch_optional(&s.db)
         .await?;
@@ -507,7 +504,7 @@ async fn logout(State(s): State<AppState>, headers: HeaderMap) -> Result<Respons
             .execute(&s.db)
             .await?;
     }
-    Ok((StatusCode::NO_CONTENT, [(header::SET_COOKIE, clear_cookie())]).into_response())
+    Ok(cleared_session())
 }
 
 async fn logout_all(State(s): State<AppState>, Me(me): Me) -> Result<Response, ApiError> {
@@ -518,7 +515,16 @@ async fn logout_all(State(s): State<AppState>, Me(me): Me) -> Result<Response, A
         .await?;
     crate::voice::cut_grants(&s, me.id).await;
     crate::voice::drop_everywhere(&s, me.id).await;
-    Ok((StatusCode::NO_CONTENT, [(header::SET_COOKIE, clear_cookie())]).into_response())
+    Ok(cleared_session())
+}
+
+fn cleared_session() -> Response {
+    let mut res = StatusCode::NO_CONTENT.into_response();
+    if let Ok(value) = HeaderValue::from_str(&clear_cookie()) {
+        res.headers_mut().append(header::SET_COOKIE, value);
+    }
+    res.headers_mut().append(header::SET_COOKIE, clear_board_poster());
+    res
 }
 
 async fn me(State(s): State<AppState>, Me(me): Me) -> ApiResult {
@@ -526,7 +532,7 @@ async fn me(State(s): State<AppState>, Me(me): Me) -> ApiResult {
         return Ok(Json(json!({ "id": null, "name": null, "renamed_at": null, "has_password": null, "oauth_verified": null, "held": [] })));
     };
     let row: Option<(Option<DateTime<Utc>>, Option<String>, bool)> =
-        sqlx::query_as(concat!("SELECT s.renamed_at, s.password_hash, ", crate::oauth::linked_sql!("s"), " FROM streamers s WHERE s.id = $1"))
+        sqlx::query_as(concat!("SELECT u.renamed_at, u.password_hash, ", crate::oauth::linked_sql!("u"), " FROM users u WHERE u.id = $1"))
             .bind(me.id)
             .fetch_optional(&s.db)
             .await?;
@@ -543,7 +549,7 @@ async fn check_password(s: &AppState, headers: &HeaderMap, me: &Account, raw: &s
     let Some(password) = clean_password(raw) else { return Err(wrong_password()) };
     let key = login_key(&client_ip(headers), &me.name);
     limit(s, &key, LOGIN_WINDOW_SECS, LOGIN_PER_NAME, "too many tries. wait 15 minutes").await?;
-    let stored: Option<Option<String>> = sqlx::query_scalar("SELECT password_hash FROM streamers WHERE id = $1")
+    let stored: Option<Option<String>> = sqlx::query_scalar("SELECT password_hash FROM users WHERE id = $1")
         .bind(me.id)
         .fetch_optional(&s.db)
         .await?;
@@ -573,7 +579,7 @@ async fn change_password(
     let hash = hash_blocking(new).await?;
     let keep = cookie_token(&headers).map(|t| token_hash(&t)).unwrap_or_default();
     sqlx::query(
-        "WITH changed AS (UPDATE streamers SET password_hash = $2 WHERE id = $1)
+        "WITH changed AS (UPDATE users SET password_hash = $2 WHERE id = $1)
          DELETE FROM logins WHERE user_id = $1 AND token_hash <> $3",
     )
     .bind(me.id)
@@ -600,16 +606,12 @@ fn rename_wait(last: Option<DateTime<Utc>>, returning: bool, now: DateTime<Utc>)
 }
 
 pub(crate) async fn take_free_row(conn: &mut PgConnection, free: Uuid, me: Uuid, new: &str) -> Result<Vec<String>, ApiError> {
-    let thumbs: Vec<i64> = sqlx::query_scalar("SELECT id FROM stream_thumbs WHERE name = $1").bind(new).fetch_all(&mut *conn).await?;
-    let assets: Vec<(i64, String)> = sqlx::query_as("SELECT id, mime FROM stream_assets WHERE name = $1").bind(new).fetch_all(&mut *conn).await?;
-    let abouts: Vec<(i64, String, String)> =
-        sqlx::query_as("SELECT id, kind, mime FROM about_files WHERE name = $1").bind(new).fetch_all(&mut *conn).await?;
-    let mut orphaned = profile::picture_keys(free, &thumbs, &assets);
-    for (id, kind, mime) in &abouts {
-        orphaned.push(crate::about_page::about_key(free, *id, crate::about_page::ext_of(kind, mime)));
+    let abouts: Vec<(i64, String)> =
+        sqlx::query_as("SELECT id, mime FROM about_files WHERE name = $1").bind(new).fetch_all(&mut *conn).await?;
+    let mut orphaned = profile::picture_keys(free);
+    for (id, mime) in &abouts {
+        orphaned.push(crate::about_files::about_key(free, *id, crate::about_files::ext_of(mime)));
     }
-    sqlx::query("DELETE FROM stream_thumbs WHERE name = $1").bind(new).execute(&mut *conn).await?;
-    sqlx::query("DELETE FROM stream_assets WHERE name = $1").bind(new).execute(&mut *conn).await?;
     sqlx::query("DELETE FROM about_files WHERE name = $1").bind(new).execute(&mut *conn).await?;
     sqlx::query(
         "INSERT INTO follows (follower_id, followed_id, followed_at)
@@ -620,7 +622,7 @@ pub(crate) async fn take_free_row(conn: &mut PgConnection, free: Uuid, me: Uuid,
     .bind(me)
     .execute(&mut *conn)
     .await?;
-    let gone = sqlx::query("DELETE FROM streamers WHERE id = $1 AND password_hash IS NULL").bind(free).execute(&mut *conn).await?;
+    let gone = sqlx::query("DELETE FROM users WHERE id = $1 AND password_hash IS NULL").bind(free).execute(&mut *conn).await?;
     if gone.rows_affected() == 0 {
         return Err(name_taken());
     }
@@ -639,23 +641,15 @@ async fn change_name(
     if !valid_name(&new) {
         return Err(ApiError::bad_name());
     }
-    if new.starts_with(&s.dummy_prefix) {
-        return Err(ApiError::new(StatusCode::FORBIDDEN, "reserved name"));
-    }
     if new == me.name {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "that is your name"));
     }
     if has_password(&s.db, me.id).await? {
         check_password(&s, &headers, &me, &body.password).await?;
     }
-    let keyed: bool = s.redis.clone().exists(live_key(&me.name)).await?;
-    if keyed || is_live(&s, &me.name).await? {
-        return Err(ApiError::new(StatusCode::CONFLICT, "stop the stream first"));
-    }
-    profile::lift_pictures(&s, me.id, &me.name).await;
 
     let mut tx = s.db.begin().await?;
-    let last: Option<Option<DateTime<Utc>>> = sqlx::query_scalar("SELECT renamed_at FROM streamers WHERE id = $1 FOR UPDATE")
+    let last: Option<Option<DateTime<Utc>>> = sqlx::query_scalar("SELECT renamed_at FROM users WHERE id = $1 FOR UPDATE")
         .bind(me.id)
         .fetch_optional(&mut *tx)
         .await?;
@@ -667,7 +661,7 @@ async fn change_name(
         .await?;
     rename_wait(last.flatten(), own_hold.is_some(), Utc::now())?;
     let taken: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM streamers WHERE name = $1 AND (password_hash IS NOT NULL OR is_test))
+        "SELECT EXISTS (SELECT 1 FROM users WHERE name = $1 AND password_hash IS NOT NULL)
              OR EXISTS (SELECT 1 FROM held_names WHERE name = $1 AND user_id <> $2)",
     )
     .bind(&new)
@@ -677,13 +671,13 @@ async fn change_name(
     if taken {
         return Err(name_taken());
     }
-    let free: Option<Uuid> = sqlx::query_scalar("SELECT id FROM streamers WHERE name = $1").bind(&new).fetch_optional(&mut *tx).await?;
+    let free: Option<Uuid> = sqlx::query_scalar("SELECT id FROM users WHERE name = $1").bind(&new).fetch_optional(&mut *tx).await?;
     let orphaned = match free {
         Some(free) => take_free_row(&mut tx, free, me.id, &new).await?,
         None => Vec::new(),
     };
     let renamed_at: Option<DateTime<Utc>> = match sqlx::query_scalar(
-        "UPDATE streamers SET name = $2, renamed_at = CASE WHEN $3 THEN renamed_at ELSE now() END WHERE id = $1 RETURNING renamed_at",
+        "UPDATE users SET name = $2, renamed_at = CASE WHEN $3 THEN renamed_at ELSE now() END WHERE id = $1 RETURNING renamed_at",
     )
         .bind(me.id)
         .bind(&new)
@@ -695,8 +689,6 @@ async fn change_name(
         Err(e) if unique_violation(&e) => return Err(name_taken()),
         Err(e) => return Err(e.into()),
     };
-    sqlx::query("UPDATE stream_thumbs SET name = $2 WHERE name = $1").bind(&me.name).bind(&new).execute(&mut *tx).await?;
-    sqlx::query("UPDATE stream_assets SET name = $2 WHERE name = $1").bind(&me.name).bind(&new).execute(&mut *tx).await?;
     sqlx::query("UPDATE about_files SET name = $2 WHERE name = $1").bind(&me.name).bind(&new).execute(&mut *tx).await?;
     sqlx::query("DELETE FROM held_names WHERE name = $1 AND user_id = $2").bind(&new).bind(me.id).execute(&mut *tx).await?;
     sqlx::query(
@@ -731,13 +723,11 @@ pub(crate) fn routes() -> Router<AppState> {
 pub(crate) async fn passwd(db: &PgPool, name: &str) -> anyhow::Result<()> {
     let name = name.trim().to_lowercase();
     anyhow::ensure!(valid_name(&name), "bad name. use a-z 0-9 _ - (1 to 32)");
-    let prefix = std::env::var("DUMMY_PREFIX").unwrap_or_else(|_| "dummy-".into());
-    anyhow::ensure!(!name.starts_with(&prefix), "reserved name: {prefix}* belongs to the fake streams");
     anyhow::ensure!(!is_held(db, &name, None).await?, "{name} is held for the account that renamed away from it. wait for the hold to end, or use their new name");
     let password = random_password();
     let hash = hash_password(&password).ok_or_else(|| anyhow::anyhow!("could not hash"))?;
     let id: Uuid = sqlx::query_scalar(
-        "INSERT INTO streamers (name, password_hash) VALUES ($1, $2)
+        "INSERT INTO users (name, password_hash) VALUES ($1, $2)
          ON CONFLICT (name) DO UPDATE SET password_hash = EXCLUDED.password_hash
          RETURNING id",
     )
@@ -763,9 +753,12 @@ pub(crate) mod tests {
     use super::*;
 
     #[test]
-    fn the_refusals_carry_the_word_the_pages_match_on() {
-        assert!(NAME_HAS_ACCOUNT.contains("account"));
-        assert!(NICK_HAS_ACCOUNT.contains("account"));
+    fn only_the_owner_acts_as_a_name() {
+        let me = |name: &str| Me(Some(Account { id: Uuid::nil(), name: name.into() }));
+        assert_eq!(may_act_as("alice", &me("alice")).expect("the owner").name, "alice");
+        assert_eq!(may_act_as("alice", &me("bob")).expect_err("someone else").into_response().status(), StatusCode::FORBIDDEN);
+        assert_eq!(may_act_as("alice", &Me(None)).expect_err("logged out").into_response().status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(may_act_as("nobody-has-this", &Me(None)).expect_err("an unclaimed name").into_response().status(), StatusCode::UNAUTHORIZED);
     }
 
     fn refused(raw: &str) -> bool {
@@ -844,7 +837,7 @@ pub(crate) mod tests {
         let run = std::process::id();
         let id = row(&pool, &format!("rehash-{run}"), Some("old-hash")).await;
         let stored = |pool: PgPool| async move {
-            sqlx::query_scalar::<_, Option<String>>("SELECT password_hash FROM streamers WHERE id = $1")
+            sqlx::query_scalar::<_, Option<String>>("SELECT password_hash FROM users WHERE id = $1")
                 .bind(id)
                 .fetch_one(&pool)
                 .await
@@ -864,7 +857,7 @@ pub(crate) mod tests {
     }
 
     pub(crate) async fn row(pool: &PgPool, name: &str, hash: Option<&str>) -> Uuid {
-        sqlx::query_scalar("INSERT INTO streamers (name, password_hash) VALUES ($1, $2) RETURNING id")
+        sqlx::query_scalar("INSERT INTO users (name, password_hash) VALUES ($1, $2) RETURNING id")
             .bind(name)
             .bind(hash)
             .fetch_one(pool)
@@ -909,10 +902,10 @@ pub(crate) mod tests {
 
         let mut tx = pool.begin().await.unwrap();
         let orphaned = take_free_row(&mut tx, nova, alice, &name).await.expect("the free row is taken");
-        sqlx::query("UPDATE streamers SET name = $2 WHERE id = $1").bind(alice).bind(&name).execute(&mut *tx).await.unwrap();
+        sqlx::query("UPDATE users SET name = $2 WHERE id = $1").bind(alice).bind(&name).execute(&mut *tx).await.unwrap();
         tx.commit().await.unwrap();
 
-        assert_eq!(orphaned, profile::picture_keys(nova, &[], &[]));
+        assert_eq!(orphaned, profile::picture_keys(nova));
         assert_eq!(edges_of(&pool, fan).await, vec![(alice, then)]);
         assert_eq!(edges_of(&pool, both).await, vec![(alice, then)]);
         assert_eq!(edges_of(&pool, alice).await, vec![]);
@@ -931,9 +924,9 @@ pub(crate) mod tests {
         let name = format!("nova2-{run}");
         let nova = row(&pool, &name, None).await;
         let claimed: Option<Uuid> = sqlx::query_scalar(
-            "INSERT INTO streamers (name, password_hash) VALUES ($1, $2)
+            "INSERT INTO users (name, password_hash) VALUES ($1, $2)
              ON CONFLICT (name) DO UPDATE SET password_hash = EXCLUDED.password_hash
-             WHERE streamers.password_hash IS NULL
+             WHERE users.password_hash IS NULL
              RETURNING id",
         )
         .bind(&name)
@@ -948,7 +941,7 @@ pub(crate) mod tests {
         assert_eq!(err.into_response().status(), StatusCode::CONFLICT);
         tx.rollback().await.unwrap();
 
-        let hash: Option<String> = sqlx::query_scalar("SELECT password_hash FROM streamers WHERE id = $1").bind(nova).fetch_one(&pool).await.unwrap();
+        let hash: Option<String> = sqlx::query_scalar("SELECT password_hash FROM users WHERE id = $1").bind(nova).fetch_one(&pool).await.unwrap();
         assert_eq!(hash.as_deref(), Some("carol-hash"));
     }
 
@@ -970,14 +963,9 @@ pub(crate) mod tests {
         assert!(is_claimed(&pool, &alice).await.unwrap(), "a held name is somebody's");
         assert!(is_claimed(&pool, &nova_name).await.unwrap(), "an account's name is somebody's");
         assert!(!is_claimed(&pool, &format!("nobody3-{run}")).await.unwrap(), "a name nobody used is free");
-        let guest = may_act_as(&pool, &alice, None).await.expect_err("a guest is refused");
-        assert_eq!(guest.into_response().status(), StatusCode::FORBIDDEN);
-        let holder = may_act_as(&pool, &alice, Some(&nova_name)).await.expect_err("the account that left it is refused");
-        assert_eq!(holder.into_response().status(), StatusCode::FORBIDDEN);
 
         sqlx::query("UPDATE held_names SET until = now() - interval '1 second' WHERE name = $1").bind(&alice).execute(&pool).await.unwrap();
         assert!(!is_claimed(&pool, &alice).await.unwrap(), "a lapsed hold holds nothing");
-        may_act_as(&pool, &alice, None).await.expect("free again");
     }
 
     #[tokio::test]
@@ -989,18 +977,14 @@ pub(crate) mod tests {
         let id = row(&pool, &owner, Some("hash")).await;
         let held = format!("nf-held-{run}");
         sqlx::query("INSERT INTO held_names (name, user_id, until) VALUES ($1, $2, now() + interval '30 days')").bind(&held).bind(id).execute(&pool).await.unwrap();
-        let guest = format!("nf-guest-{run}");
-        row(&pool, &guest, None).await;
-        let test = format!("nf-test-{run}");
-        sqlx::query("INSERT INTO streamers (name, is_test) VALUES ($1, true)").bind(&test).execute(&pool).await.unwrap();
+        let bare = format!("nf-bare-{run}");
+        row(&pool, &bare, None).await;
 
-        assert!(!name_free(&pool, &owner, "dummy-").await.unwrap(), "an account's name");
-        assert!(!name_free(&pool, &held, "dummy-").await.unwrap(), "a held name");
-        assert!(!name_free(&pool, &test, "dummy-").await.unwrap(), "a test streamer");
-        assert!(!name_free(&pool, &format!("dummy-{run}"), "dummy-").await.unwrap(), "a dummy name");
-        assert!(!name_free(&pool, "Bad Name", "dummy-").await.unwrap(), "not a name");
-        assert!(name_free(&pool, &guest, "dummy-").await.unwrap(), "a guest name with no account");
-        assert!(name_free(&pool, &format!("nf-nobody-{run}"), "dummy-").await.unwrap(), "a name nobody used");
+        assert!(!name_free(&pool, &owner).await.unwrap(), "an account's name");
+        assert!(!name_free(&pool, &held).await.unwrap(), "a held name");
+        assert!(!name_free(&pool, "Bad Name").await.unwrap(), "not a name");
+        assert!(name_free(&pool, &bare).await.unwrap(), "a name with no account");
+        assert!(name_free(&pool, &format!("nf-nobody-{run}")).await.unwrap(), "a name nobody used");
     }
 
     #[test]
@@ -1033,7 +1017,7 @@ pub(crate) mod tests {
         let id = row(&pool, &boss, Some("boss-hash")).await;
         let admins = crate::debug::admins_with_accounts(&pool, vec![boss.clone()]).await.unwrap();
         assert_eq!(admins, vec![Account { id, name: boss.clone() }]);
-        sqlx::query("UPDATE streamers SET name = $2 WHERE id = $1").bind(id).bind(format!("boss2-{run}")).execute(&pool).await.unwrap();
+        sqlx::query("UPDATE users SET name = $2 WHERE id = $1").bind(id).bind(format!("boss2-{run}")).execute(&pool).await.unwrap();
         let stranger = row(&pool, &boss, Some("stranger-hash")).await;
         let admins = crate::debug::admins_with_accounts(&pool, vec![boss.clone()]).await.unwrap();
         assert_eq!(admins.iter().map(|a| a.id).collect::<Vec<_>>(), vec![id], "still the first account, by id");

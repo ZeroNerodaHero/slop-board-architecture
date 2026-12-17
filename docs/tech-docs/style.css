@@ -92,11 +92,8 @@ th { color: var(--text2); font-weight: 600; }
 
 .sq { display: inline-block; width: 0.7em; height: 0.7em; margin-right: 0.3em; vertical-align: -0.05em; background: var(--text3); }
 .sq.on { background: var(--green); }
-.sq.stream { background: var(--blue); }
 .sq.dnd { background: var(--red); }
 .sq.off { background: var(--text3); }
-.live { animation: blink 1.2s steps(2, start) infinite; }
-@keyframes blink { to { visibility: hidden; } }
 
 .pulse { animation: pulse 2s ease-in-out infinite; }
 @keyframes pulse { 0%, 100% { border-color: var(--stroke2); } 50% { border-color: var(--blue); } }
@@ -139,5 +136,4 @@ th { color: var(--text2); font-weight: 600; }
   .steps li { opacity: 1; }
   .bar i { width: 100%; }
   .count { --n: var(--to); }
-  .live { visibility: visible; }
 }

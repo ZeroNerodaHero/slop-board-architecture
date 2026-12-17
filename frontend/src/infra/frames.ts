@@ -1,11 +1,8 @@
-import type { GroupBadge } from '@/infra/api';
-import { jittered, restartDelay } from './rt/wire.ts';
+import type { BoardPostEvent, BoardPostRemoved, BoardThreadState, FeedPost } from '../contracts/model.ts';
 
-export type Presence = 'offline' | 'online' | 'dnd' | 'streaming';
+export type Presence = 'offline' | 'online' | 'dnd';
 export type PresenceChoice = 'online' | 'dnd' | 'invisible';
-export type NotificationKind = 'live' | 'follow' | 'dm' | 'chat' | 'mention' | 'shield';
-
-export type ClientFrame = { type: 'hello'; nick?: string } | { type: 'watch'; name: string } | { type: 'unwatch'; name: string };
+export type NotificationKind = 'follow' | 'dm' | 'chat' | 'mention' | 'shield';
 
 export function groupTopic(name: string): string {
   return `group:${name}`;
@@ -51,8 +48,6 @@ export type GroupChange =
   | { what: 'unheld'; who: string; id: string }
   | { what: 'owner'; who: string; owner: boolean }
   | { what: 'owner_role'; name: string }
-  | { what: 'live'; who: string }
-  | { what: 'ended'; who: string }
   | { what: 'pin'; channel: string; id: string }
   | { what: 'unpin'; channel: string; id: string }
   | { what: 'voice_mute'; who: string; uid: string; muted: boolean }
@@ -81,9 +76,6 @@ export type CallChange =
 export type ServerFrame =
   | { type: 'me'; name: string | null; presence: Presence; status: PresenceChoice }
   | { type: 'presence'; name: string; presence: Presence }
-  | { type: 'live'; name: string; since: number; verified?: boolean; avatar?: number | null; bio?: string; thumbs?: number[]; badge?: GroupBadge | null }
-  | { type: 'ended'; name: string }
-  | { type: 'viewers'; name: string; viewers: number }
   | { type: 'renamed'; name: string; to: string }
   | {
       type: 'dm';
@@ -131,14 +123,18 @@ export type ServerFrame =
       at: number;
       text: string;
       session: number | null;
-      room?: string;
+      channel?: string;
       sealed?: boolean;
     }
   | { type: 'notify_read'; name: string; id: number }
   | { type: 'notify_removed'; name: string; id: number }
-  | { type: 'chat_read'; name: string; room: string }
+  | { type: 'chat_read'; name: string; channel: string }
   | ({ type: 'group'; group: string } & GroupChange)
   | ({ type: 'call'; caller: string; callee: string } & CallChange)
+  | ({ type: 'board_feed' } & FeedPost)
+  | ({ type: 'board_post' } & BoardPostEvent)
+  | ({ type: 'board_post_removed' } & BoardPostRemoved)
+  | ({ type: 'board_thread_state' } & BoardThreadState)
   | { type: 'error'; error: string };
 
 export type LinkPhase = 'off' | 'connecting' | 'open' | 'closed';
@@ -147,49 +143,6 @@ export function socketUrl(path: string, href: string): string {
   const u = new URL(path, href);
   u.protocol = u.protocol === 'https:' ? 'wss:' : 'ws:';
   return u.href;
-}
-
-export function parseServerFrame(data: unknown): ServerFrame | null {
-  if (typeof data !== 'string') return null;
-  let raw: unknown;
-  try {
-    raw = JSON.parse(data);
-  } catch {
-    return null;
-  }
-  if (!raw || typeof raw !== 'object' || typeof (raw as { type?: unknown }).type !== 'string') return null;
-  return raw as ServerFrame;
-}
-
-export type ToWorker =
-  | { kind: 'attach'; nick: string | null; inspector: boolean }
-  | { kind: 'hello'; nick: string | null }
-  | { kind: 'watch'; name: string }
-  | { kind: 'unwatch'; name: string }
-  | { kind: 'ping' }
-  | { kind: 'bye' }
-  | { kind: 'inspector'; on: boolean }
-  | { kind: 'record'; entry: FrameEntry }
-  | { kind: 'snapshot' }
-  | { kind: 'clear' };
-
-export type FromWorker =
-  | { kind: 'link'; phase: LinkPhase }
-  | { kind: 'frame'; frame: ServerFrame }
-  | { kind: 'entries'; entries: FrameEntry[] }
-  | { kind: 'entry'; entry: FrameEntry }
-  | { kind: 'cleared' };
-
-export const TAB_PING_MS = 15_000;
-export const TAB_DEAD_MS = 60_000;
-export const LINK_RETRY_MS = 3000;
-export const LINK_BACKOFF_MAX_MS = 60_000;
-
-export function linkRetryDelay(code: number, wasOpen: boolean, failures: number, random: () => number): number {
-  if (code === 1001) return restartDelay(random);
-  if (wasOpen) return jittered(LINK_RETRY_MS, random);
-  const base = Math.min(LINK_BACKOFF_MAX_MS, LINK_RETRY_MS * 2 ** Math.max(0, failures - 1));
-  return Math.round(base * (0.75 + random() * 0.5));
 }
 
 export interface FrameEntry {

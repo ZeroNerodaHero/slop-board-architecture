@@ -45,14 +45,6 @@ pub(crate) fn refusal() -> ApiError {
     ApiError::new(StatusCode::FORBIDDEN, IP_BANNED_WORDS).code(IP_BANNED)
 }
 
-pub(crate) fn inet_of(ip: &str) -> Option<String> {
-    let ip: std::net::IpAddr = ip.trim().parse().ok()?;
-    Some(match ip {
-        std::net::IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or_else(|| v6.to_string(), |v4| v4.to_string()),
-        std::net::IpAddr::V4(v4) => v4.to_string(),
-    })
-}
-
 fn seen_key(user: Uuid, net: &str) -> String {
     format!("netseen:{user}:{net}")
 }
@@ -61,7 +53,7 @@ pub(crate) const RECORD_SQL: &str = "INSERT INTO account_nets (user_id, net_hash
      ON CONFLICT (user_id, net_hash) DO UPDATE SET last_seen = now()";
 
 pub(crate) async fn record_net(db: &PgPool, redis: &Redis, user: Uuid, ip: &str) -> anyhow::Result<bool> {
-    let Some(net) = crate::guests::net_hash(db, ip).await? else { return Ok(false) };
+    let Some(net) = crate::net_hash::net_hash(db, ip).await? else { return Ok(false) };
     let key = seen_key(user, &net);
     let fresh: Option<String> = redis::cmd("SET").arg(&key).arg("1").arg("NX").arg("EX").arg(SEEN_SECS).query_async(&mut redis.clone()).await?;
     if fresh.is_none() {
@@ -89,8 +81,8 @@ pub(crate) const STANDING_SQL: &str = "SELECT
          EXISTS (SELECT 1 FROM ip_allow WHERE revoked_at IS NULL AND (user_id = $3 OR ($4::text IS NOT NULL AND cidr IS NOT NULL AND $4::inet <<= cidr)))";
 
 pub(crate) async fn standing(db: &PgPool, group: &str, user: Uuid, ip: &str) -> Result<(Standing, Option<String>), sqlx::Error> {
-    let Some(net) = crate::guests::net_hash(db, ip).await? else { return Ok((Standing::default(), None)) };
-    let (net_banned, exempt, allowed): (bool, bool, bool) = sqlx::query_as(STANDING_SQL).bind(group).bind(&net).bind(user).bind(inet_of(ip)).fetch_one(db).await?;
+    let Some(net) = crate::net_hash::net_hash(db, ip).await? else { return Ok((Standing::default(), None)) };
+    let (net_banned, exempt, allowed): (bool, bool, bool) = sqlx::query_as(STANDING_SQL).bind(group).bind(&net).bind(user).bind(crate::net_hash::inet_of(ip)).fetch_one(db).await?;
     Ok((Standing { net_banned, exempt, allowed }, Some(net)))
 }
 
@@ -130,10 +122,10 @@ pub(crate) async fn lift(conn: &mut PgConnection, group: &str, user: Uuid, by: &
     Ok(sqlx::query(LIFT_SQL).bind(group).bind(user).bind(by).execute(conn).await?.rows_affected())
 }
 
-pub(crate) const ALTS_SQL: &str = "SELECT DISTINCT s.name FROM streamers s
-     JOIN account_nets n ON n.user_id = s.id
+pub(crate) const ALTS_SQL: &str = "SELECT DISTINCT u.name FROM users u
+     JOIN account_nets n ON n.user_id = u.id
      JOIN group_ip_bans b ON b.net_hash = n.net_hash AND b.group_name = $1
-     WHERE s.name = ANY($2) AND b.user_id <> s.id AND b.lifted_at IS NULL AND b.expires_at > now()
+     WHERE u.name = ANY($2) AND b.user_id <> u.id AND b.lifted_at IS NULL AND b.expires_at > now()
        AND n.last_seen > now() - make_interval(days => $3)";
 
 pub(crate) async fn possible_alts(db: &PgPool, group: &str, names: &[String]) -> Result<HashSet<String>, sqlx::Error> {
@@ -276,19 +268,9 @@ mod tests {
     }
 
     #[test]
-    fn an_inet_is_the_plain_ip_and_a_mapped_ipv6_is_its_ipv4() {
-        assert_eq!(inet_of("203.0.113.7").as_deref(), Some("203.0.113.7"));
-        assert_eq!(inet_of(" ::ffff:203.0.113.7 ").as_deref(), Some("203.0.113.7"));
-        assert_eq!(inet_of("2001:db8::1").as_deref(), Some("2001:db8::1"));
-        assert_eq!(inet_of("?"), None);
-        assert_eq!(inet_of(""), None);
-        assert_eq!(inet_of("10.0.0.0/8"), None);
-    }
-
-    #[test]
     fn the_seen_key_holds_the_net_hash_not_the_ip() {
         let user = Uuid::from_u128(7);
-        let net = crate::guests::net_hash_with(&[3; 32], "203.0.113.7").unwrap();
+        let net = crate::net_hash::net_hash_with(&[3; 32], "203.0.113.7").unwrap();
         let key = seen_key(user, &net);
         assert!(key.starts_with("netseen:"));
         assert!(key.ends_with(&net));
@@ -315,9 +297,9 @@ mod tests {
 
     #[test]
     fn an_alt_is_someone_else_on_a_live_banned_net() {
-        assert!(ALTS_SQL.contains("b.user_id <> s.id"), "the banned account is not its own alt");
+        assert!(ALTS_SQL.contains("b.user_id <> u.id"), "the banned account is not its own alt");
         assert!(ALTS_SQL.contains("b.lifted_at IS NULL AND b.expires_at > now()"));
-        assert!(ALTS_SQL.contains("s.name = ANY($2)"), "one query per page");
+        assert!(ALTS_SQL.contains("u.name = ANY($2)"), "one query per page");
         assert!(ALTS_SQL.contains("n.last_seen > now() - make_interval(days => $3)"));
     }
 
@@ -354,7 +336,7 @@ mod tests {
     }
 
     async fn seen_on(pool: &PgPool, user: Uuid, ip: &str) {
-        let net = crate::guests::net_hash(pool, ip).await.unwrap().unwrap();
+        let net = crate::net_hash::net_hash(pool, ip).await.unwrap().unwrap();
         sqlx::query(RECORD_SQL).bind(user).bind(&net).execute(pool).await.unwrap();
     }
 
@@ -424,13 +406,13 @@ mod tests {
     async fn an_alt_is_flagged_not_kicked() {
         let pool = crate::auth::tests::test_db().await;
         let (group, banned, alt, keeper) = rig(&pool, "f").await;
-        sqlx::query("INSERT INTO memberships (name, group_name, user_id) SELECT name, $1, id FROM streamers WHERE id = $2").bind(&group).bind(alt).execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO memberships (name, group_name, user_id) SELECT name, $1, id FROM users WHERE id = $2").bind(&group).bind(alt).execute(&pool).await.unwrap();
         seen_on(&pool, banned, "192.0.2.77").await;
         seen_on(&pool, alt, "192.0.2.77").await;
         ban(&pool, &group, banned, keeper).await;
-        let names: Vec<String> = sqlx::query_scalar("SELECT name FROM streamers WHERE id = ANY($1)").bind(vec![banned, alt, keeper]).fetch_all(&pool).await.unwrap();
+        let names: Vec<String> = sqlx::query_scalar("SELECT name FROM users WHERE id = ANY($1)").bind(vec![banned, alt, keeper]).fetch_all(&pool).await.unwrap();
         let alts = possible_alts(&pool, &group, &names).await.unwrap();
-        let alt_name: String = sqlx::query_scalar("SELECT name FROM streamers WHERE id = $1").bind(alt).fetch_one(&pool).await.unwrap();
+        let alt_name: String = sqlx::query_scalar("SELECT name FROM users WHERE id = $1").bind(alt).fetch_one(&pool).await.unwrap();
         assert_eq!(alts, [alt_name].into_iter().collect::<HashSet<_>>(), "the banned account and the keeper are not alts");
         assert!(crate::groups::member(&pool, alt, &group).await.unwrap(), "still in");
     }

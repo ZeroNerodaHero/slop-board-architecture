@@ -15,7 +15,6 @@ import {
   RiGroupLine,
   RiHashtag,
   RiInformationLine,
-  RiLiveLine,
   RiLinksLine,
   RiLockLine,
   RiLogoutBoxRLine,
@@ -125,9 +124,9 @@ import { roomMembersOpenAtom } from '@/infra/atoms/settings-atoms';
 import { findMembers, type MemberOrder, orderOf } from '@/infra/member-list';
 import { usePinnedPage } from '@/infra/keyboard';
 import { PHONE_SHELL, useIsMobile } from '@/infra/mobile';
+import { SECTION_SNAP, TOP_VIEW } from '@/infra/page-snap';
 import { cleanName, isValidName } from '@/infra/names';
 import { GROUP_BANNER, GROUP_ICON } from '@/infra/picture';
-import { previewStreamsAtom, setHomePreviews } from '@/infra/preview';
 import { cleanInk } from '@/infra/group-ink';
 import { groupShareUrl } from '@/infra/group-share';
 import { groupPath, groupSlug, learnSlugs } from '@/infra/group-slugs';
@@ -192,15 +191,11 @@ import { SECTION_TITLE, Section } from '@/shared-components/user-modal/parts';
 import { cn } from '@/utils/cn';
 import { compactCount } from '@/utils/count';
 
-const FACES = 4;
-
-const TILE = 'block overflow-hidden rounded-card border border-primaryStroke bg-backgroundSecondary transition-[border-color] duration-150 hover:border-primaryBlue';
-
 const RESERVED = new Set(['before', 'search', 'by', 'around']);
 
 const ABOUT_CAP = 200;
 
-const ROOM_GRID = 'grid max-md:snap-start lg:snap-start items-start gap-2 py-[7px] -mb-10 max-md:mb-0 max-md:gap-0 max-md:py-0';
+const ROOM_GRID = `grid ${SECTION_SNAP} items-start gap-2 py-[7px] -mb-10 max-md:mb-0 max-md:gap-0 max-md:py-0`;
 const roomColumns = (membersOpen: boolean) =>
   membersOpen
     ? 'lg:grid-cols-[176px_minmax(0,1fr)_224px] xl:grid-cols-[220px_minmax(0,1fr)_224px]'
@@ -214,8 +209,6 @@ const ROOM_CHAT_MOBILE =
 const STACKED_SNAP = 'md:max-lg:snap-start md:max-lg:snap-always md:max-lg:scroll-mt-[7px]';
 const ROSTER_HEIGHT =
   'max-h-[calc(100dvh-var(--title-row,4rem)-var(--banner-h,0px)-14px)] lg:h-[calc(100dvh-var(--title-row,4rem)-var(--banner-h,0px)-14px)] lg:min-h-[420px]';
-
-const TOP_VIEW = 'snap-start scroll-mt-6';
 
 const ICON_BUTTON =
   'flex h-7 w-7 max-md:h-11 max-md:w-11 shrink-0 items-center justify-center rounded-control border border-transparent focus-visible:border-primaryBlue focus-visible:outline-none disabled:cursor-default disabled:opacity-40';
@@ -827,45 +820,6 @@ function ChannelPins({ server, channel, room }: { server: string; channel: strin
   );
 }
 
-function LiveFace({ name }: { name: string }) {
-  const stream = useAtomValue(previewStreamsAtom)[name] ?? null;
-  const ref = useRef<HTMLVideoElement | null>(null);
-  const [playingStream, setPlayingStream] = useState<MediaStream | null>(null);
-  const playing = stream !== null && playingStream === stream;
-
-  useEffect(() => {
-    const el = ref.current;
-    if (!el || el.srcObject === stream) return;
-    el.srcObject = stream;
-    if (stream) void el.play().catch(() => undefined);
-  }, [stream]);
-
-  return (
-    <Link id={`group-live-${name}`} to={`/watch/${encodeURIComponent(name)}`} state={{ live: true }} className={TILE}>
-      <div className="relative aspect-video bg-black">
-        <img
-          src={`/thumb/${encodeURIComponent(name)}.jpg`}
-          alt=""
-          className={cn('absolute inset-0 h-full w-full object-cover', playing && 'opacity-0')}
-          onError={(event) => {
-            event.currentTarget.style.display = 'none';
-          }}
-        />
-        <video
-          ref={ref}
-          autoPlay
-          playsInline
-          muted
-          aria-hidden
-          onPlaying={() => setPlayingStream(stream)}
-          className={cn('absolute inset-0 h-full w-full object-cover', !playing && 'opacity-0')}
-        />
-      </div>
-      <div className="truncate px-3 py-2 text-sm font-semibold">{name}</div>
-    </Link>
-  );
-}
-
 function RoomSearch({ search, input, className }: { search: ChatSearch; input: RefObject<HTMLInputElement | null>; className?: string }) {
   return (
     <form id="group-search-form" onSubmit={search.submit} className={cn('group/search relative shrink-0', className)}>
@@ -986,7 +940,7 @@ export function ServerPage({ server }: { server: string }) {
   const home = homeChannel(room?.name === server ? room.channels : undefined);
   const channel = params.channel === undefined ? home : cleanName(params.channel);
   const channelOk = isValidName(channel) && !RESERVED.has(channel);
-  const ok = isValidName(server) && server !== 'bot' && channelOk;
+  const ok = isValidName(server) && channelOk;
   const titleId = channel === home ? 'group-title' : 'channel-title';
   const error = useAtomValue(roomErrorAtom);
   const gone = useAtomValue(roomGoneAtom);
@@ -1020,9 +974,6 @@ export function ServerPage({ server }: { server: string }) {
   };
   const [pinSheet, setPinSheet] = useState(false);
   const membersOpen = useAtomValue(roomMembersOpenAtom);
-  const live = room?.live ?? [];
-  const shown = live.slice(0, FACES);
-  const previewKey = shown.join(',');
   const channels = (room?.channels ?? []).filter((item) => !isVoice(item));
   const found = channel === home || channels.some((item) => item.name === channel) || renamed?.from === channel;
   const [dropSink, setDropSink] = useState<{ take: TakeFiles } | null>(null);
@@ -1067,12 +1018,6 @@ export function ServerPage({ server }: { server: string }) {
     setPinView(voiceView.view);
     setPinSheet(false);
   }
-
-  useEffect(() => {
-    const names = previewKey ? previewKey.split(',') : [];
-    setHomePreviews(names);
-    return () => setHomePreviews([]);
-  }, [previewKey]);
 
   if (askedManage !== manageTaken && (roomHere || !askedManage)) {
     setManageTaken(askedManage);
@@ -1188,7 +1133,6 @@ export function ServerPage({ server }: { server: string }) {
   const onAddVoice = room.perms.channels && mine ? () => setAddingVoice(true) : undefined;
   const voiceFull = (room.channels ?? []).filter(isVoice).length >= VOICE_CHANNEL_CAP;
   const membersWords = room.members === 1 ? '1 member' : `${room.members} members`;
-  const liveWords = live.length === 1 ? '1 streaming now' : `${live.length} streaming now`;
   const pinnedHere = new Set(room.pins?.[channel] ?? []);
   const canShare = mine || room.public !== false;
   const cluster = [mine && me ? 'favorite' : null, canShare ? 'share' : null, canManage ? 'manage' : null, mine ? 'leave' : null].filter((item) => item !== null);
@@ -1256,17 +1200,6 @@ export function ServerPage({ server }: { server: string }) {
               >
                 {room.members}
                 <RiGroupLine aria-hidden size={16} />
-              </span>
-            </Tooltip>
-            <Tooltip content={liveWords}>
-              <span
-                id="group-live-count"
-                role="img"
-                aria-label={liveWords}
-                className={cn('flex items-center gap-1 text-sm font-normal text-textTertiary', mobile && 'shrink-0')}
-              >
-                {live.length}
-                <RiLiveLine aria-hidden size={16} />
               </span>
             </Tooltip>
           </h2>
@@ -1378,19 +1311,6 @@ export function ServerPage({ server }: { server: string }) {
     </>
   );
   const channelList = <ChannelList server={server} channel={channel} room={room} me={me ?? null} boxed={!mobile} onError={setActionError} />;
-  const liveList = shown.length > 0 && (
-    <section id="group-live" aria-label="live">
-      <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-textTertiary">
-        live <span className="font-normal normal-case tracking-normal">{live.length}</span>
-      </h3>
-      <div className="flex flex-col gap-3">
-        {shown.map((name) => (
-          <LiveFace key={name} name={name} />
-        ))}
-      </div>
-      {live.length > FACES && <p className="mt-2 text-xs text-textTertiary">{live.length - FACES} more live</p>}
-    </section>
-  );
   const mobileTitle = (
     <span className="flex min-w-0 items-center gap-2.5">
       <GroupMark name={server} color={color} icon={room.icon} className="h-9 w-9 shrink-0 rounded-control text-sm" />
@@ -1481,7 +1401,6 @@ export function ServerPage({ server }: { server: string }) {
                   <div className={cn('flex min-w-0 flex-col gap-3', STACKED_SNAP)}>
                     {channelList}
                     <VoicePanel room={room} onAdd={onAddVoice} addFull={voiceFull} onEdit={setEditingVoice} onOpen={openVoice} />
-                    {liveList}
                   </div>
                 )}
                 <div className={cn('min-w-0', ROOM_CHAT_CONTAINER, mobile ? 'flex min-h-0 flex-1 flex-col' : ROOM_HEIGHT, STACKED_SNAP)}>
@@ -1530,7 +1449,6 @@ export function ServerPage({ server }: { server: string }) {
                     {groupHead}
                     <div className="mx-3 mt-1 flex flex-col gap-2 rounded-panel border border-primaryStroke bg-backgroundSecondary px-3 py-2.5 bubble:border-transparent">
                       {channelList}
-                      {liveList}
                     </div>
                     <VoicePanel room={room} onAdd={onAddVoice} addFull={voiceFull} onEdit={setEditingVoice} onOpen={openVoice} flat shown={shown} />
                     <Roster room={room} flat />
@@ -1876,13 +1794,12 @@ function MemberPeek({ member, presence, column, children }: { member: GroupMembe
   );
 }
 
-const Member = memo(function Member({ member, live, ownerRole, flat }: { member: GroupMember; live: boolean; ownerRole: string; flat: boolean }) {
+const Member = memo(function Member({ member, ownerRole, flat }: { member: GroupMember; ownerRole: string; flat: boolean }) {
   const presence = useAtomValue(presenceOfAtom(member.name));
   return (
     <MemberPeek member={member} presence={presence} column="#group-roster">
       <ProfileLink
         person={{ name: member.name, verified: true, avatar: member.avatar ?? null }}
-        live={presence === 'streaming'}
         className={cn(
           'flex min-w-0 flex-1 items-center gap-2 rounded-control border border-transparent outline-none hover:border-primaryStroke focus-visible:border-primaryBlue max-md:min-h-11',
           !flat && 'p-px'
@@ -1904,7 +1821,6 @@ const Member = memo(function Member({ member, live, ownerRole, flat }: { member:
                 </span>
               </Tooltip>
             )}
-            {live && <span className="text-xs uppercase text-primaryBlue">live</span>}
           </span>
           {member.roles.length > 0 && (
             <span className="flex flex-wrap gap-x-2 text-xs">
@@ -2057,7 +1973,6 @@ function useMemberPresences(members: GroupMember[]): ReadonlyMap<string, Presenc
 
 function Roster({ room, flat = false, fill = false }: { room: GroupRoom; flat?: boolean; fill?: boolean }) {
   const members = room.roster ?? [];
-  const live = room.live ?? [];
   const presences = useMemberPresences(members);
   const input = useRef<HTMLInputElement | null>(null);
   const [membersOpen, setMembersOpen] = useAtom(roomMembersOpenAtom);
@@ -2097,7 +2012,7 @@ function Roster({ room, flat = false, fill = false }: { room: GroupRoom; flat?: 
           onMore={(height) => void loadMoreMembers(height)}
         />
       );
-  const row = (member: GroupMember) => <Member key={member.name} member={member} live={live.includes(member.name)} ownerRole={ownerRoleOf(room)} flat={flat} />;
+  const row = (member: GroupMember) => <Member key={member.name} member={member} ownerRole={ownerRoleOf(room)} flat={flat} />;
   const isAway = (member: GroupMember) => (presences.get(member.name) ?? 'offline') === 'offline';
   const here = shown.filter((member) => !isAway(member));
   const away = shown.filter(isAway);
@@ -2236,7 +2151,6 @@ function MembersStrip({ room, showRef, onShow, fill = false }: { room: GroupRoom
             <MemberPeek key={member.name} member={member} presence={presence} column="#group-members-strip">
               <ProfileLink
                 person={{ name: member.name, verified: true, avatar: member.avatar ?? null }}
-                live={presence === 'streaming'}
                 label={`${member.name} · ${PRESENCE_WORD[presence]}`}
                 className="flex rounded-control border border-transparent outline-none hover:border-primaryStroke focus-visible:border-primaryBlue"
               >
@@ -2366,10 +2280,16 @@ function ManageDialog({ server, channel, room, me, onClose }: { server: string; 
   const words = groupWords(room);
   const tabs = MANAGE_TABS.filter((item) => item.shown(room));
   const tab = tabs.find((item) => item.id === picked)?.id ?? tabs[0]?.id ?? null;
-  useLayoutEffect(() => setError(''), [tab]);
+  const [errorTab, setErrorTab] = useState(tab);
+  if (errorTab !== tab) {
+    setErrorTab(tab);
+    setError('');
+  }
 
   const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
+  useLayoutEffect(() => {
+    onCloseRef.current = onClose;
+  });
 
   useLayoutEffect(() => {
     const dialog = dialogRef.current;

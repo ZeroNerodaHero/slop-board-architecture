@@ -241,7 +241,7 @@ pub(crate) async fn may_talk(s: &AppState, user: Uuid, room: &str, channel: &str
 }
 
 async fn avatar_of(s: &AppState, user: Uuid) -> Result<Option<i64>, sqlx::Error> {
-    let row: Option<Option<i64>> = sqlx::query_scalar("SELECT (EXTRACT(EPOCH FROM avatar_at))::bigint FROM streamers WHERE id = $1")
+    let row: Option<Option<i64>> = sqlx::query_scalar("SELECT (EXTRACT(EPOCH FROM avatar_at))::bigint FROM users WHERE id = $1")
         .bind(user)
         .fetch_optional(&s.db)
         .await?;
@@ -249,7 +249,7 @@ async fn avatar_of(s: &AppState, user: Uuid) -> Result<Option<i64>, sqlx::Error>
 }
 
 async fn accounts(s: &AppState, caller: Uuid, callee: Uuid) -> Result<Option<(Account, Account)>, sqlx::Error> {
-    let rows: Vec<(Uuid, String)> = sqlx::query_as("SELECT id, name FROM streamers WHERE id = ANY($1)").bind(vec![caller, callee]).fetch_all(&s.db).await?;
+    let rows: Vec<(Uuid, String)> = sqlx::query_as("SELECT id, name FROM users WHERE id = ANY($1)").bind(vec![caller, callee]).fetch_all(&s.db).await?;
     let find = |id: Uuid| rows.iter().find(|(r, _)| *r == id).map(|(id, name)| Account { id: *id, name: name.clone() });
     Ok(find(caller).zip(find(callee)))
 }

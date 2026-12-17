@@ -15,7 +15,6 @@ import {
   type RtFrame,
   type RtPhase,
   rtSocketUrl,
-  rtWanted,
   TAB_PING_MS,
   wildcardOf,
   WORKER_WAIT_MS
@@ -23,16 +22,6 @@ import {
 import { store } from '@/infra/store';
 
 const SOURCE = '/rt';
-
-function storage(): Storage | null {
-  try {
-    return window.localStorage;
-  } catch {
-    return null;
-  }
-}
-
-export const rtOn = typeof window !== 'undefined' && rtWanted(window.location.href, storage());
 
 export const rtPhaseAtom = atom<RtPhase>('off');
 export const rtTransportAtom = atom<'worker' | 'tab' | 'none'>('none');
@@ -47,8 +36,6 @@ const answers = new Map<string, (answer: Answer) => void>();
 let rids = 0;
 let send: ((msg: ToCore) => void) | null = null;
 let started = false;
-let nickOf: () => string | null = () => null;
-let guestOf: () => string | null = () => null;
 let held = new Set<string>();
 
 const refs = new TopicRefs((topics, peek) => send?.({ kind: 'set', topics, peek }));
@@ -102,7 +89,7 @@ function attachTab(why: string) {
   const handle = core.connect(port);
   send = handle;
   store.set(rtTransportAtom, 'tab');
-  handle({ kind: 'attach', build: __BUILD__, nick: nickOf(), guest: guestOf() });
+  handle({ kind: 'attach', build: __BUILD__ });
   handle({ kind: 'debug', on: tapOn() });
   handle({ kind: 'set', topics: refs.topics(), peek: refs.peeked() });
 }
@@ -150,7 +137,7 @@ function attachWorker(): boolean {
   const ping = setInterval(() => post({ kind: 'ping' }), TAB_PING_MS);
   const bye = () => post({ kind: 'bye' });
   window.addEventListener('pagehide', bye);
-  post({ kind: 'attach', build: __BUILD__, nick: nickOf(), guest: guestOf() });
+  post({ kind: 'attach', build: __BUILD__ });
   post({ kind: 'debug', on: tapOn() });
   post({ kind: 'set', topics: refs.topics(), peek: refs.peeked() });
   setTimeout(() => {
@@ -159,11 +146,9 @@ function attachWorker(): boolean {
   return true;
 }
 
-export function startRt(nick: () => string | null, guest: () => string | null): void {
+export function startRt(): void {
   if (started) return;
   started = true;
-  nickOf = nick;
-  guestOf = guest;
   if (!attachWorker()) attachTab('no SharedWorker here');
   store.sub(messagesEnabledAtom, () => send?.({ kind: 'debug', on: tapOn() }));
   const focus = () => {
@@ -247,6 +232,6 @@ export function rtIdentify(): void {
   identifyQueued = true;
   queueMicrotask(() => {
     identifyQueued = false;
-    send?.({ kind: 'identify', nick: nickOf(), guest: guestOf() });
+    send?.({ kind: 'identify' });
   });
 }

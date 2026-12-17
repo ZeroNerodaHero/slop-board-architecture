@@ -34,7 +34,6 @@ YES=no
 DRY=no
 MENU=yes
 TUNNEL_ONLY=no
-KEEP_OLD=""
 SECRETS_FOR=""
 PRIMARY_ACTION=""
 PRIMARY_KIND=""
@@ -86,7 +85,7 @@ options for --invite, --list and --revoke (how your computer reaches the hub as 
   --ssh user@host                        any linux box you can ssh to (linode, a spare pc)
   --project P --vm NAME --zone Z         skip the gcloud menus
   --endpoint HOST                        the hub's public address (gcloud finds it)
-  --trusted                              NAME may run api, chat, events, home and relay (it gets the database write password)
+  --trusted                              NAME may run api, chat and events (it gets the database write password)
   --untrusted                            NAME runs only stats and control. without either, --invite asks
   --replica                              NAME may hold a database replica (needs --trusted: a replica has every password hash)
   --ttl MINUTES                          how long the token works (default 60)
@@ -96,9 +95,6 @@ options for --invite, --list and --revoke (how your computer reaches the hub as 
 options for --join:
   --no-menu                              don't open the node manager afterwards
   --tunnel-only                          only the tunnel: don't install docker or open the node manager
-  --keep-old IFACE                       already paired with an old hub: keep that tunnel up as IFACE (no sudo
-                                         left to it), move its files to $NODE_DIR/old-<date>, and join the new hub.
-                                         the old hub is not told
 USAGE
 }
 
@@ -129,7 +125,6 @@ while [ $# -gt 0 ]; do
     --dry-run) DRY=yes ;;
     --no-menu) MENU=no ;;
     --tunnel-only) TUNNEL_ONLY=yes; MENU=no ;;
-    --keep-old) KEEP_OLD="${2:?--keep-old needs an interface name like wg-gcp}"; shift ;;
     -h|--help) usage; exit 0 ;;
     *) usage; die "unknown option $1" ;;
   esac
@@ -372,55 +367,41 @@ in_fleet_net() {
   [ "$c" -le 255 ] && [ "$d" -ge 1 ] && [ "$d" -le 254 ]
 }
 
-node_relay_mode() {
-  local env
-  env="$(as_root cat "$NODE_DIR/node.env" 2>/dev/null || true)"
-  kv RELAY_MODE "$env"
-}
-
 node_fw_rules() {
-  local ip="$1" hub_ip="$2" relay_mode="${4:-}" input drop legacy leak
+  local ip="$1" hub_ip="$2" input drop
   input="INPUT -i %i ! -s $hub_ip -j DROP"
-  leak="DOCKER-USER -p udp -m udp --sport 8189 ! -o %i -j DROP"
   drop="DOCKER-USER -m conntrack --ctorigdst $ip --ctdir ORIGINAL ! -s $hub_ip -j DROP"
-  legacy="DOCKER-USER -m conntrack --ctorigdst $ip ! -s $hub_ip -j DROP"
   case "$3" in
     up)
       printf 'iptables -w -C %s 2>/dev/null || iptables -w -I %s\n' "$input" "$input"
       printf 'iptables -w -N DOCKER-USER 2>/dev/null || true\n'
-      printf 'while iptables -w -D %s 2>/dev/null; do :; done\n' "$legacy"
       printf 'iptables -w -C %s 2>/dev/null || iptables -w -I %s\n' "$drop" "$drop"
-      printf 'while iptables -w -D %s 2>/dev/null; do :; done\n' "$leak"
-      if [ "$relay_mode" = hub ]; then printf 'iptables -w -I %s\n' "$leak"; fi
       ;;
     down)
       printf 'while iptables -w -D %s 2>/dev/null; do :; done\n' "$input"
       printf 'while iptables -w -D %s 2>/dev/null; do :; done\n' "$drop"
-      printf 'while iptables -w -D %s 2>/dev/null; do :; done\n' "$legacy"
-      printf 'while iptables -w -D %s 2>/dev/null; do :; done\n' "$leak"
       ;;
   esac
 }
 
 node_fw_hooks() {
-  node_fw_rules "$1" "$2" up "${3:-}" | sed 's/^/PostUp = /'
-  node_fw_rules "$1" "$2" down "${3:-}" | sed 's/^/PostDown = /'
+  node_fw_rules "$1" "$2" up | sed 's/^/PostUp = /'
+  node_fw_rules "$1" "$2" down | sed 's/^/PostDown = /'
 }
 
 install_node_fw() {
-  local ip="$1" hub_ip="$2" tmp relay_mode
+  local ip="$1" hub_ip="$2" tmp
   [ "$OS" = linux ] || return 0
-  relay_mode="$(node_relay_mode)"
   tmp="$(mktemp)"
   {
     printf '#!/bin/sh\n'
     printf 'PATH="$PATH:/usr/sbin:/sbin"\n'
     printf 'case "${1:-up}" in\n'
     printf '  up)\n'
-    node_fw_rules "$ip" "$hub_ip" up "$relay_mode" | sed "s/%i/$WG_IFACE/g; s/^/    /"
+    node_fw_rules "$ip" "$hub_ip" up | sed "s/%i/$WG_IFACE/g; s/^/    /"
     printf '    ;;\n'
     printf '  down)\n'
-    node_fw_rules "$ip" "$hub_ip" down "$relay_mode" | sed "s/%i/$WG_IFACE/g; s/^/    /"
+    node_fw_rules "$ip" "$hub_ip" down | sed "s/%i/$WG_IFACE/g; s/^/    /"
     printf '    ;;\n'
     printf '  *) echo "usage: $0 up|down" >&2; exit 2 ;;\n'
     printf 'esac\n'
@@ -576,9 +557,6 @@ load_pair_env() {
       HUB_SSH_USER) HUB_SSH_USER="$v" ;;
     esac
   done < <(as_root cat "$NODE_DIR/pair.env")
-  if [ -z "$HUB_SSH_USER" ] || ! as_root test -s "$NODE_DIR/hub_ssh"; then
-    die "this machine was paired before join tokens. on the hub: sudo slop-fleet-hub revoke $NAME, then pair it again with --invite and --join"
-  fi
 }
 
 admin_hub() {
@@ -593,9 +571,9 @@ admin_hub() {
 
 trust_line() {
   if [ "$1" = yes ]; then
-    printf 'TRUSTED: may run api, chat, events, home and relay (site traffic, holds the database write password)'
+    printf 'TRUSTED: may run api, chat and events (site traffic, holds the database write password)'
   else
-    printf 'NOT TRUSTED: runs only stats and control (agent, node-ctl). api, chat, events, home and relay need a trusted invite'
+    printf 'NOT TRUSTED: runs only stats and control (agent, node-ctl). api, chat and events need a trusted invite'
   fi
 }
 
@@ -604,12 +582,12 @@ ask_trust() {
   [ "$REPLICA" = yes ] && { TRUSTED=yes; return 0; }
   local reply=""
   if [ "$YES" = no ] && [ "$DRY" = no ] && { : </dev/tty; } 2>/dev/null; then
-    printf '\n%s will serve site traffic (api, chat, events, home) or run the relay only if it is trusted.\n' "$NAME" >/dev/tty
+    printf '\n%s will serve site traffic (api, chat, events) only if it is trusted.\n' "$NAME" >/dev/tty
     read -r -p "trust $NAME? [y/N] " reply </dev/tty || reply=""
   fi
   case "$reply" in
     y|Y|yes) TRUSTED=yes ;;
-    *) TRUSTED=no; warn "$NAME will join NOT TRUSTED (stats and control only). to serve site traffic or relay: ./scripts/pair.sh --invite $NAME --trusted" ;;
+    *) TRUSTED=no; warn "$NAME will join NOT TRUSTED (stats and control only). to serve site traffic: ./scripts/pair.sh --invite $NAME --trusted" ;;
   esac
 }
 
@@ -658,10 +636,7 @@ do_join() {
   [[ $HUB_SSH_USER =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || die "the token has a bad user"
   [[ $host_key =~ ^ssh-ed25519\ [A-Za-z0-9+/=]+$ ]] || die "the token has a bad host key"
   [ -n "$key" ] || die "the token has no key"
-  if as_root test -f "$NODE_DIR/pair.env"; then
-    [ -n "$KEEP_OLD" ] || die "this machine is already paired. run --unpair first, or --keep-old wg-gcp to keep the old tunnel beside the new one"
-    [ "$DRY" = yes ] || keep_old_pairing
-  fi
+  as_root test -f "$NODE_DIR/pair.env" && die "this machine is already paired. run --unpair first"
   install_deps
   say "joining the fleet as $NAME through $ENDPOINT"
   if [ "$DRY" = yes ]; then say "dry run: nothing changed"; return 0; fi
@@ -707,42 +682,6 @@ do_join() {
     exec "$ROOT/scripts/slop-node"
   fi
   note "see and manage this machine: sudo ./scripts/slop-node"
-}
-
-keep_old_pairing() {
-  [ "$OS" = linux ] || die "--keep-old is for linux nodes"
-  [[ $KEEP_OLD =~ ^wg-[a-z0-9-]{1,12}$ ]] || die "--keep-old needs an interface name like wg-gcp"
-  [ "$KEEP_OLD" != "$WG_IFACE" ] || die "--keep-old must differ from $WG_IFACE"
-  local conf old_conf old_dir old_hub f tmp
-  conf="$(wg_conf_path)"
-  old_conf="$(dirname "$conf")/$KEEP_OLD.conf"
-  as_root test -f "$conf" || die "no $conf to keep"
-  as_root test -e "$old_conf" && die "$old_conf already exists"
-  old_hub="$(as_root cat "$NODE_DIR/pair.env" | awk -F= '$1 == "HUB_IP" { print $2; exit }')"
-  in_fleet_net "$old_hub" || die "the old pair.env has no usable HUB_IP"
-  say "keeping the old tunnel to $old_hub as $KEEP_OLD"
-  tmp="$(mktemp)"
-  as_root cat "$conf" | grep -v -e '--sport 8189' > "$tmp"
-  as_root install -m 0600 "$tmp" "$old_conf"
-  rm -f "$tmp"
-  old_dir="$NODE_DIR/old-$(date +%Y%m%d-%H%M%S)"
-  as_root install -d -m 0700 "$old_dir"
-  for f in pair.env node_secret ops_token wg.key hub_ssh hub_ssh.pub known_hosts secrets node.env wanted replicas.json; do
-    if as_root test -e "$NODE_DIR/$f"; then as_root mv "$NODE_DIR/$f" "$old_dir/"; fi
-  done
-  if [ -d /run/systemd/system ] && have systemctl; then
-    as_root systemctl disable --now "wg-quick@$WG_IFACE" >/dev/null 2>&1 || true
-    as_root rm -f "$conf"
-    as_root systemctl enable --now "wg-quick@$KEEP_OLD" >/dev/null 2>&1 || warn "could not start wg-quick@$KEEP_OLD: sudo systemctl status wg-quick@$KEEP_OLD"
-  else
-    as_root wg-quick down "$conf" >/dev/null 2>&1 || true
-    as_root rm -f "$conf"
-    as_root wg-quick up "$old_conf" || warn "could not bring up $KEEP_OLD"
-  fi
-  if have ufw && as_root ufw status 2>/dev/null | grep -q '^Status: active'; then
-    as_root ufw allow in on "$KEEP_OLD" from "$old_hub" comment slop-fleet-old >/dev/null || warn "ufw would not take: sudo ufw allow in on $KEEP_OLD from $old_hub"
-  fi
-  note "old files in $old_dir. drop the old tunnel later: sudo systemctl disable --now wg-quick@$KEEP_OLD"
 }
 
 do_list() {
@@ -805,7 +744,7 @@ do_firewall() {
   in_fleet_net "$ip" && in_fleet_net "$hub_ip" || die "bad NODE_IP or HUB_IP in $NODE_DIR/pair.env"
   conf="$(wg_conf_path)"
   as_root test -f "$conf" || die "$conf is missing"
-  hooks="$(node_fw_hooks "$ip" "$hub_ip" "$(node_relay_mode)")"
+  hooks="$(node_fw_hooks "$ip" "$hub_ip")"
   tmp="$(mktemp)"
   chmod 600 "$tmp"
   as_root cat "$conf" | HOOKS="$hooks" awk '
@@ -825,7 +764,6 @@ do_firewall() {
   done < <(printf '%s\n' "$hooks" | grep '^PostUp = ')
   host_firewalls "$hub_ip"
   note "node firewall applied: only $hub_ip may open connections to $ip, replies go out"
-  if [ "$(node_relay_mode)" = hub ]; then note "relay via the hub: udp from port 8189 leaves only through $WG_IFACE, so streamers never see this network's address"; fi
   [ -d /etc/systemd/system ] && note "it comes back after a reboot and every docker restart ($FW_UNIT)"
   return 0
 }
@@ -864,7 +802,7 @@ do_check() {
     waited=$((waited + 3))
   done
   if [ -z "$a$b" ]; then
-    printf '\n    FAIL  the hub did not answer the probe (an older slop-fleet-hub? on your own computer: ./scripts/pair.sh --list installs the new one)\n\n'
+    printf '\n    FAIL  the hub did not answer the probe\n\n'
     return 1
   fi
   [ "$a" = ok ] && printf '\n    PASS  hub -> %s:4300 agent\n' "$ip" || { printf '\n    FAIL  hub -> %s:4300 agent\n' "$ip"; check_hint "$ip" "$hub_ip" 4300 agent; }

@@ -29,10 +29,10 @@ function live() {
     open: (url) => new WebSocket(url) as unknown as SocketLike,
     ticket: () => fetchTicket(BASE)
   });
-  const tab = (nick: string | null) => {
+  const tab = () => {
     const port = new FakePort();
     port.send = core.connect(port);
-    port.send({ kind: 'attach', build: 'live', nick });
+    port.send({ kind: 'attach', build: 'live' });
     return port;
   };
   return { core, tab };
@@ -51,10 +51,10 @@ test('two tabs share one socket against a real server: union, subbed, say acked,
   }
 });
 
-async function run(tab: (nick: string | null) => FakePort, ports: FakePort[]) {
+async function run(tab: () => FakePort, ports: FakePort[]) {
   const room = `rtlive${Date.now() % 100000}`;
-  const a = tab(`la${Date.now() % 10000}`);
-  const b = tab(`lb${Date.now() % 10000}`);
+  const a = tab();
+  const b = tab();
   ports.push(a, b);
   await until(() => (a.phases().includes('open') ? true : undefined));
   a.send({ kind: 'set', topics: [`chat:${room}`] });
@@ -69,7 +69,7 @@ async function run(tab: (nick: string | null) => FakePort, ports: FakePort[]) {
   const before = b.frames('message').length;
   a.send({ kind: 'fill', since: { [`chat:${room}`]: '0-0' } });
   await until(() => (b.frames('message').length > before ? true : undefined));
-  b.send({ kind: 'identify', nick: `lc${Date.now() % 10000}` });
+  b.send({ kind: 'identify' });
   const authed = await until(() => b.frames('authed')[0]);
   assert.equal(authed.ok, true, JSON.stringify(authed));
 }
@@ -80,8 +80,8 @@ test('a peek is not counted against a real server until the page takes it over',
   try {
     const room = `rtpeek${Date.now() % 100000}`;
     const topic = `chat:${room}`;
-    const w = watcher.tab(null);
-    const p = peeker.tab(null);
+    const w = watcher.tab();
+    const p = peeker.tab();
     const count = () => w.frames('count').filter((f) => f.topic === topic).at(-1)?.count as number | undefined;
     await until(() => (w.phases().includes('open') && p.phases().includes('open') ? true : undefined));
     w.send({ kind: 'set', topics: [topic] });

@@ -52,7 +52,7 @@ def run(a):
         while not stop.is_set():
             k += 1
             body = json.dumps({"bio": f"rolling {k}"}).encode()
-            status, by, inst, err = one(a.port, "PUT", f"/api/streamers/{a.name}", body, cookie)
+            status, by, inst, err = one(a.port, "PUT", f"/api/users/{a.name}", body, cookie)
             record("write", status, by, inst, err)
             time.sleep(a.pause * 4)
 

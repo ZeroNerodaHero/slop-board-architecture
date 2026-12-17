@@ -54,8 +54,8 @@ pub(crate) struct Pending {
 
 pub(crate) async fn pending(db: &PgPool, a: Uuid, b: Uuid) -> Result<Option<Pending>, sqlx::Error> {
     let row: Option<(Uuid, String, i64)> = sqlx::query_as(
-        "SELECT r.requested_by, s.name, (EXTRACT(EPOCH FROM r.requested_at) * 1000)::bigint
-         FROM dm_shield_requests r JOIN streamers s ON s.id = r.requested_by
+        "SELECT r.requested_by, u.name, (EXTRACT(EPOCH FROM r.requested_at) * 1000)::bigint
+         FROM dm_shield_requests r JOIN users u ON u.id = r.requested_by
          WHERE r.a = LEAST($1, $2) AND r.b = GREATEST($1, $2) AND r.requested_at > now() - interval '7 days'",
     )
     .bind(a)
@@ -150,8 +150,8 @@ pub(crate) async fn accept(db: &PgPool, me: Uuid, other: Uuid, env: &Value, mid:
     if taken.is_none() {
         tx.rollback().await?;
         let now: Option<(bool, Option<String>, i64, Option<i64>)> = sqlx::query_as(
-            "SELECT d.enabled, s.name, (EXTRACT(EPOCH FROM d.changed_at) * 1000)::bigint, d.control_id
-             FROM dm_shield d LEFT JOIN streamers s ON s.id = d.changed_by
+            "SELECT d.enabled, u.name, (EXTRACT(EPOCH FROM d.changed_at) * 1000)::bigint, d.control_id
+             FROM dm_shield d LEFT JOIN users u ON u.id = d.changed_by
              WHERE d.a = LEAST($1, $2) AND d.b = GREATEST($1, $2)",
         )
         .bind(me)
@@ -382,7 +382,7 @@ mod tests {
 
         async fn gone(s: &AppState, people: &[&Person]) {
             let ids: Vec<Uuid> = people.iter().map(|p| p.who.id).collect();
-            sqlx::query("DELETE FROM streamers WHERE id = ANY($1)").bind(ids).execute(&s.db).await.unwrap();
+            sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(ids).execute(&s.db).await.unwrap();
         }
 
         #[tokio::test]

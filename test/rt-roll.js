@@ -4,7 +4,10 @@ const http = require('http');
 const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, '');
 const ROOM = 'rollroom';
 const ME = 'rollcat';
-const TOPIC = `chat:${ROOM}`;
+const TOPIC = `chat:${ROOM}/*`;
+const LINE_TOPIC = `chat:${ROOM}/general`;
+const PERMS = { appearance: false, roles: false, channels: false, kick: false, ban: false };
+const GROUP = { name: ROOM, badge: 'roll', color: '#f2cc60', about: '', members: 2, mine: true, owner: false, icon: null, banner: null, perms: PERMS, roles: [], channels: [{ name: 'general', about: '', home: true, can_delete: false }], roster: [], roster_next: null };
 const W = { timeout: 15000 };
 const FAKE_PORT = Number(process.env.RT_FAKE_PORT || 5199);
 let serving = null;
@@ -46,13 +49,13 @@ class FakeChat {
 
   line(from, text) {
     this.seq += 1;
-    const line = { id: `${1700000000000 + this.seq}-0`, from, text, at: Date.now(), streamer: false, verified: true, groups: [], avatar: null };
+    const line = { id: `${1700000000000 + this.seq}-0`, from, text, at: Date.now(), verified: true, groups: [], avatar: null };
     this.lines.push(line);
     return line;
   }
 
   wire(line) {
-    return JSON.stringify({ type: 'message', topic: TOPIC, ...line });
+    return JSON.stringify({ type: 'message', topic: LINE_TOPIC, ...line });
   }
 
   live() {
@@ -99,7 +102,7 @@ class FakeChat {
         ws.send(JSON.stringify({ type: 'subbed', rev: f.rev, topics: f.topics, refused: [], evicted: [] }));
         if (f.topics.includes(TOPIC)) ws.send(JSON.stringify({ type: 'count', topic: TOPIC, count: 2 }));
         for (const t of f.topics) if (t.startsWith('presence:')) ws.send(JSON.stringify({ type: 'presence', name: t.slice(9), presence: 'online' }));
-        const since = f.since && f.since[TOPIC];
+        const since = f.since && f.since[LINE_TOPIC];
         if (since) for (const line of this.lines.filter((l) => cmp(l.id, since) > 0)) ws.send(this.wire(line));
       } else if (f.type === 'say') {
         s.says.push(f);
@@ -228,15 +231,14 @@ async function rig(browser, { worker }) {
   await context.addInitScript((keep) => {
     if (!keep) delete window.SharedWorker;
     delete window.RTCPeerConnection;
-    const seen = { presence: [], count: [], phase: [], skeleton: false };
+    const seen = { presence: [], phase: [], skeleton: false };
     window.__seen = seen;
     const note = (list, v) => {
       if (v !== null && v !== undefined && list[list.length - 1] !== v) list.push(v);
     };
     setInterval(() => {
       note(seen.presence, document.querySelector('#my-presence')?.getAttribute('data-presence'));
-      note(seen.count, document.querySelector('#chat-count')?.textContent?.trim());
-      note(seen.phase, document.querySelector('[data-phase]')?.getAttribute('data-phase'));
+      note(seen.phase, document.querySelector('#chat[data-phase]')?.getAttribute('data-phase'));
       if (document.querySelector('#chat-loading')) seen.skeleton = true;
     }, 5);
   }, worker);
@@ -246,18 +248,19 @@ async function rig(browser, { worker }) {
     (url) => url.host !== host,
     (route) => route.fulfill({ status: 404, body: '' })
   );
-  await context.route(/^https?:\/\/[^/]+\/(api|chat|rt|thumb|avatars?|media|u|hls)\//, (route) => {
+  await context.route(/^https?:\/\/[^/]+\/(api|chat|rt|avatars?|media|u)\//, (route) => {
     const req = route.request();
     const path = new URL(req.url()).pathname;
     const json = (status, body) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
     if (path === '/api/me') return json(200, { id: 'u1', name: ME, renamed_at: null });
     if (path === '/rt/ticket') return json(200, { ticket: 't'.repeat(32) });
-    if (path === `/chat/${ROOM}/before`) return json(200, { lines: chat.lines.slice() });
-    if (path.startsWith(`/chat/${ROOM}`)) return json(200, { lines: [] });
+    if (path === `/api/groups/${ROOM}`) return json(200, GROUP);
+    if (path === `/api/groups/${ROOM}/messages`) return json(200, { general: chat.lines.slice() });
+    if (path.startsWith(`/chat/${ROOM}/`)) return json(200, { lines: [] });
     return json(req.method() === 'GET' ? 404 : 403, null);
   });
   const page = await context.newPage();
-  await page.goto(`${BASE}/watch/${ROOM}?rt=1`, { waitUntil: 'domcontentloaded' });
+  await page.goto(`${BASE}/groups/${ROOM}?rt=1`, { waitUntil: 'domcontentloaded' });
   return { context, page, chat };
 }
 
@@ -278,7 +281,7 @@ async function run(browser, worker) {
     }
     await step(`[${how}] the room opens over /rt and is live`, async () => {
       await page.waitForSelector('#chat-text', W);
-      await page.waitForFunction(() => /live/.test(document.querySelector('#chat-count')?.textContent || ''), null, W);
+      await page.waitForFunction(() => document.querySelector('#chat')?.getAttribute('data-phase') === 'open', null, W);
       await page.waitForFunction(() => /second line/.test(document.querySelector('#chat-lines')?.textContent || ''), null, W);
       await page.waitForFunction(() => document.querySelector('#my-presence')?.getAttribute('data-presence') === 'online', null, W);
       expect(chat.current(), 'no live /rt socket');
@@ -308,7 +311,7 @@ async function run(browser, worker) {
       chat.release();
       await until(() => next.subs.length > 0, 'a sub on the new socket', 3000);
       const sub = next.subs[0];
-      expect(sub.since && sub.since[TOPIC] === last, `the sub's since is ${JSON.stringify(sub.since)}, wanted ${last}`);
+      expect(sub.since && sub.since[LINE_TOPIC] === last, `the sub's since is ${JSON.stringify(sub.since)}, wanted ${last}`);
       await until(() => next.says.length > 0, 'the gap line sent after ready', 3000);
       await page.waitForFunction(() => /during the roll/.test(document.querySelector('#chat-lines')?.textContent || ''), null, W);
       await page.waitForFunction(() => /typed in the gap/.test(document.querySelector('#chat-lines')?.textContent || ''), null, W);
@@ -317,13 +320,11 @@ async function run(browser, worker) {
       expect(next.says[0].text === 'typed in the gap', `sent ${JSON.stringify(next.says[0])}`);
       const after = await seen(page);
       const presences = after.presence.slice(before.presence.length - 1);
-      const counts = after.count.slice(before.count.length - 1);
       const phases = after.phase.slice(before.phase.length - 1);
       expect(!presences.includes('offline'), `#my-presence went ${presences.join(' > ')}`);
-      expect(counts.every((c) => /live/.test(c)), `the header went ${counts.join(' > ')}`);
       expect(phases.every((p) => p === 'open'), `the chat went ${phases.join(' > ')}`);
       expect(!after.skeleton, 'the chat skeleton showed');
-      return `new /rt in ${took}ms, since ${last}, header ${counts.join(' > ')}`;
+      return `new /rt in ${took}ms, since ${last}, chat ${phases.join(' > ')}`;
     });
 
     await step(`[${how}] no line lost or doubled across the roll`, async () => {
@@ -341,13 +342,13 @@ async function run(browser, worker) {
       await sleep(4500);
       chat.down = false;
       await page.waitForFunction(() => /while it was down/.test(document.querySelector('#chat-lines')?.textContent || ''), null, { timeout: 40000 });
-      await page.waitForFunction(() => /live/.test(document.querySelector('#chat-count')?.textContent || ''), null, W);
+      await page.waitForFunction(() => document.querySelector('#chat')?.getAttribute('data-phase') === 'open', null, W);
       chat.say('dog', 'after it came back');
       await page.waitForFunction(() => /after it came back/.test(document.querySelector('#chat-lines')?.textContent || ''), null, W);
       const text = await textOf(page);
       for (const l of chat.lines.map((x) => x.text)) expect(count(text, l) === 1, `"${l}" shows ${count(text, l)} times`);
       const after = await seen(page);
-      return `header went ${after.count.slice(-4).join(' > ')}`;
+      return `chat went ${after.phase.slice(-4).join(' > ')}`;
     });
   } finally {
     await context.close();

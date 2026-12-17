@@ -1,7 +1,7 @@
 import { type Atom, atom } from 'jotai';
 
 import { type FrameEntry, makeEntry, Ring } from '@/infra/frames';
-import { messagesEnabledAtom, qualityEnabledAtom, timingsEnabledAtom } from '@/infra/atoms/settings-atoms';
+import { messagesEnabledAtom, timingsEnabledAtom } from '@/infra/atoms/settings-atoms';
 import { debug, type DebugFeature, onDebugChange, setDebug } from '@/infra/debug-flag';
 import { parseWindows, pick, restoreOpen, serialize, WINDOW_IDS, WINDOWS_KEY } from '@/infra/debug/window-open';
 import { store } from '@/infra/store';
@@ -10,7 +10,6 @@ export const FRAME_DIRS = ['in', 'out', 'link'] as const;
 
 export const inspectorOpenAtom = atom(false);
 export const timingsOpenAtom = atom(false);
-export const qualityOpenAtom = atom(false);
 export const inspectorPausedAtom = atom(false);
 export const inspectorFrozenAtom = atom<{ rows: FrameEntry[]; count: number } | null>(null);
 export const inspectorFilterAtom = atom('');
@@ -19,8 +18,6 @@ export const framesTickAtom = atom(0);
 
 let ring: Ring | null = null;
 
-let forward: ((entry: FrameEntry) => void) | null = null;
-let askClear: (() => void) | null = null;
 let tickPending = false;
 
 function tick() {
@@ -36,42 +33,17 @@ function tick() {
 
 export function record(source: string, dir: FrameEntry['dir'], frame: unknown): void {
   if (!debug.messages) return;
-  const entry = makeEntry(source, dir, frame);
-  if (forward) forward(entry);
-  else keep(entry);
+  (ring ??= new Ring()).push(makeEntry(source, dir, frame));
+  tick();
 }
 
 export function frameRing(): Ring | null {
   return ring;
 }
 
-export function keep(entry: FrameEntry): void {
-  if (!debug.messages) return;
-  (ring ??= new Ring()).push(entry);
-  tick();
-}
-
-export function replaceEntries(entries: FrameEntry[]): void {
-  if (!debug.messages) return;
-  ring?.clear();
-  for (const e of entries) (ring ??= new Ring()).push(e);
-  tick();
-}
-
 export function clearFrames(): void {
   ring?.clear();
   tick();
-  askClear?.();
-}
-
-export function bindInspectorToWorker(send: (entry: FrameEntry) => void, clear: () => void): void {
-  forward = send;
-  askClear = clear;
-}
-
-export function unbindInspector(): void {
-  forward = null;
-  askClear = null;
 }
 
 export function openInspector() {
@@ -88,14 +60,6 @@ export function openTimings() {
 
 export function closeTimings() {
   store.set(timingsOpenAtom, false);
-}
-
-export function openQuality() {
-  store.set(qualityOpenAtom, true);
-}
-
-export function closeQuality() {
-  store.set(qualityOpenAtom, false);
 }
 
 export function toggleInspectorPaused() {
@@ -141,7 +105,7 @@ type Collect = typeof import('@/infra/debug/collect');
 
 let collect: Promise<Collect> | null = null;
 
-function collector(feature: 'timings' | 'quality', start: (m: Collect) => void, stop: (m: Collect) => void) {
+function collector(feature: 'timings', start: (m: Collect) => void, stop: (m: Collect) => void) {
   onDebugChange(feature, (on) => {
     if (!on) {
       void collect?.then(stop, () => undefined);
@@ -164,11 +128,6 @@ collector(
   (m) => m.startTimings(),
   (m) => m.stopTimings()
 );
-collector(
-  'quality',
-  (m) => m.startQuality(),
-  (m) => m.stopQuality()
-);
 
 function follow(enabled: Atom<boolean>, feature: DebugFeature, off: () => void) {
   setDebug(feature, store.get(enabled));
@@ -181,9 +140,8 @@ function follow(enabled: Atom<boolean>, feature: DebugFeature, off: () => void) 
 
 follow(messagesEnabledAtom, 'messages', dropFrames);
 follow(timingsEnabledAtom, 'timings', closeTimings);
-follow(qualityEnabledAtom, 'quality', closeQuality);
 
-const OPEN = { messages: inspectorOpenAtom, timings: timingsOpenAtom, quality: qualityOpenAtom };
+const OPEN = { messages: inspectorOpenAtom, timings: timingsOpenAtom };
 
 function saveOpen() {
   try {
