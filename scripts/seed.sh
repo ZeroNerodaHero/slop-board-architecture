@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# seed.sh: a few accounts that look like people, so there is somebody to find, to watch and,
-# once docs/follows.md is built, to follow. for a box you are styling or testing on.
+# seed.sh: a few accounts that look like people, so there is somebody to find and
+# follow. for a box you are styling or testing on.
 #
 #   ./scripts/seed.sh                     five of them
 #   ./scripts/seed.sh 12                  twelve
 #   ./scripts/seed.sh 3 --pictures DIR    cut the pictures from DIR instead of random-media/random-pfps
 #
 # each one gets a two-word name (quiet-otter, neon-heron), an account with a random password,
-# a bio put together from random pieces, a profile picture and one home-card thumbnail. the two pictures are two random files
-# from random-media/random-pfps (jpg, png, gif or webp, any size): ffmpeg, in docker, cuts the
-# 256x256 and 640x360 jpegs the pages would have made. names and passwords are appended to
+# a bio put together from random pieces and a profile picture, a random file from
+# random-media/random-pfps (jpg, png, gif or webp, any size): ffmpeg, in docker, cuts the
+# 256x256 jpeg the pages would have made. names and passwords are appended to
 # .seeded-users (gitignored), one per line, so you can log in as any of them.
 #
 # the account comes from `api passwd <name>`, the path ./scripts/deploy.sh passwd uses: no signup
@@ -58,17 +58,17 @@ FFMPEG_IMAGE="mwader/static-ffmpeg:7.1"
 ADJ=(quiet neon rusty velvet sleepy brave cosmic dusty gentle hollow lunar misty nimble polar rapid solar tidal witty amber crisp)
 NOUN=(otter heron fox lynx moth owl pike raven seal tern wren yak bison crane dingo egret finch gecko ibis koala)
 OPENERS=(
-  "streams whenever the coffee kicks in."
+  "posts whenever the coffee kicks in."
   "night owl."
   "learning in public."
-  "cozy streams from a very small apartment."
-  "weekend streamer, weekday human."
+  "cozy threads from a very small apartment."
+  "weekend poster, weekday human."
   "mostly here for the chat, honestly."
   "art, sometimes."
   "speedrunning my own todo list."
   "no schedule, no plan."
   "trying every hobby once so you don't have to."
-  "late starts, long streams."
+  "late starts, long threads."
   "building a thing. it is almost done. it has been almost done for a year."
   "retro games and bad takes."
   "a desk, a lamp, a microphone."
@@ -77,12 +77,12 @@ MIDDLES=(
   "mostly building things, sometimes breaking them."
   "bad jokes, decent music."
   "ask me anything, i probably don't know either."
-  "the cat shows up around hour two."
+  "the cat shows up in every thread."
   "it is not going well."
   "talking, always."
   "lo-fi and long silences."
   "expect tangents."
-  "i read every line of chat, eventually."
+  "i read every reply, eventually."
   "half of this is me looking for a file."
   "the plant in the corner is doing better than the project."
   "we take breaks seriously here."
@@ -90,8 +90,7 @@ MIDDLES=(
 CLOSERS=(
   "be nice."
   "say hi."
-  "no face cam, ever."
-  "the mic is fine, i promise."
+  "no selfies, ever."
   "come hang out."
   "" "" "" ""
 )
@@ -134,7 +133,7 @@ while [ "$made" -lt "$COUNT" ]; do
   tries=$((tries + 1)); [ "$tries" -le $((COUNT * 6)) ] || die "ran out of free names after $tries tries. made $made"
   name="${ADJ[$(rand ${#ADJ[@]})]}-${NOUN[$(rand ${#NOUN[@]})]}"
   [ "$tries" -gt 40 ] && name="$name$(rand 100)"
-  if curl -sk --max-time 10 "$BASE/api/streamers/$name" | grep -q '"verified":true'; then continue; fi
+  if curl -sk --max-time 10 "$BASE/api/users/$name" | grep -q '"verified":true'; then continue; fi
 
   out="$(docker compose exec -T -e RUST_LOG=warn api api passwd "$name" 2>&1)" || { note "skip $name: ${out##*$'\n'}"; continue; }
   pw="$(printf '%s\n' "$out" | sed -n 's/.*new password is[[:space:]]*//p' | head -n 1 | tr -d '[:space:]')"
@@ -146,28 +145,21 @@ while [ "$made" -lt "$COUNT" ]; do
   [ "$code" = 200 ] || { warn "$name: login got $code"; continue; }
 
   bio="$(random_bio)"
-  code="$(status -b "$JAR" -X PUT "$BASE/api/streamers/$name" -H 'content-type: application/json' -d "{\"bio\":$(json_string "$bio")}")"
+  code="$(status -b "$JAR" -X PUT "$BASE/api/users/$name" -H 'content-type: application/json' -d "{\"bio\":$(json_string "$bio")}")"
   [ "$code" = 200 ] || warn "$name: bio got $code"
 
-  a="${FILES[$(rand ${#FILES[@]})]}"; b="${FILES[$(rand ${#FILES[@]})]}"
-  [ ${#FILES[@]} -gt 1 ] && while [ "$b" = "$a" ]; do b="${FILES[$(rand ${#FILES[@]})]}"; done
+  a="${FILES[$(rand ${#FILES[@]})]}"
   if cut_picture "$a" 256:256 "$TMP/avatar.jpg"; then
-    code="$(status -b "$JAR" -X PUT "$BASE/api/streamers/$name/avatar" -H 'content-type: image/jpeg' --data-binary "@$TMP/avatar.jpg")"
+    code="$(status -b "$JAR" -X PUT "$BASE/api/users/$name/avatar" -H 'content-type: image/jpeg' --data-binary "@$TMP/avatar.jpg")"
     [ "$code" = 200 ] || warn "$name: picture got $code"
   else
     warn "$name: could not cut a picture from $(basename "$a")"
   fi
-  if cut_picture "$b" 640:360 "$TMP/thumb.jpg"; then
-    code="$(status -b "$JAR" -X PUT "$BASE/api/streamers/$name/thumbs" -H 'content-type: image/jpeg' --data-binary "@$TMP/thumb.jpg")"
-    [ "$code" = 200 ] || warn "$name: thumbnail got $code"
-  else
-    warn "$name: could not cut a thumbnail from $(basename "$b")"
-  fi
 
   printf '%s %s\n' "$name" "$pw" >> .seeded-users
   made=$((made + 1))
-  note "$name  ($(basename "$a") / $(basename "$b"))   $BASE/watch/$name"
+  note "$name  ($(basename "$a"))   $BASE/profile/$name"
 done
 
 say "done: $made account(s). names and passwords are in .seeded-users"
-note "log in as one at $BASE/login, or look at them: ./scripts/manage.sh --db  (the streamers table)"
+note "log in as one at $BASE/login, or look at them: ./scripts/manage.sh --db  (the users table)"
