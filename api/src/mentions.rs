@@ -369,7 +369,7 @@ mod tests {
         assert!(!channel.contains("$8"));
         assert!(channel.contains("c.server = $1 AND c.name = $7"));
         assert!(channel.contains("unnest($5::uuid[])"));
-        assert!(!channel.contains("chat_lines") && !channel.contains("is_test"));
+        assert!(!channel.contains("chat_lines"));
     }
 
     #[test]

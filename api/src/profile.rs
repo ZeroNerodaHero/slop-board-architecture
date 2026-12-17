@@ -84,10 +84,6 @@ fn avatar_key(id: Uuid) -> String {
     format!("avatars/{id}.jpg")
 }
 
-fn legacy_avatar_key(name: &str) -> String {
-    format!("avatars/{name}.jpg")
-}
-
 fn picture(bytes: Vec<u8>) -> Response {
     ([(header::CONTENT_TYPE, pictures::mime_of(&bytes)), (header::CACHE_CONTROL, AVATAR_CACHE)], bytes).into_response()
 }
@@ -99,15 +95,6 @@ fn no_picture() -> ApiError {
 fn picture_failed(name: &str, what: &str, err: String) -> ApiError {
     log::error!("s3 avatar {name}: {err}");
     ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, what)
-}
-
-async fn lift_object(s: &AppState, from: &str, to: &str) -> Result<Option<Vec<u8>>, String> {
-    let Some(bytes) = s3::get(&s.s3, from).await? else { return Ok(None) };
-    s3::put(&s.s3, to, &bytes, pictures::mime_of(&bytes)).await?;
-    if let Err(e) = s3::delete(&s.s3, from).await {
-        log::warn!("s3: {from} is at {to} now, but the old copy stayed: {e}");
-    }
-    Ok(Some(bytes))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -123,62 +110,17 @@ async fn get_avatar(State(s): State<AppState>, Name(name): Name, RawQuery(q): Ra
 
 async fn avatar(s: &AppState, name: String) -> Result<Response, ApiError> {
     let name = auth::renamed_to(&s.db, &name).await?.unwrap_or(name);
-    let row: Option<(Uuid, Option<Vec<u8>>)> = sqlx::query_as(
-        "SELECT id, avatar FROM streamers WHERE name = $1 AND (avatar IS NOT NULL OR avatar_at IS NOT NULL OR custom_avatar_at IS NOT NULL)",
-    )
-    .bind(&name)
-    .fetch_optional(&s.db)
-    .await?;
-    let Some((id, legacy)) = row else {
+    let id: Option<Uuid> = sqlx::query_scalar("SELECT id FROM streamers WHERE name = $1 AND (avatar_at IS NOT NULL OR custom_avatar_at IS NOT NULL)")
+        .bind(&name)
+        .fetch_optional(&s.db)
+        .await?;
+    let Some(id) = id else {
         return Err(no_picture());
     };
-    let key = avatar_key(id);
-    match s3::get(&s.s3, &key).await {
+    match s3::get(&s.s3, &avatar_key(id)).await {
         Ok(Some(bytes)) => Ok(picture(bytes)),
-        Ok(None) => match lift_object(s, &legacy_avatar_key(&name), &key).await {
-            Ok(Some(bytes)) => Ok(picture(bytes)),
-            Ok(None) => match legacy {
-                Some(bytes) => {
-                    lift_legacy(s, id, &name, &bytes).await;
-                    Ok(picture(bytes))
-                }
-                None => Err(no_picture()),
-            },
-            Err(e) => match legacy {
-                Some(bytes) => {
-                    log::warn!("s3 avatar {name}: {e}. serving the copy still in postgres");
-                    Ok(picture(bytes))
-                }
-                None => Err(picture_failed(&name, "could not load the picture", e)),
-            },
-        },
-        Err(e) => match legacy {
-            Some(bytes) => {
-                log::warn!("s3 avatar {name}: {e}. serving the copy still in postgres");
-                Ok(picture(bytes))
-            }
-            None => Err(picture_failed(&name, "could not load the picture", e)),
-        },
-    }
-}
-
-async fn lift_legacy(s: &AppState, id: Uuid, name: &str, bytes: &[u8]) {
-    if let Err(e) = s3::put(&s.s3, &avatar_key(id), bytes, pictures::mime_of(bytes)).await {
-        log::warn!("s3: could not move {name}'s picture out of postgres: {e}");
-        return;
-    }
-    if let Err(e) = sqlx::query("UPDATE streamers SET avatar = NULL WHERE id = $1 AND avatar IS NOT NULL")
-        .bind(id)
-        .execute(&s.db)
-        .await
-    {
-        log::warn!("postgres: moved {name}'s picture but could not clear the old bytes: {e}");
-    }
-}
-
-pub(crate) async fn lift_pictures(s: &AppState, id: Uuid, name: &str) {
-    if let Err(e) = lift_object(s, &legacy_avatar_key(name), &avatar_key(id)).await {
-        log::warn!("s3: could not lift {name}'s picture to its id before the rename: {e}");
+        Ok(None) => Err(no_picture()),
+        Err(e) => Err(picture_failed(&name, "could not load the picture", e)),
     }
 }
 
@@ -273,16 +215,12 @@ async fn delete_avatar(
         .fetch_optional(&s.db)
         .await?
         .flatten();
-    let mut keys = vec![legacy_avatar_key(&name)];
     if let Some(id) = row_id(&s.db, &name).await? {
-        keys.push(avatar_key(id));
-    }
-    for key in keys {
-        if let Err(e) = s3::delete(&s.s3, &key).await {
+        if let Err(e) = s3::delete(&s.s3, &avatar_key(id)).await {
             return Err(picture_failed(&name, "could not remove the picture", e));
         }
     }
-    sqlx::query("UPDATE streamers SET avatar = NULL, avatar_at = NULL, custom_avatar_at = NULL, updated_at = now() WHERE name = $1")
+    sqlx::query("UPDATE streamers SET avatar_at = NULL, custom_avatar_at = NULL, updated_at = now() WHERE name = $1")
         .bind(&name)
         .execute(&s.db)
         .await?;
@@ -295,7 +233,7 @@ async fn delete_avatar(
 
 async fn stamp_avatar(db: &PgPool, id: Uuid) -> Result<i64, sqlx::Error> {
     sqlx::query_scalar(
-        "UPDATE streamers SET avatar = NULL, avatar_at = now(), custom_avatar_at = NULL, updated_at = now() WHERE id = $1
+        "UPDATE streamers SET avatar_at = now(), custom_avatar_at = NULL, updated_at = now() WHERE id = $1
          RETURNING (EXTRACT(EPOCH FROM avatar_at))::bigint",
     )
     .bind(id)
@@ -414,7 +352,6 @@ async fn put_about(
     .await?;
     Ok(Json(json!({ "name": name, "about": about })))
 }
-
 
 const MAX_LINKS: usize = 20;
 const MAX_URL_CHARS: usize = 500;
@@ -715,7 +652,6 @@ mod tests {
     fn picture_keys_are_under_the_id() {
         let id = Uuid::parse_str("7f3a1b2c-0000-4000-8000-000000000001").unwrap();
         assert_eq!(avatar_key(id), "avatars/7f3a1b2c-0000-4000-8000-000000000001.jpg");
-        assert_eq!(legacy_avatar_key("bob"), "avatars/bob.jpg");
         assert_eq!(picture_keys(id), vec![avatar_key(id)]);
     }
 
@@ -764,7 +700,7 @@ mod tests {
     fn a_link_is_http_with_a_host_and_nothing_else() {
         assert_eq!(clean_url(" https://twitch.tv/bob ").as_deref(), Some("https://twitch.tv/bob"));
         assert_eq!(clean_url("HTTP://Example.COM").as_deref(), Some("http://example.com/"));
-        for bad in ["javascript:alert(1)", "data:text/html,hi", "twitch.tv/bob", "/watch/bob", "https://", "ftp://x.com/a", "https://twitch.tv@evil.example/", "https://bob:pw@x.com/", ""] {
+        for bad in ["javascript:alert(1)", "data:text/html,hi", "twitch.tv/bob", "/relative/path", "https://", "ftp://x.com/a", "https://twitch.tv@evil.example/", "https://bob:pw@x.com/", ""] {
             assert!(clean_url(bad).is_none(), "{bad:?} got through");
         }
         assert!(clean_url(&format!("https://x.com/{}", "a".repeat(MAX_URL_CHARS))).is_none());

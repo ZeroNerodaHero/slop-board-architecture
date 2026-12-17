@@ -26,6 +26,14 @@ fn mac(key: &Key, what: &str) -> HmacSha256 {
     mac
 }
 
+pub(crate) fn inet_of(ip: &str) -> Option<String> {
+    let ip: std::net::IpAddr = ip.trim().parse().ok()?;
+    Some(match ip {
+        std::net::IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or_else(|| v6.to_string(), |v4| v4.to_string()),
+        std::net::IpAddr::V4(v4) => v4.to_string(),
+    })
+}
+
 pub(crate) fn net_of(ip: &str) -> Option<String> {
     let ip: std::net::IpAddr = ip.trim().parse().ok()?;
     Some(match ip {
@@ -92,6 +100,16 @@ mod tests {
         assert_ne!(net_hash_with(&KEY_B, "2001:db8:1:2::1").unwrap(), a);
         assert_eq!(net_of("2001:db8:1:2:abcd::9").as_deref(), Some("2001:db8:1:2::/64"));
         assert!(!a.contains("2001"));
+    }
+
+    #[test]
+    fn an_inet_is_the_plain_ip_and_a_mapped_ipv6_is_its_ipv4() {
+        assert_eq!(inet_of("203.0.113.7").as_deref(), Some("203.0.113.7"));
+        assert_eq!(inet_of(" ::ffff:203.0.113.7 ").as_deref(), Some("203.0.113.7"));
+        assert_eq!(inet_of("2001:db8::1").as_deref(), Some("2001:db8::1"));
+        assert_eq!(inet_of("?"), None);
+        assert_eq!(inet_of(""), None);
+        assert_eq!(inet_of("10.0.0.0/8"), None);
     }
 
     #[test]

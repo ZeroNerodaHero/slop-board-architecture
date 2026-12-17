@@ -653,7 +653,6 @@ async fn change_name(
     if has_password(&s.db, me.id).await? {
         check_password(&s, &headers, &me, &body.password).await?;
     }
-    profile::lift_pictures(&s, me.id, &me.name).await;
 
     let mut tx = s.db.begin().await?;
     let last: Option<Option<DateTime<Utc>>> = sqlx::query_scalar("SELECT renamed_at FROM streamers WHERE id = $1 FOR UPDATE")

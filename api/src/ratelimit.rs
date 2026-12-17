@@ -43,7 +43,6 @@ pub(crate) const MODERATE: Rule = rule("moderate", 120, 600, Key::Who);
 pub(crate) const UPLOAD: Rule = rule("upload", 60, 3600, Key::Who);
 pub(crate) const VIDEO_UPLOAD: Rule = rule("video-upload", 12, 3600, Key::Who);
 pub(crate) const REPORT: Rule = rule("report", 120, 60, Key::Ip);
-pub(crate) const NEW_NAMES: Rule = rule("new-names", 20, 3600, Key::Who);
 
 pub(crate) const CHAT_SOCKET: Rule = rule("chat-socket", 60, 60, Key::Ip);
 pub(crate) const HISTORY: Rule = rule("history", 300, 60, Key::Ip);
@@ -51,7 +50,6 @@ pub(crate) const EVENTS_SOCKET: Rule = rule("events-socket", 60, 60, Key::Ip);
 pub(crate) const RT_SOCKET: Rule = rule("rt-socket", 60, 60, Key::Ip);
 pub(crate) const RT_TICKET: Rule = rule("rt-ticket", 30, 60, Key::Ip);
 pub(crate) const PING: Rule = rule("ping", 600, 60, Key::Ip);
-pub(crate) const HOOK: Rule = rule("hook", 6000, 60, Key::Ip);
 
 pub(crate) fn api_rule(method: &Method, path: &str) -> Rule {
     let read = method == Method::GET || method == Method::HEAD;
@@ -61,9 +59,7 @@ pub(crate) fn api_rule(method: &Method, path: &str) -> Rule {
         "/api/og/site.png" | "/api/og/groups/{file}" | "/api/og/about/{file}" => SHARE_CARD,
         "/api/signup" | "/api/login" | "/api/logout" | "/api/logout-all" | "/api/password" | "/api/name" if !read => AUTH,
         "/api/errors" | "/api/csp-report" | "/api/client-events" if !read => REPORT,
-        "/api/hooks/kick" => HOOK,
         "/api/oauth/{provider}/start" | "/api/oauth/{provider}/callback" | "/api/oauth/{provider}/unlink" => OAUTH,
-        "/api/auth/{platform}/start" | "/api/auth/{platform}/callback" => OAUTH,
         "/api/oauth/signup" | "/api/oauth/handoff" if !read => OAUTH,
         "/api/names/{name}" if read => SEARCH,
         p if read && p != "/api/search" && p.ends_with("/search") => SEARCH,
@@ -107,16 +103,6 @@ fn is_moderation(method: &Method, path: &str) -> bool {
     }
 }
 
-fn may_make_name(method: &Method, path: &str) -> bool {
-    if method == Method::GET || method == Method::HEAD {
-        return false;
-    }
-    match path {
-        "/api/users/{name}/follow" | "/api/users/{name}/unfollow" => false,
-        p => p == "/api/users/{name}" || p.starts_with("/api/users/{name}/"),
-    }
-}
-
 pub(crate) fn enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
@@ -132,10 +118,6 @@ pub(crate) fn forwarded_ip(headers: &HeaderMap) -> Option<String> {
     headers.get("x-forwarded-for")?.to_str().ok()?.split(',').next().map(|ip| ip.trim().to_owned()).filter(|ip| !ip.is_empty())
 }
 
-fn path_name(path: &str) -> String {
-    path.split('/').nth(3).unwrap_or("").trim().to_lowercase()
-}
-
 pub(crate) async fn hit(redis: &Redis, key: &str, window_secs: i64) -> redis::RedisResult<(i64, i64)> {
     let (n, ttl): (i64, i64) = redis::pipe()
         .atomic()
@@ -145,22 +127,6 @@ pub(crate) async fn hit(redis: &Redis, key: &str, window_secs: i64) -> redis::Re
         .query_async(&mut redis.clone())
         .await?;
     Ok((n, ttl))
-}
-
-async fn note_name(redis: &Redis, key: &str, name: &str, max: i64, window_secs: i64) -> redis::RedisResult<Result<(), i64>> {
-    let (added, count, ttl): (i64, i64, i64) = redis::pipe()
-        .atomic()
-        .sadd(key, name)
-        .cmd("EXPIRE").arg(key).arg(window_secs).arg("NX").ignore()
-        .scard(key)
-        .cmd("TTL").arg(key)
-        .query_async(&mut redis.clone())
-        .await?;
-    if added == 1 && count > max {
-        let _: i64 = redis::cmd("SREM").arg(key).arg(name).query_async(&mut redis.clone()).await?;
-        return Ok(Err(ttl));
-    }
-    Ok(Ok(()))
 }
 
 pub(crate) fn too_many(retry_after: i64, message: &str) -> Response {
@@ -197,7 +163,7 @@ pub(crate) async fn api(State(s): State<AppState>, mut req: Request, next: Next)
     let rule = api_rule(&method, &path);
 
     let mut account = None;
-    if (matches!(rule.key, Key::Who) || may_make_name(&method, &path)) && auth::cookie_token(req.headers()).is_some() {
+    if matches!(rule.key, Key::Who) && auth::cookie_token(req.headers()).is_some() {
         match auth::whoami(&s.db, req.headers()).await {
             Ok(me) => {
                 account = me.as_ref().map(|a| a.id);
@@ -206,29 +172,12 @@ pub(crate) async fn api(State(s): State<AppState>, mut req: Request, next: Next)
             Err(e) => log::warn!("rate limit: whoami: {e}. counting by address"),
         }
     }
-    let who = match account {
+    let subject = match account {
         Some(id) => format!("acct:{id}"),
         None => format!("ip:{ip}"),
     };
-    let subject = match rule.key {
-        Key::Who => who.clone(),
-        Key::Ip => format!("ip:{ip}"),
-    };
     if let Some(over) = check(&s.redis, rule, &subject).await {
         return over;
-    }
-
-    if may_make_name(&method, &path) {
-        let name = path_name(req.uri().path());
-        let key = format!("rl:route:{}:{who}", NEW_NAMES.tier);
-        match note_name(&s.redis, &key, &name, NEW_NAMES.max, NEW_NAMES.window_secs).await {
-            Ok(Ok(())) => {}
-            Ok(Err(ttl)) => {
-                let ttl = if ttl > 0 { ttl } else { NEW_NAMES.window_secs };
-                return too_many(ttl, &format!("too many new names from here. try again in {}m", (ttl + 59) / 60));
-            }
-            Err(e) => log::warn!("rate limit new names: redis: {e}. letting it through"),
-        }
     }
     next.run(req).await
 }
@@ -324,13 +273,10 @@ mod tests {
         let post = Method::POST;
         let del = Method::DELETE;
         assert_eq!(api_rule(&get, "/api/health"), HEALTH);
-        assert_eq!(api_rule(&get, "/api/stats"), READ);
-        assert_eq!(api_rule(&get, "/api/stats/streams/{id}"), READ);
         assert_eq!(api_rule(&post, "/api/login"), AUTH);
         assert_eq!(api_rule(&get, "/api/me"), READ);
         assert_eq!(api_rule(&get, "/api/oauth/{provider}/start"), OAUTH);
         assert_eq!(api_rule(&get, "/api/oauth/{provider}/callback"), OAUTH);
-        assert_eq!(api_rule(&get, "/api/auth/{platform}/callback"), OAUTH);
         assert_eq!(api_rule(&post, "/api/oauth/{provider}/unlink"), OAUTH);
         assert_eq!(api_rule(&post, "/api/oauth/signup"), OAUTH);
         assert_eq!(api_rule(&get, "/api/oauth/signup"), READ);
@@ -444,16 +390,6 @@ mod tests {
     }
 
     #[test]
-    fn names_a_write_can_make() {
-        assert!(may_make_name(&Method::PUT, "/api/users/{name}"));
-        assert!(may_make_name(&Method::PUT, "/api/users/{name}/presence"));
-        assert!(may_make_name(&Method::PUT, "/api/users/{name}/avatar"));
-        assert!(!may_make_name(&Method::POST, "/api/users/{name}/follow"));
-        assert!(!may_make_name(&Method::GET, "/api/users/{name}"));
-        assert!(!may_make_name(&Method::POST, "/api/dm/{name}"));
-    }
-
-    #[test]
     fn the_other_processes() {
         assert_eq!(chat_rule(&Method::GET, "/chat/{name}"), CHAT_SOCKET);
         assert_eq!(chat_rule(&Method::GET, "/chat/{name}/before").tier, "history");
@@ -461,12 +397,6 @@ mod tests {
         assert_eq!(events_rule(&Method::GET, "/events"), EVENTS_SOCKET);
         assert_eq!(chat_rule(&Method::GET, "/rt"), RT_SOCKET);
         assert_eq!(chat_rule(&Method::POST, "/rt/ticket"), RT_TICKET);
-    }
-
-    #[test]
-    fn the_path_name() {
-        assert_eq!(path_name("/api/users/Billy/follow"), "billy");
-        assert_eq!(path_name("/api/users/a_b"), "a_b");
     }
 
     #[test]

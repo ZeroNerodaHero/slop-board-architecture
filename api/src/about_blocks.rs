@@ -19,7 +19,7 @@ use crate::chat::clean_text;
 use crate::s3;
 use crate::{ApiError, ApiResult, AppState, Name};
 
-pub(crate) const KINDS: [&str; 12] = ["heading", "text", "panel", "image", "gallery", "buttons", "socials", "clip", "sound", "stats", "quote", "divider"];
+pub(crate) const KINDS: [&str; 11] = ["heading", "text", "panel", "image", "gallery", "buttons", "socials", "clip", "sound", "quote", "divider"];
 const PHONES: [&str; 3] = ["full", "half", "hide"];
 const FILLS: [&str; 4] = ["none", "card", "accent", "image"];
 const FONTS: [&str; 4] = ["geist", "mono", "serif", "display"];
@@ -51,7 +51,7 @@ const PRESETS: usize = 3;
 const CARD_X: i32 = 1600;
 const SLOT: i32 = 100;
 const MEDIA_AT: i32 = 50;
-const CARD_TITLES: [&str; 7] = ["what i stream", "when i'm on", "my setup", "rules", "links", "faq", "more"];
+const CARD_TITLES: [&str; 7] = ["about me", "hello", "my setup", "rules", "links", "faq", "more"];
 
 type Files = HashMap<i64, (String, String)>;
 type Slots = Vec<Option<Doc>>;
@@ -97,7 +97,6 @@ pub(crate) struct Block {
     pub(crate) bg: i64,
     pub(crate) label: String,
     pub(crate) link: String,
-    pub(crate) socials: bool,
     pub(crate) items: Vec<Item>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(crate) video: bool,
@@ -200,7 +199,7 @@ fn wants(kind: &str) -> Wants {
 fn default_span(kind: &str) -> i64 {
     match kind {
         "heading" | "gallery" | "divider" => 12,
-        "buttons" | "socials" | "sound" | "stats" => 4,
+        "buttons" | "socials" | "sound" => 4,
         _ => 6,
     }
 }
@@ -208,7 +207,7 @@ fn default_span(kind: &str) -> i64 {
 pub(crate) fn default_rows(kind: &str) -> i64 {
     match kind {
         "panel" | "image" | "gallery" | "clip" => 3,
-        "socials" | "sound" | "stats" | "divider" => 1,
+        "socials" | "sound" | "divider" => 1,
         _ => 2,
     }
 }
@@ -258,10 +257,6 @@ pub(crate) fn flow(blocks: &[Block]) -> Vec<Block> {
         tallest = tallest.max(h);
     }
     out
-}
-
-fn legacy_shape(blocks: &[Block]) -> bool {
-    !blocks.is_empty() && blocks.iter().all(|b| b.col == 0 && b.row == 0 && b.w == 0 && b.h == 0)
 }
 
 fn laid(doc: &Doc) -> Vec<Block> {
@@ -481,9 +476,6 @@ fn clean(b: &Block, have: &Files, strict: bool) -> Result<Block, ApiError> {
     if out.fill == "image" {
         out.bg = file(b.bg, "image", have, strict)?;
     }
-    if kind == "stats" {
-        out.socials = b.socials;
-    }
     if w.items {
         if strict && b.items.len() > ITEMS_MAX {
             return Err(bad(format!("{ITEMS_MAX} items in a block at most")));
@@ -605,11 +597,6 @@ fn short_link(href: &str) -> String {
     format!("{host}{path}").chars().take(LABEL_MAX).collect()
 }
 
-fn span_of(w: i32, fallback: i32) -> i64 {
-    let w = if w > 0 { w } else { fallback };
-    ((i64::from(w) * 12 + 400) / 800).clamp(SPAN_MIN, SPAN_MAX)
-}
-
 fn media_block(b: &StoredBlock, span: i64) -> Block {
     let kind = match b.kind.as_str() {
         "image" => "image",
@@ -622,12 +609,11 @@ fn media_block(b: &StoredBlock, span: i64) -> Block {
 pub(crate) fn upgrade(v1: &StoredPage, texts: &HashMap<i64, String>) -> Vec<Block> {
     let mut words: Vec<Vec<(i32, &StoredBlock)>> = (0..CARD_TITLES.len()).map(|_| Vec::new()).collect();
     let mut media: Vec<Vec<(i32, &StoredBlock)>> = (0..CARD_TITLES.len()).map(|_| Vec::new()).collect();
-    let mut legacy: Vec<&StoredBlock> = Vec::new();
     for b in &v1.blocks {
         match card_of(b) {
             Some((slot, part)) if b.kind == "text" => words[slot].push((part, b)),
             Some((slot, part)) => media[slot].push((part, b)),
-            None => legacy.push(b),
+            None => {}
         }
     }
     let mut out = Vec::new();
@@ -685,21 +671,6 @@ pub(crate) fn upgrade(v1: &StoredPage, texts: &HashMap<i64, String>) -> Vec<Bloc
             }
         }
     }
-    legacy.sort_by_key(|b| (b.y, b.x, b.z));
-    for b in legacy {
-        match b.kind.as_str() {
-            "text" => {
-                let md = texts.get(&b.id).map(|h| html_to_md(h)).unwrap_or_default();
-                if !md.is_empty() {
-                    out.push(Block { kind: "text".to_owned(), span: span_of(b.w, 280), md, align: b.look.align.clone(), ..Block::default() });
-                }
-            }
-            "image" if b.id > 0 => out.push(media_block(b, span_of(b.w, 300))),
-            "video" if b.id > 0 => out.push(media_block(b, span_of(b.w, 320))),
-            "sound" if b.id > 0 => out.push(media_block(b, span_of(b.w, 280))),
-            _ => {}
-        }
-    }
     for (i, b) in out.iter_mut().enumerate() {
         b.id = format!("u{i}");
     }
@@ -710,7 +681,7 @@ struct Loaded {
     row: Option<uuid::Uuid>,
     v1: StoredPage,
     draft: Option<Doc>,
-    live: Option<Doc>,
+    published: Option<Doc>,
     have: Files,
     socials: Value,
     joined: Option<DateTime<Utc>>,
@@ -734,15 +705,15 @@ async fn load(conn: &mut PgConnection, name: &str) -> Result<Loaded, ApiError> {
     .fetch_optional(&mut *conn)
     .await?;
     let have = files_for(conn, name).await?;
-    let Some((row, v1, draft, live, socials, joined, avatar)) = row else {
-        return Ok(Loaded { row: None, v1: StoredPage::default(), draft: None, live: None, have, socials: Value::Null, joined: None, avatar: None });
+    let Some((row, v1, draft, published, socials, joined, avatar)) = row else {
+        return Ok(Loaded { row: None, v1: StoredPage::default(), draft: None, published: None, have, socials: Value::Null, joined: None, avatar: None });
     };
     let doc = |v: Option<Value>| v.and_then(|v| serde_json::from_value::<Doc>(v).ok());
     Ok(Loaded {
         row: Some(row),
         v1: serde_json::from_value(v1).unwrap_or_default(),
         draft: doc(draft),
-        live: doc(live),
+        published: doc(published),
         have,
         socials,
         joined,
@@ -769,15 +740,15 @@ async fn upgraded(s: &AppState, l: &Loaded) -> Page {
 }
 
 async fn pages(s: &AppState, l: &Loaded) -> (Page, Page) {
-    let live = match &l.live {
+    let published = match &l.published {
         Some(doc) => read_doc(doc, &l.have),
         None => upgraded(s, l).await,
     };
     let draft = match &l.draft {
         Some(doc) => read_doc(doc, &l.have),
-        None => live.clone(),
+        None => published.clone(),
     };
-    (draft, live)
+    (draft, published)
 }
 
 fn shown(blocks: &[Block]) -> Vec<Shown<'_>> {
@@ -808,7 +779,6 @@ pub(crate) struct Published {
     row: Option<uuid::Uuid>,
     have: Files,
     pub(crate) socials: Vec<String>,
-    pub(crate) joined: Option<DateTime<Utc>>,
 }
 
 impl Published {
@@ -824,11 +794,11 @@ pub(crate) async fn published(s: &AppState, name: &str) -> Result<Published, Api
     let mut conn = s.db.acquire().await?;
     let l = load(&mut conn, name).await?;
     drop(conn);
-    let (_, live) = pages(s, &l).await;
+    let (_, page) = pages(s, &l).await;
     let socials = serde_json::from_value::<crate::profile::Socials>(l.socials.clone()).unwrap_or_default();
     let kinds: Vec<String> = socials.links.iter().filter_map(|k| serde_json::to_value(k.kind).ok().and_then(|v| v.as_str().map(str::to_owned))).collect();
-    let blocks = live.blocks.into_iter().filter(|b| !blank(b, kinds.len())).collect();
-    Ok(Published { cols: live.cols, blocks, row: l.row, have: l.have, socials: kinds, joined: l.joined })
+    let blocks = page.blocks.into_iter().filter(|b| !blank(b, kinds.len())).collect();
+    Ok(Published { cols: page.cols, blocks, row: l.row, have: l.have, socials: kinds })
 }
 
 pub(crate) async fn file_bytes(s: &AppState, p: &Published, id: i64) -> Option<Vec<u8>> {
@@ -844,7 +814,7 @@ pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route(
             "/api/users/{name}/about-blocks",
-            get(get_live).layer(axum::middleware::map_response(crate::media::public_cache(crate::media::ABOUT_PAGE_CACHE))).put(put_draft).layer(DefaultBodyLimit::max(MAX_DOC)),
+            get(get_published).layer(axum::middleware::map_response(crate::media::public_cache(crate::media::ABOUT_PAGE_CACHE))).put(put_draft).layer(DefaultBodyLimit::max(MAX_DOC)),
         )
         .route("/api/users/{name}/about-blocks/draft", get(get_draft))
         .route("/api/users/{name}/about-blocks/publish", post(publish))
@@ -852,18 +822,18 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/api/users/{name}/about-blocks/presets/{slot}", put(put_preset).delete(delete_preset).layer(DefaultBodyLimit::max(MAX_DOC)))
 }
 
-async fn get_live(State(s): State<AppState>, Name(name): Name) -> ApiResult {
+async fn get_published(State(s): State<AppState>, Name(name): Name) -> ApiResult {
     let mut conn = s.db.acquire().await?;
     let l = load(&mut conn, &name).await?;
     drop(conn);
-    let (_, live) = pages(&s, &l).await;
-    Ok(Json(answer(&s, &name, &l, &live).await?))
+    let (_, published) = pages(&s, &l).await;
+    Ok(Json(answer(&s, &name, &l, &published).await?))
 }
 
 async fn draft_answer(s: &AppState, name: &str, l: &Loaded) -> ApiResult {
-    let (draft, live) = pages(s, l).await;
+    let (draft, published) = pages(s, l).await;
     let mut out = answer(s, name, l, &draft).await?;
-    out["changed"] = json!(draft != live);
+    out["changed"] = json!(draft != published);
     Ok(Json(out))
 }
 
@@ -895,8 +865,7 @@ fn draft_doc(body: DraftBody, have: &Files) -> Result<Doc, ApiError> {
     if !good_pcols(pcols) {
         return Err(bad("bad phone grid size"));
     }
-    let given = if legacy_shape(&body.blocks) { flow(&body.blocks) } else { body.blocks };
-    let blocks = clean_all(&given, have, cols)?;
+    let blocks = clean_all(&body.blocks, have, cols)?;
     Ok(Doc { v: DOC_V, cols, pcols: stored_pcols(pcols), blocks })
 }
 
@@ -1074,8 +1043,8 @@ pub(crate) async fn kept_by_blocks(conn: &mut PgConnection, name: &str) -> Resul
     let row: Option<(Option<Value>, Option<Value>, Option<Value>)> =
         sqlx::query_as("SELECT about_draft, about_live, about_presets FROM streamers WHERE name = $1").bind(name).fetch_optional(&mut *conn).await?;
     let mut kept = HashSet::new();
-    let Some((draft, live, presets)) = row else { return Ok(kept) };
-    for doc in [draft, live].into_iter().flatten() {
+    let Some((draft, published, presets)) = row else { return Ok(kept) };
+    for doc in [draft, published].into_iter().flatten() {
         if let Ok(doc) = serde_json::from_value::<Doc>(doc) {
             kept.extend(files_of(&doc.blocks));
         }
@@ -1138,7 +1107,7 @@ mod tests {
     }
 
     fn published(blocks: Vec<Block>) -> Published {
-        Published { cols: 16, blocks, row: None, have: Files::new(), socials: Vec::new(), joined: None }
+        Published { cols: 16, blocks, row: None, have: Files::new(), socials: Vec::new() }
     }
 
     #[test]
@@ -1158,7 +1127,6 @@ mod tests {
         assert!(blank(&block("image"), 0));
         assert!(blank(&block("socials"), 0));
         assert!(!blank(&block("socials"), 2));
-        assert!(!blank(&block("stats"), 0));
         let mut words = block("text");
         words.md = "hi".into();
         assert!(!blank(&words, 0));
@@ -1282,8 +1250,8 @@ mod tests {
             assert_eq!(doc.pcols, kept, "{n}");
             let page = read_doc(&doc, &have);
             assert_eq!(page.pcols, n);
-            let live: Doc = serde_json::from_value(serde_json::to_value(doc_of(page.clone())).unwrap()).unwrap();
-            assert_eq!(read_doc(&live, &have), page);
+            let published: Doc = serde_json::from_value(serde_json::to_value(doc_of(page.clone())).unwrap()).unwrap();
+            assert_eq!(read_doc(&published, &have), page);
         }
         let body: DraftBody = serde_json::from_value(json!({ "cols": 16, "blocks": [] })).unwrap();
         assert_eq!(draft_doc(body, &have).unwrap().pcols, None);
@@ -1299,8 +1267,8 @@ mod tests {
     fn publishing_keeps_the_columns() {
         let have = files();
         let draft = Doc { v: DOC_V, cols: 32, pcols: None, blocks: vec![at("text", "a", 30, 1, 3, 2)] };
-        let live = doc_of(read_doc(&draft, &have));
-        let stored: Doc = serde_json::from_value(serde_json::to_value(&live).unwrap()).unwrap();
+        let published = doc_of(read_doc(&draft, &have));
+        let stored: Doc = serde_json::from_value(serde_json::to_value(&published).unwrap()).unwrap();
         assert_eq!(stored.cols, 32);
         assert_eq!(read_doc(&stored, &have), read_doc(&draft, &have));
     }
@@ -1335,7 +1303,7 @@ mod tests {
 
     #[test]
     fn old_rows_stack_by_their_tallest_block() {
-        let out = flow(&spans(&[("image", 6), ("socials", 4), ("heading", 12), ("stats", 4), ("stats", 4), ("stats", 4), ("text", 8)]));
+        let out = flow(&spans(&[("image", 6), ("socials", 4), ("heading", 12), ("sound", 4), ("sound", 4), ("sound", 4), ("text", 8)]));
         assert_eq!(rects(&out), vec![(1, 1, 5, 3), (6, 1, 3, 1), (1, 4, 10, 2), (1, 6, 3, 1), (4, 6, 4, 1), (8, 6, 3, 1), (1, 7, 7, 2)]);
         let mut long = spans(&[("text", 6)]);
         long[0].md = "word ".repeat(60);
@@ -1346,7 +1314,7 @@ mod tests {
     #[test]
     fn a_saved_page_must_sit_on_the_grid_without_overlaps() {
         let have = files();
-        let ok = clean_all(&[at("text", "a", 1, 1, 9, 2), at("stats", "b", 10, 1, 1, 1), at("image", "c", 3, 99, 8, 2)], &have, LEGACY_COLS).unwrap();
+        let ok = clean_all(&[at("text", "a", 1, 1, 9, 2), at("divider", "b", 10, 1, 1, 1), at("image", "c", 3, 99, 8, 2)], &have, LEGACY_COLS).unwrap();
         assert_eq!(rects(&ok), vec![(1, 1, 9, 2), (10, 1, 1, 1), (3, 99, 8, 2)]);
         for b in [
             at("text", "x", 0, 1, 2, 2),
@@ -1382,9 +1350,6 @@ mod tests {
         assert_eq!(rects(&normalize(&laid(&doc), &have, LEGACY_COLS)), vec![(1, 1, 5, 1), (6, 1, 5, 1)]);
         let doc = Doc { v: DOC_V, cols: 0, pcols: None, blocks: vec![at("divider", "a", 4, 7, 2, 1)] };
         assert_eq!(rects(&normalize(&laid(&doc), &have, LEGACY_COLS)), vec![(4, 7, 2, 1)]);
-        assert!(legacy_shape(&spans(&[("text", 6)])));
-        assert!(!legacy_shape(&[at("text", "a", 1, 1, 2, 2)]));
-        assert!(!legacy_shape(&[]));
     }
 
     #[test]
@@ -1611,9 +1576,6 @@ mod tests {
                 stored("text", 10, 1600, 0, 1, 0),
                 stored("text", 11, 1600, 1, 1, 0),
                 stored("text", 20, 1600, 200, 0, 0),
-                stored("text", 40, 24, 500, 1, 520),
-                stored("sound", 8, 40, 100, 1, 0),
-                stored("box", 50, 0, 0, 1, 0),
             ],
         };
         let mut texts = HashMap::new();
@@ -1621,22 +1583,19 @@ mod tests {
         texts.insert(11, "<p> and more</p>".to_owned());
         texts.insert(20, "<h3>off</h3><p>hidden</p>".to_owned());
         texts.insert(30, "<h3>rules</h3><p>1. be nice\n2. no spoilers</p>".to_owned());
-        texts.insert(40, "<p>old <b>canvas</b> words</p>".to_owned());
         let out = upgrade(&page, &texts);
         let kinds: Vec<&str> = out.iter().map(|b| b.kind.as_str()).collect();
-        assert_eq!(kinds, vec!["panel", "panel", "sound", "text"]);
+        assert_eq!(kinds, vec!["panel", "panel"]);
         assert_eq!(out[0].title, "what i play");
         assert_eq!(out[0].md, "horror \\*games\\* & chat and more");
         assert_eq!((out[0].label.as_str(), out[0].link.as_str()), ("kit.co/wolf", "https://www.kit.co/wolf"));
         assert_eq!((out[1].title.as_str(), out[1].file), ("rules", 7));
-        assert_eq!(rects(&out), vec![(1, 1, 5, 3), (6, 1, 5, 3), (1, 4, 3, 1), (4, 4, 7, 2)]);
+        assert_eq!(rects(&out), vec![(1, 1, 5, 3), (6, 1, 5, 3)]);
         assert_eq!(render(&out[1].md), "<ol><li>be nice</li><li>no spoilers</li></ol>");
-        assert_eq!(out[2].file, 8);
-        assert_eq!(out[3].md.as_str(), "old **canvas** words");
         let ids: Vec<&str> = out.iter().map(|b| b.id.as_str()).collect();
-        assert_eq!(ids, vec!["u0", "u1", "u2", "u3"]);
+        assert_eq!(ids, vec!["u0", "u1"]);
         let kept = normalize(&out, &files(), LEGACY_COLS);
-        assert_eq!(kept.len(), 4);
+        assert_eq!(kept.len(), 2);
         assert_eq!(kept[0].fill, "card");
     }
 

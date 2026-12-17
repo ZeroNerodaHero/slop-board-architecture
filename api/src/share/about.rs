@@ -39,8 +39,6 @@ pub(crate) struct PageArt {
     pub(crate) files: HashMap<i64, Vec<u8>>,
     pub(crate) icon: Option<Vec<u8>>,
     pub(crate) name: String,
-    pub(crate) followers: i64,
-    pub(crate) joined: String,
     pub(crate) socials: Vec<String>,
 }
 
@@ -530,7 +528,6 @@ fn draw(b: &Block, r: Rect, id: &str, art: &PageArt) -> String {
             let t = ellipsize(font(), b.title.trim(), BODY, (a.w - 52.0).max(0.0));
             svg.push_str(&format!("<text x=\"{}\" y=\"{}\" font-family=\"Geist\" font-weight=\"700\" font-size=\"{BODY}\" {}>{}</text>", a.x + 52.0, baseline(font(), cy, BODY), ink(b, lit, TEXT1), attr(&t)));
         }
-        "stats" => svg.push_str(&stats(b, a, art, lit)),
         "divider" => {
             let y = r.y + 12.0;
             let line = hex(&b.edge).map_or_else(|| STROKE.to_owned(), |(c, _)| css(c));
@@ -546,36 +543,6 @@ fn draw(b: &Block, r: Rect, id: &str, art: &PageArt) -> String {
             }
         }
         _ => {}
-    }
-    svg
-}
-
-fn compact(n: i64) -> String {
-    match n {
-        n if n < 1000 => n.to_string(),
-        n if n < 10_000 => format!("{}K", (n / 100) as f64 / 10.0),
-        n if n < 1_000_000 => format!("{}K", n / 1000),
-        n => format!("{}M", (n / 100_000) as f64 / 10.0),
-    }
-}
-
-fn stats(b: &Block, a: Rect, art: &PageArt, lit: bool) -> String {
-    let mut figures = vec![(compact(art.followers), "followers")];
-    if !art.joined.is_empty() {
-        figures.push((art.joined.clone(), "joined"));
-    }
-    let n = figures.len() as f32;
-    let f = (a.h / (n * (1.334 + 5.0 / 12.0 * 1.6 + 1.0 / 3.0))).min(a.w / 4.5).clamp(12.0, 56.0);
-    let item = f * 1.334 + f * 5.0 / 12.0 * 1.6;
-    let total = n * item + (n - 1.0) * f / 3.0;
-    let mut y = a.y + ((a.h - total) / 2.0).max(0.0);
-    let p = pen(a, &b.align);
-    let mut svg = String::new();
-    for (value, word) in figures {
-        svg.push_str(&text_line(&p, baseline(font(), y + f * 1.334 / 2.0, f), &value, f, Weight::Bold, &ink(b, lit, TEXT1)));
-        let small = f * 5.0 / 12.0;
-        svg.push_str(&text_line(&p, baseline(semibold(), y + f * 1.334 + small * 0.8, small), &word.to_uppercase(), small, Weight::Semi, &ink(b, lit, TEXT3)));
-        y += item + f / 3.0;
     }
     svg
 }

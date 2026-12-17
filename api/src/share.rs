@@ -62,7 +62,6 @@ const CARD_META_OPACITY: f32 = 0.75;
 const PERSON_PATH: &str = "M4 22C4 17.5817 7.58172 14 12 14C16.4183 14 20 17.5817 20 22H18C18 18.6863 15.3137 16 12 16C8.68629 16 6 18.6863 6 22H4ZM12 13C8.685 13 6 10.315 6 7C6 3.685 8.685 1 12 1C15.315 1 18 3.685 18 7C18 10.315 15.315 13 12 13ZM12 11C14.21 11 16 9.21 16 7C16 4.79 14.21 3 12 3C9.79 3 8 4.79 8 7C8 9.21 9.79 11 12 11Z";
 const ABOUT_RENDER: &str = "1";
 const PAGE_RENDER: &str = "1";
-const MONTHS: [&str; 12] = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
 const ABOUT_FILL: [u8; 3] = [0x0f, 0x11, 0x15];
 const ABOUT_PFP: f32 = 280.0;
 const ABOUT_PFP_BORDER: f32 = 6.0;
@@ -355,11 +354,6 @@ fn about_version(p: &Profile) -> String {
 
 fn page_version(p: &Profile, layout: &str) -> String {
     fingerprint(&["about-page", PAGE_RENDER, &p.name, &format!("{:?}", p.avatar), layout])
-}
-
-fn joined_word(joined: Option<chrono::DateTime<chrono::Utc>>) -> String {
-    use chrono::Datelike;
-    joined.map_or_else(String::new, |d| format!("{} '{:02}", MONTHS[d.month0() as usize], d.year().rem_euclid(100)))
 }
 
 pub(crate) fn about_head(origin: &str, p: &Profile, layout: Option<&str>) -> Head {
@@ -948,10 +942,8 @@ async fn about_image(State(s): State<AppState>, Path(file): Path<String>) -> Res
                 files.insert(id, bytes);
             }
         }
-        let counted = page.blocks.iter().any(|b| b.kind == "stats" && about::seen(b, page.cols));
-        let followers = if counted { crate::follows::stats(&s.db, &name, None).await.map(|f| f.followers).unwrap_or(0) } else { 0 };
         let icon = if p.avatar.is_some() { profile::avatar_bytes(&s, &name).await } else { None };
-        let art = about::PageArt { cols: page.cols, joined: joined_word(page.joined), socials: page.socials, blocks: page.blocks, files, icon, name, followers };
+        let art = about::PageArt { cols: page.cols, socials: page.socials, blocks: page.blocks, files, icon, name };
         return draw(key, move || rasterize(&about::page_svg(&art))).await;
     }
     let key = format!("about:{name}:{}", about_version(&p));
@@ -1107,7 +1099,7 @@ mod tests {
         assert_eq!(group_slug_in("/groups/T4T-7236/general"), Some(("t4t-7236".into(), "general".into())));
         assert_eq!(group_slug_in("groups/bot"), Some(("bot".into(), String::new())));
         assert_eq!(group_slug_in("groups/%3Cx%3E"), None);
-        assert_eq!(group_slug_in("watch/bob"), None);
+        assert_eq!(group_slug_in("about-me/bob"), None);
         assert_eq!(group_slug_in("groups"), None);
         assert_eq!(moved_url("https://nodentity.xyz", "gay-7236", "", None), "https://nodentity.xyz/groups/gay-7236");
         assert_eq!(moved_url("https://nodentity.xyz", "gay-7236", "general/", Some("manage")), "https://nodentity.xyz/groups/gay-7236/general?manage");
@@ -1122,8 +1114,6 @@ mod tests {
         assert_eq!(route_of("groups/%3Cx%3E"), Route::Site);
         assert_eq!(route_of("groups/"), Route::Site);
         assert_eq!(route_of(""), Route::Site);
-        assert_eq!(route_of("live"), Route::Site);
-        assert_eq!(route_of("watch/bob"), Route::Site);
         assert_eq!(route_of("profile/Bob"), Route::About("bob".into()));
         assert_eq!(route_of("about-me/Bob"), Route::About("bob".into()));
         assert_eq!(route_of("/about-me/bob/"), Route::About("bob".into()));
@@ -1184,7 +1174,7 @@ mod tests {
     }
 
     fn page_art(blocks: Vec<crate::about_blocks::Block>, files: HashMap<i64, Vec<u8>>, icon: Option<Vec<u8>>) -> about::PageArt {
-        about::PageArt { cols: 16, blocks, files, icon, name: "bob".into(), followers: 1234, joined: "DEC '26".into(), socials: vec!["twitch".into()] }
+        about::PageArt { cols: 16, blocks, files, icon, name: "bob".into(), socials: vec!["twitch".into()] }
     }
 
     #[test]
@@ -1237,12 +1227,10 @@ mod tests {
         card.md = "### hi\na few words about you.".into();
         let mut links = block("buttons", 9, 5, 4, 2);
         links.items = vec![crate::about_blocks::Item { label: "twitch".into(), ..Default::default() }];
-        let stats = block("stats", 13, 5, 4, 3);
         let files = HashMap::from([(1, solid_png([200, 40, 40], 64))]);
-        let art = page_art(vec![pic, card, links, stats], files, Some(solid_png([40, 200, 40], 64)));
+        let art = page_art(vec![pic, card, links], files, Some(solid_png([40, 200, 40], 64)));
         let svg = about::page_svg(&art);
         assert!(svg.contains(">hi</text>") && svg.contains(">a few words about you.</text>") && svg.contains(">twitch</text>"));
-        assert!(svg.contains(">1.2K</text>") && svg.contains(">FOLLOWERS</text>") && svg.contains(">DEC &#39;26</text>") || svg.contains(">DEC '26</text>"));
         assert!(!svg.contains(DOMAIN));
         assert!(svg.contains("font-size=\"44\"") && svg.contains(">bob</text>"));
         let png = rasterize(&svg).unwrap();

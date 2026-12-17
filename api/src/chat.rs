@@ -67,8 +67,8 @@ impl ChatState {
         self.admins.contains(&id)
     }
 
-    pub(crate) fn channel_count(&self, room: &str) -> usize {
-        self.rooms.count(room)
+    pub(crate) fn channel_count(&self, channel: &str) -> usize {
+        self.rooms.count(channel)
     }
 }
 
@@ -132,12 +132,12 @@ pub(crate) struct Joined {
 }
 
 impl Room {
-    fn viewers(&self) -> usize {
+    fn local(&self) -> usize {
         self.subs.values().filter(|sub| !sub.peek).count()
     }
 
     fn count(&self) -> usize {
-        self.others + self.viewers()
+        self.others + self.local()
     }
 
     fn from_ip(&self, ip: &str) -> usize {
@@ -164,8 +164,8 @@ impl Rooms {
     }
 
     #[cfg(test)]
-    pub(crate) fn viewers(&self, name: &str) -> usize {
-        locked(&self.0.rooms).get(name).map_or(0, Room::viewers)
+    pub(crate) fn local(&self, name: &str) -> usize {
+        locked(&self.0.rooms).get(name).map_or(0, Room::local)
     }
 
     pub(crate) fn count(&self, name: &str) -> usize {
@@ -257,8 +257,8 @@ impl Rooms {
             names.extend(locked(&self.0.rooms).keys().filter(|name| !names.contains(name)).cloned().collect::<Vec<_>>());
         }
         for name in names {
-            let (viewers, force) = locked(&self.0.rooms).get(&name).map_or((0, false), |room| (room.viewers(), !room.heard));
-            if let Err(e) = crate::channel_count::publish(redis, &name, &react_key(&name), &self.0.me, viewers, force, (KEEP_REACTS, ROOM_TTL_SECS)).await {
+            let (count, force) = locked(&self.0.rooms).get(&name).map_or((0, false), |room| (room.local(), !room.heard));
+            if let Err(e) = crate::channel_count::publish(redis, &name, &react_key(&name), &self.0.me, count, force, (KEEP_REACTS, ROOM_TTL_SECS)).await {
                 log::warn!("{name}: cannot share the viewer count: {e}");
                 locked(&self.0.dirty).insert(name);
             }
@@ -2422,7 +2422,7 @@ mod tests {
         assert_eq!(counts(&mut watching), vec![1]);
         rooms.heard("cats", "me=1,other-1=4,other-2=2");
         assert_eq!(rooms.count("cats"), 7);
-        assert_eq!(rooms.viewers("cats"), 1, "viewers stays this instance's own");
+        assert_eq!(rooms.local("cats"), 1, "local stays this instance's own");
         assert_eq!(counts(&mut watching), vec![7]);
         rooms.heard("cats", "me=9,other-1=4,other-2=2");
         assert!(counts(&mut watching).is_empty(), "this instance's own entry in the list changes nothing");
@@ -2567,15 +2567,15 @@ mod tests {
         let a = rooms.enter("cats", "1.1.1.1", |_| opened += 1).unwrap();
         let b = rooms.enter("cats", "2.2.2.2", |_| opened += 1).unwrap();
         assert_eq!(opened, 1, "one reader per room");
-        assert_eq!(rooms.viewers("cats"), 2);
+        assert_eq!(rooms.local("cats"), 2);
         let Joined { rx: mut watching, lease: kept } = a;
         assert_eq!(counts(&mut watching), vec![1, 2]);
         drop(b);
-        assert_eq!(rooms.viewers("cats"), 1);
+        assert_eq!(rooms.local("cats"), 1);
         assert_eq!(counts(&mut watching), vec![1]);
         drop(kept);
         assert!(rooms.is_empty());
-        assert_eq!(rooms.viewers("cats"), 0);
+        assert_eq!(rooms.local("cats"), 0);
     }
 
     #[test]
@@ -2590,7 +2590,7 @@ mod tests {
         assert!(rooms.is_empty());
         let other = rooms.enter("cats", "1.1.1.1", |_| {}).unwrap();
         drop(lease);
-        assert_eq!(rooms.viewers("cats"), 1, "a second release of one id takes nothing from somebody else");
+        assert_eq!(rooms.local("cats"), 1, "a second release of one id takes nothing from somebody else");
         drop(other);
         assert!(rooms.is_empty());
     }
@@ -2616,7 +2616,7 @@ mod tests {
             std::future::pending::<()>().await;
         });
         (&mut told).await.unwrap();
-        assert_eq!(rooms.viewers("cats"), 1);
+        assert_eq!(rooms.local("cats"), 1);
         killed.abort();
         assert!(killed.await.unwrap_err().is_cancelled());
         assert!(rooms.is_empty(), "an aborted task gives the room back");
@@ -2631,7 +2631,7 @@ mod tests {
             let ip = format!("1.1.1.{}", n % 7);
             let a = rooms.enter("cats", &ip, |_| opened += 1).unwrap();
             let b = rooms.enter("dogs", &ip, |_| opened += 1).unwrap();
-            assert_eq!(rooms.viewers("cats"), 2);
+            assert_eq!(rooms.local("cats"), 2);
             if n % 2 == 0 {
                 drop(a);
                 drop(b);
@@ -2641,8 +2641,8 @@ mod tests {
             }
         }
         assert_eq!(opened, 1000, "dogs is opened and closed each time, cats never again");
-        assert_eq!(rooms.viewers("cats"), 1);
-        assert_eq!(rooms.viewers("dogs"), 0);
+        assert_eq!(rooms.local("cats"), 1);
+        assert_eq!(rooms.local("dogs"), 0);
         let Joined { rx: mut watching, lease } = stays;
         let seen = counts(&mut watching);
         assert!(seen.iter().all(|n| *n == 1 || *n == 2), "every count is the size of the set at the time");
@@ -2658,7 +2658,7 @@ mod tests {
         assert!(rooms.enter("dogs", "1.1.1.1", |_| {}).is_some_and(|j| j.lease.id > 0));
         let other = rooms.enter("cats", "2.2.2.2", |_| {}).unwrap();
         drop(held);
-        assert_eq!(rooms.viewers("cats"), 1);
+        assert_eq!(rooms.local("cats"), 1);
         assert!(rooms.enter("cats", "1.1.1.1", |_| {}).is_some());
         drop(other);
         assert!(rooms.is_empty());

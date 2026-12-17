@@ -1140,7 +1140,7 @@ pub(crate) fn load_balancing() -> Value {
     json!({ "selection_policy": { "policy": "least_conn" }, "try_duration": 2_000_000_000u64, "try_interval": 250_000_000u64 })
 }
 
-pub(crate) fn transport(current: Option<&Value>) -> Value {
+fn transport(current: Option<&Value>) -> Value {
     let mut t = current.filter(|t| t.is_object()).cloned().unwrap_or_else(|| json!({ "protocol": "http" }));
     t["dial_timeout"] = json!(DIAL_TIMEOUT_NS);
     t
@@ -2001,7 +2001,7 @@ mod tests {
     #[test]
     fn an_api_without_published_pages_is_not_ready() {
         assert!(read_probe(200, r#"{"ok":true,"pages":true,"build":"a3f8c53"}"#).ok);
-        assert!(!read_probe(200, r#"{"ok":true,"pages":false,"build":"c1223e4"}"#).ok, "the node answered /watch with 503 pages not published yet");
+        assert!(!read_probe(200, r#"{"ok":true,"pages":false,"build":"c1223e4"}"#).ok, "pages not published yet");
         assert!(!read_probe(200, r#"{"ok":false,"pages":true}"#).ok);
         assert!(!read_probe(503, "").ok);
         assert!(read_probe(200, "ok").ok, "plain text health from an older image still counts");

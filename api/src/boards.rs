@@ -198,10 +198,6 @@ async fn gate_out(s: &AppState, _headers: &HeaderMap, ip: &str, token: Option<&s
     crate::turnstile::verify(s, token, ip).await.map_err(|e| ApiError::new(e.status(), e.message()).code("turnstile_failed"))
 }
 
-fn inet_of(ip: &str) -> Option<String> {
-    ip.parse::<std::net::IpAddr>().ok().map(|ip| ip.to_string())
-}
-
 async fn banned(s: &AppState, account: Option<Uuid>, hash: &[u8], ip: &str) -> Result<(), ApiError> {
     let net = crate::net_hash::net_hash(&s.db, ip).await?.unwrap_or_default();
     let row: Option<(Option<DateTime<Utc>>,)> = sqlx::query_as(
@@ -226,7 +222,7 @@ async fn banned(s: &AppState, account: Option<Uuid>, hash: &[u8], ip: &str) -> R
     .bind(account)
     .bind(hash)
     .bind(if net.is_empty() { None::<String> } else { Some(net) })
-    .bind(inet_of(ip))
+    .bind(crate::net_hash::inet_of(ip))
     .fetch_optional(&s.db)
     .await?;
     if row.is_some() {

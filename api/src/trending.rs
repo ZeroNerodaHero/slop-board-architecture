@@ -350,7 +350,6 @@ mod tests {
         let json = serde_json::to_value(&mark_mine(&groups, &HashSet::new(), TOP)[0]).unwrap();
         assert_eq!(json["mine"], false);
         assert_eq!(json["name"], "a");
-        assert!(json.get("live").is_none());
     }
 
     #[test]

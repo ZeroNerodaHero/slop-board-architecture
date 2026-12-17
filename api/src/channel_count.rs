@@ -54,8 +54,8 @@ end
 return said
 ";
 
-pub(crate) fn key(room: &str) -> String {
-    format!("roomcount:{room}")
+pub(crate) fn key(channel: &str) -> String {
+    format!("channelcount:{channel}")
 }
 
 pub(crate) fn instance() -> String {
@@ -75,20 +75,20 @@ pub(crate) fn others(said: &str, me: &str) -> usize {
         .sum()
 }
 
-pub(crate) async fn publish(redis: &Redis, room: &str, stream: &str, me: &str, viewers: usize, force: bool, (keep, stream_ttl): (usize, i64)) -> Result<String, String> {
+pub(crate) async fn publish(redis: &Redis, channel: &str, events: &str, me: &str, count: usize, force: bool, (keep, ttl): (usize, i64)) -> Result<String, String> {
     let mut con = redis.clone();
     let mut cmd = redis::cmd("EVAL");
     cmd
         .arg(PUBLISH)
         .arg(2)
-        .arg(key(room))
-        .arg(stream)
+        .arg(key(channel))
+        .arg(events)
         .arg(me)
-        .arg(viewers)
+        .arg(count)
         .arg(FRESH_SECS)
         .arg(KEY_TTL_SECS)
         .arg(keep)
-        .arg(stream_ttl)
+        .arg(ttl)
         .arg(FIELD)
         .arg(if force { "1" } else { "0" });
     match tokio::time::timeout(LIMIT, cmd.query_async::<String>(&mut con)).await {

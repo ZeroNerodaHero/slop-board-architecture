@@ -301,7 +301,7 @@ impl SubGate {
         Some(sub)
     }
 
-    pub(crate) fn wake(&self) -> Option<Instant> {
+    fn wake(&self) -> Option<Instant> {
         self.pending.as_ref().map(|_| self.window.reopens())
     }
 
@@ -1258,7 +1258,7 @@ mod tests {
             std::future::pending::<()>().await;
         });
         tokio::task::yield_now().await;
-        assert_eq!(rooms.viewers("a"), 1);
+        assert_eq!(rooms.local("a"), 1);
         task.abort();
         let _ = task.await;
         assert!(rooms.is_empty(), "every lease came back");
@@ -1272,19 +1272,19 @@ mod tests {
         let watcher = rooms.enter_for_test("cats", "1.1.1.1");
         let mut counts = watcher.rx.resubscribe();
         let peek = rooms.peek_for_test("cats", "2.2.2.2").unwrap();
-        assert_eq!(rooms.viewers("cats"), 1, "a peek is not a viewer");
+        assert_eq!(rooms.local("cats"), 1, "a peek is not counted");
         let Ok(Event::Count(n, _)) = counts.recv().await else { panic!("a count") };
         assert_eq!(n, 1);
         peek.lease.set_peek(false);
-        assert_eq!(rooms.viewers("cats"), 2, "taken over, it counts");
+        assert_eq!(rooms.local("cats"), 2, "taken over, it counts");
         let Ok(Event::Count(n, _)) = counts.recv().await else { panic!("a count") };
         assert_eq!(n, 2);
         peek.lease.set_peek(false);
         assert!(counts.try_recv().is_err(), "the same mark again says nothing");
         peek.lease.set_peek(true);
-        assert_eq!(rooms.viewers("cats"), 1);
+        assert_eq!(rooms.local("cats"), 1);
         drop(peek);
-        assert_eq!(rooms.viewers("cats"), 1, "a peek that goes takes no viewer with it");
+        assert_eq!(rooms.local("cats"), 1, "a peek that goes takes no count with it");
         drop(watcher);
         assert!(rooms.is_empty());
     }
@@ -1293,12 +1293,12 @@ mod tests {
     async fn a_peek_alone_keeps_the_room_open_at_zero_and_takes_an_ip_slot() {
         let rooms = chat::Rooms::default();
         let mut held = vec![rooms.peek_for_test("cats", "1.1.1.1").unwrap()];
-        assert_eq!(rooms.viewers("cats"), 0);
+        assert_eq!(rooms.local("cats"), 0);
         assert!(!rooms.is_empty(), "the peek holds the room and its reader");
         for _ in 1..chat::MAX_SOCKETS_PER_IP {
             held.push(rooms.peek_for_test("cats", "1.1.1.1").unwrap());
         }
-        assert_eq!(rooms.viewers("cats"), 0);
+        assert_eq!(rooms.local("cats"), 0);
         assert!(rooms.peek_for_test("cats", "1.1.1.1").is_none(), "peeks count toward the per-ip cap");
         drop(held);
         assert!(rooms.is_empty());

@@ -45,14 +45,6 @@ pub(crate) fn refusal() -> ApiError {
     ApiError::new(StatusCode::FORBIDDEN, IP_BANNED_WORDS).code(IP_BANNED)
 }
 
-pub(crate) fn inet_of(ip: &str) -> Option<String> {
-    let ip: std::net::IpAddr = ip.trim().parse().ok()?;
-    Some(match ip {
-        std::net::IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or_else(|| v6.to_string(), |v4| v4.to_string()),
-        std::net::IpAddr::V4(v4) => v4.to_string(),
-    })
-}
-
 fn seen_key(user: Uuid, net: &str) -> String {
     format!("netseen:{user}:{net}")
 }
@@ -90,7 +82,7 @@ pub(crate) const STANDING_SQL: &str = "SELECT
 
 pub(crate) async fn standing(db: &PgPool, group: &str, user: Uuid, ip: &str) -> Result<(Standing, Option<String>), sqlx::Error> {
     let Some(net) = crate::net_hash::net_hash(db, ip).await? else { return Ok((Standing::default(), None)) };
-    let (net_banned, exempt, allowed): (bool, bool, bool) = sqlx::query_as(STANDING_SQL).bind(group).bind(&net).bind(user).bind(inet_of(ip)).fetch_one(db).await?;
+    let (net_banned, exempt, allowed): (bool, bool, bool) = sqlx::query_as(STANDING_SQL).bind(group).bind(&net).bind(user).bind(crate::net_hash::inet_of(ip)).fetch_one(db).await?;
     Ok((Standing { net_banned, exempt, allowed }, Some(net)))
 }
 
@@ -273,16 +265,6 @@ mod tests {
         let body = axum::body::to_bytes(res.into_body(), 4096).await.unwrap();
         let said: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(said, json!({ "error": IP_BANNED_WORDS, "code": "ip_banned" }));
-    }
-
-    #[test]
-    fn an_inet_is_the_plain_ip_and_a_mapped_ipv6_is_its_ipv4() {
-        assert_eq!(inet_of("203.0.113.7").as_deref(), Some("203.0.113.7"));
-        assert_eq!(inet_of(" ::ffff:203.0.113.7 ").as_deref(), Some("203.0.113.7"));
-        assert_eq!(inet_of("2001:db8::1").as_deref(), Some("2001:db8::1"));
-        assert_eq!(inet_of("?"), None);
-        assert_eq!(inet_of(""), None);
-        assert_eq!(inet_of("10.0.0.0/8"), None);
     }
 
     #[test]

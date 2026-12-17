@@ -9,6 +9,7 @@ mod auth;
 mod automod;
 mod boards;
 mod cf_purge;
+mod channel_count;
 mod csp_report;
 mod chat;
 mod chat_audio;
@@ -32,7 +33,6 @@ mod follows;
 mod group_automod;
 mod group_mod;
 mod groups;
-mod net_hash;
 mod history;
 mod ip_bans;
 mod home;
@@ -42,6 +42,7 @@ mod media;
 mod mentions;
 mod mod_pages;
 mod multichat;
+mod net_hash;
 mod node_ctl;
 mod schema;
 mod models;
@@ -71,7 +72,6 @@ mod reactions;
 mod relay;
 mod replica;
 mod release;
-mod channel_count;
 mod rt;
 mod s3;
 mod slot_ctl;
@@ -119,7 +119,6 @@ const GO_LIVE_GRACE_SECS: i64 = 20;
 const ZOMBIE_AFTER_SECS: i64 = 180;
 const SWEEP_EVERY: Duration = Duration::from_secs(60);
 const WS_PATH: &str = "/ws";
-
 
 #[derive(Clone)]
 pub(crate) struct AppState {
@@ -493,7 +492,6 @@ async fn health(State(s): State<AppState>) -> Response {
     let status = if ok { StatusCode::OK } else { StatusCode::SERVICE_UNAVAILABLE };
     (status, Json(body)).into_response()
 }
-
 
 const MAX_BIO_CHARS: usize = 200;
 

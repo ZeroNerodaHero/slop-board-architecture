@@ -1086,7 +1086,7 @@ mod tests {
     fn an_about_card_comes_back_as_it_was_sent() {
         let cards = [
             "<h3>my &lt;rules&gt; &amp; \"stuff\"</h3><p>1. be nice\n2. no spoilers\t&lt;3 &amp; &amp;amp; &gt;\n\n🐺 café\u{a0}ok</p><blockquote>https://example.com/a?b=1&amp;c=2#x</blockquote>",
-            "<h3>what i stream</h3><p></p>",
+            "<h3>about me</h3><p></p>",
             "<p></p>",
         ];
         for html in cards {
