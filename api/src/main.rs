@@ -106,7 +106,6 @@ pub(crate) struct AppState {
     pub(crate) debug: Option<PgPool>,
     pub(crate) redis: timings::Redis,
     pub(crate) http: reqwest::Client,
-    video_url: String,
     pub(crate) env_name: String,
     build: String,
     started: Instant,
@@ -234,22 +233,10 @@ struct BioBody {
     bio: String,
 }
 
-#[derive(Deserialize, Default)]
-struct VideoHealth {
-    up_secs: Option<u64>,
-    live: Option<usize>,
-    build: Option<String>,
-}
-
-async fn video_health(s: &AppState) -> Option<VideoHealth> {
-    let res = timings::call("video", "GET", "/health", s.http.get(format!("{}/health", s.video_url))).await.ok()?.error_for_status().ok()?;
-    Some(res.json().await.unwrap_or_default())
-}
-
 pub(crate) const OPTIONAL_PROBE: Duration = Duration::from_millis(1500);
 
 async fn health(State(s): State<AppState>) -> Response {
-    let (deploy, redis, debug_db, video, errors_dropped, s3_ok, emotes, pages) = tokio::join!(
+    let (deploy, redis, debug_db, errors_dropped, s3_ok, emotes, pages) = tokio::join!(
         release::current(&s.db),
         async { redis::cmd("PING").query_async::<String>(&mut s.redis.clone()).await.is_ok() },
         async {
@@ -258,11 +245,10 @@ async fn health(State(s): State<AppState>) -> Response {
                 None => false,
             }
         },
-        async { tokio::time::timeout(OPTIONAL_PROBE, video_health(&s)).await.ok().flatten() },
         debug::dropped(&s),
         async { tokio::time::timeout(OPTIONAL_PROBE, s3::ready(&s.s3)).await.unwrap_or(false) },
         async { tokio::time::timeout(OPTIONAL_PROBE, emotes::total(&s.db)).await.ok().flatten() },
-        profile::pages_published(),
+        release::pages_published(),
     );
     let postgres = deploy.is_ok();
     let deploy = deploy.ok().flatten();
@@ -278,10 +264,6 @@ async fn health(State(s): State<AppState>) -> Response {
         "postgres": postgres,
         "redis": redis,
         "debug_db": debug_db,
-        "video": video.is_some(),
-        "video_up_secs": video.as_ref().and_then(|v| v.up_secs),
-        "video_build": video.as_ref().and_then(|v| v.build.clone()),
-        "live": video.as_ref().and_then(|v| v.live),
         "s3": s3_ok,
         "s3_bucket": s.s3.bucket,
         "s3_endpoint": s.s3.endpoint,
@@ -319,7 +301,7 @@ async fn put_user(
     let Json(body) = body?;
     let me = auth::may_act_as(&name, &me)?;
     let bio = clean_bio(&body.bio)?;
-    let bio: String = sqlx::query_scalar("UPDATE streamers SET bio = $2, updated_at = now() WHERE id = $1 RETURNING bio")
+    let bio: String = sqlx::query_scalar("UPDATE users SET bio = $2, updated_at = now() WHERE id = $1 RETURNING bio")
     .bind(me.id)
     .bind(&bio)
     .fetch_one(&s.db)
@@ -532,7 +514,6 @@ async fn main() {
         std::process::exit(1);
     };
     let redis_url = env::var("REDIS_URL").unwrap_or_else(|_| "redis://redis:6379/0".into());
-    let video_url = env::var("VIDEO_URL").unwrap_or_else(|_| "http://video:7880".into());
     let port = env::var("PORT")
         .ok()
         .and_then(|p| p.parse::<u16>().ok())
@@ -631,7 +612,7 @@ async fn main() {
         .map(|n| n.trim().to_lowercase())
         .filter(|n| valid_name(n))
         .collect();
-    let admins = debug::admins_with_accounts(&db, admin_names).await.expect("read streamers");
+    let admins = debug::admins_with_accounts(&db, admin_names).await.expect("read users");
     let admin_names: Vec<&str> = admins.iter().map(|a| a.name.as_str()).collect();
     let ops_token = env::var("OPS_TOKEN").ok().map(|t| t.trim().to_owned()).filter(|t| !t.is_empty());
     let ops_token = match ops_token {
@@ -672,7 +653,6 @@ async fn main() {
         debug,
         redis,
         http,
-        video_url,
         env_name,
         build,
         started: Instant::now(),
@@ -714,7 +694,6 @@ pub(crate) async fn test_state(db: PgPool, shield: shield::Config) -> AppState {
         debug: None,
         redis: connect_redis(&url).await,
         http: reqwest::Client::new(),
-        video_url: String::new(),
         env_name: "test".into(),
         build: "test".into(),
         started: Instant::now(),
