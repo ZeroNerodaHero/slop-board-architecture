@@ -73,9 +73,8 @@ to try unpushed changes on the box without compiling there, `./scripts/ship.sh -
 
 ## test
 
-- `./scripts/test.sh` — real chrome against the stack on this machine. `--help` lists the suites
+- `./scripts/test.sh` — on your laptop: real chrome against the docker stack there. `--help` lists the suites
 - `./scripts/test.sh https://1.2.3.4` — the same against the server
-- `./scripts/test.sh --all` — also the redeploy test
 
 ## look inside
 

@@ -175,7 +175,7 @@ one row per follow, about a hundred bytes with both indexes. one `XADD` per foll
 
 ## tests
 
-`test/follows.js`, after `presence` (it needs the push) and before `regress`. two logins, `fan<run>` and `star<run>`, and nobody.
+`test/follows.js`, after `presence` (it needs the push). two logins, `fan<run>` and `star<run>`, and nobody.
 
 1. nobody: `POST /api/streamers/star/follow` 401; `GET /api/following` 401; `GET /api/streamers/star` carries `followers: 0, following: false`.
 2. fan follows star: 204; twice 204; `GET /api/streamers/star` as fan says `followers: 1, following: true`, as nobody `followers: 1, following: false`; self 400; a bad name 400.

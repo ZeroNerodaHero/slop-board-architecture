@@ -293,7 +293,7 @@ redis has no volume. who is live clears when it restarts. the database keeps the
 ```text
 docker-compose.yml       the services above, their env, ports, volumes
 deploy.sh                one command: pick PUBLIC_IP, write .env, build, up, wait for /api/health
-test.sh  test/           playwright + chrome with a fake camera (and a picked screen): e2e, dup, chat, auth, preview, errors, pip, screen, regress, redeploy, dummy
+test.sh  test/           playwright + chrome with a fake camera: chat, auth, errors
 .env  .env.example       PUBLIC_IP, CARGO_BUILD_JOBS, ENV_NAME, ADMIN_NAMES, OPS_TOKEN, DUMMY_STREAMS, DUMMY_PASSWORD, DUMMY_NAMES
 Cargo.toml  Cargo.lock   one rust workspace, two members
 
@@ -368,7 +368,6 @@ flowchart LR
   vite -->|"/api /thumb /ws /chat proxied"| stack["the stack<br/>BACKEND, else https://PUBLIC_IP from .env"]
   dev ==>|"webrtc media · udp 7882"| stack
 
-  ts["./scripts/test.sh<br/>optional url · optional --all"] --> pw["playwright · installed chrome<br/>fake camera + mic"]
-  pw -->|"e2e · dup · chat · auth · preview · errors · pip · screen"| stack
-  pw -->|"regress · redeploy · dummy<br/>local stack only, they restart containers"| stack
+  ts["./scripts/test.sh<br/>optional url"] --> pw["playwright · installed chrome<br/>fake camera + mic"]
+  pw -->|"chat · auth · errors"| stack
 ```

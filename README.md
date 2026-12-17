@@ -55,7 +55,6 @@ open http://localhost:42069. by default this talks to the docker stack on this m
 ```
 ./scripts/test.sh                  # this machine
 ./scripts/test.sh https://1.2.3.4  # a server
-./scripts/test.sh --all            # also the redeploy test
 ```
 
 needs node and google chrome.
@@ -66,13 +65,11 @@ needs node and google chrome.
 ./scripts/deploy.sh --pull         # git pull, then the images for that commit
 ./scripts/deploy.sh api            # only the api
 ./scripts/deploy.sh frontend       # only the pages
-./scripts/deploy.sh voice          # ends every call; it warns first
+./scripts/deploy.sh voice          # ends every call
 docker compose down                # stop. add -v to also drop the database
 ```
 
 there is no email password reset: `./scripts/deploy.sh passwd <name>` prints a new one.
-
-a full restart runbook (single services, a hard dev wipe, health, logs, a remote box) is not in this file on purpose; see `docs/overview.md`, `docs/debugging.md`, and `docs/scripts-and-config.md` (what `scripts/deploy.sh` does and its flags).
 
 ## ports
 

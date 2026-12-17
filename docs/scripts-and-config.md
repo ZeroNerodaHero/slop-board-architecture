@@ -1,6 +1,6 @@
 # scripts and config
 
-what the comments in the shell scripts, the Caddyfile, `image-paths` and the monitor files used to say, kept here now that those files carry no comments (`.cursor/rules/no-comments.mdc`). the scripts' `--help` text is still the header block at the top of each script (`scripts/ship.sh`, `test.sh`, `seed.sh`, `models.sh`, `manage.sh`): `-h` prints it with `awk` from the script itself, so it stays until each script gets a `usage()` of its own.
+what the comments in the shell scripts, the Caddyfile, `image-paths` and the monitor files used to say, kept here now that those files carry no comments (`.cursor/rules/no-comments.mdc`). the scripts' `--help` text is still the header block at the top of each script (`scripts/ship.sh`, `test.sh`, `seed.sh`, `manage.sh`): `-h` prints it with `awk` from the script itself, so it stays until each script gets a `usage()` of its own.
 
 ## `scripts/deploy.sh`
 

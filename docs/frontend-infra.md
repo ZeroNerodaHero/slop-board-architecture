@@ -397,7 +397,7 @@ the wiser. The once-a-second level in `stream-stats.ts` is for the numbers; this
 
 ## `mixer.ts`
 
-The sound that leaves the page (docs/audio.md): the mic, and any sound added later, each
+The sound that leaves the page: the mic, and any sound added later, each
 with a fader, a mute and a meter, summed into one track. That track is what the audio sender
 holds for the whole stream, so a source coming or going changes the mix without anyone
 renegotiating and without the sender's track ever changing. It opens on the go live page as

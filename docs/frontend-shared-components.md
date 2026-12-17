@@ -1185,7 +1185,7 @@ that slot.
 
 ## `frontend/src/shared-components/live/modules/Sound.tsx`
 
-`export function MixerBody`: The sound panel, before going live and while live (docs/audio.md): a row for the mic (and
+`export function MixerBody`: The sound panel, before going live and while live: a row for the mic (and
 for any sound added later), each with its bar, its mute and its fader, and under them
 `everyone hears`, the mix that leaves, with the same. The faders are what the watchers get;
 nothing here plays on this machine. Before the mic opens the mic and `everyone hears` faders

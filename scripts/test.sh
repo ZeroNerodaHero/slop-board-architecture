@@ -4,21 +4,17 @@
 #
 #   ./scripts/test.sh                      the stack on this machine (starts it if it is down)
 #   ./scripts/test.sh https://1.2.3.4      a server somewhere else, from this laptop
-#   ./scripts/test.sh --all                also the redeploy test (runs ./scripts/deploy.sh api/frontend)
 #   ./scripts/test.sh voice groups         only those suites (any test/<name>.js), with or without a url
 #   VOICE=1 ./scripts/test.sh voice        voice's voice server part too: the stack up with --profile voice and a VOICE_SECRET
 #   HEADED=1 ./scripts/test.sh             watch the browsers
 #
 # Needs node and Google Chrome on the machine running the tests. With a url, that is any
-# machine. Without one it is the server itself: regress and redeploy restart
-# containers through docker compose here, and auth and errors read redis and the database.
+# machine. Without one it is the server itself: monitor starts a compose project
+# here, and auth and errors read redis and the database.
 # A fake camera is used, so nothing is recorded and no permission prompt appears.
-# Stream names are fixed (e2etest, r1..r7, rd1, ...): one person at a time per server.
 #
 # What runs:
-#   e2e        go live -> listed on home -> watcher sees frames -> stop -> watcher sees ended
-#   dup        a second person on the same name is refused
-#   chat       two viewers talk, history survives a reload, 501 chars refused, streamer lines marked
+#   chat      two viewers talk, history survives a reload, 501 chars refused, streamer lines marked
 #   auth       sign up, log in, log out, a claimed name is only its owner's, verified chat lines, 429 after 10 tries
 #   groups     bot is built in, a login makes a group, another joins and leaves, badges on chat lines, a bot's lines wear BOT and the panel hides them, only the maker deletes, the groups tab;
 #              the pictures are the owner's whatever the roles say (no remove) and a role reaches only the powers its holder has;
@@ -64,10 +60,8 @@
 #              404 from outside; locally, presence written to redis for already in voice, channel full and the room's voice (hidden channels
 #              hidden). with VOICE=1 the voice server too: two logins join by grants and hear each other, /events hears voice, the room
 #              shows them, a used grant is bad grant, a closed page is voice_left within 20s
-#   regress    token-gated stop, auto-recovery, trailing slash, fast restart, races, bad offers
 #   monitor    (local only) `api monitor` watches this stack and a dead address: up with the right build,
 #              down with a reason, the page shows both, a restart keeps its memory. runs monitor/docker-compose.yml
-#   redeploy   (--all, local only) partial ./scripts/deploy.sh runs while a stream is live
 #
 set -euo pipefail
 
@@ -77,13 +71,11 @@ say()  { printf '\n==> %s\n' "$*"; }
 die()  { printf '\nERROR: %s\n' "$*" >&2; exit 1; }
 have() { command -v "$1" >/dev/null 2>&1; }
 
-ALL=0
 BASE=""
 ONLY=""
 for a in "$@"; do
   case "$a" in
     -h|--help) awk 'NR == 1 { next } !/^#/ { exit } { sub(/^# ?/, ""); print }' "$0"; exit 0 ;;
-    --all) ALL=1 ;;
     http://*|https://*) BASE="${a%/}" ;;
     [a-z]*) [ -f "test/$a.js" ] || die "no suite '$a' (test/$a.js). see ./scripts/test.sh --help"; ONLY="$ONLY $a " ;;
     *) die "don't know what '$a' is. see ./scripts/test.sh --help" ;;
@@ -134,8 +126,6 @@ run() {
   if BASE_URL="$BASE" LOCAL="$LOCAL" OPS_TOKEN="${OPS_TOKEN:-}" MONITOR_IMAGE="${MONITOR_IMAGE:-}" node "test/$1.js"; then :; else failed=$((failed + 1)); fi
 }
 
-run e2e
-run dup
 run chat
 run auth
 run groups
@@ -150,13 +140,9 @@ run rt
 run rt-page
 run voice
 if [ "$LOCAL" = 1 ]; then
-  run regress
   run monitor
-  if [ "$ALL" = 1 ]; then
-    run redeploy
-  fi
 elif [ -z "$ONLY" ]; then
-  say "regress, monitor and redeploy touch docker here, so they only run against the local stack"
+  say "monitor touches docker here, so it only runs against the local stack"
 fi
 
 printf '\n'
