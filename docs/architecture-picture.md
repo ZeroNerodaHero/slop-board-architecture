@@ -17,7 +17,7 @@ flowchart LR
     voice["voice<br/>rust webrtc · ws :7881 · media udp :7883"]
     database[("database<br/>postgres<br/>+ a second database, debug · client_errors")]
     redis[("redis<br/>seen:name sets · events stream · chat streams")]
-    s3[("s3<br/>seaweedfs · bucket stream<br/>S3_ENDPOINT=off uses this")]
+    s3[("s3<br/>seaweedfs · bucket nodentity<br/>S3_ENDPOINT=off uses this")]
     certs["certs<br/>self-signed cert for PUBLIC_IP<br/>runs once, exits"]
     pages["pages<br/>vite build → volume<br/>runs once, exits"]
   end
@@ -70,10 +70,10 @@ flowchart LR
   subgraph chatbox["chat · the api binary run as api chat · :4100"]
     direction TB
     sock["one websocket per person<br/>/chat/server/channel"]
-    task["one task per room with people in it<br/>XREAD BLOCK 5000 chat:billy"]
+    task["one task per room with people in it<br/>XREAD BLOCK 5000 chat:cats/general"]
   end
 
-  redis[("redis stream chat:billy<br/>last 500 lines · gone 7 days after the last one")]
+  redis[("redis stream chat:cats/general<br/>last 500 lines · gone 7 days after the last one")]
 
   v1 & v2 -->|"wss /chat/server/channel"| sock
   sock -->|"hello → history · XREVRANGE 200"| redis
@@ -151,7 +151,7 @@ test.sh  test/           playwright + chrome with a fake camera: chat, auth, err
 Cargo.toml  Cargo.lock   one rust workspace, two members
 
 api/                     → containers api, chat, events
-  src/main.rs              axum on :4000: every /api module, /api/health, /api/flags. its first argument picks chat, events, agent, monitor, fleet or node-ctl
+  src/main.rs              axum on :4000: every /api module, /api/health. its first argument picks chat, events, agent, monitor, fleet or node-ctl
   src/chat.rs              `api chat` on :4100. websocket chat on redis streams
   src/events.rs            `api events` on :4100, its own container: the gateway. /events, /online, the seen sets, the events tail. docs/status.md
   src/presence.rs          the word and the choice: presence(), PUT …/presence, the facts onto the events stream

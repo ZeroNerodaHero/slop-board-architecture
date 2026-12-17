@@ -6,7 +6,7 @@ gap. Line numbers drift — anchor on the function name.
 
 ## 1. Auth & session — `api/src/auth.rs`
 
-Intended (docs/accounts.md): a claimed name can only go live, save a bio, or chat "when the
+Intended (docs/accounts.md): a claimed name can only save a bio, or chat "when the
 cookie says it is them"; the password is argon2id and forgotten; the login token lives only in
 the browser, the DB keeps its sha256.
 
@@ -37,7 +37,7 @@ the browser, the DB keeps its sha256.
 
 Intended: free name = anyone; claimed name = only its login; held name = nobody (docs/ids.md).
 
-- **`may_act_as` / `may_write`** (`auth.rs`, `main.rs`): the gate for go-live, bio, picture,
+- **`may_act_as` / `may_write`** (`auth.rs`, `main.rs`): the gate for bio, picture,
   about, socials, presence, name change. Try to write a claimed name without its cookie; try a
   held name as the account that left it (docs say *nobody*, including them).
 - **Groups** (`group_mod.rs`): powers are `appearance`, `roles`, `channels`, `kick`, `ban`, plus

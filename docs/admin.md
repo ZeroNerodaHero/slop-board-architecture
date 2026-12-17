@@ -125,10 +125,13 @@ statement timeout, and `SELECT` on only these columns:
 | roles | id, group_name, name, color |
 | role_members | user_id, role_id |
 
-No password hashes, login tokens, oauth tokens, stream keys or urls, message or dm text.
+No password hashes, login tokens, oauth tokens, chat or dm text.
 
 `admin_ro` also reads all of `group_ip_bans`, `ip_allow`, `ip_block_log` and
 `account_nets` for the stats mod tab. Of the hashes it shows only the first 8 characters.
+
+`admin_ro` also reads all of `boards`, `board_threads`, `board_posts`, `board_post_images`,
+`board_post_files`, `board_bans`, `board_post_removals` and `site_news`. nothing reads them yet.
 
 ## what it writes
 
@@ -176,13 +179,13 @@ better on every background), an orange favicon and `theme-color`. Always block s
 
 ```
 browser ─ Cloudflare (admin A record, proxied) ─ edge caddy :443 admin.nodentity.xyz
-        ─ wg ─ eve 10.66.7.2:4600 admin-web (caddy) ─ admin-api :4700 ─ database, redis (stream_default)
+        ─ wg ─ eve 10.66.7.2:4600 admin-web (caddy) ─ admin-api :4700 ─ database, redis (nodentity_default)
 ```
 
 - `frontend/Caddyfile.edge`: the `https://admin.nodentity.xyz` site, `reverse_proxy {$ADMIN_UPSTREAM:10.66.7.2:4600}`.
   fleet leaves the dial alone: 4600 is no fleet service's port.
 - `admin/docker-compose.yml`: `admin-web` publishes only on `ADMIN_BIND` (the node's tunnel address,
-  never `0.0.0.0`); `admin-api` has no port and joins `stream_default` for `database` and `redis`.
+  never `0.0.0.0`); `admin-api` has no port and joins `nodentity_default` for `database` and `redis`.
 - nothing is opened on the home router or the node's lan.
 
 ## deploy

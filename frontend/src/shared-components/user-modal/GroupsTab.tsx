@@ -50,7 +50,7 @@ export function GroupsTab() {
 
   if (!me) return <AccountGate tab="groups" />;
 
-  const mine = favoritesFirst(groups.filter((g) => g.mine && !g.automatic));
+  const mine = favoritesFirst(groups.filter((g) => g.mine));
 
   return (
     <div className="divide-y divide-primaryStroke">

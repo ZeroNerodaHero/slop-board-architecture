@@ -112,6 +112,7 @@ GRANT SELECT (id, group_name, name, color) ON roles TO admin_ro;
 GRANT SELECT (user_id, role_id) ON role_members TO admin_ro;
 GRANT SELECT (id, username, password_hash, generation, user_id, created_at, created_by, password_set_at, revoked_at, revoked_by, last_login_at, admin_level, stats_level) ON admin_accounts TO admin_ro;
 GRANT SELECT ON group_ip_bans, ip_allow, ip_block_log, account_nets TO admin_ro;
+GRANT SELECT ON boards, board_threads, board_posts, board_post_images, board_post_files, board_bans, board_post_removals, site_news TO admin_ro;
 GRANT SELECT (id) ON users TO admin_rw;
 GRANT UPDATE (groups_cap) ON users TO admin_rw;
 GRANT SELECT (id, revoked_at, generation, admin_level, stats_level) ON admin_accounts TO admin_rw;

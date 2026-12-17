@@ -145,7 +145,7 @@ Monitor reachability: the monitor container's traffic to `10.66.0.N` leaves the 
 - The stateless services hold the database write password, so they are greyed out on untrusted nodes, and so is `redis-replica`.
 - `--allow-primary` asks the hub to hand over the lock (`slop-fleet-hub primary claim <kind> <node>`). The hub holds all three at first, so a node only gets one after `sudo slop-fleet-hub primary release <kind> hub` on the hub. Two holders are impossible: the lock lives on the hub under the registry lock, not in the menu. It is keyed on the holder's WireGuard public key (`@hub` for the hub), not its name, so a node can't take or release the hub's lock by being called `hub`, and a re-paired machine with an old name doesn't inherit a lock.
 - Choices are saved in `/etc/slop-node/node.env` (`NODE_SERVICES`). Secrets live next to it in `/etc/slop-node/secrets/<service>.env`, never in it.
-- Applies with `docker compose -p stream -f docker-compose.yml -f fleet/node.yml up -d --no-deps <services>` and stops the ones you unticked. `fleet/node.yml` points services at the hub (`database`, `redis` at `10.66.0.1`) and binds every published port to the node's WireGuard address (`!override`, so nothing is published on `0.0.0.0`): api 4000, chat 4100, events 4101, agent 4300. The normal `docker-compose.yml` is unchanged, so `deploy.sh` on the VM behaves exactly as before.
+- Applies with `docker compose -p nodentity -f docker-compose.yml -f fleet/node.yml up -d --no-deps <services>` and stops the ones you unticked. `fleet/node.yml` points services at the hub (`database`, `redis` at `10.66.0.1`) and binds every published port to the node's WireGuard address (`!override`, so nothing is published on `0.0.0.0`): api 4000, chat 4100, events 4101, agent 4300. The normal `docker-compose.yml` is unchanged, so `deploy.sh` on the VM behaves exactly as before.
 - `fleet/hub.yml` is the hub's side: it publishes postgres 5432, redis 6379 and s3 8333 on `10.66.0.1` only. Use it on the hub with `docker compose -f docker-compose.yml -f fleet/hub.yml up -d database redis s3`. `slop-fleet-hub init` sets `net.ipv4.ip_nonlocal_bind=1` and orders docker after `wg-quick@wg0`, so those ports can't stop the database from starting after a reboot.
 - Status (`s` in the menu, or `--status`): tunnel and last handshake, each picked service's state and health, CPU and RAM.
 - Stopping: `docker compose stop -t 30`, so requests in flight get 30 s. PR (c) adds "deregister from routing first".
@@ -192,7 +192,7 @@ Postgres, on the hub (`slop-fleet-hub replica add|remove|gc|list`, also run by `
 - `pg_hba`: `include_dir fleet_hba.d` at the top of the hub's `pg_hba.conf`, one file per node with `hostssl replication replicator_<node> <ip>/32 scram-sha-256` and a reject line for any other replication login from that address.
 - TLS: `slop-fleet-hub` makes a self-signed cert inside the database volume the first time and turns `ssl` on. The node connects with `sslmode=require` (encrypted, not pinned; WireGuard already authenticates both ends). Plain-text replication is refused.
 - One physical slot `fleet_<node>` per node, `max_slot_wal_keep_size = 1GB` (the VM's disk is at 76%). The slot is dropped on unpair/revoke, and by `slop-fleet-hub replica gc` (cron, every 15 min) once it has been unused for 6 h. `pg_basebackup` is rate-limited (`--max-rate=20M`) so a copy can't saturate the VM link.
-- After a slot was dropped, the node's copy is too old to catch up: untick `database-replica`, run `docker volume rm stream_replica-data` on the node, tick it again.
+- After a slot was dropped, the node's copy is too old to catch up: untick `database-replica`, run `docker volume rm nodentity_replica-data` on the node, tick it again.
 
 The api (`api/src/replica.rs`):
 - `DATABASE_REPLICA_URL` turns it on; `node.sh` sets it only when the same node runs `database-replica`. Pool of 4, 1 s acquire timeout.
@@ -205,7 +205,7 @@ The api (`api/src/replica.rs`):
 Redis:
 - `redis-replica` is opt-in, trusted nodes only (redis has no per-user limits), no persistence, read-only. Fetching its secrets sets `repl-backlog-size 64mb` on the hub so a flaky link doesn't force full resyncs (lost on a hub redis restart; fetch again). Nothing reads from it yet: it is a warm copy. Rate limits, presence and pub/sub must never read from a replica.
 
-`test/fleet/replica-test.sh` runs a hub postgres and a node replica in containers, using the real `slop-fleet-hub` and the real `database-replica` command from `fleet/node.yml`, and checks: role rights, slot, TLS, streaming, read-only, the api's own health and read-your-writes queries, that an untrusted or not-allowed node gets no replica, that the old `stream`/`stream` login is gone, that plain-text replication is refused, and that remove drops the slot, role, grant and pg_hba file. `ENGINE="sudo podman" ./test/fleet/replica-test.sh`.
+`test/fleet/replica-test.sh` runs a hub postgres and a node replica in containers, using the real `slop-fleet-hub` and the real `database-replica` command from `fleet/node.yml`, and checks: role rights, slot, TLS, streaming, read-only, the api's own health and read-your-writes queries, that an untrusted or not-allowed node gets no replica, that a `nodentity`/`nodentity` login is refused, that plain-text replication is refused, and that remove drops the slot, role, grant and pg_hba file. `ENGINE="sudo podman" ./test/fleet/replica-test.sh`.
 
 ## 5. fleet, node-agent and node-ctl (PR e)
 
@@ -216,10 +216,10 @@ Redis:
 **node-agent** is two containers on every node:
 - `agent`: the existing stats agent (same image, `command: ["agent"]`, port 4300, `/health` and `/api/metrics`, bearer token = that node's ops token). Read only, `GET` only. Published on the node's WireGuard address only. It talks to Docker through `agent-docker`, a small haproxy (`fleet/agent-docker.cfg`) that passes only `GET` on `/_ping`, `/version`, `/containers/json` and `/containers/<id>/json|stats`, not the raw socket: a `:ro` mount does not make the socket read-only. If the host's disk or network numbers can't be read, the agent falls back to `/` and its own network view and says why in `problems`.
 - `node-ctl`: web shell and start/stop/restart. Port 4301 on the node's WireGuard address only, plus the node firewall rule so it accepts only `10.66.0.1`. Every request must carry `x-fleet-ts`, `x-fleet-nonce` and `x-fleet-sig = hex(HMAC-SHA256(node secret, method \n path \n ts \n nonce \n sha256(body)))`. Requests older than 30 s, or with a nonce seen in the last 60 s, are refused. The source IP is a second check, never the only one.
-- node-ctl talks to Docker through its own haproxy, `ctl-docker` (`fleet/ctl-docker.cfg`), that allows only container list and inspect, start/stop/restart, and exec create/start/resize/inspect. node-ctl itself further allows only: list, start, stop, restart, exec create/start/resize, and only on containers whose `com.docker.compose.project` label is `stream`. No create, run, image pull, privileged, or bind mounts. Exec runs `/bin/sh` as the container's own user.
+- node-ctl talks to Docker through its own haproxy, `ctl-docker` (`fleet/ctl-docker.cfg`), that allows only container list and inspect, start/stop/restart, and exec create/start/resize/inspect. node-ctl itself further allows only: list, start, stop, restart, exec create/start/resize, and only on containers whose `com.docker.compose.project` label is `nodentity`. No create, run, image pull, privileged, or bind mounts. Exec runs `/bin/sh` as the container's own user.
 - A shell only opens in the app services (`api`, `chat`, `events`, by their compose service label), and never in a container that mounts the docker socket. `agent-docker` and `ctl-docker` mount it, so a shell there would be root on the node; node-ctl refuses any action on a socket holder, whatever its labels say, and the fleet page only shows the shell button where node-ctl says one is allowed (Red Team F17).
 - Both containers and both proxies: `read_only`, `cap_drop: ALL`, `no-new-privileges`, non-root where the image allows (the proxies run as root to open the socket).
-- What is left: exec runs a shell in a `stream` container, so whoever gets node-ctl's secret and the WireGuard address can run commands in that node's app containers. The proxies stop it from reaching the host (no create, no new mounts; node-ctl builds the exec request itself, never privileged). On macOS (Docker Desktop) the source address check doesn't work, so set `CTL_CHECK_SOURCE=0` there and rely on the signature.
+- What is left: exec runs a shell in a `nodentity` container, so whoever gets node-ctl's secret and the WireGuard address can run commands in that node's app containers. The proxies stop it from reaching the host (no create, no new mounts; node-ctl builds the exec request itself, never privileged). On macOS (Docker Desktop) the source address check doesn't work, so set `CTL_CHECK_SOURCE=0` there and rely on the signature.
 
 **Admin login** (fleet UI):
 - Reuses the api's account code: the name must be in `ADMIN_NAMES`, the password is checked against the same argon2id hash as the site login.
@@ -262,10 +262,8 @@ Trusted nodes reach postgres, redis and s3 on the hub (`5432 6379 8333`); untrus
 
 ### database password (fresh start checklist)
 
-The compose files no longer default the postgres password to `stream`. `POSTGRES_PASSWORD` lives in `.env`:
+The compose files have no default postgres password. `POSTGRES_PASSWORD` lives in `.env`:
 - New install: `deploy.sh` makes a random 48 character password the first time and writes it to `.env` before the database starts.
-- Old install still on `stream`: the same `deploy.sh` run changes the role's password in the running database (`ALTER ROLE stream`) first, then writes `.env`. If that fails, `.env` is left alone and deploy stops.
-- Kept database volume but no database container (it was removed): `deploy.sh` can't change it for you. Start the old one, or run `ALTER ROLE stream PASSWORD '<the value in .env>'` by hand.
 - By hand without `deploy.sh`: set `POSTGRES_PASSWORD` in `.env` before the first `docker compose up`. The api refuses to start without `DATABASE_URL`.
 - Nodes get it only with `pair.sh --fetch-secrets` for `api`, `chat` or `events`, and only when trusted.
 
@@ -323,7 +321,7 @@ Red Team's acceptance tests and where they run:
 | a non-allowlisted container or a create call is refused | `ctl-test.sh` |
 | an unpaired or revoked machine is gone from `wg show` and the registry right away | `pair-test.sh` |
 | fleet and the nodes' ports only bind the WireGuard addresses | `pair-test.sh` published ports |
-| F13: no postgres for untrusted nodes, no `stream`/`stream` login | `pair-test.sh`, `replica-test.sh`, `dbpass-test.sh` |
+| F13: no postgres for untrusted nodes, no `nodentity`/`nodentity` login | `pair-test.sh`, `replica-test.sh`, `dbpass-test.sh` |
 | F14: nodes get no login on the hub, tokens work once, revoked nodes stay out | `pair-test.sh` |
 | F15: replicas only on trusted, allowed nodes | `pair-test.sh`, `replica-test.sh` |
 | F16: reserved names, the lock follows the key | `pair-test.sh` |

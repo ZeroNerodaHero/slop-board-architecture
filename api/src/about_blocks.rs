@@ -90,12 +90,12 @@ pub(crate) struct Block {
     pub(crate) video: bool,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct Doc {
     pub(crate) cols: i64,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) pcols: Option<i64>,
+    #[serde(default)]
     pub(crate) blocks: Vec<Block>,
 }
 
@@ -135,14 +135,6 @@ fn doc_pcols(doc: &Doc) -> i64 {
 
 fn stored_pcols(pcols: i64) -> Option<i64> {
     (pcols != PHONE_COLS).then_some(pcols)
-}
-
-fn doc_cols(doc: &Doc) -> i64 {
-    if good_cols(doc.cols) {
-        doc.cols
-    } else {
-        NEW_COLS
-    }
 }
 
 #[derive(Serialize)]
@@ -458,8 +450,7 @@ fn normalize(blocks: &[Block], have: &Files, cols: i64) -> Vec<Block> {
 }
 
 fn read_doc(doc: &Doc, have: &Files) -> Page {
-    let cols = doc_cols(doc);
-    Page { cols, pcols: doc_pcols(doc), blocks: normalize(&doc.blocks, have, cols) }
+    Page { cols: doc.cols, pcols: doc_pcols(doc), blocks: normalize(&doc.blocks, have, doc.cols) }
 }
 
 fn empty_page() -> Page {
@@ -966,19 +957,13 @@ mod tests {
     }
 
     #[test]
-    fn a_page_off_the_presets_is_sixteen_columns() {
+    fn a_stored_page_keeps_its_columns_and_needs_them() {
         let have = files();
         assert_eq!(empty_page().cols, NEW_COLS);
-        let bare: Doc = serde_json::from_value(json!({ "blocks": [{ "id": "a", "kind": "text", "col": 15, "row": 1, "w": 2, "h": 2 }] })).unwrap();
-        let page = read_doc(&bare, &have);
-        assert_eq!((page.cols, rects(&page.blocks)), (NEW_COLS, vec![(15, 1, 2, 2)]));
-        let empty: Doc = serde_json::from_value(json!({ "blocks": [] })).unwrap();
-        assert_eq!(read_doc(&empty, &have).cols, NEW_COLS);
+        assert!(serde_json::from_value::<Doc>(json!({ "blocks": [] })).is_err());
         let wide: Doc = serde_json::from_value(json!({ "cols": 32, "blocks": [{ "id": "a", "kind": "text", "col": 30, "row": 1, "w": 3, "h": 2 }] })).unwrap();
         let page = read_doc(&wide, &have);
         assert_eq!((page.cols, rects(&page.blocks)), (32, vec![(30, 1, 3, 2)]));
-        let odd: Doc = serde_json::from_value(json!({ "cols": 12, "blocks": [{ "id": "a", "kind": "text", "col": 1, "row": 1, "w": 2, "h": 2 }] })).unwrap();
-        assert_eq!(read_doc(&odd, &have).cols, NEW_COLS);
     }
 
     #[test]

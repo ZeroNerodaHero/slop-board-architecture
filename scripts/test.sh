@@ -14,9 +14,9 @@
 # A fake camera is used, so nothing is recorded and no permission prompt appears.
 #
 # What runs:
-#   chat       two viewers talk, history survives a reload, 501 chars refused
+#   chat       two people talk, history survives a reload, 501 chars refused
 #   auth       sign up, log in, log out, a claimed name is only its owner's, verified chat lines, 429 after 10 tries
-#   groups     bot is built in, a login makes a group, another joins and leaves, badges on chat lines, a bot's lines wear BOT and the panel hides them, only the maker deletes, the groups tab;
+#   groups     a login makes a group, another joins and leaves, badges on chat lines, only the maker deletes, the groups tab;
 #              the pictures are the owner's whatever the roles say (no remove) and a role reaches only the powers its holder has;
 #              the room is one answer (channels, the roster for anyone while public and for members once private, the bans) plus the last lines of every channel, a watcher of group:<name> hears a channel
 #              added, the channels put in order, one renamed (its mute and lines following) and one deleted, the server's one chat socket carries every channel's lines and
@@ -29,29 +29,26 @@
 #              lines out of the chat until it ends or is lifted, and a role's cooldown spaces its holders' lines (the owner unslowed), both refused with a wait;
 #              a click on a member, or on a name in the chat, shows them over the room (the profile popup), and the chat tab's people cards turn that off
 #   follows    a login follows names: counts and the flag on a profile, the list with its words, a free name gets a row, the box over the corner
-#              panel (hover: who you follow, streaming first; search finds and follows), the watch page's button and count, home's people under
-#              the streams (online first) and the top search, a rename keeps the followers
+#              panel (hover: who you follow; search finds and follows), the top search, a rename keeps the followers
 #   dms        direct messages: nobody 401, a stranger 403 until both follows are there, a friend's line kept and listed with its count of what is new,
 #              read marks, paging at 50, a thread searched with the chat's words and filters (from: is one of the two), a picture alone is a line (a bad,
 #              unknown or eleventh id refused), the window gets a line pushed and sends one back, searches from the glass on its header and a hit pages back to its line,
 #              draws a pushed picture and sends one picked from its picture button, a hidden window counts on the sidebar and a second tab agrees,
-#              a friend's watch page opens their thread from the button beside the chat button and a stranger's page has no such button,
 #              the lines are bubbles (yours right of theirs) until the chat tab's cards make them a log or blocks, the room's lines following (one setting for every chat), kept in the browser
-#   notifications  the inbox under the bell: nobody 401, the settings save, a follow is a row in the followed inbox (once), a go-live over the api is one
-#              live row per follower who keeps it, a friend's newest line is the one unread dm row and reading the thread reads it, the bell counts
+#   notifications  the inbox under the bell: nobody 401, the settings save, a follow is a row in the followed inbox (once),
+#              a friend's newest line is the one unread dm row and reading the thread reads it, the bell counts
 #              on two tabs and opening the list reads everything (the other tab drops by push), a pushed row is read at once, the tab's switch, 30 kept;
 #              a line in a group's channel is one chat row per other member (the newest line, replaced; read by opening the channel), a muted
 #              channel writes none for who muted it, the room page's mute button, the row under the bell links to the channel
 #   errors     /api/health has the monitor fields, a page's error report lands (204, log, debug db), bad ones 400, /admin renders
-#   presence   a tab open is online over the events socket, do not disturb and appear offline reach a watcher pushed, live is streaming and
-#              the watcher plays on the push (no poll, no player flashing on an offline name), two tabs share one socket and the last
-#              closing is offline at once, a claimed name is refused, the inspector shows the frames
+#   presence   a tab open is online over the events socket, do not disturb and appear offline reach a watcher pushed,
+#              two tabs share one socket and the last closing is offline at once, a claimed name is refused, the inspector shows the frames
 #   about      the about tab: the about me (through the api on a free name, first on the tab, written in place by the owner), then the
 #              sample's blocks and media (this origin only), the music player plays and pauses, every css selector lands under the box,
 #              hostile css (hide the page, restyle the title, url(), @import, @font-face, position: fixed, a closing tag) is stripped
 #              with nothing fetched and nothing outside the box touched
 #   socials    the socials tab: a login's document of links through the api (a url that is not http(s), a kind off the list, too many links
-#              and a stranger all refused), the links drawn on the watcher's tab as anchors that leave safely (rel, target) wearing the
+#              and a stranger all refused), the links drawn on a visitor's tab as anchors that leave safely (rel, target) wearing the
 #              layout and the size, nothing fetched from elsewhere, the owner editing them on that tab (the editor under the strip: the
 #              cards, a row from its square, the arrows, ×; the strip follows the draft, done shows the saved document); the corner
 #              panel's picture is your page and the gear is in it

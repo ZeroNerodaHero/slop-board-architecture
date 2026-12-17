@@ -2237,9 +2237,9 @@ mod tests {
 
     #[test]
     fn a_badge_serialises_plainly() {
-        let b = Badge { name: "bot".into(), badge: "BOT".into(), color: "#5865f2".into(), icon: None, about: None, members: None, banner: None, title: None, text_color: None };
+        let b = Badge { name: "cats".into(), badge: "CAT".into(), color: "#5865f2".into(), icon: None, about: None, members: None, banner: None, title: None, text_color: None };
         let text = serde_json::to_string(&vec![b.clone()]).unwrap();
-        assert_eq!(text, r##"[{"name":"bot","badge":"BOT","color":"#5865f2"}]"##);
+        assert_eq!(text, r##"[{"name":"cats","badge":"CAT","color":"#5865f2"}]"##);
         assert_eq!(serde_json::from_str::<Vec<Badge>>(&text).unwrap(), vec![b]);
         let vip = Badge { name: "vip".into(), badge: "VIP".into(), color: "#ff00aa".into(), icon: Some(1_700_000_000), about: None, members: None, banner: None, title: None, text_color: None };
         let text = serde_json::to_string(&vip).unwrap();

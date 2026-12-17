@@ -19,12 +19,12 @@ flowchart LR
     pfe[pages] -->|"POST /api/errors<br/>same origin · sendBeacon"| papi[api]
     pstats["monitor · api monitor · own compose project<br/>stats.nodentity.xyz · password"] -->|"health · errors · metrics"| papi
     pstats -->|"/api/metrics"| pagent["agent<br/>docker + /proc"]
-    papi --> pdb[(stream db)]
+    papi --> pdb[(nodentity db)]
     papi --> pdbg[(debug db)]
   end
   subgraph dev["dev droplet"]
     dfe[pages] --> dapi[api]
-    dapi --> ddb[(stream db)]
+    dapi --> ddb[(nodentity db)]
     dapi --> ddbg[(debug db)]
   end
   subgraph mon["monitor box · loopback only"]
@@ -123,11 +123,11 @@ what a report says about a person: the ip, the login name if there was one, the 
 
 ## the debug database
 
-a separate **database**, same postgres container. not a table in `stream`, not a schema in it.
+a separate **database**, same postgres container. not a table in `nodentity`, not a schema in it.
 
-- `DEBUG_DATABASE_URL=postgres://stream:${POSTGRES_PASSWORD}@database:5432/debug`. the api makes the database at boot when it is missing (`stream` is the superuser in this compose, its password is `POSTGRES_PASSWORD` in `.env`, which `deploy.sh` makes, and the api already runs its own schema the same way), then its one table.
+- `DEBUG_DATABASE_URL=postgres://nodentity:${POSTGRES_PASSWORD}@database:5432/debug`. the api makes the database at boot when it is missing (`nodentity` is the superuser in this compose, its password is `POSTGRES_PASSWORD` in `.env`, which `deploy.sh` makes, and the api already runs its own schema the same way), then its one table.
 - a lazy pool, 2 connections, 1s to get one. the api never waits for it and never fails because of it. missing, down, full: the report goes to the log and the request still gets its 204.
-- peek: `docker compose exec database psql -U nodentity -d debug`. wipe: `docker compose exec database psql -U nodentity -c 'DROP DATABASE debug WITH (FORCE)'`, then `docker compose restart api` and it makes the database again on its way up. `FORCE` because the api's pool keeps a connection open (its healthcheck probes the debug database every 15s); a plain `DROP` says `being accessed by other users`. `pg_dump stream` never sees it.
+- peek: `docker compose exec database psql -U nodentity -d debug`. wipe: `docker compose exec database psql -U nodentity -c 'DROP DATABASE debug WITH (FORCE)'`, then `docker compose restart api` and it makes the database again on its way up. `FORCE` because the api's pool keeps a connection open (its healthcheck probes the debug database every 15s); a plain `DROP` says `being accessed by other users`. `pg_dump nodentity` never sees it.
 - rows older than 14 days go, and the table is capped at the newest 20000 rows. housekeeping runs 60s after boot, then hourly.
 - a second postgres container with its own volume is the upgrade if this table ever eats the disk. not needed first. a `docker-entrypoint-initdb.d` script was the other way to make the database; it only runs on an empty volume, so an existing droplet would never get it.
 
@@ -181,7 +181,7 @@ per box in `STATS_TARGETS`:
 
 ## the stats site
 
-https://stats.nodentity.xyz is the monitor beside the stack on test-machine: compose project `monitor`, on the app's `stats` network (`stream_stats`) that only caddy shares, its port on loopback only. caddy's `https://stats.nodentity.xyz` block proxies all of it with `Cache-Control: private, no-store` on every answer, and the monitor asks for its own sign-in: a form at `/` until the browser holds a session, a 401 from every `/api/monitor*` data route without one. it watches `STATS_TARGETS` (empty: this box alone, as `https://frontend`) with `STATS_TOKENS` or this box's `OPS_TOKEN`, and posts down and up to `STATS_ALERT_WEBHOOK`. every box runs an `agent` for its numbers, reached at `/api/metrics` with that box's `OPS_TOKEN`.
+https://stats.nodentity.xyz is the monitor beside the stack on test-machine: compose project `monitor`, on the app's `stats` network (`nodentity_stats`) that only caddy shares, its port on loopback only. caddy's `https://stats.nodentity.xyz` block proxies all of it with `Cache-Control: private, no-store` on every answer, and the monitor asks for its own sign-in: a form at `/` until the browser holds a session, a 401 from every `/api/monitor*` data route without one. it watches `STATS_TARGETS` (empty: this box alone, as `https://frontend`) with `STATS_TOKENS` or this box's `OPS_TOKEN`, and posts down and up to `STATS_ALERT_WEBHOOK`. every box runs an `agent` for its numbers, reached at `/api/metrics` with that box's `OPS_TOKEN`.
 
 - **the login**: `STATS_USER=<name>` and `STATS_PASSWORD='<password>'` in `.env`, then `./scripts/deploy.sh stats`. unset or empty, sign-in is closed, and the monitor's log says so at start. a session lasts 7 days, in the monitor's memory: a restart of the monitor signs everyone out. 10 wrong passwords from one address lock it out for 10 minutes (`docs/metrics.md`, "sign in").
 - **another vm**: deploy the stack on it with an `OPS_TOKEN` in its `.env`; on test-machine add it to `STATS_TARGETS` (`test-machine=https://frontend,vm2=https://<its ip>`) and its token to `STATS_TOKENS` (`vm2=<token>`); `./scripts/deploy.sh stats`.
@@ -221,6 +221,6 @@ from then on `./scripts/deploy.sh --pull` is the normal update again, and it reb
 - `docker-compose.yml`, `deploy.sh`, the three dockerfiles (`api/`, `voice/`, `frontend/`), `.env.example` — `BUILD`, `ENV_NAME`, `ADMIN_NAMES`, `OPS_TOKEN`, `DEBUG_DATABASE_URL`.
 - `api/src/monitor.rs` — `api monitor`: the rounds, the events, the file, the webhook, the metrics history, `GET /api/monitor`, `GET /api/monitor/metrics`, `/timings`, `/architecture`. `api/src/monitor.html` — its page. `api/src/architecture.rs` and `architecture.json` — the containers graph.
 - `api/src/agent.rs` — `api agent`: the host and container numbers, `GET /api/metrics`. `docker-compose.yml` (`agent`, the `stats` network), the Caddyfile's stats block, `deploy.sh stats`. `api/Cargo.toml` gives reqwest a tls stack for it (rustls with ring, which the tree already had).
-- `monitor/docker-compose.yml`, `monitor/Caddyfile`, `monitor/.env.example` — the monitor's own compose project and caddy, on test-machine or a box of its own. `monitor/beside-app.yml` — the overlay that puts it on the app's `stream_stats` network on test-machine.
+- `monitor/docker-compose.yml`, `monitor/Caddyfile`, `monitor/.env.example` — the monitor's own compose project and caddy, on test-machine or a box of its own. `monitor/beside-app.yml` — the overlay that puts it on the app's `nodentity_stats` network on test-machine.
 - `test/errors.js` — a report lands, a bad body is 400, the route hides without an admin, health has the new fields, a thrown error in the page shows up in the api log, `/admin` renders. a step it cannot check off-box (no `OPS_TOKEN`) is `SKIP`, not `PASS`; locally it deletes the rows it inserted afterwards.
 - `test/monitor.js` — local only: runs the monitor's compose file as a throwaway project on the stack's network, watching this stack and a dead address. up with the stack's own build, down with a reason after `DOWN_AFTER` rounds, error reports pulled when there is a token (`SKIP` otherwise), the local box's host and container numbers through its agent (`SKIP` without a token), the page shows both and draws a box's graphs, a restart keeps the events. removes everything it made.

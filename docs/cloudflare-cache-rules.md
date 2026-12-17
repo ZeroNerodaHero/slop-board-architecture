@@ -160,6 +160,7 @@ something down:
 
 - Fires when the owner (uploader) **or an admin** deletes a public chat picture,
   chat video, emote, avatar or about-page file.
+- Also purges `/api/users/<name>/about-blocks` on publish and on a socials save.
 - Calls `POST https://api.cloudflare.com/client/v4/zones/$CF_ZONE_ID/purge_cache` with
   `{"files": [...]}`, 30 urls per call (the Free plan's limit), each url being
   `$PUBLIC_URL` + the path.

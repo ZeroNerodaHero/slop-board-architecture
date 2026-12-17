@@ -34,7 +34,7 @@ A raw ip is never stored. It only lives in memory for the request, and is bound 
 
 `ip_bans::record_net` upserts `(user_id, net_hash)` with `last_seen = now()`. A redis `SET netseen:<user>:<net_hash> NX EX 3600` in front of it means a net is written at most once an hour per account. `ip_bans::seen` runs it in the background and only logs a failure; a request never waits on it or fails for it.
 
-It runs on: password login and signup (`auth.rs`), oauth login, the desktop handoff and oauth signup (`oauth.rs`), a signed-in chat line on a stream or in a group (the chat sockets and `rt.rs` `say`, after `chat::accept` takes it), a dm (`dms.rs` `send`) and a sealed group line (`shield_groups.rs` `send_sealed`).
+It runs on: password login and signup (`auth.rs`), oauth login, the desktop handoff and oauth signup (`oauth.rs`), a signed-in chat line in a group (the chat sockets and `rt.rs` `say`, after `chat::accept` takes it), a dm (`dms.rs` `send`) and a sealed group line (`shield_groups.rs` `send_sealed`).
 
 ## sweeps
 
@@ -84,7 +84,7 @@ A vpn, proxy, tor exit or hosting network is read only for public posting. Every
 
 | on a vpn | |
 | --- | --- |
-| blocked | a stream chat line, a group chat line (plain or sealed), and a chat picture, video or voice upload meant for a stream or a group |
+| blocked | a group chat line (plain or sealed), and a chat picture, video or voice upload meant for a group |
 | allowed | dms and dm uploads, every `GET` and page load, watching, chat history, login, sign up, making a group, joining a group |
 
 No check ever runs on a `GET` or a page load. A refusal is:
@@ -102,9 +102,8 @@ HTTP 403
 
 | route | where | route in the log |
 | --- | --- | --- |
-| stream chat socket, `/chat/{name}` | `chat.rs` `handle` | `stream chat` |
 | group channel socket, `/chat/{server}/{channel}`, and the group socket | `chat.rs` `handle`, `handle_server` | `group chat` |
-| `/rt` `say` | `rt.rs` `Conn::say`, before `chat::accept` | `stream chat` or `group chat` |
+| `/rt` `say` | `rt.rs` `Conn::say`, before `chat::accept` | `group chat` |
 | `POST /api/groups/{group}/channels/{channel}/sealed` | `shield_groups.rs` `send_sealed` | `group chat` |
 | `POST /api/chat-images`, `/api/chat-videos`, `/api/chat-audio` | the `upload` handlers | `chat image upload`, `chat video upload`, `chat audio upload` |
 
@@ -186,7 +185,7 @@ The page sends it from `Attachments` (`frontend/src/infra/chat-attach.ts`): a gr
 
 ### fail open
 
-Every failure allows: no lists yet, a list that never loaded, redis down, the guest key unreadable, proxycheck slow, failing or at the cap. The worst case is a vpn that can post, never a reader who cannot.
+Every failure allows: no lists yet, a list that never loaded, redis down, the net hash key unreadable, proxycheck slow, failing or at the cap. The worst case is a vpn that can post, never a reader who cannot.
 
 ## the stats mod tab
 
@@ -219,7 +218,7 @@ flowchart LR
 - raw ips show only for whitelist rows, which were typed on purpose. Ip bans and blocks show the first 8 characters of `net_hash`, never the whole hash.
 - every write appends an admin audit line before it commits (`mod.allow.add`, `mod.allow.remove`, `mod.ip_ban.lift`, with `site: stats`, the actor, the client ip, the id and the cidr or account); if the line can't be written nothing changes (`503 audit log failed, nothing changed`).
 - writes are limited to 30 a minute per account (`adminsite:modwrites:<account id>`, `429 too many changes, wait a bit`); stats' own per-ip limiter sits in front as for every monitor route.
-- after every committed write admin publishes `mod:allow` on eve's redis (payload `allow` or `ip_ban`). Admin already has `REDIS_URL` on `stream_default`, the same redis the api uses, so no new env or secret is needed. A failed publish is only logged: the api's whitelist reload every 60 s catches up.
+- after every committed write admin publishes `mod:allow` on eve's redis (payload `allow` or `ip_ban`). Admin already has `REDIS_URL` on `nodentity_default`, the same redis the api uses, so no new env or secret is needed. A failed publish is only logged: the api's whitelist reload every 60 s catches up.
 - the page: a summary (whitelist, live ip bans, vpn blocks 24 h and 7 d, where vpn means any kind but `group_ip_ban`, and a kind and provider table), the whitelist with the add form (`ip` and `note` boxes, `add`, `allow my ip`) and a `remove` per row, the ip bans with a search box and a `lift` per live row, and the blocks with `since` and `kind` buttons. View accounts get the same tables with no form and no buttons. `remove` and `lift` open the `#ask` confirm; a refusal opens the `#note` notice; an empty add marks the box `aria-invalid`. The tab refreshes every 30 s.
 
 ### deploy order
