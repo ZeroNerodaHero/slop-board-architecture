@@ -149,12 +149,9 @@ here guesses. Same shape as the other atom modules. See docs/status.md.
 ## `atoms/profile-atoms.ts`
 
 My profile, from anywhere: the status (one line beside the name; `bio` on the wire, since
-`status` is the presence choice's word, docs/status.md), the picture, what my stream's page
-shows while I am not live (the offline picture and the line under the word). All saved under
-the name I am (`myNameAtom`), which is the login, else the nick lowercased (every valid nick
-is a valid name). The user modal's profile tab edits them and the corner panel shows the
-picture. Its own atoms, not the go live page's (that page keeps only the thumbnails and the
-picture library, under the name it streams as, and resets them when it is left).
+`status` is the presence choice's word, docs/status.md), and the picture. Read under
+the name I am (`myNameAtom`: the login, else the nick lowercased), written only while logged
+in. The user modal's profile tab edits them and the corner panel shows the picture.
 
 ## `atoms/profile-popup-atoms.ts`
 

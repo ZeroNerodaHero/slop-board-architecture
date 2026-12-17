@@ -1,10 +1,10 @@
 # socials
 
-built. where else to find them: on their page, `/profile/<name>` (`ProfilePage.tsx`), under the about page (`about.md`), their links as icons: tiktok, youtube, twitch, kick, discord, instagram, x, threads, bluesky, facebook, snapchat, reddit, github, spotify, soundcloud, patreon, telegram, steam, and a globe for any other site. the owner picks the layout (a row that wraps, or a grid of squares) and the size (small, medium, large), and puts words of their own on a link if the platform's name is not what they want. the links show once: in a `socials` block when the about page has one, else under it. one jsonb column on `users`, replaced whole through the bio's gate; the api checks every field at the door, the page checks again before it draws. on your own page, `edit links` (`add links` with none) opens the editor in the links' place; `save links` keeps the draft and closes it, `cancel` drops it. `api/src/profile.rs`, `frontend/src/infra/socials.ts`, `shared-components/Socials.tsx`, `shared-components/SocialsEditor.tsx`, `app/profile/ProfilePage.tsx`, `test/socials.js`.
+built. where else to find them: on their page, `/profile/<name>` (`ProfilePage.tsx`), under the about page (`about.md`), their links as icons: tiktok, youtube, twitch, kick, discord, instagram, x, threads, bluesky, facebook, snapchat, reddit, github, spotify, soundcloud, patreon, telegram, steam, and a globe for any other site. the owner picks the layout (a row that wraps, or a grid of squares) and the size (small, medium, large), and puts words of their own on a link if the platform's name is not what they want. the links show once: in a `socials` block when the about page has one, else under it. one jsonb column on `users`, written only by the logged-in owner; the api checks every field at the door, the page checks again before it draws. on your own page, `edit links` (`add links` with none) opens the editor in the links' place; `save links` keeps the draft and closes it, `cancel` drops it. `api/src/profile.rs`, `frontend/src/infra/socials.ts`, `shared-components/Socials.tsx`, `shared-components/SocialsEditor.tsx`, `app/profile/ProfilePage.tsx`, `test/socials.js`.
 
 ```mermaid
 flowchart LR
-  editor["/profile/:name, my own page · the editor: rows, the squares, the cards"] -->|"PUT /api/users/:name/socials · the bio's gate"| door["clean_socials · http(s) with a host, a kind off the list refused, 20 at most"]
+  editor["/profile/:name, my own page · the editor: rows, the squares, the cards"] -->|"PUT /api/users/:name/socials · the owner's login"| door["clean_socials · http(s) with a host, a kind off the list refused, 20 at most"]
   door -->|"one jsonb, replaced whole"| row[("users.socials")]
   row --> read["GET /api/users/:name/about-blocks · the page's read"]
   read --> page["/profile/:name · cleanSocials again, then anchors: target=_blank, rel=noopener noreferrer nofollow"]
@@ -13,7 +13,7 @@ flowchart LR
 
 ## the short answer
 
-**a link list is one document, not a table.** `{ layout, size, links: [{ kind, url, label? }] }` on the row beside `bio`, written whole and read whole. nothing joins to it, nothing counts it, and a link has no identity anyone needs: the twentieth link is a row in an array, not a row in postgres. the bio's gate (`may_write`: a free name is anyone's, a claimed name its login's) and the bio's upsert, so a name nobody saved anything for gets its row here too, and a rename carries it along for free (`ids.md`: the row keeps its id, only `name` moves).
+**a link list is one document, not a table.** `{ layout, size, links: [{ kind, url, label? }] }` on the row beside `bio`, written whole and read whole. nothing joins to it, nothing counts it, and a link has no identity anyone needs: the twentieth link is a row in an array, not a row in postgres. written only by the owner's login (`auth::may_act_as`: the cookie's account and the name are the same), and a rename carries it along for free (`ids.md`: the row keeps its id, only `name` moves).
 
 **the kind is a label the owner picks, never a check on the host.** a `youtube` link may land on `youtu.be`, a redirector, a linktree; a host list would be maintenance with no gain, since what matters about a link does not depend on which host it is. what is checked is the url, the same way for every kind: absolute, `http` or `https`, a host, no credentials (`https://youtube.com@evil.example/` reads as youtube and lands elsewhere), 500 characters at most, through the whatwg parser (the `url` crate on the api, `new URL` on the page: the same algorithm, so they agree on what parses and how it normalizes). the page then draws the host in a tooltip on a row chip and under the word on a grid square, so a hover says where a `youtube` icon really goes.
 
@@ -53,7 +53,7 @@ one column, the first jsonb on `users` (`chat_lines.badges` is the precedent). w
 
 | | route | does |
 |---|---|---|
-| PUT | `/api/users/:name/socials[?password=]` | body `{ layout?, size?, links: [{ kind, url, label? }] }`, replaced whole. the rules above; the first thing wrong is the answer: 400 `bad url. http or https, 500 characters at most`, `bad kind`, `bad layout. one of row, grid`, `bad size. one of small, medium, large`, `too many links. 20 at most`, `bad json body` for a body of another shape. the bio's gate: 403 `that name has an account. log in as it`, 403 `reserved name`. → `{ name, socials }` as kept (the struct, not the row's json: postgres orders keys its own way, and the three readers must agree byte for byte) |
+| PUT | `/api/users/:name/socials` | body `{ layout?, size?, links: [{ kind, url, label? }] }`, replaced whole. the rules above; the first thing wrong is the answer: 400 `bad url. http or https, 500 characters at most`, `bad kind`, `bad layout. one of row, grid`, `bad size. one of small, medium, large`, `too many links. 20 at most`, `bad json body` for a body of another shape. 401 `not logged in`, 403 `that is not your name`. → `{ name, socials }` as kept (the struct, not the row's json: postgres orders keys its own way, and the three readers must agree byte for byte) |
 | GET | `/api/users/:name` | gains `socials`, the document. the profile popup's read |
 | GET | `/api/users/:name/about-blocks` | carries `socials`. the page's read, and the editor's seed |
 
@@ -78,7 +78,7 @@ no new query: the column rides the profile read and the about page read that alr
 1. a name with no links: the empty document on the profile read, not a missing field.
 2. the login puts a document: 200, the document as kept (an empty label left off the wire), and the profile read carries it, byte for byte.
 3. bad input, 400 each with its word, the kept document untouched.
-4. not yours: nobody 403, another login 403 `has an account`, neither changed it.
+4. not yours: nobody 401, another login 403 `that is not your name`, neither changed it.
 5. a viewer on `/profile/<name>`: `#socials` with `data-layout` and `data-size`, the hrefs, `data-kind`, `target="_blank"`, `rel` with all three words, the words; no `#socials-edit`; not one request left this origin.
 6. a link out asks first: a click, a cmd/ctrl click and a middle click each open `#leave-site`, and no tab opens.
 7. the owner: `edit links` opens the editor on the saved links; a github row, moved up by keyboard, grid and large, `save links`: 200, the editor closes, the page and the profile read both have it.
@@ -105,5 +105,5 @@ no new query: the column rides the profile read and the about page read that alr
 
 ## open questions
 
-1. **a free name's links.** the one rule (`accounts.md`) says a free name's status is anyone's, so its links are too; outbound links are the one profile field where an anonymous writer is a spam vector and not graffiti. (recommendation: as built, the bio's gate; links are the status's sibling, not a page of their own. if it bites, `rel="ugc"` on a free name's links and a login gate are each a line.)
+1. **a free name's links.** settled: only the logged-in owner writes them (`auth::may_act_as`), so an anonymous writer cannot put a link on a page.
 2. **how many kinds.** nineteen squares is two rows in the editor. (recommendation: as built; a kind is three lines on each side when one is asked for, and the globe covers the rest meanwhile.)

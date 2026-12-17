@@ -753,7 +753,7 @@ sidebar's small one made big. The sidebar's rows, the chat window's tabs, a chat
 speaker and a group's roster (ServerRoom.tsx) all show it. A row (the following list, a
 search's hits, the open chats) holds the word and the presence, so those are up at once; a
 chat line holds the name, the ✓ and the picture alone, a roster's row those and the word. The
-rest (the badge, the thumbnail, what a row lacks) comes from one `GET /api/users/:name`
+rest (the badge, what a row lacks) comes from one `GET /api/users/:name`
 asked whenever the card shows (follow-atoms keeps the answer a while, so hovering the same
 name again asks nothing). Until it answers, or when it does not, what came from the row is
 all there is: a chat line's card has no square and no status. The pointer can cross onto

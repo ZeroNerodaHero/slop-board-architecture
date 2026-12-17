@@ -7,9 +7,9 @@
 #   ./scripts/seed.sh 3 --pictures DIR    cut the pictures from DIR instead of random-media/random-pfps
 #
 # each one gets a two-word name (quiet-otter, neon-heron), an account with a random password,
-# a bio put together from random pieces, a profile picture and one home-card thumbnail. the two pictures are two random files
+# a bio put together from random pieces, and a profile picture, a random file
 # from random-media/random-pfps (jpg, png, gif or webp, any size): ffmpeg, in docker, cuts the
-# 256x256 and 640x360 jpegs the pages would have made. names and passwords are appended to
+# 256x256 jpeg the page would have made. names and passwords are appended to
 # .seeded-users (gitignored), one per line, so you can log in as any of them.
 #
 # the account comes from `api passwd <name>`, the path ./scripts/deploy.sh passwd uses: no signup
@@ -149,24 +149,17 @@ while [ "$made" -lt "$COUNT" ]; do
   code="$(status -b "$JAR" -X PUT "$BASE/api/users/$name" -H 'content-type: application/json' -d "{\"bio\":$(json_string "$bio")}")"
   [ "$code" = 200 ] || warn "$name: bio got $code"
 
-  a="${FILES[$(rand ${#FILES[@]})]}"; b="${FILES[$(rand ${#FILES[@]})]}"
-  [ ${#FILES[@]} -gt 1 ] && while [ "$b" = "$a" ]; do b="${FILES[$(rand ${#FILES[@]})]}"; done
+  a="${FILES[$(rand ${#FILES[@]})]}"
   if cut_picture "$a" 256:256 "$TMP/avatar.jpg"; then
     code="$(status -b "$JAR" -X PUT "$BASE/api/users/$name/avatar" -H 'content-type: image/jpeg' --data-binary "@$TMP/avatar.jpg")"
     [ "$code" = 200 ] || warn "$name: picture got $code"
   else
     warn "$name: could not cut a picture from $(basename "$a")"
   fi
-  if cut_picture "$b" 640:360 "$TMP/thumb.jpg"; then
-    code="$(status -b "$JAR" -X PUT "$BASE/api/users/$name/thumbs" -H 'content-type: image/jpeg' --data-binary "@$TMP/thumb.jpg")"
-    [ "$code" = 200 ] || warn "$name: thumbnail got $code"
-  else
-    warn "$name: could not cut a thumbnail from $(basename "$b")"
-  fi
 
   printf '%s %s\n' "$name" "$pw" >> .seeded-users
   made=$((made + 1))
-  note "$name  ($(basename "$a") / $(basename "$b"))   $BASE/watch/$name"
+  note "$name  ($(basename "$a"))   $BASE/profile/$name"
 done
 
 say "done: $made account(s). names and passwords are in .seeded-users"

@@ -109,12 +109,12 @@ const shown = (page) =>
     return `${cases.length} refused, the document untouched`;
   });
 
-  await step('the name is not yours: nobody 403, another login 403, and neither changed it', async () => {
+  await step('the name is not yours: nobody 401, another login 403, and neither changed it', async () => {
     const no = await putSocials(anon, ME, DOC);
     const theirs = await putSocials(nosy, ME, DOC);
-    expect(no.status() === 403, `nobody got ${no.status()}`);
+    expect(no.status() === 401, `nobody got ${no.status()}`);
     expect(theirs.status() === 403, `another login got ${theirs.status()}`);
-    expect(/has an account/.test((await body(theirs))?.error || ''), `the refusal says ${JSON.stringify(await body(theirs))}`);
+    expect(/that is not your name/.test((await body(theirs))?.error || ''), `the refusal says ${JSON.stringify(await body(theirs))}`);
     return 'nobody and a stranger both refused';
   });
 

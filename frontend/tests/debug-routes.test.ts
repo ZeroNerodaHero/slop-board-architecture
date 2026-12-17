@@ -26,7 +26,6 @@ test('names after the app collections become :name, ids become :id', () => {
   assert.equal(normalizeRoute('/api/groups/cats/voice/lounge/join'), '/api/groups/:name/voice/:name/join');
   assert.equal(normalizeRoute('/api/groups/cats/roles/r1/members/bob'), '/api/groups/:name/roles/:id/members/:name');
   assert.equal(normalizeRoute('/api/dm/dummy/chat/x1'), '/api/dm/:name/chat/:id');
-  assert.equal(normalizeRoute('/api/users/bob/thumbs/3'), '/api/users/:name/thumbs/:id');
   assert.equal(normalizeRoute('/api/users/messages/avatar'), '/api/users/:name/avatar');
   assert.equal(normalizeRoute('/api/dm/alice/read'), '/api/dm/:name/read');
   assert.equal(normalizeRoute('/api/jannies/alice'), '/api/jannies/:name');

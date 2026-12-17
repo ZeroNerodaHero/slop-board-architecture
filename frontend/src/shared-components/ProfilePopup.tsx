@@ -287,7 +287,7 @@ export function ProfileCard({
                         </Tooltip>
                       </p>
                     )}
-                    <Socials id="profile-popup-socials" doc={socials} />
+                    <Socials id="profile-popup-socials" name={name} doc={socials} />
                   </div>
                 )}
               </div>

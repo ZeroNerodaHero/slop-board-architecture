@@ -18,23 +18,13 @@ export const profileBioStatusAtom = atom('');
 const profileAvatarAtom = atom<number | null>(null);
 const profileCustomAvatarAtom = atom<number | null>(null);
 export const profileAvatarStatusAtom = atom('');
-const profileVerifiedAtom = atom(false);
 
 export const myAvatarVersionAtom = atom((get) => (get(profileForAtom) === get(myNameAtom) ? get(profileAvatarAtom) : null));
 export const myCustomAvatarAtom = atom((get) => (get(profileForAtom) === get(myNameAtom) ? get(profileCustomAvatarAtom) : null));
 
-export const canEditProfileAtom = atom((get) => {
-  const name = get(myNameAtom);
-  if (!isValidName(name)) return false;
-  return !get(profileVerifiedAtom) || get(meAtom) === name;
-});
+export const canEditProfileAtom = atom((get) => Boolean(get(meAtom)));
 
-export const whyNotEditAtom = atom((get) => {
-  const name = get(myNameAtom);
-  if (!isValidName(name)) return 'pick a name first.';
-  if (get(profileVerifiedAtom) && get(meAtom) !== name) return 'log in as that name to edit.';
-  return '';
-});
+export const whyNotEditAtom = atom((get) => (get(meAtom) ? '' : 'log in as that name to edit.'));
 
 const loadedBioAtom = atom('');
 export const profileBioDirtyAtom = atom((get) => get(profileBioAtom).trim() !== get(loadedBioAtom));
@@ -49,7 +39,6 @@ export async function loadMyProfile(): Promise<void> {
     store.set(profileAvatarStatusAtom, '');
     store.set(profileAvatarAtom, null);
     store.set(profileCustomAvatarAtom, null);
-    store.set(profileVerifiedAtom, false);
     store.set(profileForAtom, name);
     store.set(loadedBioAtom, '');
   }
@@ -61,7 +50,6 @@ export async function loadMyProfile(): Promise<void> {
     if (!store.get(profileBioAtom)) store.set(profileBioAtom, store.get(loadedBioAtom));
     store.set(profileAvatarAtom, p.avatar ?? null);
     if (p.avatar != null) store.set(profileCustomAvatarAtom, p.avatar);
-    store.set(profileVerifiedAtom, p.verified === true);
     if (!store.get(canEditProfileAtom)) return;
     const now = await api.avatarInUse(name);
     if (mine !== generation) return;

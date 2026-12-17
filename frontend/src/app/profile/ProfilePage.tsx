@@ -67,7 +67,7 @@ function Loaded({ name, page, mine, onSaved }: { name: string; page: AboutPage; 
   const [draft, setDraft] = useState(page.socials);
   const links = page.socials.links.length;
   const shown = page.blocks.filter((block) => !isBlank(block, links));
-  const inPage = shown.some((block) => block.kind === 'socials');
+  const inPage = page.blocks.some((block) => block.kind === 'socials');
   const open = editing && mine;
   const meta = useMemo(() => (open && inPage ? { ...page, socials: shownDraft(draft, page.socials) } : page), [open, inPage, page, draft]);
   const edit = mine && (
@@ -97,8 +97,12 @@ function Loaded({ name, page, mine, onSaved }: { name: string; page: AboutPage; 
         </Nothing>
       ) : (
         <>
-          {!inPage && links > 0 && <Socials doc={page.socials} />}
-          {edit && <div>{edit}</div>}
+          {!inPage && links > 0 && (
+            <div className="px-3">
+              <Socials name={name} doc={page.socials} />
+            </div>
+          )}
+          {edit && <div className="px-3">{edit}</div>}
         </>
       )}
     </>

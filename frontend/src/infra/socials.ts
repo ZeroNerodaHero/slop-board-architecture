@@ -43,7 +43,7 @@ export const MAX_SOCIALS = 20;
 export const MAX_SOCIAL_URL_CHARS = 500;
 export const MAX_SOCIAL_LABEL_CHARS = 40;
 
-export const EMPTY_SOCIALS: Socials = { layout: 'row', size: 'medium', links: [] };
+const EMPTY_SOCIALS: Socials = { layout: 'row', size: 'medium', links: [] };
 
 const SOCIAL_HOSTS: [SocialKind, string[]][] = [
   ['tiktok', ['tiktok.com']],

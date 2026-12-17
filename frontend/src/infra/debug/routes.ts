@@ -19,7 +19,6 @@ const NEXT: Record<string, { as: Slot; keep?: readonly string[] }> = {
   pins: { as: ':id' },
   messages: { as: ':id' },
   chat: { as: ':id' },
-  thumbs: { as: ':id' },
   assets: { as: ':id' },
   models: { as: ':id' },
   'chat-images': { as: ':id' },

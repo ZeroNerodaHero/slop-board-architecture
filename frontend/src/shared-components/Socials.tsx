@@ -67,11 +67,12 @@ const LINK =
   'border border-primaryStroke bg-backgroundSecondary text-textPrimary hover:border-primaryBlue hover:text-primaryBlue focus-visible:border-primaryBlue focus-visible:outline-none';
 
 interface SocialsProps {
+  name: string;
   doc: SocialsDoc;
   id?: string;
 }
 
-export function Socials({ doc, id = 'socials' }: SocialsProps) {
+export function Socials({ name, doc, id = 'socials' }: SocialsProps) {
   const px = SOCIAL_ICON_PX[doc.size];
   if (doc.links.length === 0) {
     return (
@@ -92,6 +93,7 @@ export function Socials({ doc, id = 'socials' }: SocialsProps) {
               <Tooltip content={doc.layout === 'row' ? host : ''}>
                 <ExternalLink
                   href={link.url}
+                  from={`${name} put this link here, not this site.`}
                   data-kind={link.kind}
                   aria-label={`${word}, ${host}, opens in a new tab`}
                   className={cn(

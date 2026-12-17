@@ -23,26 +23,17 @@ import { ICON_BUTTON } from '@/shared-components/Collapsible';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { INPUT } from '@/shared-components/input';
 import { TextNotice } from '@/shared-components/NoticeDialog';
-import { DragHandle, type DragHandleProps, useReorder } from '@/shared-components/Reorderable';
+import { DragHandle, type DragHandleProps, movedTo, useReorder } from '@/shared-components/Reorderable';
 import { SOCIAL_ICON, SOCIAL_ICON_PX } from '@/shared-components/Socials';
 import { Tooltip } from '@/shared-components/Tooltip';
-import { OptionCard } from '@/shared-components/user-modal/parts';
+import { OptionCard, SECTION_TITLE } from '@/shared-components/user-modal/parts';
 import { useSaveShortcut } from '@/shared-components/useSaveShortcut';
 import { cn } from '@/utils/cn';
 
 const SAMPLE_KINDS: readonly SocialKind[] = ['youtube', 'discord', 'x', 'github', 'web'];
-const GROUP_LABEL = 'text-sm font-semibold text-textSecondary';
 
 function withUrl(link: SocialLink, url: string): SocialLink {
   return { ...link, url, kind: link.kind === 'web' ? (kindOfUrl(socialHref(url) ?? '') ?? 'web') : link.kind };
-}
-
-function moved(links: SocialLink[], from: number, to: number): SocialLink[] {
-  const link = links[from];
-  if (!link || to < 0 || to >= links.length || to === from) return links;
-  const rest = links.filter((_, i) => i !== from);
-  rest.splice(to, 0, link);
-  return rest;
 }
 
 function LayoutPreview({ layout, kinds }: { layout: SocialsLayout; kinds: readonly SocialKind[] }) {
@@ -160,6 +151,7 @@ export function SocialsEditor({ name, doc, styled, onDraft, onSaved, onDone }: S
   const [focusRow, setFocusRow] = useState(-1);
   const latest = useRef(draft);
   const saving = useRef(false);
+  const [busy, setBusy] = useState(false);
   const dirty = socialsKey(draft) !== socialsKey(saved);
   const kinds = useMemo(() => draft.links.map((l) => l.kind), [draft]);
   const keys = useMemo(() => draft.links.map((_, i) => String(i)), [draft]);
@@ -175,7 +167,7 @@ export function SocialsEditor({ name, doc, styled, onDraft, onSaved, onDone }: S
   const reorder = useReorder({
     keys,
     name: (key) => `link ${Number(key) + 1}`,
-    onMove: (key, to) => setLinks(moved(latest.current.links, Number(key), to)),
+    onMove: (key, to) => setLinks(movedTo(keys, key, to).flatMap((k) => latest.current.links[Number(k)] ?? [])),
     keyedByIndex: true
   });
 
@@ -192,15 +184,17 @@ export function SocialsEditor({ name, doc, styled, onDraft, onSaved, onDone }: S
       links.push({ kind: link.kind, url, label: link.label.trim() });
     }
     saving.current = true;
+    setBusy(true);
     try {
       const kept = cleanSocials((await api.saveSocials(name, { layout: sent.layout, size: sent.size, links })).socials);
       onSaved(kept);
       if (latest.current === sent) onDone();
-      else setSaved(kept);
+      else setSaved(sent);
     } catch (err) {
       setNotice(`not saved: ${messageOf(err)}`);
     } finally {
       saving.current = false;
+      setBusy(false);
     }
   };
   const root = useRef<HTMLDivElement | null>(null);
@@ -237,7 +231,7 @@ export function SocialsEditor({ name, doc, styled, onDraft, onSaved, onDone }: S
       )}
 
       <div className="flex flex-col gap-1.5">
-        <span id="socials-kinds-label" className={GROUP_LABEL}>
+        <span id="socials-kinds-label" className={SECTION_TITLE}>
           add a link
         </span>
         <div role="group" aria-labelledby="socials-kinds-label" className="flex flex-wrap gap-2">
@@ -270,8 +264,8 @@ export function SocialsEditor({ name, doc, styled, onDraft, onSaved, onDone }: S
       {styled && (
         <>
           <fieldset className="m-0 border-0 p-0">
-            <legend className={GROUP_LABEL}>layout</legend>
-            <div role="presentation" className="mt-1.5 grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <legend className={SECTION_TITLE}>layout</legend>
+            <div role="presentation" className="mt-1.5 grid grid-cols-2 gap-4 max-md:gap-2">
               {SOCIALS_LAYOUTS.map((layout) => (
                 <OptionCard
                   key={layout}
@@ -281,14 +275,15 @@ export function SocialsEditor({ name, doc, styled, onDraft, onSaved, onDone }: S
                   onChange={() => setDraft({ ...latest.current, layout })}
                   picture={<LayoutPreview layout={layout} kinds={kinds} />}
                   label={layout}
+                  compact
                 />
               ))}
             </div>
           </fieldset>
 
           <fieldset className="m-0 border-0 p-0">
-            <legend className={GROUP_LABEL}>size</legend>
-            <div role="presentation" className="mt-1.5 grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <legend className={SECTION_TITLE}>size</legend>
+            <div role="presentation" className="mt-1.5 grid grid-cols-3 gap-4 max-md:gap-2">
               {SOCIALS_SIZES.map((size) => (
                 <OptionCard
                   key={size}
@@ -302,6 +297,7 @@ export function SocialsEditor({ name, doc, styled, onDraft, onSaved, onDone }: S
                     </span>
                   }
                   label={size}
+                  compact
                 />
               ))}
             </div>
@@ -313,7 +309,7 @@ export function SocialsEditor({ name, doc, styled, onDraft, onSaved, onDone }: S
         <Button ref={saveRef} id="socials-save" size="sm" variant="outline" onClick={() => void save()}>
           save links
         </Button>
-        <Button id="socials-cancel" size="sm" onClick={() => (dirty ? setAsking(true) : onDone())}>
+        <Button id="socials-cancel" size="sm" disabled={busy} onClick={() => (dirty ? setAsking(true) : onDone())}>
           cancel
         </Button>
       </div>
