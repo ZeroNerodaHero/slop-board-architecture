@@ -76,21 +76,6 @@ def env_of(svc):
     return dict(env)
 
 
-def networks_with_alias(svc, alias):
-    nets = svc.get("networks")
-    if isinstance(nets, list):
-        nets = {n: None for n in nets}
-    nets = dict(nets or {})
-    if not nets:
-        nets = {"default": None}
-    target = "default" if "default" in nets else next(iter(nets))
-    conf = dict(nets.get(target) or {})
-    aliases = [a for a in conf.get("aliases") or [] if a != alias]
-    conf["aliases"] = aliases + [alias]
-    nets[target] = conf
-    return nets
-
-
 def stamp(svc, service, i):
     labels = labels_of(svc)
     labels["slop.role"] = service
@@ -109,13 +94,12 @@ def copy_instance(base, service, i, node):
     if node:
         svc["ports"] = [f"${{NODE_IP:?}}:{port_of(service, i)}:{INNER[service]}"]
     svc["labels"], svc["environment"] = stamp(base, service, i)
-    svc["networks"] = networks_with_alias(base, f"{service}-any")
     return svc
 
 
 def first_instance(base, service):
     labels, env = stamp(base, service, 1)
-    return {"labels": labels, "environment": {"INSTANCE": env["INSTANCE"]}, "networks": networks_with_alias(base, f"{service}-any")}
+    return {"labels": labels, "environment": {"INSTANCE": env["INSTANCE"]}}
 
 
 def append_entries(value, entries):

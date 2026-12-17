@@ -170,7 +170,7 @@ steps() {
 
 echo "== one instance of each: every service surges"
 reset
-out="$(deploy redeploy_service api 2>&1)" || bad "the roll ended well ($out)"
+out="$(deploy redeploy_api 2>&1)" || bad "the roll ended well ($out)"
 want="up -d --no-deps --no-recreate s3
 up -d --no-deps --no-build pages
 up -d --no-deps --no-build fleet
@@ -202,7 +202,7 @@ lacks "the token never reaches the log" "$(cat "$D/log")" opstoken-test
 echo "== a node carries the traffic: no surge"
 reset
 touch "$S/node-carries"
-deploy redeploy_service api >/dev/null 2>&1 || bad "the roll ended well"
+deploy redeploy_api >/dev/null 2>&1 || bad "the roll ended well"
 lacks "no second instance" "$(steps)" "fleet replicas"
 is_eq "api restarts once, drained" "$(steps | grep -c 'force-recreate api$')" 1
 
@@ -210,7 +210,7 @@ echo "== API_REPLICAS=3: the new ones start, then 1/3 .. 3/3"
 reset
 touch "$S/node-carries"
 printf 'API_REPLICAS=3\n' >> "$D/repo/.env"
-deploy redeploy_service api >/dev/null 2>&1 || bad "the roll ended well"
+deploy redeploy_api >/dev/null 2>&1 || bad "the roll ended well"
 want="up -d --no-deps --no-build api-2 api-3
 fleet roll restarting api 1/1
 up -d --no-deps --no-build --force-recreate api
@@ -219,13 +219,13 @@ is_eq "api-2 and api-3 are new, so they just start; the running api is rolled" "
 has "the generated file has them" "$(cat "$D/repo/.replicas.json")" '"api-3"'
 is_eq "swapped_containers names every instance" "$(deploy swapped_containers 2>/dev/null)" "api api-2 api-3 chat events agent "
 : > "$D/log"
-deploy redeploy_service api >/dev/null 2>&1 || bad "the second roll ended well"
+deploy redeploy_api >/dev/null 2>&1 || bad "the second roll ended well"
 is_eq "three running instances: 1/3, 2/3, 3/3" "$(steps | grep '^fleet roll done api')" "fleet roll done api 1/3
 fleet roll done api-2 2/3
 fleet roll done api-3 3/3"
 sed -i.bak '/^API_REPLICAS=/d' "$D/repo/.env"
 : > "$D/log"
-deploy redeploy_service api >/dev/null 2>&1 || bad "going back to one ended well"
+deploy redeploy_api >/dev/null 2>&1 || bad "going back to one ended well"
 is_eq "back to one: 3, then 2 are drained and removed" "$(steps | grep -E 'removing|^rm ')" "fleet roll removing api-3 1/1
 rm -f api-3
 fleet roll removing api-2 2/2
@@ -234,7 +234,7 @@ rm -f api-2"
 echo "== a bad image goes back and stops the roll"
 reset
 touch "$S/fail-chat"
-if out="$(deploy redeploy_service api 2>&1)"; then bad "it fails"; else ok "it fails"; fi
+if out="$(deploy redeploy_api 2>&1)"; then bad "it fails"; else ok "it fails"; fi
 has "with what happened" "$out" "roll stopped: chat didn't come up on newtag1, so it went back to the image it ran before (sha256:old)"
 has "and chat's last log lines" "$out" "fake log line of chat"
 want="fleet roll restarting chat 1/1
@@ -258,20 +258,20 @@ is_eq ".roll.json: the last step was taking the surge away" "$(python3 -c 'impor
 
 echo "== too little memory for a surge"
 reset
-ROLL_FREE_MB=900 deploy redeploy_service api >/dev/null 2>&1 || bad "the roll ended well"
+ROLL_FREE_MB=900 deploy redeploy_api >/dev/null 2>&1 || bad "the roll ended well"
 lacks "no second instance" "$(steps)" "fleet replicas"
 is_eq "each restarts in place" "$(steps | grep -c -- '--force-recreate')" 3
 
 echo "== ROLL=off swaps all at once"
 reset
-ROLL=off deploy redeploy_service api >/dev/null 2>&1 || bad "the swap ended well"
+ROLL=off deploy redeploy_api >/dev/null 2>&1 || bad "the swap ended well"
 is_eq "one up, no fleet" "$(steps)" "up -d --no-deps --no-recreate s3
 up -d --no-deps --no-build api chat events agent"
 
 echo "== without fleet"
 reset
 sed -i.bak '/^COMPOSE_FILE=/d' "$D/repo/.env"
-deploy redeploy_service api > "$D/out" 2>&1 || bad "one of each swaps as before"
+deploy redeploy_api > "$D/out" 2>&1 || bad "one of each swaps as before"
 has "it says why it swaps" "$(cat "$D/out")" "no fleet here (COMPOSE_FILE has no fleet/hub.yml)"
 is_eq "and swaps as today" "$(steps | tail -1)" "up -d --no-deps --no-build api chat events agent"
 printf 'API_REPLICAS=2\n' >> "$D/repo/.env"
@@ -285,7 +285,7 @@ reset
 kill "$FLEET_PID" 2>/dev/null || true
 wait "$FLEET_PID" 2>/dev/null || true
 FLEET_PID=""
-if out="$(deploy bash -c 'true' 2>&1 && deploy redeploy_service api 2>&1)"; then bad "it stops"; else ok "it stops"; fi
+if out="$(deploy bash -c 'true' 2>&1 && deploy redeploy_api 2>&1)"; then bad "it stops"; else ok "it stops"; fi
 has "saying fleet isn't answering" "$out" "fleet didn't answer on http://127.0.0.1:$FPORT/health"
 lacks "before anything restarted" "$(steps)" "force-recreate"
 

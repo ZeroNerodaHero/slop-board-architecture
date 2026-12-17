@@ -77,7 +77,7 @@ ensure_role() {
   pw="$(db_password ADMIN_DB_PASSWORD)"
   rw="$(db_password ADMIN_RW_DB_PASSWORD)"
   say "roles admin_ro (reads) and admin_rw (the group cap and admin accounts) on $DB_CONTAINER"
-  "${DOCKER[@]}" exec -i "$DB_CONTAINER" psql -q -X -v ON_ERROR_STOP=1 -U nodentity -d nodentity <<SQL
+  "${DOCKER[@]}" exec -i "$DB_CONTAINER" psql -1 -q -X -v ON_ERROR_STOP=1 -U nodentity -d nodentity <<SQL
 DO \$\$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'admin_ro') THEN
@@ -110,7 +110,6 @@ GRANT SELECT (from_id, to_id) ON dms TO admin_ro;
 GRANT SELECT (follower_id, followed_id, followed_at) ON follows TO admin_ro;
 GRANT SELECT (id, group_name, name, color) ON roles TO admin_ro;
 GRANT SELECT (user_id, role_id) ON role_members TO admin_ro;
-GRANT SELECT ON boards, board_threads, board_posts, board_post_images, board_post_files, board_bans, board_post_removals, site_news TO admin_ro;
 GRANT SELECT (id, username, password_hash, generation, user_id, created_at, created_by, password_set_at, revoked_at, revoked_by, last_login_at, admin_level, stats_level) ON admin_accounts TO admin_ro;
 GRANT SELECT ON group_ip_bans, ip_allow, ip_block_log, account_nets TO admin_ro;
 GRANT SELECT (id) ON users TO admin_rw;

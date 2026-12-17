@@ -188,7 +188,7 @@ echo "== replicas: the extra instances' compose services"
 replicas() { python3 -B "$ROOT/scripts/fleet/replicas.py" "$@"; }
 printf 'POSTGRES_PASSWORD=plantedPW4c1d9e\nNODE_NAME=node9\nNODE_IP=10.66.0.9\nHUB_IP=10.66.0.1\n' > "$T/planted.env"
 check "replicas.py writes the node's file" replicas --node --project-directory "$ROOT" -f "$ROOT/docker-compose.yml" -f "$ROOT/fleet/node.yml" --env-file "$T/planted.env" --out "$T/replicas.json" api=3 chat=2 events=2
-check "names, ports, labels, INSTANCE and the -any alias on every instance" python3 -B - "$T/replicas.json" <<'PY2'
+check "names, ports, labels and INSTANCE on every instance" python3 -B - "$T/replicas.json" <<'PY2'
 import json, sys
 doc = json.load(open(sys.argv[1]))
 svc = doc["services"]
@@ -202,12 +202,10 @@ for name, (role, i, port, inner) in want.items():
     assert s["ports"] == [f"${{NODE_IP:?}}:{port}:{inner}"], s["ports"]
     assert s["labels"] == {"slop.role": role, "slop.instance": str(i)}, s["labels"]
     assert s["environment"]["INSTANCE"] == str(i)
-    assert s["networks"]["default"]["aliases"] == [f"{role}-any"], s["networks"]
     assert "depends_on" not in s and "build" not in s, s.keys()
 for role in ("api", "chat", "events"):
     s = svc[role]
     assert s["labels"] == {"slop.role": role, "slop.instance": "1"} and s["environment"] == {"INSTANCE": "1"}, s
-    assert s["networks"]["default"]["aliases"] == [f"{role}-any"], s
     assert "ports" not in s and "container_name" not in s and "image" not in s, s
 assert svc["api-2"]["image"] == "${IMAGES:-}nodentity-api:${TAG:-latest}", svc["api-2"]["image"]
 assert svc["chat-2"]["command"] == ["chat"], svc["chat-2"].get("command")
@@ -520,7 +518,6 @@ for name, port in want.items():
     assert pub == [("10.66.0.9", port)], (name, pub)
     assert not s.get("hostname"), name
     assert s["labels"]["slop.instance"] == ("1" if name == "api" else name.split("-")[1]), (name, s["labels"])
-    assert "api-any" in (s["networks"]["default"] or {}).get("aliases", []) or not name.startswith("api"), (name, s["networks"])
 assert svc["api-2"]["container_name"] == "api-node9-2" and svc["api-2"]["environment"]["INSTANCE"] == "2"
 assert "api-2=http://api-2:9300" in svc["agent"]["environment"]["TIMINGS_FROM"]
 PY2

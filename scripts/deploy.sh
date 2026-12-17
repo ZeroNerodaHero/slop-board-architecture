@@ -1156,19 +1156,16 @@ roll_app() {
   rm -f "$FLEET_REPLY"
 }
 
-redeploy_service() {
-  build_one "$1"
-  if [ "$1" = api ] && is_edge; then
+redeploy_api() {
+  build_one api
+  if is_edge; then
     say "edge: api runs on the data node, so only fleet and the agent take the new image here"
     "${DOCKER[@]}" compose up -d --no-deps ${UP_FLAGS[@]+"${UP_FLAGS[@]}"} fleet agent
     wait_fleet
     sync_caddy
-  elif [ "$1" = api ]; then
+  else
     "${DOCKER[@]}" compose up -d --no-deps --no-recreate s3
     roll_app
-  else
-    say "swapping the $1 container"
-    "${DOCKER[@]}" compose up -d --no-deps ${UP_FLAGS[@]+"${UP_FLAGS[@]}"} "$1"
   fi
 }
 
@@ -1281,7 +1278,7 @@ redeploy_targets() {
   for t in ${TARGETS[@]+"${TARGETS[@]}"}; do
     case "$t" in
       frontend) redeploy_frontend; sync_caddy; purge_html_cache ;;
-      api) redeploy_service "$t" ;;
+      api) redeploy_api ;;
       voice) ! voice_on || build_one voice ;;
       stats) build_one api; deploy_monitor; redeploy_stats ;;
       caddy) say "Caddyfile changed, bringing caddy up to it"; sync_caddy; ! is_edge || "${DOCKER[@]}" compose up -d --no-deps --force-recreate cache ;;
@@ -1383,8 +1380,7 @@ reexec_if_updated() {
 changed_services() {
   git diff --name-only "$1" "$2" | while IFS= read -r f; do
     case "$f" in
-      Cargo.toml|Cargo.lock) printf 'api\nvoice\n' ;;
-      .dockerignore) printf 'api\nvoice\n' ;;
+      Cargo.toml|Cargo.lock|.dockerignore) printf 'api\nvoice\n' ;;
       frontend/.dockerignore) echo frontend ;;
       api/*) echo api ;;
       voice/*) echo voice ;;
@@ -1638,7 +1634,7 @@ show_result() {
 ########################################################################
 
   The cert is self-signed, so the browser warns. Click "Advanced" ->
-  "Proceed to ${PUBLIC_IP} (unsafe)". Camera only works on https, so this
+  "Proceed to ${PUBLIC_IP} (unsafe)". Microphone only works on https, so this
   warning is expected. The site works after you proceed.
 
   Logs:         ${DOCKER[*]} compose logs -f api
