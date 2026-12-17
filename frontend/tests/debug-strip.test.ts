@@ -74,7 +74,7 @@ test('p95 is flagged only well above the median', () => {
 });
 
 test('an api key splits into a method badge and the path past /api', () => {
-  assert.deepEqual(routeParts('GET /api/streamers/:name/about-page'), { method: 'GET', badge: 'G', path: '/streamers/:name/about-page' });
+  assert.deepEqual(routeParts('GET /api/users/:name/about-page'), { method: 'GET', badge: 'G', path: '/users/:name/about-page' });
   assert.deepEqual(routeParts('POST /api/streams/:name/watch'), { method: 'POST', badge: 'P', path: '/streams/:name/watch' });
   assert.deepEqual(routeParts('DELETE /api/groups/:name'), { method: 'DELETE', badge: 'D', path: '/groups/:name' });
 });

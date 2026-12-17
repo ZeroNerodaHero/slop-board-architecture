@@ -3,7 +3,7 @@ export const UNREAD_CAP = 99;
 export interface RoomNote {
   kind: string;
   read: boolean;
-  room?: string | null;
+  channel?: string | null;
 }
 
 export type Mutes = ReadonlyMap<string, readonly string[]>;
@@ -19,11 +19,11 @@ export function unreadLabel(count: number): string {
 export function groupUnread(notes: readonly RoomNote[], mutes: Mutes): Map<string, number> {
   const counts = new Map<string, number>();
   for (const note of notes) {
-    if (note.read || (note.kind !== 'chat' && note.kind !== 'mention') || !note.room) continue;
-    const cut = note.room.indexOf('/');
+    if (note.read || (note.kind !== 'chat' && note.kind !== 'mention') || !note.channel) continue;
+    const cut = note.channel.indexOf('/');
     if (cut <= 0) continue;
-    const server = note.room.slice(0, cut);
-    if (mutes.get(server)?.includes(note.room.slice(cut + 1))) continue;
+    const server = note.channel.slice(0, cut);
+    if (mutes.get(server)?.includes(note.channel.slice(cut + 1))) continue;
     counts.set(server, (counts.get(server) ?? 0) + 1);
   }
   return counts;

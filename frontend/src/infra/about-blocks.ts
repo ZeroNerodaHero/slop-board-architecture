@@ -1,6 +1,6 @@
 import type { Socials } from './socials.ts';
 
-export const BLOCK_KINDS = ['heading', 'text', 'panel', 'image', 'gallery', 'buttons', 'socials', 'clip', 'sound', 'stats', 'quote', 'divider'] as const;
+export const BLOCK_KINDS = ['heading', 'text', 'panel', 'image', 'gallery', 'buttons', 'socials', 'clip', 'sound', 'quote', 'divider'] as const;
 export type BlockKind = (typeof BLOCK_KINDS)[number];
 export const RETIRED_KINDS: ReadonlySet<BlockKind> = new Set(['quote', 'divider', 'gallery', 'panel', 'buttons', 'clip', 'sound']);
 export const ADD_KINDS: readonly BlockKind[] = BLOCK_KINDS.filter((k) => k !== 'heading' && !RETIRED_KINDS.has(k));
@@ -266,7 +266,6 @@ export interface AboutBlock {
   bg: number;
   label: string;
   link: string;
-  socials: boolean;
   items: BlockItem[];
   html?: string;
   video?: boolean;
@@ -276,8 +275,6 @@ export interface AboutPage {
   blocks: AboutBlock[];
   cols: number;
   pcols?: number;
-  followers: number;
-  joined: string | null;
   avatar: number | null;
   socials: Socials;
   changed?: boolean;
@@ -303,7 +300,6 @@ export const WANTS: Record<BlockKind, Wants> = {
   socials: { title: true },
   clip: { title: true, file: 'video' },
   sound: { title: true, file: 'sound' },
-  stats: {},
   quote: { md: true, sub: true },
   divider: { title: true }
 };
@@ -312,13 +308,13 @@ export const FONT_WORD: Record<Font, string> = { geist: 'geist', mono: 'geist mo
 
 function oldSpan(kind: BlockKind): number {
   if (kind === 'heading' || kind === 'gallery' || kind === 'divider') return 12;
-  if (kind === 'buttons' || kind === 'socials' || kind === 'sound' || kind === 'stats') return 4;
+  if (kind === 'buttons' || kind === 'socials' || kind === 'sound') return 4;
   return 6;
 }
 
 export function defaultRows(kind: BlockKind): number {
   if (kind === 'panel' || kind === 'image' || kind === 'gallery' || kind === 'clip') return 3;
-  if (kind === 'socials' || kind === 'sound' || kind === 'stats' || kind === 'divider') return 1;
+  if (kind === 'socials' || kind === 'sound' || kind === 'divider') return 1;
   return 2;
 }
 
@@ -644,7 +640,6 @@ export function blankBlock(kind: BlockKind, over: Partial<AboutBlock> = {}): Abo
     bg: 0,
     label: '',
     link: '',
-    socials: false,
     items: [],
     ...over
   };
@@ -656,8 +651,6 @@ function starterParts(kind: BlockKind): Partial<AboutBlock> {
       return { title: 'my page', sub: 'what i do' };
     case 'text':
       return { md: '' };
-    case 'stats':
-      return { socials: true };
     default:
       return {};
   }
@@ -712,27 +705,11 @@ export function isVideo(b: Pick<AboutBlock, 'kind' | 'file' | 'video'>): boolean
 }
 
 export function fileSrc(name: string, id: number): string {
-  return `/api/streamers/${encodeURIComponent(name)}/about-file/${id}`;
+  return `/api/users/${encodeURIComponent(name)}/about-file/${id}`;
 }
 
 export function filesOf(blocks: readonly AboutBlock[]): number[] {
   return blocks.flatMap((b) => [b.file, b.bg, ...b.items.map((i) => i.file)]).filter((id) => id > 0);
-}
-
-export function compactCount(n: number): string {
-  if (n < 1000) return String(n);
-  if (n < 10_000) return `${(Math.floor(n / 100) / 10).toString()}K`;
-  if (n < 1_000_000) return `${Math.floor(n / 1000)}K`;
-  return `${(Math.floor(n / 100_000) / 10).toString()}M`;
-}
-
-const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
-
-export function joinedWord(iso: string | null): string {
-  if (!iso) return '';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
-  return `${MONTHS[d.getMonth()]} '${String(d.getFullYear() % 100).padStart(2, '0')}`;
 }
 
 function escapeText(c: string): string {

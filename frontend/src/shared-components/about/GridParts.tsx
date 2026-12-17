@@ -1,6 +1,5 @@
 import {
   RiAddLine,
-  RiBarChart2Line,
   RiCheckboxBlankLine,
   RiDoubleQuotesL,
   RiGalleryView2,
@@ -43,7 +42,6 @@ export const KIND_ICON: Record<BlockKind, ReactNode> = {
   socials: <RiGroupLine size={14} aria-hidden />,
   clip: <RiVideoLine size={14} aria-hidden />,
   sound: <RiMusic2Line size={14} aria-hidden />,
-  stats: <RiBarChart2Line size={14} aria-hidden />,
   quote: <RiDoubleQuotesL size={14} aria-hidden />,
   divider: <RiSeparator size={14} aria-hidden />
 };

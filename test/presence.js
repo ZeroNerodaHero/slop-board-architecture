@@ -53,7 +53,7 @@ async function pollUntil(fn, until, { timeout, interval = 300, label }) {
 
 (async () => {
   const api = await request.newContext({ baseURL: BASE, ignoreHTTPSErrors: true });
-  const presenceOf = async (name) => (await (await api.get(`/api/streamers/${name}`)).json()).presence;
+  const presenceOf = async (name) => (await (await api.get(`/api/users/${name}`)).json()).presence;
   const presenceIs = (name, want, timeout = 5000) => pollUntil(() => presenceOf(name), (p) => p === want, { timeout, label: `${name} is ${want}` });
   const shownIs = (page, selector, want, timeout = 5000) => page.waitForSelector(`${selector}[data-presence="${want}"]`, { timeout });
   const pick = async (page, choice) => {

@@ -264,8 +264,8 @@ const controlInner = (shield) => ({ ...textInner(''), kind: 'control', control: 
     if (up.status() !== 201) throw new Error(`signup of ${name} got ${up.status()}`);
     ids[name] = (await body(await ctx.get('/api/me')))?.id;
   }
-  await ann.post(`/api/streamers/${BEN}/follow`);
-  await ben.post(`/api/streamers/${ANN}/follow`);
+  await ann.post(`/api/users/${BEN}/follow`);
+  await ben.post(`/api/users/${ANN}/follow`);
   const config = await body(await ann.get('/api/shield/config'));
   const on = !!(config?.enabled?.keys && config?.enabled?.dms && config?.allowed);
 
@@ -656,7 +656,7 @@ const controlInner = (shield) => ({ ...textInner(''), kind: 'control', control: 
       const lines = (await body(plain))?.lines ?? [];
       expect(lines.length === 1 && lines[0].sealed.epoch === 2 && !JSON.stringify(lines).includes(SENTINEL), `sealed page: ${lines.length} lines`);
       const notes = await body(await ben.get('/api/notifications'));
-      const mention = notes.items.find((n) => n.kind === 'mention' && n.room?.startsWith(group));
+      const mention = notes.items.find((n) => n.kind === 'mention' && n.channel?.startsWith(group));
       expect(mention && mention.text === '' && mention.sealed === true, `ben's mention: ${JSON.stringify(mention)}`);
       return 'flip, kick, epoch 2';
     });
@@ -948,7 +948,7 @@ const controlInner = (shield) => ({ ...textInner(''), kind: 'control', control: 
     await phone.dispose();
   }
 
-  await ann.post(`/api/streamers/${BEN}/unfollow`);
+  await ann.post(`/api/users/${BEN}/unfollow`);
   const passed = results.filter(Boolean).length;
   console.log(`\n${passed}/${results.length} passed`);
   process.exit(passed === results.length ? 0 : 1);
