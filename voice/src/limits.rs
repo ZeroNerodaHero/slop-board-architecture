@@ -13,7 +13,6 @@ const WINDOW: Duration = Duration::from_secs(60);
 pub(crate) fn per_minute(path: &str) -> u32 {
     match path {
         "/ws" => 60,
-        "/thumb/{file}" => 3000,
         _ => 600,
     }
 }
@@ -48,9 +47,6 @@ fn forwarded_ip(headers: &HeaderMap) -> Option<String> {
 fn route_of(path: &str) -> &'static str {
     match path {
         "/ws" => "/ws",
-        "/thumb/{file}" => "/thumb/{file}",
-        "/live" => "/live",
-        "/viewers" => "/viewers",
         _ => "/health",
     }
 }
@@ -86,7 +82,7 @@ mod tests {
             assert!(l.hit("1.2.3.4", "/ws", 60, now).is_ok());
         }
         assert_eq!(l.hit("1.2.3.4", "/ws", 60, now + Duration::from_secs(15)), Err(45));
-        assert!(l.hit("1.2.3.4", "/thumb/{file}", 3000, now).is_ok());
+        assert!(l.hit("1.2.3.4", "/health", 600, now).is_ok());
         assert!(l.hit("5.6.7.8", "/ws", 60, now).is_ok());
         assert!(l.hit("1.2.3.4", "/ws", 60, now + WINDOW).is_ok());
     }
@@ -94,7 +90,6 @@ mod tests {
     #[test]
     fn the_counts() {
         assert_eq!(per_minute("/ws"), 60);
-        assert_eq!(per_minute("/thumb/{file}"), 3000);
         assert_eq!(per_minute("/health"), 600);
     }
 }

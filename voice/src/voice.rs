@@ -2003,7 +2003,7 @@ mod tests {
         let mut rooms = Rooms::default();
         rooms.rooms.insert("g/lounge".into(), room_of(vec![al, tabbed("bo", "u2", "t", 8)]));
         rooms.rooms.insert("h/lounge".into(), room_of(vec![sitter("cy", Some("u3"))]));
-        let mut seen = rooms.rooms["g/lounge"].tx.subscribe();
+        let seen = rooms.rooms["g/lounge"].tx.subscribe();
         let order: Order = serde_json::from_str(r#"{"action":"rename","server":"g","channel":"lounge","to":"hall"}"#).unwrap();
         assert_eq!((order.action, order.channel.as_deref(), order.to.as_deref()), (Action::Rename, Some("lounge"), Some("hall")));
 
