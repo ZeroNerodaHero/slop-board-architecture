@@ -19,7 +19,6 @@ use redis::AsyncCommands;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::Sha256;
-use sqlx::postgres::PgRow;
 use sqlx::{FromRow, Postgres, Row, Transaction};
 use uuid::Uuid;
 
@@ -300,6 +299,7 @@ pub(crate) fn private_json(status: StatusCode, body: Value, cookie: Option<Strin
     res
 }
 
+#[derive(sqlx::FromRow)]
 struct BoardRow {
     slug: String,
     title: String,
@@ -320,30 +320,6 @@ struct BoardRow {
     archived: i64,
 }
 
-impl FromRow<'_, PgRow> for BoardRow {
-    fn from_row(row: &PgRow) -> Result<Self, sqlx::Error> {
-        Ok(BoardRow {
-            slug: row.try_get(0)?,
-            title: row.try_get(1)?,
-            description: row.try_get(2)?,
-            belong: row.try_get(3)?,
-            dont: row.try_get(4)?,
-            note: row.try_get(5)?,
-            hue: row.try_get(6)?,
-            slots: row.try_get(7)?,
-            bump_limit: row.try_get(8)?,
-            post_max: row.try_get(9)?,
-            strict_sfw: row.try_get(10)?,
-            auto_archive: row.try_get(11)?,
-            site_mods_only: row.try_get(12)?,
-            threads: row.try_get(13)?,
-            posts: row.try_get(14)?,
-            images: row.try_get(15)?,
-            archived: row.try_get(16)?,
-        })
-    }
-}
-
 fn board_json(row: &BoardRow) -> Value {
     json!({
         "slug": row.slug, "title": row.title, "description": row.description, "belong": row.belong, "dont": row.dont, "note": row.note,
@@ -362,10 +338,10 @@ fn site_totals(boards: &[BoardRow]) -> Value {
     })
 }
 
-const BOARD_COLS: &str = "b.slug, b.name, b.description, b.belong, b.dont, b.note, b.hue, b.slot_cap, b.bump_limit, b.post_max, b.strict_sfw, b.auto_archive, b.site_mods_only, b.live_count,
-    (SELECT count(*) + COALESCE(sum(t.reply_count), 0) FROM board_threads t WHERE t.board_id = b.id AND t.archived_at IS NULL)::bigint,
-    (SELECT COALESCE(sum(t.image_count), 0) FROM board_threads t WHERE t.board_id = b.id AND t.archived_at IS NULL)::bigint,
-    (SELECT count(*) FROM board_threads t WHERE t.board_id = b.id AND t.archived_at IS NOT NULL)";
+const BOARD_COLS: &str = "b.slug, b.name AS title, b.description, b.belong, b.dont, b.note, b.hue, b.slot_cap AS slots, b.bump_limit, b.post_max, b.strict_sfw, b.auto_archive, b.site_mods_only, b.live_count AS threads,
+    (SELECT count(*) + COALESCE(sum(t.reply_count), 0) FROM board_threads t WHERE t.board_id = b.id AND t.archived_at IS NULL)::bigint AS posts,
+    (SELECT COALESCE(sum(t.image_count), 0) FROM board_threads t WHERE t.board_id = b.id AND t.archived_at IS NULL)::bigint AS images,
+    (SELECT count(*) FROM board_threads t WHERE t.board_id = b.id AND t.archived_at IS NOT NULL) AS archived";
 
 async fn list_boards(State(s): State<AppState>) -> Result<Response, ApiError> {
     on(&s)?;
@@ -462,12 +438,12 @@ impl Unzip4 for Option<(bool, bool, DateTime<Utc>, Uuid)> {
 }
 
 async fn load_board(s: &AppState, slug: &str, allow_archived: bool) -> Result<(Uuid, BoardRow), ApiError> {
-    let row = sqlx::query(&format!("SELECT {BOARD_COLS}, b.id, b.archived_at IS NOT NULL FROM boards b WHERE b.slug = $1")).bind(slug).fetch_optional(&s.db).await?;
+    let row = sqlx::query(&format!("SELECT {BOARD_COLS}, b.id, b.archived_at IS NOT NULL AS board_archived FROM boards b WHERE b.slug = $1")).bind(slug).fetch_optional(&s.db).await?;
     let Some(row) = row else { return Err(coded(StatusCode::NOT_FOUND, "no such board", "not_found")) };
-    if row.try_get::<bool, _>(18)? && !allow_archived {
+    if row.try_get::<bool, _>("board_archived")? && !allow_archived {
         return Err(coded(StatusCode::NOT_FOUND, "no such board", "not_found"));
     }
-    Ok((row.try_get(17)?, BoardRow::from_row(&row)?))
+    Ok((row.try_get("id")?, BoardRow::from_row(&row)?))
 }
 
 fn encode_catalogue(sticky: bool, sunk: bool, at: DateTime<Utc>, id: Uuid) -> String {
@@ -2098,6 +2074,7 @@ async fn delete_post(State(s): State<AppState>, headers: HeaderMap, Path((slug, 
     }
     if let Some((id, _)) = &video {
         sqlx::query("DELETE FROM chat_videos WHERE id = $1").bind(id).execute(&mut *tx).await?;
+        media::remember_removed(&mut *tx, Kind::Video, *id, None).await?;
     }
     if let Some((id, _)) = &poster {
         sqlx::query("DELETE FROM chat_images WHERE id = $1").bind(id).execute(&mut *tx).await?;
@@ -2105,9 +2082,6 @@ async fn delete_post(State(s): State<AppState>, headers: HeaderMap, Path((slug, 
     }
     if let Some(id) = file_id {
         media::remember_removed(&mut *tx, Kind::File, id, None).await?;
-    }
-    if let Some((id, _)) = &video {
-        media::remember_removed(&mut *tx, Kind::Video, *id, None).await?;
     }
     tx.commit().await?;
     if let Some(id) = file_id {

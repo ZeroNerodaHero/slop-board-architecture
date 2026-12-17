@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use axum::body::Bytes;
 use axum::extract::rejection::{BytesRejection, FailedToBufferBody};
-use axum::extract::{FromRequest, Path, RawQuery, Request, State};
+use axum::extract::{FromRequest, OriginalUri, Path, RawQuery, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use serde_json::json;
@@ -20,10 +20,10 @@ use crate::pictures::{self, WEBP};
 use crate::{chat_images, s3, ApiError, AppState};
 
 pub(crate) const MAX_BYTES: usize = 25 * 1024 * 1024;
-pub(crate) const TEXT_MAX_BYTES: usize = 64 * 1024;
-pub(crate) const PDF_MAX_PAGES: i32 = 50;
-pub(crate) const SERVE_CSP: &str = "default-src 'none'; sandbox";
-pub(crate) const PDF_CSP: &str = "default-src 'none'; object-src 'self'; frame-ancestors 'self'";
+const TEXT_MAX_BYTES: usize = 64 * 1024;
+const PDF_MAX_PAGES: i32 = 50;
+const SERVE_CSP: &str = "default-src 'none'; sandbox";
+const PDF_CSP: &str = "default-src 'none'; object-src 'self'; frame-ancestors 'self'";
 
 const PDF: &str = "application/pdf";
 const TEXT: &str = "text/plain";
@@ -44,13 +44,13 @@ const NAME_MAX: usize = 120;
 static PDF_JOBS: Semaphore = Semaphore::const_new(2);
 
 #[derive(Debug, PartialEq)]
-pub(crate) enum Sniffed {
+enum Sniffed {
     Pdf,
     Video,
     Text,
 }
 
-pub(crate) fn sniff(bytes: &[u8]) -> Result<Sniffed, &'static str> {
+fn sniff(bytes: &[u8]) -> Result<Sniffed, &'static str> {
     if bytes.is_empty() {
         return Err(EMPTY);
     }
@@ -91,7 +91,7 @@ fn sniff_status(why: &str) -> StatusCode {
     }
 }
 
-pub(crate) fn clean_name(raw: Option<&str>, kind: &str, mime: &str) -> String {
+fn clean_name(raw: Option<&str>, kind: &str, mime: &str) -> String {
     let base = raw.unwrap_or_default().rsplit(['/', '\\']).next().unwrap_or_default();
     let kept: String = base.chars().filter(|c| !c.is_control() && !matches!(c, '"' | '\'' | '`')).collect();
     let name: String = kept.trim().chars().take(NAME_MAX).collect();
@@ -121,19 +121,19 @@ pub(crate) fn key_of(id: Uuid, kind: &str) -> String {
     format!("board-files/{id}.{ext}")
 }
 
-pub(crate) fn parse_pdfinfo_pages(stdout: &str) -> Option<i32> {
+fn parse_pdfinfo_pages(stdout: &str) -> Option<i32> {
     stdout.lines().find_map(|line| line.strip_prefix("Pages:")).and_then(|n| n.trim().parse().ok())
 }
 
 #[derive(Debug, PartialEq)]
-pub(crate) enum PdfFault {
+enum PdfFault {
     Refused(&'static str),
     Unavailable(String),
 }
 
-pub(crate) struct PdfReady {
-    pub(crate) pages: i32,
-    pub(crate) frames: Vec<Vec<u8>>,
+struct PdfReady {
+    pages: i32,
+    frames: Vec<Vec<u8>>,
 }
 
 fn fault(why: RunError) -> PdfFault {
@@ -147,7 +147,7 @@ fn fault(why: RunError) -> PdfFault {
     }
 }
 
-pub(crate) fn pdf_prepare(bytes: &[u8], render_frames: bool) -> Result<PdfReady, PdfFault> {
+fn pdf_prepare(bytes: &[u8], render_frames: bool) -> Result<PdfReady, PdfFault> {
     let scratch = Scratch::new().map_err(|e| PdfFault::Unavailable(format!("scratch dir: {e}")))?;
     let input = scratch.file("in.pdf");
     std::fs::write(&input, bytes).map_err(|e| PdfFault::Unavailable(format!("write the upload: {e}")))?;
@@ -199,7 +199,7 @@ async fn pdf_ready(body: Bytes, render_frames: bool) -> Result<PdfReady, ApiErro
     }
 }
 
-pub(crate) fn blocked_word_hit(text: &str, words: &[Banned]) -> Option<String> {
+fn blocked_word_hit(text: &str, words: &[Banned]) -> Option<String> {
     automod::Matcher::new(words, automod::Settings::default(), 0).find(text).map(|hit| hit.word)
 }
 
@@ -212,7 +212,7 @@ fn site_blocked_words() -> Vec<Banned> {
         .collect()
 }
 
-pub(crate) fn serve_headers(mime: &str, name: &str, download: bool, public: bool) -> HeaderMap {
+fn serve_headers(mime: &str, name: &str, download: bool, public: bool) -> HeaderMap {
     let mut out = HeaderMap::new();
     let content_type = if mime.starts_with("text/") { format!("{mime}; charset=utf-8") } else { mime.to_owned() };
     out.insert(header::CONTENT_TYPE, HeaderValue::from_str(&content_type).unwrap_or(HeaderValue::from_static("application/octet-stream")));
@@ -441,8 +441,8 @@ async fn store_text(s: &AppState, claim: &Claim<'_>, body: Bytes) -> Result<Held
     if blocked_word_hit(text, &site_blocked_words()).is_some() {
         return Err(boards::coded(StatusCode::UNPROCESSABLE_ENTITY, BLOCKED, "blocked_word"));
     }
-    let up = moderate::Upload { kind: UploadKind::BoardText, who: claim.poster.account, ip: Some(claim.ip), mime: TEXT, key: None, sha: None };
-    let passed = moderate::check_text(s, up, &sha, text).await?;
+    let up = moderate::Upload { kind: UploadKind::BoardText, who: claim.poster.account, ip: Some(claim.ip), mime: TEXT, key: None, sha: Some(&sha) };
+    let passed = moderate::check_text(s, up, text).await?;
     let file = HeldFile {
         id: boards::fresh_id(),
         kind: "text".into(),
@@ -462,7 +462,7 @@ async fn store_text(s: &AppState, claim: &Claim<'_>, body: Bytes) -> Result<Held
     Ok(file)
 }
 
-pub(crate) async fn show(State(s): State<AppState>, headers: HeaderMap, Me(me): Me, Path(id): Path<String>, RawQuery(query): RawQuery) -> Result<Response, ApiError> {
+pub(crate) async fn show(State(s): State<AppState>, headers: HeaderMap, Me(me): Me, OriginalUri(uri): OriginalUri, Path(id): Path<String>, RawQuery(query): RawQuery) -> Result<Response, ApiError> {
     boards::on(&s)?;
     let Ok(id) = Uuid::parse_str(id.trim()) else {
         return Err(boards::coded(StatusCode::BAD_REQUEST, "bad file", "bad_file"));
@@ -474,10 +474,10 @@ pub(crate) async fn show(State(s): State<AppState>, headers: HeaderMap, Me(me): 
     .bind(id)
     .fetch_optional(&s.db)
     .await?;
-    let Some((kind, mime, name, len, key, video, poster, by, claim, public)) = row else {
+    let Some((kind, mime, name, len, key, video, poster, by, claim, posted)) = row else {
         return Err(media::missing(&s.db, Kind::File, id).await);
     };
-    if !public {
+    if !posted {
         let viewer = me.as_ref().map(|m| m.id);
         let poster = boards::poster_from(&headers, me.as_ref(), false)?;
         let uploader = (viewer.is_some() && by == viewer) || poster.as_ref().is_some_and(|p| claim.as_deref() == Some(p.hash.as_slice()));
@@ -490,6 +490,7 @@ pub(crate) async fn show(State(s): State<AppState>, headers: HeaderMap, Me(me): 
         }
     }
     let flag = |pair: &str| query.as_deref().is_some_and(|q| q.split('&').any(|p| p == pair));
+    let public = cache_public(posted, id, uri.path(), query.as_deref());
     let cache = HeaderValue::from_static(if public { media::CHAT_MEDIA_CACHE } else { media::PRIVATE_CACHE });
     if kind == "video" && flag("poster=1") {
         let Some(poster) = poster else {
@@ -503,7 +504,7 @@ pub(crate) async fn show(State(s): State<AppState>, headers: HeaderMap, Me(me): 
         return Ok((StatusCode::OK, out, bytes).into_response());
     }
     match (kind.as_str(), video, key) {
-        ("video", Some(video), _) if public => Ok(Redirect::temporary(&format!("/api/chat-videos/{video}")).into_response()),
+        ("video", Some(video), _) if posted => Ok(Redirect::temporary(&format!("/api/chat-videos/{video}")).into_response()),
         ("video", Some(video), _) => {
             let len = len.max(0) as u64;
             let mut out = HeaderMap::new();
@@ -532,6 +533,10 @@ pub(crate) async fn show(State(s): State<AppState>, headers: HeaderMap, Me(me): 
         }
         _ => Err(boards::coded(StatusCode::NOT_FOUND, "no such file", "not_found")),
     }
+}
+
+fn cache_public(posted: bool, id: Uuid, path: &str, raw_query: Option<&str>) -> bool {
+    posted && media::is_canonical_path(Kind::File, id, path) && matches!(raw_query, None | Some("download=1") | Some("poster=1"))
 }
 
 async fn fetch(s: &AppState, id: Uuid, key: &str, range: Option<(u64, u64)>) -> Result<Vec<u8>, ApiError> {
@@ -675,5 +680,19 @@ mod tests {
         let h = serve_headers(PDF, "report.pdf", false, true);
         assert_eq!(h[header::CONTENT_SECURITY_POLICY], PDF_CSP);
         assert_eq!(h[header::CONTENT_DISPOSITION], "inline; filename=\"report.pdf\"; filename*=UTF-8''report.pdf");
+    }
+
+    #[test]
+    fn only_purged_urls_cache_publicly() {
+        let id = Uuid::from_u128(0xabcd_ef01_2345_6789_abcd_ef01_2345_6789);
+        let path = format!("/api/board-files/{id}");
+        let upper = format!("/api/board-files/{}", id.to_string().to_uppercase());
+        assert!(cache_public(true, id, &path, None));
+        assert!(cache_public(true, id, &path, Some("download=1")));
+        assert!(cache_public(true, id, &path, Some("poster=1")));
+        assert!(!cache_public(true, id, &path, Some("download=1&x=1")));
+        assert!(!cache_public(true, id, &path, Some("foo")));
+        assert!(!cache_public(true, id, &upper, None));
+        assert!(!cache_public(false, id, &path, None));
     }
 }

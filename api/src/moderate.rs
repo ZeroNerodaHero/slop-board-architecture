@@ -28,8 +28,8 @@ pub(crate) const SLOW_DOWN: &str = "too many uploads, slow down";
 pub(crate) const UNCHECKED: &str = "this picture was never checked, send it again";
 pub(crate) const TOO_BIG_TO_CHECK: &str = "picture too big to check. 20 mb at most";
 pub(crate) const HIDDEN: &str = "hidden";
-pub(crate) const TEXT_REJECTED: &str = "text rejected by moderation";
-pub(crate) const TEXT_CHECKS_DOWN: &str = "text checks are down, try again later";
+const TEXT_REJECTED: &str = "text rejected by moderation";
+const TEXT_CHECKS_DOWN: &str = "text checks are down, try again later";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum UploadKind {
@@ -467,10 +467,11 @@ async fn judge(s: &AppState, up: Upload<'_>, bytes: &[u8], frames: Option<Vec<Ve
     }
 }
 
-pub(crate) async fn check_text(s: &AppState, up: Upload<'_>, sha: &str, text: &str) -> Result<Passed, ApiError> {
+pub(crate) async fn check_text(s: &AppState, up: Upload<'_>, text: &str) -> Result<Passed, ApiError> {
     if !enabled() {
         return Ok(Passed::default());
     }
+    let sha = up.sha.unwrap_or_default();
     limit(s, &up).await?;
     let from = format!("{sha} from {}", up.ip.unwrap_or("?"));
     let answer = ask_text(text).await;
