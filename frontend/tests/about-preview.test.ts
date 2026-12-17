@@ -23,18 +23,16 @@ test('preview shows the draft through the real about and profile parts', () => {
   assert.match(modal, /<AboutDoc\.Provider/);
   assert.match(modal, /<ProfileCard /);
   for (const [v, l] of [
-    ['stream', 'stream'],
-    ['phone', 'mobile'],
-    ['profile', 'profile']
+    ['profile', 'profile'],
+    ['phone', 'mobile']
   ])
     assert.match(modal, new RegExp(`value: '${v}', label: '${l}'`));
   assert.match(modal, /https:\/\/nodentity\.xyz/);
-  assert.match(modal, /'\/profile\/'|\/profile\//);
+  assert.match(modal, /'\/about-me\/'|\/about-me\//);
   assert.match(modal, /content="nothing to publish"/);
   assert.doesNotMatch(modal, /<div inert|\binert\b/);
-  assert.match(modal, /const LIVE_IN_PREVIEW = '\[data-kind="schedule"\] \[data-days\]';/);
-  assert.match(modal, /if \(at\.closest\(LIVE_IN_PREVIEW\)\) return;\n\s*if \(!at\.closest\(DEAD\)\) return;/);
-  assert.match(src('shared-components/about/BlockView.tsx'), /<div role="tablist" data-days="" aria-label=\{label\}/);
+  assert.doesNotMatch(modal, /stream/);
+  assert.match(modal, /useState<PreviewView>\('profile'\)/);
   assert.match(modal, /onClickCapture=\{stopDead\}/);
   const about = src('shared-components/About.tsx');
   assert.match(about, /const doc = useAboutDoc\(\);/);

@@ -10,7 +10,6 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
-  useMemo,
   useRef,
   useState,
   useSyncExternalStore
@@ -18,7 +17,6 @@ import {
 import { createPortal } from 'react-dom';
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
 
-import { type GroupBadge, type Owner } from '@/infra/api';
 import { meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
 import {
   BOT_GROUP,
@@ -37,11 +35,10 @@ import {
 import { follow, followingAtom, followingNamesAtom } from '@/infra/atoms/follow-atoms';
 import { openProfilePopup } from '@/infra/atoms/profile-popup-atoms';
 import { roleColorsAtom } from '@/infra/atoms/room-atoms';
-import { type ChatStyle, chatStyleAtom, hideBotsAtom, profilePopupEnabledAtom } from '@/infra/atoms/settings-atoms';
+import { type ChatStyle, chatStyleAtom, profilePopupEnabledAtom } from '@/infra/atoms/settings-atoms';
 import { openShieldSetup, openUnlockSheet, shieldUnlockOnAtom } from '@/infra/atoms/shield-state';
 import { openUserModal } from '@/infra/atoms/user-modal-atoms';
 import { FACE_SIZE } from '@/infra/chat-face';
-import { EQUES, showWelcomesAtom, type Welcome } from '@/infra/atoms/welcome-atoms';
 import { chatBlockOf, FOLLOW_AGE_MS } from '@/infra/chat-standing';
 import { trimBlankLines } from '@/infra/code-text';
 import { chatBlockState, type ComposerState, fieldDisabled, groupHoldState, READY, standingState } from '@/infra/composer-state';
@@ -52,13 +49,11 @@ import { sealedSensitive } from '@/infra/sealed-urls';
 import { pictureKey } from '@/infra/media-gallery';
 import { Badge } from '@/shared-components/Badge';
 import { Button } from '@/shared-components/Button';
-import { ATTACH_ACCEPT, pasteFiles, PICTURE_ACCEPT, splitFiles, STREAM_CHAT_VIDEO, STREAM_VIDEO_OFF } from '@/shared-components/ChatAttach';
+import { ATTACH_ACCEPT, pasteFiles, splitFiles } from '@/shared-components/ChatAttach';
 import { ChatEmbeds } from '@/shared-components/ChatEmbeds';
 import { LinkEmbed } from '@/shared-components/LinkEmbed';
 import { MediaView } from '@/shared-components/MediaView';
-import { ChatLineShape, type ChatLineShapeProps, LineActions, type LineMenuItem, placeOf, quoteWords, ReplyQuote } from '@/shared-components/ChatLine';
-import { PlatformBadges, PlatformFace, PlatformMark, PlatformWords, SourcePicker, useChatPicks, useChatSources } from '@/shared-components/ChatSource';
-import { bySource, type ChatSourceLine, PLATFORM_WORDS } from '@/infra/chat-source';
+import { ChatLineShape, LineActions, type LineMenuItem, placeOf, quoteWords, ReplyQuote } from '@/shared-components/ChatLine';
 import { ReactionChips } from '@/shared-components/Reactions';
 import { SearchHit, SearchResults } from '@/shared-components/ChatSearch';
 import { ChatLatestButton, ChatPausedBar, isEndKey, FOLLOW_PX, smoothOnPhone, smoothResume, useSettledPause } from '@/shared-components/ChatPausedBar';
@@ -81,13 +76,11 @@ import { LinkedText } from '@/shared-components/LinkedText';
 import { SealedMark } from '@/shared-components/shield/SealedMark';
 import { SealedMedia } from '@/shared-components/shield/SealedMedia';
 import { SealedPlaceholder } from '@/shared-components/shield/SealedPlaceholder';
-import { LiveMark } from '@/shared-components/LiveMark';
 import { useMentionComplete } from '@/shared-components/MentionComplete';
 import { panelClassName } from '@/shared-components/Panel';
 import { PersonCard } from '@/shared-components/PersonCard';
 import { usePeek } from '@/shared-components/peek';
 import { OAuthMark } from '@/shared-components/OAuthMark';
-import { CHAT_GRIP, useChatWindowBar } from '@/shared-components/ChatSlot';
 import { ChatTextBox, type ComposerElement, isSendKey } from '@/shared-components/ChatTextBox';
 import { ChatSkeleton } from '@/shared-components/ChatSkeleton';
 import { ChatEmpty } from '@/shared-components/ChatEmpty';
@@ -101,19 +94,13 @@ const GLIDE_MS = 900;
 
 interface ChatPanelProps {
   name: string;
-  owner?: Owner | null;
-  embedded?: boolean;
-  guest?: boolean;
   channel?: string;
   onChannel?: (channel: string) => void;
   headerEnd?: ReactNode;
-  sourcesAbove?: boolean;
   lineMark?: (line: ChatLine) => ReactNode;
   lineActions?: (line: ChatLine) => ReactNode;
   lineMenu?: (line: ChatLine) => LineMenuItem[];
   embedMod?: (line: ChatLine) => boolean;
-  welcome?: Welcome | null;
-  moderates?: boolean;
   className?: string;
 }
 
@@ -179,14 +166,13 @@ function useSpeakerPress(line: ChatLine) {
         avatar: line.avatar
       });
   };
-  return { popup, pressable: popup && (line.verified || line.streamer), press };
+  return { popup, pressable: popup && line.verified, press };
 }
 
 function Speaker({ line, room }: { line: ChatLine; room: ChatRoom }) {
   const peek = usePeek(PEEK_MS);
   const { popup, pressable, press } = useSpeakerPress(line);
-  const someone = line.verified || line.streamer;
-  const watched = someone
+  const watched = line.verified
     ? {
         onPointerEnter: (e: ReactPointerEvent<HTMLElement>) => peek.show(e, e.currentTarget.closest('#chat')),
         onPointerLeave: (e: SyntheticEvent<HTMLElement>) => peek.leave(e.currentTarget),
@@ -197,7 +183,7 @@ function Speaker({ line, room }: { line: ChatLine; room: ChatRoom }) {
     : {};
   const roleColor = useRoleColors(room);
   const tint = line.verified ? roleColor(line.from) : undefined;
-  const color = tint ? undefined : line.streamer ? 'text-increase' : line.verified ? 'text-primaryBlue' : 'text-decrease';
+  const color = tint ? undefined : line.verified ? 'text-primaryBlue' : 'text-decrease';
   const style = tint ? { color: tint } : undefined;
   return (
     <>
@@ -222,14 +208,14 @@ function Speaker({ line, room }: { line: ChatLine; room: ChatRoom }) {
           {line.from}
         </span>
       ) : (
-        <Tooltip content={someone ? null : 'not logged in'}>
+        <Tooltip content={line.verified ? null : 'not logged in'}>
           <span {...watched} data-from={line.from} className={cn('font-semibold', color)} style={style}>
             {line.from}
           </span>
         </Tooltip>
       )}
-      {someone && line.oauth_verified && <OAuthMark size={14} className="ml-1 align-[-2px]" />}
-      {someone && peek.at && (
+      {line.verified && line.oauth_verified && <OAuthMark size={14} className="ml-1 align-[-2px]" />}
+      {line.verified && peek.at && (
         <PersonCard
           id={`chat-peek-${line.from}`}
           person={{ name: line.from, verified: line.verified, oauth_verified: line.oauth_verified, avatar: line.avatar, groups: line.groups }}
@@ -258,11 +244,6 @@ function Marks({ line, mine, small }: { line: ChatLine; mine: boolean; small: bo
       {line.groups.map((group) => (
         <Badge key={group.name} group={group} card size={small ? 'xs' : 'sm'} />
       ))}
-      {line.streamer && (
-        <Tooltip content="streamer">
-          <LiveMark role="img" aria-label="streamer" data-streamer-mark size={small ? 'xs' : 'sm'} />
-        </Tooltip>
-      )}
       {mine && <span className="rounded-control bg-primaryBlue/15 px-1 text-xs uppercase text-primaryBlue">you</span>}
     </>
   );
@@ -386,48 +367,6 @@ export function ChatImages({ ids, sizes, small = false }: { ids: string[]; sizes
   );
 }
 
-const BOT_BADGE: GroupBadge = { name: BOT_GROUP, badge: 'BOT', color: '#5865f2' };
-
-function WelcomeLine({ welcome }: { welcome: Welcome }) {
-  const hideBots = useAtomValue(hideBotsAtom);
-  const show = useAtomValue(showWelcomesAtom);
-  const [at] = useState(() => Date.now());
-  if (!welcome.on || hideBots || !show) return null;
-  return <EquesLine message={welcome.message} at={at} attrs={{ id: 'chat-welcome', 'data-bot': true, 'data-welcome': '' }} />;
-}
-
-export function EquesLine({ message, at, attrs }: { message: string; at: number; attrs: ChatLineShapeProps['attrs'] }) {
-  const shape = useAtomValue(chatStyleAtom);
-  return (
-    <ChatLineShape
-      shape={shape}
-      mine={false}
-      at={at}
-      name={EQUES}
-      crowd
-      who={
-        <>
-          <span data-from={EQUES} className="font-semibold normal-case text-textSecondary">
-            {EQUES}
-          </span>
-          <span className="ml-1 inline-flex items-center gap-1 align-middle">
-            <Badge group={BOT_BADGE} size={shape === 'bubbles' ? 'xs' : 'sm'} />
-          </span>
-        </>
-      }
-      face={<img src="/icon-192.png?v=3" alt={EQUES} draggable={false} className="h-8 w-8 shrink-0 rounded-avatar border border-primaryStroke object-cover" />}
-      words={
-        <span className="whitespace-pre-wrap">
-          <LinkedText text={message} />
-        </span>
-      }
-      attrs={attrs}
-      first
-      bucket
-    />
-  );
-}
-
 interface ChatRowProps {
   line: ChatLine;
   room: ChatRoom;
@@ -450,43 +389,6 @@ interface ChatRowProps {
   deletes: boolean;
   bare?: boolean;
   firstInList?: boolean;
-}
-
-type ExternalRowProps = { line: ChatLine; source: ChatSourceLine } & Pick<ChatRowProps, 'shape' | 'first' | 'bucket' | 'last' | 'flashed' | 'bare' | 'firstInList'>;
-
-function ExternalRow({ line, source, shape, first, bucket, last, flashed, bare, firstInList }: ExternalRowProps) {
-  return (
-    <ChatLineShape
-      shape={shape}
-      mine={false}
-      at={line.at}
-      name={line.from}
-      crowd
-      who={
-        <>
-          <PlatformMark platform={source.platform} />
-          <span data-from={line.from} className={cn('font-semibold', !source.color && 'text-textPrimary')} style={source.color ? { color: source.color } : undefined}>
-            {line.from}
-          </span>
-          {source.badges.length > 0 && (
-            <span className="ml-1 inline-flex items-center gap-1 align-middle">
-              <PlatformBadges badges={source.badges} />
-            </span>
-          )}
-        </>
-      }
-      face={<PlatformFace platform={source.platform} />}
-      words={line.text ? <PlatformWords source={source} text={line.text} /> : null}
-      actions={<LineActions reactions={[]} me={null} text={line.text} />}
-      flash={flashed}
-      attrs={{ 'data-id': line.id, 'data-platform': source.platform }}
-      first={first}
-      bucket={bucket}
-      last={last}
-      bare={bare}
-      firstInList={firstInList}
-    />
-  );
 }
 
 const ChatRow = memo(function ChatRow({
@@ -512,11 +414,6 @@ const ChatRow = memo(function ChatRow({
   bare,
   firstInList
 }: ChatRowProps) {
-  if (line.source) {
-    return (
-      <ExternalRow line={line} source={line.source} shape={shape} first={first} bucket={bucket} last={last} flashed={flashed} bare={bare} firstInList={firstInList} />
-    );
-  }
   const locked = line.sealed && line.lock !== 'ok' ? (line.lock ?? 'pending') : null;
   const sealedMark = line.sealed && !line.pending ? <SealedMark /> : null;
   const mark = line.pending ? undefined : lineMark?.(line);
@@ -643,7 +540,6 @@ const ChatRow = memo(function ChatRow({
         'data-id': line.id,
         'data-pending': line.pending,
         'data-reply-to': line.reply?.id,
-        'data-streamer': line.streamer || undefined,
         'data-verified': line.verified || undefined,
         'data-bot': isBotLine(line) || undefined,
         'data-groups': line.groups.length ? line.groups.map((g) => g.name).join(' ') : undefined,
@@ -667,7 +563,6 @@ interface RowCtx {
   flash: string | null;
   me: string | null | undefined;
   myName: string | null;
-  asStreamer: boolean;
   roleColor: (name: string) => string | undefined;
   replies: boolean;
   reacts: boolean;
@@ -678,7 +573,6 @@ interface RowCtx {
   lineSide?: (line: ChatLine) => ReactNode;
   embedMod?: (line: ChatLine) => boolean;
   bare: boolean;
-  hasHeader: boolean;
 }
 
 function samePrev(lines: readonly ChatLine[], i: number): boolean {
@@ -687,15 +581,13 @@ function samePrev(lines: readonly ChatLine[], i: number): boolean {
   return (
     prev !== undefined &&
     prev.from === line.from &&
-    prev.verified === line.verified &&
-    prev.streamer === line.streamer &&
-    prev.source?.platform === line.source?.platform
+    prev.verified === line.verified
   );
 }
 
 function rowNode(lines: readonly ChatLine[], i: number, ctx: RowCtx): ReactNode {
   const line = lines[i]!;
-  const mine = line.from === ctx.myName && (ctx.asStreamer ? line.streamer : ctx.me ? line.verified : !line.verified && !line.streamer);
+  const mine = line.from === ctx.myName && (ctx.me ? line.verified : !line.verified);
   const place = placeOf(line.at, lines[i - 1]?.at, samePrev(lines, i));
   const next = lines[i + 1];
   return (
@@ -721,13 +613,13 @@ function rowNode(lines: readonly ChatLine[], i: number, ctx: RowCtx): ReactNode 
       hidesEmbed={!!ctx.me && !!line.embed && (mine || !!ctx.embedMod?.(line))}
       deletes={!!ctx.me && mine}
       bare={ctx.bare}
-      firstInList={ctx.bare ? !ctx.hasHeader && i === 0 : undefined}
+      firstInList={ctx.bare ? i === 0 : undefined}
     />
   );
 }
 
-function rowTopPad(lines: readonly ChatLine[], i: number, shape: ChatStyle, hasHeader: boolean): string {
-  if (!hasHeader && i === 0) return '0px';
+function rowTopPad(lines: readonly ChatLine[], i: number, shape: ChatStyle): string {
+  if (i === 0) return '0px';
   const line = lines[i]!;
   const place = placeOf(line.at, lines[i - 1]?.at, samePrev(lines, i));
   if (shape === 'log') return '0.25rem';
@@ -737,60 +629,20 @@ function rowTopPad(lines: readonly ChatLine[], i: number, shape: ChatStyle, hasH
 }
 
 function useRowCtx(
-  name: string,
   room: ChatRoom,
-  extra: Pick<RowCtx, 'replies' | 'reacts' | 'jumps' | 'lineMark' | 'lineActions' | 'lineMenu' | 'lineSide' | 'embedMod' | 'bare' | 'hasHeader'>
+  extra: Pick<RowCtx, 'replies' | 'reacts' | 'jumps' | 'lineMark' | 'lineActions' | 'lineMenu' | 'lineSide' | 'embedMod' | 'bare'>
 ): RowCtx {
   const shape = useAtomValue(chatStyleAtom);
   const flash = useAtomValue(room.flashAtom);
-  const asStreamer = useAtomValue(room.asStreamerAtom);
   const speaker = useAtomValue(chatSpeakerAtom);
   const me = useAtomValue(meAtom);
   const roleColor = useRoleColors(room);
-  return { room, shape, flash, me, myName: asStreamer ? name : speaker, asStreamer, roleColor, ...extra };
+  return { room, shape, flash, me, myName: speaker, roleColor, ...extra };
 }
-
-export function RoomLines({
-  name,
-  room,
-  lines,
-  lineMark,
-  lineActions,
-  lineMenu,
-  lineSide,
-  embedMod,
-  replies = false,
-  reacts = false,
-  jumps = false
-}: {
-  name: string;
-  room: ChatRoom;
-  lines: readonly ChatLine[];
-  lineMark?: (line: ChatLine) => ReactNode;
-  lineActions?: (line: ChatLine) => ReactNode;
-  lineMenu?: (line: ChatLine) => LineMenuItem[];
-  lineSide?: (line: ChatLine) => ReactNode;
-  embedMod?: (line: ChatLine) => boolean;
-  replies?: boolean;
-  reacts?: boolean;
-  jumps?: boolean;
-}) {
-  const ctx = useRowCtx(name, room, { replies, reacts, jumps, lineMark, lineActions, lineMenu, lineSide, embedMod, bare: false, hasHeader: false });
-  return <>{lines.map((_, i) => rowNode(lines, i, ctx))}</>;
-}
-
-function LogHeader({ context }: { context: ReactNode }) {
-  return <>{context}</>;
-}
-
-const WITH_HEADER = { Header: LogHeader };
-const NO_HEADER = {};
 
 function ChatLog({
-  name,
   room,
   lines,
-  header,
   scrollTick,
   lineMark,
   lineActions,
@@ -801,10 +653,8 @@ function ChatLog({
   reacts = false,
   jumps = false
 }: {
-  name: string;
   room: ChatRoom;
   lines: readonly ChatLine[];
-  header: ReactNode;
   scrollTick: number;
   lineMark?: (line: ChatLine) => ReactNode;
   lineActions?: (line: ChatLine) => ReactNode;
@@ -815,8 +665,7 @@ function ChatLog({
   reacts?: boolean;
   jumps?: boolean;
 }) {
-  const hasHeader = header !== null && header !== undefined && header !== false;
-  const ctx = useRowCtx(name, room, { replies, reacts, jumps, lineMark, lineActions, lineMenu, lineSide, embedMod, bare: true, hasHeader });
+  const ctx = useRowCtx(room, { replies, reacts, jumps, lineMark, lineActions, lineMenu, lineSide, embedMod, bare: true });
   const vref = useRef<VirtuosoHandle | null>(null);
   const scroller = useRef<HTMLElement | null>(null);
   const resizer = useRef<ResizeObserver | null>(null);
@@ -1046,11 +895,9 @@ function ChatLog({
       onScroll={onScroll}
       computeItemKey={(_, line) => line.id}
       increaseViewportBy={{ top: 900, bottom: 900 }}
-      components={hasHeader ? WITH_HEADER : NO_HEADER}
-      context={header}
       itemContent={(index) => {
         const i = index - FIRST_INDEX;
-        return <div style={{ paddingTop: rowTopPad(lines, i, ctx.shape, hasHeader) }}>{rowNode(lines, i, ctx)}</div>;
+        return <div style={{ paddingTop: rowTopPad(lines, i, ctx.shape) }}>{rowNode(lines, i, ctx)}</div>;
       }}
     />
   );
@@ -1058,34 +905,22 @@ function ChatLog({
 
 export function ChatPanel({
   name,
-  owner = null,
-  embedded = false,
-  guest = false,
   channel,
   onChannel,
   headerEnd,
-  sourcesAbove = false,
   lineMark,
   lineActions,
   lineMenu,
   embedMod,
-  welcome = null,
-  moderates = false,
   className
 }: ChatPanelProps) {
   const server = channel !== undefined;
-  const bar = useChatWindowBar();
   const fileRef = useRef<HTMLInputElement | null>(null);
   const textRef = useRef<ComposerElement | null>(null);
   const linesRef = useRef<HTMLDivElement | null>(null);
   const sendKeepsFocus = useRef(false);
   const room = chatRoomFor(name, server);
-  const allLines = useAtomValue(room.visibleLinesAtom);
-  const sources = useChatSources(name, server);
-  const [picks, togglePick] = useChatPicks(sources);
-  const lines = useMemo(() => bySource(allLines, picks, sources), [allLines, picks, sources]);
-  const picker = server || sourcesAbove ? null : <SourcePicker sources={sources} picks={picks} onToggle={togglePick} />;
-  const elsewhere = sources.length > 0 && !picks.includes('slop') ? picks.map((p) => PLATFORM_WORDS[p]).join(' or ') : null;
+  const lines = useAtomValue(room.visibleLinesAtom);
   const total = useAtomValue(room.linesAtom).length;
   const loaded = useAtomValue(room.loadedAtom);
   const hiddenBots = useAtomValue(room.hiddenBotLinesAtom);
@@ -1105,7 +940,6 @@ export function ChatPanel({
   const video = useAtomValue(room.videoAtom);
   const voice = useAtomValue(room.voiceAtom);
   const sending = useAtomValue(room.sendingAtom);
-  const takesVideos = server || STREAM_CHAT_VIDEO;
   const replyTo = useAtomValue(room.replyAtom);
   const replyColor = useRoleColors(room)(replyTo?.verified ? replyTo.from : '');
   const notice = useAtomValue(room.noticeAtom);
@@ -1115,7 +949,6 @@ export function ChatPanel({
   const nick = useAtomValue(nickAtom);
   const nickOk = useAtomValue(nickIsValidAtom);
   const canSend = useAtomValue(room.canSendAtom);
-  const asStreamer = useAtomValue(room.asStreamerAtom);
   const speaker = useAtomValue(chatSpeakerAtom);
   const me = useAtomValue(meAtom);
   const results = useAtomValue(room.resultsAtom);
@@ -1133,7 +966,6 @@ export function ChatPanel({
   const tier = useAtomValue(room.tierAtom);
   const shake = useAtomValue(room.shakeAtom);
   const wait = useCountdown(useAtomValue(room.waitAtom));
-  const aside = useAtomValue(room.guestAtom) && !guest;
   const emotes = useEmoteComplete({ value: draft, onChange: (next) => room.setDraft(next), input: textRef, id: 'chat-emotes', group: server ? name : null });
   const mentions = useMentionComplete({
     value: draft,
@@ -1147,13 +979,7 @@ export function ChatPanel({
     hide: BOT_GROUP
   });
 
-  useEffect(() => room.join(owner), [room, owner?.session, owner?.token, me]);
-
-  useEffect(() => {
-    if (!guest) return;
-    room.setGuest(true);
-    return () => room.setGuest(false);
-  }, [room, guest]);
+  useEffect(() => room.join(), [room, me]);
 
   useEffect(() => {
     if (channel !== undefined) room.showChannel(channel);
@@ -1199,9 +1025,8 @@ export function ChatPanel({
     const { pictures: still, videos } = splitFiles(list ? [...list] : []);
     if (fileRef.current) fileRef.current.value = '';
     const [first] = videos;
-    const clip = first && takesVideos && !video ? first : null;
-    if (first && !takesVideos) showAttachError(STREAM_VIDEO_OFF);
-    else if (first && (video || videos.length > 1)) showAttachError('one video at a time');
+    const clip = first && !video ? first : null;
+    if (first && (video || videos.length > 1)) showAttachError('one video at a time');
     if (clip) room.addVideo(clip);
     const fit = fitPictures(pictures.length, still.length, MAX_CHAT_IMAGES);
     if (fit.over) showAttachError(`${MAX_CHAT_IMAGES} pictures at most`);
@@ -1209,12 +1034,12 @@ export function ChatPanel({
     if (clip || fit.take > 0) attachRef.current?.show('image');
   }
 
-  const needsNick = !owner && !me && (me === null || server) && (phase === 'off' || reader);
+  const needsNick = !me && (me === null || server) && (phase === 'off' || reader);
   const chatBlock =
-    server || owner || moderates || asStreamer || me === undefined || me === name
+    server || me === undefined || me === name
       ? null
       : chatBlockOf(mode, typeof me === 'string', followedAt, ageLeft > 0 ? ageUntil - ageLeft * 60_000 : ageUntil);
-  const held = server || owner || asStreamer ? null : standing;
+  const held = server ? null : standing;
   const composerState: ComposerState = held
     ? standingState(held)
     : chatBlock
@@ -1238,7 +1063,7 @@ export function ChatPanel({
   const stopped = fieldDisabled(composerState);
   const left = MAX_CHAT_CHARS - chars(trimBlankLines(draft));
   const waiting = !loaded && total === 0;
-  const emptyWords = elsewhere ? `nothing from ${elsewhere} yet.` : hiddenBots ? `only bots so far, ${hiddenBots} lines hidden.` : 'nothing yet. say something.';
+  const emptyWords = hiddenBots ? `only bots so far, ${hiddenBots} lines hidden.` : 'nothing yet. say something.';
   const canUpload = !needsNick && !stopped && !recording;
   const takeDropped = (files: File[]) => {
     textRef.current?.focus();
@@ -1251,81 +1076,27 @@ export function ChatPanel({
     if (held && !held.banned && heldLeft <= 0) room.endStanding(held);
   }, [room, held, heldLeft]);
 
-  if (aside) {
-    return (
-      <aside
-        id="chat"
-        data-phase={phase}
-        data-away=""
-        className={embedded ? cn('flex flex-col', className) : panelClassName(cn('flex min-h-[320px] flex-col', className))}
-      >
-        {bar && (
-          <header
-            onPointerDown={bar.grip}
-            title="drag to move"
-            className={cn(
-              'flex cursor-move items-center justify-between gap-3 border-b border-primaryStroke bubble:border-transparent py-1.5 pl-3 pr-1 text-sm',
-              CHAT_GRIP
-            )}
-          >
-            <span className="truncate font-semibold">chat</span>
-            <span className="flex items-center gap-1">
-              {bar.clear}
-              {bar.close}
-            </span>
-          </header>
-        )}
-        <p className="m-auto px-6 text-center text-textTertiary">the chat is out in your stream's window. it is back here when that closes.</p>
-      </aside>
-    );
-  }
-
   return (
     <aside
       id="chat"
       data-card-beside=""
       data-phase={phase}
       data-room={room.key}
-      className={embedded ? cn('relative flex flex-col', className) : panelClassName(cn('relative flex min-h-[320px] flex-col bubble:border-transparent', className))}
+      className={panelClassName(cn('relative flex min-h-[320px] flex-col bubble:border-transparent', className))}
       {...drop.handlers}
       onPaste={canUpload ? (e) => pasteFiles(e, pickFiles) : undefined}
     >
-      {!embedded && (
-        <header
-          onPointerDown={bar?.grip}
-          title={bar ? 'drag to move' : undefined}
-          className={cn(
-            'flex items-center justify-between gap-3 border-b border-primaryStroke px-3 py-1.5 text-sm bubble:border-transparent max-md:sr-only',
-            bar && cn('cursor-move pr-1', CHAT_GRIP)
-          )}
-        >
+      <header className="flex items-center justify-between gap-3 border-b border-primaryStroke px-3 py-1.5 text-sm bubble:border-transparent max-md:sr-only">
           <span id={server ? 'channel' : undefined} className="truncate font-semibold">
             {server ? `#${channel}` : 'chat'}
           </span>
           <span className="flex min-w-0 items-center gap-3">
-            {picker && <span className="flex max-md:hidden">{picker}</span>}
             {headerEnd}
             <span id="chat-count" className="sr-only">
               {count} here · {phase === 'open' ? 'live' : phase}
             </span>
-            {bar && (
-              <span className="flex items-center gap-1">
-                {bar.clear}
-                {bar.close}
-              </span>
-            )}
           </span>
         </header>
-      )}
-
-      {picker && (
-        <div
-          data-chat-source-bar
-          className={cn('flex shrink-0 items-center justify-end border-b border-primaryStroke px-2 py-1 bubble:border-transparent', !embedded && 'md:hidden')}
-        >
-          {picker}
-        </div>
-      )}
 
       <div className="relative flex min-h-0 flex-1 flex-col">
         <div className={cn('relative flex min-h-0 flex-1 flex-col', results && 'invisible')}>
@@ -1349,17 +1120,14 @@ export function ChatPanel({
             {waiting && <ChatSkeleton shape={shape} />}
             {!waiting && lines.length === 0 && (
               <div className={cn('flex flex-1 flex-col', shape === 'log' ? 'gap-1' : shape === 'bubbles' ? 'gap-px' : 'gap-0.5')}>
-                {!server && welcome && <WelcomeLine key={room.key} welcome={welcome} />}
                 <ChatEmpty>{emptyWords}</ChatEmpty>
               </div>
             )}
             {!waiting && lines.length > 0 && (
               <ChatLog
-                name={name}
                 room={room}
                 lines={lines}
                 scrollTick={scrollTick}
-                header={!server && welcome ? <WelcomeLine key={room.key} welcome={welcome} /> : null}
                 lineMark={lineMark}
                 lineActions={lineActions}
                 lineMenu={lineMenu}
@@ -1503,7 +1271,7 @@ export function ChatPanel({
                   ref={fileRef}
                   id="chat-picture-file"
                   type="file"
-                  accept={takesVideos ? ATTACH_ACCEPT : PICTURE_ACCEPT}
+                  accept={ATTACH_ACCEPT}
                   multiple
                   className="hidden"
                   onChange={(e) => pickFiles(e.target.files)}
@@ -1572,7 +1340,7 @@ export function ChatPanel({
                   aria-describedby={slot['aria-describedby']}
                   data-shake={slot['data-shake']}
                   placeholder={slot.placeholder}
-                  aria-label={`comment as ${asStreamer ? name : speaker}`}
+                  aria-label={`comment as ${speaker}`}
                   autoComplete="off"
                   emoteGroup={server ? name : null}
                   className={cn(INPUT, 'min-h-8 min-w-0 flex-1 text-sm', IN_PILL, slot.className)}

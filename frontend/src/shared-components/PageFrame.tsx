@@ -1,13 +1,10 @@
 import { RiArrowLeftLine, RiArrowLeftSLine, RiHome5Line } from '@remixicon/react';
-import { useAtomValue } from 'jotai';
 import { type MouseEvent, type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Link, useLocation } from 'react-router-dom';
-
-import { flagsAtom } from '@/infra/flags';
+import { Link } from 'react-router-dom';
 
 import { callBarSlotAtom } from '@/infra/atoms/voice-pip-atoms';
+import { useBackTarget } from '@/infra/back-trail';
 import { useIsMobile } from '@/infra/mobile';
-import { useBackTarget } from '@/infra/watch-origin';
 import { store } from '@/infra/store';
 import { buttonClassName } from '@/shared-components/Button';
 import { NotificationsBell } from '@/shared-components/NotificationsBell';
@@ -32,10 +29,27 @@ interface PageFrameProps {
   person?: boolean;
   section?: Section;
   titleEnd?: ReactNode;
+  fit?: boolean;
+  boardHead?: boolean;
+  backTo?: string;
+  viewTransition?: boolean;
   children: ReactNode;
 }
 
-export function HomeLink({ reload = false, square = false, className }: { reload?: boolean; square?: boolean; className?: string }) {
+export function HomeLink({
+  reload = false,
+  square = false,
+  className,
+  to,
+  viewTransition
+}: {
+  reload?: boolean;
+  square?: boolean;
+  className?: string;
+  to?: string;
+  viewTransition?: boolean;
+}) {
+  if (to) return <HomeAnchor to={to} label="back" square={square} className={className} viewTransition={viewTransition} />;
   return reload ? <HomeAnchor to="/" label="home" reload square={square} className={className} /> : <BackLink square={square} className={className} />;
 }
 
@@ -50,7 +64,8 @@ function HomeAnchor({
   reload = false,
   onClick,
   square,
-  className
+  className,
+  viewTransition
 }: {
   to: string;
   label: string;
@@ -58,6 +73,7 @@ function HomeAnchor({
   onClick?: (e: MouseEvent<HTMLAnchorElement>) => void;
   square: boolean;
   className?: string;
+  viewTransition?: boolean;
 }) {
   return (
     <Link
@@ -65,6 +81,8 @@ function HomeAnchor({
       to={to}
       aria-label={label}
       onClick={onClick}
+      viewTransition={viewTransition || undefined}
+      preventScrollReset={viewTransition || undefined}
       reloadDocument={reload || undefined}
       data-prefetch={reload ? 'off' : undefined}
       className={buttonClassName('secondary', cn('shrink-0 gap-1 text-sm', square ? 'h-10 w-10 p-0' : 'px-3 py-1.5', className))}
@@ -74,17 +92,19 @@ function HomeAnchor({
   );
 }
 
-function MobileHomeLink({ caret = false }: { caret?: boolean }) {
+function MobileHomeLink({ caret = false, to, viewTransition }: { caret?: boolean; to?: string; viewTransition?: boolean }) {
   const back = useBackTarget();
   return (
     <Link
       id="home"
-      to={back.to}
-      aria-label={back.label}
-      onClick={back.onClick}
+      to={to ?? back.to}
+      aria-label={to ? 'back' : back.label}
+      viewTransition={viewTransition || undefined}
+      preventScrollReset={viewTransition || undefined}
+      onClick={to ? undefined : back.onClick}
       className="flex h-11 w-11 shrink-0 items-center justify-center rounded-control border border-transparent text-textSecondary focus-visible:border-primaryBlue focus-visible:outline-none"
     >
-      {caret ? <RiArrowLeftSLine aria-hidden size={24} /> : <RiHome5Line aria-hidden size={22} />}
+      {to || caret ? <RiArrowLeftSLine aria-hidden size={24} /> : <RiHome5Line aria-hidden size={22} />}
     </Link>
   );
 }
@@ -115,23 +135,11 @@ function SectionCrumb({ titleId, title, className }: { titleId?: string; title: 
 const BUBBLE_HEADER =
   'bubble:border-transparent bubble:px-3 bubble:pt-4 bubble:before:absolute bubble:before:inset-x-0 bubble:before:bottom-0 bubble:before:top-2 bubble:before:-z-10 bubble:before:rounded-panel bubble:before:bg-backgroundSecondary';
 
-function useOnLivePage(): boolean {
-  const { pathname } = useLocation();
-  return pathname.replace(/\/$/, '') === '/live';
-}
-
-function TopActions({ bell = true, home = false }: { bell?: boolean; home?: boolean }) {
-  const onLivePage = useOnLivePage();
-  const livePublic = useAtomValue(flagsAtom).live_public;
+function TopActions({ bell = true, home = false, backTo, viewTransition }: { bell?: boolean; home?: boolean; backTo?: string; viewTransition?: boolean }) {
   return (
     <div className={cn('ml-auto flex shrink-0 items-center', home ? 'gap-1' : 'gap-2')}>
       {bell && <NotificationsBell />}
-      {home && <MobileHomeLink />}
-      {!onLivePage && livePublic && (
-        <Link id="go-live" to="/live" className={buttonClassName('primary', 'px-3 py-1.5 text-sm max-md:h-11')}>
-          go live
-        </Link>
-      )}
+      {home && <MobileHomeLink to={backTo} viewTransition={viewTransition} />}
     </div>
   );
 }
@@ -141,7 +149,17 @@ const SHELL_ROW = 'sticky top-[var(--banner-h,0px)] z-30 flex h-16 items-center 
 const SHELL_LINE =
   'after:absolute after:inset-x-0 after:bottom-0 after:h-px after:bg-primaryStroke bubble:after:content-none bubble:before:absolute bubble:before:-inset-x-3 bubble:before:bottom-0 bubble:before:top-2 bubble:before:-z-10 bubble:before:rounded-panel bubble:before:bg-backgroundSecondary';
 
-function ShellRow({ headerRef, className, start, end }: { headerRef: RefObject<HTMLElement | null>; className?: string; start?: ReactNode; end?: ReactNode }) {
+function ShellRow({
+  headerRef,
+  className,
+  start,
+  end
+}: {
+  headerRef: RefObject<HTMLElement | null>;
+  className?: string;
+  start?: ReactNode;
+  end?: ReactNode;
+}) {
   return (
     <header ref={headerRef} className={cn(SHELL_ROW, className)}>
       {start}
@@ -216,11 +234,14 @@ export function PageFrame({
   person = false,
   section,
   titleEnd,
+  fit = false,
+  boardHead = false,
+  backTo,
+  viewTransition,
   children
 }: PageFrameProps) {
   const titled = Boolean(title || aside);
   const mobile = useIsMobile();
-  const onLivePage = useOnLivePage();
   const mainRef = useRef<HTMLElement | null>(null);
   const headerRef = useRef<HTMLElement | null>(null);
   const part = useCurrentPart(mobile && !titled, mainRef, headerRef);
@@ -244,7 +265,7 @@ export function PageFrame({
   if (mobile) {
     const named = mobileTitle ?? title;
     const headed = mobileTitle !== undefined || title !== undefined;
-    const homeByGoLive = Boolean(title) && mobileEnd === undefined && !onLivePage;
+    const homeInActions = Boolean(title) && mobileEnd === undefined;
     const homeByEnd = Boolean(title) && mobileEnd !== undefined;
     return (
       <main ref={mainRef} className={cn('mx-auto', bleed ? 'px-0' : 'px-4 pb-8', width, fill && 'flex h-full min-h-0 w-full flex-col')}>
@@ -262,7 +283,7 @@ export function PageFrame({
           >
             <DrawerOpener />
             {mobileStart}
-            {title && !section && !homeByGoLive && !homeByEnd && <MobileHomeLink />}
+            {title && !section && !homeInActions && !homeByEnd && <MobileHomeLink />}
             {section && title ? (
               <SectionCrumb titleId={titleId} title={title} className="ml-1" />
             ) : mobileSub !== undefined ? (
@@ -272,6 +293,10 @@ export function PageFrame({
                 </h1>
                 <p className="truncate text-xs leading-4 text-textSecondary">{mobileSub}</p>
               </div>
+            ) : headed && boardHead ? (
+              <h1 id={titleId} className="flex h-10 min-w-0 flex-1 items-center gap-2 leading-[1]">
+                {named}
+              </h1>
             ) : headed ? (
               <h1 id={titleId} className="min-w-0 flex-1 truncate text-xl font-semibold leading-tight">
                 {named}
@@ -288,7 +313,7 @@ export function PageFrame({
                 {mobileEnd}
               </div>
             ) : (
-              <TopActions bell={false} home={homeByGoLive && !section} />
+              <TopActions bell={false} home={homeInActions && !section} backTo={backTo} viewTransition={viewTransition} />
             )}
           </header>
           <CallBarSlot className={bleed ? undefined : '-mx-4'} />
@@ -344,15 +369,30 @@ export function PageFrame({
 
   if (shell) {
     return (
-      <main ref={mainRef} className={cn(SHELL, titled && '[--page-top:calc(var(--title-row,4rem)+1.5rem)]', fill && 'pb-3')}>
+      <main
+        ref={mainRef}
+        className={cn(
+          SHELL,
+          titled && '[--page-top:calc(var(--title-row,4rem)+1.5rem)]',
+          fill && 'pb-3',
+          fit && 'md:flex md:h-dvh md:max-h-dvh md:flex-col md:overflow-hidden md:!pb-0'
+        )}
+      >
         <ShellRow
           headerRef={headerRef}
-          className={titled ? cn('mb-6', SHELL_LINE) : '-mb-16'}
+          className={cn(titled ? cn('mb-6', SHELL_LINE) : '-mb-16', fit && 'md:shrink-0')}
           start={
             title && (
               <div className="flex min-w-0 items-center gap-4">
-                <HomeLink />
-                <h1 id={titleId} className="min-w-0 truncate border-l-4 border-primaryBlue pl-3 text-[1.75rem] font-semibold leading-tight">
+                <HomeLink to={backTo} viewTransition={viewTransition} />
+                <h1
+                  id={titleId}
+                  className={
+                    boardHead
+                      ? 'flex h-10 min-w-0 items-center gap-2 leading-[1]'
+                      : 'min-w-0 truncate border-l-4 border-primaryBlue pl-3 text-[1.75rem] font-semibold leading-tight'
+                  }
+                >
                   {title}
                 </h1>
               </div>
@@ -360,7 +400,7 @@ export function PageFrame({
           }
           end={aside && <div className="max-w-full shrink-0">{aside}</div>}
         />
-        {children}
+        {fit ? <div className="md:min-h-0 md:flex-1">{children}</div> : children}
       </main>
     );
   }

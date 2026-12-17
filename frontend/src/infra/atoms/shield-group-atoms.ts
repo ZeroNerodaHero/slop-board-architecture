@@ -56,7 +56,6 @@ export function lineOf(s: SealedLine): ChatLine {
     from: s.from,
     fromId: s.from_id ?? undefined,
     text: '',
-    streamer: false,
     verified: !!s.verified,
     groups: Array.isArray(s.groups) ? s.groups : [],
     avatar: typeof s.avatar === 'number' ? s.avatar : null,

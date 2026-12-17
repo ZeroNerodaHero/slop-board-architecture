@@ -47,6 +47,7 @@ test('the message log is for kick or ban, never the voice power alone', () => {
 test('member info asks for the log and draws its list only when it may be read', () => {
   const src = readFileSync(join(import.meta.dirname, '../src/shared-components/GroupMod.tsx'), 'utf8');
   assert.match(src, /const logs = readsLog\(room\);/);
-  assert.match(src, /if \(!logs\) return;\s+setBusy\(true\);\s+void page\(null\);/);
+  assert.match(src, /const \[busy, setBusy\] = useState\(logs\);/);
+  assert.match(src, /if \(!logs\) return;\s+void page\(null\);/);
   assert.match(src, /\{logs && \(\s+<ol id="member-info-lines"/);
 });

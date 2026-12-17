@@ -19,21 +19,21 @@ import {
 } from '../src/infra/window-stack.ts';
 
 test('every floating window kind is in the stack', () => {
-  for (const id of ['messages', 'timings', 'quality', 'chat', 'dm', 'corner', 'notifications', 'voice', 'screens'] as const) assert.ok(STACK_IDS.includes(id));
+  for (const id of ['messages', 'timings', 'dm', 'notifications', 'voice', 'ring', 'perf', 'attach'] as const) assert.ok(STACK_IDS.includes(id));
 });
 
 test('raise moves a window to the top and keeps the rest in order', () => {
-  assert.deepEqual(raise(['messages', 'chat', 'quality'], 'messages'), ['chat', 'quality', 'messages']);
+  assert.deepEqual(raise(['messages', 'dm', 'voice'], 'messages'), ['dm', 'voice', 'messages']);
   assert.deepEqual(raise(['messages', 'timings'], 'dm'), ['messages', 'timings', 'dm']);
 });
 
 test('raising the top window returns the same array', () => {
-  const order = ['messages', 'chat'] as const;
-  assert.equal(raise(order, 'chat'), order);
+  const order = ['messages', 'dm'] as const;
+  assert.equal(raise(order, 'dm'), order);
 });
 
 test('drop removes a window and is a no-op when absent', () => {
-  assert.deepEqual(drop(['messages', 'chat', 'quality'], 'chat'), ['messages', 'quality']);
+  assert.deepEqual(drop(['messages', 'dm', 'voice'], 'dm'), ['messages', 'voice']);
   const order = ['messages'] as const;
   assert.equal(drop(order, 'dm'), order);
 });
@@ -49,7 +49,7 @@ test('z stays under tooltips and menus for every window', () => {
   const order = [...STACK_IDS];
   assert.equal(zFor(order, order[0]), STACK_BASE);
   for (const id of STACK_IDS) assert.ok(zFor(order, id) < STACK_CEILING);
-  assert.ok(zFor([], 'chat') < STACK_CEILING);
+  assert.ok(zFor([], 'dm') < STACK_CEILING);
   const tooltip = readFileSync(new URL('../src/shared-components/Tooltip.tsx', import.meta.url), 'utf8');
   assert.match(tooltip, new RegExp(`z-\\[${STACK_CEILING}\\]`));
 });
@@ -57,14 +57,14 @@ test('z stays under tooltips and menus for every window', () => {
 test('clicking chat after dev windows puts chat on top, then a dev window goes back over it', () => {
   let calls = 0;
   const off = subscribeStack(() => calls++);
-  raiseWindow('chat');
+  raiseWindow('dm');
   raiseWindow('messages');
   raiseWindow('timings');
-  assert.ok(stackZ('chat') < stackZ('timings'));
-  raiseWindow('chat');
-  assert.deepEqual(stackOrder(), ['messages', 'timings', 'chat']);
-  assert.ok(stackZ('chat') > stackZ('timings') && stackZ('chat') > stackZ('messages'));
-  raiseWindow('chat');
+  assert.ok(stackZ('dm') < stackZ('timings'));
+  raiseWindow('dm');
+  assert.deepEqual(stackOrder(), ['messages', 'timings', 'dm']);
+  assert.ok(stackZ('dm') > stackZ('timings') && stackZ('dm') > stackZ('messages'));
+  raiseWindow('dm');
   assert.equal(calls, 4);
   raiseWindow('messages');
   assert.equal(stackZ('messages'), STACK_BASE + 2);

@@ -37,7 +37,7 @@ import { store } from '@/infra/store';
 import { Button } from '@/shared-components/Button';
 import { INPUT } from '@/shared-components/input';
 import { OptionCard, SECTION_TITLE, Status } from '@/shared-components/user-modal/parts';
-import { ICON_BUTTON } from '@/shared-components/live/Collapsible';
+import { ICON_BUTTON } from '@/shared-components/Collapsible';
 import { DragHandle, type DragHandleProps, useReorder } from '@/shared-components/Reorderable';
 import { SOCIAL_ICON, SOCIAL_ICON_PX, Socials } from '@/shared-components/Socials';
 import { Tooltip } from '@/shared-components/Tooltip';

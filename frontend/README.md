@@ -1,6 +1,6 @@
-# frontend
+# nodentity frontend
 
-the pages. react 19, vite, tailwind, jotai, tanstack query, react router. three.js and `@pixiv/three-vrm` plus mediapipe for the face cam (`docs/vtuber.md`).
+The nodentity web app: boards, groups, chat, voice and profiles.
 
 ## run
 
@@ -9,32 +9,29 @@ npm install
 npm run dev
 ```
 
-http://localhost:42069. the camera works there.
+http://localhost:42069. `/api` and the websockets are proxied to `BACKEND` (env var or `frontend/.env`), which defaults to `https://$PUBLIC_IP` from the repo root `.env`.
 
-which backend it talks to:
-
-- `BACKEND=https://<ip> npm run dev` — a server, no docker on this machine
-- plain `npm run dev` — the docker stack on this machine (`./scripts/deploy.sh --build` first)
-
-put `BACKEND=...` in `.env` (gitignored; see `.env.example`) to make it stick.
-
-`SHOW_DOCS=1` in the **repo root** `.env` serves `docs/tech-docs` at http://localhost:42069/tech-docs. only vite does this.
+`SHOW_DOCS=1` in the repo root `.env` serves `docs/tech-docs` at http://localhost:42069/tech-docs.
 
 ## scripts
 
-- `npm run build` — no-box-shadow and no-native-select checks, `tsc --noEmit`, vite build
-- `npm run lint` — the same two checks, then oxlint
+- `npm run dev` — vite on port 42069
+- `npm run build` — word guard, shape checks, `tsc --noEmit`, vite build
+- `npm run lint` — the same checks, then oxlint
+- `npm run test` — node tests in `tests/`
+- `npm run typecheck` — `tsc --noEmit`
 - `npm run format` / `format:check` — oxfmt
 
 ## layout
 
-- `src/router.tsx` — routes and the shell (sidebar, players, modal)
-- `src/app/` — pages: home, live, watch, groups, auth, admin
-- `src/infra/` — api client, events worker, atoms, face/model/scene
-- `src/shared-components/` — ui, including `live/` and `user-modal/`
+- `src/router.tsx` — routes and the shell
+- `src/app/` — pages: home, board, explore, people, profile, about-me, join, auth, admin
+- `src/contracts/` — board, thread and feed requests
+- `src/infra/` — api client, events and rt workers, atoms, chat, voice, uploads
+- `src/shared-components/` — ui, including `about/` and `user-modal/`
 - `Caddyfile` — bind-mounted into the `frontend` container; not in the pages image
-- `Dockerfile` — build the pages, then a tiny image that copies them into a volume (`publish-pages.sh`)
+- `Dockerfile` — builds the pages, then a tiny image that copies them into a volume (`publish-pages.sh`)
 
 ## conventions
 
-read `.cursor/rules` before changing tsx: no box shadows, text for small actions, a relative parent around `absolute` / `sr-only`, tooltips on icon-only controls, the site `Select` instead of a native `<select>`. hooks will refuse an edit that breaks the first and the last.
+Read `.cursor/rules` before changing tsx: no comments, no box shadows, the site `Select` instead of a native `<select>`, `Tooltip` on icon-only controls, and every window on the shared window stack.

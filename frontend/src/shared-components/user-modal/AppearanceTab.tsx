@@ -296,8 +296,6 @@ function ThemePreview({ palette }: { palette: Palette }) {
       <span className="flex min-w-0 flex-1 flex-col gap-2 p-2">
         <span className="flex items-center gap-1.5">
           <span className="text-xs font-semibold">billy</span>
-          <span className="rounded-control bg-increase px-1 text-[9px] font-bold uppercase leading-[14px] text-background">live</span>
-          <span className={cn(PREVIEW_PILL, 'ml-auto border-primaryBlue bg-primaryBlue text-background')}>go live</span>
         </span>
         <span className="flex flex-col gap-0.5 rounded-card border border-primaryStroke bg-backgroundSecondary px-2 py-1.5 text-[11px] leading-snug">
           <span className="text-[10px] tabular-nums text-textTertiary">2:41 am</span>
