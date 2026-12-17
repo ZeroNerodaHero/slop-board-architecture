@@ -5,6 +5,7 @@ import { meAtom } from '@/infra/atoms/auth-atoms'
 import { loadScript, Turnstile, turnstileConfigAtom } from '@/shared-components/Turnstile'
 
 export const HUMAN_GONE = new Error('human check did not load')
+export const HUMAN_FAILED = new Error('human check failed. try again')
 
 interface Waiter {
   give: (token: string | undefined) => void
@@ -16,17 +17,23 @@ export function useHumanTokens(id: string, shown: boolean) {
   const signedIn = typeof useAtomValue(meAtom) === 'string'
   const [round, setRound] = useState(0)
   const [tries, setTries] = useState(0)
-  const [wanted, setWanted] = useState(false)
+  const [waiting, setWaiting] = useState(false)
   const token = useRef<string | null>(null)
   const gone = useRef(false)
-  const waiting = useRef<Waiter[]>([])
+  const waiters = useRef<Waiter[]>([])
   const exempt = signedIn || config?.enabled === false
-  const mounted = !signedIn && (shown || wanted)
+  const asking = waiting && !exempt
+  const mounted = !signedIn && (shown || asking)
   const on = mounted && config?.enabled === true
   const fresh = () => setRound((n) => n + 1)
 
+  const settle = (each: (waiter: Waiter) => void) => {
+    waiters.current.splice(0).forEach(each)
+    setWaiting(false)
+  }
+
   useEffect(() => {
-    if (exempt) waiting.current.splice(0).forEach((waiter) => waiter.give(undefined))
+    if (exempt) waiters.current.splice(0).forEach((waiter) => waiter.give(undefined))
   }, [exempt])
 
   useEffect(() => {
@@ -35,7 +42,7 @@ export function useHumanTokens(id: string, shown: boolean) {
     loadScript().catch(() => {
       if (!current) return
       gone.current = true
-      waiting.current.splice(0).forEach((waiter) => waiter.fail(HUMAN_GONE))
+      settle((waiter) => waiter.fail(HUMAN_GONE))
     })
     return () => {
       current = false
@@ -44,13 +51,17 @@ export function useHumanTokens(id: string, shown: boolean) {
 
   const onToken = (next: string | null) => {
     token.current = null
-    if (next === null) return
+    if (next === null) {
+      settle((waiter) => waiter.fail(HUMAN_FAILED))
+      return
+    }
     gone.current = false
-    const waiter = waiting.current.shift()
+    const waiter = waiters.current.shift()
     if (!waiter) {
       token.current = next
       return
     }
+    if (waiters.current.length === 0) setWaiting(false)
     fresh()
     waiter.give(next)
   }
@@ -67,9 +78,14 @@ export function useHumanTokens(id: string, shown: boolean) {
       gone.current = false
       setTries((n) => n + 1)
     }
-    setWanted(true)
-    return new Promise((give, fail) => waiting.current.push({ give, fail }))
+    setWaiting(true)
+    return new Promise((give, fail) => waiters.current.push({ give, fail }))
   }
 
-  return { widget: mounted ? <Turnstile key={tries} id={id} onToken={onToken} resetKey={round} /> : null, take }
+  return {
+    widget: mounted ? <Turnstile key={tries} id={id} onToken={onToken} resetKey={round} /> : null,
+    waiting: asking,
+    stop: () => settle((waiter) => waiter.fail(HUMAN_GONE)),
+    take
+  }
 }

@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 
 import { useNow } from '@/app/board/clock'
-import { boardColor, useBoards, useEveryBoardThreads, useFeedEvents } from '@/app/board/data'
+import { boardColor, useBoards, useEveryBoardThreads, useFeedFrames } from '@/app/board/data'
+import { BoardError, failureOf } from '@/app/board/failure'
 import type { ThreadCard } from '@/contracts/model'
 import { PageFrame } from '@/shared-components/PageFrame'
 import { Tooltip } from '@/shared-components/Tooltip'
@@ -132,10 +133,12 @@ function Counts({ threads, posts, when }: { threads: number; posts: number; when
 export function BoardIndex() {
   const now = useNow()
   const [tick] = useState(now)
-  const boards = useBoards().data?.boards ?? []
-  const threads = useEveryBoardThreads(boards)
-  useFeedEvents()
-  const rows = threads.map(({ board, cards: active }, i) => {
+  const listed = useBoards()
+  const threads = useEveryBoardThreads(listed.data?.boards ?? [])
+  useFeedFrames()
+  const error = listed.failure ?? threads.failure
+  const failure = error ? failureOf(error) : null
+  const rows = threads.lists.map(({ board, cards: active }, i) => {
     const last = active.reduce((max, card) => Math.max(max, card.bumpedAt), 0)
     return {
       board,
@@ -193,6 +196,16 @@ export function BoardIndex() {
           ))}
         </ul>
       </div>
+      {failure && (
+        <BoardError
+          id="boards-failed"
+          words={failure}
+          onClose={() => {
+            void listed.retry()
+            threads.retry()
+          }}
+        />
+      )}
     </PageFrame>
   )
 }

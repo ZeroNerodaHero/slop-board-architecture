@@ -11,7 +11,7 @@ import { cn } from '@/utils/cn'
 
 const URLS = /(?:https?:\/\/|www\.)\S+/gi
 
-export function stripUrls(text: string): string {
+function stripUrls(text: string): string {
   return text.replace(URLS, '').replace(/[ \t]{2,}/g, ' ').trim()
 }
 
@@ -234,7 +234,7 @@ export function BoardHead({
   spin?: boolean
   searchId?: string
 }) {
-  const cards = useThreads(board.slug)
+  const { cards } = useThreads(board.slug)
   const chosen = useBoardBanner(
     board.slug,
     cards.flatMap((card) => (card.thumb ? [card.thumb] : [])),

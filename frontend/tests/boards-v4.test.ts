@@ -29,16 +29,26 @@ test('new posts replaces live posts across home', () => {
   assert.doesNotMatch(feed, /id="new-title"[\s\S]{0,400}<button|resume|RiPlayLine|RiPauseLine|setPaused|aria-pressed/)
   assert.doesNotMatch(feed, /LivePill|LiveFeed|live-title|live\b/)
   assert.match(feed, /setFeedHover\(true\)/)
-  assert.match(feed, /setFeedAway\(!atTop\)/)
+  assert.doesNotMatch(`${feed}${feedHold}`, /setFeedAway|\baway\b|ResizeObserver|onScroll/)
+  assert.match(feed, /\.slice\(0, NEW_ROWS\)/)
+  assert.doesNotMatch(feed, /export function (NewPill|NewPosts)|limit/)
+})
+
+test('home has one layout and no query string flag', () => {
+  assert.doesNotMatch(home, /useSearchParams|feedB|fresh/)
+  assert.doesNotMatch(feed, /blog|getBlog|fresh/)
+  assert.match(home, /<SiteNews \/>/)
 })
 
 test('the home feed is the api feed, held while hovered and fed by board:feed', () => {
-  assert.match(feedHold, /queryFn: getFeed \}/)
+  assert.match(feedHold, /queryFn: getFeed, \.\.\.FRAMED \}/)
   assert.match(feedHold, /useFeedEvents\(/)
-  assert.match(feedHold, /if \(held\(\)\) queued = \[post, \.\.\.queued\]/)
+  assert.match(feedHold, /if \(hover\) queued = \[post, \.\.\.queued\]/)
   assert.match(home, /useHeldFeed\(\)/)
   assert.doesNotMatch(read('app/home/bulletin-window.ts'), /useFeedEvents/)
-  assert.match(feed, /setFeedAway\(false\)/)
+  assert.match(feed, /useEffect\(\(\) => \(\) => setFeedHover\(false\), \[\]\)/)
+  assert.match(data, /export function useFeedEvents\(take: \(post: FeedPost\) => void\)/)
+  assert.match(read('app/board/index-page.tsx'), /useFeedFrames\(\)/)
   assert.match(data, /onBoardFrames\(\['board:feed'\]/)
   assert.match(data, /`board:\$\{board\}:\$\{slug\}`/)
   assert.match(data, /if \(opened\) for/)
@@ -48,8 +58,12 @@ test('the home feed is the api feed, held while hovered and fed by board:feed', 
   assert.match(data, /'board_post'/)
   assert.match(data, /'board_post_removed'/)
   assert.match(data, /'board_thread_state'/)
-  assert.doesNotMatch(data.replace(/if \(opened\) for[^\n]*/, ''), /invalidateQueries/)
+  assert.doesNotMatch(data.replace(/if \(opened\) for[^\n]*/, '').replace(/if \(!by\) \{\s+void queryClient\.invalidateQueries\(\{ queryKey: boardKeys\.boards \}\)/, ''), /invalidateQueries/)
   assert.match(data, /bumpCards\(cards, frame\)/)
+  assert.match(data, /pruneCards\(cards, slots\)/)
+  assert.match(data, /dropAhead\(board, slug, frame\.postId\)/)
+  assert.match(data, /unpostCounts\(post, cardIn\(board, slug\)\)/)
+  assert.match(data, /framedSince\(cached, arrivals, since\)/)
   assert.match(data, /countBoards\(data, board, by\)/)
   assert.match(feedHold, /prependFeed\(data, posts, FEED_MAX\)/)
   assert.match(feedHold, /boardKeys\.feed/)
@@ -60,8 +74,32 @@ test('archived boards open from the board their thread or archive sends', () => 
   assert.match(stage, /listed\.board \?\? posts\.board \?\? archived\.board/)
   assert.match(stage, /<BoardError\s+id="board-failed"/)
   assert.match(thread, /<BoardError id="thread-failed"/)
-  assert.match(thread, /void loadToEnd\(\)/)
+  assert.match(thread, /return loadToEnd\(\)/)
+  assert.match(thread, /id="more-failed"/)
+  assert.match(compose, /fail\(later \? failureOf\(later\) : null\)/)
+  assert.match(data, /if \(next\.isFetchNextPageError\) return next\.error/)
   assert.doesNotMatch(catalog, /useArchive/)
+})
+
+test('list failures show the board error with a retry', () => {
+  assert.match(read('app/board/stage.tsx'), /id="threads-failed"/)
+  assert.match(read('app/board/index-page.tsx'), /id="boards-failed"/)
+  assert.match(read('app/home/bulletin.tsx'), /id="bulletin-failed"/)
+  assert.match(side, /id="stats-failed"/)
+})
+
+test('board queries stay put until a frame or a reopen', () => {
+  assert.match(data, /FRAMED = \{ staleTime: Infinity, refetchOnWindowFocus: false \}/)
+  assert.equal(data.match(/\.\.\.FRAMED/g)?.length, 4)
+})
+
+test('archive pages keep loading while the end is in view', () => {
+  assert.match(board, /useEffect\(loadNext, \[archive\.pages, archive\.more\]\)/)
+})
+
+test('the thread page is the stage pane only', () => {
+  assert.doesNotMatch(thread, /embedded|listOwn|PageFrame|BoardTitle|useThreads|<ThreadSidebar/)
+  assert.match(read('app/board/stage.tsx'), /<ThreadPage spec=\{board\} cards=\{cards\}/)
 })
 
 test('home stats show the api totals with one word labels', () => {
@@ -134,7 +172,9 @@ test('a post uploads its files first, then sends their ids with a fresh human to
   assert.match(compose, /uploadAudio\(clip\.blob, clip\.peaks, await take\(\)\)/)
   assert.match(compose, /if \(item\.id && !fresh\) return item\.id/)
   assert.match(compose, /if \(voice\?\.clip === clip && !fresh\) return voice\.id/)
-  assert.match(compose, /err\.status === 404 \|\| err\.status === 409/)
+  assert.match(compose, /STALE_UPLOAD\.has\(errorCodeOf\(err\) \?\? ''\)/)
+  assert.match(compose, /`\$\{kind\}_missing`, `\$\{kind\}_used`, `\$\{kind\}_not_yours`/)
+  assert.doesNotMatch(compose, /err\.status/)
   assert.match(compose, /return send\(clip, true\)/)
   assert.match(compose, /turnstileToken: await human\.take\(\)/)
   assert.match(compose, /turnstileToken: await take\(\)/)
@@ -148,13 +188,18 @@ test('board errors say the api text or the offline line, in one shared dialog', 
   const human = read('app/board/human.tsx')
   assert.match(failure, /const OFFLINE = 'could not reach the server'/)
   assert.match(failure, /if \(err === HUMAN_GONE\) return null/)
+  assert.match(failure, /if \(err === HUMAN_FAILED\) return HUMAN_FAILED\.message/)
   assert.match(thread, /<BoardError id="ask-failed"/)
   assert.match(prefs, /<BoardError id=/)
   assert.doesNotMatch(`${thread}${prefs}`, /messageOf/)
-  assert.doesNotMatch(human, /try again|\blive\b|Promise\.reject/)
+  assert.doesNotMatch(human, /\blive\b|Promise\.reject/)
+  assert.match(human, /HUMAN_FAILED = new Error\('human check failed\. try again'\)/)
+  assert.match(human, /if \(next === null\) \{\s+settle\(\(waiter\) => waiter\.fail\(HUMAN_FAILED\)\)/)
   assert.match(human, /<Turnstile key=\{tries\}/)
-  assert.match(human, /const mounted = !signedIn && \(shown \|\| wanted\)/)
+  assert.match(human, /const mounted = !signedIn && \(shown \|\| asking\)/)
   assert.match(thread, /useHumanTokens\('reply-turnstile', !closed\)/)
+  assert.match(thread, /\{!closed && human\.widget\}/)
+  assert.match(thread, /closed && human\.waiting && \(\s+<ConfirmDialog id="ask-human"[^>]*>\s+\{human\.widget\}/)
   assert.doesNotMatch(read('shared-components/Turnstile.tsx'), /\.catch\(\(\) => \{\s+if \(gone\) return;\s+setFailed\(true\);\s+onTokenRef/)
 })
 
@@ -189,9 +234,10 @@ test('replies use the group composer and the group reply bar', () => {
 })
 
 test('thread page has a fixed-width layout-stable sidebar on desktop and a bottom sheet on phones', () => {
-  assert.match(thread, /<ThreadSidebar/)
+  const stage = read('app/board/stage.tsx')
+  assert.match(stage, /<ThreadSidebar/)
   assert.match(thread, /<ThreadListSheet/)
-  assert.match(thread, /id="thread-list-open"/)
+  assert.match(stage, /id="thread-list-open"/)
   assert.match(sidebar, /id="thread-sidebar"/)
   assert.match(sidebar, /LIST_W_MIN = 200/)
   assert.match(sidebar, /LIST_W_MAX = 480/)
@@ -252,4 +298,12 @@ test('board files follow repo rules', () => {
     assert.doesNotMatch(src, /shadow-|box-shadow|ring-|<select|<[a-z][^>]*\btitle=|\/\/ |\/\*[\s\S]*?\*\//, name)
     assert.doesNotMatch(src, /rounded-(md|lg|xl|2xl|full)\b|rounded-\[(?!inherit\])/, name)
   }
+})
+
+test('board and home files this branch touches do not animate', () => {
+  const touched = [
+    ...['BoardPage.tsx', 'FileCard.tsx', 'ThreadPage.tsx', 'ThreadSidebar.tsx', 'catalog.tsx', 'compose.tsx', 'data.ts', 'failure.tsx', 'files.ts', 'human.tsx', 'image.ts', 'index-page.tsx', 'patch.ts', 'prefs.tsx', 'quotes.tsx', 'stage.tsx', 'thread-row.tsx'].map((name) => `app/board/${name}`),
+    ...['HomePage.tsx', 'NewsPage.tsx', 'boards-feed.tsx', 'bulletin.tsx', 'bulletin-classifieds.tsx', 'bulletin-service.ts', 'bulletin-terminal.tsx', 'bulletin-window.ts', 'feed-hold.ts', 'side.tsx'].map((name) => `app/home/${name}`)
+  ]
+  for (const path of touched) assert.doesNotMatch(read(path), /animate-|transition-|active:scale/, path)
 })

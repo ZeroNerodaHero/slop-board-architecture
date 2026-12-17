@@ -45,7 +45,7 @@ export function useBulletinLayout(ref: RefObject<HTMLDivElement | null>): { layo
   const threads = useEveryBoardThreads(boards ?? [])
   const feed = useFeedPosts()
   const pool = classifiedThreads(
-    threads.map(({ board, cards }) => ({ color: boardColor(board.hue), cards })),
+    threads.lists.map(({ board, cards }) => ({ color: boardColor(board.hue), cards })),
     feed
   )
   const layout = box.width > 0 && boards ? composeBulletin({ width: box.width, height: box.height, seed, phone }, pool) : null

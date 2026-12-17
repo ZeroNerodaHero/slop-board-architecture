@@ -1,4 +1,4 @@
-import { HUMAN_GONE } from '@/app/board/human'
+import { HUMAN_FAILED, HUMAN_GONE } from '@/app/board/human'
 import { ApiError } from '@/infra/api'
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog'
 
@@ -6,6 +6,7 @@ const OFFLINE = 'could not reach the server'
 
 export function failureOf(err: unknown): string | null {
   if (err === HUMAN_GONE) return null
+  if (err === HUMAN_FAILED) return HUMAN_FAILED.message
   const said = err instanceof ApiError && !!err.data && typeof err.data === 'object' && 'error' in err.data
   return said ? err.message : OFFLINE
 }

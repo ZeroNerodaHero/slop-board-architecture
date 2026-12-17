@@ -135,9 +135,9 @@ export async function refusalOf(file: File, kind: BoardKind): Promise<string | n
   return null
 }
 
-export async function readText(src: string): Promise<string> {
+export async function readText(src: string): Promise<string | null> {
   const res = await fetch(src)
-  if (!res.ok) return ''
+  if (!res.ok) return null
   const blob = await res.blob()
   return blob.slice(0, MAX_BYTES.text).text()
 }

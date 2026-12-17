@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 
 import { boardColor, useBoards } from '@/app/board/data'
+import { BoardError, failureOf } from '@/app/board/failure'
 import { Tooltip } from '@/shared-components/Tooltip'
 
 const GROUPS: { name: string; slugs: string[] }[] = [
@@ -50,7 +51,9 @@ function count(value: number | undefined): string {
 }
 
 export function HomeStats() {
-  const data = useBoards().data
+  const listed = useBoards()
+  const data = listed.data
+  const failure = listed.failure ? failureOf(listed.failure) : null
   const heroRef = useRef<HTMLElement>(null)
   const [tight, setTight] = useState(false)
   const hero = { label: 'posts', value: data?.totals.posts }
@@ -77,19 +80,22 @@ export function HomeStats() {
     return () => watch.disconnect()
   }, [hero.value, tight])
   return (
-    <dl className="grid grid-cols-3 grid-rows-2 gap-2">
-      <div className="col-span-1 row-span-2 flex min-w-0 flex-col justify-between rounded-card border border-secondaryStroke bg-backgroundTertiary px-3 py-2.5">
-        <dt className="truncate font-code text-xs text-textSecondary">{hero.label}</dt>
-        <dd ref={heroRef} className={`min-w-0 max-w-full overflow-hidden font-code leading-none tabular-nums text-textPrimary ${tight ? 'text-4xl' : 'text-5xl'}`}>
-          {count(hero.value)}
-        </dd>
-      </div>
-      {rest.map((stat) => (
-        <div key={stat.label} className="flex min-w-0 flex-col gap-1 rounded-card border border-primaryStroke bg-backgroundSecondary px-3 py-2">
-          <dt className="truncate font-code text-xs text-textTertiary">{stat.label}</dt>
-          <dd className="min-w-0 truncate font-code text-xl leading-none tabular-nums text-textPrimary">{count(stat.value)}</dd>
+    <>
+      <dl className="grid grid-cols-3 grid-rows-2 gap-2">
+        <div className="col-span-1 row-span-2 flex min-w-0 flex-col justify-between rounded-card border border-secondaryStroke bg-backgroundTertiary px-3 py-2.5">
+          <dt className="truncate font-code text-xs text-textSecondary">{hero.label}</dt>
+          <dd ref={heroRef} className={`min-w-0 max-w-full overflow-hidden font-code leading-none tabular-nums text-textPrimary ${tight ? 'text-4xl' : 'text-5xl'}`}>
+            {count(hero.value)}
+          </dd>
         </div>
-      ))}
-    </dl>
+        {rest.map((stat) => (
+          <div key={stat.label} className="flex min-w-0 flex-col gap-1 rounded-card border border-primaryStroke bg-backgroundSecondary px-3 py-2">
+            <dt className="truncate font-code text-xs text-textTertiary">{stat.label}</dt>
+            <dd className="min-w-0 truncate font-code text-xl leading-none tabular-nums text-textPrimary">{count(stat.value)}</dd>
+          </div>
+        ))}
+      </dl>
+      {failure && <BoardError id="stats-failed" words={failure} onClose={() => void listed.retry()} />}
+    </>
   )
 }

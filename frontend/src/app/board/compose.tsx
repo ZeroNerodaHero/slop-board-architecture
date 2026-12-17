@@ -26,7 +26,6 @@ import { uploadAudio, uploadFile, uploadImage } from '@/contracts/board-uploads'
 import type { WriteBody } from '@/contracts/model'
 import { openThread } from '@/contracts/open-thread'
 import { postReply } from '@/contracts/post-reply'
-import { ApiError } from '@/infra/api'
 import { chars, MAX_CHAT_CHARS } from '@/infra/atoms/chat-atoms'
 import { meAtom } from '@/infra/atoms/auth-atoms'
 import { trimBlankLines } from '@/infra/code-text'
@@ -41,6 +40,7 @@ import { ChatTextBox, type ComposerElement, fitComposer, isSendKey } from '@/sha
 import { ComposerSlot } from '@/shared-components/ComposerSlot'
 import { Face } from '@/shared-components/Face'
 import { isFileDrag } from '@/infra/file-drop'
+import { errorCodeOf } from '@/infra/ip-ban'
 import { COMPOSER_SLOT, FIELD_BUTTON, FIELD_BUTTON_SQUARE, FIELD_TAP, IN_PILL, INPUT, PILL } from '@/shared-components/input'
 import { ICON_BUTTON } from '@/shared-components/Collapsible'
 import { focusOnOpen, SHEET_CLOSE, SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet'
@@ -51,6 +51,7 @@ import { useHumanTokens } from '@/app/board/human'
 import { cn } from '@/utils/cn'
 
 const SEND = cn('h-8 w-8 shrink-0 px-0 py-0', FIELD_BUTTON, FIELD_BUTTON_SQUARE)
+const STALE_UPLOAD = new Set(['image', 'audio', 'file'].flatMap((kind) => [`${kind}_missing`, `${kind}_used`, `${kind}_not_yours`]))
 
 type TakeFiles = (files: File[]) => void
 type BoardDropApi = { bind: (take: TakeFiles) => () => void; over: boolean }
@@ -260,7 +261,7 @@ function BoardComposer({
   quoteAt?: { id: number; n: number } | null
   take: TakeToken
   onClearReply?: () => void
-  onSend: (draft: Draft) => Promise<void>
+  onSend: (draft: Draft) => Promise<unknown>
 }) {
   const account = useAccount()
   const boardDrop = useContext(BoardAttachContext)
@@ -378,7 +379,7 @@ function BoardComposer({
       else fileId = made
     }
     const audioId = clip ? await uploadClip(clip, fresh) : undefined
-    await onSend({ text: text.trim(), imageIds, fileId, audioId, asAccount: !!account && asAccount })
+    return onSend({ text: text.trim(), imageIds, fileId, audioId, asAccount: !!account && asAccount })
   }
 
   const publish = async (clip: RecordedClip | null) => {
@@ -391,8 +392,8 @@ function BoardComposer({
     setBusy(true)
     const remembered = files.some((item) => item.id) || (!!clip && voice?.clip === clip)
     try {
-      await send(clip, false).catch((err: unknown) => {
-        if (!remembered || !(err instanceof ApiError && (err.status === 404 || err.status === 409))) throw err
+      const later = await send(clip, false).catch((err: unknown) => {
+        if (!remembered || !STALE_UPLOAD.has(errorCodeOf(err) ?? '')) throw err
         setFiles((prev) => prev.map((held) => ({ ...held, id: null })))
         setVoice(null)
         return send(clip, true)
@@ -402,7 +403,7 @@ function BoardComposer({
       setFiles([])
       setVoice(null)
       setText('')
-      setFlash(null)
+      fail(later ? failureOf(later) : null)
     } catch (err) {
       fail(failureOf(err))
     } finally {
@@ -692,7 +693,7 @@ export function ReplyComposer({
   quoteAt?: { id: number; n: number } | null
   take: TakeToken
   onClearReply: () => void
-  onSent: (id: number) => void
+  onSent: () => Promise<unknown>
 }) {
   return (
     <BoardComposer
@@ -707,7 +708,7 @@ export function ReplyComposer({
         const made = await postReply(board, slug, { ...draft, replyTo: reply?.id, turnstileToken: await take() })
         takePost(board, slug, made.post)
         void queryClient.invalidateQueries({ queryKey: boardKeys.mine(board, slug) })
-        onSent(made.post.id)
+        return onSent()
       }}
     />
   )

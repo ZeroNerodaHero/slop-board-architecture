@@ -2,7 +2,7 @@ import { useRef, type CSSProperties } from 'react'
 import { Link } from 'react-router-dom'
 
 import { greenLine } from '@/app/board/catalog'
-import { type BulletinItem, gallery, type Placement } from '@/app/home/bulletin-service'
+import { bodyOf, type BulletinItem, gallery, type Placement } from '@/app/home/bulletin-service'
 import { useBulletinLayout } from '@/app/home/bulletin-window'
 import { useIsMobile } from '@/infra/mobile'
 import { OFFLINE_LINE, SECTION_TITLE } from '@/shared-components/section'
@@ -46,19 +46,6 @@ function Head({ item }: { item: BulletinItem }) {
       </Tooltip>
     </span>
   )
-}
-
-function clean(line: string): string {
-  return line.replace(/https?:\/\/\S+/g, '').replace(/[ \t]+/g, ' ').trim()
-}
-
-function bodyOf(item: BulletinItem): string[] {
-  const own = item.lines.map(clean).filter(Boolean)
-  const replies = item.tail
-    .map((reply) => clean(reply.text.replace(/^(>>\d+\s*)+/, '')))
-    .filter(Boolean)
-    .map((text) => '>> ' + text)
-  return own.length >= 3 ? own : [...own, ...replies]
 }
 
 function Frame({ pic }: { pic: string }) {

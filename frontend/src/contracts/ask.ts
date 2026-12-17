@@ -22,7 +22,3 @@ export function ask(board: string, slug: string, postId: number, turnstileToken?
 export function getAsks(): Promise<GetAsksResponse> {
   return request<GetAsksResponse>('GET', '/api/anon-requests')
 }
-
-export function askedPosts(asks: GetAsksResponse | undefined, board: string, slug: string): Set<number> {
-  return new Set((asks?.requests ?? []).filter((item) => !item.incoming && item.board === board && item.slug === slug).map((item) => item.postId))
-}

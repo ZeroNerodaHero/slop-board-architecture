@@ -3,10 +3,9 @@ import { test } from 'node:test'
 
 await import('./alias.ts')
 
-const { ask, askedPosts, getAsks } = await import('../src/contracts/ask.ts')
+const { ask, getAsks } = await import('../src/contracts/ask.ts')
 const { allows, getFilters, hideWord, NO_FILTERS, readLocalFilters, showWord, subscribeLocalFilters, wordOk, writeLocalFilters } = await import('../src/contracts/board-filters.ts')
 const { uploadAudio, uploadFile, uploadImage } = await import('../src/contracts/board-uploads.ts')
-const { getBlog } = await import('../src/contracts/get-blog.ts')
 const { getBoards } = await import('../src/contracts/get-boards.ts')
 const { getFeed } = await import('../src/contracts/get-feed.ts')
 const { getSiteNews } = await import('../src/contracts/get-site-news.ts')
@@ -51,7 +50,7 @@ function only(): Call {
   return calls[0]!
 }
 
-const BOARD = { slug: 'tech', title: 'tech', hue: 142, threads: 3, posts: 40, images: 9, archived: 2 }
+const BOARD = { slug: 'tech', title: 'tech', hue: 142, slots: 150, threads: 3, posts: 40, images: 9, archived: 2 }
 const POST = {
   id: 24011,
   anon: 'a1b2c3d4',
@@ -70,6 +69,7 @@ test('boards: GET /api/boards with totals', async () => {
   const got = await getBoards()
   assert.deepEqual(only(), { method: 'GET', url: '/api/boards', headers: {}, body: undefined })
   assert.equal(got.boards[0]!.hue, 142)
+  assert.equal(got.boards[0]!.slots, 150)
   assert.deepEqual(got.totals, { threads: 3, posts: 40, images: 9, archived: 2 })
 })
 
@@ -150,7 +150,7 @@ test('uploads send raw bytes with the human token header', async () => {
   assert.equal(only().headers['x-turnstile-token'], undefined)
 })
 
-test('feed, news and blog', async () => {
+test('feed and news', async () => {
   serve({ posts: [{ postId: 9, board: 'tech', slug: 's', subject: 'x', kind: 'reply', text: 't', images: [], audio: null, file: null, replyTo: 8, reply: null, at: 1, closed: false, sunk: false }], next: 9 })
   const feed = await getFeed()
   assert.equal(only().url, '/api/feed')
@@ -159,10 +159,6 @@ test('feed, news and blog', async () => {
   serve({ posts: [{ id: 'n1', slug: 'boards-open', title: 'boards are open', body: 'b', href: null, publishedAt: 5 }] })
   assert.equal((await getSiteNews()).posts[0]!.publishedAt, 5)
   assert.equal(only().url, '/api/news')
-
-  serve({ posts: [{ slug: 'clone', title: 't', excerpt: '', url: 'https://blog.nodentity.xyz/clone', publishedAt: null }] })
-  assert.equal((await getBlog()).posts[0]!.url, 'https://blog.nodentity.xyz/clone')
-  assert.equal(only().url, '/api/blog')
 })
 
 test('account filters use the api shape', async () => {
@@ -214,8 +210,7 @@ test('ask posts the token and reads what was asked from the api', async () => {
   serve({ requests, next: null })
   const asks = await getAsks()
   assert.equal(only().url, '/api/anon-requests')
-  assert.deepEqual([...askedPosts(asks, 'tech', 'fan')], [24011])
-  assert.deepEqual([...askedPosts(undefined, 'tech', 'fan')], [])
+  assert.equal(asks.requests.length, 3)
 })
 
 const MB = 1024 * 1024

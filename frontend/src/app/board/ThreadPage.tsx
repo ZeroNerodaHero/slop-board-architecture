@@ -1,20 +1,16 @@
-import { RiArrowDownSLine } from '@remixicon/react'
 import { useAtomValue } from 'jotai'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Navigate, useParams } from 'react-router-dom'
 
 import { BoardDropZone, ReplyComposer, type ReplyTarget } from '@/app/board/compose'
-import { boardKeys, useAsks, useMine, useThreadPosts, useThreads } from '@/app/board/data'
+import { askedPosts, boardKeys, useAsks, useMine, useThreadPosts } from '@/app/board/data'
 import { BoardError, failureOf } from '@/app/board/failure'
-import { useFilters } from '@/app/board/prefs'
-import { BoardTitle, threadMatches, useBoardQuery } from '@/app/board/catalog'
 import { BoardFile } from '@/app/board/FileCard'
 import { useHumanTokens } from '@/app/board/human'
 import { AuthorMark, backlinkCount, PostText } from '@/app/board/quotes'
-import { ThreadListSheet, ThreadSidebar } from '@/app/board/ThreadSidebar'
-import { ask, askedPosts } from '@/contracts/ask'
-import { allows } from '@/contracts/board-filters'
-import type { Author, Board, Post } from '@/contracts/model'
+import { ThreadListSheet } from '@/app/board/ThreadSidebar'
+import { ask } from '@/contracts/ask'
+import type { Author, Board, Post, ThreadCard } from '@/contracts/model'
 import { ApiError } from '@/infra/api'
 import { meAtom } from '@/infra/atoms/auth-atoms'
 import { chatStyleAtom } from '@/infra/atoms/settings-atoms'
@@ -26,12 +22,12 @@ import { queryClient } from '@/infra/query-client'
 import { Badge } from '@/shared-components/Badge'
 import { AudioPlayer } from '@/shared-components/ChatAudioPlayer'
 import { clock, LineActions, ReplyQuote, stamp } from '@/shared-components/ChatLine'
+import { ConfirmDialog } from '@/shared-components/ConfirmDialog'
 import { ACTIONS_HIDDEN, ACTIONS_SHOWN, useLongPress } from '@/shared-components/ChatLineParts'
 import { MediaBox } from '@/shared-components/MediaBox'
 import { OpenMediaContext, useOpenMedia } from '@/shared-components/media-context'
 import { MediaView } from '@/shared-components/MediaView'
 import { OAuthMark } from '@/shared-components/OAuthMark'
-import { PageFrame } from '@/shared-components/PageFrame'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { PersonCard } from '@/shared-components/PersonCard'
 import { usePeek } from '@/shared-components/peek'
@@ -172,7 +168,7 @@ function PostLine({
       ref={pressRef}
       {...pressHandlers}
       className={cn(
-        'group/line relative scroll-mt-[var(--page-top)] border-b border-primaryStroke last:border-b-0 transition-colors duration-100 [-webkit-touch-callout:none] [@media(hover:none)]:select-none',
+        'group/line relative scroll-mt-[var(--page-top)] border-b border-primaryStroke last:border-b-0 [-webkit-touch-callout:none] [@media(hover:none)]:select-none',
         op ? 'py-2' : 'py-1.5',
         pressed && 'bg-primaryStroke/15'
       )}
@@ -259,33 +255,28 @@ function PostLine({
 
 export function ThreadPage({
   spec,
-  embedded = false,
-  listOpen: listOpenProp,
+  cards,
+  listOpen,
   onList
 }: {
   spec: Board
-  embedded?: boolean
-  listOpen?: boolean
-  onList?: (open: boolean) => void
+  cards: ThreadCard[]
+  listOpen: boolean
+  onList: (open: boolean) => void
 }) {
   const { board = '', slug = '' } = useParams()
   const [quoteAt, setQuoteAt] = useState<{ id: number; n: number } | null>(null)
   const shape = useAtomValue(chatStyleAtom)
   const me = useAtomValue(meAtom)
-  const { filters } = useFilters()
-  const query = useBoardQuery(board)
   const { thread: found, missing, failure, retry, more, loadMore, loadToEnd } = useThreadPosts(board, slug)
-  const cards = useThreads(board)
   const mine = useMine(board, slug)
   const asked = askedPosts(useAsks().data, board, slug)
   const closed = !!found && (found.closed || found.archived)
   const human = useHumanTokens('reply-turnstile', !closed)
-  const [listOwn, setListOwn] = useState(false)
-  const listOpen = listOpenProp ?? listOwn
-  const setListOpen = onList ?? setListOwn
   const [at, setAt] = useState<number | null>(null)
   const [reply, setReply] = useState<ReplyTarget | null>(null)
   const [askFailed, setAskFailed] = useState<string | null>(null)
+  const [moreFailed, setMoreFailed] = useState<string | null>(null)
   const follow = useRef(false)
   const meName = typeof me === 'string' ? me : null
   const tail = found?.posts[found.posts.length - 1]?.id
@@ -325,10 +316,15 @@ export function ThreadPage({
     document.getElementById(`p${tail}`)?.scrollIntoView({ block: 'nearest' })
   }, [tail])
 
+  const loadOn = () =>
+    void loadMore().then((err) => {
+      if (err) setMoreFailed(failureOf(err))
+    })
+
   const loadNear = () => {
     const el = scroller.current
-    if (!el || !more || el.scrollHeight - el.scrollTop - el.clientHeight > MORE_PX) return
-    void loadMore()
+    if (!el || !more || moreFailed || el.scrollHeight - el.scrollTop - el.clientHeight > MORE_PX) return
+    loadOn()
   }
 
   const loaded = found?.posts.length
@@ -354,10 +350,6 @@ export function ThreadPage({
       sender: { from: labelOf(post), avatar: post.author?.avatar ?? null, at: post.at } satisfies Sender
     }))
   )
-  const active = cards.filter(
-    (card) => (card.slug === slug || allows(filters, `${card.subject} ${card.excerpt}`)) && threadMatches(query, card, slug)
-  )
-
   const closeShot = () => setAt(null)
   const openMedia = (key: string) => {
     const index = shots.findIndex((shot) => pictureKey(shot.image.id) === key)
@@ -382,10 +374,9 @@ export function ThreadPage({
   }
   const starts = thread.posts.map((_, index) => thread.posts.slice(0, index).reduce((sum, item) => sum + item.images.length, 0))
 
-  const frame = (
+  return (
       <OpenMediaContext.Provider value={openMedia}>
-        <div className={cn('flex h-full min-h-0 items-stretch', embedded ? 'min-w-0 flex-1 flex-col' : 'gap-6 max-md:h-[calc(100dvh-var(--page-top,5.5rem))]')}>
-          {!embedded && <ThreadSidebar board={spec} active={active} currentSlug={slug} />}
+        <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col items-stretch">
           <BoardDropZone ref={pane} id="thread-drop" off={closed} className="flex min-h-0 min-w-0 flex-1 flex-col">
             <div
               id="thread"
@@ -429,7 +420,7 @@ export function ThreadPage({
               data-dock={!closed || undefined}
               className={cn('shrink-0 border-t border-primaryStroke px-2 py-1.5', !closed && ['bubble:border-transparent', COMPOSER_BOTTOM])}
             >
-              {human.widget}
+              {!closed && human.widget}
               {closed ? (
                 <p className="text-xs text-textTertiary">comments closed</p>
               ) : (
@@ -444,14 +435,14 @@ export function ThreadPage({
                   onSent={() => {
                     follow.current = true
                     setReply(null)
-                    void loadToEnd()
+                    return loadToEnd()
                   }}
                 />
               )}
             </div>
           </BoardDropZone>
         </div>
-        {listOpen && <ThreadListSheet board={spec} active={active} currentSlug={slug} onClose={() => setListOpen(false)} />}
+        {listOpen && <ThreadListSheet board={spec} active={cards} currentSlug={slug} onClose={() => onList(false)} />}
         {at !== null && (
           <MediaView
             items={shots.map((shot) => ({ kind: 'picture' as const, id: shot.image.id, sender: shot.sender }))}
@@ -462,39 +453,21 @@ export function ThreadPage({
           />
         )}
         {askFailed && <BoardError id="ask-failed" words={askFailed} onClose={() => setAskFailed(null)} />}
+        {moreFailed && (
+          <BoardError
+            id="more-failed"
+            words={moreFailed}
+            onClose={() => {
+              setMoreFailed(null)
+              loadOn()
+            }}
+          />
+        )}
+        {closed && human.waiting && (
+          <ConfirmDialog id="ask-human" title="add friend" closable alone yes="cancel" yesVariant="secondary" onYes={human.stop} onNo={human.stop}>
+            {human.widget}
+          </ConfirmDialog>
+        )}
       </OpenMediaContext.Provider>
-  )
-  if (embedded) return frame
-  return (
-    <PageFrame
-      wide
-      shell
-      fit
-      boardHead
-      titleId="thread-title"
-      title={
-        <BoardTitle
-          board={spec}
-          subject={
-            <>
-              <span className="hidden min-w-0 truncate text-lg font-semibold leading-none lg:block">{thread.subject}</span>
-              <button
-                type="button"
-                id="thread-list-open"
-                aria-haspopup="dialog"
-                aria-expanded={listOpen}
-                className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-control border border-transparent text-left text-lg font-semibold leading-none outline-none focus-visible:border-primaryBlue max-md:min-h-11 lg:hidden"
-                onClick={() => setListOpen(true)}
-              >
-                <span className="min-w-0 truncate">{thread.subject}</span>
-                <RiArrowDownSLine aria-hidden size={16} className="shrink-0" />
-              </button>
-            </>
-          }
-        />
-      }
-    >
-      {frame}
-    </PageFrame>
   )
 }

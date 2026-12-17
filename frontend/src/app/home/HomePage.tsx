@@ -1,7 +1,7 @@
 import { RiArrowRightSLine, RiCompass3Line, RiUserLine } from '@remixicon/react';
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 
 import { ROW_H } from '@/app/home/fit-rows';
 import { groupBanner, groupWords, messageOf, type TrendingGroup } from '@/infra/api';
@@ -23,9 +23,9 @@ import { BoardCats, HomeStats } from '@/app/home/side';
 
 
 const TITLE_LINK =
-  'group/title outline-none transition-[background-color,border-color,transform] duration-150 hover:border-textPrimary focus-visible:border-textPrimary active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100 bubble:hover:bg-secondaryStroke bubble:focus-visible:bg-secondaryStroke';
+  'group/title outline-none hover:border-textPrimary focus-visible:border-textPrimary bubble:hover:bg-secondaryStroke bubble:focus-visible:bg-secondaryStroke';
 const TITLE_ARROW =
-  'shrink-0 self-center text-textTertiary transition-[color,transform] duration-150 group-hover/title:translate-x-0.5 group-hover/title:text-textPrimary group-focus-visible/title:translate-x-0.5 group-focus-visible/title:text-textPrimary motion-reduce:transition-none motion-reduce:group-hover/title:translate-x-0 motion-reduce:group-focus-visible/title:translate-x-0';
+  'shrink-0 self-center text-textTertiary group-hover/title:text-textPrimary group-focus-visible/title:text-textPrimary';
 
 function Part({
   id,
@@ -83,7 +83,7 @@ const GROUPS_GUESS = 6;
 const GROUPS_PHONE = 6;
 const GROUPS_EAGER = 8;
 const GROUP_ROW =
-  'group relative flex h-16 items-center gap-3 overflow-hidden md:h-full md:min-h-[56px] md:gap-3 md:pl-4 md:pr-2 rounded-card border border-primaryStroke bg-backgroundSecondary pl-4 pr-3 outline-none transition-[border-color,transform] duration-150 hover:border-primaryBlue focus-visible:border-primaryBlue active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100 bubble:border-transparent bubble:hover:border-primaryBlue bubble:focus-visible:border-primaryBlue';
+  'group relative flex h-16 items-center gap-3 overflow-hidden md:h-full md:min-h-[56px] md:gap-3 md:pl-4 md:pr-2 rounded-card border border-primaryStroke bg-backgroundSecondary pl-4 pr-3 outline-none hover:border-primaryBlue focus-visible:border-primaryBlue bubble:border-transparent bubble:hover:border-primaryBlue bubble:focus-visible:border-primaryBlue';
 const GROUP_LIST = 'flex flex-col gap-2 md:grid md:min-h-0 md:flex-1 md:gap-1.5';
 const MEMBER_CHIP = 'relative flex h-6 shrink-0 items-center gap-1 rounded-card bg-backgroundSecondary/85 px-2 text-xs font-semibold tabular-nums text-textSecondary';
 
@@ -116,7 +116,7 @@ function GroupRow({ server, eager }: { server: TrendingGroup; eager: boolean }) 
       >
         <span
           aria-hidden
-          className="absolute inset-0 opacity-80 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100 motion-reduce:transition-none"
+          className="absolute inset-0 opacity-80 group-hover:opacity-100 group-focus-visible:opacity-100"
           style={{ backgroundColor: server.color }}
         >
           {banner && (
@@ -220,8 +220,6 @@ function Groups({ rows: fit }: { rows: number }) {
 
 export function HomePage() {
   const phone = useIsMobile();
-  const [params] = useSearchParams();
-  const feedB = params.get('feed') === 'b';
   useHeldFeed();
   const box = useRef<HTMLDivElement>(null);
   const [groupRows, setGroupRows] = useState(4);
@@ -266,7 +264,7 @@ export function HomePage() {
           </div>
           <div className="flex min-h-0 flex-col gap-6 md:h-full">
             <Bulletin />
-            <SiteNews fresh={!feedB} />
+            <SiteNews />
           </div>
         </div>
     </PageFrame>

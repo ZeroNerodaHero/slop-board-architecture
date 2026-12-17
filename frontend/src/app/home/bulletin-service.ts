@@ -1,8 +1,8 @@
 import type { FeedPost, ThreadCard } from '@/contracts/model'
 
-export type SizeClass = 'big' | 'mid' | 'small'
+type SizeClass = 'big' | 'mid' | 'small'
 
-export interface BulletinReply {
+interface BulletinReply {
   id: number
   text: string
   image: string | null
@@ -23,11 +23,11 @@ export interface BulletinItem {
   size: SizeClass
 }
 
-export interface BulletinWindow {
+interface BulletinWindow {
   width: number
   height: number
   seed: number
-  phone?: boolean
+  phone: boolean
 }
 
 export interface Placement {
@@ -65,7 +65,7 @@ function norm(text: string): string {
   return text.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
 }
 
-export function classify(rows: number, chars: number, hasImage: boolean): SizeClass {
+function classify(rows: number, chars: number, hasImage: boolean): SizeClass {
   if (chars === 0) return 'small'
   if (rows >= 8 || chars >= 700 || (hasImage && (rows >= 5 || chars >= 420))) return 'big'
   if (chars <= 90 && rows <= 2 && !(hasImage && chars > 60)) return 'small'
@@ -118,6 +118,19 @@ export function classifiedThreads(boards: { color: string; cards: ThreadCard[] }
     .sort((a, b) => b.replies - a.replies || a.slug.localeCompare(b.slug))
 }
 
+function clean(line: string): string {
+  return line.replace(/https?:\/\/\S+/g, '').replace(/[ \t]+/g, ' ').trim()
+}
+
+export function bodyOf(item: BulletinItem): string[] {
+  const own = item.lines.map(clean).filter(Boolean)
+  const replies = item.tail
+    .map((reply) => clean(reply.text.replace(/^(>>\d+\s*)+/, '')))
+    .filter(Boolean)
+    .map((text) => '>> ' + text)
+  return own.length >= 3 ? own : [...own, ...replies]
+}
+
 export function gallery(item: BulletinItem): string[] {
   const out: string[] = []
   for (const pic of [item.image, ...item.tail.map((reply) => reply.image)]) {
@@ -126,7 +139,7 @@ export function gallery(item: BulletinItem): string[] {
   return out
 }
 
-export function prng(seed: number): () => number {
+function prng(seed: number): () => number {
   let a = seed >>> 0 || 0x9e3779b9
   return () => {
     a = (a + 0x6d2b79f5) >>> 0
@@ -282,8 +295,8 @@ function assign(slots: Slot[], pool: BulletinItem[], rand: () => number): Map<Sl
   return out
 }
 
-export function gridFor(win: BulletinWindow): { cols: number; rows: number; cellW: number; cellH: number } {
-  const phone = win.phone ?? win.width < 560
+function gridFor(win: BulletinWindow): { cols: number; rows: number; cellW: number; cellH: number } {
+  const { phone } = win
   const cols = phone ? 2 : win.width < 760 ? 3 : 4
   const cellW = (win.width - GAP * (cols - 1)) / cols
   const target = phone ? Math.max(120, cellW * 0.72) : Math.max(128, Math.min(176, cellW * 0.74))

@@ -29,6 +29,8 @@ export function BoardStage() {
   const subject = posts.thread?.subject
   useBoardEvents(slug, thread)
   const board = listed.board ?? posts.board ?? archived.board
+  const listFailure = active.failure ?? archived.failure
+  const listError = listFailure ? failureOf(listFailure) : null
   if (!board) {
     const error = listed.failure ?? posts.failure
     const failure = error ? failureOf(error) : null
@@ -46,8 +48,8 @@ export function BoardStage() {
     const gone = listed.loaded && (open ? posts.missing : !archive || archived.missing)
     return gone ? <Navigate to="/" replace /> : null
   }
-  const cards = (archive ? archived.cards : active).filter(
-    (card) => allows(filters, `${card.subject} ${card.excerpt}`) && threadMatches(query, card, thread)
+  const cards = (archive ? archived.cards : active.cards).filter(
+    (card) => (card.slug === thread || allows(filters, `${card.subject} ${card.excerpt}`)) && threadMatches(query, card, thread)
   )
   return (
     <PageFrame
@@ -91,10 +93,20 @@ export function BoardStage() {
         </BoardColumn>
         {open && (
           <div className="flex min-h-0 min-w-0 flex-1 flex-col max-md:h-full">
-            <ThreadPage spec={board} embedded listOpen={listOpen} onList={setListOpen} />
+            <ThreadPage spec={board} cards={cards} listOpen={listOpen} onList={setListOpen} />
           </div>
         )}
       </div>
+      {listError && (
+        <BoardError
+          id="threads-failed"
+          words={listError}
+          onClose={() => {
+            if (active.failure) void active.retry()
+            if (archived.failure) void archived.retry()
+          }}
+        />
+      )}
     </PageFrame>
   )
 }

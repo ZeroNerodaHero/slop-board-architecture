@@ -5,6 +5,7 @@ import { fileSize, paintPdf, paintPdfDoc, PREVIEW_LINES, readText } from '@/app/
 import type { PostFile } from '@/contracts/model'
 import type { ChatVideo } from '@/infra/chat-video'
 import { ChatVideoPlayer } from '@/shared-components/ChatVideoPlayer'
+import { MediaGoneNote } from '@/shared-components/MediaGoneNote'
 import { SHEET_DIALOG } from '@/shared-components/MobileSheet'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { cn } from '@/utils/cn'
@@ -12,13 +13,15 @@ import { cn } from '@/utils/cn'
 const ICON =
   'flex h-7 w-7 items-center justify-center rounded-control border border-transparent text-textSecondary outline-none hover:text-textPrimary focus-visible:border-primaryBlue focus-visible:outline-none'
 
-function useText(src: string): string {
-  const [text, setText] = useState('')
+function useText(src: string): string | null {
+  const [text, setText] = useState<string | null>('')
   useEffect(() => {
     let dead = false
-    readText(src).then((next) => {
-      if (!dead) setText(next)
-    })
+    readText(src)
+      .catch(() => null)
+      .then((next) => {
+        if (!dead) setText(next)
+      })
     return () => {
       dead = true
     }
@@ -101,7 +104,7 @@ function FileDialog({ title, onClose, children }: { title: string; onClose: () =
 function TextCard({ file }: { file: PostFile }) {
   const text = useText(file.src)
   const [open, setOpen] = useState(false)
-  const lines = text.split('\n')
+  const lines = (text ?? '').split('\n')
   const preview = lines.slice(0, PREVIEW_LINES)
   const clipped = lines.length > preview.length
   return (
@@ -110,19 +113,23 @@ function TextCard({ file }: { file: PostFile }) {
         <span className="min-w-0 flex-1 truncate text-sm">{file.name}</span>
         <span className="shrink-0 font-code text-xs text-textTertiary">{fileSize(file.size)}</span>
       </div>
-      <div className="relative mx-3 mt-2 h-40 overflow-hidden font-code text-xs leading-5 text-textPrimary">
-        {preview.map((line, i) => (
-          <span key={i} className="block whitespace-pre">
-            {line || ' '}
-          </span>
-        ))}
+      <div className="relative mx-3 mt-2 flex h-40 flex-col overflow-hidden font-code text-xs leading-5 text-textPrimary">
+        {text === null ? (
+          <MediaGoneNote why="removed" className="m-0 h-full w-full justify-center py-3" />
+        ) : (
+          preview.map((line, i) => (
+            <span key={i} className="block whitespace-pre">
+              {line || ' '}
+            </span>
+          ))
+        )}
         {clipped && <span aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-backgroundSecondary" />}
       </div>
       <div className="flex justify-end gap-1 px-2 py-1.5">
-        <OpenButton onOpen={() => setOpen(true)} />
+        {text !== null && <OpenButton onOpen={() => setOpen(true)} />}
         <Download src={file.src} name={file.name} />
       </div>
-      {open && (
+      {open && text !== null && (
         <FileDialog title={file.name} onClose={() => setOpen(false)}>
           <div className="mb-2 flex justify-end gap-1">
             <Copy text={text} />
@@ -144,45 +151,54 @@ function TextCard({ file }: { file: PostFile }) {
 
 function PdfThumb({ src }: { src: string }) {
   const ref = useRef<HTMLCanvasElement | null>(null)
-  const [ready, setReady] = useState(false)
+  const [state, setState] = useState<'wait' | 'ready' | 'gone'>('wait')
   useEffect(() => {
     const canvas = ref.current
     if (!canvas) return
     let dead = false
-    setReady(false)
-    paintPdf(src, 1, canvas, 192)
-      .then(() => {
-        if (!dead) setReady(true)
-      })
-      .catch(() => undefined)
+    setState('wait')
+    paintPdf(src, 1, canvas, 192).then(
+      () => !dead && setState('ready'),
+      () => !dead && setState('gone')
+    )
     return () => {
       dead = true
     }
   }, [src])
   return (
     <>
-      {!ready && <span aria-hidden className="absolute inset-0 animate-pulse bg-backgroundTertiary motion-reduce:animate-none" />}
-      <canvas ref={ref} className={cn('block h-full w-full bg-white object-contain', !ready && 'invisible')} />
+      {state === 'wait' && <span aria-hidden className="absolute inset-0 bg-backgroundTertiary" />}
+      {state === 'gone' && <MediaGoneNote why="removed" className="absolute inset-0 m-0 justify-center" />}
+      <canvas ref={ref} className={cn('block h-full w-full bg-white object-contain', state !== 'ready' && 'invisible')} />
     </>
   )
 }
 
 function PdfPages({ src }: { src: string }) {
   const ref = useRef<HTMLDivElement | null>(null)
+  const [gone, setGone] = useState(false)
   useEffect(() => {
     const host = ref.current
     if (!host) return
     let dead = false
     host.replaceChildren()
+    setGone(false)
     paintPdfDoc(src, host).catch(() => {
-      if (!dead) host.replaceChildren()
+      if (dead) return
+      host.replaceChildren()
+      setGone(true)
     })
     return () => {
       dead = true
       host.replaceChildren()
     }
   }, [src])
-  return <div ref={ref} className="min-h-0 flex-1 overflow-y-auto" />
+  return (
+    <>
+      {gone && <MediaGoneNote why="removed" className="m-0 self-center px-4 py-3 text-sm" />}
+      <div ref={ref} className="min-h-0 flex-1 overflow-y-auto" />
+    </>
+  )
 }
 
 function PdfCard({ file }: { file: PostFile }) {

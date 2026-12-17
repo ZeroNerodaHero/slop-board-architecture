@@ -1,4 +1,4 @@
-import { type ReactNode, useLayoutEffect, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 
 import { BoardHead, threadMatches, useBoardQuery } from '@/app/board/catalog'
@@ -72,7 +72,7 @@ export function BoardColumn({
     })
   })
 
-  const active = threads.filter((card) => allows(filters, `${card.subject} ${card.excerpt}`))
+  const active = threads.cards.filter((card) => allows(filters, `${card.subject} ${card.excerpt}`))
   const archived = archive.cards.filter((card) => allows(filters, card.subject))
   const shown = (archivedPage ? archived : active).filter((card) => threadMatches(query, card))
   const scroller = useRef<HTMLDivElement>(null)
@@ -101,6 +101,12 @@ export function BoardColumn({
       placed.current = slug
     }
   }, [slug, open, shown.length, view])
+  const loadNext = () => {
+    const box = scroller.current
+    if (open || !box || !archivedPage || !archive.more || box.scrollHeight - box.scrollTop - box.clientHeight >= MORE_PX) return
+    void archive.next()
+  }
+  useEffect(loadNext, [archive.pages, archive.more])
   const color = boardColor(board.hue)
   const pick = (next: BoardView) => {
     setView(next)
@@ -123,7 +129,7 @@ export function BoardColumn({
           const box = scroller.current
           if (open || !box) return
           parked.current[slug] = box.scrollTop
-          if (archivedPage && archive.more && box.scrollHeight - box.scrollTop - box.clientHeight < MORE_PX) void archive.next()
+          loadNext()
         }}
         className={cn('min-h-0 flex-1', open ? 'flex flex-col overflow-hidden' : 'overflow-y-auto overscroll-contain')}
       >

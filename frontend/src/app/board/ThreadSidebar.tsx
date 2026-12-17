@@ -656,7 +656,7 @@ export function ThreadSidebar({
         <span
           aria-hidden
           className={cn(
-            'absolute inset-y-0 left-[calc(50%-0.5px)] w-px rounded-control transition-opacity duration-150',
+            'absolute inset-y-0 left-[calc(50%-0.5px)] w-px rounded-control',
             dragging
               ? 'bg-primaryBlue opacity-100'
               : 'bg-primaryStroke opacity-0 group-hover/resize:opacity-100 group-focus-visible/resize:bg-primaryBlue group-focus-visible/resize:opacity-100'

@@ -4,6 +4,7 @@ export interface Board {
   slug: string
   title: string
   hue: number
+  slots: number
   threads: number
   posts: number
   images: number

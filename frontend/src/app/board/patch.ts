@@ -32,6 +32,10 @@ export function appendPosts(data: ThreadPages | undefined, posts: readonly Post[
   return { ...data, pages: [...data.pages.slice(0, -1), withPosts(last, [...last.thread.posts, ...fresh].sort(byId))] }
 }
 
+export function framedSince(posts: readonly Post[], arrivals: ReadonlyMap<number, number>, since: number): Post[] {
+  return posts.filter((post) => (arrivals.get(post.id) ?? -1) >= since)
+}
+
 export function keepHeld(page: GetThreadResponse, held: readonly Post[], after: number): GetThreadResponse {
   if (page.thread.hasMoreAfter) return page
   const tail = page.thread.posts.at(-1)?.id ?? after
@@ -115,10 +119,18 @@ function archivedCounts(card: ThreadCard): SiteTotals {
   return { threads: -1, posts: -(card.replies + 1), images: -card.images, archived: 1 }
 }
 
-export function postCounts(post: FeedPost, card: ThreadCard | undefined): SiteTotals {
+export function pruneCards(cards: ThreadCard[], slots: number): { cards: ThreadCard[]; by: SiteTotals } {
+  const over = cards.length - slots
+  if (over <= 0) return { cards, by: NO_CHANGE }
+  const pruned = new Set([...cards].sort(cardOrder).filter((card) => !card.sticky).slice(-over))
+  if (pruned.size === 0) return { cards, by: NO_CHANGE }
+  return { cards: cards.filter((card) => !pruned.has(card)), by: [...pruned].map(archivedCounts).reduce(plus) }
+}
+
+export function postCounts(post: FeedPost, card: ThreadCard | undefined): SiteTotals | null {
   const images = post.images.length
   if (post.kind === 'thread') return card ? NO_CHANGE : { threads: 1, posts: 1, images, archived: 0 }
-  if (post.closed && card) return archivedCounts(card)
+  if (post.closed) return card ? archivedCounts(card) : null
   return { ...NO_CHANGE, posts: 1, images }
 }
 
@@ -126,8 +138,8 @@ export function stateCounts(state: BoardThreadState, card: ThreadCard | undefine
   return state.archived && card ? archivedCounts(card) : NO_CHANGE
 }
 
-export function unpostCounts(post: Post): SiteTotals {
-  return { ...NO_CHANGE, posts: -1, images: -post.images.length }
+export function unpostCounts(post: Post, card: ThreadCard | undefined): SiteTotals {
+  return card && !post.op ? { ...NO_CHANGE, posts: -1, images: -post.images.length } : NO_CHANGE
 }
 
 function plus<T extends SiteTotals>(from: T, by: SiteTotals): T {
