@@ -90,9 +90,6 @@ function graphs(d: Data): Graph[] {
     { id: 'users', heading: 'users', sub: 'total signups', c: 6, r: 3, kind: 'line', unit: 'users', values: cu.signups, headline: last(cu.signups).toLocaleString() },
     { id: 'signups', heading: 'signups', sub: p, c: 4, r: 3, kind: 'bar', unit: 'signups', values: s.signups, headline: inRange(s.signups) },
     { id: 'online', heading: 'users online', sub: 'over time', c: 6, r: 3, kind: 'line', unit: 'online', values: null, why: 'presence is not sampled yet' },
-    { id: 'live', heading: 'live streams', sub: 'signed-in streamers', c: 4, r: 3, kind: 'line', unit: 'live', values: s.live, headline: String(Math.max(0, ...s.live)) },
-    { id: 'watching', heading: 'watching', sub: 'viewers over time', c: 5, r: 2, kind: 'line', unit: 'watching', values: null, why: 'viewer samples need read access' },
-    { id: 'peak-viewers', heading: 'peak viewers', sub: `per stream, ${p}`, c: 5, r: 2, kind: 'bar', unit: 'viewers', values: s.peak_viewers, headline: String(Math.max(0, ...s.peak_viewers)) },
     { id: 'messages-total', heading: 'messages', sub: 'total', c: 4, r: 3, kind: 'line', unit: 'messages', values: null, why: 'chat lines are not kept' },
     {
       id: 'messages',
@@ -110,17 +107,13 @@ function graphs(d: Data): Graph[] {
     { id: 'follows', heading: 'follows', sub: p, c: 5, r: 2, kind: 'bar', unit: 'follows', values: s.follows, headline: inRange(s.follows) },
     { id: 'groups-total', heading: 'groups', sub: 'total', c: 4, r: 2, kind: 'line', unit: 'groups', values: cu.groups, headline: last(cu.groups).toLocaleString() },
     { id: 'groups', heading: 'groups made', sub: p, c: 3, r: 2, kind: 'bar', unit: 'groups', values: s.groups, headline: inRange(s.groups) },
-    { id: 'streams', heading: 'streams started', sub: p, c: 3, r: 2, kind: 'bar', unit: 'streams', values: s.streams, headline: inRange(s.streams) },
     { id: 'joins', heading: 'group joins', sub: p, c: 5, r: 2, kind: 'bar', unit: 'joins', values: s.joins, headline: inRange(s.joins) },
     { id: 'members-total', heading: 'memberships', sub: 'total', c: 5, r: 2, kind: 'line', unit: 'memberships', values: cu.joins, headline: last(cu.joins).toLocaleString() },
     { id: 'follows-total', heading: 'follows', sub: 'total', c: 4, r: 2, kind: 'line', unit: 'follows', values: cu.follows, headline: last(cu.follows).toLocaleString() },
     { id: 'channels', heading: 'channels made', sub: p, c: 3, r: 2, kind: 'bar', unit: 'channels', values: s.channels, headline: inRange(s.channels) },
     { id: 'emotes', heading: 'emotes added', sub: p, c: 3, r: 2, kind: 'bar', unit: 'emotes', values: s.emotes, headline: inRange(s.emotes) },
     { id: 'links', heading: 'logins linked', sub: p, c: 4, r: 2, kind: 'bar', unit: 'links', values: s.links, headline: inRange(s.links) },
-    { id: 'bans', heading: 'group bans', sub: p, c: 3, r: 2, kind: 'bar', unit: 'bans', values: s.bans, headline: inRange(s.bans) },
-    { id: 'stream-bans', heading: 'stream bans', sub: p, c: 3, r: 2, kind: 'bar', unit: 'bans', values: s.stream_bans, headline: inRange(s.stream_bans) },
-    { id: 'destinations', heading: 'restreams added', sub: p, c: 5, r: 2, kind: 'bar', unit: 'restreams', values: s.destinations, headline: inRange(s.destinations) },
-    { id: 'streams-total', heading: 'streams', sub: 'total', c: 5, r: 2, kind: 'line', unit: 'streams', values: cu.streams, headline: last(cu.streams).toLocaleString() }
+    { id: 'bans', heading: 'group bans', sub: p, c: 3, r: 2, kind: 'bar', unit: 'bans', values: s.bans, headline: inRange(s.bans) }
   ];
 }
 
@@ -169,15 +162,13 @@ export function Overview({ onRefused, hidden }: { onRefused: () => void; hidden?
         </div>
       )}
       <ModuleGrid id="overview-tiles">
-        <Tile id="tile-users" label="users" value={t?.users ?? null} sub={t ? `${t.real_users} real` : undefined} />
+        <Tile id="tile-users" label="users" value={t?.users ?? null} />
         <Tile id="tile-new" label={`new in ${range}`} value={newUsers} />
         <Tile id="tile-active" label="active today" value={t?.active_24h ?? null} sub={t ? `${t.active_7d} this week` : undefined} />
-        <Tile id="tile-live" label="live now" value={t?.live_now ?? null} />
         <Tile id="tile-groups" label="groups" value={t?.groups ?? null} sub={t ? `${t.joins} memberships` : undefined} />
         <Tile id="tile-messages" label={`messages in ${range}`} value={lines} sub={data?.messages?.floor ? 'at least' : undefined} />
         <Tile id="tile-dms" label="dms" value={t?.dms ?? null} sub="all time" />
         <Tile id="tile-follows" label="follows" value={t?.follows ?? null} />
-        <Tile id="tile-streams" label="streams" value={t?.streams ?? null} sub="all time" />
         <Tile id="tile-emotes" label="emotes" value={t?.emotes ?? null} sub={t ? `${t.channels} channels` : undefined} />
       </ModuleGrid>
       {data ? (

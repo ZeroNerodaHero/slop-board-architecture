@@ -26,7 +26,7 @@ browser ─ Cloudflare ─ edge caddy :443 ─┬─ signed-out GET /api/*, /wat
   internal `:8081` (voice's own redeem, attached, left and beat, the ones with no forwarding headers, go on
   without `X-Forwarded-For`, which the api refuses on them). voice listens on `10.66.7.1:7881` too, so the node's api reaches it at `VOICE_URL`.
   `FLEET_SCALE_REALTIME=1`, because the edge has no chat or events of its own.
-  relay (the restreamer, `docs/relay.md`) runs here under the `relay` profile and calls the node's api at
+  relay (the restreamer) runs here under the `relay` profile and calls the node's api at
   `http://CORE_IP:4000` for `/internal/relay/*`, with only the edge's public ip in ICE; its media is udp 8189 on
   the edge, so a restream's ffmpeg pushes leave from the edge, not the home upload. `scripts/deploy.sh relay`
   (and every full deploy) brings it up when `RELAY_SECRET` and `RELAY_URL` are in `.env`.

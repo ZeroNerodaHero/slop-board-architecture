@@ -1280,7 +1280,7 @@ everything else, not axum's plain-text page.
 page can also send it with `sendBeacon` when the tab closes.
 
 `pub`: `?password=`: only needed to write a reserved (dummy) name. Everyone else sends nothing. The
-`X-Dummy-Password` header carries the same and wins over it (`test_streamers::DummySecret`, docs/test-streamers.md).
+`X-Dummy-Password` header carries the same and wins over it (`test_streamers::DummySecret`).
 
 `pub`: May whoever is behind `me` write `name`: go live as it, save its bio, set its picture.
 A reserved name belongs to the dummy box and wants its password, nothing else opens it
@@ -1294,8 +1294,7 @@ video's word, else redis, kept `LIVE_SET_FRESH` so a burst of lists asks video o
 Not for a word about one name now: go live, the watch grant and the sweeper ask video
 themselves, since a second-old answer could let a name go live twice.
 
-`pub`: The names of `video_live` with how many different addresses are receiving each one
-(docs/viewers.md). One call for both: the home service builds and heals its table from it.
+`pub`: The names of `video_live` with how many different addresses are receiving each one. One call for both: the home service builds and heals its table from it.
 None if video cannot be reached.
 
 `pub`: Is this name live right now: the video server's word when it answers, else redis.
@@ -1359,7 +1358,7 @@ One still open does not count; the word beside the name says that.
 
 `type SessionRow`: id, name, started_at, ended_at, last_beat_at, ended_by
 
-`async fn list_sessions`: The name's sessions: the blocks of its calendar (docs/calendar.md). With a range, every row
+`async fn list_sessions`: The name's sessions: the blocks of its calendar. With a range, every row
 overlapping `[from, to)`, oldest first, at most RANGE_LIMIT. A claimed name's are its
 account's (`user_id`: a rename keeps them as one list, a stranger's anonymous stream under
 the name before it was claimed is not on it); a free name's are the name's. Without a range,
@@ -1380,18 +1379,18 @@ lapsed meanwhile is taken back, as the heartbeat would.
 `struct ViewersQuery`: `?session=&token=&viewers=`: the stream's grant and how many are receiving it.
 
 `async fn viewers`: How many different addresses are receiving the stream, from video, whenever the number
-moves (docs/viewers.md: video counts once ICE and DTLS are done, and says so at most once a
+moves (video counts once ICE and DTLS are done, and says so at most once a
 second per stream). A fact for the name's watchers and for home (docs/status.md); the home
 service keeps the latest in its table. Stored here: the stream's peak, when this is a new
-one (docs/analytics.md); the count over time is the sampler's.
+one; the count over time is the sampler's.
 
 `struct StopQuery`: `stop`'s query: the grant, and who is saying it. `by=video` is video's call when the
 publisher's peer went; anything else, or nothing, is the page. A word for the record
-(`sessions.ended_by`, docs/calendar.md), not a right: the grant is what is checked.
+(`sessions.ended_by`), not a right: the grant is what is checked.
 
 ## `api/src/models.rs`
 
-The demo models (docs/vtuber.md): a few `.vrm` files anyone may wear on the go live page,
+The demo models: a few `.vrm` files anyone may wear on the go live page,
 so a person with no model of their own can try one. They live in the bucket under
 `models/`, and the page's picker is one fetch: `GET /api/models` is the list (a name, an
 author, a licence, whether there is a thumbnail), `GET /api/models/<id>` the file and
@@ -1493,7 +1492,7 @@ About me (docs/about.md) is the longer piece of words first on the `about` tab: 
 paragraphs, `about` on the row, replaced whole through the bio's gate like the rest. The
 bio itself is the status, one line beside the name (main.rs `put_streamer`).
 
-Assets are the pictures a streamer lays onto the scene (docs/screen.md): png, jpeg, gif or
+Assets are the pictures a streamer lays onto the scene: png, jpeg, gif or
 webp, up as they are (a gif keeps its frames, a png its holes), so the api sniffs the first
 bytes and never decodes. Up to 24 a name, 2 mb each, at `assets/<id>/<n>.<ext>`, listed by
 name like the thumbnails; an id is never reused and the bytes never change, so the url

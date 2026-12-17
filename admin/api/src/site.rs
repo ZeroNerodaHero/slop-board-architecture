@@ -17,17 +17,8 @@ const SCAN_KEYS_MAX: usize = 20_000;
 const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 const PROBE_MAX_BYTES: usize = 64 * 1024;
 
-#[derive(Clone)]
-pub(crate) struct Probes {
-    pub(crate) video: String,
-    pub(crate) voice: String,
-}
-
-impl Probes {
-    pub(crate) fn from_env() -> Probes {
-        let pick = |k: &str, d: &str| std::env::var(k).ok().filter(|v| !v.is_empty()).unwrap_or_else(|| d.to_owned());
-        Probes { video: pick("ADMIN_VIDEO_ADDR", "video:7880"), voice: pick("ADMIN_VOICE_ADDR", "voice:7881") }
-    }
+pub(crate) fn voice_addr() -> String {
+    std::env::var("ADMIN_VOICE_ADDR").ok().filter(|v| !v.is_empty()).unwrap_or_else(|| "voice:7881".to_owned())
 }
 
 fn seen_key(name: &str) -> String {
@@ -102,15 +93,12 @@ fn count(v: &Option<Value>, key: &str) -> Option<u64> {
 pub(crate) async fn stats(State(app): State<App>, headers: HeaderMap) -> Result<Response, Refusal> {
     signed_in(&app, &headers).await?;
     let names = here_names(&app.redis).await?;
-    let (online, video, voice) = tokio::join!(
-        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM streamers WHERE name = ANY($1)").bind(&names).fetch_one(&app.db),
-        probe(&app.probes.video),
-        probe(&app.probes.voice)
+    let (online, voice) = tokio::join!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM users WHERE name = ANY($1)").bind(&names).fetch_one(&app.db),
+        probe(&app.voice_addr)
     );
     Ok(private(json!({
         "online": online?,
-        "live": count(&video, "live"),
-        "watching": count(&video, "viewers"),
         "voice": count(&voice, "peers"),
     })))
 }
@@ -130,9 +118,9 @@ mod tests {
 
     #[test]
     fn a_health_answer_reads_only_when_it_is_ok() {
-        let ok = b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n\r\n{\"live\":6,\"viewers\":0}";
-        assert_eq!(body_json(ok).unwrap()["live"], 6);
-        assert!(body_json(b"HTTP/1.1 503 Service Unavailable\r\n\r\n{\"live\":1}").is_none());
+        let ok = b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n\r\n{\"peers\":6}";
+        assert_eq!(body_json(ok).unwrap()["peers"], 6);
+        assert!(body_json(b"HTTP/1.1 503 Service Unavailable\r\n\r\n{\"peers\":1}").is_none());
         assert!(body_json(b"garbage").is_none());
     }
 }

@@ -41,23 +41,22 @@ pub(crate) fn private(v: serde_json::Value) -> Response {
     res
 }
 
-type UserRow = (Uuid, String, DateTime<Utc>, bool, bool, Vec<String>, Option<DateTime<Utc>>, Option<i64>);
+type UserRow = (Uuid, String, DateTime<Utc>, Vec<String>, Option<DateTime<Utc>>, Option<i64>);
 
 pub(crate) async fn users(State(app): State<App>, headers: HeaderMap, Query(q): Query<SearchQuery>) -> Result<Response, Refusal> {
     signed_in(&app, &headers).await?;
     let s = search_from(q)?;
     let rows: Vec<UserRow> = sqlx::query_as(
-        "SELECT s.id, s.name, s.created_at, s.is_test,
-            EXISTS (SELECT 1 FROM site_jannies j WHERE j.user_id = s.id),
-            COALESCE((SELECT array_agg(DISTINCT o.provider ORDER BY o.provider) FROM oauth_identities o WHERE o.user_id = s.id), '{}'::text[]),
-            (SELECT max(l.last_seen) FROM logins l WHERE l.user_id = s.id),
-            (EXTRACT(EPOCH FROM s.avatar_at))::bigint
-         FROM streamers s
+        "SELECT u.id, u.name, u.created_at,
+            COALESCE((SELECT array_agg(DISTINCT o.provider ORDER BY o.provider) FROM oauth_identities o WHERE o.user_id = u.id), '{}'::text[]),
+            (SELECT max(l.last_seen) FROM logins l WHERE l.user_id = u.id),
+            (EXTRACT(EPOCH FROM u.avatar_at))::bigint
+         FROM users u
          WHERE $1 = ''
-            OR s.name ILIKE $2
-            OR s.id::text = $1
-            OR EXISTS (SELECT 1 FROM oauth_identities o WHERE o.user_id = s.id AND o.email ILIKE $2)
-         ORDER BY (s.name = $1) DESC, s.created_at DESC, s.id
+            OR u.name ILIKE $2
+            OR u.id::text = $1
+            OR EXISTS (SELECT 1 FROM oauth_identities o WHERE o.user_id = u.id AND o.email ILIKE $2)
+         ORDER BY (u.name = $1) DESC, u.created_at DESC, u.id
          LIMIT $3 OFFSET $4",
     )
     .bind(&s.exact)
@@ -73,11 +72,11 @@ pub(crate) async fn users(State(app): State<App>, headers: HeaderMap, Query(q): 
     let now = crate::site::now_ms();
     let list: Vec<_> = rows
         .into_iter()
-        .map(|(id, name, created_at, is_test, janny, providers, last_login, avatar)| {
+        .map(|(id, name, created_at, providers, last_login, avatar)| {
             let here_at = seen.get(&name).copied();
             let here = crate::site::is_here(here_at, now);
             let last_active = last_active(last_login, here_at);
-            json!({ "id": id, "name": name, "created_at": created_at, "test": is_test, "janny": janny, "providers": providers, "last_active": last_active, "here": here, "avatar": avatar })
+            json!({ "id": id, "name": name, "created_at": created_at, "providers": providers, "last_active": last_active, "here": here, "avatar": avatar })
         })
         .collect();
     Ok(private(json!({ "rows": list, "page": s.page, "more": more })))
@@ -96,7 +95,7 @@ pub(crate) async fn groups(State(app): State<App>, headers: HeaderMap, Query(q):
     let rows: Vec<GroupRow> = sqlx::query_as(
         "SELECT g.name, g.title, g.tag, g.badge, g.color, g.created_at, g.public, g.adult_content,
             (SELECT count(*) FROM memberships m WHERE m.group_name = g.name),
-            COALESCE((SELECT array_agg(u.name ORDER BY m.joined_at) FROM memberships m JOIN streamers u ON u.id = m.user_id WHERE m.group_name = g.name AND m.owner), '{}'::text[]),
+            COALESCE((SELECT array_agg(u.name ORDER BY m.joined_at) FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.group_name = g.name AND m.owner), '{}'::text[]),
             (EXTRACT(EPOCH FROM g.icon_at))::bigint
          FROM groups g
          WHERE $1 = ''
@@ -104,7 +103,7 @@ pub(crate) async fn groups(State(app): State<App>, headers: HeaderMap, Query(q):
             OR g.title ILIKE $2
             OR g.badge ILIKE $2
             OR g.tag::text = $1
-            OR EXISTS (SELECT 1 FROM memberships m JOIN streamers u ON u.id = m.user_id WHERE m.group_name = g.name AND m.owner AND u.name = $1)
+            OR EXISTS (SELECT 1 FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.group_name = g.name AND m.owner AND u.name = $1)
          ORDER BY (g.name = $1) DESC, g.created_at DESC, g.name
          LIMIT $3 OFFSET $4",
     )
