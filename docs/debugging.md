@@ -76,7 +76,6 @@ flowchart LR
 - `up_secs` resets when a process restarts. a monitor that sees it go backwards knows "api restarted at 03:12" with no docker access. same for `video_up_secs`.
 - `video`'s own `GET /health` is json now: `{ ok, up_secs, build, live }`. still inside the compose network.
 
-the free deep check: `GET /thumb/dummy-mango.jpg` is 200 only when a dummy is publishing *and* ffmpeg is decoding it. with `DUMMY_STREAMS=1` that is the whole media path on that box, end to end, refreshed every 5s. it does not prove udp from outside; that is the watcher bot, later.
 
 ## what the pages report
 
@@ -209,7 +208,6 @@ from then on `./scripts/deploy.sh --pull` is the normal update again, and it reb
 
 ## later, not now
 
-- **the media check**: `GET /thumb/dummy-mango.jpg` is 200 only while a dummy publishes *and* ffmpeg decodes it, the whole media path on that box end to end, refreshed every 5s. one more request in `probe`, with the name per box in `.env`. it still does not prove udp from outside; that is the bot.
 - **watcher bot**: a headless webrtc client that subscribes to a dummy from the monitor box and counts frames. the only check that proves udp from outside. small, in rust, same crate, run by `api monitor`.
 - **grafana + prometheus + loki**: when there is a second video box and you want egress per box and every container's logs searchable in one place. `/metrics` on video and chat is item 5 in `kubernetes.md`.
 - **certificates the monitor can check**: the boxes have `nodentity.xyz` behind cloudflare now, and the monitor sits behind caddy with a login (the stats site), but each origin still has a self-signed cert, so the monitor checks none. a cloudflare origin ca cert per box, and the monitor pinning it, would close that.

@@ -5,7 +5,7 @@
 #   ./scripts/test.sh                      the stack on this machine (starts it if it is down)
 #   ./scripts/test.sh https://1.2.3.4      a server somewhere else, from this laptop
 #   ./scripts/test.sh voice groups         only those suites (any test/<name>.js), with or without a url
-#   VOICE=1 ./scripts/test.sh voice        voice's voice server part too: the stack up with --profile voice and a VOICE_SECRET
+#   VOICE=1 ./scripts/test.sh voice        the voice server part too: the stack up with --profile voice and a VOICE_SECRET
 #   HEADED=1 ./scripts/test.sh             watch the browsers
 #
 # Needs node and Google Chrome on the machine running the tests. With a url, that is any
@@ -14,7 +14,7 @@
 # A fake camera is used, so nothing is recorded and no permission prompt appears.
 #
 # What runs:
-#   chat       two viewers talk, history survives a reload, 501 chars refused
+#   chat       two viewers talk, history survives a reload, 501 chars refused, streamer lines marked
 #   auth       sign up, log in, log out, a claimed name is only its owner's, verified chat lines, 429 after 10 tries
 #   groups     bot is built in, a login makes a group, another joins and leaves, badges on chat lines, a bot's lines wear BOT and the panel hides them, only the maker deletes, the groups tab;
 #              the pictures are the owner's whatever the roles say (no remove) and a role reaches only the powers its holder has;
@@ -122,8 +122,10 @@ if [ ! -d test/node_modules ]; then
 fi
 
 failed=0
+RAN=""
 run() {
   case "$ONLY" in ""|*" $1 "*) ;; *) return 0 ;; esac
+  RAN="$RAN $1 "
   say "$1"
   if BASE_URL="$BASE" LOCAL="$LOCAL" OPS_TOKEN="${OPS_TOKEN:-}" MONITOR_IMAGE="${MONITOR_IMAGE:-}" node "test/$1.js"; then :; else failed=$((failed + 1)); fi
 }
@@ -146,6 +148,11 @@ if [ "$LOCAL" = 1 ]; then
 elif [ -z "$ONLY" ]; then
   say "monitor touches docker here, so it only runs against the local stack"
 fi
+for s in $ONLY; do
+  case "$RAN" in *" $s "*) continue ;; esac
+  if [ "$s" = monitor ]; then say "monitor touches docker here, so it only runs against the local stack"; continue; fi
+  run "$s"
+done
 
 printf '\n'
 if [ "$failed" -eq 0 ]; then

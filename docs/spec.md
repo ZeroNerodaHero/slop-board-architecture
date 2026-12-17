@@ -166,7 +166,7 @@ The release is `v<n>`, a git tag. The action numbers every run that pushed the i
 
 The release is a number on top of that: `v<n>`, one per run of the action that pushed the images, one more than the highest `v<n>` tag so far, put on the commit as a git tag and on each image as a second tag (`stream-<x>:v13` and `stream-<x>:<commit>` are the same image; `org.opencontainers.image.version` says it on the image too). It is not baked in: `deploy.sh` works out which release its tree is (the highest `v<n>` reachable from HEAD, `v<n>+<commit>` when the images are newer than that tag, the one named with `--images v<n>`) and, after the health check passed, runs `api release <version> <commit>` — one row in the `deploys` table (`api/src/release.rs`, `schema.sql`), the newest of which `/api/health` returns as `version` and `deployed_at`. In the database rather than the environment so a release that moved only the pages is reported without the api container being recreated for it, and a restart does not lose it. `null` on a box no run has ended well on yet.
 
-Hostnames on the compose network are the service names: `frontend`, `api`, `chat`, `events`, `database`, `redis`, `s3`, `voice` (`certs` and `pages` exit before anyone could call them).
+Hostnames on the compose network are the service names: `frontend`, `api`, `chat`, `events`, `database`, `redis`, `s3`, `voice`, `agent` (`certs` and `pages` exit before anyone could call them).
 
 ## api
 
