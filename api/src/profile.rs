@@ -71,14 +71,6 @@ async fn row_id(db: &PgPool, name: &str) -> Result<Option<Uuid>, sqlx::Error> {
     sqlx::query_scalar("SELECT id FROM streamers WHERE name = $1").bind(name).fetch_optional(db).await
 }
 
-async fn ensure_row(db: &PgPool, name: &str) -> Result<Uuid, sqlx::Error> {
-    sqlx::query_scalar(
-        "INSERT INTO streamers (name) VALUES ($1) ON CONFLICT (name) DO UPDATE SET name = EXCLUDED.name RETURNING id",
-    )
-    .bind(name)
-    .fetch_one(db)
-    .await
-}
 
 fn avatar_key(id: Uuid) -> String {
     format!("avatars/{id}.jpg")
@@ -183,7 +175,7 @@ async fn put_avatar(
     headers: HeaderMap,
     body: Result<Bytes, BytesRejection>,
 ) -> ApiResult {
-    auth::may_act_as(&name, me.name())?;
+    let id = auth::may_act_as(&name, &me)?.id;
     let body = match body {
         Ok(body) if moderate::is_animated(&body) => pictures::store_animation(body, pictures::Fit::Square(AVATAR_SIDE), MAX_STORED_ANIMATED_AVATAR_BYTES).await?,
         body => {
@@ -194,7 +186,6 @@ async fn put_avatar(
                 .map_err(|why| ApiError::new(StatusCode::BAD_REQUEST, why))?
         }
     };
-    let id = ensure_row(&s.db, &name).await?;
     look(&s, &me, id, &headers, UploadKind::Avatar, pictures::WEBP, Some(&avatar_key(id)), &body).await?;
     if let Err(e) = s3::put(&s.s3, &avatar_key(id), &body, pictures::WEBP).await {
         return Err(picture_failed(&name, "could not save the picture", e));
@@ -209,7 +200,7 @@ async fn delete_avatar(
     Name(name): Name,
     me: Me,
 ) -> Result<StatusCode, ApiError> {
-    auth::may_act_as(&name, me.name())?;
+    auth::may_act_as(&name, &me)?;
     let version: Option<i64> = sqlx::query_scalar("SELECT (EXTRACT(EPOCH FROM COALESCE(avatar_at, custom_avatar_at)))::bigint FROM streamers WHERE name = $1")
         .bind(&name)
         .fetch_optional(&s.db)
@@ -305,7 +296,7 @@ fn no_store(body: AvatarInUse) -> Response {
 }
 
 async fn get_avatar_use(State(s): State<AppState>, Name(name): Name, me: Me) -> Result<Response, ApiError> {
-    auth::may_act_as(&name, me.name())?;
+    auth::may_act_as(&name, &me)?;
     Ok(no_store(avatar_in_use(&s.db, &name).await?))
 }
 
@@ -316,7 +307,7 @@ async fn put_avatar_use(
     body: Result<Json<AvatarUseBody>, JsonRejection>,
 ) -> Result<Response, ApiError> {
     let Json(body) = body?;
-    auth::may_act_as(&name, me.name())?;
+    auth::may_act_as(&name, &me)?;
     let now = use_avatar(&s.db, &name, body.pick).await?;
     log::info!("{name}: picture in use is {:?}", body.pick);
     Ok(no_store(now))
@@ -340,13 +331,9 @@ async fn put_about(
     body: Result<Json<AboutBody>, JsonRejection>,
 ) -> ApiResult {
     let Json(body) = body?;
-    auth::may_act_as(&name, me.name())?;
-    let about: String = sqlx::query_scalar(
-        "INSERT INTO streamers (name, about) VALUES ($1, $2)
-         ON CONFLICT (name) DO UPDATE SET about = EXCLUDED.about, updated_at = now()
-         RETURNING about",
-    )
-    .bind(&name)
+    let me = auth::may_act_as(&name, &me)?;
+    let about: String = sqlx::query_scalar("UPDATE streamers SET about = $2, updated_at = now() WHERE id = $1 RETURNING about")
+    .bind(me.id)
     .bind(clean_about(&body.about))
     .fetch_one(&s.db)
     .await?;
@@ -548,13 +535,10 @@ async fn put_socials(
     body: Result<Json<SocialsBody>, JsonRejection>,
 ) -> ApiResult {
     let Json(body) = body?;
-    auth::may_act_as(&name, me.name())?;
+    let me = auth::may_act_as(&name, &me)?;
     let socials = clean_socials(body)?;
-    sqlx::query(
-        "INSERT INTO streamers (name, socials) VALUES ($1, $2)
-         ON CONFLICT (name) DO UPDATE SET socials = EXCLUDED.socials, updated_at = now()",
-    )
-    .bind(&name)
+    sqlx::query("UPDATE streamers SET socials = $2, updated_at = now() WHERE id = $1")
+    .bind(me.id)
     .bind(serde_json::to_value(&socials).unwrap_or_else(|_| json!({})))
     .execute(&s.db)
     .await?;

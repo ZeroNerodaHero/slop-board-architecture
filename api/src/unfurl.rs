@@ -163,7 +163,7 @@ async fn run(s: &AppState, job: Job) {
             if !fresh(at) {
                 return;
             }
-            let place = Place::room(&room, &server);
+            let place = Place::group(&room, &server);
             let Some(embed) = build(s, user, &url, &place).await else { return };
             if let Err(e) = keep_line(s, &room, &id, &embed).await {
                 log::warn!("unfurl: {room} {id}: {}", e.message());

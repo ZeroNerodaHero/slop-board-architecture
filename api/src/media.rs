@@ -118,7 +118,7 @@ pub(crate) enum Place {
 }
 
 impl Place {
-    pub(crate) fn room(room: &str, group: &str) -> Place {
+    pub(crate) fn group(room: &str, group: &str) -> Place {
         Place::Group { room: room.to_owned(), group: group.to_owned() }
     }
 
@@ -392,7 +392,7 @@ mod tests {
             assert_eq!(check(&pool, kind, "not-an-id", Some(alice)).await.unwrap(), Err(Refusal::Missing));
 
             mark_posted(&pool, kind, &[&sid], &Place::dm(bob, alice)).await.unwrap();
-            mark_posted(&pool, kind, &[&sid], &Place::room("somewhere/general", "somewhere")).await.unwrap();
+            mark_posted(&pool, kind, &[&sid], &Place::group("somewhere/general", "somewhere")).await.unwrap();
             let sql = format!("SELECT posted_kind, posted_dm_a, posted_dm_b FROM {} WHERE id = $1", kind.table());
             let (posted, a, b): (Option<String>, Option<Uuid>, Option<Uuid>) = sqlx::query_as(&sql).bind(id).fetch_one(&pool).await.unwrap();
             assert_eq!(posted.as_deref(), Some("dm"));
@@ -426,7 +426,7 @@ mod tests {
             assert_eq!(access(&pool, kind, id, Some(bob)).await.unwrap(), Some(Access::Refused));
             assert_eq!(access(&pool, kind, id, None).await.unwrap(), Some(Access::LogIn));
 
-            mark_posted(&pool, kind, &[&id.to_string()], &Place::room(&format!("{group}/general"), &group)).await.unwrap();
+            mark_posted(&pool, kind, &[&id.to_string()], &Place::group(&format!("{group}/general"), &group)).await.unwrap();
             assert_eq!(access(&pool, kind, id, Some(bob)).await.unwrap(), Some(Access::Private));
             assert_eq!(access(&pool, kind, id, Some(carol)).await.unwrap(), Some(Access::Refused));
             assert_eq!(access(&pool, kind, id, None).await.unwrap(), Some(Access::LogIn));

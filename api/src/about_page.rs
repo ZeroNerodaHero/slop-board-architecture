@@ -210,11 +210,10 @@ async fn put_page(
     body: Result<Json<PageBody>, JsonRejection>,
 ) -> ApiResult {
     let Json(body) = body.map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "bad json body"))?;
-    crate::auth::may_act_as(&name, me.name())?;
+    let row = crate::auth::may_act_as(&name, &me)?.id;
     if body.blocks.len() > BLOCKS_MAX {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, format!("{BLOCKS_MAX} blocks at most")));
     }
-    let row = ensure_row(&s.db, &name).await?;
     let mut conn = s.db.acquire().await?;
     let lock = format!("about-page:{name}");
     sqlx::query("SELECT pg_advisory_lock(hashtext($1))").bind(&lock).execute(&mut *conn).await?;
@@ -518,7 +517,7 @@ async fn put_file(
     body: Result<Bytes, BytesRejection>,
 ) -> ApiResult {
     let q = q.map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "bad type. one of image, video, sound"))?.0;
-    crate::auth::may_act_as(&name, me.name())?;
+    let row = crate::auth::may_act_as(&name, &me)?.id;
     let body = match body {
         Ok(body) => body,
         Err(BytesRejection::FailedToBufferBody(FailedToBufferBody::LengthLimitError(_))) => {
@@ -528,9 +527,8 @@ async fn put_file(
     };
     let kind = sniffed(&q.kind, &body)?;
     let (body, kind) = if kind.kind == "image" { (stored_image(body).await?, Sniffed { kind: "image", mime: crate::pictures::WEBP, ext: "webp" }) } else { (body, kind) };
-    let row = ensure_row(&s.db, &name).await?;
     let ip = crate::ratelimit::forwarded_ip(&headers);
-    let up = crate::moderate::Upload { kind: crate::moderate::UploadKind::AboutFile, who: Some(me.0.as_ref().map_or(row, |a| a.id)), ip: ip.as_deref(), mime: kind.mime, key: None, sha: None };
+    let up = crate::moderate::Upload { kind: crate::moderate::UploadKind::AboutFile, who: Some(row), ip: ip.as_deref(), mime: kind.mime, key: None, sha: None };
     let looked = match kind.kind {
         "image" => crate::moderate::check(&s, up, &body).await?,
         "video" if crate::moderate::enabled() => {
@@ -731,15 +729,6 @@ pub(crate) struct StoredBlock {
     pub(crate) h: i32,
     #[serde(flatten, default)]
     pub(crate) look: Paint,
-}
-
-pub(crate) async fn ensure_row(db: &PgPool, name: &str) -> Result<uuid::Uuid, sqlx::Error> {
-    sqlx::query_scalar(
-        "INSERT INTO streamers (name) VALUES ($1) ON CONFLICT (name) DO UPDATE SET name = EXCLUDED.name RETURNING id",
-    )
-    .bind(name)
-    .fetch_one(db)
-    .await
 }
 
 pub(crate) fn sanitize_html(raw: &str) -> String {

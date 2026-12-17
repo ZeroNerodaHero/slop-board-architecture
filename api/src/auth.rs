@@ -295,9 +295,9 @@ pub(crate) async fn name_free(db: &PgPool, name: &str) -> Result<bool, sqlx::Err
     Ok(!is_claimed(db, name).await?)
 }
 
-pub(crate) fn may_act_as(name: &str, me: Option<&str>) -> Result<(), ApiError> {
-    match me {
-        Some(me) if me == name => Ok(()),
+pub(crate) fn may_act_as<'a>(name: &str, me: &'a Me) -> Result<&'a Account, ApiError> {
+    match &me.0 {
+        Some(a) if a.name == name => Ok(a),
         Some(_) => Err(ApiError::new(StatusCode::FORBIDDEN, "that is not your name")),
         None => Err(not_logged_in()),
     }
@@ -307,12 +307,6 @@ pub(crate) struct Me(pub(crate) Option<Account>);
 
 #[derive(Clone)]
 pub(crate) struct Seen(pub(crate) Option<Account>);
-
-impl Me {
-    pub(crate) fn name(&self) -> Option<&str> {
-        self.0.as_ref().map(|a| a.name.as_str())
-    }
-}
 
 impl<S> FromRequestParts<S> for Me
 where
@@ -760,10 +754,11 @@ pub(crate) mod tests {
 
     #[test]
     fn only_the_owner_acts_as_a_name() {
-        assert!(may_act_as("alice", Some("alice")).is_ok());
-        assert_eq!(may_act_as("alice", Some("bob")).expect_err("someone else").into_response().status(), StatusCode::FORBIDDEN);
-        assert_eq!(may_act_as("alice", None).expect_err("logged out").into_response().status(), StatusCode::UNAUTHORIZED);
-        assert_eq!(may_act_as("nobody-has-this", None).expect_err("an unclaimed name").into_response().status(), StatusCode::UNAUTHORIZED);
+        let me = |name: &str| Me(Some(Account { id: Uuid::nil(), name: name.into() }));
+        assert_eq!(may_act_as("alice", &me("alice")).expect("the owner").name, "alice");
+        assert_eq!(may_act_as("alice", &me("bob")).expect_err("someone else").into_response().status(), StatusCode::FORBIDDEN);
+        assert_eq!(may_act_as("alice", &Me(None)).expect_err("logged out").into_response().status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(may_act_as("nobody-has-this", &Me(None)).expect_err("an unclaimed name").into_response().status(), StatusCode::UNAUTHORIZED);
     }
 
     fn refused(raw: &str) -> bool {

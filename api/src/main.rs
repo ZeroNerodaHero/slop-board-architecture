@@ -310,47 +310,43 @@ fn clean_bio(raw: &str) -> Result<String, ApiError> {
     Ok(bio)
 }
 
-async fn put_streamer(
+async fn put_user(
     State(s): State<AppState>,
     Name(name): Name,
     me: Me,
     body: Result<Json<BioBody>, JsonRejection>,
 ) -> ApiResult {
     let Json(body) = body?;
-    auth::may_act_as(&name, me.name())?;
+    let me = auth::may_act_as(&name, &me)?;
     let bio = clean_bio(&body.bio)?;
-    let bio: String = sqlx::query_scalar(
-        "INSERT INTO streamers (name, bio) VALUES ($1, $2)
-         ON CONFLICT (name) DO UPDATE SET bio = EXCLUDED.bio, updated_at = now()
-         RETURNING bio",
-    )
-    .bind(&name)
+    let bio: String = sqlx::query_scalar("UPDATE streamers SET bio = $2, updated_at = now() WHERE id = $1 RETURNING bio")
+    .bind(me.id)
     .bind(&bio)
     .fetch_one(&s.db)
     .await?;
     Ok(Json(json!({ "name": name, "bio": bio })))
 }
 
-type StreamerReads = (profile::Profile, follows::Stats, Option<groups::Badge>);
+type UserReads = (profile::Profile, follows::Stats, Option<groups::Badge>);
 
-async fn streamer_reads(db: &PgPool, name: &str, viewer: Option<uuid::Uuid>) -> Result<StreamerReads, ApiError> {
+async fn user_reads(db: &PgPool, name: &str, viewer: Option<uuid::Uuid>) -> Result<UserReads, ApiError> {
     let p = profile::load_profile(db, name).await?;
     let follows = follows::stats(db, name, viewer).await?;
     let badge = if p.verified { groups::badge_of(db, name).await? } else { None };
     Ok((p, follows, badge))
 }
 
-async fn get_streamer(State(s): State<AppState>, Name(name): Name, me: Me, headers: axum::http::HeaderMap) -> ApiResult {
+async fn get_user(State(s): State<AppState>, Name(name): Name, me: Me, headers: axum::http::HeaderMap) -> ApiResult {
     let viewer = me.0.as_ref().map(|a| a.id);
     let (p, follows, badge) = match replica::reads(&s, &headers).await {
-        Some(r) => match streamer_reads(&r.pool, &name, viewer).await {
+        Some(r) => match user_reads(&r.pool, &name, viewer).await {
             Ok(v) => v,
             Err(_) => {
                 replica::failed(&r);
-                streamer_reads(&s.db, &name, viewer).await?
+                user_reads(&s.db, &name, viewer).await?
             }
         },
-        None => streamer_reads(&s.db, &name, viewer).await?,
+        None => user_reads(&s.db, &name, viewer).await?,
     };
     let presence = presence::presence(&s, &name).await?;
     Ok(Json(json!({
@@ -404,7 +400,7 @@ fn routes(state: AppState) -> Router {
         .merge(ip_bans::routes())
         .merge(voice::routes())
         .route("/api/health", get(health))
-        .route("/api/users/{name}", get(get_streamer).layer(axum::middleware::from_fn(crate::media::anon_public)).put(put_streamer))
+        .route("/api/users/{name}", get(get_user).layer(axum::middleware::from_fn(crate::media::anon_public)).put(put_user))
         .route_layer(axum::middleware::from_fn_with_state(state.clone(), ratelimit::api))
         .route_layer(axum::middleware::from_fn_with_state(state.clone(), replica::remember_writes))
         .fallback(|| async { ApiError::new(StatusCode::NOT_FOUND, "no such route") })

@@ -1504,7 +1504,7 @@ pub(crate) async fn accept(s: &ChatState, room: &str, server: &str, w: &Who, tex
     spend_cooldowns(&s.redis, room, &cooldowns).await?;
     let mut r = s.redis.clone();
     if !images.is_empty() || video.is_some() || audio.is_some() {
-        if let Err(e) = mark_posted(&s.db, &crate::media::Place::room(room, server), images, video.as_ref(), audio.as_ref()).await {
+        if let Err(e) = mark_posted(&s.db, &crate::media::Place::group(room, server), images, video.as_ref(), audio.as_ref()).await {
             log::warn!("{room}: posted: {e}");
             return Err("chat is busy, try again".into());
         }
@@ -1906,10 +1906,20 @@ async fn handle_server(s: ChatState, server: String, ip: String, headers: Header
                     Ok(In::Join { channel }) => {
                         let channel = channel.trim().to_lowercase();
                         if joined.iter().any(|c| c.as_ref() == channel) { continue; }
-                        let Some(user) = who.as_ref().map(|w| w.user_id) else {
-                            let _ = send(&mut socket, &Out::Error { error: "chat is busy, try again" }).await;
-                            continue;
-                        };
+                        if who.is_none() {
+                            match identify(&s, &name, &headers).await {
+                                Ok(w) => who = Some(w),
+                                Err(Unknown::Reader) => {
+                                    let _ = send(&mut socket, &Out::Error { error: LOG_IN }).await;
+                                    continue;
+                                }
+                                Err(Unknown::Busy) => {
+                                    let _ = send(&mut socket, &Out::Error { error: "chat is busy, try again" }).await;
+                                    continue;
+                                }
+                            }
+                        }
+                        let Some(user) = who.as_ref().map(|w| w.user_id) else { continue };
                         if let Err(wait) = s.limiter.take(user, &name).await {
                             let _ = send(&mut socket, &slow(wait)).await;
                             continue;
@@ -2482,7 +2492,7 @@ mod tests {
         assert_eq!(two.take(al, &room).await, Ok(()), "the second of the login tier's 3, on the other instance");
         assert_eq!(one.take(al, &room).await, Ok(()));
         let wait = one.take(al, &room).await.unwrap_err();
-        assert!(wait > Duration::from_secs(2) && wait <= Duration::from_secs(4), "{wait:?}");
+        assert!(wait > Duration::from_secs(3) && wait <= Duration::from_millis(3334), "{wait:?}");
         assert!(two.take(al, &room).await.is_err(), "the other instance has no fresh bucket of its own");
         assert_eq!(one.take(Uuid::from_u128(rand::random()), &room).await, Ok(()));
         assert_eq!(one.take(al, &format!("{room}-x")).await, Ok(()));

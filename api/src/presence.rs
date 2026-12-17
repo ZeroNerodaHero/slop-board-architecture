@@ -380,12 +380,9 @@ async fn put_presence(
     let Some(status) = Status::parse(body.status.trim()) else {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad status. one of online, dnd, invisible"));
     };
-    crate::auth::may_act_as(&name, me.name())?;
-    sqlx::query(
-        "INSERT INTO streamers (name, status) VALUES ($1, $2)
-         ON CONFLICT (name) DO UPDATE SET status = EXCLUDED.status",
-    )
-    .bind(&name)
+    let me = crate::auth::may_act_as(&name, &me)?;
+    sqlx::query("UPDATE streamers SET status = $2 WHERE id = $1")
+    .bind(me.id)
     .bind(status.as_str())
     .execute(&s.db)
     .await?;

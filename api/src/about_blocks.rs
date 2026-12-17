@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 use sqlx::{Connection, PgConnection};
 
 use crate::about_md::{html_to_md, render, text_to_md};
-use crate::about_page::{about_key, decode_entities, ensure_row, ext_of, file_src, http_url, StoredBlock, StoredPage, BLOCKS_MAX};
+use crate::about_page::{about_key, decode_entities, ext_of, file_src, http_url, StoredBlock, StoredPage, BLOCKS_MAX};
 use crate::auth::Me;
 use crate::chat::clean_text;
 use crate::s3;
@@ -838,7 +838,7 @@ async fn draft_answer(s: &AppState, name: &str, l: &Loaded) -> ApiResult {
 }
 
 async fn get_draft(State(s): State<AppState>, Name(name): Name, me: Me) -> ApiResult {
-    crate::auth::may_act_as(&name, me.name())?;
+    crate::auth::may_act_as(&name, &me)?;
     let mut conn = s.db.acquire().await?;
     let l = load(&mut conn, &name).await?;
     drop(conn);
@@ -875,11 +875,10 @@ fn doc_of(page: Page) -> Doc {
 
 async fn put_draft(State(s): State<AppState>, Name(name): Name, me: Me, body: Result<Json<DraftBody>, JsonRejection>) -> ApiResult {
     let Json(body) = body.map_err(|_| bad("bad json body"))?;
-    crate::auth::may_act_as(&name, me.name())?;
+    let row = crate::auth::may_act_as(&name, &me)?.id;
     if body.blocks.len() > BLOCKS_MAX {
         return Err(bad(format!("{BLOCKS_MAX} blocks at most")));
     }
-    let row = ensure_row(&s.db, &name).await?;
     let state = s.clone();
     let who = name.clone();
     locked(&s, &name, move |conn| {
@@ -897,8 +896,7 @@ async fn put_draft(State(s): State<AppState>, Name(name): Name, me: Me, body: Re
 }
 
 async fn publish(State(s): State<AppState>, Name(name): Name, me: Me) -> ApiResult {
-    crate::auth::may_act_as(&name, me.name())?;
-    let row = ensure_row(&s.db, &name).await?;
+    let row = crate::auth::may_act_as(&name, &me)?.id;
     let state = s.clone();
     let who = name.clone();
     locked(&s, &name, move |conn| {
@@ -978,16 +976,8 @@ fn path_name(raw: &str) -> Result<String, ApiError> {
     Ok(name)
 }
 
-fn preset_access(name: &str, me: Option<&str>) -> Result<(), ApiError> {
-    match me {
-        None => Err(ApiError::new(StatusCode::UNAUTHORIZED, "not logged in")),
-        Some(me) if me == name => Ok(()),
-        Some(_) => Err(ApiError::new(StatusCode::FORBIDDEN, "not your presets")),
-    }
-}
-
 async fn get_presets(State(s): State<AppState>, Name(name): Name, me: Me) -> ApiResult {
-    preset_access(&name, me.name())?;
+    crate::auth::may_act_as(&name, &me)?;
     let mut conn = s.db.acquire().await?;
     let raw: Option<Option<Value>> = sqlx::query_scalar("SELECT about_presets FROM streamers WHERE name = $1").bind(&name).fetch_optional(&mut *conn).await?;
     let have = files_for(&mut conn, &name).await?;
@@ -1002,23 +992,22 @@ async fn put_preset(
 ) -> ApiResult {
     let name = path_name(&raw)?;
     let Json(body) = body.map_err(|_| bad("bad json body"))?;
-    preset_access(&name, me.name())?;
+    let row = crate::auth::may_act_as(&name, &me)?.id;
     let at = slot_of(&slot)?;
     if body.blocks.len() > BLOCKS_MAX {
         return Err(bad(format!("{BLOCKS_MAX} blocks at most")));
     }
-    set_preset(&s, name, at, Some(body)).await
+    set_preset(&s, name, row, at, Some(body)).await
 }
 
 async fn delete_preset(State(s): State<AppState>, Path((raw, slot)): Path<(String, String)>, me: Me) -> ApiResult {
     let name = path_name(&raw)?;
-    preset_access(&name, me.name())?;
+    let row = crate::auth::may_act_as(&name, &me)?.id;
     let at = slot_of(&slot)?;
-    set_preset(&s, name, at, None).await
+    set_preset(&s, name, row, at, None).await
 }
 
-async fn set_preset(s: &AppState, name: String, at: usize, body: Option<DraftBody>) -> ApiResult {
-    let row = ensure_row(&s.db, &name).await?;
+async fn set_preset(s: &AppState, name: String, row: uuid::Uuid, at: usize, body: Option<DraftBody>) -> ApiResult {
     let state = s.clone();
     let who = name.clone();
     locked(s, &name, move |conn| {
@@ -1618,19 +1607,6 @@ mod tests {
 
     fn preset(file: i64) -> Doc {
         Doc { v: DOC_V, cols: 16, pcols: None, blocks: vec![Block { file, ..at("image", "a", 1, 1, 2, 2) }] }
-    }
-
-    #[test]
-    fn presets_need_a_logged_in_owner() {
-        assert_eq!(preset_access("bob", None).unwrap_err().status(), StatusCode::UNAUTHORIZED);
-        assert_eq!(preset_access("bob", Some("eve")).unwrap_err().status(), StatusCode::FORBIDDEN);
-        assert!(preset_access("bob", Some("bob")).is_ok());
-    }
-
-    #[test]
-    fn an_unclaimed_name_still_needs_its_owner_for_presets() {
-        assert_eq!(preset_access("nobody_yet", None).unwrap_err().status(), StatusCode::UNAUTHORIZED);
-        assert_eq!(preset_access("nobody_yet", Some("eve")).unwrap_err().status(), StatusCode::FORBIDDEN);
     }
 
     #[test]

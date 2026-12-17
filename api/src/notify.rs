@@ -474,7 +474,7 @@ async fn item_rows(db: &PgPool, me: Uuid) -> Result<Vec<ItemRow>, sqlx::Error> {
         "SELECT n.id, n.kind, a.name, a.password_hash IS NOT NULL, (EXTRACT(EPOCH FROM a.avatar_at))::bigint,
                 (EXTRACT(EPOCH FROM n.at) * 1000)::bigint, n.read_at IS NOT NULL, n.text, a.id, n.room, n.sealed
          FROM notifications n JOIN streamers a ON a.id = n.actor_id
-         WHERE n.user_id = $1 AND n.kind IN ('follow', 'dm', 'chat', 'mention', 'shield')
+         WHERE n.user_id = $1
          ORDER BY n.id DESC
          LIMIT $2",
     )
