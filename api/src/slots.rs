@@ -14,14 +14,10 @@ pub(crate) const SERVICES: &[(&str, bool, bool)] = &[
     ("api", false, true),
     ("chat", false, true),
     ("events", false, true),
-    ("home", false, true),
     ("cache", false, true),
     ("fleet", false, true),
-    ("relay", false, true),
     ("agent", false, true),
-    ("video", false, false),
     ("voice", false, false),
-    ("dummy", false, false),
     ("admin-web", true, false),
     ("admin-api", true, false),
     ("blog", true, false),
@@ -38,7 +34,7 @@ pub(crate) enum Who<'a> {
 pub(crate) enum Ask<'a> {
     Slot { slot: &'a str, version: &'a str },
     Main { version: &'a str, services: &'a [String] },
-    Promote { version: &'a str, video: bool, voice: bool },
+    Promote { version: &'a str, voice: bool },
     Flags { changes: &'a [(&'a str, bool, bool)] },
 }
 
@@ -81,7 +77,6 @@ pub(crate) struct Plan {
     pub(crate) slot: String,
     pub(crate) version: String,
     pub(crate) services: Vec<String>,
-    pub(crate) video: bool,
     pub(crate) voice: bool,
 }
 
@@ -249,7 +244,7 @@ pub(crate) fn decide(who: Option<Who<'_>>, ask: Ask<'_>, flags: &BTreeMap<String
             if !version_ok(version) {
                 return Err(Deny::Version);
             }
-            Ok(Plan { op: "slot", slot: slot.to_owned(), version: version.to_owned(), services: vec!["frontend".into(), "backend".into()], video: false, voice: false })
+            Ok(Plan { op: "slot", slot: slot.to_owned(), version: version.to_owned(), services: vec!["frontend".into(), "backend".into()], voice: false })
         }
         Ask::Main { version, services } => {
             let Who::Token = who else { return Err(Deny::Promote) };
@@ -270,24 +265,21 @@ pub(crate) fn decide(who: Option<Who<'_>>, ask: Ask<'_>, flags: &BTreeMap<String
                 }
                 out.push(name.clone());
             }
-            Ok(Plan { op: "main", slot: "main".into(), version: version.to_owned(), services: out, video: false, voice: false })
+            Ok(Plan { op: "main", slot: "main".into(), version: version.to_owned(), services: out, voice: false })
         }
-        Ask::Promote { version, video, voice } => {
+        Ask::Promote { version, voice } => {
             let Who::Owner(_) = who else { return Err(Deny::Promote) };
             if !version_ok(version) {
                 return Err(Deny::Version);
             }
             let mut services = Vec::new();
             for (name, _, _) in SERVICES {
-                if *name == "video" || *name == "voice" {
+                if *name == "voice" {
                     continue;
                 }
                 if flags.get(*name).is_some_and(|f| f.promote) {
                     services.push((*name).to_owned());
                 }
-            }
-            if video {
-                services.push("video".into());
             }
             if voice {
                 services.push("voice".into());
@@ -295,7 +287,7 @@ pub(crate) fn decide(who: Option<Who<'_>>, ask: Ask<'_>, flags: &BTreeMap<String
             if services.is_empty() {
                 return Err(Deny::Empty);
             }
-            Ok(Plan { op: "promote", slot: "main".into(), version: version.to_owned(), services, video, voice })
+            Ok(Plan { op: "promote", slot: "main".into(), version: version.to_owned(), services, voice })
         }
         Ask::Flags { changes } => {
             let Who::Owner(_) = who else { return Err(Deny::Promote) };
@@ -309,7 +301,7 @@ pub(crate) fn decide(who: Option<Who<'_>>, ask: Ask<'_>, flags: &BTreeMap<String
                 }
                 services.push((*name).to_owned());
             }
-            Ok(Plan { op: "flags", slot: "main".into(), version: String::new(), services, video: false, voice: false })
+            Ok(Plan { op: "flags", slot: "main".into(), version: String::new(), services, voice: false })
         }
     }
 }
@@ -321,7 +313,6 @@ pub(crate) fn validate_exec(plan: &Plan) -> bool {
         && !plan.services.is_empty()
         && plan.services.iter().all(|s| s == "frontend" || s == "backend" || known_service(s))
         && plan.services.iter().all(|s| s.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-'))
-        && ((plan.video && plan.services.iter().any(|s| s == "video")) || !plan.video)
         && ((plan.voice && plan.services.iter().any(|s| s == "voice")) || !plan.voice)
 }
 
@@ -513,12 +504,12 @@ mod tests {
         let stats = decide(Some(Who::Token), Ask::Main { version: "v4", services: &stats_only }, &f).unwrap();
         assert_eq!(stats.services, vec!["stats".to_owned()]);
         let api_only = vec!["api".to_owned()];
-        let video_only = vec!["video".to_owned()];
+        let voice_only = vec!["voice".to_owned()];
         let front_only = vec!["frontend".to_owned()];
         let nope = vec!["nope".to_owned()];
         let twice = vec!["stats".to_owned(), "stats".to_owned()];
         assert_eq!(decide(Some(Who::Token), Ask::Main { version: "v4", services: &api_only }, &f), Err(Deny::Flag));
-        assert_eq!(decide(Some(Who::Token), Ask::Main { version: "v4", services: &video_only }, &f), Err(Deny::Flag));
+        assert_eq!(decide(Some(Who::Token), Ask::Main { version: "v4", services: &voice_only }, &f), Err(Deny::Flag));
         assert_eq!(decide(Some(Who::Token), Ask::Main { version: "v4", services: &front_only }, &f), Err(Deny::Flag));
         assert_eq!(decide(Some(Who::Token), Ask::Main { version: "v4", services: &nope }, &f), Err(Deny::Service));
         assert_eq!(decide(Some(Who::Token), Ask::Main { version: "v4", services: &twice }, &f), Err(Deny::Service));
@@ -526,28 +517,27 @@ mod tests {
     }
 
     #[test]
-    fn promote_is_the_owner_and_video_stays_out_unless_ticked() {
+    fn promote_is_the_owner_and_voice_stays_out_unless_ticked() {
         let f = flags();
-        assert_eq!(decide(Some(Who::Token), Ask::Promote { version: "v9", video: true, voice: true }, &f), Err(Deny::Promote));
-        assert_eq!(decide(None, Ask::Promote { version: "v9", video: false, voice: false }, &f), Err(Deny::Auth));
-        let plan = decide(Some(Who::Owner("gh:billy")), Ask::Promote { version: "v9", video: false, voice: false }, &f).unwrap();
+        assert_eq!(decide(Some(Who::Token), Ask::Promote { version: "v9", voice: true }, &f), Err(Deny::Promote));
+        assert_eq!(decide(None, Ask::Promote { version: "v9", voice: false }, &f), Err(Deny::Auth));
+        let plan = decide(Some(Who::Owner("gh:billy")), Ask::Promote { version: "v9", voice: false }, &f).unwrap();
         assert!(plan.services.contains(&"frontend".into()));
         assert!(plan.services.contains(&"api".into()));
         assert!(plan.services.contains(&"cache".into()));
         assert!(plan.services.contains(&"fleet".into()));
-        assert!(plan.services.contains(&"relay".into()));
-        assert!(!plan.services.iter().any(|s| s == "video" || s == "voice" || s == "stats" || s == "blog" || s == "admin-web"));
+        assert!(plan.services.contains(&"agent".into()));
+        assert!(!plan.services.iter().any(|s| s == "voice" || s == "stats" || s == "blog" || s == "admin-web"));
         assert!(validate_exec(&plan));
-        let ticked = decide(Some(Who::Owner("gh:billy")), Ask::Promote { version: "v9", video: true, voice: false }, &f).unwrap();
-        assert!(ticked.services.contains(&"video".into()));
-        assert!(!ticked.services.iter().any(|s| s == "voice"));
-        assert!(ticked.video && !ticked.voice);
+        let ticked = decide(Some(Who::Owner("gh:billy")), Ask::Promote { version: "v9", voice: true }, &f).unwrap();
+        assert!(ticked.services.contains(&"voice".into()));
+        assert!(ticked.voice);
         let mut on = f.clone();
-        on.get_mut("video").unwrap().promote = true;
-        let still = decide(Some(Who::Owner("gh:billy")), Ask::Promote { version: "v9", video: false, voice: false }, &on).unwrap();
-        assert!(!still.services.iter().any(|s| s == "video"));
+        on.get_mut("voice").unwrap().promote = true;
+        let still = decide(Some(Who::Owner("gh:billy")), Ask::Promote { version: "v9", voice: false }, &on).unwrap();
+        assert!(!still.services.iter().any(|s| s == "voice"));
         on.get_mut("api").unwrap().promote = false;
-        let without = decide(Some(Who::Owner("gh:billy")), Ask::Promote { version: "aa18f3d", video: false, voice: false }, &on).unwrap();
+        let without = decide(Some(Who::Owner("gh:billy")), Ask::Promote { version: "aa18f3d", voice: false }, &on).unwrap();
         assert!(!without.services.iter().any(|s| s == "api"));
     }
 
@@ -555,14 +545,14 @@ mod tests {
     fn only_the_owner_changes_flags_and_only_known_services() {
         let f = flags();
         assert_eq!(decide(Some(Who::Token), Ask::Flags { changes: &[("api", true, true)] }, &f), Err(Deny::Promote));
-        assert!(decide(Some(Who::Owner("gh:billy")), Ask::Flags { changes: &[("video", false, true)] }, &f).is_ok());
+        assert!(decide(Some(Who::Owner("gh:billy")), Ask::Flags { changes: &[("voice", false, true)] }, &f).is_ok());
         assert_eq!(decide(Some(Who::Owner("gh:billy")), Ask::Flags { changes: &[("shell", true, true)] }, &f), Err(Deny::Service));
         assert_eq!(decide(Some(Who::Owner("gh:billy")), Ask::Flags { changes: &[] }, &f), Err(Deny::Empty));
     }
 
     #[test]
     fn a_plan_with_a_metacharacter_cannot_be_executed() {
-        let mut plan = Plan { op: "slot", slot: "beta".into(), version: "v12".into(), services: vec!["frontend".into(), "backend".into()], video: false, voice: false };
+        let mut plan = Plan { op: "slot", slot: "beta".into(), version: "v12".into(), services: vec!["frontend".into(), "backend".into()], voice: false };
         assert!(validate_exec(&plan));
         plan.version = "v12;rm -rf /".into();
         assert!(!validate_exec(&plan));
@@ -575,7 +565,7 @@ mod tests {
         plan.op = "promote";
         plan.slot = "main".into();
         plan.services = vec!["frontend".into()];
-        plan.video = true;
+        plan.voice = true;
         assert!(!validate_exec(&plan));
     }
 
@@ -671,7 +661,7 @@ mod tests {
         let merged = merge_flags(&saved);
         assert!(merged["api"].ai && !merged["api"].promote);
         assert!(!merged.contains_key("not-a-service"));
-        assert!(!merged["video"].ai && !merged["video"].promote);
+        assert!(!merged["voice"].ai && !merged["voice"].promote);
         assert!(merged["blog"].ai && !merged["blog"].promote);
     }
 }

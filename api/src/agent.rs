@@ -83,10 +83,6 @@ pub(crate) struct Site {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) named: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) live: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) viewers: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) calls: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) voice: Option<u64>,
@@ -188,7 +184,7 @@ impl Container {
 
 pub(crate) fn role_of(name: &str) -> &str {
     match name.rsplit_once('-') {
-        Some((base, i)) if matches!(base, "api" | "chat" | "events" | "home") && i.parse::<u8>().is_ok_and(|i| (2..=8).contains(&i)) => base,
+        Some((base, i)) if matches!(base, "api" | "chat" | "events") && i.parse::<u8>().is_ok_and(|i| (2..=8).contains(&i)) => base,
         _ => name,
     }
 }
@@ -405,10 +401,6 @@ impl Site {
                 let open: u64 = timings.iter().filter(|t| t.kind == "session" && PRESENCE_SOCKETS.contains(&t.name.as_str()) && crate::timings::dir_of(&t.kind, &t.dir) == "in").map(|t| t.open).sum();
                 self.named = Some(names.len() as u64);
                 self.browsers = Some(open.max(named_sockets));
-            }
-            "video" => {
-                self.live = body.get("live").and_then(Value::as_u64);
-                self.viewers = body.get("viewers").and_then(Value::as_u64);
             }
             "voice" => {
                 self.calls = body.get("rooms").and_then(Value::as_u64);
@@ -840,7 +832,7 @@ async fn one_container(socket: String, summary: Value) -> Option<(String, Contai
         networks: parse_networks(&summary),
         ports: parse_ports(&summary),
         depends_on: parse_depends_on(label("com.docker.compose.depends_on").as_deref()),
-        role: label("slop.role").filter(|r| matches!(r.as_str(), "api" | "chat" | "events" | "home")),
+        role: label("slop.role").filter(|r| matches!(r.as_str(), "api" | "chat" | "events")),
         instance: label("slop.instance").and_then(|i| i.parse::<u8>().ok()).filter(|i| (1..=8).contains(i)),
         revision: label("org.opencontainers.image.revision").as_deref().and_then(short_hex),
         release: label("org.opencontainers.image.version").filter(|v| release_ok(v)),
@@ -1373,7 +1365,7 @@ mod tests {
     fn a_health_url_shows_only_its_path() {
         assert_eq!(path_of("http://chat:4100/health"), "/health");
         assert_eq!(path_of("https://user:pw@box.example/api/health?token=abc"), "/api/health");
-        assert_eq!(path_of("http://video:7880"), "/");
+        assert_eq!(path_of("http://voice:7881"), "/");
     }
 
     #[test]
@@ -1382,10 +1374,9 @@ mod tests {
         let timings = [open("/events", 5), open("/rt", 9)];
         let mut site = Site::default();
         assert!(site.fill("events", &json!({ "al": 2, "bo": 1 }), &timings));
-        assert!(site.fill("video", &json!({ "ok": true, "live": 3, "viewers": 118 }), &timings));
         assert!(site.fill("voice", &json!({ "ok": true, "rooms": 2, "peers": 7 }), &timings));
         assert!(!site.fill("chat", &json!({}), &timings));
-        assert_eq!(site, Site { browsers: Some(14), named: Some(2), live: Some(3), viewers: Some(118), calls: Some(2), voice: Some(7) });
+        assert_eq!(site, Site { browsers: Some(14), named: Some(2), calls: Some(2), voice: Some(7) });
         let text = serde_json::to_string(&site).unwrap();
         assert!(!text.contains("\"al\"") && !text.contains("\"bo\""), "{text}");
         let mut few = Site::default();
@@ -1439,7 +1430,7 @@ mod tests {
         assert_eq!(role_of("events-8"), "events");
         assert_eq!(role_of("events-9"), "events-9");
         assert_eq!(role_of("agent-docker"), "agent-docker");
-        assert_eq!(role_of("relay"), "relay");
+        assert_eq!(role_of("voice"), "voice");
     }
 
     #[test]

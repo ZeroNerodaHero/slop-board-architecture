@@ -199,7 +199,7 @@ pub(crate) fn in_project(c: &Value, project: &str) -> bool {
     c.pointer("/Labels/com.docker.compose.project").or_else(|| c.pointer("/Config/Labels/com.docker.compose.project")).and_then(Value::as_str) == Some(project)
 }
 
-pub(crate) const EXEC_SERVICES: [&str; 4] = ["api", "chat", "events", "home"];
+pub(crate) const EXEC_SERVICES: [&str; 3] = ["api", "chat", "events"];
 
 fn service(c: &Value) -> &str {
     c.pointer("/Labels/com.docker.compose.service").or_else(|| c.pointer("/Config/Labels/com.docker.compose.service")).and_then(Value::as_str).unwrap_or("")
@@ -329,7 +329,7 @@ async fn exec(
     }
     match allowed(&app, &id).await {
         Ok(c) if shell_ok(&c) => {}
-        Ok(_) => return refuse(StatusCode::FORBIDDEN, "a shell only opens in api, chat, events or home"),
+        Ok(_) => return refuse(StatusCode::FORBIDDEN, "a shell only opens in api, chat or events"),
         Err(r) => return r,
     }
     let create = json!({ "AttachStdin": true, "AttachStdout": true, "AttachStderr": true, "Tty": true, "Cmd": SHELL, "Env": ["TERM=xterm-256color"] });
@@ -496,11 +496,11 @@ mod tests {
             }
             json!({ "Labels": labels, "Mounts": [] })
         };
-        for (svc, role) in [("api-2", "api"), ("chat-8", "chat"), ("events-3", "events"), ("home-2", "home")] {
+        for (svc, role) in [("api-2", "api"), ("chat-8", "chat"), ("events-3", "events")] {
             assert!(shell_ok(&inst(svc, Some(role))), "{svc}");
         }
         assert!(shell_ok(&json!({ "Config": { "Labels": { "com.docker.compose.service": "api-2", "slop.role": "api" } } })), "labels from an inspect");
-        for (svc, role) in [("api-2", None), ("api-2", Some("chat")), ("api-9", Some("api")), ("api-1", Some("api")), ("api-+2", Some("api")), ("api-02", Some("api")), ("agent-2", Some("agent")), ("relay-2", Some("relay")), ("node-ctl", Some("api")), ("ctl-docker-2", Some("ctl-docker"))] {
+        for (svc, role) in [("api-2", None), ("api-2", Some("chat")), ("api-9", Some("api")), ("api-1", Some("api")), ("api-+2", Some("api")), ("api-02", Some("api")), ("agent-2", Some("agent")), ("node-ctl", Some("api")), ("ctl-docker-2", Some("ctl-docker"))] {
             assert!(!shell_ok(&inst(svc, role)), "{svc} {role:?}");
         }
         let mut holder = inst("api-2", Some("api"));
@@ -510,9 +510,9 @@ mod tests {
 
     #[test]
     fn the_wanted_registration_is_sent_as_written_and_nothing_else() {
-        let (s, body) = wanted_body(r#"{"services":["api","relay","agent"],"replicas":{"api":3},"extra":"x"}"#).unwrap();
-        assert_eq!(s, ["agent", "api", "relay"].map(String::from).into());
-        assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), json!({ "services": ["agent", "api", "relay"], "replicas": { "api": 3 } }));
+        let (s, body) = wanted_body(r#"{"services":["api","events","agent"],"replicas":{"api":3},"extra":"x"}"#).unwrap();
+        assert_eq!(s, ["agent", "api", "events"].map(String::from).into());
+        assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), json!({ "services": ["agent", "api", "events"], "replicas": { "api": 3 } }));
         let (_, plain) = wanted_body(r#"{"services":[]}"#).unwrap();
         assert_eq!(serde_json::from_slice::<Value>(&plain).unwrap(), json!({ "services": [] }), "an old file has no replicas, and none are made up");
         assert!(wanted_body(r#"{"services":["API"]}"#).is_none());
@@ -523,7 +523,7 @@ mod tests {
 
     #[test]
     fn it_registers_again_when_fleet_forgot_or_a_minute_passed() {
-        let want: BTreeSet<String> = ["api", "relay"].map(String::from).into();
+        let want: BTreeSet<String> = ["api", "events"].map(String::from).into();
         let minute = crate::fleet::REREGISTER_EVERY;
         let soon = Some(Duration::from_secs(10));
         assert!(due(&want, &Heard::Knows(BTreeSet::new()), soon), "fleet restarted and lost it: right away");

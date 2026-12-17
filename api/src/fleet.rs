@@ -27,7 +27,6 @@ const SERVERS: &str = "/config/apps/http/servers";
 pub(crate) const DOWN_AFTER: u32 = 3;
 pub(crate) const UP_AFTER: u32 = 2;
 const MAX_BODY: usize = 16 * 1024;
-const PIN_TTL_SECS: u64 = 30;
 pub(crate) const REREGISTER_EVERY: Duration = Duration::from_secs(60);
 pub(crate) const LEASE_SECS: i64 = 180;
 const EVENTS_KEPT: usize = 200;
@@ -40,7 +39,6 @@ const ROLL_PHASES: &[&str] = &["restarting", "removing", "done", "rolled-back"];
 pub(crate) struct Svc {
     pub(crate) name: &'static str,
     pub(crate) port: u16,
-    pub(crate) check_port: u16,
     pub(crate) health: &'static str,
     pub(crate) local: &'static [&'static str],
     pub(crate) trusted: bool,
@@ -48,12 +46,10 @@ pub(crate) struct Svc {
 }
 
 pub(crate) const SERVICES: &[Svc] = &[
-    Svc { name: "api", port: 4000, check_port: 4000, health: "/api/health", local: &["api:4000"], trusted: true, realtime: false },
-    Svc { name: "chat", port: 4100, check_port: 4100, health: "/health", local: &["chat:4100"], trusted: true, realtime: true },
-    Svc { name: "events", port: 4101, check_port: 4101, health: "/health", local: &["events:4100"], trusted: true, realtime: true },
-    Svc { name: "home", port: 4102, check_port: 4102, health: "/health", local: &["home:4100"], trusted: true, realtime: false },
-    Svc { name: "relay", port: 8889, check_port: 9300, health: "/health", local: &["relay:8889"], trusted: true, realtime: false },
-    Svc { name: "agent", port: 4300, check_port: 4300, health: "/health", local: &[], trusted: false, realtime: false },
+    Svc { name: "api", port: 4000, health: "/api/health", local: &["api:4000"], trusted: true, realtime: false },
+    Svc { name: "chat", port: 4100, health: "/health", local: &["chat:4100"], trusted: true, realtime: true },
+    Svc { name: "events", port: 4101, health: "/health", local: &["events:4100"], trusted: true, realtime: true },
+    Svc { name: "agent", port: 4300, health: "/health", local: &[], trusted: false, realtime: false },
 ];
 
 pub(crate) fn svc(name: &str) -> Option<Svc> {
@@ -64,7 +60,7 @@ pub(crate) const MAX_REPLICAS: u8 = 8;
 const DIAL_TIMEOUT_NS: u64 = 1_000_000_000;
 
 pub(crate) fn replicable(service: &str) -> bool {
-    matches!(service, "api" | "chat" | "events" | "home")
+    matches!(service, "api" | "chat" | "events")
 }
 
 pub(crate) fn port_of(service: &str, i: u8) -> Option<u16> {
@@ -73,7 +69,6 @@ pub(crate) fn port_of(service: &str, i: u8) -> Option<u16> {
         "api" => 4010,
         "chat" => 4020,
         "events" => 4030,
-        "home" => 4040,
         _ => return (i == 1).then_some(s.port),
     };
     match i {
@@ -108,16 +103,7 @@ pub(crate) fn hub_probe_url(s: &Svc, i: u8, hosts: &BTreeMap<String, String>) ->
     let (host, port) = hub_host_port(s);
     let name = if i == 1 { host.to_owned() } else { format!("{host}-{i}") };
     let host = hosts.get(&name).cloned().unwrap_or(name);
-    let port = if s.check_port != s.port { s.check_port } else { port };
     format!("http://{host}:{port}{}", s.health)
-}
-
-pub(crate) fn instance_check_port(s: &Svc, i: u8) -> Option<u16> {
-    if i == 1 {
-        Some(s.check_port)
-    } else {
-        port_of(s.name, i)
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -221,8 +207,6 @@ pub(crate) struct NodeInfo {
     pub(crate) checks: BTreeMap<String, Check>,
     pub(crate) off: bool,
     pub(crate) agent: Check,
-    #[serde(skip)]
-    pub(crate) relay: Option<RelayLoad>,
     pub(crate) replicas: BTreeMap<String, u8>,
 }
 
@@ -237,13 +221,6 @@ impl NodeInfo {
     pub(crate) fn check_keys(&self) -> BTreeSet<String> {
         self.services.iter().filter(|s| s.as_str() != "agent").flat_map(|s| (1..=self.replicas_of(s)).map(move |i| check_key(s, i))).collect()
     }
-}
-
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq)]
-pub(crate) struct RelayLoad {
-    pub(crate) upload_bps: f64,
-    pub(crate) forwarded_bps: f64,
-    pub(crate) at: i64,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -412,17 +389,9 @@ impl Fleet {
         }
     }
 
-    pub(crate) fn upstreams(&self, registry: &[Node], scale_realtime: bool, relay_forward: Option<&str>) -> BTreeMap<&'static str, Vec<String>> {
+    pub(crate) fn upstreams(&self, registry: &[Node], scale_realtime: bool) -> BTreeMap<&'static str, Vec<String>> {
         let mut out: BTreeMap<&'static str, Vec<String>> = BTreeMap::new();
         for s in SERVICES.iter().filter(|s| !s.local.is_empty()) {
-            if s.name == "relay" {
-                if let Some(fwd) = relay_forward {
-                    if let Some(node) = registry.iter().find(|n| n.name == fwd && n.trusted) {
-                        out.insert(s.name, vec![format!("{}:{}", node.ip, s.port)]);
-                    }
-                    continue;
-                }
-            }
             let spread = !(s.realtime && !scale_realtime);
             let mut tiers: BTreeMap<u16, Vec<String>> = BTreeMap::new();
             for node in registry.iter().filter(|_| spread) {
@@ -488,7 +457,6 @@ pub(crate) struct App {
     nonces: Arc<Nonces>,
     pub(crate) http: reqwest::Client,
     pub(crate) ctl_http: reqwest::Client,
-    redis: Option<redis::aio::ConnectionManager>,
     kick: Arc<tokio::sync::Notify>,
     pub(crate) gate: Arc<crate::fleet_gate::Gate>,
     pub(crate) db: Option<sqlx::PgPool>,
@@ -524,12 +492,6 @@ pub(crate) fn registry(dir: &Path) -> Result<Vec<Node>, Response> {
 
 pub(crate) fn node_name_ok(name: &str) -> bool {
     (1..=31).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') && !name.starts_with('-')
-}
-
-pub(crate) fn relay_forward(dir: &Path) -> Option<String> {
-    let text = std::fs::read_to_string(dir.join("relay-forward")).ok()?;
-    let name = text.split_whitespace().next()?;
-    node_name_ok(name).then(|| name.to_owned())
 }
 
 pub(crate) fn node_file(dir: &Path, name: &str, file: &str) -> Option<String> {
@@ -772,37 +734,6 @@ async fn off(State(app): State<App>, ConnectInfo(peer): ConnectInfo<SocketAddr>,
     Json(json!({ "ok": true, "state": "offline-expected" })).into_response()
 }
 
-#[derive(Deserialize)]
-struct RelayReport {
-    upload_bps: f64,
-    forwarded_bps: f64,
-}
-
-async fn relay_load(State(app): State<App>, ConnectInfo(peer): ConnectInfo<SocketAddr>, method: Method, uri: Uri, headers: HeaderMap, body: Bytes) -> Response {
-    let node = match signed_node(&app, &method, &uri, &headers, peer, &body).await {
-        Ok(n) => n,
-        Err(r) => return r,
-    };
-    let Ok(r) = serde_json::from_slice::<RelayReport>(&body) else { return refuse(StatusCode::BAD_REQUEST, "bad json") };
-    if !r.upload_bps.is_finite() || !r.forwarded_bps.is_finite() {
-        return refuse(StatusCode::BAD_REQUEST, "bad numbers");
-    }
-    let mut f = app.fleet.lock().await;
-    f.nodes.entry(node.name).or_default().relay = Some(RelayLoad { upload_bps: r.upload_bps.max(0.0), forwarded_bps: r.forwarded_bps.max(0.0), at: now() });
-    Json(json!({ "ok": true })).into_response()
-}
-
-pub(crate) fn pick_relay(fleet: &Fleet, now: i64) -> Option<String> {
-    fleet
-        .nodes
-        .iter()
-        .filter(|(_, n)| !n.off && n.agent.healthy)
-        .filter_map(|(name, n)| n.relay.filter(|r| now - r.at <= PIN_TTL_SECS as i64).map(|r| (name, r.upload_bps - r.forwarded_bps)))
-        .filter(|(_, spare)| *spare > 0.0)
-        .max_by(|a, b| a.1.total_cmp(&b.1))
-        .map(|(name, _)| name.clone())
-}
-
 pub(crate) fn hub_authorized(app: &App, headers: &HeaderMap) -> bool {
     bearer_is(app.cfg.ops_token.as_deref(), headers)
 }
@@ -825,35 +756,6 @@ fn sha2_digest(s: &str) -> [u8; 32] {
     sha2::Sha256::digest(s.as_bytes()).into()
 }
 
-#[derive(Deserialize)]
-struct PinReq {
-    room: String,
-}
-
-async fn pin(State(app): State<App>, headers: HeaderMap, Json(req): Json<PinReq>) -> Response {
-    if !hub_authorized(&app, &headers) {
-        return refuse(StatusCode::UNAUTHORIZED, "needs the hub's OPS_TOKEN");
-    }
-    if req.room.is_empty() || req.room.len() > 128 {
-        return refuse(StatusCode::BAD_REQUEST, "bad room");
-    }
-    let Some(mut redis) = app.redis.clone() else { return refuse(StatusCode::SERVICE_UNAVAILABLE, "no redis") };
-    let key = format!("fleet:room:{}:relay", req.room);
-    let current: Option<String> = redis::cmd("GET").arg(&key).query_async(&mut redis).await.unwrap_or(None);
-    let fleet = app.fleet.lock().await;
-    let alive = |n: &str| fleet.nodes.get(n).is_some_and(|i| !i.off && i.agent.healthy && i.relay.is_some_and(|r| now() - r.at <= PIN_TTL_SECS as i64));
-    let relay = match current.filter(|c| alive(c)) {
-        Some(c) => c,
-        None => match pick_relay(&fleet, now()) {
-            Some(r) => r,
-            None => return Json(json!({ "relay": null, "reason": "no healthy relay node: use the hub's video" })).into_response(),
-        },
-    };
-    drop(fleet);
-    let _: Result<(), _> = redis::cmd("SET").arg(&key).arg(&relay).arg("EX").arg(PIN_TTL_SECS).query_async(&mut redis).await;
-    Json(json!({ "relay": relay, "ttl_secs": PIN_TTL_SECS })).into_response()
-}
-
 async fn routes_view(State(app): State<App>, headers: HeaderMap) -> Response {
     if !hub_authorized(&app, &headers) {
         return refuse(StatusCode::UNAUTHORIZED, "needs the hub's OPS_TOKEN");
@@ -862,7 +764,6 @@ async fn routes_view(State(app): State<App>, headers: HeaderMap) -> Response {
         Ok(r) => r,
         Err(r) => return r,
     };
-    let forward = relay_forward(&app.cfg.dir);
     let f = app.fleet.lock().await;
     let nodes: Vec<Value> = reg
         .iter()
@@ -873,7 +774,7 @@ async fn routes_view(State(app): State<App>, headers: HeaderMap) -> Response {
         })
         .collect();
     let hub = json!({ "priority": HUB_PRIORITY, "replicas": f.hub_replicas, "checks": f.hub });
-    Json(json!({ "build": app.cfg.build, "nodes": nodes, "hub": hub, "relay_forward": forward, "ready": app.ready.load(Ordering::Relaxed), "saving": app.saving.load(Ordering::Relaxed), "upstreams": f.upstreams(&reg, app.cfg.scale_realtime, forward.as_deref()) })).into_response()
+    Json(json!({ "build": app.cfg.build, "nodes": nodes, "hub": hub, "ready": app.ready.load(Ordering::Relaxed), "saving": app.saving.load(Ordering::Relaxed), "upstreams": f.upstreams(&reg, app.cfg.scale_realtime) })).into_response()
 }
 
 async fn probe(http: &reqwest::Client, url: &str, token: Option<&str>) -> Probe {
@@ -906,7 +807,7 @@ async fn check_once(app: &App) -> bool {
             }
             for s in info.services.iter().filter_map(|s| svc(s)).filter(|s| s.name != "agent") {
                 for i in 1..=info.replicas_of(s.name) {
-                    let Some(port) = instance_check_port(&s, i) else { continue };
+                    let Some(port) = port_of(s.name, i) else { continue };
                     jobs.push((Some(n.name.clone()), check_key(s.name, i), format!("http://{}:{port}{}", n.ip, s.health), None));
                 }
             }
@@ -1103,7 +1004,7 @@ async fn roll_step(app: &App, machine: &str, ip: Option<&str>, r: RollReq) -> Re
         return (StatusCode::CONFLICT, Json(json!({ "ok": false, "error": format!("{} isn't registered on {machine}", check_key(&r.service, r.i)) }))).into_response();
     }
     let url = match ip {
-        Some(ip) => match instance_check_port(&s, r.i) {
+        Some(ip) => match port_of(s.name, r.i) {
             Some(port) => format!("http://{ip}:{port}{}", s.health),
             None => return refuse(StatusCode::BAD_REQUEST, "no port for that instance"),
         },
@@ -1191,7 +1092,7 @@ async fn hub_replicas_set(State(app): State<App>, headers: HeaderMap, body: Byte
     }
     let Ok(r) = serde_json::from_slice::<HubReplicas>(&body) else { return refuse(StatusCode::BAD_REQUEST, "bad json") };
     if !replicable(&r.service) || !(1..=MAX_REPLICAS).contains(&r.n) {
-        return refuse(StatusCode::BAD_REQUEST, &format!("api, chat, events or home, 1 to {MAX_REPLICAS} instances"));
+        return refuse(StatusCode::BAD_REQUEST, &format!("api, chat or events, 1 to {MAX_REPLICAS} instances"));
     }
     let replicas = {
         let mut f = app.fleet.lock().await;
@@ -1229,12 +1130,8 @@ async fn check_loop(app: App) {
 }
 
 pub(crate) fn health_checks(svc: &Svc) -> Value {
-    let mut active = json!({ "uri": svc.health, "interval": 5_000_000_000u64, "timeout": 2_000_000_000u64 });
-    if svc.check_port != svc.port {
-        active["port"] = json!(svc.check_port);
-    }
     json!({
-        "active": active,
+        "active": { "uri": svc.health, "interval": 5_000_000_000u64, "timeout": 2_000_000_000u64 },
         "passive": { "fail_duration": 30_000_000_000u64, "max_fails": 3 }
     })
 }
@@ -1320,10 +1217,9 @@ async fn sync_caddy(app: &App) {
         return;
     }
     let Ok(reg) = registry(&app.cfg.dir) else { return };
-    let forward = relay_forward(&app.cfg.dir);
     let (want, down) = {
         let f = app.fleet.lock().await;
-        let want = f.upstreams(&reg, app.cfg.scale_realtime, forward.as_deref());
+        let want = f.upstreams(&reg, app.cfg.scale_realtime);
         let down = site_down(&want, f.hub_healthy("api", 1));
         (want, down)
     };
@@ -1471,13 +1367,11 @@ fn router(app: App) -> Router {
         .route("/node/hello", post(hello))
         .route("/node/deregister", post(deregister))
         .route("/node/off", post(off))
-        .route("/node/relay", post(relay_load))
         .route("/node/roll", post(node_roll))
         .route("/hub/roll", post(hub_roll))
         .route("/hub/kick", post(hub_kick))
         .route("/hub/replicas", post(hub_replicas_set))
         .route("/rolls", get(rolls_view))
-        .route("/pin", post(pin))
         .route("/routes", get(routes_view))
         .merge(crate::fleet_ui::routes())
         .layer(axum::extract::DefaultBodyLimit::max(MAX_BODY))
@@ -1496,13 +1390,6 @@ pub async fn run() -> anyhow::Result<()> {
     if !cfg.check_source {
         log::warn!("FLEET_CHECK_SOURCE=0: signed requests are accepted from any address");
     }
-    let redis = match env::var("REDIS_URL") {
-        Ok(url) => match redis::Client::open(url) {
-            Ok(c) => redis::aio::ConnectionManager::new(c).await.ok(),
-            Err(_) => None,
-        },
-        Err(_) => None,
-    };
     let db = match env::var("DATABASE_URL").ok().filter(|u| !u.trim().is_empty()) {
         Some(url) => sqlx::postgres::PgPoolOptions::new().max_connections(4).acquire_timeout(Duration::from_secs(3)).connect_lazy(&url).ok(),
         None => None,
@@ -1516,7 +1403,6 @@ pub async fn run() -> anyhow::Result<()> {
         nonces: Arc::new(Nonces::default()),
         http: reqwest::Client::builder().timeout(PROBE_TIMEOUT).redirect(reqwest::redirect::Policy::none()).build()?,
         ctl_http: reqwest::Client::builder().timeout(Duration::from_secs(45)).redirect(reqwest::redirect::Policy::none()).build()?,
-        redis,
         kick: Arc::new(tokio::sync::Notify::new()),
         gate: Arc::new(gate(&cfg.data)),
         db,
@@ -1621,75 +1507,31 @@ mod tests {
         assert!(allowed(&node("pc", "x", false), &["api".into()]).is_err());
         assert!(allowed(&node("pc", "x", false), &["database".into()]).is_err());
         assert_eq!(allowed(&node("pc", "x", false), &["agent".into()]).unwrap().len(), 1);
-        assert_eq!(allowed(&node("pc", "x", true), &["api".into(), "home".into()]).unwrap().len(), 2);
-        assert!(allowed(&node("pc", "x", false), &["relay".into()]).is_err());
-        assert_eq!(allowed(&node("pc", "x", true), &["api".into(), "relay".into()]).unwrap().len(), 2);
+        assert_eq!(allowed(&node("pc", "x", true), &["api".into(), "events".into()]).unwrap().len(), 2);
+        assert!(allowed(&node("pc", "x", false), &["events".into()]).is_err());
     }
 
     #[test]
-    fn a_node_relay_goes_before_the_hub_and_is_checked_on_its_health_port() {
+    fn a_trusted_node_goes_before_the_hub_and_is_checked_on_its_own_port() {
         let reg = vec![node("pc", "10.66.0.3", true), node("guest", "10.66.0.4", false)];
         let mut f = Fleet::default();
         for n in ["pc", "guest"] {
-            let mut i = NodeInfo { services: ["relay"].map(String::from).into(), ..Default::default() };
-            i.checks.insert("relay".into(), healthy());
-            f.nodes.insert(n.into(), i);
-        }
-        assert_eq!(f.upstreams(&reg, false, None).get("relay"), Some(&vec!["10.66.0.3:8889".to_owned()]), "the promoted node's tier, the hub only behind it");
-        let relay = svc("relay").unwrap();
-        assert_eq!(health_checks(&relay)["active"]["port"], 9300);
-        assert!(health_checks(&svc("api").unwrap())["active"].get("port").is_none());
-        let servers = json!({ "srv0": { "routes": [{ "handle": [{ "handler": "reverse_proxy", "upstreams": [{ "dial": "relay:8889" }] }] }] } });
-        let ips = vec!["10.66.0.3".to_owned(), "10.66.0.4".to_owned()];
-        let plan = plan_caddy(&servers, &f.upstreams(&reg, false, None), &ips);
-        let ups = plan.iter().find(|(p, _)| p.ends_with("/upstreams")).map(|(_, v)| v.clone());
-        assert_eq!(ups, Some(json!([{ "dial": "10.66.0.3:8889" }])));
-        assert!(plan.iter().any(|(p, v)| p.ends_with("/health_checks") && v["active"]["port"] == 9300));
-        let pinned = json!({ "srv0": { "routes": [{ "handle": [{ "handler": "reverse_proxy", "upstreams": [{ "dial": "10.66.0.3:8889" }] }] }] } });
-        assert!(!plan_caddy(&pinned, &f.upstreams(&reg, false, Some("pc")), &ips).iter().any(|(p, _)| p.ends_with("/upstreams")), "the pinned dial is already there");
-        assert_eq!(plan_caddy(&pinned, &BTreeMap::new(), &ips), vec![("/srv0/routes/0/handle/0/upstreams".to_owned(), json!([{ "dial": "relay:8889" }]))], "a route holding only a node's dial is still fleet's");
-        assert!(plan_caddy(&pinned, &BTreeMap::new(), &[]).is_empty(), "a dial on an address that isn't paired is left alone");
-    }
-
-    #[test]
-    fn the_relay_forward_holder_is_the_only_node_relay_and_goes_first() {
-        let mut reg = vec![node("pc", "10.66.0.3", true), node("other", "10.66.0.5", true)];
-        reg[0].priority = 200;
-        reg[1].priority = 5;
-        let mut f = Fleet::default();
-        for n in ["pc", "other"] {
-            let mut i = NodeInfo { services: ["relay", "api"].map(String::from).into(), ..Default::default() };
-            i.checks.insert("relay".into(), healthy());
+            let mut i = NodeInfo { services: ["api"].map(String::from).into(), ..Default::default() };
             i.checks.insert("api".into(), healthy());
             f.nodes.insert(n.into(), i);
         }
-        assert_eq!(f.upstreams(&reg, false, None).get("relay"), Some(&vec!["10.66.0.5:8889".to_owned()]));
-        let up = f.upstreams(&reg, false, Some("pc"));
-        assert_eq!(up.get("relay"), Some(&vec!["10.66.0.3:8889".to_owned()]), "the hub runs no relay, so relay:8889 is never a fallback while a node holds the forward");
-        assert_eq!(up.get("api"), Some(&vec!["10.66.0.5:4000".to_owned()]), "only relay follows the forward");
-        assert_eq!(f.upstreams(&reg, false, Some("gone")).get("relay"), None);
-        let dir = std::env::temp_dir().join(format!("fleet-relay-forward-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        assert_eq!(relay_forward(&dir), None);
-        std::fs::write(dir.join("relay-forward"), "eve-thinkpad-t490\n").unwrap();
-        assert_eq!(relay_forward(&dir).as_deref(), Some("eve-thinkpad-t490"));
-        std::fs::write(dir.join("relay-forward"), "../etc\n").unwrap();
-        assert_eq!(relay_forward(&dir), None);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn the_relay_forward_holder_keeps_the_relay_route_before_any_check_or_registration() {
-        let reg = vec![node("pc", "10.66.0.3", true), node("guest", "10.66.0.4", false)];
-        let mut f = Fleet::default();
-        assert_eq!(f.upstreams(&reg, false, Some("pc")).get("relay"), Some(&vec!["10.66.0.3:8889".to_owned()]), "fleet lost its state: the forward still names the node");
-        let mut i = NodeInfo { services: ["relay", "api"].map(String::from).into(), ..Default::default() };
-        i.checks.insert("relay".into(), Check { fails: 1, ..Default::default() });
-        f.nodes.insert("pc".into(), i);
-        let up = f.upstreams(&reg, false, Some("pc"));
-        assert_eq!(up.get("relay"), Some(&vec!["10.66.0.3:8889".to_owned()]));
-        assert_eq!(up.get("api"), None, "api still waits for its checks");
-        assert_eq!(f.upstreams(&reg, false, Some("guest")).get("relay"), None, "an untrusted node never gets the relay route");
+        assert_eq!(f.upstreams(&reg, false).get("api"), Some(&vec!["10.66.0.3:4000".to_owned()]), "the promoted node's tier, the hub only behind it");
+        assert!(health_checks(&svc("api").unwrap())["active"].get("port").is_none());
+        let servers = json!({ "srv0": { "routes": [{ "handle": [{ "handler": "reverse_proxy", "upstreams": [{ "dial": "api:4000" }] }] }] } });
+        let ips = vec!["10.66.0.3".to_owned(), "10.66.0.4".to_owned()];
+        let plan = plan_caddy(&servers, &f.upstreams(&reg, false), &ips);
+        let ups = plan.iter().find(|(p, _)| p.ends_with("/upstreams")).map(|(_, v)| v.clone());
+        assert_eq!(ups, Some(json!([{ "dial": "10.66.0.3:4000" }])));
+        assert!(plan.iter().any(|(p, v)| p.ends_with("/health_checks") && v["active"]["uri"] == "/api/health"));
+        let pinned = json!({ "srv0": { "routes": [{ "handle": [{ "handler": "reverse_proxy", "upstreams": [{ "dial": "10.66.0.3:4000" }] }] }] } });
+        assert!(!plan_caddy(&pinned, &f.upstreams(&reg, false), &ips).iter().any(|(p, _)| p.ends_with("/upstreams")), "the node's dial is already there");
+        assert_eq!(plan_caddy(&pinned, &BTreeMap::new(), &ips), vec![("/srv0/routes/0/handle/0/upstreams".to_owned(), json!([{ "dial": "api:4000" }]))], "a route holding only a node's dial is still fleet's");
+        assert!(plan_caddy(&pinned, &BTreeMap::new(), &[]).is_empty(), "a dial on an address that isn't paired is left alone");
     }
 
     fn scratch(tag: &str) -> PathBuf {
@@ -1703,14 +1545,13 @@ mod tests {
         let dir = scratch("state");
         assert!(load(&dir).nodes.is_empty());
         let mut f = Fleet::default();
-        let mut i = NodeInfo { services: ["api", "relay"].map(String::from).into(), relay: Some(RelayLoad { upload_bps: f64::INFINITY, forwarded_bps: 0.0, at: 1 }), ..Default::default() };
+        let mut i = NodeInfo { services: ["api", "chat"].map(String::from).into(), ..Default::default() };
         i.checks.insert("api".into(), healthy());
         f.nodes.insert("eve-thinkpad-t490".into(), i);
         write_state(&dir, &serde_json::to_vec_pretty(&f).unwrap()).unwrap();
         let back = load(&dir);
         assert_eq!(back.nodes["eve-thinkpad-t490"].services, f.nodes["eve-thinkpad-t490"].services);
         assert!(back.nodes["eve-thinkpad-t490"].checks["api"].healthy);
-        assert!(back.nodes["eve-thinkpad-t490"].relay.is_none(), "relay load is runtime only, so a float caddy can't write never breaks the file");
         std::fs::write(dir.join(STATE_FILE), b"{\"nodes\": {\"pc\": {\"services\": 7}}}").unwrap();
         assert!(load(&dir).nodes.is_empty());
         assert_eq!(std::fs::read(dir.join("fleet.json.bad")).unwrap(), b"{\"nodes\": {\"pc\": {\"services\": 7}}}");
@@ -1720,7 +1561,7 @@ mod tests {
     #[test]
     fn an_old_state_file_from_before_any_new_field_still_loads() {
         let dir = scratch("old");
-        std::fs::write(dir.join(STATE_FILE), r#"{"nodes":{"pc":{"services":["api"],"checks":{"api":{"healthy":true,"fails":0,"passes":9,"last_ok":5,"since":1,"build":"a"}},"off":false,"agent":{},"relay":{"upload_bps":1.0,"forwarded_bps":0.0,"at":3}}},"later":1}"#).unwrap();
+        std::fs::write(dir.join(STATE_FILE), r#"{"nodes":{"pc":{"services":["api"],"checks":{"api":{"healthy":true,"fails":0,"passes":9,"last_ok":5,"since":1,"build":"a"}},"off":false,"agent":{}}},"later":1}"#).unwrap();
         let f = load(&dir);
         assert!(f.nodes["pc"].checks["api"].healthy);
         let _ = std::fs::remove_dir_all(&dir);
@@ -1775,12 +1616,12 @@ mod tests {
         f.nodes.insert("a".into(), a);
         f.nodes.insert("b".into(), b);
         f.nodes.insert("c".into(), c);
-        let up = f.upstreams(&reg, false, None);
+        let up = f.upstreams(&reg, false);
         assert_eq!(up.get("api"), Some(&vec!["10.66.0.2:4000".to_owned()]));
         assert_eq!(up.get("chat"), None);
-        assert_eq!(f.upstreams(&reg, true, None).get("chat"), Some(&vec!["10.66.0.2:4100".to_owned()]));
+        assert_eq!(f.upstreams(&reg, true).get("chat"), Some(&vec!["10.66.0.2:4100".to_owned()]));
         f.nodes.get_mut("a").unwrap().off = true;
-        assert!(f.upstreams(&reg, true, None).is_empty());
+        assert!(f.upstreams(&reg, true).is_empty());
         assert_eq!(f.state("a"), NodeState::OfflineExpected);
     }
 
@@ -1789,8 +1630,8 @@ mod tests {
         let servers = json!({ "srv0": { "routes": [
             { "handle": [ { "handler": "subroute", "routes": [
                 { "handle": [ { "handler": "reverse_proxy", "upstreams": [ { "dial": "api:4000" } ] } ] },
-                { "handle": [ { "handler": "reverse_proxy", "upstreams": [ { "dial": "video:7880" } ] } ] },
-                { "handle": [ { "handler": "reverse_proxy", "upstreams": [ { "dial": "home:4100" }, { "dial": "10.66.0.9:4102" } ] } ] }
+                { "handle": [ { "handler": "reverse_proxy", "upstreams": [ { "dial": "voice:7881" } ] } ] },
+                { "handle": [ { "handler": "reverse_proxy", "upstreams": [ { "dial": "events:4100" }, { "dial": "10.66.0.9:4101" } ] } ] }
             ] } ] }
         ] } });
         let mut want = BTreeMap::new();
@@ -1805,7 +1646,7 @@ mod tests {
             "/srv0/routes/0/handle/0/routes/2/handle/0/upstreams",
         ]);
         assert_eq!(plan[0].1, json!([{ "dial": "10.66.0.2:4000" }, { "dial": "api:4000" }]));
-        assert_eq!(plan[4].1, json!([{ "dial": "home:4100" }]));
+        assert_eq!(plan[4].1, json!([{ "dial": "events:4100" }]));
         assert_eq!(plan[1].1["active"]["uri"], "/api/health");
         assert_eq!(plan[2].1["selection_policy"]["policy"], "least_conn");
         assert_eq!(plan[3].1, json!({ "protocol": "http", "dial_timeout": 1_000_000_000u64 }));
@@ -1823,7 +1664,7 @@ mod tests {
             i.checks.insert("api".into(), healthy());
             f.nodes.insert(n.into(), i);
         }
-        let order = |f: &Fleet| f.upstreams(&reg, false, None).get("api").cloned().unwrap_or_default();
+        let order = |f: &Fleet| f.upstreams(&reg, false).get("api").cloned().unwrap_or_default();
         assert_eq!(order(&f), ["10.66.0.3:4000"], "only the best tier is pushed");
         f.nodes.get_mut("beefy").unwrap().checks.insert("api".into(), Check::default());
         assert_eq!(order(&f), ["10.66.0.2:4000"], "the next tier when the best has no healthy instance");
@@ -1844,17 +1685,15 @@ mod tests {
         assert!(reg.iter().all(|n| n.priority > HUB_PRIORITY));
         let mut f = Fleet::default();
         for n in &reg {
-            let mut i = NodeInfo { services: ["api", "home"].map(String::from).into(), ..Default::default() };
+            let mut i = NodeInfo { services: ["api"].map(String::from).into(), ..Default::default() };
             i.checks.insert("api".into(), healthy());
-            i.checks.insert("home".into(), healthy());
             f.nodes.insert(n.name.clone(), i);
         }
-        let up = f.upstreams(&reg, false, None);
+        let up = f.upstreams(&reg, false);
         assert_eq!(up.get("api"), None, "a healthy new node must not get traffic ahead of the hub");
-        assert_eq!(up.get("home"), None);
         let mut promoted = reg.clone();
         promoted[0].priority = AHEAD;
-        assert_eq!(f.upstreams(&promoted, false, None)["api"], ["10.66.0.3:4000"]);
+        assert_eq!(f.upstreams(&promoted, false)["api"], ["10.66.0.3:4000"]);
     }
 
     #[test]
@@ -1865,20 +1704,16 @@ mod tests {
         assert_eq!(port_of("chat", 2), Some(4022));
         assert_eq!(port_of("events", 1), Some(4101));
         assert_eq!(port_of("events", 8), Some(4038));
-        assert_eq!(port_of("home", 1), Some(4102));
-        assert_eq!(port_of("home", 3), Some(4043));
         assert_eq!(port_of("api", 0), None);
         assert_eq!(port_of("api", 9), None);
-        assert_eq!(port_of("relay", 1), Some(8889));
-        assert_eq!(port_of("relay", 2), None, "one relay per machine");
         assert_eq!(port_of("agent", 2), None);
-        let mut all: Vec<u16> = ["api", "chat", "events", "home"].iter().flat_map(|s| (2..=MAX_REPLICAS).map(move |i| port_of(s, i).unwrap())).collect();
-        assert!(all.iter().all(|p| (4012..=4048).contains(p)));
+        let mut all: Vec<u16> = ["api", "chat", "events"].iter().flat_map(|s| (2..=MAX_REPLICAS).map(move |i| port_of(s, i).unwrap())).collect();
+        assert!(all.iter().all(|p| (4012..=4038).contains(p)));
         let n = all.len();
         all.sort();
         all.dedup();
         assert_eq!(all.len(), n, "no two instances share a port");
-        for taken in [4000, 4100, 4101, 4102, 4300, 4301, 8889, 9300] {
+        for taken in [4000, 4100, 4101, 4300, 4301, 9300] {
             assert!(!all.contains(&taken), "{taken}");
         }
         assert_eq!((check_key("api", 1), check_key("api", 3)), ("api".to_owned(), "api-3".to_owned()));
@@ -1888,21 +1723,19 @@ mod tests {
         let hosts: BTreeMap<String, String> = [("api".to_owned(), "127.0.0.5".to_owned())].into();
         assert_eq!(hub_probe_url(&api, 1, &hosts), "http://127.0.0.5:4000/api/health");
         assert_eq!(hub_probe_url(&api, 2, &hosts), "http://api-2:4000/api/health");
-        assert_eq!(hub_probe_url(&svc("relay").unwrap(), 1, &BTreeMap::new()), "http://relay:9300/health");
-        assert_eq!(hub_probe_url(&svc("home").unwrap(), 1, &BTreeMap::new()), "http://home:4100/health");
+        assert_eq!(hub_probe_url(&svc("events").unwrap(), 1, &BTreeMap::new()), "http://events:4100/health");
     }
 
     #[test]
     fn a_count_is_one_to_eight_for_a_service_the_node_registers() {
-        let svcs: BTreeSet<String> = ["api", "chat", "relay", "agent"].map(String::from).into();
+        let svcs: BTreeSet<String> = ["api", "chat", "agent"].map(String::from).into();
         let ask = |pairs: &[(&str, u64)]| -> BTreeMap<String, u64> { pairs.iter().map(|(k, v)| (k.to_string(), *v)).collect() };
         let ok = replicas_allowed(&svcs, Some(&ask(&[("api", 3), ("chat", 2)]))).unwrap();
         assert_eq!(ok, [("api".to_owned(), 3), ("chat".to_owned(), 2)].into());
         assert!(replicas_allowed(&svcs, Some(&ask(&[("api", 0)]))).is_err());
         assert!(replicas_allowed(&svcs, Some(&ask(&[("api", 9)]))).is_err());
-        assert!(replicas_allowed(&svcs, Some(&ask(&[("relay", 2)]))).is_err(), "one relay per machine");
-        assert!(replicas_allowed(&svcs, Some(&ask(&[("agent", 2)]))).is_err());
-        assert!(replicas_allowed(&svcs, Some(&ask(&[("home", 2)]))).is_err(), "home isn't in this registration");
+        assert!(replicas_allowed(&svcs, Some(&ask(&[("agent", 2)]))).is_err(), "one agent per machine");
+        assert!(replicas_allowed(&svcs, Some(&ask(&[("events", 2)]))).is_err(), "events isn't in this registration");
         let old = replicas_allowed(&svcs, None).unwrap();
         assert_eq!(old, [("api".to_owned(), 1), ("chat".to_owned(), 1)].into(), "an old registration with no replicas means 1 of each");
         let guest = node("guest", "10.66.0.9", false);
@@ -1927,28 +1760,27 @@ mod tests {
         let mut reg = vec![node("thinkpad", "10.66.0.3", true), node("mini", "10.66.0.4", true), node("spare", "10.66.0.5", true)];
         reg[2].priority = 200;
         let mut f = Fleet::default();
-        f.nodes.insert("thinkpad".into(), with_instances(&["api", "home"], &[("api", 3)], &["api", "api-2", "api-3", "home"]));
+        f.nodes.insert("thinkpad".into(), with_instances(&["api"], &[("api", 3)], &["api", "api-2", "api-3"]));
         f.nodes.insert("mini".into(), with_instances(&["api"], &[], &["api"]));
         f.nodes.insert("spare".into(), with_instances(&["api"], &[("api", 2)], &["api", "api-2"]));
-        let up = f.upstreams(&reg, false, None);
+        let up = f.upstreams(&reg, false);
         assert_eq!(up["api"], ["10.66.0.3:4000", "10.66.0.3:4012", "10.66.0.3:4013", "10.66.0.4:4000"], "two machines at one priority share one tier");
-        assert_eq!(up["home"], ["10.66.0.3:4102"]);
         f.nodes.get_mut("thinkpad").unwrap().checks.insert("api-2".into(), Check::default());
-        assert_eq!(f.upstreams(&reg, false, None)["api"], ["10.66.0.3:4000", "10.66.0.3:4013", "10.66.0.4:4000"], "one down leaves the others");
+        assert_eq!(f.upstreams(&reg, false)["api"], ["10.66.0.3:4000", "10.66.0.3:4013", "10.66.0.4:4000"], "one down leaves the others");
         f.nodes.get_mut("thinkpad").unwrap().checks.insert("api-9".into(), healthy());
-        assert_eq!(f.upstreams(&reg, false, None)["api"].len(), 3, "a check past the registered count is never routed");
+        assert_eq!(f.upstreams(&reg, false)["api"].len(), 3, "a check past the registered count is never routed");
         for k in ["api", "api-3"] {
             f.nodes.get_mut("thinkpad").unwrap().checks.insert(k.into(), Check::default());
         }
         f.nodes.get_mut("mini").unwrap().checks.insert("api".into(), Check::default());
-        assert_eq!(f.upstreams(&reg, false, None).get("api"), None, "the whole node tier down: the hub's tier, caddy's own config");
+        assert_eq!(f.upstreams(&reg, false).get("api"), None, "the whole node tier down: the hub's tier, caddy's own config");
         f.hub_replicas.insert("api".into(), 3);
         f.hub.insert("api-2".into(), healthy());
         f.hub.insert("api-3".into(), Check::default());
-        assert_eq!(f.upstreams(&reg, false, None)["api"], [HUB_UPSTREAM, "api-2:4000"], "the hub's own healthy instances");
+        assert_eq!(f.upstreams(&reg, false)["api"], [HUB_UPSTREAM, "api-2:4000"], "the hub's own healthy instances");
         f.hub.insert("api".into(), Check::default());
         f.hub.insert("api-2".into(), Check::default());
-        assert_eq!(f.upstreams(&reg, false, None)["api"], ["10.66.0.5:4000", "10.66.0.5:4012"], "the hub's tier down: the backup node's");
+        assert_eq!(f.upstreams(&reg, false)["api"], ["10.66.0.5:4000", "10.66.0.5:4012"], "the hub's tier down: the backup node's");
     }
 
     #[test]
@@ -1956,11 +1788,11 @@ mod tests {
         let reg = vec![node("thinkpad", "10.66.0.3", true)];
         let mut f = Fleet::default();
         f.nodes.insert("thinkpad".into(), with_instances(&["chat"], &[("chat", 2)], &["chat", "chat-2"]));
-        assert_eq!(f.upstreams(&reg, false, None).get("chat"), None, "FLEET_SCALE_REALTIME off: no node gets chat");
+        assert_eq!(f.upstreams(&reg, false).get("chat"), None, "FLEET_SCALE_REALTIME off: no node gets chat");
         f.hub_replicas.insert("chat".into(), 2);
         f.hub.insert("chat-2".into(), healthy());
-        assert_eq!(f.upstreams(&reg, false, None)["chat"], [HUB_UPSTREAM, "chat-2:4100"], "the hub's own count is CHAT_REPLICAS, so a roll can surge it");
-        assert_eq!(f.upstreams(&reg, true, None)["chat"], ["10.66.0.3:4100", "10.66.0.3:4022"]);
+        assert_eq!(f.upstreams(&reg, false)["chat"], [HUB_UPSTREAM, "chat-2:4100"], "the hub's own count is CHAT_REPLICAS, so a roll can surge it");
+        assert_eq!(f.upstreams(&reg, true)["chat"], ["10.66.0.3:4100", "10.66.0.3:4022"]);
     }
 
     #[test]
@@ -1973,17 +1805,17 @@ mod tests {
         assert!(f.may_drain(&reg, false, HUB_MACHINE, "api", 1).is_err(), "the surge instance counts only once fleet saw it healthy");
         f.hub.insert("api-2".into(), healthy());
         assert_eq!(f.may_drain(&reg, false, HUB_MACHINE, "api", 1), Ok(true));
-        assert_eq!(f.upstreams(&reg, false, None)["api"], [HUB_UPSTREAM, "api-2:4000"]);
+        assert_eq!(f.upstreams(&reg, false)["api"], [HUB_UPSTREAM, "api-2:4000"]);
         lease(&mut f, HUB_MACHINE, "api", 2, 1000);
         f.set_hub_replicas("api", 1);
         assert!(!f.hub.contains_key("api-2") && f.drains.is_empty(), "the removed instance's check and drain go with it");
-        assert_eq!(f.upstreams(&reg, false, None).get("api"), None);
+        assert_eq!(f.upstreams(&reg, false).get("api"), None);
     }
 
     fn rolling_fleet() -> (Vec<Node>, Fleet) {
         let reg = vec![node("thinkpad", "10.66.0.3", true)];
         let mut f = Fleet::default();
-        f.nodes.insert("thinkpad".into(), with_instances(&["api", "home"], &[("api", 3)], &["api", "api-2", "api-3", "home"]));
+        f.nodes.insert("thinkpad".into(), with_instances(&["api", "events"], &[("api", 3)], &["api", "api-2", "api-3", "events"]));
         (reg, f)
     }
 
@@ -1996,15 +1828,15 @@ mod tests {
         let (reg, mut f) = rolling_fleet();
         assert_eq!(f.may_drain(&reg, false, "thinkpad", "api", 2), Ok(true));
         lease(&mut f, "thinkpad", "api", 2, 1000);
-        assert_eq!(f.upstreams(&reg, false, None)["api"], ["10.66.0.3:4000", "10.66.0.3:4013"], "the drained one is out of caddy's list");
+        assert_eq!(f.upstreams(&reg, false)["api"], ["10.66.0.3:4000", "10.66.0.3:4013"], "the drained one is out of caddy's list");
         assert_eq!(f.may_drain(&reg, false, "thinkpad", "api", 2), Ok(false), "asking again for the same one is fine");
         let second = f.may_drain(&reg, false, "thinkpad", "api", 3).unwrap_err();
         assert!(second.contains("already draining"), "{second}");
         assert!(f.may_drain(&reg, false, HUB_MACHINE, "api", 1).is_err(), "one drain per service, fleet-wide, the hub too");
-        assert_eq!(f.may_drain(&reg, false, "thinkpad", "home", 1), Ok(true), "another service may drain at the same time");
+        assert_eq!(f.may_drain(&reg, false, "thinkpad", "events", 1), Ok(true), "another service may drain at the same time");
         assert!(f.may_drain(&reg, false, "thinkpad", "api", 4).unwrap_err().contains("isn't registered"));
         assert!(f.may_drain(&reg, false, "elsewhere", "api", 1).is_err());
-        assert!(f.may_drain(&reg, false, "thinkpad", "relay", 1).is_err(), "relay isn't rolled");
+        assert!(f.may_drain(&reg, false, "thinkpad", "agent", 1).is_err(), "agent isn't rolled");
     }
 
     #[test]
@@ -2025,7 +1857,7 @@ mod tests {
         f.hub.insert("api-2".into(), healthy());
         assert_eq!(f.may_drain(&reg, false, HUB_MACHINE, "api", 1), Ok(true), "with the surge instance up it may");
         lease(&mut f, HUB_MACHINE, "api", 1, 1000);
-        assert_eq!(f.upstreams(&reg, false, None)["api"], ["api-2:4000"], "the hub's first instance out, its surge in");
+        assert_eq!(f.upstreams(&reg, false)["api"], ["api-2:4000"], "the hub's first instance out, its surge in");
     }
 
     #[test]
@@ -2037,7 +1869,7 @@ mod tests {
         assert_eq!(gone.len(), 1);
         assert_eq!((gone[0].machine.as_str(), gone[0].i), ("thinkpad", 2));
         assert!(f.drains.is_empty());
-        assert_eq!(f.upstreams(&reg, false, None)["api"].len(), 3, "health decides again");
+        assert_eq!(f.upstreams(&reg, false)["api"].len(), 3, "health decides again");
     }
 
     #[test]
@@ -2058,7 +1890,7 @@ mod tests {
         write_state(&dir, &serde_json::to_vec_pretty(&f).unwrap()).unwrap();
         let back = load(&dir);
         assert!(back.draining("thinkpad", "api", 2));
-        assert_eq!(back.upstreams(&reg, false, None)["api"], ["10.66.0.3:4000", "10.66.0.3:4013"]);
+        assert_eq!(back.upstreams(&reg, false)["api"], ["10.66.0.3:4000", "10.66.0.3:4013"]);
         assert_eq!(back.rolls["thinkpad/api"].phase, "restarting");
         assert!(back.rolls["thinkpad/api"].active(950));
         assert!(!back.rolls["thinkpad/api"].active(900 + ROLL_STALE_SECS), "a roll nobody touched for 10 minutes isn't active");
@@ -2080,8 +1912,8 @@ mod tests {
     fn a_roll_request_is_checked_before_anything_moves() {
         let ok = |j: &str| roll_problem(&serde_json::from_str::<RollReq>(j).unwrap());
         assert_eq!(ok(r#"{"roll":"r-1","service":"api","i":2,"k":2,"n":3,"phase":"restarting","from":"a3f8c53","to":"9d01e22"}"#), None);
-        assert_eq!(ok(r#"{"service":"home","i":1,"phase":"done"}"#), None);
-        assert!(ok(r#"{"service":"relay","i":1,"phase":"restarting"}"#).is_some());
+        assert_eq!(ok(r#"{"service":"events","i":1,"phase":"done"}"#), None);
+        assert!(ok(r#"{"service":"agent","i":1,"phase":"restarting"}"#).is_some());
         assert!(ok(r#"{"service":"api","i":9,"phase":"restarting"}"#).is_some());
         assert!(ok(r#"{"service":"api","i":1,"phase":"exploding"}"#).is_some());
         assert!(count_problem(&serde_json::from_str::<RollReq>(r#"{"service":"api","i":1,"k":4,"n":3,"phase":"done"}"#).unwrap()).is_some());
@@ -2101,7 +1933,7 @@ mod tests {
         assert_eq!(roll_refusal(&f, "thinkpad", &req(r#"{"service":"api","i":4,"phase":"done"}"#)).map(|r| r.0), Some(StatusCode::CONFLICT));
         assert_eq!(roll_refusal(&f, "elsewhere", &req(r#"{"service":"api","i":1,"phase":"restarting"}"#)).map(|r| r.0), Some(StatusCode::CONFLICT));
         assert_eq!(roll_refusal(&f, "thinkpad", &req(r#"{"service":"api","i":9,"phase":"restarting"}"#)).map(|r| r.0), Some(StatusCode::BAD_REQUEST));
-        assert_eq!(roll_refusal(&f, "thinkpad", &req(r#"{"service":"relay","i":1,"phase":"restarting"}"#)).map(|r| r.0), Some(StatusCode::BAD_REQUEST));
+        assert_eq!(roll_refusal(&f, "thinkpad", &req(r#"{"service":"agent","i":1,"phase":"restarting"}"#)).map(|r| r.0), Some(StatusCode::BAD_REQUEST));
         assert_eq!(roll_refusal(&f, "thinkpad", &req(r#"{"service":"api","i":2,"k":3,"n":2,"phase":"restarting"}"#)).map(|r| r.0), Some(StatusCode::BAD_REQUEST));
     }
 
@@ -2115,7 +1947,7 @@ mod tests {
         assert_eq!(dial_service("events-2:4100", &ips).map(|s| s.name), Some("events"));
         assert_eq!(dial_service("10.66.0.9:4013", &ips).map(|s| s.name), None, "not a paired address");
         assert_eq!(dial_service("10.66.0.3:4301", &ips).map(|s| s.name), None, "node-ctl is never an upstream");
-        assert_eq!(dial_service("video:7880", &ips).map(|s| s.name), None);
+        assert_eq!(dial_service("voice:7881", &ips).map(|s| s.name), None);
         assert_eq!(dial_service("api-9:4000", &ips).map(|s| s.name), None);
         let servers = json!({ "srv0": { "routes": [ { "handle": [ { "handler": "reverse_proxy", "upstreams": [ { "dial": "10.66.0.3:4000" }, { "dial": "10.66.0.3:4012" }, { "dial": "10.66.0.3:4013" } ] } ] } ] } });
         let plan = plan_caddy(&servers, &BTreeMap::new(), &ips);
@@ -2148,22 +1980,22 @@ mod tests {
 
     #[test]
     fn the_hub_counts_come_from_its_env() {
-        let env: BTreeMap<&str, &str> = [("API_REPLICAS", "3"), ("CHAT_REPLICAS", "9"), ("HOME_REPLICAS", "x")].into();
+        let env: BTreeMap<&str, &str> = [("API_REPLICAS", "3"), ("CHAT_REPLICAS", "9"), ("EVENTS_REPLICAS", "x")].into();
         let get = |k: &str| env.get(k).map(|v| v.to_string());
         let r = hub_replicas(&get);
-        assert_eq!(r, [("api".to_owned(), 3), ("chat".to_owned(), 1), ("events".to_owned(), 1), ("home".to_owned(), 1)].into());
+        assert_eq!(r, [("api".to_owned(), 3), ("chat".to_owned(), 1), ("events".to_owned(), 1)].into());
         let f = Fleet { hub_replicas: r, ..Default::default() };
-        assert_eq!(f.hub_keys(), ["api", "api-2", "api-3", "chat", "events", "home", "relay"].map(String::from).into());
+        assert_eq!(f.hub_keys(), ["api", "api-2", "api-3", "chat", "events"].map(String::from).into());
         assert!(f.hub_healthy("api", 1), "the hub's first instance counts before fleet has checked it");
         assert!(!f.hub_healthy("api", 2), "an extra one only once it passed");
     }
 
     #[test]
     fn a_registration_keeps_only_the_checks_of_its_instances() {
-        let mut i = with_instances(&["api", "agent", "relay"], &[("api", 2)], &["api", "api-2", "api-3", "relay", "chat"]);
+        let mut i = with_instances(&["api", "agent", "events"], &[("api", 2)], &["api", "api-2", "api-3", "events", "chat"]);
         let keep = i.check_keys();
         i.checks.retain(|k, _| keep.contains(k));
-        assert_eq!(i.checks.keys().cloned().collect::<Vec<_>>(), ["api", "api-2", "relay"]);
+        assert_eq!(i.checks.keys().cloned().collect::<Vec<_>>(), ["api", "api-2", "events"]);
     }
 
     #[test]
@@ -2180,13 +2012,13 @@ mod tests {
     fn a_node_on_an_older_image_than_the_hub_is_flagged() {
         let mut info = NodeInfo { agent: Check { build: Some("c1223e4".into()), ..healthy() }, ..Default::default() };
         info.checks.insert("api".into(), Check { build: Some("a3f8c53".into()), ..healthy() });
-        info.checks.insert("home".into(), Check { build: Some("c1223e4".into()), ..healthy() });
+        info.checks.insert("events".into(), Check { build: Some("c1223e4".into()), ..healthy() });
         let stale = stale_builds(&info, "a3f8c53");
-        assert_eq!(stale.keys().map(String::as_str).collect::<Vec<_>>(), ["agent", "home"]);
-        assert_eq!(stale["home"], "c1223e4");
+        assert_eq!(stale.keys().map(String::as_str).collect::<Vec<_>>(), ["agent", "events"]);
+        assert_eq!(stale["events"], "c1223e4");
         assert!(stale_builds(&info, "dev").is_empty());
         info.agent.build = Some("a3f8c53".into());
-        info.checks.get_mut("home").unwrap().build = Some("a3f8c53".into());
+        info.checks.get_mut("events").unwrap().build = Some("a3f8c53".into());
         assert!(stale_builds(&info, "a3f8c53").is_empty());
     }
 
@@ -2200,7 +2032,7 @@ mod tests {
     fn every_change_goes_to_caddy_as_one_servers_object() {
         let servers = json!({ "srv0": { "routes": [
             { "handle": [ { "handler": "reverse_proxy", "stream_close_delay": 3_600_000_000_000u64, "upstreams": [ { "dial": "api:4000" } ] } ] },
-            { "handle": [ { "handler": "reverse_proxy", "upstreams": [ { "dial": "home:4100" } ] } ] }
+            { "handle": [ { "handler": "reverse_proxy", "upstreams": [ { "dial": "events:4100" } ] } ] }
         ] }, "a/b~c": { "routes": [ { "handle": [ { "handler": "reverse_proxy", "upstreams": [ { "dial": "chat:4100" } ] } ] } ] } });
         let mut want = BTreeMap::new();
         want.insert("api", vec!["10.66.0.2:4000".to_owned(), HUB_UPSTREAM.to_owned()]);
@@ -2237,19 +2069,5 @@ mod tests {
     fn caddy_plan_is_empty_when_nothing_changed() {
         let servers = json!({ "s": { "routes": [ { "handle": [ { "handler": "reverse_proxy", "upstreams": [ { "dial": "api:4000" } ] } ] } ] } });
         assert!(plan_caddy(&servers, &BTreeMap::new(), &[]).is_empty());
-    }
-
-    #[test]
-    fn relay_with_the_most_spare_upload_wins() {
-        let mut f = Fleet::default();
-        let mk = |up: f64, fwd: f64, at: i64| NodeInfo { agent: healthy(), relay: Some(RelayLoad { upload_bps: up, forwarded_bps: fwd, at }), ..Default::default() };
-        f.nodes.insert("busy".into(), mk(50e6, 45e6, 100));
-        f.nodes.insert("idle".into(), mk(20e6, 1e6, 100));
-        f.nodes.insert("stale".into(), mk(900e6, 0.0, 0));
-        f.nodes.insert("full".into(), mk(10e6, 12e6, 100));
-        assert_eq!(pick_relay(&f, 110).as_deref(), Some("idle"));
-        f.nodes.get_mut("idle").unwrap().off = true;
-        assert_eq!(pick_relay(&f, 110).as_deref(), Some("busy"));
-        assert_eq!(pick_relay(&f, 1000), None);
     }
 }
