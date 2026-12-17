@@ -54,13 +54,13 @@ Caveman. Not a joke, a constraint: a reader with no time and no jargon.
 
 | Page | Retells |
 |---|---|
-| `index.html` | the map. one animated picture of the whole thing, one line per page, the date it last looked |
+| `index.html` | the map. one line on what this is, one line per page, the date it last looked |
 | `start.html` | what this is, how to run it, how to work on it (`overview.md`) |
 | `boxes.html` | every container and what talks to what (`docker-compose.yml`, `overview.md`, `architecture-picture.md`) |
 | `chat.html` | the chats and their limits (`chat.md`, `chats.md`) |
 | `people.html` | accounts, presence, names and ids, follows, friends, dms, the inbox (`accounts.md`, `status.md`, `ids.md`, `follows.md`, `dms.md`, `notifications.md`) |
 | `groups.html` | groups as servers: badges, roles, owners, rooms (`groups.md`) |
-| `pages.html` | the screens: home, go live, watch and its tabs, the side column, the user modal (`overview.md`, `about.md`, `socials.md`) |
+| `pages.html` | the screens: home, the profile and its tabs, the side column, the user modal (`overview.md`, `about.md`, `socials.md`) |
 | `ops.html` | deploy, update, the `.env` knobs, health, errors, the look-inside tools (`overview.md`, `debugging.md`, `.env.example`) |
 | `plans.html` | what is a plan, not a build (`docs/README.md`) |
 | `new.html` | what moved lately: the range, grouped by topic, in the voice, dated |

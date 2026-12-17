@@ -120,14 +120,6 @@ cut_picture() {
 
 status() { curl -sk -o /dev/null -w '%{http_code}' --max-time 15 "$@"; }
 
-urlencode() {
-  local s="$1" out="" c i
-  for (( i = 0; i < ${#s}; i++ )); do
-    c="${s:i:1}"
-    case "$c" in [a-zA-Z0-9.~_-]) out+="$c" ;; *) out+="$(printf '%%%02X' "'$c")" ;; esac
-  done
-  printf '%s' "$out"
-}
 
 clear_login_limit() {
   docker compose exec -T redis sh -c "for p in 'rl:login:*' 'rl:route:*'; do redis-cli --scan --pattern \"\$p\" | xargs -r redis-cli del; done" >/dev/null 2>&1 || true

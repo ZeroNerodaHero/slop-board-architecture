@@ -438,7 +438,7 @@ it runs on test-machine for now. to move it to a small box that rarely changes (
    STATS_ALERT_WEBHOOK=<the webhook, if any>
    STATS_USER=<the user>
    STATS_PASSWORD='<the password>'
-   MONITOR_IMAGE=ghcr.io/<owner>/stream-api:<tag>
+   MONITOR_IMAGE=ghcr.io/<owner>/nodentity-api:<tag>
    ```
 
    `STATS_HTTPS_PORT` defaults to 443, `STATS_TLS` to `internal` (an email there gets a let's encrypt cert, for a host not behind cloudflare).
