@@ -94,7 +94,6 @@ struct Wire {
     slot: String,
     version: String,
     services: Vec<String>,
-    voice: bool,
 }
 
 enum Caller {
@@ -255,7 +254,7 @@ async fn view(State(ctl): State<Arc<Ctl>>, headers: HeaderMap) -> Result<Json<Va
         return Err((StatusCode::TOO_MANY_REQUESTS, Json(json!({ "error": "too many tries" }))));
     }
     if !can_view(&ctl, &headers) {
-        ctl.audit(&event_from(0, &Plan { op: "view", slot: String::new(), version: String::new(), services: vec![], voice: false }, "anon", &ip, "denied", Deny::Auth.message(), 0));
+        ctl.audit(&event_from(0, &Plan { op: "view", slot: String::new(), version: String::new(), services: vec![] }, "anon", &ip, "denied", Deny::Auth.message(), 0));
         return Err(refuse(Deny::Auth));
     }
     let disk = ctl.load();
@@ -296,11 +295,11 @@ async fn flags(State(ctl): State<Arc<Ctl>>, headers: HeaderMap, body: Result<Jso
     let Json(body) = body.map_err(|_| Deny::Service).map_err(refuse)?;
     let ip = crate::auth::client_ip(&headers);
     if !ctl.allow_change(&ip) {
-        ctl.audit(&event_from(0, &Plan { op: "flags", slot: "main".into(), version: String::new(), services: vec![], voice: false }, "anon", &ip, "denied", "too many tries", 0));
+        ctl.audit(&event_from(0, &Plan { op: "flags", slot: "main".into(), version: String::new(), services: vec![] }, "anon", &ip, "denied", "too many tries", 0));
         return Err((StatusCode::TOO_MANY_REQUESTS, Json(json!({ "error": "too many tries" }))));
     }
     let Some(who) = caller(&ctl, &headers) else {
-        ctl.audit(&event_from(0, &Plan { op: "flags", slot: "main".into(), version: String::new(), services: vec![], voice: false }, "anon", &ip, "denied", Deny::Auth.message(), 0));
+        ctl.audit(&event_from(0, &Plan { op: "flags", slot: "main".into(), version: String::new(), services: vec![] }, "anon", &ip, "denied", Deny::Auth.message(), 0));
         return Err(refuse(Deny::Auth));
     };
     let by = match &who { Caller::Owner(n) => n.clone(), Caller::Token => "token".into() };
@@ -308,7 +307,7 @@ async fn flags(State(ctl): State<Arc<Ctl>>, headers: HeaderMap, body: Result<Jso
     let plan = match slots::decide(Some(who_of(&who)), Ask::Flags { changes: &pairs }, &ctl.load().flags) {
         Ok(plan) => plan,
         Err(deny) => {
-            ctl.audit(&event_from(0, &Plan { op: "flags", slot: "main".into(), version: String::new(), services: vec![], voice: false }, &by, &ip, "denied", deny.message(), 0));
+            ctl.audit(&event_from(0, &Plan { op: "flags", slot: "main".into(), version: String::new(), services: vec![] }, &by, &ip, "denied", deny.message(), 0));
             return Err(refuse(deny));
         }
     };
@@ -329,18 +328,18 @@ async fn flags(State(ctl): State<Arc<Ctl>>, headers: HeaderMap, body: Result<Jso
 async fn act<B>(ctl: &Arc<Ctl>, headers: &HeaderMap, body: Result<B, Deny>, ask: impl for<'a> FnOnce(&'a B) -> Ask<'a>) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let ip = crate::auth::client_ip(headers);
     if !ctl.allow_change(&ip) {
-        ctl.audit(&event_from(0, &Plan { op: "deny", slot: String::new(), version: String::new(), services: vec![], voice: false }, "anon", &ip, "denied", "too many tries", 0));
+        ctl.audit(&event_from(0, &Plan { op: "deny", slot: String::new(), version: String::new(), services: vec![] }, "anon", &ip, "denied", "too many tries", 0));
         return Err((StatusCode::TOO_MANY_REQUESTS, Json(json!({ "error": "too many tries" }))));
     }
     let Some(who) = caller(ctl, headers) else {
-        ctl.audit(&event_from(0, &Plan { op: "deny", slot: String::new(), version: String::new(), services: vec![], voice: false }, "anon", &ip, "denied", Deny::Auth.message(), 0));
+        ctl.audit(&event_from(0, &Plan { op: "deny", slot: String::new(), version: String::new(), services: vec![] }, "anon", &ip, "denied", Deny::Auth.message(), 0));
         return Err(refuse(Deny::Auth));
     };
     let by = match &who { Caller::Owner(n) => n.clone(), Caller::Token => "token".into() };
     let body = match body {
         Ok(body) => body,
         Err(deny) => {
-            ctl.audit(&event_from(0, &Plan { op: "deny", slot: String::new(), version: String::new(), services: vec![], voice: false }, &by, &ip, "denied", deny.message(), 0));
+            ctl.audit(&event_from(0, &Plan { op: "deny", slot: String::new(), version: String::new(), services: vec![] }, &by, &ip, "denied", deny.message(), 0));
             return Err(refuse(deny));
         }
     };
@@ -348,7 +347,7 @@ async fn act<B>(ctl: &Arc<Ctl>, headers: &HeaderMap, body: Result<B, Deny>, ask:
     let plan = match slots::decide(Some(who_of(&who)), ask(&body), &flags) {
         Ok(plan) => plan,
         Err(deny) => {
-            ctl.audit(&event_from(0, &Plan { op: "deny", slot: String::new(), version: String::new(), services: vec![], voice: false }, &by, &ip, "denied", deny.message(), 0));
+            ctl.audit(&event_from(0, &Plan { op: "deny", slot: String::new(), version: String::new(), services: vec![] }, &by, &ip, "denied", deny.message(), 0));
             return Err(refuse(deny));
         }
     };
@@ -385,7 +384,7 @@ async fn call_runner(ctl: &Ctl, plan: &Plan) -> Result<(), String> {
     if ctl.runner_url.is_empty() || ctl.runner_token.len() < 32 {
         return Err("runner is not configured".into());
     }
-    let wire = Wire { op: plan.op.into(), slot: plan.slot.clone(), version: plan.version.clone(), services: plan.services.clone(), voice: plan.voice };
+    let wire = Wire { op: plan.op.into(), slot: plan.slot.clone(), version: plan.version.clone(), services: plan.services.clone() };
     let res = ctl
         .http
         .post(ctl.runner_url.trim_end_matches('/'))
@@ -449,7 +448,7 @@ async fn run_plan(State(runner): State<Arc<Runner>>, headers: HeaderMap, Json(wi
         "promote" => "promote",
         _ => return Err((StatusCode::BAD_REQUEST, Json(json!({ "error": "bad slot" })))),
     };
-    let plan = Plan { op, slot: wire.slot, version: wire.version, services: wire.services, voice: wire.voice };
+    let plan = Plan { op, slot: wire.slot, version: wire.version, services: wire.services };
     if !slots::validate_exec(&plan) {
         return Err((StatusCode::BAD_REQUEST, Json(json!({ "error": "bad version" }))));
     }
@@ -820,7 +819,7 @@ mod tests {
 
     #[test]
     fn the_runner_plan_rejects_a_shell_fragment() {
-        let plan = Plan { op: "slot", slot: "beta".into(), version: "v12$(id)".into(), services: vec!["frontend".into()], voice: false };
+        let plan = Plan { op: "slot", slot: "beta".into(), version: "v12$(id)".into(), services: vec!["frontend".into()] };
         assert!(!slots::validate_exec(&plan));
     }
 }

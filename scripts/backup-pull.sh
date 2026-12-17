@@ -11,7 +11,7 @@ die() { printf 'backup-pull: %s\n' "$*" >&2; exit 1; }
 case "${1:-}" in
   -h|--help)
     cat <<USAGE
-pull a backup of the data node (database, debug database, s3 bucket) onto this machine. docs/edge.md
+pull a backup of the data node (database, debug and blog databases, s3 bucket) onto this machine. docs/edge.md
 
   ./scripts/backup-pull.sh          one backup into $DIR/<date>, keeps $KEEP_DAYS days
   SLOP_BACKUP_HOST=thinkpad         ssh host of the data node (its user runs sudo docker without a password)

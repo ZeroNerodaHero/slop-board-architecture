@@ -1647,7 +1647,7 @@ show_result() {
   Env name:     ${ENV_NAME:-unnamed}       (ENV_NAME in .env; in every health answer and stored error)   release: ${RELEASE:-none}   build: ${BUILD:-dev}
   Accounts:     optional, https://${PUBLIC_IP}/signup     forgot one: ./scripts/deploy.sh passwd <name>
   Monitor:      $(monitor_line)
-  Stop:         ${DOCKER[*]} compose down        (add -v to also drop the database; the monitor keeps running and reports the box down)
+  Stop:         ${DOCKER[*]} compose down        (add -v to also drop every volume: database, s3, certs; the monitor keeps running and reports the box down)
   Change ip:    ./scripts/deploy.sh 1.2.3.4
   Update:       ./scripts/deploy.sh --pull               (or: ./scripts/deploy.sh api)
 EOF

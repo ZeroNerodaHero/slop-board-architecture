@@ -2,7 +2,7 @@
 
 one computer. you open its ip. one person goes live. other people watch like fucking cuck lamo
 
-this is a live-stream site for a single machine: a rust api, a rust webrtc box that copies packets, postgres, redis, a local s3, and a react front end behind caddy. accounts are optional. the long docs live in [`docs/`](docs/README.md). start with [`docs/overview.md`](docs/overview.md). the contract is [`docs/spec.md`](docs/spec.md).
+this is an anonymous boards forum for a single machine: a rust api, a rust voice server for group voice and dm calls, postgres, redis, a local s3, and a react front end behind caddy. accounts are optional. the long docs live in [`docs/`](docs/README.md). start with [`docs/overview.md`](docs/overview.md). the contract is [`docs/spec.md`](docs/spec.md).
 
 ```
 git clone https://github.com/ZeroNerodaHero/slop-stream-architecture.git
@@ -55,7 +55,7 @@ open http://localhost:42069. by default this talks to the docker stack on this m
 ```
 ./scripts/test.sh                  # this machine
 ./scripts/test.sh https://1.2.3.4  # a server
-./scripts/test.sh --all            # also redeploy and dummy streams
+./scripts/test.sh --all            # also redeploy
 ```
 
 needs node and google chrome.
@@ -64,10 +64,9 @@ needs node and google chrome.
 
 ```
 ./scripts/deploy.sh --pull         # git pull, then the images for that commit
-./scripts/deploy.sh api            # only the api; streams stay up
-./scripts/deploy.sh frontend       # only the pages; streams stay up
-./scripts/deploy.sh video          # ends every stream; it warns first
-docker compose down                # stop. add -v to also drop the database
+./scripts/deploy.sh api            # only the api
+./scripts/deploy.sh frontend       # only the pages
+docker compose down                # stop. add -v to also drop every volume
 ```
 
 there is no email password reset: `./scripts/deploy.sh passwd <name>` prints a new one.
@@ -77,19 +76,19 @@ a full restart runbook (single services, a hard dev wipe, health, logs, a remote
 ## ports
 
 - 80 and 443, tcp — the site
-- 7882, udp — the video
+- 7883, udp — voice
 - 51820, udp — wireguard, only after `./scripts/pair.sh`
 
 ## layout
 
-- `api/` — http api, chat, events, home, and monitor (one binary)
+- `api/` — http api, chat, events, and monitor (one binary)
 - `voice/` — the voice sfu for group voice and dm calls
 - `frontend/` — the pages
 - `scripts/` — deploy, ship, test, seed, models, pair
 - `monitor/` — the monitor's own compose project, which watches every box; app deploys never restart it
 - `docs/` — the human docs
-- `.github/workflows/images.yml` — builds the four images on every push to `main` that touches them
+- `.github/workflows/images.yml` — builds the three images on every push to `main` that touches them
 
 ## env
 
-copy `.env.example` to `.env` only if you start compose by hand. `./scripts/deploy.sh` writes it. names only: `PUBLIC_IP`, `ADMIN_NAMES`, `OPS_TOKEN`, `DUMMY_STREAMS`, `S3_ENDPOINT`, and the rest in that file. do not commit `.env`.
+copy `.env.example` to `.env` only if you start compose by hand. `./scripts/deploy.sh` writes it. names only: `PUBLIC_IP`, `ADMIN_NAMES`, `OPS_TOKEN`, `S3_ENDPOINT`, and the rest in that file. do not commit `.env`.

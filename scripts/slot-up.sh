@@ -64,7 +64,7 @@ umask 077
 docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$src" | while IFS= read -r line; do
   name="${line%%=*}"
   case "$name" in
-    ''|*[!A-Za-z0-9_]*|SLOTS_*|ADMIN_GITHUB_*|STATS_*|CF_*|NODE_*|SLOT|SLOT_*|DATABASE_URL|REDIS_URL|PORT) continue ;;
+    ''|*[!A-Za-z0-9_]*|SLOTS_*|ADMIN_GITHUB_*|STATS_*|CF_*|NODE_*|SLOT|SLOT_*|DATABASE_URL|DEBUG_DATABASE_URL|REDIS_URL|PORT) continue ;;
   esac
   printf '%s\n' "$line" >> "$envfile"
 done
