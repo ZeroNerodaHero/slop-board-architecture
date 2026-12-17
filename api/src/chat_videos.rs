@@ -22,8 +22,16 @@ use crate::pictures::WEBP;
 use crate::{chat_images, s3};
 use crate::{ApiError, ApiResult, AppState};
 
-const MAX_BYTES: usize = 10 * 1024 * 1024;
-const MAX_MS: u64 = 30_000;
+#[derive(Clone, Copy)]
+pub(crate) struct Limits {
+    pub(crate) max_bytes: usize,
+    pub(crate) max_ms: u64,
+    pub(crate) too_big: &'static str,
+    pub(crate) too_long: &'static str,
+}
+
+const CHAT_LIMITS: Limits = Limits { max_bytes: 10 * 1024 * 1024, max_ms: 30_000, too_big: "video too big. 10 mb at most", too_long: "video too long. 30 seconds at most" };
+pub(crate) const BOARD_LIMITS: Limits = Limits { max_bytes: 25 * 1024 * 1024, max_ms: 120_000, too_big: "video too big. 25 mb at most", too_long: "video too long. 2 minutes at most" };
 const SLACK_MS: u64 = 500;
 const RATE_PER_WINDOW: i64 = 5;
 const RATE_WINDOW_SECS: i64 = 600;
@@ -31,7 +39,7 @@ static JOBS: Semaphore = Semaphore::const_new(2);
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
-        .route("/api/chat-videos", post(upload).layer(DefaultBodyLimit::max(MAX_BYTES)))
+        .route("/api/chat-videos", post(upload).layer(DefaultBodyLimit::max(CHAT_LIMITS.max_bytes)))
         .route("/api/chat-videos/{id}", get(show).delete(take_down))
 }
 
@@ -61,7 +69,7 @@ async fn upload(State(s): State<AppState>, Me(me): Me, RawQuery(query): RawQuery
     let body: Result<Bytes, BytesRejection> = Bytes::from_request(req, &s).await;
     let body = match body {
         Ok(body) => body,
-        Err(BytesRejection::FailedToBufferBody(FailedToBufferBody::LengthLimitError(_))) => return Err(too_big()),
+        Err(BytesRejection::FailedToBufferBody(FailedToBufferBody::LengthLimitError(_))) => return Err(too_big(CHAT_LIMITS)),
         Err(_) => return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad body")),
     };
     let ready = processed(&s, &me, body).await?;
@@ -120,21 +128,34 @@ async fn upload(State(s): State<AppState>, Me(me): Me, RawQuery(query): RawQuery
 }
 
 pub(crate) async fn processed(s: &AppState, me: &crate::auth::Account, body: Bytes) -> Result<Ready, ApiError> {
+    let mime = checked(&body, CHAT_LIMITS)?;
+    crate::auth::limit(s, &format!("rl:chatvid:{}", me.id), RATE_WINDOW_SECS, RATE_PER_WINDOW, "slow down").await?;
+    finish(body, mime, CHAT_LIMITS, &me.name).await
+}
+
+pub(crate) async fn process_board(body: Bytes) -> Result<Ready, ApiError> {
+    let mime = checked(&body, BOARD_LIMITS)?;
+    finish(body, mime, BOARD_LIMITS, "board").await
+}
+
+fn checked(body: &[u8], limits: Limits) -> Result<&'static str, ApiError> {
     if body.is_empty() {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "empty video"));
     }
-    if body.len() > MAX_BYTES {
-        return Err(too_big());
+    if body.len() > limits.max_bytes {
+        return Err(too_big(limits));
     }
-    let probe = probe(&body).map_err(|why| ApiError::new(StatusCode::BAD_REQUEST, why))?;
-    if probe.duration_ms.is_some_and(|ms| ms > MAX_MS + SLACK_MS) {
-        return Err(ApiError::new(StatusCode::BAD_REQUEST, TOO_LONG));
+    let probe = probe(body).map_err(|why| ApiError::new(StatusCode::BAD_REQUEST, why))?;
+    if probe.duration_ms.is_some_and(|ms| ms > limits.max_ms + SLACK_MS) {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, limits.too_long));
     }
-    crate::auth::limit(s, &format!("rl:chatvid:{}", me.id), RATE_WINDOW_SECS, RATE_PER_WINDOW, "slow down").await?;
+    Ok(probe.mime)
+}
+
+async fn finish(body: Bytes, mime: &'static str, limits: Limits, who: &str) -> Result<Ready, ApiError> {
     let ready = {
         let _job = JOBS.acquire().await.map_err(|_| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "try again"))?;
-        let mime = probe.mime;
-        match tokio::task::spawn_blocking(move || prepare(&body, mime)).await {
+        match tokio::task::spawn_blocking(move || prepare(&body, mime, limits)).await {
             Ok(ready) => ready,
             Err(e) => Err(Failed::Broken(format!("the ffmpeg thread: {e}"))),
         }
@@ -143,18 +164,18 @@ pub(crate) async fn processed(s: &AppState, me: &crate::auth::Account, body: Byt
         Ok(ready) => ready,
         Err(Failed::Refused(why)) => return Err(ApiError::new(StatusCode::BAD_REQUEST, why)),
         Err(Failed::Broken(why)) => {
-            log::warn!("{}: chat video: {why}", me.name);
+            log::warn!("{who}: video: {why}");
             return Err(ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "could not read that video"));
         }
     };
-    if ready.video.len() > MAX_BYTES {
-        return Err(too_big());
+    if ready.video.len() > limits.max_bytes {
+        return Err(too_big(limits));
     }
     Ok(ready)
 }
 
-fn too_big() -> ApiError {
-    ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "video too big. 10 mb at most")
+fn too_big(limits: Limits) -> ApiError {
+    ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, limits.too_big)
 }
 
 async fn show(State(s): State<AppState>, Me(me): Me, OriginalUri(uri): OriginalUri, Path(id): Path<String>, RawQuery(raw): RawQuery, headers: HeaderMap) -> Result<Response, ApiError> {
@@ -266,10 +287,20 @@ pub(crate) async fn remove_without_poster(s: &AppState, me: &crate::auth::Accoun
         log::warn!("{}: take down chat video {id}: {e}", me.name);
         return Err(ApiError::new(StatusCode::BAD_GATEWAY, "could not delete the video"));
     }
-    media::remember_removed(&s.db, Kind::Video, id, me.id).await?;
-    sqlx::query("DELETE FROM chat_videos WHERE id = $1").bind(id).execute(&s.db).await?;
+    let mut tx = s.db.begin().await?;
+    let file: Option<Uuid> = sqlx::query_scalar("SELECT id FROM board_post_files WHERE video_id = $1 FOR UPDATE").bind(id).fetch_optional(&mut *tx).await?;
+    if let Some(file) = file {
+        media::remember_removed(&mut *tx, Kind::File, file, Some(me.id)).await?;
+        sqlx::query("DELETE FROM board_post_files WHERE id = $1").bind(file).execute(&mut *tx).await?;
+    }
+    media::remember_removed(&mut *tx, Kind::Video, id, Some(me.id)).await?;
+    sqlx::query("DELETE FROM chat_videos WHERE id = $1").bind(id).execute(&mut *tx).await?;
+    tx.commit().await?;
     if posted == Some("stream") {
         media::purge(Kind::Video, id);
+    }
+    if let Some(file) = file {
+        media::purge(Kind::File, file);
     }
     Ok(())
 }
@@ -330,7 +361,6 @@ pub(crate) enum Failed {
     Broken(String),
 }
 
-const TOO_LONG: &str = "video too long. 30 seconds at most";
 const UNKNOWN_LENGTH: &str = "could not tell how long that video is";
 const UNREADABLE: &str = "could not read that video";
 
@@ -373,7 +403,7 @@ impl Drop for Scratch {
     }
 }
 
-fn prepare(body: &[u8], mime: &'static str) -> Result<Ready, Failed> {
+fn prepare(body: &[u8], mime: &'static str, limits: Limits) -> Result<Ready, Failed> {
     let (demuxer, ext) = if mime == "video/webm" { ("matroska", "webm") } else { ("mov", "mp4") };
     let scratch = Scratch::new().map_err(|e| Failed::Broken(format!("scratch dir: {e}")))?;
     let input = scratch.file(&format!("in.{ext}"));
@@ -382,7 +412,7 @@ fn prepare(body: &[u8], mime: &'static str) -> Result<Ready, Failed> {
     let streams = probe_streams(&scratch, &input, demuxer)?;
     check_codecs(mime, &streams.codecs)?;
     let packets_ms = packets_end_ms(&scratch, &input, demuxer)?;
-    let duration_ms = length_of(streams.duration_ms, packets_ms)?;
+    let duration_ms = length_of(streams.duration_ms, packets_ms, limits)?;
 
     let copy = scratch.file(&format!("copy.{ext}"));
     let (kept, kept_mime, kept_demuxer, encoded) = match remux(&input, demuxer, &copy, mime) {
@@ -402,7 +432,7 @@ fn prepare(body: &[u8], mime: &'static str) -> Result<Ready, Failed> {
     if video.is_empty() {
         return Err(Failed::Broken("ffmpeg wrote nothing".to_owned()));
     }
-    Ok(Ready { mime: kept_mime, video, poster, frames, duration_ms: duration_ms.min(MAX_MS + SLACK_MS), size, bytes_in: body.len(), encoded })
+    Ok(Ready { mime: kept_mime, video, poster, frames, duration_ms: duration_ms.min(limits.max_ms + SLACK_MS), size, bytes_in: body.len(), encoded })
 }
 
 pub(crate) fn sample_step_secs(duration_ms: u64) -> f64 {
@@ -471,13 +501,13 @@ pub(crate) async fn sample_upload(body: &[u8], mime: &str) -> Result<Vec<Vec<u8>
     }
 }
 
-fn length_of(header_ms: Option<u64>, packets_ms: Option<u64>) -> Result<u64, Failed> {
+fn length_of(header_ms: Option<u64>, packets_ms: Option<u64>, limits: Limits) -> Result<u64, Failed> {
     let ms = match (header_ms.filter(|ms| *ms > 0), packets_ms.filter(|ms| *ms > 0)) {
         (None, None) => return Err(Failed::Refused(UNKNOWN_LENGTH)),
         (a, b) => a.unwrap_or(0).max(b.unwrap_or(0)),
     };
-    if ms > MAX_MS + SLACK_MS {
-        return Err(Failed::Refused(TOO_LONG));
+    if ms > limits.max_ms + SLACK_MS {
+        return Err(Failed::Refused(limits.too_long));
     }
     Ok(ms)
 }
@@ -788,17 +818,17 @@ fn limit(cmd: &mut Command) {
 fn limit(_: &mut Command) {}
 
 #[derive(Debug, PartialEq)]
-struct Probe {
+pub(crate) struct Probe {
     mime: &'static str,
     duration_ms: Option<u64>,
 }
 
-const WRONG_TYPE: &str = "not an mp4 or webm";
+pub(crate) const WRONG_TYPE: &str = "not an mp4 or webm";
 const MP4_CODECS: &str = "an mp4 must be H.264 video with AAC sound";
 const WEBM_CODECS: &str = "a webm must be VP8 or VP9 video with Opus sound";
 const NO_VIDEO: &str = "no video in that file";
 
-fn probe(b: &[u8]) -> Result<Probe, &'static str> {
+pub(crate) fn probe(b: &[u8]) -> Result<Probe, &'static str> {
     if b.len() >= 12 && &b[4..8] == b"ftyp" {
         let brand = &b[8..12];
         if brand == b"M4A " || brand == b"M4B " || brand == b"qt  " {
@@ -1117,13 +1147,22 @@ mod tests {
 
     #[test]
     fn the_length_is_the_longer_reading_and_must_be_known() {
-        assert_eq!(length_of(Some(12_000), None), Ok(12_000));
-        assert_eq!(length_of(None, Some(9_000)), Ok(9_000));
-        assert_eq!(length_of(Some(5_000), Some(45_000)), Err(Failed::Refused(TOO_LONG)));
-        assert_eq!(length_of(Some(31_000), Some(2_000)), Err(Failed::Refused(TOO_LONG)));
-        assert_eq!(length_of(Some(30_400), None), Ok(30_400), "the container's rounding");
-        assert_eq!(length_of(None, None), Err(Failed::Refused(UNKNOWN_LENGTH)));
-        assert_eq!(length_of(Some(0), Some(0)), Err(Failed::Refused(UNKNOWN_LENGTH)));
+        assert_eq!(length_of(Some(12_000), None, CHAT_LIMITS), Ok(12_000));
+        assert_eq!(length_of(None, Some(9_000), CHAT_LIMITS), Ok(9_000));
+        assert_eq!(length_of(Some(5_000), Some(45_000), CHAT_LIMITS), Err(Failed::Refused(CHAT_LIMITS.too_long)));
+        assert_eq!(length_of(Some(31_000), Some(2_000), CHAT_LIMITS), Err(Failed::Refused(CHAT_LIMITS.too_long)));
+        assert_eq!(length_of(Some(30_400), None, CHAT_LIMITS), Ok(30_400), "the container's rounding");
+        assert_eq!(length_of(None, None, CHAT_LIMITS), Err(Failed::Refused(UNKNOWN_LENGTH)));
+        assert_eq!(length_of(Some(0), Some(0), CHAT_LIMITS), Err(Failed::Refused(UNKNOWN_LENGTH)));
+    }
+
+    #[test]
+    fn a_board_video_runs_two_minutes() {
+        assert_eq!(length_of(Some(90_000), None, BOARD_LIMITS), Ok(90_000));
+        assert_eq!(length_of(None, Some(121_000), BOARD_LIMITS), Err(Failed::Refused(BOARD_LIMITS.too_long)));
+        assert_eq!(length_of(Some(90_000), None, CHAT_LIMITS), Err(Failed::Refused(CHAT_LIMITS.too_long)));
+        assert_eq!(BOARD_LIMITS.max_bytes, 25 * 1024 * 1024);
+        assert_eq!(BOARD_LIMITS.too_big, "video too big. 25 mb at most");
     }
 
     #[test]
@@ -1205,7 +1244,7 @@ mod tests {
         }
         let scratch = Scratch::new().unwrap();
         let mp4 = clip(&scratch, 3, false);
-        let ready = prepare(&mp4, "video/mp4").expect("a 3s mp4 is fine");
+        let ready = prepare(&mp4, "video/mp4", CHAT_LIMITS).expect("a 3s mp4 is fine");
         assert_eq!(ready.mime, "video/mp4");
         assert!(!ready.encoded, "an H.264 mp4 copies");
         assert!((2_900..=3_200).contains(&ready.duration_ms), "{}", ready.duration_ms);
@@ -1227,7 +1266,7 @@ mod tests {
 
         let webm = clip(&scratch, 3, true);
         assert_eq!(probe(&webm).unwrap().duration_ms, None);
-        let ready = prepare(&webm, "video/webm").expect("a 3s recorder webm is fine");
+        let ready = prepare(&webm, "video/webm", CHAT_LIMITS).expect("a 3s recorder webm is fine");
         assert_eq!(ready.mime, "video/webm");
         assert!((2_900..=3_200).contains(&ready.duration_ms), "{}", ready.duration_ms);
         assert_eq!(ready.size, Some((64, 48)));
@@ -1240,10 +1279,10 @@ mod tests {
             return;
         }
         let scratch = Scratch::new().unwrap();
-        assert_eq!(prepare(&clip(&scratch, 32, false), "video/mp4").unwrap_err(), Failed::Refused(TOO_LONG));
+        assert_eq!(prepare(&clip(&scratch, 32, false), "video/mp4", CHAT_LIMITS).unwrap_err(), Failed::Refused(CHAT_LIMITS.too_long));
         let webm = clip(&scratch, 33, true);
         assert_eq!(probe(&webm).unwrap().duration_ms, None);
-        assert_eq!(prepare(&webm, "video/webm").unwrap_err(), Failed::Refused(TOO_LONG));
+        assert_eq!(prepare(&webm, "video/webm", CHAT_LIMITS).unwrap_err(), Failed::Refused(CHAT_LIMITS.too_long));
     }
 
     #[test]
@@ -1257,8 +1296,8 @@ mod tests {
         let mut bare = webm[..cluster].to_vec();
         bare.extend_from_slice(&[0x1F, 0x43, 0xB6, 0x75, 0x83, 0xE7, 0x81, 0x00]);
         assert_eq!(probe(&bare).map(|p| p.duration_ms), Ok(None), "the header walk is happy with it");
-        assert_eq!(prepare(&bare, "video/webm").unwrap_err(), Failed::Refused(UNKNOWN_LENGTH));
-        assert_eq!(prepare(&webm[..cluster], "video/webm").unwrap_err(), Failed::Refused(UNREADABLE));
+        assert_eq!(prepare(&bare, "video/webm", CHAT_LIMITS).unwrap_err(), Failed::Refused(UNKNOWN_LENGTH));
+        assert_eq!(prepare(&webm[..cluster], "video/webm", CHAT_LIMITS).unwrap_err(), Failed::Refused(UNREADABLE));
     }
 
     fn flash_clip(scratch: &Scratch, seconds: u32, flash_at: u32) -> PathBuf {

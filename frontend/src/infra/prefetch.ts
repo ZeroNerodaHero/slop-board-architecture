@@ -1,20 +1,14 @@
 import { type PointerEvent, useMemo } from 'react';
 
 import { meAtom } from '@/infra/atoms/auth-atoms';
-import { flagsAtom } from '@/infra/flags';
 import { holdPresence, onEvents, releasePresence } from '@/infra/events';
 import { groupTopic, type ServerFrame } from '@/infra/frames';
-import { cleanName, isValidName } from '@/infra/names';
+import { isValidName } from '@/infra/names';
 import { store } from '@/infra/store';
 
-export const PREFETCH_TTL_MS = 5000;
+const PREFETCH_TTL_MS = 5000;
 
-export type PrefetchRoute =
-  | { kind: 'home'; name: '' }
-  | { kind: 'active'; name: '' }
-  | { kind: 'watch'; name: string }
-  | { kind: 'group'; name: string }
-  | { kind: 'board'; name: string };
+export type PrefetchRoute = { kind: 'home'; name: '' } | { kind: 'group'; name: string };
 
 export function prefetchRouteOf(path: string): PrefetchRoute | null {
   const parts = (path.split(/[?#]/)[0] ?? '').split('/').filter(Boolean);
@@ -24,16 +18,10 @@ export function prefetchRouteOf(path: string): PrefetchRoute | null {
   } catch {
     return null;
   }
-  const [page, name, channel, ...rest] = decoded;
+  const [page, name, , ...rest] = decoded;
   if (page === undefined) return { kind: 'home', name: '' };
-  if (page === 'active' && name === undefined) return { kind: 'active', name: '' };
   if (name === undefined || rest.length > 0) return null;
-  if (page === 'watch' && channel === undefined) {
-    const clean = cleanName(name);
-    return isValidName(clean) ? { kind: 'watch', name: clean } : null;
-  }
   if (page === 'groups') return isValidName(name) && name !== 'bot' ? { kind: 'group', name } : null;
-  if (page === 'board' && rest.length === 0 && name) return { kind: 'board', name: name.toLowerCase() };
   return null;
 }
 
@@ -65,24 +53,11 @@ export function prefetchRoute(path: string): void {
 
 export const loadServerPage = () => import('@/app/explore/ServerRoom');
 export const loadHomePage = () => import('@/app/home/HomePage');
-export const loadBoardsHome = () => import('@/app/board/BoardsHome');
-export const loadBoardPage = () => import('@/app/board/BoardPage');
-export const loadActivePage = () => import('@/app/home/ActivePage');
-export const loadWatchPage = () => import('@/app/watch/WatchPage');
 
-const pageLoaders: Record<PrefetchRoute['kind'], () => Promise<unknown>> = {
-  home: () => (store.get(flagsAtom).boards_enabled ? loadBoardsHome() : loadHomePage()),
-  active: loadActivePage,
-  watch: loadWatchPage,
-  group: loadServerPage,
-  board: loadBoardPage
-};
+const pageLoaders: Record<PrefetchRoute['kind'], () => Promise<unknown>> = { home: loadHomePage, group: loadServerPage };
 const prefetcherLoaders: Record<PrefetchRoute['kind'], () => Promise<unknown>> = {
   home: () => import('@/infra/atoms/home-atoms'),
-  active: () => import('@/infra/atoms/home-atoms'),
-  watch: () => import('@/infra/atoms/watch-atoms'),
-  group: () => import('@/infra/atoms/room-atoms'),
-  board: () => import('@/app/board/BoardPage')
+  group: () => import('@/infra/atoms/room-atoms')
 };
 
 export function loadFirstPage(): Promise<unknown> | null {
@@ -151,9 +126,8 @@ export function takePrefetched<T>(key: string): { answer: Promise<T>; frames: Se
 }
 
 function concerns(topic: string, frame: ServerFrame): boolean {
-  if (topic === '*') return frame.type === 'live' || frame.type === 'ended' || frame.type === 'viewers';
   if (frame.type === 'group') return groupTopic(frame.group) === topic;
-  return (frame.type === 'live' || frame.type === 'ended' || frame.type === 'renamed') && frame.name === topic;
+  return frame.type === 'renamed' && frame.name === topic;
 }
 
 onEvents((event) => {

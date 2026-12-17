@@ -5,9 +5,12 @@ import { Accounts } from './Accounts';
 import { Blog } from './Blog';
 import { ApiError, type Editing, getMe, GITHUB_START, gitHubLogOut, logIn, logOut, type Me } from './api';
 import { AuditPanel } from './Audit';
+import { BoardPosts } from './BoardPosts';
+import { Boards } from './Boards';
+import { BoardThreads } from './BoardThreads';
 import { ChangePassword } from './ChangePassword';
 import { GroupPage } from './GroupPage';
-import { go, isAuditPath, useRoute } from './nav';
+import { boardPath, go, isAuditPath, useRoute } from './nav';
 import { Overview } from './Overview';
 import { type Kind, Search } from './Search';
 import { Shell, type Tab } from './Shell';
@@ -105,9 +108,21 @@ export function App() {
           ? route.list
           : route.kind === 'blog'
             ? 'blog'
-            : route.kind === 'accounts' && manager
-              ? 'accounts'
-              : 'overview';
+            : route.kind === 'boards' || route.kind === 'board' || route.kind === 'thread'
+              ? 'boards'
+              : route.kind === 'accounts' && manager
+                ? 'accounts'
+                : 'overview';
+  const back =
+    route.kind === 'user'
+      ? { label: 'back to search', path: '/users' }
+      : route.kind === 'group'
+        ? { label: 'back to search', path: '/groups' }
+        : route.kind === 'board'
+          ? { label: 'back to boards', path: '/boards' }
+          : route.kind === 'thread'
+            ? { label: 'back to threads', path: boardPath(route.slug) }
+            : undefined;
   const shownKind: Kind = route.kind === 'search' ? route.list : kind;
   const pick = (t: Tab) => {
     if (t === 'users' || t === 'groups') setKind(t);
@@ -125,7 +140,7 @@ export function App() {
       onTab={pick}
       onOut={out}
       onGitHubOut={gitHubOut}
-      onBack={route.kind === 'user' ? () => go('/users') : route.kind === 'group' ? () => go('/groups') : undefined}
+      back={back}
       onAudit={() => setAuditOpen((v) => !v)}
       auditOpen={auditOpen}
     >
@@ -135,6 +150,9 @@ export function App() {
       {route.kind === 'group' && <GroupPage key={route.name} slug={route.name} onRefused={refresh} />}
       {route.kind === 'accounts' && manager && <Accounts onRefused={refresh} />}
       {route.kind === 'blog' && canEdit && <Blog onRefused={refresh} />}
+      {route.kind === 'boards' && canEdit && <Boards onRefused={refresh} />}
+      {route.kind === 'board' && canEdit && <BoardThreads key={route.slug} slug={route.slug} onRefused={refresh} />}
+      {route.kind === 'thread' && canEdit && <BoardPosts key={`${route.slug}/${route.thread}`} slug={route.slug} thread={route.thread} onRefused={refresh} />}
       <AuditPanel open={auditOpen} onClose={() => setAuditOpen(false)} onRefused={refresh} />
       <Notice id="github-denied" open={denied} text="that github account can't edit" onClose={() => setDenied(false)} />
       {account && <ChangePassword open={changing} user={account.username} onClose={() => setChanging(false)} onRefused={refresh} />}

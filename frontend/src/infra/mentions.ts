@@ -6,7 +6,6 @@ export const MENTION_CACHE = 20;
 export interface MentionLine {
   from: string;
   verified: boolean;
-  streamer?: boolean;
   avatar: number | null;
   oauth_verified?: boolean;
   groups?: readonly { name: string }[];
@@ -31,7 +30,7 @@ export function localMentions(
     if (lead && key === lead.name.toLowerCase() && lead.avatar === null && line.avatar !== null) {
       lead = { name: lead.name, verified: lead.verified || line.verified, oauth_verified: line.oauth_verified, avatar: line.avatar };
     }
-    if (seen.has(key) || !(line.verified || line.streamer) || (hide !== undefined && line.groups?.some((g) => g.name === hide))) continue;
+    if (seen.has(key) || !line.verified || (hide !== undefined && line.groups?.some((g) => g.name === hide))) continue;
     seen.add(key);
     if (starts(line.from, query)) out.push({ name: line.from, verified: line.verified, oauth_verified: line.oauth_verified, avatar: line.avatar });
   }

@@ -256,7 +256,7 @@ pub(crate) async fn remove(s: &AppState, me: &crate::auth::Account, id: Uuid, mi
         log::warn!("{}: take down chat picture {id}: {e}", me.name);
         return Err(ApiError::new(StatusCode::BAD_GATEWAY, "could not delete the picture"));
     }
-    media::remember_removed(&s.db, Kind::Image, id, me.id).await?;
+    media::remember_removed(&s.db, Kind::Image, id, Some(me.id)).await?;
     sqlx::query("DELETE FROM chat_images WHERE id = $1").bind(id).execute(&s.db).await?;
     if posted.as_deref() == Some("stream") {
         media::purge(Kind::Image, id);

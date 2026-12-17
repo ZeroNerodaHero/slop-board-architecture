@@ -245,7 +245,7 @@ pub(crate) async fn remove(s: &AppState, me: &crate::auth::Account, id: Uuid, mi
         log::warn!("{}: take down chat audio {id}: {e}", me.name);
         return Err(ApiError::new(StatusCode::BAD_GATEWAY, "could not delete the voice message"));
     }
-    media::remember_removed(&s.db, Kind::Audio, id, me.id).await?;
+    media::remember_removed(&s.db, Kind::Audio, id, Some(me.id)).await?;
     sqlx::query("DELETE FROM chat_audio WHERE id = $1").bind(id).execute(&s.db).await?;
     if posted == Some("stream") {
         media::purge(Kind::Audio, id);

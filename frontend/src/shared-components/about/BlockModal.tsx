@@ -2,7 +2,7 @@ import { RiCloseLine } from '@remixicon/react';
 import { type KeyboardEvent, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
-import { type AboutBlock, kindWord, todayIndex, WANTS } from '@/infra/about-blocks';
+import { type AboutBlock, kindWord, WANTS } from '@/infra/about-blocks';
 import { type UploadState } from '@/infra/upload';
 import { useStackedWindow } from '@/shared-components/useStackedWindow';
 import { cn } from '@/utils/cn';
@@ -70,8 +70,6 @@ export function BlockModal({
   const shade = useRef<HTMLDivElement>(null);
   const played = useRef(false);
   const [fit, setFit] = useState<Fit | null>(null);
-  const [day, setDay] = useState(todayIndex);
-  const days = b.kind === 'schedule' ? { day, onDay: setDay } : {};
   useStackedWindow(root, 'about-block');
 
   useLayoutEffect(() => {
@@ -144,7 +142,7 @@ export function BlockModal({
   };
 
   const word = kindWord(b.kind);
-  const rich = WANTS[b.kind].md === true && b.kind !== 'schedule' && b.kind !== 'text';
+  const rich = WANTS[b.kind].md === true && b.kind !== 'text';
 
   return createPortal(
     <div
@@ -198,7 +196,7 @@ export function BlockModal({
                   style={{ width: fit.w, height: fit.h, transform: `scale(${fit.k})`, transformOrigin: 'top left' }}
                   className="overflow-hidden"
                 >
-                  <BlockView b={b} name={name} meta={meta} edit ink={{ id: `about-modal-ink-${b.id}`, on: true, editable: true, bar: false, onPatch, ...days }} />
+                  <BlockView b={b} name={name} meta={meta} edit ink={{ id: `about-modal-ink-${b.id}`, on: true, editable: true, bar: false, onPatch }} />
                 </div>
               </div>
             )}

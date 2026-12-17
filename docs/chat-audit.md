@@ -41,7 +41,7 @@ The api side was checked and needed no change: a stream's room is `chat:<name>` 
 
 ## left as is
 
-- Each room is a socket of its own. With the player's chat open over another chat that is two chat sockets; one socket carrying several rooms (`join` frames) is in `transition.md`.
+- Each room is a socket of its own. With the player's chat open over another chat that is two chat sockets.
 - The corner's panel and the page's panel use the same element ids (`#chat`, `#chat-text`, …), as the spec lists them; with both on one page, the tests scope by the player (`#live-pip-player #chat`) or by `data-room`.
 
 ## picture in picture stopped the stream

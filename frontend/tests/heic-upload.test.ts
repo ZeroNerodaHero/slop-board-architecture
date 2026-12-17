@@ -123,7 +123,7 @@ test('every picture path opens files through the heic aware reader', () => {
   assert.match(src('infra/picture.ts'), /import\('\.\/heic-decode\.ts'\)/);
   assert.doesNotMatch(src('infra/picture.ts'), /from '\.\/heic-decode/);
   assert.match(src('shared-components/about/AboutEditor.tsx'), /fitPicture\(file, ABOUT_PICTURE_MAX\)/);
-  for (const file of ['app/explore/EmotesSection.tsx', 'shared-components/live/modules/Sources.tsx'])
+  for (const file of ['app/explore/EmotesSection.tsx'])
     assert.match(src(file), /image\/heic,image\/heif,\.heic,\.heif/, file);
 });
 

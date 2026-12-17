@@ -229,7 +229,7 @@ function Tab({ dm, selected, reachable, side, onKey }: TabProps) {
         {...prefetch}
         onClick={() => {
           if (selected) {
-            profile.show(dm, dm.presence === 'streaming');
+            profile.show(dm);
             return;
           }
           selectDm(dm.name);
@@ -1335,7 +1335,6 @@ export function FriendChat() {
                 <ProfileLink
                   id="friend-chat-profile"
                   person={dm}
-                  live={dm.presence === 'streaming'}
                   className={cn(
                     'min-w-0 rounded-control border border-transparent outline-none hover:border-primaryStroke focus-visible:border-primaryBlue',
                     mobile ? 'flex items-center gap-2.5 py-1 pr-1' : '-mx-2 -my-0.5 inline-flex max-w-[calc(100%+1rem)] items-center px-2 py-0.5'

@@ -1,123 +1,214 @@
-import { useQuery } from '@tanstack/react-query';
-import { useAtomValue } from 'jotai';
-import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
+import { type ReactNode, useLayoutEffect, useRef, useState } from 'react'
+import { Link, Navigate, useMatch, useParams } from 'react-router-dom'
 
-import { archivePath, boardPath, PostImage, threadPath } from '@/app/board/bits';
-import { ApiError, api, messageOf, type BoardThreadCard } from '@/infra/api';
-import { homeNowAtom } from '@/infra/atoms/home-atoms';
-import { flagsAtom } from '@/infra/flags';
-import { onPrefetch, prefetch } from '@/infra/prefetch';
-import { Button } from '@/shared-components/Button';
-import { PageFrame } from '@/shared-components/PageFrame';
-import { Bone } from '@/shared-components/Skeleton';
-import { useTabTitle } from '@/infra/use-tab-title';
-import { ago } from '@/utils/since';
+import { boardSnapClass, BoardHead, BoardTitle, CatalogGrid, threadMatches, useBoardQuery } from '@/app/board/catalog'
+import { useNow } from '@/app/board/clock'
+import { NewThreadDialog } from '@/app/board/compose'
+import { boardKind } from '@/app/board/files'
+import { readPostImage } from '@/app/board/image'
+import { HideWordsButton, kept, useFilters } from '@/app/board/prefs'
+import { useBoardVersion } from '@/app/board/store'
+import { ThreadRow } from '@/app/board/thread-row'
+import { getThreads } from '@/contracts/get-threads'
+import { BOARDS } from '@/contracts/model'
+import { useIsMobile } from '@/infra/mobile'
+import { Button } from '@/shared-components/Button'
+import { useFileDrop } from '@/shared-components/FileDrop'
+import { PageFrame } from '@/shared-components/PageFrame'
+import { Segmented } from '@/shared-components/Segmented'
+import { cn } from '@/utils/cn'
 
-onPrefetch('board', (slug) => {
-  prefetch(`board:${slug}`, null, 'drop', () => api.board(slug));
-});
+const VIEW_KEY = 'boards:view'
+type BoardView = 'catalog' | 'list'
 
-function ThreadCard({ board, thread }: { board: string; thread: BoardThreadCard }) {
-  const now = useAtomValue(homeNowAtom);
-  return (
-    <article className="rounded-card border border-primaryStroke bg-backgroundSecondary p-4">
-      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-        <Link
-          to={threadPath(board, thread.slug)}
-          className="min-w-0 text-base font-semibold text-textPrimary outline-none hover:text-primaryBlue focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue"
-        >
-          {thread.subject}
-        </Link>
-        <span className="text-xs text-textTertiary">
-          {thread.replies} replies · {thread.images} images · {ago(thread.bumpedAt, now)}
-        </span>
-        {thread.closed && <span className="text-xs font-semibold text-textSecondary">comments closed</span>}
-        {thread.sunk && !thread.closed && <span className="text-xs font-semibold text-textSecondary">sunk</span>}
-      </div>
-      {thread.thumb && <PostImage id={thread.thumb.split('/').pop() ?? ''} alt="" />}
-      <p className="mt-2 whitespace-pre-wrap text-sm text-textPrimary">{thread.excerpt}</p>
-    </article>
-  );
+const VIEWS = [
+  { value: 'catalog', label: 'catalog', id: 'board-view-catalog' },
+  { value: 'list', label: 'list', id: 'board-view-list' }
+] as const
+
+function readView(): BoardView {
+  try {
+    return localStorage.getItem(VIEW_KEY) === 'list' ? 'list' : 'catalog'
+  } catch {
+    return 'catalog'
+  }
 }
 
-export function BoardPage({ archived = false }: { archived?: boolean }) {
-  const { slug = '' } = useParams<{ slug: string }>();
-  const boardsOn = useAtomValue(flagsAtom).boards_enabled;
-  const navigate = useNavigate();
-  const query = useQuery({
-    queryKey: ['board', slug, archived ? 'archive' : 'live'],
-    queryFn: () => (archived ? api.boardArchive(slug) : api.board(slug)),
-    enabled: boardsOn && slug.length > 0
-  });
-  useTabTitle(query.data ? `/${query.data.board.slug}/` : 'board');
-  if (!boardsOn) return <Navigate to="/" replace />;
-  const board = query.data?.board;
+export function BoardColumn({
+  slug,
+  archivedPage,
+  open,
+  tuck = false,
+  children
+}: {
+  slug: string
+  archivedPage: boolean
+  open: boolean
+  tuck?: boolean
+  children: ReactNode
+}) {
+  const mobile = useIsMobile()
+  const board = BOARDS.find((item) => item.slug === slug)
+  useBoardVersion()
+  const now = useNow()
+  const { filters } = useFilters()
+  const [composerOpen, setComposerOpen] = useState(false)
+  const [seedFile, setSeedFile] = useState<File | null>(null)
+  const [dropBad, setDropBad] = useState(false)
+  const [view, setView] = useState<BoardView>(readView)
+  const query = useBoardQuery(slug)
+
+  const drop = useFileDrop((files) => {
+    const first = files.find((file) => boardKind(file))
+    if (!first) return
+    if (boardKind(first) !== 'image') {
+      setDropBad(false)
+      setSeedFile(first)
+      setComposerOpen(true)
+      return
+    }
+    readPostImage(first).then(
+      (next) => {
+        URL.revokeObjectURL(next.src)
+        setDropBad(false)
+        setSeedFile(first)
+        setComposerOpen(true)
+      },
+      () => setDropBad(true)
+    )
+  })
+
+  const lists = getThreads(slug)
+  const active = lists.active.filter((card) => kept(filters, slug, `${card.subject} ${card.excerpt}`))
+  const archived = lists.archived.filter((card) => kept(filters, slug, card.subject))
+  const shown = (archivedPage ? archived : active).filter((card) => threadMatches(query, card))
+  const postCount = shown.reduce((sum, card) => sum + card.replies + 1, 0)
+  const scroller = useRef<HTMLDivElement>(null)
+  const toolbar = useRef<HTMLDivElement>(null)
+  const inner = useRef<HTMLDivElement>(null)
+  const parked = useRef<Record<string, number>>({})
+  const placed = useRef<string | null>(null)
+  const prev = useRef({ slug, open })
+  useLayoutEffect(() => {
+    if (open) {
+      prev.current = { slug, open: true }
+      return
+    }
+    const box = scroller.current
+    const bar = toolbar.current
+    const body = inner.current
+    if (!box || !bar || !body) return
+    const need = bar.offsetTop + box.clientHeight
+    if (body.offsetHeight < need) body.style.minHeight = `${need}px`
+    const returning = prev.current.slug === slug && prev.current.open
+    prev.current = { slug, open: false }
+    if (placed.current !== slug || returning) {
+      const saved = parked.current[slug]
+      box.scrollTop = returning && saved != null ? saved : bar.offsetTop
+      parked.current[slug] = box.scrollTop
+      placed.current = slug
+    }
+  }, [slug, open, shown.length, view])
+  if (!board) return <Navigate to="/" replace />
+  const pick = (next: BoardView) => {
+    setView(next)
+    try {
+      localStorage.setItem(VIEW_KEY, next)
+    } catch {
+      return
+    }
+  }
+  const listView = view === 'list' && !archivedPage && !open
+
   return (
-    <PageFrame title={board ? `/${board.slug}/` : 'board'} titleId="board-title" wide>
-      {query.isPending && (
-        <div className="flex flex-col gap-3">
-          {[0, 1, 2].map((i) => (
-            <Bone key={i} className="h-28 rounded-card" />
-          ))}
-        </div>
-      )}
-      {query.isError && <p className="text-sm text-textSecondary">{messageOf(query.error)}</p>}
-      {board && (
-        <div className="flex flex-col gap-4">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="min-w-0">
-              <p className="text-sm text-textSecondary">{board.description}</p>
-              <p className="mt-1 text-xs text-textTertiary">
-                {board.slots} threads · bump {board.bumpLimit} · {board.postMax} chars
-              </p>
-            </div>
-            <div className="flex gap-2">
-              {archived ? (
-                <Link to={boardPath(board.slug)} className="text-sm text-primaryBlue hover:underline">
-                  catalogue
-                </Link>
-              ) : (
-                <Link to={archivePath(board.slug)} className="text-sm text-primaryBlue hover:underline">
-                  archive
-                </Link>
-              )}
-              {!archived && (
-                <Button
-                  id="board-new"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => navigate(`${boardPath(board.slug)}/new`)}
-                >
-                  new thread
-                </Button>
-              )}
-            </div>
-          </div>
-          {(board.belong || board.dont) && (
-            <div className="grid gap-3 md:grid-cols-2">
-              {board.belong && (
-                <p className="rounded-card border border-primaryStroke p-3 text-sm text-textSecondary">
-                  <span className="font-semibold text-textPrimary">belongs </span>
-                  {board.belong}
-                </p>
-              )}
-              {board.dont && (
-                <p className="rounded-card border border-primaryStroke p-3 text-sm text-textSecondary">
-                  <span className="font-semibold text-textPrimary">doesn't </span>
-                  {board.dont}
-                </p>
-              )}
-            </div>
+    <div
+      className={cn('relative flex h-full min-h-0 min-w-0 flex-col', open ? 'shrink-0 max-lg:hidden' : 'flex-1', tuck && 'max-md:hidden')}
+      {...(!open ? drop.handlers : undefined)}
+    >
+      <div
+        ref={scroller}
+        onScroll={() => {
+          if (!open && scroller.current) parked.current[slug] = scroller.current.scrollTop
+        }}
+        className={cn('min-h-0 flex-1', open ? 'flex flex-col overflow-hidden' : 'overflow-y-auto overscroll-contain')}
+      >
+      <div ref={inner} className={cn(open && 'flex min-h-0 flex-1 flex-col')}>
+      {!open && <BoardHead board={board} threads={shown.length} posts={postCount} archived={archivedPage} />}
+      {!open && (
+        <div ref={toolbar} id="board-toolbar" className="sticky top-0 z-30 flex items-center gap-2 bg-background pb-2 max-md:gap-1">
+          {!archivedPage && <Segmented id="board-view" label="view" options={VIEWS} value={view} onChange={pick} className="shrink-0 text-sm" />}
+          <HideWordsButton />
+          {mobile && !archivedPage && (
+            <Link
+              to={`/board/${board.slug}/archive`}
+              className="inline-flex h-11 shrink-0 items-center rounded-control border border-primaryStroke bg-backgroundSecondary px-2.5 text-xs font-semibold text-textSecondary outline-none focus-visible:border-primaryBlue"
+            >
+              archive
+            </Link>
           )}
-          {query.data && query.data.threads.length === 0 && <p className="text-sm text-textSecondary">{archived ? 'archive is empty' : 'nothing yet'}</p>}
-          <div className="flex flex-col gap-3">
-            {query.data?.threads.map((thread) => (
-              <ThreadCard key={thread.slug} board={board.slug} thread={thread} />
-            ))}
-          </div>
+          <Button
+            id="board-new-thread"
+            size="sm"
+            variant="outline"
+            aria-invalid={dropBad || undefined}
+            onAnimationEnd={() => setDropBad(false)}
+            onClick={() => {
+              setDropBad(false)
+              setSeedFile(null)
+              setComposerOpen(true)
+            }}
+            className={cn('ml-auto shrink-0', drop.over && 'border-primaryBlue text-primaryBlue', dropBad && 'border-decrease motion-safe:animate-shake')}
+          >
+            {drop.over ? 'drop image' : 'new thread'}
+          </Button>
         </div>
       )}
-      {query.error instanceof ApiError && query.error.status === 404 && <p className="text-sm text-textSecondary">no such board</p>}
+      <div className={cn(open ? 'flex min-h-0 flex-1 flex-col' : '', listView && 'hidden')}>{children}</div>
+      {listView && (
+        <ul id="board-list" className="min-h-0 flex-1 overflow-y-auto">
+          {shown.map((card) => (
+            <ThreadRow
+              key={card.slug}
+              href={`/board/${slug}/${card.slug}`}
+              at={card.bumpedAt}
+              now={now}
+              subject={card.subject}
+              body={card.excerpt}
+              thumb={card.thumb ? { src: card.thumb, w: card.thumbW, h: card.thumbH } : null}
+              replies={card.replies}
+              color={`rgb(${board.accent.join(' ')})`}
+            />
+          ))}
+        </ul>
+      )}
+      </div>
+      </div>
+      {composerOpen && (
+        <NewThreadDialog
+          board={slug}
+          initialFile={seedFile}
+          onClose={() => {
+            setComposerOpen(false)
+            setSeedFile(null)
+          }}
+        />
+      )}
+    </div>
+  )
+}
+
+export function BoardPage() {
+  const { board: slug = '' } = useParams()
+  const archivedPage = !!useMatch('/board/:board/archive')
+  const board = BOARDS.find((item) => item.slug === slug)
+  if (!board) return <Navigate to="/" replace />
+  return (
+    <PageFrame wide shell boardHead title={<BoardTitle board={board} />} titleId="board-title">
+      <div data-landing="room" className={boardSnapClass()}>
+        <BoardColumn slug={slug} archivedPage={archivedPage} open={false}>
+          <CatalogGrid id="board-catalog" cards={[]} accent={board.accent} />
+        </BoardColumn>
+      </div>
     </PageFrame>
-  );
+  )
 }

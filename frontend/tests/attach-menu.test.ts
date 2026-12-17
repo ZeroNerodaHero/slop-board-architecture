@@ -137,7 +137,7 @@ test('the panel is flat: no strip above the composer, no shadow, ring, z-index o
   assert.match(menu, /useStackedWindow\(pop, 'attach', shown\)/);
   assert.match(menu, /motion-safe:animate-attach-in/);
   assert.match(views, /data-attach-state=\{state\}/);
-  assert.match(views, /<Remove label="remove image"/);
+  assert.match(views, /<Remove\s+label="remove image"/);
   assert.match(views, /<Tooltip content="remove">/);
   assert.match(views, /<SearchInput\b/);
   assert.match(views, /useEmoteSections\(group\)/);

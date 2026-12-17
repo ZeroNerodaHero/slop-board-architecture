@@ -389,7 +389,7 @@ last id across redis blips, the gateway's shape (events.rs).
 
 ## `api/src/janny.rs`
 
-Jannies: who may clean a stream's chat (docs/jannies.md).
+Jannies: who may clean a stream's chat.
 
 A site janny (added by an admin on /admin) may delete lines, ban and time out in every
 stream's chat. A stream janny (added by the streamer on their own page's mod tab) may do the
@@ -660,7 +660,7 @@ back. `card` is what a home card draws without asking anything (`verified`, `ava
 `thumbs`), carried in the fact so a thousand home pages do not each ask the api when
 someone goes live. The gateway forwards it as it is; the home service reads the ✓ off it.
 
-`pub`: How many different addresses are receiving a stream, as video counts them (docs/viewers.md),
+`pub`: How many different addresses are receiving a stream, as video counts them,
 whenever it moves: video says so at most once a second per stream. To the name's watchers
 and to every home page, through the gateway, and into the home service's table.
 

@@ -203,7 +203,4 @@ test('the chat composer has no row above or below it', () => {
   const atoms = read('infra/atoms/chat-atoms.ts');
   assert.doesNotMatch(atoms, /showNotice\('log in to react'\)|showNotice\(hold\)/);
   assert.match(atoms, /showNotice\('chat is down, try again', NOTICE_MS, \(\) => this\.sendWhenOpen\(\)\)/);
-  const mod = read('shared-components/ChatMod.tsx');
-  assert.match(mod, /room\.confirm\(`\$\{line\.from\} timed out 10m`\)/);
-  assert.match(mod, /room\.confirm\(`\$\{line\.from\} banned`\)/);
 });

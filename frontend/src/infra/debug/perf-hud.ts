@@ -20,7 +20,6 @@ export interface PressureObserverLike {
 
 export type PressureCtor = new (callback: (records: readonly { state: string }[]) => void) => PressureObserverLike;
 
-export type Unsubscribe = () => void;
 
 export interface PerfDeps {
   raf: (fn: () => void) => number;
@@ -31,7 +30,6 @@ export interface PerfDeps {
   Observer: PerfObserverCtor | null;
   memory: () => number | null;
   Pressure: PressureCtor | null;
-  stats: ((fn: (bitrate: number | null) => void) => Unsubscribe) | null;
 }
 
 export interface PerfSnapshot {
@@ -41,7 +39,6 @@ export interface PerfSnapshot {
   memoryMb: number | null;
   downKBps: number;
   totalMb: number;
-  videoKbps: number | null;
   pressure: string | null;
 }
 
@@ -74,7 +71,6 @@ export class PerfSampler {
   private intervalId: unknown = null;
   private observers: PerfObserverLike[] = [];
   private pressureObserver: PressureObserverLike | null = null;
-  private unsubscribe: Unsubscribe | null = null;
   private onTick: ((snapshot: PerfSnapshot) => void) | null = null;
   private frames = 0;
   private longTaskMs = 0;
@@ -82,7 +78,6 @@ export class PerfSampler {
   private totalBytes = 0;
   private lastTick = 0;
   private hasLongTask = false;
-  private bitrate: number | null = null;
   private pressure: string | null = null;
 
   constructor(deps: PerfDeps) {
@@ -100,7 +95,6 @@ export class PerfSampler {
     this.lastTick = this.deps.now();
     this.observe();
     this.watchPressure();
-    if (this.deps.stats) this.unsubscribe = this.deps.stats((bitrate) => (this.bitrate = bitrate));
     const frame = () => {
       this.frames++;
       this.rafId = this.deps.raf(frame);
@@ -116,12 +110,10 @@ export class PerfSampler {
     if (this.intervalId !== null) this.deps.clearInterval(this.intervalId);
     for (const o of this.observers) o.disconnect();
     this.pressureObserver?.disconnect();
-    this.unsubscribe?.();
     this.rafId = null;
     this.intervalId = null;
     this.observers = [];
     this.pressureObserver = null;
-    this.unsubscribe = null;
     this.onTick = null;
     this.frames = 0;
     this.longTaskMs = 0;
@@ -129,7 +121,6 @@ export class PerfSampler {
     this.totalBytes = 0;
     this.lastTick = 0;
     this.hasLongTask = false;
-    this.bitrate = null;
     this.pressure = null;
   }
 
@@ -144,7 +135,6 @@ export class PerfSampler {
       memoryMb: memory === null ? null : mbOf(memory),
       downKBps: kbpsOf(this.bytes, elapsed),
       totalMb: mbOf(this.totalBytes),
-      videoKbps: this.bitrate === null ? null : Math.round(this.bitrate / 1000),
       pressure: this.pressure
     };
     this.lastTick = now;
@@ -216,9 +206,9 @@ export class PerfSampler {
 
 export const HISTORY = 60;
 
-export type PerfSeries = 'fps' | 'busy' | 'lagMs' | 'memoryMb' | 'downKBps' | 'videoKbps';
+export type PerfSeries = 'fps' | 'busy' | 'lagMs' | 'memoryMb' | 'downKBps';
 
-export const PERF_SERIES: readonly PerfSeries[] = ['fps', 'busy', 'lagMs', 'memoryMb', 'downKBps', 'videoKbps'];
+export const PERF_SERIES: readonly PerfSeries[] = ['fps', 'busy', 'lagMs', 'memoryMb', 'downKBps'];
 
 export class PerfHistory {
   readonly size: number;

@@ -9,6 +9,8 @@ export interface MenuItem {
   label: string;
   onPick: () => void;
   danger?: boolean;
+  disabled?: boolean;
+  flash?: string;
   confirm?: string;
   divider?: boolean;
   icon?: ReactNode;
@@ -101,7 +103,7 @@ export function MenuButton({
     const back = e.key === 'ArrowUp' || (!!body && e.key === 'ArrowLeft');
     if (!ahead && !back) return;
     e.preventDefault();
-    const rows = Array.from(menu.current?.querySelectorAll<HTMLButtonElement>('button') ?? []);
+    const rows = Array.from(menu.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? []);
     const i = rows.indexOf(document.activeElement as HTMLButtonElement);
     rows[(i + (ahead ? 1 : -1) + rows.length) % rows.length]?.focus();
   }
@@ -168,15 +170,17 @@ export function MenuButton({
                   id={item.id}
                   data-pick={item.key}
                   data-armed={armed === item.key || undefined}
+                  disabled={item.disabled}
                   onMouseDown={(e) => e.preventDefault()}
                   className={cn(
                     'flex w-full items-center gap-2 text-left focus-visible:outline-none max-md:min-h-11',
                     boxed
                       ? 'rounded-control border border-primaryStroke bg-background px-3 py-1.5 hover:border-primaryBlue hover:bg-backgroundTertiary focus-visible:border-primaryBlue'
                       : 'rounded-control px-3 py-1 hover:bg-primaryStroke/20 focus-visible:bg-primaryStroke/20',
-                    item.danger ? 'text-decrease' : 'text-textPrimary'
+                    item.disabled ? 'cursor-default text-textTertiary hover:bg-transparent' : item.danger ? 'text-decrease' : 'text-textPrimary'
                   )}
                   onClick={() => {
+                    if (item.disabled) return
                     if (item.confirm && armed !== item.key) {
                       setArmed(item.key);
                       return;
