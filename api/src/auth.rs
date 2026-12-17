@@ -296,7 +296,6 @@ pub(crate) async fn name_free(db: &PgPool, name: &str) -> Result<bool, sqlx::Err
 }
 
 pub(crate) const NAME_HAS_ACCOUNT: &str = "that name has an account. log in as it";
-pub(crate) const NICK_HAS_ACCOUNT: &str = "that name has an account. log in as it, or pick another";
 
 pub(crate) async fn may_act_as(db: &PgPool, name: &str, me: Option<&str>) -> Result<(), ApiError> {
     if me == Some(name) || !is_claimed(db, name).await? {
@@ -770,7 +769,6 @@ pub(crate) mod tests {
     #[test]
     fn the_refusals_carry_the_word_the_pages_match_on() {
         assert!(NAME_HAS_ACCOUNT.contains("account"));
-        assert!(NICK_HAS_ACCOUNT.contains("account"));
     }
 
     fn refused(raw: &str) -> bool {

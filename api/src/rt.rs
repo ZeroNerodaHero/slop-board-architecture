@@ -958,13 +958,11 @@ impl Conn {
         if let Err(wait) = self.s.limiter.take(&sp.speaker, &r.room).await {
             return Err((chat::SLOW_DOWN, Some((wait.as_secs_f64() * 1000.0).ceil() as u64)));
         }
-        if self.vpn.check(&self.s, sp.who.user_id, &self.ip, chat::VPN_GROUP_ROUTE, Some(&r.server)).await.blocked() {
+        if self.vpn.check(&self.s, Some(sp.who.user_id), &self.ip, chat::VPN_GROUP_ROUTE, Some(&r.server)).await.blocked() {
             return Err((crate::vpn::WORDS, None));
         }
         let said = chat::accept(&self.s, &r.room, &r.server, &sp.who, &text, &images, (video.as_deref(), audio.as_deref()), reply.as_deref()).await.map_err(|why| why.parts())?;
-        if let Some(id) = sp.who.user_id {
-            crate::ip_bans::seen(&self.s.db, &self.s.redis, id, &self.ip);
-        }
+        crate::ip_bans::seen(&self.s.db, &self.s.redis, sp.who.user_id, &self.ip);
         Ok(said)
     }
 

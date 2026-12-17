@@ -18,7 +18,7 @@ use sqlx::PgPool;
 use tokio::sync::{mpsc, watch, Mutex, Notify};
 use uuid::Uuid;
 
-use crate::auth::{is_claimed, whoami, NICK_HAS_ACCOUNT};
+use crate::auth::whoami;
 use crate::presence::{self, Presence, Status, EVENTS_KEEP, EVENTS_KEY, SEEN_TTL_SECS, SEEN_WINDOW_MS};
 use crate::socket::{first_text, frame_of, locked, ping, send, send_frame, Beat, Heartbeat, IpSlots, DRAIN_LIMIT, MAX_FRAME_BYTES, READ_BLOCK_MS, SEND_TIMEOUT};
 use crate::valid_name;
@@ -180,7 +180,7 @@ impl Entry {
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 enum In {
-    Hello { nick: Option<String> },
+    Hello,
     Watch { name: String },
     Unwatch { name: String },
 }
@@ -311,8 +311,6 @@ enum Out {
         data: serde_json::Map<String, Value>,
     },
 }
-
-struct Refused(&'static str);
 
 impl Registry {
     fn lock(&self) -> std::sync::MutexGuard<'_, Sockets> {
@@ -524,7 +522,10 @@ impl Gateway {
     }
 
     pub(crate) async fn identity(&self, me: Result<Option<crate::auth::Account>, ()>) -> (Option<String>, Option<Uuid>) {
-        identify_as(self, me, None).await.unwrap_or((None, None))
+        match me {
+            Ok(Some(me)) => (Some(me.name), Some(me.id)),
+            _ => (None, None),
+        }
     }
 
     pub(crate) fn registry(&self) -> Registry {
@@ -1006,59 +1007,14 @@ impl Gateway {
     }
 }
 
-const MAX_NICK_CHARS: usize = 24;
-
-fn clean_nick(raw: &str) -> String {
-    raw.trim().chars().take(MAX_NICK_CHARS).collect()
-}
-
-fn valid_nick(nick: &str) -> bool {
-    !nick.is_empty() && nick.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
-}
-
-fn guest_name(nick: Option<&str>) -> Result<Option<String>, Refused> {
-    let Some(nick) = nick.map(clean_nick).filter(|n| !n.is_empty()) else { return Ok(None) };
-    if !valid_nick(&nick) {
-        return Err(Refused("bad nick. 1 to 24 letters, digits, _ -"));
-    }
-    Ok(Some(nick.to_lowercase()))
-}
-
-async fn identify(g: &Gateway, headers: &HeaderMap, nick: Option<&str>) -> Result<(Option<String>, Option<Uuid>), Refused> {
-    let me = whoami(&g.db, headers).await.map_err(|e| log::warn!("events: cannot read the login: {e}"));
-    identify_as(g, me, nick).await
-}
-
-async fn identify_as(g: &Gateway, me: Result<Option<crate::auth::Account>, ()>, nick: Option<&str>) -> Result<(Option<String>, Option<Uuid>), Refused> {
-    match me {
-        Ok(Some(me)) => return Ok((Some(me.name), Some(me.id))),
-        Ok(None) => {}
-        Err(()) => return Ok((None, None)),
-    }
-    let Some(name) = guest_name(nick)? else { return Ok((None, None)) };
-    match is_claimed(&g.db, &name).await {
-        Ok(false) => Ok((Some(name), None)),
-        Ok(true) => Err(Refused(NICK_HAS_ACCOUNT)),
-        Err(e) => {
-            log::warn!("events: cannot check whether {name} is claimed: {e}");
-            Ok((None, None))
-        }
-    }
-}
-
 async fn handle(g: Gateway, headers: HeaderMap, mut socket: WebSocket) {
     let Some(first) = first_text(&mut socket).await else { return };
-    let Ok(In::Hello { nick }) = serde_json::from_str::<In>(&first) else {
+    let Ok(In::Hello) = serde_json::from_str::<In>(&first) else {
         let _ = send(&mut socket, &Out::Error { error: "say hello first" }).await;
         return;
     };
-    let (name, account) = match identify(&g, &headers, nick.as_deref()).await {
-        Ok(who) => who,
-        Err(Refused(why)) => {
-            let _ = send(&mut socket, &Out::Error { error: why }).await;
-            return;
-        }
-    };
+    let me = whoami(&g.db, &headers).await.map_err(|e| log::warn!("events: cannot read the login: {e}"));
+    let (name, account) = g.identity(me).await;
 
     let id = g.next.fetch_add(1, Ordering::Relaxed);
     let sid = format!("{}:{id}", g.host);
@@ -1328,22 +1284,6 @@ mod tests {
     fn futures_poll<F: std::future::Future>(f: std::pin::Pin<&mut F>) -> std::task::Poll<F::Output> {
         let waker = std::task::Waker::noop();
         f.poll(&mut std::task::Context::from_waker(waker))
-    }
-
-    fn named(nick: Option<&str>) -> Result<Option<String>, &'static str> {
-        guest_name(nick).map_err(|Refused(why)| why)
-    }
-
-    #[test]
-    fn a_guest_nick_is_cleaned() {
-        let long = "A".repeat(30);
-        assert_eq!(named(Some(&long)), Ok(Some("a".repeat(24))));
-        let full = "AbCdEfGhIjKlMnOpQrStUv_-";
-        assert_eq!(full.chars().count(), 24);
-        assert_eq!(named(Some(full)), Ok(Some(full.to_lowercase())));
-        assert_eq!(named(Some("bad nick!")), Err("bad nick. 1 to 24 letters, digits, _ -"));
-        assert_eq!(named(Some("   ")), Ok(None));
-        assert_eq!(named(None), Ok(None));
     }
 
     #[test]

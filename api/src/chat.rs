@@ -60,7 +60,7 @@ pub(crate) struct ChatState {
 
 impl ChatState {
     pub(crate) fn is_admin(&self, who: Option<&Who>) -> bool {
-        who.and_then(|w| w.user_id).is_some_and(|id| self.is_admin_id(id))
+        who.is_some_and(|w| self.is_admin_id(w.user_id))
     }
 
     pub(crate) fn is_admin_id(&self, id: Uuid) -> bool {
@@ -770,9 +770,8 @@ pub(crate) async fn server_of(db: &PgPool, raw: &str) -> Result<String, crate::A
 
 pub(crate) struct Who {
     pub(crate) from: String,
-    pub(crate) verified: bool,
     groups: Vec<Badge>,
-    pub(crate) user_id: Option<Uuid>,
+    pub(crate) user_id: Uuid,
 }
 
 impl Who {
@@ -786,7 +785,7 @@ pub(crate) enum Unknown {
     Reader,
 }
 
-pub(crate) const READING_ONLY: &str = "reading only. pick a name to talk";
+pub(crate) const READING_ONLY: &str = "reading only. log in to talk";
 
 async fn identify(s: &ChatState, room: &str, headers: &HeaderMap) -> Result<Who, Unknown> {
     identify_as(s, room, whoami(&s.db, headers).await).await
@@ -808,13 +807,12 @@ pub(crate) async fn identify_as(s: &ChatState, room: &str, me: Result<Option<cra
             return Err(Unknown::Busy);
         }
     };
-    Ok(Who { from: me.name, verified: true, groups, user_id: Some(me.id) })
+    Ok(Who { from: me.name, groups, user_id: me.id })
 }
 
 async fn face_now(db: &PgPool, room: &str, w: &Who) -> Face {
     const BY_ID: &str = concat!("SELECT (EXTRACT(EPOCH FROM s.avatar_at))::bigint, ", crate::oauth::linked_sql!("s"), " FROM streamers s WHERE s.id = $1");
-    let Some(id) = w.user_id else { return Face::default() };
-    let query = sqlx::query_as(BY_ID).bind(id);
+    let query = sqlx::query_as(BY_ID).bind(w.user_id);
     let looked: Result<Result<Option<FaceRow>, sqlx::Error>, _> = tokio::time::timeout(Duration::from_secs(2), query.fetch_optional(db)).await;
     match looked {
         Ok(Ok(row)) => row.map(|(avatar, oauth_verified)| Face { avatar, oauth_verified }).unwrap_or_default(),
@@ -949,7 +947,7 @@ async fn handle(s: ChatState, name: String, server: String, ip: String, headers:
         Err(Unknown::Reader) => (None, true),
     };
     let channel = name.strip_prefix(server.as_str()).and_then(|rest| rest.strip_prefix('/')).unwrap_or("");
-    let user = who.as_ref().and_then(|w| w.user_id);
+    let user = who.as_ref().map(|w| w.user_id);
     match crate::groups::may_see_text(&s.db, &server, channel, user, s.is_admin(who.as_ref())).await {
         Ok(true) => {}
         Ok(false) => {
@@ -1087,7 +1085,7 @@ async fn handle(s: ChatState, name: String, server: String, ip: String, headers:
                     }
                 }
                 let Some(w) = who.as_ref() else { continue };
-                if vpn.check(&s, w.user_id, &ip, VPN_GROUP_ROUTE, Some(server.as_str())).await.blocked() {
+                if vpn.check(&s, Some(w.user_id), &ip, VPN_GROUP_ROUTE, Some(server.as_str())).await.blocked() {
                     let _ = send(&mut socket, &VPN_FRAME).await;
                     continue;
                 }
@@ -1095,9 +1093,7 @@ async fn handle(s: ChatState, name: String, server: String, ip: String, headers:
                     let _ = send(&mut socket, &why.frame()).await;
                     continue;
                 }
-                if let Some(id) = w.user_id {
-                    crate::ip_bans::seen(&s.db, &s.redis, id, &ip);
-                }
+                crate::ip_bans::seen(&s.db, &s.redis, w.user_id, &ip);
             }
         }
     }
@@ -1154,8 +1150,8 @@ pub(crate) enum Speaker {
 
 impl Speaker {
     pub(crate) fn of(who: Option<&Who>, ip: &str) -> Speaker {
-        match who.and_then(|w| w.user_id) {
-            Some(id) => Speaker::Account(id),
+        match who {
+            Some(w) => Speaker::Account(w.user_id),
             None => Speaker::Ip(ip.to_owned()),
         }
     }
@@ -1163,7 +1159,7 @@ impl Speaker {
 
 pub(crate) struct Limiter {
     inner: std::sync::Mutex<Buckets>,
-    tier: fn(&Speaker) -> Tier,
+    tier: Tier,
     kind: &'static str,
     shared: Option<Redis>,
 }
@@ -1175,11 +1171,11 @@ struct Buckets {
 
 impl Limiter {
     fn new() -> Self {
-        Limiter { inner: std::sync::Mutex::new(Buckets { by_speaker: HashMap::new(), swept: Instant::now() }), tier: |_| LOGIN_TIER, kind: "say", shared: None }
+        Limiter { inner: std::sync::Mutex::new(Buckets { by_speaker: HashMap::new(), swept: Instant::now() }), tier: LOGIN_TIER, kind: "say", shared: None }
     }
 
     fn for_reactions() -> Self {
-        Limiter { tier: |_| REACT_TIER, kind: "react", ..Limiter::new() }
+        Limiter { tier: REACT_TIER, kind: "react", ..Limiter::new() }
     }
 
     fn sharing(self, redis: Redis) -> Self {
@@ -1188,7 +1184,7 @@ impl Limiter {
 
     pub(crate) async fn take(&self, speaker: &Speaker, room: &str) -> Result<(), Duration> {
         let Some(redis) = &self.shared else { return self.take_at(speaker, room, Instant::now()) };
-        let tier = (self.tier)(speaker);
+        let tier = self.tier;
         let key = bucket_key(self.kind, speaker, room);
         let shared = match take_shared(redis, &key, tier).await {
             Ok(wait_ms) => Some(wait_ms),
@@ -1201,12 +1197,12 @@ impl Limiter {
     }
 
     fn take_at(&self, speaker: &Speaker, room: &str, now: Instant) -> Result<(), Duration> {
-        let tier = (self.tier)(speaker);
+        let tier = self.tier;
         let mut inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let Buckets { by_speaker, swept } = &mut *inner;
         if now.duration_since(*swept) >= SWEEP_EVERY {
             *swept = now;
-            by_speaker.retain(|(speaker, _), bucket| !bucket.is_full((self.tier)(speaker), now));
+            by_speaker.retain(|_, bucket| !bucket.is_full(tier, now));
         }
         by_speaker.entry((speaker.clone(), room.to_owned())).or_insert_with(|| Bucket::new(tier, now)).take(tier, now)
     }
@@ -1504,7 +1500,7 @@ pub(crate) struct Said {
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn accept(s: &ChatState, room: &str, server: &str, w: &Who, text: &str, images: &[String], (video, audio): (Option<&str>, Option<&str>), reply: Option<&str>) -> Result<Said, Refused> {
-    let Some(user) = w.user_id else { return Err("join the server first".into()) };
+    let user = w.user_id;
     let channel = room.strip_prefix(server).and_then(|rest| rest.strip_prefix('/')).unwrap_or("");
     let (shielded, cooldowns, automod) = say_standing(&s.db, server, channel, user, s.is_admin(Some(w))).await?;
     if shielded {
@@ -1684,7 +1680,7 @@ async fn on_react(
 }
 
 pub(crate) async fn react(s: &ChatState, room: &str, server: &str, w: &Who, id: &str, emoji: &str, on: bool) -> Result<(), &'static str> {
-    let Some(user) = w.user_id.filter(|_| w.verified) else { return Err(reactions::LOG_IN) };
+    let user = w.user_id;
     let timed_out: Result<Option<bool>, sqlx::Error> = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM timeouts t WHERE t.group_name = $2 AND t.user_id = $1 AND t.until > now())
          FROM memberships m WHERE m.user_id = $1 AND m.group_name = $2",
@@ -1848,7 +1844,7 @@ async fn handle_server(s: ChatState, server: String, ip: String, headers: Header
         None => "somebody (database down, reading only)".to_owned(),
     };
 
-    let channels: Vec<String> = match crate::groups::visible_text_channels(&s.db, &server, who.as_ref().and_then(|w| w.user_id), s.is_admin(who.as_ref())).await {
+    let channels: Vec<String> = match crate::groups::visible_text_channels(&s.db, &server, who.as_ref().map(|w| w.user_id), s.is_admin(who.as_ref())).await {
         Ok(channels) => channels,
         Err(e) => {
             log::warn!("{name}: cannot list the channels: {e}");
@@ -1945,7 +1941,7 @@ async fn handle_server(s: ChatState, server: String, ip: String, headers: Header
                             let _ = send(&mut socket, &slow(wait)).await;
                             continue;
                         }
-                        let user = who.as_ref().and_then(|w| w.user_id);
+                        let user = who.as_ref().map(|w| w.user_id);
                         let seen = crate::groups::channel_names(&server, &channel).is_ok()
                             && crate::groups::may_see_text(&s.db, &server, &channel, user, s.is_admin(who.as_ref())).await.unwrap_or(false);
                         if seen && !follow(&s, &server, &channel, &ip, &tx, &mut joined, &mut leases).await {
@@ -1998,7 +1994,7 @@ async fn handle_server(s: ChatState, server: String, ip: String, headers: Header
                             }
                         }
                         let Some(w) = who.as_ref() else { continue };
-                        if vpn.check(&s, w.user_id, &ip, VPN_GROUP_ROUTE, Some(&server)).await.blocked() {
+                        if vpn.check(&s, Some(w.user_id), &ip, VPN_GROUP_ROUTE, Some(&server)).await.blocked() {
                             let _ = send(&mut socket, &VPN_FRAME).await;
                             continue;
                         }
@@ -2007,9 +2003,7 @@ async fn handle_server(s: ChatState, server: String, ip: String, headers: Header
                             let _ = send(&mut socket, &why.frame()).await;
                             continue;
                         }
-                        if let Some(id) = w.user_id {
-                            crate::ip_bans::seen(&s.db, &s.redis, id, &ip);
-                        }
+                        crate::ip_bans::seen(&s.db, &s.redis, w.user_id, &ip);
                     }
                     _ => {}
                 }
@@ -2031,14 +2025,13 @@ fn remember(s: &ChatState, room: &str, id: &str, w: &Who, text: &str, images: &[
     let image = if images.is_empty() { None } else { Some(images.join(",")) };
     let video = video.map(str::to_owned);
     let audio = audio.map(str::to_owned);
-    let verified = w.verified;
     let groups = w.groups.clone();
     let held = PendingInsert::hold();
     tokio::spawn(async move {
         let _held = held;
         let inserted = tokio::time::timeout(
             Duration::from_secs(2),
-            history::store(&db, &room, &id, (&speaker, user_id), &text, image.as_deref(), (video.as_deref(), audio.as_deref()), verified, &groups, reply.as_ref(), &mentions),
+            history::store(&db, &room, &id, (&speaker, Some(user_id)), &text, image.as_deref(), (video.as_deref(), audio.as_deref()), true, &groups, reply.as_ref(), &mentions),
         )
         .await;
         match inserted {
@@ -2141,7 +2134,7 @@ async fn reader(client: redis::Client, rooms: Rooms, name: String, start: Option
 }
 
 pub(crate) fn viewer_of(who: &Option<Who>) -> Option<Uuid> {
-    who.as_ref().and_then(|w| w.user_id.filter(|_| w.verified))
+    who.as_ref().map(|w| w.user_id)
 }
 
 pub(crate) async fn latest(s: &ChatState, name: &str) -> Result<Vec<Line>, redis::RedisError> {
@@ -2908,7 +2901,7 @@ mod tests {
     #[test]
     fn who_draws_on_which_bucket() {
         let id = Uuid::nil();
-        let login = Who { from: "bob".into(), verified: true, groups: Vec::new(), user_id: Some(id) };
+        let login = Who { from: "bob".into(), groups: Vec::new(), user_id: id };
         assert_eq!(Speaker::of(Some(&login), "1.2.3.4"), Speaker::Account(id));
         assert_eq!(Speaker::of(None, "1.2.3.4"), Speaker::Ip("1.2.3.4".into()));
     }
@@ -3127,7 +3120,7 @@ mod tests {
     #[tokio::test]
     async fn a_face_at_the_say_waits_two_seconds_at_most() {
         let pool = pool_that_never_answers();
-        let who = Who { from: "bob".to_owned(), verified: true, groups: Vec::new(), user_id: Some(Uuid::nil()) };
+        let who = Who { from: "bob".to_owned(), groups: Vec::new(), user_id: Uuid::nil() };
         let started = Instant::now();
         let face = face_now(&pool, "room", &who).await;
         let took = started.elapsed();
@@ -3499,7 +3492,7 @@ mod tests {
     }
 
     fn account_who(name: &str, id: Uuid) -> Who {
-        Who { from: name.to_owned(), verified: true, groups: Vec::new(), user_id: Some(id) }
+        Who { from: name.to_owned(), groups: Vec::new(), user_id: id }
     }
 
     #[tokio::test]
