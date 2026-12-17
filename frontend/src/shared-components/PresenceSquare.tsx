@@ -9,7 +9,6 @@ export function presenceStatus(value: Presence | PresenceChoice): PresenceStatus
 }
 
 const COLOUR: Record<PresenceStatus, string> = {
-  streaming: 'bg-[linear-gradient(to_bottom_right,rgb(var(--increase))_50%,rgb(var(--primary-color))_50%)]',
   online: 'bg-increase',
   dnd: "bg-caution before:absolute before:inset-x-[2px] before:top-1/2 before:h-px before:-translate-y-1/2 before:bg-backgroundSecondary before:content-['']",
   offline: 'bg-textTertiary'

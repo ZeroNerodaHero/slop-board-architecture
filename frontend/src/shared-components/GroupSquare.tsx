@@ -51,7 +51,6 @@ const TILE_STAR =
   'absolute right-2 top-2 z-10 h-8 w-8 border-white/15 bg-black/55 text-white hover:border-white/50 hover:bg-black/75 max-md:h-10 max-md:w-10';
 
 export const GroupSquare = memo(function GroupSquare({ server, id, star = false }: { server: Server; id: string; star?: boolean }) {
-  const live = server.live?.length ?? 0;
   return (
     <li className={cn(star && 'relative')}>
       <Link
@@ -62,16 +61,7 @@ export const GroupSquare = memo(function GroupSquare({ server, id, star = false 
           'group relative flex flex-col justify-end overflow-hidden transition-[border-color] duration-150 hover:border-primaryBlue focus-visible:border-primaryBlue'
         )}
       >
-        <GroupSquareFace
-          server={server}
-          corner={
-            live > 0 && (
-              <span className={cn('absolute top-2 rounded-control bg-black/55 px-1.5 py-0.5 text-xs font-semibold text-increase', star ? 'right-12 max-md:right-14' : 'right-2')}>
-                {live} live
-              </span>
-            )
-          }
-        />
+        <GroupSquareFace server={server} />
       </Link>
       {star && <FavoriteButton group={server.name} favorite={!!server.favorite} id={`${id}-favorite`} className={TILE_STAR} />}
     </li>

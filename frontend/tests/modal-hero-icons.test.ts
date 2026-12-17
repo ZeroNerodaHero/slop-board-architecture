@@ -45,8 +45,7 @@ test('text only confirms pass a hero icon instead of a title icon', () => {
     ['app/explore/ServerRoom.tsx', /id="room-leave-confirm"[\s\S]{0,80}heroIcon=\{RiLogoutBoxRLine\}\s*heroDanger=\{lastMember\}/],
     ['app/explore/EmotesSection.tsx', /heroIcon=\{RiDeleteBinLine\}\s*heroDanger/],
     ['shared-components/shield/PasskeyUnsupported.tsx', /heroIcon=\{RiKey2Line\}/],
-    ['shared-components/user-modal/GroupsTab.tsx', /heroIcon=\{RiLogoutBoxRLine\}\s*heroDanger=\{group\.members <= 1\}/],
-    ['shared-components/LiveCorner.tsx', /heroIcon: RiStopCircleLine/]
+    ['shared-components/user-modal/GroupsTab.tsx', /heroIcon=\{RiLogoutBoxRLine\}\s*heroDanger=\{group\.members <= 1\}/]
   ];
   for (const [file, re] of cases) assert.match(src(file), re, file);
   assert.doesNotMatch(src('shared-components/shield/PasskeyUnsupported.tsx'), /\bicon=/);

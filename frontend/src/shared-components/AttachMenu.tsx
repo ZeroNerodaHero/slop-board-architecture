@@ -1,4 +1,4 @@
-import { RiAddLine, RiEmotionHappyLine, RiImageLine, RiMicLine, RiUserSmileLine } from '@remixicon/react';
+import { RiAddLine, RiAttachmentLine, RiEmotionHappyLine, RiImageLine, RiMicLine, RiUserSmileLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import { type KeyboardEvent, type ReactNode, type RefObject, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -47,7 +47,9 @@ export function AttachMenu({
   over = false,
   error,
   onError,
-  handle
+  handle,
+  extra,
+  boardFiles = false
 }: {
   id: string;
   className: string;
@@ -61,6 +63,8 @@ export function AttachMenu({
   error: string | null;
   onError: (words: string | null) => void;
   handle?: RefObject<AttachHandle | null>;
+  extra?: ReactNode;
+  boardFiles?: boolean;
 }) {
   const signedIn = !!useAtomValue(meAtom);
   const [nav, setNav] = useState<AttachNav>(ATTACH_CLOSED);
@@ -113,7 +117,12 @@ export function AttachMenu({
   }, [pictures, clip, pending, onError]);
 
   const rows: Row[] = [];
-  if (images) rows.push({ key: 'image', label: 'image', icon: <RiImageLine aria-hidden size={18} /> });
+  if (images)
+    rows.push({
+      key: 'image',
+      label: boardFiles ? 'file' : 'image',
+      icon: boardFiles ? <RiAttachmentLine aria-hidden size={18} /> : <RiImageLine aria-hidden size={18} />
+    });
   if (voice) rows.push({ key: 'voice', label: 'voice message', icon: <RiMicLine aria-hidden size={18} /> });
   if (mood) rows.push({ key: 'mood', label: 'mood', icon: <RiUserSmileLine aria-hidden size={18} /> });
   if (composer && signedIn) rows.push({ key: 'emotes', label: 'emotes', icon: <RiEmotionHappyLine aria-hidden size={18} /> });
@@ -269,12 +278,27 @@ export function AttachMenu({
               <ul role="menu" aria-label="attach" className="flex min-h-0 flex-col overflow-y-auto">
                 {rows.map((row) => (
                   <li key={row.key} role="none">
-                    <button role="menuitem" type="button" id={`${id}-${row.key}`} data-pick={row.key} className={ROW} onClick={() => goTo(row.key, 'view')}>
+                    <button
+                      role="menuitem"
+                      type="button"
+                      id={`${id}-${row.key}`}
+                      data-pick={row.key}
+                      className={ROW}
+                      onClick={() => {
+                        if (boardFiles && row.key === 'image') {
+                          images?.input.current?.click();
+                          close();
+                          return;
+                        }
+                        goTo(row.key, 'view');
+                      }}
+                    >
                       <span className="flex text-textSecondary">{row.icon}</span>
                       {row.label}
                     </button>
                   </li>
                 ))}
+                {extra}
               </ul>
             ) : (
               <>

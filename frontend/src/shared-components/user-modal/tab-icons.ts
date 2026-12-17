@@ -1,5 +1,4 @@
 import {
-  RiBarChart2Line,
   RiChat1Line,
   RiGroupLine,
   RiMicLine,
@@ -16,7 +15,6 @@ import type { UserTab } from '@/infra/atoms/user-modal-atoms';
 
 export const TAB_ICONS: Record<UserTab, RemixiconComponentType> = {
   profile: RiUserLine,
-  stats: RiBarChart2Line,
   groups: RiGroupLine,
   security: RiShieldKeyholeLine,
   notifications: RiNotification3Line,

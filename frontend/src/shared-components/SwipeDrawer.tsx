@@ -1,4 +1,3 @@
-import { RiCloseLine } from '@remixicon/react';
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
@@ -23,22 +22,6 @@ interface SwipeDrawerProps {
   id?: string;
   className?: string;
   children: (shown: boolean) => ReactNode;
-}
-
-export function DrawerClose({ onClose, className }: { onClose: () => void; className?: string }) {
-  return (
-    <button
-      type="button"
-      aria-label="close"
-      onClick={onClose}
-      className={cn(
-        'flex h-11 w-11 shrink-0 items-center justify-center rounded-control border border-transparent text-textSecondary hover:text-textPrimary focus-visible:border-primaryBlue focus-visible:outline-none',
-        className
-      )}
-    >
-      <RiCloseLine aria-hidden size={22} />
-    </button>
-  );
 }
 
 export function SwipeDrawer({ side, open, onOpenChange, label, id, className, children }: SwipeDrawerProps) {

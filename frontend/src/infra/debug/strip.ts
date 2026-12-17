@@ -17,8 +17,8 @@ export interface Axis {
 export type SectionState = Record<MetricGroup, boolean>;
 
 export const SECTIONS_KEY = 'settings.timingsSections';
-export const DEFAULT_SECTIONS: SectionState = { chat: false, watch: false, api: true };
-const GROUPS: readonly MetricGroup[] = ['chat', 'watch', 'api'];
+export const DEFAULT_SECTIONS: SectionState = { chat: false, api: true };
+const GROUPS: readonly MetricGroup[] = ['chat', 'api'];
 
 export function pool(rows: readonly { recent: readonly number[]; errors?: number }[]): Pooled {
   const all: number[] = [];
@@ -95,7 +95,7 @@ export function parseSections(raw: string | null): SectionState {
 }
 
 export function serializeSections(s: SectionState): string {
-  return JSON.stringify({ chat: s.chat, watch: s.watch, api: s.api });
+  return JSON.stringify({ chat: s.chat, api: s.api });
 }
 
 export function loadSections(storage: Pick<Storage, 'getItem'> | null): SectionState {
@@ -124,7 +124,7 @@ export type SortState = Record<MetricGroup, SectionSort>;
 export const SORT_KEY = 'settings.timingsSort';
 export const SORT_COLS: readonly SortCol[] = ['med', 'p95', 'err', 'n'];
 const DEFAULT_SORT: SectionSort = { col: 'n', dir: 'desc' };
-export const DEFAULT_SORTS: SortState = { chat: DEFAULT_SORT, watch: DEFAULT_SORT, api: DEFAULT_SORT };
+export const DEFAULT_SORTS: SortState = { chat: DEFAULT_SORT, api: DEFAULT_SORT };
 
 export function nextSort(cur: SectionSort, col: SortCol): SectionSort {
   return cur.col === col ? { col, dir: cur.dir === 'desc' ? 'asc' : 'desc' } : { col, dir: 'desc' };
@@ -169,7 +169,7 @@ export function loadSorts(storage: Pick<Storage, 'getItem'> | null): SortState {
 
 export function saveSorts(storage: Pick<Storage, 'setItem'> | null, s: SortState): void {
   try {
-    storage?.setItem(SORT_KEY, JSON.stringify({ chat: s.chat, watch: s.watch, api: s.api }));
+    storage?.setItem(SORT_KEY, JSON.stringify({ chat: s.chat, api: s.api }));
   } catch {
     return;
   }

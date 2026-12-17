@@ -9,9 +9,9 @@ import {
   maxZoom,
   nextTurn,
   outputSize,
+  type PictureSpec,
   type Rect,
   rotatedCrop,
-  SCENE_PICTURE,
   scaledRect,
   sourceRect,
   type Turns,
@@ -33,6 +33,7 @@ const inside = (r: Rect, width: number, height: number) => {
   assert.ok(r.x + r.w <= width + 1e-9 && r.y + r.h <= height + 1e-9, 'ends inside');
 };
 const centre = (r: Rect) => ({ x: r.x + r.w / 2, y: r.y + r.h / 2 });
+const FREE_PICTURE: PictureSpec = { title: 'a free picture', size: null, qualities: [0.92, 0.85, 0.75, 0.6], max: 2 * 1024 * 1024 };
 const TURNS: Turns[] = [0, 1, 2, 3];
 const ASPECTS = [1, 16 / 9, 4, null];
 
@@ -169,11 +170,11 @@ test('the export draws each source pixel where the turned picture has it', () =>
 test('a free cut is sized in the turned picture, and a turned picture never goes up as it is', () => {
   const turned = turnedSize(2000, 1000, 1);
   const whole = centredRect(turned.width, turned.height, null);
-  assert.deepEqual(outputSize(SCENE_PICTURE, whole, turned.width, turned.height), { width: 1000, height: 2000 });
+  assert.deepEqual(outputSize(FREE_PICTURE, whole, turned.width, turned.height), { width: 1000, height: 2000 });
   const file = new Blob([new Uint8Array(10)], { type: 'image/png' });
-  assert.equal(keepsFile(SCENE_PICTURE, file, centredRect(2000, 1000, null), 2000, 1000, 0), true);
+  assert.equal(keepsFile(FREE_PICTURE, file, centredRect(2000, 1000, null), 2000, 1000, 0), true);
   for (const t of [1, 2, 3] as Turns[]) {
     const size = turnedSize(2000, 1000, t);
-    assert.equal(keepsFile(SCENE_PICTURE, file, centredRect(size.width, size.height, null), size.width, size.height, t), false);
+    assert.equal(keepsFile(FREE_PICTURE, file, centredRect(size.width, size.height, null), size.width, size.height, t), false);
   }
 });

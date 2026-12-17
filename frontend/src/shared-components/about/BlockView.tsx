@@ -1,6 +1,5 @@
 import { RiExternalLinkLine, RiGroupLine, RiImageLine, RiMusic2Line, RiVideoLine } from '@remixicon/react';
-import { useQuery } from '@tanstack/react-query';
-import { type CSSProperties, type KeyboardEvent, type ReactNode, useRef, useState } from 'react';
+import { type CSSProperties, type ReactNode, useRef, useState } from 'react';
 
 import {
   ACCENTS,
@@ -8,23 +7,16 @@ import {
   type AboutPage,
   SUB_MAX,
   TITLE_MAX,
-  WEEKDAYS,
   blockStyle,
   compactCount,
-  dayNotes,
-  dayShows,
-  dayStep,
   fileSrc,
   inkOn,
   isVideo,
   joinedWord,
   markdownToHtml,
   type TextFit,
-  textFit,
-  todayIndex,
-  weekdaysOf
+  textFit
 } from '@/infra/about-blocks';
-import { api } from '@/infra/api';
 import { hostOf } from '@/infra/socials';
 import { buttonClassName } from '@/shared-components/Button';
 import { ExternalLink } from '@/shared-components/ExternalLink';
@@ -46,14 +38,11 @@ export interface Inline {
   editable: boolean;
   bar: boolean;
   onPatch: (part: Partial<AboutBlock>) => void;
-  day?: number;
-  onDay?: (day: number) => void;
 }
 
 const LONG_TITLE = 28;
 
 const NEUTRAL = 'linear-gradient(90deg, #0d1530, #1b2a55 55%, #2d2140)';
-const DAY = 24 * 60 * 60 * 1000;
 
 export function accentBg(accent: string): string {
   if (!accent) return NEUTRAL;
@@ -518,102 +507,6 @@ function SocialsBlock({ b, name, meta, edit, ink }: { b: AboutBlock; name: strin
   );
 }
 
-export function useWeekdays(name: string): boolean[] {
-  const { data } = useQuery({
-    queryKey: ['about-weekdays', name],
-    queryFn: async () => {
-      const to = new Date();
-      const rows = await api.sessions(name, new Date(to.getTime() - 28 * DAY), to);
-      return weekdaysOf(rows.map((r) => r.started_at));
-    },
-    staleTime: 10 * 60 * 1000
-  });
-  return data ?? WEEKDAYS.map(() => false);
-}
-
-const DAY_ROW = 'flex shrink-0 flex-nowrap gap-1 p-[3px] [container-type:inline-size]';
-const DAY_CHIP =
-  'relative min-w-0 flex-1 basis-0 cursor-pointer overflow-hidden whitespace-nowrap rounded-control border px-0 py-0.5 text-center text-[length:clamp(6px,4.5cqi,11px)] font-semibold transition-colors';
-const DAY_ON = 'border-primaryBlue/50 bg-primaryBlue/15 text-textPrimary';
-const DAY_OFF = 'border-primaryStroke text-textTertiary';
-const DAY_PICKED = 'border-primaryBlue bg-primaryBlue text-background';
-const DAY_FOCUS = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primaryBlue';
-const DAY_BODY = 'relative min-h-0 flex-1 overflow-hidden text-sm text-textSecondary [overflow-wrap:anywhere]';
-
-export function DayTabs({
-  id,
-  label,
-  on,
-  day,
-  today,
-  onDay
-}: {
-  id: string;
-  label: string;
-  on: readonly boolean[];
-  day: number;
-  today: number;
-  onDay: (day: number) => void;
-}) {
-  const refs = useRef<(HTMLButtonElement | null)[]>([]);
-  const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
-    const next = dayStep(day, e.key);
-    if (next === null) return;
-    e.preventDefault();
-    e.stopPropagation();
-    onDay(next);
-    refs.current[next]?.focus();
-  };
-  return (
-    <div role="tablist" data-days="" aria-label={label} onKeyDown={onKey} className={DAY_ROW}>
-      {WEEKDAYS.map((d, i) => {
-        const picked = i === day;
-        return (
-          <button
-            key={d}
-            ref={(el) => {
-              refs.current[i] = el;
-            }}
-            id={`${id}-tab-${d}`}
-            type="button"
-            role="tab"
-            aria-selected={picked}
-            aria-controls={`${id}-panel`}
-            aria-current={i === today ? 'date' : undefined}
-            aria-label={`${d}${i === today ? ', today' : ''}${on[i] ? ', streamed' : ''}`}
-            tabIndex={picked ? 0 : -1}
-            onClick={(e) => {
-              e.stopPropagation();
-              onDay(i);
-            }}
-            className={cn(DAY_CHIP, DAY_FOCUS, picked ? DAY_PICKED : cn('hover:border-primaryBlue', on[i] ? DAY_ON : DAY_OFF))}
-          >
-            {d}
-            {on[i] && <span aria-hidden className="absolute top-0.5 right-0.5 size-1 rounded-control bg-current" />}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
-function Schedule({ b, name, ink }: { b: AboutBlock; name: string; ink?: Inline }) {
-  const on = useWeekdays(name);
-  const today = todayIndex();
-  const [own, setOwn] = useState(today);
-  const day = ink?.day ?? own;
-  const id = ink ? `${ink.id}-days` : `about-days-${b.id}`;
-  const shows = dayShows(b, day);
-  return (
-    <Shell b={b} name={name}>
-      <DayTabs id={id} label="days streamed in the last 4 weeks" on={on} day={day} today={today} onDay={ink?.onDay ?? setOwn} />
-      <div id={`${id}-panel`} role="tabpanel" aria-labelledby={`${id}-tab-${WEEKDAYS[day] ?? 'mo'}`} className={DAY_BODY}>
-        {shows === 'day' ? <p>{dayNotes(b)[day]}</p> : shows === 'md' ? <HtmlView html={htmlOf(b)} /> : <p className="truncate text-textTertiary">nothing set</p>}
-      </div>
-    </Shell>
-  );
-}
-
 function Player({ src, className, fit, still = false }: { src: string; className: string; fit?: string; still?: boolean }) {
   const ref = useRef<HTMLVideoElement>(null);
   const [on, setOn] = useState(false);
@@ -738,8 +631,8 @@ function Sound({ b, name, edit, ink, still }: { b: AboutBlock; name: string; edi
 
 const STAT_ROOM = 'min-h-0 flex-1 [container-type:size]';
 const STAT_FIT: Record<number, string> = {
-  2: '[--f:min(24px,21.3cqh,30.3cqw)] [@container(min-aspect-ratio:151/100)]:grid-cols-2 [@container(min-aspect-ratio:151/100)]:[--f:min(24px,46cqh,14.1cqw)]',
-  3: '[--f:min(24px,13.9cqh,26.3cqw)] [@container(min-aspect-ratio:172/100)]:grid-cols-3 [@container(min-aspect-ratio:172/100)]:[--f:min(24px,46cqh,8.06cqw)]'
+  1: '[--f:min(24px,46cqh,30.3cqw)]',
+  2: '[--f:min(24px,21.3cqh,30.3cqw)] [@container(min-aspect-ratio:151/100)]:grid-cols-2 [@container(min-aspect-ratio:151/100)]:[--f:min(24px,46cqh,14.1cqw)]'
 };
 const STAT_GRID = 'grid h-full grid-cols-1 content-center items-center gap-x-[calc(var(--f)/2)] gap-y-[calc(var(--f)/3)]';
 const STAT_ITEM = 'flex min-w-0 flex-col items-stretch gap-[calc(var(--f)/12)]';
@@ -748,8 +641,7 @@ const STAT_WORD = 'whitespace-nowrap text-[length:calc(var(--f)*5/12)] font-semi
 
 function Stats({ b, name, meta }: { b: AboutBlock; name: string; meta: PageMeta }) {
   const figures: [string, string][] = [
-    [compactCount(meta.followers), 'followers'],
-    [compactCount(meta.streams), 'streams']
+    [compactCount(meta.followers), 'followers']
   ];
   const joined = joinedWord(meta.joined);
   if (joined) figures.push([joined, 'joined']);
@@ -912,8 +804,6 @@ export function BlockView({
       return <Buttons b={b} name={name} ink={ink} />;
     case 'socials':
       return <SocialsBlock b={b} name={name} meta={meta} edit={edit} ink={ink} />;
-    case 'schedule':
-      return <Schedule b={b} name={name} ink={ink} />;
     case 'clip':
       return <Clip b={b} name={name} edit={edit} ink={ink} still={still} />;
     case 'sound':

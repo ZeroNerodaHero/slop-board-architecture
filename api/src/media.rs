@@ -64,6 +64,7 @@ pub(crate) enum Kind {
     Image,
     Video,
     Audio,
+    File,
 }
 
 impl Kind {
@@ -72,6 +73,7 @@ impl Kind {
             Kind::Image => "chat_images",
             Kind::Video => "chat_videos",
             Kind::Audio => "chat_audio",
+            Kind::File => "board_post_files",
         }
     }
 
@@ -80,6 +82,7 @@ impl Kind {
             Kind::Image => "image",
             Kind::Video => "video",
             Kind::Audio => "audio",
+            Kind::File => "file",
         }
     }
 
@@ -88,13 +91,17 @@ impl Kind {
             Kind::Image => "chat-images",
             Kind::Video => "chat-videos",
             Kind::Audio => "chat-audio",
+            Kind::File => "board-files",
         }
     }
 }
 
 pub(crate) fn purge_paths(kind: Kind, id: Uuid) -> Vec<String> {
     let base = format!("/api/{}/{id}", kind.route());
-    vec![base.clone(), format!("{base}?show=1")]
+    match kind {
+        Kind::File => vec![base.clone(), format!("{base}?download=1"), format!("{base}?poster=1")],
+        _ => vec![base.clone(), format!("{base}?show=1")],
+    }
 }
 
 pub(crate) fn is_canonical_path(kind: Kind, id: Uuid, path: &str) -> bool {
@@ -201,6 +208,7 @@ pub(crate) async fn missing(db: &PgPool, kind: Kind, id: Uuid) -> ApiError {
                 Kind::Image => "no such picture",
                 Kind::Video => "no such video",
                 Kind::Audio => "no such voice message",
+                Kind::File => "no such file",
             },
         )
     }
@@ -246,7 +254,7 @@ pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
 }
 
-pub(crate) async fn remember_removed(db: &PgPool, kind: Kind, id: Uuid, by: Uuid) -> Result<(), sqlx::Error> {
+pub(crate) async fn remember_removed(db: impl sqlx::PgExecutor<'_>, kind: Kind, id: Uuid, by: Option<Uuid>) -> Result<(), sqlx::Error> {
     sqlx::query("INSERT INTO media_removed (id, kind, removed_by) VALUES ($1, $2, $3) ON CONFLICT (id) DO NOTHING")
         .bind(id)
         .bind(kind.word())
@@ -322,6 +330,10 @@ mod tests {
             purge_paths(Kind::Audio, id),
             vec![format!("/api/chat-audio/{id}"), format!("/api/chat-audio/{id}?show=1")]
         );
+        assert_eq!(
+            purge_paths(Kind::File, id),
+            vec![format!("/api/board-files/{id}"), format!("/api/board-files/{id}?download=1"), format!("/api/board-files/{id}?poster=1")]
+        );
     }
 
     #[test]
@@ -361,6 +373,7 @@ mod tests {
                  SELECT gen_random_uuid(), 'video/mp4', 1, 1000, p.id, $1 FROM p RETURNING id"
             }
             Kind::Audio => "INSERT INTO chat_audio (id, mime, bytes, duration_ms, created_by) VALUES (gen_random_uuid(), 'audio/webm', 1, 1000, $1) RETURNING id",
+            Kind::File => unreachable!(),
         };
         sqlx::query_scalar(sql).bind(by).fetch_one(pool).await.expect("an upload")
     }
@@ -453,7 +466,7 @@ mod tests {
 
         let video = upload(&pool, Kind::Video, alice).await;
         let poster: Uuid = sqlx::query_scalar("SELECT poster FROM chat_videos WHERE id = $1").bind(video).fetch_one(&pool).await.unwrap();
-        remember_removed(&pool, Kind::Image, poster, alice).await.unwrap();
+        remember_removed(&pool, Kind::Image, poster, Some(alice)).await.unwrap();
         sqlx::query("DELETE FROM chat_images WHERE id = $1").bind(poster).execute(&pool).await.unwrap();
         let left: Option<Uuid> = sqlx::query_scalar("SELECT poster FROM chat_videos WHERE id = $1").bind(video).fetch_one(&pool).await.unwrap();
         assert_eq!(left, None);

@@ -80,21 +80,21 @@ test('an api key splits into a method badge and the path past /api', () => {
 });
 
 test('section state falls back to the defaults per key and on bad json', () => {
-  assert.deepEqual(DEFAULT_SECTIONS, { chat: false, watch: false, api: true });
+  assert.deepEqual(DEFAULT_SECTIONS, { chat: false, api: true });
   assert.deepEqual(parseSections(null), DEFAULT_SECTIONS);
   assert.deepEqual(parseSections('{not json'), DEFAULT_SECTIONS);
   assert.deepEqual(parseSections('[true]'), DEFAULT_SECTIONS);
   assert.deepEqual(parseSections('null'), DEFAULT_SECTIONS);
   assert.deepEqual(parseSections('"open"'), DEFAULT_SECTIONS);
-  assert.deepEqual(parseSections('{"chat":true}'), { chat: true, watch: false, api: true });
-  assert.deepEqual(parseSections('{"api":false,"watch":"yes","x":true}'), { chat: false, watch: false, api: false });
+  assert.deepEqual(parseSections('{"chat":true}'), { chat: true, api: true });
+  assert.deepEqual(parseSections('{"api":false,"chat":"yes","x":true}'), { chat: false, api: false });
 });
 
 test('section state round trips through storage under one key', () => {
   const map = new Map<string, string>();
   const storage = { getItem: (k: string) => map.get(k) ?? null, setItem: (k: string, v: string) => void map.set(k, v) };
   assert.deepEqual(loadSections(storage), DEFAULT_SECTIONS);
-  const next = { chat: true, watch: false, api: false };
+  const next = { chat: true, api: false };
   saveSections(storage, next);
   assert.deepEqual([...map.keys()], [SECTIONS_KEY]);
   assert.equal(map.get('settings.timingsSections'), serializeSections(next));

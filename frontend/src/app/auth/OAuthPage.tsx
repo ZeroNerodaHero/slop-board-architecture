@@ -4,8 +4,6 @@ import { RiCheckLine, RiCloseLine, RiTimeLine } from '@remixicon/react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 
 import { api, ApiError, messageOf } from '@/infra/api';
-import { flagsAtom } from '@/infra/flags';
-import { profilePath } from '@/shared-components/ProfileLink';
 import { meAtom, reloadMe } from '@/infra/atoms/auth-atoms';
 import { identityChanged } from '@/infra/atoms/profile-atoms';
 import { openUserModal } from '@/infra/atoms/user-modal-atoms';
@@ -147,10 +145,10 @@ function CloseScreen({ onClose }: { onClose: () => void }) {
   );
 }
 
-function WatchUrl({ name }: { name: string }) {
+function ProfileUrl({ name }: { name: string }) {
   return (
     <p id="oauth-url" className="mt-6 max-w-full break-all text-center text-[28px] leading-tight max-md:text-[22px]">
-      <span className="text-textTertiary">{location.host}/watch/</span>
+      <span className="text-textTertiary">{location.host}/profile/</span>
       <span className="font-semibold text-primaryBlue">{name}</span>
     </p>
   );
@@ -230,7 +228,7 @@ function PickName() {
             second account
           </span>
         )}
-        <WatchUrl name={wanted} />
+        <ProfileUrl name={wanted} />
         <div className="mt-8 flex w-full items-center gap-2 text-sm">
           <label htmlFor="oauth-name" className="font-semibold text-textSecondary">
             name
@@ -309,7 +307,6 @@ function PickName() {
 }
 
 function Claimed({ name, onLook }: { name: string; onLook: () => void }) {
-  const livePublic = useAtomValue(flagsAtom).live_public;
   return (
     <section id="oauth-done" aria-label={name} className={SCREEN}>
       <div className="m-auto flex w-full max-w-[452px] flex-col items-center px-4 py-10">
@@ -318,19 +315,10 @@ function Claimed({ name, onLook }: { name: string; onLook: () => void }) {
         <p className="mt-2 max-w-full break-all text-center text-sm text-textTertiary">
           {location.host}/profile/{name}
         </p>
-        <div className="mt-6 grid w-full grid-cols-2 gap-3">
+        <div className="mt-6 grid w-full grid-cols-1 gap-3">
           <Button id="oauth-look" variant="secondary" className={BUTTON} onClick={onLook}>
             look around
           </Button>
-          {livePublic ? (
-            <Link id="oauth-go-live" to="/live" replace className={buttonClassName('primary', BUTTON)}>
-              go live
-            </Link>
-          ) : (
-            <Link id="oauth-profile" to={profilePath(name)} replace className={buttonClassName('primary', BUTTON)}>
-              your page
-            </Link>
-          )}
         </div>
       </div>
     </section>

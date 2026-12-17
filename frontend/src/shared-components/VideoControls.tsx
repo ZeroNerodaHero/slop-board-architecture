@@ -1,8 +1,5 @@
-import { useAtomValue } from 'jotai';
-import { type ButtonHTMLAttributes, type ReactNode, type RefObject, useRef } from 'react';
+import { type ButtonHTMLAttributes, type ReactNode } from 'react';
 
-import { dialAtom, muteVideo, mutedAtom, setVolume, settleDial, unmuteVideo } from '@/infra/atoms/watch-atoms';
-import { Slider } from '@/shared-components/Slider';
 import { cn } from '@/utils/cn';
 
 export const CHIP =
@@ -17,21 +14,13 @@ const TIP_AT = {
   'below-right': 'right-0 top-full mt-2'
 } as const;
 
-export type TipAt = keyof typeof TIP_AT;
+type TipAt = keyof typeof TIP_AT;
 
 export function ControlTip({ at, children }: { at: TipAt; children: ReactNode }) {
   return (
     <span role="tooltip" className={cn(TIP, TIP_AT[at])}>
       {children}
     </span>
-  );
-}
-
-export function revealClassName(shown: boolean): string {
-  return cn(
-    'transition-[opacity,transform] duration-200',
-    !shown &&
-      'translate-y-1 opacity-0 delay-300 group-hover:translate-y-0 group-hover:opacity-100 group-hover:delay-0 [&:has(:focus-visible)]:translate-y-0 [&:has(:focus-visible)]:opacity-100 [&:has(:focus-visible)]:delay-0 [&:has([aria-expanded=true])]:translate-y-0 [&:has([aria-expanded=true])]:opacity-100 [&:has([aria-expanded=true])]:delay-0 [@media(hover:none)]:translate-y-0 [@media(hover:none)]:opacity-100'
   );
 }
 
@@ -78,87 +67,5 @@ export function IconButton({ label, tipAt = 'above-right', active = false, tone 
         {label}
       </span>
     </button>
-  );
-}
-
-export function PipIcon() {
-  return (
-    <svg aria-hidden viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth={2}>
-      <path d="M3 5h18v14H3z" />
-      <path d="M11 11h8v6h-8z" fill="currentColor" stroke="none" />
-    </svg>
-  );
-}
-
-export function PopOutIcon() {
-  return (
-    <svg aria-hidden viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth={2} strokeLinejoin="miter">
-      <path d="M14 13v6H3V8h6" />
-      <path d="M11 13L21 3" />
-      <path d="M13 3h8v8" />
-    </svg>
-  );
-}
-
-export function ChatIcon() {
-  return (
-    <svg aria-hidden viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth={2} strokeLinejoin="miter">
-      <path d="M3 4h18v12H9l-5 4v-4H3z" />
-    </svg>
-  );
-}
-
-function SpeakerIcon({ muted, level }: { muted: boolean; level: number }) {
-  const waves = muted ? 0 : level > 2 / 3 ? 2 : level > 1 / 3 ? 1 : 0;
-  return (
-    <svg aria-hidden viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth={2} strokeLinejoin="miter">
-      <path d="M3 9h4l5-4v14l-5-4H3z" fill="currentColor" />
-      {muted && <path d="M16 9l6 6M22 9l-6 6" />}
-      {waves >= 1 && <path d="M16 9l2 3-2 3" />}
-      {waves >= 2 && <path d="M19 6l3 6-3 6" />}
-    </svg>
-  );
-}
-
-interface SoundControlProps {
-  videoRef: RefObject<HTMLVideoElement | null>;
-  buttonId: string;
-  dialId: string;
-  dialClassName?: string;
-}
-
-export function SoundControl({ videoRef, buttonId, dialId, dialClassName = 'w-20' }: SoundControlProps) {
-  const muted = useAtomValue(mutedAtom);
-  const dial = useAtomValue(dialAtom);
-  const grabbed = useRef(dial);
-
-  return (
-    <div className="flex h-8 items-center gap-2 text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.8)]">
-      <button
-        id={buttonId}
-        type="button"
-        aria-label={muted ? 'unmute' : 'mute'}
-        className="group/control relative flex h-full w-8 items-center justify-center transition-colors duration-150 hover:text-primaryBlue"
-        onClick={() => (muted ? unmuteVideo : muteVideo)(videoRef.current)}
-      >
-        <SpeakerIcon muted={muted} level={dial} />
-        <span role="tooltip" className={cn(TIP, TIP_AT['above-left'])}>
-          {muted ? 'unmute' : 'mute'}
-        </span>
-      </button>
-      <Slider
-        id={dialId}
-        tone="player"
-        ariaLabel="volume"
-        value={dial}
-        format={(v) => `${Math.round(v * 100)}%`}
-        onChange={(v) => setVolume(videoRef.current, v)}
-        onStart={() => (grabbed.current = dial)}
-        onEnd={() => settleDial(grabbed.current)}
-        className={cn('group/control', dialClassName)}
-      >
-        <ControlTip at="above-left">{`volume ${Math.round(dial * 100)}%`}</ControlTip>
-      </Slider>
-    </div>
   );
 }
