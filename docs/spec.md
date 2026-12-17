@@ -380,10 +380,8 @@ scripts/             the commands you run, from the repo root: deploy.sh, ship.s
 .deployed            the commit the last deploy.sh run that ended well deployed (gitignored). --pull diffs from it
 .models              what random-media/vrms held when models.sh last put it in the bucket (gitignored). deploy.sh's run of it skips a folder that has not moved
 .dockerignore        keeps target/, frontend, docs, .env and .deployed out of the rust images
-Cargo.toml           workspace: video, api. one Cargo.lock (commit it: the images build with --locked)
-video/               rust sfu. ws 7880 internal, media udp 7882. Dockerfile with ARG CARGO_BUILD_JOBS
-video/src/dummy.rs   `video dummy`, the fake streams. video/Dockerfile.dummy adds a font
-video/src/thumbs.rs  one ffmpeg per live stream making /thumb/<name>.jpg. both video images carry a static ffmpeg
+Cargo.toml           workspace: voice, api. one Cargo.lock (commit it: the images build with --locked)
+voice/               rust voice sfu. ws 7881 internal, media udp 7883. Dockerfile with ARG CARGO_BUILD_JOBS
 api/                 rust axum api on 4000. Dockerfile with ARG CARGO_BUILD_JOBS
 api/src/chat.rs      `api chat`, the text chat on 4100. see docs/chat.md
 api/src/chat_images.rs a picture on a chat line: POST/GET /api/chat-images. see docs/chat.md
