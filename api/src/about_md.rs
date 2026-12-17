@@ -1,4 +1,4 @@
-use crate::about_page::{decode_entities, http_url, sanitize_html, size_of, SIZES};
+use crate::about_page::{http_url, sanitize_html, SIZES};
 
 pub(crate) fn render(md: &str) -> String {
     if md.trim().is_empty() {
@@ -407,158 +407,6 @@ pub(crate) fn inline(s: &str, links: bool) -> String {
     out
 }
 
-pub(crate) fn escape_md(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for (at, c) in text.char_indices() {
-        if matches!(c, '\\' | '*' | '_' | '~' | '[' | ']') || (c == '{' && size_head(&text[at + 1..]).is_some()) {
-            out.push('\\');
-        }
-        out.push(c);
-    }
-    out
-}
-
-pub(crate) fn html_to_md(html: &str) -> String {
-    let mut out = String::new();
-    let mut lists: Vec<(bool, usize)> = Vec::new();
-    let mut links: Vec<Option<String>> = Vec::new();
-    let mut sizes: Vec<bool> = Vec::new();
-    let mut i = 0;
-    let bytes = html.as_bytes();
-    while i < html.len() {
-        if bytes[i] != b'<' {
-            let end = html[i..].find('<').map_or(html.len(), |n| i + n);
-            let text = escape_md(&decode_entities(&html[i..end]));
-            out.push_str(&if sizes.contains(&true) { text.replace('}', "\\}") } else { text });
-            i = end;
-            continue;
-        }
-        let Some(gt) = html[i..].find('>') else {
-            out.push_str(&escape_md(&decode_entities(&html[i..])));
-            break;
-        };
-        let tag = &html[i + 1..i + gt];
-        i += gt + 1;
-        let close = tag.starts_with('/');
-        let body = tag.trim_start_matches('/');
-        let name: String = body.chars().take_while(|c| c.is_ascii_alphanumeric()).collect::<String>().to_ascii_lowercase();
-        let attrs = &body[name.len().min(body.len())..];
-        match name.as_str() {
-            "br" => out.push('\n'),
-            "p" | "div" => {
-                if close {
-                    out.push_str("\n\n");
-                } else {
-                    line_start(&mut out);
-                }
-            }
-            "h2" | "h3" => {
-                if close {
-                    out.push_str("\n\n");
-                } else {
-                    line_start(&mut out);
-                    out.push_str(if name == "h2" { "## " } else { "### " });
-                }
-            }
-            "blockquote" => {
-                if close {
-                    out.push_str("\n\n");
-                } else {
-                    line_start(&mut out);
-                    out.push_str("> ");
-                }
-            }
-            "ul" | "ol" => {
-                if close {
-                    lists.pop();
-                    out.push('\n');
-                } else {
-                    line_start(&mut out);
-                    lists.push((name == "ol", 0));
-                }
-            }
-            "li" => {
-                if close {
-                    line_start(&mut out);
-                } else {
-                    line_start(&mut out);
-                    match lists.last_mut() {
-                        Some((true, n)) => {
-                            *n += 1;
-                            out.push_str(&format!("{n}. "));
-                        }
-                        _ => out.push_str("- "),
-                    }
-                }
-            }
-            "b" | "strong" => out.push_str("**"),
-            "i" | "em" => out.push('*'),
-            "u" => out.push_str("__"),
-            "s" | "strike" | "del" => out.push_str("~~"),
-            "span" => {
-                if close {
-                    if sizes.pop() == Some(true) {
-                        out.push('}');
-                    }
-                } else if !attrs.trim_end().ends_with('/') {
-                    let size = size_of(attrs);
-                    if let Some(size) = size {
-                        out.push('{');
-                        out.push_str(size);
-                        out.push('|');
-                    }
-                    sizes.push(size.is_some());
-                }
-            }
-            "a" => {
-                if close {
-                    if let Some(Some(href)) = links.pop() {
-                        out.push_str("](");
-                        out.push_str(&href);
-                        out.push(')');
-                    }
-                } else {
-                    let href = crate::about_page::href_of(attrs).and_then(|h| http_url(&decode_entities(&h)));
-                    if href.is_some() {
-                        out.push('[');
-                    }
-                    links.push(href);
-                }
-            }
-            _ => {}
-        }
-    }
-    tidy(&out)
-}
-
-fn line_start(out: &mut String) {
-    if !out.is_empty() && !out.ends_with('\n') {
-        out.push('\n');
-    }
-}
-
-pub(crate) fn text_to_md(text: &str) -> String {
-    tidy(&escape_md(text))
-}
-
-fn tidy(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut blank = 0;
-    for line in s.replace("\r\n", "\n").split('\n') {
-        let line = line.trim_end();
-        if line.is_empty() {
-            blank += 1;
-            continue;
-        }
-        if !out.is_empty() {
-            out.push_str(if blank > 0 { "\n\n" } else { "\n" });
-        }
-        blank = 0;
-        out.push_str(line);
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -593,15 +441,6 @@ mod tests {
     }
 
     #[test]
-    fn old_html_comes_back_as_markdown() {
-        assert_eq!(html_to_md("<h3>rules</h3><ol><li>be nice</li><li>no <b>spoilers</b></li></ol>"), "### rules\n\n1. be nice\n2. no **spoilers**");
-        assert_eq!(html_to_md("<p>a &amp; b*</p><p><a href=\"https://x.example/\">x</a></p>"), "a & b\\*\n\n[x](https://x.example/)");
-        assert_eq!(html_to_md("<p>one<br>two</p>"), "one\ntwo");
-        assert_eq!(render(&html_to_md("<h3>rules</h3><ol><li>be nice</li></ol>")), "<h3>rules</h3><ol><li>be nice</li></ol>");
-        assert_eq!(text_to_md("1. be nice\n\n\n2. *no*"), "1. be nice\n\n2. \\*no\\*");
-    }
-
-    #[test]
     fn about_sizes_render_as_whitelisted_spans() {
         assert_eq!(render("{lg|big} and {xs|tiny}"), "<p><span data-size=\"lg\">big</span> and <span data-size=\"xs\">tiny</span></p>");
         assert_eq!(render("**{2xl|loud}**"), "<p><strong><span data-size=\"2xl\">loud</span></strong></p>");
@@ -612,20 +451,6 @@ mod tests {
         assert_eq!(render("{lg|<b onclick=x>}"), "<p><span data-size=\"lg\">&lt;b onclick=x&gt;</span></p>");
         assert_eq!(render("plain words"), "<p>plain words</p>");
         assert_eq!(render("**just bold**"), "<p><strong>just bold</strong></p>");
-    }
-
-    #[test]
-    fn about_sizes_come_back_from_html() {
-        let md = "{lg|big} **{sm|small bold}** *it* ~~gone~~";
-        let html = render(md);
-        assert_eq!(html_to_md(&html), md);
-        assert_eq!(render(&html_to_md(&html)), html);
-        assert_eq!(html_to_md("<span data-size=\"huge\" style=\"x\">a</span><span>b</span>"), "ab");
-        assert_eq!(html_to_md("<p>{lg|typed}</p>"), "\\{lg|typed}");
-        assert_eq!(render(&html_to_md("<p>{lg|typed}</p>")), "<p>{lg|typed}</p>");
-        assert_eq!(html_to_md("<p>{a} b</p>"), "{a} b");
-        assert_eq!(html_to_md("<span data-size=\"sm\">a } b</span>"), "{sm|a \\} b}");
-        assert_eq!(render(&html_to_md("<span data-size=\"sm\">a } b</span>")), "<p><span data-size=\"sm\">a } b</span></p>");
     }
 
     #[test]
@@ -661,26 +486,6 @@ mod tests {
         ];
         for (md, html) in cases {
             assert_eq!(render(md), html, "{md}");
-        }
-    }
-
-    #[test]
-    fn about_mixed_editor_marks_round_trip() {
-        let cases = [
-            ("<b><i>x</i></b>", "<strong><em>x</em></strong>"),
-            ("<i><b>x</b></i>", "<strong><em>x</em></strong>"),
-            ("<b><i><strike>guess</strike></i></b>", "<strong><em><s>guess</s></em></strong>"),
-            ("gu<b>ess</b>", "gu<strong>ess</strong>"),
-            ("g<b>u</b><i>e</i>ss", "g<strong>u</strong><em>e</em>ss"),
-            ("g<i>u</i><b>e</b>ss", "g<em>u</em><strong>e</strong>ss"),
-            ("<b>ab<i>c</i></b>", "<strong>ab<em>c</em></strong>"),
-            ("<i>a<b>b</b></i>c", "<em>a<strong>b</strong></em>c"),
-            ("g<b>u<i>e<strike>s</strike></i></b>s", "g<strong>u<em>e<s>s</s></em></strong>s"),
-            ("g<strike>u<b>e</b></strike><i>ss</i>", "g<s>u<strong>e</strong></s><em>ss</em>"),
-        ];
-        for (html, want) in cases {
-            let md = html_to_md(&format!("<p>{html}</p>"));
-            assert_eq!(render(&md), format!("<p>{want}</p>"), "{md}");
         }
     }
 

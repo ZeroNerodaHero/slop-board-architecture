@@ -12,8 +12,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sqlx::{Connection, PgConnection};
 
-use crate::about_md::{html_to_md, render, text_to_md};
-use crate::about_page::{about_key, decode_entities, ext_of, file_src, http_url, StoredBlock, StoredPage, BLOCKS_MAX};
+use crate::about_md::render;
+use crate::about_page::{about_key, ext_of, file_src, http_url, BLOCKS_MAX};
 use crate::auth::Me;
 use crate::chat::clean_text;
 use crate::s3;
@@ -48,10 +48,6 @@ const ITEMS_MAX: usize = 12;
 const ID_MAX: usize = 16;
 const MAX_DOC: usize = 2 * 1024 * 1024;
 const PRESETS: usize = 3;
-const CARD_X: i32 = 1600;
-const SLOT: i32 = 100;
-const MEDIA_AT: i32 = 50;
-const CARD_TITLES: [&str; 7] = ["about me", "hello", "my setup", "rules", "links", "faq", "more"];
 
 type Files = HashMap<i64, (String, String)>;
 type Slots = Vec<Option<Doc>>;
@@ -542,144 +538,16 @@ fn read_doc(doc: &Doc, have: &Files) -> Page {
     Page { cols, pcols: doc_pcols(doc), blocks: normalize(&laid(doc), have, cols) }
 }
 
-fn upgraded_page(blocks: Vec<Block>) -> Page {
-    Page { cols: if blocks.is_empty() { NEW_COLS } else { LEGACY_COLS }, pcols: PHONE_COLS, blocks }
+fn empty_page() -> Page {
+    Page { cols: NEW_COLS, pcols: PHONE_COLS, blocks: Vec::new() }
 }
 
 fn files_of(blocks: &[Block]) -> impl Iterator<Item = i64> + '_ {
     blocks.iter().flat_map(|b| [b.file, b.bg].into_iter().chain(b.items.iter().map(|i| i.file))).filter(|id| *id > 0)
 }
 
-fn card_of(b: &StoredBlock) -> Option<(usize, i32)> {
-    if b.x != CARD_X || b.y < 0 {
-        return None;
-    }
-    let slot = usize::try_from(b.y / SLOT).ok().filter(|s| *s < CARD_TITLES.len())?;
-    let part = b.y % SLOT;
-    match b.kind.as_str() {
-        "text" if part < MEDIA_AT => Some((slot, part)),
-        "image" | "video" | "sound" if part >= MEDIA_AT => Some((slot, part)),
-        _ => None,
-    }
-}
-
-fn plain_between<'a>(html: &'a str, open: &str, close: &str) -> Option<(&'a str, &'a str)> {
-    let rest = html.strip_prefix(open)?;
-    let end = rest.find(close)?;
-    let inner = &rest[..end];
-    (!inner.contains('<')).then_some((inner, &rest[end + close.len()..]))
-}
-
-fn card_head(html: &str) -> Option<(String, String, String)> {
-    let (title, rest) = plain_between(html, "<h3>", "</h3>")?;
-    let (body, rest) = plain_between(rest, "<p>", "</p>")?;
-    let link = if rest.is_empty() {
-        ""
-    } else {
-        let (link, tail) = plain_between(rest, "<blockquote>", "</blockquote>")?;
-        if !tail.is_empty() {
-            return None;
-        }
-        link
-    };
-    Some((decode_entities(title), decode_entities(body), decode_entities(link)))
-}
-
-fn card_more(html: &str) -> Option<String> {
-    let (body, rest) = plain_between(html, "<p>", "</p>")?;
-    rest.is_empty().then(|| decode_entities(body))
-}
-
-fn short_link(href: &str) -> String {
-    let Ok(url) = url::Url::parse(href) else { return href.chars().take(LABEL_MAX).collect() };
-    let host = url.host_str().unwrap_or_default().trim_start_matches("www.");
-    let path = if url.path() == "/" { "" } else { url.path() };
-    format!("{host}{path}").chars().take(LABEL_MAX).collect()
-}
-
-fn media_block(b: &StoredBlock, span: i64) -> Block {
-    let kind = match b.kind.as_str() {
-        "image" => "image",
-        "video" => "clip",
-        _ => "sound",
-    };
-    Block { kind: kind.to_owned(), span, file: b.id, ..Block::default() }
-}
-
-pub(crate) fn upgrade(v1: &StoredPage, texts: &HashMap<i64, String>) -> Vec<Block> {
-    let mut words: Vec<Vec<(i32, &StoredBlock)>> = (0..CARD_TITLES.len()).map(|_| Vec::new()).collect();
-    let mut media: Vec<Vec<(i32, &StoredBlock)>> = (0..CARD_TITLES.len()).map(|_| Vec::new()).collect();
-    for b in &v1.blocks {
-        match card_of(b) {
-            Some((slot, part)) if b.kind == "text" => words[slot].push((part, b)),
-            Some((slot, part)) => media[slot].push((part, b)),
-            None => {}
-        }
-    }
-    let mut out = Vec::new();
-    for slot in 0..CARD_TITLES.len() {
-        words[slot].sort_by_key(|(part, _)| *part);
-        media[slot].sort_by_key(|(part, _)| *part);
-        let Some((_, first)) = words[slot].first().or(media[slot].first()) else { continue };
-        if first.z <= 0 {
-            continue;
-        }
-        let mut title = CARD_TITLES[slot].to_owned();
-        let mut link_to = String::new();
-        let mut segments: Vec<String> = Vec::new();
-        let mut plain = String::new();
-        for (i, (_, b)) in words[slot].iter().enumerate() {
-            let html = texts.get(&b.id).map(String::as_str).unwrap_or_default();
-            if let Some((t, body, l)) = (i == 0).then(|| card_head(html)).flatten() {
-                let t = line(&t, TITLE_MAX);
-                if !t.is_empty() {
-                    title = t;
-                }
-                plain.push_str(&body);
-                link_to = http_url(&l).unwrap_or_default();
-            } else if let Some(more) = (i > 0).then(|| card_more(html)).flatten() {
-                plain.push_str(&more);
-            } else {
-                if !plain.trim().is_empty() {
-                    segments.push(text_to_md(&plain));
-                }
-                plain.clear();
-                let md = html_to_md(html);
-                if !md.is_empty() {
-                    segments.push(md);
-                }
-            }
-        }
-        if !plain.trim().is_empty() {
-            segments.push(text_to_md(&plain));
-        }
-        let files: Vec<&StoredBlock> = media[slot].iter().map(|(_, b)| *b).filter(|b| b.id > 0).collect();
-        let md = segments.join("\n\n");
-        if md.trim().is_empty() && link_to.is_empty() && files.is_empty() {
-            continue;
-        }
-        let picture = files.iter().find(|b| b.kind == "image").map(|b| b.id);
-        let mut panel = Block { kind: "panel".to_owned(), span: 6, title, md, file: picture.unwrap_or(0), ..Block::default() };
-        if !link_to.is_empty() {
-            panel.label = short_link(&link_to);
-            panel.link = link_to;
-        }
-        out.push(panel);
-        for m in files {
-            if Some(m.id) != picture {
-                out.push(media_block(m, 6));
-            }
-        }
-    }
-    for (i, b) in out.iter_mut().enumerate() {
-        b.id = format!("u{i}");
-    }
-    flow(&out)
-}
-
 struct Loaded {
     row: Option<uuid::Uuid>,
-    v1: StoredPage,
     draft: Option<Doc>,
     published: Option<Doc>,
     have: Files,
@@ -688,7 +556,7 @@ struct Loaded {
     avatar: Option<i64>,
 }
 
-type LoadRow = (uuid::Uuid, Value, Option<Value>, Option<Value>, Value, Option<DateTime<Utc>>, Option<i64>);
+type LoadRow = (uuid::Uuid, Option<Value>, Option<Value>, Value, Option<DateTime<Utc>>, Option<i64>);
 
 async fn files_for(conn: &mut PgConnection, name: &str) -> Result<Files, ApiError> {
     let files: Vec<(i64, String, String)> = sqlx::query_as("SELECT id, kind, mime FROM about_files WHERE name = $1").bind(name).fetch_all(&mut *conn).await?;
@@ -697,7 +565,7 @@ async fn files_for(conn: &mut PgConnection, name: &str) -> Result<Files, ApiErro
 
 async fn load(conn: &mut PgConnection, name: &str) -> Result<Loaded, ApiError> {
     let row: Option<LoadRow> = sqlx::query_as(
-        "SELECT id, about_page, about_draft, about_published, socials, CASE WHEN password_hash IS NOT NULL THEN created_at END,
+        "SELECT id, about_draft, about_published, socials, CASE WHEN password_hash IS NOT NULL THEN created_at END,
                 (EXTRACT(EPOCH FROM avatar_at))::bigint
          FROM users WHERE name = $1",
     )
@@ -705,13 +573,12 @@ async fn load(conn: &mut PgConnection, name: &str) -> Result<Loaded, ApiError> {
     .fetch_optional(&mut *conn)
     .await?;
     let have = files_for(conn, name).await?;
-    let Some((row, v1, draft, published, socials, joined, avatar)) = row else {
-        return Ok(Loaded { row: None, v1: StoredPage::default(), draft: None, published: None, have, socials: Value::Null, joined: None, avatar: None });
+    let Some((row, draft, published, socials, joined, avatar)) = row else {
+        return Ok(Loaded { row: None, draft: None, published: None, have, socials: Value::Null, joined: None, avatar: None });
     };
     let doc = |v: Option<Value>| v.and_then(|v| serde_json::from_value::<Doc>(v).ok());
     Ok(Loaded {
         row: Some(row),
-        v1: serde_json::from_value(v1).unwrap_or_default(),
         draft: doc(draft),
         published: doc(published),
         have,
@@ -721,28 +588,10 @@ async fn load(conn: &mut PgConnection, name: &str) -> Result<Loaded, ApiError> {
     })
 }
 
-async fn upgraded(s: &AppState, l: &Loaded) -> Page {
-    let Some(row) = l.row else { return upgraded_page(Vec::new()) };
-    let mut texts = HashMap::new();
-    for b in l.v1.blocks.iter().filter(|b| b.kind == "text") {
-        if !matches!(l.have.get(&b.id), Some((kind, _)) if kind == "text") {
-            continue;
-        }
-        match s3::get(&s.s3, &about_key(row, b.id, "html")).await {
-            Ok(Some(bytes)) => {
-                texts.insert(b.id, String::from_utf8(bytes).unwrap_or_default());
-            }
-            Ok(None) => {}
-            Err(e) => log::warn!("s3: about text {} for an old page: {e}", b.id),
-        }
-    }
-    upgraded_page(normalize(&upgrade(&l.v1, &texts), &l.have, LEGACY_COLS))
-}
-
-async fn pages(s: &AppState, l: &Loaded) -> (Page, Page) {
+fn pages(l: &Loaded) -> (Page, Page) {
     let published = match &l.published {
         Some(doc) => read_doc(doc, &l.have),
-        None => upgraded(s, l).await,
+        None => empty_page(),
     };
     let draft = match &l.draft {
         Some(doc) => read_doc(doc, &l.have),
@@ -794,7 +643,7 @@ pub(crate) async fn published(s: &AppState, name: &str) -> Result<Published, Api
     let mut conn = s.db.acquire().await?;
     let l = load(&mut conn, name).await?;
     drop(conn);
-    let (_, page) = pages(s, &l).await;
+    let (_, page) = pages(&l);
     let socials = serde_json::from_value::<crate::profile::Socials>(l.socials.clone()).unwrap_or_default();
     let kinds: Vec<String> = socials.links.iter().filter_map(|k| serde_json::to_value(k.kind).ok().and_then(|v| v.as_str().map(str::to_owned))).collect();
     let blocks = page.blocks.into_iter().filter(|b| !blank(b, kinds.len())).collect();
@@ -826,12 +675,12 @@ async fn get_published(State(s): State<AppState>, Name(name): Name) -> ApiResult
     let mut conn = s.db.acquire().await?;
     let l = load(&mut conn, &name).await?;
     drop(conn);
-    let (_, published) = pages(&s, &l).await;
+    let (_, published) = pages(&l);
     Ok(Json(answer(&s, &name, &l, &published).await?))
 }
 
 async fn draft_answer(s: &AppState, name: &str, l: &Loaded) -> ApiResult {
-    let (draft, published) = pages(s, l).await;
+    let (draft, published) = pages(l);
     let mut out = answer(s, name, l, &draft).await?;
     out["changed"] = json!(draft != published);
     Ok(Json(out))
@@ -850,7 +699,7 @@ where
     F: for<'c> FnOnce(&'c mut PgConnection) -> std::pin::Pin<Box<dyn std::future::Future<Output = ApiResult> + Send + 'c>>,
 {
     let mut conn = s.db.acquire().await?;
-    let lock = format!("about-page:{name}");
+    let lock = format!("about-blocks:{name}");
     sqlx::query("SELECT pg_advisory_lock(hashtext($1))").bind(&lock).execute(&mut *conn).await?;
     let result = work(&mut conn).await;
     if let Err(e) = sqlx::query("SELECT pg_advisory_unlock(hashtext($1))").bind(&lock).execute(&mut *conn).await {
@@ -902,7 +751,7 @@ async fn publish(State(s): State<AppState>, Name(name): Name, me: Me) -> ApiResu
     locked(&s, &name, move |conn| {
         Box::pin(async move {
             let l = load(conn, &who).await?;
-            let (draft, _) = pages(&state, &l).await;
+            let (draft, _) = pages(&l);
             let doc = serde_json::to_value(doc_of(draft)).map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "could not publish the page"))?;
             sqlx::query("UPDATE users SET about_published = $2, about_draft = NULL, updated_at = now() WHERE name = $1").bind(&who).bind(doc).execute(&mut *conn).await?;
             sweep(&state, conn, &who, row).await?;
@@ -1043,10 +892,7 @@ pub(crate) async fn kept_by_blocks(conn: &mut PgConnection, name: &str) -> Resul
 }
 
 async fn sweep(s: &AppState, conn: &mut PgConnection, name: &str, row: uuid::Uuid) -> Result<(), ApiError> {
-    let mut kept = kept_by_blocks(&mut *conn, name).await?;
-    let v1: Option<Value> = sqlx::query_scalar("SELECT about_page FROM users WHERE name = $1").bind(name).fetch_optional(&mut *conn).await?;
-    let v1: StoredPage = v1.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
-    kept.extend(v1.blocks.iter().map(|b| b.id));
+    let kept = kept_by_blocks(&mut *conn, name).await?;
     let stale: Vec<(i64, String, String)> = sqlx::query_as(
         "SELECT id, kind, mime FROM about_files WHERE name = $1 AND kind <> 'text' AND created_at < now() - interval '1 hour'",
     )
@@ -1202,8 +1048,7 @@ mod tests {
     #[test]
     fn a_new_page_is_sixteen_columns_and_an_old_one_keeps_ten() {
         let have = files();
-        assert_eq!(upgraded_page(Vec::new()).cols, NEW_COLS);
-        assert_eq!(upgraded_page(vec![at("text", "a", 1, 1, 2, 2)]).cols, LEGACY_COLS);
+        assert_eq!(empty_page().cols, NEW_COLS);
         let old: Doc = serde_json::from_value(json!({ "v": 3, "blocks": [{ "id": "a", "kind": "text", "col": 9, "row": 1, "w": 2, "h": 2 }] })).unwrap();
         let page = read_doc(&old, &have);
         assert_eq!((page.cols, rects(&page.blocks)), (LEGACY_COLS, vec![(9, 1, 2, 2)]));
@@ -1550,42 +1395,6 @@ mod tests {
         assert_eq!(clean_all(&[a.clone(), twin], &have, LEGACY_COLS).unwrap_err().message(), "a block is on the page twice");
         let many: Vec<Block> = (0..=BLOCKS_MAX).map(|_| block("divider")).collect();
         assert_eq!(clean_all(&many, &have, LEGACY_COLS).unwrap_err().message(), "60 blocks at most");
-    }
-
-    fn stored(kind: &str, id: i64, x: i32, y: i32, z: i32, w: i32) -> StoredBlock {
-        StoredBlock { kind: kind.to_owned(), id, x, y, z, w, h: 0, look: crate::about_page::Paint::default() }
-    }
-
-    #[test]
-    fn old_cards_become_panels_in_their_order() {
-        let page = StoredPage {
-            blocks: vec![
-                stored("text", 30, 1600, 300, 1, 0),
-                stored("image", 7, 1600, 350, 1, 0),
-                stored("text", 10, 1600, 0, 1, 0),
-                stored("text", 11, 1600, 1, 1, 0),
-                stored("text", 20, 1600, 200, 0, 0),
-            ],
-        };
-        let mut texts = HashMap::new();
-        texts.insert(10, "<h3>what i play</h3><p>horror *games* &amp; ".to_owned() + "chat</p><blockquote>https://www.kit.co/wolf</blockquote>");
-        texts.insert(11, "<p> and more</p>".to_owned());
-        texts.insert(20, "<h3>off</h3><p>hidden</p>".to_owned());
-        texts.insert(30, "<h3>rules</h3><p>1. be nice\n2. no spoilers</p>".to_owned());
-        let out = upgrade(&page, &texts);
-        let kinds: Vec<&str> = out.iter().map(|b| b.kind.as_str()).collect();
-        assert_eq!(kinds, vec!["panel", "panel"]);
-        assert_eq!(out[0].title, "what i play");
-        assert_eq!(out[0].md, "horror \\*games\\* & chat and more");
-        assert_eq!((out[0].label.as_str(), out[0].link.as_str()), ("kit.co/wolf", "https://www.kit.co/wolf"));
-        assert_eq!((out[1].title.as_str(), out[1].file), ("rules", 7));
-        assert_eq!(rects(&out), vec![(1, 1, 5, 3), (6, 1, 5, 3)]);
-        assert_eq!(render(&out[1].md), "<ol><li>be nice</li><li>no spoilers</li></ol>");
-        let ids: Vec<&str> = out.iter().map(|b| b.id.as_str()).collect();
-        assert_eq!(ids, vec!["u0", "u1"]);
-        let kept = normalize(&out, &files(), LEGACY_COLS);
-        assert_eq!(kept.len(), 2);
-        assert_eq!(kept[0].fill, "card");
     }
 
     #[test]

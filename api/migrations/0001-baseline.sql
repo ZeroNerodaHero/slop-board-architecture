@@ -1068,7 +1068,6 @@ CREATE TABLE public.users (
     socials jsonb DEFAULT '{"size": "medium", "links": [], "layout": "row"}'::jsonb NOT NULL,
     about text DEFAULT ''::text NOT NULL,
     notify jsonb DEFAULT '{}'::jsonb NOT NULL,
-    about_page jsonb DEFAULT '{"blocks": []}'::jsonb NOT NULL,
     about_draft jsonb,
     about_published jsonb,
     custom_avatar_at timestamp with time zone,
