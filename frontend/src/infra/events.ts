@@ -263,12 +263,12 @@ class TabLink implements Link {
 const RT_OWN = new Set(['ready', 'subbed', 'ack', 'nack', 'authed', 'behind', 'beat', 'gap', 'error']);
 
 export function topicOfWatch(name: string): string {
-  if (name.startsWith('group:')) return name;
+  if (name.startsWith('group:') || name.startsWith('board:')) return name;
   return `presence:${name}`;
 }
 
 export function watchOfTopic(topic: string): string | null {
-  if (topic.startsWith('group:')) return topic;
+  if (topic.startsWith('group:') || topic.startsWith('board:')) return topic;
   if (topic.startsWith('presence:')) return topic.slice('presence:'.length);
   return null;
 }

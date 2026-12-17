@@ -88,9 +88,9 @@ export function PostText({
 }
 
 export function AuthorMark({ post }: { post: Post }) {
-  if (post.account) return <Face name={post.account.name} version={post.account.avatar} className="h-5 w-5 shrink-0 rounded-sm" />
+  if (post.author) return <Face name={post.author.name} version={post.author.avatar} className="h-5 w-5 shrink-0 rounded-none" />
   return (
-    <span aria-hidden className="flex h-5 w-5 shrink-0 items-center justify-center rounded-sm text-decrease">
+    <span aria-hidden className="flex h-5 w-5 shrink-0 items-center justify-center text-decrease">
       <RiUserLine size={14} aria-hidden />
     </span>
   )
@@ -102,8 +102,8 @@ function QuoteBody({ post }: { post: Post | undefined }) {
     <div>
       <div className="flex min-w-0 flex-nowrap items-baseline gap-1.5">
         <AuthorMark post={post} />
-        <span className={cn('min-w-0 flex-1 truncate font-semibold', post.account ? 'text-textPrimary' : 'text-decrease')}>
-          {post.account?.name ?? 'anonymous'}
+        <span className={cn('min-w-0 flex-1 truncate font-semibold', post.author ? 'text-textPrimary' : 'text-decrease')}>
+          {post.author?.name ?? 'anonymous'}
         </span>
         <span className="inline-flex shrink-0 items-baseline gap-1.5 whitespace-nowrap font-code text-xs text-textTertiary">
           {`No.${post.id}`}

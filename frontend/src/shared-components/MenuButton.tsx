@@ -7,7 +7,7 @@ import { cn } from '@/utils/cn';
 export interface MenuItem {
   key: string;
   label: string;
-  onPick: () => void;
+  onPick: () => void | Promise<void>;
   danger?: boolean;
   disabled?: boolean;
   flash?: string;

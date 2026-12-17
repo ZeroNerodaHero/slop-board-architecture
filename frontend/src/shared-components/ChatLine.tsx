@@ -217,8 +217,10 @@ export function LineActions({
         ? {
             ...item,
             onPick: () => {
-              item.onPick();
-              setNote(item.flash ?? null);
+              void Promise.resolve(item.onPick()).then(
+                () => setNote(item.flash ?? null),
+                () => undefined
+              );
             }
           }
         : item
@@ -253,12 +255,14 @@ export interface Quoted {
   images: number;
   video?: boolean;
   audio?: boolean;
+  file?: boolean;
   gone?: boolean;
 }
 
-export function quoteWords(q: Pick<Quoted, 'text' | 'images' | 'video' | 'audio'>): string {
+export function quoteWords(q: Pick<Quoted, 'text' | 'images' | 'video' | 'audio' | 'file'>): string {
   if (q.text) return plainEmotes(q.text).replace(/\s+/g, ' ');
   if (q.video && q.images === 0) return 'a video';
+  if (q.file && q.images === 0) return 'a file';
   if (q.audio && q.images === 0) return 'a voice message';
   if (q.images > 1) return `${q.images} pictures`;
   if (q.images === 1) return 'a picture';

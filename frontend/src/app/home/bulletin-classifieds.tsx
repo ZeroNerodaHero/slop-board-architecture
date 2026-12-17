@@ -1,9 +1,9 @@
 import { useRef, type CSSProperties } from 'react'
 import { Link } from 'react-router-dom'
 
-import type { BulletinItem, Placement } from '@/app/home/bulletin-client'
+import { greenLine } from '@/app/board/catalog'
+import { bodyOf, type BulletinItem, gallery, type Placement } from '@/app/home/bulletin-service'
 import { useBulletinLayout } from '@/app/home/bulletin-window'
-import { BOARDS } from '@/contracts/model'
 import { useIsMobile } from '@/infra/mobile'
 import { OFFLINE_LINE, SECTION_TITLE } from '@/shared-components/section'
 import { Tooltip } from '@/shared-components/Tooltip'
@@ -14,15 +14,6 @@ const GAP = 6
 
 const BOX =
   'flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-none border border-primaryStroke bg-backgroundSecondary outline-none hover:border-secondaryStroke focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue'
-
-function tone(board: string): string | undefined {
-  const found = BOARDS.find((item) => item.slug === board)
-  return found ? 'rgb(' + found.accent.join(' ') + ')' : undefined
-}
-
-function greenLine(line: string): boolean {
-  return line.startsWith('>') && !/^>>\d/.test(line)
-}
 
 function Lines({ lines, clamp, lineH, className }: { lines: string[]; clamp: number; lineH: number; className?: string }) {
   if (clamp <= 0 || lines.length === 0) return null
@@ -37,10 +28,10 @@ function Lines({ lines, clamp, lineH, className }: { lines: string[]; clamp: num
   )
 }
 
-function Pic({ src, w, h, className, style }: { src: string; w: number; h: number; className?: string; style?: CSSProperties }) {
+function Pic({ src, className, style }: { src: string; className?: string; style?: CSSProperties }) {
   return (
     <span className={cn('block shrink-0 overflow-hidden border border-primaryStroke bg-backgroundTertiary', className)} style={style}>
-      <img src={src} alt="" width={w} height={h} className="h-full w-full object-cover" />
+      <img src={src} alt="" className="h-full w-full object-cover" />
     </span>
   )
 }
@@ -48,55 +39,22 @@ function Pic({ src, w, h, className, style }: { src: string; w: number; h: numbe
 function Counts({ item, className }: { item: BulletinItem; className?: string }) {
   return (
     <span className={cn('flex shrink-0 items-baseline gap-2 overflow-hidden whitespace-nowrap font-code text-[10px] leading-4 text-textTertiary', className)}>
-      <span style={{ color: tone(item.board) }}>/{item.board}/</span>
+      <span style={{ color: item.color }}>/{item.board}/</span>
       <Tooltip content={item.replies + ' replies'}>
         <span>
           <span className="text-textSecondary">{compactCount(item.replies)}</span> r
-        </span>
-      </Tooltip>
-      <Tooltip content={item.views + ' views'}>
-        <span>
-          <span className="text-textSecondary">{compactCount(item.views)}</span> v
         </span>
       </Tooltip>
     </span>
   )
 }
 
-type PicSrc = { src: string; w: number; h: number }
-
-const FILLER_TEXT = new Set(['same here', 'same read', 'worth a look', 'still here', 'clip'])
-
-function gallery(item: BulletinItem): PicSrc[] {
-  const out: PicSrc[] = []
-  const seen = new Set<string>()
-  for (const pic of [item.image ?? item.thumb, ...item.tail.map((reply) => reply.image)]) {
-    if (!pic || seen.has(pic.src)) continue
-    seen.add(pic.src)
-    out.push(pic)
-  }
-  return out
-}
-
-function clean(line: string): string {
-  return line.replace(/https?:\/\/\S+/g, '').replace(/[ \t]+/g, ' ').trim()
-}
-
-function bodyOf(item: BulletinItem): string[] {
-  const own = item.lines.map(clean).filter(Boolean)
-  const replies = item.tail
-    .map((reply) => clean(reply.text.replace(/^(>>\d+\s*)+/, '')))
-    .filter((text) => text && !FILLER_TEXT.has(text.toLowerCase()))
-    .map((text) => '>> ' + text)
-  return own.length >= 3 ? own : [...own, ...replies]
-}
-
-function Strip({ pics, count, className, style }: { pics: PicSrc[]; count: number; className?: string; style?: CSSProperties }) {
+function Strip({ pics, count, className, style }: { pics: string[]; count: number; className?: string; style?: CSSProperties }) {
   const shown = pics.slice(0, Math.max(1, count))
   return (
     <span className={cn('grid min-h-0 min-w-0 gap-1.5 overflow-hidden', className)} style={{ ...style, gridTemplateColumns: 'repeat(' + shown.length + ', minmax(0, 1fr))' }}>
       {shown.map((pic) => (
-        <Pic key={pic.src} src={pic.src} w={pic.w} h={pic.h} className="h-full w-full" />
+        <Pic key={pic} src={pic} className="h-full w-full" />
       ))}
     </span>
   )
@@ -116,15 +74,14 @@ function Display({ item, place, w, h }: { item: BulletinItem; place: Placement; 
   return (
     <Link to={'/board/' + item.board + '/' + item.slug} className={cn(BOX, 'border-2')} data-size={place.size}>
       <span className="flex shrink-0 items-baseline justify-between gap-2 border-b border-primaryStroke px-2 py-0.5 font-code text-[10px] leading-4 text-textTertiary">
-        <span style={{ color: tone(item.board) }}>/{item.board}/</span>
-        <span>{'no. ' + item.no}</span>
+        <span style={{ color: item.color }}>/{item.board}/</span>
       </span>
       <span className={cn('flex min-h-0 flex-1 gap-3 overflow-hidden p-2', tall ? 'flex-col' : 'flex-row')}>
         {pics.length && tall ? <Strip pics={pics} count={topCount} className="w-full shrink-0" style={{ height: topH }} /> : null}
         {pics.length && !tall ? (
           <span className="grid h-full w-[40%] shrink-0 gap-1.5 overflow-hidden" style={{ gridTemplateRows: 'repeat(' + sideCount + ', minmax(0, 1fr))' }}>
             {pics.slice(0, sideCount).map((pic) => (
-              <Pic key={pic.src} src={pic.src} w={pic.w} h={pic.h} className="h-full w-full" />
+              <Pic key={pic} src={pic} className="h-full w-full" />
             ))}
           </span>
         ) : null}
@@ -185,7 +142,7 @@ function Ad({ item, place, w, h, phone }: { item: BulletinItem; place: Placement
           {text ? <span className={cn('min-h-0 min-w-0 overflow-hidden', mode === 'side' ? 'flex-1' : 'shrink-0')}>{text}</span> : mode === 'side' ? <span className="flex-1" /> : null}
           {mode === 'side' && lead ? (
             <span className="block h-full shrink-0" style={{ width: sideW }}>
-              <Pic src={lead.src} w={lead.w} h={lead.h} className="h-full w-full" />
+              <Pic src={lead} className="h-full w-full" />
             </span>
           ) : null}
           {mode === 'poster' ? <Strip pics={pics} count={posterCount} className="w-full shrink-0" style={{ height: posterH }} /> : null}

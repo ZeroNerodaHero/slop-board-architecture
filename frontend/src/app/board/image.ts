@@ -1,10 +1,11 @@
-import type { PostImage } from '@/contracts/model'
-
-export function readPostImage(file: File): Promise<PostImage> {
+export function imageLoads(file: File): Promise<void> {
   return new Promise((resolve, reject) => {
     const src = URL.createObjectURL(file)
     const img = new Image()
-    img.onload = () => resolve({ src, alt: file.name.replace(/\.[^.]+$/, ''), w: img.naturalWidth, h: img.naturalHeight })
+    img.onload = () => {
+      URL.revokeObjectURL(src)
+      resolve()
+    }
     img.onerror = () => {
       URL.revokeObjectURL(src)
       reject(new Error('image'))

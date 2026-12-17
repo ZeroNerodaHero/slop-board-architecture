@@ -45,7 +45,7 @@ function loadTurnstileConfig(): Promise<void> {
 
 let scriptLoaded: Promise<TurnstileApi> | null = null;
 
-function loadScript(): Promise<TurnstileApi> {
+export function loadScript(): Promise<TurnstileApi> {
   if (window.turnstile) return Promise.resolve(window.turnstile);
   if (!scriptLoaded) {
     scriptLoaded = new Promise<TurnstileApi>((resolve, reject) => {

@@ -1,40 +1,33 @@
-import { boardStore } from '@/app/board/store'
-import { postsOf } from '@/app/board/seed-images'
-import { BOARDS } from '@/contracts/model'
+import type { FeedPost, ThreadCard } from '@/contracts/model'
 
-export type SizeClass = 'big' | 'mid' | 'small'
+type SizeClass = 'big' | 'mid' | 'small'
 
-export interface BulletinReply {
+interface BulletinReply {
   id: number
-  who: string
   text: string
-  image: { src: string; w: number; h: number } | null
+  image: string | null
 }
 
 export interface BulletinItem {
   id: string
   board: string
+  color: string
   slug: string
-  no: number
   subject: string
   lines: string[]
   replies: number
-  images: number
-  views: number
-  image: { src: string; w: number; h: number } | null
-  thumb: { src: string; w: number; h: number } | null
+  image: string | null
   tail: BulletinReply[]
   rows: number
   chars: number
   size: SizeClass
-  score: number
 }
 
-export interface BulletinWindow {
+interface BulletinWindow {
   width: number
   height: number
   seed: number
-  phone?: boolean
+  phone: boolean
 }
 
 export interface Placement {
@@ -55,35 +48,11 @@ export interface BulletinLayout {
   items: Record<string, BulletinItem>
 }
 
-interface Cached {
-  sig: string
-  item: BulletinItem
-}
-
-const cache = new Map<string, Cached>()
-
-const SEED_ORDER = ['tech', 'meta', 'games', 'anime', 'music', 'soc', 'auto', 'random']
-
-const FILLER = new Set(['opening note', 'still here', '>same here', '>same read', '>worth a look', 'clip'])
-
 const GAP = 6
-
-function decode(text: string): string {
-  return text
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<[^>]+>/g, '')
-    .replace(/&#x([0-9a-f]+);/gi, (_, h: string) => String.fromCodePoint(parseInt(h, 16)))
-    .replace(/&#(\d+);/g, (_, d: string) => String.fromCodePoint(Number(d)))
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&amp;/g, '&')
-}
 
 function opLines(text: string): string[] {
   const out: string[] = []
-  for (const raw of decode(text).replace(/\r/g, '').split('\n')) {
+  for (const raw of text.replace(/\r/g, '').split('\n')) {
     const line = raw.replace(/[ \t]+/g, ' ').trim()
     if (!line && (!out.length || !out[out.length - 1])) continue
     out.push(line)
@@ -96,18 +65,7 @@ function norm(text: string): string {
   return text.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
 }
 
-function viewsOf(slug: string): number {
-  let hash = 0
-  for (let i = 0; i < slug.length; i += 1) hash = (hash * 33 + slug.charCodeAt(i)) >>> 0
-  return 80 + (hash % 4200)
-}
-
-function seedNoOf(board: string, no: number): number {
-  const bi = SEED_ORDER.indexOf(board)
-  return bi < 0 ? no : no - (bi + 1) * 1_000_000_000
-}
-
-export function classify(rows: number, chars: number, hasImage: boolean): SizeClass {
+function classify(rows: number, chars: number, hasImage: boolean): SizeClass {
   if (chars === 0) return 'small'
   if (rows >= 8 || chars >= 700 || (hasImage && (rows >= 5 || chars >= 420))) return 'big'
   if (chars <= 90 && rows <= 2 && !(hasImage && chars > 60)) return 'small'
@@ -120,93 +78,68 @@ function visualRows(lines: string[], width: number): number {
   return rows
 }
 
-function buildItem(board: string, slug: string): BulletinItem | null {
-  const thread = boardStore.thread(board, slug)
-  const card = boardStore.threadsFor(board).active.find((item) => item.slug === slug)
-  if (!thread || !card) return null
-  const op = thread.posts[0]
-  const seedNo = seedNoOf(board, op?.id ?? card.no)
-  const seed = postsOf(board).find((item) => item.no === seedNo)
-  const subject = (thread.subject || card.subject || '').trim()
-  const storeText = op?.text ?? card.excerpt
-  const seedText = seed?.com ?? ''
-  const text = storeText.length >= seedText.length ? storeText : seedText
-  let lines = opLines(text)
+function buildItem(card: ThreadCard, replies: FeedPost[], color: string): BulletinItem {
+  const subject = card.subject.trim()
+  let lines = opLines(card.excerpt)
   const first = lines[0]
   if (first && subject && norm(first) === norm(subject)) lines = lines.slice(1)
   const chars = lines.join(' ').replace(/\s+/g, ' ').trim().length
   const rows = visualRows(lines, 60)
-  const opImage = op?.images[0]
-  const image = opImage
-    ? { src: opImage.src, w: opImage.w || 4, h: opImage.h || 3 }
-    : card.thumb
-      ? { src: card.thumb, w: card.thumbW || 4, h: card.thumbH || 3 }
-      : null
-  const thumb = card.thumb ? { src: card.thumb, w: card.thumbW || 4, h: card.thumbH || 3 } : image
-  const loadedReplies = Math.max(0, thread.posts.length - 1)
-  const replies = Math.max(card.replies, loadedReplies, seed?.replies ?? 0)
-  const images = Math.max(seed?.images ?? 0, thread.listedImages ?? 0, opImage ? 1 : 0)
-  const tail = thread.posts
-    .slice(1)
-    .filter((post) => (post.text.trim() && !FILLER.has(post.text.trim())) || (post.images.length > 0 && post.id < 50_000))
+  const image = card.thumb
+  const tail = replies
+    .filter((post) => post.text.trim() || post.images.length > 0)
     .slice(0, 6)
-    .map((post) => ({
-      id: post.id,
-      who: post.anon ?? post.account?.name ?? '',
-      text: opLines(post.text).join(' '),
-      image: post.images[0] ? { src: post.images[0].src, w: post.images[0].w || 4, h: post.images[0].h || 3 } : null
-    }))
-  const views = viewsOf(slug)
-  const id = thread.id || board + '/' + slug
-  const sig = [chars, rows, replies, images, image?.src ?? '', lines.length].join(':')
-  const hit = cache.get(id)
-  if (hit && hit.sig === sig) return hit.item
-  const size = classify(rows, chars, Boolean(image))
-  const item: BulletinItem = {
-    id,
-    board,
-    slug,
-    no: seedNo,
+    .map((post) => ({ id: post.postId, text: opLines(post.text).join(' '), image: post.images[0]?.src ?? null }))
+  return {
+    id: `${card.board}/${card.slug}`,
+    board: card.board,
+    color,
+    slug: card.slug,
     subject,
     lines,
-    replies,
-    images,
-    views,
+    replies: card.replies,
     image,
-    thumb,
     tail,
     rows,
     chars,
-    size,
-    score: views + replies * 6
+    size: classify(rows, chars, Boolean(image))
   }
-  cache.set(id, { sig, item })
-  return item
 }
 
-function filler(item: BulletinItem): boolean {
-  if (item.slug.startsWith('replies-') || item.slug.startsWith('attachment-dump')) return true
-  if (FILLER.has(item.subject.toLowerCase())) return true
-  return item.chars === 0 && !item.image && !item.subject
+export function classifiedThreads(boards: { color: string; cards: ThreadCard[] }[], feed: FeedPost[]): BulletinItem[] {
+  const replies = new Map<string, FeedPost[]>()
+  for (const post of feed) {
+    if (post.kind !== 'reply') continue
+    const key = `${post.board}/${post.slug}`
+    replies.set(key, [...(replies.get(key) ?? []), post])
+  }
+  return boards
+    .flatMap(({ color, cards }) => cards.map((card) => buildItem(card, replies.get(`${card.board}/${card.slug}`) ?? [], color)))
+    .sort((a, b) => b.replies - a.replies || a.slug.localeCompare(b.slug))
 }
 
-export function classifiedThreads(): BulletinItem[] {
-  const out: BulletinItem[] = []
-  for (const board of BOARDS) {
-    for (const card of boardStore.threadsFor(board.slug).active) {
-      const item = buildItem(board.slug, card.slug)
-      if (item && !filler(item)) out.push(item)
-    }
+function clean(line: string): string {
+  return line.replace(/https?:\/\/\S+/g, '').replace(/[ \t]+/g, ' ').trim()
+}
+
+export function bodyOf(item: BulletinItem): string[] {
+  const own = item.lines.map(clean).filter(Boolean)
+  const replies = item.tail
+    .map((reply) => clean(reply.text.replace(/^(>>\d+\s*)+/, '')))
+    .filter(Boolean)
+    .map((text) => '>> ' + text)
+  return own.length >= 3 ? own : [...own, ...replies]
+}
+
+export function gallery(item: BulletinItem): string[] {
+  const out: string[] = []
+  for (const pic of [item.image, ...item.tail.map((reply) => reply.image)]) {
+    if (pic && !out.includes(pic)) out.push(pic)
   }
-  out.sort((a, b) => b.score - a.score || a.slug.localeCompare(b.slug))
   return out
 }
 
-export function classificationCacheSize(): number {
-  return cache.size
-}
-
-export function prng(seed: number): () => number {
+function prng(seed: number): () => number {
   let a = seed >>> 0 || 0x9e3779b9
   return () => {
     a = (a + 0x6d2b79f5) >>> 0
@@ -215,12 +148,6 @@ export function prng(seed: number): () => number {
     t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296
   }
-}
-
-export function hashText(text: string): number {
-  let h = 2166136261
-  for (let i = 0; i < text.length; i += 1) h = Math.imul(h ^ text.charCodeAt(i), 16777619)
-  return h >>> 0
 }
 
 function shuffle<T>(items: T[], rand: () => number): T[] {
@@ -368,8 +295,8 @@ function assign(slots: Slot[], pool: BulletinItem[], rand: () => number): Map<Sl
   return out
 }
 
-export function gridFor(win: BulletinWindow): { cols: number; rows: number; cellW: number; cellH: number } {
-  const phone = win.phone ?? win.width < 560
+function gridFor(win: BulletinWindow): { cols: number; rows: number; cellW: number; cellH: number } {
+  const { phone } = win
   const cols = phone ? 2 : win.width < 760 ? 3 : 4
   const cellW = (win.width - GAP * (cols - 1)) / cols
   const target = phone ? Math.max(120, cellW * 0.72) : Math.max(128, Math.min(176, cellW * 0.74))
@@ -383,9 +310,8 @@ export function gridFor(win: BulletinWindow): { cols: number; rows: number; cell
   return { cols, rows, cellW, cellH }
 }
 
-export function composeBulletin(win: BulletinWindow): BulletinLayout {
+export function composeBulletin(win: BulletinWindow, pool: BulletinItem[]): BulletinLayout {
   const { cols, rows, cellW, cellH } = gridFor(win)
-  const pool = classifiedThreads()
   const rand = prng((win.seed >>> 0) * 2654435761 + cols * 31 + rows)
   let rects: Cell[] = []
   for (let attempt = 0; attempt < 20; attempt += 1) {

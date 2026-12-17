@@ -2,17 +2,16 @@ import { RiArchiveLine, RiPushpinLine, RiSearchLine } from '@remixicon/react'
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Link } from 'react-router-dom'
 
-import { bannersOf, seedReady, subscribeSeed } from '@/app/board/seed-images'
-import { boardStore } from '@/app/board/store'
-import { SECTION_SNAP, TOP_VIEW } from '@/infra/page-snap'
-import type { Board, PostImage, ThreadCard } from '@/contracts/model'
+import { boardColor, useThreads } from '@/app/board/data'
+import { TOP_VIEW } from '@/infra/page-snap'
+import type { Board, ThreadCard } from '@/contracts/model'
 import { buttonClassName } from '@/shared-components/Button'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { cn } from '@/utils/cn'
 
 const URLS = /(?:https?:\/\/|www\.)\S+/gi
 
-export function stripUrls(text: string): string {
+function stripUrls(text: string): string {
   return text.replace(URLS, '').replace(/[ \t]{2,}/g, ' ').trim()
 }
 
@@ -71,13 +70,10 @@ export function threadMatches(query: string, card: ThreadCard, keepSlug = ''): b
   if (keepSlug && card.slug === keepSlug) return true
   const q = query.trim().toLowerCase()
   if (!q) return true
-  const found = boardStore.thread(card.board, card.slug)
-  const text = found ? `${found.subject}\n${found.posts.map((post) => post.text).join('\n')}` : `${card.subject}\n${card.excerpt}`
-  return text.toLowerCase().includes(q)
+  return `${card.subject}\n${card.excerpt}`.toLowerCase().includes(q)
 }
 
-export function CatalogGrid({ id, cards, accent }: { id: string; cards: ThreadCard[]; accent: [number, number, number] }) {
-  const color = `rgb(${accent.join(' ')})`
+export function CatalogGrid({ id, cards, color }: { id: string; cards: ThreadCard[]; color: string }) {
   return (
     <ul id={id} className="grid grid-cols-2 gap-x-1 gap-y-3 min-[420px]:grid-cols-3 lg:grid-cols-6">
       {cards.map((card) => (
@@ -91,8 +87,6 @@ export function CatalogGrid({ id, cards, accent }: { id: string; cards: ThreadCa
 
 function CatalogTile({ card, color }: { card: ThreadCard; color: string }) {
   const lines = opLines(card.excerpt)
-  const w = card.thumbW ?? 4
-  const h = card.thumbH ?? 3
   return (
     <Link
       to={`/board/${card.board}/${card.slug}`}
@@ -101,13 +95,7 @@ function CatalogTile({ card, color }: { card: ThreadCard; color: string }) {
     >
       <span className="flex h-[150px] w-full items-center justify-center overflow-hidden bg-backgroundTertiary">
         {card.thumb && (
-          <img
-            src={card.thumb}
-            alt=""
-            width={w}
-            height={h}
-            className="h-full w-full object-cover transition-[filter] duration-150 group-hover:brightness-110"
-          />
+          <img src={card.thumb} alt="" className="h-full w-full object-cover group-hover:brightness-110" />
         )}
       </span>
       <span className="mt-1 block font-code text-xs text-textTertiary">
@@ -133,10 +121,8 @@ function emitPick() {
   pickListeners.forEach((fn) => fn())
 }
 
-export function useBoardBanner(slug: string, spin: boolean): (PostImage & { pos: string }) | null {
-  const ready = useSyncExternalStore(subscribeSeed, seedReady, () => true)
-  const list = bannersOf(slug, boardStore.fallbackPics())
-  const key = list.map((item) => item.src).join('|')
+function useBoardBanner(slug: string, pics: string[], spin: boolean): string | null {
+  const key = pics.join('|')
   const src = useSyncExternalStore(
     (fn) => {
       pickListeners.add(fn)
@@ -145,24 +131,25 @@ export function useBoardBanner(slug: string, spin: boolean): (PostImage & { pos:
     () => picks.get(slug) ?? '',
     () => ''
   )
+  const spun = useRef<string | null>(null)
   useEffect(() => {
-    if (!ready) return
-    const banners = bannersOf(slug, boardStore.fallbackPics())
+    const banners = key ? key.split('|') : []
     if (banners.length === 0) return
     const have = picks.get(slug)
-    if (!spin && have && banners.some((item) => item.src === have)) return
+    if ((!spin || spun.current === slug) && have && banners.includes(have)) return
+    spun.current = slug
     const next = banners[Math.floor(Math.random() * banners.length)]
-    if (!next || have === next.src) return
-    picks.set(slug, next.src)
+    if (!next || have === next) return
+    picks.set(slug, next)
     emitPick()
-  }, [ready, slug, spin, key])
-  return list.find((item) => item.src === src) ?? null
+  }, [slug, spin, key])
+  return pics.includes(src) ? src : null
 }
 
 const NAME = 'inline-flex h-6 items-center font-code text-lg font-bold leading-[1] tracking-tight'
 
 export function BoardTitle({ board, subject }: { board: Board; subject?: ReactNode }) {
-  const color = `rgb(${board.accent.join(' ')})`
+  const color = boardColor(board.hue)
   const name = `/${board.title}/`
   return (
     <span className="inline-flex h-10 min-w-0 items-center gap-2 leading-[1]">
@@ -238,27 +225,26 @@ export function BoardSearch({ board, id, ghost = false }: { board: string; id: s
 
 export function BoardHead({
   board,
-  threads,
-  posts,
   archived,
   spin = true,
   searchId = 'page'
 }: {
   board: Board
-  threads: number
-  posts: number
   archived?: boolean
   spin?: boolean
   searchId?: string
 }) {
-  const chosen = useBoardBanner(board.slug, spin)
-  const color = `rgb(${board.accent.join(' ')})`
+  const { cards } = useThreads(board.slug)
+  const chosen = useBoardBanner(
+    board.slug,
+    cards.flatMap((card) => (card.thumb ? [card.thumb] : [])),
+    spin
+  )
+  const color = boardColor(board.hue)
   return (
     <section className={cn(TOP_VIEW, 'mb-6')}>
       <div className="relative h-36 overflow-hidden rounded-card bg-backgroundTertiary">
-        {chosen && (
-          <img src={chosen.src} alt="" width={chosen.w} height={chosen.h} className="h-full w-full object-cover" style={{ objectPosition: chosen.pos }} />
-        )}
+        {chosen && <img src={chosen} alt="" className="h-full w-full object-cover" />}
         <div className="absolute inset-x-2 bottom-2 flex items-center justify-end gap-1">
           <BoardSearch board={board.slug} id={searchId} ghost />
           {!archived && (
@@ -275,15 +261,15 @@ export function BoardHead({
           /{board.title}/
         </h2>
         <p className="mt-1 text-xs text-textTertiary">
-          <span className="tabular-nums">{threads}</span> threads
-          <span className="px-1.5">·</span>
-          <span className="tabular-nums">{posts}</span> posts
+          <span className="tabular-nums">{archived ? board.archived : board.threads}</span> threads
+          {!archived && (
+            <>
+              <span className="px-1.5">·</span>
+              <span className="tabular-nums">{board.posts}</span> posts
+            </>
+          )}
         </p>
       </div>
     </section>
   )
-}
-
-export function boardSnapClass() {
-  return cn(SECTION_SNAP, 'min-h-[calc(100dvh-var(--title-row,4rem)-var(--banner-h,0px))]')
 }
