@@ -92,6 +92,21 @@ services:
       HEALTH_FROM: video=http://video:7880/health,voice=http://voice:7881/health,relay=http://relay:9300/health
       COUNTS_FROM: video=http://video:7880/health,voice=http://voice:7881/health
 
+  slot-gate:
+    image: ${IMAGES:-}stream-api:${TAG:-latest}
+    container_name: slot-gate
+    restart: unless-stopped
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    command: ["slot-gate"]
+    environment:
+      REDIS_URL: redis://${CORE_IP:?}:6379/0
+      ADMIN_GITHUB_CLIENT_ID: ${ADMIN_GITHUB_CLIENT_ID:-}
+      ADMIN_GITHUB_ALLOWED_IDS: ${ADMIN_GITHUB_ALLOWED_IDS:-}
+      PORT: "8090"
+      RUST_LOG: info
+
 volumes:
   maint:
   edge-cache:

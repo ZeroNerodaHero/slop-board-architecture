@@ -177,6 +177,13 @@ cat stream.dump | ssh thinkpad 'sudo docker exec -i database pg_restore -U strea
 cat s3.tar.gz | ssh thinkpad 'gunzip | sudo docker exec -i s3 tar -C /data -xf -'
 ```
 
+## slots
+
+Preview hosts `alpha.nodentity.xyz`, `beta.nodentity.xyz` and `charlie.nodentity.xyz` are routed
+here, in front of one frontend and one combined backend per slot on the data node. The gate
+(`slot-gate`) and the wildcard that answers anything else with 404 live in `frontend/Caddyfile.edge`.
+What each slot runs, who can open it, and how a version gets there is `docs/slots.md`.
+
 ## deploy
 
 On the edge: `cd ~/slop-stream-architecture && git pull && ./scripts/deploy.sh --images <tag>`

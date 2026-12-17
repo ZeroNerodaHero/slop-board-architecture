@@ -2472,6 +2472,14 @@ fn router(app: App) -> Router {
         .route("/api/monitor/github/finish", get(crate::github_gate::finish))
         .route("/api/monitor/github/logout", post(crate::github_gate::logout))
         .with_state(app.github.clone());
+    let slots = crate::slot_ctl::router(
+        app.cfg.data_dir.clone(),
+        std::env::var("SLOTS_DEPLOY_TOKEN").unwrap_or_default(),
+        std::env::var("SLOTS_RUNNER_URL").unwrap_or_default(),
+        std::env::var("SLOTS_RUNNER_TOKEN").unwrap_or_default(),
+        Some(app.github.clone()),
+        reqwest::Client::builder().timeout(std::time::Duration::from_secs(15 * 60)).build().unwrap_or_else(|_| app.hooks.clone()),
+    );
     Router::new()
         .route("/", get(page))
         .route("/favicon.ico", get(icon_small))
@@ -2483,6 +2491,7 @@ fn router(app: App) -> Router {
         .merge(moderation)
         .merge(doors)
         .merge(github)
+        .merge(slots)
         .route_layer(axum::middleware::from_fn_with_state(crate::ratelimit::Local::default(), crate::ratelimit::local))
         .layer(axum::middleware::map_response(crate::agent::no_store))
 }

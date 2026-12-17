@@ -609,6 +609,7 @@ async fn listen_for_wakes(client: redis::Client, nudge: Arc<tokio::sync::Notify>
     use redis::streams::{StreamReadOptions, StreamReadReply};
     use redis::AsyncCommands;
     let config = crate::socket::blocking_config(crate::socket::READ_BLOCK_MS);
+    let wake = crate::slots::key(WAKE_KEY).into_owned();
     let options = StreamReadOptions::default().block(crate::socket::READ_BLOCK_MS).count(16);
     let mut last: Option<String> = None;
     loop {
@@ -624,7 +625,7 @@ async fn listen_for_wakes(client: redis::Client, nudge: Arc<tokio::sync::Notify>
             }
         };
         if last.is_none() {
-            let newest: redis::RedisResult<redis::streams::StreamRangeReply> = con.xrevrange_count(WAKE_KEY, "+", "-", 1).await;
+            let newest: redis::RedisResult<redis::streams::StreamRangeReply> = con.xrevrange_count(&wake, "+", "-", 1).await;
             last = Some(newest.ok().and_then(|r| r.ids.first().map(|i| i.id.clone())).unwrap_or_else(|| "0-0".to_owned()));
         }
         loop {
@@ -632,7 +633,7 @@ async fn listen_for_wakes(client: redis::Client, nudge: Arc<tokio::sync::Notify>
                 return;
             }
             let from = last.clone().unwrap_or_else(|| "0-0".to_owned());
-            let reply: redis::RedisResult<Option<StreamReadReply>> = con.xread_options(&[WAKE_KEY], &[&from], &options).await;
+            let reply: redis::RedisResult<Option<StreamReadReply>> = con.xread_options(&[&wake], &[&from], &options).await;
             match reply {
                 Ok(Some(r)) => {
                     let newest = r.keys.iter().flat_map(|k| k.ids.iter()).map(|i| i.id.clone()).last();
@@ -686,7 +687,8 @@ async fn drop_lock(s: &AppState, user: Uuid, token: &str) {
 }
 
 async fn hand_over<C: redis::aio::ConnectionLike>(con: &mut C, user: Uuid) {
-    let sent: Result<String, _> = redis::cmd("XADD").arg(WAKE_KEY).arg("MAXLEN").arg("~").arg(WAKE_KEEP).arg("*").arg("user").arg(user.to_string()).query_async(con).await;
+    let wake = crate::slots::key(WAKE_KEY);
+    let sent: Result<String, _> = redis::cmd("XADD").arg(wake.as_ref()).arg("MAXLEN").arg("~").arg(WAKE_KEEP).arg("*").arg("user").arg(user.to_string()).query_async(con).await;
     if let Err(e) = sent {
         log::warn!("platform chat: can't wake another api: {e}");
     }

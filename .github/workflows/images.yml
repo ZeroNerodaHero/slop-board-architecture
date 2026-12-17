@@ -131,3 +131,30 @@ jobs:
           git push origin "refs/tags/$v"
           echo "released $v: stream-<x>:$v = stream-<x>:${{ needs.version.outputs.tag }}, on $GITHUB_SHA"
           echo "on the box:  ./scripts/deploy.sh --pull     (/api/health then says \"version\": \"$v\")"
+
+  alpha:
+    needs: [version, image, release]
+    runs-on: ubuntu-latest
+    steps:
+      - name: deploy alpha
+        env:
+          URL: ${{ secrets.SLOTS_DEPLOY_URL }}
+          TOKEN: ${{ secrets.SLOTS_DEPLOY_TOKEN }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          if [ -z "$URL" ] || [ -z "$TOKEN" ]; then
+            echo "alpha auto-deploy is off"
+            exit 0
+          fi
+          case "$VERSION" in
+            v[0-9]|v[0-9][0-9]|v[0-9][0-9][0-9]|v[0-9][0-9][0-9][0-9]|v[0-9][0-9][0-9][0-9][0-9]|v[0-9][0-9][0-9][0-9][0-9][0-9]|v[0-9][0-9][0-9][0-9][0-9][0-9][0-9]) ;;
+            *) echo "bad version"; exit 1 ;;
+          esac
+          case "$URL" in
+            https://stats.nodentity.xyz/api/monitor/slots/deploy) ;;
+            *) echo "bad url"; exit 1 ;;
+          esac
+          curl -fsS --max-time 900 -X POST "$URL" \
+            -H "authorization: Bearer $TOKEN" \
+            -H "content-type: application/json" \
+            --data "{\"slot\":\"alpha\",\"version\":\"$VERSION\"}"

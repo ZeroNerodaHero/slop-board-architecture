@@ -1,0 +1,37 @@
+:80 {
+	encode zstd gzip
+
+	handle /api/streams {
+		reverse_proxy backend:4103
+	}
+
+	handle /chat/* {
+		reverse_proxy backend:4101
+	}
+
+	handle /rt {
+		reverse_proxy backend:4101
+	}
+
+	handle /rt/* {
+		reverse_proxy backend:4101
+	}
+
+	handle /events {
+		reverse_proxy backend:4102
+	}
+
+	handle /api/* {
+		reverse_proxy backend:4000
+	}
+
+	handle /watch/* {
+		reverse_proxy backend:4000
+	}
+
+	handle {
+		root * /srv
+		try_files {path} /index.html
+		file_server
+	}
+}

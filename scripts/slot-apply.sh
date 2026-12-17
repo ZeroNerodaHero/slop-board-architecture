@@ -1,0 +1,139 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+op="${1:-}"
+slot="${2:-}"
+version="${3:-}"
+shift 3 || { echo "bad plan" >&2; exit 2; }
+
+case "$op" in
+  slot|main|promote) ;;
+  *) echo "bad plan" >&2; exit 2 ;;
+esac
+case "$slot" in
+  main|alpha|beta|charlie) ;;
+  *) echo "bad slot" >&2; exit 2 ;;
+esac
+if ! printf '%s' "$version" | grep -Eq '^(v[1-9][0-9]{0,6}|v0|[0-9a-f]{7,40})$'; then
+  echo "bad version" >&2
+  exit 2
+fi
+if [ "$#" -lt 1 ]; then
+  echo "pick a service" >&2
+  exit 2
+fi
+
+services=()
+for s in "$@"; do
+  case "$s" in
+    frontend|backend|api|chat|events|home|cache|fleet|relay|agent|video|voice|dummy|admin-web|admin-api|blog|stats) services+=("$s") ;;
+    *) echo "bad service" >&2; exit 2 ;;
+  esac
+done
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$root"
+
+read_env() {
+  local key="$1"
+  [ -f .env ] || return 0
+  sed -n "s/^[[:space:]]*${key}=//p" .env | tail -n 1 | tr -d "\"' \t\r"
+}
+
+node_target() {
+  to="$(read_env SLOTS_NODE_SSH)"
+  [ -n "$to" ] || to="$(read_env NODE_PAGES_SSH)"
+  dir="$(read_env SLOTS_NODE_DIR)"
+  [ -n "$dir" ] || dir="$(read_env NODE_PAGES_DIR)"
+  [ -n "$dir" ] || dir="STREAM/slop-stream-architecture"
+}
+
+if [ "$op" = slot ]; then
+  [ "$slot" != main ] || { echo "bad slot" >&2; exit 2; }
+  node_target
+  if [ -z "${to:-}" ]; then
+    exec "$root/scripts/slot-up.sh" "$slot" "$version"
+  fi
+  if ! printf '%s' "$to" | grep -Eq '^[A-Za-z0-9._-]+(@[A-Za-z0-9._-]+)?$'; then
+    echo "bad ssh target" >&2
+    exit 2
+  fi
+  if ! printf '%s' "$dir" | grep -Eq '^[A-Za-z0-9._/-]+$' || printf '%s' "$dir" | grep -q '\.\.'; then
+    echo "bad node dir" >&2
+    exit 2
+  fi
+  exec ssh -o BatchMode=yes -o ConnectTimeout=15 "$to" "cd $(printf '%q' "$dir") && sudo ./scripts/slot-up.sh $(printf '%q' "$slot") $(printf '%q' "$version")"
+fi
+
+edge=()
+node=()
+admin=0
+blog=0
+cache=0
+seen=" "
+add() {
+  case "$seen" in
+    *" $1 "*) ;;
+    *) seen="$seen$1 "; edge+=("$1") ;;
+  esac
+}
+
+for s in "${services[@]}"; do
+  case "$s" in
+    frontend|video|voice|relay|stats) add "$s" ;;
+    api|chat|events|home|agent|fleet) add api; node+=("$s") ;;
+    dummy) add dummy ;;
+    cache) cache=1 ;;
+    admin-web|admin-api) admin=1 ;;
+    blog) blog=1 ;;
+    backend) ;;
+  esac
+done
+
+if [ "${#edge[@]}" -gt 0 ]; then
+  ./scripts/deploy.sh --images "$version" "${edge[@]}"
+fi
+if [ "$cache" = 1 ]; then
+  docker compose up -d --no-deps cache
+fi
+if [ "$admin" = 1 ]; then
+  ./scripts/deploy.sh admin
+fi
+if [ "$blog" = 1 ]; then
+  ./scripts/deploy.sh blog
+fi
+
+roll=()
+rseen=" "
+for s in "${node[@]}"; do
+  case "$s" in
+    api|chat|events|home)
+      case "$rseen" in
+        *" $s "*) ;;
+        *) rseen="$rseen$s "; roll+=("$s") ;;
+      esac
+      ;;
+  esac
+done
+
+if [ "${#roll[@]}" -eq 0 ]; then
+  exit 0
+fi
+
+node_target
+
+if [ -z "$to" ]; then
+  echo "no SLOTS_NODE_SSH or NODE_PAGES_SSH, so the node is not rolled from here" >&2
+  exit 0
+fi
+if ! printf '%s' "$to" | grep -Eq '^[A-Za-z0-9._-]+(@[A-Za-z0-9._-]+)?$'; then
+  echo "bad ssh target" >&2
+  exit 2
+fi
+if ! printf '%s' "$dir" | grep -Eq '^[A-Za-z0-9._/-]+$' || printf '%s' "$dir" | grep -q '\.\.'; then
+  echo "bad node dir" >&2
+  exit 2
+fi
+
+csv="$(IFS=,; echo "${roll[*]}")"
+ssh -o BatchMode=yes -o ConnectTimeout=15 "$to" "cd $(printf '%q' "$dir") && sudo ./scripts/slop-node --tag $(printf '%q' "$version") --roll $(printf '%q' "$csv")"
