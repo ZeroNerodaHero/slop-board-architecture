@@ -567,15 +567,14 @@ async fn last_live(db: &PgPool, name: &str) -> Result<Option<DateTime<Utc>>, sql
     .await
 }
 
-type StreamerReads = (profile::Profile, Vec<i64>, follows::Stats, Option<DateTime<Utc>>, Option<groups::Badge>);
+type StreamerReads = (profile::Profile, follows::Stats, Option<DateTime<Utc>>, Option<groups::Badge>);
 
 async fn streamer_reads(db: &PgPool, name: &str, viewer: Option<uuid::Uuid>) -> Result<StreamerReads, ApiError> {
     let p = profile::load_profile(db, name).await?;
-    let thumbs = profile::thumb_ids(db, &[name.to_owned()]).await?.remove(name).unwrap_or_default();
     let follows = follows::stats(db, name, viewer).await?;
     let last_live = last_live(db, name).await?;
     let badge = if p.verified { groups::badge_of(db, name).await? } else { None };
-    Ok((p, thumbs, follows, last_live, badge))
+    Ok((p, follows, last_live, badge))
 }
 
 async fn get_streamer(State(s): State<AppState>, Name(name): Name, me: Me, headers: axum::http::HeaderMap) -> ApiResult {
@@ -583,7 +582,7 @@ async fn get_streamer(State(s): State<AppState>, Name(name): Name, me: Me, heade
         return Err(test_streamers::not_found());
     }
     let viewer = me.0.as_ref().map(|a| a.id);
-    let (p, thumbs, follows, last_live, badge) = match replica::reads(&s, &headers).await {
+    let (p, follows, last_live, badge) = match replica::reads(&s, &headers).await {
         Some(r) => match streamer_reads(&r.pool, &name, viewer).await {
             Ok(v) => v,
             Err(_) => {
@@ -595,9 +594,8 @@ async fn get_streamer(State(s): State<AppState>, Name(name): Name, me: Me, heade
     };
     let presence = presence::presence(&s, &name).await?;
     Ok(Json(json!({
-        "name": p.name, "bio": p.bio, "avatar": p.avatar, "verified": p.verified, "oauth_verified": p.oauth_verified, "presence": presence, "thumbs": thumbs,
-        "offline": p.offline, "offline_note": p.offline_note, "socials": p.socials, "about": p.about,
-        "welcome_on": p.welcome_on, "welcome": p.welcome,
+        "name": p.name, "bio": p.bio, "avatar": p.avatar, "verified": p.verified, "oauth_verified": p.oauth_verified, "presence": presence,
+        "socials": p.socials, "about": p.about,
         "followers": follows.followers, "following": follows.following, "follows_you": follows.follows_you,
         "last_live": last_live, "joined_at": p.joined, "badge": badge,
     })))
@@ -679,11 +677,9 @@ async fn card_of(s: &AppState, name: &str, session: i64) -> Result<Value, ApiErr
         .fetch_optional(&s.db)
         .await?;
     let p = profile::load_profile(&s.db, name).await?;
-    let names = [name.to_owned()];
-    let thumbs = profile::thumb_ids(&s.db, &names).await?.remove(name).unwrap_or_default();
     let verified = verified.unwrap_or(false);
     let badge = if verified { groups::badge_of(&s.db, name).await? } else { None };
-    Ok(json!({ "verified": verified, "avatar": p.avatar, "bio": p.bio, "thumbs": thumbs, "badge": badge }))
+    Ok(json!({ "verified": verified, "avatar": p.avatar, "bio": p.bio, "badge": badge }))
 }
 
 async fn go_live(
@@ -917,8 +913,7 @@ async fn watch(State(s): State<AppState>, Name(name): Name, me: Me) -> ApiResult
     let can_moderate = janny::can_moderate(&s, &name, me.0.as_ref()).await?;
     Ok(Json(json!({
         "url": WS_PATH, "name": name, "bio": p.bio, "live": live, "verified": verified, "oauth_verified": oauth_verified, "avatar": p.avatar, "presence": presence,
-        "offline": p.offline, "offline_note": p.offline_note, "socials": p.socials, "about": p.about,
-        "welcome_on": p.welcome_on, "welcome": p.welcome,
+        "socials": p.socials, "about": p.about,
         "followers": follows.followers, "following": follows.following, "joined_at": p.joined, "badge": badge,
         "can_moderate": can_moderate,
     })))
@@ -974,7 +969,7 @@ fn routes(state: AppState) -> Router {
         .merge(analytics::routes())
         .route("/api/health", get(health))
         .route("/api/flags", get(flags))
-        .route("/api/streamers/{name}", get(get_streamer).layer(axum::middleware::from_fn(crate::media::anon_public)).put(put_streamer))
+        .route("/api/users/{name}", get(get_streamer).layer(axum::middleware::from_fn(crate::media::anon_public)).put(put_streamer))
         .route("/api/streamers/{name}/sessions", get(list_sessions).layer(axum::middleware::map_response(crate::media::public_cache(crate::media::SESSIONS_CACHE))))
         .route("/api/streams/{name}/go-live", post(go_live))
         .route("/api/streams/{name}/attached", post(attached))

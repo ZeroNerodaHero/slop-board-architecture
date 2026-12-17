@@ -359,8 +359,8 @@ async fn recent_list(s: &AppState, me: Option<Uuid>) -> Result<Value, ApiError> 
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
-        .route("/api/streamers/{name}/follow", post(follow))
-        .route("/api/streamers/{name}/unfollow", post(unfollow))
+        .route("/api/users/{name}/follow", post(follow))
+        .route("/api/users/{name}/unfollow", post(unfollow))
         .route("/api/following", get(following))
         .route("/api/search", get(search))
         .route("/api/people", get(people))

@@ -17,10 +17,9 @@ use crate::about_page::{about_key, decode_entities, ensure_row, ext_of, file_src
 use crate::auth::Me;
 use crate::chat::clean_text;
 use crate::s3;
-use crate::test_streamers::{self, DummySecret};
-use crate::{may_write, ApiError, ApiResult, AppState, Name};
+use crate::{ApiError, ApiResult, AppState, Name};
 
-pub(crate) const KINDS: [&str; 13] = ["heading", "text", "panel", "image", "gallery", "buttons", "socials", "schedule", "clip", "sound", "stats", "quote", "divider"];
+pub(crate) const KINDS: [&str; 12] = ["heading", "text", "panel", "image", "gallery", "buttons", "socials", "clip", "sound", "stats", "quote", "divider"];
 const PHONES: [&str; 3] = ["full", "half", "hide"];
 const FILLS: [&str; 4] = ["none", "card", "accent", "image"];
 const FONTS: [&str; 4] = ["geist", "mono", "serif", "display"];
@@ -46,8 +45,6 @@ const SUB_MAX: usize = 160;
 const LABEL_MAX: usize = 40;
 const MD_MAX: usize = 10_000;
 const ITEMS_MAX: usize = 12;
-pub(crate) const DAYS: usize = 7;
-const DAY_MAX: usize = 500;
 const ID_MAX: usize = 16;
 const MAX_DOC: usize = 2 * 1024 * 1024;
 const PRESETS: usize = 3;
@@ -102,8 +99,6 @@ pub(crate) struct Block {
     pub(crate) link: String,
     pub(crate) socials: bool,
     pub(crate) items: Vec<Item>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub(crate) days: Vec<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(crate) video: bool,
 }
@@ -195,7 +190,6 @@ fn wants(kind: &str) -> Wants {
         "image" => Wants { title: true, href: true, file: Some("image"), ..NOTHING },
         "gallery" | "buttons" => Wants { items: true, ..NOTHING },
         "socials" | "divider" => Wants { title: true, ..NOTHING },
-        "schedule" => Wants { md: true, ..NOTHING },
         "clip" => Wants { title: true, file: Some("video"), ..NOTHING },
         "sound" => Wants { title: true, file: Some("sound"), ..NOTHING },
         "quote" => Wants { md: true, sub: true, ..NOTHING },
@@ -206,14 +200,14 @@ fn wants(kind: &str) -> Wants {
 fn default_span(kind: &str) -> i64 {
     match kind {
         "heading" | "gallery" | "divider" => 12,
-        "buttons" | "socials" | "schedule" | "sound" | "stats" => 4,
+        "buttons" | "socials" | "sound" | "stats" => 4,
         _ => 6,
     }
 }
 
 pub(crate) fn default_rows(kind: &str) -> i64 {
     match kind {
-        "panel" | "image" | "gallery" | "schedule" | "clip" => 3,
+        "panel" | "image" | "gallery" | "clip" => 3,
         "socials" | "sound" | "stats" | "divider" => 1,
         _ => 2,
     }
@@ -221,20 +215,11 @@ pub(crate) fn default_rows(kind: &str) -> i64 {
 
 fn text_rows(b: &Block, w: i64, cols: i64) -> i64 {
     let per = usize::try_from((w * CHARS_PER_CELL * LEGACY_COLS / cols).max(8)).unwrap_or(8);
-    let mut lines = usize::from(b.kind == "panel" && !b.title.trim().is_empty()) + usize::from(b.kind == "schedule");
-    let longest = if b.kind == "schedule" {
-        b.days.iter().map(|d| d.split_whitespace().collect::<Vec<_>>().join(" ").chars().count()).filter(|n| *n > 0).map(|n| n.div_ceil(per)).max()
-    } else {
-        None
-    };
-    if let Some(n) = longest {
-        lines += n;
-    } else {
-        for l in b.md.lines() {
-            let n = l.trim().chars().count();
-            if n > 0 {
-                lines += n.div_ceil(per);
-            }
+    let mut lines = usize::from(b.kind == "panel" && !b.title.trim().is_empty());
+    for l in b.md.lines() {
+        let n = l.trim().chars().count();
+        if n > 0 {
+            lines += n.div_ceil(per);
         }
     }
     let px = i64::try_from(lines).unwrap_or(H_MAX * UNIT_PX) * 20 + 28;
@@ -244,7 +229,7 @@ fn text_rows(b: &Block, w: i64, cols: i64) -> i64 {
 
 fn rows_for(b: &Block, w: i64, cols: i64) -> i64 {
     let d = default_rows(&b.kind);
-    if matches!(b.kind.as_str(), "text" | "quote" | "panel" | "schedule") {
+    if matches!(b.kind.as_str(), "text" | "quote" | "panel") {
         d.max(text_rows(b, w, cols)).min(h_max(cols))
     } else {
         d
@@ -499,9 +484,6 @@ fn clean(b: &Block, have: &Files, strict: bool) -> Result<Block, ApiError> {
     if kind == "stats" {
         out.socials = b.socials;
     }
-    if kind == "schedule" {
-        out.days = days(&b.days);
-    }
     if w.items {
         if strict && b.items.len() > ITEMS_MAX {
             return Err(bad(format!("{ITEMS_MAX} items in a block at most")));
@@ -512,20 +494,6 @@ fn clean(b: &Block, have: &Files, strict: bool) -> Result<Block, ApiError> {
         }
     }
     Ok(out)
-}
-
-fn day_text(raw: &str) -> String {
-    let unix = raw.replace("\r\n", "\n").replace(['\r', '\t'], " ");
-    clean_text(&unix).chars().take(DAY_MAX).collect::<String>().trim().to_owned()
-}
-
-fn days(raw: &[String]) -> Vec<String> {
-    let mut out: Vec<String> = raw.iter().take(DAYS).map(|d| day_text(d)).collect();
-    if out.iter().all(String::is_empty) {
-        return Vec::new();
-    }
-    out.resize(DAYS, String::new());
-    out
 }
 
 fn good_id(id: &str) -> bool {
@@ -818,12 +786,8 @@ fn shown(blocks: &[Block]) -> Vec<Shown<'_>> {
 
 async fn answer(s: &AppState, name: &str, l: &Loaded, page: &Page) -> Result<Value, ApiError> {
     let followers = crate::follows::stats(&s.db, name, None).await?.followers;
-    let streams: i64 = match (l.joined, l.row) {
-        (Some(_), Some(id)) => sqlx::query_scalar("SELECT count(*) FROM sessions WHERE user_id = $1").bind(id).fetch_one(&s.db).await?,
-        _ => sqlx::query_scalar("SELECT count(*) FROM sessions WHERE name = $1").bind(name).fetch_one(&s.db).await?,
-    };
     let socials = serde_json::from_value::<crate::profile::Socials>(l.socials.clone()).unwrap_or_default();
-    Ok(json!({ "blocks": shown(&page.blocks), "cols": page.cols, "pcols": page.pcols, "followers": followers, "streams": streams, "joined": l.joined, "avatar": l.avatar, "socials": socials }))
+    Ok(json!({ "blocks": shown(&page.blocks), "cols": page.cols, "pcols": page.pcols, "followers": followers, "joined": l.joined, "avatar": l.avatar, "socials": socials }))
 }
 
 pub(crate) fn blank(b: &Block, socials: usize) -> bool {
@@ -876,23 +840,16 @@ pub(crate) async fn file_bytes(s: &AppState, p: &Published, id: i64) -> Option<V
     s3::get(&s.s3, &about_key(row, id, ext_of(kind, mime))).await.ok().flatten()
 }
 
-pub(crate) async fn streams(s: &AppState, name: &str, p: &Published) -> Result<i64, sqlx::Error> {
-    match (p.joined, p.row) {
-        (Some(_), Some(id)) => sqlx::query_scalar("SELECT count(*) FROM sessions WHERE user_id = $1").bind(id).fetch_one(&s.db).await,
-        _ => sqlx::query_scalar("SELECT count(*) FROM sessions WHERE name = $1").bind(name).fetch_one(&s.db).await,
-    }
-}
-
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route(
-            "/api/streamers/{name}/about-blocks",
+            "/api/users/{name}/about-blocks",
             get(get_live).layer(axum::middleware::map_response(crate::media::public_cache(crate::media::ABOUT_PAGE_CACHE))).put(put_draft).layer(DefaultBodyLimit::max(MAX_DOC)),
         )
-        .route("/api/streamers/{name}/about-blocks/draft", get(get_draft))
-        .route("/api/streamers/{name}/about-blocks/publish", post(publish))
-        .route("/api/streamers/{name}/about-blocks/presets", get(get_presets))
-        .route("/api/streamers/{name}/about-blocks/presets/{slot}", put(put_preset).delete(delete_preset).layer(DefaultBodyLimit::max(MAX_DOC)))
+        .route("/api/users/{name}/about-blocks/draft", get(get_draft))
+        .route("/api/users/{name}/about-blocks/publish", post(publish))
+        .route("/api/users/{name}/about-blocks/presets", get(get_presets))
+        .route("/api/users/{name}/about-blocks/presets/{slot}", put(put_preset).delete(delete_preset).layer(DefaultBodyLimit::max(MAX_DOC)))
 }
 
 async fn get_live(State(s): State<AppState>, Name(name): Name) -> ApiResult {
@@ -910,8 +867,8 @@ async fn draft_answer(s: &AppState, name: &str, l: &Loaded) -> ApiResult {
     Ok(Json(out))
 }
 
-async fn get_draft(State(s): State<AppState>, Name(name): Name, me: Me, secret: DummySecret) -> ApiResult {
-    may_write(&s, &name, me.name(), secret.0.as_deref()).await?;
+async fn get_draft(State(s): State<AppState>, Name(name): Name, me: Me) -> ApiResult {
+    crate::auth::may_act_as(&s.db, &name, me.name()).await?;
     let mut conn = s.db.acquire().await?;
     let l = load(&mut conn, &name).await?;
     drop(conn);
@@ -947,9 +904,9 @@ fn doc_of(page: Page) -> Doc {
     Doc { v: DOC_V, cols: page.cols, pcols: stored_pcols(page.pcols), blocks: page.blocks }
 }
 
-async fn put_draft(State(s): State<AppState>, Name(name): Name, me: Me, secret: DummySecret, body: Result<Json<DraftBody>, JsonRejection>) -> ApiResult {
+async fn put_draft(State(s): State<AppState>, Name(name): Name, me: Me, body: Result<Json<DraftBody>, JsonRejection>) -> ApiResult {
     let Json(body) = body.map_err(|_| bad("bad json body"))?;
-    may_write(&s, &name, me.name(), secret.0.as_deref()).await?;
+    crate::auth::may_act_as(&s.db, &name, me.name()).await?;
     if body.blocks.len() > BLOCKS_MAX {
         return Err(bad(format!("{BLOCKS_MAX} blocks at most")));
     }
@@ -970,8 +927,8 @@ async fn put_draft(State(s): State<AppState>, Name(name): Name, me: Me, secret: 
     .await
 }
 
-async fn publish(State(s): State<AppState>, Name(name): Name, me: Me, secret: DummySecret) -> ApiResult {
-    may_write(&s, &name, me.name(), secret.0.as_deref()).await?;
+async fn publish(State(s): State<AppState>, Name(name): Name, me: Me) -> ApiResult {
+    crate::auth::may_act_as(&s.db, &name, me.name()).await?;
     let row = ensure_row(&s.db, &name).await?;
     let state = s.clone();
     let who = name.clone();
@@ -982,7 +939,7 @@ async fn publish(State(s): State<AppState>, Name(name): Name, me: Me, secret: Du
             let doc = serde_json::to_value(doc_of(draft)).map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "could not publish the page"))?;
             sqlx::query("UPDATE streamers SET about_live = $2, about_draft = NULL, updated_at = now() WHERE name = $1").bind(&who).bind(doc).execute(&mut *conn).await?;
             sweep(&state, conn, &who, row).await?;
-            crate::cf_purge::purge(vec![format!("/api/streamers/{who}/about-blocks")]);
+            crate::cf_purge::purge(vec![format!("/api/users/{who}/about-blocks")]);
             let l = load(conn, &who).await?;
             log::info!("{who}: about page published");
             draft_answer(&state, &who, &l).await
@@ -1052,10 +1009,7 @@ fn path_name(raw: &str) -> Result<String, ApiError> {
     Ok(name)
 }
 
-fn preset_access(name: &str, me: Option<&str>, dummy_ok: bool) -> Result<(), ApiError> {
-    if dummy_ok {
-        return Ok(());
-    }
+fn preset_access(name: &str, me: Option<&str>) -> Result<(), ApiError> {
     match me {
         None => Err(ApiError::new(StatusCode::UNAUTHORIZED, "not logged in")),
         Some(me) if me == name => Ok(()),
@@ -1063,17 +1017,8 @@ fn preset_access(name: &str, me: Option<&str>, dummy_ok: bool) -> Result<(), Api
     }
 }
 
-async fn may_preset(s: &AppState, name: &str, me: Option<&str>, secret: Option<&str>) -> Result<(), ApiError> {
-    let dummy_ok = name.starts_with(&s.dummy_prefix) && test_streamers::secret_ok(s.dummy_password.as_deref(), secret);
-    preset_access(name, me, dummy_ok)?;
-    if dummy_ok {
-        test_streamers::mark(&s.db, name).await?;
-    }
-    Ok(())
-}
-
-async fn get_presets(State(s): State<AppState>, Name(name): Name, me: Me, secret: DummySecret) -> ApiResult {
-    may_preset(&s, &name, me.name(), secret.0.as_deref()).await?;
+async fn get_presets(State(s): State<AppState>, Name(name): Name, me: Me) -> ApiResult {
+    preset_access(&name, me.name())?;
     let mut conn = s.db.acquire().await?;
     let raw: Option<Option<Value>> = sqlx::query_scalar("SELECT about_presets FROM streamers WHERE name = $1").bind(&name).fetch_optional(&mut *conn).await?;
     let have = files_for(&mut conn, &name).await?;
@@ -1084,12 +1029,11 @@ async fn put_preset(
     State(s): State<AppState>,
     Path((raw, slot)): Path<(String, String)>,
     me: Me,
-    secret: DummySecret,
     body: Result<Json<DraftBody>, JsonRejection>,
 ) -> ApiResult {
     let name = path_name(&raw)?;
     let Json(body) = body.map_err(|_| bad("bad json body"))?;
-    may_preset(&s, &name, me.name(), secret.0.as_deref()).await?;
+    preset_access(&name, me.name())?;
     let at = slot_of(&slot)?;
     if body.blocks.len() > BLOCKS_MAX {
         return Err(bad(format!("{BLOCKS_MAX} blocks at most")));
@@ -1097,9 +1041,9 @@ async fn put_preset(
     set_preset(&s, name, at, Some(body)).await
 }
 
-async fn delete_preset(State(s): State<AppState>, Path((raw, slot)): Path<(String, String)>, me: Me, secret: DummySecret) -> ApiResult {
+async fn delete_preset(State(s): State<AppState>, Path((raw, slot)): Path<(String, String)>, me: Me) -> ApiResult {
     let name = path_name(&raw)?;
-    may_preset(&s, &name, me.name(), secret.0.as_deref()).await?;
+    preset_access(&name, me.name())?;
     let at = slot_of(&slot)?;
     set_preset(&s, name, at, None).await
 }
@@ -1468,69 +1412,6 @@ mod tests {
     }
 
     #[test]
-    fn a_schedule_keeps_a_body_for_each_day() {
-        let have = files();
-        let mut schedule = block("schedule");
-        schedule.md = "shared".into();
-        schedule.days = vec!["  chill\r\nzone\tnight  ".into(), String::new(), "x".repeat(900)];
-        let kept = clean(&schedule, &have, true).unwrap();
-        assert_eq!(kept.days.len(), DAYS);
-        assert_eq!(kept.days[0], "chill\nzone night");
-        assert_eq!(kept.md, "shared");
-        assert_eq!(kept.days[2].chars().count(), DAY_MAX);
-        assert!(kept.days[6].is_empty());
-        schedule.days = (0..12).map(|i| format!("d{i}")).collect();
-        assert_eq!(clean(&schedule, &have, true).unwrap().days, (0..7).map(|i| format!("d{i}")).collect::<Vec<_>>());
-        schedule.days = vec![" ".into(); 7];
-        assert!(clean(&schedule, &have, true).unwrap().days.is_empty());
-        let mut text = block("text");
-        text.days = vec!["dropped".into()];
-        assert!(clean(&text, &have, true).unwrap().days.is_empty());
-    }
-
-    #[test]
-    fn a_schedule_grows_by_its_longest_day_or_old_text() {
-        let mut plain = block("schedule");
-        plain.title = "when".into();
-        plain.md = "see you".into();
-        let mut short = plain.clone();
-        short.days = vec!["a".into(); 7];
-        assert_eq!((text_rows(&short, 4, LEGACY_COLS), text_rows(&plain, 4, LEGACY_COLS)), (2, 2));
-        assert_eq!((rows_for(&short, 4, LEGACY_COLS), rows_for(&plain, 4, LEGACY_COLS)), (3, 3));
-        let mut blank = plain.clone();
-        blank.days = vec![" ".into(); 7];
-        assert_eq!(rows_for(&blank, 4, LEGACY_COLS), rows_for(&plain, 4, LEGACY_COLS));
-        let long = "x".repeat(400);
-        let mut day = short.clone();
-        day.days[1] = long.clone();
-        let mut old = plain.clone();
-        old.md = long.clone();
-        assert_eq!(rows_for(&day, 4, LEGACY_COLS), rows_for(&old, 4, LEGACY_COLS));
-        assert!(rows_for(&old, 4, LEGACY_COLS) > rows_for(&plain, 4, LEGACY_COLS));
-        let mut hidden = short.clone();
-        hidden.md = long;
-        assert_eq!(rows_for(&hidden, 4, LEGACY_COLS), rows_for(&short, 4, LEGACY_COLS));
-    }
-
-    #[test]
-    fn an_old_schedule_reads_back_without_days() {
-        let have = files();
-        let old: Block = serde_json::from_value(json!({ "id": "bold", "kind": "schedule", "col": 1, "row": 1, "w": 4, "h": 3, "title": "when i'm on" })).unwrap();
-        let kept = normalize(&[old], &have, LEGACY_COLS);
-        assert!(kept[0].days.is_empty());
-        assert!(kept[0].title.is_empty());
-        let mut titled = block("schedule");
-        titled.title = "when i'm on".into();
-        assert_eq!(text_rows(&titled, 4, LEGACY_COLS), text_rows(&block("schedule"), 4, LEGACY_COLS));
-        let out = serde_json::to_value(&kept[0]).unwrap();
-        assert!(out.get("days").is_none());
-        let mut with = kept[0].clone();
-        with.days = days(&["stream".into()]);
-        let back: Block = serde_json::from_value(serde_json::to_value(&with).unwrap()).unwrap();
-        assert_eq!(normalize(&[back], &have, LEGACY_COLS)[0].days[0], "stream");
-    }
-
-    #[test]
     fn colors_are_kept_as_lowercase_hex_and_anything_else_is_refused() {
         let have = files();
         let mut heading = block("heading");
@@ -1782,22 +1663,15 @@ mod tests {
 
     #[test]
     fn presets_need_a_logged_in_owner() {
-        assert_eq!(preset_access("bob", None, false).unwrap_err().status(), StatusCode::UNAUTHORIZED);
-        assert_eq!(preset_access("bob", Some("eve"), false).unwrap_err().status(), StatusCode::FORBIDDEN);
-        assert!(preset_access("bob", Some("bob"), false).is_ok());
+        assert_eq!(preset_access("bob", None).unwrap_err().status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(preset_access("bob", Some("eve")).unwrap_err().status(), StatusCode::FORBIDDEN);
+        assert!(preset_access("bob", Some("bob")).is_ok());
     }
 
     #[test]
     fn an_unclaimed_name_still_needs_its_owner_for_presets() {
-        assert_eq!(preset_access("nobody_yet", None, false).unwrap_err().status(), StatusCode::UNAUTHORIZED);
-        assert_eq!(preset_access("nobody_yet", Some("eve"), false).unwrap_err().status(), StatusCode::FORBIDDEN);
-    }
-
-    #[test]
-    fn a_dummy_name_with_its_secret_may_use_presets() {
-        assert!(preset_access("dummy_x", None, true).is_ok());
-        assert!(preset_access("dummy_x", Some("eve"), true).is_ok());
-        assert_eq!(preset_access("dummy_x", None, false).unwrap_err().status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(preset_access("nobody_yet", None).unwrap_err().status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(preset_access("nobody_yet", Some("eve")).unwrap_err().status(), StatusCode::FORBIDDEN);
     }
 
     #[test]

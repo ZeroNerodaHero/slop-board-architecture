@@ -432,7 +432,7 @@ async fn put_presence(
 }
 
 pub(crate) fn routes() -> Router<AppState> {
-    Router::new().route("/api/streamers/{name}/presence", put(put_presence))
+    Router::new().route("/api/users/{name}/presence", put(put_presence))
 }
 
 #[cfg(test)]

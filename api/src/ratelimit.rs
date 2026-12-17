@@ -87,12 +87,9 @@ fn is_upload(method: &Method, path: &str) -> bool {
     let put_file = method == Method::PUT
         && matches!(
             path,
-            "/api/streamers/{name}/avatar"
-                | "/api/streamers/{name}/thumbs"
-                | "/api/streamers/{name}/offline"
-                | "/api/streamers/{name}/assets"
-                | "/api/streamers/{name}/about-page"
-                | "/api/streamers/{name}/about-file"
+            "/api/users/{name}/avatar"
+                | "/api/users/{name}/about-page"
+                | "/api/users/{name}/about-file"
                 | "/api/groups/{group}/icon"
                 | "/api/groups/{group}/banner"
         );
@@ -128,8 +125,8 @@ fn may_make_name(method: &Method, path: &str) -> bool {
     }
     match path {
         "/api/streams/{name}/go-live" => true,
-        "/api/streamers/{name}/follow" | "/api/streamers/{name}/unfollow" => false,
-        p => p == "/api/streamers/{name}" || p.starts_with("/api/streamers/{name}/"),
+        "/api/users/{name}/follow" | "/api/users/{name}/unfollow" => false,
+        p => p == "/api/users/{name}" || p.starts_with("/api/users/{name}/"),
     }
 }
 
@@ -427,9 +424,9 @@ mod tests {
         assert_eq!(api_rule(&get, "/api/dm/{name}/search"), SEARCH);
         assert_eq!(api_rule(&get, "/api/names/{name}"), SEARCH);
         assert_eq!(api_rule(&get, "/api/search"), READ);
-        assert_eq!(api_rule(&put, "/api/streamers/{name}/avatar"), UPLOAD);
-        assert_eq!(api_rule(&del, "/api/streamers/{name}/avatar"), WRITE);
-        assert_eq!(api_rule(&put, "/api/streamers/{name}/about-file"), UPLOAD);
+        assert_eq!(api_rule(&put, "/api/users/{name}/avatar"), UPLOAD);
+        assert_eq!(api_rule(&del, "/api/users/{name}/avatar"), WRITE);
+        assert_eq!(api_rule(&put, "/api/users/{name}/about-file"), UPLOAD);
         assert_eq!(api_rule(&put, "/api/groups/{group}/icon"), UPLOAD);
         assert_eq!(api_rule(&post, "/api/chat-images"), UPLOAD);
         assert_eq!(api_rule(&post, "/api/board-images"), UPLOAD);
@@ -507,19 +504,19 @@ mod tests {
         assert_eq!(api_rule(&post, "/api/groups/{group}/channels/{channel}/messages/{id}/embed/hide"), MODERATE);
         assert_eq!(api_rule(&get, "/api/dm/{name}"), READ);
         assert_eq!(api_rule(&get, "/api/dms"), READ);
-        assert_eq!(api_rule(&put, "/api/streamers/{name}"), WRITE);
+        assert_eq!(api_rule(&put, "/api/users/{name}"), WRITE);
         assert_eq!(api_rule(&post, "/api/groups/{group}/voice/{channel}/join"), WRITE);
         assert_eq!(api_rule(&post, "/api/voice/redeem"), WRITE);
     }
 
     #[test]
     fn names_a_write_can_make() {
-        assert!(may_make_name(&Method::PUT, "/api/streamers/{name}"));
-        assert!(may_make_name(&Method::PUT, "/api/streamers/{name}/presence"));
-        assert!(may_make_name(&Method::PUT, "/api/streamers/{name}/avatar"));
+        assert!(may_make_name(&Method::PUT, "/api/users/{name}"));
+        assert!(may_make_name(&Method::PUT, "/api/users/{name}/presence"));
+        assert!(may_make_name(&Method::PUT, "/api/users/{name}/avatar"));
         assert!(may_make_name(&Method::POST, "/api/streams/{name}/go-live"));
-        assert!(!may_make_name(&Method::POST, "/api/streamers/{name}/follow"));
-        assert!(!may_make_name(&Method::GET, "/api/streamers/{name}"));
+        assert!(!may_make_name(&Method::POST, "/api/users/{name}/follow"));
+        assert!(!may_make_name(&Method::GET, "/api/users/{name}"));
         assert!(!may_make_name(&Method::POST, "/api/streams/{name}/heartbeat"));
         assert!(!may_make_name(&Method::POST, "/api/dm/{name}"));
     }
@@ -539,7 +536,7 @@ mod tests {
     #[test]
     fn the_path_name_and_the_password() {
         assert_eq!(path_name("/api/streams/Billy/heartbeat"), "billy");
-        assert_eq!(path_name("/api/streamers/a_b"), "a_b");
+        assert_eq!(path_name("/api/users/a_b"), "a_b");
         assert_eq!(query_password(Some("session=1&password=s%40cret+x")).as_deref(), Some("s@cret x"));
         assert_eq!(query_password(Some("session=1&token=2")), None);
         assert_eq!(query_password(None), None);

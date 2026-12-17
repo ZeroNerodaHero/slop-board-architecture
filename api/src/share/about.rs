@@ -32,7 +32,6 @@ const STRIP_GAP: f32 = 16.0;
 const STRIP_NAME: f32 = 44.0;
 const BODY: f32 = 14.0;
 const LINE: f32 = 1.5;
-const WEEK: [&str; 7] = ["mo", "tu", "we", "th", "fr", "sa", "su"];
 
 pub(crate) struct PageArt {
     pub(crate) cols: i64,
@@ -41,7 +40,6 @@ pub(crate) struct PageArt {
     pub(crate) icon: Option<Vec<u8>>,
     pub(crate) name: String,
     pub(crate) followers: i64,
-    pub(crate) streams: i64,
     pub(crate) joined: String,
     pub(crate) socials: Vec<String>,
 }
@@ -525,21 +523,6 @@ fn draw(b: &Block, r: Rect, id: &str, art: &PageArt) -> String {
                 x += w + 8.0;
             }
         }
-        "schedule" => {
-            let ty = a.y;
-            let cell = (a.w - 6.0 * 4.0) / 7.0;
-            for (i, day) in WEEK.iter().enumerate() {
-                let x = a.x + i as f32 * (cell + 4.0);
-                svg.push_str(&format!("<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"27\" fill=\"{BG3}\" stroke=\"{STROKE}\" stroke-width=\"1\"/>", x + 0.5, ty + 0.5, (cell - 1.0).max(0.0)));
-                svg.push_str(&format!("<text x=\"{}\" y=\"{}\" text-anchor=\"middle\" font-family=\"Geist\" font-weight=\"600\" font-size=\"11\" fill=\"{TEXT3}\">{day}</text>", x + cell / 2.0, baseline(semibold(), ty + 14.0, 11.0)));
-            }
-            let body = Rect { y: ty + 36.0, h: (a.y + a.h - ty - 36.0).max(0.0), ..a };
-            let runs = match described(b).into_iter().next() {
-                Some((_, text)) => vec![(text, BODY, Weight::Body, ink(b, lit, TEXT2))],
-                None => body_runs(b, &b.md, lit, TEXT2),
-            };
-            svg.push_str(&fitted(body, &b.align, &runs));
-        }
         "sound" => {
             let cy = a.y + 20.0_f32.min(a.h / 2.0).max(0.0);
             svg.push_str(&format!("<rect x=\"{}\" y=\"{}\" width=\"40\" height=\"40\" fill=\"{PRIMARY}\"/>", a.x, cy - 20.0));
@@ -567,24 +550,6 @@ fn draw(b: &Block, r: Rect, id: &str, art: &PageArt) -> String {
     svg
 }
 
-pub(crate) fn described(b: &Block) -> Vec<(&'static str, String)> {
-    WEEK.iter()
-        .zip(&b.days)
-        .filter_map(|(day, text)| {
-            let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-            (!text.is_empty()).then_some((*day, text))
-        })
-        .collect()
-}
-
-fn fitted(r: Rect, align: &str, runs: &[(String, f32, Weight, String)]) -> String {
-    let step = runs.iter().map(|(_, size, _, _)| size * LINE).fold(0.0, f32::max);
-    if runs.is_empty() || r.h < step {
-        return String::new();
-    }
-    laid(Rect { h: r.h - step, ..r }, align, runs).0
-}
-
 fn compact(n: i64) -> String {
     match n {
         n if n < 1000 => n.to_string(),
@@ -595,7 +560,7 @@ fn compact(n: i64) -> String {
 }
 
 fn stats(b: &Block, a: Rect, art: &PageArt, lit: bool) -> String {
-    let mut figures = vec![(compact(art.followers), "followers"), (compact(art.streams), "streams")];
+    let mut figures = vec![(compact(art.followers), "followers")];
     if !art.joined.is_empty() {
         figures.push((art.joined.clone(), "joined"));
     }

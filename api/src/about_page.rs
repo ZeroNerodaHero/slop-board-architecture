@@ -15,8 +15,7 @@ use sqlx::PgPool;
 
 use crate::auth::Me;
 use crate::s3;
-use crate::test_streamers::DummySecret;
-use crate::{may_write, unique_violation, valid_name, ApiError, ApiResult, AppState, Name};
+use crate::{unique_violation, valid_name, ApiError, ApiResult, AppState, Name};
 
 const TEXT_MAX: usize = 10_000;
 pub(crate) const BLOCKS_MAX: usize = 60;
@@ -36,7 +35,6 @@ const FILE_CACHE: &str = "public, max-age=31536000, immutable";
 struct FileQuery {
     #[serde(rename = "type")]
     kind: String,
-    password: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -150,17 +148,17 @@ pub(crate) fn about_key(row: uuid::Uuid, id: i64, ext: &str) -> String {
 }
 
 pub(crate) fn file_src(name: &str, id: i64) -> String {
-    format!("/api/streamers/{name}/about-file/{id}")
+    format!("/api/users/{name}/about-file/{id}")
 }
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
-        .route("/api/streamers/{name}/about-page", get(get_page).layer(axum::middleware::map_response(crate::media::public_cache(crate::media::ABOUT_PAGE_CACHE))).put(put_page).layer(DefaultBodyLimit::max(MAX_PAGE)))
+        .route("/api/users/{name}/about-page", get(get_page).layer(axum::middleware::map_response(crate::media::public_cache(crate::media::ABOUT_PAGE_CACHE))).put(put_page).layer(DefaultBodyLimit::max(MAX_PAGE)))
         .route(
-            "/api/streamers/{name}/about-file",
+            "/api/users/{name}/about-file",
             put(put_file).layer(DefaultBodyLimit::max(MAX_VIDEO)),
         )
-        .route("/api/streamers/{name}/about-file/{id}", get(get_file))
+        .route("/api/users/{name}/about-file/{id}", get(get_file))
 }
 
 async fn get_page(State(s): State<AppState>, Name(name): Name) -> ApiResult {
@@ -209,11 +207,10 @@ async fn put_page(
     State(s): State<AppState>,
     Name(name): Name,
     me: Me,
-    secret: DummySecret,
     body: Result<Json<PageBody>, JsonRejection>,
 ) -> ApiResult {
     let Json(body) = body.map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "bad json body"))?;
-    may_write(&s, &name, me.name(), secret.0.as_deref()).await?;
+    crate::auth::may_act_as(&s.db, &name, me.name()).await?;
     if body.blocks.len() > BLOCKS_MAX {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, format!("{BLOCKS_MAX} blocks at most")));
     }
@@ -521,8 +518,7 @@ async fn put_file(
     body: Result<Bytes, BytesRejection>,
 ) -> ApiResult {
     let q = q.map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "bad type. one of image, video, sound"))?.0;
-    let secret = crate::test_streamers::given_secret(&headers, q.password.clone());
-    may_write(&s, &name, me.name(), secret.as_deref()).await?;
+    crate::auth::may_act_as(&s.db, &name, me.name()).await?;
     let body = match body {
         Ok(body) => body,
         Err(BytesRejection::FailedToBufferBody(FailedToBufferBody::LengthLimitError(_))) => {
