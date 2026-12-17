@@ -576,7 +576,7 @@ mod tests {
     async fn bucket(objects: Vec<(&'static str, Vec<u8>)>) -> s3::Store {
         use std::collections::HashMap;
         use std::sync::Arc;
-        let objects: Arc<HashMap<String, Vec<u8>>> = Arc::new(objects.into_iter().map(|(key, bytes)| (format!("/stream/{key}"), bytes)).collect());
+        let objects: Arc<HashMap<String, Vec<u8>>> = Arc::new(objects.into_iter().map(|(key, bytes)| (format!("/nodentity/{key}"), bytes)).collect());
         let app = Router::new().fallback(move |uri: axum::http::Uri| {
             let objects = objects.clone();
             async move {
