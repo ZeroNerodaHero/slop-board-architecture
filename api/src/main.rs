@@ -536,7 +536,6 @@ async fn main() {
         return;
     }
 
-
     let Ok(database_url) = env::var("DATABASE_URL") else {
         log::error!("DATABASE_URL is not set");
         std::process::exit(1);
@@ -565,7 +564,6 @@ async fn main() {
         events::run(db, &redis_url, port).await.expect("events");
         return;
     }
-
 
     let slot = env::args().nth(1).as_deref().filter(|a| *a == "slot").map(|_| env::var("SLOT").unwrap_or_default());
     let slot_migrates = if let Some(name) = slot.as_deref() {

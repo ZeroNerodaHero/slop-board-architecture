@@ -188,7 +188,7 @@ impl Container {
 
 pub(crate) fn role_of(name: &str) -> &str {
     match name.rsplit_once('-') {
-        Some((base, i)) if matches!(base, "api" | "chat" | "events" | "home") && i.parse::<u8>().is_ok_and(|i| (2..=8).contains(&i)) => base,
+        Some((base, i)) if matches!(base, "api" | "chat" | "events") && i.parse::<u8>().is_ok_and(|i| (2..=8).contains(&i)) => base,
         _ => name,
     }
 }
@@ -840,7 +840,7 @@ async fn one_container(socket: String, summary: Value) -> Option<(String, Contai
         networks: parse_networks(&summary),
         ports: parse_ports(&summary),
         depends_on: parse_depends_on(label("com.docker.compose.depends_on").as_deref()),
-        role: label("slop.role").filter(|r| matches!(r.as_str(), "api" | "chat" | "events" | "home")),
+        role: label("slop.role").filter(|r| matches!(r.as_str(), "api" | "chat" | "events")),
         instance: label("slop.instance").and_then(|i| i.parse::<u8>().ok()).filter(|i| (1..=8).contains(i)),
         revision: label("org.opencontainers.image.revision").as_deref().and_then(short_hex),
         release: label("org.opencontainers.image.version").filter(|v| release_ok(v)),

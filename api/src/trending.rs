@@ -58,7 +58,6 @@ pub(crate) struct Group {
     pub(crate) public: bool,
     pub(crate) members: i64,
     pub(crate) created_at: i64,
-    pub(crate) live: Vec<String>,
     pub(crate) score: i64,
 }
 
@@ -190,26 +189,10 @@ async fn candidates(db: &PgPool) -> Result<Vec<Candidate>, sqlx::Error> {
     Ok(rows
         .into_iter()
         .map(|(name, slug, title, tag, badge, color, text_color, about, icon, banner, public, adult, members, created_at)| Candidate {
-            group: Group { name, slug, title, tag, badge, color, text_color, about, icon, banner, public, members, created_at, live: Vec::new(), score: 0 },
+            group: Group { name, slug, title, tag, badge, color, text_color, about, icon, banner, public, members, created_at, score: 0 },
             adult,
         })
         .collect())
-}
-
-async fn live_by_group(s: &AppState) -> Option<HashMap<String, Vec<String>>> {
-    match crate::groups::live_members(&s.db, &[]).await {
-        Ok(by_group) => Some(by_group),
-        Err(e) => {
-            log::debug!("trending live members: {e}");
-            None
-        }
-    }
-}
-
-fn attach_live(groups: &mut [Group], mut living: HashMap<String, Vec<String>>) {
-    for group in groups {
-        group.live = living.remove(&group.name).unwrap_or_default();
-    }
 }
 
 async fn compute(s: &AppState) -> Result<Top, sqlx::Error> {
@@ -217,10 +200,7 @@ async fn compute(s: &AppState) -> Result<Top, sqlx::Error> {
         log::debug!("trending scores: {e}");
         HashMap::new()
     });
-    let mut groups = rank(candidates(&s.db).await?, &scores, TOP);
-    if let Some(living) = live_by_group(s).await {
-        attach_live(&mut groups, living);
-    }
+    let groups = rank(candidates(&s.db).await?, &scores, TOP);
     Ok(Top { updated_at: Utc::now().timestamp(), groups })
 }
 
@@ -293,10 +273,7 @@ async fn trending(State(s): State<AppState>, Me(me): Me, q: Result<Query<Trendin
         Some(account) => sqlx::query_scalar("SELECT group_name FROM memberships WHERE user_id = $1").bind(account.id).fetch_all(&s.db).await?.into_iter().collect(),
         None => HashSet::new(),
     };
-    let mut groups: Vec<Group> = top.groups.iter().take(limit).cloned().collect();
-    if let Some(living) = live_by_group(&s).await {
-        attach_live(&mut groups, living);
-    }
+    let groups: Vec<Group> = top.groups.iter().take(limit).cloned().collect();
     let answer = Answer { updated_at: top.updated_at, groups: mark_mine(&groups, &mine, limit) };
     Ok(Json(serde_json::to_value(answer).unwrap_or_default()))
 }
@@ -377,7 +354,7 @@ mod tests {
         let json = serde_json::to_value(&mark_mine(&groups, &HashSet::new(), TOP)[0]).unwrap();
         assert_eq!(json["mine"], false);
         assert_eq!(json["name"], "a");
-        assert!(json["live"].is_array());
+        assert!(json.get("live").is_none());
     }
 
     #[test]

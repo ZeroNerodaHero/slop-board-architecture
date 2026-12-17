@@ -916,11 +916,6 @@ pub(crate) async fn channels_of(s: &AppState, server: &str, user: Option<Uuid>, 
         .collect())
 }
 
-pub(crate) async fn live_in(s: &AppState, group: &str) -> Result<Vec<String>, ApiError> {
-    let mut living = live_members(&s.db, &[]).await?;
-    Ok(living.remove(group).unwrap_or_default())
-}
-
 #[derive(Serialize)]
 struct ServerView {
     name: String,
@@ -942,31 +937,9 @@ struct ServerView {
     joined_at: Option<i64>,
     created_at: i64,
     favorite: bool,
-    live: Vec<String>,
     channels: Vec<ChannelView>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     muted: Vec<String>,
-}
-
-pub(crate) async fn live_members(db: &PgPool, names: &[String]) -> Result<HashMap<String, Vec<String>>, sqlx::Error> {
-    let mut by_group: HashMap<String, Vec<String>> = HashMap::new();
-    if names.is_empty() {
-        return Ok(by_group);
-    }
-    let rows: Vec<(String, String)> = sqlx::query_as(
-        "SELECT m.group_name, s.name FROM memberships m
-         JOIN streamers s ON s.id = m.user_id
-         WHERE s.name = ANY($1) AND m.group_name <> $2
-         ORDER BY s.name",
-    )
-    .bind(names)
-    .bind(BOT_GROUP)
-    .fetch_all(db)
-    .await?;
-    for (group, name) in rows {
-        by_group.entry(group).or_default().push(name);
-    }
-    Ok(by_group)
 }
 
 struct ExploreRow {
@@ -1030,11 +1003,6 @@ impl<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow> for ExploreRow {
     }
 }
 
-fn live_first(mut servers: Vec<ServerView>) -> Vec<ServerView> {
-    servers.sort_by(|a, b| a.live.is_empty().cmp(&b.live.is_empty()));
-    servers
-}
-
 fn favorites_first(mut servers: Vec<ServerView>) -> Vec<ServerView> {
     servers.sort_by(|a, b| b.favorite.cmp(&a.favorite));
     servers
@@ -1083,7 +1051,6 @@ async fn explore_rows(db: &PgPool, user: Option<Uuid>, admin: bool) -> Result<Ve
 async fn explore(State(s): State<AppState>, Me(me): Me) -> ApiResult {
     let user = me.as_ref().map(|a| a.id);
     let admin = me.as_ref().is_some_and(|a| s.admins.iter().any(|admin| admin.id == a.id));
-    let mut living = live_members(&s.db, &[]).await?;
     let owned: Vec<String> = sqlx::query_scalar("SELECT group_name FROM memberships WHERE user_id = $1 AND owner").bind(user).fetch_all(&s.db).await?;
     let rows = explore_rows(&s.db, user, admin).await?;
     let cap = match user {
@@ -1094,7 +1061,6 @@ async fn explore(State(s): State<AppState>, Me(me): Me) -> ApiResult {
     let mut servers: Vec<ServerView> = Vec::new();
     for row in rows {
         if servers.last().is_none_or(|server| server.name != row.name) {
-            let live = living.remove(&row.name).unwrap_or_default();
             let owner = owned.contains(&row.name);
             let muted = if row.mine { mutes.remove(&row.name).unwrap_or_default() } else { Vec::new() };
             servers.push(ServerView {
@@ -1116,7 +1082,6 @@ async fn explore(State(s): State<AppState>, Me(me): Me) -> ApiResult {
                 joined_at: row.joined_at,
                 created_at: row.created_at,
                 favorite: row.favorite,
-                live,
                 channels: Vec::new(),
                 muted
             });
@@ -1139,7 +1104,7 @@ async fn explore(State(s): State<AppState>, Me(me): Me) -> ApiResult {
         }
     }
     let (yours, discover): (Vec<ServerView>, Vec<ServerView>) = servers.into_iter().partition(|server| server.mine);
-    Ok(Json(json!({ "yours": favorites_first(live_first(yours)), "discover": live_first(discover), "groups_per_owner": cap })))
+    Ok(Json(json!({ "yours": favorites_first(yours), "discover": discover, "groups_per_owner": cap })))
 }
 
 #[derive(Deserialize)]

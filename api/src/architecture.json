@@ -2,13 +2,12 @@
   "services": {
     "(internet)": { "tier": 0, "description": "the browsers, and anything else that reaches a port published on this box" },
     "(docker)": { "tier": 4, "description": "the docker engine on this box. the agent reads it through its socket, read-only, GET only" },
-    "frontend": { "tier": 1, "description": "caddy, the front door. tls on 80 and 443, serves the built pages, and sends /api to api, /api/streams to home, /chat and /rt to chat, /events to events, /ws and /thumb to video, /voice to voice, /api/metrics to the agent and the stats site to the monitor" },
+    "frontend": { "tier": 1, "description": "caddy, the front door. tls on 80 and 443, serves the built pages, and sends /api to api, /chat and /rt to chat, /events to events, /ws and /thumb to video, /voice to voice, /api/metrics to the agent and the stats site to the monitor" },
     "monitor-caddy": { "tier": 1, "description": "an optional caddy of the monitor's own (STATS_HTTPS_PORT), so the stats site answers while the app's caddy is being recreated" },
     "dummy": { "tier": 1, "description": "fake streamers for styling and load: bouncing gifs published through video like a browser would, with chat lines. DUMMY_STREAMS of them, 0 by default" },
-    "api": { "tier": 2, "description": "the main http api (api serve). accounts, profiles, groups, going live and stopping, the watch pages and their previews, uploads to s3, the voice grants, and the error reports" },
+    "api": { "tier": 2, "description": "the main http api (api serve). accounts, profiles, groups, going live and stopping, the share previews, uploads to s3, the voice grants, and the error reports" },
     "chat": { "tier": 2, "description": "api chat. the text chat websockets (/chat/*) and the realtime socket (/rt), on redis streams, with the history in postgres" },
     "events": { "tier": 2, "description": "api events, the gateway. the /events socket: who is here, and the pushes (live, ended, viewers, presence) fanned out from one redis stream" },
-    "home": { "tier": 2, "description": "api home. every live stream and its viewer count in memory, from the same facts, checked against video every 30s, for GET /api/streams" },
     "agent": { "tier": 2, "description": "api agent. this box's host and container numbers every 15s, from /proc and the docker socket, plus each process's timings from :9300. the monitor pulls them through /api/metrics with OPS_TOKEN" },
     "monitor": { "tier": 2, "description": "api monitor. checks every box's health, pulls each agent's numbers and the error reports, keeps 7 days of history and serves this page. only ./scripts/deploy.sh stats moves it" },
     "video": { "tier": 3, "description": "the video relay (webrtc sfu). a streamer's browser sends one copy over udp 7882, and video copies the packets out to every viewer without decoding. also the thumbnails, with ffmpeg" },
@@ -21,8 +20,7 @@
     "pages": { "tier": 4, "description": "builds the react pages into a volume caddy serves, then exits (0)" }
   },
   "edges": [
-    { "from": "frontend", "to": "api", "port": 4000, "what": "/api/*, /watch/*", "dir": "in" },
-    { "from": "frontend", "to": "home", "port": 4100, "what": "/api/streams", "dir": "in" },
+    { "from": "frontend", "to": "api", "port": 4000, "what": "/api/*", "dir": "in" },
     { "from": "frontend", "to": "chat", "port": 4100, "what": "/chat/*, /rt", "dir": "in" },
     { "from": "frontend", "to": "events", "port": 4100, "what": "/events", "dir": "in" },
     { "from": "frontend", "to": "video", "port": 7880, "what": "/ws, /thumb/*", "dir": "in" },
@@ -43,9 +41,6 @@
     { "from": "chat", "to": "redis", "port": 6379, "what": "redis", "dir": "inter" },
     { "from": "events", "to": "database", "port": 5432, "what": "sql", "dir": "inter" },
     { "from": "events", "to": "redis", "port": 6379, "what": "redis", "dir": "inter" },
-    { "from": "home", "to": "database", "port": 5432, "what": "sql", "dir": "inter" },
-    { "from": "home", "to": "redis", "port": 6379, "what": "redis", "dir": "inter" },
-    { "from": "home", "to": "video", "port": 7880, "what": "/live", "dir": "inter" },
     { "from": "video", "to": "api", "port": 4000, "what": "grants", "dir": "inter" },
     { "from": "voice", "to": "api", "port": 4000, "what": "grants", "dir": "inter" },
     { "from": "relay", "to": "api", "port": 4000, "what": "/internal/relay/targets, status, auth", "dir": "inter" },
@@ -59,7 +54,6 @@
     { "from": "agent", "to": "api", "port": 9300, "what": "timings", "dir": "inter" },
     { "from": "agent", "to": "chat", "port": 9300, "what": "timings", "dir": "inter" },
     { "from": "agent", "to": "events", "port": 9300, "what": "timings", "dir": "inter" },
-    { "from": "agent", "to": "home", "port": 9300, "what": "timings", "dir": "inter" },
     { "from": "agent", "to": "video", "port": 9300, "what": "timings", "dir": "inter" },
     { "from": "agent", "to": "voice", "port": 9300, "what": "timings", "dir": "inter" },
     { "from": "agent", "to": "relay", "port": 9300, "what": "health, timings", "dir": "inter" }

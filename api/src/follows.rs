@@ -61,7 +61,7 @@ pub(crate) async fn stats(db: &PgPool, name: &str, me: Option<Uuid>) -> Result<S
     Ok(Stats { followers, following, follows_you })
 }
 
-pub(crate) async fn words(s: &AppState, people: &[(String, Status)]) -> Result<HashMap<String, (bool, Presence)>, ApiError> {
+pub(crate) async fn words(s: &AppState, people: &[(String, Status)]) -> Result<HashMap<String, Presence>, ApiError> {
     let mut out = HashMap::new();
     if people.is_empty() {
         return Ok(out);
@@ -75,7 +75,7 @@ pub(crate) async fn words(s: &AppState, people: &[(String, Status)]) -> Result<H
     let here: Vec<i64> = pipe.query_async(&mut r).await?;
     for (i, (name, status)) in people.iter().enumerate() {
         let is_here = here.get(i).copied().unwrap_or(0) > 0;
-        out.insert(name.clone(), (false, presence::derive(false, is_here, *status)));
+        out.insert(name.clone(), presence::derive(is_here, *status));
     }
     Ok(out)
 }
@@ -86,10 +86,9 @@ pub(crate) fn choice(name: &str, raw: &str) -> (String, Status) {
 
 fn rank(word: Presence) -> u8 {
     match word {
-        Presence::Streaming => 0,
-        Presence::Online => 1,
-        Presence::Dnd => 2,
-        Presence::Offline => 3,
+        Presence::Online => 0,
+        Presence::Dnd => 1,
+        Presence::Offline => 2,
     }
 }
 
@@ -149,8 +148,8 @@ async fn unfollow(State(s): State<AppState>, Name(name): Name, Me(me): Me) -> Re
     Ok(StatusCode::NO_CONTENT)
 }
 
-fn followed_json((name, verified, avatar, bio, followed_at, mutual, _, oauth_verified): &FollowedRow, live: bool, word: Presence) -> Value {
-    json!({ "name": name, "verified": verified, "oauth_verified": oauth_verified, "avatar": avatar, "bio": bio, "live": live, "presence": word, "followed_at": followed_at, "mutual": mutual })
+fn followed_json((name, verified, avatar, bio, followed_at, mutual, _, oauth_verified): &FollowedRow, word: Presence) -> Value {
+    json!({ "name": name, "verified": verified, "oauth_verified": oauth_verified, "avatar": avatar, "bio": bio, "presence": word, "followed_at": followed_at, "mutual": mutual })
 }
 
 async fn following_rows(db: &PgPool, me: Uuid) -> Result<Vec<FollowedRow>, sqlx::Error> {
@@ -176,8 +175,8 @@ async fn following(State(s): State<AppState>, Me(me): Me) -> ApiResult {
         .iter()
         .enumerate()
         .map(|(i, row)| {
-            let (live, word) = words.get(&row.0).copied().unwrap_or((false, Presence::Offline));
-            (rank(word), i, followed_json(row, live, word))
+            let word = words.get(&row.0).copied().unwrap_or(Presence::Offline);
+            (rank(word), i, followed_json(row, word))
         })
         .collect();
     list.sort_by_key(|(r, i, _)| (*r, *i));
@@ -249,8 +248,8 @@ async fn search(State(s): State<AppState>, Me(me): Me, headers: HeaderMap, q: Re
     let people: Vec<(String, Status)> = rows.iter().map(|r| choice(&r.0, &r.5)).collect();
     let words = words(&s, &people).await?;
     let out = rows.into_iter().map(|(name, verified, avatar, bio, following, _, oauth_verified)| {
-        let (live, word) = words.get(&name).copied().unwrap_or((false, Presence::Offline));
-        json!({ "name": name, "verified": verified, "oauth_verified": oauth_verified, "avatar": avatar, "bio": bio, "live": live, "presence": word, "following": following })
+        let word = words.get(&name).copied().unwrap_or(Presence::Offline);
+        json!({ "name": name, "verified": verified, "oauth_verified": oauth_verified, "avatar": avatar, "bio": bio, "presence": word, "following": following })
     });
     Ok(Json(Value::Array(out.collect())))
 }
@@ -262,12 +261,9 @@ async fn people(State(s): State<AppState>, Me(me): Me) -> ApiResult {
     let mut list: Vec<(u8, usize, Value)> = rows
         .into_iter()
         .enumerate()
-        .filter_map(|(i, (name, verified, avatar, bio, following, _, oauth_verified))| {
-            let (live, word) = words.get(&name).copied().unwrap_or((false, Presence::Offline));
-            if live {
-                return None;
-            }
-            Some((rank(word), i, json!({ "name": name, "verified": verified, "oauth_verified": oauth_verified, "avatar": avatar, "bio": bio, "presence": word, "following": following })))
+        .map(|(i, (name, verified, avatar, bio, following, _, oauth_verified))| {
+            let word = words.get(&name).copied().unwrap_or(Presence::Offline);
+            (rank(word), i, json!({ "name": name, "verified": verified, "oauth_verified": oauth_verified, "avatar": avatar, "bio": bio, "presence": word, "following": following }))
         })
         .collect();
     list.sort_by_key(|(r, i, _)| (*r, *i));
@@ -378,8 +374,7 @@ mod tests {
     }
 
     #[test]
-    fn streaming_sorts_first() {
-        assert!(rank(Presence::Streaming) < rank(Presence::Online));
+    fn online_sorts_first() {
         assert!(rank(Presence::Online) < rank(Presence::Dnd));
         assert!(rank(Presence::Dnd) < rank(Presence::Offline));
     }

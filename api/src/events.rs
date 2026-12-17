@@ -599,7 +599,7 @@ impl Gateway {
         } else {
             Status::default()
         };
-        (presence::derive(false, here, status), status)
+        (presence::derive(here, status), status)
     }
 
     async fn push(&self, name: &str) {

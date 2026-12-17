@@ -818,7 +818,7 @@ fn shown(blocks: &[Block]) -> Vec<Shown<'_>> {
 async fn answer(s: &AppState, name: &str, l: &Loaded, page: &Page) -> Result<Value, ApiError> {
     let followers = crate::follows::stats(&s.db, name, None).await?.followers;
     let socials = serde_json::from_value::<crate::profile::Socials>(l.socials.clone()).unwrap_or_default();
-    Ok(json!({ "blocks": shown(&page.blocks), "cols": page.cols, "pcols": page.pcols, "followers": followers, "streams": 0, "joined": l.joined, "avatar": l.avatar, "socials": socials }))
+    Ok(json!({ "blocks": shown(&page.blocks), "cols": page.cols, "pcols": page.pcols, "followers": followers, "joined": l.joined, "avatar": l.avatar, "socials": socials }))
 }
 
 pub(crate) fn blank(b: &Block, socials: usize) -> bool {

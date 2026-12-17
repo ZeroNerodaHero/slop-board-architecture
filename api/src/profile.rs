@@ -7,7 +7,7 @@ use axum::body::Bytes;
 use axum::extract::rejection::{BytesRejection, FailedToBufferBody, JsonRejection};
 use axum::extract::{DefaultBodyLimit, Path, RawQuery, State};
 use axum::http::{header, HeaderMap, StatusCode};
-use axum::response::{Html, IntoResponse, Response};
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, put};
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
@@ -23,7 +23,6 @@ use uuid::Uuid;
 
 use crate::auth::{self, Me};
 use crate::chat::clean_text;
-use crate::presence::{self, Presence};
 use crate::moderate::{self, UploadKind};
 use crate::pictures;
 use crate::s3;
@@ -42,14 +41,6 @@ const NOT_A_JPEG: &str = "not a jpeg";
 const MAX_ASSET_BYTES: usize = 2 * 1024 * 1024;
 const MAX_ASSETS: i64 = 24;
 const ASSET_CACHE: &str = "public, max-age=31536000, immutable";
-const WATCH_CACHE: &str = "public, max-age=0, s-maxage=15, must-revalidate";
-
-const AVATAR_IMG_CLASS: &str = "mr-3 inline-block h-10 w-10 border border-primaryStroke object-cover align-middle";
-const VERIFIED_HTML: &str = r#"<span class="ml-2 text-increase" title="has an account: this really is them">✓</span>"#;
-const STATUS_SPAN_CLASS: &str = "mt-1 block truncate text-base font-normal text-textSecondary";
-const TEMPLATE_OPEN: &str = r#"<template id="watch-shell">"#;
-const TEMPLATE_CLOSE: &str = "</template>";
-const EMPTY_ROOT: &str = r#"<div id="root"></div>"#;
 
 fn pages_dir() -> String {
     env::var("PAGES_DIR").unwrap_or_else(|_| "/srv".into())
@@ -1186,21 +1177,6 @@ async fn put_socials(
     Ok(Json(json!({ "name": name, "socials": socials })))
 }
 
-fn escape(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&#39;"),
-            _ => out.push(c),
-        }
-    }
-    out
-}
-
 pub(crate) fn public_url() -> Option<&'static str> {
     static PUBLIC_URL: OnceLock<Option<String>> = OnceLock::new();
     PUBLIC_URL.get_or_init(|| env::var("PUBLIC_URL").ok().and_then(|v| clean_origin(&v))).as_deref()
@@ -1218,66 +1194,6 @@ pub(crate) fn origin(public_url: Option<&str>, headers: &HeaderMap) -> String {
     let proto = headers.get("x-forwarded-proto").and_then(|v| v.to_str().ok()).unwrap_or("https");
     let host = headers.get(header::HOST).and_then(|v| v.to_str().ok()).unwrap_or("localhost");
     format!("{proto}://{host}")
-}
-
-enum Card {
-    Offline(i64),
-    Picture,
-    None,
-}
-
-fn card_html(shell: &str, p: &Profile, presence: Presence, card: &Card) -> Option<String> {
-    let start = shell.find(TEMPLATE_OPEN)? + TEMPLATE_OPEN.len();
-    let end = start + shell[start..].find(TEMPLATE_CLOSE)?;
-    let avatar = p
-        .avatar
-        .map(|v| format!(r#"<img src="/api/streamers/{}/avatar?v={v}" alt="" class="{AVATAR_IMG_CLASS}" draggable="false">"#, p.name))
-        .unwrap_or_default();
-    let status = if p.bio.is_empty() {
-        String::new()
-    } else {
-        let bio = escape(&p.bio);
-        format!(r#"<span class="{STATUS_SPAN_CLASS}" title="{bio}">{bio}</span>"#)
-    };
-    let banner = match card {
-        Card::Offline(v) => format!("background-image:url(/api/streamers/{}/offline?v={v})", p.name),
-        _ => String::new(),
-    };
-    Some(
-        shell[start..end]
-            .replace("{{avatar}}", &avatar)
-            .replace("{{banner}}", &escape(&banner))
-            .replace("{{name}}", &escape(&p.name))
-            .replace("{{verified}}", if p.verified { VERIFIED_HTML } else { "" })
-            .replace("{{status}}", presence.shown())
-            .replace("{{tone}}", presence_tone(presence))
-            .replace("{{bio}}", &status),
-    )
-}
-
-fn presence_tone(presence: Presence) -> &'static str {
-    match presence {
-        Presence::Streaming => "text-primaryBlue",
-        Presence::Online => "text-increase",
-        Presence::Dnd => "text-decrease",
-        Presence::Offline => "text-textSecondary",
-    }
-}
-
-fn render(shell: &str, p: &Profile, presence: Presence, card: &Card, origin: &str, badge: Option<&crate::groups::Badge>) -> String {
-    let mut html = shell.to_owned();
-    if let (Some(a), Some(b)) = (html.find("<title>"), html.find("</title>")) {
-        if a < b {
-            html.replace_range(a..b + "</title>".len(), "");
-        }
-    }
-    if let Some(at) = html.find("</head>") {
-        html.insert_str(at, &crate::share::watch_head(origin, p, presence, false, badge).html());
-    }
-    if let Some(filled) = card_html(shell, p, presence, card) {
-        html = html.replacen(EMPTY_ROOT, &format!(r#"<div id="root">{filled}</div>"#), 1);
-    }
-    html
 }
 
 pub(crate) async fn avatar_bytes(s: &AppState, name: &str) -> Option<Vec<u8>> {
@@ -1300,60 +1216,6 @@ pub(crate) async fn pages_published() -> bool {
     tokio::fs::metadata(format!("{}/index.html", pages_dir())).await.is_ok_and(|m| m.is_file() && m.len() > 0)
 }
 
-async fn read_shell() -> std::io::Result<String> {
-    tokio::fs::read_to_string(format!("{}/index.html", pages_dir())).await
-}
-
-fn page(status: StatusCode, html: String) -> Response {
-    (status, [(header::CACHE_CONTROL, "no-cache")], Html(html)).into_response()
-}
-
-fn shared_page(html: String) -> Response {
-    let mut res = (StatusCode::OK, [(header::CACHE_CONTROL, WATCH_CACHE)], Html(html)).into_response();
-    res.headers_mut().remove(header::SET_COOKIE);
-    res
-}
-
-async fn watch_page(State(s): State<AppState>, headers: HeaderMap, Path(rest): Path<String>) -> Response {
-    let shell = match read_shell().await {
-        Ok(shell) => shell,
-        Err(e) => {
-            log::error!("pages: cannot read index.html in {}: {e}", pages_dir());
-            return (StatusCode::SERVICE_UNAVAILABLE, "pages not published yet").into_response();
-        }
-    };
-    let trimmed = rest.trim_matches('/');
-    let name = trimmed.to_lowercase();
-    if trimmed.contains('/') || !valid_name(&name) {
-        return page(StatusCode::NOT_FOUND, shell);
-    }
-    if let Ok(Some(to)) = auth::renamed_to(&s.db, &name).await {
-        return (StatusCode::FOUND, [(header::LOCATION, format!("/watch/{to}")), (header::CACHE_CONTROL, "no-cache".to_owned())]).into_response();
-    }
-    let profile = match load_profile(&s.db, &name).await {
-        Ok(profile) => profile,
-        Err(e) => {
-            log::error!("postgres: {e}");
-            return page(StatusCode::OK, shell);
-        }
-    };
-    let card = match (profile.offline, profile.avatar) {
-        (Some(v), _) => Card::Offline(v),
-        (_, Some(_)) => Card::Picture,
-        _ => Card::None,
-    };
-    let presence = presence::presence_with(&mut s.redis.clone(), &s.db, &name, false).await.unwrap_or(Presence::Offline);
-    let badge = crate::groups::badge_of(&s.db, &name).await.ok().flatten();
-    shared_page(render(&shell, &profile, presence, &card, &origin(public_url(), &headers), badge.as_ref()))
-}
-
-async fn watch_nobody() -> Response {
-    match read_shell().await {
-        Ok(shell) => page(StatusCode::NOT_FOUND, shell),
-        Err(_) => (StatusCode::SERVICE_UNAVAILABLE, "pages not published yet").into_response(),
-    }
-}
-
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/streamers/{name}/thumbs", get(list_thumbs).put(put_thumb))
@@ -1371,27 +1233,11 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/api/streamers/{name}/about", put(put_about))
         .route("/api/streamers/{name}/welcome", put(put_welcome))
         .route("/api/streamers/{name}/socials", put(put_socials).layer(DefaultBodyLimit::max(MAX_SOCIALS_BYTES)))
-        .route("/watch/", get(watch_nobody))
-        .route("/watch/{*rest}", get(watch_page))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    const SHELL: &str = r#"<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <title>streams</title>
-    <script type="module" crossorigin src="/assets/index-abc.js"></script>
-  </head>
-  <body>
-    <template id="watch-shell"><h1>{{avatar}}{{name}}{{verified}}{{bio}}</h1><div style="{{banner}}"></div><p class="{{tone}}">{{status}}</p></template>
-    <div id="root"></div>
-  </body>
-</html>
-"#;
 
     #[tokio::test]
     #[ignore]
@@ -1490,35 +1336,6 @@ mod tests {
         assert!(kind_of("text/html").is_none());
     }
 
-    fn profile(bio: &str, avatar: Option<i64>, verified: bool) -> Profile {
-        Profile { name: "bob".into(), bio: bio.into(), avatar, verified, oauth_verified: false, offline: None, offline_note: String::new(), joined: None, socials: Socials::default(), about: String::new(), welcome_on: true, welcome: DEFAULT_WELCOME.into() }
-    }
-
-    #[test]
-    fn offline_with_picture() {
-        let html = render(SHELL, &profile("", Some(1700000000), false), Presence::Offline, &Card::Picture, "https://x", None);
-        assert!(html.contains("<title>bob · nodentity</title>"));
-        assert!(html.contains(r#"og:description" content="not live right now""#));
-        assert!(html.contains(r#"og:image" content="https://x/api/og/watch/bob.png?v="#));
-        assert!(html.contains(r#"twitter:card" content="summary_large_image""#));
-        assert!(html.contains(r#"<img src="/api/streamers/bob/avatar?v=1700000000" alt="" class=""#));
-        assert!(html.contains(r#"<p class="text-textSecondary">offline</p>"#));
-        assert!(!html.contains(STATUS_SPAN_CLASS));
-        let root = &html[html.find(r#"<div id="root">"#).unwrap()..];
-        assert!(!root.contains("{{"));
-    }
-
-    #[test]
-    fn offline_with_an_offline_picture() {
-        let mut p = profile("", Some(1700000000), false);
-        p.offline = Some(1700000001);
-        let html = render(SHELL, &p, Presence::Offline, &Card::Offline(1700000001), "https://x", None);
-        assert!(html.contains(r#"og:image" content="https://x/api/og/watch/bob.png?v="#));
-        assert!(html.contains(r#"twitter:card" content="summary_large_image""#));
-        assert!(html.contains(r#"<img src="/api/streamers/bob/avatar?v=1700000000" alt="""#));
-        assert!(html.contains(r#"<div style="background-image:url(/api/streamers/bob/offline?v=1700000001)"></div>"#));
-    }
-
     #[test]
     fn notes_are_one_line_and_capped() {
         assert_eq!(clean_note("  back\n\ttuesday   8pm  "), "back tuesday 8pm");
@@ -1584,50 +1401,6 @@ mod tests {
     }
 
     #[test]
-    fn offline_without_anything() {
-        let html = render(SHELL, &profile("", None, false), Presence::Offline, &Card::None, "https://x", None);
-        assert!(html.contains(r#"og:image" content="https://x/api/og/watch/bob.png?v="#));
-        assert_eq!(html.matches("<title>").count(), 1);
-        assert!(html.contains(r#"<div id="root"><h1>bob</h1>"#));
-    }
-
-    #[test]
-    fn online_but_not_live() {
-        let html = render(SHELL, &profile("", None, false), Presence::Online, &Card::None, "https://x", None);
-        assert!(html.contains("<title>bob · nodentity</title>"));
-        assert!(html.contains(r#"og:description" content="online, not live""#));
-        assert!(html.contains(r#"<p class="text-increase">online</p>"#));
-        let dnd = render(SHELL, &profile("", None, false), Presence::Dnd, &Card::None, "https://x", None);
-        assert!(dnd.contains(r#"og:description" content="do not disturb, not live""#));
-        assert!(dnd.contains(r#"<p class="text-decrease">do not disturb</p>"#));
-    }
-
-    #[test]
-    fn no_template_still_gets_a_head() {
-        let shell = SHELL.replace(r#"<template id="watch-shell">"#, "<template>");
-        let html = render(&shell, &profile("", None, false), Presence::Streaming, &Card::None, "https://x", None);
-        assert!(html.contains("<title>bob · live · nodentity</title>"));
-        assert!(html.contains(EMPTY_ROOT));
-    }
-
-    fn header<'a>(res: &'a Response, name: header::HeaderName) -> Option<&'a str> {
-        res.headers().get(name).and_then(|v| v.to_str().ok())
-    }
-
-    #[test]
-    fn only_a_rendered_watch_page_is_shared() {
-        let shared = shared_page(SHELL.into());
-        assert_eq!(shared.status(), StatusCode::OK);
-        assert_eq!(header(&shared, header::CACHE_CONTROL), Some("public, max-age=0, s-maxage=15, must-revalidate"));
-        assert!(shared.headers().get(header::SET_COOKIE).is_none());
-        let missing = page(StatusCode::NOT_FOUND, SHELL.into());
-        assert_eq!(header(&missing, header::CACHE_CONTROL), Some("no-cache"));
-        assert!(missing.headers().get(header::SET_COOKIE).is_none());
-        let fallback = page(StatusCode::OK, SHELL.into());
-        assert_eq!(header(&fallback, header::CACHE_CONTROL), Some("no-cache"));
-    }
-
-    #[test]
     fn the_origin_is_public_url_when_set() {
         let mut headers = HeaderMap::new();
         headers.insert(header::HOST, "evil.example".parse().unwrap());
@@ -1638,10 +1411,5 @@ mod tests {
         assert_eq!(clean_origin("  "), None);
         assert_eq!(origin(None, &headers), "http://evil.example");
         assert_eq!(origin(None, &HeaderMap::new()), "https://localhost");
-    }
-
-    #[test]
-    fn escaping() {
-        assert_eq!(escape(r#"<a href="x">'&'</a>"#), "&lt;a href=&quot;x&quot;&gt;&#39;&amp;&#39;&lt;/a&gt;");
     }
 }

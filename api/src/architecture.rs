@@ -164,7 +164,6 @@ const TAGS: &[(&str, &str)] = &[
     ("api", "app"),
     ("chat", "app"),
     ("events", "app"),
-    ("home", "app"),
     ("pages", "app"),
     ("video", "media"),
     ("voice", "media"),
