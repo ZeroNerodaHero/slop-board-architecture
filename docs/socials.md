@@ -27,7 +27,7 @@ flowchart LR
 - **layout and size** are words from their lists, `row` `grid` and `small` `medium` `large`. left out of the body they are the defaults (`row`, `medium`); given wrong they are refused (`bad layout. one of row, grid`), so a typo in a client is not silently swallowed. the page reads anything off the list as the default.
 - **twenty links at most** (`too many links. 20 at most`); `[]` clears. duplicates are allowed, of kind and of url: two youtube channels are both youtube, and a dedupe would be the one place the api saves fewer links than it was sent.
 - **the page checks again, whoever wrote the row**: `cleanSocials` on everything the api sends, so a row written by hand with `./scripts/manage.sh --db` cannot put a `javascript:` href on anyone's page. `about.md`'s stance for its css, the same here.
-- **every link leaves safely**: an `ExternalLink`, `target="_blank"` with `rel="noopener noreferrer nofollow"` (`about.md`'s link rule), and the leave-site word first while the links setting asks (`spec.md`). `noreferrer` keeps the viewer's `/profile/<name>` url from the destination without a site-wide header; `nofollow` keeps the site from being a link farm. nothing on the page is fetched from anywhere but this origin: the icons ship with the page (remixicon), never a favicon from the service.
+- **every link leaves safely**: an `ExternalLink`, `target="_blank"` with `rel="noopener noreferrer nofollow"` (`about.md`'s link rule), and the leave-site word first while the links setting asks (`spec.md`). `noreferrer` keeps the visitor's `/profile/<name>` url from the destination without a site-wide header; `nofollow` keeps the site from being a link farm. nothing on the page is fetched from anywhere but this origin: the icons ship with the page (remixicon), never a favicon from the service.
 - **no rate limit**, the same as the bio: it replaces one column of one row the caller already owns, no row growth, nothing another user receives. a 32 kb body limit, since twenty links with the longest url and label each is under 12 kb.
 
 ## the document
@@ -57,7 +57,7 @@ one column, the first jsonb on `users` (`chat_lines.badges` is the precedent). w
 | GET | `/api/users/:name` | gains `socials`, the document. the profile popup's read |
 | GET | `/api/users/:name/about-blocks` | carries `socials`. the page's read, and the editor's seed |
 
-the home card, the people, the search, the following list and the chats do not carry it (`home.rs`, `follows.rs`, `dms.rs` run their own selects): a link is a thing on the person's page, not a thing beside their face in a list.
+the people, the search, the following list and the chats do not carry it (`follows.rs`, `dms.rs` run their own selects): a link is a thing on the person's page, not a thing beside their face in a list.
 
 ## pages
 

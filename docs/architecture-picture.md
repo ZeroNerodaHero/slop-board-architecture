@@ -64,8 +64,8 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-  v1["viewer"]
-  v2["viewer"]
+  v1["person"]
+  v2["person"]
 
   subgraph chatbox["chat · the api binary run as api chat · :4100"]
     direction TB
@@ -151,7 +151,7 @@ test.sh  test/           playwright + chrome with a fake camera: chat, auth, err
 Cargo.toml  Cargo.lock   one rust workspace, two members
 
 api/                     → containers api, chat, events
-  src/main.rs              axum on :4000: every /api module, /api/health, /api/flags. its first argument picks chat, events, home, monitor, fleet or node-ctl
+  src/main.rs              axum on :4000: every /api module, /api/health, /api/flags. its first argument picks chat, events, agent, monitor, fleet or node-ctl
   src/chat.rs              `api chat` on :4100. websocket chat on redis streams
   src/events.rs            `api events` on :4100, its own container: the gateway. /events, /online, the seen sets, the events tail. docs/status.md
   src/presence.rs          the word and the choice: presence(), PUT …/presence, the facts onto the events stream
@@ -171,8 +171,8 @@ frontend/                → containers pages (build), frontend (caddy)
   Caddyfile                /api /chat /events /voice, spa fallback, cache headers
   Dockerfile               node build → alpine with dist/ + publish-pages.sh
   vite.config.mts          dev on :42069, proxies /api /chat /events to BACKEND
-  src/router.tsx           /  /active  /board/:slug  /profile/:name  /groups  /explore  /live  /watch/:name  /login  /signup  /oauth  /people  /join/:code  /link  /admin  /fleet  /about-me/:name  *   (CrashPage as the error boundary)
-  src/app/                 about-me  admin  auth  board  explore  fleet  home  join  link  live  people  profile  watch, CrashPage  NotFoundPage
+  src/router.tsx           /  /news  /board  /board/:board  /board/:board/:slug  /groups  /groups/:server/:channel  /login  /signup  /oauth  /people  /profile/:name  /join/:code  /link  /admin  /fleet  /about-me/:name  *   (CrashPage as the error boundary)
+  src/app/                 about-me  admin  auth  board  explore  fleet  home  join  link  people  profile, CrashPage  NotFoundPage
   src/infra/api.ts         fetch wrappers for /api
   src/infra/report.ts      the pages' own failures → POST /api/errors (sendBeacon)
   src/infra/events.ts      the /events socket from a tab: the shared worker's port, the per-tab fallback, watch / unwatch

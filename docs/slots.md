@@ -11,14 +11,14 @@ Four slots. Each one holds an image tag.
 
 Alpha, beta and charlie are closed unless `ADMIN_GITHUB_CLIENT_ID` and `ADMIN_GITHUB_ALLOWED_IDS` are set. An empty allowlist is a 403, not a redirect. The check is `slot-gate` on the edge, the same api image as main, not the slot's image. It sends you to `https://admin.nodentity.xyz/api/github/slot-start?slot=<slot>`, which uses the admin site's existing github login. A one-time code (60 seconds, single use) comes back to `https://<slot>.nodentity.xyz/_slot/finish`, and that host sets `__Host-slot`. No `Domain`, so a slot cannot read another's cookie or main's.
 
-Main's login cookie is already host-only. A page on a slot is still same-site with `nodentity.xyz`, so the edge also sets `connect-src 'self'` on the three preview hosts and strips a `Domain` attribute off `Set-Cookie`. Caddy sets `Host` to the preview name and drops a client `X-Forwarded-Host` before the gate sees the request. The handoff always returns to `https://admin.nodentity.xyz`. Video and voice stay the shared edge SFUs. `/ws`, `/voice` and `/thumb` on a preview host are proxied to those, after the gate.
+Main's login cookie is already host-only. A page on a slot is still same-site with `nodentity.xyz`, so the edge also sets `connect-src 'self'` on the three preview hosts and strips a `Domain` attribute off `Set-Cookie`. Caddy sets `Host` to the preview name and drops a client `X-Forwarded-Host` before the gate sees the request. The handoff always returns to `https://admin.nodentity.xyz`. Voice stays the shared edge SFU. `/voice` on a preview host is proxied to it, after the gate.
 
 ## what a slot runs
 
 On the data node, one compose project per slot (`fleet/slots.yml`, project `slot-alpha` and the same for beta and charlie):
 
 - `slot-<slot>-frontend` is caddy, publishing the pages image at that tag. It listens on `10.66.7.2` only: alpha `14011`, beta `14012`, charlie `14013`.
-- `slot-<slot>-backend` is one `nodentity-api` process with the argument `slot`. It serves the api on 4000, chat on 4101, events on 4102 and home on 4103. It is not published on the host.
+- `slot-<slot>-backend` is one `nodentity-api` process with the argument `slot`. It serves the api on 4000, chat on 4101 and events on 4102. It is not published on the host.
 
 They join the node's docker network so `database`, `redis` and `s3` resolve. Redis uses a different db index (alpha 1, beta 2, charlie 3) and the key prefix `slot:<slot>:`. Beta's `DATABASE_URL` points at `stream_beta`, which the slot creates if it is missing, and only beta runs migrations. Alpha and charlie wait for main's schema and do not migrate.
 
@@ -26,11 +26,11 @@ S3 is the same bucket as production.
 
 ## who can deploy what
 
-Stats keeps a flag per service: `ai can deploy` and `follows main promote`. The defaults are in the api. Admin-web, admin-api, blog and stats start with ai deploy on and promote off. Video and voice start with both off, and a promote still leaves them out unless the dialog ticks them. The user-facing services follow promote and are not ai-deployable onto main. Dummy follows neither.
+Stats keeps a flag per service: `ai can deploy` and `follows main promote`. The defaults are in the api. Admin-web, admin-api, blog and stats start with ai deploy on and promote off. Voice starts with both off, and a promote still leaves it out unless the dialog ticks it. The user-facing services follow promote and are not ai-deployable onto main.
 
 The flags live in the monitor's data dir (`slot-state.json`). Unknown service names are dropped. The deploy api checks them again. A token cannot promote and cannot change flags. Promote and flag changes need the stats github allowlist (`STATS_GITHUB_ALLOWED_IDS`), not a password account that can edit.
 
-`POST /api/monitor/slots/deploy` with `{"slot":"beta","version":"v12"}` puts that tag on a preview slot. The same path with `"slot":"main"` and a `services` list only deploys services whose ai flag is on. `POST /api/monitor/slots/promote` with `{"version":"v12","video":false,"voice":false}` rolls main. Both want `Authorization: Bearer`. The bearer is `SLOTS_DEPLOY_TOKEN` (16 characters or more) or, for promote and flags, the stats github cookie. A wrong token and a missing cookie are the same 401. A deploy, promote or flag change is 60 tries per ten minutes per address, and 240 across every address, so a new `X-Forwarded-For` does not reset the cap. Reading the page is separate, so the five-second refresh is not that cap. Every try, including the refused ones, is a line in `slot-audit.jsonl` on the monitor.
+`POST /api/monitor/slots/deploy` with `{"slot":"beta","version":"v12"}` puts that tag on a preview slot. The same path with `"slot":"main"` and a `services` list only deploys services whose ai flag is on. `POST /api/monitor/slots/promote` with `{"version":"v12","voice":false}` rolls main. Both want `Authorization: Bearer`. The bearer is `SLOTS_DEPLOY_TOKEN` (16 characters or more) or, for promote and flags, the stats github cookie. A wrong token and a missing cookie are the same 401. A deploy, promote or flag change is 60 tries per ten minutes per address, and 240 across every address, so a new `X-Forwarded-For` does not reset the cap. Reading the page is separate, so the five-second refresh is not that cap. Every try, including the refused ones, is a line in `slot-audit.jsonl` on the monitor.
 
 Versions are `v` plus a release number (`v12`, not `v01`, not `latest`) or 7 to 40 lower-case hex digits. Slot names are the four above. Nothing else reaches a shell.
 
@@ -53,7 +53,7 @@ SLOTS_RUNNER_TOKEN=… SLOTS_RUNNER_BIND=10.66.7.1:3099 SLOTS_ROOT=$PWD \
 
 `127.0.0.1` inside the monitor container is not the host. Point `SLOTS_RUNNER_URL` at `http://10.66.7.1:3099`. The runner checks the plan again and runs `scripts/slot-apply.sh` with the words as arguments, not a shell string. One plan at a time.
 
-`slot-apply.sh` for a preview slot runs `scripts/slot-up.sh` on this machine, or over `SLOTS_NODE_SSH` when that is set (otherwise `NODE_PAGES_SSH`, the same host the pages publish uses). For main it calls `./scripts/deploy.sh --images <tag> <services>` with the services named, never a full deploy, then `ssh` to `sudo ./scripts/slop-node --tag <tag> --roll api,chat,events,home` for the ones in that list. Video and voice are named only when the promote dialog ticked them. `deploy.sh admin` and `deploy.sh blog` build from the checkout they find. They do not take the image tag.
+`slot-apply.sh` for a preview slot runs `scripts/slot-up.sh` on this machine, or over `SLOTS_NODE_SSH` when that is set (otherwise `NODE_PAGES_SSH`, the same host the pages publish uses). For main it calls `./scripts/deploy.sh --images <tag> <services>` with the services named, never a full deploy, then `ssh` to `sudo ./scripts/slop-node --tag <tag> --roll api,chat,events` for the ones in that list. Voice is named only when the promote dialog ticked it. `deploy.sh admin` and `deploy.sh blog` build from the checkout they find. They do not take the image tag.
 
 ## dns
 
@@ -63,7 +63,7 @@ One record in Cloudflare, proxied (orange cloud), and nothing else:
 | --- | --- | --- |
 | CNAME | `*` | `nodentity.xyz` |
 
-`https://*.nodentity.xyz` on the edge answers 404, so a random name does not serve main. The exact hosts (alpha, beta, charlie, stats, blog, admin, relay) win over the wildcard. The origin certificate has to cover `*.nodentity.xyz` as well as the names it already has. This repo does not change Cloudflare.
+`https://*.nodentity.xyz` on the edge answers 404, so a random name does not serve main. The exact hosts (alpha, beta, charlie, stats, blog, admin) win over the wildcard. The origin certificate has to cover `*.nodentity.xyz` as well as the names it already has. This repo does not change Cloudflare.
 
 ## bring it up
 
@@ -85,5 +85,4 @@ Main does not move until Promote.
 - The slot container sits on the node's docker network. Redis has no separate user. A bad build can open db 0 itself.
 - S3 is the production bucket.
 - Admin and blog deploys follow the checkout on disk, not the image tag. The runner does not `git checkout` that tree.
-- Dummy is not in `slop-node --roll`. A promote that includes it runs `./scripts/deploy.sh --images <tag> dummy` on the machine the runner is on.
 - `slot-gate` is as trusted as the edge. The preview image never serves the gate.

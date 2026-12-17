@@ -4,32 +4,27 @@ Two machines run the site.
 
 | machine | where | runs | keeps |
 | --- | --- | --- | --- |
-| **edge**: OVH b3-8 `40.160.95.7` | Virginia | caddy (TLS, routing), nginx edge cache, fleet, video, voice, relay, stats, agent | nothing that matters: pages, caches, stats history, backups of the node |
-| **data node**: the ThinkPad `eve-thinkpad-t490` | home | api ×3, chat, events, home, dummy, postgres, redis, seaweedfs (s3), agent, node-ctl | every account, chat, upload |
+| **edge**: OVH b3-8 `40.160.95.7` | Virginia | caddy (TLS, routing), nginx edge cache, fleet, voice, stats, agent | nothing that matters: pages, caches, stats history, backups of the node |
+| **data node**: the ThinkPad `eve-thinkpad-t490` | home | api ×3, chat, events, postgres, redis, seaweedfs (s3), agent, node-ctl | every account, chat, upload |
 
 They talk over WireGuard `10.66.7.0/24`: the edge is `10.66.7.1` (`wg0`, udp 51820), the node
 dials out to it (`wg-slop`, keepalive 25 s, `wg-quick@wg-slop` enabled at boot). The home router
 forwards nothing.
 
 ```
-browser ─ Cloudflare ─ edge caddy :443 ─┬─ signed-out GET /api/*, /watch/* ─ nginx cache ─ caddy :8081 ─┐
-                                        ├─ everything else (api, chat, events, home) ──────────────────┤─ wg ─ ThinkPad
-                                        ├─ relay.nodentity.xyz ─ relay (on the edge) ── /internal/relay/* ─ wg ─ ThinkPad api :4000
-                                        └─ /ws /voice /thumb ─ video, voice (on the edge)             ┘
+browser ─ Cloudflare ─ edge caddy :443 ─┬─ signed-out GET /api/* ─ nginx cache ─ caddy :8081 ─┐
+                                        ├─ everything else (api, chat, events) ───────────────┤─ wg ─ ThinkPad
+                                        └─ /voice ─ voice (on the edge)                      ┘
 ```
 
 ## files
 
 - `fleet/edge.yml`: the edge overlay. `COMPOSE_FILE=docker-compose.yml:fleet/hub.yml:fleet/edge.yml`.
-  database, redis, s3, api, chat, events, home and dummy are in the inactive `core` profile, fleet
-  reads the node's postgres and redis at `CORE_IP`, video and voice reach the api through caddy's
+  database, redis, s3, api, chat and events are in the inactive `core` profile, fleet
+  reads the node's postgres and redis at `CORE_IP`, voice reaches the api through caddy's
   internal `:8081` (voice's own redeem, attached, left and beat, the ones with no forwarding headers, go on
   without `X-Forwarded-For`, which the api refuses on them). voice listens on `10.66.7.1:7881` too, so the node's api reaches it at `VOICE_URL`.
   `FLEET_SCALE_REALTIME=1`, because the edge has no chat or events of its own.
-  relay (the restreamer) runs here under the `relay` profile and calls the node's api at
-  `http://CORE_IP:4000` for `/internal/relay/*`, with only the edge's public ip in ICE; its media is udp 8189 on
-  the edge, so a restream's ffmpeg pushes leave from the edge, not the home upload. `scripts/deploy.sh relay`
-  (and every full deploy) brings it up when `RELAY_SECRET` and `RELAY_URL` are in `.env`.
 - `frontend/Caddyfile.edge`: the edge's caddy. `scripts/deploy.sh` picks it when `COMPOSE_FILE` has
   `fleet/edge.yml`.
 - `frontend/edge-cache.conf`: nginx in front of caddy `:8081` for signed-out reads.
@@ -47,10 +42,10 @@ Caddy sends a request to nginx only when it is a `GET`/`HEAD` with no `login=` c
 `Authorization` header. nginx keeps an answer only when the api said so:
 
 - `public, max-age=0, s-maxage=60, stale-while-revalidate=30` (`media::anon_public`): a profile
-  (`/api/users/<name>`), `/api/groups`, `/api/groups/<group>`, `/api/explore`, `/api/recent`,
+  (`/api/users/<name>`), `/api/groups`, `/api/groups/<group>`, `/api/explore`,
   and only when the request was signed out. Signed in, they stay `private, no-store`.
 - what already had a public `Cache-Control`: avatars, emotes, chat pictures and videos (a day),
-  about files (a year), `/watch/<name>` (15 s).
+  about files (a year).
 - never: anything `private`/`no-store`, anything with `Set-Cookie`, any write, DMs, private groups,
   admin, stats.
 
@@ -84,9 +79,6 @@ api answers the `<title>`, description, Open Graph and Twitter tags:
   The url and image use the group's current slug. An old slug (`group_slugs`) gets a 301 to
   `/groups/<slug>` with the rest of the path and the query kept: `@group_page` in the Caddyfile
   sends every `/groups/*` page through the head first and passes anything but a 2xx straight on.
-- `/watch/<name>` stays the api's own page (`profile.rs`), with the same tags from `share::watch_head`:
-  the live thumbnail when live, else `/api/og/watch/<name>.png`. The description is the status line
-  alone (the bio, or `online, not live` and the like), with no call to action.
 - `/about-me/<name>`: the picture alone. The head is `<title>`, canonical, `og:type`, `og:url`, `og:image`
   (`/api/og/about/<name>.png?v=<hash of the name and avatar>`) with its width and height,
   `twitter:card summary_large_image` and `twitter:image`; no `og:title`, `og:description`, `og:site_name`,
@@ -99,7 +91,7 @@ api answers the `<title>`, description, Open Graph and Twitter tags:
   in Geist Bold 44 px, white, 16 px to its right. Only the pictures of blocks that reach the card are read from s3.
   `?v=` is a hash of the published layout (columns and blocks) and the avatar, so a publish refreshes the embed;
   the png is kept in memory under that hash. With nothing published (no blocks left once blank ones are dropped)
-  the card is the centred one: the offline picture full bleed, else `#0f1115`, a black fade from 0 to 55% over the
+  the card is the centred one: `#0f1115`, a black fade from 0 to 55% over the
   bottom 40%, the profile picture (else the generated face) as a 280 px circle at y 280 with a 6 px ring, and the name
   in Geist Bold 64 px centred 56 px above the foot.
 - anything else: the site card, `/api/og/site.png`.
@@ -108,13 +100,9 @@ Every value is HTML-escaped, and `[ ] { }` too, because caddy runs the included 
 When the api is down or refuses (429), nginx answers `<title>nodentity</title>` (`@no_head`), and if
 even that fails caddy serves the plain `index.html` (`@shell_unshared`), so the page always loads.
 
-The cards are 1200x630 PNGs drawn by resvg with Geist Bold and Geist Mono SemiBold (`api/src/share/`, both OFL). Watch and site
-cards: banner or color fill, a dark fade, the icon or the generated face at 160 px and the name.
-The site card has `nodentity.xyz` top right and the invite line bottom right. The watch card has the
-site logo (`api/src/share/logo.png`, the 192 px app icon) top right and the person's group badge
-bottom right, drawn like the chat badge (the group icon or its letter, then the badge words in the
-group color), or nothing there with no badge. The badge is in the watch image's `?v=` hash, so a
-new badge, color or icon is a new url. Group cards (`group_svg`): the banner or
+The cards are 1200x630 PNGs drawn by resvg with Geist Bold and Geist Mono SemiBold (`api/src/share/`, both OFL). The site
+card: banner or color fill, a dark fade, the icon or the generated face at 160 px and the name,
+`nodentity.xyz` top right and the invite line bottom right. Group cards (`group_svg`): the banner or
 the dark base, tinted with the group color (the site accent `#4f8bff` when it has none), the icon or
 face at 208 px, the name and `<n> members`, a `join now` button in the group color with white or
 black text, whichever contrasts more (always at least 4.5:1), and the logo plus
@@ -187,9 +175,8 @@ What each slot runs, who can open it, and how a version gets there is `docs/slot
 ## deploy
 
 On the edge: `cd ~/slop-stream-architecture && git pull && ./scripts/deploy.sh --images <tag>`
-(fleet, agent, video, voice, caddy, nginx). The one thing it hands the node is the pages: the
-node's api serves the `/watch/*` html from its own copy, so whenever the edge publishes pages it also
-runs `sudo ./scripts/slop-node --pages <tag>` over `ssh thinkpad` (`NODE_PAGES_SSH`, `NODE_PAGES_DIR`
+(fleet, agent, voice, caddy, nginx). The one thing it hands the node is the pages: whenever the edge
+publishes pages it also runs `sudo ./scripts/slop-node --pages <tag>` over `ssh thinkpad` (`NODE_PAGES_SSH`, `NODE_PAGES_DIR`
 in `.env` move it). That recreates only the one-shot pages container at that tag, saves nothing and
 rolls nothing; if ssh fails the deploy warns with the command to run. The monitor is
 `./scripts/deploy.sh stats`. On the node, from the edge:
@@ -201,21 +188,16 @@ sudo git pull --ff-only
 sudo ./scripts/slop-node --allow-primary --start        # add --tag <tag> to pin one
 ```
 
-It keeps the saved choice: api ×3, chat, events, home, dummy ×1,
-database, redis, s3. The first start was:
+It keeps the saved choice: api ×3, chat, events, database, redis, s3. The first start was:
 
 ```
-sudo ./scripts/slop-node --services api,chat,events,home,relay,dummy,database,redis,s3 \
-  --allow-primary --relay-via-hub 40.160.95.7 --dummy-streams 1 --replicas api=3 --start
+sudo ./scripts/slop-node --services api,chat,events,database,redis,s3 \
+  --allow-primary --replicas api=3 --start
 ```
 
 The edge's hub released the three primary locks to the node first
-(`sudo slop-fleet-hub primary release database|redis|s3 hub`) and forwarded the relay
-(`sudo slop-fleet-hub relay-forward eve-thinkpad-t490`). On 2026-12-14 the relay moved to the edge:
-`./scripts/deploy.sh relay` there, `sudo slop-fleet-hub relay-forward off`, and the node's relay container
-removed. The node's saved choice drops relay with `--services` without it at its next planned `--start`.
+(`sudo slop-fleet-hub primary release database|redis|s3 hub`).
 
 ## firewall (edge)
 
-Open to the internet: tcp 22, 80, 443; udp 7882 (video), 7883 (voice), 8189 (relay, on the edge itself; was forwarded to
-the node), 51820 (WireGuard). Everything else listens on `10.66.7.1` or `127.0.0.1` only.
+Open to the internet: tcp 22, 80, 443; udp 7883 (voice), 51820 (WireGuard). Everything else listens on `10.66.7.1` or `127.0.0.1` only.

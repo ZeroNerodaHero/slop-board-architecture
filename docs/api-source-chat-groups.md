@@ -14,7 +14,7 @@ the document's text block points at. The row keeps only the layout.
 
 `const MAX_IMAGE`: A picture, the same ceiling as a scene picture.
 
-`const MAX_VIDEO`: A short clip on the page, not a stream.
+`const MAX_VIDEO`: A short clip on the page.
 
 `const MAX_PAGE`: The document: forty texts at the cap, plus the layout.
 
@@ -37,25 +37,23 @@ stores, and what the page draws.
 
 ## `api/src/chat.rs`
 
-`api chat`: the text chat next to a stream. See docs/chat.md.
+`api chat`: the text chat of a group's channels. See docs/chat.md.
 
-One websocket per viewer at /chat/<stream name>. Messages live in a redis
-stream per room (`chat:<name>`, last 500 kept). One task per room with
-viewers tails that stream with XREAD BLOCK and pushes new lines to every
+One websocket per reader at `/chat/<server>/<channel>`, the room `server/channel`.
+Messages live in a redis stream per room (`chat:<room>`, last 500 kept). One task per
+room with sockets tails that stream with XREAD BLOCK and pushes new lines to every
 socket in the room; sending is just XADD, so everyone sees the same order.
 `CHAT_PERSIST` also inserts each line into postgres (history.rs): the scroll
 past this window, the search, and the jump to one line.
-A group's channel is the same room with two names: `/chat/<server>/<channel>`.
-Anyone may read it. Speaking takes a login that has joined the server. The room
+Anyone may read a channel. Speaking takes a login that has joined the server. The room
 page opens `/chat/<server>/*` instead: every channel of the server on one socket,
 each line tagged with its channel, so switching channels opens nothing (`handle_server`).
 A line in a channel is also a row in the other members' inboxes (notify.rs
 `channel_line`, docs/notifications.md), written from here on a task of its own.
-The database is asked two things: is this socket really the streamer, and
-who does its login cookie say it is (auth.rs). A login names you; without
-one you pick a nick, as long as nobody owns that name. A login's groups
+The database is asked who the login cookie says the socket is (auth.rs). A login
+names you; without one the socket only reads. A login's groups
 (groups.rs) ride on its lines as badges. The picture
-of a login, or of the streamer, rides along too (`avatar`, its upload time),
+of a login rides along too (`avatar`, its upload time),
 so the panel can draw a face by each line: the picture the row has *now*, read
 at the say and again whenever lines come back out of redis (`with_faces`), the
 way history.rs joins it for a line from postgres. A login's line carries its
@@ -63,10 +61,8 @@ account (`uid`), so the face follows a rename the way the badges do not.
 
 `pub`: A line's length, in unicode scalars. A direct message (dms.rs) has the same.
 
-`const ANON_TIER`: The token bucket a line is paid from (`Limiter`), by who is speaking. Without an account:
-two lines at once, then one every thirty seconds. A login, or the one who went live (the
-grant is as good as a name in their own room): three at once, then one every 3⅓ seconds.
-The pages hold the same two numbers (chat-atoms.ts `TIERS`) and refuse a line over them
+`const LOGIN_TIER`: The token bucket a line is paid from (`Limiter`): three at once, then one every 3⅓ seconds.
+The pages hold the same numbers (chat-atoms.ts `TIERS`) and refuse a line over them
 before it is sent; the bucket itself is here, and the chat has the last word.
 
 `const REACT_TIER`: A reaction's bucket (docs/chat.md "reactions"), apart from the lines': ten at once, then one a
@@ -88,8 +84,6 @@ The last lease out removes the room; its reader stops when its receivers are gon
 
 `const MAX_SOCKETS_PER_IP`: Sockets one ip may hold in one room. The count is per socket; this keeps "open
 fifty tabs" from being fifty of it. (The rate is per speaker, so tabs share that.)
-
-`const HISTORY_TIMEOUT`: The history is up to 200 lines in one frame: a slow link gets longer for that one.
 
 `const EVERY_CHANNEL`: The channel of `/chat/<server>/<channel>` that means every channel of the server: one socket
 for the whole room page (docs/groups.md). Not a name, so no channel can be called it.
@@ -118,19 +112,16 @@ face, the start of its words and how many pictures it had, as it was when the re
 Kept with the reply (`r` in the stream, `reply` on the row, json both), so the quote outlives the
 room's stream trimming the line it points at; the panel finds the line itself by `id`.
 
-`struct Hello`: The first frame: a nick for a viewer, the go-live grant for the streamer. Kept for the
-socket's life, since a socket admitted with the database down is identified later.
+`struct Hello`: The first frame: `since`, the newest line the page holds.
 
 `fn slow`: The frame for a line the bucket refused: `slow down`, and the wait rounded up to the ms.
 
-`async fn ws`: The browser sends the login cookie with the websocket handshake; `handle` reads it from
-the headers when it needs it. Not through the `Me` extractor: that turns a database
-error into a 500 before the upgrade, and reading a room does not need the database (the
-faces on its history are looked up there, and stay as written when it does not answer).
-
-`async fn ws_channel`: `/chat/<server>/<channel>`. Same room as a stream, named `server/channel`. A missing
-channel is said on the socket and the socket stops, so the panel does not reconnect.
-`/chat/<server>/*` is every channel of the server on one socket (`handle_server`).
+`async fn ws_channel`: `/chat/<server>/<channel>`, the room `server/channel`. The browser sends the login
+cookie with the handshake; `handle` reads it from the headers when it needs it, not through
+the `Me` extractor: that turns a database error into a 500 before the upgrade, and reading a
+room does not need the database. A missing channel is said on the socket and the socket
+stops, so the panel does not reconnect. `/chat/<server>/*` is every channel of the server on
+one socket (`handle_server`).
 
 `fn refuse`: The room cannot be: said on the socket once it is open, and nothing more. The panel
 reads these words as a reason not to reconnect.
@@ -139,16 +130,15 @@ reads these words as a reason not to reconnect.
 
 `struct Who`: Who a socket speaks as, once the database has said.
 
-`async fn identify`: The hello and the cookie against the database. Every question in here is about
+`async fn identify`: The cookie against the database. Every question in here is about
 speaking: whose line it would be and what marks it carries. Reading needs none of
 them, so a database that does not answer is `Busy`, not a refusal: the socket gets the
 room and its lines, and is asked again on its first `say` (docs/chat.md: a socket the
-database cannot vouch for is a plain viewer). What would be a lie is refused outright:
-a claimed name on an anonymous nick, a reserved one, a nick that is not one.
+database cannot vouch for is a plain reader). No login is `Reader`: it hears the room and
+cannot talk.
 
-`async fn face_now`: The picture (and the oauth mark) of the name on the line, as it is now (its upload time, the `?v=`): the account's
-for a login (by id, so a rename keeps it), the room's for its streamer, nobody's for a nick,
-whoever's name it happens to be. Read at the say, not the hello, so a picture changed
+`async fn face_now`: The picture (and the oauth mark) of the login on the line, as it is now (its upload time,
+the `?v=`), by id, so a rename keeps it. Read at the say, not the hello, so a picture changed
 mid-chat is on the next line. The database not answering, or not in 2 s (awaited on the
 socket: bounded like `remember`'s insert), is a line with no face until it is read back
 (`with_faces`): a say does not fail for a picture.
@@ -158,17 +148,16 @@ socket: bounded like `remember`'s insert), is a line with no face until it is re
 `type FacesRow`: A row `with_faces` reads: id, name, the picture's version, the names held for it, the oauth mark.
 
 `struct Face`: What a line wears of its speaker's row, as the row is now: the picture's version and the
-oauth mark. The default: no picture, no mark (a nick, or the database not answering).
+oauth mark. The default: no picture, no mark (the database not answering).
 
-`enum FaceKey`: Whose picture a line wears: the account's for a login (`uid`, which every login's line in
-every stream has: the chat writes it on every line), the
-name's for the room's streamer, nobody's for a nick.
+`fn face_key`: Whose picture a line wears: the account's (`uid`, which the chat writes on every login's
+line), for a verified line alone.
 
 `pub`: The faces on lines read back out of redis, as they are now. A line keeps who said it, not
 what they looked like: the picture is the row's today, the way history.rs joins `users`
 for a line from postgres, so a new picture shows on every old line and a rename keeps a
 login's for the hold's length; after it, the letter: the name leads elsewhere, and the page
-fetches the picture by it. One query for the batch, none for a batch of nicks. A row that is
+fetches the picture by it. One query for the batch, none for a batch with no verified line. A row that is
 gone is no face, as the join would have it. The database not answering, or not in 2 s (the
 history frame and a `since` fill await this on the socket), leaves what each line was written
 with: faces a little behind, and the history still comes with the database down.
@@ -179,10 +168,9 @@ and the next goes when one token is back, not when the oldest of the three is a 
 
 `struct Bucket`: One bucket: the tokens in it as of `at`. Refilled by the time passed whenever it is read.
 
-`enum Speaker`: Whose bucket a line is paid from. The speaker, not the socket: another tab, or a reconnect,
-draws on the same one, so neither is a fresh burst.
-
-`struct Limiter`: The buckets, one per speaker per room, shared by every socket in the process. A token is paid
+`struct Limiter`: The buckets, one per speaker (the account) per room, not per socket: another tab, or a
+reconnect, draws on the same one, so neither is a fresh burst. Kept in redis for every chat
+process (`take_shared`), with this process's own as the fallback. A token is paid
 before the database or redis is asked anything about the line: a `say` the database cannot
 vouch for yet costs like any other dropped line, so a socket admitted read-only cannot turn
 every frame into a query, and a refused line costs nothing but this lock. Nothing awaits under
@@ -199,14 +187,6 @@ here asks redis or the database, so it costs no token.
 video` or `not your video` otherwise.
 
 `pub`: The words for a picture or a video somebody else uploaded: only its uploader may post it.
-
-`const STREAM_CHAT_VIDEO`: Videos on a stream's chat (docs/chat.md "videos"): off until a stream's chat has moderation.
-A group channel's and a direct message's (dms.rs) take them as ever. `true` turns them back
-on; the pages hold the same flag (ChatAttach.tsx `STREAM_CHAT_VIDEO`).
-
-`const NO_STREAM_VIDEO`: The words for a video on a stream's line while `STREAM_CHAT_VIDEO` is off.
-
-`fn stream_video_refusal`: A line naming a video in a stream's room (no `server`) while they are off there (`on`).
 
 `pub`: The line's pictures, video and poster are posted `place` now (media.rs `mark_posted`): the
 first line to name each says who may see it.
@@ -236,15 +216,7 @@ but whose expire did not would otherwise live forever), and the row for history 
 task. A reply's line must be in the same room (`reply_to`). `Err` is what the socket hears,
 and the line is not kept.
 
-`const BANNED`: The words for a login banned from a stream's chat (janny.rs). No `nick` or `account` in them:
-the pages read those as a dead login and hang up (auth.rs `NICK_HAS_ACCOUNT`).
-
-`async fn stream_refusal`: A stream's chat bans and timeouts (janny.rs), for a login's line or reaction in `room`: None
-when they may speak. The streamer's socket and a nick are never asked (a ban is an account's).
-The database not answering is `chat is busy`, so a ban is never skipped.
-
-`pub`: A line out of a room for good (a stream's: janny.rs `delete_line`; a channel's: group_mod.rs
-`delete_message`): out of redis and postgres,
+`pub`: A line out of a room for good (group_mod.rs `delete_message`): out of redis and postgres,
 its reactions with it (its pictures stay in the bucket), and a `del` into the room's reactions
 stream, which every chat process's reader turns into a `delete` frame for its sockets.
 
@@ -265,7 +237,7 @@ reader of the room fans it out; one that was so already says nothing. `Err` is w
 
 `const NOTIFY_LIMIT`: The inbox rows for a channel's line are written within this long, or not at all.
 
-`fn notify_members`: The inbox rows for a line in a server's channel (notify.rs `channel_line`), once redis has it:
+`fn notify_line`: The inbox rows for a line in a server's channel (notify.rs `channel_line`), once redis has it:
 one unread row a channel for every other member who keeps the kind and has not muted the
 channel, and the fact that pushes them. Its own task, bounded like `remember`'s insert: a
 database that is slow or away costs the members a row, never the room its line.
@@ -289,7 +261,7 @@ it drew every channel from `GET /api/groups/:group/messages`, and says in `since
 id it has per channel, so the lines after each are sent and nothing falls between the api's
 answer and this socket (or across a drop, on the reconnect). Lines go out as `message` with
 `channel`, the count as `count` with `channel`; a `say` names its `channel`; `join` follows a
-channel added since. Nobody is the streamer of a server, so the hello's grant means nothing here.
+channel added since.
 
 `fn remember`: The row for a line redis already accepted. Its own task: the socket goes back to the room.
 
@@ -300,9 +272,9 @@ stream (`react_key`) in the same XREAD, every reaction to them too.
 Own connection: XREAD BLOCK would stall the shared multiplexed one, and the
 default 500ms response timeout would cut every block short.
 
-`fn viewer_of`: The account a socket's lines go to, for their reactions' `me`: a login's, none for a nick.
+`fn viewer_of`: The account a socket's lines go to, for their reactions' `me`: a login's, none for a reader.
 
-`async fn history`: The last lines of a room, oldest first, with the faces and the reactions as they are now.
+`pub`: The last lines of a room, oldest first (`latest`).
 
 `const MAX_IMAGES`: Ten pictures on one line. The bytes stay in the bucket; the line names the ids. A direct
 message (dms.rs) keeps the same cap, through `picture_ids`.
@@ -315,7 +287,7 @@ read as a uuid; a repeat is one picture. dms.rs reads a line's pictures with the
 `pub`: Ids in a stored field: one id, or several joined by commas.
 
 `fn react_key`: The room's reactions as they happen (`React`): `l` the line, `e` the emoji, `w` who, `on` 1 or 0.
-Not the lines' stream, which is the room's last 500 lines and nothing else. A janny's delete
+Not the lines' stream, which is the room's last 500 lines and nothing else. A delete
 rides here too, `del` the line's id (`remove_line`), so the readers tail no third stream.
 
 `const KEEP_REACTS`: Reactions a room's stream keeps: enough for a reader that fell a little behind, never history.
@@ -344,8 +316,8 @@ the say names the id, and the panel fetches it back. See docs/chat.md.
 Webp, or jpeg when the browser cannot write webp. Profile pictures and group
 pictures stay jpeg and do not come through here.
 
-Who may post one and who is served one is media.rs's: a stream's are public, a group
-channel's and a direct message's are for those who may read them.
+Who may post one and who is served one is media.rs's: a group channel's and a direct
+message's are for those who may read them.
 
 `const MAX_BYTES`: About five lines, drawn at two pixels per screen pixel, is still a small file.
 
@@ -361,12 +333,12 @@ gone (a video it was the poster of keeps no poster), and the lines naming it say
 
 `pub`: The picture `id` out of the bucket, then its row; a failed delete in the bucket keeps the row,
 so the takedown can be tried again. chat_videos.rs takes a video's poster down this way too.
-A stream's (the only public ones) is purged from Cloudflare after (cf_purge.rs).
+Its urls are purged from Cloudflare after (media.rs `purge`, cf_purge.rs).
 
 `pub`: A picture of the api's own that is not wanted after all (a video's poster whose video was not
 saved): out of the bucket and its row gone, no note kept.
 
-`pub`: The site admins (`ADMIN_NAMES`), the same check as emotes.rs's and janny.rs's.
+`pub`: The site admins (`ADMIN_NAMES`), the same check as emotes.rs's.
 
 `fn kind`: Webp (`RIFF….WEBP`) or jpeg (`FF D8 FF`). Anything else is refused: the page is meant to send one of these.
 
@@ -392,8 +364,8 @@ blocking thread, two jobs at most at once, each with a timeout and, on linux, li
 memory, cpu time and file size, reading only local files (`-protocol_whitelist file`) with the
 demuxer named, never guessed.
 
-Who is served one is media.rs's: a stream's are public, a group channel's and a direct
-message's are for those who may read them. A site admin may take one down (`take_down`).
+Who is served one is media.rs's: a group channel's and a direct message's are for those
+who may read them. A site admin may take one down (`take_down`).
 
 `const MAX_BYTES`: A phone's half minute at a sensible bitrate. The bucket is on the box, and its disk is small.
 
@@ -402,7 +374,7 @@ message's are for those who may read them. A site admin may take one down (`take
 `const RATE_PER_WINDOW`: Videos per login per ten minutes, on top of ratelimit.rs's `VIDEO_UPLOAD`. Stricter than the
 pictures' 30: each is up to forty times the bytes.
 
-`static JOBS`: ffmpeg jobs at once, across every upload: the box has few cores and a stream to serve.
+`static JOBS`: ffmpeg jobs at once, across every upload: the box has few cores and the site to serve.
 
 `pub`: The poster of the video `id`, when the api kept one by that id and it still has its poster.
 The say checks this before it keeps a line that names a video, and puts both ids on the line.
@@ -502,7 +474,7 @@ One table of lines, `dms (from_id, to_id, text, image, sent_at)`, both ids (docs
 renamed name keeps its threads, and a line is shown under whatever name its writer has
 now. A thread is the pair, whichever way round. The api is the one writer: a line is a
 row, then a `dm` fact on the `events` stream, and the gateway (events.rs) pushes it to
-the sockets of both names, the way `live` reaches a stream's watchers. Reading is http, a
+the sockets of both names. Reading is http, a
 page at a time. `dm_reads` says how far into each thread a login has read, so the count
 of what is new holds across reloads and devices; a read on one device clears the others
 through a `dm_read` fact.
@@ -619,7 +591,7 @@ as a `SIDE`-square webp (`redraw`), so what the bucket holds is a picture this b
 no metadata in it, and anything that does not decode is refused.
 
 In a line's text an emote is the token `<:name:id>` (`tokens`). Using one is for a member of
-its group, in a stream's chat, a group's channel and a direct message alike: the line is
+its group, in a group's channel and a direct message alike: the line is
 settled when it is sent (`settle`), each token the sender may not use going back to plain
 `:name:`. A line's length is counted with each token as its `:name:` (`shown_chars`), the
 words the reader sees. A reaction may be an emote too, by its id (reactions.rs).
@@ -655,8 +627,7 @@ the rule, an id that is not a uuid, a `<:` never closed.
 be a two-letter emote's, `<:ab:` + 36 + `>` for `:ab:`. A chat frame holds this (socket.rs).
 
 `pub`: `text` with each token rebuilt: `<:name:id>` with the emote's own name for one `user` may use
-(a member of its group), plain `:name:` for any other (not a member, a deleted emote, a nick
-with no account). The database not answering leaves every token plain: a line does not fail
+(a member of its group), plain `:name:` for any other (not a member, a deleted emote). The database not answering leaves every token plain: a line does not fail
 for its emotes, and none goes through unchecked.
 
 `async fn usable_of`: Of `ids`, the emotes `user` may use, with their names: those of a group they are in.
@@ -689,8 +660,8 @@ keep their token's id, so they draw under the new name. 409 for a name the group
 `async fn mine`: `GET /api/emotes/mine`: every emote of every group this login is in, by group then name: the
 composer's `:` list and the reaction picker's sections. None for nobody.
 
-`async fn lookup`: `GET /api/emotes?ids=a,b`: what the tokens in the lines on screen are, for anyone (a stream's
-chat is read by everyone): name and group for each id still there. One missing is deleted,
+`async fn lookup`: `GET /api/emotes?ids=a,b`: what the tokens in the lines on screen are, for anyone (a public
+group's channel is read by everyone): name and group for each id still there. One missing is deleted,
 and the page draws its token as plain `:name:`. `LOOKUP_MAX` ids at most; past that, ignored.
 
 `async fn picture`: `GET /api/emotes/:id`: the picture, a webp, cacheable like a group's icon.
@@ -751,7 +722,7 @@ name rule, so a 400 `bad name` and not a lookup of whatever was sent.
 `fn member_order`: `name`, `newest`, or `oldest`. Owners stay first either way.
 
 `pub`: `GET /api/groups/:group`: the whole room in one answer. The group, its roles, what the
-login may do, its channels, who in it is live, who is in which voice channel, the roster (anyone's on a public group; a
+login may do, its channels, who is in which voice channel, the roster (anyone's on a public group; a
 member's or a site admin's on a private one), and (for the ban power) the bans. `roster`,
 `holders` (who holds each role) and `bans` are null for someone who may not see them. `?roster=<n>` cuts the roster to its
 first page, `roster_next` the cursor for `GET .../members?after=`. The page loads this once and then
@@ -874,7 +845,7 @@ reason and who banned them, paged the same way.
 mute and a disconnect) and ban. A member's lines (`member_messages`) are for either.
 
 `const ACTIONS_PER_MINUTE`: Moderation actions one login may take a minute here, on top of the route's tier (ratelimit.rs
-`MODERATE`): the jannies' number (janny.rs), so a hijacked login cannot wipe a channel.
+`MODERATE`), so a hijacked login cannot wipe a channel.
 
 `const LOG_PAGE_MAX`: The most of a member's lines one page carries.
 
@@ -1107,22 +1078,12 @@ answers them for `user`: the ones they see (`sees_sql`; a channel kept to roles 
 hold is not here). The same rule as the explorer's: `can_delete` is who made the channel,
 or anyone with the channels power (an owner, that role, a site admin).
 
-`pub`: The members of `group` who are streaming right now, by the name they have now.
-
-`async fn live_names`: Names video says are connected, or the `live:` keys when video cannot be asked: the lists'
-shared answer (`live_set`), a second old at most.
-
-`async fn live_members`: Which groups have which of these names in them. A name not live is never asked.
-
 `struct ExploreRow`: One row of the explorer's query: a server, and one of its channels (none for a server
 without one this login sees). By column name: more columns than a tuple takes.
 
-`fn live_first`: Someone live first, then the order the rows came in (oldest server first).
-
 `async fn explore`: `GET /api/explore`: every server this login may see, split into the ones
 it is in and the public ones it is not. A private group it has not joined is left out.
-Inside each, a server with someone live comes first. `live` is those members'
-names. Channels in their order (`position`), as the room lists them: the ones this login
+Inside each, oldest server first. Channels in their order (`position`), as the room lists them: the ones this login
 sees (`sees_sql`), like the room.
 `groups_per_owner` is the cap on owning, so a page offers `create` only under it.
 
@@ -1202,62 +1163,28 @@ login does not see.
 
 ## `api/src/main.rs`
 
-The json api. Bios live in postgres. Who is live lives in redis, and the
-video server is asked to confirm it is really connected.
+The json api. Bios live in postgres.
 
-When the video server answers, it is the truth for "live right now": the
-list and the watch page come from it, and a redis key with no connected
-publisher behind it is treated as stale once its session is older than a
-short grace (a fresh go-live has not reached video yet). When it does not
-answer, redis is used alone (list and watch), and go-live refuses rather
-than guess.
-
-go-live hands out a session id plus a random token. Heartbeat and stop
-must present them, so a stranger cannot end someone else's stream. A row
-whose tab vanished without stop is ended by a sweeper once its key lapsed and
-video does not have the name connected.
-
-Nobody has to log in. A name with an account (auth.rs) is the one thing a
-login is for: only its owner can go live, save its bio, its pictures (profile.rs:
-the face, the home card's, and the one its page shows while it is not live) or
-chat as it. A login can also join groups (groups.rs), whose badges go on its chat lines,
-follow names (follows.rs), write to friends (dms.rs), and has an inbox of the last 30
-things that happened to it (notify.rs): a follow went live, a new follower, a friend's line.
+A name with an account (auth.rs) is the one thing a login is for: only its owner can
+save its bio, its pictures (profile.rs) or chat as it. A login can also join groups
+(groups.rs), whose badges go on its chat lines, follow names (follows.rs), write to
+friends (dms.rs), and has an inbox of the last 30 things that happened to it (notify.rs):
+a new follower, a friend's line, a line in a channel.
 
 Every users row has a uuid that never changes (docs/ids.md). Logins,
 memberships, groups and the pictures in the bucket point at it, so a login can
 change its name (auth.rs, `POST /api/name`) and keep all of them. The name stays
-the url, the chat nick and every redis key: nothing a person reads is an id.
+the url and every redis key: nothing a person reads is an id.
 The tables are `api/migrations/0001-baseline.sql` and the migrations after it, applied at boot (schema.rs).
 
-The same binary run as `api chat` is the text chat server (chat.rs),
-`api monitor` watches the other boxes from a box of its own (monitor.rs),
-`api passwd <name>` resets a password, and `api models <dir>` puts a folder of demo
-`.vrm` models into the bucket for the go live page's picker (models.rs).
-
-One route is html, not json: `GET /watch/<name>` (profile.rs), so a shared
-watch link gets a preview card with the name, picture, bio and live status.
+The same binary run as `api chat` is the text chat server (chat.rs), `api events` the
+gateway (events.rs), `api monitor` watches the other boxes from a box of its own
+(monitor.rs), and `api passwd <name>` resets a password.
 
 /api/health says how this box is doing (postgres, redis, the s3 bucket,
 uptime, build). The pages post their own failures to /api/errors (debug.rs).
 
-`const LIVE_TTL_SECS`: A live key dies this long after the last heartbeat. The page beats every 15s.
-
-`const GO_LIVE_GRACE_SECS`: A key whose publisher video does not list yet is still theirs this long after
-go-live: the page needs a moment to reach video. Older than this, it is a tab
-that died without stop and the name is free again.
-
-`const ZOMBIE_AFTER_SECS`: An open session row with no live key behind it is ended by the sweeper once it
-is this old: longer than the key's ttl, so a merely slow heartbeat is never hit.
-
-`const LIVE_SET_FRESH`: How long `live_set`'s answer stands for the lists. The sidebar asks for two lists at once
-on an open and one more a pause in the typing (follows.rs, groups.rs); a second is longer
-than any such burst and shorter than anyone notices a word being.
-
-`type LiveCache`: `live_set`'s last answer and when it came, one per process. Locked for a read or a write,
-never across an await.
-
-`impl FromRef`: The bucket alone, for routes that want nothing else (models.rs).
+`impl FromRef`: The bucket alone, for routes that want nothing else.
 
 `pub`: The status, the words, and for a 429 the seconds until a retry can work (`Retry-After`).
 
@@ -1266,51 +1193,9 @@ never across an await.
 `impl From`: A missing or malformed query string is a 400 in the same `{error}` shape as
 everything else, not axum's plain-text page.
 
-`pub`: Lowercase a-z 0-9 _ -, 1 to 32 chars. The same rule as video and the pages.
+`pub`: Lowercase a-z 0-9 _ -, 1 to 32 chars. The same rule as the pages.
 
-`pub`: A stream name from the path.
-
-`pub`: Proof that you are the one who went live. From the query string, so the
-page can also send it with `sendBeacon` when the tab closes.
-
-`pub`: Names the video server says are connected right now. None if it cannot be reached.
-
-`pub`: Who is live right now, for a list of names (`follows::words`, the explorer's groups):
-video's word, else redis, kept `LIVE_SET_FRESH` so a burst of lists asks video once.
-Not for a word about one name now: go live, the watch grant and the sweeper ask video
-themselves, since a second-old answer could let a name go live twice.
-
-`pub`: The names of `video_live` with how many different addresses are receiving each one. One call for both: the home service builds and heals its table from it.
-None if video cannot be reached.
-
-`pub`: Is this name live right now: the video server's word when it answers, else redis.
-
-`pub`: Does the video server have a picture of this stream yet (about 6s after going live).
-
-`pub`: Names with a live key in redis.
-
-`async fn held_sessions`: The session ids the live keys hold right now.
-
-`async fn sweep_sessions`: Nothing ends the row of a tab that vanished without stop: its key lapses, the
-row stays open for good. Once a minute, end every open row that is older than
-a key could survive without heartbeats and that no live key names any more.
-A row whose name's key still holds its id is a stream whose heartbeat is coming.
-
-`async fn sweep_once`: Ends open rows old enough that no honest heartbeat could still be coming, that no live
-key names, and whose name video does not have connected: a key can lapse under a stream
-that is really on (the api was down past the ttl, redis restarted), and video's word is
-what tells that from a dead tab. Without it nothing is ended: a zombie row ended a minute
-late costs nothing, a live stream ended costs the stream.
-
-`fn new_session_token`: 53 random bits from the os. The page keeps the token as a js number, which is
-exact up to 2^53, and sends it back in the heartbeat and stop query strings.
-
-`const DEL_IF_HELD_BY`: Deletes the key only while it still holds the value we read, so a key that
-changed hands between our GET and this call is left alone.
-
-`async fn session_verified`: Was the name's open session started by its own account. False with no open session.
-
-`pub`: Does this session own the live key for the name, and is it still open?
+`pub`: A name from the path.
 
 `pub`: The optional dependencies (debug db, the bucket, the emote count) get this long in /api/health,
 so a sick one cannot push the answer past docker's 3s healthcheck.
@@ -1327,141 +1212,15 @@ next save.
 one line (any run of whitespace is a space). 400 past MAX_BIO_CHARS, not cut: the page's
 box stops there, so only a script sends more.
 
-`async fn last_live`: When the name's last stream ended, if one has: the person card's "last live". Whose streams
-are the name's is `list_sessions`'s rule (an account's by `user_id`, a free name's by name).
-One still open does not count; the word beside the name says that.
-
-`struct RangeQuery`: `?from=&to=`, both rfc3339, for the calendar's range. Neither: the last 20, as before.
-
-`const RANGE_MAX_DAYS`: The most one calendar request spans: a quarter. The page asks a week at a time.
-
-`const RANGE_LIMIT`: The most rows one range answers. A person live every night for three years is a thousand.
-
-`type SessionRow`: id, name, started_at, ended_at, last_beat_at, ended_by
-
-`async fn list_sessions`: The name's sessions: the blocks of its calendar. With a range, every row
-overlapping `[from, to)`, oldest first, at most RANGE_LIMIT. A claimed name's are its
-account's (`user_id`: a rename keeps them as one list, a stranger's anonymous stream under
-the name before it was claimed is not on it); a free name's are the name's. Without a range,
-the last 20 newest first, the shape the route has always had. Never the token.
-
-`async fn card_of`: What a home card draws for a live name, as the `live` fact carries it (docs/status.md): the
-session's ✓ (not the name's: an account that signs up while a stranger streams anonymously
-under its name must not put a ✓ on that stream), the profile's picture and bio, and the
-pictures the streamer put on the card. `GET /api/streams`, the home service's snapshot,
-joins the same fields from postgres per answer.
-
-`async fn attached`: Video has the publisher: the room is claimed and answered, so a watcher who connects now
-is served. This is where `live` is published for the name's watchers, not at go-live: the
-gateway pushes it the moment it lands, and the page that gets it connects first time. Video
-calls it after its claim with the go-live grant, like `heartbeat` and `stop`. A key that
-lapsed meanwhile is taken back, as the heartbeat would.
-
-`struct ViewersQuery`: `?session=&token=&viewers=`: the stream's grant and how many are receiving it.
-
-`async fn viewers`: How many different addresses are receiving the stream, from video, whenever the number
-moves (video counts once ICE and DTLS are done, and says so at most once a
-second per stream). A fact for the name's watchers and for home (docs/status.md); the home
-service keeps the latest in its table. Stored here: the stream's peak, when this is a new
-one; the count over time is the sampler's.
-
-`struct StopQuery`: `stop`'s query: the grant, and who is saying it. `by=video` is video's call when the
-publisher's peer went; anything else, or nothing, is the page. A word for the record
-(`sessions.ended_by`), not a right: the grant is what is checked.
-
-## `api/src/models.rs`
-
-The demo models: a few `.vrm` files anyone may wear on the go live page,
-so a person with no model of their own can try one. They live in the bucket under
-`models/`, and the page's picker is one fetch: `GET /api/models` is the list (a name, an
-author, a licence, whether there is a thumbnail), `GET /api/models/<id>` the file and
-`GET /api/models/<id>/thumb` its picture. Nothing here is anyone's upload: a streamer's own
-model stays in their browser.
-
-The files get into the bucket from a folder, `random-media/vrms` in the repo, with
-`api models <dir>` (scripts/models.sh runs it in the api container, and deploy.sh runs that
-when the folder changed). Each `<name>.vrm` there is a model, its id the file's name; a
-picture beside it with the same name (`<name>.jpg`, `.png`, `.webp`) is its thumbnail, and
-without one the model's own embedded thumbnail is used when it is small. The name, the
-author and the licence are read from the file's own meta. The list is one object,
-`models/index.json`, written last, so the page never lists a file that is not there; a
-model taken out of the folder is taken out of the bucket.
-
-A `.vrm` is a glb: a 12 byte header, a json chunk, a binary chunk. This reads the header and
-the json chunk and nothing else: no mesh and no picture is decoded (the thumbnail's bytes
-are copied out as they are).
-
-`const FILE_CACHE`: A file's url carries `?v=`, the start of its hash, so the bytes behind one url never change.
-
-`const MAX_MODEL_BYTES`: The folder is ours, so these are for mistakes, not for strangers: a file bigger than any
-model, a thumbnail that is really a photo, a list nobody would scroll.
-
-`const PACKED`: The gltf extensions that pack a file's meshes or pictures, and the word for each. The page draws none of them.
-
-`const UPLOAD_TIMEOUT`: A model is tens of megabytes, and the bucket may be far away: the bucket client's usual
-10 s is for pictures.
-
-`pub`: One model of the list, as the page gets it.
-
-`fn valid_id`: a-z 0-9 - _, 1 to 48: a file name's slug, and nothing a path could be made of.
-
-`pub`: The three reads. They want the bucket and nothing else of the api's state, so they are
-written against any state that can hand one over: the api's, and a test's bare bucket.
-
-`async fn list`: The list. No object yet (nobody ran `api models`) is an empty list, not an error.
-
-`fn picture_mime`: Png, jpeg or webp by the first bytes. Never svg: a script.
-
-`struct VrmInfo`: What a `.vrm` says about itself.
-
-`fn words`: A string kept to one line and `MAX_WORDS` characters.
-
-`fn read_vrm`: The glb's header and json chunk: is it a vrm, what does it call itself, and where is its
-thumbnail. `Err` says why not, for the person who put the file in the folder.
-
-`fn slug`: A file's name as an id: lowercased, anything but a-z 0-9 - _ a dash, no dash doubled or at an end.
-
-`fn mb`: A megabyte count for a person: `15.1 mb`.
-
-`struct Local`: One model of the folder, read and ready to go up.
-
-`fn sidecar`: The picture beside `<stem>.vrm`, when there is one: `<stem>.jpg`, `.jpeg`, `.png` or `.webp`.
-
-`fn read_local`: One `.vrm` of the folder: read, checked, named. `Err` is the line to print for it.
-
-`fn read_folder`: Every `.vrm` of `dir`, by name. The second list is the files refused, each with why.
-
-`fn plan`: What a run has to do to the bucket: the ids whose bytes go up (new, or changed), and the
-ids to take out (in the bucket's list, gone from the folder).
-
-`pub`: `api models <dir> [--dry-run]`: the folder's models into the bucket, and the list after
-them. `--dry-run` reads the folder, prints the list it would write and touches nothing (no
-bucket needed, so it runs anywhere). The bucket only: no postgres, no redis.
-
 ## `api/src/profile.rs`
 
-The profile picture, and the one html route: the watch document.
+The profile picture, the about me and the socials.
 
-The picture is a small jpeg the browser makes from whatever file was picked
-(256x256, see the live page) and is stored in the bucket at `avatars/<id>.jpg`,
+The picture is stored in the bucket at `avatars/<id>.jpg`,
 keyed by the row's id (docs/ids.md), so a name can change and nothing moves.
 The users row only keeps when it was saved. That time is the `?v=` of the
 url, so it is cached for a day and still changes the moment a new one is saved.
-A picture saved before ids sits at `avatars/<name>.jpg`, and one saved before the
-bucket is bytes still in the row: either is served from where it is and copied to
-the id's key on that read. Only the name's owner may change it, the same rule as
-the bio.
-
-Thumbnails are the pictures on that name's card on home: up to six, each a
-960x540 jpeg the browser made, at `thumbs/<id>/<n>.jpg` (before ids:
-`thumbs/<name>/<n>.jpg`, lifted the same way). The row is written first and
-dropped again if the bucket does not take the bytes. None means home shows the
-camera, the way it always has.
-
-The offline picture is what the watch page shows where the player would be while the
-name is not live: a 1920x1080 jpeg the browser made, at `offline/<id>.jpg`, its save time
-in `offline_at` as the `?v=`. Newer than ids, so there is no name key to lift. With it
-goes a line under the word, `offline_note`. Both through the bio's gate.
+Only the name's owner may change it, the same rule as the bio.
 
 Socials are where else to find them (docs/socials.md): their links on `/profile/<name>`.
 One jsonb document on the row, replaced whole like the bio: how the links sit (`row` or
@@ -1473,48 +1232,13 @@ About me (docs/about.md) is the longer piece of words first on the `about` tab: 
 paragraphs, `about` on the row, replaced whole through the bio's gate like the rest. The
 bio itself is the status, one line beside the name (main.rs `put_user`).
 
-`GET /watch/<name>` exists for link previews. iMessage, Discord, Slack and X
-make them with a bot that fetches the url once, reads `<title>` and the
-`og:*` tags, and never runs js; the spa's index.html says "streams" for
-every page. So caddy sends `/watch/*` here instead of to the files, and
-this answers with the same index.html, read from the pages volume so the
-hashed asset names are always the current ones, with a real head for this
-one name. The profile card in its `<template id="watch-shell">` is filled
-in and put inside `#root`, so the page shows the name, picture, the word and
-the status line before react boots. React replaces the card when it renders.
-
-`const MAX_AVATAR_BYTES`: The browser sends 256x256 at quality 0.85, a few tens of kb. This is the ceiling.
+`const MAX_AVATAR_BYTES`: The ceiling on an uploaded picture.
 
 `const AVATAR_CACHE`: The url changes with every upload (`?v=`), so a day is safe.
-
-`const AVATAR_IMG_CLASS`: The markup the api itself emits into the card. The classes are tailwind's, generated
-because the same strings appear in the pages (`Avatar.tsx`, `WatchPage.tsx`).
-
-`const STATUS_SPAN_CLASS`: The status line under the name (`WatchPage.tsx`, `#bio`): one line, the whole of it on hover.
-
-`fn pages_dir`: Where the pages one-shot copies the vite build. The same volume caddy serves from.
 
 `type ProfileRow`: bio, picture, account, joined, socials, about, oauth verified
 
 `pub`: Bio, picture version, account flag, oauth-verified flag, when the account was made, the links and the about me, in one query. A name nobody saved anything for is all defaults.
-
-`async fn row_id`: The id of the name's row, if it has one.
-
-`async fn ensure_row`: The id of the name's row, made bare if it had none: a picture needs a key before the
-bytes go up. The `DO UPDATE` is the idiom that makes `RETURNING` answer for a row already there.
-
-`fn legacy_avatar_key`: Where a picture saved before ids sits. Read from, lifted out of, never written.
-
-`async fn lift_object`: The bytes at `from`, if any, copied to `to` and gone from `from`. For the pictures saved
-before ids: a read serves them from where they are and moves them, so the next read, and
-a rename, find them under the id. The bucket has no copy, so this is a get and a put.
-
-`async fn lift_legacy`: A picture from before the bucket. Copy it up and drop the postgres bytes. A miss
-here still serves the row: the next read tries again.
-
-`pub`: Before a rename (auth.rs): every picture of this name that still sits at a name key moves
-to the id's, so nothing in the bucket says the name when it changes. Best effort: a miss
-is logged, and the read path lifts what is left on its next look.
 
 `pub`: Every key a row's pictures can sit under: for a rename that takes a free name's row away.
 
@@ -1534,7 +1258,7 @@ zalgo, two newlines in a row at most), trimmed, MAX_ABOUT_CHARS at most. Paragra
 `async fn put_about`: `{ about }`: the words first on the about tab. Empty clears it. The bio's gate and the bio's
 upsert, so a name nobody saved anything for gets its row here too. → `{ name, about }` as kept.
 
-`const MAX_LINKS`: How many links one name may put under its player.
+`const MAX_LINKS`: How many links one name may put on its page.
 
 `const MAX_URL_CHARS`: A link as kept, at most. The page's box stops here too.
 
@@ -1577,31 +1301,7 @@ the owner cannot see. A layout or size left out is the default; one given wrong 
 `async fn put_socials`: The document, replaced whole. The bio's gate and the bio's upsert, so a name nobody saved
 anything for gets its row here too; an empty list clears it. → `{ name, socials }` as kept.
 
-`fn escape`: Text into html: safe inside a tag and inside a double-quoted attribute.
-
-`fn one_line`: A bio as one line for a preview card. Bots show about 200 characters.
-
 `fn origin`: `https://<host>` as the browser sees it. Caddy keeps the Host header and sets the proto.
-
-`enum Card`: What the picture in the card is: the stream itself while live and a thumbnail exists, else
-the offline picture while not live, else the profile picture, else nothing. The two wide
-ones show big (`summary_large_image`); the profile picture is a square beside the words.
-
-`fn head_tags`: The title keeps `live|offline`: it is about the stream, and previews are cached for hours.
-The description with no bio says the presence word too: a watcher deciding whether to wait.
-
-`fn card_html`: The `<template id="watch-shell">` of index.html with the placeholders filled in.
-None if the pages have no such template (an older build): the head alone still works.
-
-`fn presence_tone`: The same colours the pages give the four words (`presence-atoms.ts`).
-
-`fn render`: index.html with its head replaced for this name and the card inside `#root`.
-
-`async fn watch_page`: Caddy sends every `/watch/*` here. The rest of the path is the name, with or without a
-trailing slash. Anything else is still the spa, with a 404, so a mistyped link shows the
-page's own "bad name" instead of json.
-
-`async fn watch_nobody`: `/watch/` with nothing after it: the spa's own not-found page.
 
 ## `api/src/schema.rs`
 

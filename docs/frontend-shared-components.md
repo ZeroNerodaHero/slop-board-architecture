@@ -30,22 +30,7 @@ log in and sign up button (sidebar, drawer, settings tabs, chat's "accounts only
 
 ## `frontend/src/shared-components/Avatar.tsx`
 
-`export function Avatar`: A streamer's picture. The api serves the same <img> inside the watch page's
-pre-react card (api/src/profile.rs, `AVATAR_IMG_CLASS`), so the two class
-strings are kept the same there and here.
-
-## `frontend/src/shared-components/AvatarLayer.tsx`
-
-`export interface AvatarVoice`: Whose picture an avatar layer shows, and the sound that moves it.
-
-`export function AvatarLayer`: The streamer's avatar as a layer of the frame: their profile picture, or
-the letter their name makes, a square centred in the box, moving with the voice the way a
-png avatar does. Both sides draw it from the name alone; what moves it is the sound each
-side has (the mic here, the opus arriving there), so nothing about it travels but its box,
-no picture is encoded, and it moves while the streamer is in another tab. Many readings a
-second, so the motion is written straight onto the element from a frame loop (`mic-level.ts`
-reads, this moves) and never through react: `transform` for the nod, `data-speaking` for the
-ring, `data-voice` 0..100 for the tests. Someone who asked for less motion gets the ring alone.
+`export function Avatar`: Somebody's uploaded picture, or nothing when they have none.
 
 ## `frontend/src/shared-components/Badge.tsx`
 
@@ -65,30 +50,10 @@ shows the group's card instead of the browser's title.
 changes a colour. No shadow and no press movement (no-box-shadow.mdc). Disabled: dim, and
 hovering changes nothing.
 
-## `frontend/src/shared-components/Calendar.tsx`
-
-`export function Calendar`: When they stream: a week of day columns, monday first, and the hours of
-the day down the side, midnight at the top. A stream is a bar in its day's column from its
-start hour to its end hour, with how long it ran written on it. Days across and hours down
-on purpose: every 8pm is the same height, so a person who streams at 8 is a row of bars you
-see before you read anything. The line above the grid says it in words. Everything is the
-viewer's clock and zone: a block over the viewer's midnight is two pieces in two columns,
-the longer of them carrying the length. A connection that dropped and was back inside five
-minutes is nothing to see: the two sessions are one bar, the gap inside it and counted. Bars
-are the accent; one the sweeper closed is grey with a dashed end (its end is the last
-heartbeat). The open bar ends at a line that moves, once a minute. The watch page's tab, and
-the profile popup's (ProfilePopup.tsx), which may stand over that page: the popup's grid has
-rows of its own (`scope`), ids of its own (`id`), and its own word for whether they are live.
-
 ## `frontend/src/shared-components/ChatAttach.tsx`
 
 `export const ATTACH_ACCEPT`: What the box's file picker (`accept`), a paste and a drop take: pictures, and the two videos
 the chat plays. Anything the browser calls a video may be picked, so a `.mov` hears why not.
-
-`export const STREAM_CHAT_VIDEO`: Videos in a stream's chat (docs/chat.md "videos"): off until a stream's chat has moderation, so
-its box takes pictures alone (`PICTURE_ACCEPT`) and a video dropped or pasted there hears
-`STREAM_VIDEO_OFF`. A group channel and a direct message keep them. `true` turns them back on;
-the chat holds the same flag and has the last word (chat.rs `STREAM_CHAT_VIDEO`).
 
 `export function filesOf`: The files a paste or a drop carries, pictures and videos alike; none for words alone.
 
@@ -96,14 +61,6 @@ the chat holds the same flag and has the last word (chat.rs `STREAM_CHAT_VIDEO`)
 
 `export function pasteFiles`: A box's paste: pictures and videos pasted into it go where the picker's would (`take`); other
 files and a paste of words alone are the browser's as ever. A drop is `FileDrop.tsx`'s.
-
-`export function useVideoUpload`: One video going up (docs/chat.md "videos"): checked here first (`readVideo`: the type, 10 mb,
-30 seconds), then the file itself (the api draws its poster) with its progress, 0 to 1 (`progress`, null when nothing is going up). `done` gets the video;
-a refusal is `fail`'s, in the words the box shows.
-
-`export function VideoProgress`: The bar over the box while a video goes up: how much of it has gone. `idPrefix` keeps a direct message window's ids apart from a room's.
-
-`export function PendingVideo`: The video waiting to go with the next line, among the pictures' strip: its poster with a play mark, and its ×.
 
 ## `frontend/src/shared-components/ChatEmbeds.tsx`
 
@@ -168,7 +125,7 @@ or says it is not to be found; a line that is gone says so and goes nowhere. `co
 their role's in a group's channel (ChatPanel.tsx `useRoleColors`); the text's otherwise.
 
 `export function ChatLineShape`: One line of any chat, in the shape this browser picked (settings.chatStyle; the chat tab's
-cards): a stream's and a group channel's (ChatPanel.tsx) and a chat with a friend's
+cards): a group channel's (ChatPanel.tsx) and a chat with a friend's
 (FriendChat.tsx) are drawn by this alone, so the three shapes are the same three everywhere.
 The time stands at the left in every shape, one column. `log`: the time, the name, the
 words, one line; the words wrap under the name, not under the time. `bubbles`: the words in
@@ -183,15 +140,6 @@ under the words in every shape (inside the box in `bubbles`). The text size is t
 `text-sm` in both, the panel and the window. A reply's quote (`quote`) stands over the line;
 the action bar (`actions`) floats at its top right; a `side` column, if any, stands in the
 line's row at its right, beside the words, never over them.
-
-## `frontend/src/shared-components/ChatMod.tsx`
-
-`export const LINE_TIMEOUT_SECS`: The timeout a line's button hands out. Longer, or shorter, from the mod tab's lists is not a thing yet: lift it and give another.
-
-`export function ChatModActions`: A janny's buttons on a stream chat's line: delete, and for a login's line time
-out (10 minutes) and ban, each after a yes. Not on the streamer's lines, nor on my own: the api
-refuses anyone of my rank or above anyway, and says so under the box. A nick has no account to
-ban, so their lines get the delete alone.
 
 ## `frontend/src/shared-components/ChatSearch.tsx`
 
@@ -251,67 +199,15 @@ and the direct message window's (FriendChat.tsx, `#friend-chat-results`) are thi
 the picture mark with a count for pictures. The whole row is the click (the button's `after`
 covers the row, the clock with it), and a pointer or the focus on it tints the row.
 
-## `frontend/src/shared-components/ChatSlot.tsx`
-
-`export function useChatWindowBar`: The window's bar, for the chat's header (ChatPanel.tsx) to be it. `null` beside the video, as a tab, and anywhere outside a ChatSlot.
-
-`export function useChatSide`: Where the stream's chat is: the layout setting, except that a phone (mobile.ts) has no window
-floating over the page. There the "window" is the column under the video, as left and right
-are: still the one dialog (`#chat-modal`), never shown over anything.
-
-`export function chatLayoutClass`: The page grid for a chat column. The column width and the gap ease shut when the chat is
-closed, so the video takes the row; the dialog inside keeps its own height until that slide
-is done, or the panel would squash instead of leaving to the side. A window is no grid: the
-dialog floats.
-
-`export function ChatSlot`: The stream's chat, in whichever place the layout setting says. One `<dialog>` for the life
-of the page, so a change of the setting never remounts the panel inside (a remount is a
-reconnect). Left or right, the dialog is just the column: it is not open, and it is drawn
-in the page, sliding out to that side when the chat button closes it. In a window, `show`
-(not `showModal`) puts that same dialog over the page without freezing it: drag the chat's
-header (its one bar, with the close at its right), pull a corner. Closing fades it and leaves the room connected; the chat button on
-the video opens it again.
-
-`tabbed`: the column is a tab under the video instead (the watch page's body is too narrow to
-stand it beside, WatchPage.tsx). There is no chat button then, so it is open whatever the
-button last said; the page hides it while another tab is up. Its height runs from where it starts
-to the window's foot (`--chat-top`, measured here), so the send row is on screen without
-scrolling the page; the page keeps the video short enough to leave it room.
-
-`export function ChatOpenButton`: On the video: opens the chat, or closes it. A column slides out to its side; a window fades.
-
 ## `frontend/src/shared-components/ConfirmDialog.tsx`
 
-`export function ConfirmDialog`: A yes or no before something that cannot be undone (stopping a stream from its corner
-player). Mounted = asked, the way UserModal is mounted = shown: a native <dialog> opened
+`export function ConfirmDialog`: A yes or no before something that cannot be undone.
+Mounted = asked, the way UserModal is mounted = shown: a native <dialog> opened
 modal on mount, so the browser keeps focus in it, closes it on escape and hands focus back
 to the button that asked. Every way out goes through the element's `close`, which says
-which answer it was. It is asked in its own window, the page's or the popped-out player's,
+which answer it was. It is portalled onto the page's body,
 and not inside another dialog: a modal inside a modal closes the outer one with it. "no"
 has focus to begin with: a stray enter changes nothing.
-
-## `frontend/src/shared-components/CornerPlayer.tsx`
-
-`export const CORNER_BADGE`: Where the `badge` goes: the top left corner, level with the chat button and × (5% of the way down, 8px at least).
-
-`export const CORNER_BADGE_2`: A second chip in the `badge`, beside the first: one chip's width and the gap further in.
-
-`export interface CornerChat`: The chat the player's chat button opens.
-
-`export function CornerPlayer`: A stream in a floating box: the picture with the chat button, pop out and × on it, the name
-and the status word under it, and the stream's chat where the picture in picture setting
-puts it. Drag it by the picture or the footer, pull a corner to resize it (16:9, the far
-corner stays put); it never leaves the screen, and it stays where it was put for the rest
-of the visit. Clicking it goes to the stream's page; dropping it does not. Until the first
-drag it sits in the stack at the bottom right corner (MiniPlayer). Pop out (where the
-browser has document picture in picture) takes the same box, chat and all, out of the page
-into an always-on-top window of its own, over other apps too; the window is the box then
-(the os moves and resizes it, the picture fits whatever shape it is given), the button in
-it brings the box back where it was, a click on its picture or its name brings the tab to
-the front on the stream's page, and the window goes with the box: back on the stream's own
-page, or ended. With `popOutOnLeave` the player goes out by itself when the tab is left,
-and comes back when the tab does. What the box shows is the caller's: the watch player and
-the broadcast's player are the two.
 
 ## `frontend/src/shared-components/CropDialog.tsx`
 
@@ -340,7 +236,7 @@ or tab puts the one lit in, escape shuts it until the letters change, and a clic
 The pick goes in as `:name:`, which the send writes as the emote's token (emotes.ts
 `encodeEmotes`), and the box keeps the caret after it.
 
-Every composer has it: a stream's chat and a group's channel (ChatPanel.tsx), a direct message
+Every composer has it: a group's channel (ChatPanel.tsx), a direct message
 (FriendChat.tsx). `box` is spread on the `<input>`, whose own key handler calls `onKeyDown`
 first and stops when it says it took the key; `list` goes in the box's row, which is `relative`.
 
@@ -361,8 +257,7 @@ first sentence. Spread the handlers on the `<a>` and draw `dialog` beside it; or
 
 `export function LeaveDialog`: The word before a link out: which site it goes to, the whole address, and the way on or back.
 On the page's body, not inside whatever drew the link (a modal inside a modal closes the outer
-one with it), and in the link's own window: the popped-out player's when the chat is there.
-The way on is the link itself, so the browser opens the tab the way it opens any link;
+one with it). The way on is the link itself, so the browser opens the tab the way it opens any link;
 `don't ask again` turns the links setting off as it goes through, and the chat tab turns it
 back on.
 
@@ -387,7 +282,7 @@ ring, no z-index: it is the area's last child and lets every pointer through.
 
 `export const DropSinkContext`: A group's page takes a drop anywhere on its room (`#group-drop`, the target
 `#group-drop-target`): the channel's `ChatPanel` offers its `take` up through `useOfferDrop` and then draws no target
-of its own. A stream's chat (`#chat-drop`) and a direct message thread (`#friend-chat-drop`) are their own areas; a
+of its own. A chat panel with no sink over it (`#chat-drop`) and a direct message thread (`#friend-chat-drop`) are their own areas; a
 picture block in the about editor takes one picture (`#about-drop-<block>`).
 
 ## `frontend/src/shared-components/FollowButton.tsx`
@@ -424,10 +319,8 @@ until the line goes; a line may be pictures alone.
 
 ## `frontend/src/shared-components/Friends.tsx`
 
-`export const RAIL_FACE`: A face in the column: 2rem (`FACE_REM`), 2.5rem on a phone (`MOBILE_FACE_REM`).
-
 `export function RailFace`: The picture and the presence square in its bottom right corner, the way the closed panel
-shows everyone (PresenceSquare.tsx): grey, green, the accent streaming. Closed, the
+shows everyone (PresenceSquare.tsx): grey, green, or do not disturb's struck square. Closed, the
 column has no words; the word is in the row's label, and the square says it on hover.
 
 `export function Friends`: The body of the sidebar (docs/follows.md), in both of its states: the search box, then the
@@ -450,6 +343,10 @@ unless that open just did (nobody's too: the public groups are theirs to find). 
 the following list alone: the names this browser keeps (follow-atoms.ts), each with what its
 profile read says, asked on every open as a login's list is; nobody in it is a friend, and
 the groups are a login's.
+
+## `frontend/src/shared-components/FriendsSkeleton.tsx`
+
+`export const RAIL_FACE`: A face in the column: 2rem, 2.5rem on a phone.
 
 ## `frontend/src/shared-components/GeneratedAvatar.tsx`
 
@@ -483,7 +380,7 @@ it rather than editing it. No generator script is in the repo.
 
 ## `frontend/src/shared-components/GroupColorPick.tsx`
 
-`export const GROUP_SWATCHES`: The colours a group picks from, by name (the tooltip says the colour, not its hex): discord's blurple, then the fake streams' box colours. The colour box takes any other.
+`export const GROUP_SWATCHES`: The colours a group picks from, by name (the tooltip says the colour, not its hex): discord's blurple, then seven more. The colour box takes any other.
 
 `export function GroupColorPick`: A group's colour: the swatches, then a square of the colour that is the browser's own picker
 for any other. 24px squares, laid into the caller's flex row; the create dialog's and the
@@ -504,13 +401,6 @@ manage dialog's `color` section. `id` is the picker's.
 `export const memberInfoAtom`: Whose info is up, null for none.
 
 `export const TIMEOUT_PICKS`: How long a timeout runs, the picks (seconds): the api takes ten seconds to a week.
-
-`export interface ModPowers`: What this login may do to one member here.
-
-`export function modPowers`: What this login may do to `name` in `room`: nothing to themselves, nothing to an owner (the api
-lets an owner act on another; the page leaves it to the members tab), and the powers they hold
-(an owner and a site admin hold all of them, `perms` says so). A member the roster has not
-loaded yet counts as no owner: the api refuses if they are one.
 
 `export function voiceSeatOf`: Where `name` sits in voice here, and whether a moderator muted them; null when they are not in voice.
 
@@ -542,13 +432,6 @@ sockets, the last 1000, newest at the bottom, with a filter and the direction to
 using the page, and a modal would freeze it. Floats over every page (mounted by the Shell),
 dragged by its header, resized from its corner. Renders nothing until `openInspector`.
 
-## `frontend/src/shared-components/KbdDebug.tsx`
-
-`export function KbdDebug`: Temporary: what a phone page that is the window (WatchPage.tsx, LivePage.tsx) sees while its chat is
-typed in, read every frame, so the strip (mobile.ts, `keyboardStrip`) can be checked on a real iOS
-Safari. A small box over the page: the focus, the visual viewport, `innerHeight`, and the height
-the player's box (`data-kbd-video`) has right now.
-
 ## `frontend/src/shared-components/LinkedText.tsx`
 
 `export const TALK_FROM`: Who put a link in a line, for the word before it.
@@ -567,13 +450,6 @@ opens in a new tab through `ExternalLink`, which while the links setting asks fo
 says which site you are leaving for. The chat's lines and a direct message's are drawn
 through this.
 
-## `frontend/src/shared-components/LiveMark.tsx`
-
-`export function LiveMark`: The red broadcast mark: a 16px box in `decrease` with the icon the inbox gives a go-live
-(Notifications.tsx), drawn white on it. In the chat it stands beside the streamer's name
-(ChatPanel.tsx); on a face, the presence square says it instead (PresenceSquare.tsx).
-`className` places it; everything else (`title`, a label, a data attribute) goes on the box.
-
 ## `frontend/src/shared-components/MakeGroupDialog.tsx`
 
 `export function MakeGroupDialog`: The dialog that makes a group (docs/groups.md): the name, the word on the badge, a colour,
@@ -581,23 +457,6 @@ a line about it, public or private, and the banner and the picture, each through
 dialog and shown here as they will sit on the group. `make it` posts the group, puts the
 pictures on it, and goes to the new room. Home and `/groups` open it, for a login under the
 cap on owned groups (`groups_per_owner`, the api's); past it the api says so here.
-
-## `frontend/src/shared-components/MicMeter.tsx`
-
-`export function MicMeter`: The mic's level, in the picture's top left corner while the stream is up: a dark chip with
-a bar in it that rises with every word and falls more slowly, so the streamer can see the
-mic is picking them up, and how loud. Many readings a second, so the bar is drawn by hand
-from a frame loop (`mic-level.ts` reads, this paints) and never through react; only the
-state words (hollow and struck through, `mic muted` or `no mic` on hover) are state. Not a
-control: there is nothing here to press.
-
-## `frontend/src/shared-components/MiniPlayer.tsx`
-
-`export function MiniPlayer`: The corner players, rendered once by the router's shell so they survive every route change,
-and so does where you put them. One shows at a time: your own stream while it is on air
-(the watch page's picture in picture button is disabled then), else the stream you watch
-(start on the go live page ends it). Each sits at the bottom right corner until dragged,
-then stays where it was dropped.
 
 ## `frontend/src/shared-components/MobileSheet.tsx`
 
@@ -635,24 +494,17 @@ modal, until the keyboard goes. There the keyboard comes when a box is tapped, s
 `showModal()` focused on its own is let go too. Read straight from the window, for the layout
 effect that opens the dialog.
 
-## `frontend/src/shared-components/ModTab.tsx`
-
-`export function ModTab`: The mod tab, on my own page only: my stream's jannies (found by name and
-added in one pick, removed from the list under the box), who is banned or timed out of my chat
-(lift either), and the log of what was done in it, filtered by kind or to what still stands. A
-janny deletes, bans and times out from the chat's lines; this is where the streamer keeps the
-list. Two columns from md, one
-card under another on a phone.
-
 ## `frontend/src/shared-components/Notifications.tsx`
+
+`export function Notifications`: The list under the bell. Renders nothing until the bell is pressed.
+
+## `frontend/src/shared-components/NotificationsBell.tsx`
 
 `export const COUNT`: The number on the bell: the sidebar's blue square, as its counts have it.
 
-`export function NotificationsBell`: The bell at the right end of every page's title row, before go live: the login's inbox
+`export function NotificationsBell`: The bell at the right end of every page's title row: the login's inbox
 (docs/notifications.md), with how many are new on its corner. A click opens the list under
 it (Notifications, mounted by the Shell) and closes it again.
-
-`export function Notifications`: The list under the bell. Renders nothing until the bell is pressed.
 
 ## `frontend/src/shared-components/OAuthButtons.tsx`
 
@@ -671,30 +523,22 @@ left. A provider login nobody here has asks for a name first; a known one logs s
 api adds later). Beside the ✓, which says only that the name has an account. Blue, a badge,
 so the two never read as one.
 
-## `frontend/src/shared-components/OfflinePicture.tsx`
-
-`export function OfflinePicture`: The picture shown where a stream would be while the name is not streaming: their offline
-picture (WatchPage.tsx, ProfilePopup.tsx), dimmed and lightly desaturated so it does not read
-as a live frame, with the word over it saying so. The wrapper is `relative`, so the word's `absolute`
-has its place inside this box.
-
 ## `frontend/src/shared-components/PageFrame.tsx`
 
-`export function HomeLink`: Back to the stream list, to the left of a page's title: a caret alone, named `home` for
+`export function HomeLink`: Back (where the back trail says, or home), to the left of a page's title: a caret alone, named for
 screen readers and for nobody else. The one icon without a tooltip (tooltips.mdc): the row
 is pinned to the window's top edge, so above the caret there is no room for one, and under
 it is the page. A crash reloads the document, because the router may be what broke. The
 tests click `header a[href="/"]`. `square`: a 40px box, the size of the face beside it in a
-stream's row (`person`).
+person's row (`person`).
 
-`export function PageFrame`: The page's title row and its width. One row: back and the title on the left, the bell and
-go live on the right. Sticky: the row stays at the top of the window while the page scrolls
+`export function PageFrame`: The page's title row and its width. One row: back and the title on the left, the bell on the right. Sticky: the row stays at the top of the window while the page scrolls
 under it (the page's own colour, so what scrolls under is hidden). The row is 4rem, and more
 when the title and the actions do not fit on one line (a phone, a tablet with a long title,
 a laptop at a larger text size): its height is measured into `--title-row` on <html>, which
 globals.css makes the page's `scroll-padding-top`, so scrolled-to things land under the row
 and not behind it, and which the room page sizes itself by (ServerRoom.tsx). Without a title
-(home) the row is the bell and go live alone, exactly 4rem (the variable is not set; 4rem is
+(home) the row is the bell alone, exactly 4rem (the variable is not set; 4rem is
 its fallback), and the page starts at the row's top rather than under it: home's part
 headings are sticky and 4rem tall too (HomePage.tsx), so the one for the part you are in
 stands at the row's left end, and the next part's pushes it out. Who you are is not here:
@@ -705,20 +549,17 @@ on every page, `mobileStart` beside it, then where you are on one line, cut with
 when it is long: `mobileTitle` or the title, or on home the part you have scrolled to
 (`useCurrentPart`), whose headings then scroll with the page under the row; with `mobileSub`
 the title is smaller and that line sits under it, in the same height. Then home (every
-page but home) just left of go live, or just left of `mobileEnd` (a group's pins and drawer opener), as a back caret;
-on a page with neither, and no go live of its own, home stays beside the menu (go live passes an empty
-`mobileEnd`: its home is at the right end). No bell: a phone's is in the sidebar's drawer, beside the gear
+page but home) at the right end, or just left of `mobileEnd` (a group's pins and drawer opener), as a back caret. No bell: a phone's is in the sidebar's drawer, beside the gear
 (UserPanel.tsx). Always measured into `--title-row`, home's too: the page starts under it.
 `bleed` takes the page's padding away, so what is under the row reaches the window's edges.
 
 ## `frontend/src/shared-components/Panel.tsx`
 
-`export function panelClassName`: The one look every box has: a 1px stroke on the secondary background, no shadow (the home
-page's stream cards and the corner player have the same). The chat, the status section, the
+`export function panelClassName`: The one look every box has: a 1px stroke on the secondary background, no shadow. The chat, the status section, the
 friend chat window. `interactive` turns the stroke blue on hover and keyboard focus for a
 box that is a link.
 
-## `frontend/src/shared-components/PersonCard.tsx`
+## `frontend/src/shared-components/peek.ts`
 
 `export interface CardAction`: A button in the moderator's box on the card (GroupMod.tsx `useCardMod`): an icon, its name the tooltip, red when it removes someone.
 
@@ -739,22 +580,20 @@ keyboard reaches it too: tab from the row goes into its buttons, tab off either 
 back, and escape on either closes it. Only a mouse's hover or a focus that no tap left shows
 it (`peeking`): a phone's tap opens the profile sheet, as before.
 
+## `frontend/src/shared-components/PersonCard.tsx`
+
 `export function PersonCard`: Somebody, beside the column their row is in, while the pointer or the focus is on the row:
 the face with the presence square on its corner, and beside it, as tall as the face, the name
 (cut short with an ellipsis) along its top and along its bottom their group's badge (the
-primary group, else the first joined; none for no group) then, while they stream, how many
-are watching, home's count (homeStreamsAtom; nothing until home has had the list). With
-neither the bottom is empty and the name stays at the top. Then their status under the two.
-Streaming, a frame of the stream (StreamStill.tsx, kept a few seconds old) stands between
-the name and the status, the card's width: the preview of what they are streaming, the
-sidebar's small one made big. The sidebar's rows, the chat window's tabs, a chat line's
+primary group, else the first joined; none for no group). With
+no badge the bottom is empty and the name stays at the top. The sidebar's rows, the chat window's tabs, a chat line's
 speaker and a group's roster (ServerRoom.tsx) all show it. A row (the following list, a
 search's hits, the open chats) holds the word and the presence, so those are up at once; a
 chat line holds the name, the ✓ and the picture alone, a roster's row those and the word. The
 rest (the badge, what a row lacks) comes from one `GET /api/users/:name`
 asked whenever the card shows (follow-atoms keeps the answer a while, so hovering the same
 name again asks nothing). Until it answers, or when it does not, what came from the row is
-all there is: a chat line's card has no square and no status. The pointer can cross onto
+all there is: a chat line's card has no square. The pointer can cross onto
 it and the keyboard tab into it (usePeek), for a moderator's box and `below`. Drawn into the body
 (no list clips it, and a window's transform does not move it), it goes out on the side away
 from the edge, kept on screen, and hangs down from the row in the top half of the screen and
@@ -766,9 +605,9 @@ up from it in the bottom half.
 
 `export function Word`: The square and the word, the colours of docs/status.md. `square={false}`: the word alone, where the face beside it already carries the square.
 
-`export function PersonRow`: Somebody, as a link to their watch page: the face with the presence square on its corner,
+`export function PersonRow`: Somebody, as a link to their page (`/profile/<name>`): the face with the presence square on its corner,
 the name with its marks, the word beside it. One shape wherever a person is listed (the
-search, home's people and recently offline).
+people page, the explorer).
 
 ## `frontend/src/shared-components/PicturePick.tsx`
 
@@ -778,22 +617,21 @@ picture in a `relative` parent with a named group (`group/x`). With the pointer 
 picture greys and a camera sits in the middle of it. A screen with no hover gets the camera
 small in the corner instead, all the time, and no grey (`icon` is the camera's size: smaller
 on a small face, so it does not cover it). `label` is the input's name and the tooltip. The
-crop dialog takes the file from here. The group's pictures, your own picture and the offline
-picture are all changed this way; a remove, where there is one, is a word beside the picture.
+crop dialog takes the file from here. The group's pictures and your own picture are changed this way; a remove, where there is one, is a word beside the picture.
 
 ## `frontend/src/shared-components/PresenceSquare.tsx`
 
-`export type PresenceStatus`: What the square shows. The four presence words; `presenceStatus` maps a choice onto them.
+`export type PresenceStatus`: What the square shows. The three presence words; `presenceStatus` maps a choice onto them.
 
 `export function presenceStatus`: A choice as others see it: `invisible` is `offline` to everyone but its chooser.
 
 `export function PresenceSquare`: Every presence indicator on the site (.cursor/rules/presence.mdc). One square per state, no icon:
-only the colour says which, so nothing beside it moves when the word changes. Streaming is the
-square cut on its diagonal, green over blue; nothing in it moves.
+only the colour says which, so nothing beside it moves when the word changes. Do not disturb is
+amber with a line across it; nothing in it moves.
 
 ## `frontend/src/shared-components/ProfileLink.tsx`
 
-`export const profilePath`: Their page (WatchPage.tsx).
+`export const profilePath`: Their page, `/profile/<name>` (ProfilePage.tsx).
 
 `export function useShowProfile`: Somebody, from something that is not a link (a chat window's tab): them over the page
 (ProfilePopup.tsx) while this browser's setting says so (settings.profilePopup), else their
@@ -826,7 +664,7 @@ look: the action bar's icon (`className`) or the chip row's add chip.
 
 `export function ReactionChips`: The reactions under a line, discord's chips: the emoji and how many, lit (`outline`, the blue)
 where one is yours. A click puts yours on or takes it off; the tooltip says who reacted. `onReact`
-absent (a nick in a stream's chat): the chips still say who, and a click asks to log in through
+absent (a nick): the chips still say who, and a click asks to log in through
 `onBlocked`. The last chip is the picker again, there while the line is pointed at (always on a
 screen with no hover).
 
@@ -847,23 +685,6 @@ the capture, whatever ends it. One drag at a time, by the pointer that began it.
 
 `export function DragHandle`: The handle at a reorderable row's left end (reorder.mdc): `useReorder`'s `handle(key)`, spread on.
 
-## `frontend/src/shared-components/SceneView.tsx`
-
-`export type LayerKey`: What a layer does under the keys besides moving: taken off the stream or out, sent back or brought forward.
-
-`export interface SceneEdit`: The editor's hooks. Given, the layers can be taken hold of; without them the frame is a watcher's.
-
-`export interface MainVideo`: The one `<video>` with the sound: the watch page's `#video`, the go live page's `#preview`.
-
-`export function SceneView`: The frame as the streamer laid it out: a 16:9 box with the layers drawn in
-it, bottom first, each at its own fractions, so this preview and every watcher's player show
-the same picture at any size. The main `<video>` (the one with the sound) stands in for the
-first video layer of its slot and never unmounts: the other video layers are muted copies,
-the pictures `<img>`s, the avatar the streamer's picture moving with the sound (`AvatarLayer`).
-A watcher clicks a video layer to see it alone; the streamer takes hold of a layer to move
-it, pulls a corner to resize it, and uses the keys (arrows nudge, shift five times as far,
-delete takes it off, `[` and `]` move it through the stack, escape lets go).
-
 ## `frontend/src/shared-components/SearchInput.tsx`
 
 `export function SearchInput`: Every search box on the site, one look: a bordered box (the control radius, so it follows block, soft
@@ -876,7 +697,7 @@ shows on the right while there is something to clear, and empties it with the fo
 the box. `folded` is the sidebar's closed rail: the glass alone, centred in the column.
 `mirrored` puts the glass on the right, for the sidebar on the right. The callers keep their
 own handlers: the groups page's search (`#groups-search`), the sidebar's (`#friends-search`),
-the mod tab's janny search (`#mod-janny-search`), the group room's (`#group-search`) and the
+the group room's (`#group-search`) and the
 direct message window's (`#friend-chat-search`).
 
 ## `frontend/src/shared-components/Select.tsx`
@@ -940,52 +761,16 @@ and `cancel`. The draft is its own state, seeded from the page each time it open
 up as it changes, so a `socials` block on the page can follow it (the layout and size cards are
 left out then); a save hands the kept document back and closes it.
 
-## `frontend/src/shared-components/StatusLine.tsx`
-
-`export function StatusLine`: The one big line that says what is going on. Short words, high contrast, read aloud by screen readers.
-
-## `frontend/src/shared-components/StreamStats.tsx`
-
-`export function StreamStatsButton`: The stream's health, in the picture's top left corner: a dark chip with signal bars in it.
-While the picture is actually in trouble it is up on its own, red, the bars struck through
-(a chip glyph instead when the streamer's cpu is what limits it); otherwise it comes and goes
-with the other controls, on hover and keyboard focus, so the numbers stay a click away.
-Hover and keyboard focus show the quality line under it; a click opens the numbers and a
-click again, Escape, or a press outside closes them. It is not a setting: a watcher gets the
-one picture the box has, so there is nothing here to choose.
-
-## `frontend/src/shared-components/StreamStill.tsx`
-
-`export function StreamStill`: A frame of `name`'s stream, a few seconds old: `GET /thumb/<name>.jpg`, the picture video's
-ffmpeg writes beside every live stream (docs/spec.md). Asked again every 5s while on screen,
-each new frame fetched off screen first and swapped in once it has arrived, so the picture
-never blinks to nothing between two. Not there (a stream younger than ~6s has no frame yet)
-or gone stale (video says 404 rather than serve a frozen frame as live): the box alone,
-black, until the next ask. A still whose own document is hidden asks nothing: the tab's, or
-the popped-out player's window's (PersonCard.tsx mounts the card in the row's document), each
-on its own. For a name that is streaming: the one showing it decides that (the sidebar's row
-and the person card, on `presence`).
-
-## `frontend/src/shared-components/StreamTile.tsx`
-
-`export function StreamTile`: A small picture of one slot: a shared screen beside the camera, or the camera beside a
-shared screen. 16:9 at 160px with its name in the corner, like the cards' chip. The watch
-page's tiles are buttons that make their slot the big one; the live page's carry a stop.
-
 ## `frontend/src/shared-components/SwipeDrawer.tsx`
-
-`export function DrawerClose`: A drawer's way out, for its head: a 44px ×, named `close`. The dim sliver and Escape shut it
-too, but a finger needs something it can see.
 
 `export function SwipeDrawer`: A phone's drawer (below 768px, mobile.ts): a panel 90% of the window's width that slides in
 from one side over the page, the 10% left over the page dimmed. A button opens it (the menu
 at the left of the title row, a group's at the right), never a swipe in from the edge: the
-left one is the browser's back swipe. A tap on the dim sliver shuts it, and so do Escape, its
-own × (`DrawerClose`) and a swipe back toward its edge: the panel follows the finger and, let
+left one is the browser's back swipe. A tap on the dim sliver shuts it, and so do Escape and a swipe back toward its edge: the panel follows the finger and, let
 go, shuts once it has come `SNAP` of the way (or was flicked). A swipe that starts mostly
 down is a scroll and is left alone. The page under it does not scroll (globals.css,
 `data-drawer-open`). The safe areas are the panel's padding: the top, the foot and the outer
-side. Drawn into the body, over the page's sticky row, the friend chat and the players (z-50,
+side. Drawn into the body, over the page's sticky row and the friend chat (z-50,
 later in the document); a tooltip is over it (z-[60]).
 
 ## `frontend/src/shared-components/Tooltip.tsx`
@@ -1024,7 +809,7 @@ modal inside a modal closes the outer one with it.
 ## `frontend/src/shared-components/UserModal.tsx`
 
 `export function UserModal`: The user modal: who you are and how this browser shows things, the way discord does its
-settings. A rail of tabs down the left (the account: profile, stats, groups, security,
+settings. A rail of tabs down the left (the account: profile, groups, security,
 notifications; this browser: appearance, chat, voice, sidebar, advanced; a phone has no advanced,
 `tabsFor`), the open one's pane on the right. Mounted by the Shell; it renders nothing until `openUserModal`, and the page
 behind follows every change at once, so the layout and theme cards are their own preview.
@@ -1037,19 +822,18 @@ to what opened it; a click on the backdrop closes it too.
 row (PageFrame.tsx): the menu glyph, a 44px square. Who you are is the drawer's head.
 
 `export function UserPanel`: A column beside every page (left, or the right from settings). Collapsed it is only as wide as
-the pictures, and the streams use the rest: the search box as its icon, then friends, the rest
+the pictures, and the page uses the rest: the search box as its icon, then friends, the rest
 of who you follow, and the groups you are in, a line between each, in the order settings put
 them (Friends.tsx), you at the bottom. Hover or focus widens it
-over the streams (the page does not move, and neither do the pictures): the box, and beside
+over the page (the page does not move, and neither do the pictures): the box, and beside
 each picture the name, how they are, unfollow, chat for a friend, and your actions. Logged
 in: your account name and a ✓, and under it the badge you picked (`#you-badge`, your primary group's), none if you picked none. Not logged in: a name box (localstorage,
-used in chat and as the go-live default) that reads as plain text until you point at it, with
-sign up and log in under it. Nobody has to. At the far end of your row, boxed icons: the
-messages (while that setting is on), a phone's bell, the gear, and log out. The picture, and a login's name, are the way to
-your own page, `/watch/<you>`: your status, your about me, your links, your calendar as everyone sees them (the about me and the links are written there too); the
+used in chat) that reads as plain text until you point at it, with
+sign up and log in under it. Nobody has to. At the far end of your row, boxed icons: a phone's bell, the gear, and log out. The picture, and a login's name, are the way to
+your own page, `/profile/<you>`: your status, your about me, your links as everyone sees them (the about me and the links are written there too); the
 gear is the way to the user modal (profile, groups,
 security, notifications; appearance, chat, voice, sidebar, advanced). The friend chat window opens
-from a friend's chat button on their row (Friends.tsx). Go live is the right end of the page's title row.
+from a friend's chat button on their row (Friends.tsx).
 The ids are the ones the tests key on; `data-open` says which state the panel is in.
 
 ## `frontend/src/shared-components/VideoControls.tsx`
@@ -1060,38 +844,7 @@ The ids are the ones the tests key on; `data-open` says which state the panel is
 
 `export function ControlTip`: The hover name of an icon-only control. `group/control relative` is the control it hangs off.
 
-`export function revealClassName`: The reveal of a controls bar. Hidden: faded and 4px low, and it waits 300ms before going (a
-pointer that strays off the video for a moment does not make the controls blink); it comes
-up at once on hover of the `group` around the video, while a control in it has keyboard
-focus (not the focus a mouse click leaves behind, or it would stick), while one is expanded
-(an open stats panel must not fade out from under the pointer), and on a screen with no
-hover at all. `shown`: always up, no transition games.
-
 `export function IconButton`: A 32px square chip with a glyph in it.
-
-`export function PipIcon`: The usual picture in picture glyph: a screen with a small picture in its bottom right corner. Square, like the rest.
-
-`export function PopOutIcon`: Out of the page: a box with its top right corner open, and an arrow leaving through it. Angular, like the rest.
-
-`export function ChatIcon`: A speech box with its tail at the bottom left.
-
-`export function SoundControl`: The speaker (mute, unmute) and the volume dial, one control. No box of its own, the way a
-player's sound control usually sits straight on the picture: a shadow under the glyph and the
-dial keeps them readable over a bright frame. Mute drops the dial to 0 and crosses the speaker,
-unmute brings the level back; the dial dragged to 0 is a mute, dragged up from 0 an unmute. A
-drag that ends on 0 went through every level on the way down, so the level when the dial was
-taken hold of is kept for the way back (`settleDial`).
-
-## `frontend/src/shared-components/VideoFrame.tsx`
-
-`export function VideoFrame`: A <video> that follows a MediaStream atom. The binding uses `store.sub` from a mount-only
-effect, the way imperative DOM updates are wired at the data source, instead of an effect
-that reacts to the stream value.
-
-## `frontend/src/shared-components/ViewerCount.tsx`
-
-`export function ViewerCount`: How many are watching: different addresses receiving the stream, counted by video.
-Five tabs on one wifi are one. `data-viewers` for the tests.
 
 ## `frontend/src/shared-components/VisibilityToggle.tsx`
 
@@ -1124,147 +877,9 @@ a smaller box when it takes focus. Add width extras with cn(INPUT, 'min-w-0 flex
 
 `export const INPUT_BUTTON`: A button in a row beside an INPUT (search, send, join): the same 30px, so the row stays flush.
 
-## `frontend/src/shared-components/live/Collapsible.tsx`
-
-The go live page's right rail is `Rail` in `app/live/LivePage.tsx` (`#live-rail`). It sits one 8px gap from the stage, with no
-edge column. `#live-rail-edge` is an invisible strip over that gap and the rail's left border holding `#live-rail-resize`
-(col-resize; resizes the rail between 220 and 480px, `settings.liveRailWidth`, `liveRailWidthAtom`; double-click or a cleared
-value is the 244px default; arrows step 16px; tooltip `drag to resize · double-click resets`). At rest it draws nothing. On hover
-or keyboard focus it shows `#live-rail-grip`, three dots on the border, and under it `#live-rail-toggle`, a small boxed chevron
-that collapses the rail. While dragging, the grip and the line go `primaryBlue` and `#live-rail-size` reads `width / 480`.
-Collapsed (`settings.liveRail` = `shut`; open until collapsed), the rail is `#live-rail-strip`, a 40px column of boxed icon
-buttons built from each module's `strip` form: expand (`#live-rail-toggle`), thumbnail, start (one click to go live) and copy
-link, presets, destinations (when the api has them) and layout at the bottom. A section icon calls `openRailAt(section)` in
-`infra/live-dock.ts`, which opens the rail and sets `railFocusAtom`. `Rail` then scrolls that `[data-rail-section]` into view and
-focuses its first control. The stage takes the freed width. Desktop only.
-Its sections (studio, layout, presets, thumbnail) each fold to their header row through
-`live/RailSection.tsx` (`RailSection`, `RailFold`), kept per browser in `settings.liveRailFolds`
-(`liveRailFoldsAtom` in `infra/live-dock.ts`). The modules (sources, face, rigging, sound, chat)
-do not fold: a preset or edit mode shows or hides them. Start stays out of the studio fold.
+## `frontend/src/shared-components/Collapsible.tsx`
 
 `export const ICON_BUTTON`: A small icon-only button in a panel's header or row: a square that gets the blue stroke on hover.
-
-## `frontend/src/shared-components/live/modules/Presets.tsx`
-
-`export function PresetsModule`: The go live page's presets: up to nine, each a saved stream setup (the sources, their
-order, boxes, shown and fit, the levels, the sounds and the source settings; never the layout or the shown modules),
-kept per browser in `settings.livePresets` (`infra/live-dock.ts`). Nothing is saved on its own: the header's save icon
-(`#live-preset-save`, tooltip `save to <name>`) writes the current setup over the active preset, and its dot
-(`#live-preset-dirty`) shows while the setup differs from it (`stageChanged` in `infra/stage.ts`, which ignores what a
-reload changes by itself, and reads the levels where they live, the mixer or the kept mixer settings before it opens).
-The `+` (`#live-preset-new`) makes a new preset from the current setup and opens its rename. Between them, the copy icon
-(`#live-preset-duplicate`, tooltip `duplicate preset`) adds the current setup as `<name> copy` and makes it active. The active preset is put
-back on load. Rows reorder by their grip (`useReorder` with `hold`, so a touch needs a 300ms press and a quick swipe
-still scrolls); keys 1 to 9 follow the order. Any preset deletes, default too; with none left, one `default` starter
-stands in, drawn with the streamer's avatar (`Face`) and built from whatever is on the stage.
-
-A saved screen share, or a saved camera the browser has not been allowed to open, cannot start without a click, so a
-preset puts it back as a waiting source (`waiting` on `Source`): it keeps its place, size, order and settings, is never
-sent to watchers, and draws as `live/WaitingLayer.tsx` in its slot, a `share` (or `camera`) button that opens it into
-that slot.
-
-## `frontend/src/shared-components/live/modules/Sound.tsx`
-
-`export function MixerBody`: The sound panel, before going live and while live: a row for the mic (and
-for any sound added later), each with its bar, its mute and its fader, and under them
-`everyone hears`, the mix that leaves, with the same. The faders are what the watchers get;
-nothing here plays on this machine. Before the mic opens the mic and `everyone hears` faders
-still show and move, kept in `settings.mixer` until the mixer takes them up.
-
-## `frontend/src/shared-components/live/ModelControls.tsx`
-
-`export function ModelControls`: Under the sources while a model is in the camera's place. Its name, and at
-the end of that line a light for the face reader: green while it reads a face, red with a
-word or two beside it while it reads none (`no face`, `camera blocked`), grey and breathing
-while it is on its way, with a bar under the name while its files still come down. The whole
-sentence is the light's tooltip, with what of this model a face can move; a model with no
-face says that on the page, since nothing else explains a face that stays still. On a
-browser where a hidden tab stops the model, a mark beside the name says so.
-
-Then the few things to set, as icons: `mirror` (the model moves like a mirror, or like the
-person a camera sees), `expressions` (the brows and the smile move it too; only on a model
-that has them) and the colour behind the model. In words: `rest face` (the face as it is now
-is the resting one), which camera reads the face when there is more than one, another model,
-and the way back to the camera's own picture, which asks first on a stream that is up:
-watchers would see a face from there.
-
-The reader's numbers ride on `#face-status` as data attributes (where the head is asked to
-turn, the jaw, the blink, the smile, the brows, frames a second, and what kind of face the
-model has) for the test, which reads those and never pixels. Its words are in it whatever
-the light shows, for a screen reader and the test.
-
-## `frontend/src/shared-components/live/ModelDialog.tsx`
-
-`export function ModelDialog`: The model picker: the site's demo models, out of the bucket with one fetch
-(a name, who made it, its licence and a thumbnail each), the streamer's own models that this
-browser keeps, and a file of their own: a .vrm, a .glb or an .fbx. A pick loads the model and
-puts it where the camera's picture goes; its card shows how far along it is, and the dialog
-closes once it is on. A demo model comes down once: this browser keeps it, its card says
-`downloaded`, and after that it opens with nothing to wait for. Their own file is read here
-and kept here: it is not put up anywhere. Under that, a few sites that have models to
-download, for someone with no file to pick.
-
-## `frontend/src/shared-components/live/ModelLoading.tsx`
-
-`export function readerWords`: The face reader on its way: its files coming down, then it starting.
-
-`export function loadWords`: How far along a model is, in the streamer's words.
-
-`export function loadWordsShort`: The same in a word or two, for a card too narrow for the sentence: the megabytes while they come, then what is being done.
-
-`export function loadFraction`: How much of a step is done, 0 to 1. `null`: no telling (a step that counts nothing, or bytes of a whole nobody said).
-
-`export function LoadBar`: A thin bar: filled as far as the step is done, or breathing when there is no telling how far that is.
-
-`export function ModelLoading`: Over the preview while a model is on its way on: its picture, its name, a
-bar and what is happening. A visit that comes back to a kept model would otherwise look at
-an empty frame for as long as the file takes; a pick has the picker's card saying the same,
-and this behind it for when the picker is closed before the model is on. It takes no
-presses: the layers under it are still the streamer's to move.
-
-## `frontend/src/shared-components/live/ModelPicture.tsx`
-
-`export function LetterTile`: A model with no picture of its own: the letter its name starts with, on the colour its name makes.
-
-`export function KeptPicture`: A kept model's picture: bytes out of this browser, shown through a url that lives as long as this does.
-
-`export function ModelPicture`: A model's picture from what was picked, for where there is no card to take it from: a demo
-model's thumbnail off the api (the letter when it has none, or the server is away), one of
-their own's off this browser's shelf. Keyed by the model where it is used: what it learnt
-about one model's picture is not true of the next.
-
-## `frontend/src/shared-components/live/Rigging.tsx`
-
-`export function Rigging`: The rigging, under the preview while a model is on: what the face reader
-sees and what it makes of it. The camera's picture with the reader's points on it (the mesh
-faint, the face's outline, the eyes, brows and lips in the accent, the irises green), and
-beside it the numbers those points become, which are what move the model: how open the
-mouth is, how shut the eyes, the smile, the brows, and the head's turn, nod and tilt.
-
-This is the one place the camera's own picture is shown, and it is this page's alone: the
-track is in no sender (`readerCameraAtom`). The picture is always under the marks (no eye: Billy wants
-the face video and the rig together); while a screen is shared it is hidden, since a share of this page would carry it out. Hidden from before the browser's picker
-opens (`screenMaySeePageAtom`): once a screen is shared its first frames are already sent.
-
-## `frontend/src/shared-components/live/Sources.tsx`
-
-`export function StartStop`: The foot of the panel: start, or stop once the stream is up, the width of the panel. A guest
-with no name yet is told so under it, with the way to the profile tab, where the name is
-picked (there is no name box on this page: a login streams as its account, anyone else as
-the nick in the corner panel). While live, `share screen` beside stop, the same press as the
-`+` menu's `screen or window`; not where the browser has no screen capture (phones). A
-phone's go live page puts it beside the status under the preview instead (LivePage.tsx), in
-a box of its own `className`.
-
-`export function Sources`: The sources, beside the preview: the camera (or the avatar standing in for it, mic only),
-the shared screens and the pictures, top of the stack first (the row order is the reverse
-of the array, the way a layers panel reads). Each row selects its layer; the handle at its
-left end drags it up or down the stack; the eye puts it on or off the stream; `×` stops a
-share, removes a picture or the avatar, turns the camera off. The `+` adds. Folded, it is a
-rail, with start (or stop) still at its foot. With a model in the camera's place
-its face reader's words and controls sit under the list, and the picker is
-this panel's to open: from the `+`, and from `another model`. `startStop={false}`: no foot,
-the page has start and stop somewhere else (a phone's, LivePage.tsx).
 
 ## `frontend/src/shared-components/reaction-list.ts`
 
@@ -1312,9 +927,8 @@ browser, like the layout.
 
 ## `frontend/src/shared-components/user-modal/ChatTab.tsx`
 
-`export function ChatTab`: This browser's settings for the chat: where it sits on the watch page and the go live page,
-where it opens on the corner player, the shape of the lines in
-every chat (a stream's, a group channel's, a friend's), what a click on somebody in a chat or
+`export function ChatTab`: This browser's settings for the chat: the shape of the lines in
+every chat (a group channel's, a friend's), what a click on somebody in a chat or
 in a group's roster does, whether a link asks before it opens, whether a video link gets a
 player. The chat behind the modal
 follows every change at once, so the cards are their own preview.
@@ -1358,19 +972,6 @@ yet: the words say so.
 which side it sits on, and which of its lists it shows in what order. The column behind the
 modal follows every change at once, so the cards are their own preview.
 
-## `frontend/src/shared-components/user-modal/StatsTab.tsx`
-
-`export function lengthWords`: `1h 23m`, `12m`, `40s`.
-
-`export function StatsTab`: Stats: what my streams did, for me alone. The range's numbers as tiles (7 or 30
-days, boxed chips), the viewers of one stream over time as a line (the last one, or the one picked
-from the list under it), and that stream's tiles. Nobody logged in: a stream with no account is
-not recorded, so the tab says to make one, with the security tab's sign up as the way.
-
-`export function ViewerGraph`: Viewers over time, one line, inline svg (no chart library). One series: the title names it, no
-legend. The line is the theme's blue at 2px, the grid recessive. A hover or a finger shows the
-minute and its count with a crosshair; a screen reader gets the same points as a table.
-
 ## `frontend/src/shared-components/user-modal/VoiceTab.tsx`
 
 `export function VoiceTab`: The devices a call uses: the mic it talks with, the speakers it plays through, and the camera
@@ -1389,7 +990,7 @@ floats, so it no longer sits on the rule `divide-y` draws above the block and cu
 
 `export const BUTTON`: The buttons in a pane: a size down from the page's.
 
-`export const CHECKBOX`: A square to tick: the theme's box, blue when on.
+`export function Checkbox`: A square to tick: the theme's box, blue when on.
 
 `export function Section`: One block of a pane. The parent is `divide-y divide-primaryStroke`, which draws the rule between blocks.
 
@@ -1411,32 +1012,20 @@ the overflow-hidden dialog down to it, taking the rail and the pane out of view.
 
 ## `frontend/src/shared-components/ChatPanel.tsx`
 
-`export function pictureSrc`: Where a chat picture is fetched from, by the id `POST /api/chat-images` handed back.
-
 `export function ChatImages`: The pictures on a line, under the words. One is drawn as it is, at most five lines tall. Two
 sit side by side. More make two rows, the first with the odd one out, and the pictures of a
 row share its width, cropped to fill their cells: three are two over one across the whole row,
 five are three over two, eight are four over four. A click on any puts it over the whole page
-(`PictureView`), in the window the chat is in: the page's, or the popped-out player's own.
+(`PictureView`).
 A direct message's pictures are drawn by the same (FriendChat.tsx), and so are a pinned line's in
 a group channel's pins list (ServerRoom.tsx), `small` there: rows 4rem tall, one picture at most
 5rem, to sit in the narrow list.
-
-`export function RoomLines`: A room's lines in the shape this browser picked, each as the panel draws it: the panel's
-list, and a group channel's pinned lines in a phone's sheet (PinSheet.tsx). `name` is the
-panel's: whose lines are `mine` is said against it. Each line has the action bar (ChatLine.tsx
-`LineActions`): react where `reacts` (the panel's own list, not a pin's copy: a login picks an
-emoji, a nick is told to log in), reply where `replies` (the panel's own list once it can speak),
-the caller's own buttons (`lineActions`), and `more`; `lineSide` puts buttons in a column of
-their own at the line's right (the sheet's jump and unpin). A reply wears the quote of its line, a
-click on which goes there where `jumps` (`ChatRoom.jumpToReply`); a line's reactions stand under
-it as chips (Reactions.tsx `ReactionChips`), a click on one putting yours on or off.
 
 ## `frontend/src/shared-components/ChatVideoPlayer.tsx`
 
 `export function ChatVideoPlayer`: The video on a line (docs/chat.md "videos"): the browser's own player, its poster the frame the
 sender's page grabbed, no bytes asked for until a press on play (`preload="none"`), never
 playing on its own. As tall as a picture is at most, five lines (`max-h-[7.5rem]`), or the
-pins list's `small` row. Every chat draws it: a stream's, a group channel's, a direct message.
+pins list's `small` row. Every chat draws it: a group channel's, a direct message.
 One an admin took down (its poster goes with it) says "removed" instead; one this viewer may not
 see says so.

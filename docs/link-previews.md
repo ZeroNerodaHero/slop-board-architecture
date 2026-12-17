@@ -1,6 +1,6 @@
 # link previews
 
-A chat line (a stream's chat, a group channel, a DM) whose text has an `http(s)` link gets a preview card under it: the site's name, the page's title (a link to the page), up to four lines of its description, and its picture. Only the first link of a line counts. A link the chat already plays inline (`ChatEmbeds`: youtube, vimeo, twitch, streamable, dailymotion, tiktok, a `.mp4`/`.webm`/`.mov` file) gets no card.
+A chat line (a group channel, a DM) whose text has an `http(s)` link gets a preview card under it: the site's name, the page's title (a link to the page), up to four lines of its description, and its picture. Only the first link of a line counts. A link the chat already plays inline (`ChatEmbeds`: youtube, vimeo, twitch, streamable, dailymotion, tiktok, a `.mp4`/`.webm`/`.mov` file) gets no card.
 
 ## how a card is made
 
@@ -19,7 +19,6 @@ All text in a card is plain text: entities decoded, tags stripped, control and i
 
 ## hiding a card
 
-- `POST /api/streams/{name}/chat/{id}/embed/hide`: the line's sayer, or a stream moderator who outranks them (the line delete's rule).
 - `POST /api/groups/{group}/channels/{channel}/messages/{id}/embed/hide`: whoever may delete the line (`group_mod::removable`).
 - `POST /api/dm/{name}/embed/hide` with `{ id }`: only the line's sender.
 
@@ -39,9 +38,9 @@ A hidden card is kept as `hidden` (a room line) or `embed_hidden` (a DM), so a l
 
 ## the card in the app
 
-`LinkEmbed` (`shared-components/LinkEmbed.tsx`) sits under the line's pictures, video, voice message and players in every chat: a stream's chat and a group's (`ChatPanel`'s `ChatRow`), a DM (`FriendChat`'s `DmRow`, the phone's too) and a group's pins list (no hide button there). Its text is text nodes only. The title is an `ExternalLink`, so the leave-site word covers it. The picture is lazy and sits in a box with the stored width and height as its aspect ratio (320 px tall at most), so nothing moves when it loads; a picture that fails is dropped and the card stays. The card is 27rem wide at most and the whole width on a phone; in a bubble it loses its own border and fill and takes the bubble's width. A `color` is a 2px left edge. A card with neither title nor description, a link the chat plays inline, or the `show embeds` setting off draws nothing.
+`LinkEmbed` (`shared-components/LinkEmbed.tsx`) sits under the line's pictures, video, voice message and players in every chat: a group's (`ChatPanel`'s `ChatRow`), a DM (`FriendChat`'s `DmRow`, the phone's too) and a group's pins list (no hide button there). Its text is text nodes only. The title is an `ExternalLink`, so the leave-site word covers it. The picture is lazy and sits in a box with the stored width and height as its aspect ratio (320 px tall at most), so nothing moves when it loads; a picture that fails is dropped and the card stays. The card is 27rem wide at most and the whole width on a phone; in a bubble it loses its own border and fill and takes the bubble's width. A `color` is a 2px left edge. A card with neither title nor description, a link the chat plays inline, or the `show embeds` setting off draws nothing.
 
-The `×` (a boxed button, tooltip `hide embed`) shows for the line's sayer and for whoever may remove the line: `ChatPanel`'s `embedMod` (the watch page and the streamer's own chat module pass it for a moderator; a group passes it when `lineModItems` has `delete`). It hides at once and puts the card back with the api's words if the api says no.
+The `×` (a boxed button, tooltip `hide embed`) shows for the line's sayer and for whoever may remove the line: `ChatPanel`'s `embedMod` (a group passes it when `lineModItems` has `delete`). It hides at once and puts the card back with the api's words if the api says no.
 
 `infra/link-embed.ts` reads a card off the wire (`linkEmbedOf`, through `fromWire` and the DM `lineOf`) and finds a line's first link (`firstLink`); `tests/link-embed.test.ts` covers both.
 

@@ -40,7 +40,7 @@
         <div class="box">dev</div>
       </div>
       <p>down, then up again: a webhook to you. the page: <code>ssh -L 3002</code>, then <code>http://localhost:3002</code>.</p>
-      <aside class="plan">not built yet. plan only. the monitor box itself (you make it, ten minutes). a watcher bot. grafana.</aside>
+      <aside class="plan">not built yet. plan only. the monitor box itself (you make it, ten minutes). grafana.</aside>
     </section>
 
     <section>
@@ -61,7 +61,7 @@
       <p>every route has one. past it: 429, and <code>Retry-After</code> says how many seconds.</p>
       <p>a limit counts your account. no login: your address.</p>
       <p>20 new names an hour, per account or address. so a script cannot make endless names.</p>
-      <p>a janny gets 120 cleanups per 10 minutes. and 30 a minute on top.</p>
+      <p>a group's owners and a site admin get 120 cleanups per 10 minutes.</p>
       <p><code>RATE_LIMITS=off</code> in <code>.env</code> turns them off. for load tests and seeding.</p>
     </section>
 
@@ -86,7 +86,7 @@
     <section>
       <h2>cloudflare</h2>
       <p>the live site, <code>nodentity.xyz</code>, sits behind cloudflare. its cache rules are set by hand. no code touches them.</p>
-      <p>every answer says how long it may be kept. the default: <code>private, no-store</code>. a thumbnail: 5 s, shared.</p>
+      <p>every answer says how long it may be kept. the default: <code>private, no-store</code>.</p>
       <p>with <code>CF_PURGE_TOKEN</code> and <code>CF_ZONE_ID</code> set, two things clear the copies:</p>
       <ul>
         <li>a deploy of the pages. the page shell is cleared.</li>

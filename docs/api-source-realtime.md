@@ -8,27 +8,25 @@ the header comment of each file below and the doc comment of each top-level item
 own, `api events` on :4100, the `events` container: the chat is a different socket in a
 different container, and the two share only the plumbing in socket.rs. See docs/status.md.
 
-A socket says hello as a name (the cookie's login, else the nick lowercased when nobody
-owns that name, else nobody) and from then on the name is *here*: a member of the sorted
+A socket says hello as a name (the cookie's login, else nobody) and from then on the name
+is *here*: a member of the sorted
 set `seen:<name>` scored by the time this socket last refreshed it, which it does on its own
 20s ping. The first socket in and the last one out of a name are atomic EVALs that also put
 a `seen` fact on the `events` stream. A socket may `watch` names: it is told their word
-(`presence`) when it changes, and `live` / `ended` as they happen. Every socket watches its
+(`presence`) when it changes. Every socket watches its
 own name without asking: `me` carries the word and the choice.
 
-Facts come from one redis stream, `events`, written by the api (`live`, `ended`, `viewers`,
-`status`, `renamed`, and `dm` / `dm_react` / `dm_read` for the direct messages of docs/dms.md and
+Facts come from one redis stream, `events`, written by the api
+(`status`, `renamed`, and `dm` / `dm_react` / `dm_read` for the direct messages of docs/dms.md and
 `notify` / `notify_read` / `notify_removed` / `chat_read` for the inbox of docs/notifications.md, which go to
 the sockets that *are* a name rather than to its watchers; the chat process writes `notify`
 too, for a line in a channel) and by this module (`seen`).
 One task per process tails it and routes
 each entry to the sockets that care; the word is derived here, on delivery, from the inputs
-(the `live:` key, the set, the column), never carried in a fact, so two writers cannot race
+(the set, the column), never carried in a fact, so two writers cannot race
 a stale word past a fresh one. The pages never write through this socket: the choice is an
-http PUT. A socket may also `watch` `*`: every name's `live`, `ended` and `viewers`, the
-home page's feed behind its one `GET /api/streams` (home.rs). And it may `watch`
-`group:<name>`: every change to that group (`group` facts from groups.rs, forwarded whole),
-plus `live` and `ended` for its members, so a room on screen follows without asking again.
+http PUT. A socket may also `watch` `group:<name>`: every change to that group (`group`
+facts from groups.rs, forwarded whole), so a room on screen follows without asking again.
 
 A `renamed` fact (docs/ids.md) re-keys the sockets of the old name to the new one: they
 leave `seen:<old>` at once and enter `seen:<new>`, and they, and the old name's watchers,
@@ -36,13 +34,10 @@ get a `renamed` frame. A socket's name lives in the registry, not in its task, s
 ping that keeps it here reads the current one.
 
 `const REPLAY_MS`: How far back the tail starts after a (re)start: the gap of a deploy, replayed. Deliveries
-are idempotent (the word is recomputed from the truth; `live` and `ended` make the page ask
-`watch` again), so a replayed entry costs nothing.
+are idempotent (the word is recomputed from the truth), so a replayed entry costs nothing.
 
 `const RECHECK_EVERY`: Every watched name's word again, pushed on change: notices a gateway that died without its
 drain (its members go stale and nobody published `seen 0`) and heals an entry a watcher missed.
-
-`const EVERYONE`: The `watch` that means every name: the home page's. Not a name (names are letters, digits, `_ -`).
 
 `const MAX_SOCKETS_PER_IP`: Events sockets one address may hold open at once in this process. The page keeps one per
 browser (a shared worker carries every tab), so this is a household's worth of browsers.
@@ -75,8 +70,6 @@ buffered further: it is closed with 1013 `behind` and the page reconnects and as
 `pub`: Every open socket of this process, and two indexes over them: which sockets are a name,
 which sockets watch it. Behind one lock; nothing in here waits on the network.
 
-`struct Refused`: A hello that can never do. Said once, and the socket is closed, as in the chat.
-
 `pub`: `api events`: the gateway on a listener of its own. `GET /health` for the container's
 check, `/events` for the browsers, `/online` for the tests inside the network. On SIGTERM
 every socket gets a close frame and up to DRAIN_LIMIT to leave, like the chat's rooms.
@@ -84,18 +77,12 @@ every socket gets a close frame and up to DRAIN_LIMIT to leave, like the chat's 
 `async fn ws`: The login cookie came with the handshake; `handle` reads it. Not the `Me` extractor: a
 database error would be a 500 before the upgrade, and a nameless socket may still watch.
 
-`async fn online`: `{ "<name>": <open sockets in this process> }`, like video's `GET /live`. Inside the compose
+`async fn online`: `{ "<name>": <open sockets in this process> }`. Inside the compose
 network only (no caddy route); the tests read it locally, the truth for everyone else is
 `presence` on `GET /api/users/:name`.
 
-`fn guest_name`: A guest's nick to the name it would be, the chat's way: cut to 24, letters digits `_` `-`,
-then lowercased, so the two sockets of one browser land on the same name. No nick, or a
-blank one, is nobody. Pure: `identify` adds the one check that needs the database.
-
-`async fn identify`: Who the socket is: the cookie's login; else the nick cleaned the chat's way and lowercased,
-when it is a name nobody owns; else nobody (a hello with neither, or a database that did not
-answer: admitted, it may still watch, it marks nothing). A claimed or reserved nick is
-refused outright, in the chat's words: wearing somebody's name would be a lie.
+`async fn identify`: Who the socket is: the cookie's login; else nobody (no login, or a database that did not
+answer: admitted, it may still watch, it marks nothing).
 
 `async fn tail`: One tail of `events` per process, on its own connection. Starts REPLAY_MS back, continues
 from the last id across redis blips, and when redis is back tells every socket to re-mark.
@@ -104,8 +91,8 @@ from the last id across redis blips, and when redis is back tells every socket t
 
 ## `api/src/follows.rs`
 
-Follows: a login follows a name, and the panel in the corner says which of them are
-streaming, and how the rest are. See docs/follows.md.
+Follows: a login follows a name, and the panel in the corner says how each of them is.
+See docs/follows.md.
 
 One table of edges, `follows (follower_id, followed_id)`, both row ids (docs/ids.md): a
 renamed name keeps its followers, and the routes still speak names like everything else.
@@ -134,11 +121,8 @@ every row with an a in it was never an answer anyone wanted.
 heard for half a minute, so a person makes a few dozen; a script walking the names is not
 the box.
 
-`const PEOPLE_SCAN`: `/people`: this many rows looked at (accounts first, newest change first), this many shown
-after the live ones are taken out and the rest sorted online first.
-
-`const RECENT_SCAN`: Home's recently offline: this many of the names whose last stream ended most recently looked
-at, this many shown after the ones live again are taken out.
+`const PEOPLE_SCAN`: `/people`: this many rows looked at (accounts first, newest change first), `PEOPLE_LIMIT`
+shown after they are sorted online first.
 
 `pub`: Do `a` and `b` follow each other: friends, in the sidebar's word. What a direct message
 (dms.rs) asks before a line is kept. One probe of each index.
@@ -148,10 +132,9 @@ at, this many shown after the ones live again are taken out.
 `pub`: How many follow `name`, does `me` (a login's row id, or nobody) follow it, and does it
 follow `me`: what every profile read carries. One round trip.
 
-`pub`: `live` and the presence word of every name in one go. Each name comes with the choice its
+`pub`: The presence word of every name in one go. Each name comes with the choice its
 row holds, read by the caller's own query (the list already joins `users`; nothing reads
-it twice). Then the live set (`live_set`: video's once, else the keys, kept a second across
-the lists) and one pipelined `ZCOUNT` per name, the two asked at the same time. The rule is
+it twice). Then one pipelined `ZCOUNT` per name. The rule is
 presence.rs's; this is the same answer `GET /api/users/:name` gives, n times for the
 price of one round trip. The list of direct message threads (dms.rs) draws its faces with
 the same call.
@@ -159,7 +142,7 @@ the same call.
 `pub`: A row's status column as the choice it names: `online` for a row older than the column (its
 default), `status_of`'s rule. With the name, what `words` wants.
 
-`fn rank`: Streaming first, then online, do not disturb, offline; inside a word, as the rows came.
+`fn rank`: Online first, then do not disturb, offline; inside a word, as the rows came.
 
 `type FollowedRow`: name, verified, avatar, bio, followed_at, mutual (that name follows this login back: a friend), status, oauth_verified
 
@@ -173,7 +156,7 @@ name it has now when the edge is new; None when it was there already.
 
 `async fn unfollow`: `POST /api/users/:name/unfollow`: 204, also when not following.
 
-`async fn following`: `GET /api/following`: the login's, streaming first, then by how they are, then newest follow first.
+`async fn following`: `GET /api/following`: the login's, by how they are, then newest follow first.
 `mutual` is the other edge: they follow this login too. Nothing stores "friends"; the join is the list.
 
 `fn clean_query`: The letters a search may hold: the name rule's, lowercased. Anything else is dropped, so
@@ -190,19 +173,9 @@ so it is escaped; the trigram index reads both shapes (0001-baseline.sql). The q
 exact name first, then the ones that start with them, accounts before free names, 20 at
 most. `following` is for the login. 429 past `SEARCH_PER_MINUTE` from one ip.
 
-`async fn people`: `GET /api/people`: everyone with a row who is not live right now, as the `/people` page
-(the live ones are its cards). Online first, then do not disturb, then offline; inside a
-word, accounts before free names, the newest change first. The fake streams are people
-too, when they are not live. 100 at most. `following` is for the login.
-
-`type RecentRow`: name, verified, avatar, bio, following, status, ended_at, oauth_verified
-
-`async fn recent`: `GET /api/recent`: the names whose last stream ended most recently, as home's recently
-offline (under the live cards, before the people), newest end first, 12 at most. A row's
-streams are its account's (`user_id`, so a rename keeps them under the name it has now) or,
-for a free name, the name's; a stranger's stream under a name an account took later is
-nobody's, `list_sessions`'s rule. One live again is not offline and is left out. `ended_at`
-is when the last stream ended; `following` is for the login.
+`async fn people`: `GET /api/people`: everyone with a row, as the `/people` page. Online first, then do
+not disturb, then offline; inside a word, accounts before free names, the newest change
+first. 100 at most. `following` is for the login.
 
 ## `api/src/history.rs`
 
@@ -217,17 +190,17 @@ Reads take one side or the other. Anything still inside the redis window comes f
 redis. A request older than the oldest id redis still has comes from postgres, strictly
 older than the id the client sent, so a line kept in both is not returned twice.
 
-`GET /chat/<name>/before?id=`  older lines, oldest first. redis, then postgres.
-`GET /chat/<name>/search?q=`   matching lines in this room, newest first. off: history is not kept.
+`GET /chat/<server>/<channel>/before?id=`  older lines, oldest first. redis, then postgres.
+`GET /chat/<server>/<channel>/search?q=`   matching lines, newest first. off: history is not kept.
                                 the box takes filters among the words (`parse_search`): `from:<name>`,
-                                `has:image`, `has:link`, `has:video`, `before:<day>`, `after:<day>`.
-`GET /chat/<name>/around/<id>` a window around one line. redis when the id is still in
+                                `has:image`, `has:link`, `has:video`, `before:<day>`, `after:<day>`,
+                                `channel:<name>`.
+`GET /chat/<server>/<channel>/around/<id>` a window around one line. redis when the id is still in
 the stream, otherwise postgres. the panel scrolls to that id.
 
-A server channel is the same three reads with the room `server/channel`:
-`/chat/<server>/<channel>/before`, `search`, `around/<id>`. Its search is
-the server's: every text channel the caller sees at once (groups.rs `visible_text_channels`),
-each hit saying which channel it is in, unless `channel:<name>` among the words names one.
+The room is `server/channel`. The search is the server's: every text channel the caller sees
+at once (groups.rs `visible_text_channels`), each hit saying which channel it is in, unless
+`channel:<name>` among the words names one.
 
 `const PAGE`: How many older lines one scroll asks for. The panel treats a short page as the end.
 
@@ -254,9 +227,8 @@ tiktok, a file), and kick's clips and `.m3u8`, which it draws none for.
 `const LINE_COLUMNS`: A line's columns, with its speaker's picture as it is now (`LineRow`), and its room last (a
 server's search spans channels, and says which one a hit is in). The row keeps no picture:
 a read joins `users` for it, by account for a verified line (so a rename keeps it for
-the hold's length; after it, the letter: the name the page fetches by leads elsewhere) and
-by name for the streamer's. A nick's line joins nothing: it is nobody's picture, whoever
-holds that name later. A line out of redis gets the same from `chat::with_faces`, so the
+the hold's length; after it, the letter: the name the page fetches by leads elsewhere). A
+line that is not verified joins nothing. A line out of redis gets the same from `chat::with_faces`, so the
 two sides of the window agree.
 
 `async fn viewer`: Who is reading: the login the cookie names (or nobody), and whether they are a site admin,
@@ -269,9 +241,6 @@ clean server name comes back with the room.
 
 `async fn room_of_channel`: The room key of a server's channel for the login the cookie names (`seen_room`).
 With the viewer's account, for the lines' reactions (`reactions::Reaction::me`).
-
-`async fn reader`: Who reads a stream's room, for the lines' reactions (`reactions::Reaction::me`) alone: anyone
-may read one, so a cookie that does not read is a nick, not a refusal.
 
 `async fn search_channel`: A server's search, from the channel on screen: every channel this viewer sees, or the one
 `channel:<name>` names (`no such channel` for one they do not see, like one that is not
@@ -288,15 +257,12 @@ words (`parse_search`), and asking for something. 400 `too long`, `say what to l
 or a filter's own words when its value will not read. A room's box and a direct message
 thread's (dms.rs) are read the same way.
 
-`async fn search_room`: A stream's room: one room, and `channel:` has nothing to name.
-
 `async fn search_rooms`: The lines of `rooms` that match, newest first, 50 at most. `server`: the rooms are its
-channels, and each hit says which (`Hit::channel`); a stream's room says none.
+channels, and each hit says which (`Hit::channel`).
 
-`struct Hit`: A search hit: the line, and for a server's search the channel it is in, so the page can
-open it there. A stream's hits say no channel.
+`struct Hit`: A search hit: the line, and the channel it is in, so the page can open it there.
 
-`fn hit_of`: The row as a hit: its room's channel when the search is a server's (the room is `server/channel`).
+`fn hit_of`: The row as a hit, with its room's channel (the room is `server/channel`).
 
 `pub`: What the one box asked for: the words looked for, and the filters taken out from among them.
 
@@ -347,54 +313,12 @@ what the line answers (`chat::Reply` as json, null for nothing), and its video (
 `pub`: A redis stream id, `milliseconds-sequence`. Anything else is a 400, so a junk
 id cannot become (0, 0) and read the whole table.
 
-## `api/src/home.rs`
-
-`api home`: the home page's list. One process that holds, in memory, every stream that is
-live and how many are watching it, fed by the facts on the `events` stream (`live`,
-`viewers`, `ended`), and answers `GET /api/streams` from that table: a snapshot, in the
-order the streams came (first on, first shown). The pages take the snapshot once and then
-the same facts over the events socket (`watch *`), so nothing polls. The ranking of the
-home page, when there is one, lives here: this is the one place that sees every stream
-and every count at once, and the pages already take their order from it. See docs/status.md.
-
-The table is honest without trusting every fact to arrive: it is built from video's own
-word at boot (`GET /viewers`, with postgres for `since` and the ✓) and reconciled against
-it every HEAL_EVERY, so a fact missed, a video restart, or a stream the sweeper has not
-ended yet is put right within that. What the streamer edits (bio, picture, the pictures
-on the card) is not held here: joined from postgres per answer, so an edit mid-stream is
-on the next load. This process reads redis and the database and asks video; it writes
-nothing anywhere, and keeps no state a restart cannot rebuild in one `GET /viewers`.
-
-`const REPLAY_MS`: How far back the tail starts after a (re)start: the facts of the gap, replayed onto a table
-that was just rebuilt from video, so a stream that started as the process did is not missed.
-Every fact applies the same way twice.
-
-`const HEAL_EVERY`: Video's word against the table, this often. The facts are the fast lane; this is what makes them true.
-
-`struct Live`: One live stream as the facts describe it. The card's editable parts are not here.
-
-`pub`: `api home`: the table from video's word, the tail, the heal, and the listener.
-
-`async fn list`: The snapshot: every live stream, first on first, with what the streamer put on the card.
-`viewers` is null until video has said (a stream seconds old), as the pages expect.
-Cloudflare and the browser may keep it 5s (docs/cloudflare-cache-rules.md): the facts on the
-events socket carry everything after.
-
-`async fn cards_of`: The editable half of a card, per name: bio and the picture's version. A name with no row has neither.
-
-`async fn open_sessions`: The open session of each name, newest where there are two: its id, start and ✓.
-
-`async fn tail`: One tail of `events`, on its own connection. Starts REPLAY_MS back and continues from the
-last id across redis blips, the gateway's shape (events.rs).
-
 ## `api/src/notify.rs`
 
 Notifications: a login's inbox of the last 30 things that happened to them. See
 docs/notifications.md.
 
-Four kinds. `live`: someone they follow went live (one row per session: video retries
-`attached`, and a heartbeat that takes a lapsed key back is the same stream). `follow`:
-someone followed them (one row per follower among the rows kept: a follow, unfollow,
+The kinds, among them: `follow`: someone followed them (one row per follower among the rows kept: a follow, unfollow,
 follow loop is one line). `dm`: a friend wrote (the newest line from them is the one
 unread row; reading the thread reads it). `chat`: someone wrote in a channel of a group
 they are in (the newest line in the channel is the one unread row for it; opening the
@@ -404,7 +328,7 @@ turned off; a kind not in it is on.
 
 One table of rows, `notifications (user_id, kind, actor_id, ...)`, both ids (docs/ids.md),
 so a rename keeps the inbox and the actor shows under the name they have now. The api is
-the writer of three kinds and the chat process (chat.rs, the same binary) of `chat`: a
+the writer of the other kinds and the chat process (chat.rs, the same binary) of `chat`: a
 row, then a `notify` fact on the `events` stream naming every login it reached and their
 row ids, and the gateway (events.rs) pushes the same row to each one's own sockets, the way
 a direct message reaches every device of its reader. Reading is http. Every write clips
@@ -417,7 +341,7 @@ the login's rows to the last KEEP: an inbox is a short memory, not a log.
 `pub`: What can happen to a login: the `kind` column, the settings' keys, the frame's `kind`.
 
 `pub`: Which kinds a login keeps, as the row's `notify` document reads: every kind on unless the
-document says `false` for it. The settings tab's four switches, and the json of the api.
+document says `false` for it. The settings tab's switches, and the json of the api.
 
 `struct Actor`: Who did it, as the row is drawn: the name now, the ✓, the picture.
 
@@ -427,12 +351,6 @@ document says `false` for it. The settings tab's four switches, and the json of 
 
 `async fn tell`: The fact, once per write: the gateway pushes a frame per login named in `to`. The redis
 handle, not the api's state: the chat process writes a kind of its own (`channel_line`).
-
-`type LiveRow`: id, login name, user id, at (ms)
-
-`pub`: Someone went live (`attached`, main.rs): a row for every login that follows the name and
-keeps `live`, unless this session already made theirs. Then the one fact for all of them.
-Never fails the call it rides on: a miss is logged, the stream is live all the same.
 
 `pub`: `follower` followed the login `followed` (follows.rs, once the edge is new): one row, if they
 are a login who keeps `follow` and have none from this follower among the rows kept.
@@ -462,7 +380,7 @@ process has no `AppState`, so this takes the handles.
 what was said there is not news any more. True when a row was still unread; the `chat_read`
 fact the caller publishes then tells the reader's other devices.
 
-`type ItemRow`: id, kind, actor name, actor verified, actor avatar, at (ms), read, text, session, actor id, channel
+`type ItemRow`: id, kind, actor name, actor verified, actor avatar, at (ms), read, text, actor id, channel, sealed
 
 `async fn list`: `GET /api/notifications`: `{ settings, items }`. The login's rows, newest first, the last
 KEEP, each with who did it as they are now (`name`, and `actor`, the id), whether it has
@@ -481,14 +399,13 @@ not theirs or is gone already (the same answer: whose a row is never leaks). 401
 
 `struct SettingsBody`: The body of a settings save: a kind left out stays on.
 
-`async fn settings`: `PUT /api/notifications/settings` with `{ live, follow, dm, chat }`: which kinds the login
+`async fn settings`: `PUT /api/notifications/settings` with `{ follow, dm, chat, mention }`: which kinds the login
 keeps from now on, replaced whole. 200 with the settings as kept. What is already in the
 inbox stays. 401 for nobody.
 
 ## `api/src/pins.rs`
 
-A group channel's pinned lines (docs/groups.md "pins"). Group channels only: a stream's chat
-and a dm have none. A pin is (channel, line, who pinned it, when), at most `MAX_PINS` a
+A group channel's pinned lines (docs/groups.md "pins"). Group channels only: a dm has none. A pin is (channel, line, who pinned it, when), at most `MAX_PINS` a
 channel, and keeps the line as it was said (`channel_pins.line`), so a pin outlives the
 room's stream trimming the line. The channels power pins and unpins (an owner and a site
 admin always may: `group_mod::allows`); whoever sees the channel reads its pins. Each change is
@@ -525,17 +442,17 @@ fact (`channel`, `id`) when one went.
 
 ## `api/src/presence.rs`
 
-Presence: the word next to a name (`offline`, `online`, `dnd`, `streaming`), the choice
+Presence: the word next to a name (`offline`, `online`, `dnd`), the choice
 behind it (`users.status`: `online`, `dnd`, `invisible`), and the redis stream every
 fact about a name goes through (`events`). See docs/status.md.
 
-The word is derived, never stored: live (video's answer, else the `live:` key) wins; else
-a socket for the name is open on the gateway (`seen:<name>`, a sorted set of socket ids
-scored by the time they were last refreshed) and the choice says which word; else offline.
+The word is derived, never stored: a socket for the name is open on the gateway
+(`seen:<name>`, a sorted set of socket ids scored by the time they were last refreshed)
+and the choice says which word; else offline.
 The gateway (events.rs) derives it the same way when it pushes; this file is the one place
 the rule lives, so the two cannot drift.
 
-`pub`: The stream every fact goes through: `live`, `ended`, `status` from the api, `seen` from the
+`pub`: The stream every fact goes through: `status`, `renamed` and the rest from the api, `seen` from the
 gateway. One structure that is both the history and the live tail, with ids, so a gateway
 that restarts resumes from where it was (docs/chat.md makes the same argument for the rooms).
 
@@ -550,9 +467,9 @@ every 30s, so a member nobody refreshes (a gateway that died without its drain) 
 
 `pub`: The one you pick. A column and a json field; it reaches nobody else: watchers only ever get the derived word.
 
-`pub`: Unix milliseconds: the scores in `seen:<name>` and the `since` of a `live` entry.
+`pub`: Unix milliseconds: the scores in `seen:<name>`.
 
-`pub`: The rule, in one place: live wins; a socket open and the choice decides; nothing, offline.
+`pub`: The rule, in one place: a socket open and the choice decides; nothing, offline.
 
 `pub`: Is a socket for the name open on some gateway: a member of `seen:<name>` scored within the
 window. `ZCOUNT` with the floor, not `ZCARD`: a stale member is not here even before the
@@ -560,23 +477,12 @@ gateway's next lazy trim removes it.
 
 `pub`: The choice. `online` for a name with no row, and for a row older than the column (its default).
 
-`pub`: The word, `live` already known by the caller (video's answer, else the key: `is_live`).
+`pub`: The word, with the caller's redis and database (`presence_with`).
 
-`pub`: The word, asking video first like `watch` does.
+`pub`: The word, from the api's state (`presence`).
 
 `pub`: One fact onto the stream. It never fails the request it rides on: a stream that cannot be
 written is logged, and the gateway's 30s recheck heals what a watcher missed.
-
-`pub`: A stream started: video has the publisher (`attached`), or a heartbeat took a lapsed key
-back. `card` is what a home card draws without asking anything (`verified`, `avatar`, `bio`,
-`thumbs`), carried in the fact so a thousand home pages do not each ask the api when
-someone goes live. The gateway forwards it as it is; the home service reads the ✓ off it.
-
-`pub`: How many different addresses are receiving a stream, as video counts them,
-whenever it moves: video says so at most once a second per stream. To the name's watchers
-and to every home page, through the gateway, and into the home service's table.
-
-`pub`: A stream ended. `by`: `stop` (the page, or video on the publisher's behalf), `sweep` (a tab that vanished).
 
 `pub`: The choice changed.
 
@@ -600,8 +506,8 @@ is the other side, the gateway's key; it goes to the sockets of both names, as t
 
 `pub`: A notification (docs/notifications.md), its rows written: `name` is who did it (the
 actor, with the ✓ and the picture the row is drawn with), `actor` that account's id,
-`to` a json object of login name → that login's row id. One fact for a go-live with a
-hundred followers, or a line in a channel with a hundred members; the gateway pushes one
+`to` a json object of login name → that login's row id. One fact for a line in a channel
+with a hundred members; the gateway pushes one
 frame per name in `to`, to that name's own sockets. The words of a direct message or a
 channel line ride in it like a `dm`'s do; `channel` is a `chat` row's `<server>/<channel>`.
 
@@ -617,8 +523,8 @@ rows for it are read, and its other devices drop their count, the way a `dm_read
 the gateway forwards it without knowing its shape. To the sockets watching `group:<name>`:
 a room on screen follows every change without asking the api again.
 
-`async fn put_presence`: `PUT /api/users/:name/presence` with `{ status }`: the choice, through the bio's gate (a
-free name is anyone's, a claimed name its login's). The api
+`async fn put_presence`: `PUT /api/users/:name/presence` with `{ status }`: the choice, for the name's own
+login (`may_act_as`). The api
 is the one writer of the column; the gateway reads it and tells every socket of the name.
 
 ## `api/src/reactions.rs`
@@ -626,7 +532,7 @@ is the one writer of the column; the gateway reads it and tells every socket of 
 Reactions: an emoji from a short list on a line, discord's (docs/chat.md "reactions", docs/dms.md),
 or a group's custom emote (emotes.rs) by its id, for a reactor in that group.
 
-The same everywhere a line is drawn: a stream's chat and a group's channel (chat.rs, a `react`
+The same everywhere a line is drawn: a group's channel (chat.rs, a `react`
 frame on the room's socket) and a direct message thread (dms.rs, `PUT /api/dm/:name/react`).
 One row is one login's one emoji on one line (`chat_reactions`, `dm_reactions`): the key is
 the "once per emoji per person" rule, so a second `on` is no change. A line holds
@@ -691,4 +597,4 @@ lock, keyed `dm <id>`, which no room's `<room> <id>` is (a room's name has no sp
 `pub`: The reactions on room lines, each line with its room (a server's search spans channels): one
 query for the batch. Like the faces (chat.rs `with_faces`), a database that does not answer,
 or not in 2 s, leaves the lines without: they still go out, a little behind. `viewer` is who
-the lines go to (`Reaction::me`); none for a nick.
+the lines go to (`Reaction::me`); none for nobody.

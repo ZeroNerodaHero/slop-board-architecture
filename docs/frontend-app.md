@@ -53,8 +53,7 @@ It opens and shuts the sheet (`PinSheet`); lit while that is down.
 
 `export function PinSheet`: A group channel's pins on a phone (docs/groups.md "pins"): a sheet from the top, straight
 under the title row, 60% of the window tall, the row over it whole and still pressed. The
-pinned lines, newest pin first, drawn as the chat draws them (`RoomLines`: the shape this
-browser picked, the faces, the badges, the pictures), with a jump to the line in the channel
+pinned lines, newest pin first, each with its face, name, badges, time, words and pictures, with a jump to the line in the channel
 on each and, for the channels power, an unpin: 44px each, in a column of their own at the
 line's right, so they never sit on its words. The first line clears the sheet's top edge. It
 scrolls in itself; the grabber at its foot. A swipe up shuts it, on the grabber, or on the
@@ -102,33 +101,6 @@ of its own. A click on a tile puts it big with the rest in a strip under it, a c
 again puts it back. Under them the call's bar: mic, deafen, camera, screen, the voice tab,
 leave. The call is voice-atoms.ts's and voice-video.ts's; this only draws it.
 
-## `frontend/src/app/home/hover.ts`
-
-When a card plays its camera: after the pointer has rested on it, until a little after the
-pointer has left. The timers and the hover setter come in as arguments, so there is no React
-or DOM in here and the same code runs under plain node.
-
-`export const HOVER_DWELL_MS`: A pause, not a pass across the grid. Under this, hovering a card sends nothing.
-
-`export const HOVER_GRACE_MS`: Crossing from the picture to the name must not hang the preview up.
-
-`export interface HoverTimers`: `window`, or a fake clock.
-
-`export type SetHover`: A `useState` setter: the next value, or a function of the current one.
-
-## `frontend/src/app/home/stills.ts`
-
-The one picture a home card shows for the whole visit: one of the streamer's own when they
-put some, else one camera frame, asked for again a few times while that frame is not written
-yet. The url builders come in as arguments, so there is no api client or React in here and
-the same code runs under plain node.
-
-`export const STILL_TRIES`: How many times to ask again for a camera frame that is not written yet (~6s after go-live).
-
-`export interface StillUrls`: `api.streamThumbUrl` and `api.thumbUrl`.
-
-`export function stillPictures`: One per page load, so a refresh can land on a different picture and a sitting page never does.
-
 ## `frontend/src/build.d.ts`
 
 The commit the pages were built from. Filled in by vite `define` (see vite.config.mts); "dev" on the dev server.
@@ -137,17 +109,14 @@ The commit the pages were built from. Filled in by vite `define` (see vite.confi
 
 `export function compactCount`: A count short enough for a phone's title row: `34`, `1.2k`, `3m`.
 
-`export function streamNumbers`: A stream's numbers under its name on a phone: `1.2k followers · 34 watching`, either part left out while it is not known.
-
 ## `frontend/src/utils/since.ts`
 
-`export function since`: How long a stream has been live, in words: "just started", "live for 12 min", "live for 3 hr",
+`export function since`: How long since something started, in words: "just started", "live for 12 min", "live for 3 hr",
 "live for 2 days". Whole units, rounded down: "1 hr" means at least an hour, not 31 minutes.
 `now` is the caller's clock in ms (a render must not read one). Skew clamps to zero.
 
 `export function ago`: How long ago something was, in words: "just now", "12 min ago", "3 hr ago", "2 days ago".
-The units and the rounding of `since`, and the same `now`. The recently offline cards on
-home say when the last stream ended with it.
+The units and the rounding of `since`, and the same `now`.
 
 `export function monthOf`: The month something happened, in the viewer's time zone: "october 2026". No clock: a month
 does not age the way `ago` does.
@@ -156,20 +125,18 @@ does not age the way `ago` does.
 
 `export function roveTabs`: The keys of a `role="tablist"` whose tabs are buttons that open on a click: arrows move the
 focus along the tabs and open the one landed on, Home and End go to the ends. The tablist's
-`onKeyDown`. The watch page's tabs and the profile popup's; the user modal's do the same
+`onKeyDown`. The profile popup's tabs; the user modal's do the same
 from its own list of tabs.
 
 ## `frontend/src/app/explore/ServerRoom.tsx`
 
 `export function ServerPage`: A group as a server: `/groups/<server>` and `/groups/<server>/<channel>`, one page, keyed
 on the server by the router so a change of channel is a change of what is shown and nothing
-more. The room (the group, its channels, who is live, the roster and the bans this login may
+more. The room (the group, its channels, the roster and the bans this login may
 see) is asked once when the page arrives, with the last lines of every channel, and then the
 events socket keeps it: every change arrives as a `group` frame and lands in place
 (room-atoms). The chat is one socket for the whole server; the channel list swaps what the
-panel shows. The banner and the picture sit over the channel list and a chat that reads as
-a room, not as the stream's panel. Whoever is live is a tile under the channels, on the
-left (`LiveFace`, at most FACES playing); with every camera off the column is the channels alone.
+panel shows. The banner and the picture sit over the channel list and the chat.
 
 The page is two views, and snaps between them: the room, the height of the window under the
 title row (ROOM_HEIGHT), which is where the page lands when it opens, and the top, the banner,

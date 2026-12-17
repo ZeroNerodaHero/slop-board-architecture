@@ -20,13 +20,12 @@ flowchart LR
 ```mermaid
 flowchart LR
   anon[no account] --> box[the name box in the bottom left panel. lives in your browser]
-  box --> chat[your chat nick]
-  box --> live[your go-live default]
+  box --> read[you read. talking needs a login]
   acct[account] --> yours[the name is yours. nobody else can use it]
 ```
 
-- **without an account** you are the name in the bottom left panel. it is in localstorage. any name nobody owns is free: go live as it, chat as it, save its status, its page and its pictures.
-- **with an account** the name is claimed. only your login can go live as it, change its status or its page, or talk as it in chat. an anonymous nick equal to a claimed name is refused. a `✓` next to a name on home and on watch means a login is behind it; in chat the name's colour says it instead (a login blue, an anonymous nick red, the streamer green).
+- **without an account** you are the name in the bottom left panel. it is in localstorage. you read everything; a chat socket without a login is a reader, and a line or a reaction gets `log in to talk`.
+- **with an account** the name is claimed. only your login can change its status or its page, or talk as it in chat (`may_act_as`). a `✓` next to a name means a login is behind it.
 - a name someone used without an account (a `users` row with no hash) is claimed by the first signup. the status, the page and the pictures stay.
 
 ## why not hash in the browser
@@ -38,7 +37,7 @@ it feels safer. it is not.
 - browsers are slow at argon2, so you would pick weak settings. the server picks strong ones.
 - it only protects against the api logging its own request bodies. so: the api never logs bodies.
 
-if the server must truly never see the password, that is a pake (opaque). a bank thing, not a test stream thing.
+if the server must truly never see the password, that is a pake (opaque). a bank thing, not a forum thing.
 
 ## what a breach gets
 
@@ -66,7 +65,7 @@ flowchart TB
 - **argon2id**, rust `argon2` crate. 19 mib, 2 passes, 1 lane (owasp's numbers). the stored string carries salt and settings, so settings can change later. ~50 ms each, in `spawn_blocking`, at most 4 at a time (a semaphore): a burst of logins waits its turn instead of taking 19 mib each at once.
 - **salt**: 16 random bytes from the os, made at signup and at every password change, stored inside the hash string. not a secret; it makes every hash unique so one cracking run cannot cover two people.
 - **login token**: 32 random bytes, hex, in a cookie. the database stores its sha256. no secret key anywhere, nothing to rotate, nothing to leak.
-- **cookie**: `login=<token>; Path=/; Max-Age=2592000; HttpOnly; Secure; SameSite=Lax` (30 days, fixed). one origin for pages, api, chat and video, so no cors and no cookie domain. `Secure` still sets on `http://localhost`, so `npm run dev` works.
+- **cookie**: `login=<token>; Path=/; Max-Age=2592000; HttpOnly; Secure; SameSite=Lax` (30 days, fixed). one origin for pages, api and chat, so no cors and no cookie domain. `Secure` still sets on `http://localhost`, so `npm run dev` works.
 - **csrf**: `SameSite=Lax`. a form on another site cannot post with the cookie. the one route that acts without it is `logout` (it clears the cookie), so that one also reads the browser's `Sec-Fetch-Site`: `cross-site` or `same-site` is 403. no header (curl, the tests) passes.
 - **many devices**: a new login does not end the old ones; a phone and a laptop are both you. `logout-all` and a password change are what end them. a name's expired rows are swept when it logs in again; `last_seen` moves at most once an hour, so a logged-in page is reads, not a write per request.
 - **no jwt**. same origin, one database, and a row can be deleted. a jwt cannot be logged out.
@@ -74,10 +73,9 @@ flowchart TB
 ## rules
 
 - name: what it is everywhere. `a-z 0-9 _ -`, 1 to 32. already lowercase, so no two spellings of one name. behind it a uuid that never changes (`ids.md`), so a login can change its name once a month and keep its logins, groups and pictures; the old name is held for it 30 days.
-- reserved: `dummy-*` stays with the dummy box.
 - password: unicode normalised (nfkc) first, then measured, the same way at signup, login and password change, so a phone and a laptop type the same thing and what signup took can log in. 8 to 128 characters everywhere. a new one (signup, password change) also needs at least one number and one symbol (anything not a letter, a number or a space): `password: 8 to 128 characters, with at least one number and one symbol` as a 400 otherwise, and the forms say what is missing as it is typed (`frontend/src/infra/password.ts`). logging in asks only the length, so a password made before that rule still works.
 - the hash: argon2id, its settings one set of constants in `auth.rs`. a right password on a hash made on other settings (algorithm, version, memory, passes, lanes) is hashed again on today's, in the same blocking job, and stored only if the old hash is still the one there (`UPDATE ... WHERE id = $1 AND password_hash = $2`), so raising the cost moves every account over at its next login and never undoes a password change made in between.
-- same error for wrong name and wrong password: `wrong name or password`, and a verify against a fixed decoy hash when the name does not exist, so the timing matches too. that hides *which* of the two was wrong, nothing more: whether a name has an account is public (`GET /api/users/<name>` says `verified`, home and watch show the `✓`, an anonymous chat nick on a claimed name is told so). it has to be, the `✓` is the point.
+- same error for wrong name and wrong password: `wrong name or password`, and a verify against a fixed decoy hash when the name does not exist, so the timing matches too. that hides *which* of the two was wrong, nothing more: whether a name has an account is public (`GET /api/users/<name>` says `verified`, the pages show the `✓`). it has to be, the `✓` is the point.
 - rate limits in redis, counted *before* the password is checked, so a burst of parallel tries cannot all slip past a zero: 10 tries per name from one ip per 15 min (a right one clears it; wrong `old` passwords on `/api/password` count on the same key), 100 tries per ip per 15 min, 20 signups per ip per hour. the ip is caddy's `X-Forwarded-For`. per name *and* ip, not per name: a stranger's ten wrong guesses lock the stranger out of your name, not you. the cost: an attacker with many ips gets ten guesses from each; argon2 at ~50 ms and 4 at a time is the wall then.
 - the api never logs the body of `/api/login` or `/api/signup`.
 - no email, so no password reset. `./scripts/deploy.sh passwd <name>` (`docker compose exec api api passwd <name>` underneath) prints a new random one, once, and logs every login of that name out. that is the reset.
@@ -108,33 +106,27 @@ CREATE TABLE IF NOT EXISTS held_names (name text PRIMARY KEY, user_id uuid NOT N
 
 | | route | does |
 |---|---|---|
-| POST | `/api/signup` | `{name, password}` → 201 `{id, name}` + cookie. 400, 403 `reserved name`, 409 `name taken` (another account's, or held after a rename), 429 |
+| POST | `/api/signup` | `{name, password}` → 201 `{id, name}` + cookie. 400, 409 `name taken` (another account's, or held after a rename), 429 |
 | POST | `/api/login` | `{name, password}` → 200 `{id, name}` + cookie. 401 `wrong name or password`. 429 `too many tries. wait 15 minutes` |
 | POST | `/api/logout` | 204. deletes the row, clears the cookie. 403 when the browser says it came from another site |
 | POST | `/api/logout-all` | 204. deletes every row for the account. 401 without a login |
 | GET | `/api/me` | `{id, name, renamed_at}`; every field `null` for nobody |
 | POST | `/api/password` | `{old, new}` → 204. kills every other login. 401 without a login, 403 `wrong password`, 429 on the login counter |
-| POST | `/api/name` | `{name, password}` → 200 `{id, name, renamed_at}`: the account's name changes, every login of it stays. once in 30 days, not while live; the old name is held 30 days. `ids.md` has the rules and the errors |
+| POST | `/api/name` | `{name, password}` → 200 `{id, name, renamed_at}`: the account's name changes, every login of it stays. once in 30 days; the old name is held 30 days. `ids.md` has the rules and the errors |
 
 changed:
 
 | | route | now |
 |---|---|---|
-| POST | `/api/streams/:name/go-live` | 403 `that name has an account. log in as it` when claimed and the cookie is not its owner. free names: like before. the dummy password path (`?password=` or `X-Dummy-Password`) is untouched |
-| PUT | `/api/users/:name` | the same 403, and the same `reserved name` 403 as go-live for a `dummy-` name without `?password=` (the picture's PUT and DELETE too: a reserved name is never claimed, so without the gate it would be anyone's) |
-| GET | `/api/streams`, POST `.../watch` | carry `verified` |
-| ws | `/chat/:name` | the cookie names you; `hello` needs no nick then. an anonymous nick that is a claimed name gets `that name has an account. log in as it, or pick another` and the socket closes; a `dummy-` nick `that nick belongs to the fake streams. pick another`, the same way. lines carry `verified` |
-| ws | `/ws` (video) | a publish frame carries the go-live `session` and `token`; video asks the api (`heartbeat`) that they are open for that name, else `not your stream`. so skipping go-live skips nothing |
-| ws | `/events` (the gateway, `status.md`) | the cookie names the browser; `hello` needs no nick then. a guest's hello carries the nick, lowercased to a name; a claimed one gets `that name has an account. log in as it, or pick another` and the socket closes, like the chat's. only the name's own sockets are ever told its choice (`appear offline`); everyone else gets the derived word |
-| PUT | `/api/users/:name/presence` | the bio's gate: a free name is anyone's, a claimed name its login's |
-
-`stop` and `heartbeat` still take the session token: that is what an anonymous streamer has.
+| PUT | `/api/users/:name` | `may_act_as`: 401 `not logged in` without a login, 403 `that is not your name` for another's (the picture's PUT and DELETE too) |
+| ws | `/chat/:server/:channel` | the cookie names you; without one the socket is a reader and a line gets `log in to talk`. lines carry `verified` |
+| ws | `/events` (the gateway, `status.md`) | the cookie names the browser; `hello` is bare. a socket without a login is anonymous. only the name's own sockets are ever told its choice (`appear offline`); everyone else gets the derived word |
+| PUT | `/api/users/:name/presence` | `may_act_as`, the same 401 and 403 |
 
 ## pages
 
 - `/login`, `/signup`: name, password, one button, a show toggle instead of a repeat box. `?next=` says where to land. the inputs carry `autocomplete="username"`, `"current-password"`, `"new-password"`, which is what makes password managers offer to save; they do more for the breach story than any code here.
-- the panel pinned to the bottom left of every page, discord style: a picture made from the name (a coloured square with the first letter; no uploads yet), then the name box with `sign up · log in` under it, or your name + `✓` with the badge you picked under it (`#you-badge`, chat's badge chip; nothing, and the name alone, when you picked none), and at the row's far end boxed icon buttons, the settings gear and then log out (`#logout`, an icon with a `log out` tooltip), and the `go live` button on the right (not on `/live` itself). the picture, and a login's name, are links to your own page (`socials.md`).
-- go live: no name box. a login streams as its account, a guest as the nick in the panel.
+- the panel pinned to the bottom left of every page, discord style: a picture made from the name (a coloured square with the first letter; no uploads yet), then the name box with `sign up · log in` under it, or your name + `✓` with the badge you picked under it (`#you-badge`, chat's badge chip; nothing, and the name alone, when you picked none), and at the row's far end boxed icon buttons, the settings gear and then log out (`#logout`, an icon with a `log out` tooltip). the picture, and a login's name, are links to your own page (`socials.md`).
 - chat: a login has no nick box; its name is blue where an anonymous nick's is red, and its lines wear the badges of its groups (`groups.md`).
 - atoms: `meAtom` (`/api/me` once per page load; `undefined` until it answers; a failed ask is nobody for now and asked again on the next page, never remembered as "nobody"), actions `login`, `signup`, `logout`, `forgetMe` (the cookie died elsewhere: back to nobody). fetch sends the cookie on its own. nothing about the login is ever in localstorage.
 
@@ -142,10 +134,9 @@ changed:
 
 - `api/src/auth.rs`: hash, verify, token, cookie, the `Me` extractor (cookie → `Account { id, name }`), `may_act_as` (the one rule), rate limits, the seven routes (`/api/name` is the rename, `ids.md`), `api passwd`.
 - `api/src/main.rs`: schema, the two guards, `verified` on the lists, the `passwd` dispatch.
-- `api/src/chat.rs`: `Me` on the handshake, claimed nicks refused, `verified` on lines.
-- `frontend`: `AuthPage`, `UserPanel` (mounted once by the router's `Shell`), `auth-atoms.ts`, the go-live seed, the chat changes, the `✓`s.
+- `api/src/chat.rs`: `Me` on the handshake, a socket without a login a reader, `verified` on lines.
+- `frontend`: `AuthPage`, `UserPanel` (mounted once by the router's `Shell`), `auth-atoms.ts`, the chat changes, the `✓`s.
 - `test/auth.js`: twenty steps, see `spec.md`.
-- `video/src/main.rs`: `owns_stream`, the one call to the api's heartbeat that makes the socket honour the gate. the api decides; video checks that it did. (no signing: one http round trip on the same box is simpler than a second secret.)
 
 ## google, discord, twitch, kick
 
@@ -154,7 +145,7 @@ changed:
 
 - **the flow.** authorization code with PKCE (S256) and a random `state`. `GET /api/oauth/{provider}/start` stores the state and the PKCE verifier in redis (`oauth:state:<state>`, 10 minutes) and in an HttpOnly, Secure, SameSite=Lax cookie on `/api/oauth` (`oauth_state`), then 303s to the provider. the callback needs the query `state` to equal the cookie's (a callback started in another browser is refused: no login csrf), takes the redis entry with one GETDEL (used once), trades the code for a token with the verifier and the client secret, and asks the provider's user endpoint over https who it is (google: the openid userinfo endpoint, so no id token is verified by hand).
 - **who it is** is the provider's stable user id (google `sub`, discord `id`), in `oauth_identities (user_id, provider, provider_user_id, email, created_at)`, unique on `(provider, provider_user_id)` and on `(user_id, provider)` (one of each per account). never the email and never the display name: **an email that matches another account is never a reason to link.** the provider's email (only a verified one) is kept on the identity for later (resets, otp) and never shown to anyone, not even on `/api/oauth/identities`.
-- **known identity:** logged in. **`?link=1` and still logged in as the account that started it:** linked to it (somebody else's provider account: refused). **unknown:** a pending signup in redis (`oauth:signup:<token>`, 15 minutes, its own HttpOnly cookie `oauth_signup`), the pages ask for a name (`/oauth?pick=<provider>`: a full-screen step with the generated face and `/watch/<name>` live, `GET /api/names/{name}` saying free or taken as you type, then a done screen with look around and go live), and `POST /api/oauth/signup {name}` makes the account under exactly the signup rules (name rule, `dummy-` reserved, held names refused, a claimed name is `name taken`, a free row is claimed with its followers, 20 signups per ip per hour), with the identity linked in the same transaction.
+- **known identity:** logged in. **`?link=1` and still logged in as the account that started it:** linked to it (somebody else's provider account: refused). **unknown:** a pending signup in redis (`oauth:signup:<token>`, 15 minutes, its own HttpOnly cookie `oauth_signup`), the pages ask for a name (`/oauth?pick=<provider>`: a full-screen step with the generated face and `/profile/<name>` live, `GET /api/names/{name}` saying free or taken as you type, then a done screen with look around), and `POST /api/oauth/signup {name}` makes the account under exactly the signup rules (name rule, held names refused, a claimed name is `name taken`, a free row is claimed with its followers, 20 signups per ip per hour), with the identity linked in the same transaction.
 - **no password.** such an account's `password_hash` is `!no-password` (`auth::NO_PASSWORD`): not null, so every "has an account" check (`password_hash IS NOT NULL`: the ✓, claimed names, dms, admins) counts it; not a hash, so no typed password ever verifies against it. `/api/me` says `has_password: false`. it sets a first password from the security tab with its login alone (no `old`), and renames with its login alone (no `password`): the cookie is all it has.
 - **unlinking** (`POST /api/oauth/{provider}/unlink`) is refused (409) when it would leave no way in: no password and nothing else linked. checked under `SELECT ... FOR UPDATE` on the account's row, so two unlinks at once cannot both pass.
 - **config.** the api's environment (`.env` on the box, passed through `docker-compose.yml`):
@@ -181,10 +172,10 @@ changed:
 - **one list.** `PROVIDERS` in `oauth.rs` is every provider the api knows: slug, env prefix, label, the three urls, the scope, any extra query pairs, and the function that reads the user endpoint's answer. a new provider (github, twitch again, ...) is one entry there, its two env vars (and the two lines in `docker-compose.yml`), and its callback in its console; the routes, the buttons, the security tab and the verified mark go by the list. the pages have a label and an icon per slug (`frontend/src/infra/oauth.ts`, `OAuthButtons.tsx` `ProviderIcon`) and fall back to the slug and a plain icon for one they do not know. the database has no list: `oauth_identities.provider` is checked for a slug's shape only (`0001-baseline.sql`).
 - **verified.** an account with at least one provider linked is *verified*: a blue badge (`OAuthMark.tsx`, tooltip "verified: a Google or Discord login is linked to this account") beside the name, next to the `✓` (which only says the name has an account). any provider counts, a future one too. it is worked out where it is read, never stored: `oauth.rs` `linked_sql!("s")` is `EXISTS (SELECT 1 FROM oauth_identities oi WHERE oi.user_id = s.id)`, put in the query that already reads the `users` row, so a list is still one query (no n+1) and the mark cannot drift from the links: unlink the last one and it is gone on the next read. the unique `(user_id, provider)` index is the one it probes (user_id leads), so no new index. on the wire it is `oauth_verified` (the name `verified` was taken by the ✓):
   - `GET /api/me` (yours; the security and profile tabs), `GET /api/oauth/identities`.
-  - `GET /api/users/:name` (the profile popup, the person card), `GET /watch/:name`'s grant (the watch page title; live, only when the stream is the account's own session, the ✓'s rule).
+  - `GET /api/users/:name` (the profile popup, the person card).
   - chat lines, live and history (`chat.rs` `face_now` at the say, written to the stream as `o`; `with_faces` out of redis and history.rs's join out of postgres re-read it as the row is now, the way the picture is): beside the speaker's name.
-  - `GET /api/search`, `/api/people`, `/api/recent`, `/api/following`: the rows in search, /people's list, home's recently offline, and the sidebar's followed list.
-  - not yet: home's live cards (the `live` fact), dms, the inbox, the server-rendered watch shell.
+  - `GET /api/search`, `/api/people`, `/api/following`: the rows in search, /people's list and the sidebar's followed list.
+  - not yet: dms, the inbox.
 - **pages.** "continue with Google / Discord" (with the provider's icon) under the log in / sign up forms and the security tab's (only the providers turned on). `/oauth` (`OAuthPage.tsx`) is where the api sends the browser back: `?done`, `?linked`, `?pick` (the name box), `?error=<words>`; logged in or linked, it goes back to the page the trip started on (`infra/oauth.ts`, session storage), and a link started in settings opens the settings on security again.
 - **linking from settings.** settings, security, "linked logins": every provider turned on, with its icon. not linked: `link Google` (a trip to the provider with `?link=1`, and back to the tab). linked: `linked` and `unlink`, which asks `sure?` first. the last way in (no password, one provider) cannot be unlinked: the row says so instead of offering the button, and the api refuses it anyway (409). a line on top says whether the account is verified and how to be. the profile tab, under the username, says `link Google or Discord to get the blue verified mark` with a way to the security tab until the account is.
 - **rate limits.** start, callback, signup and unlink are the `oauth` tier: 30 per ip per minute (`rate-limits.md`).
@@ -193,5 +184,5 @@ changed:
 
 - email, reset links, 2fa (oauth identities keep a verified email for when they come)
 - github or other providers. one more entry in `PROVIDERS` in `oauth.rs` (see "one list")
-- display names with capitals. the stream name is the login name (it can change, `ids.md`, but it is still the one word)
+- display names with capitals. the name is the login name (it can change, `ids.md`, but it is still the one word)
 - admin pages

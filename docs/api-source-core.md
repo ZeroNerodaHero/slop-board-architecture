@@ -7,10 +7,9 @@ the header comment of each file below and the doc comment of each top-level item
 Accounts: username + password. See docs/accounts.md.
 
 The password is hashed with argon2id and forgotten. A login is 32 random
-bytes in an httponly cookie; the database keeps their sha256. Nobody has to
-log in: a name without an account is free for anyone, like before. A name
-with one (a "claimed" name) can only go live, save a bio or talk in chat
-when the cookie says it is them.
+bytes in an httponly cookie; the database keeps their sha256. A name with an
+account (a "claimed" name) can only save a bio or talk in chat when the cookie
+says it is them.
 
 Behind every name is a row id, a uuid that never changes (docs/ids.md). The
 cookie resolves to the id and the name together (`Account`); logins point at
@@ -19,7 +18,7 @@ in. The old name is held for the account for a while, and a signup as it is
 refused like a taken one.
 
 `const RENAME_DAYS`: A name changes once in this many days, and the old one is held for the account as long:
-nobody else can sign up as it or rename onto it, and `/watch/<old>` leads to the new one.
+nobody else can sign up as it or rename onto it, and a lookup of the old one leads to the new one (`renamed_to`).
 
 `const LOGIN_PER_NAME`: Password tries in a window: per name from one ip (a right one clears that count),
 and per ip over every name. Keyed on the ip too, so a stranger's wrong guesses
@@ -105,24 +104,14 @@ not make a report wait, and a report is not a visit.
 given: an account may take its own old name back). A hold is a claim in waiting: a
 signup or a rename onto it gets `name taken`, the same words as for an account's name.
 
-`pub`: The name a held name became, while the hold lasts: `/watch/<old>` leads there.
+`pub`: The name a held name became, while the hold lasts (`renamed_to`): a profile, a follow
+or a dm asked by the old name leads there.
 
 `pub`: Is this name somebody's: it has an account, or an account renamed away from it and the
-hold is still on (`is_held`; a claim in waiting). The one answer for the write gates and
-both socket hellos, in one statement, so nobody can go live as, write or wear a held
-name while `/watch/<name>` leads to the account that left it (docs/ids.md).
-
-`pub`: The refusals for a name that is somebody's, the http one and the sockets' one. The word
-`account` is the wire contract: the pages recognise a refused nick by regex on this text
-(`/nick|account|fake/` in frontend/src/infra/events.worker.ts and events.ts,
-`/nick|account/` in frontend/src/infra/atoms/chat-atoms.ts) and only then stop re-sending
-it; docs/status.md, chat.md, accounts.md, spec.md and test/auth.js, presence.js quote it.
-A held name is held for an account, so the words hold for it too. Change them together
-with all of those, or not at all.
+hold is still on (`is_held`; a claim in waiting), in one statement (docs/ids.md).
 
 `pub`: The one rule the rest of the api asks: may whoever holds `me` act as `name`?
-A free name: anyone. A claimed name: only its own login. A held name: nobody, not even
-the account that left it (its login is under the new name; it renames back instead).
+Only its own login (`may_act_as`).
 
 `pub`: Who the cookie says this is. `None` for everyone without a (valid) login.
 
@@ -175,8 +164,7 @@ caller's early return rolls the transaction back.
 pictures stay, because they point at the id. Once in RENAME_DAYS (but back onto a name held
 for this account at any time, `rename_wait`), with the password (a stolen cookie must not
 walk off with the name; an account with no password, made with a provider, has only its
-cookie), never while live (the stream's url, key and room are the name). The old name is
-held HOLD_DAYS for this account. See docs/ids.md.
+cookie). The old name is held HOLD_DAYS for this account. See docs/ids.md.
 
 `pub`: A new random password for a name, printed once. The reset, since there is no
 email. Works on a name with no account too: it becomes one.
@@ -518,8 +506,7 @@ left in the window. The handlers' own tighter limits (signup, login, dms, follow
 search, chat images, error reports) still apply on top of these.
 
 What is not counted: a request with no X-Forwarded-For. Caddy sets it on everything it
-passes, so one without it came from inside the compose network (video's heartbeat and
-`attached` for its publishers, the tests).
+passes, so one without it came from inside the compose network (the tests).
 
 `RATE_LIMITS=off` in the environment turns the route limits off (a load test, a seed run
 against a dev box). The handlers' own counts stay.
@@ -531,7 +518,7 @@ the reason the site is down; the handlers that need redis fail on their own.
 
 `pub`: `/api/health` asks postgres, redis and the bucket each time.
 
-`pub`: `/watch/<name>`: html with a preview card, for people and link unfurlers.
+`pub`: `/api/og/head/...` (share.rs): html with a preview card, for people and link unfurlers.
 
 `pub`: Every other GET of the api.
 
@@ -554,16 +541,13 @@ fewer than the other uploads, on top of the handler's own 5 per 10 minutes.
 
 `pub`: A page's error reports, on top of debug.rs's own 60 per 10 minutes.
 
-`pub`: Free names one caller may write to in an hour (a bio, a picture, a status on a name
-nobody has written yet makes its row). A name already written this hour is free.
-
 `pub`: Opening a chat room's socket (`api chat`), on top of its 8 per room per address.
 
 `pub`: A chat's older lines, a speaker's lines, the lines around one.
 
 `pub`: Opening the events socket (`api events`), on top of its open-at-once cap.
 
-`pub`: The home list (`api home`).
+`pub`: Opening the `/rt` socket, and asking for an `/rt` ticket (`api chat`).
 
 `pub`: A container's `/health`.
 
@@ -573,27 +557,20 @@ nobody has written yet makes its row). A name already written this hour is free.
 
 `pub`: The address caddy saw. None: nobody went through caddy (see the module's words).
 
-`fn path_name`: The third segment of `/api/stream(er)s/<name>/...`, lowercased like `Name` does.
-
 `pub`: One more for `key`. The count, and the seconds left in its window.
-
-`async fn note_name`: `name` among the names `key` wrote this window. Refused (with the seconds left) when it
-is a new one past `max`; a name already in is always fine.
 
 `pub`: The answer past a limit: 429, `Retry-After`, and words a person can read.
 
-`async fn check`: Count and check one request against its rule, for `subject` (already "acct:<id>",
-"ip:<ip>" or "name:<n>:ip:<ip>"). Some(response) when it is over.
+`async fn check`: Count and check one request against its rule, for `subject` (already "acct:<id>"
+or "ip:<ip>"). Some(response) when it is over.
 
 `pub`: The api's limiter: `route_layer`ed onto the main router, so the path is the matched one.
 
-`pub`: The limiter for the processes that only know the address: `api chat`, `api events`, `api home`.
+`pub`: The limiter for the processes that only know the address: `api chat`, `api events`.
 
-`pub`: `api chat`'s routes: the two sockets, the history, `/health`.
+`pub`: `api chat`'s routes: the channel socket, `/rt` and its ticket, the history, `/health`.
 
 `pub`: `api events`'s routes: the socket, `/online` (inside only), `/health`.
-
-`pub`: `api home`'s routes: the list and `/health`.
 
 `pub`: Counts per address for one process, a fixed window each. Forgotten once their window is over.
 
@@ -624,7 +601,7 @@ for a tree past the last tag (deploy.sh says which); any short printable word is
 One s3 bucket.
 
 `S3_ENDPOINT=off` (or empty) is the seaweedfs container in docker-compose: `http://s3:8333`,
-bucket from `S3_BUCKET`, login `stream` / `stream-s3`. Those two are the literals on
+bucket from `S3_BUCKET`, login `nodentity` / `nodentity-s3`. Those two are the literals on
 the `s3` service, not `S3_ACCESS_KEY`. Startup waits until the bucket answers, the
 same way postgres is waited on. The container creates the bucket; a missing one is
 created here too.

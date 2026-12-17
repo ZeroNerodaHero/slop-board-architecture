@@ -127,7 +127,7 @@ A new thread requires at least one image and accepts up to 10, the chat message 
 
 `POST /api/board-audio`
 
-Image bytes follow the chat webp fit and the same `moderate::check` path (known-bad hash, `sexual/minors` refused, sexual and graphic refused, `/soc/` also refuses an unchecked image when moderation is on). The row is a `chat_images` row with `created_by` null when logged out and `posted_kind` null until a post claims it. The response is `{ "id", "aspect" }`. Voice reuses `chat_audio::encode` (webm, ogg, or m4a, 2 MB, 2 minutes) and inserts `chat_audio` with `intended_kind = board`. The response is `{ "id", "durationMs", "peaks" }`. Both uploads are tied to the poster hash for 30 minutes. A later post from a different poster gets `not your image` or `not your voice`. After the post is saved each file is marked posted as a public stream file (`posted_kind = stream`, room the board slug), which is how the existing media routes become world-readable. Unposted board images and voice notes are swept after 30 minutes.
+Image bytes follow the chat webp fit and the same `moderate::check` path (known-bad hash, `sexual/minors` refused, sexual and graphic refused, `/soc/` also refuses an unchecked image when moderation is on). The row is a `chat_images` row with `created_by` null when logged out and `posted_kind` null until a post claims it. The response is `{ "id", "aspect" }`. Voice reuses `chat_audio::encode` (webm, ogg, or m4a, 2 MB, 2 minutes) and inserts `chat_audio` with `intended_kind = board`. The response is `{ "id", "durationMs", "peaks" }`. Both uploads are tied to the poster hash for 30 minutes. A later post from a different poster gets `not your image` or `not your voice`. After the post is saved each file is marked posted as a public file (`posted_kind = public`, `posted_channel` the board slug), which is how the existing media routes become world-readable. Unposted board images and voice notes are swept after 30 minutes.
 
 The feed and the thread return images as an array. `aspect` is present only so the layout can reserve the ratio. Pixel size is not returned.
 
@@ -668,17 +668,17 @@ Auth account.
 }
 ```
 
-### PUT /api/me/watches/:slug
+### PUT /api/me/watches/:board/:slug
 
-Auth account. Body `{ "board": "tech" }`. 204. Idempotent.
+Auth account. Optional body `{ "seenPostId": 24014 }`. 204. Idempotent.
 
-### DELETE /api/me/watches/:slug
+### DELETE /api/me/watches/:board/:slug
 
-Auth account. Query `board`. 204.
+Auth account. 204.
 
-### POST /api/me/watches/:slug/seen
+### POST /api/me/watches/:board/:slug/seen
 
-Auth account. Body `{ "board": "tech", "postId": 24014 }`. Moves `seen_public_id` forward only. 204.
+Auth account. Body `{ "postId": 24014 }`. Moves `seen_public_id` forward only. 204.
 
 ### GET /api/me/board-filters
 
@@ -787,4 +787,4 @@ CSAM and sexual images. Board images are public. Mitigation: the existing modera
 
 Feed scaling. A global newest-40 query and a websocket event per post will be fine at the size of eight small boards and will not be fine if every reply wakes every connected home page with a fat payload. Mitigation: the event is one short json object, reply text is cut at 120 characters, and the feed read is newest `public_id` first. The fan-out is the existing `*` watch, which already sends live presence to every home page. If that socket falls behind, the events gateway already drops a slow client. Do not add a second bus. Do not filter the feed per user on the server; that would turn one publish into one query per connection. Filters run in the browser.
 
-Websocket fan-out. Every board post is published to everyone watching `*`, including people who are not looking at boards. Mitigation: the payload stays small and has no account id and no poster hash. An account post may include the public `author` object, which is the same for every viewer. Clients that are not on the home or a thread ignore `type: board`. If the home page is the only `*` watcher, the cost matches today's live-stream events. A flood of replies can still fill the per-socket queue; the existing drop-when-behind behavior is the backpressure. Pause on the client does not pause the server, so a paused tab keeps receiving and only delays rendering.
+Websocket fan-out. Every board post is published to everyone watching `*`, including people who are not looking at boards. Mitigation: the payload stays small and has no account id and no poster hash. An account post may include the public `author` object, which is the same for every viewer. Clients that are not on the home or a thread ignore `type: board`. A flood of replies can still fill the per-socket queue; the existing drop-when-behind behavior is the backpressure. Pause on the client does not pause the server, so a paused tab keeps receiving and only delays rendering.
