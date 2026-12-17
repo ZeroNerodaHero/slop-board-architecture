@@ -1,6 +1,6 @@
 # scripts and config
 
-what the comments in the shell scripts, the Caddyfile, `image-paths` and the monitor files used to say, kept here now that those files carry no comments (`.cursor/rules/no-comments.mdc`). the scripts' `--help` text is still the header block at the top of each script (`scripts/ship.sh`, `test.sh`, `seed.sh`, `models.sh`, `manage.sh`): `-h` prints it with `awk` from the script itself, so it stays until each script gets a `usage()` of its own.
+what the comments in the shell scripts, the Caddyfile, `image-paths` and the monitor files used to say, kept here now that those files carry no comments (`.cursor/rules/no-comments.mdc`). the scripts' `--help` text is still the header block at the top of each script (`scripts/ship.sh`, `test.sh`, `seed.sh`, `manage.sh`): `-h` prints it with `awk` from the script itself, so it stays until each script gets a `usage()` of its own.
 
 ## `scripts/deploy.sh`
 
@@ -55,7 +55,7 @@ health, 90 s), confirmed (`done`), soaked 5 s, written to `.roll.json`, then the
 with one instance first gets a second one beside it (`<svc>-2`, the surge, skipped under 1.5 GB
 available) so the drain isn't refused, and loses it after. an instance that doesn't come back goes
 back to the image id it ran before (tagged `nodentity-api:rollback-<id>`) and the deploy stops with its
-last 30 log lines; the rest never left the old image. no 502s. `ROLL=off ./scripts/deploy.sh api` swaps them all at once, as before, and so does a
+last 30 log lines; the rest never left the old image. no 502s. `ROLL=off ./scripts/deploy.sh api` swaps them all at once, and so does a
 hub without fleet. docs/rolling-deploys.md.
 
 knobs for the roll, from the environment, not `.env.example` (all for tests, the defaults are what
@@ -194,7 +194,7 @@ the tech docs' look and every animation. the pages reach these by class and carr
 
 ## `.env.example`
 
-every knob in the root `.env.example`, with what its comment said. `./scripts/deploy.sh` appends any of these a box's `.env` does not have yet (`sync_env_keys`), with the default shown here; it used to copy the comment above each one along with it, and now copies just the line.
+every knob in the root `.env.example`, with what its comment said. `./scripts/deploy.sh` appends any of these a box's `.env` does not have yet (`sync_env_keys`), with the default shown here, the line alone without its comment.
 
 | variable | default | what it is |
 |---|---|---|
@@ -253,8 +253,8 @@ the node manager (docs/fleet.md, node manager). what replicas and rolls added:
 
 - `--replicas api=3,chat=2`: how many of api, chat and events run on this machine, 1 to 8 each, saved as `REPLICAS` in `/etc/slop-node/node.env`. `--start` applies it.
 - `--roll [api,chat]`: restart those services' instances one at a time through fleet, on the image this machine is set to (all of them when none is named). `--start` rolls only what changed.
-- `--no-roll`: with `--start` or `--services`, recreate what changed all at once, as before.
-- `--force`: roll without fleet (it is down, or older), on the process's own drain with `DRAIN_GRACE=7`.
+- `--no-roll`: with `--start` or `--services`, recreate what changed all at once.
+- `--force`: roll without fleet (it is down), on the process's own drain with `DRAIN_GRACE=7`.
 - `/etc/slop-node/replicas.json` is written by `scripts/fleet/replicas.py` on every apply and roll; don't edit it.
 - `.roll.json` in the repo root is the roll's last step (`slop-stats` shows it). `SLOP_ROLL_FILE` moves it.
 - for tests only, from the environment: `SLOP_ROLL_TIMES=stop=0,drain_api=0,drain=0,ready=1.5,soak=0,wait=1,retry=0.2,done=1,poll=0.1` (the waits, in seconds), `SLOP_NODE_HEALTH=http://127.0.0.1:<port>/health/{service}/{i}` (where an instance's health is asked), `SLOP_NODE_DIR`, `SLOP_FLEET_PORT`.

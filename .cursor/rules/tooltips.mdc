@@ -6,7 +6,7 @@ alwaysApply: false
 
 # An icon alone says what it is
 
-A control or a mark drawn as an icon with no words beside it — a `Ri*` glyph, an inline `<svg>`, a `✓`, a `×`, a `+` — gets two things: an `aria-label` (its name for a screen reader) and a tooltip with that name, shown on hover and on keyboard focus. This is every icon-only thing: a remove `×` on a card, a drag handle, a `+` that opens a menu, a status mark like the green `✓` or the live square.
+A control or a mark drawn as an icon with no words beside it — a `Ri*` glyph, an inline `<svg>`, a `✓`, a `×`, a `+` — gets two things: an `aria-label` (its name for a screen reader) and a tooltip with that name, shown on hover and on keyboard focus. This is every icon-only thing: a remove `×` on a card, a drag handle, a `+` that opens a menu, a status mark like the green `✓`.
 
 The tooltip is the site's, not the browser's. `title=` alone is not it: it waits a second, never shows on keyboard focus or touch, and looks like the OS. Where a `Tooltip` goes on, any `title` comes off.
 

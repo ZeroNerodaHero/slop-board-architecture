@@ -1235,7 +1235,7 @@ def main():
     p.add_argument("--replicas", metavar="api=3,chat=2", help="how many instances of api, chat and events run here, 1 to 8 each. the extra ones listen on 4012-4038 on the tunnel address. a service not named keeps its count. saved for next time; --start applies it, and a lower count drains and removes the extra ones")
     p.add_argument("--roll", nargs="?", const="all", metavar="api,chat", help="restart api, chat and events one instance at a time: fleet drains it, it comes back on the image this machine is set to, fleet sees it healthy, then the next. the same image is fine. one that doesn't come back goes back to the image it ran before and the roll stops. --start rolls only what changed")
     p.add_argument("--no-roll", action="store_true", help="with --start or --services: recreate what changed all at once, as before rolls, with no drain. for when the roll itself is broken")
-    p.add_argument("--force", action="store_true", help="roll even when the hub's fleet doesn't answer or is too old: no drain through fleet, only the instance's own (DRAIN_GRACE 7s, so caddy's 5s check sees it go)")
+    p.add_argument("--force", action="store_true", help="roll even when the hub's fleet doesn't answer: no drain through fleet, only the instance's own (DRAIN_GRACE 7s, so caddy's 5s check sees it go)")
     p.add_argument("--dry-run", action="store_true")
     a = p.parse_args()
     node = Node(dry=a.dry_run)

@@ -792,7 +792,7 @@ ControlTip is the one that reads on the picture.
 
 ## `frontend/src/shared-components/Turnstile.tsx`
 
-`export const turnstileConfigAtom`: What the api said, `undefined` until it answered. An older api or a blip reads as off.
+`export const turnstileConfigAtom`: What the api said, `undefined` until it answered. A blip reads as off.
 
 `export function useTurnstileOn`: Whether the widget is drawn, so a form waits for its token. False until the api answered.
 
@@ -899,7 +899,7 @@ in that group; the picker offers the login's own (Reactions.tsx).
 
 `export interface Reaction`: One emoji on a line: how many put it there, and the first of them by name (25 at most, reactions.rs `NAMES_SHOWN`), in the order they came.
 
-`export function reactionsOf`: A line's reactions as the wire had them: only well-formed ones, none for an older api.
+`export function reactionsOf`: A line's reactions as the wire had them: only well-formed ones.
 
 `export function applyReaction`: `who` put `emoji` on a line, or took it off (`on`): the line's reactions after it. Said twice, the
 second is no change (a reaction between a history and its socket's first frame comes in both). A

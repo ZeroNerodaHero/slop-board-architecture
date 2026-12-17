@@ -42,7 +42,7 @@ server to browser:
 - 60 new topics a minute, for chat and group topics (each costs a database read or a reader). presence topics are bounded by their count, not by rate: a sidebar asks for every follow at once. refused `slow down`; the next set (the browser resends every 60s) takes them.
 - 120 `sub` frames a minute. past that a frame is held, and a newer one replaces it: the last set wins, applied when the minute turns.
 - 64 KiB a frame (a set of 1000 names fits).
-- 20 `/rt` sockets per ip in a process; the per-room 8 per ip of the legacy chat applies too.
+- 20 `/rt` sockets per ip in a process; the per-room 8 per ip of the room socket (`chat.md`) applies too.
 
 ## who the socket is
 

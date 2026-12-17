@@ -358,12 +358,6 @@ meter, through voice isolation and the noise gate, and push to talk.
 
 `export const RETRY_MS`: The waits before each retry of a join that failed: 5 tries in all, the first at once.
 
-`export interface VoiceCall`: This tab's call. `joining` from the click to the answer, through every retry and the waits
-between them; `linked` once the audio itself is through (the peer connected over udp), which
-can lag the answer or never come; `failed` once the last try failed, still on its server and
-channel (the greyed seat and the dialog say why) until it is left or tried again. `error` is
-the last try's reason, '' for none; `retry` is which retry this is, 0 for the first try.
-
 `export const voiceSeatsAtom`: Who sits where in the room, as the last seats frame said. Your own seat is not in it.
 
 `export const voiceSpeakingAtom`: The names speaking now, your own among them while your mic is.
@@ -445,6 +439,12 @@ kept pick cannot be told from a gone one.
 
 ## `atoms/voice-state.ts`
 
+`export interface VoiceCall`: This tab's call. `joining` from the click to the answer, through every retry and the waits
+between them; `linked` once the audio itself is through (the peer connected over udp), which
+can lag the answer or never come; `failed` once the last try failed, still on its server and
+channel (the greyed seat and the dialog say why) until it is left or tried again. `error` is
+the last try's reason, '' for none; `retry` is which retry this is, 0 for the first try.
+
 `export interface HeardLevel`: Your own level for someone you hear: their volume in percent (0 to HEARD_MAX, 100 as they come) and whether you muted them for yourself. Nobody else hears a difference.
 
 `export const HEARD_MAX`: The loudest a person can be turned up to, in percent: past 100 is a gain, which an element's volume cannot do.
@@ -473,4 +473,4 @@ kept pick cannot be told from a gone one.
 by a `<video>` of the page's own, so a file the api would refuse is not sent. The api reads the
 length again itself and draws the poster (chat_videos.rs). Throws the words the box shows.
 
-`export function videoOf`: A line's `video` as the wire has it: both ids, or none (an older api leaves it off).
+`export function videoOf`: A line's `video` as the wire has it: both ids, or none.
