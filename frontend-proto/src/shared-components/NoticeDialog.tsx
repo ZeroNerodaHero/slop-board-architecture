@@ -1,0 +1,52 @@
+import { type RemixiconComponentType, RiCameraOffLine, RiErrorWarningLine, RiMicOffLine } from '@remixicon/react';
+
+import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
+
+interface NoticeDialogProps {
+  id: string;
+  title: string;
+  message?: string;
+  icon?: RemixiconComponentType;
+  onClose: () => void;
+}
+
+const NOTICE_ICONS: readonly [RegExp, RemixiconComponentType][] = [
+  [/\b(mic|microphone)\b/, RiMicOffLine],
+  [/\bcamera\b/, RiCameraOffLine],
+  [/^not\b|\b(did|does|do|could|would) not\b|\bcannot\b|\bcan't\b|\bfailed\b|\bblocked\b|\bbroke\b/, RiErrorWarningLine]
+];
+
+export function noticeIcon(title: string, message?: string): RemixiconComponentType | undefined {
+  const text = `${title}: ${message ?? ''}`.toLowerCase();
+  return NOTICE_ICONS.find(([words]) => words.test(text))?.[1];
+}
+
+export function noticeParts(text: string): { title: string; message?: string } {
+  const at = text.indexOf(': ');
+  if (at <= 0) return { title: text };
+  return { title: text.slice(0, at), message: text.slice(at + 2) || undefined };
+}
+
+export function NoticeDialog({ id, title, message, icon, onClose }: NoticeDialogProps) {
+  const hero = icon ?? noticeIcon(title, message);
+  return (
+    <ConfirmDialog
+      id={id}
+      title={title}
+      icon={hero ? undefined : <RiErrorWarningLine aria-hidden size={20} />}
+      heroIcon={hero}
+      closable
+      alone
+      message={message}
+      yes="ok"
+      onYes={onClose}
+      onNo={onClose}
+    />
+  );
+}
+
+export function TextNotice({ id, text, onClose }: { id: string; text: string; onClose: () => void }) {
+  if (!text) return null;
+  const { title, message } = noticeParts(text);
+  return <NoticeDialog id={id} title={title} message={message} onClose={onClose} />;
+}

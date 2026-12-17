@@ -1,0 +1,275 @@
+import { atom } from 'jotai';
+
+import { api, messageOf } from '@/infra/api';
+import { meAtom, reloadMe } from '@/infra/atoms/auth-atoms';
+import { nickAtom, reconnectChat, refaceLines } from '@/infra/atoms/chat-atoms';
+import { cropPicture } from '@/infra/atoms/crop-atoms';
+import type { AvatarPick } from '@/infra/avatar-pick';
+import { socialsAtom, watchNameAtom, watchWelcomeAtom } from '@/infra/atoms/watch-state';
+import { type Welcome, welcomeOf } from '@/infra/atoms/welcome-atoms';
+import { onEvents, reconnectEvents } from '@/infra/events';
+import { cleanName, isValidName } from '@/infra/names';
+import { AVATAR_PICTURE } from '@/infra/picture';
+import {
+  cleanSocials,
+  EMPTY_SOCIALS,
+  kindOfUrl,
+  MAX_SOCIALS,
+  type SocialKind,
+  type SocialLink,
+  type Socials,
+  socialHref,
+  socialsKey,
+  type SocialsLayout,
+  type SocialsSize
+} from '@/infra/socials';
+import { store } from '@/infra/store';
+
+export const myNameAtom = atom((get) => get(meAtom) ?? cleanName(get(nickAtom)));
+
+export const profileForAtom = atom('');
+export const profileBioAtom = atom('');
+export const profileBioStatusAtom = atom('');
+export const profileAvatarAtom = atom<number | null>(null);
+export const profileCustomAvatarAtom = atom<number | null>(null);
+export const profileAvatarStatusAtom = atom('');
+export const profileVerifiedAtom = atom(false);
+export const profileSocialsAtom = atom<Socials>(EMPTY_SOCIALS);
+export const profileSocialsStatusAtom = atom('');
+const loadedSocialsAtom = atom(socialsKey(EMPTY_SOCIALS));
+export const profileSocialsDirtyAtom = atom((get) => socialsKey(get(profileSocialsAtom)) !== get(loadedSocialsAtom));
+
+export const profileWelcomeAtom = atom<Welcome | null>(null);
+export const profileWelcomeDraftAtom = atom('');
+export const profileWelcomeStatusAtom = atom('');
+
+export const myAvatarVersionAtom = atom((get) => (get(profileForAtom) === get(myNameAtom) ? get(profileAvatarAtom) : null));
+export const myCustomAvatarAtom = atom((get) => (get(profileForAtom) === get(myNameAtom) ? get(profileCustomAvatarAtom) : null));
+
+export const canEditProfileAtom = atom((get) => {
+  const name = get(myNameAtom);
+  if (!isValidName(name)) return false;
+  return !get(profileVerifiedAtom) || get(meAtom) === name;
+});
+
+export const whyNotEditAtom = atom((get) => {
+  const name = get(myNameAtom);
+  if (!isValidName(name)) return 'pick a name first.';
+  if (get(profileVerifiedAtom) && get(meAtom) !== name) return 'log in as that name to edit.';
+  return '';
+});
+
+const loadedBioAtom = atom('');
+export const profileBioDirtyAtom = atom((get) => get(profileBioAtom).trim() !== get(loadedBioAtom));
+let loadedWelcome = '';
+let generation = 0;
+
+export async function loadMyProfile(): Promise<void> {
+  const name = store.get(myNameAtom);
+  const mine = ++generation;
+  if (store.get(profileForAtom) !== name) {
+    if (store.get(profileBioAtom).trim() === store.get(loadedBioAtom)) store.set(profileBioAtom, '');
+    if (store.get(profileWelcomeDraftAtom) === loadedWelcome) store.set(profileWelcomeDraftAtom, '');
+    store.set(profileWelcomeAtom, null);
+    store.set(profileWelcomeStatusAtom, '');
+    if (socialsKey(store.get(profileSocialsAtom)) === store.get(loadedSocialsAtom)) store.set(profileSocialsAtom, EMPTY_SOCIALS);
+    store.set(profileBioStatusAtom, '');
+    store.set(profileAvatarStatusAtom, '');
+    store.set(profileAvatarAtom, null);
+    store.set(profileCustomAvatarAtom, null);
+    store.set(profileSocialsStatusAtom, '');
+    store.set(loadedSocialsAtom, socialsKey(EMPTY_SOCIALS));
+    store.set(profileVerifiedAtom, false);
+    store.set(profileForAtom, name);
+    store.set(loadedBioAtom, '');
+    loadedWelcome = '';
+  }
+  if (!isValidName(name)) return;
+  try {
+    const p = await api.streamer(name);
+    if (mine !== generation) return;
+    store.set(loadedBioAtom, p.bio ?? '');
+    if (!store.get(profileBioAtom)) store.set(profileBioAtom, store.get(loadedBioAtom));
+    const welcome = welcomeOf(p);
+    store.set(profileWelcomeAtom, welcome);
+    loadedWelcome = welcome?.message ?? '';
+    if (!store.get(profileWelcomeDraftAtom)) store.set(profileWelcomeDraftAtom, loadedWelcome);
+    const socials = cleanSocials(p.socials);
+    store.set(loadedSocialsAtom, socialsKey(socials));
+    if (socialsKey(store.get(profileSocialsAtom)) === socialsKey(EMPTY_SOCIALS)) store.set(profileSocialsAtom, socials);
+    store.set(profileAvatarAtom, p.avatar ?? null);
+    if (p.avatar != null) store.set(profileCustomAvatarAtom, p.avatar);
+    store.set(profileVerifiedAtom, p.verified === true);
+    if (!store.get(canEditProfileAtom)) return;
+    const now = await api.avatarInUse(name);
+    if (mine !== generation) return;
+    store.set(profileAvatarAtom, now.avatar);
+    store.set(profileCustomAvatarAtom, now.custom_avatar);
+  } catch {}
+}
+
+function alsoOnWatchPage(name: string, saved: { socials?: Socials; welcome?: Welcome }) {
+  if (store.get(watchNameAtom) !== name) return;
+  if (saved.socials) store.set(socialsAtom, saved.socials);
+  if (saved.welcome) store.set(watchWelcomeAtom, saved.welcome);
+}
+
+export async function saveMyBio(): Promise<void> {
+  const name = store.get(myNameAtom);
+  if (!isValidName(name)) {
+    store.set(profileBioStatusAtom, 'pick a name first');
+    return;
+  }
+  store.set(profileBioStatusAtom, '');
+  const typed = store.get(profileBioAtom);
+  try {
+    const saved = await api.saveBio(name, typed.trim());
+    if (store.get(profileForAtom) === name) {
+      store.set(loadedBioAtom, saved.bio);
+      if (store.get(profileBioAtom) === typed) store.set(profileBioAtom, saved.bio);
+    }
+  } catch (err) {
+    store.set(profileBioStatusAtom, `not saved: ${messageOf(err)}`);
+  }
+}
+
+export function cropAvatar(file: File): Promise<Blob | null> {
+  return cropPicture(file, AVATAR_PICTURE);
+}
+
+export async function saveMyAvatar(picture: Blob, onProgress?: (sent: number) => void): Promise<void> {
+  const name = store.get(myNameAtom);
+  if (!isValidName(name)) throw new Error('pick a name first');
+  store.set(profileAvatarStatusAtom, '');
+  const saved = await api.saveAvatar(name, picture, onProgress);
+  store.set(profileAvatarAtom, saved.avatar);
+  store.set(profileCustomAvatarAtom, saved.avatar);
+  refaceLines(name, saved.avatar);
+}
+
+export async function pickMyAvatar(pick: AvatarPick): Promise<boolean> {
+  const name = store.get(myNameAtom);
+  if (!isValidName(name)) return false;
+  store.set(profileAvatarStatusAtom, '');
+  try {
+    const now = await api.useAvatar(name, pick);
+    store.set(profileAvatarAtom, now.avatar);
+    store.set(profileCustomAvatarAtom, now.custom_avatar);
+    refaceLines(name, now.avatar);
+    return true;
+  } catch (err) {
+    store.set(profileAvatarStatusAtom, `not saved: ${messageOf(err)}`);
+    return false;
+  }
+}
+
+export async function saveMyWelcome(on: boolean, message: string): Promise<void> {
+  const name = store.get(myNameAtom);
+  if (!isValidName(name)) {
+    store.set(profileWelcomeStatusAtom, 'pick a name first');
+    return;
+  }
+  store.set(profileWelcomeStatusAtom, '');
+  try {
+    const saved = await api.saveWelcome(name, { on, message });
+    const welcome = welcomeOf(saved);
+    if (store.get(profileForAtom) === name && welcome) {
+      store.set(profileWelcomeAtom, welcome);
+      if (store.get(profileWelcomeDraftAtom) === message) store.set(profileWelcomeDraftAtom, welcome.message);
+      loadedWelcome = welcome.message;
+    }
+    if (welcome) alsoOnWatchPage(name, { welcome });
+  } catch (err) {
+    store.set(profileWelcomeStatusAtom, `not saved: ${messageOf(err)}`);
+  }
+}
+
+function editSocials(change: (doc: Socials) => Socials) {
+  store.set(profileSocialsAtom, change(store.get(profileSocialsAtom)));
+  if (store.get(profileSocialsStatusAtom)) store.set(profileSocialsStatusAtom, '');
+}
+
+export function addSocial(kind: SocialKind): number {
+  const at = store.get(profileSocialsAtom).links.length;
+  if (at >= MAX_SOCIALS) return -1;
+  editSocials((doc) => ({ ...doc, links: [...doc.links, { kind, url: '', label: '' }] }));
+  return at;
+}
+
+export function editSocial(i: number, patch: Partial<Pick<SocialLink, 'url' | 'label'>>) {
+  editSocials((doc) => ({
+    ...doc,
+    links: doc.links.map((link, n) => {
+      if (n !== i) return link;
+      const next = { ...link, ...patch };
+      if (patch.url !== undefined && link.kind === 'web') next.kind = kindOfUrl(socialHref(patch.url) ?? '') ?? 'web';
+      return next;
+    })
+  }));
+}
+
+export function removeSocial(i: number) {
+  editSocials((doc) => ({ ...doc, links: doc.links.filter((_, n) => n !== i) }));
+}
+
+export function moveSocial(from: number, to: number) {
+  editSocials((doc) => {
+    const link = doc.links[from];
+    if (!link || to < 0 || to >= doc.links.length || to === from) return doc;
+    const links = doc.links.filter((_, i) => i !== from);
+    links.splice(to, 0, link);
+    return { ...doc, links };
+  });
+}
+
+export function setSocialsLayout(layout: SocialsLayout) {
+  editSocials((doc) => ({ ...doc, layout }));
+}
+
+export function setSocialsSize(size: SocialsSize) {
+  editSocials((doc) => ({ ...doc, size }));
+}
+
+export async function saveMySocials(): Promise<boolean> {
+  const name = store.get(myNameAtom);
+  if (!isValidName(name)) {
+    store.set(profileSocialsStatusAtom, 'pick a name first');
+    return false;
+  }
+  const draft = store.get(profileSocialsAtom);
+  const links: SocialLink[] = [];
+  for (const [i, link] of draft.links.entries()) {
+    const url = socialHref(link.url);
+    if (!url) {
+      store.set(profileSocialsStatusAtom, `not saved: link ${i + 1} is not a url`);
+      return false;
+    }
+    links.push({ kind: link.kind, url, label: link.label.trim() });
+  }
+  store.set(profileSocialsStatusAtom, '');
+  try {
+    const saved = await api.saveSocials(name, { layout: draft.layout, size: draft.size, links });
+    const kept = cleanSocials(saved.socials);
+    if (store.get(profileForAtom) === name) {
+      store.set(loadedSocialsAtom, socialsKey(kept));
+      if (store.get(profileSocialsAtom) === draft) store.set(profileSocialsAtom, kept);
+    }
+    alsoOnWatchPage(name, { socials: kept });
+    return true;
+  } catch (err) {
+    store.set(profileSocialsStatusAtom, `not saved: ${messageOf(err)}`);
+    return false;
+  }
+}
+
+export function identityChanged(change: 'login' | 'nick') {
+  void loadMyProfile();
+  if (change === 'nick') reconnectChat();
+  reconnectEvents();
+  if (location.pathname.replace(/\/$/, '') === '/live') void import('@/infra/atoms/publish-atoms').then((m) => m.followIdentityOnLivePage());
+}
+
+onEvents((event) => {
+  if (event.type !== 'renamed' || event.name !== store.get(meAtom)) return;
+  void reloadMe().then(() => identityChanged('login'));
+});
