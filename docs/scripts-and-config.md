@@ -131,12 +131,12 @@ Stop everything later with:  docker compose down
 
 ## `image-paths`
 
-what the images (pages, api, video, dummy, relay) are built from, as git pathspecs, one per line. blank lines and lines starting with `#` are skipped by every reader (`deploy.sh`, `ship.sh`, `.github/workflows/images.yml`).
+what the images (pages, api, voice) are built from, as git pathspecs, one per line. blank lines and lines starting with `#` are skipped by every reader (`deploy.sh`, `ship.sh`, `.github/workflows/images.yml`).
 
 - the images are named after the last commit that touched one of these paths: `deploy.sh` (`image_commit`) asks the registry for that tag, `ship.sh` builds and tags with it, and `.github/workflows/images.yml` builds and pushes it. the workflow's `paths:` filter is the same list written out by hand, because a workflow filter cannot read a file: change both together.
 - a commit that touches none of these (docs, `deploy.sh`, `docker-compose.yml`) has no images of its own and runs the ones before it, so nothing is recreated for it.
 - the Caddyfile is excluded: it is bind-mounted, in no image.
-- `random-media/gifs` is in the dummy image. the rest of `random-media` (the seed script's pictures) is in none.
+- `random-media` (the seed script's pictures) is in no image.
 
 ## `frontend/Caddyfile`
 
@@ -155,7 +155,7 @@ routes on `:443`:
 | `/api/streams` | `home:4100` | the home list, served by the home container from its table (`api/src/home.rs`). an exact path: `/api/streams/<name>/...` stays the api's. caddy puts the longer path matcher first |
 | `/api/*` | `api:4000` | json api, path kept: `/api/x` -> `api:4000/api/x` |
 | `/ws` | `video:7880` | video setup websocket. `reverse_proxy` does the upgrade on its own |
-| `/voice` | `voice:7881`, rewritten to `/ws` | voice channel websocket (`video/src/voice.rs`, listens at `/ws`). an exact path. a 502 until the voice profile is up (`docker-compose.yml`) |
+| `/voice` | `voice:7881`, rewritten to `/ws` | voice channel websocket (`voice/src/voice.rs`, listens at `/ws`). an exact path. a 502 until the voice profile is up (`docker-compose.yml`) |
 | `/chat/*` | `chat:4100` | text chat websocket, one per viewer |
 | `/events` | `events:4100` | presence and pushes, one per browser, open on every page; the api binary run as `api events`. an exact path. see `docs/status.md` |
 | `/thumb/*` | `video:7880` | the picture of each live stream, made on the video machine |
@@ -297,7 +297,7 @@ the node manager (docs/fleet.md, node manager). what replicas and rolls added:
 
 ## `docker-compose.yml`
 
-- test stream certs makes the https cert once, then exits pages builds the react pages, copies them into a volume, then exits frontend caddy. serves the pages. /api and /watch -> api, /ws and /thumb -> video, /chat -> chat, http -> https api save a bio and a picture, go live, heartbeat, start/end log, the /watch page. also /api/health and /api/errors chat the text chat. websocket per viewer, last 500 lines per stream in redis database the bio and the session log. not the video. plus a second database, debug, for the pages' error reports redis who is live s3 a seaweedfs bucket on this machine. S3_ENDPOINT=off (the default) uses it; a url uses that bucket instead video rust. one upload in, copies it out. media on udp 7882 dummy fake streams for styling: gifs bouncing around. DUMMY_STREAMS in .env says how many voice rust, video's image as `video voice`. voice channels, media on udp 7883. off until `--profile voice` (see the service below) start: ./scripts/deploy.sh everything, first time or any time ./scripts/deploy.sh api only the api (also: frontend, video, dummy) ./scripts/deploy.sh --pull git pull, then rebuild what changed since the last deploy that ended well ./scripts/deploy.sh --images TAG no build here: pull the images ./scripts/ship.sh pushed from a laptop (IMAGES=ghcr.io/<you>/ and TAG in .env name them; empty = built here) (by hand: cp .env.example .env, set PUBLIC_IP, BUILD=$(git rev-parse --short HEAD) docker compose up -d --build) the images carry BUILD and are named after the last commit that touched what they are built from (./image-paths), so a full deploy (or `up -d --build`) restarts video whenever that moved since the last one: every live stream ends. deploy.sh warns first. open: https://<PUBLIC_IP from the .env file> ports: 80/tcp 443/tcp 7882/udp dummies: in .env set DUMMY_STREAMS=3 and DUMMY_PASSWORD=anyword, then ./scripts/deploy.sh dummy peek: docker compose exec database psql -U stream docker compose exec database psql -U stream -d debug (the pages' error reports) docker compose exec redis redis-cli health: https://<PUBLIC_IP>/api/health errors: https://<PUBLIC_IP>/admin (ADMIN_NAMES in .env) (at `name: stream`)
+- test stream certs makes the https cert once, then exits pages builds the react pages, copies them into a volume, then exits frontend caddy. serves the pages. /api and /watch -> api, /ws and /thumb -> video, /chat -> chat, http -> https api save a bio and a picture, go live, heartbeat, start/end log, the /watch page. also /api/health and /api/errors chat the text chat. websocket per viewer, last 500 lines per stream in redis database the bio and the session log. not the video. plus a second database, debug, for the pages' error reports redis who is live s3 a seaweedfs bucket on this machine. S3_ENDPOINT=off (the default) uses it; a url uses that bucket instead video rust. one upload in, copies it out. media on udp 7882 dummy fake streams for styling: gifs bouncing around. DUMMY_STREAMS in .env says how many voice rust, its own image. voice channels, media on udp 7883. off until `--profile voice` (see the service below) start: ./scripts/deploy.sh everything, first time or any time ./scripts/deploy.sh api only the api (also: frontend, video, dummy) ./scripts/deploy.sh --pull git pull, then rebuild what changed since the last deploy that ended well ./scripts/deploy.sh --images TAG no build here: pull the images ./scripts/ship.sh pushed from a laptop (IMAGES=ghcr.io/<you>/ and TAG in .env name them; empty = built here) (by hand: cp .env.example .env, set PUBLIC_IP, BUILD=$(git rev-parse --short HEAD) docker compose up -d --build) the images carry BUILD and are named after the last commit that touched what they are built from (./image-paths), so a full deploy (or `up -d --build`) restarts video whenever that moved since the last one: every live stream ends. deploy.sh warns first. open: https://<PUBLIC_IP from the .env file> ports: 80/tcp 443/tcp 7882/udp dummies: in .env set DUMMY_STREAMS=3 and DUMMY_PASSWORD=anyword, then ./scripts/deploy.sh dummy peek: docker compose exec database psql -U stream docker compose exec database psql -U stream -d debug (the pages' error reports) docker compose exec redis redis-cli health: https://<PUBLIC_IP>/api/health errors: https://<PUBLIC_IP>/admin (ADMIN_NAMES in .env) (at `name: stream`)
 - every long-running container logs through this: 3 files of 10 MB each, then the oldest goes. docker's default json-file has no cap, and caddy writes a line per request (home polls every 3s per open tab), so a lab left alone fills its disk. (at `x-logging: &default-logging`)
 - builds the react pages (vite) and copies them into the volume caddy serves. runs once per deploy, then exits. redeploying pages never restarts caddy. (at `build:`)
 - the commit, from deploy.sh. the pages send it with every error report (at `BUILD: ${BUILD:-dev}`)
@@ -351,7 +351,7 @@ the node manager (docs/fleet.md, node manager). what replicas and rolls added:
 - optional: your own names, comma separated. default: dummy-mango, dummy-pixel, ... (at `DUMMY_NAMES: ${DUMMY_NAMES:-}`)
 - the dummy streams' chatter: on unless DUMMY_CHAT is 0, off or false; a line every DUMMY_CHAT_INTERVAL_MS (default 1000). empty means the defaults (at `DUMMY_CHAT: ${DUMMY_CHAT:-}`)
 - each dummy stream and a pretend viewer talk in its room. leave empty (or DUMMY_CHAT=off) to turn that off. (at `CHAT_WS_URL: ws://chat:4100`)
-- the voice sfu for the servers' voice channels: same image as video, run as `video voice` (video/src/voice.rs). a page brings a grant from the api, we redeem it with VOICE_SECRET (the api's own) for the person and the room, and tell the api who is in. off by default: the profile keeps a plain `up -d` and deploy.sh from creating it. turn it on with a VOICE_SECRET in .env, udp 7883 open in the firewall (docs/voice.md), then docker compose --profile voice up -d voice until then /voice is a 502 and the api answers voice joins with a 503. (at `image: ${IMAGES:-}stream-video:${TAG:-latest}`)
+- the voice sfu for the servers' voice channels: its own image (voice/Dockerfile, voice/src/voice.rs). a page brings a grant from the api, we redeem it with VOICE_SECRET (the api's own) for the person and the room, and tell the api who is in. off by default: the profile keeps a plain `up -d` and deploy.sh from creating it. turn it on with a VOICE_SECRET in .env, udp 7883 open in the firewall (docs/voice.md), then docker compose --profile voice up -d voice until then /voice is a 502 and the api answers voice joins with a 503. (at `image: ${IMAGES:-}stream-video:${TAG:-latest}`)
 - no ffmpeg here, only webrtc. the same cap as video (at `pids_limit: 256`)
 - off turns the per-route request limits off (docs/rate-limits.md). unset: on (at `RATE_LIMITS: ${RATE_LIMITS:-}`)
 - empty: no grant can be redeemed, and every join is "voice is not open" (at `VOICE_SECRET: ${VOICE_SECRET:-}`)
@@ -373,12 +373,12 @@ the node manager (docs/fleet.md, node manager). what replicas and rolls added:
 - rust build output (at `target`)
 - not part of the rust images (at `.git`)
 - host config, must not end up inside an image (at `.env`)
-- the seed script's pictures (seed.sh). random-media/gifs stays: the dummy image copies it (at `random-media/random-pfps`)
+- the seed script's pictures (seed.sh) (at `random-media/random-pfps`)
 - editing these must not invalidate COPY layers (at `docker-compose.yml`)
 
 ## `.github/workflows/images.yml`
 
-- builds the five images (pages, api, video, dummy, and stream-relay, which only starts under the `relay` profile) on github's machines on every push to main that touches what they are built from (`paths` below: the list in ./image-paths, written out by hand because a filter cannot read a file) and pushes them to ghcr.io/<owner>/stream-<x>:<tag>, :v<n> and :latest. the tag is the last commit that touched ./image-paths (not the push head: a push can end on a docs commit), 7 characters; deploy.sh and ship.sh name the images by the same rule, so a docs-only commit runs the images of the one before it and nothing is recreated for it. v<n> is the release: one more than the highest v<n> tag in the repo, taken by the `version` job before anything is built, put on every image, and — once all four are pushed — on the commit as a git tag by the `release` job. so v13 is a set of four images that exist, and the commit they came from. a commit already tagged (a re-run) keeps its number. one run at a time (`concurrency`), so two pushes cannot both take v13. on the box, deploy.sh finds the highest v<n> reachable from its HEAD and records it after the health check: /api/health says it under `version`. `./scripts/deploy.sh --images v13` pins the set by hand. see docs/spec.md, "deploy script", and api/src/release.rs. the box then runs ./scripts/deploy.sh --pull --images and pulls those, building nothing. free: actions minutes are unlimited for a public repo, and public packages cost nothing. the runners are x86-64, so no emulation: the same dockerfiles ./scripts/deploy.sh and ./scripts/ship.sh use, built natively on 4 cores. the dependency layers are cached between runs (type=gha), so a source change is a few minutes; a Cargo.lock change rebuilds them once. the GITHUB_TOKEN pushes the packages and the tag; no personal token anywhere. packages a workflow creates take the repo's visibility, so from a public repo they are public from the first push and the box pulls without a login. (a push from a laptop with ./scripts/ship.sh makes them private instead; then: github › your profile › Packages › stream-x › Package settings › Change visibility.) a tag pushed with the GITHUB_TOKEN starts no other workflow, by github's rule; nothing here wants one. (at `name: images`)
+- builds the three images (pages, api, voice) on github's machines on every push to main that touches what they are built from (`paths` below: the list in ./image-paths, written out by hand because a filter cannot read a file) and pushes them to ghcr.io/<owner>/stream-<x>:<tag>, :v<n> and :latest. the tag is the last commit that touched ./image-paths (not the push head: a push can end on a docs commit), 7 characters; deploy.sh and ship.sh name the images by the same rule, so a docs-only commit runs the images of the one before it and nothing is recreated for it. v<n> is the release: one more than the highest v<n> tag in the repo, taken by the `version` job before anything is built, put on every image, and — once all four are pushed — on the commit as a git tag by the `release` job. so v13 is a set of four images that exist, and the commit they came from. a commit already tagged (a re-run) keeps its number. one run at a time (`concurrency`), so two pushes cannot both take v13. on the box, deploy.sh finds the highest v<n> reachable from its HEAD and records it after the health check: /api/health says it under `version`. `./scripts/deploy.sh --images v13` pins the set by hand. see docs/spec.md, "deploy script", and api/src/release.rs. the box then runs ./scripts/deploy.sh --pull --images and pulls those, building nothing. free: actions minutes are unlimited for a public repo, and public packages cost nothing. the runners are x86-64, so no emulation: the same dockerfiles ./scripts/deploy.sh and ./scripts/ship.sh use, built natively on 4 cores. the dependency layers are cached between runs (type=gha), so a source change is a few minutes; a Cargo.lock change rebuilds them once. the GITHUB_TOKEN pushes the packages and the tag; no personal token anywhere. packages a workflow creates take the repo's visibility, so from a public repo they are public from the first push and the box pulls without a login. (a push from a laptop with ./scripts/ship.sh makes them private instead; then: github › your profile › Packages › stream-x › Package settings › Change visibility.) a tag pushed with the GITHUB_TOKEN starts no other workflow, by github's rule; nothing here wants one. (at `name: images`)
 - the list this filter copies: a change to it always builds, so the two cannot drift unnoticed (at `- image-paths`)
 - one run at a time, in order: the version is counted from the tags, and the tag lands at the end of the run. a push during a run waits; a third replaces the one waiting (its commit gets no number of its own, the next run's set covers it) (at `concurrency:`)
 - the names everything below uses: the image tag, the registry owner, the release (at `version:`)
@@ -386,7 +386,7 @@ the node manager (docs/fleet.md, node manager). what replicas and rolls added:
 - the tag: the last commit that touched what the images are built from, 7 characters, the same rule and the same list (./image-paths) as deploy.sh and ship.sh. owner lowercased, ghcr wants that (at `- id: meta`)
 - BUILD stays the commit, not the release: it is what the image was built from, and /api/health says the release from the database (api/src/release.rs), so an image that did not change between two releases is the same image under two tags (at `- uses: docker/build-push-action@v6`)
 - links the package to this repo on github; the version is on the image for `docker image inspect` (at `labels: |`)
-- the git tag, last: only once all five images are in the registry under v<n>, so the tag never names a release that is not there. a failed image leaves no tag, and the next run takes the same number again, over the half-pushed set (at `release:`)
+- the git tag, last: only once all three images are in the registry under v<n>, so the tag never names a release that is not there. a failed image leaves no tag, and the next run takes the same number again, over the half-pushed set (at `release:`)
 
 ## shell comments inside YAML
 
@@ -398,21 +398,21 @@ the node manager (docs/fleet.md, node manager). what replicas and rolls added:
 
 ## `test/voice-spike.js`
 
-Voice spike (video/src/voice.rs): two browsers hear each other through `video voice`. A and B
+Voice spike (voice/src/voice.rs): two browsers hear each other through `voice`. A and B
 join spike/lounge, each offering one sendrecv m-line (the fake mic) and 15 recvonly ones; each
 hears the other on the m-line the seats frame names, and getStats shows those packets growing.
 C comes and goes without anyone renegotiating (negotiationneeded and signalingState are
 counted), and A and B keep hearing each other while their seats frames show C come and go.
 Closing B's browser frees B's seat: A's seats frame drops it and the next comer sits there.
 Not in scripts/test.sh. Run a server first, then:
-  VOICE_DEV_OPEN=1 PUBLIC_IP=127.0.0.1 cargo run -p video -- voice
+  VOICE_DEV_OPEN=1 PUBLIC_IP=127.0.0.1 cargo run -p voice
   node test/voice-spike.js            (VOICE_URL=ws://127.0.0.1:7881/ws by default)
 A server without VOICE_DEV_OPEN turns the join away and this fails with 'voice is not open'.
 
 ## `test/voice-video.js`
 
-Video in voice (video/src/voice.rs, docs/voice.md): three headless chromes with fake devices
-(a beeping mic, the moving test picture) in one voice room of a `video voice` started with
+Video in voice (voice/src/voice.rs, docs/voice.md): three headless chromes with fake devices
+(a beeping mic, the moving test picture) in one voice room of a `voice` started with
 VOICE_DEV_OPEN=1. Each joins with the page's offer (1 sendrecv mic + 15 recvonly audio), then:
 A and B turn their cameras on (a new sendonly VP8 m-line, offered again with its mid named
 `camera`), and every one of A, B and C gets the others' audio and video with frames decoding,
@@ -422,12 +422,12 @@ goes off (its line inactive) and the others' seats frames drop it while the scre
 going; B's mute and deafen show in A's seats frame; C leaves and the rest go on. How long a
 new viewer waits for its first picture (the PLI on subscribe) is printed and kept under 3s.
 Not in scripts/test.sh: it needs its own voice server. Run one first, then this:
-  VOICE_DEV_OPEN=1 PUBLIC_IP=127.0.0.1 VOICE_WS_PORT=17881 VOICE_UDP_PORT=17883 cargo run -p video -- voice
+  VOICE_DEV_OPEN=1 PUBLIC_IP=127.0.0.1 VOICE_WS_PORT=17881 VOICE_UDP_PORT=17883 cargo run -p voice
   VOICE_URL=ws://127.0.0.1:17881/ws node test/voice-video.js
 
 ## `test/voice.js`
 
-Voice channels (api/src/voice.rs, video/src/voice.rs). Two parts.
+Voice channels (api/src/voice.rs, voice/src/voice.rs). Two parts.
 The api part always runs: a voice channel is made (kind voice in the room and on the channel
 fact; a kind that is neither 400), it is no chat (its socket and its search say `no such
 channel`), the voice power is reached like any other (a roles holder cannot hand it out, the
