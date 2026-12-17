@@ -1,13 +1,13 @@
 import { useAtomValue } from 'jotai';
-import { type ReactNode, useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
 
 import { type AboutPage, isBlank } from '@/infra/about-blocks';
 import { ApiError, api } from '@/infra/api';
 import { meAtom } from '@/infra/atoms/auth-atoms';
-import { startSocials } from '@/infra/atoms/profile-atoms';
+import { myNameAtom } from '@/infra/atoms/profile-atoms';
 import { cleanName, isValidName } from '@/infra/names';
-import type { Socials as SocialsDoc } from '@/infra/socials';
+import { type SocialLink, socialHref, type Socials as SocialsDoc } from '@/infra/socials';
 import { useTabTitle } from '@/infra/use-tab-title';
 import { PageView } from '@/shared-components/about/PageView';
 import { Button } from '@/shared-components/Button';
@@ -15,8 +15,6 @@ import { Face } from '@/shared-components/Face';
 import { PageFrame } from '@/shared-components/PageFrame';
 import { Socials } from '@/shared-components/Socials';
 import { SocialsEditor } from '@/shared-components/SocialsEditor';
-
-const SKIP = new Set(['stats', 'socials']);
 
 type Load = { kind: 'loading' } | { kind: 'page'; page: AboutPage } | { kind: 'none' } | { kind: 'failed' };
 
@@ -29,7 +27,7 @@ function usePage(name: string) {
     api
       .aboutBlocks(name)
       .then((page) => {
-        if (live) setLoad({ kind: 'page', page: { ...page, blocks: page.blocks.filter((block) => !SKIP.has(block.kind)) } });
+        if (live) setLoad({ kind: 'page', page: { ...page, blocks: page.blocks.filter((block) => block.kind !== 'stats') } });
       })
       .catch((err: unknown) => {
         if (!live) return;
@@ -47,6 +45,14 @@ function usePage(name: string) {
   return { load, retry, saved };
 }
 
+function shownDraft(draft: SocialsDoc, saved: SocialsDoc): SocialsDoc {
+  const links = draft.links.flatMap((link): SocialLink[] => {
+    const url = socialHref(link.url);
+    return url ? [{ ...link, url, label: link.label.trim() }] : [];
+  });
+  return links.length > 0 ? { ...draft, links } : saved;
+}
+
 function Nothing({ name, avatar, children }: { name: string; avatar: number | null; children?: ReactNode }) {
   return (
     <div className="flex flex-col items-center gap-3 py-16 text-center">
@@ -59,14 +65,18 @@ function Nothing({ name, avatar, children }: { name: string; avatar: number | nu
 
 function Loaded({ name, page, mine, onSaved }: { name: string; page: AboutPage; mine: boolean; onSaved: (socials: SocialsDoc) => void }) {
   const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(page.socials);
   const links = page.socials.links.length;
   const shown = page.blocks.filter((block) => !isBlank(block, links));
+  const inPage = shown.some((block) => block.kind === 'socials');
+  const open = editing && mine;
+  const meta = useMemo(() => (open && inPage ? { ...page, socials: shownDraft(draft, page.socials) } : page), [open, inPage, page, draft]);
   const edit = mine && (
     <Button
       id="socials-edit"
       size="sm"
       onClick={() => {
-        startSocials(page.socials);
+        setDraft(page.socials);
         setEditing(true);
       }}
     >
@@ -77,25 +87,18 @@ function Loaded({ name, page, mine, onSaved }: { name: string; page: AboutPage; 
     <>
       {shown.length > 0 && (
         <section id={`profile-${name}`} aria-label={name}>
-          <PageView blocks={page.blocks} cols={page.cols} meta={page} name={name} id={`profile-${name}`} />
+          <PageView blocks={page.blocks} cols={page.cols} meta={meta} name={name} id={`profile-${name}`} />
         </section>
       )}
-      {editing && mine ? (
-        <SocialsEditor
-          name={name}
-          onSaved={(doc) => {
-            onSaved(doc);
-            setEditing(false);
-          }}
-          onCancel={() => setEditing(false)}
-        />
+      {open ? (
+        <SocialsEditor name={name} doc={page.socials} styled={!inPage} onDraft={setDraft} onSaved={onSaved} onDone={() => setEditing(false)} />
       ) : shown.length === 0 && links === 0 ? (
         <Nothing name={name} avatar={page.avatar}>
           {edit}
         </Nothing>
       ) : (
         <>
-          {links > 0 && <Socials name={name} doc={page.socials} />}
+          {!inPage && links > 0 && <Socials doc={page.socials} />}
           {edit && <div>{edit}</div>}
         </>
       )}
@@ -106,6 +109,8 @@ function Loaded({ name, page, mine, onSaved }: { name: string; page: AboutPage; 
 function Body({ name }: { name: string }) {
   const { load, retry, saved } = usePage(name);
   const me = useAtomValue(meAtom);
+  const myName = useAtomValue(myNameAtom);
+  const mine = load.kind === 'page' && myName === name && (me === name || load.page.joined === null);
   useTabTitle(name);
   return (
     <PageFrame title={name} titleId="profile-title" wide>
@@ -117,7 +122,7 @@ function Body({ name }: { name: string }) {
             ))}
           </div>
         )}
-        {load.kind === 'page' && me !== undefined && <Loaded name={name} page={load.page} mine={me === name} onSaved={saved} />}
+        {load.kind === 'page' && me !== undefined && <Loaded key={String(mine)} name={name} page={load.page} mine={mine} onSaved={saved} />}
         {load.kind === 'none' && <Nothing name={name} avatar={null} />}
         {load.kind === 'failed' && (
           <div className="flex flex-col items-center gap-3 py-16 text-center">

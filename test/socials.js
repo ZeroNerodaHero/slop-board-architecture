@@ -23,11 +23,6 @@ async function step(name, fn) {
   const ms = () => String(Date.now() - t0).padStart(6);
   try {
     const info = await fn();
-    if (info && typeof info === 'object' && info.skip) {
-      results.push('skip');
-      console.log(`SKIP  ${name.padEnd(70)} ${ms()} ms  ${info.skip}`);
-      return;
-    }
     results.push('pass');
     console.log(`PASS  ${name.padEnd(70)} ${ms()} ms  ${info || ''}`);
   } catch (e) {
@@ -214,6 +209,7 @@ const shown = (page) =>
     await o.click('#socials-edit');
     await o.click('#socials-remove-0');
     await o.click('#socials-cancel');
+    await o.click('#socials-discard-confirm-yes');
     await o.waitForSelector('#socials-editor', { state: 'detached', timeout: 5000 });
     expect((await shown(o)).length === 3, 'the page lost a link to a cancelled edit');
     await o.click('#socials-edit');
@@ -262,8 +258,7 @@ const shown = (page) =>
   }
 
   const failed = results.filter((r) => r === 'fail').length;
-  const skipped = results.filter((r) => r === 'skip').length;
-  console.log(`\n${failed ? 'FAIL' : 'PASS'}  ${results.length - failed - skipped}/${results.length}${skipped ? `  (${skipped} skipped)` : ''}`);
+  console.log(`\n${failed ? 'FAIL' : 'PASS'}  ${results.length - failed}/${results.length}`);
   process.exit(failed ? 1 : 0);
 })().catch((e) => {
   console.error('FAIL', e);

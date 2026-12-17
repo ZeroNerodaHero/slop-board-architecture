@@ -1,49 +1,49 @@
 import { RiCloseLine, RiDeleteBinLine } from '@remixicon/react';
-import { useAtomValue } from 'jotai';
 import { useMemo, useRef, useState } from 'react';
 
+import { api, messageOf } from '@/infra/api';
 import {
-  addSocial,
-  editSocial,
-  moveSocial,
-  profileSocialsAtom,
-  profileSocialsDirtyAtom,
-  profileSocialsStatusAtom,
-  removeSocial,
-  saveMySocials,
-  setSocialsLayout,
-  setSocialsSize
-} from '@/infra/atoms/profile-atoms';
-import {
+  cleanSocials,
+  kindOfUrl,
   MAX_SOCIAL_LABEL_CHARS,
   MAX_SOCIAL_URL_CHARS,
   MAX_SOCIALS,
   SOCIAL_KINDS,
+  SOCIALS_LAYOUTS,
+  SOCIALS_SIZES,
   type SocialKind,
   type SocialLink,
   socialHref,
   type Socials as SocialsDoc,
-  type SocialsLayout,
-  type SocialsSize
+  socialsKey,
+  type SocialsLayout
 } from '@/infra/socials';
 import { Button } from '@/shared-components/Button';
 import { ICON_BUTTON } from '@/shared-components/Collapsible';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { INPUT } from '@/shared-components/input';
+import { TextNotice } from '@/shared-components/NoticeDialog';
 import { DragHandle, type DragHandleProps, useReorder } from '@/shared-components/Reorderable';
 import { SOCIAL_ICON, SOCIAL_ICON_PX } from '@/shared-components/Socials';
 import { Tooltip } from '@/shared-components/Tooltip';
-import { OptionCard, Status } from '@/shared-components/user-modal/parts';
+import { OptionCard } from '@/shared-components/user-modal/parts';
 import { useSaveShortcut } from '@/shared-components/useSaveShortcut';
 import { cn } from '@/utils/cn';
 
-const LAYOUTS: readonly { layout: SocialsLayout; label: string }[] = [
-  { layout: 'row', label: 'a row' },
-  { layout: 'grid', label: 'a grid' }
-];
-const SIZES: readonly SocialsSize[] = ['small', 'medium', 'large'];
 const SAMPLE_KINDS: readonly SocialKind[] = ['youtube', 'discord', 'x', 'github', 'web'];
 const GROUP_LABEL = 'text-sm font-semibold text-textSecondary';
+
+function withUrl(link: SocialLink, url: string): SocialLink {
+  return { ...link, url, kind: link.kind === 'web' ? (kindOfUrl(socialHref(url) ?? '') ?? 'web') : link.kind };
+}
+
+function moved(links: SocialLink[], from: number, to: number): SocialLink[] {
+  const link = links[from];
+  if (!link || to < 0 || to >= links.length || to === from) return links;
+  const rest = links.filter((_, i) => i !== from);
+  rest.splice(to, 0, link);
+  return rest;
+}
 
 function LayoutPreview({ layout, kinds }: { layout: SocialsLayout; kinds: readonly SocialKind[] }) {
   const shown = (kinds.length > 0 ? kinds : SAMPLE_KINDS).slice(0, 6);
@@ -60,7 +60,10 @@ function LayoutPreview({ layout, kinds }: { layout: SocialsLayout; kinds: readon
         return (
           <span
             key={`${kind}-${i}`}
-            className={cn('flex items-center border border-primaryStroke', layout === 'row' ? 'h-5 gap-1 rounded-control px-1' : 'h-7 flex-col justify-center gap-0.5 rounded-card')}
+            className={cn(
+              'flex items-center border border-primaryStroke',
+              layout === 'row' ? 'h-5 gap-1 rounded-control px-1' : 'h-7 flex-col justify-center gap-0.5 rounded-card'
+            )}
           >
             <Icon size={10} />
             <span className={cn('h-1 bg-textTertiary', layout === 'row' ? 'w-5' : 'w-3')} />
@@ -71,7 +74,17 @@ function LayoutPreview({ layout, kinds }: { layout: SocialsLayout; kinds: readon
   );
 }
 
-function LinkRow({ link, i, focus, handle, item }: { link: SocialLink; i: number; focus: boolean; handle: DragHandleProps; item: { 'data-reorder-item': string } }) {
+interface LinkRowProps {
+  link: SocialLink;
+  i: number;
+  focus: boolean;
+  handle: DragHandleProps;
+  item: { 'data-reorder-item': string };
+  onChange: (link: SocialLink) => void;
+  onRemove: () => void;
+}
+
+function LinkRow({ link, i, focus, handle, item, onChange, onRemove }: LinkRowProps) {
   const Icon = SOCIAL_ICON[link.kind];
   const bad = link.url.trim() !== '' && socialHref(link.url) === null;
   return (
@@ -94,7 +107,7 @@ function LinkRow({ link, i, focus, handle, item }: { link: SocialLink; i: number
         id={`socials-url-${i}`}
         aria-label={`link ${i + 1} url`}
         value={link.url}
-        onChange={(e) => editSocial(i, { url: e.target.value })}
+        onChange={(e) => onChange(withUrl(link, e.target.value))}
         placeholder="link"
         inputMode="url"
         maxLength={MAX_SOCIAL_URL_CHARS}
@@ -109,7 +122,7 @@ function LinkRow({ link, i, focus, handle, item }: { link: SocialLink; i: number
         id={`socials-label-${i}`}
         aria-label={`link ${i + 1} label`}
         value={link.label}
-        onChange={(e) => editSocial(i, { label: e.target.value })}
+        onChange={(e) => onChange({ ...link, label: e.target.value })}
         placeholder={link.kind}
         maxLength={MAX_SOCIAL_LABEL_CHARS}
         autoComplete="off"
@@ -120,7 +133,7 @@ function LinkRow({ link, i, focus, handle, item }: { link: SocialLink; i: number
           id={`socials-remove-${i}`}
           type="button"
           aria-label={`remove link ${i + 1}`}
-          onClick={() => removeSocial(i)}
+          onClick={onRemove}
           className={cn(ICON_BUTTON, 'col-start-4 row-start-1 hover:border-decrease hover:text-decrease sm:col-start-5')}
         >
           <RiCloseLine aria-hidden size={16} />
@@ -130,28 +143,66 @@ function LinkRow({ link, i, focus, handle, item }: { link: SocialLink; i: number
   );
 }
 
-export function SocialsEditor({ name, onSaved, onCancel }: { name: string; onSaved: (doc: SocialsDoc) => void; onCancel: () => void }) {
-  const draft = useAtomValue(profileSocialsAtom);
-  const status = useAtomValue(profileSocialsStatusAtom);
-  const dirty = useAtomValue(profileSocialsDirtyAtom);
-  const [focusRow, setFocusRow] = useState(-1);
+interface SocialsEditorProps {
+  name: string;
+  doc: SocialsDoc;
+  styled: boolean;
+  onDraft: (doc: SocialsDoc) => void;
+  onSaved: (doc: SocialsDoc) => void;
+  onDone: () => void;
+}
+
+export function SocialsEditor({ name, doc, styled, onDraft, onSaved, onDone }: SocialsEditorProps) {
+  const [draft, setDraftState] = useState(doc);
+  const [saved, setSaved] = useState(doc);
+  const [notice, setNotice] = useState('');
   const [asking, setAsking] = useState(false);
+  const [focusRow, setFocusRow] = useState(-1);
+  const latest = useRef(draft);
+  const saving = useRef(false);
+  const dirty = socialsKey(draft) !== socialsKey(saved);
   const kinds = useMemo(() => draft.links.map((l) => l.kind), [draft]);
   const keys = useMemo(() => draft.links.map((_, i) => String(i)), [draft]);
   const full = draft.links.length >= MAX_SOCIALS;
+
+  const setDraft = (next: SocialsDoc) => {
+    latest.current = next;
+    setDraftState(next);
+    onDraft(next);
+  };
+  const setLinks = (links: SocialLink[]) => setDraft({ ...latest.current, links });
+
   const reorder = useReorder({
     keys,
-    name: (key) => {
-      const link = draft.links[Number(key)];
-      return link ? link.label.trim() || link.kind : 'link';
-    },
-    onMove: (key, to) => moveSocial(Number(key), to),
+    name: (key) => `link ${Number(key) + 1}`,
+    onMove: (key, to) => setLinks(moved(latest.current.links, Number(key), to)),
     keyedByIndex: true
   });
-  const save = () =>
-    saveMySocials(name).then((kept) => {
-      if (kept) onSaved(kept);
-    });
+
+  const save = async () => {
+    if (saving.current) return;
+    const sent = latest.current;
+    const links: SocialLink[] = [];
+    for (const [i, link] of sent.links.entries()) {
+      const url = socialHref(link.url);
+      if (!url) {
+        setNotice(`not saved: link ${i + 1} is not a url`);
+        return;
+      }
+      links.push({ kind: link.kind, url, label: link.label.trim() });
+    }
+    saving.current = true;
+    try {
+      const kept = cleanSocials((await api.saveSocials(name, { layout: sent.layout, size: sent.size, links })).socials);
+      onSaved(kept);
+      if (latest.current === sent) onDone();
+      else setSaved(kept);
+    } catch (err) {
+      setNotice(`not saved: ${messageOf(err)}`);
+    } finally {
+      saving.current = false;
+    }
+  };
   const root = useRef<HTMLDivElement | null>(null);
   const saveRef = useSaveShortcut({ dirty, root, press: false, save });
   const SizeIcon = SOCIAL_ICON[kinds[0] ?? 'web'];
@@ -165,7 +216,20 @@ export function SocialsEditor({ name, onSaved, onCancel }: { name: string; onSav
             {reorder.order.map((key) => {
               const i = Number(key);
               const link = draft.links[i];
-              return link && <LinkRow key={key} link={link} i={i} focus={i === focusRow} handle={reorder.handle(key)} item={reorder.item(key)} />;
+              return (
+                link && (
+                  <LinkRow
+                    key={key}
+                    link={link}
+                    i={i}
+                    focus={i === focusRow}
+                    handle={reorder.handle(key)}
+                    item={reorder.item(key)}
+                    onChange={(next) => setLinks(latest.current.links.map((l, n) => (n === i ? next : l)))}
+                    onRemove={() => setLinks(latest.current.links.filter((_, n) => n !== i))}
+                  />
+                )
+              );
             })}
           </ul>
           {reorder.status}
@@ -186,7 +250,10 @@ export function SocialsEditor({ name, onSaved, onCancel }: { name: string; onSav
                   type="button"
                   aria-label={`add ${kind}`}
                   disabled={full}
-                  onClick={() => setFocusRow(addSocial(kind))}
+                  onClick={() => {
+                    setFocusRow(latest.current.links.length);
+                    setLinks([...latest.current.links, { kind, url: '', label: '' }]);
+                  }}
                   className="flex h-10 w-10 items-center justify-center rounded-control border border-primaryStroke bg-background text-textSecondary hover:border-primaryBlue hover:text-primaryBlue focus-visible:border-primaryBlue focus-visible:outline-none disabled:cursor-default disabled:opacity-40 disabled:hover:border-primaryStroke disabled:hover:text-textSecondary"
                 >
                   <Icon aria-hidden size={20} />
@@ -200,53 +267,57 @@ export function SocialsEditor({ name, onSaved, onCancel }: { name: string; onSav
         </p>
       </div>
 
-      <fieldset className="m-0 border-0 p-0">
-        <legend className={GROUP_LABEL}>layout</legend>
-        <div role="presentation" className="mt-1.5 grid grid-cols-1 gap-4 sm:grid-cols-2">
-          {LAYOUTS.map(({ layout, label }) => (
-            <OptionCard
-              key={layout}
-              id={`socials-layout-${layout}`}
-              name="socials-layout"
-              checked={layout === draft.layout}
-              onChange={() => setSocialsLayout(layout)}
-              picture={<LayoutPreview layout={layout} kinds={kinds} />}
-              label={label}
-            />
-          ))}
-        </div>
-      </fieldset>
+      {styled && (
+        <>
+          <fieldset className="m-0 border-0 p-0">
+            <legend className={GROUP_LABEL}>layout</legend>
+            <div role="presentation" className="mt-1.5 grid grid-cols-1 gap-4 sm:grid-cols-2">
+              {SOCIALS_LAYOUTS.map((layout) => (
+                <OptionCard
+                  key={layout}
+                  id={`socials-layout-${layout}`}
+                  name="socials-layout"
+                  checked={layout === draft.layout}
+                  onChange={() => setDraft({ ...latest.current, layout })}
+                  picture={<LayoutPreview layout={layout} kinds={kinds} />}
+                  label={layout}
+                />
+              ))}
+            </div>
+          </fieldset>
 
-      <fieldset className="m-0 border-0 p-0">
-        <legend className={GROUP_LABEL}>size</legend>
-        <div role="presentation" className="mt-1.5 grid grid-cols-1 gap-4 sm:grid-cols-3">
-          {SIZES.map((size) => (
-            <OptionCard
-              key={size}
-              id={`socials-size-${size}`}
-              name="socials-size"
-              checked={size === draft.size}
-              onChange={() => setSocialsSize(size)}
-              picture={
-                <span className="flex h-10 items-center">
-                  <SizeIcon aria-hidden size={SOCIAL_ICON_PX[size]} />
-                </span>
-              }
-              label={size}
-            />
-          ))}
-        </div>
-      </fieldset>
+          <fieldset className="m-0 border-0 p-0">
+            <legend className={GROUP_LABEL}>size</legend>
+            <div role="presentation" className="mt-1.5 grid grid-cols-1 gap-4 sm:grid-cols-3">
+              {SOCIALS_SIZES.map((size) => (
+                <OptionCard
+                  key={size}
+                  id={`socials-size-${size}`}
+                  name="socials-size"
+                  checked={size === draft.size}
+                  onChange={() => setDraft({ ...latest.current, size })}
+                  picture={
+                    <span className="flex h-10 items-center">
+                      <SizeIcon aria-hidden size={SOCIAL_ICON_PX[size]} />
+                    </span>
+                  }
+                  label={size}
+                />
+              ))}
+            </div>
+          </fieldset>
+        </>
+      )}
 
       <div className="flex flex-wrap items-center gap-3">
         <Button ref={saveRef} id="socials-save" size="sm" variant="outline" onClick={() => void save()}>
           save links
         </Button>
-        <Button id="socials-cancel" size="sm" onClick={() => (dirty ? setAsking(true) : onCancel())}>
+        <Button id="socials-cancel" size="sm" onClick={() => (dirty ? setAsking(true) : onDone())}>
           cancel
         </Button>
       </div>
-      <Status id="socials-status" text={status} quiet />
+      {notice && <TextNotice id="socials-status-dialog" text={notice} onClose={() => setNotice('')} />}
       {asking && (
         <ConfirmDialog
           id="socials-discard-confirm"
@@ -255,7 +326,7 @@ export function SocialsEditor({ name, onSaved, onCancel }: { name: string; onSav
           heroDanger
           yes="discard"
           no="keep"
-          onYes={onCancel}
+          onYes={onDone}
           onNo={() => setAsking(false)}
         />
       )}

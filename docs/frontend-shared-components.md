@@ -930,7 +930,7 @@ lands. Marked busy, and named, so a screen reader knows what the grey is.
 `export function Socials`: Where else to find them (docs/socials.md): their links as icons, in a line that wraps or as
 a grid of squares, at the size they picked. Every link leaves this origin through
 `ExternalLink` (a new tab, the word first while the links setting asks); in a row the host is
-in a tooltip, so a hover says where a `twitch` icon really goes. On `/profile/<name>` and in the
+in a tooltip, so a hover says where a `youtube` icon really goes. On `/profile/<name>` and in the
 profile popup. `data-layout` and `data-size` are for the tests.
 
 ## `frontend/src/shared-components/SocialsEditor.tsx`
@@ -938,8 +938,9 @@ profile popup. `data-layout` and `data-size` are for the tests.
 `export function SocialsEditor`: The links' editor (docs/socials.md), on my own `/profile/<name>` in the links' place: the
 rows (a left drag handle that moves by keyboard too, the url, the label, ×), a square per kind
 to add one (its row appears with the url box focused), the layout and size cards, `save links`
-and `cancel`. The draft lives in profile-atoms, seeded from the page by `startSocials` each
-time it opens; a save hands the kept document back to the page and closes it.
+and `cancel`. The draft is its own state, seeded from the page each time it opens and handed
+up as it changes, so a `socials` block on the page can follow it (the layout and size cards are
+left out then); a save hands the kept document back and closes it.
 
 ## `frontend/src/shared-components/StatusLine.tsx`
 

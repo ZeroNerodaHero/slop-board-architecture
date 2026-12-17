@@ -21,6 +21,7 @@ import { SHEET_CLOSE, SHEET_DIALOG, SHEET_TALL, SheetGrab, useSheetBack } from '
 import { Who, Word } from '@/shared-components/PersonRow';
 import { Bone, Skeleton } from '@/shared-components/Skeleton';
 import { Socials } from '@/shared-components/Socials';
+import { Tooltip } from '@/shared-components/Tooltip';
 import { useHeardUid, VoiceLevel } from '@/shared-components/VoiceLevel';
 import { cn } from '@/utils/cn';
 import { monthOf } from '@/utils/since';
@@ -281,12 +282,12 @@ export function ProfileCard({
                     {card.joined_at && (
                       <p id="profile-popup-joined" className="text-sm text-textSecondary">
                         joined{' '}
-                        <time dateTime={card.joined_at} title={new Date(card.joined_at).toLocaleDateString()}>
-                          {monthOf(card.joined_at)}
-                        </time>
+                        <Tooltip content={new Date(card.joined_at).toLocaleDateString()}>
+                          <time dateTime={card.joined_at}>{monthOf(card.joined_at)}</time>
+                        </Tooltip>
                       </p>
                     )}
-                    <Socials id="profile-popup-socials" name={name} doc={socials} />
+                    <Socials id="profile-popup-socials" doc={socials} />
                   </div>
                 )}
               </div>

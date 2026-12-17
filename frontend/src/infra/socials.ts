@@ -22,9 +22,9 @@ export const SOCIAL_KINDS = [
   'web'
 ] as const;
 export type SocialKind = (typeof SOCIAL_KINDS)[number];
-const SOCIALS_LAYOUTS = ['row', 'grid'] as const;
+export const SOCIALS_LAYOUTS = ['row', 'grid'] as const;
 export type SocialsLayout = (typeof SOCIALS_LAYOUTS)[number];
-const SOCIALS_SIZES = ['small', 'medium', 'large'] as const;
+export const SOCIALS_SIZES = ['small', 'medium', 'large'] as const;
 export type SocialsSize = (typeof SOCIALS_SIZES)[number];
 
 export interface SocialLink {

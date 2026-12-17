@@ -150,13 +150,11 @@ here guesses. Same shape as the other atom modules. See docs/status.md.
 
 My profile, from anywhere: the status (one line beside the name; `bio` on the wire, since
 `status` is the presence choice's word, docs/status.md), the picture, what my stream's page
-shows while I am not live (the offline picture and the line under the word), and where
-else to find me (the links, docs/socials.md), edited on my own `/profile/<name>`. All saved under the name I am, which is the login, else the nick
-lowercased (every valid nick is a valid name). The user modal's profile tab edits the
-first three and the corner panel shows the picture. Its own atoms, not the go live page's
-(that page keeps only the thumbnails and the picture library, under the name it streams as,
-and resets them when it is left). The links are bridged to the watch page below, so my own
-page follows a save.
+shows while I am not live (the offline picture and the line under the word). All saved under
+the name I am (`myNameAtom`), which is the login, else the nick lowercased (every valid nick
+is a valid name). The user modal's profile tab edits them and the corner panel shows the
+picture. Its own atoms, not the go live page's (that page keeps only the thumbnails and the
+picture library, under the name it streams as, and resets them when it is left).
 
 ## `atoms/profile-popup-atoms.ts`
 

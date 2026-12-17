@@ -8,19 +8,6 @@ import type { AvatarPick } from '@/infra/avatar-pick';
 import { onEvents, reconnectEvents } from '@/infra/events';
 import { cleanName, isValidName } from '@/infra/names';
 import { AVATAR_PICTURE } from '@/infra/picture';
-import {
-  cleanSocials,
-  EMPTY_SOCIALS,
-  kindOfUrl,
-  MAX_SOCIALS,
-  type SocialKind,
-  type SocialLink,
-  type Socials,
-  socialHref,
-  socialsKey,
-  type SocialsLayout,
-  type SocialsSize
-} from '@/infra/socials';
 import { store } from '@/infra/store';
 
 export const myNameAtom = atom((get) => get(meAtom) ?? cleanName(get(nickAtom)));
@@ -32,10 +19,6 @@ const profileAvatarAtom = atom<number | null>(null);
 const profileCustomAvatarAtom = atom<number | null>(null);
 export const profileAvatarStatusAtom = atom('');
 const profileVerifiedAtom = atom(false);
-export const profileSocialsAtom = atom<Socials>(EMPTY_SOCIALS);
-export const profileSocialsStatusAtom = atom('');
-const savedSocialsAtom = atom<Socials>(EMPTY_SOCIALS);
-export const profileSocialsDirtyAtom = atom((get) => socialsKey(get(profileSocialsAtom)) !== socialsKey(get(savedSocialsAtom)));
 
 export const myAvatarVersionAtom = atom((get) => (get(profileForAtom) === get(myNameAtom) ? get(profileAvatarAtom) : null));
 export const myCustomAvatarAtom = atom((get) => (get(profileForAtom) === get(myNameAtom) ? get(profileCustomAvatarAtom) : null));
@@ -133,79 +116,6 @@ export async function pickMyAvatar(pick: AvatarPick): Promise<boolean> {
   } catch (err) {
     store.set(profileAvatarStatusAtom, `not saved: ${messageOf(err)}`);
     return false;
-  }
-}
-
-function editSocials(change: (doc: Socials) => Socials) {
-  store.set(profileSocialsAtom, change(store.get(profileSocialsAtom)));
-  if (store.get(profileSocialsStatusAtom)) store.set(profileSocialsStatusAtom, '');
-}
-
-export function addSocial(kind: SocialKind): number {
-  const at = store.get(profileSocialsAtom).links.length;
-  if (at >= MAX_SOCIALS) return -1;
-  editSocials((doc) => ({ ...doc, links: [...doc.links, { kind, url: '', label: '' }] }));
-  return at;
-}
-
-export function editSocial(i: number, patch: Partial<Pick<SocialLink, 'url' | 'label'>>) {
-  editSocials((doc) => ({
-    ...doc,
-    links: doc.links.map((link, n) => {
-      if (n !== i) return link;
-      const next = { ...link, ...patch };
-      if (patch.url !== undefined && link.kind === 'web') next.kind = kindOfUrl(socialHref(patch.url) ?? '') ?? 'web';
-      return next;
-    })
-  }));
-}
-
-export function removeSocial(i: number) {
-  editSocials((doc) => ({ ...doc, links: doc.links.filter((_, n) => n !== i) }));
-}
-
-export function moveSocial(from: number, to: number) {
-  editSocials((doc) => {
-    const link = doc.links[from];
-    if (!link || to < 0 || to >= doc.links.length || to === from) return doc;
-    const links = doc.links.filter((_, i) => i !== from);
-    links.splice(to, 0, link);
-    return { ...doc, links };
-  });
-}
-
-export function setSocialsLayout(layout: SocialsLayout) {
-  editSocials((doc) => ({ ...doc, layout }));
-}
-
-export function setSocialsSize(size: SocialsSize) {
-  editSocials((doc) => ({ ...doc, size }));
-}
-
-export function startSocials(doc: Socials) {
-  store.set(savedSocialsAtom, doc);
-  store.set(profileSocialsAtom, doc);
-  store.set(profileSocialsStatusAtom, '');
-}
-
-export async function saveMySocials(name: string): Promise<Socials | null> {
-  store.set(profileSocialsStatusAtom, '');
-  const draft = store.get(profileSocialsAtom);
-  const links: SocialLink[] = [];
-  for (const [i, link] of draft.links.entries()) {
-    const url = socialHref(link.url);
-    if (!url) {
-      store.set(profileSocialsStatusAtom, `not saved: link ${i + 1} is not a url`);
-      return null;
-    }
-    links.push({ kind: link.kind, url, label: link.label.trim() });
-  }
-  try {
-    const saved = await api.saveSocials(name, { layout: draft.layout, size: draft.size, links });
-    return cleanSocials(saved.socials);
-  } catch (err) {
-    store.set(profileSocialsStatusAtom, `not saved: ${messageOf(err)}`);
-    return null;
   }
 }
 
