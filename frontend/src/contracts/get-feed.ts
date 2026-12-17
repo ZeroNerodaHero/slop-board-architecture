@@ -1,14 +1,15 @@
-import type { FeedItem } from '@/contracts/model'
-import { boardStore } from '@/app/board/store'
+import type { FeedPost } from '@/contracts/model'
+import { request } from '@/infra/api'
 
 export interface GetFeedResponse {
-  posts: FeedItem[]
+  posts: FeedPost[]
   next: number | null
 }
 
-export const endpoint = 'GET /api/feed'
-
-export function getFeed(): GetFeedResponse {
-  const posts = boardStore.get()
-  return { posts, next: posts.length ? posts[posts.length - 1]!.postId : null }
+export function getFeed(board: string | null = null, before: number | null = null): Promise<GetFeedResponse> {
+  const query = new URLSearchParams()
+  if (board) query.set('board', board)
+  if (before !== null) query.set('before', String(before))
+  const tail = query.toString()
+  return request<GetFeedResponse>('GET', tail ? `/api/feed?${tail}` : '/api/feed')
 }

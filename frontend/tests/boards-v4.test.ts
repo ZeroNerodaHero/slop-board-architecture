@@ -3,12 +3,12 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
-import { makeThreadSlug, slugifySubject } from '../src/app/board/slug.ts'
-
 const read = (path: string) => readFileSync(join(import.meta.dirname, '../src', path), 'utf8')
 
 const home = read('app/home/HomePage.tsx')
 const feed = read('app/home/boards-feed.tsx')
+const feedLive = read('app/home/feed-live.ts')
+const side = read('app/home/side.tsx')
 const board = read('app/board/BoardPage.tsx')
 const catalog = read('app/board/catalog.tsx')
 const row = read('app/board/thread-row.tsx')
@@ -17,8 +17,8 @@ const sidebar = read('app/board/ThreadSidebar.tsx')
 const compose = read('app/board/compose.tsx')
 const prefs = read('app/board/prefs.tsx')
 const clock = read('app/board/clock.ts')
-const slugSrc = read('app/board/slug.ts')
-const storeSrc = read('app/board/store.ts')
+const data = read('app/board/data.ts')
+const files = read('app/board/FileCard.tsx')
 
 test('new posts replaces live posts across home', () => {
   assert.doesNotMatch(home, /live posts/i)
@@ -27,8 +27,33 @@ test('new posts replaces live posts across home', () => {
   assert.match(feed, /new posts/)
   assert.match(feed, /<span id="live-title"/)
   assert.doesNotMatch(feed, /id="live-title"[\s\S]{0,400}<button|resume|RiPlayLine|RiPauseLine|setPaused|aria-pressed/)
-  assert.match(feed, /setHover\(true\)/)
-  assert.match(feed, /setAway\(!atTop\)/)
+  assert.match(feed, /setFeedHover\(true\)/)
+  assert.match(feed, /setFeedAway\(!atTop\)/)
+})
+
+test('the home feed is the api feed, held while hovered and fed by board:feed', () => {
+  assert.match(feedLive, /getFeed\(\)/)
+  assert.match(feedLive, /useFeedEvents\(/)
+  assert.match(feedLive, /if \(held\(\)\) queued = \[post, \.\.\.queued\]/)
+  assert.match(data, /onBoardFrame\('board:feed'/)
+  assert.match(data, /`board:\$\{board\}:\$\{slug\}`/)
+  assert.match(data, /'board_post'/)
+  assert.match(data, /'board_post_removed'/)
+  assert.match(data, /'board_thread_state'/)
+})
+
+test('home stats show the api totals with one word labels', () => {
+  assert.match(side, /data\?\.totals\.posts/)
+  for (const label of ['threads', 'images', 'archived']) assert.match(side, new RegExp(`label: '${label}', value: data\\?\\.totals\\.${label}`))
+  assert.match(side, /label: 'boards', value: data\?\.boards\.length/)
+  assert.match(side, /\$\{board\.threads\} threads/)
+  assert.doesNotMatch(side, /Ri[A-Z]\w+/)
+})
+
+test('a post file renders with the shared players', () => {
+  assert.match(files, /<ChatVideoPlayer video=\{videoOf\(file\)\} \/>/)
+  assert.match(files, /\?download=1/)
+  assert.match(thread, /<BoardFile file=\{post\.file\} \/>/)
 })
 
 test('board catalog is the default dense grid and the list stays a divider', () => {
@@ -38,7 +63,7 @@ test('board catalog is the default dense grid and the list stays a divider', () 
   assert.doesNotMatch(board, /ARCHIVE/)
   assert.match(board, /id="board-new-thread"/)
   assert.match(board, /ThreadRow/)
-  assert.match(board, /CatalogGrid/)
+  assert.match(sidebar, /<CatalogGrid id="board-catalog" cards=\{active\} color=\{color\} \/>/)
   assert.match(board, /=== 'list' \? 'list' : 'catalog'/)
   assert.match(board, /useFileDrop/)
   assert.match(board, /onAnimationEnd/)
@@ -51,10 +76,11 @@ test('board catalog is the default dense grid and the list stays a divider', () 
   assert.doesNotMatch(catalog, /shadow-|ring-/)
 })
 
-test('hide words lives in an overflow menu opening a ConfirmDialog', () => {
-  assert.match(prefs, /MenuButton/)
+test('hide words opens a ConfirmDialog and saves to the account or this browser', () => {
   assert.match(prefs, /ConfirmDialog/)
-  assert.match(prefs, /label: 'hide words'/)
+  assert.match(prefs, /aria-label="hide words"/)
+  assert.match(prefs, /hideWord\(word\) : showWord\(word\)/)
+  assert.match(prefs, /writeLocalFilters\(/)
   assert.doesNotMatch(prefs, /BOARDS\.map/)
 })
 
@@ -73,10 +99,20 @@ test('opening post requires an image while replies do not', () => {
   assert.match(compose, /disabled=\{!ready\}/)
 })
 
+test('a post uploads its files first, then sends their ids with a fresh human token', () => {
+  assert.match(compose, /uploadImage\(item\.file, await take\(\)\)/)
+  assert.match(compose, /uploadFile\(item\.file, await take\(\)\)/)
+  assert.match(compose, /uploadAudio\(draft\.clip\.blob, draft\.clip\.peaks, await take\(\)\)/)
+  assert.match(compose, /turnstileToken: await human\.take\(\)/)
+  assert.match(compose, /turnstileToken: await take\(\)/)
+  assert.match(compose, /<NoticeDialog id=\{`\$\{id\}-failed`\}/)
+  assert.match(compose, /one file per post/)
+})
+
 test('thread images keep a fixed ratio and open in the group viewer', () => {
   assert.match(thread, /<ThreadImages/)
   assert.match(thread, /<MediaView/)
-  assert.match(thread, /shown=\{shots\.map\(\(shot\) => shot\.image\.src\)\}/)
+  assert.match(thread, /shown=\{shots\.map\(\(shot\) => shot\.image\.id\)\}/)
   assert.match(thread, /OpenMediaContext/)
   assert.doesNotMatch(thread, /expand image|collapse image|function Shot/)
   assert.doesNotMatch(compose, /expand image|collapse image/)
@@ -142,23 +178,10 @@ test('thread page has a fixed-width layout-stable sidebar on desktop and a botto
   assert.match(sidebar, /open:flex/)
 })
 
-test('thread slugs append a random 6-char lowercase base36 suffix and seeded slugs match', () => {
-  assert.equal(slugifySubject('Linux Fan Curve!'), 'linux-fan-curve')
-  assert.equal(slugifySubject('   friday co-op   '), 'friday-co-op')
-  assert.equal(slugifySubject('???'), 'thread')
-
-  const a = makeThreadSlug('linux fan curve')
-  const b = makeThreadSlug('linux fan curve')
-  assert.match(a, /^linux-fan-curve-[0-9a-z]{6}$/)
-  assert.match(b, /^linux-fan-curve-[0-9a-z]{6}$/)
-  assert.notEqual(a, b)
-
-  const seeded = [...storeSrc.matchAll(/slug:\s*'([^']+)'/g)].map((m) => m[1]!)
-  assert.ok(seeded.length >= 19)
-  for (const slug of seeded) {
-    assert.match(slug, /^[a-z0-9]+(?:-[a-z0-9]+)*-[0-9a-z]{6}$/, slug)
-  }
-  assert.match(storeSrc, /uniqueSlug\(board, subject\)/)
+test('a new thread goes to the slug the api made', () => {
+  assert.match(compose, /navigate\(`\/board\/\$\{board\}\/\$\{made\.thread\.slug\}`\)/)
+  assert.match(thread, /mine=\{mine\.has\(post\.id\)\}/)
+  assert.match(thread, /asked=\{asked\.has\(post\.id\)\}/)
 })
 
 test('board files follow repo rules', () => {
@@ -171,7 +194,10 @@ test('board files follow repo rules', () => {
     ['compose', compose],
     ['prefs', prefs],
     ['clock', clock],
-    ['slug', slugSrc]
+    ['data', data],
+    ['files', files],
+    ['feed', feedLive],
+    ['side', side]
   ]) {
     assert.doesNotMatch(src, /shadow-|box-shadow|ring-|<select|<[a-z][^>]*\btitle=|\/\/ |\/\*[\s\S]*?\*\//, name)
     assert.doesNotMatch(src, /rounded-(md|lg|xl|2xl|full)\b|rounded-\[(?!inherit\])/, name)

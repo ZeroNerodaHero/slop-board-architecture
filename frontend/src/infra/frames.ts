@@ -1,3 +1,4 @@
+import type { BoardPostEvent, BoardPostRemoved, BoardThreadState, FeedPost } from '../contracts/model.ts';
 import { jittered, restartDelay } from './rt/wire.ts';
 
 export type Presence = 'offline' | 'online' | 'dnd';
@@ -133,6 +134,10 @@ export type ServerFrame =
   | { type: 'chat_read'; name: string; room: string }
   | ({ type: 'group'; group: string } & GroupChange)
   | ({ type: 'call'; caller: string; callee: string } & CallChange)
+  | ({ type: 'board_feed' } & FeedPost)
+  | ({ type: 'board_post' } & BoardPostEvent)
+  | ({ type: 'board_post_removed' } & BoardPostRemoved)
+  | ({ type: 'board_thread_state' } & BoardThreadState)
   | { type: 'error'; error: string };
 
 export type LinkPhase = 'off' | 'connecting' | 'open' | 'closed';

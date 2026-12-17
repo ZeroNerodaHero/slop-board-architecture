@@ -1,11 +1,11 @@
-import { BOARDS, type Board } from '@/contracts/model'
+import type { Board, SiteTotals } from '@/contracts/model'
+import { request } from '@/infra/api'
 
 export interface GetBoardsResponse {
   boards: Board[]
+  totals: SiteTotals
 }
 
-export const endpoint = 'GET /api/boards'
-
-export function getBoards(): GetBoardsResponse {
-  return { boards: BOARDS }
+export function getBoards(): Promise<GetBoardsResponse> {
+  return request<GetBoardsResponse>('GET', '/api/boards')
 }

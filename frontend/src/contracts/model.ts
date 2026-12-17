@@ -4,78 +4,76 @@ export interface Board {
   slug: string
   title: string
   hue: number
-  accent: [number, number, number]
+  threads: number
+  posts: number
+  images: number
+  archived: number
 }
 
-function accentOf(hue: number): [number, number, number] {
-  const s = 0.55
-  const l = 0.62
-  const a = s * Math.min(l, 1 - l)
-  const f = (n: number) => {
-    const k = (n + hue / 30) % 12
-    return Math.round((l - a * Math.max(Math.min(k - 3, 9 - k, 1), -1)) * 255)
-  }
-  return [f(0), f(8), f(4)]
+export interface SiteTotals {
+  threads: number
+  posts: number
+  images: number
+  archived: number
 }
-
-export const BOARDS: Board[] = (
-  [
-    { slug: 'meta', title: 'meta', hue: 217 },
-    { slug: 'random', title: 'random', hue: 28 },
-    { slug: 'tech', title: 'tech', hue: 142 },
-    { slug: 'games', title: 'games', hue: 270 },
-    { slug: 'auto', title: 'auto', hue: 45 },
-    { slug: 'anime', title: 'anime', hue: 330 },
-    { slug: 'music', title: 'music', hue: 200 },
-    { slug: 'soc', title: 'soc', hue: 152 }
-  ] as const
-).map((board) => ({ ...board, accent: accentOf(board.hue) }))
 
 export interface PostImage {
+  id: string
   src: string
   alt: string
-  w: number
-  h: number
+  aspect?: number
 }
 
-export interface PostFile {
-  kind: 'text' | 'pdf' | 'video'
-  name: string
-  size: number
-  src: string
-  mime: string
-  pages?: number
-  poster?: string
-  w?: number
-  h?: number
-}
-
-export interface PostVoice {
+export interface PostAudio {
+  id: string
   src: string
   durationMs: number
   peaks?: number[]
 }
 
-export interface PostAccount {
+export interface PostFile {
+  id: string
+  kind: 'pdf' | 'text' | 'video'
+  mime: string
+  name: string
+  size: number
+  src: string
+  pages?: number
+  poster?: string
+  w?: number
+  h?: number
+  durationMs?: number
+}
+
+export interface Author {
   name: string
   avatar: number | null
-  oauth: boolean
+  oauth_verified: boolean
   groups: GroupBadge[]
+}
+
+export interface ReplyPreview {
+  id: number
+  anon: string
+  text: string
+  images: number
+  audio: boolean
+  file: boolean
+  author?: Author
 }
 
 export interface Post {
   id: number
-  board: string
-  slug: string
-  anon: string | null
-  account: PostAccount | null
+  anon: string
   text: string
-  images: PostImage[]
-  files?: PostFile[]
-  voice: PostVoice | null
-  replyTo: number | null
   at: number
-  isMine?: boolean
+  op: boolean
+  images: PostImage[]
+  audio: PostAudio | null
+  file: PostFile | null
+  replyTo: number | null
+  reply: ReplyPreview | null
+  author?: Author
 }
 
 export interface ThreadLink {
@@ -86,7 +84,6 @@ export interface ThreadLink {
 
 export interface Thread {
   id: string
-  board: string
   slug: string
   subject: string
   bumpedAt: number
@@ -95,30 +92,20 @@ export interface Thread {
   closed: boolean
   sunk: boolean
   sticky: boolean
-  listedReplies?: number
-  listedImages?: number
+  replies: number
+  images: number
   continuesFrom: ThreadLink | null
   continuedIn: ThreadLink[]
+  op: Post | null
   posts: Post[]
-}
-
-export interface FeedItem {
-  postId: number
-  board: string
-  slug: string
-  subject: string
-  kind: 'thread' | 'reply'
-  text: string
-  quote: string | null
-  image: PostImage | null
-  at: number
+  hasMoreBefore: boolean
+  hasMoreAfter: boolean
 }
 
 export interface ThreadCard {
   slug: string
   board: string
   subject: string
-  no: number
   bumpedAt: number
   replies: number
   images: number
@@ -128,6 +115,57 @@ export interface ThreadCard {
   sticky: boolean
   excerpt: string
   thumb: string | null
-  thumbW?: number
-  thumbH?: number
+}
+
+export interface FeedPost {
+  postId: number
+  board: string
+  slug: string
+  subject: string
+  kind: 'thread' | 'reply'
+  text: string
+  images: PostImage[]
+  audio: PostAudio | null
+  file: PostFile | null
+  replyTo: number | null
+  reply: ReplyPreview | null
+  at: number
+  closed: boolean
+  sunk: boolean
+  author?: Author
+}
+
+export interface WriteBody {
+  subject?: string
+  text: string
+  imageIds: string[]
+  audioId?: string
+  fileId?: string
+  replyTo?: number
+  asAccount?: boolean
+  continues?: string
+  turnstileToken?: string
+}
+
+export interface BoardPostEvent {
+  board: string
+  slug: string
+  post: Post
+  closed: boolean
+  sunk: boolean
+}
+
+export interface BoardPostRemoved {
+  board: string
+  slug: string
+  postId: number
+}
+
+export interface BoardThreadState {
+  board: string
+  slug: string
+  archived: boolean
+  closed: boolean
+  sunk: boolean
+  sticky: boolean
 }
