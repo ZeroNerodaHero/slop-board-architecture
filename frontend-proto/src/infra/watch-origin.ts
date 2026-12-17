@@ -33,11 +33,23 @@ export function isWatchPath(path: string): boolean {
   return path.startsWith('/watch/');
 }
 
+export function boardOfThread(path: string): string | null {
+  const parts = path.split('/').filter(Boolean);
+  if (parts.length !== 3 || parts[0] !== 'board' || parts[2] === 'archive') return null;
+  return parts[1] ?? null;
+}
+
+function traced(path: string): boolean {
+  return isWatchPath(path) || boardOfThread(path) !== null;
+}
+
 export function trailFor(prev: Location | null, next: Location, action: Action, known: (key: string) => Trail | undefined): Trail | null {
-  if (!prev || action === 'POP' || !isWatchPath(next.pathname)) return null;
+  if (!prev || action === 'POP' || !traced(next.pathname)) return null;
   const before = known(prev.key);
   if (action === 'REPLACE') return before ?? null;
-  if (isWatchPath(prev.pathname)) return before ? { origin: before.origin, depth: before.depth + 1 } : null;
+  if (traced(prev.pathname) && isWatchPath(prev.pathname) === isWatchPath(next.pathname)) {
+    return before ? { origin: before.origin, depth: before.depth + 1 } : null;
+  }
   return { origin: prev.pathname + prev.search + prev.hash, depth: 1 };
 }
 
@@ -61,18 +73,26 @@ function plainClick(e: MouseEvent<HTMLAnchorElement>): boolean {
   return !e.defaultPrevented && e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
 }
 
+function homeOrigin(origin: string): boolean {
+  return origin === '/' || origin.startsWith('/?') || origin.startsWith('/#');
+}
+
 export function useBackTarget(): { to: string; label: string; onClick?: (e: MouseEvent<HTMLAnchorElement>) => void } {
   const location = useLocation();
   const navigate = useNavigate();
-  const trail = isWatchPath(location.pathname) ? trails.get(location.key) : undefined;
-  if (!trail) return { to: '/', label: 'home' };
-  return {
-    to: trail.origin,
-    label: trail.origin === '/' ? 'home' : 'back',
-    onClick: (e) => {
-      if (!plainClick(e)) return;
-      e.preventDefault();
-      void navigate(-trail.depth);
-    }
-  };
+  const thread = boardOfThread(location.pathname);
+  const trail = traced(location.pathname) ? trails.get(location.key) : undefined;
+  if (trail) {
+    return {
+      to: trail.origin,
+      label: homeOrigin(trail.origin) ? 'home' : 'back',
+      onClick: (e) => {
+        if (!plainClick(e)) return;
+        e.preventDefault();
+        void navigate(-trail.depth);
+      }
+    };
+  }
+  if (thread) return { to: `/board/${thread}`, label: 'back' };
+  return { to: '/', label: 'home' };
 }

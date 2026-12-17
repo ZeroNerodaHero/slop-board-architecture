@@ -36,7 +36,6 @@ export function BoardStage() {
       noGoLive
       fit
       boardHead
-      backTo={open ? `/board/${slug}` : undefined}
       titleId={open ? 'thread-title' : 'board-title'}
       title={
         <BoardTitle

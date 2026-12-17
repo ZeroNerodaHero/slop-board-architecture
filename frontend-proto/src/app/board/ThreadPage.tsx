@@ -472,7 +472,6 @@ export function ThreadPage({
       noGoLive
       fit
       boardHead
-      backTo={`/board/${board}`}
       titleId="thread-title"
       title={
         spec ? (

@@ -22,6 +22,19 @@ test('stream to stream keeps the first origin and counts the steps', () => {
   assert.deepEqual(trailFor(at('/watch/x', 'b'), at('/watch/z', 'c'), 'REPLACE', known), { origin: '/active', depth: 1 });
 });
 
+test('a thread opened from a page goes back to that page', () => {
+  assert.deepEqual(
+    trailFor(at('/', 'a'), at('/board/meta/hello', 'b'), 'PUSH', () => undefined),
+    { origin: '/', depth: 1 }
+  );
+  assert.deepEqual(
+    trailFor(at('/board/meta', 'a'), at('/board/meta/hello', 'b'), 'PUSH', () => undefined),
+    { origin: '/board/meta', depth: 1 }
+  );
+  assert.equal(trailFor(null, at('/board/meta/hello', 'b'), 'PUSH', () => undefined), null);
+  assert.equal(trailFor(at('/', 'a'), at('/board/meta/archive', 'b'), 'PUSH', () => undefined), null);
+});
+
 test('a direct load, a pop or a page that is not a stream has no trail', () => {
   assert.equal(
     trailFor(null, at('/watch/x', 'b'), 'PUSH', () => undefined),
