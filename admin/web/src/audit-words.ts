@@ -5,6 +5,13 @@ function capText(n: unknown, fallback: number | undefined): string {
   return fallback == null ? 'default' : String(fallback);
 }
 
+const BOARD_VERBS: Record<string, string> = {
+  'boards.post': 'posted',
+  'boards.patch': 'edited',
+  'boards.put': 'set',
+  'boards.delete': 'deleted'
+};
+
 export function actionWords(a: AuditEntry): string {
   switch (a.action) {
     case 'groups_cap.set':
@@ -46,6 +53,11 @@ export function actionWords(a: AuditEntry): string {
       return `removed user ${a.target_name ?? ''}`.trim();
     case 'account.refused':
       return a.reason ?? 'account change refused';
+    case 'boards.post':
+    case 'boards.patch':
+    case 'boards.put':
+    case 'boards.delete':
+      return [BOARD_VERBS[a.action], a.path].filter(Boolean).join(' ');
     default:
       return (a.action ?? 'unknown').replace(/[._]/g, ' ');
   }
@@ -65,12 +77,12 @@ export function actorOf(a: AuditEntry): string {
   return a.actor || 'unknown';
 }
 
-export function exact(at: string | undefined): string {
+export function exact(at: string | number | null | undefined): string {
   if (!at) return 'unknown time';
   return new Date(at).toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' });
 }
 
-export function ago(at: string | undefined, now: number = Date.now()): string {
+export function ago(at: string | number | null | undefined, now: number = Date.now()): string {
   if (!at) return '?';
   const s = Math.max(0, Math.round((now - new Date(at).getTime()) / 1000));
   if (s < 60) return 'now';

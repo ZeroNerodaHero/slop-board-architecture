@@ -6,13 +6,14 @@ import type { Editing, GitHubUser } from './api';
 import { cn } from './cn';
 import { Header } from './Header';
 
-export type Tab = 'overview' | 'users' | 'groups' | 'accounts' | 'blog';
+export type Tab = 'overview' | 'users' | 'groups' | 'accounts' | 'blog' | 'boards';
 
-const TABS: { tab: Tab; Icon: typeof RiUserLine }[] = [
+const TABS: { tab: Tab; Icon?: typeof RiUserLine }[] = [
   { tab: 'overview', Icon: RiDashboardLine },
   { tab: 'users', Icon: RiUserLine },
   { tab: 'groups', Icon: RiGroupLine },
   { tab: 'blog', Icon: RiArticleLine },
+  { tab: 'boards' },
   { tab: 'accounts', Icon: AccountsIcon }
 ];
 
@@ -26,7 +27,7 @@ export function Shell({
   onTab,
   onOut,
   onGitHubOut,
-  onBack,
+  back,
   onAudit,
   auditOpen,
   onPassword,
@@ -41,7 +42,7 @@ export function Shell({
   onTab: (t: Tab) => void;
   onOut: () => void;
   onGitHubOut: () => void;
-  onBack?: () => void;
+  back?: { label: string; path: string };
   onAudit: () => void;
   auditOpen: boolean;
   onPassword?: () => void;
@@ -56,7 +57,7 @@ export function Shell({
         standalone={standalone}
         onOut={onOut}
         onGitHubOut={onGitHubOut}
-        onBack={onBack}
+        back={back}
         onAudit={onAudit}
         auditOpen={auditOpen}
         onPassword={onPassword}
@@ -64,7 +65,7 @@ export function Shell({
       <div className="flex min-h-0 flex-1 flex-col gap-4 md:grid md:grid-cols-[9rem_minmax(0,1fr)] md:items-start">
         <nav aria-label="admin" className="flex flex-col gap-1 md:sticky md:top-4">
           <div role="tablist" className="flex gap-1 overflow-x-auto md:flex-col">
-            {TABS.filter(({ tab: t }) => (t !== 'accounts' || manager) && (t !== 'blog' || editing === 'on')).map(({ tab: t, Icon }) => (
+            {TABS.filter(({ tab: t }) => (t !== 'accounts' || manager) && ((t !== 'blog' && t !== 'boards') || editing === 'on')).map(({ tab: t, Icon }) => (
               <button
                 key={t}
                 id={`tab-${t}`}
@@ -79,7 +80,7 @@ export function Shell({
                   tab === t ? 'border-primaryBlue bg-primaryBlue/10 text-primaryBlue' : 'border-primaryStroke text-textSecondary hover:bg-backgroundTertiary hover:text-textPrimary'
                 )}
               >
-                <Icon aria-hidden size={16} className="shrink-0 max-md:hidden" />
+                {Icon && <Icon aria-hidden size={16} className="shrink-0 max-md:hidden" />}
                 <span>{t}</span>
               </button>
             ))}
