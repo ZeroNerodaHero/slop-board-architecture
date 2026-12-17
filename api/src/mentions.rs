@@ -121,14 +121,7 @@ pub(crate) struct Hit {
 type HitRow = (String, bool, bool, Option<i64>);
 
 fn fit(row: &str) -> String {
-    format!(
-        "{row}.password_hash IS NOT NULL AND {}",
-        aimed(row)
-    )
-}
-
-fn aimed(row: &str) -> String {
-    format!("{row}.id <> $2 AND {row}.name ~>=~ $3 AND {row}.name ~<~ ($3 || '~')")
+    format!("{row}.password_hash IS NOT NULL AND {row}.id <> $2 AND {row}.name ~>=~ $3 AND {row}.name ~<~ ($3 || '~')")
 }
 
 fn spoke_of(uids: impl IntoIterator<Item = Uuid>) -> Vec<Uuid> {
@@ -389,13 +382,10 @@ mod tests {
         crate::connect_redis(&url).await
     }
 
-    async fn says(_pool: &PgPool, room: &str, n: i64, speaker: &str, user: Option<Uuid>) {
+    async fn says(_pool: &PgPool, room: &str, n: i64, speaker: &str, user: Uuid) {
         let id = format!("{}-0", 1_729_000_000_000i64 + n);
-        let uid = user.map(|u| u.to_string());
-        let mut fields = vec![("from", speaker), ("text", "hi")];
-        if let Some(uid) = &uid {
-            fields.push(("uid", uid.as_str()));
-        }
+        let uid = user.to_string();
+        let fields = [("from", speaker), ("text", "hi"), ("uid", uid.as_str())];
         let _: String = redis().await.xadd(crate::chat::room_key(room), &id, &fields).await.unwrap();
     }
 
@@ -458,10 +448,10 @@ mod tests {
             sqlx::query("INSERT INTO role_members (user_id, role_id) VALUES ($1, $2)").bind(user).bind(role).execute(&pool).await.unwrap();
         }
         let secret = format!("{group}/secret");
-        says(&pool, &secret, 1, &n("b"), Some(b)).await;
-        says(&pool, &secret, 2, &n("a"), Some(a)).await;
-        says(&pool, &secret, 3, &n("c"), Some(me)).await;
-        says(&pool, &secret, 4, &n("u"), Some(u)).await;
+        says(&pool, &secret, 1, &n("b"), b).await;
+        says(&pool, &secret, 2, &n("a"), a).await;
+        says(&pool, &secret, 3, &n("c"), me).await;
+        says(&pool, &secret, 4, &n("u"), u).await;
         let in_secret = Ctx::Channel(group.clone(), "secret".into());
         let in_general = Ctx::Channel(group.clone(), "general".into());
 

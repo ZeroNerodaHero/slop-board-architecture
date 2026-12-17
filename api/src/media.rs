@@ -111,7 +111,7 @@ pub(crate) enum Place {
 }
 
 impl Place {
-    pub(crate) fn room(room: &str, server: &str) -> Place {
+    pub(crate) fn group(room: &str, server: &str) -> Place {
         Place::Group { room: room.to_owned(), group: server.to_owned() }
     }
 
@@ -412,7 +412,7 @@ mod tests {
             assert_eq!(access(&pool, kind, id, Some(bob)).await.unwrap(), Some(Access::Refused));
             assert_eq!(access(&pool, kind, id, None).await.unwrap(), Some(Access::LogIn));
 
-            mark_posted(&pool, kind, &[&id.to_string()], &Place::room(&format!("{group}/general"), &group)).await.unwrap();
+            mark_posted(&pool, kind, &[&id.to_string()], &Place::group(&format!("{group}/general"), &group)).await.unwrap();
             assert_eq!(access(&pool, kind, id, Some(bob)).await.unwrap(), Some(Access::Private));
             assert_eq!(access(&pool, kind, id, Some(carol)).await.unwrap(), Some(Access::Refused));
             assert_eq!(access(&pool, kind, id, None).await.unwrap(), Some(Access::LogIn));
@@ -435,6 +435,12 @@ mod tests {
             assert_eq!(access(&pool, kind, id, Some(carol)).await.unwrap(), Some(Access::Private));
             assert_eq!(access(&pool, kind, id, Some(bob)).await.unwrap(), Some(Access::Refused));
             assert_eq!(access(&pool, kind, id, None).await.unwrap(), Some(Access::LogIn));
+
+            let id = upload(&pool, kind, bob).await;
+            let on_board = format!("UPDATE {} SET posted_kind = 'stream', posted_room = $2, posted_at = now() WHERE id = $1", kind.table());
+            sqlx::query(&on_board).bind(id).bind(format!("board:{group}")).execute(&pool).await.unwrap();
+            assert_eq!(access(&pool, kind, id, None).await.unwrap(), Some(Access::Public));
+            assert_eq!(access(&pool, kind, id, Some(carol)).await.unwrap(), Some(Access::Public));
 
             assert_eq!(access(&pool, kind, Uuid::from_u128(rand::random()), Some(alice)).await.unwrap(), None);
         }

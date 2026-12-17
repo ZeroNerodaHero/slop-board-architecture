@@ -6,7 +6,7 @@
     "monitor-caddy": { "tier": 1, "description": "an optional caddy of the monitor's own (STATS_HTTPS_PORT), so the stats site answers while the app's caddy is being recreated" },
     "api": { "tier": 2, "description": "the main http api (api serve). accounts, profiles, groups, the share previews, uploads to s3, the voice grants, and the error reports" },
     "chat": { "tier": 2, "description": "api chat. the text chat websockets (/chat/*) and the realtime socket (/rt), on redis streams, with the history in postgres" },
-    "events": { "tier": 2, "description": "api events, the gateway. the /events socket: who is here, and the pushes (presence) fanned out from one redis stream" },
+    "events": { "tier": 2, "description": "api events, the gateway. the /events socket: who is here, and the pushes fanned out from one redis stream" },
     "agent": { "tier": 2, "description": "api agent. this box's host and container numbers every 15s, from /proc and the docker socket, plus each process's timings from :9300. the monitor pulls them through /api/metrics with OPS_TOKEN" },
     "monitor": { "tier": 2, "description": "api monitor. checks every box's health, pulls each agent's numbers and the error reports, keeps 7 days of history and serves this page. only ./scripts/deploy.sh stats moves it" },
     "voice": { "tier": 3, "description": "voice and screen calls in group channels (webrtc) on udp 7883. seats come from grants the api signs" },

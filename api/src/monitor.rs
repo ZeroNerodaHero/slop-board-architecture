@@ -2962,7 +2962,7 @@ mod tests {
             "active": [
                 { "machine": "pc1", "service": "chat", "k": 1, "n": 2, "phase": "done", "instance": 1, "updated": 1_000 },
                 { "machine": "pc1", "service": "api", "k": 2, "n": 3, "phase": "restarting", "instance": 2, "updated": 1_010 },
-                { "machine": "hub", "service": "home", "k": 1, "n": 1, "phase": "restarting", "instance": 1, "updated": 990 }
+                { "machine": "hub", "service": "events", "k": 1, "n": 1, "phase": "restarting", "instance": 1, "updated": 990 }
             ],
             "recent": [
                 { "at": 1_010, "machine": "pc1", "service": "api", "i": 2, "k": 2, "n": 3, "phase": "restarting", "build": "a3f8c53" },
@@ -2972,7 +2972,7 @@ mod tests {
         let r = roll_for(&rolls, "pc1").unwrap();
         assert_eq!((r["service"].as_str(), r["k"].as_u64(), r["n"].as_u64(), r["phase"].as_str()), (Some("api"), Some(2), Some(3), Some("restarting")), "the newest active roll of that machine");
         assert_eq!(r["since"], json!(DateTime::<Utc>::from_timestamp(1_010, 0)));
-        assert_eq!(roll_for(&rolls, "hub").unwrap()["service"], "home");
+        assert_eq!(roll_for(&rolls, "hub").unwrap()["service"], "events");
         assert!(roll_for(&rolls, "pc2").is_none() && roll_for(&Value::Null, "pc1").is_none());
         let (first, seen) = roll_events(&rolls, None);
         assert!(first.is_empty() && seen == Some(1_010), "the first read only learns where the ring is");

@@ -614,11 +614,6 @@ mod tests {
     }
 
     #[test]
-    fn a_mentions_kind_is_mention() {
-        assert_eq!(Kind::Mention.as_str(), "mention");
-    }
-
-    #[test]
     fn the_mention_queries_bind_what_they_use() {
         let channel = mention_targets_sql();
         for n in 1..=5 {

@@ -19,14 +19,12 @@ use tokio::sync::{mpsc, watch, Mutex, Notify};
 use uuid::Uuid;
 
 use crate::auth::{is_claimed, whoami, NICK_HAS_ACCOUNT};
-use crate::chat::{clean_nick, valid_nick};
 use crate::presence::{self, Presence, Status, EVENTS_KEEP, EVENTS_KEY, SEEN_TTL_SECS, SEEN_WINDOW_MS};
 use crate::socket::{first_text, frame_of, locked, ping, send, send_frame, Beat, Heartbeat, IpSlots, DRAIN_LIMIT, MAX_FRAME_BYTES, READ_BLOCK_MS, SEND_TIMEOUT};
 use crate::valid_name;
 
 const REPLAY_MS: i64 = 10_000;
 const RECHECK_EVERY: Duration = Duration::from_secs(30);
-const EVERYONE: &str = "*";
 const MAX_SOCKETS_PER_IP: usize = 20;
 pub(crate) const OUT_QUEUE: usize = 1024;
 const MAX_WATCHES: usize = 1000;
@@ -38,7 +36,7 @@ fn group_topic(watch: &str) -> Option<&str> {
 }
 
 fn is_topic(watch: &str) -> bool {
-    watch == EVERYONE || watch.starts_with(GROUP_TOPIC) || watch.starts_with("board:")
+    watch.starts_with(GROUP_TOPIC) || watch.starts_with("board:")
 }
 
 fn board_topic(watch: &str) -> bool {
@@ -525,8 +523,8 @@ impl Gateway {
         self.unwatch(seat.id, key).await;
     }
 
-    pub(crate) async fn identity(&self, me: Result<Option<crate::auth::Account>, ()>, nick: Option<&str>) -> Result<(Option<String>, Option<Uuid>), &'static str> {
-        identify_as(self, me, nick).await.map_err(|Refused(why)| why)
+    pub(crate) async fn identity(&self, me: Result<Option<crate::auth::Account>, ()>) -> (Option<String>, Option<Uuid>) {
+        identify_as(self, me, None).await.unwrap_or((None, None))
     }
 
     pub(crate) fn registry(&self) -> Registry {
@@ -1008,6 +1006,16 @@ impl Gateway {
     }
 }
 
+const MAX_NICK_CHARS: usize = 24;
+
+fn clean_nick(raw: &str) -> String {
+    raw.trim().chars().take(MAX_NICK_CHARS).collect()
+}
+
+fn valid_nick(nick: &str) -> bool {
+    !nick.is_empty() && nick.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
 fn guest_name(nick: Option<&str>) -> Result<Option<String>, Refused> {
     let Some(nick) = nick.map(clean_nick).filter(|n| !n.is_empty()) else { return Ok(None) };
     if !valid_nick(&nick) {
@@ -1106,7 +1114,7 @@ async fn handle(g: Gateway, headers: HeaderMap, mut socket: WebSocket) {
                 match serde_json::from_str::<In>(&text) {
                     Ok(In::Watch { name: n }) => {
                         let n = n.trim().to_lowercase();
-                        if n == EVERYONE || valid_name(&n) || group_topic(&n).is_some() || board_topic(&n) { g.watch(id, &n).await; }
+                        if valid_name(&n) || group_topic(&n).is_some() || board_topic(&n) { g.watch(id, &n).await; }
                     }
                     Ok(In::Unwatch { name: n }) => g.unwatch(id, &n.trim().to_lowercase()).await,
                     _ => {}
@@ -1224,7 +1232,6 @@ mod tests {
         let (leaves, mut left) = mpsc::unbounded_channel();
         let (seat, _rx, _) = seated(&registry, &leaves, 1, Some("ann"));
         watch_raw(&registry, 1, "bob");
-        watch_raw(&registry, 1, EVERYONE);
         drop(seat);
         assert!(registry.is_empty());
         let s = registry.lock();
@@ -1328,10 +1335,9 @@ mod tests {
     }
 
     #[test]
-    fn a_guest_nick_is_cleaned_the_chats_way() {
+    fn a_guest_nick_is_cleaned() {
         let long = "A".repeat(30);
         assert_eq!(named(Some(&long)), Ok(Some("a".repeat(24))));
-        assert_eq!(named(Some(&long)), Ok(Some(clean_nick(&long).to_lowercase())));
         let full = "AbCdEfGhIjKlMnOpQrStUv_-";
         assert_eq!(full.chars().count(), 24);
         assert_eq!(named(Some(full)), Ok(Some(full.to_lowercase())));
@@ -1346,7 +1352,6 @@ mod tests {
         assert_eq!(group_topic("group:"), None);
         assert_eq!(group_topic("group:Has Space"), None);
         assert_eq!(group_topic("gaming-0042"), None);
-        assert!(is_topic("*"));
         assert!(is_topic("group:gaming-0042"));
         assert!(!is_topic("billy"));
         assert!(!valid_name("group:gaming-0042"));

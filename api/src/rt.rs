@@ -16,7 +16,7 @@ use tokio::time::Instant;
 use uuid::Uuid;
 
 use crate::auth::{whoami, whoami_readonly, Account};
-use crate::chat::{self, ChatState, Event, Hello, Joined, Lease, Line, React, Speaker, Unknown, Who};
+use crate::chat::{self, ChatState, Event, Joined, Lease, Line, React, Speaker, Unknown, Who};
 use crate::events::{Frame, Seat};
 use crate::socket::{first_text, frame_of, ping, send, send_frame, Beat, Heartbeat, PING_EVERY, SEND_TIMEOUT};
 use crate::valid_name;
@@ -209,7 +209,7 @@ pub(crate) struct SubFrame {
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 enum In {
-    Hello(Hello),
+    Hello {},
     Sub(SubFrame),
     Say {
         rid: String,
@@ -235,8 +235,6 @@ enum In {
     },
     Auth {
         ticket: String,
-        #[serde(default)]
-        nick: Option<String>,
     },
     Beat,
 }
@@ -536,7 +534,6 @@ struct Conn {
     seat: Seat,
     ip: String,
     headers: HeaderMap,
-    hello: Hello,
     me: Result<Option<Account>, ()>,
     speaking: HashMap<String, Speaking>,
     topics: Topics,
@@ -628,18 +625,12 @@ fn now_ms() -> u64 {
 
 async fn handle(s: ChatState, ip: String, headers: HeaderMap, mut socket: WebSocket) {
     let Some(first) = first_text(&mut socket).await else { return };
-    let Ok(In::Hello(hello)) = serde_json::from_str::<In>(&first) else {
+    let Ok(In::Hello { .. }) = serde_json::from_str::<In>(&first) else {
         let _ = send(&mut socket, &RtOut::Error { error: "say hello first" }).await;
         return;
     };
     let me = whoami(&s.db, &headers).await.map_err(|e| log::warn!("rt: cannot read the login: {e}"));
-    let (name, account) = match s.gateway.identity(me.clone(), hello.nick.as_deref()).await {
-        Ok(who) => who,
-        Err(why) => {
-            let _ = send(&mut socket, &RtOut::Error { error: why }).await;
-            return;
-        }
-    };
+    let (name, account) = s.gateway.identity(me.clone()).await;
     if send(&mut socket, &RtOut::Ready { v: VERSION, beat: PING_EVERY.as_millis() as u64 }).await.is_err() {
         return;
     }
@@ -656,7 +647,6 @@ async fn handle(s: ChatState, ip: String, headers: HeaderMap, mut socket: WebSoc
         seat,
         ip,
         headers,
-        hello,
         me,
         speaking: HashMap::new(),
         topics: Topics::new(now),
@@ -730,8 +720,8 @@ impl Conn {
                 let answer = self.react(&topic, &id, &emoji, on).await.map(|()| chat::Said::default());
                 self.answer(socket, &rid, answer).await?;
             }
-            Ok(In::Auth { ticket, nick }) => self.auth(socket, &ticket, nick).await?,
-            Ok(In::Hello(_)) | Ok(In::Beat) => {}
+            Ok(In::Auth { ticket }) => self.auth(socket, &ticket).await?,
+            Ok(In::Hello { .. }) | Ok(In::Beat) => {}
             Err(_) => send(socket, &RtOut::Error { error: "bad frame" }).await.map_err(|_| ())?,
         }
         Ok(())
@@ -937,13 +927,12 @@ impl Conn {
             return Ok(());
         }
         let me = self.me().await;
-        let who = match chat::identify_as(&self.s, &r.room, me, &self.hello).await {
+        let who = match chat::identify_as(&self.s, &r.room, me).await {
             Ok(who) => who,
-            Err(Unknown::Refused(why)) => return Err((why, None)),
             Err(Unknown::Busy) => return Err((BUSY, None)),
             Err(Unknown::Reader) => return Err((chat::READING_ONLY, None)),
         };
-        let speaker = Speaker::of(Some(&who), &self.hello, &self.ip);
+        let speaker = Speaker::of(Some(&who), &self.ip);
         self.speaking.insert(r.room.clone(), Speaking { who, speaker });
         Ok(())
     }
@@ -993,17 +982,14 @@ impl Conn {
         chat::react(&self.s, &r.room, &r.server, &sp.who, id, &emoji, on).await.map_err(|why| (why, None))
     }
 
-    async fn auth(&mut self, socket: &mut WebSocket, ticket: &str, nick: Option<String>) -> Result<(), Broken> {
+    async fn auth(&mut self, socket: &mut WebSocket, ticket: &str) -> Result<(), Broken> {
         let account = match redeem(&self.s, ticket).await {
             Ok(account) => account,
             Err(why) => return send(socket, &RtOut::Authed { ok: false, name: None, error: Some(why) }).await.map_err(|_| ()),
         };
-        if let Some(nick) = nick {
-            self.hello.nick = Some(nick);
-        }
         self.me = Ok(account.clone());
         self.speaking.clear();
-        let (name, id) = self.s.gateway.identity(Ok(account), self.hello.nick.as_deref()).await.unwrap_or((None, None));
+        let (name, id) = self.s.gateway.identity(Ok(account)).await;
         self.s.gateway.reseat(&self.seat, name.clone(), id).await;
         let mut refused = Vec::new();
         for t in self.topics.gated() {
@@ -1383,7 +1369,7 @@ mod tests {
         assert!(matches!(serde_json::from_str::<In>(r#"{"type":"auth","ticket":"00"}"#).unwrap(), In::Auth { .. }));
         let Ok(In::Sub(sub)) = serde_json::from_str::<In>(r#"{"type":"sub","rev":2,"topics":["chat:a","chat:b"],"peek":["chat:b"]}"#) else { panic!("a sub") };
         assert_eq!(sub.peek, vec!["chat:b".to_owned()]);
-        assert!(matches!(serde_json::from_str::<In>(r#"{"type":"hello","nick":"ann","v":1}"#).unwrap(), In::Hello(_)));
+        assert!(matches!(serde_json::from_str::<In>(r#"{"type":"hello","v":1}"#).unwrap(), In::Hello { .. }));
     }
 
     #[test]

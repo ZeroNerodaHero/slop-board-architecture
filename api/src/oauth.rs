@@ -1298,7 +1298,7 @@ mod tests {
             assert_eq!(Provider::from_slug(p.slug()), Some(p));
         }
         assert_eq!(Provider::from_slug("github"), None);
-        assert_eq!(Provider::from_slug("twitch"), Some(Provider::TWITCH), "twitch is back, through the shared callback");
+        assert_eq!(Provider::from_slug("twitch"), Some(Provider::TWITCH), "twitch is back");
     }
 
     #[test]

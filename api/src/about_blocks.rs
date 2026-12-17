@@ -17,7 +17,7 @@ use crate::about_page::{about_key, decode_entities, ensure_row, ext_of, file_src
 use crate::auth::Me;
 use crate::chat::clean_text;
 use crate::s3;
-use crate::{may_write, ApiError, ApiResult, AppState, Name};
+use crate::{ApiError, ApiResult, AppState, Name};
 
 pub(crate) const KINDS: [&str; 13] = ["heading", "text", "panel", "image", "gallery", "buttons", "socials", "schedule", "clip", "sound", "stats", "quote", "divider"];
 const PHONES: [&str; 3] = ["full", "half", "hide"];
@@ -899,7 +899,7 @@ async fn draft_answer(s: &AppState, name: &str, l: &Loaded) -> ApiResult {
 }
 
 async fn get_draft(State(s): State<AppState>, Name(name): Name, me: Me) -> ApiResult {
-    may_write(&s, &name, me.name()).await?;
+    crate::auth::may_act_as(&s.db, &name, me.name()).await?;
     let mut conn = s.db.acquire().await?;
     let l = load(&mut conn, &name).await?;
     drop(conn);
@@ -937,7 +937,7 @@ fn doc_of(page: Page) -> Doc {
 
 async fn put_draft(State(s): State<AppState>, Name(name): Name, me: Me, body: Result<Json<DraftBody>, JsonRejection>) -> ApiResult {
     let Json(body) = body.map_err(|_| bad("bad json body"))?;
-    may_write(&s, &name, me.name()).await?;
+    crate::auth::may_act_as(&s.db, &name, me.name()).await?;
     if body.blocks.len() > BLOCKS_MAX {
         return Err(bad(format!("{BLOCKS_MAX} blocks at most")));
     }
@@ -959,7 +959,7 @@ async fn put_draft(State(s): State<AppState>, Name(name): Name, me: Me, body: Re
 }
 
 async fn publish(State(s): State<AppState>, Name(name): Name, me: Me) -> ApiResult {
-    may_write(&s, &name, me.name()).await?;
+    crate::auth::may_act_as(&s.db, &name, me.name()).await?;
     let row = ensure_row(&s.db, &name).await?;
     let state = s.clone();
     let who = name.clone();

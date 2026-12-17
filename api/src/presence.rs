@@ -13,7 +13,7 @@ use serde_json::json;
 use sqlx::PgPool;
 
 use crate::auth::Me;
-use crate::{may_write, ApiError, ApiResult, AppState, Name};
+use crate::{ApiError, ApiResult, AppState, Name};
 
 pub(crate) const EVENTS_KEY: &str = "events";
 pub(crate) const EVENTS_KEEP: usize = 1000;
@@ -363,7 +363,7 @@ async fn put_presence(
     let Some(status) = Status::parse(body.status.trim()) else {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad status. one of online, dnd, invisible"));
     };
-    may_write(&s, &name, me.name()).await?;
+    crate::auth::may_act_as(&s.db, &name, me.name()).await?;
     sqlx::query(
         "INSERT INTO streamers (name, status) VALUES ($1, $2)
          ON CONFLICT (name) DO UPDATE SET status = EXCLUDED.status",

@@ -233,10 +233,6 @@ struct BioBody {
     bio: String,
 }
 
-pub(crate) async fn may_write(s: &AppState, name: &str, me: Option<&str>) -> Result<(), ApiError> {
-    auth::may_act_as(&s.db, name, me).await
-}
-
 #[derive(Deserialize, Default)]
 struct VideoHealth {
     up_secs: Option<u64>,
@@ -320,7 +316,7 @@ async fn put_streamer(
     body: Result<Json<BioBody>, JsonRejection>,
 ) -> ApiResult {
     let Json(body) = body?;
-    may_write(&s, &name, me.name()).await?;
+    auth::may_act_as(&s.db, &name, me.name()).await?;
     let bio = clean_bio(&body.bio)?;
     let bio: String = sqlx::query_scalar(
         "INSERT INTO streamers (name, bio) VALUES ($1, $2)

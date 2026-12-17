@@ -26,7 +26,7 @@ use crate::chat::clean_text;
 use crate::moderate::{self, UploadKind};
 use crate::pictures;
 use crate::s3;
-use crate::{may_write, unique_violation, valid_name, ApiError, ApiResult, AppState, Name};
+use crate::{unique_violation, valid_name, ApiError, ApiResult, AppState, Name};
 
 const MAX_AVATAR_BYTES: usize = 256 * 1024;
 const MAX_OFFLINE_BYTES: usize = 1024 * 1024;
@@ -279,7 +279,7 @@ async fn put_avatar(
     headers: HeaderMap,
     body: Result<Bytes, BytesRejection>,
 ) -> ApiResult {
-    may_write(&s, &name, me.name()).await?;
+    crate::auth::may_act_as(&s.db, &name, me.name()).await?;
     let body = match body {
         Ok(body) if moderate::is_animated(&body) => pictures::store_animation(body, pictures::Fit::Square(AVATAR_SIDE), MAX_STORED_ANIMATED_AVATAR_BYTES).await?,
         body => {
@@ -305,7 +305,7 @@ async fn delete_avatar(
     Name(name): Name,
     me: Me,
 ) -> Result<StatusCode, ApiError> {
-    may_write(&s, &name, me.name()).await?;
+    crate::auth::may_act_as(&s.db, &name, me.name()).await?;
     let version: Option<i64> = sqlx::query_scalar("SELECT (EXTRACT(EPOCH FROM COALESCE(avatar_at, custom_avatar_at)))::bigint FROM streamers WHERE name = $1")
         .bind(&name)
         .fetch_optional(&s.db)
@@ -405,7 +405,7 @@ fn no_store(body: AvatarInUse) -> Response {
 }
 
 async fn get_avatar_use(State(s): State<AppState>, Name(name): Name, me: Me) -> Result<Response, ApiError> {
-    may_write(&s, &name, me.name()).await?;
+    crate::auth::may_act_as(&s.db, &name, me.name()).await?;
     Ok(no_store(avatar_in_use(&s.db, &name).await?))
 }
 
@@ -416,7 +416,7 @@ async fn put_avatar_use(
     body: Result<Json<AvatarUseBody>, JsonRejection>,
 ) -> Result<Response, ApiError> {
     let Json(body) = body?;
-    may_write(&s, &name, me.name()).await?;
+    crate::auth::may_act_as(&s.db, &name, me.name()).await?;
     let now = use_avatar(&s.db, &name, body.pick).await?;
     log::info!("{name}: picture in use is {:?}", body.pick);
     Ok(no_store(now))
@@ -504,7 +504,7 @@ async fn put_thumb(
     headers: HeaderMap,
     body: Result<Bytes, BytesRejection>,
 ) -> ApiResult {
-    may_write(&s, &name, me.name()).await?;
+    crate::auth::may_act_as(&s.db, &name, me.name()).await?;
     let body = webp_of(jpeg_body(body, MAX_AVATAR_BYTES, too_big)?).await?;
     let row = ensure_row(&s.db, &name).await?;
     let looked = look(&s, &me, row, &headers, UploadKind::Thumb, pictures::WEBP, None, &body).await?;
@@ -562,7 +562,7 @@ async fn delete_thumb(
     if id <= 0 {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad picture"));
     }
-    may_write(&s, &name, me.name()).await?;
+    crate::auth::may_act_as(&s.db, &name, me.name()).await?;
     let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM stream_thumbs WHERE name = $1 AND id = $2)")
         .bind(&name)
         .bind(id)
@@ -710,7 +710,7 @@ async fn put_asset(
     headers: HeaderMap,
     body: Result<Bytes, BytesRejection>,
 ) -> ApiResult {
-    may_write(&s, &name, me.name()).await?;
+    crate::auth::may_act_as(&s.db, &name, me.name()).await?;
     let body = webp_of(asset_body(body)?).await?;
     if body.len() > MAX_ASSET_BYTES {
         return Err(asset_too_big());
@@ -774,7 +774,7 @@ async fn delete_asset(
     if id <= 0 {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad picture"));
     }
-    may_write(&s, &name, me.name()).await?;
+    crate::auth::may_act_as(&s.db, &name, me.name()).await?;
     let mime: Option<String> = sqlx::query_scalar("SELECT mime FROM stream_assets WHERE name = $1 AND id = $2")
         .bind(&name)
         .bind(id)
@@ -836,7 +836,7 @@ async fn put_offline(
     headers: HeaderMap,
     body: Result<Bytes, BytesRejection>,
 ) -> ApiResult {
-    may_write(&s, &name, me.name()).await?;
+    crate::auth::may_act_as(&s.db, &name, me.name()).await?;
     let body = webp_of(jpeg_body(body, MAX_OFFLINE_BYTES, offline_too_big)?).await?;
     let id = ensure_row(&s.db, &name).await?;
     look(&s, &me, id, &headers, UploadKind::Offline, pictures::WEBP, Some(&offline_key(id)), &body).await?;
@@ -859,7 +859,7 @@ async fn delete_offline(
     Name(name): Name,
     me: Me,
 ) -> Result<StatusCode, ApiError> {
-    may_write(&s, &name, me.name()).await?;
+    crate::auth::may_act_as(&s.db, &name, me.name()).await?;
     if let Some(id) = row_id(&s.db, &name).await? {
         if let Err(e) = s3::delete(&s.s3, &offline_key(id)).await {
             return Err(offline_failed(&name, "could not remove the picture", e));
@@ -888,7 +888,7 @@ async fn put_offline_note(
     body: Result<Json<NoteBody>, JsonRejection>,
 ) -> ApiResult {
     let Json(body) = body?;
-    may_write(&s, &name, me.name()).await?;
+    crate::auth::may_act_as(&s.db, &name, me.name()).await?;
     let note: String = sqlx::query_scalar(
         "INSERT INTO streamers (name, offline_note) VALUES ($1, $2)
          ON CONFLICT (name) DO UPDATE SET offline_note = EXCLUDED.offline_note, updated_at = now()
@@ -919,7 +919,7 @@ async fn put_about(
     body: Result<Json<AboutBody>, JsonRejection>,
 ) -> ApiResult {
     let Json(body) = body?;
-    may_write(&s, &name, me.name()).await?;
+    crate::auth::may_act_as(&s.db, &name, me.name()).await?;
     let about: String = sqlx::query_scalar(
         "INSERT INTO streamers (name, about) VALUES ($1, $2)
          ON CONFLICT (name) DO UPDATE SET about = EXCLUDED.about, updated_at = now()
@@ -954,7 +954,7 @@ async fn put_welcome(
     body: Result<Json<WelcomeBody>, JsonRejection>,
 ) -> ApiResult {
     let Json(body) = body?;
-    may_write(&s, &name, me.name()).await?;
+    crate::auth::may_act_as(&s.db, &name, me.name()).await?;
     let (on, welcome): (bool, String) = sqlx::query_as(
         "INSERT INTO streamers (name, welcome_on, welcome) VALUES ($1, $2, $3)
          ON CONFLICT (name) DO UPDATE SET welcome_on = EXCLUDED.welcome_on, welcome = EXCLUDED.welcome, updated_at = now()
@@ -1163,7 +1163,7 @@ async fn put_socials(
     body: Result<Json<SocialsBody>, JsonRejection>,
 ) -> ApiResult {
     let Json(body) = body?;
-    may_write(&s, &name, me.name()).await?;
+    crate::auth::may_act_as(&s.db, &name, me.name()).await?;
     let socials = clean_socials(body)?;
     sqlx::query(
         "INSERT INTO streamers (name, socials) VALUES ($1, $2)
