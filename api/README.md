@@ -18,4 +18,4 @@ compose starts three containers from this image: `api`, `chat`, `events`. `monit
 
 routes are registered in `src/main.rs` (`fn router`) and in each module's `routes()`. the contract is `docs/spec.md`. health: `GET /api/health`. errors: `POST|GET /api/errors` (get needs `ADMIN_NAMES` or `OPS_TOKEN`).
 
-schema: `schema.sql`, the whole database in one file. `src/schema.rs` applies it at boot, in one transaction, when the database has no `streamers` table, and otherwise does nothing. it is the baseline, frozen as of 2026-11-19: to change the tables from here, add `migrations/NNNN-what.sql` and its line in `MIGRATIONS` (`src/schema.rs`). at boot the api applies the ones `schema_migrations` lacks, in order, so an existing database picks a change up with no reset (`migrations/README.md`).
+schema: `migrations/0001-baseline.sql`, the whole database in one file. at boot `src/schema.rs` applies each file in `MIGRATIONS` that `schema_migrations` lacks, in order, each in its own transaction under an advisory lock. to change the tables, add `migrations/NNNN-what.sql` and its line in `MIGRATIONS` (`migrations/README.md`).
