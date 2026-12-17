@@ -206,7 +206,7 @@ every api process (`api`, `chat`, `events`, `home`) times what it does and keeps
 
 | kind | one line per | timed |
 |---|---|---|
-| `http` | method and the matched route template, `GET /api/streamers/{name}`, never the raw path. no match: `(no route)`. a method outside the usual seven: `OTHER` | to the response headers, through every layer of that router. 4xx and 5xx counted from the status |
+| `http` | method and the matched route template, `GET /api/users/{name}`, never the raw path. no match: `(no route)`. a method outside the usual seven: `OTHER` | to the response headers, through every layer of that router. 4xx and 5xx counted from the status |
 | `ws` | the same, for an answer of 101 (`/chat/{name}`, `/chat/{server}/{channel}`, `/events`) | the upgrade, not the life of the socket |
 | `db` | sql statement, values taken out: literals and numbers become `?`, `$1, $2, $3` becomes `$`, whitespace folded, cut at 200 characters | the statement, from sqlx's own statement log (`log_statements(Info)` on the main pool), which the api's logger reads and keeps out of the log. slow-statement warnings still print. a failed statement is not counted as an error: sqlx logs no outcome |
 | `redis` | command (`GET`, `ZCOUNT`, `XREAD BLOCK`), a pipeline as `PIPELINE` or `MULTI` and its first four commands | the round trip, through a wrapper round the connection manager (`timings::Redis`). an error answer counts as an error. a blocking `XREAD` is as long as it blocked |
@@ -234,7 +234,7 @@ each process serves its lines on `:9300` (`TIMINGS_PORT`), `GET /timings`, insid
 the agent asks each of `TIMINGS_FROM` (set in compose: `api=http://api:9300,chat=http://chat:9300,events=http://events:9300,home=http://home:9300,video=http://video:9300,voice=http://voice:9300,relay=http://relay:9300`) every sample, keeps the last answer, and puts the difference in the sample as `timings`: only the lines with calls, messages or open sessions since the last sample, buckets sparse, `msgs` and `bytes` as the difference, `open` as it is. a source whose container is not running (voice and relay are compose profiles) is skipped, not reported as a problem. the first answer is a baseline; a process that restarted (its start time changed) gives its whole count. one that does not answer is a `problems` line, `timings from chat: ...`. so `/api/metrics` carries the timings with the host numbers, behind the same `OPS_TOKEN`, and a box needs nothing new.
 
 ```json
-"timings": [ { "kind": "http", "method": "GET", "name": "/api/streamers/{name}", "src": "api",
+"timings": [ { "kind": "http", "method": "GET", "name": "/api/users/{name}", "src": "api",
                "n": 12, "e4": 0, "e5": 0, "err": 0, "sum_us": 64100, "max_us": 11100, "b": [[170, 3], [171, 6], [172, 3]] },
              { "kind": "session", "method": "webrtc", "name": "watch", "src": "video", "dir": "out",
                "n": 0, "e4": 0, "e5": 0, "err": 0, "sum_us": 0, "max_us": 0, "b": [], "msgs": 138000, "bytes": 151800000 } ]
@@ -268,7 +268,7 @@ the tabs: **Endpoints** has what the processes serve, `http`, `ws` (the upgrade)
 - the panel's left edge is a handle: drag it (or focus it and press ← →) for a wider or narrower panel, from 360 px to 85% of the window; a double-click puts it back to half. the width is kept in the browser (`localStorage`, `stats.drawerWidth`, in px) and fitted to the window when the page loads and when the window changes size; the graphs in it redraw to the new width. the soft edge on its left is a gradient beside it, not a box shadow (the site has none).
 - the open row is in the url too (`&rowbox=vm2&row=<its key>`), so a link or a reload opens the same panel.
 
-`err` is every failure: a 5xx, an error from redis, no answer from s3, video or voice. `4xx` is apart, since a 404 on `/api/streamers/{name}` is a normal answer.
+`err` is every failure: a 5xx, an error from redis, no answer from s3, video or voice. `4xx` is apart, since a 404 on `/api/users/{name}` is a normal answer.
 
 ### the error history
 
@@ -306,7 +306,7 @@ the **Deploys** tab. three compact tables in one scrolling pane, all times in Am
 
 where it comes from:
 
-- the `deploys` table (migration `0049-deploy-log`, additive). `api release <version> <commit>` also writes `subject` (`DEPLOY_SUBJECT`, one line, 200 chars), `deployed_by` (`DEPLOYED_BY`, one line, 64 chars) and `build` (`build` from `$PAGES_DIR/version.json`, default `/srv`: the pages the release went out with). `deploy.sh`'s `record_release` passes `DEPLOY_SUBJECT` from `git log -1 --format=%s` and `DEPLOYED_BY` from `SLOP_DEPLOYER`, else `git config user.name`, else `SUDO_USER`, `USER`, `id -un`. an older binary ignores both. no secrets: a name and a commit subject.
+- the `deploys` table (`0001-baseline.sql`). `api release <version> <commit>` also writes `subject` (`DEPLOY_SUBJECT`, one line, 200 chars), `deployed_by` (`DEPLOYED_BY`, one line, 64 chars) and `build` (`build` from `$PAGES_DIR/version.json`, default `/srv`: the pages the release went out with). `deploy.sh`'s `record_release` passes `DEPLOY_SUBJECT` from `git log -1 --format=%s` and `DEPLOYED_BY` from `SLOP_DEPLOYER`, else `git config user.name`, else `SUDO_USER`, `USER`, `id -un`. an older binary ignores both. no secrets: a name and a commit subject.
 - `GET /api/deploys?limit=&after=` (default 40, at most 1000; `after` an id, only newer rows) on the site api, the same gate as `GET /api/errors` (an admin session or the ops token as a bearer, 404 with neither configured): `{deploys: [{id, release, commit, subject, pr, deployed_by, build, deployed_at}], events: [{hour, build, kind, n}], event_days}`. it drops counter rows older than 30 days as it reads. the `deploys` table itself is never trimmed.
 - `POST /api/client-events`, open: `{"build": "<tag>", "kind": "chunk_reload" | "chunk_stuck"}`, 256 bytes at most (413 over), a build of `[A-Za-z0-9._-]`, 1 to 40 (400 otherwise). 20 per ip and 3000 in all per 10 minutes, past that a silent 204. one `client_build_events` row per hour, build and kind, `n` counted up. no ip, no user, no url stored. the `REPORT` rate tier, as `/api/errors`.
 - the page sends it from `reloadOnChunkError` (`frontend/src/infra/chunk-reload.ts`), the one path every reload-once goes through (`vite:preloadError`, the crash page, the dock and mini-player error boundaries): `chunk_reload` when the sessionStorage guard lets it reload, `chunk_stuck` (once per page) when a chunk still fails inside the 30 s after one. `navigator.sendBeacon`, text/plain, the build is `__BUILD__`.

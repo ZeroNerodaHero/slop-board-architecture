@@ -149,7 +149,7 @@ flowchart LR
 small, and all of them help on compose too.
 
 1. video: find `PUBLIC_IP` on its own when unset. same trick as `deploy.sh`.
-2. video: write `room:<name> = <pod>` to redis when a room opens, refresh it, delete it on close. api reads that instead of asking one `VIDEO_URL`.
+2. video: write `room:<name> = <pod>` to redis when a room opens, refresh it, delete it on close. api reads that.
 3. api: go-live picks the pod with the fewest rooms, returns `/ws/video-N`. watch and the thumbnail url carry the same pod.
 4. video: drain on sigterm instead of end-everything.
 5. video and chat: `/metrics` in prometheus text.
@@ -192,4 +192,4 @@ k8s/
 
 ## without k8s
 
-the first scale step does not need any of this: put video on its own vm. `PUBLIC_IP` of that box, `VIDEO_URL` in the api, `/ws` in the Caddyfile. one env file. it buys one more box. k8s buys the rest.
+the first scale step does not need any of this: put video on its own vm. `PUBLIC_IP` of that box, `/ws` in the Caddyfile. one env file. it buys one more box. k8s buys the rest.

@@ -9,9 +9,9 @@ it the answer is `429` with `Retry-After` (seconds) and `{"error": "...", "retry
 - **Not counted.** Requests with no `X-Forwarded-For` (they came from inside the compose
   network: video's publisher calls, the tests run inside, the dummy box), and a request
   carrying the dummy password (`X-Dummy-Password`, or the older `?password=`) on a
-  `/api/streamers/{name}...` or `/api/streams/{name}/...` route whose name starts with
+  `/api/users/{name}...` or `/api/streams/{name}/...` route whose name starts with
   `DUMMY_PREFIX`. The password on any other route is counted like anyone's.
-- **New names.** A write to `/api/streamers/{name}/...` (or go-live) on a name the caller has not
+- **New names.** A write to `/api/users/{name}/...` (or go-live) on a name the caller has not
   written this hour counts toward 20 distinct names per hour per account/IP: this is what
   stops a logged-out script from creating unlimited names and filling the bucket with uploads.
 - **Off switch.** `RATE_LIMITS=off` in `.env` turns the route limits off (load tests, seeding).
@@ -33,24 +33,23 @@ load, per action), not a measurement.
 | ✅ | `POST /api/password` | Change password | 10 tries / name+IP (shared with login) | same **+ 30 / IP** | name+IP, IP | 15 min; 1 min | rare |
 | ✅ | `POST /api/name` | Rename account | 10 tries / name+IP (shared with login) | same **+ 30 / IP** | name+IP, IP | 15 min; 1 min | rare |
 | ✅ | `GET /api/me` | Who am I | none | **600** (read tier) | account / IP | 1 min | high (every page load) |
-| ✅ | `GET /api/health` | Box health (probes postgres, redis, video, S3) | none | **60 / IP** | IP | 1 min | low (monitor every 15 s) |
-| ✅ | `GET /api/streamers/{name}` | Profile card | none | **600** | account / IP | 1 min | high (watch page, hover cards) |
-| ✅ | `PUT /api/streamers/{name}` | Save status/bio | none | **120** + **20 new names** | account / IP | 1 min; 1 h | low (per edit) |
-| ✅ | `GET /api/streamers/{name}/sessions` | Past streams | none | **600** | account / IP | 1 min | medium (profile page) |
+| ✅ | `GET /api/health` | Box health (probes postgres, redis, S3) | none | **60 / IP** | IP | 1 min | low (monitor every 15 s) |
+| ✅ | `GET /api/users/{name}` | Profile card | none | **600** | account / IP | 1 min | high (watch page, hover cards) |
+| ✅ | `PUT /api/users/{name}` | Save status/bio | none | **120** + **20 new names** | account / IP | 1 min; 1 h | low (per edit) |
 | ✅ | `POST /api/streams/{name}/go-live` | Start a stream | none | **10** + **20 new names** | account / IP | 10 min; 1 h | rare (per stream) |
 | ✅ | `POST /api/streams/{name}/heartbeat` | Publisher keepalive | none | **120** | name+IP | 1 min | high (every 15 s per live streamer) |
 | ✅ | `POST /api/streams/{name}/attached`, `/viewers`, `/stop` | Publisher/video bookkeeping | none | **120** (video's own internal calls are not counted) | name+IP | 1 min | medium (per stream event, mostly internal) |
 | ✅ | `POST /api/streams/{name}/watch` | Open a watch page | none | **120** (write tier) | account / IP | 1 min | high (per watch page load) |
-| ✅ | `GET /api/streamers/{name}/avatar`, `/thumbs`, `/thumbs/{id}`, `/offline`, `/assets`, `/assets/{id}` | Read pictures & scene assets | none | **600** | account / IP | 1 min | very high (every card/image) |
-| ✅ | `PUT /api/streamers/{name}/avatar`, `/thumbs`, `/offline`, `/assets` | Upload pictures & scene assets | none | **60** (upload tier) + **20 new names** | account / IP | 1 h | low (per upload) |
-| ✅ | `DELETE /api/streamers/{name}/avatar`, `/thumbs/{id}`, `/offline`, `/assets/{id}` | Remove an upload | none | **120** + **20 new names** | account / IP | 1 min; 1 h | rare |
-| ✅ | `PUT /api/streamers/{name}/offline-note`, `/about`, `/socials` | Edit profile text | none | **120** + **20 new names** | account / IP | 1 min; 1 h | low |
-| ✅ | `PUT /api/streamers/{name}/presence` | Set presence status | none | **120** + **20 new names** | account / IP | 1 min; 1 h | low (per status change) |
-| ✅ | `GET /api/streamers/{name}/about-page`, `/about-blocks`, `/about-blocks/draft`, `GET /about-file/{id}` | Read the about page & its files | none | **600** | account / IP | 1 min | medium (profile page) |
-| ✅ | `PUT /api/streamers/{name}/about-page`, `PUT /about-file` | Save about page / upload its file | none | **60** + **20 new names** | account / IP | 1 h | low |
-| ✅ | `PUT /api/streamers/{name}/about-blocks`, `POST /about-blocks/publish` | Save the about draft / publish it | none | **120** (write) | account / IP | 1 min | medium (autosave while editing) |
+| ✅ | `GET /api/users/{name}/avatar` | Read the profile picture | none | **600** | account / IP | 1 min | very high (every card/image) |
+| ✅ | `PUT /api/users/{name}/avatar` | Upload the profile picture | none | **60** (upload tier) + **20 new names** | account / IP | 1 h | low (per upload) |
+| ✅ | `DELETE /api/users/{name}/avatar` | Remove the profile picture | none | **120** + **20 new names** | account / IP | 1 min; 1 h | rare |
+| ✅ | `PUT /api/users/{name}/about`, `/socials` | Edit profile text | none | **120** + **20 new names** | account / IP | 1 min; 1 h | low |
+| ✅ | `PUT /api/users/{name}/presence` | Set presence status | none | **120** + **20 new names** | account / IP | 1 min; 1 h | low (per status change) |
+| ✅ | `GET /api/users/{name}/about-page`, `/about-blocks`, `/about-blocks/draft`, `GET /about-file/{id}` | Read the about page & its files | none | **600** | account / IP | 1 min | medium (profile page) |
+| ✅ | `PUT /api/users/{name}/about-page`, `PUT /about-file` | Save about page / upload its file | none | **60** + **20 new names** | account / IP | 1 h | low |
+| ✅ | `PUT /api/users/{name}/about-blocks`, `POST /about-blocks/publish` | Save the about draft / publish it | none | **120** (write) | account / IP | 1 min | medium (autosave while editing) |
 | ✅ | `GET /watch/`, `GET /watch/{*rest}` | HTML watch page with preview tags | none | **120 / IP** | IP | 1 min | high (shared links, unfurl bots) |
-| ✅ | `POST /api/streamers/{name}/follow`, `/unfollow` | Follow / unfollow | 120 / account | same **+ 120** (write tier) | account | 1 h; 1 min | low (per click) |
+| ✅ | `POST /api/users/{name}/follow`, `/unfollow` | Follow / unfollow | 120 / account | same **+ 120** (write tier) | account | 1 h; 1 min | low (per click) |
 | ✅ | `GET /api/following`, `/api/people`, `/api/recent` | Sidebar lists | none | **600** | account / IP | 1 min | high (every page load) |
 | ✅ | `GET /api/search` | People search (typed into) | 180 / IP | same **+ 600** | IP; account / IP | 1 min | medium (per keystroke pause) |
 | ✅ | `GET /api/names/{name}` | Is a name free (sign-up name step, typed into) | none | **60** (search tier) | account / IP | 1 min | medium (per keystroke pause) |

@@ -7,8 +7,8 @@ change their own password from either site.
 ## design
 
 - **One store.** `admin_accounts` on eve (the main database) is the only place accounts live.
-  Migration `0055-shared-accounts` adds `admin_level` and `stats_level`
-  (`none` | `view` | `edit`, default `view`, so every account that existed before is view on both).
+  It has `admin_level` and `stats_level`
+  (`none` | `view` | `edit`, default `view`).
 - **Stats asks admin.** The monitor (`api monitor` on the edge) has no database. For a password
   that is not its own `STATS_USER` pair, it posts to admin's `/api/shared/*` over the tunnel it
   already has (`ADMIN_ACCOUNTS_URL`, default `http://10.66.7.2:4600`, admin-web's caddy, which

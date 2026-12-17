@@ -20,7 +20,7 @@ the database starts from one migration, `api/migrations/0001-baseline.sql`, appl
 
 ## topics
 
-- `groups.md` — a login joins a group and its chat lines wear the group's badge, discord style. `bot` is built in and automatic (a socket says `bot: true`), and the chat panel can hide the bots' lines. a group is also a server: a picture, a banner, an owner, custom roles, and a room whose chat is blocks. `/groups` is where a login makes one.
+- `groups.md` — a login joins a group and its chat lines wear the group's badge, discord style. a group is also a server: a picture, a banner, an owner, custom roles, and a room whose chat is blocks. `/groups` is where a login makes one.
 - `ip-bans-and-vpn.md` — a group ban also bans the account's recent networks for 30 days: the real ip, `net_hash` (/32, /64, the key), `account_nets` and its sweeps, alts flagged not kicked, the `ip_banned` 403 and its appeal, exempt accounts and the whitelist.
 - `ids.md` — built. a uuid on every `users` row that never changes; logins, memberships, groups and the bucket keys point at it instead of the name, so a login can change its name (`POST /api/name`, the profile tab: once a month, with its password) and keep everything. the old name held 30 days with links that follow. the migration, proven on a copy first and run at boot on the real database, with a way back.
 - `follows.md` — built, the first half. a login follows a name: one edge table in postgres keyed on the ids of `ids.md` (why not a graph database, redis sets or a counter column), the sidebar beside the page (who you follow, friends who follow back, the site's search box) and `N followers`. still a plan: the modal tab with the followers list.
@@ -41,7 +41,7 @@ the database starts from one migration, `api/migrations/0001-baseline.sql`, appl
 - `github-edit.md` — GitHub sign-in on top of the password login on admin and stats: every change needs an allowlisted GitHub account; the two OAuth apps, their env vars and callbacks, the flow, what fails closed.
 - `shield.md` — Shield (end-to-end encrypted dms and groups) for operators: flags, `SHIELD_TOKEN_KEY`, the rollback runbook, what the server sees, monitoring.
 - `rate-limits.md` — every route's limit (`api/src/ratelimit.rs`, `voice/src/limits.rs`), the `429` with `Retry-After`, the numbers.
-- `image-moderation.md` — every uploaded picture checked by openai's moderation endpoint before the api keeps it (`api/src/moderate.rs`, migration `0015-image-moderation.sql`), the adult lock on groups, the follow-ups not built.
+- `image-moderation.md` — every uploaded picture checked by openai's moderation endpoint before the api keeps it (`api/src/moderate.rs`, `api/migrations/0001-baseline.sql`), the adult lock on groups, the follow-ups not built.
 - `chat-audit.md` — a dated audit (2026-11-19): why picture in picture showed the wrong chat, every chat surface, the bugs and the fixes. a record; the names in it are that day's.
 
 ## running it

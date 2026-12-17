@@ -33,14 +33,14 @@ one component draws the square everywhere: `PresenceSquare` (`frontend/src/share
 flowchart TB
   q{"what is billy?"}
   q -->|"live · video, else live:billy"| streaming["streaming"]
-  q -->|"not live · a socket for billy is open · seen:billy has a fresh member"| chose{"streamers.status"}
+  q -->|"not live · a socket for billy is open · seen:billy has a fresh member"| chose{"users.status"}
   q -->|"not live · no socket"| offline["offline"]
   chose -->|"online, or no row"| online["online"]
   chose -->|"dnd"| dnd["do not disturb"]
   chose -->|"invisible"| offline
 ```
 
-five lines, in two places that must agree: `presence(name)` in the api for http (`GET /api/streamers/:name`, `watch`, the watch document), and the same five lines in the gateway when it decides what to push. the api's copy asks video for `live`; the gateway's reads the `live:` key (it has no `VIDEO_URL`, and one http call per event per watcher would be the wrong price). phase 5 below is what makes the two agree within seconds of a crash.
+five lines, in two places that must agree: `presence(name)` in the api for http (`GET /api/users/:name`, `watch`, the watch document), and the same five lines in the gateway when it decides what to push. phase 5 below is what makes the two agree within seconds of a crash.
 
 ## why a socket, and why this one
 
@@ -76,8 +76,8 @@ sequenceDiagram
   G->>D: SELECT status
   G-->>W: {"type":"presence","name":"billy","presence":"online"}
 
-  T1->>A: PUT /api/streamers/billy/presence {"status":"dnd"}
-  A->>D: may_act_as · UPDATE streamers SET status = 'dnd'
+  T1->>A: PUT /api/users/billy/presence {"status":"dnd"}
+  A->>D: may_act_as · UPDATE users SET status = 'dnd'
   A->>R: XADD events status billy dnd
   R-->>G: the tail · status billy dnd
   G-->>WK: me · presence dnd · status dnd
@@ -203,22 +203,21 @@ why a sorted set and not `SET seen:<name> 1 EX 90`: with two gateway processes, 
 
 | method | path | behavior |
 |---|---|---|
-| PUT | `/api/streamers/:name/presence` | body `{ status }`, one of `online` `dnd` `invisible`, else 400 `bad status`. the bio's gate (`may_write`: 403 `that name has an account. log in as it`, 403 `reserved name`). upserts the `streamers` row like the bio's put, then `XADD events status`. → `{ status, presence }` |
-| GET | `/api/streamers/:name` | + `presence` (`main.rs`) |
-| POST | `/api/streams/:name/watch` | + `presence` beside `live` (`main.rs`) |
-| GET | `/api/health` | maybe + `chat` and `events`: a probe of `http://chat:4100/health` and `http://events:4100/health` under the same 1.5s cap as video's, reported, not part of `ok`. optional |
+| PUT | `/api/users/:name/presence` | body `{ status }`, one of `online` `dnd` `invisible`, else 400 `bad status`. the bio's gate (`may_write`: 403 `that name has an account. log in as it`, 403 `reserved name`). upserts the `users` row like the bio's put, then `XADD events status`. → `{ status, presence }` |
+| GET | `/api/users/:name` | + `presence` (`main.rs`) |
+| GET | `/api/health` | maybe + `chat` and `events`: a probe of `http://chat:4100/health` and `http://events:4100/health` under a 1.5s cap, reported, not part of `ok`. optional |
 
-`presence(name)`: `is_live` as today, then `ZCOUNT seen:<name> <now−90000> +inf`, then the column. `GET /api/streamers/:name` asks video for the first time (the panel calls it once per page load, the profile tab once per open; the 1.5s cap applies when video is down). `GET /api/streams` does not carry it: everything on that list is `streaming`. the dummy box opens no `/events` socket: a fake stream is `streaming` or `offline`, which is the truth about it (it does hold chat sockets as itself, `dummy.rs`; the gateway must never infer `online` from a chat socket).
+`presence(name)`: `is_live` as today, then `ZCOUNT seen:<name> <now−90000> +inf`, then the column. `GET /api/streams` does not carry it: everything on that list is `streaming`. the dummy box opens no `/events` socket: a fake stream is `streaming` or `offline`, which is the truth about it (it does hold chat sockets as itself, `dummy.rs`; the gateway must never infer `online` from a chat socket).
 
-the choice is an http put, not a socket frame, on purpose: one writer of `streamers.status`, the api's one rule in the one place it lives, and no write-failure story on the socket. the socket is how the answer reaches every tab and device.
+the choice is an http put, not a socket frame, on purpose: one writer of `users.status`, the api's one rule in the one place it lives, and no write-failure story on the socket. the socket is how the answer reaches every tab and device.
 
 ### database
 
 ```sql
-ALTER TABLE streamers ADD COLUMN IF NOT EXISTS status text NOT NULL DEFAULT 'online';  -- online | dnd | invisible
+status text DEFAULT 'online'::text NOT NULL  -- on users: online | dnd | invisible
 ```
 
-one line after `main.rs`, in `SCHEMA`, which the api runs at boot (`main.rs`) and the chat process never does (`main.rs` returns first): the gateway reads a column the api made. a name with no row is `online` while a socket for it is open.
+a column of `users` in `api/migrations/0001-baseline.sql`, which the api applies at boot (`main.rs`) and the chat process never does (`main.rs` returns first): the gateway reads a column the api made. a name with no row is `online` while a socket for it is open.
 
 ### the watch document
 
@@ -286,7 +285,7 @@ the messages the browser is getting, in the browser. a `SharedWorker`'s socket d
 - **rows.** the admin page's row grammar (`AdminPage.tsx`): `ul#inspector-frames` with `role="log"`, a `li` per frame that is one `<button>` toggling a pretty-printed `<pre>`; columns time (`tabular-nums`, full timestamp in `title`), a direction chip (`out` blue, `in` grey, `link` green/red for open/close/error), `source` (`/events`, `/chat/<name>`, `/ws`), `type`, the json on one line, `truncate`d. rows carry `data-source`, `data-dir`, `data-type`, no ids. newest at the bottom with the chat panel's stuck-to-bottom layout effect (`ChatPanel.tsx`). `content-visibility: auto` on rows, no list library (the frontend has none).
 - **controls.** `#inspector-filter` (text, over the precomputed lowercase text of each entry), `#inspector-types` with `#inspector-type-<t>` toggles, `#inspector-pause` (freezes the view, never the recorder; the held count shows), `#inspector-clear`, `#inspector-copy` (the shown entries as json, for a bug report), `#inspector-count` in the admin page's words, `{shown} of the last {total}`, `#inspector-notice`, `#inspector-close`.
 - **all three sockets.** `/events` is recorded in the worker, where every frame passes. the chat socket and the video setup socket are the tab's: tapped where frames leave and arrive (`chat-atoms.ts`; `relay.ts`; the slots frame, `publish-atoms.ts`) and forwarded to the worker over the port for the one ring. signalling only: media and `getStats` are not frames; this is not webrtc-internals.
-- **redaction, at record time, before anything is in any ring.** two out frames carry a credential: the chat hello with `session` + `token` and the video publish frame. `token` becomes `"…"`. bodies are clipped at 2 KB with the true `bytes` kept (the video offer can be 48 KB, a chat history 200 lines). names, presences and chat lines are public already (`verified` is public by design, presence is on `GET /api/streamers/:name` for anyone, chat is what the room sees); your own `invisible` comes back only to you.
+- **redaction, at record time, before anything is in any ring.** two out frames carry a credential: the chat hello with `session` + `token` and the video publish frame. `token` becomes `"…"`. bodies are clipped at 2 KB with the true `bytes` kept (the video offer can be 48 KB, a chat history 200 lines). names, presences and chat lines are public already (`verified` is public by design, presence is on `GET /api/users/:name` for anyone, chat is what the room sees); your own `invisible` comes back only to you.
 - **never to `/api/errors`.** frames are not failures, and the report budget is 60 per ip per 10 minutes (`debug.rs`), which a frame stream would spend in seconds. maybe, later: when `report()` fires a `crash` or `soft`, a strip of the last ~20 entries as `{ source, dir, type, bytes, ms }` in `extra`, under its 2 KB cap. types and sizes, never bodies.
 
 ### the ring
@@ -333,9 +332,9 @@ an entry is `{ at, source, dir, type, text, bytes }`, with `text` the clipped js
 
 `test/presence.js`, after `auth` (it signs up). two contexts are two browsers (two workers, two sockets); two pages in one context share one worker. the guest is `r8`; the claimed name is `rp1` (201 or 409 accepted: a signup is permanent). playwright 1.64 does not expose shared workers (its target handler keeps pages and service workers only), so the proof that two tabs share one socket is three-fold: the server's `GET /online` locally (`r8: 1` with two tabs), `Target.getTargets()` over a raw CDP session counting `shared_worker` targets (two contexts, three pages: exactly two), and the inspector showing one `hello` in two tabs. radios are `sr-only` inputs, so click `label[for="presence-dnd"]` and assert `isChecked`.
 
-1. preflight: `GET /api/streamers/r8` → `presence: offline`; home does not list `r8`.
+1. preflight: `GET /api/users/r8` → `presence: offline`; home does not list `r8`.
 2. a second context at `/watch/r8`, offline: `#presence[data-presence="offline"]`, `#status` matches `/not live/`; count `POST /api/streams/r8/watch` with `page.on('request')`: exactly 1 in 12s (the old loop would make 3).
-3. first context, a tab as `r8` (`#username`, enter): `GET /api/streamers/r8` → `online` within 5s; `#my-presence[data-presence="online"]`; the watcher's `#presence` → `online` with no reload and no new `watch` call.
+3. first context, a tab as `r8` (`#username`, enter): `GET /api/users/r8` → `online` within 5s; `#my-presence[data-presence="online"]`; the watcher's `#presence` → `online` with no reload and no new `watch` call.
 4. hover `#user-panel` → `#settings` → `#tab-profile` → `label[for="presence-dnd"]` (the picture, `#you`, is your own page now, `socials.md`): `#my-presence` → `dnd`; the api → `dnd`; the watcher → `dnd` within 3s.
 5. go live as `r8`: the api → `streaming`; both squares `streaming`; the watcher's `#status` → `watching` and `watch` calls → exactly 2.
 6. stop: the watcher's `#status` → `/ended/`, `#presence` → `dnd`; the api → `dnd`.
@@ -358,7 +357,7 @@ an entry is `{ at, source, dir, type, text, bytes }`, with `text` the clipped js
 
 all six are in the repo; the order is still the deploy order: the api, then the gateway with its caddy handle, then the pages.
 
-1. **the api** — the column, `presence()`, the `PUT`, `presence` on `GET /api/streamers/:name`, `watch` and the document, the four `XADD`s. `curl` and `redis-cli XRANGE events - +` prove it: go live, an entry; stop, an entry; put `dnd`, an entry; the read says the right word. about 200 lines of rust.
+1. **the api** — the column, `presence()`, the `PUT`, `presence` on `GET /api/users/:name`, `watch` and the document, the four `XADD`s. `curl` and `redis-cli XRANGE events - +` prove it: go live, an entry; stop, an entry; put `dnd`, an entry; the read says the right word. about 200 lines of rust.
 2. **the gateway** — `socket.rs` out of `chat.rs` with every chat test still passing, then `events.rs`: hello and identify, the registry, the `EVAL`s, the tail, the recompute, the recheck, `/online`, the drain. the caddy handle, the vite proxy line. a raw `wss` probe from `page.evaluate` proves it before any page knows. about 400 lines of rust.
 3. **the pages** — `events.ts`, the worker, the fallback, `presence-atoms.ts`, the square, the three cards, `#presence` on the watch page, `streamerLive`, the slowed retry, `reconnectEvents` in `identityChanged`. about 450 lines of ts.
 4. **the inspector** — the ring in the worker, the taps, the redaction, the panel, the setting. about 350 lines of ts.
@@ -377,7 +376,7 @@ one socket per browser, idle but for a ping every 30s: tens of kilobytes of memo
 - **an http heartbeat into a ttl key.** the first draft. right for a word that may lag, wrong for anything that must reach the other tabs, the phone, or a waiting watcher without a poll. and hidden tabs throttle its timer; a socket's pong is not a timer.
 - **pub/sub, keyspace notifications.** fire-and-forget, no replay, and the expiry of `live:` does not mean ended. above.
 - **a plain `SET … EX 90` for here, or a counter.** wrong with two processes, or unrepairable. above.
-- **the choice over the socket.** two writers of `streamers.status` and a write-failure story on the socket. the put is one writer, one gate, `curl`-able.
+- **the choice over the socket.** two writers of `users.status` and a write-failure story on the socket. the put is one writer, one gate, `curl`-able.
 - **the ring in an atom, or sliced like the chat lines.** a copy of 1000 entries per frame. a handle and a tick.
 - **the inspector as a modal, or as a fifth tab, or on `/admin`.** a modal freezes the page that makes the frames; the modal's pane is 640px and remounts per tab and unmounts on close; `/admin` is admins reading server reports. a floating non-modal dialog, mounted once.
 - **frames to `/api/errors`.** not failures; the budget would go in seconds.

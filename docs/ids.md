@@ -1,10 +1,10 @@
 # ids
 
-built. every `streamers` row has a uuid that never changes, and everything that is *about the account* (logins, memberships, groups made, pictures; follows when `follows.md` is built) points at the id instead of the name. the name is a column: a login changes it (`POST /api/name`, the profile tab), once a month, and keeps its logins, its groups and its pictures. the old name is held for it for 30 days, and shared links to the old name land on the new one for as long. the migration ran at boot on an existing database (58 rows, every one got an id, nothing dropped); the rest of this file is the design and what the build settled, marked where it differs.
+built. every `users` row has a uuid that never changes, and everything that is *about the account* (logins, memberships, groups made, pictures; follows when `follows.md` is built) points at the id instead of the name. the name is a column: a login changes it (`POST /api/name`, the profile tab), once a month, and keeps its logins, its groups and its pictures. the old name is held for it for 30 days, and shared links to the old name land on the new one for as long. the migration ran at boot on an existing database (58 rows, every one got an id, nothing dropped); the rest of this file is the design and what the build settled, marked where it differs.
 
 ```mermaid
 flowchart LR
-  row["streamers row · id 7f3a… · name billy"] --> logins[(logins)]
+  row["users row · id 7f3a… · name billy"] --> logins[(logins)]
   row --> memberships[(memberships)]
   row --> follows[(follows)]
   row --> pics["bucket · avatars/7f3a….jpg · thumbs/7f3a…/"]
@@ -16,7 +16,7 @@ flowchart LR
 ## the short answer
 
 - **a uuid, from postgres.** `gen_random_uuid()` is built into postgres 13+, v4, random: no counter to leak how many accounts there are, nothing to coordinate, and the api only ever carries it, never makes it. `sqlx`'s `uuid` feature and the `uuid` crate on the api; nothing on the pages.
-- **on the `streamers` row, not in a `users` table.** today one row is both the name's profile (bio, picture, status) and the account (`password_hash`), and signup claims a free name's row *in place*: the bio stays, the row becomes yours (`accounts.md`). the id goes on that row, so what signup claims is what the id names, and a free name's row has an id too because the same tables point at rows whether or not anyone owns them (a follow of a free name, a free name's picture). a separate `users` table would split one thing into two, make every read a join, and leave free names with no id for `follows` to point at. for an account the row's id *is* the user id; for a free name it is the row's, and nobody's.
+- **on the `users` row, not in a table of its own.** today one row is both the name's profile (bio, picture, status) and the account (`password_hash`), and signup claims a free name's row *in place*: the bio stays, the row becomes yours (`accounts.md`). the id goes on that row, so what signup claims is what the id names, and a free name's row has an id too because the same tables point at rows whether or not anyone owns them (a follow of a free name, a free name's picture). a separate `users` table would split one thing into two, make every read a join, and leave free names with no id for `follows` to point at. for an account the row's id *is* the user id; for a free name it is the row's, and nobody's.
 - **the name stays the url, the chat nick, the redis key and the stream's name.** `/watch/billy`, `live:billy`, `seen:billy`, `chat:billy`, the lines in a room: all words people read and type, none of them an id. a uuid is for the database and the bucket; it is never in a url and no page shows one. `GET /api/me` carries it, and nothing on the pages reads it today.
 - **what the id buys.** a rename is one `UPDATE` of one column; nothing else moves. that is the whole point: `logins`, `memberships`, `groups.created_by`, `follows` and the bucket keys stop saying the name, so the name is free to change.
 
@@ -25,7 +25,7 @@ flowchart LR
 - a name picked at signup is not the name wanted a month later. today it cannot change at all ("it is yours alone, and it does not change", the profile tab).
 - `follows.md` wants edges that survive a rename, and pictures that do not have to be copied when a name does.
 - a row that can be named by something other than its name is also what account deletion, a merge or an admin's "who is this" would want. none of those are here; the id makes them possible without another migration.
-- a group's custom roles (`groups.md`) are keyed the same way since schema.sql: `roles.id` is a uuid postgres made, so the manage dialog opens a role in place and saves it by its id, and a rename moves nothing.
+- a group's custom roles (`groups.md`) are keyed the same way: `roles.id` is a uuid postgres made, so the manage dialog opens a role in place and saves it by its id, and a rename moves nothing.
 
 ## the rules
 
@@ -37,39 +37,36 @@ flowchart LR
 - **the old name is held for you for 30 days.** nobody else can sign up as it or rename onto it. you can rename back onto it **at any time** while it is held, without the 30 day wait: waiting it out would end the hold at the same moment, a race with everyone else for your own name. going back is not a new rename: `renamed_at` stays, and the name you leave is held only as long as the hold you came back from had left, so flipping between two names never stretches a hold. the once-in-30-days check runs inside the rename's transaction, under a lock on the account's row. after the hold it is a free name like any other.
 - **a free name's row under the new name goes.** its bio and picture were anyone's and yours arrive with you; its followers become yours, exactly as signup claiming a free name keeps that name's followers (`follows.md`): they followed the word, and the word is now you.
 - **links follow for the hold's length.** `GET /watch/<old>` is a 302 to `/watch/<new>` (the preview bots follow redirects). `POST /api/streams/<old>/watch` answers with the *new* name's grant outright, and the grant now carries `name`: a page that asked for one name and was granted another moves to it (`replace`, so back does not bounce). no 308: the page learns the name from the body, which it needs anyway.
-- **what does not follow**: chat lines already said (a line keeps the name it was said under, as it keeps its badges; its face does follow, since a login's line carries `uid` and the picture is looked up when the line is read, `chat.md`), past sessions (`sessions.name` was the url that night; the row gains `user_id`, backfilled for the sessions the account started, so its history is still one list), and the `verified` of a running stream (there is none: not while live). `stream_thumbs` *does* follow: it has no key to cascade, so the rename updates its `name` in the same transaction.
-- **`ADMIN_NAMES`** is still names in `.env` (it is how a person writes it), but each is pinned (`admin_pins`, schema.sql) to the account that had it the first time a boot saw it with an account, and compared by id from then on. a renamed admin stays admin across restarts, and whoever later signs up as the released name is not one (the boot log says the name is pinned to another account). moving a pin is by hand: `DELETE FROM admin_pins WHERE name = '...'` and restart.
+- **what does not follow**: chat lines already said (a line keeps the name it was said under, as it keeps its badges; its face does follow, since a login's line carries `uid` and the picture is looked up when the line is read, `chat.md`), and the `verified` of a running stream (there is none: not while live).
+- **`ADMIN_NAMES`** is still names in `.env` (it is how a person writes it), but each is pinned (`admin_pins`, `0001-baseline.sql`) to the account that had it the first time a boot saw it with an account, and compared by id from then on. a renamed admin stays admin across restarts, and whoever later signs up as the released name is not one (the boot log says the name is pinned to another account). moving a pin is by hand: `DELETE FROM admin_pins WHERE name = '...'` and restart.
 - **`api passwd <old>`** refuses a held name like signup does: a reset on it would make a stranger's account on a name that is somebody's for 30 more days.
 
 ## database
 
 ```sql
 -- 1. the id. a volatile default fills every existing row with its own; the unique index is what a foreign key needs
-ALTER TABLE streamers ADD COLUMN IF NOT EXISTS id uuid NOT NULL DEFAULT gen_random_uuid();
-CREATE UNIQUE INDEX IF NOT EXISTS streamers_id_idx ON streamers (id);
-ALTER TABLE streamers ADD COLUMN IF NOT EXISTS renamed_at timestamptz;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS id uuid NOT NULL DEFAULT gen_random_uuid();
+CREATE UNIQUE INDEX IF NOT EXISTS users_id_idx ON users (id);
+ALTER TABLE users ADD COLUMN IF NOT EXISTS renamed_at timestamptz;
 
 -- 2. the pointers: a column, a backfill from the name, an index. the name columns stay one release (below)
-ALTER TABLE logins ADD COLUMN IF NOT EXISTS user_id uuid REFERENCES streamers(id) ON DELETE CASCADE;
-UPDATE logins l SET user_id = s.id FROM streamers s WHERE s.name = l.name AND l.user_id IS NULL;
+ALTER TABLE logins ADD COLUMN IF NOT EXISTS user_id uuid REFERENCES users(id) ON DELETE CASCADE;
+UPDATE logins l SET user_id = s.id FROM users s WHERE s.name = l.name AND l.user_id IS NULL;
 CREATE INDEX IF NOT EXISTS logins_user_idx ON logins (user_id);
 
-ALTER TABLE memberships ADD COLUMN IF NOT EXISTS user_id uuid REFERENCES streamers(id) ON DELETE CASCADE;
-UPDATE memberships m SET user_id = s.id FROM streamers s WHERE s.name = m.name AND m.user_id IS NULL;
+ALTER TABLE memberships ADD COLUMN IF NOT EXISTS user_id uuid REFERENCES users(id) ON DELETE CASCADE;
+UPDATE memberships m SET user_id = s.id FROM users s WHERE s.name = m.name AND m.user_id IS NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS memberships_user_group_idx ON memberships (user_id, group_name);
 
-ALTER TABLE groups ADD COLUMN IF NOT EXISTS created_by_id uuid REFERENCES streamers(id) ON DELETE SET NULL;
-UPDATE groups g SET created_by_id = s.id FROM streamers s WHERE s.name = g.created_by AND g.created_by_id IS NULL;
-
-ALTER TABLE sessions ADD COLUMN IF NOT EXISTS user_id uuid;   -- set at go-live when the session is the account's. history, no key
-UPDATE sessions se SET user_id = s.id FROM streamers s WHERE s.name = se.name AND se.verified AND se.user_id IS NULL;
+ALTER TABLE groups ADD COLUMN IF NOT EXISTS created_by_id uuid REFERENCES users(id) ON DELETE SET NULL;
+UPDATE groups g SET created_by_id = s.id FROM users s WHERE s.name = g.created_by AND g.created_by_id IS NULL;
 
 -- the old name columns must not veto a rename, and must stay right for the way back: they follow the name.
 -- once: a DO block checks pg_constraint first, so a boot that finds them cascading already does nothing
 DO $$ BEGIN
   IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'logins_name_fkey' AND confupdtype <> 'c') THEN
     ALTER TABLE logins DROP CONSTRAINT logins_name_fkey;
-    ALTER TABLE logins ADD CONSTRAINT logins_name_fkey FOREIGN KEY (name) REFERENCES streamers(name) ON UPDATE CASCADE ON DELETE CASCADE;
+    ALTER TABLE logins ADD CONSTRAINT logins_name_fkey FOREIGN KEY (name) REFERENCES users(name) ON UPDATE CASCADE ON DELETE CASCADE;
   END IF;
   -- the same for memberships_name_fkey, and groups_created_by_fkey (ON DELETE SET NULL)
 END $$;
@@ -77,14 +74,14 @@ END $$;
 -- 3. the hold
 CREATE TABLE IF NOT EXISTS held_names (
   name text PRIMARY KEY,
-  user_id uuid NOT NULL REFERENCES streamers(id) ON DELETE CASCADE,
+  user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   until timestamptz NOT NULL
 );
 ```
 
-in `SCHEMA` (`main.rs`), run by the api at boot like everything else; the gateway reads what the api made. `name` stays the primary key of `streamers`: a primary key column can be updated, and once nothing points at it by name the update is one row. proven before it shipped, on a throwaway postgres 17 with the old schema and seed rows: the block applies twice without an error, two copies at once serialise on the first `ALTER`, `alice → alicia` cascades into all three name columns, a rename onto another account's name is the primary key saying no, and a foreign key to `streamers(id)` is enforced with the unique index alone (postgres wants a unique index, not a constraint row; `\d streamers` lists no UNIQUE constraint on `id`, and that is fine). the default constraint names were the ones the block names.
+now in `api/migrations/0001-baseline.sql`, run by the api at boot like everything else; the gateway reads what the api made. `name` stays the primary key of `users`: a primary key column can be updated, and once nothing points at it by name the update is one row. proven before it shipped, on a throwaway postgres 17 with the old schema and seed rows: the block applies twice without an error, two copies at once serialise on the first `ALTER`, `alice → alicia` cascades into all three name columns, a rename onto another account's name is the primary key saying no, and a foreign key to `users(id)` is enforced with the unique index alone (postgres wants a unique index, not a constraint row; `\d users` lists no UNIQUE constraint on `id`, and that is fine). the default constraint names were the ones the block names.
 
-**the release after**, once the way back is not wanted: `ALTER TABLE logins DROP COLUMN name`, `memberships DROP COLUMN name` (its primary key moves to `(user_id, group_name)`, the index above), `groups DROP COLUMN created_by`. `streamers.password_hash` stays: it is still what makes a name claimed. until then the three columns are dead weight that the previous image can still read.
+**the release after**, once the way back is not wanted: `ALTER TABLE logins DROP COLUMN name`, `memberships DROP COLUMN name` (its primary key moves to `(user_id, group_name)`, the index above), `groups DROP COLUMN created_by`. `users.password_hash` stays: it is still what makes a name claimed. until then the three columns are dead weight that the previous image can still read.
 
 ## the rename
 
@@ -93,7 +90,7 @@ in `SCHEMA` (`main.rs`), run by the api at boot like everything else; the gatewa
 1. a login (401), a valid new name (400), not reserved (403), not yours (400), the password (`check_password`: the login counter first, then `verify_blocking`; 403 `wrong password`; the same helper `/api/password` uses), the 30 days (403, with both dates).
 2. live? video's `GET /live`, else the `live:` key (`is_live`): 409 `stop the stream first`. not inside the transaction, like every other call to video.
 3. the pictures saved before ids (bytes still at `avatars/<name>.jpg`, `thumbs/<name>/…`): lifted to the id's keys now (`profile::lift_pictures`: a get and a put, the bucket has no copy), the way `lift_legacy` lifts postgres bytes to the bucket. after this nothing in the bucket says the name.
-4. one transaction: `DELETE FROM held_names WHERE until < now()`; the new name is another account's or another's hold → 409; a free row under the new name: its thumbnail rows go, then `DELETE FROM streamers WHERE id = <free>` (its hold rows cascade; its follows will, once `follows.md` adds them, after re-pointing them to the renamer); `UPDATE streamers SET name = $new, renamed_at = now() WHERE id = $me` (the three name columns cascade with it; a unique violation here is a signup or another rename that won the name between the check and now, and is the same 409); `UPDATE stream_thumbs SET name = $new WHERE name = $old`; my own hold on the new name, if I am going back, goes; `INSERT INTO held_names (name, user_id, until) VALUES ($old, $me, now() + 30 days)`.
+4. one transaction: `DELETE FROM held_names WHERE until < now()`; the new name is another account's or another's hold → 409; a free row under the new name: `DELETE FROM users WHERE id = <free>` (its hold rows cascade; its follows will, once `follows.md` adds them, after re-pointing them to the renamer); `UPDATE users SET name = $new, renamed_at = now() WHERE id = $me` (the three name columns cascade with it; a unique violation here is a signup or another rename that won the name between the check and now, and is the same 409); my own hold on the new name, if I am going back, goes; `INSERT INTO held_names (name, user_id, until) VALUES ($old, $me, now() + 30 days)`.
 5. the free row's pictures in the bucket, best effort, after the commit: `avatars/<free id>.jpg` and its thumbs, from the rows read before the delete (`profile::drop_pictures`). a miss leaves orphans nobody can reach.
 6. `XADD events type renamed name <old> to <new>` (`presence::publish_renamed`). the log line. the response.
 
@@ -103,18 +100,17 @@ the login that asked stays logged in, and so does every other device: `logins` p
 
 | where | before | now |
 |---|---|---|
-| `auth::whoami` | `SELECT name FROM logins WHERE token_hash` | `SELECT s.id, s.name FROM logins l JOIN streamers s ON s.id = l.user_id WHERE …`. `Me` is `Me(Option<Account>)`, `Account { id: Uuid, name: String }`, with `me.name()` for the handlers that only compare a name |
+| `auth::whoami` | `SELECT name FROM logins WHERE token_hash` | `SELECT s.id, s.name FROM logins l JOIN users s ON s.id = l.user_id WHERE …`. `Me` is `Me(Option<Account>)`, `Account { id: Uuid, name: String }`, with `me.name()` for the handlers that only compare a name |
 | `open_login` | `(token_hash, name, expires_at)` | `+ user_id`. `name` is still written while the column lives |
 | signup | fills the hash on the row | the same, `RETURNING id`; refuses a held name with `name taken` |
 | `is_claimed`, `may_act_as` | by name | unchanged: a name is claimed when its row has a hash. the one rule does not move |
 | `passwd` | by name | by name, `RETURNING id`; refuses a held name |
-| chat `identify` | `me` a name | `me.name` for `streamer` and `verified`; `badges_of(db, Some(me.id), bot)`, `None` for an anonymous bot |
+| chat `identify` | `me` a name | `me.name` for `verified`; `badges_of(db, me.id)` |
 | `badges_of` | `memberships.name` | `memberships.user_id`, an `Option<Uuid>` (the empty-string sentinel went: `NULL` matches no row). a chat line still carries the badges as text |
 | groups `create`, `join`, `leave`, `remove`, `list` | `created_by`, `memberships.name`, `mine` by name | `created_by_id`, `user_id`, `mine` by id. `made_by` in the json is the *current* name, by join, so a renamed maker reads right everywhere |
 | the gateway `identify` | a name | `me.name` names the socket. the socket's name lives in the registry, not in its task: the ping and the close read `name_of(id)`, so a `renamed` fact can change it under a socket |
 | `debug::admins_with_accounts`, `is_admin` | names | `Vec<Account>` resolved at boot (`AppState.admins`), compared by id |
-| `go_live` | `verified = me == name` | the same, and `sessions.user_id = me.id` when it is |
-| `profile.rs` keys | `avatars/<name>.jpg`, `thumbs/<name>/<id>.jpg` | `avatars/<id>.jpg`, `thumbs/<id>/<n>.jpg`. a read that misses the id's key tries the name's and moves it up (`lift_object`), the `lift_legacy` shape; the rename lifts first, above. a put makes the bare row first, so there is an id to key by. the urls (`/api/streamers/<name>/avatar?v=`) do not change |
+| `profile.rs` keys | `avatars/<name>.jpg`, `thumbs/<name>/<id>.jpg` | `avatars/<id>.jpg`, `thumbs/<id>/<n>.jpg`. a read that misses the id's key tries the name's and moves it up (`lift_object`), the `lift_legacy` shape; the rename lifts first, above. a put makes the bare row first, so there is an id to key by. the urls (`/api/users/<name>/avatar?v=`) do not change |
 | `GET /api/me` | `{ name }` | `{ id, name, renamed_at }` |
 | `/watch/<name>` document, `POST /api/streams/<name>/watch` | by name | by name, and a held name: the document 302s, the grant answers for the new name and says so (`name`) |
 
@@ -160,7 +156,7 @@ changed: `POST /api/signup` 409 for a held name; `POST /api/streams/:name/watch`
 the three phases below went out as one deploy, since the build was proven against a copy of the schema first; they are still the order the code is in, and the way back is as described:
 
 1. **the id.** the column, the index, nothing reads it.
-2. **the pointers.** the four `user_id` columns and their backfills (`sessions.user_id` for the sessions the account started), the `ON UPDATE CASCADE` constraints behind a `DO` guard, `Account` in `Me`, every read by id, the bucket keys by id with the lift on read, `id` in `/api/me`. the way back is the previous image, which reads the name columns that are still there and still right.
+2. **the pointers.** the three `user_id` columns and their backfills, the `ON UPDATE CASCADE` constraints behind a `DO` guard, `Account` in `Me`, every read by id, the bucket keys by id with the lift on read, `id` in `/api/me`. the way back is the previous image, which reads the name columns that are still there and still right.
 3. **the rename.** the route, `held_names`, the `renamed` fact and the gateway's re-key, the 302 and the grant's `name`, the profile tab, the tests. a way back after renames: the name columns cascaded, so the previous image sees the new names and nothing is lost; only `held_names` and the 302s stop meaning anything until the next deploy. pictures lifted to id keys are not read by the previous image (it looks under the name): a way back after a rename or after a picture was read once under the new api shows no picture until the next deploy. accepted.
 4. **the release after**, not yet: the name columns and the old keys dropped.
 

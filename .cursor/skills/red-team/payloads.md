@@ -30,10 +30,6 @@ curl -b "$J" -X PUT "$BASE/api/users/victimname" \
   -H 'content-type: application/json' -d '{"bio":"owned by redteam"}' -i
 # Expect 403 "that name has an account. log in as it". A 200 is account-write bypass (Critical).
 
-# Stream control with a guessed session id but no token (ids are sequential, token is the secret).
-curl -b "$J" -X POST "$BASE/api/streams/victimname/stop?session=1234&token=1" -i
-# Expect 403 "not your session". A 200 means the token check is missing/weak (High+).
-
 # Group power you should not have: try a mutating route on a group you did not join / lack the role.
 curl -b "$J" -X POST "$BASE/api/groups/<group>/kick" \
   -H 'content-type: application/json' -d '{"name":"someone"}' -i

@@ -86,7 +86,7 @@ database error would be a 500 before the upgrade, and a nameless socket may stil
 
 `async fn online`: `{ "<name>": <open sockets in this process> }`, like video's `GET /live`. Inside the compose
 network only (no caddy route); the tests read it locally, the truth for everyone else is
-`presence` on `GET /api/streamers/:name`.
+`presence` on `GET /api/users/:name`.
 
 `fn guest_name`: A guest's nick to the name it would be, the chat's way: cut to 24, letters digits `_` `-`,
 then lowercased, so the two sockets of one browser land on the same name. No nick, or a
@@ -113,9 +113,9 @@ The follower is a login (an edge needs an id with a person behind it); the follo
 any valid name, claimed or free, and a name with no row gets a bare one so there is an
 id to point at, the way a bio does. Counts are public, the list is the login's own.
 
-`GET /api/search?q=` finds names to follow: every streamers row whose name starts with the
+`GET /api/search?q=` finds names to follow: every users row whose name starts with the
 letters (under three of them) or holds them anywhere (from three), the exact one first,
-then the ones that start with them. A trigram index on the name (schema.sql) serves
+then the ones that start with them. A trigram index on the name (0001-baseline.sql) serves
 both shapes once the table outgrows a read of the whole of it.
 
 `const FOLLOWS_PER_LOGIN`: Names one login may follow. More than anyone watches.
@@ -149,10 +149,10 @@ at, this many shown after the ones live again are taken out.
 follow `me`: what every profile read carries. One round trip.
 
 `pub`: `live` and the presence word of every name in one go. Each name comes with the choice its
-row holds, read by the caller's own query (the list already joins `streamers`; nothing reads
+row holds, read by the caller's own query (the list already joins `users`; nothing reads
 it twice). Then the live set (`live_set`: video's once, else the keys, kept a second across
 the lists) and one pipelined `ZCOUNT` per name, the two asked at the same time. The rule is
-presence.rs's; this is the same answer `GET /api/streamers/:name` gives, n times for the
+presence.rs's; this is the same answer `GET /api/users/:name` gives, n times for the
 price of one round trip. The list of direct message threads (dms.rs) draws its faces with
 the same call.
 
@@ -163,7 +163,7 @@ default), `status_of`'s rule. With the name, what `words` wants.
 
 `type FollowedRow`: name, verified, avatar, bio, followed_at, mutual (that name follows this login back: a friend), status, oauth_verified
 
-`async fn follow`: `POST /api/streamers/:name/follow`: 204, also when already. A name held after a rename is
+`async fn follow`: `POST /api/users/:name/follow`: 204, also when already. A name held after a rename is
 followed as the account that holds it. The followed name's row is made bare when it has
 none, in the one statement with the edge.
 
@@ -171,7 +171,7 @@ none, in the one statement with the edge.
 which needs redis. On the pool alone so a test can run it. The followed row's id and the
 name it has now when the edge is new; None when it was there already.
 
-`async fn unfollow`: `POST /api/streamers/:name/unfollow`: 204, also when not following.
+`async fn unfollow`: `POST /api/users/:name/unfollow`: 204, also when not following.
 
 `async fn following`: `GET /api/following`: the login's, streaming first, then by how they are, then newest follow first.
 `mutual` is the other edge: they follow this login too. Nothing stores "friends"; the join is the list.
@@ -181,7 +181,7 @@ name it has now when the edge is new; None when it was there already.
 
 `fn search_pattern`: The `LIKE` pattern for a cleaned query: the letters at the start of a name, or anywhere in
 it from `SEARCH_ANYWHERE_FROM` letters. `_` is a letter in a name and a wildcard to `LIKE`,
-so it is escaped; the trigram index reads both shapes (schema.sql). The query is ascii
+so it is escaped; the trigram index reads both shapes (0001-baseline.sql). The query is ascii
 (`clean_query`), so its bytes are its letters.
 
 `type HitRow`: name, verified, avatar, bio, following, status, oauth_verified
@@ -236,11 +236,11 @@ each hit saying which channel it is in, unless `channel:<name>` among the words 
 `pub`: A search's box, in unicode scalars: filters and words together.
 
 `pub`: A link, for `has:link`, as the panel draws one (LinkedText.tsx): `http(s)://` or `www.` at the
-start of a word. The rooms keep it as a column (`has_link`, schema.sql, this same regex);
+start of a word. The rooms keep it as a column (`has_link`, 0001-baseline.sql, this same regex);
 a direct message thread, too small for a column of its own, reads it over the text (dms.rs).
 
 `pub`: A link to a video, for `has:video`: a postgres regex (case-insensitive) over the text of the
-lines that have a link (`has_link`, schema.sql). The host or the file type has to sit
+lines that have a link (`has_link`, 0001-baseline.sql). The host or the file type has to sit
 inside a link of that same shape, so a video-looking word beside an unrelated link
 (`a.mov … https://example.com`) is not one. A file link may end a sentence: the punctuation
 the panel leaves out of a link (`LinkedText.tsx`) is allowed before a space or the end, so
@@ -253,7 +253,7 @@ tiktok, a file), and kick's clips and `.m3u8`, which it draws none for.
 
 `const LINE_COLUMNS`: A line's columns, with its speaker's picture as it is now (`LineRow`), and its room last (a
 server's search spans channels, and says which one a hit is in). The row keeps no picture:
-a read joins `streamers` for it, by account for a verified line (so a rename keeps it for
+a read joins `users` for it, by account for a verified line (so a rename keeps it for
 the hold's length; after it, the letter: the name the page fetches by leads elsewhere) and
 by name for the streamer's. A nick's line joins nothing: it is nobody's picture, whoever
 holds that name later. A line out of redis gets the same from `chat::with_faces`, so the
@@ -314,7 +314,7 @@ search (dms.rs) binds the same three kinds after its pair.
 `fn search_sql`: The query for a search: the rooms (one, or a server's channels, as a text array), then one
 clause per thing asked, each bound in the order returned, and the limit last. `simple`: the
 words as written, not stems; websearch so a quoted phrase stays a phrase. `has:image` and
-`has:link` are the partial indexes of schema.sql; `has:video` is a regex over the linked
+`has:link` are the partial indexes of 0001-baseline.sql; `has:video` is a regex over the linked
 lines; the dates are the room index.
 
 `async fn older`: Lines strictly older than `id`, oldest first, one page.
@@ -387,94 +387,6 @@ events socket carry everything after.
 `async fn tail`: One tail of `events`, on its own connection. Starts REPLAY_MS back and continues from the
 last id across redis blips, the gateway's shape (events.rs).
 
-## `api/src/janny.rs`
-
-Jannies: who may clean a stream's chat.
-
-A site janny (added by an admin on /admin) may delete lines, ban and time out in every
-stream's chat. A stream janny (added by the streamer on their own page's mod tab) may do the
-same in that one stream's chat. Chat only: no janny touches a stream's pictures, its about
-page, socials or calendar, nor dms or group channels (a group's owners have their own powers,
-group_mod.rs).
-
-Who outranks whom, on one stream (`Rank`): an admin (ADMIN_NAMES) over the streamer over a
-site janny over a stream janny over everybody else. One may act on someone only when one is a
-janny there at least and outranks them (`may_act`): a janny never touches the streamer's lines
-or the streamer, nor anyone of their own rank or above. The streamer is a janny of their own
-stream with every power, the only one besides an admin who names its jannies.
-
-A stream is its `streamers` row, people are accounts: a rename keeps the jannies, the bans
-and the log (0007-jannies.sql). Only a login can be banned or timed out; a nick's line can be
-deleted. The chat (chat.rs `stream_refusal`) refuses a line or a reaction from someone banned
-or timed out; a deleted line goes from redis and postgres, its copy into `mod_log`, and every
-socket in the room hears a `delete` frame (through the room's reactions stream, chat.rs).
-
-`const MAX_STREAM_JANNIES`: Stream jannies one stream may have.
-
-`const MAX_SITE_JANNIES`: Site jannies the site may have.
-
-`const ACTIONS_PER_MINUTE`: Moderation actions one login may take a minute (delete, ban, timeout, and their undoing), on
-top of the route's tier (ratelimit.rs `MODERATE`): a janny's hijacked login cannot wipe a chat.
-
-`const LOG_ROWS`: The log's page, newest first.
-
-`pub`: Someone's standing in one stream's chat, lowest first: the order is the outranking.
-
-`pub`: May `actor` delete a line of `target`'s, ban or time them out: a janny here at least, and
-above them. Nobody acts on their own rank, so a stream janny never on another, a site janny
-never on another, and nobody but an admin on the streamer.
-
-`pub`: A stream by its name now: its row, and the account it is when the name is claimed.
-
-`pub`: `user`'s rank on `stream`. `admins` are the ADMIN_NAMES accounts.
-
-`pub`: For the watch grant's `can_moderate`: may this login clean `name`'s chat. A hint for the page
-(which buttons to draw); every action asks again.
-
-`async fn the_stream`: The stream in the path, 404 when no row has that name.
-
-`async fn moderator`: A login, and its rank on the stream: one that moderates it, or 401 / 403.
-
-`async fn owner_or_admin`: The streamer or an admin: who names a stream's jannies.
-
-`async fn account`: An account by its name now: 404 for a free name or a dummy's.
-
-`async fn delete_line`: `DELETE /api/streams/:name/chat/:id`: the line goes, from redis and postgres, with its
-reactions; its pictures stay in the bucket. Its copy is the log's. Every socket in the room
-hears `{"type":"delete","id"}`. The streamer's lines stay (`may_act`), but for the streamer
-themselves (and an admin); a janny may delete their own. 204.
-
-`async fn target`: The target of a ban or a timeout: an account, not the actor, outranked by them.
-
-`async fn ban`: `POST /api/streams/:name/bans` `{ name, reason? }`: no line or reaction of theirs in the
-stream's chat until lifted. 204.
-
-`async fn unban`: `DELETE /api/streams/:name/bans/:user`: lifted. Any janny of the stream. 204, also when there was none.
-
-`async fn timeout`: `POST /api/streams/:name/timeouts` `{ name, seconds }`: ten seconds to a week. Set again, the
-new end stands. The chat refuses them with `timed out` and the wait. 204.
-
-`async fn lift_timeout`: `DELETE /api/streams/:name/timeouts/:user`: lifted early. 204, also when there was none.
-
-`async fn list_bans`: `GET /api/streams/:name/bans`: `{ bans: [{ name, by, reason, at }], timeouts: [{ name, by, until }] }`,
-the running timeouts only, newest first. Any janny of the stream.
-
-`async fn mod_log`: `GET /api/streams/:name/mod-log`: the last 100 things done in the stream's chat, newest first:
-`[{ at, actor, action, target, line_id, snapshot }]`. Any janny of the stream.
-
-`async fn list_stream_jannies`: `GET /api/streams/:name/jannies`: `[{ name, added_at }]`. The streamer or an admin.
-
-`async fn add_stream_janny`: `POST /api/streams/:name/jannies` `{ name }`: one more stream janny, an account. Not the
-streamer, not a dummy, twenty at most. 204, also when they were one already.
-
-`async fn remove_stream_janny`: `DELETE /api/streams/:name/jannies/:user`: one fewer. 204, also when they were not one.
-
-`async fn list_site_jannies`: `GET /api/jannies`: the site jannies, `[{ name, added_at }]`. Admins only.
-
-`async fn add_site_janny`: `POST /api/jannies` `{ name }`: one more site janny. Admins only. 204, also when they were one.
-
-`async fn remove_site_janny`: `DELETE /api/jannies/:user`: one fewer site janny. Admins only. 204.
-
 ## `api/src/notify.rs`
 
 Notifications: a login's inbox of the last 30 things that happened to them. See
@@ -487,7 +399,7 @@ follow loop is one line). `dm`: a friend wrote (the newest line from them is the
 unread row; reading the thread reads it). `chat`: someone wrote in a channel of a group
 they are in (the newest line in the channel is the one unread row for it; opening the
 channel reads it; a channel can be muted, `channel_mutes`, and then writes none). Which
-kinds are kept is the login's own, `streamers.notify`, a json document of the kinds
+kinds are kept is the login's own, `users.notify`, a json document of the kinds
 turned off; a kind not in it is on.
 
 One table of rows, `notifications (user_id, kind, actor_id, ...)`, both ids (docs/ids.md),
@@ -546,15 +458,15 @@ the room goes as the new one comes, a read one stays. A channel kept to roles (g
 every channel. Never fails the line: it is in the room already; a miss is logged. The chat
 process has no `AppState`, so this takes the handles.
 
-`pub`: `reader` has `room` (`<server>/<channel>`) on screen (`PUT /api/groups/:group/channels/:channel/read`):
+`pub`: `reader` has `channel` (`<server>/<channel>`) on screen (`PUT /api/groups/:group/channels/:channel/read`):
 what was said there is not news any more. True when a row was still unread; the `chat_read`
 fact the caller publishes then tells the reader's other devices.
 
-`type ItemRow`: id, kind, actor name, actor verified, actor avatar, at (ms), read, text, session, actor id, room
+`type ItemRow`: id, kind, actor name, actor verified, actor avatar, at (ms), read, text, session, actor id, channel
 
 `async fn list`: `GET /api/notifications`: `{ settings, items }`. The login's rows, newest first, the last
 KEEP, each with who did it as they are now (`name`, and `actor`, the id), whether it has
-been read, and a `chat` row's `room` and its group's `badge` (null once the group is gone); and which kinds are kept. 401 for nobody.
+been read, and a `chat` row's `channel` and its group's `badge` (null once the group is gone); and which kinds are kept. 401 for nobody.
 
 `async fn read`: `PUT /api/notifications/read` with `{ id }`: the login has seen everything up to that row,
 on this device. 204. A `notify_read` fact tells the login's other devices, when anything
@@ -614,7 +526,7 @@ fact (`channel`, `id`) when one went.
 ## `api/src/presence.rs`
 
 Presence: the word next to a name (`offline`, `online`, `dnd`, `streaming`), the choice
-behind it (`streamers.status`: `online`, `dnd`, `invisible`), and the redis stream every
+behind it (`users.status`: `online`, `dnd`, `invisible`), and the redis stream every
 fact about a name goes through (`events`). See docs/status.md.
 
 The word is derived, never stored: live (video's answer, else the `live:` key) wins; else
@@ -691,13 +603,13 @@ actor, with the ✓ and the picture the row is drawn with), `actor` that account
 `to` a json object of login name → that login's row id. One fact for a go-live with a
 hundred followers, or a line in a channel with a hundred members; the gateway pushes one
 frame per name in `to`, to that name's own sockets. The words of a direct message or a
-channel line ride in it like a `dm`'s do; `room` is a `chat` row's `<server>/<channel>`.
+channel line ride in it like a `dm`'s do; `channel` is a `chat` row's `<server>/<channel>`.
 
 `pub`: A login saw its notifications up to a row, on one device: its other devices drop their count.
 
 `pub`: A login dismissed one of its notifications by hand, on one device: its other devices drop the row.
 
-`pub`: A login had a channel on screen, on one device (`room` is `<server>/<channel>`): the `chat`
+`pub`: A login had a channel on screen, on one device (`channel` is `<server>/<channel>`): the `chat`
 rows for it are read, and its other devices drop their count, the way a `dm_read` does.
 
 `pub`: A group changed (docs/groups.md): `name` is the group, `what` says how (`joined`, `left`,
@@ -705,8 +617,8 @@ rows for it are read, and its other devices drop their count, the way a `dm_read
 the gateway forwards it without knowing its shape. To the sockets watching `group:<name>`:
 a room on screen follows every change without asking the api again.
 
-`async fn put_presence`: `PUT /api/streamers/:name/presence` with `{ status }`: the choice, through the bio's gate (a
-free name is anyone's, a claimed name its login's, a reserved name the dummy box's). The api
+`async fn put_presence`: `PUT /api/users/:name/presence` with `{ status }`: the choice, through the bio's gate (a
+free name is anyone's, a claimed name its login's). The api
 is the one writer of the column; the gateway reads it and tells every socket of the name.
 
 ## `api/src/reactions.rs`

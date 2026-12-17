@@ -25,7 +25,7 @@ flowchart LR
 
 built. the text next to a stream. one room per name, `wss://<host>/chat/<name>`, whether or not that name is live. the watch page and the go-live page put it in a column beside the video (or the other side, or a window you drag: a setting of this browser). on a narrow screen the column sits under the video. the corner player has the same room, smaller: the lines and the box, no search.
 
-anyone can talk. a login speaks as the account. anyone else picks a nick, as long as it is not somebody's account name. the streamer's own lines are marked. a login's groups ride on its lines as badges. a socket that says it is a bot wears `bot`, and the panel can hide those lines.
+anyone can talk. a login speaks as the account. anyone else picks a nick, as long as it is not somebody's account name. the streamer's own lines are marked. a login's groups ride on its lines as badges.
 
 the last 500 lines live in a redis stream, one key per room, gone a week after the last line. with `CHAT_PERSIST` the older ones stay in postgres and the room can be searched and scrolled to one line. off, search says `history is not kept`.
 
@@ -33,13 +33,13 @@ a line is 1 to 500 characters after cleaning, 5 at once and then 1 a second, 8 s
 
 ## a group's channel
 
-built. a group other than `bot` is a server (`groups.md`). it starts with one channel, `general`. a member can add more, 20 at most, and `general` cannot be deleted. each channel is its own room of the stream chat: the same panel, the same redis key shape, the same limits, the same badges. the room is `server/channel`; a single channel's socket is `wss://<host>/chat/<server>/<channel>`, and the room page opens `wss://<host>/chat/<server>/*`, every channel of the server on one socket, each line tagged with its channel (`chat.md`). the page loads the room and the last 100 lines of every channel once, from the api, and then follows the events socket; changing channels asks nothing of anyone.
+built. a group is a server (`groups.md`). it starts with one channel, `general`. a member can add more, 20 at most, and `general` cannot be deleted. each channel is its own room of the stream chat: the same panel, the same redis key shape, the same limits, the same badges. the room is `server/channel`; a single channel's socket is `wss://<host>/chat/<server>/<channel>`, and the room page opens `wss://<host>/chat/<server>/*`, every channel of the server on one socket, each line tagged with its channel (`chat.md`). the page loads the room and the last 100 lines of every channel once, from the api, and then follows the events socket; changing channels asks nothing of anyone.
 
 reading is open. a guest, and a login that has not joined, sees the lines and the history. a line is accepted only from a login that has joined that server; anyone else hears `join the server first` and the line is not kept. a channel that is not there says `no such channel` and the panel stops. the words `before`, `search`, `by` and `around` are not channel names, because those are the history routes.
 
 home shows them under recently offline as squares. a square opens that group; the heading opens `/groups`, which searches yours and the public ones and creates from a modal beside the search (`name`, `badge`, a colour, `about`, public or private). the same name can be made twice: four digits tell them apart, and the address is the name plus those digits. on the group, the owner switches public and private under manage. that page is a server: a banner and a picture, a channel list, and a chat of blocks (the face, the name, then the text) with the channel in the header. members who are live show as tiles of the stream they already have (four playing at most, muted, and not counted as viewers). other channels are `/groups/<name>/<channel>`. adding a channel takes the channels power; who made the channel, or someone with that power, deletes one, after a yes or no. deleting the group asks the same way. the maker is the owner. on the room and on a channel, a person who has not joined is told they can read it, with `join` (or `log in to join`). `/explore` still opens `/groups`.
 
-making the group, joining it, the badge and the colour are the groups api (`POST /api/groups`, `join`, `leave`, `DELETE`). the channels are three more routes on the same groups (`GET /api/explore`, `POST /api/groups/:group/channels`, `DELETE` one). `bot` is a badge, not a server: nobody joins it and it is not on the list.
+making the group, joining it, the badge and the colour are the groups api (`POST /api/groups`, `join`, `leave`, `DELETE`). the channels are three more routes on the same groups (`GET /api/explore`, `POST /api/groups/:group/channels`, `DELETE` one).
 
 what a channel is not: a second copy of a stream's chat, and not a thread. there is no streamer mark that means the room, no unread count in the room (the bell holds one row a channel for the newest line, read by opening the channel, and a channel can be muted: `notifications.md`), and no friends check. leaving the group stops you writing; the lines stay, and you can still read them.
 
@@ -57,7 +57,7 @@ stream chat and a channel are one machine. `chat` is its own container (`api cha
 
 the cleaning is one function. a channel line and a direct message both go through `chat::clean_text`: trim, control characters and the invisible format characters out, at most two newlines between visible ones, a run of combining marks cut at four, 1 to 500 characters left.
 
-badges (`groups.md`) are a stream and channel thing. a verified line wears the speaker's groups, read once when the socket says hello, kept on the line. a direct message has no badges. `hide bots` is this browser's, and it holds from a stream's room to a channel and back.
+badges (`groups.md`) are a stream and channel thing. a verified line wears the speaker's groups, read once when the socket says hello, kept on the line. a direct message has no badges.
 
 replies are all three's (`chat.md` "replies", `dms.md`): every line has the same action bar (react, reply, `more`), a reply carries a quote of the line it answers and draws it over itself, and a click on the quote goes to that line. a room's quote is kept with the line (redis `r`, the row's `reply`); a direct message keeps the id (`reply_to`) and joins the quote as it is read.
 

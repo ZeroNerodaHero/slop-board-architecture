@@ -54,8 +54,7 @@ A line in a channel is also a row in the other members' inboxes (notify.rs
 The database is asked two things: is this socket really the streamer, and
 who does its login cookie say it is (auth.rs). A login names you; without
 one you pick a nick, as long as nobody owns that name. A login's groups
-(groups.rs) ride on its lines as badges; a hello that says `bot: true` wears
-the `bot` badge, whoever it is, so the panel can hide those lines. The picture
+(groups.rs) ride on its lines as badges. The picture
 of a login, or of the streamer, rides along too (`avatar`, its upload time),
 so the panel can draw a face by each line: the picture the row has *now*, read
 at the say and again whenever lines come back out of redis (`with_faces`), the
@@ -136,7 +135,7 @@ channel is said on the socket and the socket stops, so the panel does not reconn
 `fn refuse`: The room cannot be: said on the socket once it is open, and nothing more. The panel
 reads these words as a reason not to reconnect.
 
-`async fn server_of`: The server a `/chat/<server>/*` socket is for: a group that is there, and not `bot`.
+`async fn server_of`: The server a `/chat/<server>/*` socket is for: a group that is there.
 
 `struct Who`: Who a socket speaks as, once the database has said.
 
@@ -166,7 +165,7 @@ every stream has: the chat writes it on every line), the
 name's for the room's streamer, nobody's for a nick.
 
 `pub`: The faces on lines read back out of redis, as they are now. A line keeps who said it, not
-what they looked like: the picture is the row's today, the way history.rs joins `streamers`
+what they looked like: the picture is the row's today, the way history.rs joins `users`
 for a line from postgres, so a new picture shows on every old line and a rename keeps a
 login's for the hold's length; after it, the letter: the name leads elsewhere, and the page
 fetches the picture by it. One query for the batch, none for a batch of nicks. A row that is
@@ -342,8 +341,8 @@ sequences and several scripts spell with those.
 A picture on a chat line. The page shrinks it first and posts the bytes here;
 the say names the id, and the panel fetches it back. See docs/chat.md.
 
-Webp, or jpeg when the browser cannot write webp. Profile pictures, group
-pictures, thumbnails and the offline picture stay jpeg and do not come through here.
+Webp, or jpeg when the browser cannot write webp. Profile pictures and group
+pictures stay jpeg and do not come through here.
 
 Who may post one and who is served one is media.rs's: a stream's are public, a group
 channel's and a direct message's are for those who may read them.
@@ -612,7 +611,7 @@ the last line, and how many of their lines are past what the login has read. 100
 
 A group's custom emotes, discord's server emoji (docs/chat.md "emotes").
 
-An emote is a picture under a name in one group (`group_emotes`, migration 0011): the name is
+An emote is a picture under a name in one group (`group_emotes`): the name is
 `[a-z0-9_]`, 2 to 32, once per group, and a group holds `MAX_PER_GROUP`. An owner manages
 them, and a role with the emotes power (group_mod.rs `EMOTES`), as it does the rest of a group.
 The upload is a png, jpeg or webp of `MAX_BYTES` at most; the api decodes it and draws it again
@@ -705,7 +704,7 @@ Only an owner can do that. The picture and the banner are the owner's too: no ro
 them. A custom role is a name, a colour and a set of the powers below. It cannot grant
 owner, it cannot touch an owner, and it reaches only the powers its holder has: whoever
 makes, changes, deletes, gives or takes a role must hold every power on it. A role is
-known by a uuid postgres made (schema.sql, docs/ids.md), so a rename is a save like any
+known by a uuid postgres made (0001-baseline.sql, docs/ids.md), so a rename is a save like any
 other, and a page holds a role open while its name changes under it.
 
 `pub`: Edit the about line, the colour, public or private, and the member order. Not the pictures: those are the owner's.
@@ -945,11 +944,9 @@ Groups: a login joins one, and its chat lines wear the group's badge. See docs/g
 
 A group is a name, a short badge, a colour and a line about it. A login owns a couple of
 groups at most (`GROUPS_PER_OWNER`, two unless `.env` says otherwise), is in a few, and
-deletes the ones it owns. One is built in and automatic: `bot`.
-Nobody joins it; a chat socket whose hello says `bot: true` wears it (chat.rs), so the
-pretend chatters of the fake streams can be told apart, and hidden, in the panel.
+deletes the ones it owns.
 
-Every other group is also a server. It starts with its home channel, a text one called
+Every group is also a server. It starts with its home channel, a text one called
 `general` (renamable; `channels.home` marks it), and a voice channel called `voice`
 (`VOICE_CHANNEL`), and always keeps both kinds. The
 maker is its owner and can do everything, including name another owner. A custom role
@@ -965,9 +962,7 @@ the gateway pushes to the sockets watching `group:<name>`: a room on screen load
 (`GET /api/groups/:group` with the roster and the channels, `GET .../messages` with the last
 lines of every channel) and then follows the facts, never asking again.
 
-`pub`: The automatic group. Seeded by the schema, joined by nobody, worn by a bot's socket.
-
-`const MAX_BADGE_CHARS`: A badge is a word, not a sentence: `BOT`, `VIP`, `mod`. The panel shows it in capitals.
+`const MAX_BADGE_CHARS`: A badge is a word, not a sentence: `VIP`, `mod`. The panel shows it in capitals.
 
 `const GROUPS_PER_MEMBER`: Groups one login may be in. Its lines wear one badge (`badges_of`); the cap stays. Owning has its
 own cap, `AppState::groups_per_owner`, read from `.env` (`groups_per_owner_from_env`).
@@ -985,14 +980,13 @@ until it is under it again.
 `const MESSAGES_PER_CHANNEL`: Lines of each channel in `GET /api/groups/:group/messages`: what a room draws before its
 socket says more. The socket fills from the newest of these, so nothing falls between.
 
-`pub`: The name of the channel a group starts with, its home channel (`channels.home`, migration
-0006). The home channel is not deleted, never kept to a role, and always text; it may be
+`pub`: The name of the channel a group starts with, its home channel (`channels.home`). The home channel is not deleted, never kept to a role, and always text; it may be
 renamed, and keeps all that under its new name.
 
-`const VOICE_CHANNEL`: The voice channel a group starts with (migration 0005 gave every older group one). Unlike
+`const VOICE_CHANNEL`: The voice channel a group starts with. Unlike
 `general` it may be renamed or deleted, only not while it is the server's last voice channel.
 
-`const CHANNEL_KINDS`: A channel is one of these (migration 0004): text for lines, voice for talking. Text unless asked.
+`const CHANNEL_KINDS`: A channel is one of these: text for lines, voice for talking. Text unless asked.
 
 `const RESERVED_CHANNELS`: Words the chat history routes already use, so a channel cannot be one of them.
 
@@ -1044,8 +1038,8 @@ written, never before: a watcher patches what it has, and must not run ahead of 
 
 `type GroupRow`: name, badge, color, about, made_by, members, mine, public, title, tag, icon, primary
 
-`async fn list`: `GET /api/groups`: every group a stranger may see, `bot` first, then oldest first.
-A private group is here only for someone in it (and `bot` always). `primary` is the asking
+`async fn list`: `GET /api/groups`: every group a stranger may see, oldest first.
+A private group is here only for someone in it. `primary` is the asking
 login's primary group (`set_primary`), always false for nobody. `made_by` is the
 maker's name as it is now, by the id: a renamed maker reads right everywhere.
 
@@ -1053,10 +1047,10 @@ maker's name as it is now, by the id: a renamed maker reads right everywhere.
 the list shows it. The body's `name` is the title. The stored `name` is that title plus `-`
 and four random digits, so the same title can be made again. 400 for a bad name, badge or
 colour; 403 while the login owns as many groups as `GROUPS_PER_OWNER` allows; 409 `name
-taken` for `bot`, or when eight draws of the digits were all taken.
+taken` when eight draws of the digits were all taken.
 
 `async fn join`: `POST /api/groups/:group/join`: 204, also when already in it. 401 for nobody, 404 for no
-such group, 403 for `bot` (automatic) and past the cap.
+such group, 403 past the cap.
 
 `async fn leave`: `POST /api/groups/:group/leave`: 204, also when not in it. 401 for nobody. 403 when this
 login is the only owner and someone else is still in it: name another one first. The last
@@ -1065,18 +1059,18 @@ person out deletes the group. Their roles in this group go with them.
 `async fn set_primary`: `PUT /api/groups/:group/primary`: the one group whose badge this login's name wears, in
 place of the first joined (`badges_of`), and the one its card shows (`badge_of`). 204. 401 for
 nobody, 403 `join it first` for a group it is not in. Leaving the group, or the group going,
-takes the choice with the membership row (schema.sql).
+takes the choice with the membership row (0001-baseline.sql).
 
 `async fn clear_primary`: `DELETE /api/groups/:group/primary`: back to the first joined group's badge. 204, also when it was not
 the primary. 401 for nobody.
 
-`pub`: A group with nobody in it is gone, pictures included. `bot` stays. Whoever still has
+`pub`: A group with nobody in it is gone, pictures included. Whoever still has
 the room open hears `deleted`.
 
 `async fn remove`: `DELETE /api/groups/:group`: an owner, the one who made it, or an admin (`ADMIN_NAMES`).
-204; its members are out with it. 401 for nobody, 403 `not your group` and for `bot`, 404.
+204; its members are out with it. 401 for nobody, 403 `not your group`, 404.
 
-`pub`: A server and a channel, cleaned. `bot` is not a server. The history words are not channels,
+`pub`: A server and a channel, cleaned. The history words are not channels,
 or `/chat/vip/by/alice` would be a room and a search at once.
 
 `pub`: The room key `server/channel` once the channel is really there.
@@ -1125,7 +1119,7 @@ without one this login sees). By column name: more columns than a tuple takes.
 
 `fn live_first`: Someone live first, then the order the rows came in (oldest server first).
 
-`async fn explore`: `GET /api/explore`: every server (not `bot`) this login may see, split into the ones
+`async fn explore`: `GET /api/explore`: every server this login may see, split into the ones
 it is in and the public ones it is not. A private group it has not joined is left out.
 Inside each, a server with someone live comes first. `live` is those members'
 names. Channels in their order (`position`), as the room lists them: the ones this login
@@ -1165,8 +1159,8 @@ channel, or the channels power; text or voice, the home channel too (it stays th
 under its new name). The name goes through the door a new channel's does (the name rule, the
 history words, 409 for one the server has). Everything that knows the channel by its name
 follows it in one transaction: the row, the mutes, pins and voice stays on it (the foreign
-keys cascade), the inbox rows for its lines (`notifications.room`) and the lines kept for
-search (`chat_lines.room`); then the chat's stream in redis is renamed, so the history reads
+keys cascade), the inbox rows for its lines (`notifications.channel`) and the lines kept for
+search (`chat_lines.channel`); then the chat's stream in redis is renamed, so the history reads
 on, and whoever sits in a voice one is seated under the new name. → the channel as the room
 lists it; a `channel_renamed` fact (`channel` the old name, `name` the new) when the name
 changed, then a `channel_about` fact (`channel`, `about`) when the line did, to every room
@@ -1197,7 +1191,7 @@ this login sees (`visible_text_channels`: a voice channel, or one kept to roles 
 hold, is not here), oldest first, keyed by channel: `{ "general": [line, …], "clips": [...] }`.
 One answer for the whole server, so a room draws every channel at once and switching
 between them asks nothing. Redis only, like the socket's history: the room's stream holds
-the last 500 of each. Anyone may read a server (chat.md). 404 for `bot` and for no such group.
+the last 500 of each. Anyone may read a server (chat.md). 404 for no such group.
 
 `?limit=` (1..=MESSAGES_PER_CHANNEL) is lines per channel: a room asks for what fills its
 screen twice, and scrolls up for the rest. `?channel=<name>&before=<id>` is that channel's
@@ -1230,11 +1224,11 @@ chat as it. A login can also join groups (groups.rs), whose badges go on its cha
 follow names (follows.rs), write to friends (dms.rs), and has an inbox of the last 30
 things that happened to it (notify.rs): a follow went live, a new follower, a friend's line.
 
-Every streamers row has a uuid that never changes (docs/ids.md). Logins,
+Every users row has a uuid that never changes (docs/ids.md). Logins,
 memberships, groups and the pictures in the bucket point at it, so a login can
 change its name (auth.rs, `POST /api/name`) and keep all of them. The name stays
 the url, the chat nick and every redis key: nothing a person reads is an id.
-The tables are `api/schema.sql`, applied at boot to an empty database (schema.rs).
+The tables are `api/migrations/0001-baseline.sql` and the migrations after it, applied at boot (schema.rs).
 
 The same binary run as `api chat` is the text chat server (chat.rs),
 `api monitor` watches the other boxes from a box of its own (monitor.rs),
@@ -1244,8 +1238,8 @@ The same binary run as `api chat` is the text chat server (chat.rs),
 One route is html, not json: `GET /watch/<name>` (profile.rs), so a shared
 watch link gets a preview card with the name, picture, bio and live status.
 
-/api/health says how this box is doing (postgres, redis, video, the s3 bucket,
-uptimes, build). The pages post their own failures to /api/errors (debug.rs).
+/api/health says how this box is doing (postgres, redis, the s3 bucket,
+uptime, build). The pages post their own failures to /api/errors (debug.rs).
 
 `const LIVE_TTL_SECS`: A live key dies this long after the last heartbeat. The page beats every 15s.
 
@@ -1278,14 +1272,6 @@ everything else, not axum's plain-text page.
 
 `pub`: Proof that you are the one who went live. From the query string, so the
 page can also send it with `sendBeacon` when the tab closes.
-
-`pub`: `?password=`: only needed to write a reserved (dummy) name. Everyone else sends nothing. The
-`X-Dummy-Password` header carries the same and wins over it (`test_streamers::DummySecret`).
-
-`pub`: May whoever is behind `me` write `name`: go live as it, save its bio, set its picture.
-A reserved name belongs to the dummy box and wants its password, nothing else opens it
-(it can never be claimed, so `may_act_as` alone would hand it to anyone). Any other name
-follows `auth::may_act_as`: free for anyone, claimed only for its own login.
 
 `pub`: Names the video server says are connected right now. None if it cannot be reached.
 
@@ -1326,18 +1312,13 @@ changed hands between our GET and this call is left alone.
 
 `pub`: Does this session own the live key for the name, and is it still open?
 
-`struct VideoHealth`: What video's own GET /health says. Every field best-effort: during a deploy
-the api can be new while video still answers the old plain `ok`.
-
-`async fn video_health`: Some when video answered 2xx, whatever the body was.
-
-`pub`: The optional dependencies (debug db, video, the bucket) get this long in /api/health,
+`pub`: The optional dependencies (debug db, the bucket, the emote count) get this long in /api/health,
 so a sick one cannot push the answer past docker's 3s healthcheck.
 
 `async fn health`: 200 when postgres and redis answer, 503 otherwise. The rest of the body is for
-a monitor: the release deployed (`version`, release.rs) and when, video reachable,
-rooms live, uptimes (they go backwards after a restart), the build, reports the
-limits dropped. See docs/debugging.md.
+a monitor: the release deployed (`version`, release.rs) and when, the bucket reachable,
+the uptime (it goes backwards after a restart), the build, reports the limits dropped,
+the emotes and the pages published (release.rs `pages_published`). See docs/debugging.md.
 
 `const MAX_BIO_CHARS`: The status, in characters. A row saved before this was 500 keeps its longer one until the
 next save.
@@ -1464,23 +1445,12 @@ The profile picture, and the one html route: the watch document.
 The picture is a small jpeg the browser makes from whatever file was picked
 (256x256, see the live page) and is stored in the bucket at `avatars/<id>.jpg`,
 keyed by the row's id (docs/ids.md), so a name can change and nothing moves.
-The streamers row only keeps when it was saved. That time is the `?v=` of the
+The users row only keeps when it was saved. That time is the `?v=` of the
 url, so it is cached for a day and still changes the moment a new one is saved.
 A picture saved before ids sits at `avatars/<name>.jpg`, and one saved before the
 bucket is bytes still in the row: either is served from where it is and copied to
 the id's key on that read. Only the name's owner may change it, the same rule as
 the bio.
-
-Thumbnails are the pictures on that name's card on home: up to six, each a
-960x540 jpeg the browser made, at `thumbs/<id>/<n>.jpg` (before ids:
-`thumbs/<name>/<n>.jpg`, lifted the same way). The row is written first and
-dropped again if the bucket does not take the bytes. None means home shows the
-camera, the way it always has.
-
-The offline picture is what the watch page shows where the player would be while the
-name is not live: a 1920x1080 jpeg the browser made, at `offline/<id>.jpg`, its save time
-in `offline_at` as the `?v=`. Newer than ids, so there is no name key to lift. With it
-goes a line under the word, `offline_note`. Both through the bio's gate.
 
 Socials are where else to find them (docs/socials.md): the `socials` tab under the player.
 One jsonb document on the row, replaced whole like the bio: how the links sit (`row` or
@@ -1490,14 +1460,7 @@ http(s) with a host never reaches the row, so the page can draw what the row hol
 
 About me (docs/about.md) is the longer piece of words first on the `about` tab: a few
 paragraphs, `about` on the row, replaced whole through the bio's gate like the rest. The
-bio itself is the status, one line beside the name (main.rs `put_streamer`).
-
-Assets are the pictures a streamer lays onto the scene: png, jpeg, gif or
-webp, up as they are (a gif keeps its frames, a png its holes), so the api sniffs the first
-bytes and never decodes. Up to 24 a name, 2 mb each, at `assets/<id>/<n>.<ext>`, listed by
-name like the thumbnails; an id is never reused and the bytes never change, so the url
-caches for good. The scene names them by id, and the watch page builds the url under the
-stream's name: nobody can point a layer at somebody else's picture.
+bio itself is the status, one line beside the name (main.rs `put_user`).
 
 `GET /watch/<name>` exists for link previews. iMessage, Discord, Slack and X
 make them with a bot that fetches the url once, reads `<title>` and the
@@ -1510,23 +1473,8 @@ in and put inside `#root`, so the page shows the name, picture, the word and
 the status line before react boots. React replaces the card when it renders.
 
 `const MAX_AVATAR_BYTES`: The browser sends 256x256 at quality 0.85, a few tens of kb. This is the ceiling.
-A thumbnail is 960x540 and shares it: the same body limit covers both routes, and the
-page steps a busy photo down a notch to fit.
-
-`const MAX_OFFLINE_BYTES`: The offline picture is 1920x1080 at quality 0.8, and a photo at that size runs far past
-the avatar's ceiling. The page steps the quality down until it fits under this one.
-
-`const MAX_NOTE_CHARS`: The line under the word while they are not live. One line; the page's box stops here too.
-
-`const MAX_THUMBS`: How many pictures one name may put on its home card.
 
 `const AVATAR_CACHE`: The url changes with every upload (`?v=`), so a day is safe.
-
-`const MAX_ASSET_BYTES`: A scene's picture goes up as it is: no re-encode, so transparency and the frames of a gif
-survive. Bigger than any picture the page makes itself, which is why its route has its own
-read limit. And how many one name may keep.
-
-`const ASSET_CACHE`: The id is the url and an id is never reused, so the bytes behind one never change.
 
 `const AVATAR_IMG_CLASS`: The markup the api itself emits into the card. The classes are tailwind's, generated
 because the same strings appear in the pages (`Avatar.tsx`, `WatchPage.tsx`).
@@ -1535,9 +1483,9 @@ because the same strings appear in the pages (`Avatar.tsx`, `WatchPage.tsx`).
 
 `fn pages_dir`: Where the pages one-shot copies the vite build. The same volume caddy serves from.
 
-`type ProfileRow`: bio, picture, account, offline picture, offline note, joined, socials, about, oauth verified, welcome on, welcome
+`type ProfileRow`: bio, picture, account, joined, socials, about, oauth verified
 
-`pub`: Bio, picture versions, account flag, oauth-verified flag, the offline line, when the account was made, the links and the about me, in one query. A name nobody saved anything for is all defaults.
+`pub`: Bio, picture version, account flag, oauth-verified flag, when the account was made, the links and the about me, in one query. A name nobody saved anything for is all defaults.
 
 `async fn row_id`: The id of the name's row, if it has one.
 
@@ -1558,7 +1506,6 @@ to the id's, so nothing in the bucket says the name when it changes. Best effort
 is logged, and the read path lifts what is left on its next look.
 
 `pub`: Every key a row's pictures can sit under: for a rename that takes a free name's row away.
-`assets` are the scene pictures' ids with their mime, as `stream_assets` keeps them.
 
 `pub`: Objects nobody can reach any more, dropped. Best effort: a miss leaves an orphan, nothing worse.
 
@@ -1568,46 +1515,6 @@ The page resizes before sending, so this is all the api ever checks of a picture
 
 `async fn put_avatar`: The route's body limit stops reading at the ceiling, so an oversized upload costs nothing past it.
 
-`fn legacy_thumb_key`: Where a thumbnail saved before ids sits. Read from, lifted out of, never written.
-
-`fn checked_name`: A name from a path that also carries an id. `Name` only fits a path with the one segment.
-
-`fn new_thumb_id`: 53 bits, so the id survives a js number. Never 0.
-
-`pub`: Ids for these names, oldest first. A name with none is absent.
-
-`async fn put_thumb`: The row first, then the bytes. A bucket miss drops the row, so home never lists a
-picture that is not there. A failed save of a later one does not touch the rest.
-The cap is counted and the row written under a lock on the name, so two saves at
-once cannot both land as the seventh.
-
-`struct Kind`: One of the four kinds a scene's picture may be: what the first bytes say, what goes back on
-the wire, and what the key ends in. No decode: the bytes are stored and served as they are.
-
-`fn sniff`: What the first bytes say this is, or None. A gif is `GIF87a` or `GIF89a`; a webp is a riff
-container, so the word is at byte 8, past the four-byte length. Never svg: a script.
-
-`fn kind_of`: Back from what the row kept, for the read and the delete. An unknown string is no kind.
-
-`fn asset_body`: The body as one of the four kinds, and which it is. Not a form, under `MAX_ASSET_BYTES`
-(the route's read limit stopped an oversized one already, and that reads as the same 413
-here), and starting like a picture. The bytes go up as they are, so this is all the api
-ever looks at; the browser's own content-type is not trusted.
-
-`pub`: Ids with their mime and size, oldest first: the order `thumb_ids` uses.
-
-`async fn put_asset`: `put_thumb`'s shape: the row first, then the bytes, a bucket miss dropping the row so the
-scene never lists a picture that is not there; the cap counted and the row written under a
-lock on the name, so two saves at once cannot both land as the twenty-fifth.
-
-`async fn put_offline`: The same shape as the avatar's save, with its own ceiling: the bucket first, then the version,
-so a cached url never points at a picture that did not land.
-
-`fn clean_note`: The note as it is kept: one line (any run of whitespace is a space), MAX_NOTE_CHARS at most.
-
-`async fn put_offline_note`: `{ note }`: the line under the word while they are not live. Empty clears it. The bio's
-upsert, so a name nobody saved anything for gets its row here too.
-
 `const MAX_ABOUT_CHARS`: The about me as kept, at most. The page's box stops here too.
 
 `fn clean_about`: The about me as it is kept: a chat line's cleaning (no control or invisible characters, no
@@ -1615,16 +1522,6 @@ zalgo, two newlines in a row at most), trimmed, MAX_ABOUT_CHARS at most. Paragra
 
 `async fn put_about`: `{ about }`: the words first on the about tab. Empty clears it. The bio's gate and the bio's
 upsert, so a name nobody saved anything for gets its row here too. → `{ name, about }` as kept.
-
-`const DEFAULT_WELCOME`: What `Eques` says until the streamer changes it: the column's default (0009-chat-welcome.sql).
-
-`const MAX_WELCOME_CHARS`: The welcome as kept, at most. The page's box stops here too.
-
-`fn clean_welcome`: The words as kept: a chat line's cleaning, trimmed, MAX_WELCOME_CHARS at most. Empty is the default.
-
-`async fn put_welcome`: `{ on, message }`: whether `Eques` welcomes a viewer to the chat, and with what. Never a chat
-line: the page draws it for the one viewer (ChatPanel.tsx). The bio's gate and upsert.
-→ `{ name, welcome_on, welcome }` as kept.
 
 `const MAX_LINKS`: How many links one name may put under its player.
 
@@ -1697,18 +1594,16 @@ page's own "bad name" instead of json.
 
 ## `api/src/schema.rs`
 
-The database is `api/schema.sql`, the baseline (the whole database as of 2026-11-19), plus
-the migrations after it, `api/migrations/NNNN-*.sql`, listed in `MIGRATIONS`. At boot the api
-applies the baseline to an empty database ("empty" is "no `streamers` table"), in one
-transaction, then each listed migration that `schema_migrations` does not have yet, in order,
-each in its own transaction with its row. A fresh database gets the baseline and every
-migration; an existing one gets only the new ones. Never edit the baseline or a migration that
+The database is `api/migrations/NNNN-*.sql`, listed in `MIGRATIONS`, starting with
+`0001-baseline`. At boot the api applies each listed migration that `schema_migrations` does not
+have yet, in order, each in its own transaction with its row, under an advisory lock. A fresh
+database gets every migration; an existing one gets only the new ones. Never edit a migration that
 has shipped: a change is a new file (api/migrations/README.md).
 
-`const MIGRATIONS`: The migrations after the baseline, in order: `("NNNN-what", include_str!("../migrations/NNNN-what.sql"))`.
+`const MIGRATIONS`: The migrations in order: `("NNNN-what", include_str!("../migrations/NNNN-what.sql"))`.
 Append only. A name is applied once, ever (`schema_migrations`).
 
-`pub`: Apply `schema.sql` when the database has no tables yet. The chat process does not call this.
+`pub`: Apply the migrations the database does not have yet. The chat process does not call this.
 
 ## `api/src/voice.rs`
 

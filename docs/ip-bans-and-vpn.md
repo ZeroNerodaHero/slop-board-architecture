@@ -1,6 +1,6 @@
 # ip bans and vpns
 
-A group ban follows the account. Since migration `0059-ip-bans-vpn`, it also follows the networks the account used in the last 30 days, for 30 days, so a fresh account on the same connection can't walk back in. A vpn, proxy, tor exit or hosting network can read everything but cannot post in public (see [vpn: read only](#vpn-read-only)); `ip_block_log.provider` and `chat_*.intended_kind` are for that.
+A group ban follows the account. It also follows the networks the account used in the last 30 days, for 30 days, so a fresh account on the same connection can't walk back in. A vpn, proxy, tor exit or hosting network can read everything but cannot post in public (see [vpn: read only](#vpn-read-only)); `ip_block_log.provider` and `chat_*.intended_kind` are for that.
 
 ```mermaid
 flowchart LR
@@ -21,14 +21,14 @@ A raw ip is never stored. It only lives in memory for the request, and is bound 
 
 ## net_hash
 
-`guests::net_hash_with(key, ip)` (`api/src/guests.rs`, beside `ip_hash_with`):
+`net_hash::net_hash_with(key, ip)` (`api/src/net_hash.rs`):
 
 - the ip is parsed; `?`, empty, a port or a cidr give no hash (`None`), so no net is ever recorded or matched for them.
 - ipv4 is its `/32`. an ipv4-mapped ipv6 (`::ffff:a.b.c.d`) is that ipv4.
 - ipv6 is masked to its `/64`: one home or one phone network hands out a whole `/64`, so every address in it is one net.
-- the canonical network (`203.0.113.7/32`, `2001:db8:1:2::/64`) is hmac-sha256'd with the guest key (`chat_guest_key`) as `net:<network>`, hex, cut to 32 characters.
+- the canonical network (`203.0.113.7/32`, `2001:db8:1:2::/64`) is hmac-sha256'd with the key in `net_hash_key` as `net:<network>`, hex, cut to 32 characters.
 
-`guests::net_hash(db, ip)` loads the key from the database the way `identify` does. Rotating the key (replacing the `chat_guest_key` row) makes every stored `net_hash` unmatchable: every ip ban stops working and every alt flag goes quiet at once. That is the way to drop them all.
+`net_hash::net_hash(db, ip)` loads the key from the database (`net_hash::key`, made on first use). Rotating the key (replacing the `net_hash_key` row) makes every stored `net_hash` unmatchable: every ip ban stops working and every alt flag goes quiet at once. That is the way to drop them all.
 
 ## account_nets
 
@@ -170,9 +170,9 @@ Every block writes one `ip_block_log` row: `kind = 'vpn'`, the net hash, the acc
 
 ### uploads say where they are going
 
-`POST /api/chat-images`, `/api/chat-videos` and `/api/chat-audio` take `?kind=dm`, `?kind=stream` or `?kind=group` (voice notes add it after `peaks`). The handlers read it before the body: `dm` skips the check; anything else is checked first, and a vpn is refused with the 403 before the body is read, so nothing is stored. The kind goes into `chat_images.intended_kind` (the video's poster too), `chat_videos.intended_kind` and `chat_audio.intended_kind`. A missing or unknown kind is checked like `stream` and stored as `NULL`.
+`POST /api/chat-images`, `/api/chat-videos` and `/api/chat-audio` take `?kind=dm` or `?kind=group` (voice notes add it after `peaks`). The handlers read it before the body: `dm` skips the check; anything else is checked first, and a vpn is refused with the 403 before the body is read, so nothing is stored. The kind goes into `chat_images.intended_kind` (the video's poster too), `chat_videos.intended_kind` and `chat_audio.intended_kind`. A missing or unknown kind is checked like `group` and stored as `NULL`.
 
-The page sends it from `Attachments` (`frontend/src/infra/chat-attach.ts`): a stream chat says `stream`, a group chat `group`, a dm `dm`. Saying `dm` for a stream picture only makes an orphan: the stream and group send gates still refuse the line, and the unposted upload sweep removes the file.
+The page sends it from `Attachments` (`frontend/src/infra/chat-attach.ts`): a group chat says `group`, a dm `dm`. Saying `dm` for a group picture only makes an orphan: the group send gate still refuses the line, and the unposted upload sweep removes the file.
 
 ### redis keys
 
@@ -213,7 +213,7 @@ flowchart LR
 | `GET /api/monitor/mod/blocks?kind=&since=` | `GET /api/shared/mod/blocks`: `ip_block_log` rows newest first, at most 200, `since` one of `1h`, `24h`, `7d` (the default) or `30d`, `kind` an exact kind | view |
 
 - levels: `none` holds no stats session (admin answers `401`, stats ends the session); `view` reads, a write is `403 view only` (stats refuses it before asking admin, and admin checks again); `edit` reads and writes. The env login (`STATS_USER`) and GitHub sign-in hold no admin token, so they get `403 needs a stats account`.
-- whitelist input: one box takes an ip, a cidr or an account. Anything with a `.`, `:` or `/` made of hex digits is parsed as an address with the standard library: a bare ip becomes `/32` or `/128`, host bits are masked off (`203.0.113.7/24` is kept as `203.0.113.0/24`), an ipv4-mapped ipv6 is its ipv4, and ranges wider than `/16` (ipv4) or `/32` (ipv6) are refused (`400 range too wide`) so one entry can't switch the bans off. Anything else is an account: a uuid is `streamers.id`, otherwise a name (a leading `@` is dropped, it is lowercased) looked up in `streamers.name`; no such account is `404 no such user`. An active entry for the same cidr or account is `409 already allowed`. Notes are cut to 200 characters with control characters blanked.
+- whitelist input: one box takes an ip, a cidr or an account. Anything with a `.`, `:` or `/` made of hex digits is parsed as an address with the standard library: a bare ip becomes `/32` or `/128`, host bits are masked off (`203.0.113.7/24` is kept as `203.0.113.0/24`), an ipv4-mapped ipv6 is its ipv4, and ranges wider than `/16` (ipv4) or `/32` (ipv6) are refused (`400 range too wide`) so one entry can't switch the bans off. Anything else is an account: a uuid is `users.id`, otherwise a name (a leading `@` is dropped, it is lowercased) looked up in `users.name`; no such account is `404 no such user`. An active entry for the same cidr or account is `409 already allowed`. Notes are cut to 200 characters with control characters blanked.
 - lifting a row that is already lifted is `409 already lifted`; an unknown id is `404 not found`.
 - `added_by`, `revoked_by` and `lifted_by` are the shared account's username.
 - raw ips show only for whitelist rows, which were typed on purpose. Ip bans and blocks show the first 8 characters of `net_hash`, never the whole hash.
@@ -224,6 +224,6 @@ flowchart LR
 
 ### deploy order
 
-1. The api with `0059` (the usual app deploy). It applies the migration at boot.
+1. The api (the usual app deploy).
 2. `./scripts/deploy.sh admin` on eve: grants the tables (the `role` step in `scripts/admin.sh`, idempotent) and starts the admin with the `/api/shared/mod/*` routes.
 3. `./scripts/deploy.sh --images <tag> stats` on the edge. A stats on the old build has no mod tab; a new stats before step 2 shows `accounts are unreachable, try again` on the tab until admin is up.

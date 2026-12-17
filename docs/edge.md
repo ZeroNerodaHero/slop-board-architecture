@@ -47,10 +47,10 @@ Caddy sends a request to nginx only when it is a `GET`/`HEAD` with no `login=` c
 `Authorization` header. nginx keeps an answer only when the api said so:
 
 - `public, max-age=0, s-maxage=60, stale-while-revalidate=30` (`media::anon_public`): a profile
-  (`/api/streamers/<name>`), `/api/groups`, `/api/groups/<group>`, `/api/explore`, `/api/recent`,
+  (`/api/users/<name>`), `/api/groups`, `/api/groups/<group>`, `/api/explore`, `/api/recent`,
   and only when the request was signed out. Signed in, they stay `private, no-store`.
-- what already had a public `Cache-Control`: `/api/streams` (5 s), avatars, thumbs, emotes, chat
-  pictures and videos (a day), models and assets (a year), `/watch/<name>` (15 s).
+- what already had a public `Cache-Control`: avatars, emotes, chat pictures and videos (a day),
+  about files (a year), `/watch/<name>` (15 s).
 - never: anything `private`/`no-store`, anything with `Set-Cookie`, any write, DMs, private groups,
   admin, stats.
 
@@ -60,8 +60,8 @@ answer never crosses the tunnel. nginx also serves a stale copy while the node i
 Check it:
 
 ```
-curl -sI https://nodentity.xyz/api/streamers/<name> | grep -i -e x-edge-cache -e cache-control   # MISS, then HIT
-curl -sI -H 'Cookie: login=<64 hex>' https://nodentity.xyz/api/streamers/<name> | grep -i -e x-edge-cache -e cache-control   # no header, private
+curl -sI https://nodentity.xyz/api/users/<name> | grep -i -e x-edge-cache -e cache-control   # MISS, then HIT
+curl -sI -H 'Cookie: login=<64 hex>' https://nodentity.xyz/api/users/<name> | grep -i -e x-edge-cache -e cache-control   # no header, private
 ```
 
 ## share cards (link previews)
@@ -79,16 +79,16 @@ api answers the `<title>`, description, Open Graph and Twitter tags:
 
 - `/groups/<name>`: `join <title>` (`join <title> · nodentity` in `<title>`), the about cut to 150
   (or `<n> members`, `1 member`), theme-color, and `/api/og/groups/<name>.png?v=<hash>`. With no
-  title the name loses its `-<tag>` suffix. A private, adult, bot or
+  title the name loses its `-<tag>` suffix. A private, adult or
   missing group gets the site card, word for word, so nothing about it leaks.
   The url and image use the group's current slug. An old slug (`group_slugs`) gets a 301 to
   `/groups/<slug>` with the rest of the path and the query kept: `@group_page` in the Caddyfile
   sends every `/groups/*` page through the head first and passes anything but a 2xx straight on.
 - `/watch/<name>` stays the api's own page (`profile.rs`), with the same tags from `share::watch_head`:
   the live thumbnail when live, else `/api/og/watch/<name>.png`. The description is the status line
-  alone (the bio, the offline note, or `online, not live` and the like), with no call to action.
+  alone (the bio, or `online, not live` and the like), with no call to action.
 - `/about-me/<name>`: the picture alone. The head is `<title>`, canonical, `og:type`, `og:url`, `og:image`
-  (`/api/og/about/<name>.png?v=<hash of the name, avatar and offline picture>`) with its width and height,
+  (`/api/og/about/<name>.png?v=<hash of the name and avatar>`) with its width and height,
   `twitter:card summary_large_image` and `twitter:image`; no `og:title`, `og:description`, `og:site_name`,
   `twitter:title`, `twitter:description` or description, so Discord draws the image with no words (Discord
   only reads `<title>` together with `<meta name="description">`, so the tab title alone adds none). The card is a picture of the

@@ -64,7 +64,7 @@ it before hunting. The short version of where the meat is:
   hand-rolled html fragment sanitizer (`sanitizeHtml` in the page, `sanitize_html` in the api) and
   `linkHref` are the juiciest client target. The about editor writes `innerHTML` from cleaned
   html; attack the gaps between the api's cleaning, the browser's parser and what renders.
-- **Data layer** (`api/src/s3.rs`, uploads in `group_mod.rs` / `profile.rs`, api→video calls) —
+- **Data layer** (`api/src/s3.rs`, uploads in `group_mod.rs` / `profile.rs`) —
   key path traversal (`check_key`), magic-byte-only "is it a jpeg" checks, content-type confusion,
   SSRF through operator-config endpoints.
 - **Abuse / DoS** — the argon2 `HASH_SLOTS` semaphore, follow/dm/chat rate caps, calendar

@@ -27,7 +27,7 @@ flowchart LR
 
 - **without an account** you are the name in the bottom left panel. it is in localstorage. any name nobody owns is free: go live as it, chat as it, save its status, its page and its pictures.
 - **with an account** the name is claimed. only your login can go live as it, change its status or its page, or talk as it in chat. an anonymous nick equal to a claimed name is refused. a `✓` next to a name on home and on watch means a login is behind it; in chat the name's colour says it instead (a login blue, an anonymous nick red, the streamer green).
-- a name someone used without an account (a `streamers` row with no hash) is claimed by the first signup. the status, the page and the pictures stay.
+- a name someone used without an account (a `users` row with no hash) is claimed by the first signup. the status, the page and the pictures stay.
 
 ## why not hash in the browser
 
@@ -54,7 +54,7 @@ if the server must truly never see the password, that is a pake (opaque). a bank
 ```mermaid
 flowchart TB
   signup[sign up] --> hash[argon2id]
-  hash --> row[streamers row with password_hash]
+  hash --> row[users row with password_hash]
   login[log in] --> verify[argon2 verify]
   verify --> tok[random 32 byte token]
   tok -->|sha256| logins[(logins table)]
@@ -77,7 +77,7 @@ flowchart TB
 - reserved: `dummy-*` stays with the dummy box.
 - password: unicode normalised (nfkc) first, then measured, the same way at signup, login and password change, so a phone and a laptop type the same thing and what signup took can log in. 8 to 128 characters everywhere. a new one (signup, password change) also needs at least one number and one symbol (anything not a letter, a number or a space): `password: 8 to 128 characters, with at least one number and one symbol` as a 400 otherwise, and the forms say what is missing as it is typed (`frontend/src/infra/password.ts`). logging in asks only the length, so a password made before that rule still works.
 - the hash: argon2id, its settings one set of constants in `auth.rs`. a right password on a hash made on other settings (algorithm, version, memory, passes, lanes) is hashed again on today's, in the same blocking job, and stored only if the old hash is still the one there (`UPDATE ... WHERE id = $1 AND password_hash = $2`), so raising the cost moves every account over at its next login and never undoes a password change made in between.
-- same error for wrong name and wrong password: `wrong name or password`, and a verify against a fixed decoy hash when the name does not exist, so the timing matches too. that hides *which* of the two was wrong, nothing more: whether a name has an account is public (`GET /api/streamers/<name>` says `verified`, home and watch show the `✓`, an anonymous chat nick on a claimed name is told so). it has to be, the `✓` is the point.
+- same error for wrong name and wrong password: `wrong name or password`, and a verify against a fixed decoy hash when the name does not exist, so the timing matches too. that hides *which* of the two was wrong, nothing more: whether a name has an account is public (`GET /api/users/<name>` says `verified`, home and watch show the `✓`, an anonymous chat nick on a claimed name is told so). it has to be, the `✓` is the point.
 - rate limits in redis, counted *before* the password is checked, so a burst of parallel tries cannot all slip past a zero: 10 tries per name from one ip per 15 min (a right one clears it; wrong `old` passwords on `/api/password` count on the same key), 100 tries per ip per 15 min, 20 signups per ip per hour. the ip is caddy's `X-Forwarded-For`. per name *and* ip, not per name: a stranger's ten wrong guesses lock the stranger out of your name, not you. the cost: an attacker with many ips gets ten guesses from each; argon2 at ~50 ms and 4 at a time is the wall then.
 - the api never logs the body of `/api/login` or `/api/signup`.
 - no email, so no password reset. `./scripts/deploy.sh passwd <name>` (`docker compose exec api api passwd <name>` underneath) prints a new random one, once, and logs every login of that name out. that is the reset.
@@ -85,12 +85,12 @@ flowchart TB
 ## database
 
 ```sql
-ALTER TABLE streamers ADD COLUMN IF NOT EXISTS password_hash text;     -- null = no account
-ALTER TABLE streamers ADD COLUMN IF NOT EXISTS created_at timestamptz NOT NULL DEFAULT now();
+ALTER TABLE users ADD COLUMN IF NOT EXISTS password_hash text;     -- null = no account
+ALTER TABLE users ADD COLUMN IF NOT EXISTS created_at timestamptz NOT NULL DEFAULT now();
 
 CREATE TABLE IF NOT EXISTS logins (
   token_hash bytea PRIMARY KEY,                     -- sha256(token). never the token
-  name text NOT NULL REFERENCES streamers(name) ON DELETE CASCADE,
+  name text NOT NULL REFERENCES users(name) ON DELETE CASCADE,
   created_at timestamptz NOT NULL DEFAULT now(),
   last_seen timestamptz NOT NULL DEFAULT now(),
   expires_at timestamptz NOT NULL
@@ -99,12 +99,10 @@ CREATE INDEX IF NOT EXISTS logins_name_idx ON logins (name);
 
 -- since ids.md: the row has a uuid that never changes, and the login points at it, so the
 -- name can change. `logins.name` stays one release (ON UPDATE CASCADE), then goes.
-ALTER TABLE streamers ADD COLUMN IF NOT EXISTS id uuid NOT NULL DEFAULT gen_random_uuid();
-ALTER TABLE logins ADD COLUMN IF NOT EXISTS user_id uuid REFERENCES streamers(id) ON DELETE CASCADE;
-CREATE TABLE IF NOT EXISTS held_names (name text PRIMARY KEY, user_id uuid NOT NULL REFERENCES streamers(id) ON DELETE CASCADE, until timestamptz NOT NULL);
+ALTER TABLE users ADD COLUMN IF NOT EXISTS id uuid NOT NULL DEFAULT gen_random_uuid();
+ALTER TABLE logins ADD COLUMN IF NOT EXISTS user_id uuid REFERENCES users(id) ON DELETE CASCADE;
+CREATE TABLE IF NOT EXISTS held_names (name text PRIMARY KEY, user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE, until timestamptz NOT NULL);
 ```
-
-`sessions` keeps meaning a stream, so the login rows are `logins`.
 
 ## api
 
@@ -123,12 +121,12 @@ changed:
 | | route | now |
 |---|---|---|
 | POST | `/api/streams/:name/go-live` | 403 `that name has an account. log in as it` when claimed and the cookie is not its owner. free names: like before. the dummy password path (`?password=` or `X-Dummy-Password`) is untouched |
-| PUT | `/api/streamers/:name` | the same 403, and the same `reserved name` 403 as go-live for a `dummy-` name without `?password=` (the picture's PUT and DELETE too: a reserved name is never claimed, so without the gate it would be anyone's) |
+| PUT | `/api/users/:name` | the same 403, and the same `reserved name` 403 as go-live for a `dummy-` name without `?password=` (the picture's PUT and DELETE too: a reserved name is never claimed, so without the gate it would be anyone's) |
 | GET | `/api/streams`, POST `.../watch` | carry `verified` |
 | ws | `/chat/:name` | the cookie names you; `hello` needs no nick then. an anonymous nick that is a claimed name gets `that name has an account. log in as it, or pick another` and the socket closes; a `dummy-` nick `that nick belongs to the fake streams. pick another`, the same way. lines carry `verified` |
 | ws | `/ws` (video) | a publish frame carries the go-live `session` and `token`; video asks the api (`heartbeat`) that they are open for that name, else `not your stream`. so skipping go-live skips nothing |
 | ws | `/events` (the gateway, `status.md`) | the cookie names the browser; `hello` needs no nick then. a guest's hello carries the nick, lowercased to a name; a claimed one gets `that name has an account. log in as it, or pick another` and the socket closes, like the chat's. only the name's own sockets are ever told its choice (`appear offline`); everyone else gets the derived word |
-| PUT | `/api/streamers/:name/presence` | the bio's gate: a free name is anyone's, a claimed name its login's |
+| PUT | `/api/users/:name/presence` | the bio's gate: a free name is anyone's, a claimed name its login's |
 
 `stop` and `heartbeat` still take the session token: that is what an anonymous streamer has.
 
@@ -178,12 +176,12 @@ changed:
 
   a provider without both values, or every provider without `PUBLIC_URL`, is off: no button, its routes answer with a "not set up" page, and the api log says which at boot (never the values). nothing crashes. a changed value needs the api restarted (read once at boot). google refuses a bare ip and plain http (localhost aside), so this needs the domain and its certificate.
 - **scopes.** google `openid email profile` (and `prompt=select_account`), discord `identify email`.
-- **twitch and kick.** they log in with the same `TWITCH_*` / `KICK_*` clients as destinations, with only identity scopes (twitch `user:read:email`, kick `user:read`), and come back to the callbacks destinations registered: `{PUBLIC_URL}/api/auth/{twitch,kick}/callback`. their `oauth_state` cookie is on `/api/auth` instead of `/api/oauth`, and that callback hands the request to the login code when the query `state` matches `oauth_state`, and to destinations otherwise.
-- **one owner per twitch or kick account.** a twitch or kick account belongs to one slop login, whether it got there as a login (`oauth_identities`) or as a place to stream to (`stream_destinations`). logging in with one that somebody connected as a destination logs into them (and adds it as a way in). linking or connecting one that another login owns fails with "that twitch is already linked to another account", and a sign up never makes a second account for it. the database holds this too: a unique index on `stream_destinations (platform, external_id)` and a trigger on both tables that refuses a row whose account the other table gives to somebody else (migration `0025`).
-- **one list.** `PROVIDERS` in `oauth.rs` is every provider the api knows: slug, env prefix, label, the three urls, the scope, any extra query pairs, and the function that reads the user endpoint's answer. a new provider (github, twitch again, ...) is one entry there, its two env vars (and the two lines in `docker-compose.yml`), and its callback in its console; the routes, the buttons, the security tab and the verified mark go by the list. the pages have a label and an icon per slug (`frontend/src/infra/oauth.ts`, `OAuthButtons.tsx` `ProviderIcon`) and fall back to the slug and a plain icon for one they do not know. the database has no list: `oauth_identities.provider` is checked for a slug's shape only (`schema.sql`). twitch and kick are back as logins, sharing their client with destinations.
-- **verified.** an account with at least one provider linked is *verified*: a blue badge (`OAuthMark.tsx`, tooltip "verified: a Google or Discord login is linked to this account") beside the name, next to the `✓` (which only says the name has an account). any provider counts, a future one too. it is worked out where it is read, never stored: `oauth.rs` `linked_sql!("s")` is `EXISTS (SELECT 1 FROM oauth_identities oi WHERE oi.user_id = s.id)`, put in the query that already reads the `streamers` row, so a list is still one query (no n+1) and the mark cannot drift from the links: unlink the last one and it is gone on the next read. the unique `(user_id, provider)` index is the one it probes (user_id leads), so no new index. on the wire it is `oauth_verified` (the name `verified` was taken by the ✓):
+- **twitch and kick.** `TWITCH_*` / `KICK_*` clients with only identity scopes (twitch `user:read:email`, kick `user:read`), on the same `{PUBLIC_URL}/api/oauth/{provider}/callback` as the rest.
+- **one owner per provider account.** a provider account belongs to one slop login (`oauth_identities`, unique on `(provider, provider_user_id)`). linking one that another login owns fails with "that Twitch account is linked to another account here", and a sign up never makes a second account for it.
+- **one list.** `PROVIDERS` in `oauth.rs` is every provider the api knows: slug, env prefix, label, the three urls, the scope, any extra query pairs, and the function that reads the user endpoint's answer. a new provider (github, twitch again, ...) is one entry there, its two env vars (and the two lines in `docker-compose.yml`), and its callback in its console; the routes, the buttons, the security tab and the verified mark go by the list. the pages have a label and an icon per slug (`frontend/src/infra/oauth.ts`, `OAuthButtons.tsx` `ProviderIcon`) and fall back to the slug and a plain icon for one they do not know. the database has no list: `oauth_identities.provider` is checked for a slug's shape only (`0001-baseline.sql`).
+- **verified.** an account with at least one provider linked is *verified*: a blue badge (`OAuthMark.tsx`, tooltip "verified: a Google or Discord login is linked to this account") beside the name, next to the `✓` (which only says the name has an account). any provider counts, a future one too. it is worked out where it is read, never stored: `oauth.rs` `linked_sql!("s")` is `EXISTS (SELECT 1 FROM oauth_identities oi WHERE oi.user_id = s.id)`, put in the query that already reads the `users` row, so a list is still one query (no n+1) and the mark cannot drift from the links: unlink the last one and it is gone on the next read. the unique `(user_id, provider)` index is the one it probes (user_id leads), so no new index. on the wire it is `oauth_verified` (the name `verified` was taken by the ✓):
   - `GET /api/me` (yours; the security and profile tabs), `GET /api/oauth/identities`.
-  - `GET /api/streamers/:name` (the profile popup, the person card), `GET /watch/:name`'s grant (the watch page title; live, only when the stream is the account's own session, the ✓'s rule).
+  - `GET /api/users/:name` (the profile popup, the person card), `GET /watch/:name`'s grant (the watch page title; live, only when the stream is the account's own session, the ✓'s rule).
   - chat lines, live and history (`chat.rs` `face_now` at the say, written to the stream as `o`; `with_faces` out of redis and history.rs's join out of postgres re-read it as the row is now, the way the picture is): beside the speaker's name.
   - `GET /api/search`, `/api/people`, `/api/recent`, `/api/following`: the rows in search, /people's list, home's recently offline, and the sidebar's followed list.
   - not yet: home's live cards (the `live` fact), dms, the inbox, the server-rendered watch shell.

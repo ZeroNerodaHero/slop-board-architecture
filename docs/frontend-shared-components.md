@@ -641,7 +641,7 @@ effect that opens the dialog.
 added in one pick, removed from the list under the box), who is banned or timed out of my chat
 (lift either), and the log of what was done in it, filtered by kind or to what still stands. A
 janny deletes, bans and times out from the chat's lines; this is where the streamer keeps the
-list. Beside them, what Eques says to each viewer who opens my chat. Two columns from md, one
+list. Two columns from md, one
 card under another on a phone.
 
 ## `frontend/src/shared-components/Notifications.tsx`
@@ -745,15 +745,13 @@ the face with the presence square on its corner, and beside it, as tall as the f
 primary group, else the first joined; none for no group) then, while they stream, how many
 are watching, home's count (homeStreamsAtom; nothing until home has had the list). With
 neither the bottom is empty and the name stays at the top. Then their status under the two.
-Not streaming, their first home-card thumbnail stands there instead at the same size (a grey
-box when they have none).
 Streaming, a frame of the stream (StreamStill.tsx, kept a few seconds old) stands between
 the name and the status, the card's width: the preview of what they are streaming, the
 sidebar's small one made big. The sidebar's rows, the chat window's tabs, a chat line's
 speaker and a group's roster (ServerRoom.tsx) all show it. A row (the following list, a
 search's hits, the open chats) holds the word and the presence, so those are up at once; a
 chat line holds the name, the ✓ and the picture alone, a roster's row those and the word. The
-rest (the badge, the thumbnail, what a row lacks) comes from one `GET /api/streamers/:name`
+rest (the badge, what a row lacks) comes from one `GET /api/users/:name`
 asked whenever the card shows (follow-atoms keeps the answer a while, so hovering the same
 name again asks nothing). Until it answers, or when it does not, what came from the row is
 all there is: a chat line's card has no square and no status. The pointer can cross onto
@@ -1126,16 +1124,6 @@ browser by their id, so a rejoin and a reload keep it. At the foot of their hove
 (PersonCard.tsx `below`) and in a phone's profile sheet. `pin`: the card's hold, so it stays
 while the slider is dragged.
 
-## `frontend/src/shared-components/WelcomeEditor.tsx`
-
-
-`export function WelcomeEditor`: My chat welcome (welcome-atoms.ts), the editor: the bot Eques says it at the top of my chat to
-whoever opens it, on their screen alone. The switch saves at once, with the words as saved; the
-words save with the button. Under them, the line as Eques says it, the draft's words in the
-chat's shape. In the profile tab and in my page's mod tab, the one set of atoms (profile-atoms.ts)
-behind both, so a save in one shows in the other. `id` tells their elements apart; the caller
-loads my profile (`loadMyProfile`) and draws the title.
-
 ## `frontend/src/shared-components/input.ts`
 
 `export const INPUT`: A box to type in, everywhere: 30px tall (16px text on a snug line, 3px above and below), on the
@@ -1333,7 +1321,7 @@ browser, like the layout.
 ## `frontend/src/shared-components/user-modal/ChatTab.tsx`
 
 `export function ChatTab`: This browser's settings for the chat: where it sits on the watch page and the go live page,
-where it opens on the corner player, whether the bots' lines show, the shape of the lines in
+where it opens on the corner player, the shape of the lines in
 every chat (a stream's, a group channel's, a friend's), what a click on somebody in a chat or
 in a group's roster does, whether a link asks before it opens, whether a video link gets a
 player. The chat behind the modal
@@ -1344,8 +1332,7 @@ follows every change at once, so the cards are their own preview.
 `export function GroupsTab`: Groups: the ones I am in, as home's squares. A click makes one my primary (my name then wears
 its badge alone), a second click unsets it. On a desktop a hovered or focused square has an x
 to leave; a phone leaves from the group's page. Joining, making, deleting and the public or
-private switch are the groups pages' (MakeGroupDialog.tsx, ServerRoom.tsx); `bot` is automatic,
-so it is not here. Every change says hello to the open chat again, so the badges follow at once.
+private switch are the groups pages' (MakeGroupDialog.tsx, ServerRoom.tsx). Every change says hello to the open chat again, so the badges follow at once.
 
 ## `frontend/src/shared-components/user-modal/NotificationsTab.tsx`
 
@@ -1442,8 +1429,6 @@ five are three over two, eight are four over four. A click on any puts it over t
 A direct message's pictures are drawn by the same (FriendChat.tsx), and so are a pinned line's in
 a group channel's pins list (ServerRoom.tsx), `small` there: rows 4rem tall, one picture at most
 5rem, to sit in the narrow list.
-
-`export function EquesLine`: Eques's line itself, in the lines' shape, whatever the switches say: the chat's welcome, and its preview in the welcome editor (WelcomeEditor.tsx).
 
 `export function RoomLines`: A room's lines in the shape this browser picked, each as the panel draws it: the panel's
 list, and a group channel's pinned lines in a phone's sheet (PinSheet.tsx). `name` is the

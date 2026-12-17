@@ -1,7 +1,7 @@
 # Image moderation
 
 Every picture someone uploads is checked by OpenAI's moderation endpoint before the api keeps it.
-The code is `api/src/moderate.rs`, the tables are in migration `0015-image-moderation.sql`, and the
+The code is `api/src/moderate.rs`, the tables are in `api/migrations/0001-baseline.sql`, and the
 page side is `ChatImages` (ChatPanel.tsx) and `ChatVideoPlayer.tsx`.
 
 ## How it works
@@ -65,11 +65,11 @@ page side is `ChatImages` (ChatPanel.tsx) and `ChatVideoPlayer.tsx`.
   booleans as sent), `scores` (`category_scores` as sent), and `accepted` or `rejected`. The flags
   are written for refused pictures too, so a rejected row says why. `key` is the bucket key of a
   kept picture; a refused one was never stored and has none. For a picture whose key is only
-  known after the put (a thumbnail, an asset, an about file, an emote, a chat picture), the key
+  known after the put (an about file, an emote, a chat picture), the key
   is filled in afterwards. Writing the row is best effort: if the insert fails, the api logs it
   and the decision still stands.
 - **`uploads.uploader_name`:** a snapshot of the uploader's name, filled in by the insert from
-  `streamers`. `uploader_id` is `ON DELETE SET NULL`, so when an account is deleted the id goes
+  `users`. `uploader_id` is `ON DELETE SET NULL`, so when an account is deleted the id goes
   but the name stays on the row, and the evidence still says who sent it.
 - **XFF:** the address on the row and in the logs comes from `ratelimit::forwarded_ip`. Trusting
   `X-Forwarded-For` only from our own proxy was fixed in #177, so this PR adds nothing for it.
@@ -90,8 +90,7 @@ page side is `ChatImages` (ChatPanel.tsx) and `ChatVideoPlayer.tsx`.
 | over the per-uploader count | 429 | `too many uploads, slow down` |
 
 When moderation is on, any failure of the check refuses the upload (fail closed). The pages
-already show the api's `error` words where an upload fails: the avatar, offline picture,
-thumbnail and asset status lines, the about page status, the group picture errors, the emote
+already show the api's `error` words where an upload fails: the avatar status line, the about page status, the group picture errors, the emote
 dialog, and the chat notice. One gap: MakeGroupDialog drops a failed icon or banner on purpose.
 The group is still made, and its room offers the picture again, with the words shown there.
 
@@ -109,9 +108,6 @@ outage: 503, and the upload is refused.
 | kind (`uploads.kind`) | where it is put | `sexual` | `violence/graphic` | `violence`, `self-harm*` |
 | --- | --- | --- | --- | --- |
 | `avatar` | profile.rs `put_avatar` | block | block | log |
-| `offline` | profile.rs `put_offline` | block | block | log |
-| `thumb` | profile.rs `put_thumb` | block | block | log |
-| `asset` | profile.rs `put_asset` | block | block | log |
 | `about_file` (pictures only) | about_page.rs `put_file` | block | block | log |
 | `group_icon`, `group_banner` | group_mod.rs `write_picture` | block | block | log |
 | `emote` | emotes.rs `screen` | block | block | log |
@@ -183,8 +179,7 @@ checked as above. `moderate::is_animated` sniffs the bytes:
   spec says.
 
 Model thumbnails (`api models`) that are animated have their frames sampled and checked the same
-way, while `MODERATION_ENABLED` is set in the CLI's shell. Offline pictures and thumbnails still
-go up as a JPEG cut on the page, so they are stills. An animated avatar, group icon or group
+way, while `MODERATION_ENABLED` is set in the CLI's shell. An animated avatar, group icon or group
 banner skips the crop dialog on the page and goes up as picked; the api cuts it instead (centre
 square 96 px for an avatar, centre square 256 px for an icon, centre 4:1 shrunk to fit 1280x320
 for a banner) and keeps every frame. A still still goes through the crop dialog as a JPEG.
@@ -197,7 +192,7 @@ An animation is decoded frame by frame and encoded as an animated webp at qualit
 kept with its timing (a GIF delay under 20 ms plays as 100 ms, as browsers do), looping forever;
 an animated webp that needs no resizing is kept as sent. Chat animations are shrunk to fit
 640x240 (the box a chat picture is drawn in), emotes are cut square to 128 px, everything else
-keeps its size. Avatars (96 px), offline pictures, thumbnails, group icons and banners (and the
+keeps its size. Avatars (96 px), group icons and banners (and the
 banner's cut sizes), chat video posters and link preview pictures are webp too. Their bucket keys
 keep the old `.jpg` names, so pictures stored before stay where they are and are served as
 they are: the content type is read from the first bytes (`pictures::mime_of`), so an old JPEG goes
@@ -249,7 +244,7 @@ the next section.
 
 ## Adult content in groups
 
-Each group has `groups.adult_content` (migration 0015), false by default.
+Each group has `groups.adult_content`, false by default.
 `PUT /api/groups/:group/adult` `{"adult": true|false}` changes it and answers
 `{"adult": ..., "locked": ...}`. 401 for nobody, 404 for no such group. Who may do what
 (`moderate::adult_change`):
@@ -334,7 +329,7 @@ pictures either way.
    with Billy's email as the notification address, and accept the terms. Accepting them brings
    NCMEC reporting duties: a hit has to be reported to NCMEC by us (see the workflow below).
 2. It only sees media that Cloudflare **caches**, which means **public** pictures: avatars,
-   offline pictures, thumbnails, group pictures, emotes, about files, and stream chat pictures
+   group pictures, emotes, about files, and stream chat pictures
    (`public, max-age=86400`). The cache rules have to cover those paths, or nothing gets scanned.
 3. Known gap, accepted: DM and group channel pictures are `private, no-store`, so the tool never
    sees them. That includes groups with adult content on. It also does not scan video.
@@ -359,7 +354,6 @@ until a site admin lifts it (`DELETE /api/groups/:group/adult/lock`). To clear t
 - **Stream chat videos:** frames are sampled now, so `STREAM_CHAT_VIDEO` could be turned on.
 - **Animated emotes on the page:** the api takes them, but the emote picker accepts no GIF and
   its crop dialog draws a still.
-- **Animated offline pictures and thumbnails:** still cut to a JPEG on the page.
 - **Blur polish:** a per-viewer "always show" setting, and blur in the pins list's full view.
 
 ## Pending Mod Guard sign-off

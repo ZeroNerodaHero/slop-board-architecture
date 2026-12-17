@@ -36,17 +36,10 @@ the browser, the DB keeps its sha256.
 ## 2. Authz & IDOR — `main.rs`, `group_mod.rs`, `dms.rs`
 
 Intended: free name = anyone; claimed name = only its login; held name = nobody (docs/ids.md).
-Stream control is by session **token**, not id: `heartbeat` in `main.rs` only updates a
-`sessions` row whose `id`, `token` and `name` all match, so a guessed session id alone does nothing.
 
 - **`may_act_as` / `may_write`** (`auth.rs`, `main.rs`): the gate for go-live, bio, picture,
   about, socials, presence, name change. Try to write a claimed name without its cookie; try a
   held name as the account that left it (docs say *nobody*, including them).
-- **Session ownership** (`owns_session`, used by `attached`/`viewers`/`heartbeat`/`stop`): all
-  check id+token+name+open. The id is a sequential `BIGSERIAL` and guessable; the token is 53
-  bits (`new_session_token`). Hunt any control route that checks only the id, or accepts `by` /
-  other fields as authority. `stop` takes `by=video` as a *label*, not a right — confirm it grants
-  nothing.
 - **Groups** (`group_mod.rs`): powers are `appearance`, `roles`, `channels`, `kick`, `ban`, plus
   owner. Every mutating handler should call `need(s, who.id, group, PERM)`. Hunt: a handler that
   forgets `need`, a role grant that lets you grant yourself a higher role, kicking/banning an
@@ -94,19 +87,17 @@ own uploads, kind sniffed from the bytes; links http(s) only; no css of the pers
 - **No oracle yet**: `test/about.js` covers the about me route, the sample page and its media,
   not hostile pages, so there is no test of either sanitizer to compare against.
 
-## 5. Data layer — `api/src/s3.rs`, uploads, api→video
+## 5. Data layer — `api/src/s3.rs`, uploads
 
 - **`check_key`** (s3.rs): rejects empty, leading/trailing `/`, and any `.`/`..`/empty segment —
   looks solid; try unicode/encoding tricks and confirm keys are always built from `valid_name` +
-  server-side ids (`avatars/<name>.jpg`, `thumbs/<name>/<id>.jpg`, `groups/<group>/icon.jpg`).
-- **Upload validation** (`jpeg_in` in `group_mod.rs`, avatar/thumb/offline in `profile.rs`): "is it
-  a jpeg" = size cap + magic-byte prefix only, no re-encode. Assets allow png/jpeg/gif/webp. Served
-  back with a fixed `image/jpeg` (icons) or the stored mime (assets) and long cache. Hunt:
-  content-type confusion / polyglot that a browser sniffs as active content; an asset mime the
-  allowlist shouldn't take (svg?); a stored file served with a sniffable type. Check the asset
-  content-type allowlist in `profile.rs`.
-- **SSRF**: `S3_ENDPOINT` and `video_url` are operator config, not request input — but confirm
-  nothing lets a request steer them, and that `normalize_endpoint` can't be pointed inward.
+  server-side ids (`avatars/<name>.jpg`, `groups/<group>/icon.jpg`).
+- **Upload validation** (`jpeg_in` in `group_mod.rs`, the avatar in `profile.rs`): "is it
+  a jpeg" = size cap + magic-byte prefix only, no re-encode. Served back with a fixed `image/jpeg`
+  (icons) and long cache. Hunt: content-type confusion / polyglot that a browser sniffs as active
+  content; a stored file served with a sniffable type.
+- **SSRF**: `S3_ENDPOINT` is operator config, not request input — but confirm
+  nothing lets a request steer it, and that `normalize_endpoint` can't be pointed inward.
 - **Confirm with** `./scripts/manage.sh --db` / `--redis` that an upload or write landed where you
   think (or where it shouldn't).
 
@@ -117,8 +108,7 @@ own uploads, kind sniffed from the bytes; links http(s) only; no css of the pers
   (the per-ip caps are the intended backstop; see if XFF evasion removes it).
 - **Caps to test for off-by-one or bypass**: signup/login windows, groups owned (`groups_per_owner`, `DEFAULT_GROUPS_PER_OWNER`) and joined (`GROUPS_PER_MEMBER`), follow
   churn (429), dm `slow down`, chat token bucket (nick 2 then 1/30s by ip+nick, login 3 then 1/3.3s by
-  account; per room, in-process: does a nick rotation or a reconnect refill it?) / 500 chars, calendar `RANGE_MAX_DAYS=93` /
-  `RANGE_LIMIT=1000`, upload sizes (`MAX_ICON`, asset 2 MB).
+  account; per room, in-process: does a nick rotation or a reconnect refill it?) / 500 chars, upload sizes (`MAX_ICON`).
 
 ## 7. Info disclosure & headers
 
