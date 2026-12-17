@@ -540,6 +540,48 @@
   .dpopen .line { display: flex; gap: 8px; align-items: baseline; }
   .dpopen b { flex: none; width: 76px; color: var(--t1); font-weight: 500; }
   .dpopen .acts { display: flex; flex-wrap: wrap; gap: 6px; }
+  .slot-strip { flex: none; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)) 44px; gap: 8px; }
+  .scard { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 8px 10px 7px; background: var(--bg2); border: 1px solid var(--stroke); color: var(--t1); cursor: pointer; text-align: left; }
+  .scard:hover { border-color: var(--t3); }
+  .scard.bad { border-color: rgb(248 81 73 / .55); }
+  .scard.bad:hover { border-color: var(--down); }
+  .scard.idle { opacity: .78; }
+  .scard.idle:hover { opacity: 1; }
+  .scard[aria-pressed="true"] { border-color: var(--blue); outline: 1px solid var(--blue); outline-offset: -2px; background: rgb(32 48 82); opacity: 1; }
+  .scard:focus-visible { outline: 1px solid var(--blue); outline-offset: 1px; }
+  .scard .s-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .scard .s-name { font-size: 13px; font-weight: 600; color: var(--t1); white-space: nowrap; }
+  .scard .s-stat { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; }
+  .scard .s-stat .pill { padding: 0 6px; font-size: 10px; line-height: 16px; }
+  .scard .s-lat { font-size: 11px; color: var(--t3); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; max-width: 96px; }
+  .scard .s-lat.bad { color: var(--down); }
+  .scard .s-ver { display: flex; align-items: center; gap: 8px; min-width: 0; margin-top: 1px; }
+  .scard .s-rel { flex: none; font-size: 15px; font-weight: 600; line-height: 20px; color: var(--t1); font-variant-numeric: tabular-nums; }
+  .scard.idle .s-rel { color: var(--t3); }
+  .scard .s-br { display: inline-flex; align-items: center; gap: 4px; min-width: 0; font-size: 11.5px; color: var(--t2); overflow: hidden; }
+  .scard .s-br svg { flex: none; width: 11px; height: 11px; color: var(--t3); }
+  .scard .s-br span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .scard .s-meta { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 11.5px; line-height: 16px; color: var(--t2); font-variant-numeric: tabular-nums; }
+  .scard .s-meta a { white-space: nowrap; }
+  .scard .s-age { margin-left: auto; color: var(--t3); white-space: nowrap; }
+  .scard .s-foot { display: flex; align-items: center; gap: 6px; min-width: 0; margin-top: 2px; padding-top: 5px; border-top: 1px solid var(--stroke); font-size: 11.5px; line-height: 18px; }
+  .scard .s-host { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--t3); }
+  .scard a.s-host { color: var(--blue); }
+  .scard .s-acts { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; flex: none; }
+  .scard .s-act { background: none; border: 1px solid var(--stroke); padding: 0 6px; height: 19px; font-size: 11px; line-height: 17px; color: var(--t2); white-space: nowrap; }
+  .scard .s-act:hover { color: var(--t1); border-color: var(--t3); background: var(--bg3); }
+  .scard .s-act.go { color: var(--blue); border-color: rgb(79 139 255 / .5); }
+  .scard .s-act.go:hover { color: var(--t1); border-color: var(--blue); background: rgb(79 139 255 / .14); }
+  .scard-add { display: flex; align-items: center; justify-content: center; background: var(--bg2); border: 1px solid var(--stroke); color: var(--t2); font-size: 20px; font-weight: 400; line-height: 1; padding: 0; min-height: 44px; }
+  .scard-add:hover { color: var(--t1); border-color: var(--blue); background: var(--bg3); }
+  .scard-add:focus-visible { outline: 1px solid var(--blue); outline-offset: 1px; }
+  @media (max-width: 960px) {
+    .slot-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .scard-add { grid-column: 1 / -1; min-height: 32px; }
+  }
+  @media (max-width: 520px) {
+    .slot-strip { grid-template-columns: minmax(0, 1fr); }
+  }
   .slotflags { margin-top: 18px; }
   .slotflags input { width: auto; }
   #slot-deploy, #slot-promote { width: min(24rem, calc(100vw - 2rem)); background: var(--bg2); color: var(--t1); border: 1px solid var(--t3); padding: 16px; box-sizing: border-box; }
@@ -4712,8 +4754,10 @@
     const slot = dp.slot || 'all';
     const events = info.events.filter((e) => e.version === d.release && (slot === 'all' || e.slot === slot || (slot === 'main' && e.slot === 'main')));
     const latest = events[0];
-    const on = info.slots.filter((s) => s.version && s.version === d.release).map((s) => s.slot);
-    box.append(line('commit', d.commit), line('message', d.subject), line('branch', '—'), line('image', d.release || d.build));
+    const onSlots = info.slots.filter((s) => s.version && s.version === d.release);
+    const on = onSlots.map((s) => s.slot);
+    const branch = onSlots.find((s) => s.branch)?.branch || '';
+    box.append(line('commit', d.commit), line('message', d.subject), line('branch', branch || '—'), line('image', d.release || d.build));
     box.append(line('slots', on.join(', ')));
     box.append(line('by', `${(latest && latest.by) || d.by || '—'} ${(latest && latest.at) || d.at ? ctTime((latest && latest.at) || d.at) : ''}`.trim()));
     box.append(line('duration', latest && latest.duration_ms ? `${Math.max(1, Math.round(latest.duration_ms / 1000))}s` : '—'));
@@ -4796,11 +4840,177 @@
     }
   }
 
+  const SLOT_NAMES = ['main', 'alpha', 'beta', 'charlie'];
+  const SLOT_HOSTS = { main: 'nodentity.xyz', alpha: 'alpha.nodentity.xyz', beta: 'beta.nodentity.xyz', charlie: 'charlie.nodentity.xyz' };
+
+  function fallbackSlotHealth(name, version) {
+    if (!version) return null;
+    const targets = state && Array.isArray(state.targets) ? state.targets : [];
+    if (name === 'main') {
+      const t = targets.find((x) => !x.off && (x.name === 'prod' || x.name === 'main' || str(x.url).includes('nodentity.xyz'))) || targets.find((x) => !x.off);
+      if (!t || t.up === null || t.up === undefined) return null;
+      return { ok: t.up === true, status: Number.isInteger(t.status) ? t.status : null, latencyMs: has(t.latency_ms) ? Number(t.latency_ms) : null, error: str(t.last_error) };
+    }
+    const want = new Set([`slot-${name}-backend`, `slot-${name}-frontend`]);
+    const found = [];
+    for (const t of targets) {
+      for (const c of list(t.containers)) if (want.has(str(c.name))) found.push(c);
+    }
+    if (!found.length) return null;
+    const bad = found.find((c) => c.state !== 'running' || c.health === 'unhealthy');
+    if (bad) return { ok: false, status: null, latencyMs: null, error: bad.health === 'unhealthy' ? 'unhealthy' : str(bad.state) || 'down' };
+    return { ok: true, status: 200, latencyMs: null, error: '' };
+  }
+
+  function slotCardRows(data, info) {
+    return SLOT_NAMES.map((name) => {
+      const raw = info.slots.find((s) => s.slot === name) || {};
+      const version = raw.version || (name === 'main' && data.deploys[0] ? data.deploys[0].release : '');
+      const dep = version ? data.deploys.find((d) => d.release === version || (d.commit && version.length >= 7 && d.commit.startsWith(version))) : null;
+      const commit = raw.commit || (dep ? dep.commit : '') || (/^[0-9a-f]{7,40}$/i.test(version) ? version.toLowerCase() : '');
+      const pr = raw.pr || (dep ? dep.pr : null);
+      const branch = raw.branch || (name === 'main' && version ? 'main' : '');
+      const at = raw.at || (dep ? dep.at : '');
+      const by = raw.by || (dep ? dep.by : '');
+      const host = raw.host || SLOT_HOSTS[name] || '';
+      const health = raw.health && raw.health.ok !== null ? raw.health : fallbackSlotHealth(name, version);
+      return { slot: name, host, version, branch, commit, pr, at, by, health };
+    });
+  }
+
+  function branchIcon() {
+    const icon = sv('svg', { viewBox: '0 0 16 16', 'aria-hidden': 'true' });
+    icon.append(
+      sv('circle', { cx: 4, cy: 3.5, r: 1.7, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.4 }),
+      sv('circle', { cx: 4, cy: 12.5, r: 1.7, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.4 }),
+      sv('circle', { cx: 12, cy: 5.5, r: 1.7, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.4 }),
+      sv('path', { d: 'M4 5.2v5.6M12 7.2c0 2.5-1.5 3.3-8 3.3', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.4, 'stroke-linecap': 'round' }),
+    );
+    return icon;
+  }
+
+  function slotStrip(data, info) {
+    const strip = el('div', 'slot-strip');
+    const now = Date.now();
+    const active = dp.slot || 'all';
+    for (const s of slotCardRows(data, info)) {
+      const empty = !s.version;
+      const isBad = !empty && s.health && s.health.ok === false;
+      const isOk = !empty && s.health && s.health.ok === true;
+      const box = el('div', `scard${isBad ? ' bad' : ''}${empty ? ' idle' : ''}`);
+      box.tabIndex = 0;
+      box.setAttribute('role', 'button');
+      box.setAttribute('aria-pressed', String(active === s.slot));
+      box.dataset.slot = s.slot;
+      const toggle = () => {
+        dp.slot = (dp.slot || 'all') === s.slot ? 'all' : s.slot;
+        render();
+      };
+      box.addEventListener('click', (e) => {
+        if (e.target.closest('a, button')) return;
+        toggle();
+      });
+      box.addEventListener('keydown', (e) => {
+        if (e.target === box && (e.key === 'Enter' || e.key === ' ')) {
+          e.preventDefault();
+          toggle();
+        }
+      });
+
+      const head = el('div', 's-head');
+      head.append(el('span', `dot${isOk ? ' up' : isBad ? ' down' : ''}`), el('span', 's-name', s.slot));
+      const stat = el('span', 's-stat');
+      if (empty) {
+        stat.append(el('span', 'pill off', 'empty'));
+      } else if (isOk) {
+        if (has(s.health.latencyMs)) stat.append(el('span', 's-lat mono', `${Math.round(s.health.latencyMs)} ms`));
+        stat.append(el('span', 'pill up', 'good'));
+      } else if (isBad) {
+        const why = s.health.status ? `${s.health.status}` : (s.health.error || 'down');
+        const lat = el('span', 's-lat bad mono', why);
+        if (s.health.error) lat.title = s.health.error;
+        stat.append(lat, el('span', 'pill down', 'down'));
+      } else {
+        stat.append(el('span', 'pill unknown', 'live'));
+      }
+      head.append(stat);
+
+      const ver = el('div', 's-ver');
+      ver.append(el('span', 's-rel mono', s.version || '—'));
+      if (s.branch) {
+        const br = el('span', 's-br mono');
+        br.title = s.branch;
+        br.append(branchIcon(), el('span', null, s.branch));
+        ver.append(br);
+      } else if (empty) {
+        ver.append(el('span', 's-br dim', 'unused'));
+      }
+
+      const meta = el('div', 's-meta mono');
+      if (s.commit) {
+        const a = el('a', null, s.commit.slice(0, 7));
+        a.href = `${REPO}/commit/${s.commit}`;
+        a.target = '_blank';
+        a.rel = 'noopener';
+        a.addEventListener('click', (e) => e.stopPropagation());
+        meta.append(a);
+      }
+      if (s.pr) {
+        const a = el('a', null, `#${s.pr}`);
+        a.href = `${REPO}/pull/${s.pr}`;
+        a.target = '_blank';
+        a.rel = 'noopener';
+        a.addEventListener('click', (e) => e.stopPropagation());
+        meta.append(a);
+      }
+      if (!s.commit && !s.pr) meta.append(el('span', 'dim', empty ? 'no deploy' : '—'));
+      const age = el('span', 's-age', s.at ? ago(s.at, now) : '—');
+      if (s.at) age.title = ctTime(s.at);
+      meta.append(age);
+
+      const foot = el('div', 's-foot');
+      if (s.host && !empty) {
+        const hostLink = el('a', 's-host mono', s.host);
+        hostLink.href = `https://${s.host}`;
+        hostLink.target = '_blank';
+        hostLink.rel = 'noopener';
+        hostLink.title = `https://${s.host}`;
+        hostLink.addEventListener('click', (e) => e.stopPropagation());
+        foot.append(hostLink);
+      } else {
+        foot.append(el('span', 's-host mono', s.host || '—'));
+      }
+      const acts = el('span', 's-acts');
+      if (s.slot === 'main') {
+        if (s.by) acts.append(el('span', 'dim mono', s.by));
+      } else {
+        const depBtn = button('s-act', 'deploy', (e) => { e.stopPropagation(); openSlotDeploy(s.slot); });
+        acts.append(depBtn);
+        if (s.version) {
+          const promBtn = button('s-act go', 'promote', (e) => { e.stopPropagation(); openPromote(s.version); });
+          acts.append(promBtn);
+        }
+      }
+      foot.append(acts);
+
+      box.append(head, ver, meta, foot);
+      strip.append(box);
+    }
+    const add = button('scard-add', '+', () => openSlotDeploy());
+    add.setAttribute('aria-label', 'deploy a version');
+    add.title = 'deploy a version';
+    strip.append(add);
+    return strip;
+  }
+
   function deploysTab() {
     const d0 = dp.data;
     const info = slotInfo();
+    const healthSig = state && Array.isArray(state.targets)
+      ? state.targets.map((t) => [t.name, t.up, t.latency_ms, list(t.containers).filter((c) => str(c.name).startsWith('slot-')).map((c) => [c.name, c.state, c.health])])
+      : [];
     const sig = d0
-      ? JSON.stringify([d0.version, d0.deploys.length, dp.all, d0.hasLog, d0.from, d0.tried, d0.events, d0.machines.map((m) => [m.name, m.reported, m.pages && m.pages.scannedAt]), dp.error, dp.slot, dp.open, info.slots, info.services, info.events.length])
+      ? JSON.stringify([d0.version, d0.deploys.length, dp.all, d0.hasLog, d0.from, d0.tried, d0.events, d0.machines.map((m) => [m.name, m.reported, m.pages && m.pages.scannedAt]), dp.error, dp.slot, dp.open, info.slots, info.services, info.events.length, healthSig])
       : `none|${dp.error || ''}|${dp.slot}`;
     if (dp.built && dp.sig === sig) return dp.built;
     const sec = el('section', 'grow dpsec');
@@ -4818,17 +5028,7 @@
     if (!data.hasLog && data.tried.length) notes.append(el('span', 'note', ` · ${data.tried.map((t) => `${t.target}: ${t.error}`).join(' · ')}`));
     if (dp.error) notes.append(el('span', 'note', ` · ${dp.error}`));
     notes.title = notes.textContent;
-    const right = el('div', 'afright');
-    right.append(el('span', 'dim', info.slots.length ? info.slots.map((s) => `${s.slot} ${s.version || '—'}`).join(' · ') : 'no slots yet'));
-    for (const name of ['all', 'main', 'alpha', 'beta', 'charlie']) {
-      const b = button('afclear', name, () => { dp.slot = name; render(); });
-      b.setAttribute('aria-pressed', String((dp.slot || 'all') === name));
-      right.append(b);
-    }
-    const add = button('afclear', '+', openSlotDeploy);
-    add.setAttribute('aria-label', 'deploy a version');
-    right.append(add);
-    bar.append(notes, right);
+    bar.append(notes);
     const pane = el('div', 'pane grow');
     pane.dataset.scroll = 'deploys';
     const body = el('div', 'dpane');
@@ -4849,12 +5049,13 @@
       const want = new Set(info.events.filter((e) => e.slot === slot).map((e) => e.version));
       const cur = info.slots.find((s) => s.slot === slot);
       if (cur && cur.version) want.add(cur.version);
-      shown = shown.filter((d) => want.has(d.release));
+      shown = shown.filter((d) => want.has(d.release) || (d.commit && [...want].some((w) => w.length >= 7 && d.commit.startsWith(w))));
     }
     const dblk = el('div', 'dpblk');
     const h = el('h2', null, 'Deploys');
-    h.append(el('span', 'dim', `${many && !dp.all ? `newest ${shown.length} of ` : ''}${data.deploys.length} recorded${reporting.length ? ` · assets checked on ${reporting.map((m) => m.name).join(', ')}` : ''}`));
-    if (many) {
+    const filterNote = slot !== 'all' ? `${slot} · ` : '';
+    h.append(el('span', 'dim', `${filterNote}${slot === 'all' && many && !dp.all ? `newest ${shown.length} of ` : ''}${slot === 'all' ? data.deploys.length : shown.length} recorded${reporting.length ? ` · assets checked on ${reporting.map((m) => m.name).join(', ')}` : ''}`));
+    if (many && slot === 'all') {
       const t = button('afclear dpall', dp.all ? `show newest ${DEPLOYS_SHOWN}` : `show all ${data.deploys.length}`, () => { dp.all = !dp.all; render(); });
       t.setAttribute('aria-pressed', String(dp.all));
       h.append(t);
@@ -4864,7 +5065,7 @@
     for (const m of [...data.machines].sort((a, b) => (b.hub - a.hub) || (!!b.pages - !!a.pages) || a.name.localeCompare(b.name))) body.append(releasesTable(m, data, counts));
     body.append(eventsTable(data));
     pane.append(body);
-    sec.append(bar, pane);
+    sec.append(slotStrip(data, info), bar, pane);
     dp.built = sec;
     dp.sig = sig;
     return sec;
@@ -5380,9 +5581,27 @@
       const have = dp.data && dp.data.version ? `?have=${dp.data.version}` : '';
       dp.data = normDeploys(await getJson(`/api/monitor/deploys${have}`), dp.data);
       try {
+        const normSlotHealth = (h) => (h && typeof h === 'object'
+          ? {
+            ok: h.ok === true ? true : h.ok === false ? false : null,
+            status: Number.isInteger(h.status) ? h.status : null,
+            latencyMs: has(h.latency_ms) ? Number(h.latency_ms) : null,
+            error: str(h.error),
+          }
+          : null);
         const raw = obj(await getJson('/api/monitor/slots'));
         dp.slots = {
-          slots: list(raw.slots).filter((s) => s && s.slot).map((s) => ({ slot: str(s.slot), version: str(s.version), by: str(s.by), at: str(s.at) })),
+          slots: list(raw.slots).filter((s) => s && s.slot).map((s) => ({
+            slot: str(s.slot),
+            host: str(s.host),
+            version: str(s.version),
+            branch: str(s.branch),
+            commit: /^[0-9a-f]{7,64}$/i.test(str(s.commit)) ? str(s.commit).toLowerCase() : '',
+            pr: Number.isInteger(s.pr) && s.pr > 0 ? s.pr : null,
+            by: str(s.by),
+            at: str(s.at),
+            health: normSlotHealth(s.health),
+          })),
           services: list(raw.services).filter((s) => s && s.service).map((s) => ({ service: str(s.service), ai: s.ai === true, promote: s.promote === true })),
           events: list(raw.events).filter((e) => e && e.op).map((e) => ({
             id: nz(e.id), op: str(e.op), slot: str(e.slot), version: str(e.version),
@@ -5621,9 +5840,11 @@
     const version = document.getElementById('slot-deploy-version').value.trim() || 'a version';
     document.getElementById('slot-deploy-title').textContent = `deploy ${version} to ${dp.pick}`;
   }
-  function openSlotDeploy() {
+  function openSlotDeploy(pickSlot) {
     document.getElementById('slot-deploy-form').reset();
-    dp.pick = ['alpha', 'beta', 'charlie'].includes(dp.slot) ? dp.slot : (dp.pick || 'beta');
+    dp.pick = ['alpha', 'beta', 'charlie'].includes(pickSlot)
+      ? pickSlot
+      : (['alpha', 'beta', 'charlie'].includes(dp.slot) ? dp.slot : (dp.pick || 'beta'));
     for (const b of document.querySelectorAll('#slot-deploy-slots button')) b.setAttribute('aria-pressed', String(b.dataset.slot === dp.pick));
     slotTitle();
     $slotDeploy.showModal();
