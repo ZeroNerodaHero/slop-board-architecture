@@ -80,8 +80,6 @@ test('a browser without :modal still honors modal layers', () => {
 test('every floating window drag start goes through the modal guard', () => {
   const files = [
     'src/shared-components/FriendChat.tsx',
-    'src/shared-components/ChatSlot.tsx',
-    'src/shared-components/CornerPlayer.tsx',
     'src/app/explore/VoicePip.tsx',
     'src/shared-components/debug/PerfHud.tsx',
     'src/shared-components/debug/useDialogBox.ts'

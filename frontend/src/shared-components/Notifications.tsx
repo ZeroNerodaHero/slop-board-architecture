@@ -1,4 +1,4 @@
-import { RiAtLine, RiBroadcastLine, RiChat3Line, RiCloseLine, RiHashtag, RiNotification3Line, RiSettings3Line, RiShieldLine, RiUserFollowLine } from '@remixicon/react';
+import { RiAtLine, RiChat3Line, RiCloseLine, RiHashtag, RiNotification3Line, RiSettings3Line, RiShieldLine, RiUserFollowLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
@@ -17,9 +17,7 @@ import {
   notificationsOpenAtom
 } from '@/infra/atoms/notification-atoms';
 import { openUserModal } from '@/infra/atoms/user-modal-atoms';
-import { flagsAtom } from '@/infra/flags';
 import type { NotificationKind } from '@/infra/frames';
-import { profilePath } from '@/shared-components/ProfileLink';
 import { useIsMobile } from '@/infra/mobile';
 import { plainEmotes } from '@/infra/emotes';
 import { store } from '@/infra/store';
@@ -49,22 +47,14 @@ const REMOVE_BUTTON = cn(
   'group-hover/notification:opacity-100 group-focus-within/notification:opacity-100 max-md:h-9 max-md:w-9 max-md:opacity-100 [@media(hover:none)]:opacity-100'
 );
 
-const KIND_ICON: Record<NotificationKind, typeof RiBroadcastLine> = {
-  live: RiBroadcastLine,
+const KIND_ICON: Record<NotificationKind, typeof RiUserFollowLine> = {
   follow: RiUserFollowLine,
   dm: RiChat3Line,
   chat: RiHashtag,
   mention: RiAtLine,
   shield: RiShieldLine
 };
-const KIND_WORDS: Record<NotificationKind, string> = {
-  live: 'went live',
-  follow: 'followed you',
-  dm: '',
-  chat: '',
-  mention: 'mentioned you',
-  shield: 'private messages'
-};
+const KIND_WORDS: Record<NotificationKind, string> = { follow: 'followed you', dm: '', chat: '', mention: 'mentioned you', shield: 'private messages' };
 
 function channelPath(at: { server: string; channel: string }): string {
   const server = encodeURIComponent(at.server);
@@ -103,10 +93,8 @@ function Row({ n, fresh, now, onPick }: RowProps) {
   const when = new Date(n.at);
   const at = roomOf(n);
   const [onTime, setOnTime] = useState(false);
-  const stream = n.kind === 'mention' && !at && n.room ? n.room : null;
   const lined = n.kind === 'dm' || n.kind === 'chat' || n.kind === 'mention' || n.kind === 'shield';
   const servers = useAtomValue(myServersAtom);
-  const livePublic = useAtomValue(flagsAtom).live_public;
   const found = at ? (n.badge ?? servers?.find((s) => s.name === at.server)) : null;
   const group = found?.badge ? found : null;
   const className = cn(
@@ -121,7 +109,7 @@ function Row({ n, fresh, now, onPick }: RowProps) {
           aria-hidden
           className={cn(
             'absolute -bottom-1 -right-1 flex h-4 w-4 items-center justify-center rounded-avatar border border-backgroundSecondary',
-            n.kind === 'live' ? 'bg-primaryBlue text-background' : 'bg-background text-textSecondary'
+            'bg-background text-textSecondary'
           )}
         >
           <Icon size={10} />
@@ -131,7 +119,6 @@ function Row({ n, fresh, now, onPick }: RowProps) {
         <span className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 text-sm">
           <Who name={n.name} verified={n.verified} className="max-w-full" />
           {(n.kind === 'mention' || n.kind === 'shield') && <span className="text-textSecondary">{KIND_WORDS[n.kind]}</span>}
-          {stream && <span className="truncate text-textSecondary">in {stream}&apos;s chat</span>}
           {(n.kind === 'chat' || n.kind === 'mention') && at && (
             <span className="flex min-w-0 max-w-full items-center gap-1.5 text-textSecondary">
               <span className="truncate">
@@ -174,23 +161,6 @@ function Row({ n, fresh, now, onPick }: RowProps) {
       </Tooltip>
     );
   }
-  if (stream) {
-    return (
-      <Tooltip content={tip(`open ${stream}'s chat`)}>
-        <Link
-          id={`notification-${n.id}`}
-          to={livePublic ? `/watch/${encodeURIComponent(stream)}` : profilePath(stream)}
-          data-kind={n.kind}
-          data-fresh={fresh || undefined}
-          data-room={stream}
-          onClick={onPick}
-          className={className}
-        >
-          {inner}
-        </Link>
-      </Tooltip>
-    );
-  }
   if (n.kind === 'dm') {
     return (
       <Tooltip content={tip(`open the chat with ${n.name}`)}>
@@ -211,10 +181,10 @@ function Row({ n, fresh, now, onPick }: RowProps) {
     );
   }
   return (
-    <Tooltip content={tip(n.kind === 'live' ? `watch ${n.name}` : `${n.name}'s page`)}>
+    <Tooltip content={tip(`${n.name}'s page`)}>
       <Link
         id={`notification-${n.id}`}
-        to={n.kind === 'live' && livePublic ? `/watch/${encodeURIComponent(n.name)}` : profilePath(n.name)}
+        to={`/profile/${encodeURIComponent(n.name)}`}
         data-kind={n.kind}
         data-fresh={fresh || undefined}
         onClick={onPick}
@@ -368,7 +338,7 @@ function NotificationsList() {
 
       {!me ? (
         <p id="notifications-nobody" className="px-4 py-4 text-sm text-textSecondary">
-          notifications are for accounts: someone you follow going live, a new follower, a friend&apos;s line, a line in a group you are in, someone mentioning you, here
+          notifications are for accounts: a new follower, a friend&apos;s line, a line in a group you are in, someone mentioning you, here
           and on your phone.{' '}
           <button
             type="button"
@@ -396,7 +366,7 @@ function NotificationsList() {
         </Skeleton>
       ) : list.length === 0 ? (
         <p id="notifications-empty" className="px-4 py-4 text-sm text-textSecondary">
-          nothing yet. when someone you follow goes live, someone follows you, a friend writes, someone writes in a group you are in, or someone mentions you, it shows
+          nothing yet. when someone follows you, a friend writes, someone writes in a group you are in, or someone mentions you, it shows
           up here.
         </p>
       ) : (

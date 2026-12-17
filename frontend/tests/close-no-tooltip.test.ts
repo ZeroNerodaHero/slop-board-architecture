@@ -17,8 +17,6 @@ test('the modal close x buttons keep aria-label close and no title', () => {
     ['shared-components/about/AboutSettings.tsx', 'about-settings-close'],
     ['shared-components/about/AboutPreview.tsx', 'about-preview-close'],
     ['shared-components/shield/ShieldSetupModal.tsx', 'shield-setup-close'],
-    ['shared-components/live/ModelDialog.tsx', 'model-dialog-close'],
-    ['shared-components/live/ScreenPicker.tsx', 'screen-picker-close'],
     ['shared-components/Notifications.tsx', 'notifications-close'],
     ['shared-components/ProfilePopup.tsx', 'profile-popup-close'],
     ['app/explore/EmotesSection.tsx', 'emote-view-close']

@@ -9,15 +9,12 @@ import { NotificationsTab } from '@/shared-components/user-modal/NotificationsTa
 import { ProfileTab } from '@/shared-components/user-modal/ProfileTab';
 import { SecurityTab } from '@/shared-components/user-modal/SecurityTab';
 import { SidebarTab } from '@/shared-components/user-modal/SidebarTab';
-import { StatsTab } from '@/shared-components/user-modal/StatsTab';
-
 const VoiceTab = lazy(() => import('@/shared-components/user-modal/VoiceTab').then((m) => ({ default: m.VoiceTab })));
 
 export function TabBody({ tab }: { tab: UserTab }) {
   return (
     <>
       {tab === 'profile' && <ProfileTab />}
-      {tab === 'stats' && <StatsTab />}
       {tab === 'groups' && <GroupsTab />}
       {tab === 'security' && <SecurityTab />}
       {tab === 'notifications' && <NotificationsTab />}

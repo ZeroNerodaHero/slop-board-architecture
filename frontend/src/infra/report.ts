@@ -143,7 +143,3 @@ export async function peerSnapshot(pc: RTCPeerConnection | null): Promise<Extra>
   }
   return snap;
 }
-
-export function reportPeerFailure(role: 'watch' | 'publish', stream: string, message: string, pc: RTCPeerConnection | null): Promise<void> {
-  return peerSnapshot(pc).then((snap) => report('soft', message, { ...snap, role, stream, phase: 'failed' }));
-}

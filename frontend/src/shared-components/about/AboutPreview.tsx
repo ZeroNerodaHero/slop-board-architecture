@@ -4,15 +4,12 @@ import { createPortal } from 'react-dom';
 
 import type { AboutBlock } from '@/infra/about-blocks';
 import type { PresetSlots } from '@/infra/about-presets';
-import { api } from '@/infra/api';
 import { copyText } from '@/infra/copy-text';
 import { useIsMobile } from '@/infra/mobile';
-import { offlinePictureUrl } from '@/infra/offline-edit';
 import { About } from '@/shared-components/About';
 import { BlurredPicture } from '@/shared-components/BlurredPicture';
 import { Button, buttonClassName } from '@/shared-components/Button';
 import { Face } from '@/shared-components/Face';
-import { LastLivePill, OfflinePill } from '@/shared-components/PlayerPills';
 import { ProfileCard, type ProfilePeek, useProfileCard } from '@/shared-components/ProfilePopup';
 import { Segmented } from '@/shared-components/Segmented';
 import { Tooltip } from '@/shared-components/Tooltip';
@@ -33,7 +30,7 @@ const VIEWS: readonly { value: PreviewView; label: string }[] = [
   { value: 'phone', label: 'mobile' },
   { value: 'profile', label: 'profile' }
 ];
-const DESK_TABS = ['about', 'calendar', 'socials'] as const;
+const DESK_TABS = ['about', 'socials'] as const;
 const PHONE_TABS = [...DESK_TABS, 'chat'] as const;
 const PHONE_TAB =
   '-mb-px min-h-11 whitespace-nowrap border-b-2 px-3 text-sm font-semibold leading-tight bubble:mb-0 bubble:min-h-10 bubble:rounded-control bubble:border-b-0';
@@ -44,7 +41,7 @@ const SITE = 'https://nodentity.xyz';
 const STAGE = 880;
 
 export function aboutMeUrl(name: string): string {
-  return `${SITE}/profile/${encodeURIComponent(name)}`;
+  return `${SITE}/about-me/${encodeURIComponent(name)}`;
 }
 
 function stopDead(e: SyntheticEvent) {
@@ -71,12 +68,8 @@ function ReadOnly({ children, className, style }: { children: ReactNode; classNa
   );
 }
 
-function Player({ name, peek, now, phone }: { name: string; peek: ProfilePeek; now: number; phone: boolean }) {
-  const card = peek.card;
-  const avatar = card?.avatar ?? null;
-  const picture = offlinePictureUrl(api, name, card?.offline ?? null, card?.thumbs?.[0]);
-  const note = card?.offline_note ?? '';
-  const lastLive = card?.last_live ?? null;
+function Player({ name, peek, phone }: { name: string; peek: ProfilePeek; phone: boolean }) {
+  const avatar = peek.card?.avatar ?? null;
   return (
     <div
       id={phone ? 'about-preview-phone-player' : 'about-preview-stream-player'}
@@ -85,21 +78,15 @@ function Player({ name, peek, now, phone }: { name: string; peek: ProfilePeek; n
         phone ? 'border-b border-primaryStroke' : 'rounded-panel border border-primaryStroke bubble:border-transparent'
       )}
     >
-      {picture ? (
-        <img src={picture} alt="" draggable={false} className="absolute inset-0 h-full w-full object-cover" />
-      ) : (
-        <BlurredPicture name={name} version={avatar} strong />
-      )}
-      <OfflinePill note={note || undefined} />
-      {lastLive && <LastLivePill id={phone ? 'about-preview-phone-last-live' : 'about-preview-stream-last-live'} at={lastLive} now={now} className="right-2" />}
+      <BlurredPicture name={name} version={avatar} strong />
     </div>
   );
 }
 
-function StreamView({ name, peek, now }: { name: string; peek: ProfilePeek; now: number }) {
+function StreamView({ name, peek }: { name: string; peek: ProfilePeek }) {
   return (
     <div id="about-preview-stream" className="mx-auto flex w-full max-w-[880px] flex-col">
-      <Player name={name} peek={peek} now={now} phone={false} />
+      <Player name={name} peek={peek} phone={false} />
       <div className="mt-2 w-full pb-4 bubble:rounded-panel bubble:bg-backgroundSecondary bubble:px-3 bubble:pt-2">
         <div className="flex min-h-12 items-end gap-4 border-b border-primaryStroke bubble:items-center bubble:border-transparent">
           <span className="min-w-0 flex-1 truncate pb-2 text-sm font-semibold text-textPrimary bubble:pb-0">{name}</span>
@@ -119,7 +106,7 @@ function StreamView({ name, peek, now }: { name: string; peek: ProfilePeek; now:
   );
 }
 
-function PhoneView({ name, peek, now }: { name: string; peek: ProfilePeek; now: number }) {
+function PhoneView({ name, peek }: { name: string; peek: ProfilePeek }) {
   return (
     <div
       id="about-preview-phone"
@@ -131,7 +118,7 @@ function PhoneView({ name, peek, now }: { name: string; peek: ProfilePeek; now: 
       </div>
       <div id="about-preview-phone-scroll" className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         <ReadOnly>
-          <Player name={name} peek={peek} now={now} phone />
+          <Player name={name} peek={peek} phone />
           <div className="flex border-b border-primaryStroke px-1 bubble:border-transparent">
             {PHONE_TABS.map((t) => (
               <span
@@ -247,7 +234,6 @@ export function AboutPreview({
   const [view, setView] = useState<PreviewView>('stream');
   const small = useIsMobile();
   const peek = useProfileCard(name);
-  const [now] = useState(() => Date.now());
   const doc = useMemo(() => ({ blocks, cols, meta }), [blocks, cols, meta]);
   const [stage, setStage] = useState<HTMLDivElement | null>(null);
   const room = useWidth(stage);
@@ -363,11 +349,11 @@ export function AboutPreview({
             {view === 'stream' ? (
               <div ref={setStage} className="w-full">
                 <ReadOnly style={fit < 1 ? { width: STAGE, zoom: fit } : undefined}>
-                  <StreamView name={name} peek={peek} now={now} />
+                  <StreamView name={name} peek={peek} />
                 </ReadOnly>
               </div>
             ) : view === 'phone' ? (
-              <PhoneView name={name} peek={peek} now={now} />
+              <PhoneView name={name} peek={peek} />
             ) : (
               <ProfileView name={name} peek={peek} avatar={meta.avatar} />
             )}

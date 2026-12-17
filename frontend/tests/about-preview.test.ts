@@ -29,7 +29,7 @@ test('preview shows the draft through the real about and profile parts', () => {
   ])
     assert.match(modal, new RegExp(`value: '${v}', label: '${l}'`));
   assert.match(modal, /https:\/\/nodentity\.xyz/);
-  assert.match(modal, /'\/profile\/'|\/profile\//);
+  assert.match(modal, /'\/about-me\/'|\/about-me\//);
   assert.match(modal, /content="nothing to publish"/);
   assert.doesNotMatch(modal, /<div inert|\binert\b/);
   assert.match(modal, /const LIVE_IN_PREVIEW = '\[data-kind="schedule"\] \[data-days\]';/);

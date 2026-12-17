@@ -188,7 +188,7 @@ test("every way in opens the same modal", () => {
   ]) {
     assert.ok(src(f).includes("openAuthDialog("), f);
   }
-  for (const tab of ["security", "groups", "stats", "notifications"]) {
+  for (const tab of ["security", "groups", "notifications"]) {
     const file = "shared-components/user-modal/" + tab[0].toUpperCase() + tab.slice(1) + "Tab.tsx";
     assert.ok(src(file).includes('<AccountGate tab="' + tab + '" />'), file);
     assert.ok(!src(file).includes("openAuthDialog("), file);

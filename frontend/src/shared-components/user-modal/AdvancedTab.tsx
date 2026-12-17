@@ -1,22 +1,16 @@
 import { RiArrowRightUpLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 
-import { openInspector, openQuality, openTimings } from '@/infra/atoms/inspector-atoms';
+import { openInspector, openTimings } from '@/infra/atoms/inspector-atoms';
 import {
   messagesEnabledAtom,
   perfModeAtom,
-  qualityEnabledAtom,
-  restreamDirectAtom,
   setMessagesEnabled,
   setPerfMode,
-  setQualityEnabled,
-  setRestreamDirect,
   setTimingsEnabled,
   timingsEnabledAtom
 } from '@/infra/atoms/settings-atoms';
 import { PERF_MODES } from '@/infra/debug-flag';
-import { setStreamerMode, streamerModeAtom } from '@/infra/desktop/streamer-mode';
-import { inTauri } from '@/infra/update-check';
 import { Button } from '@/shared-components/Button';
 import { Segmented } from '@/shared-components/Segmented';
 import { Tooltip } from '@/shared-components/Tooltip';
@@ -37,19 +31,10 @@ const ROWS = [
     id: 'timings',
     switchId: 'timings-switch',
     word: 'timings',
-    tip: `chat, say, watch and every api call, the last 100 of each. the box keeps them in the background, the arrow opens the window. never leaves ${HERE}`,
+    tip: `chat, say and every api call, the last 100 of each. the box keeps them in the background, the arrow opens the window. never leaves ${HERE}`,
     enabled: timingsEnabledAtom,
     set: setTimingsEnabled,
     open: openTimings
-  },
-  {
-    id: 'quality',
-    switchId: 'quality-switch',
-    word: 'quality',
-    tip: `stream quality over the watched time. the box keeps it in the background, the arrow opens the window. never leaves ${HERE}`,
-    enabled: qualityEnabledAtom,
-    set: setQualityEnabled,
-    open: openQuality
   }
 ] as const;
 
@@ -92,42 +77,9 @@ function DebugRow({ row }: { row: (typeof ROWS)[number] }) {
   );
 }
 
-function DirectRow() {
-  const on = useAtomValue(restreamDirectAtom);
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 py-1.5">
-      <span className="flex items-center gap-2 text-sm font-semibold text-textPrimary">
-        <label htmlFor="restream-direct">send to destinations from this app</label>
-        <Info tip="on: this app sends your stream to twitch, kick, youtube and custom rtmp itself, over your own upload. off: it goes through the nodentity relay, like the website. it falls back to the relay when this mac cannot encode it (macOS needs Safari 26 or newer)" />
-      </span>
-      <Checkbox id="restream-direct" checked={on} onChange={(e) => setRestreamDirect(e.target.checked)} />
-    </div>
-  );
-}
-
-function StreamerRow() {
-  const on = useAtomValue(streamerModeAtom);
-  if (on === null) return null;
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 py-1.5">
-      <span className="flex items-center gap-2 text-sm font-semibold text-textPrimary">
-        <label htmlFor="streamer-mode">streamer mode</label>
-        <Info tip="hide this app from screen shares and captures" />
-      </span>
-      <Checkbox id="streamer-mode" checked={on} onChange={(e) => void setStreamerMode(e.target.checked)} />
-    </div>
-  );
-}
-
 export function AdvancedTab() {
   return (
     <div className="divide-y divide-primaryStroke">
-      {inTauri() && (
-        <Block id="advanced-streaming" title="streaming">
-          <DirectRow />
-          <StreamerRow />
-        </Block>
-      )}
       <Block title="debug">
         {ROWS.map((row) => (
           <DebugRow key={row.id} row={row} />

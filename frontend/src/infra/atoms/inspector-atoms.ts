@@ -1,7 +1,7 @@
 import { type Atom, atom } from 'jotai';
 
 import { type FrameEntry, makeEntry, Ring } from '@/infra/frames';
-import { messagesEnabledAtom, qualityEnabledAtom, timingsEnabledAtom } from '@/infra/atoms/settings-atoms';
+import { messagesEnabledAtom, timingsEnabledAtom } from '@/infra/atoms/settings-atoms';
 import { debug, type DebugFeature, onDebugChange, setDebug } from '@/infra/debug-flag';
 import { parseWindows, pick, restoreOpen, serialize, WINDOW_IDS, WINDOWS_KEY } from '@/infra/debug/window-open';
 import { store } from '@/infra/store';
@@ -10,7 +10,6 @@ export const FRAME_DIRS = ['in', 'out', 'link'] as const;
 
 export const inspectorOpenAtom = atom(false);
 export const timingsOpenAtom = atom(false);
-export const qualityOpenAtom = atom(false);
 export const inspectorPausedAtom = atom(false);
 export const inspectorFrozenAtom = atom<{ rows: FrameEntry[]; count: number } | null>(null);
 export const inspectorFilterAtom = atom('');
@@ -90,14 +89,6 @@ export function closeTimings() {
   store.set(timingsOpenAtom, false);
 }
 
-export function openQuality() {
-  store.set(qualityOpenAtom, true);
-}
-
-export function closeQuality() {
-  store.set(qualityOpenAtom, false);
-}
-
 export function toggleInspectorPaused() {
   const paused = !store.get(inspectorPausedAtom);
   store.set(inspectorPausedAtom, paused);
@@ -141,7 +132,7 @@ type Collect = typeof import('@/infra/debug/collect');
 
 let collect: Promise<Collect> | null = null;
 
-function collector(feature: 'timings' | 'quality', start: (m: Collect) => void, stop: (m: Collect) => void) {
+function collector(feature: 'timings', start: (m: Collect) => void, stop: (m: Collect) => void) {
   onDebugChange(feature, (on) => {
     if (!on) {
       void collect?.then(stop, () => undefined);
@@ -164,11 +155,6 @@ collector(
   (m) => m.startTimings(),
   (m) => m.stopTimings()
 );
-collector(
-  'quality',
-  (m) => m.startQuality(),
-  (m) => m.stopQuality()
-);
 
 function follow(enabled: Atom<boolean>, feature: DebugFeature, off: () => void) {
   setDebug(feature, store.get(enabled));
@@ -181,9 +167,8 @@ function follow(enabled: Atom<boolean>, feature: DebugFeature, off: () => void) 
 
 follow(messagesEnabledAtom, 'messages', dropFrames);
 follow(timingsEnabledAtom, 'timings', closeTimings);
-follow(qualityEnabledAtom, 'quality', closeQuality);
 
-const OPEN = { messages: inspectorOpenAtom, timings: timingsOpenAtom, quality: qualityOpenAtom };
+const OPEN = { messages: inspectorOpenAtom, timings: timingsOpenAtom };
 
 function saveOpen() {
   try {

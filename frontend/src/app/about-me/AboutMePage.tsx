@@ -50,12 +50,12 @@ function Body({ name }: { name: string }) {
       <main className="mx-auto flex w-full flex-col gap-4 px-2 md:w-4/5 md:px-0 pb-[calc(2.5rem+env(safe-area-inset-bottom))] pt-[calc(1rem+env(safe-area-inset-top))]">
         <header className="flex items-center gap-3">
           <Link
-            id="about-page-stream"
-            to={`/watch/${encodeURIComponent(name)}`}
+            id="about-page-profile"
+            to={`/profile/${encodeURIComponent(name)}`}
             className={buttonClassName('secondary', 'gap-1 bg-background/60 pl-1.5 focus-visible:border-primaryBlue focus-visible:outline-none', 'sm')}
           >
             <RiArrowLeftSLine size={16} aria-hidden />
-            stream
+            profile
           </Link>
           <span className="ml-auto flex min-w-0 items-center gap-2">
             <span id="about-page-name" className="truncate text-sm font-semibold text-textPrimary">

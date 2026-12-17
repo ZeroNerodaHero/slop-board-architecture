@@ -23,7 +23,10 @@ export function videoSrc(id: string): string {
 }
 
 export function pictureSrc(id: string): string {
-  return sealedUrl(id) ?? `/api/chat-images/${encodeURIComponent(id)}`;
+  const sealed = sealedUrl(id);
+  if (sealed) return sealed;
+  if (isBlobUrl(id) || id.startsWith('/')) return id;
+  return `/api/chat-images/${encodeURIComponent(id)}`;
 }
 
 export function posterSrc(id: string): string {

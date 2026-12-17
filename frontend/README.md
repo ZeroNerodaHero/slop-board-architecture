@@ -1,6 +1,6 @@
-# frontend
+# boards frontend proto
 
-the pages. react 19, vite, tailwind, jotai, tanstack query, react router. three.js and `@pixiv/three-vrm` plus mediapipe for the face cam (`docs/vtuber.md`).
+A copy of the site frontend. `npm run dev` serves it on port **63891**. `GET /api` is proxied to https://nodentity.xyz. Other methods are refused. Board data is mocked in `src/contracts/`. Blog news is `GET /blog-api/api/posts`.
 
 ## run
 
@@ -9,14 +9,9 @@ npm install
 npm run dev
 ```
 
-http://localhost:42069. the camera works there.
+http://localhost:63891.
 
-which backend it talks to:
-
-- `BACKEND=https://<ip> npm run dev` — a server, no docker on this machine
-- plain `npm run dev` — the docker stack on this machine (`./scripts/deploy.sh --build` first)
-
-put `BACKEND=...` in `.env` (gitignored; see `.env.example`) to make it stick.
+The copied app notes below still describe the original frontend tree.
 
 `SHOW_DOCS=1` in the **repo root** `.env` serves `docs/tech-docs` at http://localhost:42069/tech-docs. only vite does this.
 

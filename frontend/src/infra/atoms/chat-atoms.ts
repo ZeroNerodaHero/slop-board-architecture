@@ -12,7 +12,7 @@ import { type Attached, Attachments, idsOf, isPictureRefusal, MAX_CHAT_IMAGES, r
 import { audioOf, type ChatAudio } from '@/infra/chat-audio';
 import { trimBlankLines } from '@/infra/code-text';
 import { type ChatVideo, videoOf } from '@/infra/chat-video';
-import { relayUrl } from '@/infra/relay';
+import { wsUrl } from '@/infra/ws-url';
 import { acquireTopic, listenTopic, onRtFrame, onRtPhase, onRtResume, pressTopic, rtAsk, rtFill, rtFresh, rtHolds, rtIdentify, rtOn } from '@/infra/rt/client';
 import { rtPerfAnswer, rtPerfBegin, rtPerfMark, rtPerfSay } from '@/infra/rt/perf';
 import type { Release } from '@/infra/rt/refs';
@@ -21,7 +21,6 @@ import { store } from '@/infra/store';
 import { noticeVpn, VPN_WORDS } from '@/infra/vpn';
 import { censoredAs, fromWire, picturesOf } from '@/infra/chat-wire';
 import { ACCOUNTS_ONLY, type ChatMode, chatModeOf, type ChatStanding, FOLLOW_AGE, FOLLOWERS_ONLY, standingOf } from '@/infra/chat-standing';
-import type { ChatSourceLine } from '@/infra/chat-source';
 import { clampWords, type ComposerFlash, FLASH_MS as NOTICE_MS, type SealHold } from '@/infra/composer-state';
 import { type LinkEmbed, linkEmbedOf } from '@/infra/link-embed';
 import type { SealedState } from '@/infra/shield/dm-logic';
@@ -33,7 +32,6 @@ export interface ChatLine {
   id: string;
   from: string;
   text: string;
-  streamer: boolean;
   verified: boolean;
   groups: GroupBadge[];
   avatar: number | null;
@@ -49,7 +47,6 @@ export interface ChatLine {
   mentions?: string[];
   reactions?: Reaction[];
   embed?: LinkEmbed | null;
-  source?: ChatSourceLine;
   guest?: string;
   pending?: 'sending' | 'failed';
   sealed?: unknown;
@@ -70,7 +67,6 @@ export interface ChatReply {
   id: string;
   from: string;
   text: string;
-  streamer?: boolean;
   verified?: boolean;
   avatar?: number | null;
   images?: number;
@@ -97,7 +93,6 @@ const OLDER_PAGE = 50;
 const MAX_LOADED = 2000;
 const LEAVE_MS = 100;
 const HISTORY_WAIT_MS = 4000;
-const BOOT_CHAT_MS = 10_000;
 const NO_LINE_YET = '0-0';
 
 function chatPath(room: string): string {
@@ -109,32 +104,12 @@ function chatPath(room: string): string {
 
 const latestPath = (name: string) => `/chat/${chatPath(name)}/before`;
 
-declare global {
-  interface Window {
-    __bootChat?: { name: string; born: number; lines: Promise<Response> };
-  }
-}
-
-function takeBootChat(name: string): Promise<ChatLine[]> | null {
-  const boot = window.__bootChat;
-  if (!boot) return null;
-  delete window.__bootChat;
-  if (boot.name !== name || performance.now() - boot.born > BOOT_CHAT_MS) return null;
-  return linesOf(boot.lines).catch(() => chatGet(latestPath(name)));
-}
-
-let takeEarly: (name: string) => Promise<ChatLine[]> | null = () => null;
-
-export function takeHistoryFrom(take: (name: string) => Promise<ChatLine[]> | null) {
-  takeEarly = take;
-}
-
-export function askLatest(name: string): Promise<ChatLine[]> {
+function askLatest(name: string): Promise<ChatLine[]> {
   return chatGet(latestPath(name));
 }
 
 function askHistory(name: string): Promise<ChatLine[]> {
-  return takeBootChat(name) ?? takeEarly(name) ?? askLatest(name);
+  return askLatest(name);
 }
 const EVERY_CHANNEL = '*';
 const NICK_RE = /^[a-zA-Z0-9_-]{1,24}$/;
@@ -264,48 +239,6 @@ export function warmServerChat(server: string) {
   pressChat(chatTopicOf(`${server}/${EVERY_CHANNEL}`));
 }
 
-const WARM_CHAT_MS = 5000;
-let warm: { name: string; ws: WebSocket; me: string | null | undefined; timer: ReturnType<typeof setTimeout> } | null = null;
-
-function dropWarm() {
-  if (!warm) return;
-  clearTimeout(warm.timer);
-  warm.ws.close();
-  warm = null;
-}
-
-export function warmChat(name: string) {
-  if (rtOn) {
-    pressChat(chatTopicOf(name));
-    return;
-  }
-  if (rooms.get(name)?.connected()) return;
-  if (warm?.name === name && warm.ws.readyState <= WebSocket.OPEN) {
-    clearTimeout(warm.timer);
-    warm.timer = setTimeout(dropWarm, WARM_CHAT_MS);
-    return;
-  }
-  dropWarm();
-  warm = {
-    name,
-    ws: trackSocket('chat', new WebSocket(relayUrl(`/chat/${chatPath(name)}`)), `/chat/${chatPath(name)}`),
-    me: store.get(meAtom),
-    timer: setTimeout(dropWarm, WARM_CHAT_MS)
-  };
-}
-
-function takeWarmChat(name: string): WebSocket | null {
-  const held = warm;
-  if (!held || held.name !== name) return null;
-  clearTimeout(held.timer);
-  warm = null;
-  const me = store.get(meAtom);
-  if (held.ws.readyState > WebSocket.OPEN || (held.me !== undefined && me !== undefined && held.me !== me)) {
-    held.ws.close();
-    return null;
-  }
-  return held.ws;
-}
 let shownServer: string | null = null;
 
 export function chatRoomKey(name: string, server: boolean): string {
@@ -346,7 +279,6 @@ export class ChatRoom {
   readonly readyIdsAtom = this.attach.readyIdsAtom;
   readonly sendingAtom: PrimitiveAtom<boolean> = atom(false);
   readonly noticeAtom: PrimitiveAtom<ComposerFlash | null> = atom<ComposerFlash | null>(null);
-  readonly asStreamerAtom: PrimitiveAtom<boolean> = atom(false);
   readonly waitAtom: PrimitiveAtom<number> = atom(0);
   readonly shakeAtom: PrimitiveAtom<number> = atom(0);
   readonly resultsAtom: PrimitiveAtom<ChatLine[] | null> = atom<ChatLine[] | null>(null);
@@ -410,7 +342,6 @@ export class ChatRoom {
     this.server = server;
     this.bucket = { tokens: TIERS.anon.burst, at: Date.now() };
     const lines = this.linesAtom;
-    const asStreamer = this.asStreamerAtom;
     const pending = this.pendingAtom;
     const shownChannel = this.channelAtom;
     this.visibleLinesAtom = atom((get) => {
@@ -421,7 +352,7 @@ export class ChatRoom {
       return mine.length > 0 ? [...shown, ...mine] : shown;
     });
     this.hiddenBotLinesAtom = atom((get) => (get(hideBotsAtom) ? get(lines).filter(isBotLine).length : 0));
-    this.tierAtom = atom((get) => (get(meAtom) || get(asStreamer) ? TIERS.login : TIERS.anon));
+    this.tierAtom = atom((get) => (get(meAtom) ? TIERS.login : TIERS.anon));
     const draft = this.draftAtom;
     const attached = this.attach.anyAtom;
     const sending = this.sendingAtom;
@@ -569,7 +500,6 @@ export class ChatRoom {
     store.set(this.linesAtom, []);
     store.set(this.loadedAtom, false);
     store.set(this.countAtom, 0);
-    store.set(this.asStreamerAtom, false);
     store.set(this.draftAtom, '');
     this.attach.clear();
     store.set(this.sendingAtom, false);
@@ -728,25 +658,25 @@ export class ChatRoom {
   }
 
   hideEmbed(line: ChatLine) {
-    const channel = this.server ? (line.channel ?? this.channel) : null;
+    if (!this.server) return;
+    const channel = line.channel ?? this.channel;
     const was = line.embed ?? null;
     this.setEmbed(line.id, null, channel);
-    const asked = this.server && channel ? api.hideGroupEmbed(this.server, channel, line.id) : api.hideStreamEmbed(this.key, line.id);
-    asked.catch((err: unknown) => {
+    api.hideGroupEmbed(this.server, channel, line.id).catch((err: unknown) => {
       this.setEmbed(line.id, was, channel);
       this.showNotice(messageOf(err));
     });
   }
 
   deleteOwn(line: ChatLine) {
-    const channel = this.server ? (line.channel ?? this.channel) : null;
+    if (!this.server) return;
+    const channel = line.channel ?? this.channel;
     const lines = store.get(this.linesAtom);
     const at = lines.findIndex((l) => l.id === line.id);
     const results = store.get(this.resultsAtom);
     const hit = results?.findIndex((l) => l.id === line.id) ?? -1;
     this.removeLine(line.id, channel);
-    const asked = this.server && channel ? api.deleteGroupMessage(this.server, channel, line.id) : api.deleteChatLine(this.key, line.id);
-    asked.catch((err: unknown) => {
+    api.deleteGroupMessage(this.server, channel, line.id).catch((err: unknown) => {
       const now = store.get(this.linesAtom);
       if (at >= 0 && !now.some((l) => l.id === line.id)) store.set(this.linesAtom, [...now.slice(0, at), line, ...now.slice(at)]);
       const found = store.get(this.resultsAtom);
@@ -879,12 +809,10 @@ export class ChatRoom {
         ws.send(JSON.stringify(say));
       } else this.queued.push({ key, say });
     }
-    const asStreamer = store.get(this.asStreamerAtom);
     const line: ChatLine = {
       id: key,
-      from: asStreamer ? this.key : store.get(chatSpeakerAtom),
+      from: store.get(chatSpeakerAtom),
       text: words,
-      streamer: asStreamer,
       verified: Boolean(store.get(meAtom)),
       groups: [],
       avatar: null,
@@ -1012,8 +940,7 @@ export class ChatRoom {
 
     this.loadHistory();
     if (this.hold === null) store.set(this.phaseAtom, 'connecting');
-    const ws =
-      (this.server ? null : takeWarmChat(this.key)) ?? trackSocket('chat', new WebSocket(relayUrl(`/chat/${chatPath(this.key)}`)), `/chat/${chatPath(this.key)}`);
+    const ws = trackSocket('chat', new WebSocket(wsUrl(`/chat/${chatPath(this.key)}`)), `/chat/${chatPath(this.key)}`);
     this.ws = ws;
     this.me = known;
     this.nick = me ? '' : nick;
@@ -1043,7 +970,6 @@ export class ChatRoom {
         ws.send(JSON.stringify(say));
       }
       store.set(this.phaseAtom, 'open');
-      store.set(this.asStreamerAtom, owner !== null || this.me === this.key);
       if (this.server) this.sendSince();
       if (this.server && this.wasOpen) void this.refreshReactions();
       if (!this.server && this.wasOpen) void this.refreshLatest();
@@ -1223,7 +1149,6 @@ export class ChatRoom {
     rtPerfMark(rt.topic, 'subbed');
     if (store.get(this.phaseAtom) !== 'open') {
       store.set(this.phaseAtom, 'open');
-      store.set(this.asStreamerAtom, this.me === this.key);
       if (this.wasOpen) {
         if (this.server) void this.refreshReactions();
         else void this.refreshLatest();
@@ -1497,7 +1422,7 @@ export class ChatRoom {
   }
 
   reface(name: string, avatar: number | null) {
-    const wear = (lines: ChatLine[]) => lines.map((line) => (line.from === name && (line.verified || line.streamer) ? { ...line, avatar } : line));
+    const wear = (lines: ChatLine[]) => lines.map((line) => (line.from === name && line.verified ? { ...line, avatar } : line));
     store.set(this.linesAtom, wear(store.get(this.linesAtom)));
     const results = store.get(this.resultsAtom);
     if (results) store.set(this.resultsAtom, wear(results));
@@ -1768,7 +1693,6 @@ function quoteOf(line: ChatLine): ChatReply {
     id: line.id,
     from: line.from,
     text: [...line.text].slice(0, 120).join(''),
-    streamer: line.streamer,
     verified: line.verified,
     avatar: line.avatar,
     images: line.images.length,

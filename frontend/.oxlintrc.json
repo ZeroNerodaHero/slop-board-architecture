@@ -1,13 +1,24 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["unicorn", "typescript", "oxc", "react", "import"],
+  "plugins": [
+    "unicorn",
+    "typescript",
+    "oxc",
+    "react",
+    "import"
+  ],
   "categories": {
     "correctness": "error",
     "suspicious": "warn"
   },
   "rules": {
     "react/exhaustive-deps": "off",
-    "react/react-in-jsx-scope": "off"
+    "react/react-in-jsx-scope": "off",
+    "import/default": "off"
   },
-  "ignorePatterns": ["dist", "node_modules", "inochi"]
+  "ignorePatterns": [
+    "dist",
+    "node_modules",
+    "inochi"
+  ]
 }

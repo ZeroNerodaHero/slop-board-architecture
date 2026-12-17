@@ -1,10 +1,8 @@
 import { RiArrowRightLine, RiCloseLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
-import { lazy, type ReactNode, type RefObject, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { lazy, type RefObject, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 
-import { api } from '@/infra/api';
-import { homeStreamsAtom } from '@/infra/atoms/home-atoms';
 import { openDm } from '@/infra/atoms/dm-atoms';
 import { followingAtom, loadPeek, peeksAtom } from '@/infra/atoms/follow-atoms';
 import { presencesAtom } from '@/infra/atoms/presence-atoms';
@@ -12,33 +10,25 @@ import { myNameAtom } from '@/infra/atoms/profile-atoms';
 import { closeProfilePopup, profilePopupAtom, type ProfilePopupTarget } from '@/infra/atoms/profile-popup-atoms';
 import { onEvents, wantsPresence } from '@/infra/events';
 import { useIsMobile } from '@/infra/mobile';
-import { previewStreamsAtom, setPopupPreview } from '@/infra/preview';
 import { cleanSocials } from '@/infra/socials';
 import { store } from '@/infra/store';
-import { profilePath } from '@/shared-components/ProfileLink';
 import { useTopic } from '@/infra/use-topic';
 import { Badge } from '@/shared-components/Badge';
-import { BlurredPicture } from '@/shared-components/BlurredPicture';
 import { buttonClassName } from '@/shared-components/Button';
-import { Calendar } from '@/shared-components/Calendar';
 import { Face } from '@/shared-components/Face';
 import { FollowButton } from '@/shared-components/FollowButton';
 import { SHEET_CLOSE, SHEET_DIALOG, SHEET_TALL, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet';
-import { OfflinePicture } from '@/shared-components/OfflinePicture';
 import { Who, Word } from '@/shared-components/PersonRow';
-import { LastLivePill, OfflinePill } from '@/shared-components/PlayerPills';
 import { Bone, Skeleton } from '@/shared-components/Skeleton';
 import { Socials } from '@/shared-components/Socials';
-import { StreamStill } from '@/shared-components/StreamStill';
-import { ViewerCount } from '@/shared-components/ViewerCount';
 import { useHeardUid, VoiceLevel } from '@/shared-components/VoiceLevel';
 import { cn } from '@/utils/cn';
 import { monthOf } from '@/utils/since';
 import { roveTabs, TAB, TAB_OFF, TAB_ON } from '@/utils/tabs';
 import { useTabTitle } from '@/infra/use-tab-title';
 
-type PopupTab = 'about' | 'calendar' | 'socials';
-const POPUP_TABS: readonly PopupTab[] = ['about', 'calendar', 'socials'];
+type PopupTab = 'about' | 'socials';
+const POPUP_TABS: readonly PopupTab[] = ['about', 'socials'];
 const WORDS = 'text-sm font-semibold text-primaryBlue underline-offset-2 hover:underline';
 const SMALL = 'px-3 py-1.5 text-sm max-md:min-h-11';
 
@@ -47,54 +37,6 @@ const About = lazy(() => import('@/shared-components/About').then((m) => ({ defa
 export function ProfilePopup() {
   const target = useAtomValue(profilePopupAtom);
   return target ? <ProfileDialog key={target.name} target={target} /> : null;
-}
-
-function LiveStream({ name, onGo, backdrop }: { name: string; onGo: () => void; backdrop: ReactNode }) {
-  const stream = useAtomValue(previewStreamsAtom)[name] ?? null;
-  const ref = useRef<HTMLVideoElement | null>(null);
-  const [playingStream, setPlayingStream] = useState<MediaStream | null>(null);
-  const playing = stream !== null && playingStream === stream;
-
-  useEffect(() => {
-    setPopupPreview(name);
-    return () => setPopupPreview(null);
-  }, [name]);
-
-  useEffect(() => {
-    const el = ref.current;
-    if (!el || el.srcObject === stream) return;
-    el.srcObject = stream;
-    if (stream) void el.play().catch(() => undefined);
-  }, [stream]);
-
-  return (
-    <Link
-      id="profile-popup-stream"
-      to={`/watch/${encodeURIComponent(name)}`}
-      state={{ live: true }}
-      onClick={onGo}
-      draggable={false}
-      aria-label={`watch ${name}`}
-      className="relative block overflow-hidden rounded-card border border-primaryStroke outline-none transition-[border-color] duration-150 hover:border-primaryBlue focus-visible:border-primaryBlue"
-    >
-      {backdrop}
-      <StreamStill name={name} className={cn('w-full border-0', backdrop !== null && 'bg-transparent')} />
-      <video
-        ref={ref}
-        data-preview={name}
-        autoPlay
-        playsInline
-        muted
-        aria-hidden
-        onPlaying={() => setPlayingStream(stream)}
-        className={cn('absolute inset-0 h-full w-full object-cover', !playing && 'opacity-0')}
-      />
-      <span className="absolute left-3 top-3 flex items-center gap-1.5 rounded-control border border-white/10 bg-black/70 px-2 py-0.5 text-sm font-semibold uppercase tracking-wide text-white backdrop-blur-sm">
-        <span aria-hidden className="h-2 w-2 animate-pulse bg-increase motion-reduce:animate-none bubble:rounded-avatar" />
-        live
-      </span>
-    </Link>
-  );
 }
 
 export function useProfileCard(name: string) {
@@ -210,28 +152,14 @@ export function ProfileCard({
   const [tab, setTab] = useState<PopupTab>('about');
   const friend = useAtomValue(followingAtom)?.find((f) => f.name === name && f.mutual);
   const mine = useAtomValue(myNameAtom) === name;
-  const viewers = useAtomValue(homeStreamsAtom)?.find((s) => s.name === name)?.viewers ?? null;
-  const [now] = useState(() => Date.now());
   const mobile = useIsMobile();
   const heardUid = useHeardUid(name);
 
-  const live = presence === 'streaming';
   const verified = card?.verified ?? target.verified;
   const oauthVerified = card?.oauth_verified ?? target.oauth_verified;
   const avatar = card ? card.avatar : target.avatar;
-  const offline = card?.offline ?? null;
-  const thumb = card?.thumbs?.[0] !== undefined ? api.streamThumbUrl(name, card.thumbs[0]) : null;
-  const backdrop = thumb !== null || avatar !== null ? <BlurredPicture name={name} version={avatar} src={thumb} /> : null;
-  const picture = live || offline !== null || backdrop !== null;
   const socials = useMemo(() => cleanSocials(card?.socials), [card?.socials]);
-  const page = profilePath(name);
-  const lastLive = card?.last_live ?? null;
-  const pills = (
-    <>
-      <OfflinePill id="profile-popup-offline-pill" />
-      {lastLive && <LastLivePill id="profile-popup-last-live" at={lastLive} now={now} className="right-2" />}
-    </>
-  );
+  const page = `/profile/${encodeURIComponent(name)}`;
 
   return (
     <>
@@ -249,7 +177,6 @@ export function ProfileCard({
                 {card.followers} {card.followers === 1 ? 'follower' : 'followers'}
               </span>
             )}
-            {live && <ViewerCount id="profile-popup-viewers" count={viewers} className="shrink-0 whitespace-nowrap text-textSecondary" />}
           </div>
           {card?.bio && (
             <p id="profile-popup-bio" title={card.bio} className="mt-1 line-clamp-3 text-textSecondary [overflow-wrap:anywhere]">
@@ -292,7 +219,6 @@ export function ProfileCard({
           <Link
             id="profile-popup-page"
             to={page}
-            state={live ? { live: true } : undefined}
             onClick={close}
             draggable={false}
             className={buttonClassName('secondary', cn('ml-auto gap-1.5 max-md:ml-0 max-md:px-2 max-md:leading-tight', SMALL))}
@@ -324,27 +250,7 @@ export function ProfileCard({
           </Skeleton>
         ) : (
           <>
-            {live ? (
-              <LiveStream name={name} onGo={close} backdrop={backdrop} />
-            ) : offline !== null ? (
-              <OfflinePicture id="profile-popup-offline" src={api.offlineUrl(name, offline)} className="w-full">
-                {pills}
-              </OfflinePicture>
-            ) : (
-              backdrop !== null && (
-                <span id="profile-popup-backdrop" className="relative block aspect-video w-full overflow-hidden rounded-card border border-primaryStroke bg-black">
-                  {backdrop}
-                  {pills}
-                </span>
-              )
-            )}
-            {!live && card.offline_note && (
-              <p id="profile-popup-offline-note" className={cn('[overflow-wrap:anywhere]', picture && 'mt-3')}>
-                {card.offline_note}
-              </p>
-            )}
-
-            <div id="profile-popup-tabs" className={cn((picture || card.offline_note) && 'mt-5')}>
+            <div id="profile-popup-tabs">
               <div role="tablist" aria-label="about them" onKeyDown={roveTabs} className="flex gap-1 border-b border-primaryStroke bubble:border-transparent">
                 {POPUP_TABS.map((t) => {
                   const on = t === tab;
@@ -370,8 +276,6 @@ export function ProfileCard({
                   <Suspense fallback={null}>
                     <About key={name} name={name} id="profile-popup-about" />
                   </Suspense>
-                ) : tab === 'calendar' ? (
-                  <Calendar name={name} scope="popup" live={live} id="profile-popup-calendar" />
                 ) : (
                   <div className="flex flex-col gap-3">
                     {card.joined_at && (
