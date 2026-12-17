@@ -3222,6 +3222,30 @@ mod tests {
 
     #[tokio::test]
     #[ignore]
+    async fn db_post_numbers_follow_insert_order_across_connections() {
+        let db = crate::auth::tests::test_db().await;
+        let slug = format!("seq{}", std::process::id());
+        let board: Uuid = sqlx::query_scalar("INSERT INTO boards (slug, name, hue, slot_cap, bump_limit, post_max, position) VALUES ($1, $1, 1, 10, 10, 100, 81) RETURNING id").bind(&slug).fetch_one(&db).await.unwrap();
+        let tid: Uuid = sqlx::query_scalar("INSERT INTO board_threads (board_id, slug, subject, poster_hash, bump_limit, auto_archive) VALUES ($1, $2, 'seq', '\x01', 10, true) RETURNING id").bind(board).bind(&slug).fetch_one(&db).await.unwrap();
+        sqlx::query("INSERT INTO board_anons (thread_id, poster_hash, anon) VALUES ($1, '\x01', 'a1')").bind(tid).execute(&db).await.unwrap();
+        let mut a = db.acquire().await.unwrap();
+        let mut b = db.acquire().await.unwrap();
+        let mut ids = Vec::new();
+        for i in 0..4 {
+            let conn = if i % 2 == 0 { &mut *a } else { &mut *b };
+            let id: i64 = sqlx::query_scalar("INSERT INTO board_posts (thread_id, poster_hash, anon, body) VALUES ($1, '\x01', 'a1', 'n') RETURNING public_id").bind(tid).fetch_one(conn).await.unwrap();
+            ids.push(id);
+        }
+        drop((a, b));
+        sqlx::query("DELETE FROM board_posts WHERE thread_id = $1").bind(tid).execute(&db).await.unwrap();
+        sqlx::query("DELETE FROM board_anons WHERE thread_id = $1").bind(tid).execute(&db).await.unwrap();
+        sqlx::query("DELETE FROM board_threads WHERE id = $1").bind(tid).execute(&db).await.unwrap();
+        sqlx::query("DELETE FROM boards WHERE id = $1").bind(board).execute(&db).await.unwrap();
+        assert!(ids.windows(2).all(|w| w[1] == w[0] + 1), "post numbers {ids:?}");
+    }
+
+    #[tokio::test]
+    #[ignore]
     async fn db_admin_thread_restore_enforces_slot_cap() {
         let s = admin_state().await;
         let db = s.db.clone();

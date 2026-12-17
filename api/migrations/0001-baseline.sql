@@ -243,7 +243,7 @@ ALTER TABLE public.board_posts ALTER COLUMN public_id ADD GENERATED ALWAYS AS ID
     INCREMENT BY 1
     NO MINVALUE
     NO MAXVALUE
-    CACHE 32
+    CACHE 1
 );
 
 CREATE TABLE public.board_threads (
