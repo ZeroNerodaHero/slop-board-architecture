@@ -80,7 +80,7 @@ there is no email password reset: `./scripts/deploy.sh passwd <name>` prints a n
 ## layout
 
 - `api/` — http api, boards, chat, events, and monitor (one binary)
-- `voice/` — webrtc for group voice and dm calls
+- `voice/` — the voice sfu for group voice and dm calls
 - `frontend/` — the pages
 - `scripts/` — deploy, ship, test, seed, pair
 - `monitor/` — the monitor's own compose project, which watches every box; app deploys never restart it

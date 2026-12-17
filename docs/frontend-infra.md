@@ -208,7 +208,7 @@ localstorage, so a close or a reload comes back to it.
 
 ## `atoms/voice-video.ts`
 
-Cameras and screens in a voice call (docs/voice.md, video/src/voice.rs). The call itself is
+Cameras and screens in a voice call (docs/voice.md, voice/src/voice.rs). The call itself is
 voice-atoms.ts's: it hands this module its peer and a way to send once the join is answered
 (`startVideo`), every seats frame (`videoSeats`), an answer that is not the join's
 (`takeVideoAnswer`), and the end (`stopVideo`). `stopVideo(true)`, before a rejoin, keeps a
@@ -711,7 +711,7 @@ bundles everything onto m-line 0's transport, so the candidates of the others ar
 They are most of the offer, and a phone has many networks (wifi, cellular, VPNs, each IPv4 and
 IPv6, each udp and tcp): an iPhone's audio-only offer measured 72 KB, a call's video lines (up
 to 32 more) can triple that, and the voice server refuses anything over 128 KB with `bad offer`
-(MAX_SDP_BYTES in video/src/voice.rs). So: m-line 0 keeps its udp candidates, tcp ones go (the
+(MAX_SDP_BYTES in voice/src/voice.rs). So: m-line 0 keeps its udp candidates, tcp ones go (the
 voice server only listens on udp), and the others keep none.
 
 Only the string sent changes: the browser's own local description is left as it was.
@@ -757,7 +757,7 @@ panel and for watchperf's measure script; nothing is printed.
 Being in a voice channel (docs/voice.md). One call at a time, for the whole tab: a join asks
 the api for a grant (`POST /api/groups/:group/voice/:channel/join`), opens `/voice`, and its
 first frame is `{role: 'voice', grant, sdp}` with an offer of 1 sendrecv mic and 15 recvonly
-audio m-lines (video/src/voice.rs). The voice server answers `{sdp}` or `{error}`, then
+audio m-lines (voice/src/voice.rs). The voice server answers `{sdp}` or `{error}`, then
 `{event: 'seats', seats: [{seat, user, line}]}` on every join and leave: `line` is the m-line
 that person is heard on. Who is in which channel is the room's (`voice` in room-atoms.ts,
 kept by the `voice` and `voice_left` facts); this module is only this tab's own call, and who

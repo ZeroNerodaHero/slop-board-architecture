@@ -232,15 +232,14 @@ flowchart TB
 ```mermaid
 flowchart LR
   subgraph src["repo"]
-    cargo["Cargo.toml workspace<br/>api/ · video/ · one Cargo.lock"]
+    cargo["Cargo.toml workspace<br/>api/ · voice/ · one Cargo.lock"]
     fe["frontend/<br/>react + vite"]
     caddyfile["frontend/Caddyfile"]
   end
 
   subgraph images["images"]
     apiimg["stream-api<br/>api/Dockerfile"]
-    videoimg["video/Dockerfile<br/>+ static ffmpeg"]
-    dummyimg["video/Dockerfile.dummy<br/>same build stage + ffmpeg + a font + the gifs"]
+    voiceimg["voice/Dockerfile"]
     pagesimg["frontend/Dockerfile<br/>node build → alpine holding dist/"]
     caddyimg["caddy:2-alpine"]
     pgimg["postgres:17-alpine"]
@@ -253,8 +252,7 @@ flowchart LR
     chat["chat · api chat"]
     events["events · api events"]
     home["home · api home"]
-    video["video"]
-    dummy["dummy · video dummy"]
+    voice["voice"]
     pages["pages · one-shot"]
     frontend["frontend"]
     database["database"]
@@ -271,8 +269,7 @@ flowchart LR
 
   cargo --> apiimg --> api
   apiimg --> chat
-  cargo --> videoimg --> video
-  cargo --> dummyimg --> dummy
+  cargo --> voiceimg --> voice
   fe --> pagesimg --> pages
   caddyimg --> frontend
   pgimg --> database
@@ -307,14 +304,13 @@ api/                     → containers api, chat, events, home
   src/debug.rs             POST/GET /api/errors, the debug database. see docs/debugging.md
   Dockerfile               rust:1-bookworm build → debian-slim, one binary
 
-video/                   → containers video, dummy
-  src/main.rs              ws :7880 · /ws /live /thumb /health. udp 7882 mux. Hub → rooms → tracks
-  src/media.rs             opus + vp8 only, nack, twcc for the publisher
-  src/thumbs.rs            one ffmpeg per publisher → /tmp/thumb-<name>.jpg
-  src/dummy.rs             `video dummy`: ffmpeg bouncing gifs published through /ws
-  gifs/                    the gifs it bounces. shrunk at image build time
-  Dockerfile               + static ffmpeg
-  Dockerfile.dummy         + static ffmpeg + a font + the gifs, entrypoint `video dummy`
+voice/                   → container voice
+  src/main.rs              the entry and the shared bits: udp socket, ports, forwarded ip, name rule
+  src/voice.rs             ws :7881 · /ws /health /internal/voice. udp 7883 mux. rooms → seats → tracks
+  src/media.rs             opus + vp8, nack, twcc
+  src/limits.rs            per-address request limits
+  src/timings.rs           timings on :9300
+  Dockerfile               rust:1-bookworm build → debian-slim, one binary
 
 frontend/                → containers pages (build), frontend (caddy)
   Caddyfile                /api /ws /chat /events /thumb, spa fallback, cache headers
