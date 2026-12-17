@@ -206,7 +206,7 @@ export function TerminalBulletin() {
       }
     : undefined
   return (
-    <section aria-labelledby="home-bulletin-title" className="flex min-h-0 min-w-0 flex-col md:h-full">
+    <section aria-labelledby="home-bulletin-title" className="flex min-w-0 flex-col md:min-h-0 md:flex-1">
       <h2 className="sticky top-[var(--banner-h,0px)] z-30 flex h-16 w-fit shrink-0 items-center max-md:static">
         <span id="home-bulletin-title" className={cn(SECTION_TITLE, OFFLINE_LINE, 'text-sm')}>
           bulletin

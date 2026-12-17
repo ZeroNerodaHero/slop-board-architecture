@@ -23,7 +23,13 @@ export function useBulletinWindow(ref: RefObject<HTMLDivElement | null>, phone: 
     if (!el) return
     const measure = () => {
       const width = Math.round(el.clientWidth)
-      const height = phone ? 0 : Math.max(0, Math.round(el.clientHeight))
+      let height = 0
+      if (!phone) {
+        const grid = el.firstElementChild instanceof HTMLElement ? el.firstElementChild : null
+        const chrome = grid ? getComputedStyle(grid) : null
+        const pad = chrome ? parseFloat(chrome.paddingTop) + parseFloat(chrome.paddingBottom) + parseFloat(chrome.borderTopWidth) + parseFloat(chrome.borderBottomWidth) : 0
+        height = Math.max(0, Math.round(el.clientHeight - pad))
+      }
       setBox((was) => (was.width === width && was.height === height ? was : { width, height }))
     }
     measure()

@@ -246,9 +246,8 @@ export function HomePage() {
   }, [phone]);
 
   return (
-    <PageFrame wide shell fit={feedB}>
-      <div className={cn('flex h-auto flex-col gap-6', feedB && 'md:h-full md:min-h-0')}>
-        <div id="home-top" className={cn('grid h-auto gap-6 max-md:grid-cols-1 md:min-h-0 md:grid-cols-[minmax(240px,1fr)_minmax(0,2fr)]', feedB ? 'md:h-full' : 'md:h-dvh')}>
+    <PageFrame wide shell fit>
+      <div id="home-top" className="grid h-auto gap-6 max-md:grid-cols-1 md:h-full md:min-h-0 md:grid-cols-[minmax(240px,1fr)_minmax(0,2fr)]">
           <div className="flex min-h-0 flex-col">
             <Part
               id="home-boards"
@@ -271,13 +270,11 @@ export function HomePage() {
               <Groups rows={phone ? 6 : groupRows} />
             </div>
           </div>
-          <div className="flex h-full min-h-0 flex-col">
+          <div className="flex min-h-0 flex-col gap-6 md:h-full">
             <Bulletin />
-            {feedB && <SiteNews />}
+            <SiteNews live={!feedB} />
           </div>
         </div>
-        {!feedB && <SiteNews live />}
-      </div>
     </PageFrame>
   );
 }
