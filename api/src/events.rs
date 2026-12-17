@@ -18,8 +18,7 @@ use sqlx::PgPool;
 use tokio::sync::{mpsc, watch, Mutex, Notify};
 use uuid::Uuid;
 
-use crate::auth::{is_claimed, whoami, NICK_HAS_ACCOUNT};
-use crate::chat::{clean_nick, valid_nick};
+use crate::auth::{whoami, Account};
 use crate::presence::{self, Presence, Status, EVENTS_KEEP, EVENTS_KEY, SEEN_TTL_SECS, SEEN_WINDOW_MS};
 use crate::socket::{first_text, frame_of, locked, ping, send, send_frame, Beat, Heartbeat, IpSlots, DRAIN_LIMIT, MAX_FRAME_BYTES, READ_BLOCK_MS, SEND_TIMEOUT};
 use crate::valid_name;
@@ -109,7 +108,6 @@ pub(crate) struct Gateway {
     redis: Redis,
     client: redis::Client,
     shutdown: watch::Receiver<bool>,
-    dummy_prefix: String,
     host: Arc<str>,
     next: Arc<AtomicU64>,
     registry: Registry,
@@ -182,7 +180,7 @@ impl Entry {
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 enum In {
-    Hello { nick: Option<String> },
+    Hello,
     Watch { name: String },
     Unwatch { name: String },
 }
@@ -277,7 +275,7 @@ enum Out {
     #[serde(rename = "notify_removed")]
     NotifyRemoved { name: String, id: i64 },
     #[serde(rename = "chat_read")]
-    ChatRead { name: String, room: String },
+    ChatRead { name: String, channel: String },
     Group {
         group: String,
         what: String,
@@ -313,8 +311,6 @@ enum Out {
         data: serde_json::Map<String, Value>,
     },
 }
-
-struct Refused(&'static str);
 
 impl Registry {
     fn lock(&self) -> std::sync::MutexGuard<'_, Sockets> {
@@ -370,7 +366,6 @@ pub(crate) async fn run(db: PgPool, redis_url: &str, port: u16) -> anyhow::Resul
     let client = redis::Client::open(redis_url)?;
     let redis = crate::connect_redis(redis_url).await;
     let (stop, shutdown) = watch::channel(false);
-    let dummy_prefix = std::env::var("DUMMY_PREFIX").unwrap_or_else(|_| "dummy-".into());
     let limits = crate::ratelimit::ByIp { redis: redis.clone(), rule: crate::ratelimit::events_rule };
     let admin_names: Vec<String> = std::env::var("ADMIN_NAMES")
         .unwrap_or_default()
@@ -380,7 +375,7 @@ pub(crate) async fn run(db: PgPool, redis_url: &str, port: u16) -> anyhow::Resul
         .collect();
     let admins: Vec<Uuid> = crate::debug::admins_with_accounts(&db, admin_names).await?.into_iter().map(|a| a.id).collect();
     let health_redis = redis.clone();
-    let gateway = Gateway::new(db, redis, client, shutdown, dummy_prefix, admins);
+    let gateway = Gateway::new(db, redis, client, shutdown, admins);
     let sockets = gateway.registry();
 
     let router = Router::new()
@@ -408,7 +403,7 @@ pub(crate) async fn run(db: PgPool, redis_url: &str, port: u16) -> anyhow::Resul
 }
 
 impl Gateway {
-    pub(crate) fn new(db: PgPool, redis: Redis, client: redis::Client, shutdown: watch::Receiver<bool>, dummy_prefix: String, admins: Vec<Uuid>) -> Self {
+    pub(crate) fn new(db: PgPool, redis: Redis, client: redis::Client, shutdown: watch::Receiver<bool>, admins: Vec<Uuid>) -> Self {
         let host = std::env::var("HOSTNAME").ok().filter(|h| !h.trim().is_empty()).unwrap_or_else(|| "events".into());
         let (leaves, left) = mpsc::unbounded_channel();
         let g = Gateway {
@@ -416,7 +411,6 @@ impl Gateway {
             redis,
             client,
             shutdown,
-            dummy_prefix,
             host: host.into(),
             next: Arc::new(AtomicU64::new(1)),
             registry: Registry::default(),
@@ -525,10 +519,6 @@ impl Gateway {
 
     pub(crate) async fn unsubscribe(&self, seat: &Seat, key: &str) {
         self.unwatch(seat.id, key).await;
-    }
-
-    pub(crate) async fn identity(&self, me: Result<Option<crate::auth::Account>, ()>, nick: Option<&str>) -> Result<(Option<String>, Option<Uuid>), &'static str> {
-        identify_as(self, me, nick).await.map_err(|Refused(why)| why)
     }
 
     pub(crate) fn registry(&self) -> Registry {
@@ -906,8 +896,8 @@ impl Gateway {
                 self.tell(&[&name], Out::NotifyRemoved { name: name.clone(), id }).await;
             }
             "chat_read" => {
-                let Some(room): Option<String> = entry.get("room") else { return };
-                self.tell(&[&name], Out::ChatRead { name: name.clone(), room }).await;
+                let Some(channel): Option<String> = entry.get("channel") else { return };
+                self.tell(&[&name], Out::ChatRead { name: name.clone(), channel }).await;
             }
             "group" => {
                 let Some(what): Option<String> = entry.get("what") else { return };
@@ -1010,53 +1000,22 @@ impl Gateway {
     }
 }
 
-fn guest_name(nick: Option<&str>, dummy_prefix: &str) -> Result<Option<String>, Refused> {
-    let Some(nick) = nick.map(clean_nick).filter(|n| !n.is_empty()) else { return Ok(None) };
-    if !valid_nick(&nick) {
-        return Err(Refused("bad nick. 1 to 24 letters, digits, _ -"));
-    }
-    let name = nick.to_lowercase();
-    if name.starts_with(dummy_prefix) {
-        return Err(Refused("that nick belongs to the fake streams. pick another"));
-    }
-    Ok(Some(name))
-}
-
-async fn identify(g: &Gateway, headers: &HeaderMap, nick: Option<&str>) -> Result<(Option<String>, Option<Uuid>), Refused> {
-    let me = whoami(&g.db, headers).await.map_err(|e| log::warn!("events: cannot read the login: {e}"));
-    identify_as(g, me, nick).await
-}
-
-async fn identify_as(g: &Gateway, me: Result<Option<crate::auth::Account>, ()>, nick: Option<&str>) -> Result<(Option<String>, Option<Uuid>), Refused> {
-    match me {
-        Ok(Some(me)) => return Ok((Some(me.name), Some(me.id))),
-        Ok(None) => {}
-        Err(()) => return Ok((None, None)),
-    }
-    let Some(name) = guest_name(nick, &g.dummy_prefix)? else { return Ok((None, None)) };
-    match is_claimed(&g.db, &name).await {
-        Ok(false) => Ok((Some(name), None)),
-        Ok(true) => Err(Refused(NICK_HAS_ACCOUNT)),
-        Err(e) => {
-            log::warn!("events: cannot check whether {name} is claimed: {e}");
-            Ok((None, None))
-        }
-    }
+async fn identify(g: &Gateway, headers: &HeaderMap) -> Option<Account> {
+    whoami(&g.db, headers).await.unwrap_or_else(|e| {
+        log::warn!("events: cannot read the login: {e}");
+        None
+    })
 }
 
 async fn handle(g: Gateway, headers: HeaderMap, mut socket: WebSocket) {
     let Some(first) = first_text(&mut socket).await else { return };
-    let Ok(In::Hello { nick }) = serde_json::from_str::<In>(&first) else {
+    let Ok(In::Hello) = serde_json::from_str::<In>(&first) else {
         let _ = send(&mut socket, &Out::Error { error: "say hello first" }).await;
         return;
     };
-    let (name, account) = match identify(&g, &headers, nick.as_deref()).await {
-        Ok(who) => who,
-        Err(Refused(why)) => {
-            let _ = send(&mut socket, &Out::Error { error: why }).await;
-            return;
-        }
-    };
+    let me = identify(&g, &headers).await;
+    let account = me.as_ref().map(|a| a.id);
+    let name = me.map(|a| a.name);
 
     let id = g.next.fetch_add(1, Ordering::Relaxed);
     let sid = format!("{}:{id}", g.host);
@@ -1327,24 +1286,6 @@ mod tests {
     fn futures_poll<F: std::future::Future>(f: std::pin::Pin<&mut F>) -> std::task::Poll<F::Output> {
         let waker = std::task::Waker::noop();
         f.poll(&mut std::task::Context::from_waker(waker))
-    }
-
-    fn named(nick: Option<&str>) -> Result<Option<String>, &'static str> {
-        guest_name(nick, "dummy-").map_err(|Refused(why)| why)
-    }
-
-    #[test]
-    fn a_guest_nick_is_cleaned_the_chats_way() {
-        let long = "A".repeat(30);
-        assert_eq!(named(Some(&long)), Ok(Some("a".repeat(24))));
-        assert_eq!(named(Some(&long)), Ok(Some(clean_nick(&long).to_lowercase())));
-        let full = "AbCdEfGhIjKlMnOpQrStUv_-";
-        assert_eq!(full.chars().count(), 24);
-        assert_eq!(named(Some(full)), Ok(Some(full.to_lowercase())));
-        assert_eq!(named(Some("bad nick!")), Err("bad nick. 1 to 24 letters, digits, _ -"));
-        assert_eq!(named(Some("   ")), Ok(None));
-        assert_eq!(named(None), Ok(None));
-        assert_eq!(named(Some("Dummy-x")), Err("that nick belongs to the fake streams. pick another"));
     }
 
     #[test]

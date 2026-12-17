@@ -1476,7 +1476,6 @@ async fn sealed_json(db: &PgPool, viewer: Option<Uuid>, rows: Vec<SealedRow>) ->
                 "from": from,
                 "from_id": from_id,
                 "verified": from_id.is_some(),
-                "streamer": false,
                 "oauth_verified": false,
                 "groups": from_id.and_then(|u| badges.get(&u).cloned()).unwrap_or_else(|| json!([])),
                 "avatar": avatar,
@@ -1586,7 +1585,7 @@ async fn post_sealed(s: AppState, group: String, channel: String, me: Option<Acc
     let id = insert_sealed(&s.db, &at, me.id, &body.sealed, &mid, &blobs).await?;
     let line = sealed_lines_by_id(&s.db, Some(me.id), &at.server, &[id]).await?.into_iter().next().ok_or_else(|| err(StatusCode::NOT_FOUND, "no such line"))?;
     let admins: Vec<Uuid> = s.admins.iter().map(|a| a.id).collect();
-    let told = crate::notify::mentioned_sealed(&s.db, &s.redis, crate::notify::Place::Channel(&at.server, &at.channel), me.id, &mentions, &admins).await;
+    let told = crate::notify::mentioned_sealed(&s.db, &s.redis, (&at.server, &at.channel), me.id, &mentions, &admins).await;
     crate::notify::channel_line_sealed(&s.db, &s.redis, &at.server, &at.channel, me.id, &admins, &told).await;
     tell_channel(&s, &at.server, &at.channel, "sealed", json!({ "channel": at.channel, "line": line })).await;
     log::info!("{}: sealed line in {}/{} ({} blobs)", me.name, at.server, at.channel, blobs.len());

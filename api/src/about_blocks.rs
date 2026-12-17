@@ -868,7 +868,7 @@ async fn draft_answer(s: &AppState, name: &str, l: &Loaded) -> ApiResult {
 }
 
 async fn get_draft(State(s): State<AppState>, Name(name): Name, me: Me) -> ApiResult {
-    crate::auth::may_act_as(&s.db, &name, me.name()).await?;
+    crate::auth::may_act_as(&name, me.name())?;
     let mut conn = s.db.acquire().await?;
     let l = load(&mut conn, &name).await?;
     drop(conn);
@@ -906,7 +906,7 @@ fn doc_of(page: Page) -> Doc {
 
 async fn put_draft(State(s): State<AppState>, Name(name): Name, me: Me, body: Result<Json<DraftBody>, JsonRejection>) -> ApiResult {
     let Json(body) = body.map_err(|_| bad("bad json body"))?;
-    crate::auth::may_act_as(&s.db, &name, me.name()).await?;
+    crate::auth::may_act_as(&name, me.name())?;
     if body.blocks.len() > BLOCKS_MAX {
         return Err(bad(format!("{BLOCKS_MAX} blocks at most")));
     }
@@ -928,7 +928,7 @@ async fn put_draft(State(s): State<AppState>, Name(name): Name, me: Me, body: Re
 }
 
 async fn publish(State(s): State<AppState>, Name(name): Name, me: Me) -> ApiResult {
-    crate::auth::may_act_as(&s.db, &name, me.name()).await?;
+    crate::auth::may_act_as(&name, me.name())?;
     let row = ensure_row(&s.db, &name).await?;
     let state = s.clone();
     let who = name.clone();

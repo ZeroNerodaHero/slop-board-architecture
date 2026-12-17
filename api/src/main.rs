@@ -290,7 +290,7 @@ pub(crate) async fn may_write(s: &AppState, name: &str, me: Option<&str>, passwo
         test_streamers::mark(&s.db, name).await?;
         return Ok(());
     }
-    auth::may_act_as(&s.db, name, me).await
+    auth::may_act_as(name, me)
 }
 
 pub(crate) fn live_key(name: &str) -> String {

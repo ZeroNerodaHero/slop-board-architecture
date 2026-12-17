@@ -288,21 +288,19 @@ pub(crate) async fn is_claimed(db: &PgPool, name: &str) -> Result<bool, sqlx::Er
     .await
 }
 
-pub(crate) async fn name_free(db: &PgPool, name: &str, dummy_prefix: &str) -> Result<bool, sqlx::Error> {
-    if !crate::valid_name(name) || name.starts_with(dummy_prefix) {
+pub(crate) async fn name_free(db: &PgPool, name: &str) -> Result<bool, sqlx::Error> {
+    if !crate::valid_name(name) {
         return Ok(false);
     }
     Ok(!is_claimed(db, name).await?)
 }
 
-pub(crate) const NAME_HAS_ACCOUNT: &str = "that name has an account. log in as it";
-pub(crate) const NICK_HAS_ACCOUNT: &str = "that name has an account. log in as it, or pick another";
-
-pub(crate) async fn may_act_as(db: &PgPool, name: &str, me: Option<&str>) -> Result<(), ApiError> {
-    if me == Some(name) || !is_claimed(db, name).await? {
-        return Ok(());
+pub(crate) fn may_act_as(name: &str, me: Option<&str>) -> Result<(), ApiError> {
+    match me {
+        Some(me) if me == name => Ok(()),
+        Some(_) => Err(ApiError::new(StatusCode::FORBIDDEN, "that is not your name")),
+        None => Err(not_logged_in()),
     }
-    Err(ApiError::new(StatusCode::FORBIDDEN, NAME_HAS_ACCOUNT))
 }
 
 pub(crate) struct Me(pub(crate) Option<Account>);
@@ -434,9 +432,6 @@ async fn signup(State(s): State<AppState>, headers: HeaderMap, body: Result<Json
     let name = body.name.trim().to_lowercase();
     if !valid_name(&name) {
         return Err(ApiError::bad_name());
-    }
-    if name.starts_with(&s.dummy_prefix) {
-        return Err(ApiError::new(StatusCode::FORBIDDEN, "reserved name"));
     }
     let password = clean_new_password(&body.password)?;
     crate::turnstile::verify(&s, body.turnstile_token.as_deref(), &client_ip(&headers)).await?;
@@ -652,9 +647,6 @@ async fn change_name(
     if !valid_name(&new) {
         return Err(ApiError::bad_name());
     }
-    if new.starts_with(&s.dummy_prefix) {
-        return Err(ApiError::new(StatusCode::FORBIDDEN, "reserved name"));
-    }
     if new == me.name {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "that is your name"));
     }
@@ -738,8 +730,6 @@ pub(crate) fn routes() -> Router<AppState> {
 pub(crate) async fn passwd(db: &PgPool, name: &str) -> anyhow::Result<()> {
     let name = name.trim().to_lowercase();
     anyhow::ensure!(valid_name(&name), "bad name. use a-z 0-9 _ - (1 to 32)");
-    let prefix = std::env::var("DUMMY_PREFIX").unwrap_or_else(|_| "dummy-".into());
-    anyhow::ensure!(!name.starts_with(&prefix), "reserved name: {prefix}* belongs to the fake streams");
     anyhow::ensure!(!is_held(db, &name, None).await?, "{name} is held for the account that renamed away from it. wait for the hold to end, or use their new name");
     let password = random_password();
     let hash = hash_password(&password).ok_or_else(|| anyhow::anyhow!("could not hash"))?;
@@ -770,9 +760,11 @@ pub(crate) mod tests {
     use super::*;
 
     #[test]
-    fn the_refusals_carry_the_word_the_pages_match_on() {
-        assert!(NAME_HAS_ACCOUNT.contains("account"));
-        assert!(NICK_HAS_ACCOUNT.contains("account"));
+    fn only_the_owner_acts_as_a_name() {
+        assert!(may_act_as("alice", Some("alice")).is_ok());
+        assert_eq!(may_act_as("alice", Some("bob")).expect_err("someone else").into_response().status(), StatusCode::FORBIDDEN);
+        assert_eq!(may_act_as("alice", None).expect_err("logged out").into_response().status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(may_act_as("nobody-has-this", None).expect_err("an unclaimed name").into_response().status(), StatusCode::UNAUTHORIZED);
     }
 
     fn refused(raw: &str) -> bool {
@@ -977,14 +969,9 @@ pub(crate) mod tests {
         assert!(is_claimed(&pool, &alice).await.unwrap(), "a held name is somebody's");
         assert!(is_claimed(&pool, &nova_name).await.unwrap(), "an account's name is somebody's");
         assert!(!is_claimed(&pool, &format!("nobody3-{run}")).await.unwrap(), "a name nobody used is free");
-        let guest = may_act_as(&pool, &alice, None).await.expect_err("a guest is refused");
-        assert_eq!(guest.into_response().status(), StatusCode::FORBIDDEN);
-        let holder = may_act_as(&pool, &alice, Some(&nova_name)).await.expect_err("the account that left it is refused");
-        assert_eq!(holder.into_response().status(), StatusCode::FORBIDDEN);
 
         sqlx::query("UPDATE held_names SET until = now() - interval '1 second' WHERE name = $1").bind(&alice).execute(&pool).await.unwrap();
         assert!(!is_claimed(&pool, &alice).await.unwrap(), "a lapsed hold holds nothing");
-        may_act_as(&pool, &alice, None).await.expect("free again");
     }
 
     #[tokio::test]
@@ -999,12 +986,11 @@ pub(crate) mod tests {
         let guest = format!("nf-guest-{run}");
         row(&pool, &guest, None).await;
 
-        assert!(!name_free(&pool, &owner, "dummy-").await.unwrap(), "an account's name");
-        assert!(!name_free(&pool, &held, "dummy-").await.unwrap(), "a held name");
-        assert!(!name_free(&pool, &format!("dummy-{run}"), "dummy-").await.unwrap(), "a dummy name");
-        assert!(!name_free(&pool, "Bad Name", "dummy-").await.unwrap(), "not a name");
-        assert!(name_free(&pool, &guest, "dummy-").await.unwrap(), "a guest name with no account");
-        assert!(name_free(&pool, &format!("nf-nobody-{run}"), "dummy-").await.unwrap(), "a name nobody used");
+        assert!(!name_free(&pool, &owner).await.unwrap(), "an account's name");
+        assert!(!name_free(&pool, &held).await.unwrap(), "a held name");
+        assert!(!name_free(&pool, "Bad Name").await.unwrap(), "not a name");
+        assert!(name_free(&pool, &guest).await.unwrap(), "a guest name with no account");
+        assert!(name_free(&pool, &format!("nf-nobody-{run}")).await.unwrap(), "a name nobody used");
     }
 
     #[test]

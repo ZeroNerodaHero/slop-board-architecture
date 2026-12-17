@@ -123,26 +123,6 @@ pub(crate) async fn publish<C: AsyncCommands>(r: &mut C, fields: &[(&str, String
     }
 }
 
-pub(crate) async fn publish_live<C: AsyncCommands>(r: &mut C, name: &str, since_ms: i64, session: i64, card: &serde_json::Value) {
-    publish(
-        r,
-        &[("type", "live".into()), ("name", name.into()), ("since", since_ms.to_string()), ("session", session.to_string()), ("card", card.to_string())],
-    )
-    .await;
-}
-
-pub(crate) async fn publish_viewers<C: AsyncCommands>(r: &mut C, name: &str, session: i64, viewers: usize) {
-    publish(r, &[("type", "viewers".into()), ("name", name.into()), ("session", session.to_string()), ("viewers", viewers.to_string())]).await;
-}
-
-pub(crate) async fn publish_ended<C: AsyncCommands>(r: &mut C, name: &str, session: Option<i64>, by: &str) {
-    let mut fields = vec![("type", "ended".to_owned()), ("name", name.to_owned()), ("by", by.to_owned())];
-    if let Some(session) = session {
-        fields.push(("session", session.to_string()));
-    }
-    publish(r, &fields).await;
-}
-
 pub(crate) async fn publish_status<C: AsyncCommands>(r: &mut C, name: &str, status: Status) {
     publish(r, &[("type", "status".into()), ("name", name.into()), ("status", status.as_str().into())]).await;
 }
@@ -370,8 +350,8 @@ pub(crate) async fn publish_notify_removed<C: AsyncCommands>(r: &mut C, owner: &
     publish(r, &[("type", "notify_removed".into()), ("name", owner.into()), ("id", id.to_string())]).await;
 }
 
-pub(crate) async fn publish_chat_read<C: AsyncCommands>(r: &mut C, reader: &str, room: &str) {
-    publish(r, &[("type", "chat_read".into()), ("name", reader.into()), ("room", room.into())]).await;
+pub(crate) async fn publish_chat_read<C: AsyncCommands>(r: &mut C, reader: &str, channel: &str) {
+    publish(r, &[("type", "chat_read".into()), ("name", reader.into()), ("channel", channel.into())]).await;
 }
 
 pub(crate) async fn publish_group_tell<C: AsyncCommands>(r: &mut C, group: &str, what: &str, data: &serde_json::Value, to: &[String]) {
@@ -400,7 +380,7 @@ async fn put_presence(
     let Some(status) = Status::parse(body.status.trim()) else {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad status. one of online, dnd, invisible"));
     };
-    crate::auth::may_act_as(&s.db, &name, me.name()).await?;
+    crate::auth::may_act_as(&name, me.name())?;
     sqlx::query(
         "INSERT INTO streamers (name, status) VALUES ($1, $2)
          ON CONFLICT (name) DO UPDATE SET status = EXCLUDED.status",

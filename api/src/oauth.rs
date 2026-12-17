@@ -45,7 +45,6 @@ pub(crate) struct Spec {
     scope: &'static str,
     authorize_extra: &'static [(&'static str, &'static str)],
     parse: fn(&Value) -> Option<Profile>,
-    callback_base: &'static str,
     client_id_header: bool,
 }
 
@@ -59,7 +58,6 @@ const GOOGLE: Spec = Spec {
     scope: "openid email profile",
     authorize_extra: &[("prompt", "select_account")],
     parse: parse_google,
-    callback_base: OAUTH_BASE,
     client_id_header: false,
 };
 
@@ -73,7 +71,6 @@ const DISCORD: Spec = Spec {
     scope: "identify email",
     authorize_extra: &[],
     parse: parse_discord,
-    callback_base: OAUTH_BASE,
     client_id_header: false,
 };
 
@@ -87,7 +84,6 @@ const TWITCH: Spec = Spec {
     scope: "user:read:email",
     authorize_extra: &[],
     parse: parse_twitch,
-    callback_base: SHARED_BASE,
     client_id_header: true,
 };
 
@@ -101,12 +97,10 @@ const KICK: Spec = Spec {
     scope: "user:read",
     authorize_extra: &[],
     parse: parse_kick,
-    callback_base: SHARED_BASE,
     client_id_header: false,
 };
 
 const OAUTH_BASE: &str = "/api/oauth";
-pub(crate) const SHARED_BASE: &str = "/api/auth";
 
 const PROVIDERS: &[Spec] = &[GOOGLE, DISCORD, TWITCH, KICK];
 
@@ -156,16 +150,8 @@ impl Provider {
         self.0.label
     }
 
-    fn streams(self) -> bool {
-        self.0.callback_base == SHARED_BASE
-    }
-
     fn taken(self) -> String {
-        if self.streams() {
-            format!("that {} is already linked to another account", self.slug())
-        } else {
-            format!("that {} account is linked to another account here", self.label())
-        }
+        format!("that {} account is linked to another account here", self.label())
     }
 }
 
@@ -231,7 +217,7 @@ impl Config {
     }
 
     fn redirect_uri(&self, p: Provider) -> Option<String> {
-        Some(format!("{}{}/{}/callback", self.public_url.as_ref()?, p.0.callback_base, p.slug()))
+        Some(format!("{}{OAUTH_BASE}/{}/callback", self.public_url.as_ref()?, p.slug()))
     }
 }
 
@@ -389,23 +375,11 @@ pub(crate) fn cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
 }
 
 fn short_cookie(name: &str, value: &str, secs: u64) -> String {
-    path_cookie(name, value, secs, OAUTH_BASE)
-}
-
-fn path_cookie(name: &str, value: &str, secs: u64, path: &str) -> String {
-    format!("{name}={value}; Path={path}; Max-Age={secs}; HttpOnly; Secure; SameSite=Lax")
+    format!("{name}={value}; Path={OAUTH_BASE}; Max-Age={secs}; HttpOnly; Secure; SameSite=Lax")
 }
 
 fn gone_cookie(name: &str) -> String {
-    path_cookie(name, "", 0, OAUTH_BASE)
-}
-
-fn gone_state() -> [String; 2] {
-    [path_cookie(STATE_COOKIE, "", 0, OAUTH_BASE), path_cookie(STATE_COOKIE, "", 0, SHARED_BASE)]
-}
-
-pub(crate) fn is_login_state(headers: &HeaderMap, state: Option<&str>) -> bool {
-    check_state(state, cookie_value(headers, STATE_COOKIE).as_deref()).is_ok()
+    short_cookie(name, "", 0)
 }
 
 fn redirect_with(to: &str, cookies: &[String]) -> Response {
@@ -427,7 +401,7 @@ fn page_url(key: &str, value: &str) -> String {
 }
 
 fn fail(words: &str) -> Response {
-    redirect_with(&page_url("error", words), &gone_state())
+    redirect_with(&page_url("error", words), &[gone_cookie(STATE_COOKIE)])
 }
 
 #[derive(Debug, PartialEq, Clone)]
@@ -784,7 +758,7 @@ async fn start(State(s): State<AppState>, Path(slug): Path<String>, Query(q): Qu
         .append_pair("code_challenge", &pkce_challenge(&verifier))
         .append_pair("code_challenge_method", "S256");
     to.query_pairs_mut().extend_pairs(p.0.authorize_extra.iter().copied());
-    Ok(redirect_with(to.as_str(), &[path_cookie(STATE_COOKIE, &state, STATE_SECS, p.0.callback_base)]))
+    Ok(redirect_with(to.as_str(), &[short_cookie(STATE_COOKIE, &state, STATE_SECS)]))
 }
 
 #[derive(Deserialize)]
@@ -796,8 +770,8 @@ pub(crate) struct CallbackQuery {
 
 async fn callback(State(s): State<AppState>, Path(slug): Path<String>, Query(q): Query<CallbackQuery>, headers: HeaderMap) -> Result<Response, ApiError> {
     match Provider::from_slug(&slug) {
-        Some(p) if !p.streams() => finish(&s, &slug, q, &headers).await,
-        _ => Ok(fail("that login is not set up here")),
+        Some(_) => finish(&s, &slug, q, &headers).await,
+        None => Ok(fail("that login is not set up here")),
     }
 }
 
@@ -837,7 +811,7 @@ pub(crate) async fn finish(s: &AppState, slug: &str, q: CallbackQuery, headers: 
         return Ok(match linked {
             Some(owner) if owner.id == want => {
                 refresh(&s.db, p, &profile).await;
-                redirect_with(&page_url("linked", p.slug()), &gone_state())
+                redirect_with(&page_url("linked", p.slug()), &[gone_cookie(STATE_COOKIE)])
             }
             Some(_) => fail(&p.taken()),
             None => {
@@ -845,7 +819,7 @@ pub(crate) async fn finish(s: &AppState, slug: &str, q: CallbackQuery, headers: 
                 match link(&mut conn, want, p, &profile.id, &Shown::of(&profile)).await? {
                     Linked::Yes => {
                         log::info!("{}: linked {}", me.map(|m| m.name).unwrap_or_default(), p.slug());
-                        redirect_with(&page_url("linked", p.slug()), &gone_state())
+                        redirect_with(&page_url("linked", p.slug()), &[gone_cookie(STATE_COOKIE)])
                     }
                     Linked::Taken => fail(&p.taken()),
                     Linked::HasOne => fail(&format!("this account has a {} login already. unlink it first", p.label())),
@@ -863,8 +837,7 @@ pub(crate) async fn finish(s: &AppState, slug: &str, q: CallbackQuery, headers: 
         let token = auth::open_login(&s.db, &account).await?;
         crate::ip_bans::seen(&s.db, &s.redis, account.id, &auth::client_ip(headers));
         log::info!("{}: logged in with {}", account.name, p.slug());
-        let [a, b] = gone_state();
-        return Ok(redirect_with(&page_url("done", p.slug()), &[a, b, auth::set_cookie(&token)]));
+        return Ok(redirect_with(&page_url("done", p.slug()), &[gone_cookie(STATE_COOKIE), auth::set_cookie(&token)]));
     }
 
     let token = random_hex();
@@ -886,15 +859,14 @@ pub(crate) async fn finish(s: &AppState, slug: &str, q: CallbackQuery, headers: 
     if let Some(desktop) = desktop {
         return hand_off(s, desktop, HandoffKind::Signup { token }, p).await;
     }
-    let [a, b] = gone_state();
-    Ok(redirect_with(&page_url("pick", p.slug()), &[a, b, short_cookie(SIGNUP_COOKIE, &token, SIGNUP_SECS)]))
+    Ok(redirect_with(&page_url("pick", p.slug()), &[gone_cookie(STATE_COOKIE), short_cookie(SIGNUP_COOKIE, &token, SIGNUP_SECS)]))
 }
 
 async fn hand_off(s: &AppState, state: String, kind: HandoffKind, p: Provider) -> Result<Response, ApiError> {
     let code = random_hex();
     let next = kind.next();
     put_handoff(&s.redis, &code, &Handoff { state: state.clone(), kind, provider: p.slug().to_owned() }, HANDOFF_SECS).await?;
-    Ok(redirect_with(&desktop_url(&code, &state, next, p.slug()), &gone_state()))
+    Ok(redirect_with(&desktop_url(&code, &state, next, p.slug()), &[gone_cookie(STATE_COOKIE)]))
 }
 
 #[derive(Deserialize)]
@@ -956,7 +928,7 @@ async fn signup_info(State(s): State<AppState>, headers: HeaderMap) -> ApiResult
 
 async fn name_check(State(s): State<AppState>, Path(raw): Path<String>) -> ApiResult {
     let name = raw.trim().to_lowercase();
-    Ok(Json(json!({ "free": auth::name_free(&s.db, &name, &s.dummy_prefix).await? })))
+    Ok(Json(json!({ "free": auth::name_free(&s.db, &name).await? })))
 }
 
 #[derive(Deserialize)]
@@ -975,9 +947,6 @@ async fn signup_finish(State(s): State<AppState>, headers: HeaderMap, body: Resu
     let name = body.name.trim().to_lowercase();
     if !valid_name(&name) {
         return Err(ApiError::bad_name());
-    }
-    if name.starts_with(&s.dummy_prefix) {
-        return Err(ApiError::new(StatusCode::FORBIDDEN, "reserved name"));
     }
     crate::turnstile::verify(&s, body.turnstile_token.as_deref(), &auth::client_ip(&headers)).await?;
     auth::limit_signup(&s, &headers).await?;
@@ -1332,7 +1301,7 @@ mod tests {
             assert_eq!(Provider::from_slug(p.slug()), Some(p));
         }
         assert_eq!(Provider::from_slug("github"), None);
-        assert_eq!(Provider::from_slug("twitch"), Some(Provider::TWITCH), "twitch is back, through the shared callback");
+        assert_eq!(Provider::from_slug("twitch"), Some(Provider::TWITCH), "twitch logs in through oauth");
     }
 
     #[test]
@@ -1425,7 +1394,7 @@ mod tests {
     }
 
     #[test]
-    fn twitch_and_kick_come_back_to_the_registered_callbacks() {
+    fn twitch_and_kick_come_back_through_oauth() {
         let c = vars(&[
             ("PUBLIC_URL", "https://nodentity.xyz"),
             ("TWITCH_CLIENT_ID", "t"),
@@ -1434,14 +1403,11 @@ mod tests {
             ("KICK_CLIENT_SECRET", "ks"),
         ]);
         assert_eq!(c.enabled(), vec![Provider::TWITCH, Provider::KICK]);
-        assert_eq!(c.redirect_uri(Provider::TWITCH).as_deref(), Some("https://nodentity.xyz/api/auth/twitch/callback"));
-        assert_eq!(c.redirect_uri(Provider::KICK).as_deref(), Some("https://nodentity.xyz/api/auth/kick/callback"));
+        assert_eq!(c.redirect_uri(Provider::TWITCH).as_deref(), Some("https://nodentity.xyz/api/oauth/twitch/callback"));
+        assert_eq!(c.redirect_uri(Provider::KICK).as_deref(), Some("https://nodentity.xyz/api/oauth/kick/callback"));
         assert_eq!(TWITCH.scope, "user:read:email");
         assert_eq!(KICK.scope, "user:read");
-        assert!(Provider::TWITCH.streams() && Provider::KICK.streams() && !Provider::GOOGLE.streams());
-        assert_eq!(Provider::TWITCH.taken(), "that twitch is already linked to another account");
-        assert!(path_cookie(STATE_COOKIE, "x", 600, SHARED_BASE).contains("Path=/api/auth;"));
-        assert!(gone_state().iter().any(|c| c.contains("Path=/api/auth;")) && gone_state().iter().any(|c| c.contains("Path=/api/oauth;")));
+        assert_eq!(Provider::TWITCH.taken(), "that Twitch account is linked to another account here");
     }
 
     #[test]

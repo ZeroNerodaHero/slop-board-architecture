@@ -241,7 +241,7 @@ async fn put_avatar(
     headers: HeaderMap,
     body: Result<Bytes, BytesRejection>,
 ) -> ApiResult {
-    auth::may_act_as(&s.db, &name, me.name()).await?;
+    auth::may_act_as(&name, me.name())?;
     let body = match body {
         Ok(body) if moderate::is_animated(&body) => pictures::store_animation(body, pictures::Fit::Square(AVATAR_SIDE), MAX_STORED_ANIMATED_AVATAR_BYTES).await?,
         body => {
@@ -267,7 +267,7 @@ async fn delete_avatar(
     Name(name): Name,
     me: Me,
 ) -> Result<StatusCode, ApiError> {
-    auth::may_act_as(&s.db, &name, me.name()).await?;
+    auth::may_act_as(&name, me.name())?;
     let version: Option<i64> = sqlx::query_scalar("SELECT (EXTRACT(EPOCH FROM COALESCE(avatar_at, custom_avatar_at)))::bigint FROM streamers WHERE name = $1")
         .bind(&name)
         .fetch_optional(&s.db)
@@ -367,7 +367,7 @@ fn no_store(body: AvatarInUse) -> Response {
 }
 
 async fn get_avatar_use(State(s): State<AppState>, Name(name): Name, me: Me) -> Result<Response, ApiError> {
-    auth::may_act_as(&s.db, &name, me.name()).await?;
+    auth::may_act_as(&name, me.name())?;
     Ok(no_store(avatar_in_use(&s.db, &name).await?))
 }
 
@@ -378,7 +378,7 @@ async fn put_avatar_use(
     body: Result<Json<AvatarUseBody>, JsonRejection>,
 ) -> Result<Response, ApiError> {
     let Json(body) = body?;
-    auth::may_act_as(&s.db, &name, me.name()).await?;
+    auth::may_act_as(&name, me.name())?;
     let now = use_avatar(&s.db, &name, body.pick).await?;
     log::info!("{name}: picture in use is {:?}", body.pick);
     Ok(no_store(now))
@@ -402,7 +402,7 @@ async fn put_about(
     body: Result<Json<AboutBody>, JsonRejection>,
 ) -> ApiResult {
     let Json(body) = body?;
-    auth::may_act_as(&s.db, &name, me.name()).await?;
+    auth::may_act_as(&name, me.name())?;
     let about: String = sqlx::query_scalar(
         "INSERT INTO streamers (name, about) VALUES ($1, $2)
          ON CONFLICT (name) DO UPDATE SET about = EXCLUDED.about, updated_at = now()
@@ -611,7 +611,7 @@ async fn put_socials(
     body: Result<Json<SocialsBody>, JsonRejection>,
 ) -> ApiResult {
     let Json(body) = body?;
-    auth::may_act_as(&s.db, &name, me.name()).await?;
+    auth::may_act_as(&name, me.name())?;
     let socials = clean_socials(body)?;
     sqlx::query(
         "INSERT INTO streamers (name, socials) VALUES ($1, $2)

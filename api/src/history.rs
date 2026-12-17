@@ -139,8 +139,8 @@ pub(crate) async fn store(
     let badges = serde_json::to_value(groups).unwrap_or_else(|_| json!([]));
     let reply = reply.and_then(|r| serde_json::to_value(r).ok());
     sqlx::query(
-        "INSERT INTO chat_lines (room, id, at, seq, speaker, user_id, \"text\", verified, badges, image, reply, video, mentions, audio)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+        "INSERT INTO chat_lines (room, id, at, seq, speaker, user_id, \"text\", streamer, verified, badges, image, reply, video, mentions, audio)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, false, $8, $9, $10, $11, $12, $13, $14)
          ON CONFLICT (room, id) DO NOTHING",
     )
     .bind(room)

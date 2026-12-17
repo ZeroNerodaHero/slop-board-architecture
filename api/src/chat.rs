@@ -20,7 +20,7 @@ use tokio::sync::{broadcast, mpsc, watch};
 
 use uuid::Uuid;
 
-use crate::auth::{client_ip, is_claimed, whoami, NICK_HAS_ACCOUNT};
+use crate::auth::{client_ip, whoami};
 use crate::chat_images::Sizes;
 use crate::groups::{badges_of, Badge};
 use crate::events::Frame;
@@ -32,9 +32,7 @@ use crate::socket::{first_text, frame_of, id_parts, locked, ping, send, send_fra
 const HISTORY_LINES: usize = 200;
 pub(crate) const KEEP_LINES: usize = 500;
 pub(crate) const MAX_TEXT_CHARS: usize = 1500;
-const MAX_NICK_CHARS: usize = 24;
 pub(crate) const ROOM_TTL_SECS: i64 = 7 * 24 * 3600;
-const ANON_TIER: Tier = Tier { burst: 2.0, window: Duration::from_secs(60) };
 const LOGIN_TIER: Tier = Tier { burst: 3.0, window: Duration::from_secs(10) };
 const REACT_TIER: Tier = Tier { burst: 10.0, window: Duration::from_secs(10) };
 const SWEEP_EVERY: Duration = Duration::from_secs(60);
@@ -62,7 +60,7 @@ pub(crate) struct ChatState {
 
 impl ChatState {
     pub(crate) fn is_admin(&self, who: Option<&Who>) -> bool {
-        who.and_then(|w| w.user_id).is_some_and(|id| self.is_admin_id(id))
+        who.is_some_and(|w| self.is_admin_id(w.user_id))
     }
 
     pub(crate) fn is_admin_id(&self, id: Uuid) -> bool {
@@ -566,7 +564,6 @@ enum In {
 
 #[derive(Deserialize, Default, Clone)]
 pub(crate) struct Hello {
-    pub(crate) nick: Option<String>,
     #[serde(default)]
     pub(crate) since: Option<String>,
 }
@@ -640,7 +637,7 @@ pub async fn run(db: PgPool, redis_url: &str, port: u16) -> anyhow::Result<()> {
         .collect();
     let admins: Vec<Uuid> = crate::debug::admins_with_accounts(&db, admin_names).await?.into_iter().map(|a| a.id).collect();
     let limits = crate::ratelimit::ByIp { redis: redis.clone(), rule: crate::ratelimit::chat_rule };
-    let gateway = crate::events::Gateway::new(db.clone(), redis.clone(), client.clone(), shutdown.clone(), std::env::var("DUMMY_PREFIX").unwrap_or_else(|_| "dummy-".into()), admins.clone());
+    let gateway = crate::events::Gateway::new(db.clone(), redis.clone(), client.clone(), shutdown.clone(), admins.clone());
     let sockets = gateway.registry();
     let limiter = Limiter::new().sharing(redis.clone());
     let reacts = Limiter::for_reactions().sharing(redis.clone());
@@ -773,54 +770,34 @@ pub(crate) async fn server_of(db: &PgPool, raw: &str) -> Result<String, crate::A
 
 pub(crate) struct Who {
     pub(crate) from: String,
-    pub(crate) verified: bool,
     groups: Vec<Badge>,
-    pub(crate) user_id: Option<Uuid>,
+    pub(crate) user_id: Uuid,
 }
 
 pub(crate) enum Unknown {
-    Refused(&'static str),
     Busy,
     Reader,
 }
 
-const BAD_NICK: &str = "bad nick. 1 to 24 letters, digits, _ -";
-pub(crate) const READING_ONLY: &str = "reading only. pick a name to talk";
+pub(crate) const LOG_IN: &str = "log in to talk";
 
-async fn identify(s: &ChatState, room: &str, headers: &HeaderMap, hello: &Hello) -> Result<Who, Unknown> {
-    identify_as(s, room, whoami(&s.db, headers).await, hello).await
+async fn identify(s: &ChatState, room: &str, headers: &HeaderMap) -> Result<Who, Unknown> {
+    identify_as(s, room, whoami(&s.db, headers).await).await
 }
 
-pub(crate) async fn identify_as(s: &ChatState, room: &str, me: Result<Option<crate::auth::Account>, sqlx::Error>, hello: &Hello) -> Result<Who, Unknown> {
+pub(crate) async fn identify_as(s: &ChatState, room: &str, me: Result<Option<crate::auth::Account>, sqlx::Error>) -> Result<Who, Unknown> {
     let me = match me {
-        Ok(me) => me,
+        Ok(Some(me)) => me,
+        Ok(None) => return Err(Unknown::Reader),
         Err(e) => {
             log::warn!("{room}: cannot read the login: {e}");
             return Err(Unknown::Busy);
         }
     };
-    if let Some(me) = me {
-        let groups = match badges_of(&s.db, me.id).await {
-            Ok(groups) => groups,
-            Err(e) => {
-                log::warn!("{room}: cannot read the groups of {}: {e}", me.name);
-                return Err(Unknown::Busy);
-            }
-        };
-        return Ok(Who { from: me.name, verified: true, groups, user_id: Some(me.id) });
-    }
-    let nick = hello.nick.as_deref().map(clean_nick).unwrap_or_default();
-    if nick.is_empty() {
-        return Err(Unknown::Reader);
-    }
-    if !valid_nick(&nick) {
-        return Err(Unknown::Refused(BAD_NICK));
-    }
-    match is_claimed(&s.db, &nick.to_lowercase()).await {
-        Ok(false) => Ok(Who { from: nick, verified: false, groups: Vec::new(), user_id: None }),
-        Ok(true) => Err(Unknown::Refused(NICK_HAS_ACCOUNT)),
+    match badges_of(&s.db, me.id).await {
+        Ok(groups) => Ok(Who { from: me.name, groups, user_id: me.id }),
         Err(e) => {
-            log::warn!("{room}: cannot check whether {nick} is claimed: {e}");
+            log::warn!("{room}: cannot read the groups of {}: {e}", me.name);
             Err(Unknown::Busy)
         }
     }
@@ -828,8 +805,7 @@ pub(crate) async fn identify_as(s: &ChatState, room: &str, me: Result<Option<cra
 
 async fn face_now(db: &PgPool, room: &str, w: &Who) -> Face {
     const BY_ID: &str = concat!("SELECT (EXTRACT(EPOCH FROM s.avatar_at))::bigint, ", crate::oauth::linked_sql!("s"), " FROM streamers s WHERE s.id = $1");
-    let Some(id) = w.user_id else { return Face::default() };
-    let query = sqlx::query_as(BY_ID).bind(id);
+    let query = sqlx::query_as(BY_ID).bind(w.user_id);
     let looked: Result<Result<Option<FaceRow>, sqlx::Error>, _> = tokio::time::timeout(Duration::from_secs(2), query.fetch_optional(db)).await;
     match looked {
         Ok(Ok(row)) => row.map(|(avatar, oauth_verified)| Face { avatar, oauth_verified }).unwrap_or_default(),
@@ -955,17 +931,13 @@ async fn handle(s: ChatState, name: String, server: String, ip: String, headers:
         let _ = send(&mut socket, &Out::Error { error: "say hello first" }).await;
         return;
     };
-    let (mut who, reader) = match identify(&s, &name, &headers, &hello).await {
+    let (mut who, reader) = match identify(&s, &name, &headers).await {
         Ok(who) => (Some(who), false),
-        Err(Unknown::Refused(why)) => {
-            let _ = send(&mut socket, &Out::Error { error: why }).await;
-            return;
-        }
         Err(Unknown::Busy) => (None, false),
         Err(Unknown::Reader) => (None, true),
     };
     let channel = name.strip_prefix(server.as_str()).and_then(|rest| rest.strip_prefix('/')).unwrap_or("");
-    let user = who.as_ref().and_then(|w| w.user_id);
+    let user = who.as_ref().map(|w| w.user_id);
     match crate::groups::may_see_text(&s.db, &server, channel, user, s.is_admin(who.as_ref())).await {
         Ok(true) => {}
         Ok(false) => {
@@ -1012,7 +984,6 @@ async fn handle(s: ChatState, name: String, server: String, ip: String, headers:
     };
     log::info!("{name}: {} joined", shown(&who));
 
-    let mut speaker = Speaker::of(who.as_ref(), &hello, &ip);
     let mut beat = Heartbeat::standard();
     let mut shutdown = s.shutdown.clone();
     let mut vpn = crate::vpn::Once::default();
@@ -1056,7 +1027,7 @@ async fn handle(s: ChatState, name: String, server: String, ip: String, headers:
                 };
                 let (text, image, images, video, audio, reply) = match serde_json::from_str::<In>(&text) {
                     Ok(In::Say { .. }) if reader => {
-                        let _ = send(&mut socket, &Out::Error { error: READING_ONLY }).await;
+                        let _ = send(&mut socket, &Out::Error { error: LOG_IN }).await;
                         continue;
                     }
                     Ok(In::Say { text, image, images, video, audio, reply, .. }) => (text, image, images, video, audio, reply),
@@ -1065,7 +1036,7 @@ async fn handle(s: ChatState, name: String, server: String, ip: String, headers:
                         continue;
                     }
                     Ok(In::React { id, emoji, on, .. }) => {
-                        let reacted = on_react(&s, &name, &name, &server, &mut who, &mut speaker, (&headers, &hello, &ip), (&id, &emoji, on)).await;
+                        let reacted = on_react(&s, &name, &name, &server, &mut who, &headers, (&id, &emoji, on)).await;
                         if let Err((error, wait)) = reacted {
                             let _ = send(&mut socket, &Out::ReactRefused { error, react: &id, wait }).await;
                         }
@@ -1081,33 +1052,28 @@ async fn handle(s: ChatState, name: String, server: String, ip: String, headers:
                         continue;
                     }
                 };
-                if let Err(wait) = s.limiter.take(&speaker, &name).await {
-                    let _ = send(&mut socket, &slow(wait)).await;
-                    continue;
-                }
                 if who.is_none() {
-                    match identify(&s, &name, &headers, &hello).await {
+                    match identify(&s, &name, &headers).await {
                         Ok(w) => {
                             who = Some(w);
-                            speaker = Speaker::of(who.as_ref(), &hello, &ip);
                             log::info!("{name}: the reader is {}", shown(&who));
-                        }
-                        Err(Unknown::Refused(why)) => {
-                            let _ = send(&mut socket, &Out::Error { error: why }).await;
-                            break;
                         }
                         Err(Unknown::Busy) => {
                             let _ = send(&mut socket, &Out::Error { error: "chat is busy, try again" }).await;
                             continue;
                         }
                         Err(Unknown::Reader) => {
-                            let _ = send(&mut socket, &Out::Error { error: READING_ONLY }).await;
+                            let _ = send(&mut socket, &Out::Error { error: LOG_IN }).await;
                             continue;
                         }
                     }
                 }
                 let Some(w) = who.as_ref() else { continue };
-                if vpn.check(&s, w.user_id, &ip, VPN_GROUP_ROUTE, Some(&server)).await.blocked() {
+                if let Err(wait) = s.limiter.take(w.user_id, &name).await {
+                    let _ = send(&mut socket, &slow(wait)).await;
+                    continue;
+                }
+                if vpn.check(&s, Some(w.user_id), &ip, VPN_GROUP_ROUTE, Some(&server)).await.blocked() {
                     let _ = send(&mut socket, &VPN_FRAME).await;
                     continue;
                 }
@@ -1115,9 +1081,7 @@ async fn handle(s: ChatState, name: String, server: String, ip: String, headers:
                     let _ = send(&mut socket, &why.frame()).await;
                     continue;
                 }
-                if let Some(id) = w.user_id {
-                    crate::ip_bans::seen(&s.db, &s.redis, id, &ip);
-                }
+                crate::ip_bans::seen(&s.db, &s.redis, w.user_id, &ip);
             }
         }
     }
@@ -1166,59 +1130,35 @@ impl Bucket {
     }
 }
 
-#[derive(Hash, PartialEq, Eq, Clone, Debug)]
-pub(crate) enum Speaker {
-    Account(Uuid),
-    Nick(String, String),
-}
-
-impl Speaker {
-    pub(crate) fn of(who: Option<&Who>, hello: &Hello, ip: &str) -> Speaker {
-        match who {
-            Some(Who { user_id: Some(id), .. }) => Speaker::Account(*id),
-            Some(w) => Speaker::Nick(ip.to_owned(), w.from.to_lowercase()),
-            None => Speaker::Nick(ip.to_owned(), hello.nick.as_deref().map(clean_nick).unwrap_or_default().to_lowercase()),
-        }
-    }
-
-    fn tier(&self) -> Tier {
-        match self {
-            Speaker::Account(_) => LOGIN_TIER,
-            Speaker::Nick(..) => ANON_TIER,
-        }
-    }
-}
-
 pub(crate) struct Limiter {
     inner: std::sync::Mutex<Buckets>,
-    tier: fn(&Speaker) -> Tier,
+    tier: Tier,
     kind: &'static str,
     shared: Option<Redis>,
 }
 
 struct Buckets {
-    by_speaker: HashMap<(Speaker, String), Bucket>,
+    by_speaker: HashMap<(Uuid, String), Bucket>,
     swept: Instant,
 }
 
 impl Limiter {
     fn new() -> Self {
-        Limiter { inner: std::sync::Mutex::new(Buckets { by_speaker: HashMap::new(), swept: Instant::now() }), tier: Speaker::tier, kind: "say", shared: None }
+        Limiter { inner: std::sync::Mutex::new(Buckets { by_speaker: HashMap::new(), swept: Instant::now() }), tier: LOGIN_TIER, kind: "say", shared: None }
     }
 
     fn for_reactions() -> Self {
-        Limiter { tier: |_| REACT_TIER, kind: "react", ..Limiter::new() }
+        Limiter { tier: REACT_TIER, kind: "react", ..Limiter::new() }
     }
 
     fn sharing(self, redis: Redis) -> Self {
         Limiter { shared: Some(redis), ..self }
     }
 
-    pub(crate) async fn take(&self, speaker: &Speaker, room: &str) -> Result<(), Duration> {
+    pub(crate) async fn take(&self, speaker: Uuid, room: &str) -> Result<(), Duration> {
         let Some(redis) = &self.shared else { return self.take_at(speaker, room, Instant::now()) };
-        let tier = (self.tier)(speaker);
         let key = bucket_key(self.kind, speaker, room);
-        let shared = match take_shared(redis, &key, tier).await {
+        let shared = match take_shared(redis, &key, self.tier).await {
             Ok(wait_ms) => Some(wait_ms),
             Err(e) => {
                 log::warn!("chat {} bucket: redis: {e}. this instance's own bucket decides", self.kind);
@@ -1228,15 +1168,15 @@ impl Limiter {
         decide(shared, || self.take_at(speaker, room, Instant::now()))
     }
 
-    fn take_at(&self, speaker: &Speaker, room: &str, now: Instant) -> Result<(), Duration> {
-        let tier = (self.tier)(speaker);
+    fn take_at(&self, speaker: Uuid, room: &str, now: Instant) -> Result<(), Duration> {
+        let tier = self.tier;
         let mut inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let Buckets { by_speaker, swept } = &mut *inner;
         if now.duration_since(*swept) >= SWEEP_EVERY {
             *swept = now;
-            by_speaker.retain(|(speaker, _), bucket| !bucket.is_full((self.tier)(speaker), now));
+            by_speaker.retain(|_, bucket| !bucket.is_full(tier, now));
         }
-        by_speaker.entry((speaker.clone(), room.to_owned())).or_insert_with(|| Bucket::new(tier, now)).take(tier, now)
+        by_speaker.entry((speaker, room.to_owned())).or_insert_with(|| Bucket::new(tier, now)).take(tier, now)
     }
 }
 
@@ -1262,12 +1202,8 @@ return wait
 
 const SHARED_LIMIT: Duration = Duration::from_secs(1);
 
-fn bucket_key(kind: &str, speaker: &Speaker, room: &str) -> String {
-    let who = match speaker {
-        Speaker::Account(id) => format!("a:{id}"),
-        Speaker::Nick(ip, nick) => format!("n:{ip}:{nick}"),
-    };
-    format!("chatbucket:{kind}:{room}|{who}")
+fn bucket_key(kind: &str, speaker: Uuid, room: &str) -> String {
+    format!("chatbucket:{kind}:{room}|{speaker}")
 }
 
 async fn take_shared(redis: &Redis, key: &str, tier: Tier) -> Result<u64, String> {
@@ -1532,13 +1468,13 @@ pub(crate) struct Said {
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn accept(s: &ChatState, room: &str, server: &str, w: &Who, text: &str, images: &[String], (video, audio): (Option<&str>, Option<&str>), reply: Option<&str>) -> Result<Said, Refused> {
-    let Some(id) = w.user_id else { return Err("join the server first".into()) };
+    let id = w.user_id;
     let channel = room.strip_prefix(server).and_then(|rest| rest.strip_prefix('/')).unwrap_or("");
     let (shielded, cooldowns, automod) = say_standing(&s.db, server, channel, id, s.is_admin(Some(w))).await?;
     if shielded {
         return Err(crate::shield_groups::SHIELDED.into());
     }
-    let uploader = w.user_id.filter(|_| w.verified);
+    let uploader = Some(id);
     pictures_exist(&s.db, room, images, uploader).await?;
     let video = video_of(&s.db, room, video, uploader).await?;
     let audio = match audio_of(&s.db, audio, uploader).await {
@@ -1550,7 +1486,7 @@ pub(crate) async fn accept(s: &ChatState, room: &str, server: &str, w: &Who, tex
         }
     };
     pictures_allowed(&s.db, room, server, images, video.as_ref()).await?;
-    let mut settled = crate::emotes::settle(&s.db, w.user_id.filter(|_| w.verified), text, Some(server)).await;
+    let mut settled = crate::emotes::settle(&s.db, Some(id), text, Some(server)).await;
     let mut censored = false;
     if let Some(version) = automod {
         if let Some(masked) = screen(s, server, id, version, &settled).await? {
@@ -1574,16 +1510,13 @@ pub(crate) async fn accept(s: &ChatState, room: &str, server: &str, w: &Who, tex
         }
     }
     let groups = if w.groups.is_empty() { String::new() } else { serde_json::to_string(&w.groups).unwrap_or_default() };
-    let uid = w.user_id.map(|id| id.to_string());
-    let mut fields = vec![("from", w.from.as_str()), ("text", text), ("v", if w.verified { "1" } else { "0" })];
+    let uid = id.to_string();
+    let mut fields = vec![("from", w.from.as_str()), ("text", text), ("v", "1"), ("uid", uid.as_str())];
     if !groups.is_empty() {
         fields.push(("g", groups.as_str()));
     }
     if let Some(avatar) = &avatar {
         fields.push(("a", avatar.as_str()));
-    }
-    if let Some(uid) = &uid {
-        fields.push(("uid", uid.as_str()));
     }
     if face.oauth_verified {
         fields.push(("o", "1"));
@@ -1632,21 +1565,19 @@ pub(crate) async fn accept(s: &ChatState, room: &str, server: &str, w: &Who, tex
     if id.is_some() {
         crate::trending::bump(&s.redis, server, crate::trending::Event::Line);
     }
-    let named = if w.verified { mentions.clone() } else { Vec::new() };
+    let named = mentions.clone();
     if s.persist {
         if let Some(id) = &id {
             remember(s, room, id, w, text, images, (vid.as_deref(), aud.as_deref()), reply, mentions);
         }
     }
-    if let (Some(id), Some(user)) = (&id, w.user_id.filter(|_| w.verified)) {
+    if let Some(line) = &id {
         if let Some(url) = crate::unfurl::wanted(text) {
-            let job = crate::unfurl::Job::Room { room: room.to_owned(), server: server.to_owned(), id: id.clone(), user, url, at: crate::unfurl::now_ms() };
+            let job = crate::unfurl::Job::Room { room: room.to_owned(), server: server.to_owned(), id: line.clone(), user: w.user_id, url, at: crate::unfurl::now_ms() };
             crate::unfurl::enqueue(&mut r, &job).await;
         }
     }
-    if let Some(actor) = w.user_id {
-        notify_line(s, server, room, actor, text, named);
-    }
+    notify_line(s, server, room, w.user_id, text, named);
     Ok(Said { id, censored: censored.then_some(settled) })
 }
 
@@ -1695,8 +1626,7 @@ async fn on_react(
     room: &str,
     server: &str,
     who: &mut Option<Who>,
-    speaker: &mut Speaker,
-    (headers, hello, ip): (&HeaderMap, &Hello, &str),
+    headers: &HeaderMap,
     (id, emoji, on): (&str, &str, bool),
 ) -> Result<(), (&'static str, Option<u64>)> {
     if !is_stream_id(id) {
@@ -1705,21 +1635,22 @@ async fn on_react(
     let Some(emoji) = reactions::shaped(emoji) else {
         return Err((reactions::NOT_A_REACTION, None));
     };
-    if let Err(wait) = s.reacts.take(speaker, at).await {
-        return Err((SLOW_DOWN, Some((wait.as_secs_f64() * 1000.0).ceil() as u64)));
-    }
     if who.is_none() {
-        if let Ok(w) = identify(s, at, headers, hello).await {
-            *speaker = Speaker::of(Some(&w), hello, ip);
-            *who = Some(w);
+        match identify(s, at, headers).await {
+            Ok(w) => *who = Some(w),
+            Err(Unknown::Reader) => return Err((reactions::LOG_IN, None)),
+            Err(Unknown::Busy) => return Err(("chat is busy, try again", None)),
         }
     }
     let Some(w) = who.as_ref() else { return Err(("chat is busy, try again", None)) };
+    if let Err(wait) = s.reacts.take(w.user_id, at).await {
+        return Err((SLOW_DOWN, Some((wait.as_secs_f64() * 1000.0).ceil() as u64)));
+    }
     react(s, room, server, w, id, &emoji, on).await.map_err(|why| (why, None))
 }
 
 pub(crate) async fn react(s: &ChatState, room: &str, server: &str, w: &Who, id: &str, emoji: &str, on: bool) -> Result<(), &'static str> {
-    let Some(user) = w.user_id.filter(|_| w.verified) else { return Err(reactions::LOG_IN) };
+    let user = w.user_id;
     let timed_out: Result<Option<bool>, sqlx::Error> = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM timeouts t WHERE t.group_name = $2 AND t.user_id = $1 AND t.until > now())
          FROM memberships m WHERE m.user_id = $1 AND m.group_name = $2",
@@ -1793,11 +1724,10 @@ fn notify_line(s: &ChatState, server: &str, room: &str, actor: Uuid, text: &str,
     let room = room.to_owned();
     let text = text.to_owned();
     tokio::spawn(async move {
-        let place = crate::notify::Place::Channel(&server, &channel);
         let told = if mentions.is_empty() {
             Vec::new()
         } else {
-            match tokio::time::timeout(NOTIFY_LIMIT, crate::notify::mentioned(&db, &redis, place, actor, &text, &mentions, &admins)).await {
+            match tokio::time::timeout(NOTIFY_LIMIT, crate::notify::mentioned(&db, &redis, (&server, &channel), actor, &text, &mentions, &admins)).await {
                 Ok(told) => told,
                 Err(_) => {
                     log::warn!("{room}: the mention rows for a line timed out");
@@ -1867,18 +1797,14 @@ pub(crate) async fn after(s: &ChatState, room: &str, id: &str, viewer: Option<Uu
 async fn handle_server(s: ChatState, server: String, ip: String, headers: HeaderMap, mut socket: WebSocket) {
     let name = format!("{server}/{EVERY_CHANNEL}");
     let Some(first) = first_text(&mut socket).await else { return };
-    let Ok(In::Hello(hello)) = serde_json::from_str::<In>(&first) else {
+    let Ok(In::Hello(_)) = serde_json::from_str::<In>(&first) else {
         let _ = send(&mut socket, &Out::Error { error: "say hello first" }).await;
         return;
     };
-    let mut who = match identify(&s, &name, &headers, &hello).await {
+    let mut who = match identify(&s, &name, &headers).await {
         Ok(who) => Some(who),
-        Err(Unknown::Refused(why)) => {
-            let _ = send(&mut socket, &Out::Error { error: why }).await;
-            return;
-        }
         Err(Unknown::Reader) => {
-            let _ = send(&mut socket, &Out::Error { error: BAD_NICK }).await;
+            let _ = send(&mut socket, &Out::Error { error: LOG_IN }).await;
             return;
         }
         Err(Unknown::Busy) => None,
@@ -1888,7 +1814,7 @@ async fn handle_server(s: ChatState, server: String, ip: String, headers: Header
         None => "somebody (database down, reading only)".to_owned(),
     };
 
-    let channels: Vec<String> = match crate::groups::visible_text_channels(&s.db, &server, who.as_ref().and_then(|w| w.user_id), s.is_admin(who.as_ref())).await {
+    let channels: Vec<String> = match crate::groups::visible_text_channels(&s.db, &server, who.as_ref().map(|w| w.user_id), s.is_admin(who.as_ref())).await {
         Ok(channels) => channels,
         Err(e) => {
             log::warn!("{name}: cannot list the channels: {e}");
@@ -1908,7 +1834,6 @@ async fn handle_server(s: ChatState, server: String, ip: String, headers: Header
     log::info!("{name}: {} joined, {} channels", shown(&who), joined.len());
 
     let mut last_seen: HashMap<Arc<str>, (u64, u64)> = HashMap::new();
-    let mut speaker = Speaker::of(who.as_ref(), &hello, &ip);
     let mut beat = Heartbeat::standard();
     let mut shutdown = s.shutdown.clone();
     let mut vpn = crate::vpn::Once::default();
@@ -1981,11 +1906,15 @@ async fn handle_server(s: ChatState, server: String, ip: String, headers: Header
                     Ok(In::Join { channel }) => {
                         let channel = channel.trim().to_lowercase();
                         if joined.iter().any(|c| c.as_ref() == channel) { continue; }
-                        if let Err(wait) = s.limiter.take(&speaker, &name).await {
+                        let Some(user) = who.as_ref().map(|w| w.user_id) else {
+                            let _ = send(&mut socket, &Out::Error { error: "chat is busy, try again" }).await;
+                            continue;
+                        };
+                        if let Err(wait) = s.limiter.take(user, &name).await {
                             let _ = send(&mut socket, &slow(wait)).await;
                             continue;
                         }
-                        let user = who.as_ref().and_then(|w| w.user_id);
+                        let user = Some(user);
                         let seen = crate::groups::channel_names(&server, &channel).is_ok()
                             && crate::groups::may_see_text(&s.db, &server, &channel, user, s.is_admin(who.as_ref())).await.unwrap_or(false);
                         if seen && !follow(&s, &server, &channel, &ip, &tx, &mut joined, &mut leases).await {
@@ -1998,7 +1927,7 @@ async fn handle_server(s: ChatState, server: String, ip: String, headers: Header
                             continue;
                         };
                         let room = format!("{server}/{channel}");
-                        let reacted = on_react(&s, &name, &room, &server, &mut who, &mut speaker, (&headers, &hello, &ip), (&id, &emoji, on)).await;
+                        let reacted = on_react(&s, &name, &room, &server, &mut who, &headers, (&id, &emoji, on)).await;
                         if let Err((error, wait)) = reacted {
                             let _ = send(&mut socket, &Out::ReactRefused { error, react: &id, wait }).await;
                         }
@@ -2016,23 +1945,14 @@ async fn handle_server(s: ChatState, server: String, ip: String, headers: Header
                                 continue;
                             }
                         };
-                        if let Err(wait) = s.limiter.take(&speaker, &name).await {
-                            let _ = send(&mut socket, &slow(wait)).await;
-                            continue;
-                        }
                         if who.is_none() {
-                            match identify(&s, &name, &headers, &hello).await {
+                            match identify(&s, &name, &headers).await {
                                 Ok(w) => {
                                     who = Some(w);
-                                    speaker = Speaker::of(who.as_ref(), &hello, &ip);
                                     log::info!("{name}: the reader is {}", shown(&who));
                                 }
-                                Err(Unknown::Refused(why)) => {
-                                    let _ = send(&mut socket, &Out::Error { error: why }).await;
-                                    break;
-                                }
                                 Err(Unknown::Reader) => {
-                                    let _ = send(&mut socket, &Out::Error { error: BAD_NICK }).await;
+                                    let _ = send(&mut socket, &Out::Error { error: LOG_IN }).await;
                                     break;
                                 }
                                 Err(Unknown::Busy) => {
@@ -2042,7 +1962,11 @@ async fn handle_server(s: ChatState, server: String, ip: String, headers: Header
                             }
                         }
                         let Some(w) = who.as_ref() else { continue };
-                        if vpn.check(&s, w.user_id, &ip, VPN_GROUP_ROUTE, Some(&server)).await.blocked() {
+                        if let Err(wait) = s.limiter.take(w.user_id, &name).await {
+                            let _ = send(&mut socket, &slow(wait)).await;
+                            continue;
+                        }
+                        if vpn.check(&s, Some(w.user_id), &ip, VPN_GROUP_ROUTE, Some(&server)).await.blocked() {
                             let _ = send(&mut socket, &VPN_FRAME).await;
                             continue;
                         }
@@ -2051,9 +1975,7 @@ async fn handle_server(s: ChatState, server: String, ip: String, headers: Header
                             let _ = send(&mut socket, &why.frame()).await;
                             continue;
                         }
-                        if let Some(id) = w.user_id {
-                            crate::ip_bans::seen(&s.db, &s.redis, id, &ip);
-                        }
+                        crate::ip_bans::seen(&s.db, &s.redis, w.user_id, &ip);
                     }
                     _ => {}
                 }
@@ -2075,14 +1997,13 @@ fn remember(s: &ChatState, room: &str, id: &str, w: &Who, text: &str, images: &[
     let image = if images.is_empty() { None } else { Some(images.join(",")) };
     let video = video.map(str::to_owned);
     let audio = audio.map(str::to_owned);
-    let verified = w.verified;
     let groups = w.groups.clone();
     let held = PendingInsert::hold();
     tokio::spawn(async move {
         let _held = held;
         let inserted = tokio::time::timeout(
             Duration::from_secs(2),
-            history::store(&db, &room, &id, (&speaker, user_id), &text, image.as_deref(), (video.as_deref(), audio.as_deref()), verified, &groups, reply.as_ref(), &mentions),
+            history::store(&db, &room, &id, (&speaker, Some(user_id)), &text, image.as_deref(), (video.as_deref(), audio.as_deref()), true, &groups, reply.as_ref(), &mentions),
         )
         .await;
         match inserted {
@@ -2185,7 +2106,7 @@ async fn reader(client: redis::Client, rooms: Rooms, name: String, start: Option
 }
 
 pub(crate) fn viewer_of(who: &Option<Who>) -> Option<Uuid> {
-    who.as_ref().and_then(|w| w.user_id.filter(|_| w.verified))
+    who.as_ref().map(|w| w.user_id)
 }
 
 pub(crate) async fn latest(s: &ChatState, name: &str) -> Result<Vec<Line>, redis::RedisError> {
@@ -2318,14 +2239,6 @@ fn react_from(entry: &StreamId) -> Option<React> {
     let who: String = entry.get("w")?;
     let on: String = entry.get("on")?;
     Some(React { id, emoji, who, on: on == "1" })
-}
-
-pub(crate) fn clean_nick(raw: &str) -> String {
-    raw.trim().chars().take(MAX_NICK_CHARS).collect()
-}
-
-pub(crate) fn valid_nick(nick: &str) -> bool {
-    !nick.is_empty() && nick.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
 const MAX_COMBINING: usize = 4;
@@ -2533,13 +2446,13 @@ mod tests {
     #[test]
     fn a_bucket_is_one_per_kind_speaker_and_room() {
         let id = Uuid::nil();
+        let other = Uuid::from_u128(1);
         let keys = [
-            bucket_key("say", &Speaker::Account(id), "cats"),
-            bucket_key("react", &Speaker::Account(id), "cats"),
-            bucket_key("say", &Speaker::Account(id), "dogs"),
-            bucket_key("say", &Speaker::Nick("1.2.3.4".into(), "al".into()), "cats"),
-            bucket_key("say", &Speaker::Nick("1.2.3.4".into(), "bo".into()), "cats"),
-            bucket_key("say", &Speaker::Nick("1.2.3.4".into(), "al".into()), "srv/general"),
+            bucket_key("say", id, "cats"),
+            bucket_key("react", id, "cats"),
+            bucket_key("say", id, "dogs"),
+            bucket_key("say", other, "cats"),
+            bucket_key("say", id, "srv/general"),
         ];
         let distinct: HashSet<&String> = keys.iter().collect();
         assert_eq!(distinct.len(), keys.len(), "{keys:?}");
@@ -2557,21 +2470,22 @@ mod tests {
         let room = format!("bucket-{}-{}", std::process::id(), rand::random::<u32>());
         let one = Limiter::new().sharing(redis.clone());
         let two = Limiter::new().sharing(redis.clone());
-        let al = Speaker::Nick("192.0.2.7".into(), "al".into());
-        assert_eq!(one.take(&al, &room).await, Ok(()));
-        assert_eq!(two.take(&al, &room).await, Ok(()), "the second of the anon tier's 2, on the other instance");
-        let wait = one.take(&al, &room).await.unwrap_err();
-        assert!(wait > Duration::from_secs(25) && wait <= Duration::from_secs(30), "{wait:?}");
-        assert!(two.take(&al, &room).await.is_err(), "the other instance has no fresh bucket of its own");
-        assert_eq!(one.take(&Speaker::Nick("192.0.2.7".into(), "bo".into()), &room).await, Ok(()));
-        assert_eq!(one.take(&al, &format!("{room}-x")).await, Ok(()));
+        let al = Uuid::from_u128(rand::random());
+        assert_eq!(one.take(al, &room).await, Ok(()));
+        assert_eq!(two.take(al, &room).await, Ok(()), "the second of the login tier's 3, on the other instance");
+        assert_eq!(one.take(al, &room).await, Ok(()));
+        let wait = one.take(al, &room).await.unwrap_err();
+        assert!(wait > Duration::from_secs(2) && wait <= Duration::from_secs(4), "{wait:?}");
+        assert!(two.take(al, &room).await.is_err(), "the other instance has no fresh bucket of its own");
+        assert_eq!(one.take(Uuid::from_u128(rand::random()), &room).await, Ok(()));
+        assert_eq!(one.take(al, &format!("{room}-x")).await, Ok(()));
         let reacts = Limiter::for_reactions().sharing(redis.clone());
         for _ in 0..10 {
-            assert_eq!(reacts.take(&al, &room).await, Ok(()));
+            assert_eq!(reacts.take(al, &room).await, Ok(()));
         }
-        assert!(reacts.take(&al, &room).await.is_err());
-        let ttl: i64 = redis::cmd("PTTL").arg(bucket_key("say", &al, &room)).query_async(&mut redis.clone()).await.unwrap();
-        assert!(ttl > 0 && ttl <= 61_000, "a bucket is gone once it would be full again: {ttl}");
+        assert!(reacts.take(al, &room).await.is_err());
+        let ttl: i64 = redis::cmd("PTTL").arg(bucket_key("say", al, &room)).query_async(&mut redis.clone()).await.unwrap();
+        assert!(ttl > 0 && ttl <= 11_000, "a bucket is gone once it would be full again: {ttl}");
     }
 
     async fn settles(rooms: &[&Rooms], room: &str, want: usize) {
@@ -2903,22 +2817,6 @@ mod tests {
     }
 
     #[test]
-    fn a_nick_has_two_lines_then_one_every_thirty_seconds() {
-        let now = Instant::now();
-        let at = |secs: u64| now + Duration::from_secs(secs);
-        let mut b = Bucket::new(ANON_TIER, now);
-        assert!(b.take(ANON_TIER, now).is_ok());
-        assert!(b.take(ANON_TIER, now).is_ok());
-        assert!(about(b.take(ANON_TIER, now).unwrap_err(), 30.0));
-        assert!(about(b.take(ANON_TIER, at(10)).unwrap_err(), 20.0));
-        assert!(b.take(ANON_TIER, at(30)).is_ok());
-        assert!(about(b.take(ANON_TIER, at(30)).unwrap_err(), 30.0));
-        assert!(b.take(ANON_TIER, at(600)).is_ok());
-        assert!(b.take(ANON_TIER, at(600)).is_ok());
-        assert!(b.take(ANON_TIER, at(600)).is_err());
-    }
-
-    #[test]
     fn a_login_has_three_lines_then_one_every_three_and_a_third_seconds() {
         let now = Instant::now();
         let mut b = Bucket::new(LOGIN_TIER, now);
@@ -2934,50 +2832,32 @@ mod tests {
     fn the_bucket_is_the_speakers_not_the_sockets() {
         let limiter = Limiter::new();
         let now = Instant::now();
-        let alice = Speaker::Nick("1.2.3.4".into(), "alice".into());
-        assert!(limiter.take_at(&alice, "room", now).is_ok());
-        assert!(limiter.take_at(&alice, "room", now).is_ok());
-        assert!(limiter.take_at(&Speaker::of(None, &Hello { nick: Some("Alice".into()), since: None }, "1.2.3.4"), "room", now).is_err());
-        assert!(limiter.take_at(&alice, "other", now).is_ok());
-        assert!(limiter.take_at(&Speaker::Nick("1.2.3.4".into(), "bob".into()), "room", now).is_ok());
-        let bob = Speaker::Account(Uuid::nil());
+        let alice = Uuid::from_u128(1);
         for _ in 0..3 {
-            assert!(limiter.take_at(&bob, "room", now).is_ok());
+            assert!(limiter.take_at(alice, "room", now).is_ok());
         }
-        assert!(limiter.take_at(&bob, "room", now).is_err());
+        assert!(limiter.take_at(alice, "room", now).is_err());
+        assert!(limiter.take_at(alice, "other", now).is_ok());
+        assert!(limiter.take_at(Uuid::nil(), "room", now).is_ok());
     }
 
     #[test]
     fn full_buckets_are_forgotten() {
         let limiter = Limiter::new();
         let now = Instant::now();
-        let alice = Speaker::Nick("1.2.3.4".into(), "alice".into());
-        let bob = Speaker::Account(Uuid::nil());
-        for _ in 0..2 {
-            limiter.take_at(&alice, "room", now).unwrap();
+        let alice = Uuid::from_u128(1);
+        let bob = Uuid::nil();
+        limiter.take_at(bob, "room", now).unwrap();
+        let late = now + SWEEP_EVERY - Duration::from_secs(5);
+        for _ in 0..3 {
+            limiter.take_at(alice, "room", late).unwrap();
         }
-        limiter.take_at(&bob, "room", now).unwrap();
-        limiter.take_at(&alice, "room", now + Duration::from_secs(30)).unwrap();
         assert_eq!(limiter.inner.lock().unwrap().by_speaker.len(), 2);
-        let carol = Speaker::Nick("5.6.7.8".into(), "carol".into());
-        limiter.take_at(&carol, "room", now + SWEEP_EVERY).unwrap();
-        let kept: Vec<Speaker> = limiter.inner.lock().unwrap().by_speaker.keys().map(|(s, _)| s.clone()).collect();
+        let carol = Uuid::from_u128(2);
+        limiter.take_at(carol, "room", now + SWEEP_EVERY).unwrap();
+        let kept: Vec<Uuid> = limiter.inner.lock().unwrap().by_speaker.keys().map(|(s, _)| *s).collect();
         assert_eq!(kept.len(), 2, "{kept:?}");
         assert!(kept.contains(&alice) && kept.contains(&carol), "{kept:?}");
-    }
-
-    #[test]
-    fn who_draws_on_which_bucket() {
-        let hello = Hello { nick: Some(" Bob ".into()), since: None };
-        let id = Uuid::nil();
-        let login = Who { from: "bob".into(), verified: true, groups: Vec::new(), user_id: Some(id) };
-        assert_eq!(Speaker::of(Some(&login), &hello, "1.2.3.4"), Speaker::Account(id));
-        let nick = Who { from: "Bob".into(), verified: false, groups: Vec::new(), user_id: None };
-        assert_eq!(Speaker::of(Some(&nick), &hello, "1.2.3.4"), Speaker::Nick("1.2.3.4".into(), "bob".into()));
-        assert_eq!(Speaker::of(None, &hello, "1.2.3.4"), Speaker::Nick("1.2.3.4".into(), "bob".into()));
-        assert_eq!(Speaker::of(None, &Hello { nick: None, since: None }, "1.2.3.4"), Speaker::Nick("1.2.3.4".into(), String::new()));
-        assert_eq!(Speaker::Account(id).tier(), LOGIN_TIER);
-        assert_eq!(Speaker::Nick("1.2.3.4".into(), "bob".into()).tier(), ANON_TIER);
     }
 
     #[test]
@@ -3128,12 +3008,12 @@ mod tests {
     #[test]
     fn a_reaction_has_its_own_bucket() {
         let limiter = Limiter::for_reactions();
-        let me = Speaker::Account(Uuid::nil());
+        let me = Uuid::nil();
         let now = Instant::now();
         for _ in 0..10 {
-            assert!(limiter.take_at(&me, "room", now).is_ok());
+            assert!(limiter.take_at(me, "room", now).is_ok());
         }
-        let wait = limiter.take_at(&me, "room", now).unwrap_err();
+        let wait = limiter.take_at(me, "room", now).unwrap_err();
         assert!(about(wait, 1.0), "{wait:?}");
     }
 
@@ -3175,18 +3055,6 @@ mod tests {
     }
 
     #[test]
-    fn nicks() {
-        assert!(valid_nick("bob"));
-        assert!(valid_nick("Bob_1-x"));
-        assert!(!valid_nick(""));
-        assert!(!valid_nick("bob smith"));
-        assert!(!valid_nick("b\u{f6}b"));
-        assert!(!valid_nick("bob!"));
-        assert_eq!(clean_nick("  bob  "), "bob");
-        assert_eq!(clean_nick(&"x".repeat(40)).chars().count(), MAX_NICK_CHARS);
-    }
-
-    #[test]
     fn stream_ids_order_like_redis() {
         assert_eq!(id_parts("1729000000000-3"), (1729000000000, 3));
         assert_eq!(id_parts("0-0"), (0, 0));
@@ -3206,7 +3074,7 @@ mod tests {
     #[tokio::test]
     async fn a_face_at_the_say_waits_two_seconds_at_most() {
         let pool = pool_that_never_answers();
-        let who = Who { from: "bob".to_owned(), verified: true, groups: Vec::new(), user_id: Some(Uuid::nil()) };
+        let who = Who { from: "bob".to_owned(), groups: Vec::new(), user_id: Uuid::nil() };
         let started = Instant::now();
         let face = face_now(&pool, "room", &who).await;
         let took = started.elapsed();
@@ -3316,12 +3184,12 @@ mod tests {
     fn a_socket_opens_with_ready_and_a_hello_can_name_its_last_line() {
         assert_eq!(serde_json::to_string(&Out::Ready { reader: false }).unwrap(), r#"{"type":"ready"}"#);
         assert_eq!(serde_json::to_string(&Out::Ready { reader: true }).unwrap(), r#"{"type":"ready","reader":true}"#);
-        match serde_json::from_str::<In>(r#"{"type":"hello","nick":"bob","since":"1729000000000-3"}"#).unwrap() {
+        match serde_json::from_str::<In>(r#"{"type":"hello","since":"1729000000000-3"}"#).unwrap() {
             In::Hello(hello) => assert_eq!(hello.since.as_deref(), Some("1729000000000-3")),
             _ => panic!("not a hello"),
         }
         match serde_json::from_str::<In>(r#"{"type":"hello"}"#).unwrap() {
-            In::Hello(hello) => assert!(hello.since.is_none() && hello.nick.is_none()),
+            In::Hello(hello) => assert!(hello.since.is_none()),
             _ => panic!("not a hello"),
         }
     }
@@ -3386,7 +3254,7 @@ mod tests {
             rooms: Rooms::default(),
             sockets: IpSlots::new(MAX_CHAT_SOCKETS_PER_IP),
             rt_sockets: IpSlots::new(crate::rt::MAX_SOCKETS_PER_IP),
-            gateway: crate::events::Gateway::new(pool.clone(), redis.clone(), client, shutdown.clone(), "dummy-".into(), Vec::new()),
+            gateway: crate::events::Gateway::new(pool.clone(), redis.clone(), client, shutdown.clone(), Vec::new()),
             limiter: Arc::new(Limiter::new()),
             reacts: Arc::new(Limiter::for_reactions()),
             shutdown,
@@ -3557,19 +3425,19 @@ mod tests {
         say_in(&rig.redis, &room, &line("b")).await;
         say_in(&rig.redis, &room, &line("c")).await;
 
-        let mut plain = socket(&rig, &room, serde_json::json!({ "type": "hello", "nick": "plain" })).await;
+        let mut plain = socket(&rig, &room, serde_json::json!({ "type": "hello" })).await;
         let first = heard(&mut plain, Duration::from_millis(500)).await;
         assert_eq!(first.len(), 1, "no history on the socket: the lines are the http answer's");
         assert_eq!(first[0]["type"], "ready");
 
-        let mut caught = socket(&rig, &room, serde_json::json!({ "type": "hello", "nick": "late", "since": a })).await;
+        let mut caught = socket(&rig, &room, serde_json::json!({ "type": "hello", "since": a })).await;
         let frames = heard(&mut caught, Duration::from_millis(500)).await;
         assert_eq!(frames[0]["type"], "ready");
         assert!(frames.iter().all(|f| f["type"] != "history"));
         assert_eq!(texts(&frames), vec!["b", "c"], "what came after the snapshot's last line, once each and in order");
 
         let mut reader = socket(&rig, &room, serde_json::json!({ "type": "hello" })).await;
-        assert_eq!(heard(&mut reader, Duration::from_millis(500)).await, vec![serde_json::json!({ "type": "ready", "reader": true })], "no nick and no login reads");
+        assert_eq!(heard(&mut reader, Duration::from_millis(500)).await, vec![serde_json::json!({ "type": "ready", "reader": true })], "no login reads");
 
         say_in(&rig.redis, &room, &line("d")).await;
         assert_eq!(texts(&heard(&mut caught, Duration::from_millis(1500)).await), vec!["d"], "a live line after the fill comes once");
@@ -3578,17 +3446,14 @@ mod tests {
 
         reader.send(tokio_tungstenite::tungstenite::Message::text(r#"{"type":"say","text":"hi"}"#)).await.unwrap();
         let refused = heard(&mut reader, Duration::from_millis(500)).await;
-        assert_eq!(refused, vec![serde_json::json!({ "type": "error", "error": READING_ONLY })], "a reader cannot talk");
+        assert_eq!(refused, vec![serde_json::json!({ "type": "error", "error": LOG_IN })], "a reader cannot talk");
         reader.send(tokio_tungstenite::tungstenite::Message::text(format!(r#"{{"type":"react","id":"{a}","emoji":"🔥","on":true}}"#))).await.unwrap();
         let refused = heard(&mut reader, Duration::from_millis(500)).await;
         assert_eq!(refused[0]["error"], reactions::LOG_IN, "nor react");
         let kept: Vec<StreamId> = rig.redis.clone().xrange_all::<_, StreamRangeReply>(room_key(&room)).await.unwrap().ids;
         assert_eq!(kept.len(), 4, "the reader's say was never kept");
 
-        let mut bad = socket(&rig, &room, serde_json::json!({ "type": "hello", "nick": "b b" })).await;
-        assert_eq!(heard(&mut bad, Duration::from_millis(500)).await[0]["error"], BAD_NICK, "a nick that is there but bad is still refused");
-
-        let mut odd = socket(&rig, &room, serde_json::json!({ "type": "hello", "nick": "odd", "since": "garbage" })).await;
+        let mut odd = socket(&rig, &room, serde_json::json!({ "type": "hello", "since": "garbage" })).await;
         let frames = heard(&mut odd, Duration::from_millis(500)).await;
         assert_eq!(frames.len(), 1, "a since that is no id fills nothing");
         assert_eq!(frames[0]["type"], "ready");
@@ -3597,7 +3462,7 @@ mod tests {
     }
 
     fn account_who(name: &str, id: Uuid) -> Who {
-        Who { from: name.to_owned(), verified: true, groups: Vec::new(), user_id: Some(id) }
+        Who { from: name.to_owned(), groups: Vec::new(), user_id: id }
     }
 
     #[tokio::test]

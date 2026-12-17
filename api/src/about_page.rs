@@ -210,7 +210,7 @@ async fn put_page(
     body: Result<Json<PageBody>, JsonRejection>,
 ) -> ApiResult {
     let Json(body) = body.map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "bad json body"))?;
-    crate::auth::may_act_as(&s.db, &name, me.name()).await?;
+    crate::auth::may_act_as(&name, me.name())?;
     if body.blocks.len() > BLOCKS_MAX {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, format!("{BLOCKS_MAX} blocks at most")));
     }
@@ -518,7 +518,7 @@ async fn put_file(
     body: Result<Bytes, BytesRejection>,
 ) -> ApiResult {
     let q = q.map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "bad type. one of image, video, sound"))?.0;
-    crate::auth::may_act_as(&s.db, &name, me.name()).await?;
+    crate::auth::may_act_as(&name, me.name())?;
     let body = match body {
         Ok(body) => body,
         Err(BytesRejection::FailedToBufferBody(FailedToBufferBody::LengthLimitError(_))) => {
