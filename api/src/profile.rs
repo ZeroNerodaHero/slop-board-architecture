@@ -27,8 +27,7 @@ use crate::presence::{self, Presence};
 use crate::moderate::{self, UploadKind};
 use crate::pictures;
 use crate::s3;
-use crate::test_streamers::DummySecret;
-use crate::{is_live, may_write, thumb_exists, unique_violation, valid_name, ApiError, ApiResult, AppState, Name};
+use crate::{may_write, unique_violation, valid_name, ApiError, ApiResult, AppState, Name};
 
 const MAX_AVATAR_BYTES: usize = 256 * 1024;
 const MAX_OFFLINE_BYTES: usize = 1024 * 1024;
@@ -286,11 +285,10 @@ async fn put_avatar(
     State(s): State<AppState>,
     Name(name): Name,
     me: Me,
-    secret: DummySecret,
     headers: HeaderMap,
     body: Result<Bytes, BytesRejection>,
 ) -> ApiResult {
-    may_write(&s, &name, me.name(), secret.0.as_deref()).await?;
+    may_write(&s, &name, me.name()).await?;
     let body = match body {
         Ok(body) if moderate::is_animated(&body) => pictures::store_animation(body, pictures::Fit::Square(AVATAR_SIDE), MAX_STORED_ANIMATED_AVATAR_BYTES).await?,
         body => {
@@ -315,9 +313,8 @@ async fn delete_avatar(
     State(s): State<AppState>,
     Name(name): Name,
     me: Me,
-    secret: DummySecret,
 ) -> Result<StatusCode, ApiError> {
-    may_write(&s, &name, me.name(), secret.0.as_deref()).await?;
+    may_write(&s, &name, me.name()).await?;
     let version: Option<i64> = sqlx::query_scalar("SELECT (EXTRACT(EPOCH FROM COALESCE(avatar_at, custom_avatar_at)))::bigint FROM streamers WHERE name = $1")
         .bind(&name)
         .fetch_optional(&s.db)
@@ -416,8 +413,8 @@ fn no_store(body: AvatarInUse) -> Response {
     ([(header::CACHE_CONTROL, "private, no-store")], Json(body)).into_response()
 }
 
-async fn get_avatar_use(State(s): State<AppState>, Name(name): Name, me: Me, secret: DummySecret) -> Result<Response, ApiError> {
-    may_write(&s, &name, me.name(), secret.0.as_deref()).await?;
+async fn get_avatar_use(State(s): State<AppState>, Name(name): Name, me: Me) -> Result<Response, ApiError> {
+    may_write(&s, &name, me.name()).await?;
     Ok(no_store(avatar_in_use(&s.db, &name).await?))
 }
 
@@ -425,11 +422,10 @@ async fn put_avatar_use(
     State(s): State<AppState>,
     Name(name): Name,
     me: Me,
-    secret: DummySecret,
     body: Result<Json<AvatarUseBody>, JsonRejection>,
 ) -> Result<Response, ApiError> {
     let Json(body) = body?;
-    may_write(&s, &name, me.name(), secret.0.as_deref()).await?;
+    may_write(&s, &name, me.name()).await?;
     let now = use_avatar(&s.db, &name, body.pick).await?;
     log::info!("{name}: picture in use is {:?}", body.pick);
     Ok(no_store(now))
@@ -514,11 +510,10 @@ async fn put_thumb(
     State(s): State<AppState>,
     Name(name): Name,
     me: Me,
-    secret: DummySecret,
     headers: HeaderMap,
     body: Result<Bytes, BytesRejection>,
 ) -> ApiResult {
-    may_write(&s, &name, me.name(), secret.0.as_deref()).await?;
+    may_write(&s, &name, me.name()).await?;
     let body = webp_of(jpeg_body(body, MAX_AVATAR_BYTES, too_big)?).await?;
     let row = ensure_row(&s.db, &name).await?;
     let looked = look(&s, &me, row, &headers, UploadKind::Thumb, pictures::WEBP, None, &body).await?;
@@ -571,13 +566,12 @@ async fn delete_thumb(
     State(s): State<AppState>,
     Path((raw, id)): Path<(String, i64)>,
     me: Me,
-    secret: DummySecret,
 ) -> Result<StatusCode, ApiError> {
     let name = checked_name(&raw)?;
     if id <= 0 {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad picture"));
     }
-    may_write(&s, &name, me.name(), secret.0.as_deref()).await?;
+    may_write(&s, &name, me.name()).await?;
     let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM stream_thumbs WHERE name = $1 AND id = $2)")
         .bind(&name)
         .bind(id)
@@ -722,11 +716,10 @@ async fn put_asset(
     State(s): State<AppState>,
     Name(name): Name,
     me: Me,
-    secret: DummySecret,
     headers: HeaderMap,
     body: Result<Bytes, BytesRejection>,
 ) -> ApiResult {
-    may_write(&s, &name, me.name(), secret.0.as_deref()).await?;
+    may_write(&s, &name, me.name()).await?;
     let body = webp_of(asset_body(body)?).await?;
     if body.len() > MAX_ASSET_BYTES {
         return Err(asset_too_big());
@@ -785,13 +778,12 @@ async fn delete_asset(
     State(s): State<AppState>,
     Path((raw, id)): Path<(String, i64)>,
     me: Me,
-    secret: DummySecret,
 ) -> Result<StatusCode, ApiError> {
     let name = checked_name(&raw)?;
     if id <= 0 {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad picture"));
     }
-    may_write(&s, &name, me.name(), secret.0.as_deref()).await?;
+    may_write(&s, &name, me.name()).await?;
     let mime: Option<String> = sqlx::query_scalar("SELECT mime FROM stream_assets WHERE name = $1 AND id = $2")
         .bind(&name)
         .bind(id)
@@ -850,11 +842,10 @@ async fn put_offline(
     State(s): State<AppState>,
     Name(name): Name,
     me: Me,
-    secret: DummySecret,
     headers: HeaderMap,
     body: Result<Bytes, BytesRejection>,
 ) -> ApiResult {
-    may_write(&s, &name, me.name(), secret.0.as_deref()).await?;
+    may_write(&s, &name, me.name()).await?;
     let body = webp_of(jpeg_body(body, MAX_OFFLINE_BYTES, offline_too_big)?).await?;
     let id = ensure_row(&s.db, &name).await?;
     look(&s, &me, id, &headers, UploadKind::Offline, pictures::WEBP, Some(&offline_key(id)), &body).await?;
@@ -876,9 +867,8 @@ async fn delete_offline(
     State(s): State<AppState>,
     Name(name): Name,
     me: Me,
-    secret: DummySecret,
 ) -> Result<StatusCode, ApiError> {
-    may_write(&s, &name, me.name(), secret.0.as_deref()).await?;
+    may_write(&s, &name, me.name()).await?;
     if let Some(id) = row_id(&s.db, &name).await? {
         if let Err(e) = s3::delete(&s.s3, &offline_key(id)).await {
             return Err(offline_failed(&name, "could not remove the picture", e));
@@ -904,11 +894,10 @@ async fn put_offline_note(
     State(s): State<AppState>,
     Name(name): Name,
     me: Me,
-    secret: DummySecret,
     body: Result<Json<NoteBody>, JsonRejection>,
 ) -> ApiResult {
     let Json(body) = body?;
-    may_write(&s, &name, me.name(), secret.0.as_deref()).await?;
+    may_write(&s, &name, me.name()).await?;
     let note: String = sqlx::query_scalar(
         "INSERT INTO streamers (name, offline_note) VALUES ($1, $2)
          ON CONFLICT (name) DO UPDATE SET offline_note = EXCLUDED.offline_note, updated_at = now()
@@ -936,11 +925,10 @@ async fn put_about(
     State(s): State<AppState>,
     Name(name): Name,
     me: Me,
-    secret: DummySecret,
     body: Result<Json<AboutBody>, JsonRejection>,
 ) -> ApiResult {
     let Json(body) = body?;
-    may_write(&s, &name, me.name(), secret.0.as_deref()).await?;
+    may_write(&s, &name, me.name()).await?;
     let about: String = sqlx::query_scalar(
         "INSERT INTO streamers (name, about) VALUES ($1, $2)
          ON CONFLICT (name) DO UPDATE SET about = EXCLUDED.about, updated_at = now()
@@ -972,11 +960,10 @@ async fn put_welcome(
     State(s): State<AppState>,
     Name(name): Name,
     me: Me,
-    secret: DummySecret,
     body: Result<Json<WelcomeBody>, JsonRejection>,
 ) -> ApiResult {
     let Json(body) = body?;
-    may_write(&s, &name, me.name(), secret.0.as_deref()).await?;
+    may_write(&s, &name, me.name()).await?;
     let (on, welcome): (bool, String) = sqlx::query_as(
         "INSERT INTO streamers (name, welcome_on, welcome) VALUES ($1, $2, $3)
          ON CONFLICT (name) DO UPDATE SET welcome_on = EXCLUDED.welcome_on, welcome = EXCLUDED.welcome, updated_at = now()
@@ -1182,11 +1169,10 @@ async fn put_socials(
     State(s): State<AppState>,
     Name(name): Name,
     me: Me,
-    secret: DummySecret,
     body: Result<Json<SocialsBody>, JsonRejection>,
 ) -> ApiResult {
     let Json(body) = body?;
-    may_write(&s, &name, me.name(), secret.0.as_deref()).await?;
+    may_write(&s, &name, me.name()).await?;
     let socials = clean_socials(body)?;
     sqlx::query(
         "INSERT INTO streamers (name, socials) VALUES ($1, $2)
@@ -1235,7 +1221,6 @@ pub(crate) fn origin(public_url: Option<&str>, headers: &HeaderMap) -> String {
 }
 
 enum Card {
-    Thumbnail,
     Offline(i64),
     Picture,
     None,
@@ -1287,7 +1272,7 @@ fn render(shell: &str, p: &Profile, presence: Presence, card: &Card, origin: &st
         }
     }
     if let Some(at) = html.find("</head>") {
-        html.insert_str(at, &crate::share::watch_head(origin, p, presence, matches!(card, Card::Thumbnail), badge).html());
+        html.insert_str(at, &crate::share::watch_head(origin, p, presence, false, badge).html());
     }
     if let Some(filled) = card_html(shell, p, presence, card) {
         html = html.replacen(EMPTY_ROOT, &format!(r#"<div id="root">{filled}</div>"#), 1);
@@ -1342,38 +1327,22 @@ async fn watch_page(State(s): State<AppState>, headers: HeaderMap, Path(rest): P
     if trimmed.contains('/') || !valid_name(&name) {
         return page(StatusCode::NOT_FOUND, shell);
     }
-    if !s.live_public {
-        let to = auth::renamed_to(&s.db, &name).await.ok().flatten().unwrap_or(name);
-        return (StatusCode::MOVED_PERMANENTLY, [(header::LOCATION, format!("/profile/{to}")), (header::CACHE_CONTROL, "no-cache".to_owned())]).into_response();
-    }
     if let Ok(Some(to)) = auth::renamed_to(&s.db, &name).await {
         return (StatusCode::FOUND, [(header::LOCATION, format!("/watch/{to}")), (header::CACHE_CONTROL, "no-cache".to_owned())]).into_response();
     }
-    if matches!(crate::test_streamers::hidden(&s.db, s.hide_test, &name).await, Ok(true)) {
-        return page(StatusCode::NOT_FOUND, shell);
-    }
-    let (profile, live) = match (load_profile(&s.db, &name).await, is_live(&s, &name).await) {
-        (Ok(profile), Ok(live)) => (profile, live),
-        (Err(e), _) => {
+    let profile = match load_profile(&s.db, &name).await {
+        Ok(profile) => profile,
+        Err(e) => {
             log::error!("postgres: {e}");
             return page(StatusCode::OK, shell);
         }
-        (_, Err(_)) => return page(StatusCode::OK, shell),
     };
-    let card = if live && thumb_exists(&s, &name).await {
-        Card::Thumbnail
-    } else {
-        match (live, profile.offline, profile.avatar) {
-            (false, Some(v), _) => Card::Offline(v),
-            (_, _, Some(_)) => Card::Picture,
-            _ => Card::None,
-        }
+    let card = match (profile.offline, profile.avatar) {
+        (Some(v), _) => Card::Offline(v),
+        (_, Some(_)) => Card::Picture,
+        _ => Card::None,
     };
-    let presence = match presence::presence_with(&mut s.redis.clone(), &s.db, &name, live).await {
-        Ok(presence) => presence,
-        Err(_) if live => Presence::Streaming,
-        Err(_) => Presence::Offline,
-    };
+    let presence = presence::presence_with(&mut s.redis.clone(), &s.db, &name, false).await.unwrap_or(Presence::Offline);
     let badge = crate::groups::badge_of(&s.db, &name).await.ok().flatten();
     shared_page(render(&shell, &profile, presence, &card, &origin(public_url(), &headers), badge.as_ref()))
 }
@@ -1523,24 +1492,6 @@ mod tests {
 
     fn profile(bio: &str, avatar: Option<i64>, verified: bool) -> Profile {
         Profile { name: "bob".into(), bio: bio.into(), avatar, verified, oauth_verified: false, offline: None, offline_note: String::new(), joined: None, socials: Socials::default(), about: String::new(), welcome_on: true, welcome: DEFAULT_WELCOME.into() }
-    }
-
-    #[test]
-    fn live_with_thumbnail() {
-        let html = render(SHELL, &profile("hi <all>", None, true), Presence::Streaming, &Card::Thumbnail, "https://1.2.3.4", None);
-        assert_eq!(html.matches("<title>").count(), 1);
-        assert!(html.contains("<title>bob · live · nodentity</title>"));
-        assert!(html.contains(r#"og:image" content="https://1.2.3.4/thumb/bob.jpg""#));
-        assert!(html.contains(r#"twitter:card" content="summary_large_image""#));
-        assert!(html.contains(r#"og:description" content="hi &lt;all&gt;""#));
-        assert!(html.contains(r#"og:site_name" content="nodentity""#));
-        assert!(html.contains(r#"<div id="root"><h1>bob<span class="ml-2 text-increase""#));
-        assert!(html.contains(r#"<p class="text-primaryBlue">streaming</p>"#));
-        assert!(html.contains(&format!(r#"<span class="{STATUS_SPAN_CLASS}" title="hi &lt;all&gt;">hi &lt;all&gt;</span></h1>"#)));
-        assert!(html.contains(r#"<div style=""></div>"#));
-        assert!(html.find("<meta charset").unwrap() < html.find("og:title").unwrap());
-        assert!(html.find("og:title").unwrap() < html.find("</head>").unwrap());
-        assert!(html.contains("/assets/index-abc.js"));
     }
 
     #[test]

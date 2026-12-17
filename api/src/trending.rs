@@ -23,7 +23,6 @@ const REFRESH_EVERY: Duration = Duration::from_secs(300);
 const STALE_SECS: i64 = 2 * 300;
 const TOP_KEY: &str = "trending:top100";
 const TOP_TTL_SECS: u64 = 3600;
-const STREAM_WEIGHT: i64 = 10;
 
 pub(crate) type Cache = Arc<RwLock<Arc<Top>>>;
 
@@ -33,7 +32,6 @@ pub(crate) enum Event {
     Reaction,
     Join,
     VoiceMinutes(i64),
-    StreamStart,
 }
 
 impl Event {
@@ -41,7 +39,6 @@ impl Event {
         match self {
             Event::Line | Event::Reaction | Event::Join => 1,
             Event::VoiceMinutes(minutes) => minutes.max(0),
-            Event::StreamStart => STREAM_WEIGHT,
         }
     }
 }
@@ -164,29 +161,6 @@ pub(crate) fn bump(redis: &Redis, group: &str, event: Event) {
     tokio::spawn(async move { add(&mut redis, &group, n).await });
 }
 
-pub(crate) fn stream_started(s: &AppState, streamer: &str) {
-    let (db, mut redis, streamer) = (s.db.clone(), s.redis.clone(), streamer.to_owned());
-    tokio::spawn(async move {
-        let groups: Result<Vec<String>, sqlx::Error> = sqlx::query_scalar(
-            "SELECT m.group_name FROM memberships m
-             JOIN streamers s ON s.id = m.user_id
-             WHERE s.name = $1 AND m.group_name <> $2",
-        )
-        .bind(&streamer)
-        .bind(BOT_GROUP)
-        .fetch_all(&db)
-        .await;
-        match groups {
-            Ok(groups) => {
-                for group in groups {
-                    add(&mut redis, &group, Event::StreamStart.points()).await;
-                }
-            }
-            Err(e) => log::debug!("trending {streamer} went live: {e}"),
-        }
-    });
-}
-
 async fn window_scores(redis: &Redis) -> Result<HashMap<String, i64>, redis::RedisError> {
     let today = Utc::now().date_naive();
     let days = window(today);
@@ -223,14 +197,7 @@ async fn candidates(db: &PgPool) -> Result<Vec<Candidate>, sqlx::Error> {
 }
 
 async fn live_by_group(s: &AppState) -> Option<HashMap<String, Vec<String>>> {
-    let names: Vec<String> = match crate::live_set(s).await {
-        Ok(set) => set.iter().cloned().collect(),
-        Err(e) => {
-            log::debug!("trending live: {}", e.message());
-            return None;
-        }
-    };
-    match crate::groups::live_members(&s.db, &names).await {
+    match crate::groups::live_members(&s.db, &[]).await {
         Ok(by_group) => Some(by_group),
         Err(e) => {
             log::debug!("trending live members: {e}");
@@ -423,16 +390,11 @@ mod tests {
     }
 
     #[test]
-    fn a_stream_start_is_worth_ten() {
-        assert_eq!(Event::StreamStart.points(), 10);
+    fn each_event_is_worth_its_points() {
         assert_eq!(Event::Line.points(), 1);
         assert_eq!(Event::Reaction.points(), 1);
         assert_eq!(Event::Join.points(), 1);
         assert_eq!(Event::VoiceMinutes(7).points(), 7);
         assert_eq!(Event::VoiceMinutes(-2).points(), 0);
-        let scores = counts(&[("streamed", Event::StreamStart.points()), ("chatty", 9 * Event::Line.points())]);
-        let ranked = rank(vec![candidate("chatty", 99, 1), candidate("streamed", 1, 1)], &scores, TOP);
-        assert_eq!(names(&ranked), vec!["streamed", "chatty"]);
-        assert_eq!(ranked[0].score, 10);
     }
 }

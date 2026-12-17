@@ -58,7 +58,7 @@ pub(crate) fn tokens(text: &str) -> Vec<String> {
 }
 
 async fn known(db: &PgPool, names: &[String]) -> Result<HashSet<String>, sqlx::Error> {
-    let rows: Vec<String> = sqlx::query_scalar("SELECT s.name FROM streamers s WHERE s.name = ANY($1) AND (s.password_hash IS NOT NULL OR s.is_test)")
+    let rows: Vec<String> = sqlx::query_scalar("SELECT s.name FROM streamers s WHERE s.name = ANY($1) AND s.password_hash IS NOT NULL")
         .bind(names)
         .fetch_all(db)
         .await?;
@@ -125,7 +125,7 @@ type HitRow = (String, bool, bool, Option<i64>);
 
 fn fit(row: &str) -> String {
     format!(
-        "({row}.password_hash IS NOT NULL OR {row}.is_test) AND {}",
+        "{row}.password_hash IS NOT NULL AND {}",
         aimed(row)
     )
 }
@@ -170,11 +170,9 @@ async fn recent_speakers(redis: &Redis, room: &str) -> Spoke {
 }
 
 fn recent_chatters() -> &'static str {
-    "SELECT coalesce(u.id, t.id) AS user_id, min(c.ord) AS ord
+    "SELECT u.id AS user_id, min(c.ord) AS ord
      FROM unnest($5::uuid[], $7::text[]) WITH ORDINALITY AS c(uid, speaker, ord)
-     LEFT JOIN streamers u ON u.id = c.uid
-     LEFT JOIN streamers t ON c.uid IS NULL AND t.name = c.speaker AND t.is_test
-     WHERE coalesce(u.id, t.id) IS NOT NULL
+     JOIN streamers u ON u.id = c.uid
      GROUP BY 1"
 }
 
@@ -241,7 +239,7 @@ async fn dm_hits(db: &PgPool, me: Uuid, name: &str, q: &str) -> Result<Vec<Hit>,
                 s.id <> $2
                 AND EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = $2 AND f.followed_id = s.id)
                 AND EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = s.id AND f.followed_id = $2)
-         FROM streamers s WHERE s.name = $1 AND (s.password_hash IS NOT NULL OR s.is_test)",
+         FROM streamers s WHERE s.name = $1 AND s.password_hash IS NOT NULL",
     ))
     .bind(&name)
     .bind(me)
@@ -477,17 +475,6 @@ mod tests {
         follow(pool, b, a).await;
     }
 
-    async fn a_test_account(pool: &PgPool, name: &str) -> Uuid {
-        let id = row(pool, name, Some("h")).await;
-        sqlx::query("UPDATE streamers SET is_test = true WHERE id = $1").bind(id).execute(pool).await.unwrap();
-        id
-    }
-
-    async fn a_dummy(pool: &PgPool, name: &str) -> Uuid {
-        crate::test_streamers::mark(pool, name).await.unwrap();
-        sqlx::query_scalar("SELECT id FROM streamers WHERE name = $1").bind(name).fetch_one(pool).await.unwrap()
-    }
-
     async fn forget(pool: &PgPool, ids: &[Uuid], rooms: &[String]) {
         sqlx::query("DELETE FROM chat_lines WHERE room = ANY($1)").bind(rooms).execute(pool).await.unwrap();
         for room in rooms {
@@ -509,7 +496,7 @@ mod tests {
         let f = row(&pool, &n("f"), Some("h")).await;
         let o = row(&pool, &n("o"), Some("h")).await;
         let u = row(&pool, &n("u"), None).await;
-        let t = a_test_account(&pool, &n("t")).await;
+        let t = row(&pool, &n("t"), Some("h")).await;
         let z = row(&pool, &n("z"), Some("h")).await;
         let room = n("s");
         says(&pool, &room, 1, &n("a"), Some(a)).await;
@@ -533,7 +520,7 @@ mod tests {
         assert_eq!(ask(String::new(), 2).await, vec![n("s"), n("t")]);
         assert_eq!(ask(n("b"), 6).await, vec![n("b")]);
         assert_eq!(ask(n("a"), 6).await, vec![n("a")], "a chatter who is a friend is listed once");
-        assert_eq!(ask(n("t"), 6).await, vec![n("t")], "a test account is listed");
+        assert_eq!(ask(n("t"), 6).await, vec![n("t")], "another account is listed");
         assert_eq!(ask(n("c"), 6).await, Vec::<String>::new(), "never the caller");
         assert_eq!(ask(n("u"), 6).await, Vec::<String>::new(), "never an unverified name");
         assert_eq!(ask(n("zz"), 6).await, Vec::<String>::new());
@@ -577,13 +564,12 @@ mod tests {
         let m = row(&pool, &n("m"), Some("h")).await;
         let x = row(&pool, &n("x"), Some("h")).await;
         let outside = row(&pool, &n("o"), Some("h")).await;
-        let t = a_test_account(&pool, &n("t")).await;
-        let d = a_dummy(&pool, &n("d")).await;
+        let t = row(&pool, &n("t"), Some("h")).await;
         let u = row(&pool, &n("u"), None).await;
-        for user in [me, a, b, m, x, t, d, u] {
+        for user in [me, a, b, m, x, t, u] {
             a_member(&pool, &group, user).await;
         }
-        for user in [me, a, m, t, d, u] {
+        for user in [me, a, m, t, u] {
             sqlx::query("INSERT INTO role_members (user_id, role_id) VALUES ($1, $2)").bind(user).bind(role).execute(&pool).await.unwrap();
         }
         let secret = format!("{group}/secret");
@@ -591,7 +577,6 @@ mod tests {
         says(&pool, &secret, 2, &n("a"), Some(a)).await;
         says(&pool, &secret, 3, &n("c"), Some(me)).await;
         says(&pool, &secret, 4, &n("u"), Some(u)).await;
-        says(&pool, &secret, 5, &n("d"), None).await;
         let in_secret = Ctx::Channel(group.clone(), "secret".into());
         let in_general = Ctx::Channel(group.clone(), "general".into());
 
@@ -599,10 +584,10 @@ mod tests {
             let pool = pool.clone();
             async move { suggest(&pool, &redis().await, who, false, &ctx, &q, 8).await }
         };
-        assert_eq!(names(got(me, in_secret.clone(), String::new()).await.unwrap()), vec![n("d"), n("a")], "a chatter who lost the channel is left out");
-        assert_eq!(names(got(me, in_secret.clone(), p.clone()).await.unwrap()), vec![n("d"), n("a"), n("m"), n("t")], "members who see it, never one who can't or an outsider");
+        assert_eq!(names(got(me, in_secret.clone(), String::new()).await.unwrap()), vec![n("a")], "a chatter who lost the channel is left out");
+        assert_eq!(names(got(me, in_secret.clone(), p.clone()).await.unwrap()), vec![n("a"), n("m"), n("t")], "members who see it, never one who can't or an outsider");
         assert_eq!(names(got(me, in_secret.clone(), n("b")).await.unwrap()), Vec::<String>::new());
-        assert_eq!(names(got(x, in_general.clone(), p.clone()).await.unwrap()), vec![n("a"), n("b"), n("c"), n("d"), n("m"), n("t")]);
+        assert_eq!(names(got(x, in_general.clone(), p.clone()).await.unwrap()), vec![n("a"), n("b"), n("c"), n("m"), n("t")]);
         assert_eq!(names(got(x, in_general.clone(), String::new()).await.unwrap()), Vec::<String>::new(), "no members on an empty q");
 
         assert_eq!(status_of(got(x, in_secret.clone(), String::new()).await.unwrap_err()), StatusCode::FORBIDDEN);
@@ -612,7 +597,7 @@ mod tests {
         assert!(suggest(&pool, &redis().await, x, true, &in_secret, "", 8).await.is_ok(), "a site admin sees every channel");
 
         sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
-        forget(&pool, &[me, a, b, m, x, outside, t, d, u], &[secret]).await;
+        forget(&pool, &[me, a, b, m, x, outside, t, u], &[secret]).await;
     }
 
     #[tokio::test]
@@ -625,13 +610,11 @@ mod tests {
         let f = row(&pool, &n("f"), Some("h")).await;
         let o = row(&pool, &n("o"), Some("h")).await;
         let u = row(&pool, &n("u"), None).await;
-        let t = a_test_account(&pool, &n("t")).await;
+        let t = row(&pool, &n("t"), Some("h")).await;
         befriend(&pool, me, f).await;
         befriend(&pool, me, u).await;
         befriend(&pool, me, t).await;
         follow(&pool, me, o).await;
-        let d = a_dummy(&pool, &n("d")).await;
-        befriend(&pool, me, d).await;
         let dm = |name: String, q: String| {
             let pool = pool.clone();
             async move { suggest(&pool, &redis().await, me, false, &Ctx::Dm(name), &q, 6).await }
@@ -641,13 +624,11 @@ mod tests {
         assert_eq!(names(dm(n("f"), p.clone()).await.unwrap()), vec![n("f")]);
         assert_eq!(names(dm(n("f"), "zz".into()).await.unwrap()), Vec::<String>::new());
         assert_eq!(names(dm(n("t"), String::new()).await.unwrap()), vec![n("t")]);
-        let dummy = dm(n("d"), String::new()).await.unwrap();
-        assert_eq!(dummy.iter().map(|h| (h.name.clone(), h.verified)).collect::<Vec<_>>(), vec![(n("d"), false)]);
         for stranger in [n("o"), n("u"), n("c"), n("nobody")] {
             assert_eq!(status_of(dm(stranger.clone(), String::new()).await.unwrap_err()), StatusCode::FORBIDDEN, "{stranger}");
         }
 
-        forget(&pool, &[me, f, o, u, t, d], &[]).await;
+        forget(&pool, &[me, f, o, u, t], &[]).await;
     }
 
     #[tokio::test]
@@ -659,7 +640,7 @@ mod tests {
         let me = row(&pool, &n("c"), Some("h")).await;
         let a = row(&pool, &n("a"), Some("h")).await;
         let u = row(&pool, &n("u"), None).await;
-        let t = a_test_account(&pool, &n("t")).await;
+        let t = row(&pool, &n("t"), Some("h")).await;
         let text = format!("hey @{} and @{} and @{} and @{} x@{}.com @{}", n("a").to_uppercase(), n("u"), n("t"), n("nobody"), n("a"), n("a"));
 
         assert_eq!(resolve(&pool, &text).await, vec![n("a"), n("t")]);
@@ -667,8 +648,8 @@ mod tests {
 
         let room = n("room");
         let mentions = resolve(&pool, &format!("hey @{} and @{}", n("a"), n("u"))).await;
-        crate::history::store(&pool, &room, "1729000000000-0", (&n("c"), Some(me), None), &text, None, (None, None), false, true, &[], None, &mentions).await.unwrap();
-        crate::history::store(&pool, &room, "1729000000001-0", (&n("c"), Some(me), None), "plain", None, (None, None), false, true, &[], None, &[]).await.unwrap();
+        crate::history::store(&pool, &room, "1729000000000-0", (&n("c"), Some(me)), &text, None, (None, None), true, &[], None, &mentions).await.unwrap();
+        crate::history::store(&pool, &room, "1729000000001-0", (&n("c"), Some(me)), "plain", None, (None, None), true, &[], None, &[]).await.unwrap();
         let kept: Vec<String> = sqlx::query_scalar("SELECT mentions FROM chat_lines WHERE room = $1 AND id = '1729000000000-0'").bind(&room).fetch_one(&pool).await.unwrap();
         assert_eq!(kept, vec![n("a")]);
         let lines = crate::history::by_account(&pool, std::slice::from_ref(&room), me, None, 10).await.unwrap();
@@ -678,53 +659,5 @@ mod tests {
         assert_eq!(json[1]["mentions"], serde_json::json!([n("a")]));
 
         forget(&pool, &[me, a, u, t], &[room]).await;
-    }
-
-    #[tokio::test]
-    #[ignore]
-    async fn a_said_mention_of_a_test_streamer_resolves() {
-        let pool = test_db().await;
-        let p = format!("mr{}-", std::process::id());
-        let n = |x: &str| format!("{p}{x}");
-        let d = a_dummy(&pool, &n("d")).await;
-        let g = row(&pool, &n("g"), None).await;
-
-        assert_eq!(resolve(&pool, &format!("hi @{} and @{}", n("d").to_uppercase(), n("g"))).await, vec![n("d")]);
-
-        forget(&pool, &[d, g], &[]).await;
-    }
-
-    #[tokio::test]
-    #[ignore]
-    async fn a_bare_at_in_a_test_streamers_room_puts_the_streamer_first() {
-        let pool = test_db().await;
-        let p = format!("mt{}-", std::process::id());
-        let n = |x: &str| format!("{p}{x}");
-        let streamer = a_dummy(&pool, &n("s")).await;
-        let other = a_dummy(&pool, &n("o")).await;
-        let me = row(&pool, &n("c"), Some("h")).await;
-        let v = row(&pool, &n("v"), Some("h")).await;
-        let f = row(&pool, &n("f"), Some("h")).await;
-        let g = row(&pool, &n("g"), None).await;
-        let room = n("s");
-        says(&pool, &room, 1, &n("o"), None).await;
-        says(&pool, &room, 2, &n("g"), None).await;
-        says(&pool, &room, 3, &n("g"), Some(g)).await;
-        says(&pool, &room, 4, &n("c"), Some(me)).await;
-        says(&pool, &room, 5, &n("v"), Some(v)).await;
-        says(&pool, &room, 6, &n("s"), None).await;
-        follow(&pool, me, f).await;
-        let ctx = Ctx::Stream(room.clone());
-
-        let empty = names(suggest(&pool, &redis().await, me, false, &ctx, "", 8).await.unwrap());
-        assert_eq!(empty, vec![n("s"), n("v"), n("o"), n("f")]);
-        assert!(!empty.contains(&n("c")) && !empty.contains(&n("g")));
-        let lettered = names(suggest(&pool, &redis().await, me, false, &ctx, &p[..1], 8).await.unwrap());
-        assert_eq!(lettered.first(), Some(&n("s")));
-        assert!(!lettered.contains(&n("c")) && !lettered.contains(&n("g")));
-        let unverified: Vec<String> = suggest(&pool, &redis().await, me, false, &ctx, "", 8).await.unwrap().into_iter().filter(|h| !h.verified).map(|h| h.name).collect();
-        assert_eq!(unverified, vec![n("s"), n("o")]);
-
-        forget(&pool, &[streamer, other, me, v, f, g], &[room]).await;
     }
 }

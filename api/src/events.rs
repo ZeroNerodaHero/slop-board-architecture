@@ -22,7 +22,7 @@ use crate::auth::{is_claimed, whoami, NICK_HAS_ACCOUNT};
 use crate::chat::{clean_nick, valid_nick};
 use crate::presence::{self, Presence, Status, EVENTS_KEEP, EVENTS_KEY, SEEN_TTL_SECS, SEEN_WINDOW_MS};
 use crate::socket::{first_text, frame_of, locked, ping, send, send_frame, Beat, Heartbeat, IpSlots, DRAIN_LIMIT, MAX_FRAME_BYTES, READ_BLOCK_MS, SEND_TIMEOUT};
-use crate::{live_key, valid_name};
+use crate::valid_name;
 
 const REPLAY_MS: i64 = 10_000;
 const RECHECK_EVERY: Duration = Duration::from_secs(30);
@@ -110,7 +110,6 @@ pub(crate) struct Gateway {
     redis: Redis,
     client: redis::Client,
     shutdown: watch::Receiver<bool>,
-    dummy_prefix: String,
     host: Arc<str>,
     next: Arc<AtomicU64>,
     registry: Registry,
@@ -380,7 +379,6 @@ pub(crate) async fn run(db: PgPool, redis_url: &str, port: u16) -> anyhow::Resul
     let client = redis::Client::open(redis_url)?;
     let redis = crate::connect_redis(redis_url).await;
     let (stop, shutdown) = watch::channel(false);
-    let dummy_prefix = std::env::var("DUMMY_PREFIX").unwrap_or_else(|_| "dummy-".into());
     let limits = crate::ratelimit::ByIp { redis: redis.clone(), rule: crate::ratelimit::events_rule };
     let admin_names: Vec<String> = std::env::var("ADMIN_NAMES")
         .unwrap_or_default()
@@ -390,7 +388,7 @@ pub(crate) async fn run(db: PgPool, redis_url: &str, port: u16) -> anyhow::Resul
         .collect();
     let admins: Vec<Uuid> = crate::debug::admins_with_accounts(&db, admin_names).await?.into_iter().map(|a| a.id).collect();
     let health_redis = redis.clone();
-    let gateway = Gateway::new(db, redis, client, shutdown, dummy_prefix, admins);
+    let gateway = Gateway::new(db, redis, client, shutdown, admins);
     let sockets = gateway.registry();
 
     let router = Router::new()
@@ -418,7 +416,7 @@ pub(crate) async fn run(db: PgPool, redis_url: &str, port: u16) -> anyhow::Resul
 }
 
 impl Gateway {
-    pub(crate) fn new(db: PgPool, redis: Redis, client: redis::Client, shutdown: watch::Receiver<bool>, dummy_prefix: String, admins: Vec<Uuid>) -> Self {
+    pub(crate) fn new(db: PgPool, redis: Redis, client: redis::Client, shutdown: watch::Receiver<bool>, admins: Vec<Uuid>) -> Self {
         let host = std::env::var("HOSTNAME").ok().filter(|h| !h.trim().is_empty()).unwrap_or_else(|| "events".into());
         let (leaves, left) = mpsc::unbounded_channel();
         let g = Gateway {
@@ -426,7 +424,6 @@ impl Gateway {
             redis,
             client,
             shutdown,
-            dummy_prefix,
             host: host.into(),
             next: Arc::new(AtomicU64::new(1)),
             registry: Registry::default(),
@@ -596,14 +593,13 @@ impl Gateway {
 
     async fn word(&self, name: &str, want_status: bool) -> (Presence, Status) {
         let mut r = self.redis.clone();
-        let live: bool = r.exists(live_key(name)).await.unwrap_or(false);
-        let here = if live { false } else { presence::here(&mut r, name).await.unwrap_or(false) };
-        let status = if want_status || (here && !live) {
+        let here = presence::here(&mut r, name).await.unwrap_or(false);
+        let status = if want_status || here {
             presence::status_of(&self.db, name).await.unwrap_or_default()
         } else {
             Status::default()
         };
-        (presence::derive(live, here, status), status)
+        (presence::derive(false, here, status), status)
     }
 
     async fn push(&self, name: &str) {
@@ -1092,16 +1088,12 @@ impl Gateway {
     }
 }
 
-fn guest_name(nick: Option<&str>, dummy_prefix: &str) -> Result<Option<String>, Refused> {
+fn guest_name(nick: Option<&str>) -> Result<Option<String>, Refused> {
     let Some(nick) = nick.map(clean_nick).filter(|n| !n.is_empty()) else { return Ok(None) };
     if !valid_nick(&nick) {
         return Err(Refused("bad nick. 1 to 24 letters, digits, _ -"));
     }
-    let name = nick.to_lowercase();
-    if name.starts_with(dummy_prefix) {
-        return Err(Refused("that nick belongs to the fake streams. pick another"));
-    }
-    Ok(Some(name))
+    Ok(Some(nick.to_lowercase()))
 }
 
 async fn identify(g: &Gateway, headers: &HeaderMap, nick: Option<&str>) -> Result<(Option<String>, Option<Uuid>), Refused> {
@@ -1115,7 +1107,7 @@ async fn identify_as(g: &Gateway, me: Result<Option<crate::auth::Account>, ()>, 
         Ok(None) => {}
         Err(()) => return Ok((None, None)),
     }
-    let Some(name) = guest_name(nick, &g.dummy_prefix)? else { return Ok((None, None)) };
+    let Some(name) = guest_name(nick)? else { return Ok((None, None)) };
     match is_claimed(&g.db, &name).await {
         Ok(false) => Ok((Some(name), None)),
         Ok(true) => Err(Refused(NICK_HAS_ACCOUNT)),
@@ -1412,7 +1404,7 @@ mod tests {
     }
 
     fn named(nick: Option<&str>) -> Result<Option<String>, &'static str> {
-        guest_name(nick, "dummy-").map_err(|Refused(why)| why)
+        guest_name(nick).map_err(|Refused(why)| why)
     }
 
     #[test]
@@ -1426,7 +1418,6 @@ mod tests {
         assert_eq!(named(Some("bad nick!")), Err("bad nick. 1 to 24 letters, digits, _ -"));
         assert_eq!(named(Some("   ")), Ok(None));
         assert_eq!(named(None), Ok(None));
-        assert_eq!(named(Some("Dummy-x")), Err("that nick belongs to the fake streams. pick another"));
     }
 
     #[test]

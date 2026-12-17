@@ -917,7 +917,7 @@ pub(crate) async fn channels_of(s: &AppState, server: &str, user: Option<Uuid>, 
 }
 
 pub(crate) async fn live_in(s: &AppState, group: &str) -> Result<Vec<String>, ApiError> {
-    let mut living = live_members(&s.db, &live_names(s).await?).await?;
+    let mut living = live_members(&s.db, &[]).await?;
     Ok(living.remove(group).unwrap_or_default())
 }
 
@@ -946,10 +946,6 @@ struct ServerView {
     channels: Vec<ChannelView>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     muted: Vec<String>,
-}
-
-async fn live_names(s: &AppState) -> Result<Vec<String>, ApiError> {
-    Ok(crate::live_set(s).await?.iter().cloned().collect())
 }
 
 pub(crate) async fn live_members(db: &PgPool, names: &[String]) -> Result<HashMap<String, Vec<String>>, sqlx::Error> {
@@ -1087,7 +1083,7 @@ async fn explore_rows(db: &PgPool, user: Option<Uuid>, admin: bool) -> Result<Ve
 async fn explore(State(s): State<AppState>, Me(me): Me) -> ApiResult {
     let user = me.as_ref().map(|a| a.id);
     let admin = me.as_ref().is_some_and(|a| s.admins.iter().any(|admin| admin.id == a.id));
-    let mut living = live_members(&s.db, &live_names(&s).await?).await?;
+    let mut living = live_members(&s.db, &[]).await?;
     let owned: Vec<String> = sqlx::query_scalar("SELECT group_name FROM memberships WHERE user_id = $1 AND owner").bind(user).fetch_all(&s.db).await?;
     let rows = explore_rows(&s.db, user, admin).await?;
     let cap = match user {

@@ -19,7 +19,7 @@ use tokio::sync::Semaphore;
 use crate::groups::Badge;
 use crate::presence::Presence;
 use crate::profile::{self, Profile};
-use crate::{is_live, valid_name, AppState};
+use crate::{valid_name, AppState};
 
 mod about;
 mod bury;
@@ -482,9 +482,6 @@ pub(crate) fn route_of(path: &str) -> Route {
 }
 
 async fn about_card(s: &AppState, origin: &str, name: &str) -> Response {
-    if !matches!(crate::test_streamers::hidden(&s.db, s.hide_test, name).await, Ok(false)) {
-        return head_out(&site_head(origin), HEAD_CACHE);
-    }
     match profile::load_profile(&s.db, name).await {
         Ok(p) if p.verified => match crate::about_blocks::published(s, name).await {
             Ok(page) => head_out(&about_head(origin, &p, page.layout().as_deref()), HEAD_CACHE),
@@ -1091,21 +1088,18 @@ async fn group_image(State(s): State<AppState>, Path(file): Path<String>) -> Res
 
 async fn watch_image(State(s): State<AppState>, Path(file): Path<String>) -> Response {
     let Some(name) = png_name(&file) else { return site_image().await };
-    if !matches!(crate::test_streamers::hidden(&s.db, s.hide_test, &name).await, Ok(false)) {
-        return site_image().await;
-    }
-    let (p, live) = match (profile::load_profile(&s.db, &name).await, is_live(&s, &name).await) {
-        (Ok(p), live) => (p, live.unwrap_or(false)),
-        (Err(e), _) => {
+    let p = match profile::load_profile(&s.db, &name).await {
+        Ok(p) => p,
+        Err(e) => {
             log::warn!("postgres: share card for {name}: {e}");
             return busy();
         }
     };
-    if !p.verified && !live {
+    if !p.verified {
         return site_image().await;
     }
     let badge = crate::groups::badge_of(&s.db, &name).await.ok().flatten();
-    let key = format!("watch:{name}:{}", watch_version(&p, live, badge.as_ref()));
+    let key = format!("watch:{name}:{}", watch_version(&p, false, badge.as_ref()));
     if let Some(png) = recall(&key) {
         return png_out(&png);
     }
@@ -1118,15 +1112,12 @@ async fn watch_image(State(s): State<AppState>, Path(file): Path<String>) -> Res
         }
         None => Mark::Blank,
     };
-    let art = Art { background, fill: name_color(&name), icon, face: name.clone(), name: name.clone(), tag: None, live, line: None, logo: true, mark };
+    let art = Art { background, fill: name_color(&name), icon, face: name.clone(), name: name.clone(), tag: None, live: false, line: None, logo: true, mark };
     draw(key, move || render(&art)).await
 }
 
 async fn about_image(State(s): State<AppState>, Path(file): Path<String>) -> Response {
     let Some(name) = png_name(&file) else { return site_image().await };
-    if !matches!(crate::test_streamers::hidden(&s.db, s.hide_test, &name).await, Ok(false)) {
-        return site_image().await;
-    }
     let p = match profile::load_profile(&s.db, &name).await {
         Ok(p) if p.verified => p,
         Ok(_) => return site_image().await,
@@ -1156,7 +1147,7 @@ async fn about_image(State(s): State<AppState>, Path(file): Path<String>) -> Res
         let counted = page.blocks.iter().any(|b| b.kind == "stats" && about::seen(b, page.cols));
         let (followers, streams) = if counted {
             let followers = crate::follows::stats(&s.db, &name, None).await.map(|f| f.followers).unwrap_or(0);
-            (followers, crate::about_blocks::streams(&s, &name, &page).await.unwrap_or(0))
+            (followers, 0)
         } else {
             (0, 0)
         };

@@ -491,7 +491,7 @@ pub(crate) struct Gate {
 }
 
 #[derive(Clone)]
-enum GateStore {
+pub(crate) enum GateStore {
     Redis(redis::aio::ConnectionManager),
     Mem(Arc<Mutex<HashMap<String, (String, Instant)>>>),
 }

@@ -37,6 +37,7 @@ impl Drain {
         first
     }
 
+    #[cfg(test)]
     pub(crate) fn watch(&self) -> tokio::sync::watch::Receiver<bool> {
         self.tx.subscribe()
     }
@@ -53,10 +54,6 @@ pub(crate) fn draining() -> bool {
 
 pub(crate) fn start_drain() -> bool {
     drain().start()
-}
-
-pub(crate) fn drain_watch() -> tokio::sync::watch::Receiver<bool> {
-    drain().watch()
 }
 
 pub(crate) fn drain_grace(raw: Option<&str>) -> Duration {
