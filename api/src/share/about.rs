@@ -41,7 +41,6 @@ pub(crate) struct PageArt {
     pub(crate) icon: Option<Vec<u8>>,
     pub(crate) name: String,
     pub(crate) followers: i64,
-    pub(crate) streams: i64,
     pub(crate) joined: String,
     pub(crate) socials: Vec<String>,
 }
@@ -595,7 +594,7 @@ fn compact(n: i64) -> String {
 }
 
 fn stats(b: &Block, a: Rect, art: &PageArt, lit: bool) -> String {
-    let mut figures = vec![(compact(art.followers), "followers"), (compact(art.streams), "streams")];
+    let mut figures = vec![(compact(art.followers), "followers")];
     if !art.joined.is_empty() {
         figures.push((art.joined.clone(), "joined"));
     }

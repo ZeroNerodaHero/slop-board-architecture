@@ -451,7 +451,6 @@ pub(crate) async fn room(State(s): State<AppState>, Path(group): Path<String>, Q
     let roles = roles_of(&s.db, &group).await?;
     let channels = groups::channels_of(&s, &group, user, admin).await?;
     let sees = crate::moderate::sees_group(public, adult, mine, admin);
-    let live = if sees { groups::live_in(&s, &group).await? } else { Vec::new() };
     let muted = groups::muted_in(&s.db, user, &group).await?;
     let seen = groups::visible_channels(&s.db, &group, user, admin).await?;
     let pins = crate::pins::pinned_ids(&s.db, &group, &seen).await?;
@@ -498,7 +497,6 @@ pub(crate) async fn room(State(s): State<AppState>, Path(group): Path<String>, Q
         "channels": channels,
         "muted": muted,
         "pins": pins,
-        "live": live,
         "voice": voice,
         "roster": roster,
         "roster_next": roster_next,
@@ -2528,7 +2526,7 @@ mod tests {
 
     fn line(id: &str, text: &str) -> crate::chat::Line {
         serde_json::from_value(json!({
-            "id": id, "from": "al", "text": text, "streamer": false, "verified": true, "groups": [],
+            "id": id, "from": "al", "text": text, "verified": true, "groups": [],
             "avatar": null, "oauth_verified": false, "at": 0
         }))
         .unwrap()

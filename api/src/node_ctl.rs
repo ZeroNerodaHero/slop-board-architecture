@@ -199,7 +199,7 @@ pub(crate) fn in_project(c: &Value, project: &str) -> bool {
     c.pointer("/Labels/com.docker.compose.project").or_else(|| c.pointer("/Config/Labels/com.docker.compose.project")).and_then(Value::as_str) == Some(project)
 }
 
-pub(crate) const EXEC_SERVICES: [&str; 4] = ["api", "chat", "events", "home"];
+pub(crate) const EXEC_SERVICES: [&str; 3] = ["api", "chat", "events"];
 
 fn service(c: &Value) -> &str {
     c.pointer("/Labels/com.docker.compose.service").or_else(|| c.pointer("/Config/Labels/com.docker.compose.service")).and_then(Value::as_str).unwrap_or("")
@@ -329,7 +329,7 @@ async fn exec(
     }
     match allowed(&app, &id).await {
         Ok(c) if shell_ok(&c) => {}
-        Ok(_) => return refuse(StatusCode::FORBIDDEN, "a shell only opens in api, chat, events or home"),
+        Ok(_) => return refuse(StatusCode::FORBIDDEN, "a shell only opens in api, chat or events"),
         Err(r) => return r,
     }
     let create = json!({ "AttachStdin": true, "AttachStdout": true, "AttachStderr": true, "Tty": true, "Cmd": SHELL, "Env": ["TERM=xterm-256color"] });
@@ -496,7 +496,7 @@ mod tests {
             }
             json!({ "Labels": labels, "Mounts": [] })
         };
-        for (svc, role) in [("api-2", "api"), ("chat-8", "chat"), ("events-3", "events"), ("home-2", "home")] {
+        for (svc, role) in [("api-2", "api"), ("chat-8", "chat"), ("events-3", "events")] {
             assert!(shell_ok(&inst(svc, Some(role))), "{svc}");
         }
         assert!(shell_ok(&json!({ "Config": { "Labels": { "com.docker.compose.service": "api-2", "slop.role": "api" } } })), "labels from an inspect");

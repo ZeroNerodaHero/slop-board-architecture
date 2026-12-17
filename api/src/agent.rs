@@ -188,7 +188,7 @@ impl Container {
 
 pub(crate) fn role_of(name: &str) -> &str {
     match name.rsplit_once('-') {
-        Some((base, i)) if matches!(base, "api" | "chat" | "events" | "home") && i.parse::<u8>().is_ok_and(|i| (2..=8).contains(&i)) => base,
+        Some((base, i)) if matches!(base, "api" | "chat" | "events") && i.parse::<u8>().is_ok_and(|i| (2..=8).contains(&i)) => base,
         _ => name,
     }
 }
@@ -840,7 +840,7 @@ async fn one_container(socket: String, summary: Value) -> Option<(String, Contai
         networks: parse_networks(&summary),
         ports: parse_ports(&summary),
         depends_on: parse_depends_on(label("com.docker.compose.depends_on").as_deref()),
-        role: label("slop.role").filter(|r| matches!(r.as_str(), "api" | "chat" | "events" | "home")),
+        role: label("slop.role").filter(|r| matches!(r.as_str(), "api" | "chat" | "events")),
         instance: label("slop.instance").and_then(|i| i.parse::<u8>().ok()).filter(|i| (1..=8).contains(i)),
         revision: label("org.opencontainers.image.revision").as_deref().and_then(short_hex),
         release: label("org.opencontainers.image.version").filter(|v| release_ok(v)),
@@ -1310,12 +1310,12 @@ mod tests {
                 { "PrivatePort": 4000, "Type": "tcp" },
                 { "IP": "0.0.0.0", "PrivatePort": 7882, "PublicPort": 7882, "Type": "udp" }
             ],
-            "NetworkSettings": { "Networks": { "stream_stats": { "IPAddress": "172.18.0.4" }, "stream_default": { "IPAddress": "172.19.0.2" } } }
+            "NetworkSettings": { "Networks": { "nodentity_stats": { "IPAddress": "172.18.0.4" }, "nodentity_default": { "IPAddress": "172.19.0.2" } } }
         });
         let ports = parse_ports(&summary);
         let p = |port: u16, proto: &str, published: Option<u16>, loopback: bool| Port { port, proto: proto.into(), published, loopback };
         assert_eq!(ports, vec![p(443, "tcp", Some(443), false), p(3002, "tcp", Some(3002), true), p(4000, "tcp", None, false), p(7882, "udp", Some(7882), false)]);
-        assert_eq!(parse_networks(&summary), vec!["stream_default", "stream_stats"]);
+        assert_eq!(parse_networks(&summary), vec!["nodentity_default", "nodentity_stats"]);
         assert!(!serde_json::to_string(&ports).unwrap().contains("127.0.0.1"));
         assert_eq!(parse_depends_on(Some("redis:service_healthy:false,database:service_healthy:true")), vec!["database", "redis"]);
         assert!(parse_depends_on(None).is_empty());

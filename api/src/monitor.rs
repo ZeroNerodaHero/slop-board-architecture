@@ -2630,10 +2630,10 @@ mod tests {
     #[test]
     fn image_tags_are_the_tag_alone() {
         for (image, want) in [
-            ("ghcr.io/owner/stream-api:30b022d", Some("30b022d")),
-            ("localhost:5000/stream-api:abc", Some("abc")),
+            ("ghcr.io/owner/nodentity-api:30b022d", Some("30b022d")),
+            ("localhost:5000/nodentity-api:abc", Some("abc")),
             ("redis:7-alpine", Some("7-alpine")),
-            ("localhost:5000/stream-api", None),
+            ("localhost:5000/nodentity-api", None),
             ("caddy", None),
             ("postgres@sha256:0123456789abcdef0123", Some("0123456789ab")),
             ("postgres:17@sha256:0123456789abcdef0123", Some("17")),
@@ -2650,7 +2650,7 @@ mod tests {
         let meta = Machine { ip: Some("10.66.0.3".into()), priority: Some(1), trusted: Some(false), state: Some("unreachable".into()) };
         let s = TargetState { name: "eve".into(), url: t.url.clone(), status: Status::Down, reason: Some("no answer in 5s".into()), ..Default::default() };
         let mut h = History::default();
-        h.latest = Some(Sample { at: at(60), containers: vec![Container { name: "api".into(), image: "ghcr.io/owner/stream-api:30b022d".into(), state: "running".into(), health: Some("unhealthy".into()), restarts: Some(2), ..Default::default() }], ..Default::default() });
+        h.latest = Some(Sample { at: at(60), containers: vec![Container { name: "api".into(), image: "ghcr.io/owner/nodentity-api:30b022d".into(), state: "running".into(), health: Some("unhealthy".into()), restarts: Some(2), ..Default::default() }], ..Default::default() });
         h.agent = Some(json!({ "build": "30b022d", "up_secs": 5 }));
         let v = machine_view(&t, false, Some(&meta), Some("10.66.0.1"), Some(&s), Some(&h));
         assert_eq!((v["role"].as_str(), v["ip"].as_str(), v["priority"].as_u64(), v["trusted"].as_bool(), v["fleet_state"].as_str()), (Some("node"), Some("10.66.0.3"), Some(1), Some(false), Some("unreachable")));
@@ -2935,7 +2935,7 @@ mod tests {
         assert!(!t.recent[0].ok && t.recent[0].error.as_deref() == Some("no answer in 5s"));
         assert!(t.recent[1].ok && t.recent[1].ms == 10 && t.recent[1].at == Some(at(150)));
         let poll = ApiHealth { from: "monitor".into(), path: POLL_PATH.into(), every_secs: 15, runs: t.recent.iter().cloned().collect() };
-        let s = Sample { containers: vec![Container { name: "stream-api-1".into(), service: Some("api".into()), ..Default::default() }, Container { name: "chat".into(), ..Default::default() }], ..Default::default() };
+        let s = Sample { containers: vec![Container { name: "nodentity-api-1".into(), service: Some("api".into()), ..Default::default() }, Container { name: "chat".into(), ..Default::default() }], ..Default::default() };
         let out = with_poll(&s, Some(poll));
         assert_eq!(out.containers[0].api.as_ref().map(|a| a.runs.len()), Some(KEEP_POLLS));
         assert!(out.containers[1].api.is_none());
@@ -2962,7 +2962,7 @@ mod tests {
             "active": [
                 { "machine": "pc1", "service": "chat", "k": 1, "n": 2, "phase": "done", "instance": 1, "updated": 1_000 },
                 { "machine": "pc1", "service": "api", "k": 2, "n": 3, "phase": "restarting", "instance": 2, "updated": 1_010 },
-                { "machine": "hub", "service": "home", "k": 1, "n": 1, "phase": "restarting", "instance": 1, "updated": 990 }
+                { "machine": "hub", "service": "events", "k": 1, "n": 1, "phase": "restarting", "instance": 1, "updated": 990 }
             ],
             "recent": [
                 { "at": 1_010, "machine": "pc1", "service": "api", "i": 2, "k": 2, "n": 3, "phase": "restarting", "build": "a3f8c53" },
@@ -2972,7 +2972,7 @@ mod tests {
         let r = roll_for(&rolls, "pc1").unwrap();
         assert_eq!((r["service"].as_str(), r["k"].as_u64(), r["n"].as_u64(), r["phase"].as_str()), (Some("api"), Some(2), Some(3), Some("restarting")), "the newest active roll of that machine");
         assert_eq!(r["since"], json!(DateTime::<Utc>::from_timestamp(1_010, 0)));
-        assert_eq!(roll_for(&rolls, "hub").unwrap()["service"], "home");
+        assert_eq!(roll_for(&rolls, "hub").unwrap()["service"], "events");
         assert!(roll_for(&rolls, "pc2").is_none() && roll_for(&Value::Null, "pc1").is_none());
         let (first, seen) = roll_events(&rolls, None);
         assert!(first.is_empty() && seen == Some(1_010), "the first read only learns where the ring is");

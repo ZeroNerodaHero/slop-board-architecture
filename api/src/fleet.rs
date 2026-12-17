@@ -51,7 +51,6 @@ pub(crate) const SERVICES: &[Svc] = &[
     Svc { name: "api", port: 4000, check_port: 4000, health: "/api/health", local: &["api:4000"], trusted: true, realtime: false },
     Svc { name: "chat", port: 4100, check_port: 4100, health: "/health", local: &["chat:4100"], trusted: true, realtime: true },
     Svc { name: "events", port: 4101, check_port: 4101, health: "/health", local: &["events:4100"], trusted: true, realtime: true },
-    Svc { name: "home", port: 4102, check_port: 4102, health: "/health", local: &["home:4100"], trusted: true, realtime: false },
     Svc { name: "relay", port: 8889, check_port: 9300, health: "/health", local: &["relay:8889"], trusted: true, realtime: false },
     Svc { name: "agent", port: 4300, check_port: 4300, health: "/health", local: &[], trusted: false, realtime: false },
 ];
@@ -64,7 +63,7 @@ pub(crate) const MAX_REPLICAS: u8 = 8;
 const DIAL_TIMEOUT_NS: u64 = 1_000_000_000;
 
 pub(crate) fn replicable(service: &str) -> bool {
-    matches!(service, "api" | "chat" | "events" | "home")
+    matches!(service, "api" | "chat" | "events")
 }
 
 pub(crate) fn port_of(service: &str, i: u8) -> Option<u16> {
@@ -73,7 +72,6 @@ pub(crate) fn port_of(service: &str, i: u8) -> Option<u16> {
         "api" => 4010,
         "chat" => 4020,
         "events" => 4030,
-        "home" => 4040,
         _ => return (i == 1).then_some(s.port),
     };
     match i {
@@ -1191,7 +1189,7 @@ async fn hub_replicas_set(State(app): State<App>, headers: HeaderMap, body: Byte
     }
     let Ok(r) = serde_json::from_slice::<HubReplicas>(&body) else { return refuse(StatusCode::BAD_REQUEST, "bad json") };
     if !replicable(&r.service) || !(1..=MAX_REPLICAS).contains(&r.n) {
-        return refuse(StatusCode::BAD_REQUEST, &format!("api, chat, events or home, 1 to {MAX_REPLICAS} instances"));
+        return refuse(StatusCode::BAD_REQUEST, &format!("api, chat or events, 1 to {MAX_REPLICAS} instances"));
     }
     let replicas = {
         let mut f = app.fleet.lock().await;
@@ -1621,7 +1619,7 @@ mod tests {
         assert!(allowed(&node("pc", "x", false), &["api".into()]).is_err());
         assert!(allowed(&node("pc", "x", false), &["database".into()]).is_err());
         assert_eq!(allowed(&node("pc", "x", false), &["agent".into()]).unwrap().len(), 1);
-        assert_eq!(allowed(&node("pc", "x", true), &["api".into(), "home".into()]).unwrap().len(), 2);
+        assert_eq!(allowed(&node("pc", "x", true), &["api".into(), "events".into()]).unwrap().len(), 2);
         assert!(allowed(&node("pc", "x", false), &["relay".into()]).is_err());
         assert_eq!(allowed(&node("pc", "x", true), &["api".into(), "relay".into()]).unwrap().len(), 2);
     }
@@ -1790,7 +1788,7 @@ mod tests {
             { "handle": [ { "handler": "subroute", "routes": [
                 { "handle": [ { "handler": "reverse_proxy", "upstreams": [ { "dial": "api:4000" } ] } ] },
                 { "handle": [ { "handler": "reverse_proxy", "upstreams": [ { "dial": "video:7880" } ] } ] },
-                { "handle": [ { "handler": "reverse_proxy", "upstreams": [ { "dial": "home:4100" }, { "dial": "10.66.0.9:4102" } ] } ] }
+                { "handle": [ { "handler": "reverse_proxy", "upstreams": [ { "dial": "events:4100" }, { "dial": "10.66.0.9:4101" } ] } ] }
             ] } ] }
         ] } });
         let mut want = BTreeMap::new();
@@ -1805,7 +1803,7 @@ mod tests {
             "/srv0/routes/0/handle/0/routes/2/handle/0/upstreams",
         ]);
         assert_eq!(plan[0].1, json!([{ "dial": "10.66.0.2:4000" }, { "dial": "api:4000" }]));
-        assert_eq!(plan[4].1, json!([{ "dial": "home:4100" }]));
+        assert_eq!(plan[4].1, json!([{ "dial": "events:4100" }]));
         assert_eq!(plan[1].1["active"]["uri"], "/api/health");
         assert_eq!(plan[2].1["selection_policy"]["policy"], "least_conn");
         assert_eq!(plan[3].1, json!({ "protocol": "http", "dial_timeout": 1_000_000_000u64 }));
@@ -1844,14 +1842,12 @@ mod tests {
         assert!(reg.iter().all(|n| n.priority > HUB_PRIORITY));
         let mut f = Fleet::default();
         for n in &reg {
-            let mut i = NodeInfo { services: ["api", "home"].map(String::from).into(), ..Default::default() };
+            let mut i = NodeInfo { services: ["api"].map(String::from).into(), ..Default::default() };
             i.checks.insert("api".into(), healthy());
-            i.checks.insert("home".into(), healthy());
             f.nodes.insert(n.name.clone(), i);
         }
         let up = f.upstreams(&reg, false, None);
         assert_eq!(up.get("api"), None, "a healthy new node must not get traffic ahead of the hub");
-        assert_eq!(up.get("home"), None);
         let mut promoted = reg.clone();
         promoted[0].priority = AHEAD;
         assert_eq!(f.upstreams(&promoted, false, None)["api"], ["10.66.0.3:4000"]);
@@ -1865,20 +1861,18 @@ mod tests {
         assert_eq!(port_of("chat", 2), Some(4022));
         assert_eq!(port_of("events", 1), Some(4101));
         assert_eq!(port_of("events", 8), Some(4038));
-        assert_eq!(port_of("home", 1), Some(4102));
-        assert_eq!(port_of("home", 3), Some(4043));
         assert_eq!(port_of("api", 0), None);
         assert_eq!(port_of("api", 9), None);
         assert_eq!(port_of("relay", 1), Some(8889));
         assert_eq!(port_of("relay", 2), None, "one relay per machine");
         assert_eq!(port_of("agent", 2), None);
-        let mut all: Vec<u16> = ["api", "chat", "events", "home"].iter().flat_map(|s| (2..=MAX_REPLICAS).map(move |i| port_of(s, i).unwrap())).collect();
-        assert!(all.iter().all(|p| (4012..=4048).contains(p)));
+        let mut all: Vec<u16> = ["api", "chat", "events"].iter().flat_map(|s| (2..=MAX_REPLICAS).map(move |i| port_of(s, i).unwrap())).collect();
+        assert!(all.iter().all(|p| (4012..=4038).contains(p)));
         let n = all.len();
         all.sort();
         all.dedup();
         assert_eq!(all.len(), n, "no two instances share a port");
-        for taken in [4000, 4100, 4101, 4102, 4300, 4301, 8889, 9300] {
+        for taken in [4000, 4100, 4101, 4300, 4301, 8889, 9300] {
             assert!(!all.contains(&taken), "{taken}");
         }
         assert_eq!((check_key("api", 1), check_key("api", 3)), ("api".to_owned(), "api-3".to_owned()));
@@ -1889,7 +1883,7 @@ mod tests {
         assert_eq!(hub_probe_url(&api, 1, &hosts), "http://127.0.0.5:4000/api/health");
         assert_eq!(hub_probe_url(&api, 2, &hosts), "http://api-2:4000/api/health");
         assert_eq!(hub_probe_url(&svc("relay").unwrap(), 1, &BTreeMap::new()), "http://relay:9300/health");
-        assert_eq!(hub_probe_url(&svc("home").unwrap(), 1, &BTreeMap::new()), "http://home:4100/health");
+        assert_eq!(hub_probe_url(&svc("events").unwrap(), 1, &BTreeMap::new()), "http://events:4100/health");
     }
 
     #[test]
@@ -1902,7 +1896,7 @@ mod tests {
         assert!(replicas_allowed(&svcs, Some(&ask(&[("api", 9)]))).is_err());
         assert!(replicas_allowed(&svcs, Some(&ask(&[("relay", 2)]))).is_err(), "one relay per machine");
         assert!(replicas_allowed(&svcs, Some(&ask(&[("agent", 2)]))).is_err());
-        assert!(replicas_allowed(&svcs, Some(&ask(&[("home", 2)]))).is_err(), "home isn't in this registration");
+        assert!(replicas_allowed(&svcs, Some(&ask(&[("events", 2)]))).is_err(), "events isn't in this registration");
         let old = replicas_allowed(&svcs, None).unwrap();
         assert_eq!(old, [("api".to_owned(), 1), ("chat".to_owned(), 1)].into(), "an old registration with no replicas means 1 of each");
         let guest = node("guest", "10.66.0.9", false);
@@ -1927,12 +1921,11 @@ mod tests {
         let mut reg = vec![node("thinkpad", "10.66.0.3", true), node("mini", "10.66.0.4", true), node("spare", "10.66.0.5", true)];
         reg[2].priority = 200;
         let mut f = Fleet::default();
-        f.nodes.insert("thinkpad".into(), with_instances(&["api", "home"], &[("api", 3)], &["api", "api-2", "api-3", "home"]));
+        f.nodes.insert("thinkpad".into(), with_instances(&["api"], &[("api", 3)], &["api", "api-2", "api-3"]));
         f.nodes.insert("mini".into(), with_instances(&["api"], &[], &["api"]));
         f.nodes.insert("spare".into(), with_instances(&["api"], &[("api", 2)], &["api", "api-2"]));
         let up = f.upstreams(&reg, false, None);
         assert_eq!(up["api"], ["10.66.0.3:4000", "10.66.0.3:4012", "10.66.0.3:4013", "10.66.0.4:4000"], "two machines at one priority share one tier");
-        assert_eq!(up["home"], ["10.66.0.3:4102"]);
         f.nodes.get_mut("thinkpad").unwrap().checks.insert("api-2".into(), Check::default());
         assert_eq!(f.upstreams(&reg, false, None)["api"], ["10.66.0.3:4000", "10.66.0.3:4013", "10.66.0.4:4000"], "one down leaves the others");
         f.nodes.get_mut("thinkpad").unwrap().checks.insert("api-9".into(), healthy());
@@ -1983,7 +1976,7 @@ mod tests {
     fn rolling_fleet() -> (Vec<Node>, Fleet) {
         let reg = vec![node("thinkpad", "10.66.0.3", true)];
         let mut f = Fleet::default();
-        f.nodes.insert("thinkpad".into(), with_instances(&["api", "home"], &[("api", 3)], &["api", "api-2", "api-3", "home"]));
+        f.nodes.insert("thinkpad".into(), with_instances(&["api", "events"], &[("api", 3)], &["api", "api-2", "api-3", "events"]));
         (reg, f)
     }
 
@@ -2001,7 +1994,7 @@ mod tests {
         let second = f.may_drain(&reg, false, "thinkpad", "api", 3).unwrap_err();
         assert!(second.contains("already draining"), "{second}");
         assert!(f.may_drain(&reg, false, HUB_MACHINE, "api", 1).is_err(), "one drain per service, fleet-wide, the hub too");
-        assert_eq!(f.may_drain(&reg, false, "thinkpad", "home", 1), Ok(true), "another service may drain at the same time");
+        assert_eq!(f.may_drain(&reg, false, "thinkpad", "events", 1), Ok(true), "another service may drain at the same time");
         assert!(f.may_drain(&reg, false, "thinkpad", "api", 4).unwrap_err().contains("isn't registered"));
         assert!(f.may_drain(&reg, false, "elsewhere", "api", 1).is_err());
         assert!(f.may_drain(&reg, false, "thinkpad", "relay", 1).is_err(), "relay isn't rolled");
@@ -2080,7 +2073,7 @@ mod tests {
     fn a_roll_request_is_checked_before_anything_moves() {
         let ok = |j: &str| roll_problem(&serde_json::from_str::<RollReq>(j).unwrap());
         assert_eq!(ok(r#"{"roll":"r-1","service":"api","i":2,"k":2,"n":3,"phase":"restarting","from":"a3f8c53","to":"9d01e22"}"#), None);
-        assert_eq!(ok(r#"{"service":"home","i":1,"phase":"done"}"#), None);
+        assert_eq!(ok(r#"{"service":"events","i":1,"phase":"done"}"#), None);
         assert!(ok(r#"{"service":"relay","i":1,"phase":"restarting"}"#).is_some());
         assert!(ok(r#"{"service":"api","i":9,"phase":"restarting"}"#).is_some());
         assert!(ok(r#"{"service":"api","i":1,"phase":"exploding"}"#).is_some());
@@ -2148,12 +2141,12 @@ mod tests {
 
     #[test]
     fn the_hub_counts_come_from_its_env() {
-        let env: BTreeMap<&str, &str> = [("API_REPLICAS", "3"), ("CHAT_REPLICAS", "9"), ("HOME_REPLICAS", "x")].into();
+        let env: BTreeMap<&str, &str> = [("API_REPLICAS", "3"), ("CHAT_REPLICAS", "9"), ("EVENTS_REPLICAS", "x")].into();
         let get = |k: &str| env.get(k).map(|v| v.to_string());
         let r = hub_replicas(&get);
-        assert_eq!(r, [("api".to_owned(), 3), ("chat".to_owned(), 1), ("events".to_owned(), 1), ("home".to_owned(), 1)].into());
+        assert_eq!(r, [("api".to_owned(), 3), ("chat".to_owned(), 1), ("events".to_owned(), 1)].into());
         let f = Fleet { hub_replicas: r, ..Default::default() };
-        assert_eq!(f.hub_keys(), ["api", "api-2", "api-3", "chat", "events", "home", "relay"].map(String::from).into());
+        assert_eq!(f.hub_keys(), ["api", "api-2", "api-3", "chat", "events", "relay"].map(String::from).into());
         assert!(f.hub_healthy("api", 1), "the hub's first instance counts before fleet has checked it");
         assert!(!f.hub_healthy("api", 2), "an extra one only once it passed");
     }
@@ -2180,13 +2173,13 @@ mod tests {
     fn a_node_on_an_older_image_than_the_hub_is_flagged() {
         let mut info = NodeInfo { agent: Check { build: Some("c1223e4".into()), ..healthy() }, ..Default::default() };
         info.checks.insert("api".into(), Check { build: Some("a3f8c53".into()), ..healthy() });
-        info.checks.insert("home".into(), Check { build: Some("c1223e4".into()), ..healthy() });
+        info.checks.insert("events".into(), Check { build: Some("c1223e4".into()), ..healthy() });
         let stale = stale_builds(&info, "a3f8c53");
-        assert_eq!(stale.keys().map(String::as_str).collect::<Vec<_>>(), ["agent", "home"]);
-        assert_eq!(stale["home"], "c1223e4");
+        assert_eq!(stale.keys().map(String::as_str).collect::<Vec<_>>(), ["agent", "events"]);
+        assert_eq!(stale["events"], "c1223e4");
         assert!(stale_builds(&info, "dev").is_empty());
         info.agent.build = Some("a3f8c53".into());
-        info.checks.get_mut("home").unwrap().build = Some("a3f8c53".into());
+        info.checks.get_mut("events").unwrap().build = Some("a3f8c53".into());
         assert!(stale_builds(&info, "a3f8c53").is_empty());
     }
 
@@ -2200,7 +2193,7 @@ mod tests {
     fn every_change_goes_to_caddy_as_one_servers_object() {
         let servers = json!({ "srv0": { "routes": [
             { "handle": [ { "handler": "reverse_proxy", "stream_close_delay": 3_600_000_000_000u64, "upstreams": [ { "dial": "api:4000" } ] } ] },
-            { "handle": [ { "handler": "reverse_proxy", "upstreams": [ { "dial": "home:4100" } ] } ] }
+            { "handle": [ { "handler": "reverse_proxy", "upstreams": [ { "dial": "events:4100" } ] } ] }
         ] }, "a/b~c": { "routes": [ { "handle": [ { "handler": "reverse_proxy", "upstreams": [ { "dial": "chat:4100" } ] } ] } ] } });
         let mut want = BTreeMap::new();
         want.insert("api", vec!["10.66.0.2:4000".to_owned(), HUB_UPSTREAM.to_owned()]);

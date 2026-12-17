@@ -342,25 +342,6 @@ async fn send_with(
 }
 
 impl Store {
-    #[cfg(test)]
-    pub(crate) fn for_test(endpoint: &str) -> Store {
-        Store {
-            http: reqwest::Client::new(),
-            endpoint: endpoint.to_owned(),
-            bucket: "nodentity".into(),
-            region: "us-east-1".into(),
-            access_key: "test".into(),
-            secret_key: "test".into(),
-            path_style: true,
-            local: false,
-        }
-    }
-
-    pub(crate) fn with_timeout(mut self, timeout: Duration) -> Store {
-        self.http = reqwest::Client::builder().timeout(timeout).build().expect("http client");
-        self
-    }
-
     fn target(&self, key: Option<&str>) -> Result<Target, String> {
         let (scheme, host) = split_endpoint(&self.endpoint)?;
         let key_path = match key {
