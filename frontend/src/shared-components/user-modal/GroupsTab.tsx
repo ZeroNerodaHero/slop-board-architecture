@@ -99,7 +99,6 @@ function GroupPick({ group, server, busy, mobile }: { group: Group; server: Serv
     ...group,
     icon: server?.icon ?? null,
     banner: server?.banner ?? null,
-    live: server?.live,
     channels: []
   };
   return (

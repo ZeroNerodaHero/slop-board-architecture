@@ -10,7 +10,7 @@ import { Button } from '@/shared-components/Button';
 import { Face } from '@/shared-components/Face';
 import { PageFrame } from '@/shared-components/PageFrame';
 
-const SKIP = new Set(['socials', 'schedule', 'stats']);
+const SKIP = new Set(['socials', 'stats']);
 
 type Load = { kind: 'loading' } | { kind: 'page'; page: AboutPage } | { kind: 'none'; avatar: number | null } | { kind: 'failed' };
 
@@ -55,7 +55,7 @@ function Body({ name }: { name: string }) {
         {load.kind === 'loading' && (
           <div aria-busy="true" className="flex flex-col gap-2">
             {[0, 1, 2].map((i) => (
-              <span key={i} className="block h-20 rounded-card bg-backgroundTertiary motion-safe:animate-pulse" />
+              <span key={i} className="block h-20 rounded-card bg-backgroundTertiary" />
             ))}
           </div>
         )}

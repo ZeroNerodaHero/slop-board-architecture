@@ -1,6 +1,6 @@
 import { jittered, restartDelay } from './rt/wire.ts';
 
-export type Presence = 'offline' | 'online' | 'dnd' | 'streaming';
+export type Presence = 'offline' | 'online' | 'dnd';
 export type PresenceChoice = 'online' | 'dnd' | 'invisible';
 export type NotificationKind = 'follow' | 'dm' | 'chat' | 'mention' | 'shield';
 

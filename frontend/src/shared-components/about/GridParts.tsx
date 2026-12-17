@@ -1,7 +1,6 @@
 import {
   RiAddLine,
   RiBarChart2Line,
-  RiCalendarLine,
   RiCheckboxBlankLine,
   RiDoubleQuotesL,
   RiGalleryView2,
@@ -42,7 +41,6 @@ export const KIND_ICON: Record<BlockKind, ReactNode> = {
   gallery: <RiGalleryView2 size={14} aria-hidden />,
   buttons: <RiCheckboxBlankLine size={14} aria-hidden />,
   socials: <RiGroupLine size={14} aria-hidden />,
-  schedule: <RiCalendarLine size={14} aria-hidden />,
   clip: <RiVideoLine size={14} aria-hidden />,
   sound: <RiMusic2Line size={14} aria-hidden />,
   stats: <RiBarChart2Line size={14} aria-hidden />,

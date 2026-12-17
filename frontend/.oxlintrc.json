@@ -13,12 +13,22 @@
   },
   "rules": {
     "react/exhaustive-deps": "off",
-    "react/react-in-jsx-scope": "off",
-    "import/default": "off"
+    "react/react-in-jsx-scope": "off"
   },
   "ignorePatterns": [
     "dist",
-    "node_modules",
-    "inochi"
+    "node_modules"
+  ],
+  "overrides": [
+    {
+      "files": [
+        "src/infra/events.ts",
+        "src/infra/atoms/voice-atoms.ts",
+        "src/app/board/files.ts"
+      ],
+      "rules": {
+        "import/default": "off"
+      }
+    }
   ]
 }

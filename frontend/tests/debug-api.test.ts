@@ -34,15 +34,15 @@ test('timings: api calls are timed only while on, and off forgets them', async (
     assert.equal(globalThis.fetch, fake.fn);
     timings.start();
     assert.notEqual(globalThis.fetch, fake.fn);
-    await fetch(`${ORIGIN}/api/streams/dummy/watch`, { method: 'POST' });
+    await fetch(`${ORIGIN}/api/groups/cats/join`, { method: 'POST' });
     await fetch(`${ORIGIN}/api/groups/cats?roster=1`);
     await fetch(`${ORIGIN}/api/missing`);
     await assert.rejects(fetch(`${ORIGIN}/api/fail`));
     await fetch('https://elsewhere.test/api/me');
     await fetch(`${ORIGIN}/assets/x.js`);
     const api = timings.api!;
-    assert.deepEqual([...api.routes.keys()].sort(), ['GET /api/fail', 'GET /api/groups/:name', 'GET /api/missing', 'POST /api/streams/:name/watch']);
-    assert.deepEqual(api.values('POST /api/streams/:name/watch'), [5]);
+    assert.deepEqual([...api.routes.keys()].sort(), ['GET /api/fail', 'GET /api/groups/:name', 'GET /api/missing', 'POST /api/groups/:name/join']);
+    assert.deepEqual(api.values('POST /api/groups/:name/join'), [5]);
     assert.equal(api.errors('GET /api/missing'), 1);
     assert.equal(api.errors('GET /api/fail'), 1);
     assert.equal(api.errors('GET /api/groups/:name'), 0);

@@ -40,18 +40,12 @@ export interface Streamer extends OAuthVerified {
   bio: string;
   verified: boolean;
   avatar: number | null;
-  thumbs?: number[];
-  offline?: number | null;
-  offline_note?: string;
   socials?: Socials;
   about?: string;
-  welcome_on?: boolean;
-  welcome?: string;
   presence: Presence;
   followers?: number;
   following?: boolean;
   follows_you?: boolean;
-  last_live?: string | null;
   joined_at?: string | null;
   badge?: GroupBadge | null;
 }
@@ -124,7 +118,6 @@ export interface DmThread {
   verified: boolean;
   avatar: number | null;
   bio: string;
-  live: boolean;
   presence: Presence;
   last: DmLine;
   unread: number;
@@ -166,7 +159,6 @@ export interface Followed extends OAuthVerified {
   verified: boolean;
   avatar: number | null;
   bio: string;
-  live: boolean;
   presence: Presence;
   followed_at: string;
   mutual?: boolean;
@@ -197,7 +189,6 @@ export interface SearchHit extends OAuthVerified {
   verified: boolean;
   avatar: number | null;
   bio: string;
-  live: boolean;
   presence: Presence;
   following: boolean;
 }
@@ -315,7 +306,6 @@ export interface Server {
   joined_at?: number | null;
   created_at?: number;
   favorite?: boolean;
-  live?: string[];
   channels: Channel[];
   muted?: string[];
 }
@@ -376,7 +366,6 @@ export interface GroupRoom {
   channels?: Channel[];
   muted?: string[];
   pins?: Record<string, string[]>;
-  live?: string[];
   voice?: Record<string, VoiceMember[]>;
   roster?: GroupMember[] | null;
   roster_next?: string | null;
@@ -519,7 +508,7 @@ export function groupBanner(name: string, version: number | null | undefined, cu
 
 export type TrendingGroup = Pick<
   Server,
-  'name' | 'slug' | 'title' | 'tag' | 'badge' | 'color' | 'text_color' | 'icon' | 'banner' | 'public' | 'members' | 'live' | 'mine'
+  'name' | 'slug' | 'title' | 'tag' | 'badge' | 'color' | 'text_color' | 'icon' | 'banner' | 'public' | 'members' | 'mine'
 > & {
   score: number;
 };
@@ -549,15 +538,6 @@ export interface Grant {
 export interface Janny {
   name: string;
   added_at: string;
-}
-
-export interface SessionRow {
-  id: number;
-  name: string;
-  started_at: string;
-  ended_at: string | null;
-  last_beat_at?: string | null;
-  ended_by?: 'stop' | 'video' | 'sweep' | null;
 }
 
 export interface MeInfo {
@@ -596,7 +576,6 @@ export interface Health {
   video: boolean;
   video_up_secs: number | null;
   video_build: string | null;
-  live: number | null;
   s3?: boolean;
   s3_bucket?: string;
   s3_endpoint?: string;
@@ -611,7 +590,6 @@ export interface ClientError {
   build: string | null;
   kind: string;
   page: string;
-  stream: string | null;
   phase: string | null;
   me: string | null;
   ip: string | null;
@@ -912,11 +890,6 @@ export const api = {
   addSiteJanny: (who: string) => request<null>('POST', '/api/jannies', { name: who }),
   removeSiteJanny: (who: string) => request<null>('DELETE', `/api/jannies/${encodeURIComponent(who)}`),
   streamer: (name: string) => request<Streamer>('GET', `/api/streamers/${name}`),
-  sessions: (name: string, from: Date, to: Date) =>
-    request<SessionRow[]>(
-      'GET',
-      `/api/streamers/${encodeURIComponent(name)}/sessions?from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}`
-    ),
   following: () => request<Followed[]>('GET', '/api/following'),
   follow: (name: string) => request<null>('POST', `/api/streamers/${encodeURIComponent(name)}/follow`),
   unfollow: (name: string) => request<null>('POST', `/api/streamers/${encodeURIComponent(name)}/unfollow`),

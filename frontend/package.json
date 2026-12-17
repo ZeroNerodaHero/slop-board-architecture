@@ -1,11 +1,11 @@
 {
-  "name": "stream-frontend",
+  "name": "nodentity-frontend",
   "version": "0.1.0",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "node ../scripts/word-guard.mjs && sh scripts/no-box-shadow.sh && sh scripts/no-native-select.sh && sh scripts/no-inner-html.sh && node scripts/shape-audit.mjs && tsc --noEmit && vite build && node scripts/no-inline-script.mjs && node scripts/precompress.mjs",
+    "build": "([ ! -e ../.git ] || node ../scripts/word-guard.mjs) && sh scripts/no-box-shadow.sh && sh scripts/no-native-select.sh && sh scripts/no-inner-html.sh && node scripts/shape-audit.mjs && tsc --noEmit && vite build && node scripts/no-inline-script.mjs && node scripts/precompress.mjs",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "test": "node --test --experimental-strip-types tests/*.test.ts",

@@ -7,7 +7,6 @@ import { boardStore } from '@/app/board/store'
 import { SECTION_SNAP, TOP_VIEW } from '@/infra/page-snap'
 import type { Board, PostImage, ThreadCard } from '@/contracts/model'
 import { buttonClassName } from '@/shared-components/Button'
-import { SearchInput } from '@/shared-components/SearchInput'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { cn } from '@/utils/cn'
 
@@ -202,17 +201,21 @@ export function BoardSearch({ board, id, ghost = false }: { board: string; id: s
   return (
     <>
       {searching && (
-        <SearchInput
+        <input
           ref={field}
           id={`board-search-${id}`}
-          label="search"
           value={query}
+          placeholder="search"
+          aria-label="search"
           autoComplete="off"
           onChange={(e) => setBoardQuery(board, e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Escape') close()
           }}
-          className={cn('min-h-7 text-xs', ghost ? 'flex-1 bg-backgroundSecondary/80' : 'w-28 shrink')}
+          className={cn(
+            'h-7 min-w-0 rounded-control border border-transparent px-2 text-xs text-textPrimary outline-none placeholder:text-textTertiary focus-visible:border-primaryBlue max-md:text-base',
+            ghost ? 'flex-1 bg-backgroundSecondary/80' : 'w-28 shrink bg-background'
+          )}
         />
       )}
       <Tooltip content="search">

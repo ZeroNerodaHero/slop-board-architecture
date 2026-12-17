@@ -1,6 +1,6 @@
 import type { Socials } from './socials.ts';
 
-export const BLOCK_KINDS = ['heading', 'text', 'panel', 'image', 'gallery', 'buttons', 'socials', 'schedule', 'clip', 'sound', 'stats', 'quote', 'divider'] as const;
+export const BLOCK_KINDS = ['heading', 'text', 'panel', 'image', 'gallery', 'buttons', 'socials', 'clip', 'sound', 'stats', 'quote', 'divider'] as const;
 export type BlockKind = (typeof BLOCK_KINDS)[number];
 export const RETIRED_KINDS: ReadonlySet<BlockKind> = new Set(['quote', 'divider', 'gallery', 'panel', 'buttons', 'clip', 'sound']);
 export const ADD_KINDS: readonly BlockKind[] = BLOCK_KINDS.filter((k) => k !== 'heading' && !RETIRED_KINDS.has(k));
@@ -159,8 +159,6 @@ export const LABEL_MAX = 40;
 export const MD_MAX = 10_000;
 export const ITEMS_MAX = 12;
 export const LINK_MAX = 500;
-export const DAY_MAX = 500;
-export const DAY_INPUT_MAX = 40;
 
 export const GRID_PRESET_NAMES = Object.keys(GRID_PRESETS) as GridPreset[];
 
@@ -270,7 +268,6 @@ export interface AboutBlock {
   link: string;
   socials: boolean;
   items: BlockItem[];
-  days?: string[];
   html?: string;
   video?: boolean;
 }
@@ -280,7 +277,6 @@ export interface AboutPage {
   cols: number;
   pcols?: number;
   followers: number;
-  streams: number;
   joined: string | null;
   avatar: number | null;
   socials: Socials;
@@ -305,7 +301,6 @@ export const WANTS: Record<BlockKind, Wants> = {
   gallery: { items: true },
   buttons: { items: true },
   socials: { title: true },
-  schedule: { md: true },
   clip: { title: true, file: 'video' },
   sound: { title: true, file: 'sound' },
   stats: {},
@@ -317,12 +312,12 @@ export const FONT_WORD: Record<Font, string> = { geist: 'geist', mono: 'geist mo
 
 function oldSpan(kind: BlockKind): number {
   if (kind === 'heading' || kind === 'gallery' || kind === 'divider') return 12;
-  if (kind === 'buttons' || kind === 'socials' || kind === 'schedule' || kind === 'sound' || kind === 'stats') return 4;
+  if (kind === 'buttons' || kind === 'socials' || kind === 'sound' || kind === 'stats') return 4;
   return 6;
 }
 
 export function defaultRows(kind: BlockKind): number {
-  if (kind === 'panel' || kind === 'image' || kind === 'gallery' || kind === 'schedule' || kind === 'clip') return 3;
+  if (kind === 'panel' || kind === 'image' || kind === 'gallery' || kind === 'clip') return 3;
   if (kind === 'socials' || kind === 'sound' || kind === 'stats' || kind === 'divider') return 1;
   return 2;
 }
@@ -331,23 +326,20 @@ export function startRows(kind: BlockKind, cols: number): number {
   return Math.max(1, Math.round((defaultRows(kind) * cols) / LEGACY_COLS));
 }
 
-export const GROWS: ReadonlySet<BlockKind> = new Set(['text', 'quote', 'panel', 'schedule']);
+export const GROWS: ReadonlySet<BlockKind> = new Set(['text', 'quote', 'panel']);
 
-function textRows(b: Pick<AboutBlock, 'kind' | 'title' | 'md' | 'days'>, w: number, cols: number): number {
+function textRows(b: Pick<AboutBlock, 'kind' | 'title' | 'md'>, w: number, cols: number): number {
   const per = Math.max(8, Math.floor((w * CHARS_PER_CELL * LEGACY_COLS) / cols));
-  let lines = (b.kind === 'panel' && b.title.trim() ? 1 : 0) + (b.kind === 'schedule' ? 1 : 0);
-  const days = b.kind === 'schedule' ? dayLines(b) : [];
-  if (days.length > 0) lines += Math.max(...days.map((d) => Math.ceil([...d.text].length / per)));
-  else
-    for (const l of b.md.split(/\r\n|\r|\n/)) {
-      const n = [...l.trim()].length;
-      if (n > 0) lines += Math.ceil(n / per);
-    }
+  let lines = b.kind === 'panel' && b.title.trim() ? 1 : 0;
+  for (const l of b.md.split(/\r\n|\r|\n/)) {
+    const n = [...l.trim()].length;
+    if (n > 0) lines += Math.ceil(n / per);
+  }
   const unit = UNIT_PX * LEGACY_COLS;
   return Math.floor(((lines * 20 + 28) * cols + unit - 1) / unit);
 }
 
-export function rowsFor(b: Pick<AboutBlock, 'kind' | 'title' | 'md' | 'days'>, w: number, cols: number): number {
+export function rowsFor(b: Pick<AboutBlock, 'kind' | 'title' | 'md'>, w: number, cols: number): number {
   const d = defaultRows(b.kind);
   return GROWS.has(b.kind) ? Math.min(hMax(cols), Math.max(d, textRows(b, w, cols))) : d;
 }
@@ -661,7 +653,7 @@ export function blankBlock(kind: BlockKind, over: Partial<AboutBlock> = {}): Abo
 function starterParts(kind: BlockKind): Partial<AboutBlock> {
   switch (kind) {
     case 'heading':
-      return { title: 'my page', sub: 'what i do · when i stream' };
+      return { title: 'my page', sub: 'what i do' };
     case 'text':
       return { md: '' };
     case 'stats':
@@ -741,69 +733,6 @@ export function joinedWord(iso: string | null): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
   return `${MONTHS[d.getMonth()]} '${String(d.getFullYear() % 100).padStart(2, '0')}`;
-}
-
-export const WEEKDAYS = ['mo', 'tu', 'we', 'th', 'fr', 'sa', 'su'] as const;
-
-export function weekdaysOf(starts: readonly string[]): boolean[] {
-  const on = WEEKDAYS.map(() => false);
-  for (const iso of starts) {
-    const d = new Date(iso);
-    if (Number.isNaN(d.getTime())) continue;
-    on[(d.getDay() + 6) % 7] = true;
-  }
-  return on;
-}
-
-export function dayNotes(b: Pick<AboutBlock, 'days'>): string[] {
-  return WEEKDAYS.map((_, i) => b.days?.[i] ?? '');
-}
-
-export function hasNotes(b: Pick<AboutBlock, 'days'>): boolean {
-  return dayNotes(b).some((n) => n.trim() !== '');
-}
-
-export function todayIndex(now: Date = new Date()): number {
-  return (now.getDay() + 6) % 7;
-}
-
-export function dayStep(at: number, key: string): number | null {
-  const n = WEEKDAYS.length;
-  if (key === 'ArrowRight') return (at + 1) % n;
-  if (key === 'ArrowLeft') return (at + n - 1) % n;
-  if (key === 'Home') return 0;
-  if (key === 'End') return n - 1;
-  return null;
-}
-
-export interface DayLine {
-  day: number;
-  word: (typeof WEEKDAYS)[number];
-  text: string;
-}
-
-export function dayLines(b: Pick<AboutBlock, 'days'>): DayLine[] {
-  return WEEKDAYS.flatMap((word, day) => {
-    const text = (b.days?.[day] ?? '').replace(/\s+/g, ' ').trim();
-    return text ? [{ day, word, text }] : [];
-  });
-}
-
-export type DayShows = 'day' | 'md' | 'none';
-
-export function dayShows(b: Pick<AboutBlock, 'days' | 'md'>, day: number): DayShows {
-  if (hasNotes(b)) return b.days?.[day]?.trim() ? 'day' : 'none';
-  return b.md.trim() ? 'md' : 'none';
-}
-
-export function dayInput(text: string): string {
-  return capText(text.replace(/\t/g, ' '), DAY_MAX);
-}
-
-export function withDay(b: Pick<AboutBlock, 'days'>, at: number, text: string): string[] {
-  const notes = dayNotes(b);
-  notes[at] = dayInput(text);
-  return notes.some((n) => n.trim() !== '') ? notes : [];
 }
 
 function escapeText(c: string): string {

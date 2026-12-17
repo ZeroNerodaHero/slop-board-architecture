@@ -186,9 +186,10 @@ export function SiteNews({ live = false }: { live?: boolean } = {}) {
   const query = useQuery({
     queryKey: ['blog-posts'],
     retry: false,
+    enabled: !live,
     queryFn: async () => {
       const res = await fetch('/blog-api/api/posts')
-      if (!res.ok) throw new Error('blog')
+      if (!res.ok || !res.headers.get('content-type')?.includes('json')) throw new Error('blog')
       return (await res.json()) as BlogPost[]
     }
   })

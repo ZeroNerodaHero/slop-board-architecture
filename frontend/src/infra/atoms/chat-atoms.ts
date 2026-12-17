@@ -265,7 +265,7 @@ export class ChatRoom {
   readonly countAtom: PrimitiveAtom<number> = atom(0);
   readonly draftAtom: PrimitiveAtom<string> = atom('');
   readonly attach: Attachments = new Attachments(
-    () => (this.server ? 'group' : 'stream'),
+    () => (this.server ? 'group' : 'dm'),
     (text) => this.showNotice(text),
     () => this.seal?.sealing() ?? null
   );

@@ -440,7 +440,7 @@ export function ProfileTab() {
         <Status id="profile-bio-status" text={bioStatus} quiet />
       </section>
 
-      <Block title="presence" tip="live shows streaming, whatever you pick">
+      <Block title="presence">
         <fieldset disabled={!canEdit} className="relative m-0 border-0 p-0 disabled:opacity-60">
           <legend className="sr-only">presence</legend>
           <div role="presentation" className="grid grid-cols-3 gap-2">
