@@ -23,6 +23,7 @@ esac
 prefix="slot:${slot}:"
 
 src="$(docker ps -aq -f name='^api$' | head -n 1)"
+[ -n "$src" ] || src="$(docker ps -aq -f label=com.docker.compose.service=api | head -n 1)"
 if [ -z "$src" ]; then
   echo "the api container is not here" >&2
   exit 1
