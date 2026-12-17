@@ -109,7 +109,7 @@ test('uploads say where they are going', () => {
   assert.match(attach, /api\.uploadChatVideo\(file, kind, onProgress\)/);
   assert.match(attach, /api\.uploadChatAudio\(blob, peaks, kind, onProgress\)/);
   const chat = src('infra/atoms/chat-atoms.ts');
-  assert.match(chat, /new Attachments\(\s*\(\) => \(this\.server \? 'group' : 'dm'\),/, 'group chat is group');
+  assert.match(chat, /new Attachments\(\s*\(\) => 'group',/, 'group chat is group');
   const dm = src('infra/atoms/dm-atoms.ts');
   assert.match(dm, /new Attachments\(\(\) => 'dm', showDmNotice/, 'a dm is a dm');
   const root = join(import.meta.dirname, '../src');

@@ -24,7 +24,7 @@ import {
 import { getAsks, type GetAsksResponse } from '@/contracts/ask'
 import { getBoards, type GetBoardsResponse } from '@/contracts/get-boards'
 import type { GetFeedResponse } from '@/contracts/get-feed'
-import { getMine, getThread } from '@/contracts/get-thread'
+import { getMine, getThread, viewThread } from '@/contracts/get-thread'
 import { getArchive, getThreads, type GetThreadsResponse } from '@/contracts/get-threads'
 import type { Board, FeedPost, Post, SiteTotals, ThreadCard } from '@/contracts/model'
 import { ApiError } from '@/infra/api'
@@ -210,6 +210,12 @@ export function useMine(board: string, slug: string): Set<number> {
   return new Set(query.data?.postIds ?? [])
 }
 
+export function useThreadView(board: string, slug: string) {
+  useEffect(() => {
+    if (board && slug) viewThread(board, slug).catch(() => undefined)
+  }, [board, slug])
+}
+
 export function askedPosts(asks: GetAsksResponse | undefined, board: string, slug: string): Set<number> {
   return new Set((asks?.requests ?? []).filter((item) => !item.incoming && item.board === board && item.slug === slug).map((item) => item.postId))
 }
@@ -266,6 +272,12 @@ function feedFrame(frame: ServerFrame): FeedPost | null {
   return frame
 }
 
+function removedFrame(frame: ServerFrame): number | null {
+  if (frame.type !== 'board_post_removed') return null
+  queryClient.setQueryData<GetFeedResponse>(boardKeys.feed, (data) => dropFeedPost(data, frame.postId))
+  return frame.postId
+}
+
 function threadFrame(board: string, slug: string, frame: ServerFrame) {
   if (frame.type !== 'board_post' && frame.type !== 'board_post_removed' && frame.type !== 'board_thread_state') return
   if (frame.board !== board || frame.slug !== slug) return
@@ -282,7 +294,6 @@ function threadFrame(board: string, slug: string, frame: ServerFrame) {
     }
     dropAhead(board, slug, frame.postId)
     queryClient.setQueryData<ThreadPages>(key, (data) => dropPost(data, frame.postId))
-    queryClient.setQueryData<GetFeedResponse>(boardKeys.feed, (data) => dropFeedPost(data, frame.postId))
   }
   if (frame.type === 'board_thread_state') {
     count(board, stateCounts(frame, cardIn(board, slug)))
@@ -291,23 +302,32 @@ function threadFrame(board: string, slug: string, frame: ServerFrame) {
   }
 }
 
-export function useFeedEvents(take: (post: FeedPost) => void) {
-  const latest = useRef(take)
+export function useFeedEvents(take: (post: FeedPost) => void, drop: (postId: number) => void) {
+  const latest = useRef({ take, drop })
   useEffect(() => {
-    latest.current = take
+    latest.current = { take, drop }
   })
   useEffect(
     () =>
       onBoardFrames(['board:feed'], (frame) => {
         const post = feedFrame(frame)
-        if (post) latest.current(post)
+        if (post) latest.current.take(post)
+        const removed = removedFrame(frame)
+        if (removed !== null) latest.current.drop(removed)
       }),
     []
   )
 }
 
 export function useFeedFrames() {
-  useEffect(() => onBoardFrames(['board:feed'], feedFrame), [])
+  useEffect(
+    () =>
+      onBoardFrames(['board:feed'], (frame) => {
+        feedFrame(frame)
+        removedFrame(frame)
+      }),
+    []
+  )
 }
 
 export function useBoardEvents(board: string, slug: string) {
@@ -315,6 +335,7 @@ export function useBoardEvents(board: string, slug: string) {
     () =>
       onBoardFrames(slug ? ['board:feed', `board:${board}:${slug}`] : ['board:feed'], (frame) => {
         feedFrame(frame)
+        removedFrame(frame)
         threadFrame(board, slug, frame)
       }),
     [board, slug]

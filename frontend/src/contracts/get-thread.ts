@@ -21,3 +21,7 @@ export function getThread(board: string, slug: string, after: number): Promise<G
 export function getMine(board: string, slug: string): Promise<MineResponse> {
   return request<MineResponse>('GET', `${threadPath(board, slug)}/mine`)
 }
+
+export function viewThread(board: string, slug: string): Promise<null> {
+  return request<null>('POST', `${threadPath(board, slug)}/views`)
+}

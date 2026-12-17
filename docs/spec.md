@@ -202,7 +202,7 @@ Optional. Without one you are whatever name you type. With one, the name is your
 - password: normalised (nfkc), then 8 to 128 characters, the same rule at signup, login and change; a new one (signup, change) also needs a number and a symbol, login does not ask it. argon2id (19 MiB, 2 passes, 1 lane) in `spawn_blocking`, at most 4 at a time. the stored string carries salt and settings; a right password on a hash with other settings is rehashed on today's and swapped in by compare-and-set. the api never logs request bodies.
 - login: 32 random bytes, hex, in `login=<token>; Path=/; Max-Age=2592000; HttpOnly; Secure; SameSite=Lax`. the `logins` table keeps `sha256(token)`, `name`, `expires_at` (30 days, fixed), `last_seen` (moved at most once an hour). a new login does not end the old ones (many devices); a name's expired rows are swept when it logs in. `Secure` still sets on `http://localhost` (chrome, firefox), so `npm run dev` works. `SameSite=Lax` is the csrf story: another site's form cannot post with the cookie; `logout`, which needs no cookie, checks `Sec-Fetch-Site` as well.
 - which names have an account is public: `verified` on `GET /api/users/:name`, the lists, the `✓`, and chat's refusal of an anonymous nick on a claimed name all say so. the login error hides which of name and password was wrong, nothing more.
-- the cookie goes with the `/chat/:name` and `/events` handshakes too; that is how chat and the gateway know you (from inside the events worker as well: same origin).
+- the cookie goes with the `/chat/:server/:channel`, `/rt` and `/events` handshakes too; that is how chat and the gateway know you (from inside the events worker as well: same origin).
 - a login can join groups (`groups.md`): each puts a badge next to its name in chat.
 - no email, so no reset: `./scripts/deploy.sh passwd <name>` (= `docker compose exec api api passwd <name>`) prints a new random password once and logs every login of that name out. on a name with no account it makes one.
 - no new secrets. nothing to rotate.
@@ -226,7 +226,7 @@ api/src/events.rs    `api events`, the gateway on a listener of its own (the `ev
 api/src/presence.rs  the word and the choice: presence(), PUT /api/users/:name/presence, the facts onto the events stream
 api/src/socket.rs    the websocket plumbing chat.rs and events.rs share
 api/src/auth.rs      accounts: signup, login, the cookie, the rename (POST /api/name), `api passwd`. see docs/accounts.md, docs/ids.md
-api/src/oauth.rs     google and discord logins (one `PROVIDERS` list): pkce + state, the callback, the pick-a-name signup, link and unlink, the verified mark's sql. see docs/accounts.md
+api/src/oauth.rs     google, discord, twitch and kick logins (one `PROVIDERS` list): pkce + state, the callback, the pick-a-name signup, link and unlink, the verified mark's sql. see docs/accounts.md
 api/src/groups.rs    groups and their badges: /api/groups, the badges a chat socket wears. see docs/groups.md
 api/src/group_mod.rs owners, custom roles, kick and ban, the picture and the banner. see docs/groups.md
 api/src/follows.rs   follows: /api/users/:name/follow and /unfollow, /api/following, /api/search, /api/people. see docs/follows.md
@@ -252,7 +252,7 @@ Same stack and conventions as Axiom-Frontend, scaled down: Vite 8 + React 19 + T
 
 The look: hard edges. no box shadow at all (`.cursor/rules/no-box-shadow.mdc`, and `frontend/scripts/no-box-shadow.sh` fails `npm run build` on a `shadow-*` class or a `box-shadow`), a list to pick one option from is the page's own box and list (`shared-components/Select.tsx`, the same in every browser) and never the browser's select (`.cursor/skills/no-native-select`; `frontend/scripts/no-native-select.sh` fails `npm run build` on a `<select>`, an `<option>` or a `<datalist>`). `panelClassName()` in `shared-components/Panel.tsx` is the one place the box look lives. The monitor's page (`api/src/monitor.html`) copies the dark values by hand and stays dark (another box, another origin).
 
-Conventions (once a rule of their own, `frontend-conventions.mdc`, which is no longer in the repo):
+Conventions:
 
 - Session state lives in atoms (`src/infra/atoms/`); sockets, the events worker's port, the inspector's ring and timers are module handles because nothing renders from them.
 - `store` is the file-level `getDefaultStore()` in `src/infra/store.ts`.
@@ -270,7 +270,7 @@ frontend/
   src/main.tsx         QueryClientProvider + RouterProvider; startEvents() once per page load
   src/router.tsx       / , /news , /board , /board/:board (archive, :slug) , /groups , /groups/:server/:channel? , /login , /signup , /oauth , /people , /profile/:name , /join/:code , /link , /admin , * ; /fleet and /about-me/:name outside the shell
   src/app/             home, board, explore, profile, about-me, people, auth, admin, fleet, join, link, CrashPage, NotFoundPage, globals.css
-  src/infra/           api.ts, events.ts (the events socket from a tab: the worker's port, the per-tab fallback, the verbs), events.worker.ts (the shared worker: one socket per browser, the watches, the ring), frames.ts (the frames, the tab↔worker envelope, the ring; pure, so the worker can import it), report.ts (the pages' own failures → /api/errors), names.ts, socials.ts (where else to find them: the document, the kinds, the rule a link passes, the hosts a kind is at), store.ts, theme.ts (the palette: presets, the derivation from a background and an accent), atoms/
+  src/infra/           api.ts, events.ts (presence and the pushes over /rt, the verbs), frames.ts (the frames, the ring; pure), report.ts (the pages' own failures → /api/errors), names.ts, socials.ts (where else to find them: the document, the kinds, the rule a link passes, the hosts a kind is at), store.ts, theme.ts (the palette: presets, the derivation from a background and an accent), atoms/
   src/shared-components/  Button, Panel (the box look), Tooltip, PageFrame, UserPanel (who you are, pinned bottom left) + GeneratedAvatar (a picture made from the name) + Face (the picture, else the letter), UserModal + user-modal/ (the tabs), Notifications (`notifications.md`), Socials + SocialsEditor (the links' editor on your own /profile/<name>), ChatPanel, Avatar, ConfirmDialog, Inspector (the messages, floating)
 ```
 
@@ -307,7 +307,7 @@ Full deploy (builds `pages`, `api`, `voice`): pick `PUBLIC_IP` (arg > `$PUBLIC_I
 
 `./scripts/test.sh [https://ip]` at the repo root drives the installed Google Chrome through Playwright (`test/`, `npm install` on first run) with a fake camera and mic, so no prompt and nothing recorded. Needs node and Chrome on the machine running the tests; with a url that is any machine, without one it is the server itself (the local-only `monitor` starts a compose project, and `auth` and `errors` read redis and the database the same way). With no url it targets the local stack from `.env` and starts it if `/api/health` is down.
 
-The suites are the files in `test/` (`test/README.md`): `chat.js`, `follows.js`, `dms.js`, `notifications.js`, `auth.js`, `groups.js`, `presence.js`, `errors.js`, `socials.js`, `voice.js` and the rest.
+The suites are the files in `test/` (`test/README.md`): `follows.js`, `dms.js`, `notifications.js`, `auth.js`, `groups.js`, `presence.js`, `errors.js`, `socials.js`, `voice.js` and the rest.
 
 Pages keep stable ids and strings for these: the user panel's (bottom left) `#username #me #you-badge #logout #signup-link #login-link #settings #you #my-presence #my-status`, the user modal's `#user-modal #user-tabs #tab-<tab> #user-modal-close`, its profile tab's `#profile-avatar-open #profile-avatar-status #profile-name #profile-bio #profile-bio-count #profile-bio-status #profile-your-page #profile-about-me`, the presence pieces `#presence-online #presence-dnd #presence-invisible #presence-note`, its groups tab's `#group-list #group-<name> #group-primary-<name> #group-leave-<name> #group-status`, its security tab's `#sec-old #sec-new #sec-change #sec-status #sec-logout #sec-logout-all`, its appearance tab's `#theme-<name> #theme-custom #color-background #color-accent #color-text #color-text-auto #theme-reset #text-size-<n>`, its chat tab's `#chat-style-log #chat-style-bubbles #chat-style-blocks #people-popup #people-page #links-ask #links-open`, the inspector's `#inspector #inspector-open-settings #inspector-panel #inspector-filter #inspector-pause #inspector-clear #inspector-copy #inspector-count #inspector-frames #inspector-close #inspector-resize-se`, the about me page's `#about-page #about-page-profile #about-page-name #about-page-empty #about-page-failed #about-page-retry`, and the form's `#auth-name #auth-password #auth-submit #auth-error`.
 

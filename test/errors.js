@@ -106,15 +106,15 @@ const notFound = (text) => `"${text}" did not show up: ${lastSeen}`;
   await step('a throw inside a page is reported with its page and build', async () => {
     if (!CAN_READ_BACK) return { skip: 'no OPS_TOKEN and not local, so a report cannot be read back' };
     const p = await fresh();
-    await p.goto(`${BASE}/watch/errtest${RUN}`, { waitUntil: 'domcontentloaded' });
-    await p.waitForSelector('#status', { timeout: 10000 });
+    await p.goto(`${BASE}/profile/errtest${RUN}`, { waitUntil: 'domcontentloaded' });
+    await p.waitForSelector('#profile-page', { timeout: 10000 });
     await p.evaluate((m) => setTimeout(() => { throw new Error(m); }, 0), THROWN);
     const where = await reported(api, THROWN);
     expect(where, notFound(THROWN));
     if (OPS_TOKEN) {
       const res = await api.get('/api/errors?kind=error&limit=50', { headers: { authorization: `Bearer ${OPS_TOKEN}` } });
       const row = (await res.json()).find((e) => e.message.includes(THROWN));
-      expect(row && row.page === `/watch/errtest${RUN}` && row.kind === 'error' && row.build, `row: ${JSON.stringify(row)}`);
+      expect(row && row.page === `/profile/errtest${RUN}` && row.kind === 'error' && row.build, `row: ${JSON.stringify(row)}`);
     }
     await p.close();
     return where;

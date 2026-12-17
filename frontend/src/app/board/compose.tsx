@@ -550,6 +550,7 @@ function BoardComposer({
             placeholder={slot.placeholder}
             disabled={slot.disabled}
             aria-describedby={slot['aria-describedby']}
+            aria-invalid={slot['aria-invalid']}
             data-shake={slot['data-shake']}
             aria-label="comment"
             autoComplete="off"

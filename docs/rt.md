@@ -42,7 +42,7 @@ server to browser:
 - 60 new topics a minute, for chat and group topics (each costs a database read or a reader). presence topics are bounded by their count, not by rate: a sidebar asks for every follow at once. refused `slow down`; the next set (the browser resends every 60s) takes them.
 - 120 `sub` frames a minute. past that a frame is held, and a newer one replaces it: the last set wins, applied when the minute turns.
 - 64 KiB a frame (a set of 1000 names fits).
-- 20 `/rt` sockets per ip in a process; the per-room 8 per ip of the legacy chat applies too.
+- 20 `/rt` sockets per ip in a process; the per-room 8 per ip of the room socket (`chat.md`) applies too.
 
 ## who the socket is
 
@@ -54,7 +54,7 @@ every chat room a socket follows is a `Lease` in the room's set plus a forwarder
 
 ## the browser side
 
-on by default. `?rt=0` on any page turns it off and keeps it off (`localStorage.rt = '0'`); `?rt=1` forgets that. with it off the page uses `/chat/...` and `/events` as before. a tab opened before the deploy that made `/rt` the default keeps its legacy sockets until it reloads, so the chat process still serves `/chat/...` and the events process `/events`.
+the only socket a page opens for chat, presence, groups, boards and the pushes. a group owner's own room still uses `/chat/...`. the events process still serves `/events` for `test/presence.js`, `test/groups.js` and other raw-socket tests until it is retired.
 
 - **topics a page holds.** `useTopic(topic)` (`frontend/src/infra/use-topic.ts`) holds a topic while the component is mounted. underneath is a refcount (`frontend/src/infra/rt/refs.ts`): `acquire` returns a release that works once, however often it is called, so a StrictMode double mount nets zero. changes in one task are coalesced into one set, and only a set that changed is sent. a chat room (`ChatRoom` in `chat-atoms.ts`) holds `chat:<server>/*`; the events link holds `presence:<name>` and `group:<name>` for what it watches.
 - **one socket for every tab.** a SharedWorker (`frontend/src/infra/rt.worker.ts`, named `rt-<build>`) owns the socket; the logic is `RtCore` in `frontend/src/infra/rt/core.ts`, plain code with the clock and the socket passed in. each tab sends its whole set; the worker sends the union, and only when the union changes. a tab pings every 15s; one silent for 60s is dropped, and `pagehide` says bye at once. with no tab left the socket stays 5s, for a reload. a tab that joins a set already held gets the last `subbed` straight away, and what the server will not say twice: the last `me` when it attaches, a name's last `presence` when it adds `presence:<name>`, and the last `count` of every room a chat topic it adds covers. those are forgotten when the union lets the topic go and when the socket closes (the next socket is told them again).
@@ -69,7 +69,7 @@ on by default. `?rt=0` on any page turns it off and keeps it off (`localStorage.
 
 perfdebug: with `?perfdebug=1` (or `localStorage.perfdebug = '1'`) a room prints `[rt perf] chat:<name> press 0 · mount … · subbed … · history … ms` once it is subscribed and its history is in, and every say prints the time to its `ack` or `nack`. without the flag the same points are `performance` marks and measures named `rt:<topic>:<phase>` and `rt:ack:<key>`.
 
-tests: `npm test` in `frontend` runs `frontend/tests/rt-*.test.ts` with node (the refcount, the worker's union, dead tabs, stale builds, mismatches, backoff, restarts, the watchdog, since and behind, asks, flapping a topic 1000 times, what a later tab is told, peeks: the ttl, a takeover, a press in StrictMode, the worker's peek union). the rust tests hold that a peek is not counted, that a takeover counts it, that a peek takes an ip slot, and which rooms a set counts. `tests/rt-live.test.ts` runs only with `RT_URL` set to a running `/rt`; it also checks, on a real server, that a peek leaves the count alone until it is taken over. `test/rt-page.js` (in `scripts/test.sh`) uses real browsers: two tabs and a second browser in one room, lines between them, one socket per browser, a closed tab, a page without SharedWorker, and a press on a link that leaves the count alone until the page opens, live on its mount, and a page with no flag on `/rt` while `?rt=0` gets the legacy `/chat/...` socket (and keeps it until `?rt=1`). with `LOCAL=1 RT_SOCKETS=<chat port>` it also counts the sockets with `ss`.
+tests: `npm test` in `frontend` runs `frontend/tests/rt-*.test.ts` with node (the refcount, the worker's union, dead tabs, stale builds, mismatches, backoff, restarts, the watchdog, since and behind, asks, flapping a topic 1000 times, what a later tab is told, peeks: the ttl, a takeover, a press in StrictMode, the worker's peek union). the rust tests hold that a peek is not counted, that a takeover counts it, that a peek takes an ip slot, and which rooms a set counts. `tests/rt-live.test.ts` runs only with `RT_URL` set to a running `/rt`; it also checks, on a real server, that a peek leaves the count alone until it is taken over.
 
 `/online` on the chat process lists the names its `/rt` sockets hold, like `/online` on the events process does for `/events`; it is not routed by caddy. a name's sockets are the two added up.
 

@@ -45,8 +45,13 @@ export function useFeedPosts(): FeedPost[] {
 }
 
 export function useHeldFeed() {
-  useFeedEvents((post) => {
-    if (hover) queued = [post, ...queued]
-    else prepend([post])
-  })
+  useFeedEvents(
+    (post) => {
+      if (hover) queued = [post, ...queued]
+      else prepend([post])
+    },
+    (postId) => {
+      queued = queued.filter((post) => post.postId !== postId)
+    }
+  )
 }

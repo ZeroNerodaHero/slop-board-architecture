@@ -18,8 +18,6 @@ export const framesTickAtom = atom(0);
 
 let ring: Ring | null = null;
 
-let forward: ((entry: FrameEntry) => void) | null = null;
-let askClear: (() => void) | null = null;
 let tickPending = false;
 
 function tick() {
@@ -35,42 +33,17 @@ function tick() {
 
 export function record(source: string, dir: FrameEntry['dir'], frame: unknown): void {
   if (!debug.messages) return;
-  const entry = makeEntry(source, dir, frame);
-  if (forward) forward(entry);
-  else keep(entry);
+  (ring ??= new Ring()).push(makeEntry(source, dir, frame));
+  tick();
 }
 
 export function frameRing(): Ring | null {
   return ring;
 }
 
-export function keep(entry: FrameEntry): void {
-  if (!debug.messages) return;
-  (ring ??= new Ring()).push(entry);
-  tick();
-}
-
-export function replaceEntries(entries: FrameEntry[]): void {
-  if (!debug.messages) return;
-  ring?.clear();
-  for (const e of entries) (ring ??= new Ring()).push(e);
-  tick();
-}
-
 export function clearFrames(): void {
   ring?.clear();
   tick();
-  askClear?.();
-}
-
-export function bindInspectorToWorker(send: (entry: FrameEntry) => void, clear: () => void): void {
-  forward = send;
-  askClear = clear;
-}
-
-export function unbindInspector(): void {
-  forward = null;
-  askClear = null;
 }
 
 export function openInspector() {

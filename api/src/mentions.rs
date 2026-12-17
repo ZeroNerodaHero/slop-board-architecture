@@ -58,7 +58,7 @@ pub(crate) fn tokens(text: &str) -> Vec<String> {
 }
 
 async fn known(db: &PgPool, names: &[String]) -> Result<HashSet<String>, sqlx::Error> {
-    let rows: Vec<String> = sqlx::query_scalar("SELECT s.name FROM users s WHERE s.name = ANY($1) AND s.password_hash IS NOT NULL")
+    let rows: Vec<String> = sqlx::query_scalar("SELECT u.name FROM users u WHERE u.name = ANY($1) AND u.password_hash IS NOT NULL")
         .bind(names)
         .fetch_all(db)
         .await?;
@@ -154,25 +154,25 @@ fn recent_chatters() -> &'static str {
 fn picked_sql(picked: &str) -> String {
     format!(
         "WITH picked AS ({picked})
-         SELECT s.name, s.password_hash IS NOT NULL, {}, (EXTRACT(EPOCH FROM s.avatar_at))::bigint
-         FROM picked p JOIN users s ON s.id = p.id
-         ORDER BY p.tier, p.ord, s.name USING ~<~",
-        linked_sql!("s"),
+         SELECT u.name, u.password_hash IS NOT NULL, {}, (EXTRACT(EPOCH FROM u.avatar_at))::bigint
+         FROM picked p JOIN users u ON u.id = p.id
+         ORDER BY p.tier, p.ord, u.name USING ~<~",
+        linked_sql!("u"),
     )
 }
 
 fn channel_sql() -> String {
-    let fit = fit("s");
+    let fit = fit("u");
     let chatters = recent_chatters();
-    let sees = sees_sql("s.id", "false");
+    let sees = sees_sql("u.id", "false");
     picked_sql(&format!(
-        "(SELECT s.id, 1 AS tier, said.ord FROM ({chatters}) said JOIN users s ON s.id = said.user_id
+        "(SELECT u.id, 1 AS tier, said.ord FROM ({chatters}) said JOIN users u ON u.id = said.user_id
               JOIN channels c ON c.server = $1 AND c.name = $7
           WHERE {fit} AND {sees} ORDER BY said.ord LIMIT $4)
          UNION ALL
-         (SELECT s.id, 2, 0::bigint FROM memberships m JOIN users s ON s.id = m.user_id
+         (SELECT u.id, 2, 0::bigint FROM memberships m JOIN users u ON u.id = m.user_id
               JOIN channels c ON c.server = $1 AND c.name = $7
-          WHERE $6 AND m.group_name = $1 AND {fit} AND {sees} ORDER BY s.name USING ~<~ LIMIT $4)"
+          WHERE $6 AND m.group_name = $1 AND {fit} AND {sees} ORDER BY u.name USING ~<~ LIMIT $4)"
     ))
 }
 
@@ -190,13 +190,13 @@ type PeerRow = (String, bool, bool, Option<i64>, bool);
 async fn dm_hits(db: &PgPool, me: Uuid, name: &str, q: &str) -> Result<Vec<Hit>, ApiError> {
     let name = auth::renamed_to(db, name).await?.unwrap_or_else(|| name.to_owned());
     let peer: Option<PeerRow> = sqlx::query_as(concat!(
-        "SELECT s.name, s.password_hash IS NOT NULL, ",
-        linked_sql!("s"),
-        ", (EXTRACT(EPOCH FROM s.avatar_at))::bigint,
-                s.id <> $2
-                AND EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = $2 AND f.followed_id = s.id)
-                AND EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = s.id AND f.followed_id = $2)
-         FROM users s WHERE s.name = $1 AND s.password_hash IS NOT NULL",
+        "SELECT u.name, u.password_hash IS NOT NULL, ",
+        linked_sql!("u"),
+        ", (EXTRACT(EPOCH FROM u.avatar_at))::bigint,
+                u.id <> $2
+                AND EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = $2 AND f.followed_id = u.id)
+                AND EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = u.id AND f.followed_id = $2)
+         FROM users u WHERE u.name = $1 AND u.password_hash IS NOT NULL",
     ))
     .bind(&name)
     .bind(me)

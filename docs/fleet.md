@@ -137,7 +137,7 @@ Monitor reachability: the monitor container's traffic to `10.66.0.N` leaves the 
 - `fleet/node.yml` also points the api's `s3` at the hub (`extra_hosts: s3:${HUB_IP}`, port 8333 is published on `10.66.0.1` for trusted nodes). With `S3_ENDPOINT=off` the api uses `http://s3:8333` and waits for the bucket before it listens, so without it a node's api never opened 4000 and stayed unhealthy while chat and events were fine.
 - Healthchecks: node-ctl checks its own `/health` on 4301 (it runs the api image, whose built-in check asks 4000 and always failed), and `agent-docker` asks `/_ping` through its own acl. `ctl-docker` has none: its acl doesn't allow `_ping`.
 - Images: the node pulls the same images as the VM, `${IMAGES}nodentity-<x>:${TAG}`, and never builds. `IMAGES` comes from the git remote (`ghcr.io/<owner>/`), `TAG` is the hub's (`TAG=` in the hub's `.env`, from `whoami`, saved as `HUB_TAG` in `node.env`), or this checkout's image commit when the hub doesn't say. Following the hub is what keeps a node from running an older image than the hub because its checkout is behind. `--tag <tag>` pins one in `node.env`, `--tag auto` drops the pin; `--images` works the same.
-- Pages: when `api` is picked, the node also runs the one-shot `pages` container (`nodentity-pages:${TAG}`, `pages-<node>`), which publishes the built site into the node's `pages-data` volume. Before this the node had no `IMAGES`, so compose looked for `nodentity-api:latest` on Docker Hub and nothing started.
+- Pages: when `api` is picked, the node also runs the one-shot `pages` container (`nodentity-pages:${TAG}`, `pages-<node>`), which publishes the built site into the node's `pages-data` volume.
 - `pair.sh --join` installs the compose plugin under whichever name the distro has (`docker-compose-v2` on Ubuntu, `docker-compose` on Debian) and starts docker. The manager says plainly when docker, compose or the daemon is missing.
 
 - Groups: stateless (`api`, `chat`, `events`), stats (`agent`, always on), replicas (`database-replica`, `redis-replica`, added in PR d), primary data (`database`, `redis`, `s3`) hidden unless `--allow-primary`.
@@ -234,17 +234,17 @@ Redis:
 
 ## 6. stats integration (PR e)
 
-- Pull, not push: the monitor polls each node's `agent` every 15 s, same as today.
+- Pull, not push: the monitor polls each node's `agent` every 15 s.
 - A node's status card: up and down come from its agent. The overview (release, build, env, api up) comes from that node's own `GET /api/health` on `http://<node ip>:4000`, the same address fleet routes to, no token. Postgres, redis and debug db are the hub's (the node's api uses them over the tunnel), so the card marks them `· hub`. A node's error reports land in the hub's debug db, so its card shows the hub's rows with its machine name instead of asking the node. A box with only an agent shows `n/a`.
 - `machine` label = the node's registry name (stable, picked at pair time). Never the WireGuard address. `service` = the container's `com.docker.compose.service` label.
-- Target discovery: new `STATS_TARGETS_URL=http://10.66.0.1:4400/stats-targets`, re-read every 30 s. It returns `[{name, url, token, state, ip, priority, trusted}]`; the last three are for the stats page's machines view, and a monitor reading an older fleet without them shows them as unknown. Static `STATS_TARGETS` stays and keeps working (`test-machine`).
+- Target discovery: `STATS_TARGETS_URL=http://10.66.0.1:4400/stats-targets`, re-read every 30 s. It returns `[{name, url, token, state, ip, priority, trusted}]`; the last three are for the stats page's machines view. Static `STATS_TARGETS` works beside it (`test-machine`).
 - The token: `STATS_TARGETS_TOKEN` in `.env` (the containers see it as `TARGETS_TOKEN`, next to `TARGETS_URL`). fleet's `/stats-targets` and the monitor both need it, and both refuse it when it is empty or the same as `OPS_TOKEN`, because the list hands out every node's ops token. Make one with `openssl rand -hex 24`. `/stats-targets` is only on the WireGuard address.
 - What the monitor accepts from the list: names `[a-z0-9-]`, and urls that are exactly `http://<ipv4 in STATS_FLEET_NET>:4300` (default `10.66.0.0/16`; no https, login, path or query). It polls them without following redirects, so a bad list can't point it at the metadata server or another internal service. Each dropped row (bad url, a name already in `STATS_TARGETS`, past the cap of 20) is logged once per name.
 - A list that can't be read is an error, not an empty fleet: fleet answers 503 when the registry can't be read, and the monitor keeps its last list. A machine only leaves after it is missing from 3 lists in a row (about 90 s), so one empty or short answer drops nobody. When it does leave, its uptime, events, metrics and fault history go with it.
 - The last list, tokens included, is kept in `fleet-targets.json` in the monitor's data volume, `0600`, replaced whole on each change.
 - A node that is `offline-expected` is drawn grey instead of red. So is a newly paired one fleet still calls `unknown`, until fleet has seen it online once, so pairing doesn't page anyone.
 - Back up the monitor data volume (`monitor-data`) before any monitor change is deployed.
-- Fix: on a VM, host disk and network come back null. The agent now falls back to `/` for disk and to the container's own `/proc/net/dev` view when the host's isn't readable, and says why in `problems`.
+- On a VM, the agent falls back to `/` for disk and to the container's own `/proc/net/dev` view when the host's isn't readable, and says why in `problems`.
 - macOS nodes: Docker Desktop runs containers in a Linux VM, so the agent's `/proc` is that VM's. Its host numbers (CPU, RAM, disk, network) are the docker vm's, not the Mac's; read them as "docker vm".
 - The stats page stays behind the existing stats login. Its password never grants the shell. A plain link from stats to fleet is fine.
 

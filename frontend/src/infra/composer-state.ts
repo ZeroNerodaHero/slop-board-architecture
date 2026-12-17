@@ -1,6 +1,4 @@
-import { BANNED_WORDS, type ChatBlock, type ChatStanding } from './chat-standing.ts';
-
-export type ComposerIcon = 'lock' | 'key' | 'unlock' | 'spinner' | 'clock' | 'login' | 'ban' | 'picture' | 'follow';
+export type ComposerIcon = 'lock' | 'key' | 'unlock' | 'spinner' | 'login' | 'picture';
 
 export interface ComposerAction {
   label: string;
@@ -12,7 +10,7 @@ export interface ComposerAction {
 export type ComposerState =
   | { kind: 'ready' }
   | { kind: 'prompt'; icon: ComposerIcon; words: string; action?: ComposerAction }
-  | { kind: 'blocked'; icon: ComposerIcon; words: string; action?: ComposerAction; until?: number; tip?: string; tone?: 'neutral' | 'danger' }
+  | { kind: 'blocked'; icon: ComposerIcon; words: string; action?: ComposerAction; tone?: 'neutral' | 'danger' }
   | { kind: 'busy'; words: string };
 
 export type ComposerFlash = { kind: 'error'; words: string; at: number; retry?: () => void } | { kind: 'confirm'; words: string; at: number };
@@ -39,9 +37,12 @@ export function fieldDisabled(state: ComposerState): boolean {
   return state.kind === 'blocked' || state.kind === 'busy';
 }
 
+const PLACEHOLDERS: Record<ComposerIcon, string> = { lock: 'locked', key: 'locked', unlock: 'waiting', spinner: 'loading', login: 'login', picture: 'picture' };
+
 export function placeholderOf(state: ComposerState, flash: ComposerFlash | null, fallback: string): string {
-  if (flash?.kind === 'confirm') return flash.words;
-  return state.kind === 'ready' ? fallback : state.words;
+  if (flash?.kind === 'confirm') return 'done';
+  if (state.kind === 'busy') return 'loading';
+  return state.kind === 'ready' ? fallback : PLACEHOLDERS[state.icon];
 }
 
 export type RightSlot = 'send' | 'action' | 'spinner' | 'error';
@@ -86,10 +87,6 @@ export const DM_PROMPT_WORDS: Record<DmPrompt, { icon: ComposerIcon; action: str
   nudge: { icon: 'unlock', action: 'nudge', words: (name) => `${name} hasn't set up yet` }
 };
 
-export function secondsLeft(until: number, now: number): number {
-  return Math.max(0, Math.ceil((until - now) / 1000));
-}
-
 export type GroupHold = 'setup' | 'unlock' | 'unsupported' | 'loading' | 'awaiting' | 'rotating' | 'stuck' | 'bad';
 
 export interface SealHold {
@@ -120,23 +117,6 @@ export function groupHoldState(hold: SealHold, run: { setup: () => void; unlock:
   return { kind: 'busy', words: hold.words };
 }
 
-export const CHAT_BLOCK_WORDS = {
-  accounts: 'log in to chat',
-  followers: 'follow to chat',
-  age: 'follow for 1h to chat'
-} as const;
-
-export function chatBlockState(block: ChatBlock, run: { login: () => void; follow?: ComposerAction }): ComposerState {
-  if (block.kind === 'accounts') return { kind: 'blocked', icon: 'login', words: CHAT_BLOCK_WORDS.accounts, action: { label: 'log in', run: run.login } };
-  if (block.kind === 'followers' || block.until === null)
-    return { kind: 'blocked', icon: 'follow', words: CHAT_BLOCK_WORDS[block.kind], ...(run.follow ? { action: run.follow } : {}) };
-  return { kind: 'blocked', icon: 'clock', words: CHAT_BLOCK_WORDS.age, until: block.until };
-}
-
-export const TIMED_OUT_WORDS = 'timed out';
-
-export function standingState(standing: ChatStanding): ComposerState {
-  const tip = standing.reason ? { tip: standing.reason } : {};
-  if (standing.banned) return { kind: 'blocked', icon: 'ban', words: BANNED_WORDS, ...tip };
-  return { kind: 'blocked', icon: 'clock', words: TIMED_OUT_WORDS, until: standing.until, ...tip };
+export function loginState(login: () => void): ComposerState {
+  return { kind: 'blocked', icon: 'login', words: 'login', action: { label: 'log in', run: login } };
 }

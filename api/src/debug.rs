@@ -160,7 +160,7 @@ pub(crate) async fn admins_with_accounts(db: &PgPool, names: Vec<String>) -> Res
     .execute(db)
     .await?;
     let pinned: Vec<(String, Uuid, String)> = sqlx::query_as(
-        "SELECT p.name, s.id, s.name FROM admin_pins p JOIN users s ON s.id = p.user_id WHERE p.name = ANY($1)",
+        "SELECT p.name, u.id, u.name FROM admin_pins p JOIN users u ON u.id = p.user_id WHERE p.name = ANY($1)",
     )
     .bind(&names)
     .fetch_all(db)

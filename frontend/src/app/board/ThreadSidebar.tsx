@@ -79,6 +79,8 @@ function CardStats({ card, now }: { card: ThreadCard; now: number }) {
         </span>
       </Tooltip>
       <span aria-hidden>·</span>
+      <span className={chip}>{card.views === 1 ? '1 view' : `${card.views} views`}</span>
+      <span aria-hidden>·</span>
       <Tooltip content="last bump">
         <time dateTime={new Date(card.bumpedAt).toISOString()} className={chip}>
           {when}
@@ -263,6 +265,7 @@ function ThreadRow({
             active ? 'text-primaryBlue' : 'text-textPrimary'
           ),
           <>
+            <span className="shrink-0 font-code text-xs text-textTertiary">{`no.${card.opNum}`}</span>
             {title('min-w-0 flex-1 truncate text-sm font-normal')}
             <span className="shrink-0 text-xs tabular-nums text-textTertiary">{`(${card.replies})`}</span>
           </>

@@ -580,7 +580,7 @@ async fn who_is_it(config: &Config, p: Provider, code: &str, verifier: &str) -> 
 
 pub(crate) async fn linked_account(db: &sqlx::PgPool, p: Provider, provider_user_id: &str) -> Result<Option<Account>, sqlx::Error> {
     let row: Option<(Uuid, String)> = sqlx::query_as(
-        "SELECT s.id, s.name FROM oauth_identities o JOIN users s ON s.id = o.user_id
+        "SELECT u.id, u.name FROM oauth_identities o JOIN users u ON u.id = o.user_id
          WHERE o.provider = $1 AND o.provider_user_id = $2",
     )
     .bind(p.slug())
@@ -592,7 +592,7 @@ pub(crate) async fn linked_account(db: &sqlx::PgPool, p: Provider, provider_user
 
 #[cfg(test)]
 pub(crate) async fn is_verified(db: &sqlx::PgPool, user: Uuid) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar(concat!("SELECT ", linked_sql!("s"), " FROM users s WHERE s.id = $1"))
+    sqlx::query_scalar(concat!("SELECT ", linked_sql!("u"), " FROM users u WHERE u.id = $1"))
         .bind(user)
         .fetch_optional(db)
         .await

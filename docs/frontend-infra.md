@@ -205,24 +205,12 @@ from someone in a group the reader is not in still shows its emote and its group
 
 ## `events.ts`
 
-The events socket, from a tab's side (docs/status.md). One `/events`
-socket per browser, held in the events worker (events.worker.ts) and reached over a
-MessagePort; where there is no SharedWorker (chrome on android, samsung internet, the
-android webview) a plain socket for this tab, same frames, same atoms. Either way this
-module is the one place the pages touch it: `startEvents()` once per page load, the verbs
+Presence and the pushes (docs/status.md), carried by `/rt` (docs/rt.md): a watched name is the
+topic `presence:<name>`, `group:` and `board:` topics pass through as they are, and every frame
+without a `topic` is handed on. This module is the one place the pages touch it: `startEvents()` once per page load, the verbs
 (`watchPresence`, `unwatchPresence`, `reconnectEvents`), and `onEvents` for a module that
 wants the frames (room-atoms, dm-atoms, notification-atoms). The frames themselves land in
 presence-atoms.
-
-## `events.worker.ts`
-
-The events worker: one per browser (a SharedWorker), holding the one `/events` socket for
-every tab of the site. Tabs attach with a MessagePort and talk in the envelope of frames.ts;
-frames go through unchanged. The worker owns the hello, the reconnect, the watches (counted
-per tab, so one tab leaving does not unwatch a name another still shows), the last word of
-every watched name (a tab attaching late gets it at once), and the inspector's ring. See
-docs/status.md. No store, no react, no dom in here: frames.ts only (a worker has no
-localStorage, and the atoms would reach for it the moment they load).
 
 ## `file-drop.ts`
 
@@ -235,9 +223,8 @@ voice channel, a page with no box) never opens in the tab, and the cursor says n
 
 ## `frames.ts`
 
-The frames on the `/events` socket (docs/status.md), the envelope between a tab and the
-events worker, and the ring the inspector keeps. Pure: no store, no react, no dom, so the
-worker bundle can import it too.
+The presence and push frames (docs/status.md) and the ring the inspector keeps. Pure: no
+store, no react, no dom.
 
 ## `mic-level.ts`
 
@@ -371,12 +358,6 @@ meter, through voice isolation and the noise gate, and push to talk.
 
 `export const RETRY_MS`: The waits before each retry of a join that failed: 5 tries in all, the first at once.
 
-`export interface VoiceCall`: This tab's call. `joining` from the click to the answer, through every retry and the waits
-between them; `linked` once the audio itself is through (the peer connected over udp), which
-can lag the answer or never come; `failed` once the last try failed, still on its server and
-channel (the greyed seat and the dialog say why) until it is left or tried again. `error` is
-the last try's reason, '' for none; `retry` is which retry this is, 0 for the first try.
-
 `export const voiceSeatsAtom`: Who sits where in the room, as the last seats frame said. Your own seat is not in it.
 
 `export const voiceSpeakingAtom`: The names speaking now, your own among them while your mic is.
@@ -458,6 +439,12 @@ kept pick cannot be told from a gone one.
 
 ## `atoms/voice-state.ts`
 
+`export interface VoiceCall`: This tab's call. `joining` from the click to the answer, through every retry and the waits
+between them; `linked` once the audio itself is through (the peer connected over udp), which
+can lag the answer or never come; `failed` once the last try failed, still on its server and
+channel (the greyed seat and the dialog say why) until it is left or tried again. `error` is
+the last try's reason, '' for none; `retry` is which retry this is, 0 for the first try.
+
 `export interface HeardLevel`: Your own level for someone you hear: their volume in percent (0 to HEARD_MAX, 100 as they come) and whether you muted them for yourself. Nobody else hears a difference.
 
 `export const HEARD_MAX`: The loudest a person can be turned up to, in percent: past 100 is a gain, which an element's volume cannot do.
@@ -486,4 +473,4 @@ kept pick cannot be told from a gone one.
 by a `<video>` of the page's own, so a file the api would refuse is not sent. The api reads the
 length again itself and draws the poster (chat_videos.rs). Throws the words the box shows.
 
-`export function videoOf`: A line's `video` as the wire has it: both ids, or none (an older api leaves it off).
+`export function videoOf`: A line's `video` as the wire has it: both ids, or none.

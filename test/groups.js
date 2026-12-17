@@ -994,8 +994,7 @@ const dropAll = async (ctx, names) => {
     expect(title.includes(MAKER), `the popup's head reads "${title}"`);
     expect((await q.$('#profile-popup-follow')) && (await q.$('#profile-popup-followers')), 'the popup has no follow button, or no count beside it');
     expect(!(await q.$('#profile-popup #chat')), 'the popup has a chat in it');
-    await q.click('#profile-popup-tab-calendar');
-    await q.waitForSelector('#profile-popup-calendar[data-phase="ready"]', { timeout: 15000 });
+    await q.waitForSelector('#profile-popup-about', { timeout: 15000 });
     await q.click('#profile-popup-tab-socials');
     await q.waitForSelector('#profile-popup-socials', { timeout: 10000 });
     await q.keyboard.press('Escape');

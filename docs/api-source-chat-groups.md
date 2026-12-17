@@ -369,7 +369,7 @@ The say checks this before it keeps a line that names a video, and puts both ids
 `async fn upload`: `POST /api/chat-videos`, the file as the body: 200 `{ id, poster, duration_ms }`, the poster
 a chat picture the api drew. 401 for nobody; 413 `video too big`; 400 `not an mp4 or webm`,
 the codecs' words, `video too long` or `could not tell how long that video is`; 429 past five
-in ten minutes. A query (an older page's `?poster=` and `?duration=`) is not read.
+in ten minutes. A query is not read.
 
 `async fn show`: `GET /api/chat-videos/:id`: the file, or the part of it a `Range` asks for (206, one range;
 several are answered with the whole, which the spec allows), so a player can seek, and

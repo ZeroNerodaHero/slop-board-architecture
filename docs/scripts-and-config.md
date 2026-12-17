@@ -1,6 +1,6 @@
 # scripts and config
 
-what the comments in the shell scripts, the Caddyfile, `image-paths` and the monitor files used to say, kept here now that those files carry no comments (`.cursor/rules/no-comments.mdc`). the scripts' `--help` text is still the header block at the top of each script (`scripts/ship.sh`, `test.sh`, `seed.sh`, `models.sh`, `manage.sh`): `-h` prints it with `awk` from the script itself, so it stays until each script gets a `usage()` of its own.
+what the comments in the shell scripts, the Caddyfile, `image-paths` and the monitor files used to say, kept here now that those files carry no comments (`.cursor/rules/no-comments.mdc`). the scripts' `--help` text is still the header block at the top of each script (`scripts/ship.sh`, `test.sh`, `seed.sh`, `manage.sh`): `-h` prints it with `awk` from the script itself, so it stays until each script gets a `usage()` of its own.
 
 ## `scripts/deploy.sh`
 
@@ -55,7 +55,7 @@ health, 90 s), confirmed (`done`), soaked 5 s, written to `.roll.json`, then the
 with one instance first gets a second one beside it (`<svc>-2`, the surge, skipped under 1.5 GB
 available) so the drain isn't refused, and loses it after. an instance that doesn't come back goes
 back to the image id it ran before (tagged `nodentity-api:rollback-<id>`) and the deploy stops with its
-last 30 log lines; the rest never left the old image. no 502s. `ROLL=off ./scripts/deploy.sh api` swaps them all at once, as before, and so does a
+last 30 log lines; the rest never left the old image. no 502s. `ROLL=off ./scripts/deploy.sh api` swaps them all at once, and so does a
 hub without fleet. docs/rolling-deploys.md.
 
 knobs for the roll, from the environment, not `.env.example` (all for tests, the defaults are what
@@ -194,7 +194,7 @@ the tech docs' look and every animation. the pages reach these by class and carr
 
 ## `.env.example`
 
-every knob in the root `.env.example`, with what its comment said. `./scripts/deploy.sh` appends any of these a box's `.env` does not have yet (`sync_env_keys`), with the default shown here; it used to copy the comment above each one along with it, and now copies just the line.
+every knob in the root `.env.example`, with what its comment said. `./scripts/deploy.sh` appends any of these a box's `.env` does not have yet (`sync_env_keys`), with the default shown here, the line alone without its comment.
 
 | variable | default | what it is |
 |---|---|---|
@@ -205,7 +205,7 @@ every knob in the root `.env.example`, with what its comment said. `./scripts/de
 | `ENV_NAME` | (empty) | what this box is called in /api/health and in every stored error. empty: deploy.sh fills in this machine's hostname. use prod, dev, ... if you prefer.  see docs/debugging.md |
 | `ADMIN_NAMES` | (empty) | who may read /api/errors and open /admin: account names, comma separated. empty = nobody. each name needs an account on this box (sign up, or ./scripts/deploy.sh passwd <name>), else the api drops it at boot |
 | `OPS_TOKEN` | (empty) | a machine's key for /api/errors and the agent's /api/metrics (Authorization: Bearer ...). empty = off.  make one: openssl rand -hex 32 16 characters at least: a shorter one is ignored, with a warn line in the api log |
-| `PUBLIC_URL`<br>`GOOGLE_CLIENT_ID`<br>`GOOGLE_CLIENT_SECRET`<br>`DISCORD_CLIENT_ID`<br>`DISCORD_CLIENT_SECRET` | (empty)<br>(empty)<br>(empty)<br>(empty)<br>(empty) | log in with google, discord (docs/accounts.md). empty = that provider is off, no button. PUBLIC_URL is the https origin people type, no trailing slash. each provider's console needs the redirect uri {PUBLIC_URL}/api/oauth/<google\|discord>/callback, exactly (https://nodentity.xyz/api/oauth/google/callback, .../discord/callback). google refuses a bare ip and plain http (except localhost): this needs a real domain + cert. |
+| `PUBLIC_URL`<br>`GOOGLE_CLIENT_ID`<br>`GOOGLE_CLIENT_SECRET`<br>`DISCORD_CLIENT_ID`<br>`DISCORD_CLIENT_SECRET`<br>`TWITCH_CLIENT_ID`<br>`TWITCH_CLIENT_SECRET`<br>`KICK_CLIENT_ID`<br>`KICK_CLIENT_SECRET` | (empty)<br>(empty)<br>(empty)<br>(empty)<br>(empty)<br>(empty)<br>(empty)<br>(empty)<br>(empty) | log in with google, discord, twitch, kick (docs/accounts.md). empty = that provider is off, no button. PUBLIC_URL is the https origin people type, no trailing slash. each provider's console needs the redirect uri {PUBLIC_URL}/api/oauth/<google\|discord\|twitch\|kick>/callback, exactly (https://nodentity.xyz/api/oauth/google/callback, .../discord/callback, .../twitch/callback, .../kick/callback). google refuses a bare ip and plain http (except localhost): this needs a real domain + cert. |
 | `TURNSTILE_ENABLED`<br>`TURNSTILE_SITE_KEY`<br>`TURNSTILE_SECRET` | `false`<br>(empty)<br>(empty) | cloudflare turnstile, a human check on signup and login (docs/cloudflare-turnstile.md). on only with TURNSTILE_ENABLED=true and both keys; the flag on with a key missing logs an error and stays off. the site key is public (the pages draw the widget with it); the secret never leaves the api. |
 | `CF_PURGE_TOKEN`<br>`CF_ZONE_ID` | (empty)<br>(empty) | cloudflare in front (docs/cloudflare-cache-rules.md): a takedown of a public picture or video purges its url (under PUBLIC_URL) from the edge. the token's only permission: Zone > Cache Purge, on this zone alone. either empty = no purge (the edge keeps it until its max-age runs out). `scripts/deploy.sh` reads the same two (and PUBLIC_URL) from .env to purge the html after publishing the pages; unset = skipped |
 | `S3_ENDPOINT`<br>`S3_BUCKET`<br>`S3_REGION`<br>`S3_ACCESS_KEY`<br>`S3_SECRET_KEY` | `off`<br>`nodentity`<br>`us-east-1`<br>(empty)<br>(empty) | where objects go. off (the default): the s3 container in docker-compose (seaweedfs), bucket "nodentity", no aws bill. set a url to use a real bucket instead, and then the key, the secret and the bucket name. the container still runs either way; a url only changes where the api sends.   https://s3.us-east-1.amazonaws.com   https://<account>.r2.cloudflarestorage.com |
@@ -253,8 +253,8 @@ the node manager (docs/fleet.md, node manager). what replicas and rolls added:
 
 - `--replicas api=3,chat=2`: how many of api, chat and events run on this machine, 1 to 8 each, saved as `REPLICAS` in `/etc/slop-node/node.env`. `--start` applies it.
 - `--roll [api,chat]`: restart those services' instances one at a time through fleet, on the image this machine is set to (all of them when none is named). `--start` rolls only what changed.
-- `--no-roll`: with `--start` or `--services`, recreate what changed all at once, as before.
-- `--force`: roll without fleet (it is down, or older), on the process's own drain with `DRAIN_GRACE=7`.
+- `--no-roll`: with `--start` or `--services`, recreate what changed all at once.
+- `--force`: roll without fleet (it is down), on the process's own drain with `DRAIN_GRACE=7`.
 - `/etc/slop-node/replicas.json` is written by `scripts/fleet/replicas.py` on every apply and roll; don't edit it.
 - `.roll.json` in the repo root is the roll's last step (`slop-stats` shows it). `SLOP_ROLL_FILE` moves it.
 - for tests only, from the environment: `SLOP_ROLL_TIMES=stop=0,drain_api=0,drain=0,ready=1.5,soak=0,wait=1,retry=0.2,done=1,poll=0.1` (the waits, in seconds), `SLOP_NODE_HEALTH=http://127.0.0.1:<port>/health/{service}/{i}` (where an instance's health is asked), `SLOP_NODE_DIR`, `SLOP_FLEET_PORT`.
@@ -280,7 +280,7 @@ the node manager (docs/fleet.md, node manager). what replicas and rolls added:
 - the pages' error reports. a second database in the same postgres, made by the api when missing. the api runs fine without it. see docs/debugging.md (at `DEBUG_DATABASE_URL: postgres://nodentity:${POSTGRES_PASSWORD:-}@database:5432/debug`)
 - what this box is called in /api/health and in stored errors. deploy.sh writes the hostname into .env when it is empty; still empty (by hand) and the api says "unnamed" (at `ENV_NAME: ${ENV_NAME:-}`)
 - who may read /api/errors: these accounts (the /admin page), or a bearer token (a machine) (at `ADMIN_NAMES: ${ADMIN_NAMES:-}`)
-- log in with google, discord (docs/accounts.md). a provider is on only with both its id and secret, and PUBLIC_URL (callback: {PUBLIC_URL}/api/oauth/<provider>/callback) (at `PUBLIC_URL: ${PUBLIC_URL:-}`)
+- log in with google, discord, twitch, kick (docs/accounts.md). a provider is on only with both its id and secret, and PUBLIC_URL (callback: {PUBLIC_URL}/api/oauth/<provider>/callback) (at `PUBLIC_URL: ${PUBLIC_URL:-}`)
 - cloudflare turnstile on signup and login (docs/cloudflare-turnstile.md). on only with TURNSTILE_ENABLED=true and both keys (at `TURNSTILE_ENABLED: ${TURNSTILE_ENABLED:-false}`)
 - purge a taken-down public picture or video from cloudflare's cache, by its url under PUBLIC_URL. either empty: no purge. see docs/cloudflare-cache-rules.md (at `CF_PURGE_TOKEN: ${CF_PURGE_TOKEN:-}`)
 - how many groups one login may own. empty: 2. see docs/groups.md (at `GROUPS_PER_OWNER: ${GROUPS_PER_OWNER:-}`)

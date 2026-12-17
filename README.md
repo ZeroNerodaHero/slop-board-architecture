@@ -89,4 +89,4 @@ there is no email password reset: `./scripts/deploy.sh passwd <name>` prints a n
 
 ## env
 
-copy `.env.example` to `.env` only if you start compose by hand. `./scripts/deploy.sh` writes it. names only: `PUBLIC_IP`, `ADMIN_NAMES`, `OPS_TOKEN`, `BOARD_ANON_KEY`, `BOARD_POSTER_KEY`, `S3_ENDPOINT`, and the rest in that file. do not commit `.env`.
+copy `.env.example` to `.env` only if you start compose by hand. `./scripts/deploy.sh` writes it. names only: `PUBLIC_IP`, `ADMIN_NAMES`, `OPS_TOKEN`, `BOARD_ANON_KEY`, `BOARD_POSTER_KEY`, `S3_ENDPOINT`, and the rest in that file. `deploy.sh` does not make `BOARD_ANON_KEY` or `BOARD_POSTER_KEY`: set both in `.env` yourself (two different secrets, e.g. `openssl rand -hex 32`). do not commit `.env`.

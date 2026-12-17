@@ -62,7 +62,7 @@ function LogoutWarning({ kind }: { kind: 'last' | 'note' | 'words' }) {
   const keep = () => store.set(logoutWarningAtom, false);
   const out = () => {
     keep();
-    void logout().then(() => identityChanged('login'));
+    void logout().then(() => identityChanged());
   };
   const add = () => {
     setSaid('');
@@ -262,7 +262,7 @@ function LoggedIn({ me }: { me: string }) {
                   return;
                 }
                 if (w === 'toast') store.set(logoutToastAtom, PASSKEY_TOAST);
-                void logout().then(() => identityChanged('login'));
+                void logout().then(() => identityChanged());
               });
             }}
           >
@@ -275,7 +275,7 @@ function LoggedIn({ me }: { me: string }) {
                 type="button"
                 className={cn(SESSION_SEG, 'border-decrease bg-decrease text-white hover:opacity-90')}
                 onClick={() => {
-                  void logoutAll().then(() => identityChanged('login'));
+                  void logoutAll().then(() => identityChanged());
                 }}
               >
                 sure? every device

@@ -201,8 +201,8 @@ async fn account(db: &sqlx::PgPool, name: &str) -> Result<uuid::Uuid, ApiError> 
 
 async fn member_id(db: &sqlx::PgPool, group: &str, name: &str) -> Result<(uuid::Uuid, bool), ApiError> {
     let row: Option<(uuid::Uuid, bool)> = sqlx::query_as(
-        "SELECT m.user_id, m.owner FROM memberships m JOIN users s ON s.id = m.user_id
-         WHERE m.group_name = $1 AND s.name = $2",
+        "SELECT m.user_id, m.owner FROM memberships m JOIN users u ON u.id = m.user_id
+         WHERE m.group_name = $1 AND u.name = $2",
     )
     .bind(group)
     .bind(name)
@@ -728,10 +728,10 @@ async fn roles_of(db: &sqlx::PgPool, group: &str) -> Result<Vec<Value>, sqlx::Er
 
 async fn holders_of(db: &sqlx::PgPool, group: &str) -> Result<Value, sqlx::Error> {
     let rows: Vec<(uuid::Uuid, String)> = sqlx::query_as(
-        "SELECT rm.role_id, s.name FROM role_members rm
+        "SELECT rm.role_id, u.name FROM role_members rm
          JOIN roles r ON r.id = rm.role_id
-         JOIN users s ON s.id = rm.user_id
-         WHERE r.group_name = $1 ORDER BY s.name",
+         JOIN users u ON u.id = rm.user_id
+         WHERE r.group_name = $1 ORDER BY u.name",
     )
     .bind(group)
     .fetch_all(db)
@@ -1224,13 +1224,13 @@ async fn members_where(db: &sqlx::PgPool, group: &str, order: &str, page: Option
     #[allow(clippy::type_complexity)]
     let mut rows: Vec<(String, bool, Option<i64>, i64, Option<i64>, i64)> = sqlx::query_as(
         "SELECT name, owner, avatar, joined, timeout, j FROM (
-             SELECT s.name, m.owner, (EXTRACT(EPOCH FROM s.avatar_at))::bigint AS avatar, (EXTRACT(EPOCH FROM m.joined_at))::bigint AS joined,
+             SELECT u.name, m.owner, (EXTRACT(EPOCH FROM u.avatar_at))::bigint AS avatar, (EXTRACT(EPOCH FROM m.joined_at))::bigint AS joined,
                     (SELECT (EXTRACT(EPOCH FROM t.until))::bigint FROM timeouts t WHERE t.group_name = m.group_name AND t.user_id = m.user_id AND t.until > now()) AS timeout,
                     (EXTRACT(EPOCH FROM m.joined_at) * 1000000)::bigint AS j
-             FROM memberships m JOIN users s ON s.id = m.user_id
+             FROM memberships m JOIN users u ON u.id = m.user_id
              WHERE m.group_name = $1
-               AND ($9::text IS NULL OR s.name = $9)
-               AND ($7::text IS NULL OR s.name ILIKE $7 OR EXISTS (
+               AND ($9::text IS NULL OR u.name = $9)
+               AND ($7::text IS NULL OR u.name ILIKE $7 OR EXISTS (
                     SELECT 1 FROM role_members rm JOIN roles r ON r.id = rm.role_id
                     WHERE rm.user_id = m.user_id AND r.group_name = m.group_name AND r.name ILIKE $7))
          ) x
@@ -1264,10 +1264,10 @@ async fn members_where(db: &sqlx::PgPool, group: &str, order: &str, page: Option
     };
     let names: Vec<String> = rows.iter().map(|row| row.0.clone()).collect();
     let roles: Vec<(String, uuid::Uuid, String, String)> = sqlx::query_as(
-        "SELECT s.name, r.id, r.name, r.color FROM role_members rm
+        "SELECT u.name, r.id, r.name, r.color FROM role_members rm
          JOIN roles r ON r.id = rm.role_id
-         JOIN users s ON s.id = rm.user_id
-         WHERE r.group_name = $1 AND s.name = ANY($2) ORDER BY r.created_at, r.name",
+         JOIN users u ON u.id = rm.user_id
+         WHERE r.group_name = $1 AND u.name = ANY($2) ORDER BY r.created_at, r.name",
     )
     .bind(group)
     .bind(&names)
@@ -1424,12 +1424,12 @@ async fn timeouts_page(db: &sqlx::PgPool, group: &str, page: &mod_pages::Page) -
     let (at, key) = after_user(page)?;
     #[allow(clippy::type_complexity)]
     let mut rows: Vec<(String, Option<i64>, i64, String, Option<String>, bool, DateTime<Utc>, uuid::Uuid)> = sqlx::query_as(
-        "SELECT s.name, (EXTRACT(EPOCH FROM s.avatar_at))::bigint, (EXTRACT(EPOCH FROM t.until))::bigint, t.reason, b.name,
+        "SELECT u.name, (EXTRACT(EPOCH FROM u.avatar_at))::bigint, (EXTRACT(EPOCH FROM t.until))::bigint, t.reason, b.name,
                 EXISTS (SELECT 1 FROM memberships m WHERE m.group_name = t.group_name AND m.user_id = t.user_id),
                 t.created_at, t.user_id
-         FROM timeouts t JOIN users s ON s.id = t.user_id LEFT JOIN users b ON b.id = t.by_id
+         FROM timeouts t JOIN users u ON u.id = t.user_id LEFT JOIN users b ON b.id = t.by_id
          WHERE t.group_name = $1 AND t.until > now()
-           AND ($2::text IS NULL OR s.name ILIKE $2 ESCAPE '\\')
+           AND ($2::text IS NULL OR u.name ILIKE $2 ESCAPE '\\')
            AND ($3::timestamptz IS NULL OR (t.created_at, t.user_id) < ($3, $4::uuid))
          ORDER BY t.created_at DESC, t.user_id DESC
          LIMIT $5",
@@ -1442,8 +1442,8 @@ async fn timeouts_page(db: &sqlx::PgPool, group: &str, page: &mod_pages::Page) -
     .fetch_all(db)
     .await?;
     let total: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM timeouts t JOIN users s ON s.id = t.user_id
-         WHERE t.group_name = $1 AND t.until > now() AND ($2::text IS NULL OR s.name ILIKE $2 ESCAPE '\\')",
+        "SELECT count(*) FROM timeouts t JOIN users u ON u.id = t.user_id
+         WHERE t.group_name = $1 AND t.until > now() AND ($2::text IS NULL OR u.name ILIKE $2 ESCAPE '\\')",
     )
     .bind(group)
     .bind(&pattern)
@@ -1532,10 +1532,10 @@ async fn bans_page(db: &sqlx::PgPool, group: &str, page: &mod_pages::Page) -> Re
     let (at, key) = after_user(page)?;
     #[allow(clippy::type_complexity)]
     let mut rows: Vec<(String, Option<i64>, String, DateTime<Utc>, Option<String>, uuid::Uuid)> = sqlx::query_as(
-        "SELECT s.name, (EXTRACT(EPOCH FROM s.avatar_at))::bigint, b.reason, b.banned_at, w.name, b.user_id
-         FROM bans b JOIN users s ON s.id = b.user_id LEFT JOIN users w ON w.id = b.by_id
+        "SELECT u.name, (EXTRACT(EPOCH FROM u.avatar_at))::bigint, b.reason, b.banned_at, w.name, b.user_id
+         FROM bans b JOIN users u ON u.id = b.user_id LEFT JOIN users w ON w.id = b.by_id
          WHERE b.group_name = $1
-           AND ($2::text IS NULL OR s.name ILIKE $2 ESCAPE '\\')
+           AND ($2::text IS NULL OR u.name ILIKE $2 ESCAPE '\\')
            AND ($3::timestamptz IS NULL OR (b.banned_at, b.user_id) < ($3, $4::uuid))
          ORDER BY b.banned_at DESC, b.user_id DESC
          LIMIT $5",
@@ -1548,8 +1548,8 @@ async fn bans_page(db: &sqlx::PgPool, group: &str, page: &mod_pages::Page) -> Re
     .fetch_all(db)
     .await?;
     let total: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM bans b JOIN users s ON s.id = b.user_id
-         WHERE b.group_name = $1 AND ($2::text IS NULL OR s.name ILIKE $2 ESCAPE '\\')",
+        "SELECT count(*) FROM bans b JOIN users u ON u.id = b.user_id
+         WHERE b.group_name = $1 AND ($2::text IS NULL OR u.name ILIKE $2 ESCAPE '\\')",
     )
     .bind(group)
     .bind(&pattern)

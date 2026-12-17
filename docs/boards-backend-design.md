@@ -15,8 +15,8 @@ Schema. Accept means the fix is in the baseline.
 1. Accept. Author, watch, filter, ban, diary, and removal foreign keys are `ON DELETE RESTRICT`. Logged-out posts have a null author. `board_anons` has no `user_id`.
 2. Accept. Image claims are `claim_poster_hash`, `claim_net_hash`, and `claim_expires_at`. Posts store `net_hash` from `net_hash::net_hash`. Board inserts leave `uploader_ip` null.
 3. Accept. A post holds up to 10 images, the same cap as a chat message, in `board_post_images`. The opening post still needs at least one. One voice note is optional, stored in `chat_audio` and claimed the same way as an image. The claim runs in the post transaction. A removed post deletes and purges every image and the voice note. The public image object is `{ id, src, alt, aspect }`. Pixel width and height stay in `chat_images` and are not on the UI contract. `aspect` is width divided by height, rounded to three decimals, and only present when both are positive.
-4. Accept. `archived_at`, `archive_reason`, `sunk`, `sticky`, and `locked_at` live on the thread. Catalogue, archive, and prune indexes match the review. There is no `board_archive` table.
-5. Accept. The reply locks the board row, then the thread, and updates the counters in one statement from the old `bump_count`. `boards.thread_count` is a trigger (`board_threads_thread_count`, function `board_thread_count`). Prune is one `UPDATE ... OFFSET slot_cap`, non-sticky first.
+4. Accept. `archived_at`, `archive_reason`, `sunk`, `sticky`, and `locked_at` live on the thread. Catalogue and archive indexes match the review; prune walks the catalogue index. There is no `board_archive` table.
+5. Accept. The reply locks the board row, then the thread, and updates the counters in one statement from the old `bump_count`. `boards.thread_count` is a trigger (`board_threads_thread_count`, function `board_thread_count`). Prune is one `UPDATE ... OFFSET slot_cap` in catalogue order: sticky kept first, then live threads before sunk ones, newest bump first.
 6. Accept. `public_id` is the site-wide post number. Per-thread `no` is gone. `is_op` marks the opening post. A delete writes `board_post_removals` first.
 7. Adapt. The anon is 16 hex from `BOARD_ANON_KEY`, with a re-probe counter `0..7` on a unique clash. `poster_hash` is `HMAC(BOARD_POSTER_KEY, "acct:" || id)` or `"anon:" || cookie`, and that key is not the anon key. The database starts empty, so `poster_hash` is `NOT NULL` from the first row.
 8. Accept. `image_count` is on the thread. A reply increments it. An admin delete decrements `reply_count` and `image_count`. `bump_count` stays.
@@ -36,7 +36,7 @@ Endpoints.
 5. Accept. Logout, logout-all, login, and signup clear `board_poster`. A logged-in request ignores the cookie. The hash is domain-separated.
 6. Accept. Posts store `net_hash`. Admin inspect is `GET /api/boards/:slug/threads/:thread/posts/:postId`. Bans take a post id and a scope, or an account name. Deleting the opening post is `409 cannot_delete_op`. A removed image is deleted from storage and purged.
 7. Accept. `board:feed` gets the slim event. `board:<slug>:<threadSlug>` gets the full post, the removal, and the thread state. Nothing board-shaped is published to `*`. Catch-up is `GET` the thread with `?after=`.
-8. Adapt. Paths and camelCase match the list below. `retry_after` stays on the shared 429 helper. `turnstileToken` also accepts `turnstile_token` and `turnstile`. The three-day gate and the login requirement are gone.
+8. Adapt. Paths and camelCase match the list below. `retry_after` stays on the shared 429 helper. JSON writes accept `turnstileToken` in the body; binary uploads accept `x-turnstile-token` in the header. The three-day gate and the login requirement are gone.
 9. Adapt. Admin writes stay on the main API, not `admin/api`, because that service signs in with a GitHub grant and has no `users` id. The actor is text. The audit line is the process log. The 120/10min limit is on these routes. Sticky, lock, sink, archive, and restore are included.
 10. Accept. The ban check runs on image upload, new threads, replies, asks, accept, chat messages, and diary. A net-only ban skips `ip_allow`.
 11. Adapt. `GET /api/profile/:name` adds diary and a rename redirect. It does not replace `GET /api/users/:name`. A ghost waits for offboarding: this migration does not add `gone_at`. Diary delete is allowed. Board posts still cannot be deleted by their author.
@@ -203,15 +203,16 @@ Index: `boards_live_idx` on `(position, slug)` where `archived_at` is null.
 | bumped_at | timestamptz not null | |
 | reply_count | integer not null default 0 | replies, not counting the opening post |
 | bump_count | integer not null default 0 | replies that raised `bumped_at` |
+| view_count | integer not null default 0 | `POST .../views`, once per viewer every 6 hours |
 | sticky | boolean not null default false | |
 | locked_at | timestamptz null | admin lock. replies refused |
 | created_at | timestamptz not null | |
 
 Unique `(board_id, slug)`.
 
-Index `board_threads_catalogue_idx` on `(board_id, sticky desc, bumped_at desc)`.
+Index `board_threads_catalogue_idx` on `(board_id, sticky desc, sunk, bumped_at desc, id desc) where archived_at is null`.
 
-A thread is sunk when its board has `auto_archive = false` and `bump_count >= bump_limit`. Sunk is not a column. The catalogue sorts sunk threads under the ones that still rise. `/meta/` is the board that sinks instead of archiving.
+A thread sinks when its board has `auto_archive = false` and a reply brings `bump_count` to `bump_limit`: that reply sets the thread's `sunk` boolean column (default false) to true, and later replies do not bump. An admin can also set or clear `sunk` by hand (`sunk_at` records that), and a changed `bump_limit` recomputes it for threads not sunk by hand. Clearing `sunk` on a thread already at or past `bump_limit` lasts only until its next reply, which sinks it again, unless `bump_limit` is raised above its `bump_count`. The catalogue sorts sunk threads under the ones that still rise. `/meta/` is the board that sinks instead of archiving.
 
 ### board_posts
 
@@ -444,9 +445,12 @@ Auth none. The catalogue. Live threads only, sticky first, then rising threads b
       "slug": "fan-curve-2401",
       "board": "tech",
       "subject": "linux fan curve",
+      "opNum": 2401,
+      "createdAt": 1709990000000,
       "bumpedAt": 1710000000000,
       "replies": 3,
       "images": 1,
+      "views": 40,
       "archived": false,
       "closed": false,
       "sunk": false,
@@ -458,7 +462,7 @@ Auth none. The catalogue. Live threads only, sticky first, then rising threads b
 }
 ```
 
-`closed` is true when the thread is locked or archived. Archived threads are not in this list. 404 `no such board` when the slug is missing or the board is archived.
+`opNum` is the opening post's `public_id`. `views` counts `POST /api/boards/:slug/threads/:thread/views` (204), once per viewer (poster hash, else ip digest) every 6 hours. `closed` is true when the thread is locked or archived. Archived threads are not in this list. 404 `no such board` when the slug is missing or the board is archived.
 
 ### GET /api/boards/:slug/archive
 
@@ -546,7 +550,7 @@ Auth poster. Turnstile required when Turnstile is configured, same as signup: mi
   "audioId": "uuid",
   "asAccount": true,
   "continues": "/board/soc/who-wants-to-hang-3104",
-  "turnstile": "token"
+  "turnstileToken": "token"
 }
 ```
 
@@ -563,7 +567,7 @@ The thread slug is `{slugify(subject)}-{6 base36}`. `linux fan curve` becomes `l
 }
 ```
 
-400 `subject is empty`, `subject is too long`, `post is empty`, `post is too long`, `image required`, `too many images`, `bad image`, `bad voice`, `no such thread`. 401 `log in` when `asAccount` is true and the writer is signed out. 403 `banned`, `turnstile failed`, `not your image`, `not your voice`. 404 `no such board`. 409 `image already used`, `voice already used`. 422 image errors as above. A single `imageId` is accepted when `imageIds` is omitted. After insert, if the live count is over `slot_cap` and the board auto-archives, the least-bumped thread is archived with reason `cap`. An omitted `asAccount` is an anon post, including for a logged-in writer.
+400 `subject is empty`, `subject is too long`, `post is empty`, `post is too long`, `image required`, `too many images`, `bad image`, `bad voice`, `no such thread`. 401 `log in` when `asAccount` is true and the writer is signed out. 403 `banned`, `turnstile failed`, `not your image`, `not your voice`. 404 `no such board`. 409 `image already used`, `voice already used`. 422 image errors as above. A single `imageId` is accepted when `imageIds` is omitted. After insert, if the live count is over `slot_cap`, sunk threads and then the least-bumped ones are archived with reason `cap`. An omitted `asAccount` is an anon post, including for a logged-in writer.
 
 There is no account-age check.
 
@@ -776,7 +780,7 @@ Board delete is archive. Thread delete is an admin archive plus lock, and the po
 - A reply bumps until `bump_count` reaches `bump_limit`.
 - Auto-archive boards then go to `board_archive` with reason `end`. Comments closed.
 - `/meta/` does not auto-archive. It sinks. Replies still work. They do not raise the thread.
-- Over `slot_cap`, the least recently bumped live thread is archived with reason `cap`. Sticky threads are skipped until they are the only ones left, then the oldest sticky is archived too.
+- Over `slot_cap`, sunk threads are archived with reason `cap` first, then the least recently bumped live ones. Sticky threads are skipped until they are the only ones left, then the oldest sticky is archived too.
 - Continuations are not created by the server. The new-thread `continues` field is the only way.
 
 ## Open risks

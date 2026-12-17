@@ -8,7 +8,7 @@ import { useIsMobile } from '@/infra/mobile'
 import { OFFLINE_LINE, SECTION_TITLE } from '@/shared-components/section'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { cn } from '@/utils/cn'
-import { compactCount } from '@/utils/count'
+import { compactCount, counted } from '@/utils/count'
 
 const GAP = 6
 const LINE = 17
@@ -40,9 +40,13 @@ function Lines({ lines, clamp, className }: { lines: string[]; clamp: number; cl
 function Head({ item }: { item: BulletinItem }) {
   return (
     <span className="flex min-w-0 shrink-0 items-baseline gap-x-2 overflow-hidden whitespace-nowrap text-[11px] leading-4 text-textTertiary">
+      <span className="text-textSecondary">{'0x' + item.opNum.toString(16).padStart(8, '0')}</span>
       <span style={{ color: item.color }}>/{item.board}/</span>
-      <Tooltip content={item.replies + ' replies'}>
+      <Tooltip content={counted(item.replies, 'reply', 'replies')}>
         <span className="ml-auto tabular-nums">{compactCount(item.replies)} r</span>
+      </Tooltip>
+      <Tooltip content={counted(item.views, 'view', 'views')}>
+        <span className="tabular-nums">{compactCount(item.views)} v</span>
       </Tooltip>
     </span>
   )

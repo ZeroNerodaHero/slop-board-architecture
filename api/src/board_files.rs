@@ -590,6 +590,35 @@ mod tests {
         [header, segment].concat()
     }
 
+    #[tokio::test]
+    #[ignore]
+    async fn db_insert_file_sets_a_claim_that_expires_in_claim_minutes() {
+        let db = crate::auth::tests::test_db().await;
+        let poster = Poster { hash: vec![7; 32], account: None, set_cookie: None };
+        let claim = Claim { poster: &poster, ip: "203.0.113.9", net: Some("net".into()), name: None };
+        let file = HeldFile {
+            id: Uuid::from_u128(rand::random()),
+            kind: "pdf".into(),
+            mime: "application/pdf".into(),
+            name: "notes.pdf".into(),
+            bytes: 2048,
+            pages: Some(1),
+            video_id: None,
+            poster: None,
+            width: None,
+            height: None,
+            duration_ms: None,
+        };
+        insert_file(&db, &claim, &file, "sha", Some("board-files/x.pdf")).await.unwrap();
+        let minutes: f64 = sqlx::query_scalar("SELECT (EXTRACT(EPOCH FROM claim_expires_at - created_at) / 60)::float8 FROM board_post_files WHERE id = $1")
+            .bind(file.id)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+        assert!((minutes - f64::from(boards::CLAIM_MINUTES)).abs() < 1.0, "{minutes}");
+        sqlx::query("DELETE FROM board_post_files WHERE id = $1").bind(file.id).execute(&db).await.unwrap();
+    }
+
     #[test]
     fn the_real_bytes_decide_the_kind() {
         assert_eq!(sniff(b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n"), Ok(Sniffed::Pdf));

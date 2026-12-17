@@ -62,7 +62,7 @@ test('the name step has no explainer copy and claims with one button', () => {
   for (const gone of ['is new here', 'you are logged in as', 'up to 32', 'make the account', 'pick your name</']) assert.ok(!page.includes(gone), gone);
   assert.ok(page.includes('second account'));
   assert.ok(page.includes("'30 day cooldown on name changes'"));
-  assert.ok(page.includes('one lowercase word'));
+  assert.ok(page.includes('placeholder="username"'));
   assert.ok(page.includes('api.nameFree'));
 });
 

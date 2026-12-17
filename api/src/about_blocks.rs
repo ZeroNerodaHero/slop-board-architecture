@@ -19,7 +19,7 @@ use crate::chat::clean_text;
 use crate::s3;
 use crate::{ApiError, ApiResult, AppState, Name};
 
-pub(crate) const KINDS: [&str; 11] = ["heading", "text", "panel", "image", "gallery", "buttons", "socials", "clip", "sound", "quote", "divider"];
+pub(crate) const KINDS: [&str; 4] = ["heading", "text", "image", "socials"];
 const PHONES: [&str; 3] = ["full", "half", "hide"];
 const FILLS: [&str; 4] = ["none", "card", "accent", "image"];
 const FONTS: [&str; 4] = ["geist", "mono", "serif", "display"];
@@ -36,23 +36,13 @@ const ROWS_MAX: i64 = 100;
 const H_MAX: i64 = 20;
 const TITLE_MAX: usize = 80;
 const SUB_MAX: usize = 160;
-const LABEL_MAX: usize = 40;
 const MD_MAX: usize = 10_000;
-const ITEMS_MAX: usize = 12;
 const ID_MAX: usize = 16;
 const MAX_DOC: usize = 2 * 1024 * 1024;
 const PRESETS: usize = 3;
 
 type Files = HashMap<i64, (String, String)>;
 type Slots = Vec<Option<Doc>>;
-
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub(crate) struct Item {
-    pub(crate) file: i64,
-    pub(crate) label: String,
-    pub(crate) href: String,
-}
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -83,9 +73,6 @@ pub(crate) struct Block {
     pub(crate) md: String,
     pub(crate) file: i64,
     pub(crate) bg: i64,
-    pub(crate) label: String,
-    pub(crate) link: String,
-    pub(crate) items: Vec<Item>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(crate) video: bool,
 }
@@ -149,32 +136,25 @@ struct Wants {
     sub: bool,
     md: bool,
     href: bool,
-    button: bool,
-    items: bool,
-    file: Option<&'static str>,
+    file: bool,
 }
 
-const NOTHING: Wants = Wants { title: false, sub: false, md: false, href: false, button: false, items: false, file: None };
+const NOTHING: Wants = Wants { title: false, sub: false, md: false, href: false, file: false };
 
 fn wants(kind: &str) -> Wants {
     match kind {
         "heading" => Wants { title: true, sub: true, href: true, ..NOTHING },
         "text" => Wants { md: true, href: true, ..NOTHING },
-        "panel" => Wants { title: true, md: true, href: true, button: true, file: Some("image"), ..NOTHING },
-        "image" => Wants { title: true, href: true, file: Some("image"), ..NOTHING },
-        "gallery" | "buttons" => Wants { items: true, ..NOTHING },
-        "socials" | "divider" => Wants { title: true, ..NOTHING },
-        "clip" => Wants { title: true, file: Some("video"), ..NOTHING },
-        "sound" => Wants { title: true, file: Some("sound"), ..NOTHING },
-        "quote" => Wants { md: true, sub: true, ..NOTHING },
+        "image" => Wants { title: true, href: true, file: true, ..NOTHING },
+        "socials" => Wants { title: true, ..NOTHING },
         _ => NOTHING,
     }
 }
 
 pub(crate) fn default_rows(kind: &str) -> i64 {
     match kind {
-        "panel" | "image" | "gallery" | "clip" => 3,
-        "socials" | "sound" | "divider" => 1,
+        "image" => 3,
+        "socials" => 1,
         _ => 2,
     }
 }
@@ -235,7 +215,7 @@ fn settle(blocks: Vec<Block>, cols: i64) -> Vec<Block> {
 fn default_fill(kind: &str) -> &'static str {
     match kind {
         "heading" => "accent",
-        "image" | "gallery" | "buttons" | "divider" | "clip" => "none",
+        "image" => "none",
         _ => "card",
     }
 }
@@ -376,26 +356,13 @@ fn clean(b: &Block, have: &Files, strict: bool) -> Result<Block, ApiError> {
     if w.href {
         out.href = link(&b.href, strict)?;
     }
-    if w.button {
-        out.label = line(&b.label, LABEL_MAX);
-        out.link = link(&b.link, strict)?;
-    }
-    if let Some(want) = w.file {
-        let want = if kind == "image" && matches!(have.get(&b.file), Some((k, _)) if k == "video") { "video" } else { want };
+    if w.file {
+        let want = if matches!(have.get(&b.file), Some((k, _)) if k == "video") { "video" } else { "image" };
         out.file = file(b.file, want, have, strict)?;
-        out.video = kind == "image" && want == "video" && out.file > 0;
+        out.video = want == "video" && out.file > 0;
     }
     if out.fill == "image" {
         out.bg = file(b.bg, "image", have, strict)?;
-    }
-    if w.items {
-        if strict && b.items.len() > ITEMS_MAX {
-            return Err(bad(format!("{ITEMS_MAX} items in a block at most")));
-        }
-        for it in b.items.iter().take(ITEMS_MAX) {
-            let file = if kind == "gallery" { file(it.file, "image", have, strict)? } else { 0 };
-            out.items.push(Item { file, label: line(&it.label, LABEL_MAX), href: link(&it.href, strict)? });
-        }
     }
     Ok(out)
 }
@@ -449,8 +416,13 @@ fn normalize(blocks: &[Block], have: &Files, cols: i64) -> Vec<Block> {
     settle(blocks.iter().take(BLOCKS_MAX).filter_map(|b| clean(b, have, false).ok()).filter(|b| good_id(&b.id) && seen.insert(b.id.clone())).collect(), cols)
 }
 
+fn doc_cols(doc: &Doc) -> i64 {
+    if good_cols(doc.cols) { doc.cols } else { NEW_COLS }
+}
+
 fn read_doc(doc: &Doc, have: &Files) -> Page {
-    Page { cols: doc.cols, pcols: doc_pcols(doc), blocks: normalize(&doc.blocks, have, doc.cols) }
+    let cols = doc_cols(doc);
+    Page { cols, pcols: doc_pcols(doc), blocks: normalize(&doc.blocks, have, cols) }
 }
 
 fn empty_page() -> Page {
@@ -458,7 +430,7 @@ fn empty_page() -> Page {
 }
 
 fn files_of(blocks: &[Block]) -> impl Iterator<Item = i64> + '_ {
-    blocks.iter().flat_map(|b| [b.file, b.bg].into_iter().chain(b.items.iter().map(|i| i.file))).filter(|id| *id > 0)
+    blocks.iter().flat_map(|b| [b.file, b.bg]).filter(|id| *id > 0)
 }
 
 struct Loaded {
@@ -527,12 +499,9 @@ async fn answer(s: &AppState, name: &str, l: &Loaded, page: &Page) -> Result<Val
 
 pub(crate) fn blank(b: &Block, socials: usize) -> bool {
     match b.kind.as_str() {
-        "text" | "quote" => b.md.trim().is_empty(),
-        "image" | "clip" | "sound" => b.file == 0,
-        "gallery" => b.items.is_empty(),
-        "buttons" => !b.items.iter().any(|i| !i.label.trim().is_empty()),
+        "text" => b.md.trim().is_empty(),
+        "image" => b.file == 0,
         "socials" => socials == 0,
-        "panel" => b.title.trim().is_empty() && b.md.trim().is_empty() && b.file == 0 && b.label.trim().is_empty(),
         _ => false,
     }
 }
@@ -831,7 +800,6 @@ mod tests {
     fn files() -> Files {
         let mut have = HashMap::new();
         have.insert(7, ("image".to_owned(), "image/png".to_owned()));
-        have.insert(8, ("sound".to_owned(), "audio/mpeg".to_owned()));
         have.insert(9, ("video".to_owned(), "video/mp4".to_owned()));
         have
     }
@@ -872,11 +840,9 @@ mod tests {
         let mut words = block("text");
         words.md = "hi".into();
         assert!(!blank(&words, 0));
-        let mut links = block("buttons");
-        links.items = vec![Item { label: " ".into(), ..Item::default() }];
-        assert!(blank(&links, 0));
-        links.items[0].label = "twitch".into();
-        assert!(!blank(&links, 0));
+        let mut picture = block("image");
+        picture.file = 7;
+        assert!(!blank(&picture, 0));
     }
 
     #[test]
@@ -922,7 +888,7 @@ mod tests {
         assert_eq!(clean_all(&[at("text", "a", 7, 1, 3, 1)], &have, 8).unwrap_err().message(), "block off the grid");
         let clash = [at("text", "a", 1, 1, 4, 2), at("text", "b", 4, 2, 3, 1)];
         assert_eq!(clean_all(&clash, &have, 16).unwrap_err().message(), "blocks overlap");
-        let many: Vec<Block> = (0..=BLOCKS_MAX).map(|i| at("divider", "", 1, i64::try_from(i).unwrap() + 1, 1, 1)).collect();
+        let many: Vec<Block> = (0..=BLOCKS_MAX).map(|i| at("socials", "", 1, i64::try_from(i).unwrap() + 1, 1, 1)).collect();
         assert_eq!(clean_all(&many, &have, 32).unwrap_err().message(), "60 blocks at most");
     }
 
@@ -994,6 +960,10 @@ mod tests {
         }
         let odd: Doc = serde_json::from_value(json!({ "cols": 16, "pcols": 9, "blocks": [] })).unwrap();
         assert_eq!(read_doc(&odd, &have).pcols, PHONE_COLS);
+        for n in [0, 10, 12, 99] {
+            let odd: Doc = serde_json::from_value(json!({ "cols": n, "blocks": [] })).unwrap();
+            assert_eq!(read_doc(&odd, &have).cols, NEW_COLS, "{n}");
+        }
     }
 
     #[test]
@@ -1009,7 +979,7 @@ mod tests {
     #[test]
     fn a_saved_page_must_sit_on_the_grid_without_overlaps() {
         let have = files();
-        let ok = clean_all(&[at("text", "a", 1, 1, 15, 2), at("divider", "b", 16, 1, 1, 1), at("image", "c", 3, 159, 8, 2)], &have, NEW_COLS).unwrap();
+        let ok = clean_all(&[at("text", "a", 1, 1, 15, 2), at("socials", "b", 16, 1, 1, 1), at("image", "c", 3, 159, 8, 2)], &have, NEW_COLS).unwrap();
         assert_eq!(rects(&ok), vec![(1, 1, 15, 2), (16, 1, 1, 1), (3, 159, 8, 2)]);
         for b in [
             at("text", "x", 0, 1, 2, 2),
@@ -1027,9 +997,9 @@ mod tests {
         assert_eq!(clean_all(&clash, &have, NEW_COLS).unwrap_err().message(), "blocks overlap");
         let side = [at("text", "a", 1, 1, 4, 2), at("text", "b", 5, 2, 3, 1), at("text", "c", 1, 3, 4, 1)];
         assert!(clean_all(&side, &have, NEW_COLS).is_ok());
-        let many: Vec<Block> = (0..=BLOCKS_MAX).map(|i| at("divider", "", 1, i64::try_from(i).unwrap() + 1, 1, 1)).collect();
+        let many: Vec<Block> = (0..=BLOCKS_MAX).map(|i| at("socials", "", 1, i64::try_from(i).unwrap() + 1, 1, 1)).collect();
         assert_eq!(clean_all(&many, &have, NEW_COLS).unwrap_err().message(), "60 blocks at most");
-        let sixty: Vec<Block> = (0..BLOCKS_MAX).map(|i| at("divider", "", 1, i64::try_from(i).unwrap() + 1, 1, 1)).collect();
+        let sixty: Vec<Block> = (0..BLOCKS_MAX).map(|i| at("socials", "", 1, i64::try_from(i).unwrap() + 1, 1, 1)).collect();
         assert_eq!(clean_all(&sixty, &have, NEW_COLS).unwrap().len(), BLOCKS_MAX);
     }
 
@@ -1038,7 +1008,7 @@ mod tests {
         let have = files();
         let out = normalize(&[at("text", "a", 1, 1, 4, 2), at("text", "b", 2, 2, 3, 3), at("text", "c", 15, 1, 5, 1), at("text", "d", 1, 0, 2, 40)], &have, NEW_COLS);
         assert_eq!(rects(&out), vec![(1, 1, 4, 2), (2, 3, 3, 3), (12, 1, 5, 1), (1, 6, 2, 32)]);
-        assert_eq!(rects(&normalize(&[at("divider", "a", 4, 7, 2, 1)], &have, NEW_COLS)), vec![(4, 7, 2, 1)]);
+        assert_eq!(rects(&normalize(&[at("socials", "a", 4, 7, 2, 1)], &have, NEW_COLS)), vec![(4, 7, 2, 1)]);
     }
 
     #[test]
@@ -1054,15 +1024,17 @@ mod tests {
         assert_eq!((kept.phone.as_str(), kept.fill.as_str(), kept.accent.as_str()), ("full", "card", "#ff00aa"));
         assert_eq!(rects(std::slice::from_ref(&kept)), vec![(1, 1, 10, 1)]);
         assert_eq!((kept.title.as_str(), kept.file, kept.md.as_str()), ("", 0, "**hi**"));
-        let mut panel = block("panel");
-        panel.file = 7;
-        panel.label = "join".into();
-        panel.link = "https://discord.gg/wolf".into();
-        let kept = clean(&panel, &have, true).unwrap();
-        assert_eq!((kept.file, kept.link.as_str()), (7, "https://discord.gg/wolf"));
-        let mut gallery = block("gallery");
-        gallery.items = vec![Item { file: 7, label: "wip rig".into(), href: String::new() }];
-        assert_eq!(clean(&gallery, &have, true).unwrap().items[0].file, 7);
+        let mut heading = block("heading");
+        heading.title = "wolf".into();
+        heading.md = "dropped".into();
+        heading.file = 7;
+        let kept = clean(&heading, &have, true).unwrap();
+        assert_eq!((kept.title.as_str(), kept.md.as_str(), kept.file), ("wolf", "", 0));
+        let mut image = block("image");
+        image.file = 7;
+        image.sub = "dropped".into();
+        let kept = clean(&image, &have, true).unwrap();
+        assert_eq!((kept.file, kept.sub.as_str()), (7, ""));
     }
 
     #[test]
@@ -1083,7 +1055,7 @@ mod tests {
         assert_eq!(clean(&block("text"), &have, true).unwrap().paint, "");
         for raw in ["red", "#fff", "123456", "#12345g", "#1234567", "url(x)", "#ff00aa;color:red"] {
             for field in 0..7 {
-                let mut b = block("panel");
+                let mut b = block("heading");
                 let slot = match field {
                     0 => &mut b.accent,
                     1 => &mut b.paint,
@@ -1102,7 +1074,7 @@ mod tests {
         }
         for raw in ["transparent", "#12345678", "#123456aa"] {
             for field in [0, 1, 2, 4, 5, 6] {
-                let mut b = block("panel");
+                let mut b = block("heading");
                 let slot = match field {
                     0 => &mut b.accent,
                     1 => &mut b.paint,
@@ -1130,13 +1102,13 @@ mod tests {
             ("#ABCDEF", "#abcdef"),
             ("", ""),
         ] {
-            let mut b = block("panel");
+            let mut b = block("heading");
             b.edge = raw.into();
             assert_eq!(clean(&b, &have, true).unwrap().edge, want, "{raw}");
             assert_eq!(clean(&b, &have, false).unwrap().edge, want, "{raw}");
         }
         for raw in ["#123abc8", "#123abc800", "#12345g80", "transparentx", "none", "rgba(0,0,0,0)"] {
-            let mut b = block("panel");
+            let mut b = block("heading");
             b.edge = raw.into();
             assert_eq!(clean(&b, &have, true).unwrap_err().message(), "not a color. it needs to be #rrggbb or #rrggbbaa", "{raw}");
             assert_eq!(clean(&b, &have, false).unwrap().edge, "", "{raw}");
@@ -1205,17 +1177,13 @@ mod tests {
         let vid = clean(&image, &have, true).unwrap();
         assert_eq!((vid.file, vid.video), (9, true));
         assert_eq!(serde_json::to_value(&vid).unwrap()["video"], serde_json::json!(true));
-        image.file = 8;
-        assert_eq!(clean(&image, &have, true).unwrap_err().message(), "that file is a different kind");
+        image.file = 99;
+        assert_eq!(clean(&image, &have, true).unwrap_err().message(), "no such file");
         let loose = clean(&image, &have, false).unwrap();
         assert_eq!((loose.file, loose.video), (0, false));
         image.file = 0;
         image.video = true;
         assert!(!clean(&image, &have, true).unwrap().video);
-        let mut clip = block("clip");
-        clip.file = 9;
-        let old = clean(&clip, &have, true).unwrap();
-        assert_eq!((old.kind.as_str(), old.file, old.video), ("clip", 9, false));
     }
 
     #[test]
@@ -1225,30 +1193,28 @@ mod tests {
         text.href = "javascript:alert(1)".into();
         assert_eq!(clean(&text, &have, true).unwrap_err().message(), "not a link. it needs to be an http or https address");
         assert_eq!(clean(&text, &have, false).unwrap().href, "");
-        let mut clip = block("clip");
-        clip.file = 7;
-        assert_eq!(clean(&clip, &have, true).unwrap_err().message(), "that file is a different kind");
-        clip.file = 99;
-        assert_eq!(clean(&clip, &have, true).unwrap_err().message(), "no such file");
-        assert_eq!(clean(&clip, &have, false).unwrap().file, 0);
-        assert!(clean(&block("iframe"), &have, true).unwrap_err().message().starts_with("bad kind. one of heading, text"));
-        let mut buttons = block("buttons");
-        buttons.items = (0..13).map(|_| Item::default()).collect();
-        assert_eq!(clean(&buttons, &have, true).unwrap_err().message(), "12 items in a block at most");
+        let mut backed = block("heading");
+        backed.fill = "image".into();
+        backed.bg = 9;
+        assert_eq!(clean(&backed, &have, true).unwrap_err().message(), "that file is a different kind");
+        backed.bg = 99;
+        assert_eq!(clean(&backed, &have, true).unwrap_err().message(), "no such file");
+        assert_eq!(clean(&backed, &have, false).unwrap().bg, 0);
+        assert_eq!(clean(&block("iframe"), &have, true).unwrap_err().message(), "bad kind. one of heading, text, image, socials");
     }
 
     #[test]
     fn ids_are_kept_given_or_refused_twice() {
         let have = files();
-        let a = at("divider", "keep-1", 1, 1, 10, 1);
-        let b = at("divider", "NOT OK", 1, 2, 10, 1);
+        let a = at("socials", "keep-1", 1, 1, 10, 1);
+        let b = at("socials", "NOT OK", 1, 2, 10, 1);
         let out = clean_all(&[a.clone(), b], &have, NEW_COLS).unwrap();
         assert_eq!(out[0].id, "keep-1");
         assert!(good_id(&out[1].id) && out[1].id != "keep-1");
         let mut twin = a.clone();
         twin.row = 3;
         assert_eq!(clean_all(&[a.clone(), twin], &have, NEW_COLS).unwrap_err().message(), "a block is on the page twice");
-        let many: Vec<Block> = (0..=BLOCKS_MAX).map(|_| block("divider")).collect();
+        let many: Vec<Block> = (0..=BLOCKS_MAX).map(|_| block("socials")).collect();
         assert_eq!(clean_all(&many, &have, NEW_COLS).unwrap_err().message(), "60 blocks at most");
     }
 
@@ -1313,7 +1279,7 @@ mod tests {
     #[test]
     fn a_preset_is_checked_like_the_draft() {
         let have = files();
-        let many: Vec<Value> = (0..=BLOCKS_MAX).map(|i| json!({ "kind": "divider", "col": 1, "row": i + 1, "w": 1, "h": 1 })).collect();
+        let many: Vec<Value> = (0..=BLOCKS_MAX).map(|i| json!({ "kind": "socials", "col": 1, "row": i + 1, "w": 1, "h": 1 })).collect();
         let bodies = [
             json!({ "cols": 16, "blocks": [] }),
             json!({ "cols": 16, "blocks": [{ "id": "a", "kind": "image", "file": 7, "col": 1, "row": 1, "w": 2, "h": 2 }] }),

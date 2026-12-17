@@ -261,8 +261,8 @@ fn emote_json((id, name, by, at): &EmoteRow) -> Value {
     json!({ "id": id, "name": name, "by": by, "at": at })
 }
 
-const EMOTE_SELECT: &str = "SELECT e.id, e.name, s.name, (EXTRACT(EPOCH FROM e.created_at))::bigint
-     FROM group_emotes e LEFT JOIN users s ON s.id = e.created_by";
+const EMOTE_SELECT: &str = "SELECT e.id, e.name, u.name, (EXTRACT(EPOCH FROM e.created_at))::bigint
+     FROM group_emotes e LEFT JOIN users u ON u.id = e.created_by";
 
 async fn one(db: &PgPool, group: &str, id: Uuid) -> Result<EmoteRow, ApiError> {
     let row: Option<EmoteRow> = sqlx::query_as(&format!("{EMOTE_SELECT} WHERE e.group_name = $1 AND e.id = $2"))
@@ -434,7 +434,7 @@ pub(crate) async fn total(db: &PgPool) -> Option<i64> {
 
 type Described = (Uuid, String, String, Option<String>);
 
-const DESCRIBED: &str = "SELECT e.id, e.name, e.group_name, s.name FROM group_emotes e LEFT JOIN users s ON s.id = e.created_by";
+const DESCRIBED: &str = "SELECT e.id, e.name, e.group_name, u.name FROM group_emotes e LEFT JOIN users u ON u.id = e.created_by";
 
 pub(crate) async fn primary_of(db: &PgPool, user: Uuid) -> Result<Option<String>, sqlx::Error> {
     sqlx::query_scalar(crate::groups::BADGE_GROUP).bind(user).fetch_optional(db).await

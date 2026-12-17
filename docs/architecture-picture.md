@@ -175,8 +175,7 @@ frontend/                → containers pages (build), frontend (caddy)
   src/app/                 about-me  admin  auth  board  explore  fleet  home  join  link  people  profile, CrashPage  NotFoundPage
   src/infra/api.ts         fetch wrappers for /api
   src/infra/report.ts      the pages' own failures → POST /api/errors (sendBeacon)
-  src/infra/events.ts      the /events socket from a tab: the shared worker's port, the per-tab fallback, watch / unwatch
-  src/infra/events.worker.ts  the shared worker: one socket per browser, the hello, the watches, the inspector's ring
+  src/infra/events.ts      presence and the pushes over /rt: watch / unwatch, the frames to the atoms
   src/infra/frames.ts      the frames, the tab↔worker envelope, the ring. pure
   src/infra/theme.ts       the palette: presets, and the derivation of twelve readable colours from a background and an accent
   src/infra/atoms/         chat, auth session state, profile, presence, inspector, settings (chat side, theme, inspector), user-modal (jotai)

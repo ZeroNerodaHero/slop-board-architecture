@@ -6,7 +6,6 @@ const FAN = 'fan' + RUN;
 const PAL = 'pal' + RUN;
 const PW = 'correct horse battery 9!';
 const ARGS = ['--ignore-certificate-errors'];
-const KEEP = 30;
 const results = [];
 async function step(name, fn) {
   const t0 = Date.now();
@@ -37,24 +36,25 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const pal = await request.newContext({ baseURL: BASE, ignoreHTTPSErrors: true });
   const anon = await request.newContext({ baseURL: BASE, ignoreHTTPSErrors: true });
   const inbox = async (ctx) => (await body(await ctx.get('/api/notifications'))) || { settings: null, items: [] };
-  const streamOnce = async () => {
-    const grant = await body(await star.post(`/api/streams/${STAR}/go-live`));
-    expect(grant && grant.session && grant.token, `go-live said ${JSON.stringify(grant)}`);
-    const q = `session=${grant.session}&token=${grant.token}`;
-    for (let i = 0; i < 2; i++) {
-      const at = await star.post(`/api/streams/${STAR}/attached?${q}`);
-      expect(at.status() === 200, `attached got ${at.status()}: ${JSON.stringify(await body(at))}`);
+  const unreadOf = async (ctx) => (await inbox(ctx)).items.filter((n) => !n.read).length;
+  const freshDms = async (tag) => {
+    for (const [ctx, name] of [
+      [pal, PAL],
+      [star, STAR]
+    ]) {
+      const sent = await ctx.post(`/api/dm/${FAN}`, { data: { text: `${tag} from ${name}` } });
+      expect(sent.status() === 201, `${name}'s line got ${sent.status()}: ${JSON.stringify(await body(sent))}`);
     }
-    const stop = await star.post(`/api/streams/${STAR}/stop?${q}`);
-    expect(stop.status() === 200, `stop got ${stop.status()}`);
-    return grant.session;
+    const { items } = await inbox(fan);
+    const rows = items.filter((n) => n.kind === 'dm' && !n.read && n.text.startsWith(tag));
+    expect(rows.length === 2, `the two unread dm rows: ${JSON.stringify(items)}`);
+    return rows;
   };
-  let liveSession = 0;
 
   await step('nobody: the list, read and the settings 401; three accounts; the settings read all on, save, and refuse a non-boolean', async () => {
     const list = await anon.get('/api/notifications');
     const read = await anon.put('/api/notifications/read', { data: { id: 1 } });
-    const set = await anon.put('/api/notifications/settings', { data: { live: false } });
+    const set = await anon.put('/api/notifications/settings', { data: { mention: false } });
     expect(list.status() === 401 && read.status() === 401 && set.status() === 401, `nobody got ${list.status()}, ${read.status()}, ${set.status()}`);
     for (const [ctx, name] of [
       [star, STAR],
@@ -66,18 +66,18 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     }
     const fresh = await inbox(fan);
     expect(
-      fresh.settings && fresh.settings.live === true && fresh.settings.follow === true && fresh.settings.dm === true && fresh.items.length === 0,
+      fresh.settings && fresh.settings.mention === true && fresh.settings.follow === true && fresh.settings.dm === true && fresh.items.length === 0,
       `a new account's inbox: ${JSON.stringify(fresh)}`
     );
     const saved = await fan.put('/api/notifications/settings', { data: { dm: false } });
     const kept = await body(saved);
-    expect(saved.status() === 200 && kept.live === true && kept.follow === true && kept.dm === false, `saving dm off got ${saved.status()} ${JSON.stringify(kept)}`);
+    expect(saved.status() === 200 && kept.mention === true && kept.follow === true && kept.dm === false, `saving dm off got ${saved.status()} ${JSON.stringify(kept)}`);
     const again = await inbox(fan);
-    expect(again.settings.dm === false && again.settings.live === true, `read back: ${JSON.stringify(again.settings)}`);
-    const bad = await fan.put('/api/notifications/settings', { data: { live: 'yes' } });
+    expect(again.settings.dm === false && again.settings.mention === true, `read back: ${JSON.stringify(again.settings)}`);
+    const bad = await fan.put('/api/notifications/settings', { data: { mention: 'yes' } });
     expect(bad.status() === 400, `a non-boolean got ${bad.status()}`);
     const back = await body(await fan.put('/api/notifications/settings', { data: {} }));
-    expect(back.dm === true && back.live === true && back.follow === true, `an empty save is all on: ${JSON.stringify(back)}`);
+    expect(back.dm === true && back.mention === true && back.follow === true, `an empty save is all on: ${JSON.stringify(back)}`);
     return 'three accounts, settings round-trip';
   });
 
@@ -88,7 +88,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     expect(items.length === 1, `star's inbox has ${items.length} rows (want 1): ${JSON.stringify(items)}`);
     const row = items[0];
     expect(
-      row.kind === 'follow' && row.name === FAN && row.verified === true && row.read === false && row.text === '' && row.session === null && row.at > 0,
+      row.kind === 'follow' && row.name === FAN && row.verified === true && row.read === false && row.text === '' && row.at > 0,
       `the follow row: ${JSON.stringify(row)}`
     );
     await fan.post(`/api/users/${STAR}/unfollow`);
@@ -100,31 +100,22 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     return `row ${row.id} in ${STAR}'s inbox`;
   });
 
-  await step('a go-live is one live row per follower, with the session, however many times attached is called; a stranger gets none', async () => {
-    liveSession = await streamOnce();
-    const { items } = await inbox(fan);
-    const live = items.filter((n) => n.kind === 'live');
-    expect(live.length === 1, `fan has ${live.length} live rows (want 1): ${JSON.stringify(items)}`);
-    expect(live[0].name === STAR && live[0].session === liveSession && live[0].read === false, `the live row: ${JSON.stringify(live[0])}`);
-    const palsInbox = await inbox(pal);
-    expect(palsInbox.items.length === 0, `pal, who does not follow star, has ${palsInbox.items.length} rows`);
-    return `session ${liveSession}`;
-  });
-
-  await step('live switched off keeps no live row for the next go-live, while a follow still lands', async () => {
-    const off = await fan.put('/api/notifications/settings', { data: { live: false } });
-    expect(off.status() === 200, `switching live off got ${off.status()}`);
-    const second = await streamOnce();
+  await step('follow switched off writes no row for a new follower; on again, the next follow lands', async () => {
+    const off = await fan.put('/api/notifications/settings', { data: { follow: false } });
+    expect(off.status() === 200, `switching follow off got ${off.status()}`);
+    const quiet = await pal.post(`/api/users/${FAN}/follow`);
+    expect(quiet.status() === 204, `pal following fan got ${quiet.status()}`);
+    let { items } = await inbox(fan);
+    expect(items.length === 0, `with follow off, fan has rows: ${JSON.stringify(items)}`);
+    const on = await body(await fan.put('/api/notifications/settings', { data: { mention: true, follow: true, dm: true } }));
+    expect(on.follow === true, `switching follow back on: ${JSON.stringify(on)}`);
+    await pal.post(`/api/users/${FAN}/unfollow`);
     const follow = await pal.post(`/api/users/${FAN}/follow`);
-    expect(follow.status() === 204, `pal following fan got ${follow.status()}`);
-    const { items } = await inbox(fan);
-    const live = items.filter((n) => n.kind === 'live');
-    expect(live.length === 1 && live[0].session === liveSession, `with live off, fan has ${live.length} live rows, sessions ${JSON.stringify(live.map((n) => n.session))} (want only ${liveSession}, not ${second})`);
+    expect(follow.status() === 204, `pal following fan again got ${follow.status()}`);
+    ({ items } = await inbox(fan));
     const follows = items.filter((n) => n.kind === 'follow');
-    expect(follows.length === 1 && follows[0].name === PAL, `the follow row from pal: ${JSON.stringify(follows)}`);
-    const on = await body(await fan.put('/api/notifications/settings', { data: { live: true, follow: true, dm: true } }));
-    expect(on.live === true, `switching live back on: ${JSON.stringify(on)}`);
-    return `session ${second} left no row`;
+    expect(follows.length === 1 && follows[0].name === PAL && !follows[0].read, `the follow row from pal: ${JSON.stringify(follows)}`);
+    return `row ${follows[0].id} once follow was on`;
   });
 
   let lastLine = 0;
@@ -174,13 +165,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     expect(!dms.some((n) => n.text === 'should not erase the row'), `a new dm row was written: ${JSON.stringify(dms)}`);
     const still = dms.find((n) => n.id === historyId);
     expect(still && still.read === true, `the row already read: ${JSON.stringify(still)}`);
-    const on = await body(await fan.put('/api/notifications/settings', { data: { live: true, follow: true, dm: true } }));
-    expect(on.dm === true && on.live === true && on.follow === true, `switching dm back on: ${JSON.stringify(on)}`);
+    const on = await body(await fan.put('/api/notifications/settings', { data: { mention: true, follow: true, dm: true } }));
+    expect(on.dm === true && on.mention === true && on.follow === true, `switching dm back on: ${JSON.stringify(on)}`);
     const read = await fan.put(`/api/dm/${PAL}/read`, { data: { id: line.id } });
     expect(read.status() === 204, `reading the thread got ${read.status()}`);
     ({ items } = await inbox(fan));
     const stillUnread = items.filter((n) => !n.read);
-    expect(stillUnread.length === 2 && stillUnread.every((n) => n.kind !== 'dm'), `unread left for the bell: ${JSON.stringify(stillUnread)}`);
+    expect(stillUnread.length === 1 && stillUnread[0].kind === 'follow', `unread left for the bell: ${JSON.stringify(stillUnread)}`);
     return `row ${keptId} stayed while dm was off`;
   });
 
@@ -203,7 +194,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     expect(read.status() === 204, `reading the thread got ${read.status()}`);
     const settled = await inbox(fan);
     const stillUnread = settled.items.filter((n) => !n.read);
-    expect(stillUnread.length === 2 && stillUnread.every((n) => n.kind !== 'dm'), `unread left for the bell: ${JSON.stringify(stillUnread)}`);
+    expect(stillUnread.length === 1 && stillUnread[0].kind === 'follow', `unread left for the bell: ${JSON.stringify(stillUnread)}`);
     expect(settled.settings.dm === true, `dm stays on: ${JSON.stringify(settled.settings)}`);
     return `row ${unreadDm[0].id} was the one unread line`;
   });
@@ -223,7 +214,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   await step('the bell counts what is new on two tabs; opening the list reads everything, the api agrees and the other tab drops by push', async () => {
     const before = await inbox(fan);
     const unread = before.items.filter((n) => !n.read).length;
-    expect(unread === 2, `fan has ${unread} unread (want 2: the live row and pal's follow): ${JSON.stringify(before.items)}`);
+    expect(unread === 1, `fan has ${unread} unread (want 1: pal's follow): ${JSON.stringify(before.items)}`);
     page = await context.newPage();
     await login(page, FAN);
     await page.waitForFunction((n) => document.querySelector('#notifications-unread')?.textContent === String(n), unread, { timeout: 10000 });
@@ -234,10 +225,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await page.waitForSelector('#notifications-panel[open]', { timeout: 10000 });
     await page.waitForFunction((n) => document.querySelectorAll('#notifications-list [id^="notification-"]').length === n, before.items.length, { timeout: 10000 });
     const marked = await page.$$eval('#notifications-list [id^="notification-"][data-fresh]', (els) => els.map((e) => e.dataset.kind).sort());
-    expect(JSON.stringify(marked) === JSON.stringify(['follow', 'live']), `the marked rows are ${JSON.stringify(marked)}`);
-    const live = before.items.find((n) => n.kind === 'live');
-    const href = await page.getAttribute(`#notification-${live.id}`, 'href');
-    expect(href === `/watch/${STAR}`, `the live row links to ${href}`);
+    expect(JSON.stringify(marked) === JSON.stringify(['follow']), `the marked rows are ${JSON.stringify(marked)}`);
+    const follow = before.items.find((n) => n.kind === 'follow' && !n.read);
+    const href = await page.getAttribute(`#notification-${follow.id}`, 'href');
+    expect(href === `/profile/${PAL}`, `the follow row links to ${href}`);
     await page.waitForFunction(() => !document.querySelector('#notifications-unread'), null, { timeout: 10000 });
     await second.waitForFunction(() => !document.querySelector('#notifications-unread'), null, { timeout: 10000 });
     const after = await inbox(fan);
@@ -273,7 +264,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await page.click('#notify-dm');
     await page.waitForFunction(() => document.querySelector('#notify-settings-note')?.textContent === 'saved', null, { timeout: 5000 });
     let { settings } = await inbox(fan);
-    expect(settings.dm === false && settings.live === true, `after the switch: ${JSON.stringify(settings)}`);
+    expect(settings.dm === false && settings.mention === true, `after the switch: ${JSON.stringify(settings)}`);
     await page.click('#notify-dm');
     await page.waitForFunction(() => document.querySelector('#notify-dm')?.checked === true, null, { timeout: 5000 });
     await sleep(300);
@@ -284,16 +275,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     return 'dm off, then on';
   });
 
-  await step(`${KEEP} are kept: 40 go-lives leave ${KEEP} rows, the newest first`, async () => {
-    let last = 0;
-    for (let i = 0; i < 40; i++) last = await streamOnce();
+  await step('a line from each of two friends is two unread dm rows, the newest first, and the bell counts them', async () => {
+    const rows = await freshDms('newest first');
+    expect(rows[0].name === STAR && rows[1].name === PAL && rows[0].id > rows[1].id, `the order: ${JSON.stringify(rows)}`);
     const { items } = await inbox(fan);
-    expect(items.length === KEEP, `fan has ${items.length} rows (want ${KEEP})`);
-    expect(items[0].kind === 'live' && items[0].session === last, `the newest row: ${JSON.stringify(items[0])} (want session ${last})`);
-    expect(items.every((n) => n.kind === 'live'), `older rows of other kinds should have gone: ${JSON.stringify(items.map((n) => n.kind))}`);
     for (let i = 1; i < items.length; i++) expect(items[i].id < items[i - 1].id, 'newest first');
-    await page.waitForFunction((n) => document.querySelector('#notifications-unread')?.textContent === String(n), KEEP, { timeout: 10000 });
-    return `${items.length} rows, newest session ${last}`;
+    await page.waitForFunction(() => document.querySelector('#notifications-unread')?.textContent === '2', null, { timeout: 10000 });
+    return `rows ${rows.map((n) => n.id).join(',')}`;
   });
 
   await step("a held inbox stays with the login that asked; after logout and a client-side login the panel lists that account's rows, and opening it marks none it did not show", async () => {
@@ -384,7 +372,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
         shown.some((r) => r.kind === 'follow' && r.text.includes(FAN) && r.text.includes('followed you')),
         `the panel does not list ${FAN}'s follow: ${JSON.stringify(shown)}`
       );
-      expect(!shown.some((r) => r.kind === 'live'), `the previous login's live rows are on the panel: ${JSON.stringify(shown)}`);
+      expect(!shown.some((r) => r.kind === 'dm'), `the previous login's dm rows are on the panel: ${JSON.stringify(shown)}`);
       const untilRead = Date.now() + 10000;
       while (!readSettled) {
         if (Date.now() > untilRead) throw new Error('opening the list sent no read');
@@ -419,7 +407,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     let turnedOff = false;
     try {
       await login(p, FAN);
-      await p.waitForFunction((n) => document.querySelector('#notifications-unread')?.textContent === String(n), KEEP, { timeout: 10000 });
+      await p.waitForFunction((n) => document.querySelector('#notifications-unread')?.textContent === String(n), await unreadOf(fan), { timeout: 10000 });
       await p.route(/\/api\/notifications$/, async (route) => {
         if (route.request().method() !== 'GET' || !arm || holding) {
           await route.continue();
@@ -460,7 +448,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       try {
         if (turnedOff) {
           const back = await body(await fan.put('/api/notifications/settings', { data: { dm: true } }));
-          expect(back && back.dm === true && back.live === true && back.follow === true, `dm back on: ${JSON.stringify(back)}`);
+          expect(back && back.dm === true && back.mention === true && back.follow === true, `dm back on: ${JSON.stringify(back)}`);
         }
       } finally {
         await p.close();
@@ -470,11 +458,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   });
 
   await step('a failed inbox GET stays unloaded: a pushed follow is not the list, and opening asks again before anything is marked read', async () => {
-    const sessions = [];
-    for (let i = 0; i < 2; i++) sessions.push(await streamOnce());
-    const prior = await inbox(fan);
-    const older = prior.items.filter((n) => n.kind === 'live' && sessions.includes(n.session));
-    expect(older.length === 2 && older.every((n) => !n.read), `the older unread rows: ${JSON.stringify(older)}`);
+    const older = await freshDms('before the failed get');
     const ctx = await browser.newContext({ ignoreHTTPSErrors: true });
     const p = await ctx.newPage();
     let gets = 0;
@@ -1045,7 +1029,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     let puts = 0;
     try {
       const off = await body(await fan.put('/api/notifications/settings', { data: { dm: false } }));
-      expect(off && off.dm === false && off.live === true && off.follow === true, `saving dm off: ${JSON.stringify(off)}`);
+      expect(off && off.dm === false && off.mention === true && off.follow === true, `saving dm off: ${JSON.stringify(off)}`);
       await p.route(/\/api\/notifications$/, async (route) => {
         if (route.request().method() !== 'GET') {
           await route.continue();
@@ -1078,23 +1062,23 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       await p.waitForSelector('#user-modal[open]', { timeout: 5000 });
       await p.click('#tab-notifications');
       expect((await p.getAttribute('#tab-notifications', 'aria-selected')) === 'true', 'the notifications tab is the open one');
-      await p.waitForSelector('#notify-live', { timeout: 5000 });
-      const liveDisabled = await p.isDisabled('#notify-live');
-      if (liveDisabled) {
+      await p.waitForSelector('#notify-mention', { timeout: 5000 });
+      const mentionDisabled = await p.isDisabled('#notify-mention');
+      if (mentionDisabled) {
         expect(await p.isDisabled('#notify-dm'), 'the dm switch is disabled while the inbox GET is held');
         expect(await p.isDisabled('#notify-follow'), 'the follow switch is disabled while the inbox GET is held');
-        await p.$eval('#notify-live', (el) => {
+        await p.$eval('#notify-mention', (el) => {
           el.checked = false;
           el.dispatchEvent(new Event('change', { bubbles: true }));
         });
       } else {
-        await p.click('#notify-live');
+        await p.click('#notify-mention');
       }
       await sleep(300);
       expect(puts === 0, `a settings PUT landed while the inbox GET was held (${puts})`);
       const during = await inbox(fan);
       expect(
-        during.settings && during.settings.dm === false && during.settings.live === true && during.settings.follow === true,
+        during.settings && during.settings.dm === false && during.settings.mention === true && during.settings.follow === true,
         `the api while the GET is held: ${JSON.stringify(during.settings)}`
       );
       const noteHeld = await p.textContent('#notify-settings-note');
@@ -1109,13 +1093,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
         { timeout: 10000 }
       );
       expect((await p.isChecked('#notify-dm')) === false, 'dm stays off after the held inbox GET');
-      expect(await p.isChecked('#notify-live'), 'live stays on after the held inbox GET');
+      expect(await p.isChecked('#notify-mention'), 'mention stays on after the held inbox GET');
       expect(await p.isChecked('#notify-follow'), 'follow stays on after the held inbox GET');
       const note = await p.textContent('#notify-settings-note');
       expect(note === '', `the note after the held inbox GET: ${JSON.stringify(note)}`);
       const after = await inbox(fan);
       expect(
-        after.settings && after.settings.dm === false && after.settings.live === true && after.settings.follow === true,
+        after.settings && after.settings.dm === false && after.settings.mention === true && after.settings.follow === true,
         `the api after the held GET: ${JSON.stringify(after.settings)}`
       );
       expect(puts === 0, `a settings PUT landed after the GET (${puts})`);
@@ -1123,8 +1107,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     } finally {
       release();
       try {
-        const back = await body(await fan.put('/api/notifications/settings', { data: { live: true, follow: true, dm: true } }));
-        expect(back && back.dm === true && back.live === true && back.follow === true, `settings back to all on: ${JSON.stringify(back)}`);
+        const back = await body(await fan.put('/api/notifications/settings', { data: { mention: true, follow: true, dm: true } }));
+        expect(back && back.dm === true && back.mention === true && back.follow === true, `settings back to all on: ${JSON.stringify(back)}`);
       } finally {
         await p.close();
         await ctx.close();
@@ -1236,7 +1220,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       expect((await p.isChecked('#notify-follow')) === false, 'follow reads off once saved');
       const during = await inbox(fan);
       expect(
-        during.settings && during.settings.dm === false && during.settings.follow === false && during.settings.live === true,
+        during.settings && during.settings.dm === false && during.settings.follow === false && during.settings.mention === true,
         `the api after the second save: ${JSON.stringify(during.settings)}`
       );
       release();
@@ -1247,15 +1231,15 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       expect(note === 'saved', `the note after the older settings response: ${JSON.stringify(note)}`);
       const after = await inbox(fan);
       expect(
-        after.settings && after.settings.dm === false && after.settings.follow === false && after.settings.live === true,
+        after.settings && after.settings.dm === false && after.settings.follow === false && after.settings.mention === true,
         `the api after the older response: ${JSON.stringify(after.settings)}`
       );
       return 'both switches stayed off, note saved';
     } finally {
       release();
       try {
-        const back = await body(await fan.put('/api/notifications/settings', { data: { live: true, follow: true, dm: true } }));
-        expect(back && back.dm === true && back.live === true && back.follow === true, `settings back to all on: ${JSON.stringify(back)}`);
+        const back = await body(await fan.put('/api/notifications/settings', { data: { mention: true, follow: true, dm: true } }));
+        expect(back && back.dm === true && back.mention === true && back.follow === true, `settings back to all on: ${JSON.stringify(back)}`);
       } finally {
         await p.close();
         await ctx.close();
@@ -1455,11 +1439,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const starWho = await body(await star.get('/api/me'));
     expect(starWho && starWho.name, `star's name: ${JSON.stringify(starWho)}`);
     const starName = starWho.name;
-    const allOn = { live: true, follow: true, dm: true };
+    const allOn = { mention: true, follow: true, dm: true };
     const fanOn = await body(await fan.put('/api/notifications/settings', { data: allOn }));
     const starOn = await body(await star.put('/api/notifications/settings', { data: allOn }));
     expect(
-      fanOn && fanOn.live === true && fanOn.follow === true && fanOn.dm === true && starOn && starOn.live === true && starOn.follow === true && starOn.dm === true,
+      fanOn && fanOn.mention === true && fanOn.follow === true && fanOn.dm === true && starOn && starOn.mention === true && starOn.follow === true && starOn.dm === true,
       `reset to all on: ${JSON.stringify(fanOn)} ${JSON.stringify(starOn)}`
     );
     const ctx = await browser.newContext({ ignoreHTTPSErrors: true });
@@ -1484,7 +1468,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
         const dm = document.querySelector('#notify-dm');
         return !!dm && dm.disabled === false && dm.checked === true;
       }, null, { timeout: 10000 });
-      expect(await p.isChecked('#notify-live') && (await p.isChecked('#notify-follow')), 'live and follow read on');
+      expect(await p.isChecked('#notify-mention') && (await p.isChecked('#notify-follow')), 'mention and follow read on');
       await p.route(/\/api\/notifications\/settings$/, async (route) => {
         if (route.request().method() !== 'PUT' || holding) {
           await route.continue();
@@ -1523,35 +1507,35 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       await openNotify();
       await p.waitForFunction(() => {
         const dm = document.querySelector('#notify-dm');
-        const live = document.querySelector('#notify-live');
+        const mention = document.querySelector('#notify-mention');
         const follow = document.querySelector('#notify-follow');
-        return !!dm && !!live && !!follow && dm.disabled === false && live.disabled === false && follow.disabled === false;
+        return !!dm && !!mention && !!follow && dm.disabled === false && mention.disabled === false && follow.disabled === false;
       }, null, { timeout: 10000 });
-      expect(await p.isChecked('#notify-dm') && (await p.isChecked('#notify-live')) && (await p.isChecked('#notify-follow')), 'star reads all on once the switches are enabled');
+      expect(await p.isChecked('#notify-dm') && (await p.isChecked('#notify-mention')) && (await p.isChecked('#notify-follow')), 'star reads all on once the switches are enabled');
       release();
       await sleep(300);
       expect(await p.isChecked('#notify-dm'), 'dm stays on after the held settings PUT');
-      expect(await p.isChecked('#notify-live'), 'live stays on after the held settings PUT');
+      expect(await p.isChecked('#notify-mention'), 'mention stays on after the held settings PUT');
       expect(await p.isChecked('#notify-follow'), 'follow stays on after the held settings PUT');
       const noteHeld = await p.textContent('#notify-settings-note');
       expect(noteHeld === '', `the note after the held settings PUT: ${JSON.stringify(noteHeld)}`);
-      await p.click('#notify-live');
+      await p.click('#notify-mention');
       await p.waitForFunction(() => document.querySelector('#notify-settings-note')?.textContent === 'saved', null, { timeout: 5000 });
-      expect((await p.isChecked('#notify-live')) === false, 'live reads off once saved');
+      expect((await p.isChecked('#notify-mention')) === false, 'mention reads off once saved');
       expect(await p.isChecked('#notify-dm') && (await p.isChecked('#notify-follow')), 'dm and follow stay on');
       const after = await inbox(star);
       expect(
-        after.settings && after.settings.dm === true && after.settings.follow === true && after.settings.live === false,
-        `star after turning live off: ${JSON.stringify(after.settings)}`
+        after.settings && after.settings.dm === true && after.settings.follow === true && after.settings.mention === false,
+        `star after turning mention off: ${JSON.stringify(after.settings)}`
       );
-      return `${FAN}'s settings PUT held across login as ${starName}; live saved off`;
+      return `${FAN}'s settings PUT held across login as ${starName}; mention saved off`;
     } finally {
       release();
       try {
         const backFan = await body(await fan.put('/api/notifications/settings', { data: allOn }));
         const backStar = await body(await star.put('/api/notifications/settings', { data: allOn }));
         expect(
-          backFan && backFan.dm === true && backFan.live === true && backFan.follow === true && backStar && backStar.dm === true && backStar.live === true && backStar.follow === true,
+          backFan && backFan.dm === true && backFan.mention === true && backFan.follow === true && backStar && backStar.dm === true && backStar.mention === true && backStar.follow === true,
           `settings back to all on: ${JSON.stringify(backFan)} ${JSON.stringify(backStar)}`
         );
       } finally {
@@ -1736,7 +1720,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     }
   });
 
-  await step('a second page turning live off leaves the first page dm off', async () => {
+  await step('a second page turning mention off leaves the first page dm off', async () => {
     const ctx1 = await browser.newContext({ ignoreHTTPSErrors: true });
     const ctx2 = await browser.newContext({ ignoreHTTPSErrors: true });
     const p1 = await ctx1.newPage();
@@ -1752,17 +1736,17 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       await p.waitForFunction(
         () => {
           const dm = document.querySelector('#notify-dm');
-          const live = document.querySelector('#notify-live');
+          const mention = document.querySelector('#notify-mention');
           const follow = document.querySelector('#notify-follow');
           return (
             !!dm &&
-            !!live &&
+            !!mention &&
             !!follow &&
             dm.disabled === false &&
-            live.disabled === false &&
+            mention.disabled === false &&
             follow.disabled === false &&
             dm.checked === true &&
-            live.checked === true &&
+            mention.checked === true &&
             follow.checked === true
           );
         },
@@ -1771,26 +1755,26 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       );
     };
     try {
-      const reset = await body(await fan.put('/api/notifications/settings', { data: { live: true, follow: true, dm: true } }));
-      expect(reset && reset.live === true && reset.follow === true && reset.dm === true, `settings reset: ${JSON.stringify(reset)}`);
+      const reset = await body(await fan.put('/api/notifications/settings', { data: { mention: true, follow: true, dm: true } }));
+      expect(reset && reset.mention === true && reset.follow === true && reset.dm === true, `settings reset: ${JSON.stringify(reset)}`);
       await openNotify(p1);
       await openNotify(p2);
       await p1.click('#notify-dm');
       await p1.waitForFunction(() => document.querySelector('#notify-settings-note')?.textContent === 'saved', null, { timeout: 5000 });
       const afterDm = await inbox(fan);
       expect(afterDm.settings && afterDm.settings.dm === false, `the api after dm off: ${JSON.stringify(afterDm.settings)}`);
-      await p2.click('#notify-live');
+      await p2.click('#notify-mention');
       await p2.waitForFunction(() => document.querySelector('#notify-settings-note')?.textContent === 'saved', null, { timeout: 5000 });
       const after = await inbox(fan);
       expect(
-        after.settings && after.settings.dm === false && after.settings.follow === true && after.settings.live === false,
+        after.settings && after.settings.dm === false && after.settings.follow === true && after.settings.mention === false,
         `the api after the second page: ${JSON.stringify(after.settings)}`
       );
-      return 'dm stayed off, live off';
+      return 'dm stayed off, mention off';
     } finally {
       try {
-        const back = await body(await fan.put('/api/notifications/settings', { data: { live: true, follow: true, dm: true } }));
-        expect(back && back.dm === true && back.live === true && back.follow === true, `settings back to all on: ${JSON.stringify(back)}`);
+        const back = await body(await fan.put('/api/notifications/settings', { data: { mention: true, follow: true, dm: true } }));
+        expect(back && back.dm === true && back.mention === true && back.follow === true, `settings back to all on: ${JSON.stringify(back)}`);
       } finally {
         await p1.close();
         await p2.close();
@@ -1884,7 +1868,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const gbRow = await until(async () => chatRows((await inbox(gb)).items, room).find((n) => n.text === first));
     expect(gbRow, `${GB}'s inbox has no chat row for the line: ${JSON.stringify((await inbox(gb)).items)}`);
     expect(
-      gbRow.name === GA && gbRow.verified === true && gbRow.read === false && gbRow.session === null && gbRow.channel === room,
+      gbRow.name === GA && gbRow.verified === true && gbRow.read === false && gbRow.channel === room,
       `the chat row: ${JSON.stringify(gbRow)}`
     );
     const gmRow = await until(async () => chatRows((await inbox(gm)).items, room).find((n) => n.text === first));
@@ -1950,7 +1934,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     expect(!gbAfterOff.some((n) => n.text === fifth), `chat off still wrote a row: ${JSON.stringify(gbAfterOff)}`);
     const kept = gbAfterOff.find((n) => n.id === back.id);
     expect(kept && kept.read === false && kept.text === fourth, `the unread row stayed while chat was off: ${JSON.stringify(gbAfterOff)}`);
-    const on = await body(await gb.put('/api/notifications/settings', { data: { live: true, follow: true, dm: true, chat: true } }));
+    const on = await body(await gb.put('/api/notifications/settings', { data: { follow: true, dm: true, chat: true, mention: true } }));
     expect(on && on.chat === true, `chat back on: ${JSON.stringify(on)}`);
     return `row ${back.id} unread for the browser`;
   });

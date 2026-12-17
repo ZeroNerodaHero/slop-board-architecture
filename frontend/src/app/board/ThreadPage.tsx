@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Navigate, useParams } from 'react-router-dom'
 
 import { BoardDropZone, ReplyComposer, type ReplyTarget } from '@/app/board/compose'
-import { askedPosts, boardKeys, useAsks, useMine, useThreadPosts } from '@/app/board/data'
+import { askedPosts, boardKeys, useAsks, useMine, useThreadPosts, useThreadView } from '@/app/board/data'
 import { BoardError, failureOf } from '@/app/board/failure'
 import { BoardFile } from '@/app/board/FileCard'
 import { useHumanTokens } from '@/app/board/human'
@@ -270,6 +270,7 @@ export function ThreadPage({
   const me = useAtomValue(meAtom)
   const { thread: found, missing, failure, retry, more, loadMore, loadToEnd } = useThreadPosts(board, slug)
   const mine = useMine(board, slug)
+  useThreadView(board, slug)
   const asked = askedPosts(useAsks().data, board, slug)
   const closed = !!found && (found.closed || found.archived)
   const human = useHumanTokens('reply-turnstile', !closed)
@@ -464,7 +465,7 @@ export function ThreadPage({
           />
         )}
         {closed && human.waiting && (
-          <ConfirmDialog id="ask-human" title="add friend" closable alone yes="cancel" yesVariant="secondary" onYes={human.stop} onNo={human.stop}>
+          <ConfirmDialog id="ask-human" title="human check" closable alone yes="cancel" yesVariant="secondary" onYes={human.stop} onNo={human.stop}>
             {human.widget}
           </ConfirmDialog>
         )}

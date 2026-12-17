@@ -212,7 +212,7 @@ const AboutMePage = lazy(() => import('@/app/about-me/AboutMePage').then((m) => 
 const FleetPage = lazy(() => import('@/app/fleet/FleetPage').then((m) => ({ default: m.FleetPage })));
 const ProfilePage = lazy(() => import('@/app/profile/ProfilePage').then((m) => ({ default: m.ProfilePage })));
 
-function BoardRoute() {
+function useDesktopScrollSnap() {
   const mobile = useIsMobile();
   useEffect(() => {
     if (mobile) return;
@@ -222,6 +222,10 @@ function BoardRoute() {
       root.style.scrollSnapType = '';
     };
   }, [mobile]);
+}
+
+function BoardRoute() {
+  useDesktopScrollSnap();
   return <BoardStage />;
 }
 
@@ -232,15 +236,7 @@ function ServerRoute() {
   const asked = cleanName(server);
   const key = keyIn(slugs, asked);
   const canonical = slugIn(slugs, key);
-  const mobile = useIsMobile();
-  useEffect(() => {
-    if (mobile) return;
-    const root = document.documentElement;
-    root.style.scrollSnapType = 'y mandatory';
-    return () => {
-      root.style.scrollSnapType = '';
-    };
-  }, [mobile]);
+  useDesktopScrollSnap();
   if (canonical !== asked) return <Navigate to={`${pathIn(slugs, key, channel)}${search}${hash}`} replace />;
   return <ServerPage key={key} server={key} />;
 }

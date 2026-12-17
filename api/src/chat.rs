@@ -804,7 +804,7 @@ pub(crate) async fn identify_as(s: &ChatState, room: &str, me: Result<Option<cra
 }
 
 async fn face_now(db: &PgPool, room: &str, w: &Who) -> Face {
-    const BY_ID: &str = concat!("SELECT (EXTRACT(EPOCH FROM s.avatar_at))::bigint, ", crate::oauth::linked_sql!("s"), " FROM users s WHERE s.id = $1");
+    const BY_ID: &str = concat!("SELECT (EXTRACT(EPOCH FROM u.avatar_at))::bigint, ", crate::oauth::linked_sql!("u"), " FROM users u WHERE u.id = $1");
     let query = sqlx::query_as(BY_ID).bind(w.user_id);
     let looked: Result<Result<Option<FaceRow>, sqlx::Error>, _> = tokio::time::timeout(Duration::from_secs(2), query.fetch_optional(db)).await;
     match looked {
@@ -897,10 +897,10 @@ pub(crate) async fn with_faces<'a>(db: &PgPool, lines: impl IntoIterator<Item = 
     let rows: Vec<FacesRow> = match tokio::time::timeout(
         Duration::from_secs(2),
         sqlx::query_as(concat!(
-            "SELECT s.id, s.name, (EXTRACT(EPOCH FROM s.avatar_at))::bigint,
-                    ARRAY(SELECT h.name FROM held_names h WHERE h.user_id = s.id AND h.until > now())::text[], ",
-            crate::oauth::linked_sql!("s"),
-            " FROM users s WHERE s.id = ANY($1::uuid[])",
+            "SELECT u.id, u.name, (EXTRACT(EPOCH FROM u.avatar_at))::bigint,
+                    ARRAY(SELECT h.name FROM held_names h WHERE h.user_id = u.id AND h.until > now())::text[], ",
+            crate::oauth::linked_sql!("u"),
+            " FROM users u WHERE u.id = ANY($1::uuid[])",
         ))
         .bind(&ids)
         .fetch_all(db),

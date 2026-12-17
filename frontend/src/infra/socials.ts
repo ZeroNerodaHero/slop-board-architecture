@@ -97,6 +97,11 @@ export function socialHref(typed: string): string | null {
   return href;
 }
 
+export function savedLink(link: SocialLink): SocialLink | null {
+  const url = socialHref(link.url);
+  return url ? { kind: link.kind, url, label: (link.label ?? '').trim() } : null;
+}
+
 export function cleanSocials(raw: unknown): Socials {
   if (!raw || typeof raw !== 'object') return EMPTY_SOCIALS;
   const r = raw as Record<string, unknown>;

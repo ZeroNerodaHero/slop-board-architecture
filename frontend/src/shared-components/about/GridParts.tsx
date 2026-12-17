@@ -1,17 +1,4 @@
-import {
-  RiAddLine,
-  RiCheckboxBlankLine,
-  RiDoubleQuotesL,
-  RiGalleryView2,
-  RiGroupLine,
-  RiHeading,
-  RiMultiImageLine,
-  RiMusic2Line,
-  RiSeparator,
-  RiStackLine,
-  RiText,
-  RiVideoLine
-} from '@remixicon/react';
+import { RiAddLine, RiGroupLine, RiHeading, RiMultiImageLine, RiText } from '@remixicon/react';
 import {
   type CSSProperties,
   type FocusEvent,
@@ -28,32 +15,21 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 
-import { ADD_KINDS, type BlockKind, cellPx, gapFor, kindWord, LEGACY_COLS, PICK_COLS, PICK_GRID, type Rect, reach, type Edge } from '@/infra/about-blocks';
+import { ADD_KINDS, type BlockKind, cellPx, gapFor, kindWord, PICK_COLS, PICK_GRID, type Rect, reach, spareFade, type Edge } from '@/infra/about-blocks';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
 export const KIND_ICON: Record<BlockKind, ReactNode> = {
   heading: <RiHeading size={14} aria-hidden />,
   text: <RiText size={14} aria-hidden />,
-  panel: <RiStackLine size={14} aria-hidden />,
   image: <RiMultiImageLine size={14} aria-hidden />,
-  gallery: <RiGalleryView2 size={14} aria-hidden />,
-  buttons: <RiCheckboxBlankLine size={14} aria-hidden />,
-  socials: <RiGroupLine size={14} aria-hidden />,
-  clip: <RiVideoLine size={14} aria-hidden />,
-  sound: <RiMusic2Line size={14} aria-hidden />,
-  quote: <RiDoubleQuotesL size={14} aria-hidden />,
-  divider: <RiSeparator size={14} aria-hidden />
+  socials: <RiGroupLine size={14} aria-hidden />
 };
 
 const MARGIN = 8;
 
 export function area(r: Rect): CSSProperties {
   return { gridColumn: `${r.col} / span ${r.w}`, gridRow: `${r.row} / span ${r.h}` };
-}
-
-export function spareFade(row: number, base: number, cols: number): number {
-  return row <= base ? 1 : Math.max(0.1, 0.5 - ((0.09 * LEGACY_COLS) / cols) * (row - base - 1));
 }
 
 export type Foot = { rect: Rect; bad: boolean };

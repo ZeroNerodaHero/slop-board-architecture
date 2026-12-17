@@ -258,7 +258,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
       return { words: h.textContent, order: !!glass && !!close && glass.getBoundingClientRect().right <= close.getBoundingClientRect().left };
     });
     expect(header.order, `the glass must stand left of the ×: ${JSON.stringify(header)}`);
-    expect(!/online|offline|do not disturb|streaming/.test(header.words), `the header reads ${JSON.stringify(header.words)}: no presence word`);
+    expect(!/online|offline|do not disturb/.test(header.words), `the header reads ${JSON.stringify(header.words)}: no presence word`);
     expect(!(await annPage.$('#friend-chat-search-form')), 'the box is down until the glass is pressed');
     await annPage.click('#friend-chat-search-open');
     await annPage.waitForSelector('#friend-chat-search-form', { timeout: 5000 });
@@ -383,34 +383,9 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
     return 'count 2 on both tabs, 0 on both after one reads';
   });
 
-  await step("a friend's page: beside the chat button a line button opens their thread, lit while it shows, and hides it again", async () => {
-    await annPage.goto(`${BASE}/watch/${BEN}`, { waitUntil: 'domcontentloaded' });
-    await annPage.waitForFunction((n) => document.querySelector('#me')?.textContent === n, ANN, { timeout: 10000 });
-    await annPage.waitForSelector('#profile #chat-open', { timeout: 10000 });
-    await annPage.waitForSelector('#dm-open', { timeout: 10000 });
-    expect(!(await annPage.$('#friend-chat')), 'the window must be down on a fresh page');
-    const label = await annPage.getAttribute('#dm-open', 'aria-label');
-    expect(label === `message ${BEN}`, `the button is named ${JSON.stringify(label)}`);
-    expect((await annPage.getAttribute('#dm-open', 'aria-pressed')) === null, 'the button must not be lit while the window is down');
-    await annPage.click('#dm-open');
-    await annPage.waitForSelector(`#friend-chat[data-with="${BEN}"]`, { timeout: 10000 });
-    await annPage.waitForFunction(() => document.querySelectorAll('#friend-chat-log p[data-id]').length === 50, null, { timeout: 10000 });
-    await annPage.waitForFunction(() => document.querySelector('#dm-open')?.getAttribute('aria-pressed') === 'true', null, { timeout: 5000 });
-    expect((await annPage.getAttribute('#dm-open', 'aria-label')) === `hide the chat with ${BEN}`, 'lit, the button says it hides the chat');
-    await annPage.click('#dm-open');
-    await annPage.waitForFunction(() => !document.querySelector('#friend-chat'), null, { timeout: 5000 });
-    expect((await annPage.getAttribute('#dm-open', 'aria-pressed')) === null, 'hidden, the button is not lit');
-    await annPage.click('#dm-open');
-    await annPage.waitForSelector(`#friend-chat[data-with="${BEN}"]`, { timeout: 10000 });
-    await annPage.waitForFunction(() => document.querySelectorAll('#friend-chat-log p[data-id]').length === 50, null, { timeout: 10000 });
-    return 'opened, hidden, opened again';
-  });
-
   await step("the shape of the lines: bubbles to start, yours right of theirs; the chat tab's cards make every chat a log or blocks, kept in the browser", async () => {
     const shape = () => annPage.evaluate(() => document.querySelector('#friend-chat-log')?.getAttribute('data-style'));
     expect((await shape()) === 'bubbles', `the log starts as ${await shape()}`);
-    const roomShape = () => annPage.evaluate(() => document.querySelector('#chat-lines')?.getAttribute('data-style'));
-    expect((await roomShape()) === 'bubbles', `the room's lines start as ${await roomShape()}`);
     const [mine, theirs] = await annPage.evaluate(() => {
       const box = (p) => p?.lastElementChild?.firstElementChild?.getBoundingClientRect().toJSON();
       return [box(document.querySelector('#friend-chat-log p[data-mine]')), box(document.querySelector('#friend-chat-log p[data-id]:not([data-mine])'))];
@@ -428,10 +403,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
     expect(!(await annPage.$('#dm-style-bubbles')) && !(await annPage.$('#chat-faces-on')), 'one set of cards: no cards of the window\u2019s own, and no faces switch');
     await annPage.click('label[for="chat-style-log"]');
     await annPage.waitForFunction(() => document.querySelector('#friend-chat-log')?.getAttribute('data-style') === 'log', null, { timeout: 5000 });
-    expect((await roomShape()) === 'log', `the room's lines followed to ${await roomShape()}`);
     await annPage.click('label[for="chat-style-blocks"]');
     await annPage.waitForFunction(() => document.querySelector('#friend-chat-log')?.getAttribute('data-style') === 'blocks', null, { timeout: 5000 });
-    expect((await roomShape()) === 'blocks', `the room's lines followed to ${await roomShape()}`);
     const kept = await annPage.evaluate(() => localStorage.getItem('settings.chatStyle'));
     expect(kept === '"blocks"', `the browser keeps ${kept}`);
     expect((await annPage.$$('#friend-chat-log p[data-id]')).length === 50, 'the lines must all be there in the new shape');
@@ -444,7 +417,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
   await step('pictures over the api: a picture alone is a line with its id and no words, read back everywhere; a bad id, an unknown one and eleven are refused', picturesOverTheApi);
 
-  await step('a stranger again: unfollowed, the thread still reads but a line is refused with the words in the composer; the line button goes', async () => {
+  await step('a stranger again: unfollowed, the thread still reads but a line is refused with the words in the composer', async () => {
     const undo = await ben.post(`/api/users/${ANN}/unfollow`);
     expect(undo.status() === 204, `ben unfollowing ann got ${undo.status()}`);
     const thread = await body(await ann.get(`/api/dm/${BEN}`));
@@ -461,11 +434,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
     const errorTop = await annPage.$eval('#friend-chat-text', (el) => el.closest('[data-state]').getBoundingClientRect().top);
     expect(Math.abs(errorTop - composerTop) < 0.5, `the composer moved on the refusal: ${composerTop} to ${errorTop}`);
     expect((await annPage.inputValue('#friend-chat-text')) === 'still there?', 'a refused line stays in the box');
-    await annPage.goto(`${BASE}/watch/${BEN}`, { waitUntil: 'domcontentloaded' });
-    await annPage.waitForSelector('#profile #chat-open', { timeout: 10000 });
-    await annPage.waitForSelector(`#friends-list #friend-${BEN}`, { state: 'attached', timeout: 10000 });
-    expect(!(await annPage.$('#dm-open')), 'a one-way follow must not get the line button');
-    return 'refused, the words shown; no button for a stranger';
+    return 'refused, the words shown';
   });
 
   await step('cleanup', async () => {

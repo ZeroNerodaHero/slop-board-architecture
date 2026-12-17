@@ -56,7 +56,7 @@ function ids(data: ThreadPages | undefined): number[] {
 }
 
 function card(slug: string, over: Partial<Card> = {}): Card {
-  return { slug, board: 'tech', subject: slug, bumpedAt: 100, replies: 2, images: 1, sticky: false, sunk: false, excerpt: slug, thumb: null, ...over }
+  return { slug, board: 'tech', subject: slug, opNum: 1, createdAt: 100, bumpedAt: 100, replies: 2, images: 1, views: 0, sticky: false, sunk: false, excerpt: slug, thumb: null, ...over }
 }
 
 function feed(over: Partial<Feed> = {}): Feed {
@@ -134,6 +134,9 @@ test('a new thread frame inserts a card below stickies, once', () => {
   assert.equal(made.thumb, '/api/chat-images/i')
   assert.equal(made.images, 1)
   assert.equal(made.replies, 0)
+  assert.equal(made.opNum, 50)
+  assert.equal(made.createdAt, 500)
+  assert.equal(made.views, 0)
   assert.equal(bumpCards(next, feed({ slug: 'new', kind: 'thread' })), next)
   assert.equal(bumpCards(undefined, feed()), undefined)
 })

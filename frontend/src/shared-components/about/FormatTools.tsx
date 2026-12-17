@@ -217,24 +217,6 @@ function richEnd(root: HTMLElement | null): HTMLElement | null {
   return rich;
 }
 
-export function FormatRow({ root, big }: { root: RefObject<HTMLElement | null>; big: boolean }) {
-  const [state, setState] = useState<ToolState>(NO_TOOLS);
-  const link = useLinkEdit(idle);
-  useEffect(() => {
-    const on = () => setState(richIn(root.current) ? toolState() : NO_TOOLS);
-    document.addEventListener('selectionchange', on);
-    return () => document.removeEventListener('selectionchange', on);
-  }, [root]);
-  const ready = () => {
-    if (!richIn(root.current)) richEnd(root.current);
-  };
-  return (
-    <div id="about-modal-format" role="toolbar" aria-label="format" className="flex items-center">
-      <FormatTools state={state} big={big} link={link} onChange={idle} ready={ready} />
-    </div>
-  );
-}
-
 const MARK_BUTTON = 'size-7 max-md:size-11';
 const SIZE_KEYS: [string, string] = [shortcut(',', true), shortcut('.', true)];
 

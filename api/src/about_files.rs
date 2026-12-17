@@ -20,7 +20,6 @@ pub(crate) const BLOCKS_MAX: usize = 60;
 pub(crate) const FILES_MAX: usize = 60;
 const MAX_IMAGE: usize = 2 * 1024 * 1024;
 const MAX_VIDEO: usize = 12 * 1024 * 1024;
-const MAX_SOUND: usize = 8 * 1024 * 1024;
 const FILE_CACHE: &str = "public, max-age=31536000, immutable";
 
 #[derive(Deserialize)]
@@ -53,7 +52,7 @@ struct FileRow {
 
 async fn file_row(db: &PgPool, name: &str, id: i64) -> Result<Option<FileRow>, sqlx::Error> {
     let row: Option<(uuid::Uuid, String)> = sqlx::query_as(
-        "SELECT s.id, a.mime FROM about_files a JOIN users s ON s.name = a.name WHERE a.name = $1 AND a.id = $2",
+        "SELECT u.id, a.mime FROM about_files a JOIN users u ON u.name = a.name WHERE a.name = $1 AND a.id = $2",
     )
     .bind(name)
     .bind(id)
@@ -70,7 +69,7 @@ async fn put_file(
     headers: HeaderMap,
     body: Result<Bytes, BytesRejection>,
 ) -> ApiResult {
-    let q = q.map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "bad type. one of image, video, sound"))?.0;
+    let q = q.map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "bad type. one of image, video"))?.0;
     let row = crate::auth::may_act_as(&name, &me)?.id;
     let body = match body {
         Ok(body) => body,
@@ -206,16 +205,7 @@ fn sniffed(asked: &str, body: &[u8]) -> Result<Sniffed, ApiError> {
             }
             _ => Err(ApiError::new(StatusCode::BAD_REQUEST, "not an mp4 or webm")),
         },
-        "sound" => match found {
-            Some(s) if s.kind == "sound" => {
-                if body.len() > MAX_SOUND {
-                    return Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "sound too big. 8 mb at most"));
-                }
-                Ok(s)
-            }
-            _ => Err(ApiError::new(StatusCode::BAD_REQUEST, "not an mp3 or m4a")),
-        },
-        _ => Err(ApiError::new(StatusCode::BAD_REQUEST, "bad type. one of image, video, sound")),
+        _ => Err(ApiError::new(StatusCode::BAD_REQUEST, "bad type. one of image, video")),
     }
 }
 
@@ -235,15 +225,12 @@ fn sniff_file(b: &[u8]) -> Option<Sniffed> {
     if b.len() >= 12 && &b[4..8] == b"ftyp" {
         let brand = &b[8..12];
         if brand == b"M4A " || brand == b"M4B " {
-            return Some(Sniffed { kind: "sound", mime: "audio/mp4", ext: "m4a" });
+            return None;
         }
         return Some(Sniffed { kind: "video", mime: "video/mp4", ext: "mp4" });
     }
     if b.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]) {
         return Some(Sniffed { kind: "video", mime: "video/webm", ext: "webm" });
-    }
-    if b.starts_with(b"ID3") || (b.len() >= 2 && b[0] == 0xFF && b[1] & 0xE0 == 0xE0) {
-        return Some(Sniffed { kind: "sound", mime: "audio/mpeg", ext: "mp3" });
     }
     None
 }
@@ -256,8 +243,6 @@ pub(crate) fn ext_of(mime: &str) -> &'static str {
         "image/webp" => "webp",
         "video/mp4" => "mp4",
         "video/webm" => "webm",
-        "audio/mpeg" => "mp3",
-        "audio/mp4" => "m4a",
         _ => "bin",
     }
 }
@@ -641,9 +626,9 @@ mod tests {
     fn a_file_is_what_its_first_bytes_say() {
         assert_eq!(sniff_file(&[0xFF, 0xD8, 0xFF, 0xE0]).map(|s| s.kind), Some("image"));
         assert_eq!(sniff_file(b"\x00\x00\x00\x18ftypisom").map(|s| s.mime), Some("video/mp4"));
-        assert_eq!(sniff_file(b"\x00\x00\x00\x18ftypM4A ").map(|s| s.kind), Some("sound"));
+        assert!(sniff_file(b"\x00\x00\x00\x18ftypM4A ").is_none());
         assert_eq!(sniff_file(&[0x1A, 0x45, 0xDF, 0xA3]).map(|s| s.mime), Some("video/webm"));
-        assert_eq!(sniff_file(b"ID3\x03").map(|s| s.mime), Some("audio/mpeg"));
+        assert!(sniff_file(b"ID3\x03").is_none());
         assert!(sniff_file(b"<svg></svg>").is_none());
         assert_eq!(sniffed("image", b"<svg></svg>").unwrap_err().message(), "not a png, jpeg, gif or webp");
         assert_eq!(sniffed("video", &[0xFF, 0xD8, 0xFF]).unwrap_err().message(), "not an mp4 or webm");

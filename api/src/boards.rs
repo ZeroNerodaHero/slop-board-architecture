@@ -44,8 +44,8 @@ const WATCH_CAP: i64 = 100;
 const BLOG_FRESH: Duration = Duration::from_secs(60);
 const BLOG_STALE: Duration = Duration::from_secs(3600);
 const BLOG_FALLBACK: &str = "https://blog.nodentity.xyz";
-pub(crate) const CLAIM_MINUTES: i64 = 30;
-const RESERVED: &[&str] = &["feed", "news", "blog", "watch", "watches", "filters", "archive", "new", "admin", "api", "me"];
+pub(crate) const CLAIM_MINUTES: i32 = 30;
+const RESERVED: &[&str] = &["feed", "news", "blog", "watches", "filters", "archive", "new", "admin", "api", "me"];
 
 struct BlogCache {
     at: Instant,
@@ -62,6 +62,7 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/api/boards/{slug}/archive", get(archive))
         .route("/api/boards/{slug}/threads/{thread}", get(thread_page))
         .route("/api/boards/{slug}/threads/{thread}/mine", get(mine))
+        .route("/api/boards/{slug}/threads/{thread}/views", post(view))
         .route("/api/boards/{slug}/threads/{thread}/posts", post(reply))
         .route("/api/boards/{slug}/threads/{thread}/posts/{post_id}", get(inspect_post).delete(delete_post))
         .route("/api/boards/{slug}/threads/{thread}/posts/{post_id}/ask", post(ask))
@@ -211,10 +212,6 @@ pub(crate) fn turnstile_header(headers: &HeaderMap) -> Option<&str> {
     headers.get("x-turnstile-token").and_then(|v| v.to_str().ok())
 }
 
-fn turnstile_token<'a>(body: Option<&'a str>, headers: &'a HeaderMap) -> Option<&'a str> {
-    body.or_else(|| turnstile_header(headers))
-}
-
 pub(crate) async fn banned(s: &AppState, account: Option<Uuid>, hash: &[u8], ip: &str) -> Result<(), ApiError> {
     let net = crate::net_hash::net_hash(&s.db, ip).await?.unwrap_or_default();
     let row: Option<(Option<DateTime<Utc>>,)> = sqlx::query_as(
@@ -349,11 +346,36 @@ struct ListQuery {
     board: Option<String>,
 }
 
-fn card_json(slug: &str, board: &str, subject: &str, bumped: DateTime<Utc>, replies: i32, images: i32, archived: bool, locked: bool, sunk: bool, sticky: bool, excerpt: &str, thumb: Option<Uuid>) -> Value {
+#[derive(sqlx::FromRow)]
+struct CardRow {
+    id: Uuid,
+    slug: String,
+    subject: String,
+    bumped_at: DateTime<Utc>,
+    created_at: DateTime<Utc>,
+    archived_at: Option<DateTime<Utc>>,
+    reply_count: i32,
+    image_count: i32,
+    view_count: i32,
+    locked: bool,
+    sunk: bool,
+    sticky: bool,
+    op_excerpt: String,
+    thumb_image_id: Option<Uuid>,
+    op_num: i64,
+}
+
+const CARD_COLS: &str = "t.id, t.slug, t.subject, t.bumped_at, t.created_at, t.archived_at, t.reply_count, t.image_count, t.view_count, t.locked_at IS NOT NULL AS locked,
+    t.sunk, t.sticky, t.op_excerpt, t.thumb_image_id, op.public_id AS op_num
+    FROM board_threads t JOIN board_posts op ON op.thread_id = t.id AND op.is_op";
+
+fn card_json(board: &str, row: &CardRow) -> Value {
+    let archived = row.archived_at.is_some();
     json!({
-        "slug": slug, "board": board, "subject": subject, "bumpedAt": ms(bumped), "replies": replies, "images": images,
-        "archived": archived, "closed": archived || locked, "sunk": sunk, "sticky": sticky, "excerpt": excerpt,
-        "thumb": thumb.map(|id| format!("/api/chat-images/{id}")),
+        "slug": row.slug, "board": board, "subject": row.subject, "opNum": row.op_num, "createdAt": ms(row.created_at), "bumpedAt": ms(row.archived_at.unwrap_or(row.bumped_at)),
+        "replies": row.reply_count, "images": row.image_count, "views": row.view_count,
+        "archived": archived, "closed": archived || row.locked, "sunk": row.sunk, "sticky": row.sticky, "excerpt": row.op_excerpt,
+        "thumb": row.thumb_image_id.map(|id| format!("/api/chat-images/{id}")),
     })
 }
 
@@ -362,8 +384,8 @@ async fn catalogue(State(s): State<AppState>, Path(slug): Path<String>, Query(q)
     let limit = clamp(q.limit, CARD_DEFAULT, 50);
     let cursor = q.cursor.as_deref().map(decode_catalogue).transpose()?;
     let rows = active_cards(&s, board.0, cursor, limit + 1).await?;
-    let next = (rows.len() as i64 > limit).then(|| rows.get(limit as usize - 1).map(|row| encode_catalogue(row.8, row.7, row.3, row.10))).flatten();
-    let threads: Vec<Value> = rows.into_iter().take(limit as usize).map(|row| card_json(&row.1, &slug, &row.2, row.3, row.4, row.5, false, row.6, row.7, row.8, &row.11, row.12)).collect();
+    let next = (rows.len() as i64 > limit).then(|| rows.get(limit as usize - 1).map(|row| encode_catalogue(row.sticky, row.sunk, row.bumped_at, row.id))).flatten();
+    let threads: Vec<Value> = rows.iter().take(limit as usize).map(|row| card_json(&slug, row)).collect();
     Ok(cached(json!({ "board": board_json(&board.1), "threads": threads, "next": next }), 5))
 }
 
@@ -371,37 +393,33 @@ async fn archive(State(s): State<AppState>, Path(slug): Path<String>, Query(q): 
     let board = load_board(&s, &slug, true).await?;
     let limit = clamp(q.limit, CARD_DEFAULT, 50);
     let cursor = q.cursor.as_deref().map(decode_archive).transpose()?;
-    let rows: Vec<(String, String, DateTime<Utc>, i32, i32, bool, bool, bool, String, Option<Uuid>, Uuid)> = sqlx::query_as(
-        "SELECT t.slug, t.subject, t.archived_at, t.reply_count, t.image_count, t.locked_at IS NOT NULL, t.sunk, t.sticky, t.op_excerpt, t.thumb_image_id, t.id
-         FROM board_threads t
+    let rows: Vec<CardRow> = sqlx::query_as(&format!(
+        "SELECT {CARD_COLS}
          WHERE t.board_id = $1 AND t.archived_at IS NOT NULL
            AND ($2::timestamptz IS NULL OR (t.archived_at, t.id) < ($2, $3))
          ORDER BY t.archived_at DESC, t.id DESC
-         LIMIT $4",
-    )
+         LIMIT $4"
+    ))
     .bind(board.0)
     .bind(cursor.map(|c| c.0))
     .bind(cursor.map(|c| c.1))
     .bind(limit + 1)
     .fetch_all(&s.db)
     .await?;
-    let next = (rows.len() as i64 > limit).then(|| rows.get((limit as usize).saturating_sub(1)).map(|row| encode_pair(row.2, row.10))).flatten();
-    let threads: Vec<Value> = rows.into_iter().take(limit as usize).map(|row| card_json(&row.0, &slug, &row.1, row.2, row.3, row.4, true, row.5, row.6, row.7, &row.8, row.9)).collect();
+    let next = (rows.len() as i64 > limit).then(|| rows.get((limit as usize).saturating_sub(1)).and_then(|row| row.archived_at.map(|at| encode_pair(at, row.id)))).flatten();
+    let threads: Vec<Value> = rows.iter().take(limit as usize).map(|row| card_json(&slug, row)).collect();
     Ok(cached(json!({ "board": board_json(&board.1), "threads": threads, "next": next }), 60))
 }
 
-type ActiveCard = (Uuid, String, String, DateTime<Utc>, i32, i32, bool, bool, bool, bool, Uuid, String, Option<Uuid>);
-
-async fn active_cards(s: &AppState, board: Uuid, cursor: Option<(bool, bool, DateTime<Utc>, Uuid)>, limit: i64) -> Result<Vec<ActiveCard>, ApiError> {
+async fn active_cards(s: &AppState, board: Uuid, cursor: Option<(bool, bool, DateTime<Utc>, Uuid)>, limit: i64) -> Result<Vec<CardRow>, ApiError> {
     let (sticky, sunk, at, id) = cursor.unzip4();
-    let rows = sqlx::query_as(
-        "SELECT t.id, t.slug, t.subject, t.bumped_at, t.reply_count, t.image_count, t.locked_at IS NOT NULL, t.sunk, t.sticky, t.sticky, t.id, t.op_excerpt, t.thumb_image_id
-         FROM board_threads t
+    let rows = sqlx::query_as(&format!(
+        "SELECT {CARD_COLS}
          WHERE t.board_id = $1 AND t.archived_at IS NULL
            AND ($2::bool IS NULL OR t.sticky < $2 OR (t.sticky = $2 AND t.sunk > $3) OR (t.sticky = $2 AND t.sunk = $3 AND t.bumped_at < $4) OR (t.sticky = $2 AND t.sunk = $3 AND t.bumped_at = $4 AND t.id < $5))
          ORDER BY t.sticky DESC, t.sunk ASC, t.bumped_at DESC, t.id DESC
-         LIMIT $6",
-    )
+         LIMIT $6"
+    ))
     .bind(board)
     .bind(sticky)
     .bind(sunk)
@@ -485,6 +503,22 @@ async fn mine(State(s): State<AppState>, headers: HeaderMap, Path((slug, thread)
     Ok(private_json(StatusCode::OK, json!({ "postIds": ids }), None))
 }
 
+const VIEW_SECS: u64 = 6 * 60 * 60;
+
+async fn view(State(s): State<AppState>, headers: HeaderMap, Path((slug, thread)): Path<(String, String)>, Me(me): Me) -> Result<Response, ApiError> {
+    let found = find_thread(&s, &slug, &thread).await?;
+    let viewer = match poster_from(&headers, me.as_ref(), false)? {
+        Some(poster) => poster.hash,
+        None => poster_digest(&key_env("BOARD_POSTER_KEY")?, "ip", &auth::client_ip(&headers)),
+    };
+    let key = format!("board:view:{}:{}", found.id, hex_of(&viewer));
+    let fresh: Option<String> = redis::cmd("SET").arg(&key).arg("1").arg("NX").arg("EX").arg(VIEW_SECS).query_async(&mut s.redis.clone()).await?;
+    if fresh.is_some() {
+        sqlx::query("UPDATE board_threads SET view_count = view_count + 1 WHERE id = $1").bind(found.id).execute(&s.db).await?;
+    }
+    Ok(private_json(StatusCode::NO_CONTENT, Value::Null, None))
+}
+
 struct FoundThread {
     id: Uuid,
     board_id: Uuid,
@@ -499,13 +533,14 @@ struct FoundThread {
     sunk: bool,
     sticky: bool,
     post_max: i32,
+    board_archived: bool,
     board: BoardRow,
 }
 
 async fn find_thread(s: &AppState, board: &str, slug: &str) -> Result<FoundThread, ApiError> {
     let loaded = load_board(s, board, true).await?;
-    let row: Option<(Uuid, String, String, DateTime<Utc>, DateTime<Utc>, i32, i32, bool, bool, bool, bool, i32)> = sqlx::query_as(
-        "SELECT t.id, t.slug, t.subject, t.bumped_at, t.created_at, t.reply_count, t.image_count, t.archived_at IS NOT NULL, t.locked_at IS NOT NULL, t.sunk, t.sticky, b.post_max
+    let row: Option<(Uuid, String, String, DateTime<Utc>, DateTime<Utc>, i32, i32, bool, bool, bool, bool, i32, bool)> = sqlx::query_as(
+        "SELECT t.id, t.slug, t.subject, t.bumped_at, t.created_at, t.reply_count, t.image_count, t.archived_at IS NOT NULL, t.locked_at IS NOT NULL, t.sunk, t.sticky, b.post_max, b.archived_at IS NOT NULL
          FROM board_threads t JOIN boards b ON b.id = t.board_id
          WHERE b.slug = $1 AND t.slug = $2",
     )
@@ -528,6 +563,7 @@ async fn find_thread(s: &AppState, board: &str, slug: &str) -> Result<FoundThrea
         sunk: row.9,
         sticky: row.10,
         post_max: row.11,
+        board_archived: row.12,
         board: loaded.1,
     })
 }
@@ -536,7 +572,7 @@ fn thread_json(found: &FoundThread, from: Option<&Vec<Value>>, into: Option<&Vec
     let op = posts.iter().find(|p| p.get("op").and_then(|v| v.as_bool()) == Some(true)).cloned().unwrap_or(Value::Null);
     json!({
         "id": found.id, "slug": found.slug, "subject": found.subject, "bumpedAt": ms(found.bumped), "createdAt": ms(found.created),
-        "archived": found.archived, "closed": found.archived || found.locked, "sunk": found.sunk, "sticky": found.sticky,
+        "archived": found.archived, "closed": found.archived || found.locked || found.board_archived, "sunk": found.sunk, "sticky": found.sticky,
         "replies": found.replies, "images": found.images,
         "continuesFrom": from.and_then(|v| v.first()).cloned(),
         "continuedIn": into.cloned().unwrap_or_default(),
@@ -648,9 +684,9 @@ async fn authors_of(db: &sqlx::PgPool, ids: &[Uuid]) -> Result<HashMap<Uuid, Val
         return Ok(HashMap::new());
     }
     let rows: Vec<(Uuid, String, Option<i64>, bool, bool)> = sqlx::query_as(concat!(
-        "SELECT s.id, s.name, (EXTRACT(EPOCH FROM s.avatar_at))::bigint, s.password_hash IS NOT NULL, ",
-        crate::oauth::linked_sql!("s"),
-        " FROM users s WHERE s.id = ANY($1)",
+        "SELECT u.id, u.name, (EXTRACT(EPOCH FROM u.avatar_at))::bigint, u.password_hash IS NOT NULL, ",
+        crate::oauth::linked_sql!("u"),
+        " FROM users u WHERE u.id = ANY($1)",
     ))
     .bind(&wanted)
     .fetch_all(db)
@@ -748,11 +784,15 @@ pub(crate) fn file_json(file: &HeldFile) -> Value {
         None => format!("/api/board-files/{}", file.id),
     };
     let mut out = json!({ "id": file.id, "kind": file.kind, "mime": file.mime, "name": file.name, "size": file.bytes, "src": src });
+    if let Some(video) = file.video_id {
+        out["videoId"] = json!(video);
+    }
     if let Some(pages) = file.pages {
         out["pages"] = json!(pages);
     }
     if let Some(poster) = file.poster {
         out["poster"] = json!(format!("/api/chat-images/{poster}"));
+        out["posterId"] = json!(poster);
     }
     if let Some(w) = file.width {
         out["w"] = json!(w);
@@ -907,7 +947,7 @@ struct WriteBody {
     #[serde(default)]
     as_account: bool,
     continues: Option<String>,
-    #[serde(default, alias = "turnstile_token", alias = "turnstile")]
+    #[serde(default)]
     turnstile_token: Option<String>,
 }
 
@@ -915,7 +955,7 @@ async fn open_thread(State(s): State<AppState>, headers: HeaderMap, Path(slug): 
     let show = shown_account(body.as_account, me.is_some()).map_err(|status| coded(status, "log in", "login_required"))?;
     let ip = auth::client_ip(&headers);
     if me.is_none() {
-        gate_out(&s, &headers, &ip, turnstile_token(body.turnstile_token.as_deref(), &headers)).await?;
+        gate_out(&s, &headers, &ip, body.turnstile_token.as_deref()).await?;
     }
     let poster = poster_from(&headers, me.as_ref(), true)?.ok_or_else(|| coded(StatusCode::SERVICE_UNAVAILABLE, "boards keys missing", "boards_unconfigured"))?;
     let subject = body.subject.unwrap_or_default();
@@ -963,8 +1003,9 @@ async fn open_thread(State(s): State<AppState>, headers: HeaderMap, Path(slug): 
     if let Some(continues) = body.continues.as_deref() {
         link_parent(&mut tx, &slug, continues, thread_id).await?;
     }
-    prune(&mut tx, board.0).await?;
+    let displaced = prune(&mut tx, board.0).await?;
     tx.commit().await?;
+    publish_pruned(&s, &slug, &displaced, None).await;
     let author = author_now(&s.db, show, poster.account).await;
     let post = post_json(public_id, &anon, &text, &held, voice.as_ref(), attached.as_ref(), None, None, Utc::now(), true, author.as_ref());
     let made = json!({ "thread": { "slug": thread_slug, "subject": subject, "posts": [post.clone()] }, "post": post.clone() });
@@ -978,11 +1019,11 @@ async fn reply(State(s): State<AppState>, headers: HeaderMap, Path((slug, thread
     let show = shown_account(body.as_account, me.is_some()).map_err(|status| coded(status, "log in", "login_required"))?;
     let ip = auth::client_ip(&headers);
     if me.is_none() {
-        gate_out(&s, &headers, &ip, turnstile_token(body.turnstile_token.as_deref(), &headers)).await?;
+        gate_out(&s, &headers, &ip, body.turnstile_token.as_deref()).await?;
     }
     let poster = poster_from(&headers, me.as_ref(), true)?.ok_or_else(|| coded(StatusCode::SERVICE_UNAVAILABLE, "boards keys missing", "boards_unconfigured"))?;
     let found = find_thread(&s, &slug, &thread).await?;
-    if found.archived || found.locked {
+    if found.archived || found.locked || found.board_archived {
         return Err(coded(StatusCode::CONFLICT, "comments closed", "comments_closed"));
     }
     let text = body.text.unwrap_or_default();
@@ -1008,7 +1049,10 @@ async fn reply(State(s): State<AppState>, headers: HeaderMap, Path((slug, thread
     auth::limit(&s, &format!("rl:board:reply:thread:{ip}:{}", found.id), 60, 4, "slow down").await?;
     let net = crate::net_hash::net_hash(&s.db, &ip).await?;
     let mut tx = s.db.begin().await?;
-    sqlx::query("SELECT id FROM boards WHERE id = $1 FOR UPDATE").bind(found.board_id).execute(&mut *tx).await?;
+    let board_open: bool = sqlx::query_scalar("SELECT archived_at IS NULL FROM boards WHERE id = $1 FOR UPDATE").bind(found.board_id).fetch_one(&mut *tx).await?;
+    if !board_open {
+        return Err(coded(StatusCode::CONFLICT, "comments closed", "comments_closed"));
+    }
     let open: Option<(Option<DateTime<Utc>>, Option<DateTime<Utc>>)> =
         sqlx::query_as("SELECT archived_at, locked_at FROM board_threads WHERE id = $1 FOR UPDATE").bind(found.id).fetch_optional(&mut *tx).await?;
     if open.is_none_or(|(archived, locked)| archived.is_some() || locked.is_some()) {
@@ -1274,20 +1318,27 @@ async fn ensure_anon(tx: &mut Transaction<'_, Postgres>, thread: Uuid, hash: &[u
     Err(coded(StatusCode::CONFLICT, "anon collision", "anon_collision"))
 }
 
-async fn prune(tx: &mut Transaction<'_, Postgres>, board: Uuid) -> Result<(), ApiError> {
+async fn prune(tx: &mut Transaction<'_, Postgres>, board: Uuid) -> Result<Vec<(String, bool, bool)>, ApiError> {
     let cap: i32 = sqlx::query_scalar("SELECT slot_cap FROM boards WHERE id = $1").bind(board).fetch_one(&mut **tx).await?;
-    sqlx::query(
+    let gone: Vec<(String, bool, bool)> = sqlx::query_as(
         "UPDATE board_threads SET archived_at = clock_timestamp(), archive_reason = 'cap'
          WHERE board_id = $1 AND archived_at IS NULL AND id IN (
            SELECT id FROM board_threads WHERE board_id = $1 AND archived_at IS NULL
-           ORDER BY sticky DESC, bumped_at DESC, id DESC OFFSET $2
-         )",
+           ORDER BY sticky DESC, sunk ASC, bumped_at DESC, id DESC OFFSET $2
+         )
+         RETURNING slug, sunk, sticky",
     )
     .bind(board)
     .bind(cap)
-    .execute(&mut **tx)
+    .fetch_all(&mut **tx)
     .await?;
-    Ok(())
+    Ok(gone)
+}
+
+async fn publish_pruned(s: &AppState, board_slug: &str, displaced: &[(String, bool, bool)], skip_slug: Option<&str>) {
+    for (slug, sunk, sticky) in displaced.iter().filter(|(slug, _, _)| Some(slug.as_str()) != skip_slug) {
+        publish(s, "board_thread_state", board_slug, slug, json!({ "board": board_slug, "slug": slug, "archived": true, "closed": true, "sunk": sunk, "sticky": sticky })).await;
+    }
 }
 
 async fn link_parent(tx: &mut Transaction<'_, Postgres>, board: &str, continues: &str, child: Uuid) -> Result<(), ApiError> {
@@ -1913,6 +1964,7 @@ async fn diary_write(State(s): State<AppState>, headers: HeaderMap, Me(me): Me, 
     let key = key_env("BOARD_POSTER_KEY")?;
     let hash = poster_digest(&key, "acct", &me.id.to_string());
     banned(&s, Some(me.id), &hash, &ip).await?;
+    auth::limit(&s, &format!("rl:diary:{}", me.id), 600, 20, "slow down").await?;
     let text = body.body.trim();
     if text.is_empty() || text.chars().count() > 2000 {
         return Err(coded(StatusCode::BAD_REQUEST, "bad diary", "bad_diary"));
@@ -1954,11 +2006,11 @@ async fn inspect_post(State(s): State<AppState>, headers: HeaderMap, Path((slug,
     let actor = actor(&s, &headers).await?;
     #[allow(clippy::type_complexity)]
     let row: Option<(i64, Uuid, String, Option<Uuid>, Option<String>, Vec<u8>, Option<String>, Uuid, String, DateTime<Utc>, bool, Option<Uuid>, Option<i64>, Option<Uuid>, Option<String>, Option<String>)> = sqlx::query_as(
-        "SELECT p.public_id, p.thread_id, p.anon, p.author_id, s.name, p.poster_hash, p.net_hash, p.id, p.body, p.created_at, p.as_account, p.audio_id, p.reply_to, f.id, f.kind, f.name
+        "SELECT p.public_id, p.thread_id, p.anon, p.author_id, u.name, p.poster_hash, p.net_hash, p.id, p.body, p.created_at, p.as_account, p.audio_id, p.reply_to, f.id, f.kind, f.name
          FROM board_posts p
          JOIN board_threads t ON t.id = p.thread_id
          JOIN boards b ON b.id = t.board_id
-         LEFT JOIN users s ON s.id = p.author_id
+         LEFT JOIN users u ON u.id = p.author_id
          LEFT JOIN board_post_files f ON f.post_id = p.id
          WHERE b.slug = $1 AND t.slug = $2 AND p.public_id = $3",
     )
@@ -2121,8 +2173,8 @@ async fn admin_bans(State(s): State<AppState>, headers: HeaderMap, Query(q): Que
     let _actor = actor(&s, &headers).await?;
     let (page, offset) = page_of(&q);
     let rows: Vec<(Uuid, Option<String>, Option<String>, String, Option<DateTime<Utc>>, DateTime<Utc>)> = sqlx::query_as(
-        "SELECT b.id, s.name, encode(b.poster_hash, 'hex'), COALESCE(b.net_hash, ''), b.expires_at, b.created_at
-         FROM board_bans b LEFT JOIN users s ON s.id = b.user_id
+        "SELECT b.id, u.name, encode(b.poster_hash, 'hex'), COALESCE(b.net_hash, ''), b.expires_at, b.created_at
+         FROM board_bans b LEFT JOIN users u ON u.id = b.user_id
          WHERE b.lifted_at IS NULL
          ORDER BY b.created_at DESC, b.id LIMIT $1 OFFSET $2",
     )
@@ -2249,8 +2301,10 @@ async fn admin_board_patch(State(s): State<AppState>, headers: HeaderMap, Path(s
     }
     if body.slots.is_some() {
         let mut tx = s.db.begin().await?;
-        prune(&mut tx, id).await?;
+        sqlx::query("SELECT 1 FROM boards WHERE id = $1 FOR UPDATE").bind(id).execute(&mut *tx).await?;
+        let displaced = prune(&mut tx, id).await?;
         tx.commit().await?;
+        publish_pruned(&s, &slug, &displaced, None).await;
     }
     audit("board.patch", &actor, &format!("slug={slug}"));
     Ok(private_json(StatusCode::NO_CONTENT, Value::Null, None))
@@ -2285,9 +2339,17 @@ async fn admin_thread_close(State(s): State<AppState>, headers: HeaderMap, Path(
 }
 
 async fn admin_thread_restore(State(s): State<AppState>, headers: HeaderMap, Path((slug, thread)): Path<(String, String)>) -> Result<Response, ApiError> {
-    let (actor, found) = set_thread(&s, &headers, &slug, &thread, "UPDATE board_threads SET archived_at = NULL, archive_reason = NULL, locked_at = NULL WHERE id = $1").await?;
+    let actor = actor(&s, &headers).await?;
+    let found = find_thread(&s, &slug, &thread).await?;
+    let mut tx = s.db.begin().await?;
+    sqlx::query("SELECT id FROM boards WHERE id = $1 FOR UPDATE").bind(found.board_id).execute(&mut *tx).await?;
+    sqlx::query("UPDATE board_threads SET archived_at = NULL, archive_reason = NULL, locked_at = NULL WHERE id = $1").bind(found.id).execute(&mut *tx).await?;
+    let displaced = prune(&mut tx, found.board_id).await?;
+    let archived: bool = sqlx::query_scalar("SELECT archived_at IS NOT NULL FROM board_threads WHERE id = $1").bind(found.id).fetch_one(&mut *tx).await?;
+    tx.commit().await?;
     audit("thread.restore", &actor, &format!("slug={slug}/{thread}"));
-    publish(&s, "board_thread_state", &slug, &thread, json!({ "board": slug, "slug": thread, "archived": false, "closed": false, "sunk": found.sunk, "sticky": found.sticky })).await;
+    publish(&s, "board_thread_state", &slug, &thread, json!({ "board": slug, "slug": thread, "archived": archived, "closed": archived || found.board_archived, "sunk": found.sunk, "sticky": found.sticky })).await;
+    publish_pruned(&s, &slug, &displaced, Some(&found.slug)).await;
     Ok(private_json(StatusCode::NO_CONTENT, Value::Null, None))
 }
 
@@ -2301,7 +2363,7 @@ async fn admin_sticky(State(s): State<AppState>, headers: HeaderMap, Path((slug,
     let found = find_thread(&s, &slug, &thread).await?;
     sqlx::query("UPDATE board_threads SET sticky = $2 WHERE id = $1").bind(found.id).bind(body.on).execute(&s.db).await?;
     audit("thread.sticky", &actor, &format!("slug={slug}/{thread} on={}", body.on));
-    publish(&s, "board_thread_state", &slug, &thread, json!({ "board": slug, "slug": thread, "archived": found.archived, "closed": found.archived || found.locked, "sunk": found.sunk, "sticky": body.on })).await;
+    publish(&s, "board_thread_state", &slug, &thread, json!({ "board": slug, "slug": thread, "archived": found.archived, "closed": found.archived || found.locked || found.board_archived, "sunk": found.sunk, "sticky": body.on })).await;
     Ok(private_json(StatusCode::NO_CONTENT, Value::Null, None))
 }
 
@@ -2310,7 +2372,7 @@ async fn admin_lock(State(s): State<AppState>, headers: HeaderMap, Path((slug, t
     let found = find_thread(&s, &slug, &thread).await?;
     sqlx::query("UPDATE board_threads SET locked_at = CASE WHEN $2 THEN COALESCE(locked_at, clock_timestamp()) ELSE NULL END WHERE id = $1").bind(found.id).bind(body.on).execute(&s.db).await?;
     audit("thread.lock", &actor, &format!("slug={slug}/{thread} on={}", body.on));
-    publish(&s, "board_thread_state", &slug, &thread, json!({ "board": slug, "slug": thread, "archived": found.archived, "closed": found.archived || body.on, "sunk": found.sunk, "sticky": found.sticky })).await;
+    publish(&s, "board_thread_state", &slug, &thread, json!({ "board": slug, "slug": thread, "archived": found.archived, "closed": found.archived || body.on || found.board_archived, "sunk": found.sunk, "sticky": found.sticky })).await;
     Ok(private_json(StatusCode::NO_CONTENT, Value::Null, None))
 }
 
@@ -2319,7 +2381,7 @@ async fn admin_sink(State(s): State<AppState>, headers: HeaderMap, Path((slug, t
     let found = find_thread(&s, &slug, &thread).await?;
     sqlx::query("UPDATE board_threads SET sunk = $2, sunk_at = CASE WHEN $2 THEN COALESCE(sunk_at, clock_timestamp()) ELSE NULL END WHERE id = $1").bind(found.id).bind(body.on).execute(&s.db).await?;
     audit("thread.sink", &actor, &format!("slug={slug}/{thread} on={}", body.on));
-    publish(&s, "board_thread_state", &slug, &thread, json!({ "board": slug, "slug": thread, "archived": found.archived, "closed": found.archived || found.locked, "sunk": body.on, "sticky": found.sticky })).await;
+    publish(&s, "board_thread_state", &slug, &thread, json!({ "board": slug, "slug": thread, "archived": found.archived, "closed": found.archived || found.locked || found.board_archived, "sunk": body.on, "sticky": found.sticky })).await;
     Ok(private_json(StatusCode::NO_CONTENT, Value::Null, None))
 }
 
@@ -2333,7 +2395,7 @@ async fn unlink(State(s): State<AppState>, headers: HeaderMap, Path((slug, threa
 
 fn href_ok(href: &str) -> bool {
     let href = href.trim();
-    href.starts_with("https://") || href.starts_with("http://") || (href.starts_with('/') && !href.starts_with("//"))
+    !href.contains('\\') && (href.starts_with("https://") || href.starts_with("http://") || (href.starts_with('/') && !href.starts_with("//")))
 }
 
 #[derive(Deserialize)]
@@ -2546,6 +2608,9 @@ async fn ask(State(s): State<AppState>, headers: HeaderMap, Path((slug, thread, 
     }
     let poster = poster_from(&headers, me.as_ref(), true)?.ok_or_else(|| coded(StatusCode::SERVICE_UNAVAILABLE, "boards keys missing", "boards_unconfigured"))?;
     let found = find_thread(&s, &slug, &thread).await?;
+    if found.board_archived {
+        return Err(coded(StatusCode::CONFLICT, "comments closed", "comments_closed"));
+    }
     let target: Option<(Vec<u8>, Option<Uuid>)> = sqlx::query_as("SELECT poster_hash, author_id FROM board_posts WHERE thread_id = $1 AND public_id = $2").bind(found.id).bind(post_id).fetch_optional(&s.db).await?;
     let Some((to_hash, to_user)) = target else { return Err(coded(StatusCode::NOT_FOUND, "no such post", "not_found")) };
     if to_hash == poster.hash {
@@ -2851,6 +2916,44 @@ mod tests {
     }
 
     #[test]
+    fn a_card_carries_its_number_times_and_views() {
+        let created = DateTime::from_timestamp(1_700_000_000, 0).unwrap();
+        let bumped = DateTime::from_timestamp(1_700_000_600, 0).unwrap();
+        let mut row = CardRow {
+            id: Uuid::from_u128(1),
+            slug: "t".into(),
+            subject: "s".into(),
+            bumped_at: bumped,
+            created_at: created,
+            archived_at: None,
+            reply_count: 2,
+            image_count: 1,
+            view_count: 40,
+            locked: false,
+            sunk: false,
+            sticky: false,
+            op_excerpt: "hi".into(),
+            thumb_image_id: None,
+            op_num: 17,
+        };
+        let card = card_json("tech", &row);
+        assert_eq!((card["opNum"].clone(), card["views"].clone()), (json!(17), json!(40)));
+        assert_eq!((card["createdAt"].clone(), card["bumpedAt"].clone()), (json!(ms(created)), json!(ms(bumped))));
+        assert_eq!((card["archived"].clone(), card["closed"].clone()), (json!(false), json!(false)));
+        let archived = DateTime::from_timestamp(1_700_001_200, 0).unwrap();
+        row.archived_at = Some(archived);
+        let card = card_json("tech", &row);
+        assert_eq!((card["archived"].clone(), card["closed"].clone()), (json!(true), json!(true)));
+        assert_eq!(card["bumpedAt"], json!(ms(archived)));
+    }
+
+    #[test]
+    fn hrefs_with_backslashes_are_refused() {
+        assert!(href_ok("https://x.com/a") && href_ok("/news"));
+        assert!(!href_ok("/\\evil.com") && !href_ok("https://x.com\\@evil.com") && !href_ok("//evil.com"));
+    }
+
+    #[test]
     fn a_file_says_what_it_is_and_where_it_lives() {
         let id = Uuid::from_u128(1);
         let pdf = HeldFile {
@@ -2887,6 +2990,7 @@ mod tests {
         let out = file_json(&clip);
         assert_eq!(out["src"], format!("/api/chat-videos/{video}"));
         assert_eq!(out["poster"], format!("/api/chat-images/{poster}"));
+        assert_eq!((out["videoId"].clone(), out["posterId"].clone()), (json!(video), json!(poster)));
         assert_eq!((out["w"].clone(), out["h"].clone(), out["durationMs"].clone()), (json!(640), json!(360), json!(90_000)));
         assert!(out.get("pages").is_none());
         let post = post_json(1, "a4e91c20b7d3e1f0", "", &[], None, Some(&clip), None, None, Utc::now(), false, None);
@@ -2897,13 +3001,16 @@ mod tests {
     }
 
     #[test]
-    fn the_turnstile_token_comes_from_the_body_then_the_header() {
+    fn the_turnstile_token_is_body_camel_case_or_upload_header() {
+        let body: WriteBody = serde_json::from_value(json!({ "turnstileToken": "body" })).unwrap();
+        assert_eq!(body.turnstile_token.as_deref(), Some("body"));
+        for old in ["turnstile_token", "turnstile"] {
+            let body: WriteBody = serde_json::from_value(json!({ old: "body" })).unwrap();
+            assert_eq!(body.turnstile_token, None);
+        }
         let mut headers = HeaderMap::new();
-        assert_eq!(turnstile_token(None, &headers), None);
-        assert_eq!(turnstile_token(Some("body"), &headers), Some("body"));
+        assert_eq!(turnstile_header(&headers), None);
         headers.insert("x-turnstile-token", HeaderValue::from_static("header"));
-        assert_eq!(turnstile_token(None, &headers), Some("header"));
-        assert_eq!(turnstile_token(Some("body"), &headers), Some("body"));
         assert_eq!(turnstile_header(&headers), Some("header"));
     }
 
@@ -3035,16 +3142,17 @@ mod tests {
 
     #[tokio::test]
     #[ignore]
-    async fn the_cap_archives_the_oldest_threads_and_keeps_stickies() {
+    async fn the_cap_archives_sunk_then_the_oldest_threads_and_keeps_stickies() {
         let s = admin_state().await;
         let db = s.db.clone();
         let slug = format!("cap{}", std::process::id());
-        let board: Uuid = sqlx::query_scalar("INSERT INTO boards (slug, name, hue, slot_cap, bump_limit, post_max, position) VALUES ($1, $1, 1, 2, 10, 100, 78) RETURNING id").bind(&slug).fetch_one(&db).await.unwrap();
-        for (t, sticky, age) in [("pinned", true, 300.0), ("old", false, 200.0), ("mid", false, 100.0), ("new", false, 0.0)] {
-            sqlx::query("INSERT INTO board_threads (board_id, slug, subject, poster_hash, bump_limit, auto_archive, sticky, bumped_at) VALUES ($1, $2, $2, '\x01', 10, true, $3, now() - make_interval(secs => $4))")
+        let board: Uuid = sqlx::query_scalar("INSERT INTO boards (slug, name, hue, slot_cap, bump_limit, post_max, position) VALUES ($1, $1, 1, 3, 10, 100, 78) RETURNING id").bind(&slug).fetch_one(&db).await.unwrap();
+        for (t, sticky, sunk, age) in [("pinned", true, false, 300.0), ("sunk", false, true, 0.0), ("old", false, false, 200.0), ("mid", false, false, 100.0), ("new", false, false, 50.0)] {
+            sqlx::query("INSERT INTO board_threads (board_id, slug, subject, poster_hash, bump_limit, auto_archive, sticky, sunk, bumped_at) VALUES ($1, $2, $2, '\x01', 10, true, $3, $4, now() - make_interval(secs => $5))")
                 .bind(board)
                 .bind(t)
                 .bind(sticky)
+                .bind(sunk)
                 .bind(age)
                 .execute(&db)
                 .await
@@ -3054,7 +3162,133 @@ mod tests {
         prune(&mut tx, board).await.unwrap();
         tx.commit().await.unwrap();
         let kept: Vec<String> = sqlx::query_scalar("SELECT slug FROM board_threads WHERE board_id = $1 AND archived_at IS NULL ORDER BY slug").bind(board).fetch_all(&db).await.unwrap();
-        assert_eq!(kept, ["new", "pinned"]);
+        assert_eq!(kept, ["mid", "new", "pinned"]);
+    }
+
+    fn words(text: &str) -> Json<WriteBody> {
+        Json(WriteBody { subject: None, text: Some(text.into()), image_id: None, image_ids: Vec::new(), audio_id: None, file_id: None, reply_to: None, as_account: false, continues: None, turnstile_token: None })
+    }
+
+    async fn code_of(err: ApiError) -> (StatusCode, Value) {
+        let res = err.into_response();
+        let status = res.status();
+        (status, serde_json::from_slice(&axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap()).unwrap())
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_archived_board_blocks_replies_and_marks_thread_closed() {
+        if std::env::var("BOARD_POSTER_KEY").is_err() {
+            return;
+        }
+        let s = admin_state().await;
+        let db = s.db.clone();
+        let run = std::process::id();
+        let slug = format!("arc{run}");
+        let thread = format!("open-thread-{run}");
+        let name = format!("arc{run}");
+        let who = crate::auth::tests::row(&db, &name, None).await;
+        let board: Uuid = sqlx::query_scalar("INSERT INTO boards (slug, name, hue, slot_cap, bump_limit, post_max, position) VALUES ($1, $1, 1, 10, 10, 100, 79) RETURNING id").bind(&slug).fetch_one(&db).await.unwrap();
+        let tid: Uuid = sqlx::query_scalar("INSERT INTO board_threads (board_id, slug, subject, poster_hash, bump_limit, auto_archive) VALUES ($1, $2, 'open', '\x01', 10, true) RETURNING id").bind(board).bind(&thread).fetch_one(&db).await.unwrap();
+        sqlx::query("INSERT INTO board_anons (thread_id, poster_hash, anon) VALUES ($1, '\x01', 'a1')").bind(tid).execute(&db).await.unwrap();
+        let post: i64 = sqlx::query_scalar("INSERT INTO board_posts (thread_id, poster_hash, anon, body) VALUES ($1, '\x01', 'a1', 'first') RETURNING public_id").bind(tid).fetch_one(&db).await.unwrap();
+        sqlx::query("UPDATE boards SET archived_at = now() WHERE id = $1").bind(board).execute(&db).await.unwrap();
+
+        let found = find_thread(&s, &slug, &thread).await.unwrap();
+        assert!(found.board_archived);
+        assert!(!found.archived);
+        let page = body_of(thread_page(State(s.clone()), Path((slug.clone(), thread.clone())), Query(ListQuery { cursor: None, limit: None, after: None, before: None, board: None })).await.unwrap()).await;
+        assert_eq!(page["thread"]["archived"], false);
+        assert_eq!(page["thread"]["closed"], true);
+
+        let me = crate::auth::Account { id: who, name: name.clone() };
+        let refused = reply(State(s.clone()), HeaderMap::new(), Path((slug.clone(), thread.clone())), Me(Some(me.clone())), words("late")).await.unwrap_err();
+        let (status, body) = code_of(refused).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(body["code"], "comments_closed");
+        let asked = ask(State(s.clone()), HeaderMap::new(), Path((slug.clone(), thread.clone(), post)), Me(Some(me)), words("hello")).await.unwrap_err();
+        let (status, body) = code_of(asked).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(body["code"], "comments_closed");
+        let posts: i64 = sqlx::query_scalar("SELECT count(*) FROM board_posts WHERE thread_id = $1").bind(tid).fetch_one(&db).await.unwrap();
+        assert_eq!(posts, 1);
+
+        sqlx::query("DELETE FROM board_posts WHERE thread_id = $1").bind(tid).execute(&db).await.unwrap();
+        sqlx::query("DELETE FROM board_anons WHERE thread_id = $1").bind(tid).execute(&db).await.unwrap();
+        sqlx::query("DELETE FROM board_threads WHERE id = $1").bind(tid).execute(&db).await.unwrap();
+        sqlx::query("DELETE FROM boards WHERE id = $1").bind(board).execute(&db).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = $1").bind(who).execute(&db).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_admin_thread_restore_enforces_slot_cap() {
+        let s = admin_state().await;
+        let db = s.db.clone();
+        let slug = format!("rst{}", std::process::id());
+        let cap = 2;
+        let board: Uuid = sqlx::query_scalar("INSERT INTO boards (slug, name, hue, slot_cap, bump_limit, post_max, position) VALUES ($1, $1, 1, $2, 10, 100, 80) RETURNING id").bind(&slug).bind(cap).fetch_one(&db).await.unwrap();
+        for (t, age, archived) in [("old", 200.0, false), ("mid", 100.0, false), ("back", 10.0, true)] {
+            sqlx::query("INSERT INTO board_threads (board_id, slug, subject, poster_hash, bump_limit, auto_archive, bumped_at, archived_at, archive_reason) VALUES ($1, $2, $2, '\x01', 10, true, now() - make_interval(secs => $3), CASE WHEN $4 THEN now() END, CASE WHEN $4 THEN 'admin' END)")
+                .bind(board)
+                .bind(t)
+                .bind(age)
+                .bind(archived)
+                .execute(&db)
+                .await
+                .unwrap();
+        }
+        let active = |db: sqlx::PgPool| async move { sqlx::query_scalar::<_, String>("SELECT slug FROM board_threads WHERE board_id = $1 AND archived_at IS NULL ORDER BY slug").bind(board).fetch_all(&db).await.unwrap() };
+        let r = s.redis.clone();
+        let latest = |mut r: crate::timings::Redis| async move {
+            let reply: redis::streams::StreamRangeReply = redis::AsyncCommands::xrevrange_count(&mut r, crate::presence::EVENTS_KEY, "+", "-", 1).await.unwrap();
+            reply.ids.first().map(|e| e.id.clone()).unwrap_or_else(|| "0".into())
+        };
+        let states = |mut r: crate::timings::Redis, since: String, board: String| async move {
+            let after: redis::streams::StreamRangeReply = redis::AsyncCommands::xrange(&mut r, crate::presence::EVENTS_KEY, format!("({since}"), "+").await.unwrap();
+            after
+                .ids
+                .iter()
+                .filter(|e| e.get::<String>("type").as_deref() == Some("board_thread_state") && e.get::<String>("board").as_deref() == Some(board.as_str()))
+                .map(|e| serde_json::from_str::<Value>(&e.get::<String>("data").unwrap()).unwrap())
+                .collect::<Vec<Value>>()
+        };
+
+        let since = latest(r.clone()).await;
+        assert_eq!(admin_thread_restore(State(s.clone()), ops(), Path((slug.clone(), "back".into()))).await.unwrap().status(), StatusCode::NO_CONTENT);
+        let told = states(r.clone(), since, slug.clone()).await;
+        let gone: Vec<&Value> = told.iter().filter(|e| e["slug"] == "old").collect();
+        assert_eq!(gone.len(), 1);
+        assert_eq!(*gone[0], json!({ "board": slug, "slug": "old", "archived": true, "closed": true, "sunk": false, "sticky": false }));
+        let back: Vec<&Value> = told.iter().filter(|e| e["slug"] == "back").collect();
+        assert_eq!(back.len(), 1);
+        assert_eq!((back[0]["archived"].clone(), back[0]["closed"].clone()), (json!(false), json!(false)));
+        let kept = active(db.clone()).await;
+        assert!(kept.len() <= cap as usize);
+        assert_eq!(kept, ["back", "mid"]);
+        let reason: Option<String> = sqlx::query_scalar("SELECT archive_reason FROM board_threads WHERE board_id = $1 AND slug = 'old'").bind(board).fetch_one(&db).await.unwrap();
+        assert_eq!(reason.as_deref(), Some("cap"));
+
+        let mut tx = db.begin().await.unwrap();
+        sqlx::query("UPDATE board_threads SET archived_at = NULL, archive_reason = NULL WHERE board_id = $1 AND slug = 'old'").bind(board).execute(&mut *tx).await.unwrap();
+        let displaced = prune(&mut tx, board).await.unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(displaced, [("old".to_string(), false, false)]);
+        let kept = active(db.clone()).await;
+        assert!(kept.len() <= cap as usize);
+        assert_eq!(kept, ["back", "mid"]);
+
+        sqlx::query("UPDATE board_threads SET archived_at = now(), archive_reason = 'admin' WHERE board_id = $1 AND slug = 'mid'").bind(board).execute(&db).await.unwrap();
+        sqlx::query("UPDATE boards SET archived_at = now() WHERE id = $1").bind(board).execute(&db).await.unwrap();
+        let since = latest(r.clone()).await;
+        assert_eq!(admin_thread_restore(State(s.clone()), ops(), Path((slug.clone(), "mid".into()))).await.unwrap().status(), StatusCode::NO_CONTENT);
+        let told = states(r.clone(), since, slug.clone()).await;
+        let mid: Vec<&Value> = told.iter().filter(|e| e["slug"] == "mid").collect();
+        assert_eq!(mid.len(), 1);
+        assert_eq!((mid[0]["archived"].clone(), mid[0]["closed"].clone()), (json!(false), json!(true)));
+
+        sqlx::query("DELETE FROM board_threads WHERE board_id = $1").bind(board).execute(&db).await.unwrap();
+        sqlx::query("DELETE FROM boards WHERE id = $1").bind(board).execute(&db).await.unwrap();
     }
 
     #[tokio::test]

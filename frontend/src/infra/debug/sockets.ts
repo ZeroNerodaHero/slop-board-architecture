@@ -15,7 +15,7 @@ interface Watched {
   addEventListener(type: 'open' | 'message' | 'error' | 'close', fn: () => void): void;
 }
 
-export const SOCKET_NAMES = ['rt', 'events', 'chat', 'video', 'preview', 'publish', 'voice'] as const;
+export const SOCKET_NAMES = ['rt', 'voice'] as const;
 export type SocketName = (typeof SOCKET_NAMES)[number];
 
 const all = new Map<string, SocketInfo>();

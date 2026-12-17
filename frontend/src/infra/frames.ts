@@ -1,11 +1,8 @@
 import type { BoardPostEvent, BoardPostRemoved, BoardThreadState, FeedPost } from '../contracts/model.ts';
-import { jittered, restartDelay } from './rt/wire.ts';
 
 export type Presence = 'offline' | 'online' | 'dnd';
 export type PresenceChoice = 'online' | 'dnd' | 'invisible';
 export type NotificationKind = 'follow' | 'dm' | 'chat' | 'mention' | 'shield';
-
-export type ClientFrame = { type: 'hello'; nick?: string } | { type: 'watch'; name: string } | { type: 'unwatch'; name: string };
 
 export function groupTopic(name: string): string {
   return `group:${name}`;
@@ -146,49 +143,6 @@ export function socketUrl(path: string, href: string): string {
   const u = new URL(path, href);
   u.protocol = u.protocol === 'https:' ? 'wss:' : 'ws:';
   return u.href;
-}
-
-export function parseServerFrame(data: unknown): ServerFrame | null {
-  if (typeof data !== 'string') return null;
-  let raw: unknown;
-  try {
-    raw = JSON.parse(data);
-  } catch {
-    return null;
-  }
-  if (!raw || typeof raw !== 'object' || typeof (raw as { type?: unknown }).type !== 'string') return null;
-  return raw as ServerFrame;
-}
-
-export type ToWorker =
-  | { kind: 'attach'; nick: string | null; inspector: boolean }
-  | { kind: 'hello'; nick: string | null }
-  | { kind: 'watch'; name: string }
-  | { kind: 'unwatch'; name: string }
-  | { kind: 'ping' }
-  | { kind: 'bye' }
-  | { kind: 'inspector'; on: boolean }
-  | { kind: 'record'; entry: FrameEntry }
-  | { kind: 'snapshot' }
-  | { kind: 'clear' };
-
-export type FromWorker =
-  | { kind: 'link'; phase: LinkPhase }
-  | { kind: 'frame'; frame: ServerFrame }
-  | { kind: 'entries'; entries: FrameEntry[] }
-  | { kind: 'entry'; entry: FrameEntry }
-  | { kind: 'cleared' };
-
-export const TAB_PING_MS = 15_000;
-export const TAB_DEAD_MS = 60_000;
-export const LINK_RETRY_MS = 3000;
-export const LINK_BACKOFF_MAX_MS = 60_000;
-
-export function linkRetryDelay(code: number, wasOpen: boolean, failures: number, random: () => number): number {
-  if (code === 1001) return restartDelay(random);
-  if (wasOpen) return jittered(LINK_RETRY_MS, random);
-  const base = Math.min(LINK_BACKOFF_MAX_MS, LINK_RETRY_MS * 2 ** Math.max(0, failures - 1));
-  return Math.round(base * (0.75 + random() * 0.5));
 }
 
 export interface FrameEntry {

@@ -212,7 +212,7 @@ function applyRename(room: GroupRoom, from: string, to: string): void {
   });
   const chat = findServerChat(room.name);
   chat?.moveChannelLines(from, to);
-  if (!channels.some((c) => c.name === from && isVoice(c))) chat?.followChannel(to);
+  if (!channels.some((c) => c.name === from && isVoice(c))) chat?.followChannel();
   const call = store.get(voiceCallAtom);
   if (call.server === room.name && call.channel === from) store.set(voiceCallAtom, { ...call, channel: to });
   store.set(channelRenamedAtom, { from, to });
@@ -258,7 +258,7 @@ function reconcileChannels(server: string, was: Channel[], now: Channel[]): void
   const chat = findServerChat(server);
   for (const c of went) chat?.dropChannel(c.name);
   if (went.length > 0) chat?.reconnect();
-  else for (const c of came) if (!isVoice(c)) chat?.followChannel(c.name);
+  else if (came.some((c) => !isVoice(c))) chat?.followChannel();
   if (came.length > 0) void loadLines();
 }
 
@@ -372,7 +372,7 @@ function apply(change: GroupChange): void {
       const mine = about(change.channel.made_by ?? '');
       const can_edit = mine || room.perms.channels;
       store.set(roomAtom, { ...room, channels: [...channels, { ...change.channel, can_delete: !change.channel.home && can_edit, can_edit }] });
-      if (!isVoice(change.channel)) findServerChat(room.name)?.followChannel(change.channel.name);
+      if (!isVoice(change.channel)) findServerChat(room.name)?.followChannel();
       return;
     }
     case 'unchannel':

@@ -1,6 +1,6 @@
 # status
 
-built. one word next to a name that says whether they are around: `offline`, `online`, `do not disturb`. carried by one websocket per browser, open on every page, which is also the first push channel the site has. plus a way to watch that socket from inside the page. this file is the design and what is in the repo. phases 1 to 5 below are in the repo: `api/src/presence.rs`, `socket.rs`, `events.rs`, the pages' `events.ts`, `events.worker.ts`, `frames.ts`, `presence-atoms.ts`, `inspector-atoms.ts`, `Inspector.tsx`, `test/presence.js`.
+built. one word next to a name that says whether they are around: `offline`, `online`, `do not disturb`. carried by one websocket per browser, open on every page, which is also the first push channel the site has. plus a way to watch that socket from inside the page. this file is the design and what is in the repo. phases 1 to 5 below are in the repo: `api/src/presence.rs`, `socket.rs`, `events.rs`, the pages' `events.ts`, `frames.ts`, `presence-atoms.ts`, `inspector-atoms.ts`, `Inspector.tsx`, `test/presence.js`.
 
 two words, on purpose: **presence** is the word next to a name, `offline` `online` `dnd`; read, never chosen. **status** is the one you pick, `online` `dnd` `invisible`; a column and a json field. every id and atom about this says `presence`, so `status` stays free for the column. a **frame** is one websocket message, in or out; a **message** is a chat line.
 
@@ -193,22 +193,7 @@ a column of `users` in `api/migrations/0001-baseline.sql`, which the api applies
 
 ### the worker
 
-```mermaid
-flowchart LR
-  subgraph browser["one browser"]
-    direction TB
-    t1["tab 1 · events.ts · a MessagePort"]
-    t2["tab 2 · events.ts · a MessagePort"]
-    wk["events.worker.ts · SharedWorker · the one socket · the ring"]
-    t1 <--> wk
-    t2 <--> wk
-  end
-  wk <-->|"wss /events"| g["gateway"]
-```
-
-- **one socket per browser** in a `SharedWorker`, tabs attached by `MessagePort`. the worker owns the socket, the hello, the reconnect (a socket that was open and dropped is back in 3s, the chat's; one that never opened backs off from 3s doubling to 60s with ±25% jitter, so pages ahead of their gateway are one request a minute per browser, not one every 3s), the last known state (phase, `me`, the presences of every watched name) and the ring; a tab attaching gets the state first, then the tail. frames go through unchanged: a tab posts `{ to: 'ws', frame }`, the worker sends; the worker posts `{ from: 'ws', frame }` to every port, plus `{ link: 'connecting' | 'open' | 'closed' }` on change. one protocol on the wire, a thin envelope on the port.
-- **built with vite's `?sharedworker` import** (`import EventsWorker from '@/infra/events.worker?sharedworker'`), `{ name: 'events' }`. under the default `worker.format: 'iife'` the build emits a *classic* worker, the widest support there is (no module-worker requirement), as one hashed file under `/assets/`: covered by the Caddyfile's immutable rule, published by `publish-pages.sh` in the right order, a miss after a deploy is the existing `no-store` 404. an old tab keeps its old worker (already loaded, cached), a new tab starts a new one: two sockets per browser for a moment, harmless. one `/// <reference lib="webworker" />` type-checks under the existing tsconfig; no second config. dev caveat: the dev worker url is unhashed, so a running worker keeps old code until every `localhost:42069` tab is closed (or `chrome://inspect/#workers`).
-- **the fallback.** chrome on android, samsung internet and android webview have no `SharedWorker` (safari dropped it in 6.1 and brought it back in 16). where `typeof SharedWorker === 'undefined'`, or the worker errors or does not answer within 2s, `events.ts` opens a plain socket for its own tab, the chat's way (the same backoff), and the ring lives in the tab. same frames, same atoms, one `Link` interface with two implementations; `eventsTransportAtom` says which one a tab got. the server does not care whether a browser is one socket or three.
+- **carried by `/rt`** (docs/rt.md), one socket per browser in the rt worker. a watched name is the topic `presence:<name>`; `group:<name>` and `board:` topics pass through; every frame without a `topic` goes to `events.ts`, which hands it to the atoms. the `/events` socket below is no longer opened by the pages.
 - **who is the browser.** the cookie goes with the handshake. a tab whose identity changes (`identityChanged`, `profile-atoms.ts`, gains a fourth line: `reconnectEvents()`, unconditional, since a log in or out changes who the socket is) asks the worker to re-hello. tabs share the cookie, so they agree.
 - **tabs that die.** a `MessagePort` has, historically, no close event when its tab goes (one is newly specified and shipping; treat it as a bonus). a tab says bye on `pagehide` and pings its port every 15s; the worker drops a port silent for 60s and un-watches what only that tab watched. a tab's watches are ref-counted per port; the last `unwatch` goes to the server.
 - **lifetime.** the worker dies with the last tab, the socket with it, and the server's close `EVAL` makes the name offline at once. ios suspends a background tab outright: its worker and socket go, it is `offline` after the 90s score lapse, back on the first frame when woken. accepted.
@@ -216,8 +201,7 @@ flowchart LR
 
 ### atoms and modules
 
-- `src/infra/events.ts`: the link. `startEvents()`, `reconnectEvents()`, `stopEvents()`, `watchPresence(name)`, `unwatchPresence(name)`, the dispatch of server frames, `eventsPhaseAtom` (`off | connecting | open | closed`). `wsUrl('/events')` for the url (`ws-url.ts`).
-- `src/infra/events.worker.ts`: the worker. the socket, the ports, the snapshot, the ring.
+- `src/infra/events.ts`: `startEvents()`, `reconnectEvents()`, `watchPresence(name)`, `unwatchPresence(name)`, the dispatch of server frames, `eventsPhaseAtom` (`off | connecting | open | closed`), all over `/rt`.
 - `src/infra/atoms/presence-atoms.ts`: `Presence = 'offline' | 'online' | 'dnd'` (`frames.ts`), `PresenceChoice = 'online' | 'dnd' | 'invisible'`; `myPresenceAtom`, `presenceChoiceAtom`, `setPresenceChoice()` (the `PUT`; the answer arrives as `me`), a private `Map<name, Presence>` atom with a memoised `presenceOfAtom(name)` (not an atom per name: the count is not fixed). the user panel's square reads `myPresenceAtom`.
 - `settings-atoms.ts`: `settings.inspector`, the `atomWithStorage` + validating read (`=== true`) + setter shape, no `store.sub` (no side effect).
 
@@ -293,12 +277,10 @@ an entry is `{ at, source, dir, type, text, bytes }`, with `text` the clipped js
 7. locally: `TTL seen:r8` in (0, 90]; `DEL seen:r8` → `offline` at once, `online` again within 35s (the 30s refresh). off-box these two are `SKIP`, the `errors.js` way.
 8. cleanup: `label[for="presence-online"]` for `r8`.
 
-`test/presence.js` still drives the removed watch page and go live (`/watch/`, `/api/streams/*`) and a guest nick; it needs those steps taken out.
-
 ## code
 
 - `api/src/socket.rs`: the plumbing lifted out of `chat.rs`, unchanged in behaviour. `api/src/events.rs`: `/events`, the registry, the two `EVAL`s, the tail, the recompute, the recheck, `/online`. `api/src/presence.rs`: `presence(name)`, the `PUT`, the `XADD` helpers. `chat.rs` loses ~150 lines.
-- `frontend/src/infra/events.ts`, `events.worker.ts`, `atoms/presence-atoms.ts`, `atoms/inspector-atoms.ts`; `UserPanel.tsx` (the square, the opener), `user-modal/ProfileTab.tsx` (the cards), `user-modal/AdvancedTab.tsx` (the setting), `shared-components/Inspector.tsx`, `api.ts` (`setPresence`), `main.tsx` (`startEvents()`), `router.tsx` (the Shell mounts the inspector), `vite.config.mts` (the proxy line). the tap in `chat-atoms.ts`.
+- `frontend/src/infra/events.ts`, `atoms/presence-atoms.ts`, `atoms/inspector-atoms.ts`; `UserPanel.tsx` (the square, the opener), `user-modal/ProfileTab.tsx` (the cards), `user-modal/AdvancedTab.tsx` (the setting), `shared-components/Inspector.tsx`, `api.ts` (`setPresence`), `main.tsx` (`startEvents()`), `router.tsx` (the Shell mounts the inspector), `vite.config.mts` (the proxy line). the tap in `chat-atoms.ts`.
 - `frontend/Caddyfile`: three lines. `test/presence.js`.
 
 ## phases
