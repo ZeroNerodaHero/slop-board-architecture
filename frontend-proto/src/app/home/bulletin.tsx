@@ -62,7 +62,7 @@ export function Bulletin() {
   const rest = rows?.slice(1, 5) ?? []
   return (
     <section aria-labelledby="home-bulletin-title" className="flex min-h-0 min-w-0 shrink-0 flex-col">
-      <h2 className="flex h-16 items-center">
+      <h2 className="sticky top-[var(--banner-h,0px)] z-30 flex h-16 w-fit items-center max-md:static">
         <span id="home-bulletin-title" className={cn(SECTION_TITLE, OFFLINE_LINE, 'text-sm')}>
           bulletin
         </span>
