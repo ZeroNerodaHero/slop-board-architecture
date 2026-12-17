@@ -41,8 +41,8 @@ export function BoardsList() {
 export function LivePill() {
   const paused = usePaused()
   return (
-    <span id="live-title" className={cn(SECTION_TITLE, 'bubble:before:hidden text-sm', paused ? OFFLINE_LINE : LIVE_LINE)}>
-      <span aria-hidden className={cn('h-2 w-2 shrink-0 rounded-control', paused ? 'bg-textTertiary' : 'bg-increase')} />
+    <span id="live-title" className={cn(SECTION_TITLE, 'bubble:before:hidden text-sm', paused ? 'border-decrease bubble:before:bg-decrease' : LIVE_LINE)}>
+      <span aria-hidden className={cn('h-2 w-2 shrink-0 rounded-control', paused ? 'bg-decrease' : 'bg-increase')} />
       new posts
     </span>
   )
