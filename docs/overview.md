@@ -31,7 +31,7 @@ flowchart LR
 ```
 
 - **frontend** — caddy. the pages, and the way through to the api, chat, events and voice
-- **api** — boards, accounts, groups, dms, follows, notifications, profiles. also the html of shared links, so they get previews
+- **api** — boards, accounts, groups, dms, follows, notifications, profiles
 - **chat** — group channels. see `chat.md`
 - **events** — the data socket, one per browser on every page: presence and the pushes. see `status.md`
 - **voice** — rust. group voice channels and dm calls, with cameras and screens. off while `VOICE_SECRET` is empty. see `voice.md`

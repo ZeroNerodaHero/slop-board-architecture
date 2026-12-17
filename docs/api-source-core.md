@@ -691,7 +691,7 @@ is a new one past `max`; a name already in is always fine.
 ## `api/src/release.rs`
 
 The release this box runs. The github action (`.github/workflows/images.yml`) numbers every
-run that pushed the four images: `v1`, `v2`, ..., one more than the highest tag so far, put
+run that pushed the images: `v1`, `v2`, ..., one more than the highest tag so far, put
 on the commit as a git tag and on the images as `stream-<x>:v<n>` beside `:<commit>`.
 `./scripts/deploy.sh` works out which release its tree is (the highest `v<n>` reachable
 from HEAD; `v<n>+<commit>` when the images are newer than that tag) and, once `/api/health`

@@ -16,12 +16,12 @@
       <h2>releases</h2>
       <div class="pic stack">
         <div class="box">you push to <code>main</code></div>
-        <div class="flow" data-say="github builds four images"><i></i></div>
-        <div class="box store">ghcr.io<small>stream-pages, -api, -video, -dummy</small></div>
+        <div class="flow" data-say="github builds the images"><i></i></div>
+        <div class="box store">ghcr.io<small>stream-pages, -api, -voice</small></div>
         <div class="flow" data-say="./scripts/deploy.sh pulls"><i></i></div>
         <div class="box hot">the box</div>
       </div>
-      <p>every run is a release. numbered one past the last. <code>v12</code>. tagged on the commit once all four images are up. <code>/api/health</code> says which one runs. <code>--images v12</code> pins one.</p>
+      <p>every run is a release. numbered one past the last. <code>v12</code>. tagged on the commit once the images are up. <code>/api/health</code> says which one runs. <code>--images v12</code> pins one.</p>
       <p>a commit that only touched docs has no images of its own. it runs the ones before it. nothing restarts for it.</p>
     </section>
 
