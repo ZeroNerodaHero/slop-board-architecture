@@ -16,7 +16,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::auth::{Account, Me};
-use crate::groups::{self, BOT_GROUP};
+use crate::groups;
 use crate::shield::{self, enc, low_order_x25519, MAX_ENV_BYTES};
 use crate::{ApiError, AppState};
 
@@ -636,9 +636,6 @@ pub(crate) struct FlipBody {
 }
 
 pub(crate) async fn flip_core(db: &PgPool, group: &str, me: Uuid, body: &FlipBody, max: i64) -> Result<Uuid, Fail> {
-    if group == BOT_GROUP {
-        return Err(err(StatusCode::FORBIDDEN, "bot can't be private"));
-    }
     let sid = Uuid::parse_str(body.shield_id.trim()).ok().filter(|u| u.get_version_num() == 4).ok_or_else(|| err(StatusCode::BAD_REQUEST, "bad shield_id"))?;
     let (kid, ed) = my_key(db, me).await?;
     let by = Author { id: me, kid: &kid, ed: &ed };
@@ -831,7 +828,7 @@ pub(crate) async fn redeem_core(db: &PgPool, code: &str, me: &Account, ip: &str)
     }
     let group: Option<String> = sqlx::query_scalar("SELECT group_name FROM group_invites WHERE code = $1").bind(code).fetch_optional(db).await?;
     let group = group.ok_or_else(|| err(StatusCode::NOT_FOUND, NO_INVITE))?;
-    if group == BOT_GROUP || shielded(db, &group).await?.is_none() {
+    if shielded(db, &group).await?.is_none() {
         return Err(err(StatusCode::NOT_FOUND, NO_INVITE));
     }
     if groups::member(db, me.id, &group).await? {
@@ -1457,7 +1454,7 @@ async fn sealed_json(db: &PgPool, viewer: Option<Uuid>, rows: Vec<SealedRow>) ->
     let mut badges: HashMap<Uuid, Value> = HashMap::new();
     for id in rows.iter().filter_map(|r| r.2) {
         if let std::collections::hash_map::Entry::Vacant(slot) = badges.entry(id) {
-            slot.insert(json!(groups::badges_of(db, Some(id), false).await?));
+            slot.insert(json!(groups::badges_of(db, id).await?));
         }
     }
     Ok(rows
@@ -1588,7 +1585,7 @@ async fn post_sealed(s: AppState, group: String, channel: String, me: Option<Acc
     let id = insert_sealed(&s.db, &at, me.id, &body.sealed, &mid, &blobs).await?;
     let line = sealed_lines_by_id(&s.db, Some(me.id), &at.server, &[id]).await?.into_iter().next().ok_or_else(|| err(StatusCode::NOT_FOUND, "no such line"))?;
     let admins: Vec<Uuid> = s.admins.iter().map(|a| a.id).collect();
-    let told = crate::notify::mentioned_sealed(&s.db, &s.redis, &at.server, &at.channel, me.id, &mentions, &admins).await;
+    let told = crate::notify::mentioned_sealed(&s.db, &s.redis, (&at.server, &at.channel), me.id, &mentions, &admins).await;
     crate::notify::channel_line_sealed(&s.db, &s.redis, &at.server, &at.channel, me.id, &admins, &told).await;
     tell_channel(&s, &at.server, &at.channel, "sealed", json!({ "channel": at.channel, "line": line })).await;
     log::info!("{}: sealed line in {}/{} ({} blobs)", me.name, at.server, at.channel, blobs.len());

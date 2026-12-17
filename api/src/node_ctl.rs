@@ -500,7 +500,7 @@ mod tests {
             assert!(shell_ok(&inst(svc, Some(role))), "{svc}");
         }
         assert!(shell_ok(&json!({ "Config": { "Labels": { "com.docker.compose.service": "api-2", "slop.role": "api" } } })), "labels from an inspect");
-        for (svc, role) in [("api-2", None), ("api-2", Some("chat")), ("api-9", Some("api")), ("api-1", Some("api")), ("api-+2", Some("api")), ("api-02", Some("api")), ("agent-2", Some("agent")), ("relay-2", Some("relay")), ("node-ctl", Some("api")), ("ctl-docker-2", Some("ctl-docker"))] {
+        for (svc, role) in [("api-2", None), ("api-2", Some("chat")), ("api-9", Some("api")), ("api-1", Some("api")), ("api-+2", Some("api")), ("api-02", Some("api")), ("agent-2", Some("agent")), ("node-ctl", Some("api")), ("ctl-docker-2", Some("ctl-docker"))] {
             assert!(!shell_ok(&inst(svc, role)), "{svc} {role:?}");
         }
         let mut holder = inst("api-2", Some("api"));
@@ -510,9 +510,9 @@ mod tests {
 
     #[test]
     fn the_wanted_registration_is_sent_as_written_and_nothing_else() {
-        let (s, body) = wanted_body(r#"{"services":["api","relay","agent"],"replicas":{"api":3},"extra":"x"}"#).unwrap();
-        assert_eq!(s, ["agent", "api", "relay"].map(String::from).into());
-        assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), json!({ "services": ["agent", "api", "relay"], "replicas": { "api": 3 } }));
+        let (s, body) = wanted_body(r#"{"services":["api","events","agent"],"replicas":{"api":3},"extra":"x"}"#).unwrap();
+        assert_eq!(s, ["agent", "api", "events"].map(String::from).into());
+        assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), json!({ "services": ["agent", "api", "events"], "replicas": { "api": 3 } }));
         let (_, plain) = wanted_body(r#"{"services":[]}"#).unwrap();
         assert_eq!(serde_json::from_slice::<Value>(&plain).unwrap(), json!({ "services": [] }), "an old file has no replicas, and none are made up");
         assert!(wanted_body(r#"{"services":["API"]}"#).is_none());
@@ -523,7 +523,7 @@ mod tests {
 
     #[test]
     fn it_registers_again_when_fleet_forgot_or_a_minute_passed() {
-        let want: BTreeSet<String> = ["api", "relay"].map(String::from).into();
+        let want: BTreeSet<String> = ["api", "events"].map(String::from).into();
         let minute = crate::fleet::REREGISTER_EVERY;
         let soon = Some(Duration::from_secs(10));
         assert!(due(&want, &Heard::Knows(BTreeSet::new()), soon), "fleet restarted and lost it: right away");

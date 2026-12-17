@@ -32,7 +32,6 @@ const STRIP_GAP: f32 = 16.0;
 const STRIP_NAME: f32 = 44.0;
 const BODY: f32 = 14.0;
 const LINE: f32 = 1.5;
-const WEEK: [&str; 7] = ["mo", "tu", "we", "th", "fr", "sa", "su"];
 
 pub(crate) struct PageArt {
     pub(crate) cols: i64,
@@ -40,8 +39,6 @@ pub(crate) struct PageArt {
     pub(crate) files: HashMap<i64, Vec<u8>>,
     pub(crate) icon: Option<Vec<u8>>,
     pub(crate) name: String,
-    pub(crate) followers: i64,
-    pub(crate) joined: String,
     pub(crate) socials: Vec<String>,
 }
 
@@ -97,7 +94,6 @@ pub(crate) fn wanted(cols: i64, blocks: &[Block]) -> Vec<i64> {
     out.dedup();
     out
 }
-
 
 fn hex(raw: &str) -> Option<([u8; 3], f32)> {
     let h = raw.trim().strip_prefix('#')?;
@@ -167,14 +163,12 @@ fn image_at(uri: &str, r: Rect) -> String {
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Weight {
     Body,
-    Semi,
     Bold,
 }
 
 fn face_of(w: Weight) -> &'static ttf_parser::Face<'static> {
     match w {
         Weight::Body => medium(),
-        Weight::Semi => semibold(),
         Weight::Bold => font(),
     }
 }
@@ -182,7 +176,6 @@ fn face_of(w: Weight) -> &'static ttf_parser::Face<'static> {
 fn weight_of(w: Weight) -> u16 {
     match w {
         Weight::Body => 500,
-        Weight::Semi => 600,
         Weight::Bold => 700,
     }
 }
@@ -524,21 +517,6 @@ fn draw(b: &Block, r: Rect, id: &str, art: &PageArt) -> String {
                 x += w + 8.0;
             }
         }
-        "schedule" => {
-            let ty = a.y;
-            let cell = (a.w - 6.0 * 4.0) / 7.0;
-            for (i, day) in WEEK.iter().enumerate() {
-                let x = a.x + i as f32 * (cell + 4.0);
-                svg.push_str(&format!("<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"27\" fill=\"{BG3}\" stroke=\"{STROKE}\" stroke-width=\"1\"/>", x + 0.5, ty + 0.5, (cell - 1.0).max(0.0)));
-                svg.push_str(&format!("<text x=\"{}\" y=\"{}\" text-anchor=\"middle\" font-family=\"Geist\" font-weight=\"600\" font-size=\"11\" fill=\"{TEXT3}\">{day}</text>", x + cell / 2.0, baseline(semibold(), ty + 14.0, 11.0)));
-            }
-            let body = Rect { y: ty + 36.0, h: (a.y + a.h - ty - 36.0).max(0.0), ..a };
-            let runs = match described(b).into_iter().next() {
-                Some((_, text)) => vec![(text, BODY, Weight::Body, ink(b, lit, TEXT2))],
-                None => body_runs(b, &b.md, lit, TEXT2),
-            };
-            svg.push_str(&fitted(body, &b.align, &runs));
-        }
         "sound" => {
             let cy = a.y + 20.0_f32.min(a.h / 2.0).max(0.0);
             svg.push_str(&format!("<rect x=\"{}\" y=\"{}\" width=\"40\" height=\"40\" fill=\"{PRIMARY}\"/>", a.x, cy - 20.0));
@@ -546,7 +524,6 @@ fn draw(b: &Block, r: Rect, id: &str, art: &PageArt) -> String {
             let t = ellipsize(font(), b.title.trim(), BODY, (a.w - 52.0).max(0.0));
             svg.push_str(&format!("<text x=\"{}\" y=\"{}\" font-family=\"Geist\" font-weight=\"700\" font-size=\"{BODY}\" {}>{}</text>", a.x + 52.0, baseline(font(), cy, BODY), ink(b, lit, TEXT1), attr(&t)));
         }
-        "stats" => svg.push_str(&stats(b, a, art, lit)),
         "divider" => {
             let y = r.y + 12.0;
             let line = hex(&b.edge).map_or_else(|| STROKE.to_owned(), |(c, _)| css(c));
@@ -562,54 +539,6 @@ fn draw(b: &Block, r: Rect, id: &str, art: &PageArt) -> String {
             }
         }
         _ => {}
-    }
-    svg
-}
-
-pub(crate) fn described(b: &Block) -> Vec<(&'static str, String)> {
-    WEEK.iter()
-        .zip(&b.days)
-        .filter_map(|(day, text)| {
-            let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-            (!text.is_empty()).then_some((*day, text))
-        })
-        .collect()
-}
-
-fn fitted(r: Rect, align: &str, runs: &[(String, f32, Weight, String)]) -> String {
-    let step = runs.iter().map(|(_, size, _, _)| size * LINE).fold(0.0, f32::max);
-    if runs.is_empty() || r.h < step {
-        return String::new();
-    }
-    laid(Rect { h: r.h - step, ..r }, align, runs).0
-}
-
-fn compact(n: i64) -> String {
-    match n {
-        n if n < 1000 => n.to_string(),
-        n if n < 10_000 => format!("{}K", (n / 100) as f64 / 10.0),
-        n if n < 1_000_000 => format!("{}K", n / 1000),
-        n => format!("{}M", (n / 100_000) as f64 / 10.0),
-    }
-}
-
-fn stats(b: &Block, a: Rect, art: &PageArt, lit: bool) -> String {
-    let mut figures = vec![(compact(art.followers), "followers")];
-    if !art.joined.is_empty() {
-        figures.push((art.joined.clone(), "joined"));
-    }
-    let n = figures.len() as f32;
-    let f = (a.h / (n * (1.334 + 5.0 / 12.0 * 1.6 + 1.0 / 3.0))).min(a.w / 4.5).clamp(12.0, 56.0);
-    let item = f * 1.334 + f * 5.0 / 12.0 * 1.6;
-    let total = n * item + (n - 1.0) * f / 3.0;
-    let mut y = a.y + ((a.h - total) / 2.0).max(0.0);
-    let p = pen(a, &b.align);
-    let mut svg = String::new();
-    for (value, word) in figures {
-        svg.push_str(&text_line(&p, baseline(font(), y + f * 1.334 / 2.0, f), &value, f, Weight::Bold, &ink(b, lit, TEXT1)));
-        let small = f * 5.0 / 12.0;
-        svg.push_str(&text_line(&p, baseline(semibold(), y + f * 1.334 + small * 0.8, small), &word.to_uppercase(), small, Weight::Semi, &ink(b, lit, TEXT3)));
-        y += item + f / 3.0;
     }
     svg
 }

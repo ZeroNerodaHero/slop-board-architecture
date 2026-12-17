@@ -118,8 +118,8 @@ pub(crate) enum Place {
 }
 
 impl Place {
-    pub(crate) fn group(room: &str, server: &str) -> Place {
-        Place::Group { room: room.to_owned(), group: server.to_owned() }
+    pub(crate) fn group(room: &str, group: &str) -> Place {
+        Place::Group { room: room.to_owned(), group: group.to_owned() }
     }
 
     pub(crate) fn dm(x: Uuid, y: Uuid) -> Place {
@@ -386,12 +386,13 @@ mod tests {
             let sid = id.to_string();
             assert_eq!(check(&pool, kind, &sid, Some(alice)).await.unwrap(), Ok(()));
             assert_eq!(check(&pool, kind, &sid, Some(bob)).await.unwrap(), Err(Refusal::NotYours), "bob may not post alice's {kind:?}");
-            assert_eq!(check(&pool, kind, &sid, None).await.unwrap(), Err(Refusal::NotYours), "nor may a nick");
+            assert_eq!(check(&pool, kind, &sid, None).await.unwrap(), Err(Refusal::NotYours), "nor may a logged-out user");
             let other = Uuid::from_u128(rand::random()).to_string();
             assert_eq!(check(&pool, kind, &other, Some(alice)).await.unwrap(), Err(Refusal::Missing));
             assert_eq!(check(&pool, kind, "not-an-id", Some(alice)).await.unwrap(), Err(Refusal::Missing));
 
             mark_posted(&pool, kind, &[&sid], &Place::dm(bob, alice)).await.unwrap();
+            mark_posted(&pool, kind, &[&sid], &Place::group("somewhere/general", "somewhere")).await.unwrap();
             let sql = format!("SELECT posted_kind, posted_dm_a, posted_dm_b FROM {} WHERE id = $1", kind.table());
             let (posted, a, b): (Option<String>, Option<Uuid>, Option<Uuid>) = sqlx::query_as(&sql).bind(id).fetch_one(&pool).await.unwrap();
             assert_eq!(posted.as_deref(), Some("dm"));
@@ -450,8 +451,7 @@ mod tests {
             assert_eq!(access(&pool, kind, id, None).await.unwrap(), Some(Access::LogIn));
 
             let id = upload(&pool, kind, bob).await;
-            let on_board = format!("UPDATE {} SET posted_kind = 'stream', posted_room = $2, posted_at = now() WHERE id = $1", kind.table());
-            sqlx::query(&on_board).bind(id).bind(format!("board:{group}")).execute(&pool).await.unwrap();
+            sqlx::query(&format!("UPDATE {} SET posted_kind = 'stream', posted_at = now() WHERE id = $1", kind.table())).bind(id).execute(&pool).await.unwrap();
             assert_eq!(access(&pool, kind, id, None).await.unwrap(), Some(Access::Public));
             assert_eq!(access(&pool, kind, id, Some(carol)).await.unwrap(), Some(Access::Public));
 

@@ -22,7 +22,7 @@ use uuid::Uuid;
 
 use crate::auth::{client_ip, whoami};
 use crate::chat_images::Sizes;
-use crate::groups::{badges_of, Badge, BOT_GROUP};
+use crate::groups::{badges_of, Badge};
 use crate::events::Frame;
 use crate::history;
 use crate::rt::RtOut;
@@ -67,8 +67,8 @@ impl ChatState {
         self.admins.contains(&id)
     }
 
-    pub(crate) fn room_count(&self, room: &str) -> usize {
-        self.rooms.count(room)
+    pub(crate) fn channel_count(&self, channel: &str) -> usize {
+        self.rooms.count(channel)
     }
 }
 
@@ -90,7 +90,7 @@ struct RoomsInner {
 
 impl Default for Rooms {
     fn default() -> Self {
-        Rooms::new(crate::room_count::instance())
+        Rooms::new(crate::channel_count::instance())
     }
 }
 
@@ -132,12 +132,12 @@ pub(crate) struct Joined {
 }
 
 impl Room {
-    fn viewers(&self) -> usize {
+    fn local(&self) -> usize {
         self.subs.values().filter(|sub| !sub.peek).count()
     }
 
     fn count(&self) -> usize {
-        self.others + self.viewers()
+        self.others + self.local()
     }
 
     fn from_ip(&self, ip: &str) -> usize {
@@ -164,8 +164,8 @@ impl Rooms {
     }
 
     #[cfg(test)]
-    pub(crate) fn viewers(&self, name: &str) -> usize {
-        locked(&self.0.rooms).get(name).map_or(0, Room::viewers)
+    pub(crate) fn local(&self, name: &str) -> usize {
+        locked(&self.0.rooms).get(name).map_or(0, Room::local)
     }
 
     pub(crate) fn count(&self, name: &str) -> usize {
@@ -235,7 +235,7 @@ impl Rooms {
     }
 
     fn heard(&self, name: &str, said: &str) {
-        let others = crate::room_count::others(said, &self.0.me);
+        let others = crate::channel_count::others(said, &self.0.me);
         let mut rooms = locked(&self.0.rooms);
         let Some(room) = rooms.get_mut(name) else { return };
         room.heard = true;
@@ -257,21 +257,21 @@ impl Rooms {
             names.extend(locked(&self.0.rooms).keys().filter(|name| !names.contains(name)).cloned().collect::<Vec<_>>());
         }
         for name in names {
-            let (viewers, force) = locked(&self.0.rooms).get(&name).map_or((0, false), |room| (room.viewers(), !room.heard));
-            if let Err(e) = crate::room_count::publish(redis, &name, &react_key(&name), &self.0.me, viewers, force, (KEEP_REACTS, ROOM_TTL_SECS)).await {
-                log::warn!("{name}: cannot share the viewer count: {e}");
+            let (count, force) = locked(&self.0.rooms).get(&name).map_or((0, false), |room| (room.local(), !room.heard));
+            if let Err(e) = crate::channel_count::publish(redis, &name, &react_key(&name), &self.0.me, count, force, (KEEP_REACTS, ROOM_TTL_SECS)).await {
+                log::warn!("{name}: cannot share the channel count: {e}");
                 locked(&self.0.dirty).insert(name);
             }
         }
     }
 
     pub(crate) async fn keep_counts(self, redis: Redis) {
-        let mut every = tokio::time::interval(crate::room_count::REFRESH);
+        let mut every = tokio::time::interval(crate::channel_count::REFRESH);
         every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             let all = tokio::select! {
                 _ = self.0.nudge.notified() => {
-                    tokio::time::sleep(crate::room_count::SETTLE).await;
+                    tokio::time::sleep(crate::channel_count::SETTLE).await;
                     false
                 }
                 _ = every.tick() => true,
@@ -292,9 +292,9 @@ pub(crate) enum Event {
 
 impl Event {
     pub(crate) fn line(line: Line, topic: &str) -> Self {
-        let legacy = frame_of(&Out::Message(&line));
+        let chat = frame_of(&Out::Message(&line));
         let rt = frame_of(&RtOut::Message { topic, line: &line });
-        Event::Line(Arc::new(line), legacy, rt)
+        Event::Line(Arc::new(line), chat, rt)
     }
 
     pub(crate) fn count(count: usize) -> Self {
@@ -302,9 +302,9 @@ impl Event {
     }
 
     pub(crate) fn react(react: React, topic: &str) -> Self {
-        let legacy = frame_of(&Out::React(&react));
+        let chat = frame_of(&Out::React(&react));
         let rt = frame_of(&RtOut::React { topic, react: &react });
-        Event::React(Arc::new(react), legacy, rt)
+        Event::React(Arc::new(react), chat, rt)
     }
 
     pub(crate) fn delete(id: &str, topic: &str) -> Self {
@@ -312,9 +312,9 @@ impl Event {
     }
 
     pub(crate) fn embed(update: EmbedUpdate, topic: &str) -> Self {
-        let legacy = frame_of(&Out::Embed(&update));
+        let chat = frame_of(&Out::Embed(&update));
         let rt = frame_of(&RtOut::Embed { topic, update: &update });
-        Event::Embed(Arc::new(update), legacy, rt)
+        Event::Embed(Arc::new(update), chat, rt)
     }
 }
 
@@ -774,18 +774,12 @@ pub(crate) struct Who {
     pub(crate) user_id: Uuid,
 }
 
-impl Who {
-    fn is_bot(&self) -> bool {
-        self.groups.iter().any(|g| g.name == BOT_GROUP)
-    }
-}
-
 pub(crate) enum Unknown {
     Busy,
     Reader,
 }
 
-pub(crate) const READING_ONLY: &str = "reading only. log in to talk";
+pub(crate) const LOG_IN: &str = "log in to talk";
 
 async fn identify(s: &ChatState, room: &str, headers: &HeaderMap) -> Result<Who, Unknown> {
     identify_as(s, room, whoami(&s.db, headers).await).await
@@ -793,21 +787,20 @@ async fn identify(s: &ChatState, room: &str, headers: &HeaderMap) -> Result<Who,
 
 pub(crate) async fn identify_as(s: &ChatState, room: &str, me: Result<Option<crate::auth::Account>, sqlx::Error>) -> Result<Who, Unknown> {
     let me = match me {
-        Ok(me) => me,
+        Ok(Some(me)) => me,
+        Ok(None) => return Err(Unknown::Reader),
         Err(e) => {
             log::warn!("{room}: cannot read the login: {e}");
             return Err(Unknown::Busy);
         }
     };
-    let Some(me) = me else { return Err(Unknown::Reader) };
-    let groups = match badges_of(&s.db, Some(me.id), false).await {
-        Ok(groups) => groups,
+    match badges_of(&s.db, me.id).await {
+        Ok(groups) => Ok(Who { from: me.name, groups, user_id: me.id }),
         Err(e) => {
             log::warn!("{room}: cannot read the groups of {}: {e}", me.name);
-            return Err(Unknown::Busy);
+            Err(Unknown::Busy)
         }
-    };
-    Ok(Who { from: me.name, groups, user_id: me.id })
+    }
 }
 
 async fn face_now(db: &PgPool, room: &str, w: &Who) -> Face {
@@ -926,10 +919,7 @@ pub(crate) async fn with_faces<'a>(db: &PgPool, lines: impl IntoIterator<Item = 
     };
     for line in lines {
         let Some(id) = face_key(line) else { continue };
-        let row = rows
-            .iter()
-            .find(|(row, _, _, _, _)| *row == id)
-            .filter(|(_, name, _, held, _)| *name == line.from || held.iter().any(|h| *h == line.from));
+        let row = rows.iter().find(|(row, _, _, _, _)| *row == id).filter(|(_, name, _, held, _)| *name == line.from || held.iter().any(|h| *h == line.from));
         line.avatar = row.and_then(|(_, _, v, _, _)| *v);
         line.oauth_verified = row.is_some_and(|(_, _, _, _, linked)| *linked);
     }
@@ -988,13 +978,12 @@ async fn handle(s: ChatState, name: String, server: String, ip: String, headers:
         }
     }
     let shown = |who: &Option<Who>| match who {
-        Some(w) => format!("{}{}", w.from, if w.is_bot() { " (bot)" } else { "" }),
+        Some(w) => w.from.clone(),
         None if reader => "a reader".to_owned(),
         None => "somebody (database down, reading only)".to_owned(),
     };
     log::info!("{name}: {} joined", shown(&who));
 
-    let mut speaker = Speaker::of(who.as_ref(), &ip);
     let mut beat = Heartbeat::standard();
     let mut shutdown = s.shutdown.clone();
     let mut vpn = crate::vpn::Once::default();
@@ -1038,7 +1027,7 @@ async fn handle(s: ChatState, name: String, server: String, ip: String, headers:
                 };
                 let (text, image, images, video, audio, reply) = match serde_json::from_str::<In>(&text) {
                     Ok(In::Say { .. }) if reader => {
-                        let _ = send(&mut socket, &Out::Error { error: READING_ONLY }).await;
+                        let _ = send(&mut socket, &Out::Error { error: LOG_IN }).await;
                         continue;
                     }
                     Ok(In::Say { text, image, images, video, audio, reply, .. }) => (text, image, images, video, audio, reply),
@@ -1047,7 +1036,7 @@ async fn handle(s: ChatState, name: String, server: String, ip: String, headers:
                         continue;
                     }
                     Ok(In::React { id, emoji, on, .. }) => {
-                        let reacted = on_react(&s, &name, &name, &server, &mut who, &mut speaker, (&headers, &ip), (&id, &emoji, on)).await;
+                        let reacted = on_react(&s, &name, &name, &server, &mut who, &headers, (&id, &emoji, on)).await;
                         if let Err((error, wait)) = reacted {
                             let _ = send(&mut socket, &Out::ReactRefused { error, react: &id, wait }).await;
                         }
@@ -1063,15 +1052,10 @@ async fn handle(s: ChatState, name: String, server: String, ip: String, headers:
                         continue;
                     }
                 };
-                if let Err(wait) = s.limiter.take(&speaker, &name).await {
-                    let _ = send(&mut socket, &slow(wait)).await;
-                    continue;
-                }
                 if who.is_none() {
                     match identify(&s, &name, &headers).await {
                         Ok(w) => {
                             who = Some(w);
-                            speaker = Speaker::of(who.as_ref(), &ip);
                             log::info!("{name}: the reader is {}", shown(&who));
                         }
                         Err(Unknown::Busy) => {
@@ -1079,13 +1063,17 @@ async fn handle(s: ChatState, name: String, server: String, ip: String, headers:
                             continue;
                         }
                         Err(Unknown::Reader) => {
-                            let _ = send(&mut socket, &Out::Error { error: READING_ONLY }).await;
+                            let _ = send(&mut socket, &Out::Error { error: LOG_IN }).await;
                             continue;
                         }
                     }
                 }
                 let Some(w) = who.as_ref() else { continue };
-                if vpn.check(&s, Some(w.user_id), &ip, VPN_GROUP_ROUTE, Some(server.as_str())).await.blocked() {
+                if let Err(wait) = s.limiter.take(w.user_id, &name).await {
+                    let _ = send(&mut socket, &slow(wait)).await;
+                    continue;
+                }
+                if vpn.check(&s, Some(w.user_id), &ip, VPN_GROUP_ROUTE, Some(&server)).await.blocked() {
                     let _ = send(&mut socket, &VPN_FRAME).await;
                     continue;
                 }
@@ -1142,21 +1130,6 @@ impl Bucket {
     }
 }
 
-#[derive(Hash, PartialEq, Eq, Clone, Debug)]
-pub(crate) enum Speaker {
-    Account(Uuid),
-    Ip(String),
-}
-
-impl Speaker {
-    pub(crate) fn of(who: Option<&Who>, ip: &str) -> Speaker {
-        match who {
-            Some(w) => Speaker::Account(w.user_id),
-            None => Speaker::Ip(ip.to_owned()),
-        }
-    }
-}
-
 pub(crate) struct Limiter {
     inner: std::sync::Mutex<Buckets>,
     tier: Tier,
@@ -1165,7 +1138,7 @@ pub(crate) struct Limiter {
 }
 
 struct Buckets {
-    by_speaker: HashMap<(Speaker, String), Bucket>,
+    by_speaker: HashMap<(Uuid, String), Bucket>,
     swept: Instant,
 }
 
@@ -1182,11 +1155,10 @@ impl Limiter {
         Limiter { shared: Some(redis), ..self }
     }
 
-    pub(crate) async fn take(&self, speaker: &Speaker, room: &str) -> Result<(), Duration> {
+    pub(crate) async fn take(&self, speaker: Uuid, room: &str) -> Result<(), Duration> {
         let Some(redis) = &self.shared else { return self.take_at(speaker, room, Instant::now()) };
-        let tier = self.tier;
         let key = bucket_key(self.kind, speaker, room);
-        let shared = match take_shared(redis, &key, tier).await {
+        let shared = match take_shared(redis, &key, self.tier).await {
             Ok(wait_ms) => Some(wait_ms),
             Err(e) => {
                 log::warn!("chat {} bucket: redis: {e}. this instance's own bucket decides", self.kind);
@@ -1196,7 +1168,7 @@ impl Limiter {
         decide(shared, || self.take_at(speaker, room, Instant::now()))
     }
 
-    fn take_at(&self, speaker: &Speaker, room: &str, now: Instant) -> Result<(), Duration> {
+    fn take_at(&self, speaker: Uuid, room: &str, now: Instant) -> Result<(), Duration> {
         let tier = self.tier;
         let mut inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let Buckets { by_speaker, swept } = &mut *inner;
@@ -1204,7 +1176,7 @@ impl Limiter {
             *swept = now;
             by_speaker.retain(|_, bucket| !bucket.is_full(tier, now));
         }
-        by_speaker.entry((speaker.clone(), room.to_owned())).or_insert_with(|| Bucket::new(tier, now)).take(tier, now)
+        by_speaker.entry((speaker, room.to_owned())).or_insert_with(|| Bucket::new(tier, now)).take(tier, now)
     }
 }
 
@@ -1230,12 +1202,8 @@ return wait
 
 const SHARED_LIMIT: Duration = Duration::from_secs(1);
 
-fn bucket_key(kind: &str, speaker: &Speaker, room: &str) -> String {
-    let who = match speaker {
-        Speaker::Account(id) => format!("a:{id}"),
-        Speaker::Ip(ip) => format!("i:{ip}"),
-    };
-    format!("chatbucket:{kind}:{room}|{who}")
+fn bucket_key(kind: &str, speaker: Uuid, room: &str) -> String {
+    format!("chatbucket:{kind}:{room}|{speaker}")
 }
 
 async fn take_shared(redis: &Redis, key: &str, tier: Tier) -> Result<u64, String> {
@@ -1500,15 +1468,16 @@ pub(crate) struct Said {
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn accept(s: &ChatState, room: &str, server: &str, w: &Who, text: &str, images: &[String], (video, audio): (Option<&str>, Option<&str>), reply: Option<&str>) -> Result<Said, Refused> {
-    let user = w.user_id;
+    let id = w.user_id;
     let channel = room.strip_prefix(server).and_then(|rest| rest.strip_prefix('/')).unwrap_or("");
-    let (shielded, cooldowns, automod) = say_standing(&s.db, server, channel, user, s.is_admin(Some(w))).await?;
+    let (shielded, cooldowns, automod) = say_standing(&s.db, server, channel, id, s.is_admin(Some(w))).await?;
     if shielded {
         return Err(crate::shield_groups::SHIELDED.into());
     }
-    pictures_exist(&s.db, room, images, Some(user)).await?;
-    let video = video_of(&s.db, room, video, Some(user)).await?;
-    let audio = match audio_of(&s.db, audio, Some(user)).await {
+    let uploader = Some(id);
+    pictures_exist(&s.db, room, images, uploader).await?;
+    let video = video_of(&s.db, room, video, uploader).await?;
+    let audio = match audio_of(&s.db, audio, uploader).await {
         Ok(audio) => audio,
         Err(AudioRefusal::Words(words)) => return Err(words.into()),
         Err(AudioRefusal::Db(e)) => {
@@ -1517,10 +1486,10 @@ pub(crate) async fn accept(s: &ChatState, room: &str, server: &str, w: &Who, tex
         }
     };
     pictures_allowed(&s.db, room, server, images, video.as_ref()).await?;
-    let mut settled = crate::emotes::settle(&s.db, Some(user), text, Some(server)).await;
+    let mut settled = crate::emotes::settle(&s.db, Some(id), text, Some(server)).await;
     let mut censored = false;
     if let Some(version) = automod {
-        if let Some(masked) = screen(s, server, user, version, &settled).await? {
+        if let Some(masked) = screen(s, server, id, version, &settled).await? {
             settled = masked;
             censored = true;
         }
@@ -1541,7 +1510,7 @@ pub(crate) async fn accept(s: &ChatState, room: &str, server: &str, w: &Who, tex
         }
     }
     let groups = if w.groups.is_empty() { String::new() } else { serde_json::to_string(&w.groups).unwrap_or_default() };
-    let uid = user.to_string();
+    let uid = id.to_string();
     let mut fields = vec![("from", w.from.as_str()), ("text", text), ("v", "1"), ("uid", uid.as_str())];
     if !groups.is_empty() {
         fields.push(("g", groups.as_str()));
@@ -1596,18 +1565,19 @@ pub(crate) async fn accept(s: &ChatState, room: &str, server: &str, w: &Who, tex
     if id.is_some() {
         crate::trending::bump(&s.redis, server, crate::trending::Event::Line);
     }
+    let named = mentions.clone();
     if s.persist {
         if let Some(id) = &id {
-            remember(s, room, id, w, text, images, (vid.as_deref(), aud.as_deref()), reply, mentions.clone());
+            remember(s, room, id, w, text, images, (vid.as_deref(), aud.as_deref()), reply, mentions);
         }
     }
-    if let Some(id) = &id {
+    if let Some(line) = &id {
         if let Some(url) = crate::unfurl::wanted(text) {
-            let job = crate::unfurl::Job::Room { room: room.to_owned(), server: server.to_owned(), id: id.clone(), user, url, at: crate::unfurl::now_ms() };
+            let job = crate::unfurl::Job::Room { room: room.to_owned(), server: server.to_owned(), id: line.clone(), user: w.user_id, url, at: crate::unfurl::now_ms() };
             crate::unfurl::enqueue(&mut r, &job).await;
         }
     }
-    notify_line(s, server, room, user, text, mentions);
+    notify_line(s, server, room, w.user_id, text, named);
     Ok(Said { id, censored: censored.then_some(settled) })
 }
 
@@ -1656,8 +1626,7 @@ async fn on_react(
     room: &str,
     server: &str,
     who: &mut Option<Who>,
-    speaker: &mut Speaker,
-    (headers, ip): (&HeaderMap, &str),
+    headers: &HeaderMap,
     (id, emoji, on): (&str, &str, bool),
 ) -> Result<(), (&'static str, Option<u64>)> {
     if !is_stream_id(id) {
@@ -1666,16 +1635,17 @@ async fn on_react(
     let Some(emoji) = reactions::shaped(emoji) else {
         return Err((reactions::NOT_A_REACTION, None));
     };
-    if let Err(wait) = s.reacts.take(speaker, at).await {
-        return Err((SLOW_DOWN, Some((wait.as_secs_f64() * 1000.0).ceil() as u64)));
-    }
     if who.is_none() {
-        if let Ok(w) = identify(s, at, headers).await {
-            *speaker = Speaker::of(Some(&w), ip);
-            *who = Some(w);
+        match identify(s, at, headers).await {
+            Ok(w) => *who = Some(w),
+            Err(Unknown::Reader) => return Err((reactions::LOG_IN, None)),
+            Err(Unknown::Busy) => return Err(("chat is busy, try again", None)),
         }
     }
     let Some(w) = who.as_ref() else { return Err(("chat is busy, try again", None)) };
+    if let Err(wait) = s.reacts.take(w.user_id, at).await {
+        return Err((SLOW_DOWN, Some((wait.as_secs_f64() * 1000.0).ceil() as u64)));
+    }
     react(s, room, server, w, id, &emoji, on).await.map_err(|why| (why, None))
 }
 
@@ -1745,22 +1715,22 @@ pub(crate) async fn react(s: &ChatState, room: &str, server: &str, w: &Who, id: 
 const NOTIFY_LIMIT: Duration = Duration::from_secs(5);
 
 fn notify_line(s: &ChatState, server: &str, room: &str, actor: Uuid, text: &str, mentions: Vec<String>) {
-    let Some(channel) = room.strip_prefix(server).and_then(|rest| rest.strip_prefix('/')).map(str::to_owned) else {
-        return;
-    };
-    let server = server.to_owned();
+    let Some(channel) = room.strip_prefix(server).and_then(|rest| rest.strip_prefix('/')) else { return };
     let db = s.db.clone();
     let redis = s.redis.clone();
     let admins = s.admins.clone();
+    let server = server.to_owned();
+    let channel = channel.to_owned();
+    let room = room.to_owned();
     let text = text.to_owned();
     tokio::spawn(async move {
         let told = if mentions.is_empty() {
             Vec::new()
         } else {
-            match tokio::time::timeout(NOTIFY_LIMIT, crate::notify::mentioned(&db, &redis, &server, &channel, actor, &text, &mentions, &admins)).await {
+            match tokio::time::timeout(NOTIFY_LIMIT, crate::notify::mentioned(&db, &redis, (&server, &channel), actor, &text, &mentions, &admins)).await {
                 Ok(told) => told,
                 Err(_) => {
-                    log::warn!("{server}/{channel}: the mention rows for a line timed out");
+                    log::warn!("{room}: the mention rows for a line timed out");
                     Vec::new()
                 }
             }
@@ -1834,13 +1804,13 @@ async fn handle_server(s: ChatState, server: String, ip: String, headers: Header
     let mut who = match identify(&s, &name, &headers).await {
         Ok(who) => Some(who),
         Err(Unknown::Reader) => {
-            let _ = send(&mut socket, &Out::Error { error: READING_ONLY }).await;
+            let _ = send(&mut socket, &Out::Error { error: LOG_IN }).await;
             return;
         }
         Err(Unknown::Busy) => None,
     };
     let shown = |who: &Option<Who>| match who {
-        Some(w) => format!("{}{}", w.from, if w.is_bot() { " (bot)" } else { "" }),
+        Some(w) => w.from.clone(),
         None => "somebody (database down, reading only)".to_owned(),
     };
 
@@ -1864,7 +1834,6 @@ async fn handle_server(s: ChatState, server: String, ip: String, headers: Header
     log::info!("{name}: {} joined, {} channels", shown(&who), joined.len());
 
     let mut last_seen: HashMap<Arc<str>, (u64, u64)> = HashMap::new();
-    let mut speaker = Speaker::of(who.as_ref(), &ip);
     let mut beat = Heartbeat::standard();
     let mut shutdown = s.shutdown.clone();
     let mut vpn = crate::vpn::Once::default();
@@ -1937,11 +1906,25 @@ async fn handle_server(s: ChatState, server: String, ip: String, headers: Header
                     Ok(In::Join { channel }) => {
                         let channel = channel.trim().to_lowercase();
                         if joined.iter().any(|c| c.as_ref() == channel) { continue; }
-                        if let Err(wait) = s.limiter.take(&speaker, &name).await {
+                        if who.is_none() {
+                            match identify(&s, &name, &headers).await {
+                                Ok(w) => who = Some(w),
+                                Err(Unknown::Reader) => {
+                                    let _ = send(&mut socket, &Out::Error { error: LOG_IN }).await;
+                                    continue;
+                                }
+                                Err(Unknown::Busy) => {
+                                    let _ = send(&mut socket, &Out::Error { error: "chat is busy, try again" }).await;
+                                    continue;
+                                }
+                            }
+                        }
+                        let Some(user) = who.as_ref().map(|w| w.user_id) else { continue };
+                        if let Err(wait) = s.limiter.take(user, &name).await {
                             let _ = send(&mut socket, &slow(wait)).await;
                             continue;
                         }
-                        let user = who.as_ref().map(|w| w.user_id);
+                        let user = Some(user);
                         let seen = crate::groups::channel_names(&server, &channel).is_ok()
                             && crate::groups::may_see_text(&s.db, &server, &channel, user, s.is_admin(who.as_ref())).await.unwrap_or(false);
                         if seen && !follow(&s, &server, &channel, &ip, &tx, &mut joined, &mut leases).await {
@@ -1954,7 +1937,7 @@ async fn handle_server(s: ChatState, server: String, ip: String, headers: Header
                             continue;
                         };
                         let room = format!("{server}/{channel}");
-                        let reacted = on_react(&s, &name, &room, &server, &mut who, &mut speaker, (&headers, &ip), (&id, &emoji, on)).await;
+                        let reacted = on_react(&s, &name, &room, &server, &mut who, &headers, (&id, &emoji, on)).await;
                         if let Err((error, wait)) = reacted {
                             let _ = send(&mut socket, &Out::ReactRefused { error, react: &id, wait }).await;
                         }
@@ -1972,19 +1955,14 @@ async fn handle_server(s: ChatState, server: String, ip: String, headers: Header
                                 continue;
                             }
                         };
-                        if let Err(wait) = s.limiter.take(&speaker, &name).await {
-                            let _ = send(&mut socket, &slow(wait)).await;
-                            continue;
-                        }
                         if who.is_none() {
                             match identify(&s, &name, &headers).await {
                                 Ok(w) => {
                                     who = Some(w);
-                                    speaker = Speaker::of(who.as_ref(), &ip);
                                     log::info!("{name}: the reader is {}", shown(&who));
                                 }
                                 Err(Unknown::Reader) => {
-                                    let _ = send(&mut socket, &Out::Error { error: READING_ONLY }).await;
+                                    let _ = send(&mut socket, &Out::Error { error: LOG_IN }).await;
                                     break;
                                 }
                                 Err(Unknown::Busy) => {
@@ -1994,6 +1972,10 @@ async fn handle_server(s: ChatState, server: String, ip: String, headers: Header
                             }
                         }
                         let Some(w) = who.as_ref() else { continue };
+                        if let Err(wait) = s.limiter.take(w.user_id, &name).await {
+                            let _ = send(&mut socket, &slow(wait)).await;
+                            continue;
+                        }
                         if vpn.check(&s, Some(w.user_id), &ip, VPN_GROUP_ROUTE, Some(&server)).await.blocked() {
                             let _ = send(&mut socket, &VPN_FRAME).await;
                             continue;
@@ -2116,7 +2098,7 @@ async fn reader(client: redis::Client, rooms: Rooms, name: String, start: Option
                     } else if let Some(id) = entry.get::<String>("emb") {
                         let embed = crate::unfurl::parse_stored(entry.get::<String>("e").as_deref());
                         let _ = tx.send(Event::embed(EmbedUpdate { id, embed }, &topic));
-                    } else if let Some(said) = entry.get::<String>(crate::room_count::FIELD) {
+                    } else if let Some(said) = entry.get::<String>(crate::channel_count::FIELD) {
                         rooms.heard(&name, &said);
                     } else if let Some(react) = react_from(&entry) {
                         let _ = tx.send(Event::react(react, &topic));
@@ -2457,7 +2439,7 @@ mod tests {
         assert_eq!(counts(&mut watching), vec![1]);
         rooms.heard("cats", "me=1,other-1=4,other-2=2");
         assert_eq!(rooms.count("cats"), 7);
-        assert_eq!(rooms.viewers("cats"), 1, "viewers stays this instance's own");
+        assert_eq!(rooms.local("cats"), 1, "local stays this instance's own");
         assert_eq!(counts(&mut watching), vec![7]);
         rooms.heard("cats", "me=9,other-1=4,other-2=2");
         assert!(counts(&mut watching).is_empty(), "this instance's own entry in the list changes nothing");
@@ -2481,13 +2463,13 @@ mod tests {
     #[test]
     fn a_bucket_is_one_per_kind_speaker_and_room() {
         let id = Uuid::nil();
+        let other = Uuid::from_u128(1);
         let keys = [
-            bucket_key("say", &Speaker::Account(id), "cats"),
-            bucket_key("react", &Speaker::Account(id), "cats"),
-            bucket_key("say", &Speaker::Account(id), "dogs"),
-            bucket_key("say", &Speaker::Ip("1.2.3.4".into()), "cats"),
-            bucket_key("say", &Speaker::Ip("5.6.7.8".into()), "cats"),
-            bucket_key("say", &Speaker::Ip("1.2.3.4".into()), "srv/general"),
+            bucket_key("say", id, "cats"),
+            bucket_key("react", id, "cats"),
+            bucket_key("say", id, "dogs"),
+            bucket_key("say", other, "cats"),
+            bucket_key("say", id, "srv/general"),
         ];
         let distinct: HashSet<&String> = keys.iter().collect();
         assert_eq!(distinct.len(), keys.len(), "{keys:?}");
@@ -2505,21 +2487,21 @@ mod tests {
         let room = format!("bucket-{}-{}", std::process::id(), rand::random::<u32>());
         let one = Limiter::new().sharing(redis.clone());
         let two = Limiter::new().sharing(redis.clone());
-        let al = Speaker::Ip("192.0.2.7".into());
-        assert_eq!(one.take(&al, &room).await, Ok(()));
-        assert_eq!(two.take(&al, &room).await, Ok(()), "the second of the tier's 3, on the other instance");
-        assert_eq!(one.take(&al, &room).await, Ok(()));
-        let wait = one.take(&al, &room).await.unwrap_err();
+        let al = Uuid::from_u128(rand::random());
+        assert_eq!(one.take(al, &room).await, Ok(()));
+        assert_eq!(two.take(al, &room).await, Ok(()), "the second of the login tier's 3, on the other instance");
+        assert_eq!(one.take(al, &room).await, Ok(()));
+        let wait = one.take(al, &room).await.unwrap_err();
         assert!(wait > Duration::from_secs(3) && wait <= Duration::from_millis(3334), "{wait:?}");
-        assert!(two.take(&al, &room).await.is_err(), "the other instance has no fresh bucket of its own");
-        assert_eq!(one.take(&Speaker::Ip("192.0.2.8".into()), &room).await, Ok(()));
-        assert_eq!(one.take(&al, &format!("{room}-x")).await, Ok(()));
+        assert!(two.take(al, &room).await.is_err(), "the other instance has no fresh bucket of its own");
+        assert_eq!(one.take(Uuid::from_u128(rand::random()), &room).await, Ok(()));
+        assert_eq!(one.take(al, &format!("{room}-x")).await, Ok(()));
         let reacts = Limiter::for_reactions().sharing(redis.clone());
         for _ in 0..10 {
-            assert_eq!(reacts.take(&al, &room).await, Ok(()));
+            assert_eq!(reacts.take(al, &room).await, Ok(()));
         }
-        assert!(reacts.take(&al, &room).await.is_err());
-        let ttl: i64 = redis::cmd("PTTL").arg(bucket_key("say", &al, &room)).query_async(&mut redis.clone()).await.unwrap();
+        assert!(reacts.take(al, &room).await.is_err());
+        let ttl: i64 = redis::cmd("PTTL").arg(bucket_key("say", al, &room)).query_async(&mut redis.clone()).await.unwrap();
         assert!(ttl > 0 && ttl <= 11_000, "a bucket is gone once it would be full again: {ttl}");
     }
 
@@ -2565,14 +2547,14 @@ mod tests {
 
         let mut r = redis.clone();
         let (now, _): (i64, i64) = redis::cmd("TIME").query_async(&mut r).await.unwrap();
-        let _: () = redis::cmd("HSET").arg(crate::room_count::key(&room)).arg("h:ghost").arg(format!("4:{now}")).query_async(&mut r).await.unwrap();
+        let _: () = redis::cmd("HSET").arg(crate::channel_count::key(&room)).arg("h:ghost").arg(format!("4:{now}")).query_async(&mut r).await.unwrap();
         b.publish(&redis, true).await;
         settles(&[&a, &b], &room, 6).await;
-        let stale = now - crate::room_count::FRESH_SECS - 5;
-        let _: () = redis::cmd("HSET").arg(crate::room_count::key(&room)).arg("h:ghost").arg(format!("4:{stale}")).query_async(&mut r).await.unwrap();
+        let stale = now - crate::channel_count::FRESH_SECS - 5;
+        let _: () = redis::cmd("HSET").arg(crate::channel_count::key(&room)).arg("h:ghost").arg(format!("4:{stale}")).query_async(&mut r).await.unwrap();
         a.publish(&redis, true).await;
         settles(&[&a, &b], &room, 2).await;
-        let ghost: Option<String> = redis::cmd("HGET").arg(crate::room_count::key(&room)).arg("h:ghost").query_async(&mut r).await.unwrap();
+        let ghost: Option<String> = redis::cmd("HGET").arg(crate::channel_count::key(&room)).arg("h:ghost").query_async(&mut r).await.unwrap();
         assert_eq!(ghost, None, "a stale instance is dropped from the hash");
 
         let peek = b.enter_as(&room, "4.4.4.4", true, |_| {});
@@ -2591,7 +2573,7 @@ mod tests {
         drop(a2);
         a.publish(&redis, false).await;
         b.publish(&redis, false).await;
-        let left: bool = redis::cmd("EXISTS").arg(crate::room_count::key(&room)).query_async(&mut r).await.unwrap();
+        let left: bool = redis::cmd("EXISTS").arg(crate::channel_count::key(&room)).query_async(&mut r).await.unwrap();
         assert!(!left, "an empty room leaves no count behind");
     }
 
@@ -2602,15 +2584,15 @@ mod tests {
         let a = rooms.enter("cats", "1.1.1.1", |_| opened += 1).unwrap();
         let b = rooms.enter("cats", "2.2.2.2", |_| opened += 1).unwrap();
         assert_eq!(opened, 1, "one reader per room");
-        assert_eq!(rooms.viewers("cats"), 2);
+        assert_eq!(rooms.local("cats"), 2);
         let Joined { rx: mut watching, lease: kept } = a;
         assert_eq!(counts(&mut watching), vec![1, 2]);
         drop(b);
-        assert_eq!(rooms.viewers("cats"), 1);
+        assert_eq!(rooms.local("cats"), 1);
         assert_eq!(counts(&mut watching), vec![1]);
         drop(kept);
         assert!(rooms.is_empty());
-        assert_eq!(rooms.viewers("cats"), 0);
+        assert_eq!(rooms.local("cats"), 0);
     }
 
     #[test]
@@ -2625,7 +2607,7 @@ mod tests {
         assert!(rooms.is_empty());
         let other = rooms.enter("cats", "1.1.1.1", |_| {}).unwrap();
         drop(lease);
-        assert_eq!(rooms.viewers("cats"), 1, "a second release of one id takes nothing from somebody else");
+        assert_eq!(rooms.local("cats"), 1, "a second release of one id takes nothing from somebody else");
         drop(other);
         assert!(rooms.is_empty());
     }
@@ -2651,7 +2633,7 @@ mod tests {
             std::future::pending::<()>().await;
         });
         (&mut told).await.unwrap();
-        assert_eq!(rooms.viewers("cats"), 1);
+        assert_eq!(rooms.local("cats"), 1);
         killed.abort();
         assert!(killed.await.unwrap_err().is_cancelled());
         assert!(rooms.is_empty(), "an aborted task gives the room back");
@@ -2666,7 +2648,7 @@ mod tests {
             let ip = format!("1.1.1.{}", n % 7);
             let a = rooms.enter("cats", &ip, |_| opened += 1).unwrap();
             let b = rooms.enter("dogs", &ip, |_| opened += 1).unwrap();
-            assert_eq!(rooms.viewers("cats"), 2);
+            assert_eq!(rooms.local("cats"), 2);
             if n % 2 == 0 {
                 drop(a);
                 drop(b);
@@ -2676,8 +2658,8 @@ mod tests {
             }
         }
         assert_eq!(opened, 1000, "dogs is opened and closed each time, cats never again");
-        assert_eq!(rooms.viewers("cats"), 1);
-        assert_eq!(rooms.viewers("dogs"), 0);
+        assert_eq!(rooms.local("cats"), 1);
+        assert_eq!(rooms.local("dogs"), 0);
         let Joined { rx: mut watching, lease } = stays;
         let seen = counts(&mut watching);
         assert!(seen.iter().all(|n| *n == 1 || *n == 2), "every count is the size of the set at the time");
@@ -2693,7 +2675,7 @@ mod tests {
         assert!(rooms.enter("dogs", "1.1.1.1", |_| {}).is_some_and(|j| j.lease.id > 0));
         let other = rooms.enter("cats", "2.2.2.2", |_| {}).unwrap();
         drop(held);
-        assert_eq!(rooms.viewers("cats"), 1);
+        assert_eq!(rooms.local("cats"), 1);
         assert!(rooms.enter("cats", "1.1.1.1", |_| {}).is_some());
         drop(other);
         assert!(rooms.is_empty());
@@ -2867,43 +2849,32 @@ mod tests {
     fn the_bucket_is_the_speakers_not_the_sockets() {
         let limiter = Limiter::new();
         let now = Instant::now();
-        let alice = Speaker::Ip("1.2.3.4".into());
-        for _ in 0..2 {
-            assert!(limiter.take_at(&alice, "room", now).is_ok());
-        }
-        assert!(limiter.take_at(&Speaker::of(None, "1.2.3.4"), "room", now).is_ok());
-        assert!(limiter.take_at(&alice, "room", now).is_err());
-        assert!(limiter.take_at(&alice, "other", now).is_ok());
-        assert!(limiter.take_at(&Speaker::Ip("5.6.7.8".into()), "room", now).is_ok());
-        let bob = Speaker::Account(Uuid::nil());
+        let alice = Uuid::from_u128(1);
         for _ in 0..3 {
-            assert!(limiter.take_at(&bob, "room", now).is_ok());
+            assert!(limiter.take_at(alice, "room", now).is_ok());
         }
-        assert!(limiter.take_at(&bob, "room", now).is_err());
+        assert!(limiter.take_at(alice, "room", now).is_err());
+        assert!(limiter.take_at(alice, "other", now).is_ok());
+        assert!(limiter.take_at(Uuid::nil(), "room", now).is_ok());
     }
 
     #[test]
     fn full_buckets_are_forgotten() {
         let limiter = Limiter::new();
         let now = Instant::now();
-        let alice = Speaker::Ip("1.2.3.4".into());
-        let bob = Speaker::Account(Uuid::nil());
-        limiter.take_at(&bob, "room", now).unwrap();
-        limiter.take_at(&alice, "room", now + SWEEP_EVERY - Duration::from_secs(1)).unwrap();
+        let alice = Uuid::from_u128(1);
+        let bob = Uuid::nil();
+        limiter.take_at(bob, "room", now).unwrap();
+        let late = now + SWEEP_EVERY - Duration::from_secs(5);
+        for _ in 0..3 {
+            limiter.take_at(alice, "room", late).unwrap();
+        }
         assert_eq!(limiter.inner.lock().unwrap().by_speaker.len(), 2);
-        let carol = Speaker::Ip("5.6.7.8".into());
-        limiter.take_at(&carol, "room", now + SWEEP_EVERY).unwrap();
-        let kept: Vec<Speaker> = limiter.inner.lock().unwrap().by_speaker.keys().map(|(s, _)| s.clone()).collect();
+        let carol = Uuid::from_u128(2);
+        limiter.take_at(carol, "room", now + SWEEP_EVERY).unwrap();
+        let kept: Vec<Uuid> = limiter.inner.lock().unwrap().by_speaker.keys().map(|(s, _)| *s).collect();
         assert_eq!(kept.len(), 2, "{kept:?}");
         assert!(kept.contains(&alice) && kept.contains(&carol), "{kept:?}");
-    }
-
-    #[test]
-    fn who_draws_on_which_bucket() {
-        let id = Uuid::nil();
-        let login = Who { from: "bob".into(), groups: Vec::new(), user_id: id };
-        assert_eq!(Speaker::of(Some(&login), "1.2.3.4"), Speaker::Account(id));
-        assert_eq!(Speaker::of(None, "1.2.3.4"), Speaker::Ip("1.2.3.4".into()));
     }
 
     #[test]
@@ -3000,8 +2971,8 @@ mod tests {
         let json = serde_json::to_value(&named).unwrap();
         assert_eq!(json["mentions"], serde_json::json!(["bob", "carol"]));
         assert_eq!(json["text"], "hi @bob @carol", "the text is kept as said");
-        let Event::Line(_, legacy, rt) = Event::line(named, "chat:al") else { panic!("not a line") };
-        assert!(legacy.as_str().contains(r#""mentions":["bob","carol"]"#), "{}", legacy.as_str());
+        let Event::Line(_, chat, rt) = Event::line(named, "chat:al") else { panic!("not a line") };
+        assert!(chat.as_str().contains(r#""mentions":["bob","carol"]"#), "{}", chat.as_str());
         assert!(rt.as_str().contains(r#""mentions":["bob","carol"]"#), "{}", rt.as_str());
         let plain = line_from(entry(&[("from", "al"), ("text", "hi"), ("v", "1")])).unwrap();
         assert!(plain.mentions.is_empty());
@@ -3054,12 +3025,12 @@ mod tests {
     #[test]
     fn a_reaction_has_its_own_bucket() {
         let limiter = Limiter::for_reactions();
-        let me = Speaker::Account(Uuid::nil());
+        let me = Uuid::nil();
         let now = Instant::now();
         for _ in 0..10 {
-            assert!(limiter.take_at(&me, "room", now).is_ok());
+            assert!(limiter.take_at(me, "room", now).is_ok());
         }
-        let wait = limiter.take_at(&me, "room", now).unwrap_err();
+        let wait = limiter.take_at(me, "room", now).unwrap_err();
         assert!(about(wait, 1.0), "{wait:?}");
     }
 
@@ -3230,6 +3201,14 @@ mod tests {
     fn a_socket_opens_with_ready_and_a_hello_can_name_its_last_line() {
         assert_eq!(serde_json::to_string(&Out::Ready { reader: false }).unwrap(), r#"{"type":"ready"}"#);
         assert_eq!(serde_json::to_string(&Out::Ready { reader: true }).unwrap(), r#"{"type":"ready","reader":true}"#);
+        match serde_json::from_str::<In>(r#"{"type":"hello","since":"1729000000000-3"}"#).unwrap() {
+            In::Hello(hello) => assert_eq!(hello.since.as_deref(), Some("1729000000000-3")),
+            _ => panic!("not a hello"),
+        }
+        match serde_json::from_str::<In>(r#"{"type":"hello"}"#).unwrap() {
+            In::Hello(hello) => assert!(hello.since.is_none()),
+            _ => panic!("not a hello"),
+        }
     }
 
     #[test]
@@ -3345,11 +3324,24 @@ mod tests {
 
         let rig = rig().await;
         let run = std::process::id();
-        let room = format!("hist{run}");
         let ann_name = format!("ann{run}");
         let ann = row(&rig.pool, &ann_name, Some("ann-hash")).await;
         sqlx::query("UPDATE streamers SET avatar_at = to_timestamp(1690000000) WHERE id = $1").bind(ann).execute(&rig.pool).await.unwrap();
         let uid = ann.to_string();
+        let server = format!("srv{run}");
+        sqlx::query("INSERT INTO groups (name, badge, color, created_by_id) VALUES ($1, 'S', '#ffffff', $2)").bind(&server).bind(ann).execute(&rig.pool).await.unwrap();
+        for (i, channel) in ["general", "staff", "lounge", "quiet"].iter().enumerate() {
+            sqlx::query("INSERT INTO channels (server, name, created_by_id, position, kind, home) VALUES ($1, $2, $3, $4, 'text', $5)")
+                .bind(&server)
+                .bind(channel)
+                .bind(ann)
+                .bind(i as i32)
+                .bind(i == 0)
+                .execute(&rig.pool)
+                .await
+                .unwrap();
+        }
+        let room = format!("{server}/lounge");
         let one = say_in(&rig.redis, &room, &[("from", ann_name.as_str()), ("text", "one"), ("v", "1"), ("uid", uid.as_str())]).await;
         let gone = say_in(&rig.redis, &room, &[("from", "bob"), ("text", "deleted"), ("v", "0")]).await;
         let two = say_in(&rig.redis, &room, &[("from", "bob"), ("text", "two"), ("v", "0")]).await;
@@ -3374,23 +3366,9 @@ mod tests {
         let (status, _, older) = latest_of(&rig, &format!("/chat/{room}/before?id={two}"), None).await;
         assert_eq!((status, ids_of(&older)), (200, vec![one.clone()]), "an id still pages back");
         assert_eq!(latest_of(&rig, &format!("/chat/{room}/before?id=garbage"), None).await.0, 400);
-        assert_eq!(latest_of(&rig, "/chat/No!Such/before", None).await.0, 400, "the name is checked");
-        let (status, _, empty) = latest_of(&rig, &format!("/chat/empty{run}/before"), None).await;
-        assert_eq!((status, ids_of(&empty).len()), (200, 0), "a room with nothing said is empty, not missing");
+        let (status, _, empty) = latest_of(&rig, &format!("/chat/{server}/quiet/before"), None).await;
+        assert_eq!((status, ids_of(&empty).len()), (200, 0), "a channel with nothing said is empty, not missing");
 
-        let server = format!("srv{run}");
-        sqlx::query("INSERT INTO groups (name, badge, color, created_by_id) VALUES ($1, 'S', '#ffffff', $2)").bind(&server).bind(ann).execute(&rig.pool).await.unwrap();
-        for (i, channel) in ["general", "staff"].iter().enumerate() {
-            sqlx::query("INSERT INTO channels (server, name, created_by_id, position, kind, home) VALUES ($1, $2, $3, $4, 'text', $5)")
-                .bind(&server)
-                .bind(channel)
-                .bind(ann)
-                .bind(i as i32)
-                .bind(i == 0)
-                .execute(&rig.pool)
-                .await
-                .unwrap();
-        }
         let staffers: Uuid = sqlx::query_scalar("INSERT INTO roles (group_name, name, color) VALUES ($1, 'staffers', '#ffffff') RETURNING id")
             .bind(&server)
             .fetch_one(&rig.pool)
@@ -3450,21 +3428,24 @@ mod tests {
     async fn a_socket_sends_no_history_and_fills_the_gap_after_its_since() {
         use futures_util::SinkExt;
 
+        use crate::auth::tests::row;
+
         let rig = rig().await;
         let run = std::process::id();
         let server = format!("gap{run}");
-        let owner = crate::auth::tests::row(&rig.pool, &format!("gapowner{run}"), Some("gap-hash")).await;
+        let owner = row(&rig.pool, &format!("gapowner{run}"), Some("h")).await;
         sqlx::query("INSERT INTO groups (name, badge, color, created_by_id) VALUES ($1, 'G', '#ffffff', $2)").bind(&server).bind(owner).execute(&rig.pool).await.unwrap();
-        sqlx::query("INSERT INTO channels (server, name, created_by_id, position, kind, home) VALUES ($1, 'general', $2, 0, 'text', TRUE)").bind(&server).bind(owner).execute(&rig.pool).await.unwrap();
+        sqlx::query("INSERT INTO channels (server, name, created_by_id, position, kind, home) VALUES ($1, 'general', $2, 0, 'text', true)").bind(&server).bind(owner).execute(&rig.pool).await.unwrap();
         let room = format!("{server}/general");
         let line = |text: &'static str| [("from", "bob"), ("text", text), ("v", "0")];
         let a = say_in(&rig.redis, &room, &line("a")).await;
         say_in(&rig.redis, &room, &line("b")).await;
         say_in(&rig.redis, &room, &line("c")).await;
 
-        let mut reader = socket(&rig, &room, serde_json::json!({ "type": "hello" })).await;
-        let first = heard(&mut reader, Duration::from_millis(500)).await;
-        assert_eq!(first, vec![serde_json::json!({ "type": "ready", "reader": true })], "no history on the socket, and no login reads");
+        let mut plain = socket(&rig, &room, serde_json::json!({ "type": "hello" })).await;
+        let first = heard(&mut plain, Duration::from_millis(500)).await;
+        assert_eq!(first.len(), 1, "no history on the socket: the lines are the http answer's");
+        assert_eq!(first[0]["type"], "ready");
 
         let mut caught = socket(&rig, &room, serde_json::json!({ "type": "hello", "since": a })).await;
         let frames = heard(&mut caught, Duration::from_millis(500)).await;
@@ -3472,14 +3453,17 @@ mod tests {
         assert!(frames.iter().all(|f| f["type"] != "history"));
         assert_eq!(texts(&frames), vec!["b", "c"], "what came after the snapshot's last line, once each and in order");
 
+        let mut reader = socket(&rig, &room, serde_json::json!({ "type": "hello" })).await;
+        assert_eq!(heard(&mut reader, Duration::from_millis(500)).await, vec![serde_json::json!({ "type": "ready", "reader": true })], "no login reads");
 
         say_in(&rig.redis, &room, &line("d")).await;
         assert_eq!(texts(&heard(&mut caught, Duration::from_millis(1500)).await), vec!["d"], "a live line after the fill comes once");
+        assert_eq!(texts(&heard(&mut plain, Duration::from_millis(500)).await), vec!["d"]);
         assert_eq!(texts(&heard(&mut reader, Duration::from_millis(500)).await), vec!["d"], "a reader hears the room live");
 
         reader.send(tokio_tungstenite::tungstenite::Message::text(r#"{"type":"say","text":"hi"}"#)).await.unwrap();
         let refused = heard(&mut reader, Duration::from_millis(500)).await;
-        assert_eq!(refused, vec![serde_json::json!({ "type": "error", "error": READING_ONLY })], "a reader cannot talk");
+        assert_eq!(refused, vec![serde_json::json!({ "type": "error", "error": LOG_IN })], "a reader cannot talk");
         reader.send(tokio_tungstenite::tungstenite::Message::text(format!(r#"{{"type":"react","id":"{a}","emoji":"🔥","on":true}}"#))).await.unwrap();
         let refused = heard(&mut reader, Duration::from_millis(500)).await;
         assert_eq!(refused[0]["error"], reactions::LOG_IN, "nor react");
@@ -3488,7 +3472,10 @@ mod tests {
 
         let mut odd = socket(&rig, &room, serde_json::json!({ "type": "hello", "since": "garbage" })).await;
         let frames = heard(&mut odd, Duration::from_millis(500)).await;
-        assert_eq!(frames, vec![serde_json::json!({ "type": "ready", "reader": true })], "a since that is no id fills nothing");
+        assert_eq!(frames.len(), 1, "a since that is no id fills nothing");
+        assert_eq!(frames[0]["type"], "ready");
+        sqlx::query("DELETE FROM groups WHERE name = $1").bind(&server).execute(&rig.pool).await.unwrap();
+        sqlx::query("DELETE FROM streamers WHERE id = $1").bind(owner).execute(&rig.pool).await.unwrap();
     }
 
     fn account_who(name: &str, id: Uuid) -> Who {

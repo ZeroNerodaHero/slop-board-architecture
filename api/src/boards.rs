@@ -215,12 +215,8 @@ fn turnstile_token<'a>(body: Option<&'a str>, headers: &'a HeaderMap) -> Option<
     body.or_else(|| turnstile_header(headers))
 }
 
-fn inet_of(ip: &str) -> Option<String> {
-    ip.parse::<std::net::IpAddr>().ok().map(|ip| ip.to_string())
-}
-
 pub(crate) async fn banned(s: &AppState, account: Option<Uuid>, hash: &[u8], ip: &str) -> Result<(), ApiError> {
-    let net = crate::guests::net_hash(&s.db, ip).await?.unwrap_or_default();
+    let net = crate::net_hash::net_hash(&s.db, ip).await?.unwrap_or_default();
     let row: Option<(Option<DateTime<Utc>>,)> = sqlx::query_as(
         "SELECT expires_at FROM board_bans
          WHERE lifted_at IS NULL AND (expires_at IS NULL OR expires_at > now())
@@ -243,7 +239,7 @@ pub(crate) async fn banned(s: &AppState, account: Option<Uuid>, hash: &[u8], ip:
     .bind(account)
     .bind(hash)
     .bind(if net.is_empty() { None::<String> } else { Some(net) })
-    .bind(inet_of(ip))
+    .bind(crate::net_hash::inet_of(ip))
     .fetch_optional(&s.db)
     .await?;
     if row.is_some() {
@@ -622,7 +618,7 @@ async fn page_posts(s: &AppState, thread: Uuid, after: Option<i64>, before: Opti
 }
 
 fn author_json(name: &str, avatar: Option<i64>, verified: bool, oauth_verified: bool, groups: &[crate::groups::Badge]) -> Value {
-    let badge = groups.iter().find(|group| group.name != crate::groups::BOT_GROUP).cloned();
+    let badge = groups.first().cloned();
     json!({
         "name": name,
         "avatar": avatar,
@@ -946,7 +942,7 @@ async fn open_thread(State(s): State<AppState>, headers: HeaderMap, Path(slug): 
     auth::limit(&s, &format!("rl:board:thread:who:{}", hex_of(&poster.hash)), 600, 2, "slow down").await?;
     auth::limit(&s, &format!("rl:board:thread:ip:{ip}"), 600, 4, "slow down").await?;
     banned(&s, poster.account, &poster.hash, &ip).await?;
-    let net = crate::guests::net_hash(&s.db, &ip).await?;
+    let net = crate::net_hash::net_hash(&s.db, &ip).await?;
     let mut tx = s.db.begin().await?;
     sqlx::query("SELECT id FROM boards WHERE id = $1 FOR UPDATE").bind(board.0).execute(&mut *tx).await?;
     let held = claim_images(&mut tx, &images, &slug, &poster.hash).await?;
@@ -1010,7 +1006,7 @@ async fn reply(State(s): State<AppState>, headers: HeaderMap, Path((slug, thread
     auth::limit(&s, &format!("rl:board:reply:who:{}", hex_of(&poster.hash)), 60, 6, "slow down").await?;
     auth::limit(&s, &format!("rl:board:reply:ip:{ip}"), 60, 10, "slow down").await?;
     auth::limit(&s, &format!("rl:board:reply:thread:{ip}:{}", found.id), 60, 4, "slow down").await?;
-    let net = crate::guests::net_hash(&s.db, &ip).await?;
+    let net = crate::net_hash::net_hash(&s.db, &ip).await?;
     let mut tx = s.db.begin().await?;
     sqlx::query("SELECT id FROM boards WHERE id = $1 FOR UPDATE").bind(found.board_id).execute(&mut *tx).await?;
     let open: Option<(Option<DateTime<Utc>>, Option<DateTime<Utc>>)> =
@@ -1456,7 +1452,7 @@ async fn upload_image(State(s): State<AppState>, headers: HeaderMap, Me(me): Me,
     let key = chat_images::key_of(id, pictures::WEBP);
     s3::put(&s.s3, &key, &stored.bytes, pictures::WEBP).await.map_err(|_| ApiError::new(StatusCode::BAD_GATEWAY, "could not save the picture"))?;
     let size = pictures::dimensions(&stored.bytes);
-    let net = crate::guests::net_hash(&s.db, &ip).await?;
+    let net = crate::net_hash::net_hash(&s.db, &ip).await?;
     let saved = sqlx::query(
         "INSERT INTO chat_images (id, mime, created_by, sha256, nsfw, graphic, moderated, width, height, intended_kind, claim_poster_hash, claim_net_hash, claim_expires_at)
          VALUES ($1, $2, $3, $4, false, false, $5, $6, $7, 'board', $8, $9, now() + make_interval(mins => $10))",
@@ -1507,7 +1503,7 @@ async fn upload_audio(State(s): State<AppState>, headers: HeaderMap, Me(me): Me,
     let id = fresh_id();
     let key = chat_audio::key_of(id, ready.mime);
     s3::put(&s.s3, &key, &ready.audio, ready.mime).await.map_err(|_| ApiError::new(StatusCode::BAD_GATEWAY, "could not save the voice message"))?;
-    let net = crate::guests::net_hash(&s.db, &ip).await?;
+    let net = crate::net_hash::net_hash(&s.db, &ip).await?;
     let saved = sqlx::query(
         "INSERT INTO chat_audio (id, mime, bytes, duration_ms, created_by, sha256, peaks, intended_kind, claim_poster_hash, claim_net_hash, claim_expires_at)
          VALUES ($1, $2, $3, $4, $5, $6, $7, 'board', $8, $9, now() + make_interval(mins => $10))",

@@ -43,7 +43,6 @@ pub(crate) const MODERATE: Rule = rule("moderate", 120, 600, Key::Who);
 pub(crate) const UPLOAD: Rule = rule("upload", 60, 3600, Key::Who);
 pub(crate) const VIDEO_UPLOAD: Rule = rule("video-upload", 12, 3600, Key::Who);
 pub(crate) const REPORT: Rule = rule("report", 120, 60, Key::Ip);
-pub(crate) const NEW_NAMES: Rule = rule("new-names", 20, 3600, Key::Who);
 
 pub(crate) const CHAT_SOCKET: Rule = rule("chat-socket", 60, 60, Key::Ip);
 pub(crate) const HISTORY: Rule = rule("history", 300, 60, Key::Ip);
@@ -78,12 +77,9 @@ fn is_upload(method: &Method, path: &str) -> bool {
     let put_file = method == Method::PUT
         && matches!(
             path,
-            "/api/streamers/{name}/avatar"
-                | "/api/streamers/{name}/thumbs"
-                | "/api/streamers/{name}/offline"
-                | "/api/streamers/{name}/assets"
-                | "/api/streamers/{name}/about-page"
-                | "/api/streamers/{name}/about-file"
+            "/api/users/{name}/avatar"
+                | "/api/users/{name}/about-page"
+                | "/api/users/{name}/about-file"
                 | "/api/groups/{group}/icon"
                 | "/api/groups/{group}/banner"
         );
@@ -104,16 +100,6 @@ fn is_moderation(method: &Method, path: &str) -> bool {
         r if r.ends_with("/read") || r.ends_with("/mute") => false,
         r if r.starts_with("/voice/") => false,
         _ => true,
-    }
-}
-
-fn may_make_name(method: &Method, path: &str) -> bool {
-    if method == Method::GET || method == Method::HEAD {
-        return false;
-    }
-    match path {
-        "/api/streamers/{name}/follow" | "/api/streamers/{name}/unfollow" => false,
-        p => p == "/api/streamers/{name}" || p.starts_with("/api/streamers/{name}/"),
     }
 }
 
@@ -141,22 +127,6 @@ pub(crate) async fn hit(redis: &Redis, key: &str, window_secs: i64) -> redis::Re
         .query_async(&mut redis.clone())
         .await?;
     Ok((n, ttl))
-}
-
-async fn note_name(redis: &Redis, key: &str, name: &str, max: i64, window_secs: i64) -> redis::RedisResult<Result<(), i64>> {
-    let (added, count, ttl): (i64, i64, i64) = redis::pipe()
-        .atomic()
-        .sadd(key, name)
-        .cmd("EXPIRE").arg(key).arg(window_secs).arg("NX").ignore()
-        .scard(key)
-        .cmd("TTL").arg(key)
-        .query_async(&mut redis.clone())
-        .await?;
-    if added == 1 && count > max {
-        let _: i64 = redis::cmd("SREM").arg(key).arg(name).query_async(&mut redis.clone()).await?;
-        return Ok(Err(ttl));
-    }
-    Ok(Ok(()))
 }
 
 pub(crate) fn too_many(retry_after: i64, message: &str) -> Response {
@@ -193,7 +163,7 @@ pub(crate) async fn api(State(s): State<AppState>, mut req: Request, next: Next)
     let rule = api_rule(&method, &path);
 
     let mut account = None;
-    if (matches!(rule.key, Key::Who) || may_make_name(&method, &path)) && auth::cookie_token(req.headers()).is_some() {
+    if matches!(rule.key, Key::Who) && auth::cookie_token(req.headers()).is_some() {
         match auth::whoami(&s.db, req.headers()).await {
             Ok(me) => {
                 account = me.as_ref().map(|a| a.id);
@@ -202,29 +172,12 @@ pub(crate) async fn api(State(s): State<AppState>, mut req: Request, next: Next)
             Err(e) => log::warn!("rate limit: whoami: {e}. counting by address"),
         }
     }
-    let who = match account {
+    let subject = match account {
         Some(id) => format!("acct:{id}"),
         None => format!("ip:{ip}"),
     };
-    let subject = match rule.key {
-        Key::Who => who.clone(),
-        Key::Ip => format!("ip:{ip}"),
-    };
     if let Some(over) = check(&s.redis, rule, &subject).await {
         return over;
-    }
-
-    if may_make_name(&method, &path) {
-        let name = req.uri().path().split('/').nth(3).unwrap_or("").trim().to_lowercase();
-        let key = format!("rl:route:{}:{who}", NEW_NAMES.tier);
-        match note_name(&s.redis, &key, &name, NEW_NAMES.max, NEW_NAMES.window_secs).await {
-            Ok(Ok(())) => {}
-            Ok(Err(ttl)) => {
-                let ttl = if ttl > 0 { ttl } else { NEW_NAMES.window_secs };
-                return too_many(ttl, &format!("too many new names from here. try again in {}m", (ttl + 59) / 60));
-            }
-            Err(e) => log::warn!("rate limit new names: redis: {e}. letting it through"),
-        }
     }
     next.run(req).await
 }
@@ -321,7 +274,6 @@ mod tests {
         let del = Method::DELETE;
         assert_eq!(api_rule(&get, "/api/health"), HEALTH);
         assert_eq!(api_rule(&get, "/api/og/head/{*rest}"), PAGE);
-        assert_eq!(api_rule(&get, "/api/stats"), READ);
         assert_eq!(api_rule(&post, "/api/login"), AUTH);
         assert_eq!(api_rule(&get, "/api/me"), READ);
         assert_eq!(api_rule(&get, "/api/oauth/{provider}/start"), OAUTH);
@@ -364,9 +316,9 @@ mod tests {
         assert_eq!(api_rule(&get, "/api/dm/{name}/search"), SEARCH);
         assert_eq!(api_rule(&get, "/api/names/{name}"), SEARCH);
         assert_eq!(api_rule(&get, "/api/search"), READ);
-        assert_eq!(api_rule(&put, "/api/streamers/{name}/avatar"), UPLOAD);
-        assert_eq!(api_rule(&del, "/api/streamers/{name}/avatar"), WRITE);
-        assert_eq!(api_rule(&put, "/api/streamers/{name}/about-file"), UPLOAD);
+        assert_eq!(api_rule(&put, "/api/users/{name}/avatar"), UPLOAD);
+        assert_eq!(api_rule(&del, "/api/users/{name}/avatar"), WRITE);
+        assert_eq!(api_rule(&put, "/api/users/{name}/about-file"), UPLOAD);
         assert_eq!(api_rule(&put, "/api/groups/{group}/icon"), UPLOAD);
         assert_eq!(api_rule(&post, "/api/chat-images"), UPLOAD);
         assert_eq!(api_rule(&post, "/api/board-images"), UPLOAD);
@@ -433,19 +385,9 @@ mod tests {
         assert_eq!(api_rule(&post, "/api/groups/{group}/channels/{channel}/messages/{id}/embed/hide"), MODERATE);
         assert_eq!(api_rule(&get, "/api/dm/{name}"), READ);
         assert_eq!(api_rule(&get, "/api/dms"), READ);
-        assert_eq!(api_rule(&put, "/api/streamers/{name}"), WRITE);
+        assert_eq!(api_rule(&put, "/api/users/{name}"), WRITE);
         assert_eq!(api_rule(&post, "/api/groups/{group}/voice/{channel}/join"), WRITE);
         assert_eq!(api_rule(&post, "/api/voice/redeem"), WRITE);
-    }
-
-    #[test]
-    fn names_a_write_can_make() {
-        assert!(may_make_name(&Method::PUT, "/api/streamers/{name}"));
-        assert!(may_make_name(&Method::PUT, "/api/streamers/{name}/presence"));
-        assert!(may_make_name(&Method::PUT, "/api/streamers/{name}/avatar"));
-        assert!(!may_make_name(&Method::POST, "/api/streamers/{name}/follow"));
-        assert!(!may_make_name(&Method::GET, "/api/streamers/{name}"));
-        assert!(!may_make_name(&Method::POST, "/api/dm/{name}"));
     }
 
     #[test]

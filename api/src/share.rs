@@ -62,7 +62,6 @@ const CARD_META_OPACITY: f32 = 0.75;
 const PERSON_PATH: &str = "M4 22C4 17.5817 7.58172 14 12 14C16.4183 14 20 17.5817 20 22H18C18 18.6863 15.3137 16 12 16C8.68629 16 6 18.6863 6 22H4ZM12 13C8.685 13 6 10.315 6 7C6 3.685 8.685 1 12 1C15.315 1 18 3.685 18 7C18 10.315 15.315 13 12 13ZM12 11C14.21 11 16 9.21 16 7C16 4.79 14.21 3 12 3C9.79 3 8 4.79 8 7C8 9.21 9.79 11 12 11Z";
 const ABOUT_RENDER: &str = "1";
 const PAGE_RENDER: &str = "1";
-const MONTHS: [&str; 12] = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
 const ABOUT_FILL: [u8; 3] = [0x0f, 0x11, 0x15];
 const ABOUT_PFP: f32 = 280.0;
 const ABOUT_PFP_BORDER: f32 = 6.0;
@@ -297,7 +296,7 @@ pub(crate) struct GroupCard {
 
 impl GroupCard {
     pub(crate) fn shown(&self) -> bool {
-        self.name != crate::groups::BOT_GROUP && crate::moderate::roster_public(self.public, self.adult)
+        crate::moderate::roster_public(self.public, self.adult)
     }
 
     fn title(&self) -> String {
@@ -350,16 +349,11 @@ pub(crate) fn group_head(origin: &str, card: Option<&GroupCard>) -> Head {
 }
 
 fn about_version(p: &Profile) -> String {
-    fingerprint(&["about", ABOUT_RENDER, &p.name, &format!("{:?}", p.avatar), &format!("{:?}", p.offline)])
+    fingerprint(&["about", ABOUT_RENDER, &p.name, &format!("{:?}", p.avatar)])
 }
 
 fn page_version(p: &Profile, layout: &str) -> String {
     fingerprint(&["about-page", PAGE_RENDER, &p.name, &format!("{:?}", p.avatar), layout])
-}
-
-fn joined_word(joined: Option<chrono::DateTime<chrono::Utc>>) -> String {
-    use chrono::Datelike;
-    joined.map_or_else(String::new, |d| format!("{} '{:02}", MONTHS[d.month0() as usize], d.year().rem_euclid(100)))
 }
 
 pub(crate) fn about_head(origin: &str, p: &Profile, layout: Option<&str>) -> Head {
@@ -452,7 +446,7 @@ pub(crate) fn group_slug_in(path: &str) -> Option<(String, String)> {
     let rest = path.strip_prefix("groups/")?;
     let (slug, tail) = rest.split_once('/').map_or((rest, ""), |(a, b)| (a, b));
     let slug = slug.to_lowercase();
-    (valid_name(&slug) && slug != crate::groups::BOT_GROUP).then(|| (slug, tail.to_owned()))
+    valid_name(&slug).then(|| (slug, tail.to_owned()))
 }
 
 pub(crate) fn moved_url(origin: &str, slug: &str, tail: &str, query: Option<&str>) -> String {
@@ -751,7 +745,6 @@ pub(crate) fn svg_of(art: &Art) -> String {
 }
 
 pub(crate) struct AboutArt {
-    pub(crate) background: Option<Vec<u8>>,
     pub(crate) icon: Option<Vec<u8>>,
     pub(crate) name: String,
 }
@@ -760,14 +753,6 @@ pub(crate) fn about_svg(art: &AboutArt) -> String {
     let w = WIDTH as f32;
     let h = HEIGHT as f32;
     let fill = css(ABOUT_FILL);
-    let background = art
-        .background
-        .as_deref()
-        .and_then(decode)
-        .map(|img| img.resize_to_fill(WIDTH, HEIGHT, FilterType::Triangle))
-        .and_then(|img| data_uri(&img, ImageFormat::Jpeg))
-        .map(|uri| format!("<image x=\"0\" y=\"0\" width=\"{w}\" height=\"{h}\" preserveAspectRatio=\"xMidYMid slice\" xlink:href=\"{uri}\"/>"))
-        .unwrap_or_default();
     let outer = ABOUT_PFP / 2.0;
     let inner = outer - ABOUT_PFP_BORDER;
     let side = inner * 2.0;
@@ -790,7 +775,6 @@ pub(crate) fn about_svg(art: &AboutArt) -> String {
          <clipPath id=\"pfp\"><circle cx=\"{cx}\" cy=\"{cy}\" r=\"{inner}\"/></clipPath>\
          </defs>\
          <rect width=\"{w}\" height=\"{h}\" fill=\"{fill}\"/>\
-         {background}\
          <rect y=\"{fade_top}\" width=\"{w}\" height=\"{fade_height}\" fill=\"url(#fade)\"/>\
          <circle cx=\"{cx}\" cy=\"{cy}\" r=\"{outer}\" fill=\"{fill}\"/>\
          {icon}\
@@ -957,10 +941,8 @@ async fn about_image(State(s): State<AppState>, Path(file): Path<String>) -> Res
                 files.insert(id, bytes);
             }
         }
-        let counted = page.blocks.iter().any(|b| b.kind == "stats" && about::seen(b, page.cols));
-        let followers = if counted { crate::follows::stats(&s.db, &name, None).await.map(|f| f.followers).unwrap_or(0) } else { 0 };
         let icon = if p.avatar.is_some() { profile::avatar_bytes(&s, &name).await } else { None };
-        let art = about::PageArt { cols: page.cols, joined: joined_word(page.joined), socials: page.socials, blocks: page.blocks, files, icon, name, followers };
+        let art = about::PageArt { cols: page.cols, socials: page.socials, blocks: page.blocks, files, icon, name };
         return draw(key, move || rasterize(&about::page_svg(&art))).await;
     }
     let key = format!("about:{name}:{}", about_version(&p));
@@ -968,8 +950,7 @@ async fn about_image(State(s): State<AppState>, Path(file): Path<String>) -> Res
         return png_out(&png);
     }
     let icon = if p.avatar.is_some() { profile::avatar_bytes(&s, &name).await } else { None };
-    let background = if p.offline.is_some() { profile::offline_bytes(&s, &name).await } else { None };
-    let art = AboutArt { background, icon, name };
+    let art = AboutArt { icon, name };
     draw(key, move || render_about(&art)).await
 }
 
@@ -1061,9 +1042,6 @@ mod tests {
         adult.adult = true;
         assert_eq!(group_head("https://nodentity.xyz", Some(&adult)), site_head("https://nodentity.xyz"));
         assert_eq!(group_head("https://nodentity.xyz", None), site_head("https://nodentity.xyz"));
-        let mut bot = group(true);
-        bot.name = "bot".into();
-        assert_eq!(group_head("https://nodentity.xyz", Some(&bot)), site_head("https://nodentity.xyz"));
     }
 
     #[test]
@@ -1118,9 +1096,9 @@ mod tests {
     fn a_group_path_names_its_slug_and_the_rest() {
         assert_eq!(group_slug_in("groups/t4t-7236"), Some(("t4t-7236".into(), String::new())));
         assert_eq!(group_slug_in("/groups/T4T-7236/general"), Some(("t4t-7236".into(), "general".into())));
-        assert_eq!(group_slug_in("groups/bot"), None);
+        assert_eq!(group_slug_in("groups/bot"), Some(("bot".into(), String::new())));
         assert_eq!(group_slug_in("groups/%3Cx%3E"), None);
-        assert_eq!(group_slug_in("watch/bob"), None);
+        assert_eq!(group_slug_in("about-me/bob"), None);
         assert_eq!(group_slug_in("groups"), None);
         assert_eq!(moved_url("https://nodentity.xyz", "gay-7236", "", None), "https://nodentity.xyz/groups/gay-7236");
         assert_eq!(moved_url("https://nodentity.xyz", "gay-7236", "general/", Some("manage")), "https://nodentity.xyz/groups/gay-7236/general?manage");
@@ -1135,8 +1113,6 @@ mod tests {
         assert_eq!(route_of("groups/%3Cx%3E"), Route::Site);
         assert_eq!(route_of("groups/"), Route::Site);
         assert_eq!(route_of(""), Route::Site);
-        assert_eq!(route_of("live"), Route::Site);
-        assert_eq!(route_of("watch/bob"), Route::Site);
         assert_eq!(route_of("profile/Bob"), Route::About("bob".into()));
         assert_eq!(route_of("about-me/Bob"), Route::About("bob".into()));
         assert_eq!(route_of("/about-me/bob/"), Route::About("bob".into()));
@@ -1145,26 +1121,13 @@ mod tests {
         assert_eq!(route_of("about-me"), Route::Site);
     }
 
-    fn profile(bio: &str, note: &str) -> Profile {
-        Profile {
-            name: "bob".into(),
-            bio: bio.into(),
-            avatar: Some(1),
-            verified: true,
-            oauth_verified: false,
-            offline: None,
-            offline_note: note.into(),
-            joined: None,
-            socials: Default::default(),
-            about: String::new(),
-            welcome_on: false,
-            welcome: String::new(),
-        }
+    fn profile(bio: &str) -> Profile {
+        Profile { name: "bob".into(), bio: bio.into(), avatar: Some(1), verified: true, oauth_verified: false, joined: None, socials: Default::default(), about: String::new() }
     }
 
     #[test]
     fn an_about_card_is_the_picture_alone() {
-        let h = about_head("https://x", &profile("making beats", "back at 9"), None);
+        let h = about_head("https://x", &profile("making beats"), None);
         assert_eq!(h.title, "bob · about · nodentity");
         assert_eq!(h.url, "https://x/profile/bob");
         assert!(h.image.starts_with("https://x/api/og/about/bob.png?v="));
@@ -1190,14 +1153,14 @@ mod tests {
 
     #[test]
     fn a_published_layout_gets_its_own_image_version() {
-        let p = profile("", "");
+        let p = profile("");
         let empty = about_head("https://x", &p, None);
         let laid = about_head("https://x", &p, Some("[16,[{\"kind\":\"text\"}]]"));
         let edited = about_head("https://x", &p, Some("[16,[{\"kind\":\"image\"}]]"));
         assert!(laid.image.starts_with("https://x/api/og/about/bob.png?v="));
         assert_ne!(laid.image, empty.image);
         assert_ne!(laid.image, edited.image);
-        let mut avatar = profile("", "");
+        let mut avatar = profile("");
         avatar.avatar = Some(3);
         assert_ne!(about_head("https://x", &avatar, Some("[16,[{\"kind\":\"text\"}]]")).image, laid.image);
         let html = laid.html();
@@ -1210,7 +1173,7 @@ mod tests {
     }
 
     fn page_art(blocks: Vec<crate::about_blocks::Block>, files: HashMap<i64, Vec<u8>>, icon: Option<Vec<u8>>) -> about::PageArt {
-        about::PageArt { cols: 16, blocks, files, icon, name: "bob".into(), followers: 1234, joined: "DEC '26".into(), socials: vec!["twitch".into()] }
+        about::PageArt { cols: 16, blocks, files, icon, name: "bob".into(), socials: vec!["twitch".into()] }
     }
 
     #[test]
@@ -1263,12 +1226,10 @@ mod tests {
         card.md = "### hi\na few words about you.".into();
         let mut links = block("buttons", 9, 5, 4, 2);
         links.items = vec![crate::about_blocks::Item { label: "twitch".into(), ..Default::default() }];
-        let stats = block("stats", 13, 5, 4, 3);
         let files = HashMap::from([(1, solid_png([200, 40, 40], 64))]);
-        let art = page_art(vec![pic, card, links, stats], files, Some(solid_png([40, 200, 40], 64)));
+        let art = page_art(vec![pic, card, links], files, Some(solid_png([40, 200, 40], 64)));
         let svg = about::page_svg(&art);
         assert!(svg.contains(">hi</text>") && svg.contains(">a few words about you.</text>") && svg.contains(">twitch</text>"));
-        assert!(svg.contains(">1.2K</text>") && svg.contains(">FOLLOWERS</text>") && svg.contains(">DEC &#39;26</text>") || svg.contains(">DEC '26</text>"));
         assert!(!svg.contains(DOMAIN));
         assert!(svg.contains("font-size=\"44\"") && svg.contains(">bob</text>"));
         let png = rasterize(&svg).unwrap();
@@ -1300,42 +1261,11 @@ mod tests {
         odd.title = "panel".into();
         odd.label = "go".into();
         let files = HashMap::from([(1, b"not a picture".to_vec())]);
-        let svg = about::page_svg(&page_art(vec![pic, accent, odd, block("divider", 1, 8, 16, 1), block("schedule", 1, 9, 8, 4), block("sound", 9, 9, 8, 1), block("socials", 9, 10, 8, 1)], files, Some(vec![0xff, 0xd8])));
+        let svg = about::page_svg(&page_art(vec![pic, accent, odd, block("divider", 1, 8, 16, 1), block("sound", 9, 9, 8, 1), block("socials", 9, 10, 8, 1)], files, Some(vec![0xff, 0xd8])));
         assert!(svg.contains("&lt;b&gt;hey&lt;/b&gt;") && !svg.contains("<b>hey"));
         assert!(!svg.contains("url(x)"));
         assert!(svg.contains("fill-opacity=\"0.5019608\"") || svg.contains("fill-opacity=\"0.50"));
         assert!(rasterize(&svg).is_ok());
-    }
-
-    #[test]
-    fn a_schedule_card_shows_the_first_described_day_else_its_old_text() {
-        let mut s = block("schedule", 1, 1, 8, 4);
-        s.title = "when".into();
-        s.md = "see you there".into();
-        s.days = vec![String::new(), "  just\nchatting ".into(), " ".into(), String::new(), String::new(), String::new(), "art".into()];
-        assert_eq!(about::described(&s), vec![("tu", "just chatting".to_owned()), ("su", "art".to_owned())]);
-        let svg = about::page_svg(&page_art(vec![s.clone()], HashMap::new(), None));
-        assert!(!svg.contains(">when</text>"));
-        assert!(svg.find(">su</text>").unwrap() < svg.find(">just chatting</text>").unwrap());
-        assert!(!svg.contains(">art</text>") && !svg.contains(">see you there</text>"));
-        assert!(!svg.contains("font-size=\"14\" fill=\"#f2f3f5\">tu</text>"));
-        let mut old = s.clone();
-        old.days = vec![" ".into(); 7];
-        let legacy = about::page_svg(&page_art(vec![old.clone()], HashMap::new(), None));
-        assert!(legacy.contains(">see you there</text>"));
-        old.md = String::new();
-        let empty = about::page_svg(&page_art(vec![old], HashMap::new(), None));
-        assert!(!empty.contains(">see you there</text>") && empty.contains(">su</text>"));
-        s.days[1] = "word ".repeat(200);
-        let tall = about::page_svg(&page_art(vec![s.clone()], HashMap::new(), None));
-        s.h = 2;
-        let two = about::page_svg(&page_art(vec![s.clone()], HashMap::new(), None));
-        let (many, few) = (tall.matches("fill=\"#9aa3b2\">word").count(), two.matches("fill=\"#9aa3b2\">word").count());
-        assert!(many > few && few > 0, "{many} {few}");
-        s.h = 1;
-        let short = about::page_svg(&page_art(vec![s.clone()], HashMap::new(), None));
-        assert!(short.matches("fill=\"#9aa3b2\">word").count() < few);
-        assert!(rasterize(&short).is_ok() && rasterize(&two).is_ok());
     }
 
     #[test]
@@ -1354,18 +1284,15 @@ mod tests {
 
     #[test]
     fn the_about_image_hash_follows_the_pictures() {
-        let p = profile("", "");
+        let p = profile("");
         let base = about_head("https://x", &p, None).image;
         assert_eq!(base.split("?v=").nth(1), Some(about_version(&p).as_str()));
-        let mut bio = profile("", "");
+        let mut bio = profile("");
         bio.bio = "new status".into();
         assert_eq!(about_head("https://x", &bio, None).image, base);
-        let mut avatar = profile("", "");
+        let mut avatar = profile("");
         avatar.avatar = Some(7);
         assert_ne!(about_head("https://x", &avatar, None).image, base);
-        let mut offline = profile("", "");
-        offline.offline = Some(9);
-        assert_ne!(about_head("https://x", &offline, None).image, base);
     }
 
     fn solid_png(rgb: [u8; 3], side: u32) -> Vec<u8> {
@@ -1383,29 +1310,25 @@ mod tests {
     }
 
     #[test]
-    fn the_about_image_is_the_background_the_face_and_the_name() {
-        let img = drawn(&AboutArt { background: Some(solid_png([200, 40, 40], 64)), icon: Some(solid_png([40, 200, 40], 64)), name: "bob".into() });
-        assert_eq!(img.get_pixel(20, 20).0, [200, 40, 40]);
-        let low = img.get_pixel(20, HEIGHT - 4).0;
-        assert!(low[0] < 120 && low[0] > 60, "{low:?}");
+    fn the_about_image_is_the_face_and_the_name() {
+        let img = drawn(&AboutArt { icon: Some(solid_png([40, 200, 40], 64)), name: "bob".into() });
+        assert_eq!(img.get_pixel(20, 20).0, ABOUT_FILL);
         assert_eq!(img.get_pixel(WIDTH / 2, ABOUT_PFP_Y as u32).0, [40, 200, 40]);
         let ring = (ABOUT_PFP_Y - ABOUT_PFP / 2.0 + ABOUT_PFP_BORDER / 2.0) as u32;
         assert_eq!(img.get_pixel(WIDTH / 2, ring).0, ABOUT_FILL);
-        let left_of_ring = (WIDTH / 2) as f32 - ABOUT_PFP / 2.0 - 4.0;
-        assert_eq!(img.get_pixel(left_of_ring as u32, ABOUT_PFP_Y as u32).0, [200, 40, 40]);
-        let svg = about_svg(&AboutArt { background: None, icon: None, name: "bob".into() });
+        let svg = about_svg(&AboutArt { icon: None, name: "bob".into() });
         assert!(svg.contains(">bob</text>") && svg.contains("text-anchor=\"middle\"") && svg.contains("font-size=\"64\""));
         assert!(!svg.contains(DOMAIN));
     }
 
     #[test]
     fn the_about_image_falls_back_to_the_dark_page_and_the_face() {
-        let img = drawn(&AboutArt { background: None, icon: None, name: "bob".into() });
+        let img = drawn(&AboutArt { icon: None, name: "bob".into() });
         assert_eq!(img.get_pixel(20, 20).0, ABOUT_FILL);
         assert_eq!(img.get_pixel(WIDTH - 20, 200).0, ABOUT_FILL);
         let middle = img.get_pixel(WIDTH / 2, ABOUT_PFP_Y as u32).0;
         assert_ne!(middle, ABOUT_FILL);
-        let broken = drawn(&AboutArt { background: Some(b"not a picture".to_vec()), icon: Some(vec![0xff, 0xd8, 0xff]), name: "bob".into() });
+        let broken = drawn(&AboutArt { icon: Some(vec![0xff, 0xd8, 0xff]), name: "bob".into() });
         assert_eq!(broken, img);
     }
 

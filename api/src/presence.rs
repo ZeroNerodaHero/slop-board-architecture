@@ -28,6 +28,23 @@ pub(crate) enum Presence {
     Dnd,
 }
 
+impl Presence {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Presence::Offline => "offline",
+            Presence::Online => "online",
+            Presence::Dnd => "dnd",
+        }
+    }
+
+    pub(crate) fn shown(self) -> &'static str {
+        match self {
+            Presence::Dnd => "do not disturb",
+            other => other.as_str(),
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Status {
@@ -300,7 +317,7 @@ pub(crate) async fn publish_notify<C: AsyncCommands>(
     to: &serde_json::Value,
     at_ms: i64,
     text: &str,
-    room: Option<&str>,
+    channel: Option<&str>,
     sealed: bool,
 ) {
     let mut fields = vec![
@@ -316,8 +333,8 @@ pub(crate) async fn publish_notify<C: AsyncCommands>(
     if let Some(avatar) = avatar {
         fields.push(("avatar", avatar.to_string()));
     }
-    if let Some(room) = room {
-        fields.push(("room", room.to_owned()));
+    if let Some(channel) = channel {
+        fields.push(("channel", channel.to_owned()));
     }
     if sealed {
         fields.push(("sealed", "1".to_owned()));
@@ -333,8 +350,8 @@ pub(crate) async fn publish_notify_removed<C: AsyncCommands>(r: &mut C, owner: &
     publish(r, &[("type", "notify_removed".into()), ("name", owner.into()), ("id", id.to_string())]).await;
 }
 
-pub(crate) async fn publish_chat_read<C: AsyncCommands>(r: &mut C, reader: &str, room: &str) {
-    publish(r, &[("type", "chat_read".into()), ("name", reader.into()), ("room", room.into())]).await;
+pub(crate) async fn publish_chat_read<C: AsyncCommands>(r: &mut C, reader: &str, channel: &str) {
+    publish(r, &[("type", "chat_read".into()), ("name", reader.into()), ("channel", channel.into())]).await;
 }
 
 pub(crate) async fn publish_group_tell<C: AsyncCommands>(r: &mut C, group: &str, what: &str, data: &serde_json::Value, to: &[String]) {
@@ -363,12 +380,9 @@ async fn put_presence(
     let Some(status) = Status::parse(body.status.trim()) else {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad status. one of online, dnd, invisible"));
     };
-    crate::auth::may_act_as(&s.db, &name, me.name()).await?;
-    sqlx::query(
-        "INSERT INTO streamers (name, status) VALUES ($1, $2)
-         ON CONFLICT (name) DO UPDATE SET status = EXCLUDED.status",
-    )
-    .bind(&name)
+    let me = crate::auth::may_act_as(&name, &me)?;
+    sqlx::query("UPDATE streamers SET status = $2 WHERE id = $1")
+    .bind(me.id)
     .bind(status.as_str())
     .execute(&s.db)
     .await?;
@@ -380,7 +394,7 @@ async fn put_presence(
 }
 
 pub(crate) fn routes() -> Router<AppState> {
-    Router::new().route("/api/streamers/{name}/presence", put(put_presence))
+    Router::new().route("/api/users/{name}/presence", put(put_presence))
 }
 
 #[cfg(test)]
@@ -415,6 +429,8 @@ mod tests {
 
     #[test]
     fn words() {
+        assert_eq!(Presence::Dnd.shown(), "do not disturb");
+        assert_eq!(Presence::Dnd.as_str(), "dnd");
         assert_eq!(Status::parse("dnd"), Some(Status::Dnd));
         assert_eq!(Status::parse("busy"), None);
         assert_eq!(serde_json::to_string(&Presence::Dnd).unwrap(), "\"dnd\"");

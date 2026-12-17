@@ -12,7 +12,6 @@ use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 
 use crate::auth::Me;
-use crate::groups::BOT_GROUP;
 use crate::timings::Redis;
 use crate::{ApiResult, AppState};
 
@@ -114,7 +113,7 @@ pub(crate) fn sum_window(today: NaiveDate, days: &[(NaiveDate, HashMap<String, i
 }
 
 fn listed(c: &Candidate) -> bool {
-    c.group.public && !c.adult && c.group.name != BOT_GROUP
+    c.group.public && !c.adult
 }
 
 pub(crate) fn rank(candidates: Vec<Candidate>, scores: &HashMap<String, i64>, limit: usize) -> Vec<Group> {
@@ -181,9 +180,8 @@ async fn candidates(db: &PgPool) -> Result<Vec<Candidate>, sqlx::Error> {
                 (SELECT count(*) FROM memberships m WHERE m.group_name = g.name),
                 (EXTRACT(EPOCH FROM g.created_at))::bigint
          FROM groups g
-         WHERE g.public AND NOT g.adult_content AND g.name <> $1",
+         WHERE g.public AND NOT g.adult_content",
     )
-    .bind(BOT_GROUP)
     .fetch_all(db)
     .await?;
     Ok(rows
@@ -273,8 +271,7 @@ async fn trending(State(s): State<AppState>, Me(me): Me, q: Result<Query<Trendin
         Some(account) => sqlx::query_scalar("SELECT group_name FROM memberships WHERE user_id = $1").bind(account.id).fetch_all(&s.db).await?.into_iter().collect(),
         None => HashSet::new(),
     };
-    let groups: Vec<Group> = top.groups.iter().take(limit).cloned().collect();
-    let answer = Answer { updated_at: top.updated_at, groups: mark_mine(&groups, &mine, limit) };
+    let answer = Answer { updated_at: top.updated_at, groups: mark_mine(&top.groups, &mine, limit) };
     Ok(Json(serde_json::to_value(answer).unwrap_or_default()))
 }
 
@@ -320,15 +317,14 @@ mod tests {
     }
 
     #[test]
-    fn adult_private_and_bot_groups_never_trend() {
+    fn adult_and_private_groups_never_trend() {
         let mut adult = candidate("adult", 50, 1);
         adult.adult = true;
         let mut private = candidate("private", 50, 1);
         private.group.public = false;
-        let bot = candidate(BOT_GROUP, 50, 1);
         let plain = candidate("plain", 1, 1);
-        let scores = counts(&[("adult", 900), ("private", 900), (BOT_GROUP, 900), ("plain", 1)]);
-        assert_eq!(names(&rank(vec![adult, private, bot, plain], &scores, TOP)), vec!["plain"]);
+        let scores = counts(&[("adult", 900), ("private", 900), ("plain", 1)]);
+        assert_eq!(names(&rank(vec![adult, private, plain], &scores, TOP)), vec!["plain"]);
     }
 
     #[test]
@@ -354,7 +350,6 @@ mod tests {
         let json = serde_json::to_value(&mark_mine(&groups, &HashSet::new(), TOP)[0]).unwrap();
         assert_eq!(json["mine"], false);
         assert_eq!(json["name"], "a");
-        assert!(json.get("live").is_none());
     }
 
     #[test]
@@ -367,11 +362,15 @@ mod tests {
     }
 
     #[test]
-    fn each_event_is_worth_its_points() {
+    fn each_event_has_its_points() {
         assert_eq!(Event::Line.points(), 1);
         assert_eq!(Event::Reaction.points(), 1);
         assert_eq!(Event::Join.points(), 1);
         assert_eq!(Event::VoiceMinutes(7).points(), 7);
         assert_eq!(Event::VoiceMinutes(-2).points(), 0);
+        let scores = counts(&[("talked", Event::VoiceMinutes(10).points()), ("chatty", 9 * Event::Line.points())]);
+        let ranked = rank(vec![candidate("chatty", 99, 1), candidate("talked", 1, 1)], &scores, TOP);
+        assert_eq!(names(&ranked), vec!["talked", "chatty"]);
+        assert_eq!(ranked[0].score, 10);
     }
 }

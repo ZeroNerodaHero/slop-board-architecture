@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 
 use crate::auth::Me;
 use crate::chat::clean_text;
-use crate::groups::{self, BOT_GROUP};
+use crate::groups;
 use crate::mod_pages;
 use crate::s3;
 use crate::{ApiError, ApiResult, AppState};
@@ -188,9 +188,6 @@ fn no_power() -> ApiError {
 
 pub(crate) async fn server(db: &sqlx::PgPool, raw: &str) -> Result<String, ApiError> {
     let name = groups::group_name(raw)?;
-    if name == BOT_GROUP {
-        return Err(ApiError::new(StatusCode::NOT_FOUND, "bot is not a server"));
-    }
     groups::key_of(db, &name).await?.ok_or_else(missing)
 }
 

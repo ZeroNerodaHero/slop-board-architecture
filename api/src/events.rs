@@ -18,7 +18,7 @@ use sqlx::PgPool;
 use tokio::sync::{mpsc, watch, Mutex, Notify};
 use uuid::Uuid;
 
-use crate::auth::whoami;
+use crate::auth::{whoami, Account};
 use crate::presence::{self, Presence, Status, EVENTS_KEEP, EVENTS_KEY, SEEN_TTL_SECS, SEEN_WINDOW_MS};
 use crate::socket::{first_text, frame_of, locked, ping, send, send_frame, Beat, Heartbeat, IpSlots, DRAIN_LIMIT, MAX_FRAME_BYTES, READ_BLOCK_MS, SEND_TIMEOUT};
 use crate::valid_name;
@@ -266,7 +266,7 @@ enum Out {
         #[serde(skip_serializing_if = "Option::is_none")]
         actor: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
-        room: Option<String>,
+        channel: Option<String>,
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         sealed: bool,
     },
@@ -275,7 +275,7 @@ enum Out {
     #[serde(rename = "notify_removed")]
     NotifyRemoved { name: String, id: i64 },
     #[serde(rename = "chat_read")]
-    ChatRead { name: String, room: String },
+    ChatRead { name: String, channel: String },
     Group {
         group: String,
         what: String,
@@ -519,13 +519,6 @@ impl Gateway {
 
     pub(crate) async fn unsubscribe(&self, seat: &Seat, key: &str) {
         self.unwatch(seat.id, key).await;
-    }
-
-    pub(crate) async fn identity(&self, me: Result<Option<crate::auth::Account>, ()>) -> (Option<String>, Option<Uuid>) {
-        match me {
-            Ok(Some(me)) => (Some(me.name), Some(me.id)),
-            _ => (None, None),
-        }
     }
 
     pub(crate) fn registry(&self) -> Registry {
@@ -875,7 +868,7 @@ impl Gateway {
                 let verified = entry.get::<i64>("verified") == Some(1);
                 let avatar: Option<i64> = entry.get("avatar");
                 let actor: Option<String> = entry.get("actor").filter(|id: &String| !id.is_empty());
-                let room: Option<String> = entry.get("room").filter(|room: &String| !room.is_empty());
+                let channel: Option<String> = entry.get("channel").filter(|channel: &String| !channel.is_empty());
                 let sealed = entry.get::<String>("sealed").as_deref() == Some("1");
                 for (login, id) in to {
                     let Some(id) = id.as_i64() else { continue };
@@ -888,7 +881,7 @@ impl Gateway {
                         at,
                         text: text.clone(),
                         actor: actor.clone(),
-                        room: room.clone(),
+                        channel: channel.clone(),
                         sealed,
                     };
                     self.tell(&[&login], frame).await;
@@ -903,8 +896,8 @@ impl Gateway {
                 self.tell(&[&name], Out::NotifyRemoved { name: name.clone(), id }).await;
             }
             "chat_read" => {
-                let Some(room): Option<String> = entry.get("room") else { return };
-                self.tell(&[&name], Out::ChatRead { name: name.clone(), room }).await;
+                let Some(channel): Option<String> = entry.get("channel") else { return };
+                self.tell(&[&name], Out::ChatRead { name: name.clone(), channel }).await;
             }
             "group" => {
                 let Some(what): Option<String> = entry.get("what") else { return };
@@ -1007,14 +1000,22 @@ impl Gateway {
     }
 }
 
+async fn identify(g: &Gateway, headers: &HeaderMap) -> Option<Account> {
+    whoami(&g.db, headers).await.unwrap_or_else(|e| {
+        log::warn!("events: cannot read the login: {e}");
+        None
+    })
+}
+
 async fn handle(g: Gateway, headers: HeaderMap, mut socket: WebSocket) {
     let Some(first) = first_text(&mut socket).await else { return };
     let Ok(In::Hello) = serde_json::from_str::<In>(&first) else {
         let _ = send(&mut socket, &Out::Error { error: "say hello first" }).await;
         return;
     };
-    let me = whoami(&g.db, &headers).await.map_err(|e| log::warn!("events: cannot read the login: {e}"));
-    let (name, account) = g.identity(me).await;
+    let me = identify(&g, &headers).await;
+    let account = me.as_ref().map(|a| a.id);
+    let name = me.map(|a| a.name);
 
     let id = g.next.fetch_add(1, Ordering::Relaxed);
     let sid = format!("{}:{id}", g.host);
@@ -1188,6 +1189,7 @@ mod tests {
         let (leaves, mut left) = mpsc::unbounded_channel();
         let (seat, _rx, _) = seated(&registry, &leaves, 1, Some("ann"));
         watch_raw(&registry, 1, "bob");
+        watch_raw(&registry, 1, "board:feed");
         drop(seat);
         assert!(registry.is_empty());
         let s = registry.lock();
@@ -1266,12 +1268,12 @@ mod tests {
         let s = registry.lock();
         let e = s.by_id.get(&1).unwrap();
         for _ in 0..OUT_QUEUE {
-            e.put(Out::Renamed { name: "ann".into(), to: "bob".into() });
+            e.put(Out::Presence { name: "ann".into(), presence: Presence::Online });
         }
         let kicked = kick.notified();
         tokio::pin!(kicked);
         assert!(futures_poll(kicked.as_mut()).is_pending(), "a full queue is not yet a kick");
-        e.put(Out::Renamed { name: "ann".into(), to: "bob".into() });
+        e.put(Out::Presence { name: "ann".into(), presence: Presence::Online });
         assert!(futures_poll(kicked.as_mut()).is_ready(), "one past the queue is");
         drop(s);
         let mut queued = 0;

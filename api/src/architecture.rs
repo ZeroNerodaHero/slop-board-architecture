@@ -445,7 +445,7 @@ mod tests {
     }
 
     #[test]
-    fn a_probe_is_one_remote_node_beside_the_api_or_on_its_own_container() {
+    fn a_probe_is_one_node_beside_the_api_or_on_its_own_container() {
         let ids = |g: &Value| g["nodes"].as_array().unwrap().iter().map(|n| n["id"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
         let pairs = |g: &Value| g["edges"].as_array().unwrap().iter().map(|e| (e["from"].as_str().unwrap().to_owned(), e["to"].as_str().unwrap().to_owned(), e["via"].as_str().unwrap().to_owned())).collect::<Vec<_>>();
         let main = || graph(&Sample { containers: vec![c("api", "api", &["nodentity_default"], &[])], ..Default::default() });
@@ -479,7 +479,7 @@ mod tests {
 
         let mut g = graph(&Sample { containers: vec![c("database", "database", &["x"], &[])], ..Default::default() });
         add_probes(&mut g, &[probed("up", None)]);
-        assert!(!ids(&g).contains(&"voice".to_owned()), "no api on the box, nothing to hang the voice node off");
+        assert!(!ids(&g).contains(&"voice".to_owned()), "no api on the box, nothing to hang the probe off");
     }
 
     #[test]

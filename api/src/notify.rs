@@ -101,7 +101,7 @@ struct Made {
     to: HashMap<String, i64>,
     at_ms: i64,
     text: String,
-    room: Option<String>,
+    channel: Option<String>,
     sealed: bool,
 }
 
@@ -136,13 +136,13 @@ async fn tell(redis: &Redis, kind: Kind, actor: &Actor, made: &Made) {
         &to,
         made.at_ms,
         &made.text,
-        made.room.as_deref(),
+        made.channel.as_deref(),
         made.sealed,
     )
     .await;
 }
 
-type MentionRow = (i64, String, Uuid, i64);
+type MadeRow = (i64, String, Uuid, i64);
 
 pub(crate) async fn followed(s: &AppState, followed: Uuid, followed_name: &str, follower: &Account) {
     if let Err(e) = follow_row(s, followed, followed_name, follower).await {
@@ -169,7 +169,7 @@ async fn follow_row(s: &AppState, followed: Uuid, followed_name: &str, follower:
     .await?;
     let Some((id, at_ms)) = row else { return Ok(()) };
     clip(&s.db, &[followed]).await?;
-    let made = Made { to: HashMap::from([(followed_name.to_owned(), id)]), at_ms, text: String::new(), room: None, sealed: false };
+    let made = Made { to: HashMap::from([(followed_name.to_owned(), id)]), at_ms, text: String::new(), channel: None, sealed: false };
     tell(&s.redis, Kind::Follow, &actor, &made).await;
     Ok(())
 }
@@ -194,7 +194,7 @@ async fn shield_row(s: &AppState, me: &Account, text: &str) -> Result<(), ApiErr
     .await?;
     let Some((id, at_ms)) = row else { return Ok(()) };
     clip(&s.db, &[me.id]).await?;
-    let made = Made { to: HashMap::from([(me.name.clone(), id)]), at_ms, text: words, room: None, sealed: false };
+    let made = Made { to: HashMap::from([(me.name.clone(), id)]), at_ms, text: words, channel: None, sealed: false };
     tell(&s.redis, Kind::Shield, &actor, &made).await;
     Ok(())
 }
@@ -243,7 +243,7 @@ async fn dm_row(s: &AppState, to: &Account, from: &Account, text: &str, sealed: 
     tx.commit().await?;
     let Some((id, at_ms)) = row else { return Ok(()) };
     clip(&s.db, &[to.id]).await?;
-    let made = Made { to: HashMap::from([(to.name.clone(), id)]), at_ms, text: words, room: None, sealed };
+    let made = Made { to: HashMap::from([(to.name.clone(), id)]), at_ms, text: words, channel: None, sealed };
     tell(&s.redis, Kind::Dm, &actor, &made).await;
     Ok(())
 }
@@ -320,7 +320,7 @@ async fn chat_rows(db: &PgPool, redis: &Redis, server: &str, channel: &str, acto
          FROM made m JOIN streamers u ON u.id = m.user_id",
         sees = crate::groups::sees_sql("m.user_id", "m.user_id = ANY($6)")
     );
-    let rows: Vec<MentionRow> = sqlx::query_as(&sql)
+    let rows: Vec<MadeRow> = sqlx::query_as(&sql)
         .bind(server)
         .bind(channel)
         .bind(actor.id)
@@ -341,7 +341,7 @@ async fn chat_rows(db: &PgPool, redis: &Redis, server: &str, channel: &str, acto
         to: rows.iter().map(|(id, login, _, _)| (login.clone(), *id)).collect(),
         at_ms: rows.first().map_or_else(presence::now_ms, |r| r.3),
         text: words,
-        room: Some(room),
+        channel: Some(room),
         sealed,
     };
     tell(redis, Kind::Chat, &actor, &made).await;
@@ -362,20 +362,21 @@ fn mention_targets_sql() -> String {
     )
 }
 
-async fn mention_targets(db: &PgPool, server: &str, channel: &str, actor: Uuid, names: &[String], admins: &[Uuid]) -> Result<Vec<Uuid>, sqlx::Error> {
+async fn mention_targets(db: &PgPool, (server, channel): (&str, &str), actor: Uuid, names: &[String], admins: &[Uuid]) -> Result<Vec<Uuid>, sqlx::Error> {
     if names.is_empty() {
         return Ok(Vec::new());
     }
-    sqlx::query_scalar(&mention_targets_sql()).bind(names).bind(actor).bind(server).bind(channel).bind(admins).fetch_all(db).await
+    let sql = mention_targets_sql();
+    sqlx::query_scalar(&sql).bind(names).bind(actor).bind(server).bind(channel).bind(admins).fetch_all(db).await
 }
 
-async fn mention_rows(db: &PgPool, room: &str, actor: Uuid, words: &str, targets: &[Uuid], sealed: bool) -> Result<Vec<MentionRow>, sqlx::Error> {
+async fn mention_rows(db: &PgPool, room: &str, actor: Uuid, words: &str, targets: &[Uuid], sealed: bool) -> Result<Vec<MadeRow>, sqlx::Error> {
     if targets.is_empty() {
         return Ok(Vec::new());
     }
     let mut tx = db.begin().await?;
     let _held: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM streamers WHERE id = ANY($1) ORDER BY id FOR UPDATE").bind(targets).fetch_all(&mut *tx).await?;
-    let rows: Vec<MentionRow> = sqlx::query_as(
+    let rows: Vec<MadeRow> = sqlx::query_as(
         "WITH gone AS (
             DELETE FROM notifications WHERE user_id = ANY($1) AND kind = 'mention' AND room = $2 AND read_at IS NULL
          ),
@@ -410,8 +411,8 @@ async fn unthrottled(redis: &Redis, actor: Uuid, targets: Vec<Uuid>) -> Vec<Uuid
     kept
 }
 
-pub(crate) async fn mentioned_sealed(db: &PgPool, redis: &Redis, server: &str, channel: &str, actor: Uuid, names: &[String], admins: &[Uuid]) -> Vec<Uuid> {
-    match mention_notes(db, redis, server, channel, actor, "", names, admins, true).await {
+pub(crate) async fn mentioned_sealed(db: &PgPool, redis: &Redis, (server, channel): (&str, &str), actor: Uuid, names: &[String], admins: &[Uuid]) -> Vec<Uuid> {
+    match mention_notes(db, redis, (server, channel), actor, "", names, admins, true).await {
         Ok(told) => told,
         Err(e) => {
             log::warn!("notify: a sealed mention in {server}/{channel}: {}", e.message());
@@ -420,9 +421,8 @@ pub(crate) async fn mentioned_sealed(db: &PgPool, redis: &Redis, server: &str, c
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn mentioned(db: &PgPool, redis: &Redis, server: &str, channel: &str, actor: Uuid, text: &str, names: &[String], admins: &[Uuid]) -> Vec<Uuid> {
-    match mention_notes(db, redis, server, channel, actor, text, names, admins, false).await {
+pub(crate) async fn mentioned(db: &PgPool, redis: &Redis, (server, channel): (&str, &str), actor: Uuid, text: &str, names: &[String], admins: &[Uuid]) -> Vec<Uuid> {
+    match mention_notes(db, redis, (server, channel), actor, text, names, admins, false).await {
         Ok(told) => told,
         Err(e) => {
             log::warn!("notify: a mention in {server}/{channel}: {}", e.message());
@@ -432,8 +432,8 @@ pub(crate) async fn mentioned(db: &PgPool, redis: &Redis, server: &str, channel:
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn mention_notes(db: &PgPool, redis: &Redis, server: &str, channel: &str, actor: Uuid, text: &str, names: &[String], admins: &[Uuid], sealed: bool) -> Result<Vec<Uuid>, ApiError> {
-    let targets = mention_targets(db, server, channel, actor, names, admins).await?;
+async fn mention_notes(db: &PgPool, redis: &Redis, (server, channel): (&str, &str), actor: Uuid, text: &str, names: &[String], admins: &[Uuid], sealed: bool) -> Result<Vec<Uuid>, ApiError> {
+    let targets = mention_targets(db, (server, channel), actor, names, admins).await?;
     if targets.is_empty() {
         return Ok(Vec::new());
     }
@@ -451,7 +451,7 @@ async fn mention_notes(db: &PgPool, redis: &Redis, server: &str, channel: &str, 
         to: rows.iter().map(|(id, login, _, _)| (login.clone(), *id)).collect(),
         at_ms: rows.first().map_or_else(presence::now_ms, |r| r.3),
         text: words,
-        room: Some(room),
+        channel: Some(room),
         sealed,
     };
     tell(redis, Kind::Mention, &actor, &made).await;
@@ -484,6 +484,15 @@ async fn item_rows(db: &PgPool, me: Uuid) -> Result<Vec<ItemRow>, sqlx::Error> {
     .await
 }
 
+fn item((id, kind, name, verified, avatar, at, read, text, actor, channel, sealed): ItemRow, badges: &HashMap<String, crate::groups::Badge>) -> Value {
+    let badge = channel.as_deref().and_then(|r| r.split_once('/')).and_then(|(server, _)| badges.get(server));
+    let mut item = json!({ "id": id, "kind": kind, "name": name, "verified": verified, "avatar": avatar, "at": at, "read": read, "text": text, "actor": actor, "channel": channel, "badge": badge });
+    if sealed {
+        item["sealed"] = json!(true);
+    }
+    item
+}
+
 async fn list(State(s): State<AppState>, Me(me): Me) -> ApiResult {
     let me = me.ok_or_else(not_logged_in)?;
     let doc: Option<Value> = sqlx::query_scalar("SELECT notify FROM streamers WHERE id = $1").bind(me.id).fetch_optional(&s.db).await?;
@@ -493,17 +502,7 @@ async fn list(State(s): State<AppState>, Me(me): Me) -> ApiResult {
     servers.sort();
     servers.dedup();
     let badges: HashMap<String, crate::groups::Badge> = crate::groups::badges_named(&s.db, &servers).await?.into_iter().map(|b| (b.name.clone(), b)).collect();
-    let items: Vec<Value> = rows
-        .into_iter()
-        .map(|(id, kind, name, verified, avatar, at, read, text, actor, room, sealed)| {
-            let badge = room.as_deref().and_then(|r| r.split_once('/')).and_then(|(server, _)| badges.get(server));
-            let mut item = json!({ "id": id, "kind": kind, "name": name, "verified": verified, "avatar": avatar, "at": at, "read": read, "text": text, "actor": actor, "room": room, "badge": badge });
-            if sealed {
-                item["sealed"] = json!(true);
-            }
-            item
-        })
-        .collect();
+    let items: Vec<Value> = rows.into_iter().map(|row| item(row, &badges)).collect();
     Ok(Json(json!({ "settings": settings, "items": items })))
 }
 
@@ -614,6 +613,11 @@ mod tests {
     }
 
     #[test]
+    fn a_mention_is_its_kind() {
+        assert_eq!(Kind::Mention.as_str(), "mention");
+    }
+
+    #[test]
     fn the_mention_queries_bind_what_they_use() {
         let channel = mention_targets_sql();
         for n in 1..=5 {
@@ -626,6 +630,14 @@ mod tests {
     fn a_chat_rows_room_is_the_chats_key() {
         assert_eq!(room_of("gaming-0042", "clips"), "gaming-0042/clips");
         assert_eq!(crate::chat::room_key(&room_of("gaming-0042", "clips")), "chat:gaming-0042/clips");
+    }
+
+    #[test]
+    fn an_item_names_its_channel() {
+        let row: ItemRow = (7, "chat".into(), "alice".into(), true, None, 1, false, "hi".into(), Uuid::nil(), Some("gaming-0042/clips".into()), false);
+        let item = item(row, &HashMap::new());
+        assert_eq!(item["channel"], json!("gaming-0042/clips"));
+        assert!(item.get("sealed").is_none());
     }
 
     #[test]
@@ -642,10 +654,18 @@ mod tests {
             .unwrap()
     }
 
-    async fn says(pool: &PgPool, server: &str, channel: &str, actor: Uuid, names: &[String], text: &str) -> Vec<Uuid> {
-        let targets = mention_targets(pool, server, channel, actor, names, &[]).await.unwrap();
-        mention_rows(pool, &room_of(server, channel), actor, &text.chars().take(MENTION_CHARS).collect::<String>(), &targets, false).await.unwrap();
+    async fn says(pool: &PgPool, place: (&str, &str), actor: Uuid, names: &[String], text: &str) -> Vec<Uuid> {
+        let targets = mention_targets(pool, place, actor, names, &[]).await.unwrap();
+        mention_rows(pool, &room_of(place.0, place.1), actor, &text.chars().take(MENTION_CHARS).collect::<String>(), &targets, false).await.unwrap();
         targets
+    }
+
+    async fn open_group(pool: &PgPool, group: &str, members: &[Uuid]) {
+        sqlx::query("INSERT INTO groups (name, badge, color) VALUES ($1, 'MEN', '#5865f2')").bind(group).execute(pool).await.unwrap();
+        sqlx::query("INSERT INTO channels (server, name) VALUES ($1, 'general')").bind(group).execute(pool).await.unwrap();
+        for user in members {
+            sqlx::query("INSERT INTO memberships (name, group_name, user_id) SELECT name, $1, id FROM streamers WHERE id = $2").bind(group).bind(user).execute(pool).await.unwrap();
+        }
     }
 
     #[tokio::test]
@@ -655,77 +675,72 @@ mod tests {
         let pool = test_db().await;
         let run = std::process::id();
         let n = |x: &str| format!("mn{run}-{x}");
-        let group = format!("mng{run}");
-        sqlx::query("INSERT INTO groups (name, badge, color) VALUES ($1, 'MEN', '#5865f2')").bind(&group).execute(&pool).await.unwrap();
-        for channel in ["general", "other"] {
-            sqlx::query("INSERT INTO channels (server, name) VALUES ($1, $2)").bind(&group).bind(channel).execute(&pool).await.unwrap();
-        }
         let sender = row(&pool, &n("a"), Some("h")).await;
         let other = row(&pool, &n("b"), Some("h")).await;
         let target = row(&pool, &n("t"), Some("h")).await;
-        for user in [sender, other, target] {
-            sqlx::query("INSERT INTO memberships (name, group_name, user_id) SELECT name, $1, id FROM streamers WHERE id = $2").bind(&group).bind(user).execute(&pool).await.unwrap();
-        }
-        let room = room_of(&group, "general");
+        let group = format!("mng{run}");
+        let elsewhere = format!("mne{run}");
+        open_group(&pool, &group, &[sender, other, target]).await;
+        open_group(&pool, &elsewhere, &[sender, target]).await;
+        let place = (group.as_str(), "general");
+        let room = room_of(place.0, place.1);
         let long = format!("hey @{} {}", n("t"), "x".repeat(300));
 
-        assert_eq!(says(&pool, &group, "general", sender, &[n("t")], &long).await, vec![target]);
+        assert_eq!(says(&pool, place, sender, &[n("t")], &long).await, vec![target]);
         assert_eq!(mention_count(&pool, target, &room).await, (1, 1));
         let (text, actor): (String, Uuid) = sqlx::query_as("SELECT text, actor_id FROM notifications WHERE user_id = $1 AND kind = 'mention'").bind(target).fetch_one(&pool).await.unwrap();
         assert_eq!(text.chars().count(), MENTION_CHARS);
         assert!(text.starts_with("hey @"));
         assert_eq!(actor, sender);
 
-        says(&pool, &group, "general", other, &[n("t")], "second").await;
+        says(&pool, place, other, &[n("t")], "second").await;
         assert_eq!(mention_count(&pool, target, &room).await, (1, 1), "the unread one is replaced");
         let (text, actor): (String, Uuid) = sqlx::query_as("SELECT text, actor_id FROM notifications WHERE user_id = $1 AND kind = 'mention'").bind(target).fetch_one(&pool).await.unwrap();
         assert_eq!((text.as_str(), actor), ("second", other));
 
         sqlx::query("UPDATE notifications SET read_at = now() WHERE user_id = $1").bind(target).execute(&pool).await.unwrap();
-        says(&pool, &group, "general", sender, &[n("t")], "third").await;
+        says(&pool, place, sender, &[n("t")], "third").await;
         assert_eq!(mention_count(&pool, target, &room).await, (2, 1), "a read one stays and a new one comes");
 
-        says(&pool, &group, "other", sender, &[n("t")], "fourth").await;
-        assert_eq!(mention_count(&pool, target, &room).await, (2, 1), "another room is its own");
-        assert_eq!(mention_count(&pool, target, &room_of(&group, "other")).await, (1, 1));
+        let away = (elsewhere.as_str(), "general");
+        says(&pool, away, sender, &[n("t")], "fourth").await;
+        assert_eq!(mention_count(&pool, target, &room).await, (2, 1), "another channel is its own");
+        assert_eq!(mention_count(&pool, target, &room_of(away.0, away.1)).await, (1, 1));
 
-        sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM groups WHERE name = ANY($1)").bind(vec![group, elsewhere]).execute(&pool).await.unwrap();
         sqlx::query("DELETE FROM streamers WHERE id = ANY($1)").bind(vec![sender, other, target]).execute(&pool).await.unwrap();
     }
 
     #[tokio::test]
     #[ignore]
-    async fn no_mention_for_oneself_a_guest_or_one_who_turned_it_off() {
+    async fn no_mention_for_oneself_a_name_without_an_account_or_one_who_turned_it_off() {
         use crate::auth::tests::{row, test_db};
         let pool = test_db().await;
         let run = std::process::id();
         let n = |x: &str| format!("mx{run}-{x}");
-        let group = format!("mxg{run}");
-        sqlx::query("INSERT INTO groups (name, badge, color) VALUES ($1, 'MEN', '#5865f2')").bind(&group).execute(&pool).await.unwrap();
-        sqlx::query("INSERT INTO channels (server, name) VALUES ($1, 'general')").bind(&group).execute(&pool).await.unwrap();
         let sender = row(&pool, &n("a"), Some("h")).await;
         let fine = row(&pool, &n("f"), Some("h")).await;
-        let guest = row(&pool, &n("u"), None).await;
+        let bare = row(&pool, &n("u"), None).await;
         let quiet = row(&pool, &n("q"), Some("h")).await;
-        for user in [sender, fine, guest, quiet] {
-            sqlx::query("INSERT INTO memberships (name, group_name, user_id) SELECT name, $1, id FROM streamers WHERE id = $2").bind(&group).bind(user).execute(&pool).await.unwrap();
-        }
-        let room = room_of(&group, "general");
+        let group = format!("mxg{run}");
+        open_group(&pool, &group, &[sender, fine, bare, quiet]).await;
+        let place = (group.as_str(), "general");
+        let room = room_of(place.0, place.1);
 
         sqlx::query("UPDATE streamers SET notify = $2 WHERE id = $1").bind(quiet).bind(Settings { mention: false, ..Settings::default() }.to_doc()).execute(&pool).await.unwrap();
-        assert!(says(&pool, &group, "general", sender, &[n("q")], "hi").await.is_empty(), "the setting off");
+        assert!(says(&pool, place, sender, &[n("q")], "hi").await.is_empty(), "the setting off");
         assert_eq!(mention_count(&pool, quiet, &room).await, (0, 0));
         sqlx::query("UPDATE streamers SET notify = $2 WHERE id = $1").bind(quiet).bind(Settings { chat: false, ..Settings::default() }.to_doc()).execute(&pool).await.unwrap();
-        assert_eq!(says(&pool, &group, "general", sender, &[n("q")], "hi").await, vec![quiet], "another kind off leaves mentions on");
+        assert_eq!(says(&pool, place, sender, &[n("q")], "hi").await, vec![quiet], "another kind off leaves mentions on");
 
-        assert!(says(&pool, &group, "general", sender, &[n("a")], "me").await.is_empty(), "never oneself");
-        assert!(says(&pool, &group, "general", sender, &[n("u")], "hi").await.is_empty(), "never a name without an account");
-        assert_eq!(says(&pool, &group, "general", sender, &[n("a"), n("f"), n("nobody")], "hi").await, vec![fine]);
-        let made: i64 = sqlx::query_scalar("SELECT count(*) FROM notifications WHERE kind = 'mention' AND user_id = ANY($1)").bind(vec![sender, guest]).fetch_one(&pool).await.unwrap();
+        assert!(says(&pool, place, sender, &[n("a")], "me").await.is_empty(), "never oneself");
+        assert!(says(&pool, place, sender, &[n("u")], "hi").await.is_empty(), "never a name without an account");
+        assert_eq!(says(&pool, place, sender, &[n("a"), n("f"), n("nobody")], "hi").await, vec![fine]);
+        let made: i64 = sqlx::query_scalar("SELECT count(*) FROM notifications WHERE kind = 'mention' AND user_id = ANY($1)").bind(vec![sender, bare]).fetch_one(&pool).await.unwrap();
         assert_eq!(made, 0);
 
         sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
-        sqlx::query("DELETE FROM streamers WHERE id = ANY($1)").bind(vec![sender, fine, guest, quiet]).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM streamers WHERE id = ANY($1)").bind(vec![sender, fine, bare, quiet]).execute(&pool).await.unwrap();
     }
 
     #[tokio::test]
@@ -758,17 +773,18 @@ mod tests {
         }
         sqlx::query("INSERT INTO channel_mutes (user_id, server, channel) VALUES ($1, $2, 'secret')").bind(muted).bind(&group).execute(&pool).await.unwrap();
         sqlx::query("INSERT INTO bans (group_name, user_id) VALUES ($1, $2)").bind(&group).bind(banned).execute(&pool).await.unwrap();
-        let room = room_of(&group, "secret");
+        let place = (group.as_str(), "secret");
+        let room = room_of(place.0, place.1);
         let everyone: Vec<String> = ["s", "x", "m", "b", "o"].iter().map(|x| n(x)).collect();
 
-        assert_eq!(says(&pool, &group, "secret", sender, &everyone, "hi all").await, vec![sees]);
+        assert_eq!(says(&pool, place, sender, &everyone, "hi all").await, vec![sees]);
         for user in [blind, muted, banned, outside] {
             assert_eq!(mention_count(&pool, user, &room).await, (0, 0));
         }
         assert_eq!(mention_count(&pool, sees, &room).await, (1, 1));
-        let admitted = mention_targets(&pool, &group, "secret", sender, &[n("x")], &[blind]).await.unwrap();
+        let admitted = mention_targets(&pool, place, sender, &[n("x")], &[blind]).await.unwrap();
         assert_eq!(admitted, vec![blind], "a site admin sees every channel");
-        assert!(mention_targets(&pool, &group, "nowhere", sender, &[n("s")], &[]).await.unwrap().is_empty());
+        assert!(mention_targets(&pool, (&group, "nowhere"), sender, &[n("s")], &[]).await.unwrap().is_empty());
 
         assert!(channel_read(&pool, sees, &room).await.unwrap(), "reading the channel reads its mention");
         assert_eq!(mention_count(&pool, sees, &room).await, (1, 0));

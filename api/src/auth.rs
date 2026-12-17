@@ -295,25 +295,18 @@ pub(crate) async fn name_free(db: &PgPool, name: &str) -> Result<bool, sqlx::Err
     Ok(!is_claimed(db, name).await?)
 }
 
-pub(crate) const NAME_HAS_ACCOUNT: &str = "that name has an account. log in as it";
-
-pub(crate) async fn may_act_as(db: &PgPool, name: &str, me: Option<&str>) -> Result<(), ApiError> {
-    if me == Some(name) || !is_claimed(db, name).await? {
-        return Ok(());
+pub(crate) fn may_act_as<'a>(name: &str, me: &'a Me) -> Result<&'a Account, ApiError> {
+    match &me.0 {
+        Some(a) if a.name == name => Ok(a),
+        Some(_) => Err(ApiError::new(StatusCode::FORBIDDEN, "that is not your name")),
+        None => Err(not_logged_in()),
     }
-    Err(ApiError::new(StatusCode::FORBIDDEN, NAME_HAS_ACCOUNT))
 }
 
 pub(crate) struct Me(pub(crate) Option<Account>);
 
 #[derive(Clone)]
 pub(crate) struct Seen(pub(crate) Option<Account>);
-
-impl Me {
-    pub(crate) fn name(&self) -> Option<&str> {
-        self.0.as_ref().map(|a| a.name.as_str())
-    }
-}
 
 impl<S> FromRequestParts<S> for Me
 where
@@ -613,16 +606,12 @@ fn rename_wait(last: Option<DateTime<Utc>>, returning: bool, now: DateTime<Utc>)
 }
 
 pub(crate) async fn take_free_row(conn: &mut PgConnection, free: Uuid, me: Uuid, new: &str) -> Result<Vec<String>, ApiError> {
-    let thumbs: Vec<i64> = sqlx::query_scalar("SELECT id FROM stream_thumbs WHERE name = $1").bind(new).fetch_all(&mut *conn).await?;
-    let assets: Vec<(i64, String)> = sqlx::query_as("SELECT id, mime FROM stream_assets WHERE name = $1").bind(new).fetch_all(&mut *conn).await?;
     let abouts: Vec<(i64, String, String)> =
         sqlx::query_as("SELECT id, kind, mime FROM about_files WHERE name = $1").bind(new).fetch_all(&mut *conn).await?;
-    let mut orphaned = profile::picture_keys(free, &thumbs, &assets);
+    let mut orphaned = profile::picture_keys(free);
     for (id, kind, mime) in &abouts {
         orphaned.push(crate::about_page::about_key(free, *id, crate::about_page::ext_of(kind, mime)));
     }
-    sqlx::query("DELETE FROM stream_thumbs WHERE name = $1").bind(new).execute(&mut *conn).await?;
-    sqlx::query("DELETE FROM stream_assets WHERE name = $1").bind(new).execute(&mut *conn).await?;
     sqlx::query("DELETE FROM about_files WHERE name = $1").bind(new).execute(&mut *conn).await?;
     sqlx::query(
         "INSERT INTO follows (follower_id, followed_id, followed_at)
@@ -658,7 +647,6 @@ async fn change_name(
     if has_password(&s.db, me.id).await? {
         check_password(&s, &headers, &me, &body.password).await?;
     }
-    profile::lift_pictures(&s, me.id, &me.name).await;
 
     let mut tx = s.db.begin().await?;
     let last: Option<Option<DateTime<Utc>>> = sqlx::query_scalar("SELECT renamed_at FROM streamers WHERE id = $1 FOR UPDATE")
@@ -701,8 +689,6 @@ async fn change_name(
         Err(e) if unique_violation(&e) => return Err(name_taken()),
         Err(e) => return Err(e.into()),
     };
-    sqlx::query("UPDATE stream_thumbs SET name = $2 WHERE name = $1").bind(&me.name).bind(&new).execute(&mut *tx).await?;
-    sqlx::query("UPDATE stream_assets SET name = $2 WHERE name = $1").bind(&me.name).bind(&new).execute(&mut *tx).await?;
     sqlx::query("UPDATE about_files SET name = $2 WHERE name = $1").bind(&me.name).bind(&new).execute(&mut *tx).await?;
     sqlx::query("DELETE FROM held_names WHERE name = $1 AND user_id = $2").bind(&new).bind(me.id).execute(&mut *tx).await?;
     sqlx::query(
@@ -767,8 +753,12 @@ pub(crate) mod tests {
     use super::*;
 
     #[test]
-    fn the_refusals_carry_the_word_the_pages_match_on() {
-        assert!(NAME_HAS_ACCOUNT.contains("account"));
+    fn only_the_owner_acts_as_a_name() {
+        let me = |name: &str| Me(Some(Account { id: Uuid::nil(), name: name.into() }));
+        assert_eq!(may_act_as("alice", &me("alice")).expect("the owner").name, "alice");
+        assert_eq!(may_act_as("alice", &me("bob")).expect_err("someone else").into_response().status(), StatusCode::FORBIDDEN);
+        assert_eq!(may_act_as("alice", &Me(None)).expect_err("logged out").into_response().status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(may_act_as("nobody-has-this", &Me(None)).expect_err("an unclaimed name").into_response().status(), StatusCode::UNAUTHORIZED);
     }
 
     fn refused(raw: &str) -> bool {
@@ -915,7 +905,7 @@ pub(crate) mod tests {
         sqlx::query("UPDATE streamers SET name = $2 WHERE id = $1").bind(alice).bind(&name).execute(&mut *tx).await.unwrap();
         tx.commit().await.unwrap();
 
-        assert_eq!(orphaned, profile::picture_keys(nova, &[], &[]));
+        assert_eq!(orphaned, profile::picture_keys(nova));
         assert_eq!(edges_of(&pool, fan).await, vec![(alice, then)]);
         assert_eq!(edges_of(&pool, both).await, vec![(alice, then)]);
         assert_eq!(edges_of(&pool, alice).await, vec![]);
@@ -973,14 +963,9 @@ pub(crate) mod tests {
         assert!(is_claimed(&pool, &alice).await.unwrap(), "a held name is somebody's");
         assert!(is_claimed(&pool, &nova_name).await.unwrap(), "an account's name is somebody's");
         assert!(!is_claimed(&pool, &format!("nobody3-{run}")).await.unwrap(), "a name nobody used is free");
-        let guest = may_act_as(&pool, &alice, None).await.expect_err("a guest is refused");
-        assert_eq!(guest.into_response().status(), StatusCode::FORBIDDEN);
-        let holder = may_act_as(&pool, &alice, Some(&nova_name)).await.expect_err("the account that left it is refused");
-        assert_eq!(holder.into_response().status(), StatusCode::FORBIDDEN);
 
         sqlx::query("UPDATE held_names SET until = now() - interval '1 second' WHERE name = $1").bind(&alice).execute(&pool).await.unwrap();
         assert!(!is_claimed(&pool, &alice).await.unwrap(), "a lapsed hold holds nothing");
-        may_act_as(&pool, &alice, None).await.expect("free again");
     }
 
     #[tokio::test]
@@ -992,13 +977,13 @@ pub(crate) mod tests {
         let id = row(&pool, &owner, Some("hash")).await;
         let held = format!("nf-held-{run}");
         sqlx::query("INSERT INTO held_names (name, user_id, until) VALUES ($1, $2, now() + interval '30 days')").bind(&held).bind(id).execute(&pool).await.unwrap();
-        let guest = format!("nf-guest-{run}");
-        row(&pool, &guest, None).await;
+        let bare = format!("nf-bare-{run}");
+        row(&pool, &bare, None).await;
 
         assert!(!name_free(&pool, &owner).await.unwrap(), "an account's name");
         assert!(!name_free(&pool, &held).await.unwrap(), "a held name");
         assert!(!name_free(&pool, "Bad Name").await.unwrap(), "not a name");
-        assert!(name_free(&pool, &guest).await.unwrap(), "a guest name with no account");
+        assert!(name_free(&pool, &bare).await.unwrap(), "a name with no account");
         assert!(name_free(&pool, &format!("nf-nobody-{run}")).await.unwrap(), "a name nobody used");
     }
 

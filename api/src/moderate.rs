@@ -34,9 +34,6 @@ const TEXT_CHECKS_DOWN: &str = "text checks are down, try again later";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum UploadKind {
     Avatar,
-    Offline,
-    Thumb,
-    Asset,
     AboutFile,
     GroupIcon,
     GroupBanner,
@@ -56,9 +53,6 @@ impl UploadKind {
     pub(crate) fn word(self) -> &'static str {
         match self {
             UploadKind::Avatar => "avatar",
-            UploadKind::Offline => "offline",
-            UploadKind::Thumb => "thumb",
-            UploadKind::Asset => "asset",
             UploadKind::AboutFile => "about_file",
             UploadKind::GroupIcon => "group_icon",
             UploadKind::GroupBanner => "group_banner",
@@ -92,9 +86,6 @@ const CHAT: Policy = Policy { block_sexual: false, block_graphic: false };
 pub(crate) const fn policy(kind: UploadKind) -> Policy {
     match kind {
         UploadKind::Avatar
-        | UploadKind::Offline
-        | UploadKind::Thumb
-        | UploadKind::Asset
         | UploadKind::AboutFile
         | UploadKind::GroupIcon
         | UploadKind::GroupBanner
@@ -689,7 +680,7 @@ mod tests {
     #[test]
     fn violence_alone_is_accepted_and_logged() {
         assert_eq!(decided(UploadKind::Emote, with("violence")), Decision::Accept { nsfw: false, graphic: false, logged: vec!["violence"] });
-        assert_eq!(decided(UploadKind::Thumb, with("self-harm/intent")), Decision::Accept { nsfw: false, graphic: false, logged: vec!["self-harm"] });
+        assert_eq!(decided(UploadKind::GroupIcon, with("self-harm/intent")), Decision::Accept { nsfw: false, graphic: false, logged: vec!["self-harm"] });
     }
 
     #[test]
@@ -732,7 +723,7 @@ mod tests {
     #[test]
     fn every_public_kind_blocks_both() {
         use UploadKind::*;
-        for kind in [Avatar, Offline, Thumb, Asset, AboutFile, GroupIcon, GroupBanner, Emote, BoardImage, BoardVideo, BoardPdf, BoardText] {
+        for kind in [Avatar, AboutFile, GroupIcon, GroupBanner, Emote, BoardImage, BoardVideo, BoardPdf, BoardText] {
             assert_eq!(policy(kind), Policy { block_sexual: true, block_graphic: true }, "{kind:?}");
         }
     }
@@ -986,7 +977,7 @@ mod tests {
     #[test]
     fn one_flagged_frame_flags_the_whole_upload() {
         let merged = combine(vec![frame(clean()), frame(with("sexual")), frame(clean())]);
-        assert_eq!(decide(policy(UploadKind::Asset), &merged), Decision::Reject { because: vec!["sexual"] });
+        assert_eq!(decide(policy(UploadKind::BoardImage), &merged), Decision::Reject { because: vec!["sexual"] });
         assert_eq!(decide(policy(UploadKind::ChatImage), &merged), Decision::Accept { nsfw: true, graphic: false, logged: vec!["sexual"] });
         let graphic = combine(vec![frame(with("violence/graphic")), frame(clean())]);
         assert_eq!(decide(policy(UploadKind::AboutFile), &graphic), Decision::Reject { because: vec!["violence/graphic"] });

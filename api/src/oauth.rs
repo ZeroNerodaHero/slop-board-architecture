@@ -257,7 +257,7 @@ pub(crate) fn pkce_challenge(verifier: &str) -> String {
     base64url(&Sha256::digest(verifier.as_bytes()))
 }
 
-pub(crate) fn check_state<'a>(query: Option<&'a str>, cookie: Option<&str>) -> Result<&'a str, &'static str> {
+fn check_state<'a>(query: Option<&'a str>, cookie: Option<&str>) -> Result<&'a str, &'static str> {
     let query = query.filter(|s| is_token(s)).ok_or("that login link is broken. try again")?;
     let cookie = cookie.filter(|s| is_token(s)).ok_or("that login started in another browser, or ran out. try again")?;
     if same_secret(query, cookie) {
@@ -363,7 +363,7 @@ fn signup_key(token: &str) -> String {
     format!("oauth:signup:{token}")
 }
 
-pub(crate) fn cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
+fn cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
     let prefix = format!("{name}=");
     headers
         .get_all(header::COOKIE)
@@ -769,17 +769,13 @@ struct CallbackQuery {
 }
 
 async fn callback(State(s): State<AppState>, Path(slug): Path<String>, Query(q): Query<CallbackQuery>, headers: HeaderMap) -> Result<Response, ApiError> {
-    finish(&s, &slug, q, &headers).await
-}
-
-async fn finish(s: &AppState, slug: &str, q: CallbackQuery, headers: &HeaderMap) -> Result<Response, ApiError> {
-    let Some(p) = Provider::from_slug(slug).filter(|p| s.oauth.client(*p).is_some()) else {
+    let Some(p) = Provider::from_slug(&slug).filter(|p| s.oauth.client(*p).is_some()) else {
         return Ok(fail("that login is not set up here"));
     };
     if q.error.is_some() {
         return Ok(fail(&format!("{} said no, or you cancelled", p.label())));
     }
-    let cookie = cookie_value(headers, STATE_COOKIE);
+    let cookie = cookie_value(&headers, STATE_COOKIE);
     let state = match check_state(q.state.as_deref(), cookie.as_deref()) {
         Ok(state) => state,
         Err(words) => return Ok(fail(words)),
@@ -801,7 +797,7 @@ async fn finish(s: &AppState, slug: &str, q: CallbackQuery, headers: &HeaderMap)
     let linked = linked_account(&s.db, p, &profile.id).await?;
 
     if let Some(want) = started.link {
-        let me = auth::whoami(&s.db, headers).await?;
+        let me = auth::whoami(&s.db, &headers).await?;
         if me.as_ref().map(|m| m.id) != Some(want) {
             return Ok(fail("log in again, then link"));
         }
@@ -829,10 +825,10 @@ async fn finish(s: &AppState, slug: &str, q: CallbackQuery, headers: &HeaderMap)
         refresh(&s.db, p, &profile).await;
         if let Some(desktop) = desktop {
             log::info!("{}: logged in with {} in the browser, for the app", account.name, p.slug());
-            return hand_off(s, desktop, HandoffKind::Login { user_id: account.id }, p).await;
+            return hand_off(&s, desktop, HandoffKind::Login { user_id: account.id }, p).await;
         }
         let token = auth::open_login(&s.db, &account).await?;
-        crate::ip_bans::seen(&s.db, &s.redis, account.id, &auth::client_ip(headers));
+        crate::ip_bans::seen(&s.db, &s.redis, account.id, &auth::client_ip(&headers));
         log::info!("{}: logged in with {}", account.name, p.slug());
         return Ok(redirect_with(&page_url("done", p.slug()), &[gone_cookie(STATE_COOKIE), auth::set_cookie(&token)]));
     }
@@ -854,7 +850,7 @@ async fn finish(s: &AppState, slug: &str, q: CallbackQuery, headers: &HeaderMap)
         .query_async(&mut s.redis.clone())
         .await?;
     if let Some(desktop) = desktop {
-        return hand_off(s, desktop, HandoffKind::Signup { token }, p).await;
+        return hand_off(&s, desktop, HandoffKind::Signup { token }, p).await;
     }
     Ok(redirect_with(&page_url("pick", p.slug()), &[gone_cookie(STATE_COOKIE), short_cookie(SIGNUP_COOKIE, &token, SIGNUP_SECS)]))
 }
@@ -1298,7 +1294,7 @@ mod tests {
             assert_eq!(Provider::from_slug(p.slug()), Some(p));
         }
         assert_eq!(Provider::from_slug("github"), None);
-        assert_eq!(Provider::from_slug("twitch"), Some(Provider::TWITCH), "twitch is back");
+        assert_eq!(Provider::from_slug("twitch"), Some(Provider::TWITCH), "twitch logs in through oauth");
     }
 
     #[test]
@@ -1391,7 +1387,7 @@ mod tests {
     }
 
     #[test]
-    fn twitch_and_kick_come_back_to_the_oauth_callbacks() {
+    fn twitch_and_kick_come_back_through_oauth() {
         let c = vars(&[
             ("PUBLIC_URL", "https://nodentity.xyz"),
             ("TWITCH_CLIENT_ID", "t"),

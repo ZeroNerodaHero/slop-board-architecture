@@ -77,7 +77,7 @@ const FLEET_FILE: &str = "fleet-targets.json";
 const FLEET_NET: &str = "10.66.0.0/16";
 const FLEET_AGENT_PORT: u16 = 4300;
 const FLEET_API_PORT: u16 = 4000;
-const OVERVIEW: [&str; 13] = ["version", "deployed_at", "build", "env", "live", "video", "postgres", "redis", "debug_db", "errors_dropped", "up_secs", "video_up_secs", "video_build"];
+const OVERVIEW: [&str; 9] = ["version", "deployed_at", "build", "env", "postgres", "redis", "debug_db", "errors_dropped", "up_secs"];
 const FLEET_DROP_AFTER: u32 = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -570,14 +570,14 @@ fn apply_as(t: &mut TargetState, who: &str, p: Probe, now: DateTime<Utc>, down_a
 
     let mut changes: Vec<(&str, String)> = vec![];
     if let (Some(prev), Some(cur)) = (t.health.as_ref(), p.body.as_ref()) {
-        for (field, what) in [("up_secs", "api"), ("video_up_secs", "video"), ("agent_up_secs", "agent")] {
+        for (field, what) in [("up_secs", "api"), ("agent_up_secs", "agent")] {
             if let (Some(a), Some(b)) = (prev.get(field).and_then(Value::as_u64), cur.get(field).and_then(Value::as_u64)) {
                 if b < a {
                     changes.push(("restart", format!("{what} restarted (had been up {})", human(a))));
                 }
             }
         }
-        for (field, what) in [("build", "api build"), ("video_build", "video build"), ("agent_build", "agent build"), ("version", "release")] {
+        for (field, what) in [("build", "api build"), ("agent_build", "agent build"), ("version", "release")] {
             if let (Some(a), Some(b)) = (prev.get(field).and_then(Value::as_str), cur.get(field).and_then(Value::as_str)) {
                 if a != b {
                     changes.push(("build", format!("{what} {a} → {b}")));
@@ -2757,12 +2757,12 @@ mod tests {
     #[test]
     fn static_targets_win_over_a_fleet_name() {
         let mut t = FleetTracker::default();
-        let fixed = vec![tgt("test-machine", "https://frontend"), tgt("relay", "http://10.128.0.3:4300")];
-        let fleet = vec![tgt("relay", "http://10.66.0.9:4300"), tgt("pc1", "http://10.66.0.2:4300")];
+        let fixed = vec![tgt("test-machine", "https://frontend"), tgt("cloud", "http://10.128.0.3:4300")];
+        let fleet = vec![tgt("cloud", "http://10.66.0.9:4300"), tgt("pc1", "http://10.66.0.2:4300")];
         let all = t.with_static(&fixed, &fleet);
         assert_eq!(all.iter().map(|t| (t.name.as_str(), t.url.as_str())).collect::<Vec<_>>(), vec![
             ("test-machine", "https://frontend"),
-            ("relay", "http://10.128.0.3:4300"),
+            ("cloud", "http://10.128.0.3:4300"),
             ("pc1", "http://10.66.0.2:4300"),
         ]);
         t.with_static(&fixed, &fleet);
@@ -2887,7 +2887,7 @@ mod tests {
     }
 
     fn ok(up_secs: u64, build: &str) -> Probe {
-        let body = json!({ "ok": true, "up_secs": up_secs, "build": build, "video_up_secs": up_secs, "video_build": build });
+        let body = json!({ "ok": true, "up_secs": up_secs, "build": build });
         Probe { ok: true, status: Some(200), latency_ms: 10, body: Some(body), reason: None }
     }
     fn dead() -> Probe {
@@ -2992,7 +2992,7 @@ mod tests {
         apply(&mut t, ok(10, "aaa"), at(0), 3);
         apply(&mut t, ok(20, "bbb"), at(15), 3);
         let builds: Vec<&str> = t.events.iter().filter(|e| e.kind == "build").map(|e| e.text.as_str()).collect();
-        assert_eq!(builds, vec!["api build aaa → bbb", "video build aaa → bbb"]);
+        assert_eq!(builds, vec!["api build aaa → bbb"]);
     }
 
     #[test]
@@ -3111,12 +3111,12 @@ mod tests {
     fn a_box_reads_its_reports_from_the_node_apis_first_then_itself() {
         let tgt = |name: &str, url: &str, token: Option<&str>, fleet: bool| Target { name: name.into(), url: url.into(), token: token.map(Into::into), off: false, fleet };
         let edge = tgt("ovh-edge", "https://frontend", Some("hub-token"), false);
-        let relay = tgt("relay", "http://10.128.0.3:4300", Some("relay-token"), false);
+        let cloud = tgt("cloud", "http://10.128.0.3:4300", Some("cloud-token"), false);
         let bare = tgt("bare", "https://bare", None, false);
         let targets = vec![
             edge.clone(),
             tgt("vm2", "https://vm2", Some("vm2-token"), false),
-            relay.clone(),
+            cloud.clone(),
             bare.clone(),
             tgt("eve-thinkpad-t490", "http://10.66.0.3:4300", Some("eve-token"), true),
             tgt("pc4", "http://10.66.0.6:4300", Some("pc4-token"), true),
@@ -3133,9 +3133,9 @@ mod tests {
         assert_eq!(names(&edge, &[], Some("pc4"), None)[0].0, "pc4", "the one that answered last goes first");
         assert_eq!(names(&edge, &["ovh-edge"], Some("pc4"), None)[0].0, "ovh-edge", "API_SOURCE wins");
         assert_eq!(names(&edge, &["vm2"], None, None).len(), 3, "a preferred box that is not this one is not asked for its rows");
-        assert_eq!(names(&relay, &[], None, None), vec![s("relay", "http://10.128.0.3:4300", "relay-token")], "an agent alone gets no fleet rows");
-        let relay_by_name = tgt("relay", "https://relay", Some("relay-token"), false);
-        assert_eq!(names(&relay_by_name, &[], None, Some(AGENT_PATH)).len(), 1);
+        assert_eq!(names(&cloud, &[], None, None), vec![s("cloud", "http://10.128.0.3:4300", "cloud-token")], "an agent alone gets no fleet rows");
+        let cloud_by_name = tgt("cloud", "https://cloud", Some("cloud-token"), false);
+        assert_eq!(names(&cloud_by_name, &[], None, Some(AGENT_PATH)).len(), 1);
         assert_eq!(names(&bare, &[], None, None).iter().map(|s| s.0.as_str()).collect::<Vec<_>>(), vec!["eve-thinkpad-t490", "pc4"], "a box with no token of its own still reads the fleet's");
         let alone: Vec<Target> = vec![edge.clone()];
         assert_eq!(errors_sources(&alone, &edge, &[], None, false).len(), 1, "no fleet: the box itself, as before");
@@ -3733,9 +3733,9 @@ mod tests {
         assert_eq!(h.tiers[1][0].h[0], Some(35.0));
         assert_eq!(h.tiers[1][0].c["api"][0], Some(4.5));
         assert!(!h.tiers[1][0].c.contains_key("stopped"));
-        h.add(sample(120, 99.0, &[("api", 1.0), ("video", 50.0)]));
+        h.add(sample(120, 99.0, &[("api", 1.0), ("voice", 50.0)]));
         assert_eq!(h.tiers[1].len(), 2);
-        assert_eq!(h.tiers[1][1].c["video"][0], Some(50.0));
+        assert_eq!(h.tiers[1][1].c["voice"][0], Some(50.0));
         h.add(sample(60, 1.0, &[]));
         assert_eq!(h.tiers[0].len(), 9, "an older sample than the newest is ignored");
     }
@@ -3755,20 +3755,20 @@ mod tests {
     fn series_are_columns_with_gaps() {
         let mut h = History::default();
         h.add(sample(0, 10.0, &[("api", 1.0)]));
-        h.add(sample(15, 20.0, &[("api", 2.0), ("video", 9.0)]));
+        h.add(sample(15, 20.0, &[("api", 2.0), ("voice", 9.0)]));
         let s = h.series(0);
         assert_eq!(s["t"], json!([at(0).timestamp(), at(15).timestamp()]));
         assert_eq!(s["host"]["cpu_pct"], json!([10.0, 20.0]));
         assert_eq!(s["host"]["mem_used"], json!([1_000_000.0, 1_000_000.0]));
-        assert_eq!(s["containers"]["video"]["cpu_pct"], json!([null, 9.0]));
+        assert_eq!(s["containers"]["voice"]["cpu_pct"], json!([null, 9.0]));
         assert_eq!(s["containers"]["api"]["cpu_pct"], json!([1.0, 2.0]));
         assert_eq!(h.summary()["containers"], json!(2));
         assert_eq!(h.summary()["site"], Value::Null);
         let back: HashMap<String, History> = serde_json::from_slice(&serde_json::to_vec(&HashMap::from([("prod".to_string(), h)])).unwrap()).unwrap();
         assert_eq!(back["prod"].tiers[0].len(), 2);
         let mut h = History::default();
-        h.add(Sample { site: Some(crate::agent::Site { live: Some(3), viewers: Some(118), ..Default::default() }), ..sample(30, 5.0, &[]) });
-        assert_eq!(h.summary()["site"], json!({ "live": 3, "viewers": 118 }));
+        h.add(Sample { site: Some(crate::agent::Site { calls: Some(3), voice: Some(118), ..Default::default() }), ..sample(30, 5.0, &[]) });
+        assert_eq!(h.summary()["site"], json!({ "calls": 3, "voice": 118 }));
     }
 
     fn warm(secs: i64, temp: Option<f64>) -> Sample {
@@ -3927,27 +3927,27 @@ mod tests {
         assert_eq!((p.ok, p.status, p.reason.as_deref()), (false, Some(503), Some("503: the server answers with an error")), "a 503 is down");
         let p = reach(&quick(false), &format!("{base}/broken")).await;
         assert_eq!((p.ok, p.status), (false, Some(500)));
-        assert_eq!(probe_timing("https://relay.nodentity.xyz", &p).err, 1);
+        assert_eq!(probe_timing("https://cloud.nodentity.xyz", &p).err, 1);
         let dead = {
             let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
             l.local_addr().unwrap()
         };
         let p = reach(&quick(false), &format!("http://{dead}/")).await;
         assert!(!p.ok && p.status.is_none() && p.reason.as_deref().is_some_and(|r| r.contains("onnect")), "{:?}", p.reason);
-        let row = probe_timing("https://relay.nodentity.xyz", &p);
+        let row = probe_timing("https://cloud.nodentity.xyz", &p);
         assert_eq!((row.kind.as_str(), row.src.as_str(), row.n, row.err), ("probe", "monitor", 1, 1));
     }
 
     #[test]
     fn probes_keep_their_history_and_a_last_seen() {
-        let stored = Store { targets: vec![], probes: vec![TargetState { name: "relay".into(), url: "https://relay.nodentity.xyz".into(), failures: 1, ..Default::default() }] };
-        let probes = vec![Target { name: "relay".into(), url: "https://relay.nodentity.xyz".into(), token: None, off: false, fleet: false }];
+        let stored = Store { targets: vec![], probes: vec![TargetState { name: "cloud".into(), url: "https://cloud.nodentity.xyz".into(), failures: 1, ..Default::default() }] };
+        let probes = vec![Target { name: "cloud".into(), url: "https://cloud.nodentity.xyz".into(), token: None, off: false, fleet: false }];
         let mut out = reconcile(stored, &[], &probes);
         assert_eq!(out.probes[0].failures, 1);
         let t = &mut out.probes[0];
         apply(t, Probe { ok: true, status: Some(404), latency_ms: 80, body: None, reason: None }, at(0), 3);
-        let alerts: Vec<String> = (1..=3).flat_map(|i| apply_as(t, "relay probe", Probe { ok: false, status: None, latency_ms: 5000, body: None, reason: Some("no answer in 5s".into()) }, at(i * 15), 3)).collect();
-        assert_eq!(alerts, vec!["relay probe DOWN: no answer in 5s"], "a probe and a box called relay do not both say relay DOWN");
+        let alerts: Vec<String> = (1..=3).flat_map(|i| apply_as(t, "cloud probe", Probe { ok: false, status: None, latency_ms: 5000, body: None, reason: Some("no answer in 5s".into()) }, at(i * 15), 3)).collect();
+        assert_eq!(alerts, vec!["cloud probe DOWN: no answer in 5s"], "a probe and a box called cloud do not both say cloud DOWN");
         let v = probe_view(t);
         assert_eq!((v["status"].as_str(), v["http_status"].as_u64(), v["reason"].as_str()), (Some("down"), None, Some("no answer in 5s")));
         assert_eq!(v["last_ok"], json!(at(0)));
@@ -3962,15 +3962,15 @@ mod tests {
         let agent = serve(Router::new().route("/health", get(|| async { Json(json!({ "ok": true, "up_secs": 9, "build": "a1", "samples": 3 })) }))).await;
         let api = serve(Router::new().route(
             "/api/health",
-            get(|| async { Json(json!({ "ok": true, "build": "229a6f8", "env": "eve-thinkpad-t490", "version": "v462", "up_secs": 60, "postgres": true, "redis": true, "debug_db": true, "video": true, "live": 1, "video_build": "v1", "video_up_secs": 70, "errors_dropped": 0, "s3_bucket": "media" })) }),
+            get(|| async { Json(json!({ "ok": true, "build": "229a6f8", "env": "eve-thinkpad-t490", "version": "v462", "up_secs": 60, "postgres": true, "redis": true, "debug_db": true, "errors_dropped": 0, "s3_bucket": "media" })) }),
         ))
         .await;
         let (mut p, path) = probe(&quick(false), &agent, POLL_PATH).await;
         assert_eq!(path, AGENT_PATH);
         with_api(&mut p, health_at(&quick(false), &api, POLL_PATH).await);
         let b = p.body.unwrap();
-        assert_eq!((b["build"].as_str(), b["env"].as_str(), b["version"].as_str(), b["live"].as_u64()), (Some("229a6f8"), Some("eve-thinkpad-t490"), Some("v462"), Some(1)));
-        assert_eq!((b["agent_build"].as_str(), b["postgres"].as_bool(), b["video_up_secs"].as_u64()), (Some("a1"), Some(true), Some(70)));
+        assert_eq!((b["build"].as_str(), b["env"].as_str(), b["version"].as_str(), b["up_secs"].as_u64()), (Some("229a6f8"), Some("eve-thinkpad-t490"), Some("v462"), Some(60)));
+        assert_eq!((b["agent_build"].as_str(), b["postgres"].as_bool(), b["debug_db"].as_bool()), (Some("a1"), Some(true), Some(true)));
         assert!(b.get("s3_bucket").is_none() && b.get("api_reason").is_none(), "{b}");
 
         let (mut p, _) = probe(&quick(false), &agent, AGENT_PATH).await;

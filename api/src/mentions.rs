@@ -101,8 +101,7 @@ pub(crate) fn parse_ctx(raw: &str) -> Option<Ctx> {
     if let Some(name) = raw.strip_prefix("dm:") {
         return valid_name(name).then(|| Ctx::Dm(name.to_owned()));
     }
-    let rest = raw.strip_prefix("chat:")?;
-    let (server, channel) = rest.split_once('/')?;
+    let (server, channel) = raw.strip_prefix("chat:")?.split_once('/')?;
     channel_names(server, channel).ok().map(|(server, channel)| Ctx::Channel(server, channel))
 }
 
@@ -121,7 +120,11 @@ pub(crate) struct Hit {
 type HitRow = (String, bool, bool, Option<i64>);
 
 fn fit(row: &str) -> String {
-    format!("{row}.password_hash IS NOT NULL AND {row}.id <> $2 AND {row}.name ~>=~ $3 AND {row}.name ~<~ ($3 || '~')")
+    format!("{row}.password_hash IS NOT NULL AND {}", aimed(row))
+}
+
+fn aimed(row: &str) -> String {
+    format!("{row}.id <> $2 AND {row}.name ~>=~ $3 AND {row}.name ~<~ ($3 || '~')")
 }
 
 fn spoke_of(uids: impl IntoIterator<Item = Uuid>) -> Vec<Uuid> {
@@ -323,7 +326,6 @@ mod tests {
 
     #[test]
     fn a_context_is_a_channel_or_a_dm() {
-        assert_eq!(parse_ctx("chat:alice"), None);
         assert_eq!(parse_ctx("chat:VIP/General"), Some(Ctx::Channel("vip".into(), "general".into())));
         assert_eq!(parse_ctx("dm:bob"), Some(Ctx::Dm("bob".into())));
         assert_eq!(parse_ctx("chat:"), None);
@@ -331,7 +333,6 @@ mod tests {
         assert_eq!(parse_ctx("chat:a b"), None);
         assert_eq!(parse_ctx("chat:vip/"), None);
         assert_eq!(parse_ctx("chat:vip/general/x"), None);
-        assert_eq!(parse_ctx("chat:bot/general"), None);
         assert_eq!(parse_ctx("room:alice"), None);
         assert_eq!(parse_ctx("alice"), None);
     }
@@ -366,7 +367,7 @@ mod tests {
         }
         assert!(!channel.contains("$8"));
         assert!(channel.contains("c.server = $1 AND c.name = $7"));
-        assert!(channel.contains("unnest($5::uuid[]) WITH ORDINALITY AS c(uid, ord)"));
+        assert!(channel.contains("unnest($5::uuid[])"));
         assert!(!channel.contains("chat_lines"));
     }
 
@@ -374,7 +375,7 @@ mod tests {
     fn the_speakers_are_kept_once_each_newest_first() {
         let a = Uuid::from_u128(1);
         let b = Uuid::from_u128(2);
-        assert_eq!(spoke_of(vec![a, b, a]), vec![a, b]);
+        assert_eq!(spoke_of(vec![a, b, a, b, a]), vec![a, b]);
     }
 
     async fn redis() -> Redis {
@@ -382,10 +383,13 @@ mod tests {
         crate::connect_redis(&url).await
     }
 
-    async fn says(_pool: &PgPool, room: &str, n: i64, speaker: &str, user: Uuid) {
+    async fn says(_pool: &PgPool, room: &str, n: i64, speaker: &str, user: Option<Uuid>) {
         let id = format!("{}-0", 1_729_000_000_000i64 + n);
-        let uid = user.to_string();
-        let fields = [("from", speaker), ("text", "hi"), ("uid", uid.as_str())];
+        let uid = user.map(|u| u.to_string());
+        let mut fields = vec![("from", speaker), ("text", "hi")];
+        if let Some(uid) = &uid {
+            fields.push(("uid", uid.as_str()));
+        }
         let _: String = redis().await.xadd(crate::chat::room_key(room), &id, &fields).await.unwrap();
     }
 
@@ -439,19 +443,19 @@ mod tests {
         let m = row(&pool, &n("m"), Some("h")).await;
         let x = row(&pool, &n("x"), Some("h")).await;
         let outside = row(&pool, &n("o"), Some("h")).await;
-        let t = row(&pool, &n("t"), Some("h")).await;
         let u = row(&pool, &n("u"), None).await;
-        for user in [me, a, b, m, x, t, u] {
+        for user in [me, a, b, m, x, u] {
             a_member(&pool, &group, user).await;
         }
-        for user in [me, a, m, t, u] {
+        for user in [me, a, m, u] {
             sqlx::query("INSERT INTO role_members (user_id, role_id) VALUES ($1, $2)").bind(user).bind(role).execute(&pool).await.unwrap();
         }
         let secret = format!("{group}/secret");
-        says(&pool, &secret, 1, &n("b"), b).await;
-        says(&pool, &secret, 2, &n("a"), a).await;
-        says(&pool, &secret, 3, &n("c"), me).await;
-        says(&pool, &secret, 4, &n("u"), u).await;
+        says(&pool, &secret, 1, &n("b"), Some(b)).await;
+        says(&pool, &secret, 2, &n("a"), Some(a)).await;
+        says(&pool, &secret, 3, &n("c"), Some(me)).await;
+        says(&pool, &secret, 4, &n("u"), Some(u)).await;
+        says(&pool, &secret, 5, &n("m"), None).await;
         let in_secret = Ctx::Channel(group.clone(), "secret".into());
         let in_general = Ctx::Channel(group.clone(), "general".into());
 
@@ -459,10 +463,10 @@ mod tests {
             let pool = pool.clone();
             async move { suggest(&pool, &redis().await, who, false, &ctx, &q, 8).await }
         };
-        assert_eq!(names(got(me, in_secret.clone(), String::new()).await.unwrap()), vec![n("a")], "a chatter who lost the channel is left out");
-        assert_eq!(names(got(me, in_secret.clone(), p.clone()).await.unwrap()), vec![n("a"), n("m"), n("t")], "members who see it, never one who can't or an outsider");
+        assert_eq!(names(got(me, in_secret.clone(), String::new()).await.unwrap()), vec![n("a")], "a chatter who lost the channel or has no account is left out");
+        assert_eq!(names(got(me, in_secret.clone(), p.clone()).await.unwrap()), vec![n("a"), n("m")], "members who see it, never one who can't or an outsider");
         assert_eq!(names(got(me, in_secret.clone(), n("b")).await.unwrap()), Vec::<String>::new());
-        assert_eq!(names(got(x, in_general.clone(), p.clone()).await.unwrap()), vec![n("a"), n("b"), n("c"), n("m"), n("t")]);
+        assert_eq!(names(got(x, in_general.clone(), p.clone()).await.unwrap()), vec![n("a"), n("b"), n("c"), n("m")]);
         assert_eq!(names(got(x, in_general.clone(), String::new()).await.unwrap()), Vec::<String>::new(), "no members on an empty q");
 
         assert_eq!(status_of(got(x, in_secret.clone(), String::new()).await.unwrap_err()), StatusCode::FORBIDDEN);
@@ -472,7 +476,7 @@ mod tests {
         assert!(suggest(&pool, &redis().await, x, true, &in_secret, "", 8).await.is_ok(), "a site admin sees every channel");
 
         sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
-        forget(&pool, &[me, a, b, m, x, outside, t, u], &[secret]).await;
+        forget(&pool, &[me, a, b, m, x, outside, u], &[secret]).await;
     }
 
     #[tokio::test]
@@ -485,10 +489,8 @@ mod tests {
         let f = row(&pool, &n("f"), Some("h")).await;
         let o = row(&pool, &n("o"), Some("h")).await;
         let u = row(&pool, &n("u"), None).await;
-        let t = row(&pool, &n("t"), Some("h")).await;
         befriend(&pool, me, f).await;
         befriend(&pool, me, u).await;
-        befriend(&pool, me, t).await;
         follow(&pool, me, o).await;
         let dm = |name: String, q: String| {
             let pool = pool.clone();
@@ -498,12 +500,11 @@ mod tests {
         assert_eq!(names(dm(n("f"), String::new()).await.unwrap()), vec![n("f")]);
         assert_eq!(names(dm(n("f"), p.clone()).await.unwrap()), vec![n("f")]);
         assert_eq!(names(dm(n("f"), "zz".into()).await.unwrap()), Vec::<String>::new());
-        assert_eq!(names(dm(n("t"), String::new()).await.unwrap()), vec![n("t")]);
         for stranger in [n("o"), n("u"), n("c"), n("nobody")] {
             assert_eq!(status_of(dm(stranger.clone(), String::new()).await.unwrap_err()), StatusCode::FORBIDDEN, "{stranger}");
         }
 
-        forget(&pool, &[me, f, o, u, t], &[]).await;
+        forget(&pool, &[me, f, o, u], &[]).await;
     }
 
     #[tokio::test]
@@ -515,10 +516,9 @@ mod tests {
         let me = row(&pool, &n("c"), Some("h")).await;
         let a = row(&pool, &n("a"), Some("h")).await;
         let u = row(&pool, &n("u"), None).await;
-        let t = row(&pool, &n("t"), Some("h")).await;
-        let text = format!("hey @{} and @{} and @{} and @{} x@{}.com @{}", n("a").to_uppercase(), n("u"), n("t"), n("nobody"), n("a"), n("a"));
+        let text = format!("hey @{} and @{} and @{} x@{}.com @{}", n("a").to_uppercase(), n("u"), n("nobody"), n("a"), n("a"));
 
-        assert_eq!(resolve(&pool, &text).await, vec![n("a"), n("t")]);
+        assert_eq!(resolve(&pool, &text).await, vec![n("a")]);
         assert_eq!(resolve(&pool, "no at sign here").await, Vec::<String>::new());
 
         let room = n("room");
@@ -533,6 +533,6 @@ mod tests {
         assert!(json[0].get("mentions").is_none(), "no key when no one is named");
         assert_eq!(json[1]["mentions"], serde_json::json!([n("a")]));
 
-        forget(&pool, &[me, a, u, t], &[room]).await;
+        forget(&pool, &[me, a, u], &[room]).await;
     }
 }

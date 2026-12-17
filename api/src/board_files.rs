@@ -273,7 +273,7 @@ pub(crate) async fn upload(State(s): State<AppState>, headers: HeaderMap, Me(me)
     auth::limit(&s, &format!("rl:board:file:who:{}", boards::hex_of(&poster.hash)), 600, 6, "slow down").await?;
     auth::limit(&s, &format!("rl:board:file:ip:{ip}"), 600, 6, "slow down").await?;
     let sniffed = sniff(&body).map_err(|why| boards::coded(sniff_status(why), why, "bad_file"))?;
-    let net = crate::guests::net_hash(&s.db, &ip).await?;
+    let net = crate::net_hash::net_hash(&s.db, &ip).await?;
     let claim = Claim { poster: &poster, ip: &ip, net, name };
     let file = match sniffed {
         Sniffed::Video => store_video(&s, &claim, body).await?,
