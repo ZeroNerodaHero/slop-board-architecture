@@ -271,7 +271,7 @@ export function HomePage() {
               <Groups rows={phone ? 6 : groupRows} />
             </div>
           </div>
-          <div className="flex min-h-0 flex-col">
+          <div className="flex h-full min-h-0 flex-col">
             <Bulletin />
             {feedB && <SiteNews />}
           </div>

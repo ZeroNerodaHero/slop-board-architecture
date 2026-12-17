@@ -90,7 +90,8 @@ export const SQUARE = {
   'src/shared-components/user-modal/VoiceTab.tsx <div> data-[open]:bg-increase': 'level meter fill, not a control',
   'src/shared-components/user-modal/VoiceTab.tsx <div> hover:bg-backgroundTertiary': 'camera rows split by dividers inside the rounded list',
   'src/shared-components/live/modules/Sources.tsx <li> hover:bg-backgroundTertiary/60': 'source rows use the left accent bar',
-  'src/shared-components/debug/TimingsView.tsx <div> hover:bg-backgroundTertiary': 'debug timing bars'
+  'src/shared-components/debug/TimingsView.tsx <div> hover:bg-backgroundTertiary': 'debug timing bars',
+  'src/app/home/bulletin-classifieds.tsx <Link> hover:border-secondaryStroke': 'classifieds cells stay square in every shape'
 };
 
 export function keyOf(x) {
