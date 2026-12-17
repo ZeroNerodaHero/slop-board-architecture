@@ -5,9 +5,8 @@ on:
     branches: [main]
     paths:
       - api/**
-      - video/**
+      - voice/**
       - frontend/**
-      - random-media/gifs/**
       - '!frontend/Caddyfile'
       - Cargo.toml
       - Cargo.lock
@@ -66,12 +65,9 @@ jobs:
           - name: api
             context: .
             file: api/Dockerfile
-          - name: video
+          - name: voice
             context: .
-            file: video/Dockerfile
-          - name: dummy
-            context: .
-            file: video/Dockerfile.dummy
+            file: voice/Dockerfile
     steps:
       - uses: actions/checkout@v4
 

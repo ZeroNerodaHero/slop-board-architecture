@@ -486,20 +486,20 @@ mod tests {
 
     #[test]
     fn a_session_and_its_setup_read_back() {
-        let out = line("session", "webrtc", "test-watch", Dir::Out);
+        let out = line("session", "webrtc", "test-call", Dir::Out);
         {
-            let s = Session::open("webrtc", "test-watch");
-            let setup = Setup::start("webrtc", "test-watch");
+            let s = Session::open("webrtc", "test-call");
+            let setup = Setup::start("webrtc", "test-call");
             setup.done(true);
             setup.done(false);
             delivered(&out, 2400, packet_bytes(1188));
             s.fail("peer gone");
             let rows = snapshot()["rows"].as_array().unwrap().clone();
-            let open = rows.iter().find(|r| r["kind"] == "session" && r["name"] == "test-watch" && r["dir"] == "in").unwrap();
+            let open = rows.iter().find(|r| r["kind"] == "session" && r["name"] == "test-call" && r["dir"] == "in").unwrap();
             assert_eq!((open["open"].as_u64(), open["n"].as_u64()), (Some(1), Some(0)));
         }
         let rows = snapshot()["rows"].as_array().unwrap().clone();
-        let find = |kind: &str, dir: &str| rows.iter().find(|r| r["kind"] == kind && r["name"] == "test-watch" && r["dir"] == dir).unwrap().clone();
+        let find = |kind: &str, dir: &str| rows.iter().find(|r| r["kind"] == kind && r["name"] == "test-call" && r["dir"] == dir).unwrap().clone();
         let s = find("session", "in");
         assert_eq!((s["open"].as_u64(), s["n"].as_u64(), s["err"].as_u64()), (Some(0), Some(1), Some(1)));
         let o = find("session", "out");

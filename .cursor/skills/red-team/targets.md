@@ -67,9 +67,6 @@ Stream control is by session **token**, not id: `heartbeat` in `main.rs` only up
   new one that doesn't.
 - **Redis Lua** (`redis::cmd("EVAL")` in `main.rs`, `events.rs`): args are passed as `ARGV`, not
   concatenated into the script. Confirm no script is built with `format!` from input.
-- **Shell** (`video/src/dummy.rs`, `video/src/thumbs.rs`): `Command::new("ffmpeg").arg(...)`. Args
-  are passed as a vec (no shell), and inputs are names/paths the server controls. Check whether any
-  arg can carry a request-controlled stream name or path, and whether `valid_name` gates it first.
 
 ## 4. Frontend / XSS — `frontend/src/infra/about.ts`, `About.tsx`, `api/src/about_page.rs` (+ `socials.ts`)
 
