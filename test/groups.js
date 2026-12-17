@@ -212,10 +212,9 @@ const dropAll = async (ctx, names) => {
     return `owner 200, member 403, remove ${remove.status()}; ban out of reach, the owner untouched`;
   });
 
-  await step('the room is one answer: channels, live, the roster for anyone while public and for a member once private; messages has every channel', async () => {
+  await step('the room is one answer: channels, the roster for anyone while public and for a member once private; messages has every channel', async () => {
     const mine = await body(await maker.get(`/api/groups/${slug}`));
     expect(mine && Array.isArray(mine.channels) && mine.channels.some((c) => c.name === 'general' && c.can_delete === false), `the maker's channels ${JSON.stringify(mine && mine.channels)}`);
-    expect(Array.isArray(mine.live), `live ${JSON.stringify(mine.live)}`);
     expect(mine.admin === false, `admin ${JSON.stringify(mine.admin)}`);
     expect(Array.isArray(mine.roster) && mine.roster.length === 2, `the maker's roster ${JSON.stringify(mine.roster)}`);
     const owner = mine.roster.find((m) => m.name === MAKER);

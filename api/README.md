@@ -3,13 +3,13 @@
 one rust binary, several modes. axum 0.8, sqlx, redis, argon2id.
 
 ```
-api              # json api on PORT (4000). applies schema.sql to an empty database at boot
+api              # json api on PORT (4000). applies the migrations schema_migrations lacks at boot (migrations/0001-baseline.sql)
 api chat         # text chat on PORT (4100)
 api events       # /events gateway on PORT (4100)
 api monitor      # watch other boxes; no postgres or redis
 api fleet        # paired machines: signed registration, health, caddy upstreams, the /fleet page (docs/fleet.md)
 api fleet-totp <name>  # print the fleet login's 2fa setup link for an ADMIN_NAMES account
-api node-ctl     # on a node: signed start/stop/restart and shell for its stream containers
+api node-ctl     # on a node: signed start/stop/restart and shell for its containers
 api passwd <name>
 api release <version> [commit]
 ```

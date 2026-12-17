@@ -361,7 +361,7 @@ async fn catalogue(State(s): State<AppState>, Path(slug): Path<String>, Query(q)
     let board = load_board(&s, &slug, false).await?;
     let limit = clamp(q.limit, CARD_DEFAULT, 50);
     let cursor = q.cursor.as_deref().map(decode_catalogue).transpose()?;
-    let rows = live_cards(&s, board.0, cursor, limit + 1).await?;
+    let rows = active_cards(&s, board.0, cursor, limit + 1).await?;
     let next = (rows.len() as i64 > limit).then(|| rows.get(limit as usize - 1).map(|row| encode_catalogue(row.8, row.7, row.3, row.10))).flatten();
     let threads: Vec<Value> = rows.into_iter().take(limit as usize).map(|row| card_json(&row.1, &slug, &row.2, row.3, row.4, row.5, false, row.6, row.7, row.8, &row.11, row.12)).collect();
     Ok(cached(json!({ "board": board_json(&board.1), "threads": threads, "next": next }), 5))
@@ -390,9 +390,9 @@ async fn archive(State(s): State<AppState>, Path(slug): Path<String>, Query(q): 
     Ok(cached(json!({ "board": board_json(&board.1), "threads": threads, "next": next }), 60))
 }
 
-type LiveCard = (Uuid, String, String, DateTime<Utc>, i32, i32, bool, bool, bool, bool, Uuid, String, Option<Uuid>);
+type ActiveCard = (Uuid, String, String, DateTime<Utc>, i32, i32, bool, bool, bool, bool, Uuid, String, Option<Uuid>);
 
-async fn live_cards(s: &AppState, board: Uuid, cursor: Option<(bool, bool, DateTime<Utc>, Uuid)>, limit: i64) -> Result<Vec<LiveCard>, ApiError> {
+async fn active_cards(s: &AppState, board: Uuid, cursor: Option<(bool, bool, DateTime<Utc>, Uuid)>, limit: i64) -> Result<Vec<ActiveCard>, ApiError> {
     let (sticky, sunk, at, id) = cursor.unzip4();
     let rows = sqlx::query_as(
         "SELECT t.id, t.slug, t.subject, t.bumped_at, t.reply_count, t.image_count, t.locked_at IS NOT NULL, t.sunk, t.sticky, t.sticky, t.id, t.op_excerpt, t.thumb_image_id
@@ -2828,11 +2828,11 @@ mod tests {
     }
 
     #[test]
-    fn posts_and_images_count_live_threads_and_archived_counts_the_rest() {
-        let live = "WHERE t.board_id = b.id AND t.archived_at IS NULL";
+    fn posts_and_images_count_active_threads_and_archived_counts_the_rest() {
+        let active = "WHERE t.board_id = b.id AND t.archived_at IS NULL";
         let gone = "WHERE t.board_id = b.id AND t.archived_at IS NOT NULL";
-        assert!(BOARD_COLS.contains(&format!("(SELECT count(*) + COALESCE(sum(t.reply_count), 0) FROM board_threads t {live})")));
-        assert!(BOARD_COLS.contains(&format!("(SELECT COALESCE(sum(t.image_count), 0) FROM board_threads t {live})")));
+        assert!(BOARD_COLS.contains(&format!("(SELECT count(*) + COALESCE(sum(t.reply_count), 0) FROM board_threads t {active})")));
+        assert!(BOARD_COLS.contains(&format!("(SELECT COALESCE(sum(t.image_count), 0) FROM board_threads t {active})")));
         assert!(BOARD_COLS.contains(&format!("(SELECT count(*) FROM board_threads t {gone})")));
         let posts = BOARD_COLS.find("sum(t.reply_count)").unwrap();
         let images = BOARD_COLS.find("sum(t.image_count)").unwrap();

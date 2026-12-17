@@ -15,7 +15,7 @@ Never draw one by hand: no `<span className="h-3 w-3 bg-increase" />`, no colour
 - `id`, `labelled`: the ids and `data-presence` the browser tests key on (`#my-presence`, `#presence`, `#modal-presence`) go on the square itself. `labelled` makes it an image named by the word with the word's tooltip, where nothing nearby writes it out; otherwise it is `aria-hidden` and the word must be close by (a label, an sr-only span, the text beside it).
 - Streaming's cut is the square's background, a `linear-gradient(to bottom right, …)` with a hard stop at 50%: no dot inside, nothing animates, and the square's size and ring are every other state's.
 
-Not this component: the green breathing square in a `live` chip over a stream's picture (home's cards, the profile popup's preview) is the stream's state, not a person's presence, and the profile tab's three choice cards are choices, drawn as icons.
+Not this component: the profile tab's three choice cards are choices, drawn as icons.
 
 ```tsx
 // ❌ BAD — a square of its own

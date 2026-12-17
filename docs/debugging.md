@@ -62,7 +62,7 @@ flowchart LR
 { "ok": true, "env": "prod", "version": "v13", "deployed_at": "2026-10-27T19:21:18Z",
   "build": "d668007", "up_secs": 8123,
   "postgres": true, "redis": true, "debug_db": true, "errors_dropped": 0,
-  "s3": true, "s3_bucket": "stream", "s3_endpoint": "http://s3:8333",
+  "s3": true, "s3_bucket": "nodentity", "s3_endpoint": "http://s3:8333",
   "emotes": 412, "pages": true }
 ```
 

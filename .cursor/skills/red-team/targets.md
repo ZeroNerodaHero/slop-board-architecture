@@ -93,7 +93,7 @@ kind sniffed from the bytes; links http(s) only; no css of the person's own.
 
 - **`check_key`** (s3.rs): rejects empty, leading/trailing `/`, and any `.`/`..`/empty segment —
   looks solid; try unicode/encoding tricks and confirm keys are always built from `valid_name` +
-  server-side ids (`avatars/<name>.jpg`, `groups/<group>/icon.jpg`).
+  server-side ids (`avatars/<id>.jpg`, `groups/<group>/icon.jpg`).
 - **Upload validation** (`jpeg_in` in `group_mod.rs`, the avatar in `profile.rs`): "is it
   a jpeg" = size cap + magic-byte prefix only, no re-encode. Served back with a fixed `image/jpeg`
   (icons) and long cache. Hunt: content-type confusion / polyglot that a browser sniffs as active

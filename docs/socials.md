@@ -42,12 +42,9 @@ the empty document, `{ layout: 'row', size: 'medium', links: [] }`, is what a na
 
 ## database
 
-```sql
--- api/schema.sql
-ALTER TABLE users ADD COLUMN socials jsonb NOT NULL DEFAULT '{"layout":"row","size":"medium","links":[]}'::jsonb;
-```
+one column on `users`, `socials jsonb NOT NULL`, with the empty document as its default (`api/migrations/0001-baseline.sql`).
 
-one column, the first jsonb on `users` (`chat_lines.badges` is the precedent). why not a `socials` table: the whole document is read on every profile read and every about page read, and written whole from an editor that holds the whole thing; a table would be a join on the two hottest profile reads to answer a question nobody asks of a link alone. a rename keeps it (the row keeps its id); a free row taken by a rename goes whole, its links with it (`auth.rs` `take_free_row`: a delete, no merge, as for the bio).
+the first jsonb on `users` (`chat_lines.badges` is the precedent). why not a `socials` table: the whole document is read on every profile read and every about page read, and written whole from an editor that holds the whole thing; a table would be a join on the two hottest profile reads to answer a question nobody asks of a link alone. a rename keeps it (the row keeps its id); a free row taken by a rename goes whole, its links with it (`auth.rs` `take_free_row`: a delete, no merge, as for the bio).
 
 ## api
 

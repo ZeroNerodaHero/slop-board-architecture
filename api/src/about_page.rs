@@ -455,12 +455,12 @@ fn canon(name: &str) -> Option<&'static str> {
 pub(crate) const SIZES: [&str; 5] = ["xs", "sm", "lg", "xl", "2xl"];
 pub(crate) const SPAN_MAX: usize = 200;
 
-pub(crate) fn size_of(attrs: &str) -> Option<&'static str> {
+fn size_of(attrs: &str) -> Option<&'static str> {
     let raw = attr_of(attrs, "data-size")?;
     SIZES.iter().copied().find(|size| raw == *size)
 }
 
-pub(crate) fn href_of(attrs: &str) -> Option<String> {
+fn href_of(attrs: &str) -> Option<String> {
     attr_of(attrs, "href")
 }
 
@@ -538,7 +538,7 @@ fn push_text(out: &mut String, text: &str, budget: &mut usize) {
     }
 }
 
-pub(crate) fn decode_entities(s: &str) -> String {
+fn decode_entities(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut rest = s;
     while let Some(amp) = rest.find('&') {

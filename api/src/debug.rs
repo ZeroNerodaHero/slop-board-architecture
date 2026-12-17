@@ -429,7 +429,7 @@ mod tests {
     fn a_list_filter_is_none_when_empty_and_refused_when_it_could_match_nothing() {
         assert_eq!(list_filter(None).unwrap(), None);
         assert_eq!(list_filter(Some(String::new())).unwrap(), None);
-        assert_eq!(list_filter(Some("/watch/bob".into())).unwrap().as_deref(), Some("/watch/bob"));
+        assert_eq!(list_filter(Some("/profile/bob".into())).unwrap().as_deref(), Some("/profile/bob"));
         assert!(list_filter(Some("é".repeat(MAX_FIELD_CHARS))).is_ok());
         let long = list_filter(Some("x".repeat(MAX_FIELD_CHARS + 1))).unwrap_err();
         assert_eq!((long.0, long.1.as_str()), (StatusCode::BAD_REQUEST, "filter: 300 characters at most"));
