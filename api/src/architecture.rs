@@ -165,10 +165,7 @@ const TAGS: &[(&str, &str)] = &[
     ("chat", "app"),
     ("events", "app"),
     ("pages", "app"),
-    ("video", "media"),
     ("voice", "media"),
-    ("relay", "media"),
-    ("dummy", "media"),
     ("mediamtx", "media"),
     ("monitor", "ops"),
     ("agent", "ops"),
@@ -422,68 +419,68 @@ mod tests {
     }
 
     #[test]
-    fn the_relay_is_drawn_only_when_it_runs() {
+    fn voice_is_drawn_only_when_it_runs() {
         let base = || vec![c("api", "api", &["stream_default"], &[]), c("agent", "agent", &["stream_default"], &[])];
         let edges = |g: &Value| g["edges"].as_array().unwrap().iter().map(|e| (e["from"].as_str().unwrap().to_owned(), e["to"].as_str().unwrap().to_owned())).collect::<Vec<_>>();
         let off = graph(&Sample { containers: base(), ..Default::default() });
-        assert!(!edges(&off).iter().any(|(f, t)| f == "relay" || t == "relay"));
-        assert!(!off["nodes"].as_array().unwrap().iter().any(|n| n["id"] == "relay" || n["id"] == "(internet)"));
+        assert!(!edges(&off).iter().any(|(f, t)| f == "voice" || t == "voice"));
+        assert!(!off["nodes"].as_array().unwrap().iter().any(|n| n["id"] == "voice" || n["id"] == "(internet)"));
         let mut cs = base();
-        cs.push(c("relay", "relay", &["stream_default"], &[]));
+        cs.push(c("voice", "voice", &["stream_default"], &[]));
         let on = graph(&Sample { containers: cs, ..Default::default() });
         let e = edges(&on);
-        for (f, t) in [("relay", "api"), ("relay", "(internet)"), ("agent", "relay")] {
+        for (f, t) in [("voice", "api"), ("voice", "(internet)"), ("agent", "voice")] {
             assert!(e.contains(&(f.into(), t.into())), "{f} -> {t}");
         }
-        let relay = on["nodes"].as_array().unwrap().iter().find(|n| n["id"] == "relay").unwrap();
-        assert_eq!(relay["tier"], 3);
+        let voice = on["nodes"].as_array().unwrap().iter().find(|n| n["id"] == "voice").unwrap();
+        assert_eq!(voice["tier"], 3);
     }
 
     fn probed(status: &str, host: Option<&str>) -> Probed {
         Probed {
-            name: "relay".into(),
-            url: "https://relay.nodentity.xyz".into(),
-            view: json!({ "name": "relay", "status": status, "http_status": 404 }),
-            host: host.map(|s| json!({ "name": "relay", "status": s })),
+            name: "voice".into(),
+            url: "https://voice.nodentity.xyz".into(),
+            view: json!({ "name": "voice", "status": status, "http_status": 404 }),
+            host: host.map(|s| json!({ "name": "voice", "status": s })),
         }
     }
 
     #[test]
-    fn a_probe_is_one_relay_node_beside_the_api_or_on_its_own_container() {
+    fn a_probe_is_one_remote_node_beside_the_api_or_on_its_own_container() {
         let ids = |g: &Value| g["nodes"].as_array().unwrap().iter().map(|n| n["id"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
         let pairs = |g: &Value| g["edges"].as_array().unwrap().iter().map(|e| (e["from"].as_str().unwrap().to_owned(), e["to"].as_str().unwrap().to_owned(), e["via"].as_str().unwrap().to_owned())).collect::<Vec<_>>();
         let main = || graph(&Sample { containers: vec![c("api", "api", &["stream_default"], &[])], ..Default::default() });
 
         let mut g = main();
         add_probes(&mut g, &[probed("up", None)]);
-        assert_eq!(ids(&g).iter().filter(|i| *i == "relay").count(), 1);
-        let relay = g["nodes"].as_array().unwrap().iter().find(|n| n["id"] == "relay").unwrap();
-        assert_eq!((relay["remote"].as_bool(), relay["state"].as_str(), relay["tier"].as_u64()), (Some(true), Some("running"), Some(3)));
-        assert_eq!(relay["lane"], "another box, relay.nodentity.xyz");
-        assert_eq!(relay["probe"]["http_status"], 404);
-        assert!(pairs(&g).contains(&("api".into(), "relay".into(), "probe".into())));
-        assert!(pairs(&g).contains(&("relay".into(), "(internet)".into(), "map".into())));
+        assert_eq!(ids(&g).iter().filter(|i| *i == "voice").count(), 1);
+        let voice = g["nodes"].as_array().unwrap().iter().find(|n| n["id"] == "voice").unwrap();
+        assert_eq!((voice["remote"].as_bool(), voice["state"].as_str(), voice["tier"].as_u64()), (Some(true), Some("running"), Some(3)));
+        assert_eq!(voice["lane"], "another box, voice.nodentity.xyz");
+        assert_eq!(voice["probe"]["http_status"], 404);
+        assert!(pairs(&g).contains(&("api".into(), "voice".into(), "probe".into())));
+        assert!(pairs(&g).contains(&("voice".into(), "(internet)".into(), "map".into())));
         assert!(ids(&g).contains(&"(internet)".to_owned()));
 
         let mut g = main();
         add_probes(&mut g, &[probed("down", None)]);
-        assert_eq!(g["nodes"].as_array().unwrap().iter().find(|n| n["id"] == "relay").unwrap()["state"], "down", "a failed probe keeps the node, down");
+        assert_eq!(g["nodes"].as_array().unwrap().iter().find(|n| n["id"] == "voice").unwrap()["state"], "down", "a failed probe keeps the node, down");
 
         let mut g = main();
         add_probes(&mut g, &[probed("up", Some("down"))]);
-        let relay = g["nodes"].as_array().unwrap().iter().find(|n| n["id"] == "relay").unwrap();
-        assert_eq!((relay["state"].as_str(), relay["lane"].as_str(), relay["box"]["status"].as_str()), (Some("down"), Some("box relay"), Some("down")));
+        let voice = g["nodes"].as_array().unwrap().iter().find(|n| n["id"] == "voice").unwrap();
+        assert_eq!((voice["state"].as_str(), voice["lane"].as_str(), voice["box"]["status"].as_str()), (Some("down"), Some("box voice"), Some("down")));
 
-        let mut g = graph(&Sample { containers: vec![c("relay", "relay", &["relay_default"], &[]), c("agent", "agent", &["relay_default"], &[])], ..Default::default() });
+        let mut g = graph(&Sample { containers: vec![c("voice", "voice", &["voice_default"], &[]), c("agent", "agent", &["voice_default"], &[])], ..Default::default() });
         add_probes(&mut g, &[probed("up", Some("up"))]);
-        assert_eq!(ids(&g).iter().filter(|i| *i == "relay").count(), 1, "the box's own relay container takes the probe, no second node");
-        let relay = g["nodes"].as_array().unwrap().iter().find(|n| n["id"] == "relay").unwrap();
-        assert_eq!((relay["probe"]["status"].as_str(), relay["remote"].as_bool()), (Some("up"), None));
+        assert_eq!(ids(&g).iter().filter(|i| *i == "voice").count(), 1, "the box's own voice container takes the probe, no second node");
+        let voice = g["nodes"].as_array().unwrap().iter().find(|n| n["id"] == "voice").unwrap();
+        assert_eq!((voice["probe"]["status"].as_str(), voice["remote"].as_bool()), (Some("up"), None));
         assert!(!pairs(&g).iter().any(|(_, _, via)| via == "probe"));
 
         let mut g = graph(&Sample { containers: vec![c("database", "database", &["x"], &[])], ..Default::default() });
         add_probes(&mut g, &[probed("up", None)]);
-        assert!(!ids(&g).contains(&"relay".to_owned()), "no api on the box, nothing to hang the relay off");
+        assert!(!ids(&g).contains(&"voice".to_owned()), "no api on the box, nothing to hang the voice node off");
     }
 
     #[test]
@@ -492,7 +489,7 @@ mod tests {
         assert_eq!(tag(&x), "data");
         x.service = Some("database-replica".into());
         assert_eq!(tag(&x), "data");
-        for (service, want) in [("frontend", "edge"), ("monitor-caddy", "edge"), ("api", "app"), ("chat", "app"), ("pages", "app"), ("video", "media"), ("dummy", "media"), ("relay", "media"), ("agent", "ops"), ("node-ctl", "ops"), ("agent-docker", "ops"), ("fleet", "ops"), ("monitor", "ops"), ("s3", "data"), ("redis-replica", "data")] {
+        for (service, want) in [("frontend", "edge"), ("monitor-caddy", "edge"), ("api", "app"), ("chat", "app"), ("pages", "app"), ("voice", "media"), ("agent", "ops"), ("node-ctl", "ops"), ("agent-docker", "ops"), ("fleet", "ops"), ("monitor", "ops"), ("s3", "data"), ("redis-replica", "data")] {
             assert_eq!(tag(&c(service, service, &[], &[])), want, "{service}");
         }
         let mut blob = c("blob", "blob", &[], &[]);
@@ -511,7 +508,7 @@ mod tests {
             c("api", "api", &["stream_default"], &[]),
             c("database", "database", &["stream_default"], &[]),
             c("redis", "redis", &["stream_default"], &[]),
-            c("video", "video", &["stream_default"], &[]),
+            c("voice", "voice", &["stream_default"], &[]),
             c("agent", "agent", &["stream_default"], &[]),
         ];
         let instance = |name: &str, service: &str, i: u8| Container { role: Some("api".into()), instance: Some(i), ..c(name, service, &["stream_default"], &[]) };
@@ -519,7 +516,6 @@ mod tests {
             instance("api", "api", 1),
             instance("api-2", "api-2", 2),
             c("chat", "chat", &["stream_default"], &[]),
-            c("dummy", "dummy", &["stream_default"], &[]),
             c("database-replica", "database-replica", &["stream_default"], &[]),
             c("agent", "agent", &["stream_default"], &[]),
         ];
@@ -540,7 +536,7 @@ mod tests {
         assert!(has("test-machine/frontend", "test-machine/api", false));
         assert!(has("eve-thinkpad-t490/api", "test-machine/database", true), "a node's api reaches the hub's postgres");
         assert!(has("eve-thinkpad-t490/chat", "test-machine/redis", true));
-        assert!(has("eve-thinkpad-t490/dummy", "test-machine/video", true));
+        assert!(has("eve-thinkpad-t490/api", "test-machine/voice", true));
         assert!(!edges.iter().any(|(f, _, cross)| *cross && f.starts_with("test-machine/")), "the hub keeps to itself: it runs its own api and the map says nothing more");
         let run = merged(&[m("test-machine", "hub", Some(vec![c("stream-fleet-1", "fleet", &[], &[])])), m("eve-thinkpad-t490", "node", Some(vec![]))], &[]);
         assert_eq!((run["fleet"]["controller"].as_str(), run["fleet"]["machine"].as_str()), (Some("test-machine/stream-fleet-1"), Some("test-machine")), "the controller by its compose service");
@@ -561,9 +557,9 @@ mod tests {
         assert_eq!((ms[2]["containers"].as_u64(), ms[2]["role"].as_str()), (Some(0), Some("box")));
 
         let mut with = merged(&[m("test-machine", "hub", Some(vec![c("api", "api", &["x"], &[])]))], &[probed("up", None)]);
-        let relay = with["nodes"].as_array_mut().unwrap().iter().find(|n| n["id"] == "relay").cloned().unwrap();
-        assert_eq!((relay["remote"].as_bool(), relay["tag"].as_str()), (Some(true), Some("media")));
-        assert!(with["edges"].as_array().unwrap().iter().any(|e| e["from"] == "test-machine/api" && e["to"] == "relay"));
+        let voice = with["nodes"].as_array_mut().unwrap().iter().find(|n| n["id"] == "voice").cloned().unwrap();
+        assert_eq!((voice["remote"].as_bool(), voice["tag"].as_str()), (Some(true), Some("media")));
+        assert!(with["edges"].as_array().unwrap().iter().any(|e| e["from"] == "test-machine/api" && e["to"] == "voice"));
     }
 
     #[test]
