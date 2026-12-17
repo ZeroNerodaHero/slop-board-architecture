@@ -44,7 +44,7 @@ const WATCH_CAP: i64 = 100;
 const BLOG_FRESH: Duration = Duration::from_secs(60);
 const BLOG_STALE: Duration = Duration::from_secs(3600);
 const BLOG_FALLBACK: &str = "https://blog.nodentity.xyz";
-pub(crate) const CLAIM_MINUTES: i64 = 30;
+pub(crate) const CLAIM_MINUTES: i32 = 30;
 const RESERVED: &[&str] = &["feed", "news", "blog", "watch", "watches", "filters", "archive", "new", "admin", "api", "me"];
 
 struct BlogCache {
