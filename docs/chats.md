@@ -43,8 +43,6 @@ making the group, joining it, the badge and the colour are the groups api (`POST
 
 what a channel is not: a second copy of a stream's chat, and not a thread. there is no streamer mark that means the room, no unread count in the room (the bell holds one row a channel for the newest line, read by opening the channel, and a channel can be muted: `notifications.md`), and no friends check. leaving the group stops you writing; the lines stay, and you can still read them.
 
-the room uses the streams people already have. a camera that exists only inside the group, and home leading with groups instead of the stream wall, are still `idea.md`.
-
 ## a direct message
 
 built. a line from a login to one friend: someone it follows who follows it back. the lines are kept. the window beside the sidebar (`FriendChat.tsx`) is a tab per friend, a grid to pick one, dragged and resized. the sidebar counts what is new on each friend's chat button. the newest line from a friend is also a row under the bell (`notifications.md`); reading the thread reads that row.
@@ -71,4 +69,3 @@ a logout drops the direct-message window. a stream or a channel keeps going: the
 
 - **the bell.** an inbox of the last 30 things (`notifications.md`): someone you follow went live, a new follower, a friend's line, the newest line in a channel of a group you are in. the line is a copy for the list. the thread is still the direct message, and the room is still the channel.
 - **posts.** a plan (`posts.md`). a short post on a feed, not a room and not a thread.
-- **a camera that exists only in the group.** the room shows the streams people already have. a face that is not also their own stream, and one shared audio, are still `idea.md`.
