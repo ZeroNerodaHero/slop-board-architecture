@@ -183,7 +183,7 @@ export function withBox<T extends Partial<Pick<AboutBlock, 'valign' | 'pad'>>>(b
 }
 
 export function withCols(page: AboutPage): AboutPage {
-  return { ...page, cols: colsOf(page.cols), ...(page.blocks && { blocks: page.blocks.map(withBox) }) };
+  return { ...page, cols: colsOf(page.cols), ...(page.blocks && { blocks: page.blocks.filter((b) => BLOCK_KINDS.includes(b.kind)).map(withBox) }) };
 }
 
 export interface TextFit {
