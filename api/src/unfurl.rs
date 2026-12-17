@@ -67,7 +67,7 @@ pub(crate) struct EmbedImage {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub(crate) enum Job {
-    Room { room: String, server: Option<String>, id: String, user: Uuid, url: String, at: i64 },
+    Room { room: String, server: String, id: String, user: Uuid, url: String, at: i64 },
     Dm { id: i64, from: Uuid, to: Uuid, url: String, at: i64 },
 }
 
@@ -163,7 +163,7 @@ async fn run(s: &AppState, job: Job) {
             if !fresh(at) {
                 return;
             }
-            let place = Place::room(&room, server.as_deref());
+            let place = Place::room(&room, &server);
             let Some(embed) = build(s, user, &url, &place).await else { return };
             if let Err(e) = keep_line(s, &room, &id, &embed).await {
                 log::warn!("unfurl: {room} {id}: {}", e.message());
@@ -271,7 +271,6 @@ async fn html_page(url: &Url) -> Option<Page> {
 
 fn place_key(place: &Place) -> String {
     match place {
-        Place::Stream { room } => format!("stream:{room}"),
         Place::Group { group, .. } => format!("group:{group}"),
         Place::Dm { a, b } => format!("dm:{a}:{b}"),
     }
@@ -535,7 +534,7 @@ mod tests {
 
     #[test]
     fn a_job_round_trips() {
-        let job = Job::Room { room: "g/general".into(), server: Some("g".into()), id: "1-0".into(), user: Uuid::nil(), url: "https://example.com/".into(), at: 5 };
+        let job = Job::Room { room: "g/general".into(), server: "g".into(), id: "1-0".into(), user: Uuid::nil(), url: "https://example.com/".into(), at: 5 };
         let raw = serde_json::to_string(&job).unwrap();
         assert!(raw.contains(r#""kind":"room""#));
         assert_eq!(serde_json::from_str::<Job>(&raw).unwrap(), job);

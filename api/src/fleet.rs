@@ -1884,7 +1884,6 @@ mod tests {
         assert_eq!(hub_probe_url(&api, 2, &hosts), "http://api-2:4000/api/health");
         assert_eq!(hub_probe_url(&svc("relay").unwrap(), 1, &BTreeMap::new()), "http://relay:9300/health");
         assert_eq!(hub_probe_url(&svc("events").unwrap(), 1, &BTreeMap::new()), "http://events:4100/health");
-        assert!(svc("home").is_none());
     }
 
     #[test]

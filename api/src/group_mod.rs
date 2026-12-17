@@ -2526,7 +2526,7 @@ mod tests {
 
     fn line(id: &str, text: &str) -> crate::chat::Line {
         serde_json::from_value(json!({
-            "id": id, "from": "al", "text": text, "streamer": false, "verified": true, "groups": [],
+            "id": id, "from": "al", "text": text, "verified": true, "groups": [],
             "avatar": null, "oauth_verified": false, "at": 0
         }))
         .unwrap()

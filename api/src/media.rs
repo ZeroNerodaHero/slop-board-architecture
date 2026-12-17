@@ -106,17 +106,13 @@ pub(crate) fn purge(kind: Kind, id: Uuid) {
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Place {
-    Stream { room: String },
     Group { room: String, group: String },
     Dm { a: Uuid, b: Uuid },
 }
 
 impl Place {
-    pub(crate) fn room(room: &str, server: Option<&str>) -> Place {
-        match server {
-            Some(group) => Place::Group { room: room.to_owned(), group: group.to_owned() },
-            None => Place::Stream { room: room.to_owned() },
-        }
+    pub(crate) fn room(room: &str, server: &str) -> Place {
+        Place::Group { room: room.to_owned(), group: server.to_owned() }
     }
 
     pub(crate) fn dm(x: Uuid, y: Uuid) -> Place {
@@ -125,7 +121,6 @@ impl Place {
 
     fn columns(&self) -> (&'static str, Option<&str>, Option<&str>, Option<Uuid>, Option<Uuid>) {
         match self {
-            Place::Stream { room } => ("stream", Some(room), None, None, None),
             Place::Group { room, group } => ("group", Some(room), Some(group), None, None),
             Place::Dm { a, b } => ("dm", None, None, Some(*a), Some(*b)),
         }
@@ -384,7 +379,6 @@ mod tests {
             assert_eq!(check(&pool, kind, "not-an-id", Some(alice)).await.unwrap(), Err(Refusal::Missing));
 
             mark_posted(&pool, kind, &[&sid], &Place::dm(bob, alice)).await.unwrap();
-            mark_posted(&pool, kind, &[&sid], &Place::Stream { room: "somewhere".into() }).await.unwrap();
             let sql = format!("SELECT posted_kind, posted_dm_a, posted_dm_b FROM {} WHERE id = $1", kind.table());
             let (posted, a, b): (Option<String>, Option<Uuid>, Option<Uuid>) = sqlx::query_as(&sql).bind(id).fetch_one(&pool).await.unwrap();
             assert_eq!(posted.as_deref(), Some("dm"));
@@ -418,7 +412,7 @@ mod tests {
             assert_eq!(access(&pool, kind, id, Some(bob)).await.unwrap(), Some(Access::Refused));
             assert_eq!(access(&pool, kind, id, None).await.unwrap(), Some(Access::LogIn));
 
-            mark_posted(&pool, kind, &[&id.to_string()], &Place::room(&format!("{group}/general"), Some(&group))).await.unwrap();
+            mark_posted(&pool, kind, &[&id.to_string()], &Place::room(&format!("{group}/general"), &group)).await.unwrap();
             assert_eq!(access(&pool, kind, id, Some(bob)).await.unwrap(), Some(Access::Private));
             assert_eq!(access(&pool, kind, id, Some(carol)).await.unwrap(), Some(Access::Refused));
             assert_eq!(access(&pool, kind, id, None).await.unwrap(), Some(Access::LogIn));
@@ -441,11 +435,6 @@ mod tests {
             assert_eq!(access(&pool, kind, id, Some(carol)).await.unwrap(), Some(Access::Private));
             assert_eq!(access(&pool, kind, id, Some(bob)).await.unwrap(), Some(Access::Refused));
             assert_eq!(access(&pool, kind, id, None).await.unwrap(), Some(Access::LogIn));
-
-            let id = upload(&pool, kind, bob).await;
-            mark_posted(&pool, kind, &[&id.to_string()], &Place::room("somestream", None)).await.unwrap();
-            assert_eq!(access(&pool, kind, id, None).await.unwrap(), Some(Access::Public));
-            assert_eq!(access(&pool, kind, id, Some(carol)).await.unwrap(), Some(Access::Public));
 
             assert_eq!(access(&pool, kind, Uuid::from_u128(rand::random()), Some(alice)).await.unwrap(), None);
         }

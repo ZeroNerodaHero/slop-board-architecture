@@ -14,7 +14,7 @@ use crate::chat::{line_from, room_key, with_faces, ChatState, Line, Reply};
 use crate::groups::Badge;
 use crate::reactions::with_reactions;
 use crate::socket::id_parts;
-use crate::{valid_name, ApiError, Name};
+use crate::{valid_name, ApiError};
 
 use axum::http::StatusCode;
 
@@ -37,9 +37,6 @@ const LINE_TABLES: &str = "chat_lines l
 
 pub(crate) fn routes() -> Router<ChatState> {
     Router::new()
-        .route("/chat/{name}/before", get(before))
-        .route("/chat/{name}/search", get(search))
-        .route("/chat/{name}/around/{id}", get(around))
         .route("/chat/{server}/{channel}/before", get(before_channel))
         .route("/chat/{server}/{channel}/search", get(search_channel))
         .route("/chat/{server}/{channel}/around/{id}", get(around_channel))
@@ -63,10 +60,6 @@ async fn seen_room(s: &ChatState, viewer: (Option<Uuid>, bool), server: &str, ch
 async fn room_of_channel(s: &ChatState, headers: &HeaderMap, server: &str, channel: &str) -> Result<(String, Option<Uuid>), ApiError> {
     let who = viewer(s, headers).await?;
     Ok((seen_room(s, who, server, channel).await?.1, who.0))
-}
-
-async fn reader(s: &ChatState, headers: &HeaderMap) -> Option<Uuid> {
-    crate::auth::whoami_readonly(&s.db, headers).await.ok().flatten().map(|a| a.id)
 }
 
 async fn before_channel(
@@ -107,7 +100,7 @@ async fn search_channel(
             .map(|name| format!("{server}/{name}"))
             .collect(),
     };
-    search_rooms(&s, &rooms, &search, Some(&server), who.0).await
+    search_rooms(&s, &rooms, &search, &server, who.0).await
 }
 
 async fn around_channel(State(s): State<ChatState>, Path((server, channel, id)): Path<(String, String, String)>, headers: HeaderMap) -> Result<JsonLines, ApiError> {
@@ -179,15 +172,6 @@ struct SearchQuery {
     q: String,
 }
 
-async fn before(State(s): State<ChatState>, Name(room): Name, headers: HeaderMap, Query(q): Query<IdQuery>) -> Result<JsonLines, ApiError> {
-    let lines = page(&s, &room, q.id.as_deref()).await?;
-    Ok(json_lines(&s, &room, reader(&s, &headers).await, lines).await)
-}
-
-async fn search(State(s): State<ChatState>, Name(room): Name, headers: HeaderMap, Query(q): Query<SearchQuery>) -> Result<JsonLines, ApiError> {
-    search_room(&s, &room, &q.q, &headers).await
-}
-
 pub(crate) fn read_search(q: &str) -> Result<Search, ApiError> {
     let q = q.trim();
     if q.chars().count() > SEARCH_CHARS {
@@ -200,18 +184,7 @@ pub(crate) fn read_search(q: &str) -> Result<Search, ApiError> {
     Ok(search)
 }
 
-async fn search_room(s: &ChatState, room: &str, q: &str, headers: &HeaderMap) -> Result<JsonLines, ApiError> {
-    if !s.persist {
-        return Err(not_kept());
-    }
-    let search = read_search(q)?;
-    if search.channel.is_some() {
-        return Err(ApiError::new(StatusCode::BAD_REQUEST, "channel: is for a group's chat"));
-    }
-    search_rooms(s, &[room.to_owned()], &search, None, reader(s, headers).await).await
-}
-
-async fn search_rooms(s: &ChatState, rooms: &[String], search: &Search, server: Option<&str>, viewer: Option<Uuid>) -> Result<JsonLines, ApiError> {
+async fn search_rooms(s: &ChatState, rooms: &[String], search: &Search, server: &str, viewer: Option<Uuid>) -> Result<JsonLines, ApiError> {
     let account: Option<Uuid> = match &search.from {
         Some(name) => {
             sqlx::query_scalar("SELECT id FROM streamers WHERE name = $1 AND password_hash IS NOT NULL")
@@ -247,8 +220,8 @@ struct Hit {
     channel: Option<String>,
 }
 
-fn hit_of(row: LineRow, server: Option<&str>) -> Hit {
-    let channel = server.and_then(|server| row.room().strip_prefix(server).and_then(|rest| rest.strip_prefix('/')).map(str::to_owned));
+fn hit_of(row: LineRow, server: &str) -> Hit {
+    let channel = row.room().strip_prefix(server).and_then(|rest| rest.strip_prefix('/')).map(str::to_owned);
     Hit { line: line_of(row), channel }
 }
 
@@ -386,11 +359,6 @@ fn search_sql(search: &Search, account: Option<Uuid>) -> (String, Vec<Bind>) {
     }
     sql.push_str(&format!(" ORDER BY l.at DESC, l.seq DESC LIMIT ${limit}"));
     (sql, binds)
-}
-
-async fn around(State(s): State<ChatState>, Path((room, id)): Path<(String, String)>, headers: HeaderMap) -> Result<JsonLines, ApiError> {
-    let room = room_of(&room)?;
-    window(&s, &room, &id, reader(&s, &headers).await).await
 }
 
 async fn window(s: &ChatState, room: &str, id: &str, viewer: Option<Uuid>) -> Result<JsonLines, ApiError> {
@@ -580,14 +548,6 @@ fn not_kept() -> ApiError {
     ApiError::new(StatusCode::NOT_FOUND, "history is not kept")
 }
 
-fn room_of(raw: &str) -> Result<String, ApiError> {
-    let name = raw.trim().to_lowercase();
-    if !valid_name(&name) {
-        return Err(ApiError::bad_name());
-    }
-    Ok(name)
-}
-
 pub(crate) fn stream_id(raw: &str) -> Result<String, ApiError> {
     if at_seq(raw).is_none() {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad id"));
@@ -674,14 +634,11 @@ mod tests {
         let row = |room: &str| -> LineRow {
             LineRow(("1729000000000-0".to_owned(), DateTime::from_timestamp_millis(1729000000000).unwrap(), "bob".to_owned(), None, "hi".to_owned(), false, json!([]), None, None, room.to_owned(), false, None, None, Vec::new(), None))
         };
-        assert_eq!(hit_of(row("vip/clips"), Some("vip")).channel.as_deref(), Some("clips"));
-        assert_eq!(hit_of(row("alice"), None).channel, None, "a stream's room has no channel");
-        let text = serde_json::to_string(&hit_of(row("vip/clips"), Some("vip"))).unwrap();
+        assert_eq!(hit_of(row("vip/clips"), "vip").channel.as_deref(), Some("clips"));
+        let text = serde_json::to_string(&hit_of(row("vip/clips"), "vip")).unwrap();
         let hit: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(hit["channel"], "clips");
         assert_eq!(hit["from"], "bob", "the line's own fields stand beside it");
-        let text = serde_json::to_string(&hit_of(row("alice"), None)).unwrap();
-        assert!(!text.contains("channel"), "no channel key on a stream's hit: {text}");
     }
 
     #[test]

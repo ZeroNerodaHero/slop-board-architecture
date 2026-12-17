@@ -5,7 +5,7 @@
     "frontend": { "tier": 1, "description": "caddy, the front door. tls on 80 and 443, serves the built pages, and sends /api to api, /chat and /rt to chat, /events to events, /ws and /thumb to video, /voice to voice, /api/metrics to the agent and the stats site to the monitor" },
     "monitor-caddy": { "tier": 1, "description": "an optional caddy of the monitor's own (STATS_HTTPS_PORT), so the stats site answers while the app's caddy is being recreated" },
     "dummy": { "tier": 1, "description": "fake streamers for styling and load: bouncing gifs published through video like a browser would, with chat lines. DUMMY_STREAMS of them, 0 by default" },
-    "api": { "tier": 2, "description": "the main http api (api serve). accounts, profiles, groups, going live and stopping, the share previews, uploads to s3, the voice grants, and the error reports" },
+    "api": { "tier": 2, "description": "the main http api (api serve). accounts, profiles, groups, the share previews, uploads to s3, the voice grants, and the error reports" },
     "chat": { "tier": 2, "description": "api chat. the text chat websockets (/chat/*) and the realtime socket (/rt), on redis streams, with the history in postgres" },
     "events": { "tier": 2, "description": "api events, the gateway. the /events socket: who is here, and the pushes (live, ended, viewers, presence) fanned out from one redis stream" },
     "agent": { "tier": 2, "description": "api agent. this box's host and container numbers every 15s, from /proc and the docker socket, plus each process's timings from :9300. the monitor pulls them through /api/metrics with OPS_TOKEN" },

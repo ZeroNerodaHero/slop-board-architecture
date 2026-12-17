@@ -451,7 +451,7 @@ mod tests {
     #[test]
     fn the_other_processes() {
         assert_eq!(chat_rule(&Method::GET, "/chat/{server}/{channel}"), CHAT_SOCKET);
-        assert_eq!(chat_rule(&Method::GET, "/chat/{name}/before").tier, "history");
+        assert_eq!(chat_rule(&Method::GET, "/chat/{server}/{channel}/before").tier, "history");
         assert_eq!(chat_rule(&Method::GET, "/chat/{server}/{channel}/search").key, Key::Ip);
         assert_eq!(events_rule(&Method::GET, "/events"), EVENTS_SOCKET);
         assert_eq!(chat_rule(&Method::GET, "/rt"), RT_SOCKET);

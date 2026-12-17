@@ -98,14 +98,12 @@ pub(crate) const fn policy(kind: UploadKind) -> Policy {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PlaceKind {
-    Stream,
     Group { adult: bool },
     Dm,
 }
 
 pub(crate) const fn place_policy(place: PlaceKind) -> Policy {
     match place {
-        PlaceKind::Stream => PUBLIC,
         PlaceKind::Group { adult } => Policy { block_sexual: !adult, block_graphic: false },
         PlaceKind::Dm => CHAT,
     }
@@ -768,15 +766,6 @@ mod tests {
             assert_eq!(refusal_at(place, false, true, false), None, "{place:?}");
             assert_eq!(decided_at(place, with("violence/graphic")), Decision::Accept { nsfw: false, graphic: true, logged: vec!["violence/graphic"] }, "{place:?}");
         }
-    }
-
-    #[test]
-    fn a_stream_takes_neither_flag_nor_an_unchecked_picture() {
-        assert_eq!(place_policy(PlaceKind::Stream), PUBLIC);
-        assert_eq!(refusal_at(PlaceKind::Stream, true, false, false), Some(REJECTED));
-        assert_eq!(refusal_at(PlaceKind::Stream, false, true, false), Some(REJECTED));
-        assert_eq!(refusal_at(PlaceKind::Stream, false, false, true), Some(UNCHECKED));
-        assert_eq!(refusal_at(PlaceKind::Stream, false, false, false), None);
     }
 
     #[test]

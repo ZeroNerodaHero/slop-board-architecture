@@ -620,7 +620,6 @@ enum Out<'a> {
     },
 }
 
-pub(crate) const VPN_STREAM_ROUTE: &str = "stream chat";
 pub(crate) const VPN_GROUP_ROUTE: &str = "group chat";
 const VPN_FRAME: Out<'static> = Out::Coded { error: crate::vpn::WORDS, code: crate::vpn::CODE };
 
@@ -1086,7 +1085,7 @@ async fn handle(s: ChatState, name: String, server: String, ip: String, headers:
                         continue;
                     }
                     Ok(In::React { id, emoji, on, .. }) => {
-                        let reacted = on_react(&s, &name, &name, Some(server.as_str()), &mut who, &mut speaker, (&headers, &hello, &ip), (&id, &emoji, on)).await;
+                        let reacted = on_react(&s, &name, &name, &server, &mut who, &mut speaker, (&headers, &hello, &ip), (&id, &emoji, on)).await;
                         if let Err((error, wait)) = reacted {
                             let _ = send(&mut socket, &Out::ReactRefused { error, react: &id, wait }).await;
                         }
@@ -1132,7 +1131,7 @@ async fn handle(s: ChatState, name: String, server: String, ip: String, headers:
                     let _ = send(&mut socket, &VPN_FRAME).await;
                     continue;
                 }
-                if let Err(why) = accept(&s, &name, Some(server.as_str()), w, &text, &images, (video.as_deref(), audio.as_deref()), reply.as_deref()).await {
+                if let Err(why) = accept(&s, &name, &server, w, &text, &images, (video.as_deref(), audio.as_deref()), reply.as_deref()).await {
                     let _ = send(&mut socket, &why.frame()).await;
                     continue;
                 }
@@ -1388,13 +1387,6 @@ async fn video_of(db: &sqlx::PgPool, name: &str, id: Option<&str>, who: Option<U
 pub(crate) const NOT_YOUR_PICTURE: &str = "not your picture";
 pub(crate) const NOT_YOUR_VIDEO: &str = "not your video";
 
-const STREAM_CHAT_VIDEO: bool = false;
-const NO_STREAM_VIDEO: &str = "videos are off in stream chat for now";
-
-fn stream_video_refusal(server: Option<&str>, video: Option<&str>, on: bool) -> Option<&'static str> {
-    (server.is_none() && video.is_some() && !on).then_some(NO_STREAM_VIDEO)
-}
-
 pub(crate) async fn mark_posted(db: &sqlx::PgPool, place: &crate::media::Place, images: &[String], video: Option<&Video>, audio: Option<&Audio>) -> Result<(), sqlx::Error> {
     use crate::media::{mark_posted, Kind};
     let mut pictures: Vec<&str> = images.iter().map(String::as_str).collect();
@@ -1559,22 +1551,14 @@ pub(crate) struct Said {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) async fn accept(s: &ChatState, room: &str, server: Option<&str>, w: &Who, text: &str, images: &[String], (video, audio): (Option<&str>, Option<&str>), reply: Option<&str>) -> Result<Said, Refused> {
-    let mut cooldowns: Cooldowns = Vec::new();
-    let mut watched: Option<(&str, Uuid, i64)> = None;
-    if let Some(server) = server {
-        let Some(id) = w.user_id else { return Err("join the server first".into()) };
-        let channel = room.strip_prefix(server).and_then(|rest| rest.strip_prefix('/')).unwrap_or("");
-        let (shielded, owed, automod) = say_standing(&s.db, server, channel, id, s.is_admin(Some(w))).await?;
-        if shielded {
-            return Err(crate::shield_groups::SHIELDED.into());
-        }
-        cooldowns = owed;
-        watched = automod.map(|version| (server, id, version));
+pub(crate) async fn accept(s: &ChatState, room: &str, server: &str, w: &Who, text: &str, images: &[String], (video, audio): (Option<&str>, Option<&str>), reply: Option<&str>) -> Result<Said, Refused> {
+    let Some(id) = w.user_id else { return Err("join the server first".into()) };
+    let channel = room.strip_prefix(server).and_then(|rest| rest.strip_prefix('/')).unwrap_or("");
+    let (shielded, cooldowns, automod) = say_standing(&s.db, server, channel, id, s.is_admin(Some(w))).await?;
+    if shielded {
+        return Err(crate::shield_groups::SHIELDED.into());
     }
-    if let Some(words) = stream_video_refusal(server, video, STREAM_CHAT_VIDEO) {
-        return Err(words.into());
-    }
+    let watched = automod.map(|version| (id, version));
     let uploader = w.user_id.filter(|_| w.verified);
     pictures_exist(&s.db, room, images, uploader).await?;
     let video = video_of(&s.db, room, video, uploader).await?;
@@ -1587,9 +1571,9 @@ pub(crate) async fn accept(s: &ChatState, room: &str, server: Option<&str>, w: &
         }
     };
     pictures_allowed(&s.db, room, server, images, video.as_ref()).await?;
-    let mut settled = crate::emotes::settle(&s.db, w.user_id.filter(|_| w.verified), text, server).await;
+    let mut settled = crate::emotes::settle(&s.db, w.user_id.filter(|_| w.verified), text, Some(server)).await;
     let mut censored = false;
-    if let Some((server, id, version)) = watched {
+    if let Some((id, version)) = watched {
         if let Some(masked) = screen(s, server, id, version, &settled).await? {
             settled = masked;
             censored = true;
@@ -1666,7 +1650,7 @@ pub(crate) async fn accept(s: &ChatState, room: &str, server: Option<&str>, w: &
             return Err("chat is down, try again".into());
         }
     };
-    if let (Some(server), Some(_)) = (server, &id) {
+    if id.is_some() {
         crate::trending::bump(&s.redis, server, crate::trending::Event::Line);
     }
     let named = if w.verified { mentions.clone() } else { Vec::new() };
@@ -1677,7 +1661,7 @@ pub(crate) async fn accept(s: &ChatState, room: &str, server: Option<&str>, w: &
     }
     if let (Some(id), Some(user)) = (&id, w.user_id.filter(|_| w.verified)) {
         if let Some(url) = crate::unfurl::wanted(text) {
-            let job = crate::unfurl::Job::Room { room: room.to_owned(), server: server.map(str::to_owned), id: id.clone(), user, url, at: crate::unfurl::now_ms() };
+            let job = crate::unfurl::Job::Room { room: room.to_owned(), server: server.to_owned(), id: id.clone(), user, url, at: crate::unfurl::now_ms() };
             crate::unfurl::enqueue(&mut r, &job).await;
         }
     }
@@ -1730,7 +1714,7 @@ async fn on_react(
     s: &ChatState,
     at: &str,
     room: &str,
-    server: Option<&str>,
+    server: &str,
     who: &mut Option<Who>,
     speaker: &mut Speaker,
     (headers, hello, ip): (&HeaderMap, &Hello, &str),
@@ -1755,29 +1739,27 @@ async fn on_react(
     react(s, room, server, w, id, &emoji, on).await.map_err(|why| (why, None))
 }
 
-pub(crate) async fn react(s: &ChatState, room: &str, server: Option<&str>, w: &Who, id: &str, emoji: &str, on: bool) -> Result<(), &'static str> {
+pub(crate) async fn react(s: &ChatState, room: &str, server: &str, w: &Who, id: &str, emoji: &str, on: bool) -> Result<(), &'static str> {
     let Some(user) = w.user_id.filter(|_| w.verified) else { return Err(reactions::LOG_IN) };
-    if let Some(server) = server {
-        let timed_out: Result<Option<bool>, sqlx::Error> = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM timeouts t WHERE t.group_name = $2 AND t.user_id = $1 AND t.until > now())
-             FROM memberships m WHERE m.user_id = $1 AND m.group_name = $2",
-        )
-        .bind(user)
-        .bind(server)
-        .fetch_optional(&s.db)
-        .await;
-        match timed_out {
-            Ok(Some(false)) => {}
-            Ok(Some(true)) => return Err(TIMED_OUT),
-            Ok(None) => return Err("join the server first"),
-            Err(e) => {
-                log::warn!("{room}: membership: {e}");
-                return Err("chat is busy, try again");
-            }
+    let timed_out: Result<Option<bool>, sqlx::Error> = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM timeouts t WHERE t.group_name = $2 AND t.user_id = $1 AND t.until > now())
+         FROM memberships m WHERE m.user_id = $1 AND m.group_name = $2",
+    )
+    .bind(user)
+    .bind(server)
+    .fetch_optional(&s.db)
+    .await;
+    match timed_out {
+        Ok(Some(false)) => {}
+        Ok(Some(true)) => return Err(TIMED_OUT),
+        Ok(None) => return Err("join the server first"),
+        Err(e) => {
+            log::warn!("{room}: membership: {e}");
+            return Err("chat is busy, try again");
         }
     }
     if on {
-        match reactions::may_put(&s.db, user, emoji, server).await {
+        match reactions::may_put(&s.db, user, emoji, Some(server)).await {
             Ok(true) => {}
             Ok(false) => return Err(reactions::NOT_YOURS),
             Err(e) => {
@@ -1795,7 +1777,7 @@ pub(crate) async fn react(s: &ChatState, room: &str, server: Option<&str>, w: &W
     }
     match reactions::set_line(&s.db, room, id, user, emoji, on).await {
         Ok(reactions::Set::Changed) => {
-            if let (Some(server), true) = (server, on) {
+            if on {
                 crate::trending::bump(&s.redis, server, crate::trending::Event::Reaction);
             }
         }
@@ -1822,20 +1804,20 @@ pub(crate) async fn react(s: &ChatState, room: &str, server: Option<&str>, w: &W
 
 const NOTIFY_LIMIT: Duration = Duration::from_secs(5);
 
-fn notify_line(s: &ChatState, server: Option<&str>, room: &str, actor: Uuid, text: &str, mentions: Vec<String>) {
-    let Some((server, channel)) = server.and_then(|server| Some((server.to_owned(), room.strip_prefix(server)?.strip_prefix('/')?.to_owned()))) else {
+fn notify_line(s: &ChatState, server: &str, room: &str, actor: Uuid, text: &str, mentions: Vec<String>) {
+    let Some(channel) = room.strip_prefix(server).and_then(|rest| rest.strip_prefix('/')).map(str::to_owned) else {
         return;
     };
+    let server = server.to_owned();
     let db = s.db.clone();
     let redis = s.redis.clone();
     let admins = s.admins.clone();
     let text = text.to_owned();
     tokio::spawn(async move {
-        let place = crate::notify::Place::Channel(&server, &channel);
         let told = if mentions.is_empty() {
             Vec::new()
         } else {
-            match tokio::time::timeout(NOTIFY_LIMIT, crate::notify::mentioned(&db, &redis, place, actor, &text, &mentions, &admins)).await {
+            match tokio::time::timeout(NOTIFY_LIMIT, crate::notify::mentioned(&db, &redis, &server, &channel, actor, &text, &mentions, &admins)).await {
                 Ok(told) => told,
                 Err(_) => {
                     log::warn!("{server}/{channel}: the mention rows for a line timed out");
@@ -2036,7 +2018,7 @@ async fn handle_server(s: ChatState, server: String, ip: String, headers: Header
                             continue;
                         };
                         let room = format!("{server}/{channel}");
-                        let reacted = on_react(&s, &name, &room, Some(&server), &mut who, &mut speaker, (&headers, &hello, &ip), (&id, &emoji, on)).await;
+                        let reacted = on_react(&s, &name, &room, &server, &mut who, &mut speaker, (&headers, &hello, &ip), (&id, &emoji, on)).await;
                         if let Err((error, wait)) = reacted {
                             let _ = send(&mut socket, &Out::ReactRefused { error, react: &id, wait }).await;
                         }
@@ -2085,7 +2067,7 @@ async fn handle_server(s: ChatState, server: String, ip: String, headers: Header
                             continue;
                         }
                         let room = format!("{server}/{channel}");
-                        if let Err(why) = accept(&s, &room, Some(&server), w, &text, &images, (video.as_deref(), audio.as_deref()), reply.as_deref()).await {
+                        if let Err(why) = accept(&s, &room, &server, w, &text, &images, (video.as_deref(), audio.as_deref()), reply.as_deref()).await {
                             let _ = send(&mut socket, &why.frame()).await;
                             continue;
                         }
@@ -2268,8 +2250,8 @@ async fn pictures_exist(db: &sqlx::PgPool, name: &str, ids: &[String], who: Opti
     Ok(())
 }
 
-async fn pictures_allowed(db: &sqlx::PgPool, name: &str, server: Option<&str>, ids: &[String], video: Option<&Video>) -> Result<(), &'static str> {
-    use crate::moderate::{group_place, may_post, PlaceKind};
+async fn pictures_allowed(db: &sqlx::PgPool, name: &str, server: &str, ids: &[String], video: Option<&Video>) -> Result<(), &'static str> {
+    use crate::moderate::{group_place, may_post};
     let mut all: Vec<&str> = ids.iter().map(String::as_str).collect();
     if let Some(video) = video {
         all.push(&video.poster);
@@ -2277,11 +2259,7 @@ async fn pictures_allowed(db: &sqlx::PgPool, name: &str, server: Option<&str>, i
     if all.is_empty() {
         return Ok(());
     }
-    let place = match server {
-        Some(server) => group_place(db, server).await,
-        None => Ok(PlaceKind::Stream),
-    };
-    let verdict = match place {
+    let verdict = match group_place(db, server).await {
         Ok(place) => may_post(db, &all, place).await,
         Err(e) => Err(e),
     };
@@ -2907,18 +2885,6 @@ mod tests {
         assert_eq!(Peaks::of_kept(&[101]), None);
         assert_eq!(Peaks::of_kept(&[-1]), None);
         assert!(serde_json::from_value::<Audio>(serde_json::json!({ "id": "a", "duration_ms": 1, "peaks": [2.0] })).is_err());
-    }
-
-    #[test]
-    fn videos_are_off_in_a_streams_chat() {
-        let id = Some("6b1e0c3a-7c2d-4e5f-9a10-11b12c13d14e");
-        assert!(!STREAM_CHAT_VIDEO, "videos stay off in a stream's chat until it has moderation");
-        assert_eq!(stream_video_refusal(None, id, STREAM_CHAT_VIDEO), Some("videos are off in stream chat for now"));
-        assert_eq!(stream_video_refusal(None, None, STREAM_CHAT_VIDEO), None, "a line with no video goes");
-        assert_eq!(stream_video_refusal(Some("cats"), id, STREAM_CHAT_VIDEO), None, "a group channel keeps its videos");
-        assert_eq!(stream_video_refusal(None, id, true), None, "the flag turns them back on");
-        let refused: Refused = NO_STREAM_VIDEO.into();
-        assert!(matches!(refused.frame(), Out::Error { error: "videos are off in stream chat for now" }), "the socket hears it as an error and stays open");
     }
 
     #[test]
@@ -3684,17 +3650,17 @@ mod tests {
         };
         let warns = || sqlx::query_scalar::<_, i64>("SELECT count(*) FROM group_automod_warns WHERE group_name = $1 AND user_id = $2").bind(&group).bind(user);
 
-        let said = accept(&s, &room, Some(&group), &w, "hello N1GG3R and my ass", &[], (None, None), None).await.ok().unwrap();
+        let said = accept(&s, &room, &group, &w, "hello N1GG3R and my ass", &[], (None, None), None).await.ok().unwrap();
         assert!(said.id.is_some());
         assert_eq!(said.censored.as_deref(), Some("hello N*GG*R and my *ss"));
         assert_eq!(last_text(&mut r).await, "hello N*GG*R and my *ss");
-        let clean = accept(&s, &room, Some(&group), &w, "hello there", &[], (None, None), None).await.ok().unwrap();
+        let clean = accept(&s, &room, &group, &w, "hello there", &[], (None, None), None).await.ok().unwrap();
         assert_eq!(clean.censored, None);
         assert_eq!(last_text(&mut r).await, "hello there");
         assert_eq!(warns().fetch_one(&pool).await.unwrap(), 0, "censor mode never warns");
 
         sqlx::query("UPDATE group_automod SET mode = 'block', version = 2 WHERE group_name = $1").bind(&group).execute(&pool).await.unwrap();
-        match accept(&s, &room, Some(&group), &w, "hello nigger", &[], (None, None), None).await {
+        match accept(&s, &room, &group, &w, "hello nigger", &[], (None, None), None).await {
             Err(Refused::Words(words)) => assert_eq!(words, "that word isn't allowed here (warn 1/3)"),
             _ => panic!("block mode refuses"),
         }

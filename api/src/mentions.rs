@@ -92,7 +92,6 @@ pub(crate) fn from_field(raw: Option<String>) -> Vec<String> {
 
 #[derive(Debug, PartialEq, Eq, Clone)]
 pub(crate) enum Ctx {
-    Stream(String),
     Channel(String, String),
     Dm(String),
 }
@@ -103,10 +102,8 @@ pub(crate) fn parse_ctx(raw: &str) -> Option<Ctx> {
         return valid_name(name).then(|| Ctx::Dm(name.to_owned()));
     }
     let rest = raw.strip_prefix("chat:")?;
-    match rest.split_once('/') {
-        Some((server, channel)) => channel_names(server, channel).ok().map(|(server, channel)| Ctx::Channel(server, channel)),
-        None => valid_name(rest).then(|| Ctx::Stream(rest.to_owned())),
-    }
+    let (server, channel) = rest.split_once('/')?;
+    channel_names(server, channel).ok().map(|(server, channel)| Ctx::Channel(server, channel))
 }
 
 fn limit_of(asked: Option<i64>) -> i64 {
@@ -134,44 +131,26 @@ fn aimed(row: &str) -> String {
     format!("{row}.id <> $2 AND {row}.name ~>=~ $3 AND {row}.name ~<~ ($3 || '~')")
 }
 
-#[derive(Debug, Default, PartialEq, Eq)]
-pub(crate) struct Spoke {
-    uids: Vec<Option<Uuid>>,
-    names: Vec<String>,
+fn spoke_of(uids: impl IntoIterator<Item = Uuid>) -> Vec<Uuid> {
+    let mut seen: HashSet<Uuid> = HashSet::new();
+    uids.into_iter().filter(|uid| seen.insert(*uid)).collect()
 }
 
-fn spoke_of(lines: impl IntoIterator<Item = (Option<Uuid>, String)>) -> Spoke {
-    let mut seen: HashSet<String> = HashSet::new();
-    let mut spoke = Spoke::default();
-    for (uid, name) in lines {
-        let key = uid.map_or_else(|| format!("@{name}"), |id| id.to_string());
-        if seen.insert(key) {
-            spoke.uids.push(uid);
-            spoke.names.push(name);
-        }
-    }
-    spoke
-}
-
-async fn recent_speakers(redis: &Redis, room: &str) -> Spoke {
+async fn recent_speakers(redis: &Redis, room: &str) -> Vec<Uuid> {
     let mut r = redis.clone();
     let reply: StreamRangeReply = match r.xrevrange_count(crate::chat::room_key(room), "+", "-", CHATTER_SCAN).await {
         Ok(reply) => reply,
         Err(e) => {
             log::warn!("mentions: {room}: {e}");
-            return Spoke::default();
+            return Vec::new();
         }
     };
-    spoke_of(reply.ids.into_iter().filter_map(|entry| {
-        let name: String = entry.get("from")?;
-        let uid = entry.get::<String>("uid").and_then(|u| Uuid::parse_str(&u).ok());
-        Some((uid, name))
-    }))
+    spoke_of(reply.ids.into_iter().filter_map(|entry| entry.get::<String>("uid").and_then(|u| Uuid::parse_str(&u).ok())))
 }
 
 fn recent_chatters() -> &'static str {
     "SELECT u.id AS user_id, min(c.ord) AS ord
-     FROM unnest($5::uuid[], $7::text[]) WITH ORDINALITY AS c(uid, speaker, ord)
+     FROM unnest($5::uuid[]) WITH ORDINALITY AS c(uid, ord)
      JOIN streamers u ON u.id = c.uid
      GROUP BY 1"
 }
@@ -186,35 +165,17 @@ fn picked_sql(picked: &str) -> String {
     )
 }
 
-fn stream_sql() -> String {
-    let fit = fit("s");
-    let aimed = aimed("s");
-    let chatters = recent_chatters();
-    picked_sql(&format!(
-        "(SELECT s.id, 0 AS tier, 0::bigint AS ord FROM streamers s WHERE s.name = $1 AND {aimed})
-         UNION ALL
-         (SELECT s.id, 1, c.ord FROM ({chatters}) c JOIN streamers s ON s.id = c.user_id WHERE {fit} ORDER BY c.ord LIMIT $4)
-         UNION ALL
-         (SELECT s.id, 2, (b.follower_id IS NULL)::int::bigint FROM follows a
-              JOIN streamers s ON s.id = a.followed_id
-              LEFT JOIN follows b ON b.follower_id = a.followed_id AND b.followed_id = a.follower_id
-          WHERE a.follower_id = $2 AND {fit} ORDER BY b.follower_id IS NULL, s.name USING ~<~ LIMIT $4)
-         UNION ALL
-         (SELECT s.id, 3, 0::bigint FROM streamers s WHERE $6 AND {fit} ORDER BY s.name USING ~<~ LIMIT $4)"
-    ))
-}
-
 fn channel_sql() -> String {
     let fit = fit("s");
     let chatters = recent_chatters();
     let sees = sees_sql("s.id", "false");
     picked_sql(&format!(
         "(SELECT s.id, 1 AS tier, said.ord FROM ({chatters}) said JOIN streamers s ON s.id = said.user_id
-              JOIN channels c ON c.server = $1 AND c.name = $8
+              JOIN channels c ON c.server = $1 AND c.name = $7
           WHERE {fit} AND {sees} ORDER BY said.ord LIMIT $4)
          UNION ALL
          (SELECT s.id, 2, 0::bigint FROM memberships m JOIN streamers s ON s.id = m.user_id
-              JOIN channels c ON c.server = $1 AND c.name = $8
+              JOIN channels c ON c.server = $1 AND c.name = $7
           WHERE $6 AND m.group_name = $1 AND {fit} AND {sees} ORDER BY s.name USING ~<~ LIMIT $4)"
     ))
 }
@@ -259,19 +220,6 @@ pub(crate) async fn suggest(db: &PgPool, redis: &Redis, me: Uuid, admin: bool, c
     let everyone = !q.is_empty();
     let rows: Vec<HitRow> = match ctx {
         Ctx::Dm(name) => return dm_hits(db, me, name, q).await,
-        Ctx::Stream(streamer) => {
-            let spoke = recent_speakers(redis, streamer).await;
-            sqlx::query_as(&stream_sql())
-                .bind(streamer)
-                .bind(me)
-                .bind(q)
-                .bind(take)
-                .bind(&spoke.uids)
-                .bind(everyone)
-                .bind(&spoke.names)
-                .fetch_all(db)
-                .await?
-        }
         Ctx::Channel(server, channel) => {
             if !crate::groups::may_see_text(db, server, channel, Some(me), admin).await? {
                 return Err(ApiError::new(StatusCode::FORBIDDEN, NOT_SEEN));
@@ -282,9 +230,8 @@ pub(crate) async fn suggest(db: &PgPool, redis: &Redis, me: Uuid, admin: bool, c
                 .bind(me)
                 .bind(q)
                 .bind(take)
-                .bind(&spoke.uids)
+                .bind(&spoke)
                 .bind(everyone)
-                .bind(&spoke.names)
                 .bind(channel)
                 .fetch_all(db)
                 .await?
@@ -382,8 +329,8 @@ mod tests {
     }
 
     #[test]
-    fn a_context_is_a_stream_a_channel_or_a_dm() {
-        assert_eq!(parse_ctx("chat:alice"), Some(Ctx::Stream("alice".into())));
+    fn a_context_is_a_channel_or_a_dm() {
+        assert_eq!(parse_ctx("chat:alice"), None);
         assert_eq!(parse_ctx("chat:VIP/General"), Some(Ctx::Channel("vip".into(), "general".into())));
         assert_eq!(parse_ctx("dm:bob"), Some(Ctx::Dm("bob".into())));
         assert_eq!(parse_ctx("chat:"), None);
@@ -420,35 +367,21 @@ mod tests {
 
     #[test]
     fn the_queries_bind_what_they_use() {
-        let stream = stream_sql();
-        for n in 1..=7 {
-            assert!(stream.contains(&format!("${n}")), "${n} in {stream}");
-        }
-        assert!(!stream.contains("$8"));
         let channel = channel_sql();
-        for n in 1..=8 {
+        for n in 1..=7 {
             assert!(channel.contains(&format!("${n}")), "${n} in {channel}");
         }
-        assert!(!channel.contains("$9"));
-        assert!(channel.contains("c.server = $1 AND c.name = $8"));
-        assert!(stream.contains("unnest($5::uuid[], $7::text[])") && channel.contains("unnest($5::uuid[], $7::text[])"));
-        assert!(!stream.contains("chat_lines") && !channel.contains("chat_lines"));
+        assert!(!channel.contains("$8"));
+        assert!(channel.contains("c.server = $1 AND c.name = $7"));
+        assert!(channel.contains("unnest($5::uuid[]) WITH ORDINALITY AS c(uid, ord)"));
+        assert!(!channel.contains("chat_lines"));
     }
 
     #[test]
     fn the_speakers_are_kept_once_each_newest_first() {
         let a = Uuid::from_u128(1);
         let b = Uuid::from_u128(2);
-        let got = spoke_of(vec![
-            (Some(a), "ann".to_owned()),
-            (None, "pixelfan".to_owned()),
-            (Some(b), "bob".to_owned()),
-            (Some(a), "ann".to_owned()),
-            (None, "pixelfan".to_owned()),
-            (None, "ann".to_owned()),
-        ]);
-        assert_eq!(got.uids, vec![Some(a), None, Some(b), None]);
-        assert_eq!(got.names, vec!["ann", "pixelfan", "bob", "ann"]);
+        assert_eq!(spoke_of(vec![a, b, a]), vec![a, b]);
     }
 
     async fn redis() -> Redis {
@@ -481,54 +414,6 @@ mod tests {
             let _: i64 = redis().await.del(crate::chat::room_key(room)).await.unwrap();
         }
         sqlx::query("DELETE FROM streamers WHERE id = ANY($1)").bind(ids).execute(pool).await.unwrap();
-    }
-
-    #[tokio::test]
-    #[ignore]
-    async fn a_streams_list_is_the_streamer_then_chatters_then_friends_then_everyone() {
-        let pool = test_db().await;
-        let p = format!("ms{}-", std::process::id());
-        let n = |x: &str| format!("{p}{x}");
-        let streamer = row(&pool, &n("s"), Some("h")).await;
-        let me = row(&pool, &n("c"), Some("h")).await;
-        let a = row(&pool, &n("a"), Some("h")).await;
-        let b = row(&pool, &n("b"), Some("h")).await;
-        let f = row(&pool, &n("f"), Some("h")).await;
-        let o = row(&pool, &n("o"), Some("h")).await;
-        let u = row(&pool, &n("u"), None).await;
-        let t = row(&pool, &n("t"), Some("h")).await;
-        let z = row(&pool, &n("z"), Some("h")).await;
-        let room = n("s");
-        says(&pool, &room, 1, &n("a"), Some(a)).await;
-        says(&pool, &room, 2, &n("b"), Some(b)).await;
-        says(&pool, &room, 3, &n("a"), Some(a)).await;
-        says(&pool, &room, 4, &n("c"), Some(me)).await;
-        says(&pool, &room, 5, &n("u"), None).await;
-        says(&pool, &room, 6, &n("t"), Some(t)).await;
-        befriend(&pool, me, f).await;
-        befriend(&pool, me, a).await;
-        befriend(&pool, me, u).await;
-        follow(&pool, me, o).await;
-        let ctx = Ctx::Stream(room.clone());
-        let ask = |q: String, limit: i64| {
-            let (pool, ctx) = (pool.clone(), ctx.clone());
-            async move { names(suggest(&pool, &redis().await, me, false, &ctx, &q, limit).await.unwrap()) }
-        };
-
-        assert_eq!(ask(String::new(), 8).await, vec![n("s"), n("t"), n("a"), n("b"), n("f"), n("o")], "no one else on an empty q");
-        assert_eq!(ask(p.clone(), 8).await, vec![n("s"), n("t"), n("a"), n("b"), n("f"), n("o"), n("z")]);
-        assert_eq!(ask(String::new(), 2).await, vec![n("s"), n("t")]);
-        assert_eq!(ask(n("b"), 6).await, vec![n("b")]);
-        assert_eq!(ask(n("a"), 6).await, vec![n("a")], "a chatter who is a friend is listed once");
-        assert_eq!(ask(n("t"), 6).await, vec![n("t")], "another account is listed");
-        assert_eq!(ask(n("c"), 6).await, Vec::<String>::new(), "never the caller");
-        assert_eq!(ask(n("u"), 6).await, Vec::<String>::new(), "never an unverified name");
-        assert_eq!(ask(n("zz"), 6).await, Vec::<String>::new());
-
-        let own = names(suggest(&pool, &redis().await, streamer, false, &ctx, "", 6).await.unwrap());
-        assert_eq!(own, vec![n("t"), n("c"), n("a"), n("b")], "a streamer never sees themself");
-
-        forget(&pool, &[streamer, me, a, b, f, o, u, t, z], &[room]).await;
     }
 
     async fn a_member(pool: &PgPool, group: &str, user: Uuid) {

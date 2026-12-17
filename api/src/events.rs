@@ -192,14 +192,6 @@ enum In {
 enum Out {
     Me { name: Option<String>, presence: Presence, status: Status },
     Presence { name: String, presence: Presence },
-    Live {
-        name: String,
-        since: i64,
-        #[serde(flatten)]
-        card: serde_json::Map<String, Value>,
-    },
-    Ended { name: String },
-    Viewers { name: String, viewers: usize },
     Renamed { name: String, to: String },
     Dm {
         id: i64,
@@ -273,7 +265,6 @@ enum Out {
         avatar: Option<i64>,
         at: i64,
         text: String,
-        session: Option<i64>,
         #[serde(skip_serializing_if = "Option::is_none")]
         actor: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -640,53 +631,8 @@ impl Gateway {
         }
     }
 
-    async fn fan(&self, name: &str, out: Out) {
-        let f = frame_of(&out);
-        let s = self.registry.lock();
-        let named = s.watchers.get(name).into_iter().flatten();
-        let all = s.watchers.get(EVERYONE).into_iter().flatten().filter(|id| !s.watchers.get(name).is_some_and(|set| set.contains(id)));
-        for id in named.chain(all) {
-            if let Some(e) = s.by_id.get(id) {
-                e.put_frame(f.clone());
-            }
-        }
-    }
-
     async fn tell_topic(&self, topic: &str, out: Out, only: Option<&[Uuid]>) {
         self.registry.tell_topic(topic, out, only);
-    }
-
-    async fn watched_groups_of(&self, name: &str) -> Vec<String> {
-        let watched: Vec<String> = {
-            let s = self.registry.lock();
-            s.watchers.keys().filter_map(|k| group_topic(k)).map(str::to_owned).collect()
-        };
-        if watched.is_empty() {
-            return Vec::new();
-        }
-        let groups: Result<Vec<String>, sqlx::Error> = sqlx::query_scalar(
-            "SELECT m.group_name FROM memberships m JOIN streamers s ON s.id = m.user_id
-             WHERE s.name = $1 AND m.group_name = ANY($2)",
-        )
-        .bind(name)
-        .bind(&watched)
-        .fetch_all(&self.db)
-        .await;
-        match groups {
-            Ok(groups) => groups,
-            Err(e) => {
-                log::warn!("events: cannot read the groups of {name}: {e}");
-                Vec::new()
-            }
-        }
-    }
-
-    async fn fan_groups(&self, name: &str, what: &str) {
-        for group in self.watched_groups_of(name).await {
-            let mut data = serde_json::Map::new();
-            data.insert("who".into(), Value::String(name.to_owned()));
-            self.tell_topic(&format!("{GROUP_TOPIC}{group}"), Out::Group { group, what: what.to_owned(), data }, None).await;
-        }
     }
 
     async fn group_gate(&self, group: &str, accounts: &[Uuid]) -> Option<GroupGate> {
@@ -839,30 +785,6 @@ impl Gateway {
     async fn deliver(&self, entry: StreamId) {
         let (Some(kind), Some(name)): (Option<String>, Option<String>) = (entry.get("type"), entry.get("name")) else { return };
         match kind.as_str() {
-            "live" => {
-                let since: i64 = entry.get("since").unwrap_or(0);
-                let card = entry
-                    .get::<String>("card")
-                    .and_then(|card| serde_json::from_str::<Value>(&card).ok())
-                    .and_then(|card| match card {
-                        Value::Object(map) => Some(map),
-                        _ => None,
-                    })
-                    .unwrap_or_default();
-                self.fan(&name, Out::Live { name: name.clone(), since, card }).await;
-                self.push(&name).await;
-                self.fan_groups(&name, "live").await;
-            }
-            "ended" => {
-                self.fan(&name, Out::Ended { name: name.clone() }).await;
-                self.push(&name).await;
-                self.fan_groups(&name, "ended").await;
-            }
-            "viewers" => {
-                if let Some(viewers) = entry.get::<usize>("viewers") {
-                    self.fan(&name, Out::Viewers { name: name.clone(), viewers }).await;
-                }
-            }
             "status" | "seen" => self.push(&name).await,
             "renamed" => {
                 let to: Option<String> = entry.get("to");
@@ -953,7 +875,6 @@ impl Gateway {
                 let text: String = entry.get("text").unwrap_or_default();
                 let verified = entry.get::<i64>("verified") == Some(1);
                 let avatar: Option<i64> = entry.get("avatar");
-                let session: Option<i64> = entry.get("session");
                 let actor: Option<String> = entry.get("actor").filter(|id: &String| !id.is_empty());
                 let room: Option<String> = entry.get("room").filter(|room: &String| !room.is_empty());
                 let sealed = entry.get::<String>("sealed").as_deref() == Some("1");
@@ -967,7 +888,6 @@ impl Gateway {
                         avatar,
                         at,
                         text: text.clone(),
-                        session,
                         actor: actor.clone(),
                         room: room.clone(),
                         sealed,
@@ -1383,12 +1303,12 @@ mod tests {
         let s = registry.lock();
         let e = s.by_id.get(&1).unwrap();
         for _ in 0..OUT_QUEUE {
-            e.put(Out::Ended { name: "ann".into() });
+            e.put(Out::Renamed { name: "ann".into(), to: "bob".into() });
         }
         let kicked = kick.notified();
         tokio::pin!(kicked);
         assert!(futures_poll(kicked.as_mut()).is_pending(), "a full queue is not yet a kick");
-        e.put(Out::Ended { name: "ann".into() });
+        e.put(Out::Renamed { name: "ann".into(), to: "bob".into() });
         assert!(futures_poll(kicked.as_mut()).is_ready(), "one past the queue is");
         drop(s);
         let mut queued = 0;
