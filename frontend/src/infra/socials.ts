@@ -45,28 +45,6 @@ export const MAX_SOCIAL_LABEL_CHARS = 40;
 
 export const EMPTY_SOCIALS: Socials = { layout: 'row', size: 'medium', links: [] };
 
-export const SOCIAL_EXAMPLE: Record<SocialKind, string> = {
-  tiktok: 'https://tiktok.com/@you',
-  youtube: 'https://youtube.com/@you',
-  twitch: 'https://twitch.tv/you',
-  kick: 'https://kick.com/you',
-  discord: 'https://discord.gg/yourserver',
-  instagram: 'https://instagram.com/you',
-  x: 'https://x.com/you',
-  threads: 'https://threads.net/@you',
-  bluesky: 'https://bsky.app/profile/you.bsky.social',
-  facebook: 'https://facebook.com/you',
-  snapchat: 'https://snapchat.com/add/you',
-  reddit: 'https://reddit.com/u/you',
-  github: 'https://github.com/you',
-  spotify: 'https://open.spotify.com/artist/…',
-  soundcloud: 'https://soundcloud.com/you',
-  patreon: 'https://patreon.com/you',
-  telegram: 'https://t.me/you',
-  steam: 'https://steamcommunity.com/id/you',
-  web: 'https://your.site'
-};
-
 const SOCIAL_HOSTS: [SocialKind, string[]][] = [
   ['tiktok', ['tiktok.com']],
   ['youtube', ['youtube.com', 'youtu.be']],

@@ -23,6 +23,7 @@ import {
 import { hostOf, type SocialKind, type Socials as SocialsDoc, type SocialsSize } from '@/infra/socials';
 import { buttonClassName } from '@/shared-components/Button';
 import { ExternalLink } from '@/shared-components/ExternalLink';
+import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
 export const SOCIAL_ICON: Record<SocialKind, typeof RiGlobalLine> = {
@@ -64,7 +65,7 @@ const CARD: Record<SocialsSize, string> = {
   large: 'gap-3 p-6 text-lg'
 };
 const LINK =
-  'rounded-control border border-primaryStroke bg-backgroundSecondary text-textPrimary transition-colors duration-150 hover:border-primaryBlue hover:text-primaryBlue focus-visible:border-primaryBlue focus-visible:outline-none';
+  'rounded-control border border-primaryStroke bg-backgroundSecondary text-textPrimary hover:border-primaryBlue hover:text-primaryBlue focus-visible:border-primaryBlue focus-visible:outline-none';
 
 interface SocialsProps {
   name: string;
@@ -79,11 +80,12 @@ export function Socials({ name, doc, onEdit, id = 'socials', className }: Social
   if (doc.links.length === 0) {
     return (
       <div id={id} data-layout={doc.layout} data-size={doc.size} data-empty className={cn('flex flex-wrap items-center gap-3 text-textSecondary', className)}>
-        <p>{onEdit ? 'no links yet.' : `${name} has not put any links here yet.`}</p>
-        {onEdit && (
+        {onEdit ? (
           <button id="socials-edit" type="button" onClick={onEdit} className={buttonClassName('primary', 'px-3 py-1.5 text-sm')}>
             add links
           </button>
+        ) : (
+          <p>{name} has not put any links here yet.</p>
         )}
       </div>
     );
@@ -97,34 +99,32 @@ export function Socials({ name, doc, onEdit, id = 'socials', className }: Social
           const host = hostOf(link.url);
           return (
             <li key={`${link.url}-${i}`} className="min-w-0">
-              <ExternalLink
-                href={link.url}
-                from={`${name} put this link here, not this site.`}
-                data-kind={link.kind}
-                title={`${word} · ${host}`}
-                aria-label={`${word}, ${host}, opens in a new tab`}
-                className={cn(
-                  LINK,
-                  doc.layout === 'row'
-                    ? cn('inline-flex max-w-full items-center', CHIP[doc.size])
-                    : cn('flex h-full flex-col items-center justify-center text-center', CARD[doc.size])
-                )}
-              >
-                <Icon aria-hidden size={px} className="shrink-0" />
-                <span className="min-w-0 truncate font-semibold leading-tight">{word}</span>
-                {doc.layout === 'grid' && <span className="min-w-0 max-w-full truncate text-xs text-textTertiary">{host}</span>}
-              </ExternalLink>
+              <Tooltip content={`${word} · ${host}`}>
+                <ExternalLink
+                  href={link.url}
+                  from={`${name} put this link here, not this site.`}
+                  data-kind={link.kind}
+                  aria-label={`${word}, ${host}, opens in a new tab`}
+                  className={cn(
+                    LINK,
+                    doc.layout === 'row'
+                      ? cn('inline-flex max-w-full items-center', CHIP[doc.size])
+                      : cn('flex h-full flex-col items-center justify-center text-center', CARD[doc.size])
+                  )}
+                >
+                  <Icon aria-hidden size={px} className="shrink-0" />
+                  <span className="min-w-0 truncate font-semibold leading-tight">{word}</span>
+                  {doc.layout === 'grid' && <span className="min-w-0 max-w-full truncate text-xs text-textTertiary">{host}</span>}
+                </ExternalLink>
+              </Tooltip>
             </li>
           );
         })}
       </ul>
       {onEdit && (
-        <p className="mt-3 text-sm text-textTertiary">
-          yours.{' '}
-          <button id="socials-edit" type="button" onClick={onEdit} className="text-primaryBlue underline-offset-2 hover:underline">
-            edit the links
-          </button>
-        </p>
+        <button id="socials-edit" type="button" onClick={onEdit} className={buttonClassName('secondary', 'mt-3 px-3 py-1.5 text-sm')}>
+          edit links
+        </button>
       )}
     </div>
   );

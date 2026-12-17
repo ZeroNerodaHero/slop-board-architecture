@@ -188,11 +188,11 @@ export function setSocialsSize(size: SocialsSize) {
   editSocials((doc) => ({ ...doc, size }));
 }
 
-export async function saveMySocials(): Promise<boolean> {
+export async function saveMySocials(): Promise<Socials | null> {
   const name = store.get(myNameAtom);
   if (!isValidName(name)) {
     store.set(profileSocialsStatusAtom, 'pick a name first');
-    return false;
+    return null;
   }
   const draft = store.get(profileSocialsAtom);
   const links: SocialLink[] = [];
@@ -200,7 +200,7 @@ export async function saveMySocials(): Promise<boolean> {
     const url = socialHref(link.url);
     if (!url) {
       store.set(profileSocialsStatusAtom, `not saved: link ${i + 1} is not a url`);
-      return false;
+      return null;
     }
     links.push({ kind: link.kind, url, label: link.label.trim() });
   }
@@ -212,10 +212,10 @@ export async function saveMySocials(): Promise<boolean> {
       store.set(loadedSocialsAtom, socialsKey(kept));
       if (store.get(profileSocialsAtom) === draft) store.set(profileSocialsAtom, kept);
     }
-    return true;
+    return kept;
   } catch (err) {
     store.set(profileSocialsStatusAtom, `not saved: ${messageOf(err)}`);
-    return false;
+    return null;
   }
 }
 
