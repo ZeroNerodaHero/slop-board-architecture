@@ -911,6 +911,7 @@ export function ChatPanel({
   const settled = useSettledPause(paused && !pinned, linesGap, touch);
   const behind = useAtomValue(room.behindAtom);
   const scrollTick = useAtomValue(room.scrollAtom);
+  const shake = useAtomValue(room.shakeAtom);
   const wait = useCountdown(useAtomValue(room.waitAtom));
   const emotes = useEmoteComplete({ value: draft, onChange: (next) => room.setDraft(next), input: textRef, id: 'chat-emotes', group: name });
   const mentions = useMentionComplete({
@@ -1205,6 +1206,8 @@ export function ChatPanel({
               }}
               disabled={slot.disabled}
               aria-describedby={slot['aria-describedby']}
+              aria-invalid={slot['aria-invalid']}
+              data-shake={slot['data-shake']}
               placeholder={slot.placeholder}
               aria-label={me ? `comment as ${me}` : 'comment'}
               autoComplete="off"
@@ -1237,7 +1240,9 @@ export function ChatPanel({
                 }}
               >
                 {wait > 0 ? (
-                  <span className="inline-block">{waitWords(wait)}</span>
+                  <span key={shake} className="inline-block motion-safe:animate-shake">
+                    {waitWords(wait)}
+                  </span>
                 ) : sending ? (
                   <span className="relative flex items-center">
                     <RiLoader4Line aria-hidden size={16} className="motion-safe:animate-spin" />

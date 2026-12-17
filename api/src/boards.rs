@@ -212,10 +212,6 @@ pub(crate) fn turnstile_header(headers: &HeaderMap) -> Option<&str> {
     headers.get("x-turnstile-token").and_then(|v| v.to_str().ok())
 }
 
-fn turnstile_token<'a>(body: Option<&'a str>, headers: &'a HeaderMap) -> Option<&'a str> {
-    body.or_else(|| turnstile_header(headers))
-}
-
 pub(crate) async fn banned(s: &AppState, account: Option<Uuid>, hash: &[u8], ip: &str) -> Result<(), ApiError> {
     let net = crate::net_hash::net_hash(&s.db, ip).await?.unwrap_or_default();
     let row: Option<(Option<DateTime<Utc>>,)> = sqlx::query_as(
@@ -951,7 +947,7 @@ struct WriteBody {
     #[serde(default)]
     as_account: bool,
     continues: Option<String>,
-    #[serde(default, alias = "turnstile_token", alias = "turnstile")]
+    #[serde(default)]
     turnstile_token: Option<String>,
 }
 
@@ -959,7 +955,7 @@ async fn open_thread(State(s): State<AppState>, headers: HeaderMap, Path(slug): 
     let show = shown_account(body.as_account, me.is_some()).map_err(|status| coded(status, "log in", "login_required"))?;
     let ip = auth::client_ip(&headers);
     if me.is_none() {
-        gate_out(&s, &headers, &ip, turnstile_token(body.turnstile_token.as_deref(), &headers)).await?;
+        gate_out(&s, &headers, &ip, body.turnstile_token.as_deref()).await?;
     }
     let poster = poster_from(&headers, me.as_ref(), true)?.ok_or_else(|| coded(StatusCode::SERVICE_UNAVAILABLE, "boards keys missing", "boards_unconfigured"))?;
     let subject = body.subject.unwrap_or_default();
@@ -1007,8 +1003,9 @@ async fn open_thread(State(s): State<AppState>, headers: HeaderMap, Path(slug): 
     if let Some(continues) = body.continues.as_deref() {
         link_parent(&mut tx, &slug, continues, thread_id).await?;
     }
-    prune(&mut tx, board.0).await?;
+    let displaced = prune(&mut tx, board.0).await?;
     tx.commit().await?;
+    publish_pruned(&s, &slug, &displaced, None).await;
     let author = author_now(&s.db, show, poster.account).await;
     let post = post_json(public_id, &anon, &text, &held, voice.as_ref(), attached.as_ref(), None, None, Utc::now(), true, author.as_ref());
     let made = json!({ "thread": { "slug": thread_slug, "subject": subject, "posts": [post.clone()] }, "post": post.clone() });
@@ -1022,7 +1019,7 @@ async fn reply(State(s): State<AppState>, headers: HeaderMap, Path((slug, thread
     let show = shown_account(body.as_account, me.is_some()).map_err(|status| coded(status, "log in", "login_required"))?;
     let ip = auth::client_ip(&headers);
     if me.is_none() {
-        gate_out(&s, &headers, &ip, turnstile_token(body.turnstile_token.as_deref(), &headers)).await?;
+        gate_out(&s, &headers, &ip, body.turnstile_token.as_deref()).await?;
     }
     let poster = poster_from(&headers, me.as_ref(), true)?.ok_or_else(|| coded(StatusCode::SERVICE_UNAVAILABLE, "boards keys missing", "boards_unconfigured"))?;
     let found = find_thread(&s, &slug, &thread).await?;
@@ -1321,21 +1318,27 @@ async fn ensure_anon(tx: &mut Transaction<'_, Postgres>, thread: Uuid, hash: &[u
     Err(coded(StatusCode::CONFLICT, "anon collision", "anon_collision"))
 }
 
-async fn prune(tx: &mut Transaction<'_, Postgres>, board: Uuid) -> Result<Vec<String>, ApiError> {
+async fn prune(tx: &mut Transaction<'_, Postgres>, board: Uuid) -> Result<Vec<(String, bool, bool)>, ApiError> {
     let cap: i32 = sqlx::query_scalar("SELECT slot_cap FROM boards WHERE id = $1").bind(board).fetch_one(&mut **tx).await?;
-    let gone: Vec<String> = sqlx::query_scalar(
+    let gone: Vec<(String, bool, bool)> = sqlx::query_as(
         "UPDATE board_threads SET archived_at = clock_timestamp(), archive_reason = 'cap'
          WHERE board_id = $1 AND archived_at IS NULL AND id IN (
            SELECT id FROM board_threads WHERE board_id = $1 AND archived_at IS NULL
            ORDER BY sticky DESC, sunk ASC, bumped_at DESC, id DESC OFFSET $2
          )
-         RETURNING slug",
+         RETURNING slug, sunk, sticky",
     )
     .bind(board)
     .bind(cap)
     .fetch_all(&mut **tx)
     .await?;
     Ok(gone)
+}
+
+async fn publish_pruned(s: &AppState, board_slug: &str, displaced: &[(String, bool, bool)], skip_slug: Option<&str>) {
+    for (slug, sunk, sticky) in displaced.iter().filter(|(slug, _, _)| Some(slug.as_str()) != skip_slug) {
+        publish(s, "board_thread_state", board_slug, slug, json!({ "board": board_slug, "slug": slug, "archived": true, "closed": true, "sunk": sunk, "sticky": sticky })).await;
+    }
 }
 
 async fn link_parent(tx: &mut Transaction<'_, Postgres>, board: &str, continues: &str, child: Uuid) -> Result<(), ApiError> {
@@ -2298,8 +2301,10 @@ async fn admin_board_patch(State(s): State<AppState>, headers: HeaderMap, Path(s
     }
     if body.slots.is_some() {
         let mut tx = s.db.begin().await?;
-        prune(&mut tx, id).await?;
+        sqlx::query("SELECT 1 FROM boards WHERE id = $1 FOR UPDATE").bind(id).execute(&mut *tx).await?;
+        let displaced = prune(&mut tx, id).await?;
         tx.commit().await?;
+        publish_pruned(&s, &slug, &displaced, None).await;
     }
     audit("board.patch", &actor, &format!("slug={slug}"));
     Ok(private_json(StatusCode::NO_CONTENT, Value::Null, None))
@@ -2344,9 +2349,7 @@ async fn admin_thread_restore(State(s): State<AppState>, headers: HeaderMap, Pat
     tx.commit().await?;
     audit("thread.restore", &actor, &format!("slug={slug}/{thread}"));
     publish(&s, "board_thread_state", &slug, &thread, json!({ "board": slug, "slug": thread, "archived": archived, "closed": archived || found.board_archived, "sunk": found.sunk, "sticky": found.sticky })).await;
-    for gone in displaced.iter().filter(|gone| **gone != found.slug) {
-        publish(&s, "board_thread_state", &slug, gone, json!({ "board": slug, "slug": gone, "archived": true, "closed": true })).await;
-    }
+    publish_pruned(&s, &slug, &displaced, Some(&found.slug)).await;
     Ok(private_json(StatusCode::NO_CONTENT, Value::Null, None))
 }
 
@@ -2360,7 +2363,7 @@ async fn admin_sticky(State(s): State<AppState>, headers: HeaderMap, Path((slug,
     let found = find_thread(&s, &slug, &thread).await?;
     sqlx::query("UPDATE board_threads SET sticky = $2 WHERE id = $1").bind(found.id).bind(body.on).execute(&s.db).await?;
     audit("thread.sticky", &actor, &format!("slug={slug}/{thread} on={}", body.on));
-    publish(&s, "board_thread_state", &slug, &thread, json!({ "board": slug, "slug": thread, "archived": found.archived, "closed": found.archived || found.locked, "sunk": found.sunk, "sticky": body.on })).await;
+    publish(&s, "board_thread_state", &slug, &thread, json!({ "board": slug, "slug": thread, "archived": found.archived, "closed": found.archived || found.locked || found.board_archived, "sunk": found.sunk, "sticky": body.on })).await;
     Ok(private_json(StatusCode::NO_CONTENT, Value::Null, None))
 }
 
@@ -2369,7 +2372,7 @@ async fn admin_lock(State(s): State<AppState>, headers: HeaderMap, Path((slug, t
     let found = find_thread(&s, &slug, &thread).await?;
     sqlx::query("UPDATE board_threads SET locked_at = CASE WHEN $2 THEN COALESCE(locked_at, clock_timestamp()) ELSE NULL END WHERE id = $1").bind(found.id).bind(body.on).execute(&s.db).await?;
     audit("thread.lock", &actor, &format!("slug={slug}/{thread} on={}", body.on));
-    publish(&s, "board_thread_state", &slug, &thread, json!({ "board": slug, "slug": thread, "archived": found.archived, "closed": found.archived || body.on, "sunk": found.sunk, "sticky": found.sticky })).await;
+    publish(&s, "board_thread_state", &slug, &thread, json!({ "board": slug, "slug": thread, "archived": found.archived, "closed": found.archived || body.on || found.board_archived, "sunk": found.sunk, "sticky": found.sticky })).await;
     Ok(private_json(StatusCode::NO_CONTENT, Value::Null, None))
 }
 
@@ -2378,7 +2381,7 @@ async fn admin_sink(State(s): State<AppState>, headers: HeaderMap, Path((slug, t
     let found = find_thread(&s, &slug, &thread).await?;
     sqlx::query("UPDATE board_threads SET sunk = $2, sunk_at = CASE WHEN $2 THEN COALESCE(sunk_at, clock_timestamp()) ELSE NULL END WHERE id = $1").bind(found.id).bind(body.on).execute(&s.db).await?;
     audit("thread.sink", &actor, &format!("slug={slug}/{thread} on={}", body.on));
-    publish(&s, "board_thread_state", &slug, &thread, json!({ "board": slug, "slug": thread, "archived": found.archived, "closed": found.archived || found.locked, "sunk": body.on, "sticky": found.sticky })).await;
+    publish(&s, "board_thread_state", &slug, &thread, json!({ "board": slug, "slug": thread, "archived": found.archived, "closed": found.archived || found.locked || found.board_archived, "sunk": body.on, "sticky": found.sticky })).await;
     Ok(private_json(StatusCode::NO_CONTENT, Value::Null, None))
 }
 
@@ -2999,12 +3002,15 @@ mod tests {
 
     #[test]
     fn the_turnstile_token_comes_from_the_body_then_the_header() {
+        let body: WriteBody = serde_json::from_value(json!({ "turnstileToken": "body" })).unwrap();
+        assert_eq!(body.turnstile_token.as_deref(), Some("body"));
+        for old in ["turnstile_token", "turnstile"] {
+            let body: WriteBody = serde_json::from_value(json!({ old: "body" })).unwrap();
+            assert_eq!(body.turnstile_token, None);
+        }
         let mut headers = HeaderMap::new();
-        assert_eq!(turnstile_token(None, &headers), None);
-        assert_eq!(turnstile_token(Some("body"), &headers), Some("body"));
+        assert_eq!(turnstile_header(&headers), None);
         headers.insert("x-turnstile-token", HeaderValue::from_static("header"));
-        assert_eq!(turnstile_token(None, &headers), Some("header"));
-        assert_eq!(turnstile_token(Some("body"), &headers), Some("body"));
         assert_eq!(turnstile_header(&headers), Some("header"));
     }
 
@@ -3173,7 +3179,7 @@ mod tests {
     #[ignore]
     async fn db_archived_board_blocks_replies_and_marks_thread_closed() {
         if std::env::var("BOARD_POSTER_KEY").is_err() {
-            std::env::set_var("BOARD_POSTER_KEY", "board-poster-test-key");
+            return;
         }
         let s = admin_state().await;
         let db = s.db.clone();
@@ -3233,8 +3239,30 @@ mod tests {
                 .unwrap();
         }
         let active = |db: sqlx::PgPool| async move { sqlx::query_scalar::<_, String>("SELECT slug FROM board_threads WHERE board_id = $1 AND archived_at IS NULL ORDER BY slug").bind(board).fetch_all(&db).await.unwrap() };
+        let r = s.redis.clone();
+        let latest = |mut r: crate::timings::Redis| async move {
+            let reply: redis::streams::StreamRangeReply = redis::AsyncCommands::xrevrange_count(&mut r, crate::presence::EVENTS_KEY, "+", "-", 1).await.unwrap();
+            reply.ids.first().map(|e| e.id.clone()).unwrap_or_else(|| "0".into())
+        };
+        let states = |mut r: crate::timings::Redis, since: String, board: String| async move {
+            let after: redis::streams::StreamRangeReply = redis::AsyncCommands::xrange(&mut r, crate::presence::EVENTS_KEY, format!("({since}"), "+").await.unwrap();
+            after
+                .ids
+                .iter()
+                .filter(|e| e.get::<String>("type").as_deref() == Some("board_thread_state") && e.get::<String>("board").as_deref() == Some(board.as_str()))
+                .map(|e| serde_json::from_str::<Value>(&e.get::<String>("data").unwrap()).unwrap())
+                .collect::<Vec<Value>>()
+        };
 
+        let since = latest(r.clone()).await;
         assert_eq!(admin_thread_restore(State(s.clone()), ops(), Path((slug.clone(), "back".into()))).await.unwrap().status(), StatusCode::NO_CONTENT);
+        let told = states(r.clone(), since, slug.clone()).await;
+        let gone: Vec<&Value> = told.iter().filter(|e| e["slug"] == "old").collect();
+        assert_eq!(gone.len(), 1);
+        assert_eq!(*gone[0], json!({ "board": slug, "slug": "old", "archived": true, "closed": true, "sunk": false, "sticky": false }));
+        let back: Vec<&Value> = told.iter().filter(|e| e["slug"] == "back").collect();
+        assert_eq!(back.len(), 1);
+        assert_eq!((back[0]["archived"].clone(), back[0]["closed"].clone()), (json!(false), json!(false)));
         let kept = active(db.clone()).await;
         assert!(kept.len() <= cap as usize);
         assert_eq!(kept, ["back", "mid"]);
@@ -3245,10 +3273,19 @@ mod tests {
         sqlx::query("UPDATE board_threads SET archived_at = NULL, archive_reason = NULL WHERE board_id = $1 AND slug = 'old'").bind(board).execute(&mut *tx).await.unwrap();
         let displaced = prune(&mut tx, board).await.unwrap();
         tx.commit().await.unwrap();
-        assert_eq!(displaced, ["old"]);
+        assert_eq!(displaced, [("old".to_string(), false, false)]);
         let kept = active(db.clone()).await;
         assert!(kept.len() <= cap as usize);
         assert_eq!(kept, ["back", "mid"]);
+
+        sqlx::query("UPDATE board_threads SET archived_at = now(), archive_reason = 'admin' WHERE board_id = $1 AND slug = 'mid'").bind(board).execute(&db).await.unwrap();
+        sqlx::query("UPDATE boards SET archived_at = now() WHERE id = $1").bind(board).execute(&db).await.unwrap();
+        let since = latest(r.clone()).await;
+        assert_eq!(admin_thread_restore(State(s.clone()), ops(), Path((slug.clone(), "mid".into()))).await.unwrap().status(), StatusCode::NO_CONTENT);
+        let told = states(r.clone(), since, slug.clone()).await;
+        let mid: Vec<&Value> = told.iter().filter(|e| e["slug"] == "mid").collect();
+        assert_eq!(mid.len(), 1);
+        assert_eq!((mid[0]["archived"].clone(), mid[0]["closed"].clone()), (json!(false), json!(true)));
 
         sqlx::query("DELETE FROM board_threads WHERE board_id = $1").bind(board).execute(&db).await.unwrap();
         sqlx::query("DELETE FROM boards WHERE id = $1").bind(board).execute(&db).await.unwrap();

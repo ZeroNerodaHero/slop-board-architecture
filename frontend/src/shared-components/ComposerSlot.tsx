@@ -7,7 +7,7 @@ import {
   RiLoginBoxLine,
   RiShieldLine
 } from '@remixicon/react';
-import type { ReactNode } from 'react';
+import { type ReactNode, useEffect, useRef } from 'react';
 
 import {
   type ComposerFlash,
@@ -37,6 +37,8 @@ export interface ComposerFieldProps {
   placeholder: string;
   disabled: boolean;
   'aria-describedby': string;
+  'aria-invalid'?: true;
+  'data-shake'?: number;
   className: string;
 }
 
@@ -117,20 +119,32 @@ export function ComposerSlot({
   replace,
   attrs
 }: ComposerSlotProps) {
+  const pill = useRef<HTMLDivElement | null>(null);
   const error = flash?.kind === 'error' ? flash : null;
   const confirm = flash?.kind === 'confirm';
   const disabled = fieldDisabled(state);
   const right = rightSlotOf(state, flash, empty);
   const statusId = `${id}-status`;
+  const errorAt = error?.at;
   const over = countShown(count);
+
+  useEffect(() => {
+    if (errorAt === undefined) return;
+    for (const el of pill.current?.querySelectorAll<HTMLElement>('[data-shake]') ?? []) {
+      el.style.animation = 'none';
+      void el.offsetWidth;
+      el.style.animation = '';
+    }
+  }, [errorAt]);
 
   const fieldProps: ComposerFieldProps = {
     placeholder: placeholderOf(state, flash, placeholder),
     disabled,
     'aria-describedby': statusId,
+    ...(error ? { 'aria-invalid': true as const, 'data-shake': error.at } : {}),
     className: cn(
       disabled && 'bg-backgroundSecondary aria-disabled:cursor-default aria-disabled:opacity-100 bubble:bg-transparent',
-      error && 'border-decrease focus:border-decrease bubble:border-transparent',
+      error && 'border-decrease focus:border-decrease bubble:border-transparent motion-safe:animate-shake bubble:motion-safe:animate-none',
       confirm && 'border-increase focus:border-increase bubble:border-transparent',
       over && 'pr-12'
     )
@@ -161,14 +175,17 @@ export function ComposerSlot({
 
   return (
     <div
+      ref={pill}
       {...attrs}
       data-state={state.kind}
       data-flash={flash?.kind}
+      {...(error ? { 'data-shake': error.at } : {})}
       className={cn(
         'relative',
         className,
         disabled && 'bubble:bg-backgroundSecondary',
-        error && 'bubble:border-decrease bubble:focus-within:border-decrease',
+        error && 'bubble:border-decrease bubble:focus-within:border-decrease bubble:motion-safe:animate-shake',
+        error && swapped && 'motion-safe:animate-shake',
         confirm && 'bubble:border-increase bubble:focus-within:border-increase'
       )}
     >

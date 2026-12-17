@@ -1649,6 +1649,8 @@ export function FriendChat() {
                     placeholder={slot.placeholder}
                     disabled={slot.disabled}
                     aria-describedby={slot['aria-describedby']}
+                    aria-invalid={slot['aria-invalid']}
+                    data-shake={slot['data-shake']}
                     aria-label={`message ${name}`}
                     maxLength={MAX_CHARS + 50}
                     autoComplete="off"
