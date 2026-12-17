@@ -92,7 +92,7 @@ test('a voice message is played from the api by its id', () => {
 
 test('audioOf keeps a good waveform and drops a bad one', () => {
   assert.deepEqual(audioOf({ id: ID, duration_ms: 1000, peaks: [0, 0.5, 1] }), { id: ID, duration_ms: 1000, peaks: [0, 0.5, 1] });
-  for (const peaks of [[], [1.2], [-0.1], ['a'], [Number.NaN], null, 'x', new Array(MAX_PEAKS + 1).fill(0.5)]) {
+  for (const peaks of [[], [1.2], [-0.1], ['a'], [Number.NaN], null, 'x', Array.from({ length: MAX_PEAKS + 1 }, () => 0.5)]) {
     assert.deepEqual(audioOf({ id: ID, duration_ms: 1000, peaks }), { id: ID, duration_ms: 1000 }, JSON.stringify(peaks));
   }
 });
@@ -103,9 +103,9 @@ test('peaksFrom squeezes any number of levels into the bar count, loudest at one
   assert.equal(peaks.length, PEAK_COUNT);
   assert.equal(Math.max(...peaks), 1);
   assert.ok(peaks.every((v) => v >= 0 && v <= 1));
-  assert.equal(peaksFrom(new Array(500).fill(0).map((_, i) => (i % 7) / 7))?.length, PEAK_COUNT);
+  assert.equal(peaksFrom(Array.from({ length: 500 }, (_, i) => (i % 7) / 7))?.length, PEAK_COUNT);
   assert.equal(peaksFrom([]), undefined);
-  assert.deepEqual(peaksFrom([0, 0]), new Array(PEAK_COUNT).fill(0));
+  assert.deepEqual(peaksFrom([0, 0]), Array.from({ length: PEAK_COUNT }, () => 0));
   assert.ok(peaksOf(peaksFrom([0.3, 0.9, 0.1])));
 });
 

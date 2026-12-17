@@ -40,6 +40,15 @@ export function useKeyboard(): Keyboard {
   );
 }
 
+export function watchKeyboard(changed: (now: Keyboard, before: Keyboard) => void): () => void {
+  let before = state;
+  return subscribe(() => {
+    const was = before;
+    before = state;
+    changed(state, was);
+  });
+}
+
 const holders = new Set<string>();
 let phoneNow = false;
 let pinned: { y: number; path: string } | null = null;
@@ -76,10 +85,6 @@ export function usePinnedPage(on: boolean) {
     hold(by);
     return () => release(by);
   }, [on]);
-}
-
-export function useTypingIn(id: string): boolean {
-  return useKeyboard().focused?.id === id;
 }
 
 const NOT_TYPED = new Set(['checkbox', 'radio', 'range', 'file', 'color', 'button', 'submit', 'reset', 'image', 'hidden']);

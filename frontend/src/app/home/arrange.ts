@@ -1,81 +1,7 @@
-export const HOME_WALL = 6;
-
 type Named = { name: string };
-type Viewers = (name: string) => number | null;
 
-export function byViewers<T extends Named>(list: readonly T[], viewersOf: Viewers): T[] {
-  return list
-    .map((item, at) => ({ item, at, viewers: viewersOf(item.name) ?? 0 }))
-    .sort((a, b) => b.viewers - a.viewers || a.at - b.at)
-    .map(({ item }) => item);
-}
-
-export type TileSize = 'solo' | 'lead' | 'tall' | 'large' | 'stack' | 'wide' | 'medium' | 'small';
-
-export function tileSize(rank: number, total: number): TileSize {
-  if (rank === 1) return total === 1 ? 'solo' : 'lead';
-  if (rank <= 3) return total === 2 ? 'tall' : 'large';
-  if (rank <= 6) return 'medium';
-  return 'small';
-}
-
-export interface Tile<T> {
-  stream: T;
-  rank: number;
-  viewers: number;
-  share: number;
-  size: TileSize;
-}
-
-export function mosaic<T extends Named>(list: readonly T[], viewersOf: Viewers): Tile<T>[] {
-  const ranked = byViewers(list, viewersOf);
-  const total = ranked.reduce((sum, stream) => sum + (viewersOf(stream.name) ?? 0), 0);
-  return ranked.map((stream, at) => {
-    const viewers = viewersOf(stream.name) ?? 0;
-    return { stream, rank: at + 1, viewers, share: total > 0 ? viewers / total : 0, size: tileSize(at + 1, ranked.length) };
-  });
-}
-
-export function wallSize(rank: number, total: number): TileSize {
-  if (rank === 1) return total === 1 ? 'solo' : 'lead';
-  if (total === 2) return 'tall';
-  if (total === 4) return 'stack';
-  if (rank <= 3) return 'large';
-  return total === 5 ? 'wide' : 'medium';
-}
-
-export function wall<T extends Named>(list: readonly T[], viewersOf: Viewers, cap = HOME_WALL): Tile<T>[] {
-  const tiles = mosaic(list, viewersOf).slice(0, cap);
-  const head = Math.min(tiles.length, HOME_WALL);
-  return tiles.map((tile) => ({ ...tile, size: tile.rank <= HOME_WALL ? wallSize(tile.rank, head) : 'medium' }));
-}
-
-export function matching<T extends { name: string; bio: string }>(list: T[] | undefined, query: string): T[] | undefined {
-  const needle = query.trim().toLowerCase();
-  if (!list || !needle) return list;
-  return list.filter((stream) => stream.name.toLowerCase().includes(needle) || stream.bio.toLowerCase().includes(needle));
-}
-
-export function oddLast(rank: number, total: number): boolean {
-  return total > 1 && rank === total && (total - 1) % 2 === 1;
-}
-
-export function uptime(iso: string | null, now: number): string {
-  if (!iso) return '';
-  const mins = Math.max(0, Math.floor((now - Date.parse(iso)) / 60_000));
-  if (mins < 1) return 'now';
-  if (mins < 60) return `${mins}m`;
-  const hours = Math.floor(mins / 60);
-  if (hours < 24) return `${hours}h ${String(mins % 60).padStart(2, '0')}m`;
-  return `${Math.floor(hours / 24)}d ${hours % 24}h`;
-}
-
-type Grouped = { name: string; members: number; live?: string[] };
+type Grouped = { name: string; members: number };
 type Joined = Grouped & { favorite?: boolean; joined_at?: number | null; created_at?: number };
-
-export function liveCount(group: { live?: string[] }): number {
-  return group.live?.length ?? 0;
-}
 
 export function featuredGroup<G extends Grouped>(groups: readonly G[]): G | null {
   let best: G | null = null;
@@ -84,26 +10,9 @@ export function featuredGroup<G extends Grouped>(groups: readonly G[]): G | null
       best = group;
       continue;
     }
-    const more = liveCount(group) - liveCount(best);
-    if (more > 0 || (more === 0 && group.members > best.members)) best = group;
+    if (group.members > best.members) best = group;
   }
   return best;
-}
-
-export function liveInGroups<S extends Named, G extends Grouped>(groups: readonly G[], streams: readonly S[]): { stream: S; group: G }[] {
-  const groupOf = new Map<string, G>();
-  for (const group of groups) for (const name of group.live ?? []) if (!groupOf.has(name)) groupOf.set(name, group);
-  const found: { stream: S; group: G }[] = [];
-  for (const stream of streams) {
-    const group = groupOf.get(stream.name);
-    if (group) found.push({ stream, group });
-  }
-  return found;
-}
-
-export function liveOf<S extends Named>(group: { live?: string[] }, streams: readonly S[]): S[] {
-  const names = new Set(group.live ?? []);
-  return streams.filter((stream) => names.has(stream.name));
 }
 
 export type GroupSort = 'members' | 'recent' | 'oldest';

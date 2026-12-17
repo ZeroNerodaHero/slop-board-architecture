@@ -68,14 +68,14 @@ test('local candidates filter by prefix, case-insensitive', () => {
 });
 
 test('guests, skipped lines and me are not candidates', () => {
-  const lines = [line('guest', { verified: false }), line('bot', { groups: [{ name: 'bot' }, { name: 'mods' }] }), line('mod', { groups: [{ name: 'mods' }] }), line('me'), line('ann'), line('host', { verified: false, streamer: true })];
+  const lines = [line('guest', { verified: false }), line('bot', { groups: [{ name: 'bot' }, { name: 'mods' }] }), line('mod', { groups: [{ name: 'mods' }] }), line('me'), line('ann')];
   const found = localMentions(lines, '', { me: 'me', hide: 'bot' });
-  assert.deepEqual(names(found), ['host', 'ann', 'mod']);
+  assert.deepEqual(names(found), ['ann', 'mod']);
 });
 
-test('the streamer is always first when it matches, even with no lines', () => {
+test('the first name is always first when it matches, even with no lines', () => {
   assert.deepEqual(names(localMentions([], '', { first: 'host' })), ['host']);
-  const lines = [line('ann'), line('host', { streamer: true, avatar: 4 }), line('hal')];
+  const lines = [line('ann'), line('host', { avatar: 4 }), line('hal')];
   const found = localMentions(lines, 'h', { first: 'host' });
   assert.deepEqual(names(found), ['host', 'hal']);
   assert.equal(found[0]?.avatar, 4);
@@ -172,7 +172,7 @@ test('the bare @ server result never narrows a typed prefix', () => {
   assert.deepEqual(nearMentions(cache, ''), []);
 });
 
-test('a bare @ list merges the server tiers after the streamer, capped at 6, and navigates bottom-up', () => {
+test('a bare @ list merges the server tiers after the first name, capped at 6, and navigates bottom-up', () => {
   const local = localMentions([], '', { first: 'host' });
   assert.deepEqual(names(local), ['host']);
   assert.equal(askMentions('room', 'me', '', local.length), true);

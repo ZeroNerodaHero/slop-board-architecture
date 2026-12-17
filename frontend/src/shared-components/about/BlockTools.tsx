@@ -42,7 +42,6 @@ import { cn } from '@/utils/cn';
 
 import { ColorPick } from './ColorPick';
 import { ColorPop, popFocusables } from './ColorPop';
-import { DayFields } from './DayFields';
 
 export const TOOL =
   'flex size-7 max-md:size-11 items-center justify-center rounded-control border border-primaryStroke bg-backgroundSecondary text-textSecondary transition-colors hover:border-primaryBlue hover:text-textPrimary disabled:opacity-40 disabled:hover:border-primaryStroke';
@@ -260,7 +259,6 @@ export function BlockSettings({
   const [open, setOpen] = useState(false);
   const targets = useRef<HTMLDivElement>(null);
   const wants = WANTS[b.kind];
-  const schedule = b.kind === 'schedule';
 
   const id = (part: string) => `about-set-${part}`;
   const paintTo = (hex: string) => onPatch(hex && b.fill !== 'card' ? { paint: hex, fill: 'card' } : { paint: hex });
@@ -392,13 +390,12 @@ export function BlockSettings({
         onChange={(font) => onPatch({ font })}
         className="w-full text-sm max-md:h-10 max-md:text-base"
       />
-      {schedule && <DayFields b={b} name={name} onPatch={onPatch} />}
     </>
   );
 
   const link = wants.href && !RETIRED_KINDS.has(b.kind) && !isVideo(b);
   const settings = !UNSTYLED.has(b.kind) && (
-    <section aria-label="style" className={cn(SECTION, schedule && 'min-h-0')}>
+    <section aria-label="style" className={SECTION}>
       {style}
     </section>
   );
@@ -437,7 +434,7 @@ export function BlockSettings({
   );
 
   return (
-    <div id="about-block-settings" className={cn('flex min-h-full flex-col gap-2.5', schedule && 'h-full')}>
+    <div id="about-block-settings" className="flex min-h-full flex-col gap-2.5">
       {settings}
       {MORE.has(b.kind) && (
         <section aria-label="content" className={SECTION}>

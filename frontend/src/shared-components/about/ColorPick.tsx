@@ -1,6 +1,6 @@
 import { type KeyboardEvent, type PointerEvent, useState } from 'react';
 
-import { CHECKER, type Hsv, SEE_THROUGH, checkered, cleanColor, cleanHex, colorText, hexToHsv, hsvToHex, joinColor, splitColor } from '@/infra/about-blocks';
+import { CHECKER, type Hsv, SEE_THROUGH, checkered, cleanColor, colorText, hexToHsv, hsvToHex, joinColor, splitColor } from '@/infra/about-blocks';
 import { INPUT } from '@/shared-components/input';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
@@ -229,28 +229,5 @@ export function ColorPick({
         </Tooltip>
       </div>
     </div>
-  );
-}
-
-export function ColorChip({ id, word, value, open, onClick }: { id: string; word: string; value: string; open: boolean; onClick: () => void }) {
-  return (
-    <button
-      id={id}
-      type="button"
-      aria-expanded={open}
-      aria-label={`${word} color${value ? ` ${value}` : ', theme'}`}
-      onClick={onClick}
-      className={cn(
-        'flex items-center gap-1 rounded-control border px-1.5 py-0.5 text-xs text-textSecondary transition-colors hover:text-textPrimary',
-        open ? 'border-primaryBlue text-textPrimary' : 'border-primaryStroke hover:border-secondaryStroke'
-      )}
-    >
-      <span
-        aria-hidden
-        className={cn('size-3 shrink-0 rounded-control border', value ? 'border-transparent' : 'border-dashed border-secondaryStroke')}
-        style={value && !cleanHex(value) ? { background: checkered(value) } : { backgroundColor: value || undefined }}
-      />
-      {word}
-    </button>
   );
 }

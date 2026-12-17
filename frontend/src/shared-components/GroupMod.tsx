@@ -268,6 +268,12 @@ function MemberInfo({ server, name, onClose }: { server: string; name: string; o
   const [next, setNext] = useState<string | null | undefined>(undefined);
   const logs = readsLog(room);
   const [busy, setBusy] = useState(logs);
+  const loadKey = `${server}\n${name}\n${logs}`;
+  const [loadedKey, setLoadedKey] = useState(loadKey);
+  if (loadedKey !== loadKey) {
+    setLoadedKey(loadKey);
+    setBusy(logs);
+  }
   const [error, setError] = useState('');
   const [pending, setPending] = useState<Pending>({});
   const [inflight, setInflight] = useState<string[]>([]);
@@ -319,7 +325,6 @@ function MemberInfo({ server, name, onClose }: { server: string; name: string; o
   };
   useEffect(() => {
     if (!logs) return;
-    setBusy(true);
     void page(null);
   }, [server, name, logs]);
 

@@ -296,8 +296,7 @@ export default defineConfig(({ mode }) => {
       remixIcons(),
       react(),
       preloadFirstPage(boot, [
-        { path: '^/(active)?$', module: '/src/app/home/HomePage.tsx' },
-        { path: '^/watch/[^/]+/?$', module: '/src/app/watch/WatchPage.tsx' }
+        { path: '^/$', module: '/src/app/home/HomePage.tsx' }
       ]),
       deferStylesheet(boot, join(here, 'src', 'app', 'globals.css'), '^/$'),
       bootScript(join(here, 'src', 'boot'), boot),
@@ -310,17 +309,13 @@ export default defineConfig(({ mode }) => {
     },
     resolve: {
       alias: [
-        { find: '@', replacement: fileURLToPath(new URL('./src', import.meta.url)) },
-        { find: /^inochi-wasm$/, replacement: fileURLToPath(new URL('./inochi/pkg/inochi.js', import.meta.url)) },
-        { find: /^inochi-wasm\//, replacement: fileURLToPath(new URL('./inochi/pkg/', import.meta.url)) }
+        { find: '@', replacement: fileURLToPath(new URL('./src', import.meta.url)) }
       ]
     },
     server: {
       port: 42069,
       proxy: {
         '/api': { target: backend, changeOrigin: true, secure: false, configure: explain },
-        '/thumb': { target: backend, changeOrigin: true, secure: false, configure: explain },
-        '/ws': { target: backend.replace(/^http/, 'ws'), ws: true, changeOrigin: true, secure: false, configure: explain },
         '/chat': { target: backend.replace(/^http/, 'ws'), ws: true, changeOrigin: true, secure: false, configure: explain },
         '/events': { target: backend.replace(/^http/, 'ws'), ws: true, changeOrigin: true, secure: false, configure: explain },
         '^/rt(/|$)': { target: backend.replace(/^http/, 'ws'), ws: true, changeOrigin: true, secure: false, configure: explain },

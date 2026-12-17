@@ -11,7 +11,6 @@ const NEXT: Record<string, { as: Slot; keep?: readonly string[] }> = {
   timeouts: { as: ':name' },
   jannies: { as: ':name' },
   dm: { as: ':name' },
-  streams: { as: ':name' },
   streamers: { as: ':name' },
   oauth: { as: ':name', keep: ['identities', 'providers', 'signup'] },
   emotes: { as: ':id', keep: ['mine'] },

@@ -84,9 +84,6 @@ function HealthCard({ health, error }: { health: Health | undefined; error: unkn
           <Flag on={health.s3} label="s3" />
         </span>
       )}
-      <span className="text-textSecondary">
-        live <span className="font-semibold text-textPrimary">{health.live ?? '—'}</span>
-      </span>
       <span id="admin-emotes" className="text-textSecondary">
         emotes <span className="font-semibold text-textPrimary">{health.emotes ?? '—'}</span>
       </span>
@@ -132,7 +129,6 @@ function Row({ e, now }: { e: ClientError; now: number }) {
         <div className="mt-2 space-y-2 pl-[84px] text-sm">
           <p className="text-textTertiary">
             {when.toLocaleString()} · {e.ip ?? '?'} · build {e.build ?? '?'}
-            {e.stream && <> · stream {e.stream}</>}
             {e.phase && <> · phase {e.phase}</>}
           </p>
           {extra && (
@@ -181,7 +177,7 @@ function SiteJannies() {
     <section id="admin-jannies" className="mt-6">
       <h2 className="mb-1 text-xl font-semibold">site jannies</h2>
       <p className="mb-3 text-sm text-textSecondary">
-        can delete lines, time out and ban in every stream&apos;s chat. not the streamer, not admins, not each other. chat only.
+        can moderate any group chat
       </p>
       <form onSubmit={add} className="mb-2 flex max-w-[420px] gap-2">
         <input

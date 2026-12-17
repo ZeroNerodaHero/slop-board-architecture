@@ -2,13 +2,13 @@ import type { RunKind } from './debug/rings.ts';
 
 export type DebugSink = (kind: RunKind, label: string, start: number, phases: readonly (readonly [string, number])[]) => void;
 
-export type DebugFeature = 'messages' | 'timings' | 'quality';
+export type DebugFeature = 'messages' | 'timings';
 
-export const debug: Record<DebugFeature, boolean> & { sink: DebugSink | null } = { messages: false, timings: false, quality: false, sink: null };
+export const debug: Record<DebugFeature, boolean> & { sink: DebugSink | null } = { messages: false, timings: false, sink: null };
 
-const listeners: Record<DebugFeature, Set<(on: boolean) => void>> = { messages: new Set(), timings: new Set(), quality: new Set() };
+const listeners: Record<DebugFeature, Set<(on: boolean) => void>> = { messages: new Set(), timings: new Set() };
 
-export const DEBUG_KEYS: Record<DebugFeature, string> = { messages: 'settings.debugMessages', timings: 'settings.debugTimings', quality: 'settings.debugQuality' };
+export const DEBUG_KEYS: Record<DebugFeature, string> = { messages: 'settings.debugMessages', timings: 'settings.debugTimings' };
 
 export function migrateDebugSettings(storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>): void {
   const old = storage.getItem('settings.inspector');

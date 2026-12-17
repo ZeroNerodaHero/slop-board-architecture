@@ -11,22 +11,22 @@ function memory(seed: Record<string, string> = {}) {
 const MIN = { w: 320, h: 200 };
 
 test('restoreOpen only reopens windows whose switch is on', () => {
-  const stored = parseWindows(serialize({ messages: true, timings: true, quality: false }));
-  assert.deepEqual(restoreOpen(stored, { messages: true, timings: false, quality: true }), { messages: true, timings: false, quality: false });
-  assert.deepEqual(restoreOpen(stored, { messages: true, timings: true, quality: true }), { messages: true, timings: true, quality: false });
+  const stored = parseWindows(serialize({ messages: true, timings: true }));
+  assert.deepEqual(restoreOpen(stored, { messages: true, timings: false }), { messages: true, timings: false });
+  assert.deepEqual(restoreOpen(stored, { messages: true, timings: true }), { messages: true, timings: true });
 });
 
 test('bad or missing windows json opens nothing', () => {
-  const closed = { messages: false, timings: false, quality: false };
+  const closed = { messages: false, timings: false };
   for (const raw of [null, '', '{', 'null', '42', '"x"', '{"messages":"true","timings":1}']) assert.deepEqual(parseWindows(raw), closed);
-  assert.deepEqual(restoreOpen(parseWindows('{bad'), { messages: true, timings: true, quality: true }), closed);
+  assert.deepEqual(restoreOpen(parseWindows('{bad'), { messages: true, timings: true }), closed);
 });
 
 test('a window closed by its switch is stored as closed', () => {
-  const storage = memory({ [WINDOWS_KEY]: serialize({ messages: true, timings: true, quality: true }) });
-  const open = restoreOpen(parseWindows(storage.getItem(WINDOWS_KEY)), { messages: true, timings: false, quality: true });
+  const storage = memory({ [WINDOWS_KEY]: serialize({ messages: true, timings: true }) });
+  const open = restoreOpen(parseWindows(storage.getItem(WINDOWS_KEY)), { messages: true, timings: false });
   storage.setItem(WINDOWS_KEY, serialize(open));
-  assert.deepEqual(parseWindows(storage.getItem(WINDOWS_KEY)), { messages: true, timings: false, quality: true });
+  assert.deepEqual(parseWindows(storage.getItem(WINDOWS_KEY)), { messages: true, timings: false });
 });
 
 test('clampBox pulls an off-screen box fully inside a smaller viewport', () => {
@@ -49,15 +49,15 @@ test('clampBox keeps an in-bounds box unchanged', () => {
 test('saveBox merges per id without clobbering others', () => {
   const storage = memory();
   saveBox(storage, 'timings', { x: 1, y: 2, w: 400, h: 300 });
-  saveBox(storage, 'quality', { x: 5, y: 6, w: 500, h: 350 });
+  saveBox(storage, 'messages', { x: 5, y: 6, w: 500, h: 350 });
   saveBox(storage, 'timings', { x: 9, y: 9, w: 410, h: 310 });
-  assert.deepEqual(parseBoxes(storage.getItem(BOXES_KEY)), { timings: { x: 9, y: 9, w: 410, h: 310 }, quality: { x: 5, y: 6, w: 500, h: 350 } });
+  assert.deepEqual(parseBoxes(storage.getItem(BOXES_KEY)), { timings: { x: 9, y: 9, w: 410, h: 310 }, messages: { x: 5, y: 6, w: 500, h: 350 } });
 });
 
 test('parseBoxes drops malformed entries and survives bad json', () => {
   assert.deepEqual(parseBoxes('{oops'), {});
   assert.deepEqual(
-    parseBoxes(JSON.stringify({ messages: { x: 1, y: 2, w: 3, h: 4 }, timings: { x: '1', y: 2, w: 3, h: 4 }, quality: null, other: { x: 1, y: 1, w: 1, h: 1 } })),
+    parseBoxes(JSON.stringify({ messages: { x: 1, y: 2, w: 3, h: 4 }, timings: { x: '1', y: 2, w: 3, h: 4 }, other: { x: 1, y: 1, w: 1, h: 1 } })),
     {
       messages: { x: 1, y: 2, w: 3, h: 4 }
     }

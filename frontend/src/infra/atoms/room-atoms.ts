@@ -496,14 +496,6 @@ function apply(change: GroupChange): void {
       tellModLists({ what: 'timeout', who: change.who, until: change.until });
       store.set(timeoutsTickAtom, store.get(timeoutsTickAtom) + 1);
       return;
-    case 'live': {
-      const live = room.live ?? [];
-      if (!live.includes(change.who)) store.set(roomAtom, { ...room, live: [...live, change.who] });
-      return;
-    }
-    case 'ended':
-      if (room.live?.includes(change.who)) store.set(roomAtom, { ...room, live: room.live.filter((n) => n !== change.who) });
-      return;
     case 'voice':
     case 'voice_left':
     case 'voice_mute': {
