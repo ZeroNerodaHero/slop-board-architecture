@@ -83,7 +83,7 @@ a full restart runbook (single services, a hard dev wipe, health, logs, a remote
 ## layout
 
 - `api/` — http api, chat, events, home, and monitor (one binary)
-- `video/` — webrtc sfu and the dummy streams
+- `voice/` — the voice sfu for group voice and dm calls
 - `frontend/` — the pages
 - `scripts/` — deploy, ship, test, seed, models, pair
 - `monitor/` — the monitor's own compose project, which watches every box; app deploys never restart it

@@ -7,7 +7,6 @@ on:
       - api/**
       - voice/**
       - frontend/**
-      - random-media/gifs/**
       - '!frontend/Caddyfile'
       - Cargo.toml
       - Cargo.lock
