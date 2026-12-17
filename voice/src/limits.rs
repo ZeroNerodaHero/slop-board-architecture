@@ -1,34 +1,35 @@
 use std::collections::HashMap;
+use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use axum::extract::{MatchedPath, Request, State};
-use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use axum::http::{header, HeaderValue, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 
 const WINDOW: Duration = Duration::from_secs(60);
 
-pub(crate) fn per_minute(path: &str) -> u32 {
+fn bucket(path: &str) -> (&'static str, u32) {
     match path {
-        "/ws" => 60,
-        _ => 600,
+        "/ws" => ("/ws", 60),
+        _ => ("other", 600),
     }
 }
 
-type Counts = HashMap<(String, &'static str), (Instant, u32)>;
+type Counts = HashMap<(IpAddr, &'static str), (Instant, u32)>;
 
 #[derive(Clone, Default)]
 pub(crate) struct Limits(Arc<Mutex<Counts>>);
 
 impl Limits {
-    pub(crate) fn hit(&self, ip: &str, route: &'static str, max: u32, now: Instant) -> Result<(), u64> {
+    fn hit(&self, ip: IpAddr, route: &'static str, max: u32, now: Instant) -> Result<(), u64> {
         let mut m = self.0.lock().unwrap_or_else(|e| e.into_inner());
         if m.len() > 10_000 {
             m.retain(|_, (start, _)| now.duration_since(*start) < WINDOW);
         }
-        let e = m.entry((ip.to_owned(), route)).or_insert((now, 0));
+        let e = m.entry((ip, route)).or_insert((now, 0));
         if now.duration_since(e.0) >= WINDOW {
             *e = (now, 0);
         }
@@ -37,17 +38,6 @@ impl Limits {
             return Err(WINDOW.saturating_sub(now.duration_since(e.0)).as_secs().max(1));
         }
         Ok(())
-    }
-}
-
-fn forwarded_ip(headers: &HeaderMap) -> Option<String> {
-    headers.get("x-forwarded-for")?.to_str().ok()?.split(',').next().map(|ip| ip.trim().to_owned()).filter(|ip| !ip.is_empty())
-}
-
-fn route_of(path: &str) -> &'static str {
-    match path {
-        "/ws" => "/ws",
-        _ => "/health",
     }
 }
 
@@ -60,9 +50,9 @@ pub(crate) async fn layer(State(l): State<Limits>, req: Request, next: Next) -> 
     if !enabled() {
         return next.run(req).await;
     }
-    let Some(ip) = forwarded_ip(req.headers()) else { return next.run(req).await };
-    let route = route_of(req.extensions().get::<MatchedPath>().map(|p| p.as_str()).unwrap_or(""));
-    if let Err(left) = l.hit(&ip, route, per_minute(route), Instant::now()) {
+    let Some(ip) = crate::forwarded_ip(req.headers()) else { return next.run(req).await };
+    let (route, max) = bucket(req.extensions().get::<MatchedPath>().map(|p| p.as_str()).unwrap_or(""));
+    if let Err(left) = l.hit(ip, route, max, Instant::now()) {
         let mut res = (StatusCode::TOO_MANY_REQUESTS, Json(serde_json::json!({ "error": format!("too many requests. try again in {left}s") }))).into_response();
         res.headers_mut().insert(header::RETRY_AFTER, HeaderValue::from(left));
         return res;
@@ -74,22 +64,26 @@ pub(crate) async fn layer(State(l): State<Limits>, req: Request, next: Next) -> 
 mod tests {
     use super::*;
 
+    fn ip(last: u8) -> IpAddr {
+        IpAddr::from([1, 2, 3, last])
+    }
+
     #[test]
     fn past_the_count_waits_out_the_minute() {
         let l = Limits::default();
         let now = Instant::now();
         for _ in 0..60 {
-            assert!(l.hit("1.2.3.4", "/ws", 60, now).is_ok());
+            assert!(l.hit(ip(4), "/ws", 60, now).is_ok());
         }
-        assert_eq!(l.hit("1.2.3.4", "/ws", 60, now + Duration::from_secs(15)), Err(45));
-        assert!(l.hit("1.2.3.4", "/health", 600, now).is_ok());
-        assert!(l.hit("5.6.7.8", "/ws", 60, now).is_ok());
-        assert!(l.hit("1.2.3.4", "/ws", 60, now + WINDOW).is_ok());
+        assert_eq!(l.hit(ip(4), "/ws", 60, now + Duration::from_secs(15)), Err(45));
+        assert!(l.hit(ip(4), "other", 600, now).is_ok());
+        assert!(l.hit(ip(8), "/ws", 60, now).is_ok());
+        assert!(l.hit(ip(4), "/ws", 60, now + WINDOW).is_ok());
     }
 
     #[test]
     fn the_counts() {
-        assert_eq!(per_minute("/ws"), 60);
-        assert_eq!(per_minute("/health"), 600);
+        assert_eq!(bucket("/ws"), ("/ws", 60));
+        assert_eq!(bucket("/health"), ("other", 600));
     }
 }

@@ -174,7 +174,7 @@ the api tells the voice server on `POST /internal/voice {action: mute|unmute|dis
 - one seat an account, across every room of the voice server.
 - 64 voice peers per address (`MAX_PEERS_PER_IP`), enough for a house, a dorm or a carrier nat. a join that would be the 65th is let as far as its redeem, one at a time, and goes on only when its account already holds a seat from that address, the one it is about to replace (`within_cap`): a rejoin is not refused by its own dead seat. anyone else, and a join with no account, is `too many voice peers from this address`.
 - the join route is in the api's write tier, 120 a minute per account (`is_moderation` in [api/src/ratelimit.rs](../api/src/ratelimit.rs) keeps `/voice/` out of the moderate tier).
-- `/voice` is the voice server's `/ws`, 60 opens a minute per address ([voice/src/limits.rs](../voice/src/limits.rs)), like the stream's.
+- `/voice` is the voice server's `/ws`, 60 opens a minute per address ([voice/src/limits.rs](../voice/src/limits.rs)).
 - a grant: 30s, one use.
 
 the rows are in [rate-limits.md](rate-limits.md).

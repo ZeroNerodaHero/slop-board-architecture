@@ -1,6 +1,6 @@
 # Rate limits
 
-Every route has a limit (api/src/ratelimit.rs; voice/src/limits.rs for the video box). Past
+Every route has a limit (api/src/ratelimit.rs; voice/src/limits.rs for the voice box). Past
 it the answer is `429` with `Retry-After` (seconds) and `{"error": "...", "retry_after": n}`.
 
 - **Key.** "account / IP" means the login when the cookie is a real one, else the address
@@ -131,7 +131,5 @@ load, per action), not a measurement.
 | ✅ | `GET /events` (WebSocket) | Presence & push socket | none | **60 opens / IP** and **20 open at once / IP** | IP | 1 min | medium (one per browser, reconnects) |
 | ✅ | events socket `watch` / `unwatch` frames | Subscribe to names/topics | none | **1000 watched at once / socket**, **2000 frames / socket** | socket | 1 min | high on page load (sidebar follows) |
 | ✅ | `GET /`, `/health`, `/api/monitor` (monitor box) | Uptime dashboard | none | **120 / IP** (in memory) | IP | 1 min | low (ops only) |
-| ✅ | `GET /ws` (video SFU signaling WebSocket) | Publish / watch handshake | peers: 4 / IP / room, 16 / IP, 12 previews / IP | same **+ 60 opens / IP** | IP | 1 min | medium (per watch page, reconnects) |
-| ✅ | `GET /voice` (voice SFU WebSocket, the voice server's `/ws`) | Voice channel handshake (`voice.md`) | none (new) | **60 opens / IP** (`limits.rs`) + 4 voice peers / IP | IP | 1 min | low (per voice join, reconnects) |
-| ✅ | `GET /thumb/{file}` (video) | Live stream still | none | **3000 / IP** | IP | 1 min | very high (every home card every 5 s) |
-| ✅ | `GET /live`, `/viewers`, `/health` (video), `/online` (events), `/health` (chat/events/home) | Internal probes | none | **600 / IP** when reached through Caddy; internal calls not counted | IP | 1 min | high but internal only |
+| ✅ | `GET /voice` (voice SFU WebSocket, the voice server's `/ws`) | Voice channel handshake (`voice.md`) | none (new) | **60 opens / IP** (`limits.rs`) + 64 voice peers / IP | IP | 1 min | low (per voice join, reconnects) |
+| ✅ | `GET /health` (voice), `/online` (events), `/health` (chat/events/home) | Internal probes | none | **600 / IP** when reached through Caddy; internal calls not counted | IP | 1 min | high but internal only |

@@ -2700,8 +2700,8 @@ mod tests {
     fn frames_that_are_not_joins() {
         assert_eq!(read_join("nope", true, true), Err("bad json"));
         assert_eq!(read_join(&frame(serde_json::json!({ "role": "voice", "grant": GRANT })), true, true), Err("bad json"));
-        let watch = frame(serde_json::json!({ "role": "watch", "grant": GRANT, "sdp": "x" }));
-        assert_eq!(read_join(&watch, true, true), Err("bad join"));
+        let other = frame(serde_json::json!({ "role": "other", "grant": GRANT, "sdp": "x" }));
+        assert_eq!(read_join(&other, true, true), Err("bad join"));
     }
 
     #[test]

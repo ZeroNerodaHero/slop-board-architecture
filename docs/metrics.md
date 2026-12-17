@@ -202,7 +202,7 @@ one screen high on every tab: the page itself never scrolls, only a long table o
 
 ## endpoint and call timings
 
-every api process (`api`, `chat`, `events`, `home`) times what it does and keeps a histogram per line, `api/src/timings.rs`, and so do `video` and `voice` (`voice/src/timings.rs`, the same buckets and answer; a test in each crate pins the bucket of the same values) and the restream `relay` (`relay/src/timings.rs`, the same again, for its rtmp pushes and its calls to the api):
+every api process (`api`, `chat`, `events`, `home`) times what it does and keeps a histogram per line, `api/src/timings.rs`, and so does `voice` (`voice/src/timings.rs`, the same buckets and answer; a test in each crate pins the bucket of the same values) and the restream `relay` (`relay/src/timings.rs`, the same again, for its rtmp pushes and its calls to the api):
 
 | kind | one line per | timed |
 |---|---|---|

@@ -112,7 +112,7 @@ encoder's search. Measured with prod's static ffmpeg 7.1 and these exact args, 4
 before. What is left is mostly vp8 itself and the overlays; the tiled backdrop and the clock
 cost nothing measurable.
 
-## `voice/src/limits.rs`
+## `video/src/limits.rs`
 
 Requests per address per minute, in memory (this process has no redis). Only what came
 through caddy is counted: it sets X-Forwarded-For; the api and home asking `/live` and
@@ -379,9 +379,9 @@ and would otherwise be served as live the moment that name went live again.
 
 `pub async fn ffmpeg_present`: Is there an ffmpeg to run? Checked once at startup.
 
-## `voice/src/voice.rs`
+## `video/src/voice.rs`
 
-`voice`: a small voice sfu, same binary. who may talk where is the api's word: a page
+`video voice`: a small voice sfu, same binary. who may talk where is the api's word: a page
 brings a grant from `POST /api/groups/:group/voice/:channel/join`, and we redeem it once with
 the api (`POST /api/voice/redeem`, X-Voice-Secret) for the person and the room. the room and
 the name come from that reply, never from the page.
