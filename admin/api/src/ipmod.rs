@@ -180,8 +180,8 @@ fn bad(why: &'static str) -> Refusal {
 
 async fn resolve(app: &App, who: &Who) -> Result<(Uuid, String), Refusal> {
     let row = match who {
-        Who::Id(id) => sqlx::query("SELECT id, name FROM streamers WHERE id = $1").bind(id).fetch_optional(&app.db).await?,
-        Who::Name(name) => sqlx::query("SELECT id, name FROM streamers WHERE name = $1").bind(name).fetch_optional(&app.db).await?,
+        Who::Id(id) => sqlx::query("SELECT id, name FROM users WHERE id = $1").bind(id).fetch_optional(&app.db).await?,
+        Who::Name(name) => sqlx::query("SELECT id, name FROM users WHERE name = $1").bind(name).fetch_optional(&app.db).await?,
     };
     row.map(|r| (r.get("id"), r.get("name"))).ok_or_else(|| bad(NO_USER))
 }
@@ -244,7 +244,7 @@ pub(crate) async fn allow_list(State(app): State<App>, headers: HeaderMap) -> Re
     caller(&app, &headers, false).await?;
     let rows = sqlx::query(
         "SELECT a.id, a.cidr::text AS cidr, a.user_id, s.name AS user_name, a.note, a.added_by, a.added_at
-         FROM ip_allow a LEFT JOIN streamers s ON s.id = a.user_id
+         FROM ip_allow a LEFT JOIN users s ON s.id = a.user_id
          WHERE a.revoked_at IS NULL ORDER BY a.added_at DESC, a.id DESC LIMIT $1",
     )
     .bind(ALLOW_SHOWN)
@@ -354,7 +354,7 @@ pub(crate) async fn ip_bans(State(app): State<App>, headers: HeaderMap, Query(qu
     let rows = sqlx::query(
         "SELECT b.id, b.group_name, b.user_id, s.name AS user_name, left(b.net_hash, 8) AS net, b.banned_at, b.expires_at, b.lifted_at, b.lifted_by,
                 CASE WHEN b.lifted_at IS NOT NULL THEN 'lifted' WHEN b.expires_at <= now() THEN 'expired' ELSE 'live' END AS status
-         FROM group_ip_bans b LEFT JOIN streamers s ON s.id = b.user_id
+         FROM group_ip_bans b LEFT JOIN users s ON s.id = b.user_id
          WHERE $1::text IS NULL OR b.group_name ILIKE $1 OR s.name ILIKE $1 OR b.net_hash LIKE $2
          ORDER BY (b.lifted_at IS NULL AND b.expires_at > now()) DESC, b.banned_at DESC, b.id DESC LIMIT $3",
     )
@@ -446,7 +446,7 @@ pub(crate) async fn blocks(State(app): State<App>, headers: HeaderMap, Query(que
     let hours = since_hours(query.since.as_deref())?;
     let rows = sqlx::query(
         "SELECT l.id, l.at, l.kind, l.provider, l.route, l.group_name, left(l.net_hash, 8) AS net, l.user_id, s.name AS user_name
-         FROM ip_block_log l LEFT JOIN streamers s ON s.id = l.user_id
+         FROM ip_block_log l LEFT JOIN users s ON s.id = l.user_id
          WHERE ($1::text IS NULL OR l.kind = $1) AND l.at > now() - ($2::int * interval '1 hour')
          ORDER BY l.at DESC, l.id DESC LIMIT $3",
     )
@@ -645,10 +645,10 @@ mod tests {
         Some(Local { app: App { db, rw, ..app }, owner, dir })
     }
 
-    async fn streamer(owner: &sqlx::PgPool) -> (Uuid, String) {
+    async fn someone(owner: &sqlx::PgPool) -> (Uuid, String) {
         let id = Uuid::from_u128(rand::random());
         let name = format!("plmod{}", &id.simple().to_string()[..10]);
-        sqlx::query("INSERT INTO streamers (id, name, password_hash) VALUES ($1, $2, 'x')").bind(id).bind(&name).execute(owner).await.unwrap();
+        sqlx::query("INSERT INTO users (id, name, password_hash) VALUES ($1, $2, 'x')").bind(id).bind(&name).execute(owner).await.unwrap();
         (id, name)
     }
 
@@ -660,7 +660,7 @@ mod tests {
     async fn the_whitelist_adds_resolves_refuses_twice_and_removes_with_an_audit_line_each() {
         let Some(Local { app, owner, dir }) = local().await else { return };
         let editor = token_for(&app, "pl-mod-amy", Level::Edit).await;
-        let (uid, name) = streamer(&owner).await;
+        let (uid, name) = someone(&owner).await;
         let net = format!("198.18.{}.0/24", rand::random::<u8>());
 
         let add_one = |b: AllowBody| allow_add(State(app.clone()), bearing(&editor), Some(Json(b)));
@@ -707,7 +707,7 @@ mod tests {
     async fn ip_bans_list_with_a_hash_prefix_and_lift_once() {
         let Some(Local { app, owner, dir }) = local().await else { return };
         let editor = token_for(&app, "pl-mod-cy", Level::Edit).await;
-        let (uid, name) = streamer(&owner).await;
+        let (uid, name) = someone(&owner).await;
         let group = format!("{name}-g");
         sqlx::query("INSERT INTO groups (name, badge, color) VALUES ($1, 'MOD', '#ff8c3a')").bind(&group).execute(&owner).await.unwrap();
         let hash = format!("{:032x}", rand::random::<u128>());

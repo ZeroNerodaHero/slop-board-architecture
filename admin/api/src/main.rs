@@ -41,7 +41,7 @@ pub(crate) struct App {
     pub(crate) kv: github::Kv,
     pub(crate) accounts: accounts::Store,
     pub(crate) login: Login,
-    pub(crate) probes: site::Probes,
+    pub(crate) voice_addr: String,
     pub(crate) github: github::GitHub,
     pub(crate) blog: blog::Client,
 }
@@ -294,7 +294,7 @@ async fn main() {
         kv,
         accounts,
         login,
-        probes: site::Probes::from_env(),
+        voice_addr: site::voice_addr(),
         github,
         blog: blog::Client::from_env(),
     };
@@ -382,7 +382,7 @@ pub(crate) fn test_app() -> (App, PathBuf) {
         kv,
         accounts: accounts::Store::memory(),
         login,
-        probes: site::Probes::from_env(),
+        voice_addr: site::voice_addr(),
         github,
         blog: blog::Client::from_env(),
     };

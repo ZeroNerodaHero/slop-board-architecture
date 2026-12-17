@@ -218,7 +218,6 @@ function Users({ page }: { page: Page<UserRow> | null }) {
             <th className={TH}>joined</th>
             <th className={TH}>last active</th>
             <th className={cn(TH, 'w-px whitespace-nowrap')}>login</th>
-            <th className={TH}>flags</th>
           </tr>
         </thead>
         <tbody>
@@ -245,12 +244,6 @@ function Users({ page }: { page: Page<UserRow> | null }) {
                   {(u.providers.length ? u.providers : ['password']).map((p) => (
                     <Method key={p} name={p} />
                   ))}
-                </span>
-              </td>
-              <td className={TD}>
-                <span className="flex flex-wrap gap-1">
-                  {u.janny && <Chip tone="green">janny</Chip>}
-                  {u.test && <Chip>test</Chip>}
                 </span>
               </td>
             </tr>

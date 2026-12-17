@@ -1,9 +1,9 @@
 import { RiArrowGoBackLine, RiExternalLinkLine } from '@remixicon/react';
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
 
-import { ApiError, type AuditLine, avatarUrl, getUser, groupIconUrl, MAIN_SITE, type Membership, type Person, setGroupsCap, type UserDetail } from './api';
+import { ApiError, type AuditLine, avatarUrl, getUser, groupIconUrl, MAIN_SITE, type Membership, setGroupsCap, type UserDetail } from './api';
 import { cn } from './cn';
-import { groupPath, linkClick, userPath } from './nav';
+import { groupPath, linkClick } from './nav';
 import { CopyId, Method } from './Search';
 import { Button, buttonClass, Chip, Confirm, Face, GroupIcon, Tooltip } from './ui';
 
@@ -105,7 +105,7 @@ function Detail({ d, canEdit, onChanged }: { d: UserDetail; canEdit: boolean; on
             {display && display !== u.name && <span className="text-sm text-textSecondary">{display}</span>}
             <Tooltip content="open on the site">
               <a
-                href={`${MAIN_SITE}/watch/${encodeURIComponent(u.name)}`}
+                href={`${MAIN_SITE}/profile/${encodeURIComponent(u.name)}`}
                 target="_blank"
                 rel="noreferrer"
                 aria-label="open on the site"
@@ -117,9 +117,6 @@ function Detail({ d, canEdit, onChanged }: { d: UserDetail; canEdit: boolean; on
           </div>
           <div className="flex flex-wrap gap-1">
             <Chip tone={u.status === 'online' ? 'green' : 'plain'}>{u.status}</Chip>
-            {d.stream.live && <Chip tone="red">live</Chip>}
-            {u.janny_since && <Chip tone="green">site janny</Chip>}
-            {u.test && <Chip>test</Chip>}
             <PrimaryBadge d={d} />
           </div>
           <span className="flex items-center gap-2">
@@ -130,13 +127,11 @@ function Detail({ d, canEdit, onChanged }: { d: UserDetail; canEdit: boolean; on
           </span>
           {u.bio && <p className="text-sm text-textPrimary">{u.bio}</p>}
           {u.about && <p className="whitespace-pre-wrap text-sm text-textSecondary">{u.about}</p>}
-          {u.offline_note && <p className="text-sm text-textTertiary">offline note: {u.offline_note}</p>}
         </div>
         <dl className="grid shrink-0 grid-cols-2 gap-x-6 gap-y-2 md:w-72">
           <Field label="joined">{day(u.created_at)}</Field>
           <Field label="last seen">{when(u.last_seen)}</Field>
           <Field label="renamed">{u.renamed_at ? day(u.renamed_at) : 'never'}</Field>
-          <Field label="chat">{u.chat_mode}</Field>
           <Field label="messages">{d.counts.messages.toLocaleString()}</Field>
           <Field label="dms">
             {d.counts.dms_sent.toLocaleString()} sent, {d.counts.dms_received.toLocaleString()} in
@@ -150,9 +145,7 @@ function Detail({ d, canEdit, onChanged }: { d: UserDetail; canEdit: boolean; on
 
       <div className="grid gap-4 md:grid-cols-2">
         <Groups d={d} />
-        <ModOf d={d} />
         <Moderation d={d} />
-        <Stream d={d} />
         <Section id="accounts" heading="linked accounts" count={d.oauth.length}>
           {d.oauth.length ? (
             <ul className="flex flex-col gap-2">
@@ -392,44 +385,13 @@ function Groups({ d }: { d: UserDetail }) {
   );
 }
 
-function People({ id, people, empty }: { id: string; people: Person[]; empty: string }) {
-  if (!people.length) return <None>{empty}</None>;
-  return (
-    <ul id={id} className="flex flex-col gap-1">
-      {people.map((p) => (
-        <li key={p.id}>
-          <a
-            href={userPath(p.id)}
-            onClick={linkClick(userPath(p.id))}
-            className="person flex h-11 items-center gap-2 rounded-control px-2 text-sm transition-[color,background-color] duration-100 hover:bg-backgroundTertiary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue md:h-9"
-          >
-            <Face name={p.name} src={avatarUrl(p.name, p.avatar)} size={28} />
-            <span className="min-w-0 flex-1 truncate font-semibold">{p.name}</span>
-          </a>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-function ModOf({ d }: { d: UserDetail }) {
-  return (
-    <Section id="mod-of" heading="mod of" count={d.mod_of.length}>
-      <People id="mod-of-list" people={d.mod_of} empty="not a mod anywhere" />
-    </Section>
-  );
-}
-
 function Moderation({ d }: { d: UserDetail }) {
-  const rows: { key: string; tone: 'red' | 'plain' | 'green'; what: string; where: string; note: string; at: string }[] = [
+  const rows: { key: string; tone: 'red' | 'plain'; what: string; where: string; note: string; at: string }[] = [
     ...d.bans.map((b) => ({ key: `b-${b.group}`, tone: 'red' as const, what: 'banned', where: b.group, note: b.reason, at: `${day(b.at)}${b.by ? ` by ${b.by}` : ''}` })),
-    ...d.timeouts.map((t) => ({ key: `t-${t.group}`, tone: 'plain' as const, what: 'timed out', where: t.group, note: t.reason, at: `until ${when(t.until)}` })),
-    ...d.stream_bans.map((b) => ({ key: `sb-${b.stream}`, tone: 'red' as const, what: 'stream ban', where: b.stream, note: b.reason, at: day(b.at) })),
-    ...d.stream_timeouts.map((t) => ({ key: `st-${t.stream}`, tone: 'plain' as const, what: 'stream timeout', where: t.stream, note: t.reason, at: `until ${when(t.until)}` })),
-    ...d.mod_of.map((m) => ({ key: `j-${m.id}`, tone: 'green' as const, what: 'stream janny', where: m.name, note: '', at: '' }))
+    ...d.timeouts.map((t) => ({ key: `t-${t.group}`, tone: 'plain' as const, what: 'timed out', where: t.group, note: t.reason, at: `until ${when(t.until)}` }))
   ];
   return (
-    <Section id="moderation" heading="bans, timeouts, roles" count={rows.length}>
+    <Section id="moderation" heading="bans, timeouts" count={rows.length}>
       {rows.length ? (
         <ul className="flex flex-col gap-2">
           {rows.map((r) => (
@@ -443,34 +405,6 @@ function Moderation({ d }: { d: UserDetail }) {
         </ul>
       ) : (
         <None>clean record</None>
-      )}
-    </Section>
-  );
-}
-
-function Stream({ d }: { d: UserDetail }) {
-  const s = d.stream;
-  return (
-    <Section id="stream" heading="stream">
-      <dl className="grid grid-cols-2 gap-x-6 gap-y-2">
-        <Field label="now">{s.live ? 'live' : 'offline'}</Field>
-        <Field label="streams">{s.sessions}</Field>
-        <Field label="last started">{when(s.last_started)}</Field>
-        <Field label="peak viewers">{s.peak_viewers}</Field>
-        <Field label="outside chat">{d.user.external_chat}</Field>
-        <Field label="went offline">{when(d.user.offline_at)}</Field>
-      </dl>
-      {s.destinations.length > 0 && (
-        <ul className="flex flex-wrap gap-1">
-          {s.destinations.map((x) => (
-            <li key={`${x.platform}-${x.name}`}>
-              <Chip tone={x.enabled ? 'blue' : 'plain'}>
-                {x.platform}
-                {x.name ? ` · ${x.name}` : ''}
-              </Chip>
-            </li>
-          ))}
-        </ul>
       )}
     </Section>
   );
