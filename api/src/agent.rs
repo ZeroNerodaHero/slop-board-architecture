@@ -1407,7 +1407,7 @@ mod tests {
     fn probes_attach_by_name_or_service() {
         let mut p = ApiProbes { client: reqwest::Client::new(), from: vec![("chat".into(), "http://chat:4100/health".into())], runs: HashMap::new() };
         p.runs.insert("chat".into(), VecDeque::from([ApiRun { ok: true, status: Some(200), ms: 3, ..Default::default() }]));
-        let mut cs = vec![Container { name: "stream-chat-1".into(), service: Some("chat".into()), ..Default::default() }, Container { name: "redis".into(), ..Default::default() }];
+        let mut cs = vec![Container { name: "nodentity-chat-1".into(), service: Some("chat".into()), ..Default::default() }, Container { name: "redis".into(), ..Default::default() }];
         p.attach(&mut cs, 15);
         let a = cs[0].api.as_ref().unwrap();
         assert_eq!((a.from.as_str(), a.path.as_str(), a.every_secs, a.runs.len()), ("agent", "/health", 15, 1));

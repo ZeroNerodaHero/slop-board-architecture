@@ -39,10 +39,9 @@ There is no signup.
 
 ## accounts (shared with stats)
 
-Next to the env login, people have their own accounts, in `admin_accounts` (migrations
-`0045-admin-accounts` and `0055-shared-accounts`): username, an argon2id hash (the main api's
+Next to the env login, people have their own accounts, in `admin_accounts`: username, an argon2id hash (the main api's
 params: m=19456 KiB, t=2, p=1), a `generation`, an `admin_level` and a `stats_level`
-(`none`/`view`/`edit`), who made it, last login, removed at and by, and a `streamer_id` left empty
+(`none`/`view`/`edit`), who made it, last login, removed at and by, and a `user_id` left empty
 for a later sign-in through the main site. Rows are never deleted. The same account signs in to
 stats.nodentity.xyz, which asks admin over the tunnel. The whole design, routes, levels, password
 changes, sessions, limits and deploy order: `shared-accounts.md`.
@@ -70,8 +69,7 @@ changes, sessions, limits and deploy order: `shared-accounts.md`.
 admin_rw may `SELECT (id, revoked_at, generation, admin_level, stats_level)`,
 `INSERT (id, username, password_hash, created_by, admin_level, stats_level)` and
 `UPDATE (password_hash, password_set_at, generation, revoked_at, revoked_by, last_login_at, admin_level, stats_level)`
-on `admin_accounts`, never `DELETE`. admin_ro reads its columns. `scripts/admin.sh` grants the
-first set once the table exists and the levels once `0055` is in.
+on `admin_accounts`, never `DELETE`. admin_ro reads its columns. `scripts/admin.sh` grants them.
 
 The first version's gate password plus main-site handoff (`ADMIN_GATE_PASSWORD`, `ADMIN_NAMES`) is
 gone from the admin service. `GET /api/admin-site/enter` is still in the main api, unused, so the
@@ -82,18 +80,15 @@ api did not need a roll; it goes when the main api next changes for OAuth.
 `GET /api/users?q=&page=` (name, uuid or oauth email) and `GET /api/groups?q=&page=` (slug, title,
 badge, tag or owner name), 25 a page, exact name first, newest next. Rows carry `avatar` / `icon`
 (the epoch the picture changed, or null); the page loads them from the main site's
-`/api/streamers/<name>/avatar?v=` and `/api/groups/<name>/icon?v=` (the admin CSP allows
+`/api/users/<name>/avatar?v=` and `/api/groups/<name>/icon?v=` (the admin CSP allows
 `img-src https://nodentity.xyz`). A user with no picture gets the same generated face the main site
 draws (`admin/web/src/generated-face.ts` and `avatar-data.ts`, copied from `frontend/`); a group with no
-icon gets its badge on its color. The user page shows faces in the header and on the streams they mod,
-and group icons on each group row.
+icon gets its badge on its color. The user page shows a face in the header and group icons on each group row.
 
-`GET /api/users/<uuid>` is one user in depth: name, bio, about, status, offline note, joined, last
-seen (newest `logins.last_seen`), renamed, chat settings, the avatar version, linked oauth accounts
+`GET /api/users/<uuid>` is one user in depth: name, bio, about, status, joined, last
+seen (newest `logins.last_seen`), renamed, the avatar version, linked oauth accounts
 (provider, display name, email), primary group, every group with owner flag, primary flag, joined
-date and group roles, group bans and live timeouts, stream bans and live stream timeouts, the
-streams they janny (`mod_of`: id, name, avatar), site janny, stream sessions (count, last start, peak, live now), stream
-destinations (platform, name, on/off only), counts (chat lines, dms sent and received, followers,
+date and group roles, group bans and live timeouts, counts (chat lines, dms sent and received, followers,
 following, groups), and the newest 20 admin log lines about them.
 
 Who they follow and who follows them is not read, only the two counts; friends and requests are
@@ -115,19 +110,13 @@ statement timeout, and `SELECT` on only these columns:
 
 | table | columns |
 | --- | --- |
-| streamers | id, name, created_at, is_test, bio, about, status, offline_note, renamed_at, offline_at, chat_mode, external_chat, avatar_at, groups_cap |
+| users | id, name, created_at, bio, about, status, renamed_at, avatar_at, groups_cap |
 | groups | name, title, tag, badge, color, created_at, public, adult_content, icon_at, tab_title |
 | memberships | user_id, group_name, owner, joined_at, is_primary |
 | oauth_identities | user_id, provider, email, display_name, created_at |
-| site_jannies | user_id, added_at |
 | logins | user_id, last_seen |
 | bans | group_name, user_id, by_id, reason, banned_at |
 | timeouts | group_name, user_id, until, reason |
-| stream_bans | stream_id, user_id, reason, banned_at |
-| stream_timeouts | stream_id, user_id, until, reason |
-| stream_jannies | stream_id, user_id |
-| stream_sessions | streamer, started_at, ended_at, peak_viewers |
-| stream_destinations | user_id, platform, external_name, enabled, created_at |
 | chat_lines | user_id |
 | channels | server, name, kind, created_at, position |
 | group_emotes | id, group_name, name, created_by, created_at |
@@ -135,15 +124,23 @@ statement timeout, and `SELECT` on only these columns:
 | follows | follower_id, followed_id, followed_at |
 | roles | id, group_name, name, color |
 | role_members | user_id, role_id |
+| board_threads | id, board_id, slug, subject, bump_limit, auto_archive, bumped_at, reply_count, bump_count, image_count, last_public_id, thumb_image_id, sticky, sunk, sunk_at, locked_at, archived_at, archive_reason, created_at |
+| board_posts | id, public_id, thread_id, is_op, as_account, image_id, audio_id, reply_to, created_at |
+| board_post_files | id, kind, mime, name, bytes, sha256, s3_key, video_id, poster, width, height, pages, duration_ms, created_at, posted_at, claim_expires_at, post_id |
+| board_bans | id, reason, expires_at, lifted_at, actor, created_at |
 
-No password hashes, login tokens, oauth tokens, stream keys or urls, message or dm text.
+No password hashes, login tokens, oauth tokens, chat, dm or board post text. No board column
+ties a post, file or ban to a login, a poster hash, a net hash or an ip.
 
-Since `0059`, `admin_ro` also reads all of `group_ip_bans`, `ip_allow`, `ip_block_log` and
+`admin_ro` also reads all of `group_ip_bans`, `ip_allow`, `ip_block_log` and
 `account_nets` for the stats mod tab. Of the hashes it shows only the first 8 characters.
+
+`admin_ro` also reads all of `boards`, `board_post_images`, `board_post_removals` and
+`site_news`. nothing reads the board tables yet.
 
 ## what it writes
 
-Only `streamers.groups_cap`, the most groups one login may own (migration `0037-groups-cap`, 1 to 100,
+Only `users.groups_cap`, the most groups one login may own (1 to 100,
 null means the site default `GROUPS_PER_OWNER`, 2 unless set). The main api reads
 `COALESCE(groups_cap, GROUPS_PER_OWNER)` when making a group, naming an owner, handing a group on, and
 for `groups_per_owner` in `/api/groups/explore`.
@@ -151,12 +148,12 @@ for `groups_per_owner` in `/api/groups/explore`.
 - `PUT /api/users/<uuid>/groups-cap {"cap": 5}` sets it, `{"cap": null}` puts it back to the default.
   The user page has a number, save and reset, each asking to confirm first.
 - writes go through `admin_rw`, which holds only `SELECT (id)` and `UPDATE (groups_cap)` on
-  `streamers`. Nothing else: group memberships are still read-only, with no add, remove or roles routes.
+  `users`. Nothing else: group memberships are still read-only, with no add, remove or roles routes.
 
 ### the stats mod section
 
 For the stats page's `mod` tab admin also writes the whitelist and lifts group ip bans, through
-`admin_rw`'s `0059` grants (`SELECT`, `INSERT`, `UPDATE` on `ip_allow` and its sequence;
+`admin_rw`'s grants (`SELECT`, `INSERT`, `UPDATE` on `ip_allow` and its sequence;
 `SELECT (id, group_name, user_id, lifted_at)` and `UPDATE (lifted_at, lifted_by)` on
 `group_ip_bans`). The routes are `/api/shared/mod/*` (`admin/api/src/ipmod.rs`), called only by
 stats with a shared account's bearer token; the account's stats level decides (`view` reads,
@@ -166,7 +163,7 @@ publishes `mod:allow` on redis so the api reloads its whitelist at once (its 60 
 lost message). There is no mod page on the admin site itself. Details: `ip-bans-and-vpn.md`,
 "the stats mod tab"; the shared token: `shared-accounts.md`, "mod (stats)".
 
-Deploy order: the api with `0059` first, then `./scripts/deploy.sh admin` on eve (grants and the
+Deploy order: the api first, then `./scripts/deploy.sh admin` on eve (grants and the
 new routes), then `./scripts/deploy.sh --images <tag> stats` on the edge.
 
 ### the admin log
@@ -187,13 +184,13 @@ better on every background), an orange favicon and `theme-color`. Always block s
 
 ```
 browser ─ Cloudflare (admin A record, proxied) ─ edge caddy :443 admin.nodentity.xyz
-        ─ wg ─ eve 10.66.7.2:4600 admin-web (caddy) ─ admin-api :4700 ─ database, redis (stream_default)
+        ─ wg ─ eve 10.66.7.2:4600 admin-web (caddy) ─ admin-api :4700 ─ database, redis (nodentity_default)
 ```
 
 - `frontend/Caddyfile.edge`: the `https://admin.nodentity.xyz` site, `reverse_proxy {$ADMIN_UPSTREAM:10.66.7.2:4600}`.
   fleet leaves the dial alone: 4600 is no fleet service's port.
 - `admin/docker-compose.yml`: `admin-web` publishes only on `ADMIN_BIND` (the node's tunnel address,
-  never `0.0.0.0`); `admin-api` has no port and joins `stream_default` for `database` and `redis`.
+  never `0.0.0.0`); `admin-api` has no port and joins `nodentity_default` for `database` and `redis`.
 - nothing is opened on the home router or the node's lan.
 
 ## deploy
@@ -216,6 +213,5 @@ Turn editing on: set `ADMIN_GITHUB_CLIENT_ID`, `ADMIN_GITHUB_CLIENT_SECRET` and
 
 The edge needs only its caddy reloaded after a pull that changes `frontend/Caddyfile.edge`.
 
-The api must be on `0037-groups-cap` before `./scripts/deploy.sh admin` runs, since the grants name
-`groups_cap`, and on `0055-shared-accounts` before an admin that reads the levels is deployed
-(`shared-accounts.md`, "deploy order").
+The api must have made its tables (`api/migrations/0001-baseline.sql`) before `./scripts/deploy.sh admin`
+runs, since the grants name their columns (`shared-accounts.md`, "deploy order").

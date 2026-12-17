@@ -589,7 +589,7 @@ async fn redeem(s: &ChatState, ticket: &str) -> Result<Option<Account>, &'static
         return Ok(None);
     }
     let Ok(id) = Uuid::parse_str(&raw) else { return Err(BAD_TICKET) };
-    let row: Result<Option<(Uuid, String)>, sqlx::Error> = sqlx::query_as("SELECT id, name FROM streamers WHERE id = $1").bind(id).fetch_optional(&s.db).await;
+    let row: Result<Option<(Uuid, String)>, sqlx::Error> = sqlx::query_as("SELECT id, name FROM users WHERE id = $1").bind(id).fetch_optional(&s.db).await;
     match row {
         Ok(row) => Ok(row.map(|(id, name)| Account { id, name })),
         Err(e) => {

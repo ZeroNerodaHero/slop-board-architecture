@@ -122,7 +122,7 @@ pub(crate) async fn lift(conn: &mut PgConnection, group: &str, user: Uuid, by: &
     Ok(sqlx::query(LIFT_SQL).bind(group).bind(user).bind(by).execute(conn).await?.rows_affected())
 }
 
-pub(crate) const ALTS_SQL: &str = "SELECT DISTINCT s.name FROM streamers s
+pub(crate) const ALTS_SQL: &str = "SELECT DISTINCT s.name FROM users s
      JOIN account_nets n ON n.user_id = s.id
      JOIN group_ip_bans b ON b.net_hash = n.net_hash AND b.group_name = $1
      WHERE s.name = ANY($2) AND b.user_id <> s.id AND b.lifted_at IS NULL AND b.expires_at > now()
@@ -406,13 +406,13 @@ mod tests {
     async fn an_alt_is_flagged_not_kicked() {
         let pool = crate::auth::tests::test_db().await;
         let (group, banned, alt, keeper) = rig(&pool, "f").await;
-        sqlx::query("INSERT INTO memberships (name, group_name, user_id) SELECT name, $1, id FROM streamers WHERE id = $2").bind(&group).bind(alt).execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO memberships (name, group_name, user_id) SELECT name, $1, id FROM users WHERE id = $2").bind(&group).bind(alt).execute(&pool).await.unwrap();
         seen_on(&pool, banned, "192.0.2.77").await;
         seen_on(&pool, alt, "192.0.2.77").await;
         ban(&pool, &group, banned, keeper).await;
-        let names: Vec<String> = sqlx::query_scalar("SELECT name FROM streamers WHERE id = ANY($1)").bind(vec![banned, alt, keeper]).fetch_all(&pool).await.unwrap();
+        let names: Vec<String> = sqlx::query_scalar("SELECT name FROM users WHERE id = ANY($1)").bind(vec![banned, alt, keeper]).fetch_all(&pool).await.unwrap();
         let alts = possible_alts(&pool, &group, &names).await.unwrap();
-        let alt_name: String = sqlx::query_scalar("SELECT name FROM streamers WHERE id = $1").bind(alt).fetch_one(&pool).await.unwrap();
+        let alt_name: String = sqlx::query_scalar("SELECT name FROM users WHERE id = $1").bind(alt).fetch_one(&pool).await.unwrap();
         assert_eq!(alts, [alt_name].into_iter().collect::<HashSet<_>>(), "the banned account and the keeper are not alts");
         assert!(crate::groups::member(&pool, alt, &group).await.unwrap(), "still in");
     }

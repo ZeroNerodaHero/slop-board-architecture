@@ -237,7 +237,7 @@ test('the grid constants match the server', () => {
   const rs = fs.readFileSync(path.join(import.meta.dirname, '../../api/src/about_blocks.rs'), 'utf8');
   const num = (name: string) => Number(new RegExp(`const ${name}: i64 = (\\d+);`).exec(rs)?.[1]);
   assert.equal(LEGACY_COLS, 10);
-  assert.equal(num('LEGACY_COLS'), LEGACY_COLS);
+  assert.equal(num('SCALE_COLS'), LEGACY_COLS);
   assert.equal(num('ROWS_MAX'), rowsMax(L));
   assert.equal(num('H_MAX'), hMax(L));
   const presets = /GRID_PRESETS: \[\(&str, i64\); 3\] = \[(.*)\];/.exec(rs)?.[1] ?? '';

@@ -13,9 +13,9 @@ static KEY: OnceCell<Key> = OnceCell::const_new();
 pub(crate) async fn key(db: &PgPool) -> Result<&'static Key, sqlx::Error> {
     KEY.get_or_try_init(|| async {
         let fresh: Key = rand::random();
-        sqlx::query("INSERT INTO chat_guest_key (key) VALUES ($1) ON CONFLICT DO NOTHING").bind(&fresh[..]).execute(db).await?;
-        let kept: Vec<u8> = sqlx::query_scalar("SELECT key FROM chat_guest_key").fetch_one(db).await?;
-        Key::try_from(kept.as_slice()).map_err(|_| sqlx::Error::Protocol("chat_guest_key is not 32 bytes".into()))
+        sqlx::query("INSERT INTO net_hash_key (key) VALUES ($1) ON CONFLICT DO NOTHING").bind(&fresh[..]).execute(db).await?;
+        let kept: Vec<u8> = sqlx::query_scalar("SELECT key FROM net_hash_key").fetch_one(db).await?;
+        Key::try_from(kept.as_slice()).map_err(|_| sqlx::Error::Protocol("net_hash_key is not 32 bytes".into()))
     })
     .await
 }

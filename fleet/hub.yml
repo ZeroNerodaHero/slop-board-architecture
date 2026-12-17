@@ -37,7 +37,6 @@ services:
       FLEET_DIR: /fleet
       MACHINE_NAME: hub
       DATA_DIR: /state
-      LEGACY_DATA_DIR: /data
       REDIS_URL: redis://redis:6379/0
       OPS_TOKEN: ${OPS_TOKEN:-}
       TARGETS_TOKEN: ${STATS_TARGETS_TOKEN:-}
@@ -57,7 +56,6 @@ services:
     volumes:
       - /etc/slop-fleet:/fleet:ro
       - fleet-state:/state
-      - fleet-data:/data:ro
       - caddy-admin:/run/caddy-admin
       - pages-data:/pages:ro
     depends_on:
@@ -73,6 +71,5 @@ services:
       retries: 3
 
 volumes:
-  fleet-data:
   fleet-state:
   caddy-admin:

@@ -16,7 +16,7 @@ async function step(name, fn) {
     console.log(`FAIL  ${name.padEnd(56)} ${String(Date.now() - t0).padStart(6)} ms\n      ${e.message}`);
   }
 }
-const lines = (page) => page.$$eval('#chat-lines p[data-streamer], #chat-lines p', (ps) => ps.map((p) => ({ text: p.textContent, streamer: p.dataset.streamer === 'true' })));
+const lines = (page) => page.$$eval('#chat-lines p', (ps) => ps.map((p) => ({ text: p.textContent })));
 async function joinAs(page, nick) {
   await page.waitForSelector('#chat-nick', { timeout: 10000 });
   await page.fill('#chat-nick', nick);
@@ -38,7 +38,7 @@ async function say(page, text) {
   await a.goto(`${BASE}/watch/${ROOM}`, { waitUntil: 'domcontentloaded' });
   await b.goto(`${BASE}/watch/${ROOM}`, { waitUntil: 'domcontentloaded' });
 
-  await step('two viewers join an empty room (nobody live)', async () => {
+  await step('two viewers join an empty room', async () => {
     await joinAs(a, 'alice');
     await joinAs(b, 'bob');
     await a.waitForFunction(() => /^2 here/.test(document.querySelector('#chat-count').textContent), null, { timeout: 10000 });
@@ -102,31 +102,6 @@ async function say(page, text) {
     if (JSON.stringify(outcome) !== JSON.stringify(expected)) throw new Error(`got ${JSON.stringify(outcome)}`);
     await a.waitForFunction(() => /^2 here/.test(document.querySelector('#chat-count').textContent), null, { timeout: 10000 });
     return 'six more joined, the ninth got "too many tabs", count back to 2';
-  });
-
-  await step('the streamer\'s lines are marked', async () => {
-    const s = await fresh();
-    await s.addInitScript((n) => localStorage.setItem('nick', JSON.stringify(n)), ROOM);
-    await s.goto(`${BASE}/live`, { waitUntil: 'domcontentloaded' });
-    await s.waitForFunction(() => !document.querySelector('#start').disabled, null, { timeout: 15000 });
-    await s.click('#start');
-    await s.waitForFunction(() => /^live$/i.test(document.querySelector('#status').textContent.trim()), null, { timeout: 20000 });
-    await s.waitForSelector('#chat-text', { timeout: 10000 });
-    await s.waitForFunction(() => /live/.test(document.querySelector('#chat-count').textContent), null, { timeout: 10000 });
-    await say(s, 'streamer here');
-    await a.waitForFunction((room) => [...document.querySelectorAll('#chat-lines p')].some((p) => p.dataset.streamer === 'true' && p.textContent.includes(room) && p.textContent.includes('streamer here')), ROOM, { timeout: 10000 });
-    await s.click('#stop');
-    return 'marked on a viewer\'s screen';
-  });
-
-  await step('the pointer resting on the streamer\'s name shows their card beside the chat', async () => {
-    await a.hover(`#chat-lines p[data-streamer="true"] [data-from="${ROOM}"]`);
-    await a.waitForSelector(`#chat-peek-${ROOM}[data-presence]`, { timeout: 10000 });
-    const text = (await a.textContent(`#chat-peek-${ROOM}`)) || '';
-    if (!text.includes(ROOM)) throw new Error(`the card says "${text}"`);
-    await a.mouse.move(5, 5);
-    await a.waitForSelector(`#chat-peek-${ROOM}`, { state: 'detached', timeout: 5000 });
-    return `"${text}"`;
   });
 
   await step('scrolled up: someone else\'s line leaves the view, your own send jumps to the bottom', async () => {

@@ -142,14 +142,14 @@ mod tests {
 
     #[test]
     fn a_legacy_report_keeps_the_directive_the_blocked_origin_and_the_path_only() {
-        let raw = r#"{"csp-report":{"document-uri":"https://nodentity.xyz/watch/abc?token=secret","violated-directive":"script-src-elem","effective-directive":"script-src-elem","blocked-uri":"https://evil.example:8443/x.js?q=1","script-sample":"alert(document.cookie)","disposition":"report"}}"#;
+        let raw = r#"{"csp-report":{"document-uri":"https://nodentity.xyz/profile/abc?token=secret","violated-directive":"script-src-elem","effective-directive":"script-src-elem","blocked-uri":"https://evil.example:8443/x.js?q=1","script-sample":"alert(document.cookie)","disposition":"report"}}"#;
         let found = violations("application/csp-report", raw).unwrap();
         assert_eq!(
             found,
             vec![Violation {
                 directive: "script-src-elem".into(),
                 blocked: "https://evil.example:8443".into(),
-                path: "/watch/abc".into(),
+                path: "/profile/abc".into(),
                 disposition: "report".into(),
             }]
         );

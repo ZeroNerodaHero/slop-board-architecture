@@ -282,7 +282,7 @@ mod tests {
     async fn image(pool: &PgPool, age: i64, posted: bool) -> Uuid {
         sqlx::query_scalar(
             "INSERT INTO chat_images (id, mime, created_at, posted_kind, posted_at)
-             VALUES (gen_random_uuid(), 'image/webp', now() - make_interval(secs => $1), CASE WHEN $2 THEN 'stream' END, CASE WHEN $2 THEN now() END)
+             VALUES (gen_random_uuid(), 'image/webp', now() - make_interval(secs => $1), CASE WHEN $2 THEN 'public' END, CASE WHEN $2 THEN now() END)
              RETURNING id",
         )
         .bind(age as f64)
@@ -295,7 +295,7 @@ mod tests {
     async fn video(pool: &PgPool, poster: Option<Uuid>, age: i64, posted: bool) -> Uuid {
         sqlx::query_scalar(
             "INSERT INTO chat_videos (id, mime, bytes, duration_ms, poster, created_at, posted_kind, posted_at)
-             VALUES (gen_random_uuid(), 'video/mp4', 1, 1000, $1, now() - make_interval(secs => $2), CASE WHEN $3 THEN 'stream' END, CASE WHEN $3 THEN now() END)
+             VALUES (gen_random_uuid(), 'video/mp4', 1, 1000, $1, now() - make_interval(secs => $2), CASE WHEN $3 THEN 'public' END, CASE WHEN $3 THEN now() END)
              RETURNING id",
         )
         .bind(poster)
@@ -309,7 +309,7 @@ mod tests {
     async fn audio(pool: &PgPool, age: i64, posted: bool) -> Uuid {
         sqlx::query_scalar(
             "INSERT INTO chat_audio (id, mime, bytes, duration_ms, created_at, posted_kind, posted_at)
-             VALUES (gen_random_uuid(), 'audio/webm', 1, 1000, now() - make_interval(secs => $1), CASE WHEN $2 THEN 'stream' END, CASE WHEN $2 THEN now() END)
+             VALUES (gen_random_uuid(), 'audio/webm', 1, 1000, now() - make_interval(secs => $1), CASE WHEN $2 THEN 'public' END, CASE WHEN $2 THEN now() END)
              RETURNING id",
         )
         .bind(age as f64)

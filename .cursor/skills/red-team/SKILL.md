@@ -60,11 +60,11 @@ it before hunting. The short version of where the meat is:
   `format!`-into-SQL sites (`group_mod.rs`, `notify.rs`, `history.rs`) interpolate *hardcoded
   constants*; user values are bound params. The rule to apply, not a bug to report: an
   interpolated identifier is a vuln **only if its value can come from a request**. Trace it.
-- **Frontend / XSS** (`frontend/src/infra/about.ts`, `About.tsx`, `api/src/about_page.rs`) — the
+- **Frontend / XSS** (`frontend/src/infra/about.ts`, `About.tsx`, `api/src/about_files.rs`) — the
   hand-rolled html fragment sanitizer (`sanitizeHtml` in the page, `sanitize_html` in the api) and
   `linkHref` are the juiciest client target. The about editor writes `innerHTML` from cleaned
   html; attack the gaps between the api's cleaning, the browser's parser and what renders.
-- **Data layer** (`api/src/s3.rs`, uploads in `group_mod.rs` / `profile.rs`, api→video calls) —
+- **Data layer** (`api/src/s3.rs`, uploads in `group_mod.rs` / `profile.rs`) —
   key path traversal (`check_key`), magic-byte-only "is it a jpeg" checks, content-type confusion,
   SSRF through operator-config endpoints.
 - **Abuse / DoS** — the argon2 `HASH_SLOTS` semaphore, follow/dm/chat rate caps, calendar
@@ -93,7 +93,7 @@ Rate by what the attacker *gets*, not by how clever the bug is.
 | Level | It means | Examples here |
 |---|---|---|
 | **Critical** | Account takeover, auth bypass, RCE, or read/write of any user's data at will | Forge/guess a login cookie; act as a claimed name without its cookie; SQLi with a request-controlled identifier |
-| **High** | Cross-account write or moderation, stored XSS, meaningful data leak | CSS sanitizer bypass that runs/loads in a viewer's page; move a stream you do not own; escalate group role |
+| **High** | Cross-account write or moderation, stored XSS, meaningful data leak | CSS sanitizer bypass that runs/loads in a viewer's page; remove a board post you do not own; escalate group role |
 | **Medium** | Rate-limit bypass, CSRF on a state change, IDOR on low-value data, reflected-ish XSS needing interaction | XFF-spoofed limit evasion when the api port is reachable; a write route missing `from_here` |
 | **Low** | Info disclosure, user-assisted or high-effort, weak defense-in-depth | Verbose error, missing security header, uuid exposure |
 | **Info** | Hardening note, no direct exploit | A `format!` SQL site that is safe today but one refactor from danger |
@@ -128,7 +128,7 @@ One entry per finding in the report, this shape:
 After a finding is proven, close it:
 
 1. Branch off the current base. Name it for the change, never a person: `fix/<short-kebab>`
-   (e.g. `fix/stream-stop-token-check`). Follow the repo's branch-naming rule.
+   (e.g. `fix/group-delete-owner-check`). Follow the repo's branch-naming rule.
 2. Make the **smallest** correct fix. Match the file's existing style, and add no comments
    (`.cursor/rules/no-comments.mdc`). No caveman in code, no drive-by refactors, no touching files the fix does not need.
 3. Compile what you touched before you open anything: `cargo check --workspace` for Rust,

@@ -6,7 +6,7 @@ gap. Line numbers drift — anchor on the function name.
 
 ## 1. Auth & session — `api/src/auth.rs`
 
-Intended (docs/accounts.md): a claimed name can only go live, save a bio, or chat "when the
+Intended (docs/accounts.md): a claimed name can only save a bio, or chat "when the
 cookie says it is them"; the password is argon2id and forgotten; the login token lives only in
 the browser, the DB keeps its sha256.
 
@@ -28,25 +28,18 @@ the browser, the DB keeps its sha256.
   *before* verify on purpose — confirm that holds on every path, incl. `check_password`), and
   limit evasion via XFF above.
 - **Timing**: `decoy_hash` + `verify_blocking(None)` make a missing name cost the same as a wrong
-  password. Probe whether any *other* branch (name validation, `is_held`, the `starts_with(dummy)`
-  check) returns early fast enough to be a username oracle.
+  password. Probe whether any *other* branch (name validation, `is_held`)
+  returns early fast enough to be a username oracle.
 - **Password reset**: CLI only (`api passwd`). No email path to abuse — confirm there is no hidden
   reset route in `routes()`.
 
 ## 2. Authz & IDOR — `main.rs`, `group_mod.rs`, `dms.rs`
 
 Intended: free name = anyone; claimed name = only its login; held name = nobody (docs/ids.md).
-Stream control is by session **token**, not id: `heartbeat` in `main.rs` only updates a
-`sessions` row whose `id`, `token` and `name` all match, so a guessed session id alone does nothing.
 
-- **`may_act_as` / `may_write`** (`auth.rs`, `main.rs`): the gate for go-live, bio, picture,
+- **`may_act_as` / `may_write`** (`auth.rs`, `main.rs`): the gate for bio, picture,
   about, socials, presence, name change. Try to write a claimed name without its cookie; try a
   held name as the account that left it (docs say *nobody*, including them).
-- **Session ownership** (`owns_session`, used by `attached`/`viewers`/`heartbeat`/`stop`): all
-  check id+token+name+open. The id is a sequential `BIGSERIAL` and guessable; the token is 53
-  bits (`new_session_token`). Hunt any control route that checks only the id, or accepts `by` /
-  other fields as authority. `stop` takes `by=video` as a *label*, not a right — confirm it grants
-  nothing.
 - **Groups** (`group_mod.rs`): powers are `appearance`, `roles`, `channels`, `kick`, `ban`, plus
   owner. Every mutating handler should call `need(s, who.id, group, PERM)`. Hunt: a handler that
   forgets `need`, a role grant that lets you grant yourself a higher role, kicking/banning an
@@ -68,15 +61,17 @@ Stream control is by session **token**, not id: `heartbeat` in `main.rs` only up
 - **Redis Lua** (`redis::cmd("EVAL")` in `main.rs`, `events.rs`): args are passed as `ARGV`, not
   concatenated into the script. Confirm no script is built with `format!` from input.
 
-## 4. Frontend / XSS — `frontend/src/infra/about.ts`, `About.tsx`, `api/src/about_page.rs` (+ `socials.ts`)
+## 4. Frontend / XSS — `api/src/about_blocks.rs`, `about_md.rs`, `about_files.rs`, `HtmlView.tsx` (+ `socials.ts`)
 
-Intended (docs/about.md): a canvas of fixed block kinds; text is a fragment of a few html tags,
-cleaned by the api (`sanitize_html`) and again by the page (`sanitizeHtml`); media is the owner's
-own uploads, kind sniffed from the bytes; links http(s) only; no css of the person's own.
+Intended (docs/about.md): a grid of fixed block kinds saved with `PUT /api/users/<name>/about-blocks`
+and read with `GET /api/users/<name>/about-blocks`; a text block's `md` is rendered by `about_md`
+and cleaned by `sanitize_html`, and the page parses that html; media is the owner's own uploads,
+kind sniffed from the bytes; links http(s) only; no css of the person's own.
 
-- **`sanitizeHtml` / `sanitize_html`**: an allowlist of tags (`p`, `br`, `b`, `strong`, `i`, `em`,
-  `u`, `s`, `a`, `ul`, `ol`, `li`, `h2`, `h3`, `blockquote`), a drop list whose contents go too
-  (`script`, `style`, `iframe`, `svg`, `form`, ...), no attributes but an `a`'s `href`. Attack
+- **`about_md` / `sanitize_html`**: an allowlist of tags (`p`, `br`, `b`, `strong`, `i`, `em`,
+  `u`, `s`, `a`, `ul`, `ol`, `li`, `h2`, `h3`, `blockquote`, `span`), a drop list whose contents go too
+  (`script`, `style`, `iframe`, `svg`, `form`, ...), no attributes but an `a`'s `href` and a
+  `span`'s whitelisted `data-size`. Attack
   ideas: a parser differential between the api's cleaning and the browser's `DOMParser` (what
   survives one and not the other), entity and encoding tricks in `href`, a tag the drop list
   forgets that still runs or loads, the 10 000-character cut landing inside an entity.
@@ -84,29 +79,27 @@ own uploads, kind sniffed from the bytes; links http(s) only; no css of the pers
   stored html and re-cleans on every input. Check that nothing un-cleaned reaches `innerHTML`, and
   that the viewer's path (`Rich`, which builds React nodes from the parsed fragment) cannot be
   given an element it renders as markup.
-- **Uploads** (`PUT /api/streamers/:name/about-file`): the kind comes from magic bytes. Try a
+- **Uploads** (`PUT /api/users/:name/about-file`): the kind comes from magic bytes. Try a
   polyglot (a valid png head on something a browser sniffs as html), and check the served
   `Content-Type` and `nosniff` on `GET .../about-file/:id`.
 - **Look fields**: `clean_font` is a fixed list, `clean_color` takes `#rrggbb` only. Confirm no
   other field reaches a `style` unchecked.
 - **`linkHref`**: http/https only, resolved against origin. Try `javascript:`/`data:` variants and
   whitespace/control tricks that `new URL()` tolerates.
-- **No oracle yet**: `test/about.js` covers the about me route, the sample page and its media,
-  not hostile pages, so there is no test of either sanitizer to compare against.
+- **No oracle yet**: no suite covers hostile pages, so there is no test of either sanitizer to
+  compare against.
 
-## 5. Data layer — `api/src/s3.rs`, uploads, api→video
+## 5. Data layer — `api/src/s3.rs`, uploads
 
 - **`check_key`** (s3.rs): rejects empty, leading/trailing `/`, and any `.`/`..`/empty segment —
   looks solid; try unicode/encoding tricks and confirm keys are always built from `valid_name` +
-  server-side ids (`avatars/<name>.jpg`, `thumbs/<name>/<id>.jpg`, `groups/<group>/icon.jpg`).
-- **Upload validation** (`jpeg_in` in `group_mod.rs`, avatar/thumb/offline in `profile.rs`): "is it
-  a jpeg" = size cap + magic-byte prefix only, no re-encode. Assets allow png/jpeg/gif/webp. Served
-  back with a fixed `image/jpeg` (icons) or the stored mime (assets) and long cache. Hunt:
-  content-type confusion / polyglot that a browser sniffs as active content; an asset mime the
-  allowlist shouldn't take (svg?); a stored file served with a sniffable type. Check the asset
-  content-type allowlist in `profile.rs`.
-- **SSRF**: `S3_ENDPOINT` and `video_url` are operator config, not request input — but confirm
-  nothing lets a request steer them, and that `normalize_endpoint` can't be pointed inward.
+  server-side ids (`avatars/<id>.jpg`, `groups/<group>/icon.jpg`).
+- **Upload validation** (`jpeg_in` in `group_mod.rs`, the avatar in `profile.rs`): "is it
+  a jpeg" = size cap + magic-byte prefix only, no re-encode. Served back with a fixed `image/jpeg`
+  (icons) and long cache. Hunt: content-type confusion / polyglot that a browser sniffs as active
+  content; a stored file served with a sniffable type.
+- **SSRF**: `S3_ENDPOINT` is operator config, not request input — but confirm
+  nothing lets a request steer it, and that `normalize_endpoint` can't be pointed inward.
 - **Confirm with** `./scripts/manage.sh --db` / `--redis` that an upload or write landed where you
   think (or where it shouldn't).
 
@@ -117,8 +110,7 @@ own uploads, kind sniffed from the bytes; links http(s) only; no css of the pers
   (the per-ip caps are the intended backstop; see if XFF evasion removes it).
 - **Caps to test for off-by-one or bypass**: signup/login windows, groups owned (`groups_per_owner`, `DEFAULT_GROUPS_PER_OWNER`) and joined (`GROUPS_PER_MEMBER`), follow
   churn (429), dm `slow down`, chat token bucket (nick 2 then 1/30s by ip+nick, login 3 then 1/3.3s by
-  account; per room, in-process: does a nick rotation or a reconnect refill it?) / 500 chars, calendar `RANGE_MAX_DAYS=93` /
-  `RANGE_LIMIT=1000`, upload sizes (`MAX_ICON`, asset 2 MB).
+  account; per room, in-process: does a nick rotation or a reconnect refill it?) / 500 chars, upload sizes (`MAX_ICON`).
 
 ## 7. Info disclosure & headers
 

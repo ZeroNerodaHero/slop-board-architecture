@@ -1,22 +1,22 @@
 # Boards backend design
 
-The schema is `api/migrations/0061-boards.sql`, rewritten in place. The branch has never run on prod or beta, and the database will be wiped, so the fixes are not stacked as `0062`–`0067`. `0060` stays free for account offboarding. Migrations stay append-only relative to `origin/main`.
+The schema is in `api/migrations/0001-baseline.sql`, the one migration. A change to it is a new migration on top.
 
 Public routes stay behind `BOARDS_ENABLED`. Unset means 404. Admin routes are on the main API at `/api/admin/...`, checked with the same site-admin gate as the rest of the API (`ADMIN_NAMES` or `OPS_TOKEN`). The actor stored on a ban, a removal, or a news row is that account's name, or `ops`. Each admin write logs `audit board action=...`.
 
-An anonymous post shows only its anon id. A post sent with `asAccount` also shows the account's name, picture, and group badge. `author_id` is still stored for a logged-in anon post and is not returned on a public read. A missing public author is a logged-out poster or an anon post, not a deleted row. This API never deletes a `streamers` row. Every foreign key to `streamers` is `ON DELETE RESTRICT`.
+An anonymous post shows only its anon id. A post sent with `asAccount` also shows the account's name, picture, and group badge. `author_id` is still stored for a logged-in anon post and is not returned on a public read. A missing public author is a logged-out poster or an anon post, not a deleted row. This API never deletes a `users` row. Every foreign key to `users` is `ON DELETE RESTRICT`.
 
 JSON for these routes is camelCase. Times are epoch milliseconds. Errors are `{ "error", "code" }`.
 
 ## Review outcomes
 
-Schema. Accept means the fix is in `0061`.
+Schema. Accept means the fix is in the baseline.
 
 1. Accept. Author, watch, filter, ban, diary, and removal foreign keys are `ON DELETE RESTRICT`. Logged-out posts have a null author. `board_anons` has no `user_id`.
-2. Accept. Image claims are `claim_poster_hash`, `claim_net_hash`, and `claim_expires_at`. Posts store `net_hash` from `guests::net_hash`. Board inserts leave `uploader_ip` null.
-3. Accept. A post holds up to 10 images, the same cap as a chat message, in `board_post_images`. The opening post still needs at least one. One voice note is optional, stored in `chat_audio` and claimed the same way as an image. The claim runs in the post transaction. A removed post deletes and purges every image and the voice note. `boards.images` is constrained on. The public image object is `{ id, src, alt, aspect }`. Pixel width and height stay in `chat_images` and are not on the UI contract. `aspect` is width divided by height, rounded to three decimals, and only present when both are positive.
+2. Accept. Image claims are `claim_poster_hash`, `claim_net_hash`, and `claim_expires_at`. Posts store `net_hash` from `net_hash::net_hash`. Board inserts leave `uploader_ip` null.
+3. Accept. A post holds up to 10 images, the same cap as a chat message, in `board_post_images`. The opening post still needs at least one. One voice note is optional, stored in `chat_audio` and claimed the same way as an image. The claim runs in the post transaction. A removed post deletes and purges every image and the voice note. The public image object is `{ id, src, alt, aspect }`. Pixel width and height stay in `chat_images` and are not on the UI contract. `aspect` is width divided by height, rounded to three decimals, and only present when both are positive.
 4. Accept. `archived_at`, `archive_reason`, `sunk`, `sticky`, and `locked_at` live on the thread. Catalogue, archive, and prune indexes match the review. There is no `board_archive` table.
-5. Accept. The reply locks the board row, then the thread, and updates the counters in one statement from the old `bump_count`. `live_count` is a trigger. Prune is one `UPDATE ... OFFSET slot_cap`, non-sticky first.
+5. Accept. The reply locks the board row, then the thread, and updates the counters in one statement from the old `bump_count`. `boards.thread_count` is a trigger (`board_threads_thread_count`, function `board_thread_count`). Prune is one `UPDATE ... OFFSET slot_cap`, non-sticky first.
 6. Accept. `public_id` is the site-wide post number. Per-thread `no` is gone. `is_op` marks the opening post. A delete writes `board_post_removals` first.
 7. Adapt. The anon is 16 hex from `BOARD_ANON_KEY`, with a re-probe counter `0..7` on a unique clash. `poster_hash` is `HMAC(BOARD_POSTER_KEY, "acct:" || id)` or `"anon:" || cookie`, and that key is not the anon key. The database starts empty, so `poster_hash` is `NOT NULL` from the first row.
 8. Accept. `image_count` is on the thread. A reply increments it. An admin delete decrements `reply_count` and `image_count`. `bump_count` stays.
@@ -24,7 +24,7 @@ Schema. Accept means the fix is in `0061`.
 10. Accept. Anon-chat foreign keys are `RESTRICT`. The ask stores `to_public_id`, not a foreign key to a post that an admin can delete. A thread has one parent (`UNIQUE (to_id)`).
 11. Accept. `board_filter_boards` stores hidden boards beside words and hidden threads.
 12. Accept. Posts are indexed by `poster_hash`. Threads are indexed by `author_id`.
-13. Reject. Rewriting `0061` in place is the instruction. A later database that already applied the old file will not see this; that database is wiped.
+13. Reject. The schema is one baseline, not stacked fixes.
 14. Accept. Deleting a board or a thread row is `RESTRICT`. Archiving sets `archived_at`.
 
 Endpoints.
@@ -37,9 +37,9 @@ Endpoints.
 6. Accept. Posts store `net_hash`. Admin inspect is `GET /api/boards/:slug/threads/:thread/posts/:postId`. Bans take a post id and a scope, or an account name. Deleting the opening post is `409 cannot_delete_op`. A removed image is deleted from storage and purged.
 7. Accept. `board:feed` gets the slim event. `board:<slug>:<threadSlug>` gets the full post, the removal, and the thread state. Nothing board-shaped is published to `*`. Catch-up is `GET` the thread with `?after=`.
 8. Adapt. Paths and camelCase match the list below. `retry_after` stays on the shared 429 helper. `turnstileToken` also accepts `turnstile_token` and `turnstile`. The three-day gate and the login requirement are gone.
-9. Adapt. Admin writes stay on the main API, not `admin/api`, because that service signs in with a GitHub grant and has no `streamers` id. The actor is text. The audit line is the process log. The 120/10min limit is on these routes. Sticky, lock, sink, archive, and restore are included.
+9. Adapt. Admin writes stay on the main API, not `admin/api`, because that service signs in with a GitHub grant and has no `users` id. The actor is text. The audit line is the process log. The 120/10min limit is on these routes. Sticky, lock, sink, archive, and restore are included.
 10. Accept. The ban check runs on image upload, new threads, replies, asks, accept, chat messages, and diary. A net-only ban skips `ip_allow`.
-11. Adapt. `GET /api/profile/:name` adds diary and a rename redirect. It does not replace `GET /api/streamers/:name`. A ghost waits for offboarding: this migration does not add `gone_at`. Diary delete is allowed. Board posts still cannot be deleted by their author.
+11. Adapt. `GET /api/profile/:name` adds diary and a rename redirect. It does not replace `GET /api/users/:name`. A ghost waits for offboarding: this migration does not add `gone_at`. Diary delete is allowed. Board posts still cannot be deleted by their author.
 12. Accept. The feed is newest-first. A reply carries `replyTo`, the target post's `public_id` in the same thread. The body is not scanned for quote marks. The read adds `reply`: `{ id, anon, text, images, audio, author? }`. `text` is the target body cut at 120 characters. `images` is a count. `author` is present only when that post is an account post. A missing target is `replyTo: null` and `reply: null`. Deleting the target sets `reply_to` null.
 13. Adapt. Catalogue and archive cursors are base64url of the sort key plus the id. The thread page takes `after`, `before`, and `limit`. Anon chat and diary are paged. The profile's first ten diary lines are inline.
 14. Accept. `image_count`, `op_excerpt`, and `thumb_image_id` are on the thread. Continuations are one query.
@@ -69,7 +69,7 @@ Endpoints.
 - `GET /api/anon-chats`, `GET /api/anon-chats/:id`, `POST .../messages`, `POST .../close`, `POST .../reveal`
 - Admin: board create and patch, archive and restore, thread archive and restore, sticky, lock, sink, post inspect and delete, bans, news, and unlink a continuation
 
-Where an older section below still says `0062`, eight hex, a login requirement, or `you` on a public `GET`, this section wins.
+Where an older section below still says eight hex, a login requirement, or `you` on a public `GET`, this section wins.
 
 ## What the prototype got wrong
 
@@ -100,7 +100,7 @@ The anon id shown in a thread is 16 hex characters from `HMAC-SHA256(BOARD_ANON_
 
 `asAccount` is optional on a new thread and on a reply. Omitted or false stores `as_account = false`. The post still keeps `author_id` when the writer is logged in, and the public JSON stays `{ anon }` with no `author` key. `asAccount: true` while signed out is `401` `{ "error": "log in", "code": "login_required" }`. A logged-in `asAccount: true` stores `as_account = true` and the public post adds `author`.
 
-`author` is the same object for every viewer. It is built from the live `streamers` row the way a chat line reads a face, plus the primary group badge from `groups::badges_by_name`:
+`author` is the same object for every viewer. It is built from the live `users` row the way a chat line reads a face, plus the primary group badge from `groups::badges_by_name`:
 
 ```json
 {
@@ -115,7 +115,7 @@ The anon id shown in a thread is 16 hex characters from `HMAC-SHA256(BOARD_ANON_
 
 `avatar` is the epoch of `avatar_at`, or null. `verified` is `password_hash IS NOT NULL`. `oauth_verified` uses the same linked-account check as a chat line, and only when `verified` is true. `groups` and `badge` are the chat `Badge` serializer. There is no account id, no poster hash, and no field that changes per viewer, so the public `GET` stays `Cache-Control: public`.
 
-A tombstoned account stays a `streamers` row. The foreign key stays `ON DELETE RESTRICT`. The post shows that row's current name, picture, and badge, the same read chat and profile already use. A row that is gone anyway, which this foreign key is there to prevent, is `{ "name": "deleted", "avatar": null, "verified": false, "oauth_verified": false, "groups": [], "badge": null }`.
+A tombstoned account stays a `users` row. The foreign key stays `ON DELETE RESTRICT`. The post shows that row's current name, picture, and badge, the same read chat and profile already use. A row that is gone anyway, which this foreign key is there to prevent, is `{ "name": "deleted", "avatar": null, "verified": false, "oauth_verified": false, "groups": [], "badge": null }`.
 
 ## Images and voice
 
@@ -127,7 +127,7 @@ A new thread requires at least one image and accepts up to 10, the chat message 
 
 `POST /api/board-audio`
 
-Image bytes follow the chat webp fit and the same `moderate::check` path (known-bad hash, `sexual/minors` refused, sexual and graphic refused, `/soc/` also refuses an unchecked image when moderation is on). The row is a `chat_images` row with `created_by` null when logged out and `posted_kind` null until a post claims it. The response is `{ "id", "aspect" }`. Voice reuses `chat_audio::encode` (webm, ogg, or m4a, 2 MB, 2 minutes) and inserts `chat_audio` with `intended_kind = board`. The response is `{ "id", "durationMs", "peaks" }`. Both uploads are tied to the poster hash for 30 minutes. A later post from a different poster gets `not your image` or `not your voice`. After the post is saved each file is marked posted as a public stream file (`posted_kind = stream`, room the board slug), which is how the existing media routes become world-readable. Unposted board images and voice notes are swept after 30 minutes.
+Image bytes follow the chat webp fit and the same `moderate::check` path (known-bad hash, `sexual/minors` refused, sexual and graphic refused, `/soc/` also refuses an unchecked image when moderation is on). The row is a `chat_images` row with `created_by` null when logged out and `posted_kind` null until a post claims it. The response is `{ "id", "aspect" }`. Voice reuses `chat_audio::encode` (webm, ogg, or m4a, 2 MB, 2 minutes) and inserts `chat_audio` with `intended_kind = board`. The response is `{ "id", "durationMs", "peaks" }`. Both uploads are tied to the poster hash for 30 minutes. A later post from a different poster gets `not your image` or `not your voice`. After the post is saved each file is marked posted as a public file (`posted_kind = public`, `posted_channel` the board slug), which is how the existing media routes become world-readable. Unposted board images and voice notes are swept after 30 minutes.
 
 The feed and the thread return images as an array. `aspect` is present only so the layout can reserve the ratio. Pixel size is not returned.
 
@@ -147,9 +147,9 @@ A reply body may include `replyTo`, the `public_id` of another post in the same 
 
 ## Ghosts and the diary
 
-Offboarding owns account deletion and the 30 day name hold. This API does not delete `streamers` rows.
+Offboarding owns account deletion and the 30 day name hold. This API does not delete `users` rows.
 
-`author_id` is null for a logged-out post and `ON DELETE RESTRICT` when it is set. `as_account` decides whether that account is public. A ghost profile waits for offboarding to mark an account gone. This migration does not add that column. A held name that still points at a live account is a rename redirect, not a ghost. An anon board post shows the stored anon id. An account post shows the live streamer row.
+`author_id` is null for a logged-out post and `ON DELETE RESTRICT` when it is set. `as_account` decides whether that account is public. A ghost profile waits for offboarding to mark an account gone. This migration does not add that column. A held name that still points at a live account is a rename redirect, not a ghost. An anon board post shows the stored anon id. An account post shows the live users row.
 
 `GET /api/profile/:name` returns the about page plus diary entries. If the name is held or the account is gone, the response is a tombstone and the diary is empty:
 
@@ -161,11 +161,9 @@ A live profile is `{ "name", "ghost": false, "about": { ...existing about-blocks
 
 ## Target schema
 
-The columns below are what `0061-boards.sql` creates. A note further down that still says `0062` is leftover from the review draft. Times are `timestamptz`. `live_count`, `image_count`, `last_public_id`, `op_excerpt`, `thumb_image_id`, `sunk`, and `bump_limit` on the thread are in the SQL.
+The columns below are what `0001-baseline.sql` creates. Times are `timestamptz`. `boards.thread_count`, and `image_count`, `last_public_id`, `op_excerpt`, `thumb_image_id`, `sunk`, and `bump_limit` on the thread, are in the SQL.
 
 ### boards
-
-Created in `0061`.
 
 | column | type | notes |
 | --- | --- | --- |
@@ -184,10 +182,11 @@ Created in `0061`.
 | auto_archive | boolean not null default true | `/meta/` is false |
 | site_mods_only | boolean not null default false | `/meta/` is true. only site admins moderate every board anyway; this column records Billy's board |
 | position | integer not null default 0 | home order |
+| thread_count | integer not null default 0 | threads not archived. kept by the trigger `board_threads_thread_count` |
 | archived_at | timestamptz null | set when an admin archives the board. not a delete |
 | created_at | timestamptz not null | |
 
-`owner_id` from `0061` stays null. User-made boards are not in this design. `images` from `0061` stays true. The product rule is stronger than the column: a new thread always has an image.
+`owner_id` stays null. User-made boards are not in this design. `images` stays true. The product rule is stronger than the column: a new thread always has an image.
 
 Index: `boards_live_idx` on `(position, slug)` where `archived_at` is null.
 
@@ -199,7 +198,7 @@ Index: `boards_live_idx` on `(position, slug)` where `archived_at` is null.
 | board_id | uuid not null | fk `boards(id)` on delete restrict |
 | slug | text not null | unique with `board_id`. slugified subject, at most 40 characters, plus `-` and 6 random base36 characters. the same subject can be posted again |
 | subject | text not null | 1 to 80 chars |
-| author_id | uuid null | fk `streamers(id)` on delete restrict. null when logged out |
+| author_id | uuid null | fk `users(id)` on delete restrict. null when logged out |
 | poster_hash | bytea not null | |
 | bumped_at | timestamptz not null | |
 | reply_count | integer not null default 0 | replies, not counting the opening post |
@@ -221,7 +220,7 @@ A thread is sunk when its board has `auto_archive = false` and `bump_count >= bu
 | id | uuid pk | internal |
 | public_id | bigint generated always as identity unique | stable post id. replies point at it with `reply_to`. it is not shown as a quote control |
 | thread_id | uuid not null | fk threads on delete restrict |
-| author_id | uuid null | fk streamers on delete restrict. set for a logged-in poster, shown only when `as_account` |
+| author_id | uuid null | fk users on delete restrict. set for a logged-in poster, shown only when `as_account` |
 | poster_hash | bytea not null | |
 | anon | text not null | 8 hex, stored at insert |
 | no | integer not null | position in the thread, starting at 1. unique with `thread_id` |
@@ -247,7 +246,7 @@ There is no user delete. A removed post is an admin delete: the row goes into `b
 
 ### board_anons
 
-`0061` keyed anons by `user_id`. `0062` replaces that with poster hash so logged-out posts fit. The table becomes:
+Anons are keyed by poster hash so logged-out posts fit:
 
 | column | type | notes |
 | --- | --- | --- |
@@ -259,19 +258,19 @@ There is no user delete. A removed post is an admin delete: the row goes into `b
 
 ### board_archive
 
-Unchanged from `0061`. A row means the thread has left the catalogue and replies are refused. `reason` is `cap` or `end` or `admin`.
+A row means the thread has left the catalogue and replies are refused. `reason` is `cap` or `end` or `admin`.
 
 Index stays `(board_id, archived_at desc)`.
 
 ### board_continuations
 
-Unchanged from `0061`. `from_id` is the older thread. `to_id` is the new one. Many `to_id` rows may point at one `from_id`. Check `from_id <> to_id`.
+`from_id` is the older thread. `to_id` is the new one. Many `to_id` rows may point at one `from_id`. Check `from_id <> to_id`.
 
 ### board_watches
 
 | column | type | notes |
 | --- | --- | --- |
-| user_id | uuid not null | fk streamers on delete restrict. login required |
+| user_id | uuid not null | fk users on delete restrict. login required |
 | thread_id | uuid not null | fk threads on delete restrict |
 | seen_public_id | bigint not null default 0 | last post the watcher has opened |
 | created_at | timestamptz not null | |
@@ -285,7 +284,7 @@ Unread is `count(*)` of posts in the thread with `public_id > seen_public_id`.
 
 | column | type | notes |
 | --- | --- | --- |
-| user_id | uuid not null | fk streamers |
+| user_id | uuid not null | fk users |
 | word | text not null | 1 to 32 chars, stored lowercase |
 | primary key | `(user_id, word)` | |
 
@@ -293,7 +292,7 @@ Unread is `count(*)` of posts in the thread with `public_id > seen_public_id`.
 
 | column | type | notes |
 | --- | --- | --- |
-| user_id | uuid not null | fk streamers |
+| user_id | uuid not null | fk users |
 | thread_id | uuid not null | fk threads |
 | primary key | `(user_id, thread_id)` | |
 
@@ -304,7 +303,7 @@ The shared live feed is not filtered in the database. One fan-out serves every v
 | column | type | notes |
 | --- | --- | --- |
 | id | uuid pk | |
-| user_id | uuid null | fk streamers |
+| user_id | uuid null | fk users |
 | poster_hash | bytea null | |
 | net_hash | text null | same shape as `group_ip_bans.net_hash`. raw ip is not stored |
 | reason | text not null default `''` | |
@@ -385,21 +384,19 @@ Index `(published_at desc)` where `published_at` is not null.
 | column | type | notes |
 | --- | --- | --- |
 | id | uuid pk | |
-| user_id | uuid not null | fk `streamers(id)` on delete restrict. the diary belongs to the account. user rows are not deleted |
+| user_id | uuid not null | fk `users(id)` on delete restrict. the diary belongs to the account. user rows are not deleted |
 | body | text not null | 1 to 2000 chars |
 | created_at | timestamptz not null | |
 
 Index `(user_id, created_at desc)`.
 
-A ghost profile does not list these, even if the row is still there, once offboarding marks the account gone. Until that mark exists, a profile with a live `streamers` row shows its diary.
+A ghost profile does not list these, even if the row is still there, once offboarding marks the account gone. Until that mark exists, a profile with a live `users` row shows its diary.
 
 ## Migrations
 
 | file | change |
 | --- | --- |
-| `0061-boards` | the whole boards schema, rewritten in place on this branch. watches, filters, anon chat, news, diary, and bans are in this file |
-
-`0060` is not used. Do not add `0062` on top of this file.
+| `0001-baseline` | the whole database, boards included. watches, filters, anon chat, news, diary, and bans are in this file |
 
 ## Public endpoints
 
@@ -647,7 +644,7 @@ Auth none. Rate 30 per minute per IP. The server fetches `BLOG_PUBLIC_URL` (defa
 
 ### GET /api/profile/:name
 
-Auth none. About blocks as they are today, plus diary, plus `ghost`. See the ghost section. 404 `no such profile` when the name was never used. A held name during the 30 days still resolves; offboarding decides whether that response is a ghost. This API treats "no public streamer row" as a ghost when a held name points at a gone account, and as 404 when nothing points at it.
+Auth none. About blocks as they are today, plus diary, plus `ghost`. See the ghost section. 404 `no such profile` when the name was never used. A held name during the 30 days still resolves; offboarding decides whether that response is a ghost. This API treats "no public users row" as a ghost when a held name points at a gone account, and as 404 when nothing points at it.
 
 ### POST /api/profile/diary
 
@@ -671,17 +668,17 @@ Auth account.
 }
 ```
 
-### PUT /api/me/watches/:slug
+### PUT /api/me/watches/:board/:slug
 
-Auth account. Body `{ "board": "tech" }`. 204. Idempotent.
+Auth account. Optional body `{ "seenPostId": 24014 }`. 204. Idempotent.
 
-### DELETE /api/me/watches/:slug
+### DELETE /api/me/watches/:board/:slug
 
-Auth account. Query `board`. 204.
+Auth account. 204.
 
-### POST /api/me/watches/:slug/seen
+### POST /api/me/watches/:board/:slug/seen
 
-Auth account. Body `{ "board": "tech", "postId": 24014 }`. Moves `seen_public_id` forward only. 204.
+Auth account. Body `{ "postId": 24014 }`. Moves `seen_public_id` forward only. 204.
 
 ### GET /api/me/board-filters
 
@@ -790,4 +787,4 @@ CSAM and sexual images. Board images are public. Mitigation: the existing modera
 
 Feed scaling. A global newest-40 query and a websocket event per post will be fine at the size of eight small boards and will not be fine if every reply wakes every connected home page with a fat payload. Mitigation: the event is one short json object, reply text is cut at 120 characters, and the feed read is newest `public_id` first. The fan-out is the existing `*` watch, which already sends live presence to every home page. If that socket falls behind, the events gateway already drops a slow client. Do not add a second bus. Do not filter the feed per user on the server; that would turn one publish into one query per connection. Filters run in the browser.
 
-Websocket fan-out. Every board post is published to everyone watching `*`, including people who are not looking at boards. Mitigation: the payload stays small and has no account id and no poster hash. An account post may include the public `author` object, which is the same for every viewer. Clients that are not on the home or a thread ignore `type: board`. If the home page is the only `*` watcher, the cost matches today's live-stream events. A flood of replies can still fill the per-socket queue; the existing drop-when-behind behavior is the backpressure. Pause on the client does not pause the server, so a paused tab keeps receiving and only delays rendering.
+Websocket fan-out. Every board post is published to everyone watching `*`, including people who are not looking at boards. Mitigation: the payload stays small and has no account id and no poster hash. An account post may include the public `author` object, which is the same for every viewer. Clients that are not on the home or a thread ignore `type: board`. A flood of replies can still fill the per-socket queue; the existing drop-when-behind behavior is the backpressure. Pause on the client does not pause the server, so a paused tab keeps receiving and only delays rendering.

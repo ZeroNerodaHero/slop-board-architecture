@@ -25,11 +25,11 @@ test('audioOf keeps the id when the length is missing or bad', () => {
 });
 
 test('fromWire gives a line without a voice message no audio', () => {
-  const line = fromWire({ id: '1-0', from: 'alice', text: 'hi', streamer: false, verified: true, at: 1 } as Parameters<typeof fromWire>[0]);
+  const line = fromWire({ id: '1-0', from: 'alice', text: 'hi', verified: true, at: 1 } as Parameters<typeof fromWire>[0]);
   assert.equal(line.audio, undefined);
-  const bad = fromWire({ id: '1-0', from: 'alice', text: 'hi', streamer: false, verified: true, at: 1, audio: 'nope' } as Parameters<typeof fromWire>[0]);
+  const bad = fromWire({ id: '1-0', from: 'alice', text: 'hi', verified: true, at: 1, audio: 'nope' } as Parameters<typeof fromWire>[0]);
   assert.equal(bad.audio, undefined);
-  const broken = fromWire({ id: '1-0', from: 'alice', text: 'hi', streamer: false, verified: true, at: 1, audio: { duration_ms: 3 } } as Parameters<typeof fromWire>[0]);
+  const broken = fromWire({ id: '1-0', from: 'alice', text: 'hi', verified: true, at: 1, audio: { duration_ms: 3 } } as Parameters<typeof fromWire>[0]);
   assert.equal(broken.audio, undefined);
 });
 
@@ -38,7 +38,6 @@ test('fromWire keeps a voice-message-only line whole', () => {
     id: '1-0',
     from: 'alice',
     text: '',
-    streamer: false,
     verified: true,
     at: 1,
     audio: { id: ID, duration_ms: 9000 },

@@ -940,7 +940,7 @@ export function ServerPage({ server }: { server: string }) {
   const home = homeChannel(room?.name === server ? room.channels : undefined);
   const channel = params.channel === undefined ? home : cleanName(params.channel);
   const channelOk = isValidName(channel) && !RESERVED.has(channel);
-  const ok = isValidName(server) && server !== 'bot' && channelOk;
+  const ok = isValidName(server) && channelOk;
   const titleId = channel === home ? 'group-title' : 'channel-title';
   const error = useAtomValue(roomErrorAtom);
   const gone = useAtomValue(roomGoneAtom);

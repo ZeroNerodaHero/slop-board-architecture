@@ -63,7 +63,7 @@ test('the picture is our own chat picture', () => {
 });
 
 test('fromWire reads the embed and drops a bad one', () => {
-  const line = { id: '1-0', from: 'ann', text: 'look', streamer: false, verified: true, at: 1 };
+  const line = { id: '1-0', from: 'ann', text: 'look', verified: true, at: 1 };
   assert.deepEqual(fromWire({ ...line, embed: FULL }).embed, { ...FULL, color: '#3366cc' });
   assert.equal(fromWire({ ...line, embed: { url: FULL.url } }).embed, null);
   assert.equal(fromWire(line).embed, null);

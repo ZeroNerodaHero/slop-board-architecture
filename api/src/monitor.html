@@ -1524,7 +1524,7 @@
       const table = el('table');
       for (const r of t.errors) {
         const tr = el('tr', 'err');
-        const where = r.page + (r.stream ? ` [${r.stream}${r.phase ? ' · ' + r.phase : ''}]` : '');
+        const where = r.page + (r.phase ? ` [${r.phase}]` : '');
         tr.append(el('td', 'mono dim', clock(r.at)), el('td', 'mono', r.machine || r.env || t.name), el('td', 'mono', r.kind), el('td', 'mono', where), el('td', null, r.message));
         const detail = el('tr');
         detail.hidden = true;

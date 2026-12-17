@@ -333,12 +333,6 @@ class Node:
         if not ok:
             print(f"fleet didn't take the registration ({why}). the services run, but the hub won't send them traffic until it does")
             return
-        try:
-            reply = json.loads(why)
-        except ValueError:
-            reply = {}
-        if any(n > 1 for n in body.get("replicas", {}).values()) and isinstance(reply, dict) and "replicas" not in reply:
-            print("the hub's fleet is older: only the first instance of each service gets traffic. deploy the hub first")
 
     def defined(self):
         try:
@@ -631,8 +625,6 @@ class Node:
                 time.sleep(TIMES["retry"])
                 continue
             where = f"{self.pair['HUB_IP']}:{FLEET_PORT}"
-            if code == 404:
-                sys.exit(f"the hub's fleet on {where} is older and has no /node/roll: deploy the hub first. nothing was restarted. --force rolls on the in-process drain alone")
             if code is None:
                 sys.exit(f"fleet isn't answering on {where} ({reason}). nothing was restarted. --force rolls on the in-process drain alone")
             sys.exit(f"fleet refused the roll ({code} {reason}). nothing was restarted")
@@ -643,13 +635,11 @@ class Node:
             code, text = self.fleet_call("/node/roll", body, timeout=30)
             if code == 200:
                 return True, None
-            if code is not None and code != 404 and code < 500:
+            if code is not None and code < 500:
                 try:
                     return False, json.loads(text).get("error") or text
                 except (ValueError, AttributeError):
                     return False, text
-            if code == 404:
-                return False, "fleet has no /node/roll any more"
             if time.time() >= deadline:
                 return False, f"fleet didn't answer done for {TIMES['done']:.0f}s ({text})"
             time.sleep(TIMES["retry"])

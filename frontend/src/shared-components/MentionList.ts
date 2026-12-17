@@ -37,7 +37,6 @@ export interface MentionListProps {
   me: string | null | undefined;
   first: Mention | string | null;
   lines: readonly MentionLine[];
-  hide?: string;
   search: (ctx: string, q: string, limit: number, signal?: AbortSignal) => Promise<Mention[]>;
   face: (m: Mention) => ReactNode;
   link: MentionLink;
@@ -46,12 +45,12 @@ export interface MentionListProps {
 const hold = (e: { preventDefault: () => void }) => e.preventDefault();
 
 export function mentionList({ h, useState, useEffect, useLayoutEffect }: MentionKit) {
-  return function MentionList({ id, at, value, caret, onChange, input, setCaret, server, me, first, lines, hide, search, face, link }: MentionListProps) {
+  return function MentionList({ id, at, value, caret, onChange, input, setCaret, server, me, first, lines, search, face, link }: MentionListProps) {
     const [sel, setSel] = useState({ key: '', at: 0 });
     const [shut, setShut] = useState('');
     const [, setGot] = useState(0);
     const query = at.query;
-    const local = localMentions(lines, query, { first, me, hide });
+    const local = localMentions(lines, query, { first, me });
     const map = server && askMentions(server, me, query, local.length) ? link.cache(server) : null;
     const known = map ? cachedMentions(map, query) : undefined;
     const asked = !map || known !== undefined;

@@ -93,7 +93,7 @@ pub(crate) async fn peer(db: &PgPool, me: &Account, name: String) -> Result<Acco
     if name == me.name {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "that is you"));
     }
-    let row: Option<(Uuid, String)> = sqlx::query_as("SELECT id, name FROM streamers WHERE name = $1 AND password_hash IS NOT NULL")
+    let row: Option<(Uuid, String)> = sqlx::query_as("SELECT id, name FROM users WHERE name = $1 AND password_hash IS NOT NULL")
         .bind(&name)
         .fetch_optional(db)
         .await?;
@@ -161,10 +161,10 @@ const LINE_SELECT: &str = concat!(
                 d.reply_to, qf.name, left(q.text, 120), (EXTRACT(EPOCH FROM qf.avatar_at))::bigint, q.image, ",
     reactions::dm_reactions_sql!(),
     ", d.video, q.video, d.mentions, d.audio, q.audio, d.call, CASE WHEN d.embed_hidden THEN NULL ELSE d.embed END, d.mascot, d.sealed, d.notice, d.embed_hidden
-         FROM dms d JOIN streamers f ON f.id = d.from_id
+         FROM dms d JOIN users f ON f.id = d.from_id
          LEFT JOIN dms q ON q.id = d.reply_to
              AND LEAST(q.from_id, q.to_id) = LEAST(d.from_id, d.to_id) AND GREATEST(q.from_id, q.to_id) = GREATEST(d.from_id, d.to_id)
-         LEFT JOIN streamers qf ON qf.id = q.from_id"
+         LEFT JOIN users qf ON qf.id = q.from_id"
 );
 
 fn line_json(LineRow { id, from, text, at, image, reply_to, quote_from, quote_text, quote_avatar, quote_image, reactions, video, quote_video, mentions, audio, quote_audio, call, embed, mascot, sealed, notice, embed_hidden }: &LineRow) -> Value {
@@ -246,7 +246,7 @@ fn quote_json((id, from, text, avatar, image, video, audio): &QuoteRow) -> Value
 async fn quote(db: &PgPool, a: Uuid, b: Uuid, id: i64) -> Result<Option<QuoteRow>, sqlx::Error> {
     sqlx::query_as(
         "SELECT q.id, f.name, left(q.text, 120), (EXTRACT(EPOCH FROM f.avatar_at))::bigint, q.image, q.video, q.audio
-         FROM dms q JOIN streamers f ON f.id = q.from_id
+         FROM dms q JOIN users f ON f.id = q.from_id
          WHERE q.id = $3 AND LEAST(q.from_id, q.to_id) = LEAST($1, $2) AND GREATEST(q.from_id, q.to_id) = GREATEST($1, $2)",
     )
     .bind(a)
@@ -307,7 +307,7 @@ pub(crate) async fn thread(State(s): State<AppState>, Name(name): Name, Me(me): 
 pub(crate) async fn shield_of(db: &PgPool, a: Uuid, b: Uuid) -> Result<(bool, Option<String>, Option<i64>), sqlx::Error> {
     let row: Option<(bool, Option<String>, i64)> = sqlx::query_as(
         "SELECT d.enabled, s.name, (EXTRACT(EPOCH FROM d.changed_at) * 1000)::bigint
-         FROM dm_shield d LEFT JOIN streamers s ON s.id = d.changed_by
+         FROM dm_shield d LEFT JOIN users s ON s.id = d.changed_by
          WHERE d.a = LEAST($1, $2) AND d.b = GREATEST($1, $2)",
     )
     .bind(a)
@@ -943,9 +943,9 @@ async fn list(State(s): State<AppState>, Me(me): Me) -> ApiResult {
                     AND u.id > COALESCE((SELECT r.last_read_id FROM dm_reads r WHERE r.reader_id = $1 AND r.peer_id = m.peer_id), 0)),
                 d.image, d.video, d.mentions, d.audio, d.mascot
          FROM mine m
-         JOIN streamers s ON s.id = m.peer_id
+         JOIN users s ON s.id = m.peer_id
          JOIN dms d ON d.id = m.last_id
-         JOIN streamers f ON f.id = d.from_id
+         JOIN users f ON f.id = d.from_id
          ORDER BY d.id DESC
          LIMIT $2",
     )
@@ -1092,7 +1092,7 @@ pub(crate) async fn set_shield(State(s): State<AppState>, Name(name): Name, Me(m
     }
     let now: Option<(bool, Option<String>, i64, Option<i64>)> = sqlx::query_as(
         "SELECT d.enabled, s.name, (EXTRACT(EPOCH FROM d.changed_at) * 1000)::bigint, d.control_id
-         FROM dm_shield d LEFT JOIN streamers s ON s.id = d.changed_by
+         FROM dm_shield d LEFT JOIN users s ON s.id = d.changed_by
          WHERE d.a = LEAST($1, $2) AND d.b = GREATEST($1, $2)",
     )
     .bind(me.id)
@@ -1358,7 +1358,7 @@ mod tests {
         let ids: Vec<i64> = told.iter().flat_map(|e| e.get::<String>("ids").unwrap().split(',').map(|id| id.parse().unwrap()).collect::<Vec<i64>>()).collect();
         assert_eq!(ids, mine);
 
-        sqlx::query("DELETE FROM streamers WHERE id = ANY($1)").bind(vec![me.id, friend.id, third.id]).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![me.id, friend.id, third.id]).execute(&pool).await.unwrap();
     }
 
     #[tokio::test]
@@ -1383,7 +1383,7 @@ mod tests {
         assert_eq!(lines[0]["text"], text.as_str(), "the text is kept as said");
         assert_eq!(lines[0]["mentions"], json!([format!("{p}f")]));
         assert!(lines[1].get("mentions").is_none());
-        sqlx::query("DELETE FROM streamers WHERE id = ANY($1)").bind(vec![me, friend]).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![me, friend]).execute(&pool).await.unwrap();
     }
 
     #[tokio::test]
@@ -1432,7 +1432,7 @@ mod tests {
         let again = unsay(&pool, &mut r, &author, &friend, said).await.unwrap_err();
         assert_eq!(again.status(), StatusCode::NOT_FOUND);
 
-        sqlx::query("DELETE FROM streamers WHERE id = ANY($1)").bind(vec![author.id, friend.id, stranger.id]).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![author.id, friend.id, stranger.id]).execute(&pool).await.unwrap();
     }
 
     async fn blob(pool: &PgPool, by: Uuid, lo: Uuid, hi: Uuid) -> Uuid {
@@ -1486,7 +1486,7 @@ mod tests {
         assert_eq!(left, 0, "an unposted blob older than a day is swept");
 
         let fresh = blob(&pool, author.id, lo, hi).await;
-        sqlx::query("DELETE FROM streamers WHERE id = ANY($1)").bind(vec![author.id, friend.id]).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![author.id, friend.id]).execute(&pool).await.unwrap();
         let queued: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM shield_blobs_gone WHERE id = $1)").bind(fresh).fetch_one(&pool).await.unwrap();
         assert!(queued, "an account delete cascades and queues the object");
         sqlx::query("DELETE FROM shield_blobs_gone WHERE id = ANY($1)").bind(vec![mine, theirs, fresh]).execute(&pool).await.unwrap();
@@ -1524,7 +1524,7 @@ mod tests {
         drop(two);
         drop(one);
 
-        sqlx::query("DELETE FROM streamers WHERE id = ANY($1)").bind(vec![author, friend]).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![author, friend]).execute(&pool).await.unwrap();
         sqlx::query("DELETE FROM shield_blobs_gone WHERE id = ANY($1)").bind(vec![posted, stale]).execute(&pool).await.unwrap();
     }
 
@@ -1588,7 +1588,7 @@ mod tests {
         assert_eq!(line["kind"], "mascot");
         assert_eq!(line["mascot"], "wave");
         assert_eq!(line["text"], "waved", "an older client shows the words");
-        sqlx::query("DELETE FROM streamers WHERE id = ANY($1)").bind(vec![a, b, c]).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![a, b, c]).execute(&pool).await.unwrap();
     }
 
     #[tokio::test]

@@ -7,13 +7,7 @@ it the answer is `429` with `Retry-After` (seconds) and `{"error": "...", "retry
   Caddy saw (`X-Forwarded-For`). The handlers' own older limits (signup, login, DMs, follows,
   people search, chat images, chat videos, error reports) still apply on top.
 - **Not counted.** Requests with no `X-Forwarded-For` (they came from inside the compose
-  network: video's publisher calls, the tests run inside, the dummy box), and a request
-  carrying the dummy password (`X-Dummy-Password`, or the older `?password=`) on a
-  `/api/streamers/{name}...` or `/api/streams/{name}/...` route whose name starts with
-  `DUMMY_PREFIX`. The password on any other route is counted like anyone's.
-- **New names.** A write to `/api/streamers/{name}/...` (or go-live) on a name the caller has not
-  written this hour counts toward 20 distinct names per hour per account/IP: this is what
-  stops a logged-out script from creating unlimited names and filling the bucket with uploads.
+  network: voice's calls to the api, the tests run inside).
 - **Off switch.** `RATE_LIMITS=off` in `.env` turns the route limits off (load tests, seeding).
   `scripts/seed.sh` also clears `rl:route:*`.
 - **Redis down.** Route limits let the request through and log a warning.
@@ -33,25 +27,21 @@ load, per action), not a measurement.
 | ✅ | `POST /api/password` | Change password | 10 tries / name+IP (shared with login) | same **+ 30 / IP** | name+IP, IP | 15 min; 1 min | rare |
 | ✅ | `POST /api/name` | Rename account | 10 tries / name+IP (shared with login) | same **+ 30 / IP** | name+IP, IP | 15 min; 1 min | rare |
 | ✅ | `GET /api/me` | Who am I | none | **600** (read tier) | account / IP | 1 min | high (every page load) |
-| ✅ | `GET /api/health` | Box health (probes postgres, redis, video, S3) | none | **60 / IP** | IP | 1 min | low (monitor every 15 s) |
-| ✅ | `GET /api/streamers/{name}` | Profile card | none | **600** | account / IP | 1 min | high (watch page, hover cards) |
-| ✅ | `PUT /api/streamers/{name}` | Save status/bio | none | **120** + **20 new names** | account / IP | 1 min; 1 h | low (per edit) |
-| ✅ | `GET /api/streamers/{name}/sessions` | Past streams | none | **600** | account / IP | 1 min | medium (profile page) |
-| ✅ | `POST /api/streams/{name}/go-live` | Start a stream | none | **10** + **20 new names** | account / IP | 10 min; 1 h | rare (per stream) |
-| ✅ | `POST /api/streams/{name}/heartbeat` | Publisher keepalive | none | **120** | name+IP | 1 min | high (every 15 s per live streamer) |
-| ✅ | `POST /api/streams/{name}/attached`, `/viewers`, `/stop` | Publisher/video bookkeeping | none | **120** (video's own internal calls are not counted) | name+IP | 1 min | medium (per stream event, mostly internal) |
-| ✅ | `POST /api/streams/{name}/watch` | Open a watch page | none | **120** (write tier) | account / IP | 1 min | high (per watch page load) |
-| ✅ | `GET /api/streamers/{name}/avatar`, `/thumbs`, `/thumbs/{id}`, `/offline`, `/assets`, `/assets/{id}` | Read pictures & scene assets | none | **600** | account / IP | 1 min | very high (every card/image) |
-| ✅ | `PUT /api/streamers/{name}/avatar`, `/thumbs`, `/offline`, `/assets` | Upload pictures & scene assets | none | **60** (upload tier) + **20 new names** | account / IP | 1 h | low (per upload) |
-| ✅ | `DELETE /api/streamers/{name}/avatar`, `/thumbs/{id}`, `/offline`, `/assets/{id}` | Remove an upload | none | **120** + **20 new names** | account / IP | 1 min; 1 h | rare |
-| ✅ | `PUT /api/streamers/{name}/offline-note`, `/about`, `/socials` | Edit profile text | none | **120** + **20 new names** | account / IP | 1 min; 1 h | low |
-| ✅ | `PUT /api/streamers/{name}/presence` | Set presence status | none | **120** + **20 new names** | account / IP | 1 min; 1 h | low (per status change) |
-| ✅ | `GET /api/streamers/{name}/about-page`, `/about-blocks`, `/about-blocks/draft`, `GET /about-file/{id}` | Read the about page & its files | none | **600** | account / IP | 1 min | medium (profile page) |
-| ✅ | `PUT /api/streamers/{name}/about-page`, `PUT /about-file` | Save about page / upload its file | none | **60** + **20 new names** | account / IP | 1 h | low |
-| ✅ | `PUT /api/streamers/{name}/about-blocks`, `POST /about-blocks/publish` | Save the about draft / publish it | none | **120** (write) | account / IP | 1 min | medium (autosave while editing) |
-| ✅ | `GET /watch/`, `GET /watch/{*rest}` | HTML watch page with preview tags | none | **120 / IP** | IP | 1 min | high (shared links, unfurl bots) |
-| ✅ | `POST /api/streamers/{name}/follow`, `/unfollow` | Follow / unfollow | 120 / account | same **+ 120** (write tier) | account | 1 h; 1 min | low (per click) |
-| ✅ | `GET /api/following`, `/api/people`, `/api/recent` | Sidebar lists | none | **600** | account / IP | 1 min | high (every page load) |
+| ✅ | `GET /api/health` | Box health (probes postgres, redis, S3) | none | **60 / IP** | IP | 1 min | low (monitor every 15 s) |
+| ✅ | `GET /api/users/{name}` | Profile card | none | **600** | account / IP | 1 min | high (profile popup, hover cards) |
+| ✅ | `PUT /api/users/{name}` | Save status/bio | none | **120** | account / IP | 1 min | low (per edit) |
+| ✅ | `GET /api/users/{name}/avatar` | Read the profile picture | none | **600** | account / IP | 1 min | very high (every card/image) |
+| ✅ | `PUT /api/users/{name}/avatar` | Upload the profile picture | none | **60** (upload tier) | account / IP | 1 h | low (per upload) |
+| ✅ | `DELETE /api/users/{name}/avatar` | Remove the profile picture | none | **120** | account / IP | 1 min | rare |
+| ✅ | `PUT /api/users/{name}/socials` | Edit profile links | none | **120** | account / IP | 1 min | low |
+| ✅ | `PUT /api/users/{name}/presence` | Set presence status | none | **120** | account / IP | 1 min | low (per status change) |
+| ✅ | `GET /api/users/{name}/about-blocks`, `/about-blocks/draft`, `GET /about-file/{id}` | Read the about page & its files | none | **600** | account / IP | 1 min | medium (profile page) |
+| ✅ | `PUT /api/users/{name}/about-file` | Upload an about file | none | **60** (upload) | account / IP | 1 h | low |
+| ✅ | `PUT /api/users/{name}/about-blocks`, `POST /about-blocks/publish` | Save the about draft / publish it | none | **120** (write) | account / IP | 1 min | medium (autosave while editing) |
+| ✅ | `GET /api/og/head/`, `GET /api/og/head/{*rest}` | Preview tags for a shared page's html head | none | **120 / IP** | IP | 1 min | high (shared links, unfurl bots) |
+| ✅ | `GET /api/og/site.png`, `/api/og/groups/{file}`, `/api/og/about/{file}` | Share card pictures | none | **30 / IP** | IP | 1 min | medium (unfurl bots) |
+| ✅ | `POST /api/users/{name}/follow`, `/unfollow` | Follow / unfollow | 120 / account | same **+ 120** (write tier) | account | 1 h; 1 min | low (per click) |
+| ✅ | `GET /api/following`, `/api/people` | Sidebar lists | none | **600** | account / IP | 1 min | high (every page load) |
 | ✅ | `GET /api/search` | People search (typed into) | 180 / IP | same **+ 600** | IP; account / IP | 1 min | medium (per keystroke pause) |
 | ✅ | `GET /api/names/{name}` | Is a name free (sign-up name step, typed into) | none | **60** (search tier) | account / IP | 1 min | medium (per keystroke pause) |
 | ✅ | `GET /api/explore`, `GET /api/groups` | Browse / my groups | none | **600** | account / IP | 1 min | medium |
@@ -71,7 +61,6 @@ load, per action), not a measurement.
 | ✅ | `POST /roles`, `PUT/DELETE /roles/{id}`, `POST /roles/{id}/members`, `DELETE /roles/{id}/members/{name}` | Roles | none | **120** (moderate) | account | 10 min | rare (owner/mod) |
 | ✅ | `POST /owners`, `DELETE /owners/{name}`, `POST /transfer` | Ownership | none | **120** (moderate) | account | 10 min | rare (owner) |
 | ✅ | `POST /kick`, `POST /timeout`, `DELETE /timeout/{name}`, `POST /ban`, `DELETE /bans/{name}` | Moderation actions | none | **120** (moderate) | account | 10 min | low (mods, spikes during raids) |
-| ✅ | `DELETE /api/streams/{name}/chat/{id}`, `POST /bans`, `DELETE /bans/{user}`, `POST /timeouts`, `DELETE /timeouts/{user}`, `POST/DELETE /jannies`, `POST/DELETE /api/jannies` | A stream chat's jannies | 30 a minute per login (`rl:janny:<id>`) on the deletes, bans and timeouts | **120** (moderate) | account | 10 min | low (jannies, spikes during raids) |
 | ✅ | `GET /api/dms`, `GET /api/dm/{name}` | DM list / thread | none | **600** | account | 1 min | medium |
 | ✅ | `POST /api/dm/{name}` | Send a DM | 60 / account | same (now with Retry-After) **+ 120** | account | 1 min | medium (per message) |
 | ✅ | `PUT /api/dm/{name}/read` | DM read marker | none | **120** | account | 1 min | medium |
@@ -115,20 +104,18 @@ load, per action), not a measurement.
 | ✅ | `POST /api/chat-images` | Upload a chat image | 30 / account | same (Retry-After) **+ 60** (upload) | account | 10 min; 1 h | low (per pasted image) |
 | ✅ | `GET /api/chat-images/{id}` | Show a chat image | none | **600** | account / IP | 1 min | high (images in chat) |
 | ✅ | (no endpoint: the unfurl worker) | Fetch a linked page for a link preview, on a cache miss | none | **20 / account** (`rl:unfurl:<id>`); over it the line simply gets no preview | account | 1 min | low (one per line with a link) |
-| ✅ | `POST /api/streams/{name}/chat/{id}/embed/hide`, `POST /api/groups/{group}/channels/{channel}/messages/{id}/embed/hide`, `POST /api/dm/{name}/embed/hide` | Hide a line's link preview | none | moderation tier / write tier, plus the janny or group mod pace (stream, group) | account | 1 min; 10 min | rare |
+| ✅ | `POST /api/groups/{group}/channels/{channel}/messages/{id}/embed/hide`, `POST /api/dm/{name}/embed/hide` | Hide a line's link preview | none | moderation tier (group) / write tier (dm) | account | 10 min; 1 min | rare |
 | ✅ | `POST /api/chat-videos` | Upload a chat video (10 MB, 30 s) | 5 / account | same (Retry-After) **+ 12** (video-upload) | account | 10 min; 1 h | low (per video) |
 | ✅ | `GET /api/chat-videos/{id}` | Play a chat video (Range, 206) | none | **600** | account / IP | 1 min | medium (one request per seek or buffer) |
-| ✅ | `GET /api/models`, `/models/{id}`, `/models/{id}/thumb` | Demo VRM models | none | **600** | account / IP | 1 min | low (go-live page) |
 | ✅ | `GET /api/notifications` | Inbox | none | **600** | account | 1 min | medium (per open) |
 | ✅ | `PUT /api/notifications/read`, `/settings` | Mark read / settings | none | **120** | account | 1 min | low |
 | ✅ | `POST /api/errors` | Page error reports | 60 / IP + global cap | same **+ 120 / IP** | IP | 10 min; 1 min | low (on page errors) |
 | ✅ | `GET /api/errors` | Read error reports | admin / ops token only | **600** | account / IP | 1 min | rare (admin) |
-| ✅ | `GET /api/streams` (home service) | Live list for the home page | none | **300 / IP** | IP | 1 min | high (every home load) |
-| ✅ | `GET /chat/{name}`, `GET /chat/{server}/{channel}` (WebSocket) | Open a chat room socket | 8 sockets / IP / room; lines: 2/60 s anon, 3/10 s logged in, 3 at once then 1/s for a test stream's own grant in its own room (the dummy box, `chat.md`); reactions (login only): 10 at once, then 1/s | same **+ 60 opens / IP** | IP | 1 min | medium (per watch/room page) |
-| ✅ | `GET /chat/{name}/before`, `/around/{id}` (+ `{server}/{channel}` forms) | Chat history | none | **300 / IP** | IP | 1 min | medium (scrollback) |
-| ✅ | `GET /chat/{name}/search`, `/chat/{server}/{channel}/search` | Search chat history | none | **60 / IP** | IP | 1 min | low |
+| ✅ | `GET /chat/{server}/{channel}` (WebSocket) | Open a group channel's chat socket | 8 sockets / IP / room, 32 chat sockets / IP in all; lines (login only): 3/10 s; reactions (login only): 10 at once, then 1/s | same **+ 60 opens / IP** | IP | 1 min | medium (per room page) |
+| ✅ | `GET /chat/{server}/{channel}/before`, `/around/{id}` | Chat history | none | **300 / IP** | IP | 1 min | medium (scrollback) |
+| ✅ | `GET /chat/{server}/{channel}/search` | Search chat history | none | **60 / IP** | IP | 1 min | low |
 | ✅ | `GET /events` (WebSocket) | Presence & push socket | none | **60 opens / IP** and **20 open at once / IP** | IP | 1 min | medium (one per browser, reconnects) |
 | ✅ | events socket `watch` / `unwatch` frames | Subscribe to names/topics | none | **1000 watched at once / socket**, **2000 frames / socket** | socket | 1 min | high on page load (sidebar follows) |
 | ✅ | `GET /`, `/health`, `/api/monitor` (monitor box) | Uptime dashboard | none | **120 / IP** (in memory) | IP | 1 min | low (ops only) |
 | ✅ | `GET /voice` (voice SFU WebSocket, the voice server's `/ws`) | Voice channel handshake (`voice.md`) | none (new) | **60 opens / IP** (`limits.rs`) + 64 voice peers / IP | IP | 1 min | low (per voice join, reconnects) |
-| ✅ | `GET /online` (events), `/health` (chat/events/home) | Internal probes | none | **600 / IP** when reached through Caddy; internal calls not counted | IP | 1 min | high but internal only |
+| ✅ | `GET /online` (events), `/health` (chat/events) | Internal probes | none | **600 / IP** when reached through Caddy; internal calls not counted | IP | 1 min | high but internal only |

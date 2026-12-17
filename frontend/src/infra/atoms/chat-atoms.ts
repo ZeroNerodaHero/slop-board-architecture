@@ -7,7 +7,6 @@ import { chatErrorAction } from '@/infra/session-check';
 import { record } from '@/infra/atoms/inspector-atoms';
 import { trackSocket } from '@/infra/debug/sockets';
 import { encodeEmotes, tokensAsTyped } from '@/infra/emotes';
-import { hideBotsAtom } from '@/infra/atoms/settings-atoms';
 import { type Attached, Attachments, idsOf, isPictureRefusal, MAX_CHAT_IMAGES, releaseAttached, type Sealing, sizesOfPictures, wordsOf } from '@/infra/chat-attach';
 import { audioOf, type ChatAudio } from '@/infra/chat-audio';
 import { trimBlankLines } from '@/infra/code-text';
@@ -72,12 +71,6 @@ export interface ChatReply {
   images?: number;
   video?: boolean;
   audio?: boolean;
-}
-
-export const BOT_GROUP = 'bot';
-
-export function isBotLine(line: ChatLine): boolean {
-  return line.groups.some((g) => g.name === BOT_GROUP);
 }
 
 export type ChatPhase = 'off' | 'connecting' | 'open' | 'closed';
@@ -297,7 +290,6 @@ export class ChatRoom {
   readonly flashAtom: PrimitiveAtom<string | null> = atom<string | null>(null);
 
   readonly visibleLinesAtom: Atom<ChatLine[]>;
-  readonly hiddenBotLinesAtom: Atom<number>;
   readonly tierAtom: Atom<ChatTier>;
   readonly canSendAtom: Atom<boolean>;
 
@@ -345,13 +337,11 @@ export class ChatRoom {
     const pending = this.pendingAtom;
     const shownChannel = this.channelAtom;
     this.visibleLinesAtom = atom((get) => {
-      const all = get(lines);
-      const shown = get(hideBotsAtom) ? all.filter((line) => !isBotLine(line)) : all;
+      const shown = get(lines);
       const here = get(shownChannel);
       const mine = get(pending).filter((line) => (line.channel ?? '') === here);
       return mine.length > 0 ? [...shown, ...mine] : shown;
     });
-    this.hiddenBotLinesAtom = atom((get) => (get(hideBotsAtom) ? get(lines).filter(isBotLine).length : 0));
     this.tierAtom = atom((get) => (get(meAtom) ? TIERS.login : TIERS.anon));
     const draft = this.draftAtom;
     const attached = this.attach.anyAtom;

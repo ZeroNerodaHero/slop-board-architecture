@@ -55,21 +55,20 @@ const notFound = (text) => `"${text}" did not show up: ${lastSeen}`;
 (async () => {
   const api = await request.newContext({ baseURL: BASE, ignoreHTTPSErrors: true });
 
-  await step('/api/health carries env, version, build, uptimes, video and live', async () => {
+  await step('/api/health carries env, version, build and uptime', async () => {
     const res = await api.get('/api/health');
     const h = await res.json();
     expect([200, 503].includes(res.status()), `got ${res.status()}`);
     expect(typeof h.env === 'string' && typeof h.build === 'string', `env/build: ${JSON.stringify(h)}`);
     expect('version' in h && (h.version === null || /^v\d+/.test(h.version)) && 'deployed_at' in h, `version: ${JSON.stringify(h)}`);
     expect(typeof h.up_secs === 'number' && typeof h.postgres === 'boolean' && typeof h.redis === 'boolean', `fields: ${JSON.stringify(h)}`);
-    expect(typeof h.video === 'boolean' && 'live' in h && 'video_up_secs' in h, `video fields: ${JSON.stringify(h)}`);
     expect(h.ok === (res.status() === 200), `ok=${h.ok} with status ${res.status()}`);
-    return `${h.env} ${h.version ?? 'unreleased'} ${h.build} · video ${h.video} · live ${h.live} · up ${h.up_secs}s`;
+    return `${h.env} ${h.version ?? 'unreleased'} ${h.build} · up ${h.up_secs}s`;
   });
 
   const MSG = `test report ${RUN}`;
   await step('a report posted as text/plain is 204; a bad body is 400', async () => {
-    const body = JSON.stringify({ kind: 'soft', message: MSG, page: '/test', stream: 'errtest', phase: 'failed', build: 'test', ua: 'errors.js', extra: { pairState: 'failed', bytesIn: 0 } });
+    const body = JSON.stringify({ kind: 'soft', message: MSG, page: '/test', phase: 'failed', build: 'test', ua: 'errors.js', extra: { pairState: 'failed', bytesIn: 0 } });
     const ok = await api.post('/api/errors', { data: body, headers: { 'content-type': 'text/plain;charset=UTF-8' } });
     expect(ok.status() === 204, `report got ${ok.status()} ${await ok.text()}`);
     const garbage = await api.post('/api/errors', { data: 'not json', headers: { 'content-type': 'text/plain' } });
@@ -83,7 +82,7 @@ const notFound = (text) => `"${text}" did not show up: ${lastSeen}`;
     const where = await reported(api, MSG);
     expect(where, notFound(MSG));
     if (LOCAL) {
-      const n = compose(`exec -T database psql -U stream -d debug -tAc "SELECT count(*) FROM client_errors WHERE message = '${MSG}'"`).trim();
+      const n = compose(`exec -T database psql -U nodentity -d debug -tAc "SELECT count(*) FROM client_errors WHERE message = '${MSG}'"`).trim();
       expect(n === '1', `debug database has ${n} rows for it`);
       return `${where}, and 1 row in debug.client_errors`;
     }
@@ -147,7 +146,7 @@ const notFound = (text) => `"${text}" did not show up: ${lastSeen}`;
 
   if (LOCAL) {
     try {
-      compose(`exec -T database psql -U stream -d debug -tAc "DELETE FROM client_errors WHERE ua = 'errors.js' OR message LIKE 'browser throw %'"`);
+      compose(`exec -T database psql -U nodentity -d debug -tAc "DELETE FROM client_errors WHERE ua = 'errors.js' OR message LIKE 'browser throw %'"`);
     } catch (e) {
       console.log(`      (could not delete the test rows from the debug database: ${String(e.message).split('\n')[0]})`);
     }

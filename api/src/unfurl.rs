@@ -314,7 +314,7 @@ pub(crate) async fn shrink_upload(body: Vec<u8>) -> Option<Shrunk> {
 
 async fn fetch_picture(s: &AppState, user: Uuid, raw: &str, place: &Place) -> Option<EmbedImage> {
     let shrunk = fetch_shrunk(raw).await?;
-    let name: Option<String> = sqlx::query_scalar("SELECT name FROM streamers WHERE id = $1").bind(user).fetch_optional(&s.db).await.ok()?;
+    let name: Option<String> = sqlx::query_scalar("SELECT name FROM users WHERE id = $1").bind(user).fetch_optional(&s.db).await.ok()?;
     let account = crate::auth::Account { id: user, name: name? };
     let id = match crate::chat_images::store(s, &account, UploadKind::ChatImage, shrunk.mime, &shrunk.bytes, None, None).await {
         Ok(id) => id,
@@ -410,7 +410,7 @@ fn flat_webp(picture: &DynamicImage, quality: u8) -> Option<Vec<u8>> {
 
 async fn keep_line(s: &AppState, room: &str, id: &str, embed: &Embed) -> Result<(), crate::ApiError> {
     let value = serde_json::to_value(embed).map_err(|_| crate::ApiError::new(axum::http::StatusCode::INTERNAL_SERVER_ERROR, "embed"))?;
-    let added = sqlx::query("INSERT INTO chat_embeds (room, line_id, embed) VALUES ($1, $2, $3) ON CONFLICT (room, line_id) DO NOTHING")
+    let added = sqlx::query("INSERT INTO chat_embeds (channel, line_id, embed) VALUES ($1, $2, $3) ON CONFLICT (channel, line_id) DO NOTHING")
         .bind(room)
         .bind(id)
         .bind(value)
@@ -421,7 +421,7 @@ async fn keep_line(s: &AppState, room: &str, id: &str, embed: &Embed) -> Result<
     }
     let mut r = s.redis.clone();
     if crate::history::line_at(&s.db, &mut r, room, id).await?.is_none() {
-        sqlx::query("DELETE FROM chat_embeds WHERE room = $1 AND line_id = $2").bind(room).bind(id).execute(&s.db).await?;
+        sqlx::query("DELETE FROM chat_embeds WHERE channel = $1 AND line_id = $2").bind(room).bind(id).execute(&s.db).await?;
         return Ok(());
     }
     crate::chat::publish_embed(&mut r, room, id, Some(embed)).await?;
@@ -431,7 +431,7 @@ async fn keep_line(s: &AppState, room: &str, id: &str, embed: &Embed) -> Result<
 async fn keep_dm(s: &AppState, id: i64, embed: &Embed) -> Result<(), sqlx::Error> {
     let value = serde_json::to_value(embed).unwrap_or(serde_json::Value::Null);
     let names: Option<(String, String)> = sqlx::query_as(
-        "UPDATE dms d SET embed = $2 FROM streamers f, streamers t
+        "UPDATE dms d SET embed = $2 FROM users f, users t
          WHERE d.id = $1 AND d.embed IS NULL AND NOT d.embed_hidden AND f.id = d.from_id AND t.id = d.to_id
          RETURNING f.name, t.name",
     )
@@ -463,8 +463,8 @@ pub(crate) fn from_row(embed: Option<serde_json::Value>, hidden: bool) -> Option
 
 pub(crate) async fn hide_line(db: &PgPool, r: &mut Redis, room: &str, id: &str) -> Result<(), crate::ApiError> {
     sqlx::query(
-        "INSERT INTO chat_embeds (room, line_id, embed, hidden) VALUES ($1, $2, NULL, true)
-         ON CONFLICT (room, line_id) DO UPDATE SET hidden = true, embed = NULL",
+        "INSERT INTO chat_embeds (channel, line_id, embed, hidden) VALUES ($1, $2, NULL, true)
+         ON CONFLICT (channel, line_id) DO UPDATE SET hidden = true, embed = NULL",
     )
     .bind(room)
     .bind(id)
@@ -487,8 +487,8 @@ pub(crate) async fn with_embeds<'a>(db: &PgPool, lines: impl IntoIterator<Item =
     let rows: Vec<(String, String, serde_json::Value)> = match tokio::time::timeout(
         Duration::from_secs(2),
         sqlx::query_as(
-            "SELECT e.room, e.line_id, e.embed FROM chat_embeds e
-             WHERE (e.room, e.line_id) IN (SELECT * FROM unnest($1::text[], $2::text[])) AND NOT e.hidden AND e.embed IS NOT NULL",
+            "SELECT e.channel, e.line_id, e.embed FROM chat_embeds e
+             WHERE (e.channel, e.line_id) IN (SELECT * FROM unnest($1::text[], $2::text[])) AND NOT e.hidden AND e.embed IS NOT NULL",
         )
         .bind(&rooms)
         .bind(&ids)

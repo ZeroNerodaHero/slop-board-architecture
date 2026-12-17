@@ -60,7 +60,6 @@ test('videoOf keeps the facts the api sends and drops bad ones', () => {
     id: '1-0',
     from: 'a',
     text: '',
-    streamer: false,
     verified: true,
     at: 1,
     video: { id: ID, poster: POSTER, width: 720, height: 1280 }

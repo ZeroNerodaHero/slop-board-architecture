@@ -104,7 +104,7 @@ async fn plain_pins(db: &PgPool, room: &str, rows: Vec<PinRow>) -> Vec<Value> {
 }
 
 const PIN_COLUMNS: &str = "p.line, p.speaker_id, s.name, (EXTRACT(EPOCH FROM p.pinned_at) * 1000)::bigint
-                           FROM channel_pins p LEFT JOIN streamers s ON s.id = p.pinned_by";
+                           FROM channel_pins p LEFT JOIN users s ON s.id = p.pinned_by";
 
 async fn list(State(s): State<AppState>, Path((group, channel)): Path<(String, String)>, Me(me): Me) -> ApiResult {
     let user = me.as_ref().map(|a| a.id);

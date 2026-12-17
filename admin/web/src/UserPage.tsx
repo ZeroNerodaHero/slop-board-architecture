@@ -126,7 +126,6 @@ function Detail({ d, canEdit, onChanged }: { d: UserDetail; canEdit: boolean; on
             <CopyId id={u.id} />
           </span>
           {u.bio && <p className="text-sm text-textPrimary">{u.bio}</p>}
-          {u.about && <p className="whitespace-pre-wrap text-sm text-textSecondary">{u.about}</p>}
         </div>
         <dl className="grid shrink-0 grid-cols-2 gap-x-6 gap-y-2 md:w-72">
           <Field label="joined">{day(u.created_at)}</Field>

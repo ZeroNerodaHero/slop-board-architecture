@@ -179,7 +179,7 @@ async function stateWhen(api, ready, what, ms = 40000) {
     const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', headless: true });
     try {
       const page = await signedPage(browser);
-      await page.goto(`${MON}/#box=local&tab=endpoints&q=streamers`, { waitUntil: 'domcontentloaded' });
+      await page.goto(`${MON}/#box=local&tab=endpoints&q=users`, { waitUntil: 'domcontentloaded' });
       await page.waitForSelector('table.eps tr.ep', { timeout: 20000 });
       await page.locator('table.eps th', { hasText: 'p99' }).first().click();
       expect(/sort=-p99/.test(page.url()), `the url does not carry the sort: ${page.url()}`);

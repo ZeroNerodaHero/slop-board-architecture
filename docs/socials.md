@@ -27,7 +27,7 @@ flowchart LR
 - **layout and size** are words from their lists, `row` `grid` and `small` `medium` `large`. left out of the body they are the defaults (`row`, `medium`); given wrong they are refused (`bad layout. one of row, grid`), so a typo in a client is not silently swallowed. the page reads anything off the list as the default.
 - **twenty links at most** (`too many links. 20 at most`); `[]` clears. duplicates are allowed, of kind and of url: two youtube channels are both youtube, and a dedupe would be the one place the api saves fewer links than it was sent.
 - **the page checks again, whoever wrote the row**: `cleanSocials` on everything the api sends, so a row written by hand with `./scripts/manage.sh --db` cannot put a `javascript:` href on anyone's page. `about.md`'s stance for its css, the same here.
-- **every link leaves safely**: an `ExternalLink`, `target="_blank"` with `rel="noopener noreferrer nofollow"` (`about.md`'s link rule), and the leave-site word first while the links setting asks (`spec.md`). `noreferrer` keeps the viewer's `/profile/<name>` url from the destination without a site-wide header; `nofollow` keeps the site from being a link farm. nothing on the page is fetched from anywhere but this origin: the icons ship with the page (remixicon), never a favicon from the service.
+- **every link leaves safely**: an `ExternalLink`, `target="_blank"` with `rel="noopener noreferrer nofollow"` (`ExternalLink.tsx`, `chat.md`), and the leave-site word first while the links setting asks (`spec.md`). `noreferrer` keeps the visitor's `/profile/<name>` url from the destination without a site-wide header; `nofollow` keeps the site from being a link farm. nothing on the page is fetched from anywhere but this origin: the icons ship with the page (remixicon), never a favicon from the service.
 - **no rate limit**, the same as the bio: it replaces one column of one row the caller already owns, no row growth, nothing another user receives. a 32 kb body limit, since twenty links with the longest url and label each is under 12 kb.
 
 ## the document
@@ -42,12 +42,9 @@ the empty document, `{ layout: 'row', size: 'medium', links: [] }`, is what a na
 
 ## database
 
-```sql
--- api/schema.sql
-ALTER TABLE users ADD COLUMN socials jsonb NOT NULL DEFAULT '{"layout":"row","size":"medium","links":[]}'::jsonb;
-```
+one column on `users`, `socials jsonb NOT NULL`, with the empty document as its default (`api/migrations/0001-baseline.sql`).
 
-one column, the first jsonb on `users` (`chat_lines.badges` is the precedent). why not a `socials` table: the whole document is read on every profile read and every about page read, and written whole from an editor that holds the whole thing; a table would be a join on the two hottest profile reads to answer a question nobody asks of a link alone. a rename keeps it (the row keeps its id); a free row taken by a rename goes whole, its links with it (`auth.rs` `take_free_row`: a delete, no merge, as for the bio).
+the first jsonb on `users` (`chat_lines.badges` is the precedent). why not a `socials` table: the whole document is read on every profile read and every about page read, and written whole from an editor that holds the whole thing; a table would be a join on the two hottest profile reads to answer a question nobody asks of a link alone. a rename keeps it (the row keeps its id); a free row taken by a rename goes whole, its links with it (`auth.rs` `take_free_row`: a delete, no merge, as for the bio).
 
 ## api
 
@@ -57,7 +54,7 @@ one column, the first jsonb on `users` (`chat_lines.badges` is the precedent). w
 | GET | `/api/users/:name` | gains `socials`, the document. the profile popup's read |
 | GET | `/api/users/:name/about-blocks` | carries `socials`. the page's read, and the editor's seed |
 
-the home card, the people, the search, the following list and the chats do not carry it (`home.rs`, `follows.rs`, `dms.rs` run their own selects): a link is a thing on the person's page, not a thing beside their face in a list.
+the people, the search, the following list and the chats do not carry it (`follows.rs`, `dms.rs` run their own selects): a link is a thing on the person's page, not a thing beside their face in a list.
 
 ## pages
 
@@ -73,7 +70,7 @@ no new query: the column rides the profile read and the about page read that alr
 
 ## tests
 
-`test/socials.js`, after `about` in `./scripts/test.sh`. two signups per run (`soc<run>`, `nos<run>`), a viewer context and an owner context.
+`test/socials.js`, after `presence` in `./scripts/test.sh`. two signups per run (`soc<run>`, `nos<run>`), a viewer context and an owner context.
 
 1. a name with no links: the empty document on the profile read, not a missing field.
 2. the login puts a document: 200, the document as kept (an empty label left off the wire), and the profile read carries it, byte for byte.

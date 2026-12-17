@@ -1,24 +1,13 @@
-import {
-  RiArrowRightUpLine,
-  RiCheckLine,
-  RiExternalLinkLine,
-  RiEyeOffLine,
-  RiLinkM,
-  RiProfileLine,
-  RiRobot2Line,
-  RiShieldCheckLine
-} from '@remixicon/react';
+import { RiArrowRightUpLine, RiCheckLine, RiExternalLinkLine, RiLinkM, RiProfileLine, RiShieldCheckLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import type { ReactNode } from 'react';
 
 import {
   type ChatStyle,
   chatStyleAtom,
-  hideBotsAtom,
   linkWarningAtom,
   profilePopupEnabledAtom,
   setChatStyle,
-  setHideBots,
   setLinkWarning,
   setProfilePopupEnabled,
   setShowEmbeds,
@@ -27,21 +16,6 @@ import {
 import { GeneratedAvatar } from '@/shared-components/GeneratedAvatar';
 import { FIELDSET, OptionCard, SECTION_TITLE } from '@/shared-components/user-modal/parts';
 import { cn } from '@/utils/cn';
-
-const BOT_OPTIONS: readonly { hide: boolean; id: string; label: string; icon: ReactNode }[] = [
-  {
-    hide: false,
-    id: 'bots-show',
-    label: 'show the bots',
-    icon: <RiRobot2Line aria-hidden size={28} />
-  },
-  {
-    hide: true,
-    id: 'bots-hide',
-    label: 'hide the bots',
-    icon: <RiEyeOffLine aria-hidden size={28} />
-  }
-];
 
 const LINK_OPTIONS: readonly { ask: boolean; id: string; label: string; icon: ReactNode }[] = [
   {
@@ -164,7 +138,6 @@ function StylePreview({ style }: { style: ChatStyle }) {
 }
 
 export function ChatTab() {
-  const hideBots = useAtomValue(hideBotsAtom);
   const chatStyle = useAtomValue(chatStyleAtom);
   const profilePopup = useAtomValue(profilePopupEnabledAtom);
   const linkWarning = useAtomValue(linkWarningAtom);
@@ -216,15 +189,6 @@ export function ChatTab() {
         <div role="presentation" className="mt-2 grid grid-cols-2 gap-2 sm:gap-4">
           {LINK_OPTIONS.map(({ ask, id, label, icon }) => (
             <OptionCard key={id} id={id} name="links" checked={ask === linkWarning} onChange={() => setLinkWarning(ask)} picture={icon} label={label} compact />
-          ))}
-        </div>
-      </fieldset>
-
-      <fieldset className={FIELDSET}>
-        <legend className={SECTION_TITLE}>hide bots</legend>
-        <div role="presentation" className="mt-2 grid grid-cols-2 gap-2 sm:gap-4">
-          {BOT_OPTIONS.map(({ hide, id, label, icon }) => (
-            <OptionCard key={id} id={id} name="bots" checked={hide === hideBots} onChange={() => setHideBots(hide)} picture={icon} label={label} compact />
           ))}
         </div>
       </fieldset>

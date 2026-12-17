@@ -98,7 +98,7 @@ pub(crate) async fn badge_of(db: &PgPool, name: &str) -> Result<Option<Badge>, s
 pub(crate) async fn badges_by_name(db: &PgPool, names: &[String]) -> Result<HashMap<String, Badge>, sqlx::Error> {
     #[allow(clippy::type_complexity)]
     let rows: Vec<(String, String, String, String, Option<i64>, String, i64, Option<i64>, Option<String>, Option<String>)> = sqlx::query_as(&format!(
-        "SELECT DISTINCT ON (st.name) st.name, {BADGE_COLUMNS} FROM streamers st
+        "SELECT DISTINCT ON (st.name) st.name, {BADGE_COLUMNS} FROM users st
          JOIN memberships m ON m.user_id = st.id
          JOIN groups g ON g.name = m.group_name
          WHERE st.name = ANY($1) AND st.password_hash IS NOT NULL AND NOT g.adult_content
@@ -446,7 +446,7 @@ fn groups_per_owner_from(raw: Option<&str>) -> i64 {
 }
 
 pub(crate) async fn owner_cap<'e>(db: impl sqlx::PgExecutor<'e>, user: Uuid, default: i64) -> Result<i64, sqlx::Error> {
-    sqlx::query_scalar("SELECT COALESCE((SELECT groups_cap::bigint FROM streamers WHERE id = $1), $2)").bind(user).bind(default).fetch_one(db).await
+    sqlx::query_scalar("SELECT COALESCE((SELECT groups_cap::bigint FROM users WHERE id = $1), $2)").bind(user).bind(default).fetch_one(db).await
 }
 
 pub(crate) async fn groups_owned(db: &PgPool, user: Uuid) -> Result<i64, sqlx::Error> {
@@ -507,7 +507,7 @@ async fn listed(db: &PgPool, me: Option<Uuid>) -> Result<Vec<GroupRow>, sqlx::Er
                 EXISTS (SELECT 1 FROM user_group_favorites f WHERE f.group_name = g.name AND f.user_id = $1),
                 g.text_color, COALESCE(g.slug, g.name)
          FROM groups g
-         LEFT JOIN streamers maker ON maker.id = g.created_by_id
+         LEFT JOIN users maker ON maker.id = g.created_by_id
          WHERE (g.public AND NOT g.adult_content)
             OR EXISTS (SELECT 1 FROM memberships m WHERE m.group_name = g.name AND m.user_id = $1)
          ORDER BY g.created_at, g.name",
@@ -651,7 +651,7 @@ async fn join(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me, 
     crate::trending::bump(&s.redis, &group, crate::trending::Event::Join);
     let row: Option<(Option<i64>, i64)> = sqlx::query_as(
         "SELECT (EXTRACT(EPOCH FROM st.avatar_at))::bigint, (EXTRACT(EPOCH FROM m.joined_at))::bigint
-         FROM memberships m JOIN streamers st ON st.id = m.user_id WHERE m.user_id = $1 AND m.group_name = $2",
+         FROM memberships m JOIN users st ON st.id = m.user_id WHERE m.user_id = $1 AND m.group_name = $2",
     )
     .bind(me.id)
     .bind(&group)
@@ -881,7 +881,7 @@ pub(crate) async fn channels_of(s: &AppState, server: &str, user: Option<Uuid>, 
     };
     let sql = format!(
         "SELECT c.name, c.about, c.created_by_id, maker.name, c.cooldown, c.kind, c.user_limit, c.home, c.uid FROM channels c
-         LEFT JOIN streamers maker ON maker.id = c.created_by_id
+         LEFT JOIN users maker ON maker.id = c.created_by_id
          WHERE c.server = $1 AND {} ORDER BY c.position, c.created_at, c.name",
         sees_sql("$2", "$3")
     );
@@ -1020,7 +1020,7 @@ async fn explore_rows(db: &PgPool, user: Option<Uuid>, admin: bool) -> Result<Ve
                 c.home, cm.name AS made_by, c.cooldown, c.kind, c.user_limit
          FROM groups g
          LEFT JOIN channels c ON c.server = g.name AND {}
-         LEFT JOIN streamers cm ON cm.id = c.created_by_id
+         LEFT JOIN users cm ON cm.id = c.created_by_id
          WHERE (g.public AND NOT g.adult_content) OR EXISTS (SELECT 1 FROM memberships m WHERE m.group_name = g.name AND m.user_id = $1)
          ORDER BY g.created_at, g.name, c.position NULLS LAST, c.created_at, c.name",
         sees_sql("$1", "$2")
@@ -1293,7 +1293,7 @@ async fn edit_channel(
     };
     let row: Option<ChannelRow> = sqlx::query_as(
         "SELECT c.name, c.about, c.created_by_id, maker.name, c.cooldown, c.kind, c.user_limit, c.home, c.uid FROM channels c
-         LEFT JOIN streamers maker ON maker.id = c.created_by_id
+         LEFT JOIN users maker ON maker.id = c.created_by_id
          WHERE c.server = $1 AND c.name = $2",
     )
     .bind(&server)
@@ -1340,8 +1340,8 @@ async fn edit_channel(
         Err(e) => return Err(e.into()),
     }
     if renaming {
-        sqlx::query("UPDATE notifications SET room = $2 WHERE kind IN ('chat', 'mention') AND room = $1").bind(&old_room).bind(&new_room).execute(&mut *tx).await?;
-        sqlx::query("UPDATE chat_lines SET room = $2 WHERE room = $1").bind(&old_room).bind(&new_room).execute(&mut *tx).await?;
+        sqlx::query("UPDATE notifications SET channel = $2 WHERE kind IN ('chat', 'mention') AND channel = $1").bind(&old_room).bind(&new_room).execute(&mut *tx).await?;
+        sqlx::query("UPDATE chat_lines SET channel = $2 WHERE channel = $1").bind(&old_room).bind(&new_room).execute(&mut *tx).await?;
     }
     let voice = renaming && kind == CHANNEL_KINDS[1];
     if voice {
@@ -1599,7 +1599,7 @@ mod tests {
         let theirs = mutes_of(&pool, Some(other)).await.unwrap();
         assert_eq!(theirs.get(&group), Some(&vec!["loud".to_string()]));
         sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
-        sqlx::query("DELETE FROM streamers WHERE id = ANY($1)").bind(vec![me, other]).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![me, other]).execute(&pool).await.unwrap();
     }
 
     #[tokio::test]
@@ -1624,7 +1624,7 @@ mod tests {
         let staff: Uuid = sqlx::query_scalar("INSERT INTO roles (group_name, name, color) VALUES ($1, 'staff', '#ffffff') RETURNING id").bind(&group).fetch_one(&pool).await.unwrap();
         sqlx::query("INSERT INTO channel_roles (server, channel, role_id) VALUES ($1, 'staff', $2)").bind(&group).bind(staff).execute(&pool).await.unwrap();
         for user in [plain, owner] {
-            sqlx::query("INSERT INTO memberships (name, group_name, user_id, owner) SELECT name, $1, id, id = $3 FROM streamers WHERE id = $2")
+            sqlx::query("INSERT INTO memberships (name, group_name, user_id, owner) SELECT name, $1, id, id = $3 FROM users WHERE id = $2")
                 .bind(&group)
                 .bind(user)
                 .bind(owner)
@@ -1643,7 +1643,7 @@ mod tests {
         assert!(reaches_channel(&pool, admin, &group, "staff", true).await.is_ok(), "a site admin needs no membership");
 
         sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
-        sqlx::query("DELETE FROM streamers WHERE id = ANY($1)").bind(vec![gone, plain, owner, admin]).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![gone, plain, owner, admin]).execute(&pool).await.unwrap();
     }
 
     #[tokio::test]
@@ -1681,7 +1681,7 @@ mod tests {
         assert!(add_member(&pool, stranger, &format!("nss{run}"), &nsfw).await.unwrap(), "anyone with the address joins");
         assert!(member_count(&pool, &nsfw).await.unwrap() == 2);
         sqlx::query("DELETE FROM groups WHERE name = ANY($1)").bind(vec![nsfw, plain]).execute(&pool).await.unwrap();
-        sqlx::query("DELETE FROM streamers WHERE id = ANY($1)").bind(vec![member, stranger]).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![member, stranger]).execute(&pool).await.unwrap();
     }
 
     #[test]
@@ -1857,7 +1857,7 @@ mod tests {
         assert_eq!(err.into_response().status(), StatusCode::CONFLICT);
 
         sqlx::query("DELETE FROM groups WHERE name = ANY($1)").bind(vec![fresh, old, text]).execute(&pool).await.unwrap();
-        sqlx::query("DELETE FROM streamers WHERE id = $1").bind(who).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = $1").bind(who).execute(&pool).await.unwrap();
     }
 
     #[test]
@@ -2004,7 +2004,7 @@ mod tests {
         let first = set_ticker(&pool, &slug, " gay ").await.expect("first change");
         assert_eq!(first.badge, "GAY");
         assert!(first.badge_changed_at.is_some());
-        assert_eq!(badge_of(&pool, &slug).await.unwrap().unwrap().badge, "GAY");
+        assert_eq!(badge_of(&pool, &name).await.unwrap().unwrap().badge, "GAY");
         let again = set_ticker(&pool, &slug, "gay").await.expect("same badge is still a no-op");
         assert_eq!(again.badge_changed_at, first.badge_changed_at);
         let err = set_ticker(&pool, &slug, "q").await.err().expect("second change too soon");
@@ -2050,7 +2050,7 @@ mod tests {
 
     async fn clean_up(pool: &PgPool, prefix: &str, user: Uuid) {
         sqlx::query("DELETE FROM groups WHERE name LIKE $1").bind(format!("{prefix}%")).execute(pool).await.unwrap();
-        sqlx::query("DELETE FROM streamers WHERE id = $1").bind(user).execute(pool).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = $1").bind(user).execute(pool).await.unwrap();
     }
 
     fn is_group_limit(err: ApiError) {
@@ -2110,7 +2110,7 @@ mod tests {
         let name = format!("ovr{run}");
         let who = crate::auth::tests::row(&pool, &name, Some("hash")).await;
         assert_eq!(owner_cap(&pool, who, 2).await.unwrap(), 2);
-        sqlx::query("UPDATE streamers SET groups_cap = 3 WHERE id = $1").bind(who).execute(&pool).await.unwrap();
+        sqlx::query("UPDATE users SET groups_cap = 3 WHERE id = $1").bind(who).execute(&pool).await.unwrap();
         assert_eq!(owner_cap(&pool, who, 2).await.unwrap(), 3);
         make_group(&pool, who, &name, &format!("{prefix}a"), "T", "#ffffff", "", true, 2).await.expect("first");
         make_group(&pool, who, &name, &format!("{prefix}b"), "T", "#ffffff", "", true, 2).await.expect("second");
@@ -2118,12 +2118,12 @@ mod tests {
         let err = make_group(&pool, who, &name, &format!("{prefix}d"), "T", "#ffffff", "", true, 2).await.expect_err("fourth");
         assert_eq!(err.status(), StatusCode::FORBIDDEN);
         assert!(err.message().contains("3 groups already"));
-        sqlx::query("UPDATE streamers SET groups_cap = NULL WHERE id = $1").bind(who).execute(&pool).await.unwrap();
+        sqlx::query("UPDATE users SET groups_cap = NULL WHERE id = $1").bind(who).execute(&pool).await.unwrap();
         assert_eq!(owner_cap(&pool, who, 2).await.unwrap(), 2);
         let err = make_group(&pool, who, &name, &format!("{prefix}e"), "T", "#ffffff", "", true, 2).await.expect_err("back to the default");
         assert_eq!(err.status(), StatusCode::FORBIDDEN);
-        assert!(sqlx::query("UPDATE streamers SET groups_cap = 0 WHERE id = $1").bind(who).execute(&pool).await.is_err());
-        assert!(sqlx::query("UPDATE streamers SET groups_cap = 101 WHERE id = $1").bind(who).execute(&pool).await.is_err());
+        assert!(sqlx::query("UPDATE users SET groups_cap = 0 WHERE id = $1").bind(who).execute(&pool).await.is_err());
+        assert!(sqlx::query("UPDATE users SET groups_cap = 101 WHERE id = $1").bind(who).execute(&pool).await.is_err());
         assert_eq!(memberships_of(&pool, who).await, 3);
         clean_up(&pool, &prefix, who).await;
     }
@@ -2237,9 +2237,9 @@ mod tests {
 
     #[test]
     fn a_badge_serialises_plainly() {
-        let b = Badge { name: "bot".into(), badge: "BOT".into(), color: "#5865f2".into(), icon: None, about: None, members: None, banner: None, title: None, text_color: None };
+        let b = Badge { name: "cats".into(), badge: "CAT".into(), color: "#5865f2".into(), icon: None, about: None, members: None, banner: None, title: None, text_color: None };
         let text = serde_json::to_string(&vec![b.clone()]).unwrap();
-        assert_eq!(text, r##"[{"name":"bot","badge":"BOT","color":"#5865f2"}]"##);
+        assert_eq!(text, r##"[{"name":"cats","badge":"CAT","color":"#5865f2"}]"##);
         assert_eq!(serde_json::from_str::<Vec<Badge>>(&text).unwrap(), vec![b]);
         let vip = Badge { name: "vip".into(), badge: "VIP".into(), color: "#ff00aa".into(), icon: Some(1_700_000_000), about: None, members: None, banner: None, title: None, text_color: None };
         let text = serde_json::to_string(&vip).unwrap();

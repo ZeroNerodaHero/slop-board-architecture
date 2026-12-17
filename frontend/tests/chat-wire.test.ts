@@ -8,7 +8,6 @@ test('fromWire gives text-only channel pins empty images and groups for ChatPane
     id: '1729000000000-0',
     from: 'alice',
     text: 'hello',
-    streamer: false,
     verified: true,
     at: 1729000000000,
     pinned_by: 'bob',
@@ -24,7 +23,6 @@ test('fromWire keeps a lone image field as images', () => {
     id: '1-0',
     from: 'alice',
     text: '',
-    streamer: false,
     verified: false,
     at: 1,
     image: '6b1e0c3a-7c2d-4e5f-9a10-11b12c13d14e'
@@ -37,7 +35,6 @@ test('fromWire drops a bad groups field to an empty array', () => {
     id: '1-0',
     from: 'alice',
     text: 'x',
-    streamer: false,
     verified: false,
     at: 1,
     groups: null

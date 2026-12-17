@@ -134,7 +134,6 @@ function Detail({ d }: { d: GroupDetail }) {
           <div className="flex flex-wrap gap-1">
             <Chip tone={g.public ? 'green' : 'plain'}>{g.public ? 'public' : 'private'}</Chip>
             {g.adult && <Chip tone="red">adult</Chip>}
-            {g.name === 'bot' && <Chip tone="blue">site bot</Chip>}
           </div>
           <span className="flex items-center gap-2">
             <code id="group-slug" className="min-w-0 truncate font-code text-xs text-textSecondary">

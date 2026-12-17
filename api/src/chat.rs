@@ -804,7 +804,7 @@ pub(crate) async fn identify_as(s: &ChatState, room: &str, me: Result<Option<cra
 }
 
 async fn face_now(db: &PgPool, room: &str, w: &Who) -> Face {
-    const BY_ID: &str = concat!("SELECT (EXTRACT(EPOCH FROM s.avatar_at))::bigint, ", crate::oauth::linked_sql!("s"), " FROM streamers s WHERE s.id = $1");
+    const BY_ID: &str = concat!("SELECT (EXTRACT(EPOCH FROM s.avatar_at))::bigint, ", crate::oauth::linked_sql!("s"), " FROM users s WHERE s.id = $1");
     let query = sqlx::query_as(BY_ID).bind(w.user_id);
     let looked: Result<Result<Option<FaceRow>, sqlx::Error>, _> = tokio::time::timeout(Duration::from_secs(2), query.fetch_optional(db)).await;
     match looked {
@@ -900,7 +900,7 @@ pub(crate) async fn with_faces<'a>(db: &PgPool, lines: impl IntoIterator<Item = 
             "SELECT s.id, s.name, (EXTRACT(EPOCH FROM s.avatar_at))::bigint,
                     ARRAY(SELECT h.name FROM held_names h WHERE h.user_id = s.id AND h.until > now())::text[], ",
             crate::oauth::linked_sql!("s"),
-            " FROM streamers s WHERE s.id = ANY($1::uuid[])",
+            " FROM users s WHERE s.id = ANY($1::uuid[])",
         ))
         .bind(&ids)
         .fetch_all(db),
@@ -1583,9 +1583,9 @@ pub(crate) async fn accept(s: &ChatState, room: &str, server: &str, w: &Who, tex
 
 pub(crate) async fn remove_line(db: &PgPool, r: &mut Redis, room: &str, id: &str) -> Result<(), crate::ApiError> {
     let _: i64 = r.xdel(room_key(room), &[id]).await?;
-    sqlx::query("DELETE FROM chat_lines WHERE room = $1 AND id = $2").bind(room).bind(id).execute(db).await?;
-    sqlx::query("DELETE FROM chat_reactions WHERE room = $1 AND line_id = $2").bind(room).bind(id).execute(db).await?;
-    sqlx::query("DELETE FROM chat_embeds WHERE room = $1 AND line_id = $2").bind(room).bind(id).execute(db).await?;
+    sqlx::query("DELETE FROM chat_lines WHERE channel = $1 AND id = $2").bind(room).bind(id).execute(db).await?;
+    sqlx::query("DELETE FROM chat_reactions WHERE channel = $1 AND line_id = $2").bind(room).bind(id).execute(db).await?;
+    sqlx::query("DELETE FROM chat_embeds WHERE channel = $1 AND line_id = $2").bind(room).bind(id).execute(db).await?;
     let key = react_key(room);
     let _: (Option<String>, bool) = redis::pipe()
         .atomic()
@@ -3139,7 +3139,7 @@ mod tests {
         let run = std::process::id();
         let alice_name = format!("alice5-{run}");
         let alice = row(&pool, &alice_name, Some("alice-hash")).await;
-        sqlx::query("UPDATE streamers SET avatar_at = to_timestamp(1690000000) WHERE id = $1").bind(alice).execute(&pool).await.unwrap();
+        sqlx::query("UPDATE users SET avatar_at = to_timestamp(1690000000) WHERE id = $1").bind(alice).execute(&pool).await.unwrap();
         let mut lines = vec![Line {
             id: "1729000000000-0".into(),
             from: alice_name.clone(),
@@ -3173,7 +3173,7 @@ mod tests {
         assert!(lines[0].oauth_verified, "linked: the mark, on her old lines too");
 
         let bob_name = format!("bob5-{run}");
-        sqlx::query("UPDATE streamers SET name = $2, renamed_at = now() WHERE id = $1").bind(alice).bind(&bob_name).execute(&pool).await.unwrap();
+        sqlx::query("UPDATE users SET name = $2, renamed_at = now() WHERE id = $1").bind(alice).bind(&bob_name).execute(&pool).await.unwrap();
         sqlx::query("INSERT INTO held_names (name, user_id, until) VALUES ($1, $2, now() + interval '30 days')")
             .bind(&alice_name)
             .bind(alice)
@@ -3191,7 +3191,7 @@ mod tests {
         assert!(!lines[0].oauth_verified, "nor the mark");
 
         let stranger = row(&pool, &alice_name, Some("stranger-hash")).await;
-        sqlx::query("UPDATE streamers SET avatar_at = to_timestamp(1700000000) WHERE id = $1").bind(stranger).execute(&pool).await.unwrap();
+        sqlx::query("UPDATE users SET avatar_at = to_timestamp(1700000000) WHERE id = $1").bind(stranger).execute(&pool).await.unwrap();
         lines[0].avatar = Some(1690000000);
         with_faces(&pool, &mut lines).await;
         assert_eq!(lines[0].avatar, None, "a stranger on the freed name is nobody's picture on the account's words");
@@ -3326,7 +3326,7 @@ mod tests {
         let run = std::process::id();
         let ann_name = format!("ann{run}");
         let ann = row(&rig.pool, &ann_name, Some("ann-hash")).await;
-        sqlx::query("UPDATE streamers SET avatar_at = to_timestamp(1690000000) WHERE id = $1").bind(ann).execute(&rig.pool).await.unwrap();
+        sqlx::query("UPDATE users SET avatar_at = to_timestamp(1690000000) WHERE id = $1").bind(ann).execute(&rig.pool).await.unwrap();
         let uid = ann.to_string();
         let server = format!("srv{run}");
         sqlx::query("INSERT INTO groups (name, badge, color, created_by_id) VALUES ($1, 'S', '#ffffff', $2)").bind(&server).bind(ann).execute(&rig.pool).await.unwrap();
@@ -3475,7 +3475,7 @@ mod tests {
         assert_eq!(frames.len(), 1, "a since that is no id fills nothing");
         assert_eq!(frames[0]["type"], "ready");
         sqlx::query("DELETE FROM groups WHERE name = $1").bind(&server).execute(&rig.pool).await.unwrap();
-        sqlx::query("DELETE FROM streamers WHERE id = $1").bind(owner).execute(&rig.pool).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = $1").bind(owner).execute(&rig.pool).await.unwrap();
     }
 
     fn account_who(name: &str, id: Uuid) -> Who {
@@ -3491,7 +3491,7 @@ mod tests {
         let group = format!("cz{run}");
         let name = format!("cz{run}u");
         sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
-        sqlx::query("DELETE FROM streamers WHERE name = $1").bind(&name).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE name = $1").bind(&name).execute(&pool).await.unwrap();
         let user = crate::auth::tests::row(&pool, &name, Some("h")).await;
         sqlx::query("INSERT INTO groups (name, badge, color) VALUES ($1, 'CZ', '#5865f2')").bind(&group).execute(&pool).await.unwrap();
         sqlx::query("INSERT INTO channels (server, name) VALUES ($1, 'talk')").bind(&group).execute(&pool).await.unwrap();
@@ -3535,7 +3535,7 @@ mod tests {
 
         let _: () = r.del(room_key(&room)).await.unwrap();
         sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
-        sqlx::query("DELETE FROM streamers WHERE id = $1").bind(user).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = $1").bind(user).execute(&pool).await.unwrap();
         crate::automod::forget(&group);
     }
 }

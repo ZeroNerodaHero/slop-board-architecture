@@ -78,7 +78,6 @@ fn is_upload(method: &Method, path: &str) -> bool {
         && matches!(
             path,
             "/api/users/{name}/avatar"
-                | "/api/users/{name}/about-page"
                 | "/api/users/{name}/about-file"
                 | "/api/groups/{group}/icon"
                 | "/api/groups/{group}/banner"

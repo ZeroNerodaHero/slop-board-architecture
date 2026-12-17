@@ -21,7 +21,7 @@ export function prefetchRouteOf(path: string): PrefetchRoute | null {
   const [page, name, , ...rest] = decoded;
   if (page === undefined) return { kind: 'home', name: '' };
   if (name === undefined || rest.length > 0) return null;
-  if (page === 'groups') return isValidName(name) && name !== 'bot' ? { kind: 'group', name } : null;
+  if (page === 'groups') return isValidName(name) ? { kind: 'group', name } : null;
   return null;
 }
 

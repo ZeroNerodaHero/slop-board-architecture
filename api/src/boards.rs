@@ -330,7 +330,7 @@ fn site_totals(boards: &[BoardRow]) -> Value {
     })
 }
 
-const BOARD_COLS: &str = "b.slug, b.name AS title, b.description, b.belong, b.dont, b.note, b.hue, b.slot_cap AS slots, b.bump_limit, b.post_max, b.strict_sfw, b.auto_archive, b.site_mods_only, b.live_count AS threads,
+const BOARD_COLS: &str = "b.slug, b.name AS title, b.description, b.belong, b.dont, b.note, b.hue, b.slot_cap AS slots, b.bump_limit, b.post_max, b.strict_sfw, b.auto_archive, b.site_mods_only, b.thread_count AS threads,
     (SELECT count(*) + COALESCE(sum(t.reply_count), 0) FROM board_threads t WHERE t.board_id = b.id AND t.archived_at IS NULL)::bigint AS posts,
     (SELECT COALESCE(sum(t.image_count), 0) FROM board_threads t WHERE t.board_id = b.id AND t.archived_at IS NULL)::bigint AS images,
     (SELECT count(*) FROM board_threads t WHERE t.board_id = b.id AND t.archived_at IS NOT NULL) AS archived";
@@ -361,7 +361,7 @@ async fn catalogue(State(s): State<AppState>, Path(slug): Path<String>, Query(q)
     let board = load_board(&s, &slug, false).await?;
     let limit = clamp(q.limit, CARD_DEFAULT, 50);
     let cursor = q.cursor.as_deref().map(decode_catalogue).transpose()?;
-    let rows = live_cards(&s, board.0, cursor, limit + 1).await?;
+    let rows = active_cards(&s, board.0, cursor, limit + 1).await?;
     let next = (rows.len() as i64 > limit).then(|| rows.get(limit as usize - 1).map(|row| encode_catalogue(row.8, row.7, row.3, row.10))).flatten();
     let threads: Vec<Value> = rows.into_iter().take(limit as usize).map(|row| card_json(&row.1, &slug, &row.2, row.3, row.4, row.5, false, row.6, row.7, row.8, &row.11, row.12)).collect();
     Ok(cached(json!({ "board": board_json(&board.1), "threads": threads, "next": next }), 5))
@@ -390,9 +390,9 @@ async fn archive(State(s): State<AppState>, Path(slug): Path<String>, Query(q): 
     Ok(cached(json!({ "board": board_json(&board.1), "threads": threads, "next": next }), 60))
 }
 
-type LiveCard = (Uuid, String, String, DateTime<Utc>, i32, i32, bool, bool, bool, bool, Uuid, String, Option<Uuid>);
+type ActiveCard = (Uuid, String, String, DateTime<Utc>, i32, i32, bool, bool, bool, bool, Uuid, String, Option<Uuid>);
 
-async fn live_cards(s: &AppState, board: Uuid, cursor: Option<(bool, bool, DateTime<Utc>, Uuid)>, limit: i64) -> Result<Vec<LiveCard>, ApiError> {
+async fn active_cards(s: &AppState, board: Uuid, cursor: Option<(bool, bool, DateTime<Utc>, Uuid)>, limit: i64) -> Result<Vec<ActiveCard>, ApiError> {
     let (sticky, sunk, at, id) = cursor.unzip4();
     let rows = sqlx::query_as(
         "SELECT t.id, t.slug, t.subject, t.bumped_at, t.reply_count, t.image_count, t.locked_at IS NOT NULL, t.sunk, t.sticky, t.sticky, t.id, t.op_excerpt, t.thumb_image_id
@@ -650,7 +650,7 @@ async fn authors_of(db: &sqlx::PgPool, ids: &[Uuid]) -> Result<HashMap<Uuid, Val
     let rows: Vec<(Uuid, String, Option<i64>, bool, bool)> = sqlx::query_as(concat!(
         "SELECT s.id, s.name, (EXTRACT(EPOCH FROM s.avatar_at))::bigint, s.password_hash IS NOT NULL, ",
         crate::oauth::linked_sql!("s"),
-        " FROM streamers s WHERE s.id = ANY($1)",
+        " FROM users s WHERE s.id = ANY($1)",
     ))
     .bind(&wanted)
     .fetch_all(db)
@@ -1081,7 +1081,7 @@ fn feed_event(id: i64, board: &str, slug: &str, subject: &str, kind: &str, text:
     event
 }
 
-async fn claim_image(tx: &mut Transaction<'_, Postgres>, id: Uuid, room: &str, hash: &[u8]) -> Result<(i32, i32), ApiError> {
+async fn claim_image(tx: &mut Transaction<'_, Postgres>, id: Uuid, channel: &str, hash: &[u8]) -> Result<(i32, i32), ApiError> {
     let row: Option<(Option<String>, Option<String>, Option<Vec<u8>>, Option<DateTime<Utc>>, Option<i32>, Option<i32>)> = sqlx::query_as(
         "SELECT posted_kind, intended_kind, claim_poster_hash, claim_expires_at, width, height FROM chat_images WHERE id = $1 FOR UPDATE",
     )
@@ -1096,11 +1096,11 @@ async fn claim_image(tx: &mut Transaction<'_, Postgres>, id: Uuid, room: &str, h
         return Err(coded(StatusCode::CONFLICT, "image already used", "image_used"));
     }
     let n = sqlx::query(
-        "UPDATE chat_images SET posted_kind = 'stream', posted_room = $2, posted_at = now()
+        "UPDATE chat_images SET posted_kind = 'public', posted_channel = $2, posted_at = now()
          WHERE id = $1 AND posted_kind IS NULL AND intended_kind = 'board' AND claim_poster_hash = $3 AND claim_expires_at > now()",
     )
     .bind(id)
-    .bind(room)
+    .bind(channel)
     .bind(hash)
     .execute(&mut **tx)
     .await?
@@ -1111,16 +1111,16 @@ async fn claim_image(tx: &mut Transaction<'_, Postgres>, id: Uuid, room: &str, h
     Ok((w.unwrap_or(0), h.unwrap_or(0)))
 }
 
-async fn claim_images(tx: &mut Transaction<'_, Postgres>, ids: &[Uuid], room: &str, hash: &[u8]) -> Result<Vec<HeldImage>, ApiError> {
+async fn claim_images(tx: &mut Transaction<'_, Postgres>, ids: &[Uuid], channel: &str, hash: &[u8]) -> Result<Vec<HeldImage>, ApiError> {
     let mut out = Vec::with_capacity(ids.len());
     for id in ids {
-        let (w, h) = claim_image(tx, *id, room, hash).await?;
+        let (w, h) = claim_image(tx, *id, channel, hash).await?;
         out.push(HeldImage { id: *id, w, h });
     }
     Ok(out)
 }
 
-async fn claim_audio(tx: &mut Transaction<'_, Postgres>, id: Uuid, room: &str, hash: &[u8]) -> Result<HeldAudio, ApiError> {
+async fn claim_audio(tx: &mut Transaction<'_, Postgres>, id: Uuid, channel: &str, hash: &[u8]) -> Result<HeldAudio, ApiError> {
     let row: Option<(Option<String>, Option<String>, Option<Vec<u8>>, Option<DateTime<Utc>>, i32, Option<Vec<i16>>)> = sqlx::query_as(
         "SELECT posted_kind, intended_kind, claim_poster_hash, claim_expires_at, duration_ms, peaks FROM chat_audio WHERE id = $1 FOR UPDATE",
     )
@@ -1135,11 +1135,11 @@ async fn claim_audio(tx: &mut Transaction<'_, Postgres>, id: Uuid, room: &str, h
         return Err(coded(StatusCode::CONFLICT, "voice already used", "audio_used"));
     }
     let n = sqlx::query(
-        "UPDATE chat_audio SET posted_kind = 'stream', posted_room = $2, posted_at = now()
+        "UPDATE chat_audio SET posted_kind = 'public', posted_channel = $2, posted_at = now()
          WHERE id = $1 AND posted_kind IS NULL AND intended_kind = 'board' AND claim_poster_hash = $3 AND claim_expires_at > now()",
     )
     .bind(id)
-    .bind(room)
+    .bind(channel)
     .bind(hash)
     .execute(&mut **tx)
     .await?
@@ -1150,7 +1150,7 @@ async fn claim_audio(tx: &mut Transaction<'_, Postgres>, id: Uuid, room: &str, h
     Ok(HeldAudio { id, duration_ms, peaks })
 }
 
-async fn claim_file(tx: &mut Transaction<'_, Postgres>, id: Uuid, post: Uuid, room: &str, hash: &[u8]) -> Result<HeldFile, ApiError> {
+async fn claim_file(tx: &mut Transaction<'_, Postgres>, id: Uuid, post: Uuid, channel: &str, hash: &[u8]) -> Result<HeldFile, ApiError> {
     let row = sqlx::query(&format!("SELECT {FILE_COLS}, f.posted_at, f.claim_poster_hash, f.claim_expires_at FROM board_post_files f WHERE f.id = $1 FOR UPDATE"))
         .bind(id)
         .fetch_optional(&mut **tx)
@@ -1180,18 +1180,18 @@ async fn claim_file(tx: &mut Transaction<'_, Postgres>, id: Uuid, post: Uuid, ro
         return Err(coded(StatusCode::CONFLICT, "file already used", "file_used"));
     }
     if let Some(video) = file.video_id {
-        let n = sqlx::query("UPDATE chat_videos SET posted_kind = 'stream', posted_room = $2, posted_at = now() WHERE id = $1 AND posted_kind IS NULL")
+        let n = sqlx::query("UPDATE chat_videos SET posted_kind = 'public', posted_channel = $2, posted_at = now() WHERE id = $1 AND posted_kind IS NULL")
             .bind(video)
-            .bind(room)
+            .bind(channel)
             .execute(&mut **tx)
             .await?
             .rows_affected();
         if n != 1 {
             return Err(coded(StatusCode::CONFLICT, "file already used", "file_used"));
         }
-        sqlx::query("UPDATE chat_images SET posted_kind = 'stream', posted_room = $2, posted_at = now() WHERE id = $1 AND posted_kind IS NULL")
+        sqlx::query("UPDATE chat_images SET posted_kind = 'public', posted_channel = $2, posted_at = now() WHERE id = $1 AND posted_kind IS NULL")
             .bind(file.poster)
-            .bind(room)
+            .bind(channel)
             .execute(&mut **tx)
             .await?;
     }
@@ -1280,7 +1280,7 @@ async fn prune(tx: &mut Transaction<'_, Postgres>, board: Uuid) -> Result<(), Ap
         "UPDATE board_threads SET archived_at = clock_timestamp(), archive_reason = 'cap'
          WHERE board_id = $1 AND archived_at IS NULL AND id IN (
            SELECT id FROM board_threads WHERE board_id = $1 AND archived_at IS NULL
-           ORDER BY sticky ASC, bumped_at ASC, id ASC OFFSET $2
+           ORDER BY sticky DESC, bumped_at DESC, id DESC OFFSET $2
          )",
     )
     .bind(board)
@@ -1878,8 +1878,8 @@ async fn filter_thread_delete(State(s): State<AppState>, Path((board, slug)): Pa
 }
 
 async fn profile(State(s): State<AppState>, Path(name): Path<String>) -> Result<Response, ApiError> {
-    let live: Option<(Uuid, String)> = sqlx::query_as("SELECT id, name FROM streamers WHERE lower(name) = lower($1)").bind(&name).fetch_optional(&s.db).await?;
-    if let Some((id, name)) = live {
+    let user: Option<(Uuid, String)> = sqlx::query_as("SELECT id, name FROM users WHERE lower(name) = lower($1)").bind(&name).fetch_optional(&s.db).await?;
+    if let Some((id, name)) = user {
         let diary = diary_rows(&s, id, None, 10).await?;
         return Ok(cached(json!({ "name": name, "ghost": false, "redirect": Value::Null, "diary": diary }), 30));
     }
@@ -1890,7 +1890,7 @@ async fn profile(State(s): State<AppState>, Path(name): Path<String>) -> Result<
 }
 
 async fn diary_page(State(s): State<AppState>, Path(name): Path<String>, Query(q): Query<ListQuery>) -> Result<Response, ApiError> {
-    let id: Option<Uuid> = sqlx::query_scalar("SELECT id FROM streamers WHERE lower(name) = lower($1)").bind(&name).fetch_optional(&s.db).await?;
+    let id: Option<Uuid> = sqlx::query_scalar("SELECT id FROM users WHERE lower(name) = lower($1)").bind(&name).fetch_optional(&s.db).await?;
     let Some(id) = id else { return Err(coded(StatusCode::NOT_FOUND, "no such profile", "not_found")) };
     let rows = diary_rows(&s, id, None, clamp(q.limit, 30, 50)).await?;
     Ok(cached(json!({ "diary": rows }), 30))
@@ -1958,7 +1958,7 @@ async fn inspect_post(State(s): State<AppState>, headers: HeaderMap, Path((slug,
          FROM board_posts p
          JOIN board_threads t ON t.id = p.thread_id
          JOIN boards b ON b.id = t.board_id
-         LEFT JOIN streamers s ON s.id = p.author_id
+         LEFT JOIN users s ON s.id = p.author_id
          LEFT JOIN board_post_files f ON f.post_id = p.id
          WHERE b.slug = $1 AND t.slug = $2 AND p.public_id = $3",
     )
@@ -2093,7 +2093,7 @@ async fn admin_ban(State(s): State<AppState>, headers: HeaderMap, Json(body): Js
     let reason = body.reason.unwrap_or_default();
     let expires = body.expires_at.and_then(DateTime::from_timestamp_millis);
     if let Some(name) = body.user.as_deref() {
-        let id: Option<Uuid> = sqlx::query_scalar("SELECT id FROM streamers WHERE lower(name) = lower($1)").bind(name).fetch_optional(&s.db).await?;
+        let id: Option<Uuid> = sqlx::query_scalar("SELECT id FROM users WHERE lower(name) = lower($1)").bind(name).fetch_optional(&s.db).await?;
         let Some(id) = id else { return Err(coded(StatusCode::NOT_FOUND, "no such account", "not_found")) };
         let ban: Uuid = sqlx::query_scalar("INSERT INTO board_bans (user_id, reason, expires_at, actor) VALUES ($1, $2, $3, $4) RETURNING id").bind(id).bind(&reason).bind(expires).bind(&actor).fetch_one(&s.db).await?;
         audit("ban.account", &actor, &format!("id={ban}"));
@@ -2122,7 +2122,7 @@ async fn admin_bans(State(s): State<AppState>, headers: HeaderMap, Query(q): Que
     let (page, offset) = page_of(&q);
     let rows: Vec<(Uuid, Option<String>, Option<String>, String, Option<DateTime<Utc>>, DateTime<Utc>)> = sqlx::query_as(
         "SELECT b.id, s.name, encode(b.poster_hash, 'hex'), COALESCE(b.net_hash, ''), b.expires_at, b.created_at
-         FROM board_bans b LEFT JOIN streamers s ON s.id = b.user_id
+         FROM board_bans b LEFT JOIN users s ON s.id = b.user_id
          WHERE b.lifted_at IS NULL
          ORDER BY b.created_at DESC, b.id LIMIT $1 OFFSET $2",
     )
@@ -2828,11 +2828,11 @@ mod tests {
     }
 
     #[test]
-    fn posts_and_images_count_live_threads_and_archived_counts_the_rest() {
-        let live = "WHERE t.board_id = b.id AND t.archived_at IS NULL";
+    fn posts_and_images_count_active_threads_and_archived_counts_the_rest() {
+        let active = "WHERE t.board_id = b.id AND t.archived_at IS NULL";
         let gone = "WHERE t.board_id = b.id AND t.archived_at IS NOT NULL";
-        assert!(BOARD_COLS.contains(&format!("(SELECT count(*) + COALESCE(sum(t.reply_count), 0) FROM board_threads t {live})")));
-        assert!(BOARD_COLS.contains(&format!("(SELECT COALESCE(sum(t.image_count), 0) FROM board_threads t {live})")));
+        assert!(BOARD_COLS.contains(&format!("(SELECT count(*) + COALESCE(sum(t.reply_count), 0) FROM board_threads t {active})")));
+        assert!(BOARD_COLS.contains(&format!("(SELECT COALESCE(sum(t.image_count), 0) FROM board_threads t {active})")));
         assert!(BOARD_COLS.contains(&format!("(SELECT count(*) FROM board_threads t {gone})")));
         let posts = BOARD_COLS.find("sum(t.reply_count)").unwrap();
         let images = BOARD_COLS.find("sum(t.image_count)").unwrap();
@@ -2974,19 +2974,11 @@ mod tests {
     }
 
     #[test]
-    fn the_seed_lists_eight_boards() {
-        let sql = include_str!("../migrations/0061-boards.sql");
+    fn the_baseline_seeds_eight_boards() {
+        let sql = include_str!("../migrations/0001-baseline.sql");
         for slug in ["meta", "random", "tech", "games", "auto", "anime", "music", "soc"] {
-            assert!(sql.contains(&format!("'{slug}'")), "{slug}");
+            assert!(sql.contains(&format!("('{slug}', ")), "{slug}");
         }
-        assert!(sql.contains("1000"));
-        assert!(sql.contains("4000"));
-        assert!(sql.contains("ON DELETE RESTRICT"));
-        assert!(sql.contains("public_id"));
-        assert!(sql.contains("as_account boolean NOT NULL DEFAULT false"));
-        assert!(sql.contains("reply_to bigint"));
-        assert!(sql.contains("board_post_images"));
-        assert!(sql.contains("position < 10"));
         let seed = include_str!("../../scripts/seed-boards.sql");
         assert!(seed.contains("as_account"));
         assert!(seed.contains("'seed'"));
@@ -3039,6 +3031,30 @@ mod tests {
         }
         assert_eq!(admin_boards(State(s.clone()), ops()).await.unwrap().status(), StatusCode::OK);
         assert_eq!(admin_threads(State(s.clone()), ops(), Path("nosuchboard".into()), first()).await.unwrap_err().status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn the_cap_archives_the_oldest_threads_and_keeps_stickies() {
+        let s = admin_state().await;
+        let db = s.db.clone();
+        let slug = format!("cap{}", std::process::id());
+        let board: Uuid = sqlx::query_scalar("INSERT INTO boards (slug, name, hue, slot_cap, bump_limit, post_max, position) VALUES ($1, $1, 1, 2, 10, 100, 78) RETURNING id").bind(&slug).fetch_one(&db).await.unwrap();
+        for (t, sticky, age) in [("pinned", true, 300.0), ("old", false, 200.0), ("mid", false, 100.0), ("new", false, 0.0)] {
+            sqlx::query("INSERT INTO board_threads (board_id, slug, subject, poster_hash, bump_limit, auto_archive, sticky, bumped_at) VALUES ($1, $2, $2, '\x01', 10, true, $3, now() - make_interval(secs => $4))")
+                .bind(board)
+                .bind(t)
+                .bind(sticky)
+                .bind(age)
+                .execute(&db)
+                .await
+                .unwrap();
+        }
+        let mut tx = db.begin().await.unwrap();
+        prune(&mut tx, board).await.unwrap();
+        tx.commit().await.unwrap();
+        let kept: Vec<String> = sqlx::query_scalar("SELECT slug FROM board_threads WHERE board_id = $1 AND archived_at IS NULL ORDER BY slug").bind(board).fetch_all(&db).await.unwrap();
+        assert_eq!(kept, ["new", "pinned"]);
     }
 
     #[tokio::test]

@@ -580,7 +580,7 @@ async fn who_is_it(config: &Config, p: Provider, code: &str, verifier: &str) -> 
 
 pub(crate) async fn linked_account(db: &sqlx::PgPool, p: Provider, provider_user_id: &str) -> Result<Option<Account>, sqlx::Error> {
     let row: Option<(Uuid, String)> = sqlx::query_as(
-        "SELECT s.id, s.name FROM oauth_identities o JOIN streamers s ON s.id = o.user_id
+        "SELECT s.id, s.name FROM oauth_identities o JOIN users s ON s.id = o.user_id
          WHERE o.provider = $1 AND o.provider_user_id = $2",
     )
     .bind(p.slug())
@@ -592,7 +592,7 @@ pub(crate) async fn linked_account(db: &sqlx::PgPool, p: Provider, provider_user
 
 #[cfg(test)]
 pub(crate) async fn is_verified(db: &sqlx::PgPool, user: Uuid) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar(concat!("SELECT ", linked_sql!("s"), " FROM streamers s WHERE s.id = $1"))
+    sqlx::query_scalar(concat!("SELECT ", linked_sql!("s"), " FROM users s WHERE s.id = $1"))
         .bind(user)
         .fetch_optional(db)
         .await
@@ -680,7 +680,7 @@ pub(crate) fn may_unlink(has_password: bool, linked: &[String], p: Provider) -> 
 
 pub(crate) async fn unlink(db: &sqlx::PgPool, user: Uuid, p: Provider) -> Result<Unlink, sqlx::Error> {
     let mut tx = db.begin().await?;
-    let hash: Option<Option<String>> = sqlx::query_scalar("SELECT password_hash FROM streamers WHERE id = $1 FOR UPDATE")
+    let hash: Option<Option<String>> = sqlx::query_scalar("SELECT password_hash FROM users WHERE id = $1 FOR UPDATE")
         .bind(user)
         .fetch_optional(&mut *tx)
         .await?;
@@ -697,9 +697,9 @@ pub(crate) async fn unlink(db: &sqlx::PgPool, user: Uuid, p: Provider) -> Result
 pub(crate) async fn create_account(db: &sqlx::PgPool, name: &str, p: Provider, provider_user_id: &str, shown: &Shown<'_>) -> Result<Uuid, ApiError> {
     let mut tx = db.begin().await?;
     let id: Option<Uuid> = sqlx::query_scalar(
-        "INSERT INTO streamers (name, password_hash) VALUES ($1, $2)
+        "INSERT INTO users (name, password_hash) VALUES ($1, $2)
          ON CONFLICT (name) DO UPDATE SET password_hash = EXCLUDED.password_hash
-         WHERE streamers.password_hash IS NULL
+         WHERE users.password_hash IS NULL
          RETURNING id",
     )
     .bind(name)
@@ -888,7 +888,7 @@ async fn handoff(State(s): State<AppState>, headers: HeaderMap, body: Result<Jso
     let p = Provider::from_slug(&h.provider).ok_or_else(handoff_gone)?;
     match h.kind {
         HandoffKind::Login { user_id } => {
-            let row: Option<(Uuid, String)> = sqlx::query_as("SELECT id, name FROM streamers WHERE id = $1").bind(user_id).fetch_optional(&s.db).await?;
+            let row: Option<(Uuid, String)> = sqlx::query_as("SELECT id, name FROM users WHERE id = $1").bind(user_id).fetch_optional(&s.db).await?;
             let Some((id, name)) = row else { return Err(handoff_gone()) };
             let account = Account { id, name };
             let token = auth::open_login(&s.db, &account).await?;
@@ -1324,7 +1324,7 @@ mod tests {
         assert!(auth::is_claimed(&pool, &name).await.unwrap(), "but the name is claimed");
         let again = create_account(&pool, &format!("oa-new2-{run}"), Provider::GOOGLE, &format!("g-{run}"), &Shown::default()).await;
         assert_eq!(again.expect_err("linked already").into_response().status(), StatusCode::CONFLICT);
-        let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM streamers WHERE name = $1)").bind(format!("oa-new2-{run}")).fetch_one(&pool).await.unwrap();
+        let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM users WHERE name = $1)").bind(format!("oa-new2-{run}")).fetch_one(&pool).await.unwrap();
         assert!(!exists, "the rolled back account is not left behind");
         let taken = create_account(&pool, &name, Provider::DISCORD, &format!("d-{run}"), &Shown::default()).await;
         assert_eq!(taken.expect_err("taken").into_response().status(), StatusCode::CONFLICT);
@@ -1355,7 +1355,7 @@ mod tests {
         drop(conn);
         assert_eq!(unlink(&pool, other, Provider::DISCORD).await.unwrap(), Unlink::Yes);
         assert_eq!(unlink(&pool, other, Provider::GOOGLE).await.unwrap(), Unlink::LastWayIn);
-        let name: String = sqlx::query_scalar("SELECT name FROM streamers WHERE id = $1").bind(other).fetch_one(&pool).await.unwrap();
+        let name: String = sqlx::query_scalar("SELECT name FROM users WHERE id = $1").bind(other).fetch_one(&pool).await.unwrap();
         assert!(crate::profile::load_profile(&pool, &name).await.unwrap().oauth_verified);
         assert!(!crate::profile::load_profile(&pool, &format!("oa-pw-{run}")).await.unwrap().oauth_verified);
         assert!(!crate::profile::load_profile(&pool, &format!("oa-nobody-{run}")).await.unwrap().oauth_verified, "no row: no mark");

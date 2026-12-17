@@ -940,7 +940,6 @@ hub_drain() {
         note "fleet says wait: $(fleet_reason)"
         sleep "$ROLL_RETRY" ;;
       000) fleet_down "no answer" ;;
-      404) fleet_down "404: an older fleet without /hub/roll" ;;
       401) die "fleet refused the hub's OPS_TOKEN on /hub/roll. nothing was restarted" ;;
       *) die "fleet refused the roll ($code $(fleet_reason)). nothing was restarted" ;;
     esac
@@ -1076,7 +1075,7 @@ roll_service() {
     note "fleet won't drain the only $s ($(fleet_reason)): a second one carries it for the roll"
     code="$(hub_count "$s" 2)"
     if [ "$code" != 200 ]; then
-      warn "fleet answered $code to /hub/replicas (older than this deploy.sh?): $s restarts in place"
+      warn "fleet answered $code to /hub/replicas: $s restarts in place"
       recreate "$s"
       return 0
     fi

@@ -340,7 +340,7 @@ async function cardsStayFixed(browser, MON) {
     const before = await cards();
     const ids = before.map((c) => c.split('=')[0]);
     expect(['in|http', 'in|ws', 'in|session-ws', 'out|session-ws', 'inter|http'].every((id) => ids.includes(id)), `the cards are ${ids.join(', ')}`);
-    for (const q of ['few', 'health', 'streamers', 'video']) {
+    for (const q of ['few', 'health', 'users', 'video']) {
       await search(q);
       const now = await cards();
       expect(JSON.stringify(now) === JSON.stringify(before), `a search of "${q}" changed the cards: ${now.join(' / ')}`);
@@ -355,7 +355,7 @@ async function cardsStayFixed(browser, MON) {
     const httpRows = await tableRows();
     expect(httpRows.length === 6 && httpRows.every((r) => /\/api\//.test(r)), `the http card left ${httpRows.length} rows`);
     expect(JSON.stringify((await cards()).map((c) => c.split('=')[0])) === JSON.stringify(ids), 'a click moved the cards');
-    await search('streamers');
+    await search('users');
     const both = await tableRows();
     expect(both.length === 2 && both.every((r) => r.includes('/api/users/{name}')), `the card and the search together left ${both.length} rows`);
     await search('rt');

@@ -373,21 +373,18 @@ in_fleet_net() {
 }
 
 node_fw_rules() {
-  local ip="$1" hub_ip="$2" input drop legacy
+  local ip="$1" hub_ip="$2" input drop
   input="INPUT -i %i ! -s $hub_ip -j DROP"
   drop="DOCKER-USER -m conntrack --ctorigdst $ip --ctdir ORIGINAL ! -s $hub_ip -j DROP"
-  legacy="DOCKER-USER -m conntrack --ctorigdst $ip ! -s $hub_ip -j DROP"
   case "$3" in
     up)
       printf 'iptables -w -C %s 2>/dev/null || iptables -w -I %s\n' "$input" "$input"
       printf 'iptables -w -N DOCKER-USER 2>/dev/null || true\n'
-      printf 'while iptables -w -D %s 2>/dev/null; do :; done\n' "$legacy"
       printf 'iptables -w -C %s 2>/dev/null || iptables -w -I %s\n' "$drop" "$drop"
       ;;
     down)
       printf 'while iptables -w -D %s 2>/dev/null; do :; done\n' "$input"
       printf 'while iptables -w -D %s 2>/dev/null; do :; done\n' "$drop"
-      printf 'while iptables -w -D %s 2>/dev/null; do :; done\n' "$legacy"
       ;;
   esac
 }
@@ -565,9 +562,6 @@ load_pair_env() {
       HUB_SSH_USER) HUB_SSH_USER="$v" ;;
     esac
   done < <(as_root cat "$NODE_DIR/pair.env")
-  if [ -z "$HUB_SSH_USER" ] || ! as_root test -s "$NODE_DIR/hub_ssh"; then
-    die "this machine was paired before join tokens. on the hub: sudo slop-fleet-hub revoke $NAME, then pair it again with --invite and --join"
-  fi
 }
 
 admin_hub() {

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# seed.sh: a few accounts that look like people, so there is somebody to find, to watch and,
-# once docs/follows.md is built, to follow. for a box you are styling or testing on.
+# seed.sh: a few accounts that look like people, so there is somebody to find and
+# follow. for a box you are styling or testing on.
 #
 #   ./scripts/seed.sh                     five of them
 #   ./scripts/seed.sh 12                  twelve
@@ -58,17 +58,17 @@ FFMPEG_IMAGE="mwader/static-ffmpeg:7.1"
 ADJ=(quiet neon rusty velvet sleepy brave cosmic dusty gentle hollow lunar misty nimble polar rapid solar tidal witty amber crisp)
 NOUN=(otter heron fox lynx moth owl pike raven seal tern wren yak bison crane dingo egret finch gecko ibis koala)
 OPENERS=(
-  "streams whenever the coffee kicks in."
+  "posts whenever the coffee kicks in."
   "night owl."
   "learning in public."
-  "cozy streams from a very small apartment."
-  "weekend streamer, weekday human."
+  "cozy threads from a very small apartment."
+  "weekend poster, weekday human."
   "mostly here for the chat, honestly."
   "art, sometimes."
   "speedrunning my own todo list."
   "no schedule, no plan."
   "trying every hobby once so you don't have to."
-  "late starts, long streams."
+  "late starts, long threads."
   "building a thing. it is almost done. it has been almost done for a year."
   "retro games and bad takes."
   "a desk, a lamp, a microphone."
@@ -77,12 +77,12 @@ MIDDLES=(
   "mostly building things, sometimes breaking them."
   "bad jokes, decent music."
   "ask me anything, i probably don't know either."
-  "the cat shows up around hour two."
+  "the cat shows up in every thread."
   "it is not going well."
   "talking, always."
   "lo-fi and long silences."
   "expect tangents."
-  "i read every line of chat, eventually."
+  "i read every reply, eventually."
   "half of this is me looking for a file."
   "the plant in the corner is doing better than the project."
   "we take breaks seriously here."
@@ -90,8 +90,7 @@ MIDDLES=(
 CLOSERS=(
   "be nice."
   "say hi."
-  "no face cam, ever."
-  "the mic is fine, i promise."
+  "no selfies, ever."
   "come hang out."
   "" "" "" ""
 )
@@ -163,4 +162,4 @@ while [ "$made" -lt "$COUNT" ]; do
 done
 
 say "done: $made account(s). names and passwords are in .seeded-users"
-note "log in as one at $BASE/login, or look at them: ./scripts/manage.sh --db  (the streamers table)"
+note "log in as one at $BASE/login, or look at them: ./scripts/manage.sh --db  (the users table)"
