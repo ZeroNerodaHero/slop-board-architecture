@@ -20,9 +20,6 @@ FLEET_PORT="${SLOP_FLEET_PORT:-4400}"
 PUSH_PORT="${SLOP_PUSH_PORT:-3003}"
 CHAIN_IN="SLOP-FLEET-IN"
 CHAIN_HOST="SLOP-FLEET-HOST"
-CHAIN_RELAY="SLOP-FLEET-RELAY"
-CHAIN_RELAY_POST="SLOP-FLEET-RELAY-POST"
-RELAY_UDP_PORT="${SLOP_RELAY_UDP_PORT:-8189}"
 REGISTRY="$FLEET_DIR/registry.tsv"
 REVOKED="$FLEET_DIR/revoked.tsv"
 GRANTS="$FLEET_DIR/grants.tsv"
@@ -36,12 +33,11 @@ HUB_PRIORITY=100
 PROBE_PORTS="4300 4301"
 NODES="$FLEET_DIR/nodes"
 HUB_KEY="$FLEET_DIR/hub.key"
-RELAY_FORWARD="$FLEET_DIR/relay-forward"
 CONF="$WG_DIR/$IFACE.conf"
 NAME_RE='^[a-z0-9][a-z0-9-]{0,30}$'
 KEY_RE='^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw480]=$'
 IP_RE="^${NET//./\\.}\\.([0-9]{1,3})$"
-TRUSTED_PORTS="5432 6379 7880 7881 8333"
+TRUSTED_PORTS="5432 6379 7881 8333"
 PRIMARIES="$FLEET_DIR/primaries.tsv"
 PRIMARY_KINDS="database redis s3"
 DOCKER="${SLOP_DOCKER:-docker}"
@@ -91,8 +87,6 @@ slop-fleet-hub: the WireGuard hub side of scripts/pair.sh (docs/fleet.md)
                                a new node is 200 (behind the hub) until it is promoted:
                                ahead is 10, first is 1, backup and default are 200
   probe <name>                 can the hub open tcp to the node's agent (4300) and node-ctl (4301)
-  relay-forward [<name>|off]   send public udp $RELAY_UDP_PORT to that trusted node's relay over the
-                               tunnel, so the node needs no router port forward. no name: show
   info                         hub public key, port, address
   firewall                     re-apply the hub firewall (wg-quick runs this)
 
@@ -183,10 +177,7 @@ sync_live() {
 
 ipt() { iptables -w "$@"; }
 
-ensure_chain() {
-  local table="$1" chain="$2"
-  ipt -t "$table" -N "$chain" 2>/dev/null || true
-}
+ensure_chain() { ipt -N "$1" 2>/dev/null || true; }
 
 ensure_jump() {
   local chain="$1"; shift
@@ -196,9 +187,9 @@ ensure_jump() {
 firewall() {
   have iptables || die "iptables missing"
   local name port ip _pub trusted _rest
-  ensure_chain filter "$CHAIN_IN"
-  ensure_chain filter "$CHAIN_HOST"
-  ensure_chain filter DOCKER-USER
+  ensure_chain "$CHAIN_IN"
+  ensure_chain "$CHAIN_HOST"
+  ensure_chain DOCKER-USER
   ipt -F "$CHAIN_IN"
   ipt -A "$CHAIN_IN" -o "$IFACE" -j DROP
   ipt -A "$CHAIN_IN" -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
@@ -225,112 +216,9 @@ firewall() {
   ensure_jump DOCKER-USER -i "$IFACE" -j "$CHAIN_IN"
   ensure_jump INPUT -i "$IFACE" -j "$CHAIN_HOST"
   ipt -t nat -C POSTROUTING -o "$IFACE" -j MASQUERADE 2>/dev/null || ipt -t nat -A POSTROUTING -o "$IFACE" -j MASQUERADE
-  relay_forward_apply
-}
-
-relay_holder() {
-  local name=""
-  if [ -f "$RELAY_FORWARD" ]; then read -r name _ < "$RELAY_FORWARD" || true; fi
-  if [[ $name =~ $NAME_RE ]]; then printf '%s' "$name"; fi
-}
-
-relay_target() {
-  local name
-  name="$(relay_holder)"
-  [ -n "$name" ] && [ "$(field "$name" 4)" = yes ] || return 1
-  field "$name" 2
-}
-
-relay_jumps() {
-  local op="$1"
-  case "$op" in
-    on)
-      ipt -t nat -C PREROUTING -j "$CHAIN_RELAY" 2>/dev/null || ipt -t nat -I PREROUTING 1 -j "$CHAIN_RELAY"
-      ipt -t nat -C POSTROUTING -j "$CHAIN_RELAY_POST" 2>/dev/null || ipt -t nat -I POSTROUTING 1 -j "$CHAIN_RELAY_POST"
-      ensure_jump FORWARD -j "$CHAIN_RELAY"
-      ;;
-    off)
-      while ipt -t nat -D PREROUTING -j "$CHAIN_RELAY" 2>/dev/null; do :; done
-      while ipt -t nat -D POSTROUTING -j "$CHAIN_RELAY_POST" 2>/dev/null; do :; done
-      while ipt -D FORWARD -j "$CHAIN_RELAY" 2>/dev/null; do :; done
-      ;;
-  esac
-}
-
-relay_chains_drop() {
-  relay_jumps off
-  ipt -t nat -F "$CHAIN_RELAY" 2>/dev/null && ipt -t nat -X "$CHAIN_RELAY" 2>/dev/null || true
-  ipt -t nat -F "$CHAIN_RELAY_POST" 2>/dev/null && ipt -t nat -X "$CHAIN_RELAY_POST" 2>/dev/null || true
-  ipt -F "$CHAIN_RELAY" 2>/dev/null && ipt -X "$CHAIN_RELAY" 2>/dev/null || true
-}
-
-relay_forward_apply() {
-  local ip p="$RELAY_UDP_PORT"
-  if ! ip="$(relay_target)" || [ -z "$ip" ]; then
-    relay_chains_drop
-    return 0
-  fi
-  ensure_chain nat "$CHAIN_RELAY"
-  ensure_chain nat "$CHAIN_RELAY_POST"
-  ensure_chain filter "$CHAIN_RELAY"
-  ipt -t nat -F "$CHAIN_RELAY"
-  ipt -t nat -F "$CHAIN_RELAY_POST"
-  ipt -F "$CHAIN_RELAY"
-  ipt -t nat -A "$CHAIN_RELAY" ! -i "$IFACE" -p udp --dport "$p" -m addrtype --dst-type LOCAL -j DNAT --to-destination "$ip:$p"
-  ipt -t nat -A "$CHAIN_RELAY_POST" -o "$IFACE" -d "$ip/32" -p udp --dport "$p" -m conntrack --ctstate DNAT -j SNAT --to-source "$HUB_IP"
-  ipt -A "$CHAIN_RELAY" -o "$IFACE" -d "$ip/32" -p udp --dport "$p" -m conntrack --ctstate DNAT -j ACCEPT
-  ipt -A "$CHAIN_RELAY" -i "$IFACE" -s "$ip/32" -p udp --sport "$p" -m conntrack --ctstate ESTABLISHED -m conntrack --ctstate DNAT --ctdir REPLY -j ACCEPT
-  relay_jumps on
-}
-
-relay_forward_live() {
-  ipt -t nat -S "$CHAIN_RELAY" 2>/dev/null | grep -q -- "--to-destination $1:$RELAY_UDP_PORT"
-}
-
-cmd_relay_forward() {
-  need_root
-  require_hub
-  local arg="${1:-}" name ip
-  ensure_dirs
-  case "$arg" in
-    ""|show)
-      name="$(relay_holder)"
-      if [ -z "$name" ]; then
-        printf 'relay_forward=off\nport=%s\n' "$RELAY_UDP_PORT"
-        return 0
-      fi
-      ip="$(relay_target || true)"
-      printf 'relay_forward=%s\nip=%s\nport=%s\nlive=%s\n' "$name" "${ip:-}" "$RELAY_UDP_PORT" "$( [ -n "$ip" ] && relay_forward_live "$ip" && echo yes || echo no)"
-      [ -n "$ip" ] || printf 'slop-fleet-hub: %s is no longer a trusted node, so nothing is forwarded. relay-forward off clears it\n' "$name" >&2
-      return 0
-      ;;
-    off)
-      lock
-      rm -f "$RELAY_FORWARD"
-      relay_chains_drop
-      printf 'relay_forward=off\n'
-      return 0
-      ;;
-  esac
-  name="$arg"
-  valid_known "$name"
-  lock
-  exists "$name" || die "$name is not paired"
-  [ "$(field "$name" 4)" = yes ] || die "relay holds RELAY_SECRET, so it only runs on trusted nodes, and only they get its port. re-pair $name with --trusted"
-  have iptables || die "iptables missing"
-  [ "$(cat /proc/sys/net/ipv4/ip_forward 2>/dev/null || echo 1)" = 1 ] || sysctl -q -w net.ipv4.ip_forward=1 >/dev/null 2>&1 || die "net.ipv4.ip_forward is off and can't be turned on"
-  umask 077
-  printf '%s\n' "$name" > "$RELAY_FORWARD.tmp"
-  mv "$RELAY_FORWARD.tmp" "$RELAY_FORWARD"
-  chmod 600 "$RELAY_FORWARD"
-  relay_forward_apply
-  ip="$(field "$name" 2)"
-  relay_forward_live "$ip" || die "the rules for $ip didn't apply"
-  printf 'relay_forward=%s\nip=%s\nport=%s\nlive=yes\n' "$name" "$ip" "$RELAY_UDP_PORT"
 }
 
 firewall_down() {
-  relay_chains_drop
   ipt -D FORWARD -i "$IFACE" -o "$IFACE" -j DROP 2>/dev/null || true
   ipt -D INPUT -i "$IFACE" -j "$CHAIN_HOST" 2>/dev/null || true
   ipt -t nat -D POSTROUTING -o "$IFACE" -j MASQUERADE 2>/dev/null || true
@@ -651,7 +539,7 @@ cmd_as_node() {
     primary) primary_op "${a:-}" "${b:-}" "$(field "$name" 3)" ;;
     unpair) cmd_remove "$name" ;;
     whoami)
-      printf 'name=%s\nip=%s\ntrusted=%s\nreplica=%s\npriority=%s\nhub_priority=%s\nrelay_forward=%s\n' "$name" "$(field "$name" 2)" "$(field "$name" 4)" "$(replica_flag "$name")" "$(node_priority "$name")" "$HUB_PRIORITY" "$( [ "$(relay_holder)" = "$name" ] && echo yes || echo no)"
+      printf 'name=%s\nip=%s\ntrusted=%s\nreplica=%s\npriority=%s\nhub_priority=%s\n' "$name" "$(field "$name" 2)" "$(field "$name" 4)" "$(replica_flag "$name")" "$(node_priority "$name")" "$HUB_PRIORITY"
       printf 'hub_tag=%s\nhub_build=%s\n' "$(hub_tag)" "$(hub_build)"
       ;;
     probe) probe_node "$name" ;;
@@ -682,7 +570,6 @@ cmd_remove() {
   printf '%s\t%s\t%s\n' "$name" "$ip" "$(date +%s)" >> "$REVOKED"
   replica_remove "$name" || true
   rm -rf "${NODES:?}/$name"
-  if [ "$(relay_holder)" = "$name" ]; then rm -f "$RELAY_FORWARD"; fi
   render_conf
   sync_live
   if iface_up; then firewall; fi
@@ -848,17 +735,15 @@ hub_env() {
 
 service_keys() {
   case "$1" in
-    api) echo "POSTGRES_PASSWORD RATE_LIMITS DUMMY_PASSWORD HIDE_TEST_STREAMERS ADMIN_NAMES PUBLIC_URL GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET DISCORD_CLIENT_ID DISCORD_CLIENT_SECRET TWITCH_CLIENT_ID TWITCH_CLIENT_SECRET KICK_CLIENT_ID KICK_CLIENT_SECRET STREAM_KEY_ENC YOUTUBE_ENABLED RELAY_URL RELAY_SECRET RESTREAM_DIRECT TURNSTILE_ENABLED TURNSTILE_SITE_KEY TURNSTILE_SECRET CF_PURGE_TOKEN CF_ZONE_ID GROUPS_PER_OWNER VOICE_SECRET S3_ENDPOINT S3_BUCKET S3_REGION S3_ACCESS_KEY S3_SECRET_KEY S3_PATH_STYLE MODERATION_ENABLED OPENAI_API_KEY SHIELD_KEYS SHIELD_DMS SHIELD_MEDIA SHIELD_GROUPS SHIELD_UNFURL SHIELD_ALLOW_NAMES SHIELD_GROUP_MAX_MEMBERS SHIELD_TOKEN_KEY SHIELD_PASSKEYS SHIELD_LINK SHIELD_RP_ID SHIELD_OPTIN" ;;
-    chat) echo "POSTGRES_PASSWORD RATE_LIMITS CHAT_PERSIST ADMIN_NAMES HIDE_TEST_STREAMERS" ;;
+    api) echo "POSTGRES_PASSWORD RATE_LIMITS ADMIN_NAMES PUBLIC_URL GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET DISCORD_CLIENT_ID DISCORD_CLIENT_SECRET TWITCH_CLIENT_ID TWITCH_CLIENT_SECRET KICK_CLIENT_ID KICK_CLIENT_SECRET TURNSTILE_ENABLED TURNSTILE_SITE_KEY TURNSTILE_SECRET CF_PURGE_TOKEN CF_ZONE_ID GROUPS_PER_OWNER BOARD_ANON_KEY BOARD_POSTER_KEY VOICE_SECRET S3_ENDPOINT S3_BUCKET S3_REGION S3_ACCESS_KEY S3_SECRET_KEY S3_PATH_STYLE MODERATION_ENABLED OPENAI_API_KEY SHIELD_KEYS SHIELD_DMS SHIELD_MEDIA SHIELD_GROUPS SHIELD_UNFURL SHIELD_ALLOW_NAMES SHIELD_GROUP_MAX_MEMBERS SHIELD_TOKEN_KEY SHIELD_PASSKEYS SHIELD_LINK SHIELD_RP_ID SHIELD_OPTIN" ;;
+    chat) echo "POSTGRES_PASSWORD RATE_LIMITS CHAT_PERSIST ADMIN_NAMES" ;;
     events) echo "POSTGRES_PASSWORD RATE_LIMITS ADMIN_NAMES" ;;
-    home) echo "POSTGRES_PASSWORD RATE_LIMITS HIDE_TEST_STREAMERS" ;;
     agent) echo "RATE_LIMITS" ;;
-    relay) echo "RELAY_SECRET PUBLIC_URL" ;;
     *) return 1 ;;
   esac
 }
 
-needs_trust() { case "$1" in api|chat|events|home|relay) return 0 ;; *) return 1 ;; esac; }
+needs_trust() { case "$1" in api|chat|events) return 0 ;; *) return 1 ;; esac; }
 
 cmd_secrets() {
   need_root
@@ -881,7 +766,6 @@ cmd_secrets() {
   fi
   keys="$(service_keys "$svc")" || die "no secrets are handed out for '$svc'"
   if needs_trust "$svc" && [ "$(field "$name" 4)" != yes ]; then
-    if [ "$svc" = relay ]; then die "relay holds RELAY_SECRET, which reads every streamer's stream keys, so it only runs on trusted nodes. re-pair $name with --trusted"; fi
     die "$svc holds the database write password, so it only runs on trusted nodes. re-pair $name with --trusted"
   fi
   env="$(hub_env)"
@@ -892,7 +776,7 @@ cmd_secrets() {
 }
 
 dbx() { $DOCKER exec -i "$DB_CONTAINER" "$@"; }
-psql_hub() { dbx psql -v ON_ERROR_STOP=1 -U stream -d stream -qtA; }
+psql_hub() { dbx psql -v ON_ERROR_STOP=1 -U nodentity -d nodentity -qtA; }
 has_db() { have "${DOCKER%% *}" && $DOCKER inspect "$DB_CONTAINER" >/dev/null 2>&1; }
 pg_role() { printf 'replicator_%s' "${1//-/_}"; }
 pg_slot() { printf 'fleet_%s' "${1//-/_}"; }
@@ -1127,7 +1011,6 @@ main() {
     secrets) cmd_secrets "$@" ;;
     replica) cmd_replica "$@" ;;
     priority) cmd_priority "$@" ;;
-    relay-forward) cmd_relay_forward "$@" ;;
     firewall) need_root; ensure_dirs; firewall ;;
     firewall-down) need_root; firewall_down ;;
     -h|--help|help|"") usage ;;

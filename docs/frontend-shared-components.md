@@ -38,7 +38,7 @@ strings are kept the same there and here.
 
 `export interface AvatarVoice`: Whose picture an avatar layer shows, and the sound that moves it.
 
-`export function AvatarLayer`: The streamer's avatar as a layer of the frame (docs/screen.md): their profile picture, or
+`export function AvatarLayer`: The streamer's avatar as a layer of the frame: their profile picture, or
 the letter their name makes, a square centred in the box, moving with the voice the way a
 png avatar does. Both sides draw it from the name alone; what moves it is the sound each
 side has (the mic here, the opus arriving there), so nothing about it travels but its box,
@@ -67,7 +67,7 @@ hovering changes nothing.
 
 ## `frontend/src/shared-components/Calendar.tsx`
 
-`export function Calendar`: When they stream (docs/calendar.md): a week of day columns, monday first, and the hours of
+`export function Calendar`: When they stream: a week of day columns, monday first, and the hours of
 the day down the side, midnight at the top. A stream is a bar in its day's column from its
 start hour to its end hour, with how long it ran written on it. Days across and hours down
 on purpose: every 8pm is the same height, so a person who streams at 8 is a row of bars you
@@ -188,7 +188,7 @@ line's row at its right, beside the words, never over them.
 
 `export const LINE_TIMEOUT_SECS`: The timeout a line's button hands out. Longer, or shorter, from the mod tab's lists is not a thing yet: lift it and give another.
 
-`export function ChatModActions`: A janny's buttons on a stream chat's line (docs/jannies.md): delete, and for a login's line time
+`export function ChatModActions`: A janny's buttons on a stream chat's line: delete, and for a login's line time
 out (10 minutes) and ban, each after a yes. Not on the streamer's lines, nor on my own: the api
 refuses anyone of my rank or above anyway, and says so under the box. A nick has no account to
 ban, so their lines get the delete alone.
@@ -637,7 +637,7 @@ effect that opens the dialog.
 
 ## `frontend/src/shared-components/ModTab.tsx`
 
-`export function ModTab`: The mod tab, on my own page only (docs/jannies.md): my stream's jannies (found by name and
+`export function ModTab`: The mod tab, on my own page only: my stream's jannies (found by name and
 added in one pick, removed from the list under the box), who is banned or timed out of my chat
 (lift either), and the log of what was done in it, filtered by kind or to what still stands. A
 janny deletes, bans and times out from the chat's lines; this is where the streamer keeps the
@@ -857,7 +857,7 @@ the capture, whatever ends it. One drag at a time, by the pointer that began it.
 
 `export interface MainVideo`: The one `<video>` with the sound: the watch page's `#video`, the go live page's `#preview`.
 
-`export function SceneView`: The frame as the streamer laid it out (docs/screen.md): a 16:9 box with the layers drawn in
+`export function SceneView`: The frame as the streamer laid it out: a 16:9 box with the layers drawn in
 it, bottom first, each at its own fractions, so this preview and every watcher's player show
 the same picture at any size. The main `<video>` (the one with the sound) stands in for the
 first video layer of its slot and never unmounts: the other video layers are muted copies,
@@ -962,7 +962,7 @@ While the picture is actually in trouble it is up on its own, red, the bars stru
 with the other controls, on hover and keyboard focus, so the numbers stay a click away.
 Hover and keyboard focus show the quality line under it; a click opens the numbers and a
 click again, Escape, or a press outside closes them. It is not a setting: a watcher gets the
-one picture the box has (docs/bitrates.md), so there is nothing here to choose.
+one picture the box has, so there is nothing here to choose.
 
 ## `frontend/src/shared-components/StreamStill.tsx`
 
@@ -1100,7 +1100,7 @@ that reacts to the stream value.
 
 ## `frontend/src/shared-components/ViewerCount.tsx`
 
-`export function ViewerCount`: How many are watching: different addresses receiving the stream, counted by video (docs/viewers.md).
+`export function ViewerCount`: How many are watching: different addresses receiving the stream, counted by video.
 Five tabs on one wifi are one. `data-viewers` for the tests.
 
 ## `frontend/src/shared-components/VisibilityToggle.tsx`
@@ -1185,7 +1185,7 @@ that slot.
 
 ## `frontend/src/shared-components/live/modules/Sound.tsx`
 
-`export function MixerBody`: The sound panel, before going live and while live (docs/audio.md): a row for the mic (and
+`export function MixerBody`: The sound panel, before going live and while live: a row for the mic (and
 for any sound added later), each with its bar, its mute and its fader, and under them
 `everyone hears`, the mix that leaves, with the same. The faders are what the watchers get;
 nothing here plays on this machine. Before the mic opens the mic and `everyone hears` faders
@@ -1193,7 +1193,7 @@ still show and move, kept in `settings.mixer` until the mixer takes them up.
 
 ## `frontend/src/shared-components/live/ModelControls.tsx`
 
-`export function ModelControls`: Under the sources while a model is in the camera's place (docs/vtuber.md). Its name, and at
+`export function ModelControls`: Under the sources while a model is in the camera's place. Its name, and at
 the end of that line a light for the face reader: green while it reads a face, red with a
 word or two beside it while it reads none (`no face`, `camera blocked`), grey and breathing
 while it is on its way, with a bar under the name while its files still come down. The whole
@@ -1215,7 +1215,7 @@ the light shows, for a screen reader and the test.
 
 ## `frontend/src/shared-components/live/ModelDialog.tsx`
 
-`export function ModelDialog`: The model picker (docs/vtuber.md): the site's demo models, out of the bucket with one fetch
+`export function ModelDialog`: The model picker: the site's demo models, out of the bucket with one fetch
 (a name, who made it, its licence and a thumbnail each), the streamer's own models that this
 browser keeps, and a file of their own: a .vrm, a .glb or an .fbx. A pick loads the model and
 puts it where the camera's picture goes; its card shows how far along it is, and the dialog
@@ -1236,7 +1236,7 @@ download, for someone with no file to pick.
 
 `export function LoadBar`: A thin bar: filled as far as the step is done, or breathing when there is no telling how far that is.
 
-`export function ModelLoading`: Over the preview while a model is on its way on (docs/vtuber.md): its picture, its name, a
+`export function ModelLoading`: Over the preview while a model is on its way on: its picture, its name, a
 bar and what is happening. A visit that comes back to a kept model would otherwise look at
 an empty frame for as long as the file takes; a pick has the picker's card saying the same,
 and this behind it for when the picker is closed before the model is on. It takes no
@@ -1255,7 +1255,7 @@ about one model's picture is not true of the next.
 
 ## `frontend/src/shared-components/live/Rigging.tsx`
 
-`export function Rigging`: The rigging, under the preview while a model is on (docs/vtuber.md): what the face reader
+`export function Rigging`: The rigging, under the preview while a model is on: what the face reader
 sees and what it makes of it. The camera's picture with the reader's points on it (the mesh
 faint, the face's outline, the eyes, brows and lips in the accent, the irises green), and
 beside it the numbers those points become, which are what move the model: how open the
@@ -1282,7 +1282,7 @@ of the array, the way a layers panel reads). Each row selects its layer; the han
 left end drags it up or down the stack; the eye puts it on or off the stream; `×` stops a
 share, removes a picture or the avatar, turns the camera off. The `+` adds. Folded, it is a
 rail, with start (or stop) still at its foot. With a model in the camera's place
-(docs/vtuber.md) its face reader's words and controls sit under the list, and the picker is
+its face reader's words and controls sit under the list, and the picker is
 this panel's to open: from the `+`, and from `another model`. `startStop={false}`: no foot,
 the page has start and stop somewhere else (a phone's, LivePage.tsx).
 
@@ -1383,7 +1383,7 @@ modal follows every change at once, so the cards are their own preview.
 
 `export function lengthWords`: `1h 23m`, `12m`, `40s`.
 
-`export function StatsTab`: Stats: what my streams did, for me alone (docs/analytics.md). The range's numbers as tiles (7 or 30
+`export function StatsTab`: Stats: what my streams did, for me alone. The range's numbers as tiles (7 or 30
 days, boxed chips), the viewers of one stream over time as a line (the last one, or the one picked
 from the list under it), and that stream's tiles. Nobody logged in: a stream with no account is
 not recorded, so the tab says to make one, with the security tab's sign up as the way.

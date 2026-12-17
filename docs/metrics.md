@@ -374,31 +374,29 @@ a config change on two boxes, no code:
 
 removing a box is the same edit the other way; its history is forgotten.
 
-when the relay moves from its own vm onto a fleet node (`docs/relay.md`), drop `relay=http://10.128.0.3:4300` from `STATS_TARGETS` (and its `STATS_TOKENS` entry): the node's agent comes from fleet's `/stats-targets` under the node's name and draws `relay-<node>` there. the default probe `relay=https://relay.nodentity.xyz` keeps working, since that name now ends at the hub's caddy and its answer comes from whichever relay fleet routes to. a 502 there means no relay is up. set `STATS_PROBES=` (empty) to stop it.
-
 ### a box seen only from outside: probes
 
-a box with no agent the monitor can reach (the relay vm, `relay.nodentity.xyz`, today) is watched by a probe instead:
+a box with no agent the monitor can reach is watched by a probe instead:
 
 ```
-STATS_PROBES=relay=https://relay.nodentity.xyz
+STATS_PROBES=<name>=https://<host>
 ```
 
-`name=url`, comma separated. that one is the compose default (`monitor/docker-compose.yml`): unset is the relay, `STATS_PROBES=` (empty) turns probes off. it is not in `.env.example`, since an empty line there would turn the default off.
+`name=url`, comma separated. it is not in `.env.example`: unset or empty is none.
 
-- every `CHECK_EVERY_SECS` (15) the monitor sends one `GET <url>`, 5 s to answer, redirects not followed, the cert checked. **an http answer under 500 is up**, and its code is shown (the relay's mediamtx answers 404 on `/`, a redirect is an answer too). a 5xx (`503: the server answers with an error`), a connect, tls or dns error, or no answer in 5 s, is a miss; `DOWN_AFTER` (3) misses in a row are down, with the error as the reason. no token is sent.
-- it keeps what a box keeps: up or down and since when, the last ten answers, `last_ok` (shown as "last seen"), the hourly tally for 24h and 7d, events (`relay probe DOWN: <why>`, `relay probe UP after 2m`), the webhook. in `GET /api/monitor` as `probes`, beside `targets`.
-- each check is a timing row: kind `probe`, `GET`, the url, `src: "monitor"`, one call, `err` when it missed, its latency in the buckets, under the box of that name on the calls tab. a miss also goes to that row's error history (code `down`, the reason), so `/api/monitor/timings/errors?target=relay&key=…` lists them.
+- every `CHECK_EVERY_SECS` (15) the monitor sends one `GET <url>`, 5 s to answer, redirects not followed, the cert checked. **an http answer under 500 is up**, and its code is shown (a 404 or a redirect is an answer too). a 5xx (`503: the server answers with an error`), a connect, tls or dns error, or no answer in 5 s, is a miss; `DOWN_AFTER` (3) misses in a row are down, with the error as the reason. no token is sent.
+- it keeps what a box keeps: up or down and since when, the last ten answers, `last_ok` (shown as "last seen"), the hourly tally for 24h and 7d, events (`<name> probe DOWN: <why>`, `<name> probe UP after 2m`), the webhook. in `GET /api/monitor` as `probes`, beside `targets`.
+- each check is a timing row: kind `probe`, `GET`, the url, `src: "monitor"`, one call, `err` when it missed, its latency in the buckets, under the box of that name on the calls tab. a miss also goes to that row's error history (code `down`, the reason), so `/api/monitor/timings/errors?target=<name>&key=…` lists them.
 - the page: a probes card in the host sidebar for a probe no box shares a name with, the probe's line in the status card of a box that does, and its node in the architecture (above): red and dashed, "seen 21s" and the last error while down.
 
 when that box gets an agent of its own, add it to `STATS_TARGETS` under the same name:
 
 ```
-STATS_TARGETS=test-machine=https://frontend,relay=http://10.128.0.3:4300
-STATS_TOKENS=relay=<the relay's OPS_TOKEN>
+STATS_TARGETS=test-machine=https://frontend,<name>=http://<address>:4300
+STATS_TOKENS=<name>=<its OPS_TOKEN>
 ```
 
-an agent on its own serves `/health` and `/api/metrics` and no `/api/health`, so a target whose `/api/health` answers 404 is asked `/health`, and up when that is a 200 with the agent's `{ ok: true, samples, ... }`; the path that worked is kept (`health_path`) and asked first from then on. its numbers, containers and timings come from `/api/metrics` as for any box. the probe keeps going beside it, and both are one node: the box's own tab draws its relay container with the probe on it, and every other box's graph draws one `relay` node in `box relay`, down when either the box or the probe is.
+an agent on its own serves `/health` and `/api/metrics` and no `/api/health`, so a target whose `/api/health` answers 404 is asked `/health`, and up when that is a 200 with the agent's `{ ok: true, samples, ... }`; the path that worked is kept (`health_path`) and asked first from then on. its numbers, containers and timings come from `/api/metrics` as for any box. the probe keeps going beside it, and both are one node: the box's own tab draws its container with the probe on it, and every other box's graph draws one `<name>` node in `box <name>`, down when either the box or the probe is.
 
 a box in `STATS_TARGETS` that does not answer at all is down with the connect error as its one reason and "last seen never" (or when), one `DOWN` event, no `agent DOWN` beside it, and its tabs say there are no numbers from it yet.
 
@@ -440,7 +438,7 @@ it runs on test-machine for now. to move it to a small box that rarely changes (
    STATS_ALERT_WEBHOOK=<the webhook, if any>
    STATS_USER=<the user>
    STATS_PASSWORD='<the password>'
-   MONITOR_IMAGE=ghcr.io/<owner>/stream-api:<tag>
+   MONITOR_IMAGE=ghcr.io/<owner>/nodentity-api:<tag>
    ```
 
    `STATS_HTTPS_PORT` defaults to 443, `STATS_TLS` to `internal` (an email there gets a let's encrypt cert, for a host not behind cloudflare).
@@ -468,7 +466,7 @@ in the root `.env` (`.env.example` has them all, empty):
 | `STATS_TARGETS_TOKEN` | the bearer token for `STATS_TARGETS_URL`, seen as `TARGETS_TOKEN` inside the containers. required with `STATS_TARGETS_URL`, and refused when it is the same as `OPS_TOKEN`. the hub's fleet needs the same value |
 | `STATS_FLEET_NET` | not in `.env.example`. where fleet urls may point. empty: `10.66.0.0/16` |
 | `STATS_HUB_WG_IP` | not in `.env.example`. the hub's wireguard address for the machines view. empty: the host of `STATS_TARGETS_URL` when it is in `STATS_FLEET_NET`, else none shown |
-| `STATS_PROBES` | not in `.env.example`. boxes seen only from outside, `name=url` comma separated, an http answer under 500 is up (above). unset: `relay=https://relay.nodentity.xyz`; empty: none |
+| `STATS_PROBES` | not in `.env.example`. boxes seen only from outside, `name=url` comma separated, an http answer under 500 is up (above). unset or empty: none |
 | `STATS_TOKENS` | `name=token` for boxes whose `OPS_TOKEN` is not this box's |
 | `STATS_API_SOURCE` | not in `.env.example`. target names, comma separated, asked first for the deploy log and the error reports (`eve-thinkpad-t490`). empty: `STATS_DEPLOYS_SOURCE`, the older name, else the last one that answered, then any fleet node's api, then the boxes (above). seen as `API_SOURCE` and `DEPLOYS_SOURCE` inside the container |
 | `STATS_ALERT_WEBHOOK` | where the monitor posts down and up (discord or slack style). empty: the page and the log only |

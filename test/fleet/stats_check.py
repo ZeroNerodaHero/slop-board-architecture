@@ -246,7 +246,7 @@ class Proc(unittest.TestCase):
 
 def sample(i):
     return {"at": f"2026-12-02T20:{i // 60:02d}:{i % 60:02d}Z", "host": {"cpu_pct": float(i % 100), "mem_used": 1000 + i, "net": {"iface": "eth0", "rx_bps": 800.0 * i, "tx_bps": 80.0}},
-            "containers": [{"name": "api-node9", "cpu_pct": 1.5, "mem_bytes": 123}], "site": {"viewers": i, "live": 2}}
+            "containers": [{"name": "api-node9", "cpu_pct": 1.5, "mem_bytes": 123}], "site": {"browsers": i, "calls": 2}}
 
 
 class History(unittest.TestCase):
@@ -270,7 +270,8 @@ class History(unittest.TestCase):
         self.assertEqual(cpu[-1], 77.0)
         self.assertEqual(cpu[-2], 239 % 100)
         self.assertEqual(c.series("rx")[-1], 800.0 * 239 / 8)
-        self.assertEqual(len(c.series("viewers")), 240)
+        self.assertEqual(len(c.series("browsers")), 240)
+        self.assertEqual(c.series("calls")[-1], 2.0)
         self.assertEqual(len(c.container_series("api-node9", "cpu")), 240)
         self.assertEqual(c.container_series("api-node9", "mem")[0], 123.0)
 
@@ -333,14 +334,14 @@ class Screen(unittest.TestCase):
         c.put("host", {"cpu": 46.0, "iowait": 2.5, "cores": 8, "load": ["4.85", "5.38", "5.45"], "mem": (5 * 2**30, 23 * 2**30), "swap": (2**28, 2**31),
                        "disks": [("/", 6 * 2**30, 56 * 2**30), ("/var/lib/docker", 2**30, 21 * 2**30)], "uptime": 90000, "top": [("ffmpeg", 51.0, "1"), ("node", 10.0, "2")],
                        "ffmpeg": [("ffmpeg", 51.0, "1")], "ffmpeg_cpu": 51.0, "ffmpeg_count": 1, "net": {"iface": "eth0", "rx": 1e6, "tx": 2e7}})
-        ps = [{"Names": f"svc{i}-node9", "State": "running" if i else "exited", "Status": "Up 2 hours (healthy)" if i else "Exited (1)", "Labels": "com.docker.compose.project=stream"} for i in range(20)]
+        ps = [{"Names": f"svc{i}-node9", "State": "running" if i else "exited", "Status": "Up 2 hours (healthy)" if i else "Exited (1)", "Labels": "com.docker.compose.project=nodentity"} for i in range(20)]
         c.put("ps", {"rows": ps, "err": None})
         c.put("stats", {"by": {f"svc{i}-node9": {"Name": f"svc{i}-node9", "CPUPerc": f"{i * 1.5:.2f}%", "MemUsage": "120MiB / 1GiB"} for i in range(1, 20)}, "err": None})
         c.put("tunnel", [12])
         c.put("hub", {"ok": True, "ms": 33.0})
         c.put("internet", {"ok": True, "ms": 156.0})
         c.put("local", {"api": {"ok": True, "ms": 4.0}, "api_json": {"build": "d834e95"}, "agent": {"ok": True, "ms": 1.0, "url": "x"}, "agent_json": {"build": "d834e95", "up_secs": 60, "samples": 240},
-                        "metrics": {"ok": True, "json": {"samples": [{"problems": ["svc0-node9 exited"], "site": {"live": 3, "viewers": 115}}]}}})
+                        "metrics": {"ok": True, "json": {"samples": [{"problems": ["svc0-node9 exited"], "site": {"browsers": 115, "calls": 3}}]}}})
         c.put("errors", [(f"svc{i}-node9", f"2026-12-02T21:1{i}:00.000Z ERROR thing {i} failed") for i in range(8)])
         return c
 
@@ -356,7 +357,7 @@ class Screen(unittest.TestCase):
     def test_160x45_has_every_panel(self):
         win, rows, _ = self.render(45, 160)
         text = win.text()
-        for want in ("slop stats", "cpu", "mem · disk", "net eth0", "site", "net checks", "containers 20", "log errors 8", "cpu trend", "mem / limit", "viewers", "j/k pick"):
+        for want in ("slop stats", "cpu", "mem · disk", "net eth0", "site", "net checks", "containers 20", "log errors 8", "cpu trend", "mem / limit", "browsers 115", "j/k pick"):
             self.assertIn(want, text)
         self.assertEqual(win.outside, [])
         self.assertIn("! svc0", text)

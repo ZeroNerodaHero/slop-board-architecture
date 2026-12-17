@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # manage.sh: look inside the running stack's postgres and redis, from a terminal. read-only.
 #
-#   ./scripts/manage.sh --db              the tables of the stream database: pick one, see its rows
+#   ./scripts/manage.sh --db              the tables of the nodentity database: pick one, see its rows
 #                                 (scroll, page, a where clause), its columns and indexes,
 #                                 or type a query. `d` hops to the other database (debug)
 #   ./scripts/manage.sh --db debug        start on the error-report database instead
@@ -26,7 +26,7 @@ cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 die()  { printf '\nERROR: %s\n' "$*" >&2; exit 1; }
 have() { command -v "$1" >/dev/null 2>&1; }
 
-MODE=""; DB=stream; TO=""; DIR=slop-stream-architecture
+MODE=""; DB=nodentity; TO=""; DIR=slop-stream-architecture
 want_to=0; want_dir=0; want_db=0
 for a in "$@"; do
   if [ "$want_to" = 1 ]; then TO="$a"; want_to=0; continue; fi
@@ -50,7 +50,7 @@ done
 [ "$want_to" = 0 ] || die "--to needs a destination: gcloud:<instance>, or user@host"
 [ "$want_dir" = 0 ] || die "--dir needs a path"
 [ -n "$MODE" ] || die "say what to look at: --db [name] or --redis. see ./scripts/manage.sh --help"
-[[ "$DB" =~ ^[a-z0-9_]+$ ]] || die "bad database name '$DB'. the two here are stream and debug"
+[[ "$DB" =~ ^[a-z0-9_]+$ ]] || die "bad database name '$DB'. the two here are nodentity and debug"
 
 [ -t 0 ] && [ -t 1 ] || die "manage.sh draws a screen: run it in a terminal, not through a pipe"
 have python3 || die "python3 is needed here: it draws the screen. brew install python, or apt install python3"

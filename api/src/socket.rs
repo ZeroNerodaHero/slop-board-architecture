@@ -19,12 +19,11 @@ pub(crate) const DRAIN_GRACE: Duration = Duration::from_secs(5);
 
 pub(crate) struct Drain {
     on: AtomicBool,
-    tx: tokio::sync::watch::Sender<bool>,
 }
 
 impl Drain {
     pub(crate) fn new() -> Self {
-        Drain { on: AtomicBool::new(false), tx: tokio::sync::watch::channel(false).0 }
+        Drain { on: AtomicBool::new(false) }
     }
 
     pub(crate) fn on(&self) -> bool {
@@ -32,13 +31,7 @@ impl Drain {
     }
 
     pub(crate) fn start(&self) -> bool {
-        let first = !self.on.swap(true, Ordering::Relaxed);
-        self.tx.send_replace(true);
-        first
-    }
-
-    pub(crate) fn watch(&self) -> tokio::sync::watch::Receiver<bool> {
-        self.tx.subscribe()
+        !self.on.swap(true, Ordering::Relaxed)
     }
 }
 
@@ -53,10 +46,6 @@ pub(crate) fn draining() -> bool {
 
 pub(crate) fn start_drain() -> bool {
     drain().start()
-}
-
-pub(crate) fn drain_watch() -> tokio::sync::watch::Receiver<bool> {
-    drain().watch()
 }
 
 pub(crate) fn drain_grace(raw: Option<&str>) -> Duration {
@@ -256,16 +245,13 @@ mod tests {
         assert_eq!(drain_grace(Some("9999")), DRAIN_GRACE);
     }
 
-    #[tokio::test]
-    async fn a_drain_starts_once_and_everyone_watching_hears_it() {
+    #[test]
+    fn a_drain_starts_once_and_stays_on() {
         let d = Drain::new();
-        let mut w = d.watch();
         assert!(!d.on());
         assert!(d.start());
         assert!(!d.start(), "a second signal is the same drain");
         assert!(d.on());
-        assert!(*w.wait_for(|on| *on).await.unwrap());
-        assert!(*d.watch().borrow(), "a watcher that comes late sees it too");
     }
 
     #[test]

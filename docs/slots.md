@@ -18,7 +18,7 @@ Main's login cookie is already host-only. A page on a slot is still same-site wi
 On the data node, one compose project per slot (`fleet/slots.yml`, project `slot-alpha` and the same for beta and charlie):
 
 - `slot-<slot>-frontend` is caddy, publishing the pages image at that tag. It listens on `10.66.7.2` only: alpha `14011`, beta `14012`, charlie `14013`.
-- `slot-<slot>-backend` is one `stream-api` process with the argument `slot`. It serves the api on 4000, chat on 4101, events on 4102 and home on 4103. It is not published on the host.
+- `slot-<slot>-backend` is one `nodentity-api` process with the argument `slot`. It serves the api on 4000, chat on 4101, events on 4102 and home on 4103. It is not published on the host.
 
 They join the node's docker network so `database`, `redis` and `s3` resolve. Redis uses a different db index (alpha 1, beta 2, charlie 3) and the key prefix `slot:<slot>:`. Beta's `DATABASE_URL` points at `stream_beta`, which the slot creates if it is missing, and only beta runs migrations. Alpha and charlie wait for main's schema and do not migrate.
 
@@ -48,7 +48,7 @@ SLOTS_RUNNER_TOKEN=… SLOTS_RUNNER_BIND=10.66.7.1:3099 SLOTS_ROOT=$PWD \
   -v /var/run/docker.sock:/var/run/docker.sock \
   -v "$PWD:$PWD" -w "$PWD" \
   -e SLOTS_RUNNER_TOKEN -e SLOTS_RUNNER_BIND -e SLOTS_ROOT \
-  --user root "$IMAGES"stream-api:"$TAG" slots-runner
+  --user root "$IMAGES"nodentity-api:"$TAG" slots-runner
 ```
 
 `127.0.0.1` inside the monitor container is not the host. Point `SLOTS_RUNNER_URL` at `http://10.66.7.1:3099`. The runner checks the plan again and runs `scripts/slot-apply.sh` with the words as arguments, not a shell string. One plan at a time.

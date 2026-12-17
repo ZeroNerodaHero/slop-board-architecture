@@ -6,7 +6,10 @@ export type Route =
   | { kind: 'blog' }
   | { kind: 'search'; list: 'users' | 'groups' }
   | { kind: 'user'; id: string }
-  | { kind: 'group'; name: string };
+  | { kind: 'group'; name: string }
+  | { kind: 'boards' }
+  | { kind: 'board'; slug: string }
+  | { kind: 'thread'; slug: string; thread: string };
 
 export function isAuditPath(path: string): boolean {
   return /^\/audit\/?$/.test(path);
@@ -17,6 +20,16 @@ export function routeOf(path: string): Route {
   if (/^\/groups\/?$/.test(path)) return { kind: 'search', list: 'groups' };
   if (/^\/accounts\/?$/.test(path)) return { kind: 'accounts' };
   if (/^\/blog\/?$/.test(path)) return { kind: 'blog' };
+  if (/^\/boards\/?$/.test(path)) return { kind: 'boards' };
+  const b = /^\/boards\/([^/]+)(?:\/([^/]+))?\/?$/.exec(path);
+  if (b) {
+    try {
+      const slug = decodeURIComponent(b[1]);
+      return b[2] ? { kind: 'thread', slug, thread: decodeURIComponent(b[2]) } : { kind: 'board', slug };
+    } catch {
+      return { kind: 'boards' };
+    }
+  }
   const m = /^\/users\/([0-9a-f-]{36})\/?$/i.exec(path);
   if (m) return { kind: 'user', id: m[1].toLowerCase() };
   const g = /^\/groups\/([^/]+)\/?$/.exec(path);
@@ -45,6 +58,10 @@ export function userPath(id: string): string {
 
 export function groupPath(name: string): string {
   return `/groups/${encodeURIComponent(name)}`;
+}
+
+export function boardPath(slug: string, thread?: string): string {
+  return `/boards/${encodeURIComponent(slug)}${thread ? `/${encodeURIComponent(thread)}` : ''}`;
 }
 
 export function useRoute(): Route {
