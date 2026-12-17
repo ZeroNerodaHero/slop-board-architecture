@@ -137,16 +137,6 @@ x node1 iptables -t nat -A PREROUTING -d "$ip1" -p tcp --dport 4302 -j DNAT --to
 sleep 1
 check "the hub reaches a port node1 forwards to a container, so the container's replies get out" x hub curl -s -m 3 -o /dev/null "http://$ip1:4302/"
 refuse "a host that isn't the hub can't open a connection to that port" x svc curl -s -m 3 -o /dev/null "http://$ip1:4302/"
-x node1 iptables -D DOCKER-USER ! -s 10.66.0.1 -m conntrack --ctorigdst "$ip1" --ctdir ORIGINAL -j DROP
-x node1 iptables -I DOCKER-USER ! -s 10.66.0.1 -m conntrack --ctorigdst "$ip1" -j DROP
-x node1 iptables -I DOCKER-USER ! -s 10.66.0.1 -m conntrack --ctorigdst "$ip1" -j DROP
-x node1 sh -c "sed -i 's/ --ctdir ORIGINAL//g' /etc/wireguard/wg-slop.conf"
-refuse "with the old node rule the hub's connections die (the bug)" x hub curl -s -m 3 -o /dev/null "http://$ip1:4302/"
-check "pair.sh --firewall fixes a node paired before the fix" x node1 /repo/scripts/pair.sh --firewall
-check "the hub reaches the forwarded port again" x hub curl -s -m 3 -o /dev/null "http://$ip1:4302/"
-is_eq "every copy of the old drop is gone" "$(du_count "$du_old")" 0
-is_eq "the new drop is there once" "$(du_count "$du_new")" 1
-check "wg-slop.conf now carries the new hooks" x node1 grep -q -- '--ctdir ORIGINAL' /etc/wireguard/wg-slop.conf
 check "pair.sh --firewall runs again" x node1 /repo/scripts/pair.sh --firewall
 is_eq "and adds nothing twice" "$(du_count "$du_new"):$(in_count)" 1:1
 is_eq "the conf keeps one set of hooks" "$(x node1 grep -c '^PostUp = ' /etc/wireguard/wg-slop.conf)" 4

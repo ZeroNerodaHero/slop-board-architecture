@@ -1,4 +1,4 @@
-CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA public;
+CREATE EXTENSION pg_trgm WITH SCHEMA public;
 
 CREATE FUNCTION public.board_thread_count() RETURNS trigger
     LANGUAGE plpgsql
@@ -870,24 +870,6 @@ CREATE TABLE public.oauth_identities (
     CONSTRAINT oauth_identities_provider_check CHECK ((provider ~ '^[a-z0-9_]{1,32}$'::text))
 );
 
-CREATE TABLE public.passkey_logins (
-    cred_hash bytea NOT NULL,
-    user_id uuid NOT NULL,
-    cred_id bytea NOT NULL,
-    public_key bytea NOT NULL,
-    alg integer NOT NULL,
-    sign_count bigint DEFAULT 0 NOT NULL,
-    label text NOT NULL,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    last_used_at timestamp with time zone,
-    CONSTRAINT passkey_logins_alg_check CHECK ((alg = ANY (ARRAY['-7'::integer, '-8'::integer, '-257'::integer]))),
-    CONSTRAINT passkey_logins_cred_hash_check CHECK ((length(cred_hash) = 32)),
-    CONSTRAINT passkey_logins_cred_id_check CHECK (((length(cred_id) >= 16) AND (length(cred_id) <= 1023))),
-    CONSTRAINT passkey_logins_label_check CHECK (((char_length(label) >= 1) AND (char_length(label) <= 40))),
-    CONSTRAINT passkey_logins_public_key_check CHECK (((length(public_key) >= 32) AND (length(public_key) <= 1024))),
-    CONSTRAINT passkey_logins_sign_count_check CHECK (((sign_count >= 0) AND (sign_count <= '4294967295'::bigint)))
-);
-
 CREATE TABLE public.role_members (
     user_id uuid NOT NULL,
     role_id uuid NOT NULL
@@ -1060,7 +1042,6 @@ CREATE TABLE public.users (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     password_hash text,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    avatar bytea,
     avatar_at timestamp with time zone,
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     renamed_at timestamp with time zone,
@@ -1334,9 +1315,6 @@ ALTER TABLE ONLY public.oauth_identities
 ALTER TABLE ONLY public.oauth_identities
     ADD CONSTRAINT oauth_identities_user_id_provider_key UNIQUE (user_id, provider);
 
-ALTER TABLE ONLY public.passkey_logins
-    ADD CONSTRAINT passkey_logins_pkey PRIMARY KEY (cred_hash);
-
 ALTER TABLE ONLY public.role_members
     ADD CONSTRAINT role_members_pkey PRIMARY KEY (role_id, user_id);
 
@@ -1531,8 +1509,6 @@ CREATE UNIQUE INDEX memberships_one_primary_idx ON public.memberships USING btre
 CREATE UNIQUE INDEX memberships_user_group_idx ON public.memberships USING btree (user_id, group_name);
 
 CREATE INDEX notifications_user_idx ON public.notifications USING btree (user_id, id DESC);
-
-CREATE INDEX passkey_logins_user_idx ON public.passkey_logins USING btree (user_id, created_at);
 
 CREATE INDEX role_members_user_idx ON public.role_members USING btree (user_id);
 
@@ -1907,9 +1883,6 @@ ALTER TABLE ONLY public.notifications
 
 ALTER TABLE ONLY public.oauth_identities
     ADD CONSTRAINT oauth_identities_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
-
-ALTER TABLE ONLY public.passkey_logins
-    ADD CONSTRAINT passkey_logins_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY public.role_members
     ADD CONSTRAINT role_members_role_id_fkey FOREIGN KEY (role_id) REFERENCES public.roles(id) ON DELETE CASCADE;

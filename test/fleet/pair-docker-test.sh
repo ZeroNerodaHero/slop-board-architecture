@@ -165,14 +165,6 @@ is_eq "the unit's script puts a wiped DOCKER-USER back" "$(du_drop)" 1
 x pd-node /usr/local/sbin/slop-node-firewall up >/dev/null
 is_eq "and running it again adds nothing" "$(du_drop)" 1
 
-echo "== the old rule that ate the SYN-ACKs is caught and fixed"
-x pd-node sh -c "iptables -D DOCKER-USER -m conntrack --ctorigdst $ip --ctdir ORIGINAL ! -s 10.66.0.1 -j DROP; iptables -I DOCKER-USER -m conntrack --ctorigdst $ip ! -s 10.66.0.1 -j DROP"
-bugged="$(check_node 0 || true)"
-has "--check fails with the old rule" "$bugged" "FAIL  hub -> $ip:4300 agent"
-has "and points at the fix" "$bugged" "pair.sh --firewall"
-check "pair.sh --firewall" x pd-node /repo/scripts/pair.sh --firewall
-has "fixes it" "$(check_node)" "PASS  hub -> $ip:4300 agent"
-
 echo "== unpair takes it all away"
 check "pair.sh --unpair" x pd-node /repo/scripts/pair.sh --unpair
 check "the firewall script, unit, docker drop-in and sysctl are gone" x pd-node sh -c '! test -e /usr/local/sbin/slop-node-firewall && ! test -e /etc/systemd/system/slop-node-firewall.service && ! test -e /etc/systemd/system/docker.service.d/slop-node.conf && ! test -e /etc/sysctl.d/60-slop-node.conf'

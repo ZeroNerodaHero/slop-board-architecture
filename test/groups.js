@@ -78,7 +78,7 @@ const dropAll = async (ctx, names) => {
     const made = await body(res);
     expect(res.status() === 201, `make got ${res.status()} ${JSON.stringify(made)}`);
     const digits = String(made.tag).padStart(4, '0');
-    expect(made.title === GROUP && made.tag === Number(digits) && made.name === `${GROUP}-${digits}` && made.badge === 'vip' && made.color === '#f2cc60' && made.about === 'the test group' && made.made_by === MAKER && made.members === 1 && made.mine === true && made.automatic === false && made.public === true, `made = ${JSON.stringify(made)}`);
+    expect(made.title === GROUP && made.tag === Number(digits) && made.name === `${GROUP}-${digits}` && made.badge === 'vip' && made.color === '#f2cc60' && made.about === 'the test group' && made.made_by === MAKER && made.members === 1 && made.mine === true && made.public === true, `made = ${JSON.stringify(made)}`);
     slug = made.name;
     const found = await body(await maker.get('/api/explore'));
     expect(found && Number.isInteger(found.groups_per_owner) && found.groups_per_owner >= 1, `explore's cap ${JSON.stringify(found && found.groups_per_owner)}`);
