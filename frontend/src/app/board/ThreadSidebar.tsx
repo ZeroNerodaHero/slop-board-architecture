@@ -4,8 +4,9 @@ import { flushSync } from 'react-dom'
 import { Link, useSearchParams } from 'react-router-dom'
 
 import { BoardHead, BoardSearch, CatalogGrid, OpText, opLines } from '@/app/board/catalog'
+import { boardColor } from '@/app/board/data'
 import { HideWordsButton } from '@/app/board/prefs'
-import { BOARDS, type ThreadCard } from '@/contracts/model'
+import type { Board, ThreadCard } from '@/contracts/model'
 import { ICON_BUTTON } from '@/shared-components/Collapsible'
 import { focusOnOpen, SHEET_CLOSE, SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet'
 import { Tooltip } from '@/shared-components/Tooltip'
@@ -178,15 +179,7 @@ function ThreadRow({
           <>
             {card.thumb && (
               <span className="relative block aspect-[8/5] w-full overflow-hidden bg-background">
-                <img
-                  src={card.thumb}
-                  alt=""
-                  width={card.thumbW || 160}
-                  height={card.thumbH || 100}
-                  loading="lazy"
-                  decoding="async"
-                  className="h-full w-full object-cover"
-                />
+                <img src={card.thumb} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover" />
                 <CardStats card={card} now={now} />
               </span>
             )}
@@ -209,15 +202,7 @@ function ThreadRow({
           <>
             {card.thumb ? (
               <span className="relative block aspect-square w-full overflow-hidden rounded-card bg-background">
-                <img
-                  src={card.thumb}
-                  alt=""
-                  width={card.thumbW || 80}
-                  height={card.thumbH || 80}
-                  loading="lazy"
-                  decoding="async"
-                  className="h-full w-full object-cover"
-                />
+                <img src={card.thumb} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover" />
                 <CardStats card={card} now={now} />
               </span>
             ) : (
@@ -244,7 +229,7 @@ function ThreadRow({
           ),
           <>
             <span className="h-5 w-5 shrink-0 overflow-hidden rounded-control border border-primaryStroke bg-background">
-              {card.thumb && <img src={card.thumb} alt="" width={card.thumbW} height={card.thumbH} className="h-full w-full object-cover" />}
+              {card.thumb && <img src={card.thumb} alt="" className="h-full w-full object-cover" />}
             </span>
             {title('min-w-0 flex-1 truncate text-xs font-normal text-textPrimary')}
             {card.replies > 0 && count}
@@ -278,7 +263,6 @@ function ThreadRow({
             active ? 'text-primaryBlue' : 'text-textPrimary'
           ),
           <>
-            <span className="shrink-0 font-code text-xs text-textTertiary">{`No.${card.no}`}</span>
             {title('min-w-0 flex-1 truncate text-sm font-normal')}
             <span className="shrink-0 text-xs tabular-nums text-textTertiary">{`(${card.replies})`}</span>
           </>
@@ -424,13 +408,11 @@ export function ThreadSidebar({
   board,
   active,
   currentSlug,
-  accent,
   catalog = false
 }: {
-  board: string
+  board: Board
   active: ThreadCard[]
   currentSlug: string
-  accent?: [number, number, number]
   catalog?: boolean
 }) {
   const [width, setWidth] = useState(storedListWidth)
@@ -448,8 +430,7 @@ export function ThreadSidebar({
   const manual = useManualVariant()
   const [band] = useMeasuredBand(asideRef, width)
   const laid = layoutOf(manual, band)
-  const spec = BOARDS.find((item) => item.slug === board) ?? null
-  const posts = active.reduce((sum, card) => sum + card.replies + 1, 0)
+  const color = boardColor(board.hue)
   const holdKey = `${laid.variant}-${laid.cols}-${width}`
   const held = useRef(holdKey)
   const threadHeld = useRef(currentSlug)
@@ -575,15 +556,15 @@ export function ThreadSidebar({
       )}
     >
     <aside
-      aria-label={`/${board}/ threads`}
+      aria-label={`/${board.slug}/ threads`}
       className={cn(
         'flex min-h-0 w-full min-w-0 flex-col',
         !catalog && 'h-full overflow-hidden rounded-panel border border-primaryStroke bg-backgroundSecondary'
       )}
     >
-      {catalog && accent ? (
+      {catalog ? (
         <div className="p-1">
-          <CatalogGrid id="board-catalog" cards={active} accent={accent} />
+          <CatalogGrid id="board-catalog" cards={active} color={color} />
         </div>
       ) : (
       <nav
@@ -596,24 +577,19 @@ export function ThreadSidebar({
         className="min-h-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
           <div data-side-body>
-            {spec && (
-              <div className="px-2 pt-2">
-                <BoardHead board={spec} threads={active.length} posts={posts} spin={false} searchId="side" />
-              </div>
-            )}
+            <div className="px-2 pt-2">
+              <BoardHead board={board} cards={active} spin={false} searchId="side" />
+            </div>
             <div data-list-start>
               <div className="sticky top-0 z-30 flex items-center gap-1 bg-backgroundSecondary px-2 pb-3 pt-1">
-                <span
-                  className="min-w-0 flex-1 truncate text-xs font-semibold uppercase tracking-wider text-textTertiary"
-                  style={spec ? { color: `rgb(${spec.accent.join(' ')})` } : undefined}
-                >
-                  /{board}/ {active.length}
+                <span className="min-w-0 flex-1 truncate text-xs font-semibold uppercase tracking-wider text-textTertiary" style={{ color }}>
+                  /{board.slug}/ {active.length}
                 </span>
                 <HideWordsButton id="board-side-filter" />
-                <BoardSearch board={board} id="side-bar" />
+                <BoardSearch board={board.slug} id="side-bar" />
               </div>
               <div className="px-1 pb-1">
-                <ThreadSidebarList board={board} active={active} currentSlug={currentSlug} variant={laid.variant} cols={laid.cols} />
+                <ThreadSidebarList board={board.slug} active={active} currentSlug={currentSlug} variant={laid.variant} cols={laid.cols} />
               </div>
             </div>
           </div>
@@ -698,7 +674,7 @@ export function ThreadListSheet({
   currentSlug,
   onClose
 }: {
-  board: string
+  board: Board
   active: ThreadCard[]
   currentSlug: string
   onClose: () => void
@@ -706,8 +682,6 @@ export function ThreadListSheet({
   const dialogRef = useRef<HTMLDialogElement | null>(null)
   const navRef = useRef<HTMLElement | null>(null)
   const pressedBackdrop = useRef(false)
-  const spec = BOARDS.find((item) => item.slug === board) ?? null
-  const posts = active.reduce((sum, card) => sum + card.replies + 1, 0)
   const manual = useManualVariant()
   const [band, measureBand] = useMeasuredBand(dialogRef, storedListWidth())
   const laid = layoutOf(manual, band)
@@ -766,18 +740,18 @@ export function ThreadListSheet({
       <SheetGrab onDismiss={close} />
       <div className="relative flex shrink-0 items-center justify-between gap-3">
         <h2 id="thread-list-sheet-title" className="sr-only">
-          /{board}/
+          /{board.slug}/
         </h2>
-        <Head board={board} count={active.length} />
+        <Head board={board.slug} count={active.length} />
         <button id="thread-list-sheet-close" type="button" aria-label="close" onClick={close} className={cn(ICON_BUTTON, SHEET_CLOSE, 'shrink-0')}>
           <RiCloseLine size={14} aria-hidden />
         </button>
       </div>
       <nav ref={navRef} aria-label="threads" className="mt-3 min-h-0 flex-1 overflow-y-auto overscroll-contain">
         <div data-side-body>
-          {spec && <BoardHead board={spec} threads={active.length} posts={posts} spin={false} searchId="sheet" />}
+          <BoardHead board={board} cards={active} spin={false} searchId="sheet" />
           <div data-list-start>
-            <ThreadSidebarList board={board} active={active} currentSlug={currentSlug} variant={laid.variant} cols={laid.cols} onPick={close} />
+            <ThreadSidebarList board={board.slug} active={active} currentSlug={currentSlug} variant={laid.variant} cols={laid.cols} onPick={close} />
           </div>
         </div>
       </nav>

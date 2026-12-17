@@ -1,9 +1,8 @@
 import { useRef, type CSSProperties } from 'react'
 import { Link } from 'react-router-dom'
 
-import type { BulletinItem, Placement } from '@/app/home/bulletin-client'
+import type { BulletinItem, BulletinPic, Placement } from '@/app/home/bulletin-service'
 import { useBulletinLayout } from '@/app/home/bulletin-window'
-import { BOARDS } from '@/contracts/model'
 import { useIsMobile } from '@/infra/mobile'
 import { OFFLINE_LINE, SECTION_TITLE } from '@/shared-components/section'
 import { Tooltip } from '@/shared-components/Tooltip'
@@ -15,11 +14,6 @@ const LINE = 17
 
 const TILE =
   'flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-card border border-primaryStroke bg-backgroundSecondary font-code outline-none hover:border-secondaryStroke focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue'
-
-function tone(board: string): string | undefined {
-  const found = BOARDS.find((item) => item.slug === board)
-  return found ? 'rgb(' + found.accent.join(' ') + ')' : undefined
-}
 
 function greenLine(line: string): boolean {
   return line.startsWith('>') && !/^>>\d/.test(line)
@@ -46,27 +40,24 @@ function Lines({ lines, clamp, className }: { lines: string[]; clamp: number; cl
   )
 }
 
-function Head({ item, compact }: { item: BulletinItem; compact: boolean }) {
+function Head({ item }: { item: BulletinItem }) {
   return (
     <span className="flex min-w-0 shrink-0 items-baseline gap-x-2 overflow-hidden whitespace-nowrap text-[11px] leading-4 text-textTertiary">
-      {!compact && <span className="text-textSecondary">{'0x' + item.no.toString(16).padStart(8, '0')}</span>}
-      <span style={{ color: tone(item.board) }}>/{item.board}/</span>
+      <span style={{ color: item.color }}>/{item.board}/</span>
       <Tooltip content={item.replies + ' replies'}>
         <span className="ml-auto tabular-nums">{compactCount(item.replies)} r</span>
       </Tooltip>
-      <Tooltip content={item.views + ' views'}>
-        <span className="tabular-nums">{compactCount(item.views)} v</span>
+      <Tooltip content={item.images + ' images'}>
+        <span className="tabular-nums">{compactCount(item.images)} i</span>
       </Tooltip>
     </span>
   )
 }
 
-type Pic = { src: string; w: number; h: number }
-
-function gallery(item: BulletinItem): Pic[] {
-  const out: Pic[] = []
+function gallery(item: BulletinItem): BulletinPic[] {
+  const out: BulletinPic[] = []
   const seen = new Set<string>()
-  for (const pic of [item.image ?? item.thumb, ...item.tail.map((reply) => reply.image)]) {
+  for (const pic of [item.image, ...item.tail.map((reply) => reply.image)]) {
     if (!pic || seen.has(pic.src)) continue
     seen.add(pic.src)
     out.push(pic)
@@ -78,26 +69,24 @@ function clean(line: string): string {
   return line.replace(/https?:\/\/\S+/g, '').replace(/[ \t]+/g, ' ').trim()
 }
 
-const FILLER_TEXT = new Set(['same here', 'same read', 'worth a look', 'still here', 'clip'])
-
 function bodyOf(item: BulletinItem): string[] {
   const own = item.lines.map(clean).filter(Boolean)
   const replies = item.tail
     .map((reply) => clean(reply.text.replace(/^(>>\d+\s*)+/, '')))
-    .filter((text) => text && !FILLER_TEXT.has(text.toLowerCase()))
+    .filter(Boolean)
     .map((text) => '>> ' + text)
   return own.length >= 3 ? own : [...own, ...replies]
 }
 
-function Frame({ pic }: { pic: Pic }) {
+function Frame({ pic }: { pic: BulletinPic }) {
   return (
     <span className="block h-full w-full overflow-hidden rounded-card border border-primaryStroke">
-      <img src={pic.src} alt="" width={pic.w} height={pic.h} className="h-full w-full object-cover" />
+      <img src={pic.src} alt="" className="h-full w-full object-cover" />
     </span>
   )
 }
 
-function Tile({ item, place, cellW, cellH, phone }: { item: BulletinItem; place: Placement; cellW: number; cellH: number; phone: boolean }) {
+function Tile({ item, place, cellW, cellH }: { item: BulletinItem; place: Placement; cellW: number; cellH: number }) {
   const w = place.colSpan * cellW + (place.colSpan - 1) * GAP
   const h = place.rowSpan * cellH + (place.rowSpan - 1) * GAP
   const big = place.colSpan * place.rowSpan >= 4
@@ -138,7 +127,7 @@ function Tile({ item, place, cellW, cellH, phone }: { item: BulletinItem; place:
   const lead = pics[0]
   return (
     <Link to={'/board/' + item.board + '/' + item.slug} className={cn(TILE, 'gap-1 px-2 py-2')} data-size={place.size}>
-      <Head item={item} compact={!wide || phone} />
+      <Head item={item} />
       {item.subject ? (
         <span className={cn('min-w-0 shrink-0 break-words font-semibold text-textPrimary', big ? 'line-clamp-2 text-[15px] leading-[22px]' : 'line-clamp-2 text-[13px] leading-[18px]')}>
           {item.subject}
@@ -220,7 +209,7 @@ export function TerminalBulletin() {
               if (!item) return null
               return (
                 <div key={place.id} className="min-h-0 min-w-0" style={{ gridColumn: place.col + ' / span ' + place.colSpan, gridRow: place.row + ' / span ' + place.rowSpan }}>
-                  <Tile item={item} place={place} cellW={layout.cellW - 3} cellH={layout.cellH} phone={phone} />
+                  <Tile item={item} place={place} cellW={layout.cellW - 3} cellH={layout.cellH} />
                 </div>
               )
             })}

@@ -3,6 +3,8 @@ import { type ReactNode, useEffect, useRef, useState } from 'react'
 
 import { BOARD_FILE_LIMITS, fileSize, paintPdf, paintPdfDoc, readText } from '@/app/board/files'
 import type { PostFile } from '@/contracts/model'
+import type { ChatVideo } from '@/infra/chat-video'
+import { ChatVideoPlayer } from '@/shared-components/ChatVideoPlayer'
 import { SHEET_DIALOG } from '@/shared-components/MobileSheet'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { cn } from '@/utils/cn'
@@ -27,7 +29,7 @@ function useText(src: string): string {
 function Download({ src, name }: { src: string; name: string }) {
   return (
     <Tooltip content="download">
-      <a href={src} download={name} aria-label="download" className={ICON}>
+      <a href={`${src}?download=1`} download={name} aria-label="download" className={ICON}>
         <RiDownloadLine aria-hidden size={14} />
       </a>
     </Tooltip>
@@ -215,27 +217,18 @@ function PdfCard({ file }: { file: PostFile }) {
   )
 }
 
-function VideoCard({ file }: { file: PostFile }) {
-  return (
-    <div className="mb-2 aspect-video w-full max-w-sm overflow-hidden rounded-card border border-primaryStroke bg-background">
-      <video src={file.src} poster={file.poster} controls playsInline preload="metadata" className="h-full w-full" />
-    </div>
-  )
+function lastPart(path: string | undefined): string {
+  return path?.split('/').pop() ?? ''
 }
 
-export function BoardFiles({ files }: { files: PostFile[] }) {
-  if (files.length === 0) return null
+export function videoOf(file: PostFile): ChatVideo {
+  return { id: lastPart(file.src), poster: lastPart(file.poster), duration_ms: file.durationMs, width: file.w, height: file.h, bytes: file.size }
+}
+
+export function BoardFile({ file }: { file: PostFile }) {
   return (
     <div className="mt-2">
-      {files.map((file) =>
-        file.kind === 'video' ? (
-          <VideoCard key={file.src} file={file} />
-        ) : file.kind === 'pdf' ? (
-          <PdfCard key={file.src} file={file} />
-        ) : (
-          <TextCard key={file.src} file={file} />
-        )
-      )}
+      {file.kind === 'video' ? <ChatVideoPlayer video={videoOf(file)} /> : file.kind === 'pdf' ? <PdfCard file={file} /> : <TextCard file={file} />}
     </div>
   )
 }

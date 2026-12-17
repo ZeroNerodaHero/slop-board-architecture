@@ -19,15 +19,18 @@ import {
 } from 'react'
 import { useNavigate } from 'react-router-dom'
 
-import { BOARD_ACCEPT, boardKind, pdfPages, videoFrame, type BoardKind } from '@/app/board/files'
-import type { PostAccount, PostFile, PostImage, PostVoice } from '@/contracts/model'
+import { addPost, boardKeys } from '@/app/board/data'
+import { BOARD_ACCEPT, boardKind, type BoardKind } from '@/app/board/files'
+import { uploadAudio, uploadFile, uploadImage } from '@/contracts/board-uploads'
+import type { WriteBody } from '@/contracts/model'
 import { openThread } from '@/contracts/open-thread'
 import { postReply } from '@/contracts/post-reply'
+import { messageOf } from '@/infra/api'
 import { chars, MAX_CHAT_CHARS } from '@/infra/atoms/chat-atoms'
-import { meAtom, oauthVerifiedAtom } from '@/infra/atoms/auth-atoms'
+import { meAtom } from '@/infra/atoms/auth-atoms'
 import { trimBlankLines } from '@/infra/code-text'
-import { myGroupsAtom } from '@/infra/atoms/groups-atoms'
 import { myAvatarVersionAtom } from '@/infra/atoms/profile-atoms'
+import { queryClient } from '@/infra/query-client'
 import { MAX_CHAT_IMAGES, type PendingPicture } from '@/infra/chat-attach'
 import { AttachMenu } from '@/shared-components/AttachMenu'
 import { AttachTile } from '@/shared-components/AttachViews'
@@ -41,9 +44,10 @@ import { COMPOSER_SLOT, FIELD_BUTTON, FIELD_BUTTON_SQUARE, FIELD_TAP, IN_PILL, I
 import { ICON_BUTTON } from '@/shared-components/Collapsible'
 import { focusOnOpen, SHEET_CLOSE, SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet'
 import { type ComposerFlash, READY } from '@/infra/composer-state'
+import { NoticeDialog } from '@/shared-components/NoticeDialog'
 import { Tooltip } from '@/shared-components/Tooltip'
-import { useTurnstile } from '@/shared-components/Turnstile'
 import { useVoiceRecorder, type RecordedClip } from '@/shared-components/useVoiceRecorder'
+import { useHumanTokens } from '@/app/board/human'
 import { cn } from '@/utils/cn'
 
 const SEND = cn('h-8 w-8 shrink-0 px-0 py-0', FIELD_BUTTON, FIELD_BUTTON_SQUARE)
@@ -147,19 +151,36 @@ export const BoardDropZone = forwardRef(function BoardDropZone(
   )
 })
 
-interface Draft {
-  text: string
-  images: PostImage[]
-  files: PostFile[]
-  voice: PostVoice | null
-  account: PostAccount | null
-}
-
 interface Held {
   key: string
   file: File
   kind: BoardKind
   url: string
+}
+
+interface Draft {
+  text: string
+  files: Held[]
+  clip: RecordedClip | null
+  asAccount: boolean
+}
+
+type TakeToken = () => Promise<string | undefined>
+
+async function attachments(draft: Draft, take: TakeToken): Promise<Pick<WriteBody, 'imageIds' | 'fileId' | 'audioId'>> {
+  const imageIds: string[] = []
+  let fileId: string | undefined
+  for (const item of draft.files) {
+    if (item.kind === 'image') imageIds.push((await uploadImage(item.file, await take())).id)
+    else fileId = (await uploadFile(item.file, await take())).id
+  }
+  const audioId = draft.clip ? (await uploadAudio(draft.clip.blob, draft.clip.peaks, await take())).id : undefined
+  return { imageIds, fileId, audioId }
+}
+
+interface Account {
+  name: string
+  avatar: number | null
 }
 
 export interface ReplyTarget {
@@ -171,28 +192,11 @@ export interface ReplyTarget {
   audio: boolean
 }
 
-function useAccount(): PostAccount | null {
+function useAccount(): Account | null {
   const me = useAtomValue(meAtom)
   const avatar = useAtomValue(myAvatarVersionAtom)
-  const oauth = useAtomValue(oauthVerifiedAtom)
-  const groups = useAtomValue(myGroupsAtom)
   if (typeof me !== 'string') return null
-  return {
-    name: me,
-    avatar,
-    oauth,
-    groups: groups.map((group) => ({
-      name: group.name,
-      badge: group.badge,
-      color: group.color,
-      icon: group.icon,
-      text_color: group.text_color,
-      title: group.title,
-      about: group.about,
-      members: group.members,
-      banner: group.banner
-    }))
-  }
+  return { name: me, avatar }
 }
 
 const POST_AS = 'board.postAs.'
@@ -222,7 +226,7 @@ function PostAs({
 }: {
   id: string
   board: string
-  account: PostAccount | null
+  account: Account | null
   on: boolean
   setOn: (next: boolean) => void
 }) {
@@ -252,19 +256,6 @@ function PostAs({
   )
 }
 
-function sized(src: string): Promise<{ w: number; h: number }> {
-  return new Promise((resolve, reject) => {
-    const img = new Image()
-    img.onload = () => resolve({ w: img.naturalWidth || 1, h: img.naturalHeight || 1 })
-    img.onerror = () => reject(new Error('image'))
-    img.src = src
-  })
-}
-
-function voiceOf(clip: RecordedClip): PostVoice {
-  return { src: URL.createObjectURL(clip.blob), durationMs: clip.durationMs, peaks: clip.peaks }
-}
-
 function BoardComposer({
   id,
   mode,
@@ -282,7 +273,7 @@ function BoardComposer({
   reply?: ReplyTarget | null
   quoteAt?: { id: number; n: number } | null
   onClearReply?: () => void
-  onSend: (draft: Draft) => void
+  onSend: (draft: Draft) => Promise<void>
 }) {
   const account = useAccount()
   const boardDrop = useContext(BoardAttachContext)
@@ -290,9 +281,10 @@ function BoardComposer({
   const [text, setText] = useState('')
   const [files, setFiles] = useState<Held[]>([])
   const [flash, setFlash] = useState<ComposerFlash | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [failed, setFailed] = useState<string | null>(null)
   const fileRef = useRef<HTMLInputElement | null>(null)
   const textRef = useRef<ComposerElement | null>(null)
-  const kept = useRef(new Set<string>())
   const filesRef = useRef(files)
   const fail = (words: string | null) => setFlash(words ? { kind: 'error', words, at: Date.now() } : null)
   const recorder = useVoiceRecorder((words) => fail(words))
@@ -311,9 +303,17 @@ function BoardComposer({
     })
     if (held.length === 0) return
     setFiles((prev) => {
+      let doc = prev.some((item) => item.kind !== 'image')
+      const fits = held.filter((item) => {
+        if (item.kind === 'image') return true
+        if (doc) return false
+        doc = true
+        return true
+      })
       const room = MAX_CHAT_IMAGES - prev.length
-      if (held.length > room) setFlash({ kind: 'error', words: `${MAX_CHAT_IMAGES} pictures at most`, at: Date.now() })
-      return room > 0 ? [...prev, ...held.slice(0, room)] : prev
+      if (fits.length < held.length) setFlash({ kind: 'error', words: 'one file per post', at: Date.now() })
+      else if (fits.length > room) setFlash({ kind: 'error', words: `${MAX_CHAT_IMAGES} pictures at most`, at: Date.now() })
+      return room > 0 ? [...prev, ...fits.slice(0, room)] : prev
     })
   }, [])
 
@@ -331,9 +331,7 @@ function BoardComposer({
 
   useEffect(
     () => () => {
-      for (const item of filesRef.current) {
-        if (!kept.current.has(item.url)) URL.revokeObjectURL(item.url)
-      }
+      for (const item of filesRef.current) URL.revokeObjectURL(item.url)
     },
     []
   )
@@ -358,69 +356,27 @@ function BoardComposer({
     if (quoteAt) textRef.current?.focus()
   }, [quoteAt])
 
-  const ready = mode === 'thread' ? files.length > 0 : text.trim().length > 0 || files.length > 0 || !!recorder.clip
+  const ready = !busy && (mode === 'thread' ? files.length > 0 : text.trim().length > 0 || files.length > 0 || !!recorder.clip)
 
   const publish = async (clip: RecordedClip | null) => {
+    if (busy) return
     if (mode === 'thread' && files.length === 0) {
       fail('add image')
       return
     }
     if (mode === 'reply' && text.trim().length === 0 && files.length === 0 && !clip) return
-    const voice = clip ? voiceOf(clip) : null
-    if (clip) recorder.discard()
+    setBusy(true)
     try {
-      const images: PostImage[] = []
-      const attached: PostFile[] = []
-      for (const item of files) {
-        if (item.kind === 'image') {
-          const box = await sized(item.url)
-          kept.current.add(item.url)
-          images.push({ src: item.url, alt: '', w: box.w, h: box.h })
-          continue
-        }
-        if (item.kind === 'video') {
-          const frame = await videoFrame(item.url).catch(() => ({ poster: '', w: 16, h: 9 }))
-          kept.current.add(item.url)
-          attached.push({
-            kind: 'video',
-            name: item.file.name || 'video',
-            size: item.file.size,
-            src: item.url,
-            mime: item.file.type || 'video/mp4',
-            poster: frame.poster || undefined,
-            w: frame.w,
-            h: frame.h
-          })
-          continue
-        }
-        if (item.kind === 'pdf') {
-          const pages = await pdfPages(item.url).catch(() => 1)
-          kept.current.add(item.url)
-          attached.push({
-            kind: 'pdf',
-            name: item.file.name || 'file.pdf',
-            size: item.file.size,
-            src: item.url,
-            mime: 'application/pdf',
-            pages
-          })
-          continue
-        }
-        kept.current.add(item.url)
-        attached.push({
-          kind: 'text',
-          name: item.file.name || 'notes.txt',
-          size: item.file.size,
-          src: item.url,
-          mime: 'text/plain'
-        })
-      }
-      onSend({ text: text.trim(), images, files: attached, voice, account: asAccount ? account : null })
+      await onSend({ text: text.trim(), files, clip, asAccount: !!account && asAccount })
+      if (clip) recorder.discard()
+      for (const item of files) URL.revokeObjectURL(item.url)
       setFiles([])
       setText('')
       setFlash(null)
-    } catch {
-      fail('bad image')
+    } catch (err) {
+      setFailed(messageOf(err))
+    } finally {
+      setBusy(false)
     }
   }
 
@@ -434,7 +390,7 @@ function BoardComposer({
   const removeFile = (key: string) => {
     setFiles((prev) => {
       const gone = prev.find((item) => item.key === key)
-      if (gone && !kept.current.has(gone.url)) URL.revokeObjectURL(gone.url)
+      if (gone) URL.revokeObjectURL(gone.url)
       return prev.filter((item) => item.key !== key)
     })
   }
@@ -589,6 +545,7 @@ function BoardComposer({
           </Tooltip>
         }
       />
+      {failed && <NoticeDialog id={`${id}-failed`} title="not sent" message={failed} onClose={() => setFailed(null)} />}
     </div>
   )
 }
@@ -599,7 +556,7 @@ export function NewThreadDialog({ board, initialFile, onClose }: { board: string
   const pressedBackdrop = useRef(false)
   const [subject, setSubject] = useState('')
   const [shown, setShown] = useState(false)
-  const human = useTurnstile('thread-turnstile')
+  const human = useHumanTokens('thread-turnstile')
 
   useLayoutEffect(() => {
     const dialog = dialogRef.current
@@ -675,20 +632,18 @@ export function NewThreadDialog({ board, initialFile, onClose }: { board: string
           mode="thread"
           board={board}
           seed={initialFile}
-          onSend={(draft) => {
-            const slug = openThread({
-              board,
+          onSend={async (draft) => {
+            const made = await openThread(board, {
               subject: subject.trim() || 'image',
               text: draft.text,
-              images: draft.images,
-              files: draft.files,
-              voice: draft.voice,
-              account: draft.account,
-              ...(human.token ? { turnstileToken: human.token } : {})
-            }).slug
-            human.spent()
+              ...(await attachments(draft, human.take)),
+              asAccount: draft.asAccount,
+              turnstileToken: await human.take()
+            })
+            void queryClient.invalidateQueries({ queryKey: boardKeys.threads(board) })
+            void queryClient.invalidateQueries({ queryKey: boardKeys.boards })
             onClose()
-            navigate(`/board/${board}/${slug}`)
+            navigate(`/board/${board}/${made.thread.slug}`)
           }}
         />
         )}
@@ -703,6 +658,7 @@ export function ReplyComposer({
   slug,
   reply,
   quoteAt,
+  take,
   onClearReply,
   onSent
 }: {
@@ -710,6 +666,7 @@ export function ReplyComposer({
   slug: string
   reply: ReplyTarget | null
   quoteAt?: { id: number; n: number } | null
+  take: TakeToken
   onClearReply: () => void
   onSent: (id: number) => void
 }) {
@@ -721,18 +678,17 @@ export function ReplyComposer({
       reply={reply}
       quoteAt={quoteAt}
       onClearReply={onClearReply}
-      onSend={(draft) => {
-        const id = postReply({
-          board,
-          slug,
+      onSend={async (draft) => {
+        const made = await postReply(board, slug, {
           text: draft.text,
-          images: draft.images,
-          files: draft.files,
-          voice: draft.voice,
-          account: draft.account,
-          replyTo: reply?.id ?? null
-        }).id
-        onSent(id)
+          ...(await attachments(draft, take)),
+          replyTo: reply?.id,
+          asAccount: draft.asAccount,
+          turnstileToken: await take()
+        })
+        addPost(board, slug, made.post)
+        void queryClient.invalidateQueries({ queryKey: boardKeys.mine(board, slug) })
+        onSent(made.post.id)
       }}
     />
   )

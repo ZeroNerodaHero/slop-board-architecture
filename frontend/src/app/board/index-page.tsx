@@ -2,9 +2,8 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 
 import { useNow } from '@/app/board/clock'
-import { postsOf } from '@/app/board/seed-images'
-import { boardStore, useBoardVersion } from '@/app/board/store'
-import { BOARDS, type Board } from '@/contracts/model'
+import { boardColor, useBoards, useEveryBoardThreads, useFeedEvents } from '@/app/board/data'
+import type { ThreadCard } from '@/contracts/model'
 import { PageFrame } from '@/shared-components/PageFrame'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { cn } from '@/utils/cn'
@@ -17,8 +16,7 @@ interface Sample {
 
 interface Channel {
   samples: Sample[]
-  posts: number
-  thumbs: { src: string; w: number; h: number }[]
+  thumbs: string[]
   live: boolean
   start: number
   end: number
@@ -40,34 +38,12 @@ function shortWhen(at: number, now: number): string {
   return `${Math.floor(hours / 24)}d`
 }
 
-function seedNo(board: string, no: number): number {
-  const names = ['tech', 'meta', 'games', 'anime', 'music', 'soc', 'auto', 'random']
-  const bi = names.indexOf(board)
-  return bi < 0 ? no : no - (bi + 1) * 1_000_000_000
-}
-
-function channelOf(board: Board, now: number): Channel {
-  const seed = new Map(postsOf(board.slug).map((item) => [item.no, item.replies]))
-  const { active, archived } = boardStore.threadsFor(board.slug)
-  const cards = active.concat(archived)
-  const samples: Sample[] = []
-  let posts = 0
-  for (const card of cards) {
-    const thread = boardStore.thread(board.slug, card.slug)
-    if (!thread) continue
-    const listed = seed.get(seedNo(board.slug, card.no)) ?? 0
-    const replies = Math.max(card.replies, listed)
-    posts += replies + 1
-    samples.push({ at: thread.createdAt, subject: card.subject, weight: replies + 1 })
-  }
-  samples.sort((a, b) => a.at - b.at)
-  const thumbs = active
-    .filter((card) => card.thumb)
-    .slice(0, 6)
-    .map((card) => ({ src: card.thumb as string, w: card.thumbW || 40, h: card.thumbH || 40 }))
+function channelOf(cards: ThreadCard[], now: number): Channel {
+  const samples: Sample[] = cards.map((card) => ({ at: card.bumpedAt, subject: card.subject, weight: card.replies + 1 })).sort((a, b) => a.at - b.at)
+  const thumbs = cards.flatMap((card) => (card.thumb ? [card.thumb] : [])).slice(0, 6)
   const last = cards.reduce((max, card) => Math.max(max, card.bumpedAt), 0)
   const end = Math.max(now, last)
-  return { samples, posts, thumbs, live: last > 0 && now - last < LIVE, start: end - SPAN, end }
+  return { samples, thumbs, live: last > 0 && now - last < LIVE, start: end - SPAN, end }
 }
 
 function traceOf(channel: Channel) {
@@ -130,7 +106,7 @@ function Thumbs({ thumbs }: { thumbs: Channel['thumbs'] }) {
         const shot = thumbs[i]
         return (
           <span key={i} className="block h-9 w-9 overflow-hidden rounded-control bg-backgroundTertiary md:h-10 md:w-10">
-            {shot && <img src={shot.src} alt="" width={shot.w} height={shot.h} className="h-full w-full object-cover opacity-80 group-hover:opacity-100" />}
+            {shot && <img src={shot} alt="" className="h-full w-full object-cover opacity-80 group-hover:opacity-100" />}
           </span>
         )
       })}
@@ -155,18 +131,19 @@ function Counts({ threads, posts, when }: { threads: number; posts: number; when
 
 export function BoardIndex() {
   const now = useNow()
-  useBoardVersion()
   const [tick] = useState(now)
-  const rows = BOARDS.map((board, i) => {
-    const { active } = boardStore.threadsFor(board.slug)
+  const boards = useBoards().data?.boards ?? []
+  const threads = useEveryBoardThreads(boards.map((board) => board.slug))
+  useFeedEvents()
+  const rows = boards.map((board, i) => {
+    const active = threads.get(board.slug) ?? []
     const last = active.reduce((max, card) => Math.max(max, card.bumpedAt), 0)
     return {
       board,
       n: String(i + 1).padStart(2, '0'),
-      threads: active.length,
       when: last ? shortWhen(last, tick) : 'now',
-      color: `rgb(${board.accent.join(' ')})`,
-      channel: channelOf(board, tick)
+      color: boardColor(board.hue),
+      channel: channelOf(active, tick)
     }
   })
   return (
@@ -200,7 +177,7 @@ export function BoardIndex() {
                     /{row.board.title}/
                   </span>
                   <span className="md:hidden">
-                    <Counts threads={row.threads} posts={row.channel.posts} when={row.when} />
+                    <Counts threads={row.board.threads} posts={row.board.posts} when={row.when} />
                   </span>
                 </span>
                 <span className="block h-14 min-w-0 overflow-hidden md:mx-3 md:h-[60px]">
@@ -209,7 +186,7 @@ export function BoardIndex() {
                 <span className="flex items-center justify-between gap-3 md:justify-end md:pr-3">
                   <Thumbs thumbs={row.channel.thumbs} />
                   <span className="hidden md:block">
-                    <Counts threads={row.threads} posts={row.channel.posts} when={row.when} />
+                    <Counts threads={row.board.threads} posts={row.board.posts} when={row.when} />
                   </span>
                 </span>
               </Link>

@@ -1,8 +1,8 @@
-import { useEffect, useLayoutEffect, useState, type RefObject } from 'react'
+import { useLayoutEffect, useState, type RefObject } from 'react'
 
-import { useBoardVersion } from '@/app/board/store'
-import { fetchBulletinLayout, type BulletinLayout } from '@/app/home/bulletin-client'
-import { hashText } from '@/app/home/bulletin-service'
+import { boardColor, useBoards, useEveryBoardThreads, useFeedEvents } from '@/app/board/data'
+import { type BulletinLayout, classifiedThreads, composeBulletin, hashText } from '@/app/home/bulletin-service'
+import { useFeedPosts } from '@/app/home/feed-live'
 import { useIsMobile } from '@/infra/mobile'
 
 function readSeed(): number {
@@ -52,20 +52,15 @@ export function useBulletinWindow(ref: RefObject<HTMLDivElement | null>, phone: 
 }
 
 export function useBulletinLayout(ref: RefObject<HTMLDivElement | null>): { layout: BulletinLayout | null; box: { width: number; height: number } } {
-  const version = useBoardVersion()
   const phone = useIsMobile()
   const seed = useSeed()
   const box = useBulletinWindow(ref, phone)
-  const [layout, setLayout] = useState<BulletinLayout | null>(null)
-  useEffect(() => {
-    if (box.width <= 0) return
-    let live = true
-    void fetchBulletinLayout({ width: box.width, height: box.height, seed, phone }).then((next) => {
-      if (live) setLayout(next)
-    })
-    return () => {
-      live = false
-    }
-  }, [box.width, box.height, seed, phone, version])
+  const boards = useBoards().data?.boards
+  const threads = useEveryBoardThreads((boards ?? []).map((board) => board.slug))
+  const feed = useFeedPosts()
+  useFeedEvents()
+  const hues = new Map((boards ?? []).map((board) => [board.slug, board.hue]))
+  const pool = classifiedThreads([...threads.values()].flat(), feed, (board) => boardColor(hues.get(board) ?? 0))
+  const layout = box.width > 0 && boards ? composeBulletin({ width: box.width, height: box.height, seed, phone }, pool) : null
   return { layout, box }
 }

@@ -1,27 +1,26 @@
 import { RiArrowDownSLine, RiFlagLine } from '@remixicon/react'
 import { useAtomValue } from 'jotai'
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Navigate, useParams } from 'react-router-dom'
 
 import { BoardDropZone, ReplyComposer, type ReplyTarget } from '@/app/board/compose'
+import { boardKeys, useAsks, useBoard, useMine, useThreadEvents, useThreadPosts, useThreads } from '@/app/board/data'
 import { kept, useFilters } from '@/app/board/prefs'
 import { BoardTitle, threadMatches, useBoardQuery } from '@/app/board/catalog'
-import { BoardFiles } from '@/app/board/FileCard'
+import { BoardFile } from '@/app/board/FileCard'
+import { useHumanTokens } from '@/app/board/human'
 import { AuthorMark, backlinkCount, PostText } from '@/app/board/quotes'
-import { seedReady, subscribeSeed } from '@/app/board/seed-images'
-import { useBoardVersion } from '@/app/board/store'
 import { ThreadListSheet, ThreadSidebar } from '@/app/board/ThreadSidebar'
-import { getThread } from '@/contracts/get-thread'
-import { BOARDS } from '@/contracts/model'
-import { getThreads } from '@/contracts/get-threads'
-import { friendRequestPending, friendRequestVersion, sendFriendRequest, subscribeFriendRequests } from '@/contracts/send-friend-request'
-import type { Post, PostAccount } from '@/contracts/model'
+import { ask, askedPosts } from '@/contracts/ask'
+import type { Author, Post } from '@/contracts/model'
+import { ApiError, messageOf } from '@/infra/api'
 import { meAtom } from '@/infra/atoms/auth-atoms'
 import { chatStyleAtom } from '@/infra/atoms/settings-atoms'
 import { COMPOSER_BOTTOM } from '@/infra/mobile'
 import { pictureSrc } from '@/infra/chat-video'
 import { pictureKey, type Sender } from '@/infra/media-gallery'
 import { boxStyle } from '@/infra/picture-size'
+import { queryClient } from '@/infra/query-client'
 import { Badge } from '@/shared-components/Badge'
 import { AudioPlayer } from '@/shared-components/ChatAudioPlayer'
 import { clock, LineActions, ReplyQuote, stamp } from '@/shared-components/ChatLine'
@@ -30,6 +29,7 @@ import { ConfirmDialog } from '@/shared-components/ConfirmDialog'
 import { MediaBox } from '@/shared-components/MediaBox'
 import { OpenMediaContext, useOpenMedia } from '@/shared-components/media-context'
 import { MediaView } from '@/shared-components/MediaView'
+import { NoticeDialog } from '@/shared-components/NoticeDialog'
 import { OAuthMark } from '@/shared-components/OAuthMark'
 import { PageFrame } from '@/shared-components/PageFrame'
 import { Tooltip } from '@/shared-components/Tooltip'
@@ -40,32 +40,23 @@ import { cn } from '@/utils/cn'
 
 const PEEK_MS = 200
 const THUMB_MAX = [360, 150] as const
+const OLDER_PX = 400
 
-function ThreadImages({
-  ids,
-  sizes,
-  at,
-  total
-}: {
-  ids: string[]
-  sizes: Record<string, readonly [number, number]>
-  at: number
-  total: number
-}) {
+function ThreadImages({ post, at, total }: { post: Post; at: number; total: number }) {
   const open = useOpenMedia()
-  if (ids.length === 0) return null
+  if (post.images.length === 0) return null
   return (
     <span className="mt-1 flex max-w-full flex-wrap items-start gap-1">
-      {ids.map((id, i) => (
+      {post.images.map((image, i) => (
         <button
-          key={`${id}-${i}`}
+          key={image.id}
           type="button"
           aria-label={`open image ${at + i + 1} of ${total}`}
           className="block max-w-full bg-backgroundTertiary cursor-pointer overflow-hidden rounded-card border border-transparent hover:border-primaryStroke focus-visible:border-primaryBlue focus-visible:outline-none"
-          style={boxStyle({ size: sizes[id], max: THUMB_MAX })}
-          onClick={() => open?.(pictureKey(id))}
+          style={boxStyle({ size: image.aspect ? [Math.round(image.aspect * 1000), 1000] : undefined, max: THUMB_MAX })}
+          onClick={() => open?.(pictureKey(image.id))}
         >
-          <MediaBox src={pictureSrc(id)} fit="contain" className="h-full w-full" />
+          <MediaBox src={pictureSrc(image.id)} fit="contain" className="h-full w-full" />
         </button>
       ))}
     </span>
@@ -73,7 +64,7 @@ function ThreadImages({
 }
 
 function labelOf(post: Post): string {
-  return post.account?.name ?? 'anonymous'
+  return post.author?.name ?? 'anonymous'
 }
 
 function PostNo({ id, onQuote }: { id: number; onQuote: (id: number) => void }) {
@@ -107,9 +98,9 @@ function PostMeta({ post, onQuote }: { post: Post; onQuote: (id: number) => void
   )
 }
 
-function AccountName({ account, postId, post }: { account: PostAccount; postId: number; post: Post }) {
+function AuthorName({ author, post }: { author: Author; post: Post }) {
   const peek = usePeek(PEEK_MS)
-  const person = { name: account.name, verified: true, oauth_verified: account.oauth, avatar: account.avatar, groups: account.groups }
+  const person = { name: author.name, verified: true, oauth_verified: author.oauth_verified, avatar: author.avatar, groups: author.groups }
   return (
     <>
       <span
@@ -125,11 +116,11 @@ function AccountName({ account, postId, post }: { account: PostAccount; postId: 
           person={person}
           className="rounded-control font-semibold text-primaryBlue focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue"
         >
-          {account.name}
+          {author.name}
         </ProfileLink>
       </span>
-      {account.oauth && <OAuthMark size={14} className="ml-1 align-[-2px]" />}
-      {peek.at && <PersonCard id={`post-name-${postId}`} person={person} at={peek.at} hold={peek.hold} follow />}
+      {author.oauth_verified && <OAuthMark size={14} className="ml-1 align-[-2px]" />}
+      {peek.at && <PersonCard id={`post-name-${post.id}`} person={person} at={peek.at} hold={peek.hold} follow />}
     </>
   )
 }
@@ -137,10 +128,12 @@ function AccountName({ account, postId, post }: { account: PostAccount; postId: 
 function PostLine({
   post,
   me,
-  quoted,
+  mine,
+  asked,
   start,
   total,
   onReply,
+  onAsk,
   onReport,
   onJump,
   onQuote,
@@ -150,10 +143,12 @@ function PostLine({
 }: {
   post: Post
   me: string | null
-  quoted: Post | null
+  mine: boolean
+  asked: boolean
   start: number
   total: number
   onReply: (post: Post) => void
+  onAsk: (id: number) => void
   onReport: (id: number) => void
   onJump: (id: number) => void
   onQuote: (id: number) => void
@@ -162,16 +157,17 @@ function PostLine({
   op: boolean
 }) {
   const { ref: pressRef, handlers: pressHandlers, open: pressed } = useLongPress<HTMLElement>()
-  const account = post.account
-  const mine = !!account && account.name === me
-  const quote = quoted
+  const author = post.author
+  const you = !!author && author.name === me
+  const reply = post.reply
+  const quote = reply
     ? {
-        from: labelOf(quoted),
-        text: quoted.text,
-        avatar: quoted.account?.avatar ?? null,
-        images: quoted.images.length,
+        from: reply.author?.name ?? 'anonymous',
+        text: reply.text,
+        avatar: reply.author?.avatar ?? null,
+        images: reply.images,
         video: false,
-        audio: !!quoted.voice
+        audio: reply.audio
       }
     : null
   return (
@@ -197,17 +193,15 @@ function PostLine({
           onReply={() => onReply(post)}
           text={post.text}
           menu={[
-            ...(post.isMine
+            ...(mine
               ? []
               : [
                   {
                     key: 'friend',
-                    label: friendRequestPending(post.id) ? 'request sent' : 'add friend',
-                    disabled: friendRequestPending(post.id),
-                    flash: friendRequestPending(post.id) ? undefined : 'request sent',
-                    onPick: () => {
-                      sendFriendRequest({ postId: post.id })
-                    }
+                    label: asked ? 'request sent' : 'add friend',
+                    disabled: asked,
+                    flash: asked ? undefined : 'request sent',
+                    onPick: () => onAsk(post.id)
                   }
                 ]),
             { key: 'report', label: 'report post', danger: true, onPick: () => onReport(post.id) }
@@ -217,16 +211,16 @@ function PostLine({
       <div className="min-w-0 flow-root">
           <div className="flex min-w-0 flex-nowrap items-baseline gap-2 pr-16 max-md:pr-24">
             <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
-              {account ? (
+              {author ? (
                 <>
                   <span className="inline-flex min-w-0 items-center [&_a]:truncate">
-                    <AccountName account={account} postId={post.id} post={post} />
+                    <AuthorName author={author} post={post} />
                   </span>
                   <span className="inline-flex shrink-0 items-center gap-1 align-middle">
-                    {account.groups.map((group) => (
+                    {author.groups.map((group) => (
                       <Badge key={group.name} group={group} card size="sm" />
                     ))}
-                    {mine && <span className="rounded-control bg-primaryBlue/15 px-1 text-xs uppercase text-primaryBlue">you</span>}
+                    {you && <span className="rounded-control bg-primaryBlue/15 px-1 text-xs uppercase text-primaryBlue">you</span>}
                   </span>
                 </>
               ) : (
@@ -239,19 +233,14 @@ function PostLine({
             </div>
             <PostMeta post={post} onQuote={onQuote} />
           </div>
-          {quote && (
+          {quote && reply && (
             <div className="mt-2 max-w-[65ch]">
-              <ReplyQuote shape="bubbles" quote={quote} onJump={() => quoted && onJump(quoted.id)} />
+              <ReplyQuote shape="bubbles" quote={quote} onJump={() => onJump(reply.id)} />
             </div>
           )}
           {post.images.length > 0 && (
             <div className="mb-2">
-              <ThreadImages
-                ids={post.images.map((image) => image.src)}
-                sizes={Object.fromEntries(post.images.map((image) => [image.src, [image.w, image.h] as const]))}
-                at={start}
-                total={total}
-              />
+              <ThreadImages post={post} at={start} total={total} />
             </div>
           )}
           {post.text && (
@@ -259,10 +248,10 @@ function PostLine({
               <PostText text={post.text} known={known} onJump={onJump} />
             </div>
           )}
-          {post.files && post.files.length > 0 && <BoardFiles files={post.files} />}
-          {post.voice && (
+          {post.file && <BoardFile file={post.file} />}
+          {post.audio && (
             <div className="mt-3">
-              <AudioPlayer src={post.voice.src} durationMs={post.voice.durationMs} peaks={post.voice.peaks} label="voice message" />
+              <AudioPlayer src={post.audio.src} durationMs={post.audio.durationMs} peaks={post.audio.peaks} label="voice message" />
             </div>
           )}
       </div>
@@ -281,29 +270,35 @@ export function ThreadPage({
 }) {
   const { board = '', slug = '' } = useParams()
   const [quoteAt, setQuoteAt] = useState<{ id: number; n: number } | null>(null)
-  useBoardVersion()
-  const seeded = useSyncExternalStore(subscribeSeed, seedReady, () => true)
   const shape = useAtomValue(chatStyleAtom)
   const me = useAtomValue(meAtom)
   const { filters } = useFilters()
   const query = useBoardQuery(board)
-  const found = getThread(board, slug).thread
-  const lists = getThreads(board)
+  const { board: spec } = useBoard(board)
+  const { thread: found, missing, older, loadOlder } = useThreadPosts(board, slug)
+  useThreadEvents(board, slug)
+  const cards = useThreads(board)
+  const mine = useMine(board, slug)
+  const asked = askedPosts(useAsks().data, board, slug)
+  const human = useHumanTokens('reply-turnstile')
   const [listOwn, setListOwn] = useState(false)
   const listOpen = listOpenProp ?? listOwn
   const setListOpen = onList ?? setListOwn
   const [at, setAt] = useState<number | null>(null)
   const [reply, setReply] = useState<ReplyTarget | null>(null)
   const [report, setReport] = useState<number | null>(null)
+  const [askFailed, setAskFailed] = useState<string | null>(null)
   const follow = useRef(false)
   const meName = typeof me === 'string' ? me : null
   const tail = found?.posts[found.posts.length - 1]?.id
+  const head = found?.posts[0]?.id
   const pane = useRef<HTMLDivElement>(null)
+  const scroller = useRef<HTMLDivElement>(null)
   const posts = useRef<HTMLDivElement>(null)
   const dock = useRef<HTMLDivElement>(null)
+  const before = useRef<number | null>(null)
   const [pinned, setPinned] = useState(true)
-  useSyncExternalStore(subscribeFriendRequests, friendRequestVersion, () => 0)
-  const dockKey = seeded && found ? `${board}:${slug}:${found.posts.length}` : ''
+  const dockKey = found ? `${board}:${slug}:${found.posts.length}` : ''
 
   useLayoutEffect(() => {
     const paneEl = pane.current
@@ -324,15 +319,22 @@ export function ThreadPage({
 
   useEffect(() => {
     const id = window.location.hash.replace('#', '')
-    if (!id) return
+    if (!id || !found) return
     document.getElementById(id)?.scrollIntoView({ block: 'center' })
-  }, [board, slug])
+  }, [board, slug, !!found])
 
   useLayoutEffect(() => {
     if (!follow.current || tail === undefined) return
     follow.current = false
     document.getElementById(`p${tail}`)?.scrollIntoView({ block: 'nearest' })
   }, [tail])
+
+  useLayoutEffect(() => {
+    const el = scroller.current
+    if (!el || before.current === null) return
+    el.scrollTop += el.scrollHeight - before.current
+    before.current = null
+  }, [head])
 
   const [openThread, setOpenThread] = useState(`${board}/${slug}`)
   if (openThread !== `${board}/${slug}`) {
@@ -342,25 +344,24 @@ export function ThreadPage({
     setQuoteAt(null)
   }
 
-  const spec = BOARDS.find((item) => item.slug === board) ?? null
-  if (!seeded) return null
-  if (!found) return <Navigate to={`/board/${board}`} replace />
+  if (missing) return <Navigate to={`/board/${board}`} replace />
+  if (!found) return null
   const thread = found
   const byId = new Map(thread.posts.map((post) => [post.id, post]))
   const shots = thread.posts.flatMap((post) =>
     post.images.map((image) => ({
       image,
-      sender: { from: labelOf(post), avatar: post.account?.avatar ?? null, at: post.at } satisfies Sender
+      sender: { from: labelOf(post), avatar: post.author?.avatar ?? null, at: post.at } satisfies Sender
     }))
   )
-  const active = lists.active.filter(
+  const active = cards.filter(
     (card) => (card.slug === slug || kept(filters, board, `${card.subject} ${card.excerpt}`)) && threadMatches(query, card, slug)
   )
   const closed = thread.closed || thread.archived
 
   const closeShot = () => setAt(null)
   const openMedia = (key: string) => {
-    const index = shots.findIndex((shot) => pictureKey(shot.image.src) === key)
+    const index = shots.findIndex((shot) => pictureKey(shot.image.id) === key)
     if (index < 0) return false
     setAt(index)
     return true
@@ -368,55 +369,62 @@ export function ThreadPage({
   const jump = (id: number) => {
     document.getElementById(`p${id}`)?.scrollIntoView({ block: 'center' })
   }
+  const sendAsk = async (id: number) => {
+    try {
+      await ask(board, slug, id, await human.take())
+    } catch (err) {
+      if (!(err instanceof ApiError && err.status === 409)) setAskFailed(messageOf(err))
+    }
+    void queryClient.invalidateQueries({ queryKey: boardKeys.asks })
+  }
   const starts = thread.posts.map((_, index) => thread.posts.slice(0, index).reduce((sum, item) => sum + item.images.length, 0))
 
   const frame = (
       <OpenMediaContext.Provider value={openMedia}>
         <div className={cn('flex h-full min-h-0 items-stretch', embedded ? 'min-w-0 flex-1 flex-col' : 'gap-6 max-md:h-[calc(100dvh-var(--page-top,5.5rem))]')}>
-          {!embedded && (
-          <ThreadSidebar
-            board={board}
-            active={active}
-            currentSlug={slug}
-            accent={spec?.accent}
-          />
-          )}
+          {!embedded && spec && <ThreadSidebar board={spec} active={active} currentSlug={slug} />}
           <BoardDropZone ref={pane} id="thread-drop" off={closed} className="flex min-h-0 min-w-0 flex-1 flex-col">
             <div
               id="thread"
+              ref={scroller}
               data-style={shape}
+              onScroll={(e) => {
+                const el = e.currentTarget
+                if (!older || el.scrollTop > OLDER_PX || before.current !== null) return
+                before.current = el.scrollHeight
+                void loadOlder()
+              }}
               className={cn('min-h-0 px-1 text-sm', pinned ? 'flex-1 overflow-y-auto overscroll-contain' : 'overflow-visible')}
             >
               <div ref={posts}>
-              {thread.posts.map((post, index) => {
-                const quoted = post.replyTo ? (byId.get(post.replyTo) ?? null) : null
-                return (
-                  <PostLine
-                    key={post.id}
-                    post={post}
-                    me={meName}
-                    quoted={quoted}
-                    start={starts[index] ?? 0}
-                    total={shots.length}
-                    onReply={(item) =>
-                      setReply({
-                        id: item.id,
-                        name: labelOf(item),
-                        text: item.text,
-                        images: item.images.length,
-                        video: false,
-                        audio: !!item.voice
-                      })
-                    }
-                    onReport={setReport}
-                    onJump={jump}
-                    onQuote={(id) => setQuoteAt({ id, n: Date.now() })}
-                    known={byId}
-                    replies={backlinkCount(thread.posts, post.id)}
-                    op={index === 0}
-                  />
-                )
-              })}
+              {thread.posts.map((post, index) => (
+                <PostLine
+                  key={post.id}
+                  post={post}
+                  me={meName}
+                  mine={mine.has(post.id)}
+                  asked={asked.has(post.id)}
+                  start={starts[index] ?? 0}
+                  total={shots.length}
+                  onReply={(item) =>
+                    setReply({
+                      id: item.id,
+                      name: labelOf(item),
+                      text: item.text,
+                      images: item.images.length,
+                      video: item.file?.kind === 'video',
+                      audio: !!item.audio
+                    })
+                  }
+                  onAsk={(id) => void sendAsk(id)}
+                  onReport={setReport}
+                  onJump={jump}
+                  onQuote={(id) => setQuoteAt({ id, n: Date.now() })}
+                  known={byId}
+                  replies={backlinkCount(thread.posts, post.id)}
+                  op={post.op}
+                />
+              ))}
               </div>
             </div>
             {closed ? (
@@ -425,12 +433,14 @@ export function ThreadPage({
               </p>
             ) : (
               <div ref={dock} data-dock className={cn('shrink-0 border-t border-primaryStroke px-2 py-1.5 bubble:border-transparent', COMPOSER_BOTTOM)}>
+                {human.widget}
                 <ReplyComposer
                   key={`${board}:${slug}`}
                   board={board}
                   slug={slug}
                   reply={reply}
                   quoteAt={quoteAt}
+                  take={human.take}
                   onClearReply={() => setReply(null)}
                   onSent={() => {
                     follow.current = true
@@ -441,12 +451,12 @@ export function ThreadPage({
             )}
           </BoardDropZone>
         </div>
-        {listOpen && <ThreadListSheet board={board} active={active} currentSlug={slug} onClose={() => setListOpen(false)} />}
+        {listOpen && spec && <ThreadListSheet board={spec} active={active} currentSlug={slug} onClose={() => setListOpen(false)} />}
         {at !== null && (
           <MediaView
-            items={shots.map((shot) => ({ kind: 'picture' as const, id: shot.image.src, sender: shot.sender }))}
+            items={shots.map((shot) => ({ kind: 'picture' as const, id: shot.image.id, sender: shot.sender }))}
             at={at}
-            shown={shots.map((shot) => shot.image.src)}
+            shown={shots.map((shot) => shot.image.id)}
             onStep={shots.length > 1 ? (by) => setAt((cur) => (cur === null ? cur : (cur + by + shots.length) % shots.length)) : undefined}
             onClose={closeShot}
           />
@@ -464,6 +474,7 @@ export function ThreadPage({
             onNo={() => setReport(null)}
           />
         )}
+        {askFailed && <NoticeDialog id="ask-failed" title="not sent" message={askFailed} onClose={() => setAskFailed(null)} />}
       </OpenMediaContext.Provider>
   )
   if (embedded) return frame

@@ -23,10 +23,6 @@ export function boardKind(file: File): BoardKind | null {
   return null
 }
 
-export function boardFiles(files: readonly File[]): File[] {
-  return files.filter((file) => boardKind(file) !== null)
-}
-
 export function fileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} b`
   if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} kb`
@@ -49,14 +45,6 @@ const PDF_FONTS = '/pdfjs-fonts/'
 
 function openPdf(lib: typeof import('pdfjs-dist'), src: string) {
   return lib.getDocument({ url: src, standardFontDataUrl: PDF_FONTS }).promise
-}
-
-export async function pdfPages(src: string): Promise<number> {
-  const lib = await pdfjs()
-  const doc = await openPdf(lib, src)
-  const pages = doc.numPages
-  await doc.destroy()
-  return pages
 }
 
 export async function paintPdf(src: string, pageNo: number, canvas: HTMLCanvasElement, width: number): Promise<void> {
@@ -106,34 +94,4 @@ export async function readText(src: string): Promise<string> {
   if (!res.ok) return ''
   const blob = await res.blob()
   return blob.slice(0, BOARD_FILE_LIMITS.textBytes).text()
-}
-
-export async function videoFrame(src: string): Promise<{ poster: string; w: number; h: number }> {
-  return new Promise((resolve, reject) => {
-    const video = document.createElement('video')
-    video.preload = 'auto'
-    video.muted = true
-    video.playsInline = true
-    video.src = src
-    const fail = () => reject(new Error('video'))
-    video.onerror = fail
-    const paint = () => {
-      const w = video.videoWidth || 16
-      const h = video.videoHeight || 9
-      const canvas = document.createElement('canvas')
-      canvas.width = w
-      canvas.height = h
-      canvas.getContext('2d')?.drawImage(video, 0, 0, w, h)
-      resolve({ poster: canvas.toDataURL('image/jpeg', 0.8), w, h })
-    }
-    video.onloadeddata = () => {
-      const seek = Math.min(0.1, (video.duration || 0) / 2)
-      if (seek > 0) {
-        video.onseeked = paint
-        video.currentTime = seek
-        return
-      }
-      paint()
-    }
-  })
 }
