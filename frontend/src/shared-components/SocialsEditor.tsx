@@ -181,7 +181,7 @@ export function SocialsEditor({ name, doc, styled, onDraft, onSaved, onDone }: S
         setNotice(`link ${i + 1} is not a url`);
         return;
       }
-      links.push({ kind: link.kind, url, label: link.label.trim() });
+      links.push({ kind: link.kind, url, label: (link.label ?? '').trim() });
     }
     saving.current = true;
     setBusy(true);
