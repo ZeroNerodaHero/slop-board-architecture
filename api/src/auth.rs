@@ -21,7 +21,7 @@ use tokio::sync::Semaphore;
 use unicode_normalization::UnicodeNormalization;
 use uuid::Uuid;
 
-use crate::{is_live, live_key, presence, profile, unique_violation, valid_name, ApiError, ApiResult, AppState};
+use crate::{presence, profile, unique_violation, valid_name, ApiError, ApiResult, AppState};
 
 const COOKIE: &str = "login";
 const LOGIN_DAYS: i64 = 30;
@@ -292,8 +292,7 @@ pub(crate) async fn name_free(db: &PgPool, name: &str, dummy_prefix: &str) -> Re
     if !crate::valid_name(name) || name.starts_with(dummy_prefix) {
         return Ok(false);
     }
-    let test: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM streamers WHERE name = $1 AND is_test)").bind(name).fetch_one(db).await?;
-    Ok(!test && !is_claimed(db, name).await?)
+    Ok(!is_claimed(db, name).await?)
 }
 
 pub(crate) const NAME_HAS_ACCOUNT: &str = "that name has an account. log in as it";
@@ -449,7 +448,7 @@ async fn signup(State(s): State<AppState>, headers: HeaderMap, body: Result<Json
     let claimed: Option<Uuid> = sqlx::query_scalar(
         "INSERT INTO streamers (name, password_hash) VALUES ($1, $2)
          ON CONFLICT (name) DO UPDATE SET password_hash = EXCLUDED.password_hash
-         WHERE streamers.password_hash IS NULL AND NOT streamers.is_test
+         WHERE streamers.password_hash IS NULL
          RETURNING id",
     )
     .bind(&name)
@@ -662,10 +661,6 @@ async fn change_name(
     if has_password(&s.db, me.id).await? {
         check_password(&s, &headers, &me, &body.password).await?;
     }
-    let keyed: bool = s.redis.clone().exists(live_key(&me.name)).await?;
-    if keyed || is_live(&s, &me.name).await? {
-        return Err(ApiError::new(StatusCode::CONFLICT, "stop the stream first"));
-    }
     profile::lift_pictures(&s, me.id, &me.name).await;
 
     let mut tx = s.db.begin().await?;
@@ -681,7 +676,7 @@ async fn change_name(
         .await?;
     rename_wait(last.flatten(), own_hold.is_some(), Utc::now())?;
     let taken: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM streamers WHERE name = $1 AND (password_hash IS NOT NULL OR is_test))
+        "SELECT EXISTS (SELECT 1 FROM streamers WHERE name = $1 AND password_hash IS NOT NULL)
              OR EXISTS (SELECT 1 FROM held_names WHERE name = $1 AND user_id <> $2)",
     )
     .bind(&new)
@@ -709,8 +704,6 @@ async fn change_name(
         Err(e) if unique_violation(&e) => return Err(name_taken()),
         Err(e) => return Err(e.into()),
     };
-    sqlx::query("UPDATE stream_thumbs SET name = $2 WHERE name = $1").bind(&me.name).bind(&new).execute(&mut *tx).await?;
-    sqlx::query("UPDATE stream_assets SET name = $2 WHERE name = $1").bind(&me.name).bind(&new).execute(&mut *tx).await?;
     sqlx::query("UPDATE about_files SET name = $2 WHERE name = $1").bind(&me.name).bind(&new).execute(&mut *tx).await?;
     sqlx::query("DELETE FROM held_names WHERE name = $1 AND user_id = $2").bind(&new).bind(me.id).execute(&mut *tx).await?;
     sqlx::query(
@@ -1005,12 +998,9 @@ pub(crate) mod tests {
         sqlx::query("INSERT INTO held_names (name, user_id, until) VALUES ($1, $2, now() + interval '30 days')").bind(&held).bind(id).execute(&pool).await.unwrap();
         let guest = format!("nf-guest-{run}");
         row(&pool, &guest, None).await;
-        let test = format!("nf-test-{run}");
-        sqlx::query("INSERT INTO streamers (name, is_test) VALUES ($1, true)").bind(&test).execute(&pool).await.unwrap();
 
         assert!(!name_free(&pool, &owner, "dummy-").await.unwrap(), "an account's name");
         assert!(!name_free(&pool, &held, "dummy-").await.unwrap(), "a held name");
-        assert!(!name_free(&pool, &test, "dummy-").await.unwrap(), "a test streamer");
         assert!(!name_free(&pool, &format!("dummy-{run}"), "dummy-").await.unwrap(), "a dummy name");
         assert!(!name_free(&pool, "Bad Name", "dummy-").await.unwrap(), "not a name");
         assert!(name_free(&pool, &guest, "dummy-").await.unwrap(), "a guest name with no account");

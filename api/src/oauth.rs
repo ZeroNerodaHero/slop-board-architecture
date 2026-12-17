@@ -616,33 +616,6 @@ pub(crate) async fn linked_account(db: &sqlx::PgPool, p: Provider, provider_user
     Ok(row.map(|(id, name)| Account { id, name }))
 }
 
-pub(crate) async fn streaming_owner(db: &sqlx::PgPool, p: Provider, provider_user_id: &str) -> Result<Option<Account>, sqlx::Error> {
-    if !p.streams() {
-        return Ok(None);
-    }
-    let row: Option<(Uuid, String)> = sqlx::query_as(
-        "SELECT s.id, s.name FROM stream_destinations d JOIN streamers s ON s.id = d.user_id
-         WHERE d.platform = $1 AND d.external_id = $2 ORDER BY d.created_at LIMIT 1",
-    )
-    .bind(p.slug())
-    .bind(provider_user_id)
-    .fetch_optional(db)
-    .await?;
-    Ok(row.map(|(id, name)| Account { id, name }))
-}
-
-pub(crate) async fn login_owner(db: &sqlx::PgPool, p: Provider, provider_user_id: &str, shown: &Shown<'_>) -> Result<Option<Account>, sqlx::Error> {
-    if let Some(account) = linked_account(db, p, provider_user_id).await? {
-        return Ok(Some(account));
-    }
-    let Some(owner) = streaming_owner(db, p, provider_user_id).await? else { return Ok(None) };
-    let mut conn = db.acquire().await?;
-    if link(&mut conn, owner.id, p, provider_user_id, shown).await? == Linked::Yes {
-        log::info!("{}: linked {} on its first login with it", owner.name, p.slug());
-    }
-    Ok(Some(owner))
-}
-
 #[cfg(test)]
 pub(crate) async fn is_verified(db: &sqlx::PgPool, user: Uuid) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar(concat!("SELECT ", linked_sql!("s"), " FROM streamers s WHERE s.id = $1"))
@@ -752,7 +725,7 @@ pub(crate) async fn create_account(db: &sqlx::PgPool, name: &str, p: Provider, p
     let id: Option<Uuid> = sqlx::query_scalar(
         "INSERT INTO streamers (name, password_hash) VALUES ($1, $2)
          ON CONFLICT (name) DO UPDATE SET password_hash = EXCLUDED.password_hash
-         WHERE streamers.password_hash IS NULL AND NOT streamers.is_test
+         WHERE streamers.password_hash IS NULL
          RETURNING id",
     )
     .bind(name)
@@ -861,18 +834,13 @@ pub(crate) async fn finish(s: &AppState, slug: &str, q: CallbackQuery, headers: 
         if me.as_ref().map(|m| m.id) != Some(want) {
             return Ok(fail("log in again, then link"));
         }
-        let is_linked = linked.is_some();
-        let owner = match linked {
-            Some(owner) => Some(owner),
-            None => streaming_owner(&s.db, p, &profile.id).await?,
-        };
-        return Ok(match (is_linked, owner) {
-            (true, Some(owner)) if owner.id == want => {
+        return Ok(match linked {
+            Some(owner) if owner.id == want => {
                 refresh(&s.db, p, &profile).await;
                 redirect_with(&page_url("linked", p.slug()), &gone_state())
             }
-            (_, Some(owner)) if owner.id != want => fail(&p.taken()),
-            _ => {
+            Some(_) => fail(&p.taken()),
+            None => {
                 let mut conn = s.db.acquire().await?;
                 match link(&mut conn, want, p, &profile.id, &Shown::of(&profile)).await? {
                     Linked::Yes => {
@@ -886,11 +854,7 @@ pub(crate) async fn finish(s: &AppState, slug: &str, q: CallbackQuery, headers: 
         });
     }
 
-    let account = match linked {
-        Some(account) => Some(account),
-        None => login_owner(&s.db, p, &profile.id, &Shown::of(&profile)).await?,
-    };
-    if let Some(account) = account {
+    if let Some(account) = linked {
         refresh(&s.db, p, &profile).await;
         if let Some(desktop) = desktop {
             log::info!("{}: logged in with {} in the browser, for the app", account.name, p.slug());
@@ -1498,50 +1462,21 @@ mod tests {
         assert_eq!(elsewhere.avatar, None);
     }
 
-    async fn destination(pool: &sqlx::PgPool, user: Uuid, platform: &str, external_id: &str) -> Result<(), sqlx::Error> {
-        sqlx::query("INSERT INTO stream_destinations (user_id, platform, external_id, external_name) VALUES ($1, $2, $3, 'x')")
-            .bind(user)
-            .bind(platform)
-            .bind(external_id)
-            .execute(pool)
-            .await
-            .map(|_| ())
-    }
-
     #[tokio::test]
     #[ignore]
     async fn oauth_a_twitch_login_makes_one_account_and_finds_it_again() {
         let pool = auth::tests::test_db().await;
         let run = std::process::id();
         let tid = format!("tw-login-{run}");
-        assert_eq!(login_owner(&pool, Provider::TWITCH, &tid, &Shown::default()).await.unwrap(), None, "nobody yet: the pick a name page");
+        assert_eq!(linked_account(&pool, Provider::TWITCH, &tid).await.unwrap(), None, "nobody yet: the pick a name page");
         let name = format!("oa-tw-{run}");
         let id = create_account(&pool, &name, Provider::TWITCH, &tid, &Shown::default()).await.expect("made");
-        assert_eq!(login_owner(&pool, Provider::TWITCH, &tid, &Shown::default()).await.unwrap(), Some(Account { id, name: name.clone() }));
-        assert_eq!(login_owner(&pool, Provider::TWITCH, &tid, &Shown::default()).await.unwrap().map(|a| a.id), Some(id), "the second login reuses it");
+        assert_eq!(linked_account(&pool, Provider::TWITCH, &tid).await.unwrap(), Some(Account { id, name: name.clone() }));
+        assert_eq!(linked_account(&pool, Provider::TWITCH, &tid).await.unwrap().map(|a| a.id), Some(id), "the second login reuses it");
         let second = create_account(&pool, &format!("oa-tw2-{run}"), Provider::TWITCH, &tid, &Shown::default()).await;
         assert_eq!(second.expect_err("one account per twitch").into_response().status(), StatusCode::CONFLICT);
         let n: i64 = sqlx::query_scalar("SELECT count(*) FROM oauth_identities WHERE provider = 'twitch' AND provider_user_id = $1").bind(&tid).fetch_one(&pool).await.unwrap();
         assert_eq!(n, 1);
-    }
-
-    #[tokio::test]
-    #[ignore]
-    async fn oauth_a_twitch_connected_for_streaming_logs_into_its_owner() {
-        let pool = auth::tests::test_db().await;
-        let run = std::process::id();
-        let a = auth::tests::row(&pool, &format!("oa-dest-a-{run}"), Some("hash")).await;
-        let b = auth::tests::row(&pool, &format!("oa-dest-b-{run}"), Some("hash")).await;
-        let kid = format!("kick-{run}");
-        destination(&pool, a, "kick", &kid).await.unwrap();
-        let owner = login_owner(&pool, Provider::KICK, &kid, &Shown::default()).await.unwrap().expect("a");
-        assert_eq!(owner.id, a);
-        assert_eq!(linked_account(&pool, Provider::KICK, &kid).await.unwrap().map(|o| o.id), Some(a), "and it is a way in from now on");
-        let signup = create_account(&pool, &format!("oa-dest-new-{run}"), Provider::KICK, &kid, &Shown::default()).await;
-        assert_eq!(signup.expect_err("no second account").into_response().status(), StatusCode::CONFLICT);
-        let mut conn = pool.acquire().await.unwrap();
-        assert_eq!(link(&mut conn, b, Provider::KICK, &kid, &Shown::default()).await.unwrap(), Linked::Taken, "b cannot take a's kick");
-        assert!(destination(&pool, b, "kick", &kid).await.is_err_and(|e| unique_violation(&e)), "nor stream to it");
     }
 
     #[tokio::test]
@@ -1557,12 +1492,7 @@ mod tests {
         assert_eq!(link(&mut conn, a, Provider::TWITCH, &tid, &Shown::default()).await.unwrap(), Linked::Taken, "already there");
         assert_eq!(linked_account(&pool, Provider::TWITCH, &tid).await.unwrap().map(|o| o.id), Some(a));
         assert_eq!(link(&mut conn, b, Provider::TWITCH, &tid, &Shown::default()).await.unwrap(), Linked::Taken);
-        let err = destination(&pool, b, "twitch", &tid).await.expect_err("b cannot stream to a's twitch");
-        assert!(unique_violation(&err));
-        destination(&pool, a, "twitch", &tid).await.expect("a can");
         let other = format!("tw-other-{run}");
         assert_eq!(link(&mut conn, a, Provider::TWITCH, &other, &Shown::default()).await.unwrap(), Linked::HasOne);
-        let dup = sqlx::query("UPDATE stream_destinations SET user_id = $1 WHERE platform = 'twitch' AND external_id = $2").bind(b).bind(&tid).execute(&pool).await;
-        assert!(dup.is_err_and(|e| unique_violation(&e)), "moving it to b is refused too");
     }
 }

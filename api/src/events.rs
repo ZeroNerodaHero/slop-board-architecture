@@ -22,7 +22,7 @@ use crate::auth::{is_claimed, whoami, NICK_HAS_ACCOUNT};
 use crate::chat::{clean_nick, valid_nick};
 use crate::presence::{self, Presence, Status, EVENTS_KEEP, EVENTS_KEY, SEEN_TTL_SECS, SEEN_WINDOW_MS};
 use crate::socket::{first_text, frame_of, locked, ping, send, send_frame, Beat, Heartbeat, IpSlots, DRAIN_LIMIT, MAX_FRAME_BYTES, READ_BLOCK_MS, SEND_TIMEOUT};
-use crate::{live_key, valid_name};
+use crate::valid_name;
 
 const REPLAY_MS: i64 = 10_000;
 const RECHECK_EVERY: Duration = Duration::from_secs(30);
@@ -274,11 +274,10 @@ enum Out {
         avatar: Option<i64>,
         at: i64,
         text: String,
-        session: Option<i64>,
         #[serde(skip_serializing_if = "Option::is_none")]
         actor: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
-        room: Option<String>,
+        channel: Option<String>,
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         sealed: bool,
     },
@@ -596,14 +595,13 @@ impl Gateway {
 
     async fn word(&self, name: &str, want_status: bool) -> (Presence, Status) {
         let mut r = self.redis.clone();
-        let live: bool = r.exists(live_key(name)).await.unwrap_or(false);
-        let here = if live { false } else { presence::here(&mut r, name).await.unwrap_or(false) };
-        let status = if want_status || (here && !live) {
+        let here = presence::here(&mut r, name).await.unwrap_or(false);
+        let status = if want_status || here {
             presence::status_of(&self.db, name).await.unwrap_or_default()
         } else {
             Status::default()
         };
-        (presence::derive(live, here, status), status)
+        (presence::derive(here, status), status)
     }
 
     async fn push(&self, name: &str) {
@@ -957,9 +955,8 @@ impl Gateway {
                 let text: String = entry.get("text").unwrap_or_default();
                 let verified = entry.get::<i64>("verified") == Some(1);
                 let avatar: Option<i64> = entry.get("avatar");
-                let session: Option<i64> = entry.get("session");
                 let actor: Option<String> = entry.get("actor").filter(|id: &String| !id.is_empty());
-                let room: Option<String> = entry.get("room").filter(|room: &String| !room.is_empty());
+                let channel: Option<String> = entry.get("channel").filter(|channel: &String| !channel.is_empty());
                 let sealed = entry.get::<String>("sealed").as_deref() == Some("1");
                 for (login, id) in to {
                     let Some(id) = id.as_i64() else { continue };
@@ -971,9 +968,8 @@ impl Gateway {
                         avatar,
                         at,
                         text: text.clone(),
-                        session,
                         actor: actor.clone(),
-                        room: room.clone(),
+                        channel: channel.clone(),
                         sealed,
                     };
                     self.tell(&[&login], frame).await;

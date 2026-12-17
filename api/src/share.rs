@@ -297,7 +297,7 @@ pub(crate) struct GroupCard {
 
 impl GroupCard {
     pub(crate) fn shown(&self) -> bool {
-        self.name != crate::groups::BOT_GROUP && crate::moderate::roster_public(self.public, self.adult)
+        crate::moderate::roster_public(self.public, self.adult)
     }
 
     fn title(&self) -> String {
@@ -452,7 +452,7 @@ pub(crate) fn group_slug_in(path: &str) -> Option<(String, String)> {
     let rest = path.strip_prefix("groups/")?;
     let (slug, tail) = rest.split_once('/').map_or((rest, ""), |(a, b)| (a, b));
     let slug = slug.to_lowercase();
-    (valid_name(&slug) && slug != crate::groups::BOT_GROUP).then(|| (slug, tail.to_owned()))
+    valid_name(&slug).then(|| (slug, tail.to_owned()))
 }
 
 pub(crate) fn moved_url(origin: &str, slug: &str, tail: &str, query: Option<&str>) -> String {
@@ -1051,9 +1051,6 @@ mod tests {
         adult.adult = true;
         assert_eq!(group_head("https://nodentity.xyz", Some(&adult)), site_head("https://nodentity.xyz"));
         assert_eq!(group_head("https://nodentity.xyz", None), site_head("https://nodentity.xyz"));
-        let mut bot = group(true);
-        bot.name = "bot".into();
-        assert_eq!(group_head("https://nodentity.xyz", Some(&bot)), site_head("https://nodentity.xyz"));
     }
 
     #[test]
@@ -1108,7 +1105,7 @@ mod tests {
     fn a_group_path_names_its_slug_and_the_rest() {
         assert_eq!(group_slug_in("groups/t4t-7236"), Some(("t4t-7236".into(), String::new())));
         assert_eq!(group_slug_in("/groups/T4T-7236/general"), Some(("t4t-7236".into(), "general".into())));
-        assert_eq!(group_slug_in("groups/bot"), None);
+        assert_eq!(group_slug_in("groups/bot"), Some(("bot".into(), String::new())));
         assert_eq!(group_slug_in("groups/%3Cx%3E"), None);
         assert_eq!(group_slug_in("watch/bob"), None);
         assert_eq!(group_slug_in("groups"), None);

@@ -11,7 +11,7 @@ use axum::Json;
 use crate::timings::Redis;
 use serde_json::json;
 
-use crate::{auth, test_streamers, AppState};
+use crate::{auth, AppState};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Key {
@@ -149,31 +149,6 @@ fn path_name(path: &str) -> String {
     path.split('/').nth(3).unwrap_or("").trim().to_lowercase()
 }
 
-fn query_password(query: Option<&str>) -> Option<String> {
-    query?.split('&').find_map(|kv| kv.strip_prefix("password=")).map(|p| p.replace('+', " ")).map(|p| percent_decode(&p))
-}
-
-fn percent_decode(s: &str) -> String {
-    fn hex(b: u8) -> Option<u8> {
-        (b as char).to_digit(16).map(|d| d as u8)
-    }
-    let b = s.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] == b'%' && i + 2 < b.len() {
-            if let (Some(hi), Some(lo)) = (hex(b[i + 1]), hex(b[i + 2])) {
-                out.push(hi << 4 | lo);
-                i += 3;
-                continue;
-            }
-        }
-        out.push(b[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
 pub(crate) async fn hit(redis: &Redis, key: &str, window_secs: i64) -> redis::RedisResult<(i64, i64)> {
     let (n, ttl): (i64, i64) = redis::pipe()
         .atomic()
@@ -233,11 +208,6 @@ pub(crate) async fn api(State(s): State<AppState>, mut req: Request, next: Next)
     let Some(path) = req.extensions().get::<MatchedPath>().map(|p| p.as_str().to_owned()) else { return next.run(req).await };
     let method = req.method().clone();
     let rule = api_rule(&method, &path);
-
-    let given = test_streamers::given_secret(req.headers(), query_password(req.uri().query()));
-    if test_streamers::skips_limits(&s.dummy_prefix, s.dummy_password.as_deref(), &path, &path_name(req.uri().path()), given.as_deref()) {
-        return next.run(req).await;
-    }
 
     let mut account = None;
     if (matches!(rule.key, Key::Who) || may_make_name(&method, &path)) && auth::cookie_token(req.headers()).is_some() {
@@ -534,35 +504,9 @@ mod tests {
     }
 
     #[test]
-    fn the_path_name_and_the_password() {
-        assert_eq!(path_name("/api/streams/Billy/heartbeat"), "billy");
+    fn the_path_name() {
+        assert_eq!(path_name("/api/users/Billy/follow"), "billy");
         assert_eq!(path_name("/api/users/a_b"), "a_b");
-        assert_eq!(query_password(Some("session=1&password=s%40cret+x")).as_deref(), Some("s@cret x"));
-        assert_eq!(query_password(Some("session=1&token=2")), None);
-        assert_eq!(query_password(None), None);
-    }
-
-    #[test]
-    fn the_secret_skips_the_limits_only_on_a_dummy_names_own_routes() {
-        let skip = |matched: &str, path: &str, given: Option<&str>| {
-            test_streamers::skips_limits("dummy-", Some("s3cret"), matched, &path_name(path), given)
-        };
-        assert!(skip("/api/streams/{name}/go-live", "/api/streams/dummy-mango/go-live", Some("s3cret")));
-        assert!(skip("/api/streamers/{name}", "/api/streamers/Dummy-Mango", Some("s3cret")));
-        assert!(skip("/api/streamers/{name}/avatar", "/api/streamers/dummy-mango/avatar", Some("s3cret")));
-        assert!(!skip("/api/streams/{name}/go-live", "/api/streams/billy/go-live", Some("s3cret")));
-        assert!(!skip("/api/streamers/{name}/avatar", "/api/streamers/billy/avatar", Some("s3cret")));
-        assert!(!skip("/api/streams/{name}/go-live", "/api/streams/dummy-mango/go-live", Some("nope")));
-        assert!(!skip("/api/streams/{name}/go-live", "/api/streams/dummy-mango/go-live", None));
-        assert!(!skip("/api/login", "/api/login", Some("s3cret")));
-        assert!(!skip("/api/groups/{group}/join", "/api/groups/dummy-mango/join", Some("s3cret")));
-        assert!(!skip("/api/dm/{name}", "/api/dm/dummy-mango", Some("s3cret")));
-        let mut h = HeaderMap::new();
-        h.insert("x-dummy-password", HeaderValue::from_static("s3cret"));
-        let given = test_streamers::given_secret(&h, query_password(Some("session=1")));
-        assert!(skip("/api/streams/{name}/go-live", "/api/streams/dummy-mango/go-live", given.as_deref()));
-        let given = test_streamers::given_secret(&HeaderMap::new(), query_password(Some("password=s3cret")));
-        assert!(skip("/api/streams/{name}/go-live", "/api/streams/dummy-mango/go-live", given.as_deref()));
     }
 
     #[test]

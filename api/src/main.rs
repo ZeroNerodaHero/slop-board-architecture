@@ -91,7 +91,7 @@ mod wiki;
 
 use std::collections::{HashMap, HashSet};
 use std::env;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use auth::Me;
@@ -118,11 +118,8 @@ const LIVE_TTL_SECS: i64 = 90;
 const GO_LIVE_GRACE_SECS: i64 = 20;
 const ZOMBIE_AFTER_SECS: i64 = 180;
 const SWEEP_EVERY: Duration = Duration::from_secs(60);
-const LIVE_SET_FRESH: Duration = Duration::from_secs(1);
 const WS_PATH: &str = "/ws";
 
-type LiveCache = Arc<Mutex<Option<(Instant, Arc<HashSet<String>>)>>>;
-type RecentCache = Arc<Mutex<Option<(Instant, Value)>>>;
 
 #[derive(Clone)]
 pub(crate) struct AppState {
@@ -143,8 +140,6 @@ pub(crate) struct AppState {
     pub(crate) ops_token: Option<String>,
     s3: s3::Store,
     pub(crate) groups_per_owner: i64,
-    live_cache: LiveCache,
-    recent_cache: RecentCache,
     pub(crate) oauth: Arc<oauth::Config>,
     pub(crate) destinations: Arc<destinations::Config>,
     pub(crate) relay: Arc<relay::Config>,
@@ -315,20 +310,6 @@ pub(crate) async fn video_live(s: &AppState) -> Option<HashSet<String>> {
         .ok()?;
     let names: Vec<String> = res.json().await.ok()?;
     Some(names.into_iter().collect())
-}
-
-pub(crate) async fn live_set(s: &AppState) -> Result<Arc<HashSet<String>>, ApiError> {
-    if let Some((at, set)) = s.live_cache.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-        if at.elapsed() < LIVE_SET_FRESH {
-            return Ok(set.clone());
-        }
-    }
-    let set: Arc<HashSet<String>> = Arc::new(match video_live(s).await {
-        Some(connected) => connected,
-        None => redis_live(s).await?.into_iter().collect(),
-    });
-    *s.live_cache.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), set.clone()));
-    Ok(set)
 }
 
 pub(crate) async fn video_viewers(http: &reqwest::Client, video_url: &str) -> Option<HashMap<String, usize>> {
@@ -752,7 +733,6 @@ async fn go_live(
     }
 
     log::info!("{name}: go live, session {id}");
-    trending::stream_started(&s, &name);
     Ok(Json(
         json!({ "url": WS_PATH, "session": id, "token": token }),
     ))
@@ -787,7 +767,6 @@ async fn attached(
     let card = card_of(&s, &name, owner.session).await?;
     presence::publish_live(&mut r, &name, since.map_or_else(presence::now_ms, |t| t.timestamp_millis()), owner.session, &card).await;
     log::info!("{name}: video has the publisher, session {}", owner.session);
-    notify::stream_started(&s, &name, owner.session).await;
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -907,7 +886,7 @@ async fn watch(State(s): State<AppState>, Name(name): Name, me: Me) -> ApiResult
     let p = profile::load_profile(&s.db, &name).await?;
     let verified = live && session_verified(&s.db, &name).await?;
     let oauth_verified = p.oauth_verified && (!live || verified);
-    let presence = presence::presence_with(&mut s.redis.clone(), &s.db, &name, live).await?;
+    let presence = presence::presence_with(&mut s.redis.clone(), &s.db, &name).await?;
     let follows = follows::stats(&s.db, &name, me.0.as_ref().map(|a| a.id)).await?;
     let badge = if p.verified { groups::badge_of(&s.db, &name).await? } else { None };
     let can_moderate = janny::can_moderate(&s, &name, me.0.as_ref()).await?;
@@ -1287,8 +1266,6 @@ async fn main() {
         ops_token,
         s3,
         groups_per_owner,
-        live_cache: Arc::default(),
-        recent_cache: Arc::default(),
         oauth: Arc::new(oauth::Config::from_env()),
         destinations: Arc::new(destinations::Config::from_env()),
         relay: Arc::new(relay::Config::from_env()),
@@ -1342,8 +1319,6 @@ pub(crate) async fn test_state(db: PgPool, shield: shield::Config) -> AppState {
         ops_token: None,
         s3: s3::from_env().expect("s3 config"),
         groups_per_owner: 5,
-        live_cache: Arc::default(),
-        recent_cache: Arc::default(),
         oauth: Arc::new(oauth::Config::from_env()),
         destinations: Arc::new(destinations::Config::from_env()),
         relay: Arc::new(relay::Config::from_env()),

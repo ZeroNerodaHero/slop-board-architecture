@@ -582,7 +582,7 @@ async fn page_posts(s: &AppState, thread: Uuid, after: Option<i64>, before: Opti
 }
 
 fn author_json(name: &str, avatar: Option<i64>, verified: bool, oauth_verified: bool, groups: &[crate::groups::Badge]) -> Value {
-    let badge = groups.iter().find(|group| group.name != crate::groups::BOT_GROUP).cloned();
+    let badge = groups.first().cloned();
     json!({
         "name": name,
         "avatar": avatar,
