@@ -48,19 +48,18 @@ pub(crate) fn routes() -> Router<AppState> {
 
 struct FileRow {
     row: uuid::Uuid,
-    kind: String,
     mime: String,
 }
 
 async fn file_row(db: &PgPool, name: &str, id: i64) -> Result<Option<FileRow>, sqlx::Error> {
-    let row: Option<(uuid::Uuid, String, String)> = sqlx::query_as(
-        "SELECT s.id, a.kind, a.mime FROM about_files a JOIN users s ON s.name = a.name WHERE a.name = $1 AND a.id = $2",
+    let row: Option<(uuid::Uuid, String)> = sqlx::query_as(
+        "SELECT s.id, a.mime FROM about_files a JOIN users s ON s.name = a.name WHERE a.name = $1 AND a.id = $2",
     )
     .bind(name)
     .bind(id)
     .fetch_optional(db)
     .await?;
-    Ok(row.map(|(row, kind, mime)| FileRow { row, kind, mime }))
+    Ok(row.map(|(row, mime)| FileRow { row, mime }))
 }
 
 async fn put_file(
@@ -97,7 +96,7 @@ async fn put_file(
         let inserted: Option<i64> = match sqlx::query_scalar(
             "INSERT INTO about_files (name, id, kind, mime, bytes)
              SELECT $1, $2, $3, $4, $5
-             WHERE (SELECT count(*) FROM about_files WHERE name = $1 AND kind <> 'text') < $6
+             WHERE (SELECT count(*) FROM about_files WHERE name = $1) < $6
              RETURNING id",
         )
         .bind(&name)
@@ -146,14 +145,13 @@ async fn get_file(State(s): State<AppState>, Path((raw, id)): Path<(String, i64)
     let Some(file) = file_row(&s.db, &name, id).await? else {
         return Err(ApiError::new(StatusCode::NOT_FOUND, "no such file"));
     };
-    let ext = ext_of(&file.kind, &file.mime);
+    let ext = ext_of(&file.mime);
     match s3::get(&s.s3, &about_key(file.row, id, ext)).await {
         Ok(Some(bytes)) => {
-            let cache = if file.kind == "text" { "no-store" } else { FILE_CACHE };
             Ok((
                 [
                     (header::CONTENT_TYPE, file.mime),
-                    (header::CACHE_CONTROL, cache.to_owned()),
+                    (header::CACHE_CONTROL, FILE_CACHE.to_owned()),
                     (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_owned()),
                 ],
                 bytes,
@@ -250,7 +248,7 @@ fn sniff_file(b: &[u8]) -> Option<Sniffed> {
     None
 }
 
-pub(crate) fn ext_of(kind: &str, mime: &str) -> &'static str {
+pub(crate) fn ext_of(mime: &str) -> &'static str {
     match mime {
         "image/png" => "png",
         "image/jpeg" => "jpg",
@@ -260,7 +258,6 @@ pub(crate) fn ext_of(kind: &str, mime: &str) -> &'static str {
         "video/webm" => "webm",
         "audio/mpeg" => "mp3",
         "audio/mp4" => "m4a",
-        _ if kind == "text" => "html",
         _ => "bin",
     }
 }
@@ -279,7 +276,7 @@ pub(crate) fn sanitize_html(raw: &str) -> String {
                 break;
             }
             Some(0) => {
-                let n = eat_tag(rest, &mut out, &mut stack, &mut budget, &mut spans);
+                let n = eat_tag(rest, &mut out, &mut stack, &mut spans);
                 if n == 0 {
                     push_text(&mut out, "<", &mut budget);
                     i += '<'.len_utf8();
@@ -304,7 +301,7 @@ pub(crate) fn sanitize_html(raw: &str) -> String {
     out
 }
 
-fn eat_tag(s: &str, out: &mut String, stack: &mut Vec<&'static str>, _budget: &mut usize, spans: &mut usize) -> usize {
+fn eat_tag(s: &str, out: &mut String, stack: &mut Vec<&'static str>, spans: &mut usize) -> usize {
     if !s.starts_with('<') {
         return 0;
     }

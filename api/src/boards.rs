@@ -1081,7 +1081,7 @@ fn feed_event(id: i64, board: &str, slug: &str, subject: &str, kind: &str, text:
     event
 }
 
-async fn claim_image(tx: &mut Transaction<'_, Postgres>, id: Uuid, room: &str, hash: &[u8]) -> Result<(i32, i32), ApiError> {
+async fn claim_image(tx: &mut Transaction<'_, Postgres>, id: Uuid, channel: &str, hash: &[u8]) -> Result<(i32, i32), ApiError> {
     let row: Option<(Option<String>, Option<String>, Option<Vec<u8>>, Option<DateTime<Utc>>, Option<i32>, Option<i32>)> = sqlx::query_as(
         "SELECT posted_kind, intended_kind, claim_poster_hash, claim_expires_at, width, height FROM chat_images WHERE id = $1 FOR UPDATE",
     )
@@ -1100,7 +1100,7 @@ async fn claim_image(tx: &mut Transaction<'_, Postgres>, id: Uuid, room: &str, h
          WHERE id = $1 AND posted_kind IS NULL AND intended_kind = 'board' AND claim_poster_hash = $3 AND claim_expires_at > now()",
     )
     .bind(id)
-    .bind(room)
+    .bind(channel)
     .bind(hash)
     .execute(&mut **tx)
     .await?
@@ -1111,16 +1111,16 @@ async fn claim_image(tx: &mut Transaction<'_, Postgres>, id: Uuid, room: &str, h
     Ok((w.unwrap_or(0), h.unwrap_or(0)))
 }
 
-async fn claim_images(tx: &mut Transaction<'_, Postgres>, ids: &[Uuid], room: &str, hash: &[u8]) -> Result<Vec<HeldImage>, ApiError> {
+async fn claim_images(tx: &mut Transaction<'_, Postgres>, ids: &[Uuid], channel: &str, hash: &[u8]) -> Result<Vec<HeldImage>, ApiError> {
     let mut out = Vec::with_capacity(ids.len());
     for id in ids {
-        let (w, h) = claim_image(tx, *id, room, hash).await?;
+        let (w, h) = claim_image(tx, *id, channel, hash).await?;
         out.push(HeldImage { id: *id, w, h });
     }
     Ok(out)
 }
 
-async fn claim_audio(tx: &mut Transaction<'_, Postgres>, id: Uuid, room: &str, hash: &[u8]) -> Result<HeldAudio, ApiError> {
+async fn claim_audio(tx: &mut Transaction<'_, Postgres>, id: Uuid, channel: &str, hash: &[u8]) -> Result<HeldAudio, ApiError> {
     let row: Option<(Option<String>, Option<String>, Option<Vec<u8>>, Option<DateTime<Utc>>, i32, Option<Vec<i16>>)> = sqlx::query_as(
         "SELECT posted_kind, intended_kind, claim_poster_hash, claim_expires_at, duration_ms, peaks FROM chat_audio WHERE id = $1 FOR UPDATE",
     )
@@ -1139,7 +1139,7 @@ async fn claim_audio(tx: &mut Transaction<'_, Postgres>, id: Uuid, room: &str, h
          WHERE id = $1 AND posted_kind IS NULL AND intended_kind = 'board' AND claim_poster_hash = $3 AND claim_expires_at > now()",
     )
     .bind(id)
-    .bind(room)
+    .bind(channel)
     .bind(hash)
     .execute(&mut **tx)
     .await?
@@ -1150,7 +1150,7 @@ async fn claim_audio(tx: &mut Transaction<'_, Postgres>, id: Uuid, room: &str, h
     Ok(HeldAudio { id, duration_ms, peaks })
 }
 
-async fn claim_file(tx: &mut Transaction<'_, Postgres>, id: Uuid, post: Uuid, room: &str, hash: &[u8]) -> Result<HeldFile, ApiError> {
+async fn claim_file(tx: &mut Transaction<'_, Postgres>, id: Uuid, post: Uuid, channel: &str, hash: &[u8]) -> Result<HeldFile, ApiError> {
     let row = sqlx::query(&format!("SELECT {FILE_COLS}, f.posted_at, f.claim_poster_hash, f.claim_expires_at FROM board_post_files f WHERE f.id = $1 FOR UPDATE"))
         .bind(id)
         .fetch_optional(&mut **tx)
@@ -1182,7 +1182,7 @@ async fn claim_file(tx: &mut Transaction<'_, Postgres>, id: Uuid, post: Uuid, ro
     if let Some(video) = file.video_id {
         let n = sqlx::query("UPDATE chat_videos SET posted_kind = 'public', posted_channel = $2, posted_at = now() WHERE id = $1 AND posted_kind IS NULL")
             .bind(video)
-            .bind(room)
+            .bind(channel)
             .execute(&mut **tx)
             .await?
             .rows_affected();
@@ -1191,7 +1191,7 @@ async fn claim_file(tx: &mut Transaction<'_, Postgres>, id: Uuid, post: Uuid, ro
         }
         sqlx::query("UPDATE chat_images SET posted_kind = 'public', posted_channel = $2, posted_at = now() WHERE id = $1 AND posted_kind IS NULL")
             .bind(file.poster)
-            .bind(room)
+            .bind(channel)
             .execute(&mut **tx)
             .await?;
     }
@@ -1878,8 +1878,8 @@ async fn filter_thread_delete(State(s): State<AppState>, Path((board, slug)): Pa
 }
 
 async fn profile(State(s): State<AppState>, Path(name): Path<String>) -> Result<Response, ApiError> {
-    let live: Option<(Uuid, String)> = sqlx::query_as("SELECT id, name FROM users WHERE lower(name) = lower($1)").bind(&name).fetch_optional(&s.db).await?;
-    if let Some((id, name)) = live {
+    let user: Option<(Uuid, String)> = sqlx::query_as("SELECT id, name FROM users WHERE lower(name) = lower($1)").bind(&name).fetch_optional(&s.db).await?;
+    if let Some((id, name)) = user {
         let diary = diary_rows(&s, id, None, 10).await?;
         return Ok(cached(json!({ "name": name, "ghost": false, "redirect": Value::Null, "diary": diary }), 30));
     }

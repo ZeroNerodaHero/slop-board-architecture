@@ -4,7 +4,7 @@ const RT = process.env.RT_URL || `${BASE.replace(/^http/, 'ws')}/rt`;
 const HTTP = RT.replace(/^ws/, 'http');
 const LOCAL = process.env.LOCAL === '1';
 const REPO = require('path').join(__dirname, '..');
-const PSQL = process.env.PSQL || 'docker compose exec -T database psql -U stream stream';
+const PSQL = process.env.PSQL || 'docker compose exec -T database psql -U nodentity nodentity';
 const REDIS = process.env.REDIS_CLI || 'docker compose exec -T redis redis-cli';
 const RUN = Date.now().toString(36).slice(-5);
 const ROOM = `rt${RUN}`;
@@ -196,7 +196,7 @@ const is = (type, topic) => (f) => f.type === type && (!topic || f.topic === top
   await step('a ticket for an account makes the socket that account', async () => {
     if (!LOCAL) return { skip: 'LOCAL=1 writes the account and the ticket straight to postgres and redis' };
     const name = `rtacct${RUN}`;
-    const id = execSync(`${PSQL} -tAc "INSERT INTO streamers (name) VALUES ('${name}') RETURNING id"`, { cwd: REPO }).toString().trim().split('\n')[0];
+    const id = execSync(`${PSQL} -tAc "INSERT INTO users (name) VALUES ('${name}') RETURNING id"`, { cwd: REPO }).toString().trim().split('\n')[0];
     const ticket = [...Array(32)].map(() => '0123456789abcdef'[Math.floor(Math.random() * 16)]).join('');
     execSync(`${REDIS} SET rtticket:${ticket} ${id} EX 30`, { cwd: REPO });
     a.send({ type: 'auth', ticket });

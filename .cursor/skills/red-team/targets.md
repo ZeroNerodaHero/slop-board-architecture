@@ -61,15 +61,17 @@ Intended: free name = anyone; claimed name = only its login; held name = nobody 
 - **Redis Lua** (`redis::cmd("EVAL")` in `main.rs`, `events.rs`): args are passed as `ARGV`, not
   concatenated into the script. Confirm no script is built with `format!` from input.
 
-## 4. Frontend / XSS — `frontend/src/infra/about.ts`, `About.tsx`, `api/src/about_page.rs` (+ `socials.ts`)
+## 4. Frontend / XSS — `api/src/about_blocks.rs`, `about_md.rs`, `about_page.rs`, `HtmlView.tsx` (+ `socials.ts`)
 
-Intended (docs/about.md): a canvas of fixed block kinds; text is a fragment of a few html tags,
-cleaned by the api (`sanitize_html`) and again by the page (`sanitizeHtml`); media is the owner's
-own uploads, kind sniffed from the bytes; links http(s) only; no css of the person's own.
+Intended (docs/about.md): a grid of fixed block kinds saved with `PUT /api/users/<name>/about-blocks`
+and read with `GET /api/users/<name>/about-blocks`; a text block's `md` is rendered by `about_md`
+and cleaned by `sanitize_html`, and the page parses that html; media is the owner's own uploads,
+kind sniffed from the bytes; links http(s) only; no css of the person's own.
 
-- **`sanitizeHtml` / `sanitize_html`**: an allowlist of tags (`p`, `br`, `b`, `strong`, `i`, `em`,
-  `u`, `s`, `a`, `ul`, `ol`, `li`, `h2`, `h3`, `blockquote`), a drop list whose contents go too
-  (`script`, `style`, `iframe`, `svg`, `form`, ...), no attributes but an `a`'s `href`. Attack
+- **`about_md` / `sanitize_html`**: an allowlist of tags (`p`, `br`, `b`, `strong`, `i`, `em`,
+  `u`, `s`, `a`, `ul`, `ol`, `li`, `h2`, `h3`, `blockquote`, `span`), a drop list whose contents go too
+  (`script`, `style`, `iframe`, `svg`, `form`, ...), no attributes but an `a`'s `href` and a
+  `span`'s whitelisted `data-size`. Attack
   ideas: a parser differential between the api's cleaning and the browser's `DOMParser` (what
   survives one and not the other), entity and encoding tricks in `href`, a tag the drop list
   forgets that still runs or loads, the 10 000-character cut landing inside an entity.

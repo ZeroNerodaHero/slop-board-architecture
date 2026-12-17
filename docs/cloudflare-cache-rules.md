@@ -20,7 +20,7 @@ and for how long, is still the origin's `Cache-Control`:
 | public chat picture / video (`/api/chat-images/*`, `/api/chat-videos/*`) | `public, max-age=86400` |
 | private (group or DM) chat picture / video | `private, no-store` (never kept) |
 | `/api/emotes/*`, `/api/users/*/avatar` | `public, max-age=86400` |
-| `/api/users/*/about-file/*` | `public, max-age=31536000, immutable` (about-page text files: `no-store`) |
+| `/api/users/*/about-file/*` | `public, max-age=31536000, immutable` |
 | html shell: `/`, `/groups`, `/groups/*`, `/login`, `/signup` (`frontend/Caddyfile`) | `public, max-age=0, s-maxage=60, must-revalidate` |
 | every other spa path | `no-cache` (never kept) |
 
@@ -127,7 +127,7 @@ DM, request each url three ways, several times each:
 - [ ] `/api/chat-videos/<public id>`
 - [ ] `/api/emotes/<id>`
 - [ ] `/api/users/<name>/avatar`
-- [ ] `/api/users/<name>/about-file/<id>` (a picture; a text file must stay uncached)
+- [ ] `/api/users/<name>/about-file/<id>`
 
   First: `cf-cache-status: MISS` (or `EXPIRED`). Second: `HIT`, with `cache-control` unchanged
   from the origin's.

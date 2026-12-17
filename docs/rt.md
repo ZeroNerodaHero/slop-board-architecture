@@ -19,10 +19,10 @@ events frames are the same bytes `/events` sends (`me`, `dm`, `notification`, �
 
 browser to server:
 
-- `{"type":"hello","nick"?,"session"?,"token"?,"bot"?,"v":1}` first, within 10s. the login is the cookie on the upgrade.
+- `{"type":"hello"}` first, within 10s. the login is the cookie on the upgrade.
 - `{"type":"sub","rev":N,"topics":[…],"since"?:{"chat:x":"<id>"}}` the **whole** set the browser wants, never a delta. `rev` rises with every frame; a frame whose `rev` is not above the last one applied is a duplicate or arrived late and is dropped. the server diffs the set against what it holds, so a lost frame can never leak a subscription: the next set says it all. `since` replays the lines after that id for each chat topic named (up to 100; a `gap` with no `missed` when there may be more, so the page asks `GET /chat/.../before` or its history route). `fresh`, a list of `chat:<server>/*` topics held, has those wildcards look up their channels again now (a channel was made or opened to this viewer); without it a wildcard is looked up again at most once a minute, on the next set. `peek`, a list of chat topics in the set, holds those topics as peeks: the socket joins them (lines, counts, `since` replay, a per-ip slot, a topic slot) but is not a viewer, so the room's count does not move. a room is counted when any topic in the set that is not a peek covers it (a peeked channel under a held wildcard counts). the next set without the topic in `peek` takes it over and counts it.
 - `{"type":"say","rid":"r1","topic":"chat:x","text":…,"images"?,"video"?,"reply"?}` and `{"type":"react","rid":"r2","topic":"chat:x","id":"<line>","emoji":…,"on":true}`. the topic must be subscribed. answered by `{"type":"ack","rid":"r1","id"?:"<line id>"}` or `{"type":"nack","rid":"r1","error":…,"wait"?:ms}`.
-- `{"type":"auth","ticket":"<32 hex>","nick"?}` changes who the socket is without a reconnect (below).
+- `{"type":"auth","ticket":"<32 hex>"}` changes who the socket is without a reconnect (below).
 
 server to browser:
 
@@ -65,7 +65,7 @@ on by default. `?rt=0` on any page turns it off and keeps it off (`localStorage.
 - **history.** a room subscribes first, then loads its history over http, then merges, deduplicating by id; the set it sends after carries `since` with the newest id it has, and every reconnect does the same, so the server replays the gap. a `gap` is filled over http (the room's newest lines, or the group's).
 - **say and react.** both are asks with a `rid`; the `ack` or `nack` comes back to the tab that asked. 10s with no answer, or a socket that closes first, is a `nack` (`chat is down`). a nack fails that one pending line and puts the text back.
 - **press.** a plain press (`pointerdown`, so mouse down and touch start) on a link to a group calls `pressTopic` with that group's chat topic (`warmServerChat` in `infra/atoms/chat-atoms.ts`, run by the group prefetch). it is a peek in the refcount: held for 5s (`PEEK_TTL_MS`), and a second press restarts the 5s. if the page mounts in that time, its `acquire` takes the peek over: the topic never leaves the set, the server is told it is no longer a peek, and the room is already live, its lines already in. if not, the peek ends and the topic leaves the set. a topic already held is not peeked. the worker sends a topic as a peek only when every tab that holds it is only peeking.
-- **who.** a login, a logout, or a new guest nick sends `identify`: the worker gets a ticket and sends `auth`, and the socket stays up. if the ticket fails the socket reconnects with the new hello.
+- **who.** a login or a logout sends `identify`: the worker gets a ticket and sends `auth`, and the socket stays up. if the ticket fails the socket reconnects with the new hello.
 
 perfdebug: with `?perfdebug=1` (or `localStorage.perfdebug = '1'`) a room prints `[rt perf] chat:<name> press 0 · mount … · subbed … · history … ms` once it is subscribed and its history is in, and every say prints the time to its `ack` or `nack`. without the flag the same points are `performance` marks and measures named `rt:<topic>:<phase>` and `rt:ack:<key>`.
 

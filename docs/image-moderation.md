@@ -221,8 +221,6 @@ refuses it. A video whose length cannot be read is refused. Sounds are still acc
 goes through it. It has to fail closed: a check that errors, times out or cannot be reached
 refuses the upload.
 
-**Not checked:** the about page's text html (`about_page.rs` `put_page`), which is text.
-
 Not done specially: `sexual/minors`. It is stored with the other categories and nothing extra
 happens. `omni-moderation-csam-latest` is never called. CSAM detection is Cloudflare's job, see
 the next section.

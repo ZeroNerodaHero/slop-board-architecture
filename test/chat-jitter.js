@@ -54,7 +54,7 @@ async function open(browser, view, mobile) {
       const words = ['that turn was clean', 'lol', 'gg', 'what car is that', 'the rev match tho', 'first time here hi', 'pog', 'a longer line that wraps onto a second row in a narrow chat panel for sure'];
       let k = 0;
       window.__add = (n) => {
-        for (let i = 0; i < n; i++, k++) room.appendLine({ id: `j${k}`, from: `viewer${(k >> 1) % 5}`, text: `${words[k % 8]} ${k}`, streamer: false, verified: false, groups: [], avatar: k % 3 ? null : 1000 + k, at: t0 + k * 1000, images: [] });
+        for (let i = 0; i < n; i++, k++) room.appendLine({ id: `j${k}`, from: `viewer${(k >> 1) % 5}`, text: `${words[k % 8]} ${k}`, verified: false, groups: [], avatar: k % 3 ? null : 1000 + k, at: t0 + k * 1000, images: [] });
       };
       window.__add(60);
     },

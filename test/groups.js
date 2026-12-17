@@ -95,7 +95,7 @@ const dropAll = async (ctx, names) => {
     return `${slug}: badge trimmed, colour lowercased, ${cap} owned then "${refused.error}"`;
   });
 
-  await step('explore: the maker has it in yours, as owner, with general and a live list', async () => {
+  await step('explore: the maker has it in yours, as owner, with general', async () => {
     const res = await maker.get('/api/explore');
     const data = await body(res);
     expect(res.status() === 200 && data && Array.isArray(data.yours) && Array.isArray(data.discover), `explore got ${res.status()} ${JSON.stringify(data)}`);
@@ -104,11 +104,10 @@ const dropAll = async (ctx, names) => {
     expect(server && !elsewhere, `placed ${JSON.stringify(server)}`);
     expect(server.owner === true, `owner ${JSON.stringify(server.owner)}`);
     expect(server.channels.some((c) => c.name === 'general' && c.can_delete === false), `channels ${JSON.stringify(server.channels)}`);
-    expect(Array.isArray(server.live), `live ${JSON.stringify(server.live)}`);
     const guest = await body(await anon.get('/api/explore'));
     const seen = [...guest.yours, ...guest.discover].find((s) => s.name === slug);
-    expect(seen && seen.mine === false && seen.owner === false && Array.isArray(seen.live), `a guest sees ${JSON.stringify(seen)}`);
-    return `${server.channels.length} channel(s), ${server.live.length} live`;
+    expect(seen && seen.mine === false && seen.owner === false, `a guest sees ${JSON.stringify(seen)}`);
+    return `${server.channels.length} channel(s)`;
   });
 
   await step('another login makes the same title (another address), joins: 204, two members, again 204; no such group 404', async () => {

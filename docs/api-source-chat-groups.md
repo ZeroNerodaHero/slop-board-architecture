@@ -4,36 +4,23 @@ the header comment of each file below and the doc comment of each top-level item
 
 ## `api/src/about_page.rs`
 
-The about tab's page (docs/about.md): a json document of blocks, each `type` plus where it
-sits (`x`, `y`, `z`) and how big it is (`w`, `h`). The bytes are in the bucket, not in the row. A picture, a clip or a
-track goes up on its own (`PUT .../about-file`) and the document names it by id. The text
-is html, cleaned here and cut at 10 000 characters, and that cleaned string is the object
-the document's text block points at. The row keeps only the layout.
+The about files (docs/about.md) and the html cleaner the about blocks share. A picture, a
+clip or a track goes up on its own (`PUT /api/users/<name>/about-file?type=`) and a block
+names it by id; `GET /api/users/<name>/about-file/<id>` serves its bytes from the bucket,
+cached for a year. The kind is sniffed from the bytes (`sniffed`, `sniff_file`), not trusted
+from the name, and every upload goes through image moderation. A name has `FILES_MAX` files.
 
-`const W_MIN`: The smallest a block can be dragged, and the largest. A missing size takes the kind's usual box.
+`const MAX_IMAGE`, `MAX_VIDEO`, `MAX_SOUND`: A picture 2 MB, a clip 12 MB, a track 8 MB.
 
-`const MAX_IMAGE`: A picture, the same ceiling as a scene picture.
+`fn about_key`: The bucket key. The row's uuid, so a rename does not move the object.
 
-`const MAX_VIDEO`: A short clip on the page.
+`fn ext_of`: The file's extension in the bucket, from its mime.
 
-`const MAX_PAGE`: The document: forty texts at the cap, plus the layout.
-
-`struct Paint`: How a block is painted. Fonts are css families already on the machine: nothing is fetched.
-A color is `#rrggbb` or it is dropped. A shape (`line`, `box`, `border`) has no file.
-
-`pub`: The bucket key. The row's uuid, so a rename does not move the object.
-
-`fn plan`: The layout as it will be kept. A text with id 0 is a new object. A picture, clip or track
-must already be one of this name's files, and the same kind.
-
-`fn clamp_size`: A missing size (an older page) takes the kind's usual box. A given size stays between the
-smallest a block can be and `SIZE_MAX`.
-
-`fn sanitize_html`: The text as it is kept: a fragment of the tags a line needs (`p`, `br`, `b`, `i`, `a`, a list,
-a heading), nothing else. A `div` becomes a `p` (that is what a text box writes for a new
-line). A link is http or https, or it is not a link. Script, style, and the rest are dropped
-with what is inside them. Cut at `TEXT_MAX` characters of text. The string is what the bucket
-stores, and what the page draws.
+`fn sanitize_html`: A fragment of the tags a line needs (`p`, `br`, `b`, `strong`, `i`, `em`, `u`, `s`, `a`,
+a list, `h2`, `h3`, `blockquote`, a `span` with a whitelisted `data-size`), nothing else. A
+`div` becomes a `p`. A link is http or https (`http_url`), or it is not a link. Script, style,
+and the rest are dropped with what is inside them. Cut at `TEXT_MAX` characters of text.
+`about_md.rs` runs a text block's rendered markdown through it.
 
 ## `api/src/chat.rs`
 

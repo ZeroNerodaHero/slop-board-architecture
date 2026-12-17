@@ -161,7 +161,7 @@ runs `scripts/backup-pull.sh` as `debian`. It pulls `stream.dump`, `debug.dump` 
 14 days, `/srv/backups/latest` is the newest. Restore on a fresh node:
 
 ```
-cat stream.dump | ssh thinkpad 'sudo docker exec -i database pg_restore -U stream -d stream --clean --if-exists'
+cat nodentity.dump | ssh thinkpad 'sudo docker exec -i database pg_restore -U nodentity -d nodentity --clean --if-exists'
 cat s3.tar.gz | ssh thinkpad 'gunzip | sudo docker exec -i s3 tar -C /data -xf -'
 ```
 

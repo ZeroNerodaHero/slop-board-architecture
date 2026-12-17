@@ -48,10 +48,10 @@ CREATE TABLE IF NOT EXISTS client_errors (
     ua text,
     message text NOT NULL,
     stack text,
-    extra jsonb
+    extra jsonb,
+    machine text NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS client_errors_at_idx ON client_errors (at DESC);
-ALTER TABLE client_errors ADD COLUMN IF NOT EXISTS machine text NOT NULL DEFAULT '';
 ";
 
 pub(crate) async fn connect(main: &PgPool, url: &str) -> Option<PgPool> {

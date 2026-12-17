@@ -245,7 +245,7 @@ const checkMedia = (ctx, kind, bytes, type, place) =>
     data: bytes
   });
 const compose = (...args) => execFileSync('docker', ['compose', 'exec', '-T', ...args], { cwd: REPO, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
-const sql = (query) => compose('database', 'psql', '-U', 'stream', '-d', 'stream', '-tAc', query);
+const sql = (query) => compose('database', 'psql', '-U', 'nodentity', '-d', 'nodentity', '-tAc', query);
 
 const textInner = (text) => ({ v: 1, kind: 'text', text, mentions: [], reply: null, images: [], video: null, audio: null, embed: null });
 const controlInner = (shield) => ({ ...textInner(''), kind: 'control', control: { shield } });

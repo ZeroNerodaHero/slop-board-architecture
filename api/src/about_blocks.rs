@@ -27,9 +27,6 @@ const ALIGNS: [&str; 3] = ["left", "center", "right"];
 const VALIGNS: [&str; 3] = ["top", "middle", "bottom"];
 const PAD_MAX: i64 = 48;
 const PAD_DEFAULT: i64 = 12;
-const SPAN_MIN: i64 = 3;
-const SPAN_MAX: i64 = 12;
-const OLD_COLS: i64 = 12;
 pub(crate) const GRID_PRESETS: [(&str, i64); 3] = [("small", 8), ("normal", 16), ("large", 32)];
 pub(crate) const LEGACY_COLS: i64 = 10;
 pub(crate) const NEW_COLS: i64 = GRID_PRESETS[1].1;
@@ -37,9 +34,6 @@ const PHONE_PRESETS: [(&str, i64); 3] = [("small", 1), ("normal", 2), ("large", 
 const PHONE_COLS: i64 = PHONE_PRESETS[1].1;
 const ROWS_MAX: i64 = 100;
 const H_MAX: i64 = 20;
-const UNIT_PX: i64 = 66;
-const CHARS_PER_CELL: i64 = 9;
-pub(crate) const DOC_V: i64 = 3;
 const TITLE_MAX: usize = 80;
 const SUB_MAX: usize = 160;
 const LABEL_MAX: usize = 40;
@@ -65,8 +59,6 @@ pub(crate) struct Item {
 pub(crate) struct Block {
     pub(crate) id: String,
     pub(crate) kind: String,
-    #[serde(skip_serializing)]
-    pub(crate) span: i64,
     pub(crate) col: i64,
     pub(crate) row: i64,
     pub(crate) w: i64,
@@ -101,7 +93,6 @@ pub(crate) struct Block {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct Doc {
-    pub(crate) v: i64,
     pub(crate) cols: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) pcols: Option<i64>,
@@ -147,9 +138,7 @@ fn stored_pcols(pcols: i64) -> Option<i64> {
 }
 
 fn doc_cols(doc: &Doc) -> i64 {
-    if doc.v < DOC_V {
-        LEGACY_COLS
-    } else if doc.cols == 0 && doc.blocks.is_empty() {
+    if doc.cols == 0 && doc.blocks.is_empty() {
         NEW_COLS
     } else if good_cols(doc.cols) {
         doc.cols
@@ -192,74 +181,11 @@ fn wants(kind: &str) -> Wants {
     }
 }
 
-fn default_span(kind: &str) -> i64 {
-    match kind {
-        "heading" | "gallery" | "divider" => 12,
-        "buttons" | "socials" | "sound" => 4,
-        _ => 6,
-    }
-}
-
 pub(crate) fn default_rows(kind: &str) -> i64 {
     match kind {
         "panel" | "image" | "gallery" | "clip" => 3,
         "socials" | "sound" | "divider" => 1,
         _ => 2,
-    }
-}
-
-fn text_rows(b: &Block, w: i64, cols: i64) -> i64 {
-    let per = usize::try_from((w * CHARS_PER_CELL * LEGACY_COLS / cols).max(8)).unwrap_or(8);
-    let mut lines = usize::from(b.kind == "panel" && !b.title.trim().is_empty());
-    for l in b.md.lines() {
-        let n = l.trim().chars().count();
-        if n > 0 {
-            lines += n.div_ceil(per);
-        }
-    }
-    let px = i64::try_from(lines).unwrap_or(H_MAX * UNIT_PX) * 20 + 28;
-    let unit = UNIT_PX * LEGACY_COLS;
-    (px * cols + unit - 1) / unit
-}
-
-fn rows_for(b: &Block, w: i64, cols: i64) -> i64 {
-    let d = default_rows(&b.kind);
-    if matches!(b.kind.as_str(), "text" | "quote" | "panel") {
-        d.max(text_rows(b, w, cols)).min(h_max(cols))
-    } else {
-        d
-    }
-}
-
-fn to_ten(x: i64) -> i64 {
-    (x * LEGACY_COLS * 2 + OLD_COLS) / (OLD_COLS * 2)
-}
-
-pub(crate) fn flow(blocks: &[Block]) -> Vec<Block> {
-    let mut out = Vec::with_capacity(blocks.len());
-    let (mut x, mut row, mut tallest) = (0, 1, 0);
-    for b in blocks {
-        let span = if b.span <= 0 { default_span(&b.kind) } else { b.span.clamp(SPAN_MIN, SPAN_MAX) };
-        if x + span > OLD_COLS {
-            row += tallest;
-            x = 0;
-            tallest = 0;
-        }
-        let start = to_ten(x);
-        let w = (to_ten(x + span) - start).max(1);
-        let h = rows_for(b, w, LEGACY_COLS);
-        out.push(Block { col: start + 1, row, w, h, span: 0, ..b.clone() });
-        x += span;
-        tallest = tallest.max(h);
-    }
-    out
-}
-
-fn laid(doc: &Doc) -> Vec<Block> {
-    if doc.v >= DOC_V {
-        doc.blocks.clone()
-    } else {
-        flow(&doc.blocks)
     }
 }
 
@@ -535,7 +461,7 @@ fn normalize(blocks: &[Block], have: &Files, cols: i64) -> Vec<Block> {
 
 fn read_doc(doc: &Doc, have: &Files) -> Page {
     let cols = doc_cols(doc);
-    Page { cols, pcols: doc_pcols(doc), blocks: normalize(&laid(doc), have, cols) }
+    Page { cols, pcols: doc_pcols(doc), blocks: normalize(&doc.blocks, have, cols) }
 }
 
 fn empty_page() -> Page {
@@ -656,7 +582,7 @@ pub(crate) async fn file_bytes(s: &AppState, p: &Published, id: i64) -> Option<V
     if kind != "image" {
         return None;
     }
-    s3::get(&s.s3, &about_key(row, id, ext_of(kind, mime))).await.ok().flatten()
+    s3::get(&s.s3, &about_key(row, id, ext_of(mime))).await.ok().flatten()
 }
 
 pub(crate) fn routes() -> Router<AppState> {
@@ -715,11 +641,11 @@ fn draft_doc(body: DraftBody, have: &Files) -> Result<Doc, ApiError> {
         return Err(bad("bad phone grid size"));
     }
     let blocks = clean_all(&body.blocks, have, cols)?;
-    Ok(Doc { v: DOC_V, cols, pcols: stored_pcols(pcols), blocks })
+    Ok(Doc { cols, pcols: stored_pcols(pcols), blocks })
 }
 
 fn doc_of(page: Page) -> Doc {
-    Doc { v: DOC_V, cols: page.cols, pcols: stored_pcols(page.pcols), blocks: page.blocks }
+    Doc { cols: page.cols, pcols: stored_pcols(page.pcols), blocks: page.blocks }
 }
 
 async fn put_draft(State(s): State<AppState>, Name(name): Name, me: Me, body: Result<Json<DraftBody>, JsonRejection>) -> ApiResult {
@@ -893,17 +819,17 @@ pub(crate) async fn kept_by_blocks(conn: &mut PgConnection, name: &str) -> Resul
 
 async fn sweep(s: &AppState, conn: &mut PgConnection, name: &str, row: uuid::Uuid) -> Result<(), ApiError> {
     let kept = kept_by_blocks(&mut *conn, name).await?;
-    let stale: Vec<(i64, String, String)> = sqlx::query_as(
-        "SELECT id, kind, mime FROM about_files WHERE name = $1 AND kind <> 'text' AND created_at < now() - interval '1 hour'",
+    let stale: Vec<(i64, String)> = sqlx::query_as(
+        "SELECT id, mime FROM about_files WHERE name = $1 AND created_at < now() - interval '1 hour'",
     )
     .bind(name)
     .fetch_all(&mut *conn)
     .await?;
-    for (id, kind, mime) in stale {
+    for (id, mime) in stale {
         if kept.contains(&id) {
             continue;
         }
-        if let Err(e) = s3::delete(&s.s3, &about_key(row, id, ext_of(&kind, &mime))).await {
+        if let Err(e) = s3::delete(&s.s3, &about_key(row, id, ext_of(&mime))).await {
             log::warn!("s3: {name}'s about file {id} is on no page, and the object stayed: {e}");
             continue;
         }
@@ -931,10 +857,6 @@ mod tests {
 
     fn at(kind: &str, id: &str, col: i64, row: i64, w: i64, h: i64) -> Block {
         Block { kind: kind.to_owned(), id: id.to_owned(), col, row, w, h, ..Block::default() }
-    }
-
-    fn spans(kinds: &[(&str, i64)]) -> Vec<Block> {
-        kinds.iter().map(|(kind, span)| Block { kind: (*kind).to_owned(), span: *span, ..Block::default() }).collect()
     }
 
     fn rects(blocks: &[Block]) -> Vec<(i64, i64, i64, i64)> {
@@ -974,7 +896,7 @@ mod tests {
 
     #[test]
     fn the_legacy_grid_is_ten_columns() {
-        assert_eq!((LEGACY_COLS, rows_max(LEGACY_COLS), h_max(LEGACY_COLS), DOC_V), (10, 100, 20, 3));
+        assert_eq!((LEGACY_COLS, rows_max(LEGACY_COLS), h_max(LEGACY_COLS)), (10, 100, 20));
         assert_eq!(NEW_COLS, 16);
     }
 
@@ -1040,7 +962,7 @@ mod tests {
         assert_eq!(draft_doc(body, &have).unwrap_err().message(), "block off the grid");
         let body: DraftBody = serde_json::from_value(json!({ "cols": 32, "blocks": [{ "id": "a", "kind": "text", "col": 1, "row": 1, "w": 32, "h": 2 }] })).unwrap();
         let doc = draft_doc(body, &have).unwrap();
-        assert_eq!((doc.cols, doc.v), (32, DOC_V));
+        assert_eq!(doc.cols, 32);
         let body: DraftBody = serde_json::from_value(json!({ "cols": 12, "blocks": [] })).unwrap();
         assert_eq!(draft_doc(body, &have).unwrap_err().message(), "bad grid size");
     }
@@ -1049,24 +971,22 @@ mod tests {
     fn a_new_page_is_sixteen_columns_and_an_old_one_keeps_ten() {
         let have = files();
         assert_eq!(empty_page().cols, NEW_COLS);
-        let old: Doc = serde_json::from_value(json!({ "v": 3, "blocks": [{ "id": "a", "kind": "text", "col": 9, "row": 1, "w": 2, "h": 2 }] })).unwrap();
+        let old: Doc = serde_json::from_value(json!({ "blocks": [{ "id": "a", "kind": "text", "col": 9, "row": 1, "w": 2, "h": 2 }] })).unwrap();
         let page = read_doc(&old, &have);
         assert_eq!((page.cols, rects(&page.blocks)), (LEGACY_COLS, vec![(9, 1, 2, 2)]));
-        let empty: Doc = serde_json::from_value(json!({ "v": 3, "blocks": [] })).unwrap();
+        let empty: Doc = serde_json::from_value(json!({ "blocks": [] })).unwrap();
         assert_eq!(read_doc(&empty, &have).cols, NEW_COLS);
-        let flowed = Doc { v: 2, cols: 32, pcols: None, blocks: spans(&[("divider", 6)]) };
-        assert_eq!(read_doc(&flowed, &have).cols, LEGACY_COLS);
-        let wide: Doc = serde_json::from_value(json!({ "v": 3, "cols": 32, "blocks": [{ "id": "a", "kind": "text", "col": 30, "row": 1, "w": 3, "h": 2 }] })).unwrap();
+        let wide: Doc = serde_json::from_value(json!({ "cols": 32, "blocks": [{ "id": "a", "kind": "text", "col": 30, "row": 1, "w": 3, "h": 2 }] })).unwrap();
         let page = read_doc(&wide, &have);
         assert_eq!((page.cols, rects(&page.blocks)), (32, vec![(30, 1, 3, 2)]));
-        let odd: Doc = serde_json::from_value(json!({ "v": 3, "cols": 12, "blocks": [{ "id": "a", "kind": "text", "col": 1, "row": 1, "w": 2, "h": 2 }] })).unwrap();
+        let odd: Doc = serde_json::from_value(json!({ "cols": 12, "blocks": [{ "id": "a", "kind": "text", "col": 1, "row": 1, "w": 2, "h": 2 }] })).unwrap();
         assert_eq!(read_doc(&odd, &have).cols, LEGACY_COLS);
     }
 
     #[test]
     fn a_doc_without_phone_cols_is_two_columns_and_stays_untouched() {
         let have = files();
-        let raw = json!({ "v": DOC_V, "cols": 16, "blocks": [{ "id": "a", "kind": "text", "col": 1, "row": 1, "w": 4, "h": 2 }] });
+        let raw = json!({ "cols": 16, "blocks": [{ "id": "a", "kind": "text", "col": 1, "row": 1, "w": 4, "h": 2 }] });
         let doc: Doc = serde_json::from_value(raw).unwrap();
         assert_eq!(doc.pcols, None);
         let page = read_doc(&doc, &have);
@@ -1093,56 +1013,18 @@ mod tests {
             let body: DraftBody = serde_json::from_value(json!({ "cols": 16, "pcols": n, "blocks": [] })).unwrap();
             assert_eq!(draft_doc(body, &have).unwrap_err().message(), "bad phone grid size", "{n}");
         }
-        let odd: Doc = serde_json::from_value(json!({ "v": DOC_V, "cols": 16, "pcols": 9, "blocks": [] })).unwrap();
+        let odd: Doc = serde_json::from_value(json!({ "cols": 16, "pcols": 9, "blocks": [] })).unwrap();
         assert_eq!(read_doc(&odd, &have).pcols, PHONE_COLS);
     }
 
     #[test]
     fn publishing_keeps_the_columns() {
         let have = files();
-        let draft = Doc { v: DOC_V, cols: 32, pcols: None, blocks: vec![at("text", "a", 30, 1, 3, 2)] };
+        let draft = Doc { cols: 32, pcols: None, blocks: vec![at("text", "a", 30, 1, 3, 2)] };
         let published = doc_of(read_doc(&draft, &have));
         let stored: Doc = serde_json::from_value(serde_json::to_value(&published).unwrap()).unwrap();
         assert_eq!(stored.cols, 32);
         assert_eq!(read_doc(&stored, &have), read_doc(&draft, &have));
-    }
-
-    #[test]
-    fn text_height_scales_with_the_columns() {
-        let mut long = at("text", "a", 1, 1, 5, 2);
-        long.md = "word ".repeat(60);
-        assert_eq!(rows_for(&long, 5, LEGACY_COLS), 3);
-        assert_eq!(rows_for(&long, 8, 16), 5);
-        assert_eq!(rows_for(&long, 16, 32), 9);
-    }
-
-    #[test]
-    fn old_rows_map_their_edges_onto_ten_columns() {
-        type Case<'a> = (&'a [i64], &'a [(i64, i64)]);
-        let cases: [Case; 5] = [
-            (&[3, 3, 3, 3], &[(1, 3), (4, 2), (6, 3), (9, 2)]),
-            (&[4, 4, 4], &[(1, 3), (4, 4), (8, 3)]),
-            (&[6, 6], &[(1, 5), (6, 5)]),
-            (&[8, 4], &[(1, 7), (8, 3)]),
-            (&[12], &[(1, 10)]),
-        ];
-        for (old, want) in cases {
-            let kinds: Vec<(&str, i64)> = old.iter().map(|s| ("divider", *s)).collect();
-            let out = flow(&spans(&kinds));
-            let got: Vec<(i64, i64)> = out.iter().map(|b| (b.col, b.w)).collect();
-            assert_eq!(got, want.to_vec(), "{old:?}");
-            assert!(out.iter().all(|b| b.row == 1 && b.h == 1));
-        }
-    }
-
-    #[test]
-    fn old_rows_stack_by_their_tallest_block() {
-        let out = flow(&spans(&[("image", 6), ("socials", 4), ("heading", 12), ("sound", 4), ("sound", 4), ("sound", 4), ("text", 8)]));
-        assert_eq!(rects(&out), vec![(1, 1, 5, 3), (6, 1, 3, 1), (1, 4, 10, 2), (1, 6, 3, 1), (4, 6, 4, 1), (8, 6, 3, 1), (1, 7, 7, 2)]);
-        let mut long = spans(&[("text", 6)]);
-        long[0].md = "word ".repeat(60);
-        assert_eq!(flow(&long)[0].h, 3);
-        assert_eq!(rects(&flow(&spans(&[("text", 0)]))), vec![(1, 1, 5, 2)]);
     }
 
     #[test]
@@ -1177,13 +1059,7 @@ mod tests {
         let have = files();
         let out = normalize(&[at("text", "a", 1, 1, 4, 2), at("text", "b", 2, 2, 3, 3), at("text", "c", 9, 1, 5, 1), at("text", "d", 1, 0, 2, 30)], &have, LEGACY_COLS);
         assert_eq!(rects(&out), vec![(1, 1, 4, 2), (2, 3, 3, 3), (6, 1, 5, 1), (1, 6, 2, 20)]);
-        let mut old = spans(&[("divider", 6), ("divider", 6)]);
-        old[0].id = "a".into();
-        old[1].id = "b".into();
-        let doc = Doc { v: 2, cols: 0, pcols: None, blocks: old };
-        assert_eq!(rects(&normalize(&laid(&doc), &have, LEGACY_COLS)), vec![(1, 1, 5, 1), (6, 1, 5, 1)]);
-        let doc = Doc { v: DOC_V, cols: 0, pcols: None, blocks: vec![at("divider", "a", 4, 7, 2, 1)] };
-        assert_eq!(rects(&normalize(&laid(&doc), &have, LEGACY_COLS)), vec![(4, 7, 2, 1)]);
+        assert_eq!(rects(&normalize(&[at("divider", "a", 4, 7, 2, 1)], &have, LEGACY_COLS)), vec![(4, 7, 2, 1)]);
     }
 
     #[test]
@@ -1406,7 +1282,7 @@ mod tests {
         heading.fill = "image".into();
         heading.bg = 7;
         let saved = clean_all(&[heading], &have, LEGACY_COLS).unwrap();
-        let doc = serde_json::to_value(Doc { v: DOC_V, cols: LEGACY_COLS, pcols: None, blocks: saved.clone() }).unwrap();
+        let doc = serde_json::to_value(Doc { cols: LEGACY_COLS, pcols: None, blocks: saved.clone() }).unwrap();
         assert!(doc["blocks"][0].get("span").is_none());
         assert_eq!(doc["blocks"][0]["w"], 10);
         let back: Doc = serde_json::from_value(doc).unwrap();
@@ -1415,7 +1291,7 @@ mod tests {
     }
 
     fn preset(file: i64) -> Doc {
-        Doc { v: DOC_V, cols: 16, pcols: None, blocks: vec![Block { file, ..at("image", "a", 1, 1, 2, 2) }] }
+        Doc { cols: 16, pcols: None, blocks: vec![Block { file, ..at("image", "a", 1, 1, 2, 2) }] }
     }
 
     #[test]

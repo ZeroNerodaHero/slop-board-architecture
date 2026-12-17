@@ -53,7 +53,7 @@ async function pollUntil(fn, until, { timeout, interval = 250, label }) {
 }
 const compose = (...args) => execFileSync('docker', ['compose', 'exec', '-T', ...args], { cwd: REPO, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 const redis = (...args) => compose('redis', 'redis-cli', ...args);
-const sql = (query) => compose('database', 'psql', '-U', 'stream', '-d', 'stream', '-tAc', query);
+const sql = (query) => compose('database', 'psql', '-U', 'nodentity', '-d', 'nodentity', '-tAc', query);
 
 const PAGE = `<!doctype html><title>voice</title><body><script>
 window.v = { seats: [], error: null, answered: false };

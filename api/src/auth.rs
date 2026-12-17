@@ -606,11 +606,11 @@ fn rename_wait(last: Option<DateTime<Utc>>, returning: bool, now: DateTime<Utc>)
 }
 
 pub(crate) async fn take_free_row(conn: &mut PgConnection, free: Uuid, me: Uuid, new: &str) -> Result<Vec<String>, ApiError> {
-    let abouts: Vec<(i64, String, String)> =
-        sqlx::query_as("SELECT id, kind, mime FROM about_files WHERE name = $1").bind(new).fetch_all(&mut *conn).await?;
+    let abouts: Vec<(i64, String)> =
+        sqlx::query_as("SELECT id, mime FROM about_files WHERE name = $1").bind(new).fetch_all(&mut *conn).await?;
     let mut orphaned = profile::picture_keys(free);
-    for (id, kind, mime) in &abouts {
-        orphaned.push(crate::about_page::about_key(free, *id, crate::about_page::ext_of(kind, mime)));
+    for (id, mime) in &abouts {
+        orphaned.push(crate::about_page::about_key(free, *id, crate::about_page::ext_of(mime)));
     }
     sqlx::query("DELETE FROM about_files WHERE name = $1").bind(new).execute(&mut *conn).await?;
     sqlx::query(

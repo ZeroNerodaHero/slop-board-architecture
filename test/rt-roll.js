@@ -46,7 +46,7 @@ class FakeChat {
 
   line(from, text) {
     this.seq += 1;
-    const line = { id: `${1700000000000 + this.seq}-0`, from, text, at: Date.now(), streamer: false, verified: true, groups: [], avatar: null };
+    const line = { id: `${1700000000000 + this.seq}-0`, from, text, at: Date.now(), verified: true, groups: [], avatar: null };
     this.lines.push(line);
     return line;
   }

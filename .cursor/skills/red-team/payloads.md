@@ -87,15 +87,16 @@ curl -b "$J" -I "$BASE/api/users/redteam-a/avatar?v=<version>"
 # to sneak svg or text/html past the allowlist in profile.rs.
 ```
 
-## About-page html sanitizer — the client showcase
+## About-blocks html — the client showcase
 
-`sanitizeHtml(raw)` (`frontend/src/infra/about.ts`) runs in the browser and `sanitize_html`
-(`api/src/about_page.rs`) on the api. Test both:
+A text block's `md` is rendered to html by `api/src/about_md.rs` and cleaned by `sanitize_html`
+(`api/src/about_page.rs`); the browser parses that html in `HtmlView.tsx`. Test both:
 
-- On the api: `PUT /api/users/<a name you own>/about-page` with a text block, then read the
-  object back and see what was kept.
-- In the browser: devtools on a page that imports `about.ts`, or a tiny `/tmp/redteam/html.html`
-  with the same logic; feed candidate payloads and inspect the returned string and what renders.
+- On the api: `PUT /api/users/<a name you own>/about-blocks` with a text block whose `md` is the
+  payload, then `GET /api/users/<name>/about-blocks/draft` (or publish and `GET .../about-blocks`)
+  and read the block's `html`.
+- In the browser: devtools on the about tab, or a tiny `/tmp/redteam/html.html` with the same
+  logic; feed candidate payloads and inspect the returned string and what renders.
 - Payload families (goal: markup that survives AND loads, runs, or escapes the block):
   - tags the drop list forgets, and namespaced or malformed tags the two parsers read differently.
   - `href` values: `javascript:` with entities, tabs or newlines inside the scheme, protocol-relative

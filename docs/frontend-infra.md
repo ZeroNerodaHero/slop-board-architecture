@@ -357,7 +357,7 @@ Only the string sent changes: the browser's own local description is left as it 
 
 Being in a voice channel (docs/voice.md). One call at a time, for the whole tab: a join asks
 the api for a grant (`POST /api/groups/:group/voice/:channel/join`), opens `/voice`, and its
-first frame is `{role: 'voice', grant, sdp}` with an offer of 1 sendrecv mic and 15 recvonly
+first frame is `{grant, sdp}` with an offer of 1 sendrecv mic and 15 recvonly
 audio m-lines (voice/src/voice.rs). The voice server answers `{sdp}` or `{error}`, then
 `{event: 'seats', seats: [{seat, user, line}]}` on every join and leave: `line` is the m-line
 that person is heard on. Who is in which channel is the room's (`voice` in room-atoms.ts,
