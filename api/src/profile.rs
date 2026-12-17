@@ -67,10 +67,6 @@ pub(crate) async fn load_profile(db: &PgPool, name: &str) -> Result<Profile, sql
     Ok(Profile { name: name.to_owned(), bio, avatar, verified, oauth_verified, joined, socials, about })
 }
 
-async fn row_id(db: &PgPool, name: &str) -> Result<Option<Uuid>, sqlx::Error> {
-    sqlx::query_scalar("SELECT id FROM streamers WHERE name = $1").bind(name).fetch_optional(db).await
-}
-
 
 fn avatar_key(id: Uuid) -> String {
     format!("avatars/{id}.jpg")
@@ -87,13 +83,6 @@ fn no_picture() -> ApiError {
 fn picture_failed(name: &str, what: &str, err: String) -> ApiError {
     log::error!("s3 avatar {name}: {err}");
     ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, what)
-}
-
-#[allow(clippy::too_many_arguments)]
-async fn look(s: &AppState, me: &Me, row: Uuid, headers: &HeaderMap, kind: UploadKind, mime: &str, key: Option<&str>, body: &[u8]) -> Result<moderate::Passed, ApiError> {
-    let ip = crate::ratelimit::forwarded_ip(headers);
-    let who = me.0.as_ref().map_or(row, |a| a.id);
-    moderate::check(s, moderate::Upload { kind, who: Some(who), ip: ip.as_deref(), mime, key, sha: None }, body).await
 }
 
 async fn get_avatar(State(s): State<AppState>, Name(name): Name, RawQuery(q): RawQuery) -> Result<Response, ApiError> {
@@ -186,7 +175,9 @@ async fn put_avatar(
                 .map_err(|why| ApiError::new(StatusCode::BAD_REQUEST, why))?
         }
     };
-    look(&s, &me, id, &headers, UploadKind::Avatar, pictures::WEBP, Some(&avatar_key(id)), &body).await?;
+    let ip = crate::ratelimit::forwarded_ip(&headers);
+    let key = avatar_key(id);
+    moderate::check(&s, moderate::Upload { kind: UploadKind::Avatar, who: Some(id), ip: ip.as_deref(), mime: pictures::WEBP, key: Some(&key), sha: None }, &body).await?;
     if let Err(e) = s3::put(&s.s3, &avatar_key(id), &body, pictures::WEBP).await {
         return Err(picture_failed(&name, "could not save the picture", e));
     }
@@ -200,19 +191,17 @@ async fn delete_avatar(
     Name(name): Name,
     me: Me,
 ) -> Result<StatusCode, ApiError> {
-    auth::may_act_as(&name, &me)?;
+    let id = auth::may_act_as(&name, &me)?.id;
     let version: Option<i64> = sqlx::query_scalar("SELECT (EXTRACT(EPOCH FROM COALESCE(avatar_at, custom_avatar_at)))::bigint FROM streamers WHERE name = $1")
         .bind(&name)
         .fetch_optional(&s.db)
         .await?
         .flatten();
-    if let Some(id) = row_id(&s.db, &name).await? {
-        if let Err(e) = s3::delete(&s.s3, &avatar_key(id)).await {
-            return Err(picture_failed(&name, "could not remove the picture", e));
-        }
+    if let Err(e) = s3::delete(&s.s3, &avatar_key(id)).await {
+        return Err(picture_failed(&name, "could not remove the picture", e));
     }
-    sqlx::query("UPDATE streamers SET avatar_at = NULL, custom_avatar_at = NULL, updated_at = now() WHERE name = $1")
-        .bind(&name)
+    sqlx::query("UPDATE streamers SET avatar_at = NULL, custom_avatar_at = NULL, updated_at = now() WHERE id = $1")
+        .bind(id)
         .execute(&s.db)
         .await?;
     let bare = format!("/api/users/{name}/avatar");
