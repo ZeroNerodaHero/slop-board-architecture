@@ -437,7 +437,7 @@ fn config() -> anyhow::Result<Config> {
         docker: get("DOCKER_HOST").unwrap_or_else(|| "tcp://ctl-docker:2375".into()),
         secret,
         hub_ip,
-        project: get("COMPOSE_PROJECT").unwrap_or_else(|| "stream".into()),
+        project: get("COMPOSE_PROJECT").unwrap_or_else(|| "nodentity".into()),
         name: get("MACHINE_NAME").filter(|n| crate::fleet::node_name_ok(n)),
         fleet_url: get("FLEET_URL").unwrap_or_else(|| format!("http://{hub}:4400")).trim_end_matches('/').to_owned(),
         wanted: PathBuf::from(get("WANTED_FILE").unwrap_or_else(|| "/run/wanted/registration.json".into())),
@@ -465,7 +465,7 @@ mod tests {
 
     #[test]
     fn a_shell_only_opens_in_app_services_without_the_docker_socket() {
-        let app = |svc: &str| json!({ "Labels": { "com.docker.compose.project": "stream", "com.docker.compose.service": svc }, "Mounts": [] });
+        let app = |svc: &str| json!({ "Labels": { "com.docker.compose.project": "nodentity", "com.docker.compose.service": svc }, "Mounts": [] });
         for svc in EXEC_SERVICES {
             assert!(shell_ok(&app(svc)), "{svc}");
         }
@@ -490,7 +490,7 @@ mod tests {
     #[test]
     fn an_app_instance_has_a_shell_when_its_role_label_says_so() {
         let inst = |svc: &str, role: Option<&str>| {
-            let mut labels = json!({ "com.docker.compose.project": "stream", "com.docker.compose.service": svc });
+            let mut labels = json!({ "com.docker.compose.project": "nodentity", "com.docker.compose.service": svc });
             if let Some(r) = role {
                 labels["slop.role"] = json!(r);
             }
@@ -538,7 +538,7 @@ mod tests {
 
     #[test]
     fn only_plain_ids() {
-        assert!(valid_id("stream-api-1"));
+        assert!(valid_id("nodentity-api-1"));
         assert!(valid_id("0123abcdef"));
         assert!(!valid_id(""));
         assert!(!valid_id("../create"));
@@ -549,14 +549,14 @@ mod tests {
 
     #[test]
     fn only_this_stacks_containers() {
-        let mine = json!({ "Id": "abc", "Names": ["/api"], "Labels": { "com.docker.compose.project": "stream", "com.docker.compose.service": "api" }, "State": "running", "Status": "Up 2 hours", "Image": "stream-api" });
+        let mine = json!({ "Id": "abc", "Names": ["/api"], "Labels": { "com.docker.compose.project": "nodentity", "com.docker.compose.service": "api" }, "State": "running", "Status": "Up 2 hours", "Image": "nodentity-api" });
         let other = json!({ "Id": "def", "Names": ["/x"], "Labels": { "com.docker.compose.project": "other" } });
-        let inspect = json!({ "Config": { "Labels": { "com.docker.compose.project": "stream" } } });
-        assert!(in_project(&mine, "stream"));
-        assert!(!in_project(&other, "stream"));
-        assert!(!in_project(&json!({}), "stream"));
-        assert!(in_project(&inspect, "stream"));
-        assert_eq!(summary(&mine), json!({ "id": "abc", "name": "api", "service": "api", "image": "stream-api", "state": "running", "status": "Up 2 hours", "shell": true }));
+        let inspect = json!({ "Config": { "Labels": { "com.docker.compose.project": "nodentity" } } });
+        assert!(in_project(&mine, "nodentity"));
+        assert!(!in_project(&other, "nodentity"));
+        assert!(!in_project(&json!({}), "nodentity"));
+        assert!(in_project(&inspect, "nodentity"));
+        assert_eq!(summary(&mine), json!({ "id": "abc", "name": "api", "service": "api", "image": "nodentity-api", "state": "running", "status": "Up 2 hours", "shell": true }));
     }
 
     #[test]

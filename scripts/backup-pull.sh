@@ -29,10 +29,10 @@ rm -rf "$part"
 mkdir -m 0700 "$part"
 trap 'rm -rf "$part"' EXIT
 
-"${SSH[@]}" 'sudo docker exec database pg_dump -U stream -Fc stream' > "$part/stream.dump" || die "pg_dump stream failed"
-[ "$(head -c 5 "$part/stream.dump")" = PGDMP ] || die "stream.dump is not a postgres dump"
-if "${SSH[@]}" 'sudo docker exec database psql -U stream -d stream -tAc "SELECT 1 FROM pg_database WHERE datname = '"'"'debug'"'"'"' | grep -q 1; then
-  "${SSH[@]}" 'sudo docker exec database pg_dump -U stream -Fc debug' > "$part/debug.dump" || die "pg_dump debug failed"
+"${SSH[@]}" 'sudo docker exec database pg_dump -U nodentity -Fc nodentity' > "$part/nodentity.dump" || die "pg_dump nodentity failed"
+[ "$(head -c 5 "$part/nodentity.dump")" = PGDMP ] || die "nodentity.dump is not a postgres dump"
+if "${SSH[@]}" 'sudo docker exec database psql -U nodentity -d nodentity -tAc "SELECT 1 FROM pg_database WHERE datname = '"'"'debug'"'"'"' | grep -q 1; then
+  "${SSH[@]}" 'sudo docker exec database pg_dump -U nodentity -Fc debug' > "$part/debug.dump" || die "pg_dump debug failed"
 fi
 "${SSH[@]}" 'sudo docker exec s3 tar -C /data -cf - .' | gzip -1 > "$part/s3.tar.gz" || die "copying the s3 data failed"
 gzip -t "$part/s3.tar.gz" || die "s3.tar.gz is broken"

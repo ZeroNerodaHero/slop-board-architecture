@@ -333,7 +333,7 @@ class Screen(unittest.TestCase):
         c.put("host", {"cpu": 46.0, "iowait": 2.5, "cores": 8, "load": ["4.85", "5.38", "5.45"], "mem": (5 * 2**30, 23 * 2**30), "swap": (2**28, 2**31),
                        "disks": [("/", 6 * 2**30, 56 * 2**30), ("/var/lib/docker", 2**30, 21 * 2**30)], "uptime": 90000, "top": [("ffmpeg", 51.0, "1"), ("node", 10.0, "2")],
                        "ffmpeg": [("ffmpeg", 51.0, "1")], "ffmpeg_cpu": 51.0, "ffmpeg_count": 1, "net": {"iface": "eth0", "rx": 1e6, "tx": 2e7}})
-        ps = [{"Names": f"svc{i}-node9", "State": "running" if i else "exited", "Status": "Up 2 hours (healthy)" if i else "Exited (1)", "Labels": "com.docker.compose.project=stream"} for i in range(20)]
+        ps = [{"Names": f"svc{i}-node9", "State": "running" if i else "exited", "Status": "Up 2 hours (healthy)" if i else "Exited (1)", "Labels": "com.docker.compose.project=nodentity"} for i in range(20)]
         c.put("ps", {"rows": ps, "err": None})
         c.put("stats", {"by": {f"svc{i}-node9": {"Name": f"svc{i}-node9", "CPUPerc": f"{i * 1.5:.2f}%", "MemUsage": "120MiB / 1GiB"} for i in range(1, 20)}, "err": None})
         c.put("tunnel", [12])

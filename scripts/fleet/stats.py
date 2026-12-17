@@ -28,7 +28,6 @@ SERIES = ("cpu", "iowait", "mem", "rx", "tx", "ffmpeg", "viewers", "live", "hub_
 ERROR_RE = re.compile(r"\b(error|panic|panicked|fatal|failed|refused|timed out|warn)\b", re.I)
 MASKS = [
     (re.compile(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]+"), r"\1 ***"),
-    (re.compile(r"(?i)(rtmps?|srt|whip|whep)://[^\s\"']+"), r"\1://***"),
     (re.compile(r"(?i)\b([a-z0-9_]*(?:token|secret|key|password|passwd|pass|auth|sig|totp|invite|cookie|session)[a-z0-9_]*)(\s*[=:]\s*|\"\s*:\s*\")([^\s\"',&]+)"), r"\1\2***"),
     (re.compile(r"(?i)([?&](?:token|key|sig|secret|auth|pass|password)=)[^&\s\"']+"), r"\1***"),
     (re.compile(r"://([^/\s:@]+):([^@\s/]+)@"), r"://\1:***@"),

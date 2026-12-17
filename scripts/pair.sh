@@ -86,7 +86,7 @@ options for --invite, --list and --revoke (how your computer reaches the hub as 
   --ssh user@host                        any linux box you can ssh to (linode, a spare pc)
   --project P --vm NAME --zone Z         skip the gcloud menus
   --endpoint HOST                        the hub's public address (gcloud finds it)
-  --trusted                              NAME may run api, chat, events, home and relay (it gets the database write password)
+  --trusted                              NAME may run api, chat and events (it gets the database write password)
   --untrusted                            NAME runs only stats and control. without either, --invite asks
   --replica                              NAME may hold a database replica (needs --trusted: a replica has every password hash)
   --ttl MINUTES                          how long the token works (default 60)
@@ -372,16 +372,9 @@ in_fleet_net() {
   [ "$c" -le 255 ] && [ "$d" -ge 1 ] && [ "$d" -le 254 ]
 }
 
-node_relay_mode() {
-  local env
-  env="$(as_root cat "$NODE_DIR/node.env" 2>/dev/null || true)"
-  kv RELAY_MODE "$env"
-}
-
 node_fw_rules() {
-  local ip="$1" hub_ip="$2" relay_mode="${4:-}" input drop legacy leak
+  local ip="$1" hub_ip="$2" input drop legacy
   input="INPUT -i %i ! -s $hub_ip -j DROP"
-  leak="DOCKER-USER -p udp -m udp --sport 8189 ! -o %i -j DROP"
   drop="DOCKER-USER -m conntrack --ctorigdst $ip --ctdir ORIGINAL ! -s $hub_ip -j DROP"
   legacy="DOCKER-USER -m conntrack --ctorigdst $ip ! -s $hub_ip -j DROP"
   case "$3" in
@@ -390,37 +383,33 @@ node_fw_rules() {
       printf 'iptables -w -N DOCKER-USER 2>/dev/null || true\n'
       printf 'while iptables -w -D %s 2>/dev/null; do :; done\n' "$legacy"
       printf 'iptables -w -C %s 2>/dev/null || iptables -w -I %s\n' "$drop" "$drop"
-      printf 'while iptables -w -D %s 2>/dev/null; do :; done\n' "$leak"
-      if [ "$relay_mode" = hub ]; then printf 'iptables -w -I %s\n' "$leak"; fi
       ;;
     down)
       printf 'while iptables -w -D %s 2>/dev/null; do :; done\n' "$input"
       printf 'while iptables -w -D %s 2>/dev/null; do :; done\n' "$drop"
       printf 'while iptables -w -D %s 2>/dev/null; do :; done\n' "$legacy"
-      printf 'while iptables -w -D %s 2>/dev/null; do :; done\n' "$leak"
       ;;
   esac
 }
 
 node_fw_hooks() {
-  node_fw_rules "$1" "$2" up "${3:-}" | sed 's/^/PostUp = /'
-  node_fw_rules "$1" "$2" down "${3:-}" | sed 's/^/PostDown = /'
+  node_fw_rules "$1" "$2" up | sed 's/^/PostUp = /'
+  node_fw_rules "$1" "$2" down | sed 's/^/PostDown = /'
 }
 
 install_node_fw() {
-  local ip="$1" hub_ip="$2" tmp relay_mode
+  local ip="$1" hub_ip="$2" tmp
   [ "$OS" = linux ] || return 0
-  relay_mode="$(node_relay_mode)"
   tmp="$(mktemp)"
   {
     printf '#!/bin/sh\n'
     printf 'PATH="$PATH:/usr/sbin:/sbin"\n'
     printf 'case "${1:-up}" in\n'
     printf '  up)\n'
-    node_fw_rules "$ip" "$hub_ip" up "$relay_mode" | sed "s/%i/$WG_IFACE/g; s/^/    /"
+    node_fw_rules "$ip" "$hub_ip" up | sed "s/%i/$WG_IFACE/g; s/^/    /"
     printf '    ;;\n'
     printf '  down)\n'
-    node_fw_rules "$ip" "$hub_ip" down "$relay_mode" | sed "s/%i/$WG_IFACE/g; s/^/    /"
+    node_fw_rules "$ip" "$hub_ip" down | sed "s/%i/$WG_IFACE/g; s/^/    /"
     printf '    ;;\n'
     printf '  *) echo "usage: $0 up|down" >&2; exit 2 ;;\n'
     printf 'esac\n'
@@ -593,9 +582,9 @@ admin_hub() {
 
 trust_line() {
   if [ "$1" = yes ]; then
-    printf 'TRUSTED: may run api, chat, events, home and relay (site traffic, holds the database write password)'
+    printf 'TRUSTED: may run api, chat and events (site traffic, holds the database write password)'
   else
-    printf 'NOT TRUSTED: runs only stats and control (agent, node-ctl). api, chat, events, home and relay need a trusted invite'
+    printf 'NOT TRUSTED: runs only stats and control (agent, node-ctl). api, chat and events need a trusted invite'
   fi
 }
 
@@ -604,12 +593,12 @@ ask_trust() {
   [ "$REPLICA" = yes ] && { TRUSTED=yes; return 0; }
   local reply=""
   if [ "$YES" = no ] && [ "$DRY" = no ] && { : </dev/tty; } 2>/dev/null; then
-    printf '\n%s will serve site traffic (api, chat, events, home) or run the relay only if it is trusted.\n' "$NAME" >/dev/tty
+    printf '\n%s will serve site traffic (api, chat, events) only if it is trusted.\n' "$NAME" >/dev/tty
     read -r -p "trust $NAME? [y/N] " reply </dev/tty || reply=""
   fi
   case "$reply" in
     y|Y|yes) TRUSTED=yes ;;
-    *) TRUSTED=no; warn "$NAME will join NOT TRUSTED (stats and control only). to serve site traffic or relay: ./scripts/pair.sh --invite $NAME --trusted" ;;
+    *) TRUSTED=no; warn "$NAME will join NOT TRUSTED (stats and control only). to serve site traffic: ./scripts/pair.sh --invite $NAME --trusted" ;;
   esac
 }
 
@@ -805,7 +794,7 @@ do_firewall() {
   in_fleet_net "$ip" && in_fleet_net "$hub_ip" || die "bad NODE_IP or HUB_IP in $NODE_DIR/pair.env"
   conf="$(wg_conf_path)"
   as_root test -f "$conf" || die "$conf is missing"
-  hooks="$(node_fw_hooks "$ip" "$hub_ip" "$(node_relay_mode)")"
+  hooks="$(node_fw_hooks "$ip" "$hub_ip")"
   tmp="$(mktemp)"
   chmod 600 "$tmp"
   as_root cat "$conf" | HOOKS="$hooks" awk '
@@ -825,7 +814,6 @@ do_firewall() {
   done < <(printf '%s\n' "$hooks" | grep '^PostUp = ')
   host_firewalls "$hub_ip"
   note "node firewall applied: only $hub_ip may open connections to $ip, replies go out"
-  if [ "$(node_relay_mode)" = hub ]; then note "relay via the hub: udp from port 8189 leaves only through $WG_IFACE, so streamers never see this network's address"; fi
   [ -d /etc/systemd/system ] && note "it comes back after a reboot and every docker restart ($FW_UNIT)"
   return 0
 }

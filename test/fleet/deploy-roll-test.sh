@@ -23,12 +23,11 @@ sed '$d' "$ROOT/scripts/deploy.sh" > "$D/fns.sh"
 grep -q '^main() {' "$D/fns.sh" || { echo "deploy.sh has no main()"; exit 1; }
 
 cat > "$D/config.json" <<'JSON'
-{"name":"stream","services":{
-"api":{"container_name":"api","image":"${IMAGES:-}stream-api:${TAG:-latest}","environment":["PORT=4000","DATABASE_URL=postgres://stream:${POSTGRES_PASSWORD:-}@database:5432/stream"],"networks":{"default":null},"depends_on":{"database":{"condition":"service_healthy"}}},
-"chat":{"container_name":"chat","image":"${IMAGES:-}stream-api:${TAG:-latest}","command":["chat"],"environment":["PORT=4100"],"networks":{"default":null}},
-"events":{"container_name":"events","image":"${IMAGES:-}stream-api:${TAG:-latest}","command":["events"],"environment":["PORT=4100"],"networks":{"default":null}},
-"home":{"container_name":"home","image":"${IMAGES:-}stream-api:${TAG:-latest}","command":["home"],"environment":["PORT=4100"],"networks":{"default":null}},
-"agent":{"container_name":"agent","image":"${IMAGES:-}stream-api:${TAG:-latest}","environment":["TIMINGS_FROM=api=http://api:9300","HEALTH_FROM=${HEALTH_FROM:-chat=http://chat:4100/health}","COUNTS_FROM=events=http://events:4100/online"]}
+{"name":"nodentity","services":{
+"api":{"container_name":"api","image":"${IMAGES:-}nodentity-api:${TAG:-latest}","environment":["PORT=4000","DATABASE_URL=postgres://nodentity:${POSTGRES_PASSWORD:-}@database:5432/nodentity"],"networks":{"default":null},"depends_on":{"database":{"condition":"service_healthy"}}},
+"chat":{"container_name":"chat","image":"${IMAGES:-}nodentity-api:${TAG:-latest}","command":["chat"],"environment":["PORT=4100"],"networks":{"default":null}},
+"events":{"container_name":"events","image":"${IMAGES:-}nodentity-api:${TAG:-latest}","command":["events"],"environment":["PORT=4100"],"networks":{"default":null}},
+"agent":{"container_name":"agent","image":"${IMAGES:-}nodentity-api:${TAG:-latest}","environment":["TIMINGS_FROM=api=http://api:9300","HEALTH_FROM=${HEALTH_FROM:-chat=http://chat:4100/health}","COUNTS_FROM=events=http://events:4100/online"]}
 }}
 JSON
 
@@ -65,7 +64,7 @@ case " $* " in
         if [ "$last" = pages ]; then echo "exited none 0 0"
         elif [ -e "$S/unhealthy-$last" ]; then echo "running unhealthy 0 0"
         else echo "running healthy 0 0"; fi ;;
-      *Config.Image*) echo "ghcr.io/o/stream-api:oldtag1" ;;
+      *Config.Image*) echo "ghcr.io/o/nodentity-api:oldtag1" ;;
       *.Image*) cat "$S/$last.image" 2>/dev/null || echo sha256:old ;;
     esac
     exit 0 ;;
@@ -144,7 +143,7 @@ FPORT="$(cat "$S/port")"
 reset() {
   find "${S:?}" -type f ! -name port -delete
   rm -f "${D:?}/repo/.replicas.json" "${D:?}/repo/.roll.json"
-  for c in api chat events home agent fleet frontend pages; do touch "$S/$c.exists"; echo sha256:old > "$S/$c.image"; done
+  for c in api chat events agent fleet frontend pages; do touch "$S/$c.exists"; echo sha256:old > "$S/$c.image"; done
   : > "$D/log"
 }
 
@@ -154,7 +153,7 @@ deploy() {
     export PATH="$D/bin:$PATH" FAKE_STATE="$S" FAKE_LOG="$D/log" FAKE_CONFIG="$D/config.json" FAKE_CADDYFILE="$ROOT/frontend/Caddyfile"
     export FLEET_URL="http://127.0.0.1:$FPORT" ROLL_DRAIN_API=0 ROLL_DRAIN=0 ROLL_SOAK=0 ROLL_RETRY=0.2 ROLL_READY=3 ROLL_SETTLE=0 ROLL_WAIT=3 FLEET_WAIT=1
     export ROLL_FREE_MB="${ROLL_FREE_MB:-4000}" IMAGES=ghcr.io/o/ TAG=newtag1
-    unset COMPOSE_FILE API_REPLICAS CHAT_REPLICAS EVENTS_REPLICAS HOME_REPLICAS
+    unset COMPOSE_FILE API_REPLICAS CHAT_REPLICAS EVENTS_REPLICAS
     set +eu
     . "$D/fns.sh"
     set -euo pipefail
@@ -177,7 +176,7 @@ up -d --no-deps --no-build pages
 up -d --no-deps --no-build fleet
 caddy reload
 fleet kick"
-for s in api chat events home; do
+for s in api chat events; do
   want="$want
 fleet roll restarting $s 1/1
 fleet replicas $s 2
@@ -192,11 +191,11 @@ fleet replicas $s 1"
 done
 want="$want
 up -d --no-deps --no-build agent"
-is_eq "pages, fleet, caddy and the kick, api, chat, events, home, then the agent" "$(steps)" "$want"
+is_eq "pages, fleet, caddy and the kick, api, chat, events, then the agent" "$(steps)" "$want"
 has "the roll says what it does" "$out" "fleet won't drain the only api (draining api on hub would leave no healthy api): a second one carries it for the roll"
-is_eq "every app container is on the new image" "$(cat "$S/api.image" "$S/chat.image" "$S/events.image" "$S/home.image" | sort -u)" sha256:new
+is_eq "every app container is on the new image" "$(cat "$S/api.image" "$S/chat.image" "$S/events.image" | sort -u)" sha256:new
 is_eq "and no surge container is left" "$(find "$S" -name '*-2.exists' | wc -l | tr -d ' ')" 0
-is_eq ".roll.json is the last step" "$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["machine"], d["service"], d["phase"], d["instance"])' "$D/repo/.roll.json")" "hub home removing 2"
+is_eq ".roll.json is the last step" "$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["machine"], d["service"], d["phase"], d["instance"])' "$D/repo/.roll.json")" "hub events removing 2"
 has "compose gets the generated file after the hub's own" "$(cat "$D/log")" "COMPOSE_FILE=docker-compose.yml:fleet/hub.yml:.replicas.json"
 lacks "the token never reaches the log" "$(cat "$D/log")" opstoken-test
 
@@ -218,7 +217,7 @@ up -d --no-deps --no-build --force-recreate api
 fleet roll done api 1/1"
 is_eq "api-2 and api-3 are new, so they just start; the running api is rolled" "$(steps | grep -E ' api|api-| api$' | grep -v 'recreate s3')" "$want"
 has "the generated file has them" "$(cat "$D/repo/.replicas.json")" '"api-3"'
-is_eq "swapped_containers names every instance" "$(deploy swapped_containers 2>/dev/null)" "api api-2 api-3 chat events home agent "
+is_eq "swapped_containers names every instance" "$(deploy swapped_containers 2>/dev/null)" "api api-2 api-3 chat events agent "
 : > "$D/log"
 deploy redeploy_service api >/dev/null 2>&1 || bad "the second roll ended well"
 is_eq "three running instances: 1/3, 2/3, 3/3" "$(steps | grep '^fleet roll done api')" "fleet roll done api 1/3
@@ -251,7 +250,7 @@ fleet roll removing chat-2 1/1
 stop -t 30 chat-2
 rm -f chat-2
 fleet replicas chat 1"
-is_eq "chat goes back to the old image id, the surge goes, events and home are never touched" "$(steps | sed -n '/restarting chat 1\/1/,$p')" "$want"
+is_eq "chat goes back to the old image id, the surge goes, events is never touched" "$(steps | sed -n '/restarting chat 1\/1/,$p')" "$want"
 is_eq "chat runs the old image" "$(cat "$S/chat.image")" sha256:old
 is_eq "api had finished on the new one" "$(cat "$S/api.image")" sha256:new
 is_eq "events was never touched" "$(cat "$S/events.image")" sha256:old
@@ -261,20 +260,20 @@ echo "== too little memory for a surge"
 reset
 ROLL_FREE_MB=900 deploy redeploy_service api >/dev/null 2>&1 || bad "the roll ended well"
 lacks "no second instance" "$(steps)" "fleet replicas"
-is_eq "each restarts in place" "$(steps | grep -c -- '--force-recreate')" 4
+is_eq "each restarts in place" "$(steps | grep -c -- '--force-recreate')" 3
 
 echo "== ROLL=off swaps all at once"
 reset
 ROLL=off deploy redeploy_service api >/dev/null 2>&1 || bad "the swap ended well"
 is_eq "one up, no fleet" "$(steps)" "up -d --no-deps --no-recreate s3
-up -d --no-deps --no-build api chat events home agent"
+up -d --no-deps --no-build api chat events agent"
 
 echo "== without fleet"
 reset
 sed -i.bak '/^COMPOSE_FILE=/d' "$D/repo/.env"
 deploy redeploy_service api > "$D/out" 2>&1 || bad "one of each swaps as before"
 has "it says why it swaps" "$(cat "$D/out")" "no fleet here (COMPOSE_FILE has no fleet/hub.yml)"
-is_eq "and swaps as today" "$(steps | tail -1)" "up -d --no-deps --no-build api chat events home agent"
+is_eq "and swaps as today" "$(steps | tail -1)" "up -d --no-deps --no-build api chat events agent"
 printf 'API_REPLICAS=2\n' >> "$D/repo/.env"
 if out="$(deploy true 2>&1)"; then bad "replicas above 1 are refused"; else ok "replicas above 1 are refused"; fi
 has "naming what's missing" "$out" "need fleet to route and drain them"

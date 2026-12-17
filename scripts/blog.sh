@@ -54,7 +54,7 @@ ensure_db() {
   local pw
   pw="$(db_password)"
   say "blog database and role on $DB_CONTAINER"
-  "${DOCKER[@]}" exec -i "$DB_CONTAINER" psql -q -X -v ON_ERROR_STOP=1 -U stream -d postgres <<SQL
+  "${DOCKER[@]}" exec -i "$DB_CONTAINER" psql -q -X -v ON_ERROR_STOP=1 -U nodentity -d postgres <<SQL
 SELECT 'CREATE DATABASE blog' WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = 'blog')\gexec
 DO \$\$
 BEGIN
@@ -66,7 +66,7 @@ END
 ALTER ROLE blog WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION PASSWORD '$pw';
 GRANT ALL PRIVILEGES ON DATABASE blog TO blog;
 SQL
-  "${DOCKER[@]}" exec -i "$DB_CONTAINER" psql -q -X -v ON_ERROR_STOP=1 -U stream -d blog <<'SQL'
+  "${DOCKER[@]}" exec -i "$DB_CONTAINER" psql -q -X -v ON_ERROR_STOP=1 -U nodentity -d blog <<'SQL'
 GRANT ALL ON SCHEMA public TO blog;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO blog;
 SQL

@@ -77,7 +77,7 @@ ensure_role() {
   pw="$(db_password ADMIN_DB_PASSWORD)"
   rw="$(db_password ADMIN_RW_DB_PASSWORD)"
   say "roles admin_ro (reads) and admin_rw (the group cap and admin accounts) on $DB_CONTAINER"
-  "${DOCKER[@]}" exec -i "$DB_CONTAINER" psql -q -X -v ON_ERROR_STOP=1 -U stream -d stream <<SQL
+  "${DOCKER[@]}" exec -i "$DB_CONTAINER" psql -q -X -v ON_ERROR_STOP=1 -U nodentity -d nodentity <<SQL
 DO \$\$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'admin_ro') THEN
@@ -93,7 +93,7 @@ ALTER ROLE admin_ro SET default_transaction_read_only = on;
 ALTER ROLE admin_ro SET statement_timeout = '5s';
 ALTER ROLE admin_rw WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT CONNECTION LIMIT 4 PASSWORD '$rw';
 ALTER ROLE admin_rw SET statement_timeout = '5s';
-GRANT CONNECT ON DATABASE stream TO admin_ro, admin_rw;
+GRANT CONNECT ON DATABASE nodentity TO admin_ro, admin_rw;
 GRANT USAGE ON SCHEMA public TO admin_ro, admin_rw;
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM admin_ro, admin_rw;
 GRANT SELECT (id, name, created_at, is_test, bio, about, status, offline_note, renamed_at, offline_at, chat_mode, external_chat, avatar_at, groups_cap) ON streamers TO admin_ro;
@@ -119,15 +119,15 @@ GRANT SELECT (user_id, role_id) ON role_members TO admin_ro;
 GRANT SELECT (id) ON streamers TO admin_rw;
 GRANT UPDATE (groups_cap) ON streamers TO admin_rw;
 SQL
-  if [ "$("${DOCKER[@]}" exec -i "$DB_CONTAINER" psql -q -X -At -U stream -d stream -c "SELECT to_regclass('public.admin_accounts') IS NOT NULL")" = t ]; then
-    "${DOCKER[@]}" exec -i "$DB_CONTAINER" psql -q -X -v ON_ERROR_STOP=1 -U stream -d stream <<SQL
+  if [ "$("${DOCKER[@]}" exec -i "$DB_CONTAINER" psql -q -X -At -U nodentity -d nodentity -c "SELECT to_regclass('public.admin_accounts') IS NOT NULL")" = t ]; then
+    "${DOCKER[@]}" exec -i "$DB_CONTAINER" psql -q -X -v ON_ERROR_STOP=1 -U nodentity -d nodentity <<SQL
 GRANT SELECT (id, username, password_hash, generation, streamer_id, created_at, created_by, password_set_at, revoked_at, revoked_by, last_login_at) ON admin_accounts TO admin_ro;
 GRANT SELECT (id, revoked_at, generation) ON admin_accounts TO admin_rw;
 GRANT INSERT (id, username, password_hash, created_by) ON admin_accounts TO admin_rw;
 GRANT UPDATE (password_hash, password_set_at, generation, revoked_at, revoked_by, last_login_at) ON admin_accounts TO admin_rw;
 SQL
-    if [ "$("${DOCKER[@]}" exec -i "$DB_CONTAINER" psql -q -X -At -U stream -d stream -c "SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'admin_accounts' AND column_name IN ('admin_level', 'stats_level')")" = 2 ]; then
-      "${DOCKER[@]}" exec -i "$DB_CONTAINER" psql -q -X -v ON_ERROR_STOP=1 -U stream -d stream <<SQL
+    if [ "$("${DOCKER[@]}" exec -i "$DB_CONTAINER" psql -q -X -At -U nodentity -d nodentity -c "SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'admin_accounts' AND column_name IN ('admin_level', 'stats_level')")" = 2 ]; then
+      "${DOCKER[@]}" exec -i "$DB_CONTAINER" psql -q -X -v ON_ERROR_STOP=1 -U nodentity -d nodentity <<SQL
 GRANT SELECT (admin_level, stats_level) ON admin_accounts TO admin_ro;
 GRANT SELECT (admin_level, stats_level) ON admin_accounts TO admin_rw;
 GRANT INSERT (admin_level, stats_level) ON admin_accounts TO admin_rw;
@@ -139,8 +139,8 @@ SQL
   else
     note "no admin_accounts table yet (migration 0045): only the env login works until the api applies it"
   fi
-  if [ "$("${DOCKER[@]}" exec -i "$DB_CONTAINER" psql -q -X -At -U stream -d stream -c "SELECT to_regclass('public.group_ip_bans') IS NOT NULL")" = t ]; then
-    "${DOCKER[@]}" exec -i "$DB_CONTAINER" psql -q -X -v ON_ERROR_STOP=1 -U stream -d stream <<SQL
+  if [ "$("${DOCKER[@]}" exec -i "$DB_CONTAINER" psql -q -X -At -U nodentity -d nodentity -c "SELECT to_regclass('public.group_ip_bans') IS NOT NULL")" = t ]; then
+    "${DOCKER[@]}" exec -i "$DB_CONTAINER" psql -q -X -v ON_ERROR_STOP=1 -U nodentity -d nodentity <<SQL
 GRANT SELECT ON group_ip_bans, ip_allow, ip_block_log, account_nets TO admin_ro;
 GRANT SELECT, INSERT, UPDATE ON ip_allow TO admin_rw;
 GRANT SELECT (id, group_name, user_id, lifted_at) ON group_ip_bans TO admin_rw;
@@ -181,16 +181,15 @@ media_addr() {
 }
 
 deploy() {
-  local ip video voice
+  local ip voice
   ip="$(bind_ip)"
-  video="$(media_addr ADMIN_VIDEO_ADDR video 7880 "$ip")"
   voice="$(media_addr ADMIN_VOICE_ADDR voice 7881 "$ip")"
-  note "site stats from video $video and voice $voice"
+  note "site stats from voice $voice"
   ensure_db_password
   check_login
   ensure_role
   say "building and starting admin (compose project $PROJECT) on $ip:$PORT"
-  ADMIN_BIND="$ip" ADMIN_VIDEO_ADDR="$video" ADMIN_VOICE_ADDR="$voice" ADMIN_TAG="$(git rev-parse --short HEAD)" compose up -d --build --remove-orphans
+  ADMIN_BIND="$ip" ADMIN_VOICE_ADDR="$voice" ADMIN_TAG="$(git rev-parse --short HEAD)" compose up -d --build --remove-orphans
   wait_healthy "$ip"
   ADMIN_BIND="$ip" compose ps
 }

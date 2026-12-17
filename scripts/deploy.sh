@@ -8,7 +8,7 @@ DEPLOYED_FILE=".deployed"
 HEALTH_PATH="/api/health"
 HEALTH_TIMEOUT="${HEALTH_TIMEOUT:-120}"
 TCP_PORTS="80 443"
-UDP_PORTS="7882 7883"
+UDP_PORTS="7883"
 MIN_RAM_MB=2048
 BIG_RAM_MB=3500
 SWAP_FILE="/swapfile"
@@ -90,8 +90,8 @@ set_env_key() {
   rm -f "$tmp"
 }
 
-image_name() { printf '%sstream-%s:%s' "${IMAGES:-}" "$1" "${TAG:-latest}"; }
-target_images() { local s; for s in pages api video dummy; do image_name "$s"; printf '\n'; done; }
+image_name() { printf '%snodentity-%s:%s' "${IMAGES:-}" "$1" "${TAG:-latest}"; }
+target_images() { local s; for s in pages api voice; do image_name "$s"; printf '\n'; done; }
 
 lan_ip() {
   [ "$OS" = linux ] && have ip || return 0
@@ -139,7 +139,7 @@ pick_public_ip() {
   note "override:  ./scripts/deploy.sh 1.2.3.4     or     PUBLIC_IP=1.2.3.4 ./scripts/deploy.sh"
   note "testing on your own lan? use this machine's lan ip, not 127.0.0.1 and not the router's public ip."
   if [ "$PUBLIC_IP" = "127.0.0.1" ]; then
-    warn "127.0.0.1 only works for a browser on this exact machine, and video may not connect. prefer the lan ip."
+    warn "127.0.0.1 only works for a browser on this exact machine, and voice may not connect. prefer the lan ip."
   fi
   if [ "$IP_SOURCE" = "existing $ENV_FILE" ]; then
     detect_ip
@@ -152,9 +152,9 @@ pick_public_ip() {
     if is_ipv4 "$lan" && [ "$lan" != "$PUBLIC_IP" ]; then
       warn "$PUBLIC_IP is not on any interface of this machine; its lan ip is $lan."
       note "cloud vm behind 1:1 nat (aws, gcp): $PUBLIC_IP is right, carry on."
-      note "home or office lan: $PUBLIC_IP is the router. video stays black for everyone. switch with:  ./scripts/deploy.sh $lan"
+      note "office lan: $PUBLIC_IP is the router. voice stays silent for everyone. switch with:  ./scripts/deploy.sh $lan"
     else
-      note "$PUBLIC_IP is not on a local interface. fine on a cloud vm (1:1 nat). on a home lan use the lan ip."
+      note "$PUBLIC_IP is not on a local interface. fine on a cloud vm (1:1 nat). on a local lan use the lan ip."
     fi
   fi
 }
@@ -401,7 +401,7 @@ open_firewall() {
   say "firewall reminder"
   note "If this is a cloud machine, the provider firewall must ALSO allow inbound:"
   note "  tcp ${TCP_PORTS// /, }     (the site)"
-  note "  udp ${UDP_PORTS// /, }   (the video itself, then voice. without it the page loads but video stays black)"
+  note "  udp ${UDP_PORTS// /, }   (voice. without it the page loads but voice stays silent)"
   note "AWS: security group.  GCP: VPC firewall rule.  Hetzner / DigitalOcean / Vultr: the cloud firewall on the server."
 }
 
@@ -462,10 +462,10 @@ ensure_db_password() {
     note "the database already has data: moving it off the old shared password"
     "${DOCKER[@]}" start "$cid" >/dev/null
     for _ in $(seq 1 30); do
-      "${DOCKER[@]}" exec "$cid" pg_isready -U stream -d stream >/dev/null 2>&1 && break
+      "${DOCKER[@]}" exec "$cid" pg_isready -U nodentity -d nodentity >/dev/null 2>&1 && break
       sleep 1
     done
-    printf "ALTER ROLE stream PASSWORD '%s';\n" "$pw" | "${DOCKER[@]}" exec -i "$cid" psql -v ON_ERROR_STOP=1 -U stream -d stream -q >/dev/null \
+    printf "ALTER ROLE nodentity PASSWORD '%s';\n" "$pw" | "${DOCKER[@]}" exec -i "$cid" psql -v ON_ERROR_STOP=1 -U nodentity -d nodentity -q >/dev/null \
       || die "could not give the database its new password. nothing was changed in $ENV_FILE"
   fi
   set_env_key POSTGRES_PASSWORD "$pw"
@@ -534,12 +534,12 @@ build_one() {
     die "pulling $(image_name "$1") failed.
   'not found' / 'manifest unknown': nothing is pushed under tag $TAG yet. the github action builds it after a push to main
       (a few minutes: github.com/<you>/<repo>/actions), or ./scripts/ship.sh on the laptop pushes it. is the tag the commit you mean?
-      (the tag is the last commit that touched api/ video/ frontend/ Cargo.* .dockerignore or the workflow, not HEAD)
+      (the tag is the last commit that touched api/ voice/ frontend/ Cargo.* .dockerignore or the workflow, not HEAD)
       a release by number works too, the action tags every image with its v<n>:  ./scripts/deploy.sh --images v12
       images sent with ./scripts/ship.sh --to are named by the tag it printed:  ./scripts/deploy.sh --images <that tag>
-  'denied' / 'unauthorized': the package is private. make it public (github.com → your profile → Packages → stream-$1 →
+  'denied' / 'unauthorized': the package is private. make it public (github.com → your profile → Packages → nodentity-$1 →
       Package settings → Change visibility), or log this machine in:  gh auth token | ${DOCKER[*]} login ghcr.io -u <you> --password-stdin   (token with read:packages)
-  have here:  $("${DOCKER[@]}" images --format '{{.Repository}}:{{.Tag}}' 2>/dev/null | grep -E "^([^/]+/)*stream-$1:" | tr '\n' ' ' || true)
+  have here:  $("${DOCKER[@]}" images --format '{{.Repository}}:{{.Tag}}' 2>/dev/null | grep -E "^([^/]+/)*nodentity-$1:" | tr '\n' ' ' || true)
   or compile here instead:  ./scripts/deploy.sh --build ${ORIGINAL_ARGS[*]:-}"
   fi
   "${DOCKER[@]}" compose build --build-arg BUILD="${BUILD:-dev}" "$1" && return 0
@@ -550,24 +550,13 @@ UP_FLAGS=()
 
 compose_up() {
   if [ "${IMAGES_MODE:-0}" = 1 ]; then
-    say "getting the images (${IMAGES}stream-<x>:$TAG). nothing is built here"
+    say "getting the images (${IMAGES}nodentity-<x>:$TAG). nothing is built here"
   else
     say "building the images one at a time (first time: several minutes, CARGO_BUILD_JOBS=$CARGO_BUILD_JOBS, BUILD=$BUILD)"
   fi
   build_one pages
-  build_one video
-  is_edge || build_one dummy
+  ! voice_on || build_one voice
   build_one api
-  local cid running built
-  cid="$("${DOCKER[@]}" compose ps -q --status running video 2>/dev/null || true)"
-  if [ -n "$cid" ]; then
-    running="$("${DOCKER[@]}" inspect -f '{{.Image}}' "$cid" 2>/dev/null || true)"
-    built="$("${DOCKER[@]}" image inspect -f '{{.Id}}' "$(image_name video)" 2>/dev/null || true)"
-    if [ -n "$built" ] && [ "$running" != "$built" ]; then
-      warn "redeploying video ends every live stream right now. watchers reconnect on their own; streamers press start again."
-      note "why: the image carries BUILD, so a new commit (or -dirty) is a new video image, and up -d swaps the container."
-    fi
-  fi
   if [ "${ROLL:-on}" != off ] && has_fleet && [ "$(read -r st _ <<< "$(container_state api)"; echo "$st")" = running ] \
      && [ "$(read -r st _ <<< "$(container_state fleet)"; echo "$st")" = running ]; then
     roll_app
@@ -575,17 +564,16 @@ compose_up() {
   say "${DOCKER[*]} compose up -d ${UP_FLAGS[*]:-}"
   "${DOCKER[@]}" compose up -d ${UP_FLAGS[@]+"${UP_FLAGS[@]}"}
   up_voice
-  up_relay
   sync_caddy
 }
 
-APP_IMAGE_SERVICES="pages api video dummy relay"
+APP_IMAGE_SERVICES="pages api voice"
 
 app_image_repos() {
   local s
   for s in $APP_IMAGE_SERVICES; do
-    [ -z "${IMAGES:-}" ] || printf '%sstream-%s\n' "$IMAGES" "$s"
-    printf 'stream-%s\n' "$s"
+    [ -z "${IMAGES:-}" ] || printf '%snodentity-%s\n' "$IMAGES" "$s"
+    printf 'nodentity-%s\n' "$s"
   done | awk '!seen[$0]++'
 }
 
@@ -655,7 +643,7 @@ prune_app_repo() {
 prune_old_images() {
   local repo running busy out n
   PRUNE_REMOVED=0; PRUNE_FAILED=0
-  say "pruning old app images: per stream-<x> image, what runs and the one before it stay$([ "${PRUNE_DRY_RUN:-0}" != 1 ] || echo "   (PRUNE_DRY_RUN=1: nothing is removed)")"
+  say "pruning old app images: per nodentity-<x> image, what runs and the one before it stay$([ "${PRUNE_DRY_RUN:-0}" != 1 ] || echo "   (PRUNE_DRY_RUN=1: nothing is removed)")"
   note "disk before:"
   df -h / 2>/dev/null | sed 's/^/      /' || true
   running="$(container_image_ids | tr '\n' ' ')"
@@ -742,17 +730,17 @@ redeploy_frontend() {
 node_pages() {
   is_edge || return 0
   if [ "$BUILD_MODE" = 1 ] || [ -z "${TAG:-}" ]; then
-    note "the node's /watch pages stay as they are: a local build has no tag it can pull"
+    note "the node's pages stay as they are: a local build has no tag it can pull"
     return 0
   fi
   local to dir
   to="$(env_file_value NODE_PAGES_SSH)"; to="${to:-thinkpad}"
   dir="$(env_file_value NODE_PAGES_DIR)"; dir="${dir:-STREAM/slop-stream-architecture}"
-  say "publishing pages $TAG on $to too, for the /watch html its api serves"
+  say "publishing pages $TAG on $to too, for the html its api serves"
   if ssh -o BatchMode=yes -o ConnectTimeout=10 "$to" "cd $dir && sudo git pull --ff-only -q && sudo ./scripts/slop-node --pages $TAG"; then
     return 0
   fi
-  warn "$to still has its old pages, so /watch serves an old bundle until: ssh $to 'cd $dir && sudo ./scripts/slop-node --pages $TAG'"
+  warn "$to still has its old pages, so its api serves an old bundle until: ssh $to 'cd $dir && sudo ./scripts/slop-node --pages $TAG'"
 }
 
 cf_purge_call() {
@@ -768,7 +756,7 @@ cf_purge_call() {
   fi
   errs="$(sed -n 's/.*"errors":[[:space:]]*\[\([^]]*\)\].*/\1/p' <<< "$out" \
     | grep -o '"message":[[:space:]]*"[^"]*"' | sed 's/^"message":[[:space:]]*"//; s/"$//' | head -n 3 | paste -sd ';' - || true)"
-  warn "cloudflare purge of $what failed (HTTP ${code:-000}${errs:+: $errs}). the edge keeps the old html until its s-maxage runs out (60s, /watch 15s)"
+  warn "cloudflare purge of $what failed (HTTP ${code:-000}${errs:+: $errs}). the edge keeps the old html until its s-maxage runs out (60s)"
 }
 
 purge_html_cache() {
@@ -783,8 +771,8 @@ purge_html_cache() {
     note "cloudflare html purge skipped (CF_PURGE_TOKEN, CF_ZONE_ID or PUBLIC_URL not set in $ENV_FILE)"
     return 0
   fi
-  cf_purge_call "$token" "$zone" "{\"files\":[\"$origin/\",\"$origin/groups\",\"$origin/live\",\"$origin/login\",\"$origin/signup\"]}" "the html shell"
-  cf_purge_call "$token" "$zone" "{\"prefixes\":[\"$host/watch/\",\"$host/groups/\"]}" "$host/watch/ and $host/groups/"
+  cf_purge_call "$token" "$zone" "{\"files\":[\"$origin/\",\"$origin/groups\",\"$origin/login\",\"$origin/signup\"]}" "the html shell"
+  cf_purge_call "$token" "$zone" "{\"prefixes\":[\"$host/groups/\"]}" "$host/groups/"
 }
 
 reload_caddy() {
@@ -831,7 +819,7 @@ sync_caddy() {
   "${DOCKER[@]}" compose up -d --no-deps --force-recreate frontend
 }
 
-APP_ROLE_SERVICES="api chat events home"
+APP_ROLE_SERVICES="api chat events"
 REPLICAS_FILE=".replicas.json"
 ROLL_FILE=".roll.json"
 SURGE_MIN_MB=1536
@@ -1151,13 +1139,13 @@ roll_app() {
   local code
   if [ "${ROLL:-on}" = off ] || ! has_fleet; then
     if [ "${ROLL:-on}" = off ]; then
-      warn "ROLL=off: api, chat, events, home and agent are swapped all at once, with no drain"
+      warn "ROLL=off: api, chat, events and agent are swapped all at once, with no drain"
     else
-      warn "no fleet here (COMPOSE_FILE has no fleet/hub.yml), so nothing drains: api, chat, events, home and agent are swapped all at once"
+      warn "no fleet here (COMPOSE_FILE has no fleet/hub.yml), so nothing drains: api, chat, events and agent are swapped all at once"
     fi
     local -a apps=()
     read -r -a apps <<< "$(app_instances)"
-    say "swapping the api, chat, events, home and agent containers"
+    say "swapping the api, chat, events and agent containers"
     "${DOCKER[@]}" compose up -d --no-deps ${UP_FLAGS[@]+"${UP_FLAGS[@]}"} "${apps[@]}" agent
     return 0
   fi
@@ -1180,9 +1168,6 @@ roll_app() {
 }
 
 redeploy_service() {
-  if [ "$1" = video ]; then
-    warn "redeploying video ends every live stream right now. watchers reconnect on their own; streamers press start again."
-  fi
   build_one "$1"
   if [ "$1" = api ] && is_edge; then
     say "edge: api runs on the data node, so only fleet and the agent take the new image here"
@@ -1205,51 +1190,12 @@ image_current() {
   [ -n "$running" ] && [ "$running" = "$wanted" ]
 }
 
-dummy_password_stale() {
-  local env running wanted
-  env="$("${DOCKER[@]}" inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$1" 2>/dev/null)" || return 0
-  running="$(printf '%s\n' "$env" | sed -n 's/^DUMMY_PASSWORD=//p' | tail -n 1)"
-  wanted="${DUMMY_PASSWORD-$(env_file_value DUMMY_PASSWORD)}"
-  [ "$running" != "$wanted" ]
-}
-
-redeploy_dummy() {
-  if is_edge; then note "edge: dummy runs on the data node (./scripts/slop-node there), nothing to do here"; return 0; fi
-  build_one dummy
-  local -a also=() moved=()
-  local svc
-  for svc in video api; do
-    dummy_password_stale "$svc" || continue
-    if [ "${IMAGES_MODE:-0}" = 1 ] && ! image_current "$svc"; then moved+=("$svc"); else also+=("$svc"); fi
-  done
-  if [ ${#also[@]} -eq 0 ]; then
-    say "swapping the dummy container"
-  else
-    say "swapping the dummy container (${also[*]} too: their DUMMY_PASSWORD differs from $ENV_FILE$([[ " ${also[*]} " != *" video "* ]] || echo "; recreating video ends every live stream"))"
-  fi
-  "${DOCKER[@]}" compose up -d --no-deps ${UP_FLAGS[@]+"${UP_FLAGS[@]}"} dummy ${also[@]+"${also[@]}"}
-  if [ ${#moved[@]} -gt 0 ]; then
-    warn "${moved[*]} run with a different DUMMY_PASSWORD than $ENV_FILE, but they do not run tag ${TAG:-latest} yet, so they were left alone.
-  the new DUMMY_PASSWORD reaches them with:  ./scripts/deploy.sh ${moved[*]}   (video ends every live stream)"
-  fi
-  note "dummy streams: $(env_file_value DUMMY_STREAMS)   (DUMMY_STREAMS in $ENV_FILE)"
-}
-
 voice_on() { [ -n "$(env_file_value VOICE_SECRET)" ]; }
 
 up_voice() {
   if ! voice_on; then note "voice is off (no VOICE_SECRET in $ENV_FILE), leaving it alone"; return 0; fi
-  say "bringing voice up to the video image (a swap drops every voice call; pages rejoin)"
+  say "bringing voice up to its new image (a swap drops every voice call; pages rejoin)"
   "${DOCKER[@]}" compose --profile voice up -d --no-deps ${UP_FLAGS[@]+"${UP_FLAGS[@]}"} voice
-}
-
-relay_on() { [ -n "$(env_file_value RELAY_SECRET)" ] && [ -n "$(env_file_value RELAY_URL)" ]; }
-
-up_relay() {
-  if ! relay_on; then note "relay is off (no RELAY_SECRET or RELAY_URL in $ENV_FILE), leaving it alone"; return 0; fi
-  build_one relay
-  say "bringing the restream relay up (a swap drops every restream in progress; streamers press start again)"
-  "${DOCKER[@]}" compose --profile relay up -d --no-deps ${UP_FLAGS[@]+"${UP_FLAGS[@]}"} relay
 }
 
 STATS_HOST="stats.nodentity.xyz"
@@ -1297,7 +1243,7 @@ check_stats_env() {
 
 MONITOR_PROJECT="monitor"
 MONITOR_CONTAINER="monitor"
-APP_STATS_NETWORK="stream_stats"
+APP_STATS_NETWORK="nodentity_stats"
 
 monitor_compose() {
   local -a profile=()
@@ -1309,26 +1255,7 @@ monitor_line() {
   local started
   started="$("${DOCKER[@]}" inspect -f '{{.State.Status}} since {{.State.StartedAt}}' "$MONITOR_CONTAINER" 2>/dev/null || true)"
   if [ -n "$started" ]; then echo "$MONITOR_CONTAINER $started, compose project $MONITOR_PROJECT. left alone by app deploys; ./scripts/deploy.sh stats deploys it"; return 0; fi
-  started="$("${DOCKER[@]}" inspect -f '{{.State.Status}} since {{.State.StartedAt}}' stats 2>/dev/null || true)"
-  if [ -n "$started" ]; then echo "the old stats container, $started, left alone. ./scripts/deploy.sh stats moves it into its own compose project ($MONITOR_PROJECT), once, keeping its history"
-  else echo "not running here. ./scripts/deploy.sh stats starts it (its own compose project, $MONITOR_PROJECT)"; fi
-}
-
-move_old_stats() {
-  local project
-  project="$("${DOCKER[@]}" inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' stats 2>/dev/null || true)"
-  [ "$project" = stream ] || return 0
-  say "moving the monitor out of the app's compose project, once: the old stats container stops (writing its history), the history goes to the monitor's own volume"
-  "${DOCKER[@]}" stop -t 30 stats >/dev/null
-  monitor_compose create --no-build monitor
-  if "${DOCKER[@]}" volume inspect stream_stats-data >/dev/null 2>&1; then
-    "${DOCKER[@]}" run --rm --network none --user 0:0 --entrypoint bash \
-      -v stream_stats-data:/from:ro -v "${MONITOR_PROJECT}_monitor-data:/to" "$(image_name api)" \
-      -c '[ -e /to/monitor.json ] || { cp -a /from/. /to/ && chown --reference=/from /to; }' \
-      && note "history copied from stream_stats-data, which stays as it was (docker volume rm stream_stats-data once the page looks right)" \
-      || warn "could not copy the old history from stream_stats-data; the monitor starts with none. the old volume is untouched"
-  fi
-  "${DOCKER[@]}" rm stats >/dev/null
+  echo "not running here. ./scripts/deploy.sh stats starts it (its own compose project, $MONITOR_PROJECT)"
 }
 
 wait_monitor() {
@@ -1347,7 +1274,6 @@ wait_monitor() {
 deploy_monitor() {
   "${DOCKER[@]}" network inspect "$APP_STATS_NETWORK" >/dev/null 2>&1 \
     || die "no docker network $APP_STATS_NETWORK, which caddy reaches the monitor over: the app stack has never been up on this box. ./scripts/deploy.sh first"
-  move_old_stats
   local port; port="$(env_file_value STATS_HTTPS_PORT)"
   say "deploying the monitor, compose project $MONITOR_PROJECT (https://$STATS_HOST, $(stats_sign_in)$([ -z "$port" ] || echo "; its own caddy on port $port"))"
   monitor_compose up -d --no-build
@@ -1362,22 +1288,19 @@ redeploy_stats() {
 }
 
 redeploy_targets() {
-  local t voice=0 relay=0
+  local t voice=0
   for t in ${TARGETS[@]+"${TARGETS[@]}"}; do
     case "$t" in
       frontend) redeploy_frontend; sync_caddy; purge_html_cache ;;
-      api|video) redeploy_service "$t" ;;
-      dummy) redeploy_dummy ;;
-      voice) ! voice_on || build_one video ;;
+      api) redeploy_service "$t" ;;
+      voice) ! voice_on || build_one voice ;;
       stats) build_one api; deploy_monitor; redeploy_stats ;;
       caddy) say "Caddyfile changed, bringing caddy up to it"; sync_caddy; ! is_edge || "${DOCKER[@]}" compose up -d --no-deps --force-recreate cache ;;
       compose) say "docker-compose.yml changed, applying it"; "${DOCKER[@]}" compose up -d ${UP_FLAGS[@]+"${UP_FLAGS[@]}"} ;;
     esac
-    case "$t" in video|voice|compose) voice=1 ;; esac
-    case "$t" in relay|compose) relay=1 ;; esac
+    case "$t" in voice|compose) voice=1 ;; esac
   done
   [ "$voice" = 0 ] || up_voice
-  [ "$relay" = 0 ] || up_relay
 }
 
 swapped_containers() {
@@ -1386,15 +1309,11 @@ swapped_containers() {
     case "$t" in
       frontend) out="$out frontend" ;;
       api) out="$out $(app_instances) agent" ;;
-      video) out="$out video" ;;
-      dummy) out="$out dummy video api" ;;
       stats) out="$out frontend agent" ;;
-      relay) ! relay_on || out="$out relay" ;;
       caddy) out="$out frontend" ;;
-      compose) out="$out frontend $(app_instances) database redis video dummy s3 agent" ;;
+      compose) out="$out frontend $(app_instances) database redis s3 agent" ;;
     esac
-    case "$t" in video|voice|compose) ! voice_on || out="$out voice" ;; esac
-    case "$t" in compose) ! relay_on || out="$out relay" ;; esac
+    case "$t" in voice|compose) ! voice_on || out="$out voice" ;; esac
   done
   printf '%s\n' $out | awk 'NF && !seen[$0]++' | tr '\n' ' '
 }
@@ -1475,13 +1394,11 @@ reexec_if_updated() {
 changed_services() {
   git diff --name-only "$1" "$2" | while IFS= read -r f; do
     case "$f" in
-      Cargo.toml|Cargo.lock) printf 'api\nvideo\ndummy\n' ;;
-      .dockerignore) printf 'api\nvideo\ndummy\n' ;;
+      Cargo.toml|Cargo.lock) printf 'api\nvoice\n' ;;
+      .dockerignore) printf 'api\nvoice\n' ;;
       frontend/.dockerignore) echo frontend ;;
       api/*) echo api ;;
-      video/*) printf 'video\ndummy\n' ;;
-      relay/*) echo relay ;;
-      random-media/gifs/*) echo dummy ;;
+      voice/*) echo voice ;;
       random-media/vrms/*) echo models ;;
       frontend/Caddyfile|frontend/Caddyfile.edge|frontend/maintenance.html|frontend/edge-cache.conf) echo caddy ;;
       frontend/*) echo frontend ;;
@@ -1509,16 +1426,16 @@ usage() {
     N="$(tput sgr0 2>/dev/null || printf '\033[0m')"
   fi
   cat <<EOF
-${B}usage:${N} ./scripts/deploy.sh [--pull] [--prune-deploy] [--build | --images [TAG]] [PUBLIC_IP] [frontend|api|video|dummy|voice|relay|stats ...]
+${B}usage:${N} ./scripts/deploy.sh [--pull] [--prune-deploy] [--build | --images [TAG]] [PUBLIC_IP] [frontend|api|voice|stats ...]
        ./scripts/deploy.sh passwd <name>
        ./scripts/deploy.sh prune
        ./scripts/deploy.sh admin [deploy|status|logs|role]   the admin site, its own compose project (docs/admin.md)
 
 ${B}what to deploy${N}
   ${B}(nothing named)${N}           full deploy: machine setup, every image, docker compose up
-  ${B}frontend api video dummy voice${N}
-                            just these: get (or build) their image, swap their containers (chat, events,
-                            home and agent move with api), then check them: running and healthy, or exit non-zero
+  ${B}frontend api voice${N}
+                            just these: get (or build) their image, swap their containers (chat, events
+                            and agent move with api), then check them: running and healthy, or exit non-zero
   ${B}stats${N}                     the monitor's deploy, and the only one that touches it: bring the monitor (compose
                             project monitor) to the api image and STATS_* from .env, then caddy and the agent
                             (open websockets drop when caddy is recreated, browsers reconnect).
@@ -1526,9 +1443,9 @@ ${B}what to deploy${N}
   ${B}PUBLIC_IP${N}                 use this ip (full deploy only). otherwise: \$PUBLIC_IP > .env > auto-detect
 
 ${B}where the images come from${N}
-  by default nothing is compiled here. the four images come from the registry the git remote implies
+  by default nothing is compiled here. the three images come from the registry the git remote implies
   (github.com/<you>/… → ghcr.io/<you>/; IMAGES= in .env or the environment to say otherwise), tagged
-  with the last commit that touched what they are built from (./image-paths: api/ video/ frontend/
+  with the last commit that touched what they are built from (./image-paths: api/ voice/ frontend/
   Cargo.* …; docs and this script do not count): what the github action pushes, and what ./scripts/ship.sh
   tags with. an image already here under that name (./scripts/ship.sh --to sent it) is used as is. no 4 GB
   floor, no swapfile: a 1 GB box runs it.
@@ -1550,25 +1467,21 @@ ${B}flags${N}
 
 ${B}other${N}
   ${B}passwd <name>${N}             print a new random password for that account. the only reset there is
-  ${B}prune${N}                     check health, then drop old stream-<x> image tags (keeps what runs and the
+  ${B}prune${N}                     check health, then drop old nodentity-<x> image tags (keeps what runs and the
                             one before it) and dangling images. every deploy that redeploys does this
                             after its health check. PRUNE_DRY_RUN=1 only prints what would go
   ${B}-h, --help${N}                this
 
 ${B}notes${N}
   api with fleet (COMPOSE_FILE=docker-compose.yml:fleet/hub.yml in .env) rolls: pages, fleet, then api, chat,
-  events and home one instance at a time (fleet drains it, it comes back on the new image, fleet sees it healthy,
+  events one instance at a time (fleet drains it, it comes back on the new image, fleet sees it healthy,
   then the next; a lone instance gets a second one beside it for its turn), then the agent. one that doesn't come
   back goes back to the image it ran before and the deploy stops. API_REPLICAS CHAT_REPLICAS EVENTS_REPLICAS
-  HOME_REPLICAS in .env (1 to 8, default 1) run more on this box, and need fleet. ROLL=off ./scripts/deploy.sh api
-  swaps them all at once, as before. docs/rolling-deploys.md
-  dummy = the fake streams. set DUMMY_STREAMS and DUMMY_PASSWORD in .env first.
-  voice = the voice channels: the video image under the compose profile voice, media on udp 7883. on only
-  with VOICE_SECRET in .env (docs/voice.md); without it voice is skipped. whenever video is redeployed (a
-  full deploy, video, a changed docker-compose.yml) voice is brought to the same image, which drops every voice call.
-  relay = the restream relay (docs/relay.md): the relay image under the compose profile relay, whip 8889 behind
-  relay.nodentity.xyz, media on udp 8189. on only with RELAY_SECRET and RELAY_URL in .env; without them relay is
-  skipped. a full deploy, relay, or a changed docker-compose.yml brings it up, which drops every restream in progress.
+  in .env (1 to 8, default 1) run more on this box, and need fleet. ROLL=off ./scripts/deploy.sh api
+  swaps them all at once. docs/rolling-deploys.md
+  voice = the voice channels: the nodentity-voice image under the compose profile voice, media on udp 7883. on only
+  with VOICE_SECRET in .env (docs/voice.md); without it voice is skipped. a full deploy, voice, or a changed
+  docker-compose.yml brings it to the new image, which drops every voice call.
   stats = https://stats.nodentity.xyz, the monitor page behind its own sign-in (STATS_USER and STATS_PASSWORD in
   .env; unset, sign-in is closed): the api image as its own compose project, monitor
   (monitor/docker-compose.yml + monitor/beside-app.yml). every /api/monitor* answer needs the session cookie.
@@ -1576,8 +1489,6 @@ ${B}notes${N}
   $MONITOR_RULE.
   new knobs from .env.example are appended to .env with their defaults on every run
   (also a --pull that finds nothing to redeploy). passwd touches nothing.
-  a full deploy restarts video when the images moved since the last one (a commit that
-  touched api/ video/ frontend/ Cargo.*; docs and this script do not count): every live stream ends.
   every run that ends well records its release (the highest v<n> tag reaching HEAD, the action's
   number for that push) in the database; /api/health says it under "version".
   after the health check, the demo models (random-media/vrms) go into the bucket when that folder changed since
@@ -1593,7 +1504,7 @@ parse_args() {
     if [ "$want_tag" = 1 ]; then
       want_tag=0
       case "$a" in
-        -*|frontend|api|video|dummy|voice|relay|stats|pages|chat|events|home|agent|passwd|prune) ;;
+        -*|frontend|api|voice|stats|pages|chat|events|agent|passwd|prune) ;;
         *) if ! is_ipv4 "$a" && [[ "$a" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]]; then TAG="$a"; continue; fi ;;
       esac
     fi
@@ -1606,12 +1517,12 @@ parse_args() {
       --build) BUILD_MODE=1 ;;
       passwd) want_name=1 ;;
       prune) PRUNE_ONLY=1 ;;
-      frontend|api|video|dummy|voice|relay|stats) TARGETS+=("$a") ;;
+      frontend|api|voice|stats) TARGETS+=("$a") ;;
       pages) TARGETS+=("frontend") ;;
-      chat|events|home|agent) TARGETS+=("api") ;;
+      chat|events|agent) TARGETS+=("api") ;;
       *)
         if is_ipv4 "$a"; then IP_ARG="$a"
-        else die "don't know what '$a' is. services are: frontend api video dummy voice relay stats. see ./scripts/deploy.sh --help"
+        else die "don't know what '$a' is. services are: frontend api voice stats. see ./scripts/deploy.sh --help"
         fi ;;
     esac
   done
@@ -1624,7 +1535,7 @@ parse_args() {
   fi
   if [ "$IMAGES_MODE" = 1 ] && [ "$BUILD_MODE" = 1 ]; then die "--images and --build: pick one"; fi
   if [ -n "$IP_ARG" ] && [ ${#TARGETS[@]} -gt 0 ]; then
-    die "changing the ip touches the cert, caddy and video. run a full deploy: ./scripts/deploy.sh $IP_ARG"
+    die "changing the ip touches the cert, caddy and voice. run a full deploy: ./scripts/deploy.sh $IP_ARG"
   fi
 }
 
@@ -1678,7 +1589,7 @@ resolve_images() {
     ! is_shallow || die "this is a shallow checkout, so the commit the images are named after cannot be found. once:  git fetch --unshallow"
     TAG="$(image_commit)"
     [ -n "$TAG" ] || die "cannot tell which images: not a git checkout. name them:  ./scripts/deploy.sh --images <tag>"
-    ! images_dirty || warn "api/ video/ frontend/ or Cargo.* have uncommitted edits: the images for $TAG are the commit's, not this tree's. ./scripts/deploy.sh --build compiles this tree"
+    ! images_dirty || warn "api/ voice/ frontend/ or Cargo.* have uncommitted edits: the images for $TAG are the commit's, not this tree's. ./scripts/deploy.sh --build compiles this tree"
   fi
   PULL_PLATFORM=""
   case "$(uname -m)" in
@@ -1695,7 +1606,7 @@ setup_images_mode() {
   resolve_images
   set_env_key IMAGES "$IMAGES"
   set_env_key TAG "$TAG"
-  say "images: ${IMAGES}stream-<x>:$TAG   (nothing is built here; ./scripts/deploy.sh --build would. written to $ENV_FILE for a compose by hand)"
+  say "images: ${IMAGES}nodentity-<x>:$TAG   (nothing is built here; ./scripts/deploy.sh --build would. written to $ENV_FILE for a compose by hand)"
 }
 
 setup_build_mode() {
@@ -1724,8 +1635,8 @@ wait_for_health() {
     warn "the stack answers on 127.0.0.1 but not on ${PUBLIC_IP} from this machine (last: HTTP ${code})."
     note "Normal on clouds that NAT the public ip (AWS/GCP). Try it from your browser; if that fails,"
     note "check the cloud firewall and that PUBLIC_IP is right (./scripts/deploy.sh <ip> to change it)."
-    note "On a home lan this means PUBLIC_IP is the router's wan ip: the pages load, but video stays"
-    note "black for every watcher on the lan. Use the lan ip instead: ./scripts/deploy.sh <lan ip>"
+    note "On a local lan this means PUBLIC_IP is the router's wan ip: the pages load, but voice stays"
+    note "silent for everyone on the lan. Use the lan ip instead: ./scripts/deploy.sh <lan ip>"
     return 0
   fi
   warn "no 200 from ${url} after ${HEALTH_TIMEOUT}s (last: HTTP ${code}; 000 = no connection)."
@@ -1749,7 +1660,7 @@ show_result() {
   "Proceed to ${PUBLIC_IP} (unsafe)". Camera only works on https, so this
   warning is expected. The site works after you proceed.
 
-  Watch logs:   ${DOCKER[*]} compose logs -f video api
+  Logs:         ${DOCKER[*]} compose logs -f api
   Health:       https://${PUBLIC_IP}/api/health     errors from the pages: https://${PUBLIC_IP}/admin  (ADMIN_NAMES in .env)
   Stats:        https://$STATS_HOST   $(stats_sign_in) (STATS_USER, STATS_PASSWORD in .env)
   Env name:     ${ENV_NAME:-unnamed}       (ENV_NAME in .env; in every health answer and stored error)   release: ${RELEASE:-none}   build: ${BUILD:-dev}
@@ -1880,7 +1791,7 @@ main() {
       if grep -qx -e monitor -e api <<< "$changed"; then
         note "the monitor keeps its image and config through this: ./scripts/deploy.sh stats moves it, when you choose"
       fi
-      for svc in frontend api video dummy caddy compose; do
+      for svc in frontend api voice caddy compose; do
         if grep -qx "$svc" <<< "$changed"; then TARGETS+=("$svc"); fi
       done
       if [ ${#TARGETS[@]} -eq 0 ]; then

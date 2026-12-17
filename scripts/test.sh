@@ -4,13 +4,13 @@
 #
 #   ./scripts/test.sh                      the stack on this machine (starts it if it is down)
 #   ./scripts/test.sh https://1.2.3.4      a server somewhere else, from this laptop
-#   ./scripts/test.sh --all                also the redeploy test (runs ./scripts/deploy.sh api/frontend/video)
+#   ./scripts/test.sh --all                also the redeploy test (runs ./scripts/deploy.sh api/frontend)
 #   ./scripts/test.sh voice groups         only those suites (any test/<name>.js), with or without a url
 #   VOICE=1 ./scripts/test.sh voice        voice's voice server part too: the stack up with --profile voice and a VOICE_SECRET
 #   HEADED=1 ./scripts/test.sh             watch the browsers
 #
 # Needs node and Google Chrome on the machine running the tests. With a url, that is any
-# machine. Without one it is the server itself: regress, redeploy and dummy restart
+# machine. Without one it is the server itself: regress and redeploy restart
 # containers through docker compose here, and auth and errors read redis and the database.
 # A fake camera is used, so nothing is recorded and no permission prompt appears.
 # Stream names are fixed (e2etest, r1..r7, rd1, ...): one person at a time per server.
@@ -104,7 +104,6 @@
 #   monitor    (local only) `api monitor` watches this stack and a dead address: up with the right build,
 #              down with a reason, the page shows both, a restart keeps its memory. runs monitor/docker-compose.yml
 #   redeploy   (--all, local only) partial ./scripts/deploy.sh runs while a stream is live
-#   dummy      (--all, local only, needs DUMMY_STREAMS >= 1) the fake streams play and dummy- names are gated
 #
 set -euo pipefail
 
@@ -199,12 +198,6 @@ if [ "$LOCAL" = 1 ]; then
   run monitor
   if [ "$ALL" = 1 ]; then
     run redeploy
-    dummies="$(sed -n 's/^[[:space:]]*DUMMY_STREAMS=//p' .env 2>/dev/null | tail -n 1 | tr -d "\"' \t\r")"
-    if [ "${dummies:-0}" -ge 1 ] 2>/dev/null; then
-      run dummy
-    else
-      say "dummy: skipped (DUMMY_STREAMS is 0 in .env)"
-    fi
   fi
 elif [ -z "$ONLY" ]; then
   say "regress, monitor and redeploy touch docker here, so they only run against the local stack"

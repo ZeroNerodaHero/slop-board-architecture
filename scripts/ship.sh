@@ -5,7 +5,7 @@
 #   ./scripts/ship.sh --to gcloud:test-machine     build for linux/amd64, send straight to that vm over ssh (docker save | docker load).
 #                                          no registry, no account, nothing public. the way to go for one box
 #   ./scripts/ship.sh --to billy@1.2.3.4           same, over plain ssh (anything `ssh` accepts: user@host, an ssh config alias)
-#   ./scripts/ship.sh --to gcloud:test-machine api video     only these images
+#   ./scripts/ship.sh --to gcloud:test-machine api voice     only these images
 #   ./scripts/ship.sh                              build and push to a registry instead (ghcr.io/<owner of the git remote>/ by default,
 #                                          IMAGES=ghcr.io/you/ to change). for several boxes, or ci later. needs a docker login
 #   ./scripts/ship.sh --local                      build for this machine and keep them here, no send, no push (TAG=local)
@@ -36,7 +36,7 @@ note() { printf '    %s\n' "$*"; }
 die()  { printf '\nERROR: %s\n' "$*" >&2; exit 1; }
 have() { command -v "$1" >/dev/null 2>&1; }
 
-ALL=(pages api video dummy)
+ALL=(pages api voice)
 TARGETS=()
 MODE=push
 TO=""
@@ -49,9 +49,9 @@ for a in "$@"; do
     --to=*) MODE=send; TO="${a#--to=}" ;;
     --local) MODE=local ;;
     pages|frontend) TARGETS+=(pages) ;;
-    api|chat|events|home) TARGETS+=(api) ;;
-    video|dummy) TARGETS+=("$a") ;;
-    *) die "don't know what '$a' is. images are: pages api video dummy. see ./scripts/ship.sh --help" ;;
+    api|chat|events) TARGETS+=(api) ;;
+    voice) TARGETS+=(voice) ;;
+    *) die "don't know what '$a' is. images are: pages api voice. see ./scripts/ship.sh --help" ;;
   esac
 done
 [ "$want_to" = 0 ] && { [ "$MODE" != send ] || [ -n "$TO" ]; } || die "--to needs a destination: gcloud:<instance>, or user@host"
@@ -117,36 +117,35 @@ esac
 JOBS="$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 2)"
 
 case "$MODE" in
-  push)  say "building ${TARGETS[*]} for $PLATFORM as ${IMAGES}stream-<x>:$TAG and :latest, pushing" ;;
-  send)  say "building ${TARGETS[*]} for $PLATFORM as ${IMAGES}stream-<x>:$TAG, then sending them to $TO" ;;
-  local) say "building ${TARGETS[*]} for $PLATFORM as stream-<x>:$TAG (kept here)" ;;
+  push)  say "building ${TARGETS[*]} for $PLATFORM as ${IMAGES}nodentity-<x>:$TAG and :latest, pushing" ;;
+  send)  say "building ${TARGETS[*]} for $PLATFORM as ${IMAGES}nodentity-<x>:$TAG, then sending them to $TO" ;;
+  local) say "building ${TARGETS[*]} for $PLATFORM as nodentity-<x>:$TAG (kept here)" ;;
 esac
 note "BUILD=$BUILD, CARGO_BUILD_JOBS=$JOBS. the first rust build under emulation takes a while; the next one reuses the dependency layers"
 
 build() {
   local name="$1" ctx="$2" file="$3" t0 secs
-  local -a tags=(-t "${IMAGES}stream-$name:$TAG")
-  [ "$MODE" != push ] || tags+=(-t "${IMAGES}stream-$name:latest")
+  local -a tags=(-t "${IMAGES}nodentity-$name:$TAG")
+  [ "$MODE" != push ] || tags+=(-t "${IMAGES}nodentity-$name:latest")
   t0=$(date +%s)
-  say "stream-$name"
+  say "nodentity-$name"
   docker buildx build --platform "$PLATFORM" --build-arg BUILD="$BUILD" --build-arg CARGO_BUILD_JOBS="$JOBS" \
     "${tags[@]}" "${OUT[@]}" -f "$file" "$ctx" \
-    || die "building stream-$name failed. 'signal: 9, SIGKILL' in the output means docker's vm ran out of memory: give it more in docker desktop › resources, or CARGO_BUILD_JOBS=2 ./scripts/ship.sh"
+    || die "building nodentity-$name failed. 'signal: 9, SIGKILL' in the output means docker's vm ran out of memory: give it more in docker desktop › resources, or CARGO_BUILD_JOBS=2 ./scripts/ship.sh"
   secs=$(( $(date +%s) - t0 ))
-  note "stream-$name done in $(( secs / 60 ))m $(( secs % 60 ))s"
+  note "nodentity-$name done in $(( secs / 60 ))m $(( secs % 60 ))s"
 }
 
 for t in "${TARGETS[@]}"; do
   case "$t" in
     pages) build pages frontend frontend/Dockerfile ;;
     api)   build api . api/Dockerfile ;;
-    video) build video . video/Dockerfile ;;
-    dummy) build dummy . video/Dockerfile.dummy ;;
+    voice) build voice . voice/Dockerfile ;;
   esac
 done
 
 if [ "$MODE" = send ]; then
-  names=(); for t in "${TARGETS[@]}"; do names+=("${IMAGES}stream-$t:$TAG"); done
+  names=(); for t in "${TARGETS[@]}"; do names+=("${IMAGES}nodentity-$t:$TAG"); done
   say "sending ${names[*]} to $TO"
   t0=$(date +%s)
   docker save --platform "$PLATFORM" "${names[@]}" | gzip -1 \
@@ -167,5 +166,5 @@ case "$MODE" in
     else
       note "on the box:  ./scripts/deploy.sh --pull     (once it has this commit it names the images the same way, so no tag to type; the registry comes from the git remote)"
     fi
-    note "a 'denied' on the pull means a package a laptop push created is private (the action's are public by themselves): github › your profile › Packages › stream-x › Package settings › Change visibility › public" ;;
+    note "a 'denied' on the pull means a package a laptop push created is private (the action's are public by themselves): github › your profile › Packages › nodentity-x › Package settings › Change visibility › public" ;;
 esac

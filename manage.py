@@ -22,7 +22,7 @@ import shlex
 import subprocess
 
 MODE = os.environ.get("MANAGE_MODE", "db")
-DB = os.environ.get("MANAGE_DB", "stream")
+DB = os.environ.get("MANAGE_DB", "nodentity")
 TO = os.environ.get("MANAGE_TO", "")
 DIR = os.environ.get("MANAGE_DIR", "slop-stream-architecture")
 
@@ -90,7 +90,7 @@ class Postgres:
         """Headers and rows. Inside a read-only transaction that is rolled back: nothing typed here can write."""
         out = self.runner.run(
             "database",
-            ["psql", "-U", "stream", "-d", self.db, "-X", "-q", "-v", "ON_ERROR_STOP=1", "--csv", "-P", f"null={NULL}",
+            ["psql", "-U", "nodentity", "-d", self.db, "-X", "-q", "-v", "ON_ERROR_STOP=1", "--csv", "-P", f"null={NULL}",
              "-c", "BEGIN READ ONLY", "-c", sql, "-c", "ROLLBACK"],
         )
         rows = list(csv.reader(io.StringIO(out)))
