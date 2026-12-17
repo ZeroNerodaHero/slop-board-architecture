@@ -42,7 +42,6 @@ CREATE TABLE IF NOT EXISTS client_errors (
     build text,
     kind text NOT NULL,
     page text NOT NULL,
-    stream text,
     phase text,
     me text,
     ip text,
@@ -194,8 +193,6 @@ struct Report {
     #[serde(default)]
     page: Option<String>,
     #[serde(default)]
-    stream: Option<String>,
-    #[serde(default)]
     phase: Option<String>,
     #[serde(default)]
     build: Option<String>,
@@ -287,14 +284,13 @@ async fn post_error(State(s): State<AppState>, headers: HeaderMap, body: String)
         return Ok(StatusCode::NO_CONTENT);
     };
     let written = sqlx::query(
-        "INSERT INTO client_errors (env, build, kind, page, stream, phase, me, ip, ua, message, stack, extra, machine)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
+        "INSERT INTO client_errors (env, build, kind, page, phase, me, ip, ua, message, stack, extra, machine)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
     )
     .bind(&s.env_name)
     .bind(clip_opt(&r.build, 64))
     .bind(kind)
     .bind(&page)
-    .bind(clip_opt(&r.stream, 32))
     .bind(clip_opt(&r.phase, 32))
     .bind(&me)
     .bind(&ip)
@@ -328,7 +324,6 @@ struct ErrorRow {
     build: Option<String>,
     kind: String,
     page: String,
-    stream: Option<String>,
     phase: Option<String>,
     me: Option<String>,
     ip: Option<String>,
@@ -349,7 +344,6 @@ type ErrorTuple = (
     Option<String>,
     Option<String>,
     Option<String>,
-    Option<String>,
     String,
     Option<String>,
     Option<Value>,
@@ -357,8 +351,8 @@ type ErrorTuple = (
 );
 
 impl From<ErrorTuple> for ErrorRow {
-    fn from((id, at, env, build, kind, page, stream, phase, me, ip, ua, message, stack, extra, machine): ErrorTuple) -> Self {
-        Self { id, at, env, machine, build, kind, page, stream, phase, me, ip, ua, message, stack, extra }
+    fn from((id, at, env, build, kind, page, phase, me, ip, ua, message, stack, extra, machine): ErrorTuple) -> Self {
+        Self { id, at, env, machine, build, kind, page, phase, me, ip, ua, message, stack, extra }
     }
 }
 
@@ -404,7 +398,7 @@ async fn list_errors(State(s): State<AppState>, headers: HeaderMap, q: Result<Qu
     };
     let limit = q.limit.unwrap_or(DEFAULT_LIST).clamp(1, MAX_LIST);
     let rows: Vec<ErrorTuple> = sqlx::query_as(
-        "SELECT id, at, env, build, kind, page, stream, phase, me, ip, ua, message, stack, extra, machine
+        "SELECT id, at, env, build, kind, page, phase, me, ip, ua, message, stack, extra, machine
          FROM client_errors
          WHERE ($1::timestamptz IS NULL OR at > $1)
            AND ($2::text IS NULL OR kind = $2)
