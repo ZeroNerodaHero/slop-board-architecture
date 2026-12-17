@@ -5,11 +5,11 @@ ENV CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS} \
 WORKDIR /src
 
 COPY Cargo.toml Cargo.lock ./
-COPY video/Cargo.toml video/Cargo.toml
+COPY voice/Cargo.toml voice/Cargo.toml
 COPY api/Cargo.toml api/Cargo.toml
 
-RUN mkdir -p video/src api/src \
- && echo 'fn main() {}' > video/src/main.rs \
+RUN mkdir -p voice/src api/src \
+ && echo 'fn main() {}' > voice/src/main.rs \
  && echo 'fn main() {}' > api/src/main.rs \
  && cargo build --release --locked -p api
 

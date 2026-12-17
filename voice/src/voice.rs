@@ -2003,7 +2003,7 @@ mod tests {
         let mut rooms = Rooms::default();
         rooms.rooms.insert("g/lounge".into(), room_of(vec![al, tabbed("bo", "u2", "t", 8)]));
         rooms.rooms.insert("h/lounge".into(), room_of(vec![sitter("cy", Some("u3"))]));
-        let mut seen = rooms.rooms["g/lounge"].tx.subscribe();
+        let seen = rooms.rooms["g/lounge"].tx.subscribe();
         let order: Order = serde_json::from_str(r#"{"action":"rename","server":"g","channel":"lounge","to":"hall"}"#).unwrap();
         assert_eq!((order.action, order.channel.as_deref(), order.to.as_deref()), (Action::Rename, Some("lounge"), Some("hall")));
 
@@ -2700,8 +2700,8 @@ mod tests {
     fn frames_that_are_not_joins() {
         assert_eq!(read_join("nope", true, true), Err("bad json"));
         assert_eq!(read_join(&frame(serde_json::json!({ "role": "voice", "grant": GRANT })), true, true), Err("bad json"));
-        let watch = frame(serde_json::json!({ "role": "watch", "grant": GRANT, "sdp": "x" }));
-        assert_eq!(read_join(&watch, true, true), Err("bad join"));
+        let other = frame(serde_json::json!({ "role": "other", "grant": GRANT, "sdp": "x" }));
+        assert_eq!(read_join(&other, true, true), Err("bad join"));
     }
 
     #[test]
