@@ -17,7 +17,7 @@
     "pages": { "tier": 4, "description": "builds the react pages into a volume caddy serves, then exits (0)" }
   },
   "edges": [
-    { "from": "frontend", "to": "api", "port": 4000, "what": "/api/*, /watch/*", "dir": "in" },
+    { "from": "frontend", "to": "api", "port": 4000, "what": "/api/*", "dir": "in" },
     { "from": "frontend", "to": "chat", "port": 4100, "what": "/chat/*, /rt", "dir": "in" },
     { "from": "frontend", "to": "events", "port": 4100, "what": "/events", "dir": "in" },
     { "from": "frontend", "to": "voice", "port": 7881, "what": "/voice", "dir": "in" },

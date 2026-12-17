@@ -17,7 +17,6 @@ use crate::{auth, AppState};
 pub(crate) enum Key {
     Who,
     Ip,
-    NameIp,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,8 +42,6 @@ pub(crate) const OAUTH: Rule = rule("oauth", 30, 60, Key::Ip);
 pub(crate) const MODERATE: Rule = rule("moderate", 120, 600, Key::Who);
 pub(crate) const UPLOAD: Rule = rule("upload", 60, 3600, Key::Who);
 pub(crate) const VIDEO_UPLOAD: Rule = rule("video-upload", 12, 3600, Key::Who);
-pub(crate) const GO_LIVE: Rule = rule("go-live", 10, 600, Key::Who);
-pub(crate) const STREAM: Rule = rule("stream", 120, 60, Key::NameIp);
 pub(crate) const REPORT: Rule = rule("report", 120, 60, Key::Ip);
 pub(crate) const NEW_NAMES: Rule = rule("new-names", 20, 3600, Key::Who);
 
@@ -53,7 +50,6 @@ pub(crate) const HISTORY: Rule = rule("history", 300, 60, Key::Ip);
 pub(crate) const EVENTS_SOCKET: Rule = rule("events-socket", 60, 60, Key::Ip);
 pub(crate) const RT_SOCKET: Rule = rule("rt-socket", 60, 60, Key::Ip);
 pub(crate) const RT_TICKET: Rule = rule("rt-ticket", 30, 60, Key::Ip);
-pub(crate) const HOME: Rule = rule("home", 300, 60, Key::Ip);
 pub(crate) const PING: Rule = rule("ping", 600, 60, Key::Ip);
 pub(crate) const HOOK: Rule = rule("hook", 6000, 60, Key::Ip);
 
@@ -61,10 +57,8 @@ pub(crate) fn api_rule(method: &Method, path: &str) -> Rule {
     let read = method == Method::GET || method == Method::HEAD;
     match path {
         "/api/health" => HEALTH,
-        "/watch/" | "/watch/{*rest}" | "/api/og/head/" | "/api/og/head/{*rest}" => PAGE,
-        "/api/og/site.png" | "/api/og/groups/{file}" | "/api/og/watch/{file}" | "/api/og/about/{file}" => SHARE_CARD,
-        "/api/streams/{name}/go-live" => GO_LIVE,
-        "/api/streams/{name}/attached" | "/api/streams/{name}/viewers" | "/api/streams/{name}/heartbeat" | "/api/streams/{name}/stop" => STREAM,
+        "/api/og/head/" | "/api/og/head/{*rest}" => PAGE,
+        "/api/og/site.png" | "/api/og/groups/{file}" | "/api/og/about/{file}" => SHARE_CARD,
         "/api/signup" | "/api/login" | "/api/logout" | "/api/logout-all" | "/api/password" | "/api/name" if !read => AUTH,
         "/api/errors" | "/api/csp-report" | "/api/client-events" if !read => REPORT,
         "/api/hooks/kick" => HOOK,
@@ -101,12 +95,6 @@ fn is_moderation(method: &Method, path: &str) -> bool {
     if method == Method::DELETE && matches!(path, "/api/chat-images/{id}" | "/api/chat-videos/{id}" | "/api/chat-audio/{id}" | "/api/shield/blobs/{id}") {
         return true;
     }
-    if path.starts_with("/api/jannies") {
-        return true;
-    }
-    if let Some(rest) = path.strip_prefix("/api/streams/{name}/") {
-        return rest.starts_with("chat/") || rest.starts_with("bans") || rest.starts_with("timeouts") || rest.starts_with("jannies") || rest == "chat-mode";
-    }
     let Some(rest) = path.strip_prefix("/api/groups/{group}") else { return false };
     match rest {
         "" => method == Method::DELETE,
@@ -124,7 +112,6 @@ fn may_make_name(method: &Method, path: &str) -> bool {
         return false;
     }
     match path {
-        "/api/streams/{name}/go-live" => true,
         "/api/users/{name}/follow" | "/api/users/{name}/unfollow" => false,
         p => p == "/api/users/{name}" || p.starts_with("/api/users/{name}/"),
     }
@@ -226,7 +213,6 @@ pub(crate) async fn api(State(s): State<AppState>, mut req: Request, next: Next)
     let subject = match rule.key {
         Key::Who => who.clone(),
         Key::Ip => format!("ip:{ip}"),
-        Key::NameIp => format!("name:{}:ip:{ip}", path_name(req.uri().path())),
     };
     if let Some(over) = check(&s.redis, rule, &subject).await {
         return over;
@@ -280,13 +266,6 @@ pub(crate) fn chat_rule(_: &Method, path: &str) -> Rule {
 pub(crate) fn events_rule(_: &Method, path: &str) -> Rule {
     match path {
         "/events" => EVENTS_SOCKET,
-        _ => PING,
-    }
-}
-
-pub(crate) fn home_rule(_: &Method, path: &str) -> Rule {
-    match path {
-        "/api/streams" => HOME,
         _ => PING,
     }
 }
@@ -345,10 +324,6 @@ mod tests {
         let post = Method::POST;
         let del = Method::DELETE;
         assert_eq!(api_rule(&get, "/api/health"), HEALTH);
-        assert_eq!(api_rule(&get, "/watch/{*rest}"), PAGE);
-        assert_eq!(api_rule(&post, "/api/streams/{name}/go-live"), GO_LIVE);
-        assert_eq!(api_rule(&post, "/api/streams/{name}/heartbeat"), STREAM);
-        assert_eq!(api_rule(&post, "/api/streams/{name}/watching"), WRITE);
         assert_eq!(api_rule(&get, "/api/stats"), READ);
         assert_eq!(api_rule(&get, "/api/stats/streams/{id}"), READ);
         assert_eq!(api_rule(&post, "/api/login"), AUTH);
@@ -421,17 +396,6 @@ mod tests {
         assert_eq!(api_rule(&post, "/api/groups/{group}/voice-mute"), MODERATE);
         assert_eq!(api_rule(&post, "/api/groups/{group}/voice-disconnect"), MODERATE);
         assert_eq!(api_rule(&Method::GET, "/api/groups/{group}/members/{name}/messages"), READ);
-        assert_eq!(api_rule(&del, "/api/streams/{name}/chat/{id}"), MODERATE);
-        assert_eq!(api_rule(&post, "/api/streams/{name}/bans"), MODERATE);
-        assert_eq!(api_rule(&del, "/api/streams/{name}/timeouts/{user}"), MODERATE);
-        assert_eq!(api_rule(&del, "/api/streams/{name}/bans/guest/{guest}"), MODERATE);
-        assert_eq!(api_rule(&del, "/api/streams/{name}/timeouts/guest/{guest}"), MODERATE);
-        assert_eq!(api_rule(&put, "/api/streams/{name}/chat-mode"), MODERATE);
-        assert_eq!(api_rule(&get, "/api/streams/{name}/chat-mode"), READ);
-        assert_eq!(api_rule(&post, "/api/streams/{name}/jannies"), MODERATE);
-        assert_eq!(api_rule(&post, "/api/jannies"), MODERATE);
-        assert_eq!(api_rule(&get, "/api/streams/{name}/mod-log"), READ);
-        assert_eq!(api_rule(&post, "/api/streams/{name}/heartbeat"), STREAM);
         assert_eq!(api_rule(&del, "/api/groups/{group}/roles/{id}/members/{name}"), MODERATE);
         assert_eq!(api_rule(&put, "/api/groups/{group}/channels/{channel}/cooldown"), MODERATE);
         assert_eq!(api_rule(&del, "/api/groups/{group}"), MODERATE);
@@ -484,10 +448,8 @@ mod tests {
         assert!(may_make_name(&Method::PUT, "/api/users/{name}"));
         assert!(may_make_name(&Method::PUT, "/api/users/{name}/presence"));
         assert!(may_make_name(&Method::PUT, "/api/users/{name}/avatar"));
-        assert!(may_make_name(&Method::POST, "/api/streams/{name}/go-live"));
         assert!(!may_make_name(&Method::POST, "/api/users/{name}/follow"));
         assert!(!may_make_name(&Method::GET, "/api/users/{name}"));
-        assert!(!may_make_name(&Method::POST, "/api/streams/{name}/heartbeat"));
         assert!(!may_make_name(&Method::POST, "/api/dm/{name}"));
     }
 
@@ -499,8 +461,6 @@ mod tests {
         assert_eq!(events_rule(&Method::GET, "/events"), EVENTS_SOCKET);
         assert_eq!(chat_rule(&Method::GET, "/rt"), RT_SOCKET);
         assert_eq!(chat_rule(&Method::POST, "/rt/ticket"), RT_TICKET);
-        assert_eq!(home_rule(&Method::GET, "/api/streams"), HOME);
-        assert_eq!(home_rule(&Method::GET, "/health"), PING);
     }
 
     #[test]
