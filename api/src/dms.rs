@@ -958,7 +958,7 @@ async fn list(State(s): State<AppState>, Me(me): Me) -> ApiResult {
     let gated = shield::gate(&s, Some(me.clone()), s.shield.dms).is_ok();
     let (shielded, marks) = if gated { thread_marks(&s.db, me.id, &rows.iter().map(|r| r.6).collect::<Vec<_>>()).await? } else { Default::default() };
     let out = rows.iter().map(|(peer, name, verified, avatar, bio, _, id, from, text, at, unread, image, video, mentions, audio, mascot)| {
-        let (live, word) = words.get(name).copied().unwrap_or((false, Presence::Offline));
+        let word = words.get(name).copied().unwrap_or(Presence::Offline);
         let mut last = json!({ "id": id, "from": from, "text": text, "at": at, "images": split_pictures(image.clone()), "video": Video::parse(video.as_deref()), "audio": Audio::parse(audio.as_deref()) });
         if !mentions.is_empty() {
             last["mentions"] = json!(mentions);
@@ -975,7 +975,7 @@ async fn list(State(s): State<AppState>, Me(me): Me) -> ApiResult {
         }
         let mut thread = json!({
             "id": peer.to_string(),
-            "name": name, "verified": verified, "avatar": avatar, "bio": bio, "live": live, "presence": word,
+            "name": name, "verified": verified, "avatar": avatar, "bio": bio, "presence": word,
             "last": last, "unread": unread,
         });
         if gated {

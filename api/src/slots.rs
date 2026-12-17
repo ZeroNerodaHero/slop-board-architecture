@@ -14,7 +14,6 @@ pub(crate) const SERVICES: &[(&str, bool, bool)] = &[
     ("api", false, true),
     ("chat", false, true),
     ("events", false, true),
-    ("home", false, true),
     ("cache", false, true),
     ("fleet", false, true),
     ("relay", false, true),

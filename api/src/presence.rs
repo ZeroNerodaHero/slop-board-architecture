@@ -13,8 +13,7 @@ use serde_json::json;
 use sqlx::PgPool;
 
 use crate::auth::Me;
-use crate::test_streamers::DummySecret;
-use crate::{is_live, may_write, ApiError, ApiResult, AppState, Name};
+use crate::{ApiError, ApiResult, AppState, Name};
 
 pub(crate) const EVENTS_KEY: &str = "events";
 pub(crate) const EVENTS_KEEP: usize = 1000;
@@ -27,25 +26,6 @@ pub(crate) enum Presence {
     Offline,
     Online,
     Dnd,
-    Streaming,
-}
-
-impl Presence {
-    pub(crate) fn as_str(self) -> &'static str {
-        match self {
-            Presence::Offline => "offline",
-            Presence::Online => "online",
-            Presence::Dnd => "dnd",
-            Presence::Streaming => "streaming",
-        }
-    }
-
-    pub(crate) fn shown(self) -> &'static str {
-        match self {
-            Presence::Dnd => "do not disturb",
-            other => other.as_str(),
-        }
-    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
@@ -84,10 +64,7 @@ pub(crate) fn now_ms() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
-pub(crate) fn derive(live: bool, here: bool, status: Status) -> Presence {
-    if live {
-        return Presence::Streaming;
-    }
+pub(crate) fn derive(here: bool, status: Status) -> Presence {
     if !here {
         return Presence::Offline;
     }
@@ -111,19 +88,15 @@ pub(crate) async fn status_of(db: &PgPool, name: &str) -> Result<Status, sqlx::E
     Ok(raw.as_deref().and_then(Status::parse).unwrap_or_default())
 }
 
-pub(crate) async fn presence_with(r: &mut Redis, db: &PgPool, name: &str, live: bool) -> Result<Presence, ApiError> {
-    if live {
-        return Ok(Presence::Streaming);
-    }
+pub(crate) async fn presence_with(r: &mut Redis, db: &PgPool, name: &str) -> Result<Presence, ApiError> {
     if !here(r, name).await? {
         return Ok(Presence::Offline);
     }
-    Ok(derive(false, true, status_of(db, name).await?))
+    Ok(derive(true, status_of(db, name).await?))
 }
 
 pub(crate) async fn presence(s: &AppState, name: &str) -> Result<Presence, ApiError> {
-    let live = is_live(s, name).await?;
-    presence_with(&mut s.redis.clone(), &s.db, name, live).await
+    presence_with(&mut s.redis.clone(), &s.db, name).await
 }
 
 pub(crate) async fn publish<C: AsyncCommands>(r: &mut C, fields: &[(&str, String)]) {
@@ -131,26 +104,6 @@ pub(crate) async fn publish<C: AsyncCommands>(r: &mut C, fields: &[(&str, String
     if let Err(e) = added {
         log::warn!("events: xadd: {e}");
     }
-}
-
-pub(crate) async fn publish_live<C: AsyncCommands>(r: &mut C, name: &str, since_ms: i64, session: i64, card: &serde_json::Value) {
-    publish(
-        r,
-        &[("type", "live".into()), ("name", name.into()), ("since", since_ms.to_string()), ("session", session.to_string()), ("card", card.to_string())],
-    )
-    .await;
-}
-
-pub(crate) async fn publish_viewers<C: AsyncCommands>(r: &mut C, name: &str, session: i64, viewers: usize) {
-    publish(r, &[("type", "viewers".into()), ("name", name.into()), ("session", session.to_string()), ("viewers", viewers.to_string())]).await;
-}
-
-pub(crate) async fn publish_ended<C: AsyncCommands>(r: &mut C, name: &str, session: Option<i64>, by: &str) {
-    let mut fields = vec![("type", "ended".to_owned()), ("name", name.to_owned()), ("by", by.to_owned())];
-    if let Some(session) = session {
-        fields.push(("session", session.to_string()));
-    }
-    publish(r, &fields).await;
 }
 
 pub(crate) async fn publish_status<C: AsyncCommands>(r: &mut C, name: &str, status: Status) {
@@ -347,7 +300,6 @@ pub(crate) async fn publish_notify<C: AsyncCommands>(
     to: &serde_json::Value,
     at_ms: i64,
     text: &str,
-    session: Option<i64>,
     room: Option<&str>,
     sealed: bool,
 ) {
@@ -363,9 +315,6 @@ pub(crate) async fn publish_notify<C: AsyncCommands>(
     ];
     if let Some(avatar) = avatar {
         fields.push(("avatar", avatar.to_string()));
-    }
-    if let Some(session) = session {
-        fields.push(("session", session.to_string()));
     }
     if let Some(room) = room {
         fields.push(("room", room.to_owned()));
@@ -408,14 +357,13 @@ async fn put_presence(
     State(s): State<AppState>,
     Name(name): Name,
     me: Me,
-    secret: DummySecret,
     body: Result<Json<StatusBody>, JsonRejection>,
 ) -> ApiResult {
     let Json(body) = body?;
     let Some(status) = Status::parse(body.status.trim()) else {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad status. one of online, dnd, invisible"));
     };
-    may_write(&s, &name, me.name(), secret.0.as_deref()).await?;
+    crate::auth::may_act_as(&s.db, &name, me.name()).await?;
     sqlx::query(
         "INSERT INTO streamers (name, status) VALUES ($1, $2)
          ON CONFLICT (name) DO UPDATE SET status = EXCLUDED.status",
@@ -452,33 +400,23 @@ mod tests {
     }
 
     #[test]
-    fn live_wins_whatever_the_choice() {
-        for status in [Status::Online, Status::Dnd, Status::Invisible] {
-            assert_eq!(derive(true, false, status), Presence::Streaming);
-            assert_eq!(derive(true, true, status), Presence::Streaming);
-        }
-    }
-
-    #[test]
     fn nobody_here_is_offline() {
         for status in [Status::Online, Status::Dnd, Status::Invisible] {
-            assert_eq!(derive(false, false, status), Presence::Offline);
+            assert_eq!(derive(false, status), Presence::Offline);
         }
     }
 
     #[test]
     fn here_the_choice_decides() {
-        assert_eq!(derive(false, true, Status::Online), Presence::Online);
-        assert_eq!(derive(false, true, Status::Dnd), Presence::Dnd);
-        assert_eq!(derive(false, true, Status::Invisible), Presence::Offline);
+        assert_eq!(derive(true, Status::Online), Presence::Online);
+        assert_eq!(derive(true, Status::Dnd), Presence::Dnd);
+        assert_eq!(derive(true, Status::Invisible), Presence::Offline);
     }
 
     #[test]
     fn words() {
-        assert_eq!(Presence::Dnd.shown(), "do not disturb");
-        assert_eq!(Presence::Dnd.as_str(), "dnd");
         assert_eq!(Status::parse("dnd"), Some(Status::Dnd));
         assert_eq!(Status::parse("busy"), None);
-        assert_eq!(serde_json::to_string(&Presence::Streaming).unwrap(), "\"streaming\"");
+        assert_eq!(serde_json::to_string(&Presence::Dnd).unwrap(), "\"dnd\"");
     }
 }

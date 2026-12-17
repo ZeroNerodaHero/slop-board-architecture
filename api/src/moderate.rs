@@ -41,7 +41,6 @@ pub(crate) enum UploadKind {
     GroupIcon,
     GroupBanner,
     Emote,
-    ModelThumb,
     ChatImage,
     VideoPoster,
     ShieldImage,
@@ -64,7 +63,6 @@ impl UploadKind {
             UploadKind::GroupIcon => "group_icon",
             UploadKind::GroupBanner => "group_banner",
             UploadKind::Emote => "emote",
-            UploadKind::ModelThumb => "model_thumb",
             UploadKind::ChatImage => "chat_image",
             UploadKind::VideoPoster => "video_poster",
             UploadKind::ShieldImage => "shield_image",
@@ -101,7 +99,6 @@ pub(crate) const fn policy(kind: UploadKind) -> Policy {
         | UploadKind::GroupIcon
         | UploadKind::GroupBanner
         | UploadKind::Emote
-        | UploadKind::ModelThumb
         | UploadKind::BoardImage
         | UploadKind::BoardVideo
         | UploadKind::BoardPdf
@@ -112,14 +109,12 @@ pub(crate) const fn policy(kind: UploadKind) -> Policy {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PlaceKind {
-    Stream,
     Group { adult: bool },
     Dm,
 }
 
 pub(crate) const fn place_policy(place: PlaceKind) -> Policy {
     match place {
-        PlaceKind::Stream => PUBLIC,
         PlaceKind::Group { adult } => Policy { block_sexual: !adult, block_graphic: false },
         PlaceKind::Dm => CHAT,
     }
@@ -491,29 +486,6 @@ pub(crate) async fn check_text(s: &AppState, up: Upload<'_>, text: &str) -> Resu
     Ok(Passed { nsfw: flags.sexual, graphic: flags.graphic, checked: true, row })
 }
 
-pub(crate) async fn check_offline(kind: UploadKind, mime: &str, bytes: &[u8]) -> Result<(), String> {
-    if !enabled() {
-        return Ok(());
-    }
-    let sha = crate::media::sha256_hex(bytes);
-    let answer = if is_animated(bytes) {
-        let owned = bytes.to_vec();
-        match tokio::task::spawn_blocking(move || crate::pictures::sample_animation(&owned)).await {
-            Ok(Ok(frames)) => ask_frames(&frames).await,
-            Ok(Err(why)) => return Err(format!("{} {sha}: {why}", kind.word())),
-            Err(e) => return Err(format!("{} {sha}: {IMAGE_CHECKS_DOWN} ({e})", kind.word())),
-        }
-    } else {
-        ask(mime, bytes).await
-    };
-    match (decide(policy(kind), &answer), answer) {
-        (Decision::Accept { .. }, _) => Ok(()),
-        (Decision::Reject { because }, _) => Err(format!("{} {sha}: {REJECTED} ({})", kind.word(), because.join(", "))),
-        (Decision::Unavailable, Err(why)) => Err(format!("{} {sha}: {IMAGE_CHECKS_DOWN} ({})", kind.word(), down_words(&why))),
-        (Decision::Unavailable, Ok(_)) => Err(format!("{} {sha}: {IMAGE_CHECKS_DOWN}", kind.word())),
-    }
-}
-
 fn down_words(why: &Down) -> String {
     match why {
         Down::NoKey => "OPENAI_API_KEY is not set".to_owned(),
@@ -760,7 +732,7 @@ mod tests {
     #[test]
     fn every_public_kind_blocks_both() {
         use UploadKind::*;
-        for kind in [Avatar, Offline, Thumb, Asset, AboutFile, GroupIcon, GroupBanner, Emote, ModelThumb, BoardImage, BoardVideo, BoardPdf, BoardText] {
+        for kind in [Avatar, Offline, Thumb, Asset, AboutFile, GroupIcon, GroupBanner, Emote, BoardImage, BoardVideo, BoardPdf, BoardText] {
             assert_eq!(policy(kind), Policy { block_sexual: true, block_graphic: true }, "{kind:?}");
         }
     }
@@ -837,15 +809,6 @@ mod tests {
             assert_eq!(refusal_at(place, false, true, false), None, "{place:?}");
             assert_eq!(decided_at(place, with("violence/graphic")), Decision::Accept { nsfw: false, graphic: true, logged: vec!["violence/graphic"] }, "{place:?}");
         }
-    }
-
-    #[test]
-    fn a_stream_takes_neither_flag_nor_an_unchecked_picture() {
-        assert_eq!(place_policy(PlaceKind::Stream), PUBLIC);
-        assert_eq!(refusal_at(PlaceKind::Stream, true, false, false), Some(REJECTED));
-        assert_eq!(refusal_at(PlaceKind::Stream, false, true, false), Some(REJECTED));
-        assert_eq!(refusal_at(PlaceKind::Stream, false, false, true), Some(UNCHECKED));
-        assert_eq!(refusal_at(PlaceKind::Stream, false, false, false), None);
     }
 
     #[test]
