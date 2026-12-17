@@ -1,6 +1,5 @@
 api
 voice
-relay
 frontend
 :(exclude)frontend/Caddyfile
 Cargo.toml

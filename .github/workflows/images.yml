@@ -6,7 +6,6 @@ on:
     paths:
       - api/**
       - voice/**
-      - relay/**
       - frontend/**
       - '!frontend/Caddyfile'
       - Cargo.toml
@@ -69,9 +68,6 @@ jobs:
           - name: voice
             context: .
             file: voice/Dockerfile
-          - name: relay
-            context: .
-            file: relay/Dockerfile
     steps:
       - uses: actions/checkout@v4
 
