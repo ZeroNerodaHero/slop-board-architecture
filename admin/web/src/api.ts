@@ -167,7 +167,6 @@ export interface UserDetail {
     id: string;
     name: string;
     bio: string;
-    about: string;
     status: string;
     created_at: string;
     renamed_at: string | null;

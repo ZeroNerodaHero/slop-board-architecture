@@ -721,7 +721,7 @@ non-2xx, an answer that does not parse) is refused like a bad one.
 
 ### `api/migrations/0001-baseline.sql`
 
-- The baseline: the whole database. The api applies it at boot like every migration (listed in api/src/schema.rs `MIGRATIONS`). Do not edit it: a change to the tables is a new migration, which reaches an existing database at its next boot, no reset. (at `CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA public;`)
+- The baseline: the whole database. The api applies it at boot like every migration (listed in api/src/schema.rs `MIGRATIONS`). Do not edit it: a change to the tables is a new migration, which reaches an existing database at its next boot, no reset. (at `CREATE EXTENSION pg_trgm WITH SCHEMA public;`)
 
 ### `api/src/monitor.html`
 

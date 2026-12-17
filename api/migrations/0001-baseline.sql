@@ -291,7 +291,6 @@ CREATE TABLE public.boards (
     slot_cap integer NOT NULL,
     bump_limit integer NOT NULL,
     post_max integer NOT NULL,
-    images boolean DEFAULT true NOT NULL,
     strict_sfw boolean DEFAULT false NOT NULL,
     auto_archive boolean DEFAULT true NOT NULL,
     site_mods_only boolean DEFAULT false NOT NULL,
@@ -301,7 +300,6 @@ CREATE TABLE public.boards (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT boards_caps_ok CHECK (((slot_cap > 0) AND (bump_limit > 0) AND (post_max > 0) AND (post_max <= 8000))),
     CONSTRAINT boards_hue_ok CHECK (((hue >= 0) AND (hue <= 359))),
-    CONSTRAINT boards_images_on CHECK (images),
     CONSTRAINT boards_slug_ok CHECK ((slug ~ '^[a-z0-9]{1,32}$'::text))
 );
 
@@ -364,7 +362,7 @@ CREATE TABLE public.chat_audio (
     claim_net_hash text,
     claim_expires_at timestamp with time zone,
     CONSTRAINT chat_audio_board_claim_check CHECK (((claim_poster_hash IS NULL) = (claim_expires_at IS NULL))),
-    CONSTRAINT chat_audio_intended_kind_check CHECK (((intended_kind IS NULL) OR (intended_kind = ANY (ARRAY['dm'::text, 'public'::text, 'group'::text, 'board'::text])))),
+    CONSTRAINT chat_audio_intended_kind_check CHECK (((intended_kind IS NULL) OR (intended_kind = ANY (ARRAY['dm'::text, 'group'::text, 'board'::text])))),
     CONSTRAINT chat_audio_posted_kind_check CHECK ((posted_kind = ANY (ARRAY['public'::text, 'group'::text, 'dm'::text])))
 );
 
@@ -400,7 +398,7 @@ CREATE TABLE public.chat_images (
     claim_expires_at timestamp with time zone,
     CONSTRAINT chat_images_board_claim_check CHECK (((claim_poster_hash IS NULL) = (claim_expires_at IS NULL))),
     CONSTRAINT chat_images_height_check CHECK (((height IS NULL) OR (height > 0))),
-    CONSTRAINT chat_images_intended_kind_check CHECK (((intended_kind IS NULL) OR (intended_kind = ANY (ARRAY['dm'::text, 'public'::text, 'group'::text, 'board'::text])))),
+    CONSTRAINT chat_images_intended_kind_check CHECK (((intended_kind IS NULL) OR (intended_kind = ANY (ARRAY['dm'::text, 'group'::text, 'board'::text])))),
     CONSTRAINT chat_images_posted_kind_check CHECK ((posted_kind = ANY (ARRAY['public'::text, 'group'::text, 'dm'::text]))),
     CONSTRAINT chat_images_width_check CHECK (((width IS NULL) OR (width > 0)))
 );
@@ -455,7 +453,7 @@ CREATE TABLE public.chat_videos (
     claim_net_hash text,
     claim_expires_at timestamp with time zone,
     CONSTRAINT chat_videos_board_claim_check CHECK (((claim_poster_hash IS NULL) = (claim_expires_at IS NULL))),
-    CONSTRAINT chat_videos_intended_kind_check CHECK (((intended_kind IS NULL) OR (intended_kind = ANY (ARRAY['dm'::text, 'public'::text, 'group'::text, 'board'::text])))),
+    CONSTRAINT chat_videos_intended_kind_check CHECK (((intended_kind IS NULL) OR (intended_kind = ANY (ARRAY['dm'::text, 'group'::text, 'board'::text])))),
     CONSTRAINT chat_videos_posted_kind_check CHECK ((posted_kind = ANY (ARRAY['public'::text, 'group'::text, 'dm'::text])))
 );
 
@@ -1046,7 +1044,6 @@ CREATE TABLE public.users (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     renamed_at timestamp with time zone,
     socials jsonb DEFAULT '{"size": "medium", "links": [], "layout": "row"}'::jsonb NOT NULL,
-    about text DEFAULT ''::text NOT NULL,
     notify jsonb DEFAULT '{}'::jsonb NOT NULL,
     about_draft jsonb,
     about_published jsonb,
@@ -1953,14 +1950,13 @@ ALTER TABLE ONLY public.voice_sessions
 ALTER TABLE ONLY public.voice_sessions
     ADD CONSTRAINT voice_sessions_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
 
-INSERT INTO boards (slug, name, description, belong, dont, note, hue, slot_cap, bump_limit, post_max, images, strict_sfw, auto_archive, site_mods_only, position)
+INSERT INTO boards (slug, name, description, belong, dont, note, hue, slot_cap, bump_limit, post_max, strict_sfw, auto_archive, site_mods_only, position)
 VALUES
-    ('meta', 'meta', $b$talk about the site itself. ideas, bugs, feedback, questions for the admin.$b$, $b$feature requests, bug reports with steps, feedback on boards and groups, rule questions$b$, $b$drama about other users, ban appeals for other people, off-topic chat$b$, $b$billy and site admins are the only mods. threads sink and are not auto-archived.$b$, 217, 300, 1000, 4000, true, false, false, true, 1),
-    ('random', 'random', $b$anything sfw that doesn't fit another board.$b$, $b$shitposting, random thoughts, life stuff, memes$b$, $b$nsfw, gore, raids on other sites, anything that belongs on a topic board$b$, '', 28, 150, 500, 2000, true, false, true, false, 2),
-    ('tech', 'tech', $b$computers, linux, programming, gadgets, self-hosting.$b$, $b$setups, help threads, distro and language generals, hardware buying advice$b$, $b$consumer tech support for phones you could google, crypto shilling, game tech goes to /games/$b$, '', 142, 150, 400, 2000, true, false, true, false, 3),
-    ('games', 'games', $b$video games, tabletop and card games.$b$, $b$per-game generals, looking-for-group posts, news, clips as images$b$, $b$piracy links, cheats for sale, console war bait threads$b$, '', 270, 150, 400, 2000, true, false, true, false, 4),
-    ('auto', 'auto', $b$cars, bikes, trucks, builds and wrenching.$b$, $b$project builds, buying advice, maintenance help, spotted-in-the-wild pics$b$, $b$street racing or stunt videos on public roads, plate pics that identify people$b$, '', 45, 120, 400, 2000, true, false, true, false, 5),
-    ('anime', 'anime', $b$anime, manga, light novels.$b$, $b$seasonal generals, recs, discussion with spoilers marked$b$, $b$lewd fanart, unmarked spoilers in titles, piracy links$b$, '', 330, 150, 400, 2000, true, false, true, false, 6),
-    ('music', 'music', $b$listening to, making and sharing music.$b$, $b$recs, album threads, production help, gear, sharing your own tracks$b$, $b$self-promo spam threads, one share thread per general, piracy links$b$, '', 200, 120, 300, 2000, true, false, true, false, 7),
-    ('soc', 'socials', $b$meeting people and hanging out. sfw selfies, hangout threads, finding people to talk to.$b$, $b$intro threads, who wants to hang, sfw selfies and outfit pics, rate-my-room, invites to groups$b$, $b$nsfw or suggestive pics, asking strangers for face pics, ages, real names, locations, schools or socials, hookup posts$b$, $b$no cams. strictest image policy. posting someone else's photo or info is removed.$b$, 152, 100, 300, 1500, true, true, true, false, 8)
-ON CONFLICT (slug) DO NOTHING;
+    ('meta', 'meta', $b$talk about the site itself. ideas, bugs, feedback, questions for the admin.$b$, $b$feature requests, bug reports with steps, feedback on boards and groups, rule questions$b$, $b$drama about other users, ban appeals for other people, off-topic chat$b$, $b$billy and site admins are the only mods. threads sink and are not auto-archived.$b$, 217, 300, 1000, 4000, false, false, true, 1),
+    ('random', 'random', $b$anything sfw that doesn't fit another board.$b$, $b$shitposting, random thoughts, life stuff, memes$b$, $b$nsfw, gore, raids on other sites, anything that belongs on a topic board$b$, '', 28, 150, 500, 2000, false, true, false, 2),
+    ('tech', 'tech', $b$computers, linux, programming, gadgets, self-hosting.$b$, $b$setups, help threads, distro and language generals, hardware buying advice$b$, $b$consumer tech support for phones you could google, crypto shilling, game tech goes to /games/$b$, '', 142, 150, 400, 2000, false, true, false, 3),
+    ('games', 'games', $b$video games, tabletop and card games.$b$, $b$per-game generals, looking-for-group posts, news, clips as images$b$, $b$piracy links, cheats for sale, console war bait threads$b$, '', 270, 150, 400, 2000, false, true, false, 4),
+    ('auto', 'auto', $b$cars, bikes, trucks, builds and wrenching.$b$, $b$project builds, buying advice, maintenance help, spotted-in-the-wild pics$b$, $b$street racing or stunt videos on public roads, plate pics that identify people$b$, '', 45, 120, 400, 2000, false, true, false, 5),
+    ('anime', 'anime', $b$anime, manga, light novels.$b$, $b$seasonal generals, recs, discussion with spoilers marked$b$, $b$lewd fanart, unmarked spoilers in titles, piracy links$b$, '', 330, 150, 400, 2000, false, true, false, 6),
+    ('music', 'music', $b$listening to, making and sharing music.$b$, $b$recs, album threads, production help, gear, sharing your own tracks$b$, $b$self-promo spam threads, one share thread per general, piracy links$b$, '', 200, 120, 300, 2000, false, true, false, 7),
+    ('soc', 'socials', $b$meeting people and hanging out. sfw selfies, hangout threads, finding people to talk to.$b$, $b$intro threads, who wants to hang, sfw selfies and outfit pics, rate-my-room, invites to groups$b$, $b$nsfw or suggestive pics, asking strangers for face pics, ages, real names, locations, schools or socials, hookup posts$b$, $b$no cams. strictest image policy. posting someone else's photo or info is removed.$b$, 152, 100, 300, 1500, true, true, false, 8);

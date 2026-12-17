@@ -1223,7 +1223,7 @@ bio itself is the status, one line beside the name (main.rs `put_user`).
 
 `const AVATAR_CACHE`: The url changes with every upload (`?v=`), so a day is safe.
 
-`type ProfileRow`: bio, picture, account, joined, socials, about, oauth verified
+`type ProfileRow`: bio, picture, account, joined, socials, oauth verified
 
 `pub`: Bio, picture version, account flag, oauth-verified flag, when the account was made, the links and the about me, in one query. A name nobody saved anything for is all defaults.
 
@@ -1236,14 +1236,6 @@ an oversized one already, and that reads as the same 413 here), and starting lik
 The page resizes before sending, so this is all the api ever checks of a picture.
 
 `async fn put_avatar`: The route's body limit stops reading at the ceiling, so an oversized upload costs nothing past it.
-
-`const MAX_ABOUT_CHARS`: The about me as kept, at most. The page's box stops here too.
-
-`fn clean_about`: The about me as it is kept: a chat line's cleaning (no control or invisible characters, no
-zalgo, two newlines in a row at most), trimmed, MAX_ABOUT_CHARS at most. Paragraphs stay.
-
-`async fn put_about`: `{ about }`: the words first on the about tab. Empty clears it. The bio's gate and the bio's
-upsert, so a name nobody saved anything for gets its row here too. → `{ name, about }` as kept.
 
 `const MAX_LINKS`: How many links one name may put on its page.
 

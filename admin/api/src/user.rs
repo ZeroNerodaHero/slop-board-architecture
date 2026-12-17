@@ -9,22 +9,12 @@ use uuid::Uuid;
 use crate::search::private;
 use crate::{signed_in, App, Refusal};
 
-const MAX_ABOUT_CHARS: usize = 2000;
-
 pub(crate) fn user_id(raw: &str) -> Result<Uuid, Refusal> {
     Uuid::parse_str(raw.trim()).map_err(|_| Refusal(StatusCode::BAD_REQUEST, "not a user id", "user"))
 }
 
 pub(crate) fn no_user() -> Refusal {
     Refusal(StatusCode::NOT_FOUND, "no such user", "user")
-}
-
-fn clip(s: String, n: usize) -> String {
-    if s.chars().count() <= n {
-        s
-    } else {
-        s.chars().take(n).collect()
-    }
 }
 
 pub(crate) fn mask_email(email: &str) -> String {
@@ -40,7 +30,7 @@ pub(crate) async fn detail(State(app): State<App>, headers: HeaderMap, Path(id):
     signed_in(&app, &headers).await?;
     let id = user_id(&id)?;
     let Some(u) = sqlx::query(
-        "SELECT u.id, u.name, u.bio, u.about, u.status, u.created_at, u.renamed_at, u.groups_cap,
+        "SELECT u.id, u.name, u.bio, u.status, u.created_at, u.renamed_at, u.groups_cap,
                 (EXTRACT(EPOCH FROM u.avatar_at))::bigint AS avatar,
                 (SELECT max(l.last_seen) FROM logins l WHERE l.user_id = u.id) AS last_seen
          FROM users u WHERE u.id = $1",
@@ -134,7 +124,6 @@ pub(crate) async fn detail(State(app): State<App>, headers: HeaderMap, Path(id):
             "id": u.get::<Uuid, _>("id"),
             "name": u.get::<String, _>("name"),
             "bio": u.get::<String, _>("bio"),
-            "about": clip(u.get::<String, _>("about"), MAX_ABOUT_CHARS),
             "status": u.get::<String, _>("status"),
             "created_at": u.get::<DateTime<Utc>, _>("created_at"),
             "renamed_at": u.get::<Option<DateTime<Utc>>, _>("renamed_at"),

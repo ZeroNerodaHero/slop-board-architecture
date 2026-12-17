@@ -2,15 +2,7 @@
 
 built: a tab in the profile popup, `about`, beside `socials` (`socials.md`). the one-line status (`bio`) sits under the name; the tab itself is a page of the person's own, the way a myspace or a neocities page was theirs: blocks placed anywhere on a grid of square cells, each one a kind with a place and a few checked looks. no scripts and no css of their own, by construction: there is no block that takes either. a name that has saved nothing shows `<name> hasn't made a page yet.`
 
-the code: `api/src/about_blocks.rs` and `api/src/about_md.rs` (the block page), `api/src/about_files.rs` (the files, the cleaning), the `about_draft` and `about_published` jsonb columns on `users`, `api/src/profile.rs` (`put_about`), `frontend/src/infra/about.ts`, `frontend/src/shared-components/About.tsx` (the tab and, on your own page, the editor), `frontend/src/shared-components/ProfilePopup.tsx`, `test/about.js`.
-
-## about me
-
-the column is not drawn by the tab any more (the tab is the page of blocks), but it is still written and read:
-
-- **one column**, `about text NOT NULL DEFAULT ''` on `users` (`api/migrations/0001-baseline.sql`), beside `bio`. replaced whole through the gate (`may_act_as` in `auth.rs`: only the name's own login).
-- **`PUT /api/users/:name/about`**, body `{ about }` → `{ name, about }` as kept: a chat line's cleaning (`clean_text`: no control or invisible characters, no zalgo, two newlines in a row at most), trimmed, 2000 characters at most, cut not refused (it is prose, like the status). empty clears it. `bad json body` for a body of another shape, the gate's refusals.
-- **on the reads.** `GET /api/users/:name` carries `about`. no page draws it or writes it today; `test/about.js` writes and reads it through the api.
+the code: `api/src/about_blocks.rs` and `api/src/about_md.rs` (the block page), `api/src/about_files.rs` (the files, the cleaning), the `about_draft` and `about_published` jsonb columns on `users`, `frontend/src/infra/about.ts`, `frontend/src/shared-components/About.tsx` (the tab and, on your own page, the editor), `frontend/src/shared-components/ProfilePopup.tsx`.
 
 ## the block page
 
@@ -26,7 +18,7 @@ the tab is a grid of blocks, kept in two jsonb columns on `users`: `about_draft`
 - **the public page** draws the grid down to the lowest block, empty cells fully transparent. on a phone (under 560px) the blocks stack in reading order (row, then column) in two columns: `full` spans both, `half` one, `hide` is skipped. a picture keeps its desktop shape.
 - **the editor** (desktop): every empty cell is drawn as a marker in the shape setting's look (a square tile in block, a rounded tile in soft, a dot in bubble), and 20 spare rows under the last one fade out; the fade is the only sign they are hidden on the page. the markers are one svg under the blocks (a pattern at the cell pitch, masked by the blocks), not a node per cell. the hovered empty cell grows (a dot 1.6x and blue, a tile 1.15x with a blue border), drawn by one element the pointer moves without a React render. the keyboard has one roving cell cursor (`data-cell`, `add block, column c row r`): arrows step over empty cells and into blocks, enter opens the picker. clicking an empty cell opens the kind picker for the free run of that row; dragging across empty cells picks an exact rectangle. a block moves by its grip (`drag to move`), with a footprint that turns red over another block, and a touch long-press on the block moves it too. the right and bottom handles resize, with a `w×h` pill. on the grip, space picks up and drops, arrows move a cell, shift+arrows resize, escape cancels. text grows into the empty rows below it while you type. the phone view stacks the blocks and adds through `add`.
 - **routes**:
-  - `GET /api/users/:name/about-blocks` (public, cached 30 s at the edge; publish and a socials save purge it): the published page, with `avatar` and `socials` for the heading and socials blocks.
+  - `GET /api/users/:name/about-blocks` (public, not cached, so a publish or a socials save shows at once): the published page, with `avatar` and `socials` for the heading and socials blocks.
   - `GET /api/users/:name/about-blocks/draft`: the draft, for the owner, with `changed` (the draft is not what is published).
   - `PUT /api/users/:name/about-blocks` with `{ cols, pcols, blocks }` (`pcols` may be left out): keeps the draft. visitors see nothing new.
   - `POST /api/users/:name/about-blocks/publish`: the draft becomes the published page and the draft column is cleared.

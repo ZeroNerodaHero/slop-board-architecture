@@ -11,7 +11,7 @@ HEADED=1 ./scripts/test.sh
 
 needs node and google chrome. a fake camera is used.
 
-the default suite is listed in `scripts/test.sh`: chat, auth, groups, follows, dms, notifications, errors, presence, about, socials, rt, rt-page, voice (`VOICE=1` for its voice server part). a local docker stack also runs monitor.
+the default suite is listed in `scripts/test.sh`: chat, auth, groups, follows, dms, notifications, errors, presence, socials, rt, rt-page, voice (`VOICE=1` for its voice server part). a local docker stack also runs monitor.
 
 `voice-video.js` and `voice-spike.js` are not in the default suite; `./scripts/test.sh voice-video` runs the first. `voice-spike.js` needs `voice` running with VOICE_DEV_OPEN=1 (VOICE_URL, default ws://127.0.0.1:7881/ws) and checks two browsers hear each other.
 

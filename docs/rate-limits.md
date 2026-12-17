@@ -33,7 +33,7 @@ load, per action), not a measurement.
 | ✅ | `GET /api/users/{name}/avatar` | Read the profile picture | none | **600** | account / IP | 1 min | very high (every card/image) |
 | ✅ | `PUT /api/users/{name}/avatar` | Upload the profile picture | none | **60** (upload tier) | account / IP | 1 h | low (per upload) |
 | ✅ | `DELETE /api/users/{name}/avatar` | Remove the profile picture | none | **120** | account / IP | 1 min | rare |
-| ✅ | `PUT /api/users/{name}/about`, `/socials` | Edit profile text | none | **120** | account / IP | 1 min | low |
+| ✅ | `PUT /api/users/{name}/socials` | Edit profile links | none | **120** | account / IP | 1 min | low |
 | ✅ | `PUT /api/users/{name}/presence` | Set presence status | none | **120** | account / IP | 1 min | low (per status change) |
 | ✅ | `GET /api/users/{name}/about-blocks`, `/about-blocks/draft`, `GET /about-file/{id}` | Read the about page & its files | none | **600** | account / IP | 1 min | medium (profile page) |
 | ✅ | `PUT /api/users/{name}/about-file` | Upload an about file | none | **60** (upload) | account / IP | 1 h | low |

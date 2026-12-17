@@ -576,10 +576,7 @@ pub(crate) async fn file_bytes(s: &AppState, p: &Published, id: i64) -> Option<V
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
-        .route(
-            "/api/users/{name}/about-blocks",
-            get(get_published).layer(axum::middleware::map_response(crate::media::public_cache(crate::media::ABOUT_PAGE_CACHE))).put(put_draft).layer(DefaultBodyLimit::max(MAX_DOC)),
-        )
+        .route("/api/users/{name}/about-blocks", get(get_published).put(put_draft).layer(DefaultBodyLimit::max(MAX_DOC)))
         .route("/api/users/{name}/about-blocks/draft", get(get_draft))
         .route("/api/users/{name}/about-blocks/publish", post(publish))
         .route("/api/users/{name}/about-blocks/presets", get(get_presets))
@@ -670,7 +667,6 @@ async fn publish(State(s): State<AppState>, Name(name): Name, me: Me) -> ApiResu
             let doc = serde_json::to_value(doc_of(draft)).map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "could not publish the page"))?;
             sqlx::query("UPDATE users SET about_published = $2, about_draft = NULL, updated_at = now() WHERE name = $1").bind(&who).bind(doc).execute(&mut *conn).await?;
             sweep(&state, conn, &who, row).await?;
-            crate::cf_purge::purge(vec![format!("/api/users/{who}/about-blocks")]);
             let l = load(conn, &who).await?;
             log::info!("{who}: about page published");
             draft_answer(&state, &who, &l).await

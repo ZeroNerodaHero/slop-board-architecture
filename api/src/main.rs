@@ -333,7 +333,7 @@ async fn get_user(State(s): State<AppState>, Name(name): Name, me: Me, headers: 
     let presence = presence::presence(&s, &name).await?;
     Ok(Json(json!({
         "name": p.name, "bio": p.bio, "avatar": p.avatar, "verified": p.verified, "oauth_verified": p.oauth_verified, "presence": presence,
-        "socials": p.socials, "about": p.about,
+        "socials": p.socials,
         "followers": follows.followers, "following": follows.following, "follows_you": follows.follows_you,
         "joined_at": p.joined, "badge": badge,
     })))

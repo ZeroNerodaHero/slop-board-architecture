@@ -103,7 +103,7 @@ A text block's `md` is rendered to html by `api/src/about_md.rs` and cleaned by 
     `//host`, credentials in the url.
   - nesting and unclosed tags that make the api's cleaned output parse differently in the browser.
   - the 10 000-character cut: does it ever split an entity or a tag into something new?
-- `test/about.js` does not fire hostile html at either sanitizer, so there is no known-good list
+- No suite fires hostile html at either sanitizer, so there is no known-good list
   to start from: a payload that survives is a finding to prove, not a gap in a test.
 
 ## Links

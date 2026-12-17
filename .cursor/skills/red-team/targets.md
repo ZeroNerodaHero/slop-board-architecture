@@ -86,8 +86,8 @@ kind sniffed from the bytes; links http(s) only; no css of the person's own.
   other field reaches a `style` unchecked.
 - **`linkHref`**: http/https only, resolved against origin. Try `javascript:`/`data:` variants and
   whitespace/control tricks that `new URL()` tolerates.
-- **No oracle yet**: `test/about.js` covers the about me route, the sample page and its media,
-  not hostile pages, so there is no test of either sanitizer to compare against.
+- **No oracle yet**: no suite covers hostile pages, so there is no test of either sanitizer to
+  compare against.
 
 ## 5. Data layer — `api/src/s3.rs`, uploads
 

@@ -43,10 +43,6 @@
 #   errors     /api/health has the monitor fields, a page's error report lands (204, log, debug db), bad ones 400, /admin renders
 #   presence   a tab open is online over the events socket, do not disturb and appear offline reach a watcher pushed,
 #              two tabs share one socket and the last closing is offline at once, a claimed name is refused, the inspector shows the frames
-#   about      the about tab: the about me (through the api on a free name, first on the tab, written in place by the owner), then the
-#              sample's blocks and media (this origin only), the music player plays and pauses, every css selector lands under the box,
-#              hostile css (hide the page, restyle the title, url(), @import, @font-face, position: fixed, a closing tag) is stripped
-#              with nothing fetched and nothing outside the box touched
 #   socials    the socials tab: a login's document of links through the api (a url that is not http(s), a kind off the list, too many links
 #              and a stranger all refused), the links drawn on a visitor's tab as anchors that leave safely (rel, target) wearing the
 #              layout and the size, nothing fetched from elsewhere, the owner editing them on that tab (the editor under the strip: the
@@ -135,7 +131,6 @@ run dms
 run notifications
 run errors
 run presence
-run about
 run socials
 run rt
 run rt-page

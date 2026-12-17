@@ -41,26 +41,25 @@ pub(crate) struct Profile {
     pub(crate) oauth_verified: bool,
     pub(crate) joined: Option<DateTime<Utc>>,
     pub(crate) socials: Socials,
-    pub(crate) about: String,
 }
 
-type ProfileRow = (String, Option<i64>, bool, Option<DateTime<Utc>>, Value, String, bool);
+type ProfileRow = (String, Option<i64>, bool, Option<DateTime<Utc>>, Value, bool);
 
 pub(crate) async fn load_profile(db: &PgPool, name: &str) -> Result<Profile, sqlx::Error> {
     let row: Option<ProfileRow> = sqlx::query_as(concat!(
         "SELECT bio, (EXTRACT(EPOCH FROM avatar_at))::bigint, password_hash IS NOT NULL,
-                CASE WHEN password_hash IS NOT NULL THEN created_at END, socials, about, ",
+                CASE WHEN password_hash IS NOT NULL THEN created_at END, socials, ",
         crate::oauth::linked_sql!("users"),
         " FROM users WHERE name = $1",
     ))
     .bind(name)
     .fetch_optional(db)
     .await?;
-    let row = row.unwrap_or_else(|| (String::new(), None, false, None, Value::Null, String::new(), false));
-    let (bio, avatar, verified, joined, socials, about, oauth_verified) = row;
+    let row = row.unwrap_or_else(|| (String::new(), None, false, None, Value::Null, false));
+    let (bio, avatar, verified, joined, socials, oauth_verified) = row;
     let socials = serde_json::from_value(socials).unwrap_or_default();
     let oauth_verified = oauth_verified && verified;
-    Ok(Profile { name: name.to_owned(), bio, avatar, verified, oauth_verified, joined, socials, about })
+    Ok(Profile { name: name.to_owned(), bio, avatar, verified, oauth_verified, joined, socials })
 }
 
 
@@ -298,33 +297,6 @@ async fn put_avatar_use(
     Ok(no_store(now))
 }
 
-const MAX_ABOUT_CHARS: usize = 2000;
-
-#[derive(Deserialize)]
-struct AboutBody {
-    about: String,
-}
-
-fn clean_about(raw: &str) -> String {
-    clean_text(raw).chars().take(MAX_ABOUT_CHARS).collect()
-}
-
-async fn put_about(
-    State(s): State<AppState>,
-    Name(name): Name,
-    me: Me,
-    body: Result<Json<AboutBody>, JsonRejection>,
-) -> ApiResult {
-    let Json(body) = body?;
-    let me = auth::may_act_as(&name, &me)?;
-    let about: String = sqlx::query_scalar("UPDATE users SET about = $2, updated_at = now() WHERE id = $1 RETURNING about")
-    .bind(me.id)
-    .bind(clean_about(&body.about))
-    .fetch_one(&s.db)
-    .await?;
-    Ok(Json(json!({ "name": name, "about": about })))
-}
-
 const MAX_LINKS: usize = 20;
 const MAX_URL_CHARS: usize = 500;
 const MAX_LABEL_CHARS: usize = 40;
@@ -527,7 +499,6 @@ async fn put_socials(
     .bind(serde_json::to_value(&socials).unwrap_or_else(|_| json!({})))
     .execute(&s.db)
     .await?;
-    crate::cf_purge::purge(vec![format!("/api/users/{name}/about-blocks")]);
     log::info!("{name}: {} links", socials.links.len());
     Ok(Json(json!({ "name": name, "socials": socials })))
 }
@@ -567,7 +538,6 @@ pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/users/{name}/avatar", get(get_avatar).put(put_avatar).delete(delete_avatar).layer(DefaultBodyLimit::max(pictures::MAX_ANIMATED_SOURCE_BYTES)))
         .route("/api/users/{name}/avatar/use", get(get_avatar_use).put(put_avatar_use))
-        .route("/api/users/{name}/about", put(put_about))
         .route("/api/users/{name}/socials", put(put_socials).layer(DefaultBodyLimit::max(MAX_SOCIALS_BYTES)))
 }
 
@@ -653,13 +623,6 @@ mod tests {
         let res = picture(new);
         assert_eq!(res.headers()[header::CONTENT_TYPE], "image/webp");
         assert_eq!(res.headers()[header::CACHE_CONTROL], AVATAR_CACHE);
-    }
-
-    #[test]
-    fn about_me_keeps_its_paragraphs_and_is_capped() {
-        assert_eq!(clean_about("  hi\n\nthere\n\n\n\nall\u{200b}  "), "hi\n\nthere\n\nall");
-        assert_eq!(clean_about("").len(), 0);
-        assert_eq!(clean_about(&"x".repeat(3000)).chars().count(), MAX_ABOUT_CHARS);
     }
 
     #[test]

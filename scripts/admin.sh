@@ -96,7 +96,7 @@ ALTER ROLE admin_rw SET statement_timeout = '5s';
 GRANT CONNECT ON DATABASE nodentity TO admin_ro, admin_rw;
 GRANT USAGE ON SCHEMA public TO admin_ro, admin_rw;
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM admin_ro, admin_rw;
-GRANT SELECT (id, name, created_at, bio, about, status, renamed_at, avatar_at, groups_cap) ON users TO admin_ro;
+GRANT SELECT (id, name, created_at, bio, status, renamed_at, avatar_at, groups_cap) ON users TO admin_ro;
 GRANT SELECT (name, title, tag, badge, color, created_at, public, adult_content, icon_at, tab_title) ON groups TO admin_ro;
 GRANT SELECT (user_id, group_name, owner, joined_at, is_primary) ON memberships TO admin_ro;
 GRANT SELECT (user_id, provider, email, display_name, created_at) ON oauth_identities TO admin_ro;
