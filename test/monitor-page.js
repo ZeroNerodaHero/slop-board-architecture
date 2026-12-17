@@ -850,7 +850,7 @@ function archFleet(j) {
   if (!ms.length) return;
   const at = j.now || new Date().toISOString();
   const node = (machine, name, tag, extra = {}) => ({
-    id: `${machine}/${name}`, name, machine, service: name.replace(/-\d$/, ''), project: 'stream', image: `ghcr.io/x/stream-${name}:30302f9`, state: 'running', health: 'healthy',
+    id: `${machine}/${name}`, name, machine, service: name.replace(/-\d$/, ''), project: 'nodentity', image: `ghcr.io/x/nodentity-${name}:30302f9`, state: 'running', health: 'healthy',
     tier: 2, networks: ['nodentity_default'], ports: [], cpu_pct: 3, mem_bytes: 2 ** 27, rx_bps: 1e4, tx_bps: 1e4, restarts: 0, up_since: at, outside: false,
     tag, revision: '30302f9d3342e0a4c2bfe132a16473e9e2fb7346', release: 'v750', at, ...extra,
   });

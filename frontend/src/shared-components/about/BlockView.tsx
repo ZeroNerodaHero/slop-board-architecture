@@ -378,7 +378,7 @@ function Rich({ b, ink, className }: { b: AboutBlock; ink: Inline; className?: s
       id={`${ink.id}-md`}
       md={b.md}
       label="text"
-      placeholder="write something"
+      placeholder="text"
       editable={ink.editable}
       bar={ink.bar}
       onChange={(md) => ink.onPatch({ md })}

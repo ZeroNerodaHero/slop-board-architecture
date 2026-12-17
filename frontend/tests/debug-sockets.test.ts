@@ -31,30 +31,30 @@ test('every socket is listed and idle until it is used', () => {
 });
 
 test('a tracked socket goes connecting, open and closed and counts the reconnects', () => {
-  const a = trackSocket('video', new FakeSocket(), '/ws');
-  assert.equal(get('video').state, 'connecting');
+  const a = trackSocket('voice', new FakeSocket(), '/ws');
+  assert.equal(get('voice').state, 'connecting');
   a.fire('open');
-  assert.equal(get('video').state, 'open');
+  assert.equal(get('voice').state, 'open');
   a.fire('message');
-  assert.ok(get('video').last !== null);
+  assert.ok(get('voice').last !== null);
   a.fire('close');
-  assert.equal(get('video').state, 'closed');
-  const b = trackSocket('video', new FakeSocket(), '/ws');
+  assert.equal(get('voice').state, 'closed');
+  const b = trackSocket('voice', new FakeSocket(), '/ws');
   b.fire('open');
-  assert.equal(reconnects(get('video')), 1);
-  assert.equal(get('video').path, '/ws');
+  assert.equal(reconnects(get('voice')), 1);
+  assert.equal(get('voice').path, '/ws');
 });
 
 test('an error stays red through the close, and an old socket closing does not touch the new one', () => {
-  const a = trackSocket('chat', new FakeSocket(), '/chat/a');
+  const a = trackSocket('voice', new FakeSocket(), '/chat/a');
   a.fire('error');
   a.fire('close');
-  assert.equal(get('chat').state, 'error');
-  const b = trackSocket('chat', new FakeSocket(), '/chat/b');
+  assert.equal(get('voice').state, 'error');
+  const b = trackSocket('voice', new FakeSocket(), '/chat/b');
   b.fire('open');
   a.fire('close');
-  assert.equal(get('chat').state, 'open');
-  assert.equal(get('chat').path, '/chat/b');
+  assert.equal(get('voice').state, 'open');
+  assert.equal(get('voice').path, '/chat/b');
 });
 
 test('a link phase from a worker maps to connecting, open, reconnecting and closed', () => {
@@ -68,8 +68,8 @@ test('a link phase from a worker maps to connecting, open, reconnecting and clos
   assert.equal(reconnects(get('rt')), 1);
   socketLink('rt', 'off', '/rt', 5000);
   assert.equal(get('rt').state, 'closed');
-  socketLink('events', 'off', '/events');
-  assert.equal(get('events').state, 'idle');
+  socketLink('voice', 'off', '/voice');
+  assert.equal(get('voice').state, 'idle');
 });
 
 test('the line reads the state, the last message age when open, and the reconnects', () => {

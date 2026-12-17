@@ -935,20 +935,17 @@ impl Gateway {
             "board_feed" | "board_post" | "board_post_removed" | "board_thread_state" => {
                 let Some(raw) = entry.get::<String>("data") else { return };
                 let Ok(Value::Object(data)) = serde_json::from_str::<Value>(&raw) else { return };
-                let topic = if kind == "board_feed" {
-                    "board:feed".to_owned()
-                } else {
-                    let board = entry.get::<String>("board").unwrap_or_else(|| name.clone());
-                    let slug = entry.get::<String>("slug").unwrap_or_default();
-                    format!("board:{board}:{slug}")
-                };
+                let board = entry.get::<String>("board").unwrap_or_else(|| name.clone());
+                let slug = entry.get::<String>("slug").unwrap_or_default();
                 let out = match kind.as_str() {
                     "board_feed" => Out::BoardFeed { data },
                     "board_post" => Out::BoardPost { data },
                     "board_post_removed" => Out::BoardPostRemoved { data },
                     _ => Out::BoardThreadState { data },
                 };
-                self.tell_topic(&topic, out, None).await;
+                for topic in board_topics(&kind, &board, &slug) {
+                    self.tell_topic(&topic, out.clone(), None).await;
+                }
             }
             "call" => {
                 let (Some(caller), Some(what)): (Option<String>, Option<String>) = (entry.get("caller"), entry.get("what")) else { return };
@@ -1166,6 +1163,15 @@ async fn recheck(g: Gateway) {
     }
 }
 
+fn board_topics(kind: &str, board: &str, slug: &str) -> Vec<String> {
+    let thread = format!("board:{board}:{slug}");
+    match kind {
+        "board_feed" => vec!["board:feed".to_owned()],
+        "board_post_removed" => vec!["board:feed".to_owned(), thread],
+        _ => vec![thread],
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1181,6 +1187,14 @@ mod tests {
         let mut s = registry.lock();
         s.by_id.get_mut(&id).unwrap().watching.insert(topic.to_owned());
         s.watchers.entry(topic.to_owned()).or_default().insert(id);
+    }
+
+    #[test]
+    fn board_events_route_to_the_feed_and_the_thread() {
+        assert_eq!(board_topics("board_feed", "b", "t"), vec!["board:feed"]);
+        assert_eq!(board_topics("board_post_removed", "b", "t"), vec!["board:feed", "board:b:t"]);
+        assert_eq!(board_topics("board_post", "b", "t"), vec!["board:b:t"]);
+        assert_eq!(board_topics("board_thread_state", "b", "t"), vec!["board:b:t"]);
     }
 
     #[test]

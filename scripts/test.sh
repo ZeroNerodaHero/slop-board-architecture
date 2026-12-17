@@ -1,61 +1,4 @@
 #!/usr/bin/env bash
-#
-# test.sh — prove the whole thing works, with real browsers.
-#
-#   ./scripts/test.sh                      the stack on this machine (starts it if it is down)
-#   ./scripts/test.sh https://1.2.3.4      a server somewhere else, from this laptop
-#   ./scripts/test.sh voice groups         only those suites (any test/<name>.js), with or without a url
-#   VOICE=1 ./scripts/test.sh voice        the voice server part too: the stack up with --profile voice and a VOICE_SECRET
-#   HEADED=1 ./scripts/test.sh             watch the browsers
-#
-# Needs node and Google Chrome on the machine running the tests. With a url, that is any
-# machine. Without one it is the server itself: monitor starts a compose project
-# here, and auth and errors read redis and the database.
-# A fake camera is used, so nothing is recorded and no permission prompt appears.
-#
-# What runs:
-#   auth       sign up, log in, log out, a claimed name is only its owner's, 429 after 10 tries
-#   groups     a login makes a group, another joins and leaves, badges on chat lines, only the maker deletes, the groups tab;
-#              the pictures are the owner's whatever the roles say (no remove) and a role reaches only the powers its holder has;
-#              the room is one answer (channels, the roster for anyone while public and for members once private, the bans) plus the last lines of every channel, a watcher of group:<name> hears a channel
-#              added, the channels put in order, one renamed (its mute and lines following) and one deleted, the server's one chat socket carries every channel's lines and
-#              fills from since, a channel kept to a role is hidden from a member without it everywhere (the room, explore, messages, both sockets, the history,
-#              the inbox, the group's search, which spans every channel seen and narrows to one with channel:) and seen with it, and the roles power cannot unlock what it cannot see; the page switches channels with no reload, refetch or socket;
-#              a channel is added from the list's dialog and moved, renamed in place and deleted on the manage dialog's channels tab, and kept to a role from
-#              the roles tab (the lock on both lists); the owner role is the roles tab's first row (a crown, every power locked), renamed by the owner, the
-#              crowns on the roster and the header following, and a custom role cannot take its name; the members tab hands the group on (transfer ownership
-#              asks first; the crown moves, the old owner stays a member) and has no box to name a second owner; a timeout (the kick power) keeps a member's
-#              lines out of the chat until it ends or is lifted, and a role's cooldown spaces its holders' lines (the owner unslowed), both refused with a wait;
-#              a click on a member, or on a name in the chat, shows them over the room (the profile popup), and the chat tab's people cards turn that off
-#   follows    a login follows names: counts and the flag on a profile, the list with its words, a free name gets a row, the box over the corner
-#              panel (hover: who you follow; search finds and follows), the top search, a rename keeps the followers
-#   dms        direct messages: nobody 401, a stranger 403 until both follows are there, a friend's line kept and listed with its count of what is new,
-#              read marks, paging at 50, a thread searched with the chat's words and filters (from: is one of the two), a picture alone is a line (a bad,
-#              unknown or eleventh id refused), the window gets a line pushed and sends one back, searches from the glass on its header and a hit pages back to its line,
-#              draws a pushed picture and sends one picked from its picture button, a hidden window counts on the sidebar and a second tab agrees,
-#              the lines are bubbles (yours right of theirs) until the chat tab's cards make them a log or blocks, kept in the browser
-#   notifications  the inbox under the bell: nobody 401, the settings save, a follow is a row in the followed inbox (once),
-#              a friend's newest line is the one unread dm row and reading the thread reads it, the bell counts
-#              on two tabs and opening the list reads everything (the other tab drops by push), a pushed row is read at once, the tab's switch;
-#              a line in a group's channel is one chat row per other member (the newest line, replaced; read by opening the channel), a muted
-#              channel writes none for who muted it, the room page's mute button, the row under the bell links to the channel
-#   errors     /api/health has the monitor fields, a page's error report lands (204, log, debug db), bad ones 400, /admin renders
-#   presence   a tab open is online over the events socket, do not disturb and appear offline reach a watcher pushed,
-#              two tabs share one socket and the last closing is offline at once, a claimed name is refused, the inspector shows the frames
-#   socials    the socials tab: a login's document of links through the api (a url that is not http(s), a kind off the list, too many links
-#              and a stranger all refused), the links drawn on a visitor's tab as anchors that leave safely (rel, target) wearing the
-#              layout and the size, nothing fetched from elsewhere, the owner editing them on that tab (the editor under the strip: the
-#              cards, a row from its square, the arrows, ×; the strip follows the draft, done shows the saved document); the corner
-#              panel's picture is your page and the gear is in it
-#   rt         the /rt socket: a hello, sets answered and refusals named, says acked or nacked, sockets counted, since, eviction, tickets, beats
-#   voice      a voice channel (kind voice; no chat: its socket and search say no such channel), the voice power reached like any other,
-#              the join route's answers (401, 403, 404 for none or hidden, 400 for text, a 64-hex grant for /voice) and the internal routes
-#              404 from outside; locally, presence written to redis for already in voice, channel full and the room's voice (hidden channels
-#              hidden). with VOICE=1 the voice server too: two logins join by grants and hear each other, /events hears voice, the room
-#              shows them, a used grant is bad grant, a closed page is voice_left within 20s
-#   monitor    (local only) `api monitor` watches this stack and a dead address: up with the right build,
-#              down with a reason, the page shows both, a restart keeps its memory. runs monitor/docker-compose.yml
-#
 set -euo pipefail
 
 cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -68,7 +11,7 @@ BASE=""
 ONLY=""
 for a in "$@"; do
   case "$a" in
-    -h|--help) awk 'NR == 1 { next } !/^#/ { exit } { sub(/^# ?/, ""); print }' "$0"; exit 0 ;;
+    -h|--help) printf 'usage: ./scripts/test.sh [url] [suite...]\n'; exit 0 ;;
     http://*|https://*) BASE="${a%/}" ;;
     [a-z]*) [ -f "test/$a.js" ] || die "no suite '$a' (test/$a.js). see ./scripts/test.sh --help"; ONLY="$ONLY $a " ;;
     *) die "don't know what '$a' is. see ./scripts/test.sh --help" ;;

@@ -8,7 +8,7 @@ import { useIsMobile } from '@/infra/mobile'
 import { OFFLINE_LINE, SECTION_TITLE } from '@/shared-components/section'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { cn } from '@/utils/cn'
-import { compactCount } from '@/utils/count'
+import { compactCount, counted } from '@/utils/count'
 
 const GAP = 6
 
@@ -40,12 +40,12 @@ function Counts({ item, className }: { item: BulletinItem; className?: string })
   return (
     <span className={cn('flex shrink-0 items-baseline gap-2 overflow-hidden whitespace-nowrap font-code text-[10px] leading-4 text-textTertiary', className)}>
       <span style={{ color: item.color }}>/{item.board}/</span>
-      <Tooltip content={item.replies + ' replies'}>
+      <Tooltip content={counted(item.replies, 'reply', 'replies')}>
         <span>
           <span className="text-textSecondary">{compactCount(item.replies)}</span> r
         </span>
       </Tooltip>
-      <Tooltip content={item.views + ' views'}>
+      <Tooltip content={counted(item.views, 'view', 'views')}>
         <span>
           <span className="text-textSecondary">{compactCount(item.views)}</span> v
         </span>

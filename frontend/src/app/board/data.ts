@@ -272,6 +272,12 @@ function feedFrame(frame: ServerFrame): FeedPost | null {
   return frame
 }
 
+function removedFrame(frame: ServerFrame): number | null {
+  if (frame.type !== 'board_post_removed') return null
+  queryClient.setQueryData<GetFeedResponse>(boardKeys.feed, (data) => dropFeedPost(data, frame.postId))
+  return frame.postId
+}
+
 function threadFrame(board: string, slug: string, frame: ServerFrame) {
   if (frame.type !== 'board_post' && frame.type !== 'board_post_removed' && frame.type !== 'board_thread_state') return
   if (frame.board !== board || frame.slug !== slug) return
@@ -288,7 +294,6 @@ function threadFrame(board: string, slug: string, frame: ServerFrame) {
     }
     dropAhead(board, slug, frame.postId)
     queryClient.setQueryData<ThreadPages>(key, (data) => dropPost(data, frame.postId))
-    queryClient.setQueryData<GetFeedResponse>(boardKeys.feed, (data) => dropFeedPost(data, frame.postId))
   }
   if (frame.type === 'board_thread_state') {
     count(board, stateCounts(frame, cardIn(board, slug)))
@@ -297,23 +302,32 @@ function threadFrame(board: string, slug: string, frame: ServerFrame) {
   }
 }
 
-export function useFeedEvents(take: (post: FeedPost) => void) {
-  const latest = useRef(take)
+export function useFeedEvents(take: (post: FeedPost) => void, drop: (postId: number) => void) {
+  const latest = useRef({ take, drop })
   useEffect(() => {
-    latest.current = take
+    latest.current = { take, drop }
   })
   useEffect(
     () =>
       onBoardFrames(['board:feed'], (frame) => {
         const post = feedFrame(frame)
-        if (post) latest.current(post)
+        if (post) latest.current.take(post)
+        const removed = removedFrame(frame)
+        if (removed !== null) latest.current.drop(removed)
       }),
     []
   )
 }
 
 export function useFeedFrames() {
-  useEffect(() => onBoardFrames(['board:feed'], feedFrame), [])
+  useEffect(
+    () =>
+      onBoardFrames(['board:feed'], (frame) => {
+        feedFrame(frame)
+        removedFrame(frame)
+      }),
+    []
+  )
 }
 
 export function useBoardEvents(board: string, slug: string) {
@@ -321,6 +335,7 @@ export function useBoardEvents(board: string, slug: string) {
     () =>
       onBoardFrames(slug ? ['board:feed', `board:${board}:${slug}`] : ['board:feed'], (frame) => {
         feedFrame(frame)
+        removedFrame(frame)
         threadFrame(board, slug, frame)
       }),
     [board, slug]

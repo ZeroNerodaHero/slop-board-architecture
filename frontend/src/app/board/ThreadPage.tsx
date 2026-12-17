@@ -465,7 +465,7 @@ export function ThreadPage({
           />
         )}
         {closed && human.waiting && (
-          <ConfirmDialog id="ask-human" title="add friend" closable alone yes="cancel" yesVariant="secondary" onYes={human.stop} onNo={human.stop}>
+          <ConfirmDialog id="ask-human" title="human check" closable alone yes="cancel" yesVariant="secondary" onYes={human.stop} onNo={human.stop}>
             {human.widget}
           </ConfirmDialog>
         )}

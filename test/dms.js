@@ -258,7 +258,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
       return { words: h.textContent, order: !!glass && !!close && glass.getBoundingClientRect().right <= close.getBoundingClientRect().left };
     });
     expect(header.order, `the glass must stand left of the ×: ${JSON.stringify(header)}`);
-    expect(!/online|offline|do not disturb|streaming/.test(header.words), `the header reads ${JSON.stringify(header.words)}: no presence word`);
+    expect(!/online|offline|do not disturb/.test(header.words), `the header reads ${JSON.stringify(header.words)}: no presence word`);
     expect(!(await annPage.$('#friend-chat-search-form')), 'the box is down until the glass is pressed');
     await annPage.click('#friend-chat-search-open');
     await annPage.waitForSelector('#friend-chat-search-form', { timeout: 5000 });

@@ -519,7 +519,7 @@ test('legacy text titles become a bold first line', () => {
 
 test('new text blocks start empty for the placeholder', () => {
   assert.equal(starterBlock('text', NEW_COLS).md, '');
-  assert.match(aboutSrc('BlockView.tsx'), /placeholder="write something"/);
+  assert.match(aboutSrc('BlockView.tsx'), /placeholder="text"/);
 });
 
 test('picker arrow keys step by the rendered column count', () => {

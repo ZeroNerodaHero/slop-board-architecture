@@ -1,4 +1,4 @@
-import { RiChat3Line, RiCloseLine, RiEyeLine, RiImageLine } from '@remixicon/react'
+import { RiChat3Line, RiCloseLine, RiImageLine } from '@remixicon/react'
 import { type MouseEvent, type PointerEvent, type ReactNode, useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { Link, useSearchParams } from 'react-router-dom'
@@ -80,10 +80,7 @@ function CardStats({ card, now }: { card: ThreadCard; now: number }) {
       </Tooltip>
       <span aria-hidden>·</span>
       <Tooltip content="views">
-        <span className={chip}>
-          <RiEyeLine aria-hidden size={10} />
-          {card.views}
-        </span>
+        <span className={chip}>{`${card.views} v`}</span>
       </Tooltip>
       <span aria-hidden>·</span>
       <Tooltip content="last bump">
@@ -270,7 +267,7 @@ function ThreadRow({
             active ? 'text-primaryBlue' : 'text-textPrimary'
           ),
           <>
-            <span className="shrink-0 font-code text-xs text-textTertiary">{`No.${card.opNum}`}</span>
+            <span className="shrink-0 font-code text-xs text-textTertiary">{`no.${card.opNum}`}</span>
             {title('min-w-0 flex-1 truncate text-sm font-normal')}
             <span className="shrink-0 text-xs tabular-nums text-textTertiary">{`(${card.replies})`}</span>
           </>

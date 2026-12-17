@@ -59,10 +59,12 @@ test('blocked and busy disable the field, a prompt does not', () => {
   assert.equal(fieldDisabled({ kind: 'busy', words: 'waiting for keys' }), true);
 });
 
-test('the placeholder is the state words or a confirmation', () => {
+test('the placeholder is one lowercase word', () => {
   assert.equal(placeholderOf(READY, null, 'message'), 'message');
-  assert.equal(placeholderOf(prompt, null, 'message'), 'set up private messages');
-  assert.equal(placeholderOf(READY, { kind: 'confirm', words: 'maya timed out 10m', at: 0 }, 'message'), 'maya timed out 10m');
+  assert.equal(placeholderOf(prompt, null, 'message'), 'locked');
+  assert.equal(placeholderOf({ kind: 'busy', words: 'waiting for keys' }, null, 'message'), 'loading');
+  assert.equal(placeholderOf(loginState(() => undefined), null, 'message'), 'login');
+  assert.equal(placeholderOf(READY, { kind: 'confirm', words: 'maya timed out 10m', at: 0 }, 'message'), 'done');
 });
 
 test('the right slot: an error wins, a prompt only takes it while the draft is empty', () => {
@@ -150,12 +152,12 @@ test('group key holds map to blocked or busy, with set up and unlock actions', (
 
 test('a logged out reader is asked to log in', () => {
   const login = () => undefined;
-  assert.deepEqual(loginState(login), { kind: 'blocked', icon: 'login', words: 'log in to chat', action: { label: 'log in', run: login } });
+  assert.deepEqual(loginState(login), { kind: 'blocked', icon: 'login', words: 'login', action: { label: 'log in', run: login } });
 });
 
-test('a confirm flash is the placeholder, not the ! in the send slot', () => {
+test('a confirm flash shows done, not the ! in the send slot', () => {
   const confirm: ComposerFlash = { kind: 'confirm', words: 'maya timed out 10m', at: 0 };
-  assert.equal(placeholderOf(READY, confirm, 'comment'), 'maya timed out 10m');
+  assert.equal(placeholderOf(READY, confirm, 'comment'), 'done');
   assert.equal(rightSlotOf(READY, confirm, true), 'send');
   assert.equal(liveWordsOf(READY, confirm, null), 'maya timed out 10m');
 });

@@ -37,9 +37,12 @@ export function fieldDisabled(state: ComposerState): boolean {
   return state.kind === 'blocked' || state.kind === 'busy';
 }
 
+const PLACEHOLDERS: Record<ComposerIcon, string> = { lock: 'locked', key: 'locked', unlock: 'waiting', spinner: 'loading', login: 'login', picture: 'picture' };
+
 export function placeholderOf(state: ComposerState, flash: ComposerFlash | null, fallback: string): string {
-  if (flash?.kind === 'confirm') return flash.words;
-  return state.kind === 'ready' ? fallback : state.words;
+  if (flash?.kind === 'confirm') return 'done';
+  if (state.kind === 'busy') return 'loading';
+  return state.kind === 'ready' ? fallback : PLACEHOLDERS[state.icon];
 }
 
 export type RightSlot = 'send' | 'action' | 'spinner' | 'error';
@@ -115,5 +118,5 @@ export function groupHoldState(hold: SealHold, run: { setup: () => void; unlock:
 }
 
 export function loginState(login: () => void): ComposerState {
-  return { kind: 'blocked', icon: 'login', words: 'log in to chat', action: { label: 'log in', run: login } };
+  return { kind: 'blocked', icon: 'login', words: 'login', action: { label: 'log in', run: login } };
 }

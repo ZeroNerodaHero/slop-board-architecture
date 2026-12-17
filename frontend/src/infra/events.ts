@@ -1,7 +1,6 @@
 import { atom } from 'jotai';
 
 import { identifiedAs, presenceChanged, presenceLost } from '@/infra/atoms/presence-atoms';
-import { socketLink, socketTick } from '@/infra/debug/sockets';
 import type { LinkPhase, ServerFrame } from '@/infra/frames';
 import { acquireTopic, onRtFrame, onRtPhase, onRtResume, rtIdentify, startRt } from '@/infra/rt/client';
 import type { Release } from '@/infra/rt/refs';
@@ -69,13 +68,9 @@ export function startEvents(): void {
   startRt();
   onRtFrame((frame) => {
     if (typeof frame.topic === 'string' || RT_OWN.has(frame.type)) return;
-    socketTick('events');
     dispatch(frame as unknown as ServerFrame);
   });
-  onRtPhase((phase) => {
-    socketLink('events', phase, '/rt');
-    setPhase(phase);
-  });
+  onRtPhase(setPhase);
   onRtResume(() => {
     if (store.get(eventsPhaseAtom) !== 'open') return;
     for (const l of listeners) l({ type: 'link', phase: 'open' });

@@ -37,7 +37,7 @@ async function open(browser, viewport, mobile, size, locked) {
   }, size);
   await context.routeWebSocket(/.*/, () => {});
   await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
-  await context.route(/^https?:\/\/[^/]+\/(api|chat|thumb|avatars?|media|u|hls|events|rt)\//, (route) => {
+  await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, (route) => {
     const req = route.request();
     const p = new URL(req.url()).pathname;
     const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });

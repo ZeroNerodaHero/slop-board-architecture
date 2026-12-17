@@ -132,7 +132,6 @@ import { SealedRaw } from '@/shared-components/shield/SealedRaw';
 import { ShieldAsk, ShieldToggle } from '@/shared-components/shield/ShieldToggle';
 import { cantGrab } from '@/infra/modal-guard';
 
-
 const GRIP = 'touch-none select-none [-webkit-touch-callout:none]';
 const MIN_W = 300;
 const MIN_H = 260;
@@ -414,20 +413,21 @@ function Picker({ dms, list = false }: { dms: Dm[]; list?: boolean }) {
           <ul aria-label="friends" className="grid grid-cols-[repeat(auto-fill,minmax(72px,1fr))] gap-2">
             {friends.map((f) => (
               <li key={f.name}>
-                <button
-                  id={`friend-chat-pick-${f.name}`}
-                  type="button"
-                  aria-label={`chat with ${f.name}`}
-                  title={f.bio || f.name}
-                  onClick={() => openDm({ id: '', name: f.name, avatar: f.avatar, verified: f.verified, bio: f.bio, presence: f.presence })}
-                  className={cn(SQUARE, 'flex w-full flex-col items-center gap-1.5 rounded-card p-2', open.has(f.name) ? SQUARE_ON : SQUARE_OFF)}
-                >
-                  <span className="relative block">
-                    <Face name={f.name} version={f.avatar} />
-                    <PresenceSquare status={f.presence} className={RING} />
-                  </span>
-                  <span className="w-full truncate text-center text-xs">{f.name}</span>
-                </button>
+                <Tooltip content={f.bio || f.name}>
+                  <button
+                    id={`friend-chat-pick-${f.name}`}
+                    type="button"
+                    aria-label={`chat with ${f.name}`}
+                    onClick={() => openDm({ id: '', name: f.name, avatar: f.avatar, verified: f.verified, bio: f.bio, presence: f.presence })}
+                    className={cn(SQUARE, 'flex w-full flex-col items-center gap-1.5 rounded-card p-2', open.has(f.name) ? SQUARE_ON : SQUARE_OFF)}
+                  >
+                    <span className="relative block">
+                      <Face name={f.name} version={f.avatar} />
+                      <PresenceSquare status={f.presence} className={RING} />
+                    </span>
+                    <span className="w-full truncate text-center text-xs">{f.name}</span>
+                  </button>
+                </Tooltip>
               </li>
             ))}
           </ul>
@@ -1649,7 +1649,6 @@ export function FriendChat() {
                     placeholder={slot.placeholder}
                     disabled={slot.disabled}
                     aria-describedby={slot['aria-describedby']}
-                    data-shake={slot['data-shake']}
                     aria-label={`message ${name}`}
                     maxLength={MAX_CHARS + 50}
                     autoComplete="off"

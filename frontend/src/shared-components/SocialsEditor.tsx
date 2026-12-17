@@ -8,6 +8,7 @@ import {
   MAX_SOCIAL_LABEL_CHARS,
   MAX_SOCIAL_URL_CHARS,
   MAX_SOCIALS,
+  savedLink,
   SOCIAL_KINDS,
   SOCIALS_LAYOUTS,
   SOCIALS_SIZES,
@@ -176,12 +177,12 @@ export function SocialsEditor({ name, doc, styled, onDraft, onSaved, onDone }: S
     const sent = latest.current;
     const links: SocialLink[] = [];
     for (const [i, link] of sent.links.entries()) {
-      const url = socialHref(link.url);
-      if (!url) {
+      const saved = savedLink(link);
+      if (!saved) {
         setNotice(`link ${i + 1} is not a url`);
         return;
       }
-      links.push({ kind: link.kind, url, label: (link.label ?? '').trim() });
+      links.push(saved);
     }
     saving.current = true;
     setBusy(true);

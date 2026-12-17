@@ -231,15 +231,14 @@ async function rig(browser, { worker }) {
   await context.addInitScript((keep) => {
     if (!keep) delete window.SharedWorker;
     delete window.RTCPeerConnection;
-    const seen = { presence: [], count: [], phase: [], skeleton: false };
+    const seen = { presence: [], phase: [], skeleton: false };
     window.__seen = seen;
     const note = (list, v) => {
       if (v !== null && v !== undefined && list[list.length - 1] !== v) list.push(v);
     };
     setInterval(() => {
       note(seen.presence, document.querySelector('#my-presence')?.getAttribute('data-presence'));
-      note(seen.count, document.querySelector('#chat-count')?.textContent?.trim());
-      note(seen.phase, document.querySelector('[data-phase]')?.getAttribute('data-phase'));
+      note(seen.phase, document.querySelector('#chat[data-phase]')?.getAttribute('data-phase'));
       if (document.querySelector('#chat-loading')) seen.skeleton = true;
     }, 5);
   }, worker);
@@ -282,7 +281,7 @@ async function run(browser, worker) {
     }
     await step(`[${how}] the room opens over /rt and is live`, async () => {
       await page.waitForSelector('#chat-text', W);
-      await page.waitForFunction(() => /live/.test(document.querySelector('#chat-count')?.textContent || ''), null, W);
+      await page.waitForFunction(() => document.querySelector('#chat')?.getAttribute('data-phase') === 'open', null, W);
       await page.waitForFunction(() => /second line/.test(document.querySelector('#chat-lines')?.textContent || ''), null, W);
       await page.waitForFunction(() => document.querySelector('#my-presence')?.getAttribute('data-presence') === 'online', null, W);
       expect(chat.current(), 'no live /rt socket');
@@ -321,13 +320,11 @@ async function run(browser, worker) {
       expect(next.says[0].text === 'typed in the gap', `sent ${JSON.stringify(next.says[0])}`);
       const after = await seen(page);
       const presences = after.presence.slice(before.presence.length - 1);
-      const counts = after.count.slice(before.count.length - 1);
       const phases = after.phase.slice(before.phase.length - 1);
       expect(!presences.includes('offline'), `#my-presence went ${presences.join(' > ')}`);
-      expect(counts.every((c) => /live/.test(c)), `the header went ${counts.join(' > ')}`);
       expect(phases.every((p) => p === 'open'), `the chat went ${phases.join(' > ')}`);
       expect(!after.skeleton, 'the chat skeleton showed');
-      return `new /rt in ${took}ms, since ${last}, header ${counts.join(' > ')}`;
+      return `new /rt in ${took}ms, since ${last}, chat ${phases.join(' > ')}`;
     });
 
     await step(`[${how}] no line lost or doubled across the roll`, async () => {
@@ -345,13 +342,13 @@ async function run(browser, worker) {
       await sleep(4500);
       chat.down = false;
       await page.waitForFunction(() => /while it was down/.test(document.querySelector('#chat-lines')?.textContent || ''), null, { timeout: 40000 });
-      await page.waitForFunction(() => /live/.test(document.querySelector('#chat-count')?.textContent || ''), null, W);
+      await page.waitForFunction(() => document.querySelector('#chat')?.getAttribute('data-phase') === 'open', null, W);
       chat.say('dog', 'after it came back');
       await page.waitForFunction(() => /after it came back/.test(document.querySelector('#chat-lines')?.textContent || ''), null, W);
       const text = await textOf(page);
       for (const l of chat.lines.map((x) => x.text)) expect(count(text, l) === 1, `"${l}" shows ${count(text, l)} times`);
       const after = await seen(page);
-      return `header went ${after.count.slice(-4).join(' > ')}`;
+      return `chat went ${after.phase.slice(-4).join(' > ')}`;
     });
   } finally {
     await context.close();

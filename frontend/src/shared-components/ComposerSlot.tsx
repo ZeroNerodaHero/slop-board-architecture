@@ -7,7 +7,7 @@ import {
   RiLoginBoxLine,
   RiShieldLine
 } from '@remixicon/react';
-import { type ReactNode, useEffect, useRef } from 'react';
+import type { ReactNode } from 'react';
 
 import {
   type ComposerFlash,
@@ -37,7 +37,6 @@ export interface ComposerFieldProps {
   placeholder: string;
   disabled: boolean;
   'aria-describedby': string;
-  'data-shake'?: number;
   className: string;
 }
 
@@ -66,8 +65,7 @@ interface ComposerSlotProps {
 
 function StateIcon({ id, state, className }: { id: string; state: Exclude<ComposerState, { kind: 'ready' }>; className: string }) {
   const Icon = state.kind === 'busy' ? RiLoader4Line : ICONS[state.icon];
-  const spin = state.kind === 'busy' || state.icon === 'spinner';
-  const glyph = <Icon aria-hidden size={18} className={cn(spin && 'motion-safe:animate-spin')} />;
+  const glyph = <Icon aria-hidden size={18} />;
   const action = state.kind === 'busy' ? undefined : state.action;
   const danger = state.kind === 'blocked' && state.tone === 'danger';
   const tip = action?.label || state.words;
@@ -119,32 +117,20 @@ export function ComposerSlot({
   replace,
   attrs
 }: ComposerSlotProps) {
-  const pill = useRef<HTMLDivElement | null>(null);
   const error = flash?.kind === 'error' ? flash : null;
   const confirm = flash?.kind === 'confirm';
   const disabled = fieldDisabled(state);
   const right = rightSlotOf(state, flash, empty);
   const statusId = `${id}-status`;
-  const errorAt = error?.at;
   const over = countShown(count);
-
-  useEffect(() => {
-    if (errorAt === undefined) return;
-    for (const el of pill.current?.querySelectorAll<HTMLElement>('[data-shake]') ?? []) {
-      el.style.animation = 'none';
-      void el.offsetWidth;
-      el.style.animation = '';
-    }
-  }, [errorAt]);
 
   const fieldProps: ComposerFieldProps = {
     placeholder: placeholderOf(state, flash, placeholder),
     disabled,
     'aria-describedby': statusId,
-    ...(error ? { 'data-shake': error.at } : {}),
     className: cn(
       disabled && 'bg-backgroundSecondary aria-disabled:cursor-default aria-disabled:opacity-100 bubble:bg-transparent',
-      error && 'border-decrease focus:border-decrease bubble:border-transparent motion-safe:animate-shake bubble:motion-safe:animate-none',
+      error && 'border-decrease focus:border-decrease bubble:border-transparent',
       confirm && 'border-increase focus:border-increase bubble:border-transparent',
       over && 'pr-12'
     )
@@ -175,17 +161,14 @@ export function ComposerSlot({
 
   return (
     <div
-      ref={pill}
       {...attrs}
       data-state={state.kind}
       data-flash={flash?.kind}
-      {...(error ? { 'data-shake': error.at } : {})}
       className={cn(
         'relative',
         className,
         disabled && 'bubble:bg-backgroundSecondary',
-        error && 'bubble:border-decrease bubble:focus-within:border-decrease bubble:motion-safe:animate-shake',
-        error && swapped && 'motion-safe:animate-shake',
+        error && 'bubble:border-decrease bubble:focus-within:border-decrease',
         confirm && 'bubble:border-increase bubble:focus-within:border-increase'
       )}
     >
@@ -221,7 +204,7 @@ export function ComposerSlot({
           {right === 'spinner' && (
             <Tooltip content={state.kind === 'ready' ? null : state.words}>
               <Button id={`${id}-busy`} variant="primary" disabled aria-busy className={sendClassName}>
-                <RiLoader4Line aria-hidden size={16} className="motion-safe:animate-spin" />
+                <RiLoader4Line aria-hidden size={16} />
                 <span className="sr-only">{state.kind === 'ready' ? '' : state.words}</span>
               </Button>
             </Tooltip>

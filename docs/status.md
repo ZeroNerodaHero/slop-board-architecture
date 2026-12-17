@@ -277,8 +277,6 @@ an entry is `{ at, source, dir, type, text, bytes }`, with `text` the clipped js
 7. locally: `TTL seen:r8` in (0, 90]; `DEL seen:r8` → `offline` at once, `online` again within 35s (the 30s refresh). off-box these two are `SKIP`, the `errors.js` way.
 8. cleanup: `label[for="presence-online"]` for `r8`.
 
-`test/presence.js` still drives the removed watch page and go live (`/watch/`, `/api/streams/*`) and a guest nick; it needs those steps taken out.
-
 ## code
 
 - `api/src/socket.rs`: the plumbing lifted out of `chat.rs`, unchanged in behaviour. `api/src/events.rs`: `/events`, the registry, the two `EVAL`s, the tail, the recompute, the recheck, `/online`. `api/src/presence.rs`: `presence(name)`, the `PUT`, the `XADD` helpers. `chat.rs` loses ~150 lines.

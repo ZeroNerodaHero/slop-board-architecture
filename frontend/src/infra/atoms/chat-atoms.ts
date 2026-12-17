@@ -185,7 +185,6 @@ export class ChatRoom {
   readonly sendingAtom: PrimitiveAtom<boolean> = atom(false);
   readonly noticeAtom: PrimitiveAtom<ComposerFlash | null> = atom<ComposerFlash | null>(null);
   readonly waitAtom: PrimitiveAtom<number> = atom(0);
-  readonly shakeAtom: PrimitiveAtom<number> = atom(0);
   readonly resultsAtom: PrimitiveAtom<ChatLine[] | null> = atom<ChatLine[] | null>(null);
   readonly resultsForAtom: PrimitiveAtom<string> = atom('');
   readonly pinnedAtom: PrimitiveAtom<boolean> = atom(false);
@@ -669,7 +668,6 @@ export class ChatRoom {
 
   private refuse(wait: number) {
     store.set(this.waitAtom, Date.now() + wait);
-    store.set(this.shakeAtom, store.get(this.shakeAtom) + 1);
   }
 
   private connect() {

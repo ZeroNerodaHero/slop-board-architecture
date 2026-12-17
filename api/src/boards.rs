@@ -45,7 +45,7 @@ const BLOG_FRESH: Duration = Duration::from_secs(60);
 const BLOG_STALE: Duration = Duration::from_secs(3600);
 const BLOG_FALLBACK: &str = "https://blog.nodentity.xyz";
 pub(crate) const CLAIM_MINUTES: i32 = 30;
-const RESERVED: &[&str] = &["feed", "news", "blog", "watch", "watches", "filters", "archive", "new", "admin", "api", "me"];
+const RESERVED: &[&str] = &["feed", "news", "blog", "watches", "filters", "archive", "new", "admin", "api", "me"];
 
 struct BlogCache {
     at: Instant,
@@ -537,13 +537,14 @@ struct FoundThread {
     sunk: bool,
     sticky: bool,
     post_max: i32,
+    board_archived: bool,
     board: BoardRow,
 }
 
 async fn find_thread(s: &AppState, board: &str, slug: &str) -> Result<FoundThread, ApiError> {
     let loaded = load_board(s, board, true).await?;
-    let row: Option<(Uuid, String, String, DateTime<Utc>, DateTime<Utc>, i32, i32, bool, bool, bool, bool, i32)> = sqlx::query_as(
-        "SELECT t.id, t.slug, t.subject, t.bumped_at, t.created_at, t.reply_count, t.image_count, t.archived_at IS NOT NULL, t.locked_at IS NOT NULL, t.sunk, t.sticky, b.post_max
+    let row: Option<(Uuid, String, String, DateTime<Utc>, DateTime<Utc>, i32, i32, bool, bool, bool, bool, i32, bool)> = sqlx::query_as(
+        "SELECT t.id, t.slug, t.subject, t.bumped_at, t.created_at, t.reply_count, t.image_count, t.archived_at IS NOT NULL, t.locked_at IS NOT NULL, t.sunk, t.sticky, b.post_max, b.archived_at IS NOT NULL
          FROM board_threads t JOIN boards b ON b.id = t.board_id
          WHERE b.slug = $1 AND t.slug = $2",
     )
@@ -566,6 +567,7 @@ async fn find_thread(s: &AppState, board: &str, slug: &str) -> Result<FoundThrea
         sunk: row.9,
         sticky: row.10,
         post_max: row.11,
+        board_archived: row.12,
         board: loaded.1,
     })
 }
@@ -574,7 +576,7 @@ fn thread_json(found: &FoundThread, from: Option<&Vec<Value>>, into: Option<&Vec
     let op = posts.iter().find(|p| p.get("op").and_then(|v| v.as_bool()) == Some(true)).cloned().unwrap_or(Value::Null);
     json!({
         "id": found.id, "slug": found.slug, "subject": found.subject, "bumpedAt": ms(found.bumped), "createdAt": ms(found.created),
-        "archived": found.archived, "closed": found.archived || found.locked, "sunk": found.sunk, "sticky": found.sticky,
+        "archived": found.archived, "closed": found.archived || found.locked || found.board_archived, "sunk": found.sunk, "sticky": found.sticky,
         "replies": found.replies, "images": found.images,
         "continuesFrom": from.and_then(|v| v.first()).cloned(),
         "continuedIn": into.cloned().unwrap_or_default(),
@@ -1024,7 +1026,7 @@ async fn reply(State(s): State<AppState>, headers: HeaderMap, Path((slug, thread
     }
     let poster = poster_from(&headers, me.as_ref(), true)?.ok_or_else(|| coded(StatusCode::SERVICE_UNAVAILABLE, "boards keys missing", "boards_unconfigured"))?;
     let found = find_thread(&s, &slug, &thread).await?;
-    if found.archived || found.locked {
+    if found.archived || found.locked || found.board_archived {
         return Err(coded(StatusCode::CONFLICT, "comments closed", "comments_closed"));
     }
     let text = body.text.unwrap_or_default();
@@ -1050,7 +1052,10 @@ async fn reply(State(s): State<AppState>, headers: HeaderMap, Path((slug, thread
     auth::limit(&s, &format!("rl:board:reply:thread:{ip}:{}", found.id), 60, 4, "slow down").await?;
     let net = crate::net_hash::net_hash(&s.db, &ip).await?;
     let mut tx = s.db.begin().await?;
-    sqlx::query("SELECT id FROM boards WHERE id = $1 FOR UPDATE").bind(found.board_id).execute(&mut *tx).await?;
+    let board_open: bool = sqlx::query_scalar("SELECT archived_at IS NULL FROM boards WHERE id = $1 FOR UPDATE").bind(found.board_id).fetch_one(&mut *tx).await?;
+    if !board_open {
+        return Err(coded(StatusCode::CONFLICT, "comments closed", "comments_closed"));
+    }
     let open: Option<(Option<DateTime<Utc>>, Option<DateTime<Utc>>)> =
         sqlx::query_as("SELECT archived_at, locked_at FROM board_threads WHERE id = $1 FOR UPDATE").bind(found.id).fetch_optional(&mut *tx).await?;
     if open.is_none_or(|(archived, locked)| archived.is_some() || locked.is_some()) {
@@ -1955,6 +1960,7 @@ async fn diary_write(State(s): State<AppState>, headers: HeaderMap, Me(me): Me, 
     let key = key_env("BOARD_POSTER_KEY")?;
     let hash = poster_digest(&key, "acct", &me.id.to_string());
     banned(&s, Some(me.id), &hash, &ip).await?;
+    auth::limit(&s, &format!("rl:diary:{}", me.id), 600, 20, "slow down").await?;
     let text = body.body.trim();
     if text.is_empty() || text.chars().count() > 2000 {
         return Err(coded(StatusCode::BAD_REQUEST, "bad diary", "bad_diary"));
@@ -2327,9 +2333,16 @@ async fn admin_thread_close(State(s): State<AppState>, headers: HeaderMap, Path(
 }
 
 async fn admin_thread_restore(State(s): State<AppState>, headers: HeaderMap, Path((slug, thread)): Path<(String, String)>) -> Result<Response, ApiError> {
-    let (actor, found) = set_thread(&s, &headers, &slug, &thread, "UPDATE board_threads SET archived_at = NULL, archive_reason = NULL, locked_at = NULL WHERE id = $1").await?;
+    let actor = actor(&s, &headers).await?;
+    let found = find_thread(&s, &slug, &thread).await?;
+    let mut tx = s.db.begin().await?;
+    sqlx::query("SELECT id FROM boards WHERE id = $1 FOR UPDATE").bind(found.board_id).execute(&mut *tx).await?;
+    sqlx::query("UPDATE board_threads SET archived_at = NULL, archive_reason = NULL, locked_at = NULL WHERE id = $1").bind(found.id).execute(&mut *tx).await?;
+    prune(&mut tx, found.board_id).await?;
+    let archived: bool = sqlx::query_scalar("SELECT archived_at IS NOT NULL FROM board_threads WHERE id = $1").bind(found.id).fetch_one(&mut *tx).await?;
+    tx.commit().await?;
     audit("thread.restore", &actor, &format!("slug={slug}/{thread}"));
-    publish(&s, "board_thread_state", &slug, &thread, json!({ "board": slug, "slug": thread, "archived": false, "closed": false, "sunk": found.sunk, "sticky": found.sticky })).await;
+    publish(&s, "board_thread_state", &slug, &thread, json!({ "board": slug, "slug": thread, "archived": archived, "closed": archived, "sunk": found.sunk, "sticky": found.sticky })).await;
     Ok(private_json(StatusCode::NO_CONTENT, Value::Null, None))
 }
 
@@ -2375,7 +2388,7 @@ async fn unlink(State(s): State<AppState>, headers: HeaderMap, Path((slug, threa
 
 fn href_ok(href: &str) -> bool {
     let href = href.trim();
-    href.starts_with("https://") || href.starts_with("http://") || (href.starts_with('/') && !href.starts_with("//"))
+    !href.contains('\\') && (href.starts_with("https://") || href.starts_with("http://") || (href.starts_with('/') && !href.starts_with("//")))
 }
 
 #[derive(Deserialize)]
@@ -2588,6 +2601,9 @@ async fn ask(State(s): State<AppState>, headers: HeaderMap, Path((slug, thread, 
     }
     let poster = poster_from(&headers, me.as_ref(), true)?.ok_or_else(|| coded(StatusCode::SERVICE_UNAVAILABLE, "boards keys missing", "boards_unconfigured"))?;
     let found = find_thread(&s, &slug, &thread).await?;
+    if found.board_archived {
+        return Err(coded(StatusCode::CONFLICT, "comments closed", "comments_closed"));
+    }
     let target: Option<(Vec<u8>, Option<Uuid>)> = sqlx::query_as("SELECT poster_hash, author_id FROM board_posts WHERE thread_id = $1 AND public_id = $2").bind(found.id).bind(post_id).fetch_optional(&s.db).await?;
     let Some((to_hash, to_user)) = target else { return Err(coded(StatusCode::NOT_FOUND, "no such post", "not_found")) };
     if to_hash == poster.hash {
@@ -2893,6 +2909,44 @@ mod tests {
     }
 
     #[test]
+    fn a_card_carries_its_number_times_and_views() {
+        let created = DateTime::from_timestamp(1_700_000_000, 0).unwrap();
+        let bumped = DateTime::from_timestamp(1_700_000_600, 0).unwrap();
+        let mut row = CardRow {
+            id: Uuid::from_u128(1),
+            slug: "t".into(),
+            subject: "s".into(),
+            bumped_at: bumped,
+            created_at: created,
+            archived_at: None,
+            reply_count: 2,
+            image_count: 1,
+            view_count: 40,
+            locked: false,
+            sunk: false,
+            sticky: false,
+            op_excerpt: "hi".into(),
+            thumb_image_id: None,
+            op_num: 17,
+        };
+        let card = card_json("tech", &row);
+        assert_eq!((card["opNum"].clone(), card["views"].clone()), (json!(17), json!(40)));
+        assert_eq!((card["createdAt"].clone(), card["bumpedAt"].clone()), (json!(ms(created)), json!(ms(bumped))));
+        assert_eq!((card["archived"].clone(), card["closed"].clone()), (json!(false), json!(false)));
+        let archived = DateTime::from_timestamp(1_700_001_200, 0).unwrap();
+        row.archived_at = Some(archived);
+        let card = card_json("tech", &row);
+        assert_eq!((card["archived"].clone(), card["closed"].clone()), (json!(true), json!(true)));
+        assert_eq!(card["bumpedAt"], json!(ms(archived)));
+    }
+
+    #[test]
+    fn hrefs_with_backslashes_are_refused() {
+        assert!(href_ok("https://x.com/a") && href_ok("/news"));
+        assert!(!href_ok("/\\evil.com") && !href_ok("https://x.com\\@evil.com") && !href_ok("//evil.com"));
+    }
+
+    #[test]
     fn a_file_says_what_it_is_and_where_it_lives() {
         let id = Uuid::from_u128(1);
         let pdf = HeldFile {
@@ -2929,6 +2983,7 @@ mod tests {
         let out = file_json(&clip);
         assert_eq!(out["src"], format!("/api/chat-videos/{video}"));
         assert_eq!(out["poster"], format!("/api/chat-images/{poster}"));
+        assert_eq!((out["videoId"].clone(), out["posterId"].clone()), (json!(video), json!(poster)));
         assert_eq!((out["w"].clone(), out["h"].clone(), out["durationMs"].clone()), (json!(640), json!(360), json!(90_000)));
         assert!(out.get("pages").is_none());
         let post = post_json(1, "a4e91c20b7d3e1f0", "", &[], None, Some(&clip), None, None, Utc::now(), false, None);

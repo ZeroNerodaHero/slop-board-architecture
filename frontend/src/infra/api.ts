@@ -42,7 +42,6 @@ export interface UserCard extends OAuthVerified {
   verified: boolean;
   avatar: number | null;
   socials?: Socials;
-  about?: string;
   presence: Presence;
   followers?: number;
   following?: boolean;
@@ -224,7 +223,6 @@ export interface Group extends GroupBadge {
   public?: boolean;
   title?: string | null;
   tag?: number | null;
-  automatic: boolean;
   primary?: boolean;
   favorite?: boolean;
 }

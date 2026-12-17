@@ -416,8 +416,13 @@ fn normalize(blocks: &[Block], have: &Files, cols: i64) -> Vec<Block> {
     settle(blocks.iter().take(BLOCKS_MAX).filter_map(|b| clean(b, have, false).ok()).filter(|b| good_id(&b.id) && seen.insert(b.id.clone())).collect(), cols)
 }
 
+fn doc_cols(doc: &Doc) -> i64 {
+    if good_cols(doc.cols) { doc.cols } else { NEW_COLS }
+}
+
 fn read_doc(doc: &Doc, have: &Files) -> Page {
-    Page { cols: doc.cols, pcols: doc_pcols(doc), blocks: normalize(&doc.blocks, have, doc.cols) }
+    let cols = doc_cols(doc);
+    Page { cols, pcols: doc_pcols(doc), blocks: normalize(&doc.blocks, have, cols) }
 }
 
 fn empty_page() -> Page {
@@ -955,6 +960,10 @@ mod tests {
         }
         let odd: Doc = serde_json::from_value(json!({ "cols": 16, "pcols": 9, "blocks": [] })).unwrap();
         assert_eq!(read_doc(&odd, &have).pcols, PHONE_COLS);
+        for n in [0, 10, 12, 99] {
+            let odd: Doc = serde_json::from_value(json!({ "cols": n, "blocks": [] })).unwrap();
+            assert_eq!(read_doc(&odd, &have).cols, NEW_COLS, "{n}");
+        }
     }
 
     #[test]
