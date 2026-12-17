@@ -1665,9 +1665,6 @@ ALTER TABLE ONLY public.board_post_images
     ADD CONSTRAINT board_post_images_post_id_fkey FOREIGN KEY (post_id) REFERENCES public.board_posts(id) ON DELETE RESTRICT;
 
 ALTER TABLE ONLY public.board_post_removals
-    ADD CONSTRAINT board_post_removals_file_id_fkey FOREIGN KEY (file_id) REFERENCES public.board_post_files(id) ON DELETE RESTRICT;
-
-ALTER TABLE ONLY public.board_post_removals
     ADD CONSTRAINT board_post_removals_thread_id_fkey FOREIGN KEY (thread_id) REFERENCES public.board_threads(id) ON DELETE RESTRICT;
 
 ALTER TABLE ONLY public.board_posts
