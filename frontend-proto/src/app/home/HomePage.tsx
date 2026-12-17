@@ -59,15 +59,15 @@ function Part({
           titleControl
         ) : to && label ? (
           <Tooltip content={label}>
-            <Link id={linkId} to={to} className={cn(SECTION_TITLE, line, TITLE_LINK)}>
+            <Link id={linkId} to={to} className={cn(SECTION_TITLE, line, 'text-sm', TITLE_LINK)}>
               <span id={`${id}-title`} className="flex items-baseline gap-2">
                 {heading}
               </span>
-              <RiArrowRightSLine aria-hidden size={16} className={TITLE_ARROW} />
+              <RiArrowRightSLine aria-hidden size={14} className={TITLE_ARROW} />
             </Link>
           </Tooltip>
         ) : (
-          <span id={`${id}-title`} className={cn(SECTION_TITLE, line)}>
+          <span id={`${id}-title`} className={cn(SECTION_TITLE, line, 'text-sm')}>
             {heading}
           </span>
         )}
