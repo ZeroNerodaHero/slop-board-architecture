@@ -1819,7 +1819,7 @@ async fn actor(s: &AppState, headers: &HeaderMap) -> Result<String, ApiError> {
             .get("x-admin-actor")
             .and_then(|v| v.to_str().ok())
             .filter(|v| !v.is_empty() && v.len() <= 64 && v.bytes().all(|b| b.is_ascii_graphic()))
-            .map_or_else(|| "ops".into(), str::to_owned),
+            .map_or_else(|| "ops".into(), |v| format!("admin:{v}")),
     };
     auth::limit(s, &format!("rl:board-admin:{name}"), 600, 120, "slow down").await?;
     Ok(name)
@@ -1943,7 +1943,7 @@ async fn admin_ban(State(s): State<AppState>, headers: HeaderMap, Json(body): Js
     let mut id = None;
     if scope.iter().any(|s| s == "account") {
         if let Some(author) = author {
-            id = Some(sqlx::query_scalar::<_, Uuid>("INSERT INTO board_bans (user_id, reason, expires_at, actor) VALUES ($1, $2, $3, $4) RETURNING id").bind(author).bind(&reason).bind(expires).bind(&actor).fetch_one(&s.db).await?);
+            id = Some(sqlx::query_scalar::<_, Uuid>("INSERT INTO board_bans (user_id, poster_hash, reason, expires_at, actor) VALUES ($1, $2, $3, $4, $5) RETURNING id").bind(author).bind(&hash).bind(&reason).bind(expires).bind(&actor).fetch_one(&s.db).await?);
         }
     }
     if scope.iter().any(|s| s == "poster") {
@@ -1963,7 +1963,7 @@ async fn admin_bans(State(s): State<AppState>, headers: HeaderMap, Query(q): Que
     let _actor = actor(&s, &headers).await?;
     let (page, offset) = page_of(&q);
     let rows: Vec<(Uuid, Option<String>, Option<String>, String, Option<DateTime<Utc>>, DateTime<Utc>)> = sqlx::query_as(
-        "SELECT b.id, s.name, encode(b.poster_hash, 'hex'), COALESCE(b.net_hash, ''), b.expires_at, b.created_at
+        "SELECT b.id, CASE WHEN b.poster_hash IS NULL THEN s.name END, encode(b.poster_hash, 'hex'), COALESCE(b.net_hash, ''), b.expires_at, b.created_at
          FROM board_bans b LEFT JOIN streamers s ON s.id = b.user_id
          WHERE b.lifted_at IS NULL
          ORDER BY b.created_at DESC, b.id LIMIT $1 OFFSET $2",
@@ -2247,7 +2247,7 @@ struct PageQuery {
 }
 
 fn page_of(q: &PageQuery) -> (i64, i64) {
-    let page = q.page.unwrap_or(0).max(0);
+    let page = q.page.unwrap_or(0).clamp(0, 10_000);
     (page, page * ADMIN_PAGE)
 }
 
@@ -2857,7 +2857,7 @@ mod tests {
         let draft = news["rows"].as_array().unwrap().iter().find(|n| n["id"] == made["id"]).expect("draft listed").clone();
         assert!(draft["publishedAt"].is_null());
         assert!(draft["href"].is_null());
-        assert_eq!(draft["actor"], "pl-editor");
+        assert_eq!(draft["actor"], "admin:pl-editor");
         assert_eq!(admin_news_delete(State(s.clone()), ops(), Path(id)).await.unwrap().status(), StatusCode::NO_CONTENT);
         assert_eq!(admin_news_delete(State(s.clone()), ops(), Path(id)).await.unwrap_err().status(), StatusCode::NOT_FOUND);
 
@@ -2879,8 +2879,14 @@ mod tests {
         let last: Vec<String> = sqlx::query_scalar("SELECT slug FROM boards ORDER BY position DESC, slug DESC LIMIT 1").fetch_all(&db).await.unwrap();
         assert_eq!(last, vec![added.clone()]);
         sqlx::query("DELETE FROM boards WHERE slug = $1").bind(&added).execute(&db).await.unwrap();
+        let by_post = body_of(admin_ban(State(s.clone()), ops(), Json(BanBody { post_id: Some(kept), user: None, scope: Some(vec!["account".into()]), reason: None, expires_at: None })).await.unwrap()).await;
+        let by_name = body_of(admin_ban(State(s.clone()), ops(), Json(BanBody { post_id: None, user: Some(name.clone()), scope: None, reason: None, expires_at: None })).await.unwrap()).await;
         let bans = body_of(admin_bans(State(s.clone()), ops(), first()).await.unwrap()).await;
         assert!(bans["rows"].is_array() && bans["more"].is_boolean());
+        let ban_of = |id: &Value| bans["rows"].as_array().unwrap().iter().find(|b| b["id"] == *id).expect("ban listed").clone();
+        assert!(ban_of(&by_post["id"])["user"].is_null());
+        assert_eq!(ban_of(&by_name["id"])["user"], name.as_str());
+        sqlx::query("DELETE FROM board_bans WHERE user_id = $1").bind(who).execute(&db).await.unwrap();
 
         sqlx::query("DELETE FROM board_post_images WHERE post_id = $1").bind(post).execute(&db).await.unwrap();
         sqlx::query("DELETE FROM board_posts WHERE id = $1").bind(post).execute(&db).await.unwrap();

@@ -26,7 +26,7 @@ const TEXTS = [
   { key: 'description', label: 'description' },
   { key: 'belong', label: 'what belongs' },
   { key: 'dont', label: "what doesn't" },
-  { key: 'note', label: 'note' }
+  { key: 'note', label: 'staff note, not shown on site' }
 ] as const;
 
 const NUMBERS = [

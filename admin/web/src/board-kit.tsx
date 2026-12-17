@@ -141,7 +141,7 @@ export function useAsk(onRefused: () => void, id: string, onDone: () => void) {
 
 export function Slot({ error }: { error: string | null }) {
   return (
-    <p aria-live="polite" className="h-5 truncate text-sm text-decrease">
+    <p aria-live="polite" className="h-10 overflow-y-auto whitespace-normal break-words text-sm text-decrease">
       {error}
     </p>
   );

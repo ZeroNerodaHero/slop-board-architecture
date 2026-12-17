@@ -69,7 +69,7 @@ export function NewsView({ tabs, onRefused }: { tabs: ReactNode; onRefused: () =
               <span className="truncate font-semibold">{n.title}</span>
               <code className="truncate font-code text-xs text-textTertiary">{n.slug}</code>
             </span>
-            {n.publishedAt === null && <Chip>draft</Chip>}
+            <span className="flex h-6 shrink-0 items-center whitespace-nowrap max-md:basis-full md:w-16">{n.publishedAt === null && <Chip>draft</Chip>}</span>
             <When at={n.publishedAt ?? n.createdAt} />
             <span className="text-textSecondary">{n.actor}</span>
             <span className="ml-auto flex gap-2">
@@ -107,27 +107,34 @@ export function UploadsView({ tabs, onRefused }: { tabs: ReactNode; onRefused: (
     <>
       <Bar tabs={tabs} />
       <List id="uploads" rows={uploads.rows} error={uploads.error} empty="no uploads">
-        {uploads.rows?.map((u) => (
-          <li key={u.id} className={ROW}>
-            {u.kind === 'image' ? (
-              <Thumb id={u.id} />
-            ) : (
-              <span className="inline-flex h-12 w-12 shrink-0 items-center justify-center">
-                <Chip>{u.kind}</Chip>
-              </span>
-            )}
-            <When at={u.createdAt} />
-            <span className="ml-auto">
-              {u.board && u.thread && u.post !== null ? (
-                <a href={boardPath(u.board, u.thread)} onClick={linkClick(boardPath(u.board, u.thread))} className={cn('font-code hover:text-primaryBlue', FOCUS)}>
-                  /{u.board}/ &gt;&gt;{u.post}
-                </a>
+        {uploads.rows?.map((u) => {
+          const posted = u.board !== null && u.thread !== null && u.post !== null;
+          return (
+            <li key={u.id} className={ROW}>
+              {u.kind === 'image' && posted ? (
+                <Thumb id={u.id} />
+              ) : u.kind === 'image' ? (
+                <span className="inline-flex h-12 w-12 shrink-0 items-center justify-center border border-primaryStroke bg-backgroundTertiary text-[10px] font-semibold text-textTertiary">
+                  unposted
+                </span>
               ) : (
-                <Chip>unposted</Chip>
+                <span className="inline-flex h-12 w-12 shrink-0 items-center justify-center">
+                  <Chip>{u.kind}</Chip>
+                </span>
               )}
-            </span>
-          </li>
-        ))}
+              <When at={u.createdAt} />
+              <span className="ml-auto">
+                {u.board && u.thread && u.post !== null ? (
+                  <a href={boardPath(u.board, u.thread)} onClick={linkClick(boardPath(u.board, u.thread))} className={cn('font-code hover:text-primaryBlue', FOCUS)}>
+                    /{u.board}/ &gt;&gt;{u.post}
+                  </a>
+                ) : (
+                  u.kind !== 'image' && <Chip>unposted</Chip>
+                )}
+              </span>
+            </li>
+          );
+        })}
       </List>
       <More id="uploads-more" more={uploads.more} busy={uploads.busy} onMore={uploads.next} />
       {uploads.notice}

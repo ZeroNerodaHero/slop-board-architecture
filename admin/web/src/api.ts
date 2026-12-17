@@ -443,4 +443,4 @@ export const addNews = (n: Omit<NewsFields, 'href'> & { slug: string; href: stri
 export const patchNews = (id: string, n: Partial<NewsFields>) => boardWrite('PATCH', `news/${encodeURIComponent(id)}`, n);
 export const deleteNews = (id: string) => boardWrite('DELETE', `news/${encodeURIComponent(id)}`);
 export const listUploads = (page: number) => boards<Page<BoardUpload>>(`board-uploads?page=${page}`);
-export const boardImageUrl = (id: string) => `${MAIN_SITE}/api/chat-images/${encodeURIComponent(id)}`;
+export const boardImageUrl = (id: string) => `${MAIN_SITE}/api/chat-images/${encodeURIComponent(id)}?show=1`;

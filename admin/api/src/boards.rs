@@ -37,6 +37,13 @@ fn query_ok(query: &str) -> bool {
     query.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'=' || b == b'&')
 }
 
+fn passed(status: StatusCode) -> Result<StatusCode, Refusal> {
+    if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
+        return Err(Refusal(StatusCode::BAD_GATEWAY, "api_refused", "retry"));
+    }
+    Ok(status)
+}
+
 pub(crate) async fn proxy(State(app): State<App>, headers: HeaderMap, Path(tail): Path<String>, req: Request) -> Result<Response, Refusal> {
     let editor = crate::github::editor(&app, &headers).await?;
     if app.boards.base.is_empty() || app.boards.token.len() < 16 {
@@ -66,7 +73,7 @@ pub(crate) async fn proxy(State(app): State<App>, headers: HeaderMap, Path(tail)
         log::warn!("boards proxy: {e}");
         Refusal(StatusCode::BAD_GATEWAY, "api did not answer", "retry")
     })?;
-    let status = res.status();
+    let status = passed(res.status())?;
     let content_type = res.headers().get(header::CONTENT_TYPE).cloned();
     let bytes = res.bytes().await.map_err(|e| {
         log::warn!("boards proxy: {e}");
@@ -123,5 +130,16 @@ mod tests {
         assert!(query_ok(""));
         assert!(!query_ok("page=2#x"));
         assert!(!query_ok("a=%2F"));
+    }
+
+    #[test]
+    fn an_api_refusal_is_not_a_lost_session() {
+        for refused in [StatusCode::UNAUTHORIZED, StatusCode::FORBIDDEN] {
+            let err = passed(refused).unwrap_err();
+            assert_eq!((err.0, err.1), (StatusCode::BAD_GATEWAY, "api_refused"));
+        }
+        for kept in [StatusCode::OK, StatusCode::NO_CONTENT, StatusCode::NOT_FOUND, StatusCode::CONFLICT] {
+            assert_eq!(passed(kept).unwrap(), kept);
+        }
     }
 }
