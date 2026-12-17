@@ -243,11 +243,11 @@ const body = async (res) => {
     await p.hover('#user-panel');
     await p.waitForSelector('#logout', { timeout: 10000 });
     await p.click('#logout');
-    await p.waitForSelector('#username', { timeout: 10000 });
+    await p.waitForSelector('#login-link', { timeout: 10000 });
     const me = await body(await anon.get('/api/me'));
     expect(me.name === null, 'anon context should still be nobody');
     await p.close();
-    return 'the panel shows the name box';
+    return 'the panel shows log in';
   });
 
   const PW2 = 'a brand new password 7!';

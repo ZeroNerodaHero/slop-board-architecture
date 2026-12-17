@@ -16,13 +16,12 @@ async function step(name, fn) {
 const expect = (cond, what) => {
   if (!cond) throw new Error(what);
 };
-const block = (id, kind, over) => ({ id, kind, span: 12, phone: 'full', fill: 'none', accent: '', paint: '', ink: '', edge: '', tint: '', from: '', to: '', font: 'geist', align: 'left', href: '', title: '', sub: '', md: '', file: 0, bg: 0, label: '', link: '', socials: false, items: [], ...over });
+const block = (id, kind, over) => ({ id, kind, col: 1, row: 1, w: 16, h: 2, phone: 'full', fill: 'none', accent: '', paint: '', ink: '', edge: '', tint: '', from: '', to: '', font: 'geist', align: 'left', href: '', title: '', sub: '', md: '', file: 0, bg: 0, ...over });
 const BLOCKS = [
   block('h1', 'heading', { title: 'billy', sub: 'what i do' }),
-  block('t1', 'text', { span: 8, md: 'about me' }),
-  block('b1', 'buttons', { span: 4, items: [{ file: 0, label: 'discord', href: 'https://discord.gg/x' }] })
+  block('t1', 'text', { row: 3, md: 'about me' })
 ];
-const pageOf = (blocks) => ({ blocks, followers: 0, streams: 0, joined: '2026-01-02T00:00:00Z', avatar: null, socials: { layout: 'row', size: 'medium', links: [] }, changed: false });
+const pageOf = (blocks) => ({ blocks, cols: 16, followers: 0, streams: 0, joined: '2026-01-02T00:00:00Z', avatar: null, socials: { layout: 'row', size: 'medium', links: [] }, changed: false });
 
 async function open(browser, viewport, mobile) {
   const host = new URL(BASE).host;
@@ -116,19 +115,6 @@ const caretEnd = (page, sel) =>
       await page.waitForTimeout(1400);
       const t = saved(saves, 't1');
       expect(t && t.md === '**about** me\n\n- one', `saved md ${JSON.stringify(t && t.md)}`);
-    });
-    await step('desktop: a selected links block edits its rows in place', async () => {
-      await page.keyboard.press('Escape');
-      await page.click('[data-block="b1"] > [role=button]', { position: { x: 4, y: 4 } });
-      await page.click('#about-ink-b1-links-add');
-      expect((await focusedId(page)) === 'about-ink-b1-links-1-label', 'the new label is not focused');
-      await page.keyboard.type('twitch');
-      await page.keyboard.press('Tab');
-      await page.keyboard.type('https://twitch.tv/billy');
-      await page.waitForTimeout(1400);
-      const b = saved(saves, 'b1');
-      expect(b && b.items.length === 2 && b.items[1].label === 'twitch', `saved items ${JSON.stringify(b && b.items)}`);
-      expect(!(await page.$('#about-tool-more')), 'the toolbar still offers the items');
     });
     await context.close();
   }

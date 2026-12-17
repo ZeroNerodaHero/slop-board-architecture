@@ -17,7 +17,6 @@ const BG2: &str = "#181b22";
 const BG3: &str = "#20242e";
 const TEXT1: &str = "#f2f3f5";
 const TEXT2: &str = "#9aa3b2";
-const TEXT3: &str = "#6e7684";
 const PRIMARY: &str = "#4f8bff";
 const STROKE: &str = "#2a2f3a";
 const STROKE2: &str = "#3a404e";
@@ -74,20 +73,17 @@ pub(crate) fn seen(b: &Block, cols: i64) -> bool {
 }
 
 fn video(b: &Block) -> bool {
-    b.file > 0 && (b.kind == "clip" || (b.kind == "image" && b.video))
+    b.file > 0 && b.kind == "image" && b.video
 }
 
 pub(crate) fn wanted(cols: i64, blocks: &[Block]) -> Vec<i64> {
     let mut out = Vec::new();
     for b in blocks.iter().filter(|b| seen(b, cols)) {
-        if matches!(b.kind.as_str(), "image" | "panel") && b.file > 0 && !video(b) {
+        if b.kind == "image" && b.file > 0 && !video(b) {
             out.push(b.file);
         }
         if b.fill == "image" && b.bg > 0 {
             out.push(b.bg);
-        }
-        if b.kind == "gallery" {
-            out.extend(b.items.iter().map(|i| i.file).filter(|f| *f > 0));
         }
     }
     out.sort_unstable();
@@ -408,21 +404,7 @@ fn draw(b: &Block, r: Rect, id: &str, art: &PageArt) -> String {
                 svg.push_str(&format!("<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"none\" stroke=\"{STROKE}\" stroke-width=\"1\"/>", a.x + 0.5, a.y + 0.5, a.w - 1.0, a.h - 1.0));
             }
         }
-        "clip" => {
-            svg.push_str(&format!("<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"#000000\"/>", a.x, a.y, a.w, a.h));
-            svg.push_str(&play(a.x + a.w / 2.0, a.y + a.h / 2.0, 40.0, "#ffffff"));
-        }
         "text" => svg.push_str(&text_block(b, a, &body_runs(b, &b.md, lit, TEXT1))),
-        "quote" => {
-            let bar = Rect { x: a.x + 14.0, w: (a.w - 14.0).max(0.0), ..a };
-            let mut rs: Vec<_> = runs(&b.md).into_iter().map(|r| (r.text, 16.0, r.weight, ink(b, lit, TEXT1))).collect();
-            if !b.sub.trim().is_empty() {
-                rs.push((format!("— {}", b.sub.trim()), 12.0, Weight::Body, ink(b, lit, TEXT3)));
-            }
-            let (text, used) = laid(bar, &b.align, &rs);
-            svg.push_str(&format!("<rect x=\"{}\" y=\"{}\" width=\"2\" height=\"{}\" fill=\"{PRIMARY}\"/>", a.x, a.y, used.min(a.h)));
-            svg.push_str(&text);
-        }
         "heading" => {
             let side: f32 = 56.0;
             let banner = lit;
@@ -446,63 +428,6 @@ fn draw(b: &Block, r: Rect, id: &str, art: &PageArt) -> String {
                 svg.push_str(&format!("<text x=\"{tx}\" y=\"{}\" font-family=\"Geist\" font-weight=\"500\" font-size=\"{BODY}\" {}>{}</text>", cy + 18.0, ink(b, lit, TEXT2), attr(&sub)));
             }
         }
-        "panel" => {
-            let mut top = a.y;
-            if b.file > 0 {
-                let head = Rect { x: r.x, y: r.y, w: r.w, h: 112.0_f32.min(r.h) };
-                if let Some(uri) = picture(art.files.get(&b.file), head.w, head.h) {
-                    svg.push_str(&image_at(&uri, head));
-                }
-                if !b.title.trim().is_empty() {
-                    let p = pen(Rect { x: r.x + 12.0, w: (r.w - 24.0).max(0.0), ..head }, &b.align);
-                    let t = ellipsize(font(), &b.title.trim().to_uppercase(), 18.0, p.w);
-                    svg.push_str(&text_line(&p, head.y + head.h - 12.0, &t, 18.0, Weight::Bold, "fill=\"#ffffff\""));
-                }
-                top = head.y + head.h + 12.0;
-            }
-            let mut rs = if b.file > 0 { Vec::new() } else { title_runs(b, false) };
-            rs.extend(body_runs(b, &b.md, false, TEXT2));
-            let body = Rect { y: top, h: (a.y + a.h - top).max(0.0), ..a };
-            let (text, used) = laid(body, &b.align, &rs);
-            svg.push_str(&text);
-            if !b.label.trim().is_empty() {
-                let w = (width_in(semibold(), b.label.trim(), 12.0) + 24.0).min(body.w);
-                let by = body.y + used + 8.0;
-                if by + 28.0 <= r.y + r.h {
-                    let bx = match b.align.as_str() {
-                        "center" => body.x + (body.w - w) / 2.0,
-                        "right" => body.x + body.w - w,
-                        _ => body.x,
-                    };
-                    svg.push_str(&button(Rect { x: bx, y: by, w, h: 28.0 }, b.label.trim(), false, &b.tint));
-                }
-            }
-        }
-        "gallery" => {
-            let min = 136.0;
-            let per = ((a.w + 8.0) / (min + 8.0)).floor().max(1.0);
-            let n = (b.items.len() as f32).min(per).max(1.0);
-            let tile = (a.w - (n - 1.0) * 8.0) / n;
-            for (i, item) in b.items.iter().enumerate() {
-                let (col, row) = ((i as f32) % per, ((i as f32) / per).floor());
-                let t = Rect { x: a.x + col * (tile + 8.0), y: a.y + row * 92.0, w: tile, h: 84.0 };
-                match picture(art.files.get(&item.file), t.w, t.h) {
-                    Some(uri) => svg.push_str(&image_at(&uri, t)),
-                    None => svg.push_str(&format!("<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"{}\"/>", t.x, t.y, t.w, t.h, NEUTRAL[1])),
-                }
-                if !item.label.is_empty() {
-                    let l = ellipsize(semibold(), &item.label, 12.0, (t.w - 16.0).max(0.0));
-                    svg.push_str(&format!("<text x=\"{}\" y=\"{}\" font-family=\"Geist\" font-weight=\"600\" font-size=\"12\" fill=\"#ffffff\">{}</text>", t.x + 8.0, t.y + t.h - 8.0, attr(&l)));
-                }
-            }
-        }
-        "buttons" => {
-            let items: Vec<_> = b.items.iter().filter(|i| !i.label.trim().is_empty() || !i.href.is_empty()).collect();
-            for (i, item) in items.iter().enumerate() {
-                let label = if item.label.trim().is_empty() { item.href.as_str() } else { item.label.trim() };
-                svg.push_str(&button(Rect { x: a.x, y: a.y + i as f32 * 40.0, w: a.w, h: 32.0 }, label, i == 0, &b.tint));
-            }
-        }
         "socials" => {
             let (text, used) = laid(a, &b.align, &title_runs(b, lit));
             svg.push_str(&text);
@@ -515,27 +440,6 @@ fn draw(b: &Block, r: Rect, id: &str, art: &PageArt) -> String {
                 }
                 svg.push_str(&button(Rect { x, y, w, h: 28.0 }, kind, false, &b.tint));
                 x += w + 8.0;
-            }
-        }
-        "sound" => {
-            let cy = a.y + 20.0_f32.min(a.h / 2.0).max(0.0);
-            svg.push_str(&format!("<rect x=\"{}\" y=\"{}\" width=\"40\" height=\"40\" fill=\"{PRIMARY}\"/>", a.x, cy - 20.0));
-            svg.push_str(&play(a.x + 20.0, cy, 20.0, "#ffffff"));
-            let t = ellipsize(font(), b.title.trim(), BODY, (a.w - 52.0).max(0.0));
-            svg.push_str(&format!("<text x=\"{}\" y=\"{}\" font-family=\"Geist\" font-weight=\"700\" font-size=\"{BODY}\" {}>{}</text>", a.x + 52.0, baseline(font(), cy, BODY), ink(b, lit, TEXT1), attr(&t)));
-        }
-        "divider" => {
-            let y = r.y + 12.0;
-            let line = hex(&b.edge).map_or_else(|| STROKE.to_owned(), |(c, _)| css(c));
-            let word = b.title.trim().to_uppercase();
-            if word.is_empty() {
-                svg.push_str(&format!("<rect x=\"{}\" y=\"{y}\" width=\"{}\" height=\"1\" fill=\"{line}\"/>", r.x, r.w));
-            } else {
-                let ww = width_in(semibold(), &word, 11.0);
-                let mid = r.x + r.w / 2.0;
-                svg.push_str(&format!("<rect x=\"{}\" y=\"{y}\" width=\"{}\" height=\"1\" fill=\"{line}\"/>", r.x, (r.w - ww) / 2.0 - 12.0));
-                svg.push_str(&format!("<rect x=\"{}\" y=\"{y}\" width=\"{}\" height=\"1\" fill=\"{line}\"/>", mid + ww / 2.0 + 12.0, (r.w - ww) / 2.0 - 12.0));
-                svg.push_str(&format!("<text x=\"{mid}\" y=\"{}\" text-anchor=\"middle\" font-family=\"Geist\" font-weight=\"600\" font-size=\"11\" {}>{}</text>", baseline(semibold(), y, 11.0), ink(b, false, TEXT3), attr(&word)));
             }
         }
         _ => {}

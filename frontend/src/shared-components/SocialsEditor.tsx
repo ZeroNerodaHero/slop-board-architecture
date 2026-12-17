@@ -178,7 +178,7 @@ export function SocialsEditor({ name, doc, styled, onDraft, onSaved, onDone }: S
     for (const [i, link] of sent.links.entries()) {
       const url = socialHref(link.url);
       if (!url) {
-        setNotice(`not saved: link ${i + 1} is not a url`);
+        setNotice(`link ${i + 1} is not a url`);
         return;
       }
       links.push({ kind: link.kind, url, label: link.label.trim() });

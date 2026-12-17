@@ -60,8 +60,6 @@ export interface SubOut {
 export interface HelloOut {
   type: 'hello';
   v: number;
-  nick?: string;
-  guest?: string;
 }
 
 export type Ask = { type: 'say'; topic: string; [key: string]: unknown } | { type: 'react'; topic: string; [key: string]: unknown };

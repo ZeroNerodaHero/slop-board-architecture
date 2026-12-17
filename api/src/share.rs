@@ -1202,9 +1202,11 @@ mod tests {
         let mut bg = block("text", 9, 1, 4, 2);
         bg.fill = "image".into();
         bg.bg = 8;
-        let mut gallery = block("gallery", 1, 5, 16, 3);
-        gallery.items = vec![crate::about_blocks::Item { file: 9, ..Default::default() }, crate::about_blocks::Item { file: 5, ..Default::default() }];
-        assert_eq!(about::wanted(16, &[pic, far, clip, bg, gallery]), vec![5, 8, 9]);
+        let mut twin = block("image", 1, 5, 16, 3);
+        twin.file = 5;
+        let mut more = block("image", 1, 8, 4, 3);
+        more.file = 9;
+        assert_eq!(about::wanted(16, &[pic, far, clip, bg, twin, more]), vec![5, 8, 9]);
     }
 
     #[test]
@@ -1224,8 +1226,7 @@ mod tests {
         let mut card = block("text", 9, 1, 8, 4);
         card.fill = "card".into();
         card.md = "### hi\na few words about you.".into();
-        let mut links = block("buttons", 9, 5, 4, 2);
-        links.items = vec![crate::about_blocks::Item { label: "twitch".into(), ..Default::default() }];
+        let links = block("socials", 9, 5, 4, 2);
         let files = HashMap::from([(1, solid_png([200, 40, 40], 64))]);
         let art = page_art(vec![pic, card, links], files, Some(solid_png([40, 200, 40], 64)));
         let svg = about::page_svg(&art);
@@ -1254,14 +1255,13 @@ mod tests {
         accent.fill = "accent".into();
         accent.accent = "#c43b5c".into();
         accent.title = "<b>hey</b>".into();
-        let mut odd = block("panel", 9, 3, 8, 4);
+        let mut odd = block("text", 9, 3, 8, 4);
         odd.fill = "card".into();
         odd.paint = "red; background:url(x)".into();
         odd.ink = "#ffffff80".into();
-        odd.title = "panel".into();
-        odd.label = "go".into();
+        odd.md = "odd".into();
         let files = HashMap::from([(1, b"not a picture".to_vec())]);
-        let svg = about::page_svg(&page_art(vec![pic, accent, odd, block("divider", 1, 8, 16, 1), block("sound", 9, 9, 8, 1), block("socials", 9, 10, 8, 1)], files, Some(vec![0xff, 0xd8])));
+        let svg = about::page_svg(&page_art(vec![pic, accent, odd, block("socials", 9, 10, 8, 1)], files, Some(vec![0xff, 0xd8])));
         assert!(svg.contains("&lt;b&gt;hey&lt;/b&gt;") && !svg.contains("<b>hey"));
         assert!(!svg.contains("url(x)"));
         assert!(svg.contains("fill-opacity=\"0.5019608\"") || svg.contains("fill-opacity=\"0.50"));

@@ -48,7 +48,7 @@ export function asksToReplace(slots: PresetSlots, i: number): boolean {
 
 export function presetSnap(doc: PresetDoc): Snap {
   const cols = colsOf(doc.cols);
-  return { cols, blocks: gridded(doc.blocks, cols).map((b) => ({ ...b, items: b.items.map((it) => ({ ...it })) })) };
+  return { cols, blocks: gridded(doc.blocks, cols).map((b) => ({ ...b })) };
 }
 
 export function thumbOf(doc: PresetDoc): Thumb {
@@ -61,7 +61,7 @@ export function thumbOf(doc: PresetDoc): Thumb {
   };
 }
 
-const TEXTS = ['id', 'fill', 'font', 'align', 'title', 'sub', 'md', 'href', 'label', 'link'] as const;
+const TEXTS = ['id', 'fill', 'font', 'align', 'title', 'sub', 'md', 'href'] as const;
 const KINDS: ReadonlySet<string> = new Set(BLOCK_KINDS);
 
 function whole(b: unknown): b is AboutBlock {
@@ -72,8 +72,7 @@ function whole(b: unknown): b is AboutBlock {
     KINDS.has(o.kind) &&
     TEXTS.every((k) => typeof o[k] === 'string') &&
     typeof o.file === 'number' &&
-    typeof o.bg === 'number' &&
-    Array.isArray(o.items)
+    typeof o.bg === 'number'
   );
 }
 

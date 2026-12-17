@@ -32,9 +32,9 @@ test('the chat draws its notice inside the composer, never as a toast', () => {
   const panel = src('shared-components/ChatPanel.tsx');
   const shared = src('shared-components/ChatNotice.tsx');
   assert.doesNotMatch(panel, /ChatNotice|chat-notice|chat-seal-hold|chat-blocked|StandingBar/);
-  assert.equal(count(panel, '<ComposerSlot'), 2);
-  assert.equal(count(panel, 'flash={notice}'), 2);
-  assert.equal(count(panel, 'onFlashClear={() => room.clearNotice()}'), 2);
+  assert.equal(count(panel, '<ComposerSlot'), 1);
+  assert.equal(count(panel, 'flash={notice}'), 1);
+  assert.equal(count(panel, 'onFlashClear={() => room.clearNotice()}'), 1);
   assert.match(shared, /export function ChatNotice\(\{ id, notice, onDismiss \}/);
   assert.doesNotMatch(shared, /chat-notice|shadow|ring-|title=/);
   assert.equal(count(shared, ' z-'), 1);

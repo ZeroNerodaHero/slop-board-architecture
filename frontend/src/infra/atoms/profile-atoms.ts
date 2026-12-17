@@ -2,15 +2,15 @@ import { atom } from 'jotai';
 
 import { api, messageOf } from '@/infra/api';
 import { meAtom, reloadMe } from '@/infra/atoms/auth-atoms';
-import { nickAtom, reconnectChat, refaceLines } from '@/infra/atoms/chat-atoms';
+import { refaceLines } from '@/infra/atoms/chat-atoms';
 import { cropPicture } from '@/infra/atoms/crop-atoms';
 import type { AvatarPick } from '@/infra/avatar-pick';
 import { onEvents, reconnectEvents } from '@/infra/events';
-import { cleanName, isValidName } from '@/infra/names';
+import { isValidName } from '@/infra/names';
 import { AVATAR_PICTURE } from '@/infra/picture';
 import { store } from '@/infra/store';
 
-export const myNameAtom = atom((get) => get(meAtom) ?? cleanName(get(nickAtom)));
+export const myNameAtom = atom((get) => get(meAtom) ?? '');
 
 export const profileForAtom = atom('');
 export const profileBioAtom = atom('');
@@ -44,7 +44,7 @@ export async function loadMyProfile(): Promise<void> {
   }
   if (!isValidName(name)) return;
   try {
-    const p = await api.streamer(name);
+    const p = await api.user(name);
     if (mine !== generation) return;
     store.set(loadedBioAtom, p.bio ?? '');
     if (!store.get(profileBioAtom)) store.set(profileBioAtom, store.get(loadedBioAtom));
@@ -107,13 +107,12 @@ export async function pickMyAvatar(pick: AvatarPick): Promise<boolean> {
   }
 }
 
-export function identityChanged(change: 'login' | 'nick') {
+export function identityChanged() {
   void loadMyProfile();
-  if (change === 'nick') reconnectChat();
   reconnectEvents();
 }
 
 onEvents((event) => {
   if (event.type !== 'renamed' || event.name !== store.get(meAtom)) return;
-  void reloadMe().then(() => identityChanged('login'));
+  void reloadMe().then(identityChanged);
 });

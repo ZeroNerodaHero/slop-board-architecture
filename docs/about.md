@@ -35,6 +35,6 @@ the tab is a grid of blocks, kept in two jsonb columns on `users`: `about_draft`
 ## not this
 
 - **html as a document.** a text block is a fragment: the tags in markdown above, nothing that loads or runs.
-- **iframes, embeds, oembed.** a youtube or spotify embed is somebody else's page inside ours, with its own scripts and cookies. a clip block takes a file of their own instead.
+- **iframes, embeds, oembed.** a youtube or spotify embed is somebody else's page inside ours, with its own scripts and cookies. an image block takes a video of their own instead.
 - **pictures from anywhere.** a hotlinked picture is a request from every visitor to a host the author chose: an address log. a page's media is its own uploads.
 - **css of their own.** an earlier version of this tab took a stylesheet per page and scoped it; the canvas with checked look fields replaced it, and there is no css field in the document now.

@@ -10,7 +10,7 @@ import {
   RiFileCopyLine,
   RiImageEditLine
 } from '@remixicon/react';
-import { type ChangeEvent, type KeyboardEvent, type ReactNode, useRef, useState } from 'react';
+import { type KeyboardEvent, type ReactNode, useRef, useState } from 'react';
 
 import {
   type AboutBlock,
@@ -21,23 +21,17 @@ import {
   PAD_MAX,
   PAD_MIN,
   PAD_STEP,
-  RETIRED_KINDS,
-  type FileKind,
   VALIGNS,
   WANTS,
   cleanLink,
-  fileSrc,
   isVideo
 } from '@/infra/about-blocks';
 import { Button } from '@/shared-components/Button';
 import { INPUT } from '@/shared-components/input';
-import { TextNotice } from '@/shared-components/NoticeDialog';
 import { Segmented } from '@/shared-components/Segmented';
 import { Select } from '@/shared-components/Select';
 import { Stepper } from '@/shared-components/Stepper';
-import { uploadBusy, type UploadState } from '@/infra/upload';
 import { Tooltip } from '@/shared-components/Tooltip';
-import { UploadProgress } from '@/shared-components/UploadProgress';
 import { cn } from '@/utils/cn';
 
 import { ColorPick } from './ColorPick';
@@ -46,26 +40,20 @@ import { ColorPop, popFocusables } from './ColorPop';
 export const TOOL =
   'flex size-7 max-md:size-11 items-center justify-center rounded-control border border-primaryStroke bg-backgroundSecondary text-textSecondary transition-colors hover:border-primaryBlue hover:text-textPrimary disabled:opacity-40 disabled:hover:border-primaryStroke';
 
-const ACCEPT: Record<FileKind, string> = { image: 'image/*', video: 'video/mp4,video/webm', sound: 'audio/*' };
-const FILE_WORD: Record<FileKind, string> = { image: 'picture', video: 'clip', sound: 'sound' };
 const ROW = 'grid grid-cols-[3rem_minmax(0,1fr)] items-center gap-2';
 const KEY = 'text-xs text-textTertiary';
 const SECTION = 'flex flex-col gap-2.5 border-t border-primaryStroke pt-2.5 first:border-t-0 first:pt-0';
-const HEAD = 'text-xs font-semibold text-textSecondary';
-const ICON_BUTTON =
-  'flex size-7 shrink-0 items-center justify-center rounded-control border border-primaryStroke bg-backgroundSecondary text-textSecondary transition-colors hover:border-primaryBlue hover:text-textPrimary disabled:opacity-40 disabled:hover:border-primaryStroke';
 
 type Chip = 'paint' | 'ink' | 'edge';
 const FALLBACK: Record<Chip, string> = { paint: '#1b1b24', ink: '#ffffff', edge: '#3a3a4a' };
 const COLOR_WORD: Record<Chip, string> = { paint: 'fill', ink: 'text', edge: 'border' };
-const BARE: ReadonlySet<BlockKind> = new Set(['image', 'clip', 'divider']);
+const BARE: ReadonlySet<BlockKind> = new Set(['image']);
 const FONT_LOOK: Record<AboutBlock['font'], string> = {
   geist: 'font-sans',
   mono: 'font-mono',
   serif: 'font-serif',
   display: 'font-sans font-extrabold tracking-wide'
 };
-const MORE: ReadonlySet<BlockKind> = new Set(['sound']);
 const UNSTYLED: ReadonlySet<BlockKind> = new Set(['image']);
 const ALIGN_ICON: Record<AboutBlock['align'], ReactNode> = {
   left: <RiAlignLeft size={15} aria-hidden />,
@@ -78,7 +66,6 @@ const VALIGN_ICON: Record<AboutBlock['valign'], ReactNode> = {
   bottom: <RiAlignBottom size={15} aria-hidden />
 };
 const TILE = 'relative size-3.5 shrink-0 overflow-hidden rounded-[min(var(--r-control),3px)] max-md:size-4';
-export type Upload = (kind: FileKind, file: File, key?: string) => Promise<number | null>;
 export type Size = { w: number; h: number; maxW: number; maxH: number };
 
 function PadBox({ id, b, disabled, onPatch }: { id: (part: string) => string; b: AboutBlock; disabled: boolean; onPatch: (part: Partial<AboutBlock>) => void }) {
@@ -180,62 +167,9 @@ function LinkInput({ id, value, onChange, label = 'link' }: { id: string; value:
   );
 }
 
-function FilePick({
-  id,
-  name,
-  kind,
-  value,
-  upload = null,
-  onPick,
-  onClear
-}: {
-  id: string;
-  name: string;
-  kind: FileKind;
-  value: number;
-  upload?: UploadState | null;
-  onPick: (file: File) => void;
-  onClear: () => void;
-}) {
-  const ref = useRef<HTMLInputElement>(null);
-  const onFile = (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (file) onPick(file);
-  };
-  const thumb = kind === 'image' && (value > 0 || uploadBusy(upload));
-  return (
-    <div className="flex items-center gap-2">
-      {thumb && (
-        <UploadProgress kind="bucket" round="control" state={upload} onRetry={() => ref.current?.click()} className="size-7 shrink-0">
-          {value > 0 ? (
-            <img src={fileSrc(name, value)} alt="" className="size-7 shrink-0 rounded-control border border-primaryStroke object-cover" />
-          ) : (
-            <span className="block size-7 rounded-control border border-primaryStroke" />
-          )}
-        </UploadProgress>
-      )}
-      <Button id={id} size="sm" className="px-2 py-1 text-xs max-md:min-h-0" onClick={() => ref.current?.click()}>
-        {value > 0 ? `replace ${FILE_WORD[kind]}` : `add ${FILE_WORD[kind]}`}
-      </Button>
-      {value > 0 && (
-        <Tooltip content={`remove the ${FILE_WORD[kind]}`}>
-          <button id={`${id}-clear`} type="button" aria-label={`remove the ${FILE_WORD[kind]}`} onClick={onClear} className={ICON_BUTTON}>
-            <RiDeleteBinLine size={14} aria-hidden />
-          </button>
-        </Tooltip>
-      )}
-      <input ref={ref} type="file" accept={ACCEPT[kind]} className="hidden" onChange={onFile} />
-    </div>
-  );
-}
-
 export function BlockSettings({
   block: b,
-  name,
   onPatch,
-  upload,
-  uploads,
   size,
   onDuplicate,
   onPicture,
@@ -243,18 +177,13 @@ export function BlockSettings({
   format
 }: {
   block: AboutBlock;
-  name: string;
   onPatch: (part: Partial<AboutBlock>) => void;
-  upload: Upload;
-  uploads: Readonly<Record<string, UploadState>>;
   size?: Size;
   onDuplicate: () => void;
   onPicture: () => void;
   onRemove: () => void;
   format?: ReactNode;
 }) {
-  const [busy, setBusy] = useState('');
-  const [failed, setFailed] = useState('');
   const [color, setColor] = useState<Chip | null>(null);
   const [open, setOpen] = useState(false);
   const targets = useRef<HTMLDivElement>(null);
@@ -263,9 +192,9 @@ export function BlockSettings({
   const id = (part: string) => `about-set-${part}`;
   const paintTo = (hex: string) => onPatch(hex && b.fill !== 'card' ? { paint: hex, fill: 'card' } : { paint: hex });
   const shown: Chip[] = [];
-  if (b.fill === 'card' || !(BARE.has(b.kind) || RETIRED_KINDS.has(b.kind))) shown.push('paint');
+  if (b.fill === 'card' || !BARE.has(b.kind)) shown.push('paint');
   shown.push('ink');
-  if (b.fill !== 'none' || b.kind === 'divider') shown.push('edge');
+  if (b.fill !== 'none') shown.push('edge');
   const target = color && shown.includes(color) ? color : null;
   const picking = open && target !== null ? target : null;
   if (open && target === null) setOpen(false);
@@ -297,29 +226,6 @@ export function BlockSettings({
     e.stopPropagation();
     first.focus();
   };
-  const key = (slot: string) => `${b.id}:${slot}`;
-  const send = async (kind: FileKind, file: File, slot: string, done: (fileId: number) => void) => {
-    if (kind === 'image') {
-      const saved = await upload(kind, file, key(slot));
-      if (saved !== null) done(saved);
-      return;
-    }
-    setBusy(`uploading ${FILE_WORD[kind]}…`);
-    try {
-      const saved = await upload(kind, file);
-      if (saved !== null) done(saved);
-      setBusy('');
-    } catch (err: unknown) {
-      setBusy('');
-      setFailed(err instanceof Error ? err.message : 'could not upload');
-    }
-  };
-  const status = busy && (
-    <p role="status" className="text-xs text-textTertiary">
-      {busy}
-    </p>
-  );
-
   const style = (
     <>
       <div ref={targets} id={id('colors')} onKeyDown={onTargetKey}>
@@ -393,42 +299,16 @@ export function BlockSettings({
     </>
   );
 
-  const link = wants.href && !RETIRED_KINDS.has(b.kind) && !isVideo(b);
+  const link = wants.href && !isVideo(b);
   const settings = !UNSTYLED.has(b.kind) && (
     <section aria-label="style" className={SECTION}>
       {style}
     </section>
   );
 
-  const more = (
-    <>
-      {wants.file && (
-        <Row label={FILE_WORD[wants.file]}>
-          <FilePick
-            id={id('file')}
-            name={name}
-            kind={wants.file}
-            value={b.file}
-            upload={uploads[key('file')]}
-            onPick={(f) => void send(wants.file ?? 'image', f, 'file', (file) => onPatch({ file }))}
-            onClear={() => onPatch({ file: 0 })}
-          />
-        </Row>
-      )}
-    </>
-  );
-
   return (
     <div id="about-block-settings" className="flex min-h-full flex-col gap-2.5">
       {settings}
-      {MORE.has(b.kind) && (
-        <section aria-label="content" className={SECTION}>
-          <h3 className={HEAD}>content</h3>
-          {more}
-        </section>
-      )}
-      {status}
-      <TextNotice id={id('upload-failed')} text={failed} onClose={() => setFailed('')} />
       {b.kind === 'image' && (
         <div className={SECTION}>
           <Button id="about-change-image" size="sm" className="w-full gap-1.5" onClick={onPicture}>
@@ -449,12 +329,10 @@ export function BlockSettings({
           </Row>
         )}
         <div id="about-block-actions" className="flex flex-wrap gap-2.5">
-          {!RETIRED_KINDS.has(b.kind) && (
-            <Button id="about-duplicate" size="sm" className="flex-1 gap-1.5" onClick={onDuplicate}>
-              <RiFileCopyLine size={14} aria-hidden />
-              duplicate
-            </Button>
-          )}
+          <Button id="about-duplicate" size="sm" className="flex-1 gap-1.5" onClick={onDuplicate}>
+            <RiFileCopyLine size={14} aria-hidden />
+            duplicate
+          </Button>
           <Button id="about-modal-delete" size="sm" variant="outline-danger" className="flex-1 gap-1.5" onClick={onRemove}>
             <RiDeleteBinLine size={14} aria-hidden />
             delete

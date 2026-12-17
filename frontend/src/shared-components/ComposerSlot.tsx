@@ -1,18 +1,14 @@
 import {
   type RemixiconComponentType,
   RiErrorWarningFill,
-  RiForbidLine,
   RiImageLine,
   RiKey2Line,
   RiLoader4Line,
   RiLoginBoxLine,
-  RiShieldLine,
-  RiTimeLine,
-  RiUserAddLine
+  RiShieldLine
 } from '@remixicon/react';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useRef } from 'react';
 
-import { standingClock } from '@/infra/chat-standing';
 import {
   type ComposerFlash,
   type ComposerIcon,
@@ -21,8 +17,7 @@ import {
   fieldDisabled,
   liveWordsOf,
   placeholderOf,
-  rightSlotOf,
-  secondsLeft
+  rightSlotOf
 } from '@/infra/composer-state';
 import { keepFocus } from '@/infra/keyboard';
 import { Button } from '@/shared-components/Button';
@@ -34,11 +29,8 @@ const ICONS: Record<ComposerIcon, RemixiconComponentType> = {
   key: RiKey2Line,
   unlock: RiShieldLine,
   spinner: RiLoader4Line,
-  clock: RiTimeLine,
   login: RiLoginBoxLine,
-  ban: RiForbidLine,
-  picture: RiImageLine,
-  follow: RiUserAddLine
+  picture: RiImageLine
 };
 
 export interface ComposerFieldProps {
@@ -72,22 +64,13 @@ interface ComposerSlotProps {
   attrs?: Record<string, string | number | undefined>;
 }
 
-export function Countdown({ until, className }: { until: number; className?: string }) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const tick = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(tick);
-  }, [until]);
-  return <span className={cn('tabular-nums', className)}>{standingClock(secondsLeft(until, now))}</span>;
-}
-
 function StateIcon({ id, state, className }: { id: string; state: Exclude<ComposerState, { kind: 'ready' }>; className: string }) {
   const Icon = state.kind === 'busy' ? RiLoader4Line : ICONS[state.icon];
   const spin = state.kind === 'busy' || state.icon === 'spinner';
   const glyph = <Icon aria-hidden size={18} className={cn(spin && 'motion-safe:animate-spin')} />;
   const action = state.kind === 'busy' ? undefined : state.action;
   const danger = state.kind === 'blocked' && state.tone === 'danger';
-  const tip = (state.kind === 'blocked' && state.tip) || action?.label || state.words;
+  const tip = action?.label || state.words;
   if (action) {
     return (
       <Tooltip content={tip}>
@@ -105,10 +88,9 @@ function StateIcon({ id, state, className }: { id: string; state: Exclude<Compos
       </Tooltip>
     );
   }
-  const focusable = state.kind === 'blocked' && !!state.tip;
   return (
     <Tooltip content={tip}>
-      <span id={`${id}-state-icon`} role="img" aria-label={tip} tabIndex={focusable ? 0 : undefined} className={cn(className, danger && 'text-decrease')}>
+      <span id={`${id}-state-icon`} role="img" aria-label={tip} className={cn(className, danger && 'text-decrease')}>
         {glyph}
       </span>
     </Tooltip>
@@ -145,7 +127,6 @@ export function ComposerSlot({
   const statusId = `${id}-status`;
   const errorAt = error?.at;
   const over = countShown(count);
-  const until = state.kind === 'blocked' ? state.until : undefined;
 
   useEffect(() => {
     if (errorAt === undefined) return;
@@ -165,7 +146,7 @@ export function ComposerSlot({
       disabled && 'bg-backgroundSecondary aria-disabled:cursor-default aria-disabled:opacity-100 bubble:bg-transparent',
       error && 'border-decrease focus:border-decrease bubble:border-transparent motion-safe:animate-shake bubble:motion-safe:animate-none',
       confirm && 'border-increase focus:border-increase bubble:border-transparent',
-      (over || until !== undefined) && 'pr-12'
+      over && 'pr-12'
     )
   };
 
@@ -229,12 +210,6 @@ export function ComposerSlot({
               >
                 {count}
               </span>
-            )}
-            {until !== undefined && !over && (
-              <Countdown
-                until={until}
-                className="pointer-events-none absolute bottom-0 right-2 flex h-8 items-center text-sm font-semibold text-textPrimary max-md:h-10"
-              />
             )}
           </label>
           {right === 'send' && send}

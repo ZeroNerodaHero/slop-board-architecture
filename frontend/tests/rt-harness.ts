@@ -137,10 +137,10 @@ export function rig(ticket: () => Promise<string> = () => Promise.resolve('t'.re
       return s;
     }
   });
-  const tab = (nick: string | null = null, build = 'b1') => {
+  const tab = (build = 'b1') => {
     const port = new FakePort();
     port.send = core.connect(port);
-    port.send({ kind: 'attach', build, nick });
+    port.send({ kind: 'attach', build });
     return port;
   };
   const socket = () => sockets[sockets.length - 1]!;

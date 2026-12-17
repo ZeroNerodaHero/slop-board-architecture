@@ -26,7 +26,7 @@ import {
   renameMe,
   renameStatusAtom
 } from '@/infra/atoms/auth-atoms';
-import { chars, nickAtom, setNick } from '@/infra/atoms/chat-atoms';
+import { chars } from '@/infra/atoms/chat-atoms';
 import { type PresenceChoice, presenceChoiceAtom, presenceChoiceNoteAtom, setPresenceChoice } from '@/infra/atoms/presence-atoms';
 import { loadGroups, myBadgesAtom } from '@/infra/atoms/groups-atoms';
 import {
@@ -91,7 +91,7 @@ function Rename({ me }: { me: string }) {
 
   async function rename() {
     if (!ready) return;
-    if (await renameMe(wanted, password)) identityChanged('login');
+    if (await renameMe(wanted, password)) identityChanged();
   }
 
   async function submit(e: FormEvent) {
@@ -320,7 +320,6 @@ export function ProfileTab() {
   useEffect(() => {
     if (me) void loadOAuthProviders();
   }, [me]);
-  const nick = useAtomValue(nickAtom);
   const name = useAtomValue(myNameAtom);
   const avatar = useAtomValue(myAvatarVersionAtom);
   const customAvatar = useAtomValue(myCustomAvatarAtom);
@@ -332,7 +331,6 @@ export function ProfileTab() {
   const badges = useAtomValue(myBadgesAtom);
   const choice = useAtomValue(presenceChoiceAtom);
   const presenceNote = useAtomValue(presenceChoiceNoteAtom);
-  const nickAtFocus = useRef('');
   const [picking, setPicking] = useState(false);
 
   useEffect(() => {
@@ -341,10 +339,6 @@ export function ProfileTab() {
   }, []);
 
   const named = isValidName(name);
-
-  function commitNick() {
-    if (store.get(nickAtom) !== nickAtFocus.current) identityChanged('nick');
-  }
 
   return (
     <div className="divide-y divide-primaryStroke">
@@ -374,7 +368,7 @@ export function ProfileTab() {
           {picking && <AvatarDialog name={name} version={avatar} custom={customAvatar} onClose={() => setPicking(false)} />}
           <div className="min-w-0 flex-1 select-none">
             <p className="flex items-center gap-1.5 font-semibold leading-tight">
-              <span className={cn('truncate', !name && 'font-normal text-textTertiary')}>{me ?? (nick || 'pick a name')}</span>
+              <span className={cn('truncate', !name && 'font-normal text-textTertiary')}>{me ?? 'anonymous'}</span>
               {me ? (
                 <Tooltip content="logged in: this name is yours">
                   <span role="img" aria-label="logged in" className="shrink-0 text-increase">
@@ -465,34 +459,9 @@ export function ProfileTab() {
         <Rename key={me} me={me} />
       ) : (
         <Block title="username">
-          <div className="flex flex-wrap gap-1.5">
-            <input
-              id="profile-name"
-              value={nick}
-              onChange={(e) => setNick(e.target.value)}
-              onFocus={(e) => {
-                nickAtFocus.current = e.currentTarget.value;
-              }}
-              onBlur={commitNick}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') e.currentTarget.blur();
-              }}
-              aria-label="name"
-              placeholder="name"
-              maxLength={24}
-              autoComplete="off"
-              autoCapitalize="off"
-              spellCheck={false}
-              aria-describedby="profile-name-hint"
-              className={cn(INPUT, 'min-w-0 flex-1 basis-40')}
-            />
-            <Button id="profile-sign-up" size="sm" variant="outline" onClick={() => openAuthDialog('login')}>
-              sign up
-            </Button>
-          </div>
-          <p id="profile-name-hint" className="mt-1 text-xs text-textTertiary">
-            a-z 0-9 _ - · 24 max
-          </p>
+          <Button id="profile-sign-up" size="sm" variant="outline" onClick={() => openAuthDialog('login')}>
+            sign up
+          </Button>
         </Block>
       )}
     </div>

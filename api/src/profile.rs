@@ -440,7 +440,7 @@ struct LinkBody {
 }
 
 fn bad_url() -> ApiError {
-    ApiError::new(StatusCode::BAD_REQUEST, "bad url. http or https, 500 characters at most")
+    ApiError::new(StatusCode::BAD_REQUEST, "bad url")
 }
 
 fn clean_url(raw: &str) -> Option<String> {
@@ -466,14 +466,14 @@ fn clean_label(raw: &str) -> String {
 fn clean_socials(body: SocialsBody) -> Result<Socials, ApiError> {
     let layout = match body.layout.as_deref().map(str::trim) {
         None | Some("") => Layout::Row,
-        Some(raw) => Layout::parse(raw).ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "bad layout. one of row, grid"))?,
+        Some(raw) => Layout::parse(raw).ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "bad layout"))?,
     };
     let size = match body.size.as_deref().map(str::trim) {
         None | Some("") => Size::Medium,
-        Some(raw) => Size::parse(raw).ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "bad size. one of small, medium, large"))?,
+        Some(raw) => Size::parse(raw).ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "bad size"))?,
     };
     if body.links.len() > MAX_LINKS {
-        return Err(ApiError::new(StatusCode::BAD_REQUEST, "too many links. 20 at most"));
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "too many links, 20 max"));
     }
     let mut links = Vec::with_capacity(body.links.len());
     for link in body.links {
@@ -652,10 +652,10 @@ mod tests {
         assert_eq!(empty, Socials::default());
         assert_eq!((empty.layout, empty.size), (Layout::Row, Size::Medium));
         assert_eq!(clean_socials(body(vec![link("myspace", "https://x.com", "")])).unwrap_err().message(), "bad kind");
-        assert_eq!(clean_socials(body(vec![link("web", "javascript:alert(1)", "")])).unwrap_err().message(), "bad url. http or https, 500 characters at most");
-        assert_eq!(clean_socials(body((0..=MAX_LINKS).map(|_| link("web", "https://x.com", "")).collect())).unwrap_err().message(), "too many links. 20 at most");
-        assert_eq!(clean_socials(SocialsBody { layout: Some("spiral".into()), size: None, links: vec![] }).unwrap_err().message(), "bad layout. one of row, grid");
-        assert_eq!(clean_socials(SocialsBody { layout: None, size: Some("huge".into()), links: vec![] }).unwrap_err().message(), "bad size. one of small, medium, large");
+        assert_eq!(clean_socials(body(vec![link("web", "javascript:alert(1)", "")])).unwrap_err().message(), "bad url");
+        assert_eq!(clean_socials(body((0..=MAX_LINKS).map(|_| link("web", "https://x.com", "")).collect())).unwrap_err().message(), "too many links, 20 max");
+        assert_eq!(clean_socials(SocialsBody { layout: Some("spiral".into()), size: None, links: vec![] }).unwrap_err().message(), "bad layout");
+        assert_eq!(clean_socials(SocialsBody { layout: None, size: Some("huge".into()), links: vec![] }).unwrap_err().message(), "bad size");
         assert_eq!(clean_label(&"y".repeat(100)).chars().count(), MAX_LABEL_CHARS);
         let json = serde_json::to_value(&doc).unwrap();
         assert!(json["links"][1].get("label").is_none());

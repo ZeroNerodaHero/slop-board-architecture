@@ -18,28 +18,15 @@ import { createPortal } from 'react-dom';
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
 
 import { meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
-import {
-  type ChatLine,
-  type ChatRoom,
-  chars,
-  chatRoomFor,
-  chatSpeakerAtom,
-  MAX_CHAT_CHARS,
-  MAX_CHAT_IMAGES,
-  nickAtom,
-  nickIsValidAtom,
-  setNick
-} from '@/infra/atoms/chat-atoms';
-import { follow, followingAtom, followingNamesAtom } from '@/infra/atoms/follow-atoms';
+import { CHAT_TIER, type ChatLine, type ChatRoom, chars, MAX_CHAT_CHARS, MAX_CHAT_IMAGES, serverChat } from '@/infra/atoms/chat-atoms';
 import { openProfilePopup } from '@/infra/atoms/profile-popup-atoms';
 import { roleColorsAtom } from '@/infra/atoms/room-atoms';
 import { type ChatStyle, chatStyleAtom, profilePopupEnabledAtom } from '@/infra/atoms/settings-atoms';
 import { openShieldSetup, openUnlockSheet, shieldUnlockOnAtom } from '@/infra/atoms/shield-state';
 import { openUserModal } from '@/infra/atoms/user-modal-atoms';
 import { FACE_SIZE } from '@/infra/chat-face';
-import { chatBlockOf, FOLLOW_AGE_MS } from '@/infra/chat-standing';
 import { trimBlankLines } from '@/infra/code-text';
-import { chatBlockState, type ComposerState, fieldDisabled, groupHoldState, READY, standingState } from '@/infra/composer-state';
+import { type ComposerState, fieldDisabled, groupHoldState, loginState, READY } from '@/infra/composer-state';
 import { type MediaGone, pictureSrc, shownSrc, whyGone } from '@/infra/chat-video';
 import { boxStyle, type PictureSize, type PictureSizes } from '@/infra/picture-size';
 import { type GoneMark, goneNow, useMediaAccess } from '@/infra/media-access';
@@ -92,7 +79,7 @@ const GLIDE_MS = 900;
 
 interface ChatPanelProps {
   name: string;
-  channel?: string;
+  channel: string;
   onChannel?: (channel: string) => void;
   headerEnd?: ReactNode;
   lineMark?: (line: ChatLine) => ReactNode;
@@ -103,7 +90,6 @@ interface ChatPanelProps {
 }
 
 const SEND_SQUARE = cn('h-8 w-8 shrink-0 px-0 py-0 text-sm tabular-nums max-md:text-[length:max(1rem,16px)]', FIELD_BUTTON, FIELD_BUTTON_SQUARE);
-const NICK_BUTTON = cn(INPUT_BUTTON, 'h-[1.875rem] text-sm', FIELD_BUTTON);
 
 function waitWords(seconds: number): string {
   if (seconds < 60) return `${seconds}s`;
@@ -126,24 +112,6 @@ function useCountdown(until: number): number {
   return useSyncExternalStore(subscribe, () => {
     const left = until - Date.now();
     return left > 0 ? Math.ceil(left / 1000) : 0;
-  });
-}
-
-function useMinutesLeft(until: number): number {
-  const subscribe = useCallback(
-    (onChange: () => void) => {
-      if (until <= Date.now()) return () => {};
-      const timer = setInterval(() => {
-        onChange();
-        if (Date.now() >= until) clearInterval(timer);
-      }, 1000);
-      return () => clearInterval(timer);
-    },
-    [until]
-  );
-  return useSyncExternalStore(subscribe, () => {
-    const left = until - Date.now();
-    return left > 0 ? Math.ceil(left / 60_000) : 0;
   });
 }
 
@@ -559,7 +527,6 @@ interface RowCtx {
   shape: ChatStyle;
   flash: string | null;
   me: string | null | undefined;
-  myName: string | null;
   roleColor: (name: string) => string | undefined;
   replies: boolean;
   reacts: boolean;
@@ -584,7 +551,7 @@ function samePrev(lines: readonly ChatLine[], i: number): boolean {
 
 function rowNode(lines: readonly ChatLine[], i: number, ctx: RowCtx): ReactNode {
   const line = lines[i]!;
-  const mine = line.from === ctx.myName && (ctx.me ? line.verified : !line.verified);
+  const mine = !!ctx.me && line.from === ctx.me && line.verified;
   const place = placeOf(line.at, lines[i - 1]?.at, samePrev(lines, i));
   const next = lines[i + 1];
   return (
@@ -631,10 +598,9 @@ function useRowCtx(
 ): RowCtx {
   const shape = useAtomValue(chatStyleAtom);
   const flash = useAtomValue(room.flashAtom);
-  const speaker = useAtomValue(chatSpeakerAtom);
   const me = useAtomValue(meAtom);
   const roleColor = useRoleColors(room);
-  return { room, shape, flash, me, myName: speaker, roleColor, ...extra };
+  return { room, shape, flash, me, roleColor, ...extra };
 }
 
 function ChatLog({
@@ -911,26 +877,16 @@ export function ChatPanel({
   embedMod,
   className
 }: ChatPanelProps) {
-  const server = channel !== undefined;
   const fileRef = useRef<HTMLInputElement | null>(null);
   const textRef = useRef<ComposerElement | null>(null);
   const linesRef = useRef<HTMLDivElement | null>(null);
   const sendKeepsFocus = useRef(false);
-  const room = chatRoomFor(name, server);
+  const room = serverChat(name);
   const lines = useAtomValue(room.visibleLinesAtom);
   const total = useAtomValue(room.linesAtom).length;
   const loaded = useAtomValue(room.loadedAtom);
   const shape = useAtomValue(chatStyleAtom);
-  const count = useAtomValue(room.countAtom);
   const phase = useAtomValue(room.phaseAtom);
-  const reader = useAtomValue(room.readerAtom);
-  const mode = useAtomValue(room.modeAtom);
-  const standing = useAtomValue(room.standingAtom);
-  const follows = useAtomValue(followingNamesAtom).has(name);
-  const followedOn = useAtomValue(followingAtom)?.find((f) => f.name === name)?.followed_at;
-  const followedAt = follows ? (followedOn ? Date.parse(followedOn) || 0 : 0) : null;
-  const ageUntil = mode === 'followers_1h' && followedAt !== null ? followedAt + FOLLOW_AGE_MS : 0;
-  const ageLeft = useMinutesLeft(ageUntil);
   const draft = useAtomValue(room.draftAtom);
   const pictures = useAtomValue(room.picturesAtom);
   const video = useAtomValue(room.videoAtom);
@@ -941,11 +897,7 @@ export function ChatPanel({
   const notice = useAtomValue(room.noticeAtom);
   const sealHold = useAtomValue(room.sealHoldAtom);
   const unlockOn = useAtomValue(shieldUnlockOnAtom);
-  const [followBusy, setFollowBusy] = useState(false);
-  const nick = useAtomValue(nickAtom);
-  const nickOk = useAtomValue(nickIsValidAtom);
   const canSend = useAtomValue(room.canSendAtom);
-  const speaker = useAtomValue(chatSpeakerAtom);
   const me = useAtomValue(meAtom);
   const results = useAtomValue(room.resultsAtom);
   const resultsFor = useAtomValue(room.resultsForAtom);
@@ -959,28 +911,24 @@ export function ChatPanel({
   const settled = useSettledPause(paused && !pinned, linesGap, touch);
   const behind = useAtomValue(room.behindAtom);
   const scrollTick = useAtomValue(room.scrollAtom);
-  const tier = useAtomValue(room.tierAtom);
   const shake = useAtomValue(room.shakeAtom);
   const wait = useCountdown(useAtomValue(room.waitAtom));
-  const emotes = useEmoteComplete({ value: draft, onChange: (next) => room.setDraft(next), input: textRef, id: 'chat-emotes', group: server ? name : null });
+  const emotes = useEmoteComplete({ value: draft, onChange: (next) => room.setDraft(next), input: textRef, id: 'chat-emotes', group: name });
   const mentions = useMentionComplete({
     value: draft,
     onChange: (next) => room.setDraft(next),
     input: textRef,
     id: 'chat-mentions',
     emotes,
-    ctx: server ? `chat:${name}/${channel}` : `chat:${name}`,
-    first: server ? null : name,
+    ctx: `chat:${name}/${channel}`,
+    first: null,
     lines
   });
 
   useEffect(() => room.join(), [room, me]);
 
-  useEffect(() => {
-    if (channel !== undefined) room.showChannel(channel);
-  }, [room, channel]);
+  useEffect(() => room.showChannel(channel), [room, channel]);
 
-  const open = () => room.open();
   const resume = () => room.resume(touch ? smoothOnPhone() : smoothResume(linesRef.current?.querySelector<HTMLElement>('[data-virtuoso-scroller]') ?? null));
   const attachRef = useRef<AttachHandle | null>(null);
   const [attachError, setAttachError] = useState<string | null>(null);
@@ -1029,46 +977,22 @@ export function ChatPanel({
     if (clip || fit.take > 0) attachRef.current?.show('image');
   }
 
-  const needsNick = !me && (me === null || server) && (phase === 'off' || reader);
-  const chatBlock =
-    server || me === undefined || me === name
-      ? null
-      : chatBlockOf(mode, typeof me === 'string', followedAt, ageLeft > 0 ? ageUntil - ageLeft * 60_000 : ageUntil);
-  const held = server ? null : standing;
-  const composerState: ComposerState = held
-    ? standingState(held)
-    : chatBlock
-      ? chatBlockState(chatBlock, {
-          login: () => openAuthDialog('login'),
-          follow: {
-            label: 'follow',
-            busy: followBusy,
-            run: () => {
-              setFollowBusy(true);
-              void follow(name).then((ok) => {
-                setFollowBusy(false);
-                if (!ok) room.showNotice('not followed');
-              });
-            }
-          }
-        })
+  const composerState: ComposerState =
+    me === null
+      ? loginState(() => openAuthDialog('login'))
       : sealHold
         ? groupHoldState(sealHold, { setup: () => openShieldSetup(), unlock: () => (unlockOn ? openUnlockSheet() : openUserModal('security')) })
         : READY;
   const stopped = fieldDisabled(composerState);
   const left = MAX_CHAT_CHARS - chars(trimBlankLines(draft));
   const waiting = !loaded && total === 0;
-  const canUpload = !needsNick && !stopped && !recording;
+  const canUpload = !stopped && !recording;
   const takeDropped = (files: File[]) => {
     textRef.current?.focus();
     pickFiles(files);
   };
   const deferred = useOfferDrop(takeDropped, canUpload);
   const drop = useFileDrop(canUpload && !deferred ? takeDropped : null);
-  const heldLeft = useCountdown(held && !held.banned ? held.until : 0);
-  useEffect(() => {
-    if (held && !held.banned && heldLeft <= 0) room.endStanding(held);
-  }, [room, held, heldLeft]);
 
   return (
     <aside
@@ -1081,15 +1005,10 @@ export function ChatPanel({
       onPaste={canUpload ? (e) => pasteFiles(e, pickFiles) : undefined}
     >
       <header className="flex items-center justify-between gap-3 border-b border-primaryStroke px-3 py-1.5 text-sm bubble:border-transparent max-md:sr-only">
-          <span id={server ? 'channel' : undefined} className="truncate font-semibold">
-            {server ? `#${channel}` : 'chat'}
+          <span id="channel" className="truncate font-semibold">
+            {`#${channel}`}
           </span>
-          <span className="flex min-w-0 items-center gap-3">
-            {headerEnd}
-            <span id="chat-count" className="sr-only">
-              {count} here · {phase === 'open' ? 'live' : phase}
-            </span>
-          </span>
+          <span className="flex min-w-0 items-center gap-3">{headerEnd}</span>
         </header>
 
       <div className="relative flex min-h-0 flex-1 flex-col">
@@ -1126,7 +1045,7 @@ export function ChatPanel({
                 lineActions={lineActions}
                 lineMenu={lineMenu}
                 embedMod={embedMod}
-                replies={!needsNick}
+                replies={!!me}
                 reacts
                 jumps
               />
@@ -1169,219 +1088,172 @@ export function ChatPanel({
       </div>
 
       <footer data-dock className="border-t border-primaryStroke p-2 bubble:border-transparent bubble:md:p-[7px]">
-        {needsNick && composerState.kind === 'ready' ? (
-          <ComposerSlot
-            id="chat"
-            state={READY}
-            flash={notice}
-            onFlashClear={() => room.clearNotice()}
-            empty={!nick}
-            placeholder="nickname"
-            className={cn('flex flex-wrap gap-2', PILL)}
-            slotClassName={COMPOSER_SLOT}
-            sendClassName={NICK_BUTTON}
-            actionClassName={NICK_BUTTON}
-            lead={
-              <label htmlFor="chat-nick" className="sr-only">
-                your nick
-              </label>
-            }
-            field={(slot) => (
-              <input
-                id="chat-nick"
-                value={nick}
-                onChange={(e) => {
-                  setNick(e.target.value);
-                  room.clearNotice();
+        <label htmlFor="chat-text" className="sr-only">
+          your message
+        </label>
+        {replyTo && (
+          <div
+            id="chat-replying"
+            data-reply-to={replyTo.id}
+            className="mb-1.5 flex items-center gap-2 border-l-2 border-primaryBlue bg-backgroundTertiary py-0.5 pl-2 text-xs"
+          >
+            <span className="min-w-0 flex-1 truncate text-textSecondary">
+              replying to{' '}
+              <span className={cn('font-semibold', !replyColor && 'text-textPrimary')} style={replyColor ? { color: replyColor } : undefined}>
+                {replyTo.from}
+              </span>
+              <span className="sr-only">: {quoteWords({ text: replyTo.text, images: replyTo.images.length, video: !!replyTo.video, audio: !!replyTo.audio })}</span>
+            </span>
+            <Tooltip content="cancel reply">
+              <button
+                type="button"
+                id="chat-reply-cancel"
+                aria-label="cancel reply"
+                className="flex h-6 w-6 shrink-0 items-center justify-center text-textTertiary hover:text-textPrimary max-md:h-11 max-md:w-11"
+                onClick={() => {
+                  room.setReply(null);
+                  textRef.current?.focus();
                 }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && nickOk) open();
-                }}
-                placeholder={slot.placeholder}
-                aria-describedby={slot['aria-describedby']}
-                data-shake={slot['data-shake']}
-                maxLength={24}
-                autoComplete="off"
-                className={cn(INPUT, 'h-[1.875rem] min-w-0 flex-1 text-sm', IN_PILL, slot.className)}
-              />
-            )}
-            send={
-              <Button id="chat-join" variant="primary" className={NICK_BUTTON} disabled={!nickOk} onClick={open}>
-                join
-              </Button>
-            }
-          />
-        ) : (
-          <>
-            <label htmlFor="chat-text" className="sr-only">
-              your message
-            </label>
-            {replyTo && (
-              <div
-                id="chat-replying"
-                data-reply-to={replyTo.id}
-                className="mb-1.5 flex items-center gap-2 border-l-2 border-primaryBlue bg-backgroundTertiary py-0.5 pl-2 text-xs"
               >
-                <span className="min-w-0 flex-1 truncate text-textSecondary">
-                  replying to{' '}
-                  <span className={cn('font-semibold', !replyColor && 'text-textPrimary')} style={replyColor ? { color: replyColor } : undefined}>
-                    {replyTo.from}
-                  </span>
-                  <span className="sr-only">: {quoteWords({ text: replyTo.text, images: replyTo.images.length, video: !!replyTo.video, audio: !!replyTo.audio })}</span>
-                </span>
-                <Tooltip content="cancel reply">
-                  <button
-                    type="button"
-                    id="chat-reply-cancel"
-                    aria-label="cancel reply"
-                    className="flex h-6 w-6 shrink-0 items-center justify-center text-textTertiary hover:text-textPrimary max-md:h-11 max-md:w-11"
-                    onClick={() => {
-                      room.setReply(null);
-                      textRef.current?.focus();
-                    }}
-                  >
-                    <RiCloseLine aria-hidden size={14} />
-                  </button>
-                </Tooltip>
-              </div>
-            )}
-            <ComposerSlot
-              id="chat"
-              state={composerState}
-              flash={notice}
-              onFlashClear={() => room.clearNotice()}
-              empty={!draft}
-              count={left}
-              countId="chat-left"
-              placeholder="comment"
-              className={cn('flex items-end gap-2', PILL, 'bubble:has-[[data-composer][data-multi]]:rounded-card')}
-              slotClassName={cn(COMPOSER_SLOT, IN_PILL, FIELD_BUTTON, FIELD_BUTTON_SQUARE)}
-              sendClassName={SEND_SQUARE}
-              actionClassName={cn(INPUT_BUTTON, 'h-8 shrink-0 py-0 text-sm', FIELD_BUTTON)}
-              fieldClassName={FIELD_TAP}
-              attrs={held ? { id: 'chat-standing', 'data-standing': held.banned ? 'banned' : 'timeout', 'data-left': held.banned ? undefined : heldLeft } : undefined}
-              lead={
-                <input
-                  ref={fileRef}
-                  id="chat-picture-file"
-                  type="file"
-                  accept={ATTACH_ACCEPT}
-                  multiple
-                  className="hidden"
-                  onChange={(e) => pickFiles(e.target.files)}
-                />
-              }
-              lists={
-                <>
-                  {emotes.list}
-                  {mentions.list}
-                </>
-              }
-              attach={
-                <AttachMenu
-                  id="chat-picture"
-                  handle={attachRef}
-                  className={cn(COMPOSER_SLOT, IN_PILL, FIELD_BUTTON, FIELD_BUTTON_SQUARE)}
-                  images={{
-                    pictures,
-                    video,
-                    max: MAX_CHAT_IMAGES,
-                    input: fileRef,
-                    onRemovePicture: (key) => room.removePicture(key),
-                    onRetryPicture: (key) => room.attach.retryPicture(key),
-                    onRemoveVideo: () => room.removeVideo(),
-                    onRetryVideo: () => room.attach.retryVideo()
-                  }}
-                  voice={{
-                    recorder,
-                    pending: voice,
-                    onStart: pickVoice,
-                    onSend: sendVoice,
-                    onRemove: () => room.attach.removeVoice(),
-                    onRetry: () => room.attach.retryVoice()
-                  }}
-                  composer={textRef}
-                  group={server ? name : null}
-                  over={drop.over}
-                  error={attachError}
-                  onError={setAttachError}
-                />
-              }
-              field={(slot) => (
-                <ChatTextBox
-                  ref={textRef}
-                  id="chat-text"
-                  value={draft}
-                  {...mentions.box}
-                  onChange={(e) => {
-                    room.setDraft(e.target.value);
-                    mentions.box.onSelect(e);
-                    room.clearNotice();
-                  }}
-                  onKeyDown={(e) => {
-                    if (mentions.box.onKeyDown(e)) return;
-                    if (e.key === 'Escape' && replyTo) {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      room.setReply(null);
-                      return;
-                    }
-                    if (!isSendKey(e)) return;
-                    e.preventDefault();
-                    if (!stopped) sendAll();
-                  }}
-                  disabled={slot.disabled}
-                  aria-describedby={slot['aria-describedby']}
-                  data-shake={slot['data-shake']}
-                  placeholder={slot.placeholder}
-                  aria-label={`comment as ${speaker}`}
-                  autoComplete="off"
-                  emoteGroup={server ? name : null}
-                  className={cn(INPUT, 'min-h-8 min-w-0 flex-1 text-sm', IN_PILL, slot.className)}
-                />
-              )}
-              send={
-                <Tooltip content={wait > 0 ? `${tier.words}. the next in ${waitWords(wait)}` : 'send'}>
-                  <Button
-                    id="chat-send"
-                    variant={wait > 0 ? 'danger' : 'primary'}
-                    className={cn(
-                      'h-8 shrink-0 py-0 text-sm tabular-nums max-md:text-[length:max(1rem,16px)]',
-                      FIELD_BUTTON,
-                      wait > 0 ? 'px-4 max-md:min-w-10 bubble:max-md:min-w-8' : cn('w-8 px-0', FIELD_BUTTON_SQUARE)
-                    )}
-                    aria-label={wait > 0 ? undefined : 'send'}
-                    disabled={!canSend || stopped || left < 0}
-                    aria-busy={sending || undefined}
-                    data-wait={wait > 0 ? wait : undefined}
-                    onPointerDown={(e) => {
-                      sendKeepsFocus.current = e.pointerType !== 'mouse' && document.activeElement === textRef.current;
-                      keepFocus(e);
-                    }}
-                    onClick={() => {
-                      sendAll();
-                      if (sendKeepsFocus.current) textRef.current?.focus();
-                      sendKeepsFocus.current = false;
-                    }}
-                  >
-                    {wait > 0 ? (
-                      <span key={shake} className="inline-block motion-safe:animate-shake">
-                        {waitWords(wait)}
-                      </span>
-                    ) : sending ? (
-                      <span className="relative flex items-center">
-                        <RiLoader4Line aria-hidden size={16} className="motion-safe:animate-spin" />
-                        <span className="sr-only">sending</span>
-                      </span>
-                    ) : (
-                      <RiArrowUpLine aria-hidden size={18} />
-                    )}
-                  </Button>
-                </Tooltip>
-              }
-            />
-          </>
+                <RiCloseLine aria-hidden size={14} />
+              </button>
+            </Tooltip>
+          </div>
         )}
+        <ComposerSlot
+          id="chat"
+          state={composerState}
+          flash={notice}
+          onFlashClear={() => room.clearNotice()}
+          empty={!draft}
+          count={left}
+          countId="chat-left"
+          placeholder="comment"
+          className={cn('flex items-end gap-2', PILL, 'bubble:has-[[data-composer][data-multi]]:rounded-card')}
+          slotClassName={cn(COMPOSER_SLOT, IN_PILL, FIELD_BUTTON, FIELD_BUTTON_SQUARE)}
+          sendClassName={SEND_SQUARE}
+          actionClassName={cn(INPUT_BUTTON, 'h-8 shrink-0 py-0 text-sm', FIELD_BUTTON)}
+          fieldClassName={FIELD_TAP}
+          lead={
+            <input
+              ref={fileRef}
+              id="chat-picture-file"
+              type="file"
+              accept={ATTACH_ACCEPT}
+              multiple
+              className="hidden"
+              onChange={(e) => pickFiles(e.target.files)}
+            />
+          }
+          lists={
+            <>
+              {emotes.list}
+              {mentions.list}
+            </>
+          }
+          attach={
+            <AttachMenu
+              id="chat-picture"
+              handle={attachRef}
+              className={cn(COMPOSER_SLOT, IN_PILL, FIELD_BUTTON, FIELD_BUTTON_SQUARE)}
+              images={{
+                pictures,
+                video,
+                max: MAX_CHAT_IMAGES,
+                input: fileRef,
+                onRemovePicture: (key) => room.removePicture(key),
+                onRetryPicture: (key) => room.attach.retryPicture(key),
+                onRemoveVideo: () => room.removeVideo(),
+                onRetryVideo: () => room.attach.retryVideo()
+              }}
+              voice={{
+                recorder,
+                pending: voice,
+                onStart: pickVoice,
+                onSend: sendVoice,
+                onRemove: () => room.attach.removeVoice(),
+                onRetry: () => room.attach.retryVoice()
+              }}
+              composer={textRef}
+              group={name}
+              over={drop.over}
+              error={attachError}
+              onError={setAttachError}
+            />
+          }
+          field={(slot) => (
+            <ChatTextBox
+              ref={textRef}
+              id="chat-text"
+              value={draft}
+              {...mentions.box}
+              onChange={(e) => {
+                room.setDraft(e.target.value);
+                mentions.box.onSelect(e);
+                room.clearNotice();
+              }}
+              onKeyDown={(e) => {
+                if (mentions.box.onKeyDown(e)) return;
+                if (e.key === 'Escape' && replyTo) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  room.setReply(null);
+                  return;
+                }
+                if (!isSendKey(e)) return;
+                e.preventDefault();
+                if (!stopped) sendAll();
+              }}
+              disabled={slot.disabled}
+              aria-describedby={slot['aria-describedby']}
+              data-shake={slot['data-shake']}
+              placeholder={slot.placeholder}
+              aria-label={me ? `comment as ${me}` : 'comment'}
+              autoComplete="off"
+              emoteGroup={name}
+              className={cn(INPUT, 'min-h-8 min-w-0 flex-1 text-sm', IN_PILL, slot.className)}
+            />
+          )}
+          send={
+            <Tooltip content={wait > 0 ? `${CHAT_TIER.words}. the next in ${waitWords(wait)}` : 'send'}>
+              <Button
+                id="chat-send"
+                variant={wait > 0 ? 'danger' : 'primary'}
+                className={cn(
+                  'h-8 shrink-0 py-0 text-sm tabular-nums max-md:text-[length:max(1rem,16px)]',
+                  FIELD_BUTTON,
+                  wait > 0 ? 'px-4 max-md:min-w-10 bubble:max-md:min-w-8' : cn('w-8 px-0', FIELD_BUTTON_SQUARE)
+                )}
+                aria-label={wait > 0 ? undefined : 'send'}
+                disabled={!canSend || stopped || left < 0}
+                aria-busy={sending || undefined}
+                data-wait={wait > 0 ? wait : undefined}
+                onPointerDown={(e) => {
+                  sendKeepsFocus.current = e.pointerType !== 'mouse' && document.activeElement === textRef.current;
+                  keepFocus(e);
+                }}
+                onClick={() => {
+                  sendAll();
+                  if (sendKeepsFocus.current) textRef.current?.focus();
+                  sendKeepsFocus.current = false;
+                }}
+              >
+                {wait > 0 ? (
+                  <span key={shake} className="inline-block motion-safe:animate-shake">
+                    {waitWords(wait)}
+                  </span>
+                ) : sending ? (
+                  <span className="relative flex items-center">
+                    <RiLoader4Line aria-hidden size={16} className="motion-safe:animate-spin" />
+                    <span className="sr-only">sending</span>
+                  </span>
+                ) : (
+                  <RiArrowUpLine aria-hidden size={18} />
+                )}
+              </Button>
+            </Tooltip>
+          }
+        />
       </footer>
       <DropTarget id="chat-drop" shown={drop.over} />
     </aside>

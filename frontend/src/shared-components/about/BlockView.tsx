@@ -1,22 +1,19 @@
-import { RiExternalLinkLine, RiGroupLine, RiImageLine, RiMusic2Line, RiVideoLine } from '@remixicon/react';
+import { RiGroupLine, RiImageLine } from '@remixicon/react';
 import { type CSSProperties, type ReactNode, useRef, useState } from 'react';
 
 import {
-  ACCENTS,
   type AboutBlock,
   type AboutPage,
   SUB_MAX,
   TITLE_MAX,
   blockStyle,
   fileSrc,
-  inkOn,
   isVideo,
   markdownToHtml,
   type TextFit,
   textFit
 } from '@/infra/about-blocks';
 import { hostOf } from '@/infra/socials';
-import { buttonClassName } from '@/shared-components/Button';
 import { ExternalLink } from '@/shared-components/ExternalLink';
 import { Face } from '@/shared-components/Face';
 import { SOCIAL_ICON } from '@/shared-components/Socials';
@@ -25,7 +22,6 @@ import { cn } from '@/utils/cn';
 
 import { FROM, HtmlView } from './HtmlView';
 import { InlineText } from './InlineText';
-import { LinkRows } from './LinkRows';
 import { RichText } from './RichText';
 
 export type PageMeta = Omit<AboutPage, 'blocks' | 'changed'>;
@@ -60,17 +56,11 @@ function look(b: AboutBlock, boxed: boolean, paint: boolean): { style: CSSProper
   return { style: blockStyle(b, boxed, paint) as CSSProperties, className: cn(b.ink && INKED, b.tint && TINTED) };
 }
 
-function tintedButton(b: AboutBlock, solid: boolean): CSSProperties | undefined {
-  if (!b.tint) return undefined;
-  return solid ? { backgroundColor: b.tint, borderColor: b.tint, color: inkOn(b.tint) } : { borderColor: b.tint, color: b.tint };
-}
-
 const FONT: Record<AboutBlock['font'], string> = { geist: 'font-sans', mono: 'font-mono', serif: 'font-serif', display: 'font-sans' };
 const ALIGN: Record<AboutBlock['align'], string> = { left: 'text-left', center: 'text-center', right: 'text-right' };
 const JUSTIFY: Record<AboutBlock['align'], string> = { left: 'justify-start', center: 'justify-center', right: 'justify-end' };
 const CARD = 'rounded-card border border-primaryStroke bg-backgroundSecondary';
 const TITLE = 'text-sm font-bold text-textPrimary';
-const CENTER = "gap-0 before:min-h-2 before:flex-[1_1_theme(spacing.3)] before:content-[''] after:min-h-2 after:flex-[1_1_theme(spacing.3)] after:content-['']";
 
 function shortLink(href: string): string {
   try {
@@ -144,18 +134,6 @@ function TitleRow({ b, ink, className }: { b: AboutBlock; ink?: Inline; classNam
     <Title b={b} className={className}>
       <TitleText b={b} ink={ink} />
     </Title>
-  );
-}
-
-function MoreLink({ href, align }: { href: string; align: AboutBlock['align'] }) {
-  if (!href) return null;
-  return (
-    <p className={cn('text-sm', ALIGN[align])}>
-      <ExternalLink data-link href={href} from={FROM} className="inline-flex items-center gap-1 text-primaryBlue underline-offset-2 hover:underline">
-        {shortLink(href)}
-        <RiExternalLinkLine size={12} aria-hidden />
-      </ExternalLink>
-    </p>
   );
 }
 
@@ -276,76 +254,6 @@ function Heading({ b, name, meta, ink }: { b: AboutBlock; name: string; meta: Pa
   );
 }
 
-function Panel({ b, name, ink }: { b: AboutBlock; name: string; ink?: Inline }) {
-  const title = ink ? (
-    <InlineText
-      id={`${ink.id}-title`}
-      value={b.title}
-      max={TITLE_MAX}
-      label="title"
-      placeholder="title"
-      editable={ink.editable}
-      onChange={(t) => ink.onPatch({ title: t })}
-    />
-  ) : (
-    b.title
-  );
-  const header = b.fill === 'accent' || b.fill === 'image' || b.file > 0;
-  const headStyle: CSSProperties =
-    b.file > 0
-      ? { backgroundImage: `linear-gradient(transparent 40%, rgb(0 0 0 / 0.6)), url("${fileSrc(name, b.file)}")` }
-      : { backgroundImage: b.fill === 'image' && b.bg > 0 ? `url("${fileSrc(name, b.bg)}")` : blendBg(b) };
-  const paint = look(b, b.fill !== 'none', b.fill !== 'none');
-  const centered = !header && !titled(b, ink);
-  return (
-    <div style={paint.style} className={cn('flex h-full min-w-0 flex-col overflow-hidden', FONT[b.font], ALIGN[b.align], b.fill !== 'none' && CARD, paint.className)}>
-      {header ? (
-        <div style={headStyle} className={cn('flex min-h-14 items-end bg-cover bg-center px-3 py-2.5', b.file > 0 && 'min-h-28')}>
-          <h3 className={cn('w-full text-lg font-extrabold uppercase leading-tight tracking-wide text-white', ALIGN[b.align])}>{title}</h3>
-        </div>
-      ) : (
-        titled(b, ink) && (
-          <Title b={b} className={cn(b.fill !== 'none' ? 'px-3 pt-3' : '')}>
-            {title}
-          </Title>
-        )
-      )}
-      <div
-        className={cn(
-          'flex flex-1 flex-col',
-          b.fill === 'none' ? 'pt-2' : centered ? cn('px-3', CENTER) : 'p-3',
-          !header && titled(b, ink) && b.fill !== 'none' && 'pt-1.5'
-        )}
-      >
-        <div className="flex flex-col gap-2">
-          {ink ? <Rich b={b} ink={ink} /> : <HtmlView html={htmlOf(b)} />}
-          <MoreLink href={b.href} align={b.align} />
-          {b.label && (
-            <div className={cn('flex', JUSTIFY[b.align])}>
-              {b.link ? (
-                <ExternalLink
-                  data-link
-                  href={b.link}
-                  from={FROM}
-                  style={tintedButton(b, false)}
-                  className={buttonClassName('outline', 'gap-1.5 px-3 py-1 text-xs', 'sm')}
-                >
-                  <RiExternalLinkLine size={12} aria-hidden />
-                  {b.label}
-                </ExternalLink>
-              ) : (
-                <span data-link style={tintedButton(b, false)} className={buttonClassName('outline', 'gap-1.5 px-3 py-1 text-xs opacity-60', 'sm')}>
-                  {b.label}
-                </span>
-              )}
-            </div>
-          )}
-        </div>
-      </div>
-    </div>
-  );
-}
-
 function Picture({ b, name, edit, still }: { b: AboutBlock; name: string; edit: boolean; still: boolean }) {
   if (b.file === 0) return edit ? <Missing icon={<RiImageLine size={16} aria-hidden />} word="picture or video" /> : null;
   if (isVideo(b))
@@ -381,87 +289,6 @@ function Picture({ b, name, edit, still }: { b: AboutBlock; name: string; edit: 
       ) : (
         img
       )}
-    </Shell>
-  );
-}
-
-function Gallery({ b, name, edit }: { b: AboutBlock; name: string; edit: boolean }) {
-  if (b.items.length === 0) return null;
-  return (
-    <Shell b={b} name={name}>
-      <ul className="m-0 grid list-none grid-cols-[repeat(auto-fit,minmax(8.5rem,1fr))] gap-2 p-0">
-        {b.items.map((item, i) => {
-          const tile = (
-            <div
-              style={{
-                backgroundImage:
-                  item.file > 0
-                    ? `linear-gradient(transparent 50%, rgb(0 0 0 / 0.65)), url("${fileSrc(name, item.file)}")`
-                    : accentBg(ACCENTS[(i % (ACCENTS.length - 1)) + 1] ?? '')
-              }}
-              className="flex h-[84px] items-end overflow-hidden rounded-card bg-cover bg-center px-2 py-1.5"
-            >
-              {item.label && <span className="truncate text-xs font-semibold text-white">{item.label}</span>}
-            </div>
-          );
-          return (
-            <li key={`${item.file}-${i}`} className="min-w-0">
-              {item.href ? (
-                <ExternalLink
-                  href={item.href}
-                  from={FROM}
-                  aria-label={item.label || shortLink(item.href)}
-                  className={cn(
-                    'block rounded-card focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue',
-                    !edit && SHADE_HOST
-                  )}
-                >
-                  {tile}
-                  {!edit && <HoverShade />}
-                </ExternalLink>
-              ) : (
-                tile
-              )}
-            </li>
-          );
-        })}
-      </ul>
-    </Shell>
-  );
-}
-
-const LINK_BUTTON = 'w-full min-h-[26px] max-h-[34px] flex-[1_1_0px] gap-1.5 py-0 text-xs';
-
-function Buttons({ b, name, ink }: { b: AboutBlock; name: string; ink?: Inline }) {
-  if (ink?.on) {
-    return (
-      <Shell b={b} name={name}>
-        <LinkRows id={`${ink.id}-links`} items={b.items} onItems={(items) => ink.onPatch({ items })} />
-      </Shell>
-    );
-  }
-  const items = b.items.filter((i) => i.label || i.href);
-  if (items.length === 0) return ink ? <Missing icon={<RiExternalLinkLine size={16} aria-hidden />} word="links" /> : null;
-  return (
-    <Shell b={b} name={name}>
-      <div className="flex min-h-0 flex-1 flex-col gap-2">
-        {items.map((item, i) => {
-          const cls = buttonClassName(i === 0 ? 'primary' : 'secondary', LINK_BUTTON, 'sm');
-          const tinted = b.tint ? (i === 0 ? tintedButton(b, true) : { borderColor: b.tint }) : undefined;
-          const shaded = !ink && Boolean(b.tint) && i === 0;
-          return item.href ? (
-            <ExternalLink data-link key={`${item.label}-${i}`} href={item.href} from={FROM} style={tinted} className={cn(cls, shaded && SHADE_HOST)}>
-              <RiExternalLinkLine size={12} aria-hidden />
-              <span className="truncate">{item.label || shortLink(item.href)}</span>
-              {shaded && <HoverShade />}
-            </ExternalLink>
-          ) : (
-            <span data-link key={`${item.label}-${i}`} style={tinted} className={cls}>
-              <span className="truncate">{item.label}</span>
-            </span>
-          );
-        })}
-      </div>
     </Shell>
   );
 }
@@ -545,145 +372,18 @@ function Player({ src, className, fit, still = false }: { src: string; className
   );
 }
 
-function Clip({ b, name, edit, ink, still }: { b: AboutBlock; name: string; edit: boolean; ink?: Inline; still: boolean }) {
-  if (b.file === 0) return edit ? <Missing icon={<RiVideoLine size={16} aria-hidden />} word="clip" /> : null;
-  return (
-    <Shell b={b} name={name}>
-      <TitleRow b={b} ink={ink} />
-      <Player src={fileSrc(name, b.file)} className="aspect-video" still={still} />
-    </Shell>
-  );
-}
-
-function Sound({ b, name, edit, ink, still }: { b: AboutBlock; name: string; edit: boolean; ink?: Inline; still: boolean }) {
-  const audio = useRef<HTMLAudioElement | null>(null);
-  const [playing, setPlaying] = useState(false);
-  const [time, setTime] = useState(0);
-  const [length, setLength] = useState(0);
-  const [broken, setBroken] = useState(false);
-  if (b.file === 0) return edit ? <Missing icon={<RiMusic2Line size={16} aria-hidden />} word="sound" /> : null;
-  const seekTo = (fraction: number) => {
-    const el = audio.current;
-    if (!el || !length) return;
-    el.currentTime = Math.min(length, Math.max(0, fraction * length));
-  };
-  return (
-    <Shell b={b} name={name}>
-      <TitleRow b={b} ink={ink} />
-      {!still && (
-        <audio
-          ref={audio}
-          src={fileSrc(name, b.file)}
-          preload="metadata"
-          onPlay={() => setPlaying(true)}
-          onPause={() => setPlaying(false)}
-          onEnded={() => setPlaying(false)}
-          onTimeUpdate={(e) => setTime(e.currentTarget.currentTime)}
-          onLoadedMetadata={(e) => setLength(e.currentTarget.duration)}
-          onError={() => setBroken(true)}
-        />
-      )}
-      <div className="flex items-center gap-2">
-        <Tooltip content={broken ? 'cannot play this sound' : playing ? 'pause' : 'play'}>
-          <button
-            type="button"
-            aria-label={playing ? 'pause' : 'play'}
-            disabled={broken}
-            onClick={() => {
-              const el = audio.current;
-              if (!el) return;
-              if (el.paused) el.play().catch(() => setPlaying(false));
-              else el.pause();
-            }}
-            className="flex size-6 shrink-0 items-center justify-center rounded-control border border-primaryStroke bg-background text-primaryBlue hover:border-primaryBlue disabled:opacity-40"
-          >
-            <PlayGlyph size={10} playing={playing} />
-          </button>
-        </Tooltip>
-        <div
-          role="slider"
-          aria-label="position in the sound"
-          aria-valuemin={0}
-          aria-valuemax={Math.floor(length)}
-          aria-valuenow={Math.floor(time)}
-          tabIndex={0}
-          onKeyDown={(e) => {
-            const by = e.key === 'ArrowRight' ? 5 : e.key === 'ArrowLeft' ? -5 : 0;
-            if (!by || !length) return;
-            e.preventDefault();
-            seekTo((time + by) / length);
-          }}
-          onClick={(e) => {
-            const r = e.currentTarget.getBoundingClientRect();
-            seekTo((e.clientX - r.left) / r.width);
-          }}
-          className="h-5 flex-1 cursor-pointer overflow-hidden rounded-control bg-backgroundTertiary focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-primaryBlue"
-        >
-          <div className="h-full bg-primaryBlue/40" style={{ width: `${length ? (time / length) * 100 : 0}%` }} />
-        </div>
-        <span className="shrink-0 text-xs tabular-nums text-textTertiary">{fmtClock(length ? length - time : 0)}</span>
-      </div>
-    </Shell>
-  );
-}
-
-function Quote({ b, name, ink }: { b: AboutBlock; name: string; ink?: Inline }) {
-  const html = htmlOf(b);
-  if (!html && !ink) return null;
-  return (
-    <Shell b={b} name={name}>
-      <figure className="flex flex-col gap-1.5">
-        <blockquote className="border-l-2 border-primaryBlue pl-3">
-          {ink ? <Rich b={b} ink={ink} className="text-base italic text-textPrimary" /> : <HtmlView html={html} className="text-base italic text-textPrimary" />}
-        </blockquote>
-        {ink ? (
-          <figcaption className="flex gap-1 pl-3 text-xs text-textTertiary">
-            <span aria-hidden>—</span>
-            <InlineText
-              id={`${ink.id}-sub`}
-              value={b.sub}
-              max={SUB_MAX}
-              label="who"
-              placeholder="who"
-              editable={ink.editable}
-              onChange={(sub) => ink.onPatch({ sub })}
-            />
-          </figcaption>
-        ) : (
-          b.sub && <figcaption className="pl-3 text-xs text-textTertiary">— {b.sub}</figcaption>
-        )}
-      </figure>
-    </Shell>
-  );
-}
-
-function Divider({ b, ink }: { b: AboutBlock; ink?: Inline }) {
-  const line = b.edge ? { backgroundColor: b.edge } : undefined;
-  return (
-    <div role="separator" className="flex items-center gap-3 py-1">
-      <span style={line} className="h-px flex-1 bg-primaryStroke" />
-      {titled(b, ink) && (
-        <span style={b.ink ? { color: b.ink } : undefined} className="text-[11px] font-semibold uppercase tracking-wider text-textTertiary">
-          <TitleText b={b} ink={ink} word="word" />
-        </span>
-      )}
-      <span style={line} className="h-px flex-1 bg-primaryStroke" />
-    </div>
-  );
-}
-
 function Rich({ b, ink, className }: { b: AboutBlock; ink: Inline; className?: string }) {
   return (
     <RichText
       id={`${ink.id}-md`}
       md={b.md}
       label="text"
-      placeholder={b.kind === 'text' ? 'write something' : 'text'}
+      placeholder="write something"
       editable={ink.editable}
       bar={ink.bar}
       onChange={(md) => ink.onPatch({ md })}
       className={className}
-      kit={b.kind === 'text' ? 'marks' : 'full'}
+      kit="marks"
     />
   );
 }
@@ -753,29 +453,9 @@ export function BlockView({
       return <Heading b={b} name={name} meta={meta} ink={ink} />;
     case 'text':
       return <TextBlock b={b} name={name} edit={edit} ink={ink} />;
-    case 'panel':
-      return <Panel b={b} name={name} ink={ink} />;
     case 'image':
       return <Picture b={b} name={name} edit={edit} still={still} />;
-    case 'gallery':
-      return b.items.length === 0 && edit ? <Missing icon={<RiImageLine size={16} aria-hidden />} word="gallery" /> : <Gallery b={b} name={name} edit={edit} />;
-    case 'buttons':
-      return <Buttons b={b} name={name} ink={ink} />;
     case 'socials':
       return <SocialsBlock b={b} name={name} meta={meta} edit={edit} ink={ink} />;
-    case 'clip':
-      return <Clip b={b} name={name} edit={edit} ink={ink} still={still} />;
-    case 'sound':
-      return <Sound b={b} name={name} edit={edit} ink={ink} still={still} />;
-    case 'quote':
-      return <Quote b={b} name={name} ink={ink} />;
-    case 'divider':
-      return edit ? (
-        <div className="flex min-h-6 flex-col justify-center">
-          <Divider b={b} ink={ink} />
-        </div>
-      ) : (
-        <Divider b={b} />
-      );
   }
 }

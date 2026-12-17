@@ -1,6 +1,6 @@
 import { RiDeleteBinLine, RiFileCopyLine } from '@remixicon/react';
 
-import { type AboutBlock, type ActsSide, actsSide, RETIRED_KINDS } from '@/infra/about-blocks';
+import { type AboutBlock, type ActsSide, actsSide } from '@/infra/about-blocks';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
@@ -36,7 +36,7 @@ export function BlockActions({
   onDuplicate: () => void;
   onRemove: () => void;
 }) {
-  const side = actsSide(blocks, b, cols, rows, cell, { w: ACT_PX * (RETIRED_KINDS.has(b.kind) ? 1 : 2) + 2, h: ACT_PX + 2 });
+  const side = actsSide(blocks, b, cols, rows, cell, { w: ACT_PX * 2 + 2, h: ACT_PX + 2 });
   const tip = side === 'below' ? 'bottom' : 'top';
   return (
     <div style={cellStyle(b)} className="pointer-events-none relative min-w-0">
@@ -47,19 +47,17 @@ export function BlockActions({
         data-side={side}
         className={cn('pointer-events-auto absolute flex rounded-control border border-primaryBlue bg-backgroundSecondary', SIDE_AT[side])}
       >
-        {!RETIRED_KINDS.has(b.kind) && (
-          <Tooltip content="duplicate" at={tip}>
-            <button
-              id="about-cell-duplicate"
-              type="button"
-              aria-label="duplicate"
-              onClick={onDuplicate}
-              className={cn(ACT, 'text-textSecondary hover:text-textPrimary')}
-            >
-              <RiFileCopyLine size={16} aria-hidden />
-            </button>
-          </Tooltip>
-        )}
+        <Tooltip content="duplicate" at={tip}>
+          <button
+            id="about-cell-duplicate"
+            type="button"
+            aria-label="duplicate"
+            onClick={onDuplicate}
+            className={cn(ACT, 'text-textSecondary hover:text-textPrimary')}
+          >
+            <RiFileCopyLine size={16} aria-hidden />
+          </button>
+        </Tooltip>
         <Tooltip content="delete" at={tip}>
           <button id="about-delete" type="button" aria-label="delete" onClick={onRemove} className={cn(ACT, 'text-decrease')}>
             <RiDeleteBinLine size={16} aria-hidden />

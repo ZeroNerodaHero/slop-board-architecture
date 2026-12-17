@@ -1071,8 +1071,7 @@ export function FriendChat() {
     [name]
   );
 
-  const dropInto = useRef<(files: File[]) => void>(() => {});
-  const drop = useFileDrop(open && name && !recording && !noMedia ? (files) => dropInto.current(files) : null);
+  const drop = useFileDrop(open && name && !recording && !noMedia ? pickFiles : null);
 
   if (!open) return null;
 
@@ -1103,7 +1102,6 @@ export function FriendChat() {
     input.current?.focus();
     attachRef.current?.show('image');
   }
-  dropInto.current = pickFiles;
 
   function sendVoice(clip: RecordedClip) {
     if (!name) return;

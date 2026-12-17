@@ -84,7 +84,7 @@ export function OAuthPage() {
   useEffect(() => {
     if (done === null && linked === null) return;
     void reloadMe().then(() => {
-      identityChanged('login');
+      identityChanged();
       goBack();
     });
   }, [done, linked, goBack]);
@@ -206,7 +206,7 @@ function PickName() {
     try {
       await api.oauthSignup(wanted, token);
       await reloadMe();
-      identityChanged('login');
+      identityChanged();
       setClaimed(wanted);
     } catch (err) {
       if (err instanceof ApiError && err.status === 409 && /name taken/.test(err.message)) setTakenOnClaim(wanted);

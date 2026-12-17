@@ -36,7 +36,7 @@ interface OAuthVerified {
   oauth_verified?: boolean;
 }
 
-export interface Streamer extends OAuthVerified {
+export interface UserCard extends OAuthVerified {
   name: string;
   bio: string;
   verified: boolean;
@@ -172,17 +172,6 @@ export interface Person extends OAuthVerified {
   bio: string;
   presence: Presence;
   following: boolean;
-}
-
-export interface Recent extends OAuthVerified {
-  name: string;
-  verified: boolean;
-  avatar: number | null;
-  bio: string;
-  presence: Presence;
-  following: boolean;
-  ended_at: string;
-  followers: number;
 }
 
 export interface SearchHit extends OAuthVerified {
@@ -558,12 +547,6 @@ export interface OAuthIdentities {
   identities: { provider: OAuthProvider; linked_at: string; name?: string | null; avatar?: string | null }[];
 }
 
-export interface Owner {
-  name: string;
-  session: number;
-  token: number;
-}
-
 export interface Health {
   ok: boolean;
   env: string;
@@ -888,7 +871,7 @@ export const api = {
   siteJannies: () => request<Janny[]>('GET', '/api/jannies'),
   addSiteJanny: (who: string) => request<null>('POST', '/api/jannies', { name: who }),
   removeSiteJanny: (who: string) => request<null>('DELETE', `/api/jannies/${encodeURIComponent(who)}`),
-  streamer: (name: string) => request<Streamer>('GET', `/api/users/${name}`),
+  user: (name: string) => request<UserCard>('GET', `/api/users/${name}`),
   following: () => request<Followed[]>('GET', '/api/following'),
   follow: (name: string) => request<null>('POST', `/api/users/${encodeURIComponent(name)}/follow`),
   unfollow: (name: string) => request<null>('POST', `/api/users/${encodeURIComponent(name)}/unfollow`),
@@ -916,7 +899,6 @@ export const api = {
       'could not send the voice message'
     ),
   people: () => request<Person[]>('GET', '/api/people'),
-  recent: () => request<Recent[]>('GET', '/api/recent'),
   dms: () => request<DmThread[]>('GET', '/api/dms'),
   dmThread: (name: string, before?: number) =>
     request<{ name: string; friends: boolean; lines: DmLine[]; shield?: DmShield; keys?: DmKeys }>(
@@ -972,7 +954,7 @@ export const api = {
       slotsOf
     ),
   clearAboutPreset: (name: string, slot: number) => request<unknown>('DELETE', `/api/users/${encodeURIComponent(name)}/about-blocks/presets/${slot}`).then(slotsOf),
-  saveAboutFile: (name: string, type: 'image' | 'video' | 'sound', file: Blob, onProgress?: Progress) =>
+  saveAboutFile: (name: string, type: 'image' | 'video', file: Blob, onProgress?: Progress) =>
     uploadWithProgress<{ id: number; type: string; src: string }>('PUT', `/api/users/${encodeURIComponent(name)}/about-file?type=${type}`, file, onProgress),
   saveAvatar: (name: string, jpeg: Blob, onProgress?: Progress) =>
     uploadWithProgress<{ name: string; avatar: number }>('PUT', `/api/users/${name}/avatar`, jpeg, onProgress),

@@ -2,14 +2,13 @@ import { RiCloseLine } from '@remixicon/react';
 import { type KeyboardEvent, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
-import { type AboutBlock, kindWord, WANTS } from '@/infra/about-blocks';
-import { type UploadState } from '@/infra/upload';
+import { type AboutBlock, kindWord } from '@/infra/about-blocks';
 import { useStackedWindow } from '@/shared-components/useStackedWindow';
 import { cn } from '@/utils/cn';
 
-import { BlockSettings, type Size, TOOL, type Upload } from './BlockTools';
+import { BlockSettings, type Size, TOOL } from './BlockTools';
 import { BlockView, type PageMeta } from './BlockView';
-import { FormatRow, MarkRow } from './FormatTools';
+import { MarkRow } from './FormatTools';
 import { KIND_ICON } from './GridParts';
 
 type Fit = { w: number; h: number; k: number };
@@ -41,8 +40,6 @@ export function BlockModal({
   small,
   cell,
   size,
-  upload,
-  uploads,
   onPatch,
   onPicture,
   onDuplicate,
@@ -55,8 +52,6 @@ export function BlockModal({
   small: boolean;
   cell: () => HTMLElement | null;
   size?: Size;
-  upload: Upload;
-  uploads: Readonly<Record<string, UploadState>>;
   onPatch: (part: Partial<AboutBlock>) => void;
   onPicture: () => void;
   onDuplicate: () => void;
@@ -142,7 +137,6 @@ export function BlockModal({
   };
 
   const word = kindWord(b.kind);
-  const rich = WANTS[b.kind].md === true && b.kind !== 'text';
 
   return createPortal(
     <div
@@ -170,7 +164,6 @@ export function BlockModal({
             </span>
             <span className="min-w-0 truncate">{word}</span>
           </h2>
-          {rich && <FormatRow root={pop} big={small} />}
           <button id="about-modal-close" type="button" aria-label="close" onClick={onClose} className={TOOL}>
             <RiCloseLine size={16} aria-hidden />
           </button>
@@ -212,10 +205,7 @@ export function BlockModal({
           >
             <BlockSettings
               block={b}
-              name={name}
               onPatch={onPatch}
-              upload={upload}
-              uploads={uploads}
               size={size}
               onDuplicate={onDuplicate}
               onPicture={onPicture}

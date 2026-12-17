@@ -21,9 +21,9 @@ import {
   ADD_KINDS,
   PICK_COLS,
   PICK_GRID,
-  RETIRED_KINDS,
   BLOCKS_MAX,
   type BlockKind,
+  type FileKind,
   GRID_PRESETS,
   type GridPreset,
   type Rect,
@@ -83,7 +83,7 @@ import { AboutSheet } from './AboutSheet';
 import { BlockActions } from './BlockActions';
 import { BlockDock } from './BlockDock';
 import { BlockModal } from './BlockModal';
-import { TOOL, type Upload } from './BlockTools';
+import { TOOL } from './BlockTools';
 import { BlockView, type PageMeta } from './BlockView';
 import { type CellHandlers, EditorCell } from './EditorCell';
 import { tapOpens } from './gesture';
@@ -416,10 +416,10 @@ export function AboutEditor({
   };
   const copy = (id: string) => {
     const src = blocks.find((b) => b.id === id);
-    if (!src || RETIRED_KINDS.has(src.kind) || blocks.length >= BLOCKS_MAX) return;
+    if (!src || blocks.length >= BLOCKS_MAX) return;
     const spot = freeSpot(blocks, src.w, src.h, cols, src.row);
     if (!fits(blocks, spot, cols)) return;
-    const twin = { ...src, ...spot, id: newId(), items: src.items.map((i) => ({ ...i })) };
+    const twin = { ...src, ...spot, id: newId() };
     touch((list) => [...list, twin]);
     setSel(twin.id);
     setBorn(twin.id);
@@ -440,7 +440,7 @@ export function AboutEditor({
   };
   const discard = () => {
     saveNow.current = true;
-    const back = gridded(live.blocks, live.cols).map((b) => ({ ...b, items: b.items.map((i) => ({ ...i })) }));
+    const back = gridded(live.blocks, live.cols).map((b) => ({ ...b }));
     record();
     apply(back, live.cols);
     keepSel(back);
@@ -518,13 +518,11 @@ export function AboutEditor({
     setPublishing(false);
     setStatus(out.status);
   };
-  const upload: Upload = async (kind, file, key) => {
-    if (kind !== 'image' && key) {
+  const upload = async (kind: FileKind, file: File, key: string): Promise<number | null> => {
+    if (kind === 'video') {
       const sent = await uploads.run(key, null, async (onProgress) => api.saveAboutFile(name, kind, file, onProgress));
       return sent ? sent.id : null;
     }
-    if (kind !== 'image') return (await api.saveAboutFile(name, kind, file)).id;
-    if (!key) return (await api.saveAboutFile(name, kind, await fitPicture(file, ABOUT_PICTURE_MAX))).id;
     const preview = (await isHeic(file)) ? null : file;
     const saved = await uploads.run(key, preview, async (onProgress) => api.saveAboutFile(name, kind, await fitPicture(file, ABOUT_PICTURE_MAX), onProgress));
     return saved ? saved.id : null;
@@ -1325,8 +1323,6 @@ export function AboutEditor({
       small={small}
       cell={modalCell}
       size={modalRoom && modalRoom.w > 0 && modalRoom.h > 0 ? { w: modalBlock.w, h: modalBlock.h, maxW: modalRoom.w, maxH: modalRoom.h } : undefined}
-      upload={upload}
-      uploads={uploads.states}
       onPatch={(part) => patch(modalBlock.id, part)}
       onPicture={() => void changePicture(modalBlock.id)}
       onDuplicate={() => {
