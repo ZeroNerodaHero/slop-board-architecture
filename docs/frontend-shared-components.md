@@ -753,7 +753,7 @@ sidebar's small one made big. The sidebar's rows, the chat window's tabs, a chat
 speaker and a group's roster (ServerRoom.tsx) all show it. A row (the following list, a
 search's hits, the open chats) holds the word and the presence, so those are up at once; a
 chat line holds the name, the ✓ and the picture alone, a roster's row those and the word. The
-rest (the badge, the thumbnail, what a row lacks) comes from one `GET /api/streamers/:name`
+rest (the badge, what a row lacks) comes from one `GET /api/users/:name`
 asked whenever the card shows (follow-atoms keeps the answer a while, so hovering the same
 name again asks nothing). Until it answers, or when it does not, what came from the row is
 all there is: a chat line's card has no square and no status. The pointer can cross onto
@@ -925,30 +925,22 @@ lands. Marked busy, and named, so a screen reader knows what the grey is.
 
 `export const SOCIAL_ICON`: The icon for each kind: the brand's mark, filled, the way it is recognised small; a globe for any other site.
 
-`export const SOCIAL_ICON_PX`: The icon at each size. 16 and 28 are the scale the rest of the page uses; 40 is the one size past it, for a row of buttons a thumb can hit.
+`export const SOCIAL_ICON_PX`: The icon at each size. 16 and 28 are the scale the rest of the page uses; 40 is the one size past it.
 
 `export function Socials`: Where else to find them (docs/socials.md): their links as icons, in a line that wraps or as
 a grid of squares, at the size they picked. Every link leaves this origin through
-`ExternalLink` (a new tab, the word first while the links setting asks), its host in the title so
-a hover says where a `twitch` icon really goes. The watch page's tab, where the owner's
-editor opens under it on the draft. `data-layout` and `data-size` are for the tests.
+`ExternalLink` (a new tab, the word first while the links setting asks); in a row the host is
+in a tooltip, so a hover says where a `youtube` icon really goes. On `/profile/<name>` and in the
+profile popup. `data-layout` and `data-size` are for the tests.
 
 ## `frontend/src/shared-components/SocialsEditor.tsx`
 
-`export function SocialsEditor`: The links' editor (docs/socials.md), on the owner's own page under the strip it edits: the
-rows, the places to add one from (a square per kind: click it and a row of that kind appears
-with its url box focused), how the links sit and how big, and one `save links`. The strip
-above follows the draft as it is typed, so there is no preview of its own. The draft lives
-in profile-atoms, so the editor can fold away and open again on it; one `disabled` over the
-whole thing with `whyNot` in the status, the presence block's shape.
-
-`export function SocialsTab`: The socials tab under the player (docs/socials.md): a line saying when they joined (an
-account's `created_at`, the month; the day on hover; nothing for a free name, which nobody
-joined), the strip, and on my own page the editor under it. While the editor is open the
-strip is the draft as the save will keep it (a row that is not a link yet is left out), so
-what is being edited is what is on the page; `done` folds the editor and the strip is the
-saved document again (the draft is kept for the next time). Opening it loads my profile, so
-the draft and the api's rule are the name's I am.
+`export function SocialsEditor`: The links' editor (docs/socials.md), on my own `/profile/<name>` in the links' place: the
+rows (a left drag handle that moves by keyboard too, the url, the label, ×), a square per kind
+to add one (its row appears with the url box focused), the layout and size cards, `save links`
+and `cancel`. The draft is its own state, seeded from the page each time it opens and handed
+up as it changes, so a `socials` block on the page can follow it (the layout and size cards are
+left out then); a save hands the kept document back and closes it.
 
 ## `frontend/src/shared-components/StatusLine.tsx`
 
@@ -1362,8 +1354,8 @@ every group's channels at once.
 account's and fixed; for a guest it is the nick, kept in this browser, and changing it is
 becoming somebody else (the old name keeps its status and picture). Everything saves under the
 name I am now, through the api's one rule: a free name is anyone's, a claimed one its login's.
-The links are not here: they are edited on my own page, where they show
-(SocialsEditor.tsx); this tab points there.
+The links are not here: they are edited on my own `/profile/<name>`, where they show
+(SocialsEditor.tsx).
 
 ## `frontend/src/shared-components/user-modal/SecurityTab.tsx`
 

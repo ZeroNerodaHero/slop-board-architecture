@@ -315,7 +315,7 @@ const dropAll = async (ctx, names) => {
 
   await step('the watch page: the badge their chat lines wear sits beside the name in the header; a free name has none', async () => {
     const grant = await body(await anon.post(`/api/streams/${MEMBER}/watch`));
-    const card = await body(await anon.get(`/api/streamers/${MEMBER}`));
+    const card = await body(await anon.get(`/api/users/${MEMBER}`));
     expect(grant && grant.badge && grant.badge.name === card.badge.name && grant.badge.badge === card.badge.badge, `the grant's badge ${JSON.stringify(grant && grant.badge)}, the card's ${JSON.stringify(card && card.badge)}`);
     const free = await body(await anon.post(`/api/streams/${ROOM}/watch`));
     expect(free && free.badge === null, `a free name's grant says badge ${JSON.stringify(free && free.badge)}`);
@@ -661,7 +661,7 @@ const dropAll = async (ctx, names) => {
     expect(hidden.ok, `the owner's line in staff: ${JSON.stringify(hidden)}`);
     await new Promise((r) => setTimeout(r, 1500));
     const inboxBefore = await body(await member.get('/api/notifications'));
-    expect(!inboxBefore.items.some((i) => i.kind === 'chat' && i.room === `${slug}/staff`), `the member got a row for a channel they do not see: ${JSON.stringify(inboxBefore.items.filter((i) => i.kind === 'chat'))}`);
+    expect(!inboxBefore.items.some((i) => i.kind === 'chat' && i.channel === `${slug}/staff`), `the member got a row for a channel they do not see: ${JSON.stringify(inboxBefore.items.filter((i) => i.kind === 'chat'))}`);
     const given = await maker.post(`/api/groups/${slug}/roles/${staffers.id}/members`, { data: { name: MEMBER } });
     expect(given.status() === 204, `giving the role got ${given.status()}`);
     const nowSees = await body(await member.get(`/api/groups/${slug}`));
@@ -691,7 +691,7 @@ const dropAll = async (ctx, names) => {
     expect(seen.ok, `the owner's second line: ${JSON.stringify(seen)}`);
     await new Promise((r) => setTimeout(r, 1500));
     const inboxAfter = await body(await member.get('/api/notifications'));
-    expect(inboxAfter.items.some((i) => i.kind === 'chat' && i.room === `${slug}/staff` && /staff again/.test(i.text)), `with the role no row came: ${JSON.stringify(inboxAfter.items.filter((i) => i.kind === 'chat'))}`);
+    expect(inboxAfter.items.some((i) => i.kind === 'chat' && i.channel === `${slug}/staff` && /staff again/.test(i.text)), `with the role no row came: ${JSON.stringify(inboxAfter.items.filter((i) => i.kind === 'chat'))}`);
     const search = async (ctx, q) => {
       const res = await ctx.get(`/chat/${slug}/general/search?q=${encodeURIComponent(q)}`);
       const answer = await body(res);

@@ -23,7 +23,7 @@ account you are the name in `nickAtom` (localstorage), see chat-atoms.
 ## `atoms/calendar-atoms.ts`
 
 The calendar on the watch page: a week of the name's sessions from
-`GET /api/streamers/:name/sessions?from=&to=`, as rows; `Calendar.tsx` turns them into blocks
+`GET /api/users/:name/sessions?from=&to=`, as rows; `Calendar.tsx` turns them into blocks
 in the viewer's zone. A week runs monday to sunday: `page` 0 is the one with today in it, 1
 the week before, and so on. The rows are asked again when the stream on screen starts or
 ends, so the open block appears and closes with no reload, and when the grid is opened on
@@ -88,7 +88,7 @@ asks again behind it. Search goes to `GET /api/search` a beat after the last let
 (`setSearchQuery`), and what it answered is kept a short while, so letters it has seen, or
 more letters than an answer that was complete, are shown without asking. What the person
 card needs past what its row holds (a chat line's speaker: the word and the status) comes
-from `GET /api/streamers/:name` when a card shows, kept a short while per name. A guest
+from `GET /api/users/:name` when a card shows, kept a short while per name. A guest
 follows too, in this browser alone (the last part of this file): the names are kept here,
 localstorage like the nick, and told to nobody, and how each of them is comes from that
 same profile read, a name each.
@@ -149,14 +149,9 @@ here guesses. Same shape as the other atom modules. See docs/status.md.
 ## `atoms/profile-atoms.ts`
 
 My profile, from anywhere: the status (one line beside the name; `bio` on the wire, since
-`status` is the presence choice's word, docs/status.md), the picture, what my stream's page
-shows while I am not live (the offline picture and the line under the word), and where
-else to find me (the links, docs/socials.md), edited on my own page under the player. All saved under the name I am, which is the login, else the nick
-lowercased (every valid nick is a valid name). The user modal's profile tab edits the
-first three and the corner panel shows the picture. Its own atoms, not the go live page's
-(that page keeps only the thumbnails and the picture library, under the name it streams as,
-and resets them when it is left). The links are bridged to the watch page below, so my own
-page follows a save.
+`status` is the presence choice's word, docs/status.md), and the picture. Read under
+the name I am (`myNameAtom`: the login, else the nick lowercased), written only while logged
+in. The user modal's profile tab edits them and the corner panel shows the picture.
 
 ## `atoms/profile-popup-atoms.ts`
 
@@ -256,7 +251,7 @@ The chat welcome (docs/chat.md): a line from the bot `Eques` at the top of a str
 when it is opened, drawn on that viewer's screen alone (ChatPanel.tsx `WelcomeLine`). Never
 sent, never in the room's lines: no history, no unread, no mention. The streamer keeps whether
 it is said and the words (`welcome_on`, `welcome` on the profile read and the watch grant;
-`PUT /api/streamers/:name/welcome`); a viewer may turn every stream's off for this browser.
+`PUT /api/users/:name/welcome`); a viewer may turn every stream's off for this browser.
 
 ## `calendar.ts`
 
@@ -666,7 +661,7 @@ the result on both sides from the same fractions.
 
 ## `socials.ts`
 
-Where else to find them (docs/socials.md): the links under the player, as one document the
+Where else to find them (docs/socials.md): the links on `/profile/<name>`, as one document the
 owner replaces whole, like the bio. How the links sit (`row` or `grid`), how big, and the
 links themselves: a kind from a fixed list (the icon the page draws), an http(s) url, and
 words of theirs if they gave any. The api checks every field at the door; the page checks

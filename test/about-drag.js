@@ -37,7 +37,7 @@ async function open(browser, viewport, mobile) {
     const p = new URL(req.url()).pathname;
     const m = req.method();
     const json = (body) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
-    if (m === 'GET' && p.endsWith(`/api/streamers/${NAME}/about-blocks`)) return json(pageOf([]));
+    if (m === 'GET' && p.endsWith(`/api/users/${NAME}/about-blocks`)) return json(pageOf([]));
     if (m === 'GET' && p.endsWith('/about-blocks/draft')) return json(pageOf([]));
     if (m === 'PUT' && p.endsWith('/about-blocks')) {
       const body = req.postDataJSON();

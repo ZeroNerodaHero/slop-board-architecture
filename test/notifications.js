@@ -82,7 +82,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   });
 
   await step('a follow is a row in the followed inbox, unread, once: an unfollow and a follow again add none', async () => {
-    const follow = await fan.post(`/api/streamers/${STAR}/follow`);
+    const follow = await fan.post(`/api/users/${STAR}/follow`);
     expect(follow.status() === 204, `fan following star got ${follow.status()}`);
     const { items } = await inbox(star);
     expect(items.length === 1, `star's inbox has ${items.length} rows (want 1): ${JSON.stringify(items)}`);
@@ -91,8 +91,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       row.kind === 'follow' && row.name === FAN && row.verified === true && row.read === false && row.text === '' && row.session === null && row.at > 0,
       `the follow row: ${JSON.stringify(row)}`
     );
-    await fan.post(`/api/streamers/${STAR}/unfollow`);
-    await fan.post(`/api/streamers/${STAR}/follow`);
+    await fan.post(`/api/users/${STAR}/unfollow`);
+    await fan.post(`/api/users/${STAR}/follow`);
     const after = await inbox(star);
     expect(after.items.length === 1 && after.items[0].id === row.id, `after unfollow and follow again: ${JSON.stringify(after.items)}`);
     const fansOwn = await inbox(fan);
@@ -115,7 +115,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const off = await fan.put('/api/notifications/settings', { data: { live: false } });
     expect(off.status() === 200, `switching live off got ${off.status()}`);
     const second = await streamOnce();
-    const follow = await pal.post(`/api/streamers/${FAN}/follow`);
+    const follow = await pal.post(`/api/users/${FAN}/follow`);
     expect(follow.status() === 204, `pal following fan got ${follow.status()}`);
     const { items } = await inbox(fan);
     const live = items.filter((n) => n.kind === 'live');
@@ -129,7 +129,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   let lastLine = 0;
   await step("a friend's line is a dm row; the next line replaces it (one unread row, the newest words); reading the thread reads it", async () => {
-    const back = await fan.post(`/api/streamers/${PAL}/follow`);
+    const back = await fan.post(`/api/users/${PAL}/follow`);
     expect(back.status() === 204, `fan following pal got ${back.status()}`);
     const first = await pal.post(`/api/dm/${FAN}`, { data: { text: 'hi fan' } });
     expect(first.status() === 201, `pal's line got ${first.status()}: ${JSON.stringify(await body(first))}`);
@@ -246,7 +246,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   });
 
   await step('a row pushed into the open list is there within 5s, marked, and read at once; escape closes the list', async () => {
-    const follow = await star.post(`/api/streamers/${FAN}/follow`);
+    const follow = await star.post(`/api/users/${FAN}/follow`);
     expect(follow.status() === 204, `star following fan got ${follow.status()}`);
     await page.waitForFunction((n) => [...document.querySelectorAll('#notifications-list [data-kind="follow"]')].some((e) => e.textContent.includes(n) && e.dataset.fresh), STAR, {
       timeout: 5000
@@ -513,9 +513,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       releaseFail();
       await sleep(300);
       expect(gets === 1, `inbox GETs before the push: ${gets}`);
-      const off = await star.post(`/api/streamers/${FAN}/unfollow`);
+      const off = await star.post(`/api/users/${FAN}/unfollow`);
       expect(off.status() === 204, `unfollow got ${off.status()}`);
-      const follow = await star.post(`/api/streamers/${FAN}/follow`);
+      const follow = await star.post(`/api/users/${FAN}/follow`);
       expect(follow.status() === 204, `star following fan got ${follow.status()}`);
       await sleep(1000);
       const pushed = await inbox(fan);
@@ -597,10 +597,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       expect(fetched === 200, `the held inbox GET got ${fetched}`);
       await p.waitForSelector('#my-presence[data-presence="online"]', { timeout: 10000 });
       const prior = new Set((await inbox(fan)).items.map((n) => n.id));
-      const off = await pal.post(`/api/streamers/${FAN}/unfollow`);
+      const off = await pal.post(`/api/users/${FAN}/unfollow`);
       expect(off.status() === 204, `unfollow got ${off.status()}`);
       needFollow = true;
-      const follow = await pal.post(`/api/streamers/${FAN}/follow`);
+      const follow = await pal.post(`/api/users/${FAN}/follow`);
       expect(follow.status() === 204, `pal following fan got ${follow.status()}`);
       needFollow = false;
       let row = null;
@@ -646,7 +646,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       return `follow ${row.id} listed`;
     } finally {
       release();
-      if (needFollow) await pal.post(`/api/streamers/${FAN}/follow`);
+      if (needFollow) await pal.post(`/api/users/${FAN}/follow`);
       await p.close();
       await ctx.close();
     }
@@ -734,9 +734,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   await step("a held thread, released after logout and a client-side login, is not the next account's open chat", async () => {
     const aText = `secret-for-${FAN}-only`;
     const bText = `${STAR} can see this`;
-    const starFollows = await star.post(`/api/streamers/${PAL}/follow`);
+    const starFollows = await star.post(`/api/users/${PAL}/follow`);
     expect(starFollows.status() === 204, `star following pal got ${starFollows.status()}`);
-    const palFollows = await pal.post(`/api/streamers/${STAR}/follow`);
+    const palFollows = await pal.post(`/api/users/${STAR}/follow`);
     expect(palFollows.status() === 204, `pal following star got ${palFollows.status()}`);
     let linked = true;
     const aSent = await body(await pal.post(`/api/dm/${FAN}`, { data: { text: aText } }));
@@ -832,8 +832,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       release();
       try {
         if (linked) {
-          const undoStar = await star.post(`/api/streamers/${PAL}/unfollow`);
-          const undoPal = await pal.post(`/api/streamers/${STAR}/unfollow`);
+          const undoStar = await star.post(`/api/users/${PAL}/unfollow`);
+          const undoPal = await pal.post(`/api/users/${STAR}/unfollow`);
           expect(undoStar.status() === 204 && undoPal.status() === 204, `unfollowing got ${undoStar.status()} and ${undoPal.status()}`);
         }
       } finally {
@@ -1340,8 +1340,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const already = Array.isArray(starList) && starList.some((f) => f.name === friend && f.mutual === true);
     let linked = false;
     if (!already) {
-      const starFollows = await star.post(`/api/streamers/${friend}/follow`);
-      const palFollows = await pal.post(`/api/streamers/${other}/follow`);
+      const starFollows = await star.post(`/api/users/${friend}/follow`);
+      const palFollows = await pal.post(`/api/users/${other}/follow`);
       expect(starFollows.status() === 204 && palFollows.status() === 204, `making them friends got ${starFollows.status()} and ${palFollows.status()}`);
       linked = true;
     }
@@ -1440,8 +1440,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       release();
       try {
         if (linked) {
-          const undoStar = await star.post(`/api/streamers/${friend}/unfollow`);
-          const undoPal = await pal.post(`/api/streamers/${other}/unfollow`);
+          const undoStar = await star.post(`/api/users/${friend}/unfollow`);
+          const undoPal = await pal.post(`/api/users/${other}/unfollow`);
           expect(undoStar.status() === 204 && undoPal.status() === 204, `unfollowing got ${undoStar.status()} and ${undoPal.status()}`);
         }
       } finally {
@@ -1850,7 +1850,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
         }),
       { server, channel, text }
     );
-  const chatRows = (items, room) => items.filter((n) => n.kind === 'chat' && n.room === room);
+  const chatRows = (items, room) => items.filter((n) => n.kind === 'chat' && n.channel === room);
 
   await step("a line in a channel is one chat row in each other member's inbox, none in the speaker's; the next line replaces it; the read route reads it", async () => {
     for (const [ctx, name] of [
@@ -1884,7 +1884,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const gbRow = await until(async () => chatRows((await inbox(gb)).items, room).find((n) => n.text === first));
     expect(gbRow, `${GB}'s inbox has no chat row for the line: ${JSON.stringify((await inbox(gb)).items)}`);
     expect(
-      gbRow.name === GA && gbRow.verified === true && gbRow.read === false && gbRow.session === null && gbRow.room === room,
+      gbRow.name === GA && gbRow.verified === true && gbRow.read === false && gbRow.session === null && gbRow.channel === room,
       `the chat row: ${JSON.stringify(gbRow)}`
     );
     const gmRow = await until(async () => chatRows((await inbox(gm)).items, room).find((n) => n.text === first));
@@ -1967,7 +1967,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await gbPage.click('#notifications');
     await gbPage.waitForSelector('#notifications-list [data-kind="chat"]', { timeout: 10000 });
     const rows = await gbPage.$$eval('#notifications-list [data-kind="chat"]', (els) =>
-      els.map((e) => ({ href: e.getAttribute('href'), room: e.dataset.room, fresh: e.hasAttribute('data-fresh'), text: e.textContent || '' }))
+      els.map((e) => ({ href: e.getAttribute('href'), room: e.dataset.channel, fresh: e.hasAttribute('data-fresh'), text: e.textContent || '' }))
     );
     const row = rows.find((r) => r.fresh);
     expect(row, `no fresh chat row on screen: ${JSON.stringify(rows)}`);
@@ -2014,10 +2014,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   });
 
   await step('cleanup', async () => {
-    await fan.post(`/api/streamers/${STAR}/unfollow`);
-    await fan.post(`/api/streamers/${PAL}/unfollow`);
-    await pal.post(`/api/streamers/${FAN}/unfollow`);
-    await star.post(`/api/streamers/${FAN}/unfollow`);
+    await fan.post(`/api/users/${STAR}/unfollow`);
+    await fan.post(`/api/users/${PAL}/unfollow`);
+    await pal.post(`/api/users/${FAN}/unfollow`);
+    await star.post(`/api/users/${FAN}/unfollow`);
     if (slug) {
       const gone = await gm.delete(`/api/groups/${slug}`);
       expect(gone.status() === 204, `deleting the group got ${gone.status()}`);

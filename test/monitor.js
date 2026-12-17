@@ -160,17 +160,17 @@ async function stateWhen(api, ready, what, ms = 40000) {
 
   await step("the local box's endpoint and call timings come through the agent, and the page lists them", async () => {
     if (!OPS_TOKEN) return { skip: 'no OPS_TOKEN in .env, so the agent is not asked' };
-    for (let i = 0; i < 5; i++) await api.get(`${BASE}/api/streamers/timing-probe-${i}`);
+    for (let i = 0; i < 5; i++) await api.get(`${BASE}/api/users/timing-probe-${i}`);
     const until = Date.now() + 45000;
     let rows = [];
     while (Date.now() < until) {
       const res = await api.get(`${MON}/api/monitor/timings?range=1h&target=local`);
       if (res.ok()) rows = (await res.json()).rows;
-      if (rows.some((r) => r.name === '/api/streamers/{name}') && rows.some((r) => r.kind === 'db')) break;
+      if (rows.some((r) => r.name === '/api/users/{name}') && rows.some((r) => r.kind === 'db')) break;
       await sleep(1000);
     }
-    const route = rows.find((r) => r.kind === 'http' && r.method === 'GET' && r.name === '/api/streamers/{name}');
-    expect(route, `no GET /api/streamers/{name} line in ${rows.length} rows (is TIMINGS_FROM set on the agent, and does the stack run this build?)`);
+    const route = rows.find((r) => r.kind === 'http' && r.method === 'GET' && r.name === '/api/users/{name}');
+    expect(route, `no GET /api/users/{name} line in ${rows.length} rows (is TIMINGS_FROM set on the agent, and does the stack run this build?)`);
     expect(route.n >= 5 && route.p50 > 0 && route.p99 >= route.p50 && route.max >= route.p99, `the route line: ${JSON.stringify(route)}`);
     expect(!rows.some((r) => r.name.includes('timing-probe')), 'a raw path made it into the names');
     expect(rows.some((r) => r.kind === 'db') && rows.some((r) => r.kind === 'redis'), `kinds: ${[...new Set(rows.map((r) => r.kind))]}`);
@@ -183,7 +183,7 @@ async function stateWhen(api, ready, what, ms = 40000) {
       await page.waitForSelector('table.eps tr.ep', { timeout: 20000 });
       await page.locator('table.eps th', { hasText: 'p99' }).first().click();
       expect(/sort=-p99/.test(page.url()), `the url does not carry the sort: ${page.url()}`);
-      await page.locator('table.eps tr.ep', { hasText: '/api/streamers/{name}' }).first().click();
+      await page.locator('table.eps tr.ep', { hasText: '/api/users/{name}' }).first().click();
       await page.waitForSelector('.drawer.on .dr-body canvas', { timeout: 15000 });
       expect(/row=/.test(page.url()), `the url does not carry the open row: ${page.url()}`);
       await page.keyboard.press('Escape');
@@ -194,7 +194,7 @@ async function stateWhen(api, ready, what, ms = 40000) {
     const totals = (await (await api.get(`${MON}/api/monitor/timings?range=1h&target=local`)).json()).totals;
     const http = totals.find((t) => t.kind === 'http');
     expect(http && http.n >= 5 && http.sum_ms > 0 && http.p95 > 0, `the http total: ${JSON.stringify(http)}`);
-    return `${rows.length} lines, ${[...new Set(rows.map((r) => r.kind))].join('/')} · GET /api/streamers/{name} p50 ${route.p50} ms p99 ${route.p99} ms · http p95 ${http.p95} ms`;
+    return `${rows.length} lines, ${[...new Set(rows.map((r) => r.kind))].join('/')} · GET /api/users/{name} p50 ${route.p50} ms p99 ${route.p99} ms · http p95 ${http.p95} ms`;
   });
 
   await step("the local box's containers as a graph, with no addresses in it", async () => {

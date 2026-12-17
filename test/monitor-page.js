@@ -295,7 +295,7 @@ const TIMING_FIXTURE = (() => {
   for (const target of ['test-machine', 'eve-thinkpad-t490']) {
     rows.push(
       line(target, 'http', 'in', 'GET', '/api/health', 'api', 1200, 600, 2),
-      line(target, 'http', 'in', 'GET', '/api/streamers/{name}', 'api', 800, 9600, 60, { e4: 12 }),
+      line(target, 'http', 'in', 'GET', '/api/users/{name}', 'api', 800, 9600, 60, { e4: 12 }),
       line(target, 'http', 'in', 'POST', '/api/errors', 'api', 40, 520, 30, { e5: 1 }),
       line(target, 'ws', 'in', 'GET', '/rt', 'events', 300, 2100, 25),
       line(target, 'session', 'in', 'ws', '/rt', 'events', 120, 3600000, 900000, { open: 14, msgs: 9000, bytes: 4e6, msgs_rate: 2.5, bytes_rate: 1100 }),
@@ -357,7 +357,7 @@ async function cardsStayFixed(browser, MON) {
     expect(JSON.stringify((await cards()).map((c) => c.split('=')[0])) === JSON.stringify(ids), 'a click moved the cards');
     await search('streamers');
     const both = await tableRows();
-    expect(both.length === 2 && both.every((r) => r.includes('/api/streamers/{name}')), `the card and the search together left ${both.length} rows`);
+    expect(both.length === 2 && both.every((r) => r.includes('/api/users/{name}')), `the card and the search together left ${both.length} rows`);
     await search('rt');
     expect(!(await tableRows()).length && JSON.stringify(await pressed()) === '["in|http"]', 'a search outside the picked card did not leave an empty table with the card still picked');
     await search('');

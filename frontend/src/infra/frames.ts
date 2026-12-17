@@ -126,12 +126,12 @@ export type ServerFrame =
       at: number;
       text: string;
       session: number | null;
-      room?: string;
+      channel?: string;
       sealed?: boolean;
     }
   | { type: 'notify_read'; name: string; id: number }
   | { type: 'notify_removed'; name: string; id: number }
-  | { type: 'chat_read'; name: string; room: string }
+  | { type: 'chat_read'; name: string; channel: string }
   | ({ type: 'group'; group: string } & GroupChange)
   | ({ type: 'call'; caller: string; callee: string } & CallChange)
   | ({ type: 'board_feed' } & FeedPost)
