@@ -58,7 +58,7 @@ pub(crate) fn tokens(text: &str) -> Vec<String> {
 }
 
 async fn known(db: &PgPool, names: &[String]) -> Result<HashSet<String>, sqlx::Error> {
-    let rows: Vec<String> = sqlx::query_scalar("SELECT s.name FROM streamers s WHERE s.name = ANY($1) AND s.password_hash IS NOT NULL")
+    let rows: Vec<String> = sqlx::query_scalar("SELECT s.name FROM users s WHERE s.name = ANY($1) AND s.password_hash IS NOT NULL")
         .bind(names)
         .fetch_all(db)
         .await?;
@@ -147,7 +147,7 @@ async fn recent_speakers(redis: &Redis, room: &str) -> Vec<Uuid> {
 fn recent_chatters() -> &'static str {
     "SELECT u.id AS user_id, min(c.ord) AS ord
      FROM unnest($5::uuid[]) WITH ORDINALITY AS c(uid, ord)
-     JOIN streamers u ON u.id = c.uid
+     JOIN users u ON u.id = c.uid
      GROUP BY 1"
 }
 
@@ -155,7 +155,7 @@ fn picked_sql(picked: &str) -> String {
     format!(
         "WITH picked AS ({picked})
          SELECT s.name, s.password_hash IS NOT NULL, {}, (EXTRACT(EPOCH FROM s.avatar_at))::bigint
-         FROM picked p JOIN streamers s ON s.id = p.id
+         FROM picked p JOIN users s ON s.id = p.id
          ORDER BY p.tier, p.ord, s.name USING ~<~",
         linked_sql!("s"),
     )
@@ -166,11 +166,11 @@ fn channel_sql() -> String {
     let chatters = recent_chatters();
     let sees = sees_sql("s.id", "false");
     picked_sql(&format!(
-        "(SELECT s.id, 1 AS tier, said.ord FROM ({chatters}) said JOIN streamers s ON s.id = said.user_id
+        "(SELECT s.id, 1 AS tier, said.ord FROM ({chatters}) said JOIN users s ON s.id = said.user_id
               JOIN channels c ON c.server = $1 AND c.name = $7
           WHERE {fit} AND {sees} ORDER BY said.ord LIMIT $4)
          UNION ALL
-         (SELECT s.id, 2, 0::bigint FROM memberships m JOIN streamers s ON s.id = m.user_id
+         (SELECT s.id, 2, 0::bigint FROM memberships m JOIN users s ON s.id = m.user_id
               JOIN channels c ON c.server = $1 AND c.name = $7
           WHERE $6 AND m.group_name = $1 AND {fit} AND {sees} ORDER BY s.name USING ~<~ LIMIT $4)"
     ))
@@ -196,7 +196,7 @@ async fn dm_hits(db: &PgPool, me: Uuid, name: &str, q: &str) -> Result<Vec<Hit>,
                 s.id <> $2
                 AND EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = $2 AND f.followed_id = s.id)
                 AND EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = s.id AND f.followed_id = $2)
-         FROM streamers s WHERE s.name = $1 AND s.password_hash IS NOT NULL",
+         FROM users s WHERE s.name = $1 AND s.password_hash IS NOT NULL",
     ))
     .bind(&name)
     .bind(me)
@@ -403,15 +403,15 @@ mod tests {
     }
 
     async fn forget(pool: &PgPool, ids: &[Uuid], rooms: &[String]) {
-        sqlx::query("DELETE FROM chat_lines WHERE room = ANY($1)").bind(rooms).execute(pool).await.unwrap();
+        sqlx::query("DELETE FROM chat_lines WHERE channel = ANY($1)").bind(rooms).execute(pool).await.unwrap();
         for room in rooms {
             let _: i64 = redis().await.del(crate::chat::room_key(room)).await.unwrap();
         }
-        sqlx::query("DELETE FROM streamers WHERE id = ANY($1)").bind(ids).execute(pool).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(ids).execute(pool).await.unwrap();
     }
 
     async fn a_member(pool: &PgPool, group: &str, user: Uuid) {
-        sqlx::query("INSERT INTO memberships (name, group_name, user_id) SELECT name, $1, id FROM streamers WHERE id = $2")
+        sqlx::query("INSERT INTO memberships (name, group_name, user_id) SELECT name, $1, id FROM users WHERE id = $2")
             .bind(group)
             .bind(user)
             .execute(pool)
@@ -525,7 +525,7 @@ mod tests {
         let mentions = resolve(&pool, &format!("hey @{} and @{}", n("a"), n("u"))).await;
         crate::history::store(&pool, &room, "1729000000000-0", (&n("c"), Some(me)), &text, None, (None, None), true, &[], None, &mentions).await.unwrap();
         crate::history::store(&pool, &room, "1729000000001-0", (&n("c"), Some(me)), "plain", None, (None, None), true, &[], None, &[]).await.unwrap();
-        let kept: Vec<String> = sqlx::query_scalar("SELECT mentions FROM chat_lines WHERE room = $1 AND id = '1729000000000-0'").bind(&room).fetch_one(&pool).await.unwrap();
+        let kept: Vec<String> = sqlx::query_scalar("SELECT mentions FROM chat_lines WHERE channel = $1 AND id = '1729000000000-0'").bind(&room).fetch_one(&pool).await.unwrap();
         assert_eq!(kept, vec![n("a")]);
         let lines = crate::history::by_account(&pool, std::slice::from_ref(&room), me, None, 10).await.unwrap();
         let json: Vec<serde_json::Value> = lines.iter().map(|(_, line)| serde_json::to_value(line).unwrap()).collect();

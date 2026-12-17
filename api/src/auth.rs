@@ -76,7 +76,7 @@ pub(crate) fn is_password(stored: &str) -> bool {
 }
 
 pub(crate) async fn has_password(db: &PgPool, id: Uuid) -> Result<bool, sqlx::Error> {
-    let stored: Option<Option<String>> = sqlx::query_scalar("SELECT password_hash FROM streamers WHERE id = $1").bind(id).fetch_optional(db).await?;
+    let stored: Option<Option<String>> = sqlx::query_scalar("SELECT password_hash FROM users WHERE id = $1").bind(id).fetch_optional(db).await?;
     Ok(stored.flatten().as_deref().is_some_and(is_password))
 }
 
@@ -125,13 +125,13 @@ async fn verify_blocking(password: String, hash: Option<String>) -> Verdict {
 }
 
 pub(crate) async fn password_matches(db: &PgPool, id: Uuid, password: &str) -> bool {
-    let stored: Option<String> = sqlx::query_scalar("SELECT password_hash FROM streamers WHERE id = $1").bind(id).fetch_optional(db).await.ok().flatten().flatten();
+    let stored: Option<String> = sqlx::query_scalar("SELECT password_hash FROM users WHERE id = $1").bind(id).fetch_optional(db).await.ok().flatten().flatten();
     let stored = stored.filter(|h| is_password(h));
     matches!(verify_blocking(password.to_owned(), stored).await, Verdict::Right { .. })
 }
 
 async fn upgrade_hash(db: &PgPool, id: Uuid, old: &str, new: &str) {
-    let result = sqlx::query("UPDATE streamers SET password_hash = $3 WHERE id = $1 AND password_hash = $2")
+    let result = sqlx::query("UPDATE users SET password_hash = $3 WHERE id = $1 AND password_hash = $2")
         .bind(id)
         .bind(old)
         .bind(new)
@@ -238,7 +238,7 @@ pub(crate) async fn whoami(db: &PgPool, headers: &HeaderMap) -> Result<Option<Ac
             UPDATE logins SET last_seen = now()
             WHERE token_hash = $1 AND expires_at > now() AND last_seen < now() - interval '1 hour'
          )
-         SELECT s.id, s.name FROM logins l JOIN streamers s ON s.id = l.user_id
+         SELECT s.id, s.name FROM logins l JOIN users s ON s.id = l.user_id
          WHERE l.token_hash = $1 AND l.expires_at > now()",
     )
     .bind(token_hash(&token))
@@ -250,7 +250,7 @@ pub(crate) async fn whoami(db: &PgPool, headers: &HeaderMap) -> Result<Option<Ac
 pub(crate) async fn whoami_readonly(db: &PgPool, headers: &HeaderMap) -> Result<Option<Account>, sqlx::Error> {
     let Some(token) = cookie_token(headers) else { return Ok(None) };
     let row: Option<AccountRow> = sqlx::query_as(
-        "SELECT s.id, s.name FROM logins l JOIN streamers s ON s.id = l.user_id
+        "SELECT s.id, s.name FROM logins l JOIN users s ON s.id = l.user_id
          WHERE l.token_hash = $1 AND l.expires_at > now()",
     )
     .bind(token_hash(&token))
@@ -271,7 +271,7 @@ pub(crate) async fn is_held(db: &PgPool, name: &str, except: Option<Uuid>) -> Re
 
 pub(crate) async fn renamed_to(db: &PgPool, name: &str) -> Result<Option<String>, sqlx::Error> {
     sqlx::query_scalar(
-        "SELECT s.name FROM held_names h JOIN streamers s ON s.id = h.user_id WHERE h.name = $1 AND h.until > now()",
+        "SELECT s.name FROM held_names h JOIN users s ON s.id = h.user_id WHERE h.name = $1 AND h.until > now()",
     )
     .bind(name)
     .fetch_optional(db)
@@ -280,7 +280,7 @@ pub(crate) async fn renamed_to(db: &PgPool, name: &str) -> Result<Option<String>
 
 pub(crate) async fn is_claimed(db: &PgPool, name: &str) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM streamers WHERE name = $1 AND password_hash IS NOT NULL)
+        "SELECT EXISTS (SELECT 1 FROM users WHERE name = $1 AND password_hash IS NOT NULL)
              OR EXISTS (SELECT 1 FROM held_names WHERE name = $1 AND until > now())",
     )
     .bind(name)
@@ -435,9 +435,9 @@ async fn signup(State(s): State<AppState>, headers: HeaderMap, body: Result<Json
     }
     let hash = hash_blocking(password).await?;
     let claimed: Option<Uuid> = sqlx::query_scalar(
-        "INSERT INTO streamers (name, password_hash) VALUES ($1, $2)
+        "INSERT INTO users (name, password_hash) VALUES ($1, $2)
          ON CONFLICT (name) DO UPDATE SET password_hash = EXCLUDED.password_hash
-         WHERE streamers.password_hash IS NULL
+         WHERE users.password_hash IS NULL
          RETURNING id",
     )
     .bind(&name)
@@ -471,7 +471,7 @@ async fn login(State(s): State<AppState>, headers: HeaderMap, body: Result<Json<
         let wait = if from_ip > LOGIN_PER_IP { ip_ttl.max(name_ttl) } else { name_ttl };
         return Err(too_many().retry_after(if wait > 0 { wait } else { LOGIN_WINDOW_SECS }));
     }
-    let stored: Option<(Uuid, Option<String>)> = sqlx::query_as("SELECT id, password_hash FROM streamers WHERE name = $1")
+    let stored: Option<(Uuid, Option<String>)> = sqlx::query_as("SELECT id, password_hash FROM users WHERE name = $1")
         .bind(&name)
         .fetch_optional(&s.db)
         .await?;
@@ -532,7 +532,7 @@ async fn me(State(s): State<AppState>, Me(me): Me) -> ApiResult {
         return Ok(Json(json!({ "id": null, "name": null, "renamed_at": null, "has_password": null, "oauth_verified": null, "held": [] })));
     };
     let row: Option<(Option<DateTime<Utc>>, Option<String>, bool)> =
-        sqlx::query_as(concat!("SELECT s.renamed_at, s.password_hash, ", crate::oauth::linked_sql!("s"), " FROM streamers s WHERE s.id = $1"))
+        sqlx::query_as(concat!("SELECT s.renamed_at, s.password_hash, ", crate::oauth::linked_sql!("s"), " FROM users s WHERE s.id = $1"))
             .bind(me.id)
             .fetch_optional(&s.db)
             .await?;
@@ -549,7 +549,7 @@ async fn check_password(s: &AppState, headers: &HeaderMap, me: &Account, raw: &s
     let Some(password) = clean_password(raw) else { return Err(wrong_password()) };
     let key = login_key(&client_ip(headers), &me.name);
     limit(s, &key, LOGIN_WINDOW_SECS, LOGIN_PER_NAME, "too many tries. wait 15 minutes").await?;
-    let stored: Option<Option<String>> = sqlx::query_scalar("SELECT password_hash FROM streamers WHERE id = $1")
+    let stored: Option<Option<String>> = sqlx::query_scalar("SELECT password_hash FROM users WHERE id = $1")
         .bind(me.id)
         .fetch_optional(&s.db)
         .await?;
@@ -579,7 +579,7 @@ async fn change_password(
     let hash = hash_blocking(new).await?;
     let keep = cookie_token(&headers).map(|t| token_hash(&t)).unwrap_or_default();
     sqlx::query(
-        "WITH changed AS (UPDATE streamers SET password_hash = $2 WHERE id = $1)
+        "WITH changed AS (UPDATE users SET password_hash = $2 WHERE id = $1)
          DELETE FROM logins WHERE user_id = $1 AND token_hash <> $3",
     )
     .bind(me.id)
@@ -622,7 +622,7 @@ pub(crate) async fn take_free_row(conn: &mut PgConnection, free: Uuid, me: Uuid,
     .bind(me)
     .execute(&mut *conn)
     .await?;
-    let gone = sqlx::query("DELETE FROM streamers WHERE id = $1 AND password_hash IS NULL").bind(free).execute(&mut *conn).await?;
+    let gone = sqlx::query("DELETE FROM users WHERE id = $1 AND password_hash IS NULL").bind(free).execute(&mut *conn).await?;
     if gone.rows_affected() == 0 {
         return Err(name_taken());
     }
@@ -649,7 +649,7 @@ async fn change_name(
     }
 
     let mut tx = s.db.begin().await?;
-    let last: Option<Option<DateTime<Utc>>> = sqlx::query_scalar("SELECT renamed_at FROM streamers WHERE id = $1 FOR UPDATE")
+    let last: Option<Option<DateTime<Utc>>> = sqlx::query_scalar("SELECT renamed_at FROM users WHERE id = $1 FOR UPDATE")
         .bind(me.id)
         .fetch_optional(&mut *tx)
         .await?;
@@ -661,7 +661,7 @@ async fn change_name(
         .await?;
     rename_wait(last.flatten(), own_hold.is_some(), Utc::now())?;
     let taken: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM streamers WHERE name = $1 AND password_hash IS NOT NULL)
+        "SELECT EXISTS (SELECT 1 FROM users WHERE name = $1 AND password_hash IS NOT NULL)
              OR EXISTS (SELECT 1 FROM held_names WHERE name = $1 AND user_id <> $2)",
     )
     .bind(&new)
@@ -671,13 +671,13 @@ async fn change_name(
     if taken {
         return Err(name_taken());
     }
-    let free: Option<Uuid> = sqlx::query_scalar("SELECT id FROM streamers WHERE name = $1").bind(&new).fetch_optional(&mut *tx).await?;
+    let free: Option<Uuid> = sqlx::query_scalar("SELECT id FROM users WHERE name = $1").bind(&new).fetch_optional(&mut *tx).await?;
     let orphaned = match free {
         Some(free) => take_free_row(&mut tx, free, me.id, &new).await?,
         None => Vec::new(),
     };
     let renamed_at: Option<DateTime<Utc>> = match sqlx::query_scalar(
-        "UPDATE streamers SET name = $2, renamed_at = CASE WHEN $3 THEN renamed_at ELSE now() END WHERE id = $1 RETURNING renamed_at",
+        "UPDATE users SET name = $2, renamed_at = CASE WHEN $3 THEN renamed_at ELSE now() END WHERE id = $1 RETURNING renamed_at",
     )
         .bind(me.id)
         .bind(&new)
@@ -727,7 +727,7 @@ pub(crate) async fn passwd(db: &PgPool, name: &str) -> anyhow::Result<()> {
     let password = random_password();
     let hash = hash_password(&password).ok_or_else(|| anyhow::anyhow!("could not hash"))?;
     let id: Uuid = sqlx::query_scalar(
-        "INSERT INTO streamers (name, password_hash) VALUES ($1, $2)
+        "INSERT INTO users (name, password_hash) VALUES ($1, $2)
          ON CONFLICT (name) DO UPDATE SET password_hash = EXCLUDED.password_hash
          RETURNING id",
     )
@@ -837,7 +837,7 @@ pub(crate) mod tests {
         let run = std::process::id();
         let id = row(&pool, &format!("rehash-{run}"), Some("old-hash")).await;
         let stored = |pool: PgPool| async move {
-            sqlx::query_scalar::<_, Option<String>>("SELECT password_hash FROM streamers WHERE id = $1")
+            sqlx::query_scalar::<_, Option<String>>("SELECT password_hash FROM users WHERE id = $1")
                 .bind(id)
                 .fetch_one(&pool)
                 .await
@@ -857,7 +857,7 @@ pub(crate) mod tests {
     }
 
     pub(crate) async fn row(pool: &PgPool, name: &str, hash: Option<&str>) -> Uuid {
-        sqlx::query_scalar("INSERT INTO streamers (name, password_hash) VALUES ($1, $2) RETURNING id")
+        sqlx::query_scalar("INSERT INTO users (name, password_hash) VALUES ($1, $2) RETURNING id")
             .bind(name)
             .bind(hash)
             .fetch_one(pool)
@@ -902,7 +902,7 @@ pub(crate) mod tests {
 
         let mut tx = pool.begin().await.unwrap();
         let orphaned = take_free_row(&mut tx, nova, alice, &name).await.expect("the free row is taken");
-        sqlx::query("UPDATE streamers SET name = $2 WHERE id = $1").bind(alice).bind(&name).execute(&mut *tx).await.unwrap();
+        sqlx::query("UPDATE users SET name = $2 WHERE id = $1").bind(alice).bind(&name).execute(&mut *tx).await.unwrap();
         tx.commit().await.unwrap();
 
         assert_eq!(orphaned, profile::picture_keys(nova));
@@ -924,9 +924,9 @@ pub(crate) mod tests {
         let name = format!("nova2-{run}");
         let nova = row(&pool, &name, None).await;
         let claimed: Option<Uuid> = sqlx::query_scalar(
-            "INSERT INTO streamers (name, password_hash) VALUES ($1, $2)
+            "INSERT INTO users (name, password_hash) VALUES ($1, $2)
              ON CONFLICT (name) DO UPDATE SET password_hash = EXCLUDED.password_hash
-             WHERE streamers.password_hash IS NULL
+             WHERE users.password_hash IS NULL
              RETURNING id",
         )
         .bind(&name)
@@ -941,7 +941,7 @@ pub(crate) mod tests {
         assert_eq!(err.into_response().status(), StatusCode::CONFLICT);
         tx.rollback().await.unwrap();
 
-        let hash: Option<String> = sqlx::query_scalar("SELECT password_hash FROM streamers WHERE id = $1").bind(nova).fetch_one(&pool).await.unwrap();
+        let hash: Option<String> = sqlx::query_scalar("SELECT password_hash FROM users WHERE id = $1").bind(nova).fetch_one(&pool).await.unwrap();
         assert_eq!(hash.as_deref(), Some("carol-hash"));
     }
 
@@ -1017,7 +1017,7 @@ pub(crate) mod tests {
         let id = row(&pool, &boss, Some("boss-hash")).await;
         let admins = crate::debug::admins_with_accounts(&pool, vec![boss.clone()]).await.unwrap();
         assert_eq!(admins, vec![Account { id, name: boss.clone() }]);
-        sqlx::query("UPDATE streamers SET name = $2 WHERE id = $1").bind(id).bind(format!("boss2-{run}")).execute(&pool).await.unwrap();
+        sqlx::query("UPDATE users SET name = $2 WHERE id = $1").bind(id).bind(format!("boss2-{run}")).execute(&pool).await.unwrap();
         let stranger = row(&pool, &boss, Some("stranger-hash")).await;
         let admins = crate::debug::admins_with_accounts(&pool, vec![boss.clone()]).await.unwrap();
         assert_eq!(admins.iter().map(|a| a.id).collect::<Vec<_>>(), vec![id], "still the first account, by id");

@@ -84,7 +84,7 @@ own uploads, kind sniffed from the bytes; links http(s) only; no css of the pers
   stored html and re-cleans on every input. Check that nothing un-cleaned reaches `innerHTML`, and
   that the viewer's path (`Rich`, which builds React nodes from the parsed fragment) cannot be
   given an element it renders as markup.
-- **Uploads** (`PUT /api/streamers/:name/about-file`): the kind comes from magic bytes. Try a
+- **Uploads** (`PUT /api/users/:name/about-file`): the kind comes from magic bytes. Try a
   polyglot (a valid png head on something a browser sniffs as html), and check the served
   `Content-Type` and `nosniff` on `GET .../about-file/:id`.
 - **Look fields**: `clean_font` is a fixed list, `clean_color` takes `#rrggbb` only. Confirm no

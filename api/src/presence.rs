@@ -98,7 +98,7 @@ pub(crate) async fn here<C: AsyncCommands>(r: &mut C, name: &str) -> Result<bool
 }
 
 pub(crate) async fn status_of(db: &PgPool, name: &str) -> Result<Status, sqlx::Error> {
-    let raw: Option<String> = sqlx::query_scalar("SELECT status FROM streamers WHERE name = $1")
+    let raw: Option<String> = sqlx::query_scalar("SELECT status FROM users WHERE name = $1")
         .bind(name)
         .fetch_optional(db)
         .await?;
@@ -381,7 +381,7 @@ async fn put_presence(
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad status. one of online, dnd, invisible"));
     };
     let me = crate::auth::may_act_as(&name, &me)?;
-    sqlx::query("UPDATE streamers SET status = $2 WHERE id = $1")
+    sqlx::query("UPDATE users SET status = $2 WHERE id = $1")
     .bind(me.id)
     .bind(status.as_str())
     .execute(&s.db)

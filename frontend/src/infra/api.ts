@@ -135,16 +135,16 @@ export interface Notification {
   read: boolean;
   text: string;
   session: number | null;
-  room?: string | null;
+  channel?: string | null;
   badge?: GroupBadge | null;
   sealed?: boolean;
 }
 
-export function roomOf(n: { kind: NotificationKind; room?: string | null }): { server: string; channel: string } | null {
-  if ((n.kind !== 'chat' && n.kind !== 'mention') || !n.room) return null;
-  const slash = n.room.indexOf('/');
-  if (slash <= 0 || slash === n.room.length - 1) return null;
-  return { server: n.room.slice(0, slash), channel: n.room.slice(slash + 1) };
+export function roomOf(n: { kind: NotificationKind; channel?: string | null }): { server: string; channel: string } | null {
+  if ((n.kind !== 'chat' && n.kind !== 'mention') || !n.channel) return null;
+  const slash = n.channel.indexOf('/');
+  if (slash <= 0 || slash === n.channel.length - 1) return null;
+  return { server: n.channel.slice(0, slash), channel: n.channel.slice(slash + 1) };
 }
 
 export interface NotifySettings {
@@ -573,9 +573,6 @@ export interface Health {
   postgres: boolean;
   redis: boolean;
   debug_db: boolean;
-  video: boolean;
-  video_up_secs: number | null;
-  video_build: string | null;
   s3?: boolean;
   s3_bucket?: string;
   s3_endpoint?: string;

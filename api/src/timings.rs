@@ -1212,7 +1212,7 @@ mod tests {
         assert_eq!(scrub("no user (bob@example.com)."), "no user <email>");
         assert_eq!(scrub("token 3f9a0c1d2e4b5a6978c0d1e2f3a4b5c6 refused"), "token <secret> refused");
         assert_eq!(scrub("GET https://s3.local/bucket/key?X-Amz-Signature=abc failed"), "GET https://s3.local/bucket/key?… failed");
-        assert_eq!(scrub("/api/streams/{name}/heartbeat answered"), "/api/streams/{name}/heartbeat answered");
+        assert_eq!(scrub("/api/users/{name}/presence answered"), "/api/users/{name}/presence answered");
         let long = scrub(&"word ".repeat(200));
         assert_eq!(long.chars().count(), MAX_NOTE);
         assert!(long.ends_with('…'));
@@ -1325,7 +1325,7 @@ mod tests {
 
     #[test]
     fn sql_is_named_without_values() {
-        assert_eq!(sql_name("SELECT id\n  FROM streamers WHERE name = $1 AND n > 10"), "SELECT id FROM streamers WHERE name = $ AND n > ?");
+        assert_eq!(sql_name("SELECT id\n  FROM users WHERE name = $1 AND n > 10"), "SELECT id FROM users WHERE name = $ AND n > ?");
         assert_eq!(sql_name("SELECT * FROM t WHERE id IN ($1, $2, $3) AND x = 'abc'"), "SELECT * FROM t WHERE id IN ($) AND x = ?");
         assert_eq!(sql_name("UPDATE t2 SET v = v + 1"), "UPDATE t2 SET v = v + ?");
         assert!(sql_name(&"SELECT a ".repeat(100)).ends_with('…'));
@@ -1333,9 +1333,9 @@ mod tests {
 
     #[test]
     fn a_sqlx_event_reads_back() {
-        let text = r#"summary="SELECT id, name FROM …" db.statement="\n\nSELECT id, name FROM streamers\nWHERE name = $1\n" rows_affected=0 rows_returned=1 elapsed=1.25ms elapsed_secs=0.00125 "#;
+        let text = r#"summary="SELECT id, name FROM …" db.statement="\n\nSELECT id, name FROM users\nWHERE name = $1\n" rows_affected=0 rows_returned=1 elapsed=1.25ms elapsed_secs=0.00125 "#;
         let (sql, took) = sqlx_event(text).unwrap();
-        assert_eq!(sql_name(&sql), "SELECT id, name FROM streamers WHERE name = $");
+        assert_eq!(sql_name(&sql), "SELECT id, name FROM users WHERE name = $");
         assert_eq!(took.as_micros(), 1250);
         let short = r#"summary="BEGIN" db.statement="" rows_affected=0 rows_returned=0 elapsed=40µs elapsed_secs=4e-5"#;
         let (sql, took) = sqlx_event(short).unwrap();

@@ -784,7 +784,7 @@ mod tests {
 
         impl Two {
             pub(crate) async fn drop(self) {
-                sqlx::query("DELETE FROM streamers WHERE id = ANY($1)").bind(vec![self.me.id, self.other.id]).execute(&self.s.db).await.unwrap();
+                sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![self.me.id, self.other.id]).execute(&self.s.db).await.unwrap();
             }
         }
 

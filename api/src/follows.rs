@@ -50,9 +50,9 @@ pub(crate) struct Stats {
 
 pub(crate) async fn stats(db: &PgPool, name: &str, me: Option<Uuid>) -> Result<Stats, sqlx::Error> {
     let (followers, following, follows_you) = sqlx::query_as(
-        "SELECT (SELECT count(*) FROM follows f JOIN streamers s ON s.id = f.followed_id WHERE s.name = $1),
-                EXISTS (SELECT 1 FROM follows f JOIN streamers s ON s.id = f.followed_id WHERE s.name = $1 AND f.follower_id = $2),
-                EXISTS (SELECT 1 FROM follows f JOIN streamers s ON s.id = f.follower_id WHERE s.name = $1 AND f.followed_id = $2)",
+        "SELECT (SELECT count(*) FROM follows f JOIN users s ON s.id = f.followed_id WHERE s.name = $1),
+                EXISTS (SELECT 1 FROM follows f JOIN users s ON s.id = f.followed_id WHERE s.name = $1 AND f.follower_id = $2),
+                EXISTS (SELECT 1 FROM follows f JOIN users s ON s.id = f.follower_id WHERE s.name = $1 AND f.followed_id = $2)",
     )
     .bind(name)
     .bind(me)
@@ -117,7 +117,7 @@ async fn follow_as(db: &PgPool, me_id: Uuid, me_name: &str, name: String) -> Res
     }
     let made: Option<Uuid> = sqlx::query_scalar(
         "WITH named AS (
-            INSERT INTO streamers (name) VALUES ($2)
+            INSERT INTO users (name) VALUES ($2)
             ON CONFLICT (name) DO UPDATE SET name = EXCLUDED.name
             RETURNING id
          )
@@ -137,7 +137,7 @@ async fn unfollow(State(s): State<AppState>, Name(name): Name, Me(me): Me) -> Re
     let me = me.ok_or_else(not_logged_in)?;
     let name = auth::renamed_to(&s.db, &name).await?.unwrap_or(name);
     crate::auth::limit(&s, &format!("rl:follow:name:{}", me.name), CHURN_WINDOW_SECS, CHURN_PER_HOUR, "too many changes. wait an hour").await?;
-    let done = sqlx::query("DELETE FROM follows f USING streamers s WHERE s.id = f.followed_id AND f.follower_id = $1 AND s.name = $2")
+    let done = sqlx::query("DELETE FROM follows f USING users s WHERE s.id = f.followed_id AND f.follower_id = $1 AND s.name = $2")
         .bind(me.id)
         .bind(&name)
         .execute(&s.db)
@@ -157,7 +157,7 @@ async fn following_rows(db: &PgPool, me: Uuid) -> Result<Vec<FollowedRow>, sqlx:
         "SELECT s.name, s.password_hash IS NOT NULL, (EXTRACT(EPOCH FROM s.avatar_at))::bigint, s.bio, f.followed_at,
                 EXISTS (SELECT 1 FROM follows b WHERE b.follower_id = s.id AND b.followed_id = $1), s.status, ",
         crate::oauth::linked_sql!("s"),
-        " FROM follows f JOIN streamers s ON s.id = f.followed_id
+        " FROM follows f JOIN users s ON s.id = f.followed_id
          WHERE f.follower_id = $1
          ORDER BY f.followed_at DESC",
     ))
@@ -209,7 +209,7 @@ async fn search_rows(db: &PgPool, q: &str, me: Option<Uuid>) -> Result<Vec<HitRo
         "SELECT s.name, s.password_hash IS NOT NULL, (EXTRACT(EPOCH FROM s.avatar_at))::bigint, s.bio,
                 EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = $2 AND f.followed_id = s.id), s.status, ",
         crate::oauth::linked_sql!("s"),
-        " FROM streamers s
+        " FROM users s
          WHERE s.name LIKE $4
          ORDER BY s.name = $1 DESC, starts_with(s.name, $1) DESC, (s.password_hash IS NOT NULL) DESC, s.name
          LIMIT $3",
@@ -227,7 +227,7 @@ async fn people_rows(db: &PgPool, me: Option<Uuid>) -> Result<Vec<HitRow>, sqlx:
         "SELECT s.name, s.password_hash IS NOT NULL, (EXTRACT(EPOCH FROM s.avatar_at))::bigint, s.bio,
                 EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = $1 AND f.followed_id = s.id), s.status, ",
         crate::oauth::linked_sql!("s"),
-        " FROM streamers s
+        " FROM users s
          ORDER BY (s.password_hash IS NOT NULL) DESC, s.updated_at DESC
          LIMIT $2",
     ))
@@ -307,7 +307,7 @@ mod tests {
         assert!(followed.iter().any(|r| r.0 == name && r.4), "following them still works");
         assert!(crate::groups::badge_of(&pool, &name).await.unwrap().is_none(), "only the nsfw group's badge stays off their card");
         sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
-        sqlx::query("DELETE FROM streamers WHERE id = ANY($1)").bind(vec![member, fan]).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![member, fan]).execute(&pool).await.unwrap();
     }
 
     #[tokio::test]
@@ -322,7 +322,7 @@ mod tests {
         let fan = row(&pool, &fan_name, Some("fan-hash")).await;
         let other_name = format!("other4-{run}");
         let other = row(&pool, &other_name, Some("other-hash")).await;
-        sqlx::query("UPDATE streamers SET name = $2, renamed_at = now() WHERE id = $1").bind(alice).bind(&new).execute(&pool).await.unwrap();
+        sqlx::query("UPDATE users SET name = $2, renamed_at = now() WHERE id = $1").bind(alice).bind(&new).execute(&pool).await.unwrap();
         sqlx::query("INSERT INTO held_names (name, user_id, until) VALUES ($1, $2, now() + interval '30 days')")
             .bind(&old)
             .bind(alice)
@@ -333,7 +333,7 @@ mod tests {
         follow_as(&pool, fan, &fan_name, old.clone()).await.expect("a follow");
         let followed: Vec<Uuid> = edges_of(&pool, fan).await.into_iter().map(|(id, _)| id).collect();
         assert_eq!(followed, vec![alice], "the edge points at the account, not a row under the held name");
-        let ghosts: i64 = sqlx::query_scalar("SELECT count(*) FROM streamers WHERE name = $1").bind(&old).fetch_one(&pool).await.unwrap();
+        let ghosts: i64 = sqlx::query_scalar("SELECT count(*) FROM users WHERE name = $1").bind(&old).fetch_one(&pool).await.unwrap();
         assert_eq!(ghosts, 0, "no bare row under a held name");
         assert_eq!(stats(&pool, &new, Some(fan)).await.unwrap(), Stats { followers: 1, following: true, follows_you: false });
 
@@ -344,7 +344,7 @@ mod tests {
 
         sqlx::query("UPDATE held_names SET until = now() - interval '1 second' WHERE name = $1").bind(&old).execute(&pool).await.unwrap();
         follow_as(&pool, other, &other_name, old.clone()).await.expect("a follow");
-        let bare: Uuid = sqlx::query_scalar("SELECT id FROM streamers WHERE name = $1 AND password_hash IS NULL")
+        let bare: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE name = $1 AND password_hash IS NULL")
             .bind(&old)
             .fetch_one(&pool)
             .await

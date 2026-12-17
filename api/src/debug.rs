@@ -154,14 +154,14 @@ pub(crate) async fn dropped(s: &AppState) -> i64 {
 pub(crate) async fn admins_with_accounts(db: &PgPool, names: Vec<String>) -> Result<Vec<Account>, sqlx::Error> {
     sqlx::query(
         "INSERT INTO admin_pins (name, user_id)
-         SELECT name, id FROM streamers WHERE name = ANY($1) AND password_hash IS NOT NULL
+         SELECT name, id FROM users WHERE name = ANY($1) AND password_hash IS NOT NULL
          ON CONFLICT (name) DO NOTHING",
     )
     .bind(&names)
     .execute(db)
     .await?;
     let pinned: Vec<(String, Uuid, String)> = sqlx::query_as(
-        "SELECT p.name, s.id, s.name FROM admin_pins p JOIN streamers s ON s.id = p.user_id WHERE p.name = ANY($1)",
+        "SELECT p.name, s.id, s.name FROM admin_pins p JOIN users s ON s.id = p.user_id WHERE p.name = ANY($1)",
     )
     .bind(&names)
     .fetch_all(db)

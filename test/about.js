@@ -28,22 +28,22 @@ const expect = (cond, what) => {
   const page = await ctx.newPage();
 
   await step(`preflight: ${NAME} is not live, and nobody's`, async () => {
-    const who = await (await api.get(`/api/streamers/${NAME}`)).json();
+    const who = await (await api.get(`/api/users/${NAME}`)).json();
     expect(who && who.presence !== 'streaming', `${NAME} is ${who && who.presence}; is another run going?`);
     expect(who.verified !== true, `${NAME} has an account on this box: this suite writes its about me as nobody`);
   });
 
   await step('about me through the api: a free name is anyone\'s, the ends are trimmed and paragraphs stay, the profile read and the watch grant both carry it', async () => {
-    const clear = await api.put(`/api/streamers/${NAME}/about`, { data: { about: '' } });
+    const clear = await api.put(`/api/users/${NAME}/about`, { data: { about: '' } });
     expect(clear.status() === 200, `clearing got ${clear.status()}`);
-    const res = await api.put(`/api/streamers/${NAME}/about`, { data: { about: `  ${ABOUT_API}\n\n\n\n` } });
+    const res = await api.put(`/api/users/${NAME}/about`, { data: { about: `  ${ABOUT_API}\n\n\n\n` } });
     const saved = await res.json();
     expect(res.status() === 200 && saved.about === ABOUT_API, `the put got ${res.status()}: ${JSON.stringify(saved)}`);
-    const read = await (await api.get(`/api/streamers/${NAME}`)).json();
+    const read = await (await api.get(`/api/users/${NAME}`)).json();
     expect(read.about === ABOUT_API, `the profile read says ${JSON.stringify(read.about)}`);
     const grant = await (await api.post(`/api/streams/${NAME}/watch`)).json();
     expect(grant.about === ABOUT_API, `the watch grant says ${JSON.stringify(grant.about)}`);
-    const bad = await api.put(`/api/streamers/${NAME}/about`, { data: { words: 'x' } });
+    const bad = await api.put(`/api/users/${NAME}/about`, { data: { words: 'x' } });
     expect(bad.status() === 400, `a body with no about got ${bad.status()}`);
     return 'cleared, written, read back on both';
   });
@@ -58,7 +58,7 @@ const expect = (cond, what) => {
     expect(heading === `about ${NAME}`, `the heading reads "${heading}"`);
     const img = await page.getAttribute(`${BOX} .about-image img`, 'src');
     const clip = await page.getAttribute(`${BOX} .about-video video`, 'src');
-    expect(img.startsWith('/about-demo/') || img.startsWith('/api/streamers/'), `the picture comes from ${img}`);
+    expect(img.startsWith('/about-demo/') || img.startsWith('/api/users/'), `the picture comes from ${img}`);
     expect(clip.startsWith('/about-demo/'), `the clip comes from ${clip}`);
     const links = await page.$$eval(`${BOX} .about-links a`, (as) => as.map((a) => a.getAttribute('href')));
     expect(links.every((h) => h.startsWith('/') || h.startsWith(BASE)), `a link goes to ${JSON.stringify(links)}`);
@@ -114,7 +114,7 @@ const expect = (cond, what) => {
     await page.mouse.move(1200, 360);
     await page.waitForSelector('#user-panel[data-open="false"]', { timeout: 10000 });
     expect((await page.$$('#about-me, #about-me-edit, #about-me-editor')).length === 0, 'the about me box is on my page');
-    const clear = await api.put(`/api/streamers/${NAME}/about`, { data: { about: '' } });
+    const clear = await api.put(`/api/users/${NAME}/about`, { data: { about: '' } });
     expect(clear.status() === 200, `clearing got ${clear.status()}`);
     return 'no about me, about cleared';
   });

@@ -60,8 +60,8 @@ const shown = (page, box = '#socials') =>
   const me = await request.newContext({ baseURL: BASE, ignoreHTTPSErrors: true });
   const nosy = await request.newContext({ baseURL: BASE, ignoreHTTPSErrors: true });
   const anon = await request.newContext({ baseURL: BASE, ignoreHTTPSErrors: true });
-  const putSocials = (ctx, name, doc) => ctx.put(`/api/streamers/${name}/socials`, { data: doc });
-  const socialsOf = async (name) => (await body(await anon.get(`/api/streamers/${name}`)))?.socials;
+  const putSocials = (ctx, name, doc) => ctx.put(`/api/users/${name}/socials`, { data: doc });
+  const socialsOf = async (name) => (await body(await anon.get(`/api/users/${name}`)))?.socials;
 
   await step('a name with no links: the empty document on the profile read, not a missing field', async () => {
     for (const [who, ctx] of [
@@ -166,7 +166,7 @@ const shown = (page, box = '#socials') =>
     expect(links[1].text === 'my site', `the labelled link reads "${links[1].text}"`);
     const joinedLine = ((await w.textContent('#socials-joined')) || '').trim();
     expect(/^joined [a-z]+ \d{4}$/.test(joinedLine), `the joined line reads "${joinedLine}"`);
-    const joinedAt = (await body(await anon.get(`/api/streamers/${ME}`)))?.joined_at;
+    const joinedAt = (await body(await anon.get(`/api/users/${ME}`)))?.joined_at;
     expect(joinedAt && (await w.getAttribute('#socials-joined time', 'datetime')) === joinedAt, `the <time> says ${await w.getAttribute('#socials-joined time', 'datetime')}, the profile ${joinedAt}`);
     expect((await w.$$('#socials-edit')).length === 0, 'a watcher is offered the editor');
     expect(elsewhere.length === 0, `the page fetched ${JSON.stringify(elsewhere)}`);

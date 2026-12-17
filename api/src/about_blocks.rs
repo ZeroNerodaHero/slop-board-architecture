@@ -697,9 +697,9 @@ async fn files_for(conn: &mut PgConnection, name: &str) -> Result<Files, ApiErro
 
 async fn load(conn: &mut PgConnection, name: &str) -> Result<Loaded, ApiError> {
     let row: Option<LoadRow> = sqlx::query_as(
-        "SELECT id, about_page, about_draft, about_live, socials, CASE WHEN password_hash IS NOT NULL THEN created_at END,
+        "SELECT id, about_page, about_draft, about_published, socials, CASE WHEN password_hash IS NOT NULL THEN created_at END,
                 (EXTRACT(EPOCH FROM avatar_at))::bigint
-         FROM streamers WHERE name = $1",
+         FROM users WHERE name = $1",
     )
     .bind(name)
     .fetch_optional(&mut *conn)
@@ -885,7 +885,7 @@ async fn put_draft(State(s): State<AppState>, Name(name): Name, me: Me, body: Re
         Box::pin(async move {
             let l = load(conn, &who).await?;
             let doc = serde_json::to_value(draft_doc(body, &l.have)?).map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "could not save the page"))?;
-            sqlx::query("UPDATE streamers SET about_draft = $2, updated_at = now() WHERE name = $1").bind(&who).bind(doc).execute(&mut *conn).await?;
+            sqlx::query("UPDATE users SET about_draft = $2, updated_at = now() WHERE name = $1").bind(&who).bind(doc).execute(&mut *conn).await?;
             sweep(&state, conn, &who, row).await?;
             let l = load(conn, &who).await?;
             log::info!("{who}: about draft saved");
@@ -904,7 +904,7 @@ async fn publish(State(s): State<AppState>, Name(name): Name, me: Me) -> ApiResu
             let l = load(conn, &who).await?;
             let (draft, _) = pages(&state, &l).await;
             let doc = serde_json::to_value(doc_of(draft)).map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "could not publish the page"))?;
-            sqlx::query("UPDATE streamers SET about_live = $2, about_draft = NULL, updated_at = now() WHERE name = $1").bind(&who).bind(doc).execute(&mut *conn).await?;
+            sqlx::query("UPDATE users SET about_published = $2, about_draft = NULL, updated_at = now() WHERE name = $1").bind(&who).bind(doc).execute(&mut *conn).await?;
             sweep(&state, conn, &who, row).await?;
             crate::cf_purge::purge(vec![format!("/api/users/{who}/about-blocks")]);
             let l = load(conn, &who).await?;
@@ -979,7 +979,7 @@ fn path_name(raw: &str) -> Result<String, ApiError> {
 async fn get_presets(State(s): State<AppState>, Name(name): Name, me: Me) -> ApiResult {
     crate::auth::may_act_as(&name, &me)?;
     let mut conn = s.db.acquire().await?;
-    let raw: Option<Option<Value>> = sqlx::query_scalar("SELECT about_presets FROM streamers WHERE name = $1").bind(&name).fetch_optional(&mut *conn).await?;
+    let raw: Option<Option<Value>> = sqlx::query_scalar("SELECT about_presets FROM users WHERE name = $1").bind(&name).fetch_optional(&mut *conn).await?;
     let have = files_for(&mut conn, &name).await?;
     Ok(Json(slots_answer(&slots_of(raw.flatten()), &have)))
 }
@@ -1015,10 +1015,10 @@ async fn set_preset(s: &AppState, name: String, row: uuid::Uuid, at: usize, body
             let have = files_for(conn, &who).await?;
             let doc = body.map(|body| preset_doc(body, &have)).transpose()?;
             let mut tx = conn.begin().await?;
-            let raw: Option<Value> = sqlx::query_scalar("SELECT about_presets FROM streamers WHERE name = $1 FOR UPDATE").bind(&who).fetch_one(&mut *tx).await?;
+            let raw: Option<Value> = sqlx::query_scalar("SELECT about_presets FROM users WHERE name = $1 FOR UPDATE").bind(&who).fetch_one(&mut *tx).await?;
             let slots = with_slot(slots_of(raw), at, doc);
             let stored = serde_json::to_value(&slots).map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "could not save the preset"))?;
-            sqlx::query("UPDATE streamers SET about_presets = $2 WHERE name = $1").bind(&who).bind(stored).execute(&mut *tx).await?;
+            sqlx::query("UPDATE users SET about_presets = $2 WHERE name = $1").bind(&who).bind(stored).execute(&mut *tx).await?;
             tx.commit().await?;
             sweep(&state, conn, &who, row).await?;
             log::info!("{who}: about preset {} saved", at + 1);
@@ -1030,7 +1030,7 @@ async fn set_preset(s: &AppState, name: String, row: uuid::Uuid, at: usize, body
 
 pub(crate) async fn kept_by_blocks(conn: &mut PgConnection, name: &str) -> Result<HashSet<i64>, sqlx::Error> {
     let row: Option<(Option<Value>, Option<Value>, Option<Value>)> =
-        sqlx::query_as("SELECT about_draft, about_live, about_presets FROM streamers WHERE name = $1").bind(name).fetch_optional(&mut *conn).await?;
+        sqlx::query_as("SELECT about_draft, about_published, about_presets FROM users WHERE name = $1").bind(name).fetch_optional(&mut *conn).await?;
     let mut kept = HashSet::new();
     let Some((draft, published, presets)) = row else { return Ok(kept) };
     for doc in [draft, published].into_iter().flatten() {
@@ -1044,7 +1044,7 @@ pub(crate) async fn kept_by_blocks(conn: &mut PgConnection, name: &str) -> Resul
 
 async fn sweep(s: &AppState, conn: &mut PgConnection, name: &str, row: uuid::Uuid) -> Result<(), ApiError> {
     let mut kept = kept_by_blocks(&mut *conn, name).await?;
-    let v1: Option<Value> = sqlx::query_scalar("SELECT about_page FROM streamers WHERE name = $1").bind(name).fetch_optional(&mut *conn).await?;
+    let v1: Option<Value> = sqlx::query_scalar("SELECT about_page FROM users WHERE name = $1").bind(name).fetch_optional(&mut *conn).await?;
     let v1: StoredPage = v1.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
     kept.extend(v1.blocks.iter().map(|b| b.id));
     let stale: Vec<(i64, String, String)> = sqlx::query_as(

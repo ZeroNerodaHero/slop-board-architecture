@@ -158,7 +158,7 @@ pub(crate) async fn mark_posted(db: &PgPool, kind: Kind, ids: &[&str], place: &P
     }
     let (posted, room, group, a, b) = place.columns();
     let sql = format!(
-        "UPDATE {} SET posted_kind = $2, posted_room = $3, posted_group = $4, posted_dm_a = $5, posted_dm_b = $6, posted_at = now()
+        "UPDATE {} SET posted_kind = $2, posted_channel = $3, posted_group = $4, posted_dm_a = $5, posted_dm_b = $6, posted_at = now()
          WHERE id = ANY($1) AND posted_kind IS NULL",
         kind.table()
     );
@@ -184,7 +184,7 @@ pub(crate) async fn access(db: &PgPool, kind: Kind, id: Uuid, viewer: Option<Uui
     );
     let row: Option<(Option<String>, Option<Uuid>, Option<bool>)> = sqlx::query_as(&sql).bind(id).bind(viewer).fetch_optional(db).await?;
     let Some((posted, by, belongs)) = row else { return Ok(None) };
-    if posted.as_deref() == Some("stream") {
+    if posted.as_deref() == Some("public") {
         return Ok(Some(Access::Public));
     }
     let Some(viewer) = viewer else { return Ok(Some(Access::LogIn)) };
@@ -408,12 +408,12 @@ mod tests {
         let pool = test_db().await;
         let run = std::process::id();
         let group = format!("med{run}");
-        let alice = row(&pool, &format!("alice-p{run}"), Some("h")).await;
-        let bob = row(&pool, &format!("bob-p{run}"), Some("h")).await;
-        let carol = row(&pool, &format!("carol-p{run}"), Some("h")).await;
+        let alice = row(&pool, &format!("alice-v{run}"), Some("h")).await;
+        let bob = row(&pool, &format!("bob-v{run}"), Some("h")).await;
+        let carol = row(&pool, &format!("carol-v{run}"), Some("h")).await;
         sqlx::query("INSERT INTO groups (name, badge, color) VALUES ($1, 'MED', '#5865f2')").bind(&group).execute(&pool).await.unwrap();
         for who in [alice, bob] {
-            sqlx::query("INSERT INTO memberships (name, group_name, user_id) SELECT name, $1, id FROM streamers WHERE id = $2")
+            sqlx::query("INSERT INTO memberships (name, group_name, user_id) SELECT name, $1, id FROM users WHERE id = $2")
                 .bind(&group)
                 .bind(who)
                 .execute(&pool)
@@ -435,7 +435,7 @@ mod tests {
             sqlx::query("DELETE FROM memberships WHERE user_id = $1 AND group_name = $2").bind(alice).bind(&group).execute(&pool).await.unwrap();
             assert_eq!(access(&pool, kind, id, Some(alice)).await.unwrap(), Some(Access::Private));
             for who in [alice, bob] {
-                sqlx::query("INSERT INTO memberships (name, group_name, user_id) SELECT name, $1, id FROM streamers WHERE id = $2")
+                sqlx::query("INSERT INTO memberships (name, group_name, user_id) SELECT name, $1, id FROM users WHERE id = $2")
                     .bind(&group)
                     .bind(who)
                     .execute(&pool)
@@ -451,7 +451,7 @@ mod tests {
             assert_eq!(access(&pool, kind, id, None).await.unwrap(), Some(Access::LogIn));
 
             let id = upload(&pool, kind, bob).await;
-            sqlx::query(&format!("UPDATE {} SET posted_kind = 'stream', posted_at = now() WHERE id = $1", kind.table())).bind(id).execute(&pool).await.unwrap();
+            sqlx::query(&format!("UPDATE {} SET posted_kind = 'public', posted_at = now() WHERE id = $1", kind.table())).bind(id).execute(&pool).await.unwrap();
             assert_eq!(access(&pool, kind, id, None).await.unwrap(), Some(Access::Public));
             assert_eq!(access(&pool, kind, id, Some(carol)).await.unwrap(), Some(Access::Public));
 

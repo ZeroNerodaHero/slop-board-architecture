@@ -170,7 +170,7 @@ async fn add(State(s): State<AppState>, Me(me): Me, body: Result<Json<AddBody>, 
     }
     crate::auth::limit(&s, &format!("rl:shieldpk:{}", me.id), DAY_SECS, CHANGES_PER_DAY, "too many passkey changes today").await?;
     let mut tx = s.db.begin().await?;
-    let _held: Option<Uuid> = sqlx::query_scalar("SELECT id FROM streamers WHERE id = $1 FOR UPDATE").bind(me.id).fetch_optional(&mut *tx).await?;
+    let _held: Option<Uuid> = sqlx::query_scalar("SELECT id FROM users WHERE id = $1 FOR UPDATE").bind(me.id).fetch_optional(&mut *tx).await?;
     let count: i64 = sqlx::query_scalar("SELECT count(*) FROM shield_passkeys WHERE user_id = $1").bind(me.id).fetch_one(&mut *tx).await?;
     if count >= MAX_PASSKEYS {
         return Err(bad("too many passkeys"));
@@ -431,7 +431,7 @@ mod tests {
             clear_buckets(&s, &me).await;
             assert_eq!(remove(State(s.clone()), Me(Some(me.clone())), Path(cred.clone())).await.unwrap().status(), StatusCode::NO_CONTENT);
             assert_eq!(status(&remove(State(s.clone()), Me(Some(me.clone())), Path(cred.clone())).await), StatusCode::NOT_FOUND);
-            sqlx::query("DELETE FROM streamers WHERE id = ANY($1)").bind(vec![me.id, other.id]).execute(&s.db).await.unwrap();
+            sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![me.id, other.id]).execute(&s.db).await.unwrap();
         }
 
         #[tokio::test]
@@ -457,7 +457,7 @@ mod tests {
 
             crate::shield::delete_keys(State(s.clone()), Me(Some(me.clone()))).await.unwrap();
             assert_eq!(count(&s, &me).await, 0, "turning off drops every row");
-            sqlx::query("DELETE FROM streamers WHERE id = $1").bind(me.id).execute(&s.db).await.unwrap();
+            sqlx::query("DELETE FROM users WHERE id = $1").bind(me.id).execute(&s.db).await.unwrap();
         }
 
         #[tokio::test]
@@ -496,7 +496,7 @@ mod tests {
             }
             assert!(changes.is_some(), "the change bucket never said 429");
             clear_buckets(&s, &me).await;
-            sqlx::query("DELETE FROM streamers WHERE id = $1").bind(me.id).execute(&s.db).await.unwrap();
+            sqlx::query("DELETE FROM users WHERE id = $1").bind(me.id).execute(&s.db).await.unwrap();
         }
     }
 }

@@ -330,7 +330,7 @@ fn site_totals(boards: &[BoardRow]) -> Value {
     })
 }
 
-const BOARD_COLS: &str = "b.slug, b.name AS title, b.description, b.belong, b.dont, b.note, b.hue, b.slot_cap AS slots, b.bump_limit, b.post_max, b.strict_sfw, b.auto_archive, b.site_mods_only, b.live_count AS threads,
+const BOARD_COLS: &str = "b.slug, b.name AS title, b.description, b.belong, b.dont, b.note, b.hue, b.slot_cap AS slots, b.bump_limit, b.post_max, b.strict_sfw, b.auto_archive, b.site_mods_only, b.thread_count AS threads,
     (SELECT count(*) + COALESCE(sum(t.reply_count), 0) FROM board_threads t WHERE t.board_id = b.id AND t.archived_at IS NULL)::bigint AS posts,
     (SELECT COALESCE(sum(t.image_count), 0) FROM board_threads t WHERE t.board_id = b.id AND t.archived_at IS NULL)::bigint AS images,
     (SELECT count(*) FROM board_threads t WHERE t.board_id = b.id AND t.archived_at IS NOT NULL) AS archived";
@@ -650,7 +650,7 @@ async fn authors_of(db: &sqlx::PgPool, ids: &[Uuid]) -> Result<HashMap<Uuid, Val
     let rows: Vec<(Uuid, String, Option<i64>, bool, bool)> = sqlx::query_as(concat!(
         "SELECT s.id, s.name, (EXTRACT(EPOCH FROM s.avatar_at))::bigint, s.password_hash IS NOT NULL, ",
         crate::oauth::linked_sql!("s"),
-        " FROM streamers s WHERE s.id = ANY($1)",
+        " FROM users s WHERE s.id = ANY($1)",
     ))
     .bind(&wanted)
     .fetch_all(db)
@@ -1096,7 +1096,7 @@ async fn claim_image(tx: &mut Transaction<'_, Postgres>, id: Uuid, room: &str, h
         return Err(coded(StatusCode::CONFLICT, "image already used", "image_used"));
     }
     let n = sqlx::query(
-        "UPDATE chat_images SET posted_kind = 'stream', posted_room = $2, posted_at = now()
+        "UPDATE chat_images SET posted_kind = 'public', posted_channel = $2, posted_at = now()
          WHERE id = $1 AND posted_kind IS NULL AND intended_kind = 'board' AND claim_poster_hash = $3 AND claim_expires_at > now()",
     )
     .bind(id)
@@ -1135,7 +1135,7 @@ async fn claim_audio(tx: &mut Transaction<'_, Postgres>, id: Uuid, room: &str, h
         return Err(coded(StatusCode::CONFLICT, "voice already used", "audio_used"));
     }
     let n = sqlx::query(
-        "UPDATE chat_audio SET posted_kind = 'stream', posted_room = $2, posted_at = now()
+        "UPDATE chat_audio SET posted_kind = 'public', posted_channel = $2, posted_at = now()
          WHERE id = $1 AND posted_kind IS NULL AND intended_kind = 'board' AND claim_poster_hash = $3 AND claim_expires_at > now()",
     )
     .bind(id)
@@ -1180,7 +1180,7 @@ async fn claim_file(tx: &mut Transaction<'_, Postgres>, id: Uuid, post: Uuid, ro
         return Err(coded(StatusCode::CONFLICT, "file already used", "file_used"));
     }
     if let Some(video) = file.video_id {
-        let n = sqlx::query("UPDATE chat_videos SET posted_kind = 'stream', posted_room = $2, posted_at = now() WHERE id = $1 AND posted_kind IS NULL")
+        let n = sqlx::query("UPDATE chat_videos SET posted_kind = 'public', posted_channel = $2, posted_at = now() WHERE id = $1 AND posted_kind IS NULL")
             .bind(video)
             .bind(room)
             .execute(&mut **tx)
@@ -1189,7 +1189,7 @@ async fn claim_file(tx: &mut Transaction<'_, Postgres>, id: Uuid, post: Uuid, ro
         if n != 1 {
             return Err(coded(StatusCode::CONFLICT, "file already used", "file_used"));
         }
-        sqlx::query("UPDATE chat_images SET posted_kind = 'stream', posted_room = $2, posted_at = now() WHERE id = $1 AND posted_kind IS NULL")
+        sqlx::query("UPDATE chat_images SET posted_kind = 'public', posted_channel = $2, posted_at = now() WHERE id = $1 AND posted_kind IS NULL")
             .bind(file.poster)
             .bind(room)
             .execute(&mut **tx)
@@ -1878,7 +1878,7 @@ async fn filter_thread_delete(State(s): State<AppState>, Path((board, slug)): Pa
 }
 
 async fn profile(State(s): State<AppState>, Path(name): Path<String>) -> Result<Response, ApiError> {
-    let live: Option<(Uuid, String)> = sqlx::query_as("SELECT id, name FROM streamers WHERE lower(name) = lower($1)").bind(&name).fetch_optional(&s.db).await?;
+    let live: Option<(Uuid, String)> = sqlx::query_as("SELECT id, name FROM users WHERE lower(name) = lower($1)").bind(&name).fetch_optional(&s.db).await?;
     if let Some((id, name)) = live {
         let diary = diary_rows(&s, id, None, 10).await?;
         return Ok(cached(json!({ "name": name, "ghost": false, "redirect": Value::Null, "diary": diary }), 30));
@@ -1890,7 +1890,7 @@ async fn profile(State(s): State<AppState>, Path(name): Path<String>) -> Result<
 }
 
 async fn diary_page(State(s): State<AppState>, Path(name): Path<String>, Query(q): Query<ListQuery>) -> Result<Response, ApiError> {
-    let id: Option<Uuid> = sqlx::query_scalar("SELECT id FROM streamers WHERE lower(name) = lower($1)").bind(&name).fetch_optional(&s.db).await?;
+    let id: Option<Uuid> = sqlx::query_scalar("SELECT id FROM users WHERE lower(name) = lower($1)").bind(&name).fetch_optional(&s.db).await?;
     let Some(id) = id else { return Err(coded(StatusCode::NOT_FOUND, "no such profile", "not_found")) };
     let rows = diary_rows(&s, id, None, clamp(q.limit, 30, 50)).await?;
     Ok(cached(json!({ "diary": rows }), 30))
@@ -1958,7 +1958,7 @@ async fn inspect_post(State(s): State<AppState>, headers: HeaderMap, Path((slug,
          FROM board_posts p
          JOIN board_threads t ON t.id = p.thread_id
          JOIN boards b ON b.id = t.board_id
-         LEFT JOIN streamers s ON s.id = p.author_id
+         LEFT JOIN users s ON s.id = p.author_id
          LEFT JOIN board_post_files f ON f.post_id = p.id
          WHERE b.slug = $1 AND t.slug = $2 AND p.public_id = $3",
     )
@@ -2093,7 +2093,7 @@ async fn admin_ban(State(s): State<AppState>, headers: HeaderMap, Json(body): Js
     let reason = body.reason.unwrap_or_default();
     let expires = body.expires_at.and_then(DateTime::from_timestamp_millis);
     if let Some(name) = body.user.as_deref() {
-        let id: Option<Uuid> = sqlx::query_scalar("SELECT id FROM streamers WHERE lower(name) = lower($1)").bind(name).fetch_optional(&s.db).await?;
+        let id: Option<Uuid> = sqlx::query_scalar("SELECT id FROM users WHERE lower(name) = lower($1)").bind(name).fetch_optional(&s.db).await?;
         let Some(id) = id else { return Err(coded(StatusCode::NOT_FOUND, "no such account", "not_found")) };
         let ban: Uuid = sqlx::query_scalar("INSERT INTO board_bans (user_id, reason, expires_at, actor) VALUES ($1, $2, $3, $4) RETURNING id").bind(id).bind(&reason).bind(expires).bind(&actor).fetch_one(&s.db).await?;
         audit("ban.account", &actor, &format!("id={ban}"));
@@ -2122,7 +2122,7 @@ async fn admin_bans(State(s): State<AppState>, headers: HeaderMap, Query(q): Que
     let (page, offset) = page_of(&q);
     let rows: Vec<(Uuid, Option<String>, Option<String>, String, Option<DateTime<Utc>>, DateTime<Utc>)> = sqlx::query_as(
         "SELECT b.id, s.name, encode(b.poster_hash, 'hex'), COALESCE(b.net_hash, ''), b.expires_at, b.created_at
-         FROM board_bans b LEFT JOIN streamers s ON s.id = b.user_id
+         FROM board_bans b LEFT JOIN users s ON s.id = b.user_id
          WHERE b.lifted_at IS NULL
          ORDER BY b.created_at DESC, b.id LIMIT $1 OFFSET $2",
     )
@@ -2974,19 +2974,11 @@ mod tests {
     }
 
     #[test]
-    fn the_seed_lists_eight_boards() {
-        let sql = include_str!("../migrations/0061-boards.sql");
+    fn the_baseline_seeds_eight_boards() {
+        let sql = include_str!("../migrations/0001-baseline.sql");
         for slug in ["meta", "random", "tech", "games", "auto", "anime", "music", "soc"] {
-            assert!(sql.contains(&format!("'{slug}'")), "{slug}");
+            assert!(sql.contains(&format!("('{slug}', ")), "{slug}");
         }
-        assert!(sql.contains("1000"));
-        assert!(sql.contains("4000"));
-        assert!(sql.contains("ON DELETE RESTRICT"));
-        assert!(sql.contains("public_id"));
-        assert!(sql.contains("as_account boolean NOT NULL DEFAULT false"));
-        assert!(sql.contains("reply_to bigint"));
-        assert!(sql.contains("board_post_images"));
-        assert!(sql.contains("position < 10"));
         let seed = include_str!("../../scripts/seed-boards.sql");
         assert!(seed.contains("as_account"));
         assert!(seed.contains("'seed'"));

@@ -332,7 +332,7 @@ pub(crate) async fn punish(db: &sqlx::PgPool, redis: &crate::timings::Redis, gro
         log::info!("automod warned {user} in {group} ({count})");
         return Ok(out);
     }
-    let name: String = sqlx::query_scalar("SELECT name FROM streamers WHERE id = $1").bind(user).fetch_one(db).await?;
+    let name: String = sqlx::query_scalar("SELECT name FROM users WHERE id = $1").bind(user).fetch_one(db).await?;
     match out {
         Verdict::Banned => {
             crate::group_mod::put_ban(db, redis, group, (user, &name), None, "automod").await?;
@@ -517,53 +517,6 @@ mod tests {
         sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
     }
 
-    #[tokio::test]
-    #[ignore]
-    async fn the_migration_makes_every_word_whole_and_bumps_the_version() {
-        let pool = crate::auth::tests::test_db().await;
-        let (group, bare, quiet) = ("mw-one", "mw-bare", "mw-quiet");
-        let mut conn = pool.acquire().await.unwrap();
-        for sql in [
-            "CREATE TEMP TABLE group_banned_words (LIKE public.group_banned_words INCLUDING DEFAULTS)",
-            "CREATE TEMP TABLE group_automod (LIKE public.group_automod INCLUDING DEFAULTS INCLUDING CONSTRAINTS INCLUDING INDEXES)",
-        ] {
-            sqlx::query(sql).execute(&mut *conn).await.unwrap();
-        }
-        sqlx::query("INSERT INTO pg_temp.group_banned_words (group_name, word, normalized, whole_word) VALUES ($1, 'ass', 'ass', false), ($2, 'bot', 'bot', false), ($1, 'cope', 'cope', true)")
-            .bind(group)
-            .bind(bare)
-            .execute(&mut *conn)
-            .await
-            .unwrap();
-        sqlx::query("INSERT INTO pg_temp.group_automod (group_name, version) VALUES ($1, 4), ($2, 7)").bind(group).bind(quiet).execute(&mut *conn).await.unwrap();
-        let sql = include_str!("../migrations/0053-mod-lists.sql");
-        for stmt in sql.split(';').map(str::trim).filter(|s| s.starts_with("UPDATE") || s.starts_with("INSERT")) {
-            sqlx::query(stmt).execute(&mut *conn).await.unwrap();
-        }
-        let parts: i64 = sqlx::query_scalar("SELECT count(*) FROM pg_temp.group_banned_words WHERE NOT whole_word").fetch_one(&mut *conn).await.unwrap();
-        assert_eq!(parts, 0);
-        let version = |g: &'static str| sqlx::query_scalar::<_, i64>("SELECT version FROM pg_temp.group_automod WHERE group_name = $1").bind(g);
-        assert_eq!(version(group).fetch_one(&mut *conn).await.unwrap(), 5);
-        assert_eq!(version(bare).fetch_one(&mut *conn).await.unwrap(), 1, "a group with words and no settings gets a version");
-        assert_eq!(version(quiet).fetch_one(&mut *conn).await.unwrap(), 7, "a group with no words keeps its version");
-        for sql in ["DROP TABLE pg_temp.group_banned_words", "DROP TABLE pg_temp.group_automod"] {
-            sqlx::query(sql).execute(&mut *conn).await.unwrap();
-        }
-        drop(conn);
-        let made: bool = sqlx::query_scalar("SELECT column_default IS NOT NULL FROM information_schema.columns WHERE table_name = 'timeouts' AND column_name = 'created_at'")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-        assert!(made);
-        let indexes: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM pg_indexes WHERE indexname IN ('timeouts_recent_idx', 'bans_recent_idx', 'group_banned_words_recent_idx')",
-        )
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(indexes, 3);
-    }
-
     #[test]
     fn a_put_without_a_mode_keeps_the_mode() {
         let old: SettingsIn = serde_json::from_value(json!({ "enabled": true, "warns_before_timeout": 3, "window_minutes": 10, "timeout_seconds": 600, "warns_before_ban": 0 })).unwrap();
@@ -573,12 +526,6 @@ mod tests {
         assert_eq!(block.mode, Some(Mode::Block));
         assert!(serde_json::from_value::<SettingsIn>(json!({ "enabled": true, "mode": "mute", "warns_before_timeout": 3, "window_minutes": 10, "timeout_seconds": 600, "warns_before_ban": 0 })).is_err());
         assert_eq!(settings_json(true, &DEFAULTS)["mode"], "censor");
-    }
-
-    #[test]
-    fn an_old_client_s_whole_word_is_ignored() {
-        let body: WordIn = serde_json::from_value(json!({ "word": "copium", "whole_word": false })).unwrap();
-        assert_eq!(body.word, "copium");
     }
 
     fn claimed(path: &str, method: fn(fn() -> std::future::Ready<StatusCode>) -> axum::routing::MethodRouter<AppState>) -> bool {

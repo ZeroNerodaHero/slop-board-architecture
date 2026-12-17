@@ -493,7 +493,7 @@ async fn record(db: &PgPool, up: &Upload<'_>, sha: &str, len: usize, flags: &Fla
     let key = if status == "accepted" { up.key } else { None };
     match sqlx::query_scalar(
         "INSERT INTO uploads (key, kind, uploader_id, uploader_name, uploader_ip, sha256, bytes, mime, nsfw, graphic, categories, scores, status)
-         VALUES ($1, $2, $3, (SELECT name FROM streamers WHERE id = $3), $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id",
+         VALUES ($1, $2, $3, (SELECT name FROM users WHERE id = $3), $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id",
     )
     .bind(key)
     .bind(up.kind.word())

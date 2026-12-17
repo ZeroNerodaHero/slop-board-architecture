@@ -93,7 +93,7 @@ fn actor(row: Option<ActorRow>) -> Option<Actor> {
 }
 
 async fn actor_by_id(db: &PgPool, id: Uuid) -> Result<Option<Actor>, sqlx::Error> {
-    let row: Option<ActorRow> = sqlx::query_as(&format!("SELECT {ACTOR_COLUMNS} FROM streamers WHERE id = $1")).bind(id).fetch_optional(db).await?;
+    let row: Option<ActorRow> = sqlx::query_as(&format!("SELECT {ACTOR_COLUMNS} FROM users WHERE id = $1")).bind(id).fetch_optional(db).await?;
     Ok(actor(row))
 }
 
@@ -157,7 +157,7 @@ async fn follow_row(s: &AppState, followed: Uuid, followed_name: &str, follower:
     let Some(actor) = actor_by_id(&s.db, follower.id).await? else { return Ok(()) };
     let row: Option<(i64, i64)> = sqlx::query_as(
         "INSERT INTO notifications (user_id, kind, actor_id)
-         SELECT u.id, 'follow', $2 FROM streamers u
+         SELECT u.id, 'follow', $2 FROM users u
          WHERE u.id = $1 AND u.password_hash IS NOT NULL
            AND COALESCE((u.notify->>'follow')::boolean, true)
            AND NOT EXISTS (SELECT 1 FROM notifications n WHERE n.user_id = $1 AND n.kind = 'follow' AND n.actor_id = $2)
@@ -185,7 +185,7 @@ async fn shield_row(s: &AppState, me: &Account, text: &str) -> Result<(), ApiErr
     let words: String = text.chars().take(TEXT_CHARS).collect();
     let row: Option<(i64, i64)> = sqlx::query_as(
         "INSERT INTO notifications (user_id, kind, actor_id, text)
-         SELECT u.id, 'shield', u.id, $2 FROM streamers u WHERE u.id = $1
+         SELECT u.id, 'shield', u.id, $2 FROM users u WHERE u.id = $1
          RETURNING id, (EXTRACT(EPOCH FROM at) * 1000)::bigint",
     )
     .bind(me.id)
@@ -215,21 +215,21 @@ async fn dm_row(s: &AppState, to: &Account, from: &Account, text: &str, sealed: 
     let Some(actor) = actor_by_id(&s.db, from.id).await? else { return Ok(()) };
     let words: String = text.chars().take(TEXT_CHARS).collect();
     let mut tx = s.db.begin().await?;
-    let _held: Option<Uuid> = sqlx::query_scalar("SELECT id FROM streamers WHERE id = $1 FOR UPDATE").bind(to.id).fetch_optional(&mut *tx).await?;
+    let _held: Option<Uuid> = sqlx::query_scalar("SELECT id FROM users WHERE id = $1 FOR UPDATE").bind(to.id).fetch_optional(&mut *tx).await?;
     let row: Option<(i64, i64)> = sqlx::query_as(
         "WITH locked AS (
-            SELECT id FROM streamers WHERE id = $1 FOR UPDATE
+            SELECT id FROM users WHERE id = $1 FOR UPDATE
          ),
          gone AS (
             DELETE FROM notifications WHERE user_id = $1 AND kind = 'dm' AND actor_id = $2 AND read_at IS NULL
               AND EXISTS (SELECT 1 FROM locked)
               AND EXISTS (
-                SELECT 1 FROM streamers u
+                SELECT 1 FROM users u
                 WHERE u.id = $1 AND COALESCE((u.notify->>'dm')::boolean, true)
               )
          )
          INSERT INTO notifications (user_id, kind, actor_id, text, sealed)
-         SELECT u.id, 'dm', $2, $3, $4 FROM streamers u
+         SELECT u.id, 'dm', $2, $3, $4 FROM users u
          WHERE u.id = $1 AND COALESCE((u.notify->>'dm')::boolean, true)
            AND EXISTS (SELECT 1 FROM locked)
          RETURNING id, (EXTRACT(EPOCH FROM at) * 1000)::bigint",
@@ -301,7 +301,7 @@ async fn chat_rows(db: &PgPool, redis: &Redis, server: &str, channel: &str, acto
     }
     let sql = format!(
         "WITH recipients AS (
-            SELECT m.user_id FROM memberships m JOIN streamers u ON u.id = m.user_id
+            SELECT m.user_id FROM memberships m JOIN users u ON u.id = m.user_id
             WHERE m.group_name = $1 AND m.user_id <> $3 AND m.user_id <> ALL($7) AND u.password_hash IS NOT NULL
               AND COALESCE((u.notify->>'chat')::boolean, true)
               AND NOT EXISTS (SELECT 1 FROM channel_mutes cm WHERE cm.user_id = m.user_id AND cm.server = $1 AND cm.channel = $2)
@@ -309,15 +309,15 @@ async fn chat_rows(db: &PgPool, redis: &Redis, server: &str, channel: &str, acto
          ),
          gone AS (
             DELETE FROM notifications n USING recipients r
-            WHERE n.user_id = r.user_id AND n.kind = 'chat' AND n.room = $4 AND n.read_at IS NULL
+            WHERE n.user_id = r.user_id AND n.kind = 'chat' AND n.channel = $4 AND n.read_at IS NULL
          ),
          made AS (
-            INSERT INTO notifications (user_id, kind, actor_id, text, room, sealed)
+            INSERT INTO notifications (user_id, kind, actor_id, text, channel, sealed)
             SELECT r.user_id, 'chat', $3, $5, $4, $8 FROM recipients r
             RETURNING id, user_id, at
          )
          SELECT m.id, u.name, m.user_id, (EXTRACT(EPOCH FROM m.at) * 1000)::bigint
-         FROM made m JOIN streamers u ON u.id = m.user_id",
+         FROM made m JOIN users u ON u.id = m.user_id",
         sees = crate::groups::sees_sql("m.user_id", "m.user_id = ANY($6)")
     );
     let rows: Vec<MadeRow> = sqlx::query_as(&sql)
@@ -350,7 +350,7 @@ async fn chat_rows(db: &PgPool, redis: &Redis, server: &str, channel: &str, acto
 
 fn mention_targets_sql() -> String {
     format!(
-        "SELECT u.id FROM streamers u
+        "SELECT u.id FROM users u
          WHERE u.name = ANY($1) AND u.id <> $2 AND u.password_hash IS NOT NULL
            AND COALESCE((u.notify->>'mention')::boolean, true)
            AND EXISTS (SELECT 1 FROM memberships m WHERE m.group_name = $3 AND m.user_id = u.id)
@@ -375,18 +375,18 @@ async fn mention_rows(db: &PgPool, room: &str, actor: Uuid, words: &str, targets
         return Ok(Vec::new());
     }
     let mut tx = db.begin().await?;
-    let _held: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM streamers WHERE id = ANY($1) ORDER BY id FOR UPDATE").bind(targets).fetch_all(&mut *tx).await?;
+    let _held: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM users WHERE id = ANY($1) ORDER BY id FOR UPDATE").bind(targets).fetch_all(&mut *tx).await?;
     let rows: Vec<MadeRow> = sqlx::query_as(
         "WITH gone AS (
-            DELETE FROM notifications WHERE user_id = ANY($1) AND kind = 'mention' AND room = $2 AND read_at IS NULL
+            DELETE FROM notifications WHERE user_id = ANY($1) AND kind = 'mention' AND channel = $2 AND read_at IS NULL
          ),
          made AS (
-            INSERT INTO notifications (user_id, kind, actor_id, text, room, sealed)
+            INSERT INTO notifications (user_id, kind, actor_id, text, channel, sealed)
             SELECT t.id, 'mention', $3, $4, $2, $5 FROM unnest($1::uuid[]) AS t(id)
             RETURNING id, user_id, at
          )
          SELECT m.id, u.name, m.user_id, (EXTRACT(EPOCH FROM m.at) * 1000)::bigint
-         FROM made m JOIN streamers u ON u.id = m.user_id",
+         FROM made m JOIN users u ON u.id = m.user_id",
     )
     .bind(targets)
     .bind(room)
@@ -459,7 +459,7 @@ async fn mention_notes(db: &PgPool, redis: &Redis, (server, channel): (&str, &st
 }
 
 pub(crate) async fn channel_read(db: &PgPool, reader: Uuid, room: &str) -> Result<bool, sqlx::Error> {
-    let done = sqlx::query("UPDATE notifications SET read_at = now() WHERE user_id = $1 AND kind IN ('chat', 'mention') AND room = $2 AND read_at IS NULL")
+    let done = sqlx::query("UPDATE notifications SET read_at = now() WHERE user_id = $1 AND kind IN ('chat', 'mention') AND channel = $2 AND read_at IS NULL")
         .bind(reader)
         .bind(room)
         .execute(db)
@@ -472,8 +472,8 @@ type ItemRow = (i64, String, String, bool, Option<i64>, i64, bool, String, Uuid,
 async fn item_rows(db: &PgPool, me: Uuid) -> Result<Vec<ItemRow>, sqlx::Error> {
     sqlx::query_as(
         "SELECT n.id, n.kind, a.name, a.password_hash IS NOT NULL, (EXTRACT(EPOCH FROM a.avatar_at))::bigint,
-                (EXTRACT(EPOCH FROM n.at) * 1000)::bigint, n.read_at IS NOT NULL, n.text, a.id, n.room, n.sealed
-         FROM notifications n JOIN streamers a ON a.id = n.actor_id
+                (EXTRACT(EPOCH FROM n.at) * 1000)::bigint, n.read_at IS NOT NULL, n.text, a.id, n.channel, n.sealed
+         FROM notifications n JOIN users a ON a.id = n.actor_id
          WHERE n.user_id = $1
          ORDER BY n.id DESC
          LIMIT $2",
@@ -495,7 +495,7 @@ fn item((id, kind, name, verified, avatar, at, read, text, actor, channel, seale
 
 async fn list(State(s): State<AppState>, Me(me): Me) -> ApiResult {
     let me = me.ok_or_else(not_logged_in)?;
-    let doc: Option<Value> = sqlx::query_scalar("SELECT notify FROM streamers WHERE id = $1").bind(me.id).fetch_optional(&s.db).await?;
+    let doc: Option<Value> = sqlx::query_scalar("SELECT notify FROM users WHERE id = $1").bind(me.id).fetch_optional(&s.db).await?;
     let settings = doc.as_ref().map(Settings::from_doc).unwrap_or_default();
     let rows = item_rows(&s.db, me.id).await?;
     let mut servers: Vec<String> = rows.iter().filter_map(|r| r.9.as_deref()?.split_once('/').map(|(server, _)| server.to_owned())).collect();
@@ -561,7 +561,7 @@ async fn settings(State(s): State<AppState>, Me(me): Me, body: Result<Json<Setti
     let me = me.ok_or_else(not_logged_in)?;
     let Json(body) = body?;
     let wanted = Settings { follow: body.follow, dm: body.dm, chat: body.chat, mention: body.mention };
-    sqlx::query("UPDATE streamers SET notify = $2 WHERE id = $1").bind(me.id).bind(wanted.to_doc()).execute(&s.db).await?;
+    sqlx::query("UPDATE users SET notify = $2 WHERE id = $1").bind(me.id).bind(wanted.to_doc()).execute(&s.db).await?;
     log::info!("{}: notifications {}", me.name, wanted.to_doc());
     Ok(Json(json!(wanted)))
 }
@@ -646,7 +646,7 @@ mod tests {
     }
 
     async fn mention_count(pool: &PgPool, user: Uuid, room: &str) -> (i64, i64) {
-        sqlx::query_as("SELECT count(*), count(*) FILTER (WHERE read_at IS NULL) FROM notifications WHERE user_id = $1 AND kind = 'mention' AND room = $2")
+        sqlx::query_as("SELECT count(*), count(*) FILTER (WHERE read_at IS NULL) FROM notifications WHERE user_id = $1 AND kind = 'mention' AND channel = $2")
             .bind(user)
             .bind(room)
             .fetch_one(pool)
@@ -664,7 +664,7 @@ mod tests {
         sqlx::query("INSERT INTO groups (name, badge, color) VALUES ($1, 'MEN', '#5865f2')").bind(group).execute(pool).await.unwrap();
         sqlx::query("INSERT INTO channels (server, name) VALUES ($1, 'general')").bind(group).execute(pool).await.unwrap();
         for user in members {
-            sqlx::query("INSERT INTO memberships (name, group_name, user_id) SELECT name, $1, id FROM streamers WHERE id = $2").bind(group).bind(user).execute(pool).await.unwrap();
+            sqlx::query("INSERT INTO memberships (name, group_name, user_id) SELECT name, $1, id FROM users WHERE id = $2").bind(group).bind(user).execute(pool).await.unwrap();
         }
     }
 
@@ -708,7 +708,7 @@ mod tests {
         assert_eq!(mention_count(&pool, target, &room_of(away.0, away.1)).await, (1, 1));
 
         sqlx::query("DELETE FROM groups WHERE name = ANY($1)").bind(vec![group, elsewhere]).execute(&pool).await.unwrap();
-        sqlx::query("DELETE FROM streamers WHERE id = ANY($1)").bind(vec![sender, other, target]).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![sender, other, target]).execute(&pool).await.unwrap();
     }
 
     #[tokio::test]
@@ -727,10 +727,10 @@ mod tests {
         let place = (group.as_str(), "general");
         let room = room_of(place.0, place.1);
 
-        sqlx::query("UPDATE streamers SET notify = $2 WHERE id = $1").bind(quiet).bind(Settings { mention: false, ..Settings::default() }.to_doc()).execute(&pool).await.unwrap();
+        sqlx::query("UPDATE users SET notify = $2 WHERE id = $1").bind(quiet).bind(Settings { mention: false, ..Settings::default() }.to_doc()).execute(&pool).await.unwrap();
         assert!(says(&pool, place, sender, &[n("q")], "hi").await.is_empty(), "the setting off");
         assert_eq!(mention_count(&pool, quiet, &room).await, (0, 0));
-        sqlx::query("UPDATE streamers SET notify = $2 WHERE id = $1").bind(quiet).bind(Settings { chat: false, ..Settings::default() }.to_doc()).execute(&pool).await.unwrap();
+        sqlx::query("UPDATE users SET notify = $2 WHERE id = $1").bind(quiet).bind(Settings { chat: false, ..Settings::default() }.to_doc()).execute(&pool).await.unwrap();
         assert_eq!(says(&pool, place, sender, &[n("q")], "hi").await, vec![quiet], "another kind off leaves mentions on");
 
         assert!(says(&pool, place, sender, &[n("a")], "me").await.is_empty(), "never oneself");
@@ -740,7 +740,7 @@ mod tests {
         assert_eq!(made, 0);
 
         sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
-        sqlx::query("DELETE FROM streamers WHERE id = ANY($1)").bind(vec![sender, fine, bare, quiet]).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![sender, fine, bare, quiet]).execute(&pool).await.unwrap();
     }
 
     #[tokio::test]
@@ -766,7 +766,7 @@ mod tests {
         let banned = row(&pool, &n("b"), Some("h")).await;
         let outside = row(&pool, &n("o"), Some("h")).await;
         for user in [sender, sees, blind, muted, banned] {
-            sqlx::query("INSERT INTO memberships (name, group_name, user_id) SELECT name, $1, id FROM streamers WHERE id = $2").bind(&group).bind(user).execute(&pool).await.unwrap();
+            sqlx::query("INSERT INTO memberships (name, group_name, user_id) SELECT name, $1, id FROM users WHERE id = $2").bind(&group).bind(user).execute(&pool).await.unwrap();
         }
         for user in [sender, sees, muted, banned, outside] {
             sqlx::query("INSERT INTO role_members (user_id, role_id) VALUES ($1, $2) ON CONFLICT DO NOTHING").bind(user).bind(role).execute(&pool).await.unwrap();
@@ -790,7 +790,7 @@ mod tests {
         assert_eq!(mention_count(&pool, sees, &room).await, (1, 0));
 
         sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
-        sqlx::query("DELETE FROM streamers WHERE id = ANY($1)").bind(vec![sender, sees, blind, muted, banned, outside]).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![sender, sees, blind, muted, banned, outside]).execute(&pool).await.unwrap();
     }
 
     #[tokio::test]
@@ -828,6 +828,6 @@ mod tests {
         assert_eq!(count(kept).await, 1, "the rest of the inbox stays");
         assert!(!remove(&pool, owner, mine).await.unwrap());
 
-        sqlx::query("DELETE FROM streamers WHERE id = ANY($1)").bind(vec![owner, other, actor]).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![owner, other, actor]).execute(&pool).await.unwrap();
     }
 }

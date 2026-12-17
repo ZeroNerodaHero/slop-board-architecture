@@ -258,7 +258,7 @@ pub(crate) async fn remove(s: &AppState, me: &crate::auth::Account, id: Uuid, mi
     }
     media::remember_removed(&s.db, Kind::Image, id, Some(me.id)).await?;
     sqlx::query("DELETE FROM chat_images WHERE id = $1").bind(id).execute(&s.db).await?;
-    if posted.as_deref() == Some("stream") {
+    if posted.as_deref() == Some("public") {
         media::purge(Kind::Image, id);
     }
     Ok(())

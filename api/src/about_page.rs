@@ -162,7 +162,7 @@ pub(crate) fn routes() -> Router<AppState> {
 }
 
 async fn get_page(State(s): State<AppState>, Name(name): Name) -> ApiResult {
-    let doc: Option<Value> = sqlx::query_scalar("SELECT about_page FROM streamers WHERE name = $1")
+    let doc: Option<Value> = sqlx::query_scalar("SELECT about_page FROM users WHERE name = $1")
         .bind(&name)
         .fetch_optional(&s.db)
         .await?;
@@ -273,7 +273,7 @@ async fn save_page(
             .map(|b| StoredBlock { kind: b.kind.to_owned(), id: b.id, x: b.x, y: b.y, z: b.z, w: b.w, h: b.h, look: b.look.clone() })
             .collect(),
     };
-    sqlx::query("UPDATE streamers SET about_page = $2, updated_at = now() WHERE name = $1")
+    sqlx::query("UPDATE users SET about_page = $2, updated_at = now() WHERE name = $1")
         .bind(name)
         .bind(serde_json::to_value(&layout).unwrap_or_else(|_| json!({ "blocks": [] })))
         .execute(&mut *conn)
@@ -499,7 +499,7 @@ struct FileRow {
 
 async fn file_row(db: &PgPool, name: &str, id: i64) -> Result<Option<FileRow>, sqlx::Error> {
     let row: Option<(uuid::Uuid, String, String)> = sqlx::query_as(
-        "SELECT s.id, a.kind, a.mime FROM about_files a JOIN streamers s ON s.name = a.name WHERE a.name = $1 AND a.id = $2",
+        "SELECT s.id, a.kind, a.mime FROM about_files a JOIN users s ON s.name = a.name WHERE a.name = $1 AND a.id = $2",
     )
     .bind(name)
     .bind(id)

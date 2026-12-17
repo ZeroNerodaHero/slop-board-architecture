@@ -26,7 +26,7 @@ curl -b "$J" "$BASE/api/me"
 
 ```bash
 # Victim is a claimed name. As attacker (or as NOBODY: drop -b), try to write their bio.
-curl -b "$J" -X PUT "$BASE/api/streamers/victimname" \
+curl -b "$J" -X PUT "$BASE/api/users/victimname" \
   -H 'content-type: application/json' -d '{"bio":"owned by redteam"}' -i
 # Expect 403 "that name has an account. log in as it". A 200 is account-write bypass (Critical).
 
@@ -44,7 +44,7 @@ curl -b "$J" -X POST "$BASE/api/groups/<group>/kick" \
 ```bash
 # Simulate a cross-site request: Lax still sends the cookie on top-level GET navigations.
 # For each state-changing route, send it with a cross-site fetch header and see if it bites.
-curl -b "$J" -X POST "$BASE/api/streamers/redteam-a/presence" \
+curl -b "$J" -X POST "$BASE/api/users/redteam-a/presence" \
   -H 'content-type: application/json' -H 'sec-fetch-site: cross-site' \
   -d '{"status":"dnd"}' -i
 # Only /api/logout is gated by from_here(). If another damaging route acts on cross-site, note it.
@@ -72,7 +72,7 @@ curl -o /dev/null -w "exists?   %{time_total}s\n" -X POST "$BASE/api/login" \
   -H 'content-type: application/json' -d '{"name":"knownname","password":"x"}'
 curl -o /dev/null -w "nonexist? %{time_total}s\n" -X POST "$BASE/api/login" \
   -H 'content-type: application/json' -d '{"name":"zzz-no-such","password":"x"}'
-# A consistent, large gap is a name-enumeration oracle. (Note GET /api/streamers/<name> already
+# A consistent, large gap is a name-enumeration oracle. (Note GET /api/users/<name> already
 # reveals existence — so only a *timing* gap that reveals more, e.g. claimed-vs-free, is news.)
 ```
 
@@ -83,9 +83,9 @@ curl -o /dev/null -w "nonexist? %{time_total}s\n" -X POST "$BASE/api/login" \
 # starts with the jpeg magic but carries active content, upload it, then fetch it back and read
 # the response content-type and whether a browser would sniff it.
 printf '\xff\xd8\xff\xee<script>alert(1)</script>' > poly.jpg
-curl -b "$J" -X PUT "$BASE/api/streamers/redteam-a/avatar" \
+curl -b "$J" -X PUT "$BASE/api/users/redteam-a/avatar" \
   -H 'content-type: image/jpeg' --data-binary @poly.jpg -i
-curl -b "$J" -I "$BASE/api/streamers/redteam-a/avatar?v=<version>"
+curl -b "$J" -I "$BASE/api/users/redteam-a/avatar?v=<version>"
 # Served image/jpeg with no sniff header + a browser that sniffs = trouble. Check Caddy for
 # X-Content-Type-Options: nosniff. For assets, test each allowed mime (png/jpeg/gif/webp) and try
 # to sneak svg or text/html past the allowlist in profile.rs.
@@ -96,7 +96,7 @@ curl -b "$J" -I "$BASE/api/streamers/redteam-a/avatar?v=<version>"
 `sanitizeHtml(raw)` (`frontend/src/infra/about.ts`) runs in the browser and `sanitize_html`
 (`api/src/about_page.rs`) on the api. Test both:
 
-- On the api: `PUT /api/streamers/<a name you own>/about-page` with a text block, then read the
+- On the api: `PUT /api/users/<a name you own>/about-page` with a text block, then read the
   object back and see what was kept.
 - In the browser: devtools on a page that imports `about.ts`, or a tiny `/tmp/redteam/html.html`
   with the same logic; feed candidate payloads and inspect the returned string and what renders.
