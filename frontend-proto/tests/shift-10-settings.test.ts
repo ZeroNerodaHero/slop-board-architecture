@@ -13,7 +13,6 @@ const FILES = [
   'user-modal/NotificationsTab.tsx',
   'user-modal/SoundsSection.tsx',
   'user-modal/GroupsTab.tsx',
-  'user-modal/StatsTab.tsx',
   'SocialsEditor.tsx',
   'ModTab.tsx',
   'WelcomeEditor.tsx'

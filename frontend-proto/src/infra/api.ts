@@ -759,47 +759,6 @@ async function answerOf<T>(method: string, path: string, response: Promise<Respo
   return data as T;
 }
 
-export type StatsDays = 7 | 30;
-
-export interface StreamStatsRow {
-  id: number;
-  name: string;
-  started_at: string;
-  ended_at: string | null;
-  live: boolean;
-  duration_secs: number;
-  peak_viewers: number;
-  avg_viewers: number | null;
-  watch_secs: number;
-  unique_viewers: number;
-}
-
-export interface StreamDetail extends StreamStatsRow {
-  points: [number, number][];
-  account_viewers: number;
-  anon_viewers: number;
-  new_follows: number;
-  chat_messages: number;
-  chatters: number;
-}
-
-export interface StatsSummary {
-  days: StatsDays;
-  streams: number;
-  live_secs: number;
-  avg_viewers: number | null;
-  peak_viewers: number;
-  watch_secs: number;
-  unique_viewers: number;
-  new_follows: number;
-}
-
-export interface Stats {
-  summary: StatsSummary;
-  streams: StreamStatsRow[];
-  last: StreamDetail | null;
-}
-
 function ownerQuery(owner: Owner): string {
   return `session=${owner.session}&token=${owner.token}`;
 }
@@ -1224,8 +1183,6 @@ export const api = {
   watching: (name: string, anon: string) =>
     request<{ ok: boolean; counted: boolean }>('POST', `/api/streams/${name}/watching?anon=${encodeURIComponent(anon)}`, undefined, { report: false }),
   watchingBeacon: (name: string, anon: string) => navigator.sendBeacon(`/api/streams/${name}/watching?anon=${encodeURIComponent(anon)}&leave=1`),
-  stats: (days: StatsDays) => request<Stats>('GET', `/api/stats?days=${days}`),
-  statsStream: (id: number) => request<StreamDetail>('GET', `/api/stats/streams/${id}`),
   thumbUrl: (name: string, bucket: number) => `/thumb/${encodeURIComponent(name)}.jpg?t=${bucket}`,
   health: async (): Promise<Health> => {
     const res = await fetch('/api/health', { cache: 'no-store' });
