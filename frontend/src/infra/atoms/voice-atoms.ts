@@ -343,7 +343,7 @@ async function tryJoin(server: string, channel: string): Promise<void> {
 
   const ws = trackSocket('voice', new WebSocket(socketUrl(grant.url, location.href)), grant.url);
   live.ws = ws;
-  ws.onopen = () => ws.send(JSON.stringify({ role: 'voice', grant: grant.grant, sdp: trimOffer(pc.localDescription?.sdp ?? '') }));
+  ws.onopen = () => ws.send(JSON.stringify({ grant: grant.grant, sdp: trimOffer(pc.localDescription?.sdp ?? '') }));
   ws.onclose = (e: CloseEvent) => fail(mine, closedWord(store.get(voiceCallAtom), e.code));
   ws.onmessage = (e: MessageEvent) => {
     let msg: { error?: string; sdp?: string; event?: string; seats?: VoiceSeat[] };

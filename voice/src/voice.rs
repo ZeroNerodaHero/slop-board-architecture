@@ -559,7 +559,6 @@ impl Numbering {
 
 #[derive(Deserialize)]
 struct Join {
-    role: String,
     grant: Option<String>,
     room: Option<String>,
     user: Option<String>,
@@ -574,9 +573,6 @@ enum Claim {
 
 fn read_join(text: &str, open: bool, granting: bool) -> Result<(Claim, String), &'static str> {
     let join = serde_json::from_str::<Join>(text).map_err(|_| "bad json")?;
-    if join.role != "voice" {
-        return Err("bad join");
-    }
     let claim = match (join.grant, join.room, join.user) {
         (Some(_), _, _) if !granting => return Err("voice is not open"),
         (Some(grant), _, _) if valid_grant(&grant) => Claim::Grant(grant),
@@ -2467,7 +2463,7 @@ mod tests {
         assert!(sending_kinds(&sections, &labels(serde_json::json!({ "1": "camera", "2": "face" }))).is_none());
         assert!(sending_kinds(&sections, &labels(serde_json::json!({ "1": "camera", "2": "camera" }))).is_none());
         let audio = check_offer(&voice_offer(15)).unwrap();
-        assert_eq!(sending_kinds(&audio, &read_labels(r#"{"role":"voice","sdp":"x"}"#)), Some(HashMap::new()));
+        assert_eq!(sending_kinds(&audio, &read_labels(r#"{"sdp":"x"}"#)), Some(HashMap::new()));
         assert_eq!(on_of(&HashMap::new()), [false, false]);
     }
 
@@ -2672,36 +2668,34 @@ mod tests {
 
     #[test]
     fn a_grant_frame() {
-        let granted = frame(serde_json::json!({ "role": "voice", "grant": GRANT, "sdp": "x" }));
+        let granted = frame(serde_json::json!({ "grant": GRANT, "sdp": "x" }));
         assert_eq!(read_join(&granted, false, true), Ok((Claim::Grant(GRANT.into()), "x".into())));
         assert_eq!(read_join(&granted, true, true), Ok((Claim::Grant(GRANT.into()), "x".into())));
-        let both = frame(serde_json::json!({ "role": "voice", "grant": GRANT, "room": "a/b", "user": "c", "sdp": "x" }));
+        let both = frame(serde_json::json!({ "grant": GRANT, "room": "a/b", "user": "c", "sdp": "x" }));
         assert_eq!(read_join(&both, true, true), Ok((Claim::Grant(GRANT.into()), "x".into())));
         assert_eq!(read_join(&granted, true, false), Err("voice is not open"));
         for bad in ["", "abc", &GRANT[1..], &format!("{GRANT}0"), &GRANT.replace('a', "g")] {
-            let f = frame(serde_json::json!({ "role": "voice", "grant": bad, "sdp": "x" }));
+            let f = frame(serde_json::json!({ "grant": bad, "sdp": "x" }));
             assert_eq!(read_join(&f, true, true), Err("bad grant"), "{bad:?}");
         }
     }
 
     #[test]
     fn the_dev_open_frame() {
-        let old = frame(serde_json::json!({ "role": "voice", "room": "spike/lounge", "user": "a", "sdp": "x" }));
+        let old = frame(serde_json::json!({ "room": "spike/lounge", "user": "a", "sdp": "x" }));
         let open = Claim::Open { room: "spike/lounge".into(), user: "a".into() };
         assert_eq!(read_join(&old, true, false), Ok((open, "x".into())));
         assert_eq!(read_join(&old, false, true), Err("bad grant"));
-        let bad_room = frame(serde_json::json!({ "role": "voice", "room": "Spike", "user": "a", "sdp": "x" }));
+        let bad_room = frame(serde_json::json!({ "room": "Spike", "user": "a", "sdp": "x" }));
         assert_eq!(read_join(&bad_room, true, false), Err("bad join"));
-        let no_user = frame(serde_json::json!({ "role": "voice", "room": "spike/lounge", "sdp": "x" }));
+        let no_user = frame(serde_json::json!({ "room": "spike/lounge", "sdp": "x" }));
         assert_eq!(read_join(&no_user, true, false), Err("bad join"));
     }
 
     #[test]
     fn frames_that_are_not_joins() {
         assert_eq!(read_join("nope", true, true), Err("bad json"));
-        assert_eq!(read_join(&frame(serde_json::json!({ "role": "voice", "grant": GRANT })), true, true), Err("bad json"));
-        let other = frame(serde_json::json!({ "role": "other", "grant": GRANT, "sdp": "x" }));
-        assert_eq!(read_join(&other, true, true), Err("bad join"));
+        assert_eq!(read_join(&frame(serde_json::json!({ "grant": GRANT })), true, true), Err("bad json"));
     }
 
     #[test]

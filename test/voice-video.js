@@ -92,7 +92,7 @@ window.join = async (url, room, user) => {
     setTimeout(done, 3000);
   });
   ws = new WebSocket(url);
-  ws.onopen = () => send({ role: 'voice', room, user, sdp: pc.localDescription.sdp });
+  ws.onopen = () => send({ room, user, sdp: pc.localDescription.sdp });
   ws.onerror = () => (v.error = v.error || 'websocket error');
   ws.onclose = (e) => (v.error = v.error || 'websocket closed (' + e.code + ')');
   ws.onmessage = async (e) => {

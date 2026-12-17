@@ -78,7 +78,7 @@ window.join = async (url, grant) => {
   });
   const ws = new WebSocket(url);
   window.ws = ws;
-  ws.onopen = () => ws.send(JSON.stringify({ role: 'voice', grant, sdp: pc.localDescription.sdp }));
+  ws.onopen = () => ws.send(JSON.stringify({ grant, sdp: pc.localDescription.sdp }));
   ws.onerror = () => (v.error = v.error || 'websocket error');
   ws.onclose = (e) => (v.error = v.error || 'websocket closed (' + e.code + ')');
   ws.onmessage = async (e) => {
