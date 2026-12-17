@@ -3224,8 +3224,9 @@ mod tests {
     #[ignore]
     async fn db_post_numbers_follow_insert_order_across_connections() {
         let db = crate::auth::tests::test_db().await;
-        let slug = format!("seq-thread-{}", std::process::id());
-        let tid: Uuid = sqlx::query_scalar("INSERT INTO board_threads (board_id, slug, subject, poster_hash, bump_limit, auto_archive) SELECT id, $1, 'seq', '\x01', 10, true FROM boards WHERE slug = 'tech' RETURNING id").bind(&slug).fetch_one(&db).await.unwrap();
+        let run = std::process::id();
+        let thread = format!("seq-thread-{run}");
+        let tid: Uuid = sqlx::query_scalar("INSERT INTO board_threads (board_id, slug, subject, poster_hash, bump_limit, auto_archive) SELECT id, $1, 'seq', '\x01', 10, true FROM boards WHERE slug = 'tech' RETURNING id").bind(&thread).fetch_one(&db).await.unwrap();
         sqlx::query("INSERT INTO board_anons (thread_id, poster_hash, anon) VALUES ($1, '\x01', 'a1')").bind(tid).execute(&db).await.unwrap();
         let mut a = db.acquire().await.unwrap();
         let mut b = db.acquire().await.unwrap();
