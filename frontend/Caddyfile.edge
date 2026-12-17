@@ -406,7 +406,7 @@ http://:8081 {
 	}
 
 	handle_errors {
-		@api path /api/* /internal/*
+		@api path /api/*
 		handle @api {
 			import maintenance_api
 		}

@@ -606,8 +606,8 @@ mod tests {
     fn redis_keys_gain_the_slot_prefix_once() {
         let p = b"slot:beta:";
         let mut get = redis::cmd("GET");
-        get.arg("live:a");
-        assert_eq!(args_of(&super::rewrite_cmd(&get, p).unwrap())[1], b"slot:beta:live:a".to_vec());
+        get.arg("chat:a");
+        assert_eq!(args_of(&super::rewrite_cmd(&get, p).unwrap())[1], b"slot:beta:chat:a".to_vec());
         let mut eval = redis::cmd("EVAL");
         eval.arg("return 1").arg(1).arg("lock:1").arg("tok");
         let ev = args_of(&super::rewrite_cmd(&eval, p).unwrap());
@@ -624,8 +624,8 @@ mod tests {
         let ping = redis::cmd("PING");
         assert_eq!(args_of(&super::rewrite_cmd(&ping, p).unwrap()), vec![b"PING".to_vec()]);
         let mut already = redis::cmd("GET");
-        already.arg("slot:beta:live:a");
-        assert_eq!(args_of(&super::rewrite_cmd(&already, p).unwrap())[1], b"slot:beta:live:a".to_vec());
+        already.arg("slot:beta:chat:a");
+        assert_eq!(args_of(&super::rewrite_cmd(&already, p).unwrap())[1], b"slot:beta:chat:a".to_vec());
         let mut del = redis::cmd("DEL");
         del.arg("a").arg("b");
         let d = args_of(&super::rewrite_cmd(&del, p).unwrap());

@@ -1044,10 +1044,10 @@ def draw_site(scr, c, y, x, bh, bw):
     if ih <= 0:
         return
     side = 20 if bw >= 44 else 0
-    vw = c.series("browsers")
+    browsers = c.series("browsers")
     chw = bw - 4 - (side + 2 if side else 0)
-    if vw:
-        td.chart(scr, y + 1, x + 2, chw, ih - (1 if not site and ih > 1 else 0), vw, [C["green"]], min(vw) * 0.8)
+    if browsers:
+        td.chart(scr, y + 1, x + 2, chw, ih - (1 if not site and ih > 1 else 0), browsers, [C["green"]], min(browsers) * 0.8)
     if not site:
         why = (m or {}).get("why") or ("asking the agent.." if loc is None else "agent not answering")
         td.put(scr, y + ih, x + 2, f"agent metrics unavailable: {why}", C["dim"], bw - 4)

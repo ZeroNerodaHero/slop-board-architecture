@@ -177,10 +177,7 @@ sync_live() {
 
 ipt() { iptables -w "$@"; }
 
-ensure_chain() {
-  local table="$1" chain="$2"
-  ipt -t "$table" -N "$chain" 2>/dev/null || true
-}
+ensure_chain() { ipt -N "$1" 2>/dev/null || true; }
 
 ensure_jump() {
   local chain="$1"; shift
@@ -190,9 +187,9 @@ ensure_jump() {
 firewall() {
   have iptables || die "iptables missing"
   local name port ip _pub trusted _rest
-  ensure_chain filter "$CHAIN_IN"
-  ensure_chain filter "$CHAIN_HOST"
-  ensure_chain filter DOCKER-USER
+  ensure_chain "$CHAIN_IN"
+  ensure_chain "$CHAIN_HOST"
+  ensure_chain DOCKER-USER
   ipt -F "$CHAIN_IN"
   ipt -A "$CHAIN_IN" -o "$IFACE" -j DROP
   ipt -A "$CHAIN_IN" -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN

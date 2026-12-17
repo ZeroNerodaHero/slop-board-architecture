@@ -702,7 +702,7 @@ keep_old_pairing() {
   [ "$OS" = linux ] || die "--keep-old is for linux nodes"
   [[ $KEEP_OLD =~ ^wg-[a-z0-9-]{1,12}$ ]] || die "--keep-old needs an interface name like wg-gcp"
   [ "$KEEP_OLD" != "$WG_IFACE" ] || die "--keep-old must differ from $WG_IFACE"
-  local conf old_conf old_dir old_hub f tmp
+  local conf old_conf old_dir old_hub f
   conf="$(wg_conf_path)"
   old_conf="$(dirname "$conf")/$KEEP_OLD.conf"
   as_root test -f "$conf" || die "no $conf to keep"

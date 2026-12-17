@@ -34,6 +34,9 @@ trap 'rm -rf "$part"' EXIT
 if "${SSH[@]}" 'sudo docker exec database psql -U nodentity -d nodentity -tAc "SELECT 1 FROM pg_database WHERE datname = '"'"'debug'"'"'"' | grep -q 1; then
   "${SSH[@]}" 'sudo docker exec database pg_dump -U nodentity -Fc debug' > "$part/debug.dump" || die "pg_dump debug failed"
 fi
+if "${SSH[@]}" 'sudo docker exec database psql -U nodentity -d nodentity -tAc "SELECT 1 FROM pg_database WHERE datname = '"'"'blog'"'"'"' | grep -q 1; then
+  "${SSH[@]}" 'sudo docker exec database pg_dump -U nodentity -Fc blog' > "$part/blog.dump" || die "pg_dump blog failed"
+fi
 "${SSH[@]}" 'sudo docker exec s3 tar -C /data -cf - .' | gzip -1 > "$part/s3.tar.gz" || die "copying the s3 data failed"
 gzip -t "$part/s3.tar.gz" || die "s3.tar.gz is broken"
 

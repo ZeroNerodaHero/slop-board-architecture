@@ -58,9 +58,9 @@ printf 'x' > "$D/fleet/nodes/pc2/ops_token"
 if hub grant pc2 5432 >/dev/null 2>&1; then bad "grant 5432 by hand is refused (F13)"; else ok "grant 5432 by hand is refused (F13)"; fi
 is "so nothing is granted and no pg_hba line is written" "$(sudo cat "$D/fleet/grants.tsv")|$("${ENGINE[@]}" exec rpt-database sh -c 'ls /var/lib/postgresql/data/fleet_hba.d 2>/dev/null | wc -l' | tr -d ' ')" "|0"
 if "${ENGINE[@]}" exec -e PGPASSWORD=nodentity rpt-replica psql -h "$HUB" -U nodentity -d nodentity -qtA -c "COPY (SELECT 1) TO PROGRAM 'id > /tmp/rce'" >/dev/null 2>&1; then
-  bad "the old nodentity/nodentity login is gone (F13 repro)"
+  bad "the role name is not the password"
 else
-  ok "the old nodentity/nodentity login is gone (F13 repro)"
+  ok "the role name is not the password"
 fi
 is "nothing ran on the hub database" "$("${ENGINE[@]}" exec rpt-database sh -c 'test -e /tmp/rce && echo ran || echo clean')" "clean"
 if hub secrets pc2 database-replica >/dev/null 2>&1; then bad "an untrusted node gets no replica (F15)"; else ok "an untrusted node gets no replica (F15)"; fi
@@ -102,9 +102,9 @@ lsn="$(on_hub "SELECT pg_current_wal_lsn()::text")"
 until_true "the api's read-your-writes check passes once the node catches up" bash -c "[ \"\$(${ENGINE[*]} exec rpt-replica psql -U nodentity -d nodentity -qtA -c \"SELECT pg_last_wal_replay_lsn() >= '$lsn'::pg_lsn\")\" = t ]"
 
 if "${ENGINE[@]}" exec -e PGPASSWORD=nodentity rpt-replica psql -h "$HUB" -U nodentity -d nodentity -qtA -c "SELECT 1" >/dev/null 2>&1; then
-  bad "the old shared nodentity password does not log in"
+  bad "the role name does not log in"
 else
-  ok "the old shared nodentity password does not log in"
+  ok "the role name does not log in"
 fi
 if "${ENGINE[@]}" exec -e PGPASSWORD="$DB_PASSWORD" rpt-replica pg_basebackup -h "$HUB" -U nodentity -D /tmp/steal -X none >/dev/null 2>&1; then
   bad "the app user can't replicate from a node"

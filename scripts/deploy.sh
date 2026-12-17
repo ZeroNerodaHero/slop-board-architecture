@@ -91,7 +91,7 @@ set_env_key() {
 }
 
 image_name() { printf '%snodentity-%s:%s' "${IMAGES:-}" "$1" "${TAG:-latest}"; }
-target_images() { local s; for s in pages api voice; do image_name "$s"; printf '\n'; done; }
+target_images() { local s; for s in $APP_IMAGE_SERVICES; do image_name "$s"; printf '\n'; done; }
 
 lan_ip() {
   [ "$OS" = linux ] && have ip || return 0
@@ -152,9 +152,9 @@ pick_public_ip() {
     if is_ipv4 "$lan" && [ "$lan" != "$PUBLIC_IP" ]; then
       warn "$PUBLIC_IP is not on any interface of this machine; its lan ip is $lan."
       note "cloud vm behind 1:1 nat (aws, gcp): $PUBLIC_IP is right, carry on."
-      note "office lan: $PUBLIC_IP is the router. voice stays silent for everyone. switch with:  ./scripts/deploy.sh $lan"
+      note "home or office lan: $PUBLIC_IP is the router. voice stays silent for everyone. switch with:  ./scripts/deploy.sh $lan"
     else
-      note "$PUBLIC_IP is not on a local interface. fine on a cloud vm (1:1 nat). on a local lan use the lan ip."
+      note "$PUBLIC_IP is not on a local interface. fine on a cloud vm (1:1 nat). on a home lan use the lan ip."
     fi
   fi
 }
@@ -1616,7 +1616,7 @@ wait_for_health() {
     warn "the stack answers on 127.0.0.1 but not on ${PUBLIC_IP} from this machine (last: HTTP ${code})."
     note "Normal on clouds that NAT the public ip (AWS/GCP). Try it from your browser; if that fails,"
     note "check the cloud firewall and that PUBLIC_IP is right (./scripts/deploy.sh <ip> to change it)."
-    note "On a local lan this means PUBLIC_IP is the router's wan ip: the pages load, but voice stays"
+    note "On a home lan this means PUBLIC_IP is the router's wan ip: the pages load, but voice stays"
     note "silent for everyone on the lan. Use the lan ip instead: ./scripts/deploy.sh <lan ip>"
     return 0
   fi
