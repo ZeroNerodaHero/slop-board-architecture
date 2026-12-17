@@ -283,14 +283,23 @@ async fn take_down(State(s): State<AppState>, Me(me): Me, Path(id): Path<String>
 }
 
 pub(crate) async fn remove_without_poster(s: &AppState, me: &crate::auth::Account, id: Uuid, mime: &str, posted: Option<&str>) -> Result<(), ApiError> {
+    let mut tx = s.db.begin().await?;
+    let file: Option<Uuid> = sqlx::query_scalar("SELECT id FROM board_post_files WHERE video_id = $1 FOR UPDATE").bind(id).fetch_optional(&mut *tx).await?;
+    if let Some(file) = file {
+        media::remember_removed(&mut *tx, Kind::File, file, Some(me.id)).await?;
+        sqlx::query("DELETE FROM board_post_files WHERE id = $1").bind(file).execute(&mut *tx).await?;
+    }
+    media::remember_removed(&mut *tx, Kind::Video, id, Some(me.id)).await?;
+    sqlx::query("DELETE FROM chat_videos WHERE id = $1").bind(id).execute(&mut *tx).await?;
+    tx.commit().await?;
     if let Err(e) = s3::delete(&s.s3, &key_of(id, mime)).await {
         log::warn!("{}: take down chat video {id}: {e}", me.name);
-        return Err(ApiError::new(StatusCode::BAD_GATEWAY, "could not delete the video"));
     }
-    media::remember_removed(&s.db, Kind::Video, id, Some(me.id)).await?;
-    sqlx::query("DELETE FROM chat_videos WHERE id = $1").bind(id).execute(&s.db).await?;
-    if posted == Some("stream") {
+    if posted == Some("stream") || file.is_some() {
         media::purge(Kind::Video, id);
+    }
+    if let Some(file) = file {
+        media::purge(Kind::File, file);
     }
     Ok(())
 }

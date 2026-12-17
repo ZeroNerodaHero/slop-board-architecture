@@ -6,8 +6,8 @@ use axum::extract::rejection::{BytesRejection, FailedToBufferBody};
 use axum::extract::{FromRequest, Path, RawQuery, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
-use tokio::sync::Semaphore;
 use serde_json::json;
+use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 use crate::auth::{self, Me};
@@ -54,12 +54,15 @@ pub(crate) fn sniff(bytes: &[u8]) -> Result<Sniffed, &'static str> {
     if bytes.is_empty() {
         return Err(EMPTY);
     }
+    if bytes.len() > MAX_BYTES {
+        return Err(TOO_BIG);
+    }
     if bytes.starts_with(b"%PDF-") {
-        return if bytes.len() > MAX_BYTES { Err(TOO_BIG) } else { Ok(Sniffed::Pdf) };
+        return Ok(Sniffed::Pdf);
     }
     let video = chat_videos::probe(bytes);
     if video.is_ok() {
-        return if bytes.len() > MAX_BYTES { Err(TOO_BIG) } else { Ok(Sniffed::Video) };
+        return Ok(Sniffed::Video);
     }
     match std::str::from_utf8(bytes) {
         Ok(text) if text.chars().all(plain) => {
@@ -281,6 +284,9 @@ pub(crate) async fn upload(State(s): State<AppState>, headers: HeaderMap, Me(me)
     };
     let mut out = boards::file_json(&file);
     out["src"] = json!(format!("/api/board-files/{}", file.id));
+    if file.poster.is_some() {
+        out["poster"] = json!(format!("/api/board-files/{}?poster=1", file.id));
+    }
     Ok(boards::private_json(StatusCode::CREATED, out, poster.set_cookie))
 }
 
@@ -355,11 +361,10 @@ async fn store_video(s: &AppState, claim: &Claim<'_>, body: Bytes) -> Result<Hel
         let mut tx = s.db.begin().await?;
         sqlx::query(
             "INSERT INTO chat_images (id, mime, created_by, sha256, uploader_ip, nsfw, graphic, moderated, width, height)
-             VALUES ($1, $2, $3, $4, $5, false, false, $6, $7, $8)",
+             VALUES ($1, $2, NULL, $3, $4, false, false, $5, $6, $7)",
         )
         .bind(poster_id)
         .bind(WEBP)
-        .bind(claim.poster.account)
         .bind(&poster_sha)
         .bind(claim.ip)
         .bind(passed.checked)
@@ -369,14 +374,13 @@ async fn store_video(s: &AppState, claim: &Claim<'_>, body: Bytes) -> Result<Hel
         .await?;
         sqlx::query(
             "INSERT INTO chat_videos (id, mime, bytes, duration_ms, poster, created_by, sha256, uploader_ip, width, height, intended_kind, claim_poster_hash, claim_net_hash, claim_expires_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'board', $11, $12, now() + make_interval(mins => $13))",
+             VALUES ($1, $2, $3, $4, $5, NULL, $6, $7, $8, $9, 'board', $10, $11, now() + make_interval(mins => $12))",
         )
         .bind(video_id)
         .bind(ready.mime)
         .bind(file.bytes)
         .bind(file.duration_ms.unwrap_or(0))
         .bind(poster_id)
-        .bind(claim.poster.account)
         .bind(&video_sha)
         .bind(claim.ip)
         .bind(file.width.unwrap_or(0))
@@ -464,13 +468,13 @@ pub(crate) async fn show(State(s): State<AppState>, headers: HeaderMap, Me(me): 
         return Err(boards::coded(StatusCode::BAD_REQUEST, "bad file", "bad_file"));
     };
     #[allow(clippy::type_complexity)]
-    let row: Option<(String, String, String, Option<String>, Option<Uuid>, Option<Uuid>, Option<Vec<u8>>, bool)> = sqlx::query_as(
-        "SELECT kind, mime, name, s3_key, video_id, created_by, claim_poster_hash, posted_at IS NOT NULL FROM board_post_files WHERE id = $1",
+    let row: Option<(String, String, String, i32, Option<String>, Option<Uuid>, Option<Uuid>, Option<Uuid>, Option<Vec<u8>>, bool)> = sqlx::query_as(
+        "SELECT kind, mime, name, bytes, s3_key, video_id, poster, created_by, claim_poster_hash, posted_at IS NOT NULL FROM board_post_files WHERE id = $1",
     )
     .bind(id)
     .fetch_optional(&s.db)
     .await?;
-    let Some((kind, mime, name, key, video, by, claim, public)) = row else {
+    let Some((kind, mime, name, len, key, video, poster, by, claim, public)) = row else {
         return Err(media::missing(&s.db, Kind::File, id).await);
     };
     if !public {
@@ -485,29 +489,64 @@ pub(crate) async fn show(State(s): State<AppState>, headers: HeaderMap, Me(me): 
             });
         }
     }
-    let key = match (kind.as_str(), video, key) {
-        ("video", Some(video), _) if public => return Ok(Redirect::temporary(&format!("/api/chat-videos/{video}")).into_response()),
-        ("video", Some(video), _) => chat_videos::key_of(video, &mime),
-        (_, _, Some(key)) => key,
-        _ => return Err(boards::coded(StatusCode::NOT_FOUND, "no such file", "not_found")),
-    };
-    let bytes = match s3::get(&s.s3, &key).await {
-        Ok(Some(bytes)) => bytes,
-        Ok(None) => return Err(boards::coded(StatusCode::NOT_FOUND, "no such file", "not_found")),
-        Err(e) => {
-            log::warn!("board file {id}: {e}");
-            return Err(ApiError::new(StatusCode::BAD_GATEWAY, "could not load the file"));
-        }
-    };
-    if kind == "video" {
+    let flag = |pair: &str| query.as_deref().is_some_and(|q| q.split('&').any(|p| p == pair));
+    let cache = HeaderValue::from_static(if public { media::CHAT_MEDIA_CACHE } else { media::PRIVATE_CACHE });
+    if kind == "video" && flag("poster=1") {
+        let Some(poster) = poster else {
+            return Err(boards::coded(StatusCode::NOT_FOUND, "no such file", "not_found"));
+        };
+        let bytes = fetch(&s, id, &chat_images::key_of(poster, WEBP), None).await?;
         let mut out = HeaderMap::new();
-        out.insert(header::CONTENT_TYPE, HeaderValue::from_str(&mime).unwrap_or(HeaderValue::from_static("application/octet-stream")));
+        out.insert(header::CONTENT_TYPE, HeaderValue::from_static(WEBP));
         out.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
-        out.insert(header::CACHE_CONTROL, HeaderValue::from_static(media::PRIVATE_CACHE));
+        out.insert(header::CACHE_CONTROL, cache);
         return Ok((StatusCode::OK, out, bytes).into_response());
     }
-    let download = query.as_deref().is_some_and(|q| q.split('&').any(|pair| pair == "download=1"));
-    Ok((StatusCode::OK, serve_headers(&mime, &name, download, public), bytes).into_response())
+    match (kind.as_str(), video, key) {
+        ("video", Some(video), _) if public => Ok(Redirect::temporary(&format!("/api/chat-videos/{video}")).into_response()),
+        ("video", Some(video), _) => {
+            let len = len.max(0) as u64;
+            let mut out = HeaderMap::new();
+            out.insert(header::CONTENT_TYPE, HeaderValue::from_str(&mime).unwrap_or(HeaderValue::from_static("application/octet-stream")));
+            out.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+            out.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+            out.insert(header::CACHE_CONTROL, cache);
+            let asked = headers.get(header::RANGE).and_then(|v| v.to_str().ok());
+            let Ok(range) = chat_videos::range_of(asked, len) else {
+                out.insert(header::CONTENT_RANGE, HeaderValue::from_str(&format!("bytes */{len}")).unwrap_or(HeaderValue::from_static("bytes */0")));
+                return Ok((StatusCode::RANGE_NOT_SATISFIABLE, out).into_response());
+            };
+            let bytes = fetch(&s, id, &chat_videos::key_of(video, &mime), range).await?;
+            let Some((start, _)) = range else {
+                return Ok((StatusCode::OK, out, bytes).into_response());
+            };
+            let end = start + (bytes.len() as u64).saturating_sub(1);
+            if let Ok(v) = HeaderValue::from_str(&format!("bytes {start}-{end}/{len}")) {
+                out.insert(header::CONTENT_RANGE, v);
+            }
+            Ok((StatusCode::PARTIAL_CONTENT, out, bytes).into_response())
+        }
+        (_, _, Some(key)) => {
+            let bytes = fetch(&s, id, &key, None).await?;
+            Ok((StatusCode::OK, serve_headers(&mime, &name, flag("download=1"), public), bytes).into_response())
+        }
+        _ => Err(boards::coded(StatusCode::NOT_FOUND, "no such file", "not_found")),
+    }
+}
+
+async fn fetch(s: &AppState, id: Uuid, key: &str, range: Option<(u64, u64)>) -> Result<Vec<u8>, ApiError> {
+    let got = match range {
+        Some((start, end)) => s3::get_range(&s.s3, key, start, end).await,
+        None => s3::get(&s.s3, key).await,
+    };
+    match got {
+        Ok(Some(bytes)) => Ok(bytes),
+        Ok(None) => Err(boards::coded(StatusCode::NOT_FOUND, "no such file", "not_found")),
+        Err(e) => {
+            log::warn!("board file {id}: {e}");
+            Err(ApiError::new(StatusCode::BAD_GATEWAY, "could not load the file"))
+        }
+    }
 }
 
 #[cfg(test)]

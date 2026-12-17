@@ -226,6 +226,7 @@ mod tests {
 
     const OLD: i64 = 2 * 24 * 3600;
     const FRESH: i64 = 3600;
+    const JUST_NOW: i64 = 60;
     const BIG: i64 = 100_000;
 
     static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -322,7 +323,29 @@ mod tests {
         sqlx::query_scalar(&format!("SELECT EXISTS (SELECT 1 FROM {table} WHERE id = $1)")).bind(id).fetch_one(pool).await.expect("exists")
     }
 
-    async fn clean(pool: &PgPool, videos: &[Uuid], images: &[Uuid], voice: &[Uuid]) {
+    async fn board_file(pool: &PgPool, kind: &str, video: Option<Uuid>, poster: Option<Uuid>, age: i64, posted: bool) -> Uuid {
+        let id = Uuid::from_u128(rand::random());
+        let key = video.is_none().then(|| crate::board_files::key_of(id, kind));
+        sqlx::query(
+            "INSERT INTO board_post_files (id, kind, mime, name, bytes, s3_key, video_id, poster, created_at, posted_at)
+             VALUES ($1, $2, CASE $2 WHEN 'pdf' THEN 'application/pdf' WHEN 'text' THEN 'text/plain' ELSE 'video/mp4' END, 'f', 1, $3, $4, $5,
+                     now() - make_interval(secs => $6), CASE WHEN $7 THEN now() END)",
+        )
+        .bind(id)
+        .bind(kind)
+        .bind(key)
+        .bind(video)
+        .bind(poster)
+        .bind(age as f64)
+        .bind(posted)
+        .execute(pool)
+        .await
+        .expect("a board file");
+        id
+    }
+
+    async fn clean(pool: &PgPool, files: &[Uuid], videos: &[Uuid], images: &[Uuid], voice: &[Uuid]) {
+        sqlx::query("DELETE FROM board_post_files WHERE id = ANY($1)").bind(files).execute(pool).await.expect("clean files");
         sqlx::query("DELETE FROM chat_videos WHERE id = ANY($1)").bind(videos).execute(pool).await.expect("clean videos");
         sqlx::query("DELETE FROM chat_images WHERE id = ANY($1)").bind(images).execute(pool).await.expect("clean images");
         sqlx::query("DELETE FROM chat_audio WHERE id = ANY($1)").bind(voice).execute(pool).await.expect("clean audio");
@@ -394,7 +417,7 @@ mod tests {
             assert!(there(&pool, "chat_videos", kept).await, "{kept}");
             assert!(!s3.deleted(kept), "{kept}");
         }
-        clean(&pool, &videos, &images, &voice).await;
+        clean(&pool, &[], &videos, &images, &voice).await;
     }
 
     #[tokio::test]
@@ -423,7 +446,7 @@ mod tests {
         assert!(a.iter().all(|id| !b.contains(id)));
         second.rollback().await.expect("rollback");
         first.rollback().await.expect("rollback");
-        clean(&pool, &[clip], &images, &[voice]).await;
+        clean(&pool, &[], &[clip], &images, &[voice]).await;
     }
 
     #[tokio::test]
@@ -446,7 +469,7 @@ mod tests {
         let swept = sweep_once(&pool, UNPOSTED_SECS, |key| s3.delete(key)).await.expect("a third sweep");
         assert!(swept.voice >= 1);
         assert!(!there(&pool, "chat_audio", voice).await);
-        clean(&pool, &[], &[stuck], &[voice]).await;
+        clean(&pool, &[], &[], &[stuck], &[voice]).await;
     }
 
     #[tokio::test]
@@ -475,7 +498,7 @@ mod tests {
         assert!(!there(&pool, "chat_videos", stale_video).await);
         assert!(!there(&pool, "chat_videos", leaves).await);
         assert!(s3.deleted(stale_video) && s3.deleted(leaves));
-        clean(&pool, &videos, &images, &[]).await;
+        clean(&pool, &[], &videos, &images, &[]).await;
     }
 
     #[tokio::test]
@@ -498,5 +521,51 @@ mod tests {
             assert!(!there(&pool, "chat_videos", gone).await, "{gone}");
             assert!(s3.deleted(gone), "{gone}");
         }
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn an_old_unposted_board_file_is_swept_with_its_video_and_poster() {
+        let _one = ONE_AT_A_TIME.lock().await;
+        let pool = crate::auth::tests::test_db().await;
+        let old_poster = image(&pool, OLD, false).await;
+        let old_video = video(&pool, Some(old_poster), OLD, false).await;
+        let fresh_poster = image(&pool, JUST_NOW, false).await;
+        let fresh_video = video(&pool, Some(fresh_poster), JUST_NOW, false).await;
+        let posted_poster = image(&pool, OLD, true).await;
+        let posted_video = video(&pool, Some(posted_poster), OLD, true).await;
+        let old_pdf = board_file(&pool, "pdf", None, None, OLD, false).await;
+        let old_text = board_file(&pool, "text", None, None, OLD, false).await;
+        let old_clip = board_file(&pool, "video", Some(old_video), Some(old_poster), OLD, false).await;
+        let fresh_pdf = board_file(&pool, "pdf", None, None, JUST_NOW, false).await;
+        let fresh_clip = board_file(&pool, "video", Some(fresh_video), Some(fresh_poster), JUST_NOW, false).await;
+        let posted_text = board_file(&pool, "text", None, None, OLD, true).await;
+        let posted_clip = board_file(&pool, "video", Some(posted_video), Some(posted_poster), OLD, true).await;
+        let files = [old_pdf, old_text, old_clip, fresh_pdf, fresh_clip, posted_text, posted_clip];
+        let videos = [old_video, fresh_video, posted_video];
+        let images = [old_poster, fresh_poster, posted_poster];
+        let all: Vec<Uuid> = files.iter().chain(&videos).chain(&images).copied().collect();
+        let s3 = FakeS3::new(&all);
+        let swept = sweep_once(&pool, UNPOSTED_SECS, |key| s3.delete(key)).await.expect("a sweep");
+        assert!(swept.files >= 3 && swept.videos >= 1 && swept.pictures >= 1);
+        for gone in [old_pdf, old_text, old_clip] {
+            assert!(!there(&pool, "board_post_files", gone).await, "{gone}");
+        }
+        assert!(s3.deleted(old_pdf) && s3.deleted(old_text));
+        assert!(!there(&pool, "chat_videos", old_video).await && s3.deleted(old_video));
+        assert!(!there(&pool, "chat_images", old_poster).await && s3.deleted(old_poster));
+        for kept in [fresh_pdf, fresh_clip, posted_text, posted_clip] {
+            assert!(there(&pool, "board_post_files", kept).await, "{kept}");
+            assert!(!s3.deleted(kept), "{kept}");
+        }
+        for kept in [fresh_video, posted_video] {
+            assert!(there(&pool, "chat_videos", kept).await, "{kept}");
+            assert!(!s3.deleted(kept), "{kept}");
+        }
+        for kept in [fresh_poster, posted_poster] {
+            assert!(there(&pool, "chat_images", kept).await, "{kept}");
+            assert!(!s3.deleted(kept), "{kept}");
+        }
+        clean(&pool, &files, &videos, &images, &[]).await;
     }
 }

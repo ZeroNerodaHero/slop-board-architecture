@@ -99,7 +99,7 @@ impl Kind {
 pub(crate) fn purge_paths(kind: Kind, id: Uuid) -> Vec<String> {
     let base = format!("/api/{}/{id}", kind.route());
     match kind {
-        Kind::File => vec![base.clone(), format!("{base}?download=1")],
+        Kind::File => vec![base.clone(), format!("{base}?download=1"), format!("{base}?poster=1")],
         _ => vec![base.clone(), format!("{base}?show=1")],
     }
 }
@@ -332,7 +332,7 @@ mod tests {
         );
         assert_eq!(
             purge_paths(Kind::File, id),
-            vec![format!("/api/board-files/{id}"), format!("/api/board-files/{id}?download=1")]
+            vec![format!("/api/board-files/{id}"), format!("/api/board-files/{id}?download=1"), format!("/api/board-files/{id}?poster=1")]
         );
     }
 

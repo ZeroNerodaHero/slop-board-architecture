@@ -27,8 +27,8 @@ use crate::auth::{self, Account, Me};
 use crate::board_files;
 use crate::chat::{self, Peaks};
 use crate::chat_audio;
-use crate::chat_videos;
 use crate::chat_images::{self, prepare};
+use crate::chat_videos;
 use crate::media::{self, Kind};
 use crate::moderate::{self, UploadKind};
 use crate::pictures;
@@ -1219,11 +1219,15 @@ async fn claim_file(tx: &mut Transaction<'_, Postgres>, id: Uuid, post: Uuid, ro
         return Err(coded(StatusCode::CONFLICT, "file already used", "file_used"));
     }
     if let Some(video) = file.video_id {
-        sqlx::query("UPDATE chat_videos SET posted_kind = 'stream', posted_room = $2, posted_at = now() WHERE id = $1 AND posted_kind IS NULL")
+        let n = sqlx::query("UPDATE chat_videos SET posted_kind = 'stream', posted_room = $2, posted_at = now() WHERE id = $1 AND posted_kind IS NULL")
             .bind(video)
             .bind(room)
             .execute(&mut **tx)
-            .await?;
+            .await?
+            .rows_affected();
+        if n != 1 {
+            return Err(coded(StatusCode::CONFLICT, "file already used", "file_used"));
+        }
         sqlx::query("UPDATE chat_images SET posted_kind = 'stream', posted_room = $2, posted_at = now() WHERE id = $1 AND posted_kind IS NULL")
             .bind(file.poster)
             .bind(room)
@@ -2658,27 +2662,9 @@ async fn anon_reveal(State(s): State<AppState>, headers: HeaderMap, Path(id): Pa
     Ok(private_json(StatusCode::NO_CONTENT, Value::Null, None))
 }
 
-pub(crate) fn bumps(count: i32, limit: i32) -> bool {
-    count < limit
-}
-
-pub(crate) fn closes_at_end(auto_archive: bool, count: i32, limit: i32) -> bool {
-    auto_archive && count >= limit
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn bumps_stop_at_the_limit_and_only_auto_boards_close() {
-        assert!(bumps(0, 300));
-        assert!(bumps(299, 300));
-        assert!(!bumps(300, 300));
-        assert!(!closes_at_end(false, 1000, 1000));
-        assert!(closes_at_end(true, 300, 300));
-        assert!(!closes_at_end(true, 299, 300));
-    }
 
     #[test]
     fn subjects_become_readable_slugs() {
