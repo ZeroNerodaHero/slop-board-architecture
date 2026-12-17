@@ -65,7 +65,7 @@ interface ComposerSlotProps {
 
 function StateIcon({ id, state, className }: { id: string; state: Exclude<ComposerState, { kind: 'ready' }>; className: string }) {
   const Icon = state.kind === 'busy' ? RiLoader4Line : ICONS[state.icon];
-  const glyph = <Icon aria-hidden size={18} />;
+  const glyph = <Icon aria-hidden size={18} className={state.kind === 'busy' ? 'motion-safe:animate-spin' : undefined} />;
   const action = state.kind === 'busy' ? undefined : state.action;
   const danger = state.kind === 'blocked' && state.tone === 'danger';
   const tip = action?.label || state.words;
@@ -204,7 +204,7 @@ export function ComposerSlot({
           {right === 'spinner' && (
             <Tooltip content={state.kind === 'ready' ? null : state.words}>
               <Button id={`${id}-busy`} variant="primary" disabled aria-busy className={sendClassName}>
-                <RiLoader4Line aria-hidden size={16} />
+                <RiLoader4Line aria-hidden size={16} className="motion-safe:animate-spin" />
                 <span className="sr-only">{state.kind === 'ready' ? '' : state.words}</span>
               </Button>
             </Tooltip>

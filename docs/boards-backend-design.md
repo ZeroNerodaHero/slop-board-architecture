@@ -210,9 +210,9 @@ Index: `boards_live_idx` on `(position, slug)` where `archived_at` is null.
 
 Unique `(board_id, slug)`.
 
-Index `board_threads_catalogue_idx` on `(board_id, sticky desc, bumped_at desc)`.
+Index `board_threads_catalogue_idx` on `(board_id, sticky desc, sunk, bumped_at desc, id desc) where archived_at is null`.
 
-A thread sinks when its board has `auto_archive = false` and a reply brings `bump_count` to `bump_limit`: that reply sets the thread's `sunk` boolean column (default false) to true, and later replies do not bump. An admin can also set or clear `sunk` by hand (`sunk_at` records that), and a changed `bump_limit` recomputes it for threads not sunk by hand. The catalogue sorts sunk threads under the ones that still rise. `/meta/` is the board that sinks instead of archiving.
+A thread sinks when its board has `auto_archive = false` and a reply brings `bump_count` to `bump_limit`: that reply sets the thread's `sunk` boolean column (default false) to true, and later replies do not bump. An admin can also set or clear `sunk` by hand (`sunk_at` records that), and a changed `bump_limit` recomputes it for threads not sunk by hand. Clearing `sunk` on a thread already at or past `bump_limit` lasts only until its next reply, which sinks it again, unless `bump_limit` is raised above its `bump_count`. The catalogue sorts sunk threads under the ones that still rise. `/meta/` is the board that sinks instead of archiving.
 
 ### board_posts
 

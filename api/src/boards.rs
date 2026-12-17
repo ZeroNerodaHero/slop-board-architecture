@@ -1321,20 +1321,21 @@ async fn ensure_anon(tx: &mut Transaction<'_, Postgres>, thread: Uuid, hash: &[u
     Err(coded(StatusCode::CONFLICT, "anon collision", "anon_collision"))
 }
 
-async fn prune(tx: &mut Transaction<'_, Postgres>, board: Uuid) -> Result<(), ApiError> {
+async fn prune(tx: &mut Transaction<'_, Postgres>, board: Uuid) -> Result<Vec<String>, ApiError> {
     let cap: i32 = sqlx::query_scalar("SELECT slot_cap FROM boards WHERE id = $1").bind(board).fetch_one(&mut **tx).await?;
-    sqlx::query(
+    let gone: Vec<String> = sqlx::query_scalar(
         "UPDATE board_threads SET archived_at = clock_timestamp(), archive_reason = 'cap'
          WHERE board_id = $1 AND archived_at IS NULL AND id IN (
            SELECT id FROM board_threads WHERE board_id = $1 AND archived_at IS NULL
            ORDER BY sticky DESC, sunk ASC, bumped_at DESC, id DESC OFFSET $2
-         )",
+         )
+         RETURNING slug",
     )
     .bind(board)
     .bind(cap)
-    .execute(&mut **tx)
+    .fetch_all(&mut **tx)
     .await?;
-    Ok(())
+    Ok(gone)
 }
 
 async fn link_parent(tx: &mut Transaction<'_, Postgres>, board: &str, continues: &str, child: Uuid) -> Result<(), ApiError> {
@@ -2338,11 +2339,14 @@ async fn admin_thread_restore(State(s): State<AppState>, headers: HeaderMap, Pat
     let mut tx = s.db.begin().await?;
     sqlx::query("SELECT id FROM boards WHERE id = $1 FOR UPDATE").bind(found.board_id).execute(&mut *tx).await?;
     sqlx::query("UPDATE board_threads SET archived_at = NULL, archive_reason = NULL, locked_at = NULL WHERE id = $1").bind(found.id).execute(&mut *tx).await?;
-    prune(&mut tx, found.board_id).await?;
+    let displaced = prune(&mut tx, found.board_id).await?;
     let archived: bool = sqlx::query_scalar("SELECT archived_at IS NOT NULL FROM board_threads WHERE id = $1").bind(found.id).fetch_one(&mut *tx).await?;
     tx.commit().await?;
     audit("thread.restore", &actor, &format!("slug={slug}/{thread}"));
-    publish(&s, "board_thread_state", &slug, &thread, json!({ "board": slug, "slug": thread, "archived": archived, "closed": archived, "sunk": found.sunk, "sticky": found.sticky })).await;
+    publish(&s, "board_thread_state", &slug, &thread, json!({ "board": slug, "slug": thread, "archived": archived, "closed": archived || found.board_archived, "sunk": found.sunk, "sticky": found.sticky })).await;
+    for gone in displaced.iter().filter(|gone| **gone != found.slug) {
+        publish(&s, "board_thread_state", &slug, gone, json!({ "board": slug, "slug": gone, "archived": true, "closed": true })).await;
+    }
     Ok(private_json(StatusCode::NO_CONTENT, Value::Null, None))
 }
 
@@ -3153,6 +3157,101 @@ mod tests {
         tx.commit().await.unwrap();
         let kept: Vec<String> = sqlx::query_scalar("SELECT slug FROM board_threads WHERE board_id = $1 AND archived_at IS NULL ORDER BY slug").bind(board).fetch_all(&db).await.unwrap();
         assert_eq!(kept, ["mid", "new", "pinned"]);
+    }
+
+    fn words(text: &str) -> Json<WriteBody> {
+        Json(WriteBody { subject: None, text: Some(text.into()), image_id: None, image_ids: Vec::new(), audio_id: None, file_id: None, reply_to: None, as_account: false, continues: None, turnstile_token: None })
+    }
+
+    async fn code_of(err: ApiError) -> (StatusCode, Value) {
+        let res = err.into_response();
+        let status = res.status();
+        (status, serde_json::from_slice(&axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap()).unwrap())
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_archived_board_blocks_replies_and_marks_thread_closed() {
+        if std::env::var("BOARD_POSTER_KEY").is_err() {
+            std::env::set_var("BOARD_POSTER_KEY", "board-poster-test-key");
+        }
+        let s = admin_state().await;
+        let db = s.db.clone();
+        let run = std::process::id();
+        let slug = format!("arc{run}");
+        let thread = format!("open-thread-{run}");
+        let name = format!("arc{run}");
+        let who = crate::auth::tests::row(&db, &name, None).await;
+        let board: Uuid = sqlx::query_scalar("INSERT INTO boards (slug, name, hue, slot_cap, bump_limit, post_max, position) VALUES ($1, $1, 1, 10, 10, 100, 79) RETURNING id").bind(&slug).fetch_one(&db).await.unwrap();
+        let tid: Uuid = sqlx::query_scalar("INSERT INTO board_threads (board_id, slug, subject, poster_hash, bump_limit, auto_archive) VALUES ($1, $2, 'open', '\x01', 10, true) RETURNING id").bind(board).bind(&thread).fetch_one(&db).await.unwrap();
+        sqlx::query("INSERT INTO board_anons (thread_id, poster_hash, anon) VALUES ($1, '\x01', 'a1')").bind(tid).execute(&db).await.unwrap();
+        let post: i64 = sqlx::query_scalar("INSERT INTO board_posts (thread_id, poster_hash, anon, body) VALUES ($1, '\x01', 'a1', 'first') RETURNING public_id").bind(tid).fetch_one(&db).await.unwrap();
+        sqlx::query("UPDATE boards SET archived_at = now() WHERE id = $1").bind(board).execute(&db).await.unwrap();
+
+        let found = find_thread(&s, &slug, &thread).await.unwrap();
+        assert!(found.board_archived);
+        assert!(!found.archived);
+        let page = body_of(thread_page(State(s.clone()), Path((slug.clone(), thread.clone())), Query(ListQuery { cursor: None, limit: None, after: None, before: None, board: None })).await.unwrap()).await;
+        assert_eq!(page["thread"]["archived"], false);
+        assert_eq!(page["thread"]["closed"], true);
+
+        let me = crate::auth::Account { id: who, name: name.clone() };
+        let refused = reply(State(s.clone()), HeaderMap::new(), Path((slug.clone(), thread.clone())), Me(Some(me.clone())), words("late")).await.unwrap_err();
+        let (status, body) = code_of(refused).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(body["code"], "comments_closed");
+        let asked = ask(State(s.clone()), HeaderMap::new(), Path((slug.clone(), thread.clone(), post)), Me(Some(me)), words("hello")).await.unwrap_err();
+        let (status, body) = code_of(asked).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(body["code"], "comments_closed");
+        let posts: i64 = sqlx::query_scalar("SELECT count(*) FROM board_posts WHERE thread_id = $1").bind(tid).fetch_one(&db).await.unwrap();
+        assert_eq!(posts, 1);
+
+        sqlx::query("DELETE FROM board_posts WHERE thread_id = $1").bind(tid).execute(&db).await.unwrap();
+        sqlx::query("DELETE FROM board_anons WHERE thread_id = $1").bind(tid).execute(&db).await.unwrap();
+        sqlx::query("DELETE FROM board_threads WHERE id = $1").bind(tid).execute(&db).await.unwrap();
+        sqlx::query("DELETE FROM boards WHERE id = $1").bind(board).execute(&db).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = $1").bind(who).execute(&db).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_admin_thread_restore_enforces_slot_cap() {
+        let s = admin_state().await;
+        let db = s.db.clone();
+        let slug = format!("rst{}", std::process::id());
+        let cap = 2;
+        let board: Uuid = sqlx::query_scalar("INSERT INTO boards (slug, name, hue, slot_cap, bump_limit, post_max, position) VALUES ($1, $1, 1, $2, 10, 100, 80) RETURNING id").bind(&slug).bind(cap).fetch_one(&db).await.unwrap();
+        for (t, age, archived) in [("old", 200.0, false), ("mid", 100.0, false), ("back", 10.0, true)] {
+            sqlx::query("INSERT INTO board_threads (board_id, slug, subject, poster_hash, bump_limit, auto_archive, bumped_at, archived_at, archive_reason) VALUES ($1, $2, $2, '\x01', 10, true, now() - make_interval(secs => $3), CASE WHEN $4 THEN now() END, CASE WHEN $4 THEN 'admin' END)")
+                .bind(board)
+                .bind(t)
+                .bind(age)
+                .bind(archived)
+                .execute(&db)
+                .await
+                .unwrap();
+        }
+        let active = |db: sqlx::PgPool| async move { sqlx::query_scalar::<_, String>("SELECT slug FROM board_threads WHERE board_id = $1 AND archived_at IS NULL ORDER BY slug").bind(board).fetch_all(&db).await.unwrap() };
+
+        assert_eq!(admin_thread_restore(State(s.clone()), ops(), Path((slug.clone(), "back".into()))).await.unwrap().status(), StatusCode::NO_CONTENT);
+        let kept = active(db.clone()).await;
+        assert!(kept.len() <= cap as usize);
+        assert_eq!(kept, ["back", "mid"]);
+        let reason: Option<String> = sqlx::query_scalar("SELECT archive_reason FROM board_threads WHERE board_id = $1 AND slug = 'old'").bind(board).fetch_one(&db).await.unwrap();
+        assert_eq!(reason.as_deref(), Some("cap"));
+
+        let mut tx = db.begin().await.unwrap();
+        sqlx::query("UPDATE board_threads SET archived_at = NULL, archive_reason = NULL WHERE board_id = $1 AND slug = 'old'").bind(board).execute(&mut *tx).await.unwrap();
+        let displaced = prune(&mut tx, board).await.unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(displaced, ["old"]);
+        let kept = active(db.clone()).await;
+        assert!(kept.len() <= cap as usize);
+        assert_eq!(kept, ["back", "mid"]);
+
+        sqlx::query("DELETE FROM board_threads WHERE board_id = $1").bind(board).execute(&db).await.unwrap();
+        sqlx::query("DELETE FROM boards WHERE id = $1").bind(board).execute(&db).await.unwrap();
     }
 
     #[tokio::test]

@@ -79,9 +79,7 @@ function CardStats({ card, now }: { card: ThreadCard; now: number }) {
         </span>
       </Tooltip>
       <span aria-hidden>·</span>
-      <Tooltip content="views">
-        <span className={chip}>{`${card.views} v`}</span>
-      </Tooltip>
+      <span className={chip}>{card.views === 1 ? '1 view' : `${card.views} views`}</span>
       <span aria-hidden>·</span>
       <Tooltip content="last bump">
         <time dateTime={new Date(card.bumpedAt).toISOString()} className={chip}>

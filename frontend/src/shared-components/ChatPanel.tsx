@@ -1240,7 +1240,7 @@ export function ChatPanel({
                   <span className="inline-block">{waitWords(wait)}</span>
                 ) : sending ? (
                   <span className="relative flex items-center">
-                    <RiLoader4Line aria-hidden size={16} />
+                    <RiLoader4Line aria-hidden size={16} className="motion-safe:animate-spin" />
                     <span className="sr-only">sending</span>
                   </span>
                 ) : (
