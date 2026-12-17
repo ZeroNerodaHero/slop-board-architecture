@@ -35,7 +35,7 @@ async function open(browser, view, mobile) {
     (url) => url.host !== host,
     (route) => route.fulfill({ status: 404, body: '' })
   );
-  await context.route(/^https?:\/\/[^/]+\/(api|chat|thumb|avatars?|media|u|hls|events)\//, (route) =>
+  await context.route(/^https?:\/\/[^/]+\/(api|chat|avatars?|media|u|events)\//, (route) =>
     route.fulfill({ status: route.request().method() === 'GET' ? 404 : 403, contentType: 'application/json', body: 'null' })
   );
   await context.route(new RegExp(`^https?://[^/]+/api/groups/${NAME}(\\?.*)?$`), (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(ROOM) }));

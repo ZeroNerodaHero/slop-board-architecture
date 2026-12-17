@@ -74,7 +74,7 @@ The request shows with an `ip banned` chip in the requests tab. In a private gro
 
 ## whitelist
 
-`ip_allow` is the site-wide whitelist the admin site edits: a row is either a `cidr` or a `user_id`, never both, until `revoked_at`. The admin roles get it in `scripts/admin.sh`: `admin_ro` reads `group_ip_bans`, `ip_allow`, `ip_block_log` and `account_nets`; `admin_rw` reads, adds and revokes `ip_allow` rows and can lift a `group_ip_bans` row. Run `./scripts/deploy.sh admin role` after the api has applied 0059.
+`ip_allow` is the site-wide whitelist the admin site edits: a row is either a `cidr` or a `user_id`, never both, until `revoked_at`. The admin roles get it in `scripts/admin.sh`: `admin_ro` reads `group_ip_bans`, `ip_allow`, `ip_block_log` and `account_nets`; `admin_rw` reads, adds and revokes `ip_allow` rows and can lift a `group_ip_bans` row. Run `./scripts/deploy.sh admin role` after the api has applied the baseline.
 
 The vpn check keeps the live rows in memory (see [whitelist in memory](#whitelist-in-memory)). After adding or revoking a row, `PUBLISH mod:allow 1` on redis makes every api and chat process reload at once; otherwise it takes up to 60 seconds.
 

@@ -206,7 +206,7 @@ summed over the frames. An animated banner has no cut sizes: every `?w=` / `?sq=
 animation itself.
 
 **The `moderated` flag.** `chat_images.moderated` is set to true when the check ran on the upload.
-Rows made before this migration, or while moderation was off, stay false. While moderation is
+Rows made while moderation was off stay false. While moderation is
 on, a line in a group channel without adult content that names a picture (or a video poster) with
 `moderated = false` is refused with `this picture was never checked, send it again`, since an
 unchecked picture could be sexual. So a picture uploaded while moderation was off cannot be posted

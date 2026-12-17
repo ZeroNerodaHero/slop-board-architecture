@@ -249,7 +249,7 @@ async function rig(browser, { worker }) {
     (url) => url.host !== host,
     (route) => route.fulfill({ status: 404, body: '' })
   );
-  await context.route(/^https?:\/\/[^/]+\/(api|chat|rt|thumb|avatars?|media|u|hls)\//, (route) => {
+  await context.route(/^https?:\/\/[^/]+\/(api|chat|rt|avatars?|media|u)\//, (route) => {
     const req = route.request();
     const path = new URL(req.url()).pathname;
     const json = (status, body) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });

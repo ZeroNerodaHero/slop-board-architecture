@@ -28,8 +28,8 @@ the browser, the DB keeps its sha256.
   *before* verify on purpose — confirm that holds on every path, incl. `check_password`), and
   limit evasion via XFF above.
 - **Timing**: `decoy_hash` + `verify_blocking(None)` make a missing name cost the same as a wrong
-  password. Probe whether any *other* branch (name validation, `is_held`, the `starts_with(dummy)`
-  check) returns early fast enough to be a username oracle.
+  password. Probe whether any *other* branch (name validation, `is_held`)
+  returns early fast enough to be a username oracle.
 - **Password reset**: CLI only (`api passwd`). No email path to abuse — confirm there is no hidden
   reset route in `routes()`.
 
