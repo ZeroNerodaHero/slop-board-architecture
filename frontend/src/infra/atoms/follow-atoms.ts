@@ -118,7 +118,7 @@ export async function follow(name: string): Promise<boolean> {
   if (!list.some((f) => f.name === name)) {
     store.set(loginFollowingAtom, [
       ...list,
-      { name, verified: false, avatar: null, bio: '', live: false, presence: 'offline', followed_at: new Date().toISOString(), mutual: false }
+      { name, verified: false, avatar: null, bio: '', presence: 'offline', followed_at: new Date().toISOString(), mutual: false }
     ]);
   }
   markSearch(name, true);
@@ -246,7 +246,6 @@ const guestFollowingAtom = atom((get): Followed[] | undefined => {
         verified: card?.verified ?? false,
         avatar: card?.avatar ?? null,
         bio: card?.bio ?? '',
-        live: presence === 'streaming',
         presence,
         followed_at: at,
         mutual: false

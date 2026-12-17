@@ -23,7 +23,6 @@ const TabBody = lazy(() => import('@/shared-components/user-modal/TabBody').then
 
 const TABS: Record<UserTab, { label: string; group: string }> = {
   profile: { label: 'profile', group: 'you' },
-  stats: { label: 'stats', group: 'you' },
   groups: { label: 'groups', group: 'you' },
   security: { label: 'security', group: 'you' },
   notifications: { label: 'notifications', group: 'you' },

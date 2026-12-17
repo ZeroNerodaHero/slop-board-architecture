@@ -19,14 +19,13 @@ import {
   sparkLines
 } from '../src/infra/debug/perf-hud.ts';
 
-function rig(opts: { types?: string[]; memory?: number | null; pressure?: boolean; stats?: boolean } = {}) {
+function rig(opts: { types?: string[]; memory?: number | null; pressure?: boolean } = {}) {
   let clock = 0;
   let nextId = 1;
   const rafs = new Map<number, () => void>();
   const intervals = new Map<number, () => void>();
   const observers = new Set<{ type: string; emit: (entries: PerfEntryLike[]) => void }>();
   const pressures = new Set<(records: { state: string }[]) => void>();
-  const statsFns = new Set<(bitrate: number | null) => void>();
 
   class FakeObserver {
     static supportedEntryTypes = opts.types ?? ['longtask', 'resource'];
@@ -79,16 +78,7 @@ function rig(opts: { types?: string[]; memory?: number | null; pressure?: boolea
     now: () => clock,
     Observer: FakeObserver as unknown as PerfObserverCtor,
     memory: () => (opts.memory === undefined ? null : opts.memory),
-    Pressure: opts.pressure ? (FakePressure as unknown as PressureCtor) : null,
-    stats: opts.stats
-      ? (fn) => {
-          statsFns.add(fn);
-          fn(null);
-          return () => {
-            statsFns.delete(fn);
-          };
-        }
-      : null
+    Pressure: opts.pressure ? (FakePressure as unknown as PressureCtor) : null
   };
 
   const frames = (n: number) => {
@@ -100,15 +90,15 @@ function rig(opts: { types?: string[]; memory?: number | null; pressure?: boolea
   };
   const tick = (ms = 1000) => {
     clock += ms;
-    for (const fn of [...intervals.values()]) fn();
+    for (const fn of intervals.values()) fn();
   };
   const emit = (type: string, entries: PerfEntryLike[]) => {
     for (const o of observers) if (o.type === type) o.emit(entries);
   };
-  const active = () => rafs.size + intervals.size + observers.size + pressures.size + statsFns.size;
+  const active = () => rafs.size + intervals.size + observers.size + pressures.size;
   const sampler = new PerfSampler(deps);
   const snaps: PerfSnapshot[] = [];
-  return { sampler, snaps, frames, tick, emit, active, pressures, statsFns, start: () => sampler.start((s) => snaps.push(s)) };
+  return { sampler, snaps, frames, tick, emit, active, pressures, start: () => sampler.start((s) => snaps.push(s)) };
 }
 
 test('pure helpers', () => {
@@ -201,27 +191,13 @@ test('pressure state passes through', () => {
   r.sampler.stop();
 });
 
-test('video kbps follows the stats source', () => {
-  const r = rig({ stats: true });
-  r.start();
-  r.tick();
-  assert.equal(r.snaps.at(-1)?.videoKbps, null);
-  for (const fn of r.statsFns) fn(2_400_000);
-  r.tick();
-  assert.equal(r.snaps.at(-1)?.videoKbps, 2400);
-  for (const fn of r.statsFns) fn(null);
-  r.tick();
-  assert.equal(r.snaps.at(-1)?.videoKbps, null);
-  r.sampler.stop();
-});
-
 test('stop releases every raf, interval, observer and subscription', () => {
-  const r = rig({ pressure: true, stats: true });
+  const r = rig({ pressure: true });
   r.start();
   r.frames(3);
-  assert.equal(r.active(), 6);
+  assert.equal(r.active(), 5);
   r.start();
-  assert.equal(r.active(), 6);
+  assert.equal(r.active(), 5);
   r.sampler.stop();
   assert.equal(r.active(), 0);
   assert.equal(r.sampler.active, false);
@@ -233,7 +209,7 @@ test('stop releases every raf, interval, observer and subscription', () => {
 });
 
 test('20 start/stop cycles leave nothing running', () => {
-  const r = rig({ pressure: true, stats: true });
+  const r = rig({ pressure: true });
   for (let i = 0; i < 20; i++) {
     r.start();
     r.frames(2);
@@ -268,7 +244,7 @@ test('the perf setting reads the old switch as a mode', () => {
 });
 
 function snapOf(i: number, extra: Partial<PerfSnapshot> = {}): PerfSnapshot {
-  return { fps: i, busy: i / 100, lagMs: 0, memoryMb: 10 + i, downKBps: i, totalMb: 0, videoKbps: null, pressure: null, ...extra };
+  return { fps: i, busy: i / 100, lagMs: 0, memoryMb: 10 + i, downKBps: i, totalMb: 0, pressure: null, ...extra };
 }
 
 test('the history keeps the last 60 samples oldest first', () => {
@@ -283,7 +259,6 @@ test('the history keeps the last 60 samples oldest first', () => {
   assert.equal(fps.length, 60);
   assert.equal(fps[0], 15);
   assert.equal(fps[59], 74);
-  assert.ok(h.values('videoKbps').every((v) => Number.isNaN(v)));
 });
 
 test('graph ranges: fps 0 to max(60, peak), busy 0 to 1, the rest auto', () => {

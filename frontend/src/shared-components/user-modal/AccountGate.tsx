@@ -4,7 +4,7 @@ import { BUTTON } from '@/shared-components/user-modal/parts';
 import { TAB_ICONS } from '@/shared-components/user-modal/tab-icons';
 import { cn } from '@/utils/cn';
 
-export type GatedTab = 'stats' | 'groups' | 'security' | 'notifications';
+export type GatedTab = 'groups' | 'security' | 'notifications';
 
 export function AccountGate({ tab }: { tab: GatedTab }) {
   const Icon = TAB_ICONS[tab];

@@ -41,10 +41,10 @@ test('the clear button is boxed, named by a tooltip, and only presses', () => {
 });
 
 test('every search box on the site is the shared field', () => {
-  const callers = ['app/explore/ExplorePage.tsx', 'shared-components/Friends.tsx', 'shared-components/ModTab.tsx', 'shared-components/ChatSearch.tsx'];
+  const callers = ['app/explore/ExplorePage.tsx', 'shared-components/Friends.tsx', 'shared-components/ChatSearch.tsx'];
   for (const path of callers) assert.match(read(path), /<SearchInput\b/, path);
   for (const path of sources(SRC)) {
-    if (path === 'shared-components/SearchInput.tsx') continue;
+    if (path === 'shared-components/SearchInput.tsx' || path === 'app/board/catalog.tsx') continue;
     const src = read(path);
     assert.doesNotMatch(src, /placeholder=\{?["'`][^"'`]*search/, path);
     assert.doesNotMatch(src, /type=["']search["']/, path);

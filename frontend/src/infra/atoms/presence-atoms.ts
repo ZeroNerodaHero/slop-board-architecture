@@ -7,9 +7,9 @@ import { store } from '@/infra/store';
 
 export type { Presence, PresenceChoice } from '@/infra/frames';
 
-export const PRESENCE_WORD: Record<Presence, string> = { offline: 'offline', online: 'online', dnd: 'do not disturb', streaming: 'streaming' };
-export const PRESENCE_TEXT: Record<Presence, string> = { streaming: 'text-primaryBlue', online: 'text-increase', dnd: 'text-decrease', offline: 'text-textSecondary' };
-export const PRESENCE_RANK: Record<Presence, number> = { streaming: 0, online: 1, dnd: 2, offline: 3 };
+export const PRESENCE_WORD: Record<Presence, string> = { offline: 'offline', online: 'online', dnd: 'do not disturb' };
+export const PRESENCE_TEXT: Record<Presence, string> = { online: 'text-increase', dnd: 'text-decrease', offline: 'text-textSecondary' };
+export const PRESENCE_RANK: Record<Presence, number> = { online: 0, dnd: 1, offline: 2 };
 
 export const PRESENCE_CHOICES: readonly PresenceChoice[] = ['online', 'dnd', 'invisible'];
 

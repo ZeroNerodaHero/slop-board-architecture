@@ -3,7 +3,6 @@ export type ReportKind = 'crash' | 'error' | 'rejection' | 'soft' | 'api';
 export type Extra = Record<string, string | number | boolean | null | undefined>;
 
 interface ReportOptions extends Extra {
-  stream?: string;
   phase?: string;
   componentStack?: string;
 }
@@ -53,7 +52,7 @@ export function report(kind: ReportKind, err: unknown, options: ReportOptions = 
     lastSent.set(key, now);
     sent[kind] += 1;
 
-    const { stream, phase, componentStack, ...rest } = options;
+    const { phase, componentStack, ...rest } = options;
     const stack = [stackOf(err), componentStack && `component stack:${componentStack}`].filter(Boolean).join('\n\n');
     const extra = Object.fromEntries(Object.entries(rest).filter(([k, v]) => v !== undefined && !SECRET_KEYS.test(k)));
     send(
@@ -62,7 +61,6 @@ export function report(kind: ReportKind, err: unknown, options: ReportOptions = 
         message,
         stack: stack ? stack.slice(0, MAX_STACK) : undefined,
         page: location.pathname,
-        stream,
         phase,
         build: __BUILD__,
         ua: navigator.userAgent,
@@ -142,8 +140,4 @@ export async function peerSnapshot(pc: RTCPeerConnection | null): Promise<Extra>
     clearTimeout(timer);
   }
   return snap;
-}
-
-export function reportPeerFailure(role: 'watch' | 'publish', stream: string, message: string, pc: RTCPeerConnection | null): Promise<void> {
-  return peerSnapshot(pc).then((snap) => report('soft', message, { ...snap, role, stream, phase: 'failed' }));
 }

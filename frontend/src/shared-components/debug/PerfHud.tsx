@@ -2,7 +2,6 @@ import { useAtom } from 'jotai';
 import { atomWithStorage } from 'jotai/utils';
 import { createElement, type PointerEvent as ReactPointerEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
-import { watchStatsAtom } from '@/infra/atoms/watch-atoms';
 import {
   type PerfDeps,
   PerfHistory,
@@ -15,7 +14,6 @@ import {
   sparkLines
 } from '@/infra/debug/perf-hud';
 import type { PerfMode } from '@/infra/debug-flag';
-import { store } from '@/infra/store';
 import { clampPip, parsePipAt } from '@/infra/voice-pip';
 import { GRIP } from '@/shared-components/debug/useDialogBox';
 import { useStackedWindow } from '@/shared-components/useStackedWindow';
@@ -36,12 +34,7 @@ function browserDeps(): PerfDeps {
       const used = perf.memory?.usedJSHeapSize;
       return typeof used === 'number' ? used : null;
     },
-    Pressure: typeof host.PressureObserver === 'function' ? host.PressureObserver : null,
-    stats: (fn) => {
-      const push = () => fn(store.get(watchStatsAtom)?.video.bitrate ?? null);
-      push();
-      return store.sub(watchStatsAtom, push);
-    }
+    Pressure: typeof host.PressureObserver === 'function' ? host.PressureObserver : null
   };
 }
 
@@ -70,7 +63,6 @@ function linesOf(snap: PerfSnapshot | null): Part[][] {
     ['down', `${snap.downKBps.toFixed(1)} KB/s`],
     ['total', `${snap.totalMb.toFixed(1)} MB`]
   ];
-  if (snap.videoKbps !== null) net.push(['video', `${snap.videoKbps} kbps`]);
   return [
     [['fps', String(snap.fps), snap.fps >= 50 ? 'good' : snap.fps < 30 ? 'bad' : null]],
     cpu,
@@ -99,7 +91,7 @@ function line(parts: Part[], key: number) {
 const GRAPH_W = 96;
 const GRAPH_H = 18;
 
-type Graph = readonly [series: PerfSeries, className: string, caption?: string];
+type Graph = readonly [series: PerfSeries, className: string];
 
 function toneClass(tone: Tone | undefined, fallback: string): string {
   return tone ? TONE[tone] : fallback;
@@ -109,12 +101,10 @@ function graphsOf(snap: PerfSnapshot | null, lines: Part[][]): Graph[][] {
   if (!snap) return lines.map(() => []);
   const [fpsLine, cpuLine] = lines;
   const cpu: Graph = snap.busy !== null ? ['busy', toneClass(cpuLine?.[0]?.[2], 'text-textSecondary')] : ['lagMs', toneClass(cpuLine?.[0]?.[2], 'text-textSecondary')];
-  const net: Graph[] = [['downKBps', 'text-textSecondary', snap.videoKbps !== null ? 'down' : undefined]];
-  if (snap.videoKbps !== null) net.push(['videoKbps', 'text-primaryBlue', 'video']);
-  return [[['fps', toneClass(fpsLine?.[0]?.[2], 'text-textPrimary')]], [cpu], snap.memoryMb === null ? [] : [['memoryMb', 'text-textSecondary']], net];
+  return [[['fps', toneClass(fpsLine?.[0]?.[2], 'text-textPrimary')]], [cpu], snap.memoryMb === null ? [] : [['memoryMb', 'text-textSecondary']], [['downKBps', 'text-textSecondary']]];
 }
 
-function spark(history: PerfHistory, [series, className, caption]: Graph) {
+function spark(history: PerfHistory, [series, className]: Graph) {
   const values = history.values(series);
   const lines = sparkLines(values, rangeOf(series, values), GRAPH_W, GRAPH_H, history.size);
   const svg = createElement(
@@ -147,7 +137,6 @@ function spark(history: PerfHistory, [series, className, caption]: Graph) {
   return createElement(
     'div',
     { key: series, id: `perf-graph-${series}`, className: 'flex items-center justify-end gap-1.5' },
-    caption ? createElement('span', { className: 'text-[10px] leading-none text-textTertiary' }, caption) : null,
     svg
   );
 }

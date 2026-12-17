@@ -21,7 +21,7 @@ RUN touch api/src/main.rs \
 
 FROM debian:bookworm-slim
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ffmpeg \
+ && apt-get install -y --no-install-recommends ffmpeg poppler-utils \
  && rm -rf /var/lib/apt/lists/*
 RUN useradd -r -u 10001 -s /usr/sbin/nologin app && mkdir /data && chown app:app /data
 COPY --from=build /src/target/release/api /usr/local/bin/api

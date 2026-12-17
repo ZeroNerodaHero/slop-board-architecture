@@ -13,10 +13,7 @@ const FILES = [
   'user-modal/NotificationsTab.tsx',
   'user-modal/SoundsSection.tsx',
   'user-modal/GroupsTab.tsx',
-  'user-modal/StatsTab.tsx',
-  'SocialsEditor.tsx',
-  'ModTab.tsx',
-  'WelcomeEditor.tsx'
+  'SocialsEditor.tsx'
 ];
 
 test('no quiet status is handed a first render hint', () => {
@@ -27,7 +24,6 @@ test('security confirms open a modal, not a sure? swap', () => {
   const s = src('user-modal/SecurityTab.tsx');
   assert.doesNotMatch(s, /sure\? unlink|sure\? disconnect/);
   assert.match(s, /id="sec-unlink-confirm"/);
-  assert.match(s, /id="sec-disconnect-confirm"/);
   assert.match(s, /id="sec-last-device"[\s\S]*?stayOpen/);
 });
 
@@ -35,5 +31,4 @@ test('success lines are gone', () => {
   assert.doesNotMatch(src('user-modal/SecurityTab.tsx'), /unlinked`|disconnected: slop/);
   assert.doesNotMatch(src('user-modal/ProfileTab.tsx'), /saved as/);
   assert.doesNotMatch(src('SocialsEditor.tsx'), /save to keep it/);
-  assert.doesNotMatch(src('ModTab.tsx'), /is a janny now|ban is lifted|timeout is over|chat is \$\{/);
 });

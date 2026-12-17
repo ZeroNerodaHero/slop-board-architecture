@@ -18,7 +18,7 @@ import { joinVoice, voiceSpeakingAtom, voiceStatsAtom } from '@/infra/atoms/voic
 import { callBarSlotAtom, hideVoicePip, pipCallKey, voicePipAtAtom, voicePipCollapsedAtom, voicePipHiddenAtom } from '@/infra/atoms/voice-pip-atoms';
 import { ackVoiceFail, voiceCallAtom } from '@/infra/atoms/voice-state';
 import { briefPhase, callStatus, isDmRoom } from '@/infra/dm-call';
-import { useKeyboard } from '@/infra/keyboard';
+import { watchKeyboard } from '@/infra/keyboard';
 import { useIsMobile } from '@/infra/mobile';
 import { EASE_OUT } from '@/infra/motion';
 import { cleanName } from '@/infra/names';
@@ -544,7 +544,6 @@ function CallBar({ room, channel, open, dm = null }: { room: GroupRoom; channel:
   const connecting = call.phase === 'joining' || !call.linked;
   const dropped = !!useAtomValue(voiceStatsAtom)?.dropped;
   const wait = connecting ? 'connecting…' : callWaitWord(call, dropped);
-  const keyboard = useKeyboard().keyboard;
   const now = useTick(dm?.phase === 'live');
   const dmStatus = dm ? dmStatusOf(dm, !connecting, now) : null;
   const status = dmStatus ? dmStatus.text : (wait ?? <Count people={people} />);
@@ -564,9 +563,13 @@ function CallBar({ room, channel, open, dm = null }: { room: GroupRoom; channel:
   useSheetBack(() => go(false), up);
   useScreenAwake(up && watchingTiles(tiles));
 
-  useEffect(() => {
-    if (sheetShuts(keyboard, up)) go(false);
-  }, [keyboard]);
+  useEffect(
+    () =>
+      watchKeyboard((now, before) => {
+        if (now.keyboard !== before.keyboard && sheetShuts(now.keyboard, up)) go(false);
+      }),
+    [up]
+  );
 
   useEffect(
     () => () => {

@@ -3,8 +3,6 @@ import { useAtom, useAtomValue } from 'jotai';
 import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 
-import { profilePath } from '@/shared-components/ProfileLink';
-
 import { type Followed, groupMatches, groupWords, type Server } from '@/infra/api';
 import { meAtom } from '@/infra/atoms/auth-atoms';
 import { dmsAtom, openDm } from '@/infra/atoms/dm-atoms';
@@ -37,7 +35,6 @@ import { usePeek } from '@/shared-components/peek';
 import { Who } from '@/shared-components/PersonRow';
 import { PresenceSquare } from '@/shared-components/PresenceSquare';
 import { SearchInput } from '@/shared-components/SearchInput';
-import { StreamStill } from '@/shared-components/StreamStill';
 import { FIELD_TAP } from '@/shared-components/input';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { UnreadBadge } from '@/shared-components/UnreadBadge';
@@ -171,12 +168,11 @@ interface RowProps {
   person: Person;
   side: PanelSide;
   open: boolean;
-  folded?: boolean;
   onPick: () => void;
   children?: ReactNode;
 }
 
-function Row({ id, person, side, open, folded = false, onPick, children }: RowProps) {
+function Row({ id, person, side, open, onPick, children }: RowProps) {
   const mirrored = side === 'right';
   const peek = usePeek(PEEK_MS);
   const unread = useAtomValue(dmUnreadAtom).get(person.name) ?? 0;
@@ -192,8 +188,7 @@ function Row({ id, person, side, open, folded = false, onPick, children }: RowPr
     >
       <Link
         id={id}
-        to={profilePath(person.name)}
-        state={person.presence === 'streaming' ? { live: true } : undefined}
+        to={`/profile/${encodeURIComponent(person.name)}`}
         onClick={onPick}
         draggable={false}
         aria-label={`${person.name} · ${PRESENCE_WORD[person.presence]}${unread > 0 ? ` · ${unreadLabel(unread)}` : ''}`}
@@ -211,7 +206,6 @@ function Row({ id, person, side, open, folded = false, onPick, children }: RowPr
             <Who name={person.name} verified={person.verified} oauthVerified={person.oauth_verified} className="max-w-full text-sm" />
           </span>
         )}
-        {open && !folded && person.presence === 'streaming' && <StreamStill name={person.name} className="h-8 max-md:h-10" />}
       </Link>
       {open && children}
       {open && peek.at && <PersonCard id={`friends-peek-${person.name}`} person={person} at={peek.at} side={side} hold={peek.hold} />}
@@ -434,13 +428,11 @@ interface GroupRowProps {
 function GroupRow({ id, server, side, open, onPick }: GroupRowProps) {
   const mirrored = side === 'right';
   const words = groupWords(server);
-  const live = server.live?.length ?? 0;
-  const count = live > 0 ? `${live} live` : `${server.members} ${server.members === 1 ? 'member' : 'members'}`;
+  const count = `${server.members} ${server.members === 1 ? 'member' : 'members'}`;
   const unread = useAtomValue(groupUnreadAtom).get(server.name) ?? 0;
   return (
     <li
       className={cn('flex snap-start items-center gap-1', mirrored && 'flex-row-reverse', INSET[side])}
-      data-live={live}
       data-starred={server.favorite ? true : undefined}
     >
       <Link
@@ -466,14 +458,6 @@ function GroupRow({ id, server, side, open, onPick }: GroupRowProps) {
               server.favorite ? 'border-amber-400 outline outline-1 outline-offset-0 outline-amber-400' : 'border-primaryStroke'
             )}
           />
-          {live > 0 && (
-            <span
-              aria-hidden
-              className="absolute -bottom-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-control border-2 border-background bg-primaryBlue px-0.5 text-[10px] font-semibold leading-none text-background"
-            >
-              {live}
-            </span>
-          )}
           <UnreadBadge count={unread} id={`${id}-unread`} />
         </span>
         <span className="sr-only">{count}</span>
@@ -563,7 +547,7 @@ function Lists({ side, open, onPick, stack, rows, face, spacing, shares, folds }
                     <GroupRow key={server.name} id={`sidebar-group-${server.name}`} server={server} side={side} open={open} onPick={onPick} />
                   ))
                 : block.people.map((f) => (
-                    <Row key={f.name} id={`friend-${f.name}`} person={f} side={side} open={open} folded={folded} onPick={onPick}>
+                    <Row key={f.name} id={`friend-${f.name}`} person={f} side={side} open={open} onPick={onPick}>
                       {block.kind === 'friends' && <Chat id={`friend-chat-${f.name}`} person={f} />}
                       <Unfollow id={`friend-unfollow-${f.name}`} name={f.name} />
                     </Row>

@@ -11,7 +11,6 @@ import { Badge } from '@/shared-components/Badge';
 import { pictureSrc } from '@/infra/chat-video';
 import { clock } from '@/shared-components/ChatLine';
 import { Face } from '@/shared-components/Face';
-import { LiveMark } from '@/shared-components/LiveMark';
 import { SHEET_FLICK, SHEET_MS, SHEET_SNAP, useSheetBack } from '@/shared-components/MobileSheet';
 import { COUNT } from '@/shared-components/NotificationsBell';
 import { OAuthMark } from '@/shared-components/OAuthMark';
@@ -28,8 +27,7 @@ const ACTION =
 function PinRow({ line, canPin, onJump, onUnpin }: { line: PinnedLine; canPin: boolean; onJump: () => void; onUnpin: () => void }) {
   const { server, colors } = useAtomValue(roleColorsAtom);
   const tint = line.verified && server !== null ? colors.get(line.from) : undefined;
-  const color = tint ? undefined : line.streamer ? 'text-increase' : line.verified ? 'text-primaryBlue' : 'text-decrease';
-  const someone = line.verified || line.streamer;
+  const color = tint ? undefined : line.verified ? 'text-primaryBlue' : 'text-decrease';
   const pictures = line.images ?? [];
   const words = line.text || (line.video ? 'video' : line.audio ? 'voice message' : pictures.length > 0 ? (pictures.length === 1 ? 'picture' : `${pictures.length} pictures`) : '');
   return (
@@ -47,11 +45,10 @@ function PinRow({ line, canPin, onJump, onUnpin }: { line: PinnedLine; canPin: b
             <span className={cn('truncate font-semibold', color)} style={tint ? { color: tint } : undefined}>
               {line.from}
             </span>
-            {someone && line.oauth_verified && <OAuthMark size={14} className="shrink-0" />}
+            {line.verified && line.oauth_verified && <OAuthMark size={14} className="shrink-0" />}
             {line.groups.map((group) => (
               <Badge key={group.name} group={group} size="xs" className="shrink-0" />
             ))}
-            {line.streamer && <LiveMark aria-hidden size="xs" className="shrink-0" />}
             <time dateTime={new Date(line.at).toISOString()} className="shrink-0 text-xs tabular-nums text-textTertiary">
               {clock(line.at)}
             </time>
