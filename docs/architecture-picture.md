@@ -232,15 +232,14 @@ flowchart TB
 ```mermaid
 flowchart LR
   subgraph src["repo"]
-    cargo["Cargo.toml workspace<br/>api/ · video/ · one Cargo.lock"]
+    cargo["Cargo.toml workspace<br/>api/ · voice/ · one Cargo.lock"]
     fe["frontend/<br/>react + vite"]
     caddyfile["frontend/Caddyfile"]
   end
 
   subgraph images["images"]
     apiimg["stream-api<br/>api/Dockerfile"]
-    videoimg["video/Dockerfile<br/>+ static ffmpeg"]
-    dummyimg["video/Dockerfile.dummy<br/>same build stage + ffmpeg + a font + the gifs"]
+    voiceimg["voice/Dockerfile"]
     pagesimg["frontend/Dockerfile<br/>node build → alpine holding dist/"]
     caddyimg["caddy:2-alpine"]
     pgimg["postgres:17-alpine"]
@@ -253,8 +252,7 @@ flowchart LR
     chat["chat · api chat"]
     events["events · api events"]
     home["home · api home"]
-    video["video"]
-    dummy["dummy · video dummy"]
+    voice["voice"]
     pages["pages · one-shot"]
     frontend["frontend"]
     database["database"]
@@ -271,8 +269,7 @@ flowchart LR
 
   cargo --> apiimg --> api
   apiimg --> chat
-  cargo --> videoimg --> video
-  cargo --> dummyimg --> dummy
+  cargo --> voiceimg --> voice
   fe --> pagesimg --> pages
   caddyimg --> frontend
   pgimg --> database
