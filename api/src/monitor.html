@@ -632,7 +632,7 @@
   <dialog id="note" aria-labelledby="note-text"><button id="note-x" type="button" class="signout x" aria-label="close"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button><p id="note-text"></p><div class="foot"><button id="note-ok" type="button" class="signout">ok</button></div></dialog>
   <dialog id="ask" aria-labelledby="ask-text"><button id="ask-x" type="button" class="signout x" aria-label="close"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button><p id="ask-text"></p><div class="foot"><button id="ask-no" type="button" class="signout">cancel</button><button id="ask-yes" type="button" class="signout bad"></button></div></dialog>
   <dialog id="slot-deploy" aria-labelledby="slot-deploy-title"><button id="slot-deploy-x" type="button" class="signout x" aria-label="close"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button><p id="slot-deploy-title" class="title">deploy a version</p><form id="slot-deploy-form"><input id="slot-deploy-version" type="text" name="version" autocomplete="off" placeholder="v12" aria-label="version"><div class="foot" id="slot-deploy-slots"><button type="button" class="afclear" data-slot="alpha">alpha</button><button type="button" class="afclear" data-slot="beta">beta</button><button type="button" class="afclear" data-slot="charlie">charlie</button></div><div class="foot"><button type="button" id="slot-deploy-cancel" class="signout">cancel</button><button type="submit" class="signout save">deploy</button></div></form></dialog>
-  <dialog id="slot-promote" aria-labelledby="slot-promote-title"><button id="slot-promote-x" type="button" class="signout x" aria-label="close"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button><p id="slot-promote-title" class="title">promote</p><form id="slot-promote-form"><label><input id="slot-promote-video" type="checkbox"> include video</label><label><input id="slot-promote-voice" type="checkbox"> include voice</label><div class="foot"><button type="button" id="slot-promote-no" class="signout">cancel</button><button type="submit" class="signout save">promote</button></div></form></dialog>
+  <dialog id="slot-promote" aria-labelledby="slot-promote-title"><button id="slot-promote-x" type="button" class="signout x" aria-label="close"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button><p id="slot-promote-title" class="title">promote</p><form id="slot-promote-form"><label><input id="slot-promote-voice" type="checkbox"> include voice</label><div class="foot"><button type="button" id="slot-promote-no" class="signout">cancel</button><button type="submit" class="signout save">promote</button></div></form></dialog>
   <main id="main" role="tabpanel"></main>
 </div>
 <script>
@@ -2061,7 +2061,7 @@
       const name = el('td');
       name.append(el('span', null, c.name));
       if (c.service && c.service !== c.name) name.append(el('span', 'dim', ` ${c.service}`));
-      if (c.project && c.project !== 'stream') name.append(el('span', 'dim', ` (${c.project})`));
+      if (c.project && c.project !== 'nodentity') name.append(el('span', 'dim', ` (${c.project})`));
       name.title = c.image || '';
       const st = el('td', 'hcell');
       const dots = el('span', 'hdots');
@@ -5635,7 +5635,6 @@
   function openPromote(version) {
     dp.promote = version;
     document.getElementById('slot-promote-title').textContent = `promote ${version}`;
-    document.getElementById('slot-promote-video').checked = false;
     document.getElementById('slot-promote-voice').checked = false;
     $slotPromote.showModal();
   }
@@ -5659,7 +5658,7 @@
     e.preventDefault();
     const version = dp.promote;
     try {
-      const r = await sendJson('/api/monitor/slots/promote', { version, video: document.getElementById('slot-promote-video').checked, voice: document.getElementById('slot-promote-voice').checked });
+      const r = await sendJson('/api/monitor/slots/promote', { version, voice: document.getElementById('slot-promote-voice').checked });
       if (!r.ok) {
         note(str(r.data.error) || 'could not promote');
         return;

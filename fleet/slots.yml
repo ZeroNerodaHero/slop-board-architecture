@@ -1,6 +1,6 @@
 services:
   pages:
-    image: ${IMAGES:-}stream-pages:${TAG:?}
+    image: ${IMAGES:-}nodentity-pages:${TAG:?}
     container_name: slot-${SLOT:?}-pages
     restart: "no"
     volumes:
@@ -24,7 +24,7 @@ services:
       - slotnet
 
   backend:
-    image: ${IMAGES:-}stream-api:${TAG:?}
+    image: ${IMAGES:-}nodentity-api:${TAG:?}
     container_name: slot-${SLOT:?}-backend
     restart: unless-stopped
     command: ["slot"]
@@ -36,6 +36,8 @@ services:
       SLOT_MIGRATE: ${SLOT_MIGRATE:?}
       DATABASE_URL: ${SLOT_DATABASE_URL:?}
       REDIS_URL: ${SLOT_REDIS_URL:?}
+      BOARD_ANON_KEY: ${BOARD_ANON_KEY:?}
+      BOARD_POSTER_KEY: ${BOARD_POSTER_KEY:?}
       PORT: "4000"
     healthcheck:
       test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/4000 && printf 'GET /health HTTP/1.0\\r\\n\\r\\n' >&3 && head -n1 <&3 | grep -q ' 200 '"]

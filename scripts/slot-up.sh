@@ -30,8 +30,8 @@ fi
 
 image="$(docker inspect -f '{{.Config.Image}}' "$src")"
 case "$image" in
-  *stream-api:*) images="${image%%stream-api:*}" ;;
-  *) echo "the api image name is not stream-api" >&2; exit 1 ;;
+  *nodentity-api:*) images="${image%%nodentity-api:*}" ;;
+  *) echo "the api image name is not nodentity-api" >&2; exit 1 ;;
 esac
 if [ -n "$images" ] && ! printf '%s' "$images" | grep -Eq '^[A-Za-z0-9._:/-]+$'; then
   echo "bad image prefix" >&2
@@ -75,6 +75,12 @@ if [ -z "$dburl" ] || [ -z "$redisurl" ]; then
   echo "api has no database or redis url" >&2
   exit 1
 fi
+anonkey="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$src" | sed -n 's/^BOARD_ANON_KEY=//p' | head -n 1)"
+posterkey="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$src" | sed -n 's/^BOARD_POSTER_KEY=//p' | head -n 1)"
+if [ -z "$anonkey" ] || [ -z "$posterkey" ]; then
+  echo "api has no board keys" >&2
+  exit 1
+fi
 
 if [ "$slot" = beta ]; then
   base="${dburl%%\?*}"
@@ -83,13 +89,13 @@ if [ "$slot" = beta ]; then
     *\?*) query="?${dburl#*\?}" ;;
   esac
   case "$base" in
-    */stream) base="${base%/stream}/stream_beta" ;;
+    */nodentity) base="${base%/nodentity}/nodentity_beta" ;;
     *) echo "cannot point beta at its own database" >&2; exit 1 ;;
   esac
   dburl="${base}${query}"
-  docker exec -i database psql -U stream -d postgres -v ON_ERROR_STOP=1 <<'SQL'
-SELECT 'CREATE DATABASE stream_beta'
-WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'stream_beta')\gexec
+  docker exec -i database psql -U nodentity -d postgres -v ON_ERROR_STOP=1 <<'SQL'
+SELECT 'CREATE DATABASE nodentity_beta'
+WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'nodentity_beta')\gexec
 SQL
 fi
 
@@ -102,5 +108,6 @@ esac
 export IMAGES="$images" TAG="$version" SLOT="$slot" SLOT_PORT="$port" SLOT_BIND="$bind"
 export SLOT_REDIS_PREFIX="$prefix" SLOT_MIGRATE="$migrate" SLOT_DATABASE_URL="$dburl"
 export SLOT_REDIS_URL="$redisurl" SLOT_NETWORK="$net" SLOT_ENV_FILE="$envfile"
+export BOARD_ANON_KEY="$anonkey" BOARD_POSTER_KEY="$posterkey"
 
 docker compose -p "slot-${slot}" -f fleet/slots.yml up -d --force-recreate --remove-orphans
