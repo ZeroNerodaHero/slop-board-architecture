@@ -80,7 +80,7 @@ export function Shell({
                   tab === t ? 'border-primaryBlue bg-primaryBlue/10 text-primaryBlue' : 'border-primaryStroke text-textSecondary hover:bg-backgroundTertiary hover:text-textPrimary'
                 )}
               >
-                {Icon && <Icon aria-hidden size={16} className="shrink-0 max-md:hidden" />}
+                {Icon ? <Icon aria-hidden size={16} className="shrink-0 max-md:hidden" /> : <span aria-hidden className="h-4 w-4 shrink-0 max-md:hidden" />}
                 <span>{t}</span>
               </button>
             ))}

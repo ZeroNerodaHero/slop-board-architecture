@@ -10,7 +10,7 @@ use crate::search::private;
 use crate::{signed_in, App, Refusal};
 
 const MAX_TZ_MINUTES: i64 = 14 * 60;
-const MAX_ROOMS: usize = 2000;
+const MAX_CHANNELS: usize = 2000;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Window {
@@ -89,7 +89,7 @@ pub(crate) fn bucket_of(w: Window, ms: i64) -> Option<i32> {
     (0..w.n).contains(&i).then_some(i as i32)
 }
 
-async fn chat_rooms(app: &App) -> Result<Vec<String>, redis::RedisError> {
+async fn chat_channels(app: &App) -> Result<Vec<String>, redis::RedisError> {
     let mut r = app.redis.clone();
     let mut cursor: u64 = 0;
     let mut keys = Vec::new();
@@ -97,25 +97,25 @@ async fn chat_rooms(app: &App) -> Result<Vec<String>, redis::RedisError> {
         let (next, got): (u64, Vec<String>) = redis::cmd("SCAN").arg(cursor).arg("MATCH").arg("chat:*").arg("COUNT").arg(1000).arg("TYPE").arg("stream").query_async(&mut r).await?;
         keys.extend(got);
         cursor = next;
-        if cursor == 0 || keys.len() >= MAX_ROOMS {
+        if cursor == 0 || keys.len() >= MAX_CHANNELS {
             break;
         }
     }
     keys.sort();
     keys.dedup();
-    keys.truncate(MAX_ROOMS);
+    keys.truncate(MAX_CHANNELS);
     Ok(keys)
 }
 
 type Lines = Vec<(String, Vec<String>)>;
 
 async fn messages(app: &App, w: Window) -> Result<Value, redis::RedisError> {
-    let rooms = chat_rooms(app).await?;
-    if rooms.is_empty() {
-        return Ok(json!({ "per": vec![0; w.n as usize], "rooms": 0, "floor": false }));
+    let channels = chat_channels(app).await?;
+    if channels.is_empty() {
+        return Ok(json!({ "per": vec![0; w.n as usize], "channels": 0, "floor": false }));
     }
     let mut pipe = redis::pipe();
-    for k in &rooms {
+    for k in &channels {
         pipe.cmd("XRANGE").arg(k).arg(w.start * 1000).arg("+").arg("COUNT").arg(KEEP_LINES);
         pipe.cmd("XRANGE").arg(k).arg("-").arg("+").arg("COUNT").arg(1);
         pipe.cmd("XLEN").arg(k);
@@ -134,7 +134,7 @@ async fn messages(app: &App, w: Window) -> Result<Value, redis::RedisError> {
         }
         rows.extend(recent.iter().filter_map(|(id, _)| bucket_of(w, line_ms(id)?)).map(|i| (i, 1)));
     }
-    Ok(json!({ "per": fill(w.n, &rows), "rooms": rooms.len(), "floor": floor }))
+    Ok(json!({ "per": fill(w.n, &rows), "channels": channels.len(), "floor": floor }))
 }
 
 type Totals = (i64, i64, i64, i64, i64, i64, i64, i64, i64, i64);

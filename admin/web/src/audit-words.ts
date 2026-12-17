@@ -5,14 +5,39 @@ function capText(n: unknown, fallback: number | undefined): string {
   return fallback == null ? 'default' : String(fallback);
 }
 
-const BOARD_VERBS: Record<string, string> = {
-  'boards.post': 'posted',
-  'boards.patch': 'edited',
-  'boards.put': 'set',
-  'boards.delete': 'deleted'
-};
+const THREAD = '^boards/[^/]+/threads/[^/]+';
+
+const BOARD_WORDS: [string, RegExp, (slug: string, on: boolean) => string][] = [
+  ['post', /^boards$/, () => 'added board'],
+  ['patch', /^boards\/([^/]+)$/, (slug) => `edited /${slug}/`],
+  ['post', /^boards\/([^/]+)\/archive$/, (slug) => `archived /${slug}/`],
+  ['post', /^boards\/([^/]+)\/restore$/, (slug) => `restored /${slug}/`],
+  ['put', /^board-order$/, () => 'set board order'],
+  ['delete', new RegExp(`${THREAD}$`), () => 'closed thread'],
+  ['post', new RegExp(`${THREAD}/restore$`), () => 'restored thread'],
+  ['post', new RegExp(`${THREAD}/sticky$`), (_, on) => (on ? 'stuck thread' : 'unstuck thread')],
+  ['post', new RegExp(`${THREAD}/lock$`), (_, on) => (on ? 'locked thread' : 'unlocked thread')],
+  ['post', new RegExp(`${THREAD}/sink$`), (_, on) => (on ? 'sunk thread' : 'raised thread')],
+  ['post', /^board-bans$/, () => 'banned'],
+  ['delete', /^board-bans\/[^/]+$/, () => 'lifted ban'],
+  ['post', /^news$/, () => 'added news'],
+  ['patch', /^news\/[^/]+$/, () => 'edited news'],
+  ['delete', /^news\/[^/]+$/, () => 'deleted news']
+];
+
+function boardWords(a: AuditEntry): string {
+  const verb = (a.action ?? '').slice('boards.'.length);
+  const path = a.path ?? '';
+  const on = (a.body as { on?: unknown } | null | undefined)?.on === true;
+  for (const [method, pattern, words] of BOARD_WORDS) {
+    const m = method === verb ? path.match(pattern) : null;
+    if (m) return words(m[1] ?? '', on);
+  }
+  return `${verb} ${path}`.trim();
+}
 
 export function actionWords(a: AuditEntry): string {
+  if (a.action?.startsWith('boards.')) return boardWords(a);
   switch (a.action) {
     case 'groups_cap.set':
       return a.to == null ? `group cap ${capText(a.from, a.default)} → default` : `group cap ${capText(a.from, a.default)} → ${a.to}`;
@@ -53,11 +78,6 @@ export function actionWords(a: AuditEntry): string {
       return `removed user ${a.target_name ?? ''}`.trim();
     case 'account.refused':
       return a.reason ?? 'account change refused';
-    case 'boards.post':
-    case 'boards.patch':
-    case 'boards.put':
-    case 'boards.delete':
-      return [BOARD_VERBS[a.action], a.path].filter(Boolean).join(' ');
     default:
       return (a.action ?? 'unknown').replace(/[._]/g, ' ');
   }

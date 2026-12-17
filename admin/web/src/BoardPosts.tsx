@@ -1,14 +1,14 @@
 import { useCallback, useState } from 'react';
 
 import { listPosts } from './api';
-import { List, More, ROW, Thumb, usePaged, When } from './board-kit';
+import { byId, List, More, ROW, Thumb, usePaged, When } from './board-kit';
 import { BanForm } from './BoardForms';
 import { cn } from './cn';
 import { Button, Chip } from './ui';
 
 export function BoardPosts({ slug, thread, onRefused }: { slug: string; thread: string; onRefused: () => void }) {
   const fetchPage = useCallback((page: number) => listPosts(slug, thread, page), [slug, thread]);
-  const posts = usePaged('posts-note', fetchPage, onRefused);
+  const posts = usePaged('posts-note', fetchPage, byId, onRefused);
   const [banning, setBanning] = useState<number | null>(null);
 
   return (
@@ -34,6 +34,7 @@ export function BoardPosts({ slug, thread, onRefused }: { slug: string; thread: 
                 {p.author && <span className="text-textSecondary">{p.author}</span>}
                 <When at={p.at} />
                 {p.audio && <Chip>audio</Chip>}
+                {p.file && <Chip>{p.file}</Chip>}
                 <Button id={`post-ban-${p.id}`} variant="outline-danger" className="ml-auto" onClick={() => setBanning(p.id)}>
                   ban
                 </Button>

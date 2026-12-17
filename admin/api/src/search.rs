@@ -95,7 +95,7 @@ pub(crate) async fn groups(State(app): State<App>, headers: HeaderMap, Query(q):
     let rows: Vec<GroupRow> = sqlx::query_as(
         "SELECT g.name, g.title, g.tag, g.badge, g.color, g.created_at, g.public, g.adult_content,
             (SELECT count(*) FROM memberships m WHERE m.group_name = g.name),
-            COALESCE((SELECT array_agg(u.name ORDER BY m.joined_at) FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.group_name = g.name AND m.owner),'{}'::text[]),
+            COALESCE((SELECT array_agg(u.name ORDER BY m.joined_at) FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.group_name = g.name AND m.owner), '{}'::text[]),
             (EXTRACT(EPOCH FROM g.icon_at))::bigint
          FROM groups g
          WHERE $1 = ''

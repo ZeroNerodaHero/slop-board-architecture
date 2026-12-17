@@ -109,6 +109,7 @@ export interface AuditEntry {
   github_id?: number;
   site?: 'admin' | 'stats';
   path?: string;
+  body?: unknown;
 }
 
 export interface AccountRow {
@@ -305,7 +306,7 @@ export interface Overview {
   n: number;
   series: Record<CountedKey, number[]>;
   cumulative: Record<'signups' | 'groups' | 'joins' | 'follows' | 'channels' | 'emotes', number[]>;
-  messages: { per: number[]; rooms: number; floor: boolean } | null;
+  messages: { per: number[]; channels: number; floor: boolean } | null;
   totals: {
     users: number;
     groups: number;
@@ -340,7 +341,6 @@ export interface BoardFields {
 export interface Board extends BoardFields {
   slug: string;
   threads: number;
-  archived: number;
   position: number;
   archivedAt: number | null;
 }
@@ -367,6 +367,7 @@ export interface BoardPost {
   at: number | null;
   images: string[];
   audio: boolean;
+  file: 'pdf' | 'text' | 'video' | null;
 }
 
 export interface RemovedPost {
@@ -402,7 +403,7 @@ export interface NewsItem {
 export interface NewsFields {
   title: string;
   body: string;
-  href: string | null;
+  href: string;
   publish: boolean;
 }
 
@@ -410,7 +411,6 @@ export interface BoardUpload {
   id: string;
   kind: 'image' | 'audio' | 'pdf' | 'text' | 'video';
   createdAt: number;
-  user: string | null;
   board: string | null;
   thread: string | null;
   post: number | null;
@@ -421,25 +421,25 @@ export type ThreadFlag = 'sticky' | 'lock' | 'sink';
 const boards = <T,>(path: string, init?: RequestInit) => call<T>(`/api/boards-admin/${path}`, init);
 const boardWrite = <T = void,>(method: string, path: string, body?: unknown) =>
   audited(boards<T>(path, { method, body: body === undefined ? undefined : JSON.stringify(body) }));
-const boardPath = (slug: string) => `boards/${encodeURIComponent(slug)}`;
-const threadPath = (slug: string, thread: string) => `${boardPath(slug)}/threads/${encodeURIComponent(thread)}`;
+const boardApi = (slug: string) => `boards/${encodeURIComponent(slug)}`;
+const threadPath = (slug: string, thread: string) => `${boardApi(slug)}/threads/${encodeURIComponent(thread)}`;
 
 export const listBoards = () => boards<{ boards: Board[] }>('boards');
 export const createBoard = (b: BoardFields & { slug: string }) => boardWrite<{ slug: string }>('POST', 'boards', b);
-export const patchBoard = (slug: string, b: Partial<BoardFields>) => boardWrite('PATCH', boardPath(slug), b);
-export const archiveBoard = (slug: string) => boardWrite('POST', `${boardPath(slug)}/archive`);
-export const restoreBoard = (slug: string) => boardWrite('POST', `${boardPath(slug)}/restore`);
+export const patchBoard = (slug: string, b: Partial<BoardFields>) => boardWrite('PATCH', boardApi(slug), b);
+export const archiveBoard = (slug: string) => boardWrite('POST', `${boardApi(slug)}/archive`);
+export const restoreBoard = (slug: string) => boardWrite('POST', `${boardApi(slug)}/restore`);
 export const setBoardOrder = (slugs: string[]) => boardWrite('PUT', 'board-order', { slugs });
-export const listThreads = (slug: string, page: number) => boards<Page<BoardThread>>(`${boardPath(slug)}/threads?page=${page}`);
+export const listThreads = (slug: string, page: number) => boards<Page<BoardThread>>(`${boardApi(slug)}/threads?page=${page}`);
 export const closeThread = (slug: string, thread: string) => boardWrite('DELETE', threadPath(slug, thread));
 export const restoreThread = (slug: string, thread: string) => boardWrite('POST', `${threadPath(slug, thread)}/restore`);
 export const flagThread = (slug: string, thread: string, flag: ThreadFlag, on: boolean) => boardWrite('POST', `${threadPath(slug, thread)}/${flag}`, { on });
 export const listPosts = (slug: string, thread: string, page: number) => boards<Page<BoardPost | RemovedPost>>(`${threadPath(slug, thread)}/posts?page=${page}`);
-export const listBans = () => boards<{ bans: BoardBan[] }>('board-bans');
+export const listBans = (page: number) => boards<Page<BoardBan>>(`board-bans?page=${page}`);
 export const addBan = (b: BanAsk) => boardWrite<{ id: string }>('POST', 'board-bans', b);
 export const liftBan = (id: string) => boardWrite('DELETE', `board-bans/${encodeURIComponent(id)}`);
 export const listNews = (page: number) => boards<Page<NewsItem>>(`news?page=${page}`);
-export const addNews = (n: NewsFields & { slug: string }) => boardWrite<{ id: string }>('POST', 'news', n);
+export const addNews = (n: Omit<NewsFields, 'href'> & { slug: string; href: string | null }) => boardWrite<{ id: string }>('POST', 'news', n);
 export const patchNews = (id: string, n: Partial<NewsFields>) => boardWrite('PATCH', `news/${encodeURIComponent(id)}`, n);
 export const deleteNews = (id: string) => boardWrite('DELETE', `news/${encodeURIComponent(id)}`);
 export const listUploads = (page: number) => boards<Page<BoardUpload>>(`board-uploads?page=${page}`);

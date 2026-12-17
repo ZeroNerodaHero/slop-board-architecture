@@ -24,16 +24,16 @@ const NEW_BOARD: BoardFields = {
 
 const TEXTS = [
   { key: 'description', label: 'description' },
-  { key: 'belong', label: 'belong' },
-  { key: 'dont', label: 'dont' },
+  { key: 'belong', label: 'what belongs' },
+  { key: 'dont', label: "what doesn't" },
   { key: 'note', label: 'note' }
 ] as const;
 
 const NUMBERS = [
-  { key: 'hue', label: 'hue', max: 359 },
-  { key: 'slots', label: 'slots', max: 100000 },
-  { key: 'bumpLimit', label: 'bump limit', max: 100000 },
-  { key: 'postMax', label: 'post max', max: 100000 }
+  { key: 'hue', label: 'color', min: 0, max: 359 },
+  { key: 'slots', label: 'max threads', min: 1, max: 100000 },
+  { key: 'bumpLimit', label: 'bump limit', min: 1, max: 100000 },
+  { key: 'postMax', label: 'max post length', min: 1, max: 8000 }
 ] as const;
 
 const SWITCHES = [
@@ -71,7 +71,7 @@ export function BoardForm({ board, onClose, onSaved, onRefused }: { board: Board
   const [flags, setFlags] = useState({ strictSfw: base.strictSfw, autoArchive: base.autoArchive, siteModsOnly: base.siteModsOnly });
   const { busy, error, run } = useSubmit(onRefused);
 
-  const parsed = Object.fromEntries(NUMBERS.map((n) => [n.key, whole(nums[n.key], n.key === 'hue' ? 0 : 1, n.max)])) as Record<NumberKey, number | null>;
+  const parsed = Object.fromEntries(NUMBERS.map((n) => [n.key, whole(nums[n.key], n.min, n.max)])) as Record<NumberKey, number | null>;
   const fields: BoardFields | null =
     text.title.trim() && NUMBERS.every((n) => parsed[n.key] !== null) ? { ...text, ...(parsed as Record<NumberKey, number>), ...flags } : null;
   const patch = board && fields ? changed<BoardFields>(board, fields) : null;
@@ -136,7 +136,11 @@ export function BoardForm({ board, onClose, onSaved, onRefused }: { board: Board
 }
 
 const BY = ['account', 'post'] as const;
-const SCOPES: BanScope[] = ['account', 'poster', 'net'];
+const SCOPES: { scope: BanScope; label: string }[] = [
+  { scope: 'account', label: 'their account' },
+  { scope: 'poster', label: 'this poster' },
+  { scope: 'net', label: 'their network' }
+];
 const EXPIRY = ['never', '1d', '7d', '30d'] as const;
 const DAYS: Record<(typeof EXPIRY)[number], number> = { never: 0, '1d': 1, '7d': 7, '30d': 30 };
 const DAY_MS = 86_400_000;
@@ -178,10 +182,10 @@ export function BanForm({ postId, onClose, onDone, onRefused }: { postId: number
             </Field>
             <div role="group" aria-labelledby="ban-scope-label" className="flex flex-col gap-1 text-left">
               <span id="ban-scope-label" className="text-xs font-semibold text-textTertiary">
-                scope
+                ban who
               </span>
               <span className="flex flex-wrap gap-2">
-                {SCOPES.map((s) => {
+                {SCOPES.map(({ scope: s, label }) => {
                   const on = scope.includes(s);
                   return (
                     <Button
@@ -191,7 +195,7 @@ export function BanForm({ postId, onClose, onDone, onRefused }: { postId: number
                       onClick={() => setScope(on ? scope.filter((x) => x !== s) : [...scope, s])}
                       className={cn(on && 'border-primaryBlue text-primaryBlue hover:border-primaryBlue')}
                     >
-                      {s}
+                      {label}
                     </Button>
                   );
                 })}
@@ -213,19 +217,19 @@ export function BanForm({ postId, onClose, onDone, onRefused }: { postId: number
 }
 
 export function NewsForm({ item, onClose, onDone, onRefused }: { item: NewsItem | null; onClose: () => void; onDone: () => void; onRefused: () => void }) {
-  const base: NewsFields = item ? { title: item.title, body: item.body, href: item.href, publish: item.publishedAt !== null } : { title: '', body: '', href: null, publish: false };
+  const base: NewsFields = item ? { title: item.title, body: item.body, href: item.href ?? '', publish: item.publishedAt !== null } : { title: '', body: '', href: '', publish: false };
   const [slug, setSlug] = useState('');
-  const [draft, setDraft] = useState({ ...base, href: base.href ?? '' });
+  const [draft, setDraft] = useState(base);
   const { busy, error, run } = useSubmit(onRefused);
 
-  const fields: NewsFields = { ...draft, href: draft.href.trim() || null };
+  const fields: NewsFields = { ...draft, href: draft.href.trim() };
   const patch = item ? changed(base, fields) : null;
   const ready = Boolean(draft.title.trim() && (item ? patch && Object.keys(patch).length : slug.trim()));
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (!ready || busy) return;
-    run(() => (item ? patchNews(item.id, patch ?? {}) : addNews({ slug: slug.trim(), ...fields })), onDone);
+    run(() => (item ? patchNews(item.id, patch ?? {}) : addNews({ slug: slug.trim(), ...fields, href: fields.href || null })), onDone);
   };
 
   return (
@@ -233,7 +237,7 @@ export function NewsForm({ item, onClose, onDone, onRefused }: { item: NewsItem 
       id="news-form"
       open
       wide
-      heading={item ? 'edit post' : 'new post'}
+      heading={item ? 'edit news' : 'add news'}
       busy={busy}
       onClose={onClose}
       footer={<Footer form="news-form-fields" busy={busy} yes={item ? 'save' : 'create'} ready={ready} onClose={onClose} />}

@@ -1,16 +1,17 @@
 import { type ReactNode, useState } from 'react';
 
-import { deleteNews, liftBan, listBans, listNews, listUploads, type NewsItem } from './api';
+import { type BoardBan, deleteNews, liftBan, listBans, listNews, listUploads, type NewsItem } from './api';
 import { exact } from './audit-words';
-import { Bar, List, More, ROW, Thumb, useAsk, usePaged, When } from './board-kit';
+import { Bar, byId, FOCUS, List, More, ROW, Thumb, useAsk, usePaged, When } from './board-kit';
 import { BanForm, NewsForm } from './BoardForms';
+import { cn } from './cn';
 import { boardPath, linkClick } from './nav';
 import { Button, Chip } from './ui';
 
-const allBans = () => listBans().then((r) => ({ rows: r.bans, page: 0, more: false }));
+const banned = (b: BoardBan) => b.user ?? (b.netHashPrefix ? `network ${b.netHashPrefix}` : `poster ${b.posterHashPrefix}`);
 
 export function BansView({ tabs, onRefused }: { tabs: ReactNode; onRefused: () => void }) {
-  const bans = usePaged('bans-note', allBans, onRefused);
+  const bans = usePaged('bans-note', listBans, byId, onRefused);
   const [adding, setAdding] = useState(false);
   const { ask, dialog } = useAsk(onRefused, 'ban-ask', bans.refresh);
   return (
@@ -23,19 +24,16 @@ export function BansView({ tabs, onRefused }: { tabs: ReactNode; onRefused: () =
       <List id="bans" rows={bans.rows} error={bans.error} empty="nobody is banned">
         {bans.rows?.map((b) => (
           <li key={b.id} className={ROW}>
-            {b.user ? (
-              <span className="font-semibold">{b.user}</span>
-            ) : (
-              <code className="font-code text-textSecondary">{b.netHashPrefix ? `net ${b.netHashPrefix}` : `poster ${b.posterHashPrefix}`}</code>
-            )}
+            {b.user ? <span className="font-semibold">{b.user}</span> : <code className="font-code text-textSecondary">{banned(b)}</code>}
             <When at={b.createdAt} />
             <span className="text-textSecondary">{b.expiresAt === null ? 'never ends' : `ends ${exact(b.expiresAt)}`}</span>
-            <Button id={`ban-lift-${b.id}`} className="ml-auto" onClick={() => ask({ heading: 'lift ban?', yes: 'lift', run: () => liftBan(b.id) })}>
+            <Button id={`ban-lift-${b.id}`} className="ml-auto" onClick={() => ask({ heading: `lift ban on ${banned(b)}?`, yes: 'lift', run: () => liftBan(b.id) })}>
               lift
             </Button>
           </li>
         ))}
       </List>
+      <More id="bans-more" more={bans.more} busy={bans.busy} onMore={bans.next} />
       {adding && (
         <BanForm
           postId={null}
@@ -54,14 +52,14 @@ export function BansView({ tabs, onRefused }: { tabs: ReactNode; onRefused: () =
 }
 
 export function NewsView({ tabs, onRefused }: { tabs: ReactNode; onRefused: () => void }) {
-  const news = usePaged('news-note', listNews, onRefused);
+  const news = usePaged('news-note', listNews, byId, onRefused);
   const [editing, setEditing] = useState<NewsItem | 'new' | null>(null);
   const { ask, dialog } = useAsk(onRefused, 'news-ask', news.refresh);
   return (
     <>
       <Bar tabs={tabs}>
         <Button id="news-new" variant="outline" onClick={() => setEditing('new')}>
-          new post
+          add news
         </Button>
       </Bar>
       <List id="news" rows={news.rows} error={news.error} empty="no news">
@@ -78,7 +76,7 @@ export function NewsView({ tabs, onRefused }: { tabs: ReactNode; onRefused: () =
               <Button id={`news-edit-${n.id}`} onClick={() => setEditing(n)}>
                 edit
               </Button>
-              <Button id={`news-delete-${n.id}`} variant="outline-danger" onClick={() => ask({ heading: 'delete post?', yes: 'delete', danger: true, run: () => deleteNews(n.id) })}>
+              <Button id={`news-delete-${n.id}`} variant="outline-danger" onClick={() => ask({ heading: 'delete news?', yes: 'delete', danger: true, run: () => deleteNews(n.id) })}>
                 delete
               </Button>
             </span>
@@ -104,7 +102,7 @@ export function NewsView({ tabs, onRefused }: { tabs: ReactNode; onRefused: () =
 }
 
 export function UploadsView({ tabs, onRefused }: { tabs: ReactNode; onRefused: () => void }) {
-  const uploads = usePaged('uploads-note', listUploads, onRefused);
+  const uploads = usePaged('uploads-note', listUploads, byId, onRefused);
   return (
     <>
       <Bar tabs={tabs} />
@@ -118,11 +116,10 @@ export function UploadsView({ tabs, onRefused }: { tabs: ReactNode; onRefused: (
                 <Chip>{u.kind}</Chip>
               </span>
             )}
-            <span className="font-semibold">{u.user ?? 'anon'}</span>
             <When at={u.createdAt} />
             <span className="ml-auto">
               {u.board && u.thread && u.post !== null ? (
-                <a href={boardPath(u.board, u.thread)} onClick={linkClick(boardPath(u.board, u.thread))} className="font-code hover:text-primaryBlue">
+                <a href={boardPath(u.board, u.thread)} onClick={linkClick(boardPath(u.board, u.thread))} className={cn('font-code hover:text-primaryBlue', FOCUS)}>
                   /{u.board}/ &gt;&gt;{u.post}
                 </a>
               ) : (

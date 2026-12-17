@@ -353,7 +353,7 @@ pub(crate) async fn ip_bans(State(app): State<App>, headers: HeaderMap, Query(qu
     let prefix = q.as_deref().map(|q| format!("{}%", like(q)));
     let rows = sqlx::query(
         "SELECT b.id, b.group_name, b.user_id, s.name AS user_name, left(b.net_hash, 8) AS net, b.banned_at, b.expires_at, b.lifted_at, b.lifted_by,
-                CASE WHEN b.lifted_at IS NOT NULL THEN 'lifted' WHEN b.expires_at <= now() THEN 'expired' ELSE 'live' END AS status
+                CASE WHEN b.lifted_at IS NOT NULL THEN 'lifted' WHEN b.expires_at <= now() THEN 'expired' ELSE 'active' END AS status
          FROM group_ip_bans b LEFT JOIN users s ON s.id = b.user_id
          WHERE $1::text IS NULL OR b.group_name ILIKE $1 OR s.name ILIKE $1 OR b.net_hash LIKE $2
          ORDER BY (b.lifted_at IS NULL AND b.expires_at > now()) DESC, b.banned_at DESC, b.id DESC LIMIT $3",
@@ -730,7 +730,7 @@ mod tests {
         for q in [group.to_uppercase(), name.clone(), hash[..8].to_owned()] {
             let (_, got) = body_of(ask(&q).await.unwrap()).await;
             let row = got["rows"].as_array().unwrap().iter().find(|r| r["id"] == id).unwrap_or_else(|| panic!("{q} did not find it")).clone();
-            assert_eq!((row["net"].clone(), row["status"].clone(), row["user"].clone()), (json!(&hash[..8]), json!("live"), json!(name)));
+            assert_eq!((row["net"].clone(), row["status"].clone(), row["user"].clone()), (json!(&hash[..8]), json!("active"), json!(name)));
             assert!(!got.to_string().contains(&hash), "never the whole hash");
         }
         let (_, none) = body_of(ask("%").await.unwrap()).await;

@@ -1,19 +1,22 @@
 import { useCallback, useState } from 'react';
 
 import { type BoardThread, closeThread, flagThread, listThreads, restoreThread, type ThreadFlag } from './api';
-import { List, More, ROW, useAsk, useFail, usePaged, When } from './board-kit';
+import { bySlug, FOCUS, List, More, plural, ROW, useAsk, useFail, usePaged, When } from './board-kit';
+import { cn } from './cn';
 import { boardPath, linkClick } from './nav';
 import { Button, Chip } from './ui';
 
 const FLAGS: { flag: ThreadFlag; key: 'sticky' | 'locked' | 'sunk'; on: string; off: string; width: string }[] = [
-  { flag: 'sticky', key: 'sticky', on: 'unsticky', off: 'sticky', width: 'w-24' },
+  { flag: 'sticky', key: 'sticky', on: 'unstick', off: 'stick', width: 'w-24' },
   { flag: 'lock', key: 'locked', on: 'unlock', off: 'lock', width: 'w-20' },
-  { flag: 'sink', key: 'sunk', on: 'unsink', off: 'sink', width: 'w-20' }
+  { flag: 'sink', key: 'sunk', on: 'raise', off: 'sink', width: 'w-20' }
 ];
+
+const ARCHIVED: Record<NonNullable<BoardThread['archiveReason']>, string> = { cap: 'full', end: 'ended', admin: 'closed' };
 
 export function BoardThreads({ slug, onRefused }: { slug: string; onRefused: () => void }) {
   const fetchPage = useCallback((page: number) => listThreads(slug, page), [slug]);
-  const threads = usePaged('threads-note', fetchPage, onRefused);
+  const threads = usePaged('threads-note', fetchPage, bySlug, onRefused);
   const [pending, setPending] = useState<string | null>(null);
   const { fail, notice } = useFail(onRefused, 'thread-fail');
   const { ask, dialog } = useAsk(onRefused, 'thread-ask', threads.refresh);
@@ -32,20 +35,20 @@ export function BoardThreads({ slug, onRefused }: { slug: string; onRefused: () 
         {threads.rows?.map((t) => (
           <li key={t.slug} className={ROW}>
             <span className="flex min-w-0 flex-1 basis-60 flex-col gap-1">
-              <a href={boardPath(slug, t.slug)} onClick={linkClick(boardPath(slug, t.slug))} className="truncate font-semibold hover:text-primaryBlue">
+              <a href={boardPath(slug, t.slug)} onClick={linkClick(boardPath(slug, t.slug))} className={cn('truncate font-semibold hover:text-primaryBlue', FOCUS)}>
                 {t.subject || t.slug}
               </a>
               <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-textSecondary">
-                <span className="tabular-nums">{t.replies} replies</span>
-                <span className="tabular-nums">{t.images} images</span>
+                <span className="tabular-nums">{plural(t.replies, 'reply', 'replies')}</span>
+                <span className="tabular-nums">{plural(t.images, 'image')}</span>
                 <When at={t.bumpedAt} />
               </span>
             </span>
-            <span className="flex h-6 min-w-0 items-center gap-1 overflow-hidden">
+            <span className="flex h-6 shrink-0 items-center gap-1 whitespace-nowrap max-md:basis-full md:w-80">
               {t.sticky && <Chip tone="blue">sticky</Chip>}
               {t.locked && <Chip tone="blue">locked</Chip>}
               {t.sunk && <Chip tone="blue">sunk</Chip>}
-              {t.archivedAt !== null && <Chip tone="red">{t.archiveReason ? 'archived · ' + t.archiveReason : 'archived'}</Chip>}
+              {t.archivedAt !== null && <Chip tone="red">{t.archiveReason ? ARCHIVED[t.archiveReason] : 'archived'}</Chip>}
             </span>
             <span className="ml-auto flex flex-wrap gap-2">
               {FLAGS.map((f) => (

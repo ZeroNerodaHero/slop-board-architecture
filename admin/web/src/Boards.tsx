@@ -1,9 +1,10 @@
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useRef, useState } from 'react';
 
 import { archiveBoard, type Board, listBoards, restoreBoard, setBoardOrder } from './api';
-import { Bar, List, ROW, useAsk, useFail, usePaged } from './board-kit';
+import { Bar, bySlug, FOCUS, List, plural, ROW, useAsk, useFail, usePaged } from './board-kit';
 import { BoardForm } from './BoardForms';
 import { BansView, NewsView, UploadsView } from './BoardViews';
+import { cn } from './cn';
 import { boardPath, linkClick } from './nav';
 import { DragHandle, movedTo, useReorder } from './Reorderable';
 import { Button, Chip, Segmented } from './ui';
@@ -28,25 +29,45 @@ export function Boards({ onRefused }: { onRefused: () => void }) {
 }
 
 function BoardList({ tabs, onRefused }: { tabs: ReactNode; onRefused: () => void }) {
-  const boards = usePaged('boards-note', allBoards, onRefused);
+  const boards = usePaged('boards-note', allBoards, bySlug, onRefused);
   const [editing, setEditing] = useState<Board | 'new' | null>(null);
   const { fail, notice } = useFail(onRefused, 'boards-fail');
   const { ask, dialog } = useAsk(onRefused, 'board-ask', boards.refresh);
+  const saving = useRef<{ busy: boolean; queued: string[] | null }>({ busy: false, queued: null });
   const rows = boards.rows ?? [];
-  const keys = rows.map((b) => b.slug);
+  const keys = rows.map(bySlug);
+
+  const save = (order: string[]) => {
+    const s = saving.current;
+    if (s.busy) {
+      s.queued = order;
+      return;
+    }
+    s.busy = true;
+    setBoardOrder(order)
+      .catch((err: unknown) => {
+        s.queued = null;
+        fail(err);
+        boards.refresh();
+      })
+      .finally(() => {
+        s.busy = false;
+        const next = s.queued;
+        s.queued = null;
+        if (next) save(next);
+      });
+  };
+
   const reorder = useReorder({
     keys,
     name: (slug) => `/${slug}/`,
     onMove: (slug, to) => {
       const next = movedTo(keys, slug, to);
       boards.setRows(next.flatMap((s) => rows.filter((b) => b.slug === s)));
-      setBoardOrder(next).catch((err: unknown) => {
-        fail(err);
-        boards.refresh();
-      });
+      save(next);
     }
   });
-  const bySlug = new Map(rows.map((b) => [b.slug, b]));
+  const boardOf = new Map(rows.map((b) => [b.slug, b]));
 
   return (
     <>
@@ -58,16 +79,16 @@ function BoardList({ tabs, onRefused }: { tabs: ReactNode; onRefused: () => void
       <div className="relative">
         <List id="boards" rows={boards.rows} error={boards.error} empty="no boards" list={reorder.list}>
           {reorder.order.map((slug) => {
-            const b = bySlug.get(slug);
+            const b = boardOf.get(slug);
             if (!b) return null;
             return (
               <li key={slug} {...reorder.item(slug)} className={ROW}>
                 <DragHandle id={`board-drag-${slug}`} {...reorder.handle(slug)} />
-                <a href={boardPath(slug)} onClick={linkClick(boardPath(slug))} className="flex min-w-0 items-baseline gap-2 font-semibold hover:text-primaryBlue">
+                <a href={boardPath(slug)} onClick={linkClick(boardPath(slug))} className={cn('flex min-w-0 items-baseline gap-2 font-semibold hover:text-primaryBlue', FOCUS)}>
                   <code className="font-code text-textSecondary">/{slug}/</code>
                   <span className="truncate">{b.title}</span>
                 </a>
-                <span className="whitespace-nowrap tabular-nums text-textSecondary">{b.threads} threads</span>
+                <span className="whitespace-nowrap tabular-nums text-textSecondary">{plural(b.threads, 'thread')}</span>
                 <span className="flex flex-wrap gap-1">
                   {b.archivedAt !== null && <Chip tone="red">archived</Chip>}
                   {b.strictSfw && <Chip tone="green">sfw</Chip>}

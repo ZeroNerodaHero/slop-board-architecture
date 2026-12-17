@@ -5,15 +5,20 @@ import { ago, exact } from './audit-words';
 import { cn } from './cn';
 import { Button, ConfirmDialog, Notice, Segmented, Tooltip } from './ui';
 
-function errorText(err: unknown): string {
-  return err instanceof ApiError ? err.message : 'something went wrong';
+function failWith(err: unknown, onRefused: () => void, show: (text: string) => void) {
+  if (err instanceof ApiError && err.status === 403) onRefused();
+  else show(err instanceof ApiError ? err.message : 'something went wrong');
 }
 
-function refusedBy(err: unknown): boolean {
-  return err instanceof ApiError && err.status === 403;
-}
+export const FOCUS = 'rounded-control focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue';
 
-export function usePaged<T>(id: string, fetchPage: (page: number) => Promise<Page<T>>, onRefused: () => void) {
+export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+export const byId = (row: { id: string | number }) => row.id;
+
+export const bySlug = (row: { slug: string }) => row.slug;
+
+export function usePaged<T>(id: string, fetchPage: (page: number) => Promise<Page<T>>, keyOf: (row: T) => string | number, onRefused: () => void) {
   const [rows, setRows] = useState<T[] | null>(null);
   const [pages, setPages] = useState(0);
   const [more, setMore] = useState(false);
@@ -28,28 +33,39 @@ export function usePaged<T>(id: string, fetchPage: (page: number) => Promise<Pag
       Promise.all(Array.from({ length: to - from }, (_, i) => fetchPage(from + i)))
         .then((list) => {
           if (n !== seq.current) return;
-          setRows([...keep, ...list.flatMap((p) => p.rows)]);
+          const seen = new Set(keep.map(keyOf));
+          const fresh = list
+            .flatMap((p) => p.rows)
+            .filter((row) => {
+              const key = keyOf(row);
+              if (seen.has(key)) return false;
+              seen.add(key);
+              return true;
+            });
+          setRows([...keep, ...fresh]);
           setPages(to);
           setMore(list[list.length - 1]?.more ?? false);
           setError(null);
         })
         .catch((err: unknown) => {
-          if (n !== seq.current) return;
-          if (refusedBy(err)) return onRefused();
-          setError(errorText(err));
+          if (n === seq.current) failWith(err, onRefused, setError);
         })
         .finally(() => {
           if (n === seq.current) setBusy(false);
         });
     },
-    [fetchPage, onRefused]
+    [fetchPage, keyOf, onRefused]
   );
 
   useEffect(() => load(0, 1, []), [load]);
 
   return {
     rows,
-    setRows,
+    setRows: (next: T[]) => {
+      seq.current++;
+      setBusy(false);
+      setRows(next);
+    },
     more,
     busy,
     error,
@@ -61,10 +77,7 @@ export function usePaged<T>(id: string, fetchPage: (page: number) => Promise<Pag
 
 export function useFail(onRefused: () => void, id: string) {
   const [text, setText] = useState<string | null>(null);
-  const fail = (err: unknown) => {
-    if (refusedBy(err)) onRefused();
-    else setText(errorText(err));
-  };
+  const fail = (err: unknown) => failWith(err, onRefused, setText);
   return { fail, notice: <Notice id={id} open={text !== null} text={text ?? ''} onClose={() => setText(null)} /> };
 }
 
@@ -76,10 +89,7 @@ export function useSubmit(onRefused: () => void) {
     setError(null);
     act()
       .then(done)
-      .catch((err: unknown) => {
-        if (refusedBy(err)) return onRefused();
-        setError(errorText(err));
-      })
+      .catch((err: unknown) => failWith(err, onRefused, setError))
       .finally(() => setBusy(false));
   };
   return { busy, error, run, clear: () => setError(null) };
@@ -131,7 +141,7 @@ export function useAsk(onRefused: () => void, id: string, onDone: () => void) {
 
 export function Slot({ error }: { error: string | null }) {
   return (
-    <p aria-live="polite" className="min-h-5 text-sm text-decrease">
+    <p aria-live="polite" className="h-5 truncate text-sm text-decrease">
       {error}
     </p>
   );
@@ -140,7 +150,7 @@ export function Slot({ error }: { error: string | null }) {
 export function When({ at }: { at: number | null }) {
   return (
     <Tooltip content={exact(at)}>
-      <span tabIndex={0} className="whitespace-nowrap tabular-nums text-textSecondary">
+      <span tabIndex={0} className={cn('whitespace-nowrap tabular-nums text-textSecondary', FOCUS)}>
         {ago(at)}
       </span>
     </Tooltip>
@@ -155,7 +165,8 @@ export function Thumb({ id, size = 'sm' }: { id: string; size?: 'sm' | 'md' }) {
       rel="noreferrer"
       aria-label="open image"
       className={cn(
-        'inline-flex shrink-0 overflow-hidden rounded-control border border-primaryStroke bg-backgroundTertiary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue',
+        'inline-flex shrink-0 overflow-hidden border border-primaryStroke bg-backgroundTertiary',
+        FOCUS,
         size === 'sm' ? 'h-12 w-12' : 'h-24 w-24'
       )}
     >
