@@ -92,11 +92,6 @@ fn actor(row: Option<ActorRow>) -> Option<Actor> {
     row.map(|(id, name, verified, avatar)| Actor { id, name, verified, avatar })
 }
 
-async fn actor_by_name(db: &PgPool, name: &str) -> Result<Option<Actor>, sqlx::Error> {
-    let row: Option<ActorRow> = sqlx::query_as(&format!("SELECT {ACTOR_COLUMNS} FROM streamers WHERE name = $1")).bind(name).fetch_optional(db).await?;
-    Ok(actor(row))
-}
-
 async fn actor_by_id(db: &PgPool, id: Uuid) -> Result<Option<Actor>, sqlx::Error> {
     let row: Option<ActorRow> = sqlx::query_as(&format!("SELECT {ACTOR_COLUMNS} FROM streamers WHERE id = $1")).bind(id).fetch_optional(db).await?;
     Ok(actor(row))

@@ -336,16 +336,6 @@ pub(crate) async fn thumb_exists(s: &AppState, name: &str) -> bool {
         .is_ok_and(|res| res.status().is_success())
 }
 
-pub(crate) async fn redis_live(s: &AppState) -> Result<Vec<String>, redis::RedisError> {
-    let mut r = s.redis.clone();
-    let mut names = HashSet::new();
-    let mut iter: redis::AsyncIter<String> = r.scan_match("live:*").await?;
-    while let Some(key) = iter.next_item().await {
-        names.insert(key?.trim_start_matches("live:").to_string());
-    }
-    Ok(names.into_iter().collect())
-}
-
 async fn held_sessions(s: &AppState) -> Result<Vec<i64>, redis::RedisError> {
     let mut r = s.redis.clone();
     let mut keys = Vec::new();

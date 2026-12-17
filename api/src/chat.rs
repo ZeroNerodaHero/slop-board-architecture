@@ -1568,7 +1568,7 @@ pub(crate) async fn accept(s: &ChatState, room: &str, server: &str, w: &Who, tex
     spend_cooldowns(&s.redis, room, &cooldowns).await?;
     let mut r = s.redis.clone();
     if !images.is_empty() || video.is_some() || audio.is_some() {
-        if let Err(e) = mark_posted(&s.db, &crate::media::Place::room(room, Some(server)), images, video.as_ref(), audio.as_ref()).await {
+        if let Err(e) = mark_posted(&s.db, &crate::media::Place::room(room, server), images, video.as_ref(), audio.as_ref()).await {
             log::warn!("{room}: posted: {e}");
             return Err("chat is busy, try again".into());
         }
@@ -1640,7 +1640,7 @@ pub(crate) async fn accept(s: &ChatState, room: &str, server: &str, w: &Who, tex
     }
     if let (Some(id), Some(user)) = (&id, w.user_id.filter(|_| w.verified)) {
         if let Some(url) = crate::unfurl::wanted(text) {
-            let job = crate::unfurl::Job::Room { room: room.to_owned(), server: Some(server.to_owned()), id: id.clone(), user, url, at: crate::unfurl::now_ms() };
+            let job = crate::unfurl::Job::Room { room: room.to_owned(), server: server.to_owned(), id: id.clone(), user, url, at: crate::unfurl::now_ms() };
             crate::unfurl::enqueue(&mut r, &job).await;
         }
     }
