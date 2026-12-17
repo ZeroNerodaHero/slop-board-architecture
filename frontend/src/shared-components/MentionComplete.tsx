@@ -28,8 +28,7 @@ export function useMentionComplete({
   emotes,
   ctx,
   first = null,
-  lines = [],
-  hide
+  lines = []
 }: {
   value: string;
   onChange: (next: string) => void;
@@ -39,7 +38,6 @@ export function useMentionComplete({
   ctx: string | null;
   first?: Mention | string | null;
   lines?: readonly MentionLine[];
-  hide?: string;
 }): { box: EmoteCompleteBox; list: ReactNode } {
   const me = useAtomValue(meAtom);
   const keys = useRef<MentionKeys>(null);
@@ -77,7 +75,6 @@ export function useMentionComplete({
         me={me}
         first={first}
         lines={lines}
-        hide={hide}
         search={api.mentions}
         face={(m) => <Avatar name={m.name} version={m.avatar} className="mr-0 h-5 w-5 border-0" />}
         link={link}

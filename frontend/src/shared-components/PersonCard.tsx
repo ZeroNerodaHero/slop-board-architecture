@@ -3,7 +3,6 @@ import { type CSSProperties, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocation } from 'react-router-dom';
 
-import { BOT_GROUP } from '@/infra/atoms/chat-atoms';
 import { peeksAtom } from '@/infra/atoms/follow-atoms';
 import { PRESENCE_WORD, presencesAtom } from '@/infra/atoms/presence-atoms';
 import { profilePopupAtom } from '@/infra/atoms/profile-popup-atoms';
@@ -66,7 +65,7 @@ export function PersonCard({ id, person, at, side, actions, below, follow, hold 
   if (covered) return null;
   const known = person.verified && peek && !peek.verified ? undefined : peek;
   const presence = person.presence ?? mapped ?? known?.presence;
-  const badge = person.groups?.find((g) => g.name !== BOT_GROUP) ?? known?.badge ?? null;
+  const badge = person.groups?.[0] ?? known?.badge ?? null;
   const root = at.host.ownerDocument.documentElement;
   const w = root.clientWidth;
   const h = root.clientHeight;

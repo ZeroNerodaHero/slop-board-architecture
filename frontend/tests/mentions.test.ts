@@ -67,9 +67,9 @@ test('local candidates filter by prefix, case-insensitive', () => {
   assert.deepEqual(names(localMentions(lines, 'ab')), ['abby', 'Abe']);
 });
 
-test('guests, skipped lines and me are not candidates', () => {
-  const lines = [line('guest', { verified: false }), line('bot', { groups: [{ name: 'bot' }, { name: 'mods' }] }), line('mod', { groups: [{ name: 'mods' }] }), line('me'), line('ann')];
-  const found = localMentions(lines, '', { me: 'me', hide: 'bot' });
+test('guests and me are not candidates', () => {
+  const lines = [line('guest', { verified: false }), line('mod'), line('me'), line('ann')];
+  const found = localMentions(lines, '', { me: 'me' });
   assert.deepEqual(names(found), ['ann', 'mod']);
 });
 

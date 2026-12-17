@@ -19,13 +19,11 @@ import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
 
 import { meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
 import {
-  BOT_GROUP,
   type ChatLine,
   type ChatRoom,
   chars,
   chatRoomFor,
   chatSpeakerAtom,
-  isBotLine,
   MAX_CHAT_CHARS,
   MAX_CHAT_IMAGES,
   nickAtom,
@@ -541,7 +539,6 @@ const ChatRow = memo(function ChatRow({
         'data-pending': line.pending,
         'data-reply-to': line.reply?.id,
         'data-verified': line.verified || undefined,
-        'data-bot': isBotLine(line) || undefined,
         'data-groups': line.groups.length ? line.groups.map((g) => g.name).join(' ') : undefined,
         'data-mine': mine || undefined,
         'data-sealed': line.sealed ? '1' : undefined
@@ -923,7 +920,6 @@ export function ChatPanel({
   const lines = useAtomValue(room.visibleLinesAtom);
   const total = useAtomValue(room.linesAtom).length;
   const loaded = useAtomValue(room.loadedAtom);
-  const hiddenBots = useAtomValue(room.hiddenBotLinesAtom);
   const shape = useAtomValue(chatStyleAtom);
   const count = useAtomValue(room.countAtom);
   const phase = useAtomValue(room.phaseAtom);
@@ -975,8 +971,7 @@ export function ChatPanel({
     emotes,
     ctx: server ? `chat:${name}/${channel}` : `chat:${name}`,
     first: server ? null : name,
-    lines,
-    hide: BOT_GROUP
+    lines
   });
 
   useEffect(() => room.join(), [room, me]);
@@ -1063,7 +1058,6 @@ export function ChatPanel({
   const stopped = fieldDisabled(composerState);
   const left = MAX_CHAT_CHARS - chars(trimBlankLines(draft));
   const waiting = !loaded && total === 0;
-  const emptyWords = hiddenBots ? `only bots so far, ${hiddenBots} lines hidden.` : 'nothing yet. say something.';
   const canUpload = !needsNick && !stopped && !recording;
   const takeDropped = (files: File[]) => {
     textRef.current?.focus();
@@ -1120,7 +1114,7 @@ export function ChatPanel({
             {waiting && <ChatSkeleton shape={shape} />}
             {!waiting && lines.length === 0 && (
               <div className={cn('flex flex-1 flex-col', shape === 'log' ? 'gap-1' : shape === 'bubbles' ? 'gap-px' : 'gap-0.5')}>
-                <ChatEmpty>{emptyWords}</ChatEmpty>
+                <ChatEmpty>nothing yet. say something.</ChatEmpty>
               </div>
             )}
             {!waiting && lines.length > 0 && (

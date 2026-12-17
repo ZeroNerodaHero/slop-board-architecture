@@ -58,20 +58,16 @@ const dropAll = async (ctx, names) => {
   const member = await request.newContext({ baseURL: BASE, ignoreHTTPSErrors: true });
   const anon = await request.newContext({ baseURL: BASE, ignoreHTTPSErrors: true });
 
-  await step('the list has bot, automatic and nobody\'s; nobody cannot make or join', async () => {
+  await step('the list loads; nobody cannot make a group', async () => {
     const res = await anon.get('/api/groups');
     const list = await body(res);
     expect(res.status() === 200 && Array.isArray(list), `list got ${res.status()} ${JSON.stringify(list)}`);
-    const bot = find(list, 'bot');
-    expect(bot && bot.automatic === true && bot.made_by === null && bot.mine === false && bot.badge === 'BOT', `bot = ${JSON.stringify(bot)}`);
-    expect(list[0].name === 'bot', `bot is not first: ${list.map((g) => g.name).join(' ')}`);
     const make = await anon.post('/api/groups', { data: { name: GROUP, badge: 'vip', color: '#f2cc60' } });
-    const join = await anon.post('/api/groups/bot/join');
-    expect(make.status() === 401 && join.status() === 401, `nobody got ${make.status()} and ${join.status()}`);
-    return `${list.length} group(s), bot "${bot.badge}" ${bot.color}`;
+    expect(make.status() === 401, `nobody got ${make.status()}`);
+    return `${list.length} group(s)`;
   });
 
-  await step('a login makes a group: bad badge 400, bad colour 400, bot 409, good one 201 and mine; one past the cap 403', async () => {
+  await step('a login makes a group: bad badge 400, bad colour 400, good one 201 and mine; one past the cap 403', async () => {
     const up = await maker.post('/api/signup', { data: { name: MAKER, password: PW } });
     expect(up.status() === 201, `signup got ${up.status()} ${JSON.stringify(await body(up))}`);
     const noBadge = await maker.post('/api/groups', { data: { name: GROUP, badge: '  ', color: '#f2cc60' } });
@@ -79,8 +75,6 @@ const dropAll = async (ctx, names) => {
     const badColor = await maker.post('/api/groups', { data: { name: GROUP, badge: 'vip', color: 'yellow' } });
     const badName = await maker.post('/api/groups', { data: { name: 'Has Space', badge: 'vip', color: '#f2cc60' } });
     expect([noBadge, longBadge, badColor, badName].every((r) => r.status() === 400), `bad ones got ${[noBadge, longBadge, badColor, badName].map((r) => r.status()).join(' ')}`);
-    const taken = await maker.post('/api/groups', { data: { name: 'bot', badge: 'me', color: '#000000' } });
-    expect(taken.status() === 409, `bot got ${taken.status()}`);
     const res = await maker.post('/api/groups', { data: { name: GROUP, badge: ' vip ', color: '#F2CC60', about: 'the test group' } });
     const made = await body(res);
     expect(res.status() === 201, `make got ${res.status()} ${JSON.stringify(made)}`);
@@ -117,7 +111,7 @@ const dropAll = async (ctx, names) => {
     return `${server.channels.length} channel(s), ${server.live.length} live`;
   });
 
-  await step('another login makes the same title (another address), joins: 204, two members, again 204; bot 403, no such group 404', async () => {
+  await step('another login makes the same title (another address), joins: 204, two members, again 204; no such group 404', async () => {
     const up = await member.post('/api/signup', { data: { name: MEMBER, password: PW } });
     expect(up.status() === 201, `signup got ${up.status()}`);
     const same = await member.post('/api/groups', { data: { name: GROUP, badge: 'vip', color: '#f2cc60' } });
@@ -132,12 +126,11 @@ const dropAll = async (ctx, names) => {
     expect(named.status() === 403 && new RegExp(`${MEMBER} owns .*already`).test((await body(named)).error), `naming an owner at the cap got ${named.status()} ${JSON.stringify(await body(named))}`);
     await dropAll(member, [...extra, other.name]);
     const twice = await member.post(`/api/groups/${slug}/join`);
-    const bot = await member.post('/api/groups/bot/join');
     const none = await member.post(`/api/groups/nosuch${RUN}/join`);
-    expect(twice.status() === 204 && bot.status() === 403 && none.status() === 404, `again ${twice.status()}, bot ${bot.status()}, no such ${none.status()}`);
+    expect(twice.status() === 204 && none.status() === 404, `again ${twice.status()}, no such ${none.status()}`);
     const still = find(await body(await member.get('/api/groups')), slug);
     expect(still.members === 2, `joining twice counted twice: ${still.members}`);
-    return `"${(await body(bot)).error}"`;
+    return `"${(await body(none)).error}"`;
   });
 
   await step('the maker is the owner; a member cannot make a role, the maker can', async () => {
@@ -250,9 +243,8 @@ const dropAll = async (ctx, names) => {
     const lines = await anon.get(`/api/groups/${slug}/messages`);
     const byChannel = await body(lines);
     expect(lines.status() === 200 && byChannel && Array.isArray(byChannel.general) && Object.keys(byChannel).length === guest.channels.filter((c) => c.kind !== 'voice').length, `messages got ${lines.status()} ${JSON.stringify(byChannel)}`);
-    const bot = await anon.get('/api/groups/bot/messages');
     const none = await anon.get(`/api/groups/nosuch${RUN}/messages`);
-    expect(bot.status() === 404 && none.status() === 404, `bot ${bot.status()}, no such ${none.status()}`);
+    expect(none.status() === 404, `no such ${none.status()}`);
     return `${guest.channels.length} channel(s), the roster anyone's while public, the members' once private`;
   });
 
@@ -315,7 +307,7 @@ const dropAll = async (ctx, names) => {
 
   await step('the watch page: the badge their chat lines wear sits beside the name in the header; a free name has none', async () => {
     const grant = await body(await anon.post(`/api/streams/${MEMBER}/watch`));
-    const card = await body(await anon.get(`/api/streamers/${MEMBER}`));
+    const card = await body(await anon.get(`/api/users/${MEMBER}`));
     expect(grant && grant.badge && grant.badge.name === card.badge.name && grant.badge.badge === card.badge.badge, `the grant's badge ${JSON.stringify(grant && grant.badge)}, the card's ${JSON.stringify(card && card.badge)}`);
     const free = await body(await anon.post(`/api/streams/${ROOM}/watch`));
     expect(free && free.badge === null, `a free name's grant says badge ${JSON.stringify(free && free.badge)}`);
@@ -331,65 +323,6 @@ const dropAll = async (ctx, names) => {
     await w.context().close();
     expect(none, 'a free name has #watch-badge');
     return `${MEMBER} [${shown.text}], ${ROOM} none`;
-  });
-
-  await step('a socket that says bot: true wears BOT, and the member\'s page sees it', async () => {
-    const b = await fresh();
-    await b.goto(`${BASE}/`, { waitUntil: 'domcontentloaded' });
-    const outcome = await b.evaluate(
-      ({ room, nick }) =>
-        new Promise((resolve) => {
-          const ws = new WebSocket(`wss://${location.host}/chat/${room}`);
-          const seen = [];
-          ws.onopen = () => ws.send(JSON.stringify({ type: 'hello', nick, bot: true }));
-          ws.onmessage = (e) => {
-            const msg = JSON.parse(e.data);
-            seen.push(msg.type);
-            if (msg.type === 'ready') ws.send(JSON.stringify({ type: 'say', text: 'beep boop' }));
-            if (msg.type === 'message' && msg.text === 'beep boop') {
-              ws.close();
-              resolve({ groups: msg.groups, from: msg.from });
-            }
-            if (msg.type === 'error') resolve({ error: msg.error, seen });
-          };
-          setTimeout(() => resolve({ timeout: true, seen }), 8000);
-        }),
-      { room: ROOM, nick: 'beepboop' + RUN }
-    );
-    await b.close();
-    expect(outcome.from === 'beepboop' + RUN && outcome.groups && outcome.groups.length === 1 && outcome.groups[0].name === 'bot' && outcome.groups[0].badge === 'BOT', `the bot's own line: ${JSON.stringify(outcome)}`);
-    await p.waitForFunction(() => [...document.querySelectorAll('#chat-lines p')].some((l) => l.dataset.bot === 'true' && l.textContent.includes('beep boop')), null, { timeout: 10000 });
-    const badge = await p.$eval('#chat-lines p[data-bot="true"] [data-group="bot"]', (el) => el.textContent);
-    expect(badge === 'BOT', `the badge reads "${badge}"`);
-    return `beepboop${RUN} [BOT]`;
-  });
-
-  await step('hide bots: the settings switch takes the line away, a reload keeps the choice, show brings it back', async () => {
-    const pickBots = async (id) => {
-      await p.hover('#user-panel');
-      await p.waitForSelector('#user-panel[data-open="true"]', { timeout: 10000 });
-      await p.click('#settings');
-      await p.waitForSelector('#user-modal[open]', { timeout: 5000 });
-      await p.click('#tab-chat');
-      await p.waitForSelector(`#${id}`, { state: 'attached', timeout: 5000 });
-      await p.click(`label[for="${id}"]`);
-      expect(await p.isChecked(`#${id}`), `the ${id} card is not the one on`);
-      await p.click('#user-modal-close');
-      await p.waitForSelector('#user-modal', { state: 'detached', timeout: 5000 });
-    };
-    expect((await p.$('#chat-hide-bots')) === null, 'the chat header still has a hide bots button');
-    await pickBots('bots-hide');
-    await p.waitForFunction(() => !document.querySelector('#chat-lines p[data-bot="true"]'), null, { timeout: 5000 });
-    expect((await p.evaluate(() => localStorage.getItem('settings.hideBots'))) === 'true', 'the choice was not kept in the browser');
-    const memberLine = await p.$(`#chat-lines p[data-groups="${slug}"]`);
-    expect(memberLine, 'the member\'s line went too');
-    await p.reload({ waitUntil: 'domcontentloaded' });
-    await p.waitForSelector('#chat-text', { timeout: 15000 });
-    await p.waitForFunction((group) => document.querySelector(`#chat-lines p[data-groups="${group}"]`), slug, { timeout: 10000 });
-    expect((await p.$('#chat-lines p[data-bot="true"]')) === null, 'the bot line is back after a reload');
-    await pickBots('bots-show');
-    await p.waitForSelector('#chat-lines p[data-bot="true"]', { timeout: 5000 });
-    return 'hidden, kept, shown';
   });
 
   await step('a watcher of group:<name> on the events socket hears a channel added, the channels put in order, one renamed, and one deleted', async () => {
@@ -1161,11 +1094,10 @@ const dropAll = async (ctx, names) => {
     return 'name another owner first, then members back to 1';
   });
 
-  await step('delete is refused for a member, nobody, and bot', async () => {
+  await step('delete is refused for a member and nobody', async () => {
     const notMine = await member.delete(`/api/groups/${slug}`);
     const nobody = await anon.delete(`/api/groups/${slug}`);
-    const bot = await maker.delete('/api/groups/bot');
-    expect(notMine.status() === 403 && nobody.status() === 401 && bot.status() === 403, `member ${notMine.status()}, nobody ${nobody.status()}, bot ${bot.status()}`);
+    expect(notMine.status() === 403 && nobody.status() === 401, `member ${notMine.status()}, nobody ${nobody.status()}`);
     const still = find(await body(await maker.get('/api/groups')), slug);
     expect(still && still.mine === true && still.members === 1, `the group went: ${JSON.stringify(still)}`);
     return `"${(await body(notMine)).error}"`;

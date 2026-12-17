@@ -148,13 +148,6 @@ export function setPerfMode(mode: PerfMode) {
   store.set(storedPerfAtom, mode);
 }
 
-const storedHideBotsAtom = atomWithStorage<unknown>('settings.hideBots', false, undefined, { getOnInit: true });
-export const hideBotsAtom = atom((get) => get(storedHideBotsAtom) === true);
-
-export function setHideBots(hide: boolean) {
-  store.set(storedHideBotsAtom, hide);
-}
-
 export type ChatStyle = 'log' | 'bubbles' | 'blocks';
 
 export const CHAT_STYLES: readonly ChatStyle[] = ['blocks', 'bubbles', 'log'];
