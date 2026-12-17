@@ -474,7 +474,7 @@ async fn item_rows(db: &PgPool, me: Uuid) -> Result<Vec<ItemRow>, sqlx::Error> {
         "SELECT n.id, n.kind, a.name, a.password_hash IS NOT NULL, (EXTRACT(EPOCH FROM a.avatar_at))::bigint,
                 (EXTRACT(EPOCH FROM n.at) * 1000)::bigint, n.read_at IS NOT NULL, n.text, a.id, n.room, n.sealed
          FROM notifications n JOIN streamers a ON a.id = n.actor_id
-         WHERE n.user_id = $1
+         WHERE n.user_id = $1 AND n.kind IN ('follow', 'dm', 'chat', 'mention', 'shield')
          ORDER BY n.id DESC
          LIMIT $2",
     )
@@ -637,7 +637,6 @@ mod tests {
         let row: ItemRow = (7, "chat".into(), "alice".into(), true, None, 1, false, "hi".into(), Uuid::nil(), Some("gaming-0042/clips".into()), false);
         let item = item(row, &HashMap::new());
         assert_eq!(item["channel"], json!("gaming-0042/clips"));
-        assert!(item.get("room").is_none());
         assert!(item.get("sealed").is_none());
     }
 
@@ -714,17 +713,17 @@ mod tests {
 
     #[tokio::test]
     #[ignore]
-    async fn no_mention_for_oneself_a_guest_or_one_who_turned_it_off() {
+    async fn no_mention_for_oneself_a_name_without_an_account_or_one_who_turned_it_off() {
         use crate::auth::tests::{row, test_db};
         let pool = test_db().await;
         let run = std::process::id();
         let n = |x: &str| format!("mx{run}-{x}");
         let sender = row(&pool, &n("a"), Some("h")).await;
         let fine = row(&pool, &n("f"), Some("h")).await;
-        let guest = row(&pool, &n("u"), None).await;
+        let bare = row(&pool, &n("u"), None).await;
         let quiet = row(&pool, &n("q"), Some("h")).await;
         let group = format!("mxg{run}");
-        open_group(&pool, &group, &[sender, fine, guest, quiet]).await;
+        open_group(&pool, &group, &[sender, fine, bare, quiet]).await;
         let place = (group.as_str(), "general");
         let room = room_of(place.0, place.1);
 
@@ -737,11 +736,11 @@ mod tests {
         assert!(says(&pool, place, sender, &[n("a")], "me").await.is_empty(), "never oneself");
         assert!(says(&pool, place, sender, &[n("u")], "hi").await.is_empty(), "never a name without an account");
         assert_eq!(says(&pool, place, sender, &[n("a"), n("f"), n("nobody")], "hi").await, vec![fine]);
-        let made: i64 = sqlx::query_scalar("SELECT count(*) FROM notifications WHERE kind = 'mention' AND user_id = ANY($1)").bind(vec![sender, guest]).fetch_one(&pool).await.unwrap();
+        let made: i64 = sqlx::query_scalar("SELECT count(*) FROM notifications WHERE kind = 'mention' AND user_id = ANY($1)").bind(vec![sender, bare]).fetch_one(&pool).await.unwrap();
         assert_eq!(made, 0);
 
         sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
-        sqlx::query("DELETE FROM streamers WHERE id = ANY($1)").bind(vec![sender, fine, guest, quiet]).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM streamers WHERE id = ANY($1)").bind(vec![sender, fine, bare, quiet]).execute(&pool).await.unwrap();
     }
 
     #[tokio::test]

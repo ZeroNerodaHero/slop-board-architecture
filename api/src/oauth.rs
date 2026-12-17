@@ -257,7 +257,7 @@ pub(crate) fn pkce_challenge(verifier: &str) -> String {
     base64url(&Sha256::digest(verifier.as_bytes()))
 }
 
-pub(crate) fn check_state<'a>(query: Option<&'a str>, cookie: Option<&str>) -> Result<&'a str, &'static str> {
+fn check_state<'a>(query: Option<&'a str>, cookie: Option<&str>) -> Result<&'a str, &'static str> {
     let query = query.filter(|s| is_token(s)).ok_or("that login link is broken. try again")?;
     let cookie = cookie.filter(|s| is_token(s)).ok_or("that login started in another browser, or ran out. try again")?;
     if same_secret(query, cookie) {
@@ -363,7 +363,7 @@ fn signup_key(token: &str) -> String {
     format!("oauth:signup:{token}")
 }
 
-pub(crate) fn cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
+fn cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
     let prefix = format!("{name}=");
     headers
         .get_all(header::COOKIE)
@@ -762,27 +762,20 @@ async fn start(State(s): State<AppState>, Path(slug): Path<String>, Query(q): Qu
 }
 
 #[derive(Deserialize)]
-pub(crate) struct CallbackQuery {
-    pub(crate) code: Option<String>,
-    pub(crate) state: Option<String>,
-    pub(crate) error: Option<String>,
+struct CallbackQuery {
+    code: Option<String>,
+    state: Option<String>,
+    error: Option<String>,
 }
 
 async fn callback(State(s): State<AppState>, Path(slug): Path<String>, Query(q): Query<CallbackQuery>, headers: HeaderMap) -> Result<Response, ApiError> {
-    match Provider::from_slug(&slug) {
-        Some(_) => finish(&s, &slug, q, &headers).await,
-        None => Ok(fail("that login is not set up here")),
-    }
-}
-
-pub(crate) async fn finish(s: &AppState, slug: &str, q: CallbackQuery, headers: &HeaderMap) -> Result<Response, ApiError> {
-    let Some(p) = Provider::from_slug(slug).filter(|p| s.oauth.client(*p).is_some()) else {
+    let Some(p) = Provider::from_slug(&slug).filter(|p| s.oauth.client(*p).is_some()) else {
         return Ok(fail("that login is not set up here"));
     };
     if q.error.is_some() {
         return Ok(fail(&format!("{} said no, or you cancelled", p.label())));
     }
-    let cookie = cookie_value(headers, STATE_COOKIE);
+    let cookie = cookie_value(&headers, STATE_COOKIE);
     let state = match check_state(q.state.as_deref(), cookie.as_deref()) {
         Ok(state) => state,
         Err(words) => return Ok(fail(words)),
@@ -804,7 +797,7 @@ pub(crate) async fn finish(s: &AppState, slug: &str, q: CallbackQuery, headers: 
     let linked = linked_account(&s.db, p, &profile.id).await?;
 
     if let Some(want) = started.link {
-        let me = auth::whoami(&s.db, headers).await?;
+        let me = auth::whoami(&s.db, &headers).await?;
         if me.as_ref().map(|m| m.id) != Some(want) {
             return Ok(fail("log in again, then link"));
         }
@@ -832,10 +825,10 @@ pub(crate) async fn finish(s: &AppState, slug: &str, q: CallbackQuery, headers: 
         refresh(&s.db, p, &profile).await;
         if let Some(desktop) = desktop {
             log::info!("{}: logged in with {} in the browser, for the app", account.name, p.slug());
-            return hand_off(s, desktop, HandoffKind::Login { user_id: account.id }, p).await;
+            return hand_off(&s, desktop, HandoffKind::Login { user_id: account.id }, p).await;
         }
         let token = auth::open_login(&s.db, &account).await?;
-        crate::ip_bans::seen(&s.db, &s.redis, account.id, &auth::client_ip(headers));
+        crate::ip_bans::seen(&s.db, &s.redis, account.id, &auth::client_ip(&headers));
         log::info!("{}: logged in with {}", account.name, p.slug());
         return Ok(redirect_with(&page_url("done", p.slug()), &[gone_cookie(STATE_COOKIE), auth::set_cookie(&token)]));
     }
@@ -857,7 +850,7 @@ pub(crate) async fn finish(s: &AppState, slug: &str, q: CallbackQuery, headers: 
         .query_async(&mut s.redis.clone())
         .await?;
     if let Some(desktop) = desktop {
-        return hand_off(s, desktop, HandoffKind::Signup { token }, p).await;
+        return hand_off(&s, desktop, HandoffKind::Signup { token }, p).await;
     }
     Ok(redirect_with(&page_url("pick", p.slug()), &[gone_cookie(STATE_COOKIE), short_cookie(SIGNUP_COOKIE, &token, SIGNUP_SECS)]))
 }
@@ -1408,6 +1401,7 @@ mod tests {
         assert_eq!(TWITCH.scope, "user:read:email");
         assert_eq!(KICK.scope, "user:read");
         assert_eq!(Provider::TWITCH.taken(), "that Twitch account is linked to another account here");
+        assert!(gone_cookie(STATE_COOKIE).contains("Path=/api/oauth;"));
     }
 
     #[test]

@@ -95,7 +95,6 @@ pub(crate) fn wanted(cols: i64, blocks: &[Block]) -> Vec<i64> {
     out
 }
 
-
 fn hex(raw: &str) -> Option<([u8; 3], f32)> {
     let h = raw.trim().strip_prefix('#')?;
     if !h.chars().all(|c| c.is_ascii_hexdigit()) {
@@ -164,14 +163,12 @@ fn image_at(uri: &str, r: Rect) -> String {
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Weight {
     Body,
-    Semi,
     Bold,
 }
 
 fn face_of(w: Weight) -> &'static ttf_parser::Face<'static> {
     match w {
         Weight::Body => medium(),
-        Weight::Semi => semibold(),
         Weight::Bold => font(),
     }
 }
@@ -179,7 +176,6 @@ fn face_of(w: Weight) -> &'static ttf_parser::Face<'static> {
 fn weight_of(w: Weight) -> u16 {
     match w {
         Weight::Body => 500,
-        Weight::Semi => 600,
         Weight::Bold => 700,
     }
 }

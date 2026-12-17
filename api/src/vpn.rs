@@ -31,7 +31,7 @@ const FREE_CAP: i64 = 95;
 const KEYED_CAP: i64 = 950;
 const MAX_LINE: usize = 512;
 pub(crate) const ALLOW_CHANNEL: &str = "mod:allow";
-pub(crate) const UPLOAD_KINDS: [&str; 3] = ["dm", "group", "public"];
+pub(crate) const UPLOAD_KINDS: [&str; 2] = ["dm", "group"];
 
 pub(crate) const HOSTING_ASNS: &[u32] = &[
     16509, 14618, 396982, 8075, 14061, 16276, 24940, 63949, 20473, 9009, 60068, 212238, 60781, 28753, 51167, 31898, 45102, 37963, 132203, 8100,
@@ -1055,10 +1055,10 @@ mod tests {
     }
 
     #[test]
-    fn the_upload_kind_is_dm_group_public_or_nothing() {
+    fn the_upload_kind_is_dm_group_or_nothing() {
         assert_eq!(upload_kind(Some("kind=dm")), Some("dm"));
         assert_eq!(upload_kind(Some("peaks=0.1,0.2&kind=group")), Some("group"));
-        assert_eq!(upload_kind(Some("kind=public")), Some("public"));
+        assert_eq!(upload_kind(Some("kind=public")), None);
         assert_eq!(upload_kind(Some("kind=DM")), None);
         assert_eq!(upload_kind(Some("kind=other")), None);
         assert_eq!(upload_kind(Some("")), None);
@@ -1067,7 +1067,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_upload_for_a_dm_skips_the_check_and_every_other_kind_is_checked() {
-        for (query, checked) in [(Some("kind=dm"), false), (Some("kind=group"), true), (Some("kind=public"), true), (None, true), (Some("kind=bogus"), true)] {
+        for (query, checked) in [(Some("kind=dm"), false), (Some("kind=group"), true), (None, true), (Some("kind=bogus"), true)] {
             let calls = AtomicUsize::new(0);
             let kind = upload_kind(query);
             let answer = upload_gate(kind, || async {

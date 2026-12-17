@@ -535,6 +535,7 @@ mod tests {
         assert!(has("test-machine/frontend", "test-machine/api", false));
         assert!(has("eve-thinkpad-t490/api", "test-machine/database", true), "a node's api reaches the hub's postgres");
         assert!(has("eve-thinkpad-t490/chat", "test-machine/redis", true));
+        assert!(has("eve-thinkpad-t490/api", "test-machine/voice", true));
         assert!(!edges.iter().any(|(f, _, cross)| *cross && f.starts_with("test-machine/")), "the hub keeps to itself: it runs its own api and the map says nothing more");
         let run = merged(&[m("test-machine", "hub", Some(vec![c("stream-fleet-1", "fleet", &[], &[])])), m("eve-thinkpad-t490", "node", Some(vec![]))], &[]);
         assert_eq!((run["fleet"]["controller"].as_str(), run["fleet"]["machine"].as_str()), (Some("test-machine/stream-fleet-1"), Some("test-machine")), "the controller by its compose service");

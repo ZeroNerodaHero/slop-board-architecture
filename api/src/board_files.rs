@@ -257,7 +257,6 @@ fn not_saved(what: &str, e: String) -> ApiError {
 }
 
 pub(crate) async fn upload(State(s): State<AppState>, headers: HeaderMap, Me(me): Me, req: Request) -> Result<Response, ApiError> {
-    boards::on(&s)?;
     let ip = auth::client_ip(&headers);
     if me.is_none() {
         boards::gate_out(&s, &headers, &ip, boards::turnstile_header(&headers)).await?;
@@ -462,7 +461,6 @@ async fn store_text(s: &AppState, claim: &Claim<'_>, body: Bytes) -> Result<Held
 }
 
 pub(crate) async fn show(State(s): State<AppState>, headers: HeaderMap, Me(me): Me, OriginalUri(uri): OriginalUri, Path(id): Path<String>, RawQuery(query): RawQuery) -> Result<Response, ApiError> {
-    boards::on(&s)?;
     let Ok(id) = Uuid::parse_str(id.trim()) else {
         return Err(boards::coded(StatusCode::BAD_REQUEST, "bad file", "bad_file"));
     };

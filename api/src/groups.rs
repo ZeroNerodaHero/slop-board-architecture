@@ -1906,9 +1906,8 @@ mod tests {
     fn only_a_group_path_names_a_segment() {
         assert_eq!(group_segment("/api/groups/t4t-7236"), Some(("t4t-7236", "")));
         assert_eq!(group_segment("/api/groups/t4t-7236/channels/general"), Some(("t4t-7236", "/channels/general")));
-        assert_eq!(group_segment("/api/groups/bot/join"), Some(("bot", "/join")));
         assert_eq!(group_segment("/api/groups/join/AbC123"), None);
-        assert!(reserved_group("join") && !reserved_group("bot") && reserved_group("trending") && !reserved_group("joiners"));
+        assert!(reserved_group("join") && reserved_group("trending") && !reserved_group("joiners"));
         assert_eq!(group_segment("/api/groups/"), None);
         assert_eq!(group_segment("/api/groups/A%20B"), None);
         assert_eq!(group_segment("/api/groupsx/a"), None);

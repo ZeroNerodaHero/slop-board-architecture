@@ -259,7 +259,7 @@ impl Rooms {
         for name in names {
             let (count, force) = locked(&self.0.rooms).get(&name).map_or((0, false), |room| (room.local(), !room.heard));
             if let Err(e) = crate::channel_count::publish(redis, &name, &react_key(&name), &self.0.me, count, force, (KEEP_REACTS, ROOM_TTL_SECS)).await {
-                log::warn!("{name}: cannot share the viewer count: {e}");
+                log::warn!("{name}: cannot share the channel count: {e}");
                 locked(&self.0.dirty).insert(name);
             }
         }
@@ -292,9 +292,9 @@ pub(crate) enum Event {
 
 impl Event {
     pub(crate) fn line(line: Line, topic: &str) -> Self {
-        let legacy = frame_of(&Out::Message(&line));
+        let chat = frame_of(&Out::Message(&line));
         let rt = frame_of(&RtOut::Message { topic, line: &line });
-        Event::Line(Arc::new(line), legacy, rt)
+        Event::Line(Arc::new(line), chat, rt)
     }
 
     pub(crate) fn count(count: usize) -> Self {
@@ -302,9 +302,9 @@ impl Event {
     }
 
     pub(crate) fn react(react: React, topic: &str) -> Self {
-        let legacy = frame_of(&Out::React(&react));
+        let chat = frame_of(&Out::React(&react));
         let rt = frame_of(&RtOut::React { topic, react: &react });
-        Event::React(Arc::new(react), legacy, rt)
+        Event::React(Arc::new(react), chat, rt)
     }
 
     pub(crate) fn delete(id: &str, topic: &str) -> Self {
@@ -312,9 +312,9 @@ impl Event {
     }
 
     pub(crate) fn embed(update: EmbedUpdate, topic: &str) -> Self {
-        let legacy = frame_of(&Out::Embed(&update));
+        let chat = frame_of(&Out::Embed(&update));
         let rt = frame_of(&RtOut::Embed { topic, update: &update });
-        Event::Embed(Arc::new(update), legacy, rt)
+        Event::Embed(Arc::new(update), chat, rt)
     }
 }
 
@@ -2330,6 +2330,13 @@ mod tests {
     }
 
     #[test]
+    fn a_channel_sits_beside_the_history_routes() {
+        let _ = Router::<ChatState>::new()
+            .route("/chat/{server}/{channel}", get(|| async { "channel" }))
+            .merge(history::routes());
+    }
+
+    #[test]
     fn a_server_sockets_line_carries_its_channel() {
         let line = Line {
             id: "1729000000000-0".into(),
@@ -2954,8 +2961,8 @@ mod tests {
         let json = serde_json::to_value(&named).unwrap();
         assert_eq!(json["mentions"], serde_json::json!(["bob", "carol"]));
         assert_eq!(json["text"], "hi @bob @carol", "the text is kept as said");
-        let Event::Line(_, legacy, rt) = Event::line(named, "chat:al") else { panic!("not a line") };
-        assert!(legacy.as_str().contains(r#""mentions":["bob","carol"]"#), "{}", legacy.as_str());
+        let Event::Line(_, chat, rt) = Event::line(named, "chat:al") else { panic!("not a line") };
+        assert!(chat.as_str().contains(r#""mentions":["bob","carol"]"#), "{}", chat.as_str());
         assert!(rt.as_str().contains(r#""mentions":["bob","carol"]"#), "{}", rt.as_str());
         let plain = line_from(entry(&[("from", "al"), ("text", "hi"), ("v", "1")])).unwrap();
         assert!(plain.mentions.is_empty());

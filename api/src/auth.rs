@@ -982,13 +982,13 @@ pub(crate) mod tests {
         let id = row(&pool, &owner, Some("hash")).await;
         let held = format!("nf-held-{run}");
         sqlx::query("INSERT INTO held_names (name, user_id, until) VALUES ($1, $2, now() + interval '30 days')").bind(&held).bind(id).execute(&pool).await.unwrap();
-        let guest = format!("nf-guest-{run}");
-        row(&pool, &guest, None).await;
+        let bare = format!("nf-bare-{run}");
+        row(&pool, &bare, None).await;
 
         assert!(!name_free(&pool, &owner).await.unwrap(), "an account's name");
         assert!(!name_free(&pool, &held).await.unwrap(), "a held name");
         assert!(!name_free(&pool, "Bad Name").await.unwrap(), "not a name");
-        assert!(name_free(&pool, &guest).await.unwrap(), "a guest name with no account");
+        assert!(name_free(&pool, &bare).await.unwrap(), "a name with no account");
         assert!(name_free(&pool, &format!("nf-nobody-{run}")).await.unwrap(), "a name nobody used");
     }
 

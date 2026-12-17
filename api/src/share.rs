@@ -506,7 +506,6 @@ pub(crate) struct Art {
     pub(crate) name: String,
     pub(crate) tag: Option<String>,
     pub(crate) line: Option<String>,
-    pub(crate) mark: &'static str,
 }
 
 fn font() -> &'static ttf_parser::Face<'static> {
@@ -720,7 +719,7 @@ pub(crate) fn svg_of(art: &Art) -> String {
     let name_y = if row.is_empty() { cy + size * 0.36 } else { 472.0 };
     let right = w - PAD;
     let corner = format!("<text x=\"{right}\" y=\"92\" text-anchor=\"end\" font-family=\"Geist\" font-weight=\"700\" font-size=\"30\" fill=\"#ffffff\" fill-opacity=\"0.92\">{DOMAIN}</text>");
-    let mark = format!("<text x=\"{right}\" y=\"{}\" text-anchor=\"end\" font-family=\"Geist\" font-weight=\"700\" font-size=\"24\" fill=\"#ffffff\" fill-opacity=\"0.68\">{}</text>", h - PAD, attr(art.mark));
+    let mark = format!("<text x=\"{right}\" y=\"{}\" text-anchor=\"end\" font-family=\"Geist\" font-weight=\"700\" font-size=\"24\" fill=\"#ffffff\" fill-opacity=\"0.68\">{}</text>", h - PAD, attr(SITE_MARK));
     format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"{w}\" height=\"{h}\" viewBox=\"0 0 {w} {h}\">\
          <defs>\
@@ -881,7 +880,7 @@ where
 }
 
 pub(crate) fn site_art() -> Art {
-    Art { background: None, fill: SITE_FILL, icon: None, face: SITE.to_owned(), name: SITE.to_owned(), tag: None, line: None, mark: SITE_MARK }
+    Art { background: None, fill: SITE_FILL, icon: None, face: SITE.to_owned(), name: SITE.to_owned(), tag: None, line: None }
 }
 
 async fn site_image() -> Response {
@@ -1546,6 +1545,12 @@ mod tests {
                 _ => {}
             }
         }
+    }
+
+    #[test]
+    fn the_site_card_names_the_domain() {
+        let site = svg_of(&site_art());
+        assert!(site.contains(DOMAIN) && site.contains(SITE_MARK));
     }
 
     #[test]

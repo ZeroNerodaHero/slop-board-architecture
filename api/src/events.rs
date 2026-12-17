@@ -1294,7 +1294,6 @@ mod tests {
         assert_eq!(group_topic("group:"), None);
         assert_eq!(group_topic("group:Has Space"), None);
         assert_eq!(group_topic("gaming-0042"), None);
-        assert!(is_topic("*"));
         assert!(is_topic("group:gaming-0042"));
         assert!(!is_topic("billy"));
         assert!(!valid_name("group:gaming-0042"));

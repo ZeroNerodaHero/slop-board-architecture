@@ -1397,7 +1397,7 @@ mod tests {
         let from = ["chat", "chat-2", "events"].map(|k| (k.to_owned(), format!("{base}/{k}/online"))).to_vec();
         let counts = Counts { client: reqwest::Client::new(), from };
         let open = |name: &str, n: u64| crate::timings::Timing { kind: "session".into(), method: "ws".into(), name: name.into(), dir: "in".into(), open: n, ..Default::default() };
-        let site = counts.read(&["chat", "chat-2", "events"], &[open("/rt", 3), open("/chat/{name}", 40)]).await.unwrap();
+        let site = counts.read(&["chat", "chat-2", "events"], &[open("/rt", 3), open("/chat/{server}/{channel}", 40)]).await.unwrap();
         assert_eq!((site.named, site.browsers), (Some(3), Some(5)), "al on two chat instances is one name, five sockets beat three timed ones, chat rooms are not presence");
         let only_rt = counts.read(&["chat"], &[open("/rt", 9)]).await.unwrap();
         assert_eq!((only_rt.named, only_rt.browsers), (Some(2), Some(9)));

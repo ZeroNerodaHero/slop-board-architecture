@@ -204,7 +204,7 @@ pub(crate) async fn by_ip(State(l): State<ByIp>, req: Request, next: Next) -> Re
 pub(crate) fn chat_rule(_: &Method, path: &str) -> Rule {
     match path {
         "/health" => PING,
-        "/chat/{name}" | "/chat/{server}/{channel}" => CHAT_SOCKET,
+        "/chat/{server}/{channel}" => CHAT_SOCKET,
         "/rt" => RT_SOCKET,
         "/rt/ticket" => RT_TICKET,
         p if p.ends_with("/search") => Rule { key: Key::Ip, ..SEARCH },
@@ -273,6 +273,7 @@ mod tests {
         let post = Method::POST;
         let del = Method::DELETE;
         assert_eq!(api_rule(&get, "/api/health"), HEALTH);
+        assert_eq!(api_rule(&get, "/api/og/head/{*rest}"), PAGE);
         assert_eq!(api_rule(&post, "/api/login"), AUTH);
         assert_eq!(api_rule(&get, "/api/me"), READ);
         assert_eq!(api_rule(&get, "/api/oauth/{provider}/start"), OAUTH);
@@ -391,8 +392,8 @@ mod tests {
 
     #[test]
     fn the_other_processes() {
-        assert_eq!(chat_rule(&Method::GET, "/chat/{name}"), CHAT_SOCKET);
-        assert_eq!(chat_rule(&Method::GET, "/chat/{name}/before").tier, "history");
+        assert_eq!(chat_rule(&Method::GET, "/chat/{server}/{channel}"), CHAT_SOCKET);
+        assert_eq!(chat_rule(&Method::GET, "/chat/{server}/{channel}/before").tier, "history");
         assert_eq!(chat_rule(&Method::GET, "/chat/{server}/{channel}/search").key, Key::Ip);
         assert_eq!(events_rule(&Method::GET, "/events"), EVENTS_SOCKET);
         assert_eq!(chat_rule(&Method::GET, "/rt"), RT_SOCKET);

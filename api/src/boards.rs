@@ -116,14 +116,6 @@ pub(crate) fn coded(status: StatusCode, message: &'static str, code: &'static st
     ApiError::new(status, message).code(code)
 }
 
-pub(crate) fn on(s: &AppState) -> Result<(), ApiError> {
-    if s.boards_enabled {
-        Ok(())
-    } else {
-        Err(ApiError::new(StatusCode::NOT_FOUND, "no such route"))
-    }
-}
-
 fn ms(at: DateTime<Utc>) -> i64 {
     at.timestamp_millis()
 }
@@ -344,7 +336,6 @@ const BOARD_COLS: &str = "b.slug, b.name AS title, b.description, b.belong, b.do
     (SELECT count(*) FROM board_threads t WHERE t.board_id = b.id AND t.archived_at IS NOT NULL) AS archived";
 
 async fn list_boards(State(s): State<AppState>) -> Result<Response, ApiError> {
-    on(&s)?;
     let rows: Vec<BoardRow> = sqlx::query_as(&format!("SELECT {BOARD_COLS} FROM boards b WHERE b.archived_at IS NULL ORDER BY b.position, b.slug")).fetch_all(&s.db).await?;
     Ok(cached(json!({ "boards": rows.iter().map(board_json).collect::<Vec<_>>(), "totals": site_totals(&rows) }), 30))
 }
@@ -367,7 +358,6 @@ fn card_json(slug: &str, board: &str, subject: &str, bumped: DateTime<Utc>, repl
 }
 
 async fn catalogue(State(s): State<AppState>, Path(slug): Path<String>, Query(q): Query<ListQuery>) -> Result<Response, ApiError> {
-    on(&s)?;
     let board = load_board(&s, &slug, false).await?;
     let limit = clamp(q.limit, CARD_DEFAULT, 50);
     let cursor = q.cursor.as_deref().map(decode_catalogue).transpose()?;
@@ -378,7 +368,6 @@ async fn catalogue(State(s): State<AppState>, Path(slug): Path<String>, Query(q)
 }
 
 async fn archive(State(s): State<AppState>, Path(slug): Path<String>, Query(q): Query<ListQuery>) -> Result<Response, ApiError> {
-    on(&s)?;
     let board = load_board(&s, &slug, true).await?;
     let limit = clamp(q.limit, CARD_DEFAULT, 50);
     let cursor = q.cursor.as_deref().map(decode_archive).transpose()?;
@@ -473,7 +462,6 @@ fn decode_archive(raw: &str) -> Result<(DateTime<Utc>, Uuid), ApiError> {
 }
 
 async fn thread_page(State(s): State<AppState>, Path((slug, thread)): Path<(String, String)>, Query(q): Query<ListQuery>) -> Result<Response, ApiError> {
-    on(&s)?;
     let found = find_thread(&s, &slug, &thread).await?;
     let limit = clamp(q.limit, POST_PAGE, 200);
     let (posts, has_before, has_after) = page_posts(&s, found.id, q.after, q.before, limit).await?;
@@ -488,7 +476,6 @@ async fn thread_page(State(s): State<AppState>, Path((slug, thread)): Path<(Stri
 }
 
 async fn mine(State(s): State<AppState>, headers: HeaderMap, Path((slug, thread)): Path<(String, String)>, Me(me): Me) -> Result<Response, ApiError> {
-    on(&s)?;
     let found = find_thread(&s, &slug, &thread).await?;
     let poster = poster_from(&headers, me.as_ref(), false)?;
     let ids: Vec<i64> = match poster {
@@ -925,7 +912,6 @@ struct WriteBody {
 }
 
 async fn open_thread(State(s): State<AppState>, headers: HeaderMap, Path(slug): Path<String>, Me(me): Me, Json(body): Json<WriteBody>) -> Result<Response, ApiError> {
-    on(&s)?;
     let show = shown_account(body.as_account, me.is_some()).map_err(|status| coded(status, "log in", "login_required"))?;
     let ip = auth::client_ip(&headers);
     if me.is_none() {
@@ -989,7 +975,6 @@ async fn open_thread(State(s): State<AppState>, headers: HeaderMap, Path(slug): 
 }
 
 async fn reply(State(s): State<AppState>, headers: HeaderMap, Path((slug, thread)): Path<(String, String)>, Me(me): Me, Json(body): Json<WriteBody>) -> Result<Response, ApiError> {
-    on(&s)?;
     let show = shown_account(body.as_account, me.is_some()).map_err(|status| coded(status, "log in", "login_required"))?;
     let ip = auth::client_ip(&headers);
     if me.is_none() {
@@ -1437,7 +1422,6 @@ async fn publish(s: &AppState, kind: &str, board: &str, slug: &str, data: Value)
 }
 
 async fn upload_image(State(s): State<AppState>, headers: HeaderMap, Me(me): Me, req: Request) -> Result<Response, ApiError> {
-    on(&s)?;
     let ip = auth::client_ip(&headers);
     if me.is_none() {
         gate_out(&s, &headers, &ip, turnstile_header(&headers)).await?;
@@ -1500,7 +1484,6 @@ async fn upload_image(State(s): State<AppState>, headers: HeaderMap, Me(me): Me,
 }
 
 async fn upload_audio(State(s): State<AppState>, headers: HeaderMap, Me(me): Me, req: Request) -> Result<Response, ApiError> {
-    on(&s)?;
     let peaks = chat_audio::peaks_of(req.uri().query()).map_err(|_| coded(StatusCode::BAD_REQUEST, "bad waveform", "bad_peaks"))?;
     let ip = auth::client_ip(&headers);
     if me.is_none() {
@@ -1549,7 +1532,6 @@ async fn upload_audio(State(s): State<AppState>, headers: HeaderMap, Me(me): Me,
 }
 
 async fn feed(State(s): State<AppState>, Query(q): Query<ListQuery>) -> Result<Response, ApiError> {
-    on(&s)?;
     let limit = clamp(q.limit, FEED_DEFAULT, 50);
     let rows: Vec<(i64, String, String, String, String, bool, DateTime<Utc>, bool, bool, Uuid, String, bool, Option<Uuid>, Uuid, Option<i64>)> = sqlx::query_as(
         "SELECT p.public_id, b.slug, t.slug, t.subject, p.body, p.is_op, p.created_at,
@@ -1603,7 +1585,6 @@ async fn feed(State(s): State<AppState>, Query(q): Query<ListQuery>) -> Result<R
 }
 
 async fn news(State(s): State<AppState>) -> Result<Response, ApiError> {
-    on(&s)?;
     let rows: Vec<(Uuid, String, String, String, Option<String>, DateTime<Utc>)> =
         sqlx::query_as("SELECT id, slug, title, body, href, published_at FROM site_news WHERE published_at IS NOT NULL ORDER BY published_at DESC LIMIT 20").fetch_all(&s.db).await?;
     let posts: Vec<Value> = rows.into_iter().map(|row| json!({ "id": row.0, "slug": row.1, "title": row.2, "body": row.3, "href": row.4, "publishedAt": ms(row.5) })).collect();
@@ -1621,7 +1602,6 @@ fn blog_flight() -> &'static tokio::sync::Mutex<()> {
 }
 
 async fn blog(State(s): State<AppState>) -> Result<Response, ApiError> {
-    on(&s)?;
     Ok(cached(json!({ "posts": blog_posts(&s.http).await }), 60))
 }
 
@@ -1703,7 +1683,6 @@ async fn require_account(me: Option<Account>) -> Result<Account, ApiError> {
 }
 
 async fn watches(State(s): State<AppState>, Me(me): Me) -> Result<Response, ApiError> {
-    on(&s)?;
     let me = require_account(me).await?;
     let rows: Vec<(String, String, String, i64, i64, i64, DateTime<Utc>, bool, bool, bool, Option<Uuid>)> = sqlx::query_as(
         "SELECT b.slug, t.slug, t.subject,
@@ -1735,7 +1714,6 @@ struct SeenBody {
 }
 
 async fn watch_put(State(s): State<AppState>, Path((board, slug)): Path<(String, String)>, Me(me): Me, body: Option<Json<SeenBody>>) -> Result<Response, ApiError> {
-    on(&s)?;
     let me = require_account(me).await?;
     let found = find_thread(&s, &board, &slug).await?;
     let count: i64 = sqlx::query_scalar("SELECT count(*) FROM board_watches WHERE user_id = $1").bind(me.id).fetch_one(&s.db).await?;
@@ -1758,7 +1736,6 @@ async fn watch_put(State(s): State<AppState>, Path((board, slug)): Path<(String,
 }
 
 async fn watch_delete(State(s): State<AppState>, Path((board, slug)): Path<(String, String)>, Me(me): Me) -> Result<Response, ApiError> {
-    on(&s)?;
     let me = require_account(me).await?;
     let found = find_thread(&s, &board, &slug).await?;
     sqlx::query("DELETE FROM board_watches WHERE user_id = $1 AND thread_id = $2").bind(me.id).bind(found.id).execute(&s.db).await?;
@@ -1766,7 +1743,6 @@ async fn watch_delete(State(s): State<AppState>, Path((board, slug)): Path<(Stri
 }
 
 async fn watch_seen(State(s): State<AppState>, Path((board, slug)): Path<(String, String)>, Me(me): Me, Json(body): Json<SeenBody>) -> Result<Response, ApiError> {
-    on(&s)?;
     let me = require_account(me).await?;
     let found = find_thread(&s, &board, &slug).await?;
     let seen = body.post_id.or(body.seen_post_id).unwrap_or(0);
@@ -1775,7 +1751,6 @@ async fn watch_seen(State(s): State<AppState>, Path((board, slug)): Path<(String
 }
 
 async fn filters_get(State(s): State<AppState>, Me(me): Me) -> Result<Response, ApiError> {
-    on(&s)?;
     let me = require_account(me).await?;
     Ok(private_json(StatusCode::OK, filters_of(&s, me.id).await?, None))
 }
@@ -1811,7 +1786,6 @@ struct ThreadRef {
 }
 
 async fn filters_put(State(s): State<AppState>, Me(me): Me, Json(body): Json<FiltersBody>) -> Result<Response, ApiError> {
-    on(&s)?;
     let me = require_account(me).await?;
     if body.hidden_boards.len() > 50 || body.words.len() > 50 || body.hidden_threads.len() > 200 {
         return Err(coded(StatusCode::BAD_REQUEST, "too many filters", "too_many_filters"));
@@ -1846,7 +1820,6 @@ fn clean_word(word: &str) -> Option<String> {
 }
 
 async fn filter_board_put(State(s): State<AppState>, Path(slug): Path<String>, Me(me): Me) -> Result<Response, ApiError> {
-    on(&s)?;
     let me = require_account(me).await?;
     let id: Option<Uuid> = sqlx::query_scalar("SELECT id FROM boards WHERE slug = $1").bind(&slug).fetch_optional(&s.db).await?;
     let Some(id) = id else { return Err(coded(StatusCode::NOT_FOUND, "no such board", "not_found")) };
@@ -1859,7 +1832,6 @@ async fn filter_board_put(State(s): State<AppState>, Path(slug): Path<String>, M
 }
 
 async fn filter_board_delete(State(s): State<AppState>, Path(slug): Path<String>, Me(me): Me) -> Result<Response, ApiError> {
-    on(&s)?;
     let me = require_account(me).await?;
     sqlx::query("DELETE FROM board_filter_boards WHERE user_id = $1 AND board_id = (SELECT id FROM boards WHERE slug = $2)").bind(me.id).bind(slug).execute(&s.db).await?;
     Ok(private_json(StatusCode::NO_CONTENT, Value::Null, None))
@@ -1871,7 +1843,6 @@ struct WordBody {
 }
 
 async fn filter_word_post(State(s): State<AppState>, Me(me): Me, Json(body): Json<WordBody>) -> Result<Response, ApiError> {
-    on(&s)?;
     let me = require_account(me).await?;
     let Some(word) = clean_word(&body.word) else { return Err(coded(StatusCode::BAD_REQUEST, "bad word", "bad_word")) };
     let count: i64 = sqlx::query_scalar("SELECT count(*) FROM board_filter_words WHERE user_id = $1").bind(me.id).fetch_one(&s.db).await?;
@@ -1883,14 +1854,12 @@ async fn filter_word_post(State(s): State<AppState>, Me(me): Me, Json(body): Jso
 }
 
 async fn filter_word_delete(State(s): State<AppState>, Path(word): Path<String>, Me(me): Me) -> Result<Response, ApiError> {
-    on(&s)?;
     let me = require_account(me).await?;
     sqlx::query("DELETE FROM board_filter_words WHERE user_id = $1 AND word = $2").bind(me.id).bind(word.to_lowercase()).execute(&s.db).await?;
     Ok(private_json(StatusCode::NO_CONTENT, Value::Null, None))
 }
 
 async fn filter_thread_put(State(s): State<AppState>, Path((board, slug)): Path<(String, String)>, Me(me): Me) -> Result<Response, ApiError> {
-    on(&s)?;
     let me = require_account(me).await?;
     let found = find_thread(&s, &board, &slug).await?;
     let count: i64 = sqlx::query_scalar("SELECT count(*) FROM board_filter_hides WHERE user_id = $1").bind(me.id).fetch_one(&s.db).await?;
@@ -1902,7 +1871,6 @@ async fn filter_thread_put(State(s): State<AppState>, Path((board, slug)): Path<
 }
 
 async fn filter_thread_delete(State(s): State<AppState>, Path((board, slug)): Path<(String, String)>, Me(me): Me) -> Result<Response, ApiError> {
-    on(&s)?;
     let me = require_account(me).await?;
     let found = find_thread(&s, &board, &slug).await?;
     sqlx::query("DELETE FROM board_filter_hides WHERE user_id = $1 AND thread_id = $2").bind(me.id).bind(found.id).execute(&s.db).await?;
@@ -1910,7 +1878,6 @@ async fn filter_thread_delete(State(s): State<AppState>, Path((board, slug)): Pa
 }
 
 async fn profile(State(s): State<AppState>, Path(name): Path<String>) -> Result<Response, ApiError> {
-    on(&s)?;
     let live: Option<(Uuid, String)> = sqlx::query_as("SELECT id, name FROM streamers WHERE lower(name) = lower($1)").bind(&name).fetch_optional(&s.db).await?;
     if let Some((id, name)) = live {
         let diary = diary_rows(&s, id, None, 10).await?;
@@ -1923,7 +1890,6 @@ async fn profile(State(s): State<AppState>, Path(name): Path<String>) -> Result<
 }
 
 async fn diary_page(State(s): State<AppState>, Path(name): Path<String>, Query(q): Query<ListQuery>) -> Result<Response, ApiError> {
-    on(&s)?;
     let id: Option<Uuid> = sqlx::query_scalar("SELECT id FROM streamers WHERE lower(name) = lower($1)").bind(&name).fetch_optional(&s.db).await?;
     let Some(id) = id else { return Err(coded(StatusCode::NOT_FOUND, "no such profile", "not_found")) };
     let rows = diary_rows(&s, id, None, clamp(q.limit, 30, 50)).await?;
@@ -1942,7 +1908,6 @@ struct DiaryBody {
 }
 
 async fn diary_write(State(s): State<AppState>, headers: HeaderMap, Me(me): Me, Json(body): Json<DiaryBody>) -> Result<Response, ApiError> {
-    on(&s)?;
     let me = require_account(me).await?;
     let ip = auth::client_ip(&headers);
     let key = key_env("BOARD_POSTER_KEY")?;
@@ -1957,7 +1922,6 @@ async fn diary_write(State(s): State<AppState>, headers: HeaderMap, Me(me): Me, 
 }
 
 async fn diary_delete(State(s): State<AppState>, Path(id): Path<Uuid>, Me(me): Me) -> Result<Response, ApiError> {
-    on(&s)?;
     let me = require_account(me).await?;
     let n = sqlx::query("DELETE FROM diary_entries WHERE id = $1 AND user_id = $2").bind(id).bind(me.id).execute(&s.db).await?.rows_affected();
     if n == 0 {
@@ -1967,7 +1931,6 @@ async fn diary_delete(State(s): State<AppState>, Path(id): Path<Uuid>, Me(me): M
 }
 
 async fn actor(s: &AppState, headers: &HeaderMap) -> Result<String, ApiError> {
-    on(s)?;
     if !crate::debug::is_admin(s, headers).await? {
         return Err(coded(StatusCode::FORBIDDEN, "not an admin", "not_admin"));
     }
@@ -2577,7 +2540,6 @@ async fn admin_news_delete(State(s): State<AppState>, headers: HeaderMap, Path(i
 }
 
 async fn ask(State(s): State<AppState>, headers: HeaderMap, Path((slug, thread, post_id)): Path<(String, String, i64)>, Me(me): Me, Json(body): Json<WriteBody>) -> Result<Response, ApiError> {
-    on(&s)?;
     let ip = auth::client_ip(&headers);
     if me.is_none() {
         gate_out(&s, &headers, &ip, body.turnstile_token.as_deref()).await?;
@@ -2608,7 +2570,6 @@ async fn ask(State(s): State<AppState>, headers: HeaderMap, Path((slug, thread, 
 }
 
 async fn anon_requests(State(s): State<AppState>, headers: HeaderMap, Me(me): Me) -> Result<Response, ApiError> {
-    on(&s)?;
     let poster = poster_from(&headers, me.as_ref(), false)?;
     let Some(poster) = poster else { return Ok(private_json(StatusCode::OK, json!({ "requests": [], "next": Value::Null }), None)) };
     let rows: Vec<(Uuid, String, String, i64, String, bool, Option<Uuid>, DateTime<Utc>)> = sqlx::query_as(
@@ -2630,7 +2591,6 @@ async fn anon_requests(State(s): State<AppState>, headers: HeaderMap, Me(me): Me
 }
 
 async fn anon_accept(State(s): State<AppState>, headers: HeaderMap, Path(id): Path<Uuid>, Me(me): Me) -> Result<Response, ApiError> {
-    on(&s)?;
     let ip = auth::client_ip(&headers);
     let poster = poster_from(&headers, me.as_ref(), false)?.ok_or_else(|| coded(StatusCode::FORBIDDEN, "not your ask", "not_yours"))?;
     banned(&s, poster.account, &poster.hash, &ip).await?;
@@ -2660,7 +2620,6 @@ async fn anon_accept(State(s): State<AppState>, headers: HeaderMap, Path(id): Pa
 }
 
 async fn anon_decline(State(s): State<AppState>, headers: HeaderMap, Path(id): Path<Uuid>, Me(me): Me) -> Result<Response, ApiError> {
-    on(&s)?;
     let poster = poster_from(&headers, me.as_ref(), false)?.ok_or_else(|| coded(StatusCode::FORBIDDEN, "not your ask", "not_yours"))?;
     let n = sqlx::query("UPDATE board_anon_requests SET status = 'declined' WHERE id = $1 AND status = 'pending' AND to_hash = $2").bind(id).bind(&poster.hash).execute(&s.db).await?.rows_affected();
     if n == 0 {
@@ -2670,7 +2629,6 @@ async fn anon_decline(State(s): State<AppState>, headers: HeaderMap, Path(id): P
 }
 
 async fn anon_chats(State(s): State<AppState>, headers: HeaderMap, Me(me): Me) -> Result<Response, ApiError> {
-    on(&s)?;
     let poster = poster_from(&headers, me.as_ref(), false)?;
     let Some(poster) = poster else { return Ok(private_json(StatusCode::OK, json!({ "chats": [], "next": Value::Null }), None)) };
     let rows: Vec<(Uuid, String, String, i64, bool, Option<DateTime<Utc>>, Option<DateTime<Utc>>)> = sqlx::query_as(
@@ -2694,7 +2652,6 @@ async fn anon_chats(State(s): State<AppState>, headers: HeaderMap, Me(me): Me) -
 }
 
 async fn anon_chat(State(s): State<AppState>, headers: HeaderMap, Path(id): Path<Uuid>, Me(me): Me, Query(q): Query<ListQuery>) -> Result<Response, ApiError> {
-    on(&s)?;
     let poster = poster_from(&headers, me.as_ref(), false)?.ok_or_else(|| coded(StatusCode::FORBIDDEN, "not your chat", "not_yours"))?;
     let member: Option<(Option<DateTime<Utc>>, Option<DateTime<Utc>>)> = sqlx::query_as(
         "SELECT me.reveal_at, c.closed_at FROM board_anon_members me JOIN board_anon_chats c ON c.id = me.chat_id WHERE me.chat_id = $1 AND me.poster_hash = $2",
@@ -2729,7 +2686,6 @@ struct ChatBody {
 }
 
 async fn anon_message(State(s): State<AppState>, headers: HeaderMap, Path(id): Path<Uuid>, Me(me): Me, Json(body): Json<ChatBody>) -> Result<Response, ApiError> {
-    on(&s)?;
     let ip = auth::client_ip(&headers);
     let poster = poster_from(&headers, me.as_ref(), false)?.ok_or_else(|| coded(StatusCode::FORBIDDEN, "not your chat", "not_yours"))?;
     banned(&s, poster.account, &poster.hash, &ip).await?;
@@ -2753,7 +2709,6 @@ async fn anon_message(State(s): State<AppState>, headers: HeaderMap, Path(id): P
 }
 
 async fn anon_close(State(s): State<AppState>, headers: HeaderMap, Path(id): Path<Uuid>, Me(me): Me) -> Result<Response, ApiError> {
-    on(&s)?;
     let poster = poster_from(&headers, me.as_ref(), false)?.ok_or_else(|| coded(StatusCode::FORBIDDEN, "not your chat", "not_yours"))?;
     let n = sqlx::query(
         "UPDATE board_anon_chats SET closed_at = COALESCE(closed_at, now()) WHERE id = $1 AND EXISTS (SELECT 1 FROM board_anon_members WHERE chat_id = $1 AND poster_hash = $2)",
@@ -2770,7 +2725,6 @@ async fn anon_close(State(s): State<AppState>, headers: HeaderMap, Path(id): Pat
 }
 
 async fn anon_reveal(State(s): State<AppState>, headers: HeaderMap, Path(id): Path<Uuid>, Me(me): Me) -> Result<Response, ApiError> {
-    on(&s)?;
     let me = require_account(me).await?;
     let poster = poster_from(&headers, Some(&me), false)?.ok_or_else(|| coded(StatusCode::FORBIDDEN, "not your chat", "not_yours"))?;
     let n = sqlx::query("UPDATE board_anon_members SET reveal_at = COALESCE(reveal_at, now()), user_id = $3 WHERE chat_id = $1 AND poster_hash = $2")
@@ -3044,7 +2998,6 @@ mod tests {
     async fn admin_state() -> AppState {
         let mut s = crate::test_state(crate::auth::tests::test_db().await, crate::shield::Config::from_vars(|_| None)).await;
         s.ops_token = Some("admin-test-token".into());
-        s.boards_enabled = true;
         s
     }
 

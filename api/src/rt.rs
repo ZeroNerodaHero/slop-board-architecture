@@ -1005,7 +1005,7 @@ mod tests {
         raw.iter().map(|t| (*t).to_owned()).collect()
     }
 
-    fn streams(n: usize) -> Vec<String> {
+    fn channels(n: usize) -> Vec<String> {
         (0..n).map(|i| format!("chat:g/room{i}")).collect()
     }
 
@@ -1027,7 +1027,7 @@ mod tests {
         assert_eq!(Topic::parse("chat:cats/*"), Some(Topic::Every("cats".into())));
         assert_eq!(Topic::parse("presence:ann"), Some(Topic::Presence("ann".into())));
         assert_eq!(Topic::parse("group:cats"), Some(Topic::Group("cats".into())));
-        for bad in ["", "chat:", "chat:billy", "chat:has space", "presence:*", "streams:*", "room:ann", "group:", "ann"] {
+        for bad in ["", "chat:", "chat:has space", "presence:*", "room:ann", "group:", "ann"] {
             assert_eq!(Topic::parse(bad), None, "{bad}");
         }
         for t in ["chat:cats/general", "chat:cats/*", "presence:ann", "group:cats"] {
@@ -1070,7 +1070,7 @@ mod tests {
     fn sixteen_chat_topics_and_the_oldest_is_evicted_until_there_is_room() {
         let now = Instant::now();
         let mut t = Topics::new(now);
-        let mut want = streams(MAX_CHAT_TOPICS);
+        let mut want = channels(MAX_CHAT_TOPICS);
         let plan = t.plan(&want, now);
         assert!(admit_all(&mut t, plan, now).is_empty());
         want.push("chat:g/late".into());
@@ -1096,7 +1096,7 @@ mod tests {
     fn more_than_sixteen_in_one_set_keeps_the_last_sixteen() {
         let now = Instant::now();
         let mut t = Topics::new(now);
-        let want = streams(20);
+        let want = channels(20);
         let plan = t.plan(&want, now);
         let evicted = admit_all(&mut t, plan, now);
         assert_eq!(evicted.len(), 4);

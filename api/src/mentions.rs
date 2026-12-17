@@ -326,7 +326,6 @@ mod tests {
 
     #[test]
     fn a_context_is_a_channel_or_a_dm() {
-        assert_eq!(parse_ctx("chat:alice"), None);
         assert_eq!(parse_ctx("chat:VIP/General"), Some(Ctx::Channel("vip".into(), "general".into())));
         assert_eq!(parse_ctx("dm:bob"), Some(Ctx::Dm("bob".into())));
         assert_eq!(parse_ctx("chat:"), None);

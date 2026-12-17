@@ -23,7 +23,6 @@ pub(crate) fn versioned_cache(res: Result<Response, ApiError>, query: Option<&st
     Ok(res)
 }
 
-pub(crate) const SESSIONS_CACHE: &str = "public, max-age=30, s-maxage=60";
 pub(crate) const ABOUT_PAGE_CACHE: &str = "public, max-age=0, s-maxage=30";
 pub(crate) const PROVIDERS_CACHE: &str = "public, max-age=300";
 pub(crate) const EMOTE_LOOKUP_CACHE: &str = "public, max-age=60";
@@ -387,7 +386,7 @@ mod tests {
             let sid = id.to_string();
             assert_eq!(check(&pool, kind, &sid, Some(alice)).await.unwrap(), Ok(()));
             assert_eq!(check(&pool, kind, &sid, Some(bob)).await.unwrap(), Err(Refusal::NotYours), "bob may not post alice's {kind:?}");
-            assert_eq!(check(&pool, kind, &sid, None).await.unwrap(), Err(Refusal::NotYours), "nor may a nick");
+            assert_eq!(check(&pool, kind, &sid, None).await.unwrap(), Err(Refusal::NotYours), "nor may a logged-out user");
             let other = Uuid::from_u128(rand::random()).to_string();
             assert_eq!(check(&pool, kind, &other, Some(alice)).await.unwrap(), Err(Refusal::Missing));
             assert_eq!(check(&pool, kind, "not-an-id", Some(alice)).await.unwrap(), Err(Refusal::Missing));
@@ -533,8 +532,8 @@ mod tests {
         use axum::routing::get;
         let app = axum::Router::new()
             .route("/private", get(|| async { "mine" }))
-            .route("/public", get(|| async { "everyone's" }).layer(map_response(public_cache(SESSIONS_CACHE))))
-            .route("/public-fails", get(|| async { StatusCode::BAD_REQUEST }).layer(map_response(public_cache(SESSIONS_CACHE))))
+            .route("/public", get(|| async { "everyone's" }).layer(map_response(public_cache(ABOUT_PAGE_CACHE))))
+            .route("/public-fails", get(|| async { StatusCode::BAD_REQUEST }).layer(map_response(public_cache(ABOUT_PAGE_CACHE))))
             .route("/picture", get(|| async { ([(header::CACHE_CONTROL, PUBLIC_CACHE)], "jpeg") }))
             .fallback(|| async { StatusCode::NOT_FOUND })
             .layer(map_response(no_store_by_default));
@@ -544,7 +543,7 @@ mod tests {
         let http = reqwest::Client::new();
         for (path, want) in [
             ("/private", PRIVATE_CACHE),
-            ("/public", SESSIONS_CACHE),
+            ("/public", ABOUT_PAGE_CACHE),
             ("/public-fails", PRIVATE_CACHE),
             ("/picture", PUBLIC_CACHE),
             ("/nowhere", PRIVATE_CACHE),
