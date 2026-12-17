@@ -22,7 +22,7 @@ account you are the name in `nickAtom` (localstorage), see chat-atoms.
 
 ## `atoms/calendar-atoms.ts`
 
-The calendar on the watch page (docs/calendar.md): a week of the name's sessions from
+The calendar on the watch page: a week of the name's sessions from
 `GET /api/streamers/:name/sessions?from=&to=`, as rows; `Calendar.tsx` turns them into blocks
 in the viewer's zone. A week runs monday to sunday: `page` 0 is the one with today in it, 1
 the week before, and so on. The rows are asked again when the stream on screen starts or
@@ -260,7 +260,7 @@ it is said and the words (`welcome_on`, `welcome` on the profile read and the wa
 
 ## `calendar.ts`
 
-The calendar's arithmetic (docs/calendar.md): the api's session rows become blocks (sessions
+The calendar's arithmetic: the api's session rows become blocks (sessions
 merged across a gap under five minutes: one stream whose connection dropped, as long as the
 whole, gap and all), blocks become pieces on day columns (cut at the viewer's midnights), and
 a week of blocks becomes the line `streamed tuesday and thursday around 8pm`. Pure; the
@@ -281,7 +281,7 @@ from someone in a group the reader is not in still shows its emote and its group
 
 ## `events.ts`
 
-The events socket, from a tab's side (docs/status.md, docs/transition.md). One `/events`
+The events socket, from a tab's side (docs/status.md). One `/events`
 socket per browser, held in the events worker (events.worker.ts) and reached over a
 MessagePort; where there is no SharedWorker (chrome on android, samsung internet, the
 android webview) a plain socket for this tab, same frames, same atoms. Either way this
@@ -323,7 +323,7 @@ which wants the es module loader. See `face-wasm.classic.ts`.
 
 ## `face-wire.ts`
 
-What the page and the face worker say to each other (docs/vtuber.md). Types only: the worker
+What the page and the face worker say to each other. Types only: the worker
 imports this and not `face.ts`, so nothing of the page ends up in its bundle.
 
 The face reader, as the streamer is told: `starting` while it loads, `on` with a face in
@@ -331,7 +331,7 @@ view, `lost` with none, `off` when it did not load (the model still breathes and
 
 ## `face.ts`
 
-A model as a camera (docs/vtuber.md): a model file's bytes and a camera's track in, one video
+A model as a camera: a model file's bytes and a camera's track in, one video
 track out, whose picture is the model moving with the face in front of that camera. The
 track is what `publish-atoms.ts` puts where the camera's picture would go; the camera's own
 track is handed to the face reader here. Its picture is shown in one place, the rigging panel
@@ -352,7 +352,7 @@ first (to look at it, and for the test).
 
 ## `face.worker.ts`
 
-The face worker (docs/vtuber.md): the camera's frames in, the model's frames out, and the
+The face worker: the camera's frames in, the model's frames out, and the
 page nowhere in between. It reads the face in each camera frame (mediapipe's face
 landmarker, in wasm), turns the reading into a pose (`pose.ts`), and thirty times a second
 moves the model toward that pose and draws it (`model-draw.ts`).
@@ -374,7 +374,7 @@ lock on that door.
 
 ## `fbx.ts`
 
-An `.fbx` before it is drawn (docs/vtuber.md): what `vrm.ts` is to a glb. An fbx is a tree of
+An `.fbx` before it is drawn: what `vrm.ts` is to a glb. An fbx is a tree of
 named records, written as bytes or as text. This walks the few records it needs and never a
 mesh: what is in the file by name and which of those are bones, which way is up in it, and
 whether the pictures it wears are inside it. Pure: no dom, no three. The page asks before a
@@ -410,7 +410,7 @@ rendering while the tab is hidden, which is where the streamer is once they shar
 
 ## `model-adopt.ts`
 
-A model that is no vrm, made one in memory (docs/vtuber.md). A glb or an fbx is a mesh on a
+A model that is no vrm, made one in memory. A glb or an fbx is a mesh on a
 skeleton and no more: which bone is the head, which way the model faces, how big it is and
 what its morphs mean are for whoever opens it to work out. This works them out once, as the
 file is loaded, and hands back the `VRM` the drawer and the rig already know: its bones by
@@ -423,7 +423,7 @@ turn (a look-at), and a licence.
 
 ## `model-bones.ts`
 
-A model's bones, found by their names (docs/vtuber.md). A vrm says which of its bones is the
+A model's bones, found by their names. A vrm says which of its bones is the
 head. No other file does: a glb or an fbx has a skeleton whose bones are named the way the
 tool that made it names them, and the head is the one that is called a head. This reads the
 names: mixamo's (`mixamorig:Head`), ready player me's and unity's (`Head`, `LeftArm`),
@@ -439,7 +439,7 @@ worker finds a head in.
 
 ## `model-draw.ts`
 
-The model, drawn (docs/vtuber.md): one scene with one model in it, framed as a bust, and one
+The model, drawn: one scene with one model in it, framed as a bust, and one
 `draw(pose, dt)` that moves it toward a pose and paints a frame onto the canvas it was given.
 The head, the neck and the lean are here; the face is `model-rig.ts`'s; the file, whatever
 kind it is, is `model-load.ts`'s, which hands over a vrm either way. It runs in the face
@@ -453,7 +453,7 @@ those two is flipped for a 0.x model (`side`).
 
 ## `model-file.ts`
 
-A model's file before it is drawn (docs/vtuber.md): which kind it is, whether this page can
+A model's file before it is drawn: which kind it is, whether this page can
 make a model of it, and what it says of itself for its card. The kind is read off the file's
 first bytes, never its name: a `.vrm` and a `.glb` are both a glb (`vrm.ts`), an `.fbx` is an
 fbx (`fbx.ts`). Pure: no dom, no three. The page asks before a file is kept or handed on, so
@@ -466,7 +466,7 @@ nothing called a head has nothing a face could move.
 
 ## `model-load.ts`
 
-A model's file made a model of, in the face worker (docs/vtuber.md): the bytes of a `.vrm`,
+A model's file made a model of, in the face worker: the bytes of a `.vrm`,
 a `.glb` or an `.fbx` in, a `VRM` out, and every morph it has by name. A vrm is a vrm as it
 comes. The other two are loaded as what they are and made one (`model-adopt.ts`).
 
@@ -475,7 +475,7 @@ loaders may open the file's own blobs and no other address.
 
 ## `model-rig.ts`
 
-A model's face, and what moves it (docs/vtuber.md). A vrm promises a few expressions by name:
+A model's face, and what moves it. A vrm promises a few expressions by name:
 five vowels, the blinks, five moods. Most models carry more than that, under names of their
 own. This looks once at what one model has and settles how the face reader's 52 scores reach
 it (`RigInfo.kind`):
@@ -498,7 +498,7 @@ of those names, and from there it is a model like any other.
 
 ## `model-store.ts`
 
-The models this browser keeps (docs/vtuber.md), in indexeddb: the streamer's own model files,
+The models this browser keeps, in indexeddb: the streamer's own model files,
 so the one they wore last is there on the next visit and the picker can offer the others
 again, and the site's demo models as they were downloaded, so one worn before opens at once,
 with nothing to download and with the server away. Nothing here goes to the api: a person's
@@ -573,7 +573,7 @@ broadcast is up, where the browser says so (`onTabLeft`).
 
 ## `pose.ts`
 
-A face as numbers (docs/vtuber.md): where the head is turned and what the face is doing,
+A face as numbers: where the head is turned and what the face is doing,
 worked out from what the face reader says about one camera frame. Pure arithmetic: no dom,
 no three, no reader. The face worker feeds it readings and hands the pose to the drawing.
 
@@ -659,7 +659,7 @@ produces thousands and crowds out the one crash that mattered.
 
 ## `scene.ts`
 
-The streamer's frame as numbers (docs/screen.md): the sources they can put on the stream,
+The streamer's frame as numbers: the sources they can put on the stream,
 the boxes those sit in, and the arithmetic of moving, resizing and arranging them. Pure: no
 atoms, no store, no dom. publish-atoms.ts owns the state and calls in here; SceneView draws
 the result on both sides from the same fractions.
@@ -718,7 +718,7 @@ Only the string sent changes: the browser's own local description is left as it 
 
 ## `vrm.ts`
 
-A `.vrm` or a `.glb` before it is drawn (docs/vtuber.md). A vrm is a glb: a 12 byte header, a
+A `.vrm` or a `.glb` before it is drawn. A vrm is a glb: a 12 byte header, a
 json chunk, a binary chunk. This reads the header and the json chunk, never a mesh: does
 everything it needs sit inside the file, is it a vrm, what does it call itself, who made it
 and who may wear it; and for a glb that is no vrm, what its bones are called, which is all
@@ -731,7 +731,7 @@ should not get to call home from the streamer's browser.
 
 ## `watch-beat.ts`
 
-The watch page's beat for the streamer's stats (docs/analytics.md): while the video plays, a
+The watch page's beat for the streamer's stats: while the video plays, a
 `POST /api/streams/<name>/watching` at once and then every minute, and one more with
 `leave=1` when it stops (the page left, the stream ended, the tab closed). The api turns them
 into one stretch of watching per viewer. A login is counted by its cookie; anyone else by a

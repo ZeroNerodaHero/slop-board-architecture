@@ -508,7 +508,7 @@ each step builds, passes its tests and changes nothing visible until the next on
 
 **rust unit tests**: fleet (steps 3 and 4), drain and health (step 2), the room count and the bucket (step 10), `node_ctl` (A16). `cargo test -p api`.
 
-**the browser**: the repo's browser tests are plain node scripts that drive the `playwright` library (`test/*.js`, run by `./scripts/test.sh`). there is no `playwright.config`. `test/live-modules.js` is the pattern for a mocked backend: a vite dev server, `context.routeWebSocket`, `page.route`. a new `test/rt-roll.js`:
+**the browser**: the repo's browser tests are plain node scripts that drive the `playwright` library (`test/*.js`, run by `./scripts/test.sh`). there is no `playwright.config`. a new `test/rt-roll.js`:
 
 - serves the app from `vite` with a fake `/rt` through `routeWebSocket`. it answers `hello` with `ready` and `sub` with lines, and the test can close it with 1001.
 - `/api/me`, the chat history and the ticket answer through `page.route`.

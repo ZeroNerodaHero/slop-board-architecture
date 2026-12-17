@@ -57,7 +57,6 @@ Caveman. Not a joke, a constraint: a reader with no time and no jargon.
 | `index.html` | the map. one animated picture of the whole thing, one line per page, the date it last looked |
 | `start.html` | what this is, how to run it, how to work on it (`overview.md`) |
 | `boxes.html` | every container and what talks to what (`docker-compose.yml`, `overview.md`, `architecture-picture.md`) |
-| `stream.html` | a stream's life: go live, video, watchers, the picture, viewers, sources and layers, the calendar (`status.md`, `viewers.md`, `screen.md`, `calendar.md`) |
 | `chat.html` | the three chats and their limits (`chat.md`, `chats.md`) |
 | `people.html` | accounts, presence, names and ids, follows, friends, dms, the inbox (`accounts.md`, `status.md`, `ids.md`, `follows.md`, `dms.md`, `notifications.md`) |
 | `groups.html` | groups as servers: badges, roles, owners, rooms (`groups.md`) |

@@ -4,7 +4,7 @@ the header comment of each file below and the doc comment of each top-level item
 
 ## `api/src/analytics.rs`
 
-Stream analytics, the first version (docs/analytics.md): what a streamer's streams did, for
+Stream analytics, the first version: what a streamer's streams did, for
 that streamer's eyes alone. Three tables (migration 0014): `stream_sessions` (one per stream
 an account made, the `sessions` row's id), `viewer_samples` (the viewer count once a minute)
 and `watch_sessions` (one stretch of one viewer watching). Nothing here deletes.
@@ -600,8 +600,7 @@ passes, so one without it came from inside the compose network (video's heartbea
 `attached` for its publishers, the tests, the dummy box's internal calls). And a
 request carrying the dummy password (the `X-Dummy-Password` header, or `?password=`) on a
 route of a name under `DUMMY_PREFIX` (`/api/streamers/{name}...`, `/api/streams/{name}/...`):
-the fake streams' box. The password on any other route is counted (`test_streamers::skips_limits`,
-docs/test-streamers.md).
+the fake streams' box. The password on any other route is counted (`test_streamers::skips_limits`).
 
 `RATE_LIMITS=off` in the environment turns the route limits off (a load test, a seed run
 against a dev box). The handlers' own counts stay.
@@ -787,7 +786,7 @@ the default 500ms response timeout would cut every block short.
 
 ## `api/src/test_streamers.rs`
 
-The dummy box's names as test streamers (docs/test-streamers.md).
+The dummy box's names as test streamers.
 
 `shown_sql!`: `NOT ($n::boolean AND <row>.is_test)`, the one fragment every list query adds; with
 the switch bound `false` it is true for every row, so the answer is what it was.

@@ -1,6 +1,6 @@
 # frontend
 
-the pages. react 19, vite, tailwind, jotai, tanstack query, react router. three.js and `@pixiv/three-vrm` plus mediapipe for the face cam (`docs/vtuber.md`).
+the pages. react 19, vite, tailwind, jotai, tanstack query, react router. three.js and `@pixiv/three-vrm` plus mediapipe for the face cam.
 
 ## run
 

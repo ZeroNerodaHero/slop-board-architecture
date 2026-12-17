@@ -10,13 +10,12 @@ it the answer is `429` with `Retry-After` (seconds) and `{"error": "...", "retry
   network: video's publisher calls, the tests run inside, the dummy box), and a request
   carrying the dummy password (`X-Dummy-Password`, or the older `?password=`) on a
   `/api/streamers/{name}...` or `/api/streams/{name}/...` route whose name starts with
-  `DUMMY_PREFIX`. The password on any other route is counted like anyone's
-  (`test-streamers.md`).
+  `DUMMY_PREFIX`. The password on any other route is counted like anyone's.
 - **New names.** A write to `/api/streamers/{name}/...` (or go-live) on a name the caller has not
   written this hour counts toward 20 distinct names per hour per account/IP: this is what
   stops a logged-out script from creating unlimited names and filling the bucket with uploads.
 - **Off switch.** `RATE_LIMITS=off` in `.env` turns the route limits off (load tests, seeding).
-  `scripts/seed.sh` and `scripts/dummy-groups.sh` also clear `rl:route:*`.
+  `scripts/seed.sh` also clears `rl:route:*`.
 - **Redis down.** Route limits let the request through and log a warning.
 - **Login passkeys.** `/api/login/passkey*` and `/api/passkeys*` were removed (`shield.md`);
   login is a password or OAuth only, so they have no limits here.
@@ -72,7 +71,7 @@ load, per action), not a measurement.
 | ✅ | `POST /roles`, `PUT/DELETE /roles/{id}`, `POST /roles/{id}/members`, `DELETE /roles/{id}/members/{name}` | Roles | none | **120** (moderate) | account | 10 min | rare (owner/mod) |
 | ✅ | `POST /owners`, `DELETE /owners/{name}`, `POST /transfer` | Ownership | none | **120** (moderate) | account | 10 min | rare (owner) |
 | ✅ | `POST /kick`, `POST /timeout`, `DELETE /timeout/{name}`, `POST /ban`, `DELETE /bans/{name}` | Moderation actions | none | **120** (moderate) | account | 10 min | low (mods, spikes during raids) |
-| ✅ | `DELETE /api/streams/{name}/chat/{id}`, `POST /bans`, `DELETE /bans/{user}`, `POST /timeouts`, `DELETE /timeouts/{user}`, `POST/DELETE /jannies`, `POST/DELETE /api/jannies` | A stream chat's jannies (`jannies.md`) | 30 a minute per login (`rl:janny:<id>`) on the deletes, bans and timeouts | **120** (moderate) | account | 10 min | low (jannies, spikes during raids) |
+| ✅ | `DELETE /api/streams/{name}/chat/{id}`, `POST /bans`, `DELETE /bans/{user}`, `POST /timeouts`, `DELETE /timeouts/{user}`, `POST/DELETE /jannies`, `POST/DELETE /api/jannies` | A stream chat's jannies | 30 a minute per login (`rl:janny:<id>`) on the deletes, bans and timeouts | **120** (moderate) | account | 10 min | low (jannies, spikes during raids) |
 | ✅ | `GET /api/dms`, `GET /api/dm/{name}` | DM list / thread | none | **600** | account | 1 min | medium |
 | ✅ | `POST /api/dm/{name}` | Send a DM | 60 / account | same (now with Retry-After) **+ 120** | account | 1 min | medium (per message) |
 | ✅ | `PUT /api/dm/{name}/read` | DM read marker | none | **120** | account | 1 min | medium |

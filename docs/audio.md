@@ -1,6 +1,6 @@
 # audio
 
-a plan, partly built. two things on the stream that already exists. the mix in the page is built (`screen.md`, `infra/mixer.ts`): the mic through a fader into one opus, the audio section always offered so a sound can join later. go live with no camera is built too (`screen.md`, "mic only"): the mic alone, the camera section offered empty and filled later with `replaceTrack`, the avatar for a face, moving with the voice; what is not is home's card for it (the avatar there, below). a tab's sound into the mix, and the rest of this file, are still the plan.
+a plan, partly built. two things on the stream that already exists. the mix in the page is built (`infra/mixer.ts`): the mic through a fader into one opus, the audio section always offered so a sound can join later. go live with no camera is built too ("mic only"): the mic alone, the camera section offered empty and filled later with `replaceTrack`, the avatar for a face, moving with the voice; what is not is home's card for it (the avatar there, below). a tab's sound into the mix, and the rest of this file, are still the plan.
 
 you can go live with no camera: a mic, or the sound of a tab. and while you are live you can open a few spots, a number you pick, so other people on the watch page come on with a mic, or with a mic and a camera. off unless you turn it on. `idea.md` still holds: a stream is one person, and a room where everyone sends is a different product. the spots are a small number on your stream, not that room.
 
@@ -16,7 +16,7 @@ sound is one opus section, on the big video. a screen is an empty video section 
 
 ## go live with no camera
 
-built, as `screen.md`'s mic only: start is the camera, as before, or the mic alone (the camera's `×` in the sources, kept as `settings.micOnly`; `#mic-only` when the camera is refused).
+built, as mic only: start is the camera, as before, or the mic alone (the camera's `×` in the sources, kept as `settings.micOnly`; `#mic-only` when the camera is refused).
 
 mic alone: `getUserMedia({ audio: true })`. the offer still has the camera section and the three screen sections, sendonly, with nothing in the camera section. slot 0 stays the camera and stays quiet, the same way an unused screen slot stays quiet, and the slots frame simply does not name it. watchers, tiles and the slots frame did not grow a new shape for this; the scene grew one layer kind, `avatar`.
 
@@ -56,7 +56,7 @@ that offer gets bigger. host stays one audio, the camera and three screens. four
 
 ## what it costs
 
-a camera is the expensive copy. the host's camera is capped at 2.5 Mbps, and every watcher gets those bytes (`viewers.md`). a guest camera is another copy of that size, out to the whole room. four cameras on a crowded stream is about four times the video leaving the box, on top of the host. a mic is opus and is small beside that, which is why a spot can be mic-only and still be cheap, and why the ceiling is 4 rather than a room full of faces.
+a camera is the expensive copy. the host's camera is capped at 2.5 Mbps, and every watcher gets those bytes. a guest camera is another copy of that size, out to the whole room. four cameras on a crowded stream is about four times the video leaving the box, on top of the host. a mic is opus and is small beside that, which is why a spot can be mic-only and still be cheap, and why the ceiling is 4 rather than a room full of faces.
 
 a guest is also a viewer: they receive the host and the other guests, and they count in `N watching`. the watcher caps stay (`MAX_WATCHERS_PER_IP_ROOM` = 4, `MAX_WATCHERS_PER_IP` = 16). separately, one address holds one guest in a room, so four tabs on one laptop cannot fill the spots.
 
