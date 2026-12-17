@@ -66,12 +66,12 @@ function Loaded({ name, page, onSaved }: { name: string; page: AboutPage; onSave
           <PageView blocks={page.blocks} cols={page.cols} meta={page} name={name} id={`profile-${name}`} />
         </section>
       )}
+      {shown.length === 0 && links === 0 && <Nothing name={name} avatar={page.avatar} />}
       {mine && canEdit ? (
         <MySocials name={name} doc={page.socials} list={!inPage} onSaved={onSaved} />
       ) : (
         !inPage && links > 0 && <Socials name={name} doc={page.socials} />
       )}
-      {shown.length === 0 && links === 0 && <Nothing name={name} avatar={page.avatar} />}
     </>
   );
 }
