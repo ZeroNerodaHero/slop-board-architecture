@@ -246,34 +246,37 @@ export function HomePage() {
   }, [phone]);
 
   return (
-    <PageFrame wide shell fit>
-      <div id="home-top" className="grid h-auto gap-6 max-md:grid-cols-1 md:h-full md:min-h-0 md:grid-cols-[minmax(240px,1fr)_minmax(0,2fr)]">
-        <div className="flex min-h-0 flex-col">
-          <Part
-            id="home-boards"
-            title="boards"
-            line={OFFLINE_LINE}
-            heading="boards"
-            titleControl={
-              <Link id="home-boards-title" to="/board" className={cn(SECTION_TITLE, OFFLINE_LINE, 'rounded-control text-sm outline-none hover:border-textPrimary focus-visible:border-textPrimary')}>
-                boards
-              </Link>
-            }
-            className="shrink-0"
-          >
-            <BoardCats />
-          </Part>
-          <Part id="home-stats" title="stats" line={OFFLINE_LINE} heading="stats" className="shrink-0">
-            <HomeStats />
-          </Part>
-          <div ref={box} className="min-h-0 flex-1 overflow-hidden max-md:overflow-visible max-md:min-h-64">
-            <Groups rows={phone ? 6 : groupRows} />
+    <PageFrame wide shell fit={feedB}>
+      <div className={cn('flex h-auto flex-col gap-6', feedB && 'md:h-full md:min-h-0')}>
+        <div id="home-top" className={cn('grid h-auto gap-6 max-md:grid-cols-1 md:min-h-0 md:grid-cols-[minmax(240px,1fr)_minmax(0,2fr)]', feedB ? 'md:h-full' : 'md:h-dvh')}>
+          <div className="flex min-h-0 flex-col">
+            <Part
+              id="home-boards"
+              title="boards"
+              line={OFFLINE_LINE}
+              heading="boards"
+              titleControl={
+                <Link id="home-boards-title" to="/board" className={cn(SECTION_TITLE, OFFLINE_LINE, 'rounded-control text-sm outline-none hover:border-textPrimary focus-visible:border-textPrimary')}>
+                  boards
+                </Link>
+              }
+              className="shrink-0"
+            >
+              <BoardCats />
+            </Part>
+            <Part id="home-stats" title="stats" line={OFFLINE_LINE} heading="stats" className="shrink-0">
+              <HomeStats />
+            </Part>
+            <div ref={box} className="min-h-0 flex-1 overflow-hidden max-md:overflow-visible max-md:min-h-64">
+              <Groups rows={phone ? 6 : groupRows} />
+            </div>
+          </div>
+          <div className="flex min-h-0 flex-col">
+            <Bulletin />
+            {feedB && <SiteNews />}
           </div>
         </div>
-        <div className="flex min-h-0 flex-col">
-          <Bulletin />
-          <SiteNews live={!feedB} />
-        </div>
+        {!feedB && <SiteNews live />}
       </div>
     </PageFrame>
   );

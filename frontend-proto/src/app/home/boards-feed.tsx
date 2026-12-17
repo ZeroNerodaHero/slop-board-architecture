@@ -200,9 +200,10 @@ export function SiteNews({ live = false }: { live?: boolean } = {}) {
   }))
   const posts = (blog && blog.length > 0 ? blog : MOCK_BLOG).slice(0, 3)
   const headlines = news.slice(0, 3)
+  const pane = live ? 'flex min-h-0 min-w-0 flex-1 flex-col' : 'flex min-h-0 min-w-0 flex-col'
   return (
-    <div className="mt-1 grid shrink-0 grid-cols-2 gap-4 max-md:grid-cols-1">
-      <section aria-labelledby="home-news-title" className="flex min-h-0 min-w-0 flex-col">
+    <div className={live ? 'flex shrink-0 flex-col gap-6 md:flex-row' : 'mt-1 grid shrink-0 grid-cols-2 gap-4 max-md:grid-cols-1'}>
+      <section aria-labelledby="home-news-title" className={pane}>
         <h2 className="flex items-end">
           <span id="home-news-title" className={cn(SECTION_TITLE, OFFLINE_LINE, 'text-sm')}>
             site news
@@ -223,7 +224,7 @@ export function SiteNews({ live = false }: { live?: boolean } = {}) {
         </ul>
       </section>
       {live ? (
-        <section aria-labelledby="live-title" className="flex min-h-0 min-w-0 flex-col">
+        <section aria-labelledby="live-title" className={pane}>
           <h2 className="flex items-end">
             <LivePill />
           </h2>
