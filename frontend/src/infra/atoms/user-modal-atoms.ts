@@ -3,8 +3,8 @@ import { atomWithStorage } from 'jotai/utils';
 
 import { store } from '@/infra/store';
 
-export type UserTab = 'profile' | 'stats' | 'groups' | 'security' | 'notifications' | 'appearance' | 'chat' | 'voice' | 'sidebar' | 'advanced';
-export const USER_TABS: readonly UserTab[] = ['profile', 'stats', 'groups', 'security', 'notifications', 'appearance', 'chat', 'voice', 'sidebar', 'advanced'];
+export type UserTab = 'profile' | 'groups' | 'security' | 'notifications' | 'appearance' | 'chat' | 'voice' | 'sidebar' | 'advanced';
+export const USER_TABS: readonly UserTab[] = ['profile', 'groups', 'security', 'notifications', 'appearance', 'chat', 'voice', 'sidebar', 'advanced'];
 
 export const DEFAULT_TAB: UserTab = 'appearance';
 
@@ -20,6 +20,7 @@ export const userModalOpenAtom = atom(false);
 const storedUserTabAtom = atomWithStorage<unknown>('settings.userTab.v1', DEFAULT_TAB, undefined, { getOnInit: true });
 export const userTabAtom = atom((get) => {
   const tab = get(storedUserTabAtom);
+  if (tab === 'stats') return 'profile';
   return (USER_TABS as readonly unknown[]).includes(tab) ? (tab as UserTab) : DEFAULT_TAB;
 });
 

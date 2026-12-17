@@ -1,9 +1,8 @@
-import type { BoardPost, GroupBadge } from '@/infra/api';
 import { jittered, restartDelay } from './rt/wire.ts';
 
-export type Presence = 'offline' | 'online' | 'dnd' | 'streaming';
+export type Presence = 'offline' | 'online' | 'dnd';
 export type PresenceChoice = 'online' | 'dnd' | 'invisible';
-export type NotificationKind = 'live' | 'follow' | 'dm' | 'chat' | 'mention' | 'shield';
+export type NotificationKind = 'follow' | 'dm' | 'chat' | 'mention' | 'shield';
 
 export type ClientFrame = { type: 'hello'; nick?: string } | { type: 'watch'; name: string } | { type: 'unwatch'; name: string };
 
@@ -51,8 +50,6 @@ export type GroupChange =
   | { what: 'unheld'; who: string; id: string }
   | { what: 'owner'; who: string; owner: boolean }
   | { what: 'owner_role'; name: string }
-  | { what: 'live'; who: string }
-  | { what: 'ended'; who: string }
   | { what: 'pin'; channel: string; id: string }
   | { what: 'unpin'; channel: string; id: string }
   | { what: 'voice_mute'; who: string; uid: string; muted: boolean }
@@ -81,9 +78,6 @@ export type CallChange =
 export type ServerFrame =
   | { type: 'me'; name: string | null; presence: Presence; status: PresenceChoice }
   | { type: 'presence'; name: string; presence: Presence }
-  | { type: 'live'; name: string; since: number; verified?: boolean; avatar?: number | null; bio?: string; thumbs?: number[]; badge?: GroupBadge | null }
-  | { type: 'ended'; name: string }
-  | { type: 'viewers'; name: string; viewers: number }
   | { type: 'renamed'; name: string; to: string }
   | {
       type: 'dm';
@@ -139,33 +133,6 @@ export type ServerFrame =
   | { type: 'chat_read'; name: string; room: string }
   | ({ type: 'group'; group: string } & GroupChange)
   | ({ type: 'call'; caller: string; callee: string } & CallChange)
-  | {
-      type: 'board_feed';
-      postId: number;
-      board: string;
-      slug: string;
-      subject: string;
-      kind: string;
-      text: string;
-      images?: BoardPost['images'];
-      audio?: BoardPost['audio'];
-      replyTo?: number | null;
-      reply?: BoardPost['reply'];
-      at: number;
-      closed: boolean;
-      sunk: boolean;
-      author?: BoardPost['author'];
-    }
-  | {
-      type: 'board_post';
-      board: string;
-      slug: string;
-      post: BoardPost;
-      closed: boolean;
-      sunk: boolean;
-    }
-  | { type: 'board_post_removed'; board: string; slug: string; postId: number }
-  | { type: 'board_thread_state'; board: string; slug: string; archived: boolean; closed: boolean; sunk: boolean; sticky: boolean }
   | { type: 'error'; error: string };
 
 export type LinkPhase = 'off' | 'connecting' | 'open' | 'closed';
@@ -275,7 +242,8 @@ export function makeEntry(source: string, dir: FrameEntry['dir'], frame: unknown
       const parsed = JSON.parse(frame) as unknown;
       type = typeOf(parsed);
       text = JSON.stringify(redact(parsed));
-    } catch {}
+    } catch {
+    }
   } else {
     type = typeOf(frame);
     text = JSON.stringify(redact(frame)) ?? String(frame);

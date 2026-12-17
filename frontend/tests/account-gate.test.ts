@@ -17,7 +17,6 @@ test('logged out settings tabs share one centered account gate', () => {
 });
 
 test('the old logged out bodies are gone', () => {
-  assert.doesNotMatch(src('user-modal/StatsTab.tsx'), /stats are kept for accounts only|create account/);
   assert.doesNotMatch(src('user-modal/GroupsTab.tsx'), /log in to join/);
   assert.doesNotMatch(src('user-modal/SecurityTab.tsx'), /function LoggedOut|sec-open-auth/);
   assert.doesNotMatch(src('user-modal/NotificationsTab.tsx'), /log in for notifications/);

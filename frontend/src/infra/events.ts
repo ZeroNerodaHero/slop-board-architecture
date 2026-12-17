@@ -18,7 +18,7 @@ import {
   TAB_PING_MS,
   type ToWorker
 } from '@/infra/frames';
-import { relayUrl } from '@/infra/relay';
+import { wsUrl } from '@/infra/ws-url';
 import { report } from '@/infra/report';
 import { acquireTopic, onRtFrame, onRtPhase, onRtResume, rtIdentify, rtOn, rtTransportAtom, startRt } from '@/infra/rt/client';
 import type { Release } from '@/infra/rt/refs';
@@ -32,15 +32,10 @@ export const eventsTransportAtom = atom<'worker' | 'tab' | 'none'>('none');
 
 export type EventsListener = (event: ServerFrame | { type: 'link'; phase: LinkPhase }) => void;
 const listeners = new Set<EventsListener>();
-let everOpen = false;
 
 export function onEvents(listener: EventsListener): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
-}
-
-export function eventsEverOpened(): boolean {
-  return everOpen;
 }
 
 interface Link {
@@ -76,7 +71,6 @@ function guestForHello(): string | null {
 function setPhase(phase: LinkPhase) {
   if (store.get(eventsPhaseAtom) === phase) return;
   store.set(eventsPhaseAtom, phase);
-  if (phase === 'open') everOpen = true;
   if (phase !== 'open') presenceLost();
   for (const l of listeners) l({ type: 'link', phase });
 }
@@ -198,7 +192,7 @@ class TabLink implements Link {
     if (this.closed) return;
     this.timer = null;
     setPhase('connecting');
-    const socket = trackSocket('events', new WebSocket(relayUrl(SOURCE)), SOURCE);
+    const socket = trackSocket('events', new WebSocket(wsUrl(SOURCE)), SOURCE);
     this.ws = socket;
     socket.onopen = () => {
       if (this.ws !== socket) return;
@@ -269,13 +263,11 @@ class TabLink implements Link {
 const RT_OWN = new Set(['ready', 'subbed', 'ack', 'nack', 'authed', 'behind', 'beat', 'gap', 'error']);
 
 export function topicOfWatch(name: string): string {
-  if (name === '*') return 'streams:*';
   if (name.startsWith('group:')) return name;
   return `presence:${name}`;
 }
 
 export function watchOfTopic(topic: string): string | null {
-  if (topic === 'streams:*') return '*';
   if (topic.startsWith('group:')) return topic;
   if (topic.startsWith('presence:')) return topic.slice('presence:'.length);
   return null;

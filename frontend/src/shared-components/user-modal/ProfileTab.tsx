@@ -4,16 +4,13 @@ import {
   RiCheckboxBlankCircleLine,
   RiEyeOffLine,
   RiIndeterminateCircleLine,
-  RiLiveLine,
+  RiUserLine,
   RiTimeLine,
   RiUserSmileLine
 } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import { type FormEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-
-import { flagsAtom } from '@/infra/flags';
-import { profilePath } from '@/shared-components/ProfileLink';
 
 import {
   clearRenameStatus,
@@ -337,7 +334,6 @@ export function ProfileTab() {
   const presenceNote = useAtomValue(presenceChoiceNoteAtom);
   const nickAtFocus = useRef('');
   const [picking, setPicking] = useState(false);
-  const livePublic = useAtomValue(flagsAtom).live_public;
 
   useEffect(() => {
     void loadMyProfile();
@@ -405,25 +401,23 @@ export function ProfileTab() {
             </p>
             {named && (
               <div className="mt-1 flex gap-1.5">
-                {livePublic && (
-                  <Link
-                    id="profile-your-page"
-                    to={`/watch/${name}`}
-                    onClick={closeUserModal}
-                    className="inline-flex h-[22px] items-center gap-1 rounded-control border border-primaryStroke px-1.5 text-xs font-semibold leading-none text-primaryBlue transition-transform duration-100 hover:bg-primaryBlue/10 active:scale-[0.97] motion-reduce:active:scale-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue"
-                  >
-                    <RiLiveLine aria-hidden size={12} />
-                    watch
-                  </Link>
-                )}
+                <Link
+                  id="profile-your-page"
+                  to={`/profile/${name}`}
+                  onClick={closeUserModal}
+                  className="inline-flex h-[22px] items-center gap-1 rounded-control border border-primaryStroke px-1.5 text-xs font-semibold leading-none text-primaryBlue transition-transform duration-100 hover:bg-primaryBlue/10 active:scale-[0.97] motion-reduce:active:scale-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue"
+                >
+                  <RiUserLine aria-hidden size={12} />
+                  profile
+                </Link>
                 <Link
                   id="profile-about-me"
-                  to={profilePath(name)}
+                  to={`/about-me/${encodeURIComponent(name)}`}
                   onClick={closeUserModal}
                   className="inline-flex h-[22px] items-center gap-1 rounded-control border border-primaryStroke px-1.5 text-xs font-semibold leading-none text-primaryBlue transition-transform duration-100 hover:bg-primaryBlue/10 active:scale-[0.97] motion-reduce:active:scale-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue"
                 >
                   <RiUserSmileLine aria-hidden size={12} />
-                  profile
+                  about me
                 </Link>
               </div>
             )}
@@ -446,7 +440,7 @@ export function ProfileTab() {
         <Status id="profile-bio-status" text={bioStatus} quiet />
       </section>
 
-      <Block title="presence" tip="live shows streaming, whatever you pick">
+      <Block title="presence">
         <fieldset disabled={!canEdit} className="relative m-0 border-0 p-0 disabled:opacity-60">
           <legend className="sr-only">presence</legend>
           <div role="presentation" className="grid grid-cols-3 gap-2">

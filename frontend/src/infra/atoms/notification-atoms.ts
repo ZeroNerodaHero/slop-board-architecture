@@ -11,7 +11,7 @@ import { store } from '@/infra/store';
 
 export const KEEP = 30;
 
-const ALL_ON: NotifySettings = { live: true, follow: true, dm: true, chat: true, mention: true };
+const ALL_ON: NotifySettings = { follow: true, dm: true, chat: true, mention: true };
 
 function inRoom(n: Pick<Notification, 'kind'>): boolean {
   return n.kind === 'chat' || n.kind === 'mention';

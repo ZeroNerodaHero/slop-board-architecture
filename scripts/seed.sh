@@ -5,9 +5,6 @@
 #   ./scripts/seed.sh                     five of them
 #   ./scripts/seed.sh 12                  twelve
 #   ./scripts/seed.sh 3 --pictures DIR    cut the pictures from DIR instead of random-media/random-pfps
-#   ./scripts/seed.sh --dummies           no accounts: a bio, a face and a thumbnail for every fake stream (dummy-*) instead,
-#                                 with the dummy box's password (DUMMY_PASSWORD in .env), so they look like
-#                                 people on home and in search. the dummy must have run once (it makes the rows)
 #
 # each one gets a two-word name (quiet-otter, neon-heron), an account with a random password,
 # a bio put together from random pieces, a profile picture and one home-card thumbnail. the two pictures are two random files
@@ -28,7 +25,7 @@ warn() { printf '\nWARN: %s\n' "$*" >&2; }
 die()  { printf '\nERROR: %s\n' "$*" >&2; exit 1; }
 have() { command -v "$1" >/dev/null 2>&1; }
 
-COUNT=5; PICS="random-media/random-pfps"; DUMMIES=0
+COUNT=5; PICS="random-media/random-pfps"
 want_pics=0
 for a in "$@"; do
   if [ "$want_pics" = 1 ]; then PICS="$a"; want_pics=0; continue; fi
@@ -36,7 +33,6 @@ for a in "$@"; do
     -h|--help) awk 'NR == 1 { next } !/^#/ { exit } { sub(/^# ?/, ""); print }' "$0"; exit 0 ;;
     --pictures) want_pics=1 ;;
     --pictures=*) PICS="${a#--pictures=}" ;;
-    --dummies) DUMMIES=1 ;;
     *) if [[ "$a" =~ ^[0-9]+$ ]] && [ "$a" -ge 1 ] && [ "$a" -le 200 ]; then COUNT="$a"; else die "don't know what '$a' is. a count (1 to 200), or --pictures DIR. see ./scripts/seed.sh --help"; fi ;;
   esac
 done
@@ -124,46 +120,12 @@ cut_picture() {
 
 status() { curl -sk -o /dev/null -w '%{http_code}' --max-time 15 "$@"; }
 
-urlencode() {
-  local s="$1" out="" c i
-  for (( i = 0; i < ${#s}; i++ )); do
-    c="${s:i:1}"
-    case "$c" in [a-zA-Z0-9.~_-]) out+="$c" ;; *) out+="$(printf '%%%02X' "'$c")" ;; esac
-  done
-  printf '%s' "$out"
-}
 
 clear_login_limit() {
   docker compose exec -T redis sh -c "for p in 'rl:login:*' 'rl:route:*'; do redis-cli --scan --pattern \"\$p\" | xargs -r redis-cli del; done" >/dev/null 2>&1 || true
 }
 
 docker image inspect "$FFMPEG_IMAGE" >/dev/null 2>&1 || { note "getting $FFMPEG_IMAGE once"; docker pull -q "$FFMPEG_IMAGE" >/dev/null || die "could not pull $FFMPEG_IMAGE"; }
-
-if [ "$DUMMIES" = 1 ]; then
-  dpw="$(sed -n 's/^[[:space:]]*DUMMY_PASSWORD=//p' .env 2>/dev/null | tail -n 1 | sed 's/[[:space:]]#.*$//' | tr -d "\"' \t\r")"
-  [ -n "$dpw" ] || die "no DUMMY_PASSWORD in .env: the fake streams' names are written with it"
-  names="$(curl -sk --max-time 10 "$BASE/api/search?q=dummy-" | grep -o '"name":"dummy-[^"]*"' | cut -d'"' -f4)"
-  [ -n "$names" ] || die "no dummy-* rows yet. set DUMMY_STREAMS in .env and ./scripts/deploy.sh dummy first"
-  say "faces for the fake streams at $BASE, pictures from $PICS"
-  pq="$(urlencode "$dpw")"
-  for name in $names; do
-    a="${FILES[$(rand ${#FILES[@]})]}"; b="${FILES[$(rand ${#FILES[@]})]}"
-    [ ${#FILES[@]} -gt 1 ] && while [ "$b" = "$a" ]; do b="${FILES[$(rand ${#FILES[@]})]}"; done
-    code="$(status -X PUT "$BASE/api/streamers/$name?password=$pq" -H 'content-type: application/json' -d "{\"bio\":$(json_string "$(random_bio)")}")"
-    [ "$code" = 200 ] || warn "$name: bio got $code"
-    if cut_picture "$a" 256:256 "$TMP/avatar.jpg"; then
-      code="$(status -X PUT "$BASE/api/streamers/$name/avatar?password=$pq" -H 'content-type: image/jpeg' --data-binary "@$TMP/avatar.jpg")"
-      [ "$code" = 200 ] || warn "$name: picture got $code"
-    fi
-    if cut_picture "$b" 640:360 "$TMP/thumb.jpg"; then
-      code="$(status -X PUT "$BASE/api/streamers/$name/thumbs?password=$pq" -H 'content-type: image/jpeg' --data-binary "@$TMP/thumb.jpg")"
-      [ "$code" = 200 ] || [ "$code" = 409 ] || warn "$name: thumbnail got $code"
-    fi
-    note "$name  ($(basename "$a") / $(basename "$b"))"
-  done
-  say "done. the fake streams have faces"
-  exit 0
-fi
 
 say "seeding $COUNT account(s) at $BASE, pictures from $PICS (${#FILES[@]} file(s))"
 

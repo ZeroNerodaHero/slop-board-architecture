@@ -38,6 +38,9 @@ test('a fresh group lands at its room and every other page at the top', () => {
   assert.equal(freshTop('/groups/art/memes'), 'mark');
   assert.equal(freshTop('/'), 0);
   assert.equal(freshTop('/groups'), 0);
+  assert.equal(freshTop('/board/tech'), 'mark');
+  assert.equal(freshTop('/board/tech/archive'), 'mark');
+  assert.equal(freshTop('/board/tech/linux-fan-curve-k3x9q2'), 0);
 });
 
 test('a push lands fresh: a group at its room, home at the top', () => {
