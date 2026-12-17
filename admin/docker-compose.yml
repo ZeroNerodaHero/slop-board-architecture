@@ -10,7 +10,7 @@ services:
   admin-api:
     build:
       context: ./api
-    image: stream-admin-api:${ADMIN_TAG:-latest}
+    image: nodentity-admin-api:${ADMIN_TAG:-latest}
     container_name: admin-api
     restart: unless-stopped
     logging: *default-logging
@@ -19,8 +19,8 @@ services:
     security_opt: ["no-new-privileges:true"]
     pids_limit: 64
     environment:
-      DATABASE_URL: postgres://admin_ro:${ADMIN_DB_PASSWORD:?run ./scripts/deploy.sh admin, it makes ADMIN_DB_PASSWORD}@${ADMIN_DB_HOST:-database}:5432/stream
-      ADMIN_RW_DATABASE_URL: postgres://admin_rw:${ADMIN_RW_DB_PASSWORD:?run ./scripts/deploy.sh admin, it makes ADMIN_RW_DB_PASSWORD}@${ADMIN_DB_HOST:-database}:5432/stream
+      DATABASE_URL: postgres://admin_ro:${ADMIN_DB_PASSWORD:?run ./scripts/deploy.sh admin, it makes ADMIN_DB_PASSWORD}@${ADMIN_DB_HOST:-database}:5432/nodentity
+      ADMIN_RW_DATABASE_URL: postgres://admin_rw:${ADMIN_RW_DB_PASSWORD:?run ./scripts/deploy.sh admin, it makes ADMIN_RW_DB_PASSWORD}@${ADMIN_DB_HOST:-database}:5432/nodentity
       GROUPS_PER_OWNER: ${GROUPS_PER_OWNER:-}
       ADMIN_AUDIT_FILE: /var/lib/admin-audit/actions.jsonl
       REDIS_URL: redis://${ADMIN_REDIS_HOST:-redis}:6379/0
@@ -50,7 +50,7 @@ services:
   admin-web:
     build:
       context: ./web
-    image: stream-admin-web:${ADMIN_TAG:-latest}
+    image: nodentity-admin-web:${ADMIN_TAG:-latest}
     container_name: admin-web
     restart: unless-stopped
     logging: *default-logging
@@ -75,5 +75,5 @@ volumes:
 networks:
   core:
     external: true
-    name: ${ADMIN_CORE_NETWORK:-stream_default}
+    name: ${ADMIN_CORE_NETWORK:-nodentity_default}
   inside:

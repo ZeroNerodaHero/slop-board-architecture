@@ -149,7 +149,9 @@ https://admin.nodentity.xyz {
 			header_up -X-Forwarded-Host
 		}
 		rewrite * /ws
-		reverse_proxy voice:7881
+		reverse_proxy voice:7881 {
+			import real_ip
+		}
 	}
 	handle {
 		forward_auth slot-gate:8090 {
@@ -256,11 +258,11 @@ https://*.nodentity.xyz {
 		handle @api_down {
 			import maintenance_api
 		}
-		@live_down {
+		@socket_down {
 			path /chat/* /rt /rt/* /events /voice
 			expression `{err.status_code} in [502, 503, 504]`
 		}
-		handle @live_down {
+		handle @socket_down {
 			header Cache-Control "no-store"
 			respond "down for maintenance" 503
 		}
@@ -301,15 +303,6 @@ https://*.nodentity.xyz {
 		header Cache-Control "no-store"
 		file_server
 	}
-
-	redir /manifest.json /site.webmanifest 301
-	redir /favicon_io/site.webmanifest /site.webmanifest 301
-	redir /favicon_io/apple-touch-icon.png /apple-touch-icon.png 301
-	redir /favicon_io/favicon-32x32.png /favicon-32x32.png 301
-	redir /favicon_io/favicon-16x16.png /favicon-16x16.png 301
-	redir /favicon_io/favicon.ico /favicon.ico 301
-	redir /logo192.png /icon-192.png 301
-	redir /logo512.png /icon-512.png 301
 
 	@site_files path /robots.txt /sitemap.xml /site.webmanifest /favicon.ico /favicon-16x16.png /favicon-32x32.png /favicon-48x48.png /apple-touch-icon.png /icon-192.png /icon-512.png
 	handle @site_files {
@@ -404,7 +397,7 @@ http://:8081 {
 	}
 
 	handle_errors {
-		@api path /api/* /internal/*
+		@api path /api/*
 		handle @api {
 			import maintenance_api
 		}

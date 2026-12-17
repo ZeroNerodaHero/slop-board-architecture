@@ -31,7 +31,7 @@ const FREE_CAP: i64 = 95;
 const KEYED_CAP: i64 = 950;
 const MAX_LINE: usize = 512;
 pub(crate) const ALLOW_CHANNEL: &str = "mod:allow";
-pub(crate) const UPLOAD_KINDS: [&str; 3] = ["dm", "stream", "group"];
+pub(crate) const UPLOAD_KINDS: [&str; 2] = ["dm", "group"];
 
 pub(crate) const HOSTING_ASNS: &[u32] = &[
     16509, 14618, 396982, 8075, 14061, 16276, 24940, 63949, 20473, 9009, 60068, 212238, 60781, 28753, 51167, 31898, 45102, 37963, 132203, 8100,
@@ -474,7 +474,7 @@ impl<F: Fetch, A: Ask> Detector<F, A> {
         if !public(addr) {
             return (Verdict::Allow, None);
         }
-        let Some(net) = key.and_then(|k| crate::guests::net_hash_with(k, ip)) else { return (Verdict::Allow, None) };
+        let Some(net) = key.and_then(|k| crate::net_hash::net_hash_with(k, ip)) else { return (Verdict::Allow, None) };
         match store.get(&verdict_key(&net)).await.as_deref() {
             Some("1") => (Verdict::Block { provider: PROXYCHECK }, None),
             Some("0") => (Verdict::Allow, None),
@@ -528,7 +528,7 @@ impl Ctx for crate::chat::ChatState {
 
 async fn settled<C: Ctx>(state: &C, user: Option<Uuid>, ip: &str) -> (Verdict, bool) {
     let Some(detector) = DETECTOR.get() else { return (Verdict::Allow, false) };
-    let key = crate::guests::key(state.db()).await.map_err(|e| log::warn!("vpn: {e}")).ok();
+    let key = crate::net_hash::key(state.db()).await.map_err(|e| log::warn!("vpn: {e}")).ok();
     let (verdict, asking) = detector.decide(state.redis(), key, user, ip).await;
     (verdict, asking.is_none())
 }
@@ -555,7 +555,7 @@ pub(crate) async fn gate<C: Ctx>(state: &C, user: Option<Uuid>, ip: &str, route:
 fn logged(db: &PgPool, redis: &Redis, user: Option<Uuid>, ip: &str, route: &'static str, group: Option<&str>, provider: &'static str) {
     let (db, redis, ip, group) = (db.clone(), redis.clone(), ip.to_owned(), group.map(str::to_owned));
     tokio::spawn(async move {
-        let net = match crate::guests::net_hash(&db, &ip).await {
+        let net = match crate::net_hash::net_hash(&db, &ip).await {
             Ok(Some(net)) => net,
             Ok(None) => return,
             Err(e) => {
@@ -841,7 +841,7 @@ mod tests {
     }
 
     fn net(ip: &str) -> String {
-        crate::guests::net_hash_with(&KEY, ip).unwrap()
+        crate::net_hash::net_hash_with(&KEY, ip).unwrap()
     }
 
     #[test]
@@ -1055,10 +1055,10 @@ mod tests {
     }
 
     #[test]
-    fn the_upload_kind_is_dm_stream_group_or_nothing() {
+    fn the_upload_kind_is_dm_group_or_nothing() {
         assert_eq!(upload_kind(Some("kind=dm")), Some("dm"));
         assert_eq!(upload_kind(Some("peaks=0.1,0.2&kind=group")), Some("group"));
-        assert_eq!(upload_kind(Some("kind=stream")), Some("stream"));
+        assert_eq!(upload_kind(Some("kind=public")), None);
         assert_eq!(upload_kind(Some("kind=DM")), None);
         assert_eq!(upload_kind(Some("kind=other")), None);
         assert_eq!(upload_kind(Some("")), None);
@@ -1067,7 +1067,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_upload_for_a_dm_skips_the_check_and_every_other_kind_is_checked() {
-        for (query, checked) in [(Some("kind=dm"), false), (Some("kind=stream"), true), (Some("kind=group"), true), (None, true), (Some("kind=bogus"), true)] {
+        for (query, checked) in [(Some("kind=dm"), false), (Some("kind=group"), true), (None, true), (Some("kind=bogus"), true)] {
             let calls = AtomicUsize::new(0);
             let kind = upload_kind(query);
             let answer = upload_gate(kind, || async {
@@ -1082,7 +1082,7 @@ mod tests {
             }
         }
         let calls = AtomicUsize::new(0);
-        let allowed = upload_gate(Some("stream"), || async {
+        let allowed = upload_gate(Some("group"), || async {
             calls.fetch_add(1, Ordering::SeqCst);
             Verdict::Allow
         })

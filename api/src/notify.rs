@@ -13,7 +13,6 @@ use uuid::Uuid;
 
 use crate::auth::{Account, Me};
 use crate::presence;
-use crate::test_streamers::shown_sql;
 use crate::{ApiError, ApiResult, AppState};
 
 pub(crate) const KEEP: i64 = 30;
@@ -28,7 +27,6 @@ fn not_logged_in() -> ApiError {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Kind {
-    Live,
     Follow,
     Dm,
     Chat,
@@ -39,7 +37,6 @@ pub(crate) enum Kind {
 impl Kind {
     pub(crate) fn as_str(self) -> &'static str {
         match self {
-            Kind::Live => "live",
             Kind::Follow => "follow",
             Kind::Dm => "dm",
             Kind::Chat => "chat",
@@ -51,7 +48,6 @@ impl Kind {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub(crate) struct Settings {
-    pub(crate) live: bool,
     pub(crate) follow: bool,
     pub(crate) dm: bool,
     pub(crate) chat: bool,
@@ -60,19 +56,19 @@ pub(crate) struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { live: true, follow: true, dm: true, chat: true, mention: true }
+        Settings { follow: true, dm: true, chat: true, mention: true }
     }
 }
 
 impl Settings {
     pub(crate) fn from_doc(doc: &Value) -> Settings {
         let on = |key: &str| doc.get(key).and_then(Value::as_bool).unwrap_or(true);
-        Settings { live: on("live"), follow: on("follow"), dm: on("dm"), chat: on("chat"), mention: on("mention") }
+        Settings { follow: on("follow"), dm: on("dm"), chat: on("chat"), mention: on("mention") }
     }
 
     pub(crate) fn to_doc(self) -> Value {
         let mut doc = serde_json::Map::new();
-        for (kind, on) in [(Kind::Live, self.live), (Kind::Follow, self.follow), (Kind::Dm, self.dm), (Kind::Chat, self.chat), (Kind::Mention, self.mention)] {
+        for (kind, on) in [(Kind::Follow, self.follow), (Kind::Dm, self.dm), (Kind::Chat, self.chat), (Kind::Mention, self.mention)] {
             if !on {
                 doc.insert(kind.as_str().to_owned(), Value::Bool(false));
             }
@@ -96,11 +92,6 @@ fn actor(row: Option<ActorRow>) -> Option<Actor> {
     row.map(|(id, name, verified, avatar)| Actor { id, name, verified, avatar })
 }
 
-async fn actor_by_name(db: &PgPool, name: &str) -> Result<Option<Actor>, sqlx::Error> {
-    let row: Option<ActorRow> = sqlx::query_as(&format!("SELECT {ACTOR_COLUMNS} FROM streamers WHERE name = $1")).bind(name).fetch_optional(db).await?;
-    Ok(actor(row))
-}
-
 async fn actor_by_id(db: &PgPool, id: Uuid) -> Result<Option<Actor>, sqlx::Error> {
     let row: Option<ActorRow> = sqlx::query_as(&format!("SELECT {ACTOR_COLUMNS} FROM streamers WHERE id = $1")).bind(id).fetch_optional(db).await?;
     Ok(actor(row))
@@ -110,8 +101,7 @@ struct Made {
     to: HashMap<String, i64>,
     at_ms: i64,
     text: String,
-    session: Option<i64>,
-    room: Option<String>,
+    channel: Option<String>,
     sealed: bool,
 }
 
@@ -146,60 +136,13 @@ async fn tell(redis: &Redis, kind: Kind, actor: &Actor, made: &Made) {
         &to,
         made.at_ms,
         &made.text,
-        made.session,
-        made.room.as_deref(),
+        made.channel.as_deref(),
         made.sealed,
     )
     .await;
 }
 
-type LiveRow = (i64, String, Uuid, i64);
-
-pub(crate) async fn stream_started(s: &AppState, name: &str, session: i64) {
-    if !s.live_public {
-        return;
-    }
-    if let Err(e) = live_rows(s, name, session).await {
-        log::warn!("notify: {name} live: {}", e.message());
-    }
-}
-
-async fn live_rows(s: &AppState, name: &str, session: i64) -> Result<(), ApiError> {
-    let Some(actor) = actor_by_name(&s.db, name).await? else { return Ok(()) };
-    let rows: Vec<LiveRow> = sqlx::query_as(
-        "WITH made AS (
-            INSERT INTO notifications (user_id, kind, actor_id, session)
-            SELECT f.follower_id, 'live', $1, $2
-            FROM follows f JOIN streamers u ON u.id = f.follower_id
-            WHERE f.followed_id = $1 AND u.password_hash IS NOT NULL
-              AND COALESCE((u.notify->>'live')::boolean, true)
-              AND NOT EXISTS (SELECT 1 FROM notifications n WHERE n.user_id = f.follower_id AND n.kind = 'live' AND n.session = $2)
-            RETURNING id, user_id, at
-         )
-         SELECT m.id, u.name, m.user_id, (EXTRACT(EPOCH FROM m.at) * 1000)::bigint
-         FROM made m JOIN streamers u ON u.id = m.user_id",
-    )
-    .bind(actor.id)
-    .bind(session)
-    .fetch_all(&s.db)
-    .await?;
-    if rows.is_empty() {
-        return Ok(());
-    }
-    let users: Vec<Uuid> = rows.iter().map(|r| r.2).collect();
-    clip(&s.db, &users).await?;
-    let made = Made {
-        to: rows.iter().map(|(id, login, _, _)| (login.clone(), *id)).collect(),
-        at_ms: rows.first().map_or_else(presence::now_ms, |r| r.3),
-        text: String::new(),
-        session: Some(session),
-        room: None,
-        sealed: false,
-    };
-    log::info!("notify: {name} live, {} told", rows.len());
-    tell(&s.redis, Kind::Live, &actor, &made).await;
-    Ok(())
-}
+type MadeRow = (i64, String, Uuid, i64);
 
 pub(crate) async fn followed(s: &AppState, followed: Uuid, followed_name: &str, follower: &Account) {
     if let Err(e) = follow_row(s, followed, followed_name, follower).await {
@@ -226,7 +169,7 @@ async fn follow_row(s: &AppState, followed: Uuid, followed_name: &str, follower:
     .await?;
     let Some((id, at_ms)) = row else { return Ok(()) };
     clip(&s.db, &[followed]).await?;
-    let made = Made { to: HashMap::from([(followed_name.to_owned(), id)]), at_ms, text: String::new(), session: None, room: None, sealed: false };
+    let made = Made { to: HashMap::from([(followed_name.to_owned(), id)]), at_ms, text: String::new(), channel: None, sealed: false };
     tell(&s.redis, Kind::Follow, &actor, &made).await;
     Ok(())
 }
@@ -251,7 +194,7 @@ async fn shield_row(s: &AppState, me: &Account, text: &str) -> Result<(), ApiErr
     .await?;
     let Some((id, at_ms)) = row else { return Ok(()) };
     clip(&s.db, &[me.id]).await?;
-    let made = Made { to: HashMap::from([(me.name.clone(), id)]), at_ms, text: words, session: None, room: None, sealed: false };
+    let made = Made { to: HashMap::from([(me.name.clone(), id)]), at_ms, text: words, channel: None, sealed: false };
     tell(&s.redis, Kind::Shield, &actor, &made).await;
     Ok(())
 }
@@ -300,7 +243,7 @@ async fn dm_row(s: &AppState, to: &Account, from: &Account, text: &str, sealed: 
     tx.commit().await?;
     let Some((id, at_ms)) = row else { return Ok(()) };
     clip(&s.db, &[to.id]).await?;
-    let made = Made { to: HashMap::from([(to.name.clone(), id)]), at_ms, text: words, session: None, room: None, sealed };
+    let made = Made { to: HashMap::from([(to.name.clone(), id)]), at_ms, text: words, channel: None, sealed };
     tell(&s.redis, Kind::Dm, &actor, &made).await;
     Ok(())
 }
@@ -377,7 +320,7 @@ async fn chat_rows(db: &PgPool, redis: &Redis, server: &str, channel: &str, acto
          FROM made m JOIN streamers u ON u.id = m.user_id",
         sees = crate::groups::sees_sql("m.user_id", "m.user_id = ANY($6)")
     );
-    let rows: Vec<LiveRow> = sqlx::query_as(&sql)
+    let rows: Vec<MadeRow> = sqlx::query_as(&sql)
         .bind(server)
         .bind(channel)
         .bind(actor.id)
@@ -398,69 +341,42 @@ async fn chat_rows(db: &PgPool, redis: &Redis, server: &str, channel: &str, acto
         to: rows.iter().map(|(id, login, _, _)| (login.clone(), *id)).collect(),
         at_ms: rows.first().map_or_else(presence::now_ms, |r| r.3),
         text: words,
-        session: None,
-        room: Some(room),
+        channel: Some(room),
         sealed,
     };
     tell(redis, Kind::Chat, &actor, &made).await;
     Ok(())
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Place<'a> {
-    Stream(&'a str),
-    Channel(&'a str, &'a str),
-}
-
-impl Place<'_> {
-    pub(crate) fn room(self) -> String {
-        match self {
-            Place::Stream(name) => name.to_owned(),
-            Place::Channel(server, channel) => room_of(server, channel),
-        }
-    }
-}
-
-fn mention_targets_sql(place: Place) -> String {
-    let fits = match place {
-        Place::Stream(_) => "NOT EXISTS (SELECT 1 FROM stream_bans b JOIN streamers r ON r.id = b.stream_id WHERE r.name = $3 AND b.user_id = u.id)".to_owned(),
-        Place::Channel(..) => format!(
-            "EXISTS (SELECT 1 FROM memberships m WHERE m.group_name = $3 AND m.user_id = u.id)
-              AND NOT EXISTS (SELECT 1 FROM bans b WHERE b.group_name = $3 AND b.user_id = u.id)
-              AND NOT EXISTS (SELECT 1 FROM channel_mutes cm WHERE cm.user_id = u.id AND cm.server = $3 AND cm.channel = $4)
-              AND EXISTS (SELECT 1 FROM channels c WHERE c.server = $3 AND c.name = $4 AND c.kind = 'text' AND {sees})",
-            sees = crate::groups::sees_sql("u.id", "u.id = ANY($5)")
-        ),
-    };
+fn mention_targets_sql() -> String {
     format!(
         "SELECT u.id FROM streamers u
-         WHERE u.name = ANY($1) AND u.id <> $2 AND u.password_hash IS NOT NULL AND NOT u.is_test
+         WHERE u.name = ANY($1) AND u.id <> $2 AND u.password_hash IS NOT NULL
            AND COALESCE((u.notify->>'mention')::boolean, true)
-           AND NOT EXISTS (SELECT 1 FROM streamers a WHERE a.id = $2 AND a.is_test)
-           AND {fits}
-         ORDER BY u.id"
+           AND EXISTS (SELECT 1 FROM memberships m WHERE m.group_name = $3 AND m.user_id = u.id)
+           AND NOT EXISTS (SELECT 1 FROM bans b WHERE b.group_name = $3 AND b.user_id = u.id)
+           AND NOT EXISTS (SELECT 1 FROM channel_mutes cm WHERE cm.user_id = u.id AND cm.server = $3 AND cm.channel = $4)
+           AND EXISTS (SELECT 1 FROM channels c WHERE c.server = $3 AND c.name = $4 AND c.kind = 'text' AND {sees})
+         ORDER BY u.id",
+        sees = crate::groups::sees_sql("u.id", "u.id = ANY($5)")
     )
 }
 
-async fn mention_targets(db: &PgPool, place: Place<'_>, actor: Uuid, names: &[String], admins: &[Uuid]) -> Result<Vec<Uuid>, sqlx::Error> {
+async fn mention_targets(db: &PgPool, (server, channel): (&str, &str), actor: Uuid, names: &[String], admins: &[Uuid]) -> Result<Vec<Uuid>, sqlx::Error> {
     if names.is_empty() {
         return Ok(Vec::new());
     }
-    let sql = mention_targets_sql(place);
-    let query = sqlx::query_scalar(&sql).bind(names).bind(actor);
-    match place {
-        Place::Stream(name) => query.bind(name).fetch_all(db).await,
-        Place::Channel(server, channel) => query.bind(server).bind(channel).bind(admins).fetch_all(db).await,
-    }
+    let sql = mention_targets_sql();
+    sqlx::query_scalar(&sql).bind(names).bind(actor).bind(server).bind(channel).bind(admins).fetch_all(db).await
 }
 
-async fn mention_rows(db: &PgPool, room: &str, actor: Uuid, words: &str, targets: &[Uuid], sealed: bool) -> Result<Vec<LiveRow>, sqlx::Error> {
+async fn mention_rows(db: &PgPool, room: &str, actor: Uuid, words: &str, targets: &[Uuid], sealed: bool) -> Result<Vec<MadeRow>, sqlx::Error> {
     if targets.is_empty() {
         return Ok(Vec::new());
     }
     let mut tx = db.begin().await?;
     let _held: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM streamers WHERE id = ANY($1) ORDER BY id FOR UPDATE").bind(targets).fetch_all(&mut *tx).await?;
-    let rows: Vec<LiveRow> = sqlx::query_as(
+    let rows: Vec<MadeRow> = sqlx::query_as(
         "WITH gone AS (
             DELETE FROM notifications WHERE user_id = ANY($1) AND kind = 'mention' AND room = $2 AND read_at IS NULL
          ),
@@ -495,35 +411,35 @@ async fn unthrottled(redis: &Redis, actor: Uuid, targets: Vec<Uuid>) -> Vec<Uuid
     kept
 }
 
-pub(crate) async fn mentioned_sealed(db: &PgPool, redis: &Redis, place: Place<'_>, actor: Uuid, names: &[String], admins: &[Uuid]) -> Vec<Uuid> {
-    match mention_notes(db, redis, place, actor, "", names, admins, true).await {
+pub(crate) async fn mentioned_sealed(db: &PgPool, redis: &Redis, (server, channel): (&str, &str), actor: Uuid, names: &[String], admins: &[Uuid]) -> Vec<Uuid> {
+    match mention_notes(db, redis, (server, channel), actor, "", names, admins, true).await {
         Ok(told) => told,
         Err(e) => {
-            log::warn!("notify: a sealed mention in {}: {}", place.room(), e.message());
+            log::warn!("notify: a sealed mention in {server}/{channel}: {}", e.message());
             Vec::new()
         }
     }
 }
 
-pub(crate) async fn mentioned(db: &PgPool, redis: &Redis, place: Place<'_>, actor: Uuid, text: &str, names: &[String], admins: &[Uuid]) -> Vec<Uuid> {
-    match mention_notes(db, redis, place, actor, text, names, admins, false).await {
+pub(crate) async fn mentioned(db: &PgPool, redis: &Redis, (server, channel): (&str, &str), actor: Uuid, text: &str, names: &[String], admins: &[Uuid]) -> Vec<Uuid> {
+    match mention_notes(db, redis, (server, channel), actor, text, names, admins, false).await {
         Ok(told) => told,
         Err(e) => {
-            log::warn!("notify: a mention in {}: {}", place.room(), e.message());
+            log::warn!("notify: a mention in {server}/{channel}: {}", e.message());
             Vec::new()
         }
     }
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn mention_notes(db: &PgPool, redis: &Redis, place: Place<'_>, actor: Uuid, text: &str, names: &[String], admins: &[Uuid], sealed: bool) -> Result<Vec<Uuid>, ApiError> {
-    let targets = mention_targets(db, place, actor, names, admins).await?;
+async fn mention_notes(db: &PgPool, redis: &Redis, (server, channel): (&str, &str), actor: Uuid, text: &str, names: &[String], admins: &[Uuid], sealed: bool) -> Result<Vec<Uuid>, ApiError> {
+    let targets = mention_targets(db, (server, channel), actor, names, admins).await?;
     if targets.is_empty() {
         return Ok(Vec::new());
     }
     let Some(actor) = actor_by_id(db, actor).await? else { return Ok(Vec::new()) };
     let targets = unthrottled(redis, actor.id, targets).await;
-    let room = place.room();
+    let room = room_of(server, channel);
     let words: String = text.chars().take(MENTION_CHARS).collect();
     let rows = mention_rows(db, &room, actor.id, &words, &targets, sealed).await?;
     if rows.is_empty() {
@@ -535,8 +451,7 @@ async fn mention_notes(db: &PgPool, redis: &Redis, place: Place<'_>, actor: Uuid
         to: rows.iter().map(|(id, login, _, _)| (login.clone(), *id)).collect(),
         at_ms: rows.first().map_or_else(presence::now_ms, |r| r.3),
         text: words,
-        session: None,
-        room: Some(room),
+        channel: Some(room),
         sealed,
     };
     tell(redis, Kind::Mention, &actor, &made).await;
@@ -552,45 +467,42 @@ pub(crate) async fn channel_read(db: &PgPool, reader: Uuid, room: &str) -> Resul
     Ok(done.rows_affected() > 0)
 }
 
-type ItemRow = (i64, String, String, bool, Option<i64>, i64, bool, String, Option<i64>, Uuid, Option<String>, bool);
+type ItemRow = (i64, String, String, bool, Option<i64>, i64, bool, String, Uuid, Option<String>, bool);
 
-async fn item_rows(db: &PgPool, me: Uuid, hide: bool) -> Result<Vec<ItemRow>, sqlx::Error> {
-    sqlx::query_as(concat!(
+async fn item_rows(db: &PgPool, me: Uuid) -> Result<Vec<ItemRow>, sqlx::Error> {
+    sqlx::query_as(
         "SELECT n.id, n.kind, a.name, a.password_hash IS NOT NULL, (EXTRACT(EPOCH FROM a.avatar_at))::bigint,
-                (EXTRACT(EPOCH FROM n.at) * 1000)::bigint, n.read_at IS NOT NULL, n.text, n.session, a.id, n.room, n.sealed
+                (EXTRACT(EPOCH FROM n.at) * 1000)::bigint, n.read_at IS NOT NULL, n.text, a.id, n.room, n.sealed
          FROM notifications n JOIN streamers a ON a.id = n.actor_id
-         WHERE n.user_id = $1 AND ",
-        shown_sql!("a", "$3"),
-        " ORDER BY n.id DESC
+         WHERE n.user_id = $1
+         ORDER BY n.id DESC
          LIMIT $2",
-    ))
+    )
     .bind(me)
     .bind(KEEP)
-    .bind(hide)
     .fetch_all(db)
     .await
+}
+
+fn item((id, kind, name, verified, avatar, at, read, text, actor, channel, sealed): ItemRow, badges: &HashMap<String, crate::groups::Badge>) -> Value {
+    let badge = channel.as_deref().and_then(|r| r.split_once('/')).and_then(|(server, _)| badges.get(server));
+    let mut item = json!({ "id": id, "kind": kind, "name": name, "verified": verified, "avatar": avatar, "at": at, "read": read, "text": text, "actor": actor, "channel": channel, "badge": badge });
+    if sealed {
+        item["sealed"] = json!(true);
+    }
+    item
 }
 
 async fn list(State(s): State<AppState>, Me(me): Me) -> ApiResult {
     let me = me.ok_or_else(not_logged_in)?;
     let doc: Option<Value> = sqlx::query_scalar("SELECT notify FROM streamers WHERE id = $1").bind(me.id).fetch_optional(&s.db).await?;
     let settings = doc.as_ref().map(Settings::from_doc).unwrap_or_default();
-    let rows = item_rows(&s.db, me.id, s.hide_test).await?;
-    let mut servers: Vec<String> = rows.iter().filter_map(|r| r.10.as_deref()?.split_once('/').map(|(server, _)| server.to_owned())).collect();
+    let rows = item_rows(&s.db, me.id).await?;
+    let mut servers: Vec<String> = rows.iter().filter_map(|r| r.9.as_deref()?.split_once('/').map(|(server, _)| server.to_owned())).collect();
     servers.sort();
     servers.dedup();
     let badges: HashMap<String, crate::groups::Badge> = crate::groups::badges_named(&s.db, &servers).await?.into_iter().map(|b| (b.name.clone(), b)).collect();
-    let items: Vec<Value> = rows
-        .into_iter()
-        .map(|(id, kind, name, verified, avatar, at, read, text, session, actor, room, sealed)| {
-            let badge = room.as_deref().and_then(|r| r.split_once('/')).and_then(|(server, _)| badges.get(server));
-            let mut item = json!({ "id": id, "kind": kind, "name": name, "verified": verified, "avatar": avatar, "at": at, "read": read, "text": text, "session": session, "actor": actor, "room": room, "badge": badge });
-            if sealed {
-                item["sealed"] = json!(true);
-            }
-            item
-        })
-        .collect();
+    let items: Vec<Value> = rows.into_iter().map(|row| item(row, &badges)).collect();
     Ok(Json(json!({ "settings": settings, "items": items })))
 }
 
@@ -632,8 +544,6 @@ async fn dismiss(State(s): State<AppState>, Me(me): Me, Path(id): Path<String>) 
 #[derive(Deserialize)]
 struct SettingsBody {
     #[serde(default = "on")]
-    live: bool,
-    #[serde(default = "on")]
     follow: bool,
     #[serde(default = "on")]
     dm: bool,
@@ -650,7 +560,7 @@ fn on() -> bool {
 async fn settings(State(s): State<AppState>, Me(me): Me, body: Result<Json<SettingsBody>, JsonRejection>) -> ApiResult {
     let me = me.ok_or_else(not_logged_in)?;
     let Json(body) = body?;
-    let wanted = Settings { live: body.live, follow: body.follow, dm: body.dm, chat: body.chat, mention: body.mention };
+    let wanted = Settings { follow: body.follow, dm: body.dm, chat: body.chat, mention: body.mention };
     sqlx::query("UPDATE streamers SET notify = $2 WHERE id = $1").bind(me.id).bind(wanted.to_doc()).execute(&s.db).await?;
     log::info!("{}: notifications {}", me.name, wanted.to_doc());
     Ok(Json(json!(wanted)))
@@ -676,17 +586,17 @@ mod tests {
 
     #[test]
     fn only_what_is_off_is_written() {
-        let s = Settings { live: true, follow: false, dm: false, chat: true, mention: true };
+        let s = Settings { follow: false, dm: false, chat: true, mention: true };
         assert_eq!(s.to_doc(), json!({ "follow": false, "dm": false }));
         assert_eq!(Settings::from_doc(&s.to_doc()), s);
-        assert_eq!(Settings::from_doc(&json!({ "live": "no", "dm": 0 })), Settings::default());
+        assert_eq!(Settings::from_doc(&json!({ "follow": "no", "dm": 0 })), Settings::default());
         assert!(Settings::from_doc(&json!({ "dm": false })).chat);
         assert_eq!(Settings { chat: false, ..Settings::default() }.to_doc(), json!({ "chat": false }));
     }
 
     #[test]
     fn the_json_names_every_kind() {
-        assert_eq!(serde_json::to_value(Settings::default()).unwrap(), json!({ "live": true, "follow": true, "dm": true, "chat": true, "mention": true }));
+        assert_eq!(serde_json::to_value(Settings::default()).unwrap(), json!({ "follow": true, "dm": true, "chat": true, "mention": true }));
     }
 
     #[test]
@@ -703,20 +613,13 @@ mod tests {
     }
 
     #[test]
-    fn a_mentions_room_is_the_stream_or_the_channel() {
-        assert_eq!(Place::Stream("alice").room(), "alice");
-        assert_eq!(Place::Channel("gaming-0042", "clips").room(), "gaming-0042/clips");
+    fn a_mention_is_its_kind() {
         assert_eq!(Kind::Mention.as_str(), "mention");
     }
 
     #[test]
     fn the_mention_queries_bind_what_they_use() {
-        let stream = mention_targets_sql(Place::Stream("alice"));
-        for n in 1..=3 {
-            assert!(stream.contains(&format!("${n}")), "${n} in {stream}");
-        }
-        assert!(!stream.contains("$4"));
-        let channel = mention_targets_sql(Place::Channel("vip", "general"));
+        let channel = mention_targets_sql();
         for n in 1..=5 {
             assert!(channel.contains(&format!("${n}")), "${n} in {channel}");
         }
@@ -727,6 +630,14 @@ mod tests {
     fn a_chat_rows_room_is_the_chats_key() {
         assert_eq!(room_of("gaming-0042", "clips"), "gaming-0042/clips");
         assert_eq!(crate::chat::room_key(&room_of("gaming-0042", "clips")), "chat:gaming-0042/clips");
+    }
+
+    #[test]
+    fn an_item_names_its_channel() {
+        let row: ItemRow = (7, "chat".into(), "alice".into(), true, None, 1, false, "hi".into(), Uuid::nil(), Some("gaming-0042/clips".into()), false);
+        let item = item(row, &HashMap::new());
+        assert_eq!(item["channel"], json!("gaming-0042/clips"));
+        assert!(item.get("sealed").is_none());
     }
 
     #[test]
@@ -743,25 +654,36 @@ mod tests {
             .unwrap()
     }
 
-    async fn says(pool: &PgPool, place: Place<'_>, actor: Uuid, names: &[String], text: &str) -> Vec<Uuid> {
+    async fn says(pool: &PgPool, place: (&str, &str), actor: Uuid, names: &[String], text: &str) -> Vec<Uuid> {
         let targets = mention_targets(pool, place, actor, names, &[]).await.unwrap();
-        mention_rows(pool, &place.room(), actor, &text.chars().take(MENTION_CHARS).collect::<String>(), &targets, false).await.unwrap();
+        mention_rows(pool, &room_of(place.0, place.1), actor, &text.chars().take(MENTION_CHARS).collect::<String>(), &targets, false).await.unwrap();
         targets
+    }
+
+    async fn open_group(pool: &PgPool, group: &str, members: &[Uuid]) {
+        sqlx::query("INSERT INTO groups (name, badge, color) VALUES ($1, 'MEN', '#5865f2')").bind(group).execute(pool).await.unwrap();
+        sqlx::query("INSERT INTO channels (server, name) VALUES ($1, 'general')").bind(group).execute(pool).await.unwrap();
+        for user in members {
+            sqlx::query("INSERT INTO memberships (name, group_name, user_id) SELECT name, $1, id FROM streamers WHERE id = $2").bind(group).bind(user).execute(pool).await.unwrap();
+        }
     }
 
     #[tokio::test]
     #[ignore]
-    async fn a_stream_line_naming_someone_leaves_them_one_unread_mention() {
+    async fn a_channel_line_naming_someone_leaves_them_one_unread_mention() {
         use crate::auth::tests::{row, test_db};
         let pool = test_db().await;
         let run = std::process::id();
         let n = |x: &str| format!("mn{run}-{x}");
-        let streamer = row(&pool, &n("s"), Some("h")).await;
         let sender = row(&pool, &n("a"), Some("h")).await;
         let other = row(&pool, &n("b"), Some("h")).await;
         let target = row(&pool, &n("t"), Some("h")).await;
-        let room = n("s");
-        let place = Place::Stream(&room);
+        let group = format!("mng{run}");
+        let elsewhere = format!("mne{run}");
+        open_group(&pool, &group, &[sender, other, target]).await;
+        open_group(&pool, &elsewhere, &[sender, target]).await;
+        let place = (group.as_str(), "general");
+        let room = room_of(place.0, place.1);
         let long = format!("hey @{} {}", n("t"), "x".repeat(300));
 
         assert_eq!(says(&pool, place, sender, &[n("t")], &long).await, vec![target]);
@@ -780,32 +702,30 @@ mod tests {
         says(&pool, place, sender, &[n("t")], "third").await;
         assert_eq!(mention_count(&pool, target, &room).await, (2, 1), "a read one stays and a new one comes");
 
-        let elsewhere = n("b");
-        says(&pool, Place::Stream(&elsewhere), sender, &[n("t")], "fourth").await;
-        assert_eq!(mention_count(&pool, target, &room).await, (2, 1), "another room is its own");
-        assert_eq!(mention_count(&pool, target, &elsewhere).await, (1, 1));
+        let away = (elsewhere.as_str(), "general");
+        says(&pool, away, sender, &[n("t")], "fourth").await;
+        assert_eq!(mention_count(&pool, target, &room).await, (2, 1), "another channel is its own");
+        assert_eq!(mention_count(&pool, target, &room_of(away.0, away.1)).await, (1, 1));
 
-        sqlx::query("DELETE FROM streamers WHERE id = ANY($1)").bind(vec![streamer, sender, other, target]).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM groups WHERE name = ANY($1)").bind(vec![group, elsewhere]).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM streamers WHERE id = ANY($1)").bind(vec![sender, other, target]).execute(&pool).await.unwrap();
     }
 
     #[tokio::test]
     #[ignore]
-    async fn no_mention_for_oneself_a_test_streamer_a_guest_a_banned_name_or_one_who_turned_it_off() {
+    async fn no_mention_for_oneself_a_name_without_an_account_or_one_who_turned_it_off() {
         use crate::auth::tests::{row, test_db};
         let pool = test_db().await;
         let run = std::process::id();
         let n = |x: &str| format!("mx{run}-{x}");
-        let streamer = row(&pool, &n("s"), Some("h")).await;
         let sender = row(&pool, &n("a"), Some("h")).await;
         let fine = row(&pool, &n("f"), Some("h")).await;
-        let guest = row(&pool, &n("u"), None).await;
-        let banned = row(&pool, &n("b"), Some("h")).await;
+        let bare = row(&pool, &n("u"), None).await;
         let quiet = row(&pool, &n("q"), Some("h")).await;
-        let dummy = row(&pool, &n("t"), Some("h")).await;
-        sqlx::query("UPDATE streamers SET is_test = true WHERE id = $1").bind(dummy).execute(&pool).await.unwrap();
-        sqlx::query("INSERT INTO stream_bans (stream_id, user_id) VALUES ($1, $2)").bind(streamer).bind(banned).execute(&pool).await.unwrap();
-        let room = n("s");
-        let place = Place::Stream(&room);
+        let group = format!("mxg{run}");
+        open_group(&pool, &group, &[sender, fine, bare, quiet]).await;
+        let place = (group.as_str(), "general");
+        let room = room_of(place.0, place.1);
 
         sqlx::query("UPDATE streamers SET notify = $2 WHERE id = $1").bind(quiet).bind(Settings { mention: false, ..Settings::default() }.to_doc()).execute(&pool).await.unwrap();
         assert!(says(&pool, place, sender, &[n("q")], "hi").await.is_empty(), "the setting off");
@@ -814,15 +734,13 @@ mod tests {
         assert_eq!(says(&pool, place, sender, &[n("q")], "hi").await, vec![quiet], "another kind off leaves mentions on");
 
         assert!(says(&pool, place, sender, &[n("a")], "me").await.is_empty(), "never oneself");
-        assert!(says(&pool, place, sender, &[n("t")], "hi").await.is_empty(), "never a test streamer");
-        assert!(says(&pool, place, dummy, &[n("f")], "hi").await.is_empty(), "never from a test streamer");
         assert!(says(&pool, place, sender, &[n("u")], "hi").await.is_empty(), "never a name without an account");
-        assert!(says(&pool, place, sender, &[n("b")], "hi").await.is_empty(), "never one banned from the chat");
-        assert_eq!(says(&pool, place, sender, &[n("a"), n("t"), n("f"), n("nobody")], "hi").await, vec![fine]);
-        let made: i64 = sqlx::query_scalar("SELECT count(*) FROM notifications WHERE kind = 'mention' AND user_id = ANY($1)").bind(vec![sender, guest, banned, dummy]).fetch_one(&pool).await.unwrap();
+        assert_eq!(says(&pool, place, sender, &[n("a"), n("f"), n("nobody")], "hi").await, vec![fine]);
+        let made: i64 = sqlx::query_scalar("SELECT count(*) FROM notifications WHERE kind = 'mention' AND user_id = ANY($1)").bind(vec![sender, bare]).fetch_one(&pool).await.unwrap();
         assert_eq!(made, 0);
 
-        sqlx::query("DELETE FROM streamers WHERE id = ANY($1)").bind(vec![streamer, sender, fine, guest, banned, quiet, dummy]).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM streamers WHERE id = ANY($1)").bind(vec![sender, fine, bare, quiet]).execute(&pool).await.unwrap();
     }
 
     #[tokio::test]
@@ -855,8 +773,8 @@ mod tests {
         }
         sqlx::query("INSERT INTO channel_mutes (user_id, server, channel) VALUES ($1, $2, 'secret')").bind(muted).bind(&group).execute(&pool).await.unwrap();
         sqlx::query("INSERT INTO bans (group_name, user_id) VALUES ($1, $2)").bind(&group).bind(banned).execute(&pool).await.unwrap();
-        let place = Place::Channel(&group, "secret");
-        let room = place.room();
+        let place = (group.as_str(), "secret");
+        let room = room_of(place.0, place.1);
         let everyone: Vec<String> = ["s", "x", "m", "b", "o"].iter().map(|x| n(x)).collect();
 
         assert_eq!(says(&pool, place, sender, &everyone, "hi all").await, vec![sees]);
@@ -866,35 +784,13 @@ mod tests {
         assert_eq!(mention_count(&pool, sees, &room).await, (1, 1));
         let admitted = mention_targets(&pool, place, sender, &[n("x")], &[blind]).await.unwrap();
         assert_eq!(admitted, vec![blind], "a site admin sees every channel");
-        assert!(mention_targets(&pool, Place::Channel(&group, "nowhere"), sender, &[n("s")], &[]).await.unwrap().is_empty());
+        assert!(mention_targets(&pool, (&group, "nowhere"), sender, &[n("s")], &[]).await.unwrap().is_empty());
 
         assert!(channel_read(&pool, sees, &room).await.unwrap(), "reading the channel reads its mention");
         assert_eq!(mention_count(&pool, sees, &room).await, (1, 0));
 
         sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
         sqlx::query("DELETE FROM streamers WHERE id = ANY($1)").bind(vec![sender, sees, blind, muted, banned, outside]).execute(&pool).await.unwrap();
-    }
-
-    #[tokio::test]
-    #[ignore]
-    async fn a_test_streamers_row_in_the_inbox_is_hidden_only_when_asked() {
-        use crate::auth::tests::{row, test_db};
-        let pool = test_db().await;
-        let run = std::process::id();
-        let owner = row(&pool, &format!("owner6-{run}"), Some("owner-hash")).await;
-        let human = row(&pool, &format!("actor6-{run}"), Some("actor-hash")).await;
-        let dummy = format!("dummy-n{run}");
-        crate::test_streamers::mark(&pool, &dummy).await.unwrap();
-        let dummy_id: Uuid = sqlx::query_scalar("SELECT id FROM streamers WHERE name = $1").bind(&dummy).fetch_one(&pool).await.unwrap();
-        for actor in [human, dummy_id] {
-            sqlx::query("INSERT INTO notifications (user_id, kind, actor_id, session) VALUES ($1, 'live', $2, 1)").bind(owner).bind(actor).execute(&pool).await.unwrap();
-        }
-        let names = |rows: Vec<ItemRow>| rows.into_iter().map(|r| r.2).collect::<Vec<_>>();
-        let shown = names(item_rows(&pool, owner, false).await.unwrap());
-        assert!(shown.contains(&dummy) && shown.contains(&format!("actor6-{run}")), "{shown:?}");
-        let hidden = names(item_rows(&pool, owner, true).await.unwrap());
-        assert_eq!(hidden, vec![format!("actor6-{run}")]);
-        sqlx::query("DELETE FROM streamers WHERE id = ANY($1)").bind(vec![owner, human, dummy_id]).execute(&pool).await.unwrap();
     }
 
     #[tokio::test]

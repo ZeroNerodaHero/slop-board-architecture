@@ -77,7 +77,7 @@ ensure_role() {
   pw="$(db_password ADMIN_DB_PASSWORD)"
   rw="$(db_password ADMIN_RW_DB_PASSWORD)"
   say "roles admin_ro (reads) and admin_rw (the group cap and admin accounts) on $DB_CONTAINER"
-  "${DOCKER[@]}" exec -i "$DB_CONTAINER" psql -q -X -v ON_ERROR_STOP=1 -U stream -d stream <<SQL
+  "${DOCKER[@]}" exec -i "$DB_CONTAINER" psql -1 -q -X -v ON_ERROR_STOP=1 -U nodentity -d nodentity <<SQL
 DO \$\$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'admin_ro') THEN
@@ -93,22 +93,16 @@ ALTER ROLE admin_ro SET default_transaction_read_only = on;
 ALTER ROLE admin_ro SET statement_timeout = '5s';
 ALTER ROLE admin_rw WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT CONNECTION LIMIT 4 PASSWORD '$rw';
 ALTER ROLE admin_rw SET statement_timeout = '5s';
-GRANT CONNECT ON DATABASE stream TO admin_ro, admin_rw;
+GRANT CONNECT ON DATABASE nodentity TO admin_ro, admin_rw;
 GRANT USAGE ON SCHEMA public TO admin_ro, admin_rw;
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM admin_ro, admin_rw;
-GRANT SELECT (id, name, created_at, is_test, bio, about, status, offline_note, renamed_at, offline_at, chat_mode, external_chat, avatar_at, groups_cap) ON streamers TO admin_ro;
+GRANT SELECT (id, name, created_at, bio, about, status, renamed_at, avatar_at, groups_cap) ON users TO admin_ro;
 GRANT SELECT (name, title, tag, badge, color, created_at, public, adult_content, icon_at, tab_title) ON groups TO admin_ro;
 GRANT SELECT (user_id, group_name, owner, joined_at, is_primary) ON memberships TO admin_ro;
 GRANT SELECT (user_id, provider, email, display_name, created_at) ON oauth_identities TO admin_ro;
-GRANT SELECT (user_id, added_at) ON site_jannies TO admin_ro;
 GRANT SELECT (user_id, last_seen) ON logins TO admin_ro;
 GRANT SELECT (group_name, user_id, by_id, reason, banned_at) ON bans TO admin_ro;
 GRANT SELECT (group_name, user_id, until, reason) ON timeouts TO admin_ro;
-GRANT SELECT (stream_id, user_id, reason, banned_at) ON stream_bans TO admin_ro;
-GRANT SELECT (stream_id, user_id, until, reason) ON stream_timeouts TO admin_ro;
-GRANT SELECT (stream_id, user_id) ON stream_jannies TO admin_ro;
-GRANT SELECT (streamer, started_at, ended_at, peak_viewers) ON stream_sessions TO admin_ro;
-GRANT SELECT (user_id, platform, external_name, enabled, created_at) ON stream_destinations TO admin_ro;
 GRANT SELECT (user_id) ON chat_lines TO admin_ro;
 GRANT SELECT (server, name, kind, created_at, position) ON channels TO admin_ro;
 GRANT SELECT (id, group_name, name, created_by, created_at) ON group_emotes TO admin_ro;
@@ -116,41 +110,19 @@ GRANT SELECT (from_id, to_id) ON dms TO admin_ro;
 GRANT SELECT (follower_id, followed_id, followed_at) ON follows TO admin_ro;
 GRANT SELECT (id, group_name, name, color) ON roles TO admin_ro;
 GRANT SELECT (user_id, role_id) ON role_members TO admin_ro;
-GRANT SELECT (id) ON streamers TO admin_rw;
-GRANT UPDATE (groups_cap) ON streamers TO admin_rw;
-SQL
-  if [ "$("${DOCKER[@]}" exec -i "$DB_CONTAINER" psql -q -X -At -U stream -d stream -c "SELECT to_regclass('public.admin_accounts') IS NOT NULL")" = t ]; then
-    "${DOCKER[@]}" exec -i "$DB_CONTAINER" psql -q -X -v ON_ERROR_STOP=1 -U stream -d stream <<SQL
-GRANT SELECT (id, username, password_hash, generation, streamer_id, created_at, created_by, password_set_at, revoked_at, revoked_by, last_login_at) ON admin_accounts TO admin_ro;
-GRANT SELECT (id, revoked_at, generation) ON admin_accounts TO admin_rw;
-GRANT INSERT (id, username, password_hash, created_by) ON admin_accounts TO admin_rw;
-GRANT UPDATE (password_hash, password_set_at, generation, revoked_at, revoked_by, last_login_at) ON admin_accounts TO admin_rw;
-SQL
-    if [ "$("${DOCKER[@]}" exec -i "$DB_CONTAINER" psql -q -X -At -U stream -d stream -c "SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'admin_accounts' AND column_name IN ('admin_level', 'stats_level')")" = 2 ]; then
-      "${DOCKER[@]}" exec -i "$DB_CONTAINER" psql -q -X -v ON_ERROR_STOP=1 -U stream -d stream <<SQL
-GRANT SELECT (admin_level, stats_level) ON admin_accounts TO admin_ro;
-GRANT SELECT (admin_level, stats_level) ON admin_accounts TO admin_rw;
-GRANT INSERT (admin_level, stats_level) ON admin_accounts TO admin_rw;
-GRANT UPDATE (admin_level, stats_level) ON admin_accounts TO admin_rw;
-SQL
-    else
-      note "no admin_level and stats_level yet (migration 0055): logins, levels and the users panel fail until the main api applies it, then run ./scripts/deploy.sh admin role (docs/shared-accounts.md)"
-    fi
-  else
-    note "no admin_accounts table yet (migration 0045): only the env login works until the api applies it"
-  fi
-  if [ "$("${DOCKER[@]}" exec -i "$DB_CONTAINER" psql -q -X -At -U stream -d stream -c "SELECT to_regclass('public.group_ip_bans') IS NOT NULL")" = t ]; then
-    "${DOCKER[@]}" exec -i "$DB_CONTAINER" psql -q -X -v ON_ERROR_STOP=1 -U stream -d stream <<SQL
+GRANT SELECT (id, username, password_hash, generation, user_id, created_at, created_by, password_set_at, revoked_at, revoked_by, last_login_at, admin_level, stats_level) ON admin_accounts TO admin_ro;
 GRANT SELECT ON group_ip_bans, ip_allow, ip_block_log, account_nets TO admin_ro;
+GRANT SELECT (id) ON users TO admin_rw;
+GRANT UPDATE (groups_cap) ON users TO admin_rw;
+GRANT SELECT (id, revoked_at, generation, admin_level, stats_level) ON admin_accounts TO admin_rw;
+GRANT INSERT (id, username, password_hash, created_by, admin_level, stats_level) ON admin_accounts TO admin_rw;
+GRANT UPDATE (password_hash, password_set_at, generation, revoked_at, revoked_by, last_login_at, admin_level, stats_level) ON admin_accounts TO admin_rw;
 GRANT SELECT, INSERT, UPDATE ON ip_allow TO admin_rw;
 GRANT SELECT (id, group_name, user_id, lifted_at) ON group_ip_bans TO admin_rw;
 GRANT UPDATE (lifted_at, lifted_by) ON group_ip_bans TO admin_rw;
 GRANT USAGE ON SEQUENCE ip_allow_id_seq TO admin_rw;
 SQL
-  else
-    note "no group_ip_bans table yet (migration 0059): the ip ban panels fail until the main api applies it, then run ./scripts/deploy.sh admin role (docs/ip-bans-and-vpn.md)"
-  fi
-  note "admin_ro reads only what the admin site and the stats mod tab show; admin_rw sets streamers.groups_cap, accounts with their levels, the ip whitelist and ip ban lifts"
+  note "admin_ro reads only what the admin site and the stats mod tab show; admin_rw sets users.groups_cap, accounts with their levels, the ip whitelist and ip ban lifts"
 }
 
 wait_healthy() {
@@ -166,15 +138,16 @@ wait_healthy() {
   die "admin did not come up on http://$ip:$PORT"
 }
 
-media_addr() {
-  local key="$1" name="$2" port="$3" ip="$4" v
-  v="${!key:-$(env_value "$key")}"
+voice_addr() {
+  local v ip
+  v="${ADMIN_VOICE_ADDR:-$(env_value ADMIN_VOICE_ADDR)}"
   if [ -z "$v" ]; then
-    if "${DOCKER[@]}" ps --format '{{.Names}}' | grep -qx "$name"; then
-      v="$name:$port"
+    if "${DOCKER[@]}" ps --format '{{.Names}}' | grep -qx voice; then
+      v="voice:7881"
     else
+      ip="$(bind_ip)"
       v="$(env_value ADMIN_HUB_IP)"
-      v="${v:-${ip%.*}.1}:$port"
+      v="${v:-${ip%.*}.1}:7881"
     fi
   fi
   printf '%s' "$v"
@@ -183,7 +156,7 @@ media_addr() {
 deploy() {
   local ip voice
   ip="$(bind_ip)"
-  voice="$(media_addr ADMIN_VOICE_ADDR voice 7881 "$ip")"
+  voice="$(voice_addr)"
   note "site stats from voice $voice"
   ensure_db_password
   check_login

@@ -18,12 +18,11 @@ use crate::notify;
 use crate::presence;
 use crate::{valid_name, ApiError, ApiResult, AppState};
 
-pub(crate) const BOT_GROUP: &str = "bot";
 const JOIN_SEGMENT: &str = "join";
 const TRENDING_SEGMENT: &str = "trending";
 
 fn reserved_group(name: &str) -> bool {
-    name == BOT_GROUP || name == JOIN_SEGMENT || name == TRENDING_SEGMENT
+    name == JOIN_SEGMENT || name == TRENDING_SEGMENT
 }
 const MAX_BADGE_CHARS: usize = 12;
 const MAX_TICKER_CHARS: usize = 4;
@@ -80,17 +79,13 @@ impl From<BadgeRow> for Badge {
     }
 }
 
-pub(crate) async fn badges_of(db: &PgPool, user: Option<Uuid>, bot: bool) -> Result<Vec<Badge>, sqlx::Error> {
+pub(crate) async fn badges_of(db: &PgPool, user: Uuid) -> Result<Vec<Badge>, sqlx::Error> {
     let rows: Vec<BadgeRow> = sqlx::query_as(&format!(
         "SELECT {BADGE_COLUMNS} FROM groups g
          LEFT JOIN memberships m ON m.group_name = g.name AND m.user_id = $1
-         WHERE (g.name = $2 AND $3)
-            OR g.name = ({BADGE_GROUP})
-         ORDER BY g.name = $2 DESC"
+         WHERE g.name = ({BADGE_GROUP})"
     ))
     .bind(user)
-    .bind(BOT_GROUP)
-    .bind(bot)
     .fetch_all(db)
     .await?;
     Ok(rows.into_iter().map(Badge::from).collect())
@@ -494,7 +489,6 @@ fn group_json((name, badge, color, about, made_by, members, mine, public, title,
         "banner": banner,
         "primary": primary,
         "favorite": favorite,
-        "automatic": name == BOT_GROUP,
     })
 }
 
@@ -514,12 +508,11 @@ async fn listed(db: &PgPool, me: Option<Uuid>) -> Result<Vec<GroupRow>, sqlx::Er
                 g.text_color, COALESCE(g.slug, g.name)
          FROM groups g
          LEFT JOIN streamers maker ON maker.id = g.created_by_id
-         WHERE (g.public AND NOT g.adult_content) OR g.name = $2
+         WHERE (g.public AND NOT g.adult_content)
             OR EXISTS (SELECT 1 FROM memberships m WHERE m.group_name = g.name AND m.user_id = $1)
-         ORDER BY g.name = $2 DESC, g.created_at, g.name",
+         ORDER BY g.created_at, g.name",
     )
     .bind(me)
-    .bind(BOT_GROUP)
     .fetch_all(db)
     .await
 }
@@ -632,9 +625,6 @@ async fn create(State(s): State<AppState>, Me(me): Me, body: Result<Json<NewGrou
 async fn join(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me, headers: axum::http::HeaderMap) -> Result<axum::response::Response, ApiError> {
     let me = me.ok_or_else(not_logged_in)?;
     let group = group_name(&group)?;
-    if group == BOT_GROUP {
-        return Err(ApiError::new(StatusCode::FORBIDDEN, "bot is automatic: a bot's chat socket says so. nobody joins it"));
-    }
     let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM groups WHERE name = $1)").bind(&group).fetch_one(&s.db).await?;
     if !exists {
         return Err(no_such_group());
@@ -743,9 +733,6 @@ async fn clear_primary(State(s): State<AppState>, Path(group): Path<String>, Me(
 }
 
 pub(crate) async fn delete_if_empty(s: &AppState, group: &str) -> Result<(), sqlx::Error> {
-    if group == BOT_GROUP {
-        return Ok(());
-    }
     if member_count(&s.db, group).await? > 0 {
         return Ok(());
     }
@@ -766,9 +753,6 @@ pub(crate) async fn delete_if_empty(s: &AppState, group: &str) -> Result<(), sql
 async fn remove(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me) -> Result<StatusCode, ApiError> {
     let who = me.ok_or_else(not_logged_in)?;
     let group = group_name(&group)?;
-    if group == BOT_GROUP {
-        return Err(ApiError::new(StatusCode::FORBIDDEN, "bot is built in"));
-    }
     let made_by: Option<Option<Uuid>> = sqlx::query_scalar("SELECT created_by_id FROM groups WHERE name = $1").bind(&group).fetch_optional(&s.db).await?;
     let Some(made_by) = made_by else { return Err(no_such_group()) };
     let owner: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM memberships WHERE user_id = $1 AND group_name = $2 AND owner)")
@@ -792,9 +776,6 @@ async fn remove(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me
 pub(crate) fn channel_names(server: &str, channel: &str) -> Result<(String, String), ApiError> {
     let server = group_name(server)?;
     let channel = group_name(channel)?;
-    if server == BOT_GROUP {
-        return Err(ApiError::new(StatusCode::NOT_FOUND, "bot is not a server"));
-    }
     if RESERVED_CHANNELS.contains(&channel.as_str()) {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "that name is reserved"));
     }
@@ -916,11 +897,6 @@ pub(crate) async fn channels_of(s: &AppState, server: &str, user: Option<Uuid>, 
         .collect())
 }
 
-pub(crate) async fn live_in(s: &AppState, group: &str) -> Result<Vec<String>, ApiError> {
-    let mut living = live_members(&s.db, &live_names(s).await?).await?;
-    Ok(living.remove(group).unwrap_or_default())
-}
-
 #[derive(Serialize)]
 struct ServerView {
     name: String,
@@ -942,35 +918,9 @@ struct ServerView {
     joined_at: Option<i64>,
     created_at: i64,
     favorite: bool,
-    live: Vec<String>,
     channels: Vec<ChannelView>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     muted: Vec<String>,
-}
-
-async fn live_names(s: &AppState) -> Result<Vec<String>, ApiError> {
-    Ok(crate::live_set(s).await?.iter().cloned().collect())
-}
-
-pub(crate) async fn live_members(db: &PgPool, names: &[String]) -> Result<HashMap<String, Vec<String>>, sqlx::Error> {
-    let mut by_group: HashMap<String, Vec<String>> = HashMap::new();
-    if names.is_empty() {
-        return Ok(by_group);
-    }
-    let rows: Vec<(String, String)> = sqlx::query_as(
-        "SELECT m.group_name, s.name FROM memberships m
-         JOIN streamers s ON s.id = m.user_id
-         WHERE s.name = ANY($1) AND m.group_name <> $2
-         ORDER BY s.name",
-    )
-    .bind(names)
-    .bind(BOT_GROUP)
-    .fetch_all(db)
-    .await?;
-    for (group, name) in rows {
-        by_group.entry(group).or_default().push(name);
-    }
-    Ok(by_group)
 }
 
 struct ExploreRow {
@@ -1034,11 +984,6 @@ impl<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow> for ExploreRow {
     }
 }
 
-fn live_first(mut servers: Vec<ServerView>) -> Vec<ServerView> {
-    servers.sort_by(|a, b| a.live.is_empty().cmp(&b.live.is_empty()));
-    servers
-}
-
 fn favorites_first(mut servers: Vec<ServerView>) -> Vec<ServerView> {
     servers.sort_by(|a, b| b.favorite.cmp(&a.favorite));
     servers
@@ -1076,18 +1021,16 @@ async fn explore_rows(db: &PgPool, user: Option<Uuid>, admin: bool) -> Result<Ve
          FROM groups g
          LEFT JOIN channels c ON c.server = g.name AND {}
          LEFT JOIN streamers cm ON cm.id = c.created_by_id
-         WHERE g.name <> $3
-           AND ((g.public AND NOT g.adult_content) OR EXISTS (SELECT 1 FROM memberships m WHERE m.group_name = g.name AND m.user_id = $1))
+         WHERE (g.public AND NOT g.adult_content) OR EXISTS (SELECT 1 FROM memberships m WHERE m.group_name = g.name AND m.user_id = $1)
          ORDER BY g.created_at, g.name, c.position NULLS LAST, c.created_at, c.name",
         sees_sql("$1", "$2")
     );
-    sqlx::query_as(&sql).bind(user).bind(admin).bind(BOT_GROUP).fetch_all(db).await
+    sqlx::query_as(&sql).bind(user).bind(admin).fetch_all(db).await
 }
 
 async fn explore(State(s): State<AppState>, Me(me): Me) -> ApiResult {
     let user = me.as_ref().map(|a| a.id);
     let admin = me.as_ref().is_some_and(|a| s.admins.iter().any(|admin| admin.id == a.id));
-    let mut living = live_members(&s.db, &live_names(&s).await?).await?;
     let owned: Vec<String> = sqlx::query_scalar("SELECT group_name FROM memberships WHERE user_id = $1 AND owner").bind(user).fetch_all(&s.db).await?;
     let rows = explore_rows(&s.db, user, admin).await?;
     let cap = match user {
@@ -1098,7 +1041,6 @@ async fn explore(State(s): State<AppState>, Me(me): Me) -> ApiResult {
     let mut servers: Vec<ServerView> = Vec::new();
     for row in rows {
         if servers.last().is_none_or(|server| server.name != row.name) {
-            let live = living.remove(&row.name).unwrap_or_default();
             let owner = owned.contains(&row.name);
             let muted = if row.mine { mutes.remove(&row.name).unwrap_or_default() } else { Vec::new() };
             servers.push(ServerView {
@@ -1120,7 +1062,6 @@ async fn explore(State(s): State<AppState>, Me(me): Me) -> ApiResult {
                 joined_at: row.joined_at,
                 created_at: row.created_at,
                 favorite: row.favorite,
-                live,
                 channels: Vec::new(),
                 muted
             });
@@ -1143,7 +1084,7 @@ async fn explore(State(s): State<AppState>, Me(me): Me) -> ApiResult {
         }
     }
     let (yours, discover): (Vec<ServerView>, Vec<ServerView>) = servers.into_iter().partition(|server| server.mine);
-    Ok(Json(json!({ "yours": favorites_first(live_first(yours)), "discover": live_first(discover), "groups_per_owner": cap })))
+    Ok(Json(json!({ "yours": favorites_first(yours), "discover": discover, "groups_per_owner": cap })))
 }
 
 #[derive(Deserialize)]
@@ -1275,9 +1216,6 @@ async fn reorder_channels(State(s): State<AppState>, Path(group): Path<String>, 
     let who = me.ok_or_else(not_logged_in)?;
     let Json(body) = body?;
     let server = group_name(&group)?;
-    if server == BOT_GROUP {
-        return Err(ApiError::new(StatusCode::NOT_FOUND, "bot is not a server"));
-    }
     let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM groups WHERE name = $1)").bind(&server).fetch_one(&s.db).await?;
     if !exists {
         return Err(no_such_group());
@@ -1540,9 +1478,6 @@ async fn read_channel(State(s): State<AppState>, Path((group, channel)): Path<(S
 
 async fn messages(State(s): State<AppState>, Path(group): Path<String>, Query(q): Query<MessagesQuery>, Me(me): Me) -> ApiResult {
     let server = group_name(&group)?;
-    if server == BOT_GROUP {
-        return Err(ApiError::new(StatusCode::NOT_FOUND, "bot is not a server"));
-    }
     let limit = q.limit.unwrap_or(MESSAGES_PER_CHANNEL).clamp(1, MESSAGES_PER_CHANNEL);
     let before = match (&q.before, &q.channel) {
         (Some(_), None) => return Err(ApiError::new(StatusCode::BAD_REQUEST, "before needs a channel")),
@@ -1840,7 +1775,6 @@ mod tests {
         assert!(channel_names("vip", "search").is_err());
         assert!(channel_names("vip", "by").is_err());
         assert!(channel_names("vip", "around").is_err());
-        assert!(channel_names("bot", "general").is_err());
         assert_eq!(channel_names("VIP", "General").unwrap(), ("vip".into(), "general".into()));
     }
 
@@ -1972,9 +1906,8 @@ mod tests {
     fn only_a_group_path_names_a_segment() {
         assert_eq!(group_segment("/api/groups/t4t-7236"), Some(("t4t-7236", "")));
         assert_eq!(group_segment("/api/groups/t4t-7236/channels/general"), Some(("t4t-7236", "/channels/general")));
-        assert_eq!(group_segment("/api/groups/bot/join"), None);
         assert_eq!(group_segment("/api/groups/join/AbC123"), None);
-        assert!(reserved_group("join") && reserved_group("bot") && reserved_group("trending") && !reserved_group("joiners"));
+        assert!(reserved_group("join") && reserved_group("trending") && !reserved_group("joiners"));
         assert_eq!(group_segment("/api/groups/"), None);
         assert_eq!(group_segment("/api/groups/A%20B"), None);
         assert_eq!(group_segment("/api/groupsx/a"), None);
@@ -2002,7 +1935,7 @@ mod tests {
         assert_eq!(rename_group(&pool, &slug, "BAD NAME!").await.err().unwrap().status(), StatusCode::BAD_REQUEST);
         assert_eq!(rename_group(&pool, &slug, &"x".repeat(33)).await.err().unwrap().status(), StatusCode::BAD_REQUEST);
         assert_eq!(rename_group(&pool, &slug, "").await.err().unwrap().status(), StatusCode::BAD_REQUEST);
-        assert_eq!(rename_group(&pool, &slug, "bot").await.err().unwrap().status(), StatusCode::CONFLICT);
+        assert_eq!(rename_group(&pool, &slug, "trending").await.err().unwrap().status(), StatusCode::CONFLICT);
         assert_eq!(rename_group(&pool, &format!("{prefix}none"), "fine").await.err().unwrap().status(), StatusCode::NOT_FOUND);
         let same = rename_group(&pool, &slug, &format!("{prefix}old")).await.expect("same name is a no-op");
         assert_eq!((same.title.as_str(), same.renamed_at, same.slug.as_str()), (format!("{prefix}old").as_str(), None, slug.as_str()));

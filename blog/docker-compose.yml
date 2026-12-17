@@ -10,7 +10,7 @@ services:
   blog-api:
     build:
       context: ./api
-    image: stream-blog-api:${BLOG_TAG:-latest}
+    image: nodentity-blog-api:${BLOG_TAG:-latest}
     container_name: blog-api
     restart: unless-stopped
     logging: *default-logging
@@ -41,7 +41,7 @@ services:
   blog-web:
     build:
       context: ./web
-    image: stream-blog-web:${BLOG_TAG:-latest}
+    image: nodentity-blog-web:${BLOG_TAG:-latest}
     container_name: blog-web
     restart: unless-stopped
     logging: *default-logging
@@ -63,5 +63,5 @@ services:
 networks:
   core:
     external: true
-    name: ${BLOG_CORE_NETWORK:-stream_default}
+    name: ${BLOG_CORE_NETWORK:-nodentity_default}
   inside:

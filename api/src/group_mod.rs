@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 
 use crate::auth::Me;
 use crate::chat::clean_text;
-use crate::groups::{self, BOT_GROUP};
+use crate::groups;
 use crate::mod_pages;
 use crate::s3;
 use crate::{ApiError, ApiResult, AppState};
@@ -188,9 +188,6 @@ fn no_power() -> ApiError {
 
 pub(crate) async fn server(db: &sqlx::PgPool, raw: &str) -> Result<String, ApiError> {
     let name = groups::group_name(raw)?;
-    if name == BOT_GROUP {
-        return Err(ApiError::new(StatusCode::NOT_FOUND, "bot is not a server"));
-    }
     groups::key_of(db, &name).await?.ok_or_else(missing)
 }
 
@@ -451,7 +448,6 @@ pub(crate) async fn room(State(s): State<AppState>, Path(group): Path<String>, Q
     let roles = roles_of(&s.db, &group).await?;
     let channels = groups::channels_of(&s, &group, user, admin).await?;
     let sees = crate::moderate::sees_group(public, adult, mine, admin);
-    let live = if sees { groups::live_in(&s, &group).await? } else { Vec::new() };
     let muted = groups::muted_in(&s.db, user, &group).await?;
     let seen = groups::visible_channels(&s.db, &group, user, admin).await?;
     let pins = crate::pins::pinned_ids(&s.db, &group, &seen).await?;
@@ -498,7 +494,6 @@ pub(crate) async fn room(State(s): State<AppState>, Path(group): Path<String>, Q
         "channels": channels,
         "muted": muted,
         "pins": pins,
-        "live": live,
         "voice": voice,
         "roster": roster,
         "roster_next": roster_next,
@@ -2528,7 +2523,7 @@ mod tests {
 
     fn line(id: &str, text: &str) -> crate::chat::Line {
         serde_json::from_value(json!({
-            "id": id, "from": "al", "text": text, "streamer": false, "verified": true, "groups": [],
+            "id": id, "from": "al", "text": text, "verified": true, "groups": [],
             "avatar": null, "oauth_verified": false, "at": 0
         }))
         .unwrap()

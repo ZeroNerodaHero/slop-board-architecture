@@ -80,7 +80,7 @@ node_py() {
 }
 start_fleet() {
   sudo env RUST_LOG=info BUILD=hubbuild FLEET_DIR="$D/fleet" DATA_DIR="$D/data" PORT="$PORT" CADDY_ADMIN_SOCKET="$D/caddy/admin.sock" OPS_TOKEN=hubtok \
-    FLEET_SCALE_REALTIME=1 FLEET_HUB_PROBE_HOSTS=api=127.0.0.5,chat=127.0.0.5,events=127.0.0.5,home=127.0.0.5,relay=127.0.0.5 "$BIN" fleet >>"$D/fleet.log" 2>&1 &
+    FLEET_SCALE_REALTIME=1 FLEET_HUB_PROBE_HOSTS=api=127.0.0.5,chat=127.0.0.5,events=127.0.0.5 "$BIN" fleet >>"$D/fleet.log" 2>&1 &
   FLEET_PID=$!
   PIDS+=("$FLEET_PID")
   for _ in $(seq 1 40); do curl -s -o /dev/null "http://127.0.0.1:$PORT/health" && return 0; sleep 0.5; done
@@ -142,18 +142,19 @@ done
 mkdir -p "$P" "$D/fleet/nodes/pc1" "$D/data" "$D/caddy" "$D/pages" "$D/node/secrets" "$D/bin"
 
 echo "== set up: postgres, redis, caddy, fleet, a hub and a node with 3 api and 2 chat"
-"${ENGINE[@]}" run -d --name slop-roll-pg --network host -e POSTGRES_USER=stream -e POSTGRES_PASSWORD=rolltestpw -e POSTGRES_DB=stream \
+"${ENGINE[@]}" run -d --name slop-roll-pg --network host -e POSTGRES_USER=nodentity -e POSTGRES_PASSWORD=rolltestpw -e POSTGRES_DB=nodentity \
   postgres:17-alpine -c port="$PG_PORT" -c listen_addresses=127.0.0.1 >/dev/null
 "${ENGINE[@]}" run -d --name slop-roll-redis --network host redis:7-alpine redis-server --port "$REDIS_PORT" --bind 127.0.0.1 --save '' --appendonly no >/dev/null
-for _ in $(seq 1 120); do "${ENGINE[@]}" exec slop-roll-pg pg_isready -h 127.0.0.1 -p "$PG_PORT" -U stream >/dev/null 2>&1 && break; sleep 0.5; done
-"${ENGINE[@]}" exec slop-roll-pg pg_isready -h 127.0.0.1 -p "$PG_PORT" -U stream >/dev/null || { echo "postgres didn't come up" >&2; exit 1; }
+for _ in $(seq 1 120); do "${ENGINE[@]}" exec slop-roll-pg pg_isready -h 127.0.0.1 -p "$PG_PORT" -U nodentity >/dev/null 2>&1 && break; sleep 0.5; done
+"${ENGINE[@]}" exec slop-roll-pg pg_isready -h 127.0.0.1 -p "$PG_PORT" -U nodentity >/dev/null || { echo "postgres didn't come up" >&2; exit 1; }
 for _ in $(seq 1 60); do "${ENGINE[@]}" exec slop-roll-redis redis-cli -p "$REDIS_PORT" ping 2>/dev/null | grep -q PONG && break; sleep 0.5; done
 
 printf '<!doctype html><title>roll-test</title>\n' > "$D/pages/index.html"
 cat > "$P/app.env" <<ENV
-DATABASE_URL=postgres://stream:rolltestpw@127.0.0.1:$PG_PORT/stream
+DATABASE_URL=postgres://nodentity:rolltestpw@127.0.0.1:$PG_PORT/nodentity
 REDIS_URL=redis://127.0.0.1:$REDIS_PORT/0
-VIDEO_URL=http://127.0.0.1:9
+BOARD_ANON_KEY=rolltest-anon-key
+BOARD_POSTER_KEY=rolltest-poster-key
 S3_ENDPOINT=http://127.0.0.1:9
 S3_ACCESS_KEY=rolltest
 S3_SECRET_KEY=rolltest
@@ -165,11 +166,10 @@ ENV_NAME=roll-test
 RUST_LOG=info
 ENV
 cat > "$P/config.json" <<'JSON'
-{"name":"stream","services":{
-"api":{"container_name":"api-${NODE_NAME:?}","image":"${IMAGES:-}stream-api:${TAG:-latest}","restart":"unless-stopped","stop_grace_period":"40s","environment":{"MACHINE_NAME":"${NODE_NAME:?}","PORT":"4000"},"ports":["${NODE_IP:?}:4000:4000"],"networks":{"default":null}},
-"chat":{"container_name":"chat-${NODE_NAME:?}","image":"${IMAGES:-}stream-api:${TAG:-latest}","command":["chat"],"environment":{"PORT":"4100"},"ports":["${NODE_IP:?}:4100:4100"],"networks":{"default":null}},
-"agent":{"container_name":"agent-${NODE_NAME:?}","image":"${IMAGES:-}stream-api:${TAG:-latest}","environment":{"TIMINGS_FROM":"api=http://api:9300,chat=http://chat:9300","HEALTH_FROM":"chat=http://chat:4100/health","COUNTS_FROM":"events=http://events:4100/online"},"networks":{"default":null}},
-"relay":{"container_name":"relay-${NODE_NAME:?}","image":"${IMAGES:-}stream-relay:${TAG:-latest}","environment":{"API_URL":"http://api:4000"}}
+{"name":"nodentity","services":{
+"api":{"container_name":"api-${NODE_NAME:?}","image":"${IMAGES:-}nodentity-api:${TAG:-latest}","restart":"unless-stopped","stop_grace_period":"40s","environment":{"MACHINE_NAME":"${NODE_NAME:?}","PORT":"4000"},"ports":["${NODE_IP:?}:4000:4000"],"networks":{"default":null}},
+"chat":{"container_name":"chat-${NODE_NAME:?}","image":"${IMAGES:-}nodentity-api:${TAG:-latest}","command":["chat"],"environment":{"PORT":"4100"},"ports":["${NODE_IP:?}:4100:4100"],"networks":{"default":null}},
+"agent":{"container_name":"agent-${NODE_NAME:?}","image":"${IMAGES:-}nodentity-api:${TAG:-latest}","environment":{"TIMINGS_FROM":"api=http://api:9300,chat=http://chat:9300","HEALTH_FROM":"chat=http://chat:4100/health","COUNTS_FROM":"events=http://events:4100/online"},"networks":{"default":null}}
 }}
 JSON
 
@@ -213,7 +213,7 @@ cat > "$D/Caddyfile" <<CADDY
 	handle_errors {
 		@api_down {
 			path /api/*
-			not path /api/streams /api/metrics
+			not path /api/metrics
 			expression \`{err.status_code} in [502, 503]\`
 		}
 		handle @api_down {

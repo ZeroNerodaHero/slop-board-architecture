@@ -1,24 +1,19 @@
 services:
   api:
     environment:
-      DATABASE_URL: postgres://stream:${POSTGRES_PASSWORD:-}@database:5432/stream
-      DEBUG_DATABASE_URL: postgres://stream:${POSTGRES_PASSWORD:-}@database:5432/debug
+      DATABASE_URL: postgres://nodentity:${POSTGRES_PASSWORD:-}@database:5432/nodentity
+      DEBUG_DATABASE_URL: postgres://nodentity:${POSTGRES_PASSWORD:-}@database:5432/debug
       REDIS_URL: redis://redis:6379/0
     extra_hosts: !reset []
 
   chat:
     environment:
-      DATABASE_URL: postgres://stream:${POSTGRES_PASSWORD:-}@database:5432/stream
+      DATABASE_URL: postgres://nodentity:${POSTGRES_PASSWORD:-}@database:5432/nodentity
       REDIS_URL: redis://redis:6379/0
 
   events:
     environment:
-      DATABASE_URL: postgres://stream:${POSTGRES_PASSWORD:-}@database:5432/stream
-      REDIS_URL: redis://redis:6379/0
-
-  home:
-    environment:
-      DATABASE_URL: postgres://stream:${POSTGRES_PASSWORD:-}@database:5432/stream
+      DATABASE_URL: postgres://nodentity:${POSTGRES_PASSWORD:-}@database:5432/nodentity
       REDIS_URL: redis://redis:6379/0
 
   database:

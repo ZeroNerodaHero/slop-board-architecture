@@ -21,20 +21,20 @@ printf '%s\n' "$1" >> "$FAKE_LOG"
 [ -z "${FAKE_NO_DAEMON:-}" ] || { echo "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?" >&2; exit 1; }
 case "$1" in
   ps)
-    printf '{"Names":"api-node9","State":"running","Status":"Up 2 hours (healthy)","Labels":"com.docker.compose.project=stream,com.docker.compose.service=api"}\n'
-    printf '{"Names":"agent-node9","State":"running","Status":"Up 2 hours (healthy)","Labels":"com.docker.compose.project=stream,com.docker.compose.service=agent"}\n'
-    printf '{"Names":"dummy-node9","State":"running","Status":"Up 40 minutes","Labels":"com.docker.compose.project=stream,com.docker.compose.service=dummy"}\n'
-    printf '{"Names":"relay-node9","State":"exited","Status":"Exited (1) 3 minutes ago","Labels":"com.docker.compose.project=stream,com.docker.compose.service=relay"}\n'
+    printf '{"Names":"api-node9","State":"running","Status":"Up 2 hours (healthy)","Labels":"com.docker.compose.project=nodentity,com.docker.compose.service=api"}\n'
+    printf '{"Names":"agent-node9","State":"running","Status":"Up 2 hours (healthy)","Labels":"com.docker.compose.project=nodentity,com.docker.compose.service=agent"}\n'
+    printf '{"Names":"chat-node9","State":"running","Status":"Up 40 minutes","Labels":"com.docker.compose.project=nodentity,com.docker.compose.service=chat"}\n'
+    printf '{"Names":"events-node9","State":"exited","Status":"Exited (1) 3 minutes ago","Labels":"com.docker.compose.project=nodentity,com.docker.compose.service=events"}\n'
     ;;
   stats)
     printf '{"Name":"api-node9","CPUPerc":"2.10%%","MemUsage":"120MiB / 15.4GiB"}\n'
     printf '{"Name":"agent-node9","CPUPerc":"0.40%%","MemUsage":"9MiB / 15.4GiB"}\n'
-    printf '{"Name":"dummy-node9","CPUPerc":"312.55%%","MemUsage":"900MiB / 15.4GiB"}\n'
+    printf '{"Name":"chat-node9","CPUPerc":"312.55%%","MemUsage":"900MiB / 15.4GiB"}\n'
     ;;
   inspect) echo "127.0.0.1 " ;;
   logs)
     echo "2026-12-01T07:40:00Z INFO all good"
-    echo "2026-12-01T07:40:01Z ERROR push to rtmps://live.twitch.tv/app/live_123456789_SECRETSTREAMKEY failed"
+    echo "2026-12-01T07:40:01Z ERROR upload to s3 failed"
     echo "2026-12-01T07:40:02Z WARN token=abcdefSECRETTOKEN123 refused, password: hunter2SECRET"
     ;;
 esac
@@ -66,9 +66,9 @@ class H(BaseHTTPRequestHandler):
         if kind == "agent" and self.path.startswith("/api/metrics"):
             if self.headers.get("authorization") != "Bearer opstoken-SECRET-0123456789":
                 return self.send(401, {"error": "token refused"})
-            return self.send(200, {"agent": {"build": "524b0e1"}, "samples": [{"problems": ["relay-node9 exited"], "site": {"live": 6}}]})
+            return self.send(200, {"agent": {"build": "524b0e1"}, "samples": [{"problems": ["events-node9 exited"], "site": {"browsers": 6}}]})
         if kind == "api" and self.path == "/api/health":
-            return self.send(200, {"ok": True, "build": "524b0e1", "live": 6})
+            return self.send(200, {"ok": True, "build": "524b0e1", "version": "v42"})
         if kind == "hub" and self.path == "/health":
             return self.send(200, {"ok": True})
         self.send(404, {})
@@ -100,15 +100,15 @@ has "the tunnel handshake" "$out" "tunnel wg-slop handshake 12s ago"
 has "the hub answers" "$out" "hub 127.0.0.2:4400 ok"
 has "the internet answers" "$out" "internet ok"
 has "the local api and its build" "$out" "api ok"
+has "the local api's version" "$out" "version v42"
 has "the local agent" "$out" "agent ok build 524b0e1 up 36m00s 144 samples"
-has "the agent's problems, with the ops token" "$out" "1 problem: relay-node9 exited"
+has "the agent's problems, with the ops token" "$out" "1 problem: events-node9 exited"
 has "ffmpeg processes and their cpu" "$out" "ffmpeg 2 running"
-has "every container" "$out" "dummy-node9"
+has "every container" "$out" "chat-node9"
 has "docker stats cpu" "$out" "312.55%"
-has "a stopped container is flagged first" "$(printf '%s\n' "$out" | grep -m1 -E '^[! ] [a-z]+-node9')" "! relay-node9"
+has "a stopped container is flagged first" "$(printf '%s\n' "$out" | grep -m1 -E '^[! ] [a-z]+-node9')" "! events-node9"
 has "recent log errors" "$out" "recent log errors"
-has "error lines from logs" "$out" "ERROR push to rtmps://***"
-lacks "no stream key in the output" "$out" "SECRETSTREAMKEY"
+has "error lines from logs" "$out" "ERROR upload to s3 failed"
 lacks "no token from logs" "$out" "SECRETTOKEN"
 lacks "no password from logs" "$out" "hunter2SECRET"
 lacks "the ops token is never shown" "$out" "opstoken-SECRET"
@@ -142,7 +142,7 @@ has "the hub shows unreachable" "$out" "hub 127.0.0.2:4400 unreachable"
 has "and says the rest is local" "$out" "the hub can't be reached from here"
 has "local api still shows" "$out" "api ok"
 has "local agent still shows" "$out" "agent ok build"
-has "containers still show" "$out" "dummy-node9"
+has "containers still show" "$out" "chat-node9"
 
 echo "== the hub and the internet black-holed"
 start=$(date +%s)
