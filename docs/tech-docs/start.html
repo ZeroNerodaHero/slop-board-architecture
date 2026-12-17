@@ -14,15 +14,7 @@
 
     <section>
       <h2>what it is</h2>
-      <p>a test stream site. one computer. you open its ip. one person go live. other people watch. there is chat beside the video. there are accounts, but nobody has to have one.</p>
-      <div class="pic">
-        <div class="box">streamer</div>
-        <div class="flow" data-say="one upload"><i></i></div>
-        <div class="box hot">the computer</div>
-        <div class="flow" data-say="many copies"><i></i><i></i><i></i></div>
-        <div class="box">watchers</div>
-      </div>
-      <p>the streamer upload once. the computer copy it to every watcher. that is the one trick everything else sits on.</p>
+      <p>an anonymous boards forum, with groups, dms and voice.</p>
       <p>the live site has a name too: <code>https://nodentity.xyz/</code>. <code>cloudflare</code> sits in front of it. a helper that keeps copies of pages close to people.</p>
     </section>
 
@@ -35,11 +27,11 @@
         <li>it check the box. ports 80 and 443 must be free.</li>
         <li>it write <code>.env</code>. your ip goes in.</li>
         <li>it pull the images. nothing is compiled here.</li>
-        <li>it start twelve boxes. a thirteenth, voice, when it is on. see <a href="boxes.html">boxes</a>.</li>
+        <li>it start the boxes. voice too, when it is on. see <a href="boxes.html">boxes</a>.</li>
         <li>it print a url. open it. click through the warning.</li>
       </ol>
       <p>the warning is the https cert. it is self made, for your ip. camera only works on https. the warning is enough.</p>
-      <p class="note">nothing is compiled on the server. every push to <code>main</code> makes github build the four images. deploy pull them. a 1 GB box is enough. the build takes a few minutes after a push. a deploy before it is done says so and does nothing.</p>
+      <p class="note">nothing is compiled on the server. every push to <code>main</code> makes github build the images. deploy pulls them. a 1 GB box is enough. the build takes a few minutes after a push. a deploy before it is done says so and does nothing.</p>
     </section>
 
     <section>
@@ -47,10 +39,9 @@
       <table>
         <tr><th>you type</th><th>what happens</th></tr>
         <tr><td><code>./scripts/deploy.sh --pull</code></td><td>pull the repo. then the images for it. new knobs land in <code>.env</code> with defaults.</td></tr>
-        <tr><td><code>./scripts/deploy.sh api</code></td><td>only the api. streams stay up.</td></tr>
-        <tr><td><code>./scripts/deploy.sh frontend</code></td><td>only the pages. streams stay up.</td></tr>
-        <tr><td><code>./scripts/deploy.sh video</code></td><td>ends every stream. it warns first. voice follows it, when voice is on.</td></tr>
-        <tr><td><code>./scripts/deploy.sh voice</code></td><td>only voice. drops every voice call. skipped while <code>VOICE_SECRET</code> is empty.</td></tr>
+        <tr><td><code>./scripts/deploy.sh api</code></td><td>only the api.</td></tr>
+        <tr><td><code>./scripts/deploy.sh frontend</code></td><td>only the pages.</td></tr>
+        <tr><td><code>./scripts/deploy.sh voice</code></td><td>only voice. ends every call. skipped while <code>VOICE_SECRET</code> is empty.</td></tr>
         <tr><td><code>./scripts/deploy.sh</code></td><td>everything again.</td></tr>
         <tr><td><code>./scripts/deploy.sh --prune-deploy</code></td><td>disk full of old builds. drop them. then deploy.</td></tr>
       </table>
@@ -79,13 +70,13 @@
       <h2>ports</h2>
       <ul>
         <li><b>80</b> and <b>443</b>, tcp. the site. http just sends you to https.</li>
-        <li><b>7882</b>, udp. the video packets. one port for all of them.</li>
+        <li><b>7883</b>, udp. the voice packets. one port for all of them.</li>
       </ul>
     </section>
 
     <section>
       <h2>this test skips</h2>
-      <p>email. password reset. two factor. more than one video size. more than one streamer in a room.</p>
+      <p>email. password reset. two factor.</p>
       <p>log in with google or discord is built. see <a href="people.html">people</a>.</p>
     </section>
   </main>

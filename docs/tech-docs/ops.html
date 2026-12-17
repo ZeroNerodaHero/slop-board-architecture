@@ -16,18 +16,18 @@
       <h2>releases</h2>
       <div class="pic stack">
         <div class="box">you push to <code>main</code></div>
-        <div class="flow" data-say="github builds four images"><i></i></div>
-        <div class="box store">ghcr.io<small>stream-pages, -api, -video, -dummy</small></div>
+        <div class="flow" data-say="github builds the images"><i></i></div>
+        <div class="box store">ghcr.io<small>nodentity-pages, -api, -voice</small></div>
         <div class="flow" data-say="./scripts/deploy.sh pulls"><i></i></div>
         <div class="box hot">the box</div>
       </div>
-      <p>every run is a release. numbered one past the last. <code>v12</code>. tagged on the commit once all four images are up. <code>/api/health</code> says which one runs. <code>--images v12</code> pins one.</p>
+      <p>every run is a release. numbered one past the last. <code>v12</code>. tagged on the commit once the images are up. <code>/api/health</code> says which one runs. <code>--images v12</code> pins one.</p>
       <p>a commit that only touched docs has no images of its own. it runs the ones before it. nothing restarts for it.</p>
     </section>
 
     <section>
       <h2>is it up</h2>
-      <p><code>https://&lt;ip&gt;/api/health</code>. one json. the version, the box's name, is video answering.</p>
+      <p><code>https://&lt;ip&gt;/api/health</code>. one json. the version, the box's name.</p>
       <p>a dead box cannot say it is dead. so a monitor on another machine asks. <code>api monitor</code>: our own code, one container, one json file, one page.</p>
       <div class="pic">
         <div class="box hot">monitor<small>another machine</small></div>
@@ -103,7 +103,7 @@
         <tr><td><code>./scripts/manage.sh --redis</code></td><td>every key, its type, its ttl. enter shows what is in it.</td></tr>
         <tr><td><code>./scripts/manage.sh --to billy@1.2.3.4 --db</code></td><td>the same, against the box, over ssh.</td></tr>
         <tr><td><code>./scripts/seed.sh 5</code></td><td>five accounts that look like people. names and passwords in <code>.seeded-users</code>.</td></tr>
-        <tr><td><code>./scripts/test.sh</code></td><td>real chrome, fake camera. go live, watch, stop, chat, accounts. a few minutes.</td></tr>
+        <tr><td><code>./scripts/test.sh</code></td><td>real chrome, fake camera. chat, accounts, groups, dms, voice. a few minutes.</td></tr>
       </table>
     </section>
 
@@ -121,7 +121,6 @@
         <tr><td><code>DISCORD_CLIENT_ID</code> <code>DISCORD_CLIENT_SECRET</code></td><td>log in with discord. empty: no button.</td></tr>
         <tr><td><code>TURNSTILE_ENABLED</code> <code>TURNSTILE_SITE_KEY</code> <code>TURNSTILE_SECRET</code></td><td>the robot check. off by default.</td></tr>
         <tr><td><code>CF_PURGE_TOKEN</code> <code>CF_ZONE_ID</code></td><td>let the box clear cloudflare's copies.</td></tr>
-        <tr><td><code>DUMMY_STREAMS</code> <code>DUMMY_PASSWORD</code> <code>DUMMY_NAMES</code></td><td>the fake streams. how many, the key, your own names.</td></tr>
         <tr><td><code>S3_ENDPOINT</code> and friends</td><td><code>off</code>: the bucket on this box. a url: a real bucket.</td></tr>
         <tr><td><code>CHAT_PERSIST</code></td><td><code>1</code>: every chat line kept in the database. search and scroll back.</td></tr>
         <tr><td><code>GROUPS_PER_OWNER</code></td><td>groups one login may own. empty: 2. 8 at most.</td></tr>
