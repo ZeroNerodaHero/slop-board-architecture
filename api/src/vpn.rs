@@ -474,7 +474,7 @@ impl<F: Fetch, A: Ask> Detector<F, A> {
         if !public(addr) {
             return (Verdict::Allow, None);
         }
-        let Some(net) = key.and_then(|k| crate::guests::net_hash_with(k, ip)) else { return (Verdict::Allow, None) };
+        let Some(net) = key.and_then(|k| crate::net_hash::net_hash_with(k, ip)) else { return (Verdict::Allow, None) };
         match store.get(&verdict_key(&net)).await.as_deref() {
             Some("1") => (Verdict::Block { provider: PROXYCHECK }, None),
             Some("0") => (Verdict::Allow, None),
@@ -528,7 +528,7 @@ impl Ctx for crate::chat::ChatState {
 
 async fn settled<C: Ctx>(state: &C, user: Option<Uuid>, ip: &str) -> (Verdict, bool) {
     let Some(detector) = DETECTOR.get() else { return (Verdict::Allow, false) };
-    let key = crate::guests::key(state.db()).await.map_err(|e| log::warn!("vpn: {e}")).ok();
+    let key = crate::net_hash::key(state.db()).await.map_err(|e| log::warn!("vpn: {e}")).ok();
     let (verdict, asking) = detector.decide(state.redis(), key, user, ip).await;
     (verdict, asking.is_none())
 }
@@ -555,7 +555,7 @@ pub(crate) async fn gate<C: Ctx>(state: &C, user: Option<Uuid>, ip: &str, route:
 fn logged(db: &PgPool, redis: &Redis, user: Option<Uuid>, ip: &str, route: &'static str, group: Option<&str>, provider: &'static str) {
     let (db, redis, ip, group) = (db.clone(), redis.clone(), ip.to_owned(), group.map(str::to_owned));
     tokio::spawn(async move {
-        let net = match crate::guests::net_hash(&db, &ip).await {
+        let net = match crate::net_hash::net_hash(&db, &ip).await {
             Ok(Some(net)) => net,
             Ok(None) => return,
             Err(e) => {
@@ -841,7 +841,7 @@ mod tests {
     }
 
     fn net(ip: &str) -> String {
-        crate::guests::net_hash_with(&KEY, ip).unwrap()
+        crate::net_hash::net_hash_with(&KEY, ip).unwrap()
     }
 
     #[test]

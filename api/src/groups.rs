@@ -80,17 +80,13 @@ impl From<BadgeRow> for Badge {
     }
 }
 
-pub(crate) async fn badges_of(db: &PgPool, user: Option<Uuid>, bot: bool) -> Result<Vec<Badge>, sqlx::Error> {
+pub(crate) async fn badges_of(db: &PgPool, user: Uuid) -> Result<Vec<Badge>, sqlx::Error> {
     let rows: Vec<BadgeRow> = sqlx::query_as(&format!(
         "SELECT {BADGE_COLUMNS} FROM groups g
          LEFT JOIN memberships m ON m.group_name = g.name AND m.user_id = $1
-         WHERE (g.name = $2 AND $3)
-            OR g.name = ({BADGE_GROUP})
-         ORDER BY g.name = $2 DESC"
+         WHERE g.name = ({BADGE_GROUP})"
     ))
     .bind(user)
-    .bind(BOT_GROUP)
-    .bind(bot)
     .fetch_all(db)
     .await?;
     Ok(rows.into_iter().map(Badge::from).collect())

@@ -1457,7 +1457,7 @@ async fn sealed_json(db: &PgPool, viewer: Option<Uuid>, rows: Vec<SealedRow>) ->
     let mut badges: HashMap<Uuid, Value> = HashMap::new();
     for id in rows.iter().filter_map(|r| r.2) {
         if let std::collections::hash_map::Entry::Vacant(slot) = badges.entry(id) {
-            slot.insert(json!(groups::badges_of(db, Some(id), false).await?));
+            slot.insert(json!(groups::badges_of(db, id).await?));
         }
     }
     Ok(rows

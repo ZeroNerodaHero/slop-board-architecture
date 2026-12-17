@@ -272,7 +272,6 @@ mod tests {
             id: line.into(),
             from: alice_name.clone(),
             text: "hi".into(),
-            streamer: false,
             verified: true,
             groups: Vec::new(),
             avatar: None,
@@ -288,8 +287,6 @@ mod tests {
             reactions: Vec::new(),
             embed: None,
             sizes: Default::default(),
-            source: None,
-            guest: None,
         }];
         with_reactions(&pool, Some(bob), lines.iter_mut().map(|l| (room.as_str(), l))).await;
         let first = &lines[0].reactions[0];

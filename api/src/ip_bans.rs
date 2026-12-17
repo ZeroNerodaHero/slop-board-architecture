@@ -61,7 +61,7 @@ pub(crate) const RECORD_SQL: &str = "INSERT INTO account_nets (user_id, net_hash
      ON CONFLICT (user_id, net_hash) DO UPDATE SET last_seen = now()";
 
 pub(crate) async fn record_net(db: &PgPool, redis: &Redis, user: Uuid, ip: &str) -> anyhow::Result<bool> {
-    let Some(net) = crate::guests::net_hash(db, ip).await? else { return Ok(false) };
+    let Some(net) = crate::net_hash::net_hash(db, ip).await? else { return Ok(false) };
     let key = seen_key(user, &net);
     let fresh: Option<String> = redis::cmd("SET").arg(&key).arg("1").arg("NX").arg("EX").arg(SEEN_SECS).query_async(&mut redis.clone()).await?;
     if fresh.is_none() {
@@ -89,7 +89,7 @@ pub(crate) const STANDING_SQL: &str = "SELECT
          EXISTS (SELECT 1 FROM ip_allow WHERE revoked_at IS NULL AND (user_id = $3 OR ($4::text IS NOT NULL AND cidr IS NOT NULL AND $4::inet <<= cidr)))";
 
 pub(crate) async fn standing(db: &PgPool, group: &str, user: Uuid, ip: &str) -> Result<(Standing, Option<String>), sqlx::Error> {
-    let Some(net) = crate::guests::net_hash(db, ip).await? else { return Ok((Standing::default(), None)) };
+    let Some(net) = crate::net_hash::net_hash(db, ip).await? else { return Ok((Standing::default(), None)) };
     let (net_banned, exempt, allowed): (bool, bool, bool) = sqlx::query_as(STANDING_SQL).bind(group).bind(&net).bind(user).bind(inet_of(ip)).fetch_one(db).await?;
     Ok((Standing { net_banned, exempt, allowed }, Some(net)))
 }
@@ -288,7 +288,7 @@ mod tests {
     #[test]
     fn the_seen_key_holds_the_net_hash_not_the_ip() {
         let user = Uuid::from_u128(7);
-        let net = crate::guests::net_hash_with(&[3; 32], "203.0.113.7").unwrap();
+        let net = crate::net_hash::net_hash_with(&[3; 32], "203.0.113.7").unwrap();
         let key = seen_key(user, &net);
         assert!(key.starts_with("netseen:"));
         assert!(key.ends_with(&net));
@@ -354,7 +354,7 @@ mod tests {
     }
 
     async fn seen_on(pool: &PgPool, user: Uuid, ip: &str) {
-        let net = crate::guests::net_hash(pool, ip).await.unwrap().unwrap();
+        let net = crate::net_hash::net_hash(pool, ip).await.unwrap().unwrap();
         sqlx::query(RECORD_SQL).bind(user).bind(&net).execute(pool).await.unwrap();
     }
 

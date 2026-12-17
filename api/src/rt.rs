@@ -16,7 +16,7 @@ use tokio::time::Instant;
 use uuid::Uuid;
 
 use crate::auth::{whoami, whoami_readonly, Account};
-use crate::chat::{self, ChatState, Chatter, Event, Hello, Joined, Lease, Line, React, Speaker, Unknown, Who};
+use crate::chat::{self, ChatState, Event, Hello, Joined, Lease, Line, React, Speaker, Unknown, Who};
 use crate::events::{Frame, Seat};
 use crate::socket::{first_text, frame_of, ping, send, send_frame, Beat, Heartbeat, PING_EVERY, SEND_TIMEOUT};
 use crate::valid_name;
@@ -46,11 +46,9 @@ const BAD_TICKET: &str = "bad ticket";
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum Topic {
-    Stream(String),
     Channel(String, String),
     Every(String),
     Presence(String),
-    Streams,
     Group(String),
 }
 
@@ -60,12 +58,11 @@ impl Topic {
         let (kind, rest) = raw.split_once(':')?;
         match kind {
             "chat" => match rest.split_once('/') {
-                None => valid_name(rest).then(|| Topic::Stream(rest.to_owned())),
+                None => None,
                 Some((server, "*")) => crate::groups::channel_names(server, "general").ok().map(|(server, _)| Topic::Every(server)),
                 Some((server, channel)) => crate::groups::channel_names(server, channel).ok().map(|(server, channel)| Topic::Channel(server, channel)),
             },
             "presence" => valid_name(rest).then(|| Topic::Presence(rest.to_owned())),
-            "streams" => (rest == "*").then_some(Topic::Streams),
             "group" => valid_name(rest).then(|| Topic::Group(rest.to_owned())),
             _ => None,
         }
@@ -73,23 +70,20 @@ impl Topic {
 
     pub(crate) fn key(&self) -> String {
         match self {
-            Topic::Stream(name) => chat_topic(name),
             Topic::Channel(server, channel) => chat_topic(&format!("{server}/{channel}")),
             Topic::Every(server) => chat_topic(&format!("{server}/*")),
             Topic::Presence(name) => format!("presence:{name}"),
-            Topic::Streams => "streams:*".to_owned(),
             Topic::Group(group) => format!("group:{group}"),
         }
     }
 
     pub(crate) fn is_chat(&self) -> bool {
-        matches!(self, Topic::Stream(_) | Topic::Channel(..) | Topic::Every(_))
+        matches!(self, Topic::Channel(..) | Topic::Every(_))
     }
 
     fn watch_key(&self) -> Option<String> {
         match self {
             Topic::Presence(name) => Some(name.clone()),
-            Topic::Streams => Some("*".to_owned()),
             Topic::Group(group) => Some(format!("group:{group}")),
             _ => None,
         }
@@ -97,8 +91,7 @@ impl Topic {
 
     fn room(&self) -> Option<RoomRef> {
         match self {
-            Topic::Stream(name) => Some(RoomRef { room: name.clone(), server: None }),
-            Topic::Channel(server, channel) => Some(RoomRef { room: format!("{server}/{channel}"), server: Some(server.clone()) }),
+            Topic::Channel(server, channel) => Some(RoomRef { room: format!("{server}/{channel}"), server: server.clone() }),
             _ => None,
         }
     }
@@ -111,11 +104,11 @@ pub(crate) fn chat_topic(room: &str) -> String {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct RoomRef {
     pub(crate) room: String,
-    pub(crate) server: Option<String>,
+    pub(crate) server: String,
 }
 
 pub(crate) fn wildcard_rooms(server: &str, channels: Vec<String>) -> Vec<RoomRef> {
-    channels.into_iter().take(MAX_PER_WILDCARD).map(|channel| RoomRef { room: format!("{server}/{channel}"), server: Some(server.to_owned()) }).collect()
+    channels.into_iter().take(MAX_PER_WILDCARD).map(|channel| RoomRef { room: format!("{server}/{channel}"), server: server.to_owned() }).collect()
 }
 
 #[derive(Serialize, Debug, Clone, PartialEq)]
@@ -136,8 +129,6 @@ pub(crate) enum RtOut<'a> {
     Ready {
         v: u32,
         beat: u64,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        guest: Option<&'a str>,
     },
     Subbed {
         rev: u64,
@@ -167,15 +158,6 @@ pub(crate) enum RtOut<'a> {
         topic: &'a str,
         #[serde(flatten)]
         update: &'a crate::chat::EmbedUpdate,
-    },
-    Mode {
-        topic: &'a str,
-        mode: crate::chat::ChatMode,
-    },
-    Standing {
-        topic: &'a str,
-        #[serde(flatten)]
-        standing: &'a crate::chat::Standing,
     },
     Gap {
         topic: &'a str,
@@ -207,8 +189,6 @@ pub(crate) enum RtOut<'a> {
         name: Option<&'a str>,
         #[serde(skip_serializing_if = "Option::is_none")]
         error: Option<&'a str>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        guest: Option<&'a str>,
     },
     Error {
         error: &'a str,
@@ -258,8 +238,6 @@ enum In {
         ticket: String,
         #[serde(default)]
         nick: Option<String>,
-        #[serde(default)]
-        guest: Option<String>,
     },
     Beat,
 }
@@ -463,7 +441,7 @@ impl Topics {
     }
 
     fn gated(&self) -> Vec<Topic> {
-        self.chat.keys().filter(|t| !matches!(t, Topic::Stream(_))).cloned().collect()
+        self.chat.keys().cloned().collect()
     }
 
     pub(crate) fn rooms(&self) -> HashMap<String, RoomRef> {
@@ -529,33 +507,11 @@ impl Drop for Forward {
     }
 }
 
-type Hearer = Arc<std::sync::RwLock<Chatter>>;
-
-fn hears(hearer: &Hearer, to: &Chatter) -> bool {
-    hearer.read().unwrap_or_else(std::sync::PoisonError::into_inner).hears(to)
-}
-
-fn forward(topic: Arc<str>, mut rx: broadcast::Receiver<Event>, out: Outbox, gate: Option<crate::multichat::Gate>, hearer: Hearer) -> Forward {
+fn forward(topic: Arc<str>, mut rx: broadcast::Receiver<Event>, out: Outbox) -> Forward {
     Forward(tokio::spawn(async move {
         loop {
             let f = match rx.recv().await {
-                Ok(Event::Standing(to, _, f)) => {
-                    if !hears(&hearer, &to) {
-                        continue;
-                    }
-                    f
-                }
-                Ok(Event::Line(line, _, f)) => {
-                    if line.source.is_some() {
-                        if let Some(gate) = &gate {
-                            if !gate.allows().await {
-                                continue;
-                            }
-                        }
-                    }
-                    f
-                }
-                Ok(Event::React(.., f) | Event::Delete(.., f) | Event::Embed(.., f) | Event::Mode(.., f)) => f,
+                Ok(Event::Line(.., f) | Event::React(.., f) | Event::Delete(.., f) | Event::Embed(.., f)) => f,
                 Ok(Event::Count(count, _)) => frame_of(&RtOut::Count { topic: &topic, count }),
                 Err(broadcast::error::RecvError::Lagged(n)) => frame_of(&RtOut::Gap { topic: &topic, missed: Some(n) }),
                 Err(broadcast::error::RecvError::Closed) => return,
@@ -588,7 +544,6 @@ struct Conn {
     rooms: HashMap<String, Held>,
     peeks: HashSet<Topic>,
     gate: SubGate,
-    hearer: Hearer,
     vpn: crate::vpn::Once,
 }
 
@@ -668,45 +623,13 @@ async fn ws(State(s): State<ChatState>, headers: HeaderMap, upgrade: WebSocketUp
         .into_response()
 }
 
-async fn guest_token(s: &ChatState, guest: bool, hello: &mut Hello, ip: &str) -> Option<String> {
-    if !guest {
-        return None;
-    }
-    let nick = chat::clean_nick(hello.nick.as_deref().unwrap_or_default());
-    match crate::guests::identify(&s.db, hello.guest.as_deref(), &nick, ip).await {
-        Ok(guest) => {
-            hello.guest = Some(guest.token.clone());
-            Some(guest.token)
-        }
-        Err(e) => {
-            log::warn!("rt: cannot sign the guest: {e}");
-            None
-        }
-    }
-}
-
-async fn hearer_of(s: &ChatState, me: Option<&Account>, hello: &Hello, ip: &str) -> Chatter {
-    if let Some(me) = me {
-        return Chatter { user: Some(me.id), ..Chatter::default() };
-    }
-    let Some(token) = hello.guest.as_deref() else { return Chatter::default() };
-    match crate::guests::peek(&s.db, token, ip).await {
-        Ok(Some((guest, ip_hash))) => Chatter { user: None, guest: Some(guest), ip_hash },
-        Ok(None) => Chatter::default(),
-        Err(e) => {
-            log::warn!("rt: cannot read the guest: {e}");
-            Chatter::default()
-        }
-    }
-}
-
 fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
 async fn handle(s: ChatState, ip: String, headers: HeaderMap, mut socket: WebSocket) {
     let Some(first) = first_text(&mut socket).await else { return };
-    let Ok(In::Hello(mut hello)) = serde_json::from_str::<In>(&first) else {
+    let Ok(In::Hello(hello)) = serde_json::from_str::<In>(&first) else {
         let _ = send(&mut socket, &RtOut::Error { error: "say hello first" }).await;
         return;
     };
@@ -718,9 +641,7 @@ async fn handle(s: ChatState, ip: String, headers: HeaderMap, mut socket: WebSoc
             return;
         }
     };
-    let guest = guest_token(&s, name.is_some() && account.is_none(), &mut hello, &ip).await;
-    let hearer: Hearer = Arc::new(std::sync::RwLock::new(hearer_of(&s, me.as_ref().ok().and_then(Option::as_ref), &hello, &ip).await));
-    if send(&mut socket, &RtOut::Ready { v: VERSION, beat: PING_EVERY.as_millis() as u64, guest: guest.as_deref() }).await.is_err() {
+    if send(&mut socket, &RtOut::Ready { v: VERSION, beat: PING_EVERY.as_millis() as u64 }).await.is_err() {
         return;
     }
     let (out, mut rx) = Outbox::new();
@@ -743,7 +664,6 @@ async fn handle(s: ChatState, ip: String, headers: HeaderMap, mut socket: WebSoc
         rooms: HashMap::new(),
         peeks: HashSet::new(),
         gate: SubGate::new(now),
-        hearer,
         vpn: crate::vpn::Once::default(),
     };
     let mut beat = Heartbeat::standard();
@@ -811,7 +731,7 @@ impl Conn {
                 let answer = self.react(&topic, &id, &emoji, on).await.map(|()| chat::Said::default());
                 self.answer(socket, &rid, answer).await?;
             }
-            Ok(In::Auth { ticket, nick, guest }) => self.auth(socket, &ticket, (nick, guest)).await?,
+            Ok(In::Auth { ticket, nick }) => self.auth(socket, &ticket, nick).await?,
             Ok(In::Hello(_)) | Ok(In::Beat) => {}
             Err(_) => send(socket, &RtOut::Error { error: "bad frame" }).await.map_err(|_| ())?,
         }
@@ -845,12 +765,11 @@ impl Conn {
     async fn resolve(&self, t: &Topic) -> Result<Vec<RoomRef>, &'static str> {
         let (user, admin) = self.viewer();
         match t {
-            Topic::Stream(_) => Ok(t.room().into_iter().collect()),
             Topic::Channel(server, channel) => {
                 let (server, room) = crate::groups::channel_room(&self.s.db, server, channel).await.map_err(|_| NO_SUCH_CHANNEL)?;
                 let channel = room.strip_prefix(server.as_str()).and_then(|rest| rest.strip_prefix('/')).unwrap_or("").to_owned();
                 match crate::groups::may_see_text(&self.s.db, &server, &channel, user, admin).await {
-                    Ok(true) => Ok(vec![RoomRef { room, server: Some(server) }]),
+                    Ok(true) => Ok(vec![RoomRef { room, server }]),
                     Ok(false) => Err(NO_SUCH_CHANNEL),
                     Err(e) => {
                         log::warn!("rt: {room}: cannot read the channel's roles: {e}");
@@ -879,15 +798,7 @@ impl Conn {
             }
             let Some(Joined { rx, lease }) = self.s.join_as(&r.room, &self.ip, peek).await else { return Err(TOO_MANY_TABS) };
             let topic: Arc<str> = chat_topic(&r.room).into();
-            let gate = r.server.is_none().then(|| crate::multichat::Gate::new(self.s.db.clone(), &r.room, self.viewer().0));
-            if r.server.is_none() {
-                let mode = chat::mode_now(&self.s.db, &r.room).await;
-                self.out.put(frame_of(&RtOut::Mode { topic: &topic, mode }));
-                let who = self.hearer.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
-                let standing = chat::standing_now(&self.s.db, &r.room, &who).await.unwrap_or_default();
-                self.out.put(frame_of(&RtOut::Standing { topic: &topic, standing: &standing }));
-            }
-            self.rooms.insert(r.room.clone(), Held { _forward: forward(topic, rx, self.out.clone(), gate, self.hearer.clone()), lease });
+            self.rooms.insert(r.room.clone(), Held { _forward: forward(topic, rx, self.out.clone()), lease });
         }
         Ok(())
     }
@@ -1010,7 +921,7 @@ impl Conn {
         self.s.gateway.retell(&self.seat).await;
         for room in self.rooms.keys() {
             let topic = chat_topic(room);
-            self.out.put(frame_of(&RtOut::Count { topic: &topic, count: self.s.room_count(room) }));
+            self.out.put(frame_of(&RtOut::Count { topic: &topic, count: self.s.channel_count(room) }));
         }
     }
 
@@ -1027,29 +938,13 @@ impl Conn {
             return Ok(());
         }
         let me = self.me().await;
-        let who = match chat::identify_as(&self.s, &r.room, me, &self.hello, &self.ip).await {
+        let who = match chat::identify_as(&self.s, &r.room, me, &self.hello).await {
             Ok(who) => who,
             Err(Unknown::Refused(why)) => return Err((why, None)),
             Err(Unknown::Busy) => return Err((BUSY, None)),
             Err(Unknown::Reader) => return Err((chat::READING_ONLY, None)),
         };
-        if let Some(guest) = &who.guest {
-            self.hello.guest = Some(guest.token.clone());
-        }
-        if r.server.is_none() {
-            let now = Chatter::of(&who);
-            let changed = {
-                let mut hearer = self.hearer.write().unwrap_or_else(std::sync::PoisonError::into_inner);
-                let changed = *hearer != now;
-                *hearer = now;
-                changed
-            };
-            if changed {
-                self.retell_standing().await;
-            }
-        }
-        let test_room = chat::test_room_of(&self.s, &r.room, r.server.as_deref()).await;
-        let speaker = Speaker::of(Some(&who), &self.hello, &self.ip, test_room);
+        let speaker = Speaker::of(Some(&who), &self.hello, &self.ip);
         self.speaking.insert(r.room.clone(), Speaking { who, speaker });
         Ok(())
     }
@@ -1075,11 +970,10 @@ impl Conn {
         if let Err(wait) = self.s.limiter.take(&sp.speaker, &r.room).await {
             return Err((chat::SLOW_DOWN, Some((wait.as_secs_f64() * 1000.0).ceil() as u64)));
         }
-        let route = if r.server.is_some() { chat::VPN_GROUP_ROUTE } else { chat::VPN_STREAM_ROUTE };
-        if self.vpn.check(&self.s, sp.who.user_id, &self.ip, route, r.server.as_deref()).await.blocked() {
+        if self.vpn.check(&self.s, sp.who.user_id, &self.ip, chat::VPN_GROUP_ROUTE, Some(&r.server)).await.blocked() {
             return Err((crate::vpn::WORDS, None));
         }
-        let said = chat::accept(&self.s, &r.room, r.server.as_deref(), &sp.who, &text, &images, (video.as_deref(), audio.as_deref()), reply.as_deref()).await.map_err(|why| why.parts())?;
+        let said = chat::accept(&self.s, &r.room, &r.server, &sp.who, &text, &images, (video.as_deref(), audio.as_deref()), reply.as_deref()).await.map_err(|why| why.parts())?;
         if let Some(id) = sp.who.user_id {
             crate::ip_bans::seen(&self.s.db, &self.s.redis, id, &self.ip);
         }
@@ -1097,44 +991,28 @@ impl Conn {
         if let Err(wait) = self.s.reacts.take(&sp.speaker, &r.room).await {
             return Err((chat::SLOW_DOWN, Some((wait.as_secs_f64() * 1000.0).ceil() as u64)));
         }
-        chat::react(&self.s, &r.room, r.server.as_deref(), &sp.who, id, &emoji, on).await.map_err(|why| (why, None))
+        chat::react(&self.s, &r.room, &r.server, &sp.who, id, &emoji, on).await.map_err(|why| (why, None))
     }
 
-    async fn auth(&mut self, socket: &mut WebSocket, ticket: &str, (nick, guest): (Option<String>, Option<String>)) -> Result<(), Broken> {
+    async fn auth(&mut self, socket: &mut WebSocket, ticket: &str, nick: Option<String>) -> Result<(), Broken> {
         let account = match redeem(&self.s, ticket).await {
             Ok(account) => account,
-            Err(why) => return send(socket, &RtOut::Authed { ok: false, name: None, error: Some(why), guest: None }).await.map_err(|_| ()),
+            Err(why) => return send(socket, &RtOut::Authed { ok: false, name: None, error: Some(why) }).await.map_err(|_| ()),
         };
-        if nick.is_some() || guest.is_some() {
-            self.hello.guest = guest;
-        }
         if let Some(nick) = nick {
             self.hello.nick = Some(nick);
         }
         self.me = Ok(account.clone());
         self.speaking.clear();
         let (name, id) = self.s.gateway.identity(Ok(account), self.hello.nick.as_deref()).await.unwrap_or((None, None));
-        let guest = guest_token(&self.s, name.is_some() && id.is_none(), &mut self.hello, &self.ip).await;
-        let heard = hearer_of(&self.s, self.account(), &self.hello, &self.ip).await;
-        *self.hearer.write().unwrap_or_else(std::sync::PoisonError::into_inner) = heard;
         self.s.gateway.reseat(&self.seat, name.clone(), id).await;
         let mut refused = Vec::new();
         for t in self.topics.gated() {
             self.recheck(t, &mut refused).await;
         }
         self.prune();
-        send(socket, &RtOut::Authed { ok: true, name: name.as_deref(), error: None, guest: guest.as_deref() }).await.map_err(|_| ())?;
-        self.retell_standing().await;
+        send(socket, &RtOut::Authed { ok: true, name: name.as_deref(), error: None }).await.map_err(|_| ())?;
         self.subbed(socket, refused).await
-    }
-
-    async fn retell_standing(&self) {
-        let who = self.hearer.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
-        for room in self.rooms.keys().filter(|room| !room.contains('/')) {
-            let standing = chat::standing_now(&self.s.db, room, &who).await.unwrap_or_default();
-            let topic = chat_topic(room);
-            self.out.put(frame_of(&RtOut::Standing { topic: &topic, standing: &standing }));
-        }
     }
 }
 
@@ -1147,7 +1025,7 @@ mod tests {
     }
 
     fn streams(n: usize) -> Vec<String> {
-        (0..n).map(|i| format!("chat:room{i}")).collect()
+        (0..n).map(|i| format!("chat:g/room{i}")).collect()
     }
 
     fn admit_all(t: &mut Topics, plan: Plan, now: Instant) -> Vec<Topic> {
@@ -1164,16 +1042,14 @@ mod tests {
 
     #[test]
     fn topics_are_named_topics_and_parse_to_one_shape() {
-        assert_eq!(Topic::parse(" Chat:Billy "), Some(Topic::Stream("billy".into())));
-        assert_eq!(Topic::parse("chat:cats/general"), Some(Topic::Channel("cats".into(), "general".into())));
+        assert_eq!(Topic::parse(" Chat:Cats/General "), Some(Topic::Channel("cats".into(), "general".into())));
         assert_eq!(Topic::parse("chat:cats/*"), Some(Topic::Every("cats".into())));
         assert_eq!(Topic::parse("presence:ann"), Some(Topic::Presence("ann".into())));
-        assert_eq!(Topic::parse("streams:*"), Some(Topic::Streams));
         assert_eq!(Topic::parse("group:cats"), Some(Topic::Group("cats".into())));
-        for bad in ["", "chat:", "chat:has space", "presence:*", "streams:ann", "room:ann", "group:", "ann"] {
+        for bad in ["", "chat:", "chat:billy", "chat:has space", "presence:*", "streams:*", "room:ann", "group:", "ann"] {
             assert_eq!(Topic::parse(bad), None, "{bad}");
         }
-        for t in ["chat:billy", "chat:cats/general", "chat:cats/*", "presence:ann", "streams:*", "group:cats"] {
+        for t in ["chat:cats/general", "chat:cats/*", "presence:ann", "group:cats"] {
             assert_eq!(Topic::parse(t).unwrap().key(), t);
         }
         assert_eq!(chat_topic("cats/general"), "chat:cats/general");
@@ -1183,16 +1059,16 @@ mod tests {
     fn a_full_set_is_applied_as_a_diff_and_a_repeat_changes_nothing() {
         let now = Instant::now();
         let mut t = Topics::new(now);
-        let plan = t.plan(&topics(&["chat:a", "presence:ann", "streams:*", "nonsense"]), now);
-        assert_eq!(plan.join, vec![Topic::Stream("a".into())]);
+        let plan = t.plan(&topics(&["chat:g/a", "presence:ann", "group:cats", "nonsense"]), now);
+        assert_eq!(plan.join, vec![Topic::Channel("g".into(), "a".into())]);
         assert_eq!(plan.watch.len(), 2);
         assert_eq!(plan.refused, vec![Refusal { topic: "nonsense".into(), error: NO_SUCH_TOPIC }]);
         admit_all(&mut t, plan, now);
-        let again = t.plan(&topics(&["chat:a", "presence:ann", "streams:*"]), now);
+        let again = t.plan(&topics(&["chat:g/a", "presence:ann", "group:cats"]), now);
         assert!(again.join.is_empty() && again.watch.is_empty() && again.unwatch.is_empty() && again.refused.is_empty());
         let fewer = t.plan(&topics(&["presence:ann"]), now);
-        assert_eq!(fewer.unwatch, vec![Topic::Streams]);
-        assert!(!t.covers("a"));
+        assert_eq!(fewer.unwatch, vec![Topic::Group("cats".into())]);
+        assert!(!t.covers("g/a"));
         let mut subscribed: Vec<String> = t.subscribed().iter().map(Topic::key).collect();
         subscribed.sort();
         assert_eq!(subscribed, vec!["presence:ann"]);
@@ -1202,11 +1078,11 @@ mod tests {
     fn a_dropped_unsubscribe_cannot_leak_because_the_next_set_says_it_all() {
         let now = Instant::now();
         let mut t = Topics::new(now);
-        let plan = t.plan(&topics(&["chat:a", "chat:b", "presence:ann"]), now);
+        let plan = t.plan(&topics(&["chat:g/a", "chat:g/b", "presence:ann"]), now);
         admit_all(&mut t, plan, now);
-        let plan = t.plan(&topics(&["chat:b"]), now);
+        let plan = t.plan(&topics(&["chat:g/b"]), now);
         assert_eq!(plan.unwatch, vec![Topic::Presence("ann".into())]);
-        assert_eq!(t.rooms().keys().cloned().collect::<Vec<_>>(), vec!["b".to_owned()]);
+        assert_eq!(t.rooms().keys().cloned().collect::<Vec<_>>(), vec!["g/b".to_owned()]);
     }
 
     #[test]
@@ -1216,21 +1092,21 @@ mod tests {
         let mut want = streams(MAX_CHAT_TOPICS);
         let plan = t.plan(&want, now);
         assert!(admit_all(&mut t, plan, now).is_empty());
-        want.push("chat:late".into());
+        want.push("chat:g/late".into());
         let plan = t.plan(&want, now);
-        assert_eq!(admit_all(&mut t, plan, now), vec![Topic::Stream("room0".into())]);
+        assert_eq!(admit_all(&mut t, plan, now), vec![Topic::Channel("g".into(), "room0".into())]);
         assert_eq!(t.chat_count(), MAX_CHAT_TOPICS);
-        assert_eq!(t.evicted(), vec!["chat:room0"]);
-        assert!(t.covers("late") && !t.covers("room0"));
+        assert_eq!(t.evicted(), vec!["chat:g/room0"]);
+        assert!(t.covers("g/late") && !t.covers("g/room0"));
         let plan = t.plan(&want, now);
         assert!(admit_all(&mut t, plan, now).is_empty(), "a repeat of the same set does not flap");
-        assert_eq!(t.evicted(), vec!["chat:room0"]);
-        want.retain(|w| w != "chat:room5");
+        assert_eq!(t.evicted(), vec!["chat:g/room0"]);
+        want.retain(|w| w != "chat:g/room5");
         let plan = t.plan(&want, now);
         admit_all(&mut t, plan, now);
-        assert!(t.covers("room0"), "an evicted topic comes back when there is room");
+        assert!(t.covers("g/room0"), "an evicted topic comes back when there is room");
         assert!(t.evicted().is_empty());
-        want.retain(|w| w != "chat:room0");
+        want.retain(|w| w != "chat:g/room0");
         t.plan(&want, now);
         assert!(t.evicted().is_empty(), "a topic nobody wants is forgotten");
     }
@@ -1244,7 +1120,7 @@ mod tests {
         let evicted = admit_all(&mut t, plan, now);
         assert_eq!(evicted.len(), 4);
         assert_eq!(t.chat_count(), MAX_CHAT_TOPICS);
-        assert!(t.covers("room19") && !t.covers("room3") && t.covers("room4"));
+        assert!(t.covers("g/room19") && !t.covers("g/room3") && t.covers("g/room4"));
     }
 
     #[test]
@@ -1252,7 +1128,7 @@ mod tests {
         let channels: Vec<String> = (0..100).map(|i| format!("c{i}")).collect();
         let rooms = wildcard_rooms("cats", channels);
         assert_eq!(rooms.len(), MAX_PER_WILDCARD);
-        assert_eq!(rooms[0], RoomRef { room: "cats/c0".into(), server: Some("cats".into()) });
+        assert_eq!(rooms[0], RoomRef { room: "cats/c0".into(), server: "cats".into() });
     }
 
     #[test]
@@ -1261,9 +1137,9 @@ mod tests {
         let mut t = Topics::new(now);
         let every = Topic::parse("chat:cats/*").unwrap();
         t.admit(every.clone(), wildcard_rooms("cats", vec!["general".into()]), now);
-        t.admit(Topic::parse("chat:dogs").unwrap(), vec![], now);
+        t.admit(Topic::parse("chat:dogs/general").unwrap(), vec![], now);
         assert!(t.stale_wildcards(now, &[]).is_empty());
-        assert_eq!(t.stale_wildcards(now, &["chat:cats/*".into(), "chat:dogs".into(), "junk".into()]), vec![every.clone()]);
+        assert_eq!(t.stale_wildcards(now, &["chat:cats/*".into(), "chat:dogs/general".into(), "junk".into()]), vec![every.clone()]);
         assert_eq!(t.stale_wildcards(now + WILDCARD_FRESH, &[]), vec![every]);
     }
 
@@ -1340,7 +1216,7 @@ mod tests {
         let mut later = now;
         for n in 0..1000u32 {
             later += Duration::from_secs(2);
-            let want = if n % 2 == 0 { topics(&["chat:a", "presence:ann", "group:cats"]) } else { Vec::new() };
+            let want = if n % 2 == 0 { topics(&["chat:g/a", "presence:ann", "group:cats"]) } else { Vec::new() };
             let plan = t.plan(&want, later);
             admit_all(&mut t, plan, later);
         }
@@ -1372,7 +1248,7 @@ mod tests {
         let mut outs = Vec::new();
         for _ in 0..3 {
             let (out, rx) = Outbox::new();
-            held.push(forward("chat:a".into(), tx.subscribe(), out, None, Hearer::default()));
+            held.push(forward("chat:a".into(), tx.subscribe(), out));
             outs.push(rx);
         }
         let f: Frame = frame_of(&RtOut::Delete { topic: "chat:a", id: "1-0" });
@@ -1392,7 +1268,7 @@ mod tests {
         let mut handles = Vec::new();
         for room in ["a", "b", "c"] {
             let Joined { rx, lease } = rooms.enter_for_test(room, "1.1.1.1");
-            let f = forward(chat_topic(room).into(), rx, out.clone(), None, Hearer::default());
+            let f = forward(chat_topic(room).into(), rx, out.clone());
             handles.push(f.0.abort_handle());
             held.insert(room.to_owned(), Held { _forward: f, lease });
         }
@@ -1451,20 +1327,20 @@ mod tests {
     fn a_peeked_room_is_counted_only_when_no_real_topic_covers_it() {
         let now = Instant::now();
         let mut t = Topics::new(now);
-        let plan = t.plan(&topics(&["chat:a", "chat:b", "chat:g/*"]), now);
+        let plan = t.plan(&topics(&["chat:h/a", "chat:h/b", "chat:g/*"]), now);
         for topic in plan.join {
             let rooms = match &topic {
-                Topic::Every(server) => vec![RoomRef { room: format!("{server}/one"), server: Some(server.clone()) }],
+                Topic::Every(server) => vec![RoomRef { room: format!("{server}/one"), server: server.clone() }],
                 _ => topic.room().into_iter().collect(),
             };
             t.admit(topic, rooms, now);
         }
-        let peeks: HashSet<Topic> = ["chat:a"].iter().filter_map(|raw| Topic::parse(raw)).collect();
+        let peeks: HashSet<Topic> = ["chat:h/a"].iter().filter_map(|raw| Topic::parse(raw)).collect();
         let counted = t.counted_rooms(&peeks);
-        assert!(!counted.contains("a"));
-        assert!(counted.contains("b"));
+        assert!(!counted.contains("h/a"));
+        assert!(counted.contains("h/b"));
         assert!(counted.contains("g/one"));
-        let both: HashSet<Topic> = ["chat:a", "chat:g/one"].iter().filter_map(|raw| Topic::parse(raw)).collect();
+        let both: HashSet<Topic> = ["chat:h/a", "chat:g/one"].iter().filter_map(|raw| Topic::parse(raw)).collect();
         assert!(t.counted_rooms(&both).contains("g/one"), "the wildcard is a real hold of the channel");
         assert_eq!(t.counted_rooms(&HashSet::new()).len(), 3);
     }
@@ -1477,33 +1353,12 @@ mod tests {
         for i in 0..10 {
             assert!(tx.send(Event::count(i)).is_ok());
         }
-        let _held = forward("chat:a".into(), sub, out, None, Hearer::default());
+        let _held = forward("chat:a".into(), sub, out);
         let first = tokio::time::timeout(Duration::from_secs(1), rx.recv()).await.unwrap().unwrap();
         let v: serde_json::Value = serde_json::from_str(&first).unwrap();
         assert_eq!(v["type"], "gap");
         assert_eq!(v["topic"], "chat:a");
         assert_eq!(v["missed"], 6);
-    }
-
-    #[tokio::test]
-    async fn a_standing_is_forwarded_only_to_the_chatter_it_is_for() {
-        use crate::chat::{Standing, StandingPush};
-        let (tx, _) = broadcast::channel::<Event>(16);
-        let ann = Chatter { user: Some(Uuid::from_u128(1)), ..Chatter::default() };
-        let guest = Chatter { user: None, guest: Some("g1".into()), ip_hash: Some("h1".into()) };
-        let (to_ann, mut ann_rx) = Outbox::new();
-        let (to_guest, mut guest_rx) = Outbox::new();
-        let hearer: Hearer = Arc::new(std::sync::RwLock::new(Chatter::default()));
-        let _a = forward("chat:a".into(), tx.subscribe(), to_ann, None, Arc::new(std::sync::RwLock::new(ann.clone())));
-        let _g = forward("chat:a".into(), tx.subscribe(), to_guest, None, hearer.clone());
-        *hearer.write().unwrap() = guest.clone();
-        let banned = Standing { banned: true, ..Standing::default() };
-        assert!(tx.send(Event::standing(StandingPush { to: guest.clone(), is: banned }, "chat:a")).is_ok());
-        assert!(tx.send(Event::count(3)).is_ok());
-        let first = tokio::time::timeout(Duration::from_secs(1), guest_rx.recv()).await.unwrap().unwrap();
-        assert_eq!(serde_json::from_str::<serde_json::Value>(&first).unwrap(), json!({"type":"standing","topic":"chat:a","banned":true}), "the hearer set after joining still hears");
-        let first = tokio::time::timeout(Duration::from_secs(1), ann_rx.recv()).await.unwrap().unwrap();
-        assert_eq!(serde_json::from_str::<serde_json::Value>(&first).unwrap()["type"], "count", "ann never hears the guest's ban");
     }
 
     #[test]
