@@ -30,6 +30,7 @@ pub(crate) struct Ctl {
     limits: Arc<Mutex<HashMap<String, Vec<i64>>>>,
     disk: Arc<Mutex<()>>,
     runs: Arc<tokio::sync::Mutex<()>>,
+    marks: Arc<Mutex<(u64, HashMap<String, u64>)>>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -39,6 +40,10 @@ struct Current {
     at: String,
     #[serde(default)]
     failed: bool,
+    #[serde(default)]
+    timed_out: bool,
+    #[serde(default)]
+    services: Vec<String>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -136,6 +141,21 @@ impl Ctl {
     fn audit(&self, event: &Event) {
         let _held = self.hold();
         self.append(event);
+    }
+
+    fn mark_now(&self) -> u64 {
+        self.marks.lock().unwrap_or_else(|e| e.into_inner()).0
+    }
+
+    fn mark(&self, slot: &str) {
+        let mut marks = self.marks.lock().unwrap_or_else(|e| e.into_inner());
+        marks.0 += 1;
+        let at = marks.0;
+        marks.1.insert(slot.to_owned(), at);
+    }
+
+    fn marked_after(&self, slot: &str, arrived: u64) -> bool {
+        self.marks.lock().unwrap_or_else(|e| e.into_inner()).1.get(slot).is_some_and(|m| *m > arrived)
     }
 
     fn save(&self, event: &Event, change: impl FnOnce(&mut Disk)) {
@@ -285,6 +305,7 @@ async fn view(State(ctl): State<Arc<Ctl>>, headers: HeaderMap) -> Result<Json<Va
             "by": cur.map(|c| c.by.clone()).unwrap_or_default(),
             "at": cur.map(|c| c.at.clone()).unwrap_or_default(),
             "failed": cur.is_some_and(|c| c.failed),
+            "timed_out": cur.is_some_and(|c| c.timed_out),
         }));
     }
     let mut events = ctl.events();
@@ -344,7 +365,7 @@ async fn flags(State(ctl): State<Arc<Ctl>>, headers: HeaderMap, body: Result<Jso
 }
 
 async fn act<B>(ctl: &Arc<Ctl>, headers: &HeaderMap, body: Result<B, Deny>, redeploy: bool, ask: impl for<'a> FnOnce(&'a B) -> Ask<'a>) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let arrived = chrono::Utc::now();
+    let arrived = ctl.mark_now();
     let ip = crate::auth::client_ip(headers);
     if !ctl.allow_change(&ip) {
         ctl.audit(&event_from(0, &Plan { op: "deny", slot: String::new(), version: String::new(), services: vec![] }, "anon", &ip, "denied", "too many tries", 0));
@@ -379,18 +400,27 @@ async fn act<B>(ctl: &Arc<Ctl>, headers: &HeaderMap, body: Result<B, Deny>, rede
     run.await.unwrap_or_else(|_| Err((StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": "the run stopped" })))))
 }
 
-fn already_on(cur: Option<&Current>, plan: &Plan, redeploy: bool, arrived: chrono::DateTime<chrono::Utc>) -> bool {
-    let Some(cur) = cur.filter(|c| !c.failed && c.version == plan.version) else { return false };
+fn already_on(cur: Option<&Current>, plan: &Plan, redeploy: bool, finished_since: bool) -> bool {
+    let Some(cur) = cur.filter(|c| !c.failed && !c.timed_out && c.version == plan.version) else { return false };
     match plan.op {
         "slot" => !redeploy,
-        "promote" => chrono::DateTime::parse_from_rfc3339(&cur.at).is_ok_and(|at| at >= arrived),
+        "promote" => finished_since && cur.services == plan.services,
         _ => false,
     }
 }
 
-async fn run_and_save(ctl: Arc<Ctl>, turn: tokio::sync::OwnedMutexGuard<()>, plan: Plan, by: String, ip: String, redeploy: bool, arrived: chrono::DateTime<chrono::Utc>) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+enum RunError {
+    Busy,
+    TimedOut,
+    Failed(String),
+}
+
+const BUSY: &str = "runner is busy with an earlier run";
+const TIMED_OUT: &str = "timed out, may still finish";
+
+async fn run_and_save(ctl: Arc<Ctl>, turn: tokio::sync::OwnedMutexGuard<()>, plan: Plan, by: String, ip: String, redeploy: bool, arrived: u64) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let _turn = turn;
-    if already_on(ctl.load().current.get(&plan.slot), &plan, redeploy, arrived) {
+    if already_on(ctl.load().current.get(&plan.slot), &plan, redeploy, ctl.marked_after(&plan.slot, arrived)) {
         let why = format!("{} is already on {}", plan.slot, plan.version);
         ctl.audit(&event_from(0, &plan, &by, &ip, "denied", &why, 0));
         return Err((StatusCode::CONFLICT, Json(json!({ "error": why }))));
@@ -403,35 +433,48 @@ async fn run_and_save(ctl: Arc<Ctl>, turn: tokio::sync::OwnedMutexGuard<()>, pla
             if plan.op == "slot" || plan.op == "promote" {
                 let slot = plan.slot.clone();
                 let version = plan.version.clone();
+                let services = plan.services.clone();
                 let who = by.clone();
                 ctl.save(&event, |disk| {
-                    disk.current.insert(slot, Current { version, by: who, at: chrono::Utc::now().to_rfc3339(), failed: false });
+                    disk.current.insert(slot, Current { version, by: who, at: chrono::Utc::now().to_rfc3339(), failed: false, timed_out: false, services });
                 });
+                ctl.mark(&plan.slot);
             } else {
                 ctl.audit(&event);
             }
             Ok(Json(json!({ "ok": true, "slot": plan.slot, "version": plan.version, "services": plan.services, "duration_ms": ms })))
         }
-        Err(error) => {
+        Err(RunError::Busy) => {
+            ctl.audit(&event_from(0, &plan, &by, &ip, "busy", BUSY, 0));
+            Err((StatusCode::LOCKED, Json(json!({ "error": BUSY }))))
+        }
+        Err(fault) => {
             let ms = started.elapsed().as_millis() as u64;
-            let event = event_from(0, &plan, &by, &ip, "error", &error, ms);
+            let timed_out = matches!(fault, RunError::TimedOut);
+            let (status, error) = match fault {
+                RunError::Failed(error) => ("error", error),
+                _ => ("timed out", TIMED_OUT.to_owned()),
+            };
+            let event = event_from(0, &plan, &by, &ip, status, &error, ms);
             if plan.op == "slot" || plan.op == "promote" {
                 let slot = plan.slot.clone();
                 let who = by.clone();
                 ctl.save(&event, |disk| {
-                    disk.current.insert(slot, Current { version: String::new(), by: who, at: chrono::Utc::now().to_rfc3339(), failed: true });
+                    disk.current.insert(slot, Current { version: String::new(), by: who, at: chrono::Utc::now().to_rfc3339(), failed: !timed_out, timed_out, services: vec![] });
                 });
+                ctl.mark(&plan.slot);
             } else {
                 ctl.audit(&event);
             }
-            Err((StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": error }))))
+            let code = if timed_out { StatusCode::GATEWAY_TIMEOUT } else { StatusCode::SERVICE_UNAVAILABLE };
+            Err((code, Json(json!({ "error": error }))))
         }
     }
 }
 
-async fn call_runner(ctl: &Ctl, plan: &Plan) -> Result<(), String> {
+async fn call_runner(ctl: &Ctl, plan: &Plan) -> Result<(), RunError> {
     if ctl.runner_url.is_empty() || ctl.runner_token.len() < 32 {
-        return Err("runner is not configured".into());
+        return Err(RunError::Failed("runner is not configured".into()));
     }
     let wire = Wire { op: plan.op.into(), slot: plan.slot.clone(), version: plan.version.clone(), services: plan.services.clone() };
     let res = ctl
@@ -441,15 +484,18 @@ async fn call_runner(ctl: &Ctl, plan: &Plan) -> Result<(), String> {
         .json(&wire)
         .send()
         .await
-        .map_err(|_| "runner is unreachable".to_owned())?;
+        .map_err(|e| if e.is_timeout() { RunError::TimedOut } else { RunError::Failed("runner is unreachable".into()) })?;
+    if res.status() == reqwest::StatusCode::LOCKED {
+        return Err(RunError::Busy);
+    }
     if !res.status().is_success() {
-        return Err("runner refused".into());
+        return Err(RunError::Failed("runner refused".into()));
     }
     Ok(())
 }
 
 pub(crate) fn router(dir: PathBuf, token: String, runner_url: String, runner_token: String, github: Option<Arc<GitHubGate>>, http: reqwest::Client) -> Router {
-    let ctl = Arc::new(Ctl { dir, token, runner_url, runner_token, github, http, limits: Arc::default(), disk: Arc::default(), runs: Arc::default() });
+    let ctl = Arc::new(Ctl { dir, token, runner_url, runner_token, github, http, limits: Arc::default(), disk: Arc::default(), runs: Arc::default(), marks: Arc::default() });
     Router::new()
         .route("/api/monitor/slots", get(view))
         .route("/api/monitor/slots/deploy", post(deploy))
@@ -470,18 +516,22 @@ pub(crate) async fn serve_runner() -> anyhow::Result<()> {
     if !addr.ip().is_loopback() {
         log::warn!("slots runner is not bound to loopback");
     }
-    let state = Arc::new(Runner { token, root, busy: std::sync::Mutex::new(()) });
-    let app = Router::new().route("/", post(run_plan)).layer(axum::extract::DefaultBodyLimit::max(BODY)).with_state(state);
+    let app = runner_router(token, root);
     let listener = tokio::net::TcpListener::bind(addr).await?;
     log::info!("slots runner on {addr}");
     axum::serve(listener, app).with_graceful_shutdown(crate::wait_for_signal()).await?;
     Ok(())
 }
 
+fn runner_router(token: String, root: PathBuf) -> Router {
+    let state = Arc::new(Runner { token, root, busy: Arc::default() });
+    Router::new().route("/", post(run_plan)).layer(axum::extract::DefaultBodyLimit::max(BODY)).with_state(state)
+}
+
 struct Runner {
     token: String,
     root: PathBuf,
-    busy: std::sync::Mutex<()>,
+    busy: Arc<tokio::sync::Mutex<()>>,
 }
 
 async fn run_plan(State(runner): State<Arc<Runner>>, headers: HeaderMap, Json(wire): Json<Wire>) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
@@ -501,6 +551,9 @@ async fn run_plan(State(runner): State<Arc<Runner>>, headers: HeaderMap, Json(wi
     if !slots::validate_exec(&plan) {
         return Err((StatusCode::BAD_REQUEST, Json(json!({ "error": "bad version" }))));
     }
+    let Ok(held) = runner.busy.clone().try_lock_owned() else {
+        return Err((StatusCode::LOCKED, Json(json!({ "error": BUSY }))));
+    };
     let script = runner.root.join("scripts").join("slot-apply.sh");
     let started = Instant::now();
     let root = runner.root.clone();
@@ -509,9 +562,8 @@ async fn run_plan(State(runner): State<Arc<Runner>>, headers: HeaderMap, Json(wi
     let version = plan.version.clone();
     let services = plan.services.clone();
     let label = format!("{} {} {} {}", op, slot, version, services.join(","));
-    let busy = runner.clone();
     let out = tokio::task::spawn_blocking(move || {
-        let _held = busy.busy.lock().unwrap_or_else(|e| e.into_inner());
+        let _held = held;
         let mut cmd = std::process::Command::new(&script);
         cmd.arg(&op).arg(&slot).arg(&version);
         for service in &services {
@@ -1067,6 +1119,119 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(1500)).await;
         assert_eq!(hit.load(std::sync::atomic::Ordering::SeqCst), 1, "the queued caller left, so its run never started");
         assert!(state_of(&dir)["current"]["charlie"].is_null());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn sleepy_root(name: &str, secs: &str) -> PathBuf {
+        let root = test_dir(name);
+        std::fs::create_dir_all(root.join("scripts")).unwrap();
+        let script = root.join("scripts").join("slot-apply.sh");
+        std::fs::write(&script, format!("#!/bin/sh\necho \"$1 $2 $3\" >> \"$(dirname \"$0\")/../ran\"\nsleep {secs}\n")).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        root
+    }
+
+    #[tokio::test]
+    async fn a_held_runner_answers_busy_at_once_and_never_queues_the_plan() {
+        let root = sleepy_root("busy", "1");
+        let base = listen(runner_router("runner-token-0123456789abcdef0123".into(), root.clone())).await;
+        let send = |version: &'static str| {
+            let base = base.clone();
+            async move {
+                let res = http().post(&base).bearer_auth("runner-token-0123456789abcdef0123").json(&json!({ "op": "slot", "slot": "alpha", "version": version, "services": ["frontend", "backend"] })).send().await.unwrap();
+                (res.status().as_u16(), res.json::<Value>().await.unwrap_or(json!({})))
+            }
+        };
+        let first = tokio::spawn(send("v12"));
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        let asked = Instant::now();
+        let (status, body) = send("v13").await;
+        assert!(asked.elapsed() < Duration::from_millis(500), "the busy answer came at once");
+        assert_eq!((status, body["error"].as_str()), (423, Some(BUSY)));
+        assert_eq!(first.await.unwrap().0, 200);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(std::fs::read_to_string(root.join("ran")).unwrap(), "slot alpha v12\n", "the second plan never ran");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn a_busy_runner_is_reported_and_the_slot_record_is_left_alone() {
+        let dir = test_dir("busymon");
+        let busy = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = busy.clone();
+        let runner = Router::new().route("/", post(move || {
+            let flag = flag.clone();
+            async move {
+                if flag.load(std::sync::atomic::Ordering::SeqCst) {
+                    (StatusCode::LOCKED, Json(json!({ "error": BUSY })))
+                } else {
+                    (StatusCode::OK, Json(json!({ "ok": true })))
+                }
+            }
+        }));
+        let base = listen(app(dir.clone(), &listen(runner).await)).await;
+        let token = Some("0123456789abcdef");
+        assert_eq!(post_json(&base, "/api/monitor/slots/deploy", token, json!({ "slot": "alpha", "version": "v12" })).await.0, StatusCode::OK);
+        busy.store(true, std::sync::atomic::Ordering::SeqCst);
+        let (status, body) = post_json(&base, "/api/monitor/slots/deploy", token, json!({ "slot": "alpha", "version": "v13" })).await;
+        assert_eq!((status, body["error"].as_str()), (StatusCode::LOCKED, Some(BUSY)));
+        let state = state_of(&dir);
+        assert_eq!((state["current"]["alpha"]["version"].as_str(), state["current"]["alpha"]["failed"].as_bool()), (Some("v12"), Some(false)));
+        let audit = std::fs::read_to_string(dir.join("slot-audit.jsonl")).unwrap();
+        assert!(audit.lines().any(|l| l.contains("\"status\":\"busy\"") && l.contains("\"version\":\"v13\"")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_wait_that_times_out_is_recorded_as_unknown_not_failed() {
+        let dir = test_dir("timeout");
+        let (runner, _) = counting_runner(Duration::from_millis(1500)).await;
+        let quick = reqwest::Client::builder().timeout(Duration::from_millis(300)).build().unwrap();
+        let base = listen(router(dir.clone(), "0123456789abcdef".into(), runner, "runner-token-0123456789abcdef0123".into(), None, quick)).await;
+        let (status, body) = post_json(&base, "/api/monitor/slots/deploy", Some("0123456789abcdef"), json!({ "slot": "beta", "version": "v40" })).await;
+        assert_eq!((status, body["error"].as_str()), (StatusCode::GATEWAY_TIMEOUT, Some(TIMED_OUT)));
+        let state = state_of(&dir);
+        let beta = &state["current"]["beta"];
+        assert_eq!((beta["version"].as_str(), beta["failed"].as_bool(), beta["timed_out"].as_bool()), (Some(""), Some(false), Some(true)));
+        let audit = std::fs::read_to_string(dir.join("slot-audit.jsonl")).unwrap();
+        assert!(audit.lines().any(|l| l.contains("\"status\":\"timed out\"") && l.contains("\"version\":\"v40\"")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    async fn promote_voice(base: &str, cookie: &str, version: &str, voice: bool) -> (StatusCode, Value) {
+        let res = http().post(format!("{base}/api/monitor/slots/promote")).header(header::COOKIE, cookie).json(&json!({ "version": version, "voice": voice })).send().await.unwrap();
+        let status = StatusCode::from_u16(res.status().as_u16()).unwrap();
+        (status, res.json().await.unwrap_or(json!({})))
+    }
+
+    #[tokio::test]
+    async fn a_promote_with_voice_queued_behind_one_without_runs() {
+        let dir = test_dir("voice");
+        let (runner, hit) = counting_runner(Duration::from_millis(600)).await;
+        let (base, cookie) = owner_app(dir.clone(), &runner).await;
+        let first = tokio::spawn({
+            let (base, cookie) = (base.clone(), cookie.clone());
+            async move { promote_voice(&base, &cookie, "v14", false).await }
+        });
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        let (second, body) = promote_voice(&base, &cookie, "v14", true).await;
+        assert_eq!(first.await.unwrap().0, StatusCode::OK);
+        assert_eq!(second, StatusCode::OK, "voice differs, so it is not a duplicate: {body}");
+        assert_eq!(hit.load(std::sync::atomic::Ordering::SeqCst), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_record_stamped_ahead_of_the_clock_does_not_refuse_a_later_promote() {
+        let dir = test_dir("clock");
+        let services: Vec<String> = slots::SERVICES.iter().filter(|(n, _, promote)| *promote && *n != "voice").map(|(n, _, _)| (*n).to_owned()).collect();
+        std::fs::write(dir.join("slot-state.json"), json!({ "current": { "main": { "version": "v12", "by": "gh:ZeroNerodaHero", "at": "2099-01-01T00:00:00+00:00", "services": services } } }).to_string()).unwrap();
+        let (runner, hit) = counting_runner(Duration::ZERO).await;
+        let (base, cookie) = owner_app(dir.clone(), &runner).await;
+        let (status, body) = promote_as(&base, &cookie, "v12").await;
+        assert_eq!(status, StatusCode::OK, "a clock step must not make this look like a queued duplicate: {body}");
+        assert_eq!(hit.load(std::sync::atomic::Ordering::SeqCst), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
