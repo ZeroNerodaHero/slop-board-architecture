@@ -40,21 +40,31 @@ Versions are `v` plus a release number (`v12`, not `v01`, not `latest`) or 7 to 
 
 ## the runner
 
-The monitor container has no docker socket. It posts the plan to `SLOTS_RUNNER_URL` with `SLOTS_RUNNER_TOKEN` (32 characters or more). On the edge host:
+The monitor container has no docker socket. It posts the plan to `SLOTS_RUNNER_URL` with `SLOTS_RUNNER_TOKEN` (32 characters or more). The runner is its own image, `nodentity-slots-runner` (the `runner` stage of `api/Dockerfile`): the same binary, run as root, with `ssh`, `git`, the docker CLI and `docker compose`. Its health check probes `SLOTS_RUNNER_BIND`, where any status line passes (`GET /` is a 405). The gate in `fleet/edge.yml` probes 8090 the same way, where no cookie gives a 401 or 403.
+
+ssh refuses a config or key that root does not own, so the runner gets its own copy. Once, on the edge, copy the ssh config, the key it names and `known_hosts` from the user that already reaches the node:
+
+```
+sudo install -d -o root -g root -m 700 /etc/slots-runner/ssh
+sudo install -o root -g root -m 600 ~/.ssh/config ~/.ssh/known_hosts ~/.ssh/<key> /etc/slots-runner/ssh/
+sudo ssh -F /etc/slots-runner/ssh/config -o BatchMode=yes <SLOTS_NODE_SSH> true
+```
+
+Then, from this checkout:
 
 ```
 SLOTS_RUNNER_TOKEN=… SLOTS_RUNNER_BIND=10.66.7.1:3099 SLOTS_ROOT=$PWD \
-  docker run --rm --network host \
+  docker run -d --name slots-runner --restart unless-stopped --network host \
   -v /var/run/docker.sock:/var/run/docker.sock \
+  -v /etc/slots-runner/ssh:/root/.ssh:ro \
   -v "$PWD:$PWD" -w "$PWD" \
   -e SLOTS_RUNNER_TOKEN -e SLOTS_RUNNER_BIND -e SLOTS_ROOT \
-  --health-cmd 'b=${SLOTS_RUNNER_BIND:-127.0.0.1:3099}; bash -c "exec 3<>/dev/tcp/${b%:*}/${b##*:} && printf \"GET / HTTP/1.0\r\n\r\n\" >&3 && head -n1 <&3 | grep -q ^HTTP/"' \
-  --user root "$IMAGES"nodentity-api:"$TAG" slots-runner
+  "$IMAGES"nodentity-slots-runner:"$TAG"
 ```
 
-The image's own check asks for `/api/health` on 4000, which the runner does not serve. `--health-cmd` replaces it with a probe of the runner's own address. Any status line passes: `GET /` is a 405. The gate in `fleet/edge.yml` does the same on 8090, where no cookie gives a 401 or 403.
+A failed `slot-apply.sh` is still `runner refused` to stats. `docker logs slots-runner` has the plan, the exit status and the last 4000 characters of its stderr.
 
-`127.0.0.1` inside the monitor container is not the host. Point `SLOTS_RUNNER_URL` at `http://10.66.7.1:3099`. The monitor's docker networks reach that address through the host's `INPUT` chain, so ufw's default deny drops them. `./scripts/deploy.sh stats` adds `ufw allow proto tcp from <subnet> to 10.66.7.1 port 3099` for each network the monitor is on (`monitor_default`, `nodentity_stats`) when ufw is active and `SLOTS_RUNNER_URL` is set. By hand: `docker network inspect -f '{{range .IPAM.Config}}{{.Subnet}}{{end}}' monitor_default nodentity_stats`, then that rule per subnet.
+`127.0.0.1` inside the monitor container is not the host. Point `SLOTS_RUNNER_URL` at `http://10.66.7.1:3099`. The monitor's docker networks reach that address through the host's `INPUT` chain, so ufw's default deny drops them. `./scripts/deploy.sh stats` adds `ufw allow proto tcp from <subnet> to any port 3099 comment stats-to-slots-runner` for each network the monitor is on (`monitor_default`, `nodentity_stats`) when ufw is active and `SLOTS_RUNNER_URL` is set. By hand: `docker network inspect -f '{{range .IPAM.Config}}{{.Subnet}}{{end}}' monitor_default nodentity_stats`, then that rule per subnet.
 
 The deploy api says `runner is not configured` when `SLOTS_RUNNER_URL` is empty or `SLOTS_RUNNER_TOKEN` is under 32 characters, `runner is unreachable` when the post does not connect within 10 seconds or fails on the way, and `runner refused` when the runner answers with an error. The runner checks the plan again and runs `scripts/slot-apply.sh` with the words as arguments, not a shell string. One plan at a time.
 

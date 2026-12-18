@@ -459,6 +459,7 @@ async fn run_plan(State(runner): State<Arc<Runner>>, headers: HeaderMap, Json(wi
     let slot = plan.slot.clone();
     let version = plan.version.clone();
     let services = plan.services.clone();
+    let label = format!("{} {} {} {}", op, slot, version, services.join(","));
     let busy = runner.clone();
     let out = tokio::task::spawn_blocking(move || {
         let _held = busy.busy.lock().unwrap_or_else(|e| e.into_inner());
@@ -474,9 +475,18 @@ async fn run_plan(State(runner): State<Arc<Runner>>, headers: HeaderMap, Json(wi
     .and_then(|r| r.map_err(|_| "runner refused".to_owned()))
     .map_err(|e| (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": e }))))?;
     if !out.status.success() {
+        log::warn!("slot-apply {} failed ({}): {}", label, out.status, tail(&out.stderr));
         return Err((StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": "runner refused" }))));
     }
+    log::info!("slot-apply {} ok in {} ms", label, started.elapsed().as_millis());
     Ok(Json(json!({ "ok": true, "duration_ms": started.elapsed().as_millis() as u64 })))
+}
+
+fn tail(bytes: &[u8]) -> String {
+    let text = String::from_utf8_lossy(bytes);
+    let text = text.trim();
+    let start = text.char_indices().rev().nth(3999).map(|(i, _)| i).unwrap_or(0);
+    text[start..].replace('\n', " | ")
 }
 
 #[derive(Clone)]
@@ -675,6 +685,15 @@ mod tests {
 
     fn app(dir: PathBuf, runner: &str) -> Router {
         router(dir, "0123456789abcdef".into(), runner.into(), "runner-token-0123456789abcdef0123".into(), None, reqwest::Client::new())
+    }
+
+    #[test]
+    fn tail_keeps_the_end_on_one_line() {
+        assert_eq!(tail(b"  ssh: bad\nexit 255\n"), "ssh: bad | exit 255");
+        let long = format!("{}end", "x".repeat(5000));
+        let got = tail(long.as_bytes());
+        assert_eq!(got.chars().count(), 4000);
+        assert!(got.ends_with("end"));
     }
 
     fn http() -> reqwest::Client {
