@@ -170,12 +170,17 @@ sheet.
 The footer is one row that never moves: a 302x65 slot for the Cloudflare check (signed out only),
 a 30px notice slot, and cancel and start thread. Whether the check slot is there is decided once,
 when the box opens: signed in, there is no slot; signed out, or while sign-in is still loading,
-the slot is there from the first frame and the widget arrives into it. The notice chip is always
+the slot is there from the first frame and the widget arrives into it. If the session ends while
+the box is open, the slot and the widget appear then (the footer moves once, in that rare case), so
+a send can still get a token; once shown, the slot stays. A send that cannot get a token at all
+ends with `human check did not load` in the notice slot instead of a spinner that never stops. On
+phones the band above cancel and start thread is just the one-line notice slot. The notice chip is always
 mounted and only toggles `invisible`; while there is nothing to say it holds no words, so a screen
 reader hears nothing. It says, first match wins: `turn off vpn to post` (red), a send or attach
 failure clamped to 8 words (red), then, only after a press of start thread with something
 missing, `subject needed`, `image needed` or `stop recording first` (grey). The red states clear on
-the next press; a failure also clears on an edit, on a good attach and on a remove. The logic is in
+the next press; a failure also clears on an edit, on a good attach, on removing a file or the
+voice tile, and on clear media. The logic is in
 `new-thread.ts` (`noticeOf`), so the tests can run it.
 
 Start thread can always be pressed, except while a send runs: then it shows a spinner in place of
