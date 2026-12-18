@@ -19,34 +19,68 @@ type Post = {
   author: string;
 };
 
+type Form = {
+  title: string;
+  slug: string;
+  description: string;
+  md: string;
+  tags: string[];
+};
+
+const EMPTY: Form = { title: '', slug: '', description: '', md: '', tags: [] };
+
 const TOOL = 'h-8 text-sm max-md:h-11';
 
 const blog = <T,>(path: string, init?: RequestInit) => call<T>(`/api/blog${path}`, init);
 
 export function Blog({ onRefused }: { onRefused: () => void }) {
   const [posts, setPosts] = useState<Post[] | null>(null);
-  const [active, setActive] = useState<Post | 'new' | null>(null);
-  const [title, setTitle] = useState('');
-  const [slug, setSlug] = useState('');
-  const [description, setDescription] = useState('');
-  const [md, setMd] = useState('');
-  const [tags, setTags] = useState<string[]>([]);
+  const [listFailed, setListFailed] = useState(false);
+  const [active, setActiveState] = useState<Post | 'new' | null>(null);
+  const [form, setFormState] = useState<Form>(EMPTY);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [saved, setSaved] = useState<'idle' | 'saved' | 'failed'>('idle');
   const savedTimer = useRef<number | null>(null);
   const [drop, setDrop] = useState<Post | null>(null);
+  const [relink, setRelink] = useState<string | null>(null);
   const area = useRef<HTMLTextAreaElement>(null);
   const saveTimer = useRef<number | null>(null);
   const previewRef = useRef<HTMLDivElement>(null);
   const saveKey = useRef<() => void>(() => {});
+  const flushRef = useRef<() => void>(() => {});
+  const latest = useRef<Form>(EMPTY);
+  const shown = useRef<Post | 'new' | null>(null);
+  const { title, slug, description, md, tags } = form;
+
+  const setActive = (p: Post | 'new' | null) => {
+    shown.current = p;
+    setActiveState(p);
+  };
+
+  const setForm = (next: Form) => {
+    latest.current = next;
+    setFormState(next);
+  };
+
+  const fail = useCallback(
+    (e: unknown, fallback: string) => {
+      if (e instanceof ApiError && e.status === 403) {
+        onRefused();
+        return;
+      }
+      setNotice(e instanceof ApiError ? e.message : fallback);
+    },
+    [onRefused]
+  );
 
   const reload = useCallback(() => {
+    setListFailed(false);
     blog<Post[]>('/posts')
       .then(setPosts)
       .catch((e: unknown) => {
         if (e instanceof ApiError && e.status === 403) onRefused();
-        setPosts([]);
+        else setListFailed(true);
       });
   }, [onRefused]);
 
@@ -55,6 +89,7 @@ export function Blog({ onRefused }: { onRefused: () => void }) {
   useEffect(
     () => () => {
       if (savedTimer.current) window.clearTimeout(savedTimer.current);
+      flushRef.current();
     },
     []
   );
@@ -65,32 +100,86 @@ export function Blog({ onRefused }: { onRefused: () => void }) {
     if (state === 'saved') savedTimer.current = window.setTimeout(() => setSaved('idle'), 1500);
   };
 
+  const live = (id: string) => {
+    const p = shown.current;
+    return p && p !== 'new' && p.id === id && p.published_at ? p : null;
+  };
+
+  const save = async (id: string, quiet = false, moveLink = false) => {
+    const f = latest.current;
+    const was = live(id);
+    const moved = Boolean(was && f.slug !== was.slug);
+    if (moved && !quiet && !moveLink) {
+      setRelink(id);
+      return;
+    }
+    const out = was && moved && !moveLink ? was.slug : f.slug;
+    setBusy(true);
+    try {
+      const p = await blog<Post>(`/posts/${id}`, {
+        method: 'PUT',
+        body: JSON.stringify({ title: f.title, slug: out, description: f.description, body_md: f.md, tags: f.tags })
+      });
+      const open = shown.current;
+      if (open && open !== 'new' && open.id === p.id) {
+        setActive(p);
+        if (moveLink && latest.current.slug !== p.slug) setForm({ ...latest.current, slug: p.slug });
+      }
+      setPosts((list) => list?.map((x) => (x.id === p.id ? p : x)) ?? list);
+      if (quiet) setSaved('idle');
+      else flash('saved');
+    } catch (e) {
+      if (!(e instanceof ApiError && e.status === 403)) flash('failed');
+      fail(e, 'save failed');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const flush = () => {
+    if (!saveTimer.current) return;
+    window.clearTimeout(saveTimer.current);
+    saveTimer.current = null;
+    const p = shown.current;
+    if (p && p !== 'new') void save(p.id, true);
+  };
+  flushRef.current = flush;
+
+  const scheduleSave = () => {
+    const p = shown.current;
+    if (!p || p === 'new') return;
+    if (saveTimer.current) window.clearTimeout(saveTimer.current);
+    saveTimer.current = window.setTimeout(() => {
+      saveTimer.current = null;
+      void save(p.id, true);
+    }, 1500);
+  };
+
+  const edit = (patch: Partial<Form>, autosave = true) => {
+    setForm({ ...latest.current, ...patch });
+    if (autosave) scheduleSave();
+  };
+
   const open = (p: Post | 'new') => {
+    flush();
+    setRelink(null);
     setActive(p);
     setSaved('idle');
     if (p === 'new') {
-      setTitle('');
-      setSlug('');
-      setDescription('');
-      setMd('');
-      setTags([]);
+      setForm(EMPTY);
       return;
     }
-    setTitle(p.title);
-    setSlug(p.slug);
-    setDescription(p.description);
-    setMd(p.body_md);
-    setTags(p.tags ?? []);
+    setForm({ title: p.title, slug: p.slug, description: p.description, md: p.body_md, tags: p.tags ?? [] });
   };
 
   const insert = (before: string, after = '') => {
     const el = area.current;
     if (!el) return;
+    const text = latest.current.md;
     const start = el.selectionStart;
     const end = el.selectionEnd;
-    const chunk = md.slice(start, end);
-    const next = `${md.slice(0, start)}${before}${chunk}${after}${md.slice(end)}`;
-    setMd(next);
+    const chunk = text.slice(start, end);
+    edit({ md: `${text.slice(0, start)}${before}${chunk}${after}${text.slice(end)}` });
     requestAnimationFrame(() => {
       el.focus();
       const pos = start + before.length + chunk.length;
@@ -99,23 +188,22 @@ export function Blog({ onRefused }: { onRefused: () => void }) {
   };
 
   const upload = async (file: File) => {
-    if (!active || active === 'new') {
+    const p = shown.current;
+    if (!p || p === 'new') {
       setNotice('save draft first');
       return;
     }
-    const data = await file.arrayBuffer();
-    const res = await fetch('/api/blog/media', {
-      method: 'POST',
-      credentials: 'include',
-      headers: { 'Content-Type': 'application/octet-stream' },
-      body: data
-    });
-    if (!res.ok) {
-      setNotice('upload failed');
-      return;
+    try {
+      const json = await blog<{ url: string }>('/media', {
+        method: 'POST',
+        headers: { 'content-type': 'application/octet-stream' },
+        body: await file.arrayBuffer()
+      });
+      if (shown.current !== p) return;
+      insert(`![${file.name}](${json.url})`);
+    } catch (e) {
+      fail(e, 'upload failed');
     }
-    const json = (await res.json()) as { url: string };
-    insert(`![${file.name}](${json.url})`);
   };
 
   const onPaste = (e: React.ClipboardEvent) => {
@@ -133,46 +221,22 @@ export function Blog({ onRefused }: { onRefused: () => void }) {
     void upload(file);
   };
 
-  const scheduleSave = () => {
-    if (!active || active === 'new') return;
-    if (saveTimer.current) window.clearTimeout(saveTimer.current);
-    saveTimer.current = window.setTimeout(() => {
-      void save(active.id, true);
-    }, 1500);
-  };
-
-  const save = async (id: string, quiet = false) => {
-    setBusy(true);
-    try {
-      const p = await blog<Post>(`/posts/${id}`, {
-        method: 'PUT',
-        body: JSON.stringify({ title, slug, description, body_md: md, tags })
-      });
-      setActive(p);
-      setPosts((list) => list?.map((x) => (x.id === p.id ? p : x)) ?? list);
-      if (quiet) setSaved('idle');
-      else flash('saved');
-    } catch (e) {
-      if (e instanceof ApiError && e.status === 403) onRefused();
-      else flash('failed');
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const create = async () => {
-    if (!title.trim()) return;
+    const f = latest.current;
+    if (!f.title.trim()) return;
     setBusy(true);
     try {
       const p = await blog<Post>('/posts', {
         method: 'POST',
-        body: JSON.stringify({ title, description, body_md: md, slug: slug || undefined, tags })
+        body: JSON.stringify({ title: f.title, description: f.description, body_md: f.md, slug: f.slug || undefined, tags: f.tags })
       });
-      setActive(p);
+      if (shown.current === 'new') {
+        setActive(p);
+        if (latest.current.slug !== p.slug) setForm({ ...latest.current, slug: p.slug });
+      }
       reload();
     } catch (e) {
-      if (e instanceof ApiError && e.status === 403) onRefused();
-      else setNotice('create failed');
+      fail(e, 'create failed');
     } finally {
       setBusy(false);
     }
@@ -180,30 +244,64 @@ export function Blog({ onRefused }: { onRefused: () => void }) {
 
   const togglePub = async (p: Post) => {
     const path = p.published_at ? 'unpublish' : 'publish';
+    setBusy(true);
     try {
       const next = await blog<Post>(`/posts/${p.id}/${path}`, { method: 'POST' });
-      if (active && active !== 'new' && active.id === p.id) setActive(next);
+      const open = shown.current;
+      if (open && open !== 'new' && open.id === p.id) setActive(next);
       reload();
     } catch (e) {
-      if (e instanceof ApiError && e.status === 403) onRefused();
+      fail(e, `${path} failed`);
+    } finally {
+      setBusy(false);
     }
   };
 
   const remove = async () => {
     if (!drop) return;
+    const open = shown.current;
+    const isOpen = open && open !== 'new' && open.id === drop.id;
+    if (isOpen && saveTimer.current) {
+      window.clearTimeout(saveTimer.current);
+      saveTimer.current = null;
+    }
+    setBusy(true);
     try {
       await blog<void>(`/posts/${drop.id}`, { method: 'DELETE' });
-      if (active && active !== 'new' && active.id === drop.id) setActive(null);
+      if (isOpen && shown.current === open) setActive(null);
       setDrop(null);
       reload();
     } catch (e) {
-      if (e instanceof ApiError && e.status === 403) onRefused();
+      setDrop(null);
+      fail(e, 'delete failed');
+    } finally {
+      setBusy(false);
     }
+  };
+
+  const keepLink = () => {
+    const p = relink ? live(relink) : null;
+    setRelink(null);
+    if (p) edit({ slug: p.slug }, false);
+  };
+
+  const moveLink = async () => {
+    const id = relink;
+    if (!id) return;
+    if (saveTimer.current) {
+      window.clearTimeout(saveTimer.current);
+      saveTimer.current = null;
+    }
+    await save(id, false, true);
+    setRelink(null);
   };
 
   saveKey.current = () => {
     if (!active || busy) return;
-    if (saveTimer.current) window.clearTimeout(saveTimer.current);
+    if (saveTimer.current) {
+      window.clearTimeout(saveTimer.current);
+      saveTimer.current = null;
+    }
     if (active === 'new') {
       if (title.trim()) void create();
       return;
@@ -234,7 +332,15 @@ export function Blog({ onRefused }: { onRefused: () => void }) {
           <RiAddLine aria-hidden size={16} />
           new post
         </Button>
-        {!posts && <p className="text-sm text-textSecondary">loading</p>}
+        {!posts && !listFailed && <p className="text-sm text-textSecondary">loading</p>}
+        {!posts && listFailed && (
+          <div className="flex flex-col items-start gap-2">
+            <p className="text-sm text-textSecondary">could not load posts</p>
+            <Button size="sm" onClick={reload}>
+              retry
+            </Button>
+          </div>
+        )}
         {posts?.map((p) => (
           <button
             key={p.id}
@@ -260,19 +366,16 @@ export function Blog({ onRefused }: { onRefused: () => void }) {
           <div className="flex flex-wrap gap-2">
             <input
               value={title}
-              onChange={(e) => {
-                setTitle(e.target.value);
-                scheduleSave();
-              }}
+              onChange={(e) => edit({ title: e.target.value })}
               placeholder="title"
               aria-label="title"
               className="h-10 min-w-[12rem] flex-1 rounded-control border border-primaryStroke bg-backgroundSecondary px-3 text-sm"
             />
             <input
               value={slug}
-              onChange={(e) => {
-                setSlug(e.target.value);
-                scheduleSave();
+              onChange={(e) => edit({ slug: e.target.value }, !(active !== 'new' && active.published_at))}
+              onBlur={() => {
+                if (active !== 'new' && active.published_at && latest.current.slug !== active.slug) setRelink(active.id);
               }}
               placeholder="slug"
               aria-label="slug"
@@ -280,10 +383,7 @@ export function Blog({ onRefused }: { onRefused: () => void }) {
             />
             <input
               value={description}
-              onChange={(e) => {
-                setDescription(e.target.value);
-                scheduleSave();
-              }}
+              onChange={(e) => edit({ description: e.target.value })}
               placeholder="summary"
               aria-label="summary"
               className="h-10 min-w-[10rem] flex-1 rounded-control border border-primaryStroke bg-backgroundSecondary px-3 text-sm"
@@ -291,10 +391,7 @@ export function Blog({ onRefused }: { onRefused: () => void }) {
             <TagPicker
               tags={tags}
               known={[...new Set((posts ?? []).flatMap((p) => p.tags ?? []))]}
-              onChange={(next) => {
-                setTags(next);
-                scheduleSave();
-              }}
+              onChange={(next) => edit({ tags: next })}
             />
           </div>
           <div className="flex flex-wrap items-stretch gap-2">
@@ -365,10 +462,7 @@ export function Blog({ onRefused }: { onRefused: () => void }) {
             <textarea
               ref={area}
               value={md}
-              onChange={(e) => {
-                setMd(e.target.value);
-                scheduleSave();
-              }}
+              onChange={(e) => edit({ md: e.target.value })}
               onPaste={onPaste}
               onDrop={onDrop}
               onDragOver={(e) => e.preventDefault()}
@@ -384,6 +478,7 @@ export function Blog({ onRefused }: { onRefused: () => void }) {
       )}
       {!active && <p className="text-sm text-textTertiary">pick or make a post</p>}
       <ConfirmDialog id="blog-drop" open={Boolean(drop)} heading="delete post?" yes="delete" no="keep" danger busy={busy} onYes={() => void remove()} onNo={() => setDrop(null)} />
+      <ConfirmDialog id="blog-relink" open={Boolean(relink)} heading="change the link?" text="old links will stop working" yes="change link" no="keep old link" busy={busy} onYes={() => void moveLink()} onNo={keepLink} />
       <Notice id="blog-note" open={Boolean(notice)} text={notice ?? ''} onClose={() => setNotice(null)} />
     </div>
   );
