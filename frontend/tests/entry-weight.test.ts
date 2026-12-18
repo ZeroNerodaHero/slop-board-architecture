@@ -28,3 +28,10 @@ test('a group page loads its manage tabs only when the dialog opens', () => {
   assert.match(room, /<Suspense fallback=\{<ManageBodySkeleton \/>\}>/);
   for (const heavy of ['RolesSection', 'ChannelsSection', 'EmotesSection', 'AutomodSection', 'BansSection']) assert.doesNotMatch(room, new RegExp(`\\b${heavy}\\b`), heavy);
 });
+
+test('reading someone about page does not load the about editor', () => {
+  const about = source('shared-components/About.tsx');
+  assert.doesNotMatch(about, /import \{ AboutEditor \}/);
+  assert.match(about, /const loadEditor = \(\) => import\('@\/shared-components\/about\/AboutEditor'\)/);
+  assert.match(about, /<Suspense fallback=\{<EditorLoading /);
+});
