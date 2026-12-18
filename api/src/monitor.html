@@ -4802,14 +4802,20 @@
     try {
       const r = await sendJson('/api/monitor/slots/deploy', { slot, version });
       if (!r.ok) {
-        note(str(r.data.error) || 'could not deploy');
+        note(r.status === 409 && str(r.data.error) ? str(r.data.error) : `deploy to ${slot} failed: ${str(r.data.error) || 'no reason given'}`);
+        dp.at = 0;
+        await loadDeploys(true);
         return false;
       }
       dp.at = 0;
       await loadDeploys(true);
       return true;
     } catch (e) {
-      if (e.message !== 'signed out') note('could not reach stats');
+      if (e.message !== 'signed out') {
+        note(`deploy to ${slot} failed: could not reach stats`);
+        dp.at = 0;
+        await loadDeploys(true);
+      }
       return false;
     } finally {
       delete dp.busy[slot];
@@ -4847,7 +4853,8 @@
     return SLOT_NAMES.map((name) => {
       const raw = info.slots.find((s) => s.slot === name) || {};
       const top = name === 'main' ? data.deploys[0] : null;
-      const newer = !!top && (!raw.version || (Date.parse(top.at) || 0) > (Date.parse(raw.at) || 0));
+      const failed = !!raw.failed && !raw.version;
+      const newer = !!top && ((!raw.version && !failed) || (Date.parse(top.at) || 0) > (Date.parse(raw.at) || 0));
       const version = newer ? top.release : raw.version || '';
       const dep = version ? data.deploys.find((d) => d.release === version || (version.length >= 7 && d.commit.startsWith(version))) || null : null;
       const commit = dep ? dep.commit : (/^[0-9a-f]{7,40}$/.test(version) ? version : '');
@@ -4855,6 +4862,7 @@
         slot: name,
         host: raw.host || '',
         known: name === 'main' || info.slots.length > 0,
+        unknown: failed && !newer,
         version,
         dep,
         release: dep ? dep.release : version.length > 12 ? version.slice(0, 7) : version,
@@ -4868,6 +4876,7 @@
 
   function slotStatus(s, info) {
     if (dp.busy[s.slot]) return { g: 'busy', word: 'deploying' };
+    if (s.unknown) return { g: 'down', word: 'failed' };
     if (!s.known) return { g: '', word: 'unknown' };
     if (!s.version) return { g: '', word: 'empty' };
     return slotHealth(s.slot, info) || { g: '', word: 'unknown' };
@@ -4885,7 +4894,7 @@
       box.setAttribute('aria-expanded', 'false');
       const head = el('span', 's-head');
       head.append(el('span', 's-name', s.slot), el('span', `tint spill${st.g ? ` ${st.g}` : ''}`, st.word));
-      const rel = el('span', `s-rel mono${s.version ? '' : ' none'}`, s.version ? s.release : s.known ? 'not deployed' : '—');
+      const rel = el('span', `s-rel mono${s.version ? '' : ' none'}`, s.version ? s.release : s.unknown ? 'unknown' : s.known ? 'not deployed' : '—');
       const meta = el('span', 's-meta mono');
       if (s.version) {
         if (s.commit) meta.append(el('span', 'sha', s.commit.slice(0, 7)));
@@ -4893,7 +4902,7 @@
         if (s.branch) meta.append(el('span', null, s.branch));
         if (!meta.childNodes.length) meta.append(el('span', null, '—'));
       } else {
-        meta.append(el('span', null, 'click to pick a version'));
+        meta.append(el('span', null, s.unknown ? 'last deploy failed' : 'click to pick a version'));
       }
       const foot = el('span', 's-foot mono');
       const age = el('span', 's-age', s.at ? roughAgo(s.at, now) : '—');
@@ -4961,19 +4970,21 @@
     });
     pop.refresh = () => {
       const top = listBox.scrollTop;
-      const had = document.activeElement && listBox.contains(document.activeElement) ? [...listBox.children].indexOf(document.activeElement) : -1;
+      const was = document.activeElement && listBox.contains(document.activeElement) ? document.activeElement : null;
+      const had = was && was.querySelector('.spick-rel') ? was.querySelector('.spick-rel').textContent : null;
       fill();
       listBox.scrollTop = top;
-      if (had >= 0) {
-        const row = listBox.children[had];
-        if (row && !row.disabled) row.focus();
-        else input.focus();
+      if (was) {
+        const row = had && [...listBox.querySelectorAll('.spick-row')].find((r) => !r.disabled && r.querySelector('.spick-rel').textContent === had);
+        if (row) row.focus({ preventScroll: true });
+        else input.focus({ preventScroll: true });
       }
     };
     fill();
     pop.append(head, listBox);
     box.parentElement.append(pop);
     pickEl = pop;
+    pop.rowsSig = JSON.stringify([data.version, data.deploys.length, slotRows(data, slotInfo()).find((r) => r.slot === slot), dp.busy[slot] || '']);
     pop.showPopover();
     placePicker(box, pop);
     input.focus();
@@ -4983,7 +4994,6 @@
     const slot = dp.picker;
     if (!slot) return;
     dp.picker = '';
-    dp.live = '';
     if (pickEl) {
       if (pickEl.matches(':popover-open')) pickEl.hidePopover();
       pickEl.remove();
@@ -5043,10 +5053,11 @@
       pickEl = null;
       dp.built = null;
     }
-    if (dp.built && dp.picker && dp.sig !== sig && dp.live !== sig && d0) {
-      dp.live = sig;
+    if (dp.built && dp.picker && dp.drawn !== sig && d0) {
+      dp.drawn = sig;
       const strip = dp.built.querySelector('.slot-strip');
       const fresh = slotStrip(d0, info);
+      const held = document.activeElement && document.activeElement.closest ? document.activeElement.closest('.scard') : null;
       if (strip) {
         [...fresh.children].forEach((w, i) => {
           const old = strip.children[i];
@@ -5060,10 +5071,18 @@
             old.replaceWith(w);
           }
         });
+        if (held && !held.isConnected) {
+          const box = strip.querySelector(`.scard[data-slot="${held.dataset.slot}"]`);
+          if (box) box.focus({ preventScroll: true });
+        }
       }
-      if (pickEl && pickEl.refresh) pickEl.refresh();
+      const rowsSig = JSON.stringify([d0.version, d0.deploys.length, slotRows(d0, info).find((r) => r.slot === dp.picker), dp.busy[dp.picker] || '']);
+      if (pickEl && pickEl.refresh && pickEl.rowsSig !== rowsSig) {
+        pickEl.rowsSig = rowsSig;
+        pickEl.refresh();
+      }
     }
-    if (dp.built && (dp.sig === sig || dp.picker)) {
+    if (dp.built && ((dp.sig === sig && dp.drawn === sig) || dp.picker)) {
       const now = srvNow();
       for (const a of dp.built.querySelectorAll('.s-age[data-at]')) {
         const word = roughAgo(a.dataset.at, now);
@@ -5072,7 +5091,7 @@
       return dp.built;
     }
     const held = document.activeElement && document.activeElement.closest ? document.activeElement.closest('.scard') : null;
-    if (held) queueMicrotask(() => focusSlot(held.dataset.slot));
+    if (held) queueMicrotask(() => { if (!dp.picker) focusSlot(held.dataset.slot); });
     const sec = el('section', 'grow dpsec');
     const bar = el('div', 'tbar');
     const data = dp.data;
@@ -5081,6 +5100,7 @@
       sec.append(bar);
       dp.built = sec;
       dp.sig = sig;
+      dp.drawn = sig;
       return sec;
     }
     const notes = el('span', 'tnotes');
@@ -5120,6 +5140,7 @@
     sec.append(slotStrip(data, info), bar, pane);
     dp.built = sec;
     dp.sig = sig;
+    dp.drawn = sig;
     return sec;
   }
 
@@ -5859,7 +5880,7 @@
       try {
         const raw = obj(await getJson('/api/monitor/slots'));
         dp.slots = {
-          slots: list(raw.slots).filter((s) => s && s.slot).map((s) => ({ slot: str(s.slot), host: str(s.host), version: str(s.version), by: str(s.by), at: str(s.at) })),
+          slots: list(raw.slots).filter((s) => s && s.slot).map((s) => ({ slot: str(s.slot), host: str(s.host), version: str(s.version), by: str(s.by), at: str(s.at), failed: s.failed === true })),
           services: list(raw.services).filter((s) => s && s.service).map((s) => ({ service: str(s.service), ai: s.ai === true, promote: s.promote === true })),
           events: list(raw.events).filter((e) => e && e.op).map((e) => ({
             id: nz(e.id), op: str(e.op), slot: str(e.slot), version: str(e.version),
@@ -5867,6 +5888,7 @@
             error: str(e.error), duration_ms: nz(e.duration_ms),
           })),
         };
+        dp.slotsRead = (dp.slotsRead || 0) + 1;
       } catch (err) {
         if (err.message === 'signed out') throw err;
       }
@@ -6071,6 +6093,7 @@
   $pwForm.addEventListener('submit', savePassword);
   for (const id of ['pw-x', 'pw-cancel']) document.getElementById(id).addEventListener('click', () => $pw.close());
   for (const id of ['note-x', 'note-ok']) document.getElementById(id).addEventListener('click', () => $note.close());
+  $note.addEventListener('close', () => { armedAt = performance.now() + 500; });
 
   const $ask = document.getElementById('ask');
   const $askYes = document.getElementById('ask-yes');
@@ -6108,10 +6131,20 @@
     b.textContent = word;
   }
   function holdDialog(d, on) {
-    for (const x of d.querySelectorAll('.x, .foot button[type="button"]')) x.disabled = on;
+    for (const x of d.querySelectorAll('.x, .foot button[type="button"], input')) x.disabled = on;
   }
   let armedAt = 0;
+  let submits = 0;
+  const CHECK_MS = 4000;
   const sending = { deploy: false, promote: false };
+  const owner = { deploy: 0, promote: 0 };
+  async function freshSlots() {
+    const before = dp.slotsRead || 0;
+    dp.at = 0;
+    const read = loadDeploys(true).then(() => !dp.error && (dp.slotsRead || 0) > before, () => false);
+    const late = new Promise((ok) => setTimeout(() => ok(false), CHECK_MS));
+    return Promise.race([read, late]);
+  }
   const armed = (e) => performance.now() >= armedAt && !(e && e.detail > 1);
   for (const b of [$slotGo, $promoteGo]) b.addEventListener('click', (e) => { if (!armed(e)) e.preventDefault(); });
   document.addEventListener('keydown', (e) => {
@@ -6121,7 +6154,7 @@
     }
   }, true);
   function openSlotDeploy(version, slot) {
-    if (dp.busy[slot]) return;
+    if (dp.busy[slot] || sending.deploy) return;
     if (runsAlready(slot, version)) {
       note(`${slot} is already on ${version}`);
       return;
@@ -6136,6 +6169,7 @@
     document.getElementById('slot-deploy-cancel').focus();
   }
   function openPromote(version) {
+    if (sending.promote) return;
     dp.promote = version;
     document.getElementById('slot-promote-title').textContent = `promote ${version}`;
     document.getElementById('slot-promote-voice').checked = false;
@@ -6159,48 +6193,69 @@
   for (const id of ['slot-promote-x', 'slot-promote-no']) document.getElementById(id).addEventListener('click', () => $slotPromote.close());
   document.getElementById('slot-deploy-form').addEventListener('submit', async (e) => {
     e.preventDefault();
-    if ($slotGo.disabled || !armed()) return;
+    if ($slotGo.disabled || sending.deploy || !armed()) return;
     const version = dp.pick;
     const slot = dp.go;
-    if (runsAlready(slot, version)) {
-      $slotDeploy.close();
-      note(`${slot} is already on ${version}`);
-      return;
-    }
-    $slotGo.disabled = true;
-    $slotGo.textContent = 'deploying';
-    holdDialog($slotDeploy, true);
+    const id = ++submits;
+    owner.deploy = id;
     sending.deploy = true;
+    $slotGo.disabled = true;
+    $slotGo.textContent = 'checking';
+    holdDialog($slotDeploy, true);
+    const fresh = await freshSlots();
+    if (owner.deploy !== id) return;
+    const stop = (text) => {
+      sending.deploy = false;
+      idle($slotGo, 'deploy');
+      holdDialog($slotDeploy, false);
+      if ($slotDeploy.open) $slotDeploy.close();
+      note(text);
+    };
+    if (!fresh) return stop(`could not check ${slot}, try again`);
+    if (dp.pick !== version || dp.go !== slot || !$slotDeploy.open) return stop(`could not check ${slot}, try again`);
+    if (runsAlready(slot, version)) return stop(`${slot} is already on ${version}`);
+    $slotGo.textContent = 'deploying';
     try {
       await deploySlot(version, slot);
     } finally {
-      sending.deploy = false;
+      if (owner.deploy === id) sending.deploy = false;
     }
-    if (dp.pick !== version || dp.go !== slot) return;
+    if (owner.deploy !== id) return;
     idle($slotGo, 'deploy');
     holdDialog($slotDeploy, false);
     if ($slotDeploy.open) $slotDeploy.close();
   });
   document.getElementById('slot-promote-form').addEventListener('submit', async (e) => {
     e.preventDefault();
-    if ($promoteGo.disabled || !armed()) return;
+    if ($promoteGo.disabled || sending.promote || !armed()) return;
     const version = dp.promote;
-    if (runsAlready('main', version)) {
-      $slotPromote.close();
-      note(`main is already on ${version}`);
-      return;
-    }
+    const id = ++submits;
+    owner.promote = id;
+    sending.promote = true;
     $promoteGo.disabled = true;
-    $promoteGo.textContent = 'promoting';
+    $promoteGo.textContent = 'checking';
     holdDialog($slotPromote, true);
+    const fresh = await freshSlots();
+    if (owner.promote !== id) return;
+    const stop = (text) => {
+      sending.promote = false;
+      idle($promoteGo, 'promote');
+      holdDialog($slotPromote, false);
+      if ($slotPromote.open) $slotPromote.close();
+      note(text);
+    };
+    if (!fresh || dp.promote !== version || !$slotPromote.open) return stop('could not check main, try again');
+    if (runsAlready('main', version)) return stop(`main is already on ${version}`);
+    $promoteGo.textContent = 'promoting';
     dp.busy.main = version;
     render();
-    sending.promote = true;
     try {
       const r = await sendJson('/api/monitor/slots/promote', { version, voice: document.getElementById('slot-promote-voice').checked });
       sending.promote = false;
       if (!r.ok) {
-        note(str(r.data.error) || 'could not promote');
+        note(r.status === 409 && str(r.data.error) ? str(r.data.error) : `promote to main failed: ${str(r.data.error) || 'no reason given'}`);
+        dp.at = 0;
+        await loadDeploys(true);
         return;
       }
       if ($slotPromote.open && dp.promote === version) $slotPromote.close();
@@ -6208,13 +6263,18 @@
       await loadDeploys(true);
     } catch (err) {
       sending.promote = false;
-      if (err.message !== 'signed out') note('could not reach stats');
+      if (err.message !== 'signed out') {
+        note('promote to main failed: could not reach stats');
+        dp.at = 0;
+        await loadDeploys(true);
+      }
     } finally {
-      sending.promote = false;
+      if (owner.promote === id) sending.promote = false;
       delete dp.busy.main;
-      if (dp.promote === version) {
+      if (owner.promote === id) {
         idle($promoteGo, 'promote');
         holdDialog($slotPromote, false);
+        if ($slotPromote.open) $slotPromote.close();
       }
       render();
     }
