@@ -29,7 +29,7 @@ pub fn sanitize_html(raw: &str) -> String {
                     let base = tag_name(&name);
                     if ALLOWED.contains(&name.as_str()) {
                         write_open(&mut out, &name, rest, closing);
-                    } else if DROP_WITH_CONTENT.contains(&base) {
+                    } else if !closing && base != "embed" && DROP_WITH_CONTENT.contains(&base) {
                         if let Some(skip) = skip_foreign(raw, i + end + 1, base) {
                             i = skip;
                             continue;
@@ -338,7 +338,6 @@ mod tests {
             "<style>body{}</style>",
             "<iframe src=\"x\">fallback</iframe>",
             "<object>fallback</object>",
-            "<embed>fallback</embed>",
             "<noscript>fallback</noscript>",
             "<template>fallback</template>",
             "<textarea>fallback</textarea>",

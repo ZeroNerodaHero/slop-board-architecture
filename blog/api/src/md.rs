@@ -93,4 +93,16 @@ mod tests {
         assert!(got.contains("loading=\"lazy\""), "{got}");
         assert!(got.contains("decoding=\"async\""), "{got}");
     }
+
+    #[test]
+    fn self_closing_foreign_tags_keep_later_text() {
+        let got = render("icon <svg width=\"9\" height=\"9\"/> one\n\nlots of text\n\n<svg><path/></svg> two");
+        assert!(got.contains("one"), "{got}");
+        assert!(got.contains("lots of text"), "{got}");
+        assert!(!got.contains("<svg"), "{got}");
+        let got = render("a <embed src=\"x\"> b <iframe src=\"x\"/> c\n\nmore\n\n<iframe>x</iframe><embed></embed> d");
+        assert!(got.contains(" b "), "{got}");
+        assert!(got.contains("more"), "{got}");
+        assert!(!got.contains("<embed") && !got.contains("<iframe"), "{got}");
+    }
 }
