@@ -6,9 +6,9 @@ import { test } from 'node:test'
 const read = (path: string) => readFileSync(join(import.meta.dirname, '../src/app/board', path), 'utf8')
 const failure = read('failure.tsx')
 
-test('a server crash reads as plain words, not the raw server code', () => {
+test('server words win, and a wordless crash says the server hit an error', () => {
   assert.match(failure, /const BROKE = 'the server hit an error'/)
-  assert.match(failure, /if \(err instanceof ApiError && err\.status >= 500\) return BROKE\n\s+const said/)
+  assert.match(failure, /if \(said\) return err\.message\n\s+return err instanceof ApiError && err\.status >= 500 && err\.status !== 502 && err\.status !== 504 \? BROKE : OFFLINE/)
 })
 
 test('load failures offer try again, other notices keep ok', () => {
