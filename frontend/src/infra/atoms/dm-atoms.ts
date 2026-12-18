@@ -330,7 +330,7 @@ async function fetchThread(name: string): Promise<void> {
   if (loading.has(name)) return;
   const me = store.get(meAtom);
   loading.add(name);
-  patchThread(name, { failed: false });
+  if (store.get(dmThreadsAtom)[name]?.failed) patchThread(name, { failed: false });
   try {
     const answer = await api.dmThread(name);
     const lines = answer.lines.map(lineOf);
@@ -350,7 +350,8 @@ async function fetchThread(name: string): Promise<void> {
   } catch (err) {
     if (store.get(meAtom) !== me) return;
     setThread(name, (prev) => ({ ...prev, lines: prev?.lines ?? [], loaded: prev?.loaded ?? false, start: prev?.start ?? false, failed: true }));
-    showDmNotice(`could not load the chat: ${messageOf(err)}`);
+    const failed = store.get(dmThreadsAtom)[name];
+    if (failed?.loaded || failed?.lines.length) showDmNotice(`could not load the chat: ${messageOf(err)}`);
   } finally {
     loading.delete(name);
   }

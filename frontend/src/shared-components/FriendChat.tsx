@@ -214,7 +214,7 @@ function Tab({ dm, selected, reachable, side, onKey }: TabProps) {
       className="group/tab relative shrink-0"
       onPointerEnter={(e) => peek.show(e, e.currentTarget.closest('#friend-chat-rail'))}
       onPointerLeave={(e) => peek.leave(e.currentTarget)}
-      onFocus={(e) => peek.show(e, e.currentTarget.closest('#friend-chat-rail'))}
+      onFocus={(e) => peek.focus(e, e.currentTarget.closest('#friend-chat-rail'))}
       onBlur={peek.blur}
       onKeyDown={peek.keyDown}
     >
@@ -259,10 +259,12 @@ function Tab({ dm, selected, reachable, side, onKey }: TabProps) {
           id={`friend-chat-remove-${dm.name}`}
           type="button"
           aria-label={`close the chat with ${dm.name}`}
-          onClick={() => {
-            const tabs = [...document.querySelectorAll<HTMLElement>('#friend-chat-tabs [role="tab"]')];
-            const at = tabs.findIndex((t) => t.id === tabId(dm.name));
-            (tabs[at + 1] ?? tabs[at - 1] ?? document.getElementById('friend-chat-new'))?.focus();
+          onClick={(e) => {
+            if (e.currentTarget.matches(':focus-visible')) {
+              const tabs = [...document.querySelectorAll<HTMLElement>('#friend-chat-tabs [role="tab"]')];
+              const at = tabs.findIndex((t) => t.id === tabId(dm.name));
+              (tabs[at + 1] ?? tabs[at - 1] ?? document.getElementById('friend-chat-new'))?.focus();
+            }
             removeDm(dm.name);
           }}
           className={cn(
@@ -491,7 +493,7 @@ function useSheet(active: boolean, onDismiss: () => void) {
   useEffect(() => {
     if (!active) return;
     const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key === 'Escape' && !document.querySelector('dialog:modal')) setLeaving(true);
+      if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('dialog:modal')) setLeaving(true);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -738,7 +740,6 @@ function WaveHello({ name }: { name: string }) {
 }
 
 function ThreadFailed({ name }: { name: string }) {
-  const [busy, setBusy] = useState(false);
   return (
     <div id="friend-chat-failed" className="m-auto flex flex-col items-center gap-3 p-4 text-center">
       <RiChatOffLine aria-hidden size={32} className="text-textTertiary" />
@@ -746,11 +747,7 @@ function ThreadFailed({ name }: { name: string }) {
       <Button
         id="friend-chat-retry"
         size="sm"
-        disabled={busy}
-        onClick={() => {
-          setBusy(true);
-          void loadThread(name).finally(() => setBusy(false));
-        }}
+        onClick={() => void loadThread(name)}
       >
         try again
       </Button>
@@ -884,6 +881,7 @@ export function FriendChat() {
     const section = ref.current;
     return () => {
       const now = document.activeElement;
+      if (store.get(dmOpenAtom)) return;
       if (now && now !== document.body && !section?.contains(now)) return;
       if (opener instanceof HTMLElement && opener !== document.body && opener.isConnected) opener.focus();
     };
