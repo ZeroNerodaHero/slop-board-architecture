@@ -554,6 +554,7 @@
   .scard .s-rel.none { font-size: 15px; line-height: calc(19px * 1.1); font-weight: 500; color: var(--t3); }
   .scard .s-meta { display: flex; gap: 6px; align-items: center; min-width: 0; overflow: hidden; white-space: nowrap; font-size: 11px; color: var(--t2); }
   .scard .s-meta .sha { color: var(--blue); }
+  .scard .s-meta .s-line { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .scard .s-foot { font-variant-numeric: tabular-nums; display: flex; justify-content: space-between; gap: 6px; margin-top: auto; padding-top: 2px; font-size: 11px; color: var(--t3); white-space: nowrap; }
   .scard .s-foot span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .spick { position: fixed; inset: auto; margin: 0; padding: 0; width: 340px; max-width: calc(100vw - 16px); background: var(--bg2); color: var(--t1); border: 1px solid var(--blue); font: 13px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; flex-direction: column; }
@@ -4890,7 +4891,23 @@
     return slotHealth(s.slot, info) || { g: '', word: 'unknown' };
   }
 
+  function markCutLines() {
+    for (const line of document.querySelectorAll('.scard .s-line')) {
+      const cut = line.scrollWidth > line.clientWidth + 1;
+      line.classList.toggle('tipped', cut);
+      if (cut) {
+        line.dataset.k = '';
+        line.dataset.tip = line.textContent;
+      } else {
+        delete line.dataset.k;
+        delete line.dataset.tip;
+      }
+    }
+  }
+  window.addEventListener('resize', () => requestAnimationFrame(markCutLines));
+
   function slotStrip(data, info) {
+    requestAnimationFrame(markCutLines);
     const strip = el('div', 'slot-strip');
     const now = srvNow();
     for (const s of slotRows(data, info)) {
@@ -4910,7 +4927,7 @@
         if (s.branch) meta.append(el('span', null, s.branch));
         if (!meta.childNodes.length) meta.append(el('span', null, '—'));
       } else {
-        meta.append(el('span', null, s.running ? (s.asked ? `${s.asked} in progress` : 'deploy in progress') : s.lostTrack ? (s.asked ? `stats restarted during ${s.asked}` : 'stats restarted mid-run') : s.timedOut ? (s.asked ? `${s.asked} may still finish` : 'may still finish') : s.unknown ? 'last deploy failed' : 'click to pick a version'));
+        meta.append(el('span', 's-line', s.running ? (s.asked ? `${s.asked} in progress` : 'deploy in progress') : s.lostTrack ? (s.asked ? `stats restarted during ${s.asked}` : 'stats restarted mid-run') : s.timedOut ? (s.asked ? `${s.asked} may still finish` : 'may still finish') : s.unknown ? 'last deploy failed' : 'click to pick a version'));
       }
       const foot = el('span', 's-foot mono');
       const age = el('span', 's-age', s.at ? roughAgo(s.at, now) : '—');
