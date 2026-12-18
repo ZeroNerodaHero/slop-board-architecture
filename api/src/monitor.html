@@ -5348,8 +5348,9 @@
       td.append(el('span', 'dim', '—'));
       return td;
     }
-    const s = cs.find((c) => c.current) || cs[0];
-    const ok = s.present >= s.listed && s.listed > 0;
+    const whole = (c) => c.present >= c.listed && c.listed > 0;
+    const s = cs.find((c) => c.current) || cs.find(whole) || cs[0];
+    const ok = whole(s);
     if (s.current) {
       td.append(el('span', 'pill ok', 'current'));
       if (!ok) td.append(el('span', 'partial', ` ${count(s.present)}/${count(s.listed)}`));
@@ -5359,7 +5360,7 @@
       td.append(el('span', 'partial', `partial ${count(s.present)}/${count(s.listed)}`));
     }
     if (cs.length > 1) td.append(el('span', 'dim', ` ×${cs.length}`));
-    tipOn(td, `${cs.length > 1 ? `held ${cs.length === 2 ? 'twice' : `${cs.length} times`} · ` : ''}${count(s.present)} of ${count(s.listed)} files · ${bytes(s.bytes)}${cs.map((c) => ` · #${c.seq} ${ctTime(c.at)}${c.newFiles > 0 ? ` (${count(c.newFiles)} new)` : ''}`).join('')}`, m.name);
+    tipOn(td, `${cs.length > 1 ? `held ${cs.length === 2 ? 'twice' : `${cs.length} times`} · ` : ''}${cs.map((c) => `${count(c.present)} of ${count(c.listed)} files · ${bytes(c.bytes)} · #${c.seq}${c.newFiles > 0 ? ` · ${count(c.newFiles)} new` : ''} · ${ctTime(c.at)}`).join(' / ')}`, m.name);
     return td;
   }
 
@@ -5803,7 +5804,14 @@
   let choiceEl = null;
   let choiceAt = 0;
 
+  const carriedVersion = (build, data) => [...new Set(data.machines.flatMap((m) => (m.pages ? m.pages.releases : [])).filter((r) => r.build === build && r.version).map((r) => r.version))];
+
   const rowVersion = (build, data) => {
+    const carried = carriedVersion(build, data);
+    if (carried.length) {
+      const offered = carried.length === 1 && pickable(data).some((d) => d.release === carried[0]);
+      return offered ? { version: carried[0], why: '' } : { version: '', why: carried.length > 1 ? 'several versions for this build' : 'no version for this build' };
+    }
     const hits = [...new Set(pickable(data).filter((d) => !!build && d.commit.startsWith(build)).map((d) => d.release))];
     if (hits.length === 1) return { version: hits[0], why: '' };
     return { version: '', why: hits.length ? 'several versions for this build' : 'no version for this build' };
@@ -5907,7 +5915,15 @@
   function openChoice(e, build) {
     if (e.detail > 1) return;
     if (document.querySelector('dialog[open]')) return;
-    if (dp.picker) closePicker(false);
+    if (dp.picker) {
+      closePicker(false);
+      requestAnimationFrame(() => { if (!document.querySelector('dialog[open]') && !dp.picker) showChoice(build); });
+      return;
+    }
+    showChoice(build);
+  }
+
+  function showChoice(build) {
     const wrap = choiceWrap(build);
     const btn = wrap && wrap.querySelector('.bdep');
     if (!btn || btn.disabled) return;
@@ -6075,6 +6091,7 @@
     if (heldRow) {
       const build = heldRow.dataset.build;
       queueMicrotask(() => {
+        if (dp.choice) return;
         const w = choiceWrap(build);
         const b = w && w.querySelector('.bdep');
         if (b) (b.disabled ? w : b).focus({ preventScroll: true });

@@ -2065,7 +2065,9 @@ async function buildsOneTable(browser) {
     const row = (k) => b.rows.find((r) => r.build === k);
     const machines = (k) => ['hub', 'test-machine', 'eve-thinkpad-t490'].map((m) => row(k).cells[col(m)]).join(' / ');
     expect(machines('aaaaaaa') === 'current / current ×2 / current', `aaaaaaa reads ${machines('aaaaaaa')}`);
-    expect(machines('1a2b3c4') === '— / — / kept', `1a2b3c4 reads ${machines('1a2b3c4')}`);
+    expect(machines('1a2b3c4') === '— / — / kept ×2', `1a2b3c4 reads ${machines('1a2b3c4')}`);
+    const mixedTip = row('1a2b3c4').tips[col('eve-thinkpad-t490')];
+    expect(/^held twice · 10 of 30 files · [^/]*#3[^/]* \/ 30 of 30 files · [^/]*#2/.test(mixedTip), `a partial copy beside a whole one is hidden: ${mixedTip}`);
     expect(machines('bbbbbbb') === 'kept / partial 28/30 / kept', `bbbbbbb reads ${machines('bbbbbbb')}`);
     expect(b.rows.filter((r) => r.cls.split(' ').includes('cur')).map((r) => r.build).join(',') === 'aaaaaaa', 'the highlight is not on aaaaaaa alone');
     const rel = b.rows.map((r) => r.cells[col('release')]).join(',');
@@ -2501,7 +2503,16 @@ async function deployChoiceKeyboard(browser) {
     await page.waitForSelector('.spick:popover-open', { timeout: 5000 });
     await frames(page);
     expect(!(await page.$('.bchoice')), 'a slot box left the choice open');
+    await page.$eval('.dpsec .pane', (p) => { p.scrollTop = 120; });
+    FAKE.setSlots((s) => ({ ...s, slots: s.slots.map((x) => (x.slot === 'charlie' ? { ...x, version: 'v696' } : x)) }));
+    await polls(page, '/api/monitor/slots', 1, 40000);
+    await frames(page);
+    await page.click(rowBtn('aaaaaaa'));
+    await page.waitForSelector('.bchoice:popover-open', { timeout: 5000 });
+    await frames(page, 4);
+    expect(!!(await page.$('.bchoice:popover-open')) && !(await page.$('.spick:popover-open')) && (await focused()) === 'alpha', `after a poll under the picker the choice is ${(await page.$('.bchoice:popover-open')) ? 'open' : 'gone'} with focus on ${await focused()}`);
     await page.keyboard.press('Escape');
+    FAKE.setSlots(null);
     FAKE.setSlots((s) => ({ ...s, slots: s.slots.map((x) => ({ ...x, version: x.slot === 'main' ? x.version : '', running: x.slot !== 'main', asked: 'v690' })) }));
     await polls(page, '/api/monitor/slots', 1, 40000);
     await page.waitForTimeout(200);
@@ -2591,9 +2602,7 @@ async function deployChoicePhone(browser) {
     await page.waitForTimeout(80);
     await page.touchscreen.tap(box[0], box[1]);
     await page.waitForTimeout(150);
-    expect(!(await page.$('dialog[open]')), 'two quick taps opened a dialog');
-    if (!(await page.$('.bchoice:popover-open'))) await page.touchscreen.tap(box[0], box[1]);
-    await page.waitForSelector('.bchoice:popover-open', { timeout: 5000 });
+    expect(!(await page.$('dialog[open]')) && !!(await page.$('.bchoice:popover-open')), 'two quick taps did not leave the choice open with no dialog');
     const g = await page.evaluate((sel) => {
       const menu = document.querySelector('.bchoice');
       const mr = menu.getBoundingClientRect();

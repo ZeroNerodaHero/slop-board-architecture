@@ -259,7 +259,7 @@ function startFake(opts = {}) {
     const MIXED = {
       hub: [rel(4, 'aaaaaaa', 21660, { current: true }), rel(3, 'bbbbbbb', 43260), rel(2, 'ccccccc', 64860), rel(1, 'ddddddd', 86460), rel(0, 'previous', null, { listed: 4, present: 4, bytes: 10_000 })],
       'test-machine': [rel(5, 'aaaaaaa', 21660, { current: true }), rel(4, 'aaaaaaa', 21900, { new_files: 0 }), rel(2, 'bbbbbbb', 43260, { present: 28 })],
-      'eve-thinkpad-t490': [rel(3, 'aaaaaaa', 21660, { current: true }), rel(2, '1a2b3c4', 32400), rel(1, 'bbbbbbb', 43260)],
+      'eve-thinkpad-t490': [rel(4, 'aaaaaaa', 21660, { current: true }), rel(3, '1a2b3c4', 32400, { present: 10 }), rel(2, '1a2b3c4', 32700), rel(1, 'bbbbbbb', 43260)],
     };
     const mixed = (m) => ({ current: 'aaaaaaa', files: 70, bytes: 3_000_000, loose_files: m === 'eve-thinkpad-t490' ? 2 : 0, loose_bytes: m === 'eve-thinkpad-t490' ? 5000 : 0, truncated: false, scanned_at: at(60 - f.rescans * 60), releases: MIXED[m] });
     const out = {
