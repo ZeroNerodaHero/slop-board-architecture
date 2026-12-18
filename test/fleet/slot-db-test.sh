@@ -22,7 +22,7 @@ case "$1" in
     case "$3" in
       '{{.Config.Image}}') echo ghcr.io/owner/nodentity-api:v12 ;;
       *Networks*) echo nodentity_default ;;
-      *Config.Env*) printf 'DATABASE_URL=%s\nREDIS_URL=redis://redis:6379/0\nBOARD_ANON_KEY=x\nBOARD_POSTER_KEY=y\n' "$FAKE_DB_URL" ;;
+      *Config.Env*) printf 'DATABASE_URL=%s\nREDIS_URL=redis://redis:6379/0\nBUILD=livebuild\nBOARD_ANON_KEY=x\nBOARD_POSTER_KEY=y\n' "$FAKE_DB_URL" ;;
     esac ;;
   exec) echo exec >> "$FAKE_OUT.exec" ;;
   compose)
@@ -52,6 +52,7 @@ for slot in alpha beta charlie; do
   is "$slot gets the live database" "$(sed -n 's/^SLOT_DATABASE_URL=//p' "$D/out")" "$live"
   is "$slot sets no migrate flag of its own" "$(sed -n 's/^SLOT_MIGRATE=//p' "$D/out")" ""
   is "$slot compose never migrates" "$(grep -c 'SLOT_MIGRATE: "0"' "$D/out.yml")" 1
+  is "$slot keeps its own image build" "$(grep -c '^BUILD=' "$D/env/$slot.env")" 0
   is "$slot makes no database" "$([ -e "$D/out.exec" ] && echo yes || echo no)" no
   up "$slot" "postgres://nodentity:pw@database:5432/nodentity_beta" && st=0 || st=$?
   is "$slot refuses a database other than the live one" "$([ "$st" -ne 0 ] && [ ! -e "$D/out" ] && echo refused)" refused

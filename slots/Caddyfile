@@ -2,23 +2,23 @@
 	encode zstd gzip
 
 	handle /chat/* {
-		reverse_proxy backend:4101
+		reverse_proxy slot-{$SLOT}-backend:4101
 	}
 
 	handle /rt {
-		reverse_proxy backend:4101
+		reverse_proxy slot-{$SLOT}-backend:4101
 	}
 
 	handle /rt/* {
-		reverse_proxy backend:4101
+		reverse_proxy slot-{$SLOT}-backend:4101
 	}
 
 	handle /events {
-		reverse_proxy backend:4102
+		reverse_proxy slot-{$SLOT}-backend:4102
 	}
 
 	handle /api/* {
-		reverse_proxy backend:4000
+		reverse_proxy slot-{$SLOT}-backend:4000
 	}
 
 	handle {
