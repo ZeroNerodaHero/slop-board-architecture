@@ -2286,7 +2286,7 @@ async function noteOverConfirmHolds(browser) {
 }
 
 const rowBtn = (b) => `#dp-builds tr[data-build="${b}"] .bdep`;
-const choiceRead = (page) => page.evaluate(() => [...document.querySelectorAll('.bchoice .fitem')].map((b) => ({ slot: b.dataset.slot, ver: b.querySelector('.bver').textContent, word: b.querySelector('.bword').textContent, off: b.disabled, focus: document.activeElement === b })));
+const choiceRead = (page) => page.evaluate(() => [...document.querySelectorAll('.bchoice .fitem')].map((b) => ({ slot: b.dataset.slot, ver: b.dataset.version, shown: b.querySelector('.bver').textContent, word: b.querySelector('.bword').textContent, off: b.disabled, focus: document.activeElement === b })));
 const choiceText = (es) => es.map((e) => `${e.slot} ${e.ver || '-'} ${e.word}${e.off ? ' (off)' : ''}`).join(' / ');
 async function choiceOpen(page, build) {
   await page.waitForTimeout(600);
@@ -2316,6 +2316,8 @@ async function deployChoiceOpensTheConfirm(browser) {
     await choiceOpen(page, 'bbbbbbb');
     let es = await choiceRead(page);
     expect(choiceText(es) === 'alpha v699 current (off) / beta v699 deploy / charlie v699 deploy / main - promote from the main box (off)', `the choice reads ${choiceText(es)}`);
+    const shown = es.map((e) => e.shown).join(' / ');
+    expect(shown === 'v699 / v698 → v699 / v697 → v699 / v700', `the entries show ${shown}, want what each slot runs and what it would get`);
     const naming = await page.$eval('.bchoice .bchead', (h) => h.textContent);
     expect(/^bbbbbbb · v699 · /.test(naming) && (await page.$eval('#dp-builds tr[data-build="bbbbbbb"]', (r) => r.classList.contains('bopen'))), `the choice names ${naming}`);
     expect(es.find((e) => e.focus) && es.find((e) => e.focus).slot === 'beta', `focus is on ${(es.find((e) => e.focus) || {}).slot || 'nothing'}`);
@@ -2413,7 +2415,7 @@ async function deployChoiceDisabledStates(browser) {
   expect(es[1].word === 'deploying' && es[1].off, `beta running reads ${choiceText(es)}`);
   for (const [k, word] of [['timed_out', 'timed out'], ['lost_track', 'lost track'], ['failed', 'failed']]) {
     es = await slotsAs(on({ version: '', [k]: true }), 'aaaaaaa');
-    expect(es[1].word === word && !es[1].off, `beta ${k} reads ${choiceText(es)}`);
+    expect(es[1].word === word && !es[1].off && es[1].shown === 'unknown → v700', `beta ${k} reads ${choiceText(es)} showing ${es[1].shown}`);
   }
   out.push('a slot on the hash is current, a running slot is deploying, failed states stay pressable');
   FAKE.reset({ me: 'github' });

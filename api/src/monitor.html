@@ -5832,17 +5832,20 @@
     const info = slotInfo();
     const rows = slotRows(data, info);
     const { version, why } = rowVersion(build, data);
+    const runs = (s) => (s.version ? (s.bare ? 'unknown' : s.release) : s.unknown ? 'unknown' : s.known ? 'not deployed' : '—');
+    const main = rows.find((r) => r.slot === 'main');
     return [...PREVIEW_SLOTS.map((slot) => {
       const s = rows.find((r) => r.slot === slot);
       const w = slotStatus(s, info);
-      const e = { slot, version, word: '', g: '', ok: false };
+      const now = runs(s);
+      const e = { slot, version, shown: version ? `${now} → ${version}` : now, word: '', g: '', ok: false };
       if (dp.busy[slot] || w.word === 'deploying') return { ...e, word: 'deploying', g: 'busy' };
       if (!version) return { ...e, word: why };
       const on = !!s.version && !!s.commit && (s.commit.startsWith(build) || build.startsWith(s.commit));
-      if (runsAlready(slot, version) || on) return { ...e, word: 'current', g: 'up' };
+      if (runsAlready(slot, version) || on) return { ...e, shown: now, word: 'current', g: 'up' };
       if (['lost track', 'timed out', 'failed'].includes(w.word)) return { ...e, word: w.word, g: w.g, ok: true };
       return { ...e, word: 'deploy', g: 'go', ok: true };
-    }), { slot: 'main', version: '', word: 'promote from the main box', g: '', ok: false }];
+    }), { slot: 'main', version: '', shown: main ? runs(main) : '—', word: 'promote from the main box', g: '', ok: false }];
   }
 
   const choiceWrap = (build) => [...document.querySelectorAll('#dp-builds .bdepw')].find((w) => w.dataset.build === build) || null;
@@ -5856,11 +5859,11 @@
       const ver = b.querySelector('.bver');
       const word = b.querySelector('.bword');
       const cls = `tint bword${e.g ? ` ${e.g}` : ''}`;
-      if (b.disabled !== !e.ok || b.dataset.version !== e.version || ver.textContent !== e.version || word.textContent !== e.word || word.className !== cls) {
+      if (b.disabled !== !e.ok || b.dataset.version !== e.version || ver.textContent !== e.shown || word.textContent !== e.word || word.className !== cls) {
         changed = true;
         b.disabled = !e.ok;
         b.dataset.version = e.version;
-        ver.textContent = e.version;
+        ver.textContent = e.shown;
         word.textContent = e.word;
         word.className = cls;
       }
