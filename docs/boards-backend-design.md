@@ -316,7 +316,9 @@ The shared live feed is not filtered in the database. One fan-out serves every v
 
 Check: at least one of `user_id`, `poster_hash`, `net_hash` is set. Index on each of those where `lifted_at` is null.
 
-A hit refuses new threads and replies with 403 `banned`. Old posts stay up until an admin deletes them.
+A hit refuses new threads and replies with 403 `banned` (code `board_banned`). An account or poster ban with a reason says `banned: <reason>`. A network ban never shows its reason, since it reaches everyone on that network. Old posts stay up until an admin deletes them.
+
+`reason` is trimmed and at most 200 characters; a longer one is 400 `reason is too long`.
 
 ### board_anon_requests
 
@@ -783,11 +785,12 @@ These are on the admin service (`admin/api`), session cookie `admin_session`, le
 | POST | `/api/boards/:slug/archive` | | sets `archived_at`. 204. does not delete threads |
 | POST | `/api/boards/:slug/restore` | | clears `archived_at`. 204 |
 | DELETE | `/api/boards/:slug/threads/:thread` | | removes the thread from public read by archiving it with reason `admin` and locking it. the rows stay. 204. this is not a user delete and not a `DROP` |
+| POST | `/api/boards/:slug/threads/:thread/restore` | | clears `archived_at` and the lock and sets `bumped_at` to now, so it takes a slot like a new thread. on a full board the usual cap order (sunk, then least bumped) archives another thread with reason `cap`. sticky and sunk are kept. 204 |
 | POST | `/api/boards/:slug/threads/:thread/sticky` | `{ "on": true }` | 204 |
 | POST | `/api/boards/:slug/threads/:thread/lock` | `{ "on": true }` | 204. locked threads return `comments closed` |
 | DELETE | `/api/boards/:slug/threads/:thread/posts/:postId` | | moves the post to `board_post_removals` and deletes the public row. 204 |
-| GET | `/api/board-bans` | | live bans |
-| POST | `/api/board-bans` | one of `user`, `posterHash`, `net`, plus `reason`, optional `expiresAt` | the ban |
+| GET | `/api/board-bans` | | live bans: `id`, `user`, `posterHashPrefix`, `netHashPrefix`, `reason`, `expiresAt`, `createdAt` |
+| POST | `/api/board-bans` | one of `user`, `posterHash`, `net`, plus `reason`, optional `expiresAt` | the ban. 400 `no_net` (`this post has no network`) when the scope asks for `net` and the post has no net hash; nothing is saved. 400 `reason is too long` over 200 characters |
 | DELETE | `/api/board-bans/:id` | | sets `lifted_at`. 204 |
 | GET | `/api/news` | | drafts and published |
 | POST | `/api/news` | slug, title, body, href, `publish` boolean | the row |

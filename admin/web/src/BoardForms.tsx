@@ -223,8 +223,8 @@ export function BanForm({ postId, onClose, onDone, onRefused }: { postId: number
             </div>
           </div>
         </div>
-        <Field label="reason">
-          <input id="ban-reason" value={reason} onChange={(e) => setReason(e.target.value)} className={FIELD} />
+        <Field label="reason (poster sees this)">
+          <input id="ban-reason" maxLength={200} value={reason} onChange={(e) => setReason(e.target.value)} className={FIELD} />
         </Field>
         <div className="flex w-full items-center justify-between gap-3">
           <span className="text-xs font-semibold text-textTertiary">expires</span>

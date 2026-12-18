@@ -6,7 +6,7 @@ import { Bar, byId, clip, FOCUS, List, More, ROW, Thumb, useAsk, usePaged, When 
 import { BanForm, NewsForm } from './BoardForms';
 import { cn } from './cn';
 import { boardPath, linkClick } from './nav';
-import { Button, Chip } from './ui';
+import { Button, Chip, Tooltip } from './ui';
 
 const banned = (b: BoardBan) => b.user ?? (b.netHashPrefix ? `network ${b.netHashPrefix}` : `poster ${b.posterHashPrefix}`);
 
@@ -25,6 +25,14 @@ export function BansView({ tabs, onRefused }: { tabs: ReactNode; onRefused: () =
         {bans.rows?.map((b) => (
           <li key={b.id} className={ROW}>
             {b.user ? <span className="font-semibold">{b.user}</span> : <code className="font-code text-textSecondary">{banned(b)}</code>}
+            {b.reason && (
+              <Tooltip content={b.reason}>
+                <span tabIndex={0} className="min-w-0 max-w-full truncate">
+                  <span className="text-textSecondary">reason: </span>
+                  {b.reason}
+                </span>
+              </Tooltip>
+            )}
             <When at={b.createdAt} />
             <span className="text-textSecondary">{b.expiresAt === null ? 'never ends' : `ends ${exact(b.expiresAt)}`}</span>
             <Button id={`ban-lift-${b.id}`} className="ml-auto" onClick={() => ask({ heading: `lift ban on ${banned(b)}?`, yes: 'lift', run: () => liftBan(b.id) })}>
