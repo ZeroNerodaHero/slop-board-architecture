@@ -13,8 +13,10 @@ test('the mood art rides with the dm window, not every chat box', () => {
   assert.match(source('shared-components/FriendChat.tsx'), /import \{ MoodGrid \} from '@\/shared-components\/MoodGrid'/);
 });
 
-test('the update dialog loads only when a native update shows it', () => {
+test('the update dialog loads once a native update is found, before install', () => {
   const banner = source('shared-components/UpdateBanner.tsx');
   assert.doesNotMatch(banner, /import \{ UpdateDialog \}/);
-  assert.match(banner, /lazy\(\(\) => import\('@\/shared-components\/UpdateDialog'\)/);
+  assert.match(banner, /const loadUpdateDialog = \(\) => import\('@\/shared-components\/UpdateDialog'\)/);
+  assert.match(banner, /lazy\(\(\) => loadUpdateDialog\(\)/);
+  assert.match(banner, /if \(native\) loadUpdateDialog\(\)/);
 });
