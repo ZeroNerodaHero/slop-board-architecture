@@ -340,7 +340,7 @@ async fn view(State(ctl): State<Arc<Ctl>>, headers: HeaderMap) -> Result<Json<Va
             "failed": cur.is_some_and(|c| c.failed),
             "timed_out": cur.is_some_and(|c| c.timed_out),
             "running": cur.is_some_and(|c| c.pending) && running.as_deref() == Some(slot),
-            "interrupted": cur.is_some_and(|c| c.pending) && running.as_deref() != Some(slot),
+            "lost_track": cur.is_some_and(|c| c.pending) && running.as_deref() != Some(slot),
         }));
     }
     let mut events = ctl.events();
@@ -1290,24 +1290,24 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_run_cut_off_by_a_restart_reads_interrupted_and_refuses_nothing() {
+    async fn a_run_cut_off_by_a_restart_reads_lost_track_and_refuses_nothing() {
         let dir = test_dir("restart");
         std::fs::write(dir.join("slot-state.json"), json!({ "current": { "alpha": { "version": "", "by": "token", "at": "2026-12-18T10:00:00+00:00", "pending": true } } }).to_string()).unwrap();
         let (runner, hit) = counting_runner(Duration::from_millis(600)).await;
         let base = listen(app(dir.clone(), &runner)).await;
         let alpha = slot_view(&view_of(&base).await, "alpha").clone();
-        assert_eq!((alpha["version"].as_str(), alpha["interrupted"].as_bool(), alpha["running"].as_bool()), (Some(""), Some(true), Some(false)));
+        assert_eq!((alpha["version"].as_str(), alpha["lost_track"].as_bool(), alpha["running"].as_bool()), (Some(""), Some(true), Some(false)));
         let run = tokio::spawn({
             let base = base.clone();
             async move { post_json(&base, "/api/monitor/slots/deploy", Some("0123456789abcdef"), json!({ "slot": "alpha", "version": "v12" })).await }
         });
         tokio::time::sleep(Duration::from_millis(200)).await;
         let during = slot_view(&view_of(&base).await, "alpha").clone();
-        assert_eq!((during["running"].as_bool(), during["interrupted"].as_bool()), (Some(true), Some(false)), "a run in flight is running, not interrupted");
+        assert_eq!((during["running"].as_bool(), during["lost_track"].as_bool()), (Some(true), Some(false)), "a run in flight is running, not lost track of");
         assert_eq!(run.await.unwrap().0, StatusCode::OK, "a pending record refuses nothing");
         assert_eq!(hit.load(std::sync::atomic::Ordering::SeqCst), 1);
         let after = slot_view(&view_of(&base).await, "alpha").clone();
-        assert_eq!((after["version"].as_str(), after["interrupted"].as_bool(), after["running"].as_bool()), (Some("v12"), Some(false), Some(false)));
+        assert_eq!((after["version"].as_str(), after["lost_track"].as_bool(), after["running"].as_bool()), (Some("v12"), Some(false), Some(false)));
         let audit = std::fs::read_to_string(dir.join("slot-audit.jsonl")).unwrap();
         assert!(audit.lines().any(|l| l.contains("\"status\":\"started\"") && l.contains("\"version\":\"v12\"")), "the start of a run is audited before the wait");
         let _ = std::fs::remove_dir_all(&dir);
