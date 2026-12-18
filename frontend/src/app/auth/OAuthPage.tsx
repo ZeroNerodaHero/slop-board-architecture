@@ -1,16 +1,18 @@
 import { useAtomValue } from 'jotai';
 import { type FormEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { RiCheckLine, RiCloseLine, RiTimeLine } from '@remixicon/react';
-import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 
 import { api, ApiError, messageOf } from '@/infra/api';
-import { meAtom, reloadMe } from '@/infra/atoms/auth-atoms';
+import { meAtom, openAuthDialog, reloadMe } from '@/infra/atoms/auth-atoms';
 import { identityChanged } from '@/infra/atoms/profile-atoms';
 import { openUserModal } from '@/infra/atoms/user-modal-atoms';
 import { DESKTOP_TOKEN } from '@/infra/desktop/login';
 import { checkNames, mayClaim, type NameAnswer, nameStateOf, type NameState, typedName } from '@/infra/name-check';
 import { cleanName, isValidName } from '@/infra/names';
 import { takeReturn } from '@/infra/oauth';
+import { store } from '@/infra/store';
+import { useTabTitle } from '@/infra/use-tab-title';
 import { Button, buttonClassName } from '@/shared-components/Button';
 import { PageFrame } from '@/shared-components/PageFrame';
 import { GeneratedAvatar } from '@/shared-components/GeneratedAvatar';
@@ -80,16 +82,19 @@ export function OAuthPage() {
   const done = params.get('done');
   const linked = params.get('linked');
   const pick = params.get('pick');
+  const [failed, setFailed] = useState(false);
+  useTabTitle(linked !== null ? 'linked' : pick !== null ? 'pick your name' : 'log in');
 
   useEffect(() => {
     if (done === null && linked === null) return;
     void reloadMe().then(() => {
       identityChanged();
-      goBack();
+      if (done !== null && !store.get(meAtom)) setFailed(true);
+      else goBack();
     });
   }, [done, linked, goBack]);
 
-  if (error !== null) {
+  if (error !== null || failed) {
     return (
       <PageFrame title={me ? 'link' : 'log in'}>
         <p id="oauth-error" className="text-decrease">
@@ -101,9 +106,16 @@ export function OAuthPage() {
               back to where you were
             </Button>
           ) : (
-            <Link to="/login" className={buttonClassName('secondary', undefined, 'sm')}>
+            <Button
+              id="oauth-back"
+              size="sm"
+              onClick={() => {
+                goBack();
+                openAuthDialog('login');
+              }}
+            >
               back to log in
-            </Link>
+            </Button>
           )}
         </p>
       </PageFrame>
@@ -118,6 +130,7 @@ export function OAuthPage() {
     );
   }
   if (pick !== null) return <PickName />;
+  if (done === null) return <Navigate to="/" replace />;
   return (
     <PageFrame title="log in">
       <p className="text-textSecondary">logging you in…</p>
@@ -279,7 +292,7 @@ function PickName() {
               setStatus('');
             }}
             placeholder="username"
-            autoComplete="username"
+            autoComplete="off"
             autoCapitalize="off"
             spellCheck={false}
             maxLength={32}
