@@ -757,6 +757,42 @@ async function deployFlowStaysOnTheFake(browser) {
   }
 }
 
+async function betaSaysItFollowsMain(browser) {
+  const seen = [];
+  const cases = [
+    [{}, 'follows main', false],
+    [{ waiting_for_images: 'v699' }, 'v699 waiting for images', false],
+    [{ version: 'v699', status: 'error', error: 'runner refused', failed: true }, 'auto v699 failed', true],
+    [{ on: false }, '', false],
+  ];
+  for (const [change, want, red] of cases) {
+    FAKE.setFollow(change);
+    const { context, page, errors } = await open(browser, '#tab=deploys');
+    try {
+      await page.waitForSelector('.scard[data-slot="beta"] .s-follow', { state: 'attached', timeout: 20000 });
+      await frames(page);
+      const r = await page.evaluate(() => {
+        const card = (n) => document.querySelector(`.scard[data-slot="${n}"]`);
+        const tag = card('beta').querySelector('.s-follow');
+        const others = ['main', 'alpha', 'charlie'].filter((n) => card(n).querySelector('.s-follow'));
+        const h = (n) => Math.round(card(n).querySelector('.s-head').getBoundingClientRect().height);
+        return { text: tag.textContent, red: tag.classList.contains('down'), tip: tag.dataset.tip || '', others, beta: h('beta'), alpha: h('alpha') };
+      });
+      expect(r.text === want, `beta says "${r.text}", want "${want}"`);
+      expect(r.red === red, `beta tag red ${r.red}, want ${red}`);
+      expect(!red || r.tip === 'runner refused', `a failed tag tips "${r.tip}"`);
+      expect(!r.others.length, `${r.others.join(', ')} also say they follow main`);
+      expect(r.beta === r.alpha, `beta head is ${r.beta}px, alpha ${r.alpha}px`);
+      expect(want.split(' ').filter(Boolean).length <= 8, 'tag over 8 words');
+      expect(!errors.length, `page errors: ${errors.join(' | ')}`);
+      seen.push(want || 'off');
+    } finally {
+      await context.close();
+    }
+  }
+  return `beta's tag reads ${seen.join(' / ')} and holds the head height; no other box has one`;
+}
+
 async function emptyLogStillLists(browser) {
   const { context, page, errors } = await open(browser, '#tab=deploys');
   try {
@@ -1952,6 +1988,7 @@ const NEW = [
   { name: 'mainVersionFromPages', fn: mainVersionFromPages },
   { name: 'buildsOneTable', fn: buildsOneTable, setup: { disk: 'mixed' } },
   { name: 'buildsEdgeStates', fn: buildsEdgeStates },
+  { name: 'betaSaysItFollowsMain', fn: betaSaysItFollowsMain },
   { name: 'deployFlowStaysOnTheFake', fn: deployFlowStaysOnTheFake, writes: ['/api/monitor/slots/deploy'] },
   { name: 'noTitlesAnywhere', fn: noTitlesAnywhere },
   { name: 'hintsFollowHoverAndKeys', fn: hintsFollowHoverAndKeys },

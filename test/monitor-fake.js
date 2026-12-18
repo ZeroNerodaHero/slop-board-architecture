@@ -45,6 +45,7 @@ function startFake(opts = {}) {
     f.runsStop = 0;
     f.metricsDown = false;
     f.slotOn = {};
+    f.follow = { slot: 'beta', on: true, version: 'v698', status: 'ok', error: '', at: '', failed: false, waiting_for_images: '' };
     f.sample = { metrics: 0, machines: 0, architecture: 0 };
     f.cpu = { hub: 23.4, 'test-machine': 41.2, 'eve-thinkpad-t490': 12.8 };
     f.ctrCpu = {};
@@ -289,6 +290,7 @@ function startFake(opts = {}) {
       slots: [['main', 'v700'], ['alpha', 'v699'], ['beta', 'v698'], ['charlie', 'v697']].map(([slot, version], i) => ({ slot, host: slot === 'main' ? 'hub' : `${slot}.box.example`, version: f.slotOn[slot] || version, by: 'pl-amy', at: at(3600 * 6 * (i + 1)), failed: false })),
       services: ['api', 'chat', 'events', 'pages', 'voice'].map((service, i) => ({ service, ai: i % 2 === 0, promote: i !== 4, default_ai: i % 2 === 0, default_promote: i !== 4 })),
       events: [{ id: 4, op: 'deploy', slot: 'alpha', version: 'v699', services: ['api', 'chat'], by: 'pl-amy', at: at(3600 * 12), status: 'done', error: '', duration_ms: 41000 }],
+      follow: f.follow,
     };
   }
 
@@ -425,6 +427,7 @@ function startFake(opts = {}) {
         setClock: (c) => { f.clock = c; },
         stopRuns: () => { f.runsStop = nowMs(); },
         setSlot: (slot, version) => { f.slotOn[slot] = version; },
+        setFollow: (v) => { f.follow = { ...f.follow, ...v }; },
         failMetrics: (on) => { f.metricsDown = on; },
       });
       ok(f);

@@ -474,6 +474,7 @@ in the root `.env` (`.env.example` has them all, empty):
 | `STATS_TOKENS` | `name=token` for boxes whose `OPS_TOKEN` is not this box's |
 | `STATS_API_SOURCE` | not in `.env.example`. target names, comma separated, asked first for the deploy log and the error reports (`eve-thinkpad-t490`). empty: the last one that answered, then any fleet node's api, then the boxes (above). seen as `API_SOURCE` inside the container |
 | `STATS_VERSIONS_REPO` | not in `.env.example`. the github `owner/name` whose `v<n>` tags the deploy pickers list (empty: `ZeroNerodaHero/slop-board-architecture`; `off`: none, the deploy log only). seen as `VERSIONS_REPO` inside the container |
+| `STATS_BETA_FOLLOWS_MAIN` | not in `.env.example`. empty or `on`: beta follows main (see `docs/slots.md`). `off`: beta stays where it is put. any other value is off, with a warning in the log |
 | `STATS_ALERT_WEBHOOK` | where the monitor posts down and up (discord or slack style). empty: the page and the log only |
 | `STATS_HTTPS_PORT` | empty: the page only through the app's caddy. a port (8443): the monitor's own caddy on it too, for an origin rule (above) |
 | `OPS_TOKEN` | already there for `/api/errors`; now also the key to this box's `/api/metrics`. empty: the agent's numbers are off, and the page says so |

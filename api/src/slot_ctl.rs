@@ -18,6 +18,9 @@ const WINDOW: i64 = 600;
 const MAX_HITS: usize = 60;
 const AUDIT_KEEP: usize = 500;
 const BODY: usize = 4096;
+pub(crate) const FOLLOWER: &str = "beta";
+const FOLLOW_BACKOFF: i64 = 6 * 3600;
+const AUTO: &str = "auto";
 
 pub(crate) struct Seen {
     pub(crate) released: Result<(), &'static str>,
@@ -34,11 +37,30 @@ pub(crate) struct Ctl {
     runner_token: String,
     github: Option<Arc<GitHubGate>>,
     http: reqwest::Client,
-    released: Option<Released>,
+    released: Arc<std::sync::OnceLock<Released>>,
     limits: Arc<Mutex<HashMap<String, Vec<i64>>>>,
     disk: Arc<Mutex<()>>,
     runs: Arc<tokio::sync::Mutex<()>>,
     marks: Arc<Mutex<Marks>>,
+    follow: Arc<Mutex<FollowLive>>,
+}
+
+#[derive(Default)]
+struct FollowLive {
+    on: bool,
+    waiting: String,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq, Debug)]
+pub(crate) struct Follow {
+    #[serde(default)]
+    version: String,
+    #[serde(default)]
+    at: String,
+    #[serde(default)]
+    status: String,
+    #[serde(default)]
+    error: String,
 }
 
 #[derive(Default)]
@@ -79,6 +101,8 @@ struct Disk {
     flags: std::collections::BTreeMap<String, Flag>,
     #[serde(default)]
     current: std::collections::BTreeMap<String, Current>,
+    #[serde(default)]
+    follow: Follow,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -352,11 +376,12 @@ async fn view(State(ctl): State<Arc<Ctl>>, headers: HeaderMap) -> Result<Json<Va
             "asked": cur.map(|c| c.asked.clone()).unwrap_or_default(),
             "running": cur.is_some_and(|c| c.pending) && running.as_deref() == Some(slot),
             "lost_track": cur.is_some_and(|c| c.pending) && running.as_deref() != Some(slot),
+            "follows_main": slot == FOLLOWER && ctl.follow_on(),
         }));
     }
     let mut events = ctl.events();
     events.reverse();
-    Ok(Json(json!({ "slots": slots, "services": services, "events": events })))
+    Ok(Json(json!({ "slots": slots, "services": services, "events": events, "follow": ctl.follow_status() })))
 }
 
 async fn deploy(State(ctl): State<Arc<Ctl>>, headers: HeaderMap, body: Result<Json<DeployBody>, axum::extract::rejection::JsonRejection>) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
@@ -441,7 +466,7 @@ async fn act<B>(ctl: &Arc<Ctl>, headers: &HeaderMap, body: Result<B, Deny>, rede
         ctl.audit(&event_from(0, &plan, &by, &ip, "denied", Deny::Version.message(), 0));
         return Err(refuse(Deny::Version));
     }
-    if let (Some(released), "slot" | "promote") = (&ctl.released, plan.op) {
+    if let (Some(released), "slot" | "promote") = (ctl.released.get(), plan.op) {
         let seen = released(plan.version.clone()).await;
         if let Err(why) = seen.released {
             ctl.audit(&event_from(0, &plan, &by, &ip, "denied", why, 0));
@@ -587,8 +612,140 @@ async fn call_runner(ctl: &Ctl, plan: &Plan) -> Result<(), RunError> {
     Ok(())
 }
 
+pub(crate) fn ctl(dir: PathBuf, token: String, runner_url: String, runner_token: String, github: Option<Arc<GitHubGate>>, http: reqwest::Client) -> Arc<Ctl> {
+    Arc::new(Ctl { dir, token, runner_url, runner_token, github, http, released: Arc::default(), limits: Arc::default(), disk: Arc::default(), runs: Arc::default(), marks: Arc::default(), follow: Arc::default() })
+}
+
+#[cfg(test)]
 pub(crate) fn router(dir: PathBuf, token: String, runner_url: String, runner_token: String, github: Option<Arc<GitHubGate>>, http: reqwest::Client, released: Option<Released>) -> Router {
-    let ctl = Arc::new(Ctl { dir, token, runner_url, runner_token, github, http, released, limits: Arc::default(), disk: Arc::default(), runs: Arc::default(), marks: Arc::default() });
+    let ctl = ctl(dir, token, runner_url, runner_token, github, http);
+    if let Some(released) = released {
+        ctl.set_released(released);
+    }
+    routes(ctl)
+}
+
+fn vnum(v: &str) -> Option<u64> {
+    if !slots::version_ok(v) {
+        return None;
+    }
+    v.strip_prefix('v')?.parse().ok()
+}
+
+fn follow_pick(latest: &str, cur: Option<&Current>, last: &Follow, now: chrono::DateTime<chrono::Utc>) -> Option<String> {
+    let n = vnum(latest)?;
+    let on = cur.filter(|c| !c.failed && !c.timed_out && !c.pending).and_then(|c| vnum(&c.version)).unwrap_or(0);
+    if on >= n {
+        return None;
+    }
+    match vnum(&last.version) {
+        Some(tried) if tried > n => None,
+        Some(tried) if tried == n => {
+            if last.status == "ok" {
+                return None;
+            }
+            let at = chrono::DateTime::parse_from_rfc3339(&last.at).map(|t| t.with_timezone(&chrono::Utc)).ok();
+            at.is_none_or(|t| (now - t).num_seconds() >= FOLLOW_BACKOFF).then(|| latest.to_owned())
+        }
+        _ => Some(latest.to_owned()),
+    }
+}
+
+pub(crate) enum Followed {
+    Idle,
+    Busy,
+    Unreleased(String, String),
+    Deployed(String),
+    TimedOut(String),
+    Failed(String, String),
+}
+
+impl Ctl {
+    pub(crate) fn set_released(&self, released: Released) {
+        let _ = self.released.set(released);
+    }
+
+    pub(crate) fn runner_ready(&self) -> bool {
+        !self.runner_url.is_empty() && self.runner_token.len() >= 32
+    }
+
+    pub(crate) fn set_follow(&self, on: bool) {
+        self.follow.lock().unwrap_or_else(|e| e.into_inner()).on = on;
+    }
+
+    pub(crate) fn follow_on(&self) -> bool {
+        self.follow.lock().unwrap_or_else(|e| e.into_inner()).on
+    }
+
+    pub(crate) fn set_waiting(&self, version: &str) {
+        self.follow.lock().unwrap_or_else(|e| e.into_inner()).waiting = version.to_owned();
+    }
+
+    pub(crate) fn follow_status(&self) -> Value {
+        let (on, waiting) = {
+            let live = self.follow.lock().unwrap_or_else(|e| e.into_inner());
+            (live.on, live.waiting.clone())
+        };
+        let last = self.load().follow;
+        let failed = matches!(last.status.as_str(), "error" | "timed out");
+        json!({ "slot": FOLLOWER, "on": on, "version": last.version, "status": last.status, "error": last.error, "at": last.at, "failed": failed, "waiting_for_images": waiting })
+    }
+
+    pub(crate) fn follow_wanted(&self, latest: &str) -> Option<String> {
+        let disk = self.load();
+        follow_pick(latest, disk.current.get(FOLLOWER), &disk.follow, chrono::Utc::now())
+    }
+
+    fn write_follow(&self, follow: Follow) {
+        let _held = self.hold();
+        let mut disk = self.read_disk();
+        disk.follow = follow;
+        self.write_disk(&disk);
+    }
+}
+
+pub(crate) async fn follow_main(ctl: &Arc<Ctl>, latest: &str) -> Followed {
+    if !ctl.follow_on() || !ctl.runner_ready() {
+        return Followed::Idle;
+    }
+    let Ok(turn) = ctl.runs.clone().try_lock_owned() else { return Followed::Busy };
+    if ctl.running().is_some() {
+        return Followed::Busy;
+    }
+    let disk = ctl.load();
+    let Some(version) = follow_pick(latest, disk.current.get(FOLLOWER), &disk.follow, chrono::Utc::now()) else { return Followed::Idle };
+    let Ok(plan) = slots::decide(Some(Who::Token), Ask::Slot { slot: FOLLOWER, version: &version }, &slots::merge_flags(&disk.flags)) else { return Followed::Idle };
+    if plan.slot != FOLLOWER || !slots::validate_exec(&plan) {
+        return Followed::Idle;
+    }
+    if let Some(released) = ctl.released.get() {
+        if let Err(why) = released(plan.version.clone()).await.released {
+            return Followed::Unreleased(plan.version, why.to_owned());
+        }
+    }
+    let before = disk.follow.clone();
+    let at = chrono::Utc::now().to_rfc3339();
+    ctl.write_follow(Follow { version: version.clone(), at: at.clone(), status: "started".into(), error: String::new() });
+    let arrived = ctl.mark_now();
+    let done = run_and_save(ctl.clone(), turn, plan, AUTO.into(), "stats".into(), false, arrived).await;
+    let (status, error, out) = match done {
+        Ok(_) => ("ok", String::new(), Followed::Deployed(version.clone())),
+        Err((code, _)) if code == StatusCode::LOCKED => {
+            ctl.write_follow(before);
+            return Followed::Busy;
+        }
+        Err((code, _)) if code == StatusCode::CONFLICT => ("ok", String::new(), Followed::Deployed(version.clone())),
+        Err((code, _)) if code == StatusCode::GATEWAY_TIMEOUT => ("timed out", TIMED_OUT.to_owned(), Followed::TimedOut(version.clone())),
+        Err((_, Json(body))) => {
+            let error = body["error"].as_str().unwrap_or("runner refused").to_owned();
+            ("error", error.clone(), Followed::Failed(version.clone(), error))
+        }
+    };
+    ctl.write_follow(Follow { version, at, status: status.into(), error });
+    out
+}
+
+pub(crate) fn routes(ctl: Arc<Ctl>) -> Router {
     Router::new()
         .route("/api/monitor/slots", get(view))
         .route("/api/monitor/slots/deploy", post(deploy))
@@ -1668,5 +1825,156 @@ mod tests {
     fn the_runner_plan_rejects_a_shell_fragment() {
         let plan = Plan { op: "slot", slot: "beta".into(), version: "v12$(id)".into(), services: vec!["frontend".into()] };
         assert!(!slots::validate_exec(&plan));
+    }
+
+    fn at_ago(secs: i64) -> String {
+        (chrono::Utc::now() - chrono::TimeDelta::seconds(secs)).to_rfc3339()
+    }
+
+    fn on(version: &str) -> Current {
+        Current { version: version.into(), by: "token".into(), at: at_ago(60), ..Current::default() }
+    }
+
+    fn tried(version: &str, status: &str, ago: i64) -> Follow {
+        Follow { version: version.into(), at: at_ago(ago), status: status.into(), error: String::new() }
+    }
+
+    #[test]
+    fn only_beta_follows_main() {
+        assert_eq!(FOLLOWER, "beta");
+        assert!(slots::PREVIEW.contains(&FOLLOWER));
+        for other in ["main", "alpha", "charlie"] {
+            assert_ne!(FOLLOWER, other);
+        }
+    }
+
+    #[test]
+    fn beta_takes_a_newer_tag_once_and_a_failed_one_again_only_after_the_backoff() {
+        let now = chrono::Utc::now();
+        let none = Follow::default();
+        assert_eq!(follow_pick("v12", Some(&on("v11")), &none, now).as_deref(), Some("v12"));
+        assert_eq!(follow_pick("v12", None, &none, now).as_deref(), Some("v12"), "an empty beta takes the newest tag");
+        assert_eq!(follow_pick("v12", Some(&on("v12")), &none, now), None);
+        assert_eq!(follow_pick("v12", Some(&on("v13")), &none, now), None, "never back to an older tag");
+        assert_eq!(follow_pick("v12", Some(&on("abc1234")), &none, now).as_deref(), Some("v12"));
+        assert_eq!(follow_pick("abc1234", Some(&on("v11")), &none, now), None, "only v<n> tags");
+        assert_eq!(follow_pick("v12;id", Some(&on("v11")), &none, now), None);
+        let failed = Current { failed: true, ..Current::default() };
+        assert_eq!(follow_pick("v12", Some(&failed), &tried("v12", "error", 60), now), None, "a failed tag is not tried again soon");
+        assert_eq!(follow_pick("v12", Some(&failed), &tried("v12", "timed out", 60), now), None);
+        assert_eq!(follow_pick("v12", Some(&failed), &tried("v12", "started", 60), now), None, "a run cut off by a restart is not run again at once");
+        assert_eq!(follow_pick("v12", Some(&failed), &tried("v12", "error", FOLLOW_BACKOFF + 1), now).as_deref(), Some("v12"), "after the long backoff it is tried once more");
+        assert_eq!(follow_pick("v13", Some(&failed), &tried("v12", "error", 60), now).as_deref(), Some("v13"), "a newer tag goes at once");
+        assert_eq!(follow_pick("v12", Some(&on("v10")), &tried("v12", "ok", 60), now), None, "beta moved back by hand stays until a newer tag");
+        assert_eq!(follow_pick("v12", Some(&on("v10")), &tried("v13", "error", 60), now), None);
+        let running = Current { pending: true, asked: "v12".into(), ..Current::default() };
+        assert_eq!(follow_pick("v12", Some(&running), &tried("v12", "started", 5), now), None);
+    }
+
+    async fn recording_runner(code: Arc<std::sync::atomic::AtomicU16>, wait: Duration) -> (String, Arc<Mutex<Vec<Value>>>) {
+        let seen: Arc<Mutex<Vec<Value>>> = Arc::default();
+        let log = seen.clone();
+        let runner = Router::new().route("/", post(move |headers: HeaderMap, Json(body): Json<Value>| {
+            let log = log.clone();
+            let code = code.clone();
+            async move {
+                assert_eq!(bearer(&headers).as_deref(), Some("runner-token-0123456789abcdef0123"));
+                log.lock().unwrap().push(body);
+                tokio::time::sleep(wait).await;
+                let code = StatusCode::from_u16(code.load(std::sync::atomic::Ordering::SeqCst)).unwrap();
+                (code, Json(json!({ "ok": code.is_success() })))
+            }
+        }));
+        (listen(runner).await, seen)
+    }
+
+    fn follower(dir: PathBuf, runner: &str) -> Arc<Ctl> {
+        let c = ctl(dir, "0123456789abcdef".into(), runner.into(), "runner-token-0123456789abcdef0123".into(), None, reqwest::Client::new());
+        c.set_follow(true);
+        c
+    }
+
+    #[tokio::test]
+    async fn a_new_tag_goes_to_beta_alone_as_auto_and_shows_in_the_audit() {
+        let dir = test_dir("follow-ok");
+        let before = json!({ "current": { "main": { "version": "v9", "by": "gh:billy", "at": at_ago(900) }, "alpha": { "version": "v10", "by": "token", "at": at_ago(900) }, "beta": { "version": "v10", "by": "token", "at": at_ago(900) }, "charlie": { "version": "v8", "by": "token", "at": at_ago(900) } } });
+        std::fs::write(dir.join("slot-state.json"), before.to_string()).unwrap();
+        let code = Arc::new(std::sync::atomic::AtomicU16::new(200));
+        let (runner, seen) = recording_runner(code, Duration::ZERO).await;
+        let c = follower(dir.clone(), &runner);
+        assert!(matches!(follow_main(&c, "v12").await, Followed::Deployed(v) if v == "v12"));
+        let sent = seen.lock().unwrap().clone();
+        assert_eq!(sent.len(), 1);
+        assert_eq!((sent[0]["op"].as_str(), sent[0]["slot"].as_str(), sent[0]["version"].as_str()), (Some("slot"), Some("beta"), Some("v12")));
+        let state = state_of(&dir);
+        assert_eq!((state["current"]["beta"]["version"].as_str(), state["current"]["beta"]["by"].as_str()), (Some("v12"), Some("auto")));
+        for (slot, version) in [("main", "v9"), ("alpha", "v10"), ("charlie", "v8")] {
+            assert_eq!(state["current"][slot]["version"].as_str(), Some(version), "{slot} is never touched");
+        }
+        let audit = std::fs::read_to_string(dir.join("slot-audit.jsonl")).unwrap();
+        assert!(audit.lines().any(|l| l.contains("\"status\":\"ok\"") && l.contains("\"by\":\"auto\"") && l.contains("\"slot\":\"beta\"") && l.contains("\"version\":\"v12\"")));
+        assert!(matches!(follow_main(&c, "v12").await, Followed::Idle));
+        assert_eq!(seen.lock().unwrap().len(), 1, "the same tag is not deployed twice");
+        let base = listen(routes(c.clone())).await;
+        let view = view_of(&base).await;
+        assert_eq!((view["follow"]["on"].as_bool(), view["follow"]["slot"].as_str(), view["follow"]["status"].as_str(), view["follow"]["failed"].as_bool()), (Some(true), Some("beta"), Some("ok"), Some(false)));
+        assert_eq!(slot_view(&view, "beta")["follows_main"].as_bool(), Some(true));
+        for other in ["main", "alpha", "charlie"] {
+            assert_eq!(slot_view(&view, other)["follows_main"].as_bool(), Some(false));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_failed_auto_deploy_is_recorded_shown_and_not_tried_again_until_a_newer_tag() {
+        let dir = test_dir("follow-fail");
+        std::fs::write(dir.join("slot-state.json"), json!({ "current": { "beta": { "version": "v10", "by": "token", "at": at_ago(900) } } }).to_string()).unwrap();
+        let code = Arc::new(std::sync::atomic::AtomicU16::new(503));
+        let (runner, seen) = recording_runner(code.clone(), Duration::ZERO).await;
+        let c = follower(dir.clone(), &runner);
+        assert!(matches!(follow_main(&c, "v12").await, Followed::Failed(v, e) if v == "v12" && e == "runner refused"));
+        let status = c.follow_status();
+        assert_eq!((status["version"].as_str(), status["status"].as_str(), status["failed"].as_bool(), status["error"].as_str()), (Some("v12"), Some("error"), Some(true), Some("runner refused")));
+        let audit = std::fs::read_to_string(dir.join("slot-audit.jsonl")).unwrap();
+        assert!(audit.lines().any(|l| l.contains("\"status\":\"error\"") && l.contains("\"by\":\"auto\"") && l.contains("\"version\":\"v12\"")));
+        code.store(200, std::sync::atomic::Ordering::SeqCst);
+        for _ in 0..3 {
+            assert!(matches!(follow_main(&c, "v12").await, Followed::Idle));
+        }
+        assert_eq!(seen.lock().unwrap().len(), 1, "a failed tag is not redeployed in a loop");
+        assert!(matches!(follow_main(&c, "v13").await, Followed::Deployed(v) if v == "v13"));
+        assert_eq!(seen.lock().unwrap().len(), 2);
+        assert_eq!(c.follow_status()["failed"].as_bool(), Some(false));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_busy_runner_or_a_run_in_flight_means_try_later_never_queue() {
+        let dir = test_dir("follow-busy");
+        let code = Arc::new(std::sync::atomic::AtomicU16::new(423));
+        let (runner, seen) = recording_runner(code.clone(), Duration::ZERO).await;
+        let c = follower(dir.clone(), &runner);
+        assert!(matches!(follow_main(&c, "v12").await, Followed::Busy));
+        assert_eq!(c.follow_status()["version"].as_str(), Some(""), "a busy answer leaves nothing to back off from");
+        let held = c.runs.clone().lock_owned().await;
+        assert!(matches!(follow_main(&c, "v12").await, Followed::Busy));
+        assert_eq!(seen.lock().unwrap().len(), 1, "a deploy in flight is not waited on");
+        drop(held);
+        code.store(200, std::sync::atomic::Ordering::SeqCst);
+        assert!(matches!(follow_main(&c, "v12").await, Followed::Deployed(_)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn switched_off_it_deploys_nothing() {
+        let dir = test_dir("follow-off");
+        let code = Arc::new(std::sync::atomic::AtomicU16::new(200));
+        let (runner, seen) = recording_runner(code, Duration::ZERO).await;
+        let c = follower(dir.clone(), &runner);
+        c.set_follow(false);
+        assert!(matches!(follow_main(&c, "v12").await, Followed::Idle));
+        assert!(seen.lock().unwrap().is_empty());
+        assert_eq!(c.follow_status()["on"].as_bool(), Some(false));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
