@@ -25,3 +25,11 @@ test('the about me page fills phones and takes 80% on desktop', () => {
   assert.ok(main.includes('md:w-4/5'));
   assert.ok(!/max-w-/.test(main));
 });
+
+test('the about me page shows one face and keeps its header slot', () => {
+  const slot = page.slice(page.indexOf('id="about-page-face" className="size-8 shrink-0"'), page.indexOf('</header>'));
+  assert.ok(slot.includes("load.kind === 'page' && <Face"));
+  assert.ok(slot.includes("load.kind === 'loading' && <span"));
+  assert.ok(!slot.includes("load.kind === 'none'"));
+  assert.ok(!slot.includes("load.kind === 'failed'"));
+});

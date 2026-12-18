@@ -2,7 +2,8 @@ import { useAtomValue } from 'jotai';
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 
-import { isMissingPage, messageOf } from '@/infra/api';
+import { type InviteError, inviteError } from '@/app/join/invite-error';
+import { messageOf, statusOf } from '@/infra/api';
 import { meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
 import { reconnectChat } from '@/infra/atoms/chat-atoms';
 import { showIpBan } from '@/infra/atoms/ip-ban-atoms';
@@ -18,7 +19,7 @@ export function JoinPage() {
   const { code = '' } = useParams<{ code: string }>();
   const me = useAtomValue(meAtom);
   const navigate = useNavigate();
-  const [got, setGot] = useState<{ code: string; tries: number; preview: InvitePreview | null; error: '' | 'missing' | 'failed' } | null>(null);
+  const [got, setGot] = useState<{ code: string; tries: number; preview: InvitePreview | null; error: '' | InviteError } | null>(null);
   const [tries, setTries] = useState(0);
   const [joinError, setError] = useState('');
   const current = got?.code === code && got.tries === tries;
@@ -32,11 +33,11 @@ export function JoinPage() {
     groupApi
       .preview(code)
       .then((answer) => live && setGot({ code, tries, preview: answer, error: '' }))
-      .catch((err: unknown) => live && setGot({ code, tries, preview: null, error: isMissingPage(err) ? 'missing' : 'failed' }));
+      .catch((err: unknown) => live && setGot({ code, tries, preview: null, error: inviteError(statusOf(err)) }));
     return () => {
       live = false;
     };
-  }, [code, tries]);
+  }, [code, tries, me]);
 
   async function join() {
     if (!preview) return;
@@ -66,6 +67,16 @@ export function JoinPage() {
         <p id="join-error" className="text-sm text-textSecondary">
           invite not found
         </p>
+      )}
+      {error === 'login' && (
+        <div className="flex flex-col items-start gap-3">
+          <p id="join-error" className="text-sm text-textSecondary">
+            log in to see this invite
+          </p>
+          <Button id="join-login" variant="primary" size="sm" onClick={() => openAuthDialog('login')}>
+            log in
+          </Button>
+        </div>
       )}
       {error === 'failed' && (
         <div className="flex flex-col items-start gap-3">
