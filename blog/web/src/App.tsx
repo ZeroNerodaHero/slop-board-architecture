@@ -393,7 +393,23 @@ function Feed({ posts, tag, go }: { posts: Post[]; tag: string | null; go: Go })
         {tags.length > 0 && <nav aria-label="tags">{tagList}</nav>}
       </div>
       <main className="flex min-w-0 flex-col gap-12">
-        {shown.length === 0 && <p className="text-sm text-textTertiary">{posts.length === 0 ? 'no posts yet' : 'no posts with this tag'}</p>}
+        {shown.length === 0 && posts.length === 0 && <p className="text-sm text-textTertiary">no posts yet</p>}
+        {shown.length === 0 && posts.length > 0 && (
+          <div className="flex flex-col items-start gap-3">
+            <p className="text-sm text-textTertiary">no posts with this tag</p>
+            <a
+              id="blog-all-posts"
+              href="/"
+              onClick={(e) => {
+                e.preventDefault();
+                pick(null);
+              }}
+              className={buttonClass('h-9 px-3 max-md:h-11')}
+            >
+              show all posts
+            </a>
+          </div>
+        )}
         {shown.map((p) => (
           <article key={p.slug} id={'post-' + p.slug} className="flex scroll-mt-6 flex-col gap-4 border-b border-primaryStroke pb-10 last:border-b-0">
             <div className="flex flex-col gap-2">

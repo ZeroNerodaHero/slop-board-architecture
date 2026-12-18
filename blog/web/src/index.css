@@ -41,6 +41,14 @@
   --decrease: 196 48 36;
 }
 
+html {
+  scrollbar-gutter: stable;
+}
+
+html:has(#blog-image-view[open]) {
+  overflow: hidden;
+}
+
 body {
   @apply bg-background font-sans text-base leading-relaxed text-textPrimary antialiased;
 }
