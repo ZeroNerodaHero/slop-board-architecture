@@ -538,18 +538,11 @@ async fn main() {
     }
 
     let slot = env::args().nth(1).as_deref().filter(|a| *a == "slot").map(|_| env::var("SLOT").unwrap_or_default());
-    let slot_migrates = if let Some(name) = slot.as_deref() {
-        match slots::prepare_slot(name, &env::var("SLOT_REDIS_PREFIX").unwrap_or_default(), &env::var("SLOT_MIGRATE").unwrap_or_default()) {
-            Ok(on) => Some(on),
-            Err(e) => {
-                log::error!("slot: {e}");
-                std::process::exit(1);
-            }
+    if let Some(name) = slot.as_deref() {
+        if let Err(e) = slots::prepare_slot(name, &env::var("SLOT_REDIS_PREFIX").unwrap_or_default(), &env::var("SLOT_MIGRATE").unwrap_or_default(), &database_url) {
+            log::error!("slot: {e}");
+            std::process::exit(1);
         }
-    } else {
-        None
-    };
-    if slot_migrates == Some(false) {
         schema::wait_for_migrations(&db, schema::WAIT_FOR_MIGRATIONS).await;
     } else {
         schema::ensure(&db).await.expect("schema");

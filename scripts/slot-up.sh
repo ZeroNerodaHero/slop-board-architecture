@@ -16,9 +16,9 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"
 
 case "$slot" in
-  alpha) port=14011; dbn=1; migrate=0 ;;
-  beta) port=14012; dbn=2; migrate=1 ;;
-  charlie) port=14013; dbn=3; migrate=0 ;;
+  alpha) port=14011; dbn=1 ;;
+  beta) port=14012; dbn=2 ;;
+  charlie) port=14013; dbn=3 ;;
 esac
 prefix="slot:${slot}:"
 
@@ -58,8 +58,9 @@ if ! printf '%s' "$bind" | grep -Eq '^[0-9]{1,3}(\.[0-9]{1,3}){3}$'; then
   exit 1
 fi
 
-mkdir -p /run/slots
-envfile="/run/slots/${slot}.env"
+envdir="${SLOT_ENV_DIR:-/run/slots}"
+mkdir -p "$envdir"
+envfile="${envdir}/${slot}.env"
 umask 077
 : > "$envfile"
 docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$src" | while IFS= read -r line; do
@@ -80,21 +81,11 @@ if [ -z "$dburl" ] || [ -z "$redisurl" ]; then
   exit 1
 fi
 
-if [ "$slot" = beta ]; then
-  base="${dburl%%\?*}"
-  query=""
-  case "$dburl" in
-    *\?*) query="?${dburl#*\?}" ;;
-  esac
-  case "$base" in
-    */nodentity) base="${base%/nodentity}/nodentity_beta" ;;
-    *) echo "cannot point beta at its own database" >&2; exit 1 ;;
-  esac
-  dburl="${base}${query}"
-  docker exec -i database psql -U nodentity -d postgres -v ON_ERROR_STOP=1 <<'SQL'
-SELECT 'CREATE DATABASE nodentity_beta'
-WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'nodentity_beta')\gexec
-SQL
+live_db="${dburl%%\?*}"
+live_db="${live_db##*/}"
+if [ "$live_db" != nodentity ]; then
+  echo "the api's database is not nodentity; slots share the live database only" >&2
+  exit 1
 fi
 
 case "$redisurl" in
@@ -104,7 +95,7 @@ case "$redisurl" in
 esac
 
 export IMAGES="$images" TAG="$version" SLOT="$slot" SLOT_PORT="$port" SLOT_BIND="$bind"
-export SLOT_REDIS_PREFIX="$prefix" SLOT_MIGRATE="$migrate" SLOT_DATABASE_URL="$dburl"
+export SLOT_REDIS_PREFIX="$prefix" SLOT_DATABASE_URL="$dburl"
 export SLOT_REDIS_URL="$redisurl" SLOT_NETWORK="$net" SLOT_ENV_FILE="$envfile"
 
 docker compose -p "slot-${slot}" -f fleet/slots.yml up -d --force-recreate --remove-orphans

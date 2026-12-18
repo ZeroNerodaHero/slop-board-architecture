@@ -6,7 +6,7 @@ Four slots. Each one holds an image tag.
 | --- | --- | --- | --- | --- |
 | main | nodentity.xyz | everyone | `nodentity` | only Promote in stats |
 | alpha | alpha.nodentity.xyz | the github allowlist | `nodentity` (no migrations) | every merge to main, when the variable and secrets below are set |
-| beta | beta.nodentity.xyz | the github allowlist | `nodentity_beta` on the same postgres | the deploy api, or the stats page |
+| beta | beta.nodentity.xyz | the github allowlist | `nodentity` (no migrations) | the deploy api, or the stats page |
 | charlie | charlie.nodentity.xyz | the github allowlist | `nodentity` (no migrations) | the deploy api, or the stats page |
 
 Alpha, beta and charlie are closed unless `ADMIN_GITHUB_CLIENT_ID` and `ADMIN_GITHUB_ALLOWED_IDS` are set. An empty allowlist is a 403, not a redirect. The check is `slot-gate` on the edge, the same api image as main, not the slot's image. It sends you to `https://admin.nodentity.xyz/api/github/slot-start?slot=<slot>`, which uses the admin site's existing github login. A one-time code (60 seconds, single use) comes back to `https://<slot>.nodentity.xyz/_slot/finish`, and that host sets `__Host-slot`. No `Domain`, so a slot cannot read another's cookie or main's.
@@ -20,7 +20,9 @@ On the data node, one compose project per slot (`fleet/slots.yml`, project `slot
 - `slot-<slot>-frontend` is caddy, publishing the pages image at that tag. It listens on `10.66.7.2` only: alpha `14011`, beta `14012`, charlie `14013`.
 - `slot-<slot>-backend` is one `nodentity-api` process with the argument `slot`. It serves the api on 4000, chat on 4101 and events on 4102. It is not published on the host.
 
-They join the node's docker network so `database`, `redis` and `s3` resolve. Redis uses a different db index (alpha 1, beta 2, charlie 3) and the key prefix `slot:<slot>:`. Beta's `DATABASE_URL` points at `nodentity_beta`, which the slot creates if it is missing, and only beta runs migrations. Alpha and charlie wait for main's schema and do not migrate.
+They join the node's docker network so `database`, `redis` and `s3` resolve. Redis uses a different db index (alpha 1, beta 2, charlie 3) and the key prefix `slot:<slot>:`. Every slot uses the live data: main's `DATABASE_URL` (`nodentity`), the same redis server, the same S3 bucket. A slot differs from main only in its api and frontend code. No slot runs migrations; each waits for main's schema. `slot-up.sh` stops if main's database is not `nodentity`, and the slot backend exits on any other database or `SLOT_MIGRATE=1`. `test/fleet/slot-db-test.sh` checks this.
+
+A build with a destructive migration (a drop, a rewrite or a delete of data) must not go on a slot. It would reach production rows. Promote it to main instead, through the usual review.
 
 S3 is the same bucket as production.
 
@@ -140,8 +142,7 @@ Main does not move until Promote.
 
 ## what this does not isolate
 
-- Alpha and charlie use the production database. A bad build there can change production rows. It cannot run migrations against them.
-- Beta uses `nodentity_beta` under the same `nodentity` role, so a bad beta build that opens `nodentity` by name is not stopped.
+- Alpha, beta and charlie use the production database. A bad build there can change production rows. It cannot run migrations against them, and a build with a destructive migration must not go on a slot.
 - The slot container sits on the node's docker network. Redis has no separate user. A bad build can open db 0 itself.
 - S3 is the production bucket.
 - Admin and blog deploys follow the checkout on disk, not the image tag. The runner does not `git checkout` that tree.

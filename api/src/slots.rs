@@ -190,7 +190,18 @@ pub(crate) fn key(k: &str) -> Cow<'_, str> {
     }
 }
 
-pub(crate) fn slot_env(slot: &str, prefix_raw: &str, migrate: &str) -> Result<bool, &'static str> {
+pub(crate) const LIVE_DATABASE: &str = "nodentity";
+
+pub(crate) fn database_name(url: &str) -> Option<String> {
+    let u = url::Url::parse(url).ok()?;
+    let name = u.path().strip_prefix('/')?;
+    if name.is_empty() || name.contains('/') {
+        return None;
+    }
+    Some(name.to_owned())
+}
+
+pub(crate) fn slot_env(slot: &str, prefix_raw: &str, migrate: &str, database_url: &str) -> Result<(), &'static str> {
     if !PREVIEW.contains(&slot) {
         return Err("bad slot");
     }
@@ -202,19 +213,19 @@ pub(crate) fn slot_env(slot: &str, prefix_raw: &str, migrate: &str) -> Result<bo
         return Err("prefix does not match the slot");
     }
     match migrate.trim() {
-        "1" if slot != "beta" => Err("only beta may migrate"),
-        "1" => Ok(true),
-        "0" => Ok(false),
-        "" if slot == "beta" => Ok(true),
-        "" => Ok(false),
-        _ => Err("bad migrate flag"),
+        "" | "0" => {}
+        "1" => return Err("slots share the live database and never migrate"),
+        _ => return Err("bad migrate flag"),
     }
+    if database_name(database_url).as_deref() != Some(LIVE_DATABASE) {
+        return Err("a slot must use the live database");
+    }
+    Ok(())
 }
 
-pub(crate) fn prepare_slot(slot: &str, prefix_raw: &str, migrate: &str) -> Result<bool, &'static str> {
-    let on = slot_env(slot, prefix_raw, migrate)?;
-    install_prefix(prefix_raw.trim())?;
-    Ok(on)
+pub(crate) fn prepare_slot(slot: &str, prefix_raw: &str, migrate: &str, database_url: &str) -> Result<(), &'static str> {
+    slot_env(slot, prefix_raw, migrate, database_url)?;
+    install_prefix(prefix_raw.trim())
 }
 
 pub(crate) fn tokens_match(presented: &str, expected: &str) -> bool {
@@ -630,14 +641,27 @@ mod tests {
     }
 
     #[test]
-    fn beta_is_the_only_slot_that_migrates() {
-        assert_eq!(slot_env("alpha", "slot:alpha:", "0"), Ok(false));
-        assert_eq!(slot_env("alpha", "slot:alpha:", ""), Ok(false));
-        assert_eq!(slot_env("alpha", "slot:alpha:", "1"), Err("only beta may migrate"));
-        assert_eq!(slot_env("beta", "slot:beta:", ""), Ok(true));
-        assert_eq!(slot_env("beta", "slot:beta:", "0"), Ok(false));
-        assert_eq!(slot_env("charlie", "slot:alpha:", "0"), Err("prefix does not match the slot"));
-        assert_eq!(slot_env("main", "slot:main:", "0"), Err("bad slot"));
+    fn every_slot_uses_the_live_database_and_never_migrates() {
+        let live = "postgres://nodentity:pw@database:5432/nodentity";
+        for slot in PREVIEW {
+            let p = redis_prefix_for(slot);
+            assert_eq!(slot_env(slot, &p, "0", live), Ok(()));
+            assert_eq!(slot_env(slot, &p, "", live), Ok(()));
+            assert_eq!(slot_env(slot, &p, "1", live), Err("slots share the live database and never migrate"));
+            for other in [
+                "postgres://nodentity:pw@database:5432/nodentity_beta",
+                "postgres://nodentity:pw@database:5432/nodentity_alpha?sslmode=disable",
+                "postgres://nodentity:pw@database:5432/",
+                "postgres://nodentity:pw@database:5432",
+                "postgres://nodentity:pw@database:5432/debug",
+                "not a url",
+            ] {
+                assert_eq!(slot_env(slot, &p, "0", other), Err("a slot must use the live database"), "{slot} {other}");
+            }
+        }
+        assert_eq!(slot_env("alpha", "slot:alpha:", "0", "postgres://nodentity:pw@database:5432/nodentity?sslmode=disable"), Ok(()));
+        assert_eq!(slot_env("charlie", "slot:alpha:", "0", live), Err("prefix does not match the slot"));
+        assert_eq!(slot_env("main", "slot:main:", "0", live), Err("bad slot"));
         assert!(!prefix_ok(""));
         assert!(!prefix_ok("slot:alpha"));
         assert!(!prefix_ok("../"));
