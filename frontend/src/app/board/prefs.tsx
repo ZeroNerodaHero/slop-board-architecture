@@ -1,7 +1,7 @@
 import { RiCloseLine, RiFilter3Line } from '@remixicon/react'
 import { useQuery } from '@tanstack/react-query'
 import { useAtomValue } from 'jotai'
-import { useState, useSyncExternalStore } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 
 import { boardKeys } from '@/app/board/data'
 import { BoardError, failureOf } from '@/app/board/failure'
@@ -11,10 +11,13 @@ import {
   hideWord,
   NO_FILTERS,
   readLocalFilters,
+  knownFilters,
+  readSeenFilters,
   showWord,
   subscribeLocalFilters,
   wordOk,
-  writeLocalFilters
+  writeLocalFilters,
+  writeSeenFilters
 } from '@/contracts/board-filters'
 import { meAtom } from '@/infra/atoms/auth-atoms'
 import { queryClient } from '@/infra/query-client'
@@ -29,7 +32,16 @@ export function useFilters() {
   const signedIn = typeof me === 'string'
   const local = useSyncExternalStore(subscribeLocalFilters, readLocalFilters, () => NO_FILTERS)
   const remote = useQuery({ queryKey: [...boardKeys.filters, me ?? ''], queryFn: getFilters, enabled: signedIn })
-  const filters: BoardFilters = signedIn ? (remote.data ?? NO_FILTERS) : local
+  const [seen] = useState(readSeenFilters)
+  useEffect(() => {
+    if (me === null) writeSeenFilters({ me: null, words: [] })
+    else if (me && remote.data) writeSeenFilters({ me, words: remote.data.words })
+  }, [me, remote.data])
+  const fresh = knownFilters(me, local, remote, seen)
+  const [held, setHeld] = useState(fresh)
+  if (fresh && fresh.words.join('\n') !== held?.words.join('\n')) setHeld(fresh)
+  const known = fresh ?? held
+  const filters: BoardFilters = known ?? NO_FILTERS
   const change = async (word: string, on: boolean) => {
     if (!signedIn) {
       writeLocalFilters({ words: on ? [...filters.words, word] : filters.words.filter((item) => item !== word) })
@@ -38,7 +50,7 @@ export function useFilters() {
     await (on ? hideWord(word) : showWord(word))
     await queryClient.invalidateQueries({ queryKey: boardKeys.filters })
   }
-  return { filters, change }
+  return { filters, ready: known !== null, change }
 }
 
 function HideWordsDialog({ onClose, onFailed }: { onClose: () => void; onFailed: (message: string) => void }) {

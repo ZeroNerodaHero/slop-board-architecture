@@ -69,3 +69,42 @@ export function allows(filters: BoardFilters, text: string): boolean {
   const hay = text.toLowerCase()
   return !filters.words.some((word) => hay.includes(word))
 }
+
+const SEEN_KEY = 'boards:filters:seen'
+
+export interface SeenFilters {
+  me: string | null
+  words: string[]
+}
+
+export function readSeenFilters(): SeenFilters | null {
+  try {
+    const raw = localStorage.getItem(SEEN_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as Partial<SeenFilters>
+    return { me: typeof parsed.me === 'string' ? parsed.me : null, words: strings(parsed.words) }
+  } catch {
+    return null
+  }
+}
+
+export function writeSeenFilters(seen: SeenFilters): void {
+  try {
+    localStorage.setItem(SEEN_KEY, JSON.stringify(seen))
+  } catch {
+    return
+  }
+}
+
+export function knownFilters(
+  me: string | null | undefined,
+  local: BoardFilters,
+  remote: { data?: BoardFilters; isError: boolean },
+  seen: SeenFilters | null
+): BoardFilters | null {
+  if (me === null) return local
+  if (me === undefined) return seen ? (seen.me === null ? local : { words: seen.words }) : null
+  if (remote.data) return remote.data
+  if (seen?.me === me) return { words: seen.words }
+  return remote.isError ? NO_FILTERS : null
+}

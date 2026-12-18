@@ -8,6 +8,7 @@ import { BoardError, failureOf } from '@/app/board/failure'
 import { BoardFile } from '@/app/board/FileCard'
 import { useHumanTokens } from '@/app/board/human'
 import { AuthorMark, backlinkCounts, PostText } from '@/app/board/quotes'
+import { ThreadBones } from '@/app/board/skeleton'
 import { ThreadListSheet } from '@/app/board/ThreadSidebar'
 import { ask } from '@/contracts/ask'
 import type { Author, Board, Post, ThreadCard } from '@/contracts/model'
@@ -259,11 +260,13 @@ const PostLine = memo(function PostLine({
 export function ThreadPage({
   spec,
   cards,
+  loading,
   listOpen,
   onList
 }: {
   spec: Board
   cards: ThreadCard[]
+  loading: boolean
   listOpen: boolean
   onList: (open: boolean) => void
 }) {
@@ -388,7 +391,12 @@ export function ThreadPage({
   if (missing) return <Navigate to={`/board/${board}`} replace />
   if (!found) {
     const words = failure ? failureOf(failure) : null
-    return words ? <BoardError id="thread-failed" words={words} onClose={() => void retry()} /> : null
+    return (
+      <>
+        <ThreadBones />
+        {words && <BoardError id="thread-failed" words={words} onClose={() => void retry()} />}
+      </>
+    )
   }
   const thread = found
   const shots = thread.posts.flatMap((post) =>
@@ -464,7 +472,7 @@ export function ThreadPage({
             </div>
           </BoardDropZone>
         </div>
-        {listOpen && <ThreadListSheet board={spec} active={cards} currentSlug={slug} onClose={() => onList(false)} />}
+        {listOpen && <ThreadListSheet board={spec} active={cards} currentSlug={slug} loading={loading} onClose={() => onList(false)} />}
         {at !== null && (
           <MediaView
             items={shots.map((shot) => ({ kind: 'picture' as const, id: shot.image.id, sender: shot.sender }))}
