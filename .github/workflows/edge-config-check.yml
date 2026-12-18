@@ -1,0 +1,41 @@
+name: edge-config-check
+
+on:
+  pull_request:
+    paths:
+      - 'frontend/Caddyfile'
+      - 'frontend/Caddyfile.edge'
+      - 'frontend/edge-cache/**'
+      - 'fleet/edge.yml'
+      - 'scripts/deploy.sh'
+      - 'test/edge/**'
+      - 'test/fleet/edge-cache-sync-test.sh'
+      - '.github/workflows/edge-config-check.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'frontend/Caddyfile'
+      - 'frontend/Caddyfile.edge'
+      - 'frontend/edge-cache/**'
+      - 'fleet/edge.yml'
+      - 'scripts/deploy.sh'
+      - 'test/edge/**'
+      - 'test/fleet/edge-cache-sync-test.sh'
+      - '.github/workflows/edge-config-check.yml'
+
+concurrency:
+  group: edge-config-check-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - run: bash test/fleet/edge-cache-sync-test.sh
+
+      - run: bash test/edge/edge-config-test.sh

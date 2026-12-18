@@ -58,6 +58,7 @@ https://stats.nodentity.xyz {
 	}
 
 	handle /api/* {
+		encode zstd gzip
 		reverse_proxy api:4000 {
 			stream_close_delay 1h
 			import real_ip
@@ -149,10 +150,23 @@ https://stats.nodentity.xyz {
 		file_server
 	}
 
+	@day_files path /sounds/*.mp3 /pdfjs-fonts/*
+	handle @day_files {
+		root * /srv
+		@hit file
+		header @hit Cache-Control "public, max-age=86400"
+		file_server
+	}
+
 	@site_files path /robots.txt /sitemap.xml /site.webmanifest /favicon.ico /favicon-16x16.png /favicon-32x32.png /favicon-48x48.png /apple-touch-icon.png /icon-192.png /icon-512.png
 	handle @site_files {
 		root * /srv
-		header Cache-Control "public, max-age=3600"
+		@versioned_icon {
+			path /favicon.ico /favicon-16x16.png /favicon-32x32.png /favicon-48x48.png /apple-touch-icon.png /icon-192.png /icon-512.png
+			query v=*
+		}
+		header @versioned_icon Cache-Control "public, max-age=31536000, immutable"
+		header ?Cache-Control "public, max-age=3600"
 		header /robots.txt Content-Type "text/plain; charset=utf-8"
 		header /sitemap.xml Content-Type "application/xml; charset=utf-8"
 		header /site.webmanifest Content-Type "application/manifest+json"

@@ -808,6 +808,30 @@ sync_caddy() {
   "${DOCKER[@]}" compose up -d --no-deps --force-recreate frontend
 }
 
+EDGE_CACHE_CONF=frontend/edge-cache/default.conf
+
+sync_cache() {
+  local status mounted out
+  read -r status _ <<< "$(container_state cache)"
+  if [ "$status" = running ] \
+     && mounted="$("${DOCKER[@]}" compose exec -T cache cat /etc/nginx/conf.d/default.conf 2>/dev/null)" \
+     && [ "$mounted" = "$(cat "$EDGE_CACHE_CONF")" ]; then
+    if ! out="$("${DOCKER[@]}" compose exec -T cache nginx -t 2>&1)"; then
+      printf '%s\n' "$out" >&2
+      die "nginx rejected $EDGE_CACHE_CONF (its words above) and keeps the config it has. fix the file, then deploy again"
+    fi
+    "${DOCKER[@]}" compose exec -T cache nginx -s reload
+    say "the edge cache reloaded $EDGE_CACHE_CONF"
+    return 0
+  fi
+  if ! out="$("${DOCKER[@]}" compose run --rm --no-deps -T cache nginx -t 2>&1)"; then
+    printf '%s\n' "$out" >&2
+    die "nginx rejected $EDGE_CACHE_CONF (its words above). the edge cache keeps running the config it has. fix the file, then deploy again"
+  fi
+  say "the edge cache is $status or mounts an older $EDGE_CACHE_CONF, recreating it (caddy retries its dials meanwhile)"
+  "${DOCKER[@]}" compose up -d --no-deps --force-recreate cache
+}
+
 APP_ROLE_SERVICES="api chat events"
 REPLICAS_FILE=".replicas.json"
 ROLL_FILE=".roll.json"
@@ -1330,7 +1354,8 @@ redeploy_targets() {
       api) redeploy_api ;;
       voice) ! voice_on || build_one voice ;;
       stats) build_one api; deploy_monitor; redeploy_stats ;;
-      caddy) say "Caddyfile changed, bringing caddy up to it"; sync_caddy; ! is_edge || "${DOCKER[@]}" compose up -d --no-deps --force-recreate cache ;;
+      caddy) say "Caddyfile changed, bringing caddy up to it"; sync_caddy ;;
+      cache) ! is_edge || sync_cache ;;
       compose) say "docker-compose.yml changed, applying it"; "${DOCKER[@]}" compose up -d ${UP_FLAGS[@]+"${UP_FLAGS[@]}"} ;;
     esac
     case "$t" in voice|compose) voice=1 ;; esac
@@ -1344,6 +1369,7 @@ swapped_containers() {
     if is_edge; then
       case "$t" in
         frontend|caddy) out="$out frontend" ;;
+        cache) out="$out cache" ;;
         api) out="$out fleet agent" ;;
         stats) out="$out frontend agent" ;;
         compose) out="$out frontend fleet agent" ;;
@@ -1483,7 +1509,8 @@ changed_services() {
       frontend/.dockerignore) echo frontend ;;
       api/*) echo api ;;
       voice/*) echo voice ;;
-      frontend/Caddyfile|frontend/Caddyfile.edge|frontend/maintenance.html|frontend/edge-cache.conf) echo caddy ;;
+      frontend/Caddyfile|frontend/Caddyfile.edge|frontend/maintenance.html) echo caddy ;;
+      frontend/edge-cache/*) echo cache ;;
       frontend/*) echo frontend ;;
       docker-compose.yml) echo compose ;;
       monitor/*) echo monitor ;;
@@ -1879,7 +1906,7 @@ main() {
       if grep -qx -e monitor -e api <<< "$changed"; then
         note "the monitor keeps its image and config through this: ./scripts/deploy.sh stats moves it, when you choose"
       fi
-      for svc in frontend api voice caddy compose; do
+      for svc in frontend api voice caddy cache compose; do
         if grep -qx "$svc" <<< "$changed"; then TARGETS+=("$svc"); fi
       done
       if [ ${#TARGETS[@]} -eq 0 ]; then
