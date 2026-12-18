@@ -1,5 +1,5 @@
 import { RiCloseLine, RiDeleteBinLine } from '@remixicon/react';
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { api, messageOf } from '@/infra/api';
 import {
@@ -199,12 +199,16 @@ export function SocialsEditor({ name, doc, styled, onDraft, onSaved, onDone }: S
     }
   };
   const root = useRef<HTMLDivElement | null>(null);
+  const heading = useRef<HTMLHeadingElement | null>(null);
+  useEffect(() => heading.current?.focus(), []);
   const saveRef = useSaveShortcut({ dirty, root, press: false, save });
   const SizeIcon = SOCIAL_ICON[kinds[0] ?? 'web'];
 
   return (
     <div ref={root} id="socials-editor" className="flex flex-col gap-5 rounded-card border border-primaryStroke bg-backgroundSecondary p-4">
-      <h2 className="font-semibold text-textPrimary">your links</h2>
+      <h2 ref={heading} tabIndex={-1} className="font-semibold text-textPrimary outline-none">
+        your links
+      </h2>
       {draft.links.length > 0 && (
         <div className="relative">
           <ul id="socials-list" {...reorder.list} className="m-0 list-none divide-y divide-primaryStroke rounded-card border border-primaryStroke bg-background p-0">
