@@ -4,20 +4,20 @@ export type Inline =
   | { kind: 'text'; text: string }
   | { kind: 'bare'; text: string }
   | { kind: 'quote'; id: number; text: string }
-  | { kind: 'link'; href: string; label: string; text: string }
+  | { kind: 'link'; href: string; label: string; text: string; host: string | null }
   | { kind: 'em' | 'strong'; children: Inline[] }
 
 export type Line = { kind: 'plain' | 'green' | 'header'; parts: Inline[] }
 
 export interface FormatParts {
-  link: (href: string, label: string, key: string) => ReactNode
+  link: (href: string, label: string, key: string, host: string | null) => ReactNode
   quote?: (id: number, key: string) => ReactNode
   bare?: (text: string, key: string) => ReactNode
 }
 
 const LABEL_MAX = 120
 const DEST_MAX = 500
-const BLOCKED_PATHS = ['/api/', '/chat/', '/rt', '/events', '/voice', '/_slot/', '/link', '/oauth']
+const ACTING_PATHS = ['/api', '/chat/', '/rt', '/events', '/voice', '/_slot/', '/link', '/oauth']
 const OPEN_BEFORE = new Set(['(', '[', '{', '"', "'", '>'])
 const OPEN_AFTER = new Set(['[', '(', '"', "'"])
 const DEST_BAD = new Set(['<', '>', '"', '`', '\\', '[', ']'])
@@ -37,11 +37,6 @@ function hidden(code: number): boolean {
     code === 0xfeff ||
     (code >= 0xe0000 && code <= 0xe007f)
   )
-}
-
-function hasHidden(text: string): boolean {
-  for (const ch of text) if (hidden(ch.codePointAt(0) ?? 0)) return true
-  return false
 }
 
 function wordChar(ch: string | undefined): boolean {
@@ -102,6 +97,22 @@ function ipHost(host: string): boolean {
   return host.startsWith('[') || /^[\d.]+$/.test(host)
 }
 
+function actingPath(raw: string): boolean {
+  let path = raw
+  for (let round = 0; round < 3; round++) {
+    let decoded: string
+    try {
+      decoded = decodeURIComponent(path)
+    } catch {
+      return true
+    }
+    if (decoded === path) break
+    path = decoded
+  }
+  path = path.toLowerCase().replace(/\/+/g, '/')
+  return ACTING_PATHS.some((prefix) => path.startsWith(prefix))
+}
+
 export function safeHref(dest: string, origin?: string): string | null {
   if (dest.length === 0 || dest.length > DEST_MAX || startsHttp(dest, 0) === 0) return null
   for (const ch of dest) {
@@ -119,40 +130,74 @@ export function safeHref(dest: string, origin?: string): string | null {
   const host = url.hostname
   if (!host.includes('.') || host.split('.').some((label) => !label) || ipHost(host)) return null
   if (url.href.length > DEST_MAX) return null
-  if (origin && url.origin === origin && BLOCKED_PATHS.some((path) => url.pathname.startsWith(path))) return null
+  if (origin && bareHost(host) === bareHost(new URL(origin).hostname) && actingPath(url.pathname)) return null
   return url.href
 }
 
-function addressHost(token: string): string | null {
-  const word = token
-    .normalize('NFKC')
-    .replace(/[\u3002\uff0e\uff61]/g, '.')
-    .replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '')
-  if (!word) return null
-  const scheme = startsHttp(word, 0)
-  const rest = scheme ? word.slice(scheme) : word
-  const host = (rest.split(/[/?#\\]/, 1)[0] ?? '')
-    .replace(/^.*@/, '')
-    .replace(/:\d*$/, '')
-    .toLowerCase()
-  const labels = host.split('.')
-  if (!scheme && (labels.length < 2 || !/^\p{L}{2,}$/u.test(labels[labels.length - 1] ?? ''))) return null
-  try {
-    return new URL(`http://${host}`).hostname
-  } catch {
-    return host
-  }
-}
+const SCRIPTS = [
+  /\p{Script=Latin}/u,
+  /\p{Script=Cyrillic}/u,
+  /\p{Script=Greek}/u,
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u,
+  /\p{Script=Hangul}/u,
+  /\p{Script=Arabic}/u,
+  /\p{Script=Hebrew}/u,
+  /\p{Script=Devanagari}/u,
+  /\p{Script=Thai}/u
+]
+const WORD = /[\p{L}\p{N}\p{M}]/u
+const LETTER = /\p{L}/u
+const PUNCT = /\p{P}/u
 
-function labelOk(label: string, href: string): boolean {
-  if (label.length === 0 || label.length > LABEL_MAX || !label.trim() || hasHidden(label)) return false
-  const real = bareHost(new URL(href).hostname)
-  for (const token of label.split(/\s+/)) {
-    if (!token) continue
-    const shown = addressHost(token)
-    if (shown !== null && bareHost(shown) !== real) return false
+function oneScript(word: string[]): boolean {
+  let script: RegExp | null = null
+  for (const ch of word) {
+    if (!LETTER.test(ch)) continue
+    if (script) {
+      if (!script.test(ch)) return false
+      continue
+    }
+    script = SCRIPTS.find((each) => each.test(ch)) ?? null
+    if (!script) return false
   }
   return true
+}
+
+const UNSEEN = /[^\S ]|[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/u
+
+function plainLabel(label: string): boolean {
+  if (UNSEEN.test(label)) return false
+  const chars = Array.from(label.normalize('NFKC'))
+  let word: string[] = []
+  for (let i = 0; i < chars.length; i++) {
+    const ch = chars[i] ?? ''
+    if (WORD.test(ch)) {
+      word.push(ch)
+      continue
+    }
+    if (!oneScript(word)) return false
+    word = []
+    if (ch === ' ') {
+      if (i === 0 || i === chars.length - 1 || chars[i - 1] === ' ') return false
+      continue
+    }
+    if (!PUNCT.test(ch)) return false
+    if (WORD.test(chars[i - 1] ?? '') && WORD.test(chars[i + 1] ?? '')) return false
+  }
+  return oneScript(word)
+}
+
+function sameAddress(label: string, href: string): boolean {
+  return /^[\x21-\x7e]+$/.test(label) && safeHref(label) === href
+}
+
+export function shownHost(href: string): string {
+  return bareHost(new URL(href).hostname)
+}
+
+function labelHost(label: string, href: string): string | null {
+  if (sameAddress(label, href) || plainLabel(label)) return null
+  return shownHost(href)
 }
 
 function readLink(line: string, at: number, origin?: string): { end: number; href: string; label: string } | null {
@@ -187,7 +232,7 @@ function readLink(line: string, at: number, origin?: string): { end: number; hre
   const href = safeHref(line.slice(start, end), origin)
   if (!href) return null
   const label = line.slice(at + 1, close)
-  if (!labelOk(label, href)) return null
+  if (label.length === 0 || !label.trim()) return null
   return { end: end + 1, href, label }
 }
 
@@ -230,7 +275,14 @@ function tokens(line: string, origin?: string): Token[] {
       const link = readLink(line, i, origin)
       if (link) {
         flush(i)
-        out.push({ kind: 'link', href: link.href, label: link.label, text: line.slice(i, link.end) })
+        const prev = out[out.length - 1]
+        const before = charBefore(line, i)
+        const after = charAt(line, link.end)
+        const glued = (ch: string | undefined) => ch === '.' || wordChar(ch)
+        const touching = (prev?.kind === 'link' && from === i) || glued(before) || glued(after)
+        if (prev?.kind === 'link' && from === i) prev.host = shownHost(prev.href)
+        const host = touching ? shownHost(link.href) : labelHost(link.label, link.href)
+        out.push({ kind: 'link', href: link.href, label: link.label, text: line.slice(i, link.end), host })
         from = i = link.end
         continue
       }
@@ -401,7 +453,7 @@ export function renderInline(parts: Inline[], with_: FormatParts, key = ''): Rea
       case 'quote':
         return with_.quote ? with_.quote(part.id, k) : part.text
       case 'link':
-        return with_.link(part.href, part.label, k)
+        return with_.link(part.href, part.label, k, part.host)
       case 'em':
         return createElement('em', { key: k, className: 'italic' }, ...renderInline(part.children, with_, `${k}.`))
       case 'strong':

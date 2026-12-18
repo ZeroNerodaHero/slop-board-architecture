@@ -15,10 +15,11 @@ const POSTER_FROM = 'a poster put this link here.'
 export const POST_LINK =
   'rounded-control text-primaryBlue underline-offset-2 [overflow-wrap:anywhere] [unicode-bidi:isolate] hover:underline focus-visible:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue'
 
-export function PostLink({ href, label }: { href: string; label: string }) {
+export function PostLink({ href, label, host }: { href: string; label: string; host: string | null }) {
   return (
     <ExternalLink href={href} from={POSTER_FROM} ugc data-site={new URL(href).hostname} className={POST_LINK}>
       {label}
+      {host && <span className="text-textTertiary">{` (${host})`}</span>}
     </ExternalLink>
   )
 }
@@ -50,7 +51,7 @@ export function PostText({
   const [sheet, setSheet] = useState<number | null>(null)
   const paras = useMemo(() => parsePost(text, location.origin), [text])
   const quote = (id: number, key: string) => <QuoteLink key={key} id={id} known={known} onJump={onJump} setHover={setHover} setSheet={setSheet} />
-  const link = (href: string, label: string, key: string) => <PostLink key={key} href={href} label={label} />
+  const link = (href: string, label: string, key: string, host: string | null) => <PostLink key={key} href={href} label={label} host={host} />
   return (
     <>
       {paras.map((para, i) => (

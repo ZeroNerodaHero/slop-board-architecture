@@ -8,7 +8,7 @@ import { cn } from '@/utils/cn'
 
 export const FORMAT_ROWS = ['*italic*', '**bold**', '[link](https://example.com)', '# header', '>greentext']
 
-const link = (href: string, label: string, key: string) => <PostLink key={key} href={href} label={label} />
+const link = (href: string, label: string, key: string, host: string | null) => <PostLink key={key} href={href} label={label} host={host} />
 
 export function FormatDialog({ id, onClose }: { id: string; onClose: () => void }) {
   return (

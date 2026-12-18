@@ -253,13 +253,6 @@ test('only absolute http and https addresses become links', () => {
     '[x](https://user:pw@evil.example)',
     '[x](https://nodentity.xyz@evil.example)',
     '[x](https://a.example/"onmouseover="alert(1))',
-    '[https://google.com](https://evil.example)',
-    '[google.com](https://evil.example)',
-    '[go to paypal.com now](https://evil.example)',
-    '[www.google.com](https://evil.example)',
-    '[\u202emoc.elgoog](https://evil.example)',
-    '[a\u200bb](https://a.example)',
-    '[аpple.com](https://apple.com)',
     '[x](https://nodentity.xyz/api/oauth/github/start?link=1)',
     '[x](https://nodentity.xyz/api/admin-site/enter)',
     '[x](https://nodentity.xyz/link#abc)',
@@ -277,14 +270,6 @@ test('only absolute http and https addresses become links', () => {
     '[](https://a.example)',
     '[ ](https://a.example)',
     '[a [b] c](https://a.example)',
-    '[paypal\u3002com](https://evil.com)',
-    '[\uff50\uff41\uff59\uff50\uff41\uff4c\uff0e\uff43\uff4f\uff4d](https://evil.com)',
-    '[*paypal.com*](https://evil.com)',
-    '[`paypal.com`](https://evil.com)',
-    '[paypal.com\u2026](https://evil.com)',
-    '[paypal.com\u2122](https://evil.com)',
-    '[paypal.com:443](https://evil.com)',
-    '[me@paypal.com](https://evil.com)',
     '[go](https://a..com)'
   ]
   for (const text of hostile) {
@@ -292,6 +277,13 @@ test('only absolute http and https addresses become links', () => {
     assert.doesNotMatch(html(text), /<a /, text)
   }
   for (const text of ['[x](javascript:alert(1))', '[x](JaVaScRiPt:alert(1))', '[x](data:text/html,hi)', '[x](//evil.example)']) same(text)
+})
+
+test('a spoofing label still links but shows where it goes', () => {
+  for (const text of ['[www.google.com](https://evil.example)', '[`paypal.com`](https://evil.com)', '[paypal.com\u2026](https://evil.com)', '[paypal.com\u2122](https://evil.com)', '[\uff50\uff41\uff59\uff50\uff41\uff4c\uff0e\uff43\uff4f\uff4d](https://evil.com)']) {
+    const link = parseInline(text, ORIGIN).find((part) => part.kind === 'link')
+    assert.ok(link && link.kind === 'link' && link.host !== null, text)
+  }
 })
 
 test('a link label never carries a hidden character, and a bidi trick outside the label still links', () => {
