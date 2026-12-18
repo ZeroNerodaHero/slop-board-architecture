@@ -208,7 +208,7 @@ test('board errors say the api text or the offline line, in one shared dialog', 
   assert.match(human, /const mounted = !signedIn && \(shown \|\| asking\)/)
   assert.match(thread, /useHumanTokens\('reply-turnstile', !closed, true\)/)
   assert.match(thread, /id="reply-human-slot" aria-hidden className="pointer-events-none invisible absolute[^"]*">\s+\{human\.widget\}/)
-  assert.match(thread, /\{human\.check && \(\s+<ConfirmDialog id="ask-human"[^>]*>\s+<div[^>]*>\{human\.check\}<\/div>/)
+  assert.match(thread, /\{human\.check && \(\s+<ConfirmDialog id="ask-human"[^>]*>\s+<div data-human-box="" className="flex h-\[65px\] w-\[300px\] max-w-full justify-center overflow-hidden">\s+<div className="w-\[300px\] shrink-0">\{human\.check\}<\/div>/)
   assert.match(thread, /<ConfirmDialog id="ask-human" title="human check" alone yes="cancel" yesVariant="secondary" onYes=\{human\.dismiss\} onNo=\{human\.dismiss\}>/)
   assert.match(read('shared-components/ConfirmDialog.tsx'), /id=\{`\$\{id\}-ok`\} size="sm" variant=\{yesVariant === 'secondary' \? 'secondary' : 'primary'\}/)
   assert.match(thread, /postsEl\.scrollHeight \+ dockEl\.offsetHeight \+ TRAY_ROOM > paneEl\.clientHeight \+ 1/)

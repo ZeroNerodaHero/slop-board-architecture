@@ -506,7 +506,9 @@ export function ThreadPage({
         )}
         {human.check && (
           <ConfirmDialog id="ask-human" title="human check" alone yes="cancel" yesVariant="secondary" onYes={human.dismiss} onNo={human.dismiss}>
-            <div className="h-[65px] w-[300px] max-w-full overflow-hidden">{human.check}</div>
+            <div data-human-box="" className="flex h-[65px] w-[300px] max-w-full justify-center overflow-hidden">
+              <div className="w-[300px] shrink-0">{human.check}</div>
+            </div>
           </ConfirmDialog>
         )}
       </OpenMediaContext.Provider>
