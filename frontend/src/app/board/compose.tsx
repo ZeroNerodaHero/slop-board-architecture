@@ -544,6 +544,7 @@ function BoardComposer({
       {(reply || (trayOpen && !trayBelow)) && (
         <div className="pointer-events-none absolute inset-x-0 bottom-full mb-3 flex flex-col items-start gap-1.5">
           {trayOpen && !trayBelow && tray}
+          {trayOpen && !trayBelow && !reply && <div aria-hidden className="h-7 w-full shrink-0" />}
           {reply && (
             <div
               id="chat-replying"

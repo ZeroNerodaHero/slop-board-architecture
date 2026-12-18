@@ -68,7 +68,6 @@ export function useHumanTokens(id: string, shown: boolean, quiet = false) {
     widget: inDialog ? null : widget,
     check: inDialog && asking ? widget : null,
     waiting: asking,
-    stop: queue.stop,
     dismiss: () =>
       queueMicrotask(() => {
         if (inSight.current) queue.stop()

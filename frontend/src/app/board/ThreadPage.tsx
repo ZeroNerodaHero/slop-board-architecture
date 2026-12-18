@@ -293,7 +293,6 @@ export function ThreadPage({
   const posts = useRef<HTMLDivElement>(null)
   const dock = useRef<HTMLDivElement>(null)
   const [pinned, setPinned] = useState(true)
-  const [room, setRoom] = useState(false)
   const [roomy, setRoomy] = useState(false)
   const onTray = useCallback((open: boolean) => {
     if (open) setRoomy(true)
@@ -350,9 +349,8 @@ export function ThreadPage({
     const dockEl = dock.current
     if (!paneEl || !postsEl || !dockEl) return
     const measure = () => {
-      const next = postsEl.scrollHeight + dockEl.offsetHeight > paneEl.clientHeight + 1
+      const next = postsEl.scrollHeight + dockEl.offsetHeight + TRAY_ROOM > paneEl.clientHeight + 1
       setPinned((cur) => (cur === next ? cur : next))
-      setRoom(paneEl.clientHeight - postsEl.scrollHeight - dockEl.offsetHeight >= TRAY_ROOM)
     }
     measure()
     const ro = new ResizeObserver(measure)
@@ -471,12 +469,13 @@ export function ThreadPage({
                   reply={reply}
                   quoteAt={quoteAt}
                   take={human.take}
-                  trayBelow={room}
+                  trayBelow={!pinned}
                   onTray={onTray}
                   onClearReply={() => setReply(null)}
                   onSent={() => {
                     follow.current = true
                     setReply(null)
+                    setRoomy(false)
                     return loadToEnd()
                   }}
                 />
@@ -506,7 +505,7 @@ export function ThreadPage({
           />
         )}
         {human.check && (
-          <ConfirmDialog id="ask-human" title="human check" closable alone yes="cancel" yesVariant="secondary" onYes={human.stop} onNo={human.dismiss}>
+          <ConfirmDialog id="ask-human" title="human check" alone yes="cancel" yesVariant="secondary" onYes={human.dismiss} onNo={human.dismiss}>
             <div className="h-[65px] w-[300px] max-w-full overflow-hidden">{human.check}</div>
           </ConfirmDialog>
         )}
