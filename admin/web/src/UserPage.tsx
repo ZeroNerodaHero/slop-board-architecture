@@ -6,7 +6,7 @@ import { cn } from './cn';
 import { groupPath, linkClick } from './nav';
 import { CopyId, Method } from './Search';
 import { Slot } from './board-kit';
-import { Button, buttonClass, Chip, ConfirmDialog, Face, GroupIcon, Notice, Tooltip } from './ui';
+import { Button, buttonClass, Chip, ConfirmDialog, ExternalLink, Face, GroupIcon, Notice, Tooltip } from './ui';
 
 function when(at: string | null): string {
   if (!at) return 'never';
@@ -106,15 +106,13 @@ function Detail({ d, canEdit, onChanged }: { d: UserDetail; canEdit: boolean; on
             </h2>
             {display && display !== u.name && <span className="text-sm text-textSecondary">{display}</span>}
             <Tooltip content="open on the site">
-              <a
+              <ExternalLink
                 href={`${MAIN_SITE}/profile/${encodeURIComponent(u.name)}`}
-                target="_blank"
-                rel="noreferrer"
                 aria-label="open on the site"
                 className="inline-flex h-8 w-8 items-center justify-center rounded-control border border-primaryStroke text-textSecondary transition-[color,background-color,transform] duration-100 hover:bg-backgroundTertiary hover:text-textPrimary active:scale-[0.97] motion-reduce:active:scale-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue max-md:h-11 max-md:w-11"
               >
                 <RiExternalLinkLine aria-hidden size={14} />
-              </a>
+              </ExternalLink>
             </Tooltip>
           </div>
           <div className="flex flex-wrap gap-1">

@@ -2,6 +2,7 @@ import { RiArrowLeftSLine, RiArrowRightSLine, RiCloseLine } from '@remixicon/rea
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { cn } from './cn';
+import { Tooltip } from './ui';
 
 export type LightboxState = { images: { src: string; alt: string }[]; at: number };
 
@@ -104,24 +105,28 @@ export function Lightbox({ state, onClose }: { state: LightboxState; onClose: ()
           >
             {at + 1} / {state.images.length}
           </span>
-          <button
-            type="button"
-            id="blog-image-prev"
-            aria-label="previous"
-            className={cn(CHIP_BUTTON, 'absolute left-3 top-1/2 h-12 w-12 -translate-y-1/2 justify-center', PRESS)}
-            onClick={() => step(-1)}
-          >
-            <RiArrowLeftSLine aria-hidden size={32} />
-          </button>
-          <button
-            type="button"
-            id="blog-image-next"
-            aria-label="next"
-            className={cn(CHIP_BUTTON, 'absolute right-3 top-1/2 h-12 w-12 -translate-y-1/2 justify-center', PRESS)}
-            onClick={() => step(1)}
-          >
-            <RiArrowRightSLine aria-hidden size={32} />
-          </button>
+          <Tooltip content="previous">
+            <button
+              type="button"
+              id="blog-image-prev"
+              aria-label="previous"
+              className={cn(CHIP_BUTTON, 'absolute left-3 top-1/2 h-12 w-12 -translate-y-1/2 justify-center', PRESS)}
+              onClick={() => step(-1)}
+            >
+              <RiArrowLeftSLine aria-hidden size={32} />
+            </button>
+          </Tooltip>
+          <Tooltip content="next">
+            <button
+              type="button"
+              id="blog-image-next"
+              aria-label="next"
+              className={cn(CHIP_BUTTON, 'absolute right-3 top-1/2 h-12 w-12 -translate-y-1/2 justify-center', PRESS)}
+              onClick={() => step(1)}
+            >
+              <RiArrowRightSLine aria-hidden size={32} />
+            </button>
+          </Tooltip>
         </>
       )}
     </dialog>

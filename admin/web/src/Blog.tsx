@@ -5,7 +5,7 @@ import { ApiError, call } from './api';
 import { cn } from './cn';
 import { groupImages } from './blog-images';
 import { TagPicker } from './TagPicker';
-import { Button, buttonClass, ConfirmDialog, Notice, Tooltip } from './ui';
+import { Button, buttonClass, ConfirmDialog, ExternalLink, Notice, Tooltip } from './ui';
 
 type Post = {
   id: string;
@@ -351,14 +351,12 @@ export function Blog({ onRefused }: { onRefused: () => void }) {
                   delete
                 </Button>
                 {active.published_at && (
-                  <a
+                  <ExternalLink
                     href={`https://blog.nodentity.xyz/${active.slug}`}
-                    target="_blank"
-                    rel="noreferrer"
                     className={buttonClass('secondary', 'sm')}
                   >
                     open live
-                  </a>
+                  </ExternalLink>
                 )}
               </>
             )}

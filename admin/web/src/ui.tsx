@@ -1,5 +1,5 @@
 import { RiCheckLine, RiCloseLine } from '@remixicon/react';
-import { type ButtonHTMLAttributes, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { type AnchorHTMLAttributes, type ButtonHTMLAttributes, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 
 import { AVATAR_SIZE } from './avatar-data';
 import { cn } from './cn';
@@ -43,6 +43,12 @@ interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 
 export function Button({ variant = 'secondary', size = 'sm', className, type = 'button', ...props }: ButtonProps) {
   return <button type={type} className={buttonClass(variant, size, className)} {...props} />;
+}
+
+export const EXTERNAL_REL = 'noopener noreferrer nofollow';
+
+export function ExternalLink(props: Omit<AnchorHTMLAttributes<HTMLAnchorElement>, 'target' | 'rel'> & { href: string }) {
+  return <a {...props} target="_blank" rel={EXTERNAL_REL} />;
 }
 
 export const held = () => new Promise<void>((done) => window.setTimeout(done, 700));
