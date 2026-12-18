@@ -2,9 +2,9 @@ import type { CSSProperties, ReactNode } from 'react';
 
 import { cn } from './cn';
 
-export function ModuleGrid({ id, children }: { id?: string; children: ReactNode }) {
+export function ModuleGrid({ id, className, children }: { id?: string; className?: string; children: ReactNode }) {
   return (
-    <div id={id} className="grid auto-rows-[5.5rem] grid-cols-2 gap-3 md:grid-cols-10">
+    <div id={id} className={cn('grid auto-rows-[5.5rem] grid-cols-2 gap-3 md:grid-cols-10', className)}>
       {children}
     </div>
   );

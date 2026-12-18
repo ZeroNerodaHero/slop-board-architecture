@@ -254,11 +254,18 @@ export class ApiError extends Error {
   }
 }
 
+function fallbackError(status: number): string {
+  if (status === 502 || status === 503 || status === 504) return 'admin is not answering';
+  if (status === 413) return 'file too big';
+  if (status === 429) return 'too many tries, wait a bit';
+  return 'something went wrong';
+}
+
 export async function call<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, { credentials: 'same-origin', ...init, headers: { 'content-type': 'application/json', ...init?.headers } });
   if (res.status === 204) return undefined as T;
   const body = await res.json().catch(() => null);
-  if (!res.ok) throw new ApiError(body?.error ?? 'something went wrong', res.status, body?.need ?? null);
+  if (!res.ok) throw new ApiError(body?.error ?? fallbackError(res.status), res.status, body?.need ?? null);
   return body as T;
 }
 

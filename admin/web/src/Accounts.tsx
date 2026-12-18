@@ -1,5 +1,5 @@
 import { RiCheckLine, RiFileCopyLine, RiGithubFill, RiShieldUserLine, RiUserAddLine } from '@remixicon/react';
-import { type FormEvent, useCallback, useEffect, useState } from 'react';
+import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 
 import { type AccountList, type AccountRow, addAccount, ApiError, type Level, LEVELS, listAccounts, removeAccount, resetAccount, setLevels } from './api';
 import { cn } from './cn';
@@ -54,6 +54,8 @@ function text(p: Pending | null): string {
 
 export function Accounts({ onRefused }: { onRefused: () => void }) {
   const [list, setList] = useState<AccountList | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const had = useRef(false);
   const [pending, setPending] = useState<Pending | null>(null);
   const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -76,7 +78,16 @@ export function Accounts({ onRefused }: { onRefused: () => void }) {
   );
 
   const load = useCallback(() => {
-    listAccounts().then(setList).catch(fail);
+    setLoadError(null);
+    listAccounts()
+      .then((l) => {
+        had.current = true;
+        setList(l);
+      })
+      .catch((err: unknown) => {
+        if (had.current || (err instanceof ApiError && err.status === 403 && err.need !== 'github')) return fail(err);
+        setLoadError(err instanceof ApiError ? err.message : 'accounts failed to load');
+      });
   }, [fail]);
 
   useEffect(load, [load]);
@@ -129,7 +140,18 @@ export function Accounts({ onRefused }: { onRefused: () => void }) {
       {list ? (
         <Table list={list} onLevel={(row, site, to) => ask({ kind: 'levels', row, site, to })} onReset={(row) => ask({ kind: 'reset', row })} onRemove={(row) => ask({ kind: 'remove', row })} />
       ) : (
-        <div id="accounts-loading" className="h-40 rounded-card border border-primaryStroke bg-backgroundSecondary" />
+        <div id="accounts-loading" className="flex h-40 flex-col items-center justify-center gap-3 rounded-card border border-primaryStroke bg-backgroundSecondary">
+          {loadError && (
+            <>
+              <p id="accounts-load-error" className="text-sm text-decrease">
+                {loadError}
+              </p>
+              <Button id="accounts-retry" onClick={load}>
+                retry
+              </Button>
+            </>
+          )}
+        </div>
       )}
 
       <ConfirmDialog

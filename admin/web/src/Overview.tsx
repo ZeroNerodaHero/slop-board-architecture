@@ -4,7 +4,7 @@ import { ApiError, getOverview, type Overview as Data, type Range } from './api'
 import { Chart, type ChartKind, NoHistory } from './Chart';
 import { cn } from './cn';
 import { Module, ModuleGrid } from './Grid';
-import { ConfirmDialog, Segmented } from './ui';
+import { Button, ConfirmDialog, Segmented } from './ui';
 
 const RANGE_KEY = 'admin.range';
 const RANGES: Range[] = ['24h', '7d', '30d'];
@@ -98,19 +98,23 @@ export function Overview({ onRefused, hidden }: { onRefused: () => void; hidden?
   const [error, setError] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   const [tries, setTries] = useState(0);
+  const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     if (hidden) return;
     let live = true;
     setError(null);
+    setBusy(true);
     getOverview(range)
       .then((d) => {
         if (!live) return;
         setData(d);
         setFailed(false);
+        setBusy(false);
       })
       .catch((err: unknown) => {
         if (!live) return;
+        setBusy(false);
         if (err instanceof ApiError && err.status === 403) return onRefused();
         setError(err instanceof ApiError ? err.message : 'overview failed');
         setFailed(true);
@@ -128,6 +132,11 @@ export function Overview({ onRefused, hidden }: { onRefused: () => void; hidden?
   const t = data?.totals;
   const newUsers = data ? sum(data.series.signups) : null;
   const lines = data?.messages ? sum(data.messages.per) : null;
+  const shownRange = data?.range ?? range;
+  const retry = () => {
+    setFailed(false);
+    setTries((n) => n + 1);
+  };
 
   return (
     <div id="overview" className={cn(hidden ? 'hidden' : 'flex', 'min-w-0 flex-col gap-3')}>
@@ -136,41 +145,43 @@ export function Overview({ onRefused, hidden }: { onRefused: () => void; hidden?
         <span className="ml-auto" />
         <Segmented id="range" label="range" value={range} options={RANGES} onPick={pick} />
       </div>
-      <ModuleGrid id="overview-tiles">
+      <ModuleGrid id="overview-tiles" className={cn('transition-opacity', busy && data && 'opacity-50')}>
         <Tile id="tile-users" label="users" value={t?.users ?? null} />
-        <Tile id="tile-new" label={`new in ${range}`} value={newUsers} />
+        <Tile id="tile-new" label={`new in ${shownRange}`} value={newUsers} />
         <Tile id="tile-active" label="active today" value={t?.active_24h ?? null} sub={t ? `${t.active_7d} this week` : undefined} />
         <Tile id="tile-groups" label="groups" value={t?.groups ?? null} sub={t ? `${t.joins} memberships` : undefined} />
-        <Tile id="tile-messages" label={`messages in ${range}`} value={lines} sub={data?.messages?.floor ? 'at least' : undefined} />
+        <Tile id="tile-messages" label={`messages in ${shownRange}`} value={lines} sub={data?.messages?.floor ? 'at least' : undefined} />
         <Tile id="tile-dms" label="dms" value={t?.dms ?? null} sub="all time" />
         <Tile id="tile-follows" label="follows" value={t?.follows ?? null} />
         <Tile id="tile-emotes" label="emotes" value={t?.emotes ?? null} sub={t ? `${t.channels} channels` : undefined} />
       </ModuleGrid>
       {data ? (
-        <ModuleGrid id="overview-graphs">
+        <ModuleGrid id="overview-graphs" className={cn('transition-opacity', busy && 'opacity-50')}>
           {graphs(data).map((g) => (
             <GraphModule key={g.id} g={g} start={data.start} step={data.step} />
           ))}
         </ModuleGrid>
+      ) : error ? (
+        <div id="overview-load-error" className="flex flex-col items-center justify-center gap-3 py-10">
+          <p className="text-sm text-decrease">{error}</p>
+          <Button id="overview-retry" onClick={retry}>
+            retry
+          </Button>
+        </div>
       ) : (
-        !error && (
-          <p id="overview-loading" className="text-sm text-textSecondary">
-            loading
-          </p>
-        )
+        <p id="overview-loading" className="text-sm text-textSecondary">
+          loading
+        </p>
       )}
       <ConfirmDialog
         id="overview-error"
-        open={failed}
+        open={failed && data !== null}
         heading="couldn't load overview"
         text={error ?? undefined}
         yes="retry"
         no="close"
         busy={false}
-        onYes={() => {
-          setFailed(false);
-          setTries((n) => n + 1);
-        }}
+        onYes={retry}
         onNo={() => setFailed(false)}
       />
     </div>

@@ -99,6 +99,8 @@ export function App() {
   const canEdit = state.me.editing === 'on';
   const manager = Boolean(state.me.manager);
   const account = state.me.account ?? null;
+  const editOnly = route.kind === 'blog' || route.kind === 'boards' || route.kind === 'board' || route.kind === 'thread';
+  const fallback = (route.kind === 'accounts' && !manager) || (editOnly && !canEdit);
   const tab: Tab =
     route.kind === 'group'
       ? 'groups'
@@ -106,9 +108,9 @@ export function App() {
         ? 'users'
         : route.kind === 'search'
           ? route.list
-          : route.kind === 'blog'
+          : route.kind === 'blog' && canEdit
             ? 'blog'
-            : route.kind === 'boards' || route.kind === 'board' || route.kind === 'thread'
+            : (route.kind === 'boards' || route.kind === 'board' || route.kind === 'thread') && canEdit
               ? 'boards'
               : route.kind === 'accounts' && manager
                 ? 'accounts'
@@ -118,9 +120,9 @@ export function App() {
       ? { label: 'back to search', path: '/users' }
       : route.kind === 'group'
         ? { label: 'back to search', path: '/groups' }
-        : route.kind === 'board'
+        : route.kind === 'board' && canEdit
           ? { label: 'back to boards', path: '/boards' }
-          : route.kind === 'thread'
+          : route.kind === 'thread' && canEdit
             ? { label: 'back to threads', path: boardPath(route.slug) }
             : undefined;
   const shownKind: Kind = route.kind === 'search' ? route.list : kind;
@@ -144,7 +146,7 @@ export function App() {
       onAudit={() => setAuditOpen((v) => !v)}
       auditOpen={auditOpen}
     >
-      <Overview onRefused={refresh} hidden={route.kind !== 'overview' && !(route.kind === 'accounts' && !manager)} />
+      <Overview onRefused={refresh} hidden={route.kind !== 'overview' && !fallback} />
       <Search kind={shownKind} onRefused={refresh} hidden={route.kind !== 'search'} />
       {route.kind === 'user' && <UserPage id={route.id} canEdit={canEdit} onRefused={refresh} />}
       {route.kind === 'group' && <GroupPage key={route.name} slug={route.name} onRefused={refresh} />}
