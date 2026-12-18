@@ -231,7 +231,7 @@ async function stateWhen(api, ready, what, ms = 40000) {
       const up = (await page.textContent('.mcard[data-box="local"] .pill')).trim();
       const down = (await page.textContent('.mcard[data-box="dead"] .pill')).trim();
       const cards = await page.locator('.mcard[data-box]').count();
-      const meta = ((await page.getAttribute('#status', 'title')) || '').trim();
+      const meta = ((await page.getAttribute('#status', 'data-tip')) || '').trim();
       expect(up === 'up' && down === 'down', `pills: local "${up}", dead "${down}"`);
       expect(cards === 2, `${cards} cards`);
       expect(/build/.test(meta), `status dot: "${meta}"`);
