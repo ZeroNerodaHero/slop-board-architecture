@@ -46,43 +46,178 @@ body {
 }
 
 .prose {
-  @apply max-w-none text-textPrimary;
+  @apply min-w-0 max-w-[70ch] text-[1.0625rem] leading-[1.7] text-textPrimary md:text-[1.125rem];
+  overflow-wrap: break-word;
 }
-.prose :where(h1, h2, h3, h4):not(:where([class~='not-prose'] *)) {
+.prose > :first-child {
+  @apply mt-0;
+}
+.prose > :last-child {
+  @apply mb-0;
+}
+.prose :where(h1, h2, h3, h4, h5, h6):not(:where([class~='not-prose'] *)) {
   @apply font-semibold text-textPrimary;
 }
 .prose :where(h1):not(:where([class~='not-prose'] *)) {
-  @apply mb-4 mt-8 text-3xl;
+  @apply mb-4 mt-10 text-2xl/snug md:text-3xl/snug;
 }
 .prose :where(h2):not(:where([class~='not-prose'] *)) {
-  @apply mb-3 mt-8 text-2xl border-b border-primaryStroke pb-2;
+  @apply mb-4 mt-10 border-b border-primaryStroke pb-2 text-xl/snug md:text-2xl/snug;
 }
 .prose :where(h3):not(:where([class~='not-prose'] *)) {
-  @apply mb-2 mt-6 text-xl;
+  @apply mb-3 mt-8 text-lg/snug md:text-xl/snug;
+}
+.prose :where(h4):not(:where([class~='not-prose'] *)) {
+  @apply mb-2 mt-6 text-base/snug md:text-lg/snug;
+}
+.prose :where(h5):not(:where([class~='not-prose'] *)) {
+  @apply mb-2 mt-6 text-base/snug;
+}
+.prose :where(h6):not(:where([class~='not-prose'] *)) {
+  @apply mb-2 mt-6 text-sm/snug uppercase tracking-wide text-textSecondary;
 }
 .prose :where(p, ul, ol, blockquote, pre, table):not(:where([class~='not-prose'] *)) {
-  @apply mb-4 text-textSecondary;
+  @apply mb-5 text-textSecondary;
+}
+.prose :where(strong, b):not(:where([class~='not-prose'] *)) {
+  @apply font-semibold text-textPrimary;
 }
 .prose :where(a):not(:where([class~='not-prose'] *)) {
-  @apply text-primaryBlue underline-offset-2 hover:underline;
+  @apply text-primaryBlue underline decoration-primaryBlue/40 decoration-1 underline-offset-2 hover:text-primaryBlueHover hover:decoration-primaryBlueHover;
+  overflow-wrap: anywhere;
+}
+.prose :where(ul):not(:where([class~='not-prose'] *)) {
+  @apply list-disc pl-6;
+}
+.prose :where(ol):not(:where([class~='not-prose'] *)) {
+  @apply list-decimal pl-6;
+}
+.prose :where(ul ul, ol ul):not(:where([class~='not-prose'] *)) {
+  list-style-type: circle;
+}
+.prose :where(ul ul ul, ol ul ul, ul ol ul, ol ol ul):not(:where([class~='not-prose'] *)) {
+  list-style-type: square;
+}
+.prose :where(ol ol, ul ol):not(:where([class~='not-prose'] *)) {
+  list-style-type: lower-alpha;
+}
+.prose :where(li ul, li ol):not(:where([class~='not-prose'] *)) {
+  @apply mb-0 mt-1;
+}
+.prose :where(li):not(:where([class~='not-prose'] *)) {
+  @apply mb-1 pl-1;
+}
+.prose :where(li > p):not(:where([class~='not-prose'] *)) {
+  @apply mb-2;
+}
+.prose li::marker {
+  @apply text-textTertiary;
+}
+.prose :where(kbd):not(:where([class~='not-prose'] *)) {
+  @apply rounded-control border border-b-2 border-secondaryStroke bg-backgroundSecondary px-1 py-px font-code text-[0.8125em] text-textPrimary;
+}
+.prose :where(sup, sub):not(:where([class~='not-prose'] *)) {
+  @apply text-[0.75em];
+}
+.prose :where(hr):not(:where([class~='not-prose'] *)) {
+  @apply my-10 border-t border-primaryStroke;
 }
 .prose :where(code):not(:where([class~='not-prose'] *)):not(:where(pre *)) {
-  @apply rounded-control bg-backgroundTertiary px-1 py-0.5 font-code text-sm text-textPrimary;
+  @apply rounded-control bg-backgroundTertiary px-1 py-0.5 font-code text-[0.875em] text-textPrimary;
+  overflow-wrap: anywhere;
 }
 .prose :where(pre):not(:where([class~='not-prose'] *)) {
-  @apply overflow-x-auto rounded-panel border border-primaryStroke bg-backgroundSecondary p-4 font-code text-sm;
+  @apply max-w-full overflow-x-auto rounded-panel border border-primaryStroke bg-backgroundSecondary p-4 font-code text-sm leading-relaxed text-textPrimary;
+  overflow-wrap: normal;
+}
+.prose pre code,
+.prose pre code.hljs {
+  @apply block overflow-visible bg-transparent p-0 font-code text-inherit;
+  white-space: pre;
 }
 .prose :where(img):not(:where([class~='not-prose'] *)) {
-  @apply my-6 max-h-[32rem] w-full rounded-panel border border-primaryStroke object-contain;
+  @apply mx-auto my-6 block h-auto max-h-[32rem] w-auto max-w-full rounded-panel border border-primaryStroke object-contain;
 }
 .prose :where(table):not(:where([class~='not-prose'] *)) {
-  @apply w-full border-collapse text-sm;
+  @apply block w-max max-w-full overflow-x-auto border-collapse text-[0.9375rem];
+  overflow-wrap: normal;
 }
 .prose :where(th, td):not(:where([class~='not-prose'] *)) {
-  @apply border border-primaryStroke px-3 py-2 text-left;
+  @apply border border-primaryStroke px-3 py-2 text-left align-top;
+}
+.prose :where(th):not(:where([class~='not-prose'] *)) {
+  @apply bg-backgroundSecondary font-semibold text-textPrimary;
 }
 .prose :where(blockquote):not(:where([class~='not-prose'] *)) {
   @apply border-l-2 border-primaryBlue pl-4 italic;
+}
+.prose :where(blockquote > :last-child):not(:where([class~='not-prose'] *)) {
+  @apply mb-0;
+}
+
+:root[data-theme='paper'] .prose .hljs-doctag,
+:root[data-theme='paper'] .prose .hljs-keyword,
+:root[data-theme='paper'] .prose .hljs-meta .hljs-keyword,
+:root[data-theme='paper'] .prose .hljs-template-tag,
+:root[data-theme='paper'] .prose .hljs-template-variable,
+:root[data-theme='paper'] .prose .hljs-type,
+:root[data-theme='paper'] .prose .hljs-variable.language_ {
+  color: #d73a49;
+}
+:root[data-theme='paper'] .prose .hljs-title,
+:root[data-theme='paper'] .prose .hljs-title.class_,
+:root[data-theme='paper'] .prose .hljs-title.class_.inherited__,
+:root[data-theme='paper'] .prose .hljs-title.function_ {
+  color: #6f42c1;
+}
+:root[data-theme='paper'] .prose .hljs-attr,
+:root[data-theme='paper'] .prose .hljs-attribute,
+:root[data-theme='paper'] .prose .hljs-literal,
+:root[data-theme='paper'] .prose .hljs-meta,
+:root[data-theme='paper'] .prose .hljs-number,
+:root[data-theme='paper'] .prose .hljs-operator,
+:root[data-theme='paper'] .prose .hljs-variable,
+:root[data-theme='paper'] .prose .hljs-selector-attr,
+:root[data-theme='paper'] .prose .hljs-selector-class,
+:root[data-theme='paper'] .prose .hljs-selector-id,
+:root[data-theme='paper'] .prose .hljs-section {
+  color: #005cc5;
+}
+:root[data-theme='paper'] .prose .hljs-regexp,
+:root[data-theme='paper'] .prose .hljs-string,
+:root[data-theme='paper'] .prose .hljs-meta .hljs-string {
+  color: #032f62;
+}
+:root[data-theme='paper'] .prose .hljs-built_in,
+:root[data-theme='paper'] .prose .hljs-symbol {
+  color: #e36209;
+}
+:root[data-theme='paper'] .prose .hljs-comment,
+:root[data-theme='paper'] .prose .hljs-code,
+:root[data-theme='paper'] .prose .hljs-formula {
+  color: #6a737d;
+}
+:root[data-theme='paper'] .prose .hljs-name,
+:root[data-theme='paper'] .prose .hljs-quote,
+:root[data-theme='paper'] .prose .hljs-selector-tag,
+:root[data-theme='paper'] .prose .hljs-selector-pseudo {
+  color: #22863a;
+}
+:root[data-theme='paper'] .prose .hljs-subst,
+:root[data-theme='paper'] .prose .hljs-emphasis,
+:root[data-theme='paper'] .prose .hljs-strong {
+  color: #24292e;
+}
+:root[data-theme='paper'] .prose .hljs-bullet {
+  color: #735c0f;
+}
+:root[data-theme='paper'] .prose .hljs-addition {
+  color: #22863a;
+  background-color: #f0fff4;
+}
+:root[data-theme='paper'] .prose .hljs-deletion {
+  color: #b31d28;
+  background-color: #ffeef0;
 }
 
 .prose .blog-image {
