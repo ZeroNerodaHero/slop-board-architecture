@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use axum::extract::{Path, RawQuery, State};
-use axum::http::{header, HeaderMap, StatusCode};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::get;
 use axum::Router;
@@ -844,32 +844,45 @@ fn keep(key: String, png: Arc<Vec<u8>>) {
     kept.insert(key, Kept { at: Instant::now(), png });
 }
 
-fn png_out(png: &[u8]) -> Response {
-    (StatusCode::OK, [(header::CONTENT_TYPE, "image/png"), (header::CACHE_CONTROL, IMAGE_CACHE)], png.to_vec()).into_response()
+fn png_out(key: &str, png: &[u8]) -> Response {
+    (
+        StatusCode::OK,
+        [(header::CONTENT_TYPE, HeaderValue::from_static("image/png")), (header::CACHE_CONTROL, HeaderValue::from_static(IMAGE_CACHE)), (header::ETAG, crate::media::etag_of(key))],
+        png.to_vec(),
+    )
+        .into_response()
+}
+
+fn kept_card(asked: &HeaderMap, key: &str) -> Option<Response> {
+    let etag = crate::media::etag_of(key);
+    if crate::media::already_has(asked, &etag) {
+        return Some(crate::media::not_modified(etag, HeaderValue::from_static(IMAGE_CACHE)));
+    }
+    recall(key).map(|png| png_out(key, &png))
 }
 
 fn busy() -> Response {
     (StatusCode::SERVICE_UNAVAILABLE, [(header::CACHE_CONTROL, NO_STORE), (header::RETRY_AFTER, "5")], "busy").into_response()
 }
 
-async fn draw<F>(key: String, make: F) -> Response
+async fn draw<F>(asked: &HeaderMap, key: String, make: F) -> Response
 where
     F: FnOnce() -> Result<Vec<u8>, String> + Send + 'static,
 {
-    if let Some(png) = recall(&key) {
-        return png_out(&png);
+    if let Some(hit) = kept_card(asked, &key) {
+        return hit;
     }
     let Ok(Ok(_turn)) = tokio::time::timeout(RENDER_WAIT, RENDERING.acquire()).await else {
         return busy();
     };
     if let Some(png) = recall(&key) {
-        return png_out(&png);
+        return png_out(&key, &png);
     }
     match tokio::task::spawn_blocking(make).await {
         Ok(Ok(png)) => {
             let png = Arc::new(png);
-            keep(key, png.clone());
-            png_out(&png)
+            keep(key.clone(), png.clone());
+            png_out(&key, &png)
         }
         Ok(Err(e)) => {
             log::error!("share card {key}: {e}");
@@ -883,8 +896,8 @@ pub(crate) fn site_art() -> Art {
     Art { background: None, fill: SITE_FILL, icon: None, face: SITE.to_owned(), name: SITE.to_owned(), tag: None, line: None }
 }
 
-async fn site_image() -> Response {
-    draw(format!("site:{}", fingerprint(&[])), || render(&site_art())).await
+async fn site_image(asked: &HeaderMap) -> Response {
+    draw(asked, format!("site:{}", fingerprint(&[])), || render(&site_art())).await
 }
 
 fn png_name(file: &str) -> Option<String> {
@@ -892,11 +905,11 @@ fn png_name(file: &str) -> Option<String> {
     valid_name(&name).then_some(name)
 }
 
-async fn group_image(State(s): State<AppState>, Path(file): Path<String>) -> Response {
-    let Some(name) = png_name(&file) else { return site_image().await };
+async fn group_image(State(s): State<AppState>, asked: HeaderMap, Path(file): Path<String>) -> Response {
+    let Some(name) = png_name(&file) else { return site_image(&asked).await };
     let card = match load_group(&s.db, &name).await {
         Ok(Some(card)) if card.shown() => card,
-        Ok(_) => return site_image().await,
+        Ok(_) => return site_image(&asked).await,
         Err(e) => {
             log::warn!("postgres: share card for {name}: {e}");
             return busy();
@@ -904,20 +917,20 @@ async fn group_image(State(s): State<AppState>, Path(file): Path<String>) -> Res
     };
     let name = card.name.clone();
     let key = format!("group:{name}:{}", card.version());
-    if let Some(png) = recall(&key) {
-        return png_out(&png);
+    if let Some(hit) = kept_card(&asked, &key) {
+        return hit;
     }
     let icon = if card.icon.is_some() { crate::group_mod::picture_bytes(&s, &name, false).await } else { None };
     let background = if card.banner.is_some() { crate::group_mod::picture_bytes(&s, &name, true).await } else { None };
     let art = GroupArt { background, accent: accent_of(&card.color), ink: card.ink(), icon, name: card.title(), members: card.members_words(), about: card.about.clone(), seed: card.name.clone() };
-    draw(key, move || render_group(&art)).await
+    draw(&asked, key, move || render_group(&art)).await
 }
 
-async fn about_image(State(s): State<AppState>, Path(file): Path<String>) -> Response {
-    let Some(name) = png_name(&file) else { return site_image().await };
+async fn about_image(State(s): State<AppState>, asked: HeaderMap, Path(file): Path<String>) -> Response {
+    let Some(name) = png_name(&file) else { return site_image(&asked).await };
     let p = match profile::load_profile(&s.db, &name).await {
         Ok(p) if p.verified => p,
-        Ok(_) => return site_image().await,
+        Ok(_) => return site_image(&asked).await,
         Err(e) => {
             log::warn!("postgres: about card for {name}: {e}");
             return busy();
@@ -932,8 +945,8 @@ async fn about_image(State(s): State<AppState>, Path(file): Path<String>) -> Res
     };
     if let Some(layout) = page.layout() {
         let key = format!("about-page:{name}:{}", page_version(&p, &layout));
-        if let Some(png) = recall(&key) {
-            return png_out(&png);
+        if let Some(hit) = kept_card(&asked, &key) {
+            return hit;
         }
         let mut files = HashMap::new();
         for id in about::wanted(page.cols, &page.blocks) {
@@ -943,19 +956,19 @@ async fn about_image(State(s): State<AppState>, Path(file): Path<String>) -> Res
         }
         let icon = if p.avatar.is_some() { profile::avatar_bytes(&s, &name).await } else { None };
         let art = about::PageArt { cols: page.cols, socials: page.socials, blocks: page.blocks, files, icon, name };
-        return draw(key, move || rasterize(&about::page_svg(&art))).await;
+        return draw(&asked, key, move || rasterize(&about::page_svg(&art))).await;
     }
     let key = format!("about:{name}:{}", about_version(&p));
-    if let Some(png) = recall(&key) {
-        return png_out(&png);
+    if let Some(hit) = kept_card(&asked, &key) {
+        return hit;
     }
     let icon = if p.avatar.is_some() { profile::avatar_bytes(&s, &name).await } else { None };
     let art = AboutArt { icon, name };
-    draw(key, move || render_about(&art)).await
+    draw(&asked, key, move || render_about(&art)).await
 }
 
-async fn site_png() -> Response {
-    site_image().await
+async fn site_png(asked: HeaderMap) -> Response {
+    site_image(&asked).await
 }
 
 pub(crate) fn routes() -> Router<AppState> {
@@ -970,6 +983,25 @@ pub(crate) fn routes() -> Router<AppState> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_card_the_browser_already_has_answers_not_modified() {
+        let first = site_image(&HeaderMap::new()).await;
+        assert_eq!(first.status(), StatusCode::OK);
+        assert_eq!(first.headers()[header::CACHE_CONTROL], IMAGE_CACHE);
+        let etag = first.headers()[header::ETAG].clone();
+        assert_eq!(etag, crate::media::etag_of(&format!("site:{}", fingerprint(&[]))));
+        let mut asked = HeaderMap::new();
+        asked.insert(header::IF_NONE_MATCH, etag.clone());
+        let again = site_image(&asked).await;
+        assert_eq!(again.status(), StatusCode::NOT_MODIFIED);
+        assert_eq!(again.headers()[header::ETAG], etag);
+        assert_eq!(again.headers()[header::CACHE_CONTROL], IMAGE_CACHE);
+        let body = axum::body::to_bytes(again.into_body(), usize::MAX).await.unwrap();
+        assert!(body.is_empty());
+        asked.insert(header::IF_NONE_MATCH, HeaderValue::from_static("\"stale\""));
+        assert_eq!(site_image(&asked).await.status(), StatusCode::OK);
+    }
 
     fn group(public: bool) -> GroupCard {
         GroupCard {
