@@ -1,17 +1,16 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
 
 import { BoardHead, threadMatches, useBoardQuery } from '@/app/board/catalog'
 import { useNow } from '@/app/board/clock'
 import { NewThreadDialog } from '@/app/board/compose'
 import { boardColor, useArchive, useThreads } from '@/app/board/data'
+import { BoardError } from '@/app/board/failure'
 import { boardKind, refusalOf } from '@/app/board/files'
 import { imageLoads } from '@/app/board/image'
 import { HideWordsButton, useFilters } from '@/app/board/prefs'
 import { ThreadRow } from '@/app/board/thread-row'
 import { allows } from '@/contracts/board-filters'
-import type { Board } from '@/contracts/model'
-import { useIsMobile } from '@/infra/mobile'
+import type { Board, ThreadCard } from '@/contracts/model'
 import { Button } from '@/shared-components/Button'
 import { useFileDrop } from '@/shared-components/FileDrop'
 import { Segmented } from '@/shared-components/Segmented'
@@ -34,6 +33,27 @@ function readView(): BoardView {
   }
 }
 
+function BoardList({ slug, cards, color }: { slug: string; cards: ThreadCard[]; color: string }) {
+  const now = useNow()
+  return (
+    <ul id="board-list" className="min-h-0 flex-1 overflow-y-auto">
+      {cards.map((card) => (
+        <ThreadRow
+          key={card.slug}
+          href={`/board/${slug}/${card.slug}`}
+          at={card.bumpedAt}
+          now={now}
+          subject={card.subject}
+          body={card.excerpt}
+          thumb={card.thumb}
+          replies={card.replies}
+          color={color}
+        />
+      ))}
+    </ul>
+  )
+}
+
 export function BoardColumn({
   board,
   archivedPage,
@@ -47,13 +67,11 @@ export function BoardColumn({
   tuck?: boolean
   children: ReactNode
 }) {
-  const mobile = useIsMobile()
   const slug = board.slug
-  const now = useNow()
   const { filters } = useFilters()
   const [composerOpen, setComposerOpen] = useState(false)
   const [seedFile, setSeedFile] = useState<File | null>(null)
-  const [dropBad, setDropBad] = useState(false)
+  const [refused, setRefused] = useState<string | null>(null)
   const [view, setView] = useState<BoardView>(readView)
   const query = useBoardQuery(slug)
   const threads = useThreads(slug)
@@ -62,15 +80,19 @@ export function BoardColumn({
   const drop = useFileDrop((files) => {
     const first = files.find((file) => boardKind(file))
     const kind = first && boardKind(first)
-    if (!first || !kind) return
-    const usable = async () => !(await refusalOf(first, kind)) && (kind !== 'image' || (await imageLoads(first).then(() => true, () => false)))
-    void usable().then((ok) => {
-      setDropBad(!ok)
-      if (!ok) return
+    if (!first || !kind) {
+      setRefused("can't post this file")
+      return
+    }
+    const reason = async () =>
+      (await refusalOf(first, kind)) ?? (kind === 'image' && !(await imageLoads(first).then(() => true, () => false)) ? "picture won't open" : null)
+    void reason().then((why) => {
+      setRefused(why)
+      if (why) return
       setSeedFile(first)
       setComposerOpen(true)
     })
-  })
+  }, 'all')
 
   const active = threads.cards.filter((card) => allows(filters, `${card.subject} ${card.excerpt}`))
   const archived = archive.cards.filter((card) => allows(filters, card.subject))
@@ -139,50 +161,24 @@ export function BoardColumn({
         <div ref={toolbar} id="board-toolbar" className="sticky top-0 z-30 flex items-center gap-2 bg-background pb-2 max-md:gap-1">
           {!archivedPage && <Segmented id="board-view" label="view" options={VIEWS} value={view} onChange={pick} className="shrink-0 text-sm" />}
           <HideWordsButton />
-          {mobile && !archivedPage && (
-            <Link
-              to={`/board/${board.slug}/archive`}
-              className="inline-flex h-11 shrink-0 items-center rounded-control border border-primaryStroke bg-backgroundSecondary px-2.5 text-xs font-semibold text-textSecondary outline-none focus-visible:border-primaryBlue"
-            >
-              archive
-            </Link>
-          )}
           <Button
             id="board-new-thread"
             size="sm"
             variant="outline"
-            aria-invalid={dropBad || undefined}
             onClick={() => {
-              setDropBad(false)
               setSeedFile(null)
               setComposerOpen(true)
             }}
-            className={cn('ml-auto shrink-0', drop.over && 'border-primaryBlue text-primaryBlue', dropBad && 'border-decrease')}
+            className={cn('ml-auto shrink-0', drop.over && 'border-primaryBlue text-primaryBlue')}
           >
-            {drop.over ? 'drop image' : 'new thread'}
+            {drop.over ? 'drop file' : 'new thread'}
           </Button>
         </div>
       )}
-      <div className={cn(open ? 'flex min-h-0 flex-1 flex-col' : '', listView && 'hidden')}>{children}</div>
-      {listView && (
-        <ul id="board-list" className="min-h-0 flex-1 overflow-y-auto">
-          {shown.map((card) => (
-            <ThreadRow
-              key={card.slug}
-              href={`/board/${slug}/${card.slug}`}
-              at={card.bumpedAt}
-              now={now}
-              subject={card.subject}
-              body={card.excerpt}
-              thumb={card.thumb}
-              replies={card.replies}
-              color={color}
-            />
-          ))}
-        </ul>
-      )}
+      {listView ? <BoardList slug={slug} cards={shown} color={color} /> : <div className={cn(open && 'flex min-h-0 flex-1 flex-col')}>{children}</div>}
       </div>
       </div>
+      {refused && <BoardError id="board-drop-refused" words={refused} onClose={() => setRefused(null)} />}
       {composerOpen && (
         <NewThreadDialog
           board={slug}

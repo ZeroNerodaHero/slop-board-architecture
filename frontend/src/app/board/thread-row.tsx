@@ -1,6 +1,7 @@
 import { RiChat3Line } from '@remixicon/react'
 import { Link } from 'react-router-dom'
 
+import { Tooltip } from '@/shared-components/Tooltip'
 import { ago } from '@/utils/since'
 
 const ROW =
@@ -37,10 +38,12 @@ export function ThreadRow({
           </span>
           {body && <span className="mt-1 line-clamp-2 text-sm leading-6 text-textSecondary">{body.replace(/\s+/g, ' ')}</span>}
           <span className="mt-auto flex items-center justify-end gap-2 self-end pt-1 text-xs text-textTertiary">
-            <span className="inline-flex items-center gap-1 tabular-nums" role="img" aria-label={`${replies} replies`}>
-              <RiChat3Line aria-hidden size={12} />
-              {replies}
-            </span>
+            <Tooltip content="replies">
+              <span className="inline-flex items-center gap-1 tabular-nums" role="img" aria-label={`${replies} replies`}>
+                <RiChat3Line aria-hidden size={12} />
+                {replies}
+              </span>
+            </Tooltip>
             <time dateTime={new Date(at).toISOString()} className="tabular-nums">
               {ago(new Date(at).toISOString(), now)}
             </time>
@@ -48,7 +51,7 @@ export function ThreadRow({
         </span>
         {thumb && (
           <span className="h-16 w-16 shrink-0 self-end overflow-hidden rounded-card border border-primaryStroke bg-background">
-            <img src={thumb} alt="" className="h-full w-full object-cover" />
+            <img src={thumb} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover" />
           </span>
         )}
       </Link>

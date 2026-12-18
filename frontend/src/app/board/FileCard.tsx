@@ -41,6 +41,8 @@ function Download({ src, name }: { src: string; name: string }) {
 
 function Copy({ text }: { text: string }) {
   const [copied, setCopied] = useState(false)
+  const timer = useRef(0)
+  useEffect(() => () => window.clearTimeout(timer.current), [])
   return (
     <Tooltip content="copy">
       <button
@@ -50,7 +52,8 @@ function Copy({ text }: { text: string }) {
         onClick={() => {
           void navigator.clipboard.writeText(text).then(() => {
             setCopied(true)
-            window.setTimeout(() => setCopied(false), 1200)
+            window.clearTimeout(timer.current)
+            timer.current = window.setTimeout(() => setCopied(false), 1200)
           })
         }}
       >

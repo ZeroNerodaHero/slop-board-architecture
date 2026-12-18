@@ -1,4 +1,4 @@
-import { RiArchiveLine, RiPushpinLine, RiSearchLine } from '@remixicon/react'
+import { RiArchiveLine, RiChat3Line, RiImageLine, RiPushpinLine, RiSearchLine } from '@remixicon/react'
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Link } from 'react-router-dom'
 
@@ -91,18 +91,35 @@ function CatalogTile({ card, color }: { card: ThreadCard; color: string }) {
     <Link
       to={`/board/${card.board}/${card.slug}`}
       preventScrollReset
-      className="group block text-left outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue"
+      className="group block rounded-card text-left outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue"
     >
       <span className="flex h-[150px] w-full items-center justify-center overflow-hidden bg-backgroundTertiary">
         {card.thumb && (
-          <img src={card.thumb} alt="" className="h-full w-full object-cover group-hover:brightness-110" />
+          <img src={card.thumb} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover group-hover:brightness-110" />
         )}
       </span>
-      <span className="mt-1 block font-code text-xs text-textTertiary">
-        R: {card.replies} / I: {card.images}
+      <span className="mt-1 flex items-center gap-2 font-code text-xs tabular-nums text-textTertiary">
+        <Tooltip content="replies">
+          <span role="img" aria-label={`${card.replies} replies`} className="inline-flex items-center gap-0.5">
+            <RiChat3Line aria-hidden size={12} />
+            {card.replies}
+          </span>
+        </Tooltip>
+        <Tooltip content="images">
+          <span role="img" aria-label={`${card.images} images`} className="inline-flex items-center gap-0.5">
+            <RiImageLine aria-hidden size={12} />
+            {card.images}
+          </span>
+        </Tooltip>
       </span>
       <span className="mt-0.5 flex items-start gap-1 text-sm font-semibold leading-snug" style={{ color }}>
-        {card.sticky && <RiPushpinLine aria-hidden size={12} className="mt-0.5 shrink-0" />}
+        {card.sticky && (
+          <Tooltip content="pinned">
+            <span role="img" aria-label="pinned" className="mt-0.5 shrink-0">
+              <RiPushpinLine aria-hidden size={12} />
+            </span>
+          </Tooltip>
+        )}
         <span>{card.subject}</span>
       </span>
       {lines.length > 0 && (
