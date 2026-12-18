@@ -5132,7 +5132,7 @@
     return seg;
   }
 
-  const st = { edit: false, rows: null, error: null, at: 0, gen: 0, filter: 'all', shown: null, want: new Map(), saving: new Set(), built: null, sig: '', focus: null, ui: null };
+  const st = { refused: [], edit: false, rows: null, error: null, at: 0, gen: 0, filter: 'all', shown: null, want: new Map(), saving: new Set(), built: null, sig: '', focus: null, ui: null };
   const SET_FILTERS = [['all', 'all'], ['ai', 'ai can deploy'], ['main', 'follows main'], ['manual', 'manual']];
   document.addEventListener('focusin', (e) => { st.focus = e.target.closest && e.target.closest('.setv') ? e.target.dataset.key || null : null; });
   document.addEventListener('pointerdown', (e) => { if (!(e.target.closest && e.target.closest('.setv [data-key]'))) st.focus = null; });
@@ -5179,6 +5179,14 @@
     saveFlags(service);
   }
 
+  function refusedNote(service, reason) {
+    if (!$note.open) st.refused = [];
+    if (!st.refused.includes(service)) st.refused.push(service);
+    const n = st.refused.length;
+    const one = `${service}: ${reason}`;
+    note(n > 2 ? `${n} saves refused` : n === 2 ? `${st.refused[0]} and ${st.refused[1]} refused` : one.split(/\s+/).length <= 8 ? one : `${service} not saved`);
+  }
+
   async function saveFlags(service) {
     if (st.saving.has(service) || !st.want.has(service)) return;
     const sent = { ...st.want.get(service) };
@@ -5209,7 +5217,7 @@
       } else st.want.delete(service);
       render();
     }
-    if (msg) note(msg);
+    if (msg) refusedNote(service, msg);
     if (st.want.has(service)) saveFlags(service);
   }
 
