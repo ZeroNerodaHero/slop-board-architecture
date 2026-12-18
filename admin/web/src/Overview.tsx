@@ -104,7 +104,11 @@ export function Overview({ onRefused, hidden }: { onRefused: () => void; hidden?
     let live = true;
     setError(null);
     getOverview(range)
-      .then((d) => live && setData(d))
+      .then((d) => {
+        if (!live) return;
+        setData(d);
+        setFailed(false);
+      })
       .catch((err: unknown) => {
         if (!live) return;
         if (err instanceof ApiError && err.status === 403) return onRefused();
