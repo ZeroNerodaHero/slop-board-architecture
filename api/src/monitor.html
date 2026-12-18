@@ -26,11 +26,11 @@
   [hidden] { display: none !important; }
   button { font: inherit; color: inherit; cursor: pointer; }
   button:focus-visible, input:focus-visible, [tabindex]:focus-visible { outline: 1px solid var(--blue); outline-offset: 1px; }
-  header.top { flex: none; display: flex; align-items: center; gap: 12px; height: 40px; padding: 0 12px; border-bottom: 1px solid var(--stroke); background: var(--bg2); }
+  header.top { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 0 7px; min-height: 40px; padding: 0 12px; border-bottom: 1px solid var(--stroke); background: var(--bg2); }
   .brand { flex: none; display: flex; align-items: center; gap: 7px; font-weight: 600; line-height: 1; }
   .brand img { display: block; width: 20px; height: 20px; border-radius: 3px; }
   .views { display: flex; align-self: stretch; }
-  .views button { background: none; border: 0; border-bottom: 2px solid transparent; padding: 0 12px; color: var(--t2); font-weight: 500; white-space: nowrap; }
+  .views button { background: none; border: 0; border-bottom: 2px solid transparent; padding: 0 8px; color: var(--t2); font-weight: 500; white-space: nowrap; }
   .views button:hover { color: var(--t1); }
   .views button[aria-selected="true"] { color: var(--t1); border-bottom-color: var(--blue); }
   .spacer { flex: 1 1 auto; }
@@ -61,7 +61,7 @@
     #gh-denied .x { width: 44px; height: 44px; }
   }
   .me { flex: none; display: flex; align-items: center; gap: 8px; font-size: 12px; white-space: nowrap; }
-  .me .who { color: var(--t2); max-width: 140px; overflow: hidden; text-overflow: ellipsis; }
+  .me .av { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border: 1px solid var(--stroke); background: var(--bg3); color: var(--t1); font-weight: 600; text-transform: lowercase; text-decoration: none; }
   .me:empty { display: none; }
   #pw, #note { background: var(--bg2); color: var(--t1); border: 1px solid var(--t3); padding: 16px; box-sizing: border-box; }
   #pw { width: min(24rem, calc(100vw - 2rem)); }
@@ -105,7 +105,7 @@
   }
   .mod .modhead { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
   .mod .modhead h2 { display: flex; gap: 10px; align-items: baseline; }
-  .mod .modhead h2 .dim { font-weight: 400; font-size: 12px; }
+  .mod .modhead h2 .dim { display: inline-block; min-width: 4ch; font-weight: 400; font-size: 12px; font-variant-numeric: tabular-nums; }
   .mod .modform { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
   .mod .modform .tq { flex: 0 1 220px; }
   .mod .tq[aria-invalid="true"] { border-color: var(--down); }
@@ -124,17 +124,24 @@
   .seg button:first-child { border-left: 0; }
   .seg button[aria-pressed="true"] { background: var(--bg3); color: var(--t1); }
   .seg button:hover { color: var(--t1); }
-  #q { width: 190px; font: inherit; font-size: 13px; color: var(--t1); background: var(--bg); border: 1px solid var(--stroke); padding: 3px 8px; }
+  #q { width: 110px; font: inherit; font-size: 13px; color: var(--t1); background: var(--bg); border: 1px solid var(--stroke); padding: 3px 8px; }
   #q:focus { outline: none; border-color: var(--blue); }
   .picker { position: relative; }
   .picker > button { display: flex; align-items: center; gap: 4px; background: none; border: 1px solid transparent; padding: 2px 5px; font-size: 12px; color: var(--t3); white-space: nowrap; }
   .picker > button:hover, .picker > button[aria-expanded="true"], .picker > button:focus-visible { color: var(--t1); border-color: var(--stroke); outline: none; }
   .site { display: flex; align-items: center; gap: 6px; box-sizing: border-box; height: 27px; padding: 0 11px 0 9px; border: 1px solid var(--stroke); border-radius: 999px; background: var(--bg3); font-size: 11px; color: var(--t3); white-space: nowrap; font-variant-numeric: tabular-nums; }
   .site:empty { display: none; }
+  .site { flex: none; width: 140px; overflow: hidden; justify-content: safe center; }
+  header.top.wait > :not(.brand):not(.views):not(.spacer):not(#signout) { visibility: hidden; }
+  #box { flex: none; display: flex; justify-content: flex-end; width: 88px; }
+  #ranges button { padding: 3px 8px; }
+  #box > button { max-width: 100%; overflow: hidden; }
+  #box[hidden], #ranges[hidden] { display: flex !important; visibility: hidden; }
+  #q[hidden] { display: inline-block !important; visibility: hidden; }
   .site .tipped { text-decoration: none; color: var(--t2); }
   .site .tipped:hover, .site .tipped.on { color: var(--t1); }
   .site .tipped b { font-weight: 600; color: var(--t1); }
-  .site .tipped.sd { display: block; width: 7px; height: 7px; border-radius: 50%; background: var(--t3); }
+  .site .tipped.sd { flex: none; display: block; width: 7px; height: 7px; border-radius: 50%; background: var(--t3); }
   .site .sd.up { background: var(--up); } .site .sd.down { background: var(--down); } .site .sd.warn { background: var(--orange); }
   .site.old .tipped b { color: var(--t2); }
   .picker ul { position: absolute; right: 0; top: calc(100% + 4px); z-index: 5; min-width: 100%; background: var(--bg2); border: 1px solid var(--t3); padding: 2px 0; }
@@ -174,6 +181,16 @@
   th { font-size: 11px; font-weight: 500; color: var(--t3); text-transform: uppercase; letter-spacing: .05em; border-top: 0; white-space: nowrap; vertical-align: bottom; }
   .pane thead th { position: sticky; top: 0; z-index: 1; background: var(--bg); border-bottom: 1px solid var(--stroke); padding-top: 4px; }
   tr.err { cursor: pointer; } tr.err:hover td { background: var(--bg3); }
+  tr.err:focus-visible { outline: 1px solid var(--blue); outline-offset: -1px; }
+  .side .stop { display: flex; align-items: center; gap: 12px; min-width: 0; white-space: nowrap; }
+  .side .stop > * { flex: none; }
+  .side .surl { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .side .notices { height: 2.9em; margin-top: 6px; overflow-y: auto; font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
+  .side .notices .calm { color: var(--t3); }
+  .probe.one { flex-wrap: nowrap; min-width: 0; white-space: nowrap; }
+  .probe.one > * { flex: none; }
+  .probe.one .surl { flex: 0 1 auto; min-width: 8ch; }
+  .probe.one > :last-child { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   pre { white-space: pre-wrap; word-break: break-word; margin: 4px 0 8px; padding: 8px; background: var(--bg); border: 1px solid var(--stroke); color: var(--t2); }
   .empty { color: var(--t3); padding: 6px 0; }
   .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
@@ -181,7 +198,7 @@
   .tile.wide { grid-column: 1 / -1; }
   .tile .head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
   .tile .label { font-size: 11px; font-weight: 500; color: var(--t3); text-transform: uppercase; letter-spacing: .05em; white-space: nowrap; }
-  .tile .value { font-size: 12px; color: var(--t1); text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tile .value { font-size: 12px; color: var(--t1); text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
   .tile .value .vp { white-space: nowrap; }
   .tile canvas { display: block; width: 100%; height: 72px; margin-top: 4px; }
   .tile.wide canvas { height: 160px; }
@@ -196,7 +213,7 @@
   .host > .grip { left: auto; right: calc(var(--side-w, 360px) - 0.5px); }
   .host .hcharts { container: hcharts / inline-size; min-height: 0; min-width: 0; overflow-x: hidden; overflow-y: auto; scrollbar-gutter: stable; }
   .host .charts { --cols: 6; display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); grid-auto-rows: max-content; align-content: start; gap: 6px; min-width: 0; }
-  @media (max-width: 720px) { header.top { height: auto; min-height: 40px; flex-wrap: wrap; row-gap: 6px; padding: 6px 12px; } .views button { min-height: 28px; } #q { flex: 1 1 140px; width: auto; min-width: 0; } }
+  @media (max-width: 720px) { header.top { height: auto; min-height: 40px; flex-wrap: wrap; row-gap: 6px; padding: 6px 12px; } .views button { min-height: 28px; } #q { flex: 0 1 110px; width: 110px; min-width: 0; } }
   @media (max-width: 720px) { .host { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 3fr) minmax(0, 2fr); } .host > .grip { display: none; } }
   .machines { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px; align-content: start; }
   .mrow { flex: none; display: flex; gap: 8px; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
@@ -214,6 +231,7 @@
   .mname { font-weight: 600; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .msub { font-size: 12px; color: var(--t2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .msub .no { color: var(--down); }
+  .mcard .msub { min-height: calc(11px * 1.45 + 7px); }
   .meter { height: 4px; background: var(--bg3); }
   .meter i { display: block; height: 100%; background: var(--blue); }
   .meter i.hot { background: var(--warn); } .meter i.full { background: var(--down); }
@@ -277,7 +295,7 @@
   .card:hover { border-color: var(--t3); }
   .card[aria-pressed="true"] { border-color: var(--blue); outline: 1px solid var(--blue); outline-offset: -2px; background: rgb(32 48 82); }
   .card.allc { width: 44px; height: calc(var(--card-h) - 20px); display: flex; align-items: center; justify-content: center; padding: 0; color: var(--t2); }
-  .card.allc[aria-pressed="true"] { color: var(--t1); }
+  .card.allc[aria-pressed="true"] { color: var(--blue); }
   .kfold { display: block; width: 44px; height: 16px; padding: 0; background: var(--bg3); border: 1px solid var(--stroke); color: var(--t3); font-size: 10px; line-height: 14px; text-align: center; }
   .kfold:hover, .kfold:focus-visible { color: var(--t1); border-color: var(--t3); outline: none; }
   .strip.folded { flex-wrap: nowrap; align-items: center; }
@@ -353,6 +371,7 @@
   .dr-name { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; user-select: text; }
   .dr-sub { display: flex; flex-wrap: wrap; gap: 2px 10px; margin-top: 3px; font-size: 12px; color: var(--t2); }
   .dr-nav { flex: none; display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--t3); }
+  .dr-nav > span { min-width: 10ch; text-align: right; font-variant-numeric: tabular-nums; }
   .dr-nav button { background: var(--bg3); border: 1px solid var(--stroke); padding: 1px 8px; color: var(--t2); }
   .dr-nav button:hover:not(:disabled) { color: var(--t1); border-color: var(--t3); }
   .dr-nav button:disabled { opacity: .4; cursor: default; }
@@ -534,7 +553,7 @@
   .afchip:hover .x { color: var(--t1); }
   .afclear { background: none; border: 1px solid var(--stroke); padding: 1px 8px; font-size: 12px; color: var(--t2); }
   .afclear:hover { color: var(--t1); border-color: var(--t3); }
-  .afclear[aria-pressed="true"] { color: var(--t1); border-color: var(--blue); }
+  .afclear[aria-pressed="true"] { color: var(--blue); border-color: var(--blue); }
   .slot-strip { flex: none; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-bottom: 6px; }
   .scard-wrap { position: relative; min-width: 0; }
   .scard { width: 100%; height: 100%; min-width: 0; display: flex; flex-direction: column; gap: 5px; padding: 10px 11px; background: var(--bg2); border: 1px solid var(--stroke); border-top: 2px solid var(--stroke); color: var(--t1); font: 13px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; text-align: left; cursor: pointer; transition: border-color .12s, background .12s; }
@@ -578,6 +597,7 @@
   .spick-empty { padding: 12px 10px; font-size: 12px; color: var(--t3); text-align: center; }
   @media (max-width: 760px) { .slot-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); } .spick-head input { font-size: 16px; } }
   .dps tr.pick { cursor: pointer; }
+  .dps tr.pick:focus-visible { outline: 1px solid var(--blue); outline-offset: -1px; }
   .dpopen { padding: 8px 10px 10px; display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--t2); }
   .dpopen .line { display: flex; gap: 8px; align-items: baseline; }
   .dpopen b { flex: none; width: 76px; color: var(--t1); font-weight: 500; }
@@ -678,14 +698,14 @@
 </head>
 <body>
 <div id="app">
-  <header class="top">
+  <header class="top wait">
     <span class="brand"><img src="/icon.png" alt="" width="20" height="20">stats</span>
     <nav id="views" class="views" role="tablist" aria-label="what to show"></nav>
     <span class="spacer"></span>
     <div id="site" class="site" role="group" aria-label="the site right now"></div>
     <div id="box" class="picker"></div>
     <div id="ranges" class="seg" role="group" aria-label="range"></div>
-    <input id="q" type="search" placeholder="search" spellcheck="false" autocomplete="off" aria-label="search this tab; every word must match; press / to focus">
+    <input id="q" type="search" hidden placeholder="search" spellcheck="false" autocomplete="off" aria-label="search this tab; every word must match; press / to focus">
     <span id="status" class="dot" role="status" aria-label="refresh status"></span>
     <span id="gh" class="gh"></span>
     <span id="me" class="me"></span>
@@ -918,6 +938,7 @@
   let state = null, stateError = null, pageBuild = null;
   const charts = [];
   const tcharts = [];
+  let tchartsOf = null;
   const DRAWER_KEY = 'stats.drawerWidth';
   const DRAWER_MIN = 360;
   const DRAWER_MAX = 0.85;
@@ -1116,7 +1137,7 @@
     if (hintAt && hintAt !== b) hintAt.classList.remove('on');
     hintAt = b;
     b.classList.add('on');
-    $hint.replaceChildren(el('b', null, b.dataset.k), document.createTextNode(b.dataset.tip));
+    $hint.replaceChildren(...(b.dataset.k ? [el('b', null, b.dataset.k)] : []), document.createTextNode(b.dataset.tip));
     $hint.hidden = false;
     const a = b.getBoundingClientRect();
     const w = $hint.offsetWidth, h = $hint.offsetHeight;
@@ -1137,16 +1158,102 @@
     b.setAttribute('aria-describedby', 'hint');
     return b;
   }
+  const attr = (k, v) => `[${k}="${CSS.escape(v)}"]`;
+  function rowKey(e) {
+    const ctr = e.closest('.fctr[data-ctr]');
+    const card = e.closest('.fcard[data-box], .mcard[data-box]');
+    if (ctr && card) return `.fcard${attr('data-box', card.dataset.box)} .fctr${attr('data-ctr', ctr.dataset.ctr)}`;
+    const tr = e.closest('tr.ctr[data-id], tr.err[data-id]');
+    if (tr) return `tr.${tr.classList.contains('ctr') ? 'ctr' : 'err'}${attr('data-id', tr.dataset.id)}`;
+    if (card) return `.${card.classList.contains('fcard') ? 'fcard' : 'mcard'}${attr('data-box', card.dataset.box)}`;
+    return null;
+  }
   function holdHint(root) {
-    return hintAt && root.contains(hintAt) ? { k: hintAt.dataset.k, tip: hintAt.dataset.tip, focused: document.activeElement === hintAt } : null;
+    return hintAt && root.contains(hintAt) ? { k: hintAt.dataset.k, tip: hintAt.dataset.tip, focused: document.activeElement === hintAt, row: rowKey(hintAt) } : null;
   }
   function keepHint(root, held) {
     if (!held) return;
-    const all = [...root.querySelectorAll('.tipped')];
-    const b = all.find((x) => x.dataset.k === held.k && x.dataset.tip === held.tip) || all.find((x) => x.dataset.k === held.k);
+    let scope = root;
+    if (held.row) {
+      scope = root.matches(held.row) ? root : root.querySelector(held.row);
+      if (!scope) { hideHint(); return; }
+    }
+    const all = [...scope.querySelectorAll('.tipped')];
+    const b = all.find((x) => x.dataset.k === held.k && x.dataset.tip === held.tip) || (held.k ? all.find((x) => x.dataset.k === held.k) : null);
     if (!b) { hideHint(); return; }
     if (held.focused) b.focus({ preventScroll: true });
     showHint(b);
+  }
+  function holdFocus(root) {
+    const a = document.activeElement;
+    if (!a || a === document.body || !root.contains(a)) return null;
+    const row = rowKey(a);
+    if (!row) return null;
+    return a.matches(row) ? row : `${row} ${a.tagName.toLowerCase()}${a.classList[0] ? `.${CSS.escape(a.classList[0])}` : ''}`;
+  }
+  function keepFocus(root, held) {
+    if (!held || (document.activeElement && document.activeElement !== document.body && document.activeElement.isConnected)) return;
+    const e = root.matches(held) ? root : root.querySelector(held);
+    if (e) e.focus({ preventScroll: true });
+  }
+  const ageText = (a, now) => {
+    const s = agoSecs(now, a.dataset.at);
+    return s === null ? '—' : a.dataset.f === 'for' ? human(s) : `${human(s)} ago`;
+  };
+  function age(iso, now, f) {
+    const a = el('span', 'age');
+    a.dataset.at = iso;
+    if (f) a.dataset.f = f;
+    a.textContent = ageText(a, now);
+    return a;
+  }
+  function refreshAges(root, now) {
+    for (const a of root.querySelectorAll('.age[data-at]')) {
+      const w = ageText(a, now);
+      if (a.textContent !== w) a.textContent = w;
+    }
+  }
+  const partSig = new WeakMap();
+  function sigOf(n) {
+    const c = n.cloneNode(true);
+    for (const a of c.querySelectorAll('.age, .live')) { a.textContent = ''; a.removeAttribute('data-at'); }
+    for (const x of [c, ...c.querySelectorAll('[title], [data-tip], [aria-label], [aria-description]')]) for (const k of ['title', 'data-tip', 'aria-label', 'aria-description']) x.removeAttribute(k);
+    return c.outerHTML;
+  }
+  function carry(old, fresh) {
+    const lo = [...old.querySelectorAll('.live')], lf = [...fresh.querySelectorAll('.live')];
+    if (lo.length === lf.length) lo.forEach((x, i) => { if (x.textContent !== lf[i].textContent) x.textContent = lf[i].textContent; });
+    for (const s of ['.age[data-at]', '[title]', '[data-tip]', '[aria-label]', '[aria-description]']) {
+      const a = [...old.querySelectorAll(s)], b = [...fresh.querySelectorAll(s)];
+      if (old.matches(s)) { a.unshift(old); b.unshift(fresh); }
+      if (a.length !== b.length) continue;
+      a.forEach((x, i) => {
+        for (const k of ['data-at', 'title', 'data-tip', 'aria-label', 'aria-description']) {
+          const v = b[i].getAttribute(k);
+          if (v !== null && x.getAttribute(k) !== v) {
+            x.setAttribute(k, v);
+            if (k === 'data-tip' && x === hintAt) showHint(x);
+          }
+        }
+      });
+    }
+  }
+  function part(old, what, build) {
+    const fresh = guard(what, build);
+    const sig = sigOf(fresh);
+    if (old && partSig.get(old) === sig) {
+      carry(old, fresh);
+      return old;
+    }
+    partSig.set(fresh, sig);
+    if (old && old.parentNode) {
+      const held = holdHint(old);
+      const focus = holdFocus(old);
+      old.replaceWith(fresh);
+      keepHint(fresh, held);
+      keepFocus(fresh, focus);
+    }
+    return fresh;
   }
   document.addEventListener('pointerover', (e) => { const b = e.target.closest && e.target.closest('.tipped'); if (b) showHint(b); });
   document.addEventListener('pointerout', (e) => {
@@ -1362,7 +1469,7 @@
     const canvas = el('canvas');
     canvas.setAttribute('role', 'img');
     canvas.setAttribute('aria-label', label);
-    const c = { canvas, t, lines, t0, t1, gap: src ? src.bucket_secs : 15, max, hover: null, thin, log, dots: !!tip, dirty: true, axis: read, marks: marks && marks.some((v) => v > 0) ? marks : null };
+    const c = { canvas, t, lines, t0, t1, span: RANGES[sel.range].secs, gap: src ? src.bucket_secs : 15, max, hover: null, thin, log, dots: !!tip, dirty: true, axis: read, marks: marks && marks.some((v) => v > 0) ? marks : null };
     (store || charts).push(c);
     if (small) return canvas;
     const tile = el('div', span === 2 ? 'tile span2' : 'tile');
@@ -1404,7 +1511,7 @@
       const e = moved;
       if (!e || !t.length || !canvas.isConnected) return;
       const r = canvas.getBoundingClientRect();
-      const at = t0 + ((e.clientX - r.left) / r.width) * (t1 - t0);
+      const at = c.t0 + ((e.clientX - r.left) / r.width) * (c.t1 - c.t0);
       let best = 0;
       for (let i = 1; i < t.length; i++) if (Math.abs(t[i] - at) < Math.abs(t[best] - at)) best = i;
       c.hover = best;
@@ -1467,7 +1574,7 @@
     a.addEventListener('click', (e) => {
       if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
       e.preventDefault();
-      if (!on) choose({ box: t.name });
+      if (boxShown() !== t.name) choose({ box: t.name });
     });
     const top = el('div', 'mtop');
     top.append(el('span', 'mname', t.name), el('span', `pill ${t.status}`, t.status));
@@ -1476,7 +1583,7 @@
     const tip = [t.name, t.status];
     if (t.status === 'down') {
       const why = el('div', 'msub');
-      why.append(el('span', 'no', t.reason || 'no answer'), ` · last seen ${agoWord(agoSecs(now, t.last_ok))}`);
+      why.append(el('span', 'no', t.reason || 'no answer'), ' · last seen ', t.last_ok ? age(t.last_ok, now) : 'never');
       a.append(why);
       tip.push(why.textContent);
     } else if (t.status === 'off') {
@@ -1511,51 +1618,114 @@
   }
 
   let rowShown = null;
+  let mrowEl = null;
+  const rowCards = new Map();
+  function placeKids(parent, kids) {
+    let at = parent.firstChild;
+    for (const k of kids) {
+      if (k === at) { at = at.nextSibling; continue; }
+      parent.insertBefore(k, at);
+    }
+    while (at) { const n = at.nextSibling; at.remove(); at = n; }
+  }
   function machineRow(shown, now) {
-    const row = el('nav', 'mrow');
-    row.setAttribute('aria-label', 'machines');
-    row.dataset.scroll = 'mrow';
-    row.append(...state.targets.map((t) => guard(t.name, () => machineCard(t, now, t.name === shown))));
-    return row;
+    if (!mrowEl) {
+      mrowEl = el('nav', 'mrow');
+      mrowEl.setAttribute('aria-label', 'machines');
+      mrowEl.dataset.scroll = 'mrow';
+    }
+    const cards = state.targets.map((t) => {
+      const old = rowCards.get(t.name);
+      const fresh = guard(t.name, () => machineCard(t, now, t.name === shown));
+      const sig = sigOf(fresh);
+      if (old && old.tagName === 'A' && fresh.tagName === 'A') {
+        if (partSig.get(old) === sig) carry(old, fresh);
+        else {
+          old.className = fresh.className;
+          for (const k of ['title', 'aria-current']) {
+            if (fresh.hasAttribute(k)) old.setAttribute(k, fresh.getAttribute(k));
+            else old.removeAttribute(k);
+          }
+          old.replaceChildren(...fresh.childNodes);
+          partSig.set(old, sig);
+        }
+        return old;
+      }
+      partSig.set(fresh, sig);
+      if (old && old.parentNode) old.replaceWith(fresh);
+      rowCards.set(t.name, fresh);
+      return fresh;
+    });
+    for (const k of [...rowCards.keys()]) if (!state.targets.some((t) => t.name === k)) rowCards.delete(k);
+    placeKids(mrowEl, cards);
+    return mrowEl;
   }
 
-  function statusCard(t, now) {
-    const card = el('section', `target ${t.status}`);
-    card.dataset.name = t.name;
-    const top = el('div', 'top');
-    top.append(el('span', 'name', t.name));
-    top.append(el('span', `pill ${t.status}`, t.status));
-    if (t.since && t.status !== 'unknown') top.append(el('span', 'muted', `for ${human(secsSince(t.since, now))}`));
-    top.append(el('span', 'mono dim', t.url));
-    if (has(t.latency_ms)) top.append(el('span', 'dim mono', `${t.latency_ms} ms`));
-    if (t.status === 'up' && t.failures > 0) top.append(el('span', 'note', `${t.failures} missed check${t.failures > 1 ? 's' : ''}: ${t.reason || ''}`));
-    if (t.status === 'down' && t.reason) top.append(el('span', 'no', t.reason));
-    if (t.status === 'off') top.append(el('span', 'muted', 'switched off on purpose, not checked'));
-    if (t.status === 'down') top.append(el('span', 'muted', `last seen ${agoWord(agoSecs(now, t.last_ok))}`));
-    card.append(top);
+  const agentOnlyOf = (t) => !t.fleet && t.health_path === '/health' && (t.health || {}).build == null;
+  function statusHead(t, now) {
+    const head = el('div', 'shead');
+    const top = el('div', 'stop');
+    top.append(el('span', 'name', t.name), el('span', `pill ${t.status}`, t.status));
+    const since = el('span', 'muted');
+    if (t.since && t.status !== 'unknown') since.append('for ', age(t.since, now, 'for'));
+    else since.textContent = '—';
+    let url = el('span', 'mono dim surl', '—');
+    if (t.url) {
+      url = tipped(t.url, t.url);
+      url.dataset.k = '';
+      url.classList.add('mono', 'dim', 'surl');
+    }
+    top.append(since, url, el('span', 'dim mono live', has(t.latency_ms) ? `${t.latency_ms} ms` : '—'));
+    const m = t.metrics || {};
+    const h = t.health || {};
     const own = state.probes.find((p) => p.name === t.name);
+    const notes = [];
+    const add = (cls, ...bits) => notes.push([cls, bits]);
+    if (t.status === 'down') add('no', t.reason || 'no answer');
+    if (t.status === 'down') add('muted', 'last seen ', t.last_ok ? age(t.last_ok, now) : 'never');
+    if (t.status === 'off') add('muted', 'switched off on purpose, not checked');
+    if (t.status === 'up' && t.failures > 0) add('note', `${t.failures} missed check${t.failures > 1 ? 's' : ''}: ${t.reason || ''}`);
+    if (m.status) add('note', `host numbers: ${m.status}`);
+    if (h.api_reason) add('note', `api: ${h.api_reason}`);
+    if (own) {
+      if (own.status === 'down' || probeHealth(own, now).g === 'bad') add('no', `probe: ${own.reason || 'no answer'} · last seen `, own.last_ok ? age(own.last_ok, now) : 'never');
+      else if (own.failures > 0) add('note', `probe: ${own.failures} missed: ${own.reason || ''}`);
+    }
+    if (t.status === 'down' && t.health) add('dim', 'the numbers below are from its last answer');
+    const slot = el('div', 'notices');
+    notes.forEach(([cls, bits], i) => {
+      if (i) slot.append(' · ');
+      const s = el('span', cls);
+      s.append(...bits);
+      slot.append(s);
+    });
+    if (notes.length) {
+      slot.tabIndex = 0;
+      slot.setAttribute('aria-label', 'notices');
+    } else slot.append(el('span', 'calm', 'all good'));
+    head.append(top, slot);
     if (own) {
       const pl = el('div', 'probes');
-      pl.append(probeLine(own, now, false));
-      card.append(pl);
+      pl.append(probeLine(own, now, false, true));
+      head.append(pl);
     }
-
     const bar = el('div', 'bar');
     const hours = (t.hours || []).slice().reverse();
     for (let i = hours.length; i < 24; i++) bar.append(el('i'));
-    for (const h of hours) {
-      const b = el('i', h.failed === 0 ? 'ok' : h.failed === h.checks ? 'bad' : 'some');
-      b.title = `${clock(h.start)} · ${h.checks} checks, ${h.failed} failed`;
+    for (const hr of hours) {
+      const b = el('i', hr.failed === 0 ? 'ok' : hr.failed === hr.checks ? 'bad' : 'some');
+      b.title = `${clock(hr.start)} · ${hr.checks} checks, ${hr.failed} failed`;
       bar.append(b);
     }
-    card.append(bar, el('div', 'dim', `24h ${pct(t.uptime_24h)} · 7d ${pct(t.uptime_7d)} · checked ${ago(t.checked_at, now)}`));
+    const up = el('div', 'dim');
+    up.append(`24h ${pct(t.uptime_24h)} · 7d ${pct(t.uptime_7d)} · checked `, t.checked_at ? age(t.checked_at, now) : '—');
+    head.append(bar, up);
+    return head;
+  }
 
-    const m = t.metrics || {};
-    if (m.status) card.append(el('div', 'note', `host numbers: ${m.status}`));
-
+  function healthGrid(t) {
     const h = t.health || {};
-    if (h.api_reason) card.append(el('div', 'note', `api: ${h.api_reason}`));
-    const agentOnly = !t.fleet && t.health_path === '/health' && h.build == null;
+    const agentOnly = agentOnlyOf(t);
     const val = (v, show) => (agentOnly ? 'n/a' : v == null ? (show === yn ? yn(v) : '—') : show ? show(v) : v);
     const hub = (v, show) => {
       if (!t.fleet || v == null) return val(v, show);
@@ -1569,51 +1739,92 @@
       field('release', val(h.version)), field('build', val(h.build)), field('env', val(h.env)),
       field('postgres', hub(h.postgres, yn)), field('redis', hub(h.redis, yn)), field('debug db', hub(h.debug_db, yn)),
       field('reports dropped', val(h.errors_dropped)),
-      field('api up', val(h.up_secs, human))
+      field('api up', agentOnly || h.up_secs == null ? val(h.up_secs, human) : el('span', 'live', human(h.up_secs)))
     );
-    card.append(grid);
-    if (t.status === 'down' && t.health) card.append(el('div', 'dim', 'the numbers above are from its last answer'));
+    return grid;
+  }
 
-    card.append(el('h3', null, 'events'));
-    if (!t.events.length) card.append(el('div', 'empty', 'none yet'));
-    else {
-      const ul = el('ul', 'evlist');
-      ul.dataset.box = t.name;
-      const link = hoverLink && hoverLink.box === t.name ? hoverLink : null;
-      for (const e of t.events) {
-        const li = el('li', `ev-${e.kind}`);
-        const at = Date.parse(e.at) / 1000;
-        li.dataset.at = String(at);
-        if (link && Math.abs(at - link.at) <= link.win) li.classList.add('lit');
-        li.append(el('span', 'when mono', clock(e.at)), el('span', 'when mono', e.machine || t.name), el('span', null, e.text));
-        ul.append(li);
-      }
-      card.append(ul);
+  function eventsBlock(t) {
+    const box = el('div', 'evs');
+    box.append(el('h3', null, 'events'));
+    if (!t.events.length) {
+      box.append(el('div', 'empty', 'none yet'));
+      return box;
     }
+    const ul = el('ul', 'evlist');
+    ul.dataset.box = t.name;
+    for (const e of t.events) {
+      const li = el('li', `ev-${e.kind}`);
+      li.dataset.at = String(Date.parse(e.at) / 1000);
+      li.append(el('span', 'when mono', clock(e.at)), el('span', 'when mono', e.machine || t.name), el('span', null, e.text));
+      ul.append(li);
+    }
+    box.append(ul);
+    return box;
+  }
 
-    card.append(el('h3', null, 'error reports from the pages'));
-    if (agentOnly && !t.errors.length) card.append(el('div', 'empty', 'n/a: no api on this box'));
-    else if (t.errors_status) card.append(el('div', 'empty', t.errors_status));
-    else if (!t.errors.length) card.append(el('div', 'empty', `none stored · checked ${ago(t.errors_at, now)}`));
-    else {
-      const table = el('table');
-      for (const r of t.errors) {
-        const tr = el('tr', 'err');
-        const where = r.page + (r.phase ? ` [${r.phase}]` : '');
-        tr.append(el('td', 'mono dim', clock(r.at)), el('td', 'mono', r.machine || r.env || t.name), el('td', 'mono', r.kind), el('td', 'mono', where), el('td', null, r.message));
-        const detail = el('tr');
-        detail.hidden = true;
-        const td = el('td');
-        td.colSpan = 5;
-        const lines = [r.build && `build ${r.build}`, r.env && `env ${r.env}`, r.me && `login ${r.me}`, r.ip && `ip ${r.ip}`, r.ua && `ua ${r.ua}`, r.stack, r.extra && JSON.stringify(r.extra, null, 2)];
-        td.append(el('pre', 'mono', lines.filter(Boolean).join('\n')));
-        detail.append(td);
-        tr.addEventListener('click', () => { detail.hidden = !detail.hidden; });
-        table.append(tr, detail);
-      }
-      card.append(table);
+  const errOpenRows = new Set();
+  const errDetail = new WeakMap();
+  function errorRow(t, r, id) {
+    const key = `${t.name}\u0000${id}`;
+    const tr = el('tr', 'err');
+    tr.tabIndex = 0;
+    tr.dataset.id = id;
+    const where = r.page + (r.phase ? ` [${r.phase}]` : '');
+    tr.append(el('td', 'mono dim', clock(r.at)), el('td', 'mono', r.machine || r.env || t.name), el('td', 'mono', r.kind), el('td', 'mono', where), el('td', null, r.message));
+    const detail = el('tr');
+    detail.hidden = !errOpenRows.has(key);
+    tr.setAttribute('aria-expanded', String(!detail.hidden));
+    const td = el('td');
+    td.colSpan = 5;
+    const lines = [r.build && `build ${r.build}`, r.env && `env ${r.env}`, r.me && `login ${r.me}`, r.ip && `ip ${r.ip}`, r.ua && `ua ${r.ua}`, r.stack, r.extra && JSON.stringify(r.extra, null, 2)];
+    td.append(el('pre', 'mono', lines.filter(Boolean).join('\n')));
+    detail.append(td);
+    const toggle = () => {
+      detail.hidden = !detail.hidden;
+      tr.setAttribute('aria-expanded', String(!detail.hidden));
+      if (detail.hidden) errOpenRows.delete(key);
+      else errOpenRows.add(key);
+    };
+    tr.addEventListener('click', (e) => { if (!window.getSelection().toString()) toggle(); else e.preventDefault(); });
+    tr.addEventListener('keydown', (e) => { if (e.target === tr && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); toggle(); } });
+    errDetail.set(tr, detail);
+    return tr;
+  }
+  function errorsBlock(t, now, prev) {
+    const box = prev || el('div', 'errs');
+    if (!prev) box.append(el('h3', null, 'error reports from the pages'));
+    const msg = agentOnlyOf(t) && !t.errors.length ? 'n/a: no api on this box' : t.errors_status || '';
+    const old = box.children[1] || null;
+    if (msg || !t.errors.length) {
+      const e = part(old && old.matches('div.empty') ? old : null, 'errors', () => {
+        const d = el('div', 'empty');
+        if (msg) d.textContent = msg;
+        else d.append('none stored · checked ', t.errors_at ? age(t.errors_at, now) : '—');
+        return d;
+      });
+      placeKids(box, [box.firstChild, e]);
+      return box;
     }
-    return card;
+    const table = old && old.matches('table') ? old : el('table');
+    const have = new Map();
+    for (const tr of table.querySelectorAll(':scope > tr.err')) have.set(tr.dataset.id, tr);
+    const kids = [];
+    const ids = new Set();
+    for (const r of t.errors) {
+      const id = String(r.id ?? `${r.at}|${r.message}`);
+      if (ids.has(id)) continue;
+      ids.add(id);
+      const tr = have.get(id) || errorRow(t, r, id);
+      kids.push(tr, errDetail.get(tr));
+    }
+    placeKids(table, kids);
+    for (const k of [...errOpenRows]) {
+      const [box2, id] = k.split('\u0000');
+      if ((box2 === t.name && !ids.has(id)) || !state.targets.some((x) => x.name === box2)) errOpenRows.delete(k);
+    }
+    placeKids(box, [box.firstChild, table]);
+    return box;
   }
 
   function seriesFor(box) {
@@ -1688,33 +1899,59 @@
     return g;
   }
 
+  let hostShell = null;
   function hostTab(t, now) {
-    const wrap = el('div', 'host grow');
-    const scroller = el('div', 'hcharts');
-    const charts2 = el('div', 'charts fit');
-    scroller.append(charts2);
+    const key = `${t.name}|${sel.range}`;
+    if (!hostShell || hostShell.key !== key) {
+      const wrap = el('div', 'host grow');
+      const scroller = el('div', 'hcharts');
+      const charts2 = el('div', 'charts fit');
+      scroller.append(charts2);
+      const side = el('aside', 'side');
+      side.dataset.scroll = `host-side-${t.name}`;
+      const sec = el('section');
+      sec.dataset.name = t.name;
+      side.append(sec);
+      wrap.append(scroller, sideGripEl(), side);
+      hostShell = { key, wrap, charts2, side, sec, parts: {}, meta: null };
+    }
+    const HS = hostShell;
+    const P = HS.parts;
+    HS.sec.className = t.status;
+    P.head = part(P.head, `status · ${t.name}`, () => statusHead(t, now));
+    P.grid = part(P.grid, `health · ${t.name}`, () => healthGrid(t));
+    P.events = part(P.events, `events · ${t.name}`, () => eventsBlock(t));
+    P.errors = guard(`errors · ${t.name}`, () => errorsBlock(t, now, P.errors && P.errors.matches('.errs') ? P.errors : null));
+    placeKids(HS.sec, [P.head, P.grid, P.events, P.errors]);
+    const link = hoverLink && hoverLink.box === t.name ? hoverLink : null;
+    for (const li of HS.sec.querySelectorAll('ul.evlist > li')) li.classList.toggle('lit', !!link && Math.abs(Number(li.dataset.at) - link.at) <= link.win);
+    const loose = looseProbes();
+    P.probes = loose.length ? part(P.probes, 'probes', () => probesCard(loose, now)) : null;
+    placeKids(HS.side, [HS.sec, ...(P.probes ? [P.probes] : [])]);
     const s = seriesFor(t.name);
     const latest = (s && s.latest) || null;
     const H = latest ? latest.host : (t.metrics && t.metrics.host) || null;
     const status = (s && s.status) || (t.metrics && t.metrics.status);
-    const side = el('aside', 'side');
-    side.dataset.scroll = `host-side-${t.name}`;
-    side.append(guard(`status · ${t.name}`, () => {
-      const card = statusCard(t, now);
-      card.className = t.status;
-      return card;
-    }));
-    if (looseProbes().length) side.append(guard('probes', () => probesCard(looseProbes(), now)));
-    wrap.append(scroller, sideGripEl(), side);
     if (!H) {
-      const m = el('div', 'meta');
-      m.append(el('p', status ? 'note' : 'empty', status ? `no numbers from this box yet: ${status}` : 'waiting for the first numbers from this box'));
-      charts2.append(m);
-      return wrap;
+      HS.meta = part(HS.meta, 'numbers', () => {
+        const m = el('div', 'meta');
+        m.append(el('p', status ? 'note' : 'empty', status ? `no numbers from this box yet: ${status}` : 'waiting for the first numbers from this box'));
+        return m;
+      });
+      placeKids(HS.charts2, [HS.meta]);
+      return HS.wrap;
     }
-    const meta = el('div', 'meta dim');
-    meta.textContent = [H.hostname && `host ${H.hostname}`, H.cpus && `${H.cpus} cpu${H.cpus > 1 ? 's' : ''}`, has(H.up_secs) && `up ${human(H.up_secs)}`, H.net && `net ${H.net.iface}`, latest && `sampled ${ago(latest.at, now)}`, s && s.agent && `agent ${s.agent.build}, every ${s.agent.every_secs}s`, status, ...((latest && latest.problems) || [])].filter(Boolean).join(' · ');
-    charts2.append(meta);
+    HS.meta = part(HS.meta, 'numbers', () => {
+      const meta = el('div', 'meta dim');
+      const bits = [H.hostname && `host ${H.hostname}`, H.cpus && `${H.cpus} cpu${H.cpus > 1 ? 's' : ''}`, has(H.up_secs) && `up ${human(H.up_secs)}`, H.net && `net ${H.net.iface}`, latest && 'sampled', s && s.agent && `agent ${s.agent.build}, every ${s.agent.every_secs}s`, status, ...((latest && latest.problems) || [])].filter(Boolean);
+      bits.forEach((b, i) => {
+        if (i) meta.append(' · ');
+        if (b === 'sampled' && latest) meta.append('sampled ', age(latest.at, now));
+        else if (/^up /.test(b)) meta.append(el('span', 'live', b));
+        else meta.append(b);
+      });
+      return meta;
+    });
     const S = (s && s.host) || {};
     const disk = (H.disk || [])[0];
     const evAt = list(t.events).map((e) => Date.parse(e.at) / 1000).filter(Number.isFinite);
@@ -1732,8 +1969,8 @@
     if (s && cached && cached.series === s && cached.range === sel.range) {
       for (const c of cached.cs) charts.push(c);
       mark(cached.cs);
-      charts2.append(...cached.tiles);
-      return wrap;
+      placeKids(HS.charts2, [HS.meta, ...cached.tiles]);
+      return HS.wrap;
     }
     const base = charts.length;
     const tiles = [
@@ -1758,12 +1995,12 @@
       tiles.push(chart({ label: 'link to the edge', now, src: s, read: ms, value: L ? [`network ${ms(has(L.rtt_ms) ? L.rtt_ms / 2 : null)} each way`, `server ${ms(L.server_ms)}`, `data ${ms(L.lag_ms)} old`] : '—',
         lines: [{ name: 'network', v: S.net_ms, color: COLORS.blue }, { name: 'server', v: S.server_ms, color: COLORS.green }, { name: 'round trip', v: S.rtt_ms, color: COLORS.violet }] }));
     }
-    charts2.append(...tiles);
+    placeKids(HS.charts2, [HS.meta, ...tiles]);
     mark(charts.slice(base));
     for (const c of charts.slice(base)) watchSize(c);
     if (s) hostBuilt.set(t.name, { series: s, range: sel.range, tiles, cs: charts.slice(base) });
     else hostBuilt.delete(t.name);
-    return wrap;
+    return HS.wrap;
   }
 
   const ZONE_COLORS = [COLORS.cyan, COLORS.green, 'rgb(240 140 90)', 'rgb(220 120 200)', 'rgb(160 200 90)', COLORS.t2, COLORS.yellow, COLORS.white];
@@ -1796,18 +2033,25 @@
     return out;
   }
 
+  let ctrBar = null;
   function containersTab(shown, now) {
-    const bar = el('div', 'row');
-    const seg = el('div', 'seg');
-    seg.setAttribute('role', 'group');
-    seg.setAttribute('aria-label', 'containers view');
-    for (const [id, label] of [['machines', 'machines'], ['table', 'table and graphs'], ['arch', 'architecture']]) {
-      const b = button(null, label, () => choose({ cview: id }));
-      b.setAttribute('aria-pressed', String(sel.cview === id));
-      seg.append(b);
+    if (!ctrBar) {
+      const bar = el('div', 'row');
+      const seg = el('div', 'seg');
+      seg.setAttribute('role', 'group');
+      seg.setAttribute('aria-label', 'containers view');
+      for (const [id, label] of [['machines', 'machines'], ['table', 'table and graphs'], ['arch', 'architecture']]) {
+        const b = button(null, label, () => choose({ cview: id }));
+        b.dataset.view = id;
+        seg.append(b);
+      }
+      bar.append(seg);
+      ctrBar = { bar, seg };
     }
-    bar.append(seg);
+    const { bar, seg } = ctrBar;
+    for (const b of seg.children) b.setAttribute('aria-pressed', String(sel.cview === b.dataset.view));
     if (sel.cview === 'arch') return [bar, guard('architecture', () => archSection(now, bar))];
+    placeKids(bar, [seg]);
     if (sel.cview === 'machines') return [bar, guard('machines', () => machinesView(shown, now))];
     return [bar, guard('containers', () => containerTable(now))];
   }
@@ -1822,18 +2066,33 @@
     'offline-expected': 'switched off on purpose in fleet, so nothing is routed to it and it is not counted as down',
     unknown: 'fleet has not heard from this node yet',
   };
+  let fleetView = null;
   function machinesView(shown, now) {
-    const pane = el('div', 'pane grow');
-    pane.dataset.scroll = 'machines';
-    if (mc.error) pane.append(el('p', 'note', mc.error));
-    if (!mc.data) {
-      if (!mc.error) pane.append(el('p', 'empty', 'loading'));
-      return pane;
+    if (!fleetView) {
+      const pane = el('div', 'pane grow');
+      pane.dataset.scroll = 'machines';
+      fleetView = { pane, grid: el('div', 'machines fleet'), cards: new Map(), note: null, loading: el('p', 'empty', 'loading'), none: el('p', 'empty', 'no machines yet') };
     }
-    const grid = el('div', 'machines fleet');
-    grid.append(...mc.data.machines.map((m) => guard(m.name, () => fleetCard(m, now))));
-    pane.append(mc.data.machines.length ? grid : el('p', 'empty', 'no machines yet'));
-    return pane;
+    const V = fleetView;
+    const kids = [];
+    V.note = mc.error ? part(V.note, 'machines', () => el('p', 'note', mc.error)) : null;
+    if (V.note) kids.push(V.note);
+    if (!mc.data) {
+      if (!mc.error) kids.push(V.loading);
+    } else if (!mc.data.machines.length) {
+      kids.push(V.none);
+    } else {
+      const names = new Set(mc.data.machines.map((m) => m.name));
+      for (const k of [...V.cards.keys()]) if (!names.has(k)) V.cards.delete(k);
+      placeKids(V.grid, mc.data.machines.map((m) => {
+        const c = part(V.cards.get(m.name), m.name, () => fleetCard(m, now));
+        V.cards.set(m.name, c);
+        return c;
+      }));
+      kids.push(V.grid);
+    }
+    placeKids(V.pane, kids);
+    return V.pane;
   }
   function fleetCard(m, now) {
     const status = ['up', 'down', 'off', 'unknown'].includes(m.status) ? m.status : 'unknown';
@@ -1848,8 +2107,12 @@
     const roll = m.roll && typeof m.roll === 'object' && m.roll.service ? m.roll : null;
     if (roll) card.append(el('div', 'msub', `${roll.service} ${roll.k}/${roll.n} ${roll.phase}${roll.since ? ` · ${human(secsSince(roll.since, now))}` : ''}`));
     const seen = m.seen || null;
-    const seenWord = seen ? agoWord(agoSecs(now, seen)) : m.last_ok ? agoWord(agoSecs(now, m.last_ok)) : 'never';
-    if (status === 'down') card.append(el('div', 'fdown', `down · last seen ${seenWord}${m.reason ? ` · ${m.reason}` : ''}`));
+    const seenAt = seen || m.last_ok || null;
+    if (status === 'down') {
+      const down = el('div', 'fdown', 'down · last seen ');
+      down.append(seenAt ? age(seenAt, now) : 'never', m.reason ? ` · ${m.reason}` : '');
+      card.append(down);
+    }
     if (status === 'off') card.append(el('div', 'msub', 'switched off on purpose, not checked'));
     const facts = el('div', 'ffacts');
     const fact = (k, v) => facts.append(el('span', null, k), v instanceof Node ? v : el('span', null, v));
@@ -1867,7 +2130,12 @@
       t.classList.add(fs === 'online' ? 'yes' : fs === 'unreachable' ? 'no' : 'dim');
       fact('fleet', t);
     }
-    fact('last seen', seen ? tipped(seenWord, `its newest sample from its agent, ${clock(seen)}`) : el('span', 'dim', m.metrics_status || 'no sample yet'));
+    let seenFact = el('span', 'dim', m.metrics_status || 'no sample yet');
+    if (seen) {
+      seenFact = tipped('last seen', `its newest sample from its agent, ${clock(seen)}`);
+      seenFact.replaceChildren(age(seen, now));
+    }
+    fact('last seen', seenFact);
     fact('agent', m.agent_build ? el('span', 'mono', m.agent_build) : el('span', 'dim', 'unknown'));
     card.append(facts);
     const cs = m.containers.slice().sort((a, b) => str(a.service || a.name).localeCompare(str(b.service || b.name)));
@@ -1900,7 +2168,14 @@
       const meta = el('span', 'fmeta');
       const bits = [];
       if (c.tag) bits.push(el('span', 'mono', c.tag));
-      if (c.up_since && c.state === 'running') bits.push(`up ${human(secsSince(c.up_since, stale && has(at) ? at : now))}`);
+      if (c.up_since && c.state === 'running') {
+        if (stale && has(at)) bits.push(`up ${human(secsSince(c.up_since, at))}`);
+        else {
+          const up = el('span', null, 'up ');
+          up.append(age(c.up_since, now, 'for'));
+          bits.push(up);
+        }
+      }
       if (c.restarts > 0) bits.push(el('span', 'note', `${c.restarts} restart${c.restarts > 1 ? 's' : ''}`));
       if (has(c.cpu_pct)) bits.push(`cpu ${pct1(c.cpu_pct)}`);
       if (has(c.mem_bytes)) bits.push(`mem ${tightBytes(c.mem_bytes)}${c.mem_limit ? ` / ${tightBytes(c.mem_limit)}` : ''}`);
@@ -1917,6 +2192,15 @@
   const tightBytes = (v) => (!has(v) ? '—' : v >= 10 * 1024 && v < 1024 ** 3 ? `${Math.round(v / (v >= 1024 ** 2 ? 1024 ** 2 : 1024))} ${v >= 1024 ** 2 ? 'MiB' : 'KiB'}` : bytes(v));
   const agoSecs = (ref, iso) => (iso && has(ref) ? Math.max(0, Math.round((ref - Date.parse(iso)) / 1000)) : null);
   const agoWord = (s) => (s === null ? 'never' : `${human(s)} ago`);
+  const AG = (iso) => ({ at: iso || null });
+  const plain = (parts, now) => parts.map((p) => (p && typeof p === 'object' ? agoWord(agoSecs(now, p.at)) : p)).join('');
+  const joinParts = (items) => items.filter((x) => x && x.length && x.some((y) => y)).flatMap((x, i) => (i ? [' · ', ...x] : x));
+  function partsNode(parts, now, cls) {
+    const n = el('div', cls);
+    for (const p of parts) n.append(p && typeof p === 'object' ? (p.at ? age(p.at, now) : 'never') : p);
+    return n;
+  }
+  const runOf = (ok, parts, now) => ({ ok, parts, text: plain(parts, now) });
   function dockerHealth(c, at, now) {
     if (c.state !== 'running') return { g: 'off', word: c.state, tip: `not running (${c.state}), so docker runs no check`, sum: '', runs: [] };
     if (!c.health) return { g: 'none', word: 'no check', tip: 'no healthcheck in its compose service or its image', sum: 'no healthcheck in its compose service or its image', runs: [] };
@@ -1927,15 +2211,16 @@
     if (streak > 0 && c.health !== 'unhealthy') why.push(`${streak} failed in a row`);
     if (stale) why.push('no check in over twice its interval');
     const facts = [
-      last ? `last check ${agoWord(agoSecs(now, last.at))}` : c.check ? 'no check has run yet' : 'this box\u2019s agent sends no check details yet',
-      every ? `every ${human(Math.round(every))}` : '',
-      streak ? `failing streak ${streak}` : '',
-      last && has(last.exit) ? `exit ${last.exit}` : '',
-    ].filter(Boolean);
-    const sum = [...why, ...facts].join(' · ');
+      last ? ['last check ', AG(last.at)] : [c.check ? 'no check has run yet' : 'this box\u2019s agent sends no check details yet'],
+      [every ? `every ${human(Math.round(every))}` : ''],
+      [streak ? `failing streak ${streak}` : ''],
+      [last && has(last.exit) ? `exit ${last.exit}` : ''],
+    ];
+    const sumParts = joinParts([...why.map((w) => [w]), ...facts]);
+    const sum = plain(sumParts, now);
     return {
-      g, word: c.health, sum, tip: `${c.health}${sum ? ` · ${sum}` : ''}${last && last.output ? ` · “${last.output}”` : ''}`,
-      runs: runs.map((r) => ({ ok: r.exit === 0, text: `${agoWord(agoSecs(now, r.at))} · exit ${has(r.exit) ? r.exit : '?'}${has(r.ms) ? ` · ${r.ms} ms` : ''}${r.output ? ` · ${r.output}` : ''}` })),
+      g, word: c.health, sum, sumParts, tip: `${c.health}${sum ? ` · ${sum}` : ''}${last && last.output ? ` · “${last.output}”` : ''}`,
+      runs: runs.map((r) => runOf(r.exit === 0, [AG(r.at), ` · exit ${has(r.exit) ? r.exit : '?'}${has(r.ms) ? ` · ${r.ms} ms` : ''}${r.output ? ` · ${r.output}` : ''}`], now)),
     };
   }
   function apiHealth(c, at, now, serverNow) {
@@ -1955,11 +2240,11 @@
     if (slow) why.push(`slow, over ${SLOW_MS[a.from] || 500} ms`);
     if (stale) why.push('no check in over twice its interval');
     if (fails) why.push(`${fails} of the last ${runs.length} failed`);
-    const facts = [`${who} GETs ${a.path} every ${human(every)}`, `last ${agoWord(agoSecs(now, last.at))}${last.status ? `, ${last.status}` : ''} in ${ms(last.ms)}`];
-    const sum = [...why, ...facts].join(' · ');
+    const sumParts = joinParts([...why.map((w) => [w]), [`${who} GETs ${a.path} every ${human(every)}`], ['last ', AG(last.at), `${last.status ? `, ${last.status}` : ''} in ${ms(last.ms)}`]]);
+    const sum = plain(sumParts, now);
     return {
-      g, word, sum, tip: `${word} · ${sum}`,
-      runs: runs.map((r) => ({ ok: r.ok, text: `${agoWord(agoSecs(now, r.at))} · ${r.ok ? r.status || 'ok' : r.error || r.status || 'failed'} · ${ms(r.ms)}` })),
+      g, word, sum, sumParts, tip: `${word} · ${sum}`,
+      runs: runs.map((r) => runOf(r.ok, [AG(r.at), ` · ${r.ok ? r.status || 'ok' : r.error || r.status || 'failed'} · ${ms(r.ms)}`], now)),
     };
   }
   function probeHealth(p, now) {
@@ -1969,30 +2254,50 @@
     const g = down ? 'bad' : p.failures > 0 ? 'warn' : 'ok';
     const word = down ? (p.status === 'down' ? 'down' : 'missed') : has(p.http_status) ? String(p.http_status) : 'up';
     const facts = down
-      ? [p.reason, `last seen ${agoWord(agoSecs(now, p.last_ok))}`, `checked ${agoWord(agoSecs(now, p.checked_at))}`]
-      : [`answered ${p.http_status} in ${ping(p.latency_ms)}`, p.failures ? `${p.failures} missed in a row` : '', `checked ${agoWord(agoSecs(now, p.checked_at))}`];
-    const sum = [...facts.filter(Boolean), `the monitor GETs ${p.url}; an http answer under 500 counts as up, a 5xx is a miss, no redirect is followed`].join(' · ');
+      ? [[p.reason], ['last seen ', AG(p.last_ok)], ['checked ', AG(p.checked_at)]]
+      : [[`answered ${p.http_status} in ${ping(p.latency_ms)}`], [p.failures ? `${p.failures} missed in a row` : ''], ['checked ', AG(p.checked_at)]];
+    const sumParts = joinParts([...facts, [`the monitor GETs ${p.url}; an http answer under 500 counts as up, a 5xx is a miss, no redirect is followed`]]);
+    const sum = plain(sumParts, now);
     return {
-      g, word, sum, tip: `${word} · ${sum}`,
-      runs: runs.map((r) => ({ ok: r.ok, text: `${agoWord(agoSecs(now, r.at))} · ${r.ok ? r.status || 'answered' : r.error || 'no answer'} · ${ms(r.ms)}` })),
+      g, word, sum, sumParts, tip: `${word} · ${sum}`,
+      runs: runs.map((r) => runOf(r.ok, [AG(r.at), ` · ${r.ok ? r.status || 'answered' : r.error || 'no answer'} · ${ms(r.ms)}`], now)),
     };
   }
   function boxHealth(b, now) {
     if (!b) return null;
     const g = b.status === 'up' ? 'ok' : b.status === 'down' ? 'bad' : 'none';
-    const sum = [b.status === 'down' && b.reason, b.status === 'down' ? `last seen ${agoWord(agoSecs(now, b.last_ok))}` : '', `its box ${b.name} in STATS_TARGETS, checked ${agoWord(agoSecs(now, b.checked_at))}`].filter(Boolean).join(' · ');
-    return { g, word: b.status, sum, tip: `${b.status} · ${sum}`, runs: [] };
+    const sumParts = joinParts([[b.status === 'down' && b.reason], b.status === 'down' ? ['last seen ', AG(b.last_ok)] : null, [`its box ${b.name} in STATS_TARGETS, checked `, AG(b.checked_at)]]);
+    const sum = plain(sumParts, now);
+    return { g, word: b.status, sum, sumParts, tip: `${b.status} · ${sum}`, runs: [] };
   }
-  function probeLine(p, now, named) {
+  function probeLine(p, now, named, one) {
     const h = probeHealth(p, now);
-    const row = el('div', 'probe');
+    const row = el('div', one ? 'probe one' : 'probe');
     row.append(el('span', `pill ${p.status}`, p.status));
     if (named) row.append(el('span', 'pname', p.name));
-    row.append(el('span', 'mono dim', p.url));
-    if (p.status !== 'down' && has(p.http_status)) row.append(el('span', 'mono', `${p.http_status} · ${ping(p.latency_ms)}`));
-    if (p.status === 'down' || h.g === 'bad') row.append(el('span', 'no', `${p.reason || 'no answer'} · last seen ${agoWord(agoSecs(now, p.last_ok))}`));
-    else if (p.failures > 0) row.append(el('span', 'note', `${p.failures} missed: ${p.reason || ''}`));
-    row.append(el('span', 'dim', `24h ${pct(p.uptime_24h)} · checked ${ago(p.checked_at, now)}`));
+    if (one && p.url) {
+      const url = tipped(p.url, p.url);
+      url.dataset.k = '';
+      url.classList.add('mono', 'dim', 'surl');
+      row.append(url);
+    } else row.append(el('span', 'mono dim', p.url));
+    if (one) row.append(el('span', 'mono live', p.status !== 'down' && has(p.http_status) ? `${p.http_status} · ${ping(p.latency_ms)}` : '—'));
+    else if (p.status !== 'down' && has(p.http_status)) row.append(el('span', 'mono live', `${p.http_status} · ${ping(p.latency_ms)}`));
+    if (!one) {
+      if (p.status === 'down' || h.g === 'bad') {
+        const bad = el('span', 'no', `${p.reason || 'no answer'} · last seen `);
+        bad.append(p.last_ok ? age(p.last_ok, now) : 'never');
+        row.append(bad);
+      } else if (p.failures > 0) row.append(el('span', 'note', `${p.failures} missed: ${p.reason || ''}`));
+    }
+    const upText = `24h ${pct(p.uptime_24h)} · checked ${p.checked_at ? agoWord(agoSecs(now, p.checked_at)) : '—'}`;
+    let up = el('span', 'dim');
+    if (one) {
+      up = tipped('', upText);
+      up.classList.add('dim');
+    }
+    up.append(`24h ${pct(p.uptime_24h)} · checked `, p.checked_at ? age(p.checked_at, now) : '—');
+    row.append(up);
     row.title = h.sum;
     return row;
   }
@@ -2013,14 +2318,14 @@
     d.setAttribute('aria-label', `${label}: ${h.tip}`);
     return d;
   }
-  function healthBlock(rows) {
+  function healthBlock(rows, now) {
     const box = el('div', 'hrows');
     for (const [label, h] of rows.filter((r) => r[1])) {
       const row = el('div', 'hrow');
       const head = el('div', 'hhead');
       head.append(el('span', `hd h-${h.g}`), el('b', null, label), el('span', `ht-${h.g}`, h.word));
       row.append(head);
-      if (h.sum) row.append(el('div', 'hsum', h.sum));
+      if (h.sum) row.append(partsNode(h.sumParts || [h.sum], now, 'hsum'));
       if (h.runs.length) {
         const strip = el('div', 'hruns');
         strip.setAttribute('aria-label', `the last ${h.runs.length} results, newest first`);
@@ -2032,16 +2337,49 @@
         const failed = h.runs.find((r) => !r.ok);
         strip.append(el('span', 'dim', `last ${h.runs.length}, newest first`));
         row.append(strip);
-        if (failed) row.append(el('div', 'hout mono', `last failure: ${failed.text}`));
+        if (failed) row.append(partsNode(['last failure: ', ...(failed.parts || [failed.text])], now, 'hout mono'));
       }
       box.append(row);
     }
     return box;
   }
 
+  let ctrTable = null;
+  const serverNowOf = (s, now) => (s && s.now ? Date.parse(s.now) + ((seriesCache.get(s.target) || {}).error && s.received ? Math.max(0, Date.now() - s.received - RANGES[sel.range].every - 5000) : 0) : now);
   function containerTable(now) {
     const boxes = boxesShown();
     const multi = boxes.length > 1;
+    const want = [boxes.join('\u0000'), ...boxes.map((b) => seriesFor(b)), ...boxes.map((b) => (seriesCache.get(b) || {}).error || ''), sel.cq, JSON.stringify(sorts.containers || null), sel.ctr];
+    if (!ctrTable) {
+      ctrTable = { split: el('div', 'split grow'), want: null };
+    }
+    const T = ctrTable;
+    if (T.want && T.want.length === want.length && T.want.every((x, i) => x === want[i])) {
+      for (const b of ctrBuilt.values()) for (const it of b.items.values()) charts.push(it.c);
+      for (const [d, label, f, word] of T.dots) {
+        const h = f(now);
+        if (d.dataset.tip !== h.tip) {
+          d.dataset.tip = h.tip;
+          d.setAttribute('aria-label', `${label}: ${h.tip}`);
+          if (d === hintAt) showHint(d);
+        }
+        d.classList.remove(...[...d.classList].filter((k) => k.startsWith('h-')));
+        d.classList.add(`h-${h.g}`);
+        if (word) {
+          if (word.className !== `ht-${h.g}`) word.className = `ht-${h.g}`;
+          if (word.textContent !== h.word) word.textContent = h.word;
+        }
+      }
+      if (T.health) T.health.node = part(T.health.node, 'health', () => healthBlock(T.health.f(now), now));
+      return T.split;
+    }
+    T.want = want;
+    T.dots = [];
+    const split = T.split;
+    const held = holdHint(split);
+    const focus = holdFocus(split);
+    const oldPane = split.querySelector(':scope > .pane');
+    const keepTop = oldPane ? oldPane.scrollTop : 0, keepLeft = oldPane ? oldPane.scrollLeft : 0;
     const prev = new Map(ctrBuilt);
     ctrBuilt.clear();
     const keptChart = (box, id, s, spec) => {
@@ -2068,17 +2406,23 @@
       const c = seriesCache.get(box);
       if (c && c.error) notes.push(`${box}: ${c.error}`);
       if (s && s.status) notes.push(`${box}: ${s.status}`);
-      const at = s && s.latest ? Date.parse(s.latest.at) : NaN, serverNow = s && s.now ? Date.parse(s.now) : now;
+      const at = s && s.latest ? Date.parse(s.latest.at) : NaN, serverNow = serverNowOf(s, now);
       for (const ct of (s && s.latest && s.latest.containers) || []) {
         if (!words.every((w) => `${box} ${ct.name} ${ct.service || ''} ${ct.project || ''} ${ct.image || ''} ${ct.state}`.toLowerCase().includes(w))) continue;
-        rows.push({ box, c: ct, s, dh: dockerHealth(ct, at, now), ah: apiHealth(ct, at, now, serverNow) });
+        rows.push({ box, c: ct, s, at, serverNow, dh: dockerHealth(ct, at, now), ah: apiHealth(ct, at, now, serverNow) });
       }
     }
-    const split = el('div', 'split grow');
     const pane = el('div', 'pane');
     pane.dataset.scroll = 'ctr-table';
     const right = el('div', 'cstack fit');
-    split.append(pane, right);
+    const done = () => {
+      split.replaceChildren(pane, right);
+      pane.scrollTop = keepTop;
+      pane.scrollLeft = keepLeft;
+      keepHint(split, held);
+      keepFocus(split, focus);
+      return split;
+    };
     const idOf = (r) => `${r.box}\u0000${r.c.name}`;
     let picked = rows.find((r) => idOf(r) === sel.ctr);
     if (!picked) {
@@ -2132,6 +2476,7 @@
       const cs = (s.containers || {})[c.name] || {};
       const tr = el('tr', `ctr${picked === r ? ' on' : ''}`);
       tr.tabIndex = 0;
+      tr.dataset.id = `${r.box}/${c.name}`;
       const name = el('td');
       name.append(el('span', null, c.name));
       if (c.service && c.service !== c.name) name.append(el('span', 'dim', ` ${c.service}`));
@@ -2139,10 +2484,12 @@
       name.title = c.image || '';
       const st = el('td', 'hcell');
       const dots = el('span', 'hdots');
-      dots.append(healthDot('docker health', r.dh), healthDot('http health', r.ah));
-      st.append(dots, c.state === 'running'
-        ? el('span', `ht-${r.dh.g}`, r.dh.word)
-        : el('span', c.state === 'exited' && c.exit_code === 0 ? 'dim' : `st-${c.state}`, c.state + (c.state === 'exited' && has(c.exit_code) ? ` (${c.exit_code})` : '')));
+      const d1 = healthDot('docker health', r.dh), d2 = healthDot('http health', r.ah);
+      const word = c.state === 'running' ? el('span', `ht-${r.dh.g}`, r.dh.word) : null;
+      T.dots.push([d1, 'docker health', (n) => dockerHealth(c, r.at, n), word], [d2, 'http health', (n) => apiHealth(c, r.at, n, serverNowOf(s, n))]);
+      dots.append(d1, d2);
+      st.append(dots, word
+        || el('span', c.state === 'exited' && c.exit_code === 0 ? 'dim' : `st-${c.state}`, c.state + (c.state === 'exited' && has(c.exit_code) ? ` (${c.exit_code})` : '')));
       if (c.restarts > 0) st.append(el('span', 'note', ` · ${c.restarts} restart${c.restarts > 1 ? 's' : ''}`));
       const cell = (metric, text, v, color, max) => {
         const td = el('td', 'cell mono');
@@ -2153,7 +2500,7 @@
       if (multi) tr.append(el('td', 'dim', r.box));
       tr.append(
         name, st,
-        el('td', 'mono', c.up_since ? human(secsSince(c.up_since, now)) : '—'),
+        (() => { const td = el('td', 'mono'); td.append(c.up_since ? age(c.up_since, now, 'for') : '—'); return td; })(),
         cell('cpu', pct1(c.cpu_pct), cs.cpu_pct, COLORS.blue),
         cell('mem', `${bytes(c.mem_bytes)}${c.mem_limit ? ' / ' + bytes(c.mem_limit) : ''}`, cs.mem_bytes, COLORS.violet, c.mem_limit || 0),
         netCell(c.rx_bps, c.tx_bps),
@@ -2164,18 +2511,20 @@
       tr.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
       tbody.append(tr);
     }
+    T.health = null;
     if (!picked) {
       right.append(el('div', 'empty', 'no container to show'));
-      return split;
+      return done();
     }
     const { c, s } = picked;
     const cs = (s.containers || {})[c.name] || {};
     const title = el('div', 'row');
     title.append(el('h2', null, `${c.name}${multi ? ` · ${picked.box}` : ''}`), el('span', c.state === 'running' ? 'st-running' : `st-${c.state}`, c.state));
     const head = el('div', 'ctitle');
-    head.append(title, healthBlock([['docker', picked.dh], ['http', picked.ah]]));
+    const healthOf = (n) => [['docker', dockerHealth(c, picked.at, n)], ['http', apiHealth(c, picked.at, n, serverNowOf(s, n))]];
+    T.health = { f: healthOf, node: part(null, 'health', () => healthBlock(healthOf(now), now)) };
+    head.append(title, T.health.node);
     right.append(head);
-    requestAnimationFrame(() => { if (hintAt && !hintAt.isConnected) hideHint(); });
     const src = s;
     const det = (metric, spec) => keptChart(picked.box, `${c.name}\u0000detail-${metric}`, s, spec);
     right.append(
@@ -2185,7 +2534,7 @@
       det('disk', { label: 'disk io', now, src, read: Bps, value: `r ${Bps(c.read_bps)} · w ${Bps(c.write_bps)}`, lines: [{ name: 'read', v: cs.read_bps, color: COLORS.green }, { name: 'write', v: cs.write_bps, color: COLORS.yellow }] }),
       det('pids', { label: 'pids', now, src, read: num, value: has(c.pids) ? String(c.pids) : '—', lines: [{ name: 'pids', v: cs.pids, color: COLORS.violet }] })
     );
-    return split;
+    return done();
   }
 
   const nodeState = (n, at) => {
@@ -2312,6 +2661,7 @@
         if (back) back.focus();
       }
     };
+    let chipKey = '';
     const sync = () => {
       const f = sel.af;
       for (const b of menu.querySelectorAll('[data-k]')) b.setAttribute('aria-checked', String(f[b.dataset.k].includes(b.dataset.v)));
@@ -2327,6 +2677,9 @@
         const x = data && data.nodes.find((y) => y.id === id);
         return x ? `${x.name}${x.machine ? ` on ${x.machine}` : ''}` : id;
       };
+      const nextKey = JSON.stringify([f, f.c.map(nm)]);
+      if (nextKey === chipKey) return;
+      chipKey = nextKey;
       chips.replaceChildren(...[...f.m.map((v) => ['m', v, v]), ...f.t.map((v) => ['t', v, v]), ...f.c.map((v) => ['c', v, nm(v)])].map(([k, v, label]) => {
         const b = button('afchip', null, () => toggle(k, v));
         if (k === 't') {
@@ -2364,6 +2717,8 @@
         data = d;
         const cs = containers();
         const key = JSON.stringify([list(d.machines).map((m) => [m.name, m.role, statusWord(m), m.containers]), cs.map((n) => [n.id, tagOf(n)])]);
+        if (key === optKey) { sync(); return; }
+        optKey = key;
         legend.replaceChildren(...TAGS.filter(([t]) => cs.some((n) => tagOf(n) === t)).map(([t, c, about]) => {
           const b = button(null, null, () => toggle('t', t));
           b.dataset.tag = t;
@@ -2373,7 +2728,7 @@
           b.title = `${t}: ${about}. click to filter`;
           return b;
         }));
-        if (key !== optKey) { optKey = key; fill(); } else sync();
+        fill();
       },
     };
     return archFilter;
@@ -2404,47 +2759,80 @@
     return n ? n.machine || null : null;
   };
 
+  let archShell = null, archSlots = null;
   function archSection(now, bar) {
     const K = ALL;
     const A = archCache.get(K);
     const data = A && A.data;
-    const shell = el('div', 'archv grow');
+    const seg = bar.firstChild;
     if (!data) {
-      const left = el('div', 'archl');
-      if (A && A.error) left.append(el('p', 'note', A.error));
-      left.append(el('p', 'empty', 'loading'));
-      shell.append(left);
-      return shell;
+      placeKids(bar, [seg]);
+      archShell = part(archShell && archShell.matches('.archv.wait') ? archShell : null, 'architecture', () => {
+        const wait = el('div', 'archv grow wait');
+        const left = el('div', 'archl');
+        if (A && A.error) left.append(el('p', 'note', A.error));
+        left.append(el('p', 'empty', 'loading'));
+        wait.append(left);
+        return wait;
+      });
+      return archShell;
     }
     const fbar = archFilterBar();
     fbar.update(data);
-    const key = `${data.at}|${data.nodes.length}|${data.edges.length}|${JSON.stringify(list(data.machines).map((m) => [m.name, statusWord(m)]))}|${sel.ag}|${sel.fold.join(',')}`;
+    const graded = data.nodes.map((n) => (n.outside ? '' : n.remote ? probeHealth(n.probe, now).g : `${dockerHealth(n, Date.parse(n.at || data.at), now).g}${apiHealth(n, Date.parse(n.at || data.at), now, Date.parse(data.now)).g}`)).join(',');
+    const key = `${data.at}|${data.nodes.length}|${data.edges.length}|${JSON.stringify(list(data.machines).map((m) => [m.name, statusWord(m)]))}|${sel.ag}|${sel.fold.join(',')}|${graded}`;
+    if (!archShell || !archShell.matches('.archv:not(.wait)')) {
+      const shell = el('div', 'archv grow');
+      const left = el('div', 'archl');
+      const side = el('aside', 'side');
+      side.dataset.scroll = 'arch-side';
+      const slots = { error: el('p', 'note'), status: el('p', 'note'), nonet: el('p', 'note'), empty: el('p', 'empty', 'no containers from any machine yet'), graph: el('div'), keyline: el('div') };
+      left.append(slots.error, slots.status, slots.nonet, slots.empty, fbar.bar, slots.graph, slots.keyline);
+      shell.append(left, side);
+      archShell = shell;
+      archSlots = { left, side, slots };
+    }
+    const { left, side, slots } = archSlots;
+    const shell = archShell;
+    if (fbar.bar.parentNode !== left) slots.empty.after(fbar.bar);
     const built = archBuilt.get(K);
-    if (built && built.key === key) {
-      built.error.textContent = (A && A.error) || '';
+    if (built && built.key === key && built.shell === shell) {
+      slots.error.textContent = (A && A.error) || '';
       built.now = now;
-      built.panel(now);
-      bar.append(...built.barParts);
-      return built.shell;
+      const pk = built.pkeyNow();
+      if (pk[2] !== built.pkey[2]) built.refilter();
+      else if (pk.some((x, i) => x !== built.pkey[i])) built.panel(now);
+      else {
+        for (const c of built.sparks) charts.push(c);
+        built.health(now);
+      }
+      placeKids(bar, [seg, ...built.barParts]);
+      return shell;
     }
     const machines = list(data.machines);
     const containers = data.nodes.filter((n) => !n.outside && !n.remote).length;
     const caption = el('h2');
-    const left = el('div', 'archl');
-    const error = el('p', 'note');
+    const error = slots.error;
     error.textContent = (A && A.error) || '';
-    left.append(error);
-    if (data.status) left.append(el('p', 'note', data.status));
-    if (!data.nodes.length && !machines.length) {
-      left.append(el('p', 'empty', 'no containers from any machine yet'));
-      shell.append(left);
+    slots.status.textContent = data.status || '';
+    const none = !data.nodes.length && !machines.length;
+    slots.empty.hidden = !none;
+    slots.keyline.hidden = none;
+    fbar.bar.hidden = none;
+    side.hidden = none;
+    slots.nonet.textContent = data.nodes.some((n) => !n.outside && !n.remote) && !data.nodes.some((n) => n.networks && n.networks.length) ? 'the agents send no networks or ports yet, so only the known connections are drawn and none is checked. ./scripts/deploy.sh stats (or api) on each box brings its agent up to date' : '';
+    if (none) {
+      const g = el('div');
+      slots.graph.replaceWith(g);
+      slots.graph = g;
+      if (built) built.unwatch();
+      archBuilt.delete(K);
+      placeKids(bar, [seg]);
       return shell;
     }
-    if (data.nodes.some((n) => !n.outside && !n.remote) && !data.nodes.some((n) => n.networks && n.networks.length)) left.append(el('p', 'note', 'the agents send no networks or ports yet, so only the known connections are drawn and none is checked. ./scripts/deploy.sh stats (or api) on each box brings its agent up to date'));
 
     const netColor = new Map((data.networks || []).map((n, i) => [n.name, NET_COLORS[i % NET_COLORS.length]]));
-    const side = el('aside', 'side');
-    side.dataset.scroll = 'arch-side';
+    const sparkList = [];
     const graph = archGraph(data, netColor, now, () => {
       writeHash();
       panel(built2.now);
@@ -2465,7 +2853,8 @@
       b.addEventListener('blur', () => graph.light(null));
       nets.append(b);
     }
-    left.append(fbar.bar, graph.wrap);
+    slots.graph.replaceWith(graph.wrap);
+    slots.graph = graph.wrap;
 
     const key2 = el('div', 'keyline');
     const sample = (cls, text) => {
@@ -2481,8 +2870,8 @@
       sample('d-in', DIR_NAME.in), sample('d-out', DIR_NAME.out), sample('d-inter', DIR_NAME.inter), sample('d-inter v-depends_on', 'depends_on'), sample('d-inter x-box', 'across machines'), sample('ctl', 'fleet → machine → container'), sample('ctl watch', 'watched, not in fleet'),
       sample('cut', 'no shared network'), ...(data.nodes.some((n) => n.remote) ? [el('span', 'ht-bad', '┅ another box, not answering')] : []), el('span', 'ht-ok', '■ healthy'), el('span', 'ht-warn', '■ starting, failing or stale'), el('span', 'ht-bad', '■ unhealthy or stopped'), el('span', 'ht-none', '■ no healthcheck'), el('span', 'dim', '▫ exit 0')
     );
-    left.append(key2);
-    shell.append(left, side);
+    slots.keyline.replaceWith(key2);
+    slots.keyline = key2;
 
     const seenNames = new Map();
     for (const n of data.nodes) seenNames.set(n.name, (seenNames.get(n.name) || 0) + 1);
@@ -2535,7 +2924,9 @@
       canvas.setAttribute('role', 'img');
       canvas.setAttribute('aria-label', `${field} over the last hour`);
       const t1 = Math.floor(Date.now() / 1000);
-      charts.push({ canvas, t: s.t, lines: [{ v: series[field], color }], t0: t1 - 3600, t1, gap: s.bucket_secs || 15, max, hover: null, thin: true });
+      const c = { canvas, t: s.t, lines: [{ v: series[field], color }], t0: t1 - 3600, t1, span: 3600, gap: s.bucket_secs || 15, max, hover: null, thin: true };
+      charts.push(c);
+      sparkList.push(c);
       return canvas;
     };
     const tagChip = (n) => {
@@ -2547,9 +2938,22 @@
       c.title = TAGS.find((x) => x[0] === t)[2];
       return c;
     };
+    const pkeyNow = () => {
+      const m = pinnedMachine();
+      return [pinned.get(K), data.edges.indexOf(litEdge.get(K)), JSON.stringify(sel.af), m ? (sparkCache.get(m) || {}).data : null];
+    };
     function panel(when) {
+      const top = side.scrollTop;
+      fillPanel(when);
+      side.scrollTop = top;
+      built2.pkey = pkeyNow();
+    }
+    let healthNow = null;
+    function fillPanel(when) {
+      healthNow = null;
       const p = pinned.get(K);
       const n = p && data.nodes.find((x) => x.id === p);
+      sparkList.length = 0;
       side.replaceChildren();
       graph.pin(p);
       archStep = null;
@@ -2580,8 +2984,16 @@
       head.append(el('span', `pill ${st}`, n.outside ? 'outside' : n.remote ? (n.state === 'running' ? 'up' : 'down') : n.state === 'running' ? (n.health || 'running') : n.state));
       const chip = tagChip(n);
       if (chip) head.append(chip);
-      if (n.up_since && n.state === 'running') head.append(el('span', 'muted', `up ${human(secsSince(n.up_since, when))}`));
-      if (n.remote && n.state !== 'running') head.append(el('span', 'muted', `last seen ${agoWord(agoSecs(when, n.probe && n.probe.last_ok))}`));
+      if (n.up_since && n.state === 'running') {
+        const up = el('span', 'muted', 'up ');
+        up.append(age(n.up_since, when, 'for'));
+        head.append(up);
+      }
+      if (n.remote && n.state !== 'running') {
+        const seen = el('span', 'muted', 'last seen ');
+        seen.append(n.probe && n.probe.last_ok ? age(n.probe.last_ok, when) : 'never');
+        head.append(seen);
+      }
       const close = button('dim', '✕', () => { pinned.set(K, null); graph.pin(null); writeHash(); panel(when); });
       close.style.cssText = 'margin-left: auto; background: none; border: 0;';
       close.setAttribute('aria-label', 'close');
@@ -2614,9 +3026,13 @@
       if (n.description) side.append(el('p', 'desc', n.description));
       if (n.remote) {
         side.append(el('p', 'note', n.box ? `on its own box, ${n.box.name}: its containers, numbers and timings are under that box` : `on another box (${String(n.lane || '').replace(/^another box, /, '')}), seen only from outside: no docker numbers or timings until an agent runs there and its box is in STATS_TARGETS`));
-        side.append(el('h3', null, 'health'), healthBlock([['probe', probeHealth(n.probe, when)], ['box', boxHealth(n.box, when)]]));
+        const rows = (w) => [['probe', probeHealth(n.probe, w)], ['box', boxHealth(n.box, w)]];
+        healthNow = { f: rows, node: part(null, 'health', () => healthBlock(rows(when), when)) };
+        side.append(el('h3', null, 'health'), healthNow.node);
       } else if (!n.outside) {
-        side.append(el('h3', null, 'health'), healthBlock([['docker', dockerHealth(n, atOf(n), when)], ['http', apiHealth(n, atOf(n), when, Date.parse(data.now))], ['probe', n.probe ? probeHealth(n.probe, when) : null]]));
+        const rows = (w) => [['docker', dockerHealth(n, atOf(n), w)], ['http', apiHealth(n, atOf(n), w, Date.parse(data.now))], ['probe', n.probe ? probeHealth(n.probe, w) : null]];
+        healthNow = { f: rows, node: part(null, 'health', () => healthBlock(rows(when), when)) };
+        side.append(el('h3', null, 'health'), healthNow.node);
         side.append(el('h3', null, 'usage'));
         if (n.state === 'running') {
           const cpus = hostOf(n).cpus, total = hostOf(n).mem_total;
@@ -2674,9 +3090,9 @@
       caption.textContent = `Architecture (${containers} containers on ${machines.length} machine${machines.length === 1 ? '' : 's'}, ${data.edges.length} connections${hits === null ? '' : `, ${hits} chosen`})`;
     };
     captionText();
-    const built2 = { key, shell, panel, error, barParts: [caption, nets], unwatch: graph.unwatch, now, refilter: () => { captionText(); graph.refilter(); panel(built2.now); } };
+    const built2 = { key, shell, panel, pkeyNow, pkey: [], health: (w) => { if (healthNow && healthNow.node.isConnected) healthNow.node = part(healthNow.node, 'health', () => healthBlock(healthNow.f(w), w)); }, sparks: sparkList, error, barParts: [caption, nets], unwatch: graph.unwatch, now, refilter: () => { captionText(); graph.refilter(); panel(built2.now); } };
     panel(now);
-    bar.append(...built2.barParts);
+    placeKids(bar, [seg, ...built2.barParts]);
     if (built) built.unwatch();
     archBuilt.set(K, built2);
     return shell;
@@ -3919,6 +4335,7 @@
     if (!v.ui) timingBuild(v);
     const ui = v.ui;
     tcharts.length = 0;
+    tchartsOf = v;
     const shown = boxShown();
     const multi = shown === ALL && state.targets.length > 1;
     const target = shown === ALL ? null : shown;
@@ -4039,10 +4456,24 @@
     timingDrawer(v, now);
     for (const c of tcharts) draw(c);
     ui.sig = timingSig(v);
+    ui.bucket = timingBucket();
   }
 
+  const timingBucket = () => (tm.data ? Math.floor(timingNow() / 1000 / (Number(tm.data.bucket_secs) || 60)) : 0);
+  function moveDrawer(v) {
+    const b = timingBucket();
+    if (v.ui.bucket === b) return;
+    v.ui.bucket = b;
+    const t1 = Math.floor(timingNow() / 1000), t0 = t1 - RANGES[sel.range].secs;
+    for (const c of tcharts) {
+      if (!c.canvas.closest('.drawer')) continue;
+      c.t0 = t0;
+      c.t1 = t1;
+      draw(c);
+    }
+  }
   function timingSig(v) {
-    return `${tm.data ? tm.data.received : 0}|${tm.error}|${boxShown()}|${v.open}|${v.detail ? `${v.detail.id}|${v.detail.received || v.detail.error}` : ''}`;
+    return `${tm.sig || ''}|${kindsFolded}|${errView}|${JSON.stringify(sorts.errors || null)}|${tm.error}|${boxShown()}|${v.q}|${[...v.pick].sort().join(',')}|${v.errs}|${v.sort}|${v.dir}|${hideHealth}|${v.open}|${v.detail ? `${v.detail.id}|${v.detail.sig || v.detail.error}` : ''}`;
   }
 
   function findRow(id) {
@@ -4462,7 +4893,11 @@
       b.replaceChildren(el('b', null, count(v)), document.createTextNode(` ${r.word}`));
       parts.push(b);
     });
-    if (!shownCounts.length) parts.push(el('span', null, c.k));
+    if (!shownCounts.length) {
+      const word = tipped(c.k, c.tip);
+      word.classList.add('sw');
+      parts.push(word);
+    }
     $site.classList.toggle('old', c.old);
     $site.replaceChildren(...parts);
     keepHint($site, held);
@@ -4648,10 +5083,24 @@
         n(c.chunk_stuck, 'bad'),
         el('td', 'dsub', d.subject),
       );
-      tr.addEventListener('click', (ev) => {
-        if (ev.target.closest('a, button, input, label')) return;
+      tr.tabIndex = 0;
+      tr.dataset.release = d.release;
+      tr.setAttribute('aria-expanded', String(dp.open === d.release));
+      const flipRow = () => {
         dp.open = dp.open === d.release ? '' : d.release;
         render();
+        const again = [...document.querySelectorAll('table.dps tr.pick')].find((x) => x.dataset.release === d.release);
+        if (again) again.focus({ preventScroll: true });
+      };
+      tr.addEventListener('click', (ev) => {
+        if (ev.target.closest('a, button, input, label')) return;
+        if (window.getSelection().toString()) { ev.preventDefault(); return; }
+        flipRow();
+      });
+      tr.addEventListener('keydown', (ev) => {
+        if (ev.target !== tr || (ev.key !== 'Enter' && ev.key !== ' ')) return;
+        ev.preventDefault();
+        flipRow();
       });
       frag.append(tr);
       if (dp.open && dp.open === d.release) frag.append(slotDetail(d, 10 + machines.length));
@@ -5755,7 +6204,18 @@
       console.error('render', e);
       problems.set('draw page', `could not draw the page: ${e && e.message ? e.message : e}`);
     }
+    if (hintAt && !hintAt.isConnected) hideHint();
     renderStatus();
+  }
+
+  function slideCharts(list, now) {
+    const t1 = Math.floor(now / 1000);
+    for (const c of list) {
+      if (!c.span || !c.gap || Math.floor(c.t1 / c.gap) === Math.floor(t1 / c.gap)) continue;
+      c.t1 = t1;
+      c.t0 = t1 - c.span;
+      c.dirty = true;
+    }
   }
 
   function renderPage() {
@@ -5781,7 +6241,10 @@
     if (v) {
       if (!v.ui) timingBuild(v);
       mount([v.ui.sec]);
-      if (v.ui.sig === timingSig(v)) return;
+      if (v.ui.sig === timingSig(v) && tchartsOf === v) {
+        moveDrawer(v);
+        return;
+      }
       const failed = guard(v.name, () => { timingRender(v); return null; });
       if (failed) mount([v.ui.sec, failed]);
       return;
@@ -5804,6 +6267,8 @@
         if (card) card.scrollIntoView({ block: 'nearest', inline: 'nearest' });
       }
     }
+    refreshAges($main, now);
+    slideCharts(charts, now);
     requestAnimationFrame(() => {
       for (const c of charts) {
         if (!c.dirty) continue;
@@ -5836,6 +6301,7 @@
     return d;
   }
 
+  const dataSig = (d, skip) => JSON.stringify(d, (k, v) => (skip.includes(k) ? undefined : v));
   async function loadSeries(box, force) {
     const key = `${box}|${sel.range}`;
     const c = seriesCache.get(box) || {};
@@ -5844,7 +6310,13 @@
     try {
       const s = await getJson(`/api/monitor/metrics?target=${encodeURIComponent(box)}&range=${sel.range}`);
       const cur = seriesCache.get(box);
-      if (cur.key === key) { cur.data = normSeries(s); cur.error = null; }
+      if (cur.key === key) {
+        const next = normSeries(s);
+        const sig = dataSig(next, ['now', 'received', 'checked_at']);
+        if (cur.data && cur.sig === sig) Object.assign(cur.data, { now: next.now, received: next.received, checked_at: next.checked_at });
+        else { cur.data = next; cur.sig = sig; }
+        cur.error = null;
+      }
       problems.delete(`series ${box}`);
     } catch (e) {
       const cur = seriesCache.get(box);
@@ -5937,9 +6409,14 @@
     md.at = Date.now();
     try {
       const [summary, allow, bans, blocks] = await Promise.all([getJson('/api/monitor/mod'), getJson('/api/monitor/mod/allow'), getJson(modBansUrl()), getJson(modBlocksUrl())]);
-      md.data = { summary: obj(summary), allow: list(allow.rows), bans: list(bans.rows), blocks: list(blocks.rows) };
+      const next = { summary: obj(summary), allow: list(allow.rows), bans: list(bans.rows), blocks: list(blocks.rows) };
+      const sig = dataSig(next, ['received']);
+      if (sig !== md.sig || md.error) {
+        md.data = next;
+        md.sig = sig;
+        md.ver++;
+      }
       md.error = null;
-      md.ver++;
     } catch (e) {
       md.error = whyOf(e);
     }
@@ -5953,6 +6430,7 @@
       const bans = await getJson(modBansUrl());
       if (q !== md.q || !md.data) return false;
       md.data = { ...md.data, bans: list(bans.rows) };
+      md.sig = '';
       md.error = null;
     } catch (e) {
       md.error = whyOf(e);
@@ -5970,6 +6448,7 @@
       const blocks = await getJson(want);
       if (want !== modBlocksUrl() || !md.data) return false;
       md.data = { ...md.data, blocks: list(blocks.rows) };
+      md.sig = '';
       md.error = null;
     } catch (e) {
       md.error = whyOf(e);
@@ -5986,6 +6465,7 @@
       const d = await getJson(`/api/monitor/timings?range=${sel.range}`);
       if (d.range !== sel.range) return false;
       tm.data = normTimings(d);
+      tm.sig = dataSig(d, ['now', 'received']);
       tm.error = null;
     } catch (e) {
       tm.at = 0;
@@ -6008,7 +6488,7 @@
       : Promise.resolve({ rows: [] });
     try {
       const [d, p, f] = await Promise.all([get(key), pair ? get(pair.key).catch(() => null) : null, faults]);
-      if (v.open === id) v.detail = { ...normDetail(d), id, pair: p ? normDetail(p) : null, faults: f };
+      if (v.open === id) v.detail = { ...normDetail(d), id, pair: p ? normDetail(p) : null, faults: f, sig: dataSig([d, p, f], ['now', 'received']) };
     } catch (e) {
       if (v.open === id) v.detail = { id, error: `could not load the graphs: ${e.message}` };
     }
@@ -6038,12 +6518,17 @@
     if (changed.some(Boolean)) render();
   }
 
+  const ME_WAIT = 1500;
+  let drawn = false, meArrived = null;
+  const meDone = new Promise((ok) => { meArrived = ok; });
+  const headerReady = () => document.querySelector('header.top').classList.remove('wait');
   async function loadState() {
     let next;
     try {
       next = normState(await getJson('/api/monitor'));
     } catch (e) {
       stateError = state ? `could not refresh (${e.message}). as of ${clock(new Date(state.received).toISOString())}` : `could not load: ${e.message}`;
+      headerReady();
       renderStatus();
       return;
     }
@@ -6056,6 +6541,12 @@
     state = next;
     stateError = null;
     render();
+    if (!drawn) {
+      await Promise.race([meDone, new Promise((ok) => setTimeout(ok, ME_WAIT))]);
+      drawn = true;
+      headerReady();
+      render();
+    }
   }
 
   async function tick() {
@@ -6068,7 +6559,11 @@
       $me.replaceChildren();
       return;
     }
-    const who = el('span', 'who', me.user);
+    const who = tipped((me.user.match(/[a-z0-9]/i) || ['?'])[0], me.user);
+    who.dataset.k = '';
+    who.classList.add('who', 'av');
+    who.setAttribute('role', 'img');
+    who.setAttribute('aria-label', me.user);
     who.id = 'me-user';
     const open = el('button', 'signout', 'change password');
     open.id = 'pw-open';
@@ -6309,9 +6804,7 @@
 
   function renderGitHub(me) {
     if (me.account && me.level === 'edit' && !me.github) {
-      const can = el('span', 'ro', 'can edit');
-      can.id = 'gh-can-edit';
-      $gh.replaceChildren(can);
+      $gh.replaceChildren();
       return;
     }
     if (me.github && me.editing === 'on') {
@@ -6321,14 +6814,15 @@
       face.alt = '';
       face.width = 20;
       face.height = 20;
-      const who = el('span', 'who', `@${me.github.login}`);
+      const who = tipped('', `@${me.github.login}`);
       who.id = 'gh-login';
-      $gh.replaceChildren(face, who);
+      who.setAttribute('role', 'img');
+      who.setAttribute('aria-label', `@${me.github.login}`);
+      who.append(face);
+      $gh.replaceChildren(who);
       return;
     }
-    const ro = el('span', 'ro', 'read-only');
-    ro.id = 'gh-read-only';
-    const go = el('button', 'signout go', 'sign in with github to edit');
+    const go = el('button', 'signout go', 'edit with github');
     go.id = 'gh-start';
     go.type = 'button';
     if (me.editing === 'unconfigured') {
@@ -6339,24 +6833,25 @@
       wrap.dataset.tip = 'github sign-in is not set up';
       wrap.setAttribute('aria-describedby', 'hint');
       wrap.append(go);
-      $gh.replaceChildren(ro, wrap);
+      $gh.replaceChildren(wrap);
       return;
     }
     go.addEventListener('click', () => location.assign('/api/monitor/github/start'));
-    $gh.replaceChildren(ro, go);
+    $gh.replaceChildren(go);
   }
 
   async function loadGitHub() {
     try {
       const me = await getJson('/api/monitor/me');
       st.edit = !!(me.github && me.editing === 'on');
-      render();
       renderGitHub(me);
       renderMe(me);
+      if (drawn) render();
     } catch (e) {
       $gh.replaceChildren();
       $me.replaceChildren();
     }
+    meArrived();
   }
 
   function githubDenied() {
