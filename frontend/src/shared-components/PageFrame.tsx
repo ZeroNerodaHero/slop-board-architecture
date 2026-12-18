@@ -179,7 +179,11 @@ function useCurrentPart(on: boolean, main: RefObject<HTMLElement | null>, row: R
     let frame = 0;
     const read = () => {
       frame = 0;
-      const foot = row.current?.getBoundingClientRect().bottom ?? 0;
+      const top = row.current?.getBoundingClientRect().bottom ?? 0;
+      const max = document.documentElement.scrollHeight - window.innerHeight;
+      const room = Math.min(window.innerHeight, max);
+      const lift = room > 0 ? Math.min(1, Math.max(0, (window.scrollY - max + room) / room)) : 0;
+      const foot = top + (window.innerHeight - top) * lift;
       let at: string | null = null;
       for (const section of page.querySelectorAll<HTMLElement>('section[data-title]')) {
         if (at !== null && section.getBoundingClientRect().top > foot + 1) break;

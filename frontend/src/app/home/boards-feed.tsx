@@ -109,7 +109,7 @@ export function SiteNews() {
   const headlines = useSiteNews().posts
   return (
     <div className="flex shrink-0 flex-col gap-6 md:flex-row">
-      <section aria-labelledby="home-news-title" className={PANE}>
+      <section aria-labelledby="home-news-title" data-title="site news" className={PANE}>
         <h2 className="flex min-h-9 items-center justify-between gap-2">
           <span id="home-news-title" className={cn(SECTION_TITLE, OFFLINE_LINE, 'text-sm')}>
             site news
@@ -134,7 +134,7 @@ export function SiteNews() {
           })}
         </ul>
       </section>
-      <section aria-labelledby="new-title" className={PANE}>
+      <section aria-labelledby="new-title" data-title="new posts" className={PANE}>
         <h2 className="flex min-h-9 items-center">
           <NewPill />
         </h2>
