@@ -4,13 +4,12 @@ import { listPosts } from './api';
 import { byId, List, More, ROW, Thumb, usePaged, When } from './board-kit';
 import { BanForm } from './BoardForms';
 import { cn } from './cn';
-import { Button, Chip, Notice } from './ui';
+import { Button, Chip } from './ui';
 
 export function BoardPosts({ slug, thread, onRefused }: { slug: string; thread: string; onRefused: () => void }) {
   const fetchPage = useCallback((page: number) => listPosts(slug, thread, page), [slug, thread]);
   const posts = usePaged('posts-note', fetchPage, byId, onRefused);
   const [banning, setBanning] = useState<number | null>(null);
-  const [banned, setBanned] = useState(false);
 
   return (
     <div id="posts-page" className="flex min-w-0 flex-col gap-4">
@@ -53,18 +52,7 @@ export function BoardPosts({ slug, thread, onRefused }: { slug: string; thread: 
         )}
       </List>
       <More id="posts-more" more={posts.more} busy={posts.busy} onMore={posts.next} />
-      {banning !== null && (
-        <BanForm
-          postId={banning}
-          onClose={() => setBanning(null)}
-          onDone={() => {
-            setBanned(true);
-            setBanning(null);
-          }}
-          onRefused={onRefused}
-        />
-      )}
-      <Notice id="post-banned" open={banned} text="banned" onClose={() => setBanned(false)} />
+      {banning !== null && <BanForm postId={banning} onClose={() => setBanning(null)} onDone={() => setBanning(null)} onRefused={onRefused} />}
       {posts.notice}
     </div>
   );
