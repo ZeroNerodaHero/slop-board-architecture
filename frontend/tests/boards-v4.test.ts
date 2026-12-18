@@ -154,8 +154,7 @@ test('hide words opens a ConfirmDialog and saves to the account or this browser'
 
 test('a post is anonymous or the account, with one toggle', () => {
   assert.doesNotMatch(compose, /Checkbox|type="checkbox"/)
-  assert.match(compose, /post as anon/)
-  assert.match(compose, /post as \$\{account\.name\}/)
+  assert.match(compose, /const tip = `post as \$\{account\.name\}`/)
   assert.match(compose, /aria-pressed/)
   assert.match(compose, /if \(!account\) return null/)
   assert.match(compose, /localStorage/)
@@ -232,7 +231,7 @@ test('replies use the group composer and the group reply bar', () => {
   assert.doesNotMatch(thread, /report/)
   assert.match(thread, /file: reply\.file/)
   assert.match(thread, /PostText/)
-  assert.match(thread, /No\.\$\{/)
+  assert.match(thread, /`no\.\$\{id\}`/)
   assert.doesNotMatch(compose, /aria-label="replace"|replace image/)
 })
 

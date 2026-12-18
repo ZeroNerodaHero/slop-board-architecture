@@ -232,7 +232,7 @@ function PostAs({
   setOn: (next: boolean) => void
 }) {
   if (!account) return null
-  const tip = on ? `post as ${account.name}` : 'post as anon'
+  const tip = `post as ${account.name}`
   return (
     <Tooltip content={tip}>
       <button
@@ -492,12 +492,12 @@ function BoardComposer({
   }, [quoteAt])
 
   return (
-    <div className="relative" onPaste={paste}>
+    <div onPaste={paste}>
       {reply && (
         <div
           id="chat-replying"
           data-reply-to={reply.id}
-          className="mb-1.5 flex items-center gap-2 border-l-2 border-primaryBlue bg-backgroundTertiary py-0.5 pl-2 text-xs"
+          className="absolute inset-x-2 bottom-full mb-1.5 flex items-center gap-2 border-l-2 border-primaryBlue bg-backgroundTertiary py-0.5 pl-2 text-xs"
         >
           <span className="min-w-0 flex-1 truncate text-textSecondary">
             replying to <span className="font-semibold text-textPrimary">{reply.name}</span>

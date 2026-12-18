@@ -1,20 +1,25 @@
 import { RiUserLine } from '@remixicon/react'
-import { type ReactNode, useEffect, useRef, useState } from 'react'
+import { type ReactNode, useState } from 'react'
 import { createPortal } from 'react-dom'
 
 import { greenLine } from '@/app/board/catalog'
 import type { Post } from '@/contracts/model'
 import { clock, stamp } from '@/shared-components/ChatLine'
+import { ConfirmDialog } from '@/shared-components/ConfirmDialog'
 import { Face } from '@/shared-components/Face'
-import { SHEET_DIALOG } from '@/shared-components/MobileSheet'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { cn } from '@/utils/cn'
 
 const QUOTE = />>(\d+)/g
 
-export function backlinkCount(posts: Post[], id: number): number {
-  const mark = `>>${id}`
-  return posts.filter((post) => post.id !== id && post.text.includes(mark)).length
+export function backlinkCounts(posts: Post[]): Map<number, number> {
+  const counts = new Map<number, number>()
+  for (const post of posts) {
+    const ids = new Set(Array.from(post.text.matchAll(QUOTE), (match) => Number(match[1])))
+    ids.delete(post.id)
+    for (const id of ids) counts.set(id, (counts.get(id) ?? 0) + 1)
+  }
+  return counts
 }
 
 function previewText(text: string): string {
@@ -32,17 +37,7 @@ export function PostText({
 }) {
   const [hover, setHover] = useState<{ id: number; top: number; left: number } | null>(null)
   const [sheet, setSheet] = useState<number | null>(null)
-  const dialogRef = useRef<HTMLDialogElement | null>(null)
   const paras = text.split(/\n\n+/)
-  useEffect(() => {
-    const dialog = dialogRef.current
-    if (sheet === null || !dialog) return
-    dialog.showModal()
-    return () => {
-      if (dialog.open) dialog.close()
-    }
-  }, [sheet])
-  const quoted = sheet !== null ? known.get(sheet) : undefined
   return (
     <>
       {paras.map((para, i) => (
@@ -57,7 +52,7 @@ export function PostText({
       {hover &&
         createPortal(
           <div
-            className="pointer-events-none fixed z-[70] w-64 rounded-card border border-primaryStroke bg-backgroundSecondary p-2 text-xs text-textPrimary"
+            className="pointer-events-none fixed z-[60] w-64 rounded-card border border-primaryStroke bg-backgroundSecondary p-2 text-xs text-textPrimary"
             style={{ top: hover.top, left: hover.left }}
           >
             <QuoteBody post={known.get(hover.id)} />
@@ -65,30 +60,26 @@ export function PostText({
           document.body
         )}
       {sheet !== null && (
-        <dialog
-          ref={dialogRef}
-          className={cn(
-            'w-[min(420px,calc(100vw-2rem))] rounded-panel border border-primaryStroke bg-backgroundSecondary p-4 text-textPrimary backdrop:bg-black/60',
-            SHEET_DIALOG
-          )}
-          onClose={() => setSheet(null)}
+        <ConfirmDialog
+          id="quote-sheet"
+          title="quoted post"
+          alone
+          yes="close"
+          yesVariant="secondary"
+          onYes={() => setSheet(null)}
+          onNo={() => setSheet(null)}
         >
-          <QuoteBody post={quoted} />
-          <button
-            type="button"
-            className="mt-3 rounded-control border border-primaryStroke px-3 py-1 text-xs focus-visible:border-primaryBlue focus-visible:outline-none"
-            onClick={() => dialogRef.current?.close()}
-          >
-            close
-          </button>
-        </dialog>
+          <div className={cn('w-full', known.has(sheet) ? 'text-left' : 'text-center')}>
+            <QuoteBody post={known.get(sheet)} />
+          </div>
+        </ConfirmDialog>
       )}
     </>
   )
 }
 
 export function AuthorMark({ post }: { post: Post }) {
-  if (post.author) return <Face name={post.author.name} version={post.author.avatar} className="h-5 w-5 shrink-0 rounded-none" />
+  if (post.author) return <Face name={post.author.name} version={post.author.avatar} className="h-5 w-5 shrink-0 rounded-avatar" />
   return (
     <span aria-hidden className="flex h-5 w-5 shrink-0 items-center justify-center text-decrease">
       <RiUserLine size={14} aria-hidden />
@@ -106,7 +97,7 @@ function QuoteBody({ post }: { post: Post | undefined }) {
           {post.author?.name ?? 'anonymous'}
         </span>
         <span className="inline-flex shrink-0 items-baseline gap-1.5 whitespace-nowrap font-code text-xs text-textTertiary">
-          {`No.${post.id}`}
+          {`no.${post.id}`}
           <Tooltip content={stamp(post.at)}>
             <time dateTime={new Date(post.at).toISOString()}>{clock(post.at)}</time>
           </Tooltip>
@@ -115,6 +106,11 @@ function QuoteBody({ post }: { post: Post | undefined }) {
       {post.text && <p className="mt-1 line-clamp-6 whitespace-pre-wrap text-sm text-textPrimary">{previewText(post.text)}</p>}
     </div>
   )
+}
+
+function previewAt(id: number, el: HTMLElement) {
+  const box = el.getBoundingClientRect()
+  return { id, top: box.bottom + 6, left: Math.max(8, Math.min(box.left, window.innerWidth - 272)) }
 }
 
 function pieces(
@@ -134,21 +130,21 @@ function pieces(
       <button
         key={`${start}-${id}`}
         type="button"
-        className="text-primaryBlue hover:underline"
+        className="rounded-control text-primaryBlue hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue"
         onPointerEnter={(e) => {
-          if (e.pointerType !== 'mouse') return
-          const box = e.currentTarget.getBoundingClientRect()
-          setHover({ id, top: box.bottom + 6, left: Math.max(8, Math.min(box.left, window.innerWidth - 272)) })
+          if (e.pointerType === 'mouse') setHover(previewAt(id, e.currentTarget))
         }}
         onPointerLeave={(e) => {
           if (e.pointerType === 'mouse') setHover(null)
         }}
+        onFocus={(e) => {
+          if (e.currentTarget.matches(':focus-visible')) setHover(previewAt(id, e.currentTarget))
+        }}
+        onBlur={() => setHover(null)}
         onClick={() => {
-          if (window.matchMedia('(hover: none)').matches) {
-            setSheet(id)
-            return
-          }
-          if (known.has(id)) onJump(id)
+          setHover(null)
+          if (known.has(id) && !window.matchMedia('(hover: none)').matches) onJump(id)
+          else setSheet(id)
         }}
       >
         {`>>${id}`}
