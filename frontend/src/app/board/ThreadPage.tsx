@@ -416,7 +416,7 @@ export function ThreadPage({
               onScroll={loadNear}
               className={cn('min-h-0 px-1 text-sm', pinned ? 'flex-1 overflow-y-auto overscroll-contain' : 'overflow-visible')}
             >
-              <div ref={posts} className={cn(!closed && 'pb-8 max-md:pb-14')}>
+              <div ref={posts} className={cn(!closed && 'pb-9')}>
               {thread.posts.map((post, index) => (
                 <PostLine
                   key={post.id}

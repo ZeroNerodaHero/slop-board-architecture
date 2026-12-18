@@ -508,7 +508,7 @@ function BoardComposer({
               id="chat-reply-cancel"
               type="button"
               aria-label="cancel reply"
-              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-control text-textTertiary hover:text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue max-md:h-11 max-md:w-11"
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-control text-textTertiary hover:text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue max-md:-my-2.5 max-md:h-11 max-md:w-11"
               onClick={() => {
                 onClearReply?.()
                 textRef.current?.focus()

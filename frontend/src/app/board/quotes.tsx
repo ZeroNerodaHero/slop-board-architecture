@@ -52,7 +52,7 @@ export function PostText({
       {hover &&
         createPortal(
           <div
-            className="pointer-events-none fixed z-[60] w-64 rounded-card border border-primaryStroke bg-backgroundSecondary p-2 text-xs text-textPrimary"
+            className="pointer-events-none fixed z-[70] w-64 rounded-card border border-primaryStroke bg-backgroundSecondary p-2 text-xs text-textPrimary"
             style={{ top: hover.top, left: hover.left }}
           >
             <QuoteBody post={known.get(hover.id)} />
@@ -65,7 +65,6 @@ export function PostText({
           title="quoted post"
           alone
           yes="close"
-          yesVariant="secondary"
           onYes={() => setSheet(null)}
           onNo={() => setSheet(null)}
         >
@@ -88,7 +87,7 @@ export function AuthorMark({ post }: { post: Post }) {
 }
 
 function QuoteBody({ post }: { post: Post | undefined }) {
-  if (!post) return <p className="text-textTertiary">missing</p>
+  if (!post) return <p className="text-textTertiary">not loaded</p>
   return (
     <div>
       <div className="flex min-w-0 flex-nowrap items-baseline gap-1.5">
