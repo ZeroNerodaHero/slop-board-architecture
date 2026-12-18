@@ -114,6 +114,15 @@ test('a call after the answer settles asks again', async () => {
   assert.equal(asked(ALL), 2)
 })
 
+test('a failed shared request is not kept', async () => {
+  serve({ ...OWN, [ALL]: 'drop' })
+  await sharedThreads('tech')
+  routes[ALL] = { status: 200, body: { boards: [{ slug: 'tech', threads: [card('tech', 'z')], next: null }] } }
+  assert.deepEqual(slugs(await sharedThreads('tech')), ['z'])
+  assert.equal(asked(ALL), 2)
+  assert.equal(asked(TECH), 1)
+})
+
 test('one board alone never asks the shared route', async () => {
   serve(OWN)
   assert.deepEqual(slugs(await everyThread('tech')), ['a', 'b'])
