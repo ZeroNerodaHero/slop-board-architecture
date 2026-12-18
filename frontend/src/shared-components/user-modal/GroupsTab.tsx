@@ -33,6 +33,8 @@ import { cn } from '@/utils/cn';
 
 const GRID = 'grid grid-cols-2 gap-2 md:grid-cols-4 md:gap-3';
 
+const bones = Array.from({ length: 4 }, (_, i) => <Bone key={i} className="aspect-square rounded-card" />);
+
 export function GroupsTab() {
   const me = useAtomValue(meAtom);
   const groups = useAtomValue(groupsAtom);
@@ -65,11 +67,15 @@ export function GroupsTab() {
       <Block title="groups">
         {loaded !== true && (
           <div className="relative">
-            <Skeleton id="group-list-loading" className={GRID}>
-              {Array.from({ length: 4 }, (_, i) => (
-                <Bone key={i} className="aspect-square rounded-card" />
-              ))}
-            </Skeleton>
+            {loaded === false ? (
+              <div aria-hidden className={GRID}>
+                {bones}
+              </div>
+            ) : (
+              <Skeleton id="group-list-loading" className={GRID}>
+                {bones}
+              </Skeleton>
+            )}
             {loaded === false && (
               <div id="group-list-failed" className="absolute inset-0 flex flex-col items-center justify-center gap-3 rounded-card bg-background text-center">
                 <p className="text-sm text-textSecondary">could not load</p>
@@ -96,7 +102,7 @@ export function GroupsTab() {
             ))}
           </ul>
         )}
-        <Status id="group-status" text={status} quiet />
+        <Status id="group-status" text={loaded === false ? '' : status} quiet />
       </Block>
     </div>
   );

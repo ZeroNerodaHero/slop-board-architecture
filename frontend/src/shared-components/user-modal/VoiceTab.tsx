@@ -253,11 +253,13 @@ function InputMode({ held }: { held: boolean }) {
               </Button>
             ))}
           </div>
-          {mode === 'ptt' && (
+          {modeOffered('ptt', VOICE_NO_KEYS) && (
             <div id="voice-mode-slot" className="flex h-10 min-w-[13rem] flex-1 items-center gap-3 max-md:h-11">
-              <Tooltip content="push to talk key">
-                <KeyRecorder code={key} onPick={setVoicePttKey} />
-              </Tooltip>
+              {mode === 'ptt' && (
+                <Tooltip content="push to talk key">
+                  <KeyRecorder code={key} onPick={setVoicePttKey} />
+                </Tooltip>
+              )}
             </div>
           )}
         </div>
