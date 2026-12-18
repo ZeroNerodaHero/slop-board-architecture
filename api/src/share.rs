@@ -29,7 +29,7 @@ const GEIST_BOLD: &[u8] = include_bytes!("share/Geist-Bold.ttf");
 const GEIST_SEMIBOLD: &[u8] = include_bytes!("share/Geist-SemiBold.ttf");
 const GEIST_MEDIUM: &[u8] = include_bytes!("share/Geist-Medium.ttf");
 const FACE_MAP: &str = include_str!("share/face-map.txt");
-const MASCOT: &[u8] = include_bytes!("share/mascot.png");
+const SITE_ICON: &[u8] = include_bytes!("share/site-icon.png");
 const FACE_SIDE: u32 = 128;
 const SKIN: [&str; 16] = ["#ffdbba", "#f6c3a0", "#e8aa81", "#cb8e69", "#ad7155", "#966650", "#ffaaaa", "#ff96be", "#d6a0ff", "#aaaaff", "#96cdff", "#96ebd2", "#afe696", "#f0e68c", "#ffbe78", "#d2beb9"];
 const HAIR: [&str; 16] = ["#de6148", "#de9a48", "#ded248", "#b3de48", "#7ade48", "#48de4f", "#48de87", "#48debf", "#48c5de", "#488dde", "#4855de", "#7448de", "#ac48de", "#de48d8", "#de48a0", "#de4868"];
@@ -40,19 +40,31 @@ const WHITE: &str = "#fafafa";
 const BOW: &str = "#c8143a";
 
 pub(crate) const SITE: &str = "nodentity";
-const DOMAIN: &str = "nodentity.xyz";
 const SITE_DESCRIPTION: &str = "A less-than-anonymous modern day Mongolian basket weaving forum.";
-const SITE_MARK: &str = "join, no account needed";
 const GROUP_RENDER: &str = "7";
-const SITE_RENDER: &str = "2";
+const SITE_RENDER: &str = "3";
 const SITE_STAND: &str = "site";
 const SITE_THEME: &str = "#4f8bff";
-const SITE_BASE: [u8; 3] = [0x0f, 0x11, 0x15];
-const SITE_MASCOT: f32 = 512.0;
-const SITE_MASCOT_X: f32 = 700.0;
-const SITE_TEXT_RIGHT: f32 = 740.0;
-const SITE_WALL_FACE: f64 = 170.0;
-const BOARD_HUES: [i16; 8] = [0, 35, 60, 130, 175, 210, 260, 310];
+const SITE_INK: &str = "#0f1115";
+const SITE_BAND: &str = "#ff5c8a";
+const SITE_BANNER: f32 = 340.0;
+const SITE_GIRL: u32 = 221;
+const SITE_GIRL_TOPS: [f32; 2] = [90.0, 138.0];
+const SITE_GIRL_LAYERS: usize = 3;
+const SITE_HATCH: f32 = 16.0;
+const SITE_SLUG_SIZE: f32 = 22.0;
+const SITE_ICON_X: f32 = 60.0;
+const SITE_ICON_Y: f32 = 210.0;
+const SITE_ICON_SIDE: f32 = 240.0;
+const SITE_ICON_RADIUS: f32 = 28.0;
+const SITE_ICON_RIM: f32 = 6.0;
+const SITE_NAME_X: f32 = 336.0;
+const SITE_NAME_SIZE: f32 = 124.0;
+const SITE_TAGLINE_SIZE: f32 = 32.0;
+const SITE_STAT_SIZE: f32 = 30.0;
+const SITE_STAT_WIDTH: f32 = 420.0;
+const SITE_MAX_STRIPES: usize = 12;
+const SITE_BOARDS: [(&str, i16); 8] = [("meta", 217), ("random", 28), ("tech", 142), ("games", 270), ("auto", 45), ("anime", 330), ("music", 200), ("soc", 152)];
 const LIVE_FOR: Duration = Duration::from_secs(15 * 60);
 const LIVE_RETRY: Duration = Duration::from_secs(60);
 const LIVE_WAIT: Duration = Duration::from_secs(2);
@@ -297,17 +309,15 @@ impl Head {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Newest {
-    pub(crate) subject: String,
-    pub(crate) board: String,
+pub(crate) struct Stripe {
+    pub(crate) slug: String,
     pub(crate) hue: i16,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Live {
     pub(crate) threads: i64,
-    pub(crate) posts: i64,
-    pub(crate) newest: Option<Newest>,
+    pub(crate) boards: Vec<Stripe>,
 }
 
 fn grouped(n: i64) -> String {
@@ -328,23 +338,14 @@ fn counted(n: i64, one: &str, many: &str) -> String {
 
 impl Live {
     fn totals(&self) -> String {
-        format!("{} · {}", counted(self.threads, "thread", "threads"), counted(self.posts, "post", "posts"))
+        format!("{} · {}", counted(self.boards.len() as i64, "board", "boards"), counted(self.threads, "thread", "threads"))
     }
-}
-
-pub(crate) fn words(text: &str, max: usize) -> String {
-    let flat = flat(text);
-    let all: Vec<&str> = flat.split(' ').filter(|w| !w.is_empty()).collect();
-    if all.len() <= max {
-        return all.join(" ");
-    }
-    format!("{}…", all[..max].join(" "))
 }
 
 fn site_version(live: Option<&Live>) -> String {
     let Some(live) = live else { return fingerprint(&["site", SITE_RENDER]) };
-    let (subject, board, hue) = live.newest.as_ref().map_or_else(Default::default, |n| (n.subject.clone(), n.board.clone(), n.hue.to_string()));
-    fingerprint(&["site", SITE_RENDER, &live.totals(), &subject, &board, &hue])
+    let boards: Vec<String> = live.boards.iter().map(|b| format!("{}:{}", b.slug, b.hue)).collect();
+    fingerprint(&["site", SITE_RENDER, &live.totals(), &boards.join(",")])
 }
 
 struct Memo {
@@ -364,20 +365,14 @@ fn live_now() -> Option<Live> {
 }
 
 async fn load_live(db: &PgPool) -> Result<Live, sqlx::Error> {
-    let (threads, posts): (i64, i64) = sqlx::query_as(
-        "SELECT count(*)::bigint, (count(*) + COALESCE(sum(t.reply_count), 0))::bigint
-         FROM board_threads t JOIN boards b ON b.id = t.board_id
+    let (threads,): (i64,) = sqlx::query_as(
+        "SELECT count(*)::bigint FROM board_threads t JOIN boards b ON b.id = t.board_id
          WHERE b.archived_at IS NULL AND t.archived_at IS NULL",
     )
     .fetch_one(db)
     .await?;
-    let newest: Option<(String, String, i16)> = sqlx::query_as(
-        "SELECT t.subject, b.slug, b.hue FROM board_threads t JOIN boards b ON b.id = t.board_id
-         WHERE b.archived_at IS NULL AND t.archived_at IS NULL ORDER BY t.created_at DESC LIMIT 1",
-    )
-    .fetch_optional(db)
-    .await?;
-    Ok(Live { threads, posts, newest: newest.map(|(subject, board, hue)| Newest { subject, board, hue }) })
+    let boards: Vec<(String, i16)> = sqlx::query_as("SELECT b.slug, b.hue FROM boards b WHERE b.archived_at IS NULL ORDER BY b.position, b.slug").fetch_all(db).await?;
+    Ok(Live { threads, boards: boards.into_iter().map(|(slug, hue)| Stripe { slug, hue }).collect() })
 }
 
 struct Refreshing;
@@ -825,9 +820,47 @@ pub(crate) fn group_svg(art: &GroupArt) -> String {
     )
 }
 
-fn mascot_uri() -> &'static str {
+fn site_icon_uri() -> &'static str {
     static URI: OnceLock<String> = OnceLock::new();
-    URI.get_or_init(|| format!("data:image/png;base64,{}", STANDARD.encode(MASCOT)))
+    URI.get_or_init(|| {
+        let side = SITE_ICON_SIDE as u32;
+        decode(SITE_ICON).and_then(|icon| data_uri(&icon.resize_exact(side, side, FilterType::Lanczos3), ImageFormat::Png)).unwrap_or_default()
+    })
+}
+
+fn girl_alpha() -> &'static [u8] {
+    static ALPHA: OnceLock<Vec<u8>> = OnceLock::new();
+    ALPHA.get_or_init(|| {
+        let Some(icon) = decode(SITE_ICON) else { return Vec::new() };
+        let small = icon.resize_exact(SITE_GIRL, SITE_GIRL, FilterType::Triangle).to_rgba8();
+        small
+            .pixels()
+            .map(|p| {
+                let [r, g, b, a] = p.0.map(|c| f64::from(c) / 255.0);
+                let once = (0.2125 * r + 0.7154 * g + 0.0721 * b) * a;
+                let stacked = 1.0 - (1.0 - once).powi(SITE_GIRL_LAYERS as i32);
+                (stacked * 255.0).round() as u8
+            })
+            .collect()
+    })
+}
+
+fn girl_uri(hue: i16) -> Option<String> {
+    static GIRLS: OnceLock<Mutex<HashMap<i16, String>>> = OnceLock::new();
+    let girls = GIRLS.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(uri) = girls.lock().ok()?.get(&hue) {
+        return Some(uri.clone());
+    }
+    let uri = tinted_girl(hue)?;
+    girls.lock().ok()?.insert(hue, uri.clone());
+    Some(uri)
+}
+
+fn tinted_girl(hue: i16) -> Option<String> {
+    let alpha = girl_alpha();
+    let [r, g, b] = tint_rgb(hue);
+    let img = RgbaImage::from_fn(SITE_GIRL, SITE_GIRL, |x, y| image::Rgba([r, g, b, alpha.get((y * SITE_GIRL + x) as usize).copied().unwrap_or(0)]));
+    data_uri(&DynamicImage::ImageRgba8(img), ImageFormat::Png)
 }
 
 fn hsl(h: f64, s: f64, l: f64) -> [u8; 3] {
@@ -846,95 +879,97 @@ fn hsl(h: f64, s: f64, l: f64) -> [u8; 3] {
     [r, g, b].map(|v| ((v + m) * 255.0).round().clamp(0.0, 255.0) as u8)
 }
 
-pub(crate) fn board_rgb(hue: i16) -> [u8; 3] {
-    hsl(f64::from(hue), 0.55, 0.62)
-}
-
-fn site_live(live: &Live, x: f32) -> String {
-    let room = SITE_TEXT_RIGHT - x;
-    let totals = ellipsize(font(), &live.totals(), 46.0, room);
-    let mut out = format!("<text x=\"{x}\" y=\"372\" font-family=\"Geist\" font-weight=\"700\" font-size=\"46\" fill=\"#f2f3f5\">{}</text>", attr(&totals));
-    let Some(newest) = &live.newest else { return out };
-    let fill = board_rgb(newest.hue);
-    let (tag_size, mid, tall) = (34.0, 500.0, 62.0);
-    let tag = ellipsize(font(), &format!("/{}/", newest.board), tag_size, room / 2.0);
-    let pill = width_in(font(), &tag, tag_size) + 40.0;
-    let sx = x + pill + 18.0;
-    let subject = cut_at_word(semibold(), &words(&newest.subject, 8), 42.0, SITE_TEXT_RIGHT - sx);
-    out.push_str(&format!(
-        "<text x=\"{x}\" y=\"440\" font-family=\"Geist\" font-weight=\"600\" font-size=\"32\" fill=\"#b4bccb\">newest thread</text>\
-         <rect x=\"{x}\" y=\"{top}\" width=\"{pill}\" height=\"{tall}\" rx=\"{round}\" fill=\"{color}\"/>\
-         <text x=\"{tx}\" y=\"{tag_y}\" font-family=\"Geist\" font-weight=\"700\" font-size=\"{tag_size}\" fill=\"{ink}\">{tag}</text>\
-         <text x=\"{sx}\" y=\"{subject_y}\" font-family=\"Geist\" font-weight=\"600\" font-size=\"42\" fill=\"#ffffff\">{subject}</text>",
-        top = mid - tall / 2.0,
-        round = tall / 2.0,
-        color = css(fill),
-        tx = x + 20.0,
-        tag_y = baseline(font(), mid, tag_size),
-        ink = css(ink_on(fill)),
-        tag = attr(&tag),
-        subject_y = baseline(semibold(), mid, 42.0),
-        subject = attr(&subject),
-    ));
+fn site_stripes(live: Option<&Live>) -> Vec<Stripe> {
+    let boards = live.map(|l| l.boards.clone()).filter(|b| !b.is_empty());
+    let mut out = boards.unwrap_or_else(|| SITE_BOARDS.iter().map(|(slug, hue)| Stripe { slug: (*slug).to_owned(), hue: *hue }).collect());
+    out.truncate(SITE_MAX_STRIPES);
     out
 }
 
-fn cut_at_word(f: &'static ttf_parser::Face<'static>, text: &str, size: f32, max_width: f32) -> String {
-    if width_in(f, text, size) <= max_width {
-        return text.to_owned();
+fn hatch(w: f32, h: f32) -> String {
+    let period = SITE_HATCH * std::f32::consts::SQRT_2;
+    let mut d = String::new();
+    let mut c = 0.0;
+    while c - h < w {
+        d.push_str(&format!("M{c} 0H{right}L{low_right} {h}H{low_left}Z", right = c + period / 2.0, low_right = c + period / 2.0 - h, low_left = c - h));
+        c += period;
     }
-    let all: Vec<&str> = text.trim_end_matches('…').split(' ').collect();
-    (1..all.len())
-        .rev()
-        .map(|n| format!("{}…", all[..n].join(" ").trim_end_matches(|c: char| !c.is_alphanumeric())))
-        .find(|cut| width_in(f, cut, size) <= max_width)
-        .unwrap_or_else(|| ellipsize(f, text, size, max_width))
+    d
+}
+
+pub(crate) fn stripe_rgb(hue: i16) -> [u8; 3] {
+    hsl(f64::from(hue), 0.75, 0.58)
+}
+
+fn tint_rgb(hue: i16) -> [u8; 3] {
+    hsl(f64::from(hue), 1.0, 0.91)
 }
 
 pub(crate) fn site_svg(live: Option<&Live>) -> String {
     let w = WIDTH as f32;
     let h = HEIGHT as f32;
-    let base = css(SITE_BASE);
-    let accent = css(SITE_ACCENT);
-    let wall = data_uri(&DynamicImage::ImageRgba8(bury::wall(WIDTH, HEIGHT, SITE_WALL_FACE, SITE_BASE, SITE)), ImageFormat::Png)
-        .map(|uri| format!("<image x=\"0\" y=\"0\" width=\"{w}\" height=\"{h}\" opacity=\"0.42\" image-rendering=\"optimizeSpeed\" xlink:href=\"{uri}\"/>"))
-        .unwrap_or_default();
-    let mascot = format!(
-        "<image x=\"{SITE_MASCOT_X}\" y=\"{}\" width=\"{SITE_MASCOT}\" height=\"{SITE_MASCOT}\" image-rendering=\"optimizeSpeed\" xlink:href=\"{}\"/>",
-        h - SITE_MASCOT,
-        mascot_uri()
-    );
-    let x = 64.0;
-    let (name, size) = fit(SITE, SITE_TEXT_RIGHT - x, 136.0, 96.0);
-    let band = w / BOARD_HUES.len() as f32;
-    let stripes: String = BOARD_HUES
-        .iter()
-        .enumerate()
-        .map(|(i, hue)| format!("<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"12\" fill=\"{}\"/>", i as f32 * band, h - 12.0, band + 1.0, css(board_rgb(*hue))))
-        .collect();
-    let name_y = if live.is_some() { 184.0 } else { 300.0 };
-    let live = live.map(|l| site_live(l, x)).unwrap_or_default();
+    let icon = site_icon_uri();
+    let stripes = site_stripes(live);
+    let band = w / stripes.len() as f32;
+    let girl = SITE_GIRL as f32;
+    let mut banner = String::new();
+    let mut girls = String::new();
+    let mut slugs = String::new();
+    for (i, stripe) in stripes.iter().enumerate() {
+        let x = i as f32 * band;
+        let color = css(stripe_rgb(stripe.hue));
+        banner.push_str(&format!("<rect x=\"{x}\" y=\"0\" width=\"{band}\" height=\"{SITE_BANNER}\" fill=\"{color}\"/>"));
+        if let Some(uri) = girl_uri(stripe.hue) {
+            girls.push_str(&format!(
+                "<image x=\"{gx}\" y=\"{gy}\" width=\"{girl}\" height=\"{girl}\" xlink:href=\"{uri}\"/>",
+                gx = x + band / 2.0 - girl / 2.0,
+                gy = SITE_GIRL_TOPS[i % 2],
+            ));
+        }
+        let slug = format!("/{}/", stripe.slug);
+        let tx = x + 14.0;
+        slugs.push_str(&format!(
+            "<rect x=\"{bx}\" y=\"18\" width=\"{bw}\" height=\"32\" fill=\"{SITE_INK}\"/>\
+             <text x=\"{tx}\" y=\"41\" font-family=\"Geist\" font-weight=\"700\" font-size=\"{SITE_SLUG_SIZE}\" fill=\"{color}\">{slug}</text>",
+            bx = tx - 6.0,
+            bw = (slug.chars().count() as f32 * 13.5 + 12.0).min(band - 16.0),
+            slug = attr(&ellipsize(font(), &slug, SITE_SLUG_SIZE, band - 34.0)),
+        ));
+    }
+    let tagline = ellipsize(medium(), SITE_DESCRIPTION, SITE_TAGLINE_SIZE, w - SITE_ICON_X * 2.0);
+    let stat = live.map(Live::totals).map(|totals| {
+        let width = SITE_STAT_WIDTH.max(width_in(font(), &totals, SITE_STAT_SIZE) + 36.0);
+        format!(
+            "<rect x=\"{SITE_ICON_X}\" y=\"554\" width=\"{width}\" height=\"52\" fill=\"{SITE_INK}\"/>\
+             <text x=\"{tx}\" y=\"591\" font-family=\"Geist\" font-weight=\"700\" font-size=\"{SITE_STAT_SIZE}\" fill=\"{SITE_BAND}\">{text}</text>",
+            tx = SITE_ICON_X + 18.0,
+            text = attr(&totals),
+        )
+    });
+    let (rim_x, rim_y, rim_side) = (SITE_ICON_X - SITE_ICON_RIM, SITE_ICON_Y - SITE_ICON_RIM, SITE_ICON_SIDE + SITE_ICON_RIM * 2.0);
     format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"{w}\" height=\"{h}\" viewBox=\"0 0 {w} {h}\">\
          <defs>\
-         <linearGradient id=\"shade\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"0\"><stop offset=\"0\" stop-color=\"{base}\" stop-opacity=\"0.95\"/><stop offset=\"0.6\" stop-color=\"{base}\" stop-opacity=\"0.86\"/><stop offset=\"1\" stop-color=\"{base}\" stop-opacity=\"0.5\"/></linearGradient>\
-         <radialGradient id=\"glow\" cx=\"0.5\" cy=\"0.5\" r=\"0.5\"><stop offset=\"0\" stop-color=\"{accent}\" stop-opacity=\"0.55\"/><stop offset=\"1\" stop-color=\"{accent}\" stop-opacity=\"0\"/></radialGradient>\
+         <clipPath id=\"banner\"><rect x=\"0\" y=\"0\" width=\"{w}\" height=\"{SITE_BANNER}\"/></clipPath>\
+         <clipPath id=\"square\"><rect x=\"{SITE_ICON_X}\" y=\"{SITE_ICON_Y}\" width=\"{SITE_ICON_SIDE}\" height=\"{SITE_ICON_SIDE}\" rx=\"{SITE_ICON_RADIUS}\"/></clipPath>\
          </defs>\
-         <rect width=\"{w}\" height=\"{h}\" fill=\"{base}\"/>\
-         {wall}\
-         <rect width=\"{w}\" height=\"{h}\" fill=\"url(#shade)\"/>\
-         <circle cx=\"{glow_x}\" cy=\"380\" r=\"360\" fill=\"url(#glow)\"/>\
-         {mascot}\
-         <text x=\"{x}\" y=\"{name_y}\" font-family=\"Geist\" font-weight=\"700\" font-size=\"{size}\" fill=\"#ffffff\">{name}</text>\
-         <text x=\"{x}\" y=\"{mark_y}\" font-family=\"Geist\" font-weight=\"600\" font-size=\"46\" fill=\"#9dbcff\">{mark}</text>\
-         {live}\
-         <text x=\"{x}\" y=\"584\" font-family=\"Geist\" font-weight=\"600\" font-size=\"32\" fill=\"#b4bccb\">{DOMAIN}</text>\
-         {stripes}\
+         {banner}\
+         <path d=\"{hatch}\" clip-path=\"url(#banner)\" fill=\"#000000\" fill-opacity=\"0.10\"/>\
+         <g clip-path=\"url(#banner)\">{girls}</g>\
+         {slugs}\
+         <rect x=\"0\" y=\"{SITE_BANNER}\" width=\"{w}\" height=\"{band_h}\" fill=\"{SITE_BAND}\"/>\
+         <rect x=\"{rim_x}\" y=\"{rim_y}\" width=\"{rim_side}\" height=\"{rim_side}\" rx=\"{rim_r}\" fill=\"#ffffff\"/>\
+         <rect x=\"{SITE_ICON_X}\" y=\"{SITE_ICON_Y}\" width=\"{SITE_ICON_SIDE}\" height=\"{SITE_ICON_SIDE}\" rx=\"{SITE_ICON_RADIUS}\" fill=\"#15171a\"/>\
+         <image x=\"{SITE_ICON_X}\" y=\"{SITE_ICON_Y}\" width=\"{SITE_ICON_SIDE}\" height=\"{SITE_ICON_SIDE}\" clip-path=\"url(#square)\" xlink:href=\"{icon}\"/>\
+         <text x=\"{SITE_NAME_X}\" y=\"440\" font-family=\"Geist\" font-weight=\"700\" font-size=\"{SITE_NAME_SIZE}\" letter-spacing=\"-8\" fill=\"{SITE_INK}\">{SITE}</text>\
+         {stat}\
+         <text x=\"{SITE_ICON_X}\" y=\"522\" font-family=\"Geist\" font-weight=\"500\" font-size=\"{SITE_TAGLINE_SIZE}\" fill=\"{SITE_INK}\" fill-opacity=\"0.92\">{tagline}</text>\
          </svg>",
-        glow_x = SITE_MASCOT_X + SITE_MASCOT / 2.0,
-        mark_y = name_y + 72.0,
-        name = attr(&name),
-        mark = attr(SITE_MARK),
+        band_h = h - SITE_BANNER,
+        hatch = hatch(w, SITE_BANNER),
+        rim_r = SITE_ICON_RADIUS + 4.0,
+        stat = stat.unwrap_or_default(),
+        tagline = attr(&tagline),
     )
 }
 
@@ -1587,7 +1622,7 @@ mod tests {
         let art = page_art(vec![pic, card, links], files, Some(solid_png([40, 200, 40], 64)));
         let svg = about::page_svg(&art);
         assert!(svg.contains(">hi</text>") && svg.contains(">a few words about you.</text>") && svg.contains(">twitch</text>"));
-        assert!(!svg.contains(DOMAIN));
+        assert!(!svg.contains("nodentity.xyz"));
         assert!(svg.contains("font-size=\"44\"") && svg.contains(">bob</text>"));
         let img = pixels(&svg).unwrap();
         assert_eq!(img.dimensions(), (WIDTH, HEIGHT));
@@ -1672,7 +1707,7 @@ mod tests {
         assert_eq!(img.get_pixel(WIDTH / 2, ring).0, ABOUT_FILL);
         let svg = about_svg(&AboutArt { icon: None, name: "bob".into() });
         assert!(svg.contains(">bob</text>") && svg.contains("text-anchor=\"middle\"") && svg.contains("font-size=\"64\""));
-        assert!(!svg.contains(DOMAIN));
+        assert!(!svg.contains("nodentity.xyz"));
     }
 
     #[test]
@@ -1889,7 +1924,7 @@ mod tests {
     }
 
     fn sample_live() -> Live {
-        Live { threads: 1234, posts: 98765, newest: Some(Newest { subject: "what are you listening to right now, post your queue".into(), board: "mu".into(), hue: 280 }) }
+        Live { threads: 279, boards: SITE_BOARDS.iter().map(|(slug, hue)| Stripe { slug: (*slug).into(), hue: *hue }).collect() }
     }
 
     fn card_of(bytes: Vec<u8>) -> Card {
@@ -1897,44 +1932,43 @@ mod tests {
     }
 
     #[test]
-    fn the_site_card_names_the_domain_and_the_live_numbers() {
+    fn the_site_card_shows_every_board_and_the_live_numbers() {
         let quiet = site_svg(None);
-        assert!(quiet.contains(DOMAIN) && quiet.contains(SITE_MARK) && quiet.contains(">nodentity</text>"));
-        assert!(!quiet.contains("newest thread") && !quiet.contains("threads"));
+        assert!(quiet.contains(">nodentity</text>") && quiet.contains(&format!(">{SITE_DESCRIPTION}</text>")));
+        assert!(!quiet.contains("threads") && !quiet.contains("online") && !quiet.contains("no account"));
+        assert_eq!(quiet.matches("<image ").count(), SITE_BOARDS.len() + 1);
         let svg = site_svg(Some(&sample_live()));
-        assert!(svg.contains(">1,234 threads · 98,765 posts</text>"), "{svg}");
-        assert!(svg.contains(">newest thread</text>") && svg.contains(">/mu/</text>"));
-        assert!(svg.contains(&css(board_rgb(280))));
-        assert!(svg.contains("image-rendering=\"optimizeSpeed\" xlink:href=\"data:image/png;base64,iVBOR"));
-        let one = Live { threads: 1, posts: 1, newest: None };
-        assert!(site_svg(Some(&one)).contains(">1 thread · 1 post</text>"));
+        assert!(svg.contains(">8 boards · 279 threads</text>"), "{svg}");
+        assert!(svg.contains(">/anime/</text>") && svg.contains(&css(stripe_rgb(330))) && svg.contains(&girl_uri(330).unwrap()));
+        assert!(svg.contains("xlink:href=\"data:image/png;base64,iVBOR"));
+        let one = Live { threads: 1, boards: vec![Stripe { slug: "x".into(), hue: 10 }] };
+        let svg = site_svg(Some(&one));
+        assert!(svg.contains(">1 board · 1 thread</text>") && svg.contains(">/x/</text>") && !svg.contains(">/meta/</text>"));
+        let many = Live { threads: 0, boards: (0..20).map(|i| Stripe { slug: format!("b{i}"), hue: i * 18 }).collect() };
+        assert_eq!(site_svg(Some(&many)).matches("height=\"340\" fill=\"#").count(), SITE_MAX_STRIPES);
+        let empty = Live { threads: 0, boards: Vec::new() };
+        assert!(site_svg(Some(&empty)).contains(">/meta/</text>"));
     }
 
     #[test]
-    fn site_card_words_stay_short_and_inside_the_text_column() {
-        let mut live = sample_live();
-        live.newest = Some(Newest { subject: "one two three four five six seven eight nine ten eleven".into(), board: "x".repeat(32), hue: 10 });
-        let svg = site_svg(Some(&live));
-        let tree = usvg::Tree::from_str(&svg, options()).unwrap();
+    fn the_site_card_draws_the_band_and_the_icon() {
+        let img = render_site(Some(&sample_live())).unwrap();
+        assert_eq!(img.get_pixel(1100, 600).0, rgb_of(SITE_BAND));
+        assert_eq!(img.get_pixel((SITE_ICON_X - SITE_ICON_RIM / 2.0) as u32, 330).0, [255, 255, 255]);
+        let tree = usvg::Tree::from_str(&site_svg(Some(&sample_live())), options()).unwrap();
         let mut texts = Vec::new();
         collect_text(tree.root(), &mut texts);
-        for (words, _) in &texts {
-            assert!(words.split_whitespace().count() <= 8, "{words}");
-        }
-        let subject = texts.iter().find(|t| t.0.starts_with("one")).expect("subject laid out");
-        assert!(subject.0.ends_with('…'));
-        assert_eq!(super::words("a b c d e f g h i j", 8), "a b c d e f g h…");
-        assert_eq!(super::words("  a  b ", 8), "a b");
+        assert!(texts.iter().all(|(_, fonts)| !fonts.is_empty()));
     }
 
     #[test]
-    fn numbers_get_commas_and_board_colors_match_the_frontend() {
+    fn numbers_get_commas_and_stripes_follow_the_board_hue() {
         assert_eq!(grouped(0), "0");
         assert_eq!(grouped(999), "999");
         assert_eq!(grouped(1000), "1,000");
         assert_eq!(grouped(1234567), "1,234,567");
-        assert_eq!(board_rgb(0), [211, 105, 105]);
-        assert_eq!(board_rgb(210), [105, 158, 211]);
+        assert_eq!(stripe_rgb(0), [228, 68, 68]);
+        assert_ne!(stripe_rgb(210), stripe_rgb(330));
     }
 
     #[test]
@@ -1943,7 +1977,7 @@ mod tests {
         let live = site_head_with("https://x", Some(&sample_live()));
         assert_ne!(none.image, live.image);
         let mut more = sample_live();
-        more.posts += 1;
+        more.threads += 1;
         assert_ne!(site_head_with("https://x", Some(&more)).image, live.image);
         assert_eq!(site_head_with("https://x", Some(&sample_live())).image, live.image);
         assert!(live.image.starts_with("https://x/api/og/site.jpg?v="));
