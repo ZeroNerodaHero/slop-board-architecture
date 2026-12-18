@@ -399,13 +399,41 @@ fn card_page(board: &str, rows: &[CardRow], limit: i64) -> (Vec<Value>, Option<S
 
 async fn first_pages(s: &AppState, limit: i64) -> Result<Value, ApiError> {
     let boards: Vec<(Uuid, String)> = sqlx::query_as("SELECT b.id, b.slug FROM boards b WHERE b.archived_at IS NULL ORDER BY b.position, b.slug").fetch_all(&s.db).await?;
-    let mut lists = Vec::with_capacity(boards.len());
-    for (id, slug) in boards {
-        let rows = active_cards(s, id, None, limit + 1).await?;
-        let (threads, next) = card_page(&slug, &rows, limit);
-        lists.push(json!({ "slug": slug, "threads": threads, "next": next }));
+    let ids: Vec<Uuid> = boards.iter().map(|b| b.0).collect();
+    let rows: Vec<BoardCardRow> = sqlx::query_as(&format!(
+        "SELECT b.board_id, c.* FROM unnest($1::uuid[]) WITH ORDINALITY AS b(board_id, ord)
+         CROSS JOIN LATERAL (
+           SELECT {CARD_COLS}
+           WHERE t.board_id = b.board_id AND t.archived_at IS NULL
+           ORDER BY t.sticky DESC, t.sunk ASC, t.bumped_at DESC, t.id DESC
+           LIMIT $2
+         ) c
+         ORDER BY b.ord, c.sticky DESC, c.sunk ASC, c.bumped_at DESC, c.id DESC"
+    ))
+    .bind(&ids)
+    .bind(limit + 1)
+    .fetch_all(&s.db)
+    .await?;
+    let mut by_board: HashMap<Uuid, Vec<CardRow>> = HashMap::new();
+    for row in rows {
+        by_board.entry(row.board_id).or_default().push(row.card);
     }
+    let lists: Vec<Value> = boards
+        .into_iter()
+        .map(|(id, slug)| {
+            let rows = by_board.remove(&id).unwrap_or_default();
+            let (threads, next) = card_page(&slug, &rows, limit);
+            json!({ "slug": slug, "threads": threads, "next": next })
+        })
+        .collect();
     Ok(json!({ "boards": lists }))
+}
+
+#[derive(sqlx::FromRow)]
+struct BoardCardRow {
+    board_id: Uuid,
+    #[sqlx(flatten)]
+    card: CardRow,
 }
 
 async fn catalogues(State(s): State<AppState>) -> Result<Response, ApiError> {
@@ -1876,22 +1904,26 @@ async fn filters_put(State(s): State<AppState>, Me(me): Me, Json(body): Json<Fil
     sqlx::query("DELETE FROM board_filter_boards WHERE user_id = $1").bind(me.id).execute(&mut *tx).await?;
     sqlx::query("DELETE FROM board_filter_words WHERE user_id = $1").bind(me.id).execute(&mut *tx).await?;
     sqlx::query("DELETE FROM board_filter_hides WHERE user_id = $1").bind(me.id).execute(&mut *tx).await?;
-    for slug in body.hidden_boards {
-        let id: Option<Uuid> = sqlx::query_scalar("SELECT id FROM boards WHERE slug = $1").bind(&slug).fetch_optional(&mut *tx).await?;
-        if let Some(id) = id {
-            sqlx::query("INSERT INTO board_filter_boards (user_id, board_id) VALUES ($1, $2) ON CONFLICT DO NOTHING").bind(me.id).bind(id).execute(&mut *tx).await?;
-        }
-    }
-    for word in body.words {
-        if let Some(word) = clean_word(&word) {
-            sqlx::query("INSERT INTO board_filter_words (user_id, word) VALUES ($1, $2) ON CONFLICT DO NOTHING").bind(me.id).bind(word).execute(&mut *tx).await?;
-        }
-    }
-    for thread in body.hidden_threads {
-        if let Ok(found) = find_thread(&s, &thread.board, &thread.slug).await {
-            sqlx::query("INSERT INTO board_filter_hides (user_id, thread_id) VALUES ($1, $2) ON CONFLICT DO NOTHING").bind(me.id).bind(found.id).execute(&mut *tx).await?;
-        }
-    }
+    sqlx::query("INSERT INTO board_filter_boards (user_id, board_id) SELECT $1, b.id FROM boards b WHERE b.slug = ANY($2::text[]) ON CONFLICT DO NOTHING")
+        .bind(me.id)
+        .bind(&body.hidden_boards)
+        .execute(&mut *tx)
+        .await?;
+    let words: Vec<String> = body.words.iter().filter_map(|w| clean_word(w)).collect();
+    sqlx::query("INSERT INTO board_filter_words (user_id, word) SELECT $1, w FROM unnest($2::text[]) AS w ON CONFLICT DO NOTHING").bind(me.id).bind(&words).execute(&mut *tx).await?;
+    let (boards, slugs): (Vec<String>, Vec<String>) = body.hidden_threads.into_iter().map(|t| (t.board, t.slug)).unzip();
+    sqlx::query(
+        "INSERT INTO board_filter_hides (user_id, thread_id)
+         SELECT $1, t.id FROM unnest($2::text[], $3::text[]) AS r(board, slug)
+         JOIN boards b ON b.slug = r.board
+         JOIN board_threads t ON t.board_id = b.id AND t.slug = r.slug
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(me.id)
+    .bind(&boards)
+    .bind(&slugs)
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
     Ok(private_json(StatusCode::OK, filters_of(&s, me.id).await?, None))
 }
@@ -1960,9 +1992,9 @@ async fn filter_thread_delete(State(s): State<AppState>, Path((board, slug)): Pa
 }
 
 async fn profile(State(s): State<AppState>, Path(name): Path<String>) -> Result<Response, ApiError> {
-    let user: Option<(Uuid, String)> = sqlx::query_as("SELECT id, name FROM users WHERE lower(name) = lower($1)").bind(&name).fetch_optional(&s.db).await?;
+    let user: Option<(Uuid, String)> = sqlx::query_as("SELECT id, name FROM users WHERE name = lower($1)").bind(&name).fetch_optional(&s.db).await?;
     if let Some((id, name)) = user {
-        let diary = diary_rows(&s, id, None, 10).await?;
+        let (diary, _) = diary_rows(&s, id, None, 10).await?;
         return Ok(cached(json!({ "name": name, "ghost": false, "redirect": Value::Null, "diary": diary }), 30));
     }
     if let Some(to) = auth::renamed_to(&s.db, &name).await? {
@@ -1972,16 +2004,28 @@ async fn profile(State(s): State<AppState>, Path(name): Path<String>) -> Result<
 }
 
 async fn diary_page(State(s): State<AppState>, Path(name): Path<String>, Query(q): Query<ListQuery>) -> Result<Response, ApiError> {
-    let id: Option<Uuid> = sqlx::query_scalar("SELECT id FROM users WHERE lower(name) = lower($1)").bind(&name).fetch_optional(&s.db).await?;
+    let id: Option<Uuid> = sqlx::query_scalar("SELECT id FROM users WHERE name = lower($1)").bind(&name).fetch_optional(&s.db).await?;
     let Some(id) = id else { return Err(coded(StatusCode::NOT_FOUND, "no such profile", "not_found")) };
-    let rows = diary_rows(&s, id, None, clamp(q.limit, 30, 50)).await?;
-    Ok(cached(json!({ "diary": rows }), 30))
+    let cursor = q.cursor.as_deref().map(decode_archive).transpose()?;
+    let (rows, next) = diary_rows(&s, id, cursor, clamp(q.limit, 30, 50)).await?;
+    Ok(cached(json!({ "diary": rows, "next": next }), 30))
 }
 
-async fn diary_rows(s: &AppState, user: Uuid, _before: Option<Uuid>, limit: i64) -> Result<Vec<Value>, ApiError> {
-    let rows: Vec<(Uuid, String, DateTime<Utc>)> =
-        sqlx::query_as("SELECT id, body, created_at FROM diary_entries WHERE user_id = $1 ORDER BY created_at DESC LIMIT $2").bind(user).bind(limit).fetch_all(&s.db).await?;
-    Ok(rows.into_iter().map(|row| json!({ "id": row.0, "body": row.1, "at": ms(row.2) })).collect())
+async fn diary_rows(s: &AppState, user: Uuid, before: Option<(DateTime<Utc>, Uuid)>, limit: i64) -> Result<(Vec<Value>, Option<String>), ApiError> {
+    let rows: Vec<(Uuid, String, DateTime<Utc>)> = sqlx::query_as(
+        "SELECT id, body, created_at FROM diary_entries
+         WHERE user_id = $1 AND ($2::timestamptz IS NULL OR (created_at, id) < ($2, $3))
+         ORDER BY created_at DESC, id DESC
+         LIMIT $4",
+    )
+    .bind(user)
+    .bind(before.map(|c| c.0))
+    .bind(before.map(|c| c.1))
+    .bind(limit + 1)
+    .fetch_all(&s.db)
+    .await?;
+    let next = (rows.len() as i64 > limit).then(|| rows.get((limit as usize).saturating_sub(1)).map(|row| encode_pair(row.2, row.0))).flatten();
+    Ok((rows.into_iter().take(limit as usize).map(|row| json!({ "id": row.0, "body": row.1, "at": ms(row.2) })).collect(), next))
 }
 
 #[derive(Deserialize)]
@@ -2176,7 +2220,7 @@ async fn admin_ban(State(s): State<AppState>, headers: HeaderMap, Json(body): Js
     let reason = body.reason.unwrap_or_default();
     let expires = body.expires_at.and_then(DateTime::from_timestamp_millis);
     if let Some(name) = body.user.as_deref() {
-        let id: Option<Uuid> = sqlx::query_scalar("SELECT id FROM users WHERE lower(name) = lower($1)").bind(name).fetch_optional(&s.db).await?;
+        let id: Option<Uuid> = sqlx::query_scalar("SELECT id FROM users WHERE name = lower($1)").bind(name).fetch_optional(&s.db).await?;
         let Some(id) = id else { return Err(coded(StatusCode::NOT_FOUND, "no such account", "not_found")) };
         let ban: Uuid = sqlx::query_scalar("INSERT INTO board_bans (user_id, reason, expires_at, actor) VALUES ($1, $2, $3, $4) RETURNING id").bind(id).bind(&reason).bind(expires).bind(&actor).fetch_one(&s.db).await?;
         audit("ban.account", &actor, &format!("id={ban}"));
@@ -3732,6 +3776,89 @@ mod tests {
             .unwrap()
     }
 
+    fn list_query(cursor: Option<String>, limit: Option<i64>) -> Query<ListQuery> {
+        Query(ListQuery { cursor, limit, after: None, before: None, board: None })
+    }
+
+    async fn card_thread(db: &sqlx::PgPool, board: Uuid, slug: &str, sticky: bool, sunk: bool, age: f64) -> Uuid {
+        let image: Uuid = sqlx::query_scalar("INSERT INTO chat_images (id, mime, intended_kind) VALUES (gen_random_uuid(), 'image/webp', 'board') RETURNING id").fetch_one(db).await.unwrap();
+        let tid: Uuid = sqlx::query_scalar("INSERT INTO board_threads (board_id, slug, subject, poster_hash, bump_limit, auto_archive, sticky, sunk, bumped_at, thumb_image_id) VALUES ($1, $2, $2, '\x01', 10, true, $3, $4, now() - make_interval(secs => $5), $6) RETURNING id")
+            .bind(board)
+            .bind(slug)
+            .bind(sticky)
+            .bind(sunk)
+            .bind(age)
+            .bind(image)
+            .fetch_one(db)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO board_anons (thread_id, poster_hash, anon) VALUES ($1, '\x01', 'a1')").bind(tid).execute(db).await.unwrap();
+        sqlx::query("INSERT INTO board_posts (thread_id, poster_hash, anon, is_op, body, image_id) VALUES ($1, '\x01', 'a1', true, 'op', $2)").bind(tid).bind(image).execute(db).await.unwrap();
+        tid
+    }
+
+    async fn drop_boards(db: &sqlx::PgPool, boards: &[Uuid]) {
+        for board in boards {
+            let images: Vec<Uuid> = sqlx::query_scalar("SELECT thumb_image_id FROM board_threads WHERE board_id = $1 AND thumb_image_id IS NOT NULL").bind(board).fetch_all(db).await.unwrap();
+            sqlx::query("DELETE FROM board_filter_hides WHERE thread_id IN (SELECT id FROM board_threads WHERE board_id = $1)").bind(board).execute(db).await.unwrap();
+            sqlx::query("DELETE FROM board_filter_boards WHERE board_id = $1").bind(board).execute(db).await.unwrap();
+            sqlx::query("DELETE FROM board_posts WHERE thread_id IN (SELECT id FROM board_threads WHERE board_id = $1)").bind(board).execute(db).await.unwrap();
+            sqlx::query("DELETE FROM board_anons WHERE thread_id IN (SELECT id FROM board_threads WHERE board_id = $1)").bind(board).execute(db).await.unwrap();
+            sqlx::query("DELETE FROM board_threads WHERE board_id = $1").bind(board).execute(db).await.unwrap();
+            sqlx::query("DELETE FROM boards WHERE id = $1").bind(board).execute(db).await.unwrap();
+            sqlx::query("DELETE FROM chat_images WHERE id = ANY($1)").bind(&images).execute(db).await.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_first_pages_keep_each_board_order_and_limit_in_one_query() {
+        let s = admin_state().await;
+        let db = s.db.clone();
+        let run = std::process::id();
+        let one = format!("fqa{run}");
+        let two = format!("fqb{run}");
+        let mut boards = Vec::new();
+        for (slug, position) in [(&one, 86), (&two, 85)] {
+            let id: Uuid = sqlx::query_scalar("INSERT INTO boards (slug, name, hue, slot_cap, bump_limit, post_max, position) VALUES ($1, $1, 1, 10, 10, 100, $2) RETURNING id").bind(slug).bind(position).fetch_one(&db).await.unwrap();
+            boards.push(id);
+        }
+        for (board, t, sticky, sunk, age) in [
+            (boards[0], "a-old", false, false, 400.0),
+            (boards[0], "a-sunk", false, true, 1.0),
+            (boards[0], "a-new", false, false, 10.0),
+            (boards[0], "a-pin", true, false, 900.0),
+            (boards[1], "b-new", false, false, 5.0),
+            (boards[1], "b-mid", false, false, 50.0),
+            (boards[1], "b-old", false, false, 500.0),
+        ] {
+            card_thread(&db, board, t, sticky, sunk, age).await;
+        }
+        let slugs = |list: &Value| list.as_array().unwrap().iter().map(|t| t["slug"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        let entry = |answer: &Value, slug: &str| answer["boards"].as_array().unwrap().iter().position(|b| b["slug"] == slug).unwrap();
+
+        let small = first_pages(&s, 2).await.unwrap();
+        let (at_one, at_two) = (entry(&small, &one), entry(&small, &two));
+        assert!(at_two < at_one);
+        assert_eq!(slugs(&small["boards"][at_one]["threads"]), ["a-pin", "a-new"]);
+        assert_eq!(slugs(&small["boards"][at_two]["threads"]), ["b-new", "b-mid"]);
+        for (at, slug) in [(at_one, &one), (at_two, &two)] {
+            let own = body_of(catalogue(State(s.clone()), Path(slug.clone()), list_query(None, Some(2))).await.unwrap()).await;
+            assert_eq!(small["boards"][at]["threads"], own["threads"]);
+            assert_eq!(small["boards"][at]["next"], own["next"]);
+            assert!(own["next"].is_string());
+            assert_eq!(small["boards"][at].as_object().unwrap().len(), 3);
+        }
+
+        let all = first_pages(&s, CARD_ALL_MAX).await.unwrap();
+        assert_eq!(slugs(&all["boards"][entry(&all, &one)]["threads"]), ["a-pin", "a-new", "a-old", "a-sunk"]);
+        assert_eq!(slugs(&all["boards"][entry(&all, &two)]["threads"]), ["b-new", "b-mid", "b-old"]);
+        assert!(all["boards"][entry(&all, &one)]["next"].is_null());
+        assert!(all["boards"][entry(&all, &two)]["next"].is_null());
+
+        drop_boards(&db, &boards).await;
+    }
+
     #[tokio::test]
     #[ignore]
     async fn db_accepting_an_ask_twice_opens_one_chat() {
@@ -3827,5 +3954,99 @@ mod tests {
         assert_eq!(stored, anon);
 
         drop_anon_thread(&db, tid).await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_filters_put_saves_known_items_and_skips_unknown_ones() {
+        let s = admin_state().await;
+        let db = s.db.clone();
+        let run = std::process::id();
+        let slug = format!("fla{run}");
+        let other = format!("flb{run}");
+        let mut boards = Vec::new();
+        for (b, position) in [(&slug, 87), (&other, 88)] {
+            let id: Uuid = sqlx::query_scalar("INSERT INTO boards (slug, name, hue, slot_cap, bump_limit, post_max, position) VALUES ($1, $1, 1, 10, 10, 100, $2) RETURNING id").bind(b).bind(position).fetch_one(&db).await.unwrap();
+            boards.push(id);
+        }
+        card_thread(&db, boards[0], "kept", false, false, 1.0).await;
+        card_thread(&db, boards[1], "also", false, false, 1.0).await;
+        let name = format!("flt{run}");
+        let who = crate::auth::tests::row(&db, &name, None).await;
+        let me = || Me(Some(Account { id: who, name: name.clone() }));
+        let thread = |board: &str, slug: &str| ThreadRef { board: board.into(), slug: slug.into() };
+
+        let body = FiltersBody {
+            hidden_boards: vec![other.clone(), "nosuchboard".into(), other.clone()],
+            words: vec![" Hello ".into(), "bad word!".into(), "hello".into(), "zed".into(), String::new()],
+            hidden_threads: vec![thread(&slug, "kept"), thread(&slug, "nope"), thread("nosuchboard", "kept"), thread(&other, "kept"), thread(&other, "also"), thread(&slug, "kept")],
+        };
+        let saved = body_of(filters_put(State(s.clone()), me(), Json(body)).await.unwrap()).await;
+        assert_eq!(saved["hiddenBoards"], json!([other]));
+        assert_eq!(saved["words"], json!(["hello", "zed"]));
+        assert_eq!(saved["hiddenThreads"], json!([{ "board": slug, "slug": "kept" }, { "board": other, "slug": "also" }]));
+        let again = body_of(filters_get(State(s.clone()), me()).await.unwrap()).await;
+        assert_eq!(again, saved);
+
+        let cleared = body_of(filters_put(State(s.clone()), me(), Json(FiltersBody::default())).await.unwrap()).await;
+        assert_eq!(cleared, json!({ "hiddenBoards": [], "words": [], "hiddenThreads": [] }));
+
+        let too_many = FiltersBody { hidden_threads: (0..201).map(|n| thread(&slug, &format!("t{n}"))).collect(), ..FiltersBody::default() };
+        assert_eq!(filters_put(State(s.clone()), me(), Json(too_many)).await.unwrap_err().status(), StatusCode::BAD_REQUEST);
+        assert_eq!(filters_put(State(s.clone()), Me(None), Json(FiltersBody::default())).await.unwrap_err().status(), StatusCode::UNAUTHORIZED);
+
+        drop_boards(&db, &boards).await;
+        sqlx::query("DELETE FROM board_filter_words WHERE user_id = $1").bind(who).execute(&db).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = $1").bind(who).execute(&db).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_diary_pages_reach_every_entry_newest_first() {
+        let s = admin_state().await;
+        let db = s.db.clone();
+        let run = std::process::id();
+        let name = format!("dia{run}");
+        let who = crate::auth::tests::row(&db, &name, None).await;
+        for age in [0.0, 60.0, 60.0, 60.0, 120.0, 180.0, 180.0] {
+            sqlx::query("INSERT INTO diary_entries (user_id, body, created_at) VALUES ($1, 'x', date_trunc('second', now()) - make_interval(secs => $2))").bind(who).bind(age).execute(&db).await.unwrap();
+        }
+        let want: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM diary_entries WHERE user_id = $1 ORDER BY created_at DESC, id DESC").bind(who).fetch_all(&db).await.unwrap();
+        assert_eq!(want.len(), 7);
+
+        let mut got = Vec::new();
+        let mut cursor = None;
+        let mut pages = 0;
+        loop {
+            let page = body_of(diary_page(State(s.clone()), Path(name.to_uppercase()), list_query(cursor.clone(), Some(2))).await.unwrap()).await;
+            pages += 1;
+            for row in page["diary"].as_array().unwrap() {
+                got.push(Uuid::parse_str(row["id"].as_str().unwrap()).unwrap());
+                assert_eq!(row.as_object().unwrap().len(), 3);
+            }
+            match page["next"].as_str() {
+                Some(next) => cursor = Some(next.to_string()),
+                None => break,
+            }
+        }
+        assert_eq!(got, want);
+        assert_eq!(pages, 4);
+
+        let whole = body_of(diary_page(State(s.clone()), Path(name.clone()), list_query(None, None)).await.unwrap()).await;
+        assert_eq!(whole["diary"].as_array().unwrap().len(), 7);
+        assert!(whole["next"].is_null());
+
+        let shown = body_of(profile(State(s.clone()), Path(name.to_uppercase())).await.unwrap()).await;
+        assert_eq!(shown["name"], json!(name));
+        assert_eq!(shown["diary"].as_array().unwrap().len(), 7);
+        assert!(shown.get("next").is_none());
+
+        let bad = diary_page(State(s.clone()), Path(name.clone()), list_query(Some("nope".into()), None)).await.unwrap_err();
+        assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
+        let missing = diary_page(State(s.clone()), Path(format!("nobody{run}")), list_query(None, None)).await.unwrap_err();
+        assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+
+        sqlx::query("DELETE FROM diary_entries WHERE user_id = $1").bind(who).execute(&db).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = $1").bind(who).execute(&db).await.unwrap();
     }
 }
