@@ -2,6 +2,7 @@ import { RiChat3Line } from '@remixicon/react'
 import { Link } from 'react-router-dom'
 
 import { Tooltip } from '@/shared-components/Tooltip'
+import { counted } from '@/utils/count'
 import { ago } from '@/utils/since'
 
 const ROW =
@@ -39,7 +40,7 @@ export function ThreadRow({
           {body && <span className="mt-1 line-clamp-2 text-sm leading-6 text-textSecondary">{body.replace(/\s+/g, ' ')}</span>}
           <span className="mt-auto flex items-center justify-end gap-2 self-end pt-1 text-xs text-textTertiary">
             <Tooltip content="replies">
-              <span className="inline-flex items-center gap-1 tabular-nums" role="img" aria-label={`${replies} replies`}>
+              <span className="inline-flex items-center gap-1 tabular-nums" role="img" aria-label={counted(replies, 'reply', 'replies')}>
                 <RiChat3Line aria-hidden size={12} />
                 {replies}
               </span>
