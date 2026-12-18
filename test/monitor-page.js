@@ -208,8 +208,8 @@ async function deploysTab(browser, MON) {
       heads: [...t.querySelectorAll('thead th')].map((h) => h.textContent),
       rows: [...t.querySelectorAll('tbody tr')].map((r) => ({ cls: r.className, cells: [...r.children].map((c) => c.textContent), links: [...r.querySelectorAll('a')].map((a) => [a.textContent, a.getAttribute('href')]) })),
     })));
-    expect(tables.length === 4, `${tables.length} tables: want deploys, hub, eve and stale chunks (old-box has no pages to list)`);
-    const [log, hub, eve, chunks] = [tables[0], tables[1], tables[2], tables[3]];
+    expect(tables.length === 3, `${tables.length} tables: want deploys, builds on disk and stale chunks`);
+    const [log, builds, chunks] = [tables[0], tables[1], tables[2]];
     const col = (t, name) => t.heads.indexOf(name);
     expect(['release', 'commit', 'pr', 'deployed', 'by', 'build', 'served', 'hub', 'eve', 'reloads', 'stuck'].every((h) => log.heads.includes(h)), `the deploy table heads read ${log.heads.join(', ')}`);
     expect(!log.heads.includes('old-box'), 'a machine that reports no pages got a column');
@@ -224,11 +224,17 @@ async function deploysTab(browser, MON) {
     expect(v679.cells[col(log, 'reloads')] === '7' && v679.cells[col(log, 'stuck')] === '1', `v679 counts ${v679.cells[col(log, 'reloads')]}/${v679.cells[col(log, 'stuck')]}, want 7/1`);
     expect(/^28\/30/.test(v678.cells[col(log, 'hub')]) && v678.cells[col(log, 'by')] === '—' && v678.links.length === 1, `v678: ${v678.cells.join(' | ')}`);
     expect(!v677.links.length && v677.cells[col(log, 'deployed')] === '—' && v677.cells[col(log, 'served')] === '—', `a deploy with a bad commit and time: ${v677.cells.join(' | ')}`);
-    expect(hub.rows.length === 4 && hub.rows[0].cells.at(-1) === 'current' && hub.rows[1].cells[2] === 'v679' && hub.rows[3].cells[1] === 'before retention', `hub builds: ${hub.rows.map((r) => r.cells.join(' ')).join(' / ')}`);
-    expect(eve.rows.length === 1, `eve shows ${eve.rows.length} builds`);
+    const bc = (name) => builds.heads.indexOf(name);
+    expect(bc('hub') > 0 && bc('eve') > bc('hub') && bc('old-box') < 0, `the builds heads read ${builds.heads.join(', ')}`);
+    const [bc3, bb, ba, bprev] = builds.rows;
+    expect(builds.rows.length === 4 && bc3.cls.includes('cur') && bc3.cells[0] === 'ccccccc' && bc3.cells[bc('hub')] === 'current' && bc3.cells[bc('eve')] === 'current', `builds row ccccccc: ${bc3 && bc3.cells.join(' | ')}`);
+    expect(bb.cells[0] === 'bbbbbbb' && bb.cells[1] === 'v679' && bb.cells[bc('hub')] === 'kept' && bb.cells[bc('eve')] === '—' && bb.cells[bc('reloads')] === '7' && bb.cells[bc('stuck')] === '1', `builds row bbbbbbb: ${bb.cells.join(' | ')}`);
+    expect(ba.cells[0] === 'aaaaaaa' && ba.cells[bc('hub')] === 'partial 28/30' && ba.cells[bc('eve')] === '—', `builds row aaaaaaa: ${ba.cells.join(' | ')}`);
+    expect(bprev.cells[0] === 'before retention', `the last builds row reads ${bprev.cells[0]}`);
     const heads = await page.$$eval('.dpblk h2', (hs) => hs.map((h) => h.textContent));
     expect(heads.some((h) => /old-box.*no pages reported/.test(h)), `old-box says nothing about its missing pages: ${heads.join(' / ')}`);
-    expect(heads.some((h) => /eve.*2 loose/.test(h)), `eve's loose files are not said: ${heads.join(' / ')}`);
+    const eveTip = await page.$eval('#dp-builds th.mach .tipped[data-k="eve"]', (t) => t.dataset.tip);
+    expect(/2 loose/.test(eveTip), `eve's loose files are not said: ${eveTip}`);
     expect(chunks.rows.length === 3 && chunks.rows[0].cells.slice(1).join(' ') === 'bbbbbbb v679 5 1', `stale chunk rows: ${chunks.rows.map((r) => r.cells.join(' ')).join(' / ')}`);
     expect(/CT$/.test(chunks.rows[0].cells[0]), `the hour is ${chunks.rows[0].cells[0]}`);
     expect(await page.isHidden('#ranges'), 'the range buttons show on the deploys tab');
@@ -236,7 +242,7 @@ async function deploysTab(browser, MON) {
     const narrow = await page.$eval('table.dps', (t) => [...t.querySelectorAll('thead th')].filter((h) => getComputedStyle(h).display !== 'none').map((h) => h.textContent));
     expect(!narrow.includes('build') && narrow.includes('served') && narrow.includes('hub'), `at 420px the deploy table shows ${narrow.join(', ')}`);
     expect(!errors.length, `page errors: ${errors.join(' | ')}`);
-    return `${log.rows.length} deploys, current marked, commit and pr linked, times in CT across daylight saving, served/pruned/partial per machine, ${hub.rows.length} builds on the hub, a machine with no pages says why, stale chunks per hour, narrow drops the build column`;
+    return `${log.rows.length} deploys, current marked, commit and pr linked, times in CT across daylight saving, served/pruned/partial per machine, ${builds.rows.length} builds in one table, a machine with no pages says why, stale chunks per hour, narrow drops the build column`;
   } finally {
     await context.close();
   }
@@ -267,7 +273,7 @@ async function deploysThousand(browser, MON) {
     const rows = () => page.$$eval('table.dps', (ts) => ts[0].querySelectorAll('tbody tr').length);
     expect((await rows()) === 100, `${await rows()} rows before the toggle, want the newest 100`);
     expect((await page.textContent('.dpall')) === 'show all 1000', `the toggle reads ${await page.textContent('.dpall')}`);
-    const tag = await page.evaluate(() => document.querySelectorAll('table.dps')[1].querySelector('tbody tr').children[2].textContent);
+    const tag = await page.evaluate(() => document.querySelectorAll('table.dps')[1].querySelector('tbody tr').children[1].textContent);
     expect(tag === 'v1050', `the build kept from deploy 951 maps to ${tag}, want v1050`);
     const t0 = Date.now();
     await page.click('.dpall');
