@@ -54,9 +54,9 @@ test('the box takes drops and pastes on the whole box, not the backdrop', () => 
   assert.match(dialog, /drop to attach/)
 })
 
-test('the preview draws text as nodes and links as plain blue words', () => {
-  assert.match(preview, /splitLinks\(line\)/)
-  assert.match(preview, /greenLine\(line\)/)
+test('the preview draws text through the post formatter and links as plain blue words', () => {
+  assert.match(preview, /parseLine\(line\)/)
+  assert.match(preview, /renderInline\(parsed\.parts, INERT\)/)
   assert.doesNotMatch(preview, /dangerouslySetInnerHTML|<a |ExternalLink/)
 })
 

@@ -33,6 +33,13 @@ interface Row {
   icon: ReactNode;
 }
 
+export interface AttachAction {
+  key: string;
+  label: string;
+  icon: ReactNode;
+  onPick: () => void;
+}
+
 type Focus = 'first' | 'view' | Exclude<AttachView, 'menu'> | null;
 
 export function AttachMenu({
@@ -49,7 +56,8 @@ export function AttachMenu({
   onError,
   handle,
   extra,
-  boardFiles = false
+  boardFiles = false,
+  actions = []
 }: {
   id: string;
   className: string;
@@ -65,6 +73,7 @@ export function AttachMenu({
   handle?: RefObject<AttachHandle | null>;
   extra?: ReactNode;
   boardFiles?: boolean;
+  actions?: AttachAction[];
 }) {
   const signedIn = !!useAtomValue(meAtom);
   const [nav, setNav] = useState<AttachNav>(ATTACH_CLOSED);
@@ -295,6 +304,24 @@ export function AttachMenu({
                     >
                       <span className="flex text-textSecondary">{row.icon}</span>
                       {row.label}
+                    </button>
+                  </li>
+                ))}
+                {actions.map((action) => (
+                  <li key={action.key} role="none">
+                    <button
+                      role="menuitem"
+                      type="button"
+                      id={`${id}-${action.key}`}
+                      data-pick={action.key}
+                      className={ROW}
+                      onClick={() => {
+                        close();
+                        action.onPick();
+                      }}
+                    >
+                      <span className="flex text-textSecondary">{action.icon}</span>
+                      {action.label}
                     </button>
                   </li>
                 ))}

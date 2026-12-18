@@ -1,6 +1,7 @@
 import { RiChat3Line } from '@remixicon/react'
 import { Link } from 'react-router-dom'
 
+import { plainSnippet } from '@/app/board/post-format'
 import { thumbSrc } from '@/infra/thumb'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { counted } from '@/utils/count'
@@ -38,7 +39,7 @@ export function ThreadRow({
               {subject}
             </span>
           </span>
-          {body && <span className="mt-1 line-clamp-2 text-sm leading-6 text-textSecondary">{body.replace(/\s+/g, ' ')}</span>}
+          {body && <span className="mt-1 line-clamp-2 text-sm leading-6 text-textSecondary">{plainSnippet(body, 140).replace(/\s+/g, ' ')}</span>}
           <span className="mt-auto flex items-center justify-end gap-2 self-end pt-1 text-xs text-textTertiary">
             <Tooltip content="replies">
               <span className="inline-flex items-center gap-1 tabular-nums" role="img" aria-label={counted(replies, 'reply', 'replies')}>

@@ -3,6 +3,7 @@ import { useEffect } from 'react'
 import { Link } from 'react-router-dom'
 
 import { Ago } from '@/app/board/clock'
+import { plainSnippet } from '@/app/board/post-format'
 import { useFilters } from '@/app/board/prefs'
 import { setFeedHover, useFeedHeld, useFeedPosts } from '@/app/home/feed-hold'
 import { allows } from '@/contracts/board-filters'
@@ -30,7 +31,7 @@ function NewPill() {
 }
 
 function quoteOf(post: FeedPost): string | null {
-  const quoted = post.kind === 'reply' ? post.reply?.text.replace(/\s+/g, ' ').trim() : ''
+  const quoted = post.kind === 'reply' ? plainSnippet(post.reply?.text ?? '', 120).replace(/\s+/g, ' ').trim() : ''
   return quoted && quoted !== post.subject.replace(/\s+/g, ' ').trim() ? quoted : null
 }
 
@@ -76,7 +77,7 @@ function NewPosts() {
                       </Tooltip>
                     </span>
                     {quote && <span className="mt-1 block truncate text-xs text-textTertiary">{quote}</span>}
-                    <span className={cn('mt-0.5 text-sm text-textPrimary', quote ? 'line-clamp-1' : 'line-clamp-2')}>{post.text}</span>
+                    <span className={cn('mt-0.5 text-sm text-textPrimary', quote ? 'line-clamp-1' : 'line-clamp-2')}>{plainSnippet(post.text, 280)}</span>
                   </span>
                   {image && (
                     <span className="relative h-12 w-16 shrink-0 overflow-hidden rounded-card border border-primaryStroke bg-background">

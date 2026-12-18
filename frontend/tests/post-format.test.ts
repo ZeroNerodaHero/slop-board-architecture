@@ -1,0 +1,356 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { test } from 'node:test'
+
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+
+await import('./alias.ts')
+
+const { parseInline, parseLine, parsePost, plainPost, plainSnippet, quoteIds, renderInline, safeHref } = await import('../src/app/board/post-format.ts')
+type Inline = ReturnType<typeof parseInline>[number]
+
+const ORIGIN = 'https://nodentity.xyz'
+
+function show(parts: Inline[]): string {
+  return parts
+    .map((part) => {
+      switch (part.kind) {
+        case 'text':
+        case 'bare':
+          return part.text
+        case 'quote':
+          return `q(${part.id})`
+        case 'link':
+          return `link(${part.label} → ${part.href})`
+        default:
+          return `${part.kind}(${show(part.children)})`
+      }
+    })
+    .join('')
+}
+
+const fmt = (line: string) => show(parseInline(line, ORIGIN))
+
+function line(text: string): string {
+  const parsed = parseLine(text, ORIGIN)
+  const body = show(parsed.parts)
+  return parsed.kind === 'plain' ? body : `${parsed.kind === 'green' ? 'green' : 'h'}[${body}]`
+}
+
+const html = (text: string) =>
+  renderToStaticMarkup(
+    createElement(
+      'div',
+      null,
+      ...renderInline(parseInline(text, ORIGIN), {
+        link: (href, label, key) => createElement('a', { key, href }, label),
+        quote: (id, key) => createElement('button', { key }, `>>${id}`)
+      })
+    )
+  )
+
+const same = (text: string) => assert.equal(fmt(text), text, text)
+const noLink = (text: string) => assert.ok(!parseInline(text, ORIGIN).some((part) => part.kind === 'link'), text)
+
+test('old posts keep their text exactly', () => {
+  const cases = [
+    'hello world',
+    '#hashtag',
+    '#',
+    '# ',
+    '## big',
+    ' # indented',
+    'issue #12 and C#',
+    '2*3*4',
+    '2 * 3 * 4',
+    '2**10',
+    '5*5=25',
+    'a*b*c',
+    'f*ck',
+    'f**k',
+    's***',
+    'p***word',
+    'what the f**k',
+    '* item one',
+    '- item',
+    '1. item',
+    'snake_case_word',
+    '_x_',
+    '__x__',
+    '~~x~~',
+    '`x`',
+    '| a | b |',
+    '---',
+    '¯\\_(ツ)_/¯',
+    'C:\\Users\\x',
+    '\\\\server\\share',
+    'int *p = *q;',
+    '*args, **kwargs',
+    '/* c */',
+    '/*c*/',
+    'src/*/index.*',
+    '*.txt *.jpg',
+    '**/*.ts',
+    '(*^_^*)',
+    '(*≧▽≦*)',
+    '*_*',
+    ':*',
+    ':pog:',
+    '<:pog:0b7c>',
+    '*',
+    '**',
+    '***',
+    '*****',
+    '* * *',
+    '*** note ***',
+    '[1] source',
+    '[sic]',
+    'f[i](x)',
+    '[a](b)',
+    '[text](not a url)',
+    'https://a.example/x*y*z and www.a.example',
+    '*a',
+    'a*',
+    '** a**',
+    '**a **',
+    '**bold**text'
+  ]
+  for (const text of cases) same(text)
+})
+
+test('lines keep their kind for old posts', () => {
+  assert.equal(line('#1 rule'), '#1 rule')
+  assert.equal(line('## big'), '## big')
+  assert.equal(line('#'), '#')
+  assert.equal(line('# '), '# ')
+  assert.equal(line(' # indented'), ' # indented')
+  assert.equal(line('>be me'), 'green[>be me]')
+  assert.equal(line('>>123 nice'), 'q(123) nice')
+  assert.equal(line('>implying 2*2=5'), 'green[>implying 2*2=5]')
+  assert.equal(line('> # x'), 'green[> # x]')
+})
+
+test('emphasis never crosses a line', () => {
+  const post = parsePost('the best* board\n*not really', ORIGIN)
+  assert.deepEqual(
+    post[0]?.map((l) => show(l.parts)),
+    ['the best* board', '*not really']
+  )
+  assert.equal(plainPost('*a\nb*'), '*a\nb*')
+})
+
+test('html in a post is text, never markup', () => {
+  const out = html('<b>hi</b> <script>alert(1)</script> <img src=x onerror=alert(1)> &lt;')
+  assert.doesNotMatch(out, /<b>|<script|<img/)
+  assert.match(out, /&lt;b&gt;hi&lt;\/b&gt;/)
+})
+
+test('italic, bold and both', () => {
+  assert.equal(fmt('*it*'), 'em(it)')
+  assert.equal(fmt('**bold**'), 'strong(bold)')
+  assert.equal(fmt('***both***'), 'strong(em(both))')
+  for (const text of ['a *b* c', '(*b*)', '"*b*"', '*b*.', '*what?!*', '*I*']) assert.match(fmt(text), /em\(/, text)
+  assert.equal(fmt('**a *b* c**'), 'strong(a em(b) c)')
+  assert.equal(fmt('*a **b** c*'), 'em(a strong(b) c)')
+  assert.equal(fmt('**a*b**'), 'strong(a*b)')
+  assert.equal(fmt('**a *b***'), 'strong(a em(b))')
+  assert.equal(fmt('***a* b**'), 'strong(em(a) b)')
+  assert.equal(fmt('a *b* and *c*'), 'a em(b) and em(c)')
+  assert.equal(fmt('*sigh*'), 'em(sigh)')
+  assert.equal(fmt('**WARNING**'), 'strong(WARNING)')
+})
+
+test('nesting stops at bold and italic', () => {
+  assert.equal(fmt('**a **b** c**'), 'strong(a **b) c**')
+  assert.equal(fmt('*a *b* c*'), 'em(a *b) c*')
+  const deep = parseInline('*a **b *c* d** e*', ORIGIN)
+  const depth = (parts: Inline[]): number => Math.max(0, ...parts.map((p) => ('children' in p ? 1 + depth(p.children) : 0)))
+  assert.ok(depth(deep) <= 2)
+})
+
+test('escapes keep a mark as typed', () => {
+  assert.equal(fmt('\\*not it\\*'), '*not it*')
+  assert.equal(line('\\# x'), '# x')
+  assert.equal(fmt('\\[a](https://a.example)'), '[a](https://a.example)')
+  noLink('\\[a](https://a.example)')
+})
+
+test('a header is one level on its own line', () => {
+  assert.equal(line('# title'), 'h[title]')
+  assert.equal(line('#  title '), 'h[title]')
+  assert.equal(line('# **t**'), 'h[strong(t)]')
+  assert.deepEqual(
+    parsePost('# a\n# b', ORIGIN)[0]?.map((l) => l.kind),
+    ['header', 'header']
+  )
+})
+
+test('marks inside a greentext line keep it green', () => {
+  assert.equal(line('>*tips fedora*'), 'green[>em(tips fedora)]')
+  assert.equal(line('>be **me**'), 'green[>be strong(me)]')
+  assert.equal(line('>see [x](https://a.example)'), 'green[>see link(x → https://a.example/)]')
+})
+
+test('links', () => {
+  assert.equal(fmt('[site](https://example.com)'), 'link(site → https://example.com/)')
+  assert.equal(fmt('[x](http://example.com)'), 'link(x → http://example.com/)')
+  assert.equal(fmt('[x](HTTPS://EXAMPLE.COM/Path)'), 'link(x → https://example.com/Path)')
+  assert.equal(fmt('[wiki](https://en.wikipedia.org/wiki/Foo_(bar))'), 'link(wiki → https://en.wikipedia.org/wiki/Foo_(bar))')
+  assert.equal(fmt('(see [wiki](https://en.wikipedia.org/wiki/Foo_(bar)))'), '(see link(wiki → https://en.wikipedia.org/wiki/Foo_(bar)))')
+  assert.equal(fmt('**[x](https://a.example)**'), 'strong(link(x → https://a.example/))')
+  assert.equal(fmt('[**x**](https://a.example)'), 'link(**x** → https://a.example/)')
+  assert.equal(fmt('[a](https://a.example) [b](https://b.example)'), 'link(a → https://a.example/) link(b → https://b.example/)')
+  assert.equal(fmt('[>>12](https://a.example)'), 'link(>>12 → https://a.example/)')
+  assert.equal(fmt('![alt](https://a.example/a.png)'), '!link(alt → https://a.example/a.png)')
+  assert.equal(fmt('[example.com](https://www.example.com/x)'), 'link(example.com → https://www.example.com/x)')
+  assert.equal(fmt('[x](https://a.example/?token=abc)'), 'link(x → https://a.example/?token=abc)')
+  assert.equal(fmt('[x](https://nodentity.xyz/board/tech)'), 'link(x → https://nodentity.xyz/board/tech)')
+  assert.doesNotMatch(html('![alt](https://a.example/a.png)'), /<img/)
+})
+
+test('only absolute http and https addresses become links', () => {
+  const hostile = [
+    '[x](javascript:alert(1))',
+    '[x](JaVaScRiPt:alert(1))',
+    '[x](java\tscript:alert(1))',
+    '[x]( javascript:alert(1))',
+    '[x](\u0001javascript:alert(1))',
+    '[x](javascript&colon;alert(1))',
+    '[x](data:text/html,<script>alert(1)</script>)',
+    '[x](vbscript:msgbox(1))',
+    '[x](file:///etc/passwd)',
+    '[x](blob:https://a.example/1)',
+    '[x](about:blank)',
+    '[x](mailto:a@b.c)',
+    '[x](tel:1)',
+    '[x](ftp://a.example)',
+    '[x](steam://run/1)',
+    '[x](//evil.example)',
+    '[x](/api/logout)',
+    '[x](evil.example)',
+    '[x](www.evil.example)',
+    '[x](?a=1)',
+    '[x](#p1)',
+    '[x]( https://evil.example)',
+    '[x](https://evil.example )',
+    '[x](https://evil .example)',
+    '[x](ht\ntps://evil.example)',
+    '[x](https://evil.example/\tpath)',
+    '[x](https://evil.example/\npath)',
+    '[x](https:evil.example)',
+    '[x](https:/evil.example)',
+    '[x](https:\\\\evil.example)',
+    '[x](https://evil.example\\@a.example)',
+    '[x](https://)',
+    '[x](https://user:pw@evil.example)',
+    '[x](https://nodentity.xyz@evil.example)',
+    '[x](https://a.example/"onmouseover="alert(1))',
+    '[https://google.com](https://evil.example)',
+    '[google.com](https://evil.example)',
+    '[go to paypal.com now](https://evil.example)',
+    '[www.google.com](https://evil.example)',
+    '[\u202emoc.elgoog](https://evil.example)',
+    '[a\u200bb](https://a.example)',
+    '[аpple.com](https://apple.com)',
+    '[x](https://nodentity.xyz/api/oauth/github/start?link=1)',
+    '[x](https://nodentity.xyz/api/admin-site/enter)',
+    '[x](https://nodentity.xyz/link#abc)',
+    '[x](https://nodentity.xyz/oauth?error=hi)',
+    '[x](https://nodentity.xyz/chat/x/y)',
+    '[x](http://localhost:8080/)',
+    '[x](http://127.0.0.1/)',
+    '[x](http://2130706433/)',
+    '[x](http://0x7f.1/)',
+    '[x](http://[::1]/)',
+    '[x](http://192.168.1.1/reboot)',
+    '[x](http://router/)',
+    `[x](https://a.example/${'a'.repeat(490)})`,
+    `[${'a'.repeat(121)}](https://a.example)`,
+    '[](https://a.example)',
+    '[ ](https://a.example)',
+    '[a [b] c](https://a.example)'
+  ]
+  for (const text of hostile) {
+    noLink(text)
+    assert.doesNotMatch(html(text), /<a /, text)
+  }
+  for (const text of ['[x](javascript:alert(1))', '[x](JaVaScRiPt:alert(1))', '[x](data:text/html,hi)', '[x](//evil.example)']) same(text)
+})
+
+test('a link label never carries a hidden character, and a bidi trick outside the label still links', () => {
+  assert.equal(fmt('\u202e[x](https://a.example)'), '\u202elink(x → https://a.example/)')
+  assert.equal(fmt('[x](https://аpple.com)'), 'link(x → https://xn--pple-43d.com/)')
+})
+
+test('nested brackets and parentheses fall back to text or link the inner one', () => {
+  assert.equal(fmt('[a [b](https://b.example)]'), '[a link(b → https://b.example/)]')
+  assert.equal(fmt('[[x]](https://a.example)'), '[[x]](https://a.example)')
+  assert.equal(fmt('[x](https://a.example/((a)))'), 'link(x → https://a.example/((a)))')
+  assert.equal(fmt('[x](https://a.example/(a)'), '[x](https://a.example/(a)')
+  noLink('[x](https://a.example/(a)')
+})
+
+test('safeHref refuses what is not plain http or https', () => {
+  assert.equal(safeHref('https://a.example/p?q=1#h'), 'https://a.example/p?q=1#h')
+  assert.equal(safeHref('javascript:alert(1)'), null)
+  assert.equal(safeHref(' https://a.example'), null)
+  assert.equal(safeHref('https://a.example\u0000'), null)
+  assert.equal(safeHref('https://u@a.example'), null)
+})
+
+test('quote links work as before and only count outside links', () => {
+  assert.equal(fmt('>>123 and >>45'), 'q(123) and q(45)')
+  assert.equal(fmt('*>>12 yes*'), '*q(12) yes*')
+  assert.equal(fmt('**hi** >>9'), 'strong(hi) q(9)')
+  assert.deepEqual(quoteIds('>>1 [>>2](https://a.example) >>3'), [1, 3])
+  assert.match(html('>>7'), /<button>&gt;&gt;7<\/button>/)
+})
+
+test('plain text drops the marks and keeps the words', () => {
+  assert.equal(plainPost('**a** [b](https://a.example) # c'), 'a b # c')
+  assert.equal(plainPost('# title'), 'title')
+  assert.equal(plainPost('>be *me*'), '>be me')
+  assert.equal(plainPost('2*3*4 and f**k'), '2*3*4 and f**k')
+  assert.equal(plainPost('see [label](https://exam', true), 'see label')
+  assert.equal(plainPost('see [label](', true), 'see label')
+  assert.equal(plainPost('see [lab', true), 'see lab')
+  assert.equal(plainPost('hey **bol', true), 'hey bol')
+  assert.equal(plainPost('hey **bol'), 'hey **bol')
+  assert.equal(plainSnippet('x'.repeat(10) + ' *a', 13), 'xxxxxxxxxx a')
+  assert.equal(plainSnippet('short *a', 140), 'short *a')
+})
+
+test('hostile lengths stay linear', () => {
+  const shapes = ['*a ', '*', '**a ', '[', '[a](', '*a **b ', '[x](https://', '](', '>>1', '\\*']
+  const time = (n: number) => {
+    const start = performance.now()
+    for (const shape of shapes) {
+      const text = shape.repeat(Math.ceil(n / shape.length))
+      const parts = parseInline(text, ORIGIN)
+      assert.equal(plainPost(text).length <= text.length, true)
+      assert.ok(parts.length <= 2 * text.length + 1)
+    }
+    assert.ok(parseInline(`[x](https://a.example/${'('.repeat(n)}`).length >= 1)
+    return performance.now() - start
+  }
+  const best = (n: number) => Math.min(time(n), time(n), time(n))
+  const small = best(10_000)
+  const big = best(100_000)
+  assert.ok(big < Math.max(small, 20) * 40, `${small} → ${big}`)
+  const start = performance.now()
+  parseInline('*'.repeat(10_000))
+  parseInline('['.repeat(10_000))
+  assert.ok(performance.now() - start < 200)
+})
+
+test('no html string sinks in the formatter or the places it draws', () => {
+  const read = (path: string) => readFileSync(join(import.meta.dirname, '../src', path), 'utf8')
+  for (const path of ['app/board/post-format.ts', 'app/board/quotes.tsx', 'app/board/thread-preview.tsx', 'app/board/format-help.tsx']) {
+    assert.doesNotMatch(read(path), /dangerouslySetInnerHTML|innerHTML/, path)
+  }
+  for (const path of ['app/board/catalog.tsx', 'app/board/thread-row.tsx', 'app/home/boards-feed.tsx', 'app/board/thread-preview.tsx']) {
+    assert.doesNotMatch(read(path), /ExternalLink|PostLink/, path)
+  }
+})

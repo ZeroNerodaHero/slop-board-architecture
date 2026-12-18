@@ -1,29 +1,28 @@
 import { memo } from 'react'
 
-import { greenLine } from '@/app/board/catalog'
 import type { PreviewLead } from '@/app/board/new-thread'
-import { splitLinks } from '@/shared-components/LinkedText'
+import { lineClass, parseLine, renderInline } from '@/app/board/post-format'
 import { cn } from '@/utils/cn'
-
 
 const LABEL = 'mb-1 flex h-4 items-center justify-between font-code text-[11px] text-textTertiary'
 
-function Line({ line }: { line: string }) {
-  if (greenLine(line)) return <div className="text-increase">{line}</div>
-  if (!line) return <div>{' '}</div>
-  return (
-    <div>
-      {splitLinks(line).map((part, i) =>
-        typeof part === 'string' ? (
-          part
-        ) : (
-          <span key={i} className="text-primaryBlue">
-            {part.text}
-          </span>
-        )
-      )}
-    </div>
+const INERT = {
+  link: (_href: string, label: string, key: string) => (
+    <span key={key} className="text-primaryBlue">
+      {label}
+    </span>
+  ),
+  bare: (text: string, key: string) => (
+    <span key={key} className="text-primaryBlue">
+      {text}
+    </span>
   )
+}
+
+function Line({ line }: { line: string }) {
+  if (!line) return <div>{' '}</div>
+  const parsed = parseLine(line)
+  return <div className={lineClass(parsed) || undefined}>{renderInline(parsed.parts, INERT)}</div>
 }
 
 export const ThreadPreview = memo(function ThreadPreview({
