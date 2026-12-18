@@ -18,6 +18,24 @@ COPY api/src api/src
 RUN touch api/src/main.rs \
  && cargo build --release --locked -p api
 
+FROM debian:bookworm-slim AS runner
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl git gpg openssh-client \
+ && install -m 0755 -d /etc/apt/keyrings \
+ && curl -fsSL https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc \
+ && test "$(gpg --show-keys --with-colons /etc/apt/keyrings/docker.asc | awk -F: '$1 == "fpr" {print $10; exit}')" = 9DC858229FC7DD38854AE2D88D81803C0EBFCD88 \
+ && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian bookworm stable" > /etc/apt/sources.list.d/docker.list \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends docker-ce-cli docker-compose-plugin docker-buildx-plugin \
+ && rm -rf /var/lib/apt/lists/*
+COPY --from=build /src/target/release/api /usr/local/bin/api
+ARG BUILD=dev
+ENV BUILD=${BUILD}
+HEALTHCHECK --interval=15s --timeout=3s --start-period=5s --retries=3 \
+  CMD ["bash", "-c", "b=${SLOTS_RUNNER_BIND:-127.0.0.1:3099}; exec 3<>/dev/tcp/${b%:*}/${b##*:} && printf 'GET / HTTP/1.0\\r\\n\\r\\n' >&3 && head -n1 <&3 | grep -q '^HTTP/'"]
+ENTRYPOINT ["/usr/local/bin/api"]
+CMD ["slots-runner"]
+
 FROM debian:bookworm-slim
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ffmpeg poppler-utils \

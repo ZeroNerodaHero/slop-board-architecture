@@ -392,7 +392,7 @@ async fn call_runner(ctl: &Ctl, plan: &Plan) -> Result<(), String> {
         .json(&wire)
         .send()
         .await
-        .map_err(|_| "runner is not configured".to_owned())?;
+        .map_err(|_| "runner is unreachable".to_owned())?;
     if !res.status().is_success() {
         return Err("runner refused".into());
     }
@@ -459,6 +459,7 @@ async fn run_plan(State(runner): State<Arc<Runner>>, headers: HeaderMap, Json(wi
     let slot = plan.slot.clone();
     let version = plan.version.clone();
     let services = plan.services.clone();
+    let label = format!("{} {} {} {}", op, slot, version, services.join(","));
     let busy = runner.clone();
     let out = tokio::task::spawn_blocking(move || {
         let _held = busy.busy.lock().unwrap_or_else(|e| e.into_inner());
@@ -467,6 +468,12 @@ async fn run_plan(State(runner): State<Arc<Runner>>, headers: HeaderMap, Json(wi
         for service in &services {
             cmd.arg(service);
         }
+        let safe = std::fs::canonicalize(&root).unwrap_or_else(|_| root.clone());
+        cmd.env_remove("SLOTS_RUNNER_TOKEN")
+            .env_remove("SLOTS_DEPLOY_TOKEN")
+            .env("GIT_CONFIG_COUNT", "1")
+            .env("GIT_CONFIG_KEY_0", "safe.directory")
+            .env("GIT_CONFIG_VALUE_0", &safe);
         cmd.current_dir(&root).stdin(std::process::Stdio::null()).output()
     })
     .await
@@ -474,9 +481,73 @@ async fn run_plan(State(runner): State<Arc<Runner>>, headers: HeaderMap, Json(wi
     .and_then(|r| r.map_err(|_| "runner refused".to_owned()))
     .map_err(|e| (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": e }))))?;
     if !out.status.success() {
+        log::warn!("slot-apply {} failed ({}): {}", label, out.status, tail(&out.stderr));
         return Err((StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": "runner refused" }))));
     }
+    log::info!("slot-apply {} ok in {} ms", label, started.elapsed().as_millis());
     Ok(Json(json!({ "ok": true, "duration_ms": started.elapsed().as_millis() as u64 })))
+}
+
+fn tail(bytes: &[u8]) -> String {
+    let text = String::from_utf8_lossy(bytes);
+    let text = text.trim();
+    let start = text.char_indices().rev().nth(3999).map(|(i, _)| i).unwrap_or(0);
+    redact(&text[start..]).replace('\n', " | ")
+}
+
+const SECRET_KEYS: [&str; 7] = ["password", "passwd", "token", "secret", "api_key", "apikey", "bearer"];
+
+fn redact(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut hide_next = false;
+    for piece in text.split_inclusive(char::is_whitespace) {
+        let word = piece.trim_end();
+        let gap = &piece[word.len()..];
+        if word.is_empty() {
+            out.push_str(piece);
+            continue;
+        }
+        if hide_next {
+            out.push_str("***");
+            out.push_str(gap);
+            hide_next = false;
+            continue;
+        }
+        let lower = word.to_ascii_lowercase();
+        let key_only = SECRET_KEYS.iter().any(|k| lower.trim_end_matches(':') == *k || lower.ends_with(&format!("{k}:")) || lower.ends_with(&format!("{k}=")));
+        if key_only {
+            out.push_str(word);
+            out.push_str(gap);
+            hide_next = true;
+            continue;
+        }
+        out.push_str(&redact_word(word, &lower));
+        out.push_str(gap);
+    }
+    out
+}
+
+fn redact_word(word: &str, lower: &str) -> String {
+    if let Some(scheme) = word.find("://") {
+        let rest = &word[scheme + 3..];
+        let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+        if let Some(at) = rest[..end].rfind('@') {
+            if rest[..at].contains(':') {
+                return format!("{}://***@{}", &word[..scheme], &rest[at + 1..]);
+            }
+        }
+    }
+    for key in SECRET_KEYS {
+        for sep in ["=", ":"] {
+            let needle = format!("{key}{sep}");
+            if let Some(at) = lower.find(&needle) {
+                let from = at + needle.len();
+                let till = word[from..].find(['&', '"', '\'', ',', ';']).map(|i| from + i).unwrap_or(word.len());
+                return format!("{}***{}", &word[..from], &word[till..]);
+            }
+        }
+    }
+    word.to_owned()
 }
 
 #[derive(Clone)]
@@ -675,6 +746,26 @@ mod tests {
 
     fn app(dir: PathBuf, runner: &str) -> Router {
         router(dir, "0123456789abcdef".into(), runner.into(), "runner-token-0123456789abcdef0123".into(), None, reqwest::Client::new())
+    }
+
+    #[test]
+    fn tail_keeps_the_end_on_one_line() {
+        assert_eq!(tail(b"  ssh: bad\nexit 255\n"), "ssh: bad | exit 255");
+        let long = format!("{}end", "x".repeat(5000));
+        let got = tail(long.as_bytes());
+        assert_eq!(got.chars().count(), 4000);
+        assert!(got.ends_with("end"));
+    }
+
+    #[test]
+    fn tail_hides_secrets() {
+        let got = tail(b"SLOTS_RUNNER_TOKEN=abc123 postgres://app:hunter2@database:5432/nodentity ok\npassword: hunter2 ?token=zz&x=1 Bearer qqq");
+        assert!(!got.contains("abc123"));
+        assert!(!got.contains("hunter2"));
+        assert!(!got.contains("zz"));
+        assert!(!got.contains("qqq"));
+        assert!(got.contains("postgres://***@database:5432/nodentity"));
+        assert!(got.contains("x=1"));
     }
 
     fn http() -> reqwest::Client {

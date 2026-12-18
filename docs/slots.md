@@ -5,7 +5,7 @@ Four slots. Each one holds an image tag.
 | slot | host | who can open it | database | deploys |
 | --- | --- | --- | --- | --- |
 | main | nodentity.xyz | everyone | `nodentity` | only Promote in stats |
-| alpha | alpha.nodentity.xyz | the github allowlist | `nodentity` (no migrations) | every merge to main, when the secrets below are set |
+| alpha | alpha.nodentity.xyz | the github allowlist | `nodentity` (no migrations) | every merge to main, when the variable and secrets below are set |
 | beta | beta.nodentity.xyz | the github allowlist | `nodentity_beta` on the same postgres | the deploy api, or the stats page |
 | charlie | charlie.nodentity.xyz | the github allowlist | `nodentity` (no migrations) | the deploy api, or the stats page |
 
@@ -36,25 +36,43 @@ Versions are `v` plus a release number (`v12`, not `v01`, not `latest`) or 7 to 
 
 ## alpha on merge
 
-`.github/workflows/images.yml` has an `alpha` job after the images are pushed and the tag exists. It posts the deploy only when both `SLOTS_DEPLOY_URL` and `SLOTS_DEPLOY_TOKEN` are repository secrets. The url has to be exactly `https://stats.nodentity.xyz/api/monitor/slots/deploy`. With either secret empty the job exits 0 and deploys nothing. Beta and charlie are not in that workflow.
+`.github/workflows/images.yml` has an `alpha` job after the images are pushed and the tag exists. It runs only when the repository variable `ALPHA_AUTO_DEPLOY` is `true`, and posts with the repository secrets `SLOTS_DEPLOY_URL` and `SLOTS_DEPLOY_TOKEN`. The url has to be exactly `https://stats.nodentity.xyz/api/monitor/slots/deploy`. With the variable unset the job is skipped. Beta and charlie are not in that workflow.
 
 ## the runner
 
-The monitor container has no docker socket. It posts the plan to `SLOTS_RUNNER_URL` with `SLOTS_RUNNER_TOKEN` (32 characters or more). On the edge host:
+The monitor container has no docker socket. It posts the plan to `SLOTS_RUNNER_URL` with `SLOTS_RUNNER_TOKEN` (32 characters or more). The runner is its own image, `nodentity-slots-runner` (the `runner` stage of `api/Dockerfile`): the same binary, run as root, with `ssh`, `git`, the docker CLI and `docker compose`. Its health check probes `SLOTS_RUNNER_BIND`, where any status line passes (`GET /` is a 405). The gate in `fleet/edge.yml` probes 8090 the same way, where no cookie gives a 401 or 403.
+
+ssh refuses a config or key that root does not own, so the runner gets its own folder with only what it needs: the one key the node accepts, the node's line from `known_hosts`, and a config of four lines. Once, on the edge (`<host>` is the host part of `SLOTS_NODE_SSH`, `<key>` the key that reaches it):
+
+```
+sudo install -d -o root -g root -m 700 /etc/slots-runner/ssh
+sudo install -o root -g root -m 600 ~/.ssh/<key> /etc/slots-runner/ssh/id_node
+ssh-keygen -F <hostname or ip of the node> -f ~/.ssh/known_hosts | grep -v '^#' | sudo tee /etc/slots-runner/ssh/known_hosts >/dev/null
+printf 'Host <host>\n  HostName <hostname or ip of the node>\n  User <user>\n  IdentityFile ~/.ssh/id_node\n  IdentitiesOnly yes\n  StrictHostKeyChecking yes\n' | sudo tee /etc/slots-runner/ssh/config >/dev/null
+sudo chmod 600 /etc/slots-runner/ssh/*
+sudo ssh -F /etc/slots-runner/ssh/config -o UserKnownHostsFile=/etc/slots-runner/ssh/known_hosts -i /etc/slots-runner/ssh/id_node -o BatchMode=yes <host> true
+```
+
+That key can still run any command the node user can. A key of its own with a forced command (`command="..."` in the node's `authorized_keys`, limited to `slot-up.sh` and `slop-node --roll`) is the next step.
+
+Then, from this checkout:
 
 ```
 SLOTS_RUNNER_TOKEN=… SLOTS_RUNNER_BIND=10.66.7.1:3099 SLOTS_ROOT=$PWD \
-  docker run --rm --network host \
+  docker run -d --name slots-runner --restart unless-stopped --network host \
+  --log-opt max-size=10m --log-opt max-file=3 \
   -v /var/run/docker.sock:/var/run/docker.sock \
+  -v /etc/slots-runner/ssh:/root/.ssh:ro \
   -v "$PWD:$PWD" -w "$PWD" \
   -e SLOTS_RUNNER_TOKEN -e SLOTS_RUNNER_BIND -e SLOTS_ROOT \
-  --health-cmd 'b=${SLOTS_RUNNER_BIND:-127.0.0.1:3099}; bash -c "exec 3<>/dev/tcp/${b%:*}/${b##*:} && printf \"GET / HTTP/1.0\r\n\r\n\" >&3 && head -n1 <&3 | grep -q ^HTTP/"' \
-  --user root "$IMAGES"nodentity-api:"$TAG" slots-runner
+  "$IMAGES"nodentity-slots-runner:"$TAG"
 ```
 
-The image's own check asks for `/api/health` on 4000, which the runner does not serve. `--health-cmd` replaces it with a probe of the runner's own address. Any status line passes: `GET /` is a 405. The gate in `fleet/edge.yml` does the same on 8090, where no cookie gives a 401 or 403.
+A failed `slot-apply.sh` is still `runner refused` to stats. `docker logs slots-runner` has the plan, the exit status and the last 4000 characters of its stderr, with passwords, tokens, bearer values and the user and password in a url replaced by `***`. The script does not get `SLOTS_RUNNER_TOKEN` or `SLOTS_DEPLOY_TOKEN` in its environment. git trusts only `SLOTS_ROOT`, not every directory.
 
-`127.0.0.1` inside the monitor container is not the host. Point `SLOTS_RUNNER_URL` at `http://10.66.7.1:3099`. The runner checks the plan again and runs `scripts/slot-apply.sh` with the words as arguments, not a shell string. One plan at a time.
+`127.0.0.1` inside the monitor container is not the host. Point `SLOTS_RUNNER_URL` at `http://10.66.7.1:3099`. The monitor's docker networks reach that address through the host's `INPUT` chain, so ufw's default deny drops them. Only `monitor_default`, the monitor's own network, is let through. `nodentity_stats` is the network caddy shares with the monitor and stays out. When ufw is active and `SLOTS_RUNNER_URL` is `http://<ipv4>:<port>`, `./scripts/deploy.sh stats` deletes every rule with the comment `stats-to-slots-runner`, then adds `ufw allow proto tcp from <monitor_default subnet> to 10.66.7.1 port 3099 comment stats-to-slots-runner`. By hand: `docker network inspect -f '{{range .IPAM.Config}}{{.Subnet}}{{end}}' monitor_default`, then that rule. Check it with `docker exec monitor bash -c 'exec 3<>/dev/tcp/10.66.7.1/3099 && echo open'`.
+
+The deploy api says `runner is not configured` when `SLOTS_RUNNER_URL` is empty or `SLOTS_RUNNER_TOKEN` is under 32 characters, `runner is unreachable` when the post does not connect within 10 seconds or fails on the way, and `runner refused` when the runner answers with an error. The runner checks the plan again and runs `scripts/slot-apply.sh` with the words as arguments, not a shell string. One plan at a time.
 
 `slot-apply.sh` for a preview slot runs `scripts/slot-up.sh` on this machine, or over `SLOTS_NODE_SSH` when that is set (otherwise `NODE_PAGES_SSH`, the same host the pages publish uses). For main it calls `./scripts/deploy.sh --images <tag> <services>` with the services named, never a full deploy, then `ssh` to `sudo ./scripts/slop-node --tag <tag> --roll api,chat,events` for the ones in that list. Voice is named only when the promote dialog ticked it. `deploy.sh admin` and `deploy.sh blog` build from the checkout they find. They do not take the image tag.
 
@@ -72,12 +90,13 @@ One record in Cloudflare, proxied (orange cloud), and nothing else:
 
 On the edge, from this checkout, after the images exist:
 
-1. Put `SLOTS_DEPLOY_TOKEN`, `SLOTS_RUNNER_URL` and `SLOTS_RUNNER_TOKEN` in `.env`. Put the same deploy token and `https://stats.nodentity.xyz/api/monitor/slots/deploy` in the github secrets `SLOTS_DEPLOY_TOKEN` and `SLOTS_DEPLOY_URL` when alpha should follow main.
+1. Put `SLOTS_DEPLOY_TOKEN`, `SLOTS_RUNNER_URL` and `SLOTS_RUNNER_TOKEN` in `.env`. Put the same deploy token and `https://stats.nodentity.xyz/api/monitor/slots/deploy` in the github secrets `SLOTS_DEPLOY_TOKEN` and `SLOTS_DEPLOY_URL`, and set the repository variable `ALPHA_AUTO_DEPLOY` to `true`, when alpha should follow main.
 2. Set `SLOTS_NODE_SSH` if `NODE_PAGES_SSH` is not already the data node.
 3. Start the runner with the command above. Leave it running.
-4. `./scripts/deploy.sh --images <tag> api` so caddy and `slot-gate` come from this checkout. `ADMIN_GITHUB_CLIENT_ID` and `ADMIN_GITHUB_ALLOWED_IDS` have to be in the edge `.env` for the gate.
-5. Add the CNAME above. Do not turn it on before the wildcard 404 is on the edge.
-6. Deploy a preview slot from stats, or `curl -fsS -X POST https://stats.nodentity.xyz/api/monitor/slots/deploy -H "authorization: Bearer $SLOTS_DEPLOY_TOKEN" -H 'content-type: application/json' -d '{"slot":"beta","version":"v12"}'`.
+4. `./scripts/deploy.sh stats` so the monitor picks up the `.env` and ufw lets it reach the runner.
+5. `./scripts/deploy.sh --images <tag> api` so caddy and `slot-gate` come from this checkout. `ADMIN_GITHUB_CLIENT_ID` and `ADMIN_GITHUB_ALLOWED_IDS` have to be in the edge `.env` for the gate.
+6. Add the CNAME above. Do not turn it on before the wildcard 404 is on the edge.
+7. Deploy a preview slot from stats, or `curl -fsS -X POST https://stats.nodentity.xyz/api/monitor/slots/deploy -H "authorization: Bearer $SLOTS_DEPLOY_TOKEN" -H 'content-type: application/json' -d '{"slot":"beta","version":"v12"}'`.
 
 Main does not move until Promote.
 
