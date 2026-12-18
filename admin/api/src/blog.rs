@@ -30,6 +30,14 @@ impl Client {
     }
 }
 
+fn passed(status: StatusCode) -> Result<StatusCode, Refusal> {
+    if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
+        log::warn!("blog proxy: the blog refused BLOG_ADMIN_TOKEN with {status}");
+        return Err(Refusal(StatusCode::BAD_GATEWAY, "the blog refused the admin key", "retry"));
+    }
+    Ok(status)
+}
+
 pub(crate) async fn proxy(State(app): State<App>, headers: HeaderMap, req: Request) -> Result<Response, Refusal> {
     if !ready(&app) {
         return Err(Refusal(StatusCode::SERVICE_UNAVAILABLE, "blog is not wired", "retry"));
@@ -70,7 +78,7 @@ pub(crate) async fn proxy(State(app): State<App>, headers: HeaderMap, req: Reque
         log::warn!("blog proxy: {e}");
         Refusal(StatusCode::BAD_GATEWAY, "blog did not answer", "retry")
     })?;
-    let status = res.status();
+    let status = passed(res.status())?;
     let content_type = res.headers().get(header::CONTENT_TYPE).cloned();
     let mut out = Response::new(Body::from(res.bytes().await.unwrap_or_default()));
     *out.status_mut() = status;
@@ -78,4 +86,35 @@ pub(crate) async fn proxy(State(app): State<App>, headers: HeaderMap, req: Reque
         out.headers_mut().insert(header::CONTENT_TYPE, ct);
     }
     Ok(private(out))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::accounts::tests::{account_session, add, owner};
+    use crate::accounts::Level;
+    use axum::routing::any;
+
+    #[test]
+    fn an_upstream_refusal_is_not_passed_on_as_a_session_end() {
+        assert_eq!(passed(StatusCode::FORBIDDEN).unwrap_err().0, StatusCode::BAD_GATEWAY);
+        assert_eq!(passed(StatusCode::UNAUTHORIZED).unwrap_err().0, StatusCode::BAD_GATEWAY);
+        assert_eq!(passed(StatusCode::BAD_REQUEST).unwrap(), StatusCode::BAD_REQUEST);
+        assert_eq!(passed(StatusCode::OK).unwrap(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn a_wrong_blog_token_answers_bad_gateway() {
+        let upstream = axum::Router::new().route("/{*rest}", any(|| async { StatusCode::FORBIDDEN }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, upstream).await.unwrap() });
+        let (mut app, _dir) = crate::test_app();
+        app.blog = Client { base: format!("http://{addr}"), token: "wrong".into(), http: reqwest::Client::new() };
+        let billy = owner(&app).await;
+        add(&app, &billy, "pl-blogger", Some("pl-blogger-password-1"), Level::Edit, Level::View).await.unwrap();
+        let editor = account_session(&app, "pl-blogger", "pl-blogger-password-1").await.unwrap();
+        let req = Request::builder().method("GET").uri("/api/blog/posts").body(Body::empty()).unwrap();
+        assert_eq!(proxy(State(app), editor, req).await.unwrap_err().0, StatusCode::BAD_GATEWAY);
+    }
 }
