@@ -68,14 +68,14 @@ function CardStats({ card, now }: { card: ThreadCard; now: number }) {
   return (
     <span className="pointer-events-none absolute right-1 top-1 flex items-center gap-1 rounded-control bg-black/60 px-1.5 py-0.5 font-code text-[10px] leading-none text-white">
       <Tooltip content="replies">
-        <span className={chip}>
+        <span role="img" aria-label={`${card.replies} replies`} className={chip}>
           <RiChat3Line aria-hidden size={10} />
           {card.replies}
         </span>
       </Tooltip>
       <span aria-hidden>·</span>
       <Tooltip content="images">
-        <span className={chip}>
+        <span role="img" aria-label={`${card.images} images`} className={chip}>
           <RiImageLine aria-hidden size={10} />
           {card.images}
         </span>
@@ -84,7 +84,7 @@ function CardStats({ card, now }: { card: ThreadCard; now: number }) {
       <span className={chip}>{card.views === 1 ? '1 view' : `${card.views} views`}</span>
       <span aria-hidden>·</span>
       <Tooltip content="last reply">
-        <time dateTime={new Date(card.bumpedAt).toISOString()} className={chip}>
+        <time dateTime={new Date(card.bumpedAt).toISOString()} aria-label={`last reply ${when}`} className={chip}>
           {when}
         </time>
       </Tooltip>
