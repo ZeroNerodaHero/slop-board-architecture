@@ -62,7 +62,7 @@ if [ "$op" = slot ]; then
     echo "bad node dir" >&2
     exit 2
   fi
-  exec ssh -o BatchMode=yes -o ConnectTimeout=15 "$to" "cd $(printf '%q' "$dir") && sudo ./scripts/slot-up.sh $(printf '%q' "$slot") $(printf '%q' "$version")"
+  exec ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 "$to" "cd $(printf '%q' "$dir") && sudo ./scripts/slot-up.sh $(printf '%q' "$slot") $(printf '%q' "$version")"
 fi
 
 edge=()
@@ -135,4 +135,4 @@ if ! printf '%s' "$dir" | grep -Eq '^[A-Za-z0-9._/-]+$' || printf '%s' "$dir" | 
 fi
 
 csv="$(IFS=,; echo "${roll[*]}")"
-ssh -o BatchMode=yes -o ConnectTimeout=15 "$to" "cd $(printf '%q' "$dir") && sudo ./scripts/slop-node --tag $(printf '%q' "$version") --roll $(printf '%q' "$csv")"
+ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 "$to" "cd $(printf '%q' "$dir") && sudo ./scripts/slop-node --tag $(printf '%q' "$version") --roll $(printf '%q' "$csv")"

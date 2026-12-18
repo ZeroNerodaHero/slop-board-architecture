@@ -514,7 +514,10 @@ fn redact(text: &str) -> String {
             continue;
         }
         let lower = word.to_ascii_lowercase();
-        let key_only = SECRET_KEYS.iter().any(|k| lower.trim_end_matches(':') == *k || lower.ends_with(&format!("{k}:")) || lower.ends_with(&format!("{k}=")));
+        let bare = lower.trim_end_matches([':', '=']);
+        let has_sep = bare.len() != lower.len();
+        let bare = bare.trim_matches(['-', '"', '\'']);
+        let key_only = SECRET_KEYS.iter().any(|k| bare == *k || (has_sep && bare.ends_with(k)));
         if key_only {
             out.push_str(word);
             out.push_str(gap);
@@ -537,17 +540,50 @@ fn redact_word(word: &str, lower: &str) -> String {
             }
         }
     }
-    for key in SECRET_KEYS {
-        for sep in ["=", ":"] {
-            let needle = format!("{key}{sep}");
-            if let Some(at) = lower.find(&needle) {
-                let from = at + needle.len();
-                let till = word[from..].find(['&', '"', '\'', ',', ';']).map(|i| from + i).unwrap_or(word.len());
-                return format!("{}***{}", &word[..from], &word[till..]);
+    let mut out = String::with_capacity(word.len());
+    let mut i = 0;
+    while i < word.len() {
+        match secret_value(lower, i) {
+            Some((from, till)) => {
+                out.push_str(&word[i..from]);
+                out.push_str("***");
+                i = till;
+            }
+            None => {
+                let c = word[i..].chars().next().unwrap_or_default();
+                out.push(c);
+                i += c.len_utf8().max(1);
             }
         }
     }
-    word.to_owned()
+    out
+}
+
+fn secret_value(lower: &str, at: usize) -> Option<(usize, usize)> {
+    let key = SECRET_KEYS.iter().find(|k| lower[at..].starts_with(*k))?;
+    let bytes = lower.as_bytes();
+    let mut j = at + key.len();
+    if matches!(bytes.get(j), Some(b'"' | b'\'')) {
+        j += 1;
+    }
+    if !matches!(bytes.get(j), Some(b'=' | b':')) {
+        return None;
+    }
+    j += 1;
+    let quote = match bytes.get(j) {
+        Some(q @ (b'"' | b'\'')) => {
+            j += 1;
+            Some(*q)
+        }
+        _ => None,
+    };
+    let rest = &bytes[j..];
+    let len = match quote {
+        Some(q) => rest.iter().position(|b| *b == q),
+        None => rest.iter().position(|b| matches!(b, b'&' | b'"' | b'\'' | b',' | b';')),
+    }
+    .unwrap_or(rest.len());
+    Some((j, j + len))
 }
 
 #[derive(Clone)]
@@ -766,6 +802,12 @@ mod tests {
         assert!(!got.contains("qqq"));
         assert!(got.contains("postgres://***@database:5432/nodentity"));
         assert!(got.contains("x=1"));
+        let got = tail(br#"password="p1 a" {"password":"p2","token":'t3'} pw=1&password=p4&token=t5 --password p6 --token=p7 "secret": "p8""#);
+        for leak in ["p1", "p2", "t3", "p4", "t5", "p6", "p7", "p8"] {
+            assert!(!got.contains(leak), "{leak} in {got}");
+        }
+        assert!(got.contains(r#"{"password":"***","token":'***'}"#));
+        assert!(got.contains("pw=1&password=***&token=***"));
     }
 
     fn http() -> reqwest::Client {
