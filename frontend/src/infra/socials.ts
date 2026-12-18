@@ -125,3 +125,11 @@ export function cleanSocials(raw: unknown): Socials {
 export function socialsKey(doc: Socials): string {
   return JSON.stringify({ layout: doc.layout, size: doc.size, links: doc.links.map((l) => ({ kind: l.kind, url: l.url, label: l.label })) });
 }
+
+export function previewSocials(draft: Socials, saved: Socials): Socials {
+  const links = draft.links.flatMap((link): SocialLink[] => {
+    const url = socialHref(link.url);
+    return url ? [{ ...link, url, label: link.label.trim() }] : [];
+  });
+  return draft.links.length > 0 && links.length === 0 ? saved : { ...draft, links };
+}

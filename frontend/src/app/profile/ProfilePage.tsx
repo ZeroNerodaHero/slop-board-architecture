@@ -1,12 +1,12 @@
 import { useAtomValue } from 'jotai';
-import { type ReactNode, useEffect, useMemo, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 
 import { type AboutPage, isBlank } from '@/infra/about-blocks';
 import { ApiError, api } from '@/infra/api';
 import { meAtom } from '@/infra/atoms/auth-atoms';
 import { cleanName, isValidName } from '@/infra/names';
-import { type SocialLink, socialHref, type Socials as SocialsDoc } from '@/infra/socials';
+import { previewSocials, type Socials as SocialsDoc } from '@/infra/socials';
 import { useTabTitle } from '@/infra/use-tab-title';
 import { PageView } from '@/shared-components/about/PageView';
 import { Button } from '@/shared-components/Button';
@@ -44,14 +44,6 @@ function usePage(name: string) {
   return { load, retry, saved };
 }
 
-function shownDraft(draft: SocialsDoc, saved: SocialsDoc): SocialsDoc {
-  const links = draft.links.flatMap((link): SocialLink[] => {
-    const url = socialHref(link.url);
-    return url ? [{ ...link, url, label: link.label.trim() }] : [];
-  });
-  return links.length > 0 ? { ...draft, links } : saved;
-}
-
 function Nothing({ name, avatar, children }: { name: string; avatar: number | null; children?: ReactNode }) {
   return (
     <div className="flex flex-col items-center gap-3 py-16 text-center">
@@ -69,10 +61,17 @@ function Loaded({ name, page, mine, onSaved }: { name: string; page: AboutPage; 
   const shown = page.blocks.filter((block) => !isBlank(block, links));
   const inPage = page.blocks.some((block) => block.kind === 'socials');
   const open = editing && mine;
-  const meta = useMemo(() => (open && inPage ? { ...page, socials: shownDraft(draft, page.socials) } : page), [open, inPage, page, draft]);
+  const editRef = useRef<HTMLButtonElement | null>(null);
+  const wasOpen = useRef(open);
+  useEffect(() => {
+    if (wasOpen.current && !open) editRef.current?.focus();
+    wasOpen.current = open;
+  }, [open]);
+  const meta = useMemo(() => (open && inPage ? { ...page, socials: previewSocials(draft, page.socials) } : page), [open, inPage, page, draft]);
   const edit = mine && (
     <Button
       id="socials-edit"
+      ref={editRef}
       size="sm"
       onClick={() => {
         setDraft(page.socials);
