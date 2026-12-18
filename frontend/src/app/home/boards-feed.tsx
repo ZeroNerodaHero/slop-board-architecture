@@ -136,19 +136,21 @@ export function SiteNews() {
               )
             })}
           </ul>
-          {show === 'failed' && (
-            <div id="home-news-failed" className="absolute inset-0 flex items-center justify-center gap-3 text-center">
-              <p className="text-sm text-textSecondary">news did not load</p>
-              <Button id="home-news-retry" size="sm" disabled={retrying} onClick={retry}>
-                try again
-              </Button>
-            </div>
-          )}
-          {show === 'empty' && (
-            <p id="home-news-empty" className="absolute inset-0 flex items-center justify-center text-center text-sm text-textSecondary">
-              no news yet
-            </p>
-          )}
+          <div role="status" className="pointer-events-none absolute inset-0">
+            {show === 'failed' && (
+              <div id="home-news-failed" className="absolute inset-0 flex items-center justify-center gap-3 text-center">
+                <p className="text-sm text-textSecondary">news did not load</p>
+                <Button id="home-news-retry" size="sm" className="pointer-events-auto" disabled={retrying} onClick={retry}>
+                  try again
+                </Button>
+              </div>
+            )}
+            {show === 'empty' && (
+              <p id="home-news-empty" className="absolute inset-0 flex items-center justify-center text-center text-sm text-textSecondary">
+                no news yet
+              </p>
+            )}
+          </div>
         </div>
       </section>
       <section aria-labelledby="new-title" data-title="new posts" className={PANE}>
