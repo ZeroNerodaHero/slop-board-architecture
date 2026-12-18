@@ -4803,13 +4803,19 @@
       const r = await sendJson('/api/monitor/slots/deploy', { slot, version });
       if (!r.ok) {
         note(r.status === 409 && str(r.data.error) ? str(r.data.error) : `deploy to ${slot} failed: ${str(r.data.error) || 'no reason given'}`);
+        dp.at = 0;
+        await loadDeploys(true);
         return false;
       }
       dp.at = 0;
       await loadDeploys(true);
       return true;
     } catch (e) {
-      if (e.message !== 'signed out') note(`deploy to ${slot} failed: could not reach stats`);
+      if (e.message !== 'signed out') {
+        note(`deploy to ${slot} failed: could not reach stats`);
+        dp.at = 0;
+        await loadDeploys(true);
+      }
       return false;
     } finally {
       delete dp.busy[slot];
@@ -4870,7 +4876,8 @@
 
   function slotStatus(s, info) {
     if (dp.busy[s.slot]) return { g: 'busy', word: 'deploying' };
-    if (!s.known || s.unknown) return { g: '', word: 'unknown' };
+    if (s.unknown) return { g: 'down', word: 'failed' };
+    if (!s.known) return { g: '', word: 'unknown' };
     if (!s.version) return { g: '', word: 'empty' };
     return slotHealth(s.slot, info) || { g: '', word: 'unknown' };
   }
@@ -6247,6 +6254,8 @@
       sending.promote = false;
       if (!r.ok) {
         note(r.status === 409 && str(r.data.error) ? str(r.data.error) : `promote to main failed: ${str(r.data.error) || 'no reason given'}`);
+        dp.at = 0;
+        await loadDeploys(true);
         return;
       }
       if ($slotPromote.open && dp.promote === version) $slotPromote.close();
@@ -6254,7 +6263,11 @@
       await loadDeploys(true);
     } catch (err) {
       sending.promote = false;
-      if (err.message !== 'signed out') note('promote to main failed: could not reach stats');
+      if (err.message !== 'signed out') {
+        note('promote to main failed: could not reach stats');
+        dp.at = 0;
+        await loadDeploys(true);
+      }
     } finally {
       if (owner.promote === id) sending.promote = false;
       delete dp.busy.main;
