@@ -112,12 +112,15 @@ pub async fn admin_one(State(app): State<App>, headers: HeaderMap, Path(id): Pat
 pub async fn admin_create(State(app): State<App>, headers: HeaderMap, Json(body): Json<SaveBody>) -> Result<Json<PostAdmin>, ApiError> {
     let author = admin_auth(&app, &headers)?;
     let title = trim_field(&body.title, 200)?;
-    let slug = slugify(body.slug.as_deref().unwrap_or(&title));
+    let id = Uuid::new_v4();
+    let slug = match body.slug.as_deref().filter(|s| !s.trim().is_empty()) {
+        Some(typed) => typed_slug(typed)?,
+        None => title_slug(&title, id),
+    };
     let description = trim_opt(body.description.as_deref(), 500);
     let body_md = body.body_md.unwrap_or_default();
     let body_html = md::render(&body_md);
     let tags = clean_tags(body.tags.clone().unwrap_or_default());
-    let id = Uuid::new_v4();
     sqlx::query(
         "INSERT INTO blog_posts (id, slug, title, description, body_md, body_html, author, tags) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
     )
@@ -154,12 +157,10 @@ pub async fn admin_save(
     } else {
         trim_field(&body.title, 200)?
     };
-    let slug = body
-        .slug
-        .as_ref()
-        .filter(|s| !s.trim().is_empty())
-        .map(|s| slugify(s))
-        .unwrap_or(row.slug);
+    let slug = match body.slug.as_deref().filter(|s| !s.trim().is_empty()) {
+        Some(typed) => typed_slug(typed)?,
+        None => row.slug,
+    };
     let description = body.description.as_ref().map(|d| trim_opt(Some(d.as_str()), 500)).unwrap_or(row.description);
     let body_md = body.body_md.clone().unwrap_or(row.body_md);
     let body_html = md::render(&body_md);
@@ -282,6 +283,22 @@ fn slugify(raw: &str) -> String {
     slug.trim_matches('-').chars().take(120).collect()
 }
 
+fn typed_slug(raw: &str) -> Result<String, ApiError> {
+    let slug = slugify(raw);
+    if slug.is_empty() {
+        return Err(ApiError::Bad("slug needs letters or digits"));
+    }
+    Ok(slug)
+}
+
+fn title_slug(title: &str, id: Uuid) -> String {
+    let slug = slugify(title);
+    if slug.is_empty() {
+        return format!("post-{}", &id.simple().to_string()[..8]);
+    }
+    slug
+}
+
 fn trim_field(s: &str, max: usize) -> Result<String, ApiError> {
     let t = s.trim();
     if t.is_empty() {
@@ -369,5 +386,20 @@ mod tests {
     fn slugify_words() {
         assert_eq!(slugify("Hello World!"), "hello-world");
         assert_eq!(slugify("  "), "");
+    }
+
+    #[test]
+    fn title_without_ascii_falls_back_to_id() {
+        let id = Uuid::parse_str("0123abcd-4567-89ef-0123-456789abcdef").unwrap();
+        assert_eq!(title_slug("🚀", id), "post-0123abcd");
+        assert_eq!(title_slug("日本語", id), "post-0123abcd");
+        assert_eq!(title_slug("Hello 世界", id), "hello");
+    }
+
+    #[test]
+    fn typed_slug_without_letters_is_rejected() {
+        assert!(matches!(typed_slug("!!!"), Err(ApiError::Bad("slug needs letters or digits"))));
+        assert!(matches!(typed_slug("日本語"), Err(ApiError::Bad(_))));
+        assert_eq!(typed_slug("My Post").unwrap(), "my-post");
     }
 }
