@@ -110,7 +110,7 @@ test('home stats show the api totals with one word labels', () => {
   for (const label of ['threads', 'images']) assert.match(side, new RegExp(`label: '${label}', value: data\\?\\.totals\\.${label}`))
   assert.match(side, /label: 'archived', value: data\?\.totals\.archived/)
   assert.match(side, /label: 'boards', value: data\?\.boards\.length/)
-  assert.match(side, /\$\{board\.threads\} threads/)
+  assert.match(side, /counted\(board\.threads, 'thread', 'threads'\)/)
   assert.doesNotMatch(side, /Ri[A-Z]\w+/)
 })
 

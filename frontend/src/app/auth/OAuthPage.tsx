@@ -1,10 +1,11 @@
 import { useAtomValue } from 'jotai';
 import { type FormEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { RiCheckLine, RiCloseLine, RiLoader4Line, RiTimeLine } from '@remixicon/react';
-import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 
 import { api, ApiError, messageOf } from '@/infra/api';
-import { meAtom, openAuthDialog, reloadMe } from '@/infra/atoms/auth-atoms';
+import { afterOauthDone } from '@/app/auth/oauth-done';
+import { meAtom, openAuthDialog, reloadMe, sessionGone } from '@/infra/atoms/auth-atoms';
 import { identityChanged } from '@/infra/atoms/profile-atoms';
 import { openUserModal } from '@/infra/atoms/user-modal-atoms';
 import { DESKTOP_TOKEN } from '@/infra/desktop/login';
@@ -13,7 +14,7 @@ import { cleanName, isValidName } from '@/infra/names';
 import { takeReturn } from '@/infra/oauth';
 import { store } from '@/infra/store';
 import { useTabTitle } from '@/infra/use-tab-title';
-import { Button, buttonClassName } from '@/shared-components/Button';
+import { Button } from '@/shared-components/Button';
 import { PageFrame } from '@/shared-components/PageFrame';
 import { GeneratedAvatar } from '@/shared-components/GeneratedAvatar';
 import { Tooltip } from '@/shared-components/Tooltip';
@@ -87,11 +88,18 @@ export function OAuthPage() {
 
   useEffect(() => {
     if (done === null && linked === null) return;
-    void reloadMe().then(() => {
+    let live = true;
+    void reloadMe().then(async () => {
       identityChanged();
-      if (done !== null && !store.get(meAtom)) setFailed(true);
-      else goBack();
+      const next = done === null ? 'back' : await afterOauthDone(!!store.get(meAtom), sessionGone);
+      if (!live) return;
+      if (next === 'failed') return setFailed(true);
+      if (next === 'retry') void reloadMe().then(identityChanged);
+      goBack();
     });
+    return () => {
+      live = false;
+    };
   }, [done, linked, goBack]);
 
   if (error !== null || failed) {
@@ -327,9 +335,18 @@ function PickName() {
         <div className="mt-3 flex w-full flex-col">
           {!gone && human.widget}
           {gone ? (
-            <Link to="/login" className={buttonClassName('primary', cn(BUTTON, 'w-full'))}>
+            <Button
+              id="oauth-restart"
+              type="button"
+              variant="primary"
+              className={cn(BUTTON, 'w-full')}
+              onClick={() => {
+                goBack();
+                openAuthDialog('login');
+              }}
+            >
               start again
-            </Link>
+            </Button>
           ) : human.failed ? (
             <Button key="retry" id="oauth-submit" type="button" variant="primary" className={cn(BUTTON, 'w-full')} onClick={human.retry}>
               try check again

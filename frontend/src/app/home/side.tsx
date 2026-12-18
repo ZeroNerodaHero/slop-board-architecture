@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom'
 import { boardColor, useBoards } from '@/app/board/data'
 import type { Board } from '@/contracts/model'
 import { Tooltip } from '@/shared-components/Tooltip'
+import { counted } from '@/utils/count'
 
 const GROUPS: { name: string; slugs: string[] }[] = [
   { name: 'japanese culture', slugs: ['anime'] },
@@ -114,15 +115,15 @@ function BoardMap({ groups }: { groups: Listed[] }) {
                   const tiny = box.w < 58 || box.h < 36
                   const small = !tiny && (box.w < 78 || box.h < 44)
                   return (
-                    <Tooltip key={board.slug} content={tiny || small ? `${board.threads} threads` : null}>
+                    <Tooltip key={board.slug} content={tiny || small ? counted(board.threads, 'thread', 'threads') : null}>
                       <Link
                         to={`/board/${board.slug}`}
-                        aria-label={`/${board.slug}/ ${board.threads} threads`}
+                        aria-label={`/${board.slug}/ ${counted(board.threads, 'thread', 'threads')}`}
                         className={`${BLOCK} ${tiny ? 'px-[3px] py-0.5' : 'px-[5px] py-1'}`}
                         style={{ ...place(box, iw, ih), '--h': board.hue } as CSSProperties}
                       >
                         <span className={`truncate ${tiny ? 'text-[10px] leading-3' : small ? 'text-[11px] leading-[13px]' : 'text-[13px] leading-4'}`}>/{board.slug}/</span>
-                        {!tiny && !small && <span className="truncate text-[10.5px] leading-[13px] text-textSecondary">{board.threads} threads</span>}
+                        {!tiny && !small && <span className="truncate text-[10.5px] leading-[13px] text-textSecondary">{counted(board.threads, 'thread', 'threads')}</span>}
                       </Link>
                     </Tooltip>
                   )
@@ -156,7 +157,7 @@ function BoardList({ groups }: { groups: Listed[] }) {
           <dt className="flex min-h-9 items-center font-code text-xs text-textTertiary max-sm:min-h-6">{group.name}</dt>
           <dd className="flex min-h-11 min-w-0 flex-wrap gap-x-1 sm:min-h-9">
             {group.boards.map((board) => (
-              <Tooltip key={board.slug} content={`${board.threads} threads`}>
+              <Tooltip key={board.slug} content={counted(board.threads, 'thread', 'threads')}>
                 <Link to={`/board/${board.slug}`} className={LINK} style={{ color: boardColor(board.hue) }}>
                   /{board.title}/
                 </Link>

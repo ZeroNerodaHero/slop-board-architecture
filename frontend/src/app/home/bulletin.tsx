@@ -13,7 +13,7 @@ export function Bulletin() {
   return (
     <BulletinThreads.Provider value={source}>
       {shape === 'bubble' ? <TerminalBulletin /> : <ClassifiedsBulletin />}
-      {failure && <BoardError id="bulletin-failed" words={failure} onClose={source.retry} />}
+      {failure && <BoardError id="bulletin-failed" words={failure} onClose={source.retry} retry />}
     </BulletinThreads.Provider>
   )
 }
