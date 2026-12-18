@@ -45,7 +45,7 @@ Caddy sends a request to nginx only when it is a `GET`/`HEAD` with no `login=` c
   (`/api/users/<name>`), `/api/groups`, `/api/groups/<group>`, `/api/explore`,
   and only when the request was signed out. Signed in, they stay `private, no-store`.
 - what already had a public `Cache-Control`: avatars, emotes, chat pictures and videos (a day),
-  about files (a year).
+  about files (a year), `/api/oauth/providers` and `/api/config/turnstile` (5 min).
 - never: anything `private`/`no-store`, anything with `Set-Cookie`, any write, DMs, private groups,
   admin, stats.
 

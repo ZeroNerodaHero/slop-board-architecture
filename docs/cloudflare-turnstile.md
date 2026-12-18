@@ -9,7 +9,8 @@ the api's own limits (rate-limits.md), not instead of them.
   missing. try again` / `human check failed. try again`), and so is a siteverify that could not
   be reached: it fails closed.
 - **pages**: `frontend/src/shared-components/Turnstile.tsx`. Asks `GET /api/config/turnstile`
-  (`{enabled, siteKey}`, never the secret) once per page load. Off: draws nothing, loads no
+  (`{enabled, siteKey}`, never the secret) once per page load. The answer says
+  `public, max-age=300`, so the browser and the edge cache keep it 5 minutes. Off: draws nothing, loads no
   script, the forms work as before. On: loads Cloudflare's script once, renders the widget in the
   log in / sign up dialog (`AuthForm.tsx`) and the
   name pick (`OAuthPage.tsx`), and keeps the submit disabled until it has a token. The token goes
@@ -115,8 +116,8 @@ bounds.
 ## Rollback
 
 1. `TURNSTILE_ENABLED=false` in `.env`, then `docker compose up -d api`. The api stops asking for
-   a token, `/api/config/turnstile` says off, and the pages stop drawing the widget on their next
-   load. No page deploy needed; a page already open sends a token the api ignores.
+   a token, `/api/config/turnstile` says off (within 5 minutes, its cache), and the pages stop
+   drawing the widget on their next load. No page deploy needed; a page already open sends a token the api ignores.
 2. Delete the rate limiting rule: **Security**, **WAF**, **Rate limiting rules**, the rule's
    menu, **Delete**.
 

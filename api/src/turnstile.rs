@@ -137,7 +137,7 @@ async fn public_config(State(s): State<AppState>) -> Json<Value> {
 }
 
 pub(crate) fn routes() -> Router<AppState> {
-    Router::new().route("/api/config/turnstile", get(public_config))
+    Router::new().route("/api/config/turnstile", get(public_config).layer(axum::middleware::map_response(crate::media::public_cache(crate::media::PROVIDERS_CACHE))))
 }
 
 #[cfg(test)]
@@ -198,6 +198,40 @@ mod tests {
         }
         assert_eq!(unreachable().0, StatusCode::SERVICE_UNAVAILABLE);
         assert!(UNREACHABLE.split_whitespace().count() <= 8);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn the_public_config_is_cached_and_never_waits_on_the_database() {
+        let dead = sqlx::postgres::PgPoolOptions::new()
+            .acquire_timeout(Duration::from_secs(5))
+            .connect_lazy("postgres://nobody@127.0.0.1:1/none")
+            .unwrap();
+        let s = crate::test_state(dead, crate::shield::Config::from_vars(|_| None)).await;
+        let redis = s.redis.clone();
+        let ip = format!("198.51.100.{}", std::process::id() % 250);
+        let key = format!("rl:route:config:ip:{ip}");
+        let _: () = redis::cmd("DEL").arg(&key).query_async(&mut redis.clone()).await.unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, crate::router(s)).await.unwrap() });
+        let http = reqwest::Client::new();
+        let started = std::time::Instant::now();
+        let res = http
+            .get(format!("http://{addr}/api/config/turnstile"))
+            .header("x-forwarded-for", &ip)
+            .header(header::COOKIE, format!("login={}", "a".repeat(64)))
+            .send()
+            .await
+            .unwrap();
+        assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
+        assert_eq!(res.status(), 200);
+        assert_eq!(res.headers()[header::CACHE_CONTROL], crate::media::PROVIDERS_CACHE);
+        assert_eq!(res.json::<Value>().await.unwrap(), json!({ "enabled": false, "siteKey": null }));
+        let counted: i64 = redis::cmd("GET").arg(&key).query_async(&mut redis.clone()).await.unwrap();
+        assert_eq!(counted, 1);
+        let anon = http.get(format!("http://{addr}/api/config/turnstile")).header("x-forwarded-for", &ip).send().await.unwrap();
+        assert_eq!(anon.headers()[header::CACHE_CONTROL], crate::media::PROVIDERS_CACHE);
     }
 
     #[test]

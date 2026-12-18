@@ -26,6 +26,7 @@ load, per action), not a measurement.
 | ✅ | `POST /api/logout`, `POST /api/logout-all` | End this / every login | none | **30 / IP** | IP | 1 min | rare |
 | ✅ | `POST /api/password` | Change password | 10 tries / name+IP (shared with login) | same **+ 30 / IP** | name+IP, IP | 15 min; 1 min | rare |
 | ✅ | `POST /api/name` | Rename account | 10 tries / name+IP (shared with login) | same **+ 30 / IP** | name+IP, IP | 15 min; 1 min | rare |
+| ✅ | `GET /api/config/turnstile` | Is the human check on, and its site key | **600** (read tier) | **600 / IP** (config tier, no login lookup) | IP | 1 min | high (once per page with a log in or post box; cached 5 min) |
 | ✅ | `GET /api/me` | Who am I | none | **600** (read tier) | account / IP | 1 min | high (every page load) |
 | ✅ | `GET /api/health` | Box health (probes postgres, redis, S3) | none | **60 / IP** | IP | 1 min | low (monitor every 15 s) |
 | ✅ | `GET /api/users/{name}` | Profile card | none | **600** | account / IP | 1 min | high (profile popup, hover cards) |
