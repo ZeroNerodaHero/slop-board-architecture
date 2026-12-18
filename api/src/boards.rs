@@ -218,7 +218,7 @@ pub(crate) fn turnstile_header(headers: &HeaderMap) -> Option<&str> {
 pub(crate) async fn banned(s: &AppState, account: Option<Uuid>, hash: &[u8], ip: &str) -> Result<(), ApiError> {
     let net = crate::net_hash::net_hash(&s.db, ip).await?.unwrap_or_default();
     let row: Option<(String,)> = sqlx::query_as(
-        "SELECT reason FROM board_bans
+        "SELECT CASE WHEN user_id IS NULL AND poster_hash IS NULL THEN '' ELSE reason END FROM board_bans
          WHERE lifted_at IS NULL AND (expires_at IS NULL OR expires_at > now())
            AND (
              ($1::uuid IS NOT NULL AND user_id = $1)
@@ -248,11 +248,21 @@ pub(crate) async fn banned(s: &AppState, account: Option<Uuid>, hash: &[u8], ip:
     }
 }
 
+const BAN_REASON_MAX: usize = 200;
+
 fn banned_words(reason: &str) -> String {
     match reason.trim() {
         "" => "banned".into(),
-        why => format!("banned: {why}"),
+        why => format!("banned: {}", why.chars().take(BAN_REASON_MAX).collect::<String>()),
     }
+}
+
+fn ban_reason(raw: Option<String>) -> Result<String, ApiError> {
+    let reason = raw.unwrap_or_default().trim().to_owned();
+    if reason.chars().count() > BAN_REASON_MAX {
+        return Err(coded(StatusCode::BAD_REQUEST, "reason is too long", "bad_ban"));
+    }
+    Ok(reason)
 }
 
 fn shown_account(as_account: bool, logged_in: bool) -> Result<bool, StatusCode> {
@@ -1384,22 +1394,17 @@ async fn ensure_anon(tx: &mut Transaction<'_, Postgres>, thread: Uuid, hash: &[u
 }
 
 async fn prune(tx: &mut Transaction<'_, Postgres>, board: Uuid) -> Result<Vec<(String, bool, bool)>, ApiError> {
-    prune_keeping(tx, board, None).await
-}
-
-async fn prune_keeping(tx: &mut Transaction<'_, Postgres>, board: Uuid, keep: Option<Uuid>) -> Result<Vec<(String, bool, bool)>, ApiError> {
     let cap: i32 = sqlx::query_scalar("SELECT slot_cap FROM boards WHERE id = $1").bind(board).fetch_one(&mut **tx).await?;
     let gone: Vec<(String, bool, bool)> = sqlx::query_as(
         "UPDATE board_threads SET archived_at = clock_timestamp(), archive_reason = 'cap'
          WHERE board_id = $1 AND archived_at IS NULL AND id IN (
            SELECT id FROM board_threads WHERE board_id = $1 AND archived_at IS NULL
-           ORDER BY sticky DESC, id IS NOT DISTINCT FROM $3::uuid DESC, sunk ASC, bumped_at DESC, id DESC OFFSET $2
+           ORDER BY sticky DESC, sunk ASC, bumped_at DESC, id DESC OFFSET $2
          )
          RETURNING slug, sunk, sticky",
     )
     .bind(board)
     .bind(cap)
-    .bind(keep)
     .fetch_all(&mut **tx)
     .await?;
     Ok(gone)
@@ -2228,7 +2233,7 @@ struct BanBody {
 
 async fn admin_ban(State(s): State<AppState>, headers: HeaderMap, Json(body): Json<BanBody>) -> Result<Response, ApiError> {
     let actor = actor(&s, &headers).await?;
-    let reason = body.reason.unwrap_or_default();
+    let reason = ban_reason(body.reason)?;
     let expires = body.expires_at.and_then(DateTime::from_timestamp_millis);
     if let Some(name) = body.user.as_deref() {
         let id: Option<Uuid> = sqlx::query_scalar("SELECT id FROM users WHERE name = lower($1)").bind(name).fetch_optional(&s.db).await?;
@@ -2466,8 +2471,8 @@ async fn admin_thread_restore(State(s): State<AppState>, headers: HeaderMap, Pat
     let found = find_thread(&s, &slug, &thread).await?;
     let mut tx = s.db.begin().await?;
     sqlx::query("SELECT id FROM boards WHERE id = $1 FOR UPDATE").bind(found.board_id).execute(&mut *tx).await?;
-    sqlx::query("UPDATE board_threads SET archived_at = NULL, archive_reason = NULL, locked_at = NULL WHERE id = $1").bind(found.id).execute(&mut *tx).await?;
-    let displaced = prune_keeping(&mut tx, found.board_id, Some(found.id)).await?;
+    sqlx::query("UPDATE board_threads SET archived_at = NULL, archive_reason = NULL, locked_at = NULL, bumped_at = clock_timestamp() WHERE id = $1").bind(found.id).execute(&mut *tx).await?;
+    let displaced = prune(&mut tx, found.board_id).await?;
     let archived: bool = sqlx::query_scalar("SELECT archived_at IS NOT NULL FROM board_threads WHERE id = $1").bind(found.id).fetch_one(&mut *tx).await?;
     tx.commit().await?;
     audit("thread.restore", &actor, &format!("slug={slug}/{thread}"));
@@ -3592,6 +3597,14 @@ mod tests {
         let count: i32 = sqlx::query_scalar("SELECT thread_count FROM boards WHERE id = $1").bind(board).fetch_one(&db).await.unwrap();
         assert_eq!(count, 2);
 
+        let mut tx = db.begin().await.unwrap();
+        sqlx::query("INSERT INTO board_threads (board_id, slug, subject, poster_hash, bump_limit, auto_archive) VALUES ($1, 'fresh', 'fresh', '\x01', 10, true)").bind(board).execute(&mut *tx).await.unwrap();
+        let displaced = prune(&mut tx, board).await.unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(displaced, [("newer".to_string(), false, false)]);
+        let live: Vec<String> = sqlx::query_scalar("SELECT slug FROM board_threads WHERE board_id = $1 AND archived_at IS NULL ORDER BY slug").bind(board).fetch_all(&db).await.unwrap();
+        assert_eq!(live, ["ancient", "fresh"]);
+
         sqlx::query("DELETE FROM board_threads WHERE board_id = $1").bind(board).execute(&db).await.unwrap();
         sqlx::query("DELETE FROM boards WHERE id = $1").bind(board).execute(&db).await.unwrap();
     }
@@ -3601,6 +3614,11 @@ mod tests {
         assert_eq!(banned_words(""), "banned");
         assert_eq!(banned_words("  "), "banned");
         assert_eq!(banned_words(" spam "), "banned: spam");
+        assert_eq!(banned_words(&"x".repeat(300)), format!("banned: {}", "x".repeat(BAN_REASON_MAX)));
+        assert_eq!(ban_reason(None).unwrap(), "");
+        assert_eq!(ban_reason(Some("  spam ".into())).unwrap(), "spam");
+        assert_eq!(ban_reason(Some(format!(" {} ", "é".repeat(BAN_REASON_MAX)))).unwrap().chars().count(), BAN_REASON_MAX);
+        assert_eq!(ban_reason(Some("x".repeat(BAN_REASON_MAX + 1))).unwrap_err().status(), StatusCode::BAD_REQUEST);
     }
 
     #[tokio::test]
@@ -3627,7 +3645,10 @@ mod tests {
         assert_eq!(bans_on(db.clone(), hash.clone(), format!("nbn-net-{run}")).await, 0);
 
         let by_net = body_of(admin_ban(State(s.clone()), ops(), Json(ask(netted, &["net"], Some("raid")))).await.unwrap()).await;
-        let by_poster = body_of(admin_ban(State(s.clone()), ops(), Json(ask(bare, &["poster"], Some("spam")))).await.unwrap()).await;
+        let long = "x".repeat(BAN_REASON_MAX + 1);
+        assert_eq!(admin_ban(State(s.clone()), ops(), Json(ask(bare, &["poster"], Some(&long)))).await.unwrap_err().status(), StatusCode::BAD_REQUEST);
+        assert_eq!(bans_on(db.clone(), hash.clone(), format!("nbn-net-{run}")).await, 1);
+        let by_poster = body_of(admin_ban(State(s.clone()), ops(), Json(ask(bare, &["poster"], Some("  spam ")))).await.unwrap()).await;
         let mut page = 0;
         let mut rows = Vec::new();
         loop {
@@ -3645,6 +3666,14 @@ mod tests {
         let told = banned(&s, None, &hash, "203.0.113.250").await.unwrap_err();
         assert_eq!(told.status(), StatusCode::FORBIDDEN);
         assert_eq!(told.message(), "banned: spam");
+
+        let ip = "198.51.100.77";
+        let net = crate::net_hash::net_hash(&db, ip).await.unwrap().unwrap();
+        sqlx::query("INSERT INTO board_bans (net_hash, reason, actor) VALUES ($1, 'raid from this network', 'ops')").bind(&net).execute(&db).await.unwrap();
+        let told = banned(&s, None, format!("nbn-other-{run}").as_bytes(), ip).await.unwrap_err();
+        assert_eq!(told.status(), StatusCode::FORBIDDEN);
+        assert_eq!(told.message(), "banned");
+        sqlx::query("DELETE FROM board_bans WHERE net_hash = $1").bind(&net).execute(&db).await.unwrap();
 
         sqlx::query("DELETE FROM board_bans WHERE poster_hash = $1 OR net_hash = $2").bind(&hash).bind(format!("nbn-net-{run}")).execute(&db).await.unwrap();
         sqlx::query("DELETE FROM board_posts WHERE thread_id = $1").bind(tid).execute(&db).await.unwrap();
