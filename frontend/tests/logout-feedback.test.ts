@@ -14,10 +14,11 @@ test('the panel log out button is disabled and busy while it works', () => {
   assert.match(src('UserPanel.tsx'), /if \(busy\) return;[\s\S]*?\.finally\(\(\) => setBusy\(false\)\)/);
 });
 
-test('the settings log out button is disabled and busy while it works', () => {
+test('the settings log out button stays focusable but inert while it works', () => {
   const file = 'user-modal/SecurityTab.tsx';
   const button = tag(file, 'sec-logout');
-  assert.match(button, /disabled=\{loggingOut\}/);
+  assert.match(button, /aria-disabled=\{loggingOut\}/);
+  assert.doesNotMatch(button, /\sdisabled=/);
   assert.match(button, /aria-busy=\{loggingOut\}/);
   assert.match(src(file), /if \(loggingOut\) return;[\s\S]*?\.finally\(\(\) => setLoggingOut\(false\)\)/);
 });
