@@ -1,6 +1,7 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
+import { FOCUSABLE, shouldRestore, tabWrap } from '@/infra/focus-trap';
 import { EASE_OUT_CLASS } from '@/infra/motion';
 import { useSheetBack } from '@/shared-components/MobileSheet';
 import { cn } from '@/utils/cn';
@@ -51,13 +52,24 @@ export function SwipeDrawer({ side, open, onOpenChange, label, id, className, ch
     if (!open) return;
     const before = document.activeElement;
     panel.current?.focus({ preventScroll: true });
+    const box = panel.current;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !document.querySelector('dialog:modal')) change.current(false);
+      if (document.querySelector('dialog:modal')) return;
+      if (e.key === 'Escape') change.current(false);
+      if (e.key !== 'Tab' || e.defaultPrevented || !box) return;
+      const at = document.activeElement;
+      if (at instanceof HTMLElement && !box.contains(at) && at.closest('[data-modal-layer]')) return;
+      const all = [...box.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => el.getClientRects().length > 0);
+      const to = tabWrap(all, at instanceof HTMLElement ? at : null, box.contains(at), e.shiftKey);
+      if (!to && all.length > 0) return;
+      e.preventDefault();
+      (to ?? box).focus({ preventScroll: true });
     };
     window.addEventListener('keydown', onKey);
     return () => {
       window.removeEventListener('keydown', onKey);
-      if (before instanceof HTMLElement && panel.current?.contains(document.activeElement)) before.focus({ preventScroll: true });
+      const at = document.activeElement;
+      if (before instanceof HTMLElement && before.isConnected && shouldRestore(at, document.body, !!box?.contains(at))) before.focus({ preventScroll: true });
     };
   }, [open]);
 
