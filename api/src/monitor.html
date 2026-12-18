@@ -540,28 +540,32 @@
   .dpopen .line { display: flex; gap: 8px; align-items: baseline; }
   .dpopen b { flex: none; width: 76px; color: var(--t1); font-weight: 500; }
   .dpopen .acts { display: flex; flex-wrap: wrap; gap: 6px; }
-  .slot-strip { flex: none; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)) 44px; gap: 8px; }
-  .scard { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 8px 10px 7px; background: var(--bg2); border: 1px solid var(--stroke); color: var(--t1); cursor: pointer; text-align: left; }
+  .slot-strip { flex: none; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; overflow: visible; }
+  .scard-wrap { position: relative; min-width: 0; display: flex; }
+  .scard { flex: 1 1 auto; display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 8px 10px 7px; background: var(--bg2); border: 1px solid var(--stroke); color: var(--t1); cursor: pointer; text-align: left; }
   .scard:hover { border-color: var(--t3); }
   .scard.bad { border-color: rgb(248 81 73 / .55); }
   .scard.bad:hover { border-color: var(--down); }
   .scard.idle { opacity: .78; }
   .scard.idle:hover { opacity: 1; }
-  .scard[aria-pressed="true"] { border-color: var(--blue); outline: 1px solid var(--blue); outline-offset: -2px; background: rgb(32 48 82); opacity: 1; }
+  .scard[aria-expanded="true"] { border-color: var(--blue); outline: 1px solid var(--blue); outline-offset: -2px; background: rgb(32 48 82); opacity: 1; }
+  .scard.filtered { border-color: rgb(79 139 255 / .7); opacity: 1; }
   .scard:focus-visible { outline: 1px solid var(--blue); outline-offset: 1px; }
   .scard .s-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
   .scard .s-name { font-size: 13px; font-weight: 600; color: var(--t1); white-space: nowrap; }
-  .scard .s-stat { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; }
+  .scard .s-stat { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; min-width: 0; white-space: nowrap; }
   .scard .s-stat .pill { padding: 0 6px; font-size: 10px; line-height: 16px; }
-  .scard .s-lat { font-size: 11px; color: var(--t3); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; max-width: 96px; }
+  .scard .s-lat { font-size: 11px; color: var(--t3); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; max-width: 84px; }
   .scard .s-lat.bad { color: var(--down); }
-  .scard .s-ver { display: flex; align-items: center; gap: 8px; min-width: 0; margin-top: 1px; }
+  .scard .s-ver { display: flex; align-items: center; gap: 6px; min-width: 0; margin-top: 1px; }
   .scard .s-rel { flex: none; font-size: 15px; font-weight: 600; line-height: 20px; color: var(--t1); font-variant-numeric: tabular-nums; }
   .scard.idle .s-rel { color: var(--t3); }
+  .scard .s-chev { flex: none; margin-left: auto; font-size: 11px; color: var(--t3); line-height: 1; }
+  .scard:hover .s-chev, .scard[aria-expanded="true"] .s-chev { color: var(--t1); }
   .scard .s-br { display: inline-flex; align-items: center; gap: 4px; min-width: 0; font-size: 11.5px; color: var(--t2); overflow: hidden; }
   .scard .s-br svg { flex: none; width: 11px; height: 11px; color: var(--t3); }
   .scard .s-br span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .scard .s-meta { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 11.5px; line-height: 16px; color: var(--t2); font-variant-numeric: tabular-nums; }
+  .scard .s-meta { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: 11.5px; line-height: 16px; color: var(--t2); font-variant-numeric: tabular-nums; }
   .scard .s-meta a { white-space: nowrap; }
   .scard .s-age { margin-left: auto; color: var(--t3); white-space: nowrap; }
   .scard .s-foot { display: flex; align-items: center; gap: 6px; min-width: 0; margin-top: 2px; padding-top: 5px; border-top: 1px solid var(--stroke); font-size: 11.5px; line-height: 18px; }
@@ -570,20 +574,69 @@
   .scard .s-acts { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; flex: none; }
   .scard .s-act { background: none; border: 1px solid var(--stroke); padding: 0 6px; height: 19px; font-size: 11px; line-height: 17px; color: var(--t2); white-space: nowrap; }
   .scard .s-act:hover { color: var(--t1); border-color: var(--t3); background: var(--bg3); }
-  .scard .s-act.go { color: var(--blue); border-color: rgb(79 139 255 / .5); }
-  .scard .s-act.go:hover { color: var(--t1); border-color: var(--blue); background: rgb(79 139 255 / .14); }
-  .scard-add { display: flex; align-items: center; justify-content: center; background: var(--bg2); border: 1px solid var(--stroke); color: var(--t2); font-size: 20px; font-weight: 400; line-height: 1; padding: 0; min-height: 44px; }
-  .scard-add:hover { color: var(--t1); border-color: var(--blue); background: var(--bg3); }
+  .scard .s-act[aria-pressed="true"] { color: var(--blue); border-color: var(--blue); background: rgb(79 139 255 / .14); font-weight: 600; }
+  .scard-add { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; background: var(--bg2); border: 1px dashed var(--stroke); color: var(--t2); padding: 8px 10px; min-height: 92px; }
+  .scard-add:hover { color: var(--t1); border-color: var(--blue); border-style: solid; background: var(--bg3); }
   .scard-add:focus-visible { outline: 1px solid var(--blue); outline-offset: 1px; }
-  @media (max-width: 960px) {
+  .scard-add .plus { font-size: 20px; line-height: 1; color: var(--t2); }
+  .scard-add:hover .plus { color: var(--blue); }
+  .scard-add .lbl { font-size: 11.5px; color: var(--t3); }
+  .scard-add:hover .lbl { color: var(--t1); }
+  .spick { position: absolute; top: calc(100% + 4px); left: 0; z-index: 20; width: max(100%, 360px); max-width: calc(100vw - 24px); background: var(--bg2); border: 1px solid var(--t3); display: flex; flex-direction: column; }
+  .spick.right { left: auto; right: 0; }
+  .spick-head { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-bottom: 1px solid var(--stroke); background: var(--bg3); }
+  .spick-title { font-size: 12px; font-weight: 600; color: var(--t1); }
+  .spick-head .s-act { margin-left: auto; background: none; border: 1px solid var(--stroke); padding: 0 7px; height: 20px; font-size: 11px; color: var(--t2); }
+  .spick-head .s-act:hover { color: var(--t1); border-color: var(--blue); }
+  .spick-x { background: none; border: 1px solid transparent; width: 20px; height: 20px; padding: 0; display: inline-flex; align-items: center; justify-content: center; color: var(--t3); font-size: 14px; line-height: 1; }
+  .spick-x:hover { color: var(--t1); border-color: var(--stroke); }
+  .spick-list { max-height: 310px; overflow-y: auto; display: flex; flex-direction: column; }
+  .spick-row { display: flex; flex-direction: column; gap: 2px; width: 100%; padding: 6px 10px; background: none; border: 0; border-top: 1px solid var(--stroke); border-left: 2px solid transparent; text-align: left; color: var(--t1); }
+  .spick-row:first-child { border-top: 0; }
+  .spick-row:hover, .spick-row:focus-visible { background: var(--bg3); outline: none; }
+  .spick-row.cur { background: rgb(63 185 80 / .08); border-left-color: var(--up); }
+  .spick-row.cur:hover { background: rgb(63 185 80 / .14); }
+  .spick-top { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: 12px; font-variant-numeric: tabular-nums; }
+  .spick-rel { font-weight: 600; color: var(--t1); }
+  .spick-sha { color: var(--t2); font-size: 11px; }
+  .spick-pr { color: var(--blue); font-size: 11px; }
+  .spick-top .pill { padding: 0 5px; font-size: 9.5px; line-height: 15px; }
+  .spick-age { margin-left: auto; color: var(--t3); font-size: 11px; white-space: nowrap; }
+  .spick-sub { font-size: 11.5px; color: var(--t2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .spick-empty { padding: 12px 10px; font-size: 12px; color: var(--t3); text-align: center; }
+  @media (max-width: 1120px) {
+    .slot-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  }
+  @media (max-width: 760px) {
     .slot-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .scard-add { grid-column: 1 / -1; min-height: 32px; }
+    .scard-add { grid-column: 1 / -1; min-height: 44px; flex-direction: row; gap: 6px; }
   }
   @media (max-width: 520px) {
     .slot-strip { grid-template-columns: minmax(0, 1fr); }
   }
-  .slotflags { margin-top: 18px; }
-  .slotflags input { width: auto; }
+  .slotflags { margin-top: 14px; display: flex; flex-direction: column; gap: 6px; }
+  .sf-head { display: flex; align-items: center; gap: 8px; width: 100%; background: var(--bg2); border: 1px solid var(--stroke); padding: 5px 9px; text-align: left; font-size: 12px; color: var(--t2); }
+  .sf-head:hover { border-color: var(--t3); color: var(--t1); }
+  .sf-head:focus-visible { outline: 1px solid var(--blue); outline-offset: 1px; }
+  .sf-chev { flex: none; width: 10px; color: var(--t3); font-size: 11px; line-height: 1; }
+  .sf-title { font-size: 13px; font-weight: 600; color: var(--t1); }
+  .sf-sum { color: var(--t3); font-variant-numeric: tabular-nums; }
+  .sf-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+  .sf-tile { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; padding: 5px 8px; background: var(--bg2); border: 1px solid var(--stroke); }
+  .sf-tile:hover { border-color: var(--t3); }
+  .sf-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--t1); }
+  .sf-pills { display: inline-flex; align-items: center; gap: 4px; flex: none; }
+  .sf-pill { min-width: 34px; height: 20px; padding: 0 7px; background: transparent; border: 1px solid var(--stroke); color: var(--t3); font-size: 11px; line-height: 18px; text-align: center; white-space: nowrap; }
+  .sf-pill:hover { color: var(--t2); border-color: var(--t3); background: var(--bg3); }
+  .sf-pill:focus-visible { outline: 1px solid var(--blue); outline-offset: 1px; }
+  .sf-pill:disabled { opacity: .5; cursor: not-allowed; }
+  .sf-pill.ai[aria-pressed="true"] { color: var(--blue); border-color: rgb(79 139 255 / .65); background: rgb(79 139 255 / .14); font-weight: 600; }
+  .sf-pill.ai[aria-pressed="true"]:hover { border-color: var(--blue); background: rgb(79 139 255 / .22); }
+  .sf-pill.main[aria-pressed="true"] { color: var(--up); border-color: rgb(63 185 80 / .6); background: rgb(63 185 80 / .13); font-weight: 600; }
+  .sf-pill.main[aria-pressed="true"]:hover { border-color: var(--up); background: rgb(63 185 80 / .2); }
+  @media (max-width: 1080px) { .sf-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+  @media (max-width: 760px) { .sf-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 480px) { .sf-grid { grid-template-columns: minmax(0, 1fr); } }
   #slot-deploy, #slot-promote { width: min(24rem, calc(100vw - 2rem)); background: var(--bg2); color: var(--t1); border: 1px solid var(--t3); padding: 16px; box-sizing: border-box; }
   #slot-deploy::backdrop, #slot-promote::backdrop { background: rgb(15 17 21 / .7); }
   #slot-deploy .title, #slot-promote .title { margin: 0 36px 14px 0; padding-left: 8px; border-left: 2px solid var(--blue); font-weight: 600; line-height: 1.2; }
@@ -878,7 +931,7 @@
   const tm = { data: null, error: null, at: 0, key: '' };
   const mc = { data: null, error: null, at: 0 };
   const MACHINES_EVERY = 5000;
-  const dp = { data: null, error: null, at: 0, built: null, sig: '', all: false, slot: 'all', open: '', slots: null, pick: 'beta', promote: '' };
+  const dp = { data: null, error: null, at: 0, built: null, sig: '', all: false, slot: 'all', open: '', picker: '', slots: null, pick: 'beta', promote: '' };
   const DEPLOYS_SHOWN = 100;
   const DEPLOYS_EVERY = 30000;
   const REPO = 'https://github.com/ZeroNerodaHero/slop-stream-architecture';
@@ -924,6 +977,14 @@
   function setKindsFolded(on) {
     kindsFolded = on;
     try { if (on) localStorage.setItem(KINDS_KEY, '1'); else localStorage.removeItem(KINDS_KEY); } catch (e) { console.warn('kinds', e); }
+  }
+
+  const SERVICES_KEY = 'stats.services.collapsed';
+  let servicesFolded = false;
+  try { servicesFolded = localStorage.getItem(SERVICES_KEY) === '1'; } catch (e) { console.warn('services', e); }
+  function setServicesFolded(on) {
+    servicesFolded = on;
+    try { if (on) localStorage.setItem(SERVICES_KEY, '1'); else localStorage.removeItem(SERVICES_KEY); } catch (e) { console.warn('services', e); }
   }
 
   const SORT_KEY = 'stats.sort.';
@@ -4775,34 +4836,38 @@
     const info = slotInfo();
     if (!info.services.length) return el('div');
     const blk = el('div', 'slotflags');
-    blk.append(el('h2', null, 'services'));
-    const table = el('table', 'dps');
-    const head = el('tr');
-    head.append(el('th', null, 'service'), el('th', null, 'ai can deploy'), el('th', null, 'follows main promote'));
-    const thead = el('thead');
-    thead.append(head);
-    const body = el('tbody');
+    const aiCount = info.services.filter((s) => s.ai).length;
+    const mainCount = info.services.filter((s) => s.promote).length;
+    const head = button('sf-head', null, () => {
+      setServicesFolded(!servicesFolded);
+      render();
+    });
+    head.setAttribute('aria-expanded', String(!servicesFolded));
+    head.append(
+      el('span', 'sf-chev', servicesFolded ? '▸' : '▾'),
+      el('span', 'sf-title', 'Services'),
+      el('span', 'sf-sum', `· ${aiCount} AI deploy · ${mainCount} follow main`),
+    );
+    blk.append(head);
+    if (servicesFolded) return blk;
+    const grid = el('div', 'sf-grid');
     for (const row of info.services) {
-      const tr = el('tr');
-      const ai = document.createElement('input');
-      ai.type = 'checkbox';
-      ai.checked = row.ai;
+      const tile = el('div', 'sf-tile');
+      tile.append(el('span', 'sf-name mono', row.service));
+      const pills = el('span', 'sf-pills');
+      const ai = button('sf-pill ai', 'AI', () => saveFlag(row.service, !row.ai, row.promote, ai, row.ai));
+      ai.setAttribute('aria-pressed', String(row.ai));
       ai.setAttribute('aria-label', `${row.service} ai can deploy`);
-      ai.addEventListener('change', () => saveFlag(row.service, ai.checked, row.promote, ai));
-      const follow = document.createElement('input');
-      follow.type = 'checkbox';
-      follow.checked = row.promote;
+      ai.title = 'AI can deploy';
+      const follow = button('sf-pill main', 'main', () => saveFlag(row.service, row.ai, !row.promote, follow, row.promote));
+      follow.setAttribute('aria-pressed', String(row.promote));
       follow.setAttribute('aria-label', `${row.service} follows main promote`);
-      follow.addEventListener('change', () => saveFlag(row.service, row.ai, follow.checked, follow));
-      const aiTd = el('td');
-      const followTd = el('td');
-      aiTd.append(ai);
-      followTd.append(follow);
-      tr.append(el('td', 'mono', row.service), aiTd, followTd);
-      body.append(tr);
+      follow.title = 'Follows main promote';
+      pills.append(ai, follow);
+      tile.append(pills);
+      grid.append(tile);
     }
-    table.append(thead, body);
-    blk.append(table);
+    blk.append(grid);
     return blk;
   }
 
@@ -4821,11 +4886,13 @@
     }
   }
 
-  async function saveFlag(service, ai, promote, box) {
+  async function saveFlag(service, ai, promote, btn, prev) {
+    btn.disabled = true;
+    btn.setAttribute('aria-pressed', String(!prev));
     try {
       const r = await sendJson('/api/monitor/slots/flags', { services: [{ service, ai, promote }] });
       if (!r.ok) {
-        box.checked = !box.checked;
+        btn.setAttribute('aria-pressed', String(prev));
         note(str(r.data.error) || 'could not save');
         return;
       }
@@ -4834,9 +4901,12 @@
         row.ai = ai;
         row.promote = promote;
       }
+      render();
     } catch (e) {
-      box.checked = !box.checked;
+      btn.setAttribute('aria-pressed', String(prev));
       if (e.message !== 'signed out') note('could not reach stats');
+    } finally {
+      btn.disabled = false;
     }
   }
 
@@ -4889,31 +4959,87 @@
     return icon;
   }
 
+  function slotPicker(s, data, now, alignRight) {
+    const pop = el('div', `spick${alignRight ? ' right' : ''}`);
+    pop.setAttribute('role', 'dialog');
+    pop.setAttribute('aria-label', s.slot === 'main' ? 'promote a recent version to main' : `deploy a recent version to ${s.slot}`);
+    const head = el('div', 'spick-head');
+    head.append(el('span', 'spick-title', s.slot === 'main' ? 'promote to main' : `deploy to ${s.slot}`));
+    if (s.slot !== 'main') {
+      const custom = button('s-act', 'custom…', (e) => {
+        e.stopPropagation();
+        dp.picker = '';
+        render();
+        openSlotDeploy(s.slot);
+      });
+      head.append(custom);
+    }
+    const close = button('spick-x', '×', (e) => {
+      e.stopPropagation();
+      dp.picker = '';
+      render();
+    });
+    close.setAttribute('aria-label', 'close');
+    head.append(close);
+    const listBox = el('div', 'spick-list');
+    const recent = data.deploys.slice(0, 15);
+    if (!recent.length) {
+      listBox.append(el('div', 'spick-empty', 'no recent versions'));
+    } else {
+      for (const d of recent) {
+        const isCur = !!s.version && (d.release === s.version || (d.commit && s.version.length >= 7 && d.commit.startsWith(s.version)));
+        const row = button(`spick-row${isCur ? ' cur' : ''}`, null, (e) => {
+          e.stopPropagation();
+          dp.picker = '';
+          render();
+          if (s.slot === 'main') openPromote(d.release);
+          else deploySlot(d.release, s.slot);
+        });
+        const top = el('div', 'spick-top mono');
+        top.append(el('span', 'spick-rel', d.release));
+        if (d.commit) top.append(el('span', 'spick-sha', d.commit.slice(0, 7)));
+        if (d.pr) top.append(el('span', 'spick-pr', `#${d.pr}`));
+        if (isCur) top.append(el('span', 'pill up', 'live'));
+        top.append(el('span', 'spick-age', d.at ? ago(d.at, now) : '—'));
+        row.append(top);
+        if (d.subject) row.append(el('div', 'spick-sub', d.subject));
+        listBox.append(row);
+      }
+    }
+    pop.append(head, listBox);
+    return pop;
+  }
+
   function slotStrip(data, info) {
     const strip = el('div', 'slot-strip');
     const now = Date.now();
     const active = dp.slot || 'all';
-    for (const s of slotCardRows(data, info)) {
+    const rows = slotCardRows(data, info);
+    rows.forEach((s, idx) => {
+      const wrap = el('div', 'scard-wrap');
       const empty = !s.version;
       const isBad = !empty && s.health && s.health.ok === false;
       const isOk = !empty && s.health && s.health.ok === true;
-      const box = el('div', `scard${isBad ? ' bad' : ''}${empty ? ' idle' : ''}`);
+      const isOpen = dp.picker === s.slot;
+      const isFiltered = active === s.slot;
+      const box = el('div', `scard${isBad ? ' bad' : ''}${empty ? ' idle' : ''}${isFiltered ? ' filtered' : ''}`);
       box.tabIndex = 0;
       box.setAttribute('role', 'button');
-      box.setAttribute('aria-pressed', String(active === s.slot));
+      box.setAttribute('aria-haspopup', 'dialog');
+      box.setAttribute('aria-expanded', String(isOpen));
       box.dataset.slot = s.slot;
-      const toggle = () => {
-        dp.slot = (dp.slot || 'all') === s.slot ? 'all' : s.slot;
+      const togglePicker = () => {
+        dp.picker = dp.picker === s.slot ? '' : s.slot;
         render();
       };
       box.addEventListener('click', (e) => {
         if (e.target.closest('a, button')) return;
-        toggle();
+        togglePicker();
       });
       box.addEventListener('keydown', (e) => {
         if (e.target === box && (e.key === 'Enter' || e.key === ' ')) {
           e.preventDefault();
-          toggle();
+          togglePicker();
         }
       });
 
@@ -4943,8 +5069,9 @@
         br.append(branchIcon(), el('span', null, s.branch));
         ver.append(br);
       } else if (empty) {
-        ver.append(el('span', 's-br dim', 'unused'));
+        ver.append(el('span', 's-br dim', 'pick version'));
       }
+      ver.append(el('span', 's-chev', isOpen ? '▴' : '▾'));
 
       const meta = el('div', 's-meta mono');
       if (s.commit) {
@@ -4981,27 +5108,41 @@
         foot.append(el('span', 's-host mono', s.host || '—'));
       }
       const acts = el('span', 's-acts');
-      if (s.slot === 'main') {
-        if (s.by) acts.append(el('span', 'dim mono', s.by));
-      } else {
-        const depBtn = button('s-act', 'deploy', (e) => { e.stopPropagation(); openSlotDeploy(s.slot); });
-        acts.append(depBtn);
-        if (s.version) {
-          const promBtn = button('s-act go', 'promote', (e) => { e.stopPropagation(); openPromote(s.version); });
-          acts.append(promBtn);
-        }
-      }
+      const filterBtn = button('s-act', 'filter', (e) => {
+        e.stopPropagation();
+        dp.slot = (dp.slot || 'all') === s.slot ? 'all' : s.slot;
+        render();
+      });
+      filterBtn.setAttribute('aria-pressed', String(isFiltered));
+      filterBtn.title = isFiltered ? 'show all deploys' : `filter deploys to ${s.slot}`;
+      acts.append(filterBtn);
       foot.append(acts);
 
       box.append(head, ver, meta, foot);
-      strip.append(box);
-    }
-    const add = button('scard-add', '+', () => openSlotDeploy());
+      wrap.append(box);
+      if (isOpen) wrap.append(slotPicker(s, data, now, idx >= 2));
+      strip.append(wrap);
+    });
+    const add = button('scard-add', null, () => { dp.picker = ''; openSlotDeploy(); });
     add.setAttribute('aria-label', 'deploy a version');
     add.title = 'deploy a version';
+    add.append(el('span', 'plus', '+'), el('span', 'lbl', 'deploy version'));
     strip.append(add);
     return strip;
   }
+
+  document.addEventListener('click', (e) => {
+    if (dp.picker && !e.target.closest('.scard-wrap')) {
+      dp.picker = '';
+      render();
+    }
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && dp.picker) {
+      dp.picker = '';
+      render();
+    }
+  });
 
   function deploysTab() {
     const d0 = dp.data;
@@ -5010,7 +5151,7 @@
       ? state.targets.map((t) => [t.name, t.up, t.latency_ms, list(t.containers).filter((c) => str(c.name).startsWith('slot-')).map((c) => [c.name, c.state, c.health])])
       : [];
     const sig = d0
-      ? JSON.stringify([d0.version, d0.deploys.length, dp.all, d0.hasLog, d0.from, d0.tried, d0.events, d0.machines.map((m) => [m.name, m.reported, m.pages && m.pages.scannedAt]), dp.error, dp.slot, dp.open, info.slots, info.services, info.events.length, healthSig])
+      ? JSON.stringify([d0.version, d0.deploys.length, dp.all, d0.hasLog, d0.from, d0.tried, d0.events, d0.machines.map((m) => [m.name, m.reported, m.pages && m.pages.scannedAt]), dp.error, dp.slot, dp.open, dp.picker, info.slots, info.services, info.events.length, healthSig, servicesFolded])
       : `none|${dp.error || ''}|${dp.slot}`;
     if (dp.built && dp.sig === sig) return dp.built;
     const sec = el('section', 'grow dpsec');
