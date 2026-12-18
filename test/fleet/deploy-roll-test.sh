@@ -175,6 +175,7 @@ want="up -d --no-deps --no-recreate s3
 up -d --no-deps --no-build pages
 up -d --no-deps --no-build fleet
 caddy reload
+fleet kick
 fleet kick"
 for s in api chat events; do
   want="$want

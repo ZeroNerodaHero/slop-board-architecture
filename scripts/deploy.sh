@@ -768,6 +768,7 @@ reload_caddy() {
   local out n status
   for n in 1 2 3; do
     if out="$("${DOCKER[@]}" compose exec -T frontend caddy reload --config - --adapter caddyfile < "$(caddyfile)" 2>&1)"; then
+      kick_fleet
       return 0
     fi
     [ "$n" -eq 3 ] || sleep 1
@@ -781,6 +782,14 @@ reload_caddy() {
   printf '%s\n' "$out" >&2
   warn "caddy did not take the Caddyfile over a reload; recreating it instead (open websockets drop, browsers reconnect)"
   "${DOCKER[@]}" compose up -d --no-deps --force-recreate frontend
+  kick_fleet
+}
+
+kick_fleet() {
+  has_fleet || return 0
+  local code
+  code="$(fleet_post /hub/kick '{}')"
+  [ "$code" = 200 ] || note "fleet did not take /hub/kick ($code); it puts the nodes back in caddy within 5 s"
 }
 
 caddy_stale() {
@@ -806,6 +815,7 @@ sync_caddy() {
   fi
   say "$(caddyfile) changed since caddy started, recreating it (open websockets drop, browsers reconnect)"
   "${DOCKER[@]}" compose up -d --no-deps --force-recreate frontend
+  kick_fleet
 }
 
 EDGE_CACHE_CONF=frontend/edge-cache/default.conf
@@ -1183,9 +1193,9 @@ redeploy_api() {
   build_one api
   if is_edge; then
     say "edge: api runs on the data node, so only fleet and the agent take the new image here"
+    sync_caddy
     "${DOCKER[@]}" compose up -d --no-deps ${UP_FLAGS[@]+"${UP_FLAGS[@]}"} fleet agent
     wait_fleet
-    sync_caddy
   else
     "${DOCKER[@]}" compose up -d --no-deps --no-recreate s3
     roll_app

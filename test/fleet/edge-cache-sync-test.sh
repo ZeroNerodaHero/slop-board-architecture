@@ -27,11 +27,20 @@ case " $* " in
   " info "*) exit 0 ;;
   " inspect "*) cat "$S/status" 2>/dev/null || echo "running healthy 0 0"; exit 0 ;;
   *" compose exec -T cache cat "*) cat "$S/mounted"; exit 0 ;;
+  *" compose exec -T frontend cat "*) cat "$S/caddyfile" 2>/dev/null; exit 0 ;;
   *" nginx -t "*) [ ! -e "$S/broken" ] || { echo "nginx: [emerg] unknown directive" >&2; exit 1; }; exit 0 ;;
 esac
 exit 0
 SH
 chmod +x "$D/bin/docker"
+
+cat > "$D/bin/curl" <<'SH'
+#!/usr/bin/env bash
+printf 'curl %s\n' "$*" >> "$FAKE_LOG"
+printf '200'
+SH
+chmod +x "$D/bin/curl"
+printf 'caddy\n' > "$D/repo/frontend/Caddyfile.edge"
 
 run() {
   (
@@ -56,7 +65,7 @@ echo "== a change to the edge cache config is its own target"
   git init -q
   git -c user.name=t -c user.email=t@t commit -q --allow-empty -m one
   printf 'x\n' >> frontend/edge-cache/default.conf
-  git add -A
+  git add frontend/edge-cache
   git -c user.name=t -c user.email=t@t commit -q -m two
 )
 is_eq "frontend/edge-cache/default.conf maps to cache" "$(run changed_services HEAD~1 HEAD)" cache
@@ -97,6 +106,29 @@ out="$(run eval 'TARGETS=(cache); up_voice() { :; }; redeploy_targets' 2>&1)" ||
 log="$(cat "$D/log")"
 has "the cache reloads" "$log" "nginx -s reload"
 lacks "caddy is left alone" "$log" "caddy reload"
+
+echo "== a caddy reload on the edge makes fleet push the nodes back at once"
+reset
+cp "$D/repo/frontend/Caddyfile.edge" "$D/state/caddyfile"
+out="$(run sync_caddy 2>&1)" || bad "sync_caddy ended well ($out)"
+log="$(cat "$D/log")"
+has "caddy reloads from stdin" "$log" "compose exec -T frontend caddy reload --config - --adapter caddyfile"
+has "then fleet is kicked" "$log" "/hub/kick"
+is_eq "reload comes before the kick" "$(grep -n -e 'caddy reload' -e '/hub/kick' "$D/log" | cut -d: -f1 | xargs)" "$(grep -n 'caddy reload' "$D/log" | cut -d: -f1) $(grep -n '/hub/kick' "$D/log" | cut -d: -f1)"
+lacks "no recreate" "$log" "force-recreate"
+
+echo "== an api deploy on the edge reloads caddy while the old fleet still runs"
+reset
+cp "$D/repo/frontend/Caddyfile.edge" "$D/state/caddyfile"
+out="$(run eval 'build_one() { :; }; redeploy_api' 2>&1)" || bad "redeploy_api ended well ($out)"
+reload_at="$(grep -n 'caddy reload' "$D/log" | head -n 1 | cut -d: -f1)"
+kick_at="$(grep -n '/hub/kick' "$D/log" | head -n 1 | cut -d: -f1)"
+fleet_at="$(grep -n 'fleet agent' "$D/log" | head -n 1 | cut -d: -f1)"
+if [ -n "$reload_at" ] && [ -n "$kick_at" ] && [ -n "$fleet_at" ] && [ "$reload_at" -lt "$kick_at" ] && [ "$kick_at" -lt "$fleet_at" ]; then
+  ok "reload, kick, then fleet and the agent are recreated"
+else
+  bad "reload, kick, then fleet and the agent are recreated (reload $reload_at, kick $kick_at, fleet $fleet_at)"
+fi
 
 echo
 echo "$PASS passed, $FAIL failed"

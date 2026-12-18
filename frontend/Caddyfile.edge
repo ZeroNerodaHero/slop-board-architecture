@@ -27,6 +27,15 @@
 	header_up X-Forwarded-For {client_ip}
 }
 
+(node_first) {
+	lb_policy first
+	lb_try_duration 5s
+	lb_try_interval 250ms
+	transport http {
+		dial_timeout 1s
+	}
+}
+
 (maintenance) {
 	root * /maint-page
 	header Cache-Control "no-store"
@@ -217,7 +226,8 @@ https://*.nodentity.xyz {
 			}
 		}
 		handle {
-			reverse_proxy api:4000 {
+			reverse_proxy {$CORE_IP:10.66.7.2}:4000 {$CORE_IP:10.66.7.2}:4012 {$CORE_IP:10.66.7.2}:4013 api:4000 {
+				import node_first
 				stream_close_delay 1h
 				import real_ip
 			}
@@ -233,14 +243,16 @@ https://*.nodentity.xyz {
 	}
 
 	handle /chat/* {
-		reverse_proxy chat:4100 {
+		reverse_proxy {$CORE_IP:10.66.7.2}:4100 chat:4100 {
+			import node_first
 			stream_close_delay 1h
 			import real_ip
 		}
 	}
 
 	handle /events {
-		reverse_proxy events:4100 {
+		reverse_proxy {$CORE_IP:10.66.7.2}:4101 events:4100 {
+			import node_first
 			stream_close_delay 1h
 			import real_ip
 		}
@@ -248,7 +260,8 @@ https://*.nodentity.xyz {
 
 	@rt path /rt /rt/*
 	handle @rt {
-		reverse_proxy chat:4100 {
+		reverse_proxy {$CORE_IP:10.66.7.2}:4100 chat:4100 {
+			import node_first
 			stream_close_delay 1h
 			import real_ip
 		}
@@ -405,13 +418,15 @@ http://:8081 {
 		not header X-Forwarded-Proto *
 	}
 	handle @voice_api {
-		reverse_proxy api:4000 {
+		reverse_proxy {$CORE_IP:10.66.7.2}:4000 {$CORE_IP:10.66.7.2}:4012 {$CORE_IP:10.66.7.2}:4013 api:4000 {
+			import node_first
 			header_up -X-Forwarded-For
 		}
 	}
 
 	handle {
-		reverse_proxy api:4000 {
+		reverse_proxy {$CORE_IP:10.66.7.2}:4000 {$CORE_IP:10.66.7.2}:4012 {$CORE_IP:10.66.7.2}:4013 api:4000 {
+			import node_first
 			import real_ip
 		}
 	}
