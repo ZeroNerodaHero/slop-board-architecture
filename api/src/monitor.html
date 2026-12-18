@@ -6897,7 +6897,7 @@
   $pwForm.addEventListener('submit', savePassword);
   for (const id of ['pw-x', 'pw-cancel']) document.getElementById(id).addEventListener('click', () => $pw.close());
   for (const id of ['note-x', 'note-ok']) document.getElementById(id).addEventListener('click', () => $note.close());
-  $note.addEventListener('close', () => { armedAt = performance.now() + 500; });
+  $note.addEventListener('close', () => arm());
 
   const $ask = document.getElementById('ask');
   const $askYes = document.getElementById('ask-yes');
@@ -6938,6 +6938,16 @@
     for (const x of d.querySelectorAll('.x, .foot button[type="button"], input')) x.disabled = on;
   }
   let armedAt = 0;
+  let openedAt = 0;
+  let openPress = null;
+  let lastPress = null;
+  document.addEventListener('pointerdown', (e) => { lastPress = { x: e.clientX, y: e.clientY }; }, true);
+  document.addEventListener('keydown', () => { lastPress = null; }, true);
+  function arm() {
+    openedAt = performance.now();
+    armedAt = openedAt + 500;
+    openPress = lastPress;
+  }
   let submits = 0;
   const CHECK_MS = 4000;
   const sending = { deploy: false, promote: false };
@@ -6949,8 +6959,10 @@
     const late = new Promise((ok) => setTimeout(() => ok(false), CHECK_MS));
     return Promise.race([read, late]);
   }
-  const armed = (e) => performance.now() >= armedAt && !(e && e.detail > 1);
+  const nearOpen = (e) => !!(e && e.detail && openPress) && performance.now() - openedAt < 1500 && Math.hypot(e.clientX - openPress.x, e.clientY - openPress.y) <= 32;
+  const armed = (e) => performance.now() >= armedAt && !(e && e.detail > 1) && !nearOpen(e);
   for (const b of [$slotGo, $promoteGo]) b.addEventListener('click', (e) => { if (!armed(e)) e.preventDefault(); });
+  document.querySelector('#slot-promote label').addEventListener('click', (e) => { if (performance.now() < armedAt) e.preventDefault(); });
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && (($slotDeploy.open && sending.deploy) || ($slotPromote.open && sending.promote))) {
       e.preventDefault();
@@ -6968,7 +6980,7 @@
     document.getElementById('slot-deploy-title').textContent = `deploy ${version} to ${slot}`;
     idle($slotGo, 'deploy');
     holdDialog($slotDeploy, false);
-    armedAt = performance.now() + 500;
+    arm();
     $slotDeploy.showModal();
     document.getElementById('slot-deploy-cancel').focus();
   }
@@ -6981,7 +6993,7 @@
     document.getElementById('slot-promote-voice').checked = false;
     idle($promoteGo, 'promote');
     holdDialog($slotPromote, false);
-    armedAt = performance.now() + 500;
+    arm();
     $slotPromote.showModal();
     document.getElementById('slot-promote-no').focus();
   }

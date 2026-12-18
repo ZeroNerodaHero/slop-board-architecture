@@ -715,6 +715,84 @@ async function countersHold(browser) {
   return out.join(', ');
 }
 
+const PHONES = [[375, 548], [390, 664], [667, 331]];
+
+const since = (page, t0, ms) => page.waitForFunction(([a, b]) => performance.now() - a >= b, [t0, ms], { timeout: 10000 });
+
+async function phoneDeploys(browser, width, height) {
+  const { context, page, errors } = await open(browser, '#tab=deploys', { viewport: { width, height }, hasTouch: true, isMobile: true });
+  await page.waitForSelector('.scard[data-slot="alpha"]', { timeout: 20000 });
+  await polls(page, '/api/monitor', 1);
+  return { context, page, errors };
+}
+
+async function interceptSubmits(page) {
+  await page.evaluate(() => {
+    window.__subs = [];
+    addEventListener('submit', (e) => { window.__subs.push(e.target.id); e.preventDefault(); e.stopImmediatePropagation(); }, true);
+  });
+}
+
+const subs = (page) => page.evaluate(() => window.__subs.slice());
+
+async function goRects(page) {
+  const out = {};
+  for (const [slot, dlg, go] of [['alpha', 'slot-deploy', 'slot-deploy-go'], ['main', 'slot-promote', 'slot-promote-go']]) {
+    out[slot === 'main' ? 'promote' : 'deploy'] = await page.evaluate(([s, d, g]) => {
+      const box = document.querySelector(`.scard[data-slot="${s}"]`);
+      box.click();
+      const row = [...document.querySelectorAll('.spick-row')].find((r) => !r.disabled);
+      row.click();
+      const r = document.getElementById(g).getBoundingClientRect();
+      document.getElementById(d).close();
+      return { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
+    }, [slot, dlg, go]);
+  }
+  await frames(page, 2);
+  return out;
+}
+
+async function rowUnderSend(page, slots = ['main', 'alpha', 'beta', 'charlie']) {
+  const rects = await goRects(page);
+  for (const slot of slots) {
+    const kind = slot === 'main' ? 'promote' : 'deploy';
+    const g = rects[kind];
+    await page.tap(`.scard[data-slot="${slot}"]`);
+    await page.waitForSelector('.spick:popover-open', { timeout: 5000 });
+    await frames(page, 2);
+    const hit = await page.evaluate((q) => {
+      const list = document.querySelector('.spick:popover-open .spick-list').getBoundingClientRect();
+      for (const row of document.querySelectorAll('.spick:popover-open .spick-row')) {
+        if (row.disabled) continue;
+        const b = row.querySelector('.spick-btn').getBoundingClientRect();
+        const x = b.left + b.width / 2, y = b.top + b.height / 2;
+        if (y < list.top + 2 || y > list.bottom - 2 || y > innerHeight - 2) continue;
+        if (x > q.left + 4 && x < q.right - 4 && y > q.top + 4 && y < q.bottom - 4) return { x, y, version: row.querySelector('.spick-rel').textContent };
+      }
+      return null;
+    }, g);
+    if (hit) return { ...hit, slot, kind, dlg: `slot-${kind}`, go: `slot-${kind}-go`, rect: g };
+    await page.keyboard.press('Escape');
+    await frames(page, 2);
+  }
+  return null;
+}
+
+async function tapRow(page, hit) {
+  if (!(await page.evaluate(() => !!document.querySelector('.spick:popover-open')))) {
+    await page.tap(`.scard[data-slot="${hit.slot}"]`);
+    await page.waitForSelector('.spick:popover-open', { timeout: 5000 });
+    await frames(page, 2);
+  }
+  await page.touchscreen.tap(hit.x, hit.y);
+  const t0 = await page.evaluate(() => performance.now());
+  const state = await page.evaluate(([d, g, x, y]) => {
+    const e = document.elementFromPoint(x, y);
+    return { open: document.getElementById(d).open, under: e && e.closest('button') ? e.closest('button').id : '' };
+  }, [hit.dlg, hit.go, hit.x, hit.y]);
+  return { t0, ...state };
+}
+
 async function deployFlowStaysOnTheFake(browser) {
   const { context, page, errors } = await open(browser, '#tab=deploys');
   try {
@@ -741,9 +819,29 @@ async function deployFlowStaysOnTheFake(browser) {
     expect(quick === 'ok', quick);
     await page.waitForTimeout(300);
     expect(!FAKE.posts.some((p) => p.path === '/api/monitor/slots/deploy'), 'a confirm click in the same task as the pick posted');
-    await page.waitForFunction(() => performance.now() - window.__opened > 650, null, { timeout: 5000 });
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.getElementById('slot-deploy').open, null, { timeout: 5000 });
+    expect(!errors.length, `page errors: ${errors.join(' | ')}`);
+  } finally {
+    await context.close();
+  }
+  const phone = await phoneDeploys(browser, 375, 548);
+  try {
+    const { page, errors } = phone;
+    const hit = await rowUnderSend(page, ['alpha', 'beta', 'charlie']);
+    expect(hit, '375x548: no picker row lies under the deploy button');
+    const first = await tapRow(page, hit);
+    expect(first.open && first.under === hit.go, `375x548 ${hit.slot}: the row tap did not open the sheet with deploy under the finger`);
+    for (const ms of [600, 1200]) {
+      await since(page, first.t0, ms);
+      await page.touchscreen.tap(hit.x, hit.y);
+      await page.waitForTimeout(300);
+      const open = await page.evaluate(() => document.getElementById('slot-deploy').open);
+      expect(!FAKE.posts.some((p) => p.path === '/api/monitor/slots/deploy') && open, `375x548 ${hit.slot}: a repeat tap on the same spot at ${ms} ms posted`);
+    }
     const posted = FAKE.after('/api/monitor/slots/deploy', 1, 10000);
-    await page.click('#slot-deploy-go');
+    const dx = hit.x - 40 > hit.rect.left + 4 ? -40 : 40;
+    await page.touchscreen.tap(hit.x + dx, hit.y);
     await posted;
     await page.waitForFunction(() => !document.getElementById('slot-deploy').open, null, { timeout: 10000 });
     const n = FAKE.posts.filter((p) => p.path === '/api/monitor/slots/deploy').length;
@@ -751,9 +849,9 @@ async function deployFlowStaysOnTheFake(browser) {
     const p = FAKE.posts.find((x) => x.path === '/api/monitor/slots/deploy');
     expect(p.keys.join(',') === 'slot,version', `the deploy post carried ${p.keys.join(',')}`);
     expect(!errors.length, `page errors: ${errors.join(' | ')}`);
-    return 'the picker offers only listed versions and survives 3 polls; a same-task confirm posts nothing; one click after 650 ms posts once, slot and version, to the fake';
+    return `the picker offers only listed versions and survives 3 polls; a same-task confirm posts nothing; at 375x548 a repeat tap where the ${hit.slot} row was posts nothing at 600 and 1200 ms; a tap 40 px away posts once, slot and version, to the fake`;
   } finally {
-    await context.close();
+    await phone.context.close();
   }
 }
 
@@ -2028,6 +2126,157 @@ async function buildsEdgeStates(browser) {
   return out.join(', ');
 }
 
+async function repeatTapCannotSend(browser) {
+  const out = [];
+  for (const [width, height] of PHONES) {
+    const { context, page, errors } = await phoneDeploys(browser, width, height);
+    try {
+      await interceptSubmits(page);
+      const hit = await rowUnderSend(page);
+      expect(hit, `${width}x${height}: no picker row lies under a send button`);
+      const tag = `${width}x${height} ${hit.slot} ${hit.version}`;
+      const first = await tapRow(page, hit);
+      expect(first.open && first.under === hit.go, `${tag}: the row tap did not open the sheet with #${hit.go} under the finger (${first.open}, #${first.under})`);
+      for (const ms of [600, 1200]) {
+        await since(page, first.t0, ms);
+        await page.touchscreen.tap(hit.x, hit.y);
+        await frames(page, 2);
+        const s = await subs(page);
+        const open = await page.evaluate((d) => document.getElementById(d).open, hit.dlg);
+        expect(!s.length && open, `${tag}: a repeat tap on the same spot at ${ms} ms sent ${s.length} (${open ? 'open' : 'closed'})`);
+      }
+      const dx = hit.x - 40 > hit.rect.left + 4 ? -40 : 40;
+      await page.touchscreen.tap(hit.x + dx, hit.y);
+      await frames(page, 2);
+      const moved = await subs(page);
+      expect(moved.length === 1 && moved[0] === `${hit.dlg}-form`, `${tag}: a tap 40 px away sent ${moved.length}`);
+      await page.keyboard.press('Escape');
+      await page.waitForFunction((d) => !document.getElementById(d).open, hit.dlg, { timeout: 5000 });
+      const again = await tapRow(page, hit);
+      expect(again.open && again.under === hit.go, `${tag}: the second row tap did not open the sheet`);
+      await since(page, again.t0, 1600);
+      await page.touchscreen.tap(hit.x, hit.y);
+      await frames(page, 2);
+      const late = await subs(page);
+      expect(late.length === 2, `${tag}: a same spot tap at 1600 ms sent ${late.length - 1}`);
+      await page.keyboard.press('Escape');
+      await page.waitForFunction((d) => !document.getElementById(d).open, hit.dlg, { timeout: 5000 });
+      const keys = await tapRow(page, hit);
+      expect(keys.open, `${tag}: the third row tap did not open the sheet`);
+      await since(page, keys.t0, 600);
+      await page.focus(`#${hit.go}`);
+      await page.keyboard.press('Enter');
+      await frames(page, 2);
+      const keyed = await subs(page);
+      expect(keyed.length === 3, `${tag}: Enter on send at 600 ms sent ${keyed.length - 2}`);
+      expect(!errors.length, `page errors: ${errors.join(' | ')}`);
+      out.push(`${tag} ${hit.kind}: 600 and 1200 ms blocked, 40 px, 1600 ms and Enter at 600 ms send once`);
+    } finally {
+      await context.close();
+    }
+  }
+  return out.join('; ');
+}
+
+async function voiceSkipsDoubleTap(browser) {
+  const out = [];
+  for (const [width, height] of PHONES) {
+    const { context, page, errors } = await phoneDeploys(browser, width, height);
+    try {
+      await interceptSubmits(page);
+      const tag = `${width}x${height}`;
+      for (const part of ['label', 'tick']) {
+        await page.tap('.scard[data-slot="main"]');
+        await page.waitForSelector('.spick:popover-open', { timeout: 5000 });
+        await frames(page, 2);
+        const row = await page.evaluate(() => {
+          const list = document.querySelector('.spick:popover-open .spick-list').getBoundingClientRect();
+          const r = [...document.querySelectorAll('.spick:popover-open .spick-row')].find((x) => {
+            const b = x.getBoundingClientRect();
+            return !x.disabled && b.top + b.height / 2 > list.top && b.top + b.height / 2 < Math.min(list.bottom, innerHeight);
+          });
+          const b = r.getBoundingClientRect();
+          return { x: b.left + b.width / 2, y: b.top + b.height / 2 };
+        });
+        await page.touchscreen.tap(row.x, row.y);
+        const t0 = await page.evaluate(() => performance.now());
+        const at = await page.evaluate((p) => {
+          const l = document.querySelector('#slot-promote label');
+          const r = (p === 'tick' ? document.getElementById('slot-promote-voice') : l).getBoundingClientRect();
+          return { x: p === 'tick' ? r.left + r.width / 2 : r.right - 12, y: r.top + r.height / 2 };
+        }, part);
+        await page.touchscreen.tap(at.x, at.y);
+        const quick = await page.evaluate((a) => [performance.now() - a, document.getElementById('slot-promote-voice').checked], t0);
+        expect(quick[0] < 500, `${tag}: the ${part} tap came ${Math.round(quick[0])} ms after open`);
+        expect(!quick[1], `${tag}: a ${part} tap ${Math.round(quick[0])} ms after open ticked include voice`);
+        await since(page, t0, 600);
+        await page.touchscreen.tap(at.x, at.y);
+        const later = await page.evaluate(() => document.getElementById('slot-promote-voice').checked);
+        expect(later, `${tag}: a ${part} tap at 600 ms did not tick include voice`);
+        await page.keyboard.press('Escape');
+        await page.waitForFunction(() => !document.getElementById('slot-promote').open, null, { timeout: 5000 });
+      }
+      expect(!(await subs(page)).length, `${tag}: a voice tap sent the promote`);
+      expect(!errors.length, `page errors: ${errors.join(' | ')}`);
+      out.push(`${tag}: label and tick ignore a tap inside 500 ms, take one at 600 ms`);
+    } finally {
+      await context.close();
+    }
+  }
+  return out.join('; ');
+}
+
+async function noteOverConfirmHolds(browser) {
+  const out = [];
+  for (const [width, height] of PHONES) {
+    const { context, page, errors } = await phoneDeploys(browser, width, height);
+    try {
+      await interceptSubmits(page);
+      const tag = `${width}x${height}`;
+      await page.tap('.scard[data-slot="alpha"]');
+      await page.waitForSelector('.spick:popover-open', { timeout: 5000 });
+      await page.evaluate(() => [...document.querySelectorAll('.spick:popover-open .spick-row')].find((r) => !r.disabled).click());
+      await page.waitForSelector('#slot-deploy[open]', { timeout: 5000 });
+      await page.waitForTimeout(600);
+      const at = await page.evaluate(() => {
+        document.getElementById('note-text').textContent = 'saved';
+        document.getElementById('note').showModal();
+        const g = document.getElementById('slot-deploy-go').getBoundingClientRect();
+        const o = document.getElementById('note-ok').getBoundingClientRect();
+        const x = g.left + g.width / 2;
+        const y = (Math.max(g.top, o.top) + Math.min(g.bottom, o.bottom)) / 2;
+        const top = document.elementFromPoint(x, y);
+        return { x, y, ok: top && top.closest('button') ? top.closest('button').id : '', g: { left: g.left, right: g.right, top: g.top, bottom: g.bottom } };
+      });
+      expect(at.ok === 'note-ok', `${tag}: the note's ok is not over send (#${at.ok})`);
+      await page.touchscreen.tap(at.x, at.y);
+      const t0 = await page.evaluate(() => performance.now());
+      const state = await page.evaluate(([x, y]) => {
+        const e = document.elementFromPoint(x, y);
+        return { note: document.getElementById('note').open, open: document.getElementById('slot-deploy').open, under: e && e.closest('button') ? e.closest('button').id : '' };
+      }, [at.x, at.y]);
+      expect(!state.note && state.open && state.under === 'slot-deploy-go', `${tag}: ok did not close the note onto send (${JSON.stringify(state)})`);
+      for (const ms of [600, 1200]) {
+        await since(page, t0, ms);
+        await page.touchscreen.tap(at.x, at.y);
+        await frames(page, 2);
+        const s = await subs(page);
+        expect(!s.length, `${tag}: a repeat tap where ok was sent the deploy at ${ms} ms`);
+      }
+      const dx = at.x - 40 > at.g.left + 4 ? -40 : 40;
+      await page.touchscreen.tap(at.x + dx, at.y);
+      await frames(page, 2);
+      const moved = await subs(page);
+      expect(moved.length === 1, `${tag}: a tap 40 px from where ok was sent ${moved.length}`);
+      expect(!errors.length, `page errors: ${errors.join(' | ')}`);
+      out.push(`${tag}: after ok, same spot at 600 and 1200 ms blocked, 40 px away sends`);
+    } finally {
+      await context.close();
+    }
+  }
+  return out.join('; ');
+}
+
 const NEW = [
   { name: 'hostHoldsStill', fn: hostHoldsStill },
   { name: 'errorRowsByKeyboard', fn: errorRowsByKeyboard },
@@ -2065,6 +2314,9 @@ const NEW = [
   { name: 'hintsStayTrue', fn: hintsStayTrue },
   { name: 'staleAfterFailedLeave', fn: staleAfterFailedLeave },
   { name: 'dialogsOpenOnSafeButton', fn: dialogsOpenOnSafeButton },
+  { name: 'repeatTapCannotSend', fn: repeatTapCannotSend, setup: { moreVersions: true } },
+  { name: 'voiceSkipsDoubleTap', fn: voiceSkipsDoubleTap },
+  { name: 'noteOverConfirmHolds', fn: noteOverConfirmHolds },
 ];
 
 async function main() {
