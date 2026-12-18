@@ -1,12 +1,13 @@
 import { RiCloseLine, RiFilter3Line } from '@remixicon/react'
 import { useQuery } from '@tanstack/react-query'
 import { useAtomValue } from 'jotai'
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 
 import { boardKeys } from '@/app/board/data'
 import { BoardError, failureOf } from '@/app/board/failure'
 import {
   type BoardFilters,
+  FILTERS_WAIT_MS,
   getFilters,
   hideWord,
   NO_FILTERS,
@@ -32,15 +33,19 @@ export function useFilters() {
   const signedIn = typeof me === 'string'
   const local = useSyncExternalStore(subscribeLocalFilters, readLocalFilters, () => NO_FILTERS)
   const remote = useQuery({ queryKey: [...boardKeys.filters, me ?? ''], queryFn: getFilters, enabled: signedIn })
-  const [seen] = useState(readSeenFilters)
+  const seen = useMemo(() => readSeenFilters(), [me])
+  const [gaveUp, setGaveUp] = useState<{ me: string | null | undefined } | null>(null)
   useEffect(() => {
     if (me === null) writeSeenFilters({ me: null, words: [] })
     else if (me && remote.data) writeSeenFilters({ me, words: remote.data.words })
   }, [me, remote.data])
-  const fresh = knownFilters(me, local, remote, seen)
-  const [held, setHeld] = useState(fresh)
-  if (fresh && fresh.words.join('\n') !== held?.words.join('\n')) setHeld(fresh)
-  const known = fresh ?? held
+  const known = knownFilters(me, local, remote, seen, gaveUp !== null && gaveUp.me === me)
+  const waiting = known === null
+  useEffect(() => {
+    if (!waiting) return
+    const timer = window.setTimeout(() => setGaveUp({ me }), FILTERS_WAIT_MS)
+    return () => window.clearTimeout(timer)
+  }, [me, waiting])
   const filters: BoardFilters = known ?? NO_FILTERS
   const change = async (word: string, on: boolean) => {
     if (!signedIn) {

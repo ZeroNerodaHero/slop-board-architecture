@@ -90,9 +90,11 @@ function threadsQuery(board: string, listed: boolean) {
 }
 
 export function useThreads(board: string) {
-  const listed = !!useListedBoard(board).board
+  const boards = useListedBoard(board)
+  const listed = !!boards.board
   const query = useQuery(threadsQuery(board, listed))
-  return { cards: query.data ?? [], settled: !listed || !!query.data || query.isError, failure: failed(query), retry: query.refetch }
+  const unlisted = !listed && (boards.loaded || !!boards.failure)
+  return { cards: query.data ?? [], settled: unlisted || !!query.data || query.isError, failure: failed(query), retry: query.refetch }
 }
 
 export function useEveryBoardThreads(boards: readonly Board[]) {

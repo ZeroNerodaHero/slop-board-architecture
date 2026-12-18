@@ -96,15 +96,18 @@ export function writeSeenFilters(seen: SeenFilters): void {
   }
 }
 
+export const FILTERS_WAIT_MS = 3000
+
 export function knownFilters(
   me: string | null | undefined,
   local: BoardFilters,
   remote: { data?: BoardFilters; isError: boolean },
-  seen: SeenFilters | null
+  seen: SeenFilters | null,
+  gaveUp = false
 ): BoardFilters | null {
   if (me === null) return local
-  if (me === undefined) return seen ? (seen.me === null ? local : { words: seen.words }) : null
+  if (me === undefined) return gaveUp ? local : null
   if (remote.data) return remote.data
-  if (seen?.me === me) return { words: seen.words }
-  return remote.isError ? NO_FILTERS : null
+  if (seen && seen.me === me) return { words: seen.words }
+  return remote.isError || gaveUp ? NO_FILTERS : null
 }
