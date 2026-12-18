@@ -312,6 +312,16 @@ function Rail({ dms, active, side }: { dms: Dm[]; active: string | null; side: P
   );
 }
 
+function NoFriends({ name }: { name: string }) {
+  const color = useMascotColor(name);
+  return (
+    <div id="friend-chat-pick-empty" className="flex h-full flex-col items-center justify-center gap-3 p-4">
+      <Mascot kind="sleepy" color={color} size={96} />
+      <p className="text-center text-textTertiary">no friends yet</p>
+    </div>
+  );
+}
+
 function Picker({ dms, list = false }: { dms: Dm[]; list?: boolean }) {
   const following = useAtomValue(followingAtom);
   const threads = useAtomValue(dmThreadsAtom);
@@ -335,9 +345,7 @@ function Picker({ dms, list = false }: { dms: Dm[]; list?: boolean }) {
             ))}
           </Skeleton>
         ) : friends.length === 0 ? (
-          <p id="friend-chat-pick-empty" className="p-3 text-sm text-textSecondary">
-            nobody follows you back yet. a chat is with a friend: someone you follow who follows you.
-          </p>
+          <NoFriends name={me ?? ''} />
         ) : (
           <ul aria-label="friends" className="flex flex-col">
             {friends.map((f) => {
@@ -404,9 +412,7 @@ function Picker({ dms, list = false }: { dms: Dm[]; list?: boolean }) {
           ))}
         </Skeleton>
       ) : friends.length === 0 ? (
-        <p id="friend-chat-pick-empty" className="text-sm text-textSecondary">
-          nobody follows you back yet. a chat is with a friend: someone you follow who follows you.
-        </p>
+        <NoFriends name={me ?? ''} />
       ) : (
         <>
           <p className="mb-3 text-sm text-textSecondary">pick a friend to chat with.</p>
@@ -521,10 +527,12 @@ type Sheet = ReturnType<typeof useSheet>;
 
 function MobileSheet({ sheet, label, with: name, children }: { sheet: Sheet; label: string; with?: string; children: ReactNode }) {
   const { drag, up, grip } = sheet;
+  const layer = useRef<HTMLDivElement | null>(null);
+  useStackedWindow(layer, 'dm');
   const height = window.innerHeight * SHEET;
   const shown = up ? 1 - Math.min(1, (drag ?? 0) / Math.max(1, height)) : 0;
   return createPortal(
-    <div data-sheet-open="" className={cn(PHONE_LAYER, 'z-[55]')}>
+    <div ref={layer} data-sheet-open="" className={PHONE_LAYER}>
       <div
         aria-hidden
         onClick={sheet.leave}
@@ -700,22 +708,23 @@ function WaveHello({ name }: { name: string }) {
   const color = useMascotColor(name);
   const [busy, setBusy] = useState(false);
   return (
-    <div id="friend-chat-empty" className="m-auto flex flex-col items-center gap-3 p-4" style={{ '--u': color } as CSSProperties}>
+    <div id="friend-chat-empty" className="m-auto flex flex-col items-center gap-3 p-4">
       <Mascot kind="wave" color={color} size={96} />
       <p className="text-center text-textTertiary">nothing yet. say hi to {name}.</p>
-      <button
+      <Button
         id="friend-chat-wave"
-        type="button"
+        size="sm"
+        variant="outline"
         disabled={busy}
         onClick={() => {
           setBusy(true);
           void sendMascot(name, 'wave').finally(() => setBusy(false));
         }}
-        className="inline-flex items-center gap-1.5 rounded-control border border-primaryStroke bg-backgroundSecondary px-3 py-1.5 text-sm font-semibold text-textPrimary transition-[border-color,transform] duration-150 hover:border-[var(--u)] focus-visible:border-[var(--u)] focus-visible:outline-none active:scale-[0.97] disabled:opacity-60 motion-reduce:active:scale-100"
+        className="gap-1.5"
       >
-        <RiHand aria-hidden size={16} className="shrink-0 text-[var(--u)]" />
+        <RiHand aria-hidden size={16} className="shrink-0" />
         wave
-      </button>
+      </Button>
     </div>
   );
 }
@@ -1410,14 +1419,9 @@ export function FriendChat() {
                     }}
                     className="min-w-0 flex-1"
                   />
-                  <button
-                    id="friend-chat-search-go"
-                    type="submit"
-                    disabled={!search.query.trim()}
-                    className="shrink-0 text-sm font-semibold text-primaryBlue disabled:opacity-40"
-                  >
+                  <Button id="friend-chat-search-go" type="submit" size="sm" variant="outline" disabled={!search.query.trim()} className="shrink-0">
                     search
-                  </button>
+                  </Button>
                 </div>
                 <SearchFilters id="friend-chat-search-filters" search={search} className="mt-1" />
               </form>

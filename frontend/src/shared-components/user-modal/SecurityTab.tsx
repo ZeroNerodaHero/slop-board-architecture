@@ -49,9 +49,9 @@ export function SecurityTab() {
 }
 
 const LOGOUT_WARNING = {
-  last: { title: 'last unlocked device', message: 'no passkey yet', yes: 'log out anyway', add: 'add passkey' },
-  note: { title: 'log out', message: "you'll unlock with another device or your kit", yes: 'log out', add: 'add passkey first' },
-  words: { title: 'last device', message: "you'll need your 12 words", yes: 'log out anyway', add: '' }
+  last: { title: 'last device with private messages', message: 'no fingerprint or face unlock yet', yes: 'log out anyway', add: 'add fingerprint or face' },
+  note: { title: 'log out', message: 'unlock later with another device or phrase', yes: 'log out', add: 'add fingerprint or face first' },
+  words: { title: 'last device with private messages', message: "you'll need your secret phrase", yes: 'log out anyway', add: '' }
 };
 
 function LogoutWarning({ kind }: { kind: 'last' | 'note' | 'words' }) {
@@ -159,6 +159,7 @@ function LoggedIn({ me }: { me: string }) {
   const [fresh, setFresh] = useState('');
   const [again, setAgain] = useState('');
   const [sure, setSure] = useState(false);
+  const [leaving, setLeaving] = useState(false);
   const warn = useAtomValue(logoutWarningAtom);
   const warnKind = useAtomValue(logoutWarnKindAtom);
   const passkeysOn = useAtomValue(shieldPasskeysOnAtom);
@@ -249,11 +250,10 @@ function LoggedIn({ me }: { me: string }) {
 
       <Block title="sessions" inline>
         {warn && <LogoutWarning kind={passkeysOn ? warnKind : 'words'} />}
-        <div className={cn(PILL, 'w-fit max-w-full')}>
-          <button
+        <div className="flex flex-wrap gap-2">
+          <Button
             id="sec-logout"
-            type="button"
-            className={cn(SESSION_SEG, 'text-textPrimary hover:bg-backgroundTertiary')}
+            size="sm"
             onClick={() => {
               void logoutCheck().then((w) => {
                 if (w === 'last' || w === 'note') {
@@ -267,41 +267,41 @@ function LoggedIn({ me }: { me: string }) {
             }}
           >
             log out
-          </button>
-          {sure ? (
-            <>
-              <button
-                id="sec-logout-all"
-                type="button"
-                className={cn(SESSION_SEG, 'border-decrease bg-decrease text-white hover:opacity-90')}
-                onClick={() => {
-                  void logoutAll().then(() => identityChanged());
-                }}
-              >
-                sure? every device
-              </button>
-              <button type="button" className={cn(SESSION_SEG, 'text-textSecondary hover:bg-backgroundTertiary hover:text-textPrimary')} onClick={() => setSure(false)}>
-                keep
-              </button>
-            </>
-          ) : (
-            <button id="sec-logout-all" type="button" className={cn(SESSION_SEG, 'text-decrease hover:bg-decrease/10')} onClick={() => setSure(true)}>
-              log out all
-            </button>
-          )}
+          </Button>
+          <Button id="sec-logout-all" size="sm" variant="outline-danger" onClick={() => setSure(true)}>
+            log out all
+          </Button>
         </div>
+        {sure && (
+          <ConfirmDialog
+            id="sec-logout-all-confirm"
+            title="log out every device"
+            heroIcon={RiLogoutBoxRLine}
+            closable
+            yes="log out all"
+            no="keep"
+            stayOpen
+            busy={leaving}
+            onYes={() => {
+              setLeaving(true);
+              void logoutAll()
+                .then(() => identityChanged())
+                .finally(() => {
+                  setLeaving(false);
+                  setSure(false);
+                });
+            }}
+            onNo={() => setSure(false)}
+          />
+        )}
       </Block>
     </>
   );
 }
 
-const PILL = 'flex min-w-0 items-stretch overflow-hidden rounded-control border border-primaryStroke bg-backgroundSecondary text-sm font-semibold max-md:min-h-11';
-const SEGMENT = 'flex shrink-0 items-center whitespace-nowrap border-l border-primaryStroke px-3 transition-colors duration-100';
 const FOCUS = 'focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primaryBlue';
-const SESSION_SEG = cn(SEGMENT, FOCUS, 'py-1.5 first:border-l-0 max-md:px-2.5 active:scale-[0.97] motion-reduce:active:scale-100');
 const CHIP =
   'flex min-w-0 items-center gap-2 rounded-control border border-primaryStroke bg-backgroundSecondary py-1.5 pl-1.5 pr-3 text-sm font-semibold leading-5 text-textPrimary max-md:min-h-11';
-const UNLINK = 'text-textSecondary hover:border-decrease hover:bg-decrease/10 hover:text-decrease';
 
 function LinkedPicture({ provider, src }: { provider: string; src?: string | null }) {
   const [broken, setBroken] = useState<string | null>(null);
@@ -385,13 +385,13 @@ function LinkedLogins() {
                     {lastWayIn ? (
                       <Tooltip content="your only login">
                         <span id={`sec-unlink-${p}-why`} tabIndex={0} aria-label="unlink: your only login" className={`flex shrink-0 rounded-control ${FOCUS}`}>
-                          <Button size="sm" disabled className={`pointer-events-none ${UNLINK}`}>
+                          <Button size="sm" variant="outline-danger" disabled className="pointer-events-none">
                             unlink
                           </Button>
                         </span>
                       </Tooltip>
                     ) : (
-                      <Button id={`sec-unlink-${p}`} size="sm" className={`shrink-0 ${UNLINK}`} onClick={() => setSure(p)}>
+                      <Button id={`sec-unlink-${p}`} size="sm" variant="outline-danger" className="shrink-0" onClick={() => setSure(p)}>
                         unlink
                       </Button>
                     )}

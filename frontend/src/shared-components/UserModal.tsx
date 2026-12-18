@@ -4,7 +4,7 @@ import { Fragment, type KeyboardEvent, lazy, type RefObject, Suspense, useEffect
 
 import { meAtom } from '@/infra/atoms/auth-atoms';
 import { groupsLoadedAtom, myGroupsAtom } from '@/infra/atoms/groups-atoms';
-import { myPresenceAtom, PRESENCE_WORD } from '@/infra/atoms/presence-atoms';
+import { myPresenceAtom } from '@/infra/atoms/presence-atoms';
 import { myAvatarVersionAtom, myNameAtom } from '@/infra/atoms/profile-atoms';
 import { DEFAULT_TAB, type UserTab, closeUserModal, pickTab, tabsFor, userModalOpenAtom, userTabAtom } from '@/infra/atoms/user-modal-atoms';
 import { useKeyboard } from '@/infra/keyboard';
@@ -35,7 +35,7 @@ const TABS: Record<UserTab, { label: string; group: string }> = {
 
 const GATE_FILL = 'flex-1 max-w-[760px] has-[#account-gate]:flex has-[#account-gate]:max-w-none has-[#account-gate]:flex-col';
 
-const GROUP_LABEL = 'hidden px-3 pb-1 pt-3 text-xs font-semibold uppercase tracking-wider text-textTertiary first:pt-0 sm:block';
+const GROUP_LABEL = 'hidden px-3 pb-1 pt-3 text-xs font-semibold text-textTertiary first:pt-0 sm:block';
 const SIDE_TAB = cn(
   'flex shrink-0 items-center gap-2 whitespace-nowrap px-3 py-1.5 text-left text-sm font-semibold leading-tight transition-colors duration-150',
   'rounded-control border-b-2 sm:w-full sm:border-b-0 sm:border-l-2 bubble:border-transparent',
@@ -219,9 +219,9 @@ function Rail({ tab, tabs, phone }: { tab: UserTab; tabs: readonly UserTab[]; ph
   return (
     <div className="flex shrink-0 flex-col border-b border-primaryStroke bg-background sm:w-56 sm:border-b-0 sm:border-r bubble:border-transparent sm:bubble:m-2 sm:bubble:mr-0 sm:bubble:rounded-panel">
       <div className="hidden items-center gap-3 border-b border-primaryStroke px-3 py-3 bubble:border-transparent sm:flex">
-        <span className="relative block shrink-0" title={name ? PRESENCE_WORD[presence] : undefined}>
+        <span className="relative block shrink-0">
           <Face name={name} version={avatar} className="h-9 w-9 text-base" />
-          {name && <PresenceSquare id="modal-presence" status={presence} className="border-background" />}
+          {name && <PresenceSquare id="modal-presence" status={presence} labelled className="border-background" />}
         </span>
         <span className="min-w-0">
           <span className="block truncate font-semibold leading-tight">{name || 'nobody yet'}</span>

@@ -221,7 +221,7 @@ function ShowTile({ id, label, icon, on, onChange }: { id: string; label: string
       <span
         aria-hidden
         className={cn(
-          'ml-auto flex h-4 w-4 shrink-0 items-center justify-center border soft:rounded-[3px] bubble:rounded-[5px]',
+          'ml-auto flex h-4 w-4 shrink-0 items-center justify-center border rounded-cell',
           on ? 'border-primaryBlue bg-primaryBlue text-background' : 'border-secondaryStroke bg-background text-transparent'
         )}
       >

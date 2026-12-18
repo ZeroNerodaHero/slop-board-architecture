@@ -320,7 +320,6 @@ function CustomColours({ theme, palette }: { theme: CustomTheme; palette: Palett
   const ratio = contrast(fromHex(shownText), palette.background);
   const words = contrastWords(ratio);
   const nudged = !auto && hex(palette.textPrimary) !== shownText.toLowerCase();
-  const applied = contrast(palette.textPrimary, palette.background);
 
   return (
     <div className="flex flex-col-reverse gap-4 md:flex-row md:items-stretch">
@@ -335,9 +334,8 @@ function CustomColours({ theme, palette }: { theme: CustomTheme; palette: Palett
         </ColourRow>
         <PaletteStrip palette={palette} />
         <div className="mt-2 flex items-center gap-3">
-          <p id="theme-contrast" className={cn('min-w-0 flex-1 text-sm tabular-nums', words.readable ? 'text-textTertiary' : 'text-decrease')}>
-            text on background {words.text}
-            {nudged ? ` · nudged to ${applied.toFixed(1)}:1` : ''}
+          <p id="theme-contrast" className={cn('min-w-0 flex-1 text-sm tabular-nums', nudged || words.readable ? 'text-textTertiary' : 'text-decrease')}>
+            {nudged ? 'text on background · made readable' : `text on background ${words.text}`}
           </p>
           <Button id="theme-reset" size="sm" className="gap-1.5" onClick={() => setTheme({ kind: 'preset', name: 'dark' })}>
             <RiRefreshLine aria-hidden size={14} />

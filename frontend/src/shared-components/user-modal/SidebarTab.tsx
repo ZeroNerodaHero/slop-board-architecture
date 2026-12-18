@@ -4,6 +4,7 @@ import { useAtomValue } from 'jotai';
 import { type PanelSide, type SidebarList, moveSidebarList, panelSideAtom, setPanelSide, setSidebarListOn, sidebarListsAtom } from '@/infra/atoms/settings-atoms';
 import { useIsMobile } from '@/infra/mobile';
 import { DragHandle, useReorder } from '@/shared-components/Reorderable';
+import { Tooltip } from '@/shared-components/Tooltip';
 import { Checkbox, FIELDSET, OptionCard, SECTION_TITLE } from '@/shared-components/user-modal/parts';
 import { cn } from '@/utils/cn';
 
@@ -74,17 +75,18 @@ function SidebarLists() {
               <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                 <span className={cn('font-semibold leading-tight', on ? 'text-textPrimary' : 'text-textTertiary')}>{label}</span>
               </span>
-              <label
-                className={cn(
-                  'flex shrink-0 items-center gap-2 text-xs font-semibold uppercase tracking-wider',
-                  on ? 'text-primaryBlue' : 'text-textTertiary',
-                  last ? 'cursor-default' : 'cursor-pointer'
-                )}
-                title={last ? 'one list stays' : undefined}
-              >
-                <Checkbox id={`sidebar-list-${list}-on`} checked={on} disabled={last} onChange={(e) => setSidebarListOn(list, e.target.checked)} />
-                {on ? 'shown' : 'hidden'}
-              </label>
+              <Tooltip content={last ? 'one list stays' : null}>
+                <label
+                  className={cn(
+                    'flex shrink-0 items-center gap-2 text-xs font-semibold',
+                    on ? 'text-primaryBlue' : 'text-textTertiary',
+                    last ? 'cursor-default' : 'cursor-pointer'
+                  )}
+                >
+                  <Checkbox id={`sidebar-list-${list}-on`} checked={on} disabled={last} onChange={(e) => setSidebarListOn(list, e.target.checked)} />
+                  {on ? 'shown' : 'hidden'}
+                </label>
+              </Tooltip>
             </li>
           );
         })}

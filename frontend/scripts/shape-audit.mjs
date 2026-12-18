@@ -76,7 +76,6 @@ export const SQUARE = {
   'src/app/explore/ServerRoom.tsx <button> hover:bg-primaryStroke/20': 'role rows are full-bleed bands split by dividers',
   'src/app/explore/ServerRoom.tsx <span> hover:bg-primaryStroke/20': 'role rows are full-bleed bands split by dividers',
   'src/shared-components/GroupMod.tsx <button> focus-visible:outline': 'segments of a segmented control, the group carries the shape',
-  'src/shared-components/user-modal/SecurityTab.tsx <button> focus-visible:outline': 'segments of a pill, the pill carries the shape',
   'src/shared-components/ChatLine.tsx <p> hover:bg-primaryStroke/10': 'chat line hover is a full-width band',
   'src/shared-components/ChatPanel.tsx <button> focus-visible:outline': 'picture mosaic tiles, clipped by their bubble',
   'src/shared-components/ChatPausedBar.tsx <button> focus-visible:bg-backgroundSecondary': 'full-width bar pinned to the chat edge',

@@ -1,4 +1,4 @@
-import { RiCheckLine } from '@remixicon/react';
+import { RiCheckLine, RiEyeLine, RiEyeOffLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 
@@ -13,6 +13,7 @@ import { OAuthButtons } from '@/shared-components/OAuthButtons';
 import { useTurnstile } from '@/shared-components/Turnstile';
 import { INPUT } from '@/shared-components/input';
 import { NoticeDialog } from '@/shared-components/NoticeDialog';
+import { Tooltip } from '@/shared-components/Tooltip';
 import { BUTTON } from '@/shared-components/user-modal/parts';
 import { cn } from '@/utils/cn';
 
@@ -38,6 +39,8 @@ export function AuthForm({ onDone }: AuthFormProps) {
   const intent = intentOf(nameStateOf(name, answer, raced));
   const checks = intent === 'signup' ? passwordChecks(password) : null;
   const unmet = checks !== null && !passwordOk(checks);
+  const rules = checks ?? passwordChecks('');
+  const eye = show ? 'hide password' : 'show password';
 
   useEffect(() => {
     clearAuthError();
@@ -150,26 +153,33 @@ export function AuthForm({ onDone }: AuthFormProps) {
             required
             aria-invalid={(password && unmet) || error ? true : undefined}
             aria-describedby={checks ? 'auth-password-rules' : undefined}
-            className={cn(INPUT, FIELD, 'pr-16', error && 'border-decrease focus:border-decrease')}
+            className={cn(INPUT, FIELD, 'pr-9', error && 'border-decrease focus:border-decrease')}
           />
           {password && (
-            <button
-              id="auth-show"
-              type="button"
-              onClick={() => setShow((s) => !s)}
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-sm text-textSecondary underline-offset-2 hover:underline"
-            >
-              {show ? 'hide' : 'show'}
-            </button>
+            <Tooltip content={eye}>
+              <button
+                id="auth-show"
+                type="button"
+                aria-label={eye}
+                aria-pressed={show}
+                onClick={() => setShow((s) => !s)}
+                className="absolute right-2 top-1/2 flex -translate-y-1/2 text-textTertiary hover:text-textPrimary focus-visible:text-textPrimary"
+              >
+                {show ? <RiEyeOffLine aria-hidden size={16} /> : <RiEyeLine aria-hidden size={16} />}
+              </button>
+            </Tooltip>
           )}
         </div>
-        {checks && (
-          <ul id="auth-password-rules" aria-live="polite" className="flex flex-col gap-0.5">
-            <Rule ok={checks.length}>8–128 characters</Rule>
-            <Rule ok={checks.number}>a number</Rule>
-            <Rule ok={checks.symbol}>a symbol</Rule>
-          </ul>
-        )}
+        <ul
+          id="auth-password-rules"
+          aria-live="polite"
+          aria-hidden={checks ? undefined : true}
+          className={cn('flex flex-col gap-0.5 transition-opacity duration-150', !checks && 'invisible', checks && !password && 'opacity-60')}
+        >
+          <Rule ok={rules.length}>8–128 characters</Rule>
+          <Rule ok={rules.number}>a number</Rule>
+          <Rule ok={rules.symbol}>a symbol</Rule>
+        </ul>
       </div>
       {error && <NoticeDialog id="auth-error" title={intent === 'signup' ? 'not signed up' : 'not logged in'} message={error} onClose={clearAuthError} />}
 
@@ -196,7 +206,7 @@ function Rule({ ok, children }: { ok: boolean; children: string }) {
       <span
         role="img"
         aria-label={ok ? 'met' : 'not yet'}
-        className={`flex h-4 w-4 shrink-0 items-center justify-center border transition-colors duration-150 soft:rounded-[3px] bubble:rounded-[5px] ${
+        className={`flex h-4 w-4 shrink-0 items-center justify-center border transition-colors duration-150 rounded-control ${
           ok ? 'border-primaryBlue bg-primaryBlue text-background' : 'border-primaryStroke bg-background'
         }`}
       >

@@ -172,6 +172,7 @@ export function ProfileCard({
             {presence && <Word presence={presence} className="font-normal" />}
           </h2>
           <div id="profile-popup-meta" className="mt-1 flex flex-wrap items-center gap-2 text-sm text-textSecondary">
+            {!card && !failed && <Bone className="my-0.5 h-4 w-28" />}
             {card?.badge && <Badge group={card.badge} card className="min-w-0" />}
             {typeof card?.followers === 'number' && (
               <span id="profile-popup-followers">
@@ -179,8 +180,9 @@ export function ProfileCard({
               </span>
             )}
           </div>
+          {!card && !failed && <Bone className="mb-1 mt-2 h-4 w-48 max-w-full" />}
           {card?.bio && (
-            <p id="profile-popup-bio" title={card.bio} className="mt-1 line-clamp-3 text-textSecondary [overflow-wrap:anywhere]">
+            <p id="profile-popup-bio" className="mt-1 line-clamp-3 text-textSecondary [overflow-wrap:anywhere]">
               {card.bio}
             </p>
           )}
