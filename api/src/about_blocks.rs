@@ -10,7 +10,7 @@ use rand::rngs::OsRng;
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use sqlx::{Connection, PgConnection, PgPool};
+use sqlx::{PgConnection, PgPool};
 
 use crate::about_md::render;
 use crate::about_files::{about_key, ext_of, file_src, http_url, BLOCKS_MAX};
@@ -606,40 +606,40 @@ async fn put_draft(State(s): State<AppState>, Name(name): Name, me: Me, body: Re
     if body.blocks.len() > BLOCKS_MAX {
         return Err(bad(format!("{BLOCKS_MAX} blocks at most")));
     }
-    let state = s.clone();
     let who = name.clone();
-    let l = locked(&s.db, &name, move |conn| {
+    let (l, stale) = locked(&s.db, &name, move |conn| {
         Box::pin(async move {
             let l = load(conn, &who).await?;
             let doc = serde_json::to_value(draft_doc(body, &l.have)?).map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "could not save the page"))?;
             sqlx::query("UPDATE users SET about_draft = $2, updated_at = now() WHERE name = $1").bind(&who).bind(doc).execute(&mut *conn).await?;
-            sweep(&state, conn, &who, row).await?;
+            let stale = sweep(conn, &who).await?;
             let l = load(conn, &who).await?;
             log::info!("{who}: about draft saved");
-            Ok(l)
+            Ok((l, stale))
         })
     })
     .await?;
+    drop_objects(&s, &name, row, stale).await;
     draft_answer(&s, &name, &l).await
 }
 
 async fn publish(State(s): State<AppState>, Name(name): Name, me: Me) -> ApiResult {
     let row = crate::auth::may_act_as(&name, &me)?.id;
-    let state = s.clone();
     let who = name.clone();
-    let l = locked(&s.db, &name, move |conn| {
+    let (l, stale) = locked(&s.db, &name, move |conn| {
         Box::pin(async move {
             let l = load(conn, &who).await?;
             let (draft, _) = pages(&l);
             let doc = serde_json::to_value(doc_of(draft)).map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "could not publish the page"))?;
             sqlx::query("UPDATE users SET about_published = $2, about_draft = NULL, updated_at = now() WHERE name = $1").bind(&who).bind(doc).execute(&mut *conn).await?;
-            sweep(&state, conn, &who, row).await?;
+            let stale = sweep(conn, &who).await?;
             let l = load(conn, &who).await?;
             log::info!("{who}: about page published");
-            Ok(l)
+            Ok((l, stale))
         })
     })
     .await?;
+    drop_objects(&s, &name, row, stale).await;
     draft_answer(&s, &name, &l).await
 }
 
@@ -736,24 +736,23 @@ async fn delete_preset(State(s): State<AppState>, Path((raw, slot)): Path<(Strin
 }
 
 async fn set_preset(s: &AppState, name: String, row: uuid::Uuid, at: usize, body: Option<DraftBody>) -> ApiResult {
-    let state = s.clone();
     let who = name.clone();
-    locked(&s.db, &name, move |conn| {
+    let (out, stale) = locked(&s.db, &name, move |conn| {
         Box::pin(async move {
             let have = files_for(conn, &who).await?;
             let doc = body.map(|body| preset_doc(body, &have)).transpose()?;
-            let mut tx = conn.begin().await?;
-            let raw: Option<Value> = sqlx::query_scalar("SELECT about_presets FROM users WHERE name = $1 FOR UPDATE").bind(&who).fetch_one(&mut *tx).await?;
+            let raw: Option<Value> = sqlx::query_scalar("SELECT about_presets FROM users WHERE name = $1 FOR UPDATE").bind(&who).fetch_one(&mut *conn).await?;
             let slots = with_slot(slots_of(raw), at, doc);
             let stored = serde_json::to_value(&slots).map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "could not save the preset"))?;
-            sqlx::query("UPDATE users SET about_presets = $2 WHERE name = $1").bind(&who).bind(stored).execute(&mut *tx).await?;
-            tx.commit().await?;
-            sweep(&state, conn, &who, row).await?;
+            sqlx::query("UPDATE users SET about_presets = $2 WHERE name = $1").bind(&who).bind(stored).execute(&mut *conn).await?;
+            let stale = sweep(conn, &who).await?;
             log::info!("{who}: about preset {} saved", at + 1);
-            Ok(Json(slots_answer(&slots, &have)))
+            Ok((slots_answer(&slots, &have), stale))
         })
     })
-    .await
+    .await?;
+    drop_objects(s, &name, row, stale).await;
+    Ok(Json(out))
 }
 
 pub(crate) async fn kept_by_blocks(conn: &mut PgConnection, name: &str) -> Result<HashSet<i64>, sqlx::Error> {
@@ -770,26 +769,34 @@ pub(crate) async fn kept_by_blocks(conn: &mut PgConnection, name: &str) -> Resul
     Ok(kept)
 }
 
-async fn sweep(s: &AppState, conn: &mut PgConnection, name: &str, row: uuid::Uuid) -> Result<(), ApiError> {
+type Stale = Vec<(i64, String)>;
+
+async fn sweep(conn: &mut PgConnection, name: &str) -> Result<Stale, ApiError> {
     let kept = kept_by_blocks(&mut *conn, name).await?;
-    let stale: Vec<(i64, String)> = sqlx::query_as(
+    let old: Stale = sqlx::query_as(
         "SELECT id, mime FROM about_files WHERE name = $1 AND created_at < now() - interval '1 hour'",
     )
     .bind(name)
     .fetch_all(&mut *conn)
     .await?;
-    for (id, mime) in stale {
-        if kept.contains(&id) {
-            continue;
-        }
-        if let Err(e) = s3::delete(&s.s3, &about_key(row, id, ext_of(&mime))).await {
-            log::warn!("s3: {name}'s about file {id} is on no page, and the object stayed: {e}");
-            continue;
-        }
-        sqlx::query("DELETE FROM about_files WHERE name = $1 AND id = $2").bind(name).bind(id).execute(&mut *conn).await?;
-        crate::cf_purge::purge(vec![file_src(name, id)]);
+    let stale: Stale = old.into_iter().filter(|(id, _)| !kept.contains(id)).collect();
+    if !stale.is_empty() {
+        let ids: Vec<i64> = stale.iter().map(|(id, _)| *id).collect();
+        sqlx::query("DELETE FROM about_files WHERE name = $1 AND id = ANY($2)").bind(name).bind(&ids).execute(&mut *conn).await?;
     }
-    Ok(())
+    Ok(stale)
+}
+
+async fn drop_objects(s: &AppState, name: &str, row: uuid::Uuid, stale: Stale) {
+    if stale.is_empty() {
+        return;
+    }
+    for (id, mime) in &stale {
+        if let Err(e) = s3::delete(&s.s3, &about_key(row, *id, ext_of(mime))).await {
+            log::warn!("s3: {name}'s about file {id} is on no page, and the object stayed: {e}");
+        }
+    }
+    crate::cf_purge::purge(stale.iter().map(|(id, _)| file_src(name, *id)).collect());
 }
 
 #[cfg(test)]
@@ -1337,5 +1344,53 @@ mod tests {
         assert!(dropped.is_err());
         let next = tokio::time::timeout(Duration::from_secs(5), locked(&second, &name, |_conn| Box::pin(async { Ok(7) }))).await;
         assert!(matches!(next, Ok(Ok(7))), "the next save waited on a lock nobody holds");
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn the_sweep_drops_only_old_unused_rows_and_only_once_saved() {
+        use crate::auth::tests::{row, test_db};
+
+        let pool = test_db().await;
+        let name = format!("absweep{}", std::process::id());
+        row(&pool, &name, Some("h")).await;
+        let mut pic = block("image");
+        pic.file = 1;
+        let doc = serde_json::to_value(Doc { cols: 16, pcols: None, blocks: vec![pic] }).unwrap();
+        sqlx::query("UPDATE users SET about_draft = $2 WHERE name = $1").bind(&name).bind(doc).execute(&pool).await.unwrap();
+        sqlx::query(
+            "INSERT INTO about_files (name, id, kind, mime, bytes, created_at) VALUES
+             ($1, 1, 'image', 'image/webp', 1, now() - interval '2 hours'),
+             ($1, 2, 'image', 'image/webp', 1, now() - interval '2 hours'),
+             ($1, 3, 'image', 'image/webp', 1, now())",
+        )
+        .bind(&name)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let ids = |pool: PgPool, name: String| async move {
+            let ids: Vec<i64> = sqlx::query_scalar("SELECT id FROM about_files WHERE name = $1 ORDER BY id").bind(&name).fetch_all(&pool).await.unwrap();
+            ids
+        };
+
+        let who = name.clone();
+        let undone: Result<(), ApiError> = locked(&pool, &name, move |conn| {
+            Box::pin(async move {
+                let stale = sweep(conn, &who).await?;
+                assert_eq!(stale, vec![(2, "image/webp".to_owned())]);
+                Err(bad("stop"))
+            })
+        })
+        .await;
+        assert!(undone.is_err());
+        assert_eq!(ids(pool.clone(), name.clone()).await, vec![1, 2, 3]);
+
+        let who = name.clone();
+        let stale = locked(&pool, &name, move |conn| Box::pin(async move { sweep(conn, &who).await })).await.unwrap();
+        assert_eq!(stale, vec![(2, "image/webp".to_owned())]);
+        assert_eq!(ids(pool.clone(), name.clone()).await, vec![1, 3]);
+
+        sqlx::query("DELETE FROM about_files WHERE name = $1").bind(&name).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE name = $1").bind(&name).execute(&pool).await.unwrap();
     }
 }

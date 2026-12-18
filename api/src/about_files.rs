@@ -671,7 +671,7 @@ mod tests {
 
     #[tokio::test]
     #[ignore]
-    async fn a_full_about_page_refuses_before_reading_the_file() {
+    async fn a_full_about_page_refuses_before_converting_the_file() {
         use crate::auth::tests::{row, test_db};
 
         let pool = test_db().await;
