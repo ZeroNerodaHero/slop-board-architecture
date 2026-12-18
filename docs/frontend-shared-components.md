@@ -371,8 +371,8 @@ hair, clothes and background from 16 colours each: 65,536 combinations. Case doe
 Generated, not written by hand: the avatar data for the default avatars (version 6). Regenerate
 it rather than editing it. No generator script is in the repo.
 
-- `AVATAR_SIZE`: 64.
-- `REGION_MAP`: the 64x64 region map, one string of 4096 chars, row by row from the top left.
+- `AVATAR_SIZE`: 256 (the admin copy, `admin/web/src/avatar-data.ts`, is a 128x128 map packed the same way).
+- `REGION_MAP`: the 256x256 region map, one string of 65536 chars, row by row from the top left, unpacked at load from `REGION_RUNS` (each run is a region letter a-g for 0-6 and a count).
   each char names a region: `0` outline, `1` skin, `2` hair, `3` highlight, `4` bow, `5`
   clothes, `6` background.
 - `SKIN`, `HAIR`, `CLOTHES`, `BG`: 16 hex colours each, the slots the name's hash picks from.
