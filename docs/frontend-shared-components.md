@@ -253,7 +253,7 @@ link on this origin is let through as it is. `from` is who put the link there, t
 first sentence. Spread the handlers on the `<a>` and draw `dialog` beside it; or take
 `ExternalLink`, which does both.
 
-`export function ExternalLink`: An `<a>` to another site: a new tab with `EXTERNAL_REL`, through the word while the links setting asks.
+`export function ExternalLink`: An `<a>` to another site: a new tab with `EXTERNAL_REL`, through the word while the links setting asks. `ugc` adds `ugc` to the rel, for a link a poster wrote (board posts).
 
 `export function LeaveDialog`: The word before a link out: which site it goes to, the whole address, and the way on or back.
 On the page's body, not inside whatever drew the link (a modal inside a modal closes the outer

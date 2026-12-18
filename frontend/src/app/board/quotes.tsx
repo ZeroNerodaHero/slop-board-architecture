@@ -1,21 +1,32 @@
 import { RiUserLine } from '@remixicon/react'
-import { type ReactNode, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 
-import { greenLine } from '@/app/board/catalog'
+import { lineClass, parsePost, plainPost, quoteIds, renderInline } from '@/app/board/post-format'
 import type { Post } from '@/contracts/model'
 import { clock, stamp } from '@/shared-components/ChatLine'
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog'
+import { ExternalLink } from '@/shared-components/ExternalLink'
 import { Face } from '@/shared-components/Face'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { cn } from '@/utils/cn'
 
-const QUOTE = />>(\d+)/g
+const POSTER_FROM = 'a poster put this link here.'
+export const POST_LINK =
+  'rounded-control text-primaryBlue underline-offset-2 [overflow-wrap:anywhere] [unicode-bidi:isolate] hover:underline focus-visible:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue'
+
+export function PostLink({ href, label }: { href: string; label: string }) {
+  return (
+    <ExternalLink href={href} from={POSTER_FROM} ugc data-site={new URL(href).hostname} className={POST_LINK}>
+      {label}
+    </ExternalLink>
+  )
+}
 
 export function backlinkCounts(posts: Post[]): Map<number, number> {
   const counts = new Map<number, number>()
   for (const post of posts) {
-    const ids = new Set(Array.from(post.text.matchAll(QUOTE), (match) => Number(match[1])))
+    const ids = new Set(quoteIds(post.text))
     ids.delete(post.id)
     for (const id of ids) counts.set(id, (counts.get(id) ?? 0) + 1)
   }
@@ -23,7 +34,7 @@ export function backlinkCounts(posts: Post[]): Map<number, number> {
 }
 
 function previewText(text: string): string {
-  return text.replace(/\s+/g, ' ').trim().slice(0, 180)
+  return plainPost(text).replace(/\s+/g, ' ').trim().slice(0, 180)
 }
 
 export function PostText({
@@ -37,14 +48,16 @@ export function PostText({
 }) {
   const [hover, setHover] = useState<{ id: number; top: number; left: number } | null>(null)
   const [sheet, setSheet] = useState<number | null>(null)
-  const paras = text.split(/\n\n+/)
+  const paras = useMemo(() => parsePost(text, location.origin), [text])
+  const quote = (id: number, key: string) => <QuoteLink key={key} id={id} known={known} onJump={onJump} setHover={setHover} setSheet={setSheet} />
+  const link = (href: string, label: string, key: string) => <PostLink key={key} href={href} label={label} />
   return (
     <>
       {paras.map((para, i) => (
         <p key={i} className="whitespace-pre-wrap">
-          {para.split('\n').map((line, j) => (
-            <span key={j} className={cn('block', greenLine(line) && 'text-increase')}>
-              {pieces(line, known, onJump, setHover, setSheet)}
+          {para.map((line, j) => (
+            <span key={j} className={cn('block', lineClass(line))}>
+              {renderInline(line.parts, { link, quote })}
             </span>
           ))}
         </p>
@@ -112,45 +125,40 @@ function previewAt(id: number, el: HTMLElement) {
   return { id, top: box.bottom + 6, left: Math.max(8, Math.min(box.left, window.innerWidth - 272)) }
 }
 
-function pieces(
-  para: string,
-  known: ReadonlyMap<number, Post>,
-  onJump: (id: number) => void,
-  setHover: (next: { id: number; top: number; left: number } | null) => void,
+function QuoteLink({
+  id,
+  known,
+  onJump,
+  setHover,
+  setSheet
+}: {
+  id: number
+  known: ReadonlyMap<number, Post>
+  onJump: (id: number) => void
+  setHover: (next: { id: number; top: number; left: number } | null) => void
   setSheet: (id: number) => void
-) {
-  const out: ReactNode[] = []
-  let at = 0
-  for (const match of para.matchAll(QUOTE)) {
-    const start = match.index ?? 0
-    const id = Number(match[1])
-    if (start > at) out.push(para.slice(at, start))
-    out.push(
-      <button
-        key={`${start}-${id}`}
-        type="button"
-        className="rounded-control text-primaryBlue hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue"
-        onPointerEnter={(e) => {
-          if (e.pointerType === 'mouse') setHover(previewAt(id, e.currentTarget))
-        }}
-        onPointerLeave={(e) => {
-          if (e.pointerType === 'mouse') setHover(null)
-        }}
-        onFocus={(e) => {
-          if (e.currentTarget.matches(':focus-visible')) setHover(previewAt(id, e.currentTarget))
-        }}
-        onBlur={() => setHover(null)}
-        onClick={() => {
-          setHover(null)
-          if (known.has(id) && !window.matchMedia('(hover: none)').matches) onJump(id)
-          else setSheet(id)
-        }}
-      >
-        {`>>${id}`}
-      </button>
-    )
-    at = start + match[0].length
-  }
-  if (at < para.length) out.push(para.slice(at))
-  return out
+}) {
+  return (
+    <button
+      type="button"
+      className="rounded-control text-primaryBlue hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue"
+      onPointerEnter={(e) => {
+        if (e.pointerType === 'mouse') setHover(previewAt(id, e.currentTarget))
+      }}
+      onPointerLeave={(e) => {
+        if (e.pointerType === 'mouse') setHover(null)
+      }}
+      onFocus={(e) => {
+        if (e.currentTarget.matches(':focus-visible')) setHover(previewAt(id, e.currentTarget))
+      }}
+      onBlur={() => setHover(null)}
+      onClick={() => {
+        setHover(null)
+        if (known.has(id) && !window.matchMedia('(hover: none)').matches) onJump(id)
+        else setSheet(id)
+      }}
+    >
+      {`>>${id}`}
+    </button>
+  )
 }

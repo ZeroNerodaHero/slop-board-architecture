@@ -3,6 +3,7 @@ import { type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncEx
 import { Link } from 'react-router-dom'
 
 import { boardColor, useThreads } from '@/app/board/data'
+import { greenLine, plainSnippet } from '@/app/board/post-format'
 import { TOP_VIEW } from '@/infra/page-snap'
 import { thumbSrc } from '@/infra/thumb'
 import type { Board, ThreadCard } from '@/contracts/model'
@@ -17,12 +18,10 @@ function stripUrls(text: string): string {
   return text.replace(URLS, '').replace(/[ \t]{2,}/g, ' ').trim()
 }
 
-export function greenLine(line: string): boolean {
-  return line.startsWith('>') && !/^>>\d/.test(line)
-}
+export { greenLine }
 
 export function opLines(text: string): string[] {
-  return stripUrls(text)
+  return stripUrls(plainSnippet(text, 140))
     .split(/\n+/)
     .map((line) => line.replace(/\s+/g, ' ').trim())
     .filter(Boolean)

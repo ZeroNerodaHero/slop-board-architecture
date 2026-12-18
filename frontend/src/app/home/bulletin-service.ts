@@ -1,3 +1,4 @@
+import { plainSnippet } from '@/app/board/post-format'
 import type { FeedPost, ThreadCard } from '@/contracts/model'
 
 type SizeClass = 'big' | 'mid' | 'small'
@@ -54,9 +55,9 @@ export interface BulletinLayout {
 const GAP = 6
 export const FRAME = 14
 
-function opLines(text: string): string[] {
+function opLines(text: string, max: number): string[] {
   const out: string[] = []
-  for (const raw of text.replace(/\r/g, '').split('\n')) {
+  for (const raw of plainSnippet(text, max).split('\n')) {
     const line = raw.replace(/[ \t]+/g, ' ').trim()
     if (!line && (!out.length || !out[out.length - 1])) continue
     out.push(line)
@@ -84,7 +85,7 @@ function visualRows(lines: string[], width: number): number {
 
 function buildItem(card: ThreadCard, replies: FeedPost[], color: string): BulletinItem {
   const subject = card.subject.trim()
-  let lines = opLines(card.excerpt)
+  let lines = opLines(card.excerpt, 140)
   const first = lines[0]
   if (first && subject && norm(first) === norm(subject)) lines = lines.slice(1)
   const chars = lines.join(' ').replace(/\s+/g, ' ').trim().length
@@ -93,7 +94,7 @@ function buildItem(card: ThreadCard, replies: FeedPost[], color: string): Bullet
   const tail = replies
     .filter((post) => post.text.trim() || post.images.length > 0)
     .slice(0, 6)
-    .map((post) => ({ id: post.postId, text: opLines(post.text).join(' '), image: post.images[0]?.src ?? null }))
+    .map((post) => ({ id: post.postId, text: opLines(post.text, 280).join(' '), image: post.images[0]?.src ?? null }))
   return {
     id: `${card.board}/${card.slug}`,
     board: card.board,

@@ -8,6 +8,7 @@ import {
   RiImageLine,
   RiMicLine,
   RiStopFill,
+  RiText,
   RiUpload2Line,
   RiUserLine
 } from '@remixicon/react'
@@ -37,6 +38,8 @@ import { boardKeys, takePost } from '@/app/board/data'
 import { failureOf } from '@/app/board/failure'
 import { BOARD_ACCEPT, boardKind, type BoardKind, FILE_ACCEPT, PICTURE_ACCEPT, refusalOf } from '@/app/board/files'
 import { humanSlotNext, leadOf, noticeOf, overFiles } from '@/app/board/new-thread'
+import { plainPost } from '@/app/board/post-format'
+import { FormatButton, FormatDialog } from '@/app/board/format-help'
 import { ThreadPreview } from '@/app/board/thread-preview'
 import { uploadAudio, uploadFile, uploadImage } from '@/contracts/board-uploads'
 import type { WriteBody } from '@/contracts/model'
@@ -497,6 +500,7 @@ function BoardComposer({
   }, [reply])
 
   const [quoted, setQuoted] = useState(quoteAt)
+  const [formatOpen, setFormatOpen] = useState(false)
   if (quoted !== quoteAt) {
     setQuoted(quoteAt)
     if (quoteAt) {
@@ -553,7 +557,7 @@ function BoardComposer({
             >
               <span className="min-w-0 flex-1 truncate text-textSecondary">
                 replying to <span className="font-semibold text-textPrimary">{reply.name}</span>
-                <span className="text-textTertiary">: {quoteWords({ text: reply.text, images: reply.images, file: reply.file, audio: reply.audio })}</span>
+                <span className="text-textTertiary">: {quoteWords({ text: plainPost(reply.text), images: reply.images, file: reply.file, audio: reply.audio })}</span>
               </span>
               <Tooltip content="cancel reply">
                 <button
@@ -631,7 +635,9 @@ function BoardComposer({
             over={over}
             error={null}
             onError={fail}
+            actions={[{ key: 'format', label: 'format', icon: <RiText aria-hidden size={18} />, onPick: () => setFormatOpen(true) }]}
           />
+          {formatOpen && <FormatDialog id={`${id}-format-dialog`} onClose={() => setFormatOpen(false)} />}
           </>
         }
         field={(slot) => (
@@ -677,6 +683,7 @@ function BoardComposer({
 const LABEL = 'mb-1 flex h-4 items-center justify-between font-code text-[11px] text-textTertiary'
 const ICON_SM = 'h-[30px] w-[30px] p-0 max-md:h-11 max-md:w-11'
 const SEGMENT = 'h-[30px] py-0 text-xs font-normal text-textSecondary hover:border-primaryStroke hover:text-textPrimary'
+const FORMAT_BUTTON = 'h-[30px] py-0 text-xs font-normal text-textSecondary hover:text-textPrimary'
 const SEGMENT_ON = 'bg-backgroundTertiary text-primaryBlue'
 const SEGMENT_OFF =
   'aria-disabled:cursor-not-allowed aria-disabled:text-textTertiary aria-disabled:hover:border-primaryStroke aria-disabled:hover:bg-backgroundSecondary aria-disabled:hover:text-textTertiary'
@@ -1021,7 +1028,7 @@ export function NewThreadDialog({
                     </Tooltip>
                   </div>
                 </div>
-                <span className="font-code text-[11px] text-textTertiary">{'> is greentext'}</span>
+                <FormatButton id="thread-format" className={FORMAT_BUTTON} />
               </div>
             </div>
             <ThreadPreview boardTitle={boardTitle} subject={subject} text={draft.text} lead={lead} name={postName} />

@@ -7,6 +7,7 @@ import { askedPosts, boardKeys, useAsks, useMine, useThreadPosts, useThreadView 
 import { BoardError, failureOf } from '@/app/board/failure'
 import { BoardFile } from '@/app/board/FileCard'
 import { useHumanTokens } from '@/app/board/human'
+import { plainSnippet } from '@/app/board/post-format'
 import { AuthorMark, backlinkCounts, PostText } from '@/app/board/quotes'
 import { ThreadBones } from '@/app/board/skeleton'
 import { ThreadListSheet } from '@/app/board/ThreadSidebar'
@@ -233,7 +234,7 @@ const PostLine = memo(function PostLine({
             <div className="mt-2 max-w-[65ch]">
               <ReplyQuote
                 shape="bubbles"
-                quote={{ from: labelOf(reply), text: reply.text, avatar: reply.author?.avatar ?? null, images: reply.images, file: reply.file, audio: reply.audio }}
+                quote={{ from: labelOf(reply), text: plainSnippet(reply.text, 120), avatar: reply.author?.avatar ?? null, images: reply.images, file: reply.file, audio: reply.audio }}
                 onJump={() => onJump(reply.id)}
               />
             </div>

@@ -42,10 +42,11 @@ export function useExternalLink(href: string, from?: string) {
 type ExternalLinkProps = Omit<AnchorHTMLAttributes<HTMLAnchorElement>, 'href' | 'target' | 'rel'> & {
   href: string;
   from?: string;
+  ugc?: boolean;
   children?: ReactNode;
 };
 
-export function ExternalLink({ href, from, onClick, onAuxClick, children, ...rest }: ExternalLinkProps) {
+export function ExternalLink({ href, from, ugc = false, onClick, onAuxClick, children, ...rest }: ExternalLinkProps) {
   const link = useExternalLink(href, from);
   return (
     <>
@@ -53,7 +54,7 @@ export function ExternalLink({ href, from, onClick, onAuxClick, children, ...res
         {...rest}
         href={href}
         target="_blank"
-        rel={EXTERNAL_REL}
+        rel={ugc ? `${EXTERNAL_REL} ugc` : EXTERNAL_REL}
         onClick={(e) => {
           onClick?.(e);
           link.onClick(e);

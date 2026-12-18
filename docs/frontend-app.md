@@ -158,7 +158,9 @@ jumps when the real group replaces the skeleton.
 The board's two composers over one private hook, `useDraft`: the text, the held files, the voice
 take, post as, the flash and the send (upload each file with a fresh human token, then the clip,
 then `onSend`; a stale upload id is sent again once). `BoardComposer` is the reply bar under a
-thread, the group composer with the attach menu.
+thread, the group composer with the attach menu. Its + menu has a `format` row under file and
+voice message that opens the format dialog (`format-help.tsx`); the bar itself has no format
+button, so it keeps its height.
 
 `export function NewThreadDialog`: the new thread box, opened from a board's `new thread` button or
 a file dropped on the board. A native `<dialog>` (a bottom sheet on phones). From 1024px it is
@@ -198,7 +200,8 @@ there goes to the board page, as before. The box keeps its drags to itself (`ove
 otherwise refuse a pdf or a txt and keep its own `drop image` state on. The voice tile shows once
 recording starts, not while the mic prompt is up; clear media still cancels a prompt. Enter makes a new line in the post field. Post as is
 `anon` / `account`; signed out, account is dimmed with `sign in first` and anon is pressed, whatever
-the board's stored choice says.
+the board's stored choice says. The right end of the post as row is the `?format` button
+(`FormatButton`, 30px like the segments, 44px on phones), so the row keeps its size.
 
 ## `frontend/src/app/board/thread-preview.tsx`
 
@@ -208,8 +211,59 @@ The name (`anonymous` in green, or the account name in blue when posting as it),
 left of the text: the first picture if there is one (132px), else a chip with the first file's
 name, or `voice` and the clock (`leadOf` in `new-thread.ts`). It is memoised, so footer and tray
 changes do not redraw it.
-Greentext lines (`greenLine`) are green; links (`splitLinks`) are blue words, not links. The card
-scrolls inside its box.
+Each line goes through the post formatter (`post-format.ts`), so italic, bold, the header and
+greentext look as they will when posted. Links, markdown or bare, are blue words, not links. The
+card scrolls inside its box.
 
-This is the look of the box, not of a posted thread: on the thread page links are plain text,
-anonymous is red, and pictures sit above the text.
+This is the look of the box, not of a posted thread: on the thread page only markdown links are
+links (bare addresses are plain text), anonymous is red, and pictures sit above the text.
+
+## `frontend/src/app/board/post-format.ts`
+
+The one formatter for board post text. It parses into a small tree and draws it as React
+elements (`renderInline`); it never makes an HTML string. Callers pass how a link, a `>>123`
+quote and a bare address are drawn: the thread page uses `PostLink` and the quote button
+(`quotes.tsx`), the new thread preview draws both as blue words, the format dialog uses
+`PostLink`.
+
+What a post can use, and nothing else:
+
+- `*italic*` and `**bold**`, asterisks only. A run opens after the line start, a space or one of
+  `( [ { " ' >` and before a letter, digit or one of `[ ( " '`; it closes after a non-space and
+  before the line end or anything but a letter or digit. So `2*3*4`, `f**k`, `* item`,
+  `int *p` and `snake_case` stay as typed. Never across lines; bold inside italic and italic
+  inside bold, nothing deeper; `***x***` is both. Four or more stars are text. A mark that does
+  not close is drawn as typed.
+- `[label](https://...)`: a link only when the address starts `http://` or `https://`, has no
+  space, control or hidden character, backslash, quote or angle bracket, parses with no base,
+  has a dotted host that is not an ip, no user or password, is at most 500 characters, and is
+  not one of this site's acting paths (`/api/`, `/chat/`, `/rt`, `/events`, `/voice`, `/_slot/`,
+  `/link`, `/oauth`). The label is 1 to 120 characters, plain text, with no hidden character,
+  and any word in it that looks like an address (after NFKC, wide dots read as dots, edge
+  punctuation, a user and a port taken off) must have the link's host. Anything else stays
+  the text that was typed. The anchor is `ExternalLink` with `ugc`.
+- `# ` at the start of a line, followed by text: a header, body size and semibold. `#1`, `##`
+  and an indented `#` are text.
+- `>` lines stay green (`greenLine`) and can hold the marks above; `>>123` is a quote link as
+  before.
+- There are no escapes: a backslash stays as typed, and a star after one is not a mark.
+
+A bare `https://...` address is one opaque piece: no mark is read inside it. Stars, closing
+punctuation and an unmatched `)` at its end are left outside it, so `*see https://x.com*` is
+italic.
+
+Places that show a cut or one-line version (catalog and sidebar excerpts, list rows, home feed
+and bulletin, reply quotes, the replying-to strip, the quote hover and sheet) take
+`plainPost`/`plainSnippet`: the words with the marks taken out. A snippet cut by the server
+(140, 120 or 280 characters) also drops a link or a star mark the cut left open on its last line.
+Reply counts (`backlinkCounts`) use `quoteIds`, so a `>>123` inside a link label does not count.
+
+One pass per line, with every look-ahead bounded, so a long line of stars or brackets costs
+time in step with its length (`tests/post-format.test.ts`).
+
+## `frontend/src/app/board/format-help.tsx`
+
+`FormatButton` is the `?format` button in the new thread box; `FormatDialog` is the `format`
+dialog it and the reply box's + menu open: a closable `ConfirmDialog` with one `ok` and five
+rows, the typed text in mono on the left and the post's look on the right, drawn by the
+formatter.
