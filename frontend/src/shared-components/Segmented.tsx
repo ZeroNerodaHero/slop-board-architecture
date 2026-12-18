@@ -32,7 +32,8 @@ export function Segmented<T extends string>({
   disabled = false,
   labeled = false,
   open,
-  onPress
+  onPress,
+  reach = false
 }: {
   id: string;
   label: string;
@@ -44,6 +45,7 @@ export function Segmented<T extends string>({
   labeled?: boolean;
   open?: T | null;
   onPress?: (value: T) => void;
+  reach?: boolean;
 }) {
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
   const grouped = useGroupDisabled();
@@ -104,7 +106,8 @@ export function Segmented<T extends string>({
               iconOnly && 'flex w-7 items-center justify-center px-0 max-md:w-10',
               labeled && o.icon && 'flex min-w-0 items-center justify-center gap-1.5 px-2',
               on ? 'text-textPrimary' : cn('text-textSecondary', !disabled && 'hover:text-textPrimary'),
-              disabled && 'cursor-not-allowed'
+              disabled && 'cursor-not-allowed',
+              reach && "max-md:after:absolute max-md:after:inset-x-0 max-md:after:-inset-y-2.5 max-md:after:content-['']"
             )}
           >
             {labeled && o.icon ? (

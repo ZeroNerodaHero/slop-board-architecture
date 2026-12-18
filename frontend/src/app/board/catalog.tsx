@@ -175,6 +175,17 @@ function useBoardBanner(slug: string, pics: string[], spin: boolean): string | n
   return pics.includes(src) ? src : null
 }
 
+const REACH = "max-md:after:absolute max-md:after:-inset-[9px] max-md:after:content-['']"
+
+const REACH_TALL = "max-md:after:absolute max-md:after:inset-x-0 max-md:after:-inset-y-2.5 max-md:after:content-['']"
+
+const CORNER = cn(
+  'relative flex h-7 w-7 shrink-0 items-center justify-center rounded-control border border-transparent bg-backgroundSecondary/80 text-textSecondary outline-none hover:text-textPrimary focus-visible:border-primaryBlue focus-visible:outline-none',
+  REACH
+)
+
+export const SMALL_SQUARE = cn('relative h-7 w-7 shrink-0 p-0 max-md:min-h-0', REACH)
+
 const NAME = 'inline-flex h-6 items-center font-code text-lg font-bold leading-[1] tracking-tight'
 
 export function BoardTitle({ board, subject }: { board: Board; subject?: ReactNode }) {
@@ -185,7 +196,7 @@ export function BoardTitle({ board, subject }: { board: Board; subject?: ReactNo
       {subject ? (
         <Link
           to={`/board/${board.slug}`}
-          className={cn(NAME, 'shrink-0 rounded-control focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue')}
+          className={cn(NAME, 'relative shrink-0 rounded-control focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue', REACH_TALL)}
           style={{ color }}
         >
           {name}
@@ -199,9 +210,6 @@ export function BoardTitle({ board, subject }: { board: Board; subject?: ReactNo
     </span>
   )
 }
-
-const CORNER =
-  'flex h-7 w-7 shrink-0 items-center justify-center rounded-control border border-transparent bg-backgroundSecondary/80 text-textSecondary outline-none hover:text-textPrimary focus-visible:border-primaryBlue focus-visible:outline-none'
 
 export function BoardSearch({ board, id, ghost = false }: { board: string; id: string; ghost?: boolean }) {
   const query = useBoardQuery(board)
@@ -243,7 +251,7 @@ export function BoardSearch({ board, id, ghost = false }: { board: string; id: s
             if (searching) close()
             else setSearching(true)
           }}
-          className={ghost ? CORNER : buttonClassName('secondary', 'h-7 w-7 shrink-0 p-0', 'sm')}
+          className={ghost ? CORNER : buttonClassName('secondary', SMALL_SQUARE, 'sm')}
         >
           <RiSearchLine aria-hidden size={ghost ? 16 : 14} />
         </button>
@@ -275,7 +283,7 @@ export function BoardHead({
     <section className={cn(TOP_VIEW, 'mb-6')}>
       <div className="relative h-36 overflow-hidden rounded-card bg-backgroundTertiary">
         {chosen && <img src={chosen} alt="" fetchPriority="high" decoding="async" className="h-full w-full object-cover" />}
-        <div className="absolute inset-x-2 bottom-2 flex items-center justify-end gap-1">
+        <div className="absolute inset-x-2 bottom-2 flex items-center justify-end gap-1 max-md:inset-x-3 max-md:bottom-3 max-md:gap-5">
           <BoardSearch board={board.slug} id={searchId} ghost />
           {!archived && (
             <Tooltip content="archive">

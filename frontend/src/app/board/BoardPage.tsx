@@ -159,8 +159,8 @@ export function BoardColumn({
       <div ref={inner} className={cn(open && 'flex min-h-0 flex-1 flex-col')}>
       {!open && <BoardHead board={board} archived={archivedPage} />}
       {!open && (
-        <div ref={toolbar} id="board-toolbar" className="sticky top-0 z-30 flex items-center gap-2 bg-background pb-2 max-md:gap-1">
-          {!archivedPage && <Segmented id="board-view" label="view" options={VIEWS} value={view} onChange={pick} className="shrink-0 text-sm" />}
+        <div ref={toolbar} id="board-toolbar" className="sticky top-0 z-30 flex items-center gap-2 bg-background pb-2 max-md:gap-2.5 max-md:py-2.5">
+          {!archivedPage && <Segmented id="board-view" label="view" options={VIEWS} value={view} onChange={pick} reach className="shrink-0 text-sm" />}
           <HideWordsButton />
           <Button
             id="board-new-thread"
