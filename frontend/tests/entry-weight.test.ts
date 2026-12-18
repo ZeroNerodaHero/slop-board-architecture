@@ -20,3 +20,11 @@ test('the update dialog loads once a native update is found, before install', ()
   assert.match(banner, /lazy\(\(\) => loadUpdateDialog\(\)/);
   assert.match(banner, /if \(native\) loadUpdateDialog\(\)/);
 });
+
+test('a group page loads its manage tabs only when the dialog opens', () => {
+  const room = source('app/explore/ServerRoom.tsx');
+  assert.doesNotMatch(room, /from '@\/app\/explore\/ManageSections'/);
+  assert.match(room, /import\('@\/app\/explore\/ManageSections'\)/);
+  assert.match(room, /<Suspense fallback=\{<ManageBodySkeleton \/>\}>/);
+  for (const heavy of ['RolesSection', 'ChannelsSection', 'EmotesSection', 'AutomodSection', 'BansSection']) assert.doesNotMatch(room, new RegExp(`\\b${heavy}\\b`), heavy);
+});

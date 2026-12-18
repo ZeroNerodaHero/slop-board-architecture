@@ -21,7 +21,7 @@ test('the picture pick scrim takes the shape of what it covers and clips to it',
 });
 
 test('every picture pick says the shape of the picture under it', () => {
-  const sites = [src('shared-components/MakeGroupDialog.tsx'), src('app/explore/ServerRoom.tsx')].join('\n');
+  const sites = [src('shared-components/MakeGroupDialog.tsx'), ['app/explore/ServerRoom.tsx', 'app/explore/ManageSections.tsx', 'app/explore/room-parts.tsx'].map(src).join('\n')].join('\n');
   const uses = sites.match(/<PicturePick[\s\S]*?\/>/g) ?? [];
   assert.equal(uses.length, 6);
   for (const use of uses) assert.match(use, /shape="(avatar|card|panel)"/);

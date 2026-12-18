@@ -20,7 +20,7 @@ import {
 const root = join(import.meta.dirname, '../src');
 const src = (path: string) => readFileSync(join(root, path), 'utf8');
 const lists = src('app/explore/ModLists.tsx');
-const room = src('app/explore/ServerRoom.tsx');
+const room = ['app/explore/ServerRoom.tsx', 'app/explore/ManageSections.tsx', 'app/explore/room-parts.tsx'].map(src).join('\n');
 const api = src('infra/api.ts');
 const atoms = src('infra/atoms/room-atoms.ts');
 const section = (name: string) => room.slice(room.indexOf(`function ${name}(`), room.indexOf('\n}\n', room.indexOf(`function ${name}(`)));

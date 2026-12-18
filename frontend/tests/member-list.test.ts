@@ -37,7 +37,7 @@ test('search matches names as typed, case aside, and keeps the order', () => {
 });
 
 test('the members tab has no header copy left', () => {
-  const src = readFileSync(join(import.meta.dirname, '../src/app/explore/ServerRoom.tsx'), 'utf8');
+  const src = readFileSync(join(import.meta.dirname, '../src/app/explore/ManageSections.tsx'), 'utf8');
   for (const gone of ['who is in, owners first.', 'then by', 'title="members"']) assert.equal(src.includes(gone), false, gone);
   assert.match(src, /id="manage-members-search"/);
   assert.match(src, /id="member-order"/);

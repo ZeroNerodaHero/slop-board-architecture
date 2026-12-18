@@ -6,8 +6,8 @@ import { test } from 'node:test';
 const src = (f: string) => readFileSync(join(import.meta.dirname, '../src', f), 'utf8');
 
 test('group errors open a notice instead of an inline line', () => {
-  assert.match(src('app/explore/ServerRoom.tsx'), /<TextNotice id="group-action-error" text=\{actionError\}/);
-  assert.match(src('app/explore/ServerRoom.tsx'), /<TextNotice id=\{`\$\{id\}-status`\} text=\{status\}/);
+  assert.match(['app/explore/ServerRoom.tsx', 'app/explore/ManageSections.tsx', 'app/explore/room-parts.tsx'].map(src).join('\n'), /<TextNotice id="group-action-error" text=\{actionError\}/);
+  assert.match(['app/explore/ServerRoom.tsx', 'app/explore/ManageSections.tsx', 'app/explore/room-parts.tsx'].map(src).join('\n'), /<TextNotice id=\{`\$\{id\}-status`\} text=\{status\}/);
   assert.match(src('app/explore/ExplorePage.tsx'), /<TextNotice id="groups-join-error" text=\{joinError\}/);
   assert.match(src('app/join/JoinPage.tsx'), /<TextNotice id="join-error-dialog" text=\{joinError\}/);
   assert.match(src('app/explore/EmotesSection.tsx'), /<TextNotice id="emote-error-dialog"/);
@@ -15,13 +15,13 @@ test('group errors open a notice instead of an inline line', () => {
 });
 
 test('the text channel cap is a disabled add with a tooltip', () => {
-  const s = src('app/explore/ServerRoom.tsx');
+  const s = ['app/explore/ServerRoom.tsx', 'app/explore/ManageSections.tsx', 'app/explore/room-parts.tsx'].map(src).join('\n');
   assert.doesNotMatch(s, /text channels is the cap/);
   assert.equal(s.match(/\$\{CHANNEL_CAP\} text channels max\. delete one first\./g)?.length, 2);
 });
 
 test('a channel name fault is a red border and an icon, not a line', () => {
-  const s = src('app/explore/ServerRoom.tsx');
+  const s = ['app/explore/ServerRoom.tsx', 'app/explore/ManageSections.tsx', 'app/explore/room-parts.tsx'].map(src).join('\n');
   assert.doesNotMatch(s, /<p id="channel-name-fault"/);
   assert.match(s, /<span id="channel-name-fault" className="sr-only">/);
 });
