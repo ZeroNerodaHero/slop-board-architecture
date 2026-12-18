@@ -4977,6 +4977,33 @@
   const normPages = (p) => (p && typeof p === 'object' && !Array.isArray(p)
     ? { current: str(p.current), files: nz(p.files), bytes: nz(p.bytes), looseFiles: nz(p.loose_files), looseBytes: nz(p.loose_bytes), truncated: p.truncated === true, scannedAt: str(p.scanned_at), releases: list(p.releases).filter((r) => r && typeof r === 'object' && r.build).map(normRelease) }
     : null);
+  const normDeploy = (x) => ({
+    id: nz(x.id), release: str(x.release), commit: /^[0-9a-f]{7,64}$/i.test(str(x.commit)) ? str(x.commit).toLowerCase() : '',
+    subject: str(x.subject), pr: Number.isInteger(x.pr) && x.pr > 0 ? x.pr : null, by: str(x.deployed_by), build: str(x.build), at: str(x.deployed_at),
+  });
+  const pickable = (data) => {
+    const have = new Set(data.versions.map((v) => v.release));
+    return [...data.versions, ...data.deploys.filter((d) => !have.has(d.release) && have.add(d.release))];
+  };
+  const liveBuild = (data) => {
+    const m = data.machines.find((x) => x.hub && x.pages && x.pages.current) || data.machines.find((x) => x.pages && x.pages.current);
+    return m ? m.pages.current : '';
+  };
+  const deployRows = (data, info) => {
+    const byRelease = new Map(pickable(data).map((v) => [v.release, v]));
+    const sent = info.events.filter((e) => e.op === 'slot' && e.status === 'ok' && e.slot && e.version).map((e) => {
+      const v = byRelease.get(e.version);
+      return { id: 0, release: e.version, commit: v ? v.commit : '', subject: v ? v.subject : '', pr: v ? v.pr : null, by: e.by, build: '', at: e.at, to: e.slot };
+    });
+    const ms = (x) => Date.parse(x.at) || 0;
+    sent.sort((a, b) => ms(b) - ms(a));
+    const out = [];
+    for (const d of data.deploys) {
+      while (sent.length && ms(sent[0]) > ms(d)) out.push(sent.shift());
+      out.push({ ...d, to: 'main' });
+    }
+    return [...out, ...sent];
+  };
   const normDeploys = (d, prev) => {
     const log = obj(d.log);
     if (log.same === true && prev && prev.version === nz(log.version)) log.deploys = prev.raw;
@@ -4987,10 +5014,8 @@
       from: str(d.from),
       hasLog: !!(d.log && typeof d.log === 'object'),
       tried: list(d.tried).filter((t) => t && typeof t === 'object').map((t) => ({ target: str(t.target), error: str(t.error) })),
-      deploys: list(log.deploys).filter((x) => x && typeof x === 'object' && x.release).map((x) => ({
-        id: nz(x.id), release: str(x.release), commit: /^[0-9a-f]{7,64}$/i.test(str(x.commit)) ? str(x.commit).toLowerCase() : '',
-        subject: str(x.subject), pr: Number.isInteger(x.pr) && x.pr > 0 ? x.pr : null, by: str(x.deployed_by), build: str(x.build), at: str(x.deployed_at),
-      })),
+      deploys: list(log.deploys).filter((x) => x && typeof x === 'object' && x.release).map(normDeploy),
+      versions: list(d.versions).filter((x) => x && typeof x === 'object' && x.release).map(normDeploy),
       events: list(log.events).filter((e) => e && typeof e === 'object' && e.build && e.kind).map((e) => ({ hour: str(e.hour), build: str(e.build), kind: str(e.kind), n: nz(e.n) })),
       eventDays: nz(log.event_days) || 7,
       machines: list(d.machines).filter((m) => m && typeof m === 'object' && m.name).map((m) => ({ name: str(m.name), hub: m.hub === true, reported: m.reported === true, agentBuild: str(m.agent_build), pages: normPages(m.pages) })),
@@ -5004,7 +5029,7 @@
     const htr = el('tr');
     const head = (text, cls, tip) => { const th = el('th', cls, text); if (tip) th.title = tip; return th; };
     htr.append(
-      head('release'), head('commit'), head('pr'), head('deployed'), head('by'), head('build', 'dwide', 'the frontend build (version.json) that was live when the deploy was recorded'),
+      head('release'), head('to', null, 'the slot it went to'), head('commit'), head('pr'), head('deployed'), head('by'), head('build', 'dwide', 'the frontend build (version.json) that was live when the deploy was recorded'),
       head('served', null, 'current: the newest deploy. served: an older build whose assets are still on disk, so open tabs on it keep working'),
       ...machines.map((m) => head(m.name, null, `assets of that build on ${m.name}${m.hub ? ' (hub)' : ''}`)),
       head('reloads', 'num', `stale-chunk auto-reloads from tabs on that build, last ${data.eventDays} days`),
@@ -5014,18 +5039,18 @@
     thead.append(htr);
     const tbody = el('tbody');
     table.append(thead, tbody);
-    if (!data.deploys.length) {
+    if (!shown.length) {
       const tr = el('tr');
       const td = el('td', 'empty', data.hasLog ? 'no deploys recorded yet' : 'no deploy log: no api answered /api/deploys');
-      td.colSpan = 10 + machines.length;
+      td.colSpan = 11 + machines.length;
       tr.append(td);
       tbody.append(tr);
     }
     const firstOf = new Map();
-    data.deploys.forEach((d, i) => { if (d.build && !firstOf.has(d.build)) firstOf.set(d.build, i); });
+    shown.forEach((d, i) => { if (d.build && !firstOf.has(d.build)) firstOf.set(d.build, i); });
     const frag = document.createDocumentFragment();
     shown.forEach((d, i) => {
-      const here = i === 0;
+      const here = d.to === 'main' && d.id === (data.deploys[0] || {}).id;
       const tr = el('tr', here ? 'cur pick' : 'pick');
       const commit = el('td', 'mono');
       if (d.commit) {
@@ -5050,7 +5075,7 @@
       const anyReport = keptOn.some((r) => r !== undefined);
       if (here) servedTd.append(el('span', 'pill ok', 'current'));
       else if (!d.build && !anyKept) servedTd.append(el('span', 'dim', '—'));
-      else if (d.build && d.build === data.deploys[0].build) servedTd.append(el('span', 'muted', 'same build'));
+      else if (d.build && d.build === (data.deploys[0] || {}).build) servedTd.append(el('span', 'muted', 'same build'));
       else if (anyKept) servedTd.append(el('span', 'on-disk', 'served'));
       else if (anyReport) servedTd.append(el('span', 'gone', 'pruned'));
       else servedTd.append(el('span', 'dim', 'unknown'));
@@ -5072,6 +5097,7 @@
       const n = (v, cls) => el('td', `num mono${v && first ? ` ${cls}` : ''}`, first ? (v ? count(v) : '·') : '');
       tr.append(
         el('td', 'mono', d.release),
+        el('td', 'mono', d.to),
         commit,
         pr,
         el('td', 'mono', ctTime(d.at)),
@@ -5103,12 +5129,12 @@
         flipRow();
       });
       frag.append(tr);
-      if (dp.open && dp.open === d.release) frag.append(slotDetail(d, 10 + machines.length));
+      if (dp.open && dp.open === d.release) frag.append(slotDetail(d, 11 + machines.length));
     });
     if (!shown.length && data.deploys.length) {
       const tr = el('tr');
       const td = el('td', 'empty', 'nothing on this slot');
-      td.colSpan = 10 + machines.length;
+      td.colSpan = 11 + machines.length;
       tr.append(td);
       tbody.append(tr);
     }
@@ -5302,14 +5328,15 @@
   function slotRows(data, info) {
     return SLOT_NAMES.map((name) => {
       const raw = info.slots.find((s) => s.slot === name) || {};
-      const top = name === 'main' ? data.deploys[0] : null;
+      const live = name === 'main' && !data.deploys.length ? liveBuild(data) : '';
+      const top = name === 'main' ? data.deploys[0] || (live ? data.versions.find((v) => v.commit.startsWith(live)) || { release: live, commit: live, at: '' } : null) : null;
       const failed = (!!raw.failed || !!raw.timedOut || !!raw.running || !!raw.lostTrack) && !raw.version;
       const since = Date.parse(raw.at) || 0;
       const held = (!!raw.running || !!raw.timedOut || !!raw.lostTrack) && !!raw.asked && !!top && top.release === raw.asked
         && !data.deploys.some((d) => d.release !== raw.asked && (Date.parse(d.at) || 0) > since);
       const newer = !!top && !held && ((!raw.version && !failed) || (Date.parse(top.at) || 0) > (Date.parse(raw.at) || 0));
       const version = newer ? top.release : raw.version || '';
-      const dep = version ? data.deploys.find((d) => d.release === version || (version.length >= 7 && d.commit.startsWith(version))) || null : null;
+      const dep = version ? pickable(data).find((d) => d.release === version || (version.length >= 7 && d.commit.startsWith(version))) || null : null;
       const commit = dep ? dep.commit : (/^[0-9a-f]{7,40}$/.test(version) ? version : '');
       return {
         slot: name,
@@ -5395,7 +5422,7 @@
     const want = q.trim().toLowerCase();
     const now = srvNow();
     const busy = dp.busy[s.slot];
-    const rows = data.deploys.filter((d) => !want || [d.release, d.commit, d.pr ? `#${d.pr}` : '', d.subject].join(' ').toLowerCase().includes(want)).slice(0, DEPLOYS_SHOWN);
+    const rows = pickable(data).filter((d) => !want || [d.release, d.commit, d.pr ? `#${d.pr}` : '', d.subject].join(' ').toLowerCase().includes(want)).slice(0, DEPLOYS_SHOWN);
     if (!rows.length) return [el('div', 'spick-empty', 'no versions match')];
     return rows.map((d) => {
       const cur = !!s.version && (d.release === s.version || (!!s.dep && d.release === s.dep.release));
@@ -5460,7 +5487,7 @@
     pop.append(head, listBox);
     box.parentElement.append(pop);
     pickEl = pop;
-    pop.rowsSig = JSON.stringify([data.version, data.deploys.length, slotRows(data, slotInfo()).find((r) => r.slot === slot), dp.busy[slot] || '']);
+    pop.rowsSig = JSON.stringify([data.version, data.deploys.length, data.versions.length, slotRows(data, slotInfo()).find((r) => r.slot === slot), dp.busy[slot] || '']);
     pop.showPopover();
     placePicker(box, pop);
     input.focus();
@@ -5522,7 +5549,7 @@
     const d0 = dp.data;
     const info = slotInfo();
     const sig = d0
-      ? JSON.stringify([d0.version, d0.deploys.length, dp.all, d0.hasLog, d0.from, d0.tried, d0.events, d0.machines.map((m) => [m.name, m.reported, m.pages && m.pages.scannedAt]), dp.error, dp.open, info.slots, info.services, info.events.length, SLOT_NAMES.map((n) => slotHealth(n, info)), dp.busy])
+      ? JSON.stringify([d0.version, d0.deploys.length, d0.versions.length, dp.all, d0.hasLog, d0.from, d0.tried, d0.events, d0.machines.map((m) => [m.name, m.reported, m.pages && m.pages.scannedAt]), dp.error, dp.open, info.slots, info.services, info.events.length, SLOT_NAMES.map((n) => slotHealth(n, info)), dp.busy])
       : `none|${dp.error || ''}`;
     if (dp.picker && !(pickEl && pickEl.isConnected)) {
       dp.picker = '';
@@ -5552,7 +5579,7 @@
           if (box) box.focus({ preventScroll: true });
         }
       }
-      const rowsSig = JSON.stringify([d0.version, d0.deploys.length, slotRows(d0, info).find((r) => r.slot === dp.picker), dp.busy[dp.picker] || '']);
+      const rowsSig = JSON.stringify([d0.version, d0.deploys.length, d0.versions.length, slotRows(d0, info).find((r) => r.slot === dp.picker), dp.busy[dp.picker] || '']);
       if (pickEl && pickEl.refresh && pickEl.rowsSig !== rowsSig) {
         pickEl.rowsSig = rowsSig;
         pickEl.refresh();
@@ -5598,13 +5625,14 @@
     const tagMap = new Map();
     for (const d of data.deploys) if (d.build) tagMap.set(d.build, [...(tagMap.get(d.build) || []), d.release]);
     data.tagsOf = (build) => (tagMap.has(build) ? tagMap.get(build) : data.deploys.filter((d) => buildMatches(build, d)).map((d) => d.release));
-    const many = data.deploys.length > DEPLOYS_SHOWN;
-    const shown = many && !dp.all ? data.deploys.slice(0, DEPLOYS_SHOWN) : data.deploys;
+    const rows = deployRows(data, info);
+    const many = rows.length > DEPLOYS_SHOWN;
+    const shown = many && !dp.all ? rows.slice(0, DEPLOYS_SHOWN) : rows;
     const dblk = el('div', 'dpblk');
     const h = el('h2', null, 'Deploys');
-    h.append(el('span', 'dim', `${many && !dp.all ? `newest ${shown.length} of ` : ''}${data.deploys.length} recorded${reporting.length ? ` · assets checked on ${reporting.map((m) => m.name).join(', ')}` : ''}`));
+    h.append(el('span', 'dim', `${many && !dp.all ? `newest ${shown.length} of ` : ''}${rows.length} recorded${reporting.length ? ` · assets checked on ${reporting.map((m) => m.name).join(', ')}` : ''}`));
     if (many) {
-      const t = button('afclear dpall', dp.all ? `show newest ${DEPLOYS_SHOWN}` : `show all ${data.deploys.length}`, () => { dp.all = !dp.all; render(); });
+      const t = button('afclear dpall', dp.all ? `show newest ${DEPLOYS_SHOWN}` : `show all ${rows.length}`, () => { dp.all = !dp.all; render(); });
       t.setAttribute('aria-pressed', String(dp.all));
       h.append(t);
     }
