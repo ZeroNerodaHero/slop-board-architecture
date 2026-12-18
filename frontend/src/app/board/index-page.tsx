@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { RiChat3Line, RiStackLine } from '@remixicon/react'
 import { Link } from 'react-router-dom'
 
 import { useNow } from '@/app/board/clock'
@@ -94,9 +94,11 @@ function Trace({ activity, color, id }: { activity: Activity; color: string; id:
 
 function Pulse({ recent, color }: { recent: boolean; color: string }) {
   return (
-    <span className="relative flex h-2.5 w-2.5 shrink-0 items-center justify-center" aria-hidden>
-      <span className={cn('relative h-1.5 w-1.5 rounded-avatar', !recent && 'bg-textTertiary')} style={recent ? { background: color } : undefined} />
-    </span>
+    <Tooltip content={recent ? 'new posts' : 'no new posts'}>
+      <span role="img" aria-label={recent ? 'new posts' : 'no new posts'} className="relative flex h-2.5 w-2.5 shrink-0 items-center justify-center">
+        <span className={cn('relative h-1.5 w-1.5 rounded-avatar', !recent && 'bg-textTertiary')} style={recent ? { background: color } : undefined} />
+      </span>
+    </Tooltip>
   )
 }
 
@@ -107,7 +109,7 @@ function Thumbs({ thumbs }: { thumbs: Activity['thumbs'] }) {
         const shot = thumbs[i]
         return (
           <span key={i} className="block h-9 w-9 overflow-hidden rounded-control bg-backgroundTertiary md:h-10 md:w-10">
-            {shot && <img src={shot} alt="" className="h-full w-full object-cover opacity-80 group-hover:opacity-100" />}
+            {shot && <img src={shot} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover opacity-80 group-hover:opacity-100" />}
           </span>
         )
       })}
@@ -117,13 +119,19 @@ function Thumbs({ thumbs }: { thumbs: Activity['thumbs'] }) {
 
 function Counts({ threads, posts, when }: { threads: number; posts: number; when: string }) {
   return (
-    <span className="flex shrink-0 items-baseline gap-1.5 font-code text-xs tabular-nums text-textTertiary">
+    <span className="flex shrink-0 items-center gap-1.5 font-code text-xs tabular-nums text-textTertiary">
       <Tooltip content={`${threads} threads`}>
-        <span>{threads}</span>
+        <span role="img" aria-label={`${threads} threads`} className="inline-flex items-center gap-0.5">
+          <RiStackLine aria-hidden size={12} />
+          {threads}
+        </span>
       </Tooltip>
       <span aria-hidden>·</span>
       <Tooltip content={`${posts} posts`}>
-        <span className="w-10 text-right text-textSecondary">{posts}</span>
+        <span role="img" aria-label={`${posts} posts`} className="inline-flex w-12 items-center gap-0.5 text-textSecondary">
+          <RiChat3Line aria-hidden size={12} />
+          {posts}
+        </span>
       </Tooltip>
       <time className="w-8 text-right">{when}</time>
     </span>
@@ -132,7 +140,6 @@ function Counts({ threads, posts, when }: { threads: number; posts: number; when
 
 export function BoardIndex() {
   const now = useNow()
-  const [tick] = useState(now)
   const listed = useBoards()
   const threads = useEveryBoardThreads(listed.data?.boards ?? [])
   useFeedFrames()
@@ -143,9 +150,9 @@ export function BoardIndex() {
     return {
       board,
       n: String(i + 1).padStart(2, '0'),
-      when: last ? shortWhen(last, tick) : '',
+      when: last ? shortWhen(last, now) : '',
       color: boardColor(board.hue),
-      activity: activityOf(active, tick)
+      activity: activityOf(active, now)
     }
   })
   return (
