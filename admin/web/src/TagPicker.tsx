@@ -25,9 +25,9 @@ export function TagPicker({ tags, known, onChange }: { tags: string[]; known: st
   const options = useMemo(() => {
     const all = [...new Set([...PRESET_TAGS, ...known])].filter((t) => !tags.includes(t));
     const q = clean(draft);
-    const matches = q ? all.filter((t) => t.includes(q)) : all;
-    if (q && !all.includes(q) && !tags.includes(q)) matches.push(q);
-    return matches;
+    if (!q) return all;
+    const rest = all.filter((t) => t !== q && t.includes(q));
+    return tags.includes(q) ? rest : [q, ...rest];
   }, [draft, known, tags]);
 
   const show = open && options.length > 0;

@@ -3,7 +3,7 @@ import { type ReactNode, useState } from 'react';
 import { type BoardBan, deleteNews, liftBan, listBans, listNews, listUploads, type NewsItem } from './api';
 import { exact } from './audit-words';
 import { Bar, byId, FOCUS, List, More, ROW, Thumb, useAsk, usePaged, When } from './board-kit';
-import { BanForm, NewsForm } from './BoardForms';
+import { BanForm, clip, NewsForm } from './BoardForms';
 import { cn } from './cn';
 import { boardPath, linkClick } from './nav';
 import { Button, Chip } from './ui';
@@ -76,7 +76,7 @@ export function NewsView({ tabs, onRefused }: { tabs: ReactNode; onRefused: () =
               <Button id={`news-edit-${n.id}`} onClick={() => setEditing(n)}>
                 edit
               </Button>
-              <Button id={`news-delete-${n.id}`} variant="outline-danger" onClick={() => ask({ heading: 'delete news?', yes: 'delete', danger: true, run: () => deleteNews(n.id) })}>
+              <Button id={`news-delete-${n.id}`} variant="outline-danger" onClick={() => ask({ heading: `delete ${clip(n.title || n.slug)}?`, yes: 'delete', danger: true, run: () => deleteNews(n.id) })}>
                 delete
               </Button>
             </span>

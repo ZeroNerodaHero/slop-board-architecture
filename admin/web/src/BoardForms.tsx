@@ -1,9 +1,9 @@
 import { type FormEvent, useState } from 'react';
 
 import { addBan, addNews, type BanAsk, type BanScope, type Board, type BoardFields, createBoard, type NewsFields, type NewsItem, patchBoard, patchNews } from './api';
-import { changed, Field, Slot, Toggle, useSubmit } from './board-kit';
+import { changed, Field, plural, Slot, Toggle, useSubmit } from './board-kit';
 import { cn } from './cn';
-import { Button, FIELD, Modal, Segmented } from './ui';
+import { Button, ConfirmDialog, FIELD, Modal, Segmented } from './ui';
 
 const AREA = cn(FIELD, 'h-auto min-h-16 resize-y py-2');
 
@@ -42,6 +42,8 @@ const SWITCHES = [
   { key: 'siteModsOnly', label: 'mods only' }
 ] as const;
 
+export const clip = (s: string) => `"${s.length > 24 ? `${s.slice(0, 23).trimEnd()}…` : s}"`;
+
 type NumberKey = (typeof NUMBERS)[number]['key'];
 
 function whole(s: string, min: number, max: number): number | null {
@@ -69,6 +71,7 @@ export function BoardForm({ board, onClose, onSaved, onRefused }: { board: Board
   const [text, setText] = useState({ title: base.title, description: base.description, belong: base.belong, dont: base.dont, note: base.note });
   const [nums, setNums] = useState<Record<NumberKey, string>>({ hue: String(base.hue), slots: String(base.slots), bumpLimit: String(base.bumpLimit), postMax: String(base.postMax) });
   const [flags, setFlags] = useState({ strictSfw: base.strictSfw, autoArchive: base.autoArchive, siteModsOnly: base.siteModsOnly });
+  const [trimming, setTrimming] = useState(false);
   const { busy, error, run } = useSubmit(onRefused);
 
   const parsed = Object.fromEntries(NUMBERS.map((n) => [n.key, whole(nums[n.key], n.min, n.max)])) as Record<NumberKey, number | null>;
@@ -78,11 +81,19 @@ export function BoardForm({ board, onClose, onSaved, onRefused }: { board: Board
   const slugOk = /^[a-z0-9]{1,32}$/.test(slug);
   const ready = Boolean(fields && (board ? patch && Object.keys(patch).length : slugOk));
   const hue = parsed.hue ?? base.hue;
+  const extra = board && patch?.slots !== undefined ? board.threads - patch.slots : 0;
+
+  const save = () => {
+    setTrimming(false);
+    if (!ready || busy || !fields) return;
+    run(() => (board ? patchBoard(board.slug, patch ?? {}) : createBoard({ slug, ...fields })), onSaved);
+  };
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (!ready || busy || !fields) return;
-    run(() => (board ? patchBoard(board.slug, patch ?? {}) : createBoard({ slug, ...fields })), onSaved);
+    if (extra > 0) setTrimming(true);
+    else save();
   };
 
   return (
@@ -131,6 +142,16 @@ export function BoardForm({ board, onClose, onSaved, onRefused }: { board: Board
         ))}
         <Slot error={error} />
       </form>
+      <ConfirmDialog
+        id="board-trim"
+        open={trimming}
+        heading={`archive ${plural(extra, 'thread')}?`}
+        yes="archive"
+        danger
+        busy={busy}
+        onYes={save}
+        onNo={() => setTrimming(false)}
+      />
     </Modal>
   );
 }

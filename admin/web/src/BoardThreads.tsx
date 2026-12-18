@@ -2,6 +2,7 @@ import { useCallback, useState } from 'react';
 
 import { type BoardThread, closeThread, flagThread, listThreads, restoreThread, type ThreadFlag } from './api';
 import { bySlug, FOCUS, List, More, plural, ROW, useAsk, useFail, usePaged, When } from './board-kit';
+import { clip } from './BoardForms';
 import { cn } from './cn';
 import { boardPath, linkClick } from './nav';
 import { Button, Chip } from './ui';
@@ -61,12 +62,12 @@ export function BoardThreads({ slug, onRefused }: { slug: string; onRefused: () 
                   id={`thread-close-${t.slug}`}
                   variant="outline-danger"
                   className="w-24"
-                  onClick={() => ask({ heading: 'close thread?', yes: 'close', danger: true, run: () => closeThread(slug, t.slug) })}
+                  onClick={() => ask({ heading: `close ${clip(t.subject || t.slug)}?`, yes: 'close', danger: true, run: () => closeThread(slug, t.slug) })}
                 >
                   close
                 </Button>
               ) : (
-                <Button id={`thread-restore-${t.slug}`} className="w-24" onClick={() => ask({ heading: 'restore thread?', yes: 'restore', run: () => restoreThread(slug, t.slug) })}>
+                <Button id={`thread-restore-${t.slug}`} className="w-24" onClick={() => ask({ heading: `restore ${clip(t.subject || t.slug)}?`, yes: 'restore', run: () => restoreThread(slug, t.slug) })}>
                   restore
                 </Button>
               )}
