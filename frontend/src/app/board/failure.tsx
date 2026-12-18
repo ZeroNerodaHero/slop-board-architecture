@@ -3,15 +3,17 @@ import { ApiError } from '@/infra/api'
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog'
 
 const OFFLINE = 'could not reach the server'
+const BROKE = 'the server hit an error'
 
 export function failureOf(err: unknown): string | null {
   if (err === HUMAN_GONE) return null
   if (err === HUMAN_FAILED) return HUMAN_FAILED.message
   if (err === HUMAN_BROKEN) return HUMAN_BROKEN.message
   const said = err instanceof ApiError && !!err.data && typeof err.data === 'object' && 'error' in err.data
-  return said ? err.message : OFFLINE
+  if (said) return err.message
+  return err instanceof ApiError && err.status >= 500 && err.status !== 502 && err.status !== 504 ? BROKE : OFFLINE
 }
 
-export function BoardError({ id, words, onClose }: { id: string; words: string; onClose: () => void }) {
-  return <ConfirmDialog id={id} title={words} closable alone yes="ok" onYes={onClose} onNo={onClose} />
+export function BoardError({ id, words, onClose, retry = false }: { id: string; words: string; onClose: () => void; retry?: boolean }) {
+  return <ConfirmDialog id={id} title={words} closable alone yes={retry ? 'try again' : 'ok'} onYes={onClose} onNo={onClose} />
 }

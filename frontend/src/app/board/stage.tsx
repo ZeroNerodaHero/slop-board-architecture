@@ -63,6 +63,7 @@ export function BoardStage() {
   const listErrorBox = listError && (
     <BoardError
       id="threads-failed"
+      retry
       words={listError}
       onClose={() => {
         if (active.failure) void active.retry()
@@ -77,6 +78,7 @@ export function BoardStage() {
         {failure && (
           <BoardError
             id="board-failed"
+            retry
             words={failure}
             onClose={() => {
               void listed.retry()

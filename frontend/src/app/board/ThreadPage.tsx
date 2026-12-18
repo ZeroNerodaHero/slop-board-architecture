@@ -423,7 +423,7 @@ export function ThreadPage({
     return (
       <>
         <ThreadBones />
-        {words && <BoardError id="thread-failed" words={words} onClose={() => void retry()} />}
+        {words && <BoardError id="thread-failed" words={words} retry onClose={() => void retry()} />}
       </>
     )
   }
@@ -520,6 +520,7 @@ export function ThreadPage({
         {moreFailed && (
           <BoardError
             id="more-failed"
+            retry
             words={moreFailed}
             onClose={() => {
               setMoreFailed(null)
