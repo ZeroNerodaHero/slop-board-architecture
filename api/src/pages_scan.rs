@@ -6,7 +6,7 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 use tokio::sync::Mutex;
 
-use crate::release::{build_ok, pages_build, pages_version};
+use crate::release::{build_ok, pages_build_and_version};
 
 const MAX_RELEASES: usize = 200;
 const MAX_LIST_BYTES: u64 = 2 << 20;
@@ -77,7 +77,11 @@ pub(crate) fn release_files(list: &str) -> Vec<String> {
 }
 
 pub(crate) fn scan(dir: &Path) -> Option<Pages> {
-    let current = pages_build(dir);
+    scan_with(dir, pages_build_and_version)
+}
+
+fn scan_with(dir: &Path, read: impl Fn(&Path) -> (String, String)) -> Option<Pages> {
+    let (current, version) = read(dir);
     let assets = dir.join("assets");
     if current.is_empty() && !assets.is_dir() {
         return None;
@@ -117,7 +121,7 @@ pub(crate) fn scan(dir: &Path) -> Option<Pages> {
     releases.reverse();
     let loose: Vec<u64> = files.iter().filter(|(k, _)| !seen.contains(k.as_str())).map(|(_, s)| *s).collect();
     Some(Pages {
-        version: pages_version(dir),
+        version,
         current,
         files: files.len(),
         bytes: files.values().sum(),
@@ -176,6 +180,24 @@ mod tests {
         assert_eq!(release_name("+1-aa18f3d"), None);
         assert_eq!(release_name("3-"), None);
         assert_eq!(release_files("assets/a.js\n./assets/b.css\n\nindex.html\nassets/../../etc/passwd\n"), vec!["assets/a.js", "assets/b.css"]);
+    }
+
+    #[test]
+    fn one_scan_reads_version_json_once_so_its_build_and_version_always_match() {
+        let dir = std::env::temp_dir().join(format!("pages-scan-once-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        put(&dir, "assets/a.js", 10);
+        std::fs::write(dir.join("version.json"), r#"{"build":"aaaaaaa","version":"v810"}"#).unwrap();
+        let reads = std::cell::Cell::new(0);
+        let p = scan_with(&dir, |d| {
+            reads.set(reads.get() + 1);
+            let got = pages_build_and_version(d);
+            std::fs::write(d.join("version.json"), r#"{"build":"bbbbbbb","version":"v811"}"#).unwrap();
+            got
+        })
+        .unwrap();
+        assert_eq!((p.current.as_str(), p.version.as_str(), reads.get()), ("aaaaaaa", "v810", 1), "a publish during the walk must not pair the old build with the new version");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

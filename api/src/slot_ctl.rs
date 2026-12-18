@@ -356,7 +356,6 @@ async fn view(State(ctl): State<Arc<Ctl>>, headers: HeaderMap) -> Result<Json<Va
         return Err((StatusCode::TOO_MANY_REQUESTS, Json(json!({ "error": "too many tries" }))));
     }
     if !can_view(&ctl, &headers) {
-        ctl.audit(&event_from(0, &Plan { op: "view", slot: String::new(), version: String::new(), services: vec![] }, "anon", &ip, "denied", Deny::Auth.message(), 0));
         return Err(refuse(Deny::Auth));
     }
     let running = ctl.running();
@@ -1315,6 +1314,18 @@ mod tests {
         let (status, body) = promote_as(&base, &cookie, "v12").await;
         assert_eq!(status, StatusCode::OK, "a rollback to what the record says must run: {body}");
         assert_eq!(hit.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn anonymous_views_never_reach_the_audit_so_they_cannot_push_deploys_out() {
+        let dir = test_dir("anonview");
+        let base = listen(app(dir.clone(), "http://127.0.0.1:9")).await;
+        for _ in 0..5 {
+            let res = http().get(format!("{base}/api/monitor/slots")).send().await.unwrap();
+            assert_eq!(res.status().as_u16(), 401);
+        }
+        assert_eq!(std::fs::read_to_string(dir.join("slot-audit.jsonl")).unwrap_or_default(), "");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

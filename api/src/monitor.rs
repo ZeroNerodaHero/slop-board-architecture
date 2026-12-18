@@ -40,6 +40,8 @@ const DEPLOYS_FULL_EVERY: Duration = Duration::from_secs(600);
 const VERSIONS_FRESH: Duration = Duration::from_secs(600);
 const VERSIONS_KEEP: usize = 300;
 const VERSIONS_RECHECK: Duration = Duration::from_secs(30);
+const VERSIONS_RETRY: Duration = Duration::from_secs(60);
+const VERSIONS_TIMEOUT: Duration = Duration::from_secs(8);
 const VERSIONS_REPO: &str = "ZeroNerodaHero/slop-board-architecture";
 const REGISTRY: &str = "https://ghcr.io";
 const FOLLOW_IMAGES: [&str; 2] = ["nodentity-api", "nodentity-pages"];
@@ -1997,29 +1999,56 @@ async fn deploys(State(app): State<App>, q: Result<Query<DeploysQuery>, axum::ex
         .collect();
     out["machines"] = json!(machines);
     drop(m);
-    out["versions"] = json!(versions(&app).await);
+    let (list, at, error) = {
+        let c = app.versions.lock().await;
+        (c.list.clone(), c.at, c.error.clone())
+    };
+    out["versions"] = json!(list);
+    out["versions_at"] = json!(at);
+    out["versions_error"] = json!(error);
     out["now"] = json!(Utc::now());
     Json(out)
 }
 
 #[derive(Default)]
 struct VersionCache {
-    checked: Option<Instant>,
     forced: Option<Instant>,
     list: Vec<Value>,
+    at: Option<DateTime<Utc>>,
+    error: String,
 }
 
 async fn versions(app: &App) -> Vec<Value> {
-    let Some(base) = app.cfg.versions_from.as_deref() else { return vec![] };
+    app.versions.lock().await.list.clone()
+}
+
+async fn refresh_versions(app: &App) -> bool {
+    let Some(base) = app.cfg.versions_from.as_deref() else { return false };
+    let got = tokio::time::timeout(VERSIONS_TIMEOUT, pull_versions(&app.hooks, base)).await.unwrap_or_else(|_| Err("no answer in time".into()));
     let mut c = app.versions.lock().await;
-    if c.checked.is_none_or(|at| at.elapsed() >= VERSIONS_FRESH) {
-        c.checked = Some(Instant::now());
-        match pull_versions(&app.hooks, base).await {
-            Ok(list) => c.list = list,
-            Err(e) => log::warn!("versions from {base}: {e}"),
+    match got {
+        Ok(list) => {
+            c.list = list;
+            c.at = Some(Utc::now());
+            c.error.clear();
+            true
+        }
+        Err(e) => {
+            log::warn!("versions from {base}: {e}");
+            c.error = crate::release::clean(&e, 120);
+            false
         }
     }
-    c.list.clone()
+}
+
+async fn versions_loop(app: App) {
+    if app.cfg.versions_from.is_none() {
+        return;
+    }
+    loop {
+        let wait = if refresh_versions(&app).await { VERSIONS_FRESH } else { VERSIONS_RETRY };
+        tokio::time::sleep(wait).await;
+    }
 }
 
 fn listed(list: &[Value], version: &str) -> bool {
@@ -2030,22 +2059,24 @@ async fn released(app: &App, version: &str) -> Result<(), &'static str> {
     if !crate::slots::above_floor(version) {
         return Err(crate::slots::NOT_RELEASED);
     }
-    let Some(base) = app.cfg.versions_from.as_deref() else { return Ok(()) };
-    if listed(&versions(app).await, version) {
+    if app.cfg.versions_from.is_none() {
         return Ok(());
     }
-    let mut c = app.versions.lock().await;
-    if c.forced.is_none_or(|at| at.elapsed() >= VERSIONS_RECHECK) {
-        c.forced = Some(Instant::now());
-        match pull_versions(&app.hooks, base).await {
-            Ok(list) => {
-                c.list = list;
-                c.checked = Some(Instant::now());
-            }
-            Err(e) => log::warn!("versions from {base}: {e}"),
+    let ask = {
+        let mut c = app.versions.lock().await;
+        if listed(&c.list, version) {
+            return Ok(());
         }
+        let ask = c.forced.is_none_or(|at| at.elapsed() >= VERSIONS_RECHECK);
+        if ask {
+            c.forced = Some(Instant::now());
+        }
+        ask
+    };
+    if ask {
+        refresh_versions(app).await;
     }
-    if listed(&c.list, version) { Ok(()) } else { Err(crate::slots::NOT_RELEASED) }
+    if listed(&versions(app).await, version) { Ok(()) } else { Err(crate::slots::NOT_RELEASED) }
 }
 
 fn released_gate(app: App) -> crate::slot_ctl::Released {
@@ -2671,6 +2702,7 @@ pub async fn run() -> anyhow::Result<()> {
             tokio::spawn(follow_loop(app.clone(), owner));
         }
     }
+    tokio::spawn(versions_loop(app.clone()));
 
     if let Some(port) = cfg.push_port {
         let addr = SocketAddr::from(([0, 0, 0, 0], port));
@@ -3366,12 +3398,12 @@ mod tests {
         }
         app.slots = crate::slot_ctl::ctl(dir.clone(), String::new(), runner, "runner-token-0123456789abcdef0123".into(), None, quick(false));
         app.slots.set_follow(true);
+        assert!(refresh_versions(&app).await);
         follow_tick(&app, "o").await;
         assert!(runs.lock().unwrap().is_empty(), "pages is not pushed yet, so nothing is deployed");
         assert_eq!(app.slots.follow_status()["waiting_for_images"].as_str(), Some("v901"));
         assert!(asked.lock().unwrap().iter().all(|a| a.starts_with("o/") && a.ends_with(":v901")));
         pushed.lock().unwrap().push("nodentity-pages".into());
-        app.versions.lock().await.checked = None;
         follow_tick(&app, "o").await;
         let sent = runs.lock().unwrap().clone();
         assert_eq!(sent.len(), 1);
@@ -3448,6 +3480,7 @@ mod tests {
         let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let gh = fake_github(tags.clone(), Arc::new(std::sync::atomic::AtomicBool::new(true)), hits.clone()).await;
         let app = reading_versions(Gate::new("billy", "hunter2"), Some(format!("{gh}/repos/o/r")));
+        assert!(refresh_versions(&app).await);
         assert_eq!(released(&app, "v807").await, Ok(()));
         assert_eq!(released(&app, "v805").await, Err(crate::slots::NOT_RELEASED));
         assert_eq!(released(&app, "abcdef0").await, Err(crate::slots::NOT_RELEASED));
@@ -3461,10 +3494,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_failed_refresh_keeps_the_list_and_says_when_it_was_good_and_why_it_failed() {
+        let tags = Arc::new(std::sync::Mutex::new(vec!["v807".to_owned()]));
+        let up = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let gh = fake_github(tags, up.clone(), Arc::default()).await;
+        let app = reading_versions(Gate::new("billy", "hunter2"), Some(format!("{gh}/repos/o/r")));
+        assert!(refresh_versions(&app).await);
+        let good = app.versions.lock().await.at;
+        assert!(good.is_some());
+        up.store(false, std::sync::atomic::Ordering::SeqCst);
+        assert!(!refresh_versions(&app).await);
+        let c = app.versions.lock().await;
+        assert_eq!((c.list.len(), c.at, c.error.as_str()), (1, good, "403"));
+        drop(c);
+        let hang = serve(Router::new().route("/repos/o/r/git/matching-refs/tags/v", get(|| async { tokio::time::sleep(Duration::from_secs(60)).await; "[]" }))).await;
+        let slow = reading_versions(Gate::new("billy", "hunter2"), Some(format!("{hang}/repos/o/r")));
+        let started = Instant::now();
+        assert!(!refresh_versions(&slow).await);
+        assert!(started.elapsed() < Duration::from_secs(15));
+        assert!(!slow.versions.lock().await.error.is_empty());
+    }
+
+    #[tokio::test]
     async fn main_is_on_the_version_its_pages_carry_else_the_tag_on_their_commit() {
         let tags = Arc::new(std::sync::Mutex::new(vec!["v807".to_owned()]));
         let gh = fake_github(tags, Arc::new(std::sync::atomic::AtomicBool::new(true)), Arc::default()).await;
         let app = reading_versions(Gate::new("billy", "hunter2"), Some(format!("{gh}/repos/o/r")));
+        assert!(refresh_versions(&app).await);
         assert_eq!(main_on(&app).await, None);
         let set = |pages: Value| {
             let app = app.clone();
