@@ -46,7 +46,7 @@ body {
 }
 
 .prose {
-  @apply min-w-0 max-w-[70ch] text-[1.0625rem] leading-[1.7] text-textPrimary md:text-lg;
+  @apply min-w-0 max-w-[70ch] text-[1.0625rem] leading-[1.7] text-textPrimary md:text-[1.125rem];
   overflow-wrap: break-word;
 }
 .prose > :first-child {
@@ -56,25 +56,25 @@ body {
   @apply mb-0;
 }
 .prose :where(h1, h2, h3, h4, h5, h6):not(:where([class~='not-prose'] *)) {
-  @apply font-semibold leading-snug text-textPrimary;
+  @apply font-semibold text-textPrimary;
 }
 .prose :where(h1):not(:where([class~='not-prose'] *)) {
-  @apply mb-4 mt-10 text-2xl md:text-3xl;
+  @apply mb-4 mt-10 text-2xl/snug md:text-3xl/snug;
 }
 .prose :where(h2):not(:where([class~='not-prose'] *)) {
-  @apply mb-4 mt-10 border-b border-primaryStroke pb-2 text-xl md:text-2xl;
+  @apply mb-4 mt-10 border-b border-primaryStroke pb-2 text-xl/snug md:text-2xl/snug;
 }
 .prose :where(h3):not(:where([class~='not-prose'] *)) {
-  @apply mb-3 mt-8 text-lg md:text-xl;
+  @apply mb-3 mt-8 text-lg/snug md:text-xl/snug;
 }
 .prose :where(h4):not(:where([class~='not-prose'] *)) {
-  @apply mb-2 mt-6 text-base md:text-lg;
+  @apply mb-2 mt-6 text-base/snug md:text-lg/snug;
 }
 .prose :where(h5):not(:where([class~='not-prose'] *)) {
-  @apply mb-2 mt-6 text-base;
+  @apply mb-2 mt-6 text-base/snug;
 }
 .prose :where(h6):not(:where([class~='not-prose'] *)) {
-  @apply mb-2 mt-6 text-sm uppercase tracking-wide text-textSecondary;
+  @apply mb-2 mt-6 text-sm/snug uppercase tracking-wide text-textSecondary;
 }
 .prose :where(p, ul, ol, blockquote, pre, table):not(:where([class~='not-prose'] *)) {
   @apply mb-5 text-textSecondary;
