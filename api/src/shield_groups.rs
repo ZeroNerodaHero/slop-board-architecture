@@ -559,24 +559,38 @@ async fn insert_epoch(tx: &mut sqlx::PgConnection, group: &str, e: &Epoch) -> Re
 }
 
 async fn insert_wraps(tx: &mut sqlx::PgConnection, group: &str, wraps: &[Wrap]) -> Result<(), sqlx::Error> {
-    for w in wraps {
-        sqlx::query("DELETE FROM group_key_wraps WHERE group_name = $1 AND epoch = $2 AND user_id = $3").bind(group).bind(w.n).bind(w.user).execute(&mut *tx).await?;
-        sqlx::query(
-            "INSERT INTO group_key_wraps (group_name, epoch, user_id, recipient_kid, wrapper_id, wrapper_kid, epk, wrapped, sig)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
-        )
+    if wraps.is_empty() {
+        return Ok(());
+    }
+    let ns: Vec<i32> = wraps.iter().map(|w| w.n).collect();
+    let users: Vec<Uuid> = wraps.iter().map(|w| w.user).collect();
+    let recipients: Vec<Vec<u8>> = wraps.iter().map(|w| w.recipient_kid.to_vec()).collect();
+    let wrappers: Vec<Uuid> = wraps.iter().map(|w| w.wrapper).collect();
+    let wrapper_kids: Vec<Vec<u8>> = wraps.iter().map(|w| w.wrapper_kid.to_vec()).collect();
+    let epks: Vec<Vec<u8>> = wraps.iter().map(|w| w.epk.to_vec()).collect();
+    let wrapped: Vec<Vec<u8>> = wraps.iter().map(|w| w.w.to_vec()).collect();
+    let sigs: Vec<Vec<u8>> = wraps.iter().map(|w| w.sig.to_vec()).collect();
+    sqlx::query("DELETE FROM group_key_wraps WHERE group_name = $1 AND (epoch, user_id) IN (SELECT * FROM unnest($2::int[], $3::uuid[]))")
         .bind(group)
-        .bind(w.n)
-        .bind(w.user)
-        .bind(&w.recipient_kid[..])
-        .bind(w.wrapper)
-        .bind(&w.wrapper_kid[..])
-        .bind(&w.epk[..])
-        .bind(&w.w[..])
-        .bind(&w.sig[..])
+        .bind(&ns)
+        .bind(&users)
         .execute(&mut *tx)
         .await?;
-    }
+    sqlx::query(
+        "INSERT INTO group_key_wraps (group_name, epoch, user_id, recipient_kid, wrapper_id, wrapper_kid, epk, wrapped, sig)
+         SELECT $1, * FROM unnest($2::int[], $3::uuid[], $4::bytea[], $5::uuid[], $6::bytea[], $7::bytea[], $8::bytea[], $9::bytea[])",
+    )
+    .bind(group)
+    .bind(&ns)
+    .bind(&users)
+    .bind(&recipients)
+    .bind(&wrappers)
+    .bind(&wrapper_kids)
+    .bind(&epks)
+    .bind(&wrapped)
+    .bind(&sigs)
+    .execute(&mut *tx)
+    .await?;
     Ok(())
 }
 
@@ -820,19 +834,20 @@ pub(crate) async fn joined_with_keys(s: &AppState, group: &str, who: &str) {
 pub(crate) enum Redeemed {
     Joined,
     Pending,
+    Member,
 }
 
-pub(crate) async fn redeem_core(db: &PgPool, code: &str, me: &Account, ip: &str) -> Result<(String, Redeemed), Fail> {
+pub(crate) async fn redeem_core(db: &PgPool, code: &str, me: &Account, ip: &str, max: i64) -> Result<(String, Redeemed), Fail> {
     if !valid_code(code) {
         return Err(err(StatusCode::NOT_FOUND, NO_INVITE));
     }
-    let group: Option<String> = sqlx::query_scalar("SELECT group_name FROM group_invites WHERE code = $1").bind(code).fetch_optional(db).await?;
-    let group = group.ok_or_else(|| err(StatusCode::NOT_FOUND, NO_INVITE))?;
+    let found: Option<(String, bool)> = sqlx::query_as("SELECT group_name, auto_approve FROM group_invites WHERE code = $1").bind(code).fetch_optional(db).await?;
+    let (group, auto) = found.ok_or_else(|| err(StatusCode::NOT_FOUND, NO_INVITE))?;
     if shielded(db, &group).await?.is_none() {
         return Err(err(StatusCode::NOT_FOUND, NO_INVITE));
     }
     if groups::member(db, me.id, &group).await? {
-        return Ok((group, Redeemed::Joined));
+        return Ok((group, Redeemed::Member));
     }
     if crate::group_mod::banned(db, me.id, &group).await? {
         return Err(err(StatusCode::FORBIDDEN, "you are banned"));
@@ -840,6 +855,17 @@ pub(crate) async fn redeem_core(db: &PgPool, code: &str, me: &Account, ip: &str)
     crate::ip_bans::gate(db, &group, me.id, ip, "invite").await?;
     if at_cap(db, me.id).await? {
         return Err(Fail::Api(ApiError::new(StatusCode::CONFLICT, format!("you can be in up to {} groups", groups::GROUPS_PER_MEMBER)).code("group_limit")));
+    }
+    let asked: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM group_join_requests WHERE group_name = $1 AND user_id = $2)")
+        .bind(&group)
+        .bind(me.id)
+        .fetch_one(db)
+        .await?;
+    if asked && !auto {
+        return Ok((group, Redeemed::Pending));
+    }
+    if auto && groups::member_count(db, &group).await? >= max {
+        return Err(err(StatusCode::CONFLICT, format!("a private group holds {max} members at most")));
     }
     let used: Option<bool> = sqlx::query_scalar(
         "UPDATE group_invites SET uses = uses + 1
@@ -1301,8 +1327,9 @@ async fn redeem(State(s): State<AppState>, Path(code): Path<String>, Me(me): Me,
     let me = flagged(&s, me)?;
     let note = body.map(|Json(b)| b.note).unwrap_or_default();
     crate::auth::limit(&s, &format!("rl:invite:{}", me.id), HOUR_SECS, INVITES_PER_HOUR, "too many invites").await?;
-    let (group, how) = redeem_core(&s.db, code.trim(), &me, &crate::auth::client_ip(&headers)).await?;
+    let (group, how) = redeem_core(&s.db, code.trim(), &me, &crate::auth::client_ip(&headers), s.shield.group_max).await?;
     match how {
+        Redeemed::Member => ok(json!({ "joined": true, "group": group })),
         Redeemed::Joined => {
             let members = groups::member_count(&s.db, &group).await?;
             groups::tell(&s, &group, "joined", json!({ "who": me.name, "members": members })).await;
@@ -1451,12 +1478,10 @@ async fn sealed_json(db: &PgPool, viewer: Option<Uuid>, rows: Vec<SealedRow>) ->
     .bind(viewer)
     .fetch_all(db)
     .await?;
-    let mut badges: HashMap<Uuid, Value> = HashMap::new();
-    for id in rows.iter().filter_map(|r| r.2) {
-        if let std::collections::hash_map::Entry::Vacant(slot) = badges.entry(id) {
-            slot.insert(json!(groups::badges_of(db, id).await?));
-        }
-    }
+    let mut authors: Vec<Uuid> = rows.iter().filter_map(|r| r.2).collect();
+    authors.sort();
+    authors.dedup();
+    let badges: HashMap<Uuid, Value> = groups::badges_by_id(db, &authors).await?.into_iter().map(|(id, b)| (id, json!([b]))).collect();
     Ok(rows
         .into_iter()
         .map(|(id, channel, from_id, from, avatar, env, hidden, at)| {
@@ -2188,7 +2213,7 @@ mod tests {
             assert_eq!(share_core(&r.pool, &r.group, r.carol.id).await.unwrap_err().status(), StatusCode::FORBIDDEN, "a stranger gets no invite");
 
             let carol = r.account(2, &r.carol);
-            assert!(matches!(redeem_core(&r.pool, &first.0, &carol, "?").await.unwrap().1, Redeemed::Pending), "the shared invite works and asks a keeper");
+            assert!(matches!(redeem_core(&r.pool, &first.0, &carol, "?", 500).await.unwrap().1, Redeemed::Pending), "the shared invite works and asks a keeper");
 
             sqlx::query("UPDATE group_invites SET revoked_at = now() WHERE code = $1").bind(&first.0).execute(&r.pool).await.unwrap();
             let fresh = share_core(&r.pool, &r.group, r.bob.id).await.unwrap();
@@ -2221,21 +2246,30 @@ mod tests {
                 }
             };
             let carol = r.account(2, &r.carol);
+            let full = make(None, true).await;
+            assert_eq!(redeem_core(&r.pool, &full, &carol, "?", 2).await.unwrap_err().status(), StatusCode::CONFLICT, "a full group takes no one by invite");
+            assert!(!standing(&r.pool, carol.id, &r.group).await.unwrap().member);
+            let spent: i32 = sqlx::query_scalar("SELECT uses FROM group_invites WHERE code = $1").bind(&full).fetch_one(&r.pool).await.unwrap();
+            assert_eq!(spent, 0, "a join refused for size spends no use");
             let once = make(Some(1), true).await;
-            assert!(matches!(redeem_core(&r.pool, &once, &carol, "?").await.unwrap().1, Redeemed::Joined));
+            assert!(matches!(redeem_core(&r.pool, &once, &carol, "?", 500).await.unwrap().1, Redeemed::Joined));
+            assert!(matches!(redeem_core(&r.pool, &once, &carol, "?", 500).await.unwrap().1, Redeemed::Member), "a member opening the invite again is told so");
             assert!(standing(&r.pool, carol.id, &r.group).await.unwrap().member);
             assert_eq!(pending_of(&r.pool, &r.group, 1).await.unwrap().iter().map(|p| p.1).collect::<Vec<_>>(), vec![carol.id], "carol waits for a keeper's wrap");
             let (_, since) = remove(&r.pool, carol.id, &r.group).await.unwrap();
             assert!(since.is_some());
             sqlx::query("UPDATE groups SET shield_rotate_since = NULL WHERE name = $1").bind(&r.group).execute(&r.pool).await.unwrap();
-            assert_eq!(redeem_core(&r.pool, &once, &carol, "?").await.unwrap_err().status(), StatusCode::GONE, "max_uses 1: the second use is refused");
+            assert_eq!(redeem_core(&r.pool, &once, &carol, "?", 500).await.unwrap_err().status(), StatusCode::GONE, "max_uses 1: the second use is refused");
 
             let revoked = make(None, true).await;
             sqlx::query("UPDATE group_invites SET revoked_at = now() WHERE code = $1").bind(&revoked).execute(&r.pool).await.unwrap();
-            assert_eq!(redeem_core(&r.pool, &revoked, &carol, "?").await.unwrap_err().status(), StatusCode::GONE);
+            assert_eq!(redeem_core(&r.pool, &revoked, &carol, "?", 500).await.unwrap_err().status(), StatusCode::GONE);
 
-            let asks = make(None, false).await;
-            assert!(matches!(redeem_core(&r.pool, &asks, &carol, "?").await.unwrap().1, Redeemed::Pending));
+            let asks = make(Some(1), false).await;
+            assert!(matches!(redeem_core(&r.pool, &asks, &carol, "?", 500).await.unwrap().1, Redeemed::Pending));
+            assert!(matches!(redeem_core(&r.pool, &asks, &carol, "?", 500).await.unwrap().1, Redeemed::Pending), "opening a one-use invite again still shows the request");
+            let asked: i32 = sqlx::query_scalar("SELECT uses FROM group_invites WHERE code = $1").bind(&asks).fetch_one(&r.pool).await.unwrap();
+            assert_eq!(asked, 1);
             assert!(!standing(&r.pool, carol.id, &r.group).await.unwrap().member, "a non-auto invite makes a join request");
             let none = WrapsBody { wraps: vec![] };
             let refused = approve_core(&r.pool, &r.group, r.owner.id, &r.names[2], &none, 500).await.unwrap_err();
@@ -2249,9 +2283,15 @@ mod tests {
             remove(&r.pool, carol.id, &r.group).await.unwrap();
             sqlx::query("INSERT INTO bans (group_name, user_id, by_id, reason) VALUES ($1, $2, $3, '')").bind(&r.group).bind(carol.id).bind(r.owner.id).execute(&r.pool).await.unwrap();
             let open = make(None, true).await;
-            assert_eq!(redeem_core(&r.pool, &open, &carol, "?").await.unwrap_err().status(), StatusCode::FORBIDDEN, "a banned user can't come back by invite");
+            assert_eq!(redeem_core(&r.pool, &open, &carol, "?", 500).await.unwrap_err().status(), StatusCode::FORBIDDEN, "a banned user can't come back by invite");
             let uses: i32 = sqlx::query_scalar("SELECT uses FROM group_invites WHERE code = $1").bind(&open).fetch_one(&r.pool).await.unwrap();
             assert_eq!(uses, 0, "a refused join spends no use");
+            let ids = [r.owner.id, r.bob.id, carol.id, Uuid::from_u128(rand::random())];
+            let batch = groups::badges_by_id(&r.pool, &ids).await.unwrap();
+            for id in ids {
+                let one = groups::badges_of(&r.pool, id).await.unwrap();
+                assert_eq!(json!(batch.get(&id).map(|b| vec![b]).unwrap_or_default()), json!(one), "one query gives each author the same badge");
+            }
             r.drop().await;
         }
     }

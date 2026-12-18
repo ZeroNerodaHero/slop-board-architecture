@@ -91,6 +91,26 @@ pub(crate) async fn badges_of(db: &PgPool, user: Uuid) -> Result<Vec<Badge>, sql
     Ok(rows.into_iter().map(Badge::from).collect())
 }
 
+pub(crate) async fn badges_by_id(db: &PgPool, users: &[Uuid]) -> Result<HashMap<Uuid, Badge>, sqlx::Error> {
+    if users.is_empty() {
+        return Ok(HashMap::new());
+    }
+    #[allow(clippy::type_complexity)]
+    let rows: Vec<(Uuid, String, String, String, Option<i64>, String, i64, Option<i64>, Option<String>, Option<String>)> = sqlx::query_as(&format!(
+        "SELECT DISTINCT ON (m.user_id) m.user_id, {BADGE_COLUMNS} FROM memberships m
+         JOIN groups g ON g.name = m.group_name
+         WHERE m.user_id = ANY($1) AND NOT g.adult_content
+         ORDER BY m.user_id, m.is_primary DESC, m.joined_at"
+    ))
+    .bind(users)
+    .fetch_all(db)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(who, name, badge, color, icon, about, members, banner, title, text_color)| (who, Badge::from((name, badge, color, icon, about, members, banner, title, text_color))))
+        .collect())
+}
+
 pub(crate) async fn badge_of(db: &PgPool, name: &str) -> Result<Option<Badge>, sqlx::Error> {
     Ok(badges_by_name(db, &[name.to_owned()]).await?.remove(name))
 }
