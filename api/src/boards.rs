@@ -37,6 +37,7 @@ use crate::{unique_violation, ApiError, AppState};
 type HmacSha256 = Hmac<Sha256>;
 
 const SUBJECT_MAX: usize = 80;
+const BOARD_TITLE_MAX: usize = 64;
 const FEED_DEFAULT: i64 = 40;
 const CARD_DEFAULT: i64 = 50;
 const CARD_ALL_MAX: i64 = 300;
@@ -2214,12 +2215,15 @@ async fn admin_bans(State(s): State<AppState>, headers: HeaderMap, Query(q): Que
 
 async fn admin_unban(State(s): State<AppState>, headers: HeaderMap, Path(id): Path<Uuid>) -> Result<Response, ApiError> {
     let actor = actor(&s, &headers).await?;
-    sqlx::query("UPDATE board_bans SET lifted_at = now() WHERE id = $1 AND lifted_at IS NULL").bind(id).execute(&s.db).await?;
+    let done = sqlx::query("UPDATE board_bans SET lifted_at = COALESCE(lifted_at, now()) WHERE id = $1").bind(id).execute(&s.db).await?;
+    if done.rows_affected() == 0 {
+        return Err(coded(StatusCode::NOT_FOUND, "no such ban", "not_found"));
+    }
     audit("ban.lift", &actor, &format!("id={id}"));
     Ok(private_json(StatusCode::NO_CONTENT, Value::Null, None))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 struct BoardWrite {
     slug: Option<String>,
@@ -2244,6 +2248,27 @@ fn slug_ok(slug: &str) -> Result<(), ApiError> {
     Ok(())
 }
 
+fn board_write_ok(body: &BoardWrite) -> Result<(), ApiError> {
+    let bad = || coded(StatusCode::BAD_REQUEST, "bad board", "bad_board");
+    if body.title.as_deref().is_some_and(|t| t.trim().is_empty() || t.trim().chars().count() > BOARD_TITLE_MAX) {
+        return Err(bad());
+    }
+    if body.hue.is_some_and(|h| !(0..=359).contains(&h)) || body.slots.is_some_and(|n| n <= 0) || body.bump_limit.is_some_and(|n| n <= 0) || body.post_max.is_some_and(|n| !(1..=8000).contains(&n)) {
+        return Err(bad());
+    }
+    Ok(())
+}
+
+fn board_write_err(e: sqlx::Error) -> ApiError {
+    if unique_violation(&e) {
+        coded(StatusCode::CONFLICT, "board exists", "board_exists")
+    } else if e.as_database_error().and_then(|d| d.code()).is_some_and(|code| code == "23514") {
+        coded(StatusCode::BAD_REQUEST, "bad board", "bad_board")
+    } else {
+        e.into()
+    }
+}
+
 async fn admin_boards(State(s): State<AppState>, headers: HeaderMap) -> Result<Response, ApiError> {
     let _actor = actor(&s, &headers).await?;
     let rows = sqlx::query(&format!("SELECT {BOARD_COLS}, b.position, b.archived_at FROM boards b ORDER BY b.position, b.slug")).fetch_all(&s.db).await?;
@@ -2259,12 +2284,13 @@ async fn admin_boards(State(s): State<AppState>, headers: HeaderMap) -> Result<R
 
 async fn admin_board_create(State(s): State<AppState>, headers: HeaderMap, Json(body): Json<BoardWrite>) -> Result<Response, ApiError> {
     let actor = actor(&s, &headers).await?;
+    if body.title.is_none() {
+        return Err(coded(StatusCode::BAD_REQUEST, "bad board", "bad_board"));
+    }
+    board_write_ok(&body)?;
     let slug = body.slug.unwrap_or_default();
     slug_ok(&slug)?;
     let title = body.title.unwrap_or_default();
-    if title.trim().is_empty() {
-        return Err(coded(StatusCode::BAD_REQUEST, "bad board", "bad_board"));
-    }
     sqlx::query(
         "INSERT INTO boards (slug, name, description, belong, dont, note, hue, slot_cap, bump_limit, post_max, strict_sfw, auto_archive, site_mods_only, position)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, (SELECT COALESCE(max(position), 0) + 1 FROM boards))",
@@ -2284,13 +2310,14 @@ async fn admin_board_create(State(s): State<AppState>, headers: HeaderMap, Json(
     .bind(body.site_mods_only.unwrap_or(false))
     .execute(&s.db)
     .await
-    .map_err(|e| if unique_violation(&e) { coded(StatusCode::CONFLICT, "board exists", "board_exists") } else { e.into() })?;
+    .map_err(board_write_err)?;
     audit("board.create", &actor, &format!("slug={slug}"));
     Ok(private_json(StatusCode::CREATED, json!({ "slug": slug }), None))
 }
 
 async fn admin_board_patch(State(s): State<AppState>, headers: HeaderMap, Path(slug): Path<String>, Json(body): Json<BoardWrite>) -> Result<Response, ApiError> {
     let actor = actor(&s, &headers).await?;
+    board_write_ok(&body)?;
     let id = admin_board_id(&s, &slug).await?;
     sqlx::query(
         "UPDATE boards SET
@@ -2300,7 +2327,7 @@ async fn admin_board_patch(State(s): State<AppState>, headers: HeaderMap, Path(s
          WHERE id = $1",
     )
     .bind(id)
-    .bind(body.title.as_deref())
+    .bind(body.title.as_deref().map(str::trim))
     .bind(body.description.as_deref())
     .bind(body.belong.as_deref())
     .bind(body.dont.as_deref())
@@ -2313,7 +2340,8 @@ async fn admin_board_patch(State(s): State<AppState>, headers: HeaderMap, Path(s
     .bind(body.auto_archive)
     .bind(body.site_mods_only)
     .execute(&s.db)
-    .await?;
+    .await
+    .map_err(board_write_err)?;
     if let Some(limit) = body.bump_limit {
         sqlx::query("UPDATE board_threads SET bump_limit = $2, sunk = CASE WHEN sunk_at IS NOT NULL THEN sunk ELSE (NOT auto_archive AND bump_count >= $2) END WHERE board_id = $1 AND archived_at IS NULL")
             .bind(id)
@@ -2334,14 +2362,20 @@ async fn admin_board_patch(State(s): State<AppState>, headers: HeaderMap, Path(s
 
 async fn admin_board_archive(State(s): State<AppState>, headers: HeaderMap, Path(slug): Path<String>) -> Result<Response, ApiError> {
     let actor = actor(&s, &headers).await?;
-    sqlx::query("UPDATE boards SET archived_at = COALESCE(archived_at, now()) WHERE slug = $1").bind(&slug).execute(&s.db).await?;
+    let done = sqlx::query("UPDATE boards SET archived_at = COALESCE(archived_at, now()) WHERE slug = $1").bind(&slug).execute(&s.db).await?;
+    if done.rows_affected() == 0 {
+        return Err(coded(StatusCode::NOT_FOUND, "no such board", "not_found"));
+    }
     audit("board.archive", &actor, &format!("slug={slug}"));
     Ok(private_json(StatusCode::NO_CONTENT, Value::Null, None))
 }
 
 async fn admin_board_restore(State(s): State<AppState>, headers: HeaderMap, Path(slug): Path<String>) -> Result<Response, ApiError> {
     let actor = actor(&s, &headers).await?;
-    sqlx::query("UPDATE boards SET archived_at = NULL WHERE slug = $1").bind(&slug).execute(&s.db).await?;
+    let done = sqlx::query("UPDATE boards SET archived_at = NULL WHERE slug = $1").bind(&slug).execute(&s.db).await?;
+    if done.rows_affected() == 0 {
+        return Err(coded(StatusCode::NOT_FOUND, "no such board", "not_found"));
+    }
     audit("board.restore", &actor, &format!("slug={slug}"));
     Ok(private_json(StatusCode::NO_CONTENT, Value::Null, None))
 }
@@ -2410,7 +2444,10 @@ async fn admin_sink(State(s): State<AppState>, headers: HeaderMap, Path((slug, t
 async fn unlink(State(s): State<AppState>, headers: HeaderMap, Path((slug, thread, to_id)): Path<(String, String, Uuid)>) -> Result<Response, ApiError> {
     let actor = actor(&s, &headers).await?;
     let found = find_thread(&s, &slug, &thread).await?;
-    sqlx::query("DELETE FROM board_continuations WHERE from_id = $1 AND to_id = $2").bind(found.id).bind(to_id).execute(&s.db).await?;
+    let done = sqlx::query("DELETE FROM board_continuations WHERE from_id = $1 AND to_id = $2").bind(found.id).bind(to_id).execute(&s.db).await?;
+    if done.rows_affected() == 0 {
+        return Err(coded(StatusCode::NOT_FOUND, "no such link", "not_found"));
+    }
     audit("continuation.unlink", &actor, &format!("from={slug}/{thread}"));
     Ok(private_json(StatusCode::NO_CONTENT, Value::Null, None))
 }
@@ -3365,6 +3402,87 @@ mod tests {
         let mid: Vec<&Value> = told.iter().filter(|e| e["slug"] == "mid").collect();
         assert_eq!(mid.len(), 1);
         assert_eq!((mid[0]["archived"].clone(), mid[0]["closed"].clone()), (json!(false), json!(true)));
+
+        sqlx::query("DELETE FROM board_threads WHERE board_id = $1").bind(board).execute(&db).await.unwrap();
+        sqlx::query("DELETE FROM boards WHERE id = $1").bind(board).execute(&db).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn admin_board_writes_refuse_bad_values_and_missing_targets() {
+        let s = admin_state().await;
+        let db = s.db.clone();
+        let run = std::process::id();
+        let slug = format!("chk{run}");
+        let missing = format!("nope{run}");
+        let write = |f: fn(&mut BoardWrite)| {
+            let mut w = BoardWrite { slug: Some(slug.clone()), title: Some("checks".into()), ..Default::default() };
+            f(&mut w);
+            Json(w)
+        };
+        let bad: [fn(&mut BoardWrite); 10] = [
+            |w| w.hue = Some(400),
+            |w| w.hue = Some(-1),
+            |w| w.slots = Some(0),
+            |w| w.bump_limit = Some(-5),
+            |w| w.post_max = Some(0),
+            |w| w.post_max = Some(8001),
+            |w| w.title = None,
+            |w| w.title = Some("   ".into()),
+            |w| w.title = Some("x".repeat(BOARD_TITLE_MAX + 1)),
+            |w| w.slug = Some(String::new()),
+        ];
+        for f in bad {
+            assert_eq!(admin_board_create(State(s.clone()), ops(), write(f)).await.unwrap_err().status(), StatusCode::BAD_REQUEST);
+        }
+        let none: Option<Uuid> = sqlx::query_scalar("SELECT id FROM boards WHERE slug = $1").bind(&slug).fetch_optional(&db).await.unwrap();
+        assert!(none.is_none());
+        assert_eq!(admin_board_create(State(s.clone()), ops(), write(|w| { w.hue = Some(359); w.post_max = Some(8000); })).await.unwrap().status(), StatusCode::CREATED);
+        assert_eq!(admin_board_create(State(s.clone()), ops(), write(|_| {})).await.unwrap_err().status(), StatusCode::CONFLICT);
+
+        let patch = |f: fn(&mut BoardWrite)| {
+            let mut w = BoardWrite::default();
+            f(&mut w);
+            Json(w)
+        };
+        let bad_patch: [fn(&mut BoardWrite); 7] = [
+            |w| w.hue = Some(360),
+            |w| w.slots = Some(0),
+            |w| w.bump_limit = Some(0),
+            |w| w.post_max = Some(9000),
+            |w| w.title = Some(String::new()),
+            |w| w.title = Some(" ".into()),
+            |w| w.title = Some("x".repeat(BOARD_TITLE_MAX + 1)),
+        ];
+        for f in bad_patch {
+            assert_eq!(admin_board_patch(State(s.clone()), ops(), Path(slug.clone()), patch(f)).await.unwrap_err().status(), StatusCode::BAD_REQUEST);
+        }
+        let row: (String, i16, i32, i32) = sqlx::query_as("SELECT name, hue, slot_cap, post_max FROM boards WHERE slug = $1").bind(&slug).fetch_one(&db).await.unwrap();
+        assert_eq!(row, ("checks".to_string(), 359, 150, 8000));
+        assert_eq!(admin_board_patch(State(s.clone()), ops(), Path(slug.clone()), patch(|w| { w.hue = Some(0); w.title = Some(" renamed ".into()); })).await.unwrap().status(), StatusCode::NO_CONTENT);
+        let row: (String, i16) = sqlx::query_as("SELECT name, hue FROM boards WHERE slug = $1").bind(&slug).fetch_one(&db).await.unwrap();
+        assert_eq!(row, ("renamed".to_string(), 0));
+        assert_eq!(admin_board_patch(State(s.clone()), ops(), Path(missing.clone()), patch(|_| {})).await.unwrap_err().status(), StatusCode::NOT_FOUND);
+
+        assert_eq!(admin_board_archive(State(s.clone()), ops(), Path(missing.clone())).await.unwrap_err().status(), StatusCode::NOT_FOUND);
+        assert_eq!(admin_board_restore(State(s.clone()), ops(), Path(missing.clone())).await.unwrap_err().status(), StatusCode::NOT_FOUND);
+        assert_eq!(admin_board_archive(State(s.clone()), ops(), Path(slug.clone())).await.unwrap().status(), StatusCode::NO_CONTENT);
+        assert_eq!(admin_board_archive(State(s.clone()), ops(), Path(slug.clone())).await.unwrap().status(), StatusCode::NO_CONTENT);
+        assert_eq!(admin_board_restore(State(s.clone()), ops(), Path(slug.clone())).await.unwrap().status(), StatusCode::NO_CONTENT);
+
+        assert_eq!(admin_unban(State(s.clone()), ops(), Path(Uuid::nil())).await.unwrap_err().status(), StatusCode::NOT_FOUND);
+        let ban: Uuid = sqlx::query_scalar("INSERT INTO board_bans (poster_hash, reason, actor) VALUES ($1, 'x', 'ops') RETURNING id").bind(format!("chk{run}").into_bytes()).fetch_one(&db).await.unwrap();
+        assert_eq!(admin_unban(State(s.clone()), ops(), Path(ban)).await.unwrap().status(), StatusCode::NO_CONTENT);
+        assert_eq!(admin_unban(State(s.clone()), ops(), Path(ban)).await.unwrap().status(), StatusCode::NO_CONTENT);
+        sqlx::query("DELETE FROM board_bans WHERE id = $1").bind(ban).execute(&db).await.unwrap();
+
+        let board: Uuid = sqlx::query_scalar("SELECT id FROM boards WHERE slug = $1").bind(&slug).fetch_one(&db).await.unwrap();
+        let from: Uuid = sqlx::query_scalar("INSERT INTO board_threads (board_id, slug, subject, poster_hash, bump_limit, auto_archive) VALUES ($1, 'from', 'from', '\x01', 10, true) RETURNING id").bind(board).fetch_one(&db).await.unwrap();
+        let to: Uuid = sqlx::query_scalar("INSERT INTO board_threads (board_id, slug, subject, poster_hash, bump_limit, auto_archive) VALUES ($1, 'to', 'to', '\x01', 10, true) RETURNING id").bind(board).fetch_one(&db).await.unwrap();
+        sqlx::query("INSERT INTO board_continuations (from_id, to_id) VALUES ($1, $2)").bind(from).bind(to).execute(&db).await.unwrap();
+        assert_eq!(unlink(State(s.clone()), ops(), Path((slug.clone(), "from".into(), Uuid::nil()))).await.unwrap_err().status(), StatusCode::NOT_FOUND);
+        assert_eq!(unlink(State(s.clone()), ops(), Path((slug.clone(), "from".into(), to))).await.unwrap().status(), StatusCode::NO_CONTENT);
+        assert_eq!(unlink(State(s.clone()), ops(), Path((slug.clone(), "from".into(), to))).await.unwrap_err().status(), StatusCode::NOT_FOUND);
 
         sqlx::query("DELETE FROM board_threads WHERE board_id = $1").bind(board).execute(&db).await.unwrap();
         sqlx::query("DELETE FROM boards WHERE id = $1").bind(board).execute(&db).await.unwrap();
