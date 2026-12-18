@@ -501,6 +501,7 @@ function BoardComposer({
 
   const [quoted, setQuoted] = useState(quoteAt)
   const [formatOpen, setFormatOpen] = useState(false)
+  const replyWords = useMemo(() => (reply ? plainPost(reply.text) : ''), [reply])
   if (quoted !== quoteAt) {
     setQuoted(quoteAt)
     if (quoteAt) {
@@ -557,7 +558,7 @@ function BoardComposer({
             >
               <span className="min-w-0 flex-1 truncate text-textSecondary">
                 replying to <span className="font-semibold text-textPrimary">{reply.name}</span>
-                <span className="text-textTertiary">: {quoteWords({ text: plainPost(reply.text), images: reply.images, file: reply.file, audio: reply.audio })}</span>
+                <span className="text-textTertiary">: {quoteWords({ text: replyWords, images: reply.images, file: reply.file, audio: reply.audio })}</span>
               </span>
               <Tooltip content="cancel reply">
                 <button

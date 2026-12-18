@@ -7,6 +7,7 @@ import { boardColor, useArchive, useThreads } from '@/app/board/data'
 import { BoardError } from '@/app/board/failure'
 import { boardKind, refusalOf } from '@/app/board/files'
 import { imageLoads } from '@/app/board/image'
+import { plainSnippet } from '@/app/board/post-format'
 import { HideWordsButton, useFilters } from '@/app/board/prefs'
 import { ThreadRow } from '@/app/board/thread-row'
 import { allows } from '@/contracts/board-filters'
@@ -95,7 +96,7 @@ export function BoardColumn({
     })
   }, 'all')
 
-  const active = threads.cards.filter((card) => allows(filters, `${card.subject} ${card.excerpt}`))
+  const active = threads.cards.filter((card) => allows(filters, `${card.subject} ${plainSnippet(card.excerpt, 140)}`))
   const archived = archive.cards.filter((card) => allows(filters, card.subject))
   const shown = (archivedPage ? archived : active).filter((card) => threadMatches(query, card))
   const scroller = useRef<HTMLDivElement>(null)

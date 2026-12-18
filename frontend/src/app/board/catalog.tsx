@@ -3,7 +3,7 @@ import { type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncEx
 import { Link } from 'react-router-dom'
 
 import { boardColor, useThreads } from '@/app/board/data'
-import { greenLine, plainSnippet } from '@/app/board/post-format'
+import { greenLine, matchesQuery, plainSnippet } from '@/app/board/post-format'
 import { TOP_VIEW } from '@/infra/page-snap'
 import { thumbSrc } from '@/infra/thumb'
 import type { Board, ThreadCard } from '@/contracts/model'
@@ -69,9 +69,7 @@ export function setBoardQuery(slug: string, value: string) {
 
 export function threadMatches(query: string, card: ThreadCard, keepSlug = ''): boolean {
   if (keepSlug && card.slug === keepSlug) return true
-  const q = query.trim().toLowerCase()
-  if (!q) return true
-  return `${card.subject}\n${card.excerpt}`.toLowerCase().includes(q)
+  return matchesQuery(query, card.subject, card.excerpt)
 }
 
 export function NoThreads({ id, total, className }: { id: string; total: number | null; className?: string }) {

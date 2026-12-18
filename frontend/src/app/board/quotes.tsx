@@ -2,7 +2,7 @@ import { RiUserLine } from '@remixicon/react'
 import { useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 
-import { lineClass, parsePost, plainPost, quoteIds, renderInline } from '@/app/board/post-format'
+import { lineClass, parsePost, plainPost, quoteIdsOf, renderInline } from '@/app/board/post-format'
 import type { Post } from '@/contracts/model'
 import { clock, stamp } from '@/shared-components/ChatLine'
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog'
@@ -27,7 +27,7 @@ export function PostLink({ href, label, host }: { href: string; label: string; h
 export function backlinkCounts(posts: Post[]): Map<number, number> {
   const counts = new Map<number, number>()
   for (const post of posts) {
-    const ids = new Set(quoteIds(post.text))
+    const ids = new Set(quoteIdsOf(post.text))
     ids.delete(post.id)
     for (const id of ids) counts.set(id, (counts.get(id) ?? 0) + 1)
   }
