@@ -36,7 +36,9 @@ The flags live in the monitor's data dir (`slot-state.json`). Unknown service na
 
 A deploy to a preview slot whose recorded version is already that version is refused with a 409 and `{"error":"alpha is already on v12"}`, and the refusal is a line in the audit file. A slot with no record is never refused. To put a preview slot back on the version it runs on purpose, for example one first started with `slot-up.sh`, send `"redeploy": true`: `{"slot":"alpha","version":"v12","redeploy":true}`. That runs, writes the record and the audit line as any deploy does. A promote is refused only when it is an exact duplicate of one that finished while it waited its turn: the same version and the same services. The monitor remembers every promote of the current version that finished, with its services, so with three queued (with voice, without, with voice again) the third is refused because the first finished after it arrived. That list is cleared when a run fails, times out or puts another version on the slot, so a promote that adds or drops voice is not a duplicate (`{"error":"main is already on v12"}`). The monitor tells this from a counter it keeps in memory, not from the clock, so a clock step cannot let two run or refuse a later one; after a restart nothing counts as a duplicate. A promote back to the recorded version otherwise runs, since main also moves through `deploy.sh` and the token's main deploys, which do not write the record. Promote has no flag, and the stats page never sends `redeploy`.
 
-Just before the runner is called, the slot's record is replaced by one with no version and `"pending": true`, and the audit file gets a `started` line. The answer overwrites it as above; a busy answer puts the previous record back exactly, since nothing ran. While the run is going `/api/monitor/slots` says `"running": true` for that slot and the page shows it as deploying, in blue. If stats is restarted, crashes or is killed mid-run, the script usually goes on in the runner but no answer is written, so stats has lost track of it: the new monitor finds the pending record and says `"lost_track": true`, and the page shows the version as unknown with an amber "lost track" pill and "stats restarted mid-run" under it, offers every version, and refuses nothing because of it.
+Just before the runner is called, the slot's record is replaced by one with no version, `"pending": true` and the version asked for in `"asked"`, and the audit file gets a `started` line. A token deploy to main gets the `started` line too, though its record is not kept. The answer overwrites it as above; a busy answer puts the previous record back exactly, since nothing ran. While the run is going `/api/monitor/slots` says `"running": true` for that slot and the page shows it as deploying, in blue. If stats is restarted, crashes or is killed mid-run, the script usually goes on in the runner but no answer is written, so stats has lost track of it: the new monitor finds the pending record and says `"lost_track": true`, and the page shows the version as unknown with an amber "lost track" pill and "stats restarted during v12" under it, offers every version, and refuses nothing because of it. A timed-out record keeps `"asked"` too.
+
+Main has one more source: a promote writes its release row in the deploy log part-way through, at the end of the edge step, before the cache step and the node roll. That row does not override a record that is running, timed out or lost track when its release is the version that run asked for, so main shows "deploying" with "v12 in progress" for the whole run in every tab, then the timed-out ("v12 may still finish") or lost-track state, with every version offered, until a later run or a row for a different release says otherwise. A row for another release, such as a later deploy by hand, still wins.
 
 On the page the four states read apart: deploying is blue ("deploy in progress"), timed out is amber ("may still finish"), lost track is amber ("stats restarted mid-run"), and failed is red ("last deploy failed"). The next run through the api writes a real record.
 
@@ -92,13 +94,17 @@ The deploy api says `runner is not configured` when `SLOTS_RUNNER_URL` is empty 
 
 ## updating the runner
 
-Nothing in this repo recreates `slots-runner`: it is started once by hand from a fixed image tag, so a stats deploy does not update it. After a change to the runner (this one, which makes it answer busy instead of queueing, among them), remove it and start it again from an image built at or after that change:
+Nothing in this repo recreates `slots-runner`: it is started once by hand from a fixed image tag, so a stats deploy does not update it. The runner's binary comes from its image, but the scripts it runs (`scripts/slot-apply.sh`, and `scripts/deploy.sh` through it) come from the checkout on the edge at `SLOTS_ROOT`, and no deploy or promote pulls that checkout. After a change to either (this one, which makes the runner answer busy instead of queueing and adds the ssh keep-alives, among them), do all of this between runs, when no deploy is going, since a removed runner kills the script it is running:
+
+1. Pull the checkout: `git pull --ff-only` in `SLOTS_ROOT`. Check it: `grep -c ServerAlive scripts/slot-apply.sh scripts/deploy.sh` gives `2` and `1`.
+2. A box set up before the keep-alives also adds `ServerAliveInterval 15` and `ServerAliveCountMax 4` under the node's `Host` in `/etc/slots-runner/ssh/config`.
+3. Remove the runner and start it again from an image built at or after the change:
 
 ```
 docker rm -f slots-runner
 ```
 
-then the `docker run` above with the new `$TAG`. It is safe between runs; do it when no deploy is going, or the script it is running is killed with it.
+then the `docker run` above with the new `$TAG`.
 
 `GET /` on the runner says which build it is: `curl -s http://10.66.7.1:3099/` answers `{"ok":true,"build":"<tag>","when_busy":"answers 423"}`. A runner from before this change answers that with a 405 and queues plans behind a running one.
 
@@ -106,6 +112,7 @@ Mixed versions:
 
 - a new monitor with an old runner works as before this change: the old runner never answers busy, so a plan sent while a script runs waits inside it, and may run after the monitor has given up on it.
 - an old monitor with a new runner: the old monitor does not know the busy answer, so it reports `runner refused` and marks the slot failed although nothing ran. The next run puts it right. Update the runner and stats together.
+- a new runner with old scripts (the image updated, the checkout not pulled): the runner answers busy and never queues, but the ssh calls have no keep-alive, so a dropped link to the node keeps it busy until the connection gives up on its own. Pull the checkout (step 1).
 
 ## dns
 

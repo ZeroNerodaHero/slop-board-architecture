@@ -61,6 +61,8 @@ struct Current {
     services: Vec<String>,
     #[serde(default)]
     pending: bool,
+    #[serde(default)]
+    asked: String,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -339,6 +341,7 @@ async fn view(State(ctl): State<Arc<Ctl>>, headers: HeaderMap) -> Result<Json<Va
             "at": cur.map(|c| c.at.clone()).unwrap_or_default(),
             "failed": cur.is_some_and(|c| c.failed),
             "timed_out": cur.is_some_and(|c| c.timed_out),
+            "asked": cur.map(|c| c.asked.clone()).unwrap_or_default(),
             "running": cur.is_some_and(|c| c.pending) && running.as_deref() == Some(slot),
             "lost_track": cur.is_some_and(|c| c.pending) && running.as_deref() != Some(slot),
         }));
@@ -461,15 +464,19 @@ async fn run_and_save(ctl: Arc<Ctl>, turn: tokio::sync::OwnedMutexGuard<()>, pla
     }
     let kept = plan.op == "slot" || plan.op == "promote";
     let before = ctl.load().current.get(&plan.slot).cloned();
+    ctl.marks.lock().unwrap_or_else(|e| e.into_inner()).running = Some(plan.slot.clone());
+    let _running = Running(ctl.clone());
+    let start = event_from(0, &plan, &by, &ip, "started", "", 0);
     if kept {
         let slot = plan.slot.clone();
         let who = by.clone();
-        ctl.save(&event_from(0, &plan, &by, &ip, "started", "", 0), |disk| {
-            disk.current.insert(slot, Current { version: String::new(), by: who, at: chrono::Utc::now().to_rfc3339(), pending: true, ..Current::default() });
+        let asked = plan.version.clone();
+        ctl.save(&start, |disk| {
+            disk.current.insert(slot, Current { version: String::new(), by: who, at: chrono::Utc::now().to_rfc3339(), pending: true, asked, ..Current::default() });
         });
+    } else {
+        ctl.audit(&start);
     }
-    ctl.marks.lock().unwrap_or_else(|e| e.into_inner()).running = Some(plan.slot.clone());
-    let _running = Running(ctl.clone());
     let started = Instant::now();
     match call_runner(&ctl, &plan).await {
         Ok(()) => {
@@ -483,13 +490,13 @@ async fn run_and_save(ctl: Arc<Ctl>, turn: tokio::sync::OwnedMutexGuard<()>, pla
                 ctl.save(&event, |disk| {
                     disk.current.insert(slot, Current { version, by: who, at: chrono::Utc::now().to_rfc3339(), services, ..Current::default() });
                 });
-                if plan.op == "promote" {
-                    ctl.promoted(&plan);
-                } else {
-                    ctl.forget_promotes(&plan.slot);
-                }
             } else {
                 ctl.audit(&event);
+            }
+            if plan.op == "promote" {
+                ctl.promoted(&plan);
+            } else {
+                ctl.forget_promotes(&plan.slot);
             }
             Ok(Json(json!({ "ok": true, "slot": plan.slot, "version": plan.version, "services": plan.services, "duration_ms": ms })))
         }
@@ -521,13 +528,14 @@ async fn run_and_save(ctl: Arc<Ctl>, turn: tokio::sync::OwnedMutexGuard<()>, pla
             if plan.op == "slot" || plan.op == "promote" {
                 let slot = plan.slot.clone();
                 let who = by.clone();
+                let asked = if timed_out { plan.version.clone() } else { String::new() };
                 ctl.save(&event, |disk| {
-                    disk.current.insert(slot, Current { version: String::new(), by: who, at: chrono::Utc::now().to_rfc3339(), failed: !timed_out, timed_out, ..Current::default() });
+                    disk.current.insert(slot, Current { version: String::new(), by: who, at: chrono::Utc::now().to_rfc3339(), failed: !timed_out, timed_out, asked, ..Current::default() });
                 });
-                ctl.forget_promotes(&plan.slot);
             } else {
                 ctl.audit(&event);
             }
+            ctl.forget_promotes(&plan.slot);
             let code = if timed_out { StatusCode::GATEWAY_TIMEOUT } else { StatusCode::SERVICE_UNAVAILABLE };
             Err((code, Json(json!({ "error": error }))))
         }
@@ -1359,6 +1367,65 @@ mod tests {
         assert_eq!((a, b), (StatusCode::OK, StatusCode::OK));
         assert_eq!((c, body["error"].as_str()), (StatusCode::CONFLICT, Some("main is already on v20")), "C is identical to A, which finished after C arrived");
         assert_eq!(hit.load(std::sync::atomic::Ordering::SeqCst), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn the_version_asked_for_stays_on_the_running_timed_out_and_lost_track_records() {
+        let dir = test_dir("asked");
+        std::fs::write(dir.join("slot-state.json"), json!({ "current": { "main": { "version": "", "by": "gh:ZeroNerodaHero", "at": "2026-12-18T10:00:00+00:00", "pending": true, "asked": "v30" } } }).to_string()).unwrap();
+        let (runner, _) = counting_runner(Duration::from_millis(900)).await;
+        let quick = reqwest::Client::builder().timeout(Duration::from_millis(600)).build().unwrap();
+        let base = listen(router(dir.clone(), "0123456789abcdef".into(), runner, "runner-token-0123456789abcdef0123".into(), None, quick)).await;
+        let main = slot_view(&view_of(&base).await, "main").clone();
+        assert_eq!((main["version"].as_str(), main["lost_track"].as_bool(), main["asked"].as_str()), (Some(""), Some(true), Some("v30")));
+        let run = tokio::spawn({
+            let base = base.clone();
+            async move { post_json(&base, "/api/monitor/slots/deploy", Some("0123456789abcdef"), json!({ "slot": "beta", "version": "v40" })).await }
+        });
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let during = slot_view(&view_of(&base).await, "beta").clone();
+        assert_eq!((during["version"].as_str(), during["running"].as_bool(), during["asked"].as_str()), (Some(""), Some(true), Some("v40")));
+        assert_eq!(run.await.unwrap().0, StatusCode::GATEWAY_TIMEOUT);
+        let after = slot_view(&view_of(&base).await, "beta").clone();
+        assert_eq!((after["version"].as_str(), after["timed_out"].as_bool(), after["asked"].as_str()), (Some(""), Some(true), Some("v40")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_token_deploy_to_main_writes_a_started_line() {
+        let dir = test_dir("tokenmain");
+        let (runner, _) = counting_runner(Duration::ZERO).await;
+        let base = listen(app(dir.clone(), &runner)).await;
+        let (status, _) = post_json(&base, "/api/monitor/slots/deploy", Some("0123456789abcdef"), json!({ "slot": "main", "version": "v50", "services": ["stats"] })).await;
+        assert_eq!(status, StatusCode::OK);
+        let audit = std::fs::read_to_string(dir.join("slot-audit.jsonl")).unwrap();
+        let started = audit.lines().position(|l| l.contains("\"status\":\"started\"") && l.contains("\"op\":\"main\"") && l.contains("\"version\":\"v50\""));
+        let ok = audit.lines().position(|l| l.contains("\"status\":\"ok\"") && l.contains("\"op\":\"main\""));
+        assert!(started.is_some() && started < ok, "the start is audited before the run");
+        assert!(state_of(&dir)["current"]["main"].is_null(), "the token's main op still keeps no record");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_token_deploy_to_main_between_two_identical_promotes_lets_the_second_run() {
+        let dir = test_dir("between");
+        let (runner, hit) = counting_runner(Duration::from_millis(400)).await;
+        let (base, cookie) = owner_app(dir.clone(), &runner).await;
+        let a = tokio::spawn({
+            let (base, cookie) = (base.clone(), cookie.clone());
+            async move { promote_voice(&base, &cookie, "v60", false).await }
+        });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let t = tokio::spawn({
+            let base = base.clone();
+            async move { post_json(&base, "/api/monitor/slots/deploy", Some("0123456789abcdef"), json!({ "slot": "main", "version": "v61", "services": ["stats"] })).await }
+        });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let (c, body) = promote_voice(&base, &cookie, "v60", false).await;
+        assert_eq!((a.await.unwrap().0, t.await.unwrap().0), (StatusCode::OK, StatusCode::OK));
+        assert_eq!(c, StatusCode::OK, "the token moved main after A, so C is not a duplicate: {body}");
+        assert_eq!(hit.load(std::sync::atomic::Ordering::SeqCst), 3);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
