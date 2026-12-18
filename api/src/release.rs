@@ -32,18 +32,19 @@ pub(crate) fn tag_ok(v: &str) -> bool {
     v.strip_prefix('v').is_some_and(|d| !d.is_empty() && d.len() <= 7 && !d.starts_with('0') && d.bytes().all(|c| c.is_ascii_digit()))
 }
 
-fn version_json(dir: &Path, key: &str, ok: fn(&str) -> bool) -> String {
-    let Ok(bytes) = std::fs::read(dir.join("version.json")) else { return String::new() };
-    let Ok(v) = serde_json::from_slice::<serde_json::Value>(&bytes) else { return String::new() };
-    v.get(key).and_then(|b| b.as_str()).filter(|b| ok(b)).unwrap_or_default().to_owned()
+pub(crate) fn pages_build_and_version(dir: &Path) -> (String, String) {
+    let Ok(bytes) = std::fs::read(dir.join("version.json")) else { return Default::default() };
+    let Ok(v) = serde_json::from_slice::<serde_json::Value>(&bytes) else { return Default::default() };
+    let field = |key: &str, ok: fn(&str) -> bool| v.get(key).and_then(|b| b.as_str()).filter(|b| ok(b)).unwrap_or_default().to_owned();
+    (field("build", build_ok), field("version", tag_ok))
 }
 
 pub(crate) fn pages_build(dir: &Path) -> String {
-    version_json(dir, "build", build_ok)
+    pages_build_and_version(dir).0
 }
 
 pub(crate) fn pages_version(dir: &Path) -> String {
-    version_json(dir, "version", tag_ok)
+    pages_build_and_version(dir).1
 }
 
 pub(crate) fn image_version() -> &'static str {
