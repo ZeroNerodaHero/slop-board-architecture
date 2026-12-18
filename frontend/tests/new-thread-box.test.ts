@@ -5,7 +5,7 @@ import { test } from 'node:test'
 
 await import('./alias.ts')
 
-const { leadOf, noticeOf, overFiles } = await import('../src/app/board/new-thread.ts')
+const { humanSlotNext, leadOf, noticeOf, overFiles } = await import('../src/app/board/new-thread.ts')
 
 const read = (path: string) => readFileSync(join(import.meta.dirname, '../src', path), 'utf8')
 
@@ -38,7 +38,7 @@ test('a vpn refusal shows in the footer instead of the popup', () => {
   assert.match(dialog, /useEffect\(\(\) => \(\) => releaseVpn\.current\?\.\(\), \[\]\)/)
   assert.match(dialog, /VPN_SHORT/)
   assert.doesNotMatch(compose, /VPN_WORDS/)
-  assert.match(compose, /if \(!\(mode === 'thread' && isVpn\(err\)\)\) fail\(failureOf\(err\)\)/)
+  assert.match(compose, /if \(mode === 'reply'\) fail\(failureOf\(err\)\)\s+else if \(!isVpn\(err\)\) fail\(failureOf\(err\) \?\? HUMAN_GONE\.message\)/)
 })
 
 test('voice is cancelled, never sent through stopThen', () => {
@@ -132,8 +132,13 @@ test('the preview leads with the first image, even after a document', () => {
   assert.match(dialog, /leadOf\(draft\.files, /)
 })
 
-test('signed in, the footer has no cloudflare hole; the choice is made once', () => {
-  assert.match(dialog, /const \[humanSlot\] = useState\(\(\) => typeof me !== 'string'\)/)
+test('signed in, the footer has no cloudflare hole, and a sign-out while open brings the check back', () => {
+  assert.match(dialog, /const \[humanSlot, setHumanSlot\] = useState\(\(\) => typeof me !== 'string'\)/)
+  assert.match(dialog, /if \(humanSlotNext\(humanSlot, me\) !== humanSlot\) setHumanSlot\(true\)/)
+  assert.equal(humanSlotNext(false, null), true, 'signed out while open: the widget must mount so a token can come')
+  assert.equal(humanSlotNext(false, 'billy'), false)
+  assert.equal(humanSlotNext(false, undefined), false, 'still loading: no change')
+  assert.equal(humanSlotNext(true, 'billy'), true, 'once shown it stays, so signing in does not move the footer')
   assert.match(dialog, /\{humanSlot && \(\s*<div id="thread-human-slot"/)
   assert.match(dialog, /humanSlot \? 'lg:grid-cols-\[302px_minmax\(0,1fr\)_auto\]' : 'lg:grid-cols-\[minmax\(0,1fr\)_auto\]'/)
 })
@@ -158,4 +163,20 @@ test('the remove x and its tooltip say the same word', () => {
   assert.match(compose, /<Tooltip content="remove">\s*<button\s+type="button"\s+data-icon14=""\s+aria-label="remove"/)
   assert.match(preview, /export const ThreadPreview = memo\(/)
   assert.match(preview, /focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue/)
+})
+
+test('a send that cannot get a human token ends with words in the notice', () => {
+  assert.match(compose, /import \{ HUMAN_GONE, useHumanTokens \} from '@\/app\/board\/human'/)
+  assert.match(compose, /fail\(failureOf\(err\) \?\? HUMAN_GONE\.message\)/)
+})
+
+test('clear media and the voice x clear an old error, like a file x does', () => {
+  const clear = compose.slice(compose.indexOf('const clearFiles = () => {'), compose.indexOf('const removeFile = '))
+  assert.match(clear, /if \(mode === 'thread'\) setFlash\(null\)/)
+  assert.match(dialog, /<TileRemove\s+onRemove=\{\(\) => \{\s+recorder\.cancel\(\)\s+draft\.setFlash\(null\)\s+\}\}/)
+})
+
+test('on phones the footer band above the buttons is the one-line notice slot', () => {
+  assert.match(dialog, /px-2\.5 py-3 max-md:gap-1 max-md:pt-1 lg:grid/)
+  assert.match(dialog, /<div className="flex h-\[30px\] w-full min-w-0 items-center justify-center">\s*<div\s+id="thread-notice"/)
 })

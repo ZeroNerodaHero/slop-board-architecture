@@ -53,3 +53,7 @@ export function overFiles(e: OverEvent, own: boolean): boolean {
   if (own) e.stopPropagation()
   return true
 }
+
+export function humanSlotNext(shown: boolean, me: string | null | undefined): boolean {
+  return shown || me === null
+}

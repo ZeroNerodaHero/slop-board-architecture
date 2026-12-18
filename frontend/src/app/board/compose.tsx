@@ -36,7 +36,7 @@ import { useNavigate } from 'react-router-dom'
 import { boardKeys, takePost } from '@/app/board/data'
 import { failureOf } from '@/app/board/failure'
 import { BOARD_ACCEPT, boardKind, type BoardKind, FILE_ACCEPT, PICTURE_ACCEPT, refusalOf } from '@/app/board/files'
-import { leadOf, noticeOf, overFiles } from '@/app/board/new-thread'
+import { humanSlotNext, leadOf, noticeOf, overFiles } from '@/app/board/new-thread'
 import { ThreadPreview } from '@/app/board/thread-preview'
 import { uploadAudio, uploadFile, uploadImage } from '@/contracts/board-uploads'
 import type { WriteBody } from '@/contracts/model'
@@ -65,7 +65,7 @@ import { isVpn, takeVpn, VPN_SHORT } from '@/infra/vpn'
 import { BusySpinner, shake, SHAKE } from '@/shared-components/Motion'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { useVoiceRecorder, type RecordedClip } from '@/shared-components/useVoiceRecorder'
-import { useHumanTokens } from '@/app/board/human'
+import { HUMAN_GONE, useHumanTokens } from '@/app/board/human'
 import { cn } from '@/utils/cn'
 
 const SEND = cn('h-8 w-8 shrink-0 px-0 py-0', FIELD_BUTTON, FIELD_BUTTON_SQUARE)
@@ -397,7 +397,8 @@ function useDraft({
       setText('')
       fail(later ? failureOf(later) : null)
     } catch (err) {
-      if (!(mode === 'thread' && isVpn(err))) fail(failureOf(err))
+      if (mode === 'reply') fail(failureOf(err))
+      else if (!isVpn(err)) fail(failureOf(err) ?? HUMAN_GONE.message)
     } finally {
       setBusy(false)
     }
@@ -412,6 +413,7 @@ function useDraft({
 
   const clearFiles = () => {
     for (const item of files) URL.revokeObjectURL(item.url)
+    if (mode === 'thread') setFlash(null)
     setFiles([])
     setVoice(null)
     recorder.cancel()
@@ -713,7 +715,8 @@ export function NewThreadDialog({
   const [shakeAt, setShakeAt] = useState(0)
   const subjectRef = useRef<HTMLInputElement | null>(null)
   const me = useAtomValue(meAtom)
-  const [humanSlot] = useState(() => typeof me !== 'string')
+  const [humanSlot, setHumanSlot] = useState(() => typeof me !== 'string')
+  if (humanSlotNext(humanSlot, me) !== humanSlot) setHumanSlot(true)
   const human = useHumanTokens('thread-turnstile', true)
   const draft = useDraft({
     mode: 'thread',
@@ -928,7 +931,12 @@ export function NewThreadDialog({
                           <span>voice</span>
                           <VoiceClock ms={recorder.elapsedMs} />
                         </span>
-                        <TileRemove onRemove={() => recorder.cancel()} />
+                        <TileRemove
+                          onRemove={() => {
+                            recorder.cancel()
+                            draft.setFlash(null)
+                          }}
+                        />
                       </AttachTile>
                     )}
                   </div>
@@ -999,7 +1007,7 @@ export function NewThreadDialog({
           </div>
           <div
             className={cn(
-              'flex flex-col items-center gap-2 border-t border-primaryStroke px-2.5 py-3 lg:grid lg:h-[93px] lg:items-center lg:gap-3.5 lg:px-4 lg:py-0',
+              'flex flex-col items-center gap-2 border-t border-primaryStroke px-2.5 py-3 max-md:gap-1 max-md:pt-1 lg:grid lg:h-[93px] lg:items-center lg:gap-3.5 lg:px-4 lg:py-0',
               humanSlot ? 'lg:grid-cols-[302px_minmax(0,1fr)_auto]' : 'lg:grid-cols-[minmax(0,1fr)_auto]'
             )}
           >
