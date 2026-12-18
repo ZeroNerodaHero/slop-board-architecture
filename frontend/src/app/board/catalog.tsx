@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom'
 
 import { boardColor, useThreads } from '@/app/board/data'
 import { TOP_VIEW } from '@/infra/page-snap'
+import { thumbSrc } from '@/infra/thumb'
 import type { Board, ThreadCard } from '@/contracts/model'
 import { buttonClassName } from '@/shared-components/Button'
 import { Tooltip } from '@/shared-components/Tooltip'
@@ -106,7 +107,7 @@ function CatalogTile({ card, color }: { card: ThreadCard; color: string }) {
     >
       <span className="flex h-[150px] w-full items-center justify-center overflow-hidden bg-backgroundTertiary">
         {card.thumb && (
-          <img src={card.thumb} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover group-hover:brightness-110" />
+          <img src={thumbSrc(card.thumb, 320)} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover group-hover:brightness-110" />
         )}
       </span>
       <span className="mt-1 flex items-center gap-2 font-code text-xs tabular-nums text-textTertiary">

@@ -12,6 +12,7 @@ import type { FeedPost } from '@/contracts/model'
 import { Button, buttonClassName } from '@/shared-components/Button'
 import { NEW_LINE, OFFLINE_LINE, SECTION_TITLE } from '@/shared-components/section'
 import { Tooltip } from '@/shared-components/Tooltip'
+import { thumbSrc } from '@/infra/thumb'
 import { cn } from '@/utils/cn'
 
 const NEW_ROWS = 3
@@ -79,7 +80,7 @@ function NewPosts() {
                   </span>
                   {image && (
                     <span className="relative h-12 w-16 shrink-0 overflow-hidden rounded-card border border-primaryStroke bg-background">
-                      <img src={image.src} alt="" className="h-full w-full object-cover" />
+                      <img src={thumbSrc(image.src, 160)} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover" />
                     </span>
                   )}
                 </Link>

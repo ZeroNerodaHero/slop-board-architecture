@@ -2136,11 +2136,11 @@ async fn delete_post(State(s): State<AppState>, headers: HeaderMap, Path((slug, 
         media::purge(Kind::Video, *id);
     }
     if let Some((id, mime)) = &poster {
-        let _ = s3::delete(&s.s3, &chat_images::key_of(*id, mime)).await;
+        let _ = chat_images::delete_stored(&s.s3, *id, mime).await;
         media::purge(Kind::Image, *id);
     }
     for (image, mime) in &images {
-        let _ = s3::delete(&s.s3, &chat_images::key_of(*image, mime)).await;
+        let _ = chat_images::delete_stored(&s.s3, *image, mime).await;
         media::purge(Kind::Image, *image);
     }
     if let (Some(audio), Some(mime)) = (audio, audio_mime) {
