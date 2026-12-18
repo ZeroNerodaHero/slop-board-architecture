@@ -150,7 +150,18 @@ jobs:
             https://stats.nodentity.xyz/api/monitor/slots/deploy) ;;
             *) echo "bad url"; exit 1 ;;
           esac
-          curl -fsS --max-time 900 -X POST "$URL" \
+          out="$(mktemp)"
+          code="$(curl -sS --max-time 900 -o "$out" -w '%{http_code}' -X POST "$URL" \
             -H "authorization: Bearer $TOKEN" \
             -H "content-type: application/json" \
-            --data "{\"slot\":\"alpha\",\"version\":\"$VERSION\"}"
+            --data "{\"slot\":\"alpha\",\"version\":\"$VERSION\"}")" || { echo "could not reach stats"; exit 1; }
+          case "$code" in
+            2??) cat "$out"; echo; exit 0 ;;
+          esac
+          if [ "$code" = 409 ] && grep -qxF "{\"error\":\"alpha is already on $VERSION\"}" "$out"; then
+            echo "alpha is already on $VERSION, nothing to do"
+            exit 0
+          fi
+          echo "deploy failed: $code"
+          cat "$out"; echo
+          exit 1
