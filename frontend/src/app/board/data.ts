@@ -1,6 +1,6 @@
-import { useInfiniteQuery, useQueries, useQuery } from '@tanstack/react-query'
+import { type UseQueryResult, useInfiniteQuery, useQueries, useQuery } from '@tanstack/react-query'
 import { useAtomValue } from 'jotai'
-import { useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
 
 import {
   appendPosts,
@@ -97,16 +97,28 @@ export function useThreads(board: string) {
   return { cards: query.data ?? [], settled: unlisted || !!query.data || query.isError, failure: failed(query), retry: query.refetch }
 }
 
+const NO_CARDS: ThreadCard[] = []
+
+export function answered(result: { isPending: boolean; isFetching: boolean; data?: unknown }): boolean {
+  return !result.isPending && !(result.isFetching && result.data === undefined)
+}
+
 export function useEveryBoardThreads(boards: readonly Board[]) {
-  const results = useQueries({ queries: boards.map((board) => threadsQuery(board.slug, true)) })
-  const broken = results.filter((result) => failed(result))
-  return {
-    lists: boards.map((board, i) => ({ board, cards: results[i]?.data ?? [] })),
-    failure: broken[0]?.error ?? null,
-    retry: () => {
-      for (const result of broken) void result.refetch()
-    }
-  }
+  const combine = useCallback(
+    (results: UseQueryResult<ThreadCard[]>[]) => {
+      const broken = results.filter((result) => failed(result))
+      return {
+        lists: boards.map((board, i) => ({ board, cards: results[i]?.data ?? NO_CARDS })),
+        settled: results.every(answered),
+        failure: broken[0]?.error ?? null,
+        retry: () => {
+          for (const result of broken) void result.refetch()
+        }
+      }
+    },
+    [boards]
+  )
+  return useQueries({ queries: boards.map((board) => threadsQuery(board.slug, true)), combine })
 }
 
 export function useArchive(board: string, on: boolean) {

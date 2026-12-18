@@ -2,7 +2,6 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 
 import { boardColor, useBoards } from '@/app/board/data'
-import { BoardError, failureOf } from '@/app/board/failure'
 import { Tooltip } from '@/shared-components/Tooltip'
 
 const GROUPS: { name: string; slugs: string[] }[] = [
@@ -53,7 +52,7 @@ function count(value: number | undefined): string {
 export function HomeStats() {
   const listed = useBoards()
   const data = listed.data
-  const failure = listed.failure ? failureOf(listed.failure) : null
+  const failed = !data && !!listed.failure
   const heroRef = useRef<HTMLElement>(null)
   const [tight, setTight] = useState(false)
   const hero = { label: 'posts', value: data?.totals.posts }
@@ -80,7 +79,7 @@ export function HomeStats() {
     return () => watch.disconnect()
   }, [hero.value, tight])
   return (
-    <>
+    <div className="relative">
       <dl className="grid grid-cols-3 grid-rows-2 gap-2">
         <div className="col-span-1 row-span-2 flex min-w-0 flex-col justify-between rounded-card border border-secondaryStroke bg-backgroundTertiary px-3 py-2.5">
           <dt className="truncate font-code text-xs text-textSecondary">{hero.label}</dt>
@@ -95,7 +94,11 @@ export function HomeStats() {
           </div>
         ))}
       </dl>
-      {failure && <BoardError id="stats-failed" words={failure} onClose={() => void listed.retry()} />}
-    </>
+      {failed && (
+        <p id="stats-failed" className="absolute inset-0 flex items-center justify-center rounded-card bg-backgroundSecondary text-center text-textSecondary">
+          stats did not load
+        </p>
+      )}
+    </div>
   )
 }

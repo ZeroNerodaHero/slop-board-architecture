@@ -1,8 +1,9 @@
 import { RiChat3Line, RiEyeLine } from '@remixicon/react'
-import { memo, useRef, type CSSProperties } from 'react'
+import { memo, useRef } from 'react'
 import { Link } from 'react-router-dom'
 
 import { greenLine } from '@/app/board/catalog'
+import { BulletinGrid, BulletinOutline, placeStyle } from '@/app/home/bulletin-frame'
 import { bodyOf, type BulletinItem, gallery, type Placement } from '@/app/home/bulletin-service'
 import { useBulletinLayout } from '@/app/home/bulletin-window'
 import { useIsMobile } from '@/infra/mobile'
@@ -165,16 +166,7 @@ const Tile = memo(function Tile({ item, place, cellW, cellH }: { item: BulletinI
 export function TerminalBulletin() {
   const ref = useRef<HTMLDivElement>(null)
   const phone = useIsMobile()
-  const { layout } = useBulletinLayout(ref)
-  const style: CSSProperties | undefined = layout
-    ? {
-        gridTemplateColumns: 'repeat(' + layout.cols + ', minmax(0, 1fr))',
-        gridTemplateRows: phone ? undefined : 'repeat(' + layout.rows + ', minmax(0, 1fr))',
-        gridAutoRows: phone ? Math.round(layout.cellH) : undefined,
-        gap: GAP,
-        height: phone ? undefined : '100%'
-      }
-    : undefined
+  const { layout, outline, show, retry } = useBulletinLayout(ref)
   return (
     <section aria-labelledby="home-bulletin-title" className="flex min-w-0 flex-col md:min-h-0 md:flex-1">
       <h2 className="sticky top-[var(--banner-h,0px)] z-30 flex h-16 w-fit shrink-0 items-center max-md:static">
@@ -184,19 +176,19 @@ export function TerminalBulletin() {
       </h2>
       <div ref={ref} className="min-h-0 min-w-0 md:flex-1 md:overflow-hidden">
         {layout ? (
-          <div className="grid min-w-0 rounded-card border border-primaryStroke bg-background p-1.5" style={style}>
+          <BulletinGrid layout={layout} phone={phone} round>
             {layout.placements.map((place) => {
               const item = layout.items[place.id]
               if (!item) return null
               return (
-                <div key={place.id} className="min-h-0 min-w-0" style={{ gridColumn: place.col + ' / span ' + place.colSpan, gridRow: place.row + ' / span ' + place.rowSpan }}>
+                <div key={place.id} className="min-h-0 min-w-0" style={placeStyle(place)}>
                   <Tile item={item} place={place} cellW={layout.cellW - 3} cellH={layout.cellH} />
                 </div>
               )
             })}
-          </div>
+          </BulletinGrid>
         ) : (
-          <span className="block h-full min-h-[320px] w-full rounded-card bg-backgroundTertiary" />
+          <BulletinOutline outline={outline} phone={phone} round show={show} onRetry={retry} />
         )}
       </div>
     </section>
