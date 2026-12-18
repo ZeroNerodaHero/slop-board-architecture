@@ -40,4 +40,57 @@ mod tests {
         let got = render("<script>alert(1)</script>\n\n# hi");
         assert!(!got.contains("<script"));
     }
+
+    #[test]
+    fn link_query_string_and_alt_keep_one_ampersand() {
+        let got = render("[x](https://a.com/?a=1&b=2) ![a & b](/media/a.png)");
+        assert!(got.contains("href=\"https://a.com/?a=1&amp;b=2\""), "{got}");
+        assert!(got.contains("alt=\"a &amp; b\""), "{got}");
+        assert!(!got.contains("&amp;amp;"), "{got}");
+    }
+
+    #[test]
+    fn relative_fragment_and_mailto_links_keep_href() {
+        let got = render("[a](/other-slug) [b](#section) [c](mailto:me@x.com)");
+        assert!(got.contains("href=\"/other-slug\""), "{got}");
+        assert!(got.contains("href=\"#section\""), "{got}");
+        assert!(got.contains("href=\"mailto:me@x.com\""), "{got}");
+    }
+
+    #[test]
+    fn dangerous_links_lose_href() {
+        for md in [
+            "[a](javascript:alert(1))",
+            "[a](JavaScript:alert(1))",
+            "[a]( javascript:alert(1))",
+            "[a](data:text/html,x)",
+            "[a](//evil.com)",
+            "[a](vbscript:x)",
+            "<a href=\"jav&#x61;script:alert(1)\">a</a>",
+            "<a href=\"/\t/evil.com\">a</a>",
+            "<a href=\"/&#92;evil.com\">a</a>",
+            "<a href=\"&#x6A;avascript&colon;alert(1)\">a</a>",
+            "<a href=\"/&#9;/evil.com\">a</a>",
+            "<a href=\"&#47;&#47;evil.com\">a</a>",
+        ] {
+            let got = render(md);
+            assert!(!got.contains("href"), "{md} -> {got}");
+        }
+    }
+
+    #[test]
+    fn table_alignment_survives() {
+        let got = render("| a | b | c |\n|:--|:-:|--:|\n| 1 | 2 | 3 |");
+        assert!(got.contains("<th align=\"left\">a</th>"), "{got}");
+        assert!(got.contains("<th align=\"center\">b</th>"), "{got}");
+        assert!(got.contains("<td align=\"right\">3</td>"), "{got}");
+        assert!(!got.contains("style"), "{got}");
+    }
+
+    #[test]
+    fn images_load_lazily() {
+        let got = render("![a](/media/a.png)");
+        assert!(got.contains("loading=\"lazy\""), "{got}");
+        assert!(got.contains("decoding=\"async\""), "{got}");
+    }
 }
