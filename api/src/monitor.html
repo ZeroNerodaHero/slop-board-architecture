@@ -4847,7 +4847,8 @@
     return SLOT_NAMES.map((name) => {
       const raw = info.slots.find((s) => s.slot === name) || {};
       const top = name === 'main' ? data.deploys[0] : null;
-      const newer = !!top && (!raw.version || (Date.parse(top.at) || 0) > (Date.parse(raw.at) || 0));
+      const failed = !!raw.failed && !raw.version;
+      const newer = !!top && ((!raw.version && !failed) || (Date.parse(top.at) || 0) > (Date.parse(raw.at) || 0));
       const version = newer ? top.release : raw.version || '';
       const dep = version ? data.deploys.find((d) => d.release === version || (version.length >= 7 && d.commit.startsWith(version))) || null : null;
       const commit = dep ? dep.commit : (/^[0-9a-f]{7,40}$/.test(version) ? version : '');
@@ -4855,6 +4856,7 @@
         slot: name,
         host: raw.host || '',
         known: name === 'main' || info.slots.length > 0,
+        unknown: failed && !newer,
         version,
         dep,
         release: dep ? dep.release : version.length > 12 ? version.slice(0, 7) : version,
@@ -4868,7 +4870,7 @@
 
   function slotStatus(s, info) {
     if (dp.busy[s.slot]) return { g: 'busy', word: 'deploying' };
-    if (!s.known) return { g: '', word: 'unknown' };
+    if (!s.known || s.unknown) return { g: '', word: 'unknown' };
     if (!s.version) return { g: '', word: 'empty' };
     return slotHealth(s.slot, info) || { g: '', word: 'unknown' };
   }
@@ -4885,7 +4887,7 @@
       box.setAttribute('aria-expanded', 'false');
       const head = el('span', 's-head');
       head.append(el('span', 's-name', s.slot), el('span', `tint spill${st.g ? ` ${st.g}` : ''}`, st.word));
-      const rel = el('span', `s-rel mono${s.version ? '' : ' none'}`, s.version ? s.release : s.known ? 'not deployed' : '—');
+      const rel = el('span', `s-rel mono${s.version ? '' : ' none'}`, s.version ? s.release : s.unknown ? 'unknown' : s.known ? 'not deployed' : '—');
       const meta = el('span', 's-meta mono');
       if (s.version) {
         if (s.commit) meta.append(el('span', 'sha', s.commit.slice(0, 7)));
@@ -4893,7 +4895,7 @@
         if (s.branch) meta.append(el('span', null, s.branch));
         if (!meta.childNodes.length) meta.append(el('span', null, '—'));
       } else {
-        meta.append(el('span', null, 'click to pick a version'));
+        meta.append(el('span', null, s.unknown ? 'last deploy failed' : 'click to pick a version'));
       }
       const foot = el('span', 's-foot mono');
       const age = el('span', 's-age', s.at ? roughAgo(s.at, now) : '—');
@@ -4961,12 +4963,13 @@
     });
     pop.refresh = () => {
       const top = listBox.scrollTop;
-      const had = document.activeElement && listBox.contains(document.activeElement) ? [...listBox.children].indexOf(document.activeElement) : -1;
+      const was = document.activeElement && listBox.contains(document.activeElement) ? document.activeElement : null;
+      const had = was && was.querySelector('.spick-rel') ? was.querySelector('.spick-rel').textContent : null;
       fill();
       listBox.scrollTop = top;
-      if (had >= 0) {
-        const row = listBox.children[had];
-        if (row && row.matches('button') && !row.disabled) row.focus({ preventScroll: true });
+      if (was) {
+        const row = had && [...listBox.querySelectorAll('.spick-row')].find((r) => !r.disabled && r.querySelector('.spick-rel').textContent === had);
+        if (row) row.focus({ preventScroll: true });
         else input.focus({ preventScroll: true });
       }
     };
@@ -4984,7 +4987,6 @@
     const slot = dp.picker;
     if (!slot) return;
     dp.picker = '';
-    dp.live = '';
     if (pickEl) {
       if (pickEl.matches(':popover-open')) pickEl.hidePopover();
       pickEl.remove();
@@ -5044,8 +5046,8 @@
       pickEl = null;
       dp.built = null;
     }
-    if (dp.built && dp.picker && dp.sig !== sig && dp.live !== sig && d0) {
-      dp.live = sig;
+    if (dp.built && dp.picker && dp.drawn !== sig && d0) {
+      dp.drawn = sig;
       const strip = dp.built.querySelector('.slot-strip');
       const fresh = slotStrip(d0, info);
       const held = document.activeElement && document.activeElement.closest ? document.activeElement.closest('.scard') : null;
@@ -5073,7 +5075,7 @@
         pickEl.refresh();
       }
     }
-    if (dp.built && (dp.sig === sig || dp.picker)) {
+    if (dp.built && ((dp.sig === sig && dp.drawn === sig) || dp.picker)) {
       const now = srvNow();
       for (const a of dp.built.querySelectorAll('.s-age[data-at]')) {
         const word = roughAgo(a.dataset.at, now);
@@ -5082,7 +5084,7 @@
       return dp.built;
     }
     const held = document.activeElement && document.activeElement.closest ? document.activeElement.closest('.scard') : null;
-    if (held) queueMicrotask(() => focusSlot(held.dataset.slot));
+    if (held) queueMicrotask(() => { if (!dp.picker) focusSlot(held.dataset.slot); });
     const sec = el('section', 'grow dpsec');
     const bar = el('div', 'tbar');
     const data = dp.data;
@@ -5091,6 +5093,7 @@
       sec.append(bar);
       dp.built = sec;
       dp.sig = sig;
+      dp.drawn = sig;
       return sec;
     }
     const notes = el('span', 'tnotes');
@@ -5130,6 +5133,7 @@
     sec.append(slotStrip(data, info), bar, pane);
     dp.built = sec;
     dp.sig = sig;
+    dp.drawn = sig;
     return sec;
   }
 
@@ -5869,7 +5873,7 @@
       try {
         const raw = obj(await getJson('/api/monitor/slots'));
         dp.slots = {
-          slots: list(raw.slots).filter((s) => s && s.slot).map((s) => ({ slot: str(s.slot), host: str(s.host), version: str(s.version), by: str(s.by), at: str(s.at) })),
+          slots: list(raw.slots).filter((s) => s && s.slot).map((s) => ({ slot: str(s.slot), host: str(s.host), version: str(s.version), by: str(s.by), at: str(s.at), failed: s.failed === true })),
           services: list(raw.services).filter((s) => s && s.service).map((s) => ({ service: str(s.service), ai: s.ai === true, promote: s.promote === true })),
           events: list(raw.events).filter((e) => e && e.op).map((e) => ({
             id: nz(e.id), op: str(e.op), slot: str(e.slot), version: str(e.version),
@@ -6189,6 +6193,7 @@
     owner.deploy = id;
     sending.deploy = true;
     $slotGo.disabled = true;
+    $slotGo.textContent = 'checking';
     holdDialog($slotDeploy, true);
     const fresh = await freshSlots();
     if (owner.deploy !== id) return;
@@ -6221,6 +6226,7 @@
     owner.promote = id;
     sending.promote = true;
     $promoteGo.disabled = true;
+    $promoteGo.textContent = 'checking';
     holdDialog($slotPromote, true);
     const fresh = await freshSlots();
     if (owner.promote !== id) return;

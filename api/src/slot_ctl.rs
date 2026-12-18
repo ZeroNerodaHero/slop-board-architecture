@@ -37,6 +37,8 @@ struct Current {
     version: String,
     by: String,
     at: String,
+    #[serde(default)]
+    failed: bool,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -282,6 +284,7 @@ async fn view(State(ctl): State<Arc<Ctl>>, headers: HeaderMap) -> Result<Json<Va
             "version": cur.map(|c| c.version.clone()).unwrap_or_default(),
             "by": cur.map(|c| c.by.clone()).unwrap_or_default(),
             "at": cur.map(|c| c.at.clone()).unwrap_or_default(),
+            "failed": cur.is_some_and(|c| c.failed),
         }));
     }
     let mut events = ctl.events();
@@ -341,6 +344,7 @@ async fn flags(State(ctl): State<Arc<Ctl>>, headers: HeaderMap, body: Result<Jso
 }
 
 async fn act<B>(ctl: &Arc<Ctl>, headers: &HeaderMap, body: Result<B, Deny>, redeploy: bool, ask: impl for<'a> FnOnce(&'a B) -> Ask<'a>) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let arrived = chrono::Utc::now();
     let ip = crate::auth::client_ip(headers);
     if !ctl.allow_change(&ip) {
         ctl.audit(&event_from(0, &Plan { op: "deny", slot: String::new(), version: String::new(), services: vec![] }, "anon", &ip, "denied", "too many tries", 0));
@@ -370,13 +374,23 @@ async fn act<B>(ctl: &Arc<Ctl>, headers: &HeaderMap, body: Result<B, Deny>, rede
         ctl.audit(&event_from(0, &plan, &by, &ip, "denied", Deny::Version.message(), 0));
         return Err(refuse(Deny::Version));
     }
-    let run = tokio::spawn(run_and_save(ctl.clone(), plan, by, ip, redeploy));
+    let turn = ctl.runs.clone().lock_owned().await;
+    let run = tokio::spawn(run_and_save(ctl.clone(), turn, plan, by, ip, redeploy, arrived));
     run.await.unwrap_or_else(|_| Err((StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": "the run stopped" })))))
 }
 
-async fn run_and_save(ctl: Arc<Ctl>, plan: Plan, by: String, ip: String, redeploy: bool) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let _run = ctl.runs.lock().await;
-    if !redeploy && (plan.op == "slot" || plan.op == "promote") && ctl.load().current.get(&plan.slot).is_some_and(|c| c.version == plan.version) {
+fn already_on(cur: Option<&Current>, plan: &Plan, redeploy: bool, arrived: chrono::DateTime<chrono::Utc>) -> bool {
+    let Some(cur) = cur.filter(|c| !c.failed && c.version == plan.version) else { return false };
+    match plan.op {
+        "slot" => !redeploy,
+        "promote" => chrono::DateTime::parse_from_rfc3339(&cur.at).is_ok_and(|at| at >= arrived),
+        _ => false,
+    }
+}
+
+async fn run_and_save(ctl: Arc<Ctl>, turn: tokio::sync::OwnedMutexGuard<()>, plan: Plan, by: String, ip: String, redeploy: bool, arrived: chrono::DateTime<chrono::Utc>) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let _turn = turn;
+    if already_on(ctl.load().current.get(&plan.slot), &plan, redeploy, arrived) {
         let why = format!("{} is already on {}", plan.slot, plan.version);
         ctl.audit(&event_from(0, &plan, &by, &ip, "denied", &why, 0));
         return Err((StatusCode::CONFLICT, Json(json!({ "error": why }))));
@@ -391,7 +405,7 @@ async fn run_and_save(ctl: Arc<Ctl>, plan: Plan, by: String, ip: String, redeplo
                 let version = plan.version.clone();
                 let who = by.clone();
                 ctl.save(&event, |disk| {
-                    disk.current.insert(slot, Current { version, by: who, at: chrono::Utc::now().to_rfc3339() });
+                    disk.current.insert(slot, Current { version, by: who, at: chrono::Utc::now().to_rfc3339(), failed: false });
                 });
             } else {
                 ctl.audit(&event);
@@ -400,7 +414,16 @@ async fn run_and_save(ctl: Arc<Ctl>, plan: Plan, by: String, ip: String, redeplo
         }
         Err(error) => {
             let ms = started.elapsed().as_millis() as u64;
-            ctl.audit(&event_from(0, &plan, &by, &ip, "error", &error, ms));
+            let event = event_from(0, &plan, &by, &ip, "error", &error, ms);
+            if plan.op == "slot" || plan.op == "promote" {
+                let slot = plan.slot.clone();
+                let who = by.clone();
+                ctl.save(&event, |disk| {
+                    disk.current.insert(slot, Current { version: String::new(), by: who, at: chrono::Utc::now().to_rfc3339(), failed: true });
+                });
+            } else {
+                ctl.audit(&event);
+            }
             Err((StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": error }))))
         }
     }
@@ -934,6 +957,117 @@ mod tests {
             }
         }));
         (listen(runner).await, hit)
+    }
+
+    async fn switch_runner(fail: Arc<std::sync::atomic::AtomicBool>) -> (String, Arc<std::sync::atomic::AtomicUsize>) {
+        let hit = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let seen = hit.clone();
+        let runner = Router::new().route("/", post(move || {
+            let seen = seen.clone();
+            let fail = fail.clone();
+            async move {
+                seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                if fail.load(std::sync::atomic::Ordering::SeqCst) {
+                    (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "boom" })))
+                } else {
+                    (StatusCode::OK, Json(json!({ "ok": true })))
+                }
+            }
+        }));
+        (listen(runner).await, hit)
+    }
+
+    async fn owner_app(dir: PathBuf, runner: &str) -> (String, String) {
+        let gate = Arc::new(crate::monitor_gate::Gate::new("pl-user-slots", "pl-pass-slots-0123456789"));
+        let gh = Arc::new(GitHubGate::new(crate::github_gate::Config::from_vars(Some("Iv-fake-client".into()), Some("pl-secret-slots".into()), Some("19499098".into()), None), gate));
+        let grant = crate::github_gate::open_for_test(&gh, None, 19499098, "ZeroNerodaHero");
+        let app = router(dir, "0123456789abcdef".into(), runner.into(), "runner-token-0123456789abcdef0123".into(), Some(gh), reqwest::Client::new());
+        (listen(app).await, format!("{}={grant}", crate::github_gate::COOKIE))
+    }
+
+    async fn promote_as(base: &str, cookie: &str, version: &str) -> (StatusCode, Value) {
+        let res = http().post(format!("{base}/api/monitor/slots/promote")).header(header::COOKIE, cookie).json(&json!({ "version": version, "voice": false })).send().await.unwrap();
+        let status = StatusCode::from_u16(res.status().as_u16()).unwrap();
+        (status, res.json().await.unwrap_or(json!({})))
+    }
+
+    fn state_of(dir: &std::path::Path) -> Value {
+        serde_json::from_str(&std::fs::read_to_string(dir.join("slot-state.json")).unwrap_or_default()).unwrap_or(json!({}))
+    }
+
+    #[tokio::test]
+    async fn a_promote_back_to_the_recorded_version_runs_when_main_has_moved_since() {
+        let dir = test_dir("rollback");
+        std::fs::write(dir.join("slot-state.json"), json!({ "current": { "main": { "version": "v12", "by": "gh:ZeroNerodaHero", "at": "2026-12-01T00:00:00+00:00" } } }).to_string()).unwrap();
+        let (runner, hit) = counting_runner(Duration::ZERO).await;
+        let (base, cookie) = owner_app(dir.clone(), &runner).await;
+        let (status, body) = promote_as(&base, &cookie, "v12").await;
+        assert_eq!(status, StatusCode::OK, "a rollback to what the record says must run: {body}");
+        assert_eq!(hit.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn of_two_identical_promotes_queued_together_the_second_is_refused() {
+        let dir = test_dir("twin");
+        let (runner, hit) = counting_runner(Duration::from_millis(600)).await;
+        let (base, cookie) = owner_app(dir.clone(), &runner).await;
+        let first = tokio::spawn({
+            let (base, cookie) = (base.clone(), cookie.clone());
+            async move { promote_as(&base, &cookie, "v14").await }
+        });
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        let (second, body) = promote_as(&base, &cookie, "v14").await;
+        let (first, _) = first.await.unwrap();
+        assert_eq!(first, StatusCode::OK);
+        assert_eq!((second, body["error"].as_str()), (StatusCode::CONFLICT, Some("main is already on v14")));
+        assert_eq!(hit.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let (again, _) = promote_as(&base, &cookie, "v14").await;
+        assert_eq!(again, StatusCode::OK, "a later promote of the same version is not a queued duplicate");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_failed_slot_run_clears_the_record_so_the_same_version_can_be_sent_again() {
+        let dir = test_dir("failed");
+        let fail = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (runner, hit) = switch_runner(fail.clone()).await;
+        let base = listen(app(dir.clone(), &runner)).await;
+        let token = Some("0123456789abcdef");
+        let (status, _) = post_json(&base, "/api/monitor/slots/deploy", token, json!({ "slot": "alpha", "version": "v12" })).await;
+        assert_eq!(status, StatusCode::OK);
+        fail.store(true, std::sync::atomic::Ordering::SeqCst);
+        let (status, _) = post_json(&base, "/api/monitor/slots/deploy", token, json!({ "slot": "alpha", "version": "v13" })).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        let state = state_of(&dir);
+        assert_eq!((state["current"]["alpha"]["version"].as_str(), state["current"]["alpha"]["failed"].as_bool()), (Some(""), Some(true)));
+        let audit = std::fs::read_to_string(dir.join("slot-audit.jsonl")).unwrap();
+        assert!(audit.lines().any(|l| l.contains("\"status\":\"error\"") && l.contains("\"version\":\"v13\"")));
+        fail.store(false, std::sync::atomic::Ordering::SeqCst);
+        let (status, body) = post_json(&base, "/api/monitor/slots/deploy", token, json!({ "slot": "alpha", "version": "v12" })).await;
+        assert_eq!(status, StatusCode::OK, "after a failed run nothing is known, so the old version goes through: {body}");
+        assert_eq!(hit.load(std::sync::atomic::Ordering::SeqCst), 3);
+        assert_eq!(state_of(&dir)["current"]["alpha"]["version"], "v12");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_caller_who_leaves_while_queued_never_runs() {
+        let dir = test_dir("queued");
+        let (runner, hit) = counting_runner(Duration::from_millis(800)).await;
+        let base = listen(app(dir.clone(), &runner)).await;
+        let first = tokio::spawn({
+            let base = base.clone();
+            async move { post_json(&base, "/api/monitor/slots/deploy", Some("0123456789abcdef"), json!({ "slot": "beta", "version": "v30" })).await }
+        });
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        let gone = http().post(format!("{base}/api/monitor/slots/deploy")).bearer_auth("0123456789abcdef").timeout(Duration::from_millis(200)).json(&json!({ "slot": "charlie", "version": "v31" })).send().await;
+        assert!(gone.is_err());
+        assert_eq!(first.await.unwrap().0, StatusCode::OK);
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        assert_eq!(hit.load(std::sync::atomic::Ordering::SeqCst), 1, "the queued caller left, so its run never started");
+        assert!(state_of(&dir)["current"]["charlie"].is_null());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn test_dir(name: &str) -> PathBuf {
