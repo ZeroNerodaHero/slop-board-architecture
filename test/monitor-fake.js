@@ -38,6 +38,10 @@ function startFake(opts = {}) {
     f.liveRuns = !!o.liveRuns;
     f.noLog = !!o.noLog;
     f.pagesVersion = o.pagesVersion || '';
+    f.disk = o.disk || 'plain';
+    f.rescans = 0;
+    f.editDeploys = null;
+    f.editSlots = null;
     f.runsStop = 0;
     f.metricsDown = false;
     f.slotOn = {};
@@ -246,17 +250,30 @@ function startFake(opts = {}) {
       const c = 'abcdef0123456789'[k % 16];
       return { id, release: `v${id}`, commit: SHA(c), subject: `change ${id} (#${900 + k})`, pr: 900 + k, deployed_by: 'pl-amy', build: c.repeat(7), deployed_at: at(3600 * 6 * (k + 1)) };
     });
-    const pages = (m) => ({ current: 'aaaaaaa', ...(f.pagesVersion ? { version: f.pagesVersion } : {}), files: 70, bytes: 3_000_000, loose_files: 0, loose_bytes: 0, truncated: false, scanned_at: at(60), releases: [0, 1, 2].map((k) => ({ seq: 3 - k, build: 'abc'[k].repeat(7), published_at: at(3600 * 6 * (k + 1) + 60), listed: 30, present: 30, bytes: 1_200_000, new_files: 10, new_bytes: 400_000, current: k === 0 })) });
-    return {
+    const pages = (m) => ({ current: 'aaaaaaa', ...(f.pagesVersion ? { version: f.pagesVersion } : {}), files: 70, bytes: 3_000_000, loose_files: 0, loose_bytes: 0, truncated: false, scanned_at: at(60 - f.rescans * 60), releases: [0, 1, 2].map((k) => ({ seq: 3 - k, build: 'abc'[k].repeat(7), published_at: at(3600 * 6 * (k + 1) + 60), listed: 30, present: 30, bytes: 1_200_000, new_files: 10, new_bytes: 400_000, current: k === 0 })) });
+    const rel = (seq, build, ago, o = {}) => ({ seq, build, published_at: ago === null ? null : at(ago), listed: 30, present: 30, bytes: 1_200_000, new_files: 10, new_bytes: 400_000, current: false, ...o });
+    const MIXED = {
+      hub: [rel(4, 'aaaaaaa', 21660, { current: true }), rel(3, 'bbbbbbb', 43260), rel(2, 'ccccccc', 64860), rel(1, 'ddddddd', 86460), rel(0, 'previous', null, { listed: 4, present: 4, bytes: 10_000 })],
+      'test-machine': [rel(5, 'aaaaaaa', 21660, { current: true }), rel(4, 'aaaaaaa', 21900, { new_files: 0 }), rel(2, 'bbbbbbb', 43260, { present: 28 })],
+      'eve-thinkpad-t490': [rel(3, 'aaaaaaa', 21660, { current: true }), rel(2, '1a2b3c4', 32400), rel(1, 'bbbbbbb', 43260)],
+    };
+    const mixed = (m) => ({ current: 'aaaaaaa', files: 70, bytes: 3_000_000, loose_files: m === 'eve-thinkpad-t490' ? 2 : 0, loose_bytes: m === 'eve-thinkpad-t490' ? 5000 : 0, truncated: false, scanned_at: at(60 - f.rescans * 60), releases: MIXED[m] });
+    const out = {
       from: 'hub', tried: [],
       log: { version: 3, count: f.noLog ? 0 : deps.length, keep: 1000, event_days: 7, deploys: f.noLog ? [] : deps, events: [{ hour: at(7200), build: 'bbbbbbb', kind: 'chunk_reload', n: 3 }] },
-      machines: names().map((m, i) => ({ name: m, hub: i === 0, agent_build: 'ccccccc', pages: i < 2 ? pages(m) : null, reported: true })),
+      machines: names().map((m, i) => ({ name: m, hub: i === 0, agent_build: 'ccccccc', pages: f.disk === 'mixed' ? mixed(m) : i < 2 ? pages(m) : null, reported: true })),
       versions: [825, 824, 823, 806].map((n, k) => ({ release: `v${n}`, commit: SHA('fedc'[k]), subject: `tagged ${n} (#${n + 100})`, pr: n + 100, deployed_at: at(3600 * (k + 1)) })),
       now: iso(nowMs()),
     };
+    return f.editDeploys ? f.editDeploys(out) : out;
   }
 
   function slots() {
+    const out = baseSlots();
+    return f.editSlots ? f.editSlots(out) : out;
+  }
+
+  function baseSlots() {
     if (f.noLog) {
       const sent = [['beta', 'v823', 2], ['alpha', 'v806', 3], ['charlie', 'v806', 4]];
       return {
@@ -400,6 +417,10 @@ function startFake(opts = {}) {
         setModBans: (n) => { f.modBans = n; },
         delay: (p, ms) => { f.delays[p] = ms; },
         setMe: (v) => { f.me = v; },
+        rescan: () => { f.rescans += 1; },
+        setDeploys: (fn) => { f.editDeploys = fn; },
+        setSlots: (fn) => { f.editSlots = fn; },
+        at,
         oneMachine: (on) => { f.one = on; },
         setClock: (c) => { f.clock = c; },
         stopRuns: () => { f.runsStop = nowMs(); },

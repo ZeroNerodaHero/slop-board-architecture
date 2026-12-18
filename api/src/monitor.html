@@ -5269,53 +5269,113 @@
     return table;
   }
 
-  function releasesTable(m, data, counts) {
+  const liveEverywhere = (build, data) => {
+    const reporting = data.machines.filter((m) => m.pages);
+    return reporting.length > 0 && reporting.every((m) => m.pages.releases.some((r) => r.build === build && r.current));
+  };
+
+  function buildRows(reporting) {
+    const all = new Map();
+    for (const m of reporting) {
+      for (const r of m.pages.releases) {
+        if (!all.has(r.build)) all.set(r.build, new Map());
+        const on = all.get(r.build);
+        on.set(m.name, [...(on.get(m.name) || []), r]);
+      }
+    }
+    const newest = (on) => Math.max(-Infinity, ...[...on.values()].flat().map((r) => Date.parse(r.at)).filter((t) => !Number.isNaN(t)));
+    return [...all].map(([build, on]) => {
+      for (const [k, cs] of on) on.set(k, [...cs].sort((a, b) => b.seq - a.seq));
+      return { build, on, t: newest(on) };
+    }).sort((a, b) => (b.t - a.t) || (a.build.localeCompare(b.build)));
+  }
+
+  function buildsHead(data, reporting) {
+    const h = el('h2', null, 'builds on disk');
+    const times = reporting.map((m) => Date.parse(m.pages.scannedAt)).filter((t) => !Number.isNaN(t));
+    if (reporting.length) h.append(el('span', 'dim bscan', `scanned ${times.length ? ctTime(new Date(Math.min(...times)).toISOString()) : '—'}`));
+    for (const m of data.machines) if (!m.pages) h.append(el('span', 'dim', m.reported ? `${m.name}: no pages reported by agent ${m.agentBuild || '?'}` : `${m.name}: no agent report yet`));
+    for (const m of reporting) if (m.pages.truncated) h.append(el('span', 'dim note', `scan cut short on ${m.name}`));
+    return h;
+  }
+
+  function machineTip(p) {
+    return `${p.releases.length} release${p.releases.length === 1 ? '' : 's'} kept · ${count(p.files)} files · ${bytes(p.bytes)}${p.looseFiles ? ` · ${count(p.looseFiles)} loose (${bytes(p.looseBytes)})` : ''}${p.truncated ? ' · scan cut short' : ''} · scanned ${ctTime(p.scannedAt)}`;
+  }
+
+  function machineCell(m, cs) {
+    const td = el('td', 'mono');
+    if (!cs || !cs.length) {
+      td.append(el('span', 'dim', '—'));
+      return td;
+    }
+    const s = cs.find((c) => c.current) || cs[0];
+    const ok = s.present >= s.listed && s.listed > 0;
+    if (s.current) {
+      td.append(el('span', 'pill ok', 'current'));
+      if (!ok) td.append(el('span', 'partial', ` ${count(s.present)}/${count(s.listed)}`));
+    } else if (ok) {
+      td.append(el('span', 'on-disk', 'kept'));
+    } else {
+      td.append(el('span', 'partial', `partial ${count(s.present)}/${count(s.listed)}`));
+    }
+    if (cs.length > 1) td.append(el('span', 'dim', ` ×${cs.length}`));
+    tipOn(td, `${count(s.present)} of ${count(s.listed)} files · ${bytes(s.bytes)}${cs.map((c) => ` · #${c.seq} ${ctTime(c.at)}${c.newFiles > 0 ? ` (${count(c.newFiles)} new)` : ''}`).join('')}`, m.name);
+    return td;
+  }
+
+  function buildsTable(data, reporting, counts) {
     const blk = el('div', 'dpblk');
-    const h = el('h2', null, `builds on disk · ${m.name}`);
-    blk.append(h);
-    const p = m.pages;
-    if (!p) {
-      h.append(el('span', 'dim', m.reported ? `no pages reported by agent ${m.agentBuild || '?'}` : 'no agent report yet'));
+    blk.id = 'dp-builds';
+    blk.append(buildsHead(data, reporting));
+    if (!data.machines.length) {
+      blk.append(el('span', 'dim', 'no machines listed'));
       return blk;
     }
-    h.append(el('span', 'dim', `${p.releases.length} release${p.releases.length === 1 ? '' : 's'} kept · ${count(p.files)} files · ${bytes(p.bytes)}${p.looseFiles ? ` · ${count(p.looseFiles)} loose (${bytes(p.looseBytes)})` : ''}${p.truncated ? ' · scan cut short' : ''} · scanned ${ctTime(p.scannedAt)}`));
+    if (!reporting.length) return blk;
     const table = el('table', 'dps');
     const thead = el('thead');
     const htr = el('tr');
-    for (const [t, cls, tip] of [['#', 'num dwide', 'the publish number in .releases'], ['build'], ['release', null, 'deploys recorded with this frontend build'], ['published'], ['files', 'num', 'present / listed'], ['size', 'num'], ['new', 'num dwide', 'files this publish added'], ['reloads', 'num'], ['stuck', 'num'], ['state']]) {
+    const head = (t, cls, tip) => {
       const th = el('th', cls);
       th.append(tip ? tipped(t, tip) : t);
-      htr.append(th);
-    }
+      return th;
+    };
+    htr.append(
+      head('build'),
+      head('release', null, 'deploys recorded with this frontend build'),
+      head('published', 'dwide', 'newest publish on any machine'),
+      head('size', 'num dwide', 'largest copy on any machine'),
+      ...reporting.map((m) => head(m.name, 'mach', machineTip(m.pages))),
+      head('reloads', 'num dwide', `stale-chunk reloads, last ${data.eventDays} days`),
+      head('stuck', 'num dwide', `still failing after a reload, last ${data.eventDays} days`),
+    );
     thead.append(htr);
     const tbody = el('tbody');
     table.append(thead, tbody);
-    if (!p.releases.length) {
+    const rows = buildRows(reporting);
+    if (!rows.length) {
       const tr = el('tr');
       const td = el('td', 'empty', 'no kept builds listed yet');
-      td.colSpan = 10;
+      td.colSpan = 6 + reporting.length;
       tr.append(td);
       tbody.append(tr);
     }
-    for (const r of p.releases) {
-      const tags = data.tagsOf(r.build);
+    for (const { build, on, t } of rows) {
+      const tags = [...new Set(data.tagsOf(build))];
       const tagText = !tags.length ? '—' : tags.length <= 2 ? tags.join(', ') : `${tags[tags.length - 1]} … ${tags[0]} (${tags.length})`;
-      const c = counts.get(r.build) || { chunk_reload: 0, chunk_stuck: 0 };
-      const ok = r.present >= r.listed && r.listed > 0;
-      const tr = el('tr', r.current ? 'cur' : null);
-      const state = el('td', 'mono');
-      state.append(r.current ? el('span', 'pill ok', 'current') : el('span', ok ? 'on-disk' : 'partial', ok ? 'kept' : 'partial'));
+      const c = counts.get(build) || { chunk_reload: 0, chunk_stuck: 0 };
+      const copies = [...on.values()].flat();
+      const tr = el('tr', liveEverywhere(build, data) ? 'cur' : null);
+      tr.dataset.build = build;
       tr.append(
-        el('td', 'num mono dim dwide', r.seq),
-        el('td', 'mono', r.build === 'previous' ? 'before retention' : r.build),
+        el('td', 'mono', build === 'previous' ? 'before retention' : build),
         el('td', `mono${tags.length ? '' : ' dim'}`, tagText),
-        el('td', 'mono', ctTime(r.at)),
-        el('td', `num mono${ok ? '' : ' partial'}`, `${count(r.present)}/${count(r.listed)}`),
-        el('td', 'num mono', bytes(r.bytes)),
-        el('td', 'num mono dim dwide', r.newFiles ? `${count(r.newFiles)} · ${bytes(r.newBytes)}` : '·'),
-        el('td', `num mono${c.chunk_reload ? ' hot' : ''}`, c.chunk_reload ? count(c.chunk_reload) : '·'),
-        el('td', `num mono${c.chunk_stuck ? ' bad' : ''}`, c.chunk_stuck ? count(c.chunk_stuck) : '·'),
-        state,
+        el('td', `mono dwide${Number.isFinite(t) ? '' : ' dim'}`, Number.isFinite(t) ? ctTime(new Date(t).toISOString()) : '—'),
+        el('td', 'num mono dwide', bytes(Math.max(...copies.map((r) => r.bytes)))),
+        ...reporting.map((m) => machineCell(m, on.get(m.name))),
+        el('td', `num mono dwide${c.chunk_reload ? ' hot' : ''}`, c.chunk_reload ? count(c.chunk_reload) : '·'),
+        el('td', `num mono dwide${c.chunk_stuck ? ' bad' : ''}`, c.chunk_stuck ? count(c.chunk_stuck) : '·'),
       );
       tbody.append(tr);
     }
@@ -5673,11 +5733,24 @@
     if (box && pickEl) placePicker(box, pickEl);
   });
 
+  function freshBuilds(data) {
+    const blk = dp.built && dp.built.querySelector('#dp-builds');
+    if (!blk) return;
+    const reporting = data.machines.filter((m) => m.pages);
+    const scan = blk.querySelector('.bscan');
+    const fresh = buildsHead(data, reporting).querySelector('.bscan');
+    if (scan && fresh && scan.textContent !== fresh.textContent) scan.textContent = fresh.textContent;
+    for (const th of blk.querySelectorAll('th.mach .tipped')) {
+      const m = reporting.find((x) => x.name === th.dataset.k);
+      if (m) tipOn(th, machineTip(m.pages));
+    }
+  }
+
   function deploysTab() {
     const d0 = dp.data;
     const info = slotInfo();
     const sig = d0
-      ? JSON.stringify([d0.version, d0.deploys.length, d0.versions.length, dp.all, d0.hasLog, d0.from, d0.tried, d0.events, d0.machines.map((m) => [m.name, m.reported, m.pages && m.pages.scannedAt]), dp.error, dp.open, info.slots, info.services, info.events.length, SLOT_NAMES.map((n) => slotHealth(n, info)), dp.busy])
+      ? JSON.stringify([d0.version, d0.deploys.length, d0.versions.length, dp.all, d0.hasLog, d0.from, d0.tried, d0.events, d0.machines.map((m) => [m.name, m.reported, m.pages ? [m.pages.truncated, m.pages.releases] : m.agentBuild]), dp.error, dp.open, info.slots, info.services, info.events.length, SLOT_NAMES.map((n) => slotHealth(n, info)), dp.busy, st.edit])
       : `none|${dp.error || ''}`;
     if (dp.picker && !(pickEl && pickEl.isConnected)) {
       dp.picker = '';
@@ -5719,6 +5792,7 @@
         const word = roughAgo(a.dataset.at, now);
         if (a.textContent !== word) a.textContent = word;
       }
+      if (d0) freshBuilds(d0);
       return dp.built;
     }
     const held = document.activeElement && document.activeElement.closest ? document.activeElement.closest('.scard') : null;
@@ -5766,12 +5840,12 @@
     }
     dblk.append(h, deployTable(data, reporting, counts, shown));
     body.append(dblk);
-    for (const m of [...data.machines].sort((a, b) => (b.hub - a.hub) || (!!b.pages - !!a.pages) || a.name.localeCompare(b.name))) body.append(releasesTable(m, data, counts));
+    body.append(guard('builds on disk', () => buildsTable(data, reporting, counts)));
     body.append(eventsTable(data));
     pane.append(body);
     sec.append(slotStrip(data, info), bar, pane);
     dp.built = sec;
-    dp.sig = sig;
+    dp.sig = problems.has('draw builds on disk') ? '' : sig;
     dp.drawn = sig;
     return sec;
   }

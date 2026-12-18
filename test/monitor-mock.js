@@ -140,6 +140,7 @@ async function noSwap(browser, clock) {
   FAKE.newSample('architecture', { node: 'hub/api', cpu: 71.5 });
   FAKE.setTimingN(9);
   FAKE.setModAllow(1);
+  FAKE.rescan();
   const out = [];
   try {
     await Promise.all(pages.map(async (p) => {
@@ -1838,6 +1839,96 @@ async function dialogsOpenOnSafeButton(browser) {
   return out.join('; ');
 }
 
+const readBuilds = (page) => page.evaluate(() => {
+  const blk = document.querySelector('#dp-builds');
+  if (!blk) return null;
+  const t = blk.querySelector('table.dps');
+  return {
+    head: blk.querySelector('h2').textContent,
+    heads: t ? [...t.querySelectorAll('thead th')].map((h) => h.textContent) : [],
+    rows: t ? [...t.querySelectorAll('tbody tr')].map((r) => ({ build: r.dataset.build || '', cls: r.className, cells: [...r.children].map((c) => c.textContent), tips: [...r.children].map((c) => c.dataset.tip || ''), tab: r.hasAttribute('tabindex'), exp: r.hasAttribute('aria-expanded'), btns: r.querySelectorAll('.bdep').length })) : [],
+    mach: t ? Object.fromEntries([...t.querySelectorAll('th.mach .tipped')].map((x) => [x.dataset.k, x.dataset.tip])) : {},
+    tables: document.querySelectorAll('section.dpsec table.dps').length,
+  };
+});
+
+async function buildsOneTable(browser) {
+  const { context, page, errors } = await open(browser, '#tab=deploys');
+  try {
+    await page.waitForSelector('#dp-builds table.dps tbody tr', { timeout: 20000 });
+    const b = await readBuilds(page);
+    expect(b.tables === 3, `${b.tables} tables on the tab, want deploys, builds and stale chunks`);
+    const want = ['build', 'release', 'published', 'size', 'hub', 'test-machine', 'eve-thinkpad-t490', 'reloads', 'stuck'];
+    expect(want.every((h, i) => b.heads[i] === h), `heads read ${b.heads.join(', ')}`);
+    const col = (n) => b.heads.indexOf(n);
+    expect(b.rows.map((r) => r.build).join(',') === 'aaaaaaa,1a2b3c4,bbbbbbb,ccccccc,ddddddd,previous', `rows in order ${b.rows.map((r) => r.build).join(',')}`);
+    const row = (k) => b.rows.find((r) => r.build === k);
+    const machines = (k) => ['hub', 'test-machine', 'eve-thinkpad-t490'].map((m) => row(k).cells[col(m)]).join(' / ');
+    expect(machines('aaaaaaa') === 'current / current ×2 / current', `aaaaaaa reads ${machines('aaaaaaa')}`);
+    expect(machines('1a2b3c4') === '— / — / kept', `1a2b3c4 reads ${machines('1a2b3c4')}`);
+    expect(machines('bbbbbbb') === 'kept / partial 28/30 / kept', `bbbbbbb reads ${machines('bbbbbbb')}`);
+    expect(b.rows.filter((r) => r.cls.split(' ').includes('cur')).map((r) => r.build).join(',') === 'aaaaaaa', 'the highlight is not on aaaaaaa alone');
+    const rel = b.rows.map((r) => r.cells[col('release')]).join(',');
+    expect(rel === 'v700,—,v699,v698,v697,—', `release cells ${rel}`);
+    const reloads = b.rows.map((r) => r.cells[col('reloads')]).join('');
+    expect(reloads === '··3···', `reloads ${reloads}`);
+    const twice = row('aaaaaaa').tips[col('test-machine')];
+    expect(/#5 /.test(twice) && /#4 /.test(twice) && twice.indexOf('#5') < twice.indexOf('#4'), `the held-twice hint reads ${twice}`);
+    expect(!/CT,/.test(twice), `a comma follows CT in ${twice}`);
+    expect(/2 loose/.test(b.mach['eve-thinkpad-t490'] || ''), `eve's head hint reads ${b.mach['eve-thinkpad-t490']}`);
+    expect(row('previous').cells[0] === 'before retention', `the last row reads ${row('previous').cells[0]}`);
+    expect(!b.rows.some((r) => r.tab || r.exp), 'a builds row opens');
+    expect(!errors.length, `page errors: ${errors.join(' | ')}`);
+    expect(!FAKE.posts.some((p) => p.test === 'buildsOneTable'), 'the test posted');
+    return `one table: ${b.rows.length} builds, a column per machine, current ×2, partial 28/30 and missing marked, highlight only where live everywhere`;
+  } finally {
+    await context.close();
+  }
+}
+
+async function buildsEdgeStates(browser) {
+  const out = [];
+  const look = async (setup, edit) => {
+    FAKE.reset(setup);
+    if (edit) FAKE.setDeploys(edit);
+    const { context, page, errors } = await open(browser, '#tab=deploys');
+    try {
+      await page.waitForSelector('#dp-builds', { timeout: 20000 });
+      await frames(page);
+      const b = await readBuilds(page);
+      expect(!errors.length, `page errors: ${errors.join(' | ')}`);
+      return b;
+    } finally {
+      await context.close();
+    }
+  };
+  let b = await look({});
+  expect(!b.heads.includes('eve-thinkpad-t490') && b.heads.includes('hub') && b.heads.includes('test-machine'), `default heads ${b.heads.join(', ')}`);
+  expect(/eve-thinkpad-t490: no pages reported by agent ccccccc/.test(b.head), `the head line reads ${b.head}`);
+  out.push('a machine with no pages is named in the head');
+  b = await look({ one: true });
+  expect(b.heads.filter((h) => ['hub', 'test-machine', 'eve-thinkpad-t490'].includes(h)).join(',') === 'hub' && b.rows.length === 3, `one machine: ${b.heads.join(', ')} with ${b.rows.length} rows`);
+  out.push('one machine, one column');
+  b = await look({}, (d) => ({ ...d, machines: d.machines.map((m) => ({ ...m, pages: m.pages ? { ...m.pages, releases: [] } : null })) }));
+  expect(b.rows.length === 1 && b.rows[0].cells[0] === 'no kept builds listed yet', `empty lists: ${b.rows.map((r) => r.cells.join(' ')).join(' / ')}`);
+  out.push('empty lists say so');
+  b = await look({}, (d) => ({ ...d, machines: d.machines.map((m, i) => ({ ...m, reported: i !== 0, pages: null })) }));
+  expect(!b.heads.length && /hub: no agent report yet/.test(b.head), `no pages anywhere: ${b.head} with ${b.heads.length} heads`);
+  out.push('no pages, no table');
+  FAKE.reset({});
+  FAKE.setDeploys((d) => ({ ...d, machines: [] }));
+  const { context, page } = await open(browser, '#tab=deploys');
+  try {
+    await page.waitForSelector('#dp-builds', { timeout: 20000 });
+    const txt = await page.$eval('#dp-builds', (e) => e.textContent);
+    expect(/no machines listed/.test(txt) && !(await page.$('#dp-builds table')), `no machines: ${txt}`);
+  } finally {
+    await context.close();
+  }
+  out.push('no machines listed');
+  return out.join(', ');
+}
+
 const NEW = [
   { name: 'hostHoldsStill', fn: hostHoldsStill },
   { name: 'errorRowsByKeyboard', fn: errorRowsByKeyboard },
@@ -1859,6 +1950,8 @@ const NEW = [
   { name: 'reviewAsksHold', fn: reviewAsksHold },
   { name: 'emptyLogStillLists', fn: emptyLogStillLists, setup: { noLog: true } },
   { name: 'mainVersionFromPages', fn: mainVersionFromPages },
+  { name: 'buildsOneTable', fn: buildsOneTable, setup: { disk: 'mixed' } },
+  { name: 'buildsEdgeStates', fn: buildsEdgeStates },
   { name: 'deployFlowStaysOnTheFake', fn: deployFlowStaysOnTheFake, writes: ['/api/monitor/slots/deploy'] },
   { name: 'noTitlesAnywhere', fn: noTitlesAnywhere },
   { name: 'hintsFollowHoverAndKeys', fn: hintsFollowHoverAndKeys },
