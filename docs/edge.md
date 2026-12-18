@@ -73,14 +73,16 @@ without cookies to nginx (cached 5 min, `s-maxage=300`) and on to the api (`api/
 api answers the `<title>`, description, Open Graph and Twitter tags:
 
 - `/groups/<name>`: `join <title>` (`join <title> · nodentity` in `<title>`), the about cut to 150
-  (or `<n> members`, `1 member`), theme-color, and `/api/og/groups/<name>.png?v=<hash>`. With no
+  (or `<n> members`, `1 member`), theme-color, and `/api/og/groups/<name>.<png|jpg>?v=<hash>` (png when
+  the group has no icon and no banner, jpg otherwise). With no
   title the name loses its `-<tag>` suffix. A private, adult or
   missing group gets the site card, word for word, so nothing about it leaks.
   The url and image use the group's current slug. An old slug (`group_slugs`) gets a 301 to
   `/groups/<slug>` with the rest of the path and the query kept: `@group_page` in the Caddyfile
   sends every `/groups/*` page through the head first and passes anything but a 2xx straight on.
 - `/about-me/<name>`: the picture alone. The head is `<title>`, canonical, `og:type`, `og:url`, `og:image`
-  (`/api/og/about/<name>.png?v=<hash of the name and avatar>`) with its width and height,
+  (`/api/og/about/<name>.<png|jpg>?v=<hash of the name and avatar>`, png only for the centred card with no
+  avatar) with its type, width and height,
   `twitter:card summary_large_image` and `twitter:image`; no `og:title`, `og:description`, `og:site_name`,
   `twitter:title`, `twitter:description` or description, so Discord draws the image with no words (Discord
   only reads `<title>` together with `<meta name="description">`, so the tab title alone adds none). The card is a picture of the
@@ -94,24 +96,60 @@ api answers the `<title>`, description, Open Graph and Twitter tags:
   the card is the centred one: `#0f1115`, a black fade from 0 to 55% over the
   bottom 40%, the profile picture (else the generated face) as a 280 px circle at y 280 with a 6 px ring, and the name
   in Geist Bold 64 px centred 56 px above the foot.
-- anything else: the site card, `/api/og/site.png`.
+- anything else: the site card: `nodentity`, the description, theme-color `#4f8bff` and
+  `/api/og/site.jpg?v=<hash>`. The hash covers `SITE_RENDER` and the live numbers drawn on it.
 
 Every value is HTML-escaped, and `[ ] { }` too, because caddy runs the included head as a template.
 When the api is down or refuses (429), nginx answers `<title>nodentity</title>` (`@no_head`), and if
 even that fails caddy serves the plain `index.html` (`@shell_unshared`), so the page always loads.
 
-The cards are 1200x630 PNGs drawn by resvg with Geist Bold and Geist Mono SemiBold (`api/src/share/`, both OFL). The site
-card: banner or color fill, a dark fade, the icon or the generated face at 160 px and the name,
-`nodentity.xyz` top right and the invite line bottom right. Group cards (`group_svg`): the banner or
-the dark base, tinted with the group color (the site accent `#4f8bff` when it has none), the icon or
-face at 208 px, the name and `<n> members`, a `join now` button in the group color with white or
-black text, whichever contrasts more (always at least 4.5:1), and the logo plus
-`nodentity.xyz/groups/<slug>` top right, with the `>inb4 dis ip-grabber` greentext (Geist Mono
-SemiBold, 29 px `#789922` with a 6 px white outline, no box; the 33 px address and its 57 px logo, which has a 3 px
-outline, sit 5 px apart) top left on the same line; the address shrinks before it reaches it. `GROUP_RENDER` is in the group `?v=` hash; bump it when the
-group card changes so Discord refetches. At most two draw at once, each api keeps
-96 for 10 min, `?v=` changes when the group or profile changes, and `/api/og/*.png` is limited to
-30 a minute per address (`share-card` in `ratelimit.rs`).
+The cards are 1200x630, drawn by resvg with Geist Bold, SemiBold and Medium (`api/src/share/`, OFL).
+
+The site card (`site_svg`, on its own so it is easy to swap): `#0f1115`, the pixel face wall from
+`bury::wall` (seed `nodentity`, 170 px faces outlined in the base colour) at 42% under a left-to-right
+fade of the base colour, a blue glow, the mascot (`share/mascot.png`, a copy of `frontend/public/icon-512.png`)
+at its native 512 px on the right, bottom aligned, drawn with `optimizeSpeed` so the pixels stay sharp.
+On the left: `nodentity` (Geist Bold up to 136 px), `join, no account needed` in light blue, the live
+totals (`1,234 threads · 9,876 posts`), `newest thread` with the board as a `/<slug>/` pill in the
+board colour (`hsl(hue 55% 62%)`, black or white text) and the subject cut to 8 words and the column
+width, and `nodentity.xyz`. A strip of eight board colours runs along the foot. The live numbers count
+threads and their replies on boards and threads that are not archived; the newest thread is the most
+recent such thread. They are read at most every 15 min per api (on the first head or site image after
+that), retried after a minute when postgres fails or takes over 2 s, and the card keeps the last good
+numbers meanwhile. With no numbers at all the name and the invite line sit in the middle.
+
+Group cards (`group_svg`): the banner or the face banner in the group colour, the icon or face, the
+name, the members and the about. The members drawn (and hashed) are exact up to 9, then `10+`, `20+`,
+`50+`, `100+`, `200+`, `500+`, `1k+`, `2k+`, `5k+`, `10k+`, so a join or leave rarely changes the url;
+the head description keeps the exact count. `GROUP_RENDER` is in the group `?v=` hash; bump it when
+the group card changes so Discord refetches.
+
+Images (`/api/og/site.<png|jpg>`, `/api/og/groups/<name>.<png|jpg>`, `/api/og/about/<name>.<png|jpg>`):
+
+- the extension picks the format. If that file would be over 150 KB the card is sent as jpeg at
+  quality 85, 75, 65 or 55, whichever first fits, and `Content-Type` always says what was sent. The head
+  points at the format that is smaller for that kind of card and says so in `og:image:type`.
+  Old `.png` links keep working.
+- `?v=` equal to the card's current hash: `public, max-age=31536000, s-maxage=31536000, immutable`.
+  Missing or old `?v=`: `public, max-age=300, s-maxage=300`, with the current card. ETag and 304 either way.
+- at most two draw at once (`RENDERING`), off the async threads. Each api keeps 96 drawn cards for 10 min
+  by hash, and the last good card per card name (with its pictures, so a changed picture is never
+  shown from it). When no draw slot frees up in 3 s, the draw fails, or postgres fails, the answer is
+  that last good card, else the last site card, with `public, max-age=60, s-maxage=60`; 503 only
+  when neither exists yet. A private, adult or missing group or profile gets the site card.
+- limited to 30 a minute per address (`share-card` in `ratelimit.rs`).
+
+Render every card from sample art, and see sizes and timings:
+
+```
+cd api && OG_OUT=/tmp/og-report/after cargo test write_sample_cards -- --ignored --nocapture
+```
+
+Check a live page as Discord, Twitter, Slack, Telegram and Facebook see it, then its image:
+
+```
+scripts/og-check.sh https://nodentity.xyz / /groups/<name> /about-me/<name>
+```
 
 Check it:
 
