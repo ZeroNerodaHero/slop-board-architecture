@@ -42,23 +42,29 @@ export function AuditPanel({ open, onClose, onRefused }: { open: boolean; onClos
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
+  const seq = useRef(0);
 
   const fetchPage = useCallback(
     (before: number | undefined) => {
+      const n = ++seq.current;
       setBusy(true);
       setError(null);
       return getAudit({ before, actor: actor ?? undefined, kind: kind ?? undefined })
         .then((p) => {
+          if (n !== seq.current) return;
           setRows((old) => (before && old ? [...old, ...p.rows] : p.rows));
           setActors(p.actors);
           setMore(p.more);
           setNow(Date.now());
         })
         .catch((err: unknown) => {
+          if (n !== seq.current) return;
           if (err instanceof ApiError && err.status === 403) return onRefused();
           setError(err instanceof ApiError ? err.message : 'could not load the log');
         })
-        .finally(() => setBusy(false));
+        .finally(() => {
+          if (n === seq.current) setBusy(false);
+        });
     },
     [actor, kind, onRefused]
   );

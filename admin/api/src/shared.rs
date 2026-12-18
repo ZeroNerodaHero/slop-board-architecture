@@ -179,7 +179,7 @@ mod tests {
         assert_eq!(log_in(&app, "198.51.100.3", "pl-gina", "pl-gina-password-2").await.unwrap_err().0, StatusCode::UNAUTHORIZED);
         assert_eq!(ask(&app, "nope").await.unwrap_err().0, StatusCode::UNAUTHORIZED);
 
-        let lines = app.audit.find(&crate::audit::Filter::default()).await.rows;
+        let lines = app.audit.find(&crate::audit::Filter::default()).await.unwrap().rows;
         let logins: Vec<String> = lines.iter().rev().filter(|l| l["action"].as_str().unwrap().starts_with("login")).map(|l| format!("{} {}", l["action"].as_str().unwrap(), l["site"].as_str().unwrap())).collect();
         assert_eq!(logins, ["login stats", "login.failed stats", "login.failed stats", "login.failed stats", "login.failed stats", "login.failed stats", "login stats", "login.failed stats"]);
         assert!(!serde_json::to_string(&lines).unwrap().contains(&token), "no token in the log");
@@ -228,7 +228,7 @@ mod tests {
         assert_eq!(ask(&app, &fresh).await.unwrap_err().0, StatusCode::UNAUTHORIZED);
         assert_eq!(logout(State(app.clone()), None).await.unwrap().status(), StatusCode::NO_CONTENT);
 
-        let changed = app.audit.find(&crate::audit::Filter::default()).await.rows.into_iter().find(|l| l["action"] == "account.password_changed").unwrap();
+        let changed = app.audit.find(&crate::audit::Filter::default()).await.unwrap().rows.into_iter().find(|l| l["action"] == "account.password_changed").unwrap();
         assert_eq!((changed["site"].clone(), changed["actor"].clone()), (json!("stats"), json!("pl-ivy")));
         std::fs::remove_dir_all(dir).unwrap();
     }

@@ -450,7 +450,7 @@ mod tests {
         let m = me_of(&app, &env).await;
         assert_eq!((m["user"].clone(), m["account"].clone(), m["level"].clone(), m["manager"].clone(), m["editing"].clone()), (json!(app.login.user), json!(null), json!("view"), json!(false), json!("off")));
 
-        let lines = app.audit.find(&crate::audit::Filter::default()).await.rows;
+        let lines = app.audit.find(&crate::audit::Filter::default()).await.unwrap().rows;
         assert!(lines.iter().filter(|l| l["action"] == "login").all(|l| l["site"] == "admin"));
         std::fs::remove_dir_all(dir).unwrap();
     }
