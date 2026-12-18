@@ -270,7 +270,7 @@ function Tab({ dm, selected, reachable, side, onKey }: TabProps) {
           }}
           className={cn(
             'absolute -right-1.5 -top-1.5 flex h-4 w-4 items-center justify-center rounded-control border border-primaryStroke bg-backgroundSecondary text-textSecondary',
-            'opacity-0 transition-opacity duration-150 hover:border-primaryBlue hover:text-textPrimary focus-visible:opacity-100 focus-visible:outline-none group-hover/tab:opacity-100'
+            'opacity-0 transition-opacity duration-150 hover:border-primaryBlue hover:text-textPrimary focus-visible:border-primaryBlue focus-visible:opacity-100 focus-visible:outline-none group-hover/tab:opacity-100'
           )}
         >
           <RiCloseLine aria-hidden size={10} />
@@ -336,7 +336,7 @@ function NoFriends({ name }: { name: string }) {
 function PickFailed() {
   return (
     <div id="friend-chat-pick-failed" className="flex h-full flex-col items-center justify-center gap-3 p-4">
-      <p className="text-center text-textSecondary">could not load</p>
+      <p className="text-center text-sm text-textSecondary">could not load</p>
       <Button id="friend-chat-pick-retry" size="sm" onClick={() => void loadFollowing()}>
         try again
       </Button>

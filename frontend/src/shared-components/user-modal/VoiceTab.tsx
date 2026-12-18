@@ -293,30 +293,28 @@ function InputMode({ held }: { held: boolean }) {
             />
           </div>
         ) : (
-          <div className="flex flex-col gap-3">
-            <div className="flex flex-col gap-1">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-sm font-semibold text-textSecondary">release delay</span>
-                <span id="voice-ptt-delay-value" className="text-sm tabular-nums text-textTertiary">
-                  {delay} ms
-                </span>
-              </div>
-              <Slider
-                id="voice-ptt-delay"
-                tone="thin"
-                ariaLabel="release delay"
-                min={0}
-                max={PTT_DELAY_MAX}
-                step={50}
-                value={delay}
-                format={(v) => `${v} ms`}
-                onChange={setVoicePttDelay}
-                className="max-md:h-11"
-              />
+          <div className="flex flex-col gap-1">
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex items-center gap-2 text-sm font-semibold text-textSecondary">
+                release delay
+                <Info tip="only works while this tab is focused" />
+              </span>
+              <span id="voice-ptt-delay-value" className="text-sm tabular-nums text-textTertiary">
+                {delay} ms
+              </span>
             </div>
-            <p id="voice-ptt-note" className="text-sm text-textTertiary">
-              only works while this tab is focused
-            </p>
+            <Slider
+              id="voice-ptt-delay"
+              tone="thin"
+              ariaLabel="release delay"
+              min={0}
+              max={PTT_DELAY_MAX}
+              step={50}
+              value={delay}
+              format={(v) => `${v} ms`}
+              onChange={setVoicePttDelay}
+              className="max-md:h-11"
+            />
           </div>
         )}
       </div>

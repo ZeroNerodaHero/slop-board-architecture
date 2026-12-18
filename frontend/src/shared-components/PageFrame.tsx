@@ -384,7 +384,7 @@ export function PageFrame({
       >
         <ShellRow
           headerRef={headerRef}
-          className={cn(titled ? cn('mb-6', SHELL_LINE) : '-mb-16', fit && 'md:shrink-0')}
+          className={cn(titled ? cn('mb-6', SHELL_LINE) : '-mb-16', fit && 'md:top-0 md:shrink-0')}
           start={
             title && (
               <div className="flex min-w-0 items-center gap-4">

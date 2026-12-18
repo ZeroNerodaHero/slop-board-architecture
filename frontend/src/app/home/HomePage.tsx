@@ -54,7 +54,7 @@ function Part({
 }) {
   return (
     <section id={id} aria-labelledby={`${id}-title`} data-title={title} className={className}>
-      <h2 className="sticky top-[var(--banner-h,0px)] z-30 flex h-16 w-fit items-center gap-2 max-md:static">
+      <h2 className="sticky top-0 z-30 flex h-16 w-fit items-center gap-2 max-md:static">
         {titleControl ? (
           titleControl
         ) : to && label ? (
@@ -195,14 +195,14 @@ function Groups({ rows: fit }: { rows: number }) {
           id="home-groups-failed"
           aria-live="polite"
           className={cn(
-            'flex items-center justify-center gap-3 rounded-card border border-dashed border-secondaryStroke px-6 text-center md:absolute md:inset-0',
+            'flex items-center justify-center gap-3 rounded-card border border-dashed border-secondaryStroke px-6 text-center md:absolute md:inset-x-0 md:bottom-2 md:top-0',
             inline ? 'flex-row' : 'flex-col'
           )}
           style={phone ? { height: failedHeight } : undefined}
         >
           {!inline && <RiCompass3Line aria-hidden size={32} className="text-textTertiary" />}
           <p className="text-textSecondary">groups did not load</p>
-          <Button className={inline ? undefined : 'mt-2'} disabled={query.isFetching} onClick={() => void query.refetch()}>
+          <Button size="sm" className={inline ? undefined : 'mt-2'} disabled={query.isFetching} onClick={() => void query.refetch()}>
             try again
           </Button>
         </div>
@@ -211,7 +211,7 @@ function Groups({ rows: fit }: { rows: number }) {
         <div
           id="home-groups-empty"
           aria-live="polite"
-          className="flex flex-col items-center justify-center gap-3 rounded-card border border-dashed border-secondaryStroke px-6 text-center max-md:h-64 md:absolute md:inset-0"
+          className="flex flex-col items-center justify-center gap-3 rounded-card border border-dashed border-secondaryStroke px-6 text-center max-md:h-64 md:absolute md:inset-x-0 md:bottom-2 md:top-0"
         >
           <RiCompass3Line aria-hidden size={32} className="text-textTertiary" />
           <p className="text-textSecondary">no groups yet</p>
@@ -271,7 +271,7 @@ export function HomePage() {
             <Part id="home-stats" title="stats" line={OFFLINE_LINE} heading="stats" className="shrink-0">
               <HomeStats />
             </Part>
-            <div ref={box} className="min-h-0 flex-1 overflow-hidden max-md:overflow-visible max-md:min-h-64">
+            <div ref={box} className="min-h-0 flex-1 overflow-hidden max-md:overflow-visible">
               <Groups rows={phone ? 6 : groupRows} />
             </div>
           </div>

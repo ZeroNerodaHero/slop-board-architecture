@@ -65,7 +65,7 @@ export function GroupsTab() {
   return (
     <div className="divide-y divide-primaryStroke">
       <Block title="groups">
-        {loaded !== true && (
+        {loaded !== true && mine.length === 0 && (
           <div className="relative">
             {loaded === false ? (
               <div aria-hidden className={GRID}>
@@ -102,7 +102,7 @@ export function GroupsTab() {
             ))}
           </ul>
         )}
-        <Status id="group-status" text={loaded === false ? '' : status} quiet />
+        <Status id="group-status" text={loaded === false && mine.length === 0 ? '' : status} quiet />
       </Block>
     </div>
   );

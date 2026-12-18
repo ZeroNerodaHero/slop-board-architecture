@@ -30,7 +30,11 @@ test('the voice activity slider has a visible label', () => {
 test('failed groups hide the loading bones and show one notice', () => {
   const file = src('GroupsTab.tsx');
   assert.match(file, /loaded === false \? \(\s*<div aria-hidden className=\{GRID\}>/);
-  assert.match(file, /<Status id="group-status" text=\{loaded === false \? '' : status\} quiet \/>/);
+  assert.match(file, /<Status id="group-status" text=\{loaded === false && mine\.length === 0 \? '' : status\} quiet \/>/);
+});
+
+test('a failed refresh never shows the failed box over a list', () => {
+  assert.match(src('GroupsTab.tsx'), /\{loaded !== true && mine\.length === 0 && \(/);
 });
 
 test('the push to talk key slot is there in both modes', () => {

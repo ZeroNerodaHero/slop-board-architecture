@@ -85,7 +85,7 @@ function Loaded({ name, page, mine, onSaved }: { name: string; page: AboutPage; 
     <>
       {shown.length > 0 && (
         <section id={`profile-${name}`} aria-label={name}>
-          <PageView blocks={page.blocks} cols={page.cols} meta={meta} name={name} id={`profile-${name}`} />
+          <PageView blocks={page.blocks} cols={page.cols} meta={meta} name={name} id={`profile-${name}`} keepSocials={open && inPage} />
         </section>
       )}
       {open ? (

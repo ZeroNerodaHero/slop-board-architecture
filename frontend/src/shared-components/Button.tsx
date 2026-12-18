@@ -24,13 +24,11 @@ const DISABLED_HOVER: Record<ButtonVariant, string> = {
   'outline-danger': 'disabled:hover:border-decrease disabled:hover:bg-transparent'
 };
 
+const FOCUS = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue';
+
 const SIZES: Record<ButtonSize, string> = {
-  md: 'px-5 py-3 disabled:cursor-default',
-  sm: cn(
-    'px-3 py-1.5 text-sm max-md:min-h-11',
-    'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue',
-    'disabled:cursor-not-allowed'
-  )
+  md: cn('px-5 py-3 disabled:cursor-default', FOCUS),
+  sm: cn('px-3 py-1.5 text-sm max-md:min-h-11', FOCUS, 'disabled:cursor-not-allowed')
 };
 
 const DIM: Record<ButtonSize, string> = {
