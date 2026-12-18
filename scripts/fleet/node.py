@@ -801,6 +801,21 @@ class Node:
                 out.append(f"{svc} {image.rsplit(':', 1)[1]}")
         return sorted(out)
 
+    def pull(self, tag):
+        if not TAG_RE.match(tag):
+            sys.exit(f"bad --pull tag '{tag}'")
+        for name in ("api", "pages"):
+            ref = f"{self.images}nodentity-{name}:{tag}"
+            if self.dry:
+                print("[dry-run] docker pull", ref)
+                continue
+            if subprocess.run(["docker", "image", "inspect", ref], capture_output=True).returncode == 0:
+                continue
+            r = subprocess.run(["docker", "pull", "-q", ref], text=True, capture_output=True)
+            if r.returncode != 0:
+                sys.exit(f"could not pull {ref}: {((r.stderr or '') + (r.stdout or '')).strip()[-300:]}")
+        print(f"have nodentity-api and nodentity-pages at {tag}")
+
     def publish_pages(self, tag):
         tag = tag or self.tag
         if not TAG_RE.match(tag):
@@ -1233,6 +1248,7 @@ def main():
     p.add_argument("--tag", help="image tag to run. saved for next time, auto follows the hub's tag (this checkout's when the hub doesn't say)")
     p.add_argument("--pages", nargs="?", const="", metavar="TAG", help="publish only the pages at TAG (this machine's tag if not given) for the html the api serves. touches no other service and saves nothing")
     p.add_argument("--replicas", metavar="api=3,chat=2", help="how many instances of api, chat and events run here, 1 to 8 each. the extra ones listen on 4012-4038 on the tunnel address. a service not named keeps its count. saved for next time; --start applies it, and a lower count drains and removes the extra ones")
+    p.add_argument("--pull", metavar="TAG", help="pull the api and pages images at TAG and save nothing, so a roll or publish after it finds them here")
     p.add_argument("--roll", nargs="?", const="all", metavar="api,chat", help="restart api, chat and events one instance at a time: fleet drains it, it comes back on the image this machine is set to, fleet sees it healthy, then the next. the same image is fine. one that doesn't come back goes back to the image it ran before and the roll stops. --start rolls only what changed")
     p.add_argument("--no-roll", action="store_true", help="with --start or --services: recreate what changed all at once, as before rolls, with no drain. for when the roll itself is broken")
     p.add_argument("--force", action="store_true", help="roll even when the hub's fleet doesn't answer: no drain through fleet, only the instance's own (DRAIN_GRACE 7s, so caddy's 5s check sees it go)")
@@ -1257,6 +1273,8 @@ def main():
     roll = not a.no_roll
     if a.stop_all:
         node.stop_all()
+    elif a.pull is not None:
+        node.pull(a.pull)
     elif a.pages is not None:
         node.publish_pages(a.pages)
     elif a.status:

@@ -39,6 +39,15 @@ if [ -n "$images" ] && ! printf '%s' "$images" | grep -Eq '^[A-Za-z0-9._:/-]+$';
   exit 1
 fi
 
+for name in pages api; do
+  ref="${images}nodentity-${name}:${version}"
+  docker image inspect "$ref" >/dev/null 2>&1 && continue
+  if [ -z "$images" ] || ! docker pull -q "$ref" >/dev/null; then
+    echo "could not pull $ref, nothing changed" >&2
+    exit 1
+  fi
+done
+
 net="$(docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{println $k}}{{end}}' "$src" | head -n 1)"
 if ! printf '%s' "$net" | grep -Eq '^[A-Za-z0-9_.-]+$'; then
   echo "bad docker network" >&2

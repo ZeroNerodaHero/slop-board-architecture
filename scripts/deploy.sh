@@ -1297,6 +1297,31 @@ redeploy_stats() {
   sync_caddy
 }
 
+target_pulls() {
+  local t s need=" "
+  for t in ${TARGETS[@]+"${TARGETS[@]}"}; do
+    case "$t" in
+      frontend) s="pages" ;;
+      api|stats) s="api" ;;
+      voice) if voice_on; then s="voice"; else s=""; fi ;;
+      compose) if voice_on; then s="$APP_IMAGE_SERVICES"; else s="pages api"; fi ;;
+      *) s="" ;;
+    esac
+    for s in $s; do
+      case "$need" in *" $s "*) ;; *) need="$need$s " ;; esac
+    done
+  done
+  printf '%s' "$need" | xargs
+}
+
+pull_targets() {
+  [ "${IMAGES_MODE:-0}" = 1 ] || return 0
+  local need s; need="$(target_pulls)"
+  [ -n "$need" ] || return 0
+  say "pulling every image first, so nothing changes unless all are here: $need"
+  for s in $need; do build_one "$s"; done
+}
+
 redeploy_targets() {
   local t voice=0
   for t in ${TARGETS[@]+"${TARGETS[@]}"}; do
@@ -1777,6 +1802,7 @@ partial_deploy() {
   refresh_env
   ensure_db_password
   check_stats_env
+  pull_targets
   if [ "$IMAGES_MODE" = 1 ]; then setup_images_mode; else setup_build_mode; fi
   use_replicas
   say "redeploying: ${TARGETS[*]}   (PUBLIC_IP=$PUBLIC_IP from $ENV_FILE, $([ "$IMAGES_MODE" = 1 ] && echo "images $IMAGES tag $TAG" || echo "building, BUILD=$BUILD"))"
