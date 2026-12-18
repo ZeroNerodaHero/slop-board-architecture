@@ -59,16 +59,28 @@ pub(crate) async fn record(db: &PgPool, version: &str, commit: &str) -> anyhow::
     let subject = clean(&std::env::var("DEPLOY_SUBJECT").unwrap_or_default(), MAX_SUBJECT);
     let by = clean(&std::env::var("DEPLOYED_BY").unwrap_or_default(), MAX_DEPLOYER);
     let build = pages_build(&pages_dir());
-    sqlx::query("INSERT INTO deploys (release, commit, subject, deployed_by, build) VALUES ($1, $2, $3, $4, $5)")
-        .bind(version)
-        .bind(commit)
-        .bind(&subject)
-        .bind(&by)
-        .bind(&build)
-        .execute(db)
-        .await?;
-    println!("{version}");
+    if insert(db, version, commit, &subject, &by, &build).await? {
+        println!("{version}");
+    } else {
+        println!("{version} already recorded");
+    }
     Ok(())
+}
+
+pub(crate) async fn insert(db: &PgPool, version: &str, commit: &str, subject: &str, by: &str, build: &str) -> Result<bool, sqlx::Error> {
+    let done = sqlx::query(
+        "INSERT INTO deploys (release, commit, subject, deployed_by, build) \
+         SELECT $1, $2, $3, $4, $5 \
+         WHERE NOT EXISTS (SELECT 1 FROM (SELECT release, commit FROM deploys ORDER BY id DESC LIMIT 1) newest WHERE newest.release = $1 AND newest.commit = $2)",
+    )
+    .bind(version)
+    .bind(commit)
+    .bind(subject)
+    .bind(by)
+    .bind(build)
+    .execute(db)
+    .await?;
+    Ok(done.rows_affected() == 1)
 }
 
 #[derive(Serialize, Debug, PartialEq)]
@@ -151,5 +163,25 @@ mod tests {
         assert!(list(&pool, 5, mine.id).await.unwrap().is_empty());
         let before = list(&pool, 5, mine.id - 1).await.unwrap();
         assert_eq!(before.iter().map(|d| d.id).collect::<Vec<_>>(), vec![mine.id]);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn the_same_release_twice_in_a_row_is_one_row() {
+        let pool = crate::auth::tests::test_db().await;
+        let run = format!("v8{}", std::process::id() % 100000);
+        let other = format!("{run}0");
+        let rows = |r: String| {
+            let pool = pool.clone();
+            async move { sqlx::query_scalar::<_, i64>("SELECT count(*) FROM deploys WHERE release = $1").bind(r).fetch_one(&pool).await.unwrap() }
+        };
+        assert!(insert(&pool, &run, "00cc9602", "s", "b", "x").await.unwrap());
+        assert!(!insert(&pool, &run, "00cc9602", "s", "b", "x").await.unwrap());
+        assert_eq!(rows(run.clone()).await, 1);
+        assert!(insert(&pool, &run, "abc1234", "s", "b", "x").await.unwrap());
+        assert!(insert(&pool, &other, "abc1234", "s", "b", "x").await.unwrap());
+        assert!(insert(&pool, &run, "abc1234", "s", "b", "x").await.unwrap());
+        assert_eq!(rows(run.clone()).await, 3);
+        sqlx::query("DELETE FROM deploys WHERE release = $1 OR release = $2").bind(&run).bind(&other).execute(&pool).await.unwrap();
     }
 }

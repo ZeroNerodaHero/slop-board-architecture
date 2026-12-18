@@ -1,0 +1,33 @@
+name: deploy-script-check
+
+on:
+  pull_request:
+    paths:
+      - 'scripts/deploy.sh'
+      - 'scripts/slot-apply.sh'
+      - 'test/fleet/release-record-test.sh'
+      - '.github/workflows/deploy-script-check.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/deploy.sh'
+      - 'scripts/slot-apply.sh'
+      - 'test/fleet/release-record-test.sh'
+      - '.github/workflows/deploy-script-check.yml'
+
+concurrency:
+  group: deploy-script-check-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - run: for f in scripts/deploy.sh scripts/slot-apply.sh; do bash -n "$f"; done
+
+      - run: bash test/fleet/release-record-test.sh
