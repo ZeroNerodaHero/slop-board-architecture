@@ -116,6 +116,7 @@ pub(crate) fn purge_paths(kind: Kind, id: Uuid) -> Vec<String> {
     let base = format!("/api/{}/{id}", kind.route());
     match kind {
         Kind::File => vec![base.clone(), format!("{base}?download=1"), format!("{base}?poster=1")],
+        Kind::Image => [base.clone(), format!("{base}?show=1")].into_iter().chain(crate::chat_images::THUMB_SIDES.map(|side| format!("{base}?thumb={side}"))).collect(),
         _ => vec![base.clone(), format!("{base}?show=1")],
     }
 }
@@ -371,7 +372,12 @@ mod tests {
         let id = Uuid::from_u128(7);
         assert_eq!(
             purge_paths(Kind::Image, id),
-            vec![format!("/api/chat-images/{id}"), format!("/api/chat-images/{id}?show=1")]
+            vec![
+                format!("/api/chat-images/{id}"),
+                format!("/api/chat-images/{id}?show=1"),
+                format!("/api/chat-images/{id}?thumb=160"),
+                format!("/api/chat-images/{id}?thumb=320")
+            ]
         );
         assert_eq!(
             purge_paths(Kind::Video, id),

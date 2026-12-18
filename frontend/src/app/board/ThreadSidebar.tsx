@@ -12,6 +12,7 @@ import { ICON_BUTTON } from '@/shared-components/Collapsible'
 import { focusOnOpen, SHEET_CLOSE, SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet'
 import { Bone } from '@/shared-components/Skeleton'
 import { Tooltip } from '@/shared-components/Tooltip'
+import { thumbSrc } from '@/infra/thumb'
 import { cn } from '@/utils/cn'
 
 type ListVariant = 'a' | 'b' | 'c' | 'd' | 'e' | 'f'
@@ -183,7 +184,7 @@ function ThreadRow({
           <>
             {card.thumb && (
               <span className="relative block aspect-[8/5] w-full overflow-hidden bg-background">
-                <img src={card.thumb} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover" />
+                <img src={thumbSrc(card.thumb, 320)} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover" />
                 <CardStats card={card} now={now} />
               </span>
             )}
@@ -206,7 +207,7 @@ function ThreadRow({
           <>
             {card.thumb ? (
               <span className="relative block aspect-square w-full overflow-hidden rounded-card bg-background">
-                <img src={card.thumb} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover" />
+                <img src={thumbSrc(card.thumb, 320)} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover" />
                 <CardStats card={card} now={now} />
               </span>
             ) : (
@@ -233,7 +234,7 @@ function ThreadRow({
           ),
           <>
             <span className="h-5 w-5 shrink-0 overflow-hidden rounded-control border border-primaryStroke bg-background">
-              {card.thumb && <img src={card.thumb} alt="" className="h-full w-full object-cover" />}
+              {card.thumb && <img src={thumbSrc(card.thumb, 160)} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover" />}
             </span>
             {title('min-w-0 flex-1 truncate text-xs font-normal text-textPrimary')}
             {card.replies > 0 && count}

@@ -1,6 +1,7 @@
 import { RiChat3Line } from '@remixicon/react'
 import { Link } from 'react-router-dom'
 
+import { thumbSrc } from '@/infra/thumb'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { ago } from '@/utils/since'
 
@@ -51,7 +52,7 @@ export function ThreadRow({
         </span>
         {thumb && (
           <span className="h-16 w-16 shrink-0 self-end overflow-hidden rounded-card border border-primaryStroke bg-background">
-            <img src={thumb} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover" />
+            <img src={thumbSrc(thumb, 160)} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover" />
           </span>
         )}
       </Link>
