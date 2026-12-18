@@ -1,7 +1,10 @@
 use sqlx::postgres::PgPool;
 use sqlx::{Connection, Executor};
 
-const MIGRATIONS: &[(&str, &str)] = &[("0001-baseline", include_str!("../migrations/0001-baseline.sql"))];
+const MIGRATIONS: &[(&str, &str)] = &[
+    ("0001-baseline", include_str!("../migrations/0001-baseline.sql")),
+    ("0002-missing-indexes", include_str!("../migrations/0002-missing-indexes.sql")),
+];
 
 pub(crate) async fn ensure(db: &PgPool) -> anyhow::Result<()> {
     let mut conn = db.acquire().await?;
@@ -88,6 +91,26 @@ mod tests {
         let started = std::time::Instant::now();
         assert!(wait_for_migrations(&pool, std::time::Duration::from_secs(5)).await);
         assert!(started.elapsed() < std::time::Duration::from_secs(1));
+    }
+
+    async fn plan(pool: &PgPool, sql: &str) -> String {
+        let mut tx = pool.begin().await.unwrap();
+        tx.execute("SET LOCAL enable_seqscan = off").await.unwrap();
+        let rows: Vec<String> = sqlx::query_scalar(&format!("EXPLAIN {sql}")).fetch_all(&mut *tx).await.unwrap();
+        tx.rollback().await.unwrap();
+        rows.join("\n")
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn anon_lists_and_the_blob_sweep_read_an_index() {
+        let pool = crate::auth::tests::test_db().await;
+        let asks = plan(&pool, "SELECT r.id FROM board_anon_requests r WHERE r.from_hash = '\\x01'::bytea OR r.to_hash = '\\x01'::bytea ORDER BY r.created_at DESC LIMIT 50").await;
+        assert!(asks.contains("board_anon_requests_from_idx") && asks.contains("board_anon_requests_to_idx"), "{asks}");
+        let chats = plan(&pool, "SELECT chat_id FROM board_anon_members WHERE poster_hash = '\\x01'::bytea").await;
+        assert!(chats.contains("board_anon_members_poster_idx"), "{chats}");
+        let sweep = plan(&pool, "SELECT id FROM shield_blobs WHERE posted_at IS NOT NULL AND dm_id IS NULL AND line_id IS NULL ORDER BY posted_at LIMIT 100").await;
+        assert!(sweep.contains("shield_blobs_orphan_idx"), "{sweep}");
     }
 
     #[test]
