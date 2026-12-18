@@ -49,7 +49,7 @@ export interface BulletinLayout {
   cellH: number
   placements: Placement[]
   items: Record<string, BulletinItem>
-  gaps: Placement[]
+  fit: boolean
 }
 
 const GAP = 6
@@ -339,26 +339,43 @@ function slotsOf(win: BulletinWindow): { grid: ReturnType<typeof gridFor>; slots
 export function bulletinFrame(win: BulletinWindow): BulletinLayout {
   const { grid, slots } = slotsOf(win)
   const placements = slots.map((slot, i) => ({ id: `slot-${i}`, col: slot.col, row: slot.row, colSpan: slot.colSpan, rowSpan: slot.rowSpan, size: slot.size }))
-  return { ...grid, placements, items: {}, gaps: [] }
+  return { ...grid, placements, items: {}, fit: false }
+}
+
+function spread(total: number, parts: number): number[] {
+  return Array.from({ length: parts }, (_, i) => Math.floor(total / parts) + (i < total % parts ? 1 : 0))
+}
+
+function fittedSlots(cols: number, rows: number, count: number): { rows: number; slots: Slot[] } {
+  const bands = Math.ceil(count / cols)
+  const tall = bands * 2 <= rows ? 2 : 1
+  const slots: Slot[] = []
+  spread(count, bands).forEach((inBand, band) => {
+    let col = 1
+    for (const colSpan of spread(cols, inBand)) {
+      const rect = { colSpan, rowSpan: tall }
+      slots.push({ col, row: band * tall + 1, ...rect, size: slotSize(rect) })
+      col += colSpan
+    }
+  })
+  return { rows: bands * tall, slots }
 }
 
 export function composeBulletin(win: BulletinWindow, pool: BulletinItem[]): BulletinLayout {
-  const { grid, slots, rand } = slotsOf(win)
+  const shaped = slotsOf(win)
+  const { grid, rand } = shaped
+  const fit = pool.length > 0 && pool.length < shaped.slots.length
+  const { rows, slots } = fit ? fittedSlots(grid.cols, grid.rows, pool.length) : { rows: grid.rows, slots: shaped.slots }
   const chosen = assign(slots, pool, rand)
   const placements: Placement[] = []
   const items: Record<string, BulletinItem> = {}
-  const gaps: Placement[] = []
-  slots.forEach((slot, i) => {
+  for (const slot of slots) {
     const item = chosen.get(slot)
-    const place = { col: slot.col, row: slot.row, colSpan: slot.colSpan, rowSpan: slot.rowSpan, size: slot.size }
-    if (!item) {
-      gaps.push({ id: `slot-${i}`, ...place })
-      return
-    }
-    placements.push({ id: item.id, ...place })
+    if (!item) continue
+    placements.push({ id: item.id, col: slot.col, row: slot.row, colSpan: slot.colSpan, rowSpan: slot.rowSpan, size: slot.size })
     items[item.id] = item
-  })
-  return { ...grid, placements, items, gaps }
+  }
+  return { ...grid, rows, placements, items, fit }
 }
 
 export function holdPool(held: BulletinItem[] | null, pool: BulletinItem[], ready: boolean): BulletinItem[] | null {

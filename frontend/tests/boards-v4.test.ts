@@ -114,6 +114,14 @@ test('home stats show the api totals with one word labels', () => {
   assert.doesNotMatch(side, /Ri[A-Z]\w+/)
 })
 
+test('every treemap block with room says its thread count, sized in real pixels', () => {
+  assert.match(side, /const scale = \(useWidth\(map\) \|\| W\) \/ W/)
+  assert.match(side, /const w = box\.w \* scale/)
+  assert.match(side, /const roomy = !tiny && w >= threads\.length \* COUNT_CH \* \(small \? 10 : 10\.5\) \+ 12/)
+  assert.match(side, /\{roomy && <span/)
+  assert.match(side, /content=\{roomy \? null : threads\}/)
+})
+
 test('a post file renders with the shared players', () => {
   assert.match(files, /<ChatVideoPlayer video=\{chatVideoOf\(file\)\} \/>/)
   assert.match(files, /\?download=1/)

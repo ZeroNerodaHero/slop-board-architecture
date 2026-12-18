@@ -14,15 +14,12 @@ export function placeStyle(place: Placement): CSSProperties {
 export function BulletinGrid({ layout, phone, round, busy, children }: { layout: BulletinLayout; phone: boolean; round: boolean; busy?: boolean; children: ReactNode }) {
   const style: CSSProperties = {
     gridTemplateColumns: 'repeat(' + layout.cols + ', minmax(0, 1fr))',
-    gridTemplateRows: phone ? 'repeat(' + layout.rows + ', ' + Math.round(layout.cellH) + 'px)' : 'repeat(' + layout.rows + ', minmax(0, 1fr))',
+    gridTemplateRows: phone || layout.fit ? 'repeat(' + layout.rows + ', ' + Math.round(layout.cellH) + 'px)' : 'repeat(' + layout.rows + ', minmax(0, 1fr))',
     gap: GAP,
-    height: phone ? undefined : '100%'
+    height: phone || layout.fit ? undefined : '100%'
   }
   return (
     <div aria-busy={busy || undefined} className={cn('relative grid min-w-0 border border-primaryStroke bg-background p-1.5', round && 'rounded-card')} style={style}>
-      {layout.gaps.map((place) => (
-        <Outline key={place.id} place={place} round={round} />
-      ))}
       {children}
     </div>
   )
