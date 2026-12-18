@@ -1,7 +1,7 @@
-import { RiRssLine } from '@remixicon/react';
-import { useEffect, useMemo, useState } from 'react';
+import { RiArrowLeftLine, RiRssLine } from '@remixicon/react';
+import { type MouseEvent, useEffect, useMemo, useRef, useState } from 'react';
 
-import { getPost, listPosts, type Post } from './api';
+import { getPost, listPosts, NotFound, type Post } from './api';
 import { cn } from './cn';
 import { Prose } from './Prose';
 import { ThemeToggle } from './theme';
@@ -15,6 +15,11 @@ function routeOf(path: string): Route {
   return { kind: 'post', slug: decodeURIComponent(p.slice(1)) };
 }
 
+function sameRoute(a: Route, b: Route): boolean {
+  if (a.kind === 'home' || b.kind === 'home') return a.kind === b.kind;
+  return a.slug === b.slug;
+}
+
 function tagFromUrl(): string | null {
   const tag = new URLSearchParams(window.location.search).get('tag');
   return tag ? tag.toLowerCase() : null;
@@ -22,65 +27,159 @@ function tagFromUrl(): string | null {
 
 const day = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString() : '');
 
+const SITE = 'nodentity blog';
+const ABOUT = 'tech writing from nodentity';
+const DAY_MS = 86_400_000;
+
+function readTime(html: string): string {
+  const words = html
+    .replace(/<[^>]+>/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean).length;
+  return Math.max(1, Math.round(words / 230)) + ' min read';
+}
+
+function updatedLater(post: Post): boolean {
+  if (!post.published_at) return false;
+  return new Date(post.updated_at).getTime() - new Date(post.published_at).getTime() > DAY_MS;
+}
+
+function saveScroll() {
+  const state = (window.history.state ?? {}) as Record<string, unknown>;
+  window.history.replaceState({ ...state, y: window.scrollY }, '');
+}
+
+function savedScroll(): number | null {
+  const y = (window.history.state as { y?: unknown } | null)?.y;
+  return typeof y === 'number' ? y : null;
+}
+
+function holdScroll(apply: () => void): () => void {
+  apply();
+  const pending = [...document.images].filter((img) => !img.complete);
+  if (pending.length === 0) return () => {};
+  const stops = ['wheel', 'touchstart', 'keydown', 'pointerdown'] as const;
+  const stop = () => {
+    window.clearTimeout(timer);
+    for (const img of pending) {
+      img.removeEventListener('load', apply);
+      img.removeEventListener('error', apply);
+    }
+    for (const name of stops) window.removeEventListener(name, stop);
+  };
+  for (const img of pending) {
+    img.addEventListener('load', apply);
+    img.addEventListener('error', apply);
+  }
+  for (const name of stops) window.addEventListener(name, stop, { passive: true });
+  const timer = window.setTimeout(stop, 4000);
+  return stop;
+}
+
+type Failure = 'missing' | 'failed';
+
 export function App() {
   const [route, setRoute] = useState<Route>(() => routeOf(window.location.pathname));
   const [posts, setPosts] = useState<Post[] | null>(null);
   const [post, setPost] = useState<Post | null>(null);
-  const [err, setErr] = useState(false);
+  const [err, setErr] = useState<Failure | null>(null);
   const [tag, setTag] = useState<string | null>(() => tagFromUrl());
   const [attempt, setAttempt] = useState(0);
+  const [restore, setRestore] = useState(0);
+  const restoreY = useRef<number | null>(savedScroll());
+
+  const shownPost =
+    route.kind === 'post'
+      ? post?.slug === route.slug
+        ? post
+        : (posts?.find((p) => p.slug === route.slug) ?? null)
+      : null;
 
   useEffect(() => {
+    window.history.scrollRestoration = 'manual';
     const sync = () => {
-      setRoute(routeOf(window.location.pathname));
+      const next = routeOf(window.location.pathname);
+      setRoute((prev) => (sameRoute(prev, next) ? prev : next));
       setTag(tagFromUrl());
+      restoreY.current = savedScroll();
+      setRestore((n) => n + 1);
     };
     window.addEventListener('popstate', sync);
-    return () => window.removeEventListener('popstate', sync);
+    window.addEventListener('pagehide', saveScroll);
+    return () => {
+      window.removeEventListener('popstate', sync);
+      window.removeEventListener('pagehide', saveScroll);
+    };
   }, []);
 
   useEffect(() => {
     let live = true;
-    setErr(false);
-    const fail = () => {
-      if (live) setErr(true);
+    setErr(null);
+    const fail = (e: unknown) => {
+      if (live) setErr(e instanceof NotFound ? 'missing' : 'failed');
     };
     if (route.kind === 'home') {
-      setPost(null);
-      listPosts()
-        .then((rows) => {
-          if (live) setPosts(rows);
+      if (!posts) {
+        listPosts()
+          .then((rows) => {
+            if (live) setPosts(rows);
+          })
+          .catch(fail);
+      }
+    } else if (!shownPost) {
+      getPost(route.slug)
+        .then((p) => {
+          if (live) setPost(p);
         })
         .catch(fail);
-      document.title = 'nodentity blog';
-      return () => {
-        live = false;
-      };
     }
-    setPosts(null);
-    setPost(null);
-    getPost(route.slug)
-      .then((p) => {
-        if (!live) return;
-        setPost(p);
-        document.title = p.title + ' · nodentity blog';
-        setMeta(p.title, p.description, '/' + p.slug);
-      })
-      .catch(fail);
     return () => {
       live = false;
     };
   }, [route, attempt]);
 
-  const loading = !err && (route.kind === 'home' ? !posts : !post);
+  useEffect(() => {
+    if (route.kind === 'home') {
+      document.title = SITE;
+      setMeta(SITE, ABOUT, '/', 'website');
+    } else if (shownPost) {
+      document.title = shownPost.title + ' · ' + SITE;
+      setMeta(shownPost.title, shownPost.description || ABOUT, '/' + shownPost.slug, 'article');
+    } else if (err === 'missing') {
+      document.title = 'post not found · ' + SITE;
+      setMeta(SITE, ABOUT, '/', 'website');
+    }
+  }, [route, shownPost, err]);
+
+  const ready = route.kind === 'home' ? !!posts : !!shownPost;
+
+  useEffect(() => {
+    if (!ready) return;
+    const y = restoreY.current;
+    restoreY.current = null;
+    if (y !== null) return holdScroll(() => window.scrollTo(0, y));
+    if (route.kind !== 'home') return;
+    const hash = decodeURIComponent(window.location.hash.slice(1));
+    if (!hash) return;
+    return holdScroll(() => document.getElementById('post-' + hash)?.scrollIntoView());
+  }, [ready, route, restore]);
+
+  const loading = !err && !ready;
 
   const go = (path: string) => {
     const url = new URL(path, window.location.origin);
     if (url.pathname === window.location.pathname && url.search === window.location.search) return;
+    saveScroll();
     window.history.pushState(null, '', url.pathname + url.search + url.hash);
+    restoreY.current = null;
     setRoute(routeOf(url.pathname));
     setTag(tagFromUrl());
     if (!url.hash) window.scrollTo(0, 0);
+  };
+
+  const home = (e: MouseEvent) => {
+    e.preventDefault();
+    go('/');
   };
 
   return (
@@ -93,18 +192,26 @@ export function App() {
       <header className="flex items-center justify-between gap-4 border-b border-primaryStroke pb-4">
         <a
           href="/"
-          onClick={(e) => {
-            e.preventDefault();
-            go('/');
-          }}
-          className="flex items-center gap-2 text-lg font-semibold text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue"
+          onClick={home}
+          className="flex min-w-0 items-center gap-2 text-lg font-semibold text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue"
         >
           <img src="/icon-192.png" alt="" draggable={false} className="h-7 w-7 shrink-0" />
-          nodentity blog
+          <span className="truncate">{SITE}</span>
         </a>
         <ThemeToggle />
       </header>
-      {err && (
+      {route.kind === 'post' && (
+        <a href="/" onClick={home} className={buttonClass('h-8 self-start px-3 max-md:h-11')}>
+          <RiArrowLeftLine aria-hidden size={14} />
+          all posts
+        </a>
+      )}
+      {err === 'missing' && (
+        <div id="blog-missing" className="flex min-h-[50dvh] flex-col items-center justify-center gap-3 text-center">
+          <p className="text-sm text-textSecondary">post not found</p>
+        </div>
+      )}
+      {err === 'failed' && (
         <div id="blog-error" className="flex min-h-[50dvh] flex-col items-center justify-center gap-3 text-center">
           <p className="text-sm text-decrease">{route.kind === 'home' ? 'could not load posts' : 'could not load this post'}</p>
           <button type="button" onClick={() => setAttempt((n) => n + 1)} className={buttonClass('h-9 px-3 max-md:h-11')}>
@@ -114,18 +221,20 @@ export function App() {
       )}
       {loading && <Loading />}
       {route.kind === 'home' && posts && <Feed posts={posts} tag={tag} go={go} />}
-      {route.kind === 'post' && post && (
+      {shownPost && (
         <>
           <div className="flex flex-col gap-2">
-            <h1 className="text-3xl font-semibold">{post.title}</h1>
-            {post.description && <p className="text-textSecondary">{post.description}</p>}
+            <h1 className="break-words text-3xl font-semibold">{shownPost.title}</h1>
+            {shownPost.description && <p className="text-textSecondary">{shownPost.description}</p>}
             <p className="text-xs text-textTertiary">
-              {day(post.published_at)}
-              {post.author ? ' · ' + post.author : ''}
+              {day(shownPost.published_at)}
+              {' · ' + readTime(shownPost.body_html)}
+              {updatedLater(shownPost) ? ' · updated ' + day(shownPost.updated_at) : ''}
+              {shownPost.author ? ' · ' + shownPost.author : ''}
             </p>
-            <TagChips tags={post.tags} go={go} />
+            <TagChips tags={shownPost.tags} go={go} />
           </div>
-          <Prose html={post.body_html} />
+          <Prose html={shownPost.body_html} />
         </>
       )}
       <footer className="mt-auto flex border-t border-primaryStroke pt-4">
@@ -200,7 +309,7 @@ function Toc({ shown, compact }: { shown: Post[]; compact: boolean }) {
   const jump = (slug: string) => {
     const el = document.getElementById('post-' + slug);
     if (!el) return;
-    window.history.replaceState(null, '', window.location.pathname + window.location.search + '#' + slug);
+    window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search + '#' + slug);
     el.scrollIntoView({ behavior: 'smooth', block: 'start' });
     setCurrent(slug);
   };
@@ -238,13 +347,6 @@ function Feed({ posts, tag, go }: { posts: Post[]; tag: string | null; go: Go })
     for (const p of posts) for (const t of p.tags) counts.set(t, (counts.get(t) ?? 0) + 1);
     return [...counts.entries()].sort((a, b) => a[0].localeCompare(b[0]));
   }, [posts]);
-
-  useEffect(() => {
-    const hash = decodeURIComponent(window.location.hash.slice(1));
-    if (!hash) return;
-    const el = document.getElementById('post-' + hash);
-    if (el) el.scrollIntoView();
-  }, [shown]);
 
   const pick = (next: string | null) => go(next ? '/?tag=' + encodeURIComponent(next) : '/');
 
@@ -288,7 +390,7 @@ function Feed({ posts, tag, go }: { posts: Post[]; tag: string | null; go: Go })
         {shown.map((p) => (
           <article key={p.slug} id={'post-' + p.slug} className="flex scroll-mt-6 flex-col gap-4 border-b border-primaryStroke pb-10 last:border-b-0">
             <div className="flex flex-col gap-2">
-              <h2 className="text-3xl font-semibold">
+              <h2 className="break-words text-3xl font-semibold">
                 <a
                   href={'/' + p.slug}
                   onClick={(e) => {
@@ -323,24 +425,15 @@ function Feed({ posts, tag, go }: { posts: Post[]; tag: string | null; go: Go })
   );
 }
 
-function setMeta(title: string, description: string, path: string) {
-  const url = window.location.origin + path;
-  let tag = document.querySelector('meta[property="og:title"]') as HTMLMetaElement | null;
-  if (!tag) {
-    tag = document.createElement('meta');
-    tag.setAttribute('property', 'og:title');
-    document.head.appendChild(tag);
-  }
-  tag.content = title;
+function setMeta(title: string, description: string, path: string, type: 'website' | 'article') {
   const pairs: [string, string][] = [
     ['description', description],
     ['og:description', description],
     ['og:title', title],
-    ['og:url', url],
-    ['og:type', 'article']
+    ['og:url', window.location.origin + path],
+    ['og:type', type]
   ];
   for (const [name, content] of pairs) {
-    if (!content) continue;
     const attr = name.startsWith('og:') ? 'property' : 'name';
     let el = document.querySelector('meta[' + attr + '="' + name + '"]') as HTMLMetaElement | null;
     if (!el) {
