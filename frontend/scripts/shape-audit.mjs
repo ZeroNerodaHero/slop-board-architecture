@@ -84,7 +84,6 @@ export const SQUARE = {
   'src/shared-components/BadgedIcon.tsx <span> group-hover:bg-backgroundTertiary': 'badge cutout ring tracks the button surface, not a highlight',
   'src/shared-components/CropDialog.tsx <div> focus-visible:outline-white': 'crop frame is the crop rectangle',
   'src/shared-components/Friends.tsx <span> group-hover:bg-secondaryStroke': 'one pixel divider line',
-  'src/shared-components/user-modal/VoiceTab.tsx <div> data-[open]:bg-increase': 'level meter fill, not a control',
   'src/shared-components/user-modal/VoiceTab.tsx <div> hover:bg-backgroundTertiary': 'camera rows split by dividers inside the rounded list',
   'src/shared-components/debug/TimingsView.tsx <div> hover:bg-backgroundTertiary': 'debug timing bars',
   'src/app/home/bulletin-classifieds.tsx <Link> hover:border-secondaryStroke': 'classifieds cells stay square in every shape'

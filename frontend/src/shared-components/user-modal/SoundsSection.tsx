@@ -81,7 +81,7 @@ function SoundRow({ event, label, id }: { event: SoundEvent; label: string; id: 
     try {
       await dropCustom(event);
     } catch {
-      setNote(`not removed: ${HERE} would not let go of the file`);
+      setNote('not removed: file is stuck');
     }
   }
 

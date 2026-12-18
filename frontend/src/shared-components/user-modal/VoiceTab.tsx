@@ -126,7 +126,6 @@ export function VoiceTab() {
                   </div>
                 </div>
               )}
-              {held && <InputMeter />}
               <Status id="voice-input-note" text={note} quiet />
             </div>
           </Block>
@@ -158,53 +157,6 @@ export function VoiceTab() {
           <CameraList id="voice-camera" value={shownOf(camera, devices.cameras)} options={optionsOf(devices.cameras)} onChange={setVoiceCamera} />
         </CameraPreview>
       </Block>
-    </div>
-  );
-}
-
-function InputMeter() {
-  const mode = useAtomValue(voiceModeAtom);
-  const gateDb = useAtomValue(voiceGateAtom);
-  const root = useRef<HTMLDivElement>(null);
-  const fill = useRef<HTMLDivElement>(null);
-  const gate = mode === 'activity' && gateDb > FLOOR_DB ? gateFraction(gateDb) : 0;
-
-  useEffect(() => {
-    let frame = 0;
-    let shownPct = -1;
-    let shownOpen: boolean | null = null;
-    const paint = (now: number) => {
-      const level = readVoiceMicLevel(now);
-      if (fill.current) fill.current.style.transform = `scaleX(${level})`;
-      const pct = Math.round(level * 100);
-      if (pct !== shownPct) {
-        shownPct = pct;
-        root.current?.setAttribute('aria-valuenow', String(pct));
-      }
-      const open = level >= gate;
-      if (open !== shownOpen) {
-        shownOpen = open;
-        fill.current?.toggleAttribute('data-open', open && gate > 0);
-      }
-      frame = requestAnimationFrame(paint);
-    };
-    frame = requestAnimationFrame(paint);
-    return () => cancelAnimationFrame(frame);
-  }, [gate]);
-
-  return (
-    <div
-      ref={root}
-      id="voice-input-level"
-      role="meter"
-      aria-label="mic level"
-      aria-valuemin={0}
-      aria-valuemax={100}
-      aria-valuenow={0}
-      className="relative h-2 w-full overflow-hidden rounded-control border border-primaryStroke bg-background"
-    >
-      <div ref={fill} className="h-full w-full origin-left scale-x-0 bg-primaryBlue data-[open]:bg-increase" />
-      {gate > 0 && <div id="voice-input-gate" aria-hidden className="absolute inset-y-0 w-0.5 -translate-x-1/2 bg-textPrimary" style={{ left: `${gate * 100}%` }} />}
     </div>
   );
 }
@@ -270,6 +222,8 @@ function InputProcessing() {
   );
 }
 
+const silent = () => 0;
+
 const MODES: { mode: VoiceMode; label: string }[] = [
   { mode: 'activity', label: 'voice activity' },
   { mode: 'ptt', label: 'push to talk' }
@@ -299,36 +253,43 @@ function InputMode({ held }: { held: boolean }) {
               </Button>
             ))}
           </div>
-          <div id="voice-mode-slot" className="flex h-10 min-w-[13rem] flex-1 items-center gap-3 max-md:h-11">
-            {mode === 'activity' ? (
-              <>
-                <Slider
-                  id="voice-gate"
-                  tone="thin"
-                  ariaLabel="input sensitivity"
-                  min={FLOOR_DB}
-                  max={0}
-                  step={1}
-                  value={gateDb}
-                  format={(v) => (v <= FLOOR_DB ? 'always on' : `${v} dB`)}
-                  onChange={setVoiceGate}
-                  className="min-w-[120px] flex-1 max-md:h-11"
-                />
-                <Tooltip content="input sensitivity">
-                  <span id="voice-gate-value" className="min-w-[4.5rem] shrink-0 text-right text-sm tabular-nums text-textTertiary">
-                    {gateDb <= FLOOR_DB ? 'always on' : `${gateDb} dB`}
-                  </span>
-                </Tooltip>
-              </>
-            ) : (
+          {mode === 'ptt' && (
+            <div id="voice-mode-slot" className="flex h-10 min-w-[13rem] flex-1 items-center gap-3 max-md:h-11">
               <Tooltip content="push to talk key">
                 <KeyRecorder code={key} onPick={setVoicePttKey} />
               </Tooltip>
-            )}
-          </div>
+            </div>
+          )}
         </div>
+        <LevelMeter
+          id="voice-gate-level"
+          label="mic"
+          read={held ? readVoiceMicLevel : silent}
+          mark={mode === 'activity' ? gateFraction(gateDb) : undefined}
+          markId="voice-gate-mark"
+          className="flex-none"
+        />
         {mode === 'activity' ? (
-          held && <LevelMeter id="voice-gate-level" label="mic" read={readVoiceMicLevel} mark={gateFraction(gateDb)} markId="voice-gate-mark" className="flex-none" />
+          <div className="flex flex-col gap-1">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-sm font-semibold text-textSecondary">sensitivity</span>
+              <span id="voice-gate-value" className="text-sm tabular-nums text-textTertiary">
+                {gateDb <= FLOOR_DB ? 'always on' : `${gateDb} dB`}
+              </span>
+            </div>
+            <Slider
+              id="voice-gate"
+              tone="thin"
+              ariaLabel="sensitivity"
+              min={FLOOR_DB}
+              max={0}
+              step={1}
+              value={gateDb}
+              format={(v) => (v <= FLOOR_DB ? 'always on' : `${v} dB`)}
+              onChange={setVoiceGate}
+              className="max-md:h-11"
+            />
+          </div>
         ) : (
           <div className="flex flex-col gap-3">
             <div className="flex flex-col gap-1">

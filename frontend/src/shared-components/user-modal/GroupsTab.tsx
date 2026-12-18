@@ -41,12 +41,20 @@ export function GroupsTab() {
   const busy = useAtomValue(groupsBusyAtom);
   const status = useAtomValue(groupsStatusAtom);
   const mobile = useIsMobile();
+  const [retrying, setRetrying] = useState(false);
 
   useEffect(() => {
     clearGroupsStatus();
     void loadGroups();
     void loadMyServers();
   }, []);
+
+  async function retry() {
+    clearGroupsStatus();
+    setRetrying(true);
+    await loadGroups();
+    setRetrying(false);
+  }
 
   if (!me) return <AccountGate tab="groups" />;
 
@@ -55,17 +63,22 @@ export function GroupsTab() {
   return (
     <div className="divide-y divide-primaryStroke">
       <Block title="groups">
-        {loaded === undefined && (
-          <Skeleton id="group-list-loading" className={GRID}>
-            {Array.from({ length: 4 }, (_, i) => (
-              <Bone key={i} className="aspect-square rounded-card" />
-            ))}
-          </Skeleton>
-        )}
-        {loaded === false && (
-          <Button id="group-reload" size="sm" onClick={() => void loadGroups()}>
-            try again
-          </Button>
+        {loaded !== true && (
+          <div className="relative">
+            <Skeleton id="group-list-loading" className={GRID}>
+              {Array.from({ length: 4 }, (_, i) => (
+                <Bone key={i} className="aspect-square rounded-card" />
+              ))}
+            </Skeleton>
+            {loaded === false && (
+              <div id="group-list-failed" className="absolute inset-0 flex flex-col items-center justify-center gap-3 rounded-card bg-background text-center">
+                <p className="text-sm text-textSecondary">could not load</p>
+                <Button id="group-reload" size="sm" disabled={retrying} onClick={() => void retry()}>
+                  try again
+                </Button>
+              </div>
+            )}
+          </div>
         )}
         {loaded && mine.length === 0 && (
           <div id="groups-empty" className="flex flex-col items-center gap-2 rounded-card border border-dashed border-secondaryStroke px-4 py-8 text-sm text-textTertiary">
