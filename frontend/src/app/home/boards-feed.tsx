@@ -2,25 +2,27 @@ import { useQuery } from '@tanstack/react-query'
 import { useEffect } from 'react'
 import { Link } from 'react-router-dom'
 
-import { useNow } from '@/app/board/clock'
+import { Ago } from '@/app/board/clock'
 import { useFilters } from '@/app/board/prefs'
 import { setFeedHover, useFeedHeld, useFeedPosts } from '@/app/home/feed-hold'
 import { allows } from '@/contracts/board-filters'
 import { getSiteNews } from '@/contracts/get-site-news'
 import type { FeedPost } from '@/contracts/model'
+import { buttonClassName } from '@/shared-components/Button'
 import { NEW_LINE, OFFLINE_LINE, SECTION_TITLE } from '@/shared-components/section'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { cn } from '@/utils/cn'
-import { ago } from '@/utils/since'
 
 const NEW_ROWS = 3
+const SLOTS = Array.from({ length: NEW_ROWS }, (_, i) => i)
+const NEW_ROW = 'h-[4.75rem] shrink-0 border-b border-primaryStroke last:border-b-0'
 
 function NewPill() {
   const paused = useFeedHeld()
   return (
     <span id="new-title" className={cn(SECTION_TITLE, 'bubble:before:hidden text-sm', paused ? 'border-decrease bubble:before:bg-decrease' : NEW_LINE)}>
       <span aria-hidden className={cn('h-2 w-2 shrink-0 rounded-control', paused ? 'bg-decrease' : 'bg-increase')} />
-      new posts
+      {paused ? 'paused' : 'new posts'}
     </span>
   )
 }
@@ -32,7 +34,6 @@ function quoteOf(post: FeedPost): string | null {
 
 function NewPosts() {
   const posts = useFeedPosts()
-  const now = useNow()
   const { filters } = useFilters()
   const shown = posts.filter((post) => allows(filters, `${post.subject} ${post.text} ${quoteOf(post) ?? ''}`)).slice(0, NEW_ROWS)
 
@@ -53,27 +54,27 @@ function NewPosts() {
         }}
       >
         <ul className="flex flex-col">
-          {shown.map((post) => {
+          {SLOTS.map((slot) => {
+            const post = shown[slot]
+            if (!post) return <li key={`slot-${slot}`} aria-hidden className={NEW_ROW} />
             const quote = quoteOf(post)
             const image = post.images[0]
             return (
-              <li key={post.postId} className="border-b border-primaryStroke last:border-b-0">
+              <li key={post.postId} className={NEW_ROW}>
                 <Link
                   to={`/board/${post.board}/${post.slug}#p${post.postId}`}
-                  className="flex min-h-[4.5rem] items-center gap-2 rounded-card px-2 py-2 outline-none hover:bg-backgroundTertiary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue"
+                  className="flex h-full items-center gap-2 overflow-hidden rounded-card px-2 py-2 outline-none hover:bg-backgroundTertiary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue"
                 >
                   <span className="min-w-0 flex-1">
                     <span className="flex items-baseline gap-2 text-xs">
                       <span className="font-semibold text-primaryBlue">/{post.board}/</span>
                       <span className={cn('min-w-0 flex-1 truncate', post.kind === 'thread' ? 'font-semibold text-textPrimary' : 'text-textTertiary')}>{post.subject}</span>
                       <Tooltip content={new Date(post.at).toLocaleString()}>
-                        <time dateTime={new Date(post.at).toISOString()} className="shrink-0 text-textTertiary">
-                          {ago(new Date(post.at).toISOString(), now)}
-                        </time>
+                        <Ago at={post.at} className="shrink-0 text-textTertiary" />
                       </Tooltip>
                     </span>
                     {quote && <span className="mt-1 block truncate text-xs text-textTertiary">{quote}</span>}
-                    <span className="mt-0.5 line-clamp-2 text-sm text-textPrimary">{post.text}</span>
+                    <span className={cn('mt-0.5 text-sm text-textPrimary', quote ? 'line-clamp-1' : 'line-clamp-2')}>{post.text}</span>
                   </span>
                   {image && (
                     <span className="relative h-12 w-16 shrink-0 overflow-hidden rounded-card border border-primaryStroke bg-background">
@@ -90,29 +91,25 @@ function NewPosts() {
   )
 }
 
-const SLOTS = [0, 1, 2]
-
-const MORE =
-  'mb-1 ml-auto shrink-0 rounded-control text-xs text-primaryBlue underline-offset-2 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue'
 
 export function useSiteNews() {
-  return useQuery({ queryKey: ['site-news'], queryFn: getSiteNews }).data?.posts ?? []
+  const query = useQuery({ queryKey: ['site-news'], queryFn: getSiteNews })
+  return { posts: query.data?.posts ?? [], loading: query.isPending }
 }
 
-const PANE = 'flex min-h-0 min-w-0 flex-1 flex-col'
+const PANE = 'flex min-w-0 flex-col md:min-h-0 md:flex-1'
 
 export function SiteNews() {
-  const now = useNow()
-  const headlines = useSiteNews()
+  const headlines = useSiteNews().posts
   return (
     <div className="flex shrink-0 flex-col gap-6 md:flex-row">
       <section aria-labelledby="home-news-title" className={PANE}>
-        <h2 className="flex items-end">
+        <h2 className="flex min-h-9 items-center justify-between gap-2">
           <span id="home-news-title" className={cn(SECTION_TITLE, OFFLINE_LINE, 'text-sm')}>
             site news
           </span>
-          <Link to="/news" className={MORE}>
-            more
+          <Link id="home-news-all" to="/news" className={buttonClassName('secondary', 'shrink-0', 'sm')}>
+            all news
           </Link>
         </h2>
         <ul className="mt-1 flex flex-col">
@@ -123,9 +120,7 @@ export function SiteNews() {
                 {item && (
                   <>
                     <span className="min-w-0 flex-1 truncate text-sm">{item.title}</span>
-                    <time dateTime={new Date(item.publishedAt).toISOString()} className="shrink-0 text-xs text-textTertiary">
-                      {ago(new Date(item.publishedAt).toISOString(), now)}
-                    </time>
+                    <Ago at={item.publishedAt} className="shrink-0 text-xs text-textTertiary" />
                   </>
                 )}
               </li>
@@ -134,7 +129,7 @@ export function SiteNews() {
         </ul>
       </section>
       <section aria-labelledby="new-title" className={PANE}>
-        <h2 className="flex items-end">
+        <h2 className="flex min-h-9 items-center">
           <NewPill />
         </h2>
         <NewPosts />

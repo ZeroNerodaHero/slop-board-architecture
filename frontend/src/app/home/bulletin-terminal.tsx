@@ -1,4 +1,5 @@
-import { useRef, type CSSProperties } from 'react'
+import { RiChat3Line, RiEyeLine } from '@remixicon/react'
+import { memo, useRef, type CSSProperties } from 'react'
 import { Link } from 'react-router-dom'
 
 import { greenLine } from '@/app/board/catalog'
@@ -43,10 +44,16 @@ function Head({ item }: { item: BulletinItem }) {
       <span className="text-textSecondary">{'0x' + item.opNum.toString(16).padStart(8, '0')}</span>
       <span style={{ color: item.color }}>/{item.board}/</span>
       <Tooltip content={counted(item.replies, 'reply', 'replies')}>
-        <span className="ml-auto tabular-nums">{compactCount(item.replies)} r</span>
+        <span role="img" aria-label={counted(item.replies, 'reply', 'replies')} className="ml-auto inline-flex items-center gap-1 self-center tabular-nums">
+          <RiChat3Line aria-hidden size={11} />
+          {compactCount(item.replies)}
+        </span>
       </Tooltip>
       <Tooltip content={counted(item.views, 'view', 'views')}>
-        <span className="tabular-nums">{compactCount(item.views)} v</span>
+        <span role="img" aria-label={counted(item.views, 'view', 'views')} className="inline-flex items-center gap-1 self-center tabular-nums">
+          <RiEyeLine aria-hidden size={11} />
+          {compactCount(item.views)}
+        </span>
       </Tooltip>
     </span>
   )
@@ -60,7 +67,7 @@ function Frame({ pic }: { pic: string }) {
   )
 }
 
-function Tile({ item, place, cellW, cellH }: { item: BulletinItem; place: Placement; cellW: number; cellH: number }) {
+const Tile = memo(function Tile({ item, place, cellW, cellH }: { item: BulletinItem; place: Placement; cellW: number; cellH: number }) {
   const w = place.colSpan * cellW + (place.colSpan - 1) * GAP
   const h = place.rowSpan * cellH + (place.rowSpan - 1) * GAP
   const big = place.colSpan * place.rowSpan >= 4
@@ -153,7 +160,7 @@ function Tile({ item, place, cellW, cellH }: { item: BulletinItem; place: Placem
       )}
     </Link>
   )
-}
+})
 
 export function TerminalBulletin() {
   const ref = useRef<HTMLDivElement>(null)
