@@ -358,10 +358,9 @@ function LinkedLogins() {
     api
       .oauthIdentities()
       .then(setLinked)
-      .catch((err) => {
+      .catch(() => {
         setLinked(null);
         setFailed(true);
-        setStatus(`could not read your linked logins: ${messageOf(err)}`);
       });
   }
 
