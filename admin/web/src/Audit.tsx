@@ -6,7 +6,7 @@ import { actionWords, actorOf, ago, exact, refused } from './audit-words';
 import { cn } from './cn';
 import { go, linkClick, userPath } from './nav';
 import { ICON_BUTTON } from './theme';
-import { Button, Chip, Face, Tooltip } from './ui';
+import { Button, Chip, Face, Segmented, Tooltip } from './ui';
 
 const KINDS: { kind: AuditKind | null; label: string }[] = [
   { kind: null, label: 'all' },
@@ -14,26 +14,11 @@ const KINDS: { kind: AuditKind | null; label: string }[] = [
   { kind: 'login', label: 'logins' },
   { kind: 'accounts', label: 'accounts' }
 ];
+const KIND_LABELS = KINDS.map((k) => k.label);
+const ALL = 'all';
 
 const TH = 'px-3 py-2 text-left text-xs font-semibold text-textTertiary';
 const TD = 'px-3 py-2 align-middle';
-
-function Pick({ id, on, onClick, children }: { id: string; on: boolean; onClick: () => void; children: React.ReactNode }) {
-  return (
-    <button
-      id={id}
-      type="button"
-      aria-pressed={on}
-      onClick={onClick}
-      className={cn(
-        'inline-flex h-9 shrink-0 items-center gap-1.5 rounded-control border px-2 text-xs font-semibold transition-[color,background-color,border-color,transform] duration-100 active:scale-[0.97] motion-reduce:active:scale-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue md:h-6',
-        on ? 'border-primaryBlue bg-primaryBlue text-background hover:border-primaryBlueHover hover:bg-primaryBlueHover' : 'border-primaryStroke text-textSecondary hover:border-secondaryStroke hover:text-textPrimary'
-      )}
-    >
-      {children}
-    </button>
-  );
-}
 
 function rowClick(path: string) {
   return (e: React.MouseEvent<HTMLTableRowElement>) => {
@@ -118,37 +103,26 @@ export function AuditPanel({ open, onClose, onRefused }: { open: boolean; onClos
           <h2 id="audit-title" className="flex-1 text-base font-semibold">
             audit log
           </h2>
-          <Tooltip content="close">
-            <button id="audit-close" type="button" aria-label="close" onClick={onClose} className={ICON_BUTTON}>
-              <RiCloseLine aria-hidden size={16} />
-            </button>
-          </Tooltip>
+          <button id="audit-close" type="button" aria-label="close" onClick={onClose} className={ICON_BUTTON}>
+            <RiCloseLine aria-hidden size={16} />
+          </button>
         </div>
         <div id="audit-filters" className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
           <div id="audit-actors" className="flex flex-wrap items-center gap-1.5">
             <span className="text-xs font-semibold text-textTertiary">admin</span>
-            <Pick id="audit-actor-all" on={actor === null} onClick={() => setActor(null)}>
-              all
-            </Pick>
-            {actors.map((a) => (
-              <Pick key={a} id={`audit-actor-${a}`} on={actor === a} onClick={() => setActor(actor === a ? null : a)}>
-                {a}
-              </Pick>
-            ))}
+            <Segmented id="audit-actor" label="admin" value={actor ?? ALL} options={[ALL, ...actors.filter((a) => a !== ALL)]} onPick={(a) => setActor(a === ALL ? null : a)} />
           </div>
           <div id="audit-kinds" className="flex flex-wrap items-center gap-1.5">
             <span className="text-xs font-semibold text-textTertiary">action</span>
-            {KINDS.map((k) => (
-              <Pick key={k.label} id={`audit-kind-${k.kind ?? 'all'}`} on={kind === k.kind} onClick={() => setKind(k.kind)}>
-                {k.label}
-              </Pick>
-            ))}
+            <Segmented
+              id="audit-kind"
+              label="action"
+              value={KINDS.find((k) => k.kind === kind)?.label ?? ALL}
+              options={KIND_LABELS}
+              onPick={(l) => setKind(KINDS.find((k) => k.label === l)?.kind ?? null)}
+            />
           </div>
         </div>
-
-        <p aria-live="polite" className={cn('text-sm text-decrease', !error && 'sr-only')}>
-          {error}
-        </p>
 
         <section aria-busy={busy} className={cn('transition-opacity', busy && 'opacity-60')}>
           {rows && !rows.length && <p className="py-10 text-center text-sm text-textTertiary">nothing logged yet</p>}
@@ -174,6 +148,9 @@ export function AuditPanel({ open, onClose, onRefused }: { open: boolean; onClos
         </section>
 
         <footer className="flex items-center justify-end gap-2 pb-2">
+          <p id="audit-error" aria-live="polite" className="min-w-0 flex-1 truncate text-sm text-decrease">
+            {error}
+          </p>
           <Button id="audit-more" disabled={!more || busy} onClick={() => fetchPage(last)}>
             load more
           </Button>

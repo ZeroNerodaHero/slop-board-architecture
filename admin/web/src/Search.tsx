@@ -88,6 +88,7 @@ export function Search({ kind, onRefused, hidden }: { kind: Kind; onRefused: () 
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
+    if (hidden) return;
     let live = true;
     setBusy(true);
     const t = window.setTimeout(() => {
@@ -114,7 +115,7 @@ export function Search({ kind, onRefused, hidden }: { kind: Kind; onRefused: () 
       live = false;
       window.clearTimeout(t);
     };
-  }, [kind, q, page, onRefused]);
+  }, [kind, q, page, hidden, onRefused]);
 
   useEffect(() => setPage(1), [kind]);
 
@@ -125,14 +126,14 @@ export function Search({ kind, onRefused, hidden }: { kind: Kind; onRefused: () 
 
       <div className="flex flex-col gap-3 md:flex-row md:items-center">
         <label className="relative flex-1">
-          <span className="sr-only">search {kind}</span>
+          <span className="sr-only">{kind === 'users' ? 'search name, id or email' : 'search name, title, tag or owner'}</span>
           <RiSearchLine aria-hidden size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-textTertiary" />
           <input
             id="search"
             type="search"
             autoFocus={!hidden}
             value={q}
-            placeholder={kind === 'users' ? 'name, id or email' : 'name, title, tag or owner'}
+            placeholder="search"
             onChange={(e) => {
               setQ(e.target.value);
               setPage(1);
@@ -142,15 +143,14 @@ export function Search({ kind, onRefused, hidden }: { kind: Kind; onRefused: () 
         </label>
       </div>
 
-      <p aria-live="polite" className={cn('text-sm text-decrease', !error && 'sr-only')}>
-        {error}
-      </p>
-
       <section aria-busy={busy} className={cn('min-h-0 flex-1 transition-opacity', busy && 'opacity-60')}>
         {kind === 'users' ? <Users page={users} /> : <Groups page={groups} />}
       </section>
 
       <footer className="flex items-center justify-end gap-2 pb-2">
+        <p id="search-error" aria-live="polite" className="min-w-0 flex-1 truncate text-sm text-decrease">
+          {error}
+        </p>
         <span id="page" className="text-sm text-textSecondary">
           page {page}
         </span>

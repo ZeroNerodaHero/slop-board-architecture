@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 
 import { paintCode } from './highlight';
 import { groupImages, rowOf } from './images';
@@ -8,7 +8,7 @@ export function Prose({ html }: { html: string }) {
   const ref = useRef<HTMLElement>(null);
   const [view, setView] = useState<LightboxState | null>(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const root = ref.current;
     if (!root) return;
     paintCode(root);

@@ -5,7 +5,7 @@ import { ApiError, avatarUrl, emoteUrl, getGroup, type GroupDetail, groupIconUrl
 import { cn } from './cn';
 import { linkClick, userPath } from './nav';
 import { CopyId } from './Search';
-import { Chip, Face, GroupIcon, Tooltip } from './ui';
+import { Chip, Face, GroupIcon, Notice, Tooltip } from './ui';
 
 function when(at: string | null): string {
   if (!at) return 'never';
@@ -88,8 +88,8 @@ export function GroupPage({ slug, onRefused }: { slug: string; onRefused: () => 
 
   return (
     <div className="flex flex-col gap-4">
-      {error && (
-        <p id="group-error" role="alert" className="text-sm text-decrease">
+      {error && !detail && (
+        <p id="group-error" role="alert" className="py-10 text-center text-sm text-decrease">
           {error}
         </p>
       )}
@@ -99,6 +99,7 @@ export function GroupPage({ slug, onRefused }: { slug: string; onRefused: () => 
         </p>
       )}
       {detail && <Detail d={detail} />}
+      <Notice id="group-reload-error" open={error !== null && detail !== null} text={error ?? ''} onClose={() => setError(null)} />
     </div>
   );
 }

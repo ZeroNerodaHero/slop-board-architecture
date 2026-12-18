@@ -66,7 +66,7 @@ export function Lightbox({ state, onClose }: { state: LightboxState; onClose: ()
         e.preventDefault();
         step(e.key === 'ArrowLeft' ? -1 : 1);
       }}
-      className="fixed inset-0 m-0 hidden h-auto max-h-none w-auto max-w-none flex-col overflow-hidden border-0 bg-neutral-700/85 p-0 outline-none backdrop:bg-transparent open:flex [container-type:size]"
+      className="fixed inset-0 m-0 hidden h-auto max-h-none w-auto max-w-none flex-col overflow-hidden border-0 bg-background/85 p-0 outline-none backdrop:bg-transparent open:flex [container-type:size]"
     >
       <div className="flex-1" />
       {image && (
