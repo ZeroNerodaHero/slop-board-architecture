@@ -31,6 +31,8 @@ const EMPTY: Form = { title: '', slug: '', description: '', md: '', tags: [] };
 
 const TOOL = 'h-8 text-sm max-md:h-11';
 
+const BLOG_SITE = 'https://blog.nodentity.xyz';
+
 const blog = <T,>(path: string, init?: RequestInit) => call<T>(`/api/blog${path}`, init);
 
 export function Blog({ onRefused }: { onRefused: () => void }) {
@@ -47,6 +49,9 @@ export function Blog({ onRefused }: { onRefused: () => void }) {
   const area = useRef<HTMLTextAreaElement>(null);
   const saveTimer = useRef<number | null>(null);
   const previewRef = useRef<HTMLDivElement>(null);
+  const [previewHtml, setPreviewHtml] = useState('');
+  const [previewFailed, setPreviewFailed] = useState(false);
+  const previewFor = useRef<string | null>(null);
   const saveKey = useRef<() => void>(() => {});
   const flushRef = useRef<() => void>(() => {});
   const latest = useRef<Form>(EMPTY);
@@ -326,7 +331,43 @@ export function Blog({ onRefused }: { onRefused: () => void }) {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  const previewHtml = preview(md);
+  const postKey = active === 'new' ? 'new' : (active?.id ?? null);
+
+  useEffect(() => {
+    if (!postKey) return;
+    const switched = previewFor.current !== postKey;
+    previewFor.current = postKey;
+    if (switched) {
+      setPreviewHtml('');
+      setPreviewFailed(false);
+    }
+    let stale = false;
+    const timer = window.setTimeout(
+      () => {
+        if (!md.trim()) {
+          setPreviewHtml('');
+          setPreviewFailed(false);
+          return;
+        }
+        blog<{ html: string }>('/preview', { method: 'POST', body: JSON.stringify({ md }) })
+          .then(({ html }) => {
+            if (stale) return;
+            setPreviewHtml(forAdmin(html));
+            setPreviewFailed(false);
+          })
+          .catch((e: unknown) => {
+            if (stale) return;
+            if (e instanceof ApiError && e.status === 403) onRefused();
+            else setPreviewFailed(true);
+          });
+      },
+      switched ? 0 : 400
+    );
+    return () => {
+      stale = true;
+      window.clearTimeout(timer);
+    };
+  }, [md, postKey, onRefused]);
 
   useEffect(() => {
     if (previewRef.current) groupImages(previewRef.current);
@@ -456,7 +497,7 @@ export function Blog({ onRefused }: { onRefused: () => void }) {
                 </Button>
                 {active.published_at && (
                   <ExternalLink
-                    href={`https://blog.nodentity.xyz/${active.slug}`}
+                    href={`${BLOG_SITE}/${active.slug}`}
                     className={buttonClass('secondary', 'sm')}
                   >
                     open live
@@ -475,11 +516,19 @@ export function Blog({ onRefused }: { onRefused: () => void }) {
               onDragOver={(e) => e.preventDefault()}
               className="min-h-[20rem] w-full resize-y rounded-panel border border-primaryStroke bg-backgroundSecondary p-3 font-code text-sm leading-relaxed focus-visible:border-primaryBlue focus-visible:outline-none"
             />
-            <div
-              ref={previewRef}
-              className="prose-admin min-h-[20rem] overflow-auto rounded-panel border border-primaryStroke bg-backgroundSecondary p-3 text-sm"
-              dangerouslySetInnerHTML={{ __html: previewHtml }}
-            />
+            <div className="relative min-h-[20rem]">
+              <div
+                ref={previewRef}
+                className="prose-admin h-full min-h-[20rem] overflow-auto rounded-panel border border-primaryStroke bg-backgroundSecondary p-3"
+                dangerouslySetInnerHTML={{ __html: previewHtml }}
+              />
+              {previewFailed && (
+                <p role="status" className="absolute right-2 top-2 flex items-center gap-1 border border-decrease/60 bg-backgroundSecondary px-2 py-1 text-xs text-decrease">
+                  <RiErrorWarningLine aria-hidden size={14} />
+                  preview failed
+                </p>
+              )}
+            </div>
           </div>
         </div>
       )}
@@ -491,31 +540,18 @@ export function Blog({ onRefused }: { onRefused: () => void }) {
   );
 }
 
-function preview(md: string): string {
-  const esc = (s: string) =>
-    s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-  const blocks = md.split(/```/);
-  let html = '';
-  blocks.forEach((block, i) => {
-    if (i % 2 === 1) {
-      const nl = block.indexOf('\n');
-      const lang = nl === -1 ? '' : block.slice(0, nl).trim();
-      const code = nl === -1 ? block : block.slice(nl + 1);
-      html += `<pre><code class="language-${esc(lang)}">${esc(code)}</code></pre>`;
-      return;
-    }
-    html += esc(block)
-      .replace(/^### (.+)$/gm, '<h3>$1</h3>')
-      .replace(/^## (.+)$/gm, '<h2>$1</h2>')
-      .replace(/^# (.+)$/gm, '<h1>$1</h1>')
-      .replace(/!\[([^\]]*)\]\((\/media\/[^)]+)\)/g, '<img src="/api/blog$2" alt="$1" />')
-      .replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer nofollow">$1</a>')
-      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-      .replace(/\*([^*]+)\*/g, '<em>$1</em>')
-      .replace(/`([^`]+)`/g, '<code>$1</code>')
-      .replace(/\n\n/g, '</p><p>')
-      .replace(/^/, '<p>')
-      .replace(/$/, '</p>');
-  });
-  return html;
+function forAdmin(html: string): string {
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  for (const img of doc.querySelectorAll('img')) {
+    const src = img.getAttribute('src') ?? '';
+    if (src.startsWith('/media/')) img.setAttribute('src', `/api/blog${src}`);
+  }
+  for (const a of doc.querySelectorAll('a[href]')) {
+    const href = a.getAttribute('href') ?? '';
+    if (href.startsWith('#')) continue;
+    if (href.startsWith('/') && !href.startsWith('//')) a.setAttribute('href', `${BLOG_SITE}${href}`);
+    a.setAttribute('target', '_blank');
+    a.setAttribute('rel', 'noopener noreferrer nofollow');
+  }
+  return doc.body.innerHTML;
 }

@@ -25,6 +25,16 @@ async fn health() -> &'static str {
     "ok"
 }
 
+#[cfg(test)]
+pub fn test_app() -> App {
+    App {
+        db: PgPoolOptions::new().connect_lazy("postgres://localhost/blog").unwrap(),
+        s3: s3::test_store(),
+        admin_token: "key".into(),
+        public_url: "https://blog.test".into(),
+    }
+}
+
 #[tokio::main]
 async fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
@@ -58,6 +68,7 @@ async fn main() {
         .route("/api/admin/posts/{id}/publish", post(posts::admin_publish))
         .route("/api/admin/posts/{id}/unpublish", post(posts::admin_unpublish))
         .route("/api/admin/posts/{id}/autosave", put(posts::admin_save))
+        .route("/api/admin/preview", post(posts::admin_preview))
         .route("/api/admin/media", post(media::upload))
         .route("/api/admin/media/{*key}", get(media::serve_admin))
         .with_state(app);

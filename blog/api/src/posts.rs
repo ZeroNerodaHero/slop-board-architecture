@@ -48,6 +48,11 @@ pub struct SaveBody {
 }
 
 #[derive(Deserialize)]
+pub struct PreviewBody {
+    md: String,
+}
+
+#[derive(Deserialize)]
 pub struct ListQuery {
     q: Option<String>,
 }
@@ -205,6 +210,15 @@ pub async fn admin_delete(State(app): State<App>, headers: HeaderMap, Path(id): 
     Ok(StatusCode::NO_CONTENT)
 }
 
+pub async fn admin_preview(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Json(body): Json<PreviewBody>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    admin_auth(&app, &headers)?;
+    Ok(Json(json!({ "html": md::render(&body.md) })))
+}
+
 async fn load_admin(db: &PgPool, id: Uuid) -> Result<Json<PostAdmin>, ApiError> {
     let row: Option<PostAdmin> = sqlx::query_as(
         "SELECT id, slug, title, description, body_md, published_at, updated_at, author, tags FROM blog_posts WHERE id=$1",
@@ -331,6 +345,25 @@ impl IntoResponse for ApiError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn preview_renders_like_publishing_for_the_admin_only() {
+        let md = "- one\n- two\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n> said\n\n<script>x</script>";
+        let mut headers = HeaderMap::new();
+        let refused = admin_preview(State(crate::test_app()), headers.clone(), Json(PreviewBody { md: md.into() })).await;
+        assert!(matches!(refused, Err(ApiError::Forbidden)));
+        headers.insert("x-blog-admin-token", "wrong".parse().unwrap());
+        let refused = admin_preview(State(crate::test_app()), headers.clone(), Json(PreviewBody { md: md.into() })).await;
+        assert!(matches!(refused, Err(ApiError::Forbidden)));
+        headers.insert("x-blog-admin-token", "key".parse().unwrap());
+        let Json(out) = admin_preview(State(crate::test_app()), headers, Json(PreviewBody { md: md.into() })).await.unwrap();
+        let html = out["html"].as_str().unwrap();
+        assert_eq!(html, md::render(md));
+        assert!(html.contains("<ul>"));
+        assert!(html.contains("<table>"));
+        assert!(html.contains("<blockquote>"));
+        assert!(!html.contains("<script"));
+    }
 
     #[test]
     fn slugify_words() {
