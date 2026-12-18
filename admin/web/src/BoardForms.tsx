@@ -42,8 +42,6 @@ const SWITCHES = [
   { key: 'siteModsOnly', label: 'mods only' }
 ] as const;
 
-export const clip = (s: string) => `"${s.length > 24 ? `${s.slice(0, 23).trimEnd()}…` : s}"`;
-
 type NumberKey = (typeof NUMBERS)[number]['key'];
 
 function whole(s: string, min: number, max: number): number | null {
@@ -97,51 +95,53 @@ export function BoardForm({ board, onClose, onSaved, onRefused }: { board: Board
   };
 
   return (
-    <Modal
-      id="board-form"
-      open
-      wide
-      heading={board ? `edit /${board.slug}/` : 'new board'}
-      busy={busy}
-      onClose={onClose}
-      footer={<Footer form="board-form-fields" busy={busy} yes={board ? 'save' : 'create'} ready={ready} onClose={onClose} />}
-    >
-      <form id="board-form-fields" onSubmit={submit} className="flex flex-col gap-3">
-        {!board && (
-          <Field label="slug">
-            <input id="board-slug" value={slug} autoCapitalize="none" spellCheck={false} aria-invalid={slug !== '' && !slugOk} onChange={(e) => setSlug(e.target.value)} className={FIELD} />
+    <>
+      <Modal
+        id="board-form"
+        open
+        wide
+        heading={board ? `edit /${board.slug}/` : 'new board'}
+        busy={busy}
+        onClose={onClose}
+        footer={<Footer form="board-form-fields" busy={busy} yes={board ? 'save' : 'create'} ready={ready} onClose={onClose} />}
+      >
+        <form id="board-form-fields" onSubmit={submit} className="flex flex-col gap-3">
+          {!board && (
+            <Field label="slug">
+              <input id="board-slug" value={slug} autoCapitalize="none" spellCheck={false} aria-invalid={slug !== '' && !slugOk} onChange={(e) => setSlug(e.target.value)} className={FIELD} />
+            </Field>
+          )}
+          <Field label="title">
+            <input id="board-title" value={text.title} onChange={(e) => setText({ ...text, title: e.target.value })} className={FIELD} />
           </Field>
-        )}
-        <Field label="title">
-          <input id="board-title" value={text.title} onChange={(e) => setText({ ...text, title: e.target.value })} className={FIELD} />
-        </Field>
-        {TEXTS.map((t) => (
-          <Field key={t.key} label={t.label}>
-            <textarea id={`board-${t.key}`} rows={2} value={text[t.key]} onChange={(e) => setText({ ...text, [t.key]: e.target.value })} className={AREA} />
-          </Field>
-        ))}
-        <div className="grid grid-cols-2 gap-3">
-          {NUMBERS.map((n) => (
-            <Field key={n.key} label={n.label}>
-              <span className="flex items-center gap-2">
-                <input
-                  id={`board-${n.key}`}
-                  inputMode="numeric"
-                  value={nums[n.key]}
-                  aria-invalid={parsed[n.key] === null}
-                  onChange={(e) => setNums({ ...nums, [n.key]: e.target.value })}
-                  className={cn(FIELD, 'min-w-0')}
-                />
-                {n.key === 'hue' && <span aria-hidden className="h-11 w-11 shrink-0 rounded-control border border-primaryStroke" style={{ backgroundColor: `hsl(${hue} 70% 50%)` }} />}
-              </span>
+          {TEXTS.map((t) => (
+            <Field key={t.key} label={t.label}>
+              <textarea id={`board-${t.key}`} rows={2} value={text[t.key]} onChange={(e) => setText({ ...text, [t.key]: e.target.value })} className={AREA} />
             </Field>
           ))}
-        </div>
-        {SWITCHES.map((s) => (
-          <Toggle key={s.key} id={`board-${s.key}`} label={s.label} on={flags[s.key]} onPick={(on) => setFlags({ ...flags, [s.key]: on })} />
-        ))}
-        <Slot error={error} />
-      </form>
+          <div className="grid grid-cols-2 gap-3">
+            {NUMBERS.map((n) => (
+              <Field key={n.key} label={n.label}>
+                <span className="flex items-center gap-2">
+                  <input
+                    id={`board-${n.key}`}
+                    inputMode="numeric"
+                    value={nums[n.key]}
+                    aria-invalid={parsed[n.key] === null}
+                    onChange={(e) => setNums({ ...nums, [n.key]: e.target.value })}
+                    className={cn(FIELD, 'min-w-0')}
+                  />
+                  {n.key === 'hue' && <span aria-hidden className="h-11 w-11 shrink-0 rounded-control border border-primaryStroke" style={{ backgroundColor: `hsl(${hue} 70% 50%)` }} />}
+                </span>
+              </Field>
+            ))}
+          </div>
+          {SWITCHES.map((s) => (
+            <Toggle key={s.key} id={`board-${s.key}`} label={s.label} on={flags[s.key]} onPick={(on) => setFlags({ ...flags, [s.key]: on })} />
+          ))}
+          <Slot error={error} />
+        </form>
+      </Modal>
       <ConfirmDialog
         id="board-trim"
         open={trimming}
@@ -152,7 +152,7 @@ export function BoardForm({ board, onClose, onSaved, onRefused }: { board: Board
         onYes={save}
         onNo={() => setTrimming(false)}
       />
-    </Modal>
+    </>
   );
 }
 

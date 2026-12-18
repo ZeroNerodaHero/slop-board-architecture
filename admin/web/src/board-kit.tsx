@@ -14,6 +14,8 @@ export const FOCUS = 'rounded-control focus-visible:outline focus-visible:outlin
 
 export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
+export const clip = (s: string) => `"${s.length > 24 ? `${s.slice(0, 23).trimEnd()}…` : s}"`;
+
 export const byId = (row: { id: string | number }) => row.id;
 
 export const bySlug = (row: { slug: string }) => row.slug;

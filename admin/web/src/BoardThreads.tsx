@@ -1,8 +1,7 @@
 import { useCallback, useState } from 'react';
 
 import { type BoardThread, closeThread, flagThread, listThreads, restoreThread, type ThreadFlag } from './api';
-import { bySlug, FOCUS, List, More, plural, ROW, useAsk, useFail, usePaged, When } from './board-kit';
-import { clip } from './BoardForms';
+import { bySlug, clip, FOCUS, List, More, plural, ROW, useAsk, useFail, usePaged, When } from './board-kit';
 import { cn } from './cn';
 import { boardPath, linkClick } from './nav';
 import { Button, Chip } from './ui';

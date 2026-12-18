@@ -2,8 +2,8 @@ import { type ReactNode, useState } from 'react';
 
 import { type BoardBan, deleteNews, liftBan, listBans, listNews, listUploads, type NewsItem } from './api';
 import { exact } from './audit-words';
-import { Bar, byId, FOCUS, List, More, ROW, Thumb, useAsk, usePaged, When } from './board-kit';
-import { BanForm, clip, NewsForm } from './BoardForms';
+import { Bar, byId, clip, FOCUS, List, More, ROW, Thumb, useAsk, usePaged, When } from './board-kit';
+import { BanForm, NewsForm } from './BoardForms';
 import { cn } from './cn';
 import { boardPath, linkClick } from './nav';
 import { Button, Chip } from './ui';

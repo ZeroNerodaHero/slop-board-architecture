@@ -17,20 +17,21 @@ const clean = (raw: string) =>
 export function TagPicker({ tags, known, onChange }: { tags: string[]; known: string[]; onChange: (next: string[]) => void }) {
   const [draft, setDraft] = useState('');
   const [open, setOpen] = useState(false);
-  const [hi, setHi] = useState(0);
+  const [hi, setHi] = useState(-1);
   const box = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const listId = useId();
 
+  const q = clean(draft);
   const options = useMemo(() => {
     const all = [...new Set([...PRESET_TAGS, ...known])].filter((t) => !tags.includes(t));
-    const q = clean(draft);
     if (!q) return all;
     const rest = all.filter((t) => t !== q && t.includes(q));
     return tags.includes(q) ? rest : [q, ...rest];
-  }, [draft, known, tags]);
+  }, [q, known, tags]);
 
   const show = open && options.length > 0;
+  const at = hi >= 0 ? hi : q && !tags.includes(q) ? 0 : -1;
 
   useLayoutEffect(() => {
     const el = list.current;
@@ -51,7 +52,7 @@ export function TagPicker({ tags, known, onChange }: { tags: string[]; known: st
     const t = clean(tag).replace(/^-|-$/g, '');
     if (t && !tags.includes(t)) onChange([...tags, t]);
     setDraft('');
-    setHi(0);
+    setHi(-1);
   };
 
   const remove = (tag: string) => onChange(tags.filter((t) => t !== tag));
@@ -90,19 +91,19 @@ export function TagPicker({ tags, known, onChange }: { tags: string[]; known: st
         onChange={(e) => {
           setDraft(e.target.value.toLowerCase());
           setOpen(true);
-          setHi(0);
+          setHi(-1);
         }}
         onKeyDown={(e) => {
           if (e.key === 'ArrowDown') {
             e.preventDefault();
             setOpen(true);
-            setHi((h) => Math.min(h + 1, options.length - 1));
+            setHi(Math.min(at + 1, options.length - 1));
           } else if (e.key === 'ArrowUp') {
             e.preventDefault();
-            setHi((h) => Math.max(h - 1, 0));
+            setHi(Math.max(at - 1, 0));
           } else if (e.key === 'Enter' || e.key === ',') {
             e.preventDefault();
-            const pick = show && options[hi] ? options[hi] : draft;
+            const pick = at >= 0 ? options[at] : undefined;
             if (pick) add(pick);
           } else if (e.key === 'Backspace' && draft === '' && tags.length > 0) {
             remove(tags[tags.length - 1]!);
@@ -120,7 +121,7 @@ export function TagPicker({ tags, known, onChange }: { tags: string[]; known: st
         className="m-0 max-h-56 flex-col overflow-auto rounded-control border border-secondaryStroke bg-backgroundSecondary p-1 [&:popover-open]:flex"
       >
         {options.map((t, i) => (
-          <li key={t} role="option" aria-selected={i === hi}>
+          <li key={t} role="option" aria-selected={i === at}>
             <button
               type="button"
               onMouseDown={(e) => e.preventDefault()}
@@ -128,7 +129,7 @@ export function TagPicker({ tags, known, onChange }: { tags: string[]; known: st
               onMouseEnter={() => setHi(i)}
               className={cn(
                 'flex w-full items-center justify-between rounded-control px-2 py-1.5 text-left text-sm',
-                i === hi ? 'bg-backgroundTertiary text-textPrimary' : 'text-textSecondary'
+                i === at ? 'bg-backgroundTertiary text-textPrimary' : 'text-textSecondary'
               )}
             >
               {t}
