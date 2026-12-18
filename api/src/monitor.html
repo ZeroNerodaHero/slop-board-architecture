@@ -4846,13 +4846,9 @@
     const cs = (mc.data ? mc.data.machines : []).flatMap((m) => m.containers).filter((c) => (name === 'main'
       ? !str(c.name).startsWith('slot-') && names.has(str(c.service || c.name))
       : str(c.name).startsWith(`slot-${name}-`)));
-    if (!cs.length) {
-      if (name !== 'main' || !state) return null;
-      const ts = state.targets.filter((t) => t.status === 'up' || t.status === 'down');
-      if (!ts.length) return null;
-      return ts.some((t) => t.status === 'down') ? { g: 'down', word: 'down' } : { g: 'up', word: 'good' };
-    }
+    if (!cs.length) return null;
     const live = cs.filter((c) => !(c.state === 'exited' && c.exit_code === 0));
+    if (!live.length) return { g: 'down', word: 'stopped' };
     if (live.some((c) => c.state !== 'running' || c.health === 'unhealthy')) return { g: 'down', word: 'down' };
     if (live.some((c) => c.health === 'starting')) return { g: 'warn', word: 'starting' };
     const n = live.reduce((a, c) => a + (Number(c.restarts) || 0), 0);
@@ -4863,7 +4859,9 @@
   function slotRows(data, info) {
     return SLOT_NAMES.map((name) => {
       const raw = info.slots.find((s) => s.slot === name) || {};
-      const version = raw.version || (name === 'main' && data.deploys[0] ? data.deploys[0].release : '');
+      const top = name === 'main' ? data.deploys[0] : null;
+      const newer = !!top && (!raw.version || (Date.parse(top.at) || 0) > (Date.parse(raw.at) || 0));
+      const version = newer ? top.release : raw.version || '';
       const dep = version ? data.deploys.find((d) => d.release === version || (version.length >= 7 && d.commit.startsWith(version))) || null : null;
       const commit = dep ? dep.commit : (/^[0-9a-f]{7,40}$/.test(version) ? version : '');
       return {
@@ -4876,7 +4874,7 @@
         commit,
         pr: dep ? dep.pr : null,
         branch: name === 'main' && version ? 'main' : '',
-        at: raw.at || (dep ? dep.at : ''),
+        at: newer ? top.at : raw.at || (dep ? dep.at : ''),
       };
     });
   }
@@ -4885,7 +4883,7 @@
     if (dp.busy[s.slot]) return { g: 'busy', word: 'deploying' };
     if (!s.known) return { g: '', word: 'unknown' };
     if (!s.version) return { g: '', word: 'empty' };
-    return slotHealth(s.slot, info) || { g: '', word: 'no check' };
+    return slotHealth(s.slot, info) || { g: '', word: 'unknown' };
   }
 
   function slotStrip(data, info) {
