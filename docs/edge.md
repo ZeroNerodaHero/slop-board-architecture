@@ -178,7 +178,7 @@ On the edge: `cd ~/slop-stream-architecture && git pull && ./scripts/deploy.sh -
 (fleet, agent, voice, caddy, nginx). The one thing it hands the node is the pages: whenever the edge
 publishes pages it also runs `sudo ./scripts/slop-node --pages <tag>` over `ssh thinkpad` (`NODE_PAGES_SSH`, `NODE_PAGES_DIR`
 in `.env` move it). That recreates only the one-shot pages container at that tag, saves nothing and
-rolls nothing; if ssh fails the deploy warns with the command to run. The monitor is
+rolls nothing; if ssh fails the deploy warns with the command to run. A run that ended well writes the release row in the main postgres through `fleet` (`/api/health` `version`, the stats deploy log); the node's `slop-node --roll` writes none. A missing row: `./scripts/deploy.sh release <tag>` here. The monitor is
 `./scripts/deploy.sh stats`. On the node, from the edge:
 
 ```

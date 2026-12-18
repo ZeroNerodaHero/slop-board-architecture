@@ -1316,13 +1316,22 @@ redeploy_targets() {
 swapped_containers() {
   local t out=""
   for t in ${TARGETS[@]+"${TARGETS[@]}"}; do
-    case "$t" in
-      frontend) out="$out frontend" ;;
-      api) out="$out $(app_instances) agent" ;;
-      stats) out="$out frontend agent" ;;
-      caddy) out="$out frontend" ;;
-      compose) out="$out frontend $(app_instances) database redis s3 agent" ;;
-    esac
+    if is_edge; then
+      case "$t" in
+        frontend|caddy) out="$out frontend" ;;
+        api) out="$out fleet agent" ;;
+        stats) out="$out frontend agent" ;;
+        compose) out="$out frontend fleet agent" ;;
+      esac
+    else
+      case "$t" in
+        frontend) out="$out frontend" ;;
+        api) out="$out $(app_instances) agent" ;;
+        stats) out="$out frontend agent" ;;
+        caddy) out="$out frontend" ;;
+        compose) out="$out frontend $(app_instances) database redis s3 agent" ;;
+      esac
+    fi
     case "$t" in voice|compose) ! voice_on || out="$out voice" ;; esac
   done
   printf '%s\n' $out | awk 'NF && !seen[$0]++' | tr '\n' ' '
@@ -1376,22 +1385,63 @@ pick_release() {
   export RELEASE
 }
 
+release_commit() {
+  local c=""
+  if [[ "$RELEASE" =~ ^v[0-9]+$ ]]; then
+    c="$(git rev-parse -q --verify "refs/tags/$RELEASE^{commit}" 2>/dev/null || true)"
+    if [ -z "$c" ] && git remote get-url origin >/dev/null 2>&1; then
+      GIT_TERMINAL_PROMPT=0 git fetch --quiet origin "refs/tags/$RELEASE:refs/tags/$RELEASE" 2>/dev/null || true
+      c="$(git rev-parse -q --verify "refs/tags/$RELEASE^{commit}" 2>/dev/null || true)"
+    fi
+    [ -n "$c" ] || note "tag $RELEASE is not here, so its row has no commit. git fetch --tags fixes that" >&2
+  else
+    c="$(git rev-parse HEAD 2>/dev/null || true)"
+  fi
+  printf '%s' "$c"
+}
+
+RECORD_TIMEOUT="${RECORD_TIMEOUT:-120}"
+
 record_release() {
   if [ -z "${RELEASE:-}" ]; then
     note "no release to record: no v<n> tag reaches HEAD (the action makes one per push to main it builds). /api/health says \"version\": null"
     return 0
   fi
-  local commit out svc=api subject by
-  commit="$(git rev-parse HEAD 2>/dev/null || true)"
-  subject="$(git log -1 --format=%s 2>/dev/null || true)"
+  local commit out svc=api subject by code=0
+  local -a limit=()
+  commit="$(release_commit)"
+  subject=""
+  [ -z "$commit" ] || subject="$(git log -1 --format=%s "$commit" 2>/dev/null || true)"
   by="${SLOP_DEPLOYER:-$(git config user.name 2>/dev/null || true)}"
   by="${by:-${SUDO_USER:-${USER:-$(id -un 2>/dev/null || true)}}}"
   if is_edge; then svc=fleet; fi
-  if out="$("${DOCKER[@]}" compose exec -T -e RUST_LOG=warn -e DEPLOY_SUBJECT="$subject" -e DEPLOYED_BY="$by" "$svc" api release "$RELEASE" "$commit" 2>&1)"; then
-    note "release $RELEASE recorded: what /api/health says under \"version\""
-  else
-    warn "could not record release $RELEASE (${out:-no output}). /api/health keeps the one before. an api image older than the deploys table?"
+  ! have timeout || limit=(timeout "$RECORD_TIMEOUT")
+  out="$(${limit[@]+"${limit[@]}"} "${DOCKER[@]}" compose exec -T -e RUST_LOG=warn -e DEPLOY_SUBJECT="$subject" -e DEPLOYED_BY="$by" "$svc" api release "$RELEASE" "$commit" 2>&1)" || code=$?
+  if [ "$code" = 0 ]; then
+    case "$out" in
+      *"already recorded"*) note "release $RELEASE ${commit:0:8} is already the newest row: nothing added" ;;
+      *) note "release $RELEASE ${commit:0:8} recorded: what /api/health says under \"version\"" ;;
+    esac
+    return 0
   fi
+  [ "$code" != 124 ] || out="no answer in ${RECORD_TIMEOUT}s: $svc could not reach the main postgres"
+  {
+    printf '\n################################################################\n'
+    printf 'WARN: RELEASE %s WAS NOT RECORDED. the deploy itself is fine and stays.\n' "$RELEASE"
+    printf 'why: %s\n' "$(printf '%s' "${out:-no output, exit $code}" | tail -n 3 | tr '\n' ' ')"
+    printf '/api/health, the stats main box and the deploy log keep the release before.\n'
+    printf 'record it by hand here:  ./scripts/deploy.sh release %s\n' "$RELEASE"
+    printf '################################################################\n'
+  } >&2
+  return 1
+}
+
+record_only() {
+  pick_docker_cmd
+  RELEASE="$RECORD_ARG"
+  local svc=api; if is_edge; then svc=fleet; fi
+  [ -n "$("${DOCKER[@]}" compose ps -q "$svc" 2>/dev/null)" ] || die "the $svc container is not up here, so nothing can record. run this on the box that runs it"
+  record_release
 }
 
 reexec_if_updated() {
@@ -1432,6 +1482,7 @@ usage() {
 ${B}usage:${N} ./scripts/deploy.sh [--pull] [--prune-deploy] [--build | --images [TAG]] [PUBLIC_IP] [frontend|api|voice|stats ...]
        ./scripts/deploy.sh passwd <name>
        ./scripts/deploy.sh prune
+       ./scripts/deploy.sh release v<n>                the deploy log only: one row for the live release, none if it is already the newest
        ./scripts/deploy.sh admin [deploy|status|logs|role]   the admin site, its own compose project (docs/admin.md)
 
 ${B}what to deploy${N}
@@ -1498,14 +1549,15 @@ EOF
 }
 
 parse_args() {
-  IP_ARG=""; PULL=0; PRUNE=0; IMAGES_MODE=0; BUILD_MODE=0; TAG="${TAG:-}"; TARGETS=(); PASSWD_NAME=""; PRUNE_ONLY=0
-  local a want_name=0 want_tag=0
+  IP_ARG=""; PULL=0; PRUNE=0; IMAGES_MODE=0; BUILD_MODE=0; TAG="${TAG:-}"; TARGETS=(); PASSWD_NAME=""; PRUNE_ONLY=0; RECORD_ONLY=0; RECORD_ARG=""
+  local a want_name=0 want_tag=0 want_release=0
   for a in "$@"; do
     if [ "$want_name" = 1 ]; then PASSWD_NAME="$a"; want_name=0; continue; fi
+    if [ "$want_release" = 1 ]; then RECORD_ARG="$a"; want_release=0; continue; fi
     if [ "$want_tag" = 1 ]; then
       want_tag=0
       case "$a" in
-        -*|frontend|api|voice|stats|pages|chat|events|agent|passwd|prune) ;;
+        -*|frontend|api|voice|stats|pages|chat|events|agent|passwd|prune|release) ;;
         *) if ! is_ipv4 "$a" && [[ "$a" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]]; then TAG="$a"; continue; fi ;;
       esac
     fi
@@ -1518,6 +1570,7 @@ parse_args() {
       --build) BUILD_MODE=1 ;;
       passwd) want_name=1 ;;
       prune) PRUNE_ONLY=1 ;;
+      release) RECORD_ONLY=1; want_release=1 ;;
       frontend|api|voice|stats) TARGETS+=("$a") ;;
       pages) TARGETS+=("frontend") ;;
       chat|events|agent) TARGETS+=("api") ;;
@@ -1528,6 +1581,12 @@ parse_args() {
     esac
   done
   if [ "$want_name" = 1 ]; then die "usage: ./scripts/deploy.sh passwd <name>"; fi
+  if [ "$RECORD_ONLY" = 1 ]; then
+    [[ "$RECORD_ARG" =~ ^v[1-9][0-9]{0,6}$ ]] || die "usage: ./scripts/deploy.sh release v<n>   (the release that is live, like v826)"
+    if [ "$PULL" = 1 ] || [ "$PRUNE" = 1 ] || [ "$IMAGES_MODE" = 1 ] || [ "$BUILD_MODE" = 1 ] || [ -n "$IP_ARG" ] || [ ${#TARGETS[@]} -gt 0 ] || [ -n "$PASSWD_NAME" ] || [ "$PRUNE_ONLY" = 1 ]; then
+      die "release goes alone: ./scripts/deploy.sh release $RECORD_ARG"
+    fi
+  fi
   if [ -n "$PASSWD_NAME" ] && { [ "$PULL" = 1 ] || [ "$PRUNE" = 1 ] || [ "$IMAGES_MODE" = 1 ] || [ "$BUILD_MODE" = 1 ] || [ -n "$IP_ARG" ] || [ ${#TARGETS[@]} -gt 0 ]; }; then
     die "passwd goes alone: ./scripts/deploy.sh passwd $PASSWD_NAME"
   fi
@@ -1701,7 +1760,7 @@ full_deploy() {
   wait_for_health || ok=0
   post_deploy_prune "$ok"
   show_result "$ok"
-  if [ "$ok" -eq 1 ]; then record_deployed; record_release; fi
+  if [ "$ok" -eq 1 ]; then record_deployed; record_release || true; fi
   [ "$ok" -eq 1 ]
 }
 
@@ -1730,7 +1789,7 @@ partial_deploy() {
   say "containers"
   "${DOCKER[@]}" compose ps || true
   note "monitor: $(monitor_line)"
-  if [ "$ok" -eq 1 ]; then record_deployed; record_release; note "done. https://${PUBLIC_IP}/   (release ${RELEASE:-none}, build $BUILD)"; fi
+  if [ "$ok" -eq 1 ]; then record_deployed; record_release || true; note "done. https://${PUBLIC_IP}/   (release ${RELEASE:-none}, build $BUILD)"; fi
   [ "$ok" -eq 1 ]
 }
 
@@ -1771,6 +1830,11 @@ main() {
 
   if [ "$PRUNE_ONLY" = 1 ]; then
     prune_only
+    exit $?
+  fi
+
+  if [ "$RECORD_ONLY" = 1 ]; then
+    record_only
     exit $?
   fi
 

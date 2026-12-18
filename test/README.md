@@ -32,3 +32,5 @@ the default suite is listed in `scripts/test.sh`: auth, groups, follows, dms, no
 `fleet/admin-test.sh` runs `api fleet` with a postgres and node-ctl and drives the fleet login: password plus 2fa, `ADMIN_NAMES`, cookie flags, host and origin checks, CSRF, one-time shell tickets, the shell itself, `/stats-targets` and the monitor reading it, lockout, that a shell into a socket proxy is refused, and that `fleet_audit` rows can't be changed. both need `cargo build -p api`.
 
 `fleet/dbpass-test.sh` runs `deploy.sh`'s database password step: a new password on first boot and an existing one kept.
+
+`fleet/release-record-test.sh` runs `deploy.sh`'s release record against a fake docker: an edge `frontend api` deploy checks only `frontend`, `fleet` and `agent`, the row goes through `fleet` on the edge and `api` on a hub with the tag's commit, a duplicate adds nothing, a failed or hung record is loud and leaves the deploy good, and `deploy.sh release v<n>` records alone. No docker needed.
