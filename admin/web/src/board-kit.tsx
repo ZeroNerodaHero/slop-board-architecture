@@ -3,7 +3,7 @@ import { type ComponentProps, type ReactNode, useCallback, useEffect, useRef, us
 import { ApiError, boardImageUrl, type Page } from './api';
 import { ago, exact } from './audit-words';
 import { cn } from './cn';
-import { Button, ConfirmDialog, ExternalLink, Notice, Segmented, Tooltip } from './ui';
+import { Button, ConfirmDialog, ExternalLink, LoadFailed, Notice, Segmented, Tooltip } from './ui';
 
 function failWith(err: unknown, onRefused: () => void, show: (text: string) => void) {
   if (err instanceof ApiError && err.status === 403) onRefused();
@@ -179,16 +179,20 @@ export function List({
   error,
   empty,
   list,
+  busy,
+  onRetry,
   children
 }: {
   id: string;
   rows: unknown[] | null;
   error: string | null;
   empty: string;
+  busy: boolean;
+  onRetry: () => void;
   list?: ComponentProps<'ul'>;
   children: ReactNode;
 }) {
-  if (error && !rows) return <p className="py-10 text-center text-sm text-decrease">{error}</p>;
+  if (error && !rows) return <LoadFailed id={`${id}-error`} error={error} busy={busy} onRetry={onRetry} />;
   if (!rows) return <p className="py-10 text-center text-sm text-textSecondary">loading</p>;
   if (!rows.length) return <p className="py-10 text-center text-sm text-textTertiary">{empty}</p>;
   return (

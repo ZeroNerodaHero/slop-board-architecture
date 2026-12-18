@@ -31,7 +31,7 @@ export function BoardThreads({ slug, onRefused }: { slug: string; onRefused: () 
   return (
     <div id="threads-page" className="flex min-w-0 flex-col gap-4">
       <h2 className="font-code text-base font-semibold">/{slug}/</h2>
-      <List id="threads" rows={threads.rows} error={threads.error} empty="no threads">
+      <List id="threads" rows={threads.rows} error={threads.error} busy={threads.busy} onRetry={threads.refresh} empty="no threads">
         {threads.rows?.map((t) => (
           <li key={t.slug} className={ROW}>
             <span className="flex min-w-0 flex-1 basis-60 flex-col gap-1">

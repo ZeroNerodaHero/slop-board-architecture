@@ -77,7 +77,7 @@ function BoardList({ tabs, onRefused }: { tabs: ReactNode; onRefused: () => void
         </Button>
       </Bar>
       <div className="relative">
-        <List id="boards" rows={boards.rows} error={boards.error} empty="no boards" list={reorder.list}>
+        <List id="boards" rows={boards.rows} error={boards.error} busy={boards.busy} onRetry={boards.refresh} empty="no boards" list={reorder.list}>
           {reorder.order.map((slug) => {
             const b = boardOf.get(slug);
             if (!b) return null;

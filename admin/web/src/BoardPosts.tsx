@@ -17,7 +17,7 @@ export function BoardPosts({ slug, thread, onRefused }: { slug: string; thread: 
         <code className="font-code">/{slug}/</code>
         <span className="truncate text-textSecondary">{thread}</span>
       </h2>
-      <List id="posts" rows={posts.rows} error={posts.error} empty="no posts">
+      <List id="posts" rows={posts.rows} error={posts.error} busy={posts.busy} onRetry={posts.refresh} empty="no posts">
         {posts.rows?.map((p) =>
           'removedBy' in p ? (
             <li key={p.id} className={ROW}>

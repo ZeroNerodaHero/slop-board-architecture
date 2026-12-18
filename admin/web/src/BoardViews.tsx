@@ -21,7 +21,7 @@ export function BansView({ tabs, onRefused }: { tabs: ReactNode; onRefused: () =
           add ban
         </Button>
       </Bar>
-      <List id="bans" rows={bans.rows} error={bans.error} empty="nobody is banned">
+      <List id="bans" rows={bans.rows} error={bans.error} busy={bans.busy} onRetry={bans.refresh} empty="nobody is banned">
         {bans.rows?.map((b) => (
           <li key={b.id} className={ROW}>
             {b.user ? <span className="font-semibold">{b.user}</span> : <code className="font-code text-textSecondary">{banned(b)}</code>}
@@ -62,7 +62,7 @@ export function NewsView({ tabs, onRefused }: { tabs: ReactNode; onRefused: () =
           add news
         </Button>
       </Bar>
-      <List id="news" rows={news.rows} error={news.error} empty="no news">
+      <List id="news" rows={news.rows} error={news.error} busy={news.busy} onRetry={news.refresh} empty="no news">
         {news.rows?.map((n) => (
           <li key={n.id} className={ROW}>
             <span className="flex min-w-0 flex-col">
@@ -106,7 +106,7 @@ export function UploadsView({ tabs, onRefused }: { tabs: ReactNode; onRefused: (
   return (
     <>
       <Bar tabs={tabs} />
-      <List id="uploads" rows={uploads.rows} error={uploads.error} empty="no uploads">
+      <List id="uploads" rows={uploads.rows} error={uploads.error} busy={uploads.busy} onRetry={uploads.refresh} empty="no uploads">
         {uploads.rows?.map((u) => {
           const at = u.board !== null && u.thread !== null && u.post !== null ? boardPath(u.board, u.thread) : null;
           return (
