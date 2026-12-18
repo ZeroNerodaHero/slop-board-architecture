@@ -392,7 +392,7 @@ async fn call_runner(ctl: &Ctl, plan: &Plan) -> Result<(), String> {
         .json(&wire)
         .send()
         .await
-        .map_err(|_| "runner is not configured".to_owned())?;
+        .map_err(|_| "runner is unreachable".to_owned())?;
     if !res.status().is_success() {
         return Err("runner refused".into());
     }

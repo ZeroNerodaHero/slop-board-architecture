@@ -2478,7 +2478,7 @@ fn router(app: App) -> Router {
         std::env::var("SLOTS_RUNNER_URL").unwrap_or_default(),
         std::env::var("SLOTS_RUNNER_TOKEN").unwrap_or_default(),
         Some(app.github.clone()),
-        reqwest::Client::builder().timeout(std::time::Duration::from_secs(15 * 60)).build().unwrap_or_else(|_| app.hooks.clone()),
+        reqwest::Client::builder().connect_timeout(std::time::Duration::from_secs(10)).timeout(std::time::Duration::from_secs(15 * 60)).build().unwrap_or_else(|_| app.hooks.clone()),
     );
     Router::new()
         .route("/", get(page))

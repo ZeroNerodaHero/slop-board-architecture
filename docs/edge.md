@@ -200,4 +200,4 @@ The edge's hub released the three primary locks to the node first
 
 ## firewall (edge)
 
-Open to the internet: tcp 22, 80, 443; udp 7883 (voice), 51820 (WireGuard). Everything else listens on `10.66.7.1` or `127.0.0.1` only.
+Open to the internet: tcp 22, 80, 443; udp 7883 (voice), 51820 (WireGuard). Everything else listens on `10.66.7.1` or `127.0.0.1` only. The monitor's docker subnets may also open tcp 3099 on `10.66.7.1`, the slots runner (docs/slots.md).

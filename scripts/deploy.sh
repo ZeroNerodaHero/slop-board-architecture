@@ -1263,7 +1263,28 @@ deploy_monitor() {
   say "deploying the monitor, compose project $MONITOR_PROJECT (https://$STATS_HOST, $(stats_sign_in)$([ -z "$port" ] || echo "; its own caddy on port $port"))"
   monitor_compose up -d --no-build
   wait_monitor
+  allow_slots_runner
   [ -z "$port" ] || note "https://$STATS_HOST:$port answers without the app's caddy. cloudflare reaches it with an origin rule for $STATS_HOST to port $port, and the firewall needs tcp $port open (docs/metrics.md)"
+}
+
+allow_slots_runner() {
+  local url hostport host port net subnet
+  url="$(env_file_value SLOTS_RUNNER_URL)"
+  [ -n "$url" ] && [ "$OS" = linux ] && have ufw && can_root || return 0
+  as_root ufw status 2>/dev/null | grep -q '^Status: active' || return 0
+  hostport="${url#*://}"; hostport="${hostport%%/*}"
+  host="${hostport%:*}"; port="${hostport##*:}"
+  [[ "$host" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] && [[ "$port" =~ ^[0-9]+$ ]] || return 0
+  for net in $("${DOCKER[@]}" inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' "$MONITOR_CONTAINER" 2>/dev/null); do
+    for subnet in $("${DOCKER[@]}" network inspect -f '{{range .IPAM.Config}}{{.Subnet}} {{end}}' "$net" 2>/dev/null); do
+      [[ "$subnet" == *:* ]] && continue
+      if as_root ufw allow proto tcp from "$subnet" to "$host" port "$port" comment slots-runner >/dev/null; then
+        note "ufw allow $subnet ($net) to $host:$port, the slots runner"
+      else
+        warn "ufw would not take: sudo ufw allow proto tcp from $subnet to $host port $port"
+      fi
+    done
+  done
 }
 
 redeploy_stats() {
