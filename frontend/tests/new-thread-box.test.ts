@@ -3,10 +3,15 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
+await import('./alias.ts')
+
+const { leadOf, noticeOf, overFiles } = await import('../src/app/board/new-thread.ts')
+
 const read = (path: string) => readFileSync(join(import.meta.dirname, '../src', path), 'utf8')
 
 const compose = read('app/board/compose.tsx')
 const preview = read('app/board/thread-preview.tsx')
+const notices = read('app/board/new-thread.ts')
 const page = read('app/board/BoardPage.tsx')
 const dialog = compose.slice(compose.indexOf('export function NewThreadDialog'), compose.indexOf('export function ReplyComposer'))
 
@@ -19,6 +24,7 @@ test('the footer reserves the human check and the notice from the first frame', 
   assert.match(dialog, /id="thread-send"/)
   assert.match(dialog, /id="thread-cancel"/)
   assert.doesNotMatch(dialog, /\{notice && /)
+  assert.match(dialog, /noticeOf\(\{/)
 })
 
 test('the split keeps its height so a long post cannot push the footer', () => {
@@ -39,7 +45,8 @@ test('voice is cancelled, never sent through stopThen', () => {
   assert.match(compose, /recorder\.cancel\(\)/)
   assert.doesNotMatch(compose, /stopThen\(/)
   assert.match(dialog, /disabled=\{recorder\.phase === 'asking'\}/)
-  assert.match(dialog, /!taking/)
+  assert.match(dialog, /if \(noSubject \|\| !hasImage \|\| taking\) \{/)
+  assert.match(dialog, /const voiceOn = recorder\.phase === 'recording' \|\| recorder\.phase === 'stopped'/)
 })
 
 test('the box takes drops and pastes on the whole box, not the backdrop', () => {
@@ -61,12 +68,94 @@ test('the page hands the box its title and post limit', () => {
 test('new thread copy is lowercase and short', () => {
   const words = [
     'new thread', 'subject', 'post', 'media', 'drop or paste anywhere', 'no media', 'add image', 'add file', 'record voice',
-    'stop recording', 'clear media', 'remove', 'remove voice', 'post as', 'anon', 'account', 'sign in first', 'preview',
+    'stop recording', 'clear media', 'remove', 'post as', 'anon', 'account', 'sign in first', 'preview',
     'anonymous', 'just now', 'post goes here', 'subject needed', 'image needed', 'stop recording first', 'cancel', 'start thread', 'drop to attach'
   ]
   for (const w of words) {
-    assert.ok(compose.includes(w) || preview.includes(w), w)
+    assert.ok(compose.includes(w) || preview.includes(w) || notices.includes(w), w)
     assert.equal(w, w.toLowerCase())
     assert.ok(w.split(' ').length <= 8, w)
   }
+})
+
+test('a pdf or txt dragged over the box is taken by the box, not the board behind it', () => {
+  const drag = (type: string) => {
+    const seen = { prevented: false, stopped: false }
+    const e = {
+      dataTransfer: { types: ['Files'], dropEffect: 'none' as DataTransfer['dropEffect'], items: [{ kind: 'file', type }] as unknown as DataTransfer['items'] },
+      preventDefault: () => (seen.prevented = true),
+      stopPropagation: () => (seen.stopped = true)
+    }
+    return { e, seen }
+  }
+  for (const type of ['application/pdf', 'text/plain', 'image/png']) {
+    const box = drag(type)
+    assert.equal(overFiles(box.e, true), true)
+    assert.equal(box.e.dataTransfer.dropEffect, 'copy', type)
+    assert.equal(box.seen.prevented, true, type)
+    assert.equal(box.seen.stopped, true, `${type} must not reach the board's dragover, which says none to documents`)
+    const zone = drag(type)
+    overFiles(zone.e, false)
+    assert.equal(zone.seen.stopped, false, 'the thread drop zone still lets the drag through')
+  }
+  const text = { dataTransfer: { types: ['text/plain'], dropEffect: 'none' as DataTransfer['dropEffect'] }, preventDefault: () => assert.fail(), stopPropagation: () => assert.fail() }
+  assert.equal(overFiles(text, true), false)
+  assert.match(dialog, /useBoardDrop\(draft\.addFiles, true\)/)
+  assert.match(compose, /onDragOver: \(e: DragEvent\) => \{\s*overFiles\(e, own\)/)
+})
+
+test('the notice says nothing when there is nothing to say', () => {
+  const base = { vpn: false, failed: null, subject: 'a subject', hasImage: true, recording: false, tried: true, vpnWords: 'turn off vpn to post' }
+  assert.equal(noticeOf(base), null)
+  assert.equal(noticeOf({ ...base, subject: '', hasImage: false, tried: false }), null, 'no hint before the first press')
+  assert.deepEqual(noticeOf({ ...base, vpn: true, tried: false }), { tone: 'bad', words: 'turn off vpn to post' })
+  assert.deepEqual(noticeOf({ ...base, vpn: true, failed: 'x' }), { tone: 'bad', words: 'turn off vpn to post' })
+  assert.deepEqual(noticeOf({ ...base, failed: 'thread is locked', subject: '' }), { tone: 'bad', words: 'thread is locked' })
+  assert.deepEqual(noticeOf({ ...base, subject: '  ', hasImage: false }), { tone: 'hint', words: 'subject needed' })
+  assert.deepEqual(noticeOf({ ...base, hasImage: false, recording: true }), { tone: 'hint', words: 'image needed' })
+  assert.deepEqual(noticeOf({ ...base, recording: true }), { tone: 'hint', words: 'stop recording first' })
+  const chip = dialog.slice(dialog.indexOf('id="thread-notice"'), dialog.indexOf('</div>', dialog.indexOf('id="thread-notice"')))
+  assert.match(chip, /<span className="truncate">\{notice\?\.words\}<\/span>/)
+  assert.doesNotMatch(chip, /\?\? VPN_SHORT|\?\? '/, 'no fallback words hide in the empty status')
+  assert.match(chip, /notice\?\.tone === 'bad' && <RiAlertLine/)
+})
+
+test('the preview leads with the first image, even after a document', () => {
+  const pdf = { kind: 'pdf', url: 'blob:pdf', file: { name: 'pricing.pdf' } }
+  const txt = { kind: 'text', url: 'blob:txt', file: { name: 'notes.txt' } }
+  const png = { kind: 'image', url: 'blob:png', file: { name: 'ram.png' } }
+  assert.deepEqual(leadOf([pdf, png], null), { kind: 'image', url: 'blob:png' })
+  assert.deepEqual(leadOf([txt, png, { ...png, url: 'blob:second' }], 'voice 0:03'), { kind: 'image', url: 'blob:png' })
+  assert.deepEqual(leadOf([pdf], 'voice 0:03'), { kind: 'chip', label: 'pricing.pdf' })
+  assert.deepEqual(leadOf([], 'voice 0:03'), { kind: 'chip', label: 'voice 0:03' })
+  assert.equal(leadOf([], null), null)
+  assert.match(dialog, /leadOf\(draft\.files, /)
+})
+
+test('signed in, the footer has no cloudflare hole; the choice is made once', () => {
+  assert.match(dialog, /const \[humanSlot\] = useState\(\(\) => typeof me !== 'string'\)/)
+  assert.match(dialog, /\{humanSlot && \(\s*<div id="thread-human-slot"/)
+  assert.match(dialog, /humanSlot \? 'lg:grid-cols-\[302px_minmax\(0,1fr\)_auto\]' : 'lg:grid-cols-\[minmax\(0,1fr\)_auto\]'/)
+})
+
+test('start thread stays pressable, shows a spinner while busy, and marks the missing field on a press', () => {
+  const send = dialog.slice(dialog.indexOf('id="thread-send"'), dialog.indexOf('start thread', dialog.indexOf('id="thread-send"')))
+  assert.match(send, /disabled=\{draft\.busy\}/)
+  assert.match(send, /\{draft\.busy \? <BusySpinner size=\{14\} \/> : <RiArrowRightLine/)
+  assert.match(dialog, /aria-invalid=\{badSubject \|\| undefined\}/)
+  assert.match(dialog, /aria-invalid=\{badImage \|\| undefined\}/)
+  assert.match(dialog, /badSubject && \['border-decrease[^']*', SHAKE\]/)
+  assert.doesNotMatch(compose, /animate-/)
+})
+
+test('a good attach or a remove clears an old refusal in the thread box only', () => {
+  assert.match(compose, /else if \(clear\) setFlash\(null\)/)
+  assert.match(compose, /hold\(lists\.flat\(\), mode === 'thread' && !refusedAny\)/)
+  assert.match(compose, /if \(mode === 'thread'\) setFlash\(null\)/)
+})
+
+test('the remove x and its tooltip say the same word', () => {
+  assert.match(compose, /<Tooltip content="remove">\s*<button\s+type="button"\s+data-icon14=""\s+aria-label="remove"/)
+  assert.match(preview, /export const ThreadPreview = memo\(/)
+  assert.match(preview, /focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue/)
 })

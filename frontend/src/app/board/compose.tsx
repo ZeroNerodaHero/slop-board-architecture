@@ -27,6 +27,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState
 } from 'react'
@@ -35,7 +36,8 @@ import { useNavigate } from 'react-router-dom'
 import { boardKeys, takePost } from '@/app/board/data'
 import { failureOf } from '@/app/board/failure'
 import { BOARD_ACCEPT, boardKind, type BoardKind, FILE_ACCEPT, PICTURE_ACCEPT, refusalOf } from '@/app/board/files'
-import { type PreviewLead, ThreadPreview } from '@/app/board/thread-preview'
+import { leadOf, noticeOf, overFiles } from '@/app/board/new-thread'
+import { ThreadPreview } from '@/app/board/thread-preview'
 import { uploadAudio, uploadFile, uploadImage } from '@/contracts/board-uploads'
 import type { WriteBody } from '@/contracts/model'
 import { openThread } from '@/contracts/open-thread'
@@ -60,6 +62,7 @@ import { focusOnOpen, SHEET_CLOSE, SHEET_DIALOG, SheetGrab, useSheetBack } from 
 import { clampWords, type ComposerFlash, READY } from '@/infra/composer-state'
 import { voiceClock } from '@/infra/attach-menu'
 import { isVpn, takeVpn, VPN_SHORT } from '@/infra/vpn'
+import { BusySpinner, shake, SHAKE } from '@/shared-components/Motion'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { useVoiceRecorder, type RecordedClip } from '@/shared-components/useVoiceRecorder'
 import { useHumanTokens } from '@/app/board/human'
@@ -83,7 +86,7 @@ function clipboardFiles(data: DataTransfer | null): File[] {
   })
 }
 
-function useBoardDrop(take: TakeFiles | null) {
+function useBoardDrop(take: TakeFiles | null, own = false) {
   const [over, setOver] = useState(false)
   const depth = useRef(0)
   const latest = useRef(take)
@@ -110,16 +113,16 @@ function useBoardDrop(take: TakeFiles | null) {
       onDragEnter: (e: DragEvent) => {
         if (!isFileDrag(e.dataTransfer)) return
         e.preventDefault()
+        if (own) e.stopPropagation()
         depth.current += 1
         setOver(true)
       },
       onDragOver: (e: DragEvent) => {
-        if (!isFileDrag(e.dataTransfer)) return
-        e.preventDefault()
-        e.dataTransfer.dropEffect = 'copy'
+        overFiles(e, own)
       },
       onDragLeave: (e: DragEvent) => {
         if (!isFileDrag(e.dataTransfer)) return
+        if (own) e.stopPropagation()
         depth.current = Math.max(0, depth.current - 1)
         if (depth.current === 0) setOver(false)
       },
@@ -289,7 +292,7 @@ function useDraft({
     filesRef.current = files
   }, [files])
 
-  const hold = useCallback((held: Held[]) => {
+  const hold = useCallback((held: Held[], clear: boolean) => {
     if (held.length === 0) return
     setFiles((prev) => {
       const doc = held.findLast((item) => item.kind !== 'image')
@@ -299,26 +302,29 @@ function useDraft({
       const fits = [...pictures.slice(0, room), ...(doc ? [doc] : [])]
       for (const item of [...prev, ...held]) if (!kept.includes(item) && !fits.includes(item)) URL.revokeObjectURL(item.url)
       if (pictures.length > room) setFlash({ kind: 'error', words: `${MAX_CHAT_IMAGES} pictures at most`, at: Date.now() })
+      else if (clear) setFlash(null)
       return [...kept, ...fits]
     })
   }, [])
 
   const addFiles = useCallback(
     (list: File[]) => {
+      let refusedAny = false
       void Promise.all(
         list.map(async (file): Promise<Held[]> => {
           const kind = boardKind(file)
           if (!kind) return []
           const refused = await refusalOf(file, kind)
           if (refused) {
+            refusedAny = true
             setFlash({ kind: 'error', words: refused, at: Date.now() })
             return []
           }
           return [{ key: crypto.randomUUID(), file, kind, url: URL.createObjectURL(file), id: null }]
         })
-      ).then((lists) => hold(lists.flat()))
+      ).then((lists) => hold(lists.flat(), mode === 'thread' && !refusedAny))
     },
-    [hold]
+    [hold, mode]
   )
 
   useEffect(() => {
@@ -412,6 +418,7 @@ function useDraft({
   }
 
   const removeFile = (key: string) => {
+    if (mode === 'thread') setFlash(null)
     setFiles((prev) => {
       const gone = prev.find((item) => item.key === key)
       if (gone) URL.revokeObjectURL(gone.url)
@@ -652,13 +659,13 @@ const SEGMENT_OFF =
   'aria-disabled:cursor-not-allowed aria-disabled:text-textTertiary aria-disabled:hover:border-primaryStroke aria-disabled:hover:bg-backgroundSecondary aria-disabled:hover:text-textTertiary'
 const TEXT_TILE = 'flex h-full w-full flex-col items-center justify-center font-code text-[10px] leading-[normal] text-textSecondary'
 
-function TileRemove({ label, onRemove }: { label: string; onRemove: () => void }) {
+function TileRemove({ onRemove }: { onRemove: () => void }) {
   return (
-    <Tooltip content={label}>
+    <Tooltip content="remove">
       <button
         type="button"
         data-icon14=""
-        aria-label={label}
+        aria-label="remove"
         onClick={onRemove}
         className="absolute -right-px -top-px flex h-[18px] w-[18px] items-center justify-center rounded-control border border-secondaryStroke bg-backgroundSecondary text-textSecondary hover:border-decrease hover:text-decrease focus-visible:border-primaryBlue focus-visible:outline-none max-md:after:absolute max-md:after:-inset-2.5"
       >
@@ -666,6 +673,10 @@ function TileRemove({ label, onRemove }: { label: string; onRemove: () => void }
       </button>
     </Tooltip>
   )
+}
+
+function VoiceClock({ ms }: { ms: number }) {
+  return <span className="tabular-nums text-textTertiary">{voiceClock(ms).now}</span>
 }
 
 function IconAction({ id, label, disabled, onClick, children }: { id: string; label: string; disabled?: boolean; onClick: () => void; children: ReactNode }) {
@@ -698,6 +709,11 @@ export function NewThreadDialog({
   const docRef = useRef<HTMLInputElement | null>(null)
   const [subject, setSubject] = useState('')
   const [vpn, setVpn] = useState(false)
+  const [tried, setTried] = useState(false)
+  const [shakeAt, setShakeAt] = useState(0)
+  const subjectRef = useRef<HTMLInputElement | null>(null)
+  const me = useAtomValue(meAtom)
+  const [humanSlot] = useState(() => typeof me !== 'string')
   const human = useHumanTokens('thread-turnstile', true)
   const draft = useDraft({
     mode: 'thread',
@@ -712,7 +728,7 @@ export function NewThreadDialog({
       navigate(`/board/${board}/${made.thread.slug}`)
     }
   })
-  const drop = useBoardDrop(draft.addFiles)
+  const drop = useBoardDrop(draft.addFiles, true)
 
   useLayoutEffect(() => {
     const dialog = dialogRef.current
@@ -740,32 +756,29 @@ export function NewThreadDialog({
   const recorder = draft.recorder
   const postName = draft.account && draft.asAccount ? draft.account.name : null
   const asAcct = postName !== null
-  const voiceOn = recorder.phase !== 'idle'
+  const voiceOn = recorder.phase === 'recording' || recorder.phase === 'stopped'
   const hasMedia = draft.files.length > 0 || voiceOn
   const hasImage = draft.files.some((item) => item.kind === 'image')
   const taking = recorder.phase === 'asking' || recorder.phase === 'recording'
-  const canSend = draft.ready && hasImage && subject.trim().length > 0 && !taking
-  const clock = voiceClock(recorder.elapsedMs).now
-  const first = draft.files[0]
-  const lead: PreviewLead = first
-    ? first.kind === 'image'
-      ? { kind: 'image', url: first.url }
-      : { kind: 'chip', label: first.file.name }
-    : voiceOn
-      ? { kind: 'chip', label: `voice ${clock}` }
-      : null
-  const failed = draft.flash ? clampWords(draft.flash.words) : null
-  const notice: { tone: 'bad' | 'hint'; words: string } | null = vpn
-    ? { tone: 'bad', words: VPN_SHORT }
-    : failed
-      ? { tone: 'bad', words: failed }
-      : !subject.trim()
-        ? { tone: 'hint', words: 'subject needed' }
-        : !hasImage
-          ? { tone: 'hint', words: 'image needed' }
-          : recorder.phase === 'recording'
-            ? { tone: 'hint', words: 'stop recording first' }
-            : null
+  const noSubject = !subject.trim()
+  const badSubject = tried && noSubject
+  const badImage = tried && !hasImage
+  const voiceLead = voiceOn && draft.files.length === 0 ? `voice ${voiceClock(recorder.elapsedMs).now}` : null
+  const lead = useMemo(() => leadOf(draft.files, voiceLead), [draft.files, voiceLead])
+  const notice = noticeOf({
+    vpn,
+    failed: draft.flash ? clampWords(draft.flash.words) : null,
+    subject,
+    hasImage,
+    recording: taking,
+    tried,
+    vpnWords: VPN_SHORT
+  })
+
+  useEffect(() => {
+    if (!shakeAt) return
+    for (const el of dialogRef.current?.querySelectorAll<HTMLElement>('[data-shake]') ?? []) shake(el)
+  }, [shakeAt])
 
   const pick = (e: ChangeEvent<HTMLInputElement>) => {
     const picked = [...(e.target.files ?? [])]
@@ -774,6 +787,14 @@ export function NewThreadDialog({
   }
 
   const start = () => {
+    if (draft.busy) return
+    if (noSubject || !hasImage || taking) {
+      setTried(true)
+      setShakeAt(Date.now())
+      if (noSubject) subjectRef.current?.focus()
+      return
+    }
+    setTried(false)
     setVpn(false)
     draft.setFlash(null)
     releaseVpn.current?.()
@@ -827,8 +848,11 @@ export function NewThreadDialog({
                   <span className="tabular-nums">{subject.length}/80</span>
                 </div>
                 <input
+                  ref={subjectRef}
                   id="thread-subject"
                   value={subject}
+                  aria-invalid={badSubject || undefined}
+                  data-shake={badSubject ? shakeAt : undefined}
                   maxLength={80}
                   autoComplete="off"
                   placeholder="subject"
@@ -836,7 +860,7 @@ export function NewThreadDialog({
                     setSubject(e.target.value)
                     draft.setFlash(null)
                   }}
-                  className={cn(INPUT, 'py-2 text-[13px] leading-[1.45] hover:border-secondaryStroke')}
+                  className={cn(INPUT, 'py-2 text-[13px] leading-[1.45] hover:border-secondaryStroke', badSubject && ['border-decrease hover:border-decrease focus:border-decrease', SHAKE])}
                 />
               </div>
               <div className="flex min-h-0 flex-col lg:flex-1">
@@ -873,7 +897,14 @@ export function NewThreadDialog({
                 <div className="flex flex-col gap-2 md:h-16 md:flex-row md:items-center">
                   <div
                     id="thread-tray"
-                    className="flex h-16 min-w-0 shrink-0 items-center gap-1.5 overflow-x-auto rounded-card border border-dashed border-secondaryStroke px-1.5 [scrollbar-width:none] md:flex-1 [&::-webkit-scrollbar]:hidden"
+                    role="group"
+                    aria-label="media"
+                    aria-invalid={badImage || undefined}
+                    data-shake={badImage ? shakeAt : undefined}
+                    className={cn(
+                      'flex h-16 min-w-0 shrink-0 items-center gap-1.5 overflow-x-auto rounded-card border border-dashed border-secondaryStroke px-1.5 [scrollbar-width:none] md:flex-1 [&::-webkit-scrollbar]:hidden',
+                      badImage && ['border-decrease', SHAKE]
+                    )}
                   >
                     {!hasMedia && <span className="flex-1 text-center font-code text-[11px] text-textTertiary">no media</span>}
                     {draft.files.map((item) => (
@@ -888,16 +919,16 @@ export function NewThreadDialog({
                             <span className="text-textTertiary">file</span>
                           </span>
                         )}
-                        <TileRemove label={`remove ${item.file.name}`} onRemove={() => draft.removeFile(item.key)} />
+                        <TileRemove onRemove={() => draft.removeFile(item.key)} />
                       </AttachTile>
                     ))}
                     {voiceOn && (
                       <AttachTile className="h-[52px] w-[52px] overflow-visible border border-secondaryStroke max-md:h-[52px] max-md:w-[52px]">
                         <span className={TEXT_TILE}>
                           <span>voice</span>
-                          <span className="tabular-nums text-textTertiary">{clock}</span>
+                          <VoiceClock ms={recorder.elapsedMs} />
                         </span>
-                        <TileRemove label="remove voice" onRemove={() => recorder.cancel()} />
+                        <TileRemove onRemove={() => recorder.cancel()} />
                       </AttachTile>
                     )}
                   </div>
@@ -920,7 +951,7 @@ export function NewThreadDialog({
                           <RiMicLine aria-hidden size={14} />
                         </IconAction>
                       )}
-                      <IconAction id="thread-clear-media" label="clear media" disabled={!hasMedia} onClick={draft.clearFiles}>
+                      <IconAction id="thread-clear-media" label="clear media" disabled={!hasMedia && recorder.phase !== 'asking'} onClick={draft.clearFiles}>
                         <RiDeleteBinLine aria-hidden size={14} />
                       </IconAction>
                     </div>
@@ -930,7 +961,7 @@ export function NewThreadDialog({
               <div className="flex h-[30px] items-center justify-between max-md:h-11">
                 <div className="flex items-center">
                   <span className="mr-2 font-code text-[11px] text-textTertiary">post as</span>
-                  <div role="group" aria-label="post as" className="flex">
+                  <div role="group" aria-label="post as" className="flex bubble:gap-1">
                     <Button
                       id="thread-as-anon"
                       size="sm"
@@ -954,7 +985,7 @@ export function NewThreadDialog({
                           draft.setAsAccount(true)
                           writePostAs(board, true)
                         }}
-                        className={cn(SEGMENT, '-ml-px', asAcct && SEGMENT_ON, SEGMENT_OFF)}
+                        className={cn(SEGMENT, '-ml-px bubble:ml-0', asAcct && SEGMENT_ON, SEGMENT_OFF)}
                       >
                         account
                       </Button>
@@ -966,10 +997,17 @@ export function NewThreadDialog({
             </div>
             <ThreadPreview boardTitle={boardTitle} subject={subject} text={draft.text} lead={lead} name={postName} />
           </div>
-          <div className="flex flex-col items-center gap-2 border-t border-primaryStroke px-2.5 py-3 lg:grid lg:h-[93px] lg:grid-cols-[302px_minmax(0,1fr)_auto] lg:items-center lg:gap-3.5 lg:px-4 lg:py-0">
-            <div id="thread-human-slot" className="h-[65px] w-[302px] max-w-full overflow-hidden">
-              {human.widget}
-            </div>
+          <div
+            className={cn(
+              'flex flex-col items-center gap-2 border-t border-primaryStroke px-2.5 py-3 lg:grid lg:h-[93px] lg:items-center lg:gap-3.5 lg:px-4 lg:py-0',
+              humanSlot ? 'lg:grid-cols-[302px_minmax(0,1fr)_auto]' : 'lg:grid-cols-[minmax(0,1fr)_auto]'
+            )}
+          >
+            {humanSlot && (
+              <div id="thread-human-slot" className="h-[65px] w-[302px] max-w-full overflow-hidden">
+                {human.widget}
+              </div>
+            )}
             <div className="flex h-[30px] w-full min-w-0 items-center justify-center">
               <div
                 id="thread-notice"
@@ -980,8 +1018,8 @@ export function NewThreadDialog({
                   !notice && 'invisible'
                 )}
               >
-                {notice?.tone !== 'hint' && <RiAlertLine aria-hidden size={14} className="shrink-0" />}
-                <span className="truncate">{notice?.words ?? VPN_SHORT}</span>
+                {notice?.tone === 'bad' && <RiAlertLine aria-hidden size={14} className="shrink-0" />}
+                <span className="truncate">{notice?.words}</span>
               </div>
             </div>
             <div className="flex w-full items-center gap-2 lg:w-auto">
@@ -992,12 +1030,12 @@ export function NewThreadDialog({
                 id="thread-send"
                 size="sm"
                 variant="primary"
-                disabled={!canSend}
+                disabled={draft.busy}
                 aria-busy={draft.busy}
                 onClick={start}
-                className="h-[30px] flex-1 gap-1.5 py-0 text-xs disabled:opacity-40 lg:flex-none"
+                className="h-[30px] flex-1 gap-1.5 py-0 text-xs disabled:cursor-wait disabled:opacity-100 lg:flex-none"
               >
-                <RiArrowRightLine aria-hidden size={14} />
+                {draft.busy ? <BusySpinner size={14} /> : <RiArrowRightLine aria-hidden size={14} />}
                 start thread
               </Button>
             </div>
