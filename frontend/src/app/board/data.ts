@@ -76,7 +76,7 @@ export function useListedBoard(slug: string) {
 }
 
 function threadsQuery(board: string, listed: boolean, load: (board: string) => Promise<ThreadCard[]> = everyThread) {
-  return { queryKey: boardKeys.threads(board), queryFn: () => load(board), retry: retryUnlessMissing, enabled: listed, ...FRAMED }
+  return { queryKey: boardKeys.threads(board), queryFn: () => load(board), retry: retryUnlessMissing, retryOnMount: false, enabled: listed, ...FRAMED }
 }
 
 function filled(board: string): boolean {
@@ -127,6 +127,7 @@ export function useArchive(board: string, on: boolean) {
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.next,
     retry: retryUnlessMissing,
+    retryOnMount: false,
     enabled: on,
     ...FRAMED
   })
