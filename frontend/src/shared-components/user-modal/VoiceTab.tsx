@@ -352,7 +352,7 @@ function InputMode({ held }: { held: boolean }) {
               />
             </div>
             <p id="voice-ptt-note" className="text-sm text-textTertiary">
-              works only while this tab has the focus: the browser hears no key pressed in another window. typing in a box never talks
+              only works while this tab is focused
             </p>
           </div>
         )}

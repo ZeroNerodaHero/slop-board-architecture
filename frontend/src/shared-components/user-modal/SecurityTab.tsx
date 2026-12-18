@@ -21,6 +21,7 @@ import { identityChanged } from '@/infra/atoms/profile-atoms';
 import { addShieldPasskey, shieldBusyAtom } from '@/infra/atoms/shield-atoms';
 import { logoutCheck, logoutToastAtom, logoutWarnKindAtom, logoutWarningAtom, PASSKEY_TOAST, shieldPasskeysOnAtom } from '@/infra/atoms/shield-state';
 import { PASSKEY_WORDS } from '@/infra/shield/passkey';
+import { closeUserModal } from '@/infra/atoms/user-modal-atoms';
 import { store } from '@/infra/store';
 import { providerLabel, rememberReturn } from '@/infra/oauth';
 import { passwordChecks, passwordOk } from '@/infra/password';
@@ -160,6 +161,7 @@ function LoggedIn({ me }: { me: string }) {
   const [again, setAgain] = useState('');
   const [sure, setSure] = useState(false);
   const [leaving, setLeaving] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
   const warn = useAtomValue(logoutWarningAtom);
   const warnKind = useAtomValue(logoutWarnKindAtom);
   const passkeysOn = useAtomValue(shieldPasskeysOnAtom);
@@ -254,16 +256,25 @@ function LoggedIn({ me }: { me: string }) {
           <Button
             id="sec-logout"
             size="sm"
+            disabled={loggingOut}
+            aria-busy={loggingOut}
             onClick={() => {
-              void logoutCheck().then((w) => {
-                if (w === 'last' || w === 'note') {
-                  store.set(logoutWarnKindAtom, w);
-                  store.set(logoutWarningAtom, true);
-                  return;
-                }
-                if (w === 'toast') store.set(logoutToastAtom, PASSKEY_TOAST);
-                void logout().then(() => identityChanged());
-              });
+              if (loggingOut) return;
+              setLoggingOut(true);
+              void logoutCheck()
+                .then((w) => {
+                  if (w === 'last' || w === 'note') {
+                    store.set(logoutWarnKindAtom, w);
+                    store.set(logoutWarningAtom, true);
+                    return;
+                  }
+                  if (w === 'toast') {
+                    closeUserModal();
+                    store.set(logoutToastAtom, PASSKEY_TOAST);
+                  }
+                  return logout().then(() => identityChanged());
+                })
+                .finally(() => setLoggingOut(false));
             }}
           >
             log out
