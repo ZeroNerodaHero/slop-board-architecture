@@ -4,11 +4,12 @@ import { test } from 'node:test';
 
 const read = (p: string) => readFileSync(new URL(`../src/${p}`, import.meta.url), 'utf8');
 
-test('auth form error opens a modal and the rules only take space in sign up', () => {
+test('auth form error opens a modal and the rules row is reserved from the start', () => {
   const src = read('shared-components/AuthForm.tsx');
   assert.match(src, /<NoticeDialog id="auth-error"/);
   assert.doesNotMatch(src, /<p id="auth-error"/);
-  assert.match(src, /\{checks && \(\s*<ul id="auth-password-rules"/);
+  assert.doesNotMatch(src, /\{checks && \(\s*<ul id="auth-password-rules"/);
+  assert.match(src, /<ul\s+id="auth-password-rules"[\s\S]*?!checks && 'invisible'/);
 });
 
 test('turnstile failure is a short modal', () => {

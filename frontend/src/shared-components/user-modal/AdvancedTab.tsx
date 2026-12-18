@@ -22,7 +22,7 @@ const ROWS = [
     id: 'inspector',
     switchId: 'inspector',
     word: 'log messages',
-    tip: `every socket message, sent and heard. the box keeps them in the background, the arrow opens the window. never leaves ${HERE}`,
+    tip: `records live updates, stays in ${HERE}`,
     enabled: messagesEnabledAtom,
     set: setMessagesEnabled,
     open: openInspector
@@ -31,7 +31,7 @@ const ROWS = [
     id: 'timings',
     switchId: 'timings-switch',
     word: 'timings',
-    tip: `chat, say and every api call, the last 100 of each. the box keeps them in the background, the arrow opens the window. never leaves ${HERE}`,
+    tip: `times the last 100 requests, stays in ${HERE}`,
     enabled: timingsEnabledAtom,
     set: setTimingsEnabled,
     open: openTimings
@@ -46,7 +46,7 @@ function PerfRow() {
     <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 py-1.5">
       <span className="flex items-center gap-2 text-sm font-semibold text-textPrimary">
         <span>perf overlay</span>
-        <Info tip={`fps, main thread busy, memory and network, top right until you drag it somewhere else. extended adds a graph of the last minute above each. never leaves ${HERE}`} />
+        <Info tip={`shows speed, memory and network, stays in ${HERE}`} />
       </span>
       <Segmented id="perf-mode" label="perf overlay" options={PERF_OPTIONS} value={mode} onChange={setPerfMode} />
     </div>

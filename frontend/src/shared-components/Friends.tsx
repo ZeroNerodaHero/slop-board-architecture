@@ -673,7 +673,7 @@ export function Friends({ open, side, onPick }: FriendsProps) {
     if (choices.some((c) => !c.on && holds[c.list] > 0)) {
       words = (
         <p className={NOTE}>
-          what you have is in a list that is off.{' '}
+          your lists are hidden.{' '}
           <button type="button" onClick={() => openUserModal('sidebar')} className="text-primaryBlue underline-offset-2 hover:underline">
             settings
           </button>

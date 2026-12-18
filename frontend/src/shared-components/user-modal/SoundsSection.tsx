@@ -158,7 +158,7 @@ function SoundRow({ event, label, id }: { event: SoundEvent; label: string; id: 
               </Button>
             )}
           </div>
-          <p className="text-sm text-textTertiary">an audio file, 1 MB and 5 seconds at most</p>
+          <p className="text-sm text-textTertiary">audio, 1 mb, 5s max</p>
           <Status id={`sound-${id}-note`} text={note} quiet />
         </div>
       )}

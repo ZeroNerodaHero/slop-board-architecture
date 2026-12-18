@@ -50,7 +50,8 @@ import { cleanName, isValidName } from '@/infra/names';
 import { store } from '@/infra/store';
 import { AvatarDialog } from '@/shared-components/AvatarDialog';
 import { Badge } from '@/shared-components/Badge';
-import { Button } from '@/shared-components/Button';
+import { Button, buttonClassName } from '@/shared-components/Button';
+import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { Face } from '@/shared-components/Face';
 import { OAuthMark } from '@/shared-components/OAuthMark';
 import { INPUT } from '@/shared-components/input';
@@ -69,18 +70,28 @@ function Rename({ me }: { me: string }) {
   const hasPassword = useAtomValue(hasPasswordAtom);
   const [next, setNext] = useState(me);
   const [password, setPassword] = useState('');
+  const [asking, setAsking] = useState(false);
+  const [short, setShort] = useState(0);
+  const pw = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     clearRenameStatus();
   }, []);
 
+  useEffect(() => {
+    const box = pw.current;
+    if (!box || !short) return;
+    box.style.animation = 'none';
+    void box.offsetWidth;
+    box.style.animation = '';
+  }, [short]);
+
   const wanted = cleanName(next);
   const locked = left !== null;
   const bad = /[^a-z0-9_-]/.test(wanted);
   const changed = !locked && !bad && isValidName(wanted) && wanted !== me;
-  const ready = changed && !busy && (!hasPassword || password.length >= 8);
+  const ready = changed && !busy;
   const cooldown = left === null ? `${RENAME_DAYS} day name cooldown` : `${RENAME_DAYS} day name cooldown, ${left} ${left === 1 ? 'day' : 'days'} left`;
-  const error = bad ? 'only a-z 0-9 _ -' : status;
   const renameRef = useSaveShortcut({ dirty: changed, busy, save: rename });
 
   function reset() {
@@ -89,8 +100,24 @@ function Rename({ me }: { me: string }) {
     clearRenameStatus();
   }
 
+  function close() {
+    setAsking(false);
+    setPassword('');
+    setShort(0);
+    clearRenameStatus();
+  }
+
   async function rename() {
     if (!ready) return;
+    if (hasPassword && !asking) {
+      clearRenameStatus();
+      setAsking(true);
+      return;
+    }
+    if (hasPassword && password.length < 8) {
+      setShort((n) => n + 1);
+      return;
+    }
     if (await renameMe(wanted, password)) identityChanged();
   }
 
@@ -118,11 +145,6 @@ function Rename({ me }: { me: string }) {
             <RiTimeLine aria-hidden size={14} />
           </span>
         </Tooltip>
-        {error && (
-          <span id="profile-rename-error" aria-live="polite" className="min-w-0 truncate text-xs text-decrease">
-            {error}
-          </span>
-        )}
       </div>
       <form onSubmit={(e) => void submit(e)}>
         <input type="text" name="username" value={me} autoComplete="username" readOnly tabIndex={-1} aria-hidden className="sr-only" />
@@ -138,13 +160,17 @@ function Rename({ me }: { me: string }) {
               }}
               aria-label="name"
               aria-invalid={bad || undefined}
+              aria-describedby={bad ? 'profile-rename-error' : undefined}
               placeholder="name"
               maxLength={NAME_MAX}
               autoComplete="off"
               autoCapitalize="off"
               spellCheck={false}
-              className={cn(INPUT, 'pr-14', bad && 'border-decrease focus:border-decrease')}
+              className={cn(INPUT, 'pr-14', bad && 'border-decrease focus:border-decrease motion-safe:animate-shake')}
             />
+            <span id="profile-rename-error" className="sr-only">
+              {bad ? 'only a-z 0-9 _ -' : ''}
+            </span>
             <span
               id="profile-new-name-count"
               aria-hidden
@@ -153,34 +179,65 @@ function Rename({ me }: { me: string }) {
               {`${(locked ? me : next).length}/${NAME_MAX}`}
             </span>
           </div>
-          {changed && (
-            <>
-              {hasPassword && (
-                <PasswordInput
-                  id="profile-rename-password"
-                  value={password}
-                  onChange={(v) => {
-                    setPassword(v);
-                    if (status) clearRenameStatus();
-                  }}
-                  autoComplete="current-password"
-                  placeholder="password"
-                  label="your password"
-                  className="min-w-0 flex-1 basis-40"
-                />
-              )}
-              <SaveTip label="rename">
-                <Button ref={renameRef} id="profile-rename" type="submit" size="sm" variant="outline" disabled={!ready}>
-                  rename
-                </Button>
-              </SaveTip>
-              <Button id="profile-rename-cancel" size="sm" variant="outline" onClick={reset}>
-                cancel
+          <div className={cn('flex gap-1.5', !changed && 'invisible')}>
+            <SaveTip label="rename">
+              <Button ref={renameRef} id="profile-rename" type="submit" size="sm" variant="outline" disabled={!ready}>
+                rename
               </Button>
-            </>
-          )}
+            </SaveTip>
+            <Button id="profile-rename-cancel" size="sm" onClick={reset}>
+              cancel
+            </Button>
+          </div>
         </div>
       </form>
+      {asking && (
+        <ConfirmDialog
+          id="profile-rename-confirm"
+          title={`rename to ${wanted}`}
+          closable
+          yes="rename"
+          no="cancel"
+          yesVariant="primary"
+          stayOpen
+          busy={busy}
+          error={status}
+          onYes={() => void rename()}
+          onNo={close}
+        >
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              void rename();
+            }}
+            onKeyDown={(e) => {
+              if (e.key !== 'Enter' || e.nativeEvent.isComposing || !(e.target instanceof HTMLInputElement)) return;
+              e.preventDefault();
+              e.stopPropagation();
+              void rename();
+            }}
+          >
+            <input type="text" name="username" value={me} autoComplete="username" readOnly tabIndex={-1} aria-hidden className="sr-only" />
+            <div ref={pw} className={cn(short > 0 && 'motion-safe:animate-shake')}>
+              <PasswordInput
+                id="profile-rename-password"
+                value={password}
+                onChange={(v) => {
+                  setPassword(v);
+                  if (short) setShort(0);
+                  if (status) clearRenameStatus();
+                }}
+                autoComplete="current-password"
+                placeholder="password"
+                label="your password"
+                invalid={short > 0}
+              />
+            </div>
+          </form>
+        </ConfirmDialog>
+      )}
+      <Status id="profile-rename-status" text={asking ? '' : status} quiet />
     </section>
   );
 }
@@ -295,7 +352,11 @@ function StatusBubble({ bio, canEdit }: { bio: string; canEdit: boolean }) {
   );
 }
 
-const PRESENCE_OPTIONS: readonly { choice: PresenceChoice; label: string; icon: ReactNode }[] = [
+const PRESENCE_OPTIONS: readonly {
+  choice: PresenceChoice;
+  label: string;
+  icon: ReactNode;
+}[] = [
   {
     choice: 'online',
     label: 'online',
@@ -304,7 +365,7 @@ const PRESENCE_OPTIONS: readonly { choice: PresenceChoice; label: string; icon: 
   {
     choice: 'dnd',
     label: 'do not disturb',
-    icon: <RiIndeterminateCircleLine aria-hidden size={28} className="text-decrease" />
+    icon: <RiIndeterminateCircleLine aria-hidden size={28} className="text-caution" />
   },
   {
     choice: 'invisible',
@@ -376,9 +437,7 @@ export function ProfileTab() {
                   </span>
                 </Tooltip>
               ) : (
-                <span className="shrink-0 rounded-control border border-primaryStroke px-1.5 text-xs font-semibold uppercase leading-5 tracking-wider text-textTertiary">
-                  guest
-                </span>
+                <span className="shrink-0 rounded-control border border-primaryStroke px-1.5 text-xs font-semibold leading-5 text-textTertiary">guest</span>
               )}
               {me && oauthVerified && <OAuthMark id="profile-oauth-verified" size={14} />}
               {me &&
@@ -395,22 +454,17 @@ export function ProfileTab() {
             </p>
             {named && (
               <div className="mt-1 flex gap-1.5">
-                <Link
-                  id="profile-your-page"
-                  to={`/profile/${name}`}
-                  onClick={closeUserModal}
-                  className="inline-flex h-[22px] items-center gap-1 rounded-control border border-primaryStroke px-1.5 text-xs font-semibold leading-none text-primaryBlue transition-transform duration-100 hover:bg-primaryBlue/10 active:scale-[0.97] motion-reduce:active:scale-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue"
-                >
-                  <RiUserLine aria-hidden size={12} />
+                <Link id="profile-your-page" to={`/profile/${name}`} onClick={closeUserModal} className={buttonClassName('secondary', 'gap-1.5', 'sm')}>
+                  <RiUserLine aria-hidden size={14} />
                   profile
                 </Link>
                 <Link
                   id="profile-about-me"
                   to={`/about-me/${encodeURIComponent(name)}`}
                   onClick={closeUserModal}
-                  className="inline-flex h-[22px] items-center gap-1 rounded-control border border-primaryStroke px-1.5 text-xs font-semibold leading-none text-primaryBlue transition-transform duration-100 hover:bg-primaryBlue/10 active:scale-[0.97] motion-reduce:active:scale-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue"
+                  className={buttonClassName('secondary', 'gap-1.5', 'sm')}
                 >
-                  <RiUserSmileLine aria-hidden size={12} />
+                  <RiUserSmileLine aria-hidden size={14} />
                   about me
                 </Link>
               </div>

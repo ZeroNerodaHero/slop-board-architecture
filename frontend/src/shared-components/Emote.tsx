@@ -9,7 +9,7 @@ import { cn } from '@/utils/cn';
 
 const INLINE = 'h-[1.375em] w-[1.375em] align-[-0.35em]';
 const JUMBO = 'h-[3em] w-[3em] align-top';
-const SHEET = 'fixed bottom-[calc(env(safe-area-inset-bottom)+8px)] left-1/2 z-[60] w-[min(320px,calc(100vw-16px))] -translate-x-1/2 p-0 text-sm font-normal';
+const SHEET = 'fixed bottom-[calc(env(safe-area-inset-bottom)+8px)] left-1/2 z-[70] w-[min(320px,calc(100vw-16px))] -translate-x-1/2 p-0 text-sm font-normal';
 
 export function Emote({
   id,

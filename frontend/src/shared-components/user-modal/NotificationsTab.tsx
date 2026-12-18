@@ -73,7 +73,7 @@ export function NotificationsTab() {
                 >
                   <span className={cn('shrink-0', on ? 'text-primaryBlue' : 'text-textTertiary')}>{icon}</span>
                   <span className="min-w-0 flex-1 font-semibold leading-tight">{label}</span>
-                  <span className={cn('shrink-0 text-xs font-semibold uppercase tracking-wider', on ? 'text-primaryBlue' : 'text-textTertiary')}>
+                  <span className={cn('shrink-0 text-xs font-semibold', on ? 'text-primaryBlue' : 'text-textTertiary')}>
                     {on ? 'on' : 'off'}
                   </span>
                   <Checkbox id={`notify-${kind}`} checked={on} disabled={!loaded} onChange={(e) => void setNotifySetting(kind, e.target.checked)} />

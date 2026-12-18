@@ -207,7 +207,6 @@ export function ExplorePage() {
                     verified={hit.verified}
                     oauthVerified={hit.oauth_verified}
                     avatar={hit.avatar}
-                    bio={hit.bio}
                     presence={hit.presence}
                   />
                 </li>

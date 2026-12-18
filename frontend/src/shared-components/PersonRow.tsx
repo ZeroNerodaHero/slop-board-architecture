@@ -39,21 +39,19 @@ interface PersonRowProps {
   verified: boolean;
   oauthVerified?: boolean;
   avatar: number | null;
-  bio: string;
   presence: Presence;
   onPick?: () => void;
   size?: 'row' | 'card';
   note?: ReactNode;
 }
 
-export function PersonRow({ id, name, verified, oauthVerified, avatar, bio, presence, onPick, size = 'row', note }: PersonRowProps) {
+export function PersonRow({ id, name, verified, oauthVerified, avatar, presence, onPick, size = 'row', note }: PersonRowProps) {
   const card = size === 'card';
   return (
     <Link
       id={id}
       to={`/profile/${encodeURIComponent(name)}`}
       onClick={onPick}
-      title={bio || name}
       className={cn(
         'flex min-w-0 flex-1 items-center gap-2.5 rounded-card border border-transparent outline-none focus-visible:border-primaryBlue',
         card && 'gap-3'

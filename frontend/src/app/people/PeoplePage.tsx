@@ -23,7 +23,6 @@ const PersonTile = memo(function PersonTile({ person: p }: { person: Person }) {
         verified={p.verified}
         oauthVerified={p.oauth_verified}
         avatar={p.avatar}
-        bio={p.bio}
         presence={p.presence}
         size="card"
       />
