@@ -114,9 +114,10 @@ totals (`1,234 threads · 9,876 posts`), `newest thread` with the board as a `/<
 board colour (`hsl(hue 55% 62%)`, black or white text) and the subject cut to 8 words and the column
 width, and `nodentity.xyz`. A strip of eight board colours runs along the foot. The live numbers count
 threads and their replies on boards and threads that are not archived; the newest thread is the most
-recent such thread. They are read at most every 15 min per api (on the first head or site image after
-that), retried after a minute when postgres fails or takes over 2 s, and the card keeps the last good
-numbers meanwhile. With no numbers at all the name and the invite line sit in the middle.
+recent such thread. They are read at most every 15 min per api, in a background task that the first
+head or site image after that starts (one at a time); requests never wait for it and use whatever
+numbers are held, so the first card after a start has none. A failed or slow read (over 2 s) is retried
+after a minute and the last good numbers stay. With no numbers the name and the invite line sit in the middle.
 
 Group cards (`group_svg`): the banner or the face banner in the group colour, the icon or face, the
 name, the exact member count and the about; a join or leave changes the url, and the new card draws in
@@ -125,17 +126,22 @@ the group card changes so Discord refetches.
 
 Images (`/api/og/site.<png|jpg>`, `/api/og/groups/<name>.<png|jpg>`, `/api/og/about/<name>.<png|jpg>`):
 
-- the extension picks the format. If that file would be over 150 KB the card is sent as jpeg at
-  quality 85, 75, 65 or 55, whichever first fits, and `Content-Type` always says what was sent. The head
-  points at the format that is smaller for that kind of card and says so in `og:image:type`.
-  Old `.png` links keep working.
-- `?v=` equal to the card's current hash: `public, max-age=31536000, s-maxage=31536000, immutable`.
-  Missing or old `?v=`: `public, max-age=300, s-maxage=300`, with the current card. ETag and 304 either way.
+- the extension picks the format, and the card is always sent in it, so `Content-Type` and the head's
+  `og:image:type` agree. png is written at the best compression with adaptive filters; jpeg starts at
+  quality 85 and drops to 75, 65 or 55 only when over 150 KB. The head points at the format that is
+  smaller for that kind of card. Old `.png` links keep working.
+- `?v=` equal to the card's current hash: `public, max-age=3600, s-maxage=3600`. Missing or old `?v=`:
+  `public, max-age=300, s-maxage=300`, with the current card. ETag and 304 either way. Nothing is cached
+  for longer, because a group can go private, a profile can lose its tick and a thread can be archived.
 - at most two draw at once (`RENDERING`), off the async threads. Each api keeps 96 drawn cards for 10 min
   by hash, and the last good card per card name (with its pictures, so a changed picture is never
   shown from it). When no draw slot frees up in 3 s, the draw fails, or postgres fails, the answer is
   that last good card, else the last site card, with `public, max-age=60, s-maxage=60`; 503 only
-  when neither exists yet. A private, adult or missing group or profile gets the site card.
+  when neither exists yet. The last site card is never pushed out. A private, adult or missing group
+  or profile gets the site card.
+- when a picture the hash expects can't be read (an icon, banner, avatar or a page block's file), the
+  card is drawn without it and sent with the 60 s cache, under its own ETag, and kept nowhere; a last good
+  card with the same hash is sent instead when there is one.
 - limited to 30 a minute per address (`share-card` in `ratelimit.rs`).
 
 Render every card from sample art, and see sizes and timings:

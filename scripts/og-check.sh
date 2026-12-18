@@ -27,6 +27,7 @@ for path in "$@"; do
   echo "== $url"
   image=""
   for i in "${!bots[@]}"; do
+    rm -f "$tmp/page"
     meta="$(curl -sS -o "$tmp/page" -A "${bots[$i]}" -w '%{http_code} %{time_total}s' "$url" || echo "fail")"
     echo "-- ${names[$i]} $meta"
     grep -oE '<title>[^<]*</title>|<meta (property|name)="(og:[^"]*|twitter:[^"]*|theme-color)" content="[^"]*">' "$tmp/page" | sed 's/^/   /' || true
@@ -38,6 +39,7 @@ for path in "$@"; do
     continue
   fi
   echo "-- image $image"
+  rm -f "$tmp/image" "$tmp/headers"
   curl -sS -o "$tmp/image" -D "$tmp/headers" -A "${bots[0]}" -w '   status %{http_code}, %{time_total}s, %{size_download} bytes\n' "$image" || echo "   fail"
   grep -iE '^(content-type|cache-control|etag):' "$tmp/headers" | tr -d '\r' | sed 's/^/   /' || true
 done

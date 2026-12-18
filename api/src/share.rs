@@ -12,6 +12,7 @@ use axum::Router;
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use image::codecs::jpeg::JpegEncoder;
+use image::codecs::png::{CompressionType, FilterType as PngFilter, PngEncoder};
 use image::imageops::FilterType;
 use image::{DynamicImage, ImageFormat, ImageReader, Limits, RgbImage, RgbaImage};
 use resvg::{tiny_skia, usvg};
@@ -94,7 +95,7 @@ const PAD: f32 = 64.0;
 const SITE_ACCENT: [u8; 3] = [0x4f, 0x8b, 0xff];
 const HEAD_CACHE: &str = "public, max-age=0, s-maxage=300, stale-while-revalidate=60";
 const NO_STORE: &str = "no-store";
-const IMMUTABLE: &str = "public, max-age=31536000, s-maxage=31536000, immutable";
+const CURRENT_CACHE: &str = "public, max-age=3600, s-maxage=3600";
 const IMAGE_CACHE: &str = "public, max-age=300, s-maxage=300";
 const STAND_IN_CACHE: &str = "public, max-age=60, s-maxage=60";
 const CARD_BYTES: usize = 150 * 1024;
@@ -379,11 +380,27 @@ async fn load_live(db: &PgPool) -> Result<Live, sqlx::Error> {
     Ok(Live { threads, posts, newest: newest.map(|(subject, board, hue)| Newest { subject, board, hue }) })
 }
 
-async fn refresh_live(db: &PgPool) {
+struct Refreshing;
+
+impl Drop for Refreshing {
+    fn drop(&mut self) {
+        REFRESHING.store(false, Ordering::Release);
+    }
+}
+
+fn refresh_live(db: &PgPool) {
     let due = memo().lock().map(|m| m.next.is_none_or(|n| Instant::now() >= n)).unwrap_or(false);
     if !due || REFRESHING.swap(true, Ordering::AcqRel) {
         return;
     }
+    let db = db.clone();
+    tokio::spawn(async move {
+        let _flag = Refreshing;
+        reload_live(&db).await;
+    });
+}
+
+async fn reload_live(db: &PgPool) {
     let got = tokio::time::timeout(LIVE_WAIT, load_live(db)).await;
     if let Ok(mut m) = memo().lock() {
         match got {
@@ -401,7 +418,6 @@ async fn refresh_live(db: &PgPool) {
             }
         }
     }
-    REFRESHING.store(false, Ordering::Release);
 }
 
 pub(crate) fn site_head(origin: &str) -> Head {
@@ -625,7 +641,7 @@ async fn head_for(s: &AppState, headers: &HeaderMap, path: &str, query: Option<&
     if let Some(res) = moved(s, &origin, path, query).await {
         return res;
     }
-    refresh_live(&s.db).await;
+    refresh_live(&s.db);
     match route_of(path) {
         Route::Group(name) => match load_group(&s.db, &name).await {
             Ok(card) => head_out(&group_head(&origin, card.as_ref()), HEAD_CACHE),
@@ -1002,9 +1018,9 @@ pub(crate) struct Card {
 }
 
 fn png_of(img: &RgbImage) -> Result<Vec<u8>, String> {
-    let mut out = Cursor::new(Vec::new());
-    img.write_to(&mut out, ImageFormat::Png).map_err(|e| e.to_string())?;
-    Ok(out.into_inner())
+    let mut out = Vec::new();
+    img.write_with_encoder(PngEncoder::new_with_quality(&mut out, CompressionType::Best, PngFilter::Adaptive)).map_err(|e| e.to_string())?;
+    Ok(out)
 }
 
 fn jpeg_of(img: &RgbImage, quality: u8) -> Result<Vec<u8>, String> {
@@ -1036,21 +1052,20 @@ impl Format {
 }
 
 pub(crate) fn encode(img: &RgbImage, want: Format) -> Result<Card, String> {
-    let mut best = match want {
-        Format::Png => (png_of(img)?, Format::Png),
-        Format::Jpeg => (jpeg_of(img, JPEG_QUALITY[0])?, Format::Jpeg),
-    };
-    let rest = if want == Format::Png { &JPEG_QUALITY[..] } else { &JPEG_QUALITY[1..] };
-    for &quality in rest {
-        if best.0.len() <= CARD_BYTES {
+    if want == Format::Png {
+        return Ok(Card { bytes: Arc::new(png_of(img)?), mime: Format::Png.mime() });
+    }
+    let mut best = jpeg_of(img, JPEG_QUALITY[0])?;
+    for &quality in &JPEG_QUALITY[1..] {
+        if best.len() <= CARD_BYTES {
             break;
         }
         let jpeg = jpeg_of(img, quality)?;
-        if jpeg.len() < best.0.len() {
-            best = (jpeg, Format::Jpeg);
+        if jpeg.len() < best.len() {
+            best = jpeg;
         }
     }
-    Ok(Card { bytes: Arc::new(best.0), mime: best.1.mime() })
+    Ok(Card { bytes: Arc::new(best), mime: Format::Jpeg.mime() })
 }
 
 struct Held {
@@ -1072,7 +1087,7 @@ fn store() -> &'static Mutex<Store> {
 
 fn make_room(map: &mut HashMap<String, Held>) {
     while map.len() >= KEPT_CARDS {
-        let Some(oldest) = map.iter().min_by_key(|(_, h)| h.at).map(|(k, _)| k.clone()) else { break };
+        let Some(oldest) = map.iter().filter(|(k, _)| k.as_str() != SITE_STAND).min_by_key(|(_, h)| h.at).map(|(k, _)| k.clone()) else { break };
         map.remove(&oldest);
     }
 }
@@ -1103,6 +1118,7 @@ struct Spot {
     stand: String,
     cache: &'static str,
     format: Format,
+    whole: bool,
 }
 
 fn asked_version(query: Option<&str>) -> Option<&str> {
@@ -1110,7 +1126,7 @@ fn asked_version(query: Option<&str>) -> Option<&str> {
 }
 
 fn cache_for(query: Option<&str>, version: &str) -> &'static str {
-    if asked_version(query) == Some(version) { IMMUTABLE } else { IMAGE_CACHE }
+    if asked_version(query) == Some(version) { CURRENT_CACHE } else { IMAGE_CACHE }
 }
 
 fn card_out(key: &str, card: &Card, cache: &'static str) -> Response {
@@ -1154,12 +1170,18 @@ where
     if let Some(card) = recall(&spot.key) {
         return card_out(&spot.key, &card, spot.cache);
     }
+    if !spot.whole {
+        if let Some((_, card)) = last_good(&spot.stand).filter(|(key, _)| *key == spot.key) {
+            return card_out(&spot.key, &card, spot.cache);
+        }
+    }
     let format = spot.format;
     match tokio::task::spawn_blocking(move || make().and_then(|img| encode(&img, format))).await {
-        Ok(Ok(card)) => {
+        Ok(Ok(card)) if spot.whole => {
             keep(spot.key.clone(), spot.stand.clone(), card.clone());
             card_out(&spot.key, &card, spot.cache)
         }
+        Ok(Ok(card)) => card_out(&format!("{}:partial", spot.key), &card, STAND_IN_CACHE),
         Ok(Err(e)) => {
             log::error!("share card {}: {e}", spot.key);
             stand_in(&spot.stand)
@@ -1173,12 +1195,12 @@ where
 
 async fn site_card(asked: &HeaderMap, live: Option<Live>, query: Option<&str>) -> Response {
     let version = site_version(live.as_ref());
-    let spot = Spot { key: format!("site:{version}.jpg"), stand: SITE_STAND.to_owned(), cache: cache_for(query, &version), format: Format::Jpeg };
+    let spot = Spot { key: format!("site:{version}.jpg"), stand: SITE_STAND.to_owned(), cache: cache_for(query, &version), format: Format::Jpeg, whole: true };
     draw(asked, spot, move || render_site(live.as_ref())).await
 }
 
 async fn site_image(s: &AppState, asked: &HeaderMap, query: Option<&str>) -> Response {
-    refresh_live(&s.db).await;
+    refresh_live(&s.db);
     site_card(asked, live_now(), query).await
 }
 
@@ -1203,17 +1225,19 @@ async fn group_image(State(s): State<AppState>, asked: HeaderMap, Path(file): Pa
     };
     let name = card.name.clone();
     let version = card.version();
-    let spot = Spot {
+    let mut spot = Spot {
         key: format!("group:{name}:{version}.{}", format.ext()),
         stand: format!("group:{name}:{:?}:{:?}", card.icon, card.banner),
         cache: cache_for(query.as_deref(), &version),
         format,
+        whole: true,
     };
     if let Some(hit) = kept_card(&asked, &spot) {
         return hit;
     }
     let icon = if card.icon.is_some() { crate::group_mod::picture_bytes(&s, &name, false).await } else { None };
     let background = if card.banner.is_some() { crate::group_mod::picture_bytes(&s, &name, true).await } else { None };
+    spot.whole = card.icon.is_some() == icon.is_some() && card.banner.is_some() == background.is_some();
     let art = GroupArt { background, accent: accent_of(&card.color), ink: card.ink(), icon, name: card.title(), members: card.members_words(), about: card.about.clone(), seed: card.name.clone() };
     draw(&asked, spot, move || render_group(&art)).await
 }
@@ -1238,26 +1262,29 @@ async fn about_image(State(s): State<AppState>, asked: HeaderMap, Path(file): Pa
     if let Some(layout) = page.layout() {
         let version = page_version(&p, &layout);
         let key = format!("about-page:{name}:{version}.{}", format.ext());
-        let spot = Spot { stand: key.clone(), key, cache: cache_for(query.as_deref(), &version), format };
+        let mut spot = Spot { stand: key.clone(), key, cache: cache_for(query.as_deref(), &version), format, whole: true };
         if let Some(hit) = kept_card(&asked, &spot) {
             return hit;
         }
         let mut files = HashMap::new();
-        for id in about::wanted(page.cols, &page.blocks) {
+        let wanted = about::wanted(page.cols, &page.blocks);
+        for &id in &wanted {
             if let Some(bytes) = crate::about_blocks::file_bytes(&s, &page, id).await {
                 files.insert(id, bytes);
             }
         }
         let icon = if p.avatar.is_some() { profile::avatar_bytes(&s, &name).await } else { None };
+        spot.whole = files.len() == wanted.len() && p.avatar.is_some() == icon.is_some();
         let art = about::PageArt { cols: page.cols, socials: page.socials, blocks: page.blocks, files, icon, name };
         return draw(&asked, spot, move || pixels(&about::page_svg(&art))).await;
     }
     let version = about_version(&p);
-    let spot = Spot { key: format!("about:{name}:{version}.{}", format.ext()), stand: format!("about:{name}:{:?}", p.avatar), cache: cache_for(query.as_deref(), &version), format };
+    let mut spot = Spot { key: format!("about:{name}:{version}.{}", format.ext()), stand: format!("about:{name}:{:?}", p.avatar), cache: cache_for(query.as_deref(), &version), format, whole: true };
     if let Some(hit) = kept_card(&asked, &spot) {
         return hit;
     }
     let icon = if p.avatar.is_some() { profile::avatar_bytes(&s, &name).await } else { None };
+    spot.whole = p.avatar.is_some() == icon.is_some();
     let art = AboutArt { icon, name };
     draw(&asked, spot, move || render_about(&art)).await
 }
@@ -1930,7 +1957,7 @@ mod tests {
         let v = site_version(live.as_ref());
         let fresh = site_card(&HeaderMap::new(), live.clone(), Some(&format!("v={v}"))).await;
         assert_eq!(fresh.status(), StatusCode::OK);
-        assert_eq!(fresh.headers()[header::CACHE_CONTROL], IMMUTABLE);
+        assert_eq!(fresh.headers()[header::CACHE_CONTROL], CURRENT_CACHE);
         let stale = site_card(&HeaderMap::new(), live.clone(), Some("v=000000000000")).await;
         assert_eq!(stale.headers()[header::CACHE_CONTROL], IMAGE_CACHE);
         let bare = site_card(&HeaderMap::new(), live.clone(), None).await;
@@ -1939,12 +1966,14 @@ mod tests {
         asked.insert(header::IF_NONE_MATCH, fresh.headers()[header::ETAG].clone());
         let again = site_card(&asked, live, Some(&format!("x=1&v={v}"))).await;
         assert_eq!(again.status(), StatusCode::NOT_MODIFIED);
-        assert_eq!(again.headers()[header::CACHE_CONTROL], IMMUTABLE);
-        assert_eq!(cache_for(Some("v=abc"), "abc"), IMMUTABLE);
+        assert_eq!(again.headers()[header::CACHE_CONTROL], CURRENT_CACHE);
+        assert_eq!(cache_for(Some("v=abc"), "abc"), CURRENT_CACHE);
         assert_eq!(cache_for(Some("v=abcd"), "abc"), IMAGE_CACHE);
         assert_eq!(cache_for(Some("vv=abc"), "abc"), IMAGE_CACHE);
         assert_eq!(cache_for(None, "abc"), IMAGE_CACHE);
-        assert!(!IMAGE_CACHE.contains("immutable") && !STAND_IN_CACHE.contains("immutable"));
+        for cache in [CURRENT_CACHE, IMAGE_CACHE, STAND_IN_CACHE] {
+            assert!(!cache.contains("immutable") && !cache.contains("31536000"), "{cache}");
+        }
         let mime = fresh.headers()[header::CONTENT_TYPE].to_str().unwrap().to_owned();
         let body = axum::body::to_bytes(fresh.into_body(), usize::MAX).await.unwrap();
         assert!(body.len() <= CARD_BYTES, "{}", body.len());
@@ -1964,8 +1993,53 @@ mod tests {
         assert_eq!(other.headers()[header::CACHE_CONTROL], STAND_IN_CACHE);
     }
 
+    fn spot(key: &str, stand: &str, whole: bool) -> Spot {
+        Spot { key: key.into(), stand: stand.into(), cache: CURRENT_CACHE, format: Format::Png, whole }
+    }
+
+    #[tokio::test]
+    async fn a_card_missing_a_picture_is_short_lived_and_never_kept() {
+        let res = draw(&HeaderMap::new(), spot("about:partial-test:v1.png", "about:partial-test:Some(1)", false), || render_about(&AboutArt { icon: None, name: "bob".into() })).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(res.headers()[header::CACHE_CONTROL], STAND_IN_CACHE);
+        assert_ne!(res.headers()[header::ETAG], crate::media::etag_of("about:partial-test:v1.png"));
+        assert!(recall("about:partial-test:v1.png").is_none());
+        assert!(last_good("about:partial-test:Some(1)").is_none());
+        keep("about:partial-test:v2.png".into(), "about:partial-test:Some(2)".into(), card_of(vec![7]));
+        store().lock().unwrap().fresh.remove("about:partial-test:v2.png");
+        let whole = draw(&HeaderMap::new(), spot("about:partial-test:v2.png", "about:partial-test:Some(2)", false), || Err("not drawn".into())).await;
+        assert_eq!(whole.headers()[header::CACHE_CONTROL], CURRENT_CACHE);
+        assert_eq!(axum::body::to_bytes(whole.into_body(), usize::MAX).await.unwrap().as_ref(), [7]);
+    }
+
+    #[tokio::test]
+    async fn the_live_numbers_load_in_the_background_and_never_stick() {
+        let db = sqlx::postgres::PgPoolOptions::new().acquire_timeout(Duration::from_millis(200)).connect_lazy("postgres://nobody@127.0.0.1:1/none").unwrap();
+        let at = Instant::now();
+        refresh_live(&db);
+        assert!(at.elapsed() < Duration::from_millis(50));
+        let until = Instant::now() + Duration::from_secs(5);
+        while REFRESHING.load(Ordering::Acquire) && Instant::now() < until {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(!REFRESHING.load(Ordering::Acquire));
+        assert!(live_now().is_none());
+        assert!(memo().lock().unwrap().next.is_some_and(|n| n > Instant::now()));
+    }
+
+    #[test]
+    fn a_png_card_stays_png_even_when_big() {
+        let mut rnd = bury::Mulberry::new(3);
+        let noise = RgbImage::from_fn(WIDTH, HEIGHT, |_, _| image::Rgb([(rnd.next() * 255.0) as u8, (rnd.next() * 255.0) as u8, (rnd.next() * 255.0) as u8]));
+        let card = encode(&noise, Format::Png).unwrap();
+        assert!(card.bytes.len() > CARD_BYTES);
+        assert_eq!(card.mime, "image/png");
+        assert!(card.bytes.starts_with(&[0x89, b'P', b'N', b'G']));
+    }
+
     #[test]
     fn kept_cards_are_bounded() {
+        keep("site:pinned-test".into(), SITE_STAND.into(), card_of(vec![4]));
         for i in 0..(KEPT_CARDS + 10) {
             keep(format!("test:{i}"), format!("stand:{i}"), card_of(vec![1]));
         }
@@ -1974,6 +2048,7 @@ mod tests {
         drop(store);
         assert!(recall(&format!("test:{}", KEPT_CARDS + 9)).is_some());
         assert!(last_good(&format!("stand:{}", KEPT_CARDS + 9)).is_some());
+        assert!(last_good(SITE_STAND).is_some());
     }
 
     #[test]
