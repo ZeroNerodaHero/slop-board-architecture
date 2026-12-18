@@ -1,0 +1,68 @@
+name: admin-blog-check
+
+on:
+  pull_request:
+    paths:
+      - 'admin/**'
+      - 'blog/**'
+      - '.github/workflows/admin-blog-check.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'admin/**'
+      - 'blog/**'
+      - '.github/workflows/admin-blog-check.yml'
+
+concurrency:
+  group: admin-blog-check-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  web:
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [admin, blog]
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ matrix.app }}/web
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: ${{ matrix.app }}/web/package-lock.json
+
+      - run: npm ci --ignore-scripts
+
+      - run: npm run build
+
+      - run: npm test --if-present
+
+  api:
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [admin, blog]
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ matrix.app }}/api
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: ${{ matrix.app }}/api -> target
+
+      - run: cargo build --locked
+
+      - run: cargo test --locked
