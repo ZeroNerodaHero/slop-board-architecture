@@ -111,9 +111,16 @@ test('the phone header finds home sections at any depth', () => {
   const part = block(frame, 'function useCurrentPart(', '\n}\n');
   assert.match(part, /querySelectorAll<HTMLElement>\('section\[data-title\]'\)/);
   assert.doesNotMatch(part, /:scope >/);
+  assert.match(part, /const foot = top \+ \(window\.innerHeight - top\) \* lift;/);
   assert.match(part, /observe\(page, \{ childList: true, subtree: true \}\)/);
   assert.match(home, /<div id="home-top"[^>]*>\s*<div[^>]*>\s*<Part/);
   assert.match(home, /data-title=\{title\}/);
+  for (const path of ['app/home/bulletin-terminal.tsx', 'app/home/bulletin-classifieds.tsx']) {
+    assert.match(read(path), /aria-labelledby="home-bulletin-title" data-title="bulletin"/);
+  }
+  const feed = read('app/home/boards-feed.tsx');
+  assert.match(feed, /aria-labelledby="home-news-title" data-title="site news"/);
+  assert.match(feed, /aria-labelledby="new-title" data-title="new posts"/);
 });
 
 test('a fitted desktop page leaves room for the update banner', () => {
