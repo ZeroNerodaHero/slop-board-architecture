@@ -61,6 +61,18 @@ async fn file_row(db: &PgPool, name: &str, id: i64) -> Result<Option<FileRow>, s
     Ok(row.map(|(row, mime)| FileRow { row, mime }))
 }
 
+fn too_many() -> ApiError {
+    ApiError::new(StatusCode::CONFLICT, format!("{FILES_MAX} files at most. remove one first"))
+}
+
+async fn room_for_one(db: &PgPool, name: &str) -> Result<(), ApiError> {
+    let have: i64 = sqlx::query_scalar("SELECT count(*) FROM about_files WHERE name = $1").bind(name).fetch_one(db).await?;
+    if have >= FILES_MAX as i64 {
+        return Err(too_many());
+    }
+    Ok(())
+}
+
 async fn put_file(
     State(s): State<AppState>,
     Name(name): Name,
@@ -71,6 +83,7 @@ async fn put_file(
 ) -> ApiResult {
     let q = q.map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "bad type. one of image, video"))?.0;
     let row = crate::auth::may_act_as(&name, &me)?.id;
+    room_for_one(&s.db, &name).await?;
     let body = match body {
         Ok(body) => body,
         Err(BytesRejection::FailedToBufferBody(FailedToBufferBody::LengthLimitError(_))) => {
@@ -112,7 +125,7 @@ async fn put_file(
             Err(e) => return Err(e.into()),
         };
         let Some(id) = inserted else {
-            return Err(ApiError::new(StatusCode::CONFLICT, format!("{FILES_MAX} files at most. remove one first")));
+            return Err(too_many());
         };
         if let Err(e) = s3::put(&s.s3, &about_key(row, id, kind.ext), &body, kind.mime).await {
             if let Err(drop) = sqlx::query("DELETE FROM about_files WHERE name = $1 AND id = $2")
@@ -654,5 +667,29 @@ mod tests {
         assert_eq!(kept.matches("</span>").count(), SPAN_MAX);
         assert_eq!(kept.matches('w').count(), SPAN_MAX + 5);
         assert!(kept.ends_with("</span>wwwww"));
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_full_about_page_refuses_before_converting_the_file() {
+        use crate::auth::tests::{row, test_db};
+
+        let pool = test_db().await;
+        let name = format!("abfull{}", std::process::id());
+        row(&pool, &name, Some("h")).await;
+        assert!(room_for_one(&pool, &name).await.is_ok());
+        sqlx::query("INSERT INTO about_files (name, id, kind, mime, bytes) SELECT $1, n, 'image', 'image/webp', 1 FROM generate_series(1, $2::bigint) n")
+            .bind(&name)
+            .bind(FILES_MAX as i64 - 1)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(room_for_one(&pool, &name).await.is_ok());
+        sqlx::query("INSERT INTO about_files (name, id, kind, mime, bytes) VALUES ($1, $2, 'image', 'image/webp', 1)").bind(&name).bind(FILES_MAX as i64).execute(&pool).await.unwrap();
+        let full = room_for_one(&pool, &name).await.unwrap_err();
+        assert_eq!(full.0, StatusCode::CONFLICT);
+        assert_eq!(full.1, format!("{FILES_MAX} files at most. remove one first"));
+        sqlx::query("DELETE FROM about_files WHERE name = $1").bind(&name).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE name = $1").bind(&name).execute(&pool).await.unwrap();
     }
 }
