@@ -454,7 +454,7 @@ export function ProfileTab() {
             </p>
             {named && (
               <div className="mt-1 flex gap-1.5">
-                <Link id="profile-your-page" to={`/profile/${name}`} onClick={closeUserModal} className={buttonClassName('secondary', 'gap-1.5', 'sm')}>
+                <Link id="profile-your-page" to={`/profile/${name}`} onClick={closeUserModal} className={buttonClassName('secondary', 'gap-1.5 whitespace-nowrap', 'sm')}>
                   <RiUserLine aria-hidden size={14} />
                   profile
                 </Link>
@@ -462,7 +462,7 @@ export function ProfileTab() {
                   id="profile-about-me"
                   to={`/about-me/${encodeURIComponent(name)}`}
                   onClick={closeUserModal}
-                  className={buttonClassName('secondary', 'gap-1.5', 'sm')}
+                  className={buttonClassName('secondary', 'gap-1.5 whitespace-nowrap', 'sm')}
                 >
                   <RiUserSmileLine aria-hidden size={14} />
                   about me
@@ -476,8 +476,8 @@ export function ProfileTab() {
             )}
             <Status id="profile-avatar-status" text={avatarStatus} quiet />
           </div>
-          {me && !oauthVerified && !!oauthProviders?.length && (
-            <div className="flex flex-wrap gap-1.5">
+          {me && !oauthVerified && oauthProviders?.length !== 0 && (
+            <div aria-hidden={oauthProviders === undefined || undefined} className={cn('flex flex-wrap gap-1.5', oauthProviders === undefined && 'invisible')}>
               <Button id="profile-get-verified" size="sm" variant="outline" onClick={() => pickTab('security')}>
                 get verified
               </Button>

@@ -3,7 +3,7 @@ import { useAtomValue } from 'jotai';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 
-import { loadMe, logout, meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
+import { loadMe, loadOAuthProviders, logout, meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
 import { closeAllDms, loadDms } from '@/infra/atoms/dm-atoms';
 import { forgetFollowing, friendsOpenAtom, loadFollowing } from '@/infra/atoms/follow-atoms';
 import { forgetMyServers, loadGroups, loadMyServers, myGroupsAtom } from '@/infra/atoms/groups-atoms';
@@ -204,6 +204,7 @@ export function UserPanel() {
     closeAllDms();
     forgetNotifications();
     if (me !== undefined) {
+      void loadOAuthProviders();
       void loadFollowing();
       void loadGroups();
     }
