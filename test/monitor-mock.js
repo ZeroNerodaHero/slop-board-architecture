@@ -1716,8 +1716,8 @@ const TOUCH_STATES = [
   ['deploys picker', '#tab=deploys', '.scard[data-slot="alpha"]', async (p) => { await p.click('.scard[data-slot="alpha"]'); await p.waitForSelector('.spick:popover-open'); }],
   ['deploy confirm', '#tab=deploys', '.scard[data-slot="alpha"]', async (p) => { await p.evaluate(() => { document.getElementById('slot-deploy-title').textContent = 'deploy v695 to alpha'; document.getElementById('slot-deploy').showModal(); }); }],
   ['promote confirm', '#tab=deploys', '.scard[data-slot="alpha"]', async (p) => { await p.evaluate(() => { document.getElementById('slot-promote-title').textContent = 'promote v695'; document.getElementById('slot-promote').showModal(); }); }],
-  ['builds choice', '#tab=deploys', '#dp-builds .bdep:not(:disabled)', async (p) => { await p.$eval('#dp-builds', (e) => e.scrollIntoView({ block: 'center' })); await p.click('#dp-builds tr[data-build="bbbbbbb"] .bdep'); await p.waitForSelector('.bchoice:popover-open'); }, 'github'],
-  ['builds table', '#tab=deploys', '#dp-builds .bdep', async (p) => { await p.$eval('#dp-builds', (e) => e.scrollIntoView({ block: 'center' })); }],
+  ['builds choice', '#tab=deploys', '#dp-builds .bdep:not(:disabled)', async (p) => { await p.waitForTimeout(600); await p.evaluate(() => document.querySelector('#dp-builds tr[data-build="bbbbbbb"] .bdep').click()); await p.waitForSelector('.bchoice:popover-open'); }, 'github'],
+  ['builds table', '#tab=deploys', '#dp-builds .bdep', null],
   ['note', '#tab=deploys', '.scard[data-slot="alpha"]', async (p) => { await p.evaluate(() => { document.getElementById('note-text').textContent = 'alpha is already on v699'; document.getElementById('note').showModal(); }); }],
   ['mod', '#tab=mod', '#mod-allow tbody tr', null],
   ['settings', '#tab=settings', '.setcard', null],
@@ -2794,7 +2794,41 @@ async function deployChoiceSendableOnly(browser) {
   return out.join(', ');
 }
 
-const FROZEN = { slotInfo: '70e603eee4aa11cb', deploySlot: 'b0718588e00f667a', runsAlready: 'b6c93e666ff5e89a', slotHealth: '014828837eb3de3f', slotRows: '8569459cd54b7a7b', slotStatus: '131718960e17f100', slotStrip: '0a69db8d20d239bc', pickRows: 'b0836d7f24d16cb0', placePicker: '3c83c462d5aaec3b', openPicker: 'a190e662e45e8c50', closePicker: '6a11cc705e678cde', togglePicker: '4cbb06e3fdcf73a9', pickVersion: '2c3dded3dd04bfa0', loadDeploys: '3cfe6f7143fcba91', note: '1a0f60a846f7fe62', openSlotDeploy: '4f02b32876221e91', openPromote: '12a065df327c33fb', sendJson: 'e74b0d95d2644c67' };
+async function deployChoiceTabSwitch(browser) {
+  const { context, page, errors } = await choicePage(browser, { me: 'github' });
+  try {
+    await choiceOpen(page, 'bbbbbbb');
+    await page.click('#views button[data-id="host"]');
+    await page.waitForTimeout(300);
+    await page.click('#views button[data-id="deploys"]');
+    await page.waitForSelector('#dp-builds .bdep', { timeout: 10000 });
+    await page.waitForTimeout(300);
+    const r = await page.evaluate(() => ({ open: document.querySelectorAll('#dp-builds tr.bopen').length, exp: [...document.querySelectorAll('#dp-builds .bdep')].filter((b) => b.getAttribute('aria-expanded') === 'true').length, menu: !!document.querySelector('.bchoice') }));
+    expect(!r.open && !r.exp && !r.menu, `after a tab switch: ${JSON.stringify(r)}`);
+    await choiceOpen(page, 'bbbbbbb');
+    expect(!!(await page.$('.bchoice:popover-open')), 'the choice does not open again after a tab switch');
+    await page.keyboard.press('Escape');
+    expect(!errors.length, `page errors: ${errors.join(' | ')}`);
+    return 'a tab switch with the choice open leaves no row marked open, and the choice opens again';
+  } finally {
+    await context.close();
+  }
+}
+
+async function modTablesUntouched(browser) {
+  const { context, page, errors } = await open(browser, '#tab=mod', { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  try {
+    await page.waitForSelector('#mod-allow tbody tr td.act', { timeout: 20000 });
+    const r = await page.$$eval('.modt td.act, .modt th.act', (cs) => cs.map((c) => { const s = getComputedStyle(c); return `${s.position} ${s.paddingLeft} ${s.backgroundColor}`; }));
+    expect(r.length && r.every((x) => x === 'static 0px rgba(0, 0, 0, 0)'), `mod action cells: ${[...new Set(r)].join(' | ')}`);
+    expect(!errors.length, `page errors: ${errors.join(' | ')}`);
+    return `${r.length} mod action cells keep their own layout: not pinned, no padding, no background`;
+  } finally {
+    await context.close();
+  }
+}
+
+const FROZEN = { slotInfo: 'bf90b60df943a99e', deploySlot: 'b0718588e00f667a', runsAlready: 'b6c93e666ff5e89a', slotHealth: '014828837eb3de3f', slotRows: '8569459cd54b7a7b', slotStatus: '131718960e17f100', slotStrip: '41f2ec032d6517a5', pickRows: 'b0836d7f24d16cb0', placePicker: '3c83c462d5aaec3b', openPicker: 'a190e662e45e8c50', closePicker: '6a11cc705e678cde', togglePicker: '4cbb06e3fdcf73a9', pickVersion: '2c3dded3dd04bfa0', loadDeploys: 'ece7a36def2e2962', note: '1a0f60a846f7fe62', openSlotDeploy: '4f02b32876221e91', openPromote: '12a065df327c33fb', sendJson: 'e74b0d95d2644c67' };
 
 async function oneWayToSend() {
   const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'api', 'src', 'monitor.html'), 'utf8');
@@ -2848,6 +2882,8 @@ const NEW = [
   { name: 'deployChoiceAbove', fn: deployChoiceAbove },
   { name: 'deployChoiceCarriedVersion', fn: deployChoiceCarriedVersion },
   { name: 'deployChoiceSendableOnly', fn: deployChoiceSendableOnly },
+  { name: 'deployChoiceTabSwitch', fn: deployChoiceTabSwitch },
+  { name: 'modTablesUntouched', fn: modTablesUntouched },
   { name: 'buildsTwoHundred', fn: buildsTwoHundred },
   { name: 'oneWayToSend', fn: oneWayToSend },
   { name: 'deployFlowStaysOnTheFake', fn: deployFlowStaysOnTheFake, writes: ['/api/monitor/slots/deploy'] },

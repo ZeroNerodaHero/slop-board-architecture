@@ -357,9 +357,9 @@
   .dps .pill { padding: 0 6px; font-size: 11px; }
   .dps .on-disk { color: var(--up); } .dps .partial { color: var(--warn); } .dps .gone { color: var(--t3); }
   .dps .hot { color: var(--warn); } .dps .bad { color: var(--down); }
-  .dps td.act, .dps th.act { width: 1%; text-align: right; padding-right: 0; padding-left: 8px; position: sticky; right: 0; background: var(--bg); }
-  .dps tr.cur td.act { background: rgb(30 38 56); }
-  .dps tr.bopen td { background: var(--bg3); }
+  #dp-builds td.act, #dp-builds th.act { width: 1%; text-align: right; padding-right: 0; padding-left: 8px; position: sticky; right: 0; background: var(--bg); }
+  #dp-builds tr.cur td.act { background: rgb(30 38 56); }
+  #dp-builds tr.bopen td { background: var(--bg3); }
   .bchoice .bchead { padding: 5px 10px; font-size: 11px; white-space: normal; overflow-wrap: anywhere; }
   #dp-builds td { vertical-align: middle; }
   .bdepw { display: inline-flex; }
@@ -5807,6 +5807,7 @@
   const BUILD_HEX = /^[0-9a-f]{7,40}$/;
   const PREVIEW_SLOTS = ['alpha', 'beta', 'charlie'];
   let choiceEl = null;
+  let choiceRow = null;
   let choiceAt = 0;
   let rowsAt = 0;
 
@@ -5884,6 +5885,16 @@
     return '';
   }
 
+  function unmarkChoice() {
+    const tr = choiceRow;
+    choiceRow = null;
+    if (!tr) return null;
+    tr.classList.remove('bopen');
+    const btn = tr.querySelector('.bdep');
+    if (btn) btn.setAttribute('aria-expanded', 'false');
+    return tr.isConnected ? btn : null;
+  }
+
   function closeChoice(refocus) {
     const build = dp.choice;
     if (!build) return;
@@ -5893,16 +5904,11 @@
       choiceEl.remove();
       choiceEl = null;
     }
-    const wrap = choiceWrap(build);
-    const btn = wrap && wrap.querySelector('.bdep');
-    const tr = wrap && wrap.closest('tr');
-    if (tr) tr.classList.remove('bopen');
-    if (btn) {
-      btn.setAttribute('aria-expanded', 'false');
-      if (refocus) btn.focus({ preventScroll: true });
-    }
+    const btn = unmarkChoice();
+    if (btn && refocus) btn.focus({ preventScroll: true });
     setTimeout(render, 0);
   }
+
 
   function stepChoice(e) {
     const on = choiceItems().filter((b) => !b.disabled);
@@ -5985,6 +5991,7 @@
       dp.choice = '';
       return;
     }
+    choiceRow = tr;
     tr.classList.add('bopen');
     btn.setAttribute('aria-expanded', 'true');
     choiceAt = performance.now();
@@ -6067,6 +6074,8 @@
     }
     if (dp.choice && !(choiceEl && choiceEl.isConnected && choiceEl.matches(':popover-open'))) {
       dp.choice = '';
+      unmarkChoice();
+      if (choiceEl) choiceEl.remove();
       choiceEl = null;
       dp.built = null;
     }
