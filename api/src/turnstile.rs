@@ -137,7 +137,7 @@ async fn public_config(State(s): State<AppState>) -> Json<Value> {
 }
 
 pub(crate) fn routes() -> Router<AppState> {
-    Router::new().route("/api/config/turnstile", get(public_config).layer(axum::middleware::map_response(crate::media::public_cache(crate::media::PROVIDERS_CACHE))))
+    Router::new().route("/api/config/turnstile", get(public_config).layer(axum::middleware::map_response(crate::media::public_cache(crate::media::TURNSTILE_CONFIG_CACHE))))
 }
 
 #[cfg(test)]
@@ -226,12 +226,12 @@ mod tests {
             .unwrap();
         assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
         assert_eq!(res.status(), 200);
-        assert_eq!(res.headers()[header::CACHE_CONTROL], crate::media::PROVIDERS_CACHE);
+        assert_eq!(res.headers()[header::CACHE_CONTROL], crate::media::TURNSTILE_CONFIG_CACHE);
         assert_eq!(res.json::<Value>().await.unwrap(), json!({ "enabled": false, "siteKey": null }));
         let counted: i64 = redis::cmd("GET").arg(&key).query_async(&mut redis.clone()).await.unwrap();
         assert_eq!(counted, 1);
         let anon = http.get(format!("http://{addr}/api/config/turnstile")).header("x-forwarded-for", &ip).send().await.unwrap();
-        assert_eq!(anon.headers()[header::CACHE_CONTROL], crate::media::PROVIDERS_CACHE);
+        assert_eq!(anon.headers()[header::CACHE_CONTROL], crate::media::TURNSTILE_CONFIG_CACHE);
     }
 
     #[test]
