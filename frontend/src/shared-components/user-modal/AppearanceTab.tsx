@@ -5,6 +5,7 @@ import { type CSSProperties, type ReactNode, useState } from 'react';
 import {
   customFrom,
   type CustomTheme,
+  lastCustomAtom,
   paletteAtom,
   setCustomColor,
   setShape,
@@ -192,6 +193,7 @@ function HexField({
             const parsed = commit(text);
             if (parsed) setDraft(parsed.slice(1));
           } else if (e.key === 'Escape' && draft !== null) {
+            e.preventDefault();
             e.stopPropagation();
             setDraft(shown);
           }
@@ -375,6 +377,7 @@ export function AppearanceTab() {
   const theme = useAtomValue(themeAtom);
   const palette = useAtomValue(paletteAtom);
   const size = useAtomValue(textSizeAtom);
+  const lastCustom = useAtomValue(lastCustomAtom);
   const custom = theme.kind === 'custom';
   const customPalette = custom ? palette : null;
 
@@ -406,7 +409,7 @@ export function AppearanceTab() {
               id="theme-custom"
               name="theme"
               checked={custom}
-              onChange={() => setTheme(customFrom(palette))}
+              onChange={() => setTheme(lastCustom ?? customFrom(palette))}
               picture={<Swatch palette={customPalette ?? palette} />}
               label="custom"
               compact

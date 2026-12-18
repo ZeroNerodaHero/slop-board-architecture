@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { contrast, contrastWords, DARK, LIGHT, parseHex } from '../src/infra/theme.ts';
+import { contrast, contrastWords, customThemeOf, DARK, LIGHT, parseHex } from '../src/infra/theme.ts';
 
 test('hex input takes six or three digits with or without a hash', () => {
   assert.equal(parseHex('4F8BFF'), '#4f8bff');
@@ -20,4 +20,24 @@ test('contrast reads as a sentence', () => {
   assert.deepEqual(contrastWords(4.5), { text: '4.5:1 · reads well', readable: true });
   assert.deepEqual(contrastWords(4.46), { text: '4.5:1 · hard to read', readable: false });
   assert.deepEqual(contrastWords(1.3), { text: '1.3:1 · hard to read', readable: false });
+});
+
+test('a saved custom theme comes back as it was', () => {
+  const saved = { kind: 'custom', background: '#ff0000', accent: '#4f8bff', text: null };
+  assert.deepEqual(customThemeOf(JSON.parse(JSON.stringify(saved))), saved);
+  assert.deepEqual(customThemeOf({ ...saved, text: '#ffffff', extra: 1 }), { ...saved, text: '#ffffff' });
+});
+
+test('a broken saved custom theme is ignored', () => {
+  const broken = [
+    null,
+    undefined,
+    'custom',
+    1,
+    {},
+    { kind: 'preset', name: 'light' },
+    { kind: 'custom', background: 'red', accent: '#4f8bff', text: null },
+    { kind: 'custom', background: '#ff0000', accent: '#4f8bff' }
+  ];
+  for (const raw of broken) assert.equal(customThemeOf(raw), null);
 });
