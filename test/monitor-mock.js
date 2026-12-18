@@ -2741,12 +2741,29 @@ async function deployChoiceAbove(browser) {
   }
 }
 
-const FROZEN = { slotInfo: '70e603eee4aa11cb', deploySlot: 'b0718588e00f667a', runsAlready: 'b6c93e666ff5e89a', slotHealth: '014828837eb3de3f', slotRows: '8a3bc51591182560', slotStatus: '131718960e17f100', slotStrip: '0a69db8d20d239bc', pickRows: 'b39446fa9c9f915b', placePicker: '3c83c462d5aaec3b', openPicker: 'a190e662e45e8c50', closePicker: '6a11cc705e678cde', togglePicker: '4cbb06e3fdcf73a9', pickVersion: '2c3dded3dd04bfa0', loadDeploys: '3cfe6f7143fcba91', note: '1a0f60a846f7fe62', openSlotDeploy: '4f02b32876221e91', openPromote: 'f9d40e12361cd2fa', sendJson: 'e74b0d95d2644c67' };
+async function deployChoiceCarriedVersion(browser) {
+  const { context, page, errors } = await choicePage(browser, { me: 'github', pagesVersion: 'v824' });
+  try {
+    await choiceOpen(page, 'aaaaaaa');
+    const es = await choiceRead(page);
+    expect(es.slice(0, 3).every((e) => e.ver === 'v824'), `the live build reads ${choiceText(es)}, want the version it carries`);
+    await page.keyboard.press('Escape');
+    await choiceOpen(page, 'bbbbbbb');
+    const eb = await choiceRead(page);
+    expect(eb.slice(0, 3).every((e) => e.ver === 'v699'), `a build with no carried version reads ${choiceText(eb)}`);
+    expect(!errors.length, `page errors: ${errors.join(' | ')}`);
+    return 'the live build offers the version it carries, other builds the one tag on their commit';
+  } finally {
+    await context.close();
+  }
+}
+
+const FROZEN = { slotInfo: '70e603eee4aa11cb', deploySlot: 'b0718588e00f667a', runsAlready: 'b6c93e666ff5e89a', slotHealth: '014828837eb3de3f', slotRows: '8569459cd54b7a7b', slotStatus: '131718960e17f100', slotStrip: '0a69db8d20d239bc', pickRows: 'b0836d7f24d16cb0', placePicker: '3c83c462d5aaec3b', openPicker: 'a190e662e45e8c50', closePicker: '6a11cc705e678cde', togglePicker: '4cbb06e3fdcf73a9', pickVersion: '2c3dded3dd04bfa0', loadDeploys: '3cfe6f7143fcba91', note: '1a0f60a846f7fe62', openSlotDeploy: '4f02b32876221e91', openPromote: '12a065df327c33fb', sendJson: 'e74b0d95d2644c67' };
 
 async function oneWayToSend() {
   const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'api', 'src', 'monitor.html'), 'utf8');
   const n = (s) => src.split(s).length - 1;
-  const want = [["sendJson('/api/monitor/slots/deploy'", 1], ["sendJson('/api/monitor/slots/promote'", 1], ['openSlotDeploy(', 2], ['openPromote(', 2], ['deploySlot(', 2], ['redeploy', 0], ['pickVersion(', 3], ["pickVersion('main'", 0]];
+  const want = [["sendJson('/api/monitor/slots/deploy'", 1], ["sendJson('/api/monitor/slots/promote'", 1], ['openSlotDeploy(', 2], ['openPromote(', 2], ['deploySlot(', 2], ['redeploy:', 0], ["redeploy'", 0], ['redeploy"', 0], ['pickVersion(', 3], ["pickVersion('main'", 0]];
   const bad = want.filter(([s, k]) => n(s) !== k).map(([s, k]) => `${s} ${n(s)} times, want ${k}`);
   for (const [name, h] of Object.entries(FROZEN)) {
     const m = new RegExp(`\\n  (async )?function ${name}\\(`).exec(src);
@@ -2793,6 +2810,7 @@ const NEW = [
   { name: 'deployChoicePhone', fn: deployChoicePhone },
   { name: 'deployChoiceDataMoves', fn: deployChoiceDataMoves },
   { name: 'deployChoiceAbove', fn: deployChoiceAbove },
+  { name: 'deployChoiceCarriedVersion', fn: deployChoiceCarriedVersion },
   { name: 'buildsTwoHundred', fn: buildsTwoHundred },
   { name: 'oneWayToSend', fn: oneWayToSend },
   { name: 'deployFlowStaysOnTheFake', fn: deployFlowStaysOnTheFake, writes: ['/api/monitor/slots/deploy'] },

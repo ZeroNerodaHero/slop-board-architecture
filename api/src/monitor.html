@@ -5810,7 +5810,7 @@
   let choiceAt = 0;
   let rowsAt = 0;
 
-  const carriedVersion = (build, data) => [...new Set(data.machines.flatMap((m) => (m.pages ? m.pages.releases : [])).filter((r) => r.build === build && r.version).map((r) => r.version))];
+  const carriedVersion = (build, data) => [...new Set(data.machines.filter((m) => m.pages && m.pages.version && m.pages.current === build).map((m) => m.pages.version))];
 
   const rowVersion = (build, data) => {
     const carried = carriedVersion(build, data);
