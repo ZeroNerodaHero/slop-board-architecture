@@ -34,6 +34,7 @@ import { cn } from '@/utils/cn';
 
 export const MAX_COMPOSER_LINES = 6;
 
+const NO_EMOTES: Emote[] = [];
 const EMOTE_IN_BOX = 'relative top-[0.35em] -mt-[0.6em] inline-block h-auto max-h-[1.375em] w-auto max-w-[1.375em] select-text rounded-emote align-baseline';
 const TIP_DELAY_MS = 400;
 const clock = () => performance.now();
@@ -111,6 +112,7 @@ type Props = Omit<HTMLAttributes<HTMLDivElement>, 'onChange' | 'onSelect' | 'onK
   disabled?: boolean;
   autoComplete?: string;
   emoteGroup?: string | null;
+  emotes?: boolean;
 };
 
 interface Tip {
@@ -150,10 +152,12 @@ export function ChatTextBox({
   disabled = false,
   autoComplete: _autoComplete,
   emoteGroup,
+  emotes = true,
   className,
   ...rest
 }: Props) {
-  const mine = useUsableEmotes(emoteGroup);
+  const usable = useUsableEmotes(emoteGroup);
+  const mine = emotes ? usable : NO_EMOTES;
   const ids = composerEmoteIds(mine);
   const idsKey = [...ids].map(([n, id]) => `${n}=${id}`).join(',');
   const box = useRef<HTMLDivElement | null>(null);

@@ -598,7 +598,6 @@ function BoardComposer({
               onRemove: () => undefined,
               onRetry: () => undefined
             }}
-            composer={textRef}
             over={over}
             error={null}
             onError={fail}
@@ -610,6 +609,7 @@ function BoardComposer({
             ref={textRef}
             id={`${id}-text`}
             value={text}
+            emotes={false}
             placeholder={slot.placeholder}
             disabled={slot.disabled}
             aria-describedby={slot['aria-describedby']}
