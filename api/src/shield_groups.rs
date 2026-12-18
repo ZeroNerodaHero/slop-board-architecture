@@ -841,8 +841,13 @@ pub(crate) async fn redeem_core(db: &PgPool, code: &str, me: &Account, ip: &str,
     if !valid_code(code) {
         return Err(err(StatusCode::NOT_FOUND, NO_INVITE));
     }
-    let found: Option<(String, bool)> = sqlx::query_as("SELECT group_name, auto_approve FROM group_invites WHERE code = $1").bind(code).fetch_optional(db).await?;
-    let (group, auto) = found.ok_or_else(|| err(StatusCode::NOT_FOUND, NO_INVITE))?;
+    let found: Option<(String, bool, bool)> = sqlx::query_as(
+        "SELECT group_name, auto_approve, revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now()) FROM group_invites WHERE code = $1",
+    )
+    .bind(code)
+    .fetch_optional(db)
+    .await?;
+    let (group, auto, live) = found.ok_or_else(|| err(StatusCode::NOT_FOUND, NO_INVITE))?;
     if shielded(db, &group).await?.is_none() {
         return Err(err(StatusCode::NOT_FOUND, NO_INVITE));
     }
@@ -861,7 +866,7 @@ pub(crate) async fn redeem_core(db: &PgPool, code: &str, me: &Account, ip: &str,
         .bind(me.id)
         .fetch_one(db)
         .await?;
-    if asked && !auto {
+    if asked && !auto && live {
         return Ok((group, Redeemed::Pending));
     }
     if auto && groups::member_count(db, &group).await? >= max {
@@ -2270,6 +2275,14 @@ mod tests {
             assert!(matches!(redeem_core(&r.pool, &asks, &carol, "?", 500).await.unwrap().1, Redeemed::Pending), "opening a one-use invite again still shows the request");
             let asked: i32 = sqlx::query_scalar("SELECT uses FROM group_invites WHERE code = $1").bind(&asks).fetch_one(&r.pool).await.unwrap();
             assert_eq!(asked, 1);
+            let shut = make(None, false).await;
+            sqlx::query("UPDATE group_invites SET revoked_at = now() WHERE code = $1").bind(&shut).execute(&r.pool).await.unwrap();
+            assert_eq!(redeem_core(&r.pool, &shut, &carol, "?", 500).await.unwrap_err().status(), StatusCode::GONE, "a revoked invite stays gone even with a request open");
+            sqlx::query("UPDATE group_invites SET revoked_at = now() WHERE code = $1").bind(&asks).execute(&r.pool).await.unwrap();
+            assert_eq!(redeem_core(&r.pool, &asks, &carol, "?", 500).await.unwrap_err().status(), StatusCode::GONE, "revoking the invite carol used shuts it for her too");
+            let late = make(None, false).await;
+            sqlx::query("UPDATE group_invites SET expires_at = now() - interval '1 minute' WHERE code = $1").bind(&late).execute(&r.pool).await.unwrap();
+            assert_eq!(redeem_core(&r.pool, &late, &carol, "?", 500).await.unwrap_err().status(), StatusCode::GONE, "an expired invite stays gone even with a request open");
             assert!(!standing(&r.pool, carol.id, &r.group).await.unwrap().member, "a non-auto invite makes a join request");
             let none = WrapsBody { wraps: vec![] };
             let refused = approve_core(&r.pool, &r.group, r.owner.id, &r.names[2], &none, 500).await.unwrap_err();
