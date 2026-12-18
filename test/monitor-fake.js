@@ -37,6 +37,7 @@ function startFake(opts = {}) {
     f.bigSite = !!o.bigSite;
     f.liveRuns = !!o.liveRuns;
     f.noLog = !!o.noLog;
+    f.pagesVersion = o.pagesVersion || '';
     f.runsStop = 0;
     f.metricsDown = false;
     f.slotOn = {};
@@ -245,7 +246,7 @@ function startFake(opts = {}) {
       const c = 'abcdef0123456789'[k % 16];
       return { id, release: `v${id}`, commit: SHA(c), subject: `change ${id} (#${900 + k})`, pr: 900 + k, deployed_by: 'pl-amy', build: c.repeat(7), deployed_at: at(3600 * 6 * (k + 1)) };
     });
-    const pages = (m) => ({ current: 'aaaaaaa', files: 70, bytes: 3_000_000, loose_files: 0, loose_bytes: 0, truncated: false, scanned_at: at(60), releases: [0, 1, 2].map((k) => ({ seq: 3 - k, build: 'abc'[k].repeat(7), published_at: at(3600 * 6 * (k + 1) + 60), listed: 30, present: 30, bytes: 1_200_000, new_files: 10, new_bytes: 400_000, current: k === 0 })) });
+    const pages = (m) => ({ current: 'aaaaaaa', ...(f.pagesVersion ? { version: f.pagesVersion } : {}), files: 70, bytes: 3_000_000, loose_files: 0, loose_bytes: 0, truncated: false, scanned_at: at(60), releases: [0, 1, 2].map((k) => ({ seq: 3 - k, build: 'abc'[k].repeat(7), published_at: at(3600 * 6 * (k + 1) + 60), listed: 30, present: 30, bytes: 1_200_000, new_files: 10, new_bytes: 400_000, current: k === 0 })) });
     return {
       from: 'hub', tried: [],
       log: { version: 3, count: f.noLog ? 0 : deps.length, keep: 1000, event_days: 7, deploys: f.noLog ? [] : deps, events: [{ hour: at(7200), build: 'bbbbbbb', kind: 'chunk_reload', n: 3 }] },

@@ -244,11 +244,11 @@ const deferStylesheet = (boot: BootParts, stylesheet: string, path: string): Plu
   };
 };
 
-const versionFile = (build: string): Plugin => ({
+const versionFile = (build: string, version: string): Plugin => ({
   name: 'version-file',
   apply: 'build',
   generateBundle() {
-    this.emitFile({ type: 'asset', fileName: 'version.json', source: `${JSON.stringify({ build })}\n` });
+    this.emitFile({ type: 'asset', fileName: 'version.json', source: `${JSON.stringify(version ? { build, version } : { build })}\n` });
   }
 });
 
@@ -265,6 +265,8 @@ const shareShellFile = (): Plugin => ({
 
 export default defineConfig(({ mode }) => {
   const build = process.env.BUILD || 'dev';
+  const tag = process.env.BUILD_VERSION || '';
+  const version = /^v[1-9][0-9]{0,6}$/.test(tag) ? tag : '';
   const here = fileURLToPath(new URL('.', import.meta.url));
   const repoRoot = fileURLToPath(new URL('..', import.meta.url));
   const own = loadEnv(mode, here, '');
@@ -300,7 +302,7 @@ export default defineConfig(({ mode }) => {
       ]),
       deferStylesheet(boot, join(here, 'src', 'app', 'globals.css'), '^/$'),
       bootScript(join(here, 'src', 'boot'), boot),
-      versionFile(build),
+      versionFile(build, version),
       shareShellFile(),
       showDocs && techDocs(docsDir)
     ],

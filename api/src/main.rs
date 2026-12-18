@@ -260,6 +260,8 @@ async fn health(State(s): State<AppState>) -> Response {
         "version": deploy.as_ref().map(|d| d.0.as_str()),
         "deployed_at": deploy.as_ref().map(|d| d.1),
         "build": s.build,
+        "build_version": Some(release::image_version()).filter(|v| !v.is_empty()),
+        "pages_version": Some(release::pages_version(&release::pages_dir())).filter(|v| !v.is_empty()),
         "up_secs": s.started.elapsed().as_secs(),
         "postgres": postgres,
         "redis": redis,

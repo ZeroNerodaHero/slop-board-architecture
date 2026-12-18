@@ -19,7 +19,12 @@ const MAX_HITS: usize = 60;
 const AUDIT_KEEP: usize = 500;
 const BODY: usize = 4096;
 
-pub(crate) type Released = Arc<dyn Fn(String) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), &'static str>> + Send>> + Send + Sync>;
+pub(crate) struct Seen {
+    pub(crate) released: Result<(), &'static str>,
+    pub(crate) main_on: Option<String>,
+}
+
+pub(crate) type Released = Arc<dyn Fn(String) -> std::pin::Pin<Box<dyn std::future::Future<Output = Seen> + Send>> + Send + Sync>;
 
 #[derive(Clone)]
 pub(crate) struct Ctl {
@@ -437,9 +442,16 @@ async fn act<B>(ctl: &Arc<Ctl>, headers: &HeaderMap, body: Result<B, Deny>, rede
         return Err(refuse(Deny::Version));
     }
     if let (Some(released), "slot" | "promote") = (&ctl.released, plan.op) {
-        if let Err(why) = released(plan.version.clone()).await {
+        let seen = released(plan.version.clone()).await;
+        if let Err(why) = seen.released {
             ctl.audit(&event_from(0, &plan, &by, &ip, "denied", why, 0));
             return Err((StatusCode::BAD_REQUEST, Json(json!({ "error": why }))));
+        }
+        let settled = ctl.load().current.get("main").is_none_or(|c| !c.failed && !c.timed_out && !c.pending);
+        if plan.op == "promote" && settled && seen.main_on.as_deref() == Some(plan.version.as_str()) {
+            let why = format!("main is already on {}", plan.version);
+            ctl.audit(&event_from(0, &plan, &by, &ip, "denied", &why, 0));
+            return Err((StatusCode::CONFLICT, Json(json!({ "error": why }))));
         }
     }
     let turn = ctl.runs.clone().lock_owned().await;
@@ -1153,7 +1165,7 @@ mod tests {
     async fn a_version_that_is_not_released_is_refused_before_the_runner() {
         let dir = test_dir("unreleased");
         let (runner, hit) = counting_runner(Duration::ZERO).await;
-        let only: Released = Arc::new(|v: String| Box::pin(async move { if v == "v812" { Ok(()) } else { Err(slots::NOT_RELEASED) } }));
+        let only: Released = Arc::new(|v: String| Box::pin(async move { Seen { released: if v == "v812" { Ok(()) } else { Err(slots::NOT_RELEASED) }, main_on: None } }));
         let (base, cookie) = owner_app_with(dir.clone(), &runner, Some(only)).await;
         let (status, body) = promote_as(&base, &cookie, "v805").await;
         assert_eq!((status, body["error"].as_str()), (StatusCode::BAD_REQUEST, Some(slots::NOT_RELEASED)));
@@ -1163,6 +1175,23 @@ mod tests {
         assert!(std::fs::read_to_string(dir.join("slot-audit.jsonl")).unwrap_or_default().contains(slots::NOT_RELEASED));
         let (status, _) = promote_as(&base, &cookie, "v812").await;
         assert_eq!((status, hit.load(std::sync::atomic::Ordering::SeqCst)), (StatusCode::OK, 1));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_promote_of_what_main_runs_is_refused_unless_the_last_run_failed() {
+        let dir = test_dir("same");
+        let (runner, hit) = counting_runner(Duration::ZERO).await;
+        let on: Released = Arc::new(|_: String| Box::pin(async { Seen { released: Ok(()), main_on: Some("v812".into()) } }));
+        let (base, cookie) = owner_app_with(dir.clone(), &runner, Some(on)).await;
+        let (status, body) = promote_as(&base, &cookie, "v812").await;
+        assert_eq!((status, body["error"].as_str()), (StatusCode::CONFLICT, Some("main is already on v812")));
+        assert_eq!(hit.load(std::sync::atomic::Ordering::SeqCst), 0);
+        let (status, _) = promote_as(&base, &cookie, "v813").await;
+        assert_eq!((status, hit.load(std::sync::atomic::Ordering::SeqCst)), (StatusCode::OK, 1));
+        std::fs::write(dir.join("slot-state.json"), json!({ "current": { "main": { "version": "", "by": "gh:ZeroNerodaHero", "at": "2026-12-01T00:00:00+00:00", "failed": true } } }).to_string()).unwrap();
+        let (status, _) = promote_as(&base, &cookie, "v812").await;
+        assert_eq!((status, hit.load(std::sync::atomic::Ordering::SeqCst)), (StatusCode::OK, 2), "after a failed run the same version can be sent again");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
