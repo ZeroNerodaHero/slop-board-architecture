@@ -155,6 +155,7 @@ function Groups({ rows: fit }: { rows: number }) {
   const query = useQuery({ queryKey: ['trending'], queryFn: homeGroups, refetchInterval: PEOPLE_POLL_MS });
   const phone = useIsMobile();
   const [skeletonCount] = useState(groupsSkeletonCount);
+  const failedHeight = Math.max(skeletonCount, 1) * 72 - 8;
   const groups: TrendingGroup[] = useMemo(() => (query.data ? query.data.groups.filter((group) => group.public !== false) : []), [query.data]);
   const loading = !query.data && !query.error;
   const rows = groups.slice(0, phone ? GROUPS_PHONE : fit);
@@ -192,12 +193,15 @@ function Groups({ rows: fit }: { rows: number }) {
         <div
           id="home-groups-failed"
           aria-live="polite"
-          className="flex flex-col items-center justify-center gap-3 rounded-card border border-dashed border-secondaryStroke px-6 text-center md:absolute md:inset-0"
-          style={phone ? { height: Math.max(Math.max(skeletonCount, 1) * 72 - 8, 160) } : undefined}
+          className={cn(
+            'flex items-center justify-center gap-3 rounded-card border border-dashed border-secondaryStroke px-6 text-center md:absolute md:inset-0',
+            phone && failedHeight < 160 ? 'flex-row' : 'flex-col'
+          )}
+          style={phone ? { height: failedHeight } : undefined}
         >
-          <RiCompass3Line aria-hidden size={32} className="text-textTertiary" />
+          {!(phone && failedHeight < 160) && <RiCompass3Line aria-hidden size={32} className="text-textTertiary" />}
           <p className="text-textSecondary">groups did not load</p>
-          <Button className="mt-2" disabled={query.isFetching} onClick={() => void query.refetch()}>
+          <Button className={phone && failedHeight < 160 ? undefined : 'mt-2'} disabled={query.isFetching} onClick={() => void query.refetch()}>
             try again
           </Button>
         </div>

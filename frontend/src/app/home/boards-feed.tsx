@@ -120,7 +120,7 @@ export function SiteNews() {
             all news
           </Link>
         </h2>
-        <div className="relative mt-1">
+        <div className="relative mt-1" role="status">
           <ul className="flex flex-col">
             {SLOTS.map((slot) => {
               const item = headlines[slot]
