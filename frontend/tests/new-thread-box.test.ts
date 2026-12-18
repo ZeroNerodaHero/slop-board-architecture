@@ -180,3 +180,53 @@ test('on phones the footer band above the buttons is the one-line notice slot', 
   assert.match(dialog, /px-2\.5 py-3 max-md:gap-1 max-md:pt-1 lg:grid/)
   assert.match(dialog, /<div className="flex h-\[30px\] w-full min-w-0 items-center justify-center">\s*<div\s+id="thread-notice"/)
 })
+
+test('the greentext hint is gone and ?format sits at the end of the post as row', () => {
+  assert.doesNotMatch(compose, /is greentext/)
+  assert.match(dialog, /<\/Tooltip>\s*<\/div>\s*<\/div>\s*<FormatButton id="thread-format" className=\{FORMAT_BUTTON\} \/>\s*<\/div>/)
+  assert.match(compose, /const FORMAT_BUTTON = 'h-\[30px\] py-0 text-xs/)
+  const help = read('app/board/format-help.tsx')
+  assert.match(help, /<Button id=\{id\} size="sm" variant="secondary"[\s\S]*?>\s*\?format\s*<\/Button>/)
+})
+
+test('the format dialog is one closable ok dialog with the five rows', async () => {
+  const help = read('app/board/format-help.tsx')
+  assert.match(help, /<ConfirmDialog id=\{id\} title="format" closable alone yes="ok" onYes=\{onClose\} onNo=\{onClose\}>/)
+  assert.match(help, /font-code/)
+  assert.doesNotMatch(help, /shadow-|z-\[/)
+  const FORMAT_ROWS = ['*italic*', '**bold**', '[link](https://example.com)', '# header', '>greentext']
+  assert.ok(help.includes(`FORMAT_ROWS = [${FORMAT_ROWS.map((row) => `'${row}'`).join(', ')}]`))
+  const { parseLine } = await import('../src/app/board/post-format.ts')
+  assert.deepEqual(
+    FORMAT_ROWS.map((row) => {
+      const line = parseLine(row)
+      return [line.kind, line.parts.map((p) => p.kind).join(',')]
+    }),
+    [
+      ['plain', 'em'],
+      ['plain', 'strong'],
+      ['plain', 'link'],
+      ['header', 'text'],
+      ['green', 'text']
+    ]
+  )
+})
+
+test('the reply box gets format in its + menu, not a new button', () => {
+  const reply = compose.slice(compose.indexOf('function BoardComposer'), compose.indexOf('const LABEL ='))
+  assert.match(reply, /actions=\{\[\{ key: 'format', label: 'format', icon: <RiText aria-hidden size=\{18\} \/>, onPick: \(\) => setFormatOpen\(true\) \}\]\}/)
+  assert.match(reply, /\{formatOpen && <FormatDialog id=\{`\$\{id\}-format-dialog`\} onClose=\{\(\) => setFormatOpen\(false\)\} \/>\}/)
+  assert.doesNotMatch(reply, /FormatButton/)
+  const menu = read('shared-components/AttachMenu.tsx')
+  const list = menu.slice(menu.indexOf('{rows.map('), menu.indexOf('{extra}'))
+  assert.ok(list.indexOf('{actions.map(') > list.indexOf('{rows.map('), 'actions come after file and voice message')
+  assert.match(list, /className=\{ROW\}[\s\S]*close\(\);\s*action\.onPick\(\);/)
+})
+
+test('the new words are lowercase and short', () => {
+  for (const w of ['?format', 'format', 'ok', 'a poster put this link here.']) {
+    assert.equal(w, w.toLowerCase())
+    assert.ok(w.split(' ').length <= 8, w)
+  }
+  assert.ok(read('app/board/quotes.tsx').includes("'a poster put this link here.'"))
+})
