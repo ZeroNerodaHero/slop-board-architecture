@@ -35,7 +35,7 @@ export function BoardStage() {
   const error = board ? null : (listed.failure ?? posts.failure)
   const failure = error ? failureOf(error) : null
   const gone = !board && !failure && listed.loaded && (open ? posts.missing : !archive || archived.missing)
-  if (gone) return <Navigate to="/" replace />
+  if (gone) return <Navigate to="/board" replace />
   const title = board && (
     <BoardTitle
       board={board}
