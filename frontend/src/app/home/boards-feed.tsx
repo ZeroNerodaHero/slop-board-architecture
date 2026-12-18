@@ -15,8 +15,7 @@ import { cn } from '@/utils/cn'
 
 const NEW_ROWS = 3
 const SLOTS = Array.from({ length: NEW_ROWS }, (_, i) => i)
-const NEW_ROW = 'h-[4.75rem] shrink-0'
-const NEW_LINE_UNDER = 'border-b border-primaryStroke last:border-b-0'
+const NEW_ROW = 'h-[4.75rem] shrink-0 border-b border-primaryStroke last:border-b-0'
 
 function NewPill() {
   const paused = useFeedHeld()
@@ -61,7 +60,7 @@ function NewPosts() {
             const quote = quoteOf(post)
             const image = post.images[0]
             return (
-              <li key={post.postId} className={cn(NEW_ROW, NEW_LINE_UNDER)}>
+              <li key={post.postId} className={NEW_ROW}>
                 <Link
                   to={`/board/${post.board}/${post.slug}#p${post.postId}`}
                   className="flex h-full items-center gap-2 overflow-hidden rounded-card px-2 py-2 outline-none hover:bg-backgroundTertiary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue"
@@ -98,7 +97,7 @@ export function useSiteNews() {
   return { posts: query.data?.posts ?? [], loading: query.isPending }
 }
 
-const PANE = 'flex min-h-0 min-w-0 flex-1 flex-col'
+const PANE = 'flex min-w-0 flex-col md:min-h-0 md:flex-1'
 
 export function SiteNews() {
   const headlines = useSiteNews().posts
