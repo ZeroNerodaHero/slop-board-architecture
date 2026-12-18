@@ -48,7 +48,7 @@ export function ThreadPreview({
         <div className="flex items-center gap-2 font-code text-[11px] leading-[normal] text-textTertiary">
           <span className={cn('font-semibold', name ? 'text-primaryBlue' : 'text-increase')}>{name ?? 'anonymous'}</span>
           <span>just now</span>
-          <span className="border border-secondaryStroke px-1 text-textSecondary">op</span>
+          <span className="rounded-control border border-secondaryStroke px-1 text-textSecondary">op</span>
         </div>
         <div className={cn('break-words text-[15px] leading-[1.3]', shownSubject ? 'font-semibold' : 'font-normal text-textTertiary')}>
           {shownSubject || 'subject'}
