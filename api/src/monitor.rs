@@ -1022,7 +1022,7 @@ fn fleet_client() -> reqwest::Result<reqwest::Client> {
 }
 
 async fn fetch_fleet(client: &reqwest::Client, url: &str, token: &str) -> Result<Vec<u8>, String> {
-    let r = client.get(url).bearer_auth(token).send().await.map_err(|e| e.to_string())?;
+    let r = client.get(url).bearer_auth(token).send().await.map_err(|e| error_text(&e))?;
     if !r.status().is_success() {
         return Err(format!("{} answered {}", url, r.status().as_u16()));
     }
@@ -1160,6 +1160,9 @@ async fn rolls_loop(app: App) {
         let got = fetch_fleet(&app.fleet_http, &url, &token).await.and_then(|b| serde_json::from_slice::<Value>(&b).map_err(|e| e.to_string()));
         let wait = match got {
             Ok(v) => {
+                if failing {
+                    log::info!("{url} answers again, roll progress is back on the machine cards");
+                }
                 failing = false;
                 let (events, newest) = roll_events(&v, seen);
                 seen = newest;
@@ -2190,33 +2193,50 @@ async fn missing_images(client: &reqwest::Client, registry: &str, owner: &str, t
 }
 
 async fn follow_tick(app: &App, owner: &str) {
+    let (status, version, failed) = follow_check(app, owner).await;
+    app.slots.record_check(&status, &version);
+    if failed {
+        log::error!("beta follows main: {status}");
+    } else {
+        log::info!("beta follows main: {status}");
+    }
+}
+
+async fn follow_check(app: &App, owner: &str) -> (String, String, bool) {
+    if app.versions.lock().await.at.is_none() {
+        refresh_versions(app).await;
+    }
     let list = versions(app).await;
-    let Some(latest) = list.first().and_then(|v| v["release"].as_str()).map(str::to_owned) else { return };
-    let Some(want) = app.slots.follow_wanted(&latest) else {
-        app.slots.set_waiting("");
-        return;
+    let Some(latest) = list.first().and_then(|v| v["release"].as_str()).map(str::to_owned) else {
+        let why = app.versions.lock().await.error.clone();
+        return (if why.is_empty() { "no version tags yet".into() } else { format!("no version tags ({why})") }, String::new(), false);
+    };
+    let want = match app.slots.follow_wanted(&latest) {
+        Ok(want) => want,
+        Err(why) => {
+            app.slots.set_waiting("");
+            return (why, latest, false);
+        }
     };
     match missing_images(&app.hooks, &app.cfg.registry, owner, &want).await {
         Ok(missing) if missing.is_empty() => app.slots.set_waiting(""),
         Ok(missing) => {
-            log::info!("beta follows main: {want} is not in the registry yet ({}), trying again next poll", missing.join(", "));
             app.slots.set_waiting(&want);
-            return;
+            return (format!("waiting for images {want} ({} not in the registry)", missing.join(", ")), want, false);
         }
         Err(e) => {
-            log::warn!("beta follows main: could not check the images for {want} ({e}), trying again next poll");
             app.slots.set_waiting(&want);
-            return;
+            return (format!("registry did not answer for {want} ({e})"), want, false);
         }
     }
     use crate::slot_ctl::Followed;
     match crate::slot_ctl::follow_main(&app.slots, &want).await {
-        Followed::Idle => {}
-        Followed::Busy => log::info!("beta follows main: the runner is busy, {want} waits for the next poll"),
-        Followed::Unreleased(v, why) => log::warn!("beta follows main: {v} is refused ({why}), nothing sent"),
-        Followed::Deployed(v) => log::info!("beta follows main: beta is on {v}"),
-        Followed::TimedOut(v) => log::warn!("beta follows main: deploy of {v} timed out and may still finish; {v} is not tried again for 6 hours"),
-        Followed::Failed(v, e) => log::error!("beta follows main: deploy of {v} failed ({e}); beta is left as it is, and {v} is tried again only after 6 hours or when a newer tag lands"),
+        Followed::Idle => (format!("nothing sent for {want}"), want, false),
+        Followed::Busy => (format!("runner busy, {want} waits"), want, false),
+        Followed::Unreleased(v, why) => (format!("refused {v} ({why})"), v, false),
+        Followed::Deployed(v) => (format!("deployed {v}"), v, false),
+        Followed::TimedOut(v) => (format!("timed out {v}, may still finish, not tried again for 6 hours"), v, false),
+        Followed::Failed(v, e) => (format!("failed {v} ({e}), beta left as it is, retried after 6 hours or at a newer tag"), v, true),
     }
 }
 
@@ -3398,9 +3418,10 @@ mod tests {
         }
         app.slots = crate::slot_ctl::ctl(dir.clone(), String::new(), runner, "runner-token-0123456789abcdef0123".into(), None, quick(false));
         app.slots.set_follow(true);
-        assert!(refresh_versions(&app).await);
+        assert!(app.versions.lock().await.at.is_none());
         follow_tick(&app, "o").await;
         assert!(runs.lock().unwrap().is_empty(), "pages is not pushed yet, so nothing is deployed");
+        assert!(app.slots.follow_status()["status"].as_str().unwrap().starts_with("waiting for images v901"), "the first check loads the tags itself");
         assert_eq!(app.slots.follow_status()["waiting_for_images"].as_str(), Some("v901"));
         assert!(asked.lock().unwrap().iter().all(|a| a.starts_with("o/") && a.ends_with(":v901")));
         pushed.lock().unwrap().push("nodentity-pages".into());
@@ -3411,9 +3432,57 @@ mod tests {
         assert_eq!(app.slots.follow_status()["waiting_for_images"].as_str(), Some(""));
         let base = serve(router(app.clone())).await;
         let health: Value = reqwest::get(format!("{base}/health")).await.unwrap().json().await.unwrap();
-        assert_eq!((health["beta_follows_main"]["on"].as_bool(), health["beta_follows_main"]["version"].as_str(), health["beta_follows_main"]["status"].as_str()), (Some(true), Some("v901"), Some("ok")));
+        assert_eq!((health["beta_follows_main"]["on"].as_bool(), health["beta_follows_main"]["version"].as_str(), health["beta_follows_main"]["status"].as_str()), (Some(true), Some("v901"), Some("deployed v901")));
+        assert_eq!(health["beta_follows_main"]["deploy"]["status"].as_str(), Some("ok"));
         follow_tick(&app, "o").await;
         assert_eq!(runs.lock().unwrap().len(), 1);
+        assert_eq!(app.slots.follow_status()["status"].as_str(), Some("current v901"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_check_with_nothing_to_do_still_records_its_status() {
+        let gh = serve(
+            Router::new()
+                .route("/repos/o/r/git/matching-refs/tags/v", get(|| async { Json(json!([{ "ref": "refs/tags/v848", "object": { "sha": "c".repeat(40) } }])) }))
+                .route("/repos/o/r/commits", get(|| async { Json(json!([{ "sha": "c".repeat(40), "commit": { "message": "z (#3)", "committer": { "date": "2026-12-18T23:00:00Z" } } }])) })),
+        )
+        .await;
+        let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let elsewhere = serve(Router::new().fallback({
+            let hits = hits.clone();
+            move || {
+                let hits = hits.clone();
+                async move {
+                    hits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    StatusCode::OK
+                }
+            }
+        }))
+        .await;
+        let dir = std::env::temp_dir().join(format!("monitor-follow-noop-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("slot-state.json"), json!({ "current": { "beta": { "version": "v848", "by": "token", "at": "2026-12-18T23:20:00+00:00" } } }).to_string()).unwrap();
+        let mut app = gated(Gate::new("billy", "hunter2"));
+        {
+            let cfg = Arc::get_mut(&mut app.cfg).unwrap();
+            cfg.versions_from = Some(format!("{gh}/repos/o/r"));
+            cfg.registry = elsewhere.clone();
+            cfg.follow = true;
+        }
+        app.slots = crate::slot_ctl::ctl(dir.clone(), String::new(), elsewhere, "runner-token-0123456789abcdef0123".into(), None, quick(false));
+        app.slots.set_follow(true);
+        assert_eq!(app.slots.follow_status()["status"].as_str(), Some(""));
+        follow_tick(&app, "o").await;
+        let s = app.slots.follow_status();
+        assert_eq!((s["status"].as_str(), s["version"].as_str(), s["on"].as_bool()), (Some("current v848"), Some("v848"), Some(true)));
+        let first = s["at"].as_str().unwrap().to_owned();
+        assert!(chrono::DateTime::parse_from_rfc3339(&first).is_ok(), "at is {first}");
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 0, "nothing to do asks neither the registry nor the runner");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        follow_tick(&app, "o").await;
+        assert_ne!(app.slots.follow_status()["at"].as_str(), Some(first.as_str()), "every check stamps its time");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

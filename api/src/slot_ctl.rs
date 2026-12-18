@@ -103,6 +103,18 @@ struct Disk {
     current: std::collections::BTreeMap<String, Current>,
     #[serde(default)]
     follow: Follow,
+    #[serde(default)]
+    check: Check,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq, Debug)]
+struct Check {
+    #[serde(default)]
+    status: String,
+    #[serde(default)]
+    version: String,
+    #[serde(default)]
+    at: String,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -650,6 +662,24 @@ fn follow_pick(latest: &str, cur: Option<&Current>, last: &Follow, now: chrono::
     }
 }
 
+fn follow_why(latest: &str, cur: Option<&Current>, last: &Follow) -> String {
+    let Some(n) = vnum(latest) else { return format!("not a v tag {latest}") };
+    let beta = cur.filter(|c| !c.failed && !c.timed_out && !c.pending).map(|c| c.version.as_str()).filter(|v| vnum(v).is_some());
+    match beta.and_then(vnum) {
+        Some(on) if on >= n => return format!("current {}", beta.unwrap_or(latest)),
+        _ => {}
+    }
+    match vnum(&last.version) {
+        Some(tried) if tried > n => format!("already tried {}", last.version),
+        Some(_) if last.status == "ok" => format!("held at {} by hand", beta.unwrap_or("unknown")),
+        Some(_) => {
+            let at = chrono::DateTime::parse_from_rfc3339(&last.at).map(|t| (t + chrono::TimeDelta::seconds(FOLLOW_BACKOFF)).with_timezone(&chrono::Utc).format("%H:%M utc").to_string()).unwrap_or_default();
+            format!("{} {latest}, retry after {at}", if last.status == "started" { "cut off" } else { last.status.as_str() })
+        }
+        None => format!("waiting {latest}"),
+    }
+}
+
 pub(crate) enum Followed {
     Idle,
     Busy,
@@ -685,14 +715,33 @@ impl Ctl {
             let live = self.follow.lock().unwrap_or_else(|e| e.into_inner());
             (live.on, live.waiting.clone())
         };
-        let last = self.load().follow;
+        let disk = self.load();
+        let last = disk.follow;
         let failed = matches!(last.status.as_str(), "error" | "timed out");
-        json!({ "slot": FOLLOWER, "on": on, "version": last.version, "status": last.status, "error": last.error, "at": last.at, "failed": failed, "waiting_for_images": waiting })
+        json!({
+            "slot": FOLLOWER,
+            "on": on,
+            "status": disk.check.status,
+            "version": disk.check.version,
+            "at": disk.check.at,
+            "failed": failed,
+            "error": last.error,
+            "deploy": { "version": last.version, "status": last.status, "error": last.error, "at": last.at },
+            "waiting_for_images": waiting,
+        })
     }
 
-    pub(crate) fn follow_wanted(&self, latest: &str) -> Option<String> {
+    pub(crate) fn follow_wanted(&self, latest: &str) -> Result<String, String> {
         let disk = self.load();
-        follow_pick(latest, disk.current.get(FOLLOWER), &disk.follow, chrono::Utc::now())
+        let cur = disk.current.get(FOLLOWER);
+        follow_pick(latest, cur, &disk.follow, chrono::Utc::now()).ok_or_else(|| follow_why(latest, cur, &disk.follow))
+    }
+
+    pub(crate) fn record_check(&self, status: &str, version: &str) {
+        let _held = self.hold();
+        let mut disk = self.read_disk();
+        disk.check = Check { status: status.to_owned(), version: version.to_owned(), at: chrono::Utc::now().to_rfc3339() };
+        self.write_disk(&disk);
     }
 
     fn write_follow(&self, follow: Follow) {
@@ -1882,6 +1931,19 @@ mod tests {
         assert_eq!(follow_pick("v12", Some(&running), &tried("v12", "started", 5), now), None);
     }
 
+    #[test]
+    fn a_check_with_nothing_to_do_says_why() {
+        let none = Follow::default();
+        assert_eq!(follow_why("v848", Some(&on("v848")), &none), "current v848");
+        assert_eq!(follow_why("v848", Some(&on("v849")), &none), "current v849");
+        assert_eq!(follow_why("v848", Some(&on("v840")), &tried("v848", "ok", 60)), "held at v840 by hand");
+        let failed = Current { failed: true, ..Current::default() };
+        let why = follow_why("v848", Some(&failed), &Follow { version: "v848".into(), at: "2026-12-18T23:00:00+00:00".into(), status: "error".into(), error: String::new() });
+        assert_eq!(why, "error v848, retry after 05:00 utc");
+        assert_eq!(follow_why("v848", Some(&failed), &tried("v849", "error", 60)), "already tried v849");
+        assert_eq!(follow_why("abc1234", None, &none), "not a v tag abc1234");
+    }
+
     async fn recording_runner(code: Arc<std::sync::atomic::AtomicU16>, wait: Duration) -> (String, Arc<Mutex<Vec<Value>>>) {
         let seen: Arc<Mutex<Vec<Value>>> = Arc::default();
         let log = seen.clone();
@@ -1928,7 +1990,7 @@ mod tests {
         assert_eq!(seen.lock().unwrap().len(), 1, "the same tag is not deployed twice");
         let base = listen(routes(c.clone())).await;
         let view = view_of(&base).await;
-        assert_eq!((view["follow"]["on"].as_bool(), view["follow"]["slot"].as_str(), view["follow"]["status"].as_str(), view["follow"]["failed"].as_bool()), (Some(true), Some("beta"), Some("ok"), Some(false)));
+        assert_eq!((view["follow"]["on"].as_bool(), view["follow"]["slot"].as_str(), view["follow"]["deploy"]["status"].as_str(), view["follow"]["failed"].as_bool()), (Some(true), Some("beta"), Some("ok"), Some(false)));
         assert_eq!(slot_view(&view, "beta")["follows_main"].as_bool(), Some(true));
         for other in ["main", "alpha", "charlie"] {
             assert_eq!(slot_view(&view, other)["follows_main"].as_bool(), Some(false));
@@ -1945,7 +2007,7 @@ mod tests {
         let c = follower(dir.clone(), &runner);
         assert!(matches!(follow_main(&c, "v12").await, Followed::Failed(v, e) if v == "v12" && e == "runner refused"));
         let status = c.follow_status();
-        assert_eq!((status["version"].as_str(), status["status"].as_str(), status["failed"].as_bool(), status["error"].as_str()), (Some("v12"), Some("error"), Some(true), Some("runner refused")));
+        assert_eq!((status["deploy"]["version"].as_str(), status["deploy"]["status"].as_str(), status["failed"].as_bool(), status["error"].as_str()), (Some("v12"), Some("error"), Some(true), Some("runner refused")));
         let audit = std::fs::read_to_string(dir.join("slot-audit.jsonl")).unwrap();
         assert!(audit.lines().any(|l| l.contains("\"status\":\"error\"") && l.contains("\"by\":\"auto\"") && l.contains("\"version\":\"v12\"")));
         code.store(200, std::sync::atomic::Ordering::SeqCst);
@@ -1966,7 +2028,7 @@ mod tests {
         let (runner, seen) = recording_runner(code.clone(), Duration::ZERO).await;
         let c = follower(dir.clone(), &runner);
         assert!(matches!(follow_main(&c, "v12").await, Followed::Busy));
-        assert_eq!(c.follow_status()["version"].as_str(), Some(""), "a busy answer leaves nothing to back off from");
+        assert_eq!(c.follow_status()["deploy"]["version"].as_str(), Some(""), "a busy answer leaves nothing to back off from");
         let held = c.runs.clone().lock_owned().await;
         assert!(matches!(follow_main(&c, "v12").await, Followed::Busy));
         assert_eq!(seen.lock().unwrap().len(), 1, "a deploy in flight is not waited on");
