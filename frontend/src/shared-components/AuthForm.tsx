@@ -1,4 +1,4 @@
-import { RiCheckLine, RiEyeLine, RiEyeOffLine } from '@remixicon/react';
+import { RiCheckLine, RiEyeLine, RiEyeOffLine, RiLoader4Line } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 
@@ -33,14 +33,17 @@ export function AuthForm({ onDone }: AuthFormProps) {
   const [answer, setAnswer] = useState<NameAnswer | null>(null);
   const [raced, setRaced] = useState<string | null>(null);
   const [round, setRound] = useState(0);
+  const [sending, setSending] = useState(false);
+  const [tried, setTried] = useState(false);
   const checker = useRef<ReturnType<typeof checkNames> | null>(null);
   const waiting = useRef<((token: string | undefined) => void) | null>(null);
-  const human = useTurnstile('auth-turnstile');
+  const human = useTurnstile('auth-turnstile', 'auth-submit');
   const intent = intentOf(nameStateOf(name, answer, raced));
   const checks = intent === 'signup' ? passwordChecks(password) : null;
   const unmet = checks !== null && !passwordOk(checks);
   const rules = checks ?? passwordChecks('');
   const eye = show ? 'hide password' : 'show password';
+  const working = busy || sending;
 
   useEffect(() => {
     clearAuthError();
@@ -69,9 +72,11 @@ export function AuthForm({ onDone }: AuthFormProps) {
 
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (busy || unmet || !human.ready) return;
+    if (working || unmet || !human.ready) return;
     const token = human.token;
     const spend = () => human.spent();
+    setTried(true);
+    setSending(true);
     const outcome = await authenticate(intent, {
       free: () =>
         api
@@ -88,14 +93,14 @@ export function AuthForm({ onDone }: AuthFormProps) {
         return login(name, password, await freshToken()).finally(spend);
       },
       passwordOk: intent === 'signup' || passwordOk(passwordChecks(password))
-    });
+    }).finally(() => setSending(false));
     if (outcome.done) {
       identityChanged();
       onDone();
     }
   }
 
-  if (me) {
+  if (me && !tried) {
     return (
       <div className="mt-4 flex flex-wrap items-center gap-3">
         <p className="text-base text-textSecondary">
@@ -127,8 +132,15 @@ export function AuthForm({ onDone }: AuthFormProps) {
         }}
         placeholder="username"
         autoComplete="username"
-        autoCapitalize="off"
+        autoCapitalize="none"
+        autoCorrect="off"
         spellCheck={false}
+        enterKeyHint="next"
+        onKeyDown={(e) => {
+          if (e.key !== 'Enter' || password || e.nativeEvent.isComposing) return;
+          e.preventDefault();
+          document.getElementById('auth-password')?.focus();
+        }}
         maxLength={32}
         required
         className={cn(INPUT, FIELD)}
@@ -150,6 +162,7 @@ export function AuthForm({ onDone }: AuthFormProps) {
             autoComplete={intent === 'signup' ? 'new-password' : 'current-password'}
             minLength={intent === 'signup' ? 8 : undefined}
             maxLength={128}
+            enterKeyHint="go"
             required
             aria-invalid={(password && unmet) || error ? true : undefined}
             aria-describedby={checks ? 'auth-password-rules' : undefined}
@@ -185,16 +198,29 @@ export function AuthForm({ onDone }: AuthFormProps) {
 
       <div className="flex flex-col">
         {human.widget}
-        <Button
-          id="auth-submit"
-          type="submit"
-          variant="primary"
-          data-intent={intent ?? 'continue'}
-          className={cn(BUTTON, 'w-full')}
-          disabled={busy || !name || !password || unmet || !human.ready}
-        >
-          {submitLabel(intent)}
-        </Button>
+        {human.failed ? (
+          <Button key="retry" id="auth-submit" type="button" variant="primary" data-intent="retry" className={cn(BUTTON, 'w-full')} onClick={human.retry}>
+            try check again
+          </Button>
+        ) : (
+          <Button
+            id="auth-submit"
+            type="submit"
+            variant="primary"
+            data-intent={intent ?? 'continue'}
+            className={cn(BUTTON, 'relative w-full')}
+            disabled={working || !name || !password || unmet || !human.ready}
+            aria-busy={working}
+            aria-label={submitLabel(intent)}
+          >
+            <span className={cn(working && 'invisible')}>{submitLabel(intent)}</span>
+            {working && (
+              <span className="absolute inset-0 flex items-center justify-center">
+                <RiLoader4Line aria-hidden size={16} className="motion-safe:animate-spin" />
+              </span>
+            )}
+          </Button>
+        )}
       </div>
     </form>
   );
