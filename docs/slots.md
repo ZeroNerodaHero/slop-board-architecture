@@ -56,6 +56,18 @@ Versions are `v` plus a release number (`v12`, not `v01`, not `latest`) or 7 to 
 
 `.github/workflows/images.yml` has an `alpha` job after the images are pushed and the tag exists. It runs only when the repository variable `ALPHA_AUTO_DEPLOY` is `true`, and posts with the repository secrets `SLOTS_DEPLOY_URL` and `SLOTS_DEPLOY_TOKEN`. The url has to be exactly `https://stats.nodentity.xyz/api/monitor/slots/deploy`. With the variable unset the job is skipped. Beta and charlie are not in that workflow.
 
+## beta follows main
+
+Stats deploys beta to every new `v<n>` tag by itself. Only beta: the slot is hard-coded, and alpha, charlie and main are never touched by it. It is on when `SLOTS_RUNNER_URL` and `SLOTS_RUNNER_TOKEN` are set and `STATS_VERSIONS_REPO` is not `off`; `STATS_BETA_FOLLOWS_MAIN=off` turns it off.
+
+Every 10 minutes, with the tag list the pickers use, stats takes the newest tag. When it is newer than beta's recorded version, stats checks anonymously that `ghcr.io/<owner>/nodentity-api:<tag>` and `nodentity-pages:<tag>` both exist (the two images `fleet/slots.yml` runs). A missing image, or a registry that does not answer, means wait for the next poll. Then it posts the same plan as `POST /api/monitor/slots/deploy` to the runner, as `auto`, so the run shows in the slot audit and the deploys table like any other.
+
+- One run at a time. A deploy already running, in stats or in the runner (its 423), means try at the next poll. Nothing is queued.
+- A failed or timed-out run leaves beta as the runner left it. Stats does not roll back and does not try that tag again for 6 hours; a newer tag goes at once. A run cut off by a stats restart counts as tried.
+- A tag that already went to beta is not sent again, so moving beta back by hand holds until the next new tag.
+
+Bots read it without signing in at `https://stats.nodentity.xyz/health`, under `beta_follows_main`: `on`, `version` (the last tag tried), `status` (`started`, `ok`, `error` or `timed out`), `failed`, `error`, `at` and `waiting_for_images` (a tag whose images are not all in the registry yet). The same object is `follow` in `/api/monitor/slots`. The stats log says every step with `beta follows main:` at the front; a failed run is an `ERROR` line. On the deploys tab the beta box says `follows main`, `<tag> waiting for images`, or `auto <tag> failed` in red.
+
 ## the runner
 
 The monitor container has no docker socket. It posts the plan to `SLOTS_RUNNER_URL` with `SLOTS_RUNNER_TOKEN` (32 characters or more). The runner is its own image, `nodentity-slots-runner` (the `runner` stage of `api/Dockerfile`): the same binary, run as root, with `ssh`, `git`, the docker CLI and `docker compose`. Its health check probes `SLOTS_RUNNER_BIND`, where any status line passes (`GET /` is a 405). The gate in `fleet/edge.yml` probes 8090 the same way, where no cookie gives a 401 or 403.

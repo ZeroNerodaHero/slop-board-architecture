@@ -41,6 +41,8 @@ const VERSIONS_FRESH: Duration = Duration::from_secs(600);
 const VERSIONS_KEEP: usize = 300;
 const VERSIONS_RECHECK: Duration = Duration::from_secs(30);
 const VERSIONS_REPO: &str = "ZeroNerodaHero/slop-board-architecture";
+const REGISTRY: &str = "https://ghcr.io";
+const FOLLOW_IMAGES: [&str; 2] = ["nodentity-api", "nodentity-pages"];
 pub(crate) const MAX_FLEET_TARGETS: usize = 20;
 const METRICS_FILE: &str = "metrics.json";
 const METRICS_SAVE_EVERY: Duration = Duration::from_secs(300);
@@ -122,6 +124,8 @@ struct Config {
     hub_ip: Option<String>,
     api_source: Vec<String>,
     versions_from: Option<String>,
+    follow: bool,
+    registry: String,
 }
 
 #[derive(Clone)]
@@ -142,6 +146,7 @@ struct App {
     github: Arc<GitHubGate>,
     deploy_log: Arc<Mutex<DeployCache>>,
     versions: Arc<Mutex<VersionCache>>,
+    slots: Arc<crate::slot_ctl::Ctl>,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -1631,7 +1636,7 @@ async fn icon_large() -> impl IntoResponse {
 }
 
 async fn monitor_health(State(app): State<App>) -> Json<Value> {
-    Json(json!({ "ok": true, "up_secs": app.started.elapsed().as_secs(), "targets": app.targets().len(), "probes": app.cfg.probes.len(), "build": app.cfg.build }))
+    Json(json!({ "ok": true, "up_secs": app.started.elapsed().as_secs(), "targets": app.targets().len(), "probes": app.cfg.probes.len(), "build": app.cfg.build, "beta_follows_main": app.slots.follow_status() }))
 }
 
 fn hub_errors(v: &mut Value, name: &str, hubs: &[&TargetState]) {
@@ -2117,6 +2122,91 @@ fn versions_of(tags: &Value, commits: &Value) -> Vec<Value> {
     out.into_iter().map(|(_, v)| v).collect()
 }
 
+fn images_owner(versions_from: &str) -> Option<String> {
+    let owner = versions_from.strip_prefix("https://api.github.com/repos/")?.split('/').next()?;
+    (!owner.is_empty()).then(|| owner.to_ascii_lowercase())
+}
+
+async fn image_there(client: &reqwest::Client, registry: &str, owner: &str, image: &str, tag: &str) -> Result<bool, String> {
+    let token = client.get(format!("{registry}/token?scope=repository:{owner}/{image}:pull")).send().await.map_err(|e| error_text(&e))?;
+    if !token.status().is_success() {
+        return Err(format!("token {}", token.status().as_u16()));
+    }
+    let token = token.json::<Value>().await.map_err(|e| format!("bad json: {e}"))?;
+    let token = token["token"].as_str().filter(|t| !t.is_empty()).ok_or("no token")?.to_owned();
+    let res = client
+        .head(format!("{registry}/v2/{owner}/{image}/manifests/{tag}"))
+        .bearer_auth(token)
+        .header(reqwest::header::ACCEPT, "application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json")
+        .send()
+        .await
+        .map_err(|e| error_text(&e))?;
+    match res.status().as_u16() {
+        200 => Ok(true),
+        404 => Ok(false),
+        code => Err(code.to_string()),
+    }
+}
+
+async fn missing_images(client: &reqwest::Client, registry: &str, owner: &str, tag: &str) -> Result<Vec<&'static str>, String> {
+    let mut missing = vec![];
+    for image in FOLLOW_IMAGES {
+        if !image_there(client, registry, owner, image, tag).await.map_err(|e| format!("{image}: {e}"))? {
+            missing.push(image);
+        }
+    }
+    Ok(missing)
+}
+
+async fn follow_tick(app: &App, owner: &str) {
+    let list = versions(app).await;
+    let Some(latest) = list.first().and_then(|v| v["release"].as_str()).map(str::to_owned) else { return };
+    let Some(want) = app.slots.follow_wanted(&latest) else {
+        app.slots.set_waiting("");
+        return;
+    };
+    match missing_images(&app.hooks, &app.cfg.registry, owner, &want).await {
+        Ok(missing) if missing.is_empty() => app.slots.set_waiting(""),
+        Ok(missing) => {
+            log::info!("beta follows main: {want} is not in the registry yet ({}), trying again next poll", missing.join(", "));
+            app.slots.set_waiting(&want);
+            return;
+        }
+        Err(e) => {
+            log::warn!("beta follows main: could not check the images for {want} ({e}), trying again next poll");
+            app.slots.set_waiting(&want);
+            return;
+        }
+    }
+    use crate::slot_ctl::Followed;
+    match crate::slot_ctl::follow_main(&app.slots, &want).await {
+        Followed::Idle => {}
+        Followed::Busy => log::info!("beta follows main: the runner is busy, {want} waits for the next poll"),
+        Followed::Unreleased(v, why) => log::warn!("beta follows main: {v} is refused ({why}), nothing sent"),
+        Followed::Deployed(v) => log::info!("beta follows main: beta is on {v}"),
+        Followed::TimedOut(v) => log::warn!("beta follows main: deploy of {v} timed out and may still finish; {v} is not tried again for 6 hours"),
+        Followed::Failed(v, e) => log::error!("beta follows main: deploy of {v} failed ({e}); beta is left as it is, and {v} is tried again only after 6 hours or when a newer tag lands"),
+    }
+}
+
+async fn follow_loop(app: App, owner: String) {
+    loop {
+        follow_tick(&app, &owner).await;
+        tokio::time::sleep(VERSIONS_FRESH).await;
+    }
+}
+
+fn follow_switch(set: Option<&str>) -> bool {
+    match set.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+        None | Some("") | Some("on") | Some("true") | Some("1") | Some("yes") => true,
+        Some("off") | Some("false") | Some("0") | Some("no") => false,
+        Some(v) => {
+            log::warn!("STATS_BETA_FOLLOWS_MAIN={v} is not on or off; beta does not follow main");
+            false
+        }
+    }
+}
+
 #[derive(Deserialize)]
 struct TargetQuery {
     target: String,
@@ -2454,6 +2544,8 @@ fn config() -> Config {
         hub_ip,
         api_source: api_source(env::var("API_SOURCE").ok().as_deref(), env::var("DEPLOYS_SOURCE").ok().as_deref()),
         versions_from: versions_from(env::var("VERSIONS_REPO").ok().as_deref()),
+        follow: follow_switch(env::var("STATS_BETA_FOLLOWS_MAIN").ok().as_deref()),
+        registry: REGISTRY.into(),
     }
 }
 
@@ -2536,6 +2628,7 @@ pub async fn run() -> anyhow::Result<()> {
     faults.keep_boxes(&names, now_ms);
     faults.prune(now_ms);
 
+    let github_for_slots = github.clone();
     let app = App {
         cfg: cfg.clone(),
         targets: Arc::new(std::sync::RwLock::new(Arc::new(targets))),
@@ -2553,12 +2646,31 @@ pub async fn run() -> anyhow::Result<()> {
         github,
         deploy_log: Arc::default(),
         versions: Arc::default(),
+        slots: crate::slot_ctl::ctl(
+            cfg.data_dir.clone(),
+            std::env::var("SLOTS_DEPLOY_TOKEN").unwrap_or_default(),
+            std::env::var("SLOTS_RUNNER_URL").unwrap_or_default(),
+            std::env::var("SLOTS_RUNNER_TOKEN").unwrap_or_default(),
+            Some(github_for_slots),
+            reqwest::Client::builder().connect_timeout(Duration::from_secs(10)).timeout(Duration::from_secs(15 * 60)).build()?,
+        ),
     };
+    app.slots.set_released(released_gate(app.clone()));
     tokio::spawn(check_loop(app.clone()));
     tokio::spawn(errors_loop(app.clone()));
     tokio::spawn(metrics_loop(app.clone()));
     tokio::spawn(fleet_loop(app.clone(), tracker));
     tokio::spawn(rolls_loop(app.clone()));
+    match (cfg.follow, cfg.versions_from.as_deref().and_then(images_owner), app.slots.runner_ready()) {
+        (false, _, _) => log::info!("STATS_BETA_FOLLOWS_MAIN is off: beta stays where it is put"),
+        (true, None, _) => log::warn!("beta does not follow main: VERSIONS_REPO is off"),
+        (true, _, false) => log::warn!("beta does not follow main: SLOTS_RUNNER_URL or SLOTS_RUNNER_TOKEN is not set"),
+        (true, Some(owner), true) => {
+            app.slots.set_follow(true);
+            log::info!("beta follows main: every new v<n> tag whose images are in {}/{owner} goes to beta, checked every {}s", cfg.registry, VERSIONS_FRESH.as_secs());
+            tokio::spawn(follow_loop(app.clone(), owner));
+        }
+    }
 
     if let Some(port) = cfg.push_port {
         let addr = SocketAddr::from(([0, 0, 0, 0], port));
@@ -2614,15 +2726,7 @@ fn router(app: App) -> Router {
         .route("/api/monitor/github/finish", get(crate::github_gate::finish))
         .route("/api/monitor/github/logout", post(crate::github_gate::logout))
         .with_state(app.github.clone());
-    let slots = crate::slot_ctl::router(
-        app.cfg.data_dir.clone(),
-        std::env::var("SLOTS_DEPLOY_TOKEN").unwrap_or_default(),
-        std::env::var("SLOTS_RUNNER_URL").unwrap_or_default(),
-        std::env::var("SLOTS_RUNNER_TOKEN").unwrap_or_default(),
-        Some(app.github.clone()),
-        reqwest::Client::builder().connect_timeout(std::time::Duration::from_secs(10)).timeout(std::time::Duration::from_secs(15 * 60)).build().unwrap_or_else(|_| app.hooks.clone()),
-        Some(released_gate(app.clone())),
-    );
+    let slots = crate::slot_ctl::routes(app.slots.clone());
     Router::new()
         .route("/", get(page))
         .route("/favicon.ico", get(icon_small))
@@ -3201,6 +3305,87 @@ mod tests {
     }
 
     #[test]
+    fn beta_follows_main_unless_the_switch_says_off() {
+        for on in [None, Some(""), Some("on"), Some("TRUE"), Some("1"), Some(" yes ")] {
+            assert!(follow_switch(on), "{on:?}");
+        }
+        for off in [Some("off"), Some("false"), Some("0"), Some("no"), Some("maybe")] {
+            assert!(!follow_switch(off), "{off:?}");
+        }
+        assert_eq!(images_owner("https://api.github.com/repos/ZeroNerodaHero/slop-board-architecture").as_deref(), Some("zeronerodahero"));
+        assert_eq!(images_owner("http://127.0.0.1:9/repos/o/r"), None);
+    }
+
+    #[tokio::test]
+    async fn beta_waits_for_every_image_then_deploys_the_newest_tag() {
+        let gh = serve(
+            Router::new()
+                .route("/repos/o/r/git/matching-refs/tags/v", get(|| async { Json(json!([{ "ref": "refs/tags/v900", "object": { "sha": "a".repeat(40) } }, { "ref": "refs/tags/v901", "object": { "sha": "b".repeat(40) } }])) }))
+                .route("/repos/o/r/commits", get(|| async { Json(json!([{ "sha": "a".repeat(40), "commit": { "message": "x (#1)", "committer": { "date": "2026-12-18T15:00:00Z" } } }, { "sha": "b".repeat(40), "commit": { "message": "y (#2)", "committer": { "date": "2026-12-18T16:00:00Z" } } }])) })),
+        )
+        .await;
+        let pushed = Arc::new(std::sync::Mutex::new(vec!["nodentity-api".to_owned()]));
+        let asked = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let registry = serve(
+            Router::new()
+                .route("/token", get(|| async { Json(json!({ "token": "anon" })) }))
+                .route("/v2/{owner}/{image}/manifests/{tag}", get({
+                    let pushed = pushed.clone();
+                    let asked = asked.clone();
+                    move |axum::extract::Path((owner, image, tag)): axum::extract::Path<(String, String, String)>| {
+                        let pushed = pushed.clone();
+                        let asked = asked.clone();
+                        async move {
+                            asked.lock().unwrap().push(format!("{owner}/{image}:{tag}"));
+                            if tag == "v901" && pushed.lock().unwrap().contains(&image) { StatusCode::OK } else { StatusCode::NOT_FOUND }
+                        }
+                    }
+                })),
+        )
+        .await;
+        let runs = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+        let runner = serve(Router::new().route("/", post({
+            let runs = runs.clone();
+            move |Json(body): Json<Value>| {
+                let runs = runs.clone();
+                async move {
+                    runs.lock().unwrap().push(body);
+                    Json(json!({ "ok": true }))
+                }
+            }
+        })))
+        .await;
+        let dir = std::env::temp_dir().join(format!("monitor-follow-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut app = gated(Gate::new("billy", "hunter2"));
+        {
+            let cfg = Arc::get_mut(&mut app.cfg).unwrap();
+            cfg.versions_from = Some(format!("{gh}/repos/o/r"));
+            cfg.registry = registry.clone();
+            cfg.follow = true;
+        }
+        app.slots = crate::slot_ctl::ctl(dir.clone(), String::new(), runner, "runner-token-0123456789abcdef0123".into(), None, quick(false));
+        app.slots.set_follow(true);
+        follow_tick(&app, "o").await;
+        assert!(runs.lock().unwrap().is_empty(), "pages is not pushed yet, so nothing is deployed");
+        assert_eq!(app.slots.follow_status()["waiting_for_images"].as_str(), Some("v901"));
+        assert!(asked.lock().unwrap().iter().all(|a| a.starts_with("o/") && a.ends_with(":v901")));
+        pushed.lock().unwrap().push("nodentity-pages".into());
+        app.versions.lock().await.checked = None;
+        follow_tick(&app, "o").await;
+        let sent = runs.lock().unwrap().clone();
+        assert_eq!(sent.len(), 1);
+        assert_eq!((sent[0]["slot"].as_str(), sent[0]["version"].as_str()), (Some("beta"), Some("v901")));
+        assert_eq!(app.slots.follow_status()["waiting_for_images"].as_str(), Some(""));
+        let base = serve(router(app.clone())).await;
+        let health: Value = reqwest::get(format!("{base}/health")).await.unwrap().json().await.unwrap();
+        assert_eq!((health["beta_follows_main"]["on"].as_bool(), health["beta_follows_main"]["version"].as_str(), health["beta_follows_main"]["status"].as_str()), (Some(true), Some("v901"), Some("ok")));
+        follow_tick(&app, "o").await;
+        assert_eq!(runs.lock().unwrap().len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn the_versions_repo_is_owner_slash_name_or_off() {
         let gh = |r: &str| Some(format!("https://api.github.com/repos/{r}"));
         assert_eq!(versions_from(None), gh(VERSIONS_REPO));
@@ -3502,6 +3687,8 @@ mod tests {
                 hub_ip: Some("10.66.0.1".into()),
                 api_source: vec![],
                 versions_from,
+                follow: false,
+                registry: REGISTRY.into(),
             }),
             targets: Arc::new(std::sync::RwLock::new(Arc::new(vec![target]))),
             machines: Arc::default(),
@@ -3518,6 +3705,7 @@ mod tests {
             gate,
             deploy_log: Arc::default(),
             versions: Arc::default(),
+            slots: crate::slot_ctl::ctl(std::env::temp_dir().join(format!("monitor-slots-{}", std::process::id())), String::new(), String::new(), String::new(), None, quick(false)),
         }
     }
 
