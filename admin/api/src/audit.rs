@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -23,6 +24,19 @@ const MAX_ACTOR_CHARS: usize = 64;
 pub(crate) struct Audit {
     path: PathBuf,
     lock: Arc<Mutex<()>>,
+    parsed: Arc<std::sync::Mutex<Option<Parsed>>>,
+}
+
+type Lines = Arc<Vec<(u64, Value)>>;
+
+struct Parsed {
+    len: u64,
+    modified: SystemTime,
+    lines: Lines,
+}
+
+fn unreadable() -> Refusal {
+    Refusal(StatusCode::SERVICE_UNAVAILABLE, "audit log unreadable", "retry")
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -76,7 +90,7 @@ pub(crate) struct Found {
 
 impl Audit {
     pub(crate) fn new(path: PathBuf) -> Self {
-        Audit { path, lock: Arc::new(Mutex::new(())) }
+        Audit { path, lock: Arc::new(Mutex::new(())), parsed: Arc::new(std::sync::Mutex::new(None)) }
     }
 
     pub(crate) async fn write(&self, line: &Value) -> std::io::Result<()> {
@@ -94,24 +108,53 @@ impl Audit {
         }
     }
 
-    async fn numbered(&self) -> Vec<(u64, Value)> {
-        let text = match tokio::fs::read_to_string(&self.path).await {
-            Ok(t) => t,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
-            Err(e) => {
-                log::warn!("audit: read {}: {e}", self.path.display());
-                return Vec::new();
-            }
-        };
-        text.lines()
-            .enumerate()
-            .filter_map(|(i, l)| serde_json::from_str::<Value>(l).ok().filter(Value::is_object).map(|v| (i as u64 + 1, v)))
-            .collect()
+    fn cached(&self, len: u64, modified: SystemTime) -> Option<Lines> {
+        let parsed = self.parsed.lock().unwrap_or_else(|p| p.into_inner());
+        parsed.as_ref().filter(|p| p.len == len && p.modified == modified).map(|p| p.lines.clone())
     }
 
-    pub(crate) async fn github_signins(&self) -> std::collections::HashMap<u64, SignIn> {
+    fn keep(&self, parsed: Option<Parsed>) {
+        *self.parsed.lock().unwrap_or_else(|p| p.into_inner()) = parsed;
+    }
+
+    async fn numbered(&self) -> Result<Lines, Refusal> {
+        let failed = |e: std::io::Error| {
+            log::error!("audit: read {}: {e}", self.path.display());
+            unreadable()
+        };
+        let meta = match tokio::fs::metadata(&self.path).await {
+            Ok(m) => m,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                self.keep(None);
+                return Ok(Arc::new(Vec::new()));
+            }
+            Err(e) => return Err(failed(e)),
+        };
+        let modified = meta.modified().ok();
+        if let Some(lines) = modified.and_then(|m| self.cached(meta.len(), m)) {
+            return Ok(lines);
+        }
+        let text = match tokio::fs::read_to_string(&self.path).await {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                self.keep(None);
+                return Ok(Arc::new(Vec::new()));
+            }
+            Err(e) => return Err(failed(e)),
+        };
+        let lines: Lines = Arc::new(
+            text.lines()
+                .enumerate()
+                .filter_map(|(i, l)| serde_json::from_str::<Value>(l).ok().filter(Value::is_object).map(|v| (i as u64 + 1, v)))
+                .collect(),
+        );
+        self.keep(modified.map(|modified| Parsed { len: meta.len(), modified, lines: lines.clone() }));
+        Ok(lines)
+    }
+
+    pub(crate) async fn github_signins(&self) -> Result<std::collections::HashMap<u64, SignIn>, Refusal> {
         let mut last = std::collections::HashMap::new();
-        for (_, v) in self.numbered().await {
+        for (_, v) in self.numbered().await?.iter() {
             if v.get("action").and_then(Value::as_str) != Some("github.signin") {
                 continue;
             }
@@ -119,39 +162,42 @@ impl Audit {
             let login = v.get("github").and_then(Value::as_str).filter(|l| !l.is_empty()).map(str::to_owned);
             last.insert(id, SignIn { at: at.to_owned(), login });
         }
-        last
+        Ok(last)
     }
 
-    pub(crate) async fn for_target(&self, id: Uuid) -> Vec<Value> {
+    pub(crate) async fn for_target(&self, id: Uuid) -> Result<Vec<Value>, Refusal> {
         let id = id.to_string();
-        self.numbered()
-            .await
-            .into_iter()
+        Ok(self
+            .numbered()
+            .await?
+            .iter()
             .rev()
             .map(|(_, v)| v)
             .filter(|v| v.get("target_id").and_then(Value::as_str) == Some(id.as_str()))
             .take(SHOWN)
-            .collect()
+            .cloned()
+            .collect())
     }
 
-    pub(crate) async fn find(&self, f: &Filter) -> Found {
-        let all = self.numbered().await;
+    pub(crate) async fn find(&self, f: &Filter) -> Result<Found, Refusal> {
+        let all = self.numbered().await?;
         let mut actors: Vec<String> = all.iter().filter_map(|(_, v)| v.get("actor").and_then(Value::as_str)).filter(|a| !a.is_empty()).map(str::to_owned).collect();
         actors.sort();
         actors.dedup();
         let mut hits = all
-            .into_iter()
+            .iter()
             .rev()
             .filter(|(n, _)| f.before.is_none_or(|b| *n < b))
             .filter(|(_, v)| f.actor.as_deref().is_none_or(|a| v.get("actor").and_then(Value::as_str) == Some(a)))
             .filter(|(_, v)| f.kind.is_none_or(|k| matches(k, kind_of(v.get("action").and_then(Value::as_str).unwrap_or("")))))
-            .map(|(n, mut v)| {
+            .map(|(n, v)| {
+                let mut v = v.clone();
                 v["id"] = json!(n);
                 v
             });
         let rows: Vec<Value> = hits.by_ref().take(PAGE).collect();
         let more = hits.next().is_some();
-        Found { rows, more, actors }
+        Ok(Found { rows, more, actors })
     }
 }
 
@@ -173,7 +219,7 @@ pub(crate) fn filter_from(q: ListQuery) -> Result<Filter, Refusal> {
 pub(crate) async fn list(State(app): State<App>, headers: HeaderMap, Query(q): Query<ListQuery>) -> Result<Response, Refusal> {
     signed_in(&app, &headers).await?;
     let f = filter_from(q)?;
-    let found = app.audit.find(&f).await;
+    let found = app.audit.find(&f).await?;
     Ok(private(Json(json!({ "rows": found.rows, "more": found.more, "actors": found.actors })).into_response()))
 }
 
@@ -197,15 +243,15 @@ mod tests {
         let audit = Audit::new(dir.join("actions.jsonl"));
         let bob = Uuid::from_u128(rand::random());
         let amy = Uuid::from_u128(rand::random());
-        assert!(audit.for_target(bob).await.is_empty());
+        assert!(audit.for_target(bob).await.unwrap().is_empty());
         let text = [target(bob, "one"), target(amy, "two"), "not json".into(), target(bob, "three")].join("\n");
         std::fs::write(dir.join("actions.jsonl"), format!("{text}\n")).unwrap();
-        let got = audit.for_target(bob).await;
+        let got = audit.for_target(bob).await.unwrap();
         let groups: Vec<_> = got.iter().map(|v| v["group"].as_str().unwrap().to_string()).collect();
         assert_eq!(groups, ["three", "one"]);
         assert_eq!(got[0]["actor"], "test");
         audit.write(&json!({ "action": "groups_cap.set", "target_id": bob, "from": null, "to": 5 })).await.unwrap();
-        let got = audit.for_target(bob).await;
+        let got = audit.for_target(bob).await.unwrap();
         assert_eq!(got.len(), 3);
         assert_eq!(got[0]["action"], "groups_cap.set");
         assert_eq!(got[0]["to"], 5);
@@ -216,34 +262,72 @@ mod tests {
     async fn the_log_pages_newest_first_and_filters_by_admin_and_kind() {
         let dir = dir();
         let audit = Audit::new(dir.join("actions.jsonl"));
-        let empty = audit.find(&Filter::default()).await;
+        let empty = audit.find(&Filter::default()).await.unwrap();
         assert!(empty.rows.is_empty() && !empty.more && empty.actors.is_empty());
         for i in 0..(PAGE + 5) {
             let (actor, action) = if i % 3 == 0 { ("amy", "login") } else { ("test", "groups_cap.set") };
             audit.write(&json!({ "actor": actor, "action": action, "to": i })).await.unwrap();
         }
         audit.write(&json!({ "actor": "", "action": "login.failed" })).await.unwrap();
-        let first = audit.find(&Filter::default()).await;
+        let first = audit.find(&Filter::default()).await.unwrap();
         assert_eq!(first.rows.len(), PAGE);
         assert!(first.more);
         assert_eq!(first.actors, ["amy", "test"]);
         assert_eq!(first.rows[0]["action"], "login.failed");
         assert_eq!(first.rows[1]["to"], PAGE + 4);
         let last = first.rows.last().unwrap()["id"].as_u64().unwrap();
-        let rest = audit.find(&Filter { before: Some(last), ..Filter::default() }).await;
+        let rest = audit.find(&Filter { before: Some(last), ..Filter::default() }).await.unwrap();
         assert_eq!(rest.rows.len(), 6);
         assert!(!rest.more);
         assert_eq!(rest.rows.last().unwrap()["id"], 1);
-        let amy = audit.find(&Filter { actor: Some("amy".into()), ..Filter::default() }).await;
+        let amy = audit.find(&Filter { actor: Some("amy".into()), ..Filter::default() }).await.unwrap();
         assert!(amy.rows.iter().all(|v| v["actor"] == "amy" && v["action"] == "login"));
         assert_eq!(amy.rows.len(), (PAGE + 5).div_ceil(3));
-        let logins = audit.find(&Filter { kind: Some(Kind::Login), ..Filter::default() }).await;
+        let logins = audit.find(&Filter { kind: Some(Kind::Login), ..Filter::default() }).await.unwrap();
         assert_eq!(logins.rows.len(), amy.rows.len() + 1);
-        let changes = audit.find(&Filter { kind: Some(Kind::Changes), ..Filter::default() }).await;
+        let changes = audit.find(&Filter { kind: Some(Kind::Changes), ..Filter::default() }).await.unwrap();
         assert!(changes.rows.iter().all(|v| v["action"] == "groups_cap.set"));
         assert_eq!(changes.rows.len(), PAGE.min(PAGE + 5 - amy.rows.len()));
-        let caps = audit.find(&Filter { actor: Some("test".into()), kind: Some(Kind::Cap), ..Filter::default() }).await;
+        let caps = audit.find(&Filter { actor: Some("test".into()), kind: Some(Kind::Cap), ..Filter::default() }).await.unwrap();
         assert!(caps.rows.iter().all(|v| v["action"] == "groups_cap.set"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_unchanged_log_is_parsed_once_and_a_changed_one_again() {
+        let dir = dir();
+        let audit = Audit::new(dir.join("actions.jsonl"));
+        audit.write(&json!({ "actor": "amy", "action": "login" })).await.unwrap();
+        let first = audit.numbered().await.unwrap();
+        let again = audit.clone().numbered().await.unwrap();
+        assert!(Arc::ptr_eq(&first, &again));
+        assert_eq!(first.len(), 1);
+        audit.write(&json!({ "actor": "bob", "action": "logout" })).await.unwrap();
+        let grown = audit.numbered().await.unwrap();
+        assert!(!Arc::ptr_eq(&first, &grown));
+        assert_eq!(grown.len(), 2);
+        assert_eq!(audit.find(&Filter::default()).await.unwrap().actors, ["amy", "bob"]);
+        let line = format!("{}\n", json!({ "actor": "cat", "action": "login" }));
+        std::fs::write(dir.join("actions.jsonl"), &line).unwrap();
+        let replaced = audit.numbered().await.unwrap();
+        assert_eq!(replaced.len(), 1);
+        assert_eq!(replaced[0].1["actor"], "cat");
+        std::fs::remove_file(dir.join("actions.jsonl")).unwrap();
+        assert!(audit.numbered().await.unwrap().is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_log_is_an_error_not_an_empty_list() {
+        let dir = dir();
+        let audit = Audit::new(dir.clone());
+        let err = audit.find(&Filter::default()).await.err().unwrap();
+        assert_eq!(err.0, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(err.1, "audit log unreadable");
+        assert!(audit.for_target(Uuid::nil()).await.is_err());
+        assert!(audit.github_signins().await.is_err());
+        let missing = Audit::new(dir.join("none.jsonl"));
+        assert!(missing.find(&Filter::default()).await.unwrap().rows.is_empty());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

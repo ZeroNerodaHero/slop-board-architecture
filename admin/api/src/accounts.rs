@@ -514,7 +514,7 @@ pub(crate) async fn list(State(app): State<App>, headers: HeaderMap) -> Result<R
     let ed = manager(&app, &headers).await?;
     let rows: Vec<Value> = app.accounts.all().await?.iter().map(Row::shown).collect();
     let shared: Vec<Value> = app.login.is_set().then(|| json!({ "username": app.login.user, "site": "admin", "admin": Level::View, "stats": Level::None })).into_iter().collect();
-    let signins = app.audit.github_signins().await;
+    let signins = app.audit.github_signins().await?;
     let mut github = Vec::new();
     for id in app.github.admin_ids() {
         let profile = app.github.profile(id).await;
@@ -1035,7 +1035,7 @@ pub(crate) mod tests {
         assert_eq!(status, StatusCode::OK, "no last-account rule: the github owner can always add one back");
         assert_eq!(remove(State(app.clone()), billy.clone(), Path(Uuid::from_u128(7).to_string())).await.unwrap_err().0, StatusCode::NOT_FOUND);
 
-        let lines = app.audit.find(&crate::audit::Filter::default()).await.rows;
+        let lines = app.audit.find(&crate::audit::Filter::default()).await.unwrap().rows;
         let text = serde_json::to_string(&lines).unwrap();
         for secret in [&amy_pw, &bob_new, &stored.password_hash, &"pl-bob-password-1".to_owned(), &"pl-bob-password-2".to_owned()] {
             assert!(!text.contains(secret.as_str()), "no password or hash in the log");
@@ -1122,7 +1122,7 @@ pub(crate) mod tests {
         assert_eq!(change(&app, &billy, "a", new, new).await.unwrap_err().1, NO_PASSWORD);
         assert_eq!(change(&app, &HeaderMap::new(), "a", new, new).await.unwrap_err().1, crate::github::LOG_IN);
 
-        let actions: Vec<String> = app.audit.find(&crate::audit::Filter::default()).await.rows.iter().rev().map(|l| format!("{} {}", l["action"].as_str().unwrap(), l["site"].as_str().unwrap_or(""))).collect();
+        let actions: Vec<String> = app.audit.find(&crate::audit::Filter::default()).await.unwrap().rows.iter().rev().map(|l| format!("{} {}", l["action"].as_str().unwrap(), l["site"].as_str().unwrap_or(""))).collect();
         assert_eq!(actions, ["account.created ", "account.refused admin", "account.password_changed admin"]);
         std::fs::remove_dir_all(dir).unwrap();
     }
