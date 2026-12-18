@@ -21,11 +21,12 @@ import {
   unpostCards,
   unpostCounts
 } from '@/app/board/patch'
+import { everyThread, freshRound, sharedThreads } from '@/app/board/lists'
 import { getAsks, type GetAsksResponse } from '@/contracts/ask'
 import { getBoards, type GetBoardsResponse } from '@/contracts/get-boards'
 import type { GetFeedResponse } from '@/contracts/get-feed'
 import { getMine, getThread, viewThread } from '@/contracts/get-thread'
-import { getArchive, getThreads, type GetThreadsResponse } from '@/contracts/get-threads'
+import { getArchive } from '@/contracts/get-threads'
 import type { Board, FeedPost, Post, SiteTotals, ThreadCard } from '@/contracts/model'
 import { ApiError } from '@/infra/api'
 import { meAtom } from '@/infra/atoms/auth-atoms'
@@ -74,19 +75,16 @@ export function useListedBoard(slug: string) {
   return { board: query.data?.boards.find((item) => item.slug === slug) ?? null, loaded: !!query.data, failure: query.failure, retry: query.retry }
 }
 
-async function everyThread(board: string): Promise<ThreadCard[]> {
-  const cards = new Map<string, ThreadCard>()
-  let cursor: string | null = null
-  do {
-    const page: GetThreadsResponse = await getThreads(board, cursor)
-    for (const card of page.threads) if (!cards.has(card.slug)) cards.set(card.slug, card)
-    cursor = page.next
-  } while (cursor)
-  return [...cards.values()]
+function threadsQuery(board: string, listed: boolean, load: (board: string) => Promise<ThreadCard[]> = everyThread) {
+  return { queryKey: boardKeys.threads(board), queryFn: () => load(board), retry: retryUnlessMissing, enabled: listed, ...FRAMED }
 }
 
-function threadsQuery(board: string, listed: boolean) {
-  return { queryKey: boardKeys.threads(board), queryFn: () => everyThread(board), retry: retryUnlessMissing, enabled: listed, ...FRAMED }
+function filled(board: string): boolean {
+  return queryClient.getQueryData(boardKeys.threads(board)) !== undefined
+}
+
+function firstFill(board: string): Promise<ThreadCard[]> {
+  return sharedThreads(board, filled)
 }
 
 export function useThreads(board: string) {
@@ -112,13 +110,14 @@ export function useEveryBoardThreads(boards: readonly Board[]) {
         settled: results.every(answered),
         failure: broken[0]?.error ?? null,
         retry: () => {
+          freshRound()
           for (const result of broken) void result.refetch()
         }
       }
     },
     [boards]
   )
-  return useQueries({ queries: boards.map((board) => threadsQuery(board.slug, true)), combine })
+  return useQueries({ queries: boards.map((board) => threadsQuery(board.slug, true, firstFill)), combine })
 }
 
 export function useArchive(board: string, on: boolean) {

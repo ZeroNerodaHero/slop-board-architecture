@@ -39,6 +39,7 @@ type HmacSha256 = Hmac<Sha256>;
 const SUBJECT_MAX: usize = 80;
 const FEED_DEFAULT: i64 = 40;
 const CARD_DEFAULT: i64 = 50;
+const CARD_ALL_MAX: i64 = 300;
 const POST_PAGE: i64 = 200;
 const WATCH_CAP: i64 = 100;
 const BLOG_FRESH: Duration = Duration::from_secs(60);
@@ -59,6 +60,7 @@ pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/boards", get(list_boards))
         .route("/api/boards/{slug}/threads", get(catalogue).post(open_thread))
+        .route("/api/board-threads", get(catalogues))
         .route("/api/boards/{slug}/archive", get(archive))
         .route("/api/boards/{slug}/threads/{thread}", get(thread_page))
         .route("/api/boards/{slug}/threads/{thread}/mine", get(mine))
@@ -384,9 +386,29 @@ async fn catalogue(State(s): State<AppState>, Path(slug): Path<String>, Query(q)
     let limit = clamp(q.limit, CARD_DEFAULT, 50);
     let cursor = q.cursor.as_deref().map(decode_catalogue).transpose()?;
     let rows = active_cards(&s, board.0, cursor, limit + 1).await?;
-    let next = (rows.len() as i64 > limit).then(|| rows.get(limit as usize - 1).map(|row| encode_catalogue(row.sticky, row.sunk, row.bumped_at, row.id))).flatten();
-    let threads: Vec<Value> = rows.iter().take(limit as usize).map(|row| card_json(&slug, row)).collect();
+    let (threads, next) = card_page(&slug, &rows, limit);
     Ok(cached(json!({ "board": board_json(&board.1), "threads": threads, "next": next }), 5))
+}
+
+fn card_page(board: &str, rows: &[CardRow], limit: i64) -> (Vec<Value>, Option<String>) {
+    let next = (rows.len() as i64 > limit).then(|| rows.get(limit as usize - 1).map(|row| encode_catalogue(row.sticky, row.sunk, row.bumped_at, row.id))).flatten();
+    let threads: Vec<Value> = rows.iter().take(limit as usize).map(|row| card_json(board, row)).collect();
+    (threads, next)
+}
+
+async fn first_pages(s: &AppState, limit: i64) -> Result<Value, ApiError> {
+    let boards: Vec<(Uuid, String)> = sqlx::query_as("SELECT b.id, b.slug FROM boards b WHERE b.archived_at IS NULL ORDER BY b.position, b.slug").fetch_all(&s.db).await?;
+    let mut lists = Vec::with_capacity(boards.len());
+    for (id, slug) in boards {
+        let rows = active_cards(s, id, None, limit + 1).await?;
+        let (threads, next) = card_page(&slug, &rows, limit);
+        lists.push(json!({ "slug": slug, "threads": threads, "next": next }));
+    }
+    Ok(json!({ "boards": lists }))
+}
+
+async fn catalogues(State(s): State<AppState>) -> Result<Response, ApiError> {
+    Ok(cached(first_pages(&s, CARD_ALL_MAX).await?, 5))
 }
 
 async fn archive(State(s): State<AppState>, Path(slug): Path<String>, Query(q): Query<ListQuery>) -> Result<Response, ApiError> {
@@ -2947,6 +2969,40 @@ mod tests {
         assert_eq!(card["bumpedAt"], json!(ms(archived)));
     }
 
+    fn card(n: u128, sticky: bool, sunk: bool) -> CardRow {
+        let at = DateTime::from_timestamp(1_700_000_000 - n as i64 * 60, 0).unwrap();
+        CardRow {
+            id: Uuid::from_u128(n),
+            slug: format!("t{n}"),
+            subject: "s".into(),
+            bumped_at: at,
+            created_at: at,
+            archived_at: None,
+            reply_count: 0,
+            image_count: 1,
+            view_count: 0,
+            locked: false,
+            sunk,
+            sticky,
+            op_excerpt: "hi".into(),
+            thumb_image_id: None,
+            op_num: n as i64,
+        }
+    }
+
+    #[test]
+    fn a_card_page_stops_at_the_limit() {
+        let rows = [card(1, true, false), card(2, false, false), card(3, false, true)];
+        let (threads, next) = card_page("tech", &rows, 2);
+        assert_eq!(threads.iter().map(|t| t["slug"].clone()).collect::<Vec<_>>(), [json!("t1"), json!("t2")]);
+        assert!(threads.iter().all(|t| t["board"] == "tech"));
+        assert_eq!(next, Some(encode_catalogue(rows[1].sticky, rows[1].sunk, rows[1].bumped_at, rows[1].id)));
+        let (threads, next) = card_page("tech", &rows[..2], 2);
+        assert_eq!((threads.len(), next), (2, None));
+        let (threads, next) = card_page("tech", &[], 2);
+        assert!(threads.is_empty() && next.is_none());
+    }
+
     #[test]
     fn hrefs_with_backslashes_are_refused() {
         assert!(href_ok("https://x.com/a") && href_ok("/news"));
@@ -3410,5 +3466,87 @@ mod tests {
         sqlx::query("DELETE FROM boards WHERE id = $1").bind(board).execute(&db).await.unwrap();
         sqlx::query("DELETE FROM chat_images WHERE id = $1").bind(image).execute(&db).await.unwrap();
         sqlx::query("DELETE FROM users WHERE id = $1").bind(who).execute(&db).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_every_board_first_page_matches_the_catalogue() {
+        let s = admin_state().await;
+        let db = s.db.clone();
+        let run = std::process::id();
+        let full = format!("fpa{run}");
+        let empty = format!("fpb{run}");
+        let gone = format!("fpc{run}");
+        let mut boards = Vec::new();
+        for (slug, position, archived) in [(&full, 81, false), (&empty, 82, false), (&gone, 83, true)] {
+            let id: Uuid = sqlx::query_scalar("INSERT INTO boards (slug, name, hue, slot_cap, bump_limit, post_max, position, archived_at) VALUES ($1, $1, 1, 10, 10, 100, $2, CASE WHEN $3 THEN now() END) RETURNING id")
+                .bind(slug)
+                .bind(position)
+                .bind(archived)
+                .fetch_one(&db)
+                .await
+                .unwrap();
+            boards.push(id);
+        }
+        let mut threads = Vec::new();
+        let mut images = Vec::new();
+        for (board, t, sticky, sunk, age) in [(boards[0], "pin", true, false, 300.0), (boards[0], "live", false, false, 100.0), (boards[0], "sunk", false, true, 0.0), (boards[2], "hidden", false, false, 50.0)] {
+            let image: Uuid = sqlx::query_scalar("INSERT INTO chat_images (id, mime, intended_kind) VALUES (gen_random_uuid(), 'image/webp', 'board') RETURNING id").fetch_one(&db).await.unwrap();
+            let tid: Uuid = sqlx::query_scalar("INSERT INTO board_threads (board_id, slug, subject, poster_hash, bump_limit, auto_archive, sticky, sunk, bumped_at, thumb_image_id) VALUES ($1, $2, $2, '\x01', 10, true, $3, $4, now() - make_interval(secs => $5), $6) RETURNING id")
+                .bind(board)
+                .bind(t)
+                .bind(sticky)
+                .bind(sunk)
+                .bind(age)
+                .bind(image)
+                .fetch_one(&db)
+                .await
+                .unwrap();
+            sqlx::query("INSERT INTO board_anons (thread_id, poster_hash, anon) VALUES ($1, '\x01', 'a1')").bind(tid).execute(&db).await.unwrap();
+            sqlx::query("INSERT INTO board_posts (thread_id, poster_hash, anon, is_op, body, image_id) VALUES ($1, '\x01', 'a1', true, 'op', $2)").bind(tid).bind(image).execute(&db).await.unwrap();
+            threads.push(tid);
+            images.push(image);
+        }
+
+        let entry = |answer: &Value, slug: &str| answer["boards"].as_array().unwrap().iter().position(|b| b["slug"] == slug);
+        let small = first_pages(&s, 2).await.unwrap();
+        assert!(entry(&small, &gone).is_none());
+        let at_full = entry(&small, &full).expect("board listed");
+        let at_empty = entry(&small, &empty).expect("empty board listed");
+        assert!(at_full < at_empty);
+        assert_eq!(small["boards"][at_empty]["threads"], json!([]));
+        assert!(small["boards"][at_empty]["next"].is_null());
+        let first = &small["boards"][at_full];
+        let slugs = |list: &Value| list.as_array().unwrap().iter().map(|t| t["slug"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        assert_eq!(slugs(&first["threads"]), ["pin", "live"]);
+        let cursor = first["next"].as_str().expect("next set").to_string();
+        let rest = body_of(catalogue(State(s.clone()), Path(full.clone()), Query(ListQuery { cursor: Some(cursor), limit: Some(2), after: None, before: None, board: None })).await.unwrap()).await;
+        assert_eq!(slugs(&rest["threads"]), ["sunk"]);
+        assert!(rest["next"].is_null());
+
+        let all = first_pages(&s, CARD_ALL_MAX).await.unwrap();
+        let own = body_of(catalogue(State(s.clone()), Path(full.clone()), Query(ListQuery { cursor: None, limit: None, after: None, before: None, board: None })).await.unwrap()).await;
+        let at_full = entry(&all, &full).unwrap();
+        assert_eq!(all["boards"][at_full]["threads"], own["threads"]);
+        assert_eq!(all["boards"][at_full]["next"], own["next"]);
+        assert_eq!(slugs(&own["threads"]), ["pin", "live", "sunk"]);
+
+        let res = catalogues(State(s.clone())).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(res.headers()[header::CACHE_CONTROL], "public, max-age=0, s-maxage=5, stale-while-revalidate=15");
+
+        for tid in &threads {
+            sqlx::query("DELETE FROM board_posts WHERE thread_id = $1").bind(tid).execute(&db).await.unwrap();
+            sqlx::query("DELETE FROM board_anons WHERE thread_id = $1").bind(tid).execute(&db).await.unwrap();
+        }
+        for tid in &threads {
+            sqlx::query("DELETE FROM board_threads WHERE id = $1").bind(tid).execute(&db).await.unwrap();
+        }
+        for board in &boards {
+            sqlx::query("DELETE FROM boards WHERE id = $1").bind(board).execute(&db).await.unwrap();
+        }
+        for image in &images {
+            sqlx::query("DELETE FROM chat_images WHERE id = $1").bind(image).execute(&db).await.unwrap();
+        }
     }
 }

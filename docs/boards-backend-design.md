@@ -47,7 +47,7 @@ Endpoints.
 16. Accept. Filters are `hiddenBoards`, `words`, and `hiddenThreads`, with a full replace and per-item routes.
 17. Accept. The catalogue and the archive return the full board. Reserved slugs are rejected.
 18. Adapt. There is a chat list, a close, and `youRevealed`. Asks are also limited per IP, and a logged-out ask with a new cookie still solves Turnstile. Live ask notifications are not on the websocket yet.
-19. Accept. `/api/feed` is 60/min per IP, `/api/blog` is 30/min per IP, and board images are the upload tier. Validation runs before the post rate limit. The blog cache is single-flight, keeps the last good payload for an hour, and uses the plain excerpt when description is empty.
+19. Accept. `/api/feed` is 60/min per IP, `/api/board-threads` is 60/min per IP in its own tier, `/api/blog` is 30/min per IP, and board images are the upload tier. Validation runs before the post rate limit. The blog cache is single-flight, keeps the last good payload for an hour, and uses the plain excerpt when description is empty.
 20. Accept. `Idempotency-Key` is optional, 60 seconds, scoped to the poster and the path. A new thread returns the thread and the post. A reply may omit text when it has an image. Both empty is `text_empty`.
 21. Dropped. The removed post-signature feature has no column, no startup key, and no request field. A post has `as_account boolean not null default false`. `asAccount: true` is accepted only for a logged-in user. Signed out, that write is `401 login_required`. Signed-out writes stay anonymous. A public post includes `author` only when `as_account` is true. That object uses the chat author fields: `name`, `avatar`, `verified`, `oauth_verified`, `groups`, and `badge`. An anon post has no `author` key, on the thread, the feed, the websocket, and `/mine`. Admin inspect still returns the account either way. Startup requires `BOARD_ANON_KEY` and `BOARD_POSTER_KEY` when boards are on. The anon re-probe covers a 16-hex clash.
 22. Accept. News returns `body` and a checked `href`. Publishing does not reset `published_at`. A thread can have at most 10 continuations, and an admin can unlink one. Prune is set-based and runs when the slot cap drops.
@@ -56,6 +56,7 @@ Endpoints.
 
 - `GET /api/boards`
 - `GET /api/boards/:slug/threads` and `POST /api/boards/:slug/threads`
+- `GET /api/board-threads`
 - `GET /api/boards/:slug/archive`
 - `GET /api/boards/:slug/threads/:threadSlug` (`after`, `before`, `limit`)
 - `GET /api/boards/:slug/threads/:threadSlug/mine`
@@ -463,6 +464,29 @@ Auth none. The catalogue. Live threads only, sticky first, then rising threads b
 ```
 
 `opNum` is the opening post's `public_id`. `views` counts `POST /api/boards/:slug/threads/:thread/views` (204), once per viewer (poster hash, else ip digest) every 6 hours. `closed` is true when the thread is locked or archived. Archived threads are not in this list. 404 `no such board` when the slug is missing or the board is archived.
+
+### GET /api/board-threads
+
+Auth none. Every listed board's live threads in one answer, for the board index and the home bulletin. Boards come in the order of `GET /api/boards`, and every listed board has an entry. There is no `board` object, because the browser already has `GET /api/boards`.
+
+```json
+{
+  "boards": [
+    { "slug": "tech", "threads": [{ "slug": "fan-curve-2401", "board": "tech" }], "next": null },
+    { "slug": "meta", "threads": [], "next": null }
+  ]
+}
+```
+
+Each board's `threads` is the same cards, in the same order, as its catalogue pages joined, up to 300 a board. `next` is null when the board has no more. When it is set, it is a cursor for `GET /api/boards/:slug/threads?cursor=`, so a board over 300 continues on its own route. A board with 50 or fewer live threads has the same `threads` and `next` as its own first page. 300 is the largest seeded slot cap, and a board archives everything past its slot cap, so at the seeded caps the answer holds every live thread. An admin can raise a slot cap past 300; that board then pages for the rest.
+
+The answer is cached at the edge with `s-maxage=5`, like the catalogue. The route has its own rate tier, `board-lists`, 60/min per IP, because it is the one read that returns every board's cards and a cookie or a query string skips the edge cache.
+
+The index and home use this route only for a first fill: when two or more boards with no list yet ask in the same tick, they share one new request, started after they asked. Each then asks its own route only if its `next` is set. A board that already has a list, or a lone board, always asks its own route, so a single-board refetch, retry or reconnect refetch never asks this route. A board page never asks it either.
+
+If this request fails for any reason (a 404 from an older API, a 5xx, a 429, a dropped connection, or an answer without `boards`), or the answer lacks a board, that board pages through its own route from the start, as before, and that route decides whether the board fails. A board gets one try at this route per load: its retries go to its own route until the page is loaded again or the person presses try again on the index or home. An answer is used only for a board that still has no list when it lands, so it never replaces a list that a live update or a newer fetch has filled.
+
+The lists are asked for again after the websocket reopens and after a new thread. Those refetches go to each board's own route, as before this route existed.
 
 ### GET /api/boards/:slug/archive
 

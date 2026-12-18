@@ -64,6 +64,7 @@ pub(crate) fn api_rule(method: &Method, path: &str) -> Rule {
         "/api/names/{name}" if read => SEARCH,
         p if read && p != "/api/search" && p.ends_with("/search") => SEARCH,
         "/api/feed" if read => rule("board-feed", 60, 60, Key::Ip),
+        "/api/board-threads" if read => rule("board-lists", 60, 60, Key::Ip),
         "/api/blog" if read => rule("blog", 30, 60, Key::Ip),
         _ if read => READ,
         "/api/chat-videos" | "/api/shield/media/check/video" => VIDEO_UPLOAD,
@@ -315,6 +316,7 @@ mod tests {
         assert_eq!(api_rule(&get, "/api/dm/{name}/search"), SEARCH);
         assert_eq!(api_rule(&get, "/api/names/{name}"), SEARCH);
         assert_eq!(api_rule(&get, "/api/search"), READ);
+        assert_eq!(api_rule(&get, "/api/board-threads"), rule("board-lists", 60, 60, Key::Ip));
         assert_eq!(api_rule(&put, "/api/users/{name}/avatar"), UPLOAD);
         assert_eq!(api_rule(&del, "/api/users/{name}/avatar"), WRITE);
         assert_eq!(api_rule(&put, "/api/users/{name}/about-file"), UPLOAD);
