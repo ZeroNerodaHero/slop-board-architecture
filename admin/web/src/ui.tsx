@@ -126,7 +126,7 @@ export function LoadFailed({ id, error, busy, onRetry }: { id: string; error: st
         {error}
       </p>
       <Button id={`${id}-retry`} disabled={busy} onClick={onRetry}>
-        try again
+        retry
       </Button>
     </div>
   );

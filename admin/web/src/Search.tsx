@@ -84,7 +84,7 @@ export function Search({ kind, onRefused, hidden }: { kind: Kind; onRefused: () 
   const [page, setPage] = useState(1);
   const [users, setUsers] = useState<Page<UserRow> | null>(null);
   const [groups, setGroups] = useState<Page<GroupRow> | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [failure, setFailure] = useState<{ kind: Kind; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [tries, setTries] = useState(0);
 
@@ -97,9 +97,9 @@ export function Search({ kind, onRefused, hidden }: { kind: Kind; onRefused: () 
       const fail = (err: unknown) => {
         if (!live) return;
         if (err instanceof ApiError && err.status === 403) return onRefused();
-        setError(err instanceof ApiError ? err.message : 'search failed');
+        setFailure({ kind, text: err instanceof ApiError ? err.message : 'search failed' });
       };
-      setError(null);
+      setFailure(null);
       if (kind === 'users') {
         searchUsers(q, page)
           .then((p) => live && setUsers(p))
@@ -121,6 +121,7 @@ export function Search({ kind, onRefused, hidden }: { kind: Kind; onRefused: () 
   useEffect(() => setPage(1), [kind]);
 
   const current = kind === 'users' ? users : groups;
+  const error = failure?.kind === kind ? failure.text : null;
   const failed = !current && error ? <LoadFailed id="search-failed" error={error} busy={busy} onRetry={() => setTries((n) => n + 1)} /> : null;
 
   return (
