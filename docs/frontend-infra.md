@@ -485,5 +485,5 @@ as is), `isVpn` / `isVpnData`, `withKind`.
 shell's vpn modal). Always `true` for a vpn answer.
 
 `export function takeVpn`: one place takes the notice instead of the modal and gets back a
-release. Only the new thread box does, while it is open; it shows `VPN_SHORT`
+release. Only the new thread box does, from the press of start thread until that send settles; it shows `VPN_SHORT`
 (`turn off vpn to post`) in its footer. A release only clears its own taker.

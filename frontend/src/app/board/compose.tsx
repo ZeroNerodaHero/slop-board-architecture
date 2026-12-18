@@ -654,7 +654,7 @@ const TEXT_TILE = 'flex h-full w-full flex-col items-center justify-center font-
 
 function TileRemove({ label, onRemove }: { label: string; onRemove: () => void }) {
   return (
-    <Tooltip content="remove">
+    <Tooltip content={label}>
       <button
         type="button"
         data-icon14=""
@@ -724,7 +724,8 @@ export function NewThreadDialog({
     }
   }, [])
 
-  useEffect(() => takeVpn(() => setVpn(true)), [])
+  const releaseVpn = useRef<(() => void) | null>(null)
+  useEffect(() => () => releaseVpn.current?.(), [])
 
   useSheetBack(onClose)
 
@@ -775,7 +776,13 @@ export function NewThreadDialog({
   const start = () => {
     setVpn(false)
     draft.setFlash(null)
-    void draft.publish(recorder.clip)
+    releaseVpn.current?.()
+    const release = takeVpn(() => setVpn(true))
+    releaseVpn.current = release
+    void draft.publish(recorder.clip).finally(() => {
+      release()
+      if (releaseVpn.current === release) releaseVpn.current = null
+    })
   }
 
   return (

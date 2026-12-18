@@ -177,7 +177,8 @@ edit.
 
 Start thread is on when a subject is typed, an image is held, nothing is sending, and no mic
 prompt or recording is running. It never waits on the Cloudflare check: the send waits for the
-token itself. A vpn refusal does not disable it. The split is a fixed 420px row, so a long post
+token itself. A vpn refusal does not disable it. The box takes vpn notices only from the press until
+that send settles, so a refusal from anywhere else still opens the usual modal. The split is a fixed 420px row, so a long post
 scrolls inside the field and the preview card and the footer stays put.
 
 Drop and paste work on the whole box (header, both panes, footer), not on the backdrop: a drop
