@@ -171,13 +171,21 @@ export function useTurnstile(id: string) {
   const on = useTurnstileOn();
   const [token, setToken] = useState<string | null>(null);
   const [round, setRound] = useState(0);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   return {
     token: token ?? undefined,
     ready: !on || token !== null,
+    failed: on && failed,
+    retry: () => {
+      setFailed(false);
+      setToken(null);
+      setAttempt((a) => a + 1);
+    },
     spent: () => {
       setToken(null);
       setRound((r) => r + 1);
     },
-    widget: <Turnstile id={id} onToken={setToken} resetKey={round} />
+    widget: <Turnstile key={attempt} id={id} onToken={setToken} onFail={() => setFailed(true)} resetKey={round} />
   };
 }

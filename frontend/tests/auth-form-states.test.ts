@@ -1,0 +1,47 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { test } from 'node:test';
+
+const root = join(import.meta.dirname, '../src');
+const src = (file: string) => readFileSync(join(root, file), 'utf8');
+
+test('a failed human check can be tried again', () => {
+  const ts = src('shared-components/Turnstile.tsx');
+  assert.match(ts, /failed: on && failed,/);
+  assert.match(ts, /retry: \(\) => \{[\s\S]*?setAttempt\(\(a\) => a \+ 1\)/);
+  assert.match(ts, /<Turnstile key=\{attempt\}[^>]*onFail=\{\(\) => setFailed\(true\)\}/);
+  for (const file of ['shared-components/AuthForm.tsx', 'app/auth/OAuthPage.tsx']) {
+    assert.match(src(file), /human\.failed \? \([\s\S]*?onClick=\{human\.retry\}>\s*try check again/, file);
+  }
+});
+
+test('the logged in view only shows when already logged in', () => {
+  const form = src('shared-components/AuthForm.tsx');
+  assert.match(form, /setTried\(true\);/);
+  assert.match(form, /if \(me && !tried\) \{/);
+});
+
+test('submit buttons spin while sending without changing width', () => {
+  const pairs = [
+    ['shared-components/AuthForm.tsx', 'working', '\\{submitLabel\\(intent\\)\\}'],
+    ['app/auth/OAuthPage.tsx', 'busy', 'claim']
+  ];
+  for (const [file, flag, label] of pairs) {
+    const s = src(file);
+    assert.match(s, new RegExp(`aria-busy=\\{${flag}\\}`), file);
+    assert.match(s, new RegExp(`<span className=\\{cn\\(${flag} && 'invisible'\\)\\}>${label}</span>`), file);
+    assert.match(s, new RegExp(`\\{${flag} && \\(\\s*<span className="absolute inset-0 flex items-center justify-center">\\s*<RiLoader4Line`), file);
+  }
+});
+
+test('the username field moves on to the password', () => {
+  const form = src('shared-components/AuthForm.tsx');
+  const name = form.match(/<input\s+id="auth-name"[\s\S]*?\/>/)?.[0] ?? '';
+  assert.match(name, /autoCorrect="off"/);
+  assert.match(name, /autoCapitalize="none"/);
+  assert.match(name, /enterKeyHint="next"/);
+  assert.match(name, /getElementById\('auth-password'\)\?\.focus\(\)/);
+  const pass = form.match(/<input\s+id="auth-password"[\s\S]*?\/>/)?.[0] ?? '';
+  assert.match(pass, /enterKeyHint="go"/);
+});

@@ -1,6 +1,6 @@
 import { useAtomValue } from 'jotai';
 import { type FormEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { RiCheckLine, RiCloseLine, RiTimeLine } from '@remixicon/react';
+import { RiCheckLine, RiCloseLine, RiLoader4Line, RiTimeLine } from '@remixicon/react';
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 
 import { api, ApiError, messageOf } from '@/infra/api';
@@ -330,9 +330,18 @@ function PickName() {
             <Link to="/login" className={buttonClassName('primary', cn(BUTTON, 'w-full'))}>
               start again
             </Link>
+          ) : human.failed ? (
+            <Button key="retry" id="oauth-submit" type="button" variant="primary" className={cn(BUTTON, 'w-full')} onClick={human.retry}>
+              try check again
+            </Button>
           ) : (
-            <Button id="oauth-submit" type="submit" variant="primary" className={cn(BUTTON, 'w-full')} disabled={!ready}>
-              claim
+            <Button id="oauth-submit" type="submit" variant="primary" className={cn(BUTTON, 'relative w-full')} disabled={!ready} aria-busy={busy}>
+              <span className={cn(busy && 'invisible')}>claim</span>
+              {busy && (
+                <span className="absolute inset-0 flex items-center justify-center">
+                  <RiLoader4Line aria-hidden size={16} className="motion-safe:animate-spin" />
+                </span>
+              )}
             </Button>
           )}
         </div>
