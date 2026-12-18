@@ -977,3 +977,7 @@ export function statusOf(err: unknown): number | undefined {
 export function messageOf(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
+
+export function isMissingPage(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 404;
+}

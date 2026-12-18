@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 
 import { type AboutPage, isBlank } from '@/infra/about-blocks';
-import { ApiError, api } from '@/infra/api';
+import { api, isMissingPage } from '@/infra/api';
 import { cleanName, isValidName } from '@/infra/names';
 import { useTabTitle } from '@/infra/use-tab-title';
 import { Button, buttonClassName } from '@/shared-components/Button';
@@ -29,7 +29,7 @@ function useLivePage(name: string): [Load, () => void] {
       })
       .catch((err: unknown) => {
         if (!live) return;
-        setLoad(err instanceof ApiError && err.status >= 400 && err.status < 500 ? { kind: 'none', avatar: null } : { kind: 'failed' });
+        setLoad(isMissingPage(err) ? { kind: 'none', avatar: null } : { kind: 'failed' });
       });
     return () => {
       live = false;
@@ -61,7 +61,13 @@ function Body({ name }: { name: string }) {
             <span id="about-page-name" className="truncate text-sm font-semibold text-textPrimary">
               {name}
             </span>
-            {load.kind === 'page' && <Face name={name} version={load.page.avatar} className="size-8 shrink-0 rounded-avatar text-sm" />}
+            <span id="about-page-face" className="size-8 shrink-0">
+              {load.kind === 'page' || load.kind === 'none' ? (
+                <Face name={name} version={load.kind === 'page' ? load.page.avatar : load.avatar} className="size-8 rounded-avatar text-sm" />
+              ) : (
+                <span className="block size-8 rounded-avatar bg-backgroundTertiary" />
+              )}
+            </span>
           </span>
         </header>
         {load.kind === 'loading' && (
