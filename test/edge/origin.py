@@ -1,0 +1,68 @@
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+LOCK = threading.Lock()
+HITS = {}
+GONE = set()
+PAD = "x" * 2048
+
+SHARED = "public, max-age=0, s-maxage=60, stale-while-revalidate=30"
+ROUTES = {
+    "/api/users/alice": ("application/json", SHARED, None),
+    "/api/users/gone": ("application/json", SHARED, None),
+    "/api/users/carol": ("application/json", SHARED, None),
+    "/api/boards": ("application/json", "public, max-age=0, s-maxage=30, stale-while-revalidate=90", None),
+    "/api/feed": ("application/json", "public, max-age=0, s-maxage=2, stale-while-revalidate=6", None),
+    "/api/private": ("application/json", "private, no-store", None),
+    "/api/zero": ("application/json", "public, max-age=0", None),
+    "/api/cookie": ("application/json", "public, max-age=60", "seen=1; Path=/"),
+    "/api/chat-images/pic": ("image/png", "public, max-age=3600, s-maxage=3600", None),
+}
+
+
+class Origin(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *args):
+        pass
+
+    def send(self, status, ctype, cache, cookie, body):
+        with LOCK:
+            HITS[self.path] = HITS.get(self.path, 0) + 1
+            n = HITS[self.path]
+        self.send_response(status)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Cache-Control", cache)
+        self.send_header("Vary", "Cookie")
+        self.send_header("X-Origin-Hits", str(n))
+        self.send_header("X-Origin-Cookie", "1" if self.headers.get("Cookie") else "0")
+        if cookie:
+            self.send_header("Set-Cookie", cookie)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def do_GET(self):
+        path = self.path.split("?")[0]
+        route = ROUTES.get(path)
+        if route is None or path in GONE:
+            return self.send(404, "application/json", "private, no-store", None, b'{"error":"gone"}')
+        ctype, cache, cookie = route
+        body = json.dumps({"path": self.path, "pad": PAD}).encode()
+        self.send(200, ctype, cache, cookie, body)
+
+    do_HEAD = do_GET
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        if length:
+            self.rfile.read(length)
+        if self.path.startswith("/api/_down/"):
+            GONE.add("/api/" + self.path[len("/api/_down/"):])
+            return self.send(204, "application/json", "private, no-store", None, b"")
+        self.send(404, "application/json", "private, no-store", None, b"")
+
+
+ThreadingHTTPServer(("0.0.0.0", 4000), Origin).serve_forever()

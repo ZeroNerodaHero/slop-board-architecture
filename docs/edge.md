@@ -27,7 +27,8 @@ browser ─ Cloudflare ─ edge caddy :443 ─┬─ signed-out GET /api/* ─ n
   `FLEET_SCALE_REALTIME=1`, because the edge has no chat or events of its own.
 - `frontend/Caddyfile.edge`: the edge's caddy. `scripts/deploy.sh` picks it when `COMPOSE_FILE` has
   `fleet/edge.yml`.
-- `frontend/edge-cache.conf`: nginx in front of caddy `:8081` for signed-out reads.
+- `frontend/edge-cache/default.conf`: nginx in front of caddy `:8081` for signed-out reads. The directory is
+  mounted (not the file), so after a `git pull` nginx sees the new file and `nginx -s reload` is enough.
 - `frontend/maintenance.html`: the page shown while the node is away.
 - `fleet/node-core.yml`: added by `scripts/node.sh` when the node runs database, redis or s3. the
   apps use the local `database`, `redis` and `s3`, and postgres and redis are published on the
@@ -38,19 +39,37 @@ browser ─ Cloudflare ─ edge caddy :443 ─┬─ signed-out GET /api/* ─ n
 
 ## edge cache
 
-Caddy sends a request to nginx only when it is a `GET`/`HEAD` with no `login=` cookie and no
-`Authorization` header. nginx keeps an answer only when the api said so:
+Caddy sends a request to nginx only when it is a `GET`/`HEAD` with no `login=` or `board_poster=` cookie and no
+`Authorization` header; nginx bypasses those itself too. nginx decides *whether* to keep an answer from the
+api's `Cache-Control`, and decides *how long* itself, so a takedown is gone from the edge within its TTL
+without any purge (nginx has no purge, and the api on the node cannot reach it):
 
-- `public, max-age=0, s-maxage=60, stale-while-revalidate=30` (`media::anon_public`): a profile
-  (`/api/users/<name>`), `/api/groups`, `/api/groups/<group>`, `/api/explore`,
-  and only when the request was signed out. Signed in, they stay `private, no-store`.
-- what already had a public `Cache-Control`: avatars, emotes, chat pictures and videos (a day),
-  about files (a year), `/api/oauth/providers` (5 min), `/api/config/turnstile` (30 s, `s-maxage=30`).
+- kept only when `Cache-Control` has `s-maxage` above 0, or `public` with `max-age` above 0, and no
+  `private`, `no-store` or `no-cache`, and the answer has no `Set-Cookie`. Only `200`s are kept; a 404 after a
+  takedown is never kept and never answered from an old copy (no background update).
+- lists, 5 s: `/api/boards`, `/api/boards/...` (catalogues, archives, thread pages), `/api/board-threads`, `/api/feed`,
+  `/api/explore`, `/api/groups`, `/api/groups/<group>`, `/api/groups/trending`, `/api/users/<name>`,
+  `/api/config/turnstile`, `/api/oauth/providers`.
+- everything else under `/api` (chat pictures and thumbs, videos, avatars, emotes, about files, cards), 60 s, then
+  revalidated with `If-None-Match` where the api sends an `ETag`.
 - never: anything `private`/`no-store`, anything with `Set-Cookie`, any write, DMs, private groups,
-  admin, stats.
+  admin, stats. The api answers `private, no-store` to anything that sets no `Cache-Control` (`media::no_store_by_default`).
+
+The browser still gets the api's own `Cache-Control`. Cloudflare caches no `/api/*` (only DNS can be changed there),
+so the edge is the only shared cache. A stale copy is served only while the node is down or for the moment a refetch
+is in flight. Caddy retries its dial to nginx for 5 s, so recreating `cache` drops nothing.
 
 Every answer through nginx has `X-Edge-Cache: HIT|MISS|EXPIRED|STALE|UPDATING|BYPASS`. A cached
-answer never crosses the tunnel. nginx also serves a stale copy while the node is down.
+answer never crosses the tunnel.
+
+Apply a change to `frontend/edge-cache/default.conf` (`./scripts/deploy.sh` does this):
+
+```
+docker compose exec -T cache nginx -t && docker compose exec -T cache nginx -s reload
+```
+
+`test/edge/edge-config-test.sh` runs caddy, nginx and a fake api in docker and checks all of this
+(`edge-config-check` in CI).
 
 Check it:
 
