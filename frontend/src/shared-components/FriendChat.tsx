@@ -2,6 +2,7 @@ import {
   RiAddLine,
   RiArrowLeftSLine,
   RiArrowUpLine,
+  RiChatOffLine,
   RiCloseLine,
   RiHand,
   RiLoader4Line,
@@ -53,6 +54,7 @@ import {
   hideDmEmbed,
   hideDms,
   loadOlderDm,
+  loadThread,
   markRead,
   nudgeShield,
   openDm,
@@ -724,6 +726,27 @@ function WaveHello({ name }: { name: string }) {
       >
         <RiHand aria-hidden size={16} className="shrink-0" />
         wave
+      </Button>
+    </div>
+  );
+}
+
+function ThreadFailed({ name }: { name: string }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <div id="friend-chat-failed" className="m-auto flex flex-col items-center gap-3 p-4 text-center">
+      <RiChatOffLine aria-hidden size={32} className="text-textTertiary" />
+      <p className="text-textSecondary">could not load</p>
+      <Button
+        id="friend-chat-retry"
+        size="sm"
+        disabled={busy}
+        onClick={() => {
+          setBusy(true);
+          void loadThread(name).finally(() => setBusy(false));
+        }}
+      >
+        try again
       </Button>
     </div>
   );
@@ -1447,7 +1470,8 @@ export function FriendChat() {
                 data-style={shape}
                 className={cn('isolate flex min-h-0 flex-1 flex-col overflow-y-auto p-2.5 text-sm', shape === 'log' ? 'gap-1' : 'gap-0.5', hits && 'invisible')}
               >
-                {!thread?.loaded && lines.length === 0 && <ChatSkeleton shape={shape} />}
+                {!thread?.loaded && !thread?.failed && lines.length === 0 && <ChatSkeleton shape={shape} />}
+                {!thread?.loaded && thread?.failed && lines.length === 0 && <ThreadFailed name={name} />}
                 {thread?.loaded && lines.length === 0 && <WaveHello name={name} />}
                 {lines.map((line, i) => {
                   const mine = line.from === me;
@@ -1508,7 +1532,7 @@ export function FriendChat() {
                       audio={!!line.audio}
                       onClick={() => {
                         clearDmResults();
-                        void openDmLine(name, line.id);
+                        void jumpTo(line.id);
                       }}
                     />
                   ))}

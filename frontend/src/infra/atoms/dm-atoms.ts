@@ -44,6 +44,7 @@ export interface Thread {
   keysChanged?: boolean;
   verified?: boolean;
   flagged?: boolean;
+  failed?: boolean;
 }
 
 const PAGE = 50;
@@ -329,6 +330,7 @@ async function fetchThread(name: string): Promise<void> {
   if (loading.has(name)) return;
   const me = store.get(meAtom);
   loading.add(name);
+  patchThread(name, { failed: false });
   try {
     const answer = await api.dmThread(name);
     const lines = answer.lines.map(lineOf);
@@ -338,6 +340,7 @@ async function fetchThread(name: string): Promise<void> {
       lines: merge(prev?.lines ?? [], lines),
       loaded: true,
       start: lines.length < PAGE,
+      failed: false,
       ...(answer.shield ? { shield: answer.shield } : {}),
       ...(answer.keys ? { keys: answer.keys } : {})
     }));
@@ -345,6 +348,8 @@ async function fetchThread(name: string): Promise<void> {
     openThread(name);
     if (viewing(name)) markRead(name);
   } catch (err) {
+    if (store.get(meAtom) !== me) return;
+    setThread(name, (prev) => ({ ...prev, lines: prev?.lines ?? [], loaded: prev?.loaded ?? false, start: prev?.start ?? false, failed: true }));
     showDmNotice(`could not load the chat: ${messageOf(err)}`);
   } finally {
     loading.delete(name);
