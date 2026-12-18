@@ -1,9 +1,9 @@
 import { type FormEvent, useState } from 'react';
 
 import { addBan, addNews, type BanAsk, type BanScope, type Board, type BoardFields, createBoard, type NewsFields, type NewsItem, patchBoard, patchNews } from './api';
-import { changed, Field, Slot, Toggle, useSubmit } from './board-kit';
+import { changed, Field, plural, Slot, Toggle, useSubmit } from './board-kit';
 import { cn } from './cn';
-import { Button, FIELD, Modal, Segmented } from './ui';
+import { Button, ConfirmDialog, FIELD, Modal, Segmented } from './ui';
 
 const AREA = cn(FIELD, 'h-auto min-h-16 resize-y py-2');
 
@@ -69,6 +69,7 @@ export function BoardForm({ board, onClose, onSaved, onRefused }: { board: Board
   const [text, setText] = useState({ title: base.title, description: base.description, belong: base.belong, dont: base.dont, note: base.note });
   const [nums, setNums] = useState<Record<NumberKey, string>>({ hue: String(base.hue), slots: String(base.slots), bumpLimit: String(base.bumpLimit), postMax: String(base.postMax) });
   const [flags, setFlags] = useState({ strictSfw: base.strictSfw, autoArchive: base.autoArchive, siteModsOnly: base.siteModsOnly });
+  const [trimming, setTrimming] = useState(false);
   const { busy, error, run } = useSubmit(onRefused);
 
   const parsed = Object.fromEntries(NUMBERS.map((n) => [n.key, whole(nums[n.key], n.min, n.max)])) as Record<NumberKey, number | null>;
@@ -78,60 +79,80 @@ export function BoardForm({ board, onClose, onSaved, onRefused }: { board: Board
   const slugOk = /^[a-z0-9]{1,32}$/.test(slug);
   const ready = Boolean(fields && (board ? patch && Object.keys(patch).length : slugOk));
   const hue = parsed.hue ?? base.hue;
+  const extra = board && patch?.slots !== undefined ? board.threads - patch.slots : 0;
 
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
+  const save = () => {
+    setTrimming(false);
     if (!ready || busy || !fields) return;
     run(() => (board ? patchBoard(board.slug, patch ?? {}) : createBoard({ slug, ...fields })), onSaved);
   };
 
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!ready || busy || !fields) return;
+    if (extra > 0) setTrimming(true);
+    else save();
+  };
+
   return (
-    <Modal
-      id="board-form"
-      open
-      wide
-      heading={board ? `edit /${board.slug}/` : 'new board'}
-      busy={busy}
-      onClose={onClose}
-      footer={<Footer form="board-form-fields" busy={busy} yes={board ? 'save' : 'create'} ready={ready} onClose={onClose} />}
-    >
-      <form id="board-form-fields" onSubmit={submit} className="flex flex-col gap-3">
-        {!board && (
-          <Field label="slug">
-            <input id="board-slug" value={slug} autoCapitalize="none" spellCheck={false} aria-invalid={slug !== '' && !slugOk} onChange={(e) => setSlug(e.target.value)} className={FIELD} />
+    <>
+      <Modal
+        id="board-form"
+        open
+        wide
+        heading={board ? `edit /${board.slug}/` : 'new board'}
+        busy={busy}
+        onClose={onClose}
+        footer={<Footer form="board-form-fields" busy={busy} yes={board ? 'save' : 'create'} ready={ready} onClose={onClose} />}
+      >
+        <form id="board-form-fields" onSubmit={submit} className="flex flex-col gap-3">
+          {!board && (
+            <Field label="slug">
+              <input id="board-slug" value={slug} autoCapitalize="none" spellCheck={false} aria-invalid={slug !== '' && !slugOk} onChange={(e) => setSlug(e.target.value)} className={FIELD} />
+            </Field>
+          )}
+          <Field label="title">
+            <input id="board-title" value={text.title} onChange={(e) => setText({ ...text, title: e.target.value })} className={FIELD} />
           </Field>
-        )}
-        <Field label="title">
-          <input id="board-title" value={text.title} onChange={(e) => setText({ ...text, title: e.target.value })} className={FIELD} />
-        </Field>
-        {TEXTS.map((t) => (
-          <Field key={t.key} label={t.label}>
-            <textarea id={`board-${t.key}`} rows={2} value={text[t.key]} onChange={(e) => setText({ ...text, [t.key]: e.target.value })} className={AREA} />
-          </Field>
-        ))}
-        <div className="grid grid-cols-2 gap-3">
-          {NUMBERS.map((n) => (
-            <Field key={n.key} label={n.label}>
-              <span className="flex items-center gap-2">
-                <input
-                  id={`board-${n.key}`}
-                  inputMode="numeric"
-                  value={nums[n.key]}
-                  aria-invalid={parsed[n.key] === null}
-                  onChange={(e) => setNums({ ...nums, [n.key]: e.target.value })}
-                  className={cn(FIELD, 'min-w-0')}
-                />
-                {n.key === 'hue' && <span aria-hidden className="h-11 w-11 shrink-0 rounded-control border border-primaryStroke" style={{ backgroundColor: `hsl(${hue} 70% 50%)` }} />}
-              </span>
+          {TEXTS.map((t) => (
+            <Field key={t.key} label={t.label}>
+              <textarea id={`board-${t.key}`} rows={2} value={text[t.key]} onChange={(e) => setText({ ...text, [t.key]: e.target.value })} className={AREA} />
             </Field>
           ))}
-        </div>
-        {SWITCHES.map((s) => (
-          <Toggle key={s.key} id={`board-${s.key}`} label={s.label} on={flags[s.key]} onPick={(on) => setFlags({ ...flags, [s.key]: on })} />
-        ))}
-        <Slot error={error} />
-      </form>
-    </Modal>
+          <div className="grid grid-cols-2 gap-3">
+            {NUMBERS.map((n) => (
+              <Field key={n.key} label={n.label}>
+                <span className="flex items-center gap-2">
+                  <input
+                    id={`board-${n.key}`}
+                    inputMode="numeric"
+                    value={nums[n.key]}
+                    aria-invalid={parsed[n.key] === null}
+                    onChange={(e) => setNums({ ...nums, [n.key]: e.target.value })}
+                    className={cn(FIELD, 'min-w-0')}
+                  />
+                  {n.key === 'hue' && <span aria-hidden className="h-11 w-11 shrink-0 rounded-control border border-primaryStroke" style={{ backgroundColor: `hsl(${hue} 70% 50%)` }} />}
+                </span>
+              </Field>
+            ))}
+          </div>
+          {SWITCHES.map((s) => (
+            <Toggle key={s.key} id={`board-${s.key}`} label={s.label} on={flags[s.key]} onPick={(on) => setFlags({ ...flags, [s.key]: on })} />
+          ))}
+          <Slot error={error} />
+        </form>
+      </Modal>
+      <ConfirmDialog
+        id="board-trim"
+        open={trimming}
+        heading={`archive ${plural(extra, 'thread')}?`}
+        yes="archive"
+        danger
+        busy={busy}
+        onYes={save}
+        onNo={() => setTrimming(false)}
+      />
+    </>
   );
 }
 
