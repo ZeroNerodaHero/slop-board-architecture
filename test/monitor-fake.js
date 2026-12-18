@@ -44,6 +44,7 @@ function startFake(opts = {}) {
     f.editSlots = null;
     f.tagged = false;
     f.versionsError = '';
+    f.moreVersions = !!o.moreVersions;
     f.runsStop = 0;
     f.metricsDown = false;
     f.slotOn = {};
@@ -265,7 +266,7 @@ function startFake(opts = {}) {
       from: 'hub', tried: [],
       log: { version: 3, count: f.noLog ? 0 : deps.length, keep: 1000, event_days: 7, deploys: f.noLog ? [] : deps, events: [{ hour: at(7200), build: 'bbbbbbb', kind: 'chunk_reload', n: 3 }] },
       machines: names().map((m, i) => ({ name: m, hub: i === 0, agent_build: 'ccccccc', pages: f.disk === 'mixed' ? mixed(m) : i < 2 ? pages(m) : null, reported: true })),
-      versions: (f.tagged ? [826, 825, 824, 823] : [825, 824, 823, 806]).map((n, k) => ({ release: `v${n}`, commit: SHA((f.tagged ? 'bfed' : 'fedc')[k]), subject: `tagged ${n} (#${n + 100})`, pr: n + 100, deployed_at: at(3600 * (k + 1)) })),
+      versions: (f.tagged ? [826, 825, 824, 823] : f.moreVersions ? [825, 824, 823, 822, 821, 820, 819, 818, 817, 816, 815, 814] : [825, 824, 823, 806]).map((n, k) => ({ release: `v${n}`, commit: SHA((f.tagged ? 'bfed' : 'fedcba9876543')[k]), subject: `tagged ${n} (#${n + 100})`, pr: n + 100, deployed_at: at(3600 * (k + 1)) })),
       versions_at: at(f.versionsError ? 7200 : 120),
       versions_error: f.versionsError,
       now: iso(nowMs()),
