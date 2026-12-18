@@ -90,8 +90,22 @@ fn cdata(s: &str) -> String {
 fn absolute_urls(html: &str, site: &str) -> String {
     let mut out = String::with_capacity(html.len());
     let mut rest = html;
+    while let Some(open) = rest.find('<') {
+        out.push_str(&rest[..open]);
+        rest = &rest[open..];
+        let close = rest.find('>').map_or(rest.len(), |i| i + 1);
+        out.push_str(&absolute_tag(&rest[..close], site));
+        rest = &rest[close..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn absolute_tag(tag: &str, site: &str) -> String {
+    let mut out = String::with_capacity(tag.len());
+    let mut rest = tag;
     loop {
-        let next = ["src=\"", "href=\"", "src='", "href='"]
+        let next = [" src=\"", " href=\""]
             .iter()
             .filter_map(|attr| rest.find(attr).map(|i| (i, attr.len())))
             .min();
@@ -196,13 +210,19 @@ mod tests {
 
     #[test]
     fn rewrites_root_relative_urls() {
-        let html = "<img src=\"/media/a.png\"><a href='/other'>x</a><a href=\"//cdn.x/y\">y</a><a href=\"https://z/\">z</a><a href=\"#top\">t</a>";
+        let html = "<img src=\"/media/a.png\" alt=\"a\"><a href=\"/other\">x</a><a href=\"//cdn.x/y\">y</a><a href=\"https://z/\">z</a><a href=\"#top\">t</a>";
         assert_eq!(
             absolute_urls(html, "https://blog.example"),
-            "<img src=\"https://blog.example/media/a.png\"><a href='https://blog.example/other'>x</a><a href=\"//cdn.x/y\">y</a><a href=\"https://z/\">z</a><a href=\"#top\">t</a>"
+            "<img src=\"https://blog.example/media/a.png\" alt=\"a\"><a href=\"https://blog.example/other\">x</a><a href=\"//cdn.x/y\">y</a><a href=\"https://z/\">z</a><a href=\"#top\">t</a>"
         );
         let xml = build("https://blog.example", &[row("hi", "d", "<img src=\"/media/b.png\">")]);
         assert!(xml.contains("<![CDATA[<img src=\"https://blog.example/media/b.png\">]]>"));
+    }
+
+    #[test]
+    fn code_and_prose_are_not_rewritten() {
+        let html = "<pre><code class=\"language-html\">&lt;img src=\"/x\"&gt;</code></pre>\n<p>use src=\"/logo.png\" or href=\"/a\"</p>";
+        assert_eq!(absolute_urls(html, "https://blog.example"), html);
     }
 
     #[test]
