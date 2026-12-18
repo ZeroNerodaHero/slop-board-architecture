@@ -357,7 +357,10 @@
   .dps .pill { padding: 0 6px; font-size: 11px; }
   .dps .on-disk { color: var(--up); } .dps .partial { color: var(--warn); } .dps .gone { color: var(--t3); }
   .dps .hot { color: var(--warn); } .dps .bad { color: var(--down); }
-  .dps td.act, .dps th.act { width: 1%; text-align: right; padding-right: 0; }
+  .dps td.act, .dps th.act { width: 1%; text-align: right; padding-right: 0; padding-left: 8px; position: sticky; right: 0; background: var(--bg); }
+  .dps tr.cur td.act { background: rgb(30 38 56); }
+  .dps tr.bopen td { background: var(--bg3); }
+  .bchoice .bchead { padding: 5px 10px; font-size: 11px; white-space: normal; overflow-wrap: anywhere; }
   #dp-builds td { vertical-align: middle; }
   .bdepw { display: inline-flex; }
   .btn.bdep::after { content: none; }
@@ -5349,18 +5352,20 @@
       return td;
     }
     const whole = (c) => c.present >= c.listed && c.listed > 0;
-    const s = cs.find((c) => c.current) || cs.find(whole) || cs[0];
-    const ok = whole(s);
-    if (s.current) {
+    const cur = cs.some((c) => c.current);
+    const short = cs.find((c) => !whole(c));
+    const s = short || cs.find((c) => c.current) || cs[0];
+    if (cur) {
       td.append(el('span', 'pill ok', 'current'));
-      if (!ok) td.append(el('span', 'partial', ` ${count(s.present)}/${count(s.listed)}`));
-    } else if (ok) {
+      if (short) td.append(el('span', 'partial', ` ${short.present}/${short.listed}`));
+    } else if (!short) {
       td.append(el('span', 'on-disk', 'kept'));
     } else {
-      td.append(el('span', 'partial', `partial ${count(s.present)}/${count(s.listed)}`));
+      td.append(el('span', 'partial', `partial ${short.present}/${short.listed}`));
     }
     if (cs.length > 1) td.append(el('span', 'dim', ` ×${cs.length}`));
-    tipOn(td, `${cs.length > 1 ? `held ${cs.length === 2 ? 'twice' : `${cs.length} times`} · ` : ''}${cs.map((c) => `${count(c.present)} of ${count(c.listed)} files · ${bytes(c.bytes)} · #${c.seq}${c.newFiles > 0 ? ` · ${count(c.newFiles)} new` : ''} · ${ctTime(c.at)}`).join(' / ')}`, m.name);
+    const each = cs.slice(0, 3).map((c) => ` · #${c.seq} ${ctTime(c.at)}${whole(c) ? '' : ` ${c.present}/${c.listed}`}${c.newFiles > 0 ? ` (${count(c.newFiles)} new)` : ''}`).join('');
+    tipOn(td, `${cs.length > 1 ? `held ${cs.length === 2 ? 'twice' : `${cs.length} times`} · ` : ''}${s.present} of ${s.listed} files · ${bytes(s.bytes)}${each}${cs.length > 3 ? ` · and ${cs.length - 3} more` : ''}`, m.name);
     return td;
   }
 
@@ -5800,9 +5805,10 @@
   });
 
   const BUILD_HEX = /^[0-9a-f]{7,40}$/;
-  const CHOICE_SLOTS = ['alpha', 'beta', 'charlie', 'main'];
+  const PREVIEW_SLOTS = ['alpha', 'beta', 'charlie'];
   let choiceEl = null;
   let choiceAt = 0;
+  let rowsAt = 0;
 
   const carriedVersion = (build, data) => [...new Set(data.machines.flatMap((m) => (m.pages ? m.pages.releases : [])).filter((r) => r.build === build && r.version).map((r) => r.version))];
 
@@ -5824,17 +5830,17 @@
     const info = slotInfo();
     const rows = slotRows(data, info);
     const { version, why } = rowVersion(build, data);
-    return CHOICE_SLOTS.map((slot) => {
+    return [...PREVIEW_SLOTS.map((slot) => {
       const s = rows.find((r) => r.slot === slot);
       const w = slotStatus(s, info);
       const e = { slot, version, word: '', g: '', ok: false };
       if (dp.busy[slot] || w.word === 'deploying') return { ...e, word: 'deploying', g: 'busy' };
       if (!version) return { ...e, word: why };
       const on = !!s.version && !!s.commit && (s.commit.startsWith(build) || build.startsWith(s.commit));
-      if (runsAlready(slot, version) || on || (slot === 'main' && liveEverywhere(build, data))) return { ...e, word: 'current', g: 'up' };
+      if (runsAlready(slot, version) || on) return { ...e, word: 'current', g: 'up' };
       if (['lost track', 'timed out', 'failed'].includes(w.word)) return { ...e, word: w.word, g: w.g, ok: true };
-      return { ...e, word: slot === 'main' ? 'promote' : 'deploy', g: 'go', ok: true };
-    });
+      return { ...e, word: 'deploy', g: 'go', ok: true };
+    }), { slot: 'main', version: '', word: 'promote from the main box', g: '', ok: false }];
   }
 
   const choiceWrap = (build) => [...document.querySelectorAll('#dp-builds .bdepw')].find((w) => w.dataset.build === build) || null;
@@ -5865,7 +5871,16 @@
     const r = btn.getBoundingClientRect();
     const w = menu.offsetWidth, h = menu.offsetHeight;
     menu.style.left = `${Math.max(8, Math.min(r.right - w, innerWidth - 8 - w))}px`;
-    menu.style.top = `${r.bottom + 4 + h <= innerHeight - 8 ? r.bottom + 4 : Math.max(8, r.top - 4 - h)}px`;
+    if (r.bottom + 4 + h <= innerHeight - 8) {
+      menu.style.top = `${r.bottom + 4}px`;
+      return 'below';
+    }
+    if (r.top - 4 - h >= 8) {
+      menu.append(...[...menu.children].reverse());
+      menu.style.top = `${r.top - 4 - h}px`;
+      return 'above';
+    }
+    return '';
   }
 
   function closeChoice(refocus) {
@@ -5879,6 +5894,8 @@
     }
     const wrap = choiceWrap(build);
     const btn = wrap && wrap.querySelector('.bdep');
+    const tr = wrap && wrap.closest('tr');
+    if (tr) tr.classList.remove('bopen');
     if (btn) {
       btn.setAttribute('aria-expanded', 'false');
       if (refocus) btn.focus({ preventScroll: true });
@@ -5889,7 +5906,7 @@
   function stepChoice(e) {
     const on = choiceItems().filter((b) => !b.disabled);
     const at = on.indexOf(document.activeElement);
-    const to = e.key === 'Home' ? 0 : e.key === 'End' ? on.length - 1 : e.key === 'ArrowDown' ? (at < 0 ? 0 : Math.min(on.length - 1, at + 1)) : (at < 0 ? 0 : Math.max(0, at - 1));
+    const to = e.key === 'Home' ? 0 : e.key === 'End' ? on.length - 1 : e.key === 'ArrowDown' ? (at < 0 ? 0 : Math.min(on.length - 1, at + 1)) : (at < 0 ? on.length - 1 : Math.max(0, at - 1));
     if (on[to]) on[to].focus({ preventScroll: true });
   }
 
@@ -5898,44 +5915,41 @@
     if (document.querySelector('dialog[open]')) return;
     const build = dp.choice;
     if (!build || !choiceEl || !dp.data) return;
-    if (buildBlocked(build)) {
+    if (!choiceWrap(build) || buildBlocked(build)) {
       closeChoice(true);
       return;
     }
-    const now = choiceEntries(build).find((x) => x.slot === b.dataset.slot);
-    if (!now || !now.ok || now.version !== b.dataset.version) {
+    const slot = PREVIEW_SLOTS.find((x) => x === b.dataset.slot);
+    const now = slot ? choiceEntries(build).find((x) => x.slot === slot) : null;
+    if (!now || !now.ok || !now.version || now.version !== b.dataset.version) {
       patchChoice(build);
       choiceAt = performance.now();
       return;
     }
     closeChoice(false);
-    pickVersion(now.slot, now.version);
+    pickVersion(slot, now.version);
   }
 
   function openChoice(e, build) {
     if (e.detail > 1) return;
-    if (document.querySelector('dialog[open]')) return;
-    if (dp.picker) {
-      closePicker(false);
-      requestAnimationFrame(() => { if (!document.querySelector('dialog[open]') && !dp.picker) showChoice(build); });
-      return;
-    }
-    showChoice(build);
-  }
-
-  function showChoice(build) {
+    if (document.querySelector('dialog[open]') || dp.picker) return;
+    if (performance.now() - rowsAt < 500) return;
     const wrap = choiceWrap(build);
     const btn = wrap && wrap.querySelector('.bdep');
     if (!btn || btn.disabled) return;
     const was = dp.choice;
     if (was) closeChoice(false);
     if (was === build || !dp.data || !dp.built || buildBlocked(build)) return;
+    const tr = wrap.closest('tr');
     const menu = el('div', 'fmenu bchoice');
     menu.popover = 'manual';
     menu.tabIndex = -1;
     menu.setAttribute('role', 'menu');
     menu.setAttribute('aria-label', `deploy ${build}`);
-    for (const slot of CHOICE_SLOTS) {
+    const name = el('div', 'bchead mono dim', [...tr.cells].slice(0, 3).map((c) => c.textContent).join(' · '));
+    name.setAttribute('role', 'presentation');
+    menu.append(name);
+    for (const slot of [...PREVIEW_SLOTS, 'main']) {
       if (slot === 'main') {
         const rule = el('div', 'bsep');
         rule.setAttribute('role', 'separator');
@@ -5961,11 +5975,20 @@
     dp.choice = build;
     patchChoice(build);
     dp.built.append(menu);
-    btn.setAttribute('aria-expanded', 'true');
     menu.showPopover();
-    placeChoice(btn, menu);
+    const side = placeChoice(btn, menu);
+    if (!side) {
+      menu.hidePopover();
+      menu.remove();
+      choiceEl = null;
+      dp.choice = '';
+      return;
+    }
+    tr.classList.add('bopen');
+    btn.setAttribute('aria-expanded', 'true');
     choiceAt = performance.now();
-    const first = choiceItems().find((b) => b.dataset.slot !== 'main' && !b.disabled);
+    const open = choiceItems().filter((b) => b.dataset.slot !== 'main' && !b.disabled);
+    const first = side === 'below' ? open[0] : open[open.length - 1];
     (first || menu).focus({ preventScroll: true });
   }
 
@@ -5973,7 +5996,7 @@
     const build = dp.choice;
     if (!build || !dp.data) return;
     const held = dp.data.machines.some((m) => m.pages && m.pages.releases.some((r) => r.build === build));
-    if (!held || buildBlocked(build) || !choiceWrap(build)) {
+    if (!held || buildBlocked(build) || !choiceWrap(build) || document.querySelector('dialog[open]')) {
       closeChoice(false);
       return;
     }
@@ -6087,6 +6110,7 @@
     }
     const held = document.activeElement && document.activeElement.closest ? document.activeElement.closest('.scard') : null;
     if (held) queueMicrotask(() => { if (!dp.picker) focusSlot(held.dataset.slot); });
+    rowsAt = performance.now();
     const heldRow = document.activeElement && document.activeElement.closest ? document.activeElement.closest('#dp-builds .bdepw') : null;
     if (heldRow) {
       const build = heldRow.dataset.build;
