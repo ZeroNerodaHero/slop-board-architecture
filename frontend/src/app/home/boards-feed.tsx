@@ -6,9 +6,10 @@ import { Ago } from '@/app/board/clock'
 import { useFilters } from '@/app/board/prefs'
 import { setFeedHover, useFeedHeld, useFeedPosts } from '@/app/home/feed-hold'
 import { allows } from '@/contracts/board-filters'
+import { newsSlot } from '@/app/home/news-slot'
 import { getSiteNews } from '@/contracts/get-site-news'
 import type { FeedPost } from '@/contracts/model'
-import { buttonClassName } from '@/shared-components/Button'
+import { Button, buttonClassName } from '@/shared-components/Button'
 import { NEW_LINE, OFFLINE_LINE, SECTION_TITLE } from '@/shared-components/section'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { cn } from '@/utils/cn'
@@ -106,7 +107,8 @@ export function useSiteNews() {
 const PANE = 'flex min-w-0 flex-col md:min-h-0 md:flex-1'
 
 export function SiteNews() {
-  const headlines = useSiteNews().posts
+  const { posts: headlines, loading, failed, retrying, retry } = useSiteNews()
+  const show = newsSlot({ loading, failed, count: headlines.length })
   return (
     <div className="flex shrink-0 flex-col gap-6 md:flex-row">
       <section aria-labelledby="home-news-title" data-title="site news" className={PANE}>
@@ -118,21 +120,36 @@ export function SiteNews() {
             all news
           </Link>
         </h2>
-        <ul className="mt-1 flex flex-col">
-          {SLOTS.map((slot) => {
-            const item = headlines[slot]
-            return (
-              <li key={item?.id ?? `slot-${slot}`} className="flex h-6 items-baseline gap-2">
-                {item && (
-                  <>
-                    <span className="min-w-0 flex-1 truncate text-sm">{item.title}</span>
-                    <Ago at={item.publishedAt} className="shrink-0 text-xs text-textTertiary" />
-                  </>
-                )}
-              </li>
-            )
-          })}
-        </ul>
+        <div className="relative mt-1">
+          <ul className="flex flex-col">
+            {SLOTS.map((slot) => {
+              const item = headlines[slot]
+              return (
+                <li key={item?.id ?? `slot-${slot}`} className="flex h-6 items-baseline gap-2">
+                  {item && (
+                    <>
+                      <span className="min-w-0 flex-1 truncate text-sm">{item.title}</span>
+                      <Ago at={item.publishedAt} className="shrink-0 text-xs text-textTertiary" />
+                    </>
+                  )}
+                </li>
+              )
+            })}
+          </ul>
+          {show === 'failed' && (
+            <div id="home-news-failed" className="absolute inset-0 flex items-center justify-center gap-3 text-center">
+              <p className="text-sm text-textSecondary">news did not load</p>
+              <Button id="home-news-retry" size="sm" disabled={retrying} onClick={retry}>
+                try again
+              </Button>
+            </div>
+          )}
+          {show === 'empty' && (
+            <p id="home-news-empty" className="absolute inset-0 flex items-center justify-center text-center text-sm text-textSecondary">
+              no news yet
+            </p>
+          )}
+        </div>
       </section>
       <section aria-labelledby="new-title" data-title="new posts" className={PANE}>
         <h2 className="flex min-h-9 items-center">

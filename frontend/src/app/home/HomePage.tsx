@@ -4,10 +4,10 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import { Link } from 'react-router-dom';
 
 import { ROW_H } from '@/app/home/fit-rows';
-import { groupBanner, groupWords, messageOf, type TrendingGroup } from '@/infra/api';
+import { groupBanner, groupWords, type TrendingGroup } from '@/infra/api';
 import { groupPath } from '@/infra/group-slugs';
 import { useIsMobile } from '@/infra/mobile';
-import { buttonClassName } from '@/shared-components/Button';
+import { Button, buttonClassName } from '@/shared-components/Button';
 import { GroupMark } from '@/shared-components/GroupMark';
 import { homeGroups } from '@/infra/atoms/home-atoms';
 import { PageFrame } from '@/shared-components/PageFrame';
@@ -188,7 +188,20 @@ function Groups({ rows: fit }: { rows: number }) {
           ))}
         </Skeleton>
       )}
-      {query.error && !query.data && <p className="text-textSecondary">{messageOf(query.error)}</p>}
+      {query.error && !query.data && (
+        <div
+          id="home-groups-failed"
+          aria-live="polite"
+          className="flex flex-col items-center justify-center gap-3 rounded-card border border-dashed border-secondaryStroke px-6 text-center md:absolute md:inset-0"
+          style={phone ? { height: Math.max(Math.max(skeletonCount, 1) * 72 - 8, 160) } : undefined}
+        >
+          <RiCompass3Line aria-hidden size={32} className="text-textTertiary" />
+          <p className="text-textSecondary">groups did not load</p>
+          <Button className="mt-2" disabled={query.isFetching} onClick={() => void query.refetch()}>
+            try again
+          </Button>
+        </div>
+      )}
       {query.data && groups.length === 0 && (
         <div
           id="home-groups-empty"
