@@ -930,7 +930,7 @@ export function NewThreadDialog({
               <div className="flex h-[30px] items-center justify-between max-md:h-11">
                 <div className="flex items-center">
                   <span className="mr-2 font-code text-[11px] text-textTertiary">post as</span>
-                  <div role="group" aria-label="post as" className="flex">
+                  <div role="group" aria-label="post as" className="flex bubble:gap-1">
                     <Button
                       id="thread-as-anon"
                       size="sm"
@@ -954,7 +954,7 @@ export function NewThreadDialog({
                           draft.setAsAccount(true)
                           writePostAs(board, true)
                         }}
-                        className={cn(SEGMENT, '-ml-px', asAcct && SEGMENT_ON, SEGMENT_OFF)}
+                        className={cn(SEGMENT, '-ml-px bubble:ml-0', asAcct && SEGMENT_ON, SEGMENT_OFF)}
                       >
                         account
                       </Button>
