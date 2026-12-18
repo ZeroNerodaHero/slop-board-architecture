@@ -383,11 +383,6 @@ export function ThreadPage({
     return () => ro.disconnect()
   }, [dockKey])
 
-  useEffect(() => {
-    const id = window.location.hash.replace('#', '')
-    if (!id || !found) return
-    document.getElementById(id)?.scrollIntoView({ block: 'center' })
-  }, [board, slug, !!found])
 
   useLayoutEffect(() => {
     if (!follow.current || tail === undefined) return
@@ -409,6 +404,28 @@ export function ThreadPage({
 
   const loaded = found?.posts.length
   useEffect(loadNear, [loaded])
+
+  const sought = useRef('')
+  const shownPosts = found?.posts.length ?? 0
+  useEffect(() => {
+    const id = window.location.hash.replace('#', '')
+    const key = `${board}/${slug}#${id}`
+    if (!id || !found || sought.current === key) return
+    const target = document.getElementById(id)
+    if (target) {
+      sought.current = key
+      target.scrollIntoView({ block: 'center' })
+      return
+    }
+    const want = /^p\d+$/.test(id) ? Number(id.slice(1)) : 0
+    if (want <= (found.posts.at(-1)?.id ?? 0) || moreFailed) {
+      sought.current = key
+      return
+    }
+    const el = scroller.current
+    if (!more || (el && el.scrollHeight - el.scrollTop - el.clientHeight <= MORE_PX)) return
+    loadOn()
+  }, [board, slug, shownPosts, more, moreFailed])
 
   const [openThread, setOpenThread] = useState(`${board}/${slug}`)
   if (openThread !== `${board}/${slug}`) {
