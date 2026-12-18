@@ -121,7 +121,7 @@ function Counts({ threads, posts, when }: { threads: number; posts: number; when
   return (
     <span className="flex shrink-0 items-center gap-1.5 font-code text-xs tabular-nums text-textTertiary">
       <Tooltip content={`${threads} threads`}>
-        <span role="img" aria-label={`${threads} threads`} className="inline-flex items-center gap-0.5">
+        <span role="img" aria-label={`${threads} threads`} className="inline-flex w-9 items-center justify-end gap-0.5">
           <RiStackLine aria-hidden size={12} />
           {threads}
         </span>

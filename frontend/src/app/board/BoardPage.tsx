@@ -92,7 +92,7 @@ export function BoardColumn({
       setSeedFile(first)
       setComposerOpen(true)
     })
-  })
+  }, 'all')
 
   const active = threads.cards.filter((card) => allows(filters, `${card.subject} ${card.excerpt}`))
   const archived = archive.cards.filter((card) => allows(filters, card.subject))

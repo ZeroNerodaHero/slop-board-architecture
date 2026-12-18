@@ -37,11 +37,14 @@ export interface FileDropHandlers {
   onDrop?: (e: DragEvent) => void;
 }
 
-export function useFileDrop(take: TakeFiles | null): { over: boolean; handlers: FileDropHandlers } {
+export type DropAccept = 'media' | 'all';
+
+export function useFileDrop(take: TakeFiles | null, accept: DropAccept = 'media'): { over: boolean; handlers: FileDropHandlers } {
   const [over, setOver] = useState(false);
   const depth = useRef(0);
   const latest = useLatest(take);
   const on = take !== null;
+  const takes = (data: DataTransfer) => accept === 'all' || carriesMedia(data);
 
   useEffect(() => {
     if (!over) return;
@@ -66,12 +69,12 @@ export function useFileDrop(take: TakeFiles | null): { over: boolean; handlers: 
         if (!isFileDrag(e.dataTransfer)) return;
         e.preventDefault();
         depth.current += 1;
-        if (carriesMedia(e.dataTransfer)) setOver(true);
+        if (takes(e.dataTransfer)) setOver(true);
       },
       onDragOver: (e) => {
         if (!isFileDrag(e.dataTransfer)) return;
         e.preventDefault();
-        e.dataTransfer.dropEffect = carriesMedia(e.dataTransfer) ? 'copy' : 'none';
+        e.dataTransfer.dropEffect = takes(e.dataTransfer) ? 'copy' : 'none';
       },
       onDragLeave: (e) => {
         if (!isFileDrag(e.dataTransfer)) return;
@@ -84,7 +87,8 @@ export function useFileDrop(take: TakeFiles | null): { over: boolean; handlers: 
         setOver(false);
         if (e.defaultPrevented) return;
         e.preventDefault();
-        const files = mediaFiles([...e.dataTransfer.files]);
+        const dropped = [...e.dataTransfer.files];
+        const files = accept === 'all' ? dropped : mediaFiles(dropped);
         if (files.length > 0) latest.current?.(files);
       }
     }
