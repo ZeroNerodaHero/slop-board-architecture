@@ -3,7 +3,7 @@ import { type MouseEvent, type PointerEvent, type ReactNode, useCallback, useLay
 import { flushSync } from 'react-dom'
 import { Link, useSearchParams } from 'react-router-dom'
 
-import { BoardHead, BoardSearch, CatalogGrid, OpText, opLines } from '@/app/board/catalog'
+import { BoardHead, BoardSearch, CatalogGrid, NoThreads, OpText, opLines, useBoardQuery } from '@/app/board/catalog'
 import { useNow } from '@/app/board/clock'
 import { boardColor } from '@/app/board/data'
 import { HideWordsButton } from '@/app/board/prefs'
@@ -307,6 +307,8 @@ function ThreadSidebarList({
   onPick?: () => void
 }) {
   const now = useNow()
+  const searching = !!useBoardQuery(board).trim()
+  if (active.length === 0) return <NoThreads id="thread-list-empty" searching={searching} className="py-8 text-xs" />
   return (
     <div className="flex flex-col gap-2">
       <ul
@@ -448,6 +450,7 @@ export function ThreadSidebar({
   const [band] = useMeasuredBand(asideRef, width)
   const laid = layoutOf(manual, band)
   const color = boardColor(board.hue)
+  const searching = !!useBoardQuery(board.slug).trim()
   const holdKey = `${laid.variant}-${laid.cols}-${width}`
   const held = useRef(holdKey)
   const threadHeld = useRef(currentSlug)
@@ -581,7 +584,7 @@ export function ThreadSidebar({
     >
       {catalog ? (
         <div className="p-1">
-          <CatalogGrid id="board-catalog" cards={active} color={color} />
+          <CatalogGrid id="board-catalog" cards={active} color={color} searching={searching} />
         </div>
       ) : (
       <nav

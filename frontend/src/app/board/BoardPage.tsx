@@ -1,6 +1,6 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
-import { BoardHead, threadMatches, useBoardQuery } from '@/app/board/catalog'
+import { BoardHead, NoThreads, threadMatches, useBoardQuery } from '@/app/board/catalog'
 import { useNow } from '@/app/board/clock'
 import { NewThreadDialog } from '@/app/board/compose'
 import { boardColor, useArchive, useThreads } from '@/app/board/data'
@@ -33,8 +33,9 @@ function readView(): BoardView {
   }
 }
 
-function BoardList({ slug, cards, color }: { slug: string; cards: ThreadCard[]; color: string }) {
+function BoardList({ slug, cards, color, searching }: { slug: string; cards: ThreadCard[]; color: string; searching: boolean }) {
   const now = useNow()
+  if (cards.length === 0) return <NoThreads id="board-list-empty" searching={searching} />
   return (
     <ul id="board-list" className="min-h-0 flex-1 overflow-y-auto">
       {cards.map((card) => (
@@ -175,7 +176,7 @@ export function BoardColumn({
           </Button>
         </div>
       )}
-      {listView ? <BoardList slug={slug} cards={shown} color={color} /> : <div className={cn(open && 'flex min-h-0 flex-1 flex-col')}>{children}</div>}
+      {listView ? <BoardList slug={slug} cards={shown} color={color} searching={!!query.trim()} /> : <div className={cn(open && 'flex min-h-0 flex-1 flex-col')}>{children}</div>}
       </div>
       </div>
       {refused && <BoardError id="board-drop-refused" words={refused} onClose={() => setRefused(null)} />}
