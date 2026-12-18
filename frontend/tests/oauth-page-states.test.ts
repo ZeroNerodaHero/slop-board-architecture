@@ -13,7 +13,8 @@ test('a bare oauth page goes home instead of waiting forever', () => {
 
 test('a login that left you logged out shows the error', () => {
   const page = src('app/auth/OAuthPage.tsx');
-  assert.match(page, /if \(done !== null && !store\.get\(meAtom\)\) setFailed\(true\);\s*else goBack\(\);/);
+  assert.match(page, /await afterOauthDone\(!!store\.get\(meAtom\), sessionGone\)/);
+  assert.match(page, /if \(next === 'failed'\) return setFailed\(true\);/);
   assert.match(page, /if \(error !== null \|\| failed\) \{/);
 });
 
