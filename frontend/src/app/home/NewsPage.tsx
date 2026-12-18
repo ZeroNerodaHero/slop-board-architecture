@@ -2,6 +2,7 @@ import { RiNewspaperLine } from '@remixicon/react'
 
 import { Ago } from '@/app/board/clock'
 import { useSiteNews } from '@/app/home/boards-feed'
+import { useTabTitle } from '@/infra/use-tab-title'
 import { Button } from '@/shared-components/Button'
 import { PageFrame } from '@/shared-components/PageFrame'
 import { Bone, Skeleton } from '@/shared-components/Skeleton'
@@ -10,6 +11,7 @@ const SLOT = 'flex flex-col items-center justify-center gap-3 py-16 text-center'
 const ROW = 'flex h-8 items-baseline gap-2 border-b border-primaryStroke last:border-b-0'
 
 export function NewsPage() {
+  useTabTitle('site news')
   const { posts, loading, failed, retrying, retry } = useSiteNews()
   return (
     <PageFrame wide shell title="site news" titleId="news-title">

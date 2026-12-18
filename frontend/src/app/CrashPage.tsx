@@ -17,7 +17,7 @@ export function CrashPage() {
         <HomeLink reload />
         <h1 className="min-w-0 border-l-4 border-decrease pl-3 text-[1.75rem] font-semibold leading-tight">something broke</h1>
       </header>
-      <p className="text-textSecondary">a report went out. a reload usually fixes it.</p>
+      <p className="text-textSecondary">a reload usually fixes it</p>
       <pre id="crash" className="mt-3 whitespace-pre-wrap text-sm text-textTertiary [overflow-wrap:anywhere]">
         {message}
       </pre>
