@@ -17,6 +17,22 @@ the api's own limits (rate-limits.md), not instead of them.
 - **new thread box**: `frontend/src/app/board/compose.tsx` reserves a fixed 302x65 slot in its
   footer for the widget from the first frame, so the check showing, passing or going never moves
   anything.
+- **thread page**: the reply composer keeps the widget in a hidden, zero-height slot in the reply
+  dock, where it fetches tokens out of sight. When Cloudflare asks for a click, that widget is
+  dropped and a fresh one opens in the `ask-human` dialog (a bottom sheet on phones) the next
+  time a reply, an upload or an ask needs a token, so nothing ever shows inline and the composer
+  never moves. A token from the dialog puts the widget back in the hidden slot.
+- **every board wait ends**: `frontend/src/app/board/human-queue.ts` hands out one token per
+  write. A wait with no answer from the widget ends after 30 seconds with `human check failed.
+  try again`; the clock stops while the person is being asked to click, where Cloudflare's own
+  timeout and the dialog's cancel end it. A widget that fails to load or render ends the wait at
+  once with `human check did not load`, and the next send mounts a new widget. After a token is
+  used the widget is reset; if a send is waiting and no new token comes within 3 seconds, the
+  widget is removed and a fresh one rendered, so the next token never depends on reset. Callbacks
+  from a removed widget are ignored, and a held token is dropped when its widget goes away or is
+  older than 4 minutes. Cancelling the dialog ends only the wait it was opened for. Signing in
+  lets every later wait of a send already in flight through. `frontend/tests/human-queue.test.ts`
+  runs it.
 - **Not gated**: `GET /api/oauth/{provider}/start` and `/callback`. They are redirects the browser
   is sent through, with no page to draw a widget on, and no account exists until the name pick,
   which is gated. A login with a provider already linked is the provider's check.
@@ -85,6 +101,10 @@ Cloudflare's test keys, for a dev box or a test widget (any hostname, `localhost
 | site key | `1x00000000000000000000AA` | always passes, visible widget |
 | secret | `1x0000000000000000000000000000000AA` | siteverify always passes |
 | secret | `2x0000000000000000000000000000000AA` | siteverify always fails |
+
+`3x00000000000000000000FF` as the site key forces the click, which on a thread opens the
+`ask-human` dialog. On `localhost` and `127.0.0.1` the test widgets give no new token after a
+reset; a fresh widget does, so each later board token there takes about 3 seconds more.
 
 With the passing pair: log in and sign up work, and a `curl` with no `turnstile_token` gets
 `403 human check missing. try again`. Swap in the failing secret and restart the api: every

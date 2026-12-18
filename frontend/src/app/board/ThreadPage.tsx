@@ -38,6 +38,8 @@ import { cn } from '@/utils/cn'
 const PEEK_MS = 200
 const THUMB_MAX = [360, 150] as const
 const MORE_PX = 400
+const TRAY_ROOM = 120
+const RESERVE_PX = 132
 
 function ThreadImages({ post, at, total }: { post: Post; at: number; total: number }) {
   const open = useOpenMedia()
@@ -279,7 +281,7 @@ export function ThreadPage({
   useThreadView(board, slug)
   const asked = askedPosts(useAsks().data, board, slug)
   const closed = !!found && (found.closed || found.archived)
-  const human = useHumanTokens('reply-turnstile', !closed)
+  const human = useHumanTokens('reply-turnstile', !closed, true)
   const [at, setAt] = useState<number | null>(null)
   const [reply, setReply] = useState<ReplyTarget | null>(null)
   const [askFailed, setAskFailed] = useState<string | null>(null)
@@ -292,6 +294,23 @@ export function ThreadPage({
   const posts = useRef<HTMLDivElement>(null)
   const dock = useRef<HTMLDivElement>(null)
   const [pinned, setPinned] = useState(true)
+  const [roomy, setRoomy] = useState(false)
+  const baseDock = useRef(Infinity)
+  const trayOpen = useRef(false)
+  const release = useCallback(() => {
+    if (trayOpen.current) return
+    const el = scroller.current
+    if (el && el.scrollTop > Math.max(0, el.scrollHeight - el.clientHeight - RESERVE_PX)) return
+    setRoomy(false)
+  }, [])
+  const onTray = useCallback(
+    (open: boolean) => {
+      trayOpen.current = open
+      if (open) setRoomy(true)
+      else release()
+    },
+    [release]
+  )
   const dockKey = found ? `${board}:${slug}:${found.posts.length}` : ''
   const threadPosts = found?.posts
   const byId = useMemo(() => new Map((threadPosts ?? []).map((post) => [post.id, post])), [threadPosts])
@@ -339,12 +358,18 @@ export function ThreadPage({
   }, [])
 
   useLayoutEffect(() => {
+    baseDock.current = Infinity
+  }, [board, slug])
+
+  useLayoutEffect(() => {
     const paneEl = pane.current
     const postsEl = posts.current
     const dockEl = dock.current
     if (!paneEl || !postsEl || !dockEl) return
     const measure = () => {
-      const next = postsEl.scrollHeight + dockEl.offsetHeight > paneEl.clientHeight + 1
+      baseDock.current = Math.min(baseDock.current, dockEl.offsetHeight)
+      const free = paneEl.clientHeight - postsEl.scrollHeight
+      const next = dockEl.offsetHeight > free + 1 || baseDock.current + TRAY_ROOM > free
       setPinned((cur) => (cur === next ? cur : next))
     }
     measure()
@@ -373,6 +398,7 @@ export function ThreadPage({
     })
 
   const loadNear = () => {
+    release()
     const el = scroller.current
     if (!el || !more || moreFailed || el.scrollHeight - el.scrollTop - el.clientHeight > MORE_PX) return
     loadOn()
@@ -386,6 +412,7 @@ export function ThreadPage({
     setOpenThread(`${board}/${slug}`)
     setReply(null)
     setQuoteAt(null)
+    setRoomy(false)
   }
 
   if (missing) return <Navigate to={`/board/${board}`} replace />
@@ -444,13 +471,16 @@ export function ThreadPage({
                 />
               ))}
               </div>
+              {roomy && pinned && !closed && <div aria-hidden className="h-[132px] shrink-0" />}
             </div>
             <div
               ref={dock}
               data-dock={!closed || undefined}
               className={cn('relative shrink-0 border-t border-primaryStroke px-2 py-1.5', !closed && ['bubble:border-transparent', COMPOSER_BOTTOM])}
             >
-              {!closed && human.widget}
+              <div id="reply-human-slot" aria-hidden className="pointer-events-none invisible absolute inset-x-0 top-0 h-0 overflow-hidden">
+                {human.widget}
+              </div>
               {closed ? (
                 <p className="text-xs text-textTertiary">comments closed</p>
               ) : (
@@ -461,11 +491,13 @@ export function ThreadPage({
                   reply={reply}
                   quoteAt={quoteAt}
                   take={human.take}
+                  trayBelow={!pinned}
+                  onTray={onTray}
                   onClearReply={() => setReply(null)}
                   onSent={() => {
                     follow.current = true
                     setReply(null)
-                    return loadToEnd()
+                    return loadToEnd().finally(() => setRoomy(false))
                   }}
                 />
               )}
@@ -493,9 +525,11 @@ export function ThreadPage({
             }}
           />
         )}
-        {closed && human.waiting && (
-          <ConfirmDialog id="ask-human" title="human check" closable alone yes="cancel" yesVariant="secondary" onYes={human.stop} onNo={human.stop}>
-            {human.widget}
+        {human.check && (
+          <ConfirmDialog key={human.sitting} id="ask-human" title="human check" alone yes="cancel" yesVariant="secondary" onYes={human.dismiss} onNo={human.dismiss}>
+            <div data-human-box="" className="flex h-[65px] w-[300px] max-w-full justify-center overflow-hidden">
+              <div className="w-[300px] shrink-0">{human.check}</div>
+            </div>
           </ConfirmDialog>
         )}
       </OpenMediaContext.Provider>

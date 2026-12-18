@@ -73,15 +73,22 @@ export function useTurnstileOn(): boolean {
 interface TurnstileProps {
   id: string;
   onToken: (token: string | null) => void;
+  onAsk?: (asking: boolean) => void;
+  onFail?: () => void;
+  onGone?: () => void;
   resetKey: number;
+  quietReset?: boolean;
 }
 
-export function Turnstile({ id, onToken, resetKey }: TurnstileProps) {
+export function Turnstile({ id, onToken, onAsk, onFail, onGone, resetKey, quietReset = false }: TurnstileProps) {
   const config = useAtomValue(turnstileConfigAtom);
   const palette = useAtomValue(paletteAtom);
   const boxRef = useRef<HTMLDivElement | null>(null);
   const widgetRef = useRef<string | null>(null);
   const onTokenRef = useRef(onToken);
+  const onAskRef = useRef(onAsk);
+  const onFailRef = useRef(onFail);
+  const onGoneRef = useRef(onGone);
   const [failed, setFailed] = useState(false);
   const [asking, setAsking] = useState(false);
   const siteKey = config?.enabled ? config.siteKey : null;
@@ -89,6 +96,9 @@ export function Turnstile({ id, onToken, resetKey }: TurnstileProps) {
 
   useEffect(() => {
     onTokenRef.current = onToken;
+    onAskRef.current = onAsk;
+    onFailRef.current = onFail;
+    onGoneRef.current = onGone;
   });
 
   useEffect(() => {
@@ -102,7 +112,9 @@ export function Turnstile({ id, onToken, resetKey }: TurnstileProps) {
     loadScript()
       .then((turnstile) => {
         if (gone) return;
-        const say = (token: string | null) => onTokenRef.current(token);
+        const say = (token: string | null) => {
+          if (!gone) onTokenRef.current(token);
+        };
         widgetRef.current =
           turnstile.render(box, {
             sitekey: siteKey,
@@ -113,23 +125,34 @@ export function Turnstile({ id, onToken, resetKey }: TurnstileProps) {
             'expired-callback': () => say(null),
             'timeout-callback': () => say(null),
             'error-callback': () => say(null),
-            'before-interactive-callback': () => setAsking(true),
-            'after-interactive-callback': () => setAsking(false)
+            'before-interactive-callback': () => {
+              if (gone) return;
+              setAsking(true);
+              onAskRef.current?.(true);
+            },
+            'after-interactive-callback': () => {
+              if (gone) return;
+              setAsking(false);
+              onAskRef.current?.(false);
+            }
           }) ?? null;
       })
       .catch(() => {
-        if (!gone) setFailed(true);
+        if (gone) return;
+        setFailed(true);
+        onFailRef.current?.();
       });
     return () => {
       gone = true;
       if (widgetRef.current) window.turnstile?.remove(widgetRef.current);
       widgetRef.current = null;
+      onGoneRef.current?.();
     };
   }, [siteKey]);
 
   useEffect(() => {
     if (resetKey === 0 || !widgetRef.current) return;
-    onTokenRef.current(null);
+    if (!quietReset) onTokenRef.current(null);
     window.turnstile?.reset(widgetRef.current);
   }, [resetKey]);
 
