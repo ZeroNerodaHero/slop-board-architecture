@@ -2,12 +2,13 @@ import { useAtomValue } from 'jotai';
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 
-import { messageOf } from '@/infra/api';
+import { isMissingPage, messageOf } from '@/infra/api';
 import { meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
 import { reconnectChat } from '@/infra/atoms/chat-atoms';
 import { showIpBan } from '@/infra/atoms/ip-ban-atoms';
 import { groupPath } from '@/infra/group-slugs';
 import { groupApi, type InvitePreview } from '@/infra/shield/group-api';
+import { useTabTitle } from '@/infra/use-tab-title';
 import { Button } from '@/shared-components/Button';
 import { GroupMark } from '@/shared-components/GroupMark';
 import { TextNotice } from '@/shared-components/NoticeDialog';
@@ -17,10 +18,12 @@ export function JoinPage() {
   const { code = '' } = useParams<{ code: string }>();
   const me = useAtomValue(meAtom);
   const navigate = useNavigate();
-  const [got, setGot] = useState<{ code: string; preview: InvitePreview | null; error: string } | null>(null);
+  const [got, setGot] = useState<{ code: string; tries: number; preview: InvitePreview | null; error: '' | 'missing' | 'failed' } | null>(null);
+  const [tries, setTries] = useState(0);
   const [joinError, setError] = useState('');
-  const preview = got?.code === code ? got.preview : null;
-  const error = got?.code === code ? got.error : '';
+  const current = got?.code === code && got.tries === tries;
+  const preview = current ? got.preview : null;
+  const error = current ? got.error : '';
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState(false);
 
@@ -28,12 +31,12 @@ export function JoinPage() {
     let live = true;
     groupApi
       .preview(code)
-      .then((answer) => live && setGot({ code, preview: answer, error: '' }))
-      .catch((err: unknown) => live && setGot({ code, preview: null, error: messageOf(err) }));
+      .then((answer) => live && setGot({ code, tries, preview: answer, error: '' }))
+      .catch((err: unknown) => live && setGot({ code, tries, preview: null, error: isMissingPage(err) ? 'missing' : 'failed' }));
     return () => {
       live = false;
     };
-  }, [code]);
+  }, [code, tries]);
 
   async function join() {
     if (!preview) return;
@@ -55,13 +58,24 @@ export function JoinPage() {
   }
 
   const title = preview?.title || preview?.group || 'invite';
+  useTabTitle(title);
   return (
     <PageFrame title={title} titleId="join-title">
       {!preview && !error && <p className="text-textTertiary">loading…</p>}
-      {error && (
-        <p id="join-error" className="text-sm text-decrease">
-          {error}
+      {error === 'missing' && (
+        <p id="join-error" className="text-sm text-textSecondary">
+          invite not found
         </p>
+      )}
+      {error === 'failed' && (
+        <div className="flex flex-col items-start gap-3">
+          <p id="join-error" className="text-sm text-textSecondary">
+            could not load invite
+          </p>
+          <Button id="join-retry" size="sm" onClick={() => setTries((n) => n + 1)}>
+            try again
+          </Button>
+        </div>
       )}
       <TextNotice id="join-error-dialog" text={joinError} onClose={() => setError('')} />
       {preview && (

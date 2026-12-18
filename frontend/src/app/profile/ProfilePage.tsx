@@ -3,7 +3,7 @@ import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
 
 import { type AboutPage, isBlank } from '@/infra/about-blocks';
-import { ApiError, api } from '@/infra/api';
+import { api, isMissingPage } from '@/infra/api';
 import { meAtom } from '@/infra/atoms/auth-atoms';
 import { cleanName, isValidName } from '@/infra/names';
 import { type SocialLink, socialHref, type Socials as SocialsDoc } from '@/infra/socials';
@@ -30,7 +30,7 @@ function usePage(name: string) {
       })
       .catch((err: unknown) => {
         if (!live) return;
-        setLoad(err instanceof ApiError && err.status >= 400 && err.status < 500 ? { kind: 'none' } : { kind: 'failed' });
+        setLoad(isMissingPage(err) ? { kind: 'none' } : { kind: 'failed' });
       });
     return () => {
       live = false;

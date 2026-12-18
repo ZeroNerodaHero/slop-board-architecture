@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom';
 
 import { meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
 import { shieldConfigAtom, shieldLinkOnAtom, shieldStateAtom } from '@/infra/atoms/shield-state';
+import { useTabTitle } from '@/infra/use-tab-title';
 import { Button } from '@/shared-components/Button';
 import { PageFrame } from '@/shared-components/PageFrame';
 
@@ -25,6 +26,7 @@ export function LinkPage() {
   const config = useAtomValue(shieldConfigAtom);
   const linkOn = useAtomValue(shieldLinkOnAtom);
   const navigate = useNavigate();
+  useTabTitle('link this phone');
   const [held, setHeld] = useState<Held>(readFragment);
   const [entry, setEntry] = useState<Awaited<ReturnType<typeof parse>> | undefined>(undefined);
   const [expired, setExpired] = useState(false);
