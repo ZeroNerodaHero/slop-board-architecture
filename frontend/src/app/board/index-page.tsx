@@ -246,6 +246,7 @@ export function BoardIndex() {
       {failure && (
         <BoardError
           id="boards-failed"
+          retry
           words={failure}
           onClose={() => {
             void listed.retry()
