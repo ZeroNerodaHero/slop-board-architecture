@@ -276,10 +276,10 @@ pub(crate) async fn remember_removed(db: impl sqlx::PgExecutor<'_>, kind: Kind, 
     Ok(())
 }
 
-pub(crate) const ON_A_BOARD: &str = "on a board post. delete the post";
-
-fn held_by_a_board() -> ApiError {
-    ApiError::new(StatusCode::CONFLICT, ON_A_BOARD).code("on_a_board")
+#[derive(Debug, PartialEq)]
+pub(crate) enum Unlisted {
+    Gone,
+    KeptForABoard,
 }
 
 pub(crate) async fn on_a_board(db: impl sqlx::PgExecutor<'_>, kind: Kind, id: Uuid) -> Result<bool, sqlx::Error> {
@@ -291,26 +291,16 @@ pub(crate) async fn on_a_board(db: impl sqlx::PgExecutor<'_>, kind: Kind, id: Uu
     sqlx::query_scalar(sql).bind(id).fetch_one(db).await
 }
 
-pub(crate) async fn refuse_if_on_a_board(db: &PgPool, kind: Kind, id: Uuid) -> Result<(), ApiError> {
-    if on_a_board(db, kind, id).await? {
-        return Err(held_by_a_board());
-    }
-    Ok(())
-}
-
-pub(crate) async fn unlist(db: &PgPool, kind: Kind, id: Uuid, by: Uuid) -> Result<(), ApiError> {
+pub(crate) async fn unlist(db: &PgPool, kind: Kind, id: Uuid, by: Uuid) -> Result<Unlisted, sqlx::Error> {
     let mut tx = db.begin().await?;
-    if on_a_board(&mut *tx, kind, id).await? {
-        return Err(held_by_a_board());
-    }
+    sqlx::query(&format!("SELECT 1 FROM {} WHERE id = $1 FOR UPDATE", kind.table())).bind(id).execute(&mut *tx).await?;
     remember_removed(&mut *tx, kind, id, Some(by)).await?;
-    let sql = format!("DELETE FROM {} WHERE id = $1", kind.table());
-    if let Err(e) = sqlx::query(&sql).bind(id).execute(&mut *tx).await {
-        let held = e.as_database_error().and_then(|d| d.code()).is_some_and(|code| code == "23503");
-        return Err(if held { held_by_a_board() } else { e.into() });
+    let kept = on_a_board(&mut *tx, kind, id).await?;
+    if !kept {
+        sqlx::query(&format!("DELETE FROM {} WHERE id = $1", kind.table())).bind(id).execute(&mut *tx).await?;
     }
     tx.commit().await?;
-    Ok(())
+    Ok(if kept { Unlisted::KeptForABoard } else { Unlisted::Gone })
 }
 
 #[cfg(test)]
@@ -579,7 +569,7 @@ mod tests {
 
     #[tokio::test]
     #[ignore]
-    async fn a_take_down_leaves_a_board_post_whole_and_unlists_loose_media() {
+    async fn a_take_down_of_a_thread_lead_marks_it_removed_and_unlists_loose_media() {
         use crate::auth::tests::{row, test_db};
 
         let pool = test_db().await;
@@ -599,7 +589,7 @@ mod tests {
         let first = upload(&pool, Kind::Image, who).await;
         let second = upload(&pool, Kind::Image, who).await;
         let audio = upload(&pool, Kind::Audio, who).await;
-        let post: Uuid = sqlx::query_scalar("INSERT INTO board_posts (thread_id, author_id, poster_hash, anon, body, image_id, audio_id) VALUES ($1, $2, '\x01', 'a1', 'kept', $3, $4) RETURNING id")
+        let post: Uuid = sqlx::query_scalar("INSERT INTO board_posts (thread_id, author_id, poster_hash, anon, is_op, body, image_id, audio_id) VALUES ($1, $2, '\x01', 'a1', true, 'kept', $3, $4) RETURNING id")
             .bind(thread)
             .bind(who)
             .bind(first)
@@ -619,20 +609,25 @@ mod tests {
             async move { sqlx::query_scalar::<_, bool>(&format!("SELECT EXISTS (SELECT 1 FROM {table} WHERE id = $1)")).bind(id).fetch_one(&pool).await.unwrap() }
         };
 
+        assert!(crate::chat_images::shown_facts(&pool, first).await.unwrap().is_some());
         for (kind, id) in [(Kind::Image, first), (Kind::Image, second), (Kind::Audio, audio)] {
             assert!(on_a_board(&pool, kind, id).await.unwrap(), "{kind:?}");
-            let err = unlist(&pool, kind, id, who).await.unwrap_err();
-            assert_eq!((err.status(), err.message()), (StatusCode::CONFLICT, ON_A_BOARD), "{kind:?}");
-            assert_eq!(refuse_if_on_a_board(&pool, kind, id).await.unwrap_err().status(), StatusCode::CONFLICT);
-            assert!(there(kind.table(), id).await, "{kind:?} stays");
-            assert!(!removed(id).await, "{kind:?} is not marked removed");
+            assert_eq!(unlist(&pool, kind, id, who).await.unwrap(), Unlisted::KeptForABoard, "{kind:?}");
+            assert!(there(kind.table(), id).await, "{kind:?} row stays for the post");
+            assert!(removed(id).await, "{kind:?} marked removed");
+            assert_eq!(missing(&pool, kind, id).await.0, StatusCode::GONE);
+            assert_eq!(unlist(&pool, kind, id, who).await.unwrap(), Unlisted::KeptForABoard, "{kind:?} twice is fine");
         }
+        assert!(crate::chat_images::shown_facts(&pool, first).await.unwrap().is_none(), "a removed lead picture is not served");
+        assert!(crate::chat_images::shown_facts(&pool, second).await.unwrap().is_none());
+        let still: (Option<Uuid>, Option<Uuid>, bool) = sqlx::query_as("SELECT image_id, audio_id, is_op FROM board_posts WHERE id = $1").bind(post).fetch_one(&pool).await.unwrap();
+        assert_eq!(still, (Some(first), Some(audio), true), "the thread's first post is left whole");
 
         let loose_image = upload(&pool, Kind::Image, who).await;
         let loose_audio = upload(&pool, Kind::Audio, who).await;
         for (kind, id) in [(Kind::Image, loose_image), (Kind::Audio, loose_audio)] {
             assert!(!on_a_board(&pool, kind, id).await.unwrap());
-            unlist(&pool, kind, id, who).await.unwrap();
+            assert_eq!(unlist(&pool, kind, id, who).await.unwrap(), Unlisted::Gone);
             assert!(!there(kind.table(), id).await, "{kind:?} gone");
             assert!(removed(id).await, "{kind:?} marked removed");
         }
@@ -644,7 +639,7 @@ mod tests {
         sqlx::query("DELETE FROM boards WHERE id = $1").bind(board).execute(&pool).await.unwrap();
         sqlx::query("DELETE FROM chat_images WHERE id = ANY($1)").bind(vec![first, second]).execute(&pool).await.unwrap();
         sqlx::query("DELETE FROM chat_audio WHERE id = $1").bind(audio).execute(&pool).await.unwrap();
-        sqlx::query("DELETE FROM media_removed WHERE id = ANY($1)").bind(vec![loose_image, loose_audio]).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM media_removed WHERE id = ANY($1)").bind(vec![loose_image, loose_audio, first, second, audio]).execute(&pool).await.unwrap();
         sqlx::query("DELETE FROM users WHERE id = $1").bind(who).execute(&pool).await.unwrap();
     }
     #[test]

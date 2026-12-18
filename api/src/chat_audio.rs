@@ -170,7 +170,7 @@ async fn show(State(s): State<AppState>, Me(me): Me, OriginalUri(uri): OriginalU
         return Err(no);
     }
     let row: Option<(String, i32, Option<Uuid>, bool)> =
-        sqlx::query_as("SELECT mime, bytes, created_by, posted_kind IS NOT DISTINCT FROM 'group' FROM chat_audio WHERE id = $1").bind(id).fetch_optional(&s.db).await?;
+        sqlx::query_as("SELECT a.mime, a.bytes, a.created_by, a.posted_kind IS NOT DISTINCT FROM 'group' FROM chat_audio a WHERE a.id = $1 AND NOT EXISTS (SELECT 1 FROM media_removed r WHERE r.id = a.id)").bind(id).fetch_optional(&s.db).await?;
     let Some((mime, len, by, in_group)) = row else {
         return Err(media::missing(&s.db, Kind::Audio, id).await);
     };
@@ -241,9 +241,11 @@ async fn take_down(State(s): State<AppState>, Me(me): Me, Path(id): Path<String>
 }
 
 pub(crate) async fn remove(s: &AppState, me: &crate::auth::Account, id: Uuid, mime: &str, posted: Option<&str>) -> Result<(), ApiError> {
-    media::unlist(&s.db, Kind::Audio, id, me.id).await?;
+    if media::unlist(&s.db, Kind::Audio, id, me.id).await? == media::Unlisted::KeptForABoard {
+        log::info!("{}: chat audio {id} stays listed for its board post", me.name);
+    }
     if let Err(e) = s3::delete(&s.s3, &key_of(id, mime)).await {
-        log::warn!("{}: take down chat audio {id}: the row is gone but the object stays: {e}", me.name);
+        log::warn!("{}: take down chat audio {id}: marked removed but the object stays: {e}", me.name);
     }
     if posted == Some("public") {
         media::purge(Kind::Audio, id);
