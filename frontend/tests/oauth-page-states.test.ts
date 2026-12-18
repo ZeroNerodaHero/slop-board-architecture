@@ -34,5 +34,5 @@ test('escape in the rail keeps focus on you without reopening', () => {
   assert.match(panel, /parked\.current = true;\s*closeFriends\(\);/);
   assert.match(panel, /if \(parked\.current\) \{\s*panel\.current\?\.querySelector<HTMLElement>\('#you'\)\?\.focus\(\);\s*return;\s*\}/);
   assert.match(panel, /function stayOpen\(\) \{\s*if \(parked\.current\) return;/);
-  assert.match(panel, /e\.target\.id === 'you'\) parked\.current = false;/);
+  assert.match(panel, /e\.target\.id === 'you' && e\.relatedTarget\) parked\.current = false;/);
 });
