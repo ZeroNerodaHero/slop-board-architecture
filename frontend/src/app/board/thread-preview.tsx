@@ -68,7 +68,7 @@ export const ThreadPreview = memo(function ThreadPreview({
               {lead.label}
             </div>
           )}
-          {text.trim() ? text.split('\n').map((line, i) => <Line key={i} line={line} />) : <span className="text-textTertiary">post goes here</span>}
+          {text.trim() ? text.trim().split('\n').map((line, i) => <Line key={i} line={line} />) : <span className="text-textTertiary">post goes here</span>}
         </div>
       </div>
     </div>

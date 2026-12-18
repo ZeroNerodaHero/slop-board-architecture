@@ -211,7 +211,8 @@ The name (`anonymous` in green, or the account name in blue when posting as it),
 left of the text: the first picture if there is one (132px), else a chip with the first file's
 name, or `voice` and the clock (`leadOf` in `new-thread.ts`). It is memoised, so footer and tray
 changes do not redraw it.
-Each line goes through the post formatter (`post-format.ts`), so italic, bold, the header and
+Each line of the trimmed draft (the box posts `text.trim()`, so ` # x` on the first line previews
+as the header it will be) goes through the post formatter (`post-format.ts`), so italic, bold, the header and
 greentext look as they will when posted. Links, markdown or bare, are blue words, not links. The
 card scrolls inside its box.
 
@@ -229,7 +230,8 @@ quote and a bare address are drawn: the thread page uses `PostLink` and the quot
 What a post can use, and nothing else:
 
 - `*italic*` and `**bold**`, asterisks only. A run opens after the line start, a space or one of
-  `( [ { " ' >` and before a letter, digit or one of `[ ( " '`; it closes after a non-space and
+  `( [ { " ' > “ ‘ «` and before a letter, digit or one of `[ ( " ' “ ‘ «` (a modifier letter such
+  as the half-width kana marks `ﾟ` does not count, so `(*ﾟ∀ﾟ*)` stays as typed); it closes after a non-space and
   before the line end or anything but a letter or digit, and not after a backslash. A run that
   could close never opens, so `"*"`, `'*'` and `(*'ω'*)` stay as typed. So `2*3*4`, `f**k`, `* item`,
   `int *p` and `snake_case` stay as typed. Never across lines; bold inside italic and italic
@@ -237,28 +239,55 @@ What a post can use, and nothing else:
   not close is drawn as typed.
 - `[label](https://...)`: a link only when the address starts `http://` or `https://`, has no
   space, control or hidden character, backslash, quote or angle bracket, parses with no base,
-  has a dotted host that is not an ip, no user or password, is at most 500 characters, and is
+  has a dotted host of at most 80 characters that is not an ip and ends in a real top-level
+  name (two or more ASCII letters, or `xn--`; not `localhost`, `local`, `localdomain`,
+  `internal`, `lan`, `home` or `arpa`), no user or password, is at most 500 characters, and is
   not one of this site's acting paths. That check compares the host (any scheme or port, a
-  leading `www.` ignored) and reads the path lowercased, percent-decoded and with slashes
-  collapsed; it refuses anything under `/api`, `/chat/`, `/rt`, `/events`, `/voice`, `/_slot/`,
-  `/link` and `/oauth`. The label is 1 to 120 characters of plain text. Anything else stays the
+  leading `www.` ignored) against the page's own origin, which every caller gets by default (the
+  preview, the dialog, snippets and reply counts too), and reads the path percent-decoded up to
+  three times, lowercased and with slashes collapsed. It refuses anything under `/api`, `/chat/`,
+  `/rt`, `/events`, `/voice`, `/_slot/`, `/link` and `/oauth`, a path with a backslash or a `.`
+  or `..` segment, and a path that would still change on a fourth decode. On this site a `list`
+  query parameter is taken out of the address, since the board pages read it and it sticks in
+  the sidebar. The label is 1 to 120 characters of plain text. Anything else stays the
   text that was typed. The anchor is `ExternalLink` with `ugc`, and its leave dialog's go link
   carries `ugc` too.
-- A label is drawn alone only when it is plain words: after NFKC only letters, digits and marks
-  of one script per word, single spaces, and punctuation that does not sit between two word
-  characters, with no other whitespace and no control, format or default-ignorable character;
-  or when it is exactly the address (ASCII, same scheme, host, port, path, query and fragment).
-  Any other label, and any link glued to something, is followed inside the anchor by the real host in the dim colour: `label (evil.com)`, the
-  destination's host lowercased, in punycode, without a leading `www.`. Glued means another
-  link right before or after it, a letter, digit or dot right before the `[`, a letter or digit
-  right after the `)`, or punctuation after the `)` that runs into a letter or digit
-  (`[paypal](...).com`). Punctuation and then a space or the line end is not glued, so
-  `see [here](...).` shows no host.
+- A link shows no host only when it stands alone and its label is plain words or exactly its
+  address (ASCII, same scheme, host, port, path, query and fragment). Otherwise the real host
+  follows the label inside the anchor in the dim colour: `label (evil.com)`, lowercased, in
+  punycode, without a leading `www.`. Text or an unseen character right beside a link can finish
+  another site's name (`paypal.com/[login](...)`, `[paypal](...)<zero width>.com`), so:
+  - Stands alone: going back from `[` past at most four of `* ( [ { " ' “ ‘ «` (or a `>` that
+    starts the line) there is the line start, a space or a tab; going on from `)` past at most
+    six punctuation marks there is the line end, a space or a tab. So `see [here](...).` and
+    `([here](...))` show no host, while `pay[pal](...)`, `[a](...)=1`, `@[x](...)`, `![alt](...)`,
+    two touching links and a link beside a no-break, hair or zero-width space all show it. A
+    line holding a bidi control has no link that stands alone.
+  - Plain words: the typed label has no whitespace but U+0020 and no control, format or
+    default-ignorable character; after NFKC it is words of letters, digits and marks from one
+    script each (Latin; Cyrillic; Greek; Han with kana; Hangul; Arabic; Hebrew; Devanagari;
+    Thai), single spaces, and punctuation not between two word characters. It also needs at
+    least one letter or digit, no digit outside `0-9`, no modifier letter or U+A78F, no word
+    starting with a mark, and no `>>` before a digit, so a label like `>>12` always shows its
+    host.
 - `# ` (with spaces, not a tab) at the start of a line, followed by text: a header, body size and semibold. `#1`, `##`
   and an indented `#` are text.
 - `>` lines stay green (`greenLine`) and can hold the marks above; `>>123` is a quote link as
   before.
 - There are no escapes: a backslash stays as typed, and a star after one is not a mark.
+
+Known limits: a plain label shows no destination before the press, and on a phone with the
+leave-site word turned off nothing does. Private addresses are refused by the shape of the name
+only, so a public name that points at a private address (`192.168.1.1.nip.io`, `fritz.box`) is not
+caught. A snippet line that starts with `>` once its marks are removed is green there
+(`# >implying`, `[>click](...) x`). Old text that changes: stars around a word set off by spaces
+or `( [ { " ' >` turn it italic or bold (`*sigh*`, `find . -name '*test*'`, `ls *2023*`), a
+`# ` line turns into a header, and a `>>12` inside a link's label is no longer a quote. Search
+and hide words read the text without marks, so a word only in a link's address does not match.
+A label with an apostrophe or hyphen inside a word, an emoji, or a script outside the nine shows
+its host. This site's acting paths are a list: a new acting route must be added to
+`ACTING_PATHS`. Sibling hosts count as other sites, which is as safe as any outside link because
+the login cookie has no `Domain`.
 
 A bare `https://...` address is one opaque piece: no mark is read inside it. Stars, closing
 punctuation and an unmatched `)` at its end are left outside it, so `*see https://x.com*` is

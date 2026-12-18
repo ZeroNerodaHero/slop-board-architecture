@@ -18,8 +18,12 @@ export interface FormatParts {
 const LABEL_MAX = 120
 const DEST_MAX = 500
 const ACTING_PATHS = ['/api', '/chat/', '/rt', '/events', '/voice', '/_slot/', '/link', '/oauth']
-const OPEN_BEFORE = new Set(['(', '[', '{', '"', "'", '>'])
-const OPEN_AFTER = new Set(['[', '(', '"', "'"])
+const OPEN_BEFORE = new Set(['(', '[', '{', '"', "'", '>', '\u201c', '\u2018', '\u00ab'])
+const OPEN_AFTER = new Set(['[', '(', '"', "'", '\u201c', '\u2018', '\u00ab'])
+const LINK_OPENERS = new Set(['*', '(', '[', '{', '"', "'", '\u201c', '\u2018', '\u00ab'])
+const BIDI = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/
+const HOST_MAX = 80
+const LOCAL_TLDS = new Set(['localhost', 'local', 'localdomain', 'internal', 'lan', 'home', 'arpa'])
 const DEST_BAD = new Set(['<', '>', '"', '`', '\\', '[', ']'])
 
 function hidden(code: number): boolean {
@@ -77,15 +81,25 @@ function bareEnd(line: string, from: number, to: number, starOpen: boolean): num
   return end
 }
 
-function gluedAfter(line: string, at: number): boolean {
-  let i = at
-  while (i < line.length && i < at + 16) {
-    const ch = charAt(line, i)
-    if (wordChar(ch)) return true
-    if (ch === undefined || !PUNCT.test(ch)) return false
-    i += ch.length
+function gap(ch: string | undefined): boolean {
+  return ch === undefined || ch === ' ' || ch === '\t'
+}
+
+function standsAlone(line: string, at: number, end: number): boolean {
+  let left = at
+  for (let n = 0; n < 4 && left > 0; n++) {
+    const ch = line.charAt(left - 1)
+    if (!LINK_OPENERS.has(ch) && !(ch === '>' && left - 1 === 0)) break
+    left--
   }
-  return false
+  if (!gap(charBefore(line, left))) return false
+  let right = end
+  for (let n = 0; n < 6; n++) {
+    const ch = charAt(line, right)
+    if (ch === undefined || !PUNCT.test(ch)) break
+    right += ch.length
+  }
+  return gap(charAt(line, right))
 }
 
 function quoteAt(line: string, at: number): boolean {
@@ -108,7 +122,12 @@ function ipHost(host: string): boolean {
   return host.startsWith('[') || /^[\d.]+$/.test(host)
 }
 
-function actingPath(raw: string): boolean {
+function pageOrigin(origin?: string): string {
+  if (origin !== undefined) return origin
+  return typeof location === 'undefined' ? '' : location.origin
+}
+
+function sitePathRefused(raw: string): boolean {
   let path = raw
   for (let round = 0; round < 3; round++) {
     let decoded: string
@@ -120,8 +139,32 @@ function actingPath(raw: string): boolean {
     if (decoded === path) break
     path = decoded
   }
+  try {
+    if (decodeURIComponent(path) !== path) return true
+  } catch {
+    return true
+  }
+  if (path.includes('\\')) return true
   path = path.toLowerCase().replace(/\/+/g, '/')
+  if (path.split('/').some((segment) => segment === '.' || segment === '..')) return true
   return ACTING_PATHS.some((prefix) => path.startsWith(prefix))
+}
+
+function withoutList(url: URL): string {
+  if (!url.search) return url.href
+  const kept = url.search
+    .slice(1)
+    .split('&')
+    .filter((pair) => {
+      const name = pair.split('=', 1)[0] ?? ''
+      try {
+        return decodeURIComponent(name.replace(/\+/g, ' ')) !== 'list'
+      } catch {
+        return true
+      }
+    })
+  url.search = kept.length ? `?${kept.join('&')}` : ''
+  return url.href
 }
 
 export function safeHref(dest: string, origin?: string): string | null {
@@ -140,9 +183,14 @@ export function safeHref(dest: string, origin?: string): string | null {
   if (url.username || url.password) return null
   const host = url.hostname
   if (!host.includes('.') || host.split('.').some((label) => !label) || ipHost(host)) return null
+  if (host.length > HOST_MAX) return null
+  const top = host.slice(host.lastIndexOf('.') + 1)
+  if (!(/^[a-z]{2,}$/.test(top) || top.startsWith('xn--')) || LOCAL_TLDS.has(top)) return null
   if (url.href.length > DEST_MAX) return null
-  if (origin && bareHost(host) === bareHost(new URL(origin).hostname) && actingPath(url.pathname)) return null
-  return url.href
+  const site = pageOrigin(origin)
+  if (!site || bareHost(host) !== bareHost(new URL(site).hostname)) return url.href
+  if (sitePathRefused(url.pathname)) return null
+  return withoutList(url)
 }
 
 const SCRIPTS = [
@@ -176,13 +224,20 @@ function oneScript(word: string[]): boolean {
 
 const UNSEEN = /[^\S ]|[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/u
 
+const NOT_PLAIN = /[\p{Lm}\ua78f]|(?![0-9])\p{N}|>>[0-9]/u
+const MARK = /\p{M}/u
+const LETTER_OR_DIGIT = /[\p{L}\p{N}]/u
+
 function plainLabel(label: string): boolean {
   if (UNSEEN.test(label)) return false
-  const chars = Array.from(label.normalize('NFKC'))
+  const normal = label.normalize('NFKC')
+  if (NOT_PLAIN.test(normal) || !LETTER_OR_DIGIT.test(normal)) return false
+  const chars = Array.from(normal)
   let word: string[] = []
   for (let i = 0; i < chars.length; i++) {
     const ch = chars[i] ?? ''
     if (WORD.test(ch)) {
+      if (word.length === 0 && MARK.test(ch)) return false
       word.push(ch)
       continue
     }
@@ -252,6 +307,7 @@ type Token = Inline | Stars
 
 function tokens(line: string, origin?: string): Token[] {
   const out: Token[] = []
+  const bidi = BIDI.test(line)
   let from = 0
   const flush = (to: number) => {
     if (to > from) {
@@ -286,11 +342,8 @@ function tokens(line: string, origin?: string): Token[] {
       const link = readLink(line, i, origin)
       if (link) {
         flush(i)
-        const prev = out[out.length - 1]
-        const before = charBefore(line, i)
-        const touching = (prev?.kind === 'link' && from === i) || before === '.' || wordChar(before) || gluedAfter(line, link.end)
-        if (prev?.kind === 'link' && from === i) prev.host = shownHost(prev.href)
-        const host = touching ? shownHost(link.href) : labelHost(link.label, link.href)
+        const alone = !bidi && standsAlone(line, i, link.end)
+        const host = alone ? labelHost(link.label, link.href) : shownHost(link.href)
         out.push({ kind: 'link', href: link.href, label: link.label, text: line.slice(i, link.end), host })
         from = i = link.end
         continue
@@ -303,7 +356,7 @@ function tokens(line: string, origin?: string): Token[] {
         const before = charBefore(line, i)
         const after = charAt(line, j)
         const close = before !== undefined && before !== '\\' && !space(before) && !wordChar(after)
-        const open = !close && (before === undefined || space(before) || OPEN_BEFORE.has(before)) && (wordChar(after) || (after !== undefined && OPEN_AFTER.has(after)))
+        const open = !close && (before === undefined || space(before) || OPEN_BEFORE.has(before)) && ((wordChar(after) && !/\p{Lm}/u.test(after ?? '')) || (after !== undefined && OPEN_AFTER.has(after)))
         if (open || close) {
           flush(i)
           const parts = j - i === 3 ? (close ? ['*', '**'] : ['**', '*']) : [line.slice(i, j)]
