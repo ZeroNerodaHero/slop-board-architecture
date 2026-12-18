@@ -58,6 +58,20 @@ pub fn from_env() -> Result<Store, String> {
     })
 }
 
+#[cfg(test)]
+pub fn test_store() -> Store {
+    Store {
+        http: reqwest::Client::new(),
+        endpoint: LOCAL_ENDPOINT.into(),
+        bucket: "nodentity".into(),
+        region: "us-east-1".into(),
+        access_key: LOCAL_ACCESS_KEY.into(),
+        secret_key: LOCAL_SECRET_KEY.into(),
+        path_style: true,
+        local: true,
+    }
+}
+
 struct Resolved {
     endpoint: String,
     bucket: String,

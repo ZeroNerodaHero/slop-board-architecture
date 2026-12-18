@@ -59,6 +59,99 @@ body {
   margin: 0;
 }
 
+.prose-admin {
+  @apply min-w-0 text-[0.9375rem] leading-[1.7] text-textPrimary;
+  overflow-wrap: break-word;
+}
+.prose-admin > :first-child {
+  @apply mt-0;
+}
+.prose-admin > :last-child {
+  @apply mb-0;
+}
+.prose-admin :where(h1, h2, h3, h4, h5, h6) {
+  @apply font-semibold text-textPrimary;
+}
+.prose-admin :where(h1) {
+  @apply mb-3 mt-8 text-2xl/snug;
+}
+.prose-admin :where(h2) {
+  @apply mb-3 mt-8 border-b border-primaryStroke pb-2 text-xl/snug;
+}
+.prose-admin :where(h3) {
+  @apply mb-2 mt-6 text-lg/snug;
+}
+.prose-admin :where(h4) {
+  @apply mb-2 mt-5 text-base/snug;
+}
+.prose-admin :where(p, ul, ol, blockquote, pre, table) {
+  @apply mb-4 text-textSecondary;
+}
+.prose-admin :where(strong, b) {
+  @apply font-semibold text-textPrimary;
+}
+.prose-admin :where(a) {
+  @apply text-primaryBlue underline decoration-primaryBlue/40 decoration-1 underline-offset-2 hover:text-primaryBlueHover hover:decoration-primaryBlueHover;
+  overflow-wrap: anywhere;
+}
+.prose-admin :where(ul) {
+  @apply list-disc pl-6;
+}
+.prose-admin :where(ol) {
+  @apply list-decimal pl-6;
+}
+.prose-admin :where(ul ul, ol ul) {
+  list-style-type: circle;
+}
+.prose-admin :where(ul ul ul, ol ul ul, ul ol ul, ol ol ul) {
+  list-style-type: square;
+}
+.prose-admin :where(ol ol, ul ol) {
+  list-style-type: lower-alpha;
+}
+.prose-admin :where(li ul, li ol) {
+  @apply mb-0 mt-1;
+}
+.prose-admin :where(li) {
+  @apply mb-1 pl-1;
+}
+.prose-admin :where(li > p) {
+  @apply mb-2;
+}
+.prose-admin li::marker {
+  @apply text-textTertiary;
+}
+.prose-admin :where(hr) {
+  @apply my-8 border-t border-primaryStroke;
+}
+.prose-admin :where(code):not(:where(pre *)) {
+  @apply rounded-control bg-backgroundTertiary px-1 py-0.5 font-code text-[0.875em] text-textPrimary;
+  overflow-wrap: anywhere;
+}
+.prose-admin :where(pre) {
+  @apply max-w-full overflow-x-auto rounded-panel border border-primaryStroke bg-background p-3 font-code text-sm leading-relaxed text-textPrimary;
+  overflow-wrap: normal;
+}
+.prose-admin pre code {
+  @apply block overflow-visible bg-transparent p-0 font-code text-inherit;
+  white-space: pre;
+}
+.prose-admin :where(table) {
+  @apply block w-max max-w-full overflow-x-auto border-collapse text-sm;
+  overflow-wrap: normal;
+}
+.prose-admin :where(th, td) {
+  @apply border border-primaryStroke px-3 py-2 text-left align-top;
+}
+.prose-admin :where(th) {
+  @apply bg-background font-semibold text-textPrimary;
+}
+.prose-admin :where(blockquote) {
+  @apply border-l-2 border-primaryBlue pl-4 italic;
+}
+.prose-admin :where(blockquote > :last-child) {
+  @apply mb-0;
+}
 .prose-admin img {
   @apply my-3 max-h-72 max-w-full rounded-panel border border-primaryStroke object-contain;
 }
