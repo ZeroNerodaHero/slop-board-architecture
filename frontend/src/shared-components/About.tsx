@@ -1,12 +1,15 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 
 import { type AboutPage, isBlank } from '@/infra/about-blocks';
 import { api } from '@/infra/api';
 import { Button } from '@/shared-components/Button';
 import { useAboutBar } from '@/shared-components/about/AboutBar';
 import { type AboutDocValue, useAboutDoc } from '@/shared-components/about/AboutDoc';
-import { AboutEditor } from '@/shared-components/about/AboutEditor';
 import { PageView } from '@/shared-components/about/PageView';
+
+const loadEditor = () => import('@/shared-components/about/AboutEditor');
+
+const AboutEditor = lazy(() => loadEditor().then((m) => ({ default: m.AboutEditor })));
 
 interface AboutProps {
   name: string;
@@ -82,6 +85,7 @@ function AboutLive({ name, edit = false, editing = false, onEditing, onPending, 
 
   useEffect(() => {
     if (!editing) return;
+    loadEditor().catch(() => undefined);
     let live = true;
     api
       .aboutDraft(name)
@@ -141,42 +145,28 @@ function AboutLive({ name, edit = false, editing = false, onEditing, onPending, 
     );
   }
 
-  if (editing && (!draft || !page)) {
-    return (
-      <section id={box} aria-label={`edit about ${name}`} aria-busy="true">
-        <div id="about-editor-loading" className="flex flex-col gap-3">
-          {!bar && (
-            <div className="flex gap-2">
-              <span className="h-7 w-32 rounded-control bg-backgroundTertiary motion-safe:animate-pulse" />
-              <span className="ml-auto h-7 w-20 rounded-control bg-backgroundTertiary motion-safe:animate-pulse" />
-            </div>
-          )}
-          {[0, 1, 2].map((i) => (
-            <span key={i} className="block h-20 rounded-card bg-backgroundTertiary motion-safe:animate-pulse" />
-          ))}
-        </div>
-      </section>
-    );
-  }
+  if (editing && (!draft || !page)) return <EditorLoading box={box} name={name} bar={!!bar} />;
 
   if (!page) return null;
 
   if (editing && draft) {
     return (
-      <section id={box} aria-label={`edit about ${name}`}>
-        <AboutEditor
-          name={name}
-          start={draft}
-          meta={page}
-          live={page}
-          onClose={(live, left) => {
-            setDraft(null);
-            onPending?.(left);
-            onEditing?.(false);
-            if (live) setPage({ ...live, changed: undefined });
-          }}
-        />
-      </section>
+      <Suspense fallback={<EditorLoading box={box} name={name} bar={!!bar} />}>
+        <section id={box} aria-label={`edit about ${name}`}>
+          <AboutEditor
+            name={name}
+            start={draft}
+            meta={page}
+            live={page}
+            onClose={(live, left) => {
+              setDraft(null);
+              onPending?.(left);
+              onEditing?.(false);
+              if (live) setPage({ ...live, changed: undefined });
+            }}
+          />
+        </section>
+      </Suspense>
     );
   }
 
@@ -203,5 +193,23 @@ function AboutLive({ name, edit = false, editing = false, onEditing, onPending, 
         <PageView blocks={page.blocks} cols={page.cols} meta={page} name={name} id={box} />
       </section>
     </div>
+  );
+}
+
+function EditorLoading({ box, name, bar }: { box: string; name: string; bar: boolean }) {
+  return (
+    <section id={box} aria-label={`edit about ${name}`} aria-busy="true">
+      <div id="about-editor-loading" className="flex flex-col gap-3">
+        {!bar && (
+          <div className="flex gap-2">
+            <span className="h-7 w-32 rounded-control bg-backgroundTertiary motion-safe:animate-pulse" />
+            <span className="ml-auto h-7 w-20 rounded-control bg-backgroundTertiary motion-safe:animate-pulse" />
+          </div>
+        )}
+        {[0, 1, 2].map((i) => (
+          <span key={i} className="block h-20 rounded-card bg-backgroundTertiary motion-safe:animate-pulse" />
+        ))}
+      </div>
+    </section>
   );
 }
