@@ -1,18 +1,32 @@
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant};
+
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use chrono::Utc;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
+use tokio::sync::{Semaphore, SemaphorePermit};
 
+use crate::cache::Ttl;
 use crate::group::{line_ms, KEEP_LINES};
 use crate::search::private;
 use crate::{signed_in, App, Refusal};
 
 const MAX_TZ_MINUTES: i64 = 14 * 60;
 const MAX_CHANNELS: usize = 2000;
+const CACHE_FOR: Duration = Duration::from_secs(30);
+const CACHE_KEYS: usize = 32;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+static DB_SLOTS: Semaphore = Semaphore::const_new(3);
+static CACHED: LazyLock<Mutex<Ttl<Window, Value>>> = LazyLock::new(|| Mutex::new(Ttl::new(CACHE_FOR, CACHE_KEYS)));
+
+async fn db_slot() -> Option<SemaphorePermit<'static>> {
+    DB_SLOTS.acquire().await.ok()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct Window {
     pub(crate) start: i64,
     pub(crate) step: i64,
@@ -82,6 +96,21 @@ async fn per_bucket(app: &App, w: Window, table: &str, column: &str) -> Result<V
 async fn before(app: &App, w: Window, table: &str, column: &str) -> Result<i64, sqlx::Error> {
     let sql = format!("SELECT count(*) FROM {table} WHERE {column} < to_timestamp($1)");
     sqlx::query_scalar(&sql).bind(w.start as f64).fetch_one(&app.db).await
+}
+
+async fn table_counts(app: &App, w: Window, c: &Counted) -> Result<(Vec<i64>, Option<i64>), sqlx::Error> {
+    let per = async {
+        let _slot = db_slot().await;
+        per_bucket(app, w, c.table, c.column).await
+    };
+    let base = async {
+        if !c.cumulative {
+            return Ok(None);
+        }
+        let _slot = db_slot().await;
+        before(app, w, c.table, c.column).await.map(Some)
+    };
+    tokio::try_join!(per, base)
 }
 
 pub(crate) fn bucket_of(w: Window, ms: i64) -> Option<i32> {
@@ -173,24 +202,45 @@ pub(crate) async fn overview(State(app): State<App>, headers: HeaderMap, Query(q
     let Some(w) = window(&range, Utc::now().timestamp(), q.tz.unwrap_or(0)) else {
         return Err(Refusal(StatusCode::BAD_REQUEST, "range: 24h, 7d or 30d", "range"));
     };
+    if let Some(hit) = CACHED.lock().ok().and_then(|c| c.get(&w, Instant::now())) {
+        return Ok(private(hit));
+    }
+    let body = build(&app, w, &range).await?;
+    if !body["messages"].is_null() {
+        if let Ok(mut c) = CACHED.lock() {
+            c.put(w, body.clone(), Instant::now());
+        }
+    }
+    Ok(private(body))
+}
+
+async fn build(app: &App, w: Window, range: &str) -> Result<Value, Refusal> {
+    let t = |i: usize| table_counts(app, w, &COUNTED[i]);
+    let sums = async {
+        let _slot = db_slot().await;
+        totals(app).await
+    };
+    let (db, chat) = tokio::join!(
+        async { tokio::try_join!(t(0), t(1), t(2), t(3), t(4), t(5), t(6), t(7), sums) },
+        messages(app, w)
+    );
+    let (a, b, c, d, e, f, g, h, totals) = db?;
     let mut series = Map::new();
     let mut cumulative = Map::new();
-    for c in &COUNTED {
-        let per = per_bucket(&app, w, c.table, c.column).await?;
-        if c.cumulative {
-            let base = before(&app, w, c.table, c.column).await?;
+    for (c, (per, base)) in COUNTED.iter().zip([a, b, c, d, e, f, g, h]) {
+        if let Some(base) = base {
             cumulative.insert(c.key.into(), json!(running(base, &per)));
         }
         series.insert(c.key.into(), json!(per));
     }
-    let chat = match messages(&app, w).await {
+    let chat = match chat {
         Ok(v) => v,
         Err(e) => {
             log::warn!("overview chat counts: {e}");
             Value::Null
         }
     };
-    Ok(private(json!({
+    Ok(json!({
         "range": range,
         "start": w.start,
         "step": w.step,
@@ -198,8 +248,8 @@ pub(crate) async fn overview(State(app): State<App>, headers: HeaderMap, Query(q
         "series": series,
         "cumulative": cumulative,
         "messages": chat,
-        "totals": totals(&app).await?,
-    })))
+        "totals": totals,
+    }))
 }
 
 #[cfg(test)]
@@ -241,6 +291,19 @@ mod tests {
     #[test]
     fn fill_drops_out_of_range_buckets() {
         assert_eq!(fill(3, &[(0, 2), (2, 1), (5, 9), (-1, 4)]), vec![2, 0, 1]);
+    }
+
+    #[test]
+    fn cached_answers_are_kept_per_range_and_zone() {
+        let now = 1_765_260_000;
+        let t0 = Instant::now();
+        let mut c: Ttl<Window, Value> = Ttl::new(CACHE_FOR, CACHE_KEYS);
+        c.put(window("30d", now, 0).unwrap(), json!("utc month"), t0);
+        assert_eq!(c.get(&window("30d", now, 0).unwrap(), t0), Some(json!("utc month")));
+        assert_eq!(c.get(&window("30d", now, -360).unwrap(), t0), None);
+        assert_eq!(c.get(&window("7d", now, 0).unwrap(), t0), None);
+        assert_eq!(c.get(&window("30d", now + 86400, 0).unwrap(), t0), None);
+        assert_eq!(c.get(&window("30d", now, 0).unwrap(), t0 + CACHE_FOR), None);
     }
 
     #[test]

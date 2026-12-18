@@ -1,5 +1,6 @@
 use std::collections::HashMap;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use axum::extract::State;
 use axum::http::HeaderMap;
@@ -9,6 +10,7 @@ use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
+use crate::cache::Ttl;
 use crate::search::private;
 use crate::{signed_in, App, Refusal};
 
@@ -16,6 +18,9 @@ pub(crate) const HERE_WINDOW_MS: i64 = 90_000;
 const SCAN_KEYS_MAX: usize = 20_000;
 const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 const PROBE_MAX_BYTES: usize = 64 * 1024;
+const ONLINE_CACHE_FOR: Duration = Duration::from_secs(15);
+
+static ONLINE: LazyLock<Mutex<Ttl<(), i64>>> = LazyLock::new(|| Mutex::new(Ttl::new(ONLINE_CACHE_FOR, 1)));
 
 pub(crate) fn voice_addr() -> String {
     std::env::var("ADMIN_VOICE_ADDR").ok().filter(|v| !v.is_empty()).unwrap_or_else(|| "voice:7881".to_owned())
@@ -90,13 +95,21 @@ fn count(v: &Option<Value>, key: &str) -> Option<u64> {
     v.as_ref().and_then(|v| v.get(key)).and_then(Value::as_u64)
 }
 
+async fn online(app: &App) -> Result<i64, Refusal> {
+    if let Some(hit) = ONLINE.lock().ok().and_then(|c| c.get(&(), Instant::now())) {
+        return Ok(hit);
+    }
+    let names = here_names(&app.redis).await?;
+    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM users WHERE name = ANY($1)").bind(&names).fetch_one(&app.db).await?;
+    if let Ok(mut c) = ONLINE.lock() {
+        c.put((), n, Instant::now());
+    }
+    Ok(n)
+}
+
 pub(crate) async fn stats(State(app): State<App>, headers: HeaderMap) -> Result<Response, Refusal> {
     signed_in(&app, &headers).await?;
-    let names = here_names(&app.redis).await?;
-    let (online, voice) = tokio::join!(
-        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM users WHERE name = ANY($1)").bind(&names).fetch_one(&app.db),
-        probe(&app.voice_addr)
-    );
+    let (online, voice) = tokio::join!(online(&app), probe(&app.voice_addr));
     Ok(private(json!({
         "online": online?,
         "voice": count(&voice, "peers"),
