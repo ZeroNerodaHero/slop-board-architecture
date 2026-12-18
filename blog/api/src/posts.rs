@@ -52,7 +52,7 @@ pub struct ListQuery {
     q: Option<String>,
 }
 
-pub async fn public_list(State(app): State<App>) -> Result<Json<Vec<PostPublic>>, ApiError> {
+pub async fn public_list(State(app): State<App>) -> Result<Response, ApiError> {
     let rows: Vec<PostPublic> = sqlx::query_as(
         "SELECT slug, title, description, body_html, published_at, updated_at, author, tags FROM blog_posts
          WHERE published_at IS NOT NULL AND published_at <= NOW()
@@ -60,7 +60,7 @@ pub async fn public_list(State(app): State<App>) -> Result<Json<Vec<PostPublic>>
     )
     .fetch_all(&app.db)
     .await?;
-    Ok(Json(rows))
+    Ok(with_cache(Json(rows).into_response(), 60))
 }
 
 pub async fn public_one(State(app): State<App>, Path(slug): Path<String>) -> Result<Response, ApiError> {
