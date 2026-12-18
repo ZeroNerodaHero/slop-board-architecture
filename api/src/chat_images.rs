@@ -267,7 +267,7 @@ pub(crate) async fn shown_facts(db: &sqlx::PgPool, id: Uuid) -> Result<Option<Sh
         "SELECT i.mime, i.nsfw, i.graphic, i.created_by, i.posted_kind IS NOT DISTINCT FROM 'group',
                 (SELECT g.adult_content FROM groups g WHERE g.name = i.posted_group),
                 i.width IS NULL OR i.height IS NULL
-         FROM chat_images i WHERE i.id = $1",
+         FROM chat_images i WHERE i.id = $1 AND NOT EXISTS (SELECT 1 FROM media_removed r WHERE r.id = i.id)",
     )
     .bind(id)
     .fetch_optional(db)
@@ -381,12 +381,12 @@ pub(crate) async fn remove(s: &AppState, me: &crate::auth::Account, id: Uuid, mi
         crate::chat_videos::remove_without_poster(s, me, video, &video_mime, video_posted.as_deref()).await?;
         log::info!("{}: took down chat video {video} with its poster {id}", me.name);
     }
-    if let Err(e) = delete_stored(&s.s3, id, mime).await {
-        log::warn!("{}: take down chat picture {id}: {e}", me.name);
-        return Err(ApiError::new(StatusCode::BAD_GATEWAY, "could not delete the picture"));
+    if media::unlist(&s.db, Kind::Image, id, me.id).await? == media::Unlisted::KeptForABoard {
+        log::info!("{}: chat picture {id} stays listed for its board post", me.name);
     }
-    media::remember_removed(&s.db, Kind::Image, id, Some(me.id)).await?;
-    sqlx::query("DELETE FROM chat_images WHERE id = $1").bind(id).execute(&s.db).await?;
+    if let Err(e) = delete_stored(&s.s3, id, mime).await {
+        log::warn!("{}: take down chat picture {id}: marked removed but the object stays: {e}", me.name);
+    }
     if posted.as_deref() == Some("public") {
         media::purge(Kind::Image, id);
     }

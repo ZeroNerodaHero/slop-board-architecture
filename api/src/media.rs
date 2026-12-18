@@ -276,6 +276,33 @@ pub(crate) async fn remember_removed(db: impl sqlx::PgExecutor<'_>, kind: Kind, 
     Ok(())
 }
 
+#[derive(Debug, PartialEq)]
+pub(crate) enum Unlisted {
+    Gone,
+    KeptForABoard,
+}
+
+pub(crate) async fn on_a_board(db: impl sqlx::PgExecutor<'_>, kind: Kind, id: Uuid) -> Result<bool, sqlx::Error> {
+    let sql = match kind {
+        Kind::Image => "SELECT EXISTS (SELECT 1 FROM board_posts WHERE image_id = $1) OR EXISTS (SELECT 1 FROM board_post_images WHERE image_id = $1)",
+        Kind::Audio => "SELECT EXISTS (SELECT 1 FROM board_posts WHERE audio_id = $1)",
+        Kind::Video | Kind::File => return Ok(false),
+    };
+    sqlx::query_scalar(sql).bind(id).fetch_one(db).await
+}
+
+pub(crate) async fn unlist(db: &PgPool, kind: Kind, id: Uuid, by: Uuid) -> Result<Unlisted, sqlx::Error> {
+    let mut tx = db.begin().await?;
+    sqlx::query(&format!("SELECT 1 FROM {} WHERE id = $1 FOR UPDATE", kind.table())).bind(id).execute(&mut *tx).await?;
+    remember_removed(&mut *tx, kind, id, Some(by)).await?;
+    let kept = on_a_board(&mut *tx, kind, id).await?;
+    if !kept {
+        sqlx::query(&format!("DELETE FROM {} WHERE id = $1", kind.table())).bind(id).execute(&mut *tx).await?;
+    }
+    tx.commit().await?;
+    Ok(if kept { Unlisted::KeptForABoard } else { Unlisted::Gone })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -538,6 +565,82 @@ mod tests {
         let plain = upload(&pool, Kind::Video, alice).await;
         let got = crate::chat_videos::video_of(&pool, &plain.to_string()).await.unwrap().expect("a video with a poster");
         assert_eq!((got.width, got.height), (None, None), "an old row has no size");
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_take_down_of_a_thread_lead_marks_it_removed_and_unlists_loose_media() {
+        use crate::auth::tests::{row, test_db};
+
+        let pool = test_db().await;
+        let run = std::process::id();
+        let who = row(&pool, &format!("unlist{run}"), None).await;
+        let board: Uuid = sqlx::query_scalar("INSERT INTO boards (slug, name, hue, slot_cap, bump_limit, post_max, position) VALUES ($1, $1, 1, 10, 10, 100, 991) RETURNING id")
+            .bind(format!("ul{run}"))
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        let thread: Uuid = sqlx::query_scalar("INSERT INTO board_threads (board_id, slug, subject, poster_hash, bump_limit, auto_archive) VALUES ($1, 'kept', 'kept', '\x01', 10, true) RETURNING id")
+            .bind(board)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO board_anons (thread_id, poster_hash, anon) VALUES ($1, '\x01', 'a1')").bind(thread).execute(&pool).await.unwrap();
+        let first = upload(&pool, Kind::Image, who).await;
+        let second = upload(&pool, Kind::Image, who).await;
+        let audio = upload(&pool, Kind::Audio, who).await;
+        let post: Uuid = sqlx::query_scalar("INSERT INTO board_posts (thread_id, author_id, poster_hash, anon, is_op, body, image_id, audio_id) VALUES ($1, $2, '\x01', 'a1', true, 'kept', $3, $4) RETURNING id")
+            .bind(thread)
+            .bind(who)
+            .bind(first)
+            .bind(audio)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        for (position, image) in [first, second].into_iter().enumerate() {
+            sqlx::query("INSERT INTO board_post_images (post_id, image_id, position) VALUES ($1, $2, $3)").bind(post).bind(image).bind(position as i16).execute(&pool).await.unwrap();
+        }
+        let removed = |id: Uuid| {
+            let pool = pool.clone();
+            async move { sqlx::query_scalar::<_, bool>("SELECT EXISTS (SELECT 1 FROM media_removed WHERE id = $1)").bind(id).fetch_one(&pool).await.unwrap() }
+        };
+        let there = |table: &'static str, id: Uuid| {
+            let pool = pool.clone();
+            async move { sqlx::query_scalar::<_, bool>(&format!("SELECT EXISTS (SELECT 1 FROM {table} WHERE id = $1)")).bind(id).fetch_one(&pool).await.unwrap() }
+        };
+
+        assert!(crate::chat_images::shown_facts(&pool, first).await.unwrap().is_some());
+        for (kind, id) in [(Kind::Image, first), (Kind::Image, second), (Kind::Audio, audio)] {
+            assert!(on_a_board(&pool, kind, id).await.unwrap(), "{kind:?}");
+            assert_eq!(unlist(&pool, kind, id, who).await.unwrap(), Unlisted::KeptForABoard, "{kind:?}");
+            assert!(there(kind.table(), id).await, "{kind:?} row stays for the post");
+            assert!(removed(id).await, "{kind:?} marked removed");
+            assert_eq!(missing(&pool, kind, id).await.0, StatusCode::GONE);
+            assert_eq!(unlist(&pool, kind, id, who).await.unwrap(), Unlisted::KeptForABoard, "{kind:?} twice is fine");
+        }
+        assert!(crate::chat_images::shown_facts(&pool, first).await.unwrap().is_none(), "a removed lead picture is not served");
+        assert!(crate::chat_images::shown_facts(&pool, second).await.unwrap().is_none());
+        let still: (Option<Uuid>, Option<Uuid>, bool) = sqlx::query_as("SELECT image_id, audio_id, is_op FROM board_posts WHERE id = $1").bind(post).fetch_one(&pool).await.unwrap();
+        assert_eq!(still, (Some(first), Some(audio), true), "the thread's first post is left whole");
+
+        let loose_image = upload(&pool, Kind::Image, who).await;
+        let loose_audio = upload(&pool, Kind::Audio, who).await;
+        for (kind, id) in [(Kind::Image, loose_image), (Kind::Audio, loose_audio)] {
+            assert!(!on_a_board(&pool, kind, id).await.unwrap());
+            assert_eq!(unlist(&pool, kind, id, who).await.unwrap(), Unlisted::Gone);
+            assert!(!there(kind.table(), id).await, "{kind:?} gone");
+            assert!(removed(id).await, "{kind:?} marked removed");
+        }
+
+        sqlx::query("DELETE FROM board_post_images WHERE post_id = $1").bind(post).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM board_posts WHERE id = $1").bind(post).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM board_anons WHERE thread_id = $1").bind(thread).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM board_threads WHERE id = $1").bind(thread).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM boards WHERE id = $1").bind(board).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM chat_images WHERE id = ANY($1)").bind(vec![first, second]).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM chat_audio WHERE id = $1").bind(audio).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM media_removed WHERE id = ANY($1)").bind(vec![loose_image, loose_audio, first, second, audio]).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = $1").bind(who).execute(&pool).await.unwrap();
     }
     #[test]
     fn only_a_nonempty_v_is_a_version() {

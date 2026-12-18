@@ -773,54 +773,78 @@ async fn unsay<C: redis::AsyncCommands>(db: &PgPool, r: &mut C, me: &Account, ot
     Ok(Unsaid { pictures, audio: Audio::parse(audio.as_deref()).map(|a| a.id).into_iter().collect(), blobs })
 }
 
-async fn still_said(db: &PgPool, id: &str) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM dms WHERE $1 = ANY(string_to_array(image, ',')) OR split_part(video, ',', 2) = $1 OR split_part(audio, ',', 1) = $1)",
-    )
-    .bind(id)
-    .fetch_one(db)
-    .await
+const PICTURES_ONLY_HERE: &str = "WITH asked AS (SELECT unnest($1::uuid[]) AS id),
+     words AS (SELECT array_agg(id::text) AS ids FROM asked),
+     used AS MATERIALIZED (
+        SELECT btrim(u) AS id FROM words, dms d CROSS JOIN LATERAL unnest(string_to_array(d.image, ',')) u
+         WHERE d.image IS NOT NULL AND btrim(u) = ANY(words.ids)
+        UNION SELECT btrim(split_part(d.video, ',', 2)) FROM words, dms d
+         WHERE d.video IS NOT NULL AND btrim(split_part(d.video, ',', 2)) = ANY(words.ids)
+        UNION SELECT btrim(u) FROM words, chat_lines l CROSS JOIN LATERAL unnest(string_to_array(l.image, ',')) u
+         WHERE l.image IS NOT NULL AND btrim(u) = ANY(words.ids)
+        UNION SELECT btrim(split_part(l.video, ',', 2)) FROM words, chat_lines l
+         WHERE l.video IS NOT NULL AND btrim(split_part(l.video, ',', 2)) = ANY(words.ids)
+        UNION SELECT image_id::text FROM board_posts WHERE image_id = ANY($1::uuid[])
+        UNION SELECT image_id::text FROM board_post_images WHERE image_id = ANY($1::uuid[])
+        UNION SELECT poster::text FROM board_post_files WHERE poster = ANY($1::uuid[])
+        UNION SELECT thumb_image_id::text FROM board_threads WHERE thumb_image_id = ANY($1::uuid[])
+        UNION SELECT v.poster::text FROM chat_videos v JOIN board_post_files f ON f.video_id = v.id WHERE v.poster = ANY($1::uuid[])
+     )
+     SELECT c.id, c.mime, c.posted_kind FROM chat_images c JOIN asked USING (id)
+      WHERE c.posted_kind = 'dm'
+        AND LEAST(c.posted_dm_a, c.posted_dm_b) = LEAST($2::uuid, $3::uuid) AND GREATEST(c.posted_dm_a, c.posted_dm_b) = GREATEST($2::uuid, $3::uuid)
+        AND NOT EXISTS (SELECT 1 FROM used WHERE used.id = c.id::text)";
+
+const AUDIO_ONLY_HERE: &str = "WITH asked AS (SELECT unnest($1::uuid[]) AS id),
+     words AS (SELECT array_agg(id::text) AS ids FROM asked),
+     used AS MATERIALIZED (
+        SELECT btrim(split_part(d.audio, ',', 1)) AS id FROM words, dms d
+         WHERE d.audio IS NOT NULL AND btrim(split_part(d.audio, ',', 1)) = ANY(words.ids)
+        UNION SELECT btrim(split_part(l.audio, ',', 1)) FROM words, chat_lines l
+         WHERE l.audio IS NOT NULL AND btrim(split_part(l.audio, ',', 1)) = ANY(words.ids)
+        UNION SELECT audio_id::text FROM board_posts WHERE audio_id = ANY($1::uuid[])
+     )
+     SELECT c.id, c.mime, c.posted_kind FROM chat_audio c JOIN asked USING (id)
+      WHERE c.posted_kind = 'dm'
+        AND LEAST(c.posted_dm_a, c.posted_dm_b) = LEAST($2::uuid, $3::uuid) AND GREATEST(c.posted_dm_a, c.posted_dm_b) = GREATEST($2::uuid, $3::uuid)
+        AND NOT EXISTS (SELECT 1 FROM used WHERE used.id = c.id::text)";
+
+fn uuids_of(raw: &[String]) -> Vec<Uuid> {
+    let mut ids: Vec<Uuid> = raw.iter().filter_map(|id| Uuid::parse_str(id.trim()).ok()).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    ids
 }
 
-async fn let_go(s: &AppState, me: &Account, unsaid: Unsaid) {
+async fn only_here(db: &PgPool, sql: &str, raw: &[String], pair: (Uuid, Uuid)) -> Result<Vec<(Uuid, String, Option<String>)>, sqlx::Error> {
+    let ids = uuids_of(raw);
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    sqlx::query_as(sql).bind(&ids).bind(pair.0).bind(pair.1).fetch_all(db).await
+}
+
+async fn let_go(s: &AppState, me: &Account, other: &Account, unsaid: Unsaid) {
     crate::shield_media::forget(s, &unsaid.blobs).await;
-    for raw in unsaid.pictures {
-        let Ok(id) = Uuid::parse_str(&raw) else { continue };
-        let mime: Result<Option<String>, sqlx::Error> = async {
-            if still_said(&s.db, &raw).await? {
-                return Ok(None);
-            }
-            sqlx::query_scalar("SELECT mime FROM chat_images WHERE id = $1").bind(id).fetch_optional(&s.db).await
-        }
-        .await;
-        match mime {
-            Ok(Some(mime)) => {
+    match only_here(&s.db, PICTURES_ONLY_HERE, &unsaid.pictures, (me.id, other.id)).await {
+        Ok(pictures) => {
+            for (id, mime, _) in pictures {
                 if let Err(e) = crate::chat_images::remove(s, me, id, &mime).await {
                     log::warn!("{}: let go of dm picture {id}: {}", me.name, e.message());
                 }
             }
-            Ok(None) => {}
-            Err(e) => log::warn!("{}: let go of dm picture {id}: {e}", me.name),
         }
+        Err(e) => log::warn!("{}: let go of {} dm pictures: {e}", me.name, unsaid.pictures.len()),
     }
-    for raw in unsaid.audio {
-        let Ok(id) = Uuid::parse_str(&raw) else { continue };
-        let row: Result<Option<(String, Option<String>)>, sqlx::Error> = async {
-            if still_said(&s.db, &raw).await? {
-                return Ok(None);
-            }
-            sqlx::query_as("SELECT mime, posted_kind FROM chat_audio WHERE id = $1").bind(id).fetch_optional(&s.db).await
-        }
-        .await;
-        match row {
-            Ok(Some((mime, posted))) => {
+    match only_here(&s.db, AUDIO_ONLY_HERE, &unsaid.audio, (me.id, other.id)).await {
+        Ok(audio) => {
+            for (id, mime, posted) in audio {
                 if let Err(e) = crate::chat_audio::remove(s, me, id, &mime, posted.as_deref()).await {
                     log::warn!("{}: let go of dm voice message {id}: {}", me.name, e.message());
                 }
             }
-            Ok(None) => {}
-            Err(e) => log::warn!("{}: let go of dm voice message {id}: {e}", me.name),
         }
+        Err(e) => log::warn!("{}: let go of {} dm voice messages: {e}", me.name, unsaid.audio.len()),
     }
 }
 
@@ -832,7 +856,7 @@ async fn delete(State(s): State<AppState>, Name(name): Name, Me(me): Me, body: R
     let mut r = s.redis.clone();
     let unsaid = unsay(&s.db, &mut r, &me, &other, body.id).await?;
     log::info!("{}: deleted dm {} to {}", me.name, body.id, other.name);
-    let_go(&s, &me, unsaid).await;
+    let_go(&s, &me, &other, unsaid).await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -884,7 +908,7 @@ async fn delete_plaintext(State(s): State<AppState>, Name(name): Name, Me(me): M
         let (ids, unsaid) = unsay_plaintext(&s.db, &mut r, &me, &other).await?;
         deleted += ids.len();
         let last = (ids.len() as i64) < PURGE_BATCH;
-        let_go(&s, &me, unsaid).await;
+        let_go(&s, &me, &other, unsaid).await;
         if last {
             break;
         }
@@ -1639,4 +1663,174 @@ mod tests {
         mood_turn(&r, &me).await.expect("a mood goes again after the window");
     }
 
+    #[tokio::test]
+    #[ignore]
+    async fn a_deleted_dm_frees_only_media_said_nowhere_else() {
+        use crate::auth::tests::{row, test_db};
+
+        let pool = test_db().await;
+        let p = format!("lg{}-", std::process::id());
+        let me = row(&pool, &format!("{p}a"), Some("h")).await;
+        let you = row(&pool, &format!("{p}b"), Some("h")).await;
+        let third = row(&pool, &format!("{p}c"), Some("h")).await;
+        let room = format!("{p}room");
+        let picture = |posted: &'static str, a: Uuid, b: Uuid| {
+            let pool = pool.clone();
+            async move {
+                sqlx::query_scalar::<_, Uuid>(
+                    "INSERT INTO chat_images (id, mime, created_by, posted_kind, posted_dm_a, posted_dm_b, posted_group, posted_at)
+                     VALUES (gen_random_uuid(), 'image/webp', $2, $1, CASE WHEN $1 = 'dm' THEN LEAST($2, $3) END, CASE WHEN $1 = 'dm' THEN GREATEST($2, $3) END, CASE WHEN $1 = 'group' THEN 'g' END, now()) RETURNING id",
+                )
+                .bind(posted)
+                .bind(a)
+                .bind(b)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+            }
+        };
+        let voice = |a: Uuid, b: Uuid| {
+            let pool = pool.clone();
+            async move {
+                sqlx::query_scalar::<_, Uuid>(
+                    "INSERT INTO chat_audio (id, mime, bytes, duration_ms, created_by, posted_kind, posted_dm_a, posted_dm_b, posted_at)
+                     VALUES (gen_random_uuid(), 'audio/webm', 1, 1000, $1, 'dm', LEAST($1, $2), GREATEST($1, $2), now()) RETURNING id",
+                )
+                .bind(a)
+                .bind(b)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+            }
+        };
+
+        let loose = picture("dm", me, you).await;
+        let reversed = picture("dm", you, me).await;
+        let in_group_line = picture("dm", me, you).await;
+        let as_group_poster = picture("dm", me, you).await;
+        let in_other_dm = picture("dm", me, you).await;
+        let as_other_dm_poster = picture("dm", me, you).await;
+        let first_in_group = picture("group", me, you).await;
+        let other_pair = picture("dm", me, third).await;
+        let pictures = [loose, reversed, in_group_line, as_group_poster, in_other_dm, as_other_dm_poster, first_in_group, other_pair];
+
+        let voice_loose = voice(me, you).await;
+        let voice_in_group = voice(me, you).await;
+        let voice_in_other_dm = voice(me, you).await;
+        let voices = [voice_loose, voice_in_group, voice_in_other_dm];
+
+        let clip = Uuid::from_u128(rand::random());
+        crate::history::store(&pool, &room, "1729000000000-0", (&format!("{p}a"), Some(me)), "hi", Some(&format!("{first_in_group},{in_group_line}")), (Some(&format!("{clip},{as_group_poster},1000")), Some(&format!("{voice_in_group},1000"))), true, &[], None, &[])
+            .await
+            .unwrap();
+        let video = Video::parse(Some(&format!("{clip},{as_other_dm_poster},1000"))).unwrap();
+        let audio = Audio::parse(Some(&format!("{voice_in_other_dm},1000"))).unwrap();
+        insert(&pool, me, third, "again", Some(&format!("{other_pair}, {in_other_dm}")), None, (Some(&video), Some(&audio)), &[]).await.unwrap();
+
+        let mut asked: Vec<String> = pictures.iter().map(Uuid::to_string).collect();
+        asked.push("not a uuid".into());
+        asked.push(loose.to_string().to_uppercase());
+        let mut freed: Vec<Uuid> = only_here(&pool, PICTURES_ONLY_HERE, &asked, (me, you)).await.unwrap().into_iter().map(|(id, mime, _)| {
+            assert_eq!(mime, "image/webp");
+            id
+        }).collect();
+        freed.sort_unstable();
+        let mut want = vec![loose, reversed];
+        want.sort_unstable();
+        assert_eq!(freed, want, "only pictures sent to this pair and said nowhere else");
+        let back: Vec<Uuid> = only_here(&pool, PICTURES_ONLY_HERE, &asked, (you, me)).await.unwrap().into_iter().map(|(id, _, _)| id).collect();
+        assert_eq!(back.len(), 2, "either side of the pair");
+
+        let asked: Vec<String> = voices.iter().map(Uuid::to_string).collect();
+        let freed: Vec<(Uuid, String, Option<String>)> = only_here(&pool, AUDIO_ONLY_HERE, &asked, (me, you)).await.unwrap();
+        assert_eq!(freed, vec![(voice_loose, "audio/webm".to_string(), Some("dm".to_string()))]);
+        assert!(only_here(&pool, AUDIO_ONLY_HERE, &[], (me, you)).await.unwrap().is_empty());
+
+        sqlx::query("DELETE FROM chat_lines WHERE channel = $1").bind(&room).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM chat_images WHERE id = ANY($1)").bind(pictures.to_vec()).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM chat_audio WHERE id = ANY($1)").bind(voices.to_vec()).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![me, you, third]).execute(&pool).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_board_post_keeps_a_picture_a_dm_let_go_of() {
+        use crate::auth::tests::{row, test_db};
+
+        let pool = test_db().await;
+        let p = format!("lb{}-", std::process::id());
+        let me = row(&pool, &format!("{p}a"), Some("h")).await;
+        let you = row(&pool, &format!("{p}b"), Some("h")).await;
+        let board: Uuid = sqlx::query_scalar("INSERT INTO boards (slug, name, hue, slot_cap, bump_limit, post_max, position) VALUES ($1, $1, 1, 10, 10, 100, 992) RETURNING id")
+            .bind(format!("lb{}", std::process::id()))
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        let new_image = || {
+            let pool = pool.clone();
+            async move {
+                sqlx::query_scalar::<_, Uuid>(
+                    "INSERT INTO chat_images (id, mime, created_by, posted_kind, posted_dm_a, posted_dm_b, posted_at) VALUES (gen_random_uuid(), 'image/webp', $1, 'dm', LEAST($1, $2), GREATEST($1, $2), now()) RETURNING id",
+                )
+                .bind(me)
+                .bind(you)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+            }
+        };
+        let thumb = new_image().await;
+        let first = new_image().await;
+        let more = new_image().await;
+        let file_poster = new_image().await;
+        let video_poster = new_image().await;
+        let audio: Uuid = sqlx::query_scalar(
+            "INSERT INTO chat_audio (id, mime, bytes, duration_ms, created_by, posted_kind, posted_dm_a, posted_dm_b, posted_at) VALUES (gen_random_uuid(), 'audio/webm', 1, 1000, $1, 'dm', LEAST($1, $2), GREATEST($1, $2), now()) RETURNING id",
+        )
+        .bind(me)
+        .bind(you)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let video: Uuid = sqlx::query_scalar("INSERT INTO chat_videos (id, mime, bytes, duration_ms, poster, created_by) VALUES (gen_random_uuid(), 'video/mp4', 1, 1000, $1, $2) RETURNING id")
+            .bind(video_poster)
+            .bind(me)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        let thread: Uuid = sqlx::query_scalar("INSERT INTO board_threads (board_id, slug, subject, poster_hash, bump_limit, auto_archive, thumb_image_id) VALUES ($1, 'kept', 'kept', '\x01', 10, true, $2) RETURNING id")
+            .bind(board)
+            .bind(thumb)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO board_anons (thread_id, poster_hash, anon) VALUES ($1, '\x01', 'a1')").bind(thread).execute(&pool).await.unwrap();
+        let post: Uuid = sqlx::query_scalar("INSERT INTO board_posts (thread_id, author_id, poster_hash, anon, body, image_id, audio_id) VALUES ($1, $2, '\x01', 'a1', 'kept', $3, $4) RETURNING id")
+            .bind(thread)
+            .bind(me)
+            .bind(first)
+            .bind(audio)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO board_post_images (post_id, image_id, position) VALUES ($1, $2, 1)").bind(post).bind(more).execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO board_post_files (kind, mime, name, bytes, s3_key, poster, post_id) VALUES ('pdf', 'application/pdf', 'a.pdf', 1, 'k', $1, $2)").bind(file_poster).bind(post).execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO board_post_files (kind, mime, name, bytes, video_id) VALUES ('video', 'video/mp4', 'a.mp4', 1, $1)").bind(video).execute(&pool).await.unwrap();
+
+        let all = [thumb, first, more, file_poster, video_poster];
+        let asked: Vec<String> = all.iter().map(Uuid::to_string).collect();
+        assert!(only_here(&pool, PICTURES_ONLY_HERE, &asked, (me, you)).await.unwrap().is_empty(), "a board holds every one");
+        assert!(only_here(&pool, AUDIO_ONLY_HERE, &[audio.to_string()], (me, you)).await.unwrap().is_empty());
+
+        sqlx::query("DELETE FROM board_post_files WHERE poster = $1 OR video_id = $2").bind(file_poster).bind(video).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM board_post_images WHERE post_id = $1").bind(post).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM board_posts WHERE id = $1").bind(post).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM board_anons WHERE thread_id = $1").bind(thread).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM board_threads WHERE id = $1").bind(thread).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM boards WHERE id = $1").bind(board).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM chat_videos WHERE id = $1").bind(video).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM chat_images WHERE id = ANY($1)").bind(all.to_vec()).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM chat_audio WHERE id = $1").bind(audio).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![me, you]).execute(&pool).await.unwrap();
+    }
 }
