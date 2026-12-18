@@ -256,8 +256,9 @@ function LoggedIn({ me }: { me: string }) {
           <Button
             id="sec-logout"
             size="sm"
-            disabled={loggingOut}
+            aria-disabled={loggingOut}
             aria-busy={loggingOut}
+            className={loggingOut ? 'opacity-50' : undefined}
             onClick={() => {
               if (loggingOut) return;
               setLoggingOut(true);

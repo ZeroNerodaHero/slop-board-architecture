@@ -67,7 +67,7 @@ function Loaded({ name, page, mine, onSaved }: { name: string; page: AboutPage; 
     if (wasOpen.current && !open) editRef.current?.focus();
     wasOpen.current = open;
   }, [open]);
-  const meta = useMemo(() => (open && inPage ? { ...page, socials: previewSocials(draft, page.socials) } : page), [open, inPage, page, draft]);
+  const meta = useMemo(() => (open && inPage ? { ...page, socials: previewSocials(draft) } : page), [open, inPage, page, draft]);
   const edit = mine && (
     <Button
       id="socials-edit"
