@@ -60,10 +60,10 @@ function Head({ item }: { item: BulletinItem }) {
   )
 }
 
-function Frame({ pic }: { pic: string }) {
+function Frame({ pic, lead = false }: { pic: string; lead?: boolean }) {
   return (
     <span className="block h-full w-full overflow-hidden rounded-card border border-primaryStroke">
-      <img src={pic} alt="" className="h-full w-full object-cover" />
+      <img src={pic} alt="" loading={lead ? 'eager' : 'lazy'} decoding="async" className="h-full w-full object-cover" />
     </span>
   )
 }
@@ -117,15 +117,15 @@ const Tile = memo(function Tile({ item, place, cellW, cellH }: { item: BulletinI
       ) : null}
       {mode === 'grid' ? (
         <span className="grid min-h-0 flex-1 gap-1.5 overflow-hidden" style={{ gridTemplateColumns: 'repeat(' + gridPics.length + ', minmax(0, 1fr))' }}>
-          {gridPics.map((pic) => (
-            <Frame key={pic} pic={pic} />
+          {gridPics.map((pic, i) => (
+            <Frame key={pic} pic={pic} lead={i === 0} />
           ))}
         </span>
       ) : (
         <span className={cn('flex min-h-0 flex-1 gap-2 overflow-hidden', mode === 'side' ? 'flex-row' : 'flex-col')}>
           {mode === 'stack' && lead ? (
             <span className="block w-full shrink-0 overflow-hidden" style={{ height: Math.round(avail * 0.5) }}>
-              <Frame pic={lead} />
+              <Frame pic={lead} lead />
             </span>
           ) : null}
           {clamp > 0 && body.length ? (
@@ -141,19 +141,19 @@ const Tile = memo(function Tile({ item, place, cellW, cellH }: { item: BulletinI
           ) : null}
           {mode === 'side' && lead ? (
             <span className="block h-full shrink-0" style={{ width: sideW }}>
-              <Frame pic={lead} />
+              <Frame pic={lead} lead />
             </span>
           ) : null}
           {mode === 'poster' ? (
             <span className="block w-full shrink-0 overflow-hidden" style={{ height: posterH }}>
               {pics.length >= 2 && posterH < innerW * 0.55 ? (
                 <span className="grid h-full gap-1.5" style={{ gridTemplateColumns: 'repeat(' + Math.min(pics.length, wide ? 3 : 2) + ', minmax(0, 1fr))' }}>
-                  {pics.slice(0, wide ? 3 : 2).map((pic) => (
-                    <Frame key={pic} pic={pic} />
+                  {pics.slice(0, wide ? 3 : 2).map((pic, i) => (
+                    <Frame key={pic} pic={pic} lead={i === 0} />
                   ))}
                 </span>
               ) : lead ? (
-                <Frame pic={lead} />
+                <Frame pic={lead} lead />
               ) : null}
             </span>
           ) : null}

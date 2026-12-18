@@ -273,7 +273,7 @@ export function BoardHead({
   return (
     <section className={cn(TOP_VIEW, 'mb-6')}>
       <div className="relative h-36 overflow-hidden rounded-card bg-backgroundTertiary">
-        {chosen && <img src={chosen} alt="" className="h-full w-full object-cover" />}
+        {chosen && <img src={chosen} alt="" fetchPriority="high" decoding="async" className="h-full w-full object-cover" />}
         <div className="absolute inset-x-2 bottom-2 flex items-center justify-end gap-1">
           <BoardSearch board={board.slug} id={searchId} ghost />
           {!archived && (
