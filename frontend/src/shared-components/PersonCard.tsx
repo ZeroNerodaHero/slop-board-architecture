@@ -72,6 +72,7 @@ export function PersonCard({ id, person, at, side, actions, below, follow, hold 
   const edge = side ?? (at.column.left + at.column.width / 2 > w / 2 ? 'right' : 'left');
   const x = edge === 'right' ? at.column.left - GAP - CARD_W : at.column.right + GAP;
   const pressable = !!actions && actions.length > 0;
+  const interactive = pressable || !!below || !!follow;
   const least = GAP + (pressable ? ACTIONS_W : 0);
   const left = Math.max(least, Math.min(x, w - CARD_W - GAP));
   const over = left < at.column.right && left + CARD_W > at.column.left;
@@ -119,8 +120,8 @@ export function PersonCard({ id, person, at, side, actions, below, follow, hold 
       )}
       <div
         id={id}
-        role={pressable || below ? 'dialog' : 'tooltip'}
-        aria-label={pressable || below ? person.name : undefined}
+        role={interactive ? 'dialog' : 'tooltip'}
+        aria-label={interactive ? person.name : undefined}
         data-presence={presence}
         data-tint={held?.tint}
         style={held?.tint ? { backgroundImage: `linear-gradient(${held.tint}1f, ${held.tint}1f)` } : undefined}

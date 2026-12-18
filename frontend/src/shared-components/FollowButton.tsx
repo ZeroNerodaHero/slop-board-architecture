@@ -25,6 +25,7 @@ export function FollowButton({ id, name, small, compact, icon, className, onChan
   const following = useAtomValue(followingNamesAtom).has(name);
   const [busy, setBusy] = useState(false);
   const [hover, setHover] = useState(false);
+  const [focus, setFocus] = useState(false);
   const mine = me === name;
 
   async function toggle() {
@@ -40,7 +41,7 @@ export function FollowButton({ id, name, small, compact, icon, className, onChan
   if (mine) return null;
   const size = compact ? 12 : small ? 14 : 16;
   const label = cn(LABEL, compact ? 'gap-1' : 'gap-1.5', 'col-start-1 row-start-1');
-  const unfollowing = following && hover;
+  const unfollowing = following && (hover || focus);
   if (icon) {
     const word = following ? 'unfollow' : 'follow';
     const Glyph = unfollowing ? RiUserUnfollowLine : following ? RiUserFollowLine : RiUserAddLine;
@@ -56,7 +57,11 @@ export function FollowButton({ id, name, small, compact, icon, className, onChan
           onClick={() => void toggle()}
           onMouseEnter={() => setHover(true)}
           onMouseLeave={() => setHover(false)}
-          onBlur={() => setHover(false)}
+          onFocus={(e) => setFocus(e.currentTarget.matches(':focus-visible'))}
+          onBlur={() => {
+            setHover(false);
+            setFocus(false);
+          }}
           className={cn('h-7 w-7 shrink-0 p-0', unfollowing && 'border-decrease text-decrease hover:border-decrease', busy && 'opacity-40', className)}
         >
           <Glyph aria-hidden size={14} />
@@ -75,7 +80,11 @@ export function FollowButton({ id, name, small, compact, icon, className, onChan
         onClick={() => void toggle()}
         onMouseEnter={() => setHover(true)}
         onMouseLeave={() => setHover(false)}
-        onBlur={() => setHover(false)}
+        onFocus={(e) => setFocus(e.currentTarget.matches(':focus-visible'))}
+        onBlur={() => {
+          setHover(false);
+          setFocus(false);
+        }}
         className={cn(
           compact ? 'h-8 px-2 text-xs' : small ? 'px-2.5 py-1 text-sm' : 'px-3 py-1.5 text-sm',
           unfollowing && 'border-decrease text-decrease hover:border-decrease',
@@ -88,7 +97,7 @@ export function FollowButton({ id, name, small, compact, icon, className, onChan
             <RiUserAddLine aria-hidden size={size} />
             follow
           </span>
-          <span className={cn(label, (!following || hover) && 'invisible')}>
+          <span className={cn(label, (!following || unfollowing) && 'invisible')}>
             <RiUserFollowLine aria-hidden size={size} />
             following
           </span>
