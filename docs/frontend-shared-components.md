@@ -1029,3 +1029,10 @@ playing on its own. As tall as a picture is at most, five lines (`max-h-[7.5rem]
 pins list's `small` row. Every chat draws it: a group channel's, a direct message.
 One an admin took down (its poster goes with it) says "removed" instead; one this viewer may not
 see says so.
+
+## `frontend/src/shared-components/Motion.tsx`
+
+The spinner and the shake for files that may not animate on their own (the board's tests forbid
+`animate-` in `compose.tsx`). `BusySpinner` is the loader icon that turns (held still under
+reduced motion). `SHAKE` is the class for a wrong field; `shake(el)` replays it on the next wrong
+press.

@@ -1,8 +1,10 @@
+import { memo } from 'react'
+
 import { greenLine } from '@/app/board/catalog'
+import type { PreviewLead } from '@/app/board/new-thread'
 import { splitLinks } from '@/shared-components/LinkedText'
 import { cn } from '@/utils/cn'
 
-export type PreviewLead = { kind: 'image'; url: string } | { kind: 'chip'; label: string } | null
 
 const LABEL = 'mb-1 flex h-4 items-center justify-between font-code text-[11px] text-textTertiary'
 
@@ -24,7 +26,7 @@ function Line({ line }: { line: string }) {
   )
 }
 
-export function ThreadPreview({
+export const ThreadPreview = memo(function ThreadPreview({
   boardTitle,
   subject,
   text,
@@ -44,7 +46,7 @@ export function ThreadPreview({
         <span className="text-textSecondary">preview</span>
         <span className="text-primaryBlue">{`/${boardTitle}/ · op`}</span>
       </div>
-      <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto rounded-card border border-primaryStroke bg-backgroundSecondary p-3 [scrollbar-gutter:stable]">
+      <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto rounded-card border border-primaryStroke bg-backgroundSecondary p-3 [scrollbar-gutter:stable] focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue">
         <div className="flex items-center gap-2 font-code text-[11px] leading-[normal] text-textTertiary">
           <span className={cn('font-semibold', name ? 'text-primaryBlue' : 'text-increase')}>{name ?? 'anonymous'}</span>
           <span>just now</span>
@@ -69,4 +71,4 @@ export function ThreadPreview({
       </div>
     </div>
   )
-}
+})

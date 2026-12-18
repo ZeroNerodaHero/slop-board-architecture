@@ -1,0 +1,55 @@
+import { isFileDrag } from '@/infra/file-drop'
+
+export type PreviewLead = { kind: 'image'; url: string } | { kind: 'chip'; label: string } | null
+
+export type Notice = { tone: 'bad' | 'hint'; words: string } | null
+
+export interface LeadFile {
+  kind: string
+  url: string
+  file: { name: string }
+}
+
+export function leadOf(files: readonly LeadFile[], voice: string | null): PreviewLead {
+  const image = files.find((item) => item.kind === 'image')
+  if (image) return { kind: 'image', url: image.url }
+  const first = files[0]
+  if (first) return { kind: 'chip', label: first.file.name }
+  return voice ? { kind: 'chip', label: voice } : null
+}
+
+export function noticeOf({
+  vpn,
+  failed,
+  subject,
+  hasImage,
+  recording,
+  tried,
+  vpnWords
+}: {
+  vpn: boolean
+  failed: string | null
+  subject: string
+  hasImage: boolean
+  recording: boolean
+  tried: boolean
+  vpnWords: string
+}): Notice {
+  if (vpn) return { tone: 'bad', words: vpnWords }
+  if (failed) return { tone: 'bad', words: failed }
+  if (!tried) return null
+  if (!subject.trim()) return { tone: 'hint', words: 'subject needed' }
+  if (!hasImage) return { tone: 'hint', words: 'image needed' }
+  if (recording) return { tone: 'hint', words: 'stop recording first' }
+  return null
+}
+
+type OverEvent = { dataTransfer: Pick<DataTransfer, 'types' | 'dropEffect'> & { items?: DataTransfer['items'] }; preventDefault: () => void; stopPropagation: () => void }
+
+export function overFiles(e: OverEvent, own: boolean): boolean {
+  if (!isFileDrag(e.dataTransfer)) return false
+  e.preventDefault()
+  e.dataTransfer.dropEffect = 'copy'
+  if (own) e.stopPropagation()
+  return true
+}

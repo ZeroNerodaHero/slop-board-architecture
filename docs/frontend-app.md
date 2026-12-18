@@ -167,22 +167,31 @@ file, record voice, clear media) and post as on the left; a live op card on the 
 (`thread-preview.tsx`). Under 1024px it is one column with no preview, 520px wide or the phone
 sheet.
 
-The footer is one row that never moves: a 302x65 slot for the Cloudflare check, a 30px notice slot
-and cancel and start thread. The check slot is there for everyone from the first frame (blank
-when signed in or when Cloudflare does not ask); the widget arrives into it. The notice chip is
-always mounted and only toggles `invisible`. It says, first match wins: `turn off vpn to post`
-(red), a send or attach failure clamped to 8 words (red), `subject needed`, `image needed`,
-`stop recording first` (grey). The red states clear on the next press; a failure also clears on an
-edit.
+The footer is one row that never moves: a 302x65 slot for the Cloudflare check (signed out only),
+a 30px notice slot, and cancel and start thread. Whether the check slot is there is decided once,
+when the box opens: signed in, there is no slot; signed out, or while sign-in is still loading,
+the slot is there from the first frame and the widget arrives into it. The notice chip is always
+mounted and only toggles `invisible`; while there is nothing to say it holds no words, so a screen
+reader hears nothing. It says, first match wins: `turn off vpn to post` (red), a send or attach
+failure clamped to 8 words (red), then, only after a press of start thread with something
+missing, `subject needed`, `image needed` or `stop recording first` (grey). The red states clear on
+the next press; a failure also clears on an edit, on a good attach and on a remove. The logic is in
+`new-thread.ts` (`noticeOf`), so the tests can run it.
 
-Start thread is on when a subject is typed, an image is held, nothing is sending, and no mic
-prompt or recording is running. It never waits on the Cloudflare check: the send waits for the
-token itself. A vpn refusal does not disable it. The box takes vpn notices only from the press until
-that send settles, so a refusal from anywhere else still opens the usual modal. The split is a fixed 420px row, so a long post
+Start thread can always be pressed, except while a send runs: then it shows a spinner in place of
+the arrow, at the same width, and is busy. A press with the subject or the image missing marks the
+field (`aria-invalid`, a red border, the shake) and focuses the subject if that is the one
+missing. A press while the mic prompt or a recording is running only shows the hint. It never
+waits on the Cloudflare check: the send waits for the token itself. A vpn refusal does not
+disable it. The box takes vpn notices only from the press until that send settles, so a refusal
+from anywhere else still opens the usual modal. The split is a fixed 420px row, so a long post
 scrolls inside the field and the preview card and the footer stays put.
 
 Drop and paste work on the whole box (header, both panes, footer), not on the backdrop: a drop
-there goes to the board page, as before. Enter makes a new line in the post field. Post as is
+there goes to the board page, as before. The box keeps its drags to itself (`overFiles` in
+`new-thread.ts` and the stopped dragenter and dragleave): the board column behind it would
+otherwise refuse a pdf or a txt and keep its own `drop image` state on. The voice tile shows once
+recording starts, not while the mic prompt is up; clear media still cancels a prompt. Enter makes a new line in the post field. Post as is
 `anon` / `account`; signed out, account is dimmed with `sign in first` and anon is pressed, whatever
 the board's stored choice says.
 
@@ -191,7 +200,9 @@ the board's stored choice says.
 `export function ThreadPreview`: the new thread box's right pane, the op as it is being typed.
 The name (`anonymous` in green, or the account name in blue when posting as it), `just now`, an
 `op` chip, the subject (`subject` in grey while empty) and the post. The first attachment floats
-left of the text: a 132px picture, or a chip with the file name or `voice` and the clock.
+left of the text: the first picture if there is one (132px), else a chip with the first file's
+name, or `voice` and the clock (`leadOf` in `new-thread.ts`). It is memoised, so footer and tray
+changes do not redraw it.
 Greentext lines (`greenLine`) are green; links (`splitLinks`) are blue words, not links. The card
 scrolls inside its box.
 
