@@ -25,6 +25,7 @@ export function BansView({ tabs, onRefused }: { tabs: ReactNode; onRefused: () =
         {bans.rows?.map((b) => (
           <li key={b.id} className={ROW}>
             {b.user ? <span className="font-semibold">{b.user}</span> : <code className="font-code text-textSecondary">{banned(b)}</code>}
+            {b.reason && <span className="min-w-0 truncate">{b.reason}</span>}
             <When at={b.createdAt} />
             <span className="text-textSecondary">{b.expiresAt === null ? 'never ends' : `ends ${exact(b.expiresAt)}`}</span>
             <Button id={`ban-lift-${b.id}`} className="ml-auto" onClick={() => ask({ heading: `lift ban on ${banned(b)}?`, yes: 'lift', run: () => liftBan(b.id) })}>

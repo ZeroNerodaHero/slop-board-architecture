@@ -389,6 +389,7 @@ export interface BoardBan {
   netHashPrefix: string | null;
   expiresAt: number | null;
   createdAt: number;
+  reason: string;
 }
 
 export type BanScope = 'poster' | 'net';
