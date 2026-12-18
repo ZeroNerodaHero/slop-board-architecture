@@ -5877,6 +5877,7 @@
             error: str(e.error), duration_ms: nz(e.duration_ms),
           })),
         };
+        dp.slotsRead = (dp.slotsRead || 0) + 1;
       } catch (err) {
         if (err.message === 'signed out') throw err;
       }
@@ -6122,7 +6123,17 @@
     for (const x of d.querySelectorAll('.x, .foot button[type="button"], input')) x.disabled = on;
   }
   let armedAt = 0;
+  let submits = 0;
+  const CHECK_MS = 4000;
   const sending = { deploy: false, promote: false };
+  const owner = { deploy: 0, promote: 0 };
+  async function freshSlots() {
+    const before = dp.slotsRead || 0;
+    dp.at = 0;
+    const read = loadDeploys(true).then(() => !dp.error && (dp.slotsRead || 0) > before, () => false);
+    const late = new Promise((ok) => setTimeout(() => ok(false), CHECK_MS));
+    return Promise.race([read, late]);
+  }
   const armed = (e) => performance.now() >= armedAt && !(e && e.detail > 1);
   for (const b of [$slotGo, $promoteGo]) b.addEventListener('click', (e) => { if (!armed(e)) e.preventDefault(); });
   document.addEventListener('keydown', (e) => {
@@ -6132,7 +6143,7 @@
     }
   }, true);
   function openSlotDeploy(version, slot) {
-    if (dp.busy[slot]) return;
+    if (dp.busy[slot] || sending.deploy) return;
     if (runsAlready(slot, version)) {
       note(`${slot} is already on ${version}`);
       return;
@@ -6147,6 +6158,7 @@
     document.getElementById('slot-deploy-cancel').focus();
   }
   function openPromote(version) {
+    if (sending.promote) return;
     dp.promote = version;
     document.getElementById('slot-promote-title').textContent = `promote ${version}`;
     document.getElementById('slot-promote-voice').checked = false;
@@ -6170,57 +6182,60 @@
   for (const id of ['slot-promote-x', 'slot-promote-no']) document.getElementById(id).addEventListener('click', () => $slotPromote.close());
   document.getElementById('slot-deploy-form').addEventListener('submit', async (e) => {
     e.preventDefault();
-    if ($slotGo.disabled || !armed()) return;
+    if ($slotGo.disabled || sending.deploy || !armed()) return;
     const version = dp.pick;
     const slot = dp.go;
-    $slotGo.disabled = true;
-    holdDialog($slotDeploy, true);
-    dp.at = 0;
-    await loadDeploys(true);
-    holdDialog($slotDeploy, false);
-    $slotGo.disabled = false;
-    if (dp.pick !== version || dp.go !== slot || !$slotDeploy.open) return;
-    if (runsAlready(slot, version)) {
-      $slotDeploy.close();
-      note(`${slot} is already on ${version}`);
-      return;
-    }
-    $slotGo.disabled = true;
-    $slotGo.textContent = 'deploying';
-    holdDialog($slotDeploy, true);
+    const id = ++submits;
+    owner.deploy = id;
     sending.deploy = true;
+    $slotGo.disabled = true;
+    holdDialog($slotDeploy, true);
+    const fresh = await freshSlots();
+    if (owner.deploy !== id) return;
+    const stop = (text) => {
+      sending.deploy = false;
+      idle($slotGo, 'deploy');
+      holdDialog($slotDeploy, false);
+      if ($slotDeploy.open) $slotDeploy.close();
+      note(text);
+    };
+    if (!fresh) return stop(`could not check ${slot}, try again`);
+    if (dp.pick !== version || dp.go !== slot || !$slotDeploy.open) return stop(`could not check ${slot}, try again`);
+    if (runsAlready(slot, version)) return stop(`${slot} is already on ${version}`);
+    $slotGo.textContent = 'deploying';
     try {
       await deploySlot(version, slot);
     } finally {
-      sending.deploy = false;
+      if (owner.deploy === id) sending.deploy = false;
     }
-    if (dp.pick !== version || dp.go !== slot) return;
+    if (owner.deploy !== id) return;
     idle($slotGo, 'deploy');
     holdDialog($slotDeploy, false);
     if ($slotDeploy.open) $slotDeploy.close();
   });
   document.getElementById('slot-promote-form').addEventListener('submit', async (e) => {
     e.preventDefault();
-    if ($promoteGo.disabled || !armed()) return;
+    if ($promoteGo.disabled || sending.promote || !armed()) return;
     const version = dp.promote;
+    const id = ++submits;
+    owner.promote = id;
+    sending.promote = true;
     $promoteGo.disabled = true;
     holdDialog($slotPromote, true);
-    dp.at = 0;
-    await loadDeploys(true);
-    holdDialog($slotPromote, false);
-    $promoteGo.disabled = false;
-    if (dp.promote !== version || !$slotPromote.open) return;
-    if (runsAlready('main', version)) {
-      $slotPromote.close();
-      note(`main is already on ${version}`);
-      return;
-    }
-    $promoteGo.disabled = true;
+    const fresh = await freshSlots();
+    if (owner.promote !== id) return;
+    const stop = (text) => {
+      sending.promote = false;
+      idle($promoteGo, 'promote');
+      holdDialog($slotPromote, false);
+      if ($slotPromote.open) $slotPromote.close();
+      note(text);
+    };
+    if (!fresh || dp.promote !== version || !$slotPromote.open) return stop('could not check main, try again');
+    if (runsAlready('main', version)) return stop(`main is already on ${version}`);
     $promoteGo.textContent = 'promoting';
-    holdDialog($slotPromote, true);
     dp.busy.main = version;
     render();
-    sending.promote = true;
     try {
       const r = await sendJson('/api/monitor/slots/promote', { version, voice: document.getElementById('slot-promote-voice').checked });
       sending.promote = false;
@@ -6235,9 +6250,9 @@
       sending.promote = false;
       if (err.message !== 'signed out') note('promote to main failed: could not reach stats');
     } finally {
-      sending.promote = false;
+      if (owner.promote === id) sending.promote = false;
       delete dp.busy.main;
-      if (dp.promote === version) {
+      if (owner.promote === id) {
         idle($promoteGo, 'promote');
         holdDialog($slotPromote, false);
         if ($slotPromote.open) $slotPromote.close();
