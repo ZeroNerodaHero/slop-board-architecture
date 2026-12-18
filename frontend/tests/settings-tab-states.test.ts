@@ -27,6 +27,17 @@ test('the voice activity slider has a visible label', () => {
   assert.match(src('VoiceTab.tsx'), /<span className="text-sm font-semibold text-textSecondary">sensitivity<\/span>/);
 });
 
+test('failed groups hide the loading bones and show one notice', () => {
+  const file = src('GroupsTab.tsx');
+  assert.match(file, /loaded === false \? \(\s*<div aria-hidden className=\{GRID\}>/);
+  assert.match(file, /<Status id="group-status" text=\{loaded === false \? '' : status\} quiet \/>/);
+});
+
+test('the push to talk key slot is there in both modes', () => {
+  const slot = src('VoiceTab.tsx').match(/\{modeOffered\('ptt', VOICE_NO_KEYS\) && \(\s*<div id="voice-mode-slot"[\s\S]*?<\/div>/)?.[0] ?? '';
+  assert.match(slot, /\{mode === 'ptt' && \(/);
+});
+
 test('sound notes are 8 words or fewer', () => {
   for (const [, text] of src('SoundsSection.tsx').matchAll(/setNote\([`']([^`']+)[`']\)/g)) {
     assert.ok(text.split(/\s+/).length <= 8, text);
