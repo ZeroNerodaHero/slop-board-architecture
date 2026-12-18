@@ -55,7 +55,6 @@ const BOARD_HUES: [i16; 8] = [0, 35, 60, 130, 175, 210, 260, 310];
 const LIVE_FOR: Duration = Duration::from_secs(15 * 60);
 const LIVE_RETRY: Duration = Duration::from_secs(60);
 const LIVE_WAIT: Duration = Duration::from_secs(2);
-const MEMBER_STEPS: [i64; 10] = [10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000];
 const CARD_BANNER: f32 = 340.0;
 const CARD_SEAM: f32 = 3.0;
 const CARD_INSET: f32 = 56.0;
@@ -458,16 +457,6 @@ impl GroupCard {
         if self.icon.is_none() && self.banner.is_none() { Format::Png } else { Format::Jpeg }
     }
 
-    fn drawn_members(&self) -> String {
-        let n = self.members.max(0);
-        match MEMBER_STEPS.iter().rev().find(|&&step| n >= step) {
-            Some(&step) if step >= 1000 => format!("{}k+ members", step / 1000),
-            Some(&step) => format!("{step}+ members"),
-            None if n == 1 => "1 member".to_owned(),
-            None => format!("{n} members"),
-        }
-    }
-
     fn members_words(&self) -> String {
         if self.members == 1 {
             "1 member".to_owned()
@@ -481,7 +470,7 @@ impl GroupCard {
     }
 
     fn version(&self) -> String {
-        let (members, icon, banner, accent) = (self.drawn_members(), format!("{:?}", self.icon), format!("{:?}", self.banner), css(accent_of(&self.color)));
+        let (members, icon, banner, accent) = (self.members_words(), format!("{:?}", self.icon), format!("{:?}", self.banner), css(accent_of(&self.color)));
         let ink = self.ink().map_or_else(|| "auto".to_owned(), css);
         fingerprint(&["group", GROUP_RENDER, &self.name, &self.slug, &self.title(), &accent, &ink, &members, &icon, &banner, &flat(&self.about)])
     }
@@ -1225,7 +1214,7 @@ async fn group_image(State(s): State<AppState>, asked: HeaderMap, Path(file): Pa
     }
     let icon = if card.icon.is_some() { crate::group_mod::picture_bytes(&s, &name, false).await } else { None };
     let background = if card.banner.is_some() { crate::group_mod::picture_bytes(&s, &name, true).await } else { None };
-    let art = GroupArt { background, accent: accent_of(&card.color), ink: card.ink(), icon, name: card.title(), members: card.drawn_members(), about: card.about.clone(), seed: card.name.clone() };
+    let art = GroupArt { background, accent: accent_of(&card.color), ink: card.ink(), icon, name: card.title(), members: card.members_words(), about: card.about.clone(), seed: card.name.clone() };
     draw(&asked, spot, move || render_group(&art)).await
 }
 
@@ -1988,23 +1977,14 @@ mod tests {
     }
 
     #[test]
-    fn a_join_or_leave_keeps_the_group_image_url() {
+    fn a_join_or_leave_draws_the_exact_count() {
         let mut g = group(true);
         let twelve = g.version();
         g.members = 13;
-        assert_eq!(g.version(), twelve);
-        assert_eq!(g.drawn_members(), "10+ members");
-        g.members = 9;
         assert_ne!(g.version(), twelve);
-        assert_eq!(g.drawn_members(), "9 members");
+        assert_eq!(g.members_words(), "13 members");
         g.members = 1;
-        assert_eq!(g.drawn_members(), "1 member");
-        for (n, words) in [(0, "0 members"), (20, "20+ members"), (199, "100+ members"), (1500, "1k+ members"), (12000, "10k+ members"), (-3, "0 members")] {
-            g.members = n;
-            assert_eq!(g.drawn_members(), words, "{n}");
-        }
-        g.members = 12;
-        assert_eq!(group_head("https://x", Some(&g)).description, "12 members");
+        assert_eq!(g.members_words(), "1 member");
     }
 
     #[test]

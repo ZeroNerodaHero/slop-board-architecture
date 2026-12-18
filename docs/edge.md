@@ -119,9 +119,8 @@ that), retried after a minute when postgres fails or takes over 2 s, and the car
 numbers meanwhile. With no numbers at all the name and the invite line sit in the middle.
 
 Group cards (`group_svg`): the banner or the face banner in the group colour, the icon or face, the
-name, the members and the about. The members drawn (and hashed) are exact up to 9, then `10+`, `20+`,
-`50+`, `100+`, `200+`, `500+`, `1k+`, `2k+`, `5k+`, `10k+`, so a join or leave rarely changes the url;
-the head description keeps the exact count. `GROUP_RENDER` is in the group `?v=` hash; bump it when
+name, the exact member count and the about; a join or leave changes the url, and the new card draws in
+well under a second. `GROUP_RENDER` is in the group `?v=` hash; bump it when
 the group card changes so Discord refetches.
 
 Images (`/api/og/site.<png|jpg>`, `/api/og/groups/<name>.<png|jpg>`, `/api/og/about/<name>.<png|jpg>`):
