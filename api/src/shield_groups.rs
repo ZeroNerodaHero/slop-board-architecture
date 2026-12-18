@@ -746,19 +746,25 @@ pub(crate) async fn wraps_core(db: &PgPool, group: &str, me: Uuid, body: &WrapsB
 
 pub(crate) async fn remove(db: &PgPool, user: Uuid, group: &str) -> Result<(bool, Option<i64>), sqlx::Error> {
     let mut tx = db.begin().await?;
-    let gone = sqlx::query("DELETE FROM memberships WHERE user_id = $1 AND group_name = $2").bind(user).bind(group).execute(&mut *tx).await?.rows_affected() > 0;
+    let removed = remove_in(&mut tx, user, group).await?;
+    tx.commit().await?;
+    Ok(removed)
+}
+
+pub(crate) async fn remove_in(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, user: Uuid, group: &str) -> Result<(bool, Option<i64>), sqlx::Error> {
+    sqlx::query("SELECT 1 FROM groups WHERE name = $1 FOR NO KEY UPDATE").bind(group).execute(&mut **tx).await?;
+    let gone = sqlx::query("DELETE FROM memberships WHERE user_id = $1 AND group_name = $2").bind(user).bind(group).execute(&mut **tx).await?.rows_affected() > 0;
     let since: Option<i64> = if gone {
         sqlx::query_scalar(
             "UPDATE groups SET shield_rotate_since = now() WHERE name = $1 AND shield_id IS NOT NULL
              RETURNING (EXTRACT(EPOCH FROM shield_rotate_since) * 1000)::bigint",
         )
         .bind(group)
-        .fetch_optional(&mut *tx)
+        .fetch_optional(&mut **tx)
         .await?
     } else {
         None
     };
-    tx.commit().await?;
     Ok((gone, since))
 }
 

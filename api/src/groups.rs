@@ -35,6 +35,7 @@ const SLUG_LOCK: i64 = 839_203;
 pub(crate) const DEFAULT_GROUPS_PER_OWNER: i64 = 2;
 const TEXT_CHANNELS_PER_SERVER: i64 = 20;
 const VOICE_CHANNELS_PER_SERVER: i64 = 4;
+pub(crate) const CHANNELS_PER_SERVER: usize = (TEXT_CHANNELS_PER_SERVER + VOICE_CHANNELS_PER_SERVER) as usize;
 const MESSAGES_PER_CHANNEL: usize = 100;
 pub(crate) const GENERAL: &str = "general";
 const VOICE_CHANNEL: &str = "voice";
@@ -402,10 +403,6 @@ pub(crate) async fn add_member(db: &PgPool, user: Uuid, name: &str, group: &str)
     Ok(done.rows_affected() > 0)
 }
 
-pub(crate) async fn drop_member(db: &PgPool, user: Uuid, group: &str) -> Result<(bool, Option<i64>), sqlx::Error> {
-    crate::shield_groups::remove(db, user, group).await
-}
-
 pub(crate) async fn set_favorite(db: &PgPool, user: Uuid, group: &str, on: bool) -> Result<(), ApiError> {
     let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM groups WHERE name = $1)").bind(group).fetch_one(db).await?;
     if !exists {
@@ -683,23 +680,31 @@ async fn join(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me, 
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
+pub(crate) async fn leave_group(db: &PgPool, user: Uuid, group: &str) -> Result<(bool, Option<i64>), ApiError> {
+    let mut tx = db.begin().await?;
+    sqlx::query("SELECT 1 FROM groups WHERE name = $1 FOR NO KEY UPDATE").bind(group).execute(&mut *tx).await?;
+    let (owner, owners, members): (bool, i64, i64) = sqlx::query_as(
+        "SELECT EXISTS (SELECT 1 FROM memberships WHERE user_id = $1 AND group_name = $2 AND owner),
+                (SELECT count(*) FROM memberships WHERE group_name = $2 AND owner),
+                (SELECT count(*) FROM memberships WHERE group_name = $2)",
+    )
+    .bind(user)
+    .bind(group)
+    .fetch_one(&mut *tx)
+    .await?;
+    if owner && owners <= 1 && members > 1 {
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "name another owner first"));
+    }
+    let removed = crate::shield_groups::remove_in(&mut tx, user, group).await?;
+    tx.commit().await?;
+    Ok(removed)
+}
+
 async fn leave(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me) -> Result<StatusCode, ApiError> {
     let me = me.ok_or_else(not_logged_in)?;
     let group = group_name(&group)?;
-    let owner: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM memberships WHERE user_id = $1 AND group_name = $2 AND owner)")
-        .bind(me.id)
-        .bind(&group)
-        .fetch_one(&s.db)
-        .await?;
-    if owner {
-        let owners: i64 = sqlx::query_scalar("SELECT count(*) FROM memberships WHERE group_name = $1 AND owner").bind(&group).fetch_one(&s.db).await?;
-        let members: i64 = sqlx::query_scalar("SELECT count(*) FROM memberships WHERE group_name = $1").bind(&group).fetch_one(&s.db).await?;
-        if owners <= 1 && members > 1 {
-            return Err(ApiError::new(StatusCode::FORBIDDEN, "name another owner first"));
-        }
-    }
+    let (gone, rotate) = leave_group(&s.db, me.id, &group).await?;
     crate::group_mod::drop_roles(&s.db, &group, me.id).await?;
-    let (gone, rotate) = drop_member(&s.db, me.id, &group).await?;
     if gone {
         log::info!("{}: left {group}", me.name);
         crate::voice::drop_from_voice(&s, &group, me.id).await;
@@ -770,17 +775,26 @@ pub(crate) async fn delete_if_empty(s: &AppState, group: &str) -> Result<(), sql
     Ok(())
 }
 
+async fn may_delete(db: &PgPool, group: &str, who: Uuid) -> Result<Option<bool>, sqlx::Error> {
+    let row: Option<(bool, bool, bool)> = sqlx::query_as(
+        "SELECT g.created_by_id IS NOT DISTINCT FROM $2,
+                EXISTS (SELECT 1 FROM memberships m WHERE m.group_name = g.name AND m.user_id = $2 AND m.owner),
+                EXISTS (SELECT 1 FROM memberships m WHERE m.group_name = g.name AND m.owner)
+                OR NOT EXISTS (SELECT 1 FROM memberships m WHERE m.group_name = g.name AND m.user_id = $2)
+         FROM groups g WHERE g.name = $1",
+    )
+    .bind(group)
+    .bind(who)
+    .fetch_optional(db)
+    .await?;
+    Ok(row.map(|(made_it, owner, kept_from_maker)| owner || (made_it && !kept_from_maker)))
+}
+
 async fn remove(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me) -> Result<StatusCode, ApiError> {
     let who = me.ok_or_else(not_logged_in)?;
     let group = group_name(&group)?;
-    let made_by: Option<Option<Uuid>> = sqlx::query_scalar("SELECT created_by_id FROM groups WHERE name = $1").bind(&group).fetch_optional(&s.db).await?;
-    let Some(made_by) = made_by else { return Err(no_such_group()) };
-    let owner: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM memberships WHERE user_id = $1 AND group_name = $2 AND owner)")
-        .bind(who.id)
-        .bind(&group)
-        .fetch_one(&s.db)
-        .await?;
-    if made_by != Some(who.id) && !owner && !s.admins.iter().any(|a| a.id == who.id) {
+    let Some(mine) = may_delete(&s.db, &group, who.id).await? else { return Err(no_such_group()) };
+    if !mine && !s.admins.iter().any(|a| a.id == who.id) {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "not your group"));
     }
     crate::emotes::drop_group(&s, &group).await;
@@ -1212,6 +1226,7 @@ async fn set_channel_cooldown(
     if !(0..=MAX_CHANNEL_COOLDOWN_SECS).contains(&body.seconds) {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, format!("cooldown: 0 to {MAX_CHANNEL_COOLDOWN_SECS} seconds")));
     }
+    let server = crate::group_mod::server(&s.db, &server).await?;
     if !member(&s.db, who.id, &server).await? {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "join the server first"));
     }
@@ -1284,14 +1299,15 @@ struct ChannelEdit {
     about: Option<String>,
 }
 
-async fn reaches_channel(db: &PgPool, who: Uuid, server: &str, channel: &str, admin: bool) -> Result<(), ApiError> {
-    if !admin && !member(db, who, server).await? {
+async fn reaches_channel(db: &PgPool, who: Uuid, server: &str, channel: &str, admin: bool) -> Result<String, ApiError> {
+    let server = crate::group_mod::server(db, server).await?;
+    if !admin && !member(db, who, &server).await? {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "join the server first"));
     }
-    if !may_see(db, server, channel, Some(who), admin).await? {
+    if !may_see(db, &server, channel, Some(who), admin).await? {
         return Err(ApiError::new(StatusCode::NOT_FOUND, "no such channel"));
     }
-    Ok(())
+    Ok(server)
 }
 
 async fn edit_channel(
@@ -1303,7 +1319,7 @@ async fn edit_channel(
     let who = me.ok_or_else(not_logged_in)?;
     let Json(body) = body?;
     let (server, channel) = channel_names(&group, &channel)?;
-    reaches_channel(&s.db, who.id, &server, &channel, s.admins.iter().any(|a| a.id == who.id)).await?;
+    let server = reaches_channel(&s.db, who.id, &server, &channel, s.admins.iter().any(|a| a.id == who.id)).await?;
     if body.name.is_none() && body.about.is_none() {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "a name or an about"));
     }
@@ -1401,7 +1417,7 @@ async fn edit_channel(
 async fn delete_channel(State(s): State<AppState>, Path((group, channel)): Path<(String, String)>, Me(me): Me) -> Result<StatusCode, ApiError> {
     let who = me.ok_or_else(not_logged_in)?;
     let (server, channel) = channel_names(&group, &channel)?;
-    reaches_channel(&s.db, who.id, &server, &channel, s.admins.iter().any(|a| a.id == who.id)).await?;
+    let server = reaches_channel(&s.db, who.id, &server, &channel, s.admins.iter().any(|a| a.id == who.id)).await?;
     let row: Option<(Option<Uuid>, bool)> = sqlx::query_as("SELECT created_by_id, home FROM channels WHERE server = $1 AND name = $2")
         .bind(&server)
         .bind(&channel)
@@ -1664,6 +1680,60 @@ mod tests {
 
         sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
         sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![gone, plain, owner, admin]).execute(&pool).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn only_an_owner_deletes_and_the_maker_only_of_an_ownerless_group_they_are_in() {
+        use crate::auth::tests::{row, test_db};
+        let pool = test_db().await;
+        let run = std::process::id();
+        let group = format!("del{run}");
+        let maker = row(&pool, &format!("del{run}-mk"), Some("h")).await;
+        let owner = row(&pool, &format!("del{run}-own"), Some("h")).await;
+        let plain = row(&pool, &format!("del{run}-pl"), Some("h")).await;
+        sqlx::query("INSERT INTO groups (name, badge, color, created_by_id) VALUES ($1, 'DEL', '#5865f2', $2)").bind(&group).bind(maker).execute(&pool).await.unwrap();
+        for user in [maker, owner, plain] {
+            sqlx::query("INSERT INTO memberships (name, group_name, user_id, owner) SELECT name, $1, id, id = $3 FROM users WHERE id = $2")
+                .bind(&group)
+                .bind(user)
+                .bind(owner)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        assert_eq!(may_delete(&pool, &group, owner).await.unwrap(), Some(true));
+        assert_eq!(may_delete(&pool, &group, maker).await.unwrap(), Some(false), "the maker who handed it on");
+        assert_eq!(may_delete(&pool, &group, plain).await.unwrap(), Some(false));
+        assert_eq!(may_delete(&pool, &format!("nope{run}"), owner).await.unwrap(), None);
+
+        sqlx::query("UPDATE memberships SET owner = false WHERE group_name = $1").bind(&group).execute(&pool).await.unwrap();
+        assert_eq!(may_delete(&pool, &group, maker).await.unwrap(), Some(true), "nobody owns it, so its maker still can");
+        assert_eq!(may_delete(&pool, &group, plain).await.unwrap(), Some(false));
+        sqlx::query("DELETE FROM memberships WHERE group_name = $1 AND user_id = $2").bind(&group).bind(maker).execute(&pool).await.unwrap();
+        assert_eq!(may_delete(&pool, &group, maker).await.unwrap(), Some(false), "a kicked or banned maker");
+
+        sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![maker, owner, plain]).execute(&pool).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_channel_of_a_missing_group_is_not_found() {
+        use crate::auth::tests::{row, test_db};
+        let pool = test_db().await;
+        let run = std::process::id();
+        let who = row(&pool, &format!("miss{run}"), Some("h")).await;
+        let gone = format!("miss{run}");
+        let s = crate::test_state(pool.clone(), crate::shield::Config::from_vars(|_| None)).await;
+        let me = || Me(Some(crate::auth::Account { id: who, name: format!("miss{run}") }));
+        let err = reaches_channel(&pool, who, &gone, "general", false).await.unwrap_err();
+        assert_eq!((err.status(), err.message()), (StatusCode::NOT_FOUND, "no such group"));
+        let err = set_channel_cooldown(State(s.clone()), Path((gone.clone(), "general".into())), me(), Ok(Json(ChannelCooldown { seconds: 5 }))).await.unwrap_err();
+        assert_eq!((err.status(), err.message()), (StatusCode::NOT_FOUND, "no such group"));
+        let err = delete_channel(State(s.clone()), Path((gone.clone(), "general".into())), me()).await.unwrap_err();
+        assert_eq!(err.status(), StatusCode::NOT_FOUND);
+        sqlx::query("DELETE FROM users WHERE id = $1").bind(who).execute(&pool).await.unwrap();
     }
 
     #[tokio::test]
@@ -2098,7 +2168,7 @@ mod tests {
         is_group_limit(add_member(&pool, who, &name, &groups[100]).await.expect_err("the 101st"));
         is_group_limit(make_group(&pool, who, &name, &format!("{prefix}made"), "T", "#ffffff", "", true, 2).await.expect_err("making one is joining one"));
         assert_eq!(memberships_of(&pool, who).await, 100);
-        assert!(drop_member(&pool, who, &groups[0]).await.unwrap().0);
+        assert!(crate::shield_groups::remove(&pool, who, &groups[0]).await.unwrap().0);
         let (slug, _) = make_group(&pool, who, &name, &format!("{prefix}made"), "T", "#ffffff", "", true, 2).await.expect("room again after leaving");
         assert!(slug.starts_with(&prefix));
         assert_eq!(memberships_of(&pool, who).await, 100);
@@ -2216,7 +2286,7 @@ mod tests {
         set_favorite(&pool, who, &groups[1], true).await.unwrap();
         set_favorite(&pool, who, &groups[1], false).await.expect("unfavorite");
         assert_eq!(favorites(groups[1].clone()).await, 0);
-        assert!(drop_member(&pool, who, &groups[0]).await.unwrap().0);
+        assert!(crate::shield_groups::remove(&pool, who, &groups[0]).await.unwrap().0);
         assert_eq!(favorites(groups[0].clone()).await, 0, "leaving drops the favorite");
         assert_eq!(set_favorite(&pool, who, &groups[0], true).await.expect_err("left").status(), StatusCode::FORBIDDEN);
         add_member(&pool, who, &name, &groups[0]).await.unwrap();
