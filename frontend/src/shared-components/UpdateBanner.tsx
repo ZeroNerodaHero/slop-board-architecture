@@ -5,7 +5,8 @@ import { FIRST_STEP, type InstallStep, type NativeUpdate, stepText, watchUpdates
 import { Button } from '@/shared-components/Button';
 import { Tooltip } from '@/shared-components/Tooltip';
 
-const UpdateDialog = lazy(() => import('@/shared-components/UpdateDialog').then((m) => ({ default: m.UpdateDialog })));
+const loadUpdateDialog = () => import('@/shared-components/UpdateDialog');
+const UpdateDialog = lazy(() => loadUpdateDialog().then((m) => ({ default: m.UpdateDialog })));
 
 type Install = { at: 'idle' } | { at: 'working'; step: InstallStep } | { at: 'failed'; open: boolean };
 
@@ -36,6 +37,9 @@ export function UpdateBanner() {
   const [install, setInstall] = useState<Install>({ at: 'idle' });
 
   useEffect(() => watchUpdates(__BUILD__, setBuild, setNative), []);
+  useEffect(() => {
+    if (native) loadUpdateDialog().catch(() => undefined);
+  }, [native]);
 
   const shown = native ? `native:${native.version}` : build ? `web:${build}` : null;
   if (!shown || shown === dismissed) return null;
