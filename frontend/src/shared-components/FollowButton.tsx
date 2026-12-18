@@ -86,7 +86,7 @@ export function FollowButton({ id, name, small, compact, icon, className, onChan
           setFocus(false);
         }}
         className={cn(
-          compact ? 'h-8 px-2 text-xs' : small ? 'px-2.5 py-1 text-sm' : 'px-3 py-1.5 text-sm',
+          compact ? 'h-8 px-2 text-xs' : small ? 'px-2.5 py-1 text-sm max-md:min-h-11' : 'px-3 py-1.5 text-sm',
           unfollowing && 'border-decrease text-decrease hover:border-decrease',
           busy && 'opacity-40',
           className

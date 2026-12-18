@@ -28,7 +28,7 @@ test('the passkey toast closes settings first so it shows on top', () => {
 });
 
 test('the push to talk note is 8 words or fewer', () => {
-  const text = src('user-modal/VoiceTab.tsx').match(/id="voice-ptt-note"[^>]*>([\s\S]*?)<\/p>/)?.[1].trim() ?? '';
+  const text = src('user-modal/VoiceTab.tsx').match(/release delay\s*<Info tip="([^"]*)"/)?.[1].trim() ?? '';
   assert.ok(text.length > 0);
   assert.ok(text.split(/\s+/).length <= 8, text);
 });

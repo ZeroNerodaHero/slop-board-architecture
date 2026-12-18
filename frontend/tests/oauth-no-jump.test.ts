@@ -20,8 +20,9 @@ test('linked logins hold their size while loading or failed', () => {
   assert.match(sec, /function LinkedLoginsSkeleton[\s\S]*?PROVIDER_GUESS[\s\S]*?<Bone className=\{SLOT_BONE\} \/>/);
   assert.match(
     sec,
-    /\) : !linked \? \(\s*failed && p === shown\[0\] \?[\s\S]*?id="sec-linked-retry"[\s\S]*?try again[\s\S]*?<span aria-hidden className=\{SLOT_BONE\} \/>[\s\S]*?<Bone className=\{SLOT_BONE\} \/>[\s\S]*?\) : providers\.includes\(p\) \?/
+    /\) : !linked \? \(\s*failed \? \(\s*<span aria-hidden className=\{SLOT_BONE\} \/>[\s\S]*?<Bone className=\{SLOT_BONE\} \/>[\s\S]*?\) : providers\.includes\(p\) \?/
   );
+  assert.match(sec, /\{failed && !linked && \(\s*<div id="sec-linked-failed" className="absolute inset-0[\s\S]*?could not load[\s\S]*?id="sec-linked-retry"/);
   assert.equal(sec.match(/try again/g)?.length, 1);
 });
 

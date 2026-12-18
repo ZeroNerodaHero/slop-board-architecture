@@ -13,9 +13,26 @@ const PageCell = memo(function PageCell({ b, meta, name, id }: { b: AboutBlock; 
   );
 });
 
-export function PageView({ blocks, cols, meta, name, id }: { blocks: readonly AboutBlock[]; cols: number; meta: PageMeta; name: string; id?: string }) {
+export function PageView({
+  blocks,
+  cols,
+  meta,
+  name,
+  id,
+  keepSocials = false
+}: {
+  blocks: readonly AboutBlock[];
+  cols: number;
+  meta: PageMeta;
+  name: string;
+  id?: string;
+  keepSocials?: boolean;
+}) {
   const socials = meta.socials.links.length;
-  const shown = useMemo(() => gridded(blocks, cols).filter((b) => !isBlank(b, socials)), [blocks, cols, socials]);
+  const shown = useMemo(
+    () => gridded(blocks, cols).filter((b) => !isBlank(b, socials) || (keepSocials && b.kind === 'socials')),
+    [blocks, cols, socials, keepSocials]
+  );
   const [frame, setFrame] = useState<HTMLDivElement | null>(null);
   const fit = fitOf(useLocalWidth(frame));
   return (

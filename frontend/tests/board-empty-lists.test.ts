@@ -13,7 +13,7 @@ const thread = read('app/board/ThreadPage.tsx')
 test('an empty board or a list with every thread hidden says so in every thread list', () => {
   assert.match(catalog, /total > 0 \? 'no threads match' : 'no threads yet'/)
   assert.match(catalog, /if \(cards\.length === 0\) return <NoThreads id=\{`\$\{id\}-empty`\} total=\{total\} \/>/)
-  assert.match(board, /if \(cards\.length === 0\) return <NoThreads id="board-list-empty" total=\{total\} \/>/)
+  assert.match(board, /if \(cards\.length === 0\) return <NoThreads id="board-list-empty" total=\{total\} className="mt-1" \/>/)
   assert.match(sidebar, /if \(active\.length === 0\) return <NoThreads id="thread-list-empty" total=\{total\}/)
 })
 

@@ -25,7 +25,7 @@ export function Who({
     <span className={cn('flex min-w-0 items-center gap-1.5', className)}>
       <span className="truncate font-semibold">{name}</span>
       {verified && (
-        <Tooltip content="verified">
+        <Tooltip content="has an account">
           <span role="img" aria-label="has an account" className={cn('shrink-0 text-increase', lift && 'relative')}>
             ✓
           </span>

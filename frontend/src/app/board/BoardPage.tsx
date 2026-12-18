@@ -35,7 +35,7 @@ function readView(): BoardView {
 
 function BoardList({ slug, cards, color, total }: { slug: string; cards: ThreadCard[]; color: string; total: number | null }) {
   const now = useNow()
-  if (cards.length === 0) return <NoThreads id="board-list-empty" total={total} />
+  if (cards.length === 0) return <NoThreads id="board-list-empty" total={total} className="mt-1" />
   return (
     <ul id="board-list" className="min-h-0 flex-1 overflow-y-auto">
       {cards.map((card) => (

@@ -200,7 +200,7 @@ export function AuthForm({ onDone }: AuthFormProps) {
         {human.widget}
         {human.failed ? (
           <Button key="retry" id="auth-submit" type="button" variant="primary" data-intent="retry" className={cn(BUTTON, 'w-full')} onClick={human.retry}>
-            try check again
+            retry human check
           </Button>
         ) : (
           <Button
@@ -208,7 +208,7 @@ export function AuthForm({ onDone }: AuthFormProps) {
             type="submit"
             variant="primary"
             data-intent={intent ?? 'continue'}
-            className={cn(BUTTON, 'relative w-full')}
+            className={cn(BUTTON, 'relative w-full', working && 'disabled:opacity-100')}
             disabled={working || !name || !password || unmet || !human.ready}
             aria-busy={working}
             aria-label={submitLabel(intent)}

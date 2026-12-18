@@ -259,7 +259,7 @@ function LoggedIn({ me }: { me: string }) {
             size="sm"
             aria-disabled={loggingOut}
             aria-busy={loggingOut}
-            className={loggingOut ? 'opacity-50' : undefined}
+            className={loggingOut ? 'cursor-not-allowed opacity-50 hover:border-primaryStroke hover:bg-backgroundSecondary' : undefined}
             onClick={() => {
               if (loggingOut) return;
               setLoggingOut(true);
@@ -433,20 +433,7 @@ function LinkedLogins() {
                     )}
                   </span>
                 ) : !linked ? (
-                  failed && p === shown[0] ? (
-                    <Button
-                      id="sec-linked-retry"
-                      size="sm"
-                      className="shrink-0"
-                      onClick={() => {
-                        setStatus('');
-                        setFailed(false);
-                        readLinked();
-                      }}
-                    >
-                      try again
-                    </Button>
-                  ) : failed ? (
+                  failed ? (
                     <span aria-hidden className={SLOT_BONE} />
                   ) : (
                     <Bone className={SLOT_BONE} />
@@ -472,6 +459,22 @@ function LinkedLogins() {
           })}
         </ul>
         <p className="sr-only">{OAUTH_MARK_WORDS}</p>
+        {failed && !linked && (
+          <div id="sec-linked-failed" className="absolute inset-0 flex flex-col items-center justify-center gap-3 rounded-card bg-background text-center">
+            <p className="text-sm text-textSecondary">could not load</p>
+            <Button
+              id="sec-linked-retry"
+              size="sm"
+              onClick={() => {
+                setStatus('');
+                setFailed(false);
+                readLinked();
+              }}
+            >
+              try again
+            </Button>
+          </div>
+        )}
       </div>
       {sure && (
         <ConfirmDialog

@@ -16,7 +16,7 @@ test('a failed human check can be tried again', () => {
   assert.match(src('shared-components/AuthForm.tsx'), /useTurnstile\('auth-turnstile', 'auth-submit'\)/);
   assert.match(src('app/auth/OAuthPage.tsx'), /useTurnstile\('oauth-turnstile', 'oauth-submit'\)/);
   for (const file of ['shared-components/AuthForm.tsx', 'app/auth/OAuthPage.tsx']) {
-    assert.match(src(file), /human\.failed \? \([\s\S]*?onClick=\{human\.retry\}>\s*try check again/, file);
+    assert.match(src(file), /human\.failed \? \([\s\S]*?onClick=\{human\.retry\}>\s*retry human check/, file);
   }
 });
 

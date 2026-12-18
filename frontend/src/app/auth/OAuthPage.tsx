@@ -332,10 +332,10 @@ function PickName() {
             </Link>
           ) : human.failed ? (
             <Button key="retry" id="oauth-submit" type="button" variant="primary" className={cn(BUTTON, 'w-full')} onClick={human.retry}>
-              try check again
+              retry human check
             </Button>
           ) : (
-            <Button id="oauth-submit" type="submit" variant="primary" className={cn(BUTTON, 'relative w-full')} disabled={!ready} aria-busy={busy} aria-label="claim">
+            <Button id="oauth-submit" type="submit" variant="primary" className={cn(BUTTON, 'relative w-full', busy && 'disabled:opacity-100')} disabled={!ready} aria-busy={busy} aria-label="claim">
               <span className={cn(busy && 'invisible')}>claim</span>
               {busy && (
                 <span className="absolute inset-0 flex items-center justify-center">
