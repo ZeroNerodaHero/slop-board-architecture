@@ -726,7 +726,7 @@ node_pages() {
   to="$(env_file_value NODE_PAGES_SSH)"; to="${to:-thinkpad}"
   dir="$(env_file_value NODE_PAGES_DIR)"; dir="${dir:-STREAM/slop-stream-architecture}"
   say "publishing pages $TAG on $to too, for the html its api serves"
-  if ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 "$to" "cd $dir && sudo git pull --ff-only -q && sudo ./scripts/slop-node --pages $TAG"; then
+  if ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 "$to" "cd $dir && sudo git pull --ff-only -q && sudo ./scripts/slop-node --pages $TAG"; then
     return 0
   fi
   warn "$to still has its old pages, so its api serves an old bundle until: ssh $to 'cd $dir && sudo ./scripts/slop-node --pages $TAG'"

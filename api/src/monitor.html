@@ -538,7 +538,7 @@
   .slot-strip { flex: none; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-bottom: 6px; }
   .scard-wrap { position: relative; min-width: 0; }
   .scard { width: 100%; height: 100%; min-width: 0; display: flex; flex-direction: column; gap: 5px; padding: 10px 11px; background: var(--bg2); border: 1px solid var(--stroke); border-top: 2px solid var(--stroke); color: var(--t1); font: 13px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; text-align: left; cursor: pointer; transition: border-color .12s, background .12s; }
-  .scard.up { border-top-color: var(--up); } .scard.warn, .scard.busy { border-top-color: var(--warn); } .scard.down { border-top-color: var(--down); }
+  .scard.up { border-top-color: var(--up); } .scard.warn { border-top-color: var(--warn); } .scard.busy { border-top-color: var(--blue); } .scard.down { border-top-color: var(--down); }
   .scard:hover { background: var(--bg3); border-color: var(--t3); }
   .scard[aria-expanded="true"] { background: var(--bg3); border-color: var(--blue); }
   .scard:focus-visible { outline: 1px solid var(--blue); outline-offset: 1px; }
@@ -546,14 +546,15 @@
   .scard .s-name { font-weight: 700; letter-spacing: .01em; white-space: nowrap; }
   .tint { flex: none; padding: 1px 6px; font-size: 11px; white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--t3); background: rgb(110 118 132 / .14); border: 1px solid var(--stroke); }
   .tint.up { color: var(--up); background: rgb(63 185 80 / .14); border-color: rgb(63 185 80 / .4); }
-  .tint.warn, .tint.busy { color: var(--warn); background: rgb(242 204 96 / .14); border-color: rgb(242 204 96 / .4); }
+  .tint.warn { color: var(--warn); background: rgb(242 204 96 / .14); border-color: rgb(242 204 96 / .4); }
   .tint.down { color: var(--down); background: rgb(248 81 73 / .14); border-color: rgb(248 81 73 / .4); }
-  .tint.go { color: var(--blue); background: rgb(79 139 255 / .1); border-color: var(--blue); }
+  .tint.go, .tint.busy { color: var(--blue); background: rgb(79 139 255 / .1); border-color: var(--blue); }
   .spill { font-weight: 700; letter-spacing: .02em; }
   .scard .s-rel { display: block; font-size: 19px; font-weight: 700; line-height: 1.1; color: var(--t1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .scard .s-rel.none { font-size: 15px; line-height: calc(19px * 1.1); font-weight: 500; color: var(--t3); }
   .scard .s-meta { display: flex; gap: 6px; align-items: center; min-width: 0; overflow: hidden; white-space: nowrap; font-size: 11px; color: var(--t2); }
   .scard .s-meta .sha { color: var(--blue); }
+  .scard .s-meta .s-line { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .scard .s-foot { font-variant-numeric: tabular-nums; display: flex; justify-content: space-between; gap: 6px; margin-top: auto; padding-top: 2px; font-size: 11px; color: var(--t3); white-space: nowrap; }
   .scard .s-foot span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .spick { position: fixed; inset: auto; margin: 0; padding: 0; width: 340px; max-width: calc(100vw - 16px); background: var(--bg2); color: var(--t1); border: 1px solid var(--blue); font: 13px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; flex-direction: column; }
@@ -4802,7 +4803,7 @@
     try {
       const r = await sendJson('/api/monitor/slots/deploy', { slot, version });
       if (!r.ok) {
-        note(r.status === 409 && str(r.data.error) ? str(r.data.error) : `deploy to ${slot} failed: ${str(r.data.error) || 'no reason given'}`);
+        note(r.status === 504 ? `deploy to ${slot} timed out, may still finish` : (r.status === 409 || r.status === 423) && str(r.data.error) ? str(r.data.error) : `deploy to ${slot} failed: ${str(r.data.error) || 'no reason given'}`);
         dp.at = 0;
         await loadDeploys(true);
         return false;
@@ -4853,8 +4854,11 @@
     return SLOT_NAMES.map((name) => {
       const raw = info.slots.find((s) => s.slot === name) || {};
       const top = name === 'main' ? data.deploys[0] : null;
-      const failed = !!raw.failed && !raw.version;
-      const newer = !!top && ((!raw.version && !failed) || (Date.parse(top.at) || 0) > (Date.parse(raw.at) || 0));
+      const failed = (!!raw.failed || !!raw.timedOut || !!raw.running || !!raw.lostTrack) && !raw.version;
+      const since = Date.parse(raw.at) || 0;
+      const held = (!!raw.running || !!raw.timedOut || !!raw.lostTrack) && !!raw.asked && !!top && top.release === raw.asked
+        && !data.deploys.some((d) => d.release !== raw.asked && (Date.parse(d.at) || 0) > since);
+      const newer = !!top && !held && ((!raw.version && !failed) || (Date.parse(top.at) || 0) > (Date.parse(raw.at) || 0));
       const version = newer ? top.release : raw.version || '';
       const dep = version ? data.deploys.find((d) => d.release === version || (version.length >= 7 && d.commit.startsWith(version))) || null : null;
       const commit = dep ? dep.commit : (/^[0-9a-f]{7,40}$/.test(version) ? version : '');
@@ -4863,6 +4867,10 @@
         host: raw.host || '',
         known: name === 'main' || info.slots.length > 0,
         unknown: failed && !newer,
+        timedOut: failed && !newer && !!raw.timedOut,
+        running: failed && !newer && !!raw.running,
+        lostTrack: failed && !newer && !!raw.lostTrack,
+        asked: failed && !newer ? raw.asked || '' : '',
         version,
         dep,
         release: dep ? dep.release : version.length > 12 ? version.slice(0, 7) : version,
@@ -4876,13 +4884,32 @@
 
   function slotStatus(s, info) {
     if (dp.busy[s.slot]) return { g: 'busy', word: 'deploying' };
+    if (s.running) return { g: 'busy', word: 'deploying' };
+    if (s.lostTrack) return { g: 'warn', word: 'lost track' };
+    if (s.timedOut) return { g: 'warn', word: 'timed out' };
     if (s.unknown) return { g: 'down', word: 'failed' };
     if (!s.known) return { g: '', word: 'unknown' };
     if (!s.version) return { g: '', word: 'empty' };
     return slotHealth(s.slot, info) || { g: '', word: 'unknown' };
   }
 
+  function markCutLines() {
+    for (const line of document.querySelectorAll('.scard .s-line')) {
+      const cut = line.scrollWidth > line.clientWidth + 1;
+      line.classList.toggle('tipped', cut);
+      if (cut) {
+        line.dataset.k = '';
+        line.dataset.tip = line.textContent;
+      } else {
+        delete line.dataset.k;
+        delete line.dataset.tip;
+      }
+    }
+  }
+  window.addEventListener('resize', () => requestAnimationFrame(markCutLines));
+
   function slotStrip(data, info) {
+    requestAnimationFrame(markCutLines);
     const strip = el('div', 'slot-strip');
     const now = srvNow();
     for (const s of slotRows(data, info)) {
@@ -4902,7 +4929,7 @@
         if (s.branch) meta.append(el('span', null, s.branch));
         if (!meta.childNodes.length) meta.append(el('span', null, '—'));
       } else {
-        meta.append(el('span', null, s.unknown ? 'last deploy failed' : 'click to pick a version'));
+        meta.append(el('span', 's-line', s.running ? (s.asked ? `${s.asked} in progress` : 'deploy in progress') : s.lostTrack ? (s.asked ? `stats restarted during ${s.asked}` : 'stats restarted mid-run') : s.timedOut ? (s.asked ? `${s.asked} may still finish` : 'may still finish') : s.unknown ? 'last deploy failed' : 'click to pick a version'));
       }
       const foot = el('span', 's-foot mono');
       const age = el('span', 's-age', s.at ? roughAgo(s.at, now) : '—');
@@ -5880,7 +5907,7 @@
       try {
         const raw = obj(await getJson('/api/monitor/slots'));
         dp.slots = {
-          slots: list(raw.slots).filter((s) => s && s.slot).map((s) => ({ slot: str(s.slot), host: str(s.host), version: str(s.version), by: str(s.by), at: str(s.at), failed: s.failed === true })),
+          slots: list(raw.slots).filter((s) => s && s.slot).map((s) => ({ slot: str(s.slot), host: str(s.host), version: str(s.version), by: str(s.by), at: str(s.at), failed: s.failed === true, timedOut: s.timed_out === true, running: s.running === true, lostTrack: s.lost_track === true, asked: str(s.asked) })),
           services: list(raw.services).filter((s) => s && s.service).map((s) => ({ service: str(s.service), ai: s.ai === true, promote: s.promote === true })),
           events: list(raw.events).filter((e) => e && e.op).map((e) => ({
             id: nz(e.id), op: str(e.op), slot: str(e.slot), version: str(e.version),
@@ -6253,7 +6280,7 @@
       const r = await sendJson('/api/monitor/slots/promote', { version, voice: document.getElementById('slot-promote-voice').checked });
       sending.promote = false;
       if (!r.ok) {
-        note(r.status === 409 && str(r.data.error) ? str(r.data.error) : `promote to main failed: ${str(r.data.error) || 'no reason given'}`);
+        note(r.status === 504 ? 'promote to main timed out, may still finish' : (r.status === 409 || r.status === 423) && str(r.data.error) ? str(r.data.error) : `promote to main failed: ${str(r.data.error) || 'no reason given'}`);
         dp.at = 0;
         await loadDeploys(true);
         return;

@@ -34,9 +34,19 @@ The flags live in the monitor's data dir (`slot-state.json`). Unknown service na
 
 `POST /api/monitor/slots/deploy` with `{"slot":"beta","version":"v12"}` puts that tag on a preview slot. The same path with `"slot":"main"` and a `services` list only deploys services whose ai flag is on. `POST /api/monitor/slots/promote` with `{"version":"v12","voice":false}` rolls main. Both want `Authorization: Bearer`. The bearer is `SLOTS_DEPLOY_TOKEN` (16 characters or more) or, for promote and flags, the stats github cookie. A wrong token and a missing cookie are the same 401. A deploy, promote or flag change is 60 tries per ten minutes per address, and 240 across every address, so a new `X-Forwarded-For` does not reset the cap. Reading the page is separate, so the five-second refresh is not that cap. Every try, including the refused ones, is a line in `slot-audit.jsonl` on the monitor.
 
-A deploy to a preview slot whose recorded version is already that version is refused with a 409 and `{"error":"alpha is already on v12"}`, and the refusal is a line in the audit file. A slot with no record is never refused. To put a preview slot back on the version it runs on purpose, for example one first started with `slot-up.sh`, send `"redeploy": true`: `{"slot":"alpha","version":"v12","redeploy":true}`. That runs, writes the record and the audit line as any deploy does. A promote is refused only when it is an exact duplicate of one that finished while it waited its turn (`{"error":"main is already on v12"}`); a promote back to the recorded version otherwise runs, since main also moves through `deploy.sh` and the token's main deploys, which do not write the record. Promote has no flag, and the stats page never sends `redeploy`.
+A deploy to a preview slot whose recorded version is already that version is refused with a 409 and `{"error":"alpha is already on v12"}`, and the refusal is a line in the audit file. A slot with no record is never refused. To put a preview slot back on the version it runs on purpose, for example one first started with `slot-up.sh`, send `"redeploy": true`: `{"slot":"alpha","version":"v12","redeploy":true}`. That runs, writes the record and the audit line as any deploy does. A promote is refused only when it is an exact duplicate of one that finished while it waited its turn: the same version and the same services. The monitor remembers every promote of the current version that finished, with its services, so with three queued (with voice, without, with voice again) the third is refused because the first finished after it arrived. That list is cleared when a run fails, times out or puts another version on the slot, so a promote that adds or drops voice is not a duplicate (`{"error":"main is already on v12"}`). The monitor tells this from a counter it keeps in memory, not from the clock, so a clock step cannot let two run or refuse a later one; after a restart nothing counts as a duplicate. A promote back to the recorded version otherwise runs, since main also moves through `deploy.sh` and the token's main deploys, which do not write the record. Promote has no flag, and the stats page never sends `redeploy`.
 
-Runs go one at a time on the monitor. A caller who gives up while still waiting its turn never runs. A run that has started finishes and writes its record and audit line even if the caller hangs up. A run that fails clears the slot's record in the same save as the audit line (`"failed": true` in `/api/monitor/slots`), because nothing is then known about what the slot runs: the page shows the version as unknown, and any version, the old one included, can be sent again.
+Just before the runner is called, the slot's record is replaced by one with no version, `"pending": true` and the version asked for in `"asked"`, and the audit file gets a `started` line. A token deploy to main gets the `started` line too, though its record is not kept. The answer overwrites it as above; a busy answer puts the previous record back exactly, since nothing ran. While the run is going `/api/monitor/slots` says `"running": true` for that slot and the page shows it as deploying, in blue. If stats is restarted, crashes or is killed mid-run, the script usually goes on in the runner but no answer is written, so stats has lost track of it: the new monitor finds the pending record and says `"lost_track": true`, and the page shows the version as unknown with an amber "lost track" pill and "stats restarted during v12" under it, offers every version, and refuses nothing because of it. A timed-out record keeps `"asked"` too.
+
+Main has one more source: a promote writes its release row in the deploy log part-way through, at the end of the edge step, before the cache step and the node roll. That row does not override a record that is running, timed out or lost track when its release is the version that run asked for, so main shows "deploying" with "v12 in progress" for the whole run in every tab, then the timed-out ("v12 may still finish") or lost-track state, with every version offered, until a later run or a row for a different release says otherwise. A row for another release, such as a later deploy by hand, still wins.
+
+On the page the four states read apart: deploying is blue ("deploy in progress"), timed out is amber ("may still finish"), lost track is amber ("stats restarted mid-run"), and failed is red ("last deploy failed"). The next run through the api writes a real record.
+
+Runs go one at a time on the monitor, and that is the only queue: the runner never waits for its own lock. If a script is still running there, it answers at once with a 423 and `{"error":"runner is busy with an earlier run"}`; the monitor answers the caller the same way, writes `busy` in the audit file, and leaves the slot's record as it was, because nothing ran. The page shows those words in its note. A caller who gives up while still waiting its turn never runs. A run that has started finishes and writes its record and audit line even if the caller hangs up. The monitor waits up to 15 minutes for the runner. When that wait runs out the run may still be going, so it is not called failed: the caller gets a 504 and `{"error":"timed out, may still finish"}`, the audit line says `timed out`, and the slot's record is marked `"timed_out": true` with no version. The page says "deploy to beta timed out, may still finish" (or "promote to main …"), and the box shows the version as unknown with "may still finish". A retry while that script is still running gets the busy answer, so nothing queues behind it. This is only for a wait after the runner took the request: a connection that is refused or never completes means no script started, so it is `runner is unreachable` and a failure.
+
+Every ssh call a run can reach sends a keep-alive every 15 s and gives up after four missed answers, so a dead connection ends the step with an error instead of keeping the runner busy: the two in `scripts/slot-apply.sh` (`slot-up.sh` on the node, `slop-node --roll`) and the one in `scripts/deploy.sh` (`node_pages`, which `deploy.sh --images … frontend` reaches during a promote). The runner's ssh config below sets the same two options for the node, so a call to it added later is covered too. There is no overall deadline on a run: stopping a deploy part-way is worse than a slow one.
+
+A run that fails clears the slot's record in the same save as the audit line (`"failed": true` in `/api/monitor/slots`), because nothing is then known about what the slot runs: the page shows the version as unknown, and any version, the old one included, can be sent again.
 
 Versions are `v` plus a release number (`v12`, not `v01`, not `latest`) or 7 to 40 lower-case hex digits. Slot names are the four above. Nothing else reaches a shell.
 
@@ -48,13 +58,13 @@ Versions are `v` plus a release number (`v12`, not `v01`, not `latest`) or 7 to 
 
 The monitor container has no docker socket. It posts the plan to `SLOTS_RUNNER_URL` with `SLOTS_RUNNER_TOKEN` (32 characters or more). The runner is its own image, `nodentity-slots-runner` (the `runner` stage of `api/Dockerfile`): the same binary, run as root, with `ssh`, `git`, the docker CLI and `docker compose`. Its health check probes `SLOTS_RUNNER_BIND`, where any status line passes (`GET /` is a 405). The gate in `fleet/edge.yml` probes 8090 the same way, where no cookie gives a 401 or 403.
 
-ssh refuses a config or key that root does not own, so the runner gets its own folder with only what it needs: the one key the node accepts, the node's line from `known_hosts`, and a config of four lines. Once, on the edge (`<host>` is the host part of `SLOTS_NODE_SSH`, `<key>` the key that reaches it):
+ssh refuses a config or key that root does not own, so the runner gets its own folder with only what it needs: the one key the node accepts, the node's line from `known_hosts`, and a short config. Once, on the edge (`<host>` is the host part of `SLOTS_NODE_SSH`, `<key>` the key that reaches it):
 
 ```
 sudo install -d -o root -g root -m 700 /etc/slots-runner/ssh
 sudo install -o root -g root -m 600 ~/.ssh/<key> /etc/slots-runner/ssh/id_node
 ssh-keygen -F <hostname or ip of the node> -f ~/.ssh/known_hosts | grep -v '^#' | sudo tee /etc/slots-runner/ssh/known_hosts >/dev/null
-printf 'Host <host>\n  HostName <hostname or ip of the node>\n  User <user>\n  IdentityFile ~/.ssh/id_node\n  IdentitiesOnly yes\n  StrictHostKeyChecking yes\n' | sudo tee /etc/slots-runner/ssh/config >/dev/null
+printf 'Host <host>\n  HostName <hostname or ip of the node>\n  User <user>\n  IdentityFile ~/.ssh/id_node\n  IdentitiesOnly yes\n  StrictHostKeyChecking yes\n  ServerAliveInterval 15\n  ServerAliveCountMax 4\n' | sudo tee /etc/slots-runner/ssh/config >/dev/null
 sudo chmod 600 /etc/slots-runner/ssh/*
 sudo ssh -F /etc/slots-runner/ssh/config -o UserKnownHostsFile=/etc/slots-runner/ssh/known_hosts -i /etc/slots-runner/ssh/id_node -o BatchMode=yes <host> true
 ```
@@ -81,6 +91,28 @@ A failed `slot-apply.sh` is still `runner refused` to stats. `docker logs slots-
 The deploy api says `runner is not configured` when `SLOTS_RUNNER_URL` is empty or `SLOTS_RUNNER_TOKEN` is under 32 characters, `runner is unreachable` when the post does not connect within 10 seconds or fails on the way, and `runner refused` when the runner answers with an error. The runner checks the plan again and runs `scripts/slot-apply.sh` with the words as arguments, not a shell string. One plan at a time.
 
 `slot-apply.sh` for a preview slot runs `scripts/slot-up.sh` on this machine, or over `SLOTS_NODE_SSH` when that is set (otherwise `NODE_PAGES_SSH`, the same host the pages publish uses). For main it calls `./scripts/deploy.sh --images <tag> <services>` with the services named, never a full deploy, then `ssh` to `sudo ./scripts/slop-node --tag <tag> --roll api,chat,events` for the ones in that list. Voice is named only when the promote dialog ticked it. `deploy.sh admin` and `deploy.sh blog` build from the checkout they find. They do not take the image tag.
+
+## updating the runner
+
+Nothing in this repo recreates `slots-runner`: it is started once by hand from a fixed image tag, so a stats deploy does not update it. The runner's binary comes from its image, but the scripts it runs (`scripts/slot-apply.sh`, and `scripts/deploy.sh` through it) come from the checkout on the edge at `SLOTS_ROOT`, and no deploy or promote pulls that checkout. After a change to either (this one, which makes the runner answer busy instead of queueing and adds the ssh keep-alives, among them), do all of this between runs, when no deploy is going, since a removed runner kills the script it is running:
+
+1. Pull the checkout: `git pull --ff-only` in `SLOTS_ROOT`. Check it: `grep -c ServerAlive scripts/slot-apply.sh scripts/deploy.sh` gives `2` and `1`.
+2. A box set up before the keep-alives also adds `ServerAliveInterval 15` and `ServerAliveCountMax 4` under the node's `Host` in `/etc/slots-runner/ssh/config`.
+3. Remove the runner and start it again from an image built at or after the change:
+
+```
+docker rm -f slots-runner
+```
+
+then the `docker run` above with the new `$TAG`.
+
+`GET /` on the runner says which build it is: `curl -s http://10.66.7.1:3099/` answers `{"ok":true,"build":"<tag>","when_busy":"answers 423"}`. A runner from before this change answers that with a 405 and queues plans behind a running one.
+
+Mixed versions:
+
+- a new monitor with an old runner works as before this change: the old runner never answers busy, so a plan sent while a script runs waits inside it, and may run after the monitor has given up on it.
+- an old monitor with a new runner: the old monitor does not know the busy answer, so it reports `runner refused` and marks the slot failed although nothing ran. The next run puts it right. Update the runner and stats together.
+- a new runner with old scripts (the image updated, the checkout not pulled): the runner answers busy and never queues, but the ssh calls have no keep-alive, so a dropped link to the node keeps it busy until the connection gives up on its own. Pull the checkout (step 1).
 
 ## dns
 
