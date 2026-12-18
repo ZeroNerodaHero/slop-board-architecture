@@ -155,7 +155,7 @@ export function VoicePanel({
       )}
     >
       <div className="flex min-h-6 items-center justify-between gap-2">
-        <h3 className="pl-0.5 text-xs font-semibold uppercase tracking-wider text-textTertiary">voice</h3>
+        <h3 className="pl-0.5 text-xs font-semibold text-textTertiary">voice</h3>
         {(failed || retrying) && (
           <div id="group-voice-controls" className="flex shrink-0 items-center gap-0.5">
             <BarButton id="group-voice-leave" label={failed ? 'dismiss' : 'cancel'} onClick={leaveVoice}>

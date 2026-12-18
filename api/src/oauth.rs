@@ -708,7 +708,7 @@ pub(crate) async fn create_account(db: &sqlx::PgPool, name: &str, p: Provider, p
     .await?;
     let Some(id) = id else { return Err(ApiError::new(StatusCode::CONFLICT, "name taken")) };
     if link(&mut tx, id, p, provider_user_id, shown).await? != Linked::Yes {
-        return Err(ApiError::new(StatusCode::CONFLICT, "that account is linked already. log in with it"));
+        return Err(ApiError::new(StatusCode::CONFLICT, "that account is linked. log in with it"));
     }
     tx.commit().await?;
     Ok(id)

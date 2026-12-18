@@ -303,7 +303,7 @@ function Head({ icon: Icon, word, count, listId, kind, open, side, below, folded
                 className={cn('absolute top-0 transition-transform', SLIDE, folded && '-rotate-90', mirrored ? 'right-0' : 'left-0')}
               />
               {icon}
-              <span className={cn('min-w-0 flex-1 truncate text-xs font-semibold uppercase leading-none tracking-wider', mirrored && 'text-right')}>
+              <span className={cn('min-w-0 flex-1 truncate text-xs font-semibold leading-none', mirrored && 'text-right')}>
                 {word} {count}
               </span>
             </button>
