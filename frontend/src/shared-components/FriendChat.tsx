@@ -194,6 +194,7 @@ const CORNERS = [
 ] as const;
 
 const tabId = (name: string) => `friend-chat-tab-${name}`;
+const tipShown = () => !!document.querySelector('[role="tooltip"]');
 
 const RING = 'border-backgroundSecondary';
 
@@ -492,11 +493,19 @@ function useSheet(active: boolean, onDismiss: () => void) {
 
   useEffect(() => {
     if (!active) return;
-    const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('dialog:modal')) setLeaving(true);
+    let tipped = false;
+    const look = () => {
+      tipped = tipShown();
     };
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Escape' && !tipped && !document.querySelector('dialog:modal')) setLeaving(true);
+    };
+    window.addEventListener('keydown', look, true);
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('keydown', look, true);
+      window.removeEventListener('keydown', onKey);
+    };
   }, [active]);
 
   const grip: SheetGrip = {
@@ -1750,7 +1759,7 @@ export function FriendChat() {
       aria-label={name ? `chat with ${name}` : 'chat'}
       data-with={name}
       onKeyDown={(e) => {
-        if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('dialog:modal')) hideDms();
+        if (e.key === 'Escape' && !e.defaultPrevented && !tipShown() && !document.querySelector('dialog:modal')) hideDms();
       }}
       style={style}
       className={panelClassName(

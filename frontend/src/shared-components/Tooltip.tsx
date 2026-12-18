@@ -245,7 +245,6 @@ export function Tooltip({ content, at: asked, id, className, hideOnPress = false
         }}
         onKeyDown={(e) => {
           if (e.key === 'Escape') {
-            if (shown && !open) e.preventDefault();
             hold();
             setHover(false);
             setFocus(false);
