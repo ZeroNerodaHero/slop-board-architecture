@@ -230,7 +230,8 @@ What a post can use, and nothing else:
 
 - `*italic*` and `**bold**`, asterisks only. A run opens after the line start, a space or one of
   `( [ { " ' >` and before a letter, digit or one of `[ ( " '`; it closes after a non-space and
-  before the line end or anything but a letter or digit. So `2*3*4`, `f**k`, `* item`,
+  before the line end or anything but a letter or digit, and not after a backslash. A run that
+  could close never opens, so `"*"`, `'*'` and `(*'ω'*)` stay as typed. So `2*3*4`, `f**k`, `* item`,
   `int *p` and `snake_case` stay as typed. Never across lines; bold inside italic and italic
   inside bold, nothing deeper; `***x***` is both. Four or more stars are text. A mark that does
   not close is drawn as typed.
@@ -247,10 +248,13 @@ What a post can use, and nothing else:
   of one script per word, single spaces, and punctuation that does not sit between two word
   characters, with no other whitespace and no control, format or default-ignorable character;
   or when it is exactly the address (ASCII, same scheme, host, port, path, query and fragment).
-  Any other label, and any link that touches another link or a letter, digit or dot, is
-  followed inside the anchor by the real host in the dim colour: `label (evil.com)`, the
-  destination's host lowercased, in punycode, without a leading `www.`.
-- `# ` at the start of a line, followed by text: a header, body size and semibold. `#1`, `##`
+  Any other label, and any link glued to something, is followed inside the anchor by the real host in the dim colour: `label (evil.com)`, the
+  destination's host lowercased, in punycode, without a leading `www.`. Glued means another
+  link right before or after it, a letter, digit or dot right before the `[`, a letter or digit
+  right after the `)`, or punctuation after the `)` that runs into a letter or digit
+  (`[paypal](...).com`). Punctuation and then a space or the line end is not glued, so
+  `see [here](...).` shows no host.
+- `# ` (with spaces, not a tab) at the start of a line, followed by text: a header, body size and semibold. `#1`, `##`
   and an indented `#` are text.
 - `>` lines stay green (`greenLine`) and can hold the marks above; `>>123` is a quote link as
   before.
@@ -258,13 +262,20 @@ What a post can use, and nothing else:
 
 A bare `https://...` address is one opaque piece: no mark is read inside it. Stars, closing
 punctuation and an unmatched `)` at its end are left outside it, so `*see https://x.com*` is
-italic.
+italic. A trailing star stays in the address unless a star mark is open and the star follows a
+letter, digit or `)`, so `https://example.com/pub/*` keeps its star.
 
 Places that show a cut or one-line version (catalog and sidebar excerpts, list rows, home feed
 and bulletin, reply quotes, the replying-to strip, the quote hover and sheet) take
 `plainPost`/`plainSnippet`: the words with the marks taken out. A snippet cut by the server
-(140, 120 or 280 characters) also drops a link or a star mark the cut left open on its last line.
-Reply counts (`backlinkCounts`) use `quoteIds`, so a `>>123` inside a link label does not count.
+(140, 120 or 280 characters) removes only marks whose pair is inside it, plus what the cut left
+unfinished at the very end of its last line: a link whose address is still `http`-shaped (its
+label stays) and a star run cut in half with its opener (`**bold*`). Anything that would be
+plain text on the thread page, such as `*nix`, `[aside` or `handlers[name](han`, stays.
+Board search (`matchesQuery`) and the hide-words filter read that same text without marks.
+Reply counts (`backlinkCounts`) use `quoteIdsOf`, kept per post text, so a `>>123` inside a link
+label does not count and a render does not parse the thread again. The reply box keeps the
+replied-to words per reply, not per keystroke.
 
 One pass per line, with every look-ahead bounded, so a long line of stars or brackets costs
 time in step with its length (`tests/post-format.test.ts`).

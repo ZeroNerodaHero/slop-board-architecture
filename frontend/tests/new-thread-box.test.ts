@@ -56,7 +56,7 @@ test('the box takes drops and pastes on the whole box, not the backdrop', () => 
 
 test('the preview draws text through the post formatter and links as plain blue words', () => {
   assert.match(preview, /parseLine\(line\)/)
-  assert.match(preview, /renderInline\(parsed\.parts, INERT\)/)
+  assert.match(preview, /renderInline\(parsed\.parts, parsed\.kind === 'green' \? GREEN : INERT\)/)
   assert.doesNotMatch(preview, /dangerouslySetInnerHTML|<a |ExternalLink/)
   assert.match(preview, /if \(!line\) return <div>\{'\\u00a0'\}<\/div>/)
 })

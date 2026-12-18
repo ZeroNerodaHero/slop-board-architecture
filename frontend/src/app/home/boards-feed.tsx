@@ -38,7 +38,7 @@ function quoteOf(post: FeedPost): string | null {
 function NewPosts() {
   const posts = useFeedPosts()
   const { filters } = useFilters()
-  const shown = posts.filter((post) => allows(filters, `${post.subject} ${post.text} ${quoteOf(post) ?? ''}`)).slice(0, NEW_ROWS)
+  const shown = posts.filter((post) => allows(filters, `${post.subject} ${plainSnippet(post.text, 280)} ${quoteOf(post) ?? ''}`)).slice(0, NEW_ROWS)
 
   useEffect(() => () => setFeedHover(false), [])
 

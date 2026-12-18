@@ -92,7 +92,7 @@ test('links that touch each other or a word show the host', () => {
   suffixed('paypal.[com](https://evil.com)', 'evil.com')
   suffixed('[paypal](https://evil.com).com', 'evil.com')
   suffixed('[a](https://a.example)7', 'a.example')
-  suffixed('see [here](https://a.example).', 'a.example')
+  bare('see [here](https://a.example).')
   bare('([here](https://a.example))')
   bare('[here](https://a.example), then')
 })

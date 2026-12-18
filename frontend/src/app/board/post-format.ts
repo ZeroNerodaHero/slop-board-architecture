@@ -59,7 +59,7 @@ function charAt(line: string, at: number): string | undefined {
   return String.fromCodePoint(line.codePointAt(at) ?? 0)
 }
 
-function bareEnd(line: string, from: number, to: number): number {
+function bareEnd(line: string, from: number, to: number, starOpen: boolean): number {
   let open = 0
   let close = 0
   for (let i = from; i < to; i++) {
@@ -71,10 +71,21 @@ function bareEnd(line: string, from: number, to: number): number {
   while (end > from) {
     const ch = line.charAt(end - 1)
     if (ch === ')' && close > open) close--
-    else if (!'*.,!?:;\'"'.includes(ch)) break
+    else if (ch === '*' ? !starOpen || !/[\p{L}\p{N})*]/u.test(line.charAt(end - 2)) : !'.,!?:;\'"'.includes(ch)) break
     end--
   }
   return end
+}
+
+function gluedAfter(line: string, at: number): boolean {
+  let i = at
+  while (i < line.length && i < at + 16) {
+    const ch = charAt(line, i)
+    if (wordChar(ch)) return true
+    if (ch === undefined || !PUNCT.test(ch)) return false
+    i += ch.length
+  }
+  return false
 }
 
 function quoteAt(line: string, at: number): boolean {
@@ -265,7 +276,7 @@ function tokens(line: string, origin?: string): Token[] {
     if ((ch === 'h' || ch === 'H') && startsHttp(line, i) && !wordChar(charBefore(line, i))) {
       let j = i
       while (j < line.length && !space(line.charAt(j)) && !quoteAt(line, j)) j++
-      j = bareEnd(line, i, j)
+      j = bareEnd(line, i, j, out.some((tok) => tok.kind === 'stars' && tok.open))
       flush(i)
       out.push({ kind: 'bare', text: line.slice(i, j) })
       from = i = j
@@ -277,9 +288,7 @@ function tokens(line: string, origin?: string): Token[] {
         flush(i)
         const prev = out[out.length - 1]
         const before = charBefore(line, i)
-        const after = charAt(line, link.end)
-        const glued = (ch: string | undefined) => ch === '.' || wordChar(ch)
-        const touching = (prev?.kind === 'link' && from === i) || glued(before) || glued(after)
+        const touching = (prev?.kind === 'link' && from === i) || before === '.' || wordChar(before) || gluedAfter(line, link.end)
         if (prev?.kind === 'link' && from === i) prev.host = shownHost(prev.href)
         const host = touching ? shownHost(link.href) : labelHost(link.label, link.href)
         out.push({ kind: 'link', href: link.href, label: link.label, text: line.slice(i, link.end), host })
@@ -293,8 +302,8 @@ function tokens(line: string, origin?: string): Token[] {
       if (j - i <= 3) {
         const before = charBefore(line, i)
         const after = charAt(line, j)
-        const open = (before === undefined || space(before) || OPEN_BEFORE.has(before)) && (wordChar(after) || (after !== undefined && OPEN_AFTER.has(after)))
-        const close = before !== undefined && !space(before) && !wordChar(after)
+        const close = before !== undefined && before !== '\\' && !space(before) && !wordChar(after)
+        const open = !close && (before === undefined || space(before) || OPEN_BEFORE.has(before)) && (wordChar(after) || (after !== undefined && OPEN_AFTER.has(after)))
         if (open || close) {
           flush(i)
           const parts = j - i === 3 ? (close ? ['*', '**'] : ['**', '*']) : [line.slice(i, j)]
@@ -328,7 +337,20 @@ function pairStars(list: Token[]) {
   })
 }
 
-function build(list: Token[], from: number, to: number, dropOpen: boolean): Inline[] {
+function dropCutStars(list: Token[]) {
+  const last = list[list.length - 1]
+  if (!last || last.kind !== 'stars' || last.pair !== -1) return
+  last.text = ''
+  for (let i = list.length - 2; i >= 0; i--) {
+    const tok = list[i]
+    if (tok?.kind === 'stars' && tok.opened && tok.pair === -1) {
+      tok.text = ''
+      return
+    }
+  }
+}
+
+function build(list: Token[], from: number, to: number): Inline[] {
   const out: Inline[] = []
   const text = (value: string) => {
     const last = out[out.length - 1]
@@ -341,11 +363,11 @@ function build(list: Token[], from: number, to: number, dropOpen: boolean): Inli
     if (!tok) break
     if (tok.kind === 'stars') {
       if (tok.pair > i && tok.pair < to) {
-        out.push({ kind: tok.text.length === 2 ? 'strong' : 'em', children: build(list, i + 1, tok.pair, dropOpen) })
+        out.push({ kind: tok.text.length === 2 ? 'strong' : 'em', children: build(list, i + 1, tok.pair) })
         i = tok.pair + 1
         continue
       }
-      if (!(dropOpen && tok.opened)) text(tok.text)
+      if (tok.text) text(tok.text)
     } else if (tok.kind === 'text') text(tok.text)
     else out.push(tok)
     i++
@@ -353,16 +375,17 @@ function build(list: Token[], from: number, to: number, dropOpen: boolean): Inli
   return out
 }
 
-export function parseInline(line: string, origin?: string, dropOpen = false): Inline[] {
+export function parseInline(line: string, origin?: string, cutEnd = false): Inline[] {
   const list = tokens(line, origin)
   pairStars(list)
-  return build(list, 0, list.length, dropOpen)
+  if (cutEnd) dropCutStars(list)
+  return build(list, 0, list.length)
 }
 
 function headerRest(line: string): string | null {
   if (line.charAt(0) !== '#') return null
   let i = 1
-  while (line.charAt(i) === ' ' || line.charAt(i) === '\t') i++
+  while (line.charAt(i) === ' ') i++
   if (i === 1) return null
   const rest = line.slice(i).trim()
   return rest ? rest : null
@@ -372,11 +395,11 @@ export function greenLine(line: string): boolean {
   return line.startsWith('>') && !/^>>\d/.test(line)
 }
 
-export function parseLine(line: string, origin?: string, dropOpen = false): Line {
-  if (greenLine(line)) return { kind: 'green', parts: parseInline(line, origin, dropOpen) }
+export function parseLine(line: string, origin?: string, cutEnd = false): Line {
+  if (greenLine(line)) return { kind: 'green', parts: parseInline(line, origin, cutEnd) }
   const rest = headerRest(line)
-  if (rest !== null) return { kind: 'header', parts: parseInline(rest, origin, dropOpen) }
-  return { kind: 'plain', parts: parseInline(line, origin, dropOpen) }
+  if (rest !== null) return { kind: 'header', parts: parseInline(rest, origin, cutEnd) }
+  return { kind: 'plain', parts: parseInline(line, origin, cutEnd) }
 }
 
 export function normalize(text: string): string {
@@ -403,15 +426,27 @@ export function plainLine(line: string): string {
   return plainParts(parseLine(line).parts)
 }
 
-const CUT_LINK = /\[([^[\]\n]{1,120})\]\((?:h[^\s)]*)?$/i
-const CUT_LABEL = /\[([^[\]\n]{1,120})$/
+function httpPrefix(dest: string): boolean {
+  const lower = dest.toLowerCase()
+  return lower.startsWith('http://') || lower.startsWith('https://') || 'http://'.startsWith(lower) || 'https://'.startsWith(lower)
+}
 
 function trimCut(line: string): string {
-  const link = CUT_LINK.exec(line.slice(-LABEL_MAX - 3 - DEST_MAX))
-  if (link) return line.slice(0, line.length - link[0].length) + (link[1] ?? '')
-  const label = CUT_LABEL.exec(line.slice(-LABEL_MAX - 2))
-  if (label?.[1]?.trim()) return line.slice(0, line.length - label[0].length) + label[1]
-  return line
+  const open = line.lastIndexOf('[')
+  if (open < 0 || line.length - open > LABEL_MAX + DEST_MAX + 3) return line
+  const close = line.indexOf('](', open)
+  if (close < 0) return line
+  const label = line.slice(open + 1, close)
+  if (!label.trim() || label.length > LABEL_MAX || label.includes(']')) return line
+  const dest = line.slice(close + 2)
+  if (!httpPrefix(dest)) return line
+  let depth = 0
+  for (const ch of dest) {
+    if (space(ch) || DEST_BAD.has(ch)) return line
+    if (ch === '(') depth++
+    else if (ch === ')' && --depth < 0) return line
+  }
+  return line.slice(0, open) + label
 }
 
 export function plainPost(text: string, cut = false): string {
@@ -428,6 +463,24 @@ export function plainSnippet(text: string, max: number): string {
   let length = 0
   for (const _ of text) if (++length >= max) break
   return plainPost(text, length >= max)
+}
+
+export function matchesQuery(query: string, subject: string, excerpt: string): boolean {
+  const q = query.trim().toLowerCase()
+  if (!q) return true
+  return `${subject}\n${plainSnippet(excerpt, 140)}`.toLowerCase().includes(q)
+}
+
+const QUOTE_CACHE_MAX = 4000
+const quoteCache = new Map<string, number[]>()
+
+export function quoteIdsOf(text: string): number[] {
+  const hit = quoteCache.get(text)
+  if (hit) return hit
+  const ids = quoteIds(text)
+  if (quoteCache.size >= QUOTE_CACHE_MAX) quoteCache.clear()
+  quoteCache.set(text, ids)
+  return ids
 }
 
 export function quoteIds(text: string): number[] {

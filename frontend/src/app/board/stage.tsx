@@ -6,6 +6,7 @@ import { BoardColumn } from '@/app/board/BoardPage'
 import { BoardTitle, threadMatches, useBoardQuery } from '@/app/board/catalog'
 import { useArchive, useBoardEvents, useListedBoard, useThreadPosts, useThreads } from '@/app/board/data'
 import { BoardError, failureOf } from '@/app/board/failure'
+import { plainSnippet } from '@/app/board/post-format'
 import { useFilters } from '@/app/board/prefs'
 import { BoardSkeleton, STAGE } from '@/app/board/skeleton'
 import { ThreadPage } from '@/app/board/ThreadPage'
@@ -96,7 +97,7 @@ export function BoardStage() {
   const listLoading = !ready || !active.settled
   const total = listFailure ? null : (archive ? archived.cards : active.cards).length
   const cards = (ready ? (archive ? archived.cards : active.cards) : []).filter(
-    (card) => (card.slug === thread || allows(filters, `${card.subject} ${card.excerpt}`)) && threadMatches(query, card, thread)
+    (card) => (card.slug === thread || allows(filters, `${card.subject} ${plainSnippet(card.excerpt, 140)}`)) && threadMatches(query, card, thread)
   )
   return (
     <PageFrame
