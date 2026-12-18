@@ -85,7 +85,7 @@ function AboutLive({ name, edit = false, editing = false, onEditing, onPending, 
 
   useEffect(() => {
     if (!editing) return;
-    void loadEditor();
+    loadEditor().catch(() => undefined);
     let live = true;
     api
       .aboutDraft(name)
