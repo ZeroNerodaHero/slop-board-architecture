@@ -216,7 +216,7 @@ function PickName() {
   const [gone, setGone] = useState(false);
   const [takenOnClaim, setTakenOnClaim] = useState<string | null>(null);
   const [claimed, setClaimed] = useState<string | null>(null);
-  const human = useTurnstile('oauth-turnstile');
+  const human = useTurnstile('oauth-turnstile', 'oauth-submit');
 
   useEffect(() => {
     api
@@ -335,7 +335,7 @@ function PickName() {
               try check again
             </Button>
           ) : (
-            <Button id="oauth-submit" type="submit" variant="primary" className={cn(BUTTON, 'relative w-full')} disabled={!ready} aria-busy={busy}>
+            <Button id="oauth-submit" type="submit" variant="primary" className={cn(BUTTON, 'relative w-full')} disabled={!ready} aria-busy={busy} aria-label="claim">
               <span className={cn(busy && 'invisible')}>claim</span>
               {busy && (
                 <span className="absolute inset-0 flex items-center justify-center">

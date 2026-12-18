@@ -124,7 +124,10 @@ export function Turnstile({ id, onToken, onAsk, onFail, onGone, resetKey, quietR
             callback: (token: string) => say(token),
             'expired-callback': () => say(null),
             'timeout-callback': () => say(null),
-            'error-callback': () => say(null),
+            'error-callback': () => {
+              say(null);
+              if (!gone) onFailRef.current?.();
+            },
             'before-interactive-callback': () => {
               if (gone) return;
               setAsking(true);
@@ -167,17 +170,33 @@ export function Turnstile({ id, onToken, onAsk, onFail, onGone, resetKey, quietR
   );
 }
 
-export function useTurnstile(id: string) {
+export function useTurnstile(id: string, buttonId: string) {
   const on = useTurnstileOn();
+  const refocus = useRef(false);
   const [token, setToken] = useState<string | null>(null);
   const [round, setRound] = useState(0);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    if (!refocus.current) return;
+    const active = document.activeElement;
+    if (active && active !== document.body) {
+      refocus.current = false;
+      return;
+    }
+    const button = document.getElementById(buttonId);
+    if (!(button instanceof HTMLButtonElement) || button.disabled) return;
+    refocus.current = false;
+    button.focus();
+  });
+
   return {
     token: token ?? undefined,
     ready: !on || token !== null,
     failed: on && failed,
     retry: () => {
+      refocus.current = true;
       setFailed(false);
       setToken(null);
       setAttempt((a) => a + 1);
@@ -186,6 +205,17 @@ export function useTurnstile(id: string) {
       setToken(null);
       setRound((r) => r + 1);
     },
-    widget: <Turnstile key={attempt} id={id} onToken={setToken} onFail={() => setFailed(true)} resetKey={round} />
+    widget: (
+      <Turnstile
+        key={attempt}
+        id={id}
+        onToken={(t) => {
+          setToken(t);
+          if (t) setFailed(false);
+        }}
+        onFail={() => setFailed(true)}
+        resetKey={round}
+      />
+    )
   };
 }

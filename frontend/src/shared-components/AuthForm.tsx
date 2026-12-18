@@ -37,7 +37,7 @@ export function AuthForm({ onDone }: AuthFormProps) {
   const [tried, setTried] = useState(false);
   const checker = useRef<ReturnType<typeof checkNames> | null>(null);
   const waiting = useRef<((token: string | undefined) => void) | null>(null);
-  const human = useTurnstile('auth-turnstile');
+  const human = useTurnstile('auth-turnstile', 'auth-submit');
   const intent = intentOf(nameStateOf(name, answer, raced));
   const checks = intent === 'signup' ? passwordChecks(password) : null;
   const unmet = checks !== null && !passwordOk(checks);
@@ -211,6 +211,7 @@ export function AuthForm({ onDone }: AuthFormProps) {
             className={cn(BUTTON, 'relative w-full')}
             disabled={working || !name || !password || unmet || !human.ready}
             aria-busy={working}
+            aria-label={submitLabel(intent)}
           >
             <span className={cn(working && 'invisible')}>{submitLabel(intent)}</span>
             {working && (

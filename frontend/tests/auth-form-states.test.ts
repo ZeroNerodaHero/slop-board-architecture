@@ -10,7 +10,11 @@ test('a failed human check can be tried again', () => {
   const ts = src('shared-components/Turnstile.tsx');
   assert.match(ts, /failed: on && failed,/);
   assert.match(ts, /retry: \(\) => \{[\s\S]*?setAttempt\(\(a\) => a \+ 1\)/);
-  assert.match(ts, /<Turnstile key=\{attempt\}[^>]*onFail=\{\(\) => setFailed\(true\)\}/);
+  assert.match(ts, /<Turnstile\s+key=\{attempt\}[\s\S]*?onFail=\{\(\) => setFailed\(true\)\}/);
+  assert.match(ts, /'error-callback': \(\) => \{\s*say\(null\);\s*if \(!gone\) onFailRef\.current\?\.\(\);/);
+  assert.match(ts, /retry: \(\) => \{\s*refocus\.current = true;/);
+  assert.match(src('shared-components/AuthForm.tsx'), /useTurnstile\('auth-turnstile', 'auth-submit'\)/);
+  assert.match(src('app/auth/OAuthPage.tsx'), /useTurnstile\('oauth-turnstile', 'oauth-submit'\)/);
   for (const file of ['shared-components/AuthForm.tsx', 'app/auth/OAuthPage.tsx']) {
     assert.match(src(file), /human\.failed \? \([\s\S]*?onClick=\{human\.retry\}>\s*try check again/, file);
   }
@@ -33,6 +37,11 @@ test('submit buttons spin while sending without changing width', () => {
     assert.match(s, new RegExp(`<span className=\\{cn\\(${flag} && 'invisible'\\)\\}>${label}</span>`), file);
     assert.match(s, new RegExp(`\\{${flag} && \\(\\s*<span className="absolute inset-0 flex items-center justify-center">\\s*<RiLoader4Line`), file);
   }
+});
+
+test('busy submit buttons keep their name for screen readers', () => {
+  assert.match(src('shared-components/AuthForm.tsx'), /aria-busy=\{working\}\s+aria-label=\{submitLabel\(intent\)\}/);
+  assert.match(src('app/auth/OAuthPage.tsx'), /aria-busy=\{busy\} aria-label="claim"/);
 });
 
 test('the username field moves on to the password', () => {
