@@ -58,7 +58,7 @@ pub(crate) fn api_rule(method: &Method, path: &str) -> Rule {
     match path {
         "/api/health" => HEALTH,
         "/api/og/head/" | "/api/og/head/{*rest}" => PAGE,
-        "/api/og/site.png" | "/api/og/groups/{file}" | "/api/og/about/{file}" => SHARE_CARD,
+        "/api/og/site.png" | "/api/og/site.jpg" | "/api/og/groups/{file}" | "/api/og/about/{file}" => SHARE_CARD,
         "/api/signup" | "/api/login" | "/api/logout" | "/api/logout-all" | "/api/password" | "/api/name" if !read => AUTH,
         "/api/errors" | "/api/csp-report" | "/api/client-events" if !read => REPORT,
         "/api/oauth/{provider}/start" | "/api/oauth/{provider}/callback" | "/api/oauth/{provider}/unlink" => OAUTH,
@@ -278,6 +278,8 @@ mod tests {
         let del = Method::DELETE;
         assert_eq!(api_rule(&get, "/api/health"), HEALTH);
         assert_eq!(api_rule(&get, "/api/og/head/{*rest}"), PAGE);
+        assert_eq!(api_rule(&get, "/api/og/site.jpg"), SHARE_CARD);
+        assert_eq!(api_rule(&get, "/api/og/site.png"), SHARE_CARD);
         assert_eq!(api_rule(&post, "/api/login"), AUTH);
         assert_eq!(api_rule(&get, "/api/me"), READ);
         assert_eq!(api_rule(&get, "/api/config/turnstile"), PUBLIC_CONFIG);

@@ -239,6 +239,29 @@ pub(crate) fn banner(w: u32, h: u32, color: [u8; 3], seed: &str) -> String {
     )
 }
 
+pub(crate) fn wall(w: u32, h: u32, size: f64, outline: [u8; 3], seed: &str) -> RgbaImage {
+    let mut img = RgbaImage::new(w, h);
+    let mut rnd = Mulberry::new(face_hash(&format!("wall:{seed}")));
+    let step = size * 0.8;
+    let (cols, rows) = ((f64::from(w) / step).ceil() as usize + 1, (f64::from(h) / step).ceil() as usize + 1);
+    let mut items = Vec::with_capacity(cols * rows);
+    for row in 0..rows {
+        for col in 0..cols {
+            let shift = if row % 2 == 1 { step / 2.0 } else { 0.0 };
+            let x = col as f64 * step + shift - size * 0.35 + (rnd.next() - 0.5) * step * 0.3;
+            let y = row as f64 * step - size * 0.3 + (rnd.next() - 0.5) * step * 0.3;
+            let flip = rnd.next() < 0.5;
+            let pal = rnd.pal();
+            items.push(Bury { x, y, flip, pal, z: rnd.next() });
+        }
+    }
+    items.sort_by(|a, b| a.z.total_cmp(&b.z));
+    for it in items {
+        draw(&mut img, &sprite(it.pal), it.x, it.y, size, it.flip, Some(outline));
+    }
+    img
+}
+
 pub(crate) fn mark(side: u32, color: [u8; 3], seed: &str) -> RgbaImage {
     let [r, g, b] = pastel(color);
     let mut img = RgbaImage::from_pixel(side, side, Rgba([r, g, b, 255]));
@@ -316,5 +339,14 @@ mod tests {
         assert_eq!(img, mark(236, rgb_of("#ff0000"), "t4t"));
         assert!(img.pixels().all(|p| p.0[3] == 255));
         assert!(img.pixels().any(|p| p.0 != [168, 240, 240, 255]));
+    }
+
+    #[test]
+    fn the_wall_fills_the_card_and_holds_still() {
+        let a = wall(600, 300, 120.0, [0x0f, 0x11, 0x15], "nodentity");
+        assert_eq!(a, wall(600, 300, 120.0, [0x0f, 0x11, 0x15], "nodentity"));
+        assert_ne!(a, wall(600, 300, 120.0, [0x0f, 0x11, 0x15], "other"));
+        let covered = a.pixels().filter(|p| p.0[3] == 255).count();
+        assert!(covered * 10 > (600 * 300) * 8, "{covered}");
     }
 }

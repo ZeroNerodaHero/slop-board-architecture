@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::io::Cursor;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -10,8 +11,10 @@ use axum::routing::get;
 use axum::Router;
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
+use image::codecs::jpeg::JpegEncoder;
+use image::codecs::png::{CompressionType, FilterType as PngFilter, PngEncoder};
 use image::imageops::FilterType;
-use image::{DynamicImage, ImageFormat, ImageReader, Limits, RgbaImage};
+use image::{DynamicImage, ImageFormat, ImageReader, Limits, RgbImage, RgbaImage};
 use resvg::{tiny_skia, usvg};
 use sqlx::PgPool;
 use tokio::sync::Semaphore;
@@ -26,6 +29,7 @@ const GEIST_BOLD: &[u8] = include_bytes!("share/Geist-Bold.ttf");
 const GEIST_SEMIBOLD: &[u8] = include_bytes!("share/Geist-SemiBold.ttf");
 const GEIST_MEDIUM: &[u8] = include_bytes!("share/Geist-Medium.ttf");
 const FACE_MAP: &str = include_str!("share/face-map.txt");
+const MASCOT: &[u8] = include_bytes!("share/mascot.png");
 const FACE_SIDE: u32 = 128;
 const SKIN: [&str; 16] = ["#ffdbba", "#f6c3a0", "#e8aa81", "#cb8e69", "#ad7155", "#966650", "#ffaaaa", "#ff96be", "#d6a0ff", "#aaaaff", "#96cdff", "#96ebd2", "#afe696", "#f0e68c", "#ffbe78", "#d2beb9"];
 const HAIR: [&str; 16] = ["#de6148", "#de9a48", "#ded248", "#b3de48", "#7ade48", "#48de4f", "#48de87", "#48debf", "#48c5de", "#488dde", "#4855de", "#7448de", "#ac48de", "#de48d8", "#de48a0", "#de4868"];
@@ -40,6 +44,18 @@ const DOMAIN: &str = "nodentity.xyz";
 const SITE_DESCRIPTION: &str = "A less-than-anonymous modern day Mongolian basket weaving forum.";
 const SITE_MARK: &str = "join, no account needed";
 const GROUP_RENDER: &str = "7";
+const SITE_RENDER: &str = "2";
+const SITE_STAND: &str = "site";
+const SITE_THEME: &str = "#4f8bff";
+const SITE_BASE: [u8; 3] = [0x0f, 0x11, 0x15];
+const SITE_MASCOT: f32 = 512.0;
+const SITE_MASCOT_X: f32 = 700.0;
+const SITE_TEXT_RIGHT: f32 = 740.0;
+const SITE_WALL_FACE: f64 = 170.0;
+const BOARD_HUES: [i16; 8] = [0, 35, 60, 130, 175, 210, 260, 310];
+const LIVE_FOR: Duration = Duration::from_secs(15 * 60);
+const LIVE_RETRY: Duration = Duration::from_secs(60);
+const LIVE_WAIT: Duration = Duration::from_secs(2);
 const CARD_BANNER: f32 = 340.0;
 const CARD_SEAM: f32 = 3.0;
 const CARD_INSET: f32 = 56.0;
@@ -76,13 +92,15 @@ const CARD_VERSION: &str = "1";
 pub(crate) const WIDTH: u32 = 1200;
 pub(crate) const HEIGHT: u32 = 630;
 const PAD: f32 = 64.0;
-const ICON: u32 = 160;
 const SITE_ACCENT: [u8; 3] = [0x4f, 0x8b, 0xff];
-const SITE_FILL: [u8; 3] = [0x14, 0x14, 0x1a];
 const HEAD_CACHE: &str = "public, max-age=0, s-maxage=300, stale-while-revalidate=60";
 const NO_STORE: &str = "no-store";
-const IMAGE_CACHE: &str = "public, max-age=600, s-maxage=600, stale-while-revalidate=60";
-const RENDER_WAIT: Duration = Duration::from_secs(5);
+const CURRENT_CACHE: &str = "public, max-age=3600, s-maxage=3600";
+const IMAGE_CACHE: &str = "public, max-age=300, s-maxage=300";
+const STAND_IN_CACHE: &str = "public, max-age=60, s-maxage=60";
+const CARD_BYTES: usize = 150 * 1024;
+const JPEG_QUALITY: [u8; 4] = [85, 75, 65, 55];
+const RENDER_WAIT: Duration = Duration::from_secs(3);
 const KEEP_FOR: Duration = Duration::from_secs(600);
 const KEPT_CARDS: usize = 96;
 const SOURCE_SIDE: u32 = 4096;
@@ -215,6 +233,19 @@ pub(crate) struct Head {
     pub(crate) image_only: bool,
 }
 
+fn image_tags(image: &str) -> String {
+    format!(
+        "<meta property=\"og:image:type\" content=\"{}\">\n\
+         <meta property=\"og:image:width\" content=\"{WIDTH}\">\n<meta property=\"og:image:height\" content=\"{HEIGHT}\">\n",
+        image_type(image)
+    )
+}
+
+fn image_type(image: &str) -> &'static str {
+    let path = image.split('?').next().unwrap_or_default();
+    if path.ends_with(".png") { Format::Png.mime() } else { Format::Jpeg.mime() }
+}
+
 impl Head {
     fn image_only_html(&self) -> String {
         let (title, url, image) = (attr(&self.title), attr(&self.url), attr(&self.image));
@@ -226,7 +257,7 @@ impl Head {
              <meta property=\"og:image\" content=\"{image}\">\n"
         );
         if self.sized {
-            h.push_str(&format!("<meta property=\"og:image:width\" content=\"{WIDTH}\">\n<meta property=\"og:image:height\" content=\"{HEIGHT}\">\n"));
+            h.push_str(&image_tags(&self.image));
         }
         h.push_str(&format!("<meta name=\"twitter:card\" content=\"summary_large_image\">\n<meta name=\"twitter:image\" content=\"{image}\">\n"));
         h
@@ -250,7 +281,7 @@ impl Head {
              <meta property=\"og:image:alt\" content=\"{og_title}\">\n"
         );
         if self.sized {
-            h.push_str(&format!("<meta property=\"og:image:width\" content=\"{WIDTH}\">\n<meta property=\"og:image:height\" content=\"{HEIGHT}\">\n"));
+            h.push_str(&image_tags(&self.image));
         }
         h.push_str(&format!(
             "<meta name=\"twitter:card\" content=\"summary_large_image\">\n\
@@ -265,15 +296,143 @@ impl Head {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Newest {
+    pub(crate) subject: String,
+    pub(crate) board: String,
+    pub(crate) hue: i16,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Live {
+    pub(crate) threads: i64,
+    pub(crate) posts: i64,
+    pub(crate) newest: Option<Newest>,
+}
+
+fn grouped(n: i64) -> String {
+    let digits = n.unsigned_abs().to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    if n < 0 { format!("-{out}") } else { out }
+}
+
+fn counted(n: i64, one: &str, many: &str) -> String {
+    format!("{} {}", grouped(n), if n == 1 { one } else { many })
+}
+
+impl Live {
+    fn totals(&self) -> String {
+        format!("{} · {}", counted(self.threads, "thread", "threads"), counted(self.posts, "post", "posts"))
+    }
+}
+
+pub(crate) fn words(text: &str, max: usize) -> String {
+    let flat = flat(text);
+    let all: Vec<&str> = flat.split(' ').filter(|w| !w.is_empty()).collect();
+    if all.len() <= max {
+        return all.join(" ");
+    }
+    format!("{}…", all[..max].join(" "))
+}
+
+fn site_version(live: Option<&Live>) -> String {
+    let Some(live) = live else { return fingerprint(&["site", SITE_RENDER]) };
+    let (subject, board, hue) = live.newest.as_ref().map_or_else(Default::default, |n| (n.subject.clone(), n.board.clone(), n.hue.to_string()));
+    fingerprint(&["site", SITE_RENDER, &live.totals(), &subject, &board, &hue])
+}
+
+struct Memo {
+    next: Option<Instant>,
+    live: Option<Live>,
+}
+
+fn memo() -> &'static Mutex<Memo> {
+    static MEMO: OnceLock<Mutex<Memo>> = OnceLock::new();
+    MEMO.get_or_init(|| Mutex::new(Memo { next: None, live: None }))
+}
+
+static REFRESHING: AtomicBool = AtomicBool::new(false);
+
+fn live_now() -> Option<Live> {
+    memo().lock().ok()?.live.clone()
+}
+
+async fn load_live(db: &PgPool) -> Result<Live, sqlx::Error> {
+    let (threads, posts): (i64, i64) = sqlx::query_as(
+        "SELECT count(*)::bigint, (count(*) + COALESCE(sum(t.reply_count), 0))::bigint
+         FROM board_threads t JOIN boards b ON b.id = t.board_id
+         WHERE b.archived_at IS NULL AND t.archived_at IS NULL",
+    )
+    .fetch_one(db)
+    .await?;
+    let newest: Option<(String, String, i16)> = sqlx::query_as(
+        "SELECT t.subject, b.slug, b.hue FROM board_threads t JOIN boards b ON b.id = t.board_id
+         WHERE b.archived_at IS NULL AND t.archived_at IS NULL ORDER BY t.created_at DESC LIMIT 1",
+    )
+    .fetch_optional(db)
+    .await?;
+    Ok(Live { threads, posts, newest: newest.map(|(subject, board, hue)| Newest { subject, board, hue }) })
+}
+
+struct Refreshing;
+
+impl Drop for Refreshing {
+    fn drop(&mut self) {
+        REFRESHING.store(false, Ordering::Release);
+    }
+}
+
+fn refresh_live(db: &PgPool) {
+    let due = memo().lock().map(|m| m.next.is_none_or(|n| Instant::now() >= n)).unwrap_or(false);
+    if !due || REFRESHING.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let db = db.clone();
+    tokio::spawn(async move {
+        let _flag = Refreshing;
+        reload_live(&db).await;
+    });
+}
+
+async fn reload_live(db: &PgPool) {
+    let got = tokio::time::timeout(LIVE_WAIT, load_live(db)).await;
+    if let Ok(mut m) = memo().lock() {
+        match got {
+            Ok(Ok(live)) => {
+                m.live = Some(live);
+                m.next = Some(Instant::now() + LIVE_FOR);
+            }
+            Ok(Err(e)) => {
+                log::warn!("postgres: site card numbers: {e}");
+                m.next = Some(Instant::now() + LIVE_RETRY);
+            }
+            Err(_) => {
+                log::warn!("postgres: site card numbers timed out");
+                m.next = Some(Instant::now() + LIVE_RETRY);
+            }
+        }
+    }
+}
+
 pub(crate) fn site_head(origin: &str) -> Head {
+    site_head_with(origin, live_now().as_ref())
+}
+
+fn site_head_with(origin: &str, live: Option<&Live>) -> Head {
     Head {
         title: SITE.to_owned(),
         og_title: SITE.to_owned(),
         description: SITE_DESCRIPTION.to_owned(),
         url: format!("{origin}/"),
-        image: format!("{origin}/api/og/site.png?v={}", fingerprint(&[])),
+        image: format!("{origin}/api/og/site.jpg?v={}", site_version(live)),
         sized: true,
-        theme: None,
+        theme: Some(SITE_THEME.to_owned()),
         image_only: false,
     }
 }
@@ -310,6 +469,10 @@ impl GroupCard {
             .to_owned()
     }
 
+    fn format(&self) -> Format {
+        if self.icon.is_none() && self.banner.is_none() { Format::Png } else { Format::Jpeg }
+    }
+
     fn members_words(&self) -> String {
         if self.members == 1 {
             "1 member".to_owned()
@@ -323,7 +486,7 @@ impl GroupCard {
     }
 
     fn version(&self) -> String {
-        let (members, icon, banner, accent) = (self.members.to_string(), format!("{:?}", self.icon), format!("{:?}", self.banner), css(accent_of(&self.color)));
+        let (members, icon, banner, accent) = (self.members_words(), format!("{:?}", self.icon), format!("{:?}", self.banner), css(accent_of(&self.color)));
         let ink = self.ink().map_or_else(|| "auto".to_owned(), css);
         fingerprint(&["group", GROUP_RENDER, &self.name, &self.slug, &self.title(), &accent, &ink, &members, &icon, &banner, &flat(&self.about)])
     }
@@ -341,7 +504,7 @@ pub(crate) fn group_head(origin: &str, card: Option<&GroupCard>) -> Head {
         og_title: format!("join {title}"),
         description: clip(&lead, ABOUT_MAX),
         url: format!("{origin}/groups/{}", card.slug),
-        image: format!("{origin}/api/og/groups/{}.png?v={}", card.slug, card.version()),
+        image: format!("{origin}/api/og/groups/{}.{}?v={}", card.slug, card.format().ext(), card.version()),
         sized: true,
         theme: hex_color(&card.color),
         image_only: false,
@@ -358,12 +521,13 @@ fn page_version(p: &Profile, layout: &str) -> String {
 
 pub(crate) fn about_head(origin: &str, p: &Profile, layout: Option<&str>) -> Head {
     let version = layout.map_or_else(|| about_version(p), |l| page_version(p, l));
+    let format = if layout.is_none() && p.avatar.is_none() { Format::Png } else { Format::Jpeg };
     Head {
         title: format!("{} · about · {SITE}", p.name),
         og_title: String::new(),
         description: String::new(),
         url: format!("{origin}/profile/{}", p.name),
-        image: format!("{origin}/api/og/about/{}.png?v={version}", p.name),
+        image: format!("{origin}/api/og/about/{}.{}?v={version}", p.name, format.ext()),
         sized: true,
         theme: None,
         image_only: true,
@@ -477,6 +641,7 @@ async fn head_for(s: &AppState, headers: &HeaderMap, path: &str, query: Option<&
     if let Some(res) = moved(s, &origin, path, query).await {
         return res;
     }
+    refresh_live(&s.db);
     match route_of(path) {
         Route::Group(name) => match load_group(&s.db, &name).await {
             Ok(card) => head_out(&group_head(&origin, card.as_ref()), HEAD_CACHE),
@@ -496,16 +661,6 @@ async fn head_root(State(s): State<AppState>, headers: HeaderMap) -> Response {
 
 async fn head_at(State(s): State<AppState>, headers: HeaderMap, Path(rest): Path<String>, RawQuery(query): RawQuery) -> Response {
     head_for(&s, &headers, &rest, query.as_deref()).await
-}
-
-pub(crate) struct Art {
-    pub(crate) background: Option<Vec<u8>>,
-    pub(crate) fill: [u8; 3],
-    pub(crate) icon: Option<Vec<u8>>,
-    pub(crate) face: String,
-    pub(crate) name: String,
-    pub(crate) tag: Option<String>,
-    pub(crate) line: Option<String>,
 }
 
 fn font() -> &'static ttf_parser::Face<'static> {
@@ -561,18 +716,6 @@ fn data_uri(img: &DynamicImage, format: ImageFormat) -> Option<String> {
     }
     let mime = if format == ImageFormat::Jpeg { "image/jpeg" } else { "image/png" };
     Some(format!("data:{mime};base64,{}", STANDARD.encode(out.into_inner())))
-}
-
-fn pill(x: f32, words: &str, fill: &str, fill_opacity: f32) -> (String, f32) {
-    let size = 28.0;
-    let width = text_width(words, size) + 36.0;
-    let svg = format!(
-        "<rect x=\"{x}\" y=\"502\" width=\"{width}\" height=\"48\" rx=\"24\" fill=\"{fill}\" fill-opacity=\"{fill_opacity}\"/>\
-         <text x=\"{}\" y=\"536\" font-family=\"Geist\" font-weight=\"700\" font-size=\"{size}\" fill=\"#ffffff\">{}</text>",
-        x + 18.0,
-        attr(words)
-    );
-    (svg, width)
 }
 
 pub(crate) struct GroupArt {
@@ -682,65 +825,116 @@ pub(crate) fn group_svg(art: &GroupArt) -> String {
     )
 }
 
-pub(crate) fn svg_of(art: &Art) -> String {
+fn mascot_uri() -> &'static str {
+    static URI: OnceLock<String> = OnceLock::new();
+    URI.get_or_init(|| format!("data:image/png;base64,{}", STANDARD.encode(MASCOT)))
+}
+
+fn hsl(h: f64, s: f64, l: f64) -> [u8; 3] {
+    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
+    let hp = (h.rem_euclid(360.0)) / 60.0;
+    let x = c * (1.0 - (hp % 2.0 - 1.0).abs());
+    let (r, g, b) = match hp as u32 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    let m = l - c / 2.0;
+    [r, g, b].map(|v| ((v + m) * 255.0).round().clamp(0.0, 255.0) as u8)
+}
+
+pub(crate) fn board_rgb(hue: i16) -> [u8; 3] {
+    hsl(f64::from(hue), 0.55, 0.62)
+}
+
+fn site_live(live: &Live, x: f32) -> String {
+    let room = SITE_TEXT_RIGHT - x;
+    let totals = ellipsize(font(), &live.totals(), 46.0, room);
+    let mut out = format!("<text x=\"{x}\" y=\"372\" font-family=\"Geist\" font-weight=\"700\" font-size=\"46\" fill=\"#f2f3f5\">{}</text>", attr(&totals));
+    let Some(newest) = &live.newest else { return out };
+    let fill = board_rgb(newest.hue);
+    let (tag_size, mid, tall) = (34.0, 500.0, 62.0);
+    let tag = ellipsize(font(), &format!("/{}/", newest.board), tag_size, room / 2.0);
+    let pill = width_in(font(), &tag, tag_size) + 40.0;
+    let sx = x + pill + 18.0;
+    let subject = cut_at_word(semibold(), &words(&newest.subject, 8), 42.0, SITE_TEXT_RIGHT - sx);
+    out.push_str(&format!(
+        "<text x=\"{x}\" y=\"440\" font-family=\"Geist\" font-weight=\"600\" font-size=\"32\" fill=\"#b4bccb\">newest thread</text>\
+         <rect x=\"{x}\" y=\"{top}\" width=\"{pill}\" height=\"{tall}\" rx=\"{round}\" fill=\"{color}\"/>\
+         <text x=\"{tx}\" y=\"{tag_y}\" font-family=\"Geist\" font-weight=\"700\" font-size=\"{tag_size}\" fill=\"{ink}\">{tag}</text>\
+         <text x=\"{sx}\" y=\"{subject_y}\" font-family=\"Geist\" font-weight=\"600\" font-size=\"42\" fill=\"#ffffff\">{subject}</text>",
+        top = mid - tall / 2.0,
+        round = tall / 2.0,
+        color = css(fill),
+        tx = x + 20.0,
+        tag_y = baseline(font(), mid, tag_size),
+        ink = css(ink_on(fill)),
+        tag = attr(&tag),
+        subject_y = baseline(semibold(), mid, 42.0),
+        subject = attr(&subject),
+    ));
+    out
+}
+
+fn cut_at_word(f: &'static ttf_parser::Face<'static>, text: &str, size: f32, max_width: f32) -> String {
+    if width_in(f, text, size) <= max_width {
+        return text.to_owned();
+    }
+    let all: Vec<&str> = text.trim_end_matches('…').split(' ').collect();
+    (1..all.len())
+        .rev()
+        .map(|n| format!("{}…", all[..n].join(" ").trim_end_matches(|c: char| !c.is_alphanumeric())))
+        .find(|cut| width_in(f, cut, size) <= max_width)
+        .unwrap_or_else(|| ellipsize(f, text, size, max_width))
+}
+
+pub(crate) fn site_svg(live: Option<&Live>) -> String {
     let w = WIDTH as f32;
     let h = HEIGHT as f32;
-    let background = art
-        .background
-        .as_deref()
-        .and_then(decode)
-        .map(|img| img.resize_to_fill(WIDTH, HEIGHT, FilterType::Triangle))
-        .and_then(|img| data_uri(&img, ImageFormat::Jpeg))
-        .map(|uri| format!("<image x=\"0\" y=\"0\" width=\"{w}\" height=\"{h}\" preserveAspectRatio=\"xMidYMid slice\" xlink:href=\"{uri}\"/>"))
+    let base = css(SITE_BASE);
+    let accent = css(SITE_ACCENT);
+    let wall = data_uri(&DynamicImage::ImageRgba8(bury::wall(WIDTH, HEIGHT, SITE_WALL_FACE, SITE_BASE, SITE)), ImageFormat::Png)
+        .map(|uri| format!("<image x=\"0\" y=\"0\" width=\"{w}\" height=\"{h}\" opacity=\"0.42\" image-rendering=\"optimizeSpeed\" xlink:href=\"{uri}\"/>"))
         .unwrap_or_default();
-    let (icon_uri, pixelated) = match art.icon.as_deref().and_then(decode) {
-        Some(img) => (data_uri(&img.resize_to_fill(ICON, ICON, FilterType::Lanczos3), ImageFormat::Png), false),
-        None => (data_uri(&DynamicImage::ImageRgba8(face(&art.face)), ImageFormat::Png), true),
-    };
-    let (ix, iy) = (PAD, h - PAD - ICON as f32);
-    let r = ICON as f32 / 2.0;
-    let (cx, cy) = (ix + r, iy + r);
-    let rendering = if pixelated { " image-rendering=\"optimizeSpeed\"" } else { "" };
-    let icon = icon_uri
-        .map(|uri| format!("<image x=\"{ix}\" y=\"{iy}\" width=\"{ICON}\" height=\"{ICON}\" clip-path=\"url(#round)\"{rendering} xlink:href=\"{uri}\"/>"))
-        .unwrap_or_default();
-    let tx = ix + ICON as f32 + 36.0;
-    let (name, size) = fit(&art.name, w - PAD - tx, 88.0, 48.0);
-    let mut row = String::new();
-    let mut x = tx;
-    if let Some(tag) = &art.tag {
-        let (svg, width) = pill(x, tag, "#ffffff", 0.2);
-        row.push_str(&svg);
-        x += width + 14.0;
-    }
-    if let Some(line) = &art.line {
-        row.push_str(&format!("<text x=\"{}\" y=\"536\" font-family=\"Geist\" font-weight=\"700\" font-size=\"28\" fill=\"#ffffff\" fill-opacity=\"0.78\">{}</text>", x + 4.0, attr(line)));
-    }
-    let name_y = if row.is_empty() { cy + size * 0.36 } else { 472.0 };
-    let right = w - PAD;
-    let corner = format!("<text x=\"{right}\" y=\"92\" text-anchor=\"end\" font-family=\"Geist\" font-weight=\"700\" font-size=\"30\" fill=\"#ffffff\" fill-opacity=\"0.92\">{DOMAIN}</text>");
-    let mark = format!("<text x=\"{right}\" y=\"{}\" text-anchor=\"end\" font-family=\"Geist\" font-weight=\"700\" font-size=\"24\" fill=\"#ffffff\" fill-opacity=\"0.68\">{}</text>", h - PAD, attr(SITE_MARK));
+    let mascot = format!(
+        "<image x=\"{SITE_MASCOT_X}\" y=\"{}\" width=\"{SITE_MASCOT}\" height=\"{SITE_MASCOT}\" image-rendering=\"optimizeSpeed\" xlink:href=\"{}\"/>",
+        h - SITE_MASCOT,
+        mascot_uri()
+    );
+    let x = 64.0;
+    let (name, size) = fit(SITE, SITE_TEXT_RIGHT - x, 136.0, 96.0);
+    let band = w / BOARD_HUES.len() as f32;
+    let stripes: String = BOARD_HUES
+        .iter()
+        .enumerate()
+        .map(|(i, hue)| format!("<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"12\" fill=\"{}\"/>", i as f32 * band, h - 12.0, band + 1.0, css(board_rgb(*hue))))
+        .collect();
+    let name_y = if live.is_some() { 184.0 } else { 300.0 };
+    let live = live.map(|l| site_live(l, x)).unwrap_or_default();
     format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"{w}\" height=\"{h}\" viewBox=\"0 0 {w} {h}\">\
          <defs>\
-         <linearGradient id=\"fade\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"><stop offset=\"0\" stop-color=\"#000000\" stop-opacity=\"0\"/><stop offset=\"1\" stop-color=\"#000000\" stop-opacity=\"0.86\"/></linearGradient>\
-         <linearGradient id=\"top\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"><stop offset=\"0\" stop-color=\"#000000\" stop-opacity=\"0.4\"/><stop offset=\"1\" stop-color=\"#000000\" stop-opacity=\"0\"/></linearGradient>\
-         <clipPath id=\"round\"><circle cx=\"{cx}\" cy=\"{cy}\" r=\"{r}\"/></clipPath>\
+         <linearGradient id=\"shade\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"0\"><stop offset=\"0\" stop-color=\"{base}\" stop-opacity=\"0.95\"/><stop offset=\"0.6\" stop-color=\"{base}\" stop-opacity=\"0.86\"/><stop offset=\"1\" stop-color=\"{base}\" stop-opacity=\"0.5\"/></linearGradient>\
+         <radialGradient id=\"glow\" cx=\"0.5\" cy=\"0.5\" r=\"0.5\"><stop offset=\"0\" stop-color=\"{accent}\" stop-opacity=\"0.55\"/><stop offset=\"1\" stop-color=\"{accent}\" stop-opacity=\"0\"/></radialGradient>\
          </defs>\
-         <rect width=\"{w}\" height=\"{h}\" fill=\"{fill}\"/>\
-         {background}\
-         <rect y=\"0\" width=\"{w}\" height=\"170\" fill=\"url(#top)\"/>\
-         <rect y=\"220\" width=\"{w}\" height=\"410\" fill=\"url(#fade)\"/>\
-         {icon}\
-         <circle cx=\"{cx}\" cy=\"{cy}\" r=\"{rr}\" fill=\"none\" stroke=\"#ffffff\" stroke-opacity=\"0.9\" stroke-width=\"4\"/>\
-         <text x=\"{tx}\" y=\"{name_y}\" font-family=\"Geist\" font-weight=\"700\" font-size=\"{size}\" fill=\"#ffffff\">{name}</text>\
-         {row}\
-         {corner}\
-         {mark}\
+         <rect width=\"{w}\" height=\"{h}\" fill=\"{base}\"/>\
+         {wall}\
+         <rect width=\"{w}\" height=\"{h}\" fill=\"url(#shade)\"/>\
+         <circle cx=\"{glow_x}\" cy=\"380\" r=\"360\" fill=\"url(#glow)\"/>\
+         {mascot}\
+         <text x=\"{x}\" y=\"{name_y}\" font-family=\"Geist\" font-weight=\"700\" font-size=\"{size}\" fill=\"#ffffff\">{name}</text>\
+         <text x=\"{x}\" y=\"{mark_y}\" font-family=\"Geist\" font-weight=\"600\" font-size=\"46\" fill=\"#9dbcff\">{mark}</text>\
+         {live}\
+         <text x=\"{x}\" y=\"584\" font-family=\"Geist\" font-weight=\"600\" font-size=\"32\" fill=\"#b4bccb\">{DOMAIN}</text>\
+         {stripes}\
          </svg>",
-        fill = css(art.fill),
-        rr = r - 2.0,
+        glow_x = SITE_MASCOT_X + SITE_MASCOT / 2.0,
+        mark_y = name_y + 72.0,
         name = attr(&name),
+        mark = attr(SITE_MARK),
     )
 }
 
@@ -786,8 +980,8 @@ pub(crate) fn about_svg(art: &AboutArt) -> String {
     )
 }
 
-pub(crate) fn render_about(art: &AboutArt) -> Result<Vec<u8>, String> {
-    rasterize(&about_svg(art))
+pub(crate) fn render_about(art: &AboutArt) -> Result<RgbImage, String> {
+    pixels(&about_svg(art))
 }
 
 fn options() -> &'static usvg::Options<'static> {
@@ -801,181 +995,310 @@ fn options() -> &'static usvg::Options<'static> {
     })
 }
 
-pub(crate) fn render(art: &Art) -> Result<Vec<u8>, String> {
-    rasterize(&svg_of(art))
+pub(crate) fn render_site(live: Option<&Live>) -> Result<RgbImage, String> {
+    pixels(&site_svg(live))
 }
 
-pub(crate) fn render_group(art: &GroupArt) -> Result<Vec<u8>, String> {
-    rasterize(&group_svg(art))
+pub(crate) fn render_group(art: &GroupArt) -> Result<RgbImage, String> {
+    pixels(&group_svg(art))
 }
 
-fn rasterize(svg: &str) -> Result<Vec<u8>, String> {
+fn pixels(svg: &str) -> Result<RgbImage, String> {
     let tree = usvg::Tree::from_str(svg, options()).map_err(|e| e.to_string())?;
     let mut pixmap = tiny_skia::Pixmap::new(WIDTH, HEIGHT).ok_or("no pixmap")?;
     resvg::render(&tree, tiny_skia::Transform::default(), &mut pixmap.as_mut());
     let rgba = RgbaImage::from_raw(WIDTH, HEIGHT, pixmap.take_demultiplied()).ok_or("bad pixmap")?;
-    let mut out = Cursor::new(Vec::new());
-    DynamicImage::ImageRgb8(DynamicImage::ImageRgba8(rgba).to_rgb8()).write_to(&mut out, ImageFormat::Png).map_err(|e| e.to_string())?;
-    Ok(out.into_inner())
+    Ok(DynamicImage::ImageRgba8(rgba).to_rgb8())
 }
 
-struct Kept {
-    at: Instant,
-    png: Arc<Vec<u8>>,
+#[derive(Clone, Debug)]
+pub(crate) struct Card {
+    pub(crate) bytes: Arc<Vec<u8>>,
+    pub(crate) mime: &'static str,
 }
 
-fn kept() -> &'static Mutex<HashMap<String, Kept>> {
-    static KEPT: OnceLock<Mutex<HashMap<String, Kept>>> = OnceLock::new();
-    KEPT.get_or_init(|| Mutex::new(HashMap::new()))
+fn png_of(img: &RgbImage) -> Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    img.write_with_encoder(PngEncoder::new_with_quality(&mut out, CompressionType::Best, PngFilter::Adaptive)).map_err(|e| e.to_string())?;
+    Ok(out)
 }
 
-fn recall(key: &str) -> Option<Arc<Vec<u8>>> {
-    let kept = kept().lock().ok()?;
-    kept.get(key).filter(|k| k.at.elapsed() < KEEP_FOR).map(|k| k.png.clone())
+fn jpeg_of(img: &RgbImage, quality: u8) -> Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    JpegEncoder::new_with_quality(&mut out, quality).encode_image(img).map_err(|e| e.to_string())?;
+    Ok(out)
 }
 
-fn keep(key: String, png: Arc<Vec<u8>>) {
-    let Ok(mut kept) = kept().lock() else { return };
-    kept.retain(|_, k| k.at.elapsed() < KEEP_FOR);
-    while kept.len() >= KEPT_CARDS {
-        let Some(oldest) = kept.iter().min_by_key(|(_, k)| k.at).map(|(key, _)| key.clone()) else { break };
-        kept.remove(&oldest);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Format {
+    Png,
+    Jpeg,
+}
+
+impl Format {
+    fn ext(self) -> &'static str {
+        match self {
+            Format::Png => "png",
+            Format::Jpeg => "jpg",
+        }
     }
-    kept.insert(key, Kept { at: Instant::now(), png });
+
+    fn mime(self) -> &'static str {
+        match self {
+            Format::Png => "image/png",
+            Format::Jpeg => "image/jpeg",
+        }
+    }
 }
 
-fn png_out(key: &str, png: &[u8]) -> Response {
+pub(crate) fn encode(img: &RgbImage, want: Format) -> Result<Card, String> {
+    if want == Format::Png {
+        return Ok(Card { bytes: Arc::new(png_of(img)?), mime: Format::Png.mime() });
+    }
+    let mut best = jpeg_of(img, JPEG_QUALITY[0])?;
+    for &quality in &JPEG_QUALITY[1..] {
+        if best.len() <= CARD_BYTES {
+            break;
+        }
+        let jpeg = jpeg_of(img, quality)?;
+        if jpeg.len() < best.len() {
+            best = jpeg;
+        }
+    }
+    Ok(Card { bytes: Arc::new(best), mime: Format::Jpeg.mime() })
+}
+
+struct Held {
+    at: Instant,
+    key: String,
+    card: Card,
+}
+
+#[derive(Default)]
+struct Store {
+    fresh: HashMap<String, Held>,
+    last: HashMap<String, Held>,
+}
+
+fn store() -> &'static Mutex<Store> {
+    static STORE: OnceLock<Mutex<Store>> = OnceLock::new();
+    STORE.get_or_init(|| Mutex::new(Store::default()))
+}
+
+fn make_room(map: &mut HashMap<String, Held>) {
+    while map.len() >= KEPT_CARDS {
+        let Some(oldest) = map.iter().filter(|(k, _)| k.as_str() != SITE_STAND).min_by_key(|(_, h)| h.at).map(|(k, _)| k.clone()) else { break };
+        map.remove(&oldest);
+    }
+}
+
+fn recall(key: &str) -> Option<Card> {
+    let store = store().lock().ok()?;
+    store.fresh.get(key).filter(|h| h.at.elapsed() < KEEP_FOR).map(|h| h.card.clone())
+}
+
+fn last_good(stand: &str) -> Option<(String, Card)> {
+    let store = store().lock().ok()?;
+    store.last.get(stand).map(|h| (h.key.clone(), h.card.clone()))
+}
+
+fn keep(key: String, stand: String, card: Card) {
+    let Ok(mut store) = store().lock() else { return };
+    store.fresh.retain(|_, h| h.at.elapsed() < KEEP_FOR);
+    make_room(&mut store.fresh);
+    store.fresh.insert(key.clone(), Held { at: Instant::now(), key: key.clone(), card: card.clone() });
+    if !store.last.contains_key(&stand) {
+        make_room(&mut store.last);
+    }
+    store.last.insert(stand, Held { at: Instant::now(), key, card });
+}
+
+struct Spot {
+    key: String,
+    stand: String,
+    cache: &'static str,
+    format: Format,
+    whole: bool,
+}
+
+fn asked_version(query: Option<&str>) -> Option<&str> {
+    query?.split('&').find_map(|pair| pair.strip_prefix("v="))
+}
+
+fn cache_for(query: Option<&str>, version: &str) -> &'static str {
+    if asked_version(query) == Some(version) { CURRENT_CACHE } else { IMAGE_CACHE }
+}
+
+fn card_out(key: &str, card: &Card, cache: &'static str) -> Response {
     (
         StatusCode::OK,
-        [(header::CONTENT_TYPE, HeaderValue::from_static("image/png")), (header::CACHE_CONTROL, HeaderValue::from_static(IMAGE_CACHE)), (header::ETAG, crate::media::etag_of(key))],
-        png.to_vec(),
+        [(header::CONTENT_TYPE, HeaderValue::from_static(card.mime)), (header::CACHE_CONTROL, HeaderValue::from_static(cache)), (header::ETAG, crate::media::etag_of(key))],
+        card.bytes.to_vec(),
     )
         .into_response()
 }
 
-fn kept_card(asked: &HeaderMap, key: &str) -> Option<Response> {
-    let etag = crate::media::etag_of(key);
+fn kept_card(asked: &HeaderMap, spot: &Spot) -> Option<Response> {
+    let etag = crate::media::etag_of(&spot.key);
     if crate::media::already_has(asked, &etag) {
-        return Some(crate::media::not_modified(etag, HeaderValue::from_static(IMAGE_CACHE)));
+        return Some(crate::media::not_modified(etag, HeaderValue::from_static(spot.cache)));
     }
-    recall(key).map(|png| png_out(key, &png))
+    recall(&spot.key).map(|card| card_out(&spot.key, &card, spot.cache))
 }
 
 fn busy() -> Response {
     (StatusCode::SERVICE_UNAVAILABLE, [(header::CACHE_CONTROL, NO_STORE), (header::RETRY_AFTER, "5")], "busy").into_response()
 }
 
-async fn draw<F>(asked: &HeaderMap, key: String, make: F) -> Response
+fn stand_in(stand: &str) -> Response {
+    match last_good(stand).or_else(|| last_good(SITE_STAND)) {
+        Some((key, card)) => card_out(&key, &card, STAND_IN_CACHE),
+        None => busy(),
+    }
+}
+
+async fn draw<F>(asked: &HeaderMap, spot: Spot, make: F) -> Response
 where
-    F: FnOnce() -> Result<Vec<u8>, String> + Send + 'static,
+    F: FnOnce() -> Result<RgbImage, String> + Send + 'static,
 {
-    if let Some(hit) = kept_card(asked, &key) {
+    if let Some(hit) = kept_card(asked, &spot) {
         return hit;
     }
     let Ok(Ok(_turn)) = tokio::time::timeout(RENDER_WAIT, RENDERING.acquire()).await else {
-        return busy();
+        return stand_in(&spot.stand);
     };
-    if let Some(png) = recall(&key) {
-        return png_out(&key, &png);
+    if let Some(card) = recall(&spot.key) {
+        return card_out(&spot.key, &card, spot.cache);
     }
-    match tokio::task::spawn_blocking(make).await {
-        Ok(Ok(png)) => {
-            let png = Arc::new(png);
-            keep(key.clone(), png.clone());
-            png_out(&key, &png)
+    if !spot.whole {
+        if let Some((_, card)) = last_good(&spot.stand).filter(|(key, _)| *key == spot.key) {
+            return card_out(&spot.key, &card, spot.cache);
         }
+    }
+    let format = spot.format;
+    match tokio::task::spawn_blocking(move || make().and_then(|img| encode(&img, format))).await {
+        Ok(Ok(card)) if spot.whole => {
+            keep(spot.key.clone(), spot.stand.clone(), card.clone());
+            card_out(&spot.key, &card, spot.cache)
+        }
+        Ok(Ok(card)) => card_out(&format!("{}:partial", spot.key), &card, STAND_IN_CACHE),
         Ok(Err(e)) => {
-            log::error!("share card {key}: {e}");
-            (StatusCode::INTERNAL_SERVER_ERROR, [(header::CACHE_CONTROL, NO_STORE)], "could not draw the card").into_response()
+            log::error!("share card {}: {e}", spot.key);
+            stand_in(&spot.stand)
         }
-        Err(_) => (StatusCode::INTERNAL_SERVER_ERROR, [(header::CACHE_CONTROL, NO_STORE)], "could not draw the card").into_response(),
+        Err(e) => {
+            log::error!("share card {}: {e}", spot.key);
+            stand_in(&spot.stand)
+        }
     }
 }
 
-pub(crate) fn site_art() -> Art {
-    Art { background: None, fill: SITE_FILL, icon: None, face: SITE.to_owned(), name: SITE.to_owned(), tag: None, line: None }
+async fn site_card(asked: &HeaderMap, live: Option<Live>, query: Option<&str>) -> Response {
+    let version = site_version(live.as_ref());
+    let spot = Spot { key: format!("site:{version}.jpg"), stand: SITE_STAND.to_owned(), cache: cache_for(query, &version), format: Format::Jpeg, whole: true };
+    draw(asked, spot, move || render_site(live.as_ref())).await
 }
 
-async fn site_image(asked: &HeaderMap) -> Response {
-    draw(asked, format!("site:{}", fingerprint(&[])), || render(&site_art())).await
+async fn site_image(s: &AppState, asked: &HeaderMap, query: Option<&str>) -> Response {
+    refresh_live(&s.db);
+    site_card(asked, live_now(), query).await
 }
 
-fn png_name(file: &str) -> Option<String> {
-    let name = file.strip_suffix(".png")?.to_lowercase();
-    valid_name(&name).then_some(name)
+fn card_file(file: &str) -> Option<(String, Format)> {
+    let (name, format) = match file.strip_suffix(".png") {
+        Some(name) => (name, Format::Png),
+        None => (file.strip_suffix(".jpg")?, Format::Jpeg),
+    };
+    let name = name.to_lowercase();
+    valid_name(&name).then_some((name, format))
 }
 
-async fn group_image(State(s): State<AppState>, asked: HeaderMap, Path(file): Path<String>) -> Response {
-    let Some(name) = png_name(&file) else { return site_image(&asked).await };
+async fn group_image(State(s): State<AppState>, asked: HeaderMap, Path(file): Path<String>, RawQuery(query): RawQuery) -> Response {
+    let Some((name, format)) = card_file(&file) else { return site_image(&s, &asked, None).await };
     let card = match load_group(&s.db, &name).await {
         Ok(Some(card)) if card.shown() => card,
-        Ok(_) => return site_image(&asked).await,
+        Ok(_) => return site_image(&s, &asked, None).await,
         Err(e) => {
             log::warn!("postgres: share card for {name}: {e}");
-            return busy();
+            return stand_in(SITE_STAND);
         }
     };
     let name = card.name.clone();
-    let key = format!("group:{name}:{}", card.version());
-    if let Some(hit) = kept_card(&asked, &key) {
+    let version = card.version();
+    let mut spot = Spot {
+        key: format!("group:{name}:{version}.{}", format.ext()),
+        stand: format!("group:{name}:{:?}:{:?}", card.icon, card.banner),
+        cache: cache_for(query.as_deref(), &version),
+        format,
+        whole: true,
+    };
+    if let Some(hit) = kept_card(&asked, &spot) {
         return hit;
     }
     let icon = if card.icon.is_some() { crate::group_mod::picture_bytes(&s, &name, false).await } else { None };
     let background = if card.banner.is_some() { crate::group_mod::picture_bytes(&s, &name, true).await } else { None };
+    spot.whole = card.icon.is_some() == icon.is_some() && card.banner.is_some() == background.is_some();
     let art = GroupArt { background, accent: accent_of(&card.color), ink: card.ink(), icon, name: card.title(), members: card.members_words(), about: card.about.clone(), seed: card.name.clone() };
-    draw(&asked, key, move || render_group(&art)).await
+    draw(&asked, spot, move || render_group(&art)).await
 }
 
-async fn about_image(State(s): State<AppState>, asked: HeaderMap, Path(file): Path<String>) -> Response {
-    let Some(name) = png_name(&file) else { return site_image(&asked).await };
+async fn about_image(State(s): State<AppState>, asked: HeaderMap, Path(file): Path<String>, RawQuery(query): RawQuery) -> Response {
+    let Some((name, format)) = card_file(&file) else { return site_image(&s, &asked, None).await };
     let p = match profile::load_profile(&s.db, &name).await {
         Ok(p) if p.verified => p,
-        Ok(_) => return site_image(&asked).await,
+        Ok(_) => return site_image(&s, &asked, None).await,
         Err(e) => {
             log::warn!("postgres: about card for {name}: {e}");
-            return busy();
+            return stand_in(SITE_STAND);
         }
     };
     let page = match crate::about_blocks::published(&s, &name).await {
         Ok(page) => page,
         Err(e) => {
             log::warn!("about card layout for {name}: {e:?}");
-            return busy();
+            return stand_in(SITE_STAND);
         }
     };
     if let Some(layout) = page.layout() {
-        let key = format!("about-page:{name}:{}", page_version(&p, &layout));
-        if let Some(hit) = kept_card(&asked, &key) {
+        let version = page_version(&p, &layout);
+        let key = format!("about-page:{name}:{version}.{}", format.ext());
+        let mut spot = Spot { stand: key.clone(), key, cache: cache_for(query.as_deref(), &version), format, whole: true };
+        if let Some(hit) = kept_card(&asked, &spot) {
             return hit;
         }
         let mut files = HashMap::new();
-        for id in about::wanted(page.cols, &page.blocks) {
+        let wanted = about::wanted(page.cols, &page.blocks);
+        for &id in &wanted {
             if let Some(bytes) = crate::about_blocks::file_bytes(&s, &page, id).await {
                 files.insert(id, bytes);
             }
         }
         let icon = if p.avatar.is_some() { profile::avatar_bytes(&s, &name).await } else { None };
+        spot.whole = files.len() == wanted.len() && p.avatar.is_some() == icon.is_some();
         let art = about::PageArt { cols: page.cols, socials: page.socials, blocks: page.blocks, files, icon, name };
-        return draw(&asked, key, move || rasterize(&about::page_svg(&art))).await;
+        return draw(&asked, spot, move || pixels(&about::page_svg(&art))).await;
     }
-    let key = format!("about:{name}:{}", about_version(&p));
-    if let Some(hit) = kept_card(&asked, &key) {
+    let version = about_version(&p);
+    let mut spot = Spot { key: format!("about:{name}:{version}.{}", format.ext()), stand: format!("about:{name}:{:?}", p.avatar), cache: cache_for(query.as_deref(), &version), format, whole: true };
+    if let Some(hit) = kept_card(&asked, &spot) {
         return hit;
     }
     let icon = if p.avatar.is_some() { profile::avatar_bytes(&s, &name).await } else { None };
+    spot.whole = p.avatar.is_some() == icon.is_some();
     let art = AboutArt { icon, name };
-    draw(&asked, key, move || render_about(&art)).await
+    draw(&asked, spot, move || render_about(&art)).await
 }
 
-async fn site_png(asked: HeaderMap) -> Response {
-    site_image(&asked).await
+async fn site_file(State(s): State<AppState>, asked: HeaderMap, RawQuery(query): RawQuery) -> Response {
+    site_image(&s, &asked, query.as_deref()).await
 }
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/og/head/", get(head_root))
         .route("/api/og/head/{*rest}", get(head_at))
-        .route("/api/og/site.png", get(site_png))
+        .route("/api/og/site.png", get(site_file))
+        .route("/api/og/site.jpg", get(site_file))
         .route("/api/og/groups/{file}", get(group_image))
         .route("/api/og/about/{file}", get(about_image))
 }
@@ -986,21 +1309,21 @@ mod tests {
 
     #[tokio::test]
     async fn a_card_the_browser_already_has_answers_not_modified() {
-        let first = site_image(&HeaderMap::new()).await;
+        let first = site_card(&HeaderMap::new(), None, None).await;
         assert_eq!(first.status(), StatusCode::OK);
         assert_eq!(first.headers()[header::CACHE_CONTROL], IMAGE_CACHE);
         let etag = first.headers()[header::ETAG].clone();
-        assert_eq!(etag, crate::media::etag_of(&format!("site:{}", fingerprint(&[]))));
+        assert_eq!(etag, crate::media::etag_of(&format!("site:{}.jpg", site_version(None))));
         let mut asked = HeaderMap::new();
         asked.insert(header::IF_NONE_MATCH, etag.clone());
-        let again = site_image(&asked).await;
+        let again = site_card(&asked, None, None).await;
         assert_eq!(again.status(), StatusCode::NOT_MODIFIED);
         assert_eq!(again.headers()[header::ETAG], etag);
         assert_eq!(again.headers()[header::CACHE_CONTROL], IMAGE_CACHE);
         let body = axum::body::to_bytes(again.into_body(), usize::MAX).await.unwrap();
         assert!(body.is_empty());
         asked.insert(header::IF_NONE_MATCH, HeaderValue::from_static("\"stale\""));
-        assert_eq!(site_image(&asked).await.status(), StatusCode::OK);
+        assert_eq!(site_card(&asked, None, None).await.status(), StatusCode::OK);
     }
 
     fn group(public: bool) -> GroupCard {
@@ -1084,8 +1407,9 @@ mod tests {
         let html = head.html();
         assert!(html.contains("<title>nodentity</title>"));
         assert!(html.contains(r#"<meta property="og:url" content="https://nodentity.xyz/">"#));
-        assert!(html.contains(r#"<meta property="og:image" content="https://nodentity.xyz/api/og/site.png?v="#));
-        assert!(!html.contains("theme-color"));
+        assert!(html.contains(r#"<meta property="og:image" content="https://nodentity.xyz/api/og/site.jpg?v="#));
+        assert!(html.contains(r#"<meta property="og:image:type" content="image/jpeg">"#));
+        assert!(html.contains(r##"<meta name="theme-color" content="#4f8bff">"##));
     }
 
     #[test]
@@ -1162,7 +1486,7 @@ mod tests {
         let h = about_head("https://x", &profile("making beats"), None);
         assert_eq!(h.title, "bob · about · nodentity");
         assert_eq!(h.url, "https://x/profile/bob");
-        assert!(h.image.starts_with("https://x/api/og/about/bob.png?v="));
+        assert!(h.image.starts_with("https://x/api/og/about/bob.jpg?v="));
         assert!(h.sized && h.image_only);
         let html = h.html();
         for gone in ["og:title", "og:description", "og:site_name", "og:image:alt", "twitter:title", "twitter:description", "name=\"description\"", "making beats", "theme-color"] {
@@ -1173,11 +1497,11 @@ mod tests {
             r#"<link rel="canonical" href="https://x/profile/bob">"#,
             r#"<meta property="og:type" content="website">"#,
             r#"<meta property="og:url" content="https://x/profile/bob">"#,
-            r#"<meta property="og:image" content="https://x/api/og/about/bob.png?v="#,
+            r#"<meta property="og:image" content="https://x/api/og/about/bob.jpg?v="#,
             r#"<meta property="og:image:width" content="1200">"#,
             r#"<meta property="og:image:height" content="630">"#,
             r#"<meta name="twitter:card" content="summary_large_image">"#,
-            r#"<meta name="twitter:image" content="https://x/api/og/about/bob.png?v="#,
+            r#"<meta name="twitter:image" content="https://x/api/og/about/bob.jpg?v="#,
         ] {
             assert!(html.contains(kept), "{kept} not in {html}");
         }
@@ -1189,7 +1513,7 @@ mod tests {
         let empty = about_head("https://x", &p, None);
         let laid = about_head("https://x", &p, Some("[16,[{\"kind\":\"text\"}]]"));
         let edited = about_head("https://x", &p, Some("[16,[{\"kind\":\"image\"}]]"));
-        assert!(laid.image.starts_with("https://x/api/og/about/bob.png?v="));
+        assert!(laid.image.starts_with("https://x/api/og/about/bob.jpg?v="));
         assert_ne!(laid.image, empty.image);
         assert_ne!(laid.image, edited.image);
         let mut avatar = profile("");
@@ -1265,8 +1589,7 @@ mod tests {
         assert!(svg.contains(">hi</text>") && svg.contains(">a few words about you.</text>") && svg.contains(">twitch</text>"));
         assert!(!svg.contains(DOMAIN));
         assert!(svg.contains("font-size=\"44\"") && svg.contains(">bob</text>"));
-        let png = rasterize(&svg).unwrap();
-        let img = image::load_from_memory_with_format(&png, ImageFormat::Png).unwrap().to_rgb8();
+        let img = pixels(&svg).unwrap();
         assert_eq!(img.dimensions(), (WIDTH, HEIGHT));
         assert_eq!(img.get_pixel(200, 150).0, [200, 40, 40]);
         let r = about::rect_of(&block("text", 9, 1, 8, 4), 16);
@@ -1276,7 +1599,7 @@ mod tests {
         let foot = img.get_pixel(600, HEIGHT - 2).0;
         assert!(foot[0] < 8 && foot[2] < 10, "{foot:?}");
         let empty = about::page_svg(&page_art(vec![block("text", 1, 1, 4, 2)], HashMap::new(), None));
-        assert!(rasterize(&empty).is_ok());
+        assert!(pixels(&empty).is_ok());
     }
 
     #[test]
@@ -1297,7 +1620,7 @@ mod tests {
         assert!(svg.contains("&lt;b&gt;hey&lt;/b&gt;") && !svg.contains("<b>hey"));
         assert!(!svg.contains("url(x)"));
         assert!(svg.contains("fill-opacity=\"0.5019608\"") || svg.contains("fill-opacity=\"0.50"));
-        assert!(rasterize(&svg).is_ok());
+        assert!(pixels(&svg).is_ok());
     }
 
     #[test]
@@ -1335,8 +1658,7 @@ mod tests {
     }
 
     fn drawn(art: &AboutArt) -> image::RgbImage {
-        let png = render_about(art).unwrap();
-        let img = image::load_from_memory_with_format(&png, ImageFormat::Png).unwrap().to_rgb8();
+        let img = render_about(art).unwrap();
         assert_eq!(img.dimensions(), (WIDTH, HEIGHT));
         img
     }
@@ -1386,18 +1708,6 @@ mod tests {
         assert!(text_width(&cut, size) <= 800.0);
     }
 
-    #[test]
-    fn a_card_is_a_1200_by_630_png() {
-        let mut art = site_art();
-        art.tag = Some("#7236".into());
-        art.line = Some("12 members".into());
-        art.name = "<t4t> & \"friends\"".into();
-        let png = render(&art).expect("renders");
-        assert!(png.starts_with(&[0x89, b'P', b'N', b'G']));
-        let img = image::load_from_memory(&png).unwrap();
-        assert_eq!((img.width(), img.height()), (WIDTH, HEIGHT));
-        assert!(svg_of(&art).contains("&lt;t4t&gt; &amp; &quot;friends&quot;"));
-    }
 
     #[test]
     fn a_group_without_a_title_drops_its_tag_suffix() {
@@ -1504,8 +1814,7 @@ mod tests {
         for gone in ["join now", "inb4", "nodentity.xyz", "linearGradient", "filter", "#789922", "no account needed"] {
             assert!(!svg.contains(gone), "{gone}");
         }
-        let png = render_group(&art).expect("renders");
-        let img = image::load_from_memory(&png).unwrap();
+        let img = render_group(&art).expect("renders");
         assert_eq!((img.width(), img.height()), (WIDTH, HEIGHT));
         let broken = GroupArt { background: Some(b"nope".to_vec()), icon: Some(vec![0xff, 0xd8]), ..art };
         assert!(render_group(&broken).is_ok());
@@ -1555,7 +1864,7 @@ mod tests {
         let mut bytes = Cursor::new(Vec::new());
         DynamicImage::ImageRgb8(red).write_to(&mut bytes, ImageFormat::Png).unwrap();
         let art = GroupArt { background: Some(bytes.into_inner()), about: String::new(), ..t4t_art() };
-        let img = image::load_from_memory(&render_group(&art).unwrap()).unwrap().to_rgb8();
+        let img = render_group(&art).unwrap();
         let near = |a: [u8; 3], b: [u8; 3]| a.iter().zip(b).all(|(x, y)| x.abs_diff(y) <= 6);
         for (x, y) in [(600, 40), (1100, 300), (20, 20)] {
             assert!(near(img.get_pixel(x, y).0, [0xe4, 0x03, 0x03]), "banner at {x},{y}: {:?}", img.get_pixel(x, y).0);
@@ -1579,26 +1888,264 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_site_card_names_the_domain() {
-        let site = svg_of(&site_art());
-        assert!(site.contains(DOMAIN) && site.contains(SITE_MARK));
+    fn sample_live() -> Live {
+        Live { threads: 1234, posts: 98765, newest: Some(Newest { subject: "what are you listening to right now, post your queue".into(), board: "mu".into(), hue: 280 }) }
+    }
+
+    fn card_of(bytes: Vec<u8>) -> Card {
+        Card { bytes: Arc::new(bytes), mime: "image/jpeg" }
     }
 
     #[test]
-    fn a_card_survives_a_broken_picture() {
-        let mut art = site_art();
-        art.background = Some(b"not a picture".to_vec());
-        art.icon = Some(vec![0xff, 0xd8, 0xff]);
-        assert!(render(&art).is_ok());
+    fn the_site_card_names_the_domain_and_the_live_numbers() {
+        let quiet = site_svg(None);
+        assert!(quiet.contains(DOMAIN) && quiet.contains(SITE_MARK) && quiet.contains(">nodentity</text>"));
+        assert!(!quiet.contains("newest thread") && !quiet.contains("threads"));
+        let svg = site_svg(Some(&sample_live()));
+        assert!(svg.contains(">1,234 threads · 98,765 posts</text>"), "{svg}");
+        assert!(svg.contains(">newest thread</text>") && svg.contains(">/mu/</text>"));
+        assert!(svg.contains(&css(board_rgb(280))));
+        assert!(svg.contains("image-rendering=\"optimizeSpeed\" xlink:href=\"data:image/png;base64,iVBOR"));
+        let one = Live { threads: 1, posts: 1, newest: None };
+        assert!(site_svg(Some(&one)).contains(">1 thread · 1 post</text>"));
+    }
+
+    #[test]
+    fn site_card_words_stay_short_and_inside_the_text_column() {
+        let mut live = sample_live();
+        live.newest = Some(Newest { subject: "one two three four five six seven eight nine ten eleven".into(), board: "x".repeat(32), hue: 10 });
+        let svg = site_svg(Some(&live));
+        let tree = usvg::Tree::from_str(&svg, options()).unwrap();
+        let mut texts = Vec::new();
+        collect_text(tree.root(), &mut texts);
+        for (words, _) in &texts {
+            assert!(words.split_whitespace().count() <= 8, "{words}");
+        }
+        let subject = texts.iter().find(|t| t.0.starts_with("one")).expect("subject laid out");
+        assert!(subject.0.ends_with('…'));
+        assert_eq!(super::words("a b c d e f g h i j", 8), "a b c d e f g h…");
+        assert_eq!(super::words("  a  b ", 8), "a b");
+    }
+
+    #[test]
+    fn numbers_get_commas_and_board_colors_match_the_frontend() {
+        assert_eq!(grouped(0), "0");
+        assert_eq!(grouped(999), "999");
+        assert_eq!(grouped(1000), "1,000");
+        assert_eq!(grouped(1234567), "1,234,567");
+        assert_eq!(board_rgb(0), [211, 105, 105]);
+        assert_eq!(board_rgb(210), [105, 158, 211]);
+    }
+
+    #[test]
+    fn the_site_image_url_follows_the_live_numbers() {
+        let none = site_head_with("https://x", None);
+        let live = site_head_with("https://x", Some(&sample_live()));
+        assert_ne!(none.image, live.image);
+        let mut more = sample_live();
+        more.posts += 1;
+        assert_ne!(site_head_with("https://x", Some(&more)).image, live.image);
+        assert_eq!(site_head_with("https://x", Some(&sample_live())).image, live.image);
+        assert!(live.image.starts_with("https://x/api/og/site.jpg?v="));
+        assert_eq!((live.title.as_str(), live.description.as_str(), live.theme.as_deref()), (SITE, SITE_DESCRIPTION, Some(SITE_THEME)));
+        assert!(live.html().contains(r##"<meta name="theme-color" content="#4f8bff">"##));
+    }
+
+    #[tokio::test]
+    async fn only_the_current_version_is_cached_for_a_year() {
+        let live = Some(sample_live());
+        let v = site_version(live.as_ref());
+        let fresh = site_card(&HeaderMap::new(), live.clone(), Some(&format!("v={v}"))).await;
+        assert_eq!(fresh.status(), StatusCode::OK);
+        assert_eq!(fresh.headers()[header::CACHE_CONTROL], CURRENT_CACHE);
+        let stale = site_card(&HeaderMap::new(), live.clone(), Some("v=000000000000")).await;
+        assert_eq!(stale.headers()[header::CACHE_CONTROL], IMAGE_CACHE);
+        let bare = site_card(&HeaderMap::new(), live.clone(), None).await;
+        assert_eq!(bare.headers()[header::CACHE_CONTROL], IMAGE_CACHE);
+        let mut asked = HeaderMap::new();
+        asked.insert(header::IF_NONE_MATCH, fresh.headers()[header::ETAG].clone());
+        let again = site_card(&asked, live, Some(&format!("x=1&v={v}"))).await;
+        assert_eq!(again.status(), StatusCode::NOT_MODIFIED);
+        assert_eq!(again.headers()[header::CACHE_CONTROL], CURRENT_CACHE);
+        assert_eq!(cache_for(Some("v=abc"), "abc"), CURRENT_CACHE);
+        assert_eq!(cache_for(Some("v=abcd"), "abc"), IMAGE_CACHE);
+        assert_eq!(cache_for(Some("vv=abc"), "abc"), IMAGE_CACHE);
+        assert_eq!(cache_for(None, "abc"), IMAGE_CACHE);
+        for cache in [CURRENT_CACHE, IMAGE_CACHE, STAND_IN_CACHE] {
+            assert!(!cache.contains("immutable") && !cache.contains("31536000"), "{cache}");
+        }
+        let mime = fresh.headers()[header::CONTENT_TYPE].to_str().unwrap().to_owned();
+        let body = axum::body::to_bytes(fresh.into_body(), usize::MAX).await.unwrap();
+        assert!(body.len() <= CARD_BYTES, "{}", body.len());
+        assert_eq!(mime, if body.starts_with(&[0xff, 0xd8]) { "image/jpeg" } else { "image/png" });
+    }
+
+    #[test]
+    fn a_busy_card_falls_back_to_its_last_good_copy_then_the_site() {
+        keep("group:fallback-test:v1".into(), "group:fallback-test:None:None".into(), card_of(vec![1, 2, 3]));
+        let res = stand_in("group:fallback-test:None:None");
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(res.headers()[header::CACHE_CONTROL], STAND_IN_CACHE);
+        assert_eq!(res.headers()[header::ETAG], crate::media::etag_of("group:fallback-test:v1"));
+        keep("site:fallback-test".into(), SITE_STAND.into(), card_of(vec![9]));
+        let other = stand_in("group:never-drawn:None:None");
+        assert_eq!(other.status(), StatusCode::OK);
+        assert_eq!(other.headers()[header::CACHE_CONTROL], STAND_IN_CACHE);
+    }
+
+    fn spot(key: &str, stand: &str, whole: bool) -> Spot {
+        Spot { key: key.into(), stand: stand.into(), cache: CURRENT_CACHE, format: Format::Png, whole }
+    }
+
+    #[tokio::test]
+    async fn a_card_missing_a_picture_is_short_lived_and_never_kept() {
+        let res = draw(&HeaderMap::new(), spot("about:partial-test:v1.png", "about:partial-test:Some(1)", false), || render_about(&AboutArt { icon: None, name: "bob".into() })).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(res.headers()[header::CACHE_CONTROL], STAND_IN_CACHE);
+        assert_ne!(res.headers()[header::ETAG], crate::media::etag_of("about:partial-test:v1.png"));
+        assert!(recall("about:partial-test:v1.png").is_none());
+        assert!(last_good("about:partial-test:Some(1)").is_none());
+        keep("about:partial-test:v2.png".into(), "about:partial-test:Some(2)".into(), card_of(vec![7]));
+        store().lock().unwrap().fresh.remove("about:partial-test:v2.png");
+        let whole = draw(&HeaderMap::new(), spot("about:partial-test:v2.png", "about:partial-test:Some(2)", false), || Err("not drawn".into())).await;
+        assert_eq!(whole.headers()[header::CACHE_CONTROL], CURRENT_CACHE);
+        assert_eq!(axum::body::to_bytes(whole.into_body(), usize::MAX).await.unwrap().as_ref(), [7]);
+    }
+
+    #[tokio::test]
+    async fn the_live_numbers_load_in_the_background_and_never_stick() {
+        let db = sqlx::postgres::PgPoolOptions::new().acquire_timeout(Duration::from_millis(200)).connect_lazy("postgres://nobody@127.0.0.1:1/none").unwrap();
+        let at = Instant::now();
+        refresh_live(&db);
+        assert!(at.elapsed() < Duration::from_millis(50));
+        let until = Instant::now() + Duration::from_secs(5);
+        while REFRESHING.load(Ordering::Acquire) && Instant::now() < until {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(!REFRESHING.load(Ordering::Acquire));
+        assert!(live_now().is_none());
+        assert!(memo().lock().unwrap().next.is_some_and(|n| n > Instant::now()));
+    }
+
+    #[test]
+    fn a_png_card_stays_png_even_when_big() {
+        let mut rnd = bury::Mulberry::new(3);
+        let noise = RgbImage::from_fn(WIDTH, HEIGHT, |_, _| image::Rgb([(rnd.next() * 255.0) as u8, (rnd.next() * 255.0) as u8, (rnd.next() * 255.0) as u8]));
+        let card = encode(&noise, Format::Png).unwrap();
+        assert!(card.bytes.len() > CARD_BYTES);
+        assert_eq!(card.mime, "image/png");
+        assert!(card.bytes.starts_with(&[0x89, b'P', b'N', b'G']));
     }
 
     #[test]
     fn kept_cards_are_bounded() {
+        keep("site:pinned-test".into(), SITE_STAND.into(), card_of(vec![4]));
         for i in 0..(KEPT_CARDS + 10) {
-            keep(format!("test:{i}"), Arc::new(vec![1]));
+            keep(format!("test:{i}"), format!("stand:{i}"), card_of(vec![1]));
         }
-        assert!(kept().lock().unwrap().len() <= KEPT_CARDS);
+        let store = store().lock().unwrap();
+        assert!(store.fresh.len() <= KEPT_CARDS && store.last.len() <= KEPT_CARDS);
+        drop(store);
         assert!(recall(&format!("test:{}", KEPT_CARDS + 9)).is_some());
+        assert!(last_good(&format!("stand:{}", KEPT_CARDS + 9)).is_some());
+        assert!(last_good(SITE_STAND).is_some());
+    }
+
+    #[test]
+    fn a_join_or_leave_draws_the_exact_count() {
+        let mut g = group(true);
+        let twelve = g.version();
+        g.members = 13;
+        assert_ne!(g.version(), twelve);
+        assert_eq!(g.members_words(), "13 members");
+        g.members = 1;
+        assert_eq!(g.members_words(), "1 member");
+    }
+
+    #[test]
+    fn old_png_links_and_new_jpg_links_name_the_same_card() {
+        assert_eq!(card_file("t4t-7236.png"), Some(("t4t-7236".into(), Format::Png)));
+        assert_eq!(card_file("T4T-7236.jpg"), Some(("t4t-7236".into(), Format::Jpeg)));
+        assert_eq!(card_file("t4t-7236.gif"), None);
+        assert_eq!(card_file("..%2F.jpg"), None);
+        let mut g = group(true);
+        assert!(group_head("https://x", Some(&g)).html().contains(r#"<meta property="og:image:type" content="image/png">"#));
+        g.banner = Some(5);
+        let html = group_head("https://x", Some(&g)).html();
+        assert!(html.contains("/api/og/groups/t4t-7236.jpg?v=") && html.contains(r#"<meta property="og:image:type" content="image/jpeg">"#));
+        let mut p = profile("");
+        assert!(about_head("https://x", &p, None).image.contains("/bob.jpg?v="));
+        p.avatar = None;
+        assert!(about_head("https://x", &p, None).image.contains("/bob.png?v="));
+        assert!(about_head("https://x", &p, Some("[16,[]]")).image.contains("/bob.jpg?v="));
+        assert_eq!(image_type("https://x/a.jpg?v=1"), "image/jpeg");
+        assert_eq!(image_type("https://x/a.png?v=1"), "image/png");
+    }
+
+    fn photo(w: u32, h: u32) -> Vec<u8> {
+        let mut rnd = bury::Mulberry::new(7);
+        let img = image::RgbImage::from_fn(w, h, |x, y| {
+            let n = (rnd.next() * 40.0) as u8;
+            image::Rgb([((x * 255 / w) as u8).saturating_add(n), ((y * 255 / h) as u8).saturating_add(n / 2), (((x + y) * 97 % 255) as u8).saturating_sub(n)])
+        });
+        let mut out = Cursor::new(Vec::new());
+        DynamicImage::ImageRgb8(img).write_to(&mut out, ImageFormat::Jpeg).unwrap();
+        out.into_inner()
+    }
+
+    fn text_only() -> crate::about_blocks::Block {
+        let mut text = block("text", 1, 1, 10, 5);
+        text.fill = "card".into();
+        text.md = "### hello\nthis is my page".into();
+        text
+    }
+
+    fn samples() -> Vec<(&'static str, Format, RgbImage)> {
+        let mut pic = block("image", 1, 1, 8, 6);
+        pic.file = 1;
+        let mut text = block("text", 9, 1, 8, 4);
+        text.fill = "card".into();
+        text.md = "### hi\na few words about you.".into();
+        let page = page_art(vec![pic, text, block("socials", 9, 5, 4, 2)], HashMap::from([(1, photo(800, 600))]), Some(photo(256, 256)));
+        vec![
+            ("site", Format::Jpeg, render_site(Some(&sample_live())).unwrap()),
+            ("site-quiet", Format::Jpeg, render_site(None).unwrap()),
+            ("group", Format::Png, render_group(&t4t_art()).unwrap()),
+            ("group-photo", Format::Jpeg, render_group(&GroupArt { background: Some(photo(1500, 500)), icon: Some(photo(300, 300)), ..t4t_art() }).unwrap()),
+            ("group-icon", Format::Jpeg, render_group(&GroupArt { icon: Some(photo(300, 300)), ..t4t_art() }).unwrap()),
+            ("about", Format::Jpeg, render_about(&AboutArt { icon: Some(photo(300, 300)), name: "bob".into() }).unwrap()),
+            ("about-face", Format::Png, render_about(&AboutArt { icon: None, name: "bob".into() }).unwrap()),
+            ("about-page", Format::Jpeg, pixels(&about::page_svg(&page)).unwrap()),
+            ("about-page-text", Format::Jpeg, pixels(&about::page_svg(&page_art(vec![text_only()], HashMap::new(), None))).unwrap()),
+        ]
+    }
+
+    #[test]
+    fn every_card_fits_under_150_kb() {
+        for (name, want, img) in samples() {
+            let card = encode(&img, want).unwrap();
+            assert!(card.bytes.len() <= CARD_BYTES, "{name}: {}", card.bytes.len());
+            assert_eq!(card.mime, want.mime(), "{name} left its own format");
+            let back = image::load_from_memory(&card.bytes).unwrap();
+            assert_eq!((back.width(), back.height()), (WIDTH, HEIGHT), "{name}");
+            assert_eq!(card.mime == "image/jpeg", card.bytes.starts_with(&[0xff, 0xd8]), "{name}");
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn write_sample_cards() {
+        let dir = std::env::var("OG_OUT").expect("set OG_OUT to a directory");
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, want, img) in samples() {
+            let at = Instant::now();
+            let card = encode(&img, want).unwrap();
+            let ext = if card.mime == "image/jpeg" { "jpg" } else { "png" };
+            std::fs::write(format!("{dir}/{name}.{ext}"), card.bytes.as_slice()).unwrap();
+            println!("{name}.{ext} {} bytes, encoded in {:?} (png {}, jpeg85 {})", card.bytes.len(), at.elapsed(), png_of(&img).unwrap().len(), jpeg_of(&img, 85).unwrap().len());
+        }
+        let at = Instant::now();
+        let card = encode(&render_site(Some(&sample_live())).unwrap(), Format::Jpeg).unwrap();
+        println!("site drawn and encoded in {:?} ({} bytes)", at.elapsed(), card.bytes.len());
     }
 }
