@@ -6,6 +6,7 @@ import { boardColor, useBoards, useEveryBoardThreads, useFeedFrames } from '@/ap
 import { BoardError, failureOf } from '@/app/board/failure'
 import type { ThreadCard } from '@/contracts/model'
 import { PageFrame } from '@/shared-components/PageFrame'
+import { Bone, Skeleton } from '@/shared-components/Skeleton'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { cn } from '@/utils/cn'
 
@@ -29,6 +30,8 @@ const W = 600
 const H = 72
 const PAD = 6
 const COLS = 'md:grid md:grid-cols-[11.75rem_minmax(0,1fr)_auto] md:items-center'
+const ROW = 'flex min-h-11 flex-col gap-2 px-3 py-2.5 md:h-[84px] md:gap-0 md:py-0'
+const BONE_ROWS = 6
 
 function shortWhen(at: number, now: number): string {
   const mins = Math.max(0, Math.floor((now - at) / 60000))
@@ -138,6 +141,30 @@ function Counts({ threads, posts, when }: { threads: number; posts: number; when
   )
 }
 
+function RowBones() {
+  return (
+    <Skeleton id="board-index-skeleton">
+      <ul>
+        {Array.from({ length: BONE_ROWS }, (_, i) => (
+          <li key={i} className={cn('border-b border-l-2 border-primaryStroke border-l-transparent last:border-b-0', ROW, COLS)}>
+            <span className="flex h-5 items-center gap-2.5">
+              <Bone className="h-4 w-28" />
+            </span>
+            <span className="block h-14 md:mx-3 md:h-[60px]">
+              <Bone className="h-full w-full" />
+            </span>
+            <span className="flex gap-1 md:pr-3">
+              {Array.from({ length: 6 }, (_, j) => (
+                <Bone key={j} className="h-9 w-9 md:h-10 md:w-10" />
+              ))}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </Skeleton>
+  )
+}
+
 export function BoardIndex() {
   const now = useNow()
   const listed = useBoards()
@@ -168,13 +195,21 @@ export function BoardIndex() {
           </span>
           <span />
         </div>
+        {!listed.data ? (
+          <RowBones />
+        ) : rows.length === 0 ? (
+          <p id="board-index-empty" className="flex h-[84px] items-center justify-center text-sm text-textTertiary">
+            no boards yet
+          </p>
+        ) : (
         <ul>
           {rows.map((row) => (
             <li key={row.board.slug} className="border-b border-primaryStroke last:border-b-0">
               <Link
                 to={`/board/${row.board.slug}`}
                 className={cn(
-                  'group flex min-h-11 flex-col gap-2 rounded-control border-l-2 border-l-transparent px-3 py-2.5 outline-none hover:border-l-[color:var(--scope)] hover:bg-backgroundTertiary/60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue md:h-[84px] md:gap-0 md:py-0',
+                  'group rounded-control border-l-2 border-l-transparent outline-none hover:border-l-[color:var(--scope)] hover:bg-backgroundTertiary/60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue',
+                  ROW,
                   COLS
                 )}
                 style={{ ['--scope' as string]: row.color }}
@@ -202,6 +237,7 @@ export function BoardIndex() {
             </li>
           ))}
         </ul>
+        )}
       </div>
       {failure && (
         <BoardError
