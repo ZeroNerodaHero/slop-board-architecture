@@ -42,6 +42,7 @@ pub(crate) const OAUTH: Rule = rule("oauth", 30, 60, Key::Ip);
 pub(crate) const MODERATE: Rule = rule("moderate", 120, 600, Key::Who);
 pub(crate) const UPLOAD: Rule = rule("upload", 60, 3600, Key::Who);
 pub(crate) const VIDEO_UPLOAD: Rule = rule("video-upload", 12, 3600, Key::Who);
+pub(crate) const SHIELD_BLOB: Rule = rule("shield-blob", 300, 3600, Key::Who);
 pub(crate) const REPORT: Rule = rule("report", 120, 60, Key::Ip);
 
 pub(crate) const CHAT_SOCKET: Rule = rule("chat-socket", 60, 60, Key::Ip);
@@ -68,6 +69,7 @@ pub(crate) fn api_rule(method: &Method, path: &str) -> Rule {
         "/api/blog" if read => rule("blog", 30, 60, Key::Ip),
         _ if read => READ,
         "/api/chat-videos" | "/api/shield/media/check/video" => VIDEO_UPLOAD,
+        "/api/shield/blobs" if method == Method::POST => SHIELD_BLOB,
         p if is_upload(method, p) => UPLOAD,
         p if is_moderation(method, p) => MODERATE,
         _ => WRITE,
@@ -295,7 +297,8 @@ mod tests {
         assert_eq!(api_rule(&get, "/api/shield/keys/history/{kid}"), READ);
         assert_eq!(api_rule(&post, "/api/shield/media/check"), UPLOAD);
         assert_eq!(api_rule(&post, "/api/shield/media/check/video"), VIDEO_UPLOAD);
-        assert_eq!(api_rule(&post, "/api/shield/blobs"), WRITE);
+        assert_eq!(api_rule(&post, "/api/shield/blobs"), SHIELD_BLOB);
+        assert!(SHIELD_BLOB.max > UPLOAD.max && SHIELD_BLOB.window_secs == UPLOAD.window_secs && SHIELD_BLOB.tier != UPLOAD.tier, "shielded pictures have their own hourly count");
         assert_eq!(api_rule(&get, "/api/shield/blobs/{id}"), READ);
         assert_eq!(api_rule(&del, "/api/shield/blobs/{id}"), MODERATE);
         assert_eq!(api_rule(&post, "/api/shield/unfurl"), WRITE);

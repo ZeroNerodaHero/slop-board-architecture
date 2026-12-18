@@ -356,42 +356,16 @@ impl From<ErrorTuple> for ErrorRow {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Access {
-    Admin,
-    Member,
-    Stranger,
-}
-
-fn has_ops_token(s: &AppState, headers: &HeaderMap) -> bool {
-    let Some(token) = &s.ops_token else { return false };
-    let given = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "))
-        .map(str::trim);
-    given.is_some_and(|g| Sha256::digest(g) == Sha256::digest(token))
-}
-
-async fn access(s: &AppState, headers: &HeaderMap) -> Result<Access, ApiError> {
-    if has_ops_token(s, headers) {
-        return Ok(Access::Admin);
-    }
-    let Some(me) = auth::whoami(&s.db, headers).await? else { return Ok(Access::Stranger) };
-    Ok(if s.admins.iter().any(|a| a.id == me.id) { Access::Admin } else { Access::Member })
-}
-
-fn refusal(access: Access) -> Option<ApiError> {
-    match access {
-        Access::Admin => None,
-        Access::Member => Some(ApiError::new(StatusCode::FORBIDDEN, "admins only")),
-        Access::Stranger => Some(ApiError::new(StatusCode::UNAUTHORIZED, "admins only")),
-    }
-}
-
 pub(crate) async fn is_admin(s: &AppState, headers: &HeaderMap) -> Result<bool, ApiError> {
-    if has_ops_token(s, headers) {
-        return Ok(true);
+    if let Some(token) = &s.ops_token {
+        let given = headers
+            .get(header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.strip_prefix("Bearer "))
+            .map(str::trim);
+        if given.is_some_and(|g| Sha256::digest(g) == Sha256::digest(token)) {
+            return Ok(true);
+        }
     }
     if s.admins.is_empty() {
         return Ok(false);
@@ -415,8 +389,8 @@ async fn list_errors(State(s): State<AppState>, headers: HeaderMap, q: Result<Qu
     if s.admins.is_empty() && s.ops_token.is_none() {
         return Err(ApiError::new(StatusCode::NOT_FOUND, "no such route"));
     }
-    if let Some(no) = refusal(access(&s, &headers).await?) {
-        return Err(no);
+    if !is_admin(&s, &headers).await? {
+        return Err(ApiError::new(StatusCode::UNAUTHORIZED, "admins only"));
     }
     let Query(q) = q?;
     let Some(db) = &s.debug else {
@@ -460,14 +434,5 @@ mod tests {
         let long = list_filter(Some("x".repeat(MAX_FIELD_CHARS + 1))).unwrap_err();
         assert_eq!((long.0, long.1.as_str()), (StatusCode::BAD_REQUEST, "filter: 300 characters at most"));
         assert_eq!(list_filter(Some("a\u{0}".into())).unwrap_err().1, "bad filter");
-    }
-
-    #[test]
-    fn the_error_list_asks_strangers_to_sign_in_and_tells_members_no() {
-        assert!(refusal(Access::Admin).is_none());
-        let member = refusal(Access::Member).unwrap();
-        assert_eq!((member.0, member.1.as_str()), (StatusCode::FORBIDDEN, "admins only"));
-        let stranger = refusal(Access::Stranger).unwrap();
-        assert_eq!((stranger.0, stranger.1.as_str()), (StatusCode::UNAUTHORIZED, "admins only"));
     }
 }
