@@ -22,7 +22,10 @@ bad() { FAIL=$((FAIL + 1)); printf '  FAIL %s\n' "$1"; }
 is_eq() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (got '$2', want '$3')"; fi; }
 isnt() { if [ "$2" != "$3" ]; then ok "$1"; else bad "$1 (got '$2')"; fi; }
 
-mkdir -p "$D/certs"
+mkdir -p "$D/certs" "$D/srv"
+cp -R "$ROOT/frontend/public/." "$D/srv/"
+printf '<!doctype html><html><head><title>nodentity</title></head></html>\n' > "$D/srv/index.html"
+printf '<!doctype html><html><head>%s</head></html>\n' '[[og httpInclude (print "/api/og/head" .OriginalReq.URL.EscapedPath)]]' > "$D/srv/og-shell.html"
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=nodentity.xyz" \
   -addext "subjectAltName=DNS:nodentity.xyz,DNS:*.nodentity.xyz" \
   -keyout "$D/certs/key.pem" -out "$D/certs/cert.pem" >/dev/null 2>&1
@@ -46,13 +49,14 @@ fi
 
 echo "== caddy, the edge cache and a fake api"
 docker network create "$NET" >/dev/null
-docker run -d --name "$NET-api" --network "$NET" --network-alias api \
+docker run -d --name "$NET-api" --network "$NET" \
   -v "$ROOT/test/edge:/t:ro" "$PYTHON_IMAGE" python -I /t/origin.py >/dev/null
+NODE_IP="$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$NET-api")"
 docker run -d --name "$NET-cache" --network "$NET" --network-alias cache -p 127.0.0.1::8080 \
   -v "$ROOT/frontend/edge-cache:/etc/nginx/conf.d:ro" "$NGINX_IMAGE" >/dev/null
-docker run -d --name "$NET-caddy" --network "$NET" --network-alias frontend -p 127.0.0.1::443 \
+docker run -d --name "$NET-caddy" --network "$NET" --network-alias frontend -p 127.0.0.1::443 -e CORE_IP="$NODE_IP" \
   -v "$ROOT/frontend/Caddyfile.edge:/etc/caddy/Caddyfile:ro" -v "$D/certs:/certs:ro" \
-  -v "$ROOT/frontend/public:/srv:ro" "$CADDY_IMAGE" >/dev/null
+  -v "$D/srv:/srv:ro" "$CADDY_IMAGE" >/dev/null
 
 CADDY_PORT="$(docker port "$NET-caddy" 443/tcp | head -n 1 | sed 's/.*://')"
 NGINX_PORT="$(docker port "$NET-cache" 8080/tcp | head -n 1 | sed 's/.*://')"
@@ -91,7 +95,7 @@ is_eq "the feed is cached" "$(edge /api/feed; edge /api/feed | tail -n 1)" "$(pr
 echo "== signed-in requests never touch the cache"
 r="$(head_of "$SITE/api/users/alice" -H 'Cookie: login=abc')"
 is_eq "a login cookie skips nginx" "$(field "$r" x-edge-cache)" ""
-is_eq "and reaches the api with the cookie" "$(field "$r" x-origin-cookie)" 1
+is_eq "and reaches the node's api with no api container on the edge" "$(field "$r" x-origin-cookie)" 1
 is_eq "a board_poster cookie skips nginx" "$(edge /api/users/alice -H 'Cookie: board_poster=abc')" ""
 is_eq "an authorization header skips nginx" "$(edge /api/users/alice -H 'Authorization: Bearer x')" ""
 direct() { curl -s --max-time 20 -D - -o /dev/null -H 'Host: nodentity.xyz' "http://127.0.0.1:$NGINX_PORT$1" "${@:2}" | tr -d '\r'; }
@@ -121,6 +125,25 @@ is_eq "a bare favicon keeps an hour" "$(field "$(head_of "$SITE/favicon.ico")" c
 is_eq "robots.txt keeps an hour" "$(field "$(head_of "$SITE/robots.txt?v=3")" cache-control)" "public, max-age=3600"
 is_eq "a sound keeps a day" "$(field "$(head_of "$SITE/sounds/glass.mp3")" cache-control)" "public, max-age=86400"
 is_eq "a pdf font keeps a day" "$(field "$(head_of "$SITE/pdfjs-fonts/FoxitSerif.pfb")" cache-control)" "public, max-age=86400"
+
+echo "== page heads"
+page() { curl -sk --max-time 20 --resolve "nodentity.xyz:$CADDY_PORT:127.0.0.1" -D "$D/page.h" -o "$D/page.b" "$SITE$1"; tr -d '\r' < "$D/page.h"; }
+r="$(page /)"
+is_eq "a page with its head is shared for 60 s" "$(field "$r" cache-control)" "public, max-age=0, s-maxage=60, must-revalidate"
+is_eq "and carries the og tags" "$(grep -c 'og:title' "$D/page.b")" 1
+r="$(page /login)"
+is_eq "a page whose head failed is not stored" "$(field "$r" cache-control)" "no-store"
+is_eq "and has the plain title" "$(grep -c '<title>nodentity</title>' "$D/page.b")" 1
+r="$(page /groups/nope)"
+is_eq "a group page whose head failed is not stored" "$(field "$r" cache-control)" "no-store"
+r="$(page /groups/busy)"
+is_eq "a group page with its head is shared" "$(field "$r" cache-control)" "public, max-age=0, s-maxage=60, must-revalidate"
+curl -sk --max-time 10 --resolve "nodentity.xyz:$CADDY_PORT:127.0.0.1" -X POST -o /dev/null "$SITE/api/_busy/og/head/groups/busy"
+sleep 2
+is_eq "a busy api's 429 leaves the head to nginx's last copy" "$(field "$(direct /api/og/head/groups/busy)" x-edge-cache)" STALE
+r="$(page /groups/busy)"
+is_eq "so the page keeps its og tags" "$(grep -c 'og:title' "$D/page.b")" 1
+is_eq "and stays shared" "$(field "$r" cache-control)" "public, max-age=0, s-maxage=60, must-revalidate"
 
 echo "== takedown: a gone profile is gone after the list ttl, and stays gone"
 is_eq "a profile is a miss first" "$(edge /api/users/gone)" MISS

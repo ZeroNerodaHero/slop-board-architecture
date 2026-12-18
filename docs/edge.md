@@ -119,8 +119,11 @@ api answers the `<title>`, description, Open Graph and Twitter tags:
   `/api/og/site.jpg?v=<hash>`. The hash covers `SITE_RENDER` and the live numbers drawn on it.
 
 Every value is HTML-escaped, and `[ ] { }` too, because caddy runs the included head as a template.
-When the api is down or refuses (429), nginx answers `<title>nodentity</title>` (`@no_head`), and if
-even that fails caddy serves the plain `index.html` (`@shell_unshared`), so the page always loads.
+When the api is down or refuses (429), nginx serves its last copy of the head if it has one
+(`proxy_cache_use_stale ... http_429 http_5xx`). With no copy it answers `<title>nodentity</title>` (`@no_head`), and that
+answer also runs `.RespHeader.Set "Cache-Control" "no-store"` in caddy's template, so the page without its card
+is never kept by Cloudflare or Discord. If even that fails caddy serves the plain `index.html` (`@shell_unshared`),
+so the page always loads.
 
 The cards are 1200x630, drawn by resvg with Geist Bold, SemiBold and Medium (`api/src/share/`, OFL).
 
@@ -180,6 +183,15 @@ Check it:
 ```
 curl -s -A 'Discordbot/2.0' https://nodentity.xyz/groups/<name> | grep -e '<title' -e 'og:' -e 'twitter:'
 ```
+
+## routes after a caddy reload
+
+The edge runs no api, chat or events. fleet pushes the node's instances into caddy, and a caddy reload brings the
+Caddyfile's own upstreams back until fleet pushes again. So in `Caddyfile.edge` every api, chat and events route lists
+the node first (`{$CORE_IP:10.66.7.2}`: api `:4000 :4012 :4013`, chat `:4100`, events `:4101`) before the hub dial fleet
+looks for (`api:4000`, `chat:4100`, `events:4100`), with `lb_policy first`, a 1 s dial timeout and 5 s of retries
+(`node_first`). `deploy.sh` also `POST /hub/kick`s fleet after every reload, and on an api deploy reloads caddy before it
+recreates fleet, so the push is immediate. A reload never opens a 503 window.
 
 ## maintenance page
 
