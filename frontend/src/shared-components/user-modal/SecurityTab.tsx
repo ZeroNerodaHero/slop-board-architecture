@@ -26,13 +26,14 @@ import { providerLabel, rememberReturn } from '@/infra/oauth';
 import { passwordChecks, passwordOk } from '@/infra/password';
 import { Button, buttonClassName } from '@/shared-components/Button';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
-import { ProviderIcon, providerBrandStyle } from '@/shared-components/OAuthButtons';
+import { PROVIDER_GUESS, ProviderIcon, providerBrandStyle } from '@/shared-components/OAuthButtons';
 import { FaceIdHero } from '@/shared-components/shield/FaceIdHero';
 import { PasskeyUnsupported } from '@/shared-components/shield/PasskeyUnsupported';
 import { AccountGate } from '@/shared-components/user-modal/AccountGate';
 import { ShieldSettingsSection } from '@/shared-components/shield/ShieldSettingsSection';
 import { OAUTH_MARK_WORDS } from '@/shared-components/OAuthMark';
 import { SaveTip } from '@/shared-components/SaveTip';
+import { Bone } from '@/shared-components/Skeleton';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { useSaveShortcut } from '@/shared-components/useSaveShortcut';
 import { Block, PasswordInput, Status } from '@/shared-components/user-modal/parts';
@@ -316,26 +317,50 @@ function LinkedPicture({ provider, src }: { provider: string; src?: string | nul
   return <img src={src} alt="" referrerPolicy="no-referrer" onError={() => setBroken(src)} className={`${box} object-cover`} />;
 }
 
+const SLOT_BONE = 'h-[34px] w-14 shrink-0 max-md:h-11';
+
+function LinkedLoginsSkeleton() {
+  return (
+    <Block id="sec-linked" title="linked logins" tip="verified: the blue mark by your name">
+      <ul aria-busy="true" aria-label="loading" className="flex flex-col">
+        {Array.from({ length: PROVIDER_GUESS }, (_, i) => (
+          <li key={i} className="flex items-center justify-between gap-x-4 py-1.5">
+            <Bone className="h-5 w-24" />
+            <Bone className={SLOT_BONE} />
+          </li>
+        ))}
+      </ul>
+    </Block>
+  );
+}
+
 function LinkedLogins() {
   const providers = useAtomValue(oauthProvidersAtom);
   const [linked, setLinked] = useState<OAuthIdentities | null>(null);
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
   const [sure, setSure] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
 
-  useEffect(() => {
-    void loadOAuthProviders();
+  function readLinked() {
     api
       .oauthIdentities()
       .then(setLinked)
       .catch((err) => {
         setLinked(null);
+        setFailed(true);
         setStatus(`could not read your linked logins: ${messageOf(err)}`);
       });
+  }
+
+  useEffect(() => {
+    void loadOAuthProviders();
+    readLinked();
   }, []);
 
+  if (providers === undefined) return <LinkedLoginsSkeleton />;
   const mine = linked?.identities.map((i) => i.provider) ?? [];
-  const shown = [...new Set([...(providers ?? []), ...mine])];
+  const shown = [...new Set([...providers, ...mine])];
   if (!shown.length) return null;
   const lastWayIn = !!linked && !linked.has_password && mine.length <= 1;
   const verified = linked ? (linked.oauth_verified ?? mine.length > 0) : false;
@@ -396,7 +421,26 @@ function LinkedLogins() {
                       </Button>
                     )}
                   </span>
-                ) : providers?.includes(p) ? (
+                ) : !linked ? (
+                  failed && p === shown[0] ? (
+                    <Button
+                      id="sec-linked-retry"
+                      size="sm"
+                      className="shrink-0"
+                      onClick={() => {
+                        setStatus('');
+                        setFailed(false);
+                        readLinked();
+                      }}
+                    >
+                      try again
+                    </Button>
+                  ) : failed ? (
+                    <span aria-hidden className={SLOT_BONE} />
+                  ) : (
+                    <Bone className={SLOT_BONE} />
+                  )
+                ) : providers.includes(p) ? (
                   <a
                     id={`sec-link-${p}`}
                     href={oauthStartUrl(p, true)}

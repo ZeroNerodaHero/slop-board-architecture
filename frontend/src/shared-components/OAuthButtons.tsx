@@ -90,6 +90,23 @@ function DesktopSlot() {
   );
 }
 
+export const PROVIDER_GUESS = 4;
+
+function OAuthPlaceholder() {
+  return (
+    <div aria-hidden className="invisible flex flex-col gap-3">
+      <div className="grid grid-cols-2 gap-2">
+        {Array.from({ length: PROVIDER_GUESS }, (_, i) => (
+          <span key={i} className={ROW} />
+        ))}
+      </div>
+      <div className={cn('flex items-center gap-3 text-sm', DESKTOP && 'h-8 max-md:h-11')}>
+        <Or />
+      </div>
+    </div>
+  );
+}
+
 export function OAuthButtons() {
   const providers = useAtomValue(oauthProvidersAtom);
 
@@ -97,7 +114,8 @@ export function OAuthButtons() {
     void loadOAuthProviders();
   }, []);
 
-  if (!providers?.length) return null;
+  if (providers === undefined) return <OAuthPlaceholder />;
+  if (!providers.length) return null;
   return (
     <div className="flex flex-col gap-3" aria-label="log in with another account">
       <div className={cn('grid gap-2', providers.length > 1 ? 'grid-cols-2' : 'grid-cols-1')}>
