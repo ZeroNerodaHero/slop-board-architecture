@@ -37,6 +37,9 @@ const ERRORS_PULL: usize = 50;
 const DEPLOYS_KEEP: usize = 1000;
 const DEPLOYS_FRESH: Duration = Duration::from_secs(30);
 const DEPLOYS_FULL_EVERY: Duration = Duration::from_secs(600);
+const VERSIONS_FRESH: Duration = Duration::from_secs(600);
+const VERSIONS_KEEP: usize = 300;
+const VERSIONS_REPO: &str = "ZeroNerodaHero/slop-board-architecture";
 pub(crate) const MAX_FLEET_TARGETS: usize = 20;
 const METRICS_FILE: &str = "metrics.json";
 const METRICS_SAVE_EVERY: Duration = Duration::from_secs(300);
@@ -117,6 +120,7 @@ struct Config {
     build: String,
     hub_ip: Option<String>,
     api_source: Vec<String>,
+    versions_from: Option<String>,
 }
 
 #[derive(Clone)]
@@ -136,6 +140,7 @@ struct App {
     gate: Arc<Gate>,
     github: Arc<GitHubGate>,
     deploy_log: Arc<Mutex<DeployCache>>,
+    versions: Arc<Mutex<VersionCache>>,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -1985,8 +1990,68 @@ async fn deploys(State(app): State<App>, q: Result<Query<DeploysQuery>, axum::ex
         })
         .collect();
     out["machines"] = json!(machines);
+    drop(m);
+    out["versions"] = json!(versions(&app).await);
     out["now"] = json!(Utc::now());
     Json(out)
+}
+
+#[derive(Default)]
+struct VersionCache {
+    checked: Option<Instant>,
+    list: Vec<Value>,
+}
+
+async fn versions(app: &App) -> Vec<Value> {
+    let Some(base) = app.cfg.versions_from.as_deref() else { return vec![] };
+    let mut c = app.versions.lock().await;
+    if c.checked.is_none_or(|at| at.elapsed() >= VERSIONS_FRESH) {
+        c.checked = Some(Instant::now());
+        match pull_versions(&app.hooks, base).await {
+            Ok(list) => c.list = list,
+            Err(e) => log::warn!("versions from {base}: {e}"),
+        }
+    }
+    c.list.clone()
+}
+
+async fn github_json(client: &reqwest::Client, url: &str) -> Result<Value, String> {
+    let res = client.get(url).header(reqwest::header::USER_AGENT, "stats.nodentity.xyz").header(reqwest::header::ACCEPT, "application/vnd.github+json").send().await.map_err(|e| error_text(&e))?;
+    if !res.status().is_success() {
+        return Err(res.status().as_u16().to_string());
+    }
+    res.json::<Value>().await.map_err(|e| format!("bad json: {e}"))
+}
+
+async fn pull_versions(client: &reqwest::Client, base: &str) -> Result<Vec<Value>, String> {
+    let tags = github_json(client, &format!("{base}/git/matching-refs/tags/v")).await?;
+    let commits = github_json(client, &format!("{base}/commits?sha=main&per_page=100")).await.unwrap_or(Value::Null);
+    Ok(versions_of(&tags, &commits))
+}
+
+fn versions_of(tags: &Value, commits: &Value) -> Vec<Value> {
+    let mut seen: HashMap<&str, (&str, &str)> = HashMap::new();
+    for c in commits.as_array().into_iter().flatten() {
+        let (Some(sha), Some(msg)) = (c["sha"].as_str(), c["commit"]["message"].as_str()) else { continue };
+        seen.insert(sha, (msg.lines().next().unwrap_or(""), c["commit"]["committer"]["date"].as_str().unwrap_or("")));
+    }
+    let mut out: Vec<(u64, Value)> = tags
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|t| {
+            let name = t["ref"].as_str()?.strip_prefix("refs/tags/")?;
+            let n: u64 = name.strip_prefix('v').filter(|d| !d.starts_with('0') && d.len() <= 7 && d.bytes().all(|b| b.is_ascii_digit()))?.parse().ok()?;
+            let sha = t["object"]["sha"].as_str().filter(|s| s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit()))?;
+            let (subject, at) = seen.get(sha).copied().unwrap_or(("", ""));
+            let subject = crate::release::clean(subject, 200);
+            Some((n, json!({ "release": name, "commit": sha.to_ascii_lowercase(), "subject": subject, "pr": crate::release::pr_of(&subject), "deployed_at": at })))
+        })
+        .collect();
+    out.sort_by_key(|(n, _)| std::cmp::Reverse(*n));
+    out.dedup_by_key(|(n, _)| *n);
+    out.truncate(VERSIONS_KEEP);
+    out.into_iter().map(|(_, v)| v).collect()
 }
 
 #[derive(Deserialize)]
@@ -2325,6 +2390,19 @@ fn config() -> Config {
         build: env::var("BUILD").ok().filter(|b| !b.trim().is_empty()).unwrap_or_else(|| "dev".into()),
         hub_ip,
         api_source: api_source(env::var("API_SOURCE").ok().as_deref(), env::var("DEPLOYS_SOURCE").ok().as_deref()),
+        versions_from: versions_from(env::var("VERSIONS_REPO").ok().as_deref()),
+    }
+}
+
+fn versions_from(set: Option<&str>) -> Option<String> {
+    let repo = set.map(str::trim).filter(|r| !r.is_empty()).unwrap_or(VERSIONS_REPO);
+    match repo {
+        "off" => None,
+        r if r.split('/').count() == 2 && r.chars().all(|c| c.is_ascii_alphanumeric() || "-_./".contains(c)) && !r.contains("..") => Some(format!("https://api.github.com/repos/{r}")),
+        r => {
+            log::warn!("VERSIONS_REPO={r} is not owner/name; using {VERSIONS_REPO}");
+            Some(format!("https://api.github.com/repos/{VERSIONS_REPO}"))
+        }
     }
 }
 
@@ -2411,6 +2489,7 @@ pub async fn run() -> anyhow::Result<()> {
         gate,
         github,
         deploy_log: Arc::default(),
+        versions: Arc::default(),
     };
     tokio::spawn(check_loop(app.clone()));
     tokio::spawn(errors_loop(app.clone()));
@@ -3033,6 +3112,64 @@ mod tests {
         assert_eq!(merge_deploys(&full, vec![], false), full);
     }
 
+    fn tag(name: &str, sha: &str) -> Value {
+        json!({ "ref": format!("refs/tags/{name}"), "object": { "sha": sha, "type": "commit" } })
+    }
+
+    #[test]
+    fn versions_are_the_v_tags_newest_by_number_with_the_main_subject_when_known() {
+        let a = "a".repeat(40);
+        let b = "B".repeat(40);
+        let tags = json!([tag("v99", &a), tag("v825", &b), tag("v100", &a), tag("v0", &a), tag("v012", &a), tag("vx", &a), tag("v7", "short"), json!({ "ref": "refs/heads/v5" })]);
+        let commits = json!([{ "sha": b, "commit": { "message": "slots: x (#957)\n\nbody", "committer": { "date": "2026-12-18T15:10:57Z" } } }]);
+        let v = versions_of(&tags, &commits);
+        assert_eq!(v.iter().map(|x| x["release"].as_str().unwrap()).collect::<Vec<_>>(), vec!["v825", "v100", "v99"]);
+        assert_eq!((v[0]["commit"].as_str().unwrap(), v[0]["subject"].as_str().unwrap(), v[0]["pr"].as_u64(), v[0]["deployed_at"].as_str().unwrap()), ("b".repeat(40).as_str(), "slots: x (#957)", Some(957), "2026-12-18T15:10:57Z"));
+        assert_eq!((v[1]["subject"].as_str().unwrap(), v[1]["pr"].is_null()), ("", true), "a tag off the last hundred main commits still lists");
+        assert!(versions_of(&Value::Null, &Value::Null).is_empty());
+        let many: Vec<Value> = (1..=VERSIONS_KEEP as u64 + 5).map(|n| tag(&format!("v{n}"), &a)).collect();
+        let kept = versions_of(&json!(many), &Value::Null);
+        assert_eq!((kept.len(), kept[0]["release"].as_str().unwrap()), (VERSIONS_KEEP, format!("v{}", VERSIONS_KEEP + 5).as_str()));
+    }
+
+    #[test]
+    fn the_versions_repo_is_owner_slash_name_or_off() {
+        let gh = |r: &str| Some(format!("https://api.github.com/repos/{r}"));
+        assert_eq!(versions_from(None), gh(VERSIONS_REPO));
+        assert_eq!(versions_from(Some(" me/repo ")), gh("me/repo"));
+        assert_eq!(versions_from(Some("off")), None);
+        assert_eq!(versions_from(Some(" ")), gh(VERSIONS_REPO), "compose passes an unset key as empty");
+        for bad in ["me", "a/b/c", "../x", "me/re po", "me/x?y"] {
+            assert_eq!(versions_from(Some(bad)), gh(VERSIONS_REPO), "{bad}");
+        }
+    }
+
+    #[tokio::test]
+    async fn versions_come_from_the_repo_tags_and_a_failed_commit_list_still_lists_them() {
+        let sha = "c".repeat(40);
+        let seen_agent = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let agents = seen_agent.clone();
+        let s1 = sha.clone();
+        let gh = serve(
+            Router::new()
+                .route("/repos/o/r/git/matching-refs/tags/v", get(move |h: axum::http::HeaderMap| {
+                    let sha = s1.clone();
+                    let agents = agents.clone();
+                    async move {
+                        agents.lock().unwrap().push(h.get("user-agent").and_then(|v| v.to_str().ok()).unwrap_or("").to_owned());
+                        Json(json!([tag("v823", &sha), tag("v824", &sha)]))
+                    }
+                }))
+                .route("/repos/o/r/commits", get(|| async { StatusCode::FORBIDDEN })),
+        )
+        .await;
+        let got = pull_versions(&quick(false), &format!("{gh}/repos/o/r")).await.unwrap();
+        assert_eq!(got.iter().map(|x| x["release"].as_str().unwrap()).collect::<Vec<_>>(), vec!["v824", "v823"]);
+        assert!(seen_agent.lock().unwrap().iter().all(|a| !a.is_empty()), "github refuses a request with no user agent");
+        let down = serve(Router::new()).await;
+        assert!(pull_versions(&quick(false), &format!("{down}/repos/o/r")).await.is_err());
+    }
+
     #[test]
     fn deploys_come_from_a_node_api_with_the_node_token_never_its_agent_or_the_edge_token() {
         let tgt = |name: &str, url: &str, token: Option<&str>, off: bool, fleet: bool| Target { name: name.into(), url: url.into(), token: token.map(Into::into), off, fleet };
@@ -3237,6 +3374,7 @@ mod tests {
                 build: "b1".into(),
                 hub_ip: Some("10.66.0.1".into()),
                 api_source: vec![],
+                versions_from: None,
             }),
             targets: Arc::new(std::sync::RwLock::new(Arc::new(vec![target]))),
             machines: Arc::default(),
@@ -3252,6 +3390,7 @@ mod tests {
             github: Arc::new(GitHubGate::new(crate::github_gate::Config::from_vars(None, None, None, None), gate.clone())),
             gate,
             deploy_log: Arc::default(),
+            versions: Arc::default(),
         }
     }
 

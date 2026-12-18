@@ -36,6 +36,7 @@ function startFake(opts = {}) {
     f.manyRows = !!o.manyRows;
     f.bigSite = !!o.bigSite;
     f.liveRuns = !!o.liveRuns;
+    f.noLog = !!o.noLog;
     f.runsStop = 0;
     f.metricsDown = false;
     f.sample = { metrics: 0, machines: 0, architecture: 0 };
@@ -246,13 +247,25 @@ function startFake(opts = {}) {
     const pages = (m) => ({ current: 'aaaaaaa', files: 70, bytes: 3_000_000, loose_files: 0, loose_bytes: 0, truncated: false, scanned_at: at(60), releases: [0, 1, 2].map((k) => ({ seq: 3 - k, build: 'abc'[k].repeat(7), published_at: at(3600 * 6 * (k + 1) + 60), listed: 30, present: 30, bytes: 1_200_000, new_files: 10, new_bytes: 400_000, current: k === 0 })) });
     return {
       from: 'hub', tried: [],
-      log: { version: 3, count: deps.length, keep: 1000, event_days: 7, deploys: deps, events: [{ hour: at(7200), build: 'bbbbbbb', kind: 'chunk_reload', n: 3 }] },
+      log: { version: 3, count: f.noLog ? 0 : deps.length, keep: 1000, event_days: 7, deploys: f.noLog ? [] : deps, events: [{ hour: at(7200), build: 'bbbbbbb', kind: 'chunk_reload', n: 3 }] },
       machines: names().map((m, i) => ({ name: m, hub: i === 0, agent_build: 'ccccccc', pages: i < 2 ? pages(m) : null, reported: true })),
+      versions: [825, 824, 823, 806].map((n, k) => ({ release: `v${n}`, commit: SHA('fedc'[k]), subject: `tagged ${n} (#${n + 100})`, pr: n + 100, deployed_at: at(3600 * (k + 1)) })),
       now: iso(nowMs()),
     };
   }
 
   function slots() {
+    if (f.noLog) {
+      const sent = [['beta', 'v823', 2], ['alpha', 'v806', 3], ['charlie', 'v806', 4]];
+      return {
+        slots: ['main', 'alpha', 'beta', 'charlie'].map((slot) => {
+          const s = sent.find((x) => x[0] === slot);
+          return { slot, host: slot === 'main' ? 'nodentity.example' : `${slot}.box.example`, version: s ? s[1] : '', by: s ? 'token' : '', at: s ? at(3600 * s[2]) : '', failed: false };
+        }),
+        services: [],
+        events: sent.map(([slot, version, h], k) => ({ id: 9 - k, op: 'slot', slot, version, services: ['frontend', 'backend'], by: 'token', at: at(3600 * h), status: 'ok', error: '', duration_ms: 60000 })),
+      };
+    }
     return {
       slots: [['main', 'v700'], ['alpha', 'v699'], ['beta', 'v698'], ['charlie', 'v697']].map(([slot, version], i) => ({ slot, host: slot === 'main' ? 'hub' : `${slot}.box.example`, version, by: 'pl-amy', at: at(3600 * 6 * (i + 1)), failed: false })),
       services: ['api', 'chat', 'events', 'pages', 'voice'].map((service, i) => ({ service, ai: i % 2 === 0, promote: i !== 4, default_ai: i % 2 === 0, default_promote: i !== 4 })),
