@@ -10,6 +10,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::json;
+use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 use crate::auth::Me;
@@ -31,6 +32,8 @@ const RATE_PER_WINDOW: i64 = 30;
 const RATE_WINDOW_SECS: i64 = 600;
 pub(crate) const THUMB_SIDES: [u32; 2] = [160, 320];
 const THUMB_QUALITY: f32 = 75.0;
+const THUMB_WAIT: Duration = Duration::from_millis(250);
+static THUMBS: Semaphore = Semaphore::const_new(2);
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
@@ -163,22 +166,14 @@ struct ShowQuery {
 }
 
 fn thumb_asked(raw: Option<&str>) -> Result<(Option<u32>, bool), ApiError> {
-    let bad = || ApiError::new(StatusCode::BAD_REQUEST, "no such thumbnail size");
-    let mut thumb = None;
-    let mut extra = false;
-    for pair in raw.unwrap_or("").split('&').filter(|pair| !pair.is_empty()) {
-        match pair.split_once('=') {
-            Some(("thumb", value)) => {
-                let side: u32 = value.parse().map_err(|_| bad())?;
-                if thumb.is_some() || !THUMB_SIDES.contains(&side) {
-                    return Err(bad());
-                }
-                thumb = Some(side);
-            }
-            _ => extra = true,
-        }
+    let Some(raw) = raw else { return Ok((None, false)) };
+    if let Some(side) = THUMB_SIDES.into_iter().find(|side| raw == format!("thumb={side}")) {
+        return Ok((Some(side), false));
     }
-    Ok((thumb, extra))
+    if raw.split('&').any(|pair| pair.split_once('=').map_or(pair, |(name, _)| name) == "thumb") {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "no such thumbnail size"));
+    }
+    Ok((None, true))
 }
 
 pub(crate) fn thumb_key(id: Uuid, side: u32) -> String {
@@ -205,16 +200,24 @@ fn thumb_size(w: u32, h: u32, side: u32) -> Option<(u32, u32)> {
     Some((((f64::from(w) * scale).round() as u32).max(1), ((f64::from(h) * scale).round() as u32).max(1)))
 }
 
+fn thumb_plan(bytes: &[u8], side: u32) -> Option<(u32, u32)> {
+    if moderate::is_animated(bytes) {
+        return None;
+    }
+    let (w, h) = pictures::dimensions(bytes)?;
+    thumb_size(w, h, side)
+}
+
 fn draw_thumb(bytes: &[u8], side: u32) -> Result<Option<Vec<u8>>, &'static str> {
     let format = pictures::format_of(bytes).ok_or(pictures::NOT_A_PICTURE)?;
-    if moderate::is_animated(bytes) {
+    if thumb_plan(bytes, side).is_none() {
         return Ok(None);
     }
     let img = pictures::decode_still(bytes, format)?;
-    let Some((w, h)) = thumb_size(img.width(), img.height(), side) else { return Ok(None) };
+    let Some((w, h)) = thumb_size(img.width(), img.height(), side) else { return Ok(Some(bytes.to_vec())) };
     let small = img.resize_exact(w, h, image::imageops::FilterType::CatmullRom);
     let drawn = pictures::encode_still_at(&small, THUMB_QUALITY)?;
-    Ok((drawn.len() < bytes.len()).then_some(drawn))
+    Ok(Some(if drawn.len() < bytes.len() { drawn } else { bytes.to_vec() }))
 }
 
 async fn stored_thumb(s: &AppState, id: Uuid, side: u32) -> Option<Vec<u8>> {
@@ -229,9 +232,13 @@ async fn stored_thumb(s: &AppState, id: Uuid, side: u32) -> Option<Vec<u8>> {
 }
 
 async fn new_thumb(s: &AppState, id: Uuid, original: &[u8], side: u32) -> Option<Vec<u8>> {
+    thumb_plan(original, side)?;
     let key = thumb_key(id, side);
+    let Ok(Ok(turn)) = tokio::time::timeout(THUMB_WAIT, THUMBS.acquire()).await else { return None };
     let source = original.to_vec();
-    let drawn = match tokio::task::spawn_blocking(move || draw_thumb(&source, side)).await {
+    let drawn = tokio::task::spawn_blocking(move || draw_thumb(&source, side)).await;
+    drop(turn);
+    let drawn = match drawn {
         Ok(Ok(drawn)) => drawn?,
         Ok(Err(why)) => {
             log::warn!("chat picture thumbnail {key}: {why}");
@@ -239,8 +246,14 @@ async fn new_thumb(s: &AppState, id: Uuid, original: &[u8], side: u32) -> Option
         }
         Err(_) => return None,
     };
-    if let Err(e) = s3::put(&s.s3, &key, &drawn, pictures::WEBP).await {
+    if let Err(e) = s3::put(&s.s3, &key, &drawn, pictures::mime_of(&drawn)).await {
         log::warn!("chat picture thumbnail {key}: {e}");
+        return Some(drawn);
+    }
+    if !matches!(media::access(&s.db, Kind::Image, id, None).await, Ok(Some(media::Access::Public))) {
+        if let Err(e) = s3::delete(&s.s3, &key).await {
+            log::warn!("chat picture thumbnail {key}: {e}");
+        }
     }
     Some(drawn)
 }
@@ -313,7 +326,10 @@ async fn show(State(s): State<AppState>, asked: HeaderMap, Me(me): Me, OriginalU
         None => None,
     };
     let (bytes, mime) = match cut {
-        Some(bytes) => (bytes, pictures::WEBP.to_owned()),
+        Some(bytes) => {
+            let mime = pictures::mime_of(&bytes).to_owned();
+            (bytes, mime)
+        }
         None => {
             let bytes = match s3::get(&s.s3, &key).await {
                 Ok(Some(bytes)) => bytes,
@@ -328,7 +344,10 @@ async fn show(State(s): State<AppState>, asked: HeaderMap, Me(me): Me, OriginalU
             }
             match thumb {
                 Some(side) => match new_thumb(&s, id, &bytes, side).await {
-                    Some(drawn) => (drawn, pictures::WEBP.to_owned()),
+                    Some(drawn) => {
+                        let mime = pictures::mime_of(&drawn).to_owned();
+                        (drawn, mime)
+                    }
                     None => (bytes, mime),
                 },
                 None => (bytes, mime),
@@ -527,11 +546,47 @@ mod tests {
         assert_eq!(thumb_asked(None).unwrap(), (None, false));
         assert_eq!(thumb_asked(Some("thumb=160")).unwrap(), (Some(160), false));
         assert_eq!(thumb_asked(Some("thumb=320")).unwrap(), (Some(320), false));
-        assert_eq!(thumb_asked(Some("show=1&thumb=160")).unwrap(), (Some(160), true));
         assert_eq!(thumb_asked(Some("show=1")).unwrap(), (None, true));
-        for bad in ["thumb=161", "thumb=", "thumb=abc", "thumb=160&thumb=160", "thumb=4096"] {
+        assert_eq!(thumb_asked(Some("")).unwrap(), (None, true));
+        assert_eq!(thumb_asked(Some("v=3")).unwrap(), (None, true));
+        for bad in [
+            "thumb=161",
+            "thumb=",
+            "thumb",
+            "thumb=abc",
+            "thumb=+160",
+            "thumb=0160",
+            "thumb=160&",
+            "&thumb=160",
+            "thumb=160&thumb=160",
+            "show=1&thumb=160",
+            "thumb=160&v=1",
+            "thumb=4096",
+        ] {
             assert_eq!(thumb_asked(Some(bad)).unwrap_err().0, StatusCode::BAD_REQUEST, "{bad}");
         }
+    }
+
+    #[test]
+    fn only_the_purged_thumbnail_queries_are_cacheable() {
+        let id = Uuid::nil();
+        let purged = media::purge_paths(Kind::Image, id);
+        for side in THUMB_SIDES {
+            let query = format!("thumb={side}");
+            assert_eq!(thumb_asked(Some(&query)).unwrap(), (Some(side), false));
+            assert!(purged.contains(&format!("/api/chat-images/{id}?{query}")));
+        }
+    }
+
+    #[test]
+    fn a_thumbnail_plan_reads_only_the_header() {
+        let big = pictures::encode_still(&image::DynamicImage::new_rgb8(800, 600)).unwrap();
+        assert_eq!(thumb_plan(&big, 160), Some((213, 160)));
+        let small = pictures::encode_still(&image::DynamicImage::new_rgb8(120, 90)).unwrap();
+        assert_eq!(thumb_plan(&small, 160), None);
+        assert_eq!(thumb_plan(b"nope", 160), None);
+        let gif = crate::pictures::tests::gif(&[[255, 0, 0], [0, 255, 0]], 400, 400);
+        assert_eq!(thumb_plan(&gif, 160), None);
     }
 
     #[test]
