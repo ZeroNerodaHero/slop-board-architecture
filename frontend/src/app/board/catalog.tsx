@@ -282,13 +282,8 @@ export function BoardHead({
   return (
     <section className={cn(TOP_VIEW, 'mb-6')}>
       <div className="relative h-36 overflow-hidden rounded-card bg-backgroundTertiary">
-<<<<<<< HEAD
         {chosen && <img src={chosen} alt="" fetchPriority="high" decoding="async" className="h-full w-full object-cover" />}
-        <div className="absolute inset-x-2 bottom-2 flex items-center justify-end gap-1">
-=======
-        {chosen && <img src={chosen} alt="" className="h-full w-full object-cover" />}
         <div className="absolute inset-x-2 bottom-2 flex items-center justify-end gap-1 max-md:inset-x-3 max-md:bottom-3 max-md:gap-5">
->>>>>>> 7ac976bb (boards: phone tap targets reach 44px without looking bigger)
           <BoardSearch board={board.slug} id={searchId} ghost />
           {!archived && (
             <Tooltip content="archive">

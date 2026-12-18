@@ -32,12 +32,17 @@ test('catalog and list reach 44px tall on phones only on the board page', () => 
   assert.match(segmented, /reach = false/)
   assert.match(segmented, /reach && "max-md:after:absolute max-md:after:inset-x-0 max-md:after:-inset-y-2\.5 max-md:after:content-\[''\]"/)
   assert.match(page, /<Segmented id="board-view"[^>]* reach /)
-  assert.match(page, /id="board-toolbar" className="sticky top-0 z-30 flex items-center gap-2 bg-background pb-2"/)
+  assert.match(page, /id="board-toolbar" className="sticky top-0 z-30 flex items-center gap-2 bg-background pb-2 max-md:gap-2\.5 max-md:py-2\.5"/)
 })
 
-test('thread page quote number and board title reach 44px on phones', () => {
+test('thread page quote number reaches only inside its own post on phones', () => {
   const postNo = between(thread, 'function PostNo', 'function PostWhen')
-  assert.match(postNo, /className="relative shrink-0 [^"]*max-md:after:absolute max-md:after:-inset-x-2 max-md:after:-inset-y-3\.5 max-md:after:content-\[''\]"/)
+  assert.match(postNo, /className="relative shrink-0 [^"]*max-md:after:absolute max-md:after:-inset-x-1\.5 max-md:after:-bottom-1 max-md:after:-top-\[11px\] max-md:after:content-\[''\]"/)
+  assert.doesNotMatch(postNo, /-inset-y-3\.5|-inset-x-2 /)
+  assert.match(thread, /op \? 'py-2' : 'py-1\.5'/)
+})
+
+test('board title reaches 44px on phones', () => {
   assert.match(catalog, /const REACH_TALL = "max-md:after:absolute max-md:after:inset-x-0 max-md:after:-inset-y-2\.5 max-md:after:content-\[''\]"/)
   const title = between(catalog, 'export function BoardTitle', 'export function BoardSearch')
   assert.match(title, /'relative shrink-0 rounded-control [^']*', REACH_TALL\)/)
