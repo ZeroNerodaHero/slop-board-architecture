@@ -19,6 +19,8 @@ const MAX_HITS: usize = 60;
 const AUDIT_KEEP: usize = 500;
 const BODY: usize = 4096;
 
+pub(crate) type Released = Arc<dyn Fn(String) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), &'static str>> + Send>> + Send + Sync>;
+
 #[derive(Clone)]
 pub(crate) struct Ctl {
     dir: PathBuf,
@@ -27,6 +29,7 @@ pub(crate) struct Ctl {
     runner_token: String,
     github: Option<Arc<GitHubGate>>,
     http: reqwest::Client,
+    released: Option<Released>,
     limits: Arc<Mutex<HashMap<String, Vec<i64>>>>,
     disk: Arc<Mutex<()>>,
     runs: Arc<tokio::sync::Mutex<()>>,
@@ -433,6 +436,12 @@ async fn act<B>(ctl: &Arc<Ctl>, headers: &HeaderMap, body: Result<B, Deny>, rede
         ctl.audit(&event_from(0, &plan, &by, &ip, "denied", Deny::Version.message(), 0));
         return Err(refuse(Deny::Version));
     }
+    if let (Some(released), "slot" | "promote") = (&ctl.released, plan.op) {
+        if let Err(why) = released(plan.version.clone()).await {
+            ctl.audit(&event_from(0, &plan, &by, &ip, "denied", why, 0));
+            return Err((StatusCode::BAD_REQUEST, Json(json!({ "error": why }))));
+        }
+    }
     let turn = ctl.runs.clone().lock_owned().await;
     let run = tokio::spawn(run_and_save(ctl.clone(), turn, plan, by, ip, redeploy, arrived));
     run.await.unwrap_or_else(|_| Err((StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": "the run stopped" })))))
@@ -566,8 +575,8 @@ async fn call_runner(ctl: &Ctl, plan: &Plan) -> Result<(), RunError> {
     Ok(())
 }
 
-pub(crate) fn router(dir: PathBuf, token: String, runner_url: String, runner_token: String, github: Option<Arc<GitHubGate>>, http: reqwest::Client) -> Router {
-    let ctl = Arc::new(Ctl { dir, token, runner_url, runner_token, github, http, limits: Arc::default(), disk: Arc::default(), runs: Arc::default(), marks: Arc::default() });
+pub(crate) fn router(dir: PathBuf, token: String, runner_url: String, runner_token: String, github: Option<Arc<GitHubGate>>, http: reqwest::Client, released: Option<Released>) -> Router {
+    let ctl = Arc::new(Ctl { dir, token, runner_url, runner_token, github, http, released, limits: Arc::default(), disk: Arc::default(), runs: Arc::default(), marks: Arc::default() });
     Router::new()
         .route("/api/monitor/slots", get(view))
         .route("/api/monitor/slots/deploy", post(deploy))
@@ -959,7 +968,7 @@ mod tests {
     use super::*;
 
     fn app(dir: PathBuf, runner: &str) -> Router {
-        router(dir, "0123456789abcdef".into(), runner.into(), "runner-token-0123456789abcdef0123".into(), None, reqwest::Client::new())
+        router(dir, "0123456789abcdef".into(), runner.into(), "runner-token-0123456789abcdef0123".into(), None, reqwest::Client::new(), None)
     }
 
     #[test]
@@ -1107,10 +1116,14 @@ mod tests {
     }
 
     async fn owner_app(dir: PathBuf, runner: &str) -> (String, String) {
+        owner_app_with(dir, runner, None).await
+    }
+
+    async fn owner_app_with(dir: PathBuf, runner: &str, released: Option<Released>) -> (String, String) {
         let gate = Arc::new(crate::monitor_gate::Gate::new("pl-user-slots", "pl-pass-slots-0123456789"));
         let gh = Arc::new(GitHubGate::new(crate::github_gate::Config::from_vars(Some("Iv-fake-client".into()), Some("pl-secret-slots".into()), Some("19499098".into()), None), gate));
         let grant = crate::github_gate::open_for_test(&gh, None, 19499098, "ZeroNerodaHero");
-        let app = router(dir, "0123456789abcdef".into(), runner.into(), "runner-token-0123456789abcdef0123".into(), Some(gh), reqwest::Client::new());
+        let app = router(dir, "0123456789abcdef".into(), runner.into(), "runner-token-0123456789abcdef0123".into(), Some(gh), reqwest::Client::new(), released);
         (listen(app).await, format!("{}={grant}", crate::github_gate::COOKIE))
     }
 
@@ -1133,6 +1146,23 @@ mod tests {
         let (status, body) = promote_as(&base, &cookie, "v12").await;
         assert_eq!(status, StatusCode::OK, "a rollback to what the record says must run: {body}");
         assert_eq!(hit.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_version_that_is_not_released_is_refused_before_the_runner() {
+        let dir = test_dir("unreleased");
+        let (runner, hit) = counting_runner(Duration::ZERO).await;
+        let only: Released = Arc::new(|v: String| Box::pin(async move { if v == "v812" { Ok(()) } else { Err(slots::NOT_RELEASED) } }));
+        let (base, cookie) = owner_app_with(dir.clone(), &runner, Some(only)).await;
+        let (status, body) = promote_as(&base, &cookie, "v805").await;
+        assert_eq!((status, body["error"].as_str()), (StatusCode::BAD_REQUEST, Some(slots::NOT_RELEASED)));
+        let res = http().post(format!("{base}/api/monitor/slots/deploy")).header(header::COOKIE, &cookie).json(&json!({ "slot": "alpha", "version": "v813" })).send().await.unwrap();
+        assert_eq!(res.status().as_u16(), 400);
+        assert_eq!(hit.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert!(std::fs::read_to_string(dir.join("slot-audit.jsonl")).unwrap_or_default().contains(slots::NOT_RELEASED));
+        let (status, _) = promote_as(&base, &cookie, "v812").await;
+        assert_eq!((status, hit.load(std::sync::atomic::Ordering::SeqCst)), (StatusCode::OK, 1));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1265,7 +1295,7 @@ mod tests {
         let dir = test_dir("timeout");
         let (runner, _) = counting_runner(Duration::from_millis(1500)).await;
         let quick = reqwest::Client::builder().timeout(Duration::from_millis(300)).build().unwrap();
-        let base = listen(router(dir.clone(), "0123456789abcdef".into(), runner, "runner-token-0123456789abcdef0123".into(), None, quick)).await;
+        let base = listen(router(dir.clone(), "0123456789abcdef".into(), runner, "runner-token-0123456789abcdef0123".into(), None, quick, None)).await;
         let (status, body) = post_json(&base, "/api/monitor/slots/deploy", Some("0123456789abcdef"), json!({ "slot": "beta", "version": "v40" })).await;
         assert_eq!((status, body["error"].as_str()), (StatusCode::GATEWAY_TIMEOUT, Some(TIMED_OUT)));
         let state = state_of(&dir);
@@ -1280,7 +1310,7 @@ mod tests {
     async fn a_connect_that_never_finishes_is_unreachable_not_timed_out() {
         let dir = test_dir("connect");
         let hang = reqwest::Client::builder().connect_timeout(Duration::from_millis(300)).timeout(Duration::from_secs(5)).build().unwrap();
-        let base = listen(router(dir.clone(), "0123456789abcdef".into(), "http://192.0.2.1:9".into(), "runner-token-0123456789abcdef0123".into(), None, hang)).await;
+        let base = listen(router(dir.clone(), "0123456789abcdef".into(), "http://192.0.2.1:9".into(), "runner-token-0123456789abcdef0123".into(), None, hang, None)).await;
         let (status, body) = post_json(&base, "/api/monitor/slots/deploy", Some("0123456789abcdef"), json!({ "slot": "beta", "version": "v41" })).await;
         assert_eq!((status, body["error"].as_str()), (StatusCode::SERVICE_UNAVAILABLE, Some("runner is unreachable")), "no script started, so this is not a run that may still finish");
         let beta = state_of(&dir)["current"]["beta"].clone();
@@ -1378,7 +1408,7 @@ mod tests {
         std::fs::write(dir.join("slot-state.json"), json!({ "current": { "main": { "version": "", "by": "gh:ZeroNerodaHero", "at": "2026-12-18T10:00:00+00:00", "pending": true, "asked": "v30" } } }).to_string()).unwrap();
         let (runner, _) = counting_runner(Duration::from_millis(900)).await;
         let quick = reqwest::Client::builder().timeout(Duration::from_millis(600)).build().unwrap();
-        let base = listen(router(dir.clone(), "0123456789abcdef".into(), runner, "runner-token-0123456789abcdef0123".into(), None, quick)).await;
+        let base = listen(router(dir.clone(), "0123456789abcdef".into(), runner, "runner-token-0123456789abcdef0123".into(), None, quick, None)).await;
         let main = slot_view(&view_of(&base).await, "main").clone();
         assert_eq!((main["version"].as_str(), main["lost_track"].as_bool(), main["asked"].as_str()), (Some(""), Some(true), Some("v30")));
         let run = tokio::spawn({

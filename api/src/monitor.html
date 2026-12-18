@@ -5105,6 +5105,8 @@
     const have = new Set(data.versions.map((v) => v.release));
     return [...data.versions, ...data.deploys.filter((d) => !have.has(d.release) && have.add(d.release))];
   };
+  const FLOOR = 806;
+  const sendable = (data) => (data.versions.length ? data.versions : data.deploys.filter((d) => /^v\d+$/.test(d.release) && Number(d.release.slice(1)) >= FLOOR));
   const liveBuild = (data) => {
     const m = data.machines.find((x) => x.hub && x.pages && x.pages.current) || data.machines.find((x) => x.pages && x.pages.current);
     return m ? m.pages.current : '';
@@ -5543,7 +5545,7 @@
     const want = q.trim().toLowerCase();
     const now = srvNow();
     const busy = dp.busy[s.slot];
-    const rows = pickable(data).filter((d) => !want || [d.release, d.commit, d.pr ? `#${d.pr}` : '', d.subject].join(' ').toLowerCase().includes(want)).slice(0, DEPLOYS_SHOWN);
+    const rows = sendable(data).filter((d) => !want || [d.release, d.commit, d.pr ? `#${d.pr}` : '', d.subject].join(' ').toLowerCase().includes(want)).slice(0, DEPLOYS_SHOWN);
     if (!rows.length) return [el('div', 'spick-empty', 'no versions match')];
     return rows.map((d) => {
       const cur = !!s.version && (d.release === s.version || (!!s.dep && d.release === s.dep.release));

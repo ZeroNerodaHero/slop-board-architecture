@@ -103,6 +103,13 @@ pub(crate) fn known_service(name: &str) -> bool {
     SERVICES.iter().any(|(n, _, _)| *n == name)
 }
 
+pub(crate) const VERSION_FLOOR: u64 = 806;
+pub(crate) const NOT_RELEASED: &str = "not a released version";
+
+pub(crate) fn above_floor(v: &str) -> bool {
+    version_ok(v) && v.strip_prefix('v').and_then(|d| d.parse::<u64>().ok()).is_some_and(|n| n >= VERSION_FLOOR)
+}
+
 pub(crate) fn version_ok(v: &str) -> bool {
     let b = v.as_bytes();
     if b.len() < 2 || b.len() > 40 || !b.iter().all(|c| c.is_ascii_alphanumeric()) {
