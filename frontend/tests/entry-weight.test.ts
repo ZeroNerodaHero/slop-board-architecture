@@ -1,0 +1,20 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+
+const source = (path: string) => readFileSync(new URL(`../src/${path}`, import.meta.url), 'utf8');
+
+test('the confirm dialog does not pull the about editor tools into every page', () => {
+  assert.doesNotMatch(source('shared-components/ConfirmDialog.tsx'), /about\/BlockTools/);
+});
+
+test('the mood art rides with the dm window, not every chat box', () => {
+  assert.doesNotMatch(source('shared-components/AttachMenu.tsx'), /import \{ MoodGrid \}/);
+  assert.match(source('shared-components/FriendChat.tsx'), /import \{ MoodGrid \} from '@\/shared-components\/MoodGrid'/);
+});
+
+test('the update dialog loads only when a native update shows it', () => {
+  const banner = source('shared-components/UpdateBanner.tsx');
+  assert.doesNotMatch(banner, /import \{ UpdateDialog \}/);
+  assert.match(banner, /lazy\(\(\) => import\('@\/shared-components\/UpdateDialog'\)/);
+});

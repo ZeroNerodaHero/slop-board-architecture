@@ -17,7 +17,7 @@ import {
 import { SHIELD_REMEMBER } from '@/infra/shield/flags';
 import { dismissNudge, nudgeDue, PASSKEY_WORDS, type PrfSupport, prfSupport } from '@/infra/shield/passkey';
 import { isPhone, probeDevice, sheetOptions, type UnlockOption } from '@/infra/shield/unlock-logic';
-import { TOOL } from '@/shared-components/about/BlockTools';
+import { TOOL } from '@/shared-components/about/tool';
 import { Button } from '@/shared-components/Button';
 import { focusOnOpen, SHEET_ACTIONS, SHEET_DIALOG, SHEET_PINNED, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet';
 import { useStackedWindow } from '@/shared-components/useStackedWindow';

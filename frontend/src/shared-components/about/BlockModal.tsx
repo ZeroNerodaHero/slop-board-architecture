@@ -6,7 +6,8 @@ import { type AboutBlock, kindWord } from '@/infra/about-blocks';
 import { useStackedWindow } from '@/shared-components/useStackedWindow';
 import { cn } from '@/utils/cn';
 
-import { BlockSettings, type Size, TOOL } from './BlockTools';
+import { BlockSettings, type Size } from './BlockTools';
+import { TOOL } from './tool';
 import { BlockView, type PageMeta } from './BlockView';
 import { MarkRow } from './FormatTools';
 import { KIND_ICON } from './GridParts';

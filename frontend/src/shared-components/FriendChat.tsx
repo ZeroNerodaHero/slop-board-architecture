@@ -124,6 +124,7 @@ import { type RecordedClip, useVoiceRecorder } from '@/shared-components/useVoic
 import { useStackedWindow } from '@/shared-components/useStackedWindow';
 import { cn } from '@/utils/cn';
 import { Mascot, useMascotColor } from '@/shared-components/Mascot';
+import { MoodGrid } from '@/shared-components/MoodGrid';
 import { useTabTitle } from '@/infra/use-tab-title';
 import { noticeWords, OPTIN_OFF_LABEL, OPTIN_ON_DETAIL, OPTIN_ON_LABEL, plainHere, PRIVATE_PREVIEW } from '@/infra/shield/dm-logic';
 import { KeysChangedNotice } from '@/shared-components/shield/KeysChangedNotice';
@@ -1653,7 +1654,7 @@ export function FriendChat() {
                           }
                     }
                     composer={input}
-                    mood={me ? { me, onPick: (picked) => void sendMascot(name, picked) } : undefined}
+                    mood={me ? { me, onPick: (picked) => void sendMascot(name, picked), Grid: MoodGrid } : undefined}
                     over={drop.over}
                     error={attachError}
                     onError={setAttachError}

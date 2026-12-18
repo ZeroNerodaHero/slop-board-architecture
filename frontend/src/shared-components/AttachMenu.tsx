@@ -9,7 +9,7 @@ import type { Mood } from '@/infra/mascot';
 import { MOBILE_QUERY } from '@/infra/mobile';
 import { type AttachImages, AttachHeader, type AttachVoice, EmotesView, ImageView, VoiceView } from '@/shared-components/AttachViews';
 import type { ComposerElement } from '@/shared-components/ChatTextBox';
-import { MoodGrid } from '@/shared-components/MoodGrid';
+import type { MoodGrid } from '@/shared-components/MoodGrid';
 import { NoticeDialog } from '@/shared-components/NoticeDialog';
 import { useStackedWindow } from '@/shared-components/useStackedWindow';
 import { cn } from '@/utils/cn';
@@ -58,7 +58,7 @@ export function AttachMenu({
   voice?: AttachVoice;
   composer?: RefObject<ComposerElement | null>;
   group?: string | null;
-  mood?: { me: string; onPick: (mood: Mood) => void };
+  mood?: { me: string; onPick: (mood: Mood) => void; Grid: typeof MoodGrid };
   over?: boolean;
   error: string | null;
   onError: (words: string | null) => void;
@@ -308,7 +308,7 @@ export function AttachMenu({
                 {view === 'emotes' && composer && <EmotesView id={id} composer={composer} group={group} onBack={back} onDone={() => close()} />}
                 {view === 'mood' && mood && (
                   <div id={`${id}-mood-view`} role="group" aria-label="mood" className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
-                    <MoodGrid
+                    <mood.Grid
                       id={`${id}-mood`}
                       me={mood.me}
                       onPick={(picked) => {
