@@ -10,7 +10,7 @@ use rand::rngs::OsRng;
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use sqlx::{Connection, PgConnection};
+use sqlx::{Connection, PgConnection, PgPool};
 
 use crate::about_md::render;
 use crate::about_files::{about_key, ext_of, file_src, http_url, BLOCKS_MAX};
@@ -575,18 +575,15 @@ async fn get_draft(State(s): State<AppState>, Name(name): Name, me: Me) -> ApiRe
     draft_answer(&s, &name, &l).await
 }
 
-async fn locked<F>(s: &AppState, name: &str, work: F) -> ApiResult
+async fn locked<T, F>(db: &PgPool, name: &str, work: F) -> Result<T, ApiError>
 where
-    F: for<'c> FnOnce(&'c mut PgConnection) -> std::pin::Pin<Box<dyn std::future::Future<Output = ApiResult> + Send + 'c>>,
+    F: for<'c> FnOnce(&'c mut PgConnection) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<T, ApiError>> + Send + 'c>>,
 {
-    let mut conn = s.db.acquire().await?;
-    let lock = format!("about-blocks:{name}");
-    sqlx::query("SELECT pg_advisory_lock(hashtext($1))").bind(&lock).execute(&mut *conn).await?;
-    let result = work(&mut conn).await;
-    if let Err(e) = sqlx::query("SELECT pg_advisory_unlock(hashtext($1))").bind(&lock).execute(&mut *conn).await {
-        log::warn!("postgres: about page lock for {name} stayed: {e}");
-    }
-    result
+    let mut tx = db.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))").bind(format!("about-blocks:{name}")).execute(&mut *tx).await?;
+    let out = work(&mut tx).await?;
+    tx.commit().await?;
+    Ok(out)
 }
 
 fn draft_doc(body: DraftBody, have: &Files) -> Result<Doc, ApiError> {
@@ -611,7 +608,7 @@ async fn put_draft(State(s): State<AppState>, Name(name): Name, me: Me, body: Re
     }
     let state = s.clone();
     let who = name.clone();
-    locked(&s, &name, move |conn| {
+    let l = locked(&s.db, &name, move |conn| {
         Box::pin(async move {
             let l = load(conn, &who).await?;
             let doc = serde_json::to_value(draft_doc(body, &l.have)?).map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "could not save the page"))?;
@@ -619,17 +616,18 @@ async fn put_draft(State(s): State<AppState>, Name(name): Name, me: Me, body: Re
             sweep(&state, conn, &who, row).await?;
             let l = load(conn, &who).await?;
             log::info!("{who}: about draft saved");
-            draft_answer(&state, &who, &l).await
+            Ok(l)
         })
     })
-    .await
+    .await?;
+    draft_answer(&s, &name, &l).await
 }
 
 async fn publish(State(s): State<AppState>, Name(name): Name, me: Me) -> ApiResult {
     let row = crate::auth::may_act_as(&name, &me)?.id;
     let state = s.clone();
     let who = name.clone();
-    locked(&s, &name, move |conn| {
+    let l = locked(&s.db, &name, move |conn| {
         Box::pin(async move {
             let l = load(conn, &who).await?;
             let (draft, _) = pages(&l);
@@ -638,10 +636,11 @@ async fn publish(State(s): State<AppState>, Name(name): Name, me: Me) -> ApiResu
             sweep(&state, conn, &who, row).await?;
             let l = load(conn, &who).await?;
             log::info!("{who}: about page published");
-            draft_answer(&state, &who, &l).await
+            Ok(l)
         })
     })
-    .await
+    .await?;
+    draft_answer(&s, &name, &l).await
 }
 
 fn slot_of(raw: &str) -> Result<usize, ApiError> {
@@ -739,7 +738,7 @@ async fn delete_preset(State(s): State<AppState>, Path((raw, slot)): Path<(Strin
 async fn set_preset(s: &AppState, name: String, row: uuid::Uuid, at: usize, body: Option<DraftBody>) -> ApiResult {
     let state = s.clone();
     let who = name.clone();
-    locked(s, &name, move |conn| {
+    locked(&s.db, &name, move |conn| {
         Box::pin(async move {
             let have = files_for(conn, &who).await?;
             let doc = body.map(|body| preset_doc(body, &have)).transpose()?;
@@ -1314,5 +1313,29 @@ mod tests {
         assert!(shown[1].is_null());
         assert_eq!(shown[0]["cols"], 16);
         assert_eq!(shown[0]["blocks"][0]["file"], 7);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_dropped_save_lets_the_next_save_through() {
+        use crate::auth::tests::test_db;
+        use std::time::Duration;
+
+        let first = test_db().await;
+        let second = test_db().await;
+        let name = format!("ablock{}", std::process::id());
+        let dropped = tokio::time::timeout(
+            Duration::from_millis(300),
+            locked(&first, &name, |_conn| {
+                Box::pin(async {
+                    tokio::time::sleep(Duration::from_secs(60)).await;
+                    Ok(())
+                })
+            }),
+        )
+        .await;
+        assert!(dropped.is_err());
+        let next = tokio::time::timeout(Duration::from_secs(5), locked(&second, &name, |_conn| Box::pin(async { Ok(7) }))).await;
+        assert!(matches!(next, Ok(Ok(7))), "the next save waited on a lock nobody holds");
     }
 }
