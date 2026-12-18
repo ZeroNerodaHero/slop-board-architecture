@@ -14,6 +14,7 @@ export function CallRing() {
   const ring = useAtomValue(dmRingAtom);
   const mobile = useIsMobile();
   const ref = useRef<HTMLElement | null>(null);
+  const opener = useRef<Element | null>(null);
 
   const id = ring?.id ?? null;
 
@@ -21,12 +22,16 @@ export function CallRing() {
 
   useEffect(() => {
     if (id === null) return;
-    const before = document.activeElement;
-    if (before === null || before === document.body) ref.current?.focus();
     const section = ref.current;
+    const was = document.activeElement;
+    if (!section?.contains(was)) opener.current = was;
+    if (was === null || was === document.body) section?.focus();
     return () => {
+      if (section?.isConnected) return;
       const now = document.activeElement;
       if (now && now !== document.body && !section?.contains(now)) return;
+      const before = opener.current;
+      opener.current = null;
       if (before instanceof HTMLElement && before !== document.body && before.isConnected) before.focus();
     };
   }, [id]);

@@ -11,7 +11,7 @@ const section = (src: string, id: string) => src.match(new RegExp(`<section\\s+r
 
 test('escape anywhere in the desktop dm window closes it unless a modal is open', () => {
   const win = section(chat, 'friend-chat');
-  assert.match(win, /onKeyDown=\{\(e\) => \{\s*if \(e\.key === 'Escape' && !e\.defaultPrevented && !document\.querySelector\('dialog:modal'\)\) hideDms\(\);/);
+  assert.match(win, /onKeyDown=\{\(e\) => \{\s*if \(e\.key === 'Escape' && !e\.defaultPrevented && !tipShown\(\) && !document\.querySelector\('dialog:modal'\)\) hideDms\(\);/);
 });
 
 test('the dm window gives focus back to its opener when it closes', () => {
@@ -19,14 +19,43 @@ test('the dm window gives focus back to its opener when it closes', () => {
   assert.match(chat, /opener\.isConnected\) opener\.focus\(\)/);
 });
 
-test('closing a dm tab moves focus to the next tab or the new chat button', () => {
-  assert.match(chat, /\(tabs\[at \+ 1\] \?\? tabs\[at - 1\] \?\? document\.getElementById\('friend-chat-new'\)\)\?\.focus\(\);\s*removeDm\(dm\.name\);/);
+test('the dm window keeps focus in the phone sheet when the screen narrows', () => {
+  const restore = chat.slice(chat.indexOf('const opener = document.activeElement;'), chat.indexOf('}, [open, mobile]);'));
+  assert.match(restore, /if \(store\.get\(dmOpenAtom\)\) return;/);
+});
+
+test('a dm tab shows its card on focus only when focus is visible', () => {
+  const tab = chat.slice(chat.indexOf('function Tab('), chat.indexOf('function Rail('));
+  assert.match(tab, /onFocus=\{\(e\) => peek\.focus\(e,/);
+  assert.doesNotMatch(tab, /onFocus=\{\(e\) => peek\.show/);
+});
+
+test('closing a dm tab by keyboard moves focus to the next tab or the new chat button', () => {
+  assert.match(
+    chat,
+    /if \(e\.currentTarget\.matches\(':focus-visible'\)\) \{[\s\S]*?\(tabs\[at \+ 1\] \?\? tabs\[at - 1\] \?\? document\.getElementById\('friend-chat-new'\)\)\?\.focus\(\);\s*\}\s*removeDm\(dm\.name\);/
+  );
 });
 
 test('the call ring takes focus only from body, declines on escape and gives focus back', () => {
   const card = section(ring, 'call-ring');
   assert.match(card, /tabIndex=\{-1\}/);
   assert.match(card, /if \(e\.key !== 'Escape' \|\| e\.defaultPrevented\) return;\s*e\.stopPropagation\(\);\s*declineDmCall\(\);/);
-  assert.match(ring, /if \(before === null \|\| before === document\.body\) ref\.current\?\.focus\(\);/);
+  assert.match(ring, /if \(was === null \|\| was === document\.body\) section\?\.focus\(\);/);
   assert.match(ring, /before\.isConnected\) before\.focus\(\)/);
+});
+
+test('a new call replacing an old one keeps focus on the card', () => {
+  assert.match(ring, /return \(\) => \{\s*if \(section\?\.isConnected\) return;/);
+  assert.match(ring, /if \(!section\?\.contains\(was\)\) opener\.current = was;/);
+});
+
+test('escape that hides a tooltip does not also close the dm window or sheet', () => {
+  const tip = readFileSync(join(root, 'Tooltip.tsx'), 'utf8');
+  assert.doesNotMatch(tip, /preventDefault/);
+  assert.match(chat, /const tipShown = \(\) => !!document\.querySelector\('\[role="tooltip"\]'\);/);
+  assert.match(chat, /tipped = tipShown\(\);/);
+  assert.match(chat, /window\.addEventListener\('keydown', look, true\);/);
+  assert.match(chat, /if \(e\.key === 'Escape' && !tipped && !document\.querySelector\('dialog:modal'\)\) setLeaving\(true\);/);
+  assert.match(chat, /if \(e\.key === 'Escape' && !e\.defaultPrevented && !tipShown\(\) && !document\.querySelector\('dialog:modal'\)\) hideDms\(\);/);
 });
