@@ -153,10 +153,13 @@ function RowBones() {
             <span className="block h-14 md:mx-3 md:h-[60px]">
               <Bone className="h-full w-full" />
             </span>
-            <span className="flex gap-1 md:pr-3">
-              {Array.from({ length: 6 }, (_, j) => (
-                <Bone key={j} className="h-9 w-9 md:h-10 md:w-10" />
-              ))}
+            <span className="flex items-center gap-3 md:pr-3">
+              <span className="flex gap-1">
+                {Array.from({ length: 6 }, (_, j) => (
+                  <Bone key={j} className="h-9 w-9 md:h-10 md:w-10" />
+                ))}
+              </span>
+              <Bone className="hidden h-4 w-[141px] md:block" />
             </span>
           </li>
         ))}

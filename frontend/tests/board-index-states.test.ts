@@ -20,3 +20,7 @@ test('bone rows share the real row size so nothing jumps', () => {
 test('a site with no boards says so', () => {
   assert.match(index, /id="board-index-empty"[\s\S]{0,120}no boards yet/)
 })
+
+test('bone rows hold room for the counts so the chart column does not move', () => {
+  assert.match(index, /<Bone className="hidden h-4 w-\[141px\] md:block" \/>/)
+})
