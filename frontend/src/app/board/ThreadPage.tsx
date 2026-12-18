@@ -1,6 +1,6 @@
 import { useAtomValue } from 'jotai'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Navigate, useParams } from 'react-router-dom'
+import { Navigate, useLocation, useParams } from 'react-router-dom'
 
 import { BoardDropZone, ReplyComposer, type ReplyTarget } from '@/app/board/compose'
 import { askedPosts, boardKeys, useAsks, useMine, useThreadPosts, useThreadView } from '@/app/board/data'
@@ -407,10 +407,15 @@ export function ThreadPage({
 
   const sought = useRef('')
   const shownPosts = found?.posts.length ?? 0
+  const { hash } = useLocation()
   useEffect(() => {
-    const id = window.location.hash.replace('#', '')
+    const id = hash.replace('#', '')
     const key = `${board}/${slug}#${id}`
-    if (!id || !found || sought.current === key) return
+    if (!found || sought.current === key) return
+    if (!id) {
+      sought.current = key
+      return
+    }
     const target = document.getElementById(id)
     if (target) {
       sought.current = key
@@ -418,14 +423,15 @@ export function ThreadPage({
       return
     }
     const want = /^p\d+$/.test(id) ? Number(id.slice(1)) : 0
-    if (want <= (found.posts.at(-1)?.id ?? 0) || moreFailed) {
+    if (moreFailed) return
+    if (want <= (found.posts.at(-1)?.id ?? 0)) {
       sought.current = key
       return
     }
     const el = scroller.current
     if (!more || (el && el.scrollHeight - el.scrollTop - el.clientHeight <= MORE_PX)) return
     loadOn()
-  }, [board, slug, shownPosts, more, moreFailed])
+  }, [board, slug, hash, shownPosts, more, moreFailed])
 
   const [openThread, setOpenThread] = useState(`${board}/${slug}`)
   if (openThread !== `${board}/${slug}`) {
