@@ -39,6 +39,7 @@ const DEPLOYS_FRESH: Duration = Duration::from_secs(30);
 const DEPLOYS_FULL_EVERY: Duration = Duration::from_secs(600);
 const VERSIONS_FRESH: Duration = Duration::from_secs(600);
 const VERSIONS_KEEP: usize = 300;
+const VERSIONS_RECHECK: Duration = Duration::from_secs(30);
 const VERSIONS_REPO: &str = "ZeroNerodaHero/slop-board-architecture";
 pub(crate) const MAX_FLEET_TARGETS: usize = 20;
 const METRICS_FILE: &str = "metrics.json";
@@ -1999,6 +2000,7 @@ async fn deploys(State(app): State<App>, q: Result<Query<DeploysQuery>, axum::ex
 #[derive(Default)]
 struct VersionCache {
     checked: Option<Instant>,
+    forced: Option<Instant>,
     list: Vec<Value>,
 }
 
@@ -2015,6 +2017,39 @@ async fn versions(app: &App) -> Vec<Value> {
     c.list.clone()
 }
 
+fn listed(list: &[Value], version: &str) -> bool {
+    list.iter().any(|v| v["release"].as_str() == Some(version))
+}
+
+async fn released(app: &App, version: &str) -> Result<(), &'static str> {
+    if !crate::slots::above_floor(version) {
+        return Err(crate::slots::NOT_RELEASED);
+    }
+    let Some(base) = app.cfg.versions_from.as_deref() else { return Ok(()) };
+    if listed(&versions(app).await, version) {
+        return Ok(());
+    }
+    let mut c = app.versions.lock().await;
+    if c.forced.is_none_or(|at| at.elapsed() >= VERSIONS_RECHECK) {
+        c.forced = Some(Instant::now());
+        match pull_versions(&app.hooks, base).await {
+            Ok(list) => {
+                c.list = list;
+                c.checked = Some(Instant::now());
+            }
+            Err(e) => log::warn!("versions from {base}: {e}"),
+        }
+    }
+    if listed(&c.list, version) { Ok(()) } else { Err(crate::slots::NOT_RELEASED) }
+}
+
+fn released_gate(app: App) -> crate::slot_ctl::Released {
+    Arc::new(move |version: String| {
+        let app = app.clone();
+        Box::pin(async move { released(&app, &version).await })
+    })
+}
+
 async fn github_json(client: &reqwest::Client, url: &str) -> Result<Value, String> {
     let res = client.get(url).header(reqwest::header::USER_AGENT, "stats.nodentity.xyz").header(reqwest::header::ACCEPT, "application/vnd.github+json").send().await.map_err(|e| error_text(&e))?;
     if !res.status().is_success() {
@@ -2025,7 +2060,7 @@ async fn github_json(client: &reqwest::Client, url: &str) -> Result<Value, Strin
 
 async fn pull_versions(client: &reqwest::Client, base: &str) -> Result<Vec<Value>, String> {
     let tags = github_json(client, &format!("{base}/git/matching-refs/tags/v")).await?;
-    let commits = github_json(client, &format!("{base}/commits?sha=main&per_page=100")).await.unwrap_or(Value::Null);
+    let commits = github_json(client, &format!("{base}/commits?sha=main&per_page=100")).await?;
     Ok(versions_of(&tags, &commits))
 }
 
@@ -2042,8 +2077,11 @@ fn versions_of(tags: &Value, commits: &Value) -> Vec<Value> {
         .filter_map(|t| {
             let name = t["ref"].as_str()?.strip_prefix("refs/tags/")?;
             let n: u64 = name.strip_prefix('v').filter(|d| !d.starts_with('0') && d.len() <= 7 && d.bytes().all(|b| b.is_ascii_digit()))?.parse().ok()?;
+            if n < crate::slots::VERSION_FLOOR {
+                return None;
+            }
             let sha = t["object"]["sha"].as_str().filter(|s| s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit()))?;
-            let (subject, at) = seen.get(sha).copied().unwrap_or(("", ""));
+            let (subject, at) = seen.get(sha).copied()?;
             let subject = crate::release::clean(subject, 200);
             Some((n, json!({ "release": name, "commit": sha.to_ascii_lowercase(), "subject": subject, "pr": crate::release::pr_of(&subject), "deployed_at": at })))
         })
@@ -2558,6 +2596,7 @@ fn router(app: App) -> Router {
         std::env::var("SLOTS_RUNNER_TOKEN").unwrap_or_default(),
         Some(app.github.clone()),
         reqwest::Client::builder().connect_timeout(std::time::Duration::from_secs(10)).timeout(std::time::Duration::from_secs(15 * 60)).build().unwrap_or_else(|_| app.hooks.clone()),
+        Some(released_gate(app.clone())),
     );
     Router::new()
         .route("/", get(page))
@@ -3116,20 +3155,24 @@ mod tests {
         json!({ "ref": format!("refs/tags/{name}"), "object": { "sha": sha, "type": "commit" } })
     }
 
+    fn on_main(sha: &str, subject: &str) -> Value {
+        json!({ "sha": sha, "commit": { "message": format!("{subject}\n\nbody"), "committer": { "date": "2026-12-18T15:10:57Z" } } })
+    }
+
     #[test]
-    fn versions_are_the_v_tags_newest_by_number_with_the_main_subject_when_known() {
+    fn versions_are_the_v_tags_on_main_from_the_floor_newest_by_number() {
         let a = "a".repeat(40);
         let b = "B".repeat(40);
-        let tags = json!([tag("v99", &a), tag("v825", &b), tag("v100", &a), tag("v0", &a), tag("v012", &a), tag("vx", &a), tag("v7", "short"), json!({ "ref": "refs/heads/v5" })]);
-        let commits = json!([{ "sha": b, "commit": { "message": "slots: x (#957)\n\nbody", "committer": { "date": "2026-12-18T15:10:57Z" } } }]);
+        let off = "e".repeat(40);
+        let tags = json!([tag("v899", &a), tag("v925", &b), tag("v900", &a), tag("v926", &off), tag("v805", &a), tag("v0", &a), tag("v0806", &a), tag("vx", &a), tag("v807", "short"), json!({ "ref": "refs/heads/v905" })]);
+        let commits = json!([on_main(&b, "slots: x (#957)"), on_main(&a, "older")]);
         let v = versions_of(&tags, &commits);
-        assert_eq!(v.iter().map(|x| x["release"].as_str().unwrap()).collect::<Vec<_>>(), vec!["v825", "v100", "v99"]);
+        assert_eq!(v.iter().map(|x| x["release"].as_str().unwrap()).collect::<Vec<_>>(), vec!["v925", "v900", "v899"], "a tag off main and one below the floor never list");
         assert_eq!((v[0]["commit"].as_str().unwrap(), v[0]["subject"].as_str().unwrap(), v[0]["pr"].as_u64(), v[0]["deployed_at"].as_str().unwrap()), ("b".repeat(40).as_str(), "slots: x (#957)", Some(957), "2026-12-18T15:10:57Z"));
-        assert_eq!((v[1]["subject"].as_str().unwrap(), v[1]["pr"].is_null()), ("", true), "a tag off the last hundred main commits still lists");
-        assert!(versions_of(&Value::Null, &Value::Null).is_empty());
-        let many: Vec<Value> = (1..=VERSIONS_KEEP as u64 + 5).map(|n| tag(&format!("v{n}"), &a)).collect();
-        let kept = versions_of(&json!(many), &Value::Null);
-        assert_eq!((kept.len(), kept[0]["release"].as_str().unwrap()), (VERSIONS_KEEP, format!("v{}", VERSIONS_KEEP + 5).as_str()));
+        assert!(versions_of(&tags, &Value::Null).is_empty());
+        let many: Vec<Value> = (1..=VERSIONS_KEEP as u64 + 5).map(|n| tag(&format!("v{}", n + 805), &a)).collect();
+        let kept = versions_of(&json!(many), &commits);
+        assert_eq!((kept.len(), kept[0]["release"].as_str().unwrap()), (VERSIONS_KEEP, format!("v{}", VERSIONS_KEEP + 810).as_str()));
     }
 
     #[test]
@@ -3144,30 +3187,67 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn versions_come_from_the_repo_tags_and_a_failed_commit_list_still_lists_them() {
+    async fn fake_github(tags: Arc<std::sync::Mutex<Vec<String>>>, commits_up: Arc<std::sync::atomic::AtomicBool>, hits: Arc<std::sync::atomic::AtomicUsize>) -> String {
         let sha = "c".repeat(40);
-        let seen_agent = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
-        let agents = seen_agent.clone();
         let s1 = sha.clone();
-        let gh = serve(
+        serve(
             Router::new()
                 .route("/repos/o/r/git/matching-refs/tags/v", get(move |h: axum::http::HeaderMap| {
                     let sha = s1.clone();
-                    let agents = agents.clone();
+                    let tags = tags.clone();
+                    let hits = hits.clone();
                     async move {
-                        agents.lock().unwrap().push(h.get("user-agent").and_then(|v| v.to_str().ok()).unwrap_or("").to_owned());
-                        Json(json!([tag("v823", &sha), tag("v824", &sha)]))
+                        hits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        if h.get("user-agent").and_then(|v| v.to_str().ok()).unwrap_or("").is_empty() {
+                            return Err(StatusCode::FORBIDDEN);
+                        }
+                        Ok(Json(json!(tags.lock().unwrap().iter().map(|t| tag(t, &sha)).collect::<Vec<_>>())))
                     }
                 }))
-                .route("/repos/o/r/commits", get(|| async { StatusCode::FORBIDDEN })),
+                .route("/repos/o/r/commits", get(move || {
+                    let sha = sha.clone();
+                    let up = commits_up.clone();
+                    async move {
+                        if up.load(std::sync::atomic::Ordering::SeqCst) {
+                            Ok(Json(json!([on_main(&sha, "tagged")])))
+                        } else {
+                            Err(StatusCode::FORBIDDEN)
+                        }
+                    }
+                })),
         )
-        .await;
+        .await
+    }
+
+    #[tokio::test]
+    async fn versions_come_from_the_repo_tags_and_a_failed_commit_list_is_a_failed_pull() {
+        let tags = Arc::new(std::sync::Mutex::new(vec!["v823".to_owned(), "v824".to_owned()]));
+        let up = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let gh = fake_github(tags, up.clone(), Arc::default()).await;
         let got = pull_versions(&quick(false), &format!("{gh}/repos/o/r")).await.unwrap();
         assert_eq!(got.iter().map(|x| x["release"].as_str().unwrap()).collect::<Vec<_>>(), vec!["v824", "v823"]);
-        assert!(seen_agent.lock().unwrap().iter().all(|a| !a.is_empty()), "github refuses a request with no user agent");
+        up.store(false, std::sync::atomic::Ordering::SeqCst);
+        assert!(pull_versions(&quick(false), &format!("{gh}/repos/o/r")).await.is_err());
         let down = serve(Router::new()).await;
         assert!(pull_versions(&quick(false), &format!("{down}/repos/o/r")).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn only_a_listed_version_from_the_floor_can_be_deployed_and_a_new_tag_is_looked_up_once() {
+        let tags = Arc::new(std::sync::Mutex::new(vec!["v805".to_owned(), "v806".to_owned(), "v807".to_owned()]));
+        let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let gh = fake_github(tags.clone(), Arc::new(std::sync::atomic::AtomicBool::new(true)), hits.clone()).await;
+        let app = reading_versions(Gate::new("billy", "hunter2"), Some(format!("{gh}/repos/o/r")));
+        assert_eq!(released(&app, "v807").await, Ok(()));
+        assert_eq!(released(&app, "v805").await, Err(crate::slots::NOT_RELEASED));
+        assert_eq!(released(&app, "abcdef0").await, Err(crate::slots::NOT_RELEASED));
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 1);
+        tags.lock().unwrap().push("v808".into());
+        assert_eq!(released(&app, "v808").await, Ok(()), "a tag pushed after the last pull is looked up");
+        assert_eq!(released(&app, "v809").await, Err(crate::slots::NOT_RELEASED));
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 2, "a miss right after a lookup does not ask github again");
+        let off = gated(Gate::new("billy", "hunter2"));
+        assert_eq!((released(&off, "v900").await, released(&off, "v805").await), (Ok(()), Err(crate::slots::NOT_RELEASED)));
     }
 
     #[test]
@@ -3352,6 +3432,10 @@ mod tests {
     }
 
     fn gated(gate: Gate) -> App {
+        reading_versions(gate, None)
+    }
+
+    fn reading_versions(gate: Gate, versions_from: Option<String>) -> App {
         let gate = Arc::new(gate);
         let target = Target { name: "prod".into(), url: "http://127.0.0.1:9".into(), token: None, off: false, fleet: false };
         let mut t = TargetState { name: "prod".into(), url: target.url.clone(), ..Default::default() };
@@ -3374,7 +3458,7 @@ mod tests {
                 build: "b1".into(),
                 hub_ip: Some("10.66.0.1".into()),
                 api_source: vec![],
-                versions_from: None,
+                versions_from,
             }),
             targets: Arc::new(std::sync::RwLock::new(Arc::new(vec![target]))),
             machines: Arc::default(),

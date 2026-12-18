@@ -725,9 +725,11 @@ async function deployFlowStaysOnTheFake(browser) {
     await polls(page, '/api/monitor', 3);
     const kept = await page.evaluate(() => window.__pop.isConnected && window.__pop.matches(':popover-open'));
     expect(kept, 'an open picker did not survive three polls');
+    const offered = await page.evaluate(() => [...document.querySelectorAll('.spick-row .spick-rel')].map((r) => r.textContent).join(','));
+    expect(offered === 'v825,v824,v823,v806', `alpha offers ${offered}, want only the listed versions`);
     const quick = await page.evaluate(() => {
-      const row = [...document.querySelectorAll('.spick-row')].find((r) => r.querySelector('.spick-rel').textContent === 'v695');
-      if (!row) return 'no v695 row';
+      const row = [...document.querySelectorAll('.spick-row')].find((r) => r.querySelector('.spick-rel').textContent === 'v824');
+      if (!row) return 'no v824 row';
       row.click();
       const d = document.getElementById('slot-deploy');
       if (!d.open) return 'the dialog did not open';
@@ -748,7 +750,7 @@ async function deployFlowStaysOnTheFake(browser) {
     const p = FAKE.posts.find((x) => x.path === '/api/monitor/slots/deploy');
     expect(p.keys.join(',') === 'slot,version', `the deploy post carried ${p.keys.join(',')}`);
     expect(!errors.length, `page errors: ${errors.join(' | ')}`);
-    return 'the picker survives 3 polls; a same-task confirm posts nothing; one click after 650 ms posts once, slot and version, to the fake';
+    return 'the picker offers only listed versions and survives 3 polls; a same-task confirm posts nothing; one click after 650 ms posts once, slot and version, to the fake';
   } finally {
     await context.close();
   }
@@ -1735,6 +1737,7 @@ async function dialogsOpenOnSafeButton(browser) {
   const out = [];
   for (const width of [390, 1280]) {
     FAKE.reset();
+    const sentBefore = FAKE.posts.length;
     const touch = width < 721 ? { hasTouch: true, isMobile: true } : {};
     const { context, page, errors } = await open(browser, '#tab=deploys', { viewport: { width, height: 844 }, ...touch });
     try {
@@ -1747,13 +1750,13 @@ async function dialogsOpenOnSafeButton(browser) {
       };
       const focus = () => page.evaluate(() => (document.activeElement ? document.activeElement.id : ''));
       for (const [slot, dlg, safe] of [['alpha', 'slot-deploy', 'slot-deploy-cancel'], ['main', 'slot-promote', 'slot-promote-no']]) {
-        await pick(slot, 'v695');
+        await pick(slot, 'v824');
         await page.waitForSelector(`#${dlg}[open]`, { timeout: 5000 });
         const first = await focus();
         await page.keyboard.press('Enter');
         await frames(page, 2);
         const closed = await page.evaluate((d) => !document.getElementById(d).open, dlg);
-        await pick(slot, 'v695');
+        await pick(slot, 'v824');
         await page.waitForSelector(`#${dlg}[open]`, { timeout: 5000 });
         await page.waitForTimeout(600);
         const later = await focus();
@@ -1762,10 +1765,10 @@ async function dialogsOpenOnSafeButton(browser) {
         expect(first === safe && later === safe, `${width}: ${dlg} opened with focus on #${first}, then #${later}, not #${safe}`);
         expect(closed, `${width}: Enter right after ${dlg} opened did not just close it`);
       }
-      await pick('alpha', 'v695');
+      await pick('alpha', 'v824');
       await page.waitForSelector('#slot-deploy[open]', { timeout: 5000 });
       await page.waitForTimeout(650);
-      FAKE.setSlot('alpha', 'v695');
+      FAKE.setSlot('alpha', 'v824');
       await page.click('#slot-deploy-go');
       await page.waitForSelector('#note[open]', { timeout: 10000 });
       const said = await page.textContent('#note-text');
@@ -1775,7 +1778,7 @@ async function dialogsOpenOnSafeButton(browser) {
       expect(nfirst === 'note-ok' && nlater === 'note-ok', `${width}: the note "${said}" opened with focus on #${nfirst}, then #${nlater}`);
       await page.keyboard.press('Enter');
       await page.waitForFunction(() => !document.getElementById('note').open, null, { timeout: 5000 });
-      const posts = FAKE.posts.filter((p) => /\/slots\/(deploy|promote)$/.test(p.path)).length;
+      const posts = FAKE.posts.slice(sentBefore).filter((p) => /\/slots\/(deploy|promote)$/.test(p.path)).length;
       expect(!posts, `${width}: ${posts} deploy or promote posts`);
       expect(!errors.length, `page errors: ${errors.join(' | ')}`);
       out.push(`${width}: deploy on cancel, promote on cancel, note "${said}" on ok, Enter sends nothing`);
