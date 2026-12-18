@@ -14,6 +14,7 @@ import {
   loadNotifications,
   markNotificationsRead,
   notificationsAtom,
+  notificationsFailedAtom,
   notificationsOpenAtom
 } from '@/infra/atoms/notification-atoms';
 import { openUserModal } from '@/infra/atoms/user-modal-atoms';
@@ -22,6 +23,7 @@ import { useIsMobile } from '@/infra/mobile';
 import { plainEmotes } from '@/infra/emotes';
 import { store } from '@/infra/store';
 import { Badge } from '@/shared-components/Badge';
+import { Button } from '@/shared-components/Button';
 import { Face } from '@/shared-components/Face';
 import { SHEET_CLOSE, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet';
 import { panelClassName } from '@/shared-components/Panel';
@@ -222,6 +224,7 @@ function RemoveButton({ id }: { id: number }) {
 function NotificationsList() {
   const me = useAtomValue(meAtom);
   const list = useAtomValue(notificationsAtom);
+  const failed = useAtomValue(notificationsFailedAtom);
   const { pathname } = useLocation();
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const [style, setStyle] = useState<CSSProperties | undefined>(undefined);
@@ -349,6 +352,13 @@ function NotificationsList() {
             sign in for notifications
           </button>
         </p>
+      ) : list === undefined && failed ? (
+        <div id="notifications-failed" className="flex h-56 flex-col items-center justify-center gap-3 text-center">
+          <p className="text-sm text-textSecondary">could not load</p>
+          <Button id="notifications-retry" size="sm" onClick={() => void loadNotifications()}>
+            try again
+          </Button>
+        </div>
       ) : list === undefined ? (
         <Skeleton id="notifications-loading" className="py-1">
           {Array.from({ length: ROWS_GUESS }, (_, i) => (

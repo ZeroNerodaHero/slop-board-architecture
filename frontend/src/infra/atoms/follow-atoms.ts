@@ -18,6 +18,7 @@ export const followingNamesAtom = atom(
 );
 export const friendsOpenAtom = atom(false);
 export const followNoteAtom = atom('');
+export const followingFailedAtom = atom(false);
 
 export const searchQueryAtom = atom('');
 export interface SearchAnswer {
@@ -46,20 +47,29 @@ export function loadFollowing(): Promise<void> {
   if (me === undefined) return Promise.resolve();
   if (me === null) return loadGuestFollowing();
   if (!asking) {
-    asking = api
+    store.set(followingFailedAtom, false);
+    const promise: Promise<void> = api
       .following()
-      .then((list) => store.set(loginFollowingAtom, list))
+      .then((list) => {
+        if (asking !== promise || store.get(meAtom) !== me) return;
+        store.set(loginFollowingAtom, list);
+      })
       .catch(() => {
+        if (asking !== promise || store.get(meAtom) !== me) return;
+        store.set(followingFailedAtom, true);
       })
       .finally(() => {
-        asking = null;
+        if (asking === promise) asking = null;
       });
+    asking = promise;
   }
   return asking;
 }
 
 export function forgetFollowing() {
+  asking = null;
   store.set(loginFollowingAtom, undefined);
+  store.set(followingFailedAtom, false);
   store.set(guestAskedAtom, false);
   answers.clear();
   setSearchQuery('');

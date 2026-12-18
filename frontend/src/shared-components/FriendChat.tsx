@@ -73,7 +73,7 @@ import {
 import { type ComposerAction, type ComposerFlash, type ComposerState, DM_PROMPT_WORDS, type DmPrompt, dmShieldPrompt, READY } from '@/infra/composer-state';
 import { openUserModal } from '@/infra/atoms/user-modal-atoms';
 import { dmCallAtom, dmCallBusyAtom, endDmCall, startDmCall } from '@/infra/atoms/dm-call-atoms';
-import { followingAtom, friendsOpenAtom } from '@/infra/atoms/follow-atoms';
+import { followingAtom, followingFailedAtom, friendsOpenAtom, loadFollowing } from '@/infra/atoms/follow-atoms';
 import { myAvatarVersionAtom } from '@/infra/atoms/profile-atoms';
 import { type ChatStyle, chatStyleAtom, type PanelSide, panelSideAtom } from '@/infra/atoms/settings-atoms';
 import { openShieldSetup, openUnlockSheet, shieldDmsAtom, shieldOptinAtom, shieldStateAtom, shieldUnlockOnAtom } from '@/infra/atoms/shield-state';
@@ -330,8 +330,20 @@ function NoFriends({ name }: { name: string }) {
   );
 }
 
+function PickFailed() {
+  return (
+    <div id="friend-chat-pick-failed" className="flex h-full flex-col items-center justify-center gap-3 p-4">
+      <p className="text-center text-textSecondary">could not load</p>
+      <Button id="friend-chat-pick-retry" size="sm" onClick={() => void loadFollowing()}>
+        try again
+      </Button>
+    </div>
+  );
+}
+
 function Picker({ dms, list = false }: { dms: Dm[]; list?: boolean }) {
   const following = useAtomValue(followingAtom);
+  const failed = useAtomValue(followingFailedAtom);
   const threads = useAtomValue(dmThreadsAtom);
   const me = useAtomValue(meAtom);
   const optin = useAtomValue(shieldOptinAtom);
@@ -340,7 +352,9 @@ function Picker({ dms, list = false }: { dms: Dm[]; list?: boolean }) {
   if (list) {
     return (
       <div id="friend-chat-pick" className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-[env(safe-area-inset-bottom)]">
-        {following === undefined ? (
+        {following === undefined && failed ? (
+          <PickFailed />
+        ) : following === undefined ? (
           <Skeleton id="friend-chat-pick-loading" className="flex flex-col">
             {Array.from({ length: 4 }, (_, i) => (
               <div key={i} className="flex items-center gap-3 px-3 py-2.5">
@@ -410,7 +424,9 @@ function Picker({ dms, list = false }: { dms: Dm[]; list?: boolean }) {
   }
   return (
     <div id="friend-chat-pick" className="min-h-0 flex-1 overflow-y-auto p-3">
-      {following === undefined ? (
+      {following === undefined && failed ? (
+        <PickFailed />
+      ) : following === undefined ? (
         <Skeleton id="friend-chat-pick-loading" className="grid grid-cols-[repeat(auto-fill,minmax(72px,1fr))] gap-2">
           {Array.from({ length: 4 }, (_, i) => (
             <div key={i} className="flex flex-col items-center gap-1.5 p-2">

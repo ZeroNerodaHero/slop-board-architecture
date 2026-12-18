@@ -6,12 +6,14 @@ import { meAtom } from '@/infra/atoms/auth-atoms';
 import {
   clearNotifySettingsNote,
   loadNotifications,
+  notificationsFailedAtom,
   notifySettingsAtom,
   notifySettingsLoadedAtom,
   notifySettingsNoteAtom,
   setNotifySetting
 } from '@/infra/atoms/notification-atoms';
 import type { NotificationKind } from '@/infra/frames';
+import { Button } from '@/shared-components/Button';
 import { AccountGate } from '@/shared-components/user-modal/AccountGate';
 import { Checkbox, FIELDSET, SECTION_TITLE, Status } from '@/shared-components/user-modal/parts';
 import { SoundsSection } from '@/shared-components/user-modal/SoundsSection';
@@ -45,6 +47,7 @@ export function NotificationsTab() {
   const settings = useAtomValue(notifySettingsAtom);
   const loaded = useAtomValue(notifySettingsLoadedAtom);
   const note = useAtomValue(notifySettingsNoteAtom);
+  const failed = useAtomValue(notificationsFailedAtom);
 
   useEffect(() => {
     if (me) void loadNotifications();
@@ -57,31 +60,41 @@ export function NotificationsTab() {
     <div className="divide-y divide-primaryStroke">
       <fieldset className={FIELDSET}>
         <legend className={SECTION_TITLE}>inbox</legend>
-        <ul className="mt-2 flex flex-col gap-3">
-          {KINDS.map(({ kind, label, icon }) => {
-            const on = settings[kind];
-            return (
-              <li key={kind}>
-                <label
-                  htmlFor={`notify-${kind}`}
-                  className={cn(
-                    'flex items-center gap-4 rounded-card border bg-background p-4 transition-[border-color,color] duration-150',
-                    loaded ? 'cursor-pointer' : 'cursor-default',
-                    on ? 'border-primaryBlue' : 'border-primaryStroke hover:border-secondaryStroke',
-                    'has-[:focus-visible]:border-primaryBlue'
-                  )}
-                >
-                  <span className={cn('shrink-0', on ? 'text-primaryBlue' : 'text-textTertiary')}>{icon}</span>
-                  <span className="min-w-0 flex-1 font-semibold leading-tight">{label}</span>
-                  <span className={cn('shrink-0 text-xs font-semibold', on ? 'text-primaryBlue' : 'text-textTertiary')}>
-                    {on ? 'on' : 'off'}
-                  </span>
-                  <Checkbox id={`notify-${kind}`} checked={on} disabled={!loaded} onChange={(e) => void setNotifySetting(kind, e.target.checked)} />
-                </label>
-              </li>
-            );
-          })}
-        </ul>
+        <div className="relative mt-2">
+          <ul className="flex flex-col gap-3">
+            {KINDS.map(({ kind, label, icon }) => {
+              const on = loaded && settings[kind];
+              return (
+                <li key={kind}>
+                  <label
+                    htmlFor={`notify-${kind}`}
+                    className={cn(
+                      'flex items-center gap-4 rounded-card border bg-background p-4 transition-[border-color,color] duration-150',
+                      loaded ? 'cursor-pointer' : 'cursor-default',
+                      on ? 'border-primaryBlue' : 'border-primaryStroke hover:border-secondaryStroke',
+                      'has-[:focus-visible]:border-primaryBlue'
+                    )}
+                  >
+                    <span className={cn('shrink-0', on ? 'text-primaryBlue' : 'text-textTertiary')}>{icon}</span>
+                    <span className="min-w-0 flex-1 font-semibold leading-tight">{label}</span>
+                    <span className={cn('shrink-0 text-xs font-semibold', on ? 'text-primaryBlue' : 'text-textTertiary', !loaded && 'invisible')}>
+                      {on ? 'on' : 'off'}
+                    </span>
+                    <Checkbox id={`notify-${kind}`} checked={on} disabled={!loaded} onChange={(e) => void setNotifySetting(kind, e.target.checked)} />
+                  </label>
+                </li>
+              );
+            })}
+          </ul>
+          {!loaded && failed && (
+            <div id="notify-settings-failed" className="absolute inset-0 flex flex-col items-center justify-center gap-3 rounded-card bg-background text-center">
+              <p className="text-sm text-textSecondary">could not load</p>
+              <Button id="notify-settings-retry" size="sm" onClick={() => void loadNotifications()}>
+                try again
+              </Button>
+            </div>
+          )}
+        </div>
         <Status id="notify-settings-note" text={note} quiet />
       </fieldset>
       <SoundsSection />
