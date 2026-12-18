@@ -1,9 +1,22 @@
-import { RiArrowUpLine, RiCloseLine, RiUpload2Line, RiUserLine } from '@remixicon/react'
+import {
+  RiAlertLine,
+  RiArrowRightLine,
+  RiArrowUpLine,
+  RiCloseLine,
+  RiDeleteBinLine,
+  RiFileLine,
+  RiImageLine,
+  RiMicLine,
+  RiStopFill,
+  RiUpload2Line,
+  RiUserLine
+} from '@remixicon/react'
 import { useAtomValue } from 'jotai'
 import {
   createContext,
   forwardRef,
   useContext,
+  type ChangeEvent,
   type ClipboardEvent,
   type DragEvent,
   type FormEvent,
@@ -21,7 +34,8 @@ import { useNavigate } from 'react-router-dom'
 
 import { boardKeys, takePost } from '@/app/board/data'
 import { failureOf } from '@/app/board/failure'
-import { BOARD_ACCEPT, boardKind, type BoardKind, refusalOf } from '@/app/board/files'
+import { BOARD_ACCEPT, boardKind, type BoardKind, FILE_ACCEPT, PICTURE_ACCEPT, refusalOf } from '@/app/board/files'
+import { type PreviewLead, ThreadPreview } from '@/app/board/thread-preview'
 import { uploadAudio, uploadFile, uploadImage } from '@/contracts/board-uploads'
 import type { WriteBody } from '@/contracts/model'
 import { openThread } from '@/contracts/open-thread'
@@ -36,15 +50,16 @@ import { AttachMenu } from '@/shared-components/AttachMenu'
 import { AttachTile } from '@/shared-components/AttachViews'
 import { Button } from '@/shared-components/Button'
 import { quoteWords } from '@/shared-components/ChatLine'
-import { ChatTextBox, type ComposerElement, fitComposer, isSendKey } from '@/shared-components/ChatTextBox'
+import { ChatTextBox, type ComposerElement, isSendKey } from '@/shared-components/ChatTextBox'
 import { ComposerSlot } from '@/shared-components/ComposerSlot'
 import { Face } from '@/shared-components/Face'
 import { isFileDrag } from '@/infra/file-drop'
 import { errorCodeOf } from '@/infra/ip-ban'
 import { COMPOSER_SLOT, FIELD_BUTTON, FIELD_BUTTON_SQUARE, FIELD_TAP, IN_PILL, INPUT, PILL } from '@/shared-components/input'
-import { ICON_BUTTON } from '@/shared-components/Collapsible'
 import { focusOnOpen, SHEET_CLOSE, SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet'
-import { type ComposerFlash, READY } from '@/infra/composer-state'
+import { clampWords, type ComposerFlash, READY } from '@/infra/composer-state'
+import { voiceClock } from '@/infra/attach-menu'
+import { isVpn, takeVpn, VPN_SHORT } from '@/infra/vpn'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { useVoiceRecorder, type RecordedClip } from '@/shared-components/useVoiceRecorder'
 import { useHumanTokens } from '@/app/board/human'
@@ -242,25 +257,17 @@ function PostAs({
   )
 }
 
-function BoardComposer({
-  id,
+function useDraft({
   mode,
   board,
   seed,
-  reply,
-  quoteAt,
   take,
-  onClearReply,
   onSend
 }: {
-  id: string
   mode: 'thread' | 'reply'
   board: string
   seed?: File | null
-  reply?: ReplyTarget | null
-  quoteAt?: { id: number; n: number } | null
   take: TakeToken
-  onClearReply?: () => void
   onSend: (draft: Draft) => Promise<unknown>
 }) {
   const account = useAccount()
@@ -272,7 +279,6 @@ function BoardComposer({
   const [flash, setFlash] = useState<ComposerFlash | null>(null)
   const [busy, setBusy] = useState(false)
   const fileRef = useRef<HTMLInputElement | null>(null)
-  const textRef = useRef<ComposerElement | null>(null)
   const filesRef = useRef(files)
   const fail = (words: string | null) => setFlash(words ? { kind: 'error', words, at: Date.now() } : null)
   const recorder = useVoiceRecorder((words) => fail(words))
@@ -334,26 +340,6 @@ function BoardComposer({
     []
   )
 
-  useEffect(() => {
-    if (!reply) return
-    const box = textRef.current
-    box?.scrollIntoView({ block: 'nearest' })
-    box?.focus()
-  }, [reply])
-
-  const [quoted, setQuoted] = useState(quoteAt)
-  if (quoted !== quoteAt) {
-    setQuoted(quoteAt)
-    if (quoteAt) {
-      const line = `>>${quoteAt.id}`
-      setText((prev) => (prev.split('\n').includes(line) ? prev : prev ? `${line}\n${prev}` : `${line}\n`))
-    }
-  }
-
-  useEffect(() => {
-    if (quoteAt) textRef.current?.focus()
-  }, [quoteAt])
-
   const ready = !busy && (mode === 'thread' ? files.length > 0 : text.trim().length > 0 || files.length > 0 || !!recorder.clip)
 
   const upload = async (item: Held, fresh: boolean): Promise<string> => {
@@ -405,7 +391,7 @@ function BoardComposer({
       setText('')
       fail(later ? failureOf(later) : null)
     } catch (err) {
-      fail(failureOf(err))
+      if (!(mode === 'thread' && isVpn(err))) fail(failureOf(err))
     } finally {
       setBusy(false)
     }
@@ -418,6 +404,13 @@ function BoardComposer({
     addFiles(dropped)
   }
 
+  const clearFiles = () => {
+    for (const item of files) URL.revokeObjectURL(item.url)
+    setFiles([])
+    setVoice(null)
+    recorder.cancel()
+  }
+
   const removeFile = (key: string) => {
     setFiles((prev) => {
       const gone = prev.find((item) => item.key === key)
@@ -427,6 +420,76 @@ function BoardComposer({
   }
 
   const pictures: PendingPicture[] = files.map((item) => ({ key: item.key, file: item.file, previewUrl: item.url, status: 'ready' }))
+
+  return {
+    account,
+    asAccount,
+    setAsAccount,
+    text,
+    setText,
+    files,
+    flash,
+    setFlash,
+    fail,
+    busy,
+    ready,
+    recorder,
+    fileRef,
+    pictures,
+    left,
+    publish,
+    addFiles,
+    paste,
+    removeFile,
+    clearFiles,
+    over: boardDrop?.over ?? false
+  }
+}
+
+function BoardComposer({
+  id,
+  mode,
+  board,
+  seed,
+  reply,
+  quoteAt,
+  take,
+  onClearReply,
+  onSend
+}: {
+  id: string
+  mode: 'thread' | 'reply'
+  board: string
+  seed?: File | null
+  reply?: ReplyTarget | null
+  quoteAt?: { id: number; n: number } | null
+  take: TakeToken
+  onClearReply?: () => void
+  onSend: (draft: Draft) => Promise<unknown>
+}) {
+  const { account, asAccount, setAsAccount, text, setText, files, flash, setFlash, fail, ready, recorder, fileRef, pictures, left, publish, addFiles, paste, removeFile, over } =
+    useDraft({ mode, board, seed, take, onSend })
+  const textRef = useRef<ComposerElement | null>(null)
+
+  useEffect(() => {
+    if (!reply) return
+    const box = textRef.current
+    box?.scrollIntoView({ block: 'nearest' })
+    box?.focus()
+  }, [reply])
+
+  const [quoted, setQuoted] = useState(quoteAt)
+  if (quoted !== quoteAt) {
+    setQuoted(quoteAt)
+    if (quoteAt) {
+      const line = `>>${quoteAt.id}`
+      setText((prev) => (prev.split('\n').includes(line) ? prev : prev ? `${line}\n${prev}` : `${line}\n`))
+    }
+  }
+
+  useEffect(() => {
+    if (quoteAt) textRef.current?.focus()
+  }, [quoteAt])
 
   return (
     <div className="relative" onPaste={paste}>
@@ -536,7 +599,7 @@ function BoardComposer({
               onRetry: () => undefined
             }}
             composer={textRef}
-            over={boardDrop?.over ?? false}
+            over={over}
             error={null}
             onError={fail}
           />
@@ -581,30 +644,87 @@ function BoardComposer({
   )
 }
 
-export function NewThreadDialog({ board, initialFile, onClose }: { board: string; initialFile: File | null; onClose: () => void }) {
+const LABEL = 'mb-1 flex h-4 items-center justify-between font-code text-[11px] text-textTertiary'
+const ICON_SM = 'h-[30px] w-[30px] p-0 max-md:h-11 max-md:w-11'
+const SEGMENT = 'h-[30px] py-0 text-xs font-normal text-textSecondary hover:border-primaryStroke hover:text-textPrimary'
+const SEGMENT_ON = 'bg-backgroundTertiary text-primaryBlue'
+const SEGMENT_OFF =
+  'aria-disabled:cursor-not-allowed aria-disabled:text-textTertiary aria-disabled:hover:border-primaryStroke aria-disabled:hover:bg-backgroundSecondary aria-disabled:hover:text-textTertiary'
+const TEXT_TILE = 'flex h-full w-full flex-col items-center justify-center font-code text-[10px] leading-[normal] text-textSecondary'
+
+function TileRemove({ label, onRemove }: { label: string; onRemove: () => void }) {
+  return (
+    <Tooltip content="remove">
+      <button
+        type="button"
+        data-icon14=""
+        aria-label={label}
+        onClick={onRemove}
+        className="absolute -right-px -top-px flex h-[18px] w-[18px] items-center justify-center rounded-control border border-secondaryStroke bg-backgroundSecondary text-textSecondary hover:border-decrease hover:text-decrease focus-visible:border-primaryBlue focus-visible:outline-none max-md:after:absolute max-md:after:-inset-2.5"
+      >
+        <RiCloseLine aria-hidden size={10} />
+      </button>
+    </Tooltip>
+  )
+}
+
+function IconAction({ id, label, disabled, onClick, children }: { id: string; label: string; disabled?: boolean; onClick: () => void; children: ReactNode }) {
+  return (
+    <Tooltip content={label}>
+      <Button id={id} size="sm" data-icon14="" aria-label={label} disabled={disabled} onClick={onClick} className={cn(ICON_SM, 'disabled:opacity-40')}>
+        {children}
+      </Button>
+    </Tooltip>
+  )
+}
+
+export function NewThreadDialog({
+  board,
+  boardTitle,
+  postMax,
+  initialFile,
+  onClose
+}: {
+  board: string
+  boardTitle: string
+  postMax: number
+  initialFile: File | null
+  onClose: () => void
+}) {
   const navigate = useNavigate()
   const dialogRef = useRef<HTMLDialogElement | null>(null)
   const pressedBackdrop = useRef(false)
+  const imageRef = useRef<HTMLInputElement | null>(null)
+  const docRef = useRef<HTMLInputElement | null>(null)
   const [subject, setSubject] = useState('')
-  const [shown, setShown] = useState(false)
+  const [vpn, setVpn] = useState(false)
   const human = useHumanTokens('thread-turnstile', true)
+  const draft = useDraft({
+    mode: 'thread',
+    board,
+    seed: initialFile,
+    take: human.take,
+    onSend: async (sent) => {
+      const made = await openThread(board, { subject: subject.trim(), ...sent, turnstileToken: await human.take() })
+      void queryClient.invalidateQueries({ queryKey: boardKeys.threads(board) })
+      void queryClient.invalidateQueries({ queryKey: boardKeys.boards })
+      onClose()
+      navigate(`/board/${board}/${made.thread.slug}`)
+    }
+  })
+  const drop = useBoardDrop(draft.addFiles)
 
   useLayoutEffect(() => {
     const dialog = dialogRef.current
     if (!dialog || dialog.open) return
     dialog.showModal()
-    setShown(true)
     focusOnOpen(dialog, '#thread-subject')
     return () => {
       if (dialog.open) dialog.close()
     }
   }, [])
 
-  useLayoutEffect(() => {
-    if (!shown) return
-    const el = dialogRef.current?.querySelector<HTMLElement>('#thread-text')
-    if (el) fitComposer(el, true)
-  }, [shown])
+  useEffect(() => takeVpn(() => setVpn(true)), [])
 
   useSheetBack(onClose)
 
@@ -614,6 +734,48 @@ export function NewThreadDialog({ board, initialFile, onClose }: { board: string
   }
   const onClick = (e: MouseEvent<HTMLDialogElement>) => {
     if (pressedBackdrop.current && e.target === e.currentTarget) close()
+  }
+
+  const recorder = draft.recorder
+  const postName = draft.account && draft.asAccount ? draft.account.name : null
+  const asAcct = postName !== null
+  const voiceOn = recorder.phase !== 'idle'
+  const hasMedia = draft.files.length > 0 || voiceOn
+  const hasImage = draft.files.some((item) => item.kind === 'image')
+  const taking = recorder.phase === 'asking' || recorder.phase === 'recording'
+  const canSend = draft.ready && hasImage && subject.trim().length > 0 && !taking
+  const clock = voiceClock(recorder.elapsedMs).now
+  const first = draft.files[0]
+  const lead: PreviewLead = first
+    ? first.kind === 'image'
+      ? { kind: 'image', url: first.url }
+      : { kind: 'chip', label: first.file.name }
+    : voiceOn
+      ? { kind: 'chip', label: `voice ${clock}` }
+      : null
+  const failed = draft.flash ? clampWords(draft.flash.words) : null
+  const notice: { tone: 'bad' | 'hint'; words: string } | null = vpn
+    ? { tone: 'bad', words: VPN_SHORT }
+    : failed
+      ? { tone: 'bad', words: failed }
+      : !subject.trim()
+        ? { tone: 'hint', words: 'subject needed' }
+        : !hasImage
+          ? { tone: 'hint', words: 'image needed' }
+          : recorder.phase === 'recording'
+            ? { tone: 'hint', words: 'stop recording first' }
+            : null
+
+  const pick = (e: ChangeEvent<HTMLInputElement>) => {
+    const picked = [...(e.target.files ?? [])]
+    e.target.value = ''
+    draft.addFiles(picked)
+  }
+
+  const start = () => {
+    setVpn(false)
+    draft.setFlash(null)
+    void draft.publish(recorder.clip)
   }
 
   return (
@@ -626,55 +788,225 @@ export function NewThreadDialog({ board, initialFile, onClose }: { board: string
       onClick={onClick}
       onClose={onClose}
       className={cn(
-        'm-auto hidden max-h-[calc(100dvh-2rem)] w-[min(520px,calc(100vw-3rem))] flex-col overflow-y-auto border border-primaryStroke bg-backgroundSecondary p-5 text-base text-textPrimary backdrop:bg-black/60 open:flex md:rounded-panel',
+        'm-auto hidden max-h-[calc(100dvh-2rem)] w-[min(520px,calc(100vw-3rem))] flex-col overflow-y-auto border border-secondaryStroke bg-backgroundSecondary p-0 text-[13px] leading-[1.45] text-textPrimary backdrop:bg-black/60 open:flex md:rounded-panel lg:w-[880px]',
         SHEET_DIALOG
       )}
     >
-      <SheetGrab onDismiss={close} />
-      <div className="flex items-center justify-between gap-3">
-        <h2 id="new-thread-title" className="border-l-4 border-primaryBlue pl-3 text-lg font-semibold leading-tight">
-          new thread
-        </h2>
-        <button id="new-thread-close" type="button" aria-label="close" onClick={close} className={cn(ICON_BUTTON, SHEET_CLOSE, 'shrink-0')}>
-          <RiCloseLine size={14} aria-hidden />
-        </button>
-      </div>
-      <BoardDropZone id="new-thread-drop" className="mt-4">
-      <form
-        className="flex flex-col gap-3"
-        onSubmit={(e: FormEvent) => {
-          e.preventDefault()
-        }}
-      >
-        <label className="sr-only" htmlFor="thread-subject">
-          subject
-        </label>
-        <input
-          id="thread-subject"
-          value={subject}
-          placeholder="subject"
-          onChange={(e) => setSubject(e.target.value)}
-          className={cn(INPUT, 'text-sm font-semibold')}
-        />
-        {human.widget}
-        {shown && (
-        <BoardComposer
-          id="thread"
-          mode="thread"
-          board={board}
-          seed={initialFile}
-          take={human.take}
-          onSend={async (draft) => {
-            const made = await openThread(board, { subject: subject.trim() || 'image', ...draft, turnstileToken: await human.take() })
-            void queryClient.invalidateQueries({ queryKey: boardKeys.threads(board) })
-            void queryClient.invalidateQueries({ queryKey: boardKeys.boards })
-            onClose()
-            navigate(`/board/${board}/${made.thread.slug}`)
+      <div className="relative flex shrink-0 flex-col rounded-[inherit]" onPaste={draft.paste} {...drop.handlers}>
+        <SheetGrab onDismiss={close} />
+        <div className="flex h-12 shrink-0 items-center justify-between border-b border-primaryStroke pl-4 pr-3">
+          <h2 id="new-thread-title" className="flex items-center gap-2.5 text-sm font-semibold leading-none">
+            <span aria-hidden className="h-4 w-[3px] bg-primaryBlue" />
+            new thread
+            <span className="font-code text-xs font-normal text-textTertiary">{`/${boardTitle}/`}</span>
+          </h2>
+          <Button id="new-thread-close" size="sm" data-icon14="" aria-label="close" onClick={close} className={cn('h-[30px] w-[30px] shrink-0 p-0', SHEET_CLOSE)}>
+            <RiCloseLine size={14} aria-hidden />
+          </Button>
+        </div>
+        <form
+          className="flex flex-col"
+          onSubmit={(e: FormEvent) => {
+            e.preventDefault()
           }}
-        />
+        >
+          <div className="lg:grid lg:h-[420px] lg:grid-cols-2 lg:grid-rows-[minmax(0,1fr)]">
+            <div className="flex min-w-0 flex-col gap-2.5 px-4 py-3.5 lg:min-h-0">
+              <div>
+                <div className={LABEL}>
+                  <label htmlFor="thread-subject" className="text-textSecondary">
+                    subject
+                  </label>
+                  <span className="tabular-nums">{subject.length}/80</span>
+                </div>
+                <input
+                  id="thread-subject"
+                  value={subject}
+                  maxLength={80}
+                  autoComplete="off"
+                  placeholder="subject"
+                  onChange={(e) => {
+                    setSubject(e.target.value)
+                    draft.setFlash(null)
+                  }}
+                  className={cn(INPUT, 'py-2 text-[13px] leading-[1.45] hover:border-secondaryStroke')}
+                />
+              </div>
+              <div className="flex min-h-0 flex-col lg:flex-1">
+                <div className={LABEL}>
+                  <label htmlFor="thread-text" className="text-textSecondary">
+                    post
+                  </label>
+                  <span className="tabular-nums">
+                    {draft.text.length}/{postMax}
+                  </span>
+                </div>
+                <textarea
+                  id="thread-text"
+                  value={draft.text}
+                  maxLength={postMax}
+                  placeholder="post"
+                  onChange={(e) => {
+                    draft.setText(e.target.value)
+                    draft.setFlash(null)
+                  }}
+                  className={cn(
+                    INPUT,
+                    'h-32 min-h-0 resize-none py-2 text-[13px] leading-normal hover:border-secondaryStroke bubble:rounded-card [scrollbar-gutter:stable] md:h-40 lg:h-auto lg:flex-1'
+                  )}
+                />
+              </div>
+              <div>
+                <div className={LABEL}>
+                  <span className="text-textSecondary">media</span>
+                  <span>drop or paste anywhere</span>
+                </div>
+                <input ref={imageRef} id="thread-image-file" type="file" accept={PICTURE_ACCEPT} multiple className="hidden" onChange={pick} />
+                <input ref={docRef} id="thread-doc-file" type="file" accept={FILE_ACCEPT} className="hidden" onChange={pick} />
+                <div className="flex flex-col gap-2 md:h-16 md:flex-row md:items-center">
+                  <div
+                    id="thread-tray"
+                    className="flex h-16 min-w-0 shrink-0 items-center gap-1.5 overflow-x-auto rounded-card border border-dashed border-secondaryStroke px-1.5 [scrollbar-width:none] md:flex-1 [&::-webkit-scrollbar]:hidden"
+                  >
+                    {!hasMedia && <span className="flex-1 text-center font-code text-[11px] text-textTertiary">no media</span>}
+                    {draft.files.map((item) => (
+                      <AttachTile key={item.key} className="h-[52px] w-[52px] overflow-visible border border-secondaryStroke max-md:h-[52px] max-md:w-[52px]">
+                        {item.kind === 'image' ? (
+                          <img src={item.url} alt="" className="h-full w-full rounded-[inherit] object-cover" />
+                        ) : item.kind === 'video' ? (
+                          <video src={item.url} muted playsInline preload="metadata" className="h-full w-full rounded-[inherit] object-cover" />
+                        ) : (
+                          <span className={TEXT_TILE}>
+                            <span>{item.kind === 'pdf' ? 'pdf' : 'txt'}</span>
+                            <span className="text-textTertiary">file</span>
+                          </span>
+                        )}
+                        <TileRemove label={`remove ${item.file.name}`} onRemove={() => draft.removeFile(item.key)} />
+                      </AttachTile>
+                    ))}
+                    {voiceOn && (
+                      <AttachTile className="h-[52px] w-[52px] overflow-visible border border-secondaryStroke max-md:h-[52px] max-md:w-[52px]">
+                        <span className={TEXT_TILE}>
+                          <span>voice</span>
+                          <span className="tabular-nums text-textTertiary">{clock}</span>
+                        </span>
+                        <TileRemove label="remove voice" onRemove={() => recorder.cancel()} />
+                      </AttachTile>
+                    )}
+                  </div>
+                  <div className="flex shrink-0 gap-0.5 md:flex-col">
+                    <div className="flex gap-0.5 max-md:contents">
+                      <IconAction id="thread-add-image" label="add image" onClick={() => imageRef.current?.click()}>
+                        <RiImageLine aria-hidden size={14} />
+                      </IconAction>
+                      <IconAction id="thread-add-file" label="add file" onClick={() => docRef.current?.click()}>
+                        <RiFileLine aria-hidden size={14} />
+                      </IconAction>
+                    </div>
+                    <div className="flex gap-0.5 max-md:contents">
+                      {recorder.phase === 'recording' ? (
+                        <IconAction id="thread-voice" label="stop recording" onClick={() => recorder.stop()}>
+                          <RiStopFill aria-hidden size={14} className="text-decrease" />
+                        </IconAction>
+                      ) : (
+                        <IconAction id="thread-voice" label="record voice" disabled={recorder.phase === 'asking'} onClick={() => recorder.start()}>
+                          <RiMicLine aria-hidden size={14} />
+                        </IconAction>
+                      )}
+                      <IconAction id="thread-clear-media" label="clear media" disabled={!hasMedia} onClick={draft.clearFiles}>
+                        <RiDeleteBinLine aria-hidden size={14} />
+                      </IconAction>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div className="flex h-[30px] items-center justify-between max-md:h-11">
+                <div className="flex items-center">
+                  <span className="mr-2 font-code text-[11px] text-textTertiary">post as</span>
+                  <div role="group" aria-label="post as" className="flex">
+                    <Button
+                      id="thread-as-anon"
+                      size="sm"
+                      aria-pressed={!asAcct}
+                      onClick={() => {
+                        draft.setAsAccount(false)
+                        writePostAs(board, false)
+                      }}
+                      className={cn(SEGMENT, !asAcct && SEGMENT_ON)}
+                    >
+                      anon
+                    </Button>
+                    <Tooltip content={draft.account ? null : 'sign in first'}>
+                      <Button
+                        id="thread-as-account"
+                        size="sm"
+                        aria-pressed={asAcct}
+                        aria-disabled={draft.account ? undefined : 'true'}
+                        onClick={() => {
+                          if (!draft.account) return
+                          draft.setAsAccount(true)
+                          writePostAs(board, true)
+                        }}
+                        className={cn(SEGMENT, '-ml-px', asAcct && SEGMENT_ON, SEGMENT_OFF)}
+                      >
+                        account
+                      </Button>
+                    </Tooltip>
+                  </div>
+                </div>
+                <span className="font-code text-[11px] text-textTertiary">{'> is greentext'}</span>
+              </div>
+            </div>
+            <ThreadPreview boardTitle={boardTitle} subject={subject} text={draft.text} lead={lead} name={postName} />
+          </div>
+          <div className="flex flex-col items-center gap-2 border-t border-primaryStroke px-2.5 py-3 lg:grid lg:h-[93px] lg:grid-cols-[302px_minmax(0,1fr)_auto] lg:items-center lg:gap-3.5 lg:px-4 lg:py-0">
+            <div id="thread-human-slot" className="h-[65px] w-[302px] max-w-full overflow-hidden">
+              {human.widget}
+            </div>
+            <div className="flex h-[30px] w-full min-w-0 items-center justify-center">
+              <div
+                id="thread-notice"
+                role="status"
+                className={cn(
+                  'inline-flex h-[30px] max-w-full items-center gap-2 rounded-control border px-2.5 font-code text-xs',
+                  notice?.tone === 'hint' ? 'border-primaryStroke text-textTertiary' : 'border-decrease/[0.45] bg-decrease/[0.08] text-decrease',
+                  !notice && 'invisible'
+                )}
+              >
+                {notice?.tone !== 'hint' && <RiAlertLine aria-hidden size={14} className="shrink-0" />}
+                <span className="truncate">{notice?.words ?? VPN_SHORT}</span>
+              </div>
+            </div>
+            <div className="flex w-full items-center gap-2 lg:w-auto">
+              <Button id="thread-cancel" size="sm" onClick={close} className="h-[30px] flex-1 py-0 text-xs font-normal lg:flex-none">
+                cancel
+              </Button>
+              <Button
+                id="thread-send"
+                size="sm"
+                variant="primary"
+                disabled={!canSend}
+                aria-busy={draft.busy}
+                onClick={start}
+                className="h-[30px] flex-1 gap-1.5 py-0 text-xs disabled:opacity-40 lg:flex-none"
+              >
+                <RiArrowRightLine aria-hidden size={14} />
+                start thread
+              </Button>
+            </div>
+          </div>
+        </form>
+        {drop.over && (
+          <div
+            id="new-thread-drop"
+            data-drop-target=""
+            aria-hidden
+            className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-[inherit] border-2 border-dashed border-primaryBlue bg-primaryBlue/[0.08] font-code text-[13px] text-primaryBlue"
+          >
+            drop to attach
+          </div>
         )}
-      </form>
-      </BoardDropZone>
+      </div>
     </dialog>
   )
 }

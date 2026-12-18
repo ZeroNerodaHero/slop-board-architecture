@@ -474,3 +474,16 @@ by a `<video>` of the page's own, so a file the api would refuse is not sent. Th
 length again itself and draws the poster (chat_videos.rs). Throws the words the box shows.
 
 `export function videoOf`: A line's `video` as the wire has it: both ids, or none.
+
+## `vpn.ts`
+
+The vpn refusal on the pages side: `VPN` (the `code`), `VPN_WORDS` (the api's sentence, matched
+as is), `isVpn` / `isVpnData`, `withKind`.
+
+`export function noticeVpn`: called by `api.ts` and the chat socket on any answer with
+`code: "vpn"`. It tells the one taker if there is one, otherwise every `onVpn` listener (the
+shell's vpn modal). Always `true` for a vpn answer.
+
+`export function takeVpn`: one place takes the notice instead of the modal and gets back a
+release. Only the new thread box does, while it is open; it shows `VPN_SHORT`
+(`turn off vpn to post`) in its footer. A release only clears its own taker.

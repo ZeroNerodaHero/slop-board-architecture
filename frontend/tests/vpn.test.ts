@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-import { isVpn, isVpnData, noticeVpn, onVpn, VPN, VPN_WORDS, withKind } from '../src/infra/vpn.ts';
+import { isVpn, isVpnData, noticeVpn, onVpn, takeVpn, VPN, VPN_SHORT, VPN_WORDS, withKind } from '../src/infra/vpn.ts';
 
 const src = (file: string) => readFileSync(join(import.meta.dirname, '../src', file), 'utf8');
 
@@ -155,4 +155,30 @@ test('the vpn modal is one ConfirmDialog in the shell with a big shield', () => 
   const confirm = src('shared-components/ConfirmDialog.tsx');
   assert.match(confirm, /aria-label="close"/);
   for (const words of ['vpn detected', VPN_WORDS, 'ok']) assert.equal(words, words.toLowerCase());
+});
+
+test('the new thread box takes a vpn refusal for its footer, then gives it back', async () => {
+  let opened = 0;
+  let taken = 0;
+  const off = onVpn(() => opened++);
+  const release = takeVpn(() => taken++);
+  try {
+    assert.equal(noticeVpn({ error: VPN_WORDS, code: VPN }), true);
+    assert.equal(taken, 1);
+    assert.equal(opened, 0);
+    release();
+    assert.equal(noticeVpn({ error: VPN_WORDS, code: VPN }), true);
+    assert.equal(taken, 1);
+    assert.equal(opened, 1);
+    const stale = takeVpn(() => taken++);
+    const fresh = takeVpn(() => taken++);
+    stale();
+    noticeVpn({ code: VPN });
+    assert.equal(taken, 2, 'an old release leaves the newer taker in place');
+    fresh();
+  } finally {
+    off();
+  }
+  assert.equal(VPN_SHORT, VPN_SHORT.toLowerCase());
+  assert.ok(VPN_SHORT.split(/\s+/).length <= 8);
 });
