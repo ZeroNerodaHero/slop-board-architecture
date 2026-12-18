@@ -1,17 +1,20 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useState, type RefObject } from 'react'
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useState, type RefObject } from 'react'
 
 import { boardColor, useBoards, useEveryBoardThreads } from '@/app/board/data'
-import { type BulletinItem, type BulletinLayout, classifiedThreads, composeBulletin, FRAME, holdPool, liveLayout, phoneBulletinHeight } from '@/app/home/bulletin-service'
+import { type BulletinItem, type BulletinLayout, bulletinFrame, type BulletinShow, bulletinView, classifiedThreads, composeBulletin, FRAME, liveLayout } from '@/app/home/bulletin-service'
 import { useFeedPosts } from '@/app/home/feed-hold'
 import type { Board } from '@/contracts/model'
 import { useIsMobile } from '@/infra/mobile'
 
-const SETTLE_MS = 3000
+const SETTLE_MS = 1500
 const NO_BOARDS: Board[] = []
 
 interface BulletinSource {
-  boards: Board[] | undefined
-  threads: ReturnType<typeof useEveryBoardThreads>
+  pool: BulletinItem[]
+  held: BulletinItem[] | null
+  show: BulletinShow
+  failure: unknown
+  retry: () => void
 }
 
 export function useBulletinWindow(ref: RefObject<HTMLDivElement | null>, phone: boolean): { width: number; height: number } {
@@ -40,28 +43,22 @@ export function useBulletinWindow(ref: RefObject<HTMLDivElement | null>, phone: 
   return box
 }
 
-export const BulletinThreads = createContext<BulletinSource>({ boards: undefined, threads: { lists: [], settled: false, failure: null, retry: () => {} } })
+export const BulletinThreads = createContext<BulletinSource>({ pool: [], held: null, show: 'outline', failure: null, retry: () => {} })
 
-export function useBulletinSource(): BulletinSource {
-  const boards = useBoards().data?.boards
-  const threads = useEveryBoardThreads(boards ?? NO_BOARDS)
-  return useMemo(() => ({ boards, threads }), [boards, threads])
-}
-
-function useWaited(ms: number): boolean {
+function useWaited(ms: number, start: boolean): boolean {
   const [waited, setWaited] = useState(false)
   useEffect(() => {
+    if (!start) return
     const timer = window.setTimeout(() => setWaited(true), ms)
     return () => window.clearTimeout(timer)
-  }, [ms])
+  }, [ms, start])
   return waited
 }
 
-export function useBulletinLayout(ref: RefObject<HTMLDivElement | null>): { layout: BulletinLayout | null; box: { width: number; height: number }; placeholder: number | undefined } {
-  const phone = useIsMobile()
-  const [seed] = useState(() => Math.floor(Math.random() * 2 ** 32) >>> 0)
-  const box = useBulletinWindow(ref, phone)
-  const { boards, threads } = useContext(BulletinThreads)
+export function useBulletinSource(): BulletinSource {
+  const listed = useBoards()
+  const boards = listed.data?.boards
+  const threads = useEveryBoardThreads(boards ?? NO_BOARDS)
   const feed = useFeedPosts()
   const pool = useMemo(
     () =>
@@ -71,16 +68,37 @@ export function useBulletinLayout(ref: RefObject<HTMLDivElement | null>): { layo
       ),
     [threads.lists, feed]
   )
-  const waited = useWaited(SETTLE_MS)
-  const ready = boards !== undefined && (threads.settled || (waited && pool.length > 0))
+  const failed = boards ? threads.settled && !!threads.failure && threads.lists.every((list) => list.cards.length === 0) : !!listed.failure
   const [held, setHeld] = useState<BulletinItem[] | null>(null)
-  const next = holdPool(held, pool, ready)
-  if (next !== held) setHeld(next)
+  const waited = useWaited(SETTLE_MS, !!boards && held === null)
+  const view = bulletinView({ held, pool, listed: !!boards, settled: threads.settled, waited, failed })
+  if (view.held !== held) setHeld(view.held)
+  const { retry: retryBoards } = listed
+  const { retry: retryThreads, failure } = threads
+  const retry = useCallback(() => {
+    if (boards) retryThreads()
+    else void retryBoards()
+  }, [boards, retryBoards, retryThreads])
+  return useMemo(() => ({ pool, held: view.held, show: view.show, failure, retry }), [pool, view.held, view.show, failure, retry])
+}
+
+interface BulletinView {
+  layout: BulletinLayout | null
+  outline: BulletinLayout | null
+  show: BulletinShow
+  retry: () => void
+}
+
+export function useBulletinLayout(ref: RefObject<HTMLDivElement | null>): BulletinView {
+  const phone = useIsMobile()
+  const [seed] = useState(() => Math.floor(Math.random() * 2 ** 32) >>> 0)
+  const box = useBulletinWindow(ref, phone)
+  const { pool, held, show, retry } = useContext(BulletinThreads)
   const frame = useMemo(
-    () => (next && box.width > 0 ? composeBulletin({ width: box.width, height: box.height, seed, phone }, next) : null),
-    [next, box.width, box.height, seed, phone]
+    () => (held && show === 'tiles' && box.width > 0 ? composeBulletin({ width: box.width, height: box.height, seed, phone }, held) : null),
+    [held, show, box.width, box.height, seed, phone]
   )
   const layout = useMemo(() => (frame ? liveLayout(frame, pool) : null), [frame, pool])
-  const placeholder = phone && box.width > 0 ? phoneBulletinHeight(box.width) : undefined
-  return { layout, box, placeholder }
+  const outline = useMemo(() => (box.width > 0 ? bulletinFrame({ width: box.width, height: box.height, seed, phone }) : null), [box.width, box.height, seed, phone])
+  return { layout, outline, show, retry }
 }

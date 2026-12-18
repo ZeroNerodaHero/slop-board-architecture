@@ -3,6 +3,7 @@ import { memo, useRef, type CSSProperties } from 'react'
 import { Link } from 'react-router-dom'
 
 import { greenLine } from '@/app/board/catalog'
+import { BulletinGrid, BulletinOutline, placeStyle } from '@/app/home/bulletin-frame'
 import { bodyOf, type BulletinItem, gallery, type Placement } from '@/app/home/bulletin-service'
 import { useBulletinLayout } from '@/app/home/bulletin-window'
 import { useIsMobile } from '@/infra/mobile'
@@ -164,16 +165,7 @@ const Ad = memo(function Ad({ item, place, w, h, phone }: { item: BulletinItem; 
 export function ClassifiedsBulletin() {
   const ref = useRef<HTMLDivElement>(null)
   const phone = useIsMobile()
-  const { layout, placeholder } = useBulletinLayout(ref)
-  const style: CSSProperties | undefined = layout
-    ? {
-        gridTemplateColumns: 'repeat(' + layout.cols + ', minmax(0, 1fr))',
-        gridTemplateRows: phone ? undefined : 'repeat(' + layout.rows + ', minmax(0, 1fr))',
-        gridAutoRows: phone ? Math.round(layout.cellH) : undefined,
-        gap: GAP,
-        height: phone ? undefined : '100%'
-      }
-    : undefined
+  const { layout, outline, show, retry } = useBulletinLayout(ref)
   return (
     <section aria-labelledby="home-bulletin-title" className="flex min-w-0 flex-col md:min-h-0 md:flex-1">
       <h2 className="sticky top-[var(--banner-h,0px)] z-30 flex h-16 w-fit shrink-0 items-center max-md:static">
@@ -183,21 +175,21 @@ export function ClassifiedsBulletin() {
       </h2>
       <div ref={ref} className="min-h-0 min-w-0 md:flex-1 md:overflow-hidden">
         {layout ? (
-          <div className="grid min-w-0 border border-primaryStroke bg-background p-1.5" style={style}>
+          <BulletinGrid layout={layout} phone={phone} round={false}>
             {layout.placements.map((place) => {
               const item = layout.items[place.id]
               if (!item) return null
               const w = place.colSpan * (layout.cellW - 3) + (place.colSpan - 1) * GAP
               const h = place.rowSpan * layout.cellH + (place.rowSpan - 1) * GAP
               return (
-                <div key={place.id} className="min-h-0 min-w-0" style={{ gridColumn: place.col + ' / span ' + place.colSpan, gridRow: place.row + ' / span ' + place.rowSpan }}>
+                <div key={place.id} className="min-h-0 min-w-0" style={placeStyle(place)}>
                   {place.size === 'big' ? <Display item={item} place={place} w={w} h={h} /> : <Ad item={item} place={place} w={w} h={h} phone={phone} />}
                 </div>
               )
             })}
-          </div>
+          </BulletinGrid>
         ) : (
-          <span className="block h-full min-h-[320px] w-full rounded-card bg-backgroundTertiary" style={{ height: placeholder }} />
+          <BulletinOutline outline={outline} phone={phone} round={false} show={show} onRetry={retry} />
         )}
       </div>
     </section>

@@ -9,12 +9,11 @@ import { shapeAtom } from '@/infra/atoms/settings-atoms'
 export function Bulletin() {
   const shape = useAtomValue(shapeAtom)
   const source = useBulletinSource()
-  const { threads } = source
-  const failure = threads.failure ? failureOf(threads.failure) : null
+  const failure = source.failure && source.show === 'tiles' ? failureOf(source.failure) : null
   return (
     <BulletinThreads.Provider value={source}>
       {shape === 'bubble' ? <TerminalBulletin /> : <ClassifiedsBulletin />}
-      {failure && <BoardError id="bulletin-failed" words={failure} onClose={threads.retry} />}
+      {failure && <BoardError id="bulletin-failed" words={failure} onClose={source.retry} />}
     </BulletinThreads.Provider>
   )
 }

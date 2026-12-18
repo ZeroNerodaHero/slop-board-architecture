@@ -48,6 +48,7 @@ export interface BulletinLayout {
   cellH: number
   placements: Placement[]
   items: Record<string, BulletinItem>
+  gaps: Placement[]
 }
 
 const GAP = 6
@@ -315,13 +316,9 @@ function gridFor(win: BulletinWindow): { cols: number; rows: number; cellW: numb
   return { cols, rows, cellW, cellH }
 }
 
-export function phoneBulletinHeight(width: number): number {
-  const { rows, cellH } = gridFor({ width, height: 0, seed: 0, phone: true })
-  return rows * Math.round(cellH) + (rows - 1) * GAP + FRAME
-}
-
-export function composeBulletin(win: BulletinWindow, pool: BulletinItem[]): BulletinLayout {
-  const { cols, rows, cellW, cellH } = gridFor(win)
+function slotsOf(win: BulletinWindow): { grid: ReturnType<typeof gridFor>; slots: Slot[]; rand: () => number } {
+  const grid = gridFor(win)
+  const { cols, rows } = grid
   const rand = prng((win.seed >>> 0) * 2654435761 + cols * 31 + rows)
   let rects: Cell[] = []
   for (let attempt = 0; attempt < 20; attempt += 1) {
@@ -335,16 +332,32 @@ export function composeBulletin(win: BulletinWindow, pool: BulletinItem[]): Bull
   const slots: Slot[] = rects
     .map((rect) => ({ col: rect.x + 1, row: rect.y + 1, colSpan: rect.colSpan, rowSpan: rect.rowSpan, size: slotSize(rect) }))
     .sort((a, b) => a.row - b.row || a.col - b.col)
+  return { grid, slots, rand }
+}
+
+export function bulletinFrame(win: BulletinWindow): BulletinLayout {
+  const { grid, slots } = slotsOf(win)
+  const placements = slots.map((slot, i) => ({ id: `slot-${i}`, col: slot.col, row: slot.row, colSpan: slot.colSpan, rowSpan: slot.rowSpan, size: slot.size }))
+  return { ...grid, placements, items: {}, gaps: [] }
+}
+
+export function composeBulletin(win: BulletinWindow, pool: BulletinItem[]): BulletinLayout {
+  const { grid, slots, rand } = slotsOf(win)
   const chosen = assign(slots, pool, rand)
   const placements: Placement[] = []
   const items: Record<string, BulletinItem> = {}
-  for (const slot of slots) {
+  const gaps: Placement[] = []
+  slots.forEach((slot, i) => {
     const item = chosen.get(slot)
-    if (!item) continue
-    placements.push({ id: item.id, col: slot.col, row: slot.row, colSpan: slot.colSpan, rowSpan: slot.rowSpan, size: slot.size })
+    const place = { col: slot.col, row: slot.row, colSpan: slot.colSpan, rowSpan: slot.rowSpan, size: slot.size }
+    if (!item) {
+      gaps.push({ id: `slot-${i}`, ...place })
+      return
+    }
+    placements.push({ id: item.id, ...place })
     items[item.id] = item
-  }
-  return { cols, rows, cellW, cellH, placements, items }
+  })
+  return { ...grid, placements, items, gaps }
 }
 
 export function holdPool(held: BulletinItem[] | null, pool: BulletinItem[], ready: boolean): BulletinItem[] | null {
@@ -367,4 +380,22 @@ export function liveLayout(layout: BulletinLayout, pool: BulletinItem[]): Bullet
     items[id] = now
   }
   return changed ? { ...layout, items } : layout
+}
+
+export type BulletinShow = 'tiles' | 'outline' | 'failed' | 'empty'
+
+interface BulletinInput {
+  held: BulletinItem[] | null
+  pool: BulletinItem[]
+  listed: boolean
+  settled: boolean
+  waited: boolean
+  failed: boolean
+}
+
+export function bulletinView({ held, pool, listed, settled, waited, failed }: BulletinInput): { held: BulletinItem[] | null; show: BulletinShow; waiting: boolean } {
+  const ready = listed && (settled || (waited && pool.length > 0 && held === null))
+  const next = holdPool(held, pool, ready)
+  const show: BulletinShow = next && next.length > 0 ? 'tiles' : failed ? 'failed' : next && settled ? 'empty' : 'outline'
+  return { held: next, show, waiting: listed && next === null }
 }
