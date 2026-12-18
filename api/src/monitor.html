@@ -578,6 +578,9 @@
   .spick-head .spick-title { flex: none; font-size: 11px; color: var(--t2); }
   .spick-head input { flex: 1; min-width: 0; background: var(--bg); border: 1px solid var(--stroke); color: var(--t1); padding: 4px 7px; font: inherit; font-size: 12px; outline: none; }
   .spick-head input:focus { border-color: var(--blue); }
+  .spick-foot { flex: none; height: 26px; line-height: 26px; padding: 0 10px; border-top: 1px solid var(--stroke); background: var(--bg3); font-size: 11px; color: var(--t2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .spick-foot.warn { color: var(--warn); }
+  .spick-foot.none { visibility: hidden; }
   .spick-list { max-height: 235px; overflow-y: auto; }
   .spick-row { width: 100%; display: grid; grid-template-columns: 48px minmax(0, 1fr) auto; gap: 4px 8px; align-items: center; padding: 7px 10px; background: none; border: 0; border-bottom: 1px solid rgb(42 47 58 / .6); color: inherit; font: inherit; text-align: left; cursor: pointer; }
   .spick-row:hover:not(:disabled), .spick-row:focus-visible { background: var(--bg3); outline: none; }
@@ -5122,14 +5125,14 @@
     const byRelease = new Map(pickable(data).map((v) => [v.release, v]));
     const sent = info.events.filter((e) => e.op === 'slot' && e.status === 'ok' && e.slot && e.version).map((e) => {
       const v = byRelease.get(e.version);
-      return { id: 0, release: e.version, commit: v ? v.commit : '', subject: v ? v.subject : '', pr: v ? v.pr : null, by: e.by, build: '', at: e.at, to: e.slot };
+      return { id: 0, key: `s${e.id}`, event: e, release: e.version, commit: v ? v.commit : '', subject: v ? v.subject : '', pr: v ? v.pr : null, by: e.by, build: '', at: e.at, to: e.slot };
     });
     const ms = (x) => Date.parse(x.at) || 0;
     sent.sort((a, b) => ms(b) - ms(a));
     const out = [];
     for (const d of data.deploys) {
       while (sent.length && ms(sent[0]) > ms(d)) out.push(sent.shift());
-      out.push({ ...d, to: 'main' });
+      out.push({ ...d, key: `m${d.id}`, to: 'main' });
     }
     return [...out, ...sent];
   };
@@ -5145,11 +5148,28 @@
       tried: list(d.tried).filter((t) => t && typeof t === 'object').map((t) => ({ target: str(t.target), error: str(t.error) })),
       deploys: list(log.deploys).filter((x) => x && typeof x === 'object' && x.release).map(normDeploy),
       versions: list(d.versions).filter((x) => x && typeof x === 'object' && x.release).map(normDeploy),
+      versionsAt: str(d.versions_at),
+      versionsError: str(d.versions_error),
       events: list(log.events).filter((e) => e && typeof e === 'object' && e.build && e.kind).map((e) => ({ hour: str(e.hour), build: str(e.build), kind: str(e.kind), n: nz(e.n) })),
       eventDays: nz(log.event_days) || 7,
       machines: list(d.machines).filter((m) => m && typeof m === 'object' && m.name).map((m) => ({ name: str(m.name), hub: m.hub === true, reported: m.reported === true, agentBuild: str(m.agent_build), pages: normPages(m.pages) })),
     };
   };
+  const versionsSig = (d) => [d.versionsAt, d.versionsError, ...d.versions.map((v) => `${v.release} ${v.commit} ${v.pr} ${v.at} ${v.subject}`)].join('\n');
+  const STALE_LIST_S = 1800;
+  function pickFoot(foot, data) {
+    const at = data.versionsAt;
+    const bad = !!data.versionsError;
+    foot.classList.toggle('warn', bad || (!!at && secsSince(at, srvNow()) > STALE_LIST_S));
+    foot.classList.toggle('none', !at && !bad);
+    if (!at) {
+      foot.replaceChildren(bad ? 'version list unavailable' : '');
+      return;
+    }
+    const age = el('span', 's-age', roughAgo(at, srvNow()));
+    age.dataset.at = at;
+    foot.replaceChildren(bad ? 'github failed, versions as of ' : 'versions as of ', age);
+  }
   const buildMatches = (build, d) => !!build && (d.build === build || (!d.build && build.length >= 7 && d.commit.startsWith(build)));
 
   function deployTable(data, machines, counts, shown) {
@@ -5198,20 +5218,23 @@
         a.rel = 'noopener noreferrer nofollow';
         pr.append(a);
       } else pr.append(el('span', 'dim', '—'));
+      const toSlot = d.to !== 'main';
       const keptOn = machines.map((m) => (m.pages ? m.pages.releases.find((r) => buildMatches(r.build, d)) || null : undefined));
       const servedTd = el('td', 'mono');
       const anyKept = keptOn.some((r) => r && r.present > 0);
       const anyReport = keptOn.some((r) => r !== undefined);
-      if (here) servedTd.append(el('span', 'pill ok', 'current'));
+      if (toSlot) servedTd.append(el('span', 'dim', '—'));
+      else if (here) servedTd.append(el('span', 'pill ok', 'current'));
       else if (!d.build && !anyKept) servedTd.append(el('span', 'dim', '—'));
       else if (d.build && d.build === (data.deploys[0] || {}).build) servedTd.append(el('span', 'muted', 'same build'));
       else if (anyKept) servedTd.append(el('span', 'on-disk', 'served'));
       else if (anyReport) servedTd.append(el('span', 'gone', 'pruned'));
       else servedTd.append(el('span', 'dim', 'unknown'));
-      if (!d.build) tipOn(servedTd, 'no frontend build recorded');
+      if (!d.build && !toSlot) tipOn(servedTd, 'no frontend build recorded');
       const cells = keptOn.map((r, j) => {
         const td = el('td', 'mono');
-        if (r === undefined) { td.append(el('span', 'dim', '—')); tipOn(td, `${machines[j].name} reports no pages`); }
+        if (toSlot) td.append(el('span', 'dim', '—'));
+        else if (r === undefined) { td.append(el('span', 'dim', '—')); tipOn(td, `${machines[j].name} reports no pages`); }
         else if (!d.build && !r) td.append(el('span', 'dim', '—'));
         else if (!r) td.append(el('span', 'gone', 'pruned'));
         else {
@@ -5240,11 +5263,12 @@
       );
       tr.tabIndex = 0;
       tr.dataset.release = d.release;
-      tr.setAttribute('aria-expanded', String(dp.open === d.release));
+      tr.dataset.key = d.key;
+      tr.setAttribute('aria-expanded', String(dp.open === d.key));
       const flipRow = () => {
-        dp.open = dp.open === d.release ? '' : d.release;
+        dp.open = dp.open === d.key ? '' : d.key;
         render();
-        const again = [...document.querySelectorAll('table.dps tr.pick')].find((x) => x.dataset.release === d.release);
+        const again = [...document.querySelectorAll('table.dps tr.pick')].find((x) => x.dataset.key === d.key);
         if (again) again.focus({ preventScroll: true });
       };
       tr.addEventListener('click', (ev) => {
@@ -5258,7 +5282,7 @@
         flipRow();
       });
       frag.append(tr);
-      if (dp.open && dp.open === d.release) frag.append(slotDetail(d, 11 + machines.length));
+      if (dp.open && dp.open === d.key) frag.append(slotDetail(d, 11 + machines.length));
     });
     if (!shown.length && data.deploys.length) {
       const tr = el('tr');
@@ -5461,7 +5485,7 @@
     const box = el('div', 'dpopen');
     const info = slotInfo();
     const events = info.events.filter((e) => e.version === d.release);
-    const latest = events[0];
+    const latest = d.event || events.find((e) => e.op === 'promote' || e.op === 'main') || null;
     const on = info.slots.filter((s) => s.version && s.version === d.release).map((s) => s.slot);
     box.append(line('commit', d.commit), line('message', d.subject), line('branch', '—'), line('image', d.release || d.build));
     box.append(line('slots', on.join(', ')));
@@ -5675,9 +5699,11 @@
     input.setAttribute('aria-label', 'filter versions');
     head.append(el('span', 'spick-title mono', title), input);
     const listBox = el('div', 'spick-list');
+    const foot = el('div', 'spick-foot mono');
     const fill = () => {
       const s = slotRows(dp.data || data, slotInfo()).find((r) => r.slot === slot);
       listBox.replaceChildren(...pickRows(s, dp.data || data, input.value));
+      pickFoot(foot, dp.data || data);
     };
     input.addEventListener('input', () => {
       fill();
@@ -5696,10 +5722,10 @@
       }
     };
     fill();
-    pop.append(head, listBox);
+    pop.append(head, listBox, foot);
     box.parentElement.append(pop);
     pickEl = pop;
-    pop.rowsSig = JSON.stringify([data.version, data.deploys.length, data.versions.length, slotRows(data, slotInfo()).find((r) => r.slot === slot), dp.busy[slot] || '']);
+    pop.rowsSig = JSON.stringify([data.version, data.deploys.length, versionsSig(data), slotRows(data, slotInfo()).find((r) => r.slot === slot), dp.busy[slot] || '']);
     pop.showPopover();
     placePicker(box, pop);
     input.focus();
@@ -5774,7 +5800,7 @@
     const d0 = dp.data;
     const info = slotInfo();
     const sig = d0
-      ? JSON.stringify([d0.version, d0.deploys.length, d0.versions.length, dp.all, d0.hasLog, d0.from, d0.tried, d0.events, d0.machines.map((m) => [m.name, m.reported, m.pages ? [m.pages.truncated, m.pages.releases] : m.agentBuild]), dp.error, dp.open, info.slots, info.services, info.follow, info.events.length, SLOT_NAMES.map((n) => slotHealth(n, info)), dp.busy, st.edit])
+      ? JSON.stringify([d0.version, d0.deploys.length, versionsSig(d0), dp.all, d0.hasLog, d0.from, d0.tried, d0.events, d0.machines.map((m) => [m.name, m.reported, m.pages ? [m.pages.truncated, m.pages.releases] : m.agentBuild]), dp.error, dp.open, info.slots, info.services, info.follow, info.events.length, SLOT_NAMES.map((n) => slotHealth(n, info)), dp.busy, st.edit])
       : `none|${dp.error || ''}`;
     if (dp.picker && !(pickEl && pickEl.isConnected)) {
       dp.picker = '';
@@ -5804,7 +5830,7 @@
           if (box) box.focus({ preventScroll: true });
         }
       }
-      const rowsSig = JSON.stringify([d0.version, d0.deploys.length, d0.versions.length, slotRows(d0, info).find((r) => r.slot === dp.picker), dp.busy[dp.picker] || '']);
+      const rowsSig = JSON.stringify([d0.version, d0.deploys.length, versionsSig(d0), slotRows(d0, info).find((r) => r.slot === dp.picker), dp.busy[dp.picker] || '']);
       if (pickEl && pickEl.refresh && pickEl.rowsSig !== rowsSig) {
         pickEl.rowsSig = rowsSig;
         pickEl.refresh();

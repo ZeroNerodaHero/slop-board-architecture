@@ -866,6 +866,69 @@ async function mainVersionFromPages(browser) {
   return out.join('; ');
 }
 
+async function pickerFollowsTheList(browser) {
+  const { context, page, errors } = await open(browser, '#tab=deploys');
+  try {
+    await page.waitForSelector('.scard[data-slot="main"]', { timeout: 20000 });
+    await polls(page, '/api/monitor', 1);
+    await page.click('.scard[data-slot="main"]');
+    await page.waitForSelector('.spick:popover-open', { timeout: 5000 });
+    const foot = () => page.evaluate(() => {
+      const f = document.querySelector('.spick-foot');
+      return { text: f.textContent, warn: f.classList.contains('warn'), h: f.getBoundingClientRect().height, list: document.querySelector('.spick-list').getBoundingClientRect().height };
+    });
+    const first = await foot();
+    expect(first.text === 'versions as of 2m ago' && !first.warn, `the foot says "${first.text}"${first.warn ? ' in warn' : ''}`);
+    FAKE.newTag();
+    await polls(page, '/api/monitor/deploys', 2);
+    await page.waitForFunction(() => document.querySelector('.spick-row .spick-rel').textContent === 'v826', null, { timeout: 10000 });
+    expect(await page.evaluate(() => document.querySelector('.spick').matches(':popover-open')), 'the picker closed');
+    FAKE.failVersions('403');
+    await polls(page, '/api/monitor/deploys', 2);
+    await page.waitForFunction(() => document.querySelector('.spick-foot').classList.contains('warn'), null, { timeout: 10000 });
+    const after = await foot();
+    expect(after.text === 'github failed, versions as of 2h ago', `the failed foot says "${after.text}"`);
+    expect(after.text.split(/\s+/).length <= 8, 'the foot is over 8 words');
+    expect(after.h === first.h && after.list === first.list, `the picker moved: foot ${first.h} to ${after.h}, list ${first.list} to ${after.list}`);
+    await page.keyboard.press('Escape');
+    expect(!errors.length, `page errors: ${errors.join(' | ')}`);
+    return `an open picker shows a new tag of a same-length list; its foot says "${first.text}", then "${after.text}" in warn at the same ${after.h}px`;
+  } finally {
+    await context.close();
+  }
+}
+
+async function deployRowsOpenAlone(browser) {
+  const { context, page, errors } = await open(browser, '#tab=deploys');
+  try {
+    await page.waitForSelector('table.dps tbody tr.pick', { timeout: 20000 });
+    await page.waitForFunction(() => document.querySelectorAll('table.dps tbody tr.pick').length === 3, null, { timeout: 10000 });
+    const pick = () => page.evaluate(() => [...document.querySelectorAll('table.dps tbody tr.pick')].find((r) => r.cells[0].textContent === 'v806' && r.cells[1].textContent === 'charlie').dataset.key);
+    const key = await pick();
+    await page.focus(`table.dps tr.pick[data-key="${key}"]`);
+    await page.keyboard.press('Enter');
+    await frames(page, 2);
+    const got = await page.evaluate((k) => ({
+      open: [...document.querySelectorAll('table.dps tr.pick[aria-expanded="true"]')].map((r) => `${r.cells[0].textContent} ${r.cells[1].textContent}`),
+      details: document.querySelectorAll('table.dps .dpopen').length,
+      focus: document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.key : '',
+      served: [...document.querySelectorAll('table.dps tbody tr.pick')].map((r) => r.cells[7].textContent),
+      by: document.querySelector('table.dps .dpopen').textContent,
+    }), key);
+    expect(got.open.join(',') === 'v806 charlie', `open rows: ${got.open.join(',')}`);
+    expect(got.details === 1, `${got.details} detail rows`);
+    expect(got.focus === key, `focus on ${got.focus}, want ${key}`);
+    expect(got.served.every((t) => t === '—'), `slot rows show served marks: ${got.served.join(',')}`);
+    await page.keyboard.press('Enter');
+    await frames(page, 2);
+    expect(await page.evaluate(() => !document.querySelector('table.dps tr.pick[aria-expanded="true"]')), 'a second Enter did not close it');
+    expect(!errors.length, `page errors: ${errors.join(' | ')}`);
+    return 'of two v806 slot rows only the one pressed opens, keeps focus, and closes again; slot rows carry no served marks';
+  } finally {
+    await context.close();
+  }
+}
+
 async function staleCheckTurnsStale(browser) {
   FAKE.reset({ clock: 'live', baseNow: true });
   const { context, page, errors } = await open(browser, '#tab=containers&view=table');
@@ -1989,6 +2052,8 @@ const NEW = [
   { name: 'buildsOneTable', fn: buildsOneTable, setup: { disk: 'mixed' } },
   { name: 'buildsEdgeStates', fn: buildsEdgeStates },
   { name: 'betaSaysItFollowsMain', fn: betaSaysItFollowsMain },
+  { name: 'pickerFollowsTheList', fn: pickerFollowsTheList },
+  { name: 'deployRowsOpenAlone', fn: deployRowsOpenAlone, setup: { noLog: true } },
   { name: 'deployFlowStaysOnTheFake', fn: deployFlowStaysOnTheFake, writes: ['/api/monitor/slots/deploy'] },
   { name: 'noTitlesAnywhere', fn: noTitlesAnywhere },
   { name: 'hintsFollowHoverAndKeys', fn: hintsFollowHoverAndKeys },
