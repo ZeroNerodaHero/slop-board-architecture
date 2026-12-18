@@ -55,7 +55,7 @@ body {
 .prose > :last-child {
   @apply mb-0;
 }
-.prose :where(h1, h2, h3, h4):not(:where([class~='not-prose'] *)) {
+.prose :where(h1, h2, h3, h4, h5, h6):not(:where([class~='not-prose'] *)) {
   @apply font-semibold leading-snug text-textPrimary;
 }
 .prose :where(h1):not(:where([class~='not-prose'] *)) {
@@ -69,6 +69,12 @@ body {
 }
 .prose :where(h4):not(:where([class~='not-prose'] *)) {
   @apply mb-2 mt-6 text-base md:text-lg;
+}
+.prose :where(h5):not(:where([class~='not-prose'] *)) {
+  @apply mb-2 mt-6 text-base;
+}
+.prose :where(h6):not(:where([class~='not-prose'] *)) {
+  @apply mb-2 mt-6 text-sm uppercase tracking-wide text-textSecondary;
 }
 .prose :where(p, ul, ol, blockquote, pre, table):not(:where([class~='not-prose'] *)) {
   @apply mb-5 text-textSecondary;
@@ -106,6 +112,12 @@ body {
 }
 .prose li::marker {
   @apply text-textTertiary;
+}
+.prose :where(kbd):not(:where([class~='not-prose'] *)) {
+  @apply rounded-control border border-b-2 border-secondaryStroke bg-backgroundSecondary px-1 py-px font-code text-[0.8125em] text-textPrimary;
+}
+.prose :where(sup, sub):not(:where([class~='not-prose'] *)) {
+  @apply text-[0.75em];
 }
 .prose :where(hr):not(:where([class~='not-prose'] *)) {
   @apply my-10 border-t border-primaryStroke;
