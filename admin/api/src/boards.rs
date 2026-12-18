@@ -5,8 +5,9 @@ use axum::extract::{Path, Request, State};
 use axum::http::{header, HeaderMap, Method, StatusCode};
 use axum::response::Response;
 use serde_json::{json, Value};
+use uuid::Uuid;
 
-use crate::audit::line;
+use crate::audit::{line, OUTCOME};
 use crate::cap::unlogged;
 use crate::{private, App, Refusal};
 
@@ -44,6 +45,13 @@ fn passed(status: StatusCode) -> Result<StatusCode, Refusal> {
     Ok(status)
 }
 
+pub(crate) fn outcome(actor: &str, headers: &HeaderMap, attempt: Uuid, status: Option<StatusCode>) -> Value {
+    let mut done = line(actor, headers, OUTCOME);
+    done["ref"] = json!(attempt);
+    done["status"] = json!(status.map(|s| s.as_u16()));
+    done
+}
+
 pub(crate) async fn proxy(State(app): State<App>, headers: HeaderMap, Path(tail): Path<String>, req: Request) -> Result<Response, Refusal> {
     let editor = crate::github::editor(&app, &headers).await?;
     if app.boards.base.is_empty() || app.boards.token.len() < 16 {
@@ -59,17 +67,24 @@ pub(crate) async fn proxy(State(app): State<App>, headers: HeaderMap, Path(tail)
     if !bytes.is_empty() {
         forward = forward.header(header::CONTENT_TYPE, "application/json").body(bytes.clone());
     }
+    let attempt = Uuid::from_u128(rand::random());
     if parts.method != Method::GET {
         let mut entry = line(&editor.actor(), &headers, &format!("boards.{}", parts.method.as_str().to_ascii_lowercase()));
         editor.stamp(&mut entry);
         entry["path"] = json!(tail);
         entry["body"] = serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null);
+        entry["ref"] = json!(attempt);
         if let Err(e) = app.audit.write(&entry).await {
             log::error!("audit: could not write {entry}, so the board change stays undone: {e}");
             return Err(unlogged());
         }
     }
-    let res = forward.send().await.map_err(|e| {
+    let answer = forward.send().await;
+    if parts.method != Method::GET {
+        let status = answer.as_ref().ok().map(|res| res.status());
+        app.audit.try_write(&outcome(&editor.actor(), &headers, attempt, status)).await;
+    }
+    let res = answer.map_err(|e| {
         log::warn!("boards proxy: {e}");
         Refusal(StatusCode::BAD_GATEWAY, "api did not answer", "retry")
     })?;
@@ -116,6 +131,20 @@ mod tests {
         assert_eq!(send(editor, "POST", "boards/tech/threads/x/sticky").await.unwrap_err().0, StatusCode::BAD_GATEWAY);
         let entry: Value = serde_json::from_str(audit().lines().rfind(|l| l.contains("boards.post")).expect("audited")).unwrap();
         assert_eq!((entry["actor"].as_str(), entry["path"].as_str(), entry["body"]["on"].as_bool()), (Some("pl-editor"), Some("boards/tech/threads/x/sticky"), Some(true)));
+        let done: Value = serde_json::from_str(audit().lines().last().unwrap()).unwrap();
+        assert_eq!((done["action"].as_str(), done["actor"].as_str(), &done["ref"], &done["status"]), (Some(OUTCOME), Some("pl-editor"), &entry["ref"], &Value::Null));
+        let shown = app.audit.find(&crate::audit::Filter::default()).await.unwrap().rows;
+        assert_eq!(shown.len(), audit().lines().count() - 1);
+        let row = shown.iter().find(|v| v["action"] == "boards.post").unwrap();
+        assert_eq!(row["failed"], true);
+    }
+
+    #[test]
+    fn an_outcome_names_its_attempt_and_the_api_answer() {
+        let attempt = Uuid::from_u128(rand::random());
+        let refused = outcome("amy", &HeaderMap::new(), attempt, Some(StatusCode::CONFLICT));
+        assert_eq!((refused["action"].as_str(), refused["actor"].as_str(), refused["ref"].as_str(), refused["status"].as_u64()), (Some(OUTCOME), Some("amy"), Some(attempt.to_string().as_str()), Some(409)));
+        assert!(outcome("amy", &HeaderMap::new(), attempt, None)["status"].is_null());
     }
 
     #[test]

@@ -2,7 +2,7 @@ import { RiCloseLine } from '@remixicon/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { ApiError, AUDIT_EVENT, type AuditEntry, type AuditKind, getAudit } from './api';
-import { actionWords, actorOf, ago, exact, refused } from './audit-words';
+import { actionWords, actorOf, ago, exact, failed, refused } from './audit-words';
 import { cn } from './cn';
 import { go, linkClick, userPath } from './nav';
 import { ICON_BUTTON } from './theme';
@@ -187,6 +187,7 @@ function Row({ a, now }: { a: AuditEntry; now: number }) {
         <span className="flex flex-wrap items-center gap-2">
           <span className={cn('audit-action', refused(a) && 'text-decrease')}>{actionWords(a)}</span>
           {(a.action === 'groups_cap.refused' || a.action === 'admin.refused') && <Chip tone="red">refused</Chip>}
+          {failed(a) && <Chip tone="red">failed</Chip>}
         </span>
         {a.target_name && <span className="block text-xs text-textSecondary md:hidden">{a.target_name}</span>}
       </td>

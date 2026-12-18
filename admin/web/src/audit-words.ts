@@ -89,8 +89,12 @@ function levelsText(v: unknown): string {
   return `admin ${l.admin ?? '?'}, stats ${l.stats ?? '?'}`;
 }
 
+export function failed(a: AuditEntry): boolean {
+  return (a as AuditEntry & { failed?: unknown }).failed === true;
+}
+
 export function refused(a: AuditEntry): boolean {
-  return a.action === 'groups_cap.refused' || a.action === 'login.failed' || a.action === 'admin.refused' || a.action === 'account.refused' || a.action === 'github.denied';
+  return failed(a) || a.action === 'groups_cap.refused' || a.action === 'login.failed' || a.action === 'admin.refused' || a.action === 'account.refused' || a.action === 'github.denied';
 }
 
 export function actorOf(a: AuditEntry): string {
