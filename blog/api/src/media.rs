@@ -1,7 +1,8 @@
 use axum::body::Body;
-use axum::extract::{Path, State};
+use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
+use axum::routing::{post, MethodRouter};
 use axum::Json;
 use rand::RngCore;
 use serde_json::json;
@@ -11,6 +12,11 @@ use crate::s3::{self, Store};
 use crate::App;
 
 const MAX_BYTES: usize = 5 * 1024 * 1024;
+const BODY_LIMIT: usize = MAX_BYTES + 1024 * 1024;
+
+pub fn upload_route() -> MethodRouter<App> {
+    post(upload).layer(DefaultBodyLimit::max(BODY_LIMIT))
+}
 
 pub async fn serve(State(app): State<App>, Path(key): Path<String>) -> Result<Response, ApiError> {
     let key = key.trim_start_matches('/');
@@ -120,5 +126,48 @@ mod tests {
     fn sniff_png() {
         let png = [0x89, b'P', b'N', b'G', 0, 0, 0, 0];
         assert_eq!(sniff(&png).unwrap().0, "image/png");
+    }
+
+    async fn spawn_upload_server() -> String {
+        let app = App {
+            db: sqlx::postgres::PgPoolOptions::new()
+                .connect_lazy("postgres://blog@127.0.0.1:1/blog")
+                .unwrap(),
+            s3: s3::from_env().unwrap(),
+            admin_token: "secret".into(),
+            public_url: "http://localhost".into(),
+        };
+        let router = axum::Router::new()
+            .route("/api/admin/media", upload_route())
+            .with_state(app);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(listener, router).await.unwrap();
+        });
+        format!("http://{addr}/api/admin/media")
+    }
+
+    #[tokio::test]
+    async fn upload_accepts_bodies_over_axum_default() {
+        let url = spawn_upload_server().await;
+        let client = reqwest::Client::new();
+        let res = client
+            .post(&url)
+            .body(vec![0xffu8; 3 * 1024 * 1024])
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), reqwest::StatusCode::FORBIDDEN);
+        let res = client
+            .post(&url)
+            .header("x-blog-admin-token", "secret")
+            .body(vec![0xffu8; MAX_BYTES + 1])
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), reqwest::StatusCode::BAD_REQUEST);
+        let text = res.text().await.unwrap();
+        assert!(text.contains("image too big"), "{text}");
     }
 }
