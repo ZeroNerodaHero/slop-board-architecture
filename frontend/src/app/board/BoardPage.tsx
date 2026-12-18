@@ -117,7 +117,13 @@ export function BoardColumn({
     const body = inner.current
     if (!box || !bar || !body) return
     const need = bar.offsetTop + box.clientHeight
-    if (body.offsetHeight < need) body.style.minHeight = `${need}px`
+    const top = box.scrollTop
+    body.style.minHeight = ''
+    const short = body.offsetHeight < need
+    if (short) body.style.minHeight = `${need}px`
+    box.scrollTop = top
+    if (short) box.dataset.short = ''
+    else delete box.dataset.short
     const returning = prev.current.slug === slug && prev.current.open
     prev.current = { slug, open: false }
     if (placed.current !== slug || returning) {
@@ -157,7 +163,7 @@ export function BoardColumn({
           parked.current[slug] = box.scrollTop
           loadNext()
         }}
-        className={cn('min-h-0 flex-1', open ? 'flex flex-col overflow-hidden' : 'overflow-y-auto overscroll-contain')}
+        className={cn('min-h-0 flex-1', open ? 'flex flex-col overflow-hidden' : 'overflow-y-auto overscroll-contain data-[short]:[scrollbar-width:none] data-[short]:[&::-webkit-scrollbar]:hidden')}
       >
       <div ref={inner} className={cn(open && 'flex min-h-0 flex-1 flex-col')}>
       {!open && <BoardHead board={board} archived={archivedPage} />}

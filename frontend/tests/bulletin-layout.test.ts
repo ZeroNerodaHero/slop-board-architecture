@@ -167,14 +167,34 @@ test('a retry with a slow board holds what answered once the fresh cap fires', (
   assert.match(read('app/home/bulletin-window.ts'), /return fired === round/)
 })
 
-test('slots without a thread keep their outline', () => {
-  const few = classifiedThreads([{ color: 'a', cards: boardOf('tech', 2) }], [])
-  const layout = composeBulletin(win, few)
+test('a sparse bulletin draws only the tiles it has, with no empty boxes', () => {
   const outline = bulletinFrame(win)
-  assert.equal(layout.placements.length + layout.gaps.length, outline.placements.length)
-  const cells = (list: { col: number; row: number; colSpan: number; rowSpan: number }[]) => list.map((p) => `${p.col},${p.row},${p.colSpan}x${p.rowSpan}`).sort()
-  assert.deepEqual(cells([...layout.placements, ...layout.gaps]), cells(outline.placements))
-  assert.ok(layout.gaps.length > 0)
+  for (const count of [1, 2, 3, 5, outline.placements.length - 1]) {
+    const few = classifiedThreads([{ color: 'a', cards: boardOf('tech', count) }], [])
+    const layout = composeBulletin(win, few)
+    assert.equal(layout.fit, true)
+    assert.equal(layout.placements.length, count)
+    assert.deepEqual([layout.cols, layout.cellW, layout.cellH], [outline.cols, outline.cellW, outline.cellH])
+    assert.ok(layout.rows <= outline.rows)
+    const grid = Array.from({ length: layout.rows }, () => Array<number>(layout.cols).fill(0))
+    for (const p of layout.placements) for (let y = p.row - 1; y < p.row - 1 + p.rowSpan; y += 1) for (let x = p.col - 1; x < p.col - 1 + p.colSpan; x += 1) grid[y]![x]! += 1
+    assert.ok(grid.every((line) => line.every((v) => v === 1)), `count ${count}`)
+  }
+  const one = composeBulletin(win, classifiedThreads([{ color: 'a', cards: boardOf('tech', 1) }], []))
+  assert.deepEqual(rects(one).map((r) => r.split('@')[1]), ['1,1,4x2'])
+  const phone = { width: 358, height: 0, seed: 77, phone: true }
+  const two = composeBulletin(phone, classifiedThreads([{ color: 'a', cards: boardOf('tech', 2) }], []))
+  assert.equal(two.rows, 2)
+  assert.equal(two.placements.length, 2)
+})
+
+test('a full bulletin keeps the outline frame and its height', () => {
+  const pool = classifiedThreads(['tech', 'art', 'music', 'random'].map((name) => ({ color: 'a', cards: boardOf(name, 12) })), [])
+  assert.equal(composeBulletin(win, pool).fit, false)
+  assert.equal(bulletinFrame(win).fit, false)
+  const frame = read('app/home/bulletin-frame.tsx')
+  assert.match(frame, /phone \|\| layout\.fit \? undefined : '100%'/)
+  assert.doesNotMatch(frame, /gaps/)
 })
 
 test('a failed board list shows the retry before anything is held', () => {

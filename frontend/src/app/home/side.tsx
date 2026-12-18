@@ -1,4 +1,4 @@
-import { type CSSProperties, useLayoutEffect, useRef, useState } from 'react'
+import { type CSSProperties, type RefObject, useLayoutEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 
 import { boardColor, useBoards } from '@/app/board/data'
@@ -25,6 +25,7 @@ const W = 400
 const H = 240
 const LABEL = 14
 const EDGE = 4
+const COUNT_CH = 0.6
 
 function weight(threads: number): number {
   return Math.max(threads, 20)
@@ -91,12 +92,28 @@ function place(rect: { x: number; y: number; w: number; h: number }, w: number, 
 const BLOCK =
   'absolute flex flex-col justify-end overflow-hidden rounded-card border border-backgroundSecondary bg-[hsl(var(--h)_38%_20%)] font-code text-[hsl(var(--h)_55%_62%)] outline-none hover:border-[hsl(var(--h)_55%_62%)] hover:bg-[hsl(var(--h)_44%_27%)] focus-visible:border-[hsl(var(--h)_55%_62%)] focus-visible:bg-[hsl(var(--h)_44%_27%)]'
 
+function useWidth(ref: RefObject<HTMLElement | null>): number {
+  const [width, setWidth] = useState(0)
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const measure = () => setWidth(el.clientWidth)
+    measure()
+    const watch = new ResizeObserver(measure)
+    watch.observe(el)
+    return () => watch.disconnect()
+  }, [ref])
+  return width
+}
+
 function BoardMap({ groups }: { groups: Listed[] }) {
   const [cat, setCat] = useState<string | null>(null)
+  const map = useRef<HTMLDivElement>(null)
+  const scale = (useWidth(map) || W) / W
   const sized = groups.map((group) => ({ ...group, v: group.boards.reduce((sum, board) => sum + weight(board.threads), 0) }))
   return (
     <div className="hidden sm:[@container(min-width:340px)]:block">
-      <div className="relative aspect-[5/3] w-full overflow-hidden" onPointerLeave={() => setCat(null)}>
+      <div ref={map} className="relative aspect-[5/3] w-full overflow-hidden" onPointerLeave={() => setCat(null)}>
         {squarify(sized, (group) => group.v, 0, 0, W, H).map((rect) => {
           const iw = rect.w - EDGE
           const ih = rect.h - EDGE - LABEL
@@ -112,18 +129,22 @@ function BoardMap({ groups }: { groups: Listed[] }) {
               <span className="h-3.5 shrink-0 truncate px-1 font-code text-[9.5px] leading-[14px] text-textTertiary">{rect.item.name}</span>
               <div className="relative min-h-0 flex-1">
                 {squarify(rect.item.boards, (board) => weight(board.threads), 0, 0, iw, ih).map(({ item: board, ...box }) => {
-                  const tiny = box.w < 58 || box.h < 36
-                  const small = !tiny && (box.w < 78 || box.h < 44)
+                  const w = box.w * scale
+                  const h = box.h * scale
+                  const tiny = w < 58 || h < 36
+                  const small = !tiny && (w < 78 || h < 44)
+                  const threads = counted(board.threads, 'thread', 'threads')
+                  const roomy = !tiny && w >= threads.length * COUNT_CH * (small ? 10 : 10.5) + 12
                   return (
-                    <Tooltip key={board.slug} content={tiny || small ? counted(board.threads, 'thread', 'threads') : null}>
+                    <Tooltip key={board.slug} content={roomy ? null : threads}>
                       <Link
                         to={`/board/${board.slug}`}
-                        aria-label={`/${board.slug}/ ${counted(board.threads, 'thread', 'threads')}`}
+                        aria-label={`/${board.slug}/ ${threads}`}
                         className={`${BLOCK} ${tiny ? 'px-[3px] py-0.5' : 'px-[5px] py-1'}`}
                         style={{ ...place(box, iw, ih), '--h': board.hue } as CSSProperties}
                       >
                         <span className={`truncate ${tiny ? 'text-[10px] leading-3' : small ? 'text-[11px] leading-[13px]' : 'text-[13px] leading-4'}`}>/{board.slug}/</span>
-                        {!tiny && !small && <span className="truncate text-[10.5px] leading-[13px] text-textSecondary">{counted(board.threads, 'thread', 'threads')}</span>}
+                        {roomy && <span className={`truncate leading-[13px] text-textSecondary ${small ? 'text-[10px]' : 'text-[10.5px]'}`}>{threads}</span>}
                       </Link>
                     </Tooltip>
                   )
