@@ -2,6 +2,7 @@ import { RiCloseLine } from '@remixicon/react';
 import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { cn } from './cn';
+import { Tooltip } from './ui';
 
 export const PRESET_TAGS = ['technical', 'infra', 'design', 'update', 'personal', 'announcement'];
 
@@ -63,14 +64,16 @@ export function TagPicker({ tags, known, onChange }: { tags: string[]; known: st
       {tags.map((t) => (
         <span key={t} className="inline-flex h-7 shrink-0 items-center gap-1 rounded-control border border-primaryStroke bg-backgroundTertiary pl-2 pr-1 text-xs text-textPrimary">
           {t}
-          <button
-            type="button"
-            aria-label={'remove ' + t}
-            onClick={() => remove(t)}
-            className="inline-flex h-5 w-5 items-center justify-center rounded-control text-textSecondary hover:text-textPrimary"
-          >
-            <RiCloseLine aria-hidden size={14} />
-          </button>
+          <Tooltip content={'remove ' + t}>
+            <button
+              type="button"
+              aria-label={'remove ' + t}
+              onClick={() => remove(t)}
+              className="inline-flex h-5 w-5 items-center justify-center rounded-control text-textSecondary hover:text-textPrimary"
+            >
+              <RiCloseLine aria-hidden size={14} />
+            </button>
+          </Tooltip>
         </span>
       ))}
       <input

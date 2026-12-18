@@ -1,9 +1,11 @@
+import { RiRssLine } from '@remixicon/react';
 import { useEffect, useMemo, useState } from 'react';
 
 import { getPost, listPosts, type Post } from './api';
 import { cn } from './cn';
 import { Prose } from './Prose';
 import { ThemeToggle } from './theme';
+import { buttonClass } from './ui';
 
 type Route = { kind: 'home' } | { kind: 'post'; slug: string };
 
@@ -26,6 +28,7 @@ export function App() {
   const [post, setPost] = useState<Post | null>(null);
   const [err, setErr] = useState(false);
   const [tag, setTag] = useState<string | null>(() => tagFromUrl());
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     const sync = () => {
@@ -37,24 +40,39 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    let live = true;
     setErr(false);
+    const fail = () => {
+      if (live) setErr(true);
+    };
     if (route.kind === 'home') {
       setPost(null);
       listPosts()
-        .then(setPosts)
-        .catch(() => setErr(true));
+        .then((rows) => {
+          if (live) setPosts(rows);
+        })
+        .catch(fail);
       document.title = 'nodentity blog';
-      return;
+      return () => {
+        live = false;
+      };
     }
     setPosts(null);
+    setPost(null);
     getPost(route.slug)
       .then((p) => {
+        if (!live) return;
         setPost(p);
         document.title = p.title + ' · nodentity blog';
         setMeta(p.title, p.description, '/' + p.slug);
       })
-      .catch(() => setErr(true));
-  }, [route]);
+      .catch(fail);
+    return () => {
+      live = false;
+    };
+  }, [route, attempt]);
+
+  const loading = !err && (route.kind === 'home' ? !posts : !post);
 
   const go = (path: string) => {
     const url = new URL(path, window.location.origin);
@@ -86,7 +104,15 @@ export function App() {
         </a>
         <ThemeToggle />
       </header>
-      {err && <p className="text-sm text-decrease">could not load posts</p>}
+      {err && (
+        <div id="blog-error" className="flex min-h-[50dvh] flex-col items-center justify-center gap-3 text-center">
+          <p className="text-sm text-decrease">{route.kind === 'home' ? 'could not load posts' : 'could not load this post'}</p>
+          <button type="button" onClick={() => setAttempt((n) => n + 1)} className={buttonClass('h-9 px-3 max-md:h-11')}>
+            try again
+          </button>
+        </div>
+      )}
+      {loading && <Loading />}
       {route.kind === 'home' && posts && <Feed posts={posts} tag={tag} go={go} />}
       {route.kind === 'post' && post && (
         <>
@@ -102,8 +128,9 @@ export function App() {
           <Prose html={post.body_html} />
         </>
       )}
-      <footer className="mt-auto border-t border-primaryStroke pt-4 text-xs text-textTertiary">
-        <a href="/feed.xml" className="text-primaryBlue hover:underline">
+      <footer className="mt-auto flex border-t border-primaryStroke pt-4">
+        <a href="/feed.xml" className={buttonClass('h-8 px-3 max-md:h-11')}>
+          <RiRssLine aria-hidden size={14} />
           rss
         </a>
       </footer>
@@ -112,6 +139,16 @@ export function App() {
 }
 
 type Go = (path: string) => void;
+
+function Loading() {
+  return (
+    <div id="blog-loading" role="status" aria-busy="true" aria-label="loading" className="flex min-h-[50dvh] flex-col gap-4">
+      <div className="h-9 w-2/3 animate-pulse rounded-card bg-backgroundSecondary motion-reduce:animate-none" />
+      <div className="h-4 w-1/3 animate-pulse rounded-card bg-backgroundSecondary motion-reduce:animate-none" />
+      <div className="h-48 w-full animate-pulse rounded-card bg-backgroundSecondary motion-reduce:animate-none" />
+    </div>
+  );
+}
 
 function TagChips({ tags, go }: { tags: string[]; go: Go }) {
   if (tags.length === 0) return null;
@@ -135,13 +172,7 @@ function TagChips({ tags, go }: { tags: string[]; go: Go }) {
   );
 }
 
-function Feed({ posts, tag, go }: { posts: Post[]; tag: string | null; go: Go }) {
-  const shown = useMemo(() => (tag ? posts.filter((p) => p.tags.includes(tag)) : posts), [posts, tag]);
-  const tags = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const p of posts) for (const t of p.tags) counts.set(t, (counts.get(t) ?? 0) + 1);
-    return [...counts.entries()].sort((a, b) => a[0].localeCompare(b[0]));
-  }, [posts]);
+function Toc({ shown, compact }: { shown: Post[]; compact: boolean }) {
   const [current, setCurrent] = useState<string | null>(null);
 
   useEffect(() => {
@@ -166,15 +197,6 @@ function Feed({ posts, tag, go }: { posts: Post[]; tag: string | null; go: Go })
     return () => observer.disconnect();
   }, [shown]);
 
-  useEffect(() => {
-    const hash = decodeURIComponent(window.location.hash.slice(1));
-    if (!hash) return;
-    const el = document.getElementById('post-' + hash);
-    if (el) el.scrollIntoView();
-  }, [shown]);
-
-  const pick = (next: string | null) => go(next ? '/?tag=' + encodeURIComponent(next) : '/');
-
   const jump = (slug: string) => {
     const el = document.getElementById('post-' + slug);
     if (!el) return;
@@ -183,7 +205,7 @@ function Feed({ posts, tag, go }: { posts: Post[]; tag: string | null; go: Go })
     setCurrent(slug);
   };
 
-  const toc = (compact: boolean) => (
+  return (
     <ol className={cn('flex gap-1', compact ? 'flex-row gap-2 overflow-x-auto' : 'flex-col')}>
       {shown.map((p) => (
         <li key={p.slug}>
@@ -207,6 +229,24 @@ function Feed({ posts, tag, go }: { posts: Post[]; tag: string | null; go: Go })
       ))}
     </ol>
   );
+}
+
+function Feed({ posts, tag, go }: { posts: Post[]; tag: string | null; go: Go }) {
+  const shown = useMemo(() => (tag ? posts.filter((p) => p.tags.includes(tag)) : posts), [posts, tag]);
+  const tags = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const p of posts) for (const t of p.tags) counts.set(t, (counts.get(t) ?? 0) + 1);
+    return [...counts.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+  }, [posts]);
+
+  useEffect(() => {
+    const hash = decodeURIComponent(window.location.hash.slice(1));
+    if (!hash) return;
+    const el = document.getElementById('post-' + hash);
+    if (el) el.scrollIntoView();
+  }, [shown]);
+
+  const pick = (next: string | null) => go(next ? '/?tag=' + encodeURIComponent(next) : '/');
 
   const tagList = (
     <ul className="flex flex-wrap gap-1.5 lg:flex-col lg:items-start">
@@ -228,30 +268,19 @@ function Feed({ posts, tag, go }: { posts: Post[]; tag: string | null; go: Go })
           </button>
         </li>
       ))}
-      {tag && (
-        <li>
-          <button
-            type="button"
-            onClick={() => pick(null)}
-            className="inline-flex h-7 items-center rounded-control border border-primaryStroke px-2 text-xs text-textSecondary hover:text-textPrimary"
-          >
-            clear
-          </button>
-        </li>
-      )}
     </ul>
   );
 
   return (
-    <div className="grid gap-6 lg:grid-cols-[13rem_minmax(0,1fr)_10rem] lg:gap-8">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[13rem_minmax(0,1fr)_10rem] lg:gap-8">
       <aside className="hidden lg:block">
         <nav aria-label="posts" className="sticky top-8 flex max-h-[calc(100dvh-4rem)] flex-col gap-3 overflow-auto">
           <p className="text-xs font-semibold text-textTertiary">posts</p>
-          {toc(false)}
+          <Toc shown={shown} compact={false} />
         </nav>
       </aside>
       <div className="flex flex-col gap-2 lg:hidden">
-        <nav aria-label="posts">{toc(true)}</nav>
+        <nav aria-label="posts"><Toc shown={shown} compact /></nav>
         {tags.length > 0 && <nav aria-label="tags">{tagList}</nav>}
       </div>
       <main className="flex min-w-0 flex-col gap-12">

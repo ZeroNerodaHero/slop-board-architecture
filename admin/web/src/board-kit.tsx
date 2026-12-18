@@ -3,7 +3,7 @@ import { type ComponentProps, type ReactNode, useCallback, useEffect, useRef, us
 import { ApiError, boardImageUrl, type Page } from './api';
 import { ago, exact } from './audit-words';
 import { cn } from './cn';
-import { Button, ConfirmDialog, Notice, Segmented, Tooltip } from './ui';
+import { Button, ConfirmDialog, ExternalLink, Notice, Segmented, Tooltip } from './ui';
 
 function failWith(err: unknown, onRefused: () => void, show: (text: string) => void) {
   if (err instanceof ApiError && err.status === 403) onRefused();
@@ -159,10 +159,8 @@ export function When({ at }: { at: number | null }) {
 
 export function Thumb({ id, size = 'sm' }: { id: string; size?: 'sm' | 'md' }) {
   return (
-    <a
+    <ExternalLink
       href={boardImageUrl(id)}
-      target="_blank"
-      rel="noreferrer"
       aria-label="open image"
       className={cn(
         'inline-flex shrink-0 overflow-hidden border border-primaryStroke bg-backgroundTertiary',
@@ -171,7 +169,7 @@ export function Thumb({ id, size = 'sm' }: { id: string; size?: 'sm' | 'md' }) {
       )}
     >
       <img src={boardImageUrl(id)} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover" />
-    </a>
+    </ExternalLink>
   );
 }
 

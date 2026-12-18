@@ -1,11 +1,11 @@
-import { RiAddLine, RiDeleteBinLine, RiEyeLine, RiImageAddLine, RiSaveLine } from '@remixicon/react';
+import { RiAddLine, RiCheckLine, RiDeleteBinLine, RiErrorWarningLine, RiEyeLine, RiImageAddLine, RiSaveLine } from '@remixicon/react';
 import { type DragEvent, useCallback, useEffect, useRef, useState } from 'react';
 
 import { ApiError, call } from './api';
 import { cn } from './cn';
 import { groupImages } from './blog-images';
 import { TagPicker } from './TagPicker';
-import { Button, ConfirmDialog, Notice } from './ui';
+import { Button, buttonClass, ConfirmDialog, ExternalLink, Notice, Tooltip } from './ui';
 
 type Post = {
   id: string;
@@ -33,6 +33,8 @@ export function Blog({ onRefused }: { onRefused: () => void }) {
   const [tags, setTags] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [saved, setSaved] = useState<'idle' | 'saved' | 'failed'>('idle');
+  const savedTimer = useRef<number | null>(null);
   const [drop, setDrop] = useState<Post | null>(null);
   const area = useRef<HTMLTextAreaElement>(null);
   const saveTimer = useRef<number | null>(null);
@@ -50,8 +52,22 @@ export function Blog({ onRefused }: { onRefused: () => void }) {
 
   useEffect(reload, [reload]);
 
+  useEffect(
+    () => () => {
+      if (savedTimer.current) window.clearTimeout(savedTimer.current);
+    },
+    []
+  );
+
+  const flash = (state: 'saved' | 'failed') => {
+    if (savedTimer.current) window.clearTimeout(savedTimer.current);
+    setSaved(state);
+    if (state === 'saved') savedTimer.current = window.setTimeout(() => setSaved('idle'), 1500);
+  };
+
   const open = (p: Post | 'new') => {
     setActive(p);
+    setSaved('idle');
     if (p === 'new') {
       setTitle('');
       setSlug('');
@@ -133,11 +149,12 @@ export function Blog({ onRefused }: { onRefused: () => void }) {
         body: JSON.stringify({ title, slug, description, body_md: md, tags })
       });
       setActive(p);
-      reload();
-      if (!quiet) setNotice('saved');
+      setPosts((list) => list?.map((x) => (x.id === p.id ? p : x)) ?? list);
+      if (quiet) setSaved('idle');
+      else flash('saved');
     } catch (e) {
       if (e instanceof ApiError && e.status === 403) onRefused();
-      else setNotice('save failed');
+      else flash('failed');
     } finally {
       setBusy(false);
     }
@@ -222,15 +239,18 @@ export function Blog({ onRefused }: { onRefused: () => void }) {
           <button
             key={p.id}
             type="button"
+            aria-pressed={active !== 'new' && active?.id === p.id}
             onClick={() => open(p)}
-            className={cn(
-              'rounded-control border px-3 py-2 text-left text-sm',
-              active !== 'new' && active?.id === p.id
-                ? 'border-primaryBlue bg-primaryBlue/10 text-primaryBlue'
-                : 'border-primaryStroke text-textSecondary hover:bg-backgroundTertiary'
+            className={buttonClass(
+              'secondary',
+              'sm',
+              cn(
+                'h-auto w-full flex-col items-start gap-0 py-2 text-left font-normal max-md:h-auto',
+                active !== 'new' && active?.id === p.id ? 'border-primaryBlue bg-primaryBlue/10 text-primaryBlue hover:border-primaryBlue' : 'text-textSecondary'
+              )
             )}
           >
-            <span className="block truncate font-semibold">{p.title || 'untitled'}</span>
+            <span className="block max-w-full truncate font-semibold">{p.title || 'untitled'}</span>
             <span className="text-xs text-textTertiary">{p.published_at ? 'live' : 'draft'}</span>
           </button>
         ))}
@@ -245,6 +265,7 @@ export function Blog({ onRefused }: { onRefused: () => void }) {
                 scheduleSave();
               }}
               placeholder="title"
+              aria-label="title"
               className="h-10 min-w-[12rem] flex-1 rounded-control border border-primaryStroke bg-backgroundSecondary px-3 text-sm"
             />
             <input
@@ -254,6 +275,7 @@ export function Blog({ onRefused }: { onRefused: () => void }) {
                 scheduleSave();
               }}
               placeholder="slug"
+              aria-label="slug"
               className="h-10 w-40 rounded-control border border-primaryStroke bg-backgroundSecondary px-3 text-sm"
             />
             <input
@@ -262,7 +284,8 @@ export function Blog({ onRefused }: { onRefused: () => void }) {
                 setDescription(e.target.value);
                 scheduleSave();
               }}
-              placeholder="seo line"
+              placeholder="summary"
+              aria-label="summary"
               className="h-10 min-w-[10rem] flex-1 rounded-control border border-primaryStroke bg-backgroundSecondary px-3 text-sm"
             />
             <TagPicker
@@ -293,7 +316,7 @@ export function Blog({ onRefused }: { onRefused: () => void }) {
             <Button size="sm" className={TOOL} onClick={() => insert('[](https://)')}>
               link
             </Button>
-            <label className="inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-control border border-primaryStroke bg-backgroundSecondary px-3 text-sm font-semibold text-textPrimary hover:border-secondaryStroke hover:bg-backgroundTertiary max-md:h-11">
+            <label className={buttonClass('secondary', 'sm', 'relative cursor-pointer focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-primaryBlue')}>
               <RiImageAddLine aria-hidden size={16} />
               image
               <input
@@ -313,10 +336,12 @@ export function Blog({ onRefused }: { onRefused: () => void }) {
               </Button>
             ) : (
               <>
-                <Button size="sm" className={TOOL} disabled={busy} onClick={() => void save(active.id)}>
-                  <RiSaveLine aria-hidden size={16} />
-                  save
-                </Button>
+                <Tooltip content={saved === 'failed' ? 'save failed' : null}>
+                  <Button size="sm" aria-label={saved === 'failed' ? 'save failed' : undefined} className={cn(TOOL, saved === 'failed' && 'border-decrease/60 text-decrease')} disabled={busy} onClick={() => void save(active.id)}>
+                    {saved === 'saved' ? <RiCheckLine aria-hidden size={16} /> : saved === 'failed' ? <RiErrorWarningLine aria-hidden size={16} /> : <RiSaveLine aria-hidden size={16} />}
+                    save
+                  </Button>
+                </Tooltip>
                 <Button size="sm" className={TOOL} onClick={() => void togglePub(active)}>
                   <RiEyeLine aria-hidden size={16} />
                   {active.published_at ? 'unpublish' : 'publish'}
@@ -326,14 +351,12 @@ export function Blog({ onRefused }: { onRefused: () => void }) {
                   delete
                 </Button>
                 {active.published_at && (
-                  <a
+                  <ExternalLink
                     href={`https://blog.nodentity.xyz/${active.slug}`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex h-8 shrink-0 items-center justify-center rounded-control border border-primaryStroke bg-backgroundSecondary px-3 text-sm font-semibold text-textPrimary hover:border-secondaryStroke hover:bg-backgroundTertiary max-md:h-11"
+                    className={buttonClass('secondary', 'sm')}
                   >
                     open live
-                  </a>
+                  </ExternalLink>
                 )}
               </>
             )}
@@ -384,7 +407,7 @@ function preview(md: string): string {
       .replace(/^## (.+)$/gm, '<h2>$1</h2>')
       .replace(/^# (.+)$/gm, '<h1>$1</h1>')
       .replace(/!\[([^\]]*)\]\((\/media\/[^)]+)\)/g, '<img src="/api/blog$2" alt="$1" />')
-      .replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '<a href="$2">$1</a>')
+      .replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer nofollow">$1</a>')
       .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
       .replace(/\*([^*]+)\*/g, '<em>$1</em>')
       .replace(/`([^`]+)`/g, '<code>$1</code>')

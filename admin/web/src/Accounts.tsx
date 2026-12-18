@@ -5,7 +5,7 @@ import { type AccountList, type AccountRow, addAccount, ApiError, type Level, LE
 import { cn } from './cn';
 import { ago } from './Search';
 import { ICON_BUTTON } from './theme';
-import { Avatar, Button, Chip, ConfirmDialog, FIELD, Modal, Notice, Segmented, Tooltip } from './ui';
+import { Avatar, Button, Chip, ConfirmDialog, DoneLabel, FIELD, held, Modal, Notice, Segmented, Tooltip } from './ui';
 
 export const AccountsIcon = RiShieldUserLine;
 
@@ -60,6 +60,7 @@ export function Accounts({ onRefused }: { onRefused: () => void }) {
   const [notice, setNotice] = useState<string | null>(null);
   const [shown, setShown] = useState<Shown | null>(null);
   const [typed, setTyped] = useState('');
+  const [done, setDone] = useState(false);
 
   const fail = useCallback(
     (err: unknown) => {
@@ -97,7 +98,11 @@ export function Accounts({ onRefused }: { onRefused: () => void }) {
       p.kind === 'levels'
         ? setLevels(p.row.id, p.site === 'admin' ? p.to : p.row.admin, p.site === 'stats' ? p.to : p.row.stats).then(() => undefined)
         : p.kind === 'reset'
-          ? resetAccount(p.row.id, typed).then((r) => (r.password ? setShown({ name: r.username, password: r.password }) : setNotice('password set')))
+          ? resetAccount(p.row.id, typed).then((r) => {
+              if (r.password) return setShown({ name: r.username, password: r.password });
+              setDone(true);
+              return held();
+            })
           : removeAccount(p.row.id).then(() => undefined);
     work
       .then(() => {
@@ -105,7 +110,10 @@ export function Accounts({ onRefused }: { onRefused: () => void }) {
         load();
       })
       .catch(fail)
-      .finally(() => setBusy(false));
+      .finally(() => {
+        setBusy(false);
+        setDone(false);
+      });
   };
 
   return (
@@ -131,6 +139,7 @@ export function Accounts({ onRefused }: { onRefused: () => void }) {
         text={text(pending)}
         yes={pending?.kind === 'remove' ? 'remove' : pending?.kind === 'reset' ? 'reset' : 'save'}
         danger={pending?.kind === 'remove'}
+        done={done}
         busy={busy}
         onYes={run}
         onNo={() => setPending(null)}
@@ -158,7 +167,6 @@ export function Accounts({ onRefused }: { onRefused: () => void }) {
           setAdding(false);
           load();
           if (password) setShown({ name, password });
-          else setNotice(`${name} added`);
         }}
         onFail={fail}
       />
@@ -309,6 +317,7 @@ function AddUser({ open, onClose, onMade, onFail }: { open: boolean; onClose: ()
   const [admin, setAdmin] = useState<Level>('view');
   const [stats, setStats] = useState<Level>('view');
   const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -331,9 +340,16 @@ function AddUser({ open, onClose, onMade, onFail }: { open: boolean; onClose: ()
     }
     setBusy(true);
     addAccount(clean, password, admin, stats)
-      .then((r) => onMade(r.username, r.password))
+      .then((r) => {
+        if (r.password) return onMade(r.username, r.password);
+        setDone(true);
+        return held().then(() => onMade(r.username, null));
+      })
       .catch(onFail)
-      .finally(() => setBusy(false));
+      .finally(() => {
+        setBusy(false);
+        setDone(false);
+      });
   };
 
   return (
@@ -349,7 +365,7 @@ function AddUser({ open, onClose, onMade, onFail }: { open: boolean; onClose: ()
             cancel
           </Button>
           <Button id="account-add-submit" size="md" variant="primary" type="submit" form="account-add-form" disabled={busy}>
-            add
+            <DoneLabel done={done}>add</DoneLabel>
           </Button>
         </>
       }

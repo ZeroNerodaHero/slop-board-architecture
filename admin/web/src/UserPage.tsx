@@ -5,7 +5,8 @@ import { ApiError, type AuditLine, avatarUrl, getUser, groupIconUrl, MAIN_SITE, 
 import { cn } from './cn';
 import { groupPath, linkClick } from './nav';
 import { CopyId, Method } from './Search';
-import { Button, buttonClass, Chip, Confirm, Face, GroupIcon, Tooltip } from './ui';
+import { Slot } from './board-kit';
+import { Button, buttonClass, Chip, ConfirmDialog, ExternalLink, Face, GroupIcon, Notice, Tooltip } from './ui';
 
 function when(at: string | null): string {
   if (!at) return 'never';
@@ -75,8 +76,8 @@ export function UserPage({ id, canEdit, onRefused }: { id: string; canEdit: bool
 
   return (
     <div className="flex flex-col gap-4">
-      {error && (
-        <p id="user-error" role="alert" className="text-sm text-decrease">
+      {error && !detail && (
+        <p id="user-error" role="alert" className="py-10 text-center text-sm text-decrease">
           {error}
         </p>
       )}
@@ -86,6 +87,7 @@ export function UserPage({ id, canEdit, onRefused }: { id: string; canEdit: bool
         </p>
       )}
       {detail && <Detail d={detail} canEdit={canEdit} onChanged={load} />}
+      <Notice id="user-reload-error" open={error !== null && detail !== null} text={error ?? ''} onClose={() => setError(null)} />
     </div>
   );
 }
@@ -104,15 +106,13 @@ function Detail({ d, canEdit, onChanged }: { d: UserDetail; canEdit: boolean; on
             </h2>
             {display && display !== u.name && <span className="text-sm text-textSecondary">{display}</span>}
             <Tooltip content="open on the site">
-              <a
+              <ExternalLink
                 href={`${MAIN_SITE}/profile/${encodeURIComponent(u.name)}`}
-                target="_blank"
-                rel="noreferrer"
                 aria-label="open on the site"
                 className="inline-flex h-8 w-8 items-center justify-center rounded-control border border-primaryStroke text-textSecondary transition-[color,background-color,transform] duration-100 hover:bg-backgroundTertiary hover:text-textPrimary active:scale-[0.97] motion-reduce:active:scale-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue max-md:h-11 max-md:w-11"
               >
                 <RiExternalLinkLine aria-hidden size={14} />
-              </a>
+              </ExternalLink>
             </Tooltip>
           </div>
           <div className="flex flex-wrap gap-1">
@@ -296,7 +296,7 @@ function GroupsTile({ d, canEdit, onChanged }: { d: UserDetail; canEdit: boolean
     setError(null);
   };
 
-  const words = ask === null ? `reset group cap ${now} → ${fallback} for ${d.user.name}` : `set group cap ${now} → ${ask ?? now} for ${d.user.name}`;
+  const words = ask === null ? `${now} → ${fallback} for ${d.user.name}` : `${now} → ${ask ?? now} for ${d.user.name}`;
 
   return (
     <div id="group-cap" className="col-span-2 flex min-w-0 flex-col gap-1 border-t border-primaryStroke pt-2">
@@ -345,7 +345,18 @@ function GroupsTile({ d, canEdit, onChanged }: { d: UserDetail; canEdit: boolean
           </Tooltip>
         )}
       </dd>
-      <Confirm id="group-cap-ask" open={ask !== undefined} text={words} error={error} busy={busy} onConfirm={() => save(ask ?? null)} onCancel={cancel} />
+      <ConfirmDialog
+        id="group-cap-ask"
+        open={ask !== undefined}
+        heading={ask === null ? 'reset group cap' : 'set group cap'}
+        text={words}
+        yes={ask === null ? 'reset cap' : 'set cap'}
+        busy={busy}
+        onYes={() => save(ask ?? null)}
+        onNo={cancel}
+      >
+        <Slot error={error} />
+      </ConfirmDialog>
     </div>
   );
 }
@@ -360,10 +371,7 @@ function Groups({ d }: { d: UserDetail }) {
       type="button"
       aria-pressed={owned}
       onClick={() => setOwned((v) => !v)}
-      className={cn(
-        'inline-flex h-9 shrink-0 items-center gap-1.5 rounded-control border px-2 text-xs font-semibold transition-[color,background-color,border-color,transform] duration-100 active:scale-[0.97] motion-reduce:active:scale-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue md:h-6',
-        owned ? 'border-primaryBlue bg-primaryBlue text-background hover:border-primaryBlueHover hover:bg-primaryBlueHover' : 'border-primaryStroke text-textSecondary hover:border-secondaryStroke hover:text-textPrimary'
-      )}
+      className={buttonClass('secondary', 'sm', cn(owned && 'border-primaryBlue text-primaryBlue hover:border-primaryBlue'))}
     >
       is owner
       <span className="tabular-nums">{mine.length}</span>

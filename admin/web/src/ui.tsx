@@ -1,5 +1,5 @@
-import { RiCloseLine } from '@remixicon/react';
-import { type ButtonHTMLAttributes, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { RiCheckLine, RiCloseLine } from '@remixicon/react';
+import { type AnchorHTMLAttributes, type ButtonHTMLAttributes, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 
 import { AVATAR_SIZE } from './avatar-data';
 import { cn } from './cn';
@@ -43,6 +43,23 @@ interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 
 export function Button({ variant = 'secondary', size = 'sm', className, type = 'button', ...props }: ButtonProps) {
   return <button type={type} className={buttonClass(variant, size, className)} {...props} />;
+}
+
+export const EXTERNAL_REL = 'noopener noreferrer nofollow';
+
+export function ExternalLink(props: Omit<AnchorHTMLAttributes<HTMLAnchorElement>, 'target' | 'rel'> & { href: string }) {
+  return <a {...props} target="_blank" rel={EXTERNAL_REL} />;
+}
+
+export const held = () => new Promise<void>((done) => window.setTimeout(done, 700));
+
+export function DoneLabel({ done, children }: { done: boolean; children: ReactNode }) {
+  return (
+    <span className="grid place-items-center [&>*]:col-start-1 [&>*]:row-start-1">
+      <span className={cn(done && 'invisible')}>{children}</span>
+      {done && <RiCheckLine role="img" aria-label="done" size={16} />}
+    </span>
+  );
 }
 
 const GAP = 6;
@@ -99,45 +116,6 @@ export function Tooltip({ content, children }: { content: string | null; childre
         {content}
       </span>
     </span>
-  );
-}
-
-export function Confirm({ id, open, text, error, busy, onConfirm, onCancel }: { id: string; open: boolean; text: string; error: string | null; busy: boolean; onConfirm: () => void; onCancel: () => void }) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    if (open && !el.open) el.showModal();
-    if (!open && el.open) el.close();
-  }, [open]);
-  return (
-    <dialog
-      ref={ref}
-      id={id}
-      aria-labelledby={`${id}-text`}
-      onCancel={(e) => {
-        e.preventDefault();
-        if (!busy) onCancel();
-      }}
-      className="w-[min(22rem,calc(100vw-2rem))] rounded-panel border border-secondaryStroke bg-backgroundSecondary p-4 text-textPrimary backdrop:bg-background/70"
-    >
-      <div className="flex flex-col gap-3">
-        <p id={`${id}-text`} className="text-sm font-semibold">
-          {text}
-        </p>
-        <p aria-live="polite" className={cn('text-sm text-decrease', !error && 'sr-only')}>
-          {error}
-        </p>
-        <div className="flex justify-end gap-2">
-          <Button id={`${id}-cancel`} disabled={busy} onClick={onCancel}>
-            cancel
-          </Button>
-          <Button id={`${id}-confirm`} variant="primary" disabled={busy} onClick={onConfirm}>
-            confirm
-          </Button>
-        </div>
-      </div>
-    </dialog>
   );
 }
 
@@ -261,6 +239,7 @@ export function ConfirmDialog({
   yes,
   no = 'cancel',
   danger = false,
+  done = false,
   busy,
   onYes,
   onNo,
@@ -273,6 +252,7 @@ export function ConfirmDialog({
   yes: string;
   no?: string;
   danger?: boolean;
+  done?: boolean;
   busy: boolean;
   onYes: () => void;
   onNo: () => void;
@@ -291,7 +271,7 @@ export function ConfirmDialog({
             {no}
           </Button>
           <Button id={`${id}-yes`} size="md" variant={danger ? 'outline-danger' : 'primary'} disabled={busy} onClick={onYes}>
-            {yes}
+            <DoneLabel done={done}>{yes}</DoneLabel>
           </Button>
         </>
       }

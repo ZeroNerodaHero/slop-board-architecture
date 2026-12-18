@@ -4,7 +4,7 @@ import { ApiError, getOverview, type Overview as Data, type Range } from './api'
 import { Chart, type ChartKind, NoHistory } from './Chart';
 import { cn } from './cn';
 import { Module, ModuleGrid } from './Grid';
-import { Button } from './ui';
+import { ConfirmDialog, Segmented } from './ui';
 
 const RANGE_KEY = 'admin.range';
 const RANGES: Range[] = ['24h', '7d', '30d'];
@@ -22,28 +22,6 @@ function per(step: number): string {
 
 const sum = (v: number[]) => v.reduce((a, b) => a + b, 0);
 const last = (v: number[]) => v[v.length - 1] ?? 0;
-
-function RangePick({ value, onPick }: { value: Range; onPick: (r: Range) => void }) {
-  return (
-    <div role="group" aria-label="range" className="flex gap-1">
-      {RANGES.map((r) => (
-        <button
-          key={r}
-          id={`range-${r}`}
-          type="button"
-          aria-pressed={value === r}
-          onClick={() => onPick(r)}
-          className={cn(
-            'inline-flex h-9 shrink-0 items-center gap-1.5 rounded-control border px-2 text-xs font-semibold transition-[color,background-color,border-color,transform] duration-100 active:scale-[0.97] motion-reduce:active:scale-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue md:h-6',
-            value === r ? 'border-primaryBlue bg-primaryBlue text-background hover:border-primaryBlueHover hover:bg-primaryBlueHover' : 'border-primaryStroke text-textSecondary hover:border-secondaryStroke hover:text-textPrimary'
-          )}
-        >
-          {r}
-        </button>
-      ))}
-    </div>
-  );
-}
 
 function Tile({ id, label, value, sub }: { id: string; label: string; value: number | null; sub?: string }) {
   return (
@@ -89,8 +67,6 @@ function graphs(d: Data): Graph[] {
   return [
     { id: 'users', heading: 'users', sub: 'total signups', c: 6, r: 3, kind: 'line', unit: 'users', values: cu.signups, headline: last(cu.signups).toLocaleString() },
     { id: 'signups', heading: 'signups', sub: p, c: 4, r: 3, kind: 'bar', unit: 'signups', values: s.signups, headline: inRange(s.signups) },
-    { id: 'online', heading: 'users online', sub: 'over time', c: 6, r: 3, kind: 'line', unit: 'online', values: null, why: 'presence is not sampled yet' },
-    { id: 'messages-total', heading: 'messages', sub: 'total', c: 4, r: 3, kind: 'line', unit: 'messages', values: null, why: 'chat lines are not kept' },
     {
       id: 'messages',
       heading: 'messages',
@@ -103,17 +79,16 @@ function graphs(d: Data): Graph[] {
       headline: d.messages ? inRange(d.messages.per) : undefined,
       why: 'chat is not answering'
     },
-    { id: 'dms', heading: 'dms', sub: 'per day', c: 5, r: 2, kind: 'bar', unit: 'dms', values: null, why: 'dm times need read access' },
+    { id: 'groups-total', heading: 'groups', sub: 'total', c: 4, r: 3, kind: 'line', unit: 'groups', values: cu.groups, headline: last(cu.groups).toLocaleString() },
     { id: 'follows', heading: 'follows', sub: p, c: 5, r: 2, kind: 'bar', unit: 'follows', values: s.follows, headline: inRange(s.follows) },
-    { id: 'groups-total', heading: 'groups', sub: 'total', c: 4, r: 2, kind: 'line', unit: 'groups', values: cu.groups, headline: last(cu.groups).toLocaleString() },
-    { id: 'groups', heading: 'groups made', sub: p, c: 3, r: 2, kind: 'bar', unit: 'groups', values: s.groups, headline: inRange(s.groups) },
     { id: 'joins', heading: 'group joins', sub: p, c: 5, r: 2, kind: 'bar', unit: 'joins', values: s.joins, headline: inRange(s.joins) },
     { id: 'members-total', heading: 'memberships', sub: 'total', c: 5, r: 2, kind: 'line', unit: 'memberships', values: cu.joins, headline: last(cu.joins).toLocaleString() },
-    { id: 'follows-total', heading: 'follows', sub: 'total', c: 4, r: 2, kind: 'line', unit: 'follows', values: cu.follows, headline: last(cu.follows).toLocaleString() },
+    { id: 'follows-total', heading: 'follows', sub: 'total', c: 5, r: 2, kind: 'line', unit: 'follows', values: cu.follows, headline: last(cu.follows).toLocaleString() },
+    { id: 'groups', heading: 'groups made', sub: p, c: 3, r: 2, kind: 'bar', unit: 'groups', values: s.groups, headline: inRange(s.groups) },
     { id: 'channels', heading: 'channels made', sub: p, c: 3, r: 2, kind: 'bar', unit: 'channels', values: s.channels, headline: inRange(s.channels) },
-    { id: 'emotes', heading: 'emotes added', sub: p, c: 3, r: 2, kind: 'bar', unit: 'emotes', values: s.emotes, headline: inRange(s.emotes) },
-    { id: 'links', heading: 'logins linked', sub: p, c: 4, r: 2, kind: 'bar', unit: 'links', values: s.links, headline: inRange(s.links) },
-    { id: 'bans', heading: 'group bans', sub: p, c: 3, r: 2, kind: 'bar', unit: 'bans', values: s.bans, headline: inRange(s.bans) }
+    { id: 'emotes', heading: 'emotes added', sub: p, c: 4, r: 2, kind: 'bar', unit: 'emotes', values: s.emotes, headline: inRange(s.emotes) },
+    { id: 'links', heading: 'logins linked', sub: p, c: 5, r: 2, kind: 'bar', unit: 'links', values: s.links, headline: inRange(s.links) },
+    { id: 'bans', heading: 'group bans', sub: p, c: 5, r: 2, kind: 'bar', unit: 'bans', values: s.bans, headline: inRange(s.bans) }
   ];
 }
 
@@ -121,6 +96,7 @@ export function Overview({ onRefused, hidden }: { onRefused: () => void; hidden?
   const [range, setRange] = useState<Range>(savedRange);
   const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
   const [tries, setTries] = useState(0);
 
   useEffect(() => {
@@ -133,6 +109,7 @@ export function Overview({ onRefused, hidden }: { onRefused: () => void; hidden?
         if (!live) return;
         if (err instanceof ApiError && err.status === 403) return onRefused();
         setError(err instanceof ApiError ? err.message : 'overview failed');
+        setFailed(true);
       });
     return () => {
       live = false;
@@ -153,14 +130,8 @@ export function Overview({ onRefused, hidden }: { onRefused: () => void; hidden?
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="text-base font-semibold">overview</h2>
         <span className="ml-auto" />
-        <RangePick value={range} onPick={pick} />
+        <Segmented id="range" label="range" value={range} options={RANGES} onPick={pick} />
       </div>
-      {error && (
-        <div className="flex items-center gap-3">
-          <p className="text-sm text-decrease">{error}</p>
-          <Button onClick={() => setTries((n) => n + 1)}>retry</Button>
-        </div>
-      )}
       <ModuleGrid id="overview-tiles">
         <Tile id="tile-users" label="users" value={t?.users ?? null} />
         <Tile id="tile-new" label={`new in ${range}`} value={newUsers} />
@@ -184,6 +155,20 @@ export function Overview({ onRefused, hidden }: { onRefused: () => void; hidden?
           </p>
         )
       )}
+      <ConfirmDialog
+        id="overview-error"
+        open={failed}
+        heading="couldn't load overview"
+        text={error ?? undefined}
+        yes="retry"
+        no="close"
+        busy={false}
+        onYes={() => {
+          setFailed(false);
+          setTries((n) => n + 1);
+        }}
+        onNo={() => setFailed(false)}
+      />
     </div>
   );
 }

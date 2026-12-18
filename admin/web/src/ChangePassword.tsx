@@ -1,7 +1,7 @@
 import { type FormEvent, useEffect, useState } from 'react';
 
 import { ApiError, changePassword } from './api';
-import { Button, FIELD, Modal, Notice } from './ui';
+import { Button, DoneLabel, FIELD, held, Modal, Notice } from './ui';
 
 export function ChangePassword({ open, user, onClose, onRefused }: { open: boolean; user: string; onClose: () => void; onRefused: () => void }) {
   const [old, setOld] = useState('');
@@ -9,6 +9,7 @@ export function ChangePassword({ open, user, onClose, onRefused }: { open: boole
   const [again, setAgain] = useState('');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [done, setDone] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -23,8 +24,8 @@ export function ChangePassword({ open, user, onClose, onRefused }: { open: boole
     setBusy(true);
     changePassword(old, next, again)
       .then(() => {
-        onClose();
-        setNotice('password changed');
+        setDone(true);
+        return held().then(onClose);
       })
       .catch((err: unknown) => {
         if (err instanceof ApiError && err.status === 403 && err.need === 'login') {
@@ -34,7 +35,10 @@ export function ChangePassword({ open, user, onClose, onRefused }: { open: boole
         }
         setNotice(err instanceof ApiError ? err.message : 'something went wrong');
       })
-      .finally(() => setBusy(false));
+      .finally(() => {
+        setBusy(false);
+        setDone(false);
+      });
   };
 
   const field = (id: string, label: string, placeholder: string, value: string, set: (v: string) => void, auto: string) => (
@@ -58,7 +62,7 @@ export function ChangePassword({ open, user, onClose, onRefused }: { open: boole
               cancel
             </Button>
             <Button id="password-change-save" size="md" variant="primary" type="submit" form="password-change-form" disabled={busy}>
-              save
+              <DoneLabel done={done}>save</DoneLabel>
             </Button>
           </>
         }

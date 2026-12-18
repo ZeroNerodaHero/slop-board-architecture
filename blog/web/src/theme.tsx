@@ -1,28 +1,28 @@
-import { useEffect, useState } from 'react';
+import { RiMoonLine, RiSunLine } from '@remixicon/react';
+import { useState } from 'react';
+
+import { buttonClass, Tooltip } from './ui';
 
 const KEY = 'blog-theme';
 
+export function applySavedTheme() {
+  document.documentElement.dataset.theme = localStorage.getItem(KEY) === 'paper' ? 'paper' : 'dark';
+}
+
 export function ThemeToggle() {
-  const [paper, setPaper] = useState(false);
-  useEffect(() => {
-    const saved = localStorage.getItem(KEY);
-    const p = saved === 'paper';
-    setPaper(p);
-    document.documentElement.dataset.theme = p ? 'paper' : 'dark';
-  }, []);
+  const [paper, setPaper] = useState(() => document.documentElement.dataset.theme === 'paper');
   const flip = () => {
     const next = !paper;
     setPaper(next);
     document.documentElement.dataset.theme = next ? 'paper' : 'dark';
     localStorage.setItem(KEY, next ? 'paper' : 'dark');
   };
+  const label = paper ? 'dark theme' : 'paper theme';
   return (
-    <button
-      type="button"
-      onClick={flip}
-      className="rounded-control border border-primaryStroke px-3 py-1.5 text-xs font-semibold text-textSecondary hover:bg-backgroundTertiary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue"
-    >
-      {paper ? 'dark' : 'paper'}
-    </button>
+    <Tooltip content={label}>
+      <button id="blog-theme" type="button" aria-label={label} onClick={flip} className={buttonClass('h-9 w-9 max-md:h-11 max-md:w-11')}>
+        {paper ? <RiMoonLine aria-hidden size={16} /> : <RiSunLine aria-hidden size={16} />}
+      </button>
+    </Tooltip>
   );
 }
