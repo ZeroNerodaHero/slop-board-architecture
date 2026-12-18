@@ -107,6 +107,8 @@ export function BoardColumn({
   useLayoutEffect(() => {
     if (open) {
       prev.current = { slug, open: true }
+      if (inner.current) inner.current.style.minHeight = ''
+      if (scroller.current) scroller.current.scrollTop = 0
       return
     }
     const box = scroller.current
