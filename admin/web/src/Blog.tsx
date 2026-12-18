@@ -100,6 +100,11 @@ export function Blog({ onRefused }: { onRefused: () => void }) {
     if (state === 'saved') savedTimer.current = window.setTimeout(() => setSaved('idle'), 1500);
   };
 
+  const openId = () => {
+    const p = shown.current;
+    return p && p !== 'new' ? p.id : null;
+  };
+
   const live = (id: string) => {
     const p = shown.current;
     return p && p !== 'new' && p.id === id && p.published_at ? p : null;
@@ -199,7 +204,7 @@ export function Blog({ onRefused }: { onRefused: () => void }) {
         headers: { 'content-type': 'application/octet-stream' },
         body: await file.arrayBuffer()
       });
-      if (shown.current !== p) return;
+      if (openId() !== p.id) return;
       insert(`![${file.name}](${json.url})`);
     } catch (e) {
       fail(e, 'upload failed');
@@ -232,7 +237,9 @@ export function Blog({ onRefused }: { onRefused: () => void }) {
       });
       if (shown.current === 'new') {
         setActive(p);
-        if (latest.current.slug !== p.slug) setForm({ ...latest.current, slug: p.slug });
+        const typed = latest.current !== f;
+        if (latest.current.slug === f.slug && latest.current.slug !== p.slug) setForm({ ...latest.current, slug: p.slug });
+        if (typed) scheduleSave();
       }
       reload();
     } catch (e) {
@@ -268,7 +275,7 @@ export function Blog({ onRefused }: { onRefused: () => void }) {
     setBusy(true);
     try {
       await blog<void>(`/posts/${drop.id}`, { method: 'DELETE' });
-      if (isOpen && shown.current === open) setActive(null);
+      if (isOpen && openId() === drop.id) setActive(null);
       setDrop(null);
       reload();
     } catch (e) {
@@ -282,7 +289,7 @@ export function Blog({ onRefused }: { onRefused: () => void }) {
   const keepLink = () => {
     const p = relink ? live(relink) : null;
     setRelink(null);
-    if (p) edit({ slug: p.slug }, false);
+    if (p) edit({ slug: p.slug });
   };
 
   const moveLink = async () => {
