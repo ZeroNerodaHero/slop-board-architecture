@@ -1,6 +1,6 @@
 import { RiPhoneLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
-import { useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 
 import { acceptDmCall, declineDmCall, dmRingAtom } from '@/infra/atoms/dm-call-atoms';
@@ -15,7 +15,21 @@ export function CallRing() {
   const mobile = useIsMobile();
   const ref = useRef<HTMLElement | null>(null);
 
+  const id = ring?.id ?? null;
+
   useStackedWindow(ref, 'ring', ring !== null);
+
+  useEffect(() => {
+    if (id === null) return;
+    const before = document.activeElement;
+    if (before === null || before === document.body) ref.current?.focus();
+    const section = ref.current;
+    return () => {
+      const now = document.activeElement;
+      if (now && now !== document.body && !section?.contains(now)) return;
+      if (before instanceof HTMLElement && before !== document.body && before.isConnected) before.focus();
+    };
+  }, [id]);
 
   if (!ring) return null;
   return createPortal(
@@ -26,8 +40,14 @@ export function CallRing() {
       aria-label={`${ring.from} is calling you`}
       aria-describedby="call-ring-word"
       data-call-id={ring.id}
+      tabIndex={-1}
+      onKeyDown={(e) => {
+        if (e.key !== 'Escape' || e.defaultPrevented) return;
+        e.stopPropagation();
+        declineDmCall();
+      }}
       className={cn(
-        'fixed flex items-center gap-3 rounded-panel border border-primaryStroke bg-backgroundSecondary p-3 text-sm',
+        'fixed flex items-center gap-3 rounded-panel border border-primaryStroke bg-backgroundSecondary p-3 text-sm outline-none focus-visible:border-primaryBlue',
         mobile ? 'inset-x-2 top-[calc(env(safe-area-inset-top)+0.5rem)]' : 'right-6 top-6 w-80'
       )}
     >
