@@ -9,7 +9,9 @@ the api's own limits (rate-limits.md), not instead of them.
   missing. try again` / `human check failed. try again`), and so is a siteverify that could not
   be reached: it fails closed.
 - **pages**: `frontend/src/shared-components/Turnstile.tsx`. Asks `GET /api/config/turnstile`
-  (`{enabled, siteKey}`, never the secret) once per page load. Off: draws nothing, loads no
+  (`{enabled, siteKey}`, never the secret) once per page load. The answer says
+  `public, max-age=0, s-maxage=30`: the browser keeps nothing, the edge cache keeps a signed-out
+  answer 30 seconds. Off: draws nothing, loads no
   script, the forms work as before. On: loads Cloudflare's script once, renders the widget in the
   log in / sign up dialog (`AuthForm.tsx`) and the
   name pick (`OAuthPage.tsx`), and keeps the submit disabled until it has a token. The token goes
@@ -61,6 +63,9 @@ TURNSTILE_SECRET=<secret key>
 Then restart the api: `docker compose up -d api`. Config is read once at boot. The log says
 `turnstile: on for signup and login`. `TURNSTILE_ENABLED=true` with either key empty logs an
 error and stays off; nothing crashes.
+
+Signed-in pages see it at once; signed-out ones within about 30 seconds (the edge cache). A page
+already open keeps the old answer until it is reloaded.
 
 Check: `curl https://nodentity.xyz/api/config/turnstile` answers `{"enabled":true,"siteKey":"..."}`,
 and the log in dialog shows the widget.
@@ -115,8 +120,8 @@ bounds.
 ## Rollback
 
 1. `TURNSTILE_ENABLED=false` in `.env`, then `docker compose up -d api`. The api stops asking for
-   a token, `/api/config/turnstile` says off, and the pages stop drawing the widget on their next
-   load. No page deploy needed; a page already open sends a token the api ignores.
+   a token, `/api/config/turnstile` says off (signed out: within about 30 seconds, the edge cache), and the pages stop
+   drawing the widget on their next load. No page deploy needed; a page already open sends a token the api ignores.
 2. Delete the rate limiting rule: **Security**, **WAF**, **Rate limiting rules**, the rule's
    menu, **Delete**.
 

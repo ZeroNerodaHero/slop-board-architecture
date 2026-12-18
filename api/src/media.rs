@@ -42,6 +42,7 @@ pub(crate) fn not_modified(etag: HeaderValue, cache: HeaderValue) -> Response {
 }
 
 pub(crate) const PROVIDERS_CACHE: &str = "public, max-age=300";
+pub(crate) const TURNSTILE_CONFIG_CACHE: &str = "public, max-age=0, s-maxage=30";
 pub(crate) const EMOTE_LOOKUP_CACHE: &str = "public, max-age=60";
 
 pub(crate) fn public_cache(value: &'static str) -> impl FnMut(Response) -> std::future::Ready<Response> + Clone + Send + 'static {

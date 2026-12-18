@@ -700,7 +700,7 @@ non-2xx, an answer that does not parse) is refused like a bad one.
 `pub`: The human check, before anything expensive. Ok at once while off. `ip` is `client_ip`'s;
 `?` (not known) is left out of the ask.
 
-`async fn public_config`: `GET /api/config/turnstile`: `{ enabled, siteKey }` for the widget. Public.
+`async fn public_config`: `GET /api/config/turnstile`: `{ enabled, siteKey }` for the widget. Public, `Cache-Control: public, max-age=0, s-maxage=30`, counted by address (no login lookup).
 
 ## build and config files
 

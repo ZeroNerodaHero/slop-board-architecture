@@ -44,6 +44,7 @@ pub(crate) const UPLOAD: Rule = rule("upload", 60, 3600, Key::Who);
 pub(crate) const VIDEO_UPLOAD: Rule = rule("video-upload", 12, 3600, Key::Who);
 pub(crate) const SHIELD_BLOB: Rule = rule("shield-blob", 300, 3600, Key::Who);
 pub(crate) const REPORT: Rule = rule("report", 120, 60, Key::Ip);
+pub(crate) const PUBLIC_CONFIG: Rule = rule("config", 600, 60, Key::Ip);
 
 pub(crate) const CHAT_SOCKET: Rule = rule("chat-socket", 60, 60, Key::Ip);
 pub(crate) const HISTORY: Rule = rule("history", 300, 60, Key::Ip);
@@ -67,6 +68,7 @@ pub(crate) fn api_rule(method: &Method, path: &str) -> Rule {
         "/api/feed" if read => rule("board-feed", 60, 60, Key::Ip),
         "/api/board-threads" if read => rule("board-lists", 60, 60, Key::Ip),
         "/api/blog" if read => rule("blog", 30, 60, Key::Ip),
+        "/api/config/turnstile" if read => PUBLIC_CONFIG,
         _ if read => READ,
         "/api/chat-videos" | "/api/shield/media/check/video" => VIDEO_UPLOAD,
         "/api/shield/blobs" if method == Method::POST => SHIELD_BLOB,
@@ -278,6 +280,9 @@ mod tests {
         assert_eq!(api_rule(&get, "/api/og/head/{*rest}"), PAGE);
         assert_eq!(api_rule(&post, "/api/login"), AUTH);
         assert_eq!(api_rule(&get, "/api/me"), READ);
+        assert_eq!(api_rule(&get, "/api/config/turnstile"), PUBLIC_CONFIG);
+        assert_eq!(PUBLIC_CONFIG.key, Key::Ip, "the public config is counted by address, with no login lookup");
+        assert_eq!(PUBLIC_CONFIG.max, READ.max);
         assert_eq!(api_rule(&get, "/api/oauth/{provider}/start"), OAUTH);
         assert_eq!(api_rule(&get, "/api/oauth/{provider}/callback"), OAUTH);
         assert_eq!(api_rule(&post, "/api/oauth/{provider}/unlink"), OAUTH);
