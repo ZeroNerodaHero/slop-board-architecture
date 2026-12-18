@@ -13,13 +13,13 @@ const link = (href: string, label: string, key: string) => <PostLink key={key} h
 export function FormatDialog({ id, onClose }: { id: string; onClose: () => void }) {
   return (
     <ConfirmDialog id={id} title="format" closable alone yes="ok" onYes={onClose} onNo={onClose}>
-      <table className="w-full text-left">
+      <table className="w-full text-left max-md:table-fixed">
         <tbody>
           {FORMAT_ROWS.map((row) => {
             const line = parseLine(row)
             return (
               <tr key={row}>
-                <td className="py-1.5 pr-4 align-baseline font-code text-xs text-textSecondary">{row}</td>
+                <td className="py-1.5 pr-4 align-baseline font-code text-xs text-textSecondary max-md:w-3/5 max-md:[overflow-wrap:anywhere]">{row}</td>
                 <td className={cn('py-1.5 align-baseline text-sm leading-relaxed text-textPrimary', lineClass(line))}>
                   {renderInline(line.parts, { link })}
                 </td>

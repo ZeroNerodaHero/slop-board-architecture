@@ -320,6 +320,10 @@ test('quote links work as before and only count outside links', () => {
   assert.equal(fmt('*>>12 yes*'), '*q(12) yes*')
   assert.equal(fmt('**hi** >>9'), 'strong(hi) q(9)')
   assert.deepEqual(quoteIds('>>1 [>>2](https://a.example) >>3'), [1, 3])
+  assert.equal(fmt('https://example.com/>>123'), 'https://example.com/q(123)')
+  assert.equal(fmt('see https://example.com>>45 ok'), 'see https://example.comq(45) ok')
+  assert.deepEqual(quoteIds('https://example.com/>>123 and http://a.example/x>>9'), [123, 9])
+  assert.ok(!parseInline('https://example.com/>>123', ORIGIN).some((part) => part.kind === 'link'))
   assert.match(html('>>7'), /<button>&gt;&gt;7<\/button>/)
 })
 

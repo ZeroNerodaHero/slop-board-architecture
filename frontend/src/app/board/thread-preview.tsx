@@ -20,7 +20,7 @@ const INERT = {
 }
 
 function Line({ line }: { line: string }) {
-  if (!line) return <div>{' '}</div>
+  if (!line) return <div>{'\u00a0'}</div>
   const parsed = parseLine(line)
   return <div className={lineClass(parsed) || undefined}>{renderInline(parsed.parts, INERT)}</div>
 }

@@ -82,6 +82,11 @@ function bareEnd(line: string, from: number, to: number): number {
   return end
 }
 
+function quoteAt(line: string, at: number): boolean {
+  const digit = line.charAt(at + 2)
+  return line.charAt(at) === '>' && line.charAt(at + 1) === '>' && digit >= '0' && digit <= '9'
+}
+
 function startsHttp(text: string, at: number): number {
   const head = text.slice(at, at + 8).toLowerCase()
   if (head.startsWith('https://')) return 8
@@ -214,7 +219,7 @@ function tokens(line: string, origin?: string): Token[] {
     }
     if ((ch === 'h' || ch === 'H') && startsHttp(line, i) && !wordChar(charBefore(line, i))) {
       let j = i
-      while (j < line.length && !space(line.charAt(j))) j++
+      while (j < line.length && !space(line.charAt(j)) && !quoteAt(line, j)) j++
       j = bareEnd(line, i, j)
       flush(i)
       out.push({ kind: 'bare', text: line.slice(i, j) })

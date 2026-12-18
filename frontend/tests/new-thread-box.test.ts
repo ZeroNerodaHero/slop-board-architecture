@@ -58,6 +58,7 @@ test('the preview draws text through the post formatter and links as plain blue 
   assert.match(preview, /parseLine\(line\)/)
   assert.match(preview, /renderInline\(parsed\.parts, INERT\)/)
   assert.doesNotMatch(preview, /dangerouslySetInnerHTML|<a |ExternalLink/)
+  assert.match(preview, /if \(!line\) return <div>\{'\\u00a0'\}<\/div>/)
 })
 
 test('the page hands the box its title and post limit', () => {
