@@ -18,10 +18,19 @@ pub struct PostPublic {
     title: String,
     description: String,
     body_html: String,
+    #[serde(skip)]
+    body_md: String,
     published_at: Option<DateTime<Utc>>,
     updated_at: DateTime<Utc>,
     author: String,
     tags: Vec<String>,
+}
+
+impl PostPublic {
+    fn fresh(mut self) -> Self {
+        self.body_html = md::render(&self.body_md);
+        self
+    }
 }
 
 
@@ -59,18 +68,19 @@ pub struct ListQuery {
 
 pub async fn public_list(State(app): State<App>) -> Result<Response, ApiError> {
     let rows: Vec<PostPublic> = sqlx::query_as(
-        "SELECT slug, title, description, body_html, published_at, updated_at, author, tags FROM blog_posts
+        "SELECT slug, title, description, body_html, body_md, published_at, updated_at, author, tags FROM blog_posts
          WHERE published_at IS NOT NULL AND published_at <= NOW()
          ORDER BY published_at DESC",
     )
     .fetch_all(&app.db)
     .await?;
+    let rows: Vec<PostPublic> = rows.into_iter().map(PostPublic::fresh).collect();
     Ok(with_cache(Json(rows).into_response(), 60))
 }
 
 pub async fn public_one(State(app): State<App>, Path(slug): Path<String>) -> Result<Response, ApiError> {
     let row: Option<PostPublic> = sqlx::query_as(
-        "SELECT slug, title, description, body_html, published_at, updated_at, author, tags FROM blog_posts
+        "SELECT slug, title, description, body_html, body_md, published_at, updated_at, author, tags FROM blog_posts
          WHERE slug = $1 AND published_at IS NOT NULL AND published_at <= NOW()",
     )
     .bind(slug.to_ascii_lowercase())
@@ -79,7 +89,7 @@ pub async fn public_one(State(app): State<App>, Path(slug): Path<String>) -> Res
     let Some(post) = row else {
         return Err(ApiError::NotFound);
     };
-    Ok(with_cache(Json(post).into_response(), 60))
+    Ok(with_cache(Json(post.fresh()).into_response(), 60))
 }
 
 pub async fn admin_list(State(app): State<App>, headers: HeaderMap, Query(q): Query<ListQuery>) -> Result<Json<Vec<PostAdmin>>, ApiError> {
@@ -380,6 +390,28 @@ mod tests {
         assert!(html.contains("<table>"));
         assert!(html.contains("<blockquote>"));
         assert!(!html.contains("<script"));
+    }
+
+    #[test]
+    fn readers_get_the_current_rendering_not_the_saved_one() {
+        let body_md = "see [a & b](https://x.test/?a=1&b=2) and [top](#top)\n\n<kbd>k</kbd>";
+        let stale = PostPublic {
+            slug: "s".into(),
+            title: "t".into(),
+            description: String::new(),
+            body_html: "<p>old broken output</p>".into(),
+            body_md: body_md.into(),
+            published_at: None,
+            updated_at: Utc::now(),
+            author: "a".into(),
+            tags: vec![],
+        };
+        let post = stale.fresh();
+        assert_eq!(post.body_html, md::render(body_md));
+        assert!(!post.body_html.contains("old broken output"));
+        let json = serde_json::to_value(&post).unwrap();
+        assert_eq!(json["body_html"], md::render(body_md));
+        assert!(json.get("body_md").is_none());
     }
 
     #[test]

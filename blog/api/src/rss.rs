@@ -13,18 +13,22 @@ struct Row {
     title: String,
     description: String,
     body_html: String,
+    body_md: String,
     published_at: Option<DateTime<Utc>>,
     updated_at: DateTime<Utc>,
 }
 
 pub async fn feed(State(app): State<App>) -> Result<Response, ApiError> {
-    let rows: Vec<Row> = sqlx::query_as(
-        "SELECT slug, title, description, body_html, published_at, updated_at FROM blog_posts
+    let mut rows: Vec<Row> = sqlx::query_as(
+        "SELECT slug, title, description, body_html, body_md, published_at, updated_at FROM blog_posts
          WHERE published_at IS NOT NULL AND published_at <= NOW()
          ORDER BY published_at DESC LIMIT 50",
     )
     .fetch_all(&app.db)
     .await?;
+    for row in &mut rows {
+        row.body_html = crate::md::render(&row.body_md);
+    }
     let mut res = build(&app.public_url, &rows).into_response();
     res.headers_mut()
         .insert(header::CONTENT_TYPE, "application/rss+xml; charset=utf-8".parse().unwrap());
@@ -178,6 +182,7 @@ mod tests {
             title: "a < b & \"c\"".into(),
             description: description.into(),
             body_html: body_html.into(),
+            body_md: String::new(),
             published_at: Some(at("2026-01-02T03:04:05Z")),
             updated_at: at("2026-02-03T04:05:06Z"),
         }
