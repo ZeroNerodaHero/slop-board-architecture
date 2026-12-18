@@ -3,7 +3,7 @@ import { type MouseEvent, type PointerEvent, type ReactNode, useCallback, useLay
 import { flushSync } from 'react-dom'
 import { Link, useSearchParams } from 'react-router-dom'
 
-import { BoardHead, BoardSearch, CatalogGrid, NoThreads, OpText, opLines, useBoardQuery } from '@/app/board/catalog'
+import { BoardHead, BoardSearch, CatalogGrid, NoThreads, OpText, opLines } from '@/app/board/catalog'
 import { useNow } from '@/app/board/clock'
 import { boardColor } from '@/app/board/data'
 import { HideWordsButton } from '@/app/board/prefs'
@@ -294,6 +294,7 @@ function ThreadRow({
 function ThreadSidebarList({
   board,
   active,
+  total,
   currentSlug,
   variant,
   cols,
@@ -301,14 +302,14 @@ function ThreadSidebarList({
 }: {
   board: string
   active: ThreadCard[]
+  total: number | null
   currentSlug: string
   variant: ListVariant
   cols: 2 | 3
   onPick?: () => void
 }) {
   const now = useNow()
-  const searching = !!useBoardQuery(board).trim()
-  if (active.length === 0) return <NoThreads id="thread-list-empty" searching={searching} className="py-8 text-xs" />
+  if (active.length === 0) return <NoThreads id="thread-list-empty" total={total} className="py-8 text-xs" />
   return (
     <div className="flex flex-col gap-2">
       <ul
@@ -424,12 +425,14 @@ function Head({ board, count, color }: { board: string; count: number | string; 
 export function ThreadSidebar({
   board,
   active,
+  total,
   currentSlug,
   catalog = false,
   loading = false
 }: {
   board: Board
   active: ThreadCard[]
+  total: number | null
   currentSlug: string
   catalog?: boolean
   loading?: boolean
@@ -450,7 +453,6 @@ export function ThreadSidebar({
   const [band] = useMeasuredBand(asideRef, width)
   const laid = layoutOf(manual, band)
   const color = boardColor(board.hue)
-  const searching = !!useBoardQuery(board.slug).trim()
   const holdKey = `${laid.variant}-${laid.cols}-${width}`
   const held = useRef(holdKey)
   const threadHeld = useRef(currentSlug)
@@ -584,7 +586,7 @@ export function ThreadSidebar({
     >
       {catalog ? (
         <div className="p-1">
-          <CatalogGrid id="board-catalog" cards={active} color={color} searching={searching} />
+          <CatalogGrid id="board-catalog" cards={active} color={color} total={total} />
         </div>
       ) : (
       <nav
@@ -612,7 +614,7 @@ export function ThreadSidebar({
                 {loading ? (
                   <SideBones />
                 ) : (
-                  <ThreadSidebarList board={board.slug} active={active} currentSlug={currentSlug} variant={laid.variant} cols={laid.cols} />
+                  <ThreadSidebarList board={board.slug} active={active} total={total} currentSlug={currentSlug} variant={laid.variant} cols={laid.cols} />
                 )}
               </div>
             </div>
@@ -697,12 +699,14 @@ export function ThreadSidebar({
 export function ThreadListSheet({
   board,
   active,
+  total,
   currentSlug,
   loading = false,
   onClose
 }: {
   board: Board
   active: ThreadCard[]
+  total: number | null
   loading?: boolean
   currentSlug: string
   onClose: () => void
@@ -782,7 +786,7 @@ export function ThreadListSheet({
             {loading ? (
               <SideBones />
             ) : (
-              <ThreadSidebarList board={board.slug} active={active} currentSlug={currentSlug} variant={laid.variant} cols={laid.cols} onPick={close} />
+              <ThreadSidebarList board={board.slug} active={active} total={total} currentSlug={currentSlug} variant={laid.variant} cols={laid.cols} onPick={close} />
             )}
           </div>
         </div>

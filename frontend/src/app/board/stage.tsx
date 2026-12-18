@@ -89,6 +89,7 @@ export function BoardStage() {
     )
   }
   const listLoading = !ready || !active.settled
+  const total = listFailure ? null : (archive ? archived.cards : active.cards).length
   const cards = (ready ? (archive ? archived.cards : active.cards) : []).filter(
     (card) => (card.slug === thread || allows(filters, `${card.subject} ${card.excerpt}`)) && threadMatches(query, card, thread)
   )
@@ -106,6 +107,7 @@ export function BoardStage() {
           <ThreadSidebar
             board={board}
             active={cards}
+            total={total}
             currentSlug={thread}
             catalog={!open || mobile}
             loading={listLoading}
@@ -113,7 +115,7 @@ export function BoardStage() {
         </BoardColumn>
         {open && (
           <div className="flex min-h-0 min-w-0 flex-1 flex-col max-md:h-full">
-            <ThreadPage spec={board} cards={cards} loading={listLoading} listOpen={listOpen} onList={setListOpen} />
+            <ThreadPage spec={board} cards={cards} total={total} loading={listLoading} listOpen={listOpen} onList={setListOpen} />
           </div>
         )}
       </div>

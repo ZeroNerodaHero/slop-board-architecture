@@ -73,16 +73,17 @@ export function threadMatches(query: string, card: ThreadCard, keepSlug = ''): b
   return `${card.subject}\n${card.excerpt}`.toLowerCase().includes(q)
 }
 
-export function NoThreads({ id, searching, className }: { id: string; searching: boolean; className?: string }) {
+export function NoThreads({ id, total, className }: { id: string; total: number | null; className?: string }) {
+  if (total === null) return null
   return (
     <p id={id} className={cn('flex items-center justify-center py-16 text-center text-sm text-textTertiary', className)}>
-      {searching ? 'no threads match' : 'no threads yet'}
+      {total > 0 ? 'no threads match' : 'no threads yet'}
     </p>
   )
 }
 
-export function CatalogGrid({ id, cards, color, searching = false }: { id: string; cards: ThreadCard[]; color: string; searching?: boolean }) {
-  if (cards.length === 0) return <NoThreads id={`${id}-empty`} searching={searching} />
+export function CatalogGrid({ id, cards, color, total }: { id: string; cards: ThreadCard[]; color: string; total: number | null }) {
+  if (cards.length === 0) return <NoThreads id={`${id}-empty`} total={total} />
   return (
     <ul id={id} className="grid grid-cols-2 gap-x-1 gap-y-3 min-[420px]:grid-cols-3 lg:grid-cols-6">
       {cards.map((card) => (
