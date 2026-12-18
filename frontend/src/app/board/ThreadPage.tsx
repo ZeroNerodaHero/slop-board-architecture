@@ -295,6 +295,7 @@ export function ThreadPage({
   const dock = useRef<HTMLDivElement>(null)
   const [pinned, setPinned] = useState(true)
   const [roomy, setRoomy] = useState(false)
+  const baseDock = useRef(Infinity)
   const trayOpen = useRef(false)
   const release = useCallback(() => {
     if (trayOpen.current) return
@@ -357,12 +358,18 @@ export function ThreadPage({
   }, [])
 
   useLayoutEffect(() => {
+    baseDock.current = Infinity
+  }, [board, slug])
+
+  useLayoutEffect(() => {
     const paneEl = pane.current
     const postsEl = posts.current
     const dockEl = dock.current
     if (!paneEl || !postsEl || !dockEl) return
     const measure = () => {
-      const next = postsEl.scrollHeight + dockEl.offsetHeight + TRAY_ROOM > paneEl.clientHeight + 1
+      baseDock.current = Math.min(baseDock.current, dockEl.offsetHeight)
+      const free = paneEl.clientHeight - postsEl.scrollHeight
+      const next = dockEl.offsetHeight > free + 1 || baseDock.current + TRAY_ROOM > free
       setPinned((cur) => (cur === next ? cur : next))
     }
     measure()
@@ -444,7 +451,7 @@ export function ThreadPage({
               onScroll={loadNear}
               className={cn('isolate min-h-0 px-1 text-sm', pinned ? 'flex-1 overflow-y-auto overscroll-contain' : 'overflow-visible')}
             >
-              <div ref={posts} className={cn(!closed && 'pb-9', roomy && pinned && !closed && 'pb-[168px]')}>
+              <div ref={posts} className={cn(!closed && 'pb-9')}>
               {thread.posts.map((post, index) => (
                 <PostLine
                   key={post.id}
@@ -464,6 +471,7 @@ export function ThreadPage({
                 />
               ))}
               </div>
+              {roomy && pinned && !closed && <div aria-hidden className="h-[132px] shrink-0" />}
             </div>
             <div
               ref={dock}
@@ -489,8 +497,7 @@ export function ThreadPage({
                   onSent={() => {
                     follow.current = true
                     setReply(null)
-                    setRoomy(false)
-                    return loadToEnd()
+                    return loadToEnd().finally(() => setRoomy(false))
                   }}
                 />
               )}

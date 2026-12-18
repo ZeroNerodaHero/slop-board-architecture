@@ -149,7 +149,7 @@ export function humanQueue(on: HumanQueueEvents, waitMs = HUMAN_WAIT_MS, freshMs
       if (ended) return new Promise((_, fail) => fail(HUMAN_GONE))
       if (ready && Date.now() - readyAt > HUMAN_TOKEN_MS) {
         ready = null
-        stale = true
+        lost = true
       }
       if (ready) {
         const held = ready
@@ -162,6 +162,7 @@ export function humanQueue(on: HumanQueueEvents, waitMs = HUMAN_WAIT_MS, freshMs
         lost = false
         stale = false
         asking = false
+        current += 1
         on.retry()
       }
       on.waiting(true)
