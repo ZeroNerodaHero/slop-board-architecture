@@ -549,8 +549,8 @@ fn decode_archive(raw: &str) -> Result<(DateTime<Utc>, Uuid), ApiError> {
 async fn thread_page(State(s): State<AppState>, Path((slug, thread)): Path<(String, String)>, Query(q): Query<ListQuery>) -> Result<Response, ApiError> {
     let found = find_thread(&s, &slug, &thread).await?;
     let limit = clamp(q.limit, POST_PAGE, 200);
-    let (posts, has_before, has_after) = page_posts(&s, found.id, q.after, q.before, limit).await?;
-    let (from, into) = links_of(&s, &[found.id]).await?;
+    let ids = [found.id];
+    let ((posts, has_before, has_after), (from, into)) = tokio::try_join!(page_posts(&s, found.id, q.after, q.before, limit), links_of(&s, &ids))?;
     Ok(cached(
         json!({
             "board": board_json(&found.board),
@@ -605,16 +605,15 @@ struct FoundThread {
 }
 
 async fn find_thread(s: &AppState, board: &str, slug: &str) -> Result<FoundThread, ApiError> {
-    let loaded = load_board(s, board, true).await?;
-    let row: Option<(Uuid, String, String, DateTime<Utc>, DateTime<Utc>, i32, i32, bool, bool, bool, bool, i32, bool)> = sqlx::query_as(
+    let thread = sqlx::query_as::<_, (Uuid, String, String, DateTime<Utc>, DateTime<Utc>, i32, i32, bool, bool, bool, bool, i32, bool)>(
         "SELECT t.id, t.slug, t.subject, t.bumped_at, t.created_at, t.reply_count, t.image_count, t.archived_at IS NOT NULL, t.locked_at IS NOT NULL, t.sunk, t.sticky, b.post_max, b.archived_at IS NOT NULL
          FROM board_threads t JOIN boards b ON b.id = t.board_id
          WHERE b.slug = $1 AND t.slug = $2",
     )
     .bind(board)
     .bind(slug)
-    .fetch_optional(&s.db)
-    .await?;
+    .fetch_optional(&s.db);
+    let (loaded, row) = tokio::try_join!(load_board(s, board, true), async { thread.await.map_err(ApiError::from) })?;
     let Some(row) = row else { return Err(coded(StatusCode::NOT_FOUND, "no such thread", "not_found")) };
     Ok(FoundThread {
         id: row.0,
@@ -700,11 +699,8 @@ async fn page_posts(s: &AppState, thread: Uuid, after: Option<i64>, before: Opti
     };
     let has_after = after.is_some() && extra;
     let post_ids: Vec<Uuid> = rows.iter().map(|row| row.7).collect();
-    let pictures = pictures_of(&s.db, &post_ids).await?;
-    let voices = voices_of(&s.db, &post_ids).await?;
-    let files = files_of(&s.db, &post_ids).await?;
     let reply_ids: Vec<i64> = rows.iter().filter_map(|row| row.8).collect();
-    let targets = reply_targets(&s.db, &reply_ids).await?;
+    let (pictures, voices, files, targets) = tokio::try_join!(pictures_of(&s.db, &post_ids), voices_of(&s.db, &post_ids), files_of(&s.db, &post_ids), reply_targets(&s.db, &reply_ids))?;
     let mut ids: Vec<Uuid> = rows.iter().filter(|row| row.5).filter_map(|row| row.6).collect();
     ids.extend(targets.values().filter(|target| target.show).filter_map(|target| target.author_id));
     let authors = authors_of(&s.db, &ids).await?;
@@ -1677,11 +1673,8 @@ async fn feed(State(s): State<AppState>, Query(q): Query<ListQuery>) -> Result<R
     .fetch_all(&s.db)
     .await?;
     let post_ids: Vec<Uuid> = rows.iter().map(|row| row.13).collect();
-    let pictures = pictures_of(&s.db, &post_ids).await?;
-    let voices = voices_of(&s.db, &post_ids).await?;
-    let files = files_of(&s.db, &post_ids).await?;
     let reply_ids: Vec<i64> = rows.iter().filter_map(|row| row.14).collect();
-    let targets = reply_targets(&s.db, &reply_ids).await?;
+    let (pictures, voices, files, targets) = tokio::try_join!(pictures_of(&s.db, &post_ids), voices_of(&s.db, &post_ids), files_of(&s.db, &post_ids), reply_targets(&s.db, &reply_ids))?;
     let mut ids: Vec<Uuid> = rows.iter().filter(|row| row.11).filter_map(|row| row.12).collect();
     ids.extend(targets.values().filter(|target| target.show).filter_map(|target| target.author_id));
     let authors = authors_of(&s.db, &ids).await?;
