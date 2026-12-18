@@ -58,7 +58,7 @@ export function SwipeDrawer({ side, open, onOpenChange, label, id, className, ch
       if (e.key === 'Escape') change.current(false);
       if (e.key !== 'Tab' || e.defaultPrevented || !box) return;
       const at = document.activeElement;
-      if (at instanceof HTMLElement && !box.contains(at) && at.closest('[data-modal-layer]')) return;
+      if (at instanceof HTMLElement && at !== document.body && !box.contains(at)) return;
       const all = [...box.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => el.getClientRects().length > 0);
       const to = tabWrap(all, at instanceof HTMLElement ? at : null, box.contains(at), e.shiftKey);
       if (!to && all.length > 0) return;

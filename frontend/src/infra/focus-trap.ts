@@ -1,5 +1,7 @@
 export const FOCUSABLE =
-  'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [contenteditable="true"], [tabindex]:not([tabindex="-1"])';
+  ['a[href]', 'button:not(:disabled)', 'input:not(:disabled)', 'select:not(:disabled)', 'textarea:not(:disabled)', '[contenteditable="true"]', '[tabindex]']
+    .map((s) => `${s}:not([tabindex="-1"])`)
+    .join(', ');
 
 export function tabWrap<T>(all: readonly T[], at: T | null, inside: boolean, back: boolean): T | null {
   const first = all[0];
