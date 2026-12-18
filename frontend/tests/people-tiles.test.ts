@@ -15,13 +15,24 @@ test('the whole people tile opens the profile while follow stays on top', () => 
 
 test('a stretched person row covers its tile and skips its own focus border', () => {
   const row = src('shared-components/PersonRow.tsx');
-  assert.match(row, /stretch \? "after:absolute after:inset-0 after:content-\[''\]" : 'focus-visible:border-primaryBlue'/);
+  assert.match(row, /stretch \? "before:absolute before:inset-0 before:rounded-\[inherit\] before:content-\[''\]" : 'focus-visible:border-primaryBlue'/);
+  assert.doesNotMatch(row, /after:absolute/);
   assert.doesNotMatch(src('app/explore/ExplorePage.tsx'), /\bstretch\b/);
+});
+
+test('the verified marks sit above a stretched row so their tooltips open', () => {
+  const row = src('shared-components/PersonRow.tsx');
+  assert.match(row, /className=\{cn\('shrink-0 text-increase', lift && 'relative'\)\}/);
+  assert.match(row, /<OAuthMark className=\{lift \? 'relative' : undefined\} \/>/);
+  assert.equal(row.match(/lift=\{stretch\}/g)?.length, 2);
 });
 
 test('a person card holding a follow button is a dialog, not a tooltip', () => {
   const card = src('shared-components/PersonCard.tsx');
-  assert.match(card, /const interactive = pressable \|\| !!below \|\| !!follow;/);
+  assert.match(card, /const mine = useAtomValue\(meAtom\) === person\.name;/);
+  assert.match(card, /const followable = !!follow && !mine;/);
+  assert.match(card, /const interactive = pressable \|\| !!below \|\| followable;/);
+  assert.match(card, /\{followable && <FollowButton/);
   assert.match(card, /role=\{interactive \? 'dialog' : 'tooltip'\}/);
   assert.match(card, /aria-label=\{interactive \? person\.name : undefined\}/);
 });

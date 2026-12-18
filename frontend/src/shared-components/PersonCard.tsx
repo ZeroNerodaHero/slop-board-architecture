@@ -3,6 +3,7 @@ import { type CSSProperties, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocation } from 'react-router-dom';
 
+import { meAtom } from '@/infra/atoms/auth-atoms';
 import { peeksAtom } from '@/infra/atoms/follow-atoms';
 import { PRESENCE_WORD, presencesAtom } from '@/infra/atoms/presence-atoms';
 import { profilePopupAtom } from '@/infra/atoms/profile-popup-atoms';
@@ -62,6 +63,7 @@ export function PersonCard({ id, person, at, side, actions, below, follow, hold 
   const covered = useAtomValue(profilePopupAtom) !== null;
   const held = useGroupRoles(person.name);
   const mapped = useAtomValue(presencesAtom).get(person.name);
+  const mine = useAtomValue(meAtom) === person.name;
   if (covered) return null;
   const known = person.verified && peek && !peek.verified ? undefined : peek;
   const presence = person.presence ?? mapped ?? known?.presence;
@@ -72,7 +74,8 @@ export function PersonCard({ id, person, at, side, actions, below, follow, hold 
   const edge = side ?? (at.column.left + at.column.width / 2 > w / 2 ? 'right' : 'left');
   const x = edge === 'right' ? at.column.left - GAP - CARD_W : at.column.right + GAP;
   const pressable = !!actions && actions.length > 0;
-  const interactive = pressable || !!below || !!follow;
+  const followable = !!follow && !mine;
+  const interactive = pressable || !!below || followable;
   const least = GAP + (pressable ? ACTIONS_W : 0);
   const left = Math.max(least, Math.min(x, w - CARD_W - GAP));
   const over = left < at.column.right && left + CARD_W > at.column.left;
@@ -150,7 +153,7 @@ export function PersonCard({ id, person, at, side, actions, below, follow, hold 
               </span>
             )}
           </span>
-          {follow && <FollowButton id={`${id ?? `peek-${person.name}`}-follow`} name={person.name} icon />}
+          {followable && <FollowButton id={`${id ?? `peek-${person.name}`}-follow`} name={person.name} icon />}
         </span>
         {held && (
           <span id={id ? `${id}-roles` : undefined} data-roles className="flex flex-wrap items-center gap-1 text-xs leading-4">

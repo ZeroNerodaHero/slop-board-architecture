@@ -8,18 +8,30 @@ import { PresenceSquare } from '@/shared-components/PresenceSquare';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
-export function Who({ name, verified, oauthVerified, className }: { name: string; verified: boolean; oauthVerified?: boolean; className?: string }) {
+export function Who({
+  name,
+  verified,
+  oauthVerified,
+  lift,
+  className
+}: {
+  name: string;
+  verified: boolean;
+  oauthVerified?: boolean;
+  lift?: boolean;
+  className?: string;
+}) {
   return (
     <span className={cn('flex min-w-0 items-center gap-1.5', className)}>
       <span className="truncate font-semibold">{name}</span>
       {verified && (
         <Tooltip content="verified">
-          <span role="img" aria-label="has an account" className="shrink-0 text-increase">
+          <span role="img" aria-label="has an account" className={cn('shrink-0 text-increase', lift && 'relative')}>
             ✓
           </span>
         </Tooltip>
       )}
-      {verified && oauthVerified && <OAuthMark />}
+      {verified && oauthVerified && <OAuthMark className={lift ? 'relative' : undefined} />}
     </span>
   );
 }
@@ -55,7 +67,7 @@ export function PersonRow({ id, name, verified, oauthVerified, avatar, presence,
       onClick={onPick}
       className={cn(
         'flex min-w-0 flex-1 items-center gap-2.5 rounded-card border border-transparent outline-none',
-        stretch ? "after:absolute after:inset-0 after:content-['']" : 'focus-visible:border-primaryBlue',
+        stretch ? "before:absolute before:inset-0 before:rounded-[inherit] before:content-['']" : 'focus-visible:border-primaryBlue',
         card && 'gap-3'
       )}
     >
@@ -65,13 +77,13 @@ export function PersonRow({ id, name, verified, oauthVerified, avatar, presence,
       </span>
       {card ? (
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <Who name={name} verified={verified} oauthVerified={oauthVerified} className="text-base" />
+          <Who name={name} verified={verified} oauthVerified={oauthVerified} lift={stretch} className="text-base" />
           <Word presence={presence} square={false} />
           {note && <span className="text-sm text-textSecondary">{note}</span>}
         </span>
       ) : (
         <>
-          <Who name={name} verified={verified} oauthVerified={oauthVerified} />
+          <Who name={name} verified={verified} oauthVerified={oauthVerified} lift={stretch} />
           <Word presence={presence} square={false} className="ml-auto" />
         </>
       )}
