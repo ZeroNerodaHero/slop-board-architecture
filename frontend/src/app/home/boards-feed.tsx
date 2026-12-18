@@ -94,7 +94,13 @@ function NewPosts() {
 
 export function useSiteNews() {
   const query = useQuery({ queryKey: ['site-news'], queryFn: getSiteNews })
-  return { posts: query.data?.posts ?? [], loading: query.isPending }
+  return {
+    posts: query.data?.posts ?? [],
+    loading: query.isPending && !query.isError,
+    failed: query.isError && !query.data,
+    retrying: query.isFetching,
+    retry: () => void query.refetch()
+  }
 }
 
 const PANE = 'flex min-w-0 flex-col md:min-h-0 md:flex-1'
