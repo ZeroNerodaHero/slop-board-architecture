@@ -704,8 +704,9 @@ async fn react(State(s): State<AppState>, Name(name): Name, Me(me): Me, body: Re
     }
     let now: Value = sqlx::query_scalar(concat!("SELECT ", reactions::dm_reactions_sql!(), " FROM dms d WHERE d.id = $1"))
         .bind(body.id)
-        .fetch_one(&s.db)
-        .await?;
+        .fetch_optional(&s.db)
+        .await?
+        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, NO_SUCH_LINE))?;
     Ok(Json(json!({ "id": body.id, "reactions": now })))
 }
 
@@ -910,6 +911,14 @@ async fn mark_read(db: &PgPool, reader: Uuid, peer: Uuid, id: i64) -> Result<boo
     Ok(moved)
 }
 
+async fn read_upto(db: &PgPool, reader: Uuid, peer: Uuid, id: i64) -> Result<Option<i64>, sqlx::Error> {
+    let newest: Option<i64> = sqlx::query_scalar("SELECT max(id) FROM dms WHERE from_id = $1 AND to_id = $2").bind(peer).bind(reader).fetch_one(db).await?;
+    let Some(upto) = newest.map(|n| n.min(id)) else {
+        return Ok(None);
+    };
+    Ok(mark_read(db, reader, peer, upto).await?.then_some(upto))
+}
+
 #[derive(Deserialize)]
 struct IdBody {
     id: i64,
@@ -919,9 +928,9 @@ async fn read(State(s): State<AppState>, Name(name): Name, Me(me): Me, body: Res
     let me = me.ok_or_else(not_logged_in)?;
     let Json(body) = body?;
     let other = peer(&s.db, &me, name).await?;
-    if mark_read(&s.db, me.id, other.id, body.id).await? {
+    if let Some(upto) = read_upto(&s.db, me.id, other.id, body.id).await? {
         let mut r = s.redis.clone();
-        presence::publish_dm_read(&mut r, &me.name, &other.name, &other.id.to_string(), body.id).await;
+        presence::publish_dm_read(&mut r, &me.name, &other.name, &other.id.to_string(), upto).await;
     }
     Ok(StatusCode::NO_CONTENT)
 }
@@ -1359,6 +1368,30 @@ mod tests {
         assert_eq!(ids, mine);
 
         sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![me.id, friend.id, third.id]).execute(&pool).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn reading_stops_at_the_last_line_they_sent_you() {
+        use crate::auth::tests::{row, test_db};
+
+        let pool = test_db().await;
+        let p = format!("rd{}-", std::process::id());
+        let me = row(&pool, &format!("{p}m"), Some("h")).await;
+        let friend = row(&pool, &format!("{p}f"), Some("h")).await;
+        let quiet = row(&pool, &format!("{p}q"), Some("h")).await;
+        let (theirs, _) = insert(&pool, friend, me, "hi", None, None, (None, None), &[]).await.unwrap();
+        let (mine, _) = insert(&pool, me, friend, "hey", None, None, (None, None), &[]).await.unwrap();
+        assert_eq!(read_upto(&pool, me, friend, i64::MAX).await.unwrap(), Some(theirs), "a huge id stops at their last line");
+        assert_eq!(read_upto(&pool, me, friend, mine).await.unwrap(), None, "my own line is not theirs to read");
+        let (next, _) = insert(&pool, friend, me, "still there?", None, None, (None, None), &[]).await.unwrap();
+        let kept: i64 = sqlx::query_scalar("SELECT last_read_id FROM dm_reads WHERE reader_id = $1 AND peer_id = $2").bind(me).bind(friend).fetch_one(&pool).await.unwrap();
+        assert!(kept < next, "a new line from them is still unread");
+        assert_eq!(read_upto(&pool, me, friend, next).await.unwrap(), Some(next));
+        assert_eq!(read_upto(&pool, me, quiet, i64::MAX).await.unwrap(), None, "nothing to read from someone who never wrote");
+        let none: i64 = sqlx::query_scalar("SELECT count(*) FROM dm_reads WHERE reader_id = $1 AND peer_id = $2").bind(me).bind(quiet).fetch_one(&pool).await.unwrap();
+        assert_eq!(none, 0);
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![me, friend, quiet]).execute(&pool).await.unwrap();
     }
 
     #[tokio::test]

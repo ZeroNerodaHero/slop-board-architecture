@@ -376,11 +376,11 @@ async fn put_presence(
     me: Me,
     body: Result<Json<StatusBody>, JsonRejection>,
 ) -> ApiResult {
+    let me = crate::auth::may_act_as(&name, &me)?;
     let Json(body) = body?;
     let Some(status) = Status::parse(body.status.trim()) else {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad status. one of online, dnd, invisible"));
     };
-    let me = crate::auth::may_act_as(&name, &me)?;
     sqlx::query("UPDATE users SET status = $2 WHERE id = $1")
     .bind(me.id)
     .bind(status.as_str())
@@ -434,5 +434,24 @@ mod tests {
         assert_eq!(Status::parse("dnd"), Some(Status::Dnd));
         assert_eq!(Status::parse("busy"), None);
         assert_eq!(serde_json::to_string(&Presence::Dnd).unwrap(), "\"dnd\"");
+    }
+
+    async fn broken<T: serde::de::DeserializeOwned>() -> JsonRejection {
+        use axum::extract::FromRequest;
+        let req = axum::http::Request::builder().header("content-type", "application/json").body(axum::body::Body::from("{")).unwrap();
+        Json::<T>::from_request(req, &()).await.err().expect("a broken body is refused")
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_status_change_asks_who_you_are_before_reading_the_body() {
+        let s = crate::test_state(crate::auth::tests::test_db().await, crate::shield::Config::from_vars(|_| None)).await;
+        let someone = crate::auth::Account { id: uuid::Uuid::nil(), name: "someone".into() };
+        let out = put_presence(State(s.clone()), Name("billy".into()), Me(None), Err(broken::<StatusBody>().await)).await.err().expect("refused");
+        assert_eq!(out.status(), StatusCode::UNAUTHORIZED);
+        let wrong = put_presence(State(s.clone()), Name("billy".into()), Me(Some(someone.clone())), Err(broken::<StatusBody>().await)).await.err().expect("refused");
+        assert_eq!(wrong.status(), StatusCode::FORBIDDEN);
+        let bad = put_presence(State(s), Name("billy".into()), Me(None), Ok(Json(StatusBody { status: "busy".into() }))).await.err().expect("refused");
+        assert_eq!(bad.status(), StatusCode::UNAUTHORIZED);
     }
 }

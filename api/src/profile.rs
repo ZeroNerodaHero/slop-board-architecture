@@ -289,8 +289,8 @@ async fn put_avatar_use(
     me: Me,
     body: Result<Json<AvatarUseBody>, JsonRejection>,
 ) -> Result<Response, ApiError> {
-    let Json(body) = body?;
     auth::may_act_as(&name, &me)?;
+    let Json(body) = body?;
     let now = use_avatar(&s.db, &name, body.pick).await?;
     log::info!("{name}: picture in use is {:?}", body.pick);
     Ok(no_store(now))
@@ -490,8 +490,8 @@ async fn put_socials(
     me: Me,
     body: Result<Json<SocialsBody>, JsonRejection>,
 ) -> ApiResult {
-    let Json(body) = body?;
     let me = auth::may_act_as(&name, &me)?;
+    let Json(body) = body?;
     let socials = clean_socials(body)?;
     sqlx::query("UPDATE users SET socials = $2, updated_at = now() WHERE id = $1")
     .bind(me.id)
@@ -546,6 +546,25 @@ mod tests {
     use rand::RngCore;
 
     use super::*;
+
+    async fn broken<T: serde::de::DeserializeOwned>() -> JsonRejection {
+        use axum::extract::FromRequest;
+        let req = axum::http::Request::builder().header("content-type", "application/json").body(axum::body::Body::from("{")).unwrap();
+        Json::<T>::from_request(req, &()).await.err().expect("a broken body is refused")
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn links_and_picture_choice_ask_who_you_are_before_reading_the_body() {
+        let s = crate::test_state(crate::auth::tests::test_db().await, crate::shield::Config::from_vars(|_| None)).await;
+        let someone = auth::Account { id: Uuid::nil(), name: "someone".into() };
+        for (me, want) in [(Me(None), StatusCode::UNAUTHORIZED), (Me(Some(someone)), StatusCode::FORBIDDEN)] {
+            let links = put_socials(State(s.clone()), Name("billy".into()), Me(me.0.clone()), Err(broken::<SocialsBody>().await)).await.err().expect("refused");
+            assert_eq!(links.status(), want);
+            let picture = put_avatar_use(State(s.clone()), Name("billy".into()), me, Err(broken::<AvatarUseBody>().await)).await.err().expect("refused");
+            assert_eq!(picture.status(), want);
+        }
+    }
 
     #[tokio::test]
     #[ignore]
