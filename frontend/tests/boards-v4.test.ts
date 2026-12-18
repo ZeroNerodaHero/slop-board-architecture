@@ -232,6 +232,8 @@ test('replies use the group composer and the group reply bar', () => {
   assert.match(thread, /file: reply\.file/)
   assert.match(thread, /PostText/)
   assert.match(thread, /`no\.\$\{id\}`/)
+  assert.match(thread, /id="thread"[\s\S]*?cn\('isolate /)
+  assert.match(compose, /id="chat-replying"[\s\S]*?absolute inset-x-2 bottom-full/)
   assert.doesNotMatch(compose, /aria-label="replace"|replace image/)
 })
 
