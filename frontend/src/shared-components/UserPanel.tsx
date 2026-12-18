@@ -193,6 +193,7 @@ export function UserPanel() {
   const friendsOpen = useAtomValue(friendsOpenAtom);
   const leaving = useRef<number | null>(null);
   const hovered = useRef(false);
+  const parked = useRef(false);
 
   useEffect(() => {
     void loadMe().then(loadMyProfile);
@@ -221,11 +222,16 @@ export function UserPanel() {
 
   useEffect(() => {
     if (friendsOpen) return;
+    if (parked.current) {
+      panel.current?.querySelector<HTMLElement>('#you')?.focus();
+      return;
+    }
     const active = document.activeElement;
     if (active instanceof HTMLElement && active !== panel.current && panel.current?.contains(active)) active.blur();
   }, [friendsOpen]);
 
   function stayOpen() {
+    if (parked.current) return;
     if (leaving.current !== null) {
       window.clearTimeout(leaving.current);
       leaving.current = null;
@@ -421,6 +427,7 @@ export function UserPanel() {
       data-open={friendsOpen}
       onMouseEnter={() => {
         hovered.current = true;
+        parked.current = false;
         stayOpen();
       }}
       onMouseLeave={() => {
@@ -429,11 +436,13 @@ export function UserPanel() {
       }}
       onFocusCapture={stayOpen}
       onBlurCapture={(e) => {
+        if (e.target instanceof HTMLElement && e.target.id === 'you') parked.current = false;
         if (!e.currentTarget.contains(e.relatedTarget as Node | null) && !hovered.current) leaveSoon();
       }}
       onKeyDown={(e) => {
         if (e.key === 'Escape' && friendsOpen) {
           e.stopPropagation();
+          parked.current = true;
           closeFriends();
         }
       }}
