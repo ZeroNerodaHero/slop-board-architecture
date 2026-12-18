@@ -192,3 +192,12 @@ test('the home page subscribes to every board once', () => {
   assert.equal(sources.match(/useEveryBoardThreads\(/g)?.length, 1)
   assert.match(read('app/home/bulletin-window.ts'), /bulletinView\(/)
 })
+
+test('a failed board list shows one try again, in the bulletin, and the stats say so in place', () => {
+  const side = read('app/home/side.tsx')
+  assert.doesNotMatch(side, /BoardError|ConfirmDialog|Button/)
+  assert.match(side, /id="stats-failed" className="absolute inset-0/)
+  assert.match(side, /stats did not load/)
+  assert.match(side, /<div className="relative">/)
+  assert.match(read('app/home/bulletin-window.ts'), /else void retryBoards\(\)/)
+})
