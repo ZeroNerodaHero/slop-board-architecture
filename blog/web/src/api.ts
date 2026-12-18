@@ -12,6 +12,8 @@ export type Post = PostCard & {
   tags: string[];
 };
 
+export class NotFound extends Error {}
+
 export async function listPosts(): Promise<Post[]> {
   const res = await fetch('/api/posts');
   if (!res.ok) throw new Error('list failed');
@@ -21,7 +23,8 @@ export async function listPosts(): Promise<Post[]> {
 
 export async function getPost(slug: string): Promise<Post> {
   const res = await fetch('/api/posts/' + encodeURIComponent(slug));
-  if (!res.ok) throw new Error('post missing');
+  if (res.status === 404) throw new NotFound('post missing');
+  if (!res.ok) throw new Error('post failed');
   const row = (await res.json()) as Post;
   return { ...row, tags: row.tags ?? [] };
 }
