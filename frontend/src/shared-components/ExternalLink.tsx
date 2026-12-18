@@ -23,7 +23,7 @@ function asks(href: string): boolean {
   return !isSameOrigin(href) && store.get(linkWarningAtom);
 }
 
-export function useExternalLink(href: string, from?: string) {
+export function useExternalLink(href: string, from?: string, ugc = false) {
   const [asking, setAsking] = useState(false);
   const ask = (e: MouseEvent<HTMLAnchorElement>) => {
     if (e.defaultPrevented || !asks(href)) return;
@@ -35,7 +35,7 @@ export function useExternalLink(href: string, from?: string) {
     onAuxClick: (e: MouseEvent<HTMLAnchorElement>) => {
       if (e.button === 1) ask(e);
     },
-    dialog: asking ? <LeaveDialog href={href} from={from} onClose={() => setAsking(false)} /> : null
+    dialog: asking ? <LeaveDialog href={href} from={from} ugc={ugc} onClose={() => setAsking(false)} /> : null
   };
 }
 
@@ -47,7 +47,7 @@ type ExternalLinkProps = Omit<AnchorHTMLAttributes<HTMLAnchorElement>, 'href' | 
 };
 
 export function ExternalLink({ href, from, ugc = false, onClick, onAuxClick, children, ...rest }: ExternalLinkProps) {
-  const link = useExternalLink(href, from);
+  const link = useExternalLink(href, from, ugc);
   return (
     <>
       <a
@@ -74,10 +74,11 @@ export function ExternalLink({ href, from, ugc = false, onClick, onAuxClick, chi
 interface LeaveDialogProps {
   href: string;
   from?: string;
+  ugc?: boolean;
   onClose: () => void;
 }
 
-export function LeaveDialog({ href, from, onClose }: LeaveDialogProps) {
+export function LeaveDialog({ href, from, ugc, onClose }: LeaveDialogProps) {
   const anchor = useRef<HTMLSpanElement>(null);
   const [host, setHost] = useState<HTMLElement | null>(null);
   useLayoutEffect(() => {
@@ -86,12 +87,12 @@ export function LeaveDialog({ href, from, onClose }: LeaveDialogProps) {
   return (
     <>
       <span ref={anchor} hidden />
-      {host && createPortal(<LeaveBox href={href} from={from} onClose={onClose} />, host)}
+      {host && createPortal(<LeaveBox href={href} from={from} ugc={ugc} onClose={onClose} />, host)}
     </>
   );
 }
 
-function LeaveBox({ href, from = 'this link goes to another site.', onClose }: LeaveDialogProps) {
+function LeaveBox({ href, from = 'this link goes to another site.', ugc = false, onClose }: LeaveDialogProps) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const pressedBackdrop = useRef(false);
   const [dontAsk, setDontAsk] = useState(false);
@@ -165,7 +166,7 @@ function LeaveBox({ href, from = 'this link goes to another site.', onClose }: L
           id="leave-site-go"
           href={href}
           target="_blank"
-          rel={EXTERNAL_REL}
+          rel={ugc ? `${EXTERNAL_REL} ugc` : EXTERNAL_REL}
           className={buttonClassName('primary', 'px-4 py-2 [overflow-wrap:anywhere]')}
           onClick={go}
           onAuxClick={(e) => {

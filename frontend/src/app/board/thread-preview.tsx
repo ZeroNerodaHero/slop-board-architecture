@@ -7,9 +7,10 @@ import { cn } from '@/utils/cn'
 const LABEL = 'mb-1 flex h-4 items-center justify-between font-code text-[11px] text-textTertiary'
 
 const INERT = {
-  link: (_href: string, label: string, key: string) => (
+  link: (_href: string, label: string, key: string, host: string | null) => (
     <span key={key} className="text-primaryBlue">
       {label}
+      {host && <span className="text-textTertiary">{` (${host})`}</span>}
     </span>
   ),
   bare: (text: string, key: string) => (

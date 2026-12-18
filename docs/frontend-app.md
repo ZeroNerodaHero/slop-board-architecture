@@ -237,11 +237,19 @@ What a post can use, and nothing else:
 - `[label](https://...)`: a link only when the address starts `http://` or `https://`, has no
   space, control or hidden character, backslash, quote or angle bracket, parses with no base,
   has a dotted host that is not an ip, no user or password, is at most 500 characters, and is
-  not one of this site's acting paths (`/api/`, `/chat/`, `/rt`, `/events`, `/voice`, `/_slot/`,
-  `/link`, `/oauth`). The label is 1 to 120 characters, plain text, with no hidden character,
-  and any word in it that looks like an address (after NFKC, wide dots read as dots, edge
-  punctuation, a user and a port taken off) must have the link's host. Anything else stays
-  the text that was typed. The anchor is `ExternalLink` with `ugc`.
+  not one of this site's acting paths. That check compares the host (any scheme or port, a
+  leading `www.` ignored) and reads the path lowercased, percent-decoded and with slashes
+  collapsed; it refuses anything under `/api`, `/chat/`, `/rt`, `/events`, `/voice`, `/_slot/`,
+  `/link` and `/oauth`. The label is 1 to 120 characters of plain text. Anything else stays the
+  text that was typed. The anchor is `ExternalLink` with `ugc`, and its leave dialog's go link
+  carries `ugc` too.
+- A label is drawn alone only when it is plain words: after NFKC only letters, digits and marks
+  of one script per word, single spaces, and punctuation that does not sit between two word
+  characters, with no other whitespace and no control, format or default-ignorable character;
+  or when it is exactly the address (ASCII, same scheme, host, port, path, query and fragment).
+  Any other label, and any link that touches another link or a letter, digit or dot, is
+  followed inside the anchor by the real host in the dim colour: `label (evil.com)`, the
+  destination's host lowercased, in punycode, without a leading `www.`.
 - `# ` at the start of a line, followed by text: a header, body size and semibold. `#1`, `##`
   and an indented `#` are text.
 - `>` lines stay green (`greenLine`) and can hold the marks above; `>>123` is a quote link as
