@@ -1161,7 +1161,7 @@ function ChannelList({
 
   return (
     <nav aria-label="channels" className={cn(boxed && 'rounded-panel border border-primaryStroke bg-backgroundSecondary p-1 bubble:border-transparent')}>
-      <h3 className={cn('text-xs font-semibold uppercase tracking-wider text-textTertiary', boxed ? 'flex h-6 items-center px-2' : 'sr-only')}>channels</h3>
+      <h3 className={cn('text-xs font-semibold text-textTertiary', boxed ? 'flex h-6 items-center px-2' : 'sr-only')}>channels</h3>
       <ul id="group-channels" className={cn('flex flex-col', !boxed && 'gap-0.5')}>
         {textChannels.map((item) => {
           const here = item.name === channel && !voiceView;
@@ -1599,8 +1599,8 @@ function Roster({ room, flat = false, fill = false }: { room: GroupRoom; flat?: 
   const here = shown.filter((member) => !isAway(member));
   const away = shown.filter(isAway);
   const heading = (
-    <h3 className={cn('flex shrink-0 items-center gap-1 whitespace-nowrap text-xs font-semibold uppercase tracking-wider text-textTertiary', flat && 'sr-only')}>
-      members <span className="font-normal normal-case tracking-normal">{room.members}</span>
+    <h3 className={cn('flex shrink-0 items-center gap-1 whitespace-nowrap text-xs font-semibold text-textTertiary', flat && 'sr-only')}>
+      members <span className="font-normal">{room.members}</span>
     </h3>
   );
 
@@ -1659,8 +1659,8 @@ function Roster({ room, flat = false, fill = false }: { room: GroupRoom; flat?: 
             </ul>
             {away.length > 0 && (
               <>
-                <h4 className="flex items-center gap-1 border-t border-primaryStroke pt-3 bubble:border-transparent text-xs font-semibold uppercase tracking-wider text-textTertiary">
-                  offline <span className="font-normal normal-case tracking-normal">{away.length}</span>
+                <h4 className="flex items-center gap-1 border-t border-primaryStroke pt-3 bubble:border-transparent text-xs font-semibold text-textTertiary">
+                  offline <span className="font-normal">{away.length}</span>
                 </h4>
                 <ul id="group-members-offline" className="flex flex-col gap-1 pb-1">
                   {away.map(row)}
@@ -1828,7 +1828,7 @@ const MANAGE_TABS: {
   }
 ];
 
-const RAIL_GROUP = 'hidden px-3 pb-1 pt-4 text-xs font-semibold uppercase tracking-wider text-textTertiary first:pt-0 sm:block';
+const RAIL_GROUP = 'hidden px-3 pb-1 pt-4 text-xs font-semibold text-textTertiary first:pt-0 sm:block';
 
 const RAIL_TAB = cn(
   'flex shrink-0 items-center gap-2.5 whitespace-nowrap px-3 py-2 text-left font-semibold leading-tight transition-colors duration-150',
