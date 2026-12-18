@@ -10,9 +10,9 @@ screen:
   no password session and gives a **standalone** GitHub session that reads and edits. This is how
   Billy gets in.
 
-A password user can still add GitHub on top from the header (`sign in with github to edit`). That
+A password user can still add GitHub on top from the header (`sign in with github to edit` on admin, `edit with github` on stats). That
 gives a GitHub session **bound** to their password session: it edits only next to that same
-password session, and the header keeps the old read-only badge until it is there.
+password session, and the admin header keeps its read-only badge until it is there.
 
 Code: `admin/api/src/github.rs` (admin) and `api/src/github_gate.rs` (stats). They are two small
 copies of the same thing, since `admin/api` builds with `./api` as its only context and cannot share
@@ -144,7 +144,7 @@ account session with admin when it is due. Stats has no editing routes yet; test
 
 `GET /api/me` (admin) and `GET /api/monitor/me` (stats, behind the read gate) answer
 `{"github": {"login", "avatar_url", "id"} | null, "editing": "on" | "off" | "unconfigured", "standalone": bool}`,
-admin with `"user"` too. The headers show a `read-only` badge and a `sign in with github to edit`
+admin with `"user"` too. The admin header shows a `read-only` badge and a `sign in with github to edit`
 button for a password session without GitHub (disabled, with the tooltip `github sign-in is not set
 up`, when unconfigured), the avatar and `@login` with a bound session, and for a standalone session
 the avatar, `@login` and the log out button only. The login screens show the password form, an
@@ -152,6 +152,8 @@ the avatar, `@login` and the log out button only. The login screens show the pas
 `github sign-in is not set up` on admin, and with a fixed muted line under it on stats (the line's
 space is always reserved, so nothing moves). The stats server writes `data-github="on"` into the
 login page when configured. An edit account without GitHub shows a `can edit` badge instead. The
+stats header is tighter: no badge, `edit with github` for the button (disabled the same way), the
+avatar alone with `@login` in the page's hint, and nothing for an edit account without GitHub. The
 admin web disables the cap field, save and reset unless editing is on, and draws the `accounts`
 tab only when `manager`; the server is the real gate.
 
