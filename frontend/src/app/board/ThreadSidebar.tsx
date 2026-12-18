@@ -10,6 +10,7 @@ import { HideWordsButton } from '@/app/board/prefs'
 import type { Board, ThreadCard } from '@/contracts/model'
 import { ICON_BUTTON } from '@/shared-components/Collapsible'
 import { focusOnOpen, SHEET_CLOSE, SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet'
+import { Bone } from '@/shared-components/Skeleton'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { cn } from '@/utils/cn'
 
@@ -325,6 +326,16 @@ function ThreadSidebarList({
   )
 }
 
+export function SideBones() {
+  return (
+    <div className="flex flex-col gap-2">
+      {Array.from({ length: 16 }, (_, i) => (
+        <Bone key={i} className="h-[26px] w-full" />
+      ))}
+    </div>
+  )
+}
+
 const LIST_W_KEY = 'board.threadListWidth'
 const LIST_W_MIN = 200
 const LIST_W_MAX = 480
@@ -334,7 +345,7 @@ function fitListWidth(w: number): number {
   return Math.round(Math.min(LIST_W_MAX, Math.max(LIST_W_MIN, w)))
 }
 
-function storedListWidth(): number {
+export function storedListWidth(): number {
   try {
     const v = Number(localStorage.getItem(LIST_W_KEY))
     if (Number.isFinite(v) && v > 0) return fitListWidth(v)
@@ -398,7 +409,7 @@ function sideFloor(el: HTMLElement): number {
   return floor
 }
 
-function Head({ board, count, color }: { board: string; count: number; color?: string }) {
+function Head({ board, count, color }: { board: string; count: number | string; color?: string }) {
   return (
     <div className="flex h-4 shrink-0 items-center gap-1 px-2 text-xs font-semibold text-textTertiary">
       <span className="min-w-0 flex-1 truncate" style={color ? { color } : undefined}>
@@ -412,12 +423,14 @@ export function ThreadSidebar({
   board,
   active,
   currentSlug,
-  catalog = false
+  catalog = false,
+  loading = false
 }: {
   board: Board
   active: ThreadCard[]
   currentSlug: string
   catalog?: boolean
+  loading?: boolean
 }) {
   const [width, setWidth] = useState(storedListWidth)
   const [dragging, setDragging] = useState(false)
@@ -587,13 +600,17 @@ export function ThreadSidebar({
             <div data-list-start>
               <div className="sticky top-0 z-30 flex items-center gap-1 bg-backgroundSecondary px-2 pb-3 pt-1">
                 <span className="min-w-0 flex-1 truncate text-xs font-semibold text-textTertiary" style={{ color }}>
-                  /{board.slug}/ {active.length}
+                  /{board.slug}/ {loading ? '' : active.length}
                 </span>
                 <HideWordsButton id="board-side-filter" />
                 <BoardSearch board={board.slug} id="side-bar" />
               </div>
               <div className="px-1 pb-1">
-                <ThreadSidebarList board={board.slug} active={active} currentSlug={currentSlug} variant={laid.variant} cols={laid.cols} />
+                {loading ? (
+                  <SideBones />
+                ) : (
+                  <ThreadSidebarList board={board.slug} active={active} currentSlug={currentSlug} variant={laid.variant} cols={laid.cols} />
+                )}
               </div>
             </div>
           </div>
@@ -678,10 +695,12 @@ export function ThreadListSheet({
   board,
   active,
   currentSlug,
+  loading = false,
   onClose
 }: {
   board: Board
   active: ThreadCard[]
+  loading?: boolean
   currentSlug: string
   onClose: () => void
 }) {
@@ -748,7 +767,7 @@ export function ThreadListSheet({
         <h2 id="thread-list-sheet-title" className="sr-only">
           /{board.slug}/
         </h2>
-        <Head board={board.slug} count={active.length} />
+        <Head board={board.slug} count={loading ? '' : active.length} />
         <button id="thread-list-sheet-close" type="button" aria-label="close" onClick={close} className={cn(ICON_BUTTON, SHEET_CLOSE, 'shrink-0')}>
           <RiCloseLine size={14} aria-hidden />
         </button>
@@ -757,7 +776,11 @@ export function ThreadListSheet({
         <div data-side-body>
           <BoardHead board={board} spin={false} searchId="sheet" />
           <div data-list-start>
-            <ThreadSidebarList board={board.slug} active={active} currentSlug={currentSlug} variant={laid.variant} cols={laid.cols} onPick={close} />
+            {loading ? (
+              <SideBones />
+            ) : (
+              <ThreadSidebarList board={board.slug} active={active} currentSlug={currentSlug} variant={laid.variant} cols={laid.cols} onPick={close} />
+            )}
           </div>
         </div>
       </nav>

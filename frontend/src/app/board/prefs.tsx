@@ -1,20 +1,24 @@
 import { RiCloseLine, RiFilter3Line } from '@remixicon/react'
 import { useQuery } from '@tanstack/react-query'
 import { useAtomValue } from 'jotai'
-import { useState, useSyncExternalStore } from 'react'
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 
 import { boardKeys } from '@/app/board/data'
 import { BoardError, failureOf } from '@/app/board/failure'
 import {
   type BoardFilters,
+  FILTERS_WAIT_MS,
   getFilters,
   hideWord,
   NO_FILTERS,
   readLocalFilters,
+  knownFilters,
+  readSeenFilters,
   showWord,
   subscribeLocalFilters,
   wordOk,
-  writeLocalFilters
+  writeLocalFilters,
+  writeSeenFilters
 } from '@/contracts/board-filters'
 import { meAtom } from '@/infra/atoms/auth-atoms'
 import { queryClient } from '@/infra/query-client'
@@ -29,7 +33,20 @@ export function useFilters() {
   const signedIn = typeof me === 'string'
   const local = useSyncExternalStore(subscribeLocalFilters, readLocalFilters, () => NO_FILTERS)
   const remote = useQuery({ queryKey: [...boardKeys.filters, me ?? ''], queryFn: getFilters, enabled: signedIn })
-  const filters: BoardFilters = signedIn ? (remote.data ?? NO_FILTERS) : local
+  const seen = useMemo(() => readSeenFilters(), [me])
+  const [gaveUp, setGaveUp] = useState<{ me: string | null | undefined } | null>(null)
+  useEffect(() => {
+    if (me === null) writeSeenFilters({ me: null, words: [] })
+    else if (me && remote.data) writeSeenFilters({ me, words: remote.data.words })
+  }, [me, remote.data])
+  const known = knownFilters(me, local, remote, seen, gaveUp !== null && gaveUp.me === me)
+  const waiting = known === null
+  useEffect(() => {
+    if (!waiting) return
+    const timer = window.setTimeout(() => setGaveUp({ me }), FILTERS_WAIT_MS)
+    return () => window.clearTimeout(timer)
+  }, [me, waiting])
+  const filters: BoardFilters = known ?? NO_FILTERS
   const change = async (word: string, on: boolean) => {
     if (!signedIn) {
       writeLocalFilters({ words: on ? [...filters.words, word] : filters.words.filter((item) => item !== word) })
@@ -38,7 +55,7 @@ export function useFilters() {
     await (on ? hideWord(word) : showWord(word))
     await queryClient.invalidateQueries({ queryKey: boardKeys.filters })
   }
-  return { filters, change }
+  return { filters, ready: known !== null, change }
 }
 
 function HideWordsDialog({ onClose, onFailed }: { onClose: () => void; onFailed: (message: string) => void }) {
