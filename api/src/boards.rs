@@ -1332,10 +1332,18 @@ async fn ensure_anon(tx: &mut Transaction<'_, Postgres>, thread: Uuid, hash: &[u
     let key = key_env("BOARD_ANON_KEY")?;
     for n in 0..8u8 {
         let anon = anon_hex(&key, thread, hash, n);
-        match sqlx::query("INSERT INTO board_anons (thread_id, poster_hash, anon) VALUES ($1, $2, $3)").bind(thread).bind(hash).bind(&anon).execute(&mut **tx).await {
-            Ok(_) => return Ok(anon),
-            Err(e) if unique_violation(&e) => continue,
-            Err(e) => return Err(e.into()),
+        let made: Option<String> = sqlx::query_scalar("INSERT INTO board_anons (thread_id, poster_hash, anon) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING RETURNING anon")
+            .bind(thread)
+            .bind(hash)
+            .bind(&anon)
+            .fetch_optional(&mut **tx)
+            .await?;
+        if let Some(anon) = made {
+            return Ok(anon);
+        }
+        let raced: Option<String> = sqlx::query_scalar("SELECT anon FROM board_anons WHERE thread_id = $1 AND poster_hash = $2").bind(thread).bind(hash).fetch_optional(&mut **tx).await?;
+        if let Some(anon) = raced {
+            return Ok(anon);
         }
     }
     Err(coded(StatusCode::CONFLICT, "anon collision", "anon_collision"))
@@ -2718,19 +2726,29 @@ async fn anon_accept(State(s): State<AppState>, headers: HeaderMap, Path(id): Pa
     let ip = auth::client_ip(&headers);
     let poster = poster_from(&headers, me.as_ref(), false)?.ok_or_else(|| coded(StatusCode::FORBIDDEN, "not your ask", "not_yours"))?;
     banned(&s, poster.account, &poster.hash, &ip).await?;
-    let row: Option<(Vec<u8>, Vec<u8>, Option<Uuid>, Option<Uuid>, Uuid)> = sqlx::query_as(
-        "SELECT from_hash, to_hash, from_user, to_user, thread_id FROM board_anon_requests WHERE id = $1 AND status = 'pending'",
-    )
-    .bind(id)
-    .fetch_optional(&s.db)
-    .await?;
-    let Some((from_hash, to_hash, from_user, to_user, _thread)) = row else { return Err(coded(StatusCode::NOT_FOUND, "no such ask", "not_found")) };
+    let row: Option<(Vec<u8>, String)> = sqlx::query_as("SELECT to_hash, status FROM board_anon_requests WHERE id = $1").bind(id).fetch_optional(&s.db).await?;
+    let Some((to_hash, status)) = row else { return Err(coded(StatusCode::NOT_FOUND, "no such ask", "not_found")) };
     if to_hash != poster.hash {
         return Err(coded(StatusCode::FORBIDDEN, "not your ask", "not_yours"));
     }
+    let not_pending = || coded(StatusCode::CONFLICT, "not pending", "not_pending");
+    if status != "pending" {
+        return Err(not_pending());
+    }
     let mut tx = s.db.begin().await?;
-    sqlx::query("UPDATE board_anon_requests SET status = 'accepted' WHERE id = $1").bind(id).execute(&mut *tx).await?;
-    let chat: Uuid = sqlx::query_scalar("INSERT INTO board_anon_chats (request_id) VALUES ($1) RETURNING id").bind(id).fetch_one(&mut *tx).await?;
+    let taken: Option<(Vec<u8>, Option<Uuid>, Option<Uuid>)> = sqlx::query_as(
+        "UPDATE board_anon_requests SET status = 'accepted' WHERE id = $1 AND status = 'pending' AND to_hash = $2 RETURNING from_hash, from_user, to_user",
+    )
+    .bind(id)
+    .bind(&poster.hash)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((from_hash, from_user, to_user)) = taken else { return Err(not_pending()) };
+    let chat: Uuid = sqlx::query_scalar("INSERT INTO board_anon_chats (request_id) VALUES ($1) RETURNING id")
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|e| if unique_violation(&e) { not_pending() } else { e.into() })?;
     sqlx::query("INSERT INTO board_anon_members (chat_id, poster_hash, user_id) VALUES ($1, $2, $3), ($1, $4, $5)")
         .bind(chat)
         .bind(&from_hash)
@@ -2824,8 +2842,10 @@ async fn anon_message(State(s): State<AppState>, headers: HeaderMap, Path(id): P
     .bind(&poster.hash)
     .fetch_optional(&s.db)
     .await?;
-    if open != Some(true) {
-        return Err(coded(StatusCode::CONFLICT, "chat is closed", "chat_closed"));
+    match open {
+        None => return Err(coded(StatusCode::FORBIDDEN, "not your chat", "not_yours")),
+        Some(false) => return Err(coded(StatusCode::CONFLICT, "chat is closed", "chat_closed")),
+        Some(true) => {}
     }
     auth::limit(&s, &format!("rl:board:anon:{id}:{}", hex_of(&poster.hash)), 60, 20, "slow down").await?;
     let msg: (i64, DateTime<Utc>) = sqlx::query_as("INSERT INTO board_anon_messages (chat_id, poster_hash, body) VALUES ($1, $2, $3) RETURNING id, created_at").bind(id).bind(&poster.hash).bind(text).fetch_one(&s.db).await?;
@@ -3666,5 +3686,146 @@ mod tests {
         for image in &images {
             sqlx::query("DELETE FROM chat_images WHERE id = $1").bind(image).execute(&db).await.unwrap();
         }
+    }
+
+    fn board_keys() {
+        for key in ["BOARD_POSTER_KEY", "BOARD_ANON_KEY"] {
+            if key_env(key).is_err() {
+                std::env::set_var(key, "board-test-key-0123456789");
+            }
+        }
+    }
+
+    async fn anon_thread(db: &sqlx::PgPool, tag: &str) -> Uuid {
+        let slug = format!("{tag}-thread-{}", std::process::id());
+        sqlx::query_scalar("INSERT INTO board_threads (board_id, slug, subject, poster_hash, bump_limit, auto_archive) SELECT id, $1, 'anon', '\x01', 10, true FROM boards WHERE slug = 'tech' RETURNING id").bind(&slug).fetch_one(db).await.unwrap()
+    }
+
+    async fn drop_anon_thread(db: &sqlx::PgPool, tid: Uuid) {
+        sqlx::query("DELETE FROM board_anon_messages WHERE chat_id IN (SELECT c.id FROM board_anon_chats c JOIN board_anon_requests r ON r.id = c.request_id WHERE r.thread_id = $1)").bind(tid).execute(db).await.unwrap();
+        sqlx::query("DELETE FROM board_anon_members WHERE chat_id IN (SELECT c.id FROM board_anon_chats c JOIN board_anon_requests r ON r.id = c.request_id WHERE r.thread_id = $1)").bind(tid).execute(db).await.unwrap();
+        sqlx::query("DELETE FROM board_anon_chats WHERE request_id IN (SELECT id FROM board_anon_requests WHERE thread_id = $1)").bind(tid).execute(db).await.unwrap();
+        sqlx::query("DELETE FROM board_anon_requests WHERE thread_id = $1").bind(tid).execute(db).await.unwrap();
+        sqlx::query("DELETE FROM board_anons WHERE thread_id = $1").bind(tid).execute(db).await.unwrap();
+        sqlx::query("DELETE FROM board_threads WHERE id = $1").bind(tid).execute(db).await.unwrap();
+    }
+
+    async fn two_people(db: &sqlx::PgPool, tag: &str) -> (Account, Account) {
+        let run = std::process::id();
+        let (a, b) = (format!("{tag}a{run}"), format!("{tag}b{run}"));
+        let ida = crate::auth::tests::row(db, &a, None).await;
+        let idb = crate::auth::tests::row(db, &b, None).await;
+        (Account { id: ida, name: a }, Account { id: idb, name: b })
+    }
+
+    async fn ask_between(db: &sqlx::PgPool, tid: Uuid, from: &Account, to: &Account) -> Uuid {
+        let fh = poster_from(&HeaderMap::new(), Some(from), false).unwrap().unwrap().hash;
+        let th = poster_from(&HeaderMap::new(), Some(to), false).unwrap().unwrap().hash;
+        sqlx::query_scalar("INSERT INTO board_anon_requests (thread_id, to_public_id, from_hash, to_hash, from_user, to_user) VALUES ($1, 1, $2, $3, $4, $5) RETURNING id")
+            .bind(tid)
+            .bind(&fh)
+            .bind(&th)
+            .bind(from.id)
+            .bind(to.id)
+            .fetch_one(db)
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_accepting_an_ask_twice_opens_one_chat() {
+        board_keys();
+        let s = admin_state().await;
+        let db = s.db.clone();
+        let tid = anon_thread(&db, "acc").await;
+        let (asker, target) = two_people(&db, "acc").await;
+        let id = ask_between(&db, tid, &asker, &target).await;
+
+        let (status, body) = code_of(anon_accept(State(s.clone()), HeaderMap::new(), Path(id), Me(Some(asker.clone()))).await.unwrap_err()).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(body["code"], "not_yours");
+
+        let (one, two) = tokio::join!(
+            anon_accept(State(s.clone()), HeaderMap::new(), Path(id), Me(Some(target.clone()))),
+            anon_accept(State(s.clone()), HeaderMap::new(), Path(id), Me(Some(target.clone()))),
+        );
+        let (won, lost) = match (one, two) {
+            (Ok(won), Err(lost)) | (Err(lost), Ok(won)) => (won, lost),
+            (one, two) => panic!("expected one win and one loss, got {:?} and {:?}", one.map(|r| r.status()), two.map(|r| r.status())),
+        };
+        assert_eq!(won.status(), StatusCode::OK);
+        let (status, body) = code_of(lost).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(body["code"], "not_pending");
+        let again = anon_accept(State(s.clone()), HeaderMap::new(), Path(id), Me(Some(target.clone()))).await.unwrap_err();
+        let (status, body) = code_of(again).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(body["code"], "not_pending");
+        let chats: i64 = sqlx::query_scalar("SELECT count(*) FROM board_anon_chats WHERE request_id = $1").bind(id).fetch_one(&db).await.unwrap();
+        assert_eq!(chats, 1);
+        let members: i64 = sqlx::query_scalar("SELECT count(*) FROM board_anon_members m JOIN board_anon_chats c ON c.id = m.chat_id WHERE c.request_id = $1").bind(id).fetch_one(&db).await.unwrap();
+        assert_eq!(members, 2);
+        let missing = anon_accept(State(s.clone()), HeaderMap::new(), Path(fresh_id()), Me(Some(target.clone()))).await.unwrap_err();
+        assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+
+        drop_anon_thread(&db, tid).await;
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![asker.id, target.id]).execute(&db).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_a_stranger_messaging_a_chat_is_refused_not_told_closed() {
+        board_keys();
+        let s = admin_state().await;
+        let db = s.db.clone();
+        let tid = anon_thread(&db, "msg").await;
+        let (asker, target) = two_people(&db, "msg").await;
+        let id = ask_between(&db, tid, &asker, &target).await;
+        let opened = body_of(anon_accept(State(s.clone()), HeaderMap::new(), Path(id), Me(Some(target.clone()))).await.unwrap()).await;
+        let chat: Uuid = serde_json::from_value(opened["chatId"].clone()).unwrap();
+        let say = |who: &Account, chat: Uuid| anon_message(State(s.clone()), HeaderMap::new(), Path(chat), Me(Some(who.clone())), Json(ChatBody { text: "hey".into() }));
+
+        let (status, body) = code_of(say(&asker, fresh_id()).await.unwrap_err()).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(body["code"], "not_yours");
+        let mut cookie = HeaderMap::new();
+        cookie.insert(header::COOKIE, HeaderValue::from_static("board_poster=00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"));
+        let outsider = anon_message(State(s.clone()), cookie, Path(chat), Me(None), Json(ChatBody { text: "hey".into() })).await.unwrap_err();
+        let (status, body) = code_of(outsider).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(body["code"], "not_yours");
+
+        assert_eq!(say(&asker, chat).await.unwrap().status(), StatusCode::CREATED);
+        assert_eq!(anon_close(State(s.clone()), HeaderMap::new(), Path(chat), Me(Some(target.clone()))).await.unwrap().status(), StatusCode::NO_CONTENT);
+        let (status, body) = code_of(say(&asker, chat).await.unwrap_err()).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(body["code"], "chat_closed");
+
+        drop_anon_thread(&db, tid).await;
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![asker.id, target.id]).execute(&db).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_a_taken_anon_name_moves_to_the_next_one() {
+        board_keys();
+        let db = crate::auth::tests::test_db().await;
+        let tid = anon_thread(&db, "nam").await;
+        let key = key_env("BOARD_ANON_KEY").unwrap();
+        let hash = b"\x07colliding poster".to_vec();
+        sqlx::query("INSERT INTO board_anons (thread_id, poster_hash, anon) VALUES ($1, '\x02', $2)").bind(tid).bind(anon_hex(&key, tid, &hash, 0)).execute(&db).await.unwrap();
+
+        let mut tx = db.begin().await.unwrap();
+        let anon = ensure_anon(&mut tx, tid, &hash).await.unwrap();
+        assert_eq!(anon, anon_hex(&key, tid, &hash, 1));
+        assert_eq!(ensure_anon(&mut tx, tid, &hash).await.unwrap(), anon);
+        let alive: i32 = sqlx::query_scalar("SELECT 1").fetch_one(&mut *tx).await.unwrap();
+        assert_eq!(alive, 1);
+        tx.commit().await.unwrap();
+        let stored: String = sqlx::query_scalar("SELECT anon FROM board_anons WHERE thread_id = $1 AND poster_hash = $2").bind(tid).bind(&hash).fetch_one(&db).await.unwrap();
+        assert_eq!(stored, anon);
+
+        drop_anon_thread(&db, tid).await;
     }
 }
