@@ -8,6 +8,7 @@ import type { FeedPost } from '@/contracts/model'
 import { queryClient } from '@/infra/query-client'
 
 const FEED_MAX = 72
+const NO_POSTS: FeedPost[] = []
 
 let hover = false
 let queued: FeedPost[] = []
@@ -41,7 +42,7 @@ export function useFeedHeld(): boolean {
 }
 
 export function useFeedPosts(): FeedPost[] {
-  return useQuery({ queryKey: boardKeys.feed, queryFn: getFeed, ...FRAMED }).data?.posts ?? []
+  return useQuery({ queryKey: boardKeys.feed, queryFn: getFeed, ...FRAMED }).data?.posts ?? NO_POSTS
 }
 
 export function useHeldFeed() {

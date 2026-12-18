@@ -165,7 +165,7 @@ const Tile = memo(function Tile({ item, place, cellW, cellH }: { item: BulletinI
 export function TerminalBulletin() {
   const ref = useRef<HTMLDivElement>(null)
   const phone = useIsMobile()
-  const { layout } = useBulletinLayout(ref)
+  const { layout, placeholder } = useBulletinLayout(ref)
   const style: CSSProperties | undefined = layout
     ? {
         gridTemplateColumns: 'repeat(' + layout.cols + ', minmax(0, 1fr))',
@@ -196,7 +196,7 @@ export function TerminalBulletin() {
             })}
           </div>
         ) : (
-          <span className="block h-full min-h-[320px] w-full rounded-card bg-backgroundTertiary" />
+          <span className="block h-full min-h-[320px] w-full rounded-card bg-backgroundTertiary" style={{ height: placeholder }} />
         )}
       </div>
     </section>

@@ -1,19 +1,20 @@
 import { useAtomValue } from 'jotai'
 
-import { useBoards, useEveryBoardThreads } from '@/app/board/data'
 import { BoardError, failureOf } from '@/app/board/failure'
 import { ClassifiedsBulletin } from '@/app/home/bulletin-classifieds'
 import { TerminalBulletin } from '@/app/home/bulletin-terminal'
+import { BulletinThreads, useBulletinSource } from '@/app/home/bulletin-window'
 import { shapeAtom } from '@/infra/atoms/settings-atoms'
 
 export function Bulletin() {
   const shape = useAtomValue(shapeAtom)
-  const threads = useEveryBoardThreads(useBoards().data?.boards ?? [])
+  const source = useBulletinSource()
+  const { threads } = source
   const failure = threads.failure ? failureOf(threads.failure) : null
   return (
-    <>
+    <BulletinThreads.Provider value={source}>
       {shape === 'bubble' ? <TerminalBulletin /> : <ClassifiedsBulletin />}
       {failure && <BoardError id="bulletin-failed" words={failure} onClose={threads.retry} />}
-    </>
+    </BulletinThreads.Provider>
   )
 }

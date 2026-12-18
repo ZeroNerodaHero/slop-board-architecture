@@ -51,6 +51,7 @@ export interface BulletinLayout {
 }
 
 const GAP = 6
+export const FRAME = 14
 
 function opLines(text: string): string[] {
   const out: string[] = []
@@ -314,6 +315,11 @@ function gridFor(win: BulletinWindow): { cols: number; rows: number; cellW: numb
   return { cols, rows, cellW, cellH }
 }
 
+export function phoneBulletinHeight(width: number): number {
+  const { rows, cellH } = gridFor({ width, height: 0, seed: 0, phone: true })
+  return rows * Math.round(cellH) + (rows - 1) * GAP + FRAME
+}
+
 export function composeBulletin(win: BulletinWindow, pool: BulletinItem[]): BulletinLayout {
   const { cols, rows, cellW, cellH } = gridFor(win)
   const rand = prng((win.seed >>> 0) * 2654435761 + cols * 31 + rows)
@@ -339,4 +345,26 @@ export function composeBulletin(win: BulletinWindow, pool: BulletinItem[]): Bull
     items[item.id] = item
   }
   return { cols, rows, cellW, cellH, placements, items }
+}
+
+export function holdPool(held: BulletinItem[] | null, pool: BulletinItem[], ready: boolean): BulletinItem[] | null {
+  if (held && (held.length > 0 || pool.length === 0)) return held
+  return ready ? pool : held
+}
+
+function sameItem(a: BulletinItem, b: BulletinItem): boolean {
+  return JSON.stringify(a) === JSON.stringify(b)
+}
+
+export function liveLayout(layout: BulletinLayout, pool: BulletinItem[]): BulletinLayout {
+  const fresh = new Map(pool.map((item) => [item.id, item]))
+  const items: Record<string, BulletinItem> = {}
+  let changed = false
+  for (const [id, was] of Object.entries(layout.items)) {
+    const found = fresh.get(id)
+    const now = found && !sameItem(found, was) ? found : was
+    if (now !== was) changed = true
+    items[id] = now
+  }
+  return changed ? { ...layout, items } : layout
 }
