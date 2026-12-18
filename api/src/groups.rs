@@ -403,10 +403,6 @@ pub(crate) async fn add_member(db: &PgPool, user: Uuid, name: &str, group: &str)
     Ok(done.rows_affected() > 0)
 }
 
-pub(crate) async fn drop_member(db: &PgPool, user: Uuid, group: &str) -> Result<(bool, Option<i64>), sqlx::Error> {
-    crate::shield_groups::remove(db, user, group).await
-}
-
 pub(crate) async fn set_favorite(db: &PgPool, user: Uuid, group: &str, on: bool) -> Result<(), ApiError> {
     let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM groups WHERE name = $1)").bind(group).fetch_one(db).await?;
     if !exists {
@@ -684,23 +680,31 @@ async fn join(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me, 
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
+pub(crate) async fn leave_group(db: &PgPool, user: Uuid, group: &str) -> Result<(bool, Option<i64>), ApiError> {
+    let mut tx = db.begin().await?;
+    sqlx::query("SELECT 1 FROM groups WHERE name = $1 FOR NO KEY UPDATE").bind(group).execute(&mut *tx).await?;
+    let (owner, owners, members): (bool, i64, i64) = sqlx::query_as(
+        "SELECT EXISTS (SELECT 1 FROM memberships WHERE user_id = $1 AND group_name = $2 AND owner),
+                (SELECT count(*) FROM memberships WHERE group_name = $2 AND owner),
+                (SELECT count(*) FROM memberships WHERE group_name = $2)",
+    )
+    .bind(user)
+    .bind(group)
+    .fetch_one(&mut *tx)
+    .await?;
+    if owner && owners <= 1 && members > 1 {
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "name another owner first"));
+    }
+    let removed = crate::shield_groups::remove_in(&mut tx, user, group).await?;
+    tx.commit().await?;
+    Ok(removed)
+}
+
 async fn leave(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me) -> Result<StatusCode, ApiError> {
     let me = me.ok_or_else(not_logged_in)?;
     let group = group_name(&group)?;
-    let owner: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM memberships WHERE user_id = $1 AND group_name = $2 AND owner)")
-        .bind(me.id)
-        .bind(&group)
-        .fetch_one(&s.db)
-        .await?;
-    if owner {
-        let owners: i64 = sqlx::query_scalar("SELECT count(*) FROM memberships WHERE group_name = $1 AND owner").bind(&group).fetch_one(&s.db).await?;
-        let members: i64 = sqlx::query_scalar("SELECT count(*) FROM memberships WHERE group_name = $1").bind(&group).fetch_one(&s.db).await?;
-        if owners <= 1 && members > 1 {
-            return Err(ApiError::new(StatusCode::FORBIDDEN, "name another owner first"));
-        }
-    }
+    let (gone, rotate) = leave_group(&s.db, me.id, &group).await?;
     crate::group_mod::drop_roles(&s.db, &group, me.id).await?;
-    let (gone, rotate) = drop_member(&s.db, me.id, &group).await?;
     if gone {
         log::info!("{}: left {group}", me.name);
         crate::voice::drop_from_voice(&s, &group, me.id).await;
@@ -2164,7 +2168,7 @@ mod tests {
         is_group_limit(add_member(&pool, who, &name, &groups[100]).await.expect_err("the 101st"));
         is_group_limit(make_group(&pool, who, &name, &format!("{prefix}made"), "T", "#ffffff", "", true, 2).await.expect_err("making one is joining one"));
         assert_eq!(memberships_of(&pool, who).await, 100);
-        assert!(drop_member(&pool, who, &groups[0]).await.unwrap().0);
+        assert!(crate::shield_groups::remove(&pool, who, &groups[0]).await.unwrap().0);
         let (slug, _) = make_group(&pool, who, &name, &format!("{prefix}made"), "T", "#ffffff", "", true, 2).await.expect("room again after leaving");
         assert!(slug.starts_with(&prefix));
         assert_eq!(memberships_of(&pool, who).await, 100);
@@ -2282,7 +2286,7 @@ mod tests {
         set_favorite(&pool, who, &groups[1], true).await.unwrap();
         set_favorite(&pool, who, &groups[1], false).await.expect("unfavorite");
         assert_eq!(favorites(groups[1].clone()).await, 0);
-        assert!(drop_member(&pool, who, &groups[0]).await.unwrap().0);
+        assert!(crate::shield_groups::remove(&pool, who, &groups[0]).await.unwrap().0);
         assert_eq!(favorites(groups[0].clone()).await, 0, "leaving drops the favorite");
         assert_eq!(set_favorite(&pool, who, &groups[0], true).await.expect_err("left").status(), StatusCode::FORBIDDEN);
         add_member(&pool, who, &name, &groups[0]).await.unwrap();

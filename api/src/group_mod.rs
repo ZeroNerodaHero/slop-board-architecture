@@ -127,7 +127,7 @@ async fn is_owner(db: &sqlx::PgPool, user: uuid::Uuid, group: &str) -> Result<bo
 
 async fn unseat_owner(db: &sqlx::PgPool, group: &str, user: uuid::Uuid) -> Result<bool, sqlx::Error> {
     let mut tx = db.begin().await?;
-    sqlx::query("SELECT 1 FROM groups WHERE name = $1 FOR UPDATE").bind(group).execute(&mut *tx).await?;
+    sqlx::query("SELECT 1 FROM groups WHERE name = $1 FOR NO KEY UPDATE").bind(group).execute(&mut *tx).await?;
     let others: i64 = sqlx::query_scalar("SELECT count(*) FROM memberships WHERE group_name = $1 AND owner AND user_id <> $2")
         .bind(group)
         .bind(user)
@@ -2830,5 +2830,82 @@ mod tests {
         set_role(&mut tx, &group, id, "stars", "#000000", 0, 0).await.unwrap();
         tx.commit().await.unwrap();
         sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
+    }
+
+    async fn owners_of(pool: &sqlx::PgPool, group: &str) -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM memberships WHERE group_name = $1 AND owner").bind(group).fetch_one(pool).await.unwrap()
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn two_owners_kicking_one_owner_of_a_shielded_group_at_once_do_not_deadlock() {
+        use crate::auth::tests::{row, test_db};
+        let pool = test_db().await;
+        let url = std::env::var("TEST_DATABASE_URL").unwrap();
+        let wide = sqlx::postgres::PgPoolOptions::new().max_connections(8).connect(&url).await.unwrap();
+        let run = std::process::id();
+        let al = row(&pool, &format!("kdl{run}-al"), Some("h")).await;
+        let bo = row(&pool, &format!("kdl{run}-bo"), Some("h")).await;
+        let cy = row(&pool, &format!("kdl{run}-cy"), Some("h")).await;
+        for round in 0..20 {
+            let group = format!("kdl{run}-{round}");
+            two_owner_group(&pool, &group, [al, bo]).await;
+            sqlx::query("UPDATE groups SET public = false, shield_id = gen_random_uuid(), shield_epoch = 1 WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
+            sqlx::query("INSERT INTO memberships (name, group_name, user_id, owner) SELECT name, $1, id, true FROM users WHERE id = $2")
+                .bind(&group)
+                .bind(cy)
+                .execute(&pool)
+                .await
+                .unwrap();
+            let mut set = tokio::task::JoinSet::new();
+            for _ in 0..2 {
+                let db = wide.clone();
+                let group = group.clone();
+                set.spawn(async move {
+                    if unseat_owner(&db, &group, cy).await? {
+                        crate::shield_groups::remove(&db, cy, &group).await?;
+                    }
+                    Ok::<_, sqlx::Error>(())
+                });
+            }
+            while let Some(done) = set.join_next().await {
+                done.unwrap().unwrap_or_else(|e| panic!("round {round}: {e}"));
+            }
+            assert!(!groups::member(&pool, cy, &group).await.unwrap(), "round {round}");
+            assert_eq!(owners_of(&pool, &group).await, 2, "round {round}");
+            sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
+        }
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![al, bo, cy]).execute(&pool).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn an_owner_leaving_while_the_other_is_unseated_leaves_one_owner() {
+        use crate::auth::tests::{row, test_db};
+        let pool = test_db().await;
+        let url = std::env::var("TEST_DATABASE_URL").unwrap();
+        let wide = sqlx::postgres::PgPoolOptions::new().max_connections(8).connect(&url).await.unwrap();
+        let run = std::process::id();
+        let al = row(&pool, &format!("lvr{run}-al"), Some("h")).await;
+        let bo = row(&pool, &format!("lvr{run}-bo"), Some("h")).await;
+        let cy = row(&pool, &format!("lvr{run}-cy"), Some("h")).await;
+        for round in 0..20 {
+            let group = format!("lvr{run}-{round}");
+            two_owner_group(&pool, &group, [al, bo]).await;
+            sqlx::query("INSERT INTO memberships (name, group_name, user_id) SELECT name, $1, id FROM users WHERE id = $2").bind(&group).bind(cy).execute(&pool).await.unwrap();
+            let (left, unseated) = tokio::join!(groups::leave_group(&wide, al, &group), unseat_owner(&wide, &group, bo));
+            let left = match left {
+                Ok((gone, _)) => gone,
+                Err(e) => {
+                    assert_eq!((e.status(), e.message()), (StatusCode::FORBIDDEN, "name another owner first"), "round {round}");
+                    false
+                }
+            };
+            let unseated = unseated.unwrap();
+            assert!(left != unseated, "round {round}: exactly one goes through");
+            assert_eq!(owners_of(&pool, &group).await, 1, "round {round}");
+            sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
+        }
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![al, bo, cy]).execute(&pool).await.unwrap();
     }
 }
