@@ -174,7 +174,7 @@ export function AuthForm({ onDone }: AuthFormProps) {
           id="auth-password-rules"
           aria-live="polite"
           aria-hidden={checks ? undefined : true}
-          className={cn('flex flex-col gap-0.5 transition-opacity duration-150', !checks && 'invisible', checks && !password && 'opacity-60')}
+          className={cn('flex h-5 items-center gap-3 whitespace-nowrap transition-opacity duration-150', !checks && 'invisible', checks && !password && 'opacity-60')}
         >
           <Rule ok={rules.length}>8–128 characters</Rule>
           <Rule ok={rules.number}>a number</Rule>
@@ -202,15 +202,15 @@ export function AuthForm({ onDone }: AuthFormProps) {
 
 function Rule({ ok, children }: { ok: boolean; children: string }) {
   return (
-    <li className={`flex items-center gap-2 text-sm leading-5 ${ok ? 'text-textPrimary' : 'text-textSecondary'}`}>
+    <li className={`flex items-center gap-1.5 text-xs leading-5 ${ok ? 'text-textPrimary' : 'text-textSecondary'}`}>
       <span
         role="img"
         aria-label={ok ? 'met' : 'not yet'}
-        className={`flex h-4 w-4 shrink-0 items-center justify-center border transition-colors duration-150 rounded-control ${
+        className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center border transition-colors duration-150 rounded-control ${
           ok ? 'border-primaryBlue bg-primaryBlue text-background' : 'border-primaryStroke bg-background'
         }`}
       >
-        {ok && <RiCheckLine aria-hidden size={12} />}
+        {ok && <RiCheckLine aria-hidden size={10} />}
       </span>
       {children}
     </li>

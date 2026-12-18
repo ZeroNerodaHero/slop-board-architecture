@@ -415,7 +415,7 @@ export function CellPicker({
       onKeyDown={onKeyDown}
       onPointerLeave={() => onHover(null)}
       className={cn(
-        'fixed left-0 top-0 z-[60] grid gap-1 rounded-panel border border-primaryStroke bg-backgroundSecondary p-2 text-textSecondary motion-safe:animate-[about-pop_160ms_ease-out]',
+        'fixed left-0 top-0 z-[70] grid gap-1 rounded-panel border border-primaryStroke bg-backgroundSecondary p-2 text-textSecondary motion-safe:animate-[about-pop_160ms_ease-out]',
         PICK_GRID[PICK_COLS]
       )}
     >

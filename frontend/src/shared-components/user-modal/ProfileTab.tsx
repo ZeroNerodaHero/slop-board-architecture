@@ -211,6 +211,12 @@ function Rename({ me }: { me: string }) {
               e.stopPropagation();
               void rename();
             }}
+            onKeyDown={(e) => {
+              if (e.key !== 'Enter' || e.nativeEvent.isComposing || !(e.target instanceof HTMLInputElement)) return;
+              e.preventDefault();
+              e.stopPropagation();
+              void rename();
+            }}
           >
             <input type="text" name="username" value={me} autoComplete="username" readOnly tabIndex={-1} aria-hidden className="sr-only" />
             <div ref={pw} className={cn(short > 0 && 'motion-safe:animate-shake')}>
