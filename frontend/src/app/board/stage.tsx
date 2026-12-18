@@ -12,6 +12,7 @@ import { ThreadPage } from '@/app/board/ThreadPage'
 import { ThreadSidebar } from '@/app/board/ThreadSidebar'
 import { allows } from '@/contracts/board-filters'
 import { useIsMobile } from '@/infra/mobile'
+import { useTabTitle } from '@/infra/use-tab-title'
 import { PageFrame } from '@/shared-components/PageFrame'
 
 export function BoardStage() {
@@ -30,6 +31,8 @@ export function BoardStage() {
   const subject = posts.thread?.subject
   useBoardEvents(slug, thread)
   const board = listed.board ?? posts.board ?? archived.board
+  const lead = open ? subject : archive ? 'archive' : null
+  useTabTitle(board ? (lead ? `${lead} · /${board.title}/` : `/${board.title}/`) : null)
   const listFailure = active.failure ?? archived.failure
   const titleId = open ? 'thread-title' : 'board-title'
   const error = board ? null : (listed.failure ?? posts.failure)

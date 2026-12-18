@@ -5,6 +5,7 @@ import { useNow } from '@/app/board/clock'
 import { boardColor, useBoards, useEveryBoardThreads, useFeedFrames } from '@/app/board/data'
 import { BoardError, failureOf } from '@/app/board/failure'
 import type { ThreadCard } from '@/contracts/model'
+import { useTabTitle } from '@/infra/use-tab-title'
 import { PageFrame } from '@/shared-components/PageFrame'
 import { Bone, Skeleton } from '@/shared-components/Skeleton'
 import { Tooltip } from '@/shared-components/Tooltip'
@@ -174,6 +175,7 @@ export function BoardIndex() {
   const listed = useBoards()
   const threads = useEveryBoardThreads(listed.data?.boards ?? [])
   useFeedFrames()
+  useTabTitle('boards')
   const error = listed.failure ?? threads.failure
   const failure = error ? failureOf(error) : null
   const rows = threads.lists.map(({ board, cards: active }, i) => {
