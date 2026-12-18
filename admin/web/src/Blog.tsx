@@ -173,6 +173,7 @@ export function Blog({ onRefused }: { onRefused: () => void }) {
   const open = (p: Post | 'new') => {
     flush();
     setRelink(null);
+    previewFor.current = null;
     setActive(p);
     setSaved('idle');
     if (p === 'new') {
@@ -335,7 +336,7 @@ export function Blog({ onRefused }: { onRefused: () => void }) {
 
   useEffect(() => {
     if (!postKey) return;
-    const switched = previewFor.current !== postKey;
+    const switched = previewFor.current !== postKey && previewFor.current !== 'new';
     previewFor.current = postKey;
     if (switched) {
       setPreviewHtml('');
