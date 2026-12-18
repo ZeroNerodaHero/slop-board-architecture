@@ -4,6 +4,7 @@ import { flushSync } from 'react-dom'
 import { Link, useSearchParams } from 'react-router-dom'
 
 import { BoardHead, BoardSearch, CatalogGrid, OpText, opLines } from '@/app/board/catalog'
+import { useNow } from '@/app/board/clock'
 import { boardColor } from '@/app/board/data'
 import { HideWordsButton } from '@/app/board/prefs'
 import type { Board, ThreadCard } from '@/contracts/model'
@@ -81,7 +82,7 @@ function CardStats({ card, now }: { card: ThreadCard; now: number }) {
       <span aria-hidden>·</span>
       <span className={chip}>{card.views === 1 ? '1 view' : `${card.views} views`}</span>
       <span aria-hidden>·</span>
-      <Tooltip content="last bump">
+      <Tooltip content="last reply">
         <time dateTime={new Date(card.bumpedAt).toISOString()} className={chip}>
           {when}
         </time>
@@ -304,7 +305,7 @@ function ThreadSidebarList({
   cols: 2 | 3
   onPick?: () => void
 }) {
-  const [now] = useState(() => Date.now())
+  const now = useNow()
   return (
     <div className="flex flex-col gap-2">
       <ul
@@ -399,7 +400,7 @@ function sideFloor(el: HTMLElement): number {
 
 function Head({ board, count, color }: { board: string; count: number; color?: string }) {
   return (
-    <div className="flex h-4 shrink-0 items-center gap-1 px-2 text-xs font-semibold uppercase tracking-wider text-textTertiary">
+    <div className="flex h-4 shrink-0 items-center gap-1 px-2 text-xs font-semibold text-textTertiary">
       <span className="min-w-0 flex-1 truncate" style={color ? { color } : undefined}>
         /{board}/ {count}
       </span>
@@ -585,7 +586,7 @@ export function ThreadSidebar({
             </div>
             <div data-list-start>
               <div className="sticky top-0 z-30 flex items-center gap-1 bg-backgroundSecondary px-2 pb-3 pt-1">
-                <span className="min-w-0 flex-1 truncate text-xs font-semibold uppercase tracking-wider text-textTertiary" style={{ color }}>
+                <span className="min-w-0 flex-1 truncate text-xs font-semibold text-textTertiary" style={{ color }}>
                   /{board.slug}/ {active.length}
                 </span>
                 <HideWordsButton id="board-side-filter" />
@@ -600,72 +601,74 @@ export function ThreadSidebar({
       )}
     </aside>
     {!catalog && (
-      <div
-        role="separator"
-        aria-orientation="vertical"
-        aria-label="resize"
-        aria-valuemin={LIST_W_MIN}
-        aria-valuemax={LIST_W_MAX}
-        aria-valuenow={width}
-        tabIndex={0}
-        onPointerDown={(e) => {
-          if (e.button !== 0 || drag.current) return
-          e.preventDefault()
-          const pointerId = e.pointerId
-          const originX = e.clientX
-          const originW = width
-          const move = (ev: globalThis.PointerEvent) => {
-            const d = drag.current
-            if (!d || ev.pointerId !== pointerId) return
-            d.now = fitListWidth(originW + (ev.clientX - originX))
-            setWidth(d.now)
-          }
-          const up = (ev: globalThis.PointerEvent) => {
-            if (ev.pointerId !== pointerId) return
-            finish()
-          }
-          const stop = () => {
-            window.removeEventListener('pointermove', move, true)
-            window.removeEventListener('pointerup', up, true)
-            window.removeEventListener('pointercancel', up, true)
-          }
-          drag.current = { id: pointerId, now: originW, stop }
-          document.body.style.userSelect = 'none'
-          document.body.style.cursor = 'col-resize'
-          setDragging(true)
-          window.addEventListener('pointermove', move, true)
-          window.addEventListener('pointerup', up, true)
-          window.addEventListener('pointercancel', up, true)
-          try {
-            e.currentTarget.setPointerCapture(pointerId)
-          } catch {
-            return
-          }
-        }}
-        onKeyDown={(e) => {
-          let w: number | null = null
-          if (e.key === 'ArrowRight') w = width + 16
-          else if (e.key === 'ArrowLeft') w = width - 16
-          else if (e.key === 'Home') w = LIST_W_MIN
-          else if (e.key === 'End') w = LIST_W_MAX
-          if (w === null) return
-          e.preventDefault()
-          const next = fitListWidth(w)
-          setWidth(next)
-          saveListWidth(next)
-        }}
-        className="group/resize absolute inset-y-0 -right-[3px] w-1.5 cursor-col-resize touch-none outline-none"
-      >
-        <span
-          aria-hidden
-          className={cn(
-            'absolute inset-y-0 left-[calc(50%-0.5px)] w-px rounded-control',
-            dragging
-              ? 'bg-primaryBlue opacity-100'
-              : 'bg-primaryStroke opacity-0 group-hover/resize:opacity-100 group-focus-visible/resize:bg-primaryBlue group-focus-visible/resize:opacity-100'
-          )}
-        />
-      </div>
+      <Tooltip content={dragging ? null : 'drag to resize'} at="right">
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="drag to resize"
+          aria-valuemin={LIST_W_MIN}
+          aria-valuemax={LIST_W_MAX}
+          aria-valuenow={width}
+          tabIndex={0}
+          onPointerDown={(e) => {
+            if (e.button !== 0 || drag.current) return
+            e.preventDefault()
+            const pointerId = e.pointerId
+            const originX = e.clientX
+            const originW = width
+            const move = (ev: globalThis.PointerEvent) => {
+              const d = drag.current
+              if (!d || ev.pointerId !== pointerId) return
+              d.now = fitListWidth(originW + (ev.clientX - originX))
+              setWidth(d.now)
+            }
+            const up = (ev: globalThis.PointerEvent) => {
+              if (ev.pointerId !== pointerId) return
+              finish()
+            }
+            const stop = () => {
+              window.removeEventListener('pointermove', move, true)
+              window.removeEventListener('pointerup', up, true)
+              window.removeEventListener('pointercancel', up, true)
+            }
+            drag.current = { id: pointerId, now: originW, stop }
+            document.body.style.userSelect = 'none'
+            document.body.style.cursor = 'col-resize'
+            setDragging(true)
+            window.addEventListener('pointermove', move, true)
+            window.addEventListener('pointerup', up, true)
+            window.addEventListener('pointercancel', up, true)
+            try {
+              e.currentTarget.setPointerCapture(pointerId)
+            } catch {
+              return
+            }
+          }}
+          onKeyDown={(e) => {
+            let w: number | null = null
+            if (e.key === 'ArrowRight') w = width + 16
+            else if (e.key === 'ArrowLeft') w = width - 16
+            else if (e.key === 'Home') w = LIST_W_MIN
+            else if (e.key === 'End') w = LIST_W_MAX
+            if (w === null) return
+            e.preventDefault()
+            const next = fitListWidth(w)
+            setWidth(next)
+            saveListWidth(next)
+          }}
+          className="group/resize absolute inset-y-0 -right-[3px] w-1.5 cursor-col-resize touch-none outline-none"
+        >
+          <span
+            aria-hidden
+            className={cn(
+              'absolute inset-y-0 left-[calc(50%-0.5px)] w-px rounded-control',
+              dragging
+                ? 'bg-primaryBlue opacity-100'
+                : 'bg-primaryStroke opacity-0 group-hover/resize:opacity-100 group-focus-visible/resize:bg-primaryBlue group-focus-visible/resize:opacity-100'
+            )}
+          />
+        </div>
+      </Tooltip>
     )}
     </div>
   )

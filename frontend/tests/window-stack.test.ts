@@ -52,6 +52,8 @@ test('z stays under tooltips and menus for every window', () => {
   assert.ok(zFor([], 'dm') < STACK_CEILING);
   const tooltip = readFileSync(new URL('../src/shared-components/Tooltip.tsx', import.meta.url), 'utf8');
   assert.match(tooltip, new RegExp(`z-\\[${STACK_CEILING}\\]`));
+  const quotes = readFileSync(new URL('../src/app/board/quotes.tsx', import.meta.url), 'utf8');
+  assert.match(quotes, new RegExp(`z-\\[${STACK_CEILING}\\]`));
 });
 
 test('clicking chat after dev windows puts chat on top, then a dev window goes back over it', () => {

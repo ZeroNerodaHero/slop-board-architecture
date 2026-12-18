@@ -19,12 +19,12 @@ A new window kind adds its id to `STACK_IDS`. The order holds each id once, so i
 The z scheme:
 
 - the page and its sticky bars: below 50
-- windows: `STACK_BASE` (50) up to below `STACK_CEILING` (60), one step per window kind
-- tooltips, menus, pickers, hover cards and dropdowns portaled to the body: `z-[60]`
+- windows: `STACK_BASE` (50) up to below `STACK_CEILING` (70), one step per window kind
+- tooltips, menus, pickers, hover cards and dropdowns portaled to the body: the stack ceiling, `z-[70]`
 - dropdowns drawn inside a window stay inside it, so they are always above that window
 - modals (`showModal`, Settings): the browser's top layer, above everything
 
-If the window kinds outgrow the band, raise `STACK_CEILING` and the tooltip and menu `z-[60]` together. The `window-stack` test fails if they drift apart.
+If the window kinds outgrow the band, raise `STACK_CEILING` and the tooltip, menu and hover card `z-[70]` together. The `window-stack` test fails if they drift apart.
 
 ```tsx
 const ref = useRef<HTMLElement | null>(null);

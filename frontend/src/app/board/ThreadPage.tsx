@@ -1,5 +1,5 @@
 import { useAtomValue } from 'jotai'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Navigate, useParams } from 'react-router-dom'
 
 import { BoardDropZone, ReplyComposer, type ReplyTarget } from '@/app/board/compose'
@@ -7,7 +7,7 @@ import { askedPosts, boardKeys, useAsks, useMine, useThreadPosts, useThreadView 
 import { BoardError, failureOf } from '@/app/board/failure'
 import { BoardFile } from '@/app/board/FileCard'
 import { useHumanTokens } from '@/app/board/human'
-import { AuthorMark, backlinkCount, PostText } from '@/app/board/quotes'
+import { AuthorMark, backlinkCounts, PostText } from '@/app/board/quotes'
 import { ThreadListSheet } from '@/app/board/ThreadSidebar'
 import { ask } from '@/contracts/ask'
 import type { Author, Board, Post, ThreadCard } from '@/contracts/model'
@@ -64,13 +64,16 @@ function labelOf(post: { author?: Author }): string {
 
 function PostNo({ id, onQuote }: { id: number; onQuote: (id: number) => void }) {
   return (
-    <button
-      type="button"
-      className="shrink-0 rounded-control font-code text-xs text-textTertiary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue"
-      onClick={() => onQuote(id)}
-    >
-      {`No.${id}`}
-    </button>
+    <Tooltip content="quote">
+      <button
+        type="button"
+        aria-label={`quote no.${id}`}
+        className="shrink-0 rounded-control font-code text-xs text-textTertiary hover:text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue"
+        onClick={() => onQuote(id)}
+      >
+        {`no.${id}`}
+      </button>
+    </Tooltip>
   )
 }
 
@@ -128,7 +131,7 @@ function AuthorName({ author, post }: { author: Author; post: Post }) {
   )
 }
 
-function PostLine({
+const PostLine = memo(function PostLine({
   post,
   me,
   mine,
@@ -210,7 +213,7 @@ function PostLine({
                     {author.groups.map((group) => (
                       <Badge key={group.name} group={group} card size="sm" />
                     ))}
-                    {you && <span className="rounded-control bg-primaryBlue/15 px-1 text-xs uppercase text-primaryBlue">you</span>}
+                    {you && <span className="rounded-control bg-primaryBlue/15 px-1 text-xs text-primaryBlue">you</span>}
                   </span>
                 </>
               ) : (
@@ -219,7 +222,7 @@ function PostLine({
                   <span className="min-w-0 truncate font-semibold text-decrease">anonymous</span>
                 </>
               )}
-              {replies > 0 && <span className="shrink-0 font-code text-xs text-textTertiary">{`>>${replies} replies`}</span>}
+              {replies > 0 && <span className="shrink-0 font-code text-xs text-textTertiary">{replies === 1 ? '1 reply' : `${replies} replies`}</span>}
             </div>
             <PostMeta post={post} onQuote={onQuote} />
           </div>
@@ -251,7 +254,7 @@ function PostLine({
       </div>
     </article>
   )
-}
+})
 
 export function ThreadPage({
   spec,
@@ -287,6 +290,50 @@ export function ThreadPage({
   const dock = useRef<HTMLDivElement>(null)
   const [pinned, setPinned] = useState(true)
   const dockKey = found ? `${board}:${slug}:${found.posts.length}` : ''
+  const threadPosts = found?.posts
+  const byId = useMemo(() => new Map((threadPosts ?? []).map((post) => [post.id, post])), [threadPosts])
+  const backlinks = useMemo(() => backlinkCounts(threadPosts ?? []), [threadPosts])
+  const starts = useMemo(() => {
+    const out: number[] = []
+    let sum = 0
+    for (const post of threadPosts ?? []) {
+      out.push(sum)
+      sum += post.images.length
+    }
+    return out
+  }, [threadPosts])
+  const askLatest = useRef<(id: number) => Promise<void>>(async () => undefined)
+  const onAsk = useCallback((id: number) => askLatest.current(id), [])
+  useLayoutEffect(() => {
+    askLatest.current = async (id: number) => {
+      try {
+        await ask(board, slug, id, await human.take())
+      } catch (err) {
+        if (!(err instanceof ApiError && err.status === 409)) {
+          setAskFailed(failureOf(err))
+          throw err
+        }
+      } finally {
+        void queryClient.invalidateQueries({ queryKey: boardKeys.asks })
+      }
+    }
+  })
+  const onReply = useCallback(
+    (item: Post) =>
+      setReply({
+        id: item.id,
+        name: labelOf(item),
+        text: item.text,
+        images: item.images.length,
+        file: !!item.file,
+        audio: !!item.audio
+      }),
+    []
+  )
+  const onQuote = useCallback((id: number) => setQuoteAt({ id, n: Date.now() }), [])
+  const jump = useCallback((id: number) => {
+    document.getElementById(`p${id}`)?.scrollIntoView({ block: 'center' })
+  }, [])
 
   useLayoutEffect(() => {
     const paneEl = pane.current
@@ -344,7 +391,6 @@ export function ThreadPage({
     return words ? <BoardError id="thread-failed" words={words} onClose={() => void retry()} /> : null
   }
   const thread = found
-  const byId = new Map(thread.posts.map((post) => [post.id, post]))
   const shots = thread.posts.flatMap((post) =>
     post.images.map((image) => ({
       image,
@@ -358,22 +404,6 @@ export function ThreadPage({
     setAt(index)
     return true
   }
-  const jump = (id: number) => {
-    document.getElementById(`p${id}`)?.scrollIntoView({ block: 'center' })
-  }
-  const sendAsk = async (id: number) => {
-    try {
-      await ask(board, slug, id, await human.take())
-    } catch (err) {
-      if (!(err instanceof ApiError && err.status === 409)) {
-        setAskFailed(failureOf(err))
-        throw err
-      }
-    } finally {
-      void queryClient.invalidateQueries({ queryKey: boardKeys.asks })
-    }
-  }
-  const starts = thread.posts.map((_, index) => thread.posts.slice(0, index).reduce((sum, item) => sum + item.images.length, 0))
 
   return (
       <OpenMediaContext.Provider value={openMedia}>
@@ -384,9 +414,9 @@ export function ThreadPage({
               ref={scroller}
               data-style={shape}
               onScroll={loadNear}
-              className={cn('min-h-0 px-1 text-sm', pinned ? 'flex-1 overflow-y-auto overscroll-contain' : 'overflow-visible')}
+              className={cn('isolate min-h-0 px-1 text-sm', pinned ? 'flex-1 overflow-y-auto overscroll-contain' : 'overflow-visible')}
             >
-              <div ref={posts}>
+              <div ref={posts} className={cn(!closed && 'pb-9')}>
               {thread.posts.map((post, index) => (
                 <PostLine
                   key={post.id}
@@ -396,21 +426,12 @@ export function ThreadPage({
                   asked={asked.has(post.id)}
                   start={starts[index] ?? 0}
                   total={shots.length}
-                  onReply={(item) =>
-                    setReply({
-                      id: item.id,
-                      name: labelOf(item),
-                      text: item.text,
-                      images: item.images.length,
-                      file: !!item.file,
-                      audio: !!item.audio
-                    })
-                  }
-                  onAsk={sendAsk}
+                  onReply={onReply}
+                  onAsk={onAsk}
                   onJump={jump}
-                  onQuote={(id) => setQuoteAt({ id, n: Date.now() })}
+                  onQuote={onQuote}
                   known={byId}
-                  replies={backlinkCount(thread.posts, post.id)}
+                  replies={backlinks.get(post.id) ?? 0}
                   op={post.op}
                 />
               ))}
@@ -419,7 +440,7 @@ export function ThreadPage({
             <div
               ref={dock}
               data-dock={!closed || undefined}
-              className={cn('shrink-0 border-t border-primaryStroke px-2 py-1.5', !closed && ['bubble:border-transparent', COMPOSER_BOTTOM])}
+              className={cn('relative shrink-0 border-t border-primaryStroke px-2 py-1.5', !closed && ['bubble:border-transparent', COMPOSER_BOTTOM])}
             >
               {!closed && human.widget}
               {closed ? (
