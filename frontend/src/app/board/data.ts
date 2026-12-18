@@ -245,6 +245,7 @@ function cardIn(board: string, slug: string): ThreadCard | undefined {
 }
 
 function count(board: string, by: SiteTotals | null) {
+  if (!by || by.archived > 0) queryClient.removeQueries({ queryKey: boardKeys.archive(board), type: 'inactive' })
   if (!by) {
     void queryClient.invalidateQueries({ queryKey: boardKeys.boards })
     return
