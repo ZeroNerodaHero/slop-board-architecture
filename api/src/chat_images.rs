@@ -374,6 +374,7 @@ async fn take_down(State(s): State<AppState>, Me(me): Me, Path(id): Path<String>
 }
 
 pub(crate) async fn remove(s: &AppState, me: &crate::auth::Account, id: Uuid, mime: &str) -> Result<(), ApiError> {
+    media::refuse_if_on_a_board(&s.db, Kind::Image, id).await?;
     let posted: Option<String> = sqlx::query_scalar("SELECT posted_kind FROM chat_images WHERE id = $1").bind(id).fetch_optional(&s.db).await?.flatten();
     let videos: Vec<(Uuid, String, Option<String>)> =
         sqlx::query_as("SELECT id, mime, posted_kind FROM chat_videos WHERE poster = $1").bind(id).fetch_all(&s.db).await?;
@@ -381,12 +382,10 @@ pub(crate) async fn remove(s: &AppState, me: &crate::auth::Account, id: Uuid, mi
         crate::chat_videos::remove_without_poster(s, me, video, &video_mime, video_posted.as_deref()).await?;
         log::info!("{}: took down chat video {video} with its poster {id}", me.name);
     }
+    media::unlist(&s.db, Kind::Image, id, me.id).await?;
     if let Err(e) = delete_stored(&s.s3, id, mime).await {
-        log::warn!("{}: take down chat picture {id}: {e}", me.name);
-        return Err(ApiError::new(StatusCode::BAD_GATEWAY, "could not delete the picture"));
+        log::warn!("{}: take down chat picture {id}: the row is gone but the object stays: {e}", me.name);
     }
-    media::remember_removed(&s.db, Kind::Image, id, Some(me.id)).await?;
-    sqlx::query("DELETE FROM chat_images WHERE id = $1").bind(id).execute(&s.db).await?;
     if posted.as_deref() == Some("public") {
         media::purge(Kind::Image, id);
     }

@@ -241,12 +241,10 @@ async fn take_down(State(s): State<AppState>, Me(me): Me, Path(id): Path<String>
 }
 
 pub(crate) async fn remove(s: &AppState, me: &crate::auth::Account, id: Uuid, mime: &str, posted: Option<&str>) -> Result<(), ApiError> {
+    media::unlist(&s.db, Kind::Audio, id, me.id).await?;
     if let Err(e) = s3::delete(&s.s3, &key_of(id, mime)).await {
-        log::warn!("{}: take down chat audio {id}: {e}", me.name);
-        return Err(ApiError::new(StatusCode::BAD_GATEWAY, "could not delete the voice message"));
+        log::warn!("{}: take down chat audio {id}: the row is gone but the object stays: {e}", me.name);
     }
-    media::remember_removed(&s.db, Kind::Audio, id, Some(me.id)).await?;
-    sqlx::query("DELETE FROM chat_audio WHERE id = $1").bind(id).execute(&s.db).await?;
     if posted == Some("public") {
         media::purge(Kind::Audio, id);
     }
