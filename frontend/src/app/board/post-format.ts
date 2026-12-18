@@ -64,6 +64,24 @@ function charAt(line: string, at: number): string | undefined {
   return String.fromCodePoint(line.codePointAt(at) ?? 0)
 }
 
+function bareEnd(line: string, from: number, to: number): number {
+  let open = 0
+  let close = 0
+  for (let i = from; i < to; i++) {
+    const ch = line.charAt(i)
+    if (ch === '(') open++
+    else if (ch === ')') close++
+  }
+  let end = to
+  while (end > from) {
+    const ch = line.charAt(end - 1)
+    if (ch === ')' && close > open) close--
+    else if (!'*.,!?:;\'"'.includes(ch)) break
+    end--
+  }
+  return end
+}
+
 function startsHttp(text: string, at: number): number {
   const head = text.slice(at, at + 8).toLowerCase()
   if (head.startsWith('https://')) return 8
@@ -94,31 +112,30 @@ export function safeHref(dest: string, origin?: string): string | null {
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return null
   if (url.username || url.password) return null
   const host = url.hostname
-  if (!host.includes('.') || host.endsWith('.') || ipHost(host)) return null
+  if (!host.includes('.') || host.split('.').some((label) => !label) || ipHost(host)) return null
   if (url.href.length > DEST_MAX) return null
   if (origin && url.origin === origin && BLOCKED_PATHS.some((path) => url.pathname.startsWith(path))) return null
   return url.href
 }
 
 function addressHost(token: string): string | null {
-  const word = token.replace(/^[("'<]+/, '').replace(/[)"'>.,!?:;]+$/, '')
+  const word = token
+    .normalize('NFKC')
+    .replace(/[\u3002\uff0e\uff61]/g, '.')
+    .replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '')
   if (!word) return null
   const scheme = startsHttp(word, 0)
-  const lower = word.toLowerCase()
-  let candidate: string
-  if (scheme) candidate = word
-  else if (lower.startsWith('www.')) candidate = `http://${word}`
-  else {
-    const host = word.split(/[/?#]/, 1)[0] ?? ''
-    const labels = host.split('.')
-    if (labels.length < 2 || labels.some((label) => label.length === 0)) return null
-    if (!/^\p{L}{2,}$/u.test(labels[labels.length - 1] ?? '')) return null
-    candidate = `http://${word}`
-  }
+  const rest = scheme ? word.slice(scheme) : word
+  const host = (rest.split(/[/?#\\]/, 1)[0] ?? '')
+    .replace(/^.*@/, '')
+    .replace(/:\d*$/, '')
+    .toLowerCase()
+  const labels = host.split('.')
+  if (!scheme && (labels.length < 2 || !/^\p{L}{2,}$/u.test(labels[labels.length - 1] ?? ''))) return null
   try {
-    return new URL(candidate).hostname
+    return new URL(`http://${host}`).hostname
   } catch {
-    return word
+    return host
   }
 }
 
@@ -169,7 +186,7 @@ function readLink(line: string, at: number, origin?: string): { end: number; hre
   return { end: end + 1, href, label }
 }
 
-type Stars = { kind: 'stars'; text: string; open: boolean; close: boolean; pair: number }
+type Stars = { kind: 'stars'; text: string; open: boolean; close: boolean; pair: number; opened: boolean }
 type Token = Inline | Stars
 
 function tokens(line: string, origin?: string): Token[] {
@@ -186,12 +203,6 @@ function tokens(line: string, origin?: string): Token[] {
   let i = 0
   while (i < line.length) {
     const ch = line.charAt(i)
-    if (ch === '\\' && (line.charAt(i + 1) === '*' || line.charAt(i + 1) === '[')) {
-      flush(i)
-      from = i + 1
-      i += 2
-      continue
-    }
     if (ch === '>' && line.charAt(i + 1) === '>' && line.charAt(i + 2) >= '0' && line.charAt(i + 2) <= '9') {
       let j = i + 2
       while (j < line.length && line.charAt(j) >= '0' && line.charAt(j) <= '9') j++
@@ -204,6 +215,7 @@ function tokens(line: string, origin?: string): Token[] {
     if ((ch === 'h' || ch === 'H') && startsHttp(line, i) && !wordChar(charBefore(line, i))) {
       let j = i
       while (j < line.length && !space(line.charAt(j))) j++
+      j = bareEnd(line, i, j)
       flush(i)
       out.push({ kind: 'bare', text: line.slice(i, j) })
       from = i = j
@@ -229,7 +241,7 @@ function tokens(line: string, origin?: string): Token[] {
         if (open || close) {
           flush(i)
           const parts = j - i === 3 ? (close ? ['*', '**'] : ['**', '*']) : [line.slice(i, j)]
-          for (const part of parts) out.push({ kind: 'stars', text: part, open, close, pair: -1 })
+          for (const part of parts) out.push({ kind: 'stars', text: part, open, close, pair: -1, opened: false })
           from = j
         }
       }
@@ -253,12 +265,13 @@ function pairStars(list: Token[]) {
       top.tok.pair = i
       tok.pair = top.at
     } else if (tok.open && !stack.some((s) => s.kind === kind)) {
+      tok.opened = true
       stack.push({ tok, at: i, kind })
     }
   })
 }
 
-function build(list: Token[], from: number, to: number): Inline[] {
+function build(list: Token[], from: number, to: number, dropOpen: boolean): Inline[] {
   const out: Inline[] = []
   const text = (value: string) => {
     const last = out[out.length - 1]
@@ -271,11 +284,11 @@ function build(list: Token[], from: number, to: number): Inline[] {
     if (!tok) break
     if (tok.kind === 'stars') {
       if (tok.pair > i && tok.pair < to) {
-        out.push({ kind: tok.text.length === 2 ? 'strong' : 'em', children: build(list, i + 1, tok.pair) })
+        out.push({ kind: tok.text.length === 2 ? 'strong' : 'em', children: build(list, i + 1, tok.pair, dropOpen) })
         i = tok.pair + 1
         continue
       }
-      text(tok.text)
+      if (!(dropOpen && tok.opened)) text(tok.text)
     } else if (tok.kind === 'text') text(tok.text)
     else out.push(tok)
     i++
@@ -283,10 +296,10 @@ function build(list: Token[], from: number, to: number): Inline[] {
   return out
 }
 
-export function parseInline(line: string, origin?: string): Inline[] {
+export function parseInline(line: string, origin?: string, dropOpen = false): Inline[] {
   const list = tokens(line, origin)
   pairStars(list)
-  return build(list, 0, list.length)
+  return build(list, 0, list.length, dropOpen)
 }
 
 function headerRest(line: string): string | null {
@@ -302,12 +315,11 @@ export function greenLine(line: string): boolean {
   return line.startsWith('>') && !/^>>\d/.test(line)
 }
 
-export function parseLine(line: string, origin?: string): Line {
-  if (greenLine(line)) return { kind: 'green', parts: parseInline(line, origin) }
+export function parseLine(line: string, origin?: string, dropOpen = false): Line {
+  if (greenLine(line)) return { kind: 'green', parts: parseInline(line, origin, dropOpen) }
   const rest = headerRest(line)
-  if (rest !== null) return { kind: 'header', parts: parseInline(rest, origin) }
-  if (line.startsWith('\\#')) return { kind: 'plain', parts: [{ kind: 'text', text: '#' }, ...parseInline(line.slice(2), origin)] }
-  return { kind: 'plain', parts: parseInline(line, origin) }
+  if (rest !== null) return { kind: 'header', parts: parseInline(rest, origin, dropOpen) }
+  return { kind: 'plain', parts: parseInline(line, origin, dropOpen) }
 }
 
 export function normalize(text: string): string {
@@ -345,20 +357,12 @@ function trimCut(line: string): string {
   return line
 }
 
-function dropOpenStars(parts: Inline[]): Inline[] {
-  const last = parts[parts.length - 1]
-  if (!last || last.kind !== 'text') return parts
-  const text = last.text.replace(/(^|[\s([{"'>])\*{1,3}(?=[\p{L}\p{N}[("'])([^*]*)$/u, '$1$2')
-  return [...parts.slice(0, -1), { kind: 'text', text }]
-}
-
 export function plainPost(text: string, cut = false): string {
   const lines = normalize(text).split('\n')
   return lines
     .map((line, i) => {
       if (!cut || i !== lines.length - 1) return plainLine(line)
-      const parsed = parseLine(trimCut(line))
-      return plainParts(dropOpenStars(parsed.parts))
+      return plainParts(parseLine(trimCut(line), undefined, true).parts)
     })
     .join('\n')
 }

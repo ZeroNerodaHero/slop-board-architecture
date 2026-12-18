@@ -239,20 +239,23 @@ What a post can use, and nothing else:
   has a dotted host that is not an ip, no user or password, is at most 500 characters, and is
   not one of this site's acting paths (`/api/`, `/chat/`, `/rt`, `/events`, `/voice`, `/_slot/`,
   `/link`, `/oauth`). The label is 1 to 120 characters, plain text, with no hidden character,
-  and any word in it that looks like an address must have the link's host. Anything else stays
+  and any word in it that looks like an address (after NFKC, wide dots read as dots, edge
+  punctuation, a user and a port taken off) must have the link's host. Anything else stays
   the text that was typed. The anchor is `ExternalLink` with `ugc`.
 - `# ` at the start of a line, followed by text: a header, body size and semibold. `#1`, `##`
   and an indented `#` are text.
 - `>` lines stay green (`greenLine`) and can hold the marks above; `>>123` is a quote link as
   before.
-- `\*`, `\[` and a line-start `\#` draw the mark itself.
+- There are no escapes: a backslash stays as typed, and a star after one is not a mark.
 
-A bare `https://...` address is one opaque piece: no mark is read inside it.
+A bare `https://...` address is one opaque piece: no mark is read inside it. Stars, closing
+punctuation and an unmatched `)` at its end are left outside it, so `*see https://x.com*` is
+italic.
 
 Places that show a cut or one-line version (catalog and sidebar excerpts, list rows, home feed
 and bulletin, reply quotes, the replying-to strip, the quote hover and sheet) take
 `plainPost`/`plainSnippet`: the words with the marks taken out. A snippet cut by the server
-(140, 120 or 280 characters) also drops a link or a mark the cut left open on its last line.
+(140, 120 or 280 characters) also drops a link or a star mark the cut left open on its last line.
 Reply counts (`backlinkCounts`) use `quoteIds`, so a `>>123` inside a link label does not count.
 
 One pass per line, with every look-ahead bounded, so a long line of stars or brackets costs

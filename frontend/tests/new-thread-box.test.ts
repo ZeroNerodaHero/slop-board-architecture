@@ -220,7 +220,7 @@ test('the reply box gets format in its + menu, not a new button', () => {
   const menu = read('shared-components/AttachMenu.tsx')
   const list = menu.slice(menu.indexOf('{rows.map('), menu.indexOf('{extra}'))
   assert.ok(list.indexOf('{actions.map(') > list.indexOf('{rows.map('), 'actions come after file and voice message')
-  assert.match(list, /className=\{ROW\}[\s\S]*close\(\);\s*action\.onPick\(\);/)
+  assert.match(list, /className=\{ROW\}[\s\S]*close\(true\);\s*action\.onPick\(\);/)
 })
 
 test('the new words are lowercase and short', () => {

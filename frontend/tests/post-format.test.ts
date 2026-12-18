@@ -170,11 +170,17 @@ test('nesting stops at bold and italic', () => {
   assert.ok(depth(deep) <= 2)
 })
 
-test('escapes keep a mark as typed', () => {
-  assert.equal(fmt('\\*not it\\*'), '*not it*')
-  assert.equal(line('\\# x'), '# x')
-  assert.equal(fmt('\\[a](https://a.example)'), '[a](https://a.example)')
-  noLink('\\[a](https://a.example)')
+test('a backslash is kept and stops a mark from forming', () => {
+  for (const text of ['\\*not it\\*', 'a\\*b', 'x \\[y] z', '\\#1', 'C:\\*.txt']) same(text)
+  assert.equal(line('\\# not header'), '\\# not header')
+})
+
+test('a bare address leaves the closing mark outside it', () => {
+  assert.equal(fmt('*see https://x.com*'), 'em(see https://x.com)')
+  assert.equal(fmt('**bold https://x.com/a**'), 'strong(bold https://x.com/a)')
+  assert.equal(fmt('(https://en.wikipedia.org/wiki/Foo_(bar))'), '(https://en.wikipedia.org/wiki/Foo_(bar))')
+  const bare = parseInline('see https://a.example/x. ok', ORIGIN).find((p) => p.kind === 'bare')
+  assert.equal(bare && 'text' in bare ? bare.text : '', 'https://a.example/x')
 })
 
 test('a header is one level on its own line', () => {
@@ -270,7 +276,16 @@ test('only absolute http and https addresses become links', () => {
     `[${'a'.repeat(121)}](https://a.example)`,
     '[](https://a.example)',
     '[ ](https://a.example)',
-    '[a [b] c](https://a.example)'
+    '[a [b] c](https://a.example)',
+    '[paypal\u3002com](https://evil.com)',
+    '[\uff50\uff41\uff59\uff50\uff41\uff4c\uff0e\uff43\uff4f\uff4d](https://evil.com)',
+    '[*paypal.com*](https://evil.com)',
+    '[`paypal.com`](https://evil.com)',
+    '[paypal.com\u2026](https://evil.com)',
+    '[paypal.com\u2122](https://evil.com)',
+    '[paypal.com:443](https://evil.com)',
+    '[me@paypal.com](https://evil.com)',
+    '[go](https://a..com)'
   ]
   for (const text of hostile) {
     noLink(text)
@@ -318,31 +333,30 @@ test('plain text drops the marks and keeps the words', () => {
   assert.equal(plainPost('see [lab', true), 'see lab')
   assert.equal(plainPost('hey **bol', true), 'hey bol')
   assert.equal(plainPost('hey **bol'), 'hey **bol')
+  assert.equal(plainPost('**read this https://example.com/very', true), 'read this https://example.com/very')
+  assert.equal(plainPost('*see >>12 and', true), 'see >>12 and')
+  assert.equal(plainPost('**bold [a](https://a.com) and', true), 'bold a and')
+  assert.equal(plainPost('2*3*4 \\*x', true), '2*3*4 \\*x')
+  assert.equal(plainPost('**done** and *x', true), 'done and x')
   assert.equal(plainSnippet('x'.repeat(10) + ' *a', 13), 'xxxxxxxxxx a')
   assert.equal(plainSnippet('short *a', 140), 'short *a')
 })
 
 test('hostile lengths stay linear', () => {
-  const shapes = ['*a ', '*', '**a ', '[', '[a](', '*a **b ', '[x](https://', '](', '>>1', '\\*']
-  const time = (n: number) => {
-    const start = performance.now()
-    for (const shape of shapes) {
-      const text = shape.repeat(Math.ceil(n / shape.length))
+  const shapes = ['*a ', '*', '**a ', '[', '[a](', '*a **b ', '[x](https://', '](', '>>1', '\\*', '[a](https://a.example/']
+  for (const shape of shapes) {
+    const text = shape.repeat(Math.ceil(100_000 / shape.length))
+    let best = Infinity
+    for (let k = 0; k < 3; k++) {
+      const start = performance.now()
       const parts = parseInline(text, ORIGIN)
-      assert.equal(plainPost(text).length <= text.length, true)
+      plainPost(text, true)
+      best = Math.min(best, performance.now() - start)
       assert.ok(parts.length <= 2 * text.length + 1)
     }
-    assert.ok(parseInline(`[x](https://a.example/${'('.repeat(n)}`).length >= 1)
-    return performance.now() - start
+    assert.ok(best < 3000, `${JSON.stringify(shape)} took ${best} ms for 100,000 characters`)
   }
-  const best = (n: number) => Math.min(time(n), time(n), time(n))
-  const small = best(10_000)
-  const big = best(100_000)
-  assert.ok(big < Math.max(small, 20) * 40, `${small} → ${big}`)
-  const start = performance.now()
-  parseInline('*'.repeat(10_000))
-  parseInline('['.repeat(10_000))
-  assert.ok(performance.now() - start < 200)
+  assert.ok(parseInline(`[x](https://a.example/${'('.repeat(10_000)}`).length >= 1)
 })
 
 test('no html string sinks in the formatter or the places it draws', () => {

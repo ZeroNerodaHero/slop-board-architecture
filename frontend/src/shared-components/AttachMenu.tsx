@@ -316,7 +316,7 @@ export function AttachMenu({
                       data-pick={action.key}
                       className={ROW}
                       onClick={() => {
-                        close();
+                        close(true);
                         action.onPick();
                       }}
                     >
