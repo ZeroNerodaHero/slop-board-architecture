@@ -17,7 +17,7 @@ const sidebar = read('app/board/ThreadSidebar.tsx')
 const compose = read('app/board/compose.tsx')
 const preview = read('app/board/thread-preview.tsx')
 const prefs = read('app/board/prefs.tsx')
-const clock = read('app/board/clock.ts')
+const clock = read('app/board/clock.tsx')
 const data = read('app/board/data.ts')
 const files = read('app/board/FileCard.tsx')
 
@@ -108,7 +108,7 @@ test('the thread page is the stage pane only', () => {
 test('home stats show the api totals with one word labels', () => {
   assert.match(side, /data\?\.totals\.posts/)
   for (const label of ['threads', 'images']) assert.match(side, new RegExp(`label: '${label}', value: data\\?\\.totals\\.${label}`))
-  assert.match(side, /label: 'archive', value: data\?\.totals\.archived/)
+  assert.match(side, /label: 'archived', value: data\?\.totals\.archived/)
   assert.match(side, /label: 'boards', value: data\?\.boards\.length/)
   assert.match(side, /\$\{board\.threads\} threads/)
   assert.doesNotMatch(side, /Ri[A-Z]\w+/)

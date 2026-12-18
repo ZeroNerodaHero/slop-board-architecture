@@ -61,7 +61,7 @@ export function HomeStats() {
     { label: 'boards', value: data?.boards.length },
     { label: 'threads', value: data?.totals.threads },
     { label: 'images', value: data?.totals.images },
-    { label: 'archive', value: data?.totals.archived }
+    { label: 'archived', value: data?.totals.archived }
   ]
   const [seen, setSeen] = useState(hero.value)
   if (seen !== hero.value) {

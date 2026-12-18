@@ -188,7 +188,7 @@ function Groups({ rows: fit }: { rows: number }) {
           ))}
         </Skeleton>
       )}
-      {query.error && <p className="text-textSecondary">{messageOf(query.error)}</p>}
+      {query.error && !query.data && <p className="text-textSecondary">{messageOf(query.error)}</p>}
       {query.data && groups.length === 0 && (
         <div
           id="home-groups-empty"
@@ -208,11 +208,6 @@ function Groups({ rows: fit }: { rows: number }) {
             <GroupRow key={group.name} server={group} eager={at < GROUPS_EAGER} />
           ))}
         </ul>
-      )}
-      {rows.length > 0 && (
-        <Link id="home-groups-all" to={{ pathname: '/groups' }} className={buttonClassName('secondary', 'mt-2 h-12 w-full md:hidden')}>
-          see all groups
-        </Link>
       )}
     </Part>
   );

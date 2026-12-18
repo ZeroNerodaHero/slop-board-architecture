@@ -1,4 +1,5 @@
-import { useRef, type CSSProperties } from 'react'
+import { RiChat3Line, RiEyeLine } from '@remixicon/react'
+import { memo, useRef, type CSSProperties } from 'react'
 import { Link } from 'react-router-dom'
 
 import { greenLine } from '@/app/board/catalog'
@@ -41,13 +42,15 @@ function Counts({ item, className }: { item: BulletinItem; className?: string })
     <span className={cn('flex shrink-0 items-baseline gap-2 overflow-hidden whitespace-nowrap font-code text-[10px] leading-4 text-textTertiary', className)}>
       <span style={{ color: item.color }}>/{item.board}/</span>
       <Tooltip content={counted(item.replies, 'reply', 'replies')}>
-        <span>
-          <span className="text-textSecondary">{compactCount(item.replies)}</span> r
+        <span role="img" aria-label={counted(item.replies, 'reply', 'replies')} className="inline-flex items-center gap-1 self-center text-textSecondary">
+          <RiChat3Line aria-hidden size={10} className="text-textTertiary" />
+          {compactCount(item.replies)}
         </span>
       </Tooltip>
       <Tooltip content={counted(item.views, 'view', 'views')}>
-        <span>
-          <span className="text-textSecondary">{compactCount(item.views)}</span> v
+        <span role="img" aria-label={counted(item.views, 'view', 'views')} className="inline-flex items-center gap-1 self-center text-textSecondary">
+          <RiEyeLine aria-hidden size={10} className="text-textTertiary" />
+          {compactCount(item.views)}
         </span>
       </Tooltip>
     </span>
@@ -65,7 +68,7 @@ function Strip({ pics, count, className, style }: { pics: string[]; count: numbe
   )
 }
 
-function Display({ item, place, w, h }: { item: BulletinItem; place: Placement; w: number; h: number }) {
+const Display = memo(function Display({ item, place, w, h }: { item: BulletinItem; place: Placement; w: number; h: number }) {
   const pics = gallery(item)
   const body = bodyOf(item)
   const banner = place.rowSpan === 1
@@ -98,9 +101,9 @@ function Display({ item, place, w, h }: { item: BulletinItem; place: Placement; 
       <Counts item={item} className="border-t border-primaryStroke px-2 py-0.5" />
     </Link>
   )
-}
+})
 
-function Ad({ item, place, w, h, phone }: { item: BulletinItem; place: Placement; w: number; h: number; phone: boolean }) {
+const Ad = memo(function Ad({ item, place, w, h, phone }: { item: BulletinItem; place: Placement; w: number; h: number; phone: boolean }) {
   const pics = gallery(item)
   const body = bodyOf(item)
   const wide = place.colSpan >= 2
@@ -156,7 +159,7 @@ function Ad({ item, place, w, h, phone }: { item: BulletinItem; place: Placement
       <Counts item={item} className="mt-auto pt-0.5" />
     </Link>
   )
-}
+})
 
 export function ClassifiedsBulletin() {
   const ref = useRef<HTMLDivElement>(null)

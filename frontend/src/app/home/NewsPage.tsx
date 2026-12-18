@@ -1,26 +1,40 @@
-import { useNow } from '@/app/board/clock'
+import { RiNewspaperLine } from '@remixicon/react'
+
+import { Ago } from '@/app/board/clock'
 import { useSiteNews } from '@/app/home/boards-feed'
 import { PageFrame } from '@/shared-components/PageFrame'
-import { ago } from '@/utils/since'
+import { Bone, Skeleton } from '@/shared-components/Skeleton'
+
+const ROW = 'flex h-8 items-baseline gap-2 border-b border-primaryStroke last:border-b-0'
 
 export function NewsPage() {
-  const now = useNow()
-  const news = useSiteNews()
+  const { posts, loading } = useSiteNews()
   return (
     <PageFrame wide shell title="site news" titleId="news-title">
-      <ul>
-        {news.map((item) => {
-          const at = new Date(item.publishedAt).toISOString()
-          return (
-            <li key={item.id} className="flex h-8 items-baseline gap-2 border-b border-primaryStroke last:border-b-0">
+      {loading ? (
+        <Skeleton id="news-loading">
+          {Array.from({ length: 6 }, (_, i) => (
+            <div key={i} className={ROW}>
+              <Bone className="mt-2 h-4 w-1/2" />
+              <Bone className="ml-auto mt-2 h-3 w-14" />
+            </div>
+          ))}
+        </Skeleton>
+      ) : posts.length === 0 ? (
+        <div id="news-empty" className="flex flex-col items-center justify-center gap-3 py-16 text-center">
+          <RiNewspaperLine aria-hidden size={32} className="text-textTertiary" />
+          <p className="text-textSecondary">no news yet</p>
+        </div>
+      ) : (
+        <ul>
+          {posts.map((item) => (
+            <li key={item.id} className={ROW}>
               <span className="min-w-0 flex-1 truncate text-sm">{item.title}</span>
-              <time dateTime={at} className="shrink-0 text-xs text-textTertiary">
-                {ago(at, now)}
-              </time>
+              <Ago at={item.publishedAt} className="shrink-0 text-xs text-textTertiary" />
             </li>
-          )
-        })}
-      </ul>
+          ))}
+        </ul>
+      )}
     </PageFrame>
   )
 }
