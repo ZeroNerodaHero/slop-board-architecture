@@ -628,6 +628,26 @@ function PinAction({ server, channel, line, pinned }: { server: string; channel:
   );
 }
 
+function useLineHooks(room: GroupRoom | null, server: string, channel: string, me: string | null | undefined) {
+  const pins = room?.pins?.[channel];
+  const pinPower = !!room?.perms.channels;
+  const marks = useMemo(() => {
+    const pinnedHere = new Set(pins ?? []);
+    return {
+      lineMark: (line: ChatLine) => (pinnedHere.has(line.id) ? <PinMark /> : null),
+      lineActions: pinPower ? (line: ChatLine) => <PinAction server={server} channel={channel} line={line} pinned={pinnedHere.has(line.id)} /> : undefined
+    };
+  }, [pins, pinPower, server, channel]);
+  const mods = useMemo(() => {
+    const items = (line: ChatLine) => lineModItems(room, me, line.channel ?? channel, line);
+    return {
+      lineMenu: items,
+      embedMod: (line: ChatLine) => items(line).some((item) => item.key === 'delete')
+    };
+  }, [room?.name, room?.perms, room?.roster, room?.owner, me, channel]);
+  return { ...marks, ...mods };
+}
+
 function ChannelPins({ server, channel, room }: { server: string; channel: string; room: GroupRoom }) {
   const [open, setOpen] = useState(false);
   const [list, setList] = useState<PinnedLine[] | null>(null);
@@ -979,6 +999,7 @@ export function ServerPage({ server }: { server: string }) {
   const [dropSink, setDropSink] = useState<{ take: TakeFiles } | null>(null);
   const offerDrop = useCallback<DropSink>((take) => setDropSink(take ? { take } : null), []);
   const groupDrop = useFileDrop(dropSink ? dropSink.take : null);
+  const lineHooks = useLineHooks(room, server, channel, me);
 
   useEffect(() => {
     if (!ok || me === undefined) return;
@@ -1133,7 +1154,6 @@ export function ServerPage({ server }: { server: string }) {
   const onAddVoice = room.perms.channels && mine ? () => setAddingVoice(true) : undefined;
   const voiceFull = (room.channels ?? []).filter(isVoice).length >= VOICE_CHANNEL_CAP;
   const membersWords = room.members === 1 ? '1 member' : `${room.members} members`;
-  const pinnedHere = new Set(room.pins?.[channel] ?? []);
   const canShare = mine || room.public !== false;
   const cluster = [mine && me ? 'favorite' : null, canShare ? 'share' : null, canManage ? 'manage' : null, mine ? 'leave' : null].filter((item) => item !== null);
   const drawerIcon = (item: string) => mobile && cn(DRAWER_ICON, cluster[0] === item && 'before:-left-2.5', cluster[cluster.length - 1] === item && 'before:-right-2.5');
@@ -1412,12 +1432,10 @@ export function ServerPage({ server }: { server: string }) {
                       channel={channel}
                       onChannel={(to) => navigate(to === home ? groupPath(server) : groupPath(server, to))}
                       headerEnd={mobile ? undefined : <ChannelPins server={server} channel={channel} room={room} />}
-                      lineMark={(line) => (pinnedHere.has(line.id) ? <PinMark /> : null)}
-                      lineActions={
-                        room.perms.channels ? (line) => <PinAction server={server} channel={channel} line={line} pinned={pinnedHere.has(line.id)} /> : undefined
-                      }
-                      lineMenu={(line) => lineModItems(room, me, line.channel ?? channel, line)}
-                      embedMod={(line) => lineModItems(room, me, line.channel ?? channel, line).some((item) => item.key === 'delete')}
+                      lineMark={lineHooks.lineMark}
+                      lineActions={lineHooks.lineActions}
+                      lineMenu={lineHooks.lineMenu}
+                      embedMod={lineHooks.embedMod}
                       className={cn('h-full', mobile && 'min-h-0 flex-1', ROOM_CHAT_MOBILE)}
                     />
                   )}
