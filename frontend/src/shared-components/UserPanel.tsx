@@ -436,7 +436,7 @@ export function UserPanel() {
       }}
       onFocusCapture={stayOpen}
       onBlurCapture={(e) => {
-        if (e.target instanceof HTMLElement && e.target.id === 'you') parked.current = false;
+        if (e.target instanceof HTMLElement && e.target.id === 'you' && e.relatedTarget) parked.current = false;
         if (!e.currentTarget.contains(e.relatedTarget as Node | null) && !hovered.current) leaveSoon();
       }}
       onKeyDown={(e) => {
