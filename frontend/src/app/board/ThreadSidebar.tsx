@@ -731,20 +731,23 @@ export function ThreadListSheet({
     }
   }, [])
 
+  const centered = useRef<string | null>(null)
   useLayoutEffect(() => {
     const nav = navRef.current
-    if (!nav || nav.clientHeight < 2) return
+    if (!nav || nav.clientHeight < 2 || centered.current === currentSlug) return
     const floor = sideFloor(nav)
     const row = nav.querySelector('[aria-current="page"]')
     if (!(row instanceof HTMLElement)) {
       nav.scrollTop = floor
+      if (!loading) centered.current = currentSlug
       return
     }
+    centered.current = currentSlug
     const paneTop = nav.getBoundingClientRect().top
     const box = row.getBoundingClientRect()
     const delta = box.top - paneTop - (nav.clientHeight - box.height) / 2
     nav.scrollTop = Math.max(floor, Math.min(Math.max(floor, nav.scrollHeight - nav.clientHeight), nav.scrollTop + delta))
-  }, [currentSlug, active.length])
+  }, [currentSlug, active.length, loading])
 
   useSheetBack(onClose)
 
