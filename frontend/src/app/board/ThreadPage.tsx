@@ -262,12 +262,14 @@ const PostLine = memo(function PostLine({
 export function ThreadPage({
   spec,
   cards,
+  total,
   loading,
   listOpen,
   onList
 }: {
   spec: Board
   cards: ThreadCard[]
+  total: number | null
   loading: boolean
   listOpen: boolean
   onList: (open: boolean) => void
@@ -504,7 +506,7 @@ export function ThreadPage({
             </div>
           </BoardDropZone>
         </div>
-        {listOpen && <ThreadListSheet board={spec} active={cards} currentSlug={slug} loading={loading} onClose={() => onList(false)} />}
+        {listOpen && <ThreadListSheet board={spec} active={cards} total={total} currentSlug={slug} loading={loading} onClose={() => onList(false)} />}
         {at !== null && (
           <MediaView
             items={shots.map((shot) => ({ kind: 'picture' as const, id: shot.image.id, sender: shot.sender }))}
