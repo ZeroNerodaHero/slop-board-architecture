@@ -119,6 +119,19 @@ export function Tooltip({ content, children }: { content: string | null; childre
   );
 }
 
+export function LoadFailed({ id, error, busy, onRetry }: { id: string; error: string; busy?: boolean; onRetry: () => void }) {
+  return (
+    <div className="flex flex-col items-center gap-3 py-10">
+      <p id={id} role="alert" className="text-center text-sm text-decrease">
+        {error}
+      </p>
+      <Button id={`${id}-retry`} disabled={busy} onClick={onRetry}>
+        retry
+      </Button>
+    </div>
+  );
+}
+
 export function Notice({ id, open, text, onClose }: { id: string; open: boolean; text: string; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {

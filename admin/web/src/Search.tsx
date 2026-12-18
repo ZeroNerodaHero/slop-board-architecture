@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { ApiError, avatarUrl, groupIconUrl, type GroupRow, type Page, searchGroups, searchUsers, type UserRow } from './api';
 import { cn } from './cn';
 import { go, groupPath, linkClick, userPath } from './nav';
-import { Button, Chip, Face, GroupIcon, HereDot, Tooltip } from './ui';
+import { Button, Chip, Face, GroupIcon, HereDot, LoadFailed, Tooltip } from './ui';
 
 export type Kind = 'users' | 'groups';
 
@@ -84,8 +84,9 @@ export function Search({ kind, onRefused, hidden }: { kind: Kind; onRefused: () 
   const [page, setPage] = useState(1);
   const [users, setUsers] = useState<Page<UserRow> | null>(null);
   const [groups, setGroups] = useState<Page<GroupRow> | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [failure, setFailure] = useState<{ kind: Kind; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [tries, setTries] = useState(0);
 
   useEffect(() => {
     if (hidden) return;
@@ -96,9 +97,9 @@ export function Search({ kind, onRefused, hidden }: { kind: Kind; onRefused: () 
       const fail = (err: unknown) => {
         if (!live) return;
         if (err instanceof ApiError && err.status === 403) return onRefused();
-        setError(err instanceof ApiError ? err.message : 'search failed');
+        setFailure({ kind, text: err instanceof ApiError ? err.message : 'search failed' });
       };
-      setError(null);
+      setFailure(null);
       if (kind === 'users') {
         searchUsers(q, page)
           .then((p) => live && setUsers(p))
@@ -115,11 +116,13 @@ export function Search({ kind, onRefused, hidden }: { kind: Kind; onRefused: () 
       live = false;
       window.clearTimeout(t);
     };
-  }, [kind, q, page, hidden, onRefused]);
+  }, [kind, q, page, hidden, onRefused, tries]);
 
   useEffect(() => setPage(1), [kind]);
 
   const current = kind === 'users' ? users : groups;
+  const error = failure?.kind === kind ? failure.text : null;
+  const failed = !current && error ? <LoadFailed id="search-failed" error={error} busy={busy} onRetry={() => setTries((n) => n + 1)} /> : null;
 
   return (
     <div id="search-page" className={cn(hidden ? 'hidden' : 'flex', 'min-h-0 flex-1 flex-col gap-4')}>
@@ -144,12 +147,12 @@ export function Search({ kind, onRefused, hidden }: { kind: Kind; onRefused: () 
       </div>
 
       <section aria-busy={busy} className={cn('min-h-0 flex-1 transition-opacity', busy && 'opacity-60')}>
-        {kind === 'users' ? <Users page={users} /> : <Groups page={groups} />}
+        {failed ?? (kind === 'users' ? <Users page={users} /> : <Groups page={groups} />)}
       </section>
 
       <footer className="flex items-center justify-end gap-2 pb-2">
         <p id="search-error" aria-live="polite" className="line-clamp-2 h-10 min-w-0 flex-1 break-words text-sm leading-5 text-decrease">
-          {error}
+          {current && error}
         </p>
         <span id="page" className="text-sm text-textSecondary">
           page {page}
@@ -206,16 +209,16 @@ function rowClick(path: string) {
 }
 
 function Users({ page }: { page: Page<UserRow> | null }) {
-  if (!page) return null;
+  if (!page) return <p className="py-10 text-center text-sm text-textSecondary">loading</p>;
   if (!page.rows.length) return <Empty />;
   return (
     <div className="overflow-x-auto rounded-card border border-primaryStroke">
-      <table id="users" className="w-full min-w-[680px] text-sm">
+      <table id="users" className="w-full text-sm md:min-w-[680px]">
         <thead className="border-b border-primaryStroke bg-backgroundSecondary">
           <tr>
             <th className={TH}>name</th>
-            <th className={TH}>id</th>
-            <th className={TH}>joined</th>
+            <th className={cn(TH, 'max-md:hidden')}>id</th>
+            <th className={cn(TH, 'max-md:hidden')}>joined</th>
             <th className={TH}>last active</th>
             <th className={cn(TH, 'w-px whitespace-nowrap')}>login</th>
           </tr>
@@ -229,13 +232,13 @@ function Users({ page }: { page: Page<UserRow> | null }) {
                   <span className="truncate">{u.name}</span>
                 </a>
               </td>
-              <td className={TD}>
+              <td className={cn(TD, 'max-md:hidden')}>
                 <span className="flex items-center gap-2">
                   <code className="max-w-[9rem] truncate font-code text-xs text-textSecondary">{u.id}</code>
                   <CopyId id={u.id} />
                 </span>
               </td>
-              <td className={cn(TD, 'whitespace-nowrap text-textSecondary')}>{day(u.created_at)}</td>
+              <td className={cn(TD, 'whitespace-nowrap text-textSecondary max-md:hidden')}>{day(u.created_at)}</td>
               <td className={cn(TD, 'whitespace-nowrap text-textSecondary')}>
                 <LastActive at={u.last_active} here={u.here} />
               </td>
@@ -255,18 +258,18 @@ function Users({ page }: { page: Page<UserRow> | null }) {
 }
 
 function Groups({ page }: { page: Page<GroupRow> | null }) {
-  if (!page) return null;
+  if (!page) return <p className="py-10 text-center text-sm text-textSecondary">loading</p>;
   if (!page.rows.length) return <Empty />;
   return (
     <div className="overflow-x-auto rounded-card border border-primaryStroke">
-      <table id="groups" className="w-full min-w-[760px] text-sm">
+      <table id="groups" className="w-full text-sm md:min-w-[760px]">
         <thead className="border-b border-primaryStroke bg-backgroundSecondary">
           <tr>
             <th className={TH}>group</th>
-            <th className={TH}>badge</th>
+            <th className={cn(TH, 'max-md:hidden')}>badge</th>
             <th className={TH}>owner</th>
             <th className={TH}>members</th>
-            <th className={TH}>made</th>
+            <th className={cn(TH, 'max-md:hidden')}>made</th>
             <th className={TH}>flags</th>
           </tr>
         </thead>
@@ -284,14 +287,14 @@ function Groups({ page }: { page: Page<GroupRow> | null }) {
                   </span>
                 </span>
               </td>
-              <td className={TD}>
+              <td className={cn(TD, 'max-md:hidden')}>
                 <span className="inline-flex h-6 items-center rounded-control px-2 text-xs font-bold text-white" style={{ backgroundColor: g.color }}>
                   {g.badge}
                 </span>
               </td>
               <td className={cn(TD, 'text-textSecondary')}>{g.owners.length ? g.owners.join(', ') : 'none'}</td>
               <td className={cn(TD, 'tabular-nums')}>{g.members}</td>
-              <td className={cn(TD, 'whitespace-nowrap text-textSecondary')}>{day(g.created_at)}</td>
+              <td className={cn(TD, 'whitespace-nowrap text-textSecondary max-md:hidden')}>{day(g.created_at)}</td>
               <td className={TD}>
                 <span className="flex flex-wrap gap-1">
                   {!g.public && <Chip>private</Chip>}

@@ -6,7 +6,7 @@ import { cn } from './cn';
 import { groupPath, linkClick } from './nav';
 import { CopyId, Method } from './Search';
 import { Slot } from './board-kit';
-import { Button, buttonClass, Chip, ConfirmDialog, ExternalLink, Face, GroupIcon, Notice, Tooltip } from './ui';
+import { Button, buttonClass, Chip, ConfirmDialog, ExternalLink, Face, GroupIcon, LoadFailed, Notice, Tooltip } from './ui';
 
 function when(at: string | null): string {
   if (!at) return 'never';
@@ -77,9 +77,14 @@ export function UserPage({ id, canEdit, onRefused }: { id: string; canEdit: bool
   return (
     <div className="flex flex-col gap-4">
       {error && !detail && (
-        <p id="user-error" role="alert" className="py-10 text-center text-sm text-decrease">
-          {error}
-        </p>
+        <LoadFailed
+          id="user-error"
+          error={error}
+          onRetry={() => {
+            setError(null);
+            load();
+          }}
+        />
       )}
       {!detail && !error && (
         <p id="loading" className="py-10 text-center text-sm text-textSecondary">

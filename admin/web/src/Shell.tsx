@@ -75,7 +75,7 @@ export function Shell({
                 aria-label={t}
                 onClick={() => onTab(t)}
                 className={cn(
-                  'inline-flex h-11 shrink-0 items-center gap-2 rounded-control border px-4 text-sm font-semibold transition-[color,background-color,border-color,transform] duration-100 active:scale-[0.97] motion-reduce:active:scale-100 md:h-9 md:w-full md:px-3',
+                  'inline-flex h-11 shrink-0 items-center gap-2 rounded-control border px-4 text-sm font-semibold transition-[color,background-color,border-color,transform] duration-100 active:scale-[0.97] motion-reduce:active:scale-100 max-md:flex-1 max-md:justify-center max-md:px-1 max-md:text-xs md:h-9 md:w-full md:px-3',
                   'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue',
                   tab === t ? 'border-primaryBlue bg-primaryBlue/10 text-primaryBlue' : 'border-primaryStroke text-textSecondary hover:bg-backgroundTertiary hover:text-textPrimary'
                 )}
