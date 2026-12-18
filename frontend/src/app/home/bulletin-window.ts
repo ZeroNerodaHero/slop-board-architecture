@@ -45,14 +45,14 @@ export function useBulletinWindow(ref: RefObject<HTMLDivElement | null>, phone: 
 
 export const BulletinThreads = createContext<BulletinSource>({ pool: [], held: null, show: 'outline', failure: null, retry: () => {} })
 
-function useWaited(ms: number, start: boolean): boolean {
-  const [waited, setWaited] = useState(false)
+function useWaited(ms: number, start: boolean, round: number): boolean {
+  const [fired, setFired] = useState(-1)
   useEffect(() => {
     if (!start) return
-    const timer = window.setTimeout(() => setWaited(true), ms)
+    const timer = window.setTimeout(() => setFired(round), ms)
     return () => window.clearTimeout(timer)
-  }, [ms, start])
-  return waited
+  }, [ms, start, round])
+  return fired === round
 }
 
 export function useBulletinSource(): BulletinSource {
@@ -70,12 +70,14 @@ export function useBulletinSource(): BulletinSource {
   )
   const failed = boards ? threads.settled && !!threads.failure && threads.lists.every((list) => list.cards.length === 0) : !!listed.failure
   const [held, setHeld] = useState<BulletinItem[] | null>(null)
-  const waited = useWaited(SETTLE_MS, !!boards && held === null)
+  const [round, setRound] = useState(0)
+  const waited = useWaited(SETTLE_MS, !!boards && !failed && (held === null || held.length === 0), round)
   const view = bulletinView({ held, pool, listed: !!boards, settled: threads.settled, waited, failed })
   if (view.held !== held) setHeld(view.held)
   const { retry: retryBoards } = listed
   const { retry: retryThreads, failure } = threads
   const retry = useCallback(() => {
+    setRound((was) => was + 1)
     if (boards) retryThreads()
     else void retryBoards()
   }, [boards, retryBoards, retryThreads])

@@ -5,6 +5,7 @@ import { test } from 'node:test'
 
 await import('./alias.ts')
 
+const { answered } = await import('../src/app/board/data.ts')
 const { bulletinFrame, bulletinView, classifiedThreads, composeBulletin, holdPool, liveLayout } = await import('../src/app/home/bulletin-service.ts')
 
 const read = (path: string) => readFileSync(join(import.meta.dirname, '../src', path), 'utf8')
@@ -111,24 +112,59 @@ test('every board failing keeps the full box with a retry, never an empty grid',
   assert.deepEqual(back, { held: pool, show: 'tiles', waiting: false })
 })
 
-test('a retry from the failed box shows outlines, then fills from every board', () => {
-  const dead = bulletinView({ ...base, settled: true, waited: true, failed: true })
-  assert.equal(dead.show, 'failed')
-  const refetching = bulletinView({ ...base, held: dead.held, settled: false, waited: true, failed: false })
-  assert.equal(refetching.show, 'outline')
-  const first = classifiedThreads([{ color: 'a', cards: boardOf('tech', 3) }], [])
-  const partial = bulletinView({ ...base, held: dead.held, pool: first, settled: false, waited: true })
-  assert.equal(partial.show, 'outline')
-  assert.equal(partial.held, dead.held)
-  const all = classifiedThreads(
-    [
-      { color: 'a', cards: boardOf('tech', 3) },
-      { color: 'b', cards: boardOf('art', 9) }
-    ],
+type Query = { isPending: boolean; isFetching: boolean; isError: boolean; data?: ReturnType<typeof boardOf> }
+const errored: Query = { isPending: false, isFetching: false, isError: true }
+const refetchingAsPending: Query = { isPending: true, isFetching: true, isError: false }
+const refetchingAsError: Query = { isPending: false, isFetching: true, isError: true }
+const answer = (name: string): Query => ({ isPending: false, isFetching: false, isError: false, data: boardOf(name, 4) })
+
+function hookInput(names: string[], queries: Query[], held: ReturnType<typeof holdPool>, waited: boolean) {
+  const settled = queries.every(answered)
+  const pool = classifiedThreads(
+    queries.map((q) => ({ color: 'a', cards: q.data ?? [] })),
     []
   )
-  const filled = bulletinView({ ...base, held: partial.held, pool: all, settled: true, waited: true })
-  assert.deepEqual(filled, { held: all, show: 'tiles', waiting: false })
+  const failure = queries.some((q) => q.isError && !q.isFetching)
+  const failed = settled && failure && queries.every((q) => !q.data)
+  return { ...base, held, pool, settled, waited, failed }
+}
+
+test('a board refetching after a failure has not answered, however the client reports it', () => {
+  assert.equal(answered(errored), true)
+  assert.equal(answered(refetchingAsPending), false)
+  assert.equal(answered(refetchingAsError), false)
+  assert.equal(answered({ isPending: false, isFetching: true, isError: false, data: boardOf('tech', 1) }), true)
+})
+
+for (const refetching of [refetchingAsPending, refetchingAsError]) {
+  test(`a retry shows outlines, waits for every board, then fills (${refetching.isPending ? 'pending' : 'error'} while refetching)`, () => {
+    const names = ['tech', 'art', 'music']
+    let view = bulletinView(hookInput(names, [errored, errored, errored], null, true))
+    assert.equal(view.show, 'failed')
+    view = bulletinView(hookInput(names, [refetching, refetching, refetching], view.held, false))
+    assert.equal(view.show, 'outline')
+    view = bulletinView(hookInput(names, [answer('tech'), refetching, refetching], view.held, false))
+    assert.equal(view.show, 'outline')
+    assert.deepEqual(view.held, [])
+    view = bulletinView(hookInput(names, [answer('tech'), errored, refetching], view.held, false))
+    assert.equal(view.show, 'outline')
+    view = bulletinView(hookInput(names, [answer('tech'), errored, answer('music')], view.held, false))
+    assert.equal(view.show, 'tiles')
+    const boards = new Set(view.held!.map((item) => item.board))
+    assert.deepEqual([...boards].sort(), ['music', 'tech'])
+  })
+}
+
+test('a retry with a slow board holds what answered once the fresh cap fires', () => {
+  let view = bulletinView(hookInput(['tech', 'art'], [errored, errored], null, true))
+  view = bulletinView(hookInput(['tech', 'art'], [answer('tech'), refetchingAsPending], view.held, false))
+  assert.equal(view.show, 'outline')
+  assert.equal(view.waiting, true)
+  view = bulletinView(hookInput(['tech', 'art'], [answer('tech'), refetchingAsPending], view.held, true))
+  assert.equal(view.show, 'tiles')
+  assert.equal(view.waiting, false)
+  assert.match(read('app/home/bulletin-window.ts'), /setRound\(\(was\) => was \+ 1\)/)
+  assert.match(read('app/home/bulletin-window.ts'), /return fired === round/)
 })
 
 test('slots without a thread keep their outline', () => {
@@ -159,7 +195,7 @@ test('the slow board timer stops once the layout is held', () => {
   const pool = classifiedThreads([{ color: 'a', cards: boardOf('tech', 6) }], [])
   const held = bulletinView({ ...base, pool, settled: true }).held
   assert.equal(bulletinView({ ...base, held, pool, settled: true }).waiting, false)
-  assert.match(read('app/home/bulletin-window.ts'), /useWaited\(SETTLE_MS, !!boards && held === null\)/)
+  assert.match(read('app/home/bulletin-window.ts'), /useWaited\(SETTLE_MS, !!boards && !failed && \(held === null \|\| held\.length === 0\), round\)/)
   assert.match(read('app/home/bulletin-window.ts'), /if \(!start\) return/)
   assert.match(read('app/home/bulletin-window.ts'), /show === 'tiles' && box\.width > 0/)
 })

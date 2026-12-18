@@ -394,8 +394,8 @@ interface BulletinInput {
 }
 
 export function bulletinView({ held, pool, listed, settled, waited, failed }: BulletinInput): { held: BulletinItem[] | null; show: BulletinShow; waiting: boolean } {
-  const ready = listed && (settled || (waited && pool.length > 0 && held === null))
+  const ready = listed && (settled || (waited && pool.length > 0 && (held === null || held.length === 0)))
   const next = holdPool(held, pool, ready)
   const show: BulletinShow = next && next.length > 0 ? 'tiles' : failed ? 'failed' : next && settled ? 'empty' : 'outline'
-  return { held: next, show, waiting: listed && next === null }
+  return { held: next, show, waiting: listed && !failed && (next === null || next.length === 0) }
 }

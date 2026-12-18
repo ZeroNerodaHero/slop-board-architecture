@@ -99,13 +99,17 @@ export function useThreads(board: string) {
 
 const NO_CARDS: ThreadCard[] = []
 
+export function answered(result: { isPending: boolean; isFetching: boolean; data?: unknown }): boolean {
+  return !result.isPending && !(result.isFetching && result.data === undefined)
+}
+
 export function useEveryBoardThreads(boards: readonly Board[]) {
   const combine = useCallback(
     (results: UseQueryResult<ThreadCard[]>[]) => {
       const broken = results.filter((result) => failed(result))
       return {
         lists: boards.map((board, i) => ({ board, cards: results[i]?.data ?? NO_CARDS })),
-        settled: results.every((result) => !result.isPending),
+        settled: results.every(answered),
         failure: broken[0]?.error ?? null,
         retry: () => {
           for (const result of broken) void result.refetch()
