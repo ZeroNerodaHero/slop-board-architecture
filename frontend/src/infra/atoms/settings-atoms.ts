@@ -7,6 +7,9 @@ import { store } from '@/infra/store';
 import {
   applyPalette,
   clearPalette,
+  type CustomTheme,
+  customThemeOf,
+  customToKeep,
   derivePalette,
   fromHex,
   hex,
@@ -190,12 +193,7 @@ export function setProfilePopupEnabled(on: boolean) {
   store.set(storedProfilePopupAtom, on);
 }
 
-export interface CustomTheme {
-  kind: 'custom';
-  background: string;
-  accent: string;
-  text: string | null;
-}
+export type { CustomTheme } from '@/infra/theme';
 export type ThemeChoice = { kind: 'preset'; name: PresetName } | CustomTheme;
 
 const DEFAULT_THEME: ThemeChoice = { kind: 'preset', name: 'dark' };
@@ -214,10 +212,7 @@ function validTheme(raw: unknown): ThemeChoice {
   if (t.kind === 'preset' && typeof t.name === 'string' && Object.hasOwn(RETIRED_PRESETS, t.name)) {
     return { kind: 'preset', name: RETIRED_PRESETS[t.name]! };
   }
-  if (t.kind === 'custom' && isHex(t.background) && isHex(t.accent) && (t.text === null || isHex(t.text))) {
-    return { kind: 'custom', background: t.background, accent: t.accent, text: t.text };
-  }
-  return DEFAULT_THEME;
+  return customThemeOf(raw) ?? DEFAULT_THEME;
 }
 
 export function paletteOf(choice: ThemeChoice): Palette {
@@ -231,7 +226,12 @@ export function paletteOf(choice: ThemeChoice): Palette {
 
 export const paletteAtom = atom((get) => paletteOf(get(themeAtom)));
 
+const storedLastCustomAtom = atomWithStorage<unknown>('settings.lastCustomTheme', null, undefined, { getOnInit: true });
+export const lastCustomAtom = atom((get) => customThemeOf(get(storedLastCustomAtom)));
+
 export function setTheme(choice: ThemeChoice) {
+  const keep = customToKeep(store.get(themeAtom), choice);
+  if (keep) store.set(storedLastCustomAtom, keep);
   store.set(storedThemeAtom, choice);
 }
 

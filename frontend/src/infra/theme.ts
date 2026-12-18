@@ -398,3 +398,21 @@ export function contrastWords(ratio: number): { text: string; readable: boolean 
   const readable = ratio >= READABLE;
   return { text: `${ratio.toFixed(1)}:1 · ${readable ? 'reads well' : 'hard to read'}`, readable };
 }
+
+export interface CustomTheme {
+  kind: 'custom';
+  background: string;
+  accent: string;
+  text: string | null;
+}
+
+export function customThemeOf(raw: unknown): CustomTheme | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const t = raw as Record<string, unknown>;
+  if (t.kind !== 'custom' || !isHex(t.background) || !isHex(t.accent) || !(t.text === null || isHex(t.text))) return null;
+  return { kind: 'custom', background: t.background, accent: t.accent, text: t.text };
+}
+
+export function customToKeep(current: unknown, next: unknown): CustomTheme | null {
+  return customThemeOf(next) ?? customThemeOf(current);
+}
