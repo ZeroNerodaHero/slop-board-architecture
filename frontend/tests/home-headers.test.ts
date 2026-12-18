@@ -106,3 +106,17 @@ test('the section header is a segmented pill: a back to home segment, a divider 
   assert.match(mobile, /<\/div>\s*\{titleEnd && <div className="mb-3">\{titleEnd\}<\/div>\}\s*\{children\}/);
   assert.match(variant, /<SectionCrumb titleId=\{titleId\} title=\{title\} \/>\}\s*\{titleEnd\}\s*<\/>\s*}\s*end=\{aside\}/);
 });
+
+test('the phone header finds home sections at any depth', () => {
+  const part = block(frame, 'function useCurrentPart(', '\n}\n');
+  assert.match(part, /querySelectorAll<HTMLElement>\('section\[data-title\]'\)/);
+  assert.doesNotMatch(part, /:scope >/);
+  assert.match(part, /observe\(page, \{ childList: true, subtree: true \}\)/);
+  assert.match(home, /<div id="home-top"[^>]*>\s*<div[^>]*>\s*<Part/);
+  assert.match(home, /data-title=\{title\}/);
+});
+
+test('a fitted desktop page leaves room for the update banner', () => {
+  assert.match(frame, /md:h-\[calc\(100dvh-var\(--banner-h,0px\)\)\] md:max-h-\[calc\(100dvh-var\(--banner-h,0px\)\)\]/);
+  assert.doesNotMatch(frame, /md:h-dvh|md:max-h-dvh/);
+});

@@ -181,7 +181,7 @@ function useCurrentPart(on: boolean, main: RefObject<HTMLElement | null>, row: R
       frame = 0;
       const foot = row.current?.getBoundingClientRect().bottom ?? 0;
       let at: string | null = null;
-      for (const section of page.querySelectorAll<HTMLElement>(':scope > section[data-title], :scope > div > section[data-title]')) {
+      for (const section of page.querySelectorAll<HTMLElement>('section[data-title]')) {
         if (at !== null && section.getBoundingClientRect().top > foot + 1) break;
         at = section.dataset.title ?? null;
       }
@@ -194,7 +194,7 @@ function useCurrentPart(on: boolean, main: RefObject<HTMLElement | null>, row: R
     window.addEventListener('scroll', soon, { passive: true });
     window.addEventListener('resize', soon);
     const parts = new MutationObserver(soon);
-    parts.observe(page, { childList: true });
+    parts.observe(page, { childList: true, subtree: true });
     return () => {
       window.cancelAnimationFrame(frame);
       window.removeEventListener('scroll', soon);
@@ -375,7 +375,7 @@ export function PageFrame({
           SHELL,
           titled && '[--page-top:calc(var(--title-row,4rem)+1.5rem)]',
           fill && 'pb-3',
-          fit && 'md:flex md:h-dvh md:max-h-dvh md:flex-col md:overflow-hidden md:!pb-0'
+          fit && 'md:flex md:h-[calc(100dvh-var(--banner-h,0px))] md:max-h-[calc(100dvh-var(--banner-h,0px))] md:flex-col md:overflow-hidden md:!pb-0'
         )}
       >
         <ShellRow
