@@ -111,22 +111,21 @@ async fn follow_as(db: &PgPool, me_id: Uuid, me_name: &str, name: String) -> Res
     if stats(db, &name, Some(me_id)).await?.following {
         return Ok(None);
     }
-    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM follows WHERE follower_id = $1").bind(me_id).fetch_one(db).await?;
+    let mut tx = db.begin().await?;
+    sqlx::query("SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE").bind(me_id).execute(&mut *tx).await?;
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM follows WHERE follower_id = $1").bind(me_id).fetch_one(&mut *tx).await?;
     if count >= FOLLOWS_PER_LOGIN {
         return Err(ApiError::new(StatusCode::FORBIDDEN, format!("you follow {FOLLOWS_PER_LOGIN} names already. unfollow one first")));
     }
+    sqlx::query("INSERT INTO users (name) VALUES ($1) ON CONFLICT (name) DO NOTHING").bind(&name).execute(&mut *tx).await?;
     let made: Option<Uuid> = sqlx::query_scalar(
-        "WITH named AS (
-            INSERT INTO users (name) VALUES ($2)
-            ON CONFLICT (name) DO UPDATE SET name = EXCLUDED.name
-            RETURNING id
-         )
-         INSERT INTO follows (follower_id, followed_id) SELECT $1, id FROM named WHERE id <> $1 ON CONFLICT DO NOTHING RETURNING followed_id",
+        "INSERT INTO follows (follower_id, followed_id) SELECT $1, id FROM users WHERE name = $2 AND id <> $1 ON CONFLICT DO NOTHING RETURNING followed_id",
     )
     .bind(me_id)
     .bind(&name)
-    .fetch_optional(db)
+    .fetch_optional(&mut *tx)
     .await?;
+    tx.commit().await?;
     if made.is_some() {
         log::info!("{me_name}: follows {name}");
     }
@@ -377,5 +376,59 @@ mod tests {
     fn online_sorts_first() {
         assert!(rank(Presence::Online) < rank(Presence::Dnd));
         assert!(rank(Presence::Dnd) < rank(Presence::Offline));
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn concurrent_follows_cannot_pass_the_cap_and_mutual_follows_finish() {
+        let pool = test_db().await;
+        let url = std::env::var("TEST_DATABASE_URL").unwrap();
+        let wide = sqlx::postgres::PgPoolOptions::new().max_connections(16).connect(&url).await.unwrap();
+        let run = std::process::id();
+        let prefix = format!("fcap{run}-");
+        let fan_name = format!("{prefix}fan");
+        let fan = row(&pool, &fan_name, Some("h")).await;
+        sqlx::query(
+            "WITH made AS (INSERT INTO users (name) SELECT $2 || 'old' || i FROM generate_series(1, $3) i RETURNING id)
+             INSERT INTO follows (follower_id, followed_id) SELECT $1, id FROM made",
+        )
+        .bind(fan)
+        .bind(&prefix)
+        .bind(FOLLOWS_PER_LOGIN as i32 - 5)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let mut set = tokio::task::JoinSet::new();
+        for i in 0..20 {
+            let db = wide.clone();
+            let (fan_name, name) = (fan_name.clone(), format!("{prefix}new{i}"));
+            set.spawn(async move { follow_as(&db, fan, &fan_name, name).await });
+        }
+        let (mut made, mut refused) = (0, 0);
+        while let Some(done) = set.join_next().await {
+            match done.unwrap() {
+                Ok(Some(_)) => made += 1,
+                Ok(None) => panic!("not followed yet"),
+                Err(err) => {
+                    assert_eq!(err.into_response().status(), StatusCode::FORBIDDEN);
+                    refused += 1;
+                }
+            }
+        }
+        assert_eq!((made, refused), (5, 15));
+        assert_eq!(edges_of(&pool, fan).await.len() as i64, FOLLOWS_PER_LOGIN);
+
+        let a_name = format!("{prefix}a");
+        let b_name = format!("{prefix}b");
+        let a = row(&pool, &a_name, Some("h")).await;
+        let b = row(&pool, &b_name, Some("h")).await;
+        for _ in 0..10 {
+            sqlx::query("DELETE FROM follows WHERE follower_id = ANY($1)").bind(vec![a, b]).execute(&pool).await.unwrap();
+            let (one, two) = tokio::join!(follow_as(&wide, a, &a_name, b_name.clone()), follow_as(&wide, b, &b_name, a_name.clone()));
+            assert!(one.unwrap().is_some());
+            assert!(two.unwrap().is_some());
+        }
+
+        sqlx::query("DELETE FROM users WHERE name LIKE $1").bind(format!("{prefix}%")).execute(&pool).await.unwrap();
     }
 }

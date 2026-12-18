@@ -125,8 +125,20 @@ async fn is_owner(db: &sqlx::PgPool, user: uuid::Uuid, group: &str) -> Result<bo
         .await
 }
 
-async fn owner_count(db: &sqlx::PgPool, group: &str) -> Result<i64, sqlx::Error> {
-    sqlx::query_scalar("SELECT count(*) FROM memberships WHERE group_name = $1 AND owner").bind(group).fetch_one(db).await
+async fn unseat_owner(db: &sqlx::PgPool, group: &str, user: uuid::Uuid) -> Result<bool, sqlx::Error> {
+    let mut tx = db.begin().await?;
+    sqlx::query("SELECT 1 FROM groups WHERE name = $1 FOR UPDATE").bind(group).execute(&mut *tx).await?;
+    let others: i64 = sqlx::query_scalar("SELECT count(*) FROM memberships WHERE group_name = $1 AND owner AND user_id <> $2")
+        .bind(group)
+        .bind(user)
+        .fetch_one(&mut *tx)
+        .await?;
+    if others == 0 {
+        return Ok(false);
+    }
+    sqlx::query("UPDATE memberships SET owner = false WHERE user_id = $1 AND group_name = $2").bind(user).bind(group).execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(true)
 }
 
 struct Shaper {
@@ -743,20 +755,33 @@ async fn holders_of(db: &sqlx::PgPool, group: &str) -> Result<Value, sqlx::Error
     Ok(json!(holders))
 }
 
-async fn kept_channels(s: &AppState, group: &str, me: &Shaper, who: uuid::Uuid, raw: &[String]) -> Result<Vec<String>, ApiError> {
-    let mut channels: Vec<String> = Vec::with_capacity(raw.len());
+fn channel_list(raw: &[String]) -> Result<Vec<String>, ApiError> {
+    let mut channels: Vec<String> = Vec::new();
     for name in raw {
         let name = name.trim().to_lowercase();
-        if groups::is_home(&s.db, group, &name).await? {
-            return Err(ApiError::new(StatusCode::BAD_REQUEST, format!("#{name} is everyone's")));
+        if !channels.contains(&name) {
+            if channels.len() == groups::CHANNELS_PER_SERVER {
+                return Err(ApiError::new(StatusCode::BAD_REQUEST, format!("{} channels at most", groups::CHANNELS_PER_SERVER)));
+            }
+            channels.push(name);
         }
-        if channels.contains(&name) {
-            continue;
+    }
+    Ok(channels)
+}
+
+async fn kept_channels(s: &AppState, group: &str, me: &Shaper, who: uuid::Uuid, raw: &[String]) -> Result<Vec<String>, ApiError> {
+    let mut channels = channel_list(raw)?;
+    if channels.is_empty() {
+        return Ok(channels);
+    }
+    let sql = format!("SELECT c.name, c.home, {} FROM channels c WHERE c.server = $1 AND c.name = ANY($4)", groups::sees_sql("$2", "$3"));
+    let found: Vec<(String, bool, bool)> = sqlx::query_as(&sql).bind(group).bind(who).bind(me.admin).bind(&channels).fetch_all(&s.db).await?;
+    for name in &channels {
+        match found.iter().find(|(n, _, _)| n == name) {
+            Some((_, true, _)) => return Err(ApiError::new(StatusCode::BAD_REQUEST, format!("#{name} is everyone's"))),
+            Some((_, false, true)) => {}
+            _ => return Err(ApiError::new(StatusCode::NOT_FOUND, format!("no such channel: {name}"))),
         }
-        if !groups::may_see(&s.db, group, &name, Some(who), me.admin).await? {
-            return Err(ApiError::new(StatusCode::NOT_FOUND, format!("no such channel: {name}")));
-        }
-        channels.push(name);
     }
     channels.sort();
     Ok(channels)
@@ -805,30 +830,8 @@ async fn create_role(
         return Err(out_of_reach());
     }
     let channels = kept_channels(&s, &group, &me, who.id, &body.channels).await?;
-    let taken: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM roles WHERE group_name = $1 AND lower(name) = lower($2))")
-        .bind(&group)
-        .bind(&name)
-        .fetch_one(&s.db)
-        .await?;
-    if taken {
-        return Err(ApiError::new(StatusCode::CONFLICT, "name taken"));
-    }
-    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM roles WHERE group_name = $1").bind(&group).fetch_one(&s.db).await?;
-    if n >= MAX_ROLES {
-        return Err(ApiError::new(StatusCode::FORBIDDEN, format!("this group has {MAX_ROLES} roles already")));
-    }
     let mut tx = s.db.begin().await?;
-    let id: Option<uuid::Uuid> = sqlx::query_scalar(
-        "INSERT INTO roles (group_name, name, color, perms, cooldown) VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING RETURNING id",
-    )
-    .bind(&group)
-    .bind(&name)
-    .bind(&color)
-    .bind(perms)
-    .bind(cooldown)
-    .fetch_optional(&mut *tx)
-    .await?;
-    let Some(id) = id else {
+    let Some(id) = add_role(&mut tx, &group, &name, &color, perms, cooldown).await? else {
         return Err(ApiError::new(StatusCode::CONFLICT, "name taken"));
     };
     let channels = keep_channels(&mut tx, &group, id, who.id, me.admin, &channels).await?;
@@ -840,6 +843,63 @@ async fn create_role(
         crate::voice::drop_unseeing(&s, &group, None).await;
     }
     Ok((StatusCode::CREATED, Json(role)))
+}
+
+async fn add_role(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    group: &str,
+    name: &str,
+    color: &str,
+    perms: i32,
+    cooldown: i32,
+) -> Result<Option<uuid::Uuid>, ApiError> {
+    sqlx::query("SELECT 1 FROM groups WHERE name = $1 FOR UPDATE").bind(group).execute(&mut **tx).await?;
+    let taken: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM roles WHERE group_name = $1 AND lower(name) = lower($2))")
+        .bind(group)
+        .bind(name)
+        .fetch_one(&mut **tx)
+        .await?;
+    if taken {
+        return Ok(None);
+    }
+    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM roles WHERE group_name = $1").bind(group).fetch_one(&mut **tx).await?;
+    if n >= MAX_ROLES {
+        return Err(ApiError::new(StatusCode::FORBIDDEN, format!("this group has {MAX_ROLES} roles already")));
+    }
+    Ok(sqlx::query_scalar("INSERT INTO roles (group_name, name, color, perms, cooldown) VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING RETURNING id")
+        .bind(group)
+        .bind(name)
+        .bind(color)
+        .bind(perms)
+        .bind(cooldown)
+        .fetch_optional(&mut **tx)
+        .await?)
+}
+
+async fn set_role(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    group: &str,
+    id: uuid::Uuid,
+    name: &str,
+    color: &str,
+    perms: i32,
+    cooldown: i32,
+) -> Result<(), ApiError> {
+    let done = sqlx::query("UPDATE roles SET name = $3, color = $4, perms = $5, cooldown = $6 WHERE id = $1 AND group_name = $2")
+        .bind(id)
+        .bind(group)
+        .bind(name)
+        .bind(color)
+        .bind(perms)
+        .bind(cooldown)
+        .execute(&mut **tx)
+        .await;
+    match done {
+        Ok(done) if done.rows_affected() == 0 => Err(ApiError::new(StatusCode::NOT_FOUND, "no such role")),
+        Ok(_) => Ok(()),
+        Err(e) if crate::unique_violation(&e) => Err(ApiError::new(StatusCode::CONFLICT, "name taken")),
+        Err(e) => Err(e.into()),
+    }
 }
 
 async fn update_role(
@@ -871,18 +931,7 @@ async fn update_role(
         return Err(ApiError::new(StatusCode::CONFLICT, "name taken"));
     }
     let mut tx = s.db.begin().await?;
-    let done = sqlx::query("UPDATE roles SET name = $3, color = $4, perms = $5, cooldown = $6 WHERE id = $1 AND group_name = $2")
-        .bind(id)
-        .bind(&group)
-        .bind(&name)
-        .bind(&color)
-        .bind(perms)
-        .bind(cooldown)
-        .execute(&mut *tx)
-        .await?;
-    if done.rows_affected() == 0 {
-        return Err(ApiError::new(StatusCode::NOT_FOUND, "no such role"));
-    }
+    set_role(&mut tx, &group, id, &name, &color, perms, cooldown).await?;
     let channels = keep_channels(&mut tx, &group, id, who.id, me.admin, &channels).await?;
     tx.commit().await?;
     let role = role_json(id, &name, &color, perms, &channels, cooldown);
@@ -1130,10 +1179,9 @@ async fn revoke_owner(State(s): State<AppState>, Path((group, name)): Path<(Stri
     if !owner {
         return Ok(StatusCode::NO_CONTENT);
     }
-    if owner_count(&s.db, &group).await? <= 1 {
+    if !unseat_owner(&s.db, &group, user).await? {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "a group keeps one owner"));
     }
-    sqlx::query("UPDATE memberships SET owner = false WHERE user_id = $1 AND group_name = $2").bind(user).bind(&group).execute(&s.db).await?;
     log::info!("{}: {name} is no longer an owner of {group}", who.name);
     groups::tell(&s, &group, "owner", json!({ "who": name, "owner": false })).await;
     crate::voice::drop_unseeing(&s, &group, None).await;
@@ -1335,7 +1383,7 @@ async fn kick(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me, 
     if owner && !is_owner(&s.db, who.id, &group).await? {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "an owner stays"));
     }
-    if owner && owner_count(&s.db, &group).await? <= 1 {
+    if owner && !unseat_owner(&s.db, &group, user).await? {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "a group keeps one owner"));
     }
     drop_roles(&s.db, &group, user).await?;
@@ -1481,7 +1529,7 @@ async fn ban(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me, b
     if owner && !is_owner(&s.db, who.id, &group).await? {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "an owner stays"));
     }
-    if owner && owner_count(&s.db, &group).await? <= 1 {
+    if owner && !unseat_owner(&s.db, &group, user).await? {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "a group keeps one owner"));
     }
     let reason = groups::clean_about(&body.reason);
@@ -2662,5 +2710,125 @@ mod tests {
 
         sqlx::query("DELETE FROM chat_images WHERE id = $1").bind(picture).execute(&pool).await.unwrap();
         sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![owner, admin]).execute(&pool).await.unwrap();
+    }
+
+    #[test]
+    fn a_roles_channels_are_cleaned_once_each_and_capped() {
+        let raw = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        assert_eq!(channel_list(&raw(&[" Staff ", "staff", "lounge", "STAFF"])).unwrap(), vec!["staff".to_string(), "lounge".to_string()]);
+        assert!(channel_list(&[]).unwrap().is_empty());
+        let many: Vec<String> = (0..groups::CHANNELS_PER_SERVER).map(|i| format!("c{i}")).collect();
+        assert_eq!(channel_list(&many).unwrap().len(), groups::CHANNELS_PER_SERVER);
+        let repeated: Vec<String> = many.iter().chain(many.iter()).map(|n| n.to_uppercase()).collect();
+        assert_eq!(channel_list(&repeated).unwrap().len(), groups::CHANNELS_PER_SERVER);
+        let over: Vec<String> = (0..=groups::CHANNELS_PER_SERVER).map(|i| format!("c{i}")).collect();
+        assert_eq!(channel_list(&over).unwrap_err().status(), StatusCode::BAD_REQUEST);
+    }
+
+    async fn two_owner_group(pool: &sqlx::PgPool, group: &str, users: [uuid::Uuid; 2]) {
+        sqlx::query("INSERT INTO groups (name, badge, color) VALUES ($1, 'OWN', '#5865f2')").bind(group).execute(pool).await.unwrap();
+        for user in users {
+            sqlx::query("INSERT INTO memberships (name, group_name, user_id, owner) SELECT name, $1, id, true FROM users WHERE id = $2")
+                .bind(group)
+                .bind(user)
+                .execute(pool)
+                .await
+                .unwrap();
+        }
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn two_owners_unseating_each_other_at_once_leave_one() {
+        use crate::auth::tests::{row, test_db};
+        let pool = test_db().await;
+        let url = std::env::var("TEST_DATABASE_URL").unwrap();
+        let wide = sqlx::postgres::PgPoolOptions::new().max_connections(8).connect(&url).await.unwrap();
+        let run = std::process::id();
+        let al = row(&pool, &format!("uns{run}-al"), Some("h")).await;
+        let bo = row(&pool, &format!("uns{run}-bo"), Some("h")).await;
+        for round in 0..10 {
+            let group = format!("uns{run}-{round}");
+            two_owner_group(&pool, &group, [al, bo]).await;
+            let mut set = tokio::task::JoinSet::new();
+            for user in [al, bo] {
+                let db = wide.clone();
+                let group = group.clone();
+                set.spawn(async move { unseat_owner(&db, &group, user).await.unwrap() });
+            }
+            let mut unseated = 0;
+            while let Some(done) = set.join_next().await {
+                if done.unwrap() {
+                    unseated += 1;
+                }
+            }
+            assert_eq!(unseated, 1, "round {round}");
+            let owners: i64 = sqlx::query_scalar("SELECT count(*) FROM memberships WHERE group_name = $1 AND owner").bind(&group).fetch_one(&pool).await.unwrap();
+            assert_eq!(owners, 1, "round {round}");
+            assert!(!unseat_owner(&pool, &group, al).await.unwrap() || !unseat_owner(&pool, &group, bo).await.unwrap());
+            sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
+        }
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![al, bo]).execute(&pool).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn concurrent_new_roles_cannot_pass_the_cap() {
+        let pool = crate::auth::tests::test_db().await;
+        let url = std::env::var("TEST_DATABASE_URL").unwrap();
+        let wide = sqlx::postgres::PgPoolOptions::new().max_connections(16).connect(&url).await.unwrap();
+        let group = format!("rolecap{}", std::process::id());
+        sqlx::query("INSERT INTO groups (name, badge, color) VALUES ($1, 'RC', '#5865f2')").bind(&group).execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO roles (group_name, name, color) SELECT $1, 'r' || i, '#ffffff' FROM generate_series(1, $2) i")
+            .bind(&group)
+            .bind(MAX_ROLES as i32 - 2)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let mut set = tokio::task::JoinSet::new();
+        for i in 0..10 {
+            let db = wide.clone();
+            let group = group.clone();
+            set.spawn(async move {
+                let mut tx = db.begin().await.unwrap();
+                let made = add_role(&mut tx, &group, &format!("new{i}"), "#ffffff", 0, 0).await;
+                tx.commit().await.unwrap();
+                made
+            });
+        }
+        let (mut made, mut refused) = (0, 0);
+        while let Some(done) = set.join_next().await {
+            match done.unwrap() {
+                Ok(Some(_)) => made += 1,
+                Ok(None) => panic!("names differ"),
+                Err(err) => {
+                    assert_eq!(err.status(), StatusCode::FORBIDDEN);
+                    refused += 1;
+                }
+            }
+        }
+        assert_eq!((made, refused), (2, 8));
+        let n: i64 = sqlx::query_scalar("SELECT count(*) FROM roles WHERE group_name = $1").bind(&group).fetch_one(&pool).await.unwrap();
+        assert_eq!(n, MAX_ROLES);
+        sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn renaming_a_role_onto_a_taken_name_is_a_conflict() {
+        let pool = crate::auth::tests::test_db().await;
+        let group = format!("rolename{}", std::process::id());
+        sqlx::query("INSERT INTO groups (name, badge, color) VALUES ($1, 'RN', '#5865f2')").bind(&group).execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO roles (group_name, name, color) VALUES ($1, 'mods', '#ffffff')").bind(&group).execute(&pool).await.unwrap();
+        let id: uuid::Uuid = sqlx::query_scalar("INSERT INTO roles (group_name, name, color) VALUES ($1, 'vips', '#ffffff') RETURNING id").bind(&group).fetch_one(&pool).await.unwrap();
+        let mut tx = pool.begin().await.unwrap();
+        let err = set_role(&mut tx, &group, id, "mods", "#000000", 0, 0).await.unwrap_err();
+        assert_eq!((err.status(), err.message()), (StatusCode::CONFLICT, "name taken"));
+        drop(tx);
+        let mut tx = pool.begin().await.unwrap();
+        assert_eq!(set_role(&mut tx, &group, uuid::Uuid::nil(), "x", "#000000", 0, 0).await.unwrap_err().status(), StatusCode::NOT_FOUND);
+        set_role(&mut tx, &group, id, "stars", "#000000", 0, 0).await.unwrap();
+        tx.commit().await.unwrap();
+        sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
     }
 }

@@ -230,8 +230,16 @@ async fn add_word(
     let (who, group) = moderator(&s, me, &group).await?;
     let Json(body) = body?;
     let (word, normalized) = word_of(&body.word)?;
-    let mut tx = s.db.begin().await?;
-    let held: i64 = sqlx::query_scalar("SELECT count(*) FROM group_banned_words WHERE group_name = $1").bind(&group).fetch_one(&mut *tx).await?;
+    let created_at = put_word(&s.db, &group, &word, &normalized, who.id).await?;
+    automod::forget(&group);
+    log::info!("{}: banned a word in {group}", who.name);
+    Ok((StatusCode::CREATED, Json(word_json(&word, &normalized, created_at, None))))
+}
+
+async fn put_word(db: &sqlx::PgPool, group: &str, word: &str, normalized: &str, by: Uuid) -> Result<DateTime<Utc>, ApiError> {
+    let mut tx = db.begin().await?;
+    sqlx::query("SELECT 1 FROM groups WHERE name = $1 FOR UPDATE").bind(group).execute(&mut *tx).await?;
+    let held: i64 = sqlx::query_scalar("SELECT count(*) FROM group_banned_words WHERE group_name = $1").bind(group).fetch_one(&mut *tx).await?;
     if held >= MAX_WORDS {
         return Err(bad(format!("{MAX_WORDS} words at most")));
     }
@@ -240,20 +248,18 @@ async fn add_word(
          ON CONFLICT (group_name, normalized) DO NOTHING
          RETURNING created_at",
     )
-    .bind(&group)
-    .bind(&word)
-    .bind(&normalized)
-    .bind(who.id)
+    .bind(group)
+    .bind(word)
+    .bind(normalized)
+    .bind(by)
     .fetch_optional(&mut *tx)
     .await?;
     let Some(created_at) = made else {
         return Err(ApiError::new(StatusCode::CONFLICT, "that word is already on the list"));
     };
-    bump(&mut *tx, &group).await?;
+    bump(&mut *tx, group).await?;
     tx.commit().await?;
-    automod::forget(&group);
-    log::info!("{}: banned a word in {group}", who.name);
-    Ok((StatusCode::CREATED, Json(word_json(&word, &normalized, created_at, None))))
+    Ok(created_at)
 }
 
 async fn remove_word(State(s): State<AppState>, Path((group, normalized)): Path<(String, String)>, Me(me): Me) -> Result<StatusCode, ApiError> {
@@ -528,5 +534,44 @@ mod tests {
         assert_eq!(warn_words(2, Some(3)), "that word isn't allowed here (warn 2/3)");
         assert_eq!(warn_words(1, None), NOT_ALLOWED);
         assert!(std::ptr::eq(warn_words(2, Some(3)), warn_words(2, Some(3))));
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn concurrent_words_cannot_pass_the_cap() {
+        let pool = crate::auth::tests::test_db().await;
+        let url = std::env::var("TEST_DATABASE_URL").unwrap();
+        let wide = sqlx::postgres::PgPoolOptions::new().max_connections(16).connect(&url).await.unwrap();
+        let run = std::process::id();
+        let group = format!("amcap{run}");
+        let who = crate::auth::tests::row(&pool, &format!("amcap{run}"), Some("h")).await;
+        sqlx::query("INSERT INTO groups (name, badge, color) VALUES ($1, 'AC', '#5865f2')").bind(&group).execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO group_banned_words (group_name, word, normalized) SELECT $1, 'w' || i, 'w' || i FROM generate_series(1, $2) i")
+            .bind(&group)
+            .bind(MAX_WORDS as i32 - 5)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let mut set = tokio::task::JoinSet::new();
+        for i in 0..20 {
+            let db = wide.clone();
+            let group = group.clone();
+            set.spawn(async move { put_word(&db, &group, &format!("new{i}"), &format!("new{i}"), who).await });
+        }
+        let (mut added, mut refused) = (0, 0);
+        while let Some(done) = set.join_next().await {
+            match done.unwrap() {
+                Ok(_) => added += 1,
+                Err(err) => {
+                    assert_eq!(err.status(), StatusCode::BAD_REQUEST);
+                    refused += 1;
+                }
+            }
+        }
+        assert_eq!((added, refused), (5, 15));
+        let n: i64 = sqlx::query_scalar("SELECT count(*) FROM group_banned_words WHERE group_name = $1").bind(&group).fetch_one(&pool).await.unwrap();
+        assert_eq!(n, MAX_WORDS);
+        sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = $1").bind(who).execute(&pool).await.unwrap();
     }
 }
