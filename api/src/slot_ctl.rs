@@ -248,6 +248,17 @@ fn can_view(ctl: &Ctl, headers: &HeaderMap) -> bool {
     bearer(headers).is_some_and(|token| slots::tokens_match(&token, &ctl.token))
 }
 
+fn service_rows(flags: &std::collections::BTreeMap<String, Flag>) -> Vec<Value> {
+    let defaults = slots::defaults();
+    flags
+        .iter()
+        .map(|(name, flag)| {
+            let def = defaults.get(name);
+            json!({ "service": name, "ai": flag.ai, "promote": flag.promote, "default_ai": def.is_some_and(|d| d.ai), "default_promote": def.is_some_and(|d| d.promote) })
+        })
+        .collect()
+}
+
 async fn view(State(ctl): State<Arc<Ctl>>, headers: HeaderMap) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let ip = crate::auth::client_ip(&headers);
     if !ctl.allow_view(&ip) {
@@ -258,8 +269,7 @@ async fn view(State(ctl): State<Arc<Ctl>>, headers: HeaderMap) -> Result<Json<Va
         return Err(refuse(Deny::Auth));
     }
     let disk = ctl.load();
-    let flags = slots::merge_flags(&disk.flags);
-    let services: Vec<Value> = flags.iter().map(|(name, flag)| json!({ "service": name, "ai": flag.ai, "promote": flag.promote })).collect();
+    let services = service_rows(&slots::merge_flags(&disk.flags));
     let mut slots = Vec::new();
     for slot in slots::SLOTS {
         let cur = disk.current.get(slot);
@@ -830,6 +840,23 @@ mod tests {
         let status = StatusCode::from_u16(res.status().as_u16()).unwrap();
         let json = res.json().await.unwrap_or(json!({}));
         (status, json)
+    }
+
+    #[test]
+    fn service_rows_carry_the_defaults_next_to_the_saved_flags() {
+        let mut saved = std::collections::BTreeMap::new();
+        saved.insert("api".to_owned(), Flag { ai: true, promote: false });
+        let rows = service_rows(&slots::merge_flags(&saved));
+        assert_eq!(rows.len(), slots::SERVICES.len());
+        let api = rows.iter().find(|r| r["service"] == "api").unwrap();
+        assert_eq!(api["ai"], true);
+        assert_eq!(api["promote"], false);
+        assert_eq!(api["default_ai"], false);
+        assert_eq!(api["default_promote"], true);
+        let stats = rows.iter().find(|r| r["service"] == "stats").unwrap();
+        assert_eq!((stats["default_ai"].as_bool(), stats["default_promote"].as_bool()), (Some(true), Some(false)));
+        let voice = rows.iter().find(|r| r["service"] == "voice").unwrap();
+        assert_eq!((voice["default_ai"].as_bool(), voice["default_promote"].as_bool()), (Some(false), Some(false)));
     }
 
     #[tokio::test]
