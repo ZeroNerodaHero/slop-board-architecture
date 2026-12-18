@@ -1106,6 +1106,13 @@ export function ReplyComposer({
   onClearReply: () => void
   onSent: () => Promise<unknown>
 }) {
+  const here = useRef(true)
+  useEffect(() => {
+    here.current = true
+    return () => {
+      here.current = false
+    }
+  }, [])
   return (
     <BoardComposer
       id="reply"
@@ -1121,7 +1128,7 @@ export function ReplyComposer({
         const made = await postReply(board, slug, { ...draft, replyTo: reply?.id, turnstileToken: await take() })
         takePost(board, slug, made.post)
         void queryClient.invalidateQueries({ queryKey: boardKeys.mine(board, slug) })
-        return onSent()
+        return here.current ? onSent() : null
       }}
     />
   )

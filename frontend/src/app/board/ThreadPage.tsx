@@ -38,7 +38,7 @@ import { cn } from '@/utils/cn'
 const PEEK_MS = 200
 const THUMB_MAX = [360, 150] as const
 const MORE_PX = 400
-const TRAY_ROOM = 120
+const TRAY_ROOM = 220
 const RESERVE_PX = 132
 
 function ThreadImages({ post, at, total }: { post: Post; at: number; total: number }) {
