@@ -899,7 +899,7 @@ export function ServerPage({ server }: { server: string }) {
                 type="button"
                 aria-label="manage"
                 className={cn(ICON_BUTTON, 'text-textSecondary hover:border-primaryStroke hover:text-textPrimary', drawerIcon('manage'))}
-                onPointerDown={() => void loadManageBody()}
+                onPointerDown={() => loadManageBody().catch(() => undefined)}
                 onClick={() => setManaging(true)}
               >
                 <RiSettings3Line aria-hidden size={iconSize} />
