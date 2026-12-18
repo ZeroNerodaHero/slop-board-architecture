@@ -61,7 +61,7 @@ export function NotificationsTab() {
       <fieldset className={FIELDSET}>
         <legend className={SECTION_TITLE}>inbox</legend>
         <div className="relative mt-2">
-          <ul className="flex flex-col gap-3">
+          <ul className="flex flex-col gap-3" inert={!loaded && failed}>
             {KINDS.map(({ kind, label, icon }) => {
               const on = loaded && settings[kind];
               return (

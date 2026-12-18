@@ -736,7 +736,7 @@ export function Friends({ open, side, onPick }: FriendsProps) {
               </>
             ) : (
               <Tooltip content="try again">
-                <button id="friends-retry" type="button" aria-label="try again" onClick={() => void loadFollowing()} className="text-textTertiary hover:text-textPrimary">
+                <button id="friends-retry" type="button" aria-label="try again" onClick={() => void loadFollowing()} className={cn(ICON_BUTTON, 'hover:text-textPrimary')}>
                   <RiRefreshLine aria-hidden size={18} />
                 </button>
               </Tooltip>
