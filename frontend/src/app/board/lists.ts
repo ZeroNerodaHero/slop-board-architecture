@@ -4,7 +4,13 @@ import type { ThreadCard } from '@/contracts/model'
 
 type FirstPage = Pick<GetThreadsResponse, 'threads' | 'next'>
 
-let shared: Promise<GetBoardThreadsResponse | null> | null = null
+interface Ask {
+  board: string
+  answer: (page: FirstPage | null) => void
+}
+
+let asks: Ask[] = []
+const tried = new Set<string>()
 
 export async function everyThread(board: string, first?: FirstPage): Promise<ThreadCard[]> {
   const cards = new Map<string, ThreadCard>()
@@ -17,20 +23,43 @@ export async function everyThread(board: string, first?: FirstPage): Promise<Thr
   return [...cards.values()]
 }
 
-function firstPages(): Promise<GetBoardThreadsResponse | null> {
-  if (!shared) {
-    shared = getBoardThreads()
-      .then((answer) => (Array.isArray(answer?.boards) ? answer : null))
-      .catch(() => null)
-      .finally(() => {
-        shared = null
-      })
-  }
-  return shared
+export function freshRound() {
+  tried.clear()
 }
 
-export async function sharedThreads(board: string): Promise<ThreadCard[]> {
-  const pages = await firstPages()
-  const entry = pages?.boards.find((item) => item.slug === board)
-  return entry && Array.isArray(entry.threads) ? everyThread(board, entry) : everyThread(board)
+function firstPages(): Promise<GetBoardThreadsResponse | null> {
+  return getBoardThreads()
+    .then((answer) => (Array.isArray(answer?.boards) ? answer : null))
+    .catch(() => null)
+}
+
+function flush() {
+  const batch = asks
+  asks = []
+  if (batch.length < 2) {
+    for (const ask of batch) ask.answer(null)
+    return
+  }
+  for (const ask of batch) tried.add(ask.board)
+  void firstPages().then((pages) => {
+    for (const ask of batch) {
+      const entry = pages?.boards.find((item) => item.slug === ask.board)
+      ask.answer(entry && Array.isArray(entry.threads) ? entry : null)
+    }
+  })
+}
+
+function firstPage(board: string): Promise<FirstPage | null> {
+  return new Promise((answer) => {
+    if (asks.length === 0) setTimeout(flush, 0)
+    asks.push({ board, answer })
+  })
+}
+
+export async function sharedThreads(board: string, filled: (board: string) => boolean): Promise<ThreadCard[]> {
+  if (filled(board) || tried.has(board)) return everyThread(board)
+  const page = await firstPage(board)
+  const cards = page && !filled(board) ? await everyThread(board, page) : await everyThread(board)
+  tried.delete(board)
+  return cards
 }

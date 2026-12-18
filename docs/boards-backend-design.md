@@ -482,9 +482,11 @@ Each board's `threads` is the same cards, in the same order, as its catalogue pa
 
 The answer is cached at the edge with `s-maxage=5`, like the catalogue. The route has its own rate tier, `board-lists`, 60/min per IP, because it is the one read that returns every board's cards and a cookie or a query string skips the edge cache.
 
-The index and home ask this route once for every board's list, then ask a board's own route only for a board whose `next` is set. If this request fails for any reason (a 404 from an older API, a 5xx, a 429, a dropped connection, or an answer without `boards`), or the answer lacks a board, that board pages through its own route from the start, as before, and that route decides whether the board fails. A board page never asks this route. Calls made while one request is in flight share it; nothing is kept once it settles.
+The index and home use this route only for a first fill: when two or more boards with no list yet ask in the same tick, they share one new request, started after they asked. Each then asks its own route only if its `next` is set. A board that already has a list, or a lone board, always asks its own route, so a single-board refetch, retry or reconnect refetch never asks this route. A board page never asks it either.
 
-The lists are asked for again after the websocket reopens and after a new thread. After a reconnect on the index or home every listed board asks at once, which is one request here plus cursor pages for any board over 300.
+If this request fails for any reason (a 404 from an older API, a 5xx, a 429, a dropped connection, or an answer without `boards`), or the answer lacks a board, that board pages through its own route from the start, as before, and that route decides whether the board fails. A board gets one try at this route per load: its retries go to its own route until the page is loaded again or the person presses try again on the index or home. An answer is used only for a board that still has no list when it lands, so it never replaces a list that a live update or a newer fetch has filled.
+
+The lists are asked for again after the websocket reopens and after a new thread. Those refetches go to each board's own route, as before this route existed.
 
 ### GET /api/boards/:slug/archive
 

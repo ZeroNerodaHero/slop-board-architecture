@@ -21,7 +21,7 @@ import {
   unpostCards,
   unpostCounts
 } from '@/app/board/patch'
-import { everyThread, sharedThreads } from '@/app/board/lists'
+import { everyThread, freshRound, sharedThreads } from '@/app/board/lists'
 import { getAsks, type GetAsksResponse } from '@/contracts/ask'
 import { getBoards, type GetBoardsResponse } from '@/contracts/get-boards'
 import type { GetFeedResponse } from '@/contracts/get-feed'
@@ -79,6 +79,14 @@ function threadsQuery(board: string, listed: boolean, load: (board: string) => P
   return { queryKey: boardKeys.threads(board), queryFn: () => load(board), retry: retryUnlessMissing, enabled: listed, ...FRAMED }
 }
 
+function filled(board: string): boolean {
+  return queryClient.getQueryData(boardKeys.threads(board)) !== undefined
+}
+
+function firstFill(board: string): Promise<ThreadCard[]> {
+  return sharedThreads(board, filled)
+}
+
 export function useThreads(board: string) {
   const boards = useListedBoard(board)
   const listed = !!boards.board
@@ -102,13 +110,14 @@ export function useEveryBoardThreads(boards: readonly Board[]) {
         settled: results.every(answered),
         failure: broken[0]?.error ?? null,
         retry: () => {
+          freshRound()
           for (const result of broken) void result.refetch()
         }
       }
     },
     [boards]
   )
-  return useQueries({ queries: boards.map((board) => threadsQuery(board.slug, true, sharedThreads)), combine })
+  return useQueries({ queries: boards.map((board) => threadsQuery(board.slug, true, firstFill)), combine })
 }
 
 export function useArchive(board: string, on: boolean) {
