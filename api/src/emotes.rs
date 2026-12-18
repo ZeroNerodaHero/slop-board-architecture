@@ -531,7 +531,7 @@ async fn picture(State(s): State<AppState>, asked: HeaderMap, Path(id): Path<Str
         Ok(None) => Err(ApiError::new(StatusCode::NOT_FOUND, NO_SUCH_EMOTE)),
         Err(e) => {
             log::error!("s3 emote {id}: {e}");
-            Err(ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "could not load the picture"))
+            Err(ApiError::new(StatusCode::BAD_GATEWAY, "could not load the picture"))
         }
     }
 }
