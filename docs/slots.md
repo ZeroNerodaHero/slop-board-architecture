@@ -42,19 +42,25 @@ Versions are `v` plus a release number (`v12`, not `v01`, not `latest`) or 7 to 
 
 The monitor container has no docker socket. It posts the plan to `SLOTS_RUNNER_URL` with `SLOTS_RUNNER_TOKEN` (32 characters or more). The runner is its own image, `nodentity-slots-runner` (the `runner` stage of `api/Dockerfile`): the same binary, run as root, with `ssh`, `git`, the docker CLI and `docker compose`. Its health check probes `SLOTS_RUNNER_BIND`, where any status line passes (`GET /` is a 405). The gate in `fleet/edge.yml` probes 8090 the same way, where no cookie gives a 401 or 403.
 
-ssh refuses a config or key that root does not own, so the runner gets its own copy. Once, on the edge, copy the ssh config, the key it names and `known_hosts` from the user that already reaches the node:
+ssh refuses a config or key that root does not own, so the runner gets its own folder with only what it needs: the one key the node accepts, the node's line from `known_hosts`, and a config of four lines. Once, on the edge (`<host>` is the host part of `SLOTS_NODE_SSH`, `<key>` the key that reaches it):
 
 ```
 sudo install -d -o root -g root -m 700 /etc/slots-runner/ssh
-sudo install -o root -g root -m 600 ~/.ssh/config ~/.ssh/known_hosts ~/.ssh/<key> /etc/slots-runner/ssh/
-sudo ssh -F /etc/slots-runner/ssh/config -o BatchMode=yes <SLOTS_NODE_SSH> true
+sudo install -o root -g root -m 600 ~/.ssh/<key> /etc/slots-runner/ssh/id_node
+ssh-keygen -F <hostname or ip of the node> -f ~/.ssh/known_hosts | grep -v '^#' | sudo tee /etc/slots-runner/ssh/known_hosts >/dev/null
+printf 'Host <host>\n  HostName <hostname or ip of the node>\n  User <user>\n  IdentityFile ~/.ssh/id_node\n  IdentitiesOnly yes\n  StrictHostKeyChecking yes\n' | sudo tee /etc/slots-runner/ssh/config >/dev/null
+sudo chmod 600 /etc/slots-runner/ssh/*
+sudo ssh -F /etc/slots-runner/ssh/config -o UserKnownHostsFile=/etc/slots-runner/ssh/known_hosts -i /etc/slots-runner/ssh/id_node -o BatchMode=yes <host> true
 ```
+
+That key can still run any command the node user can. A key of its own with a forced command (`command="..."` in the node's `authorized_keys`, limited to `slot-up.sh` and `slop-node --roll`) is the next step.
 
 Then, from this checkout:
 
 ```
 SLOTS_RUNNER_TOKEN=… SLOTS_RUNNER_BIND=10.66.7.1:3099 SLOTS_ROOT=$PWD \
   docker run -d --name slots-runner --restart unless-stopped --network host \
+  --log-opt max-size=10m --log-opt max-file=3 \
   -v /var/run/docker.sock:/var/run/docker.sock \
   -v /etc/slots-runner/ssh:/root/.ssh:ro \
   -v "$PWD:$PWD" -w "$PWD" \
@@ -62,9 +68,9 @@ SLOTS_RUNNER_TOKEN=… SLOTS_RUNNER_BIND=10.66.7.1:3099 SLOTS_ROOT=$PWD \
   "$IMAGES"nodentity-slots-runner:"$TAG"
 ```
 
-A failed `slot-apply.sh` is still `runner refused` to stats. `docker logs slots-runner` has the plan, the exit status and the last 4000 characters of its stderr.
+A failed `slot-apply.sh` is still `runner refused` to stats. `docker logs slots-runner` has the plan, the exit status and the last 4000 characters of its stderr, with passwords, tokens, bearer values and the user and password in a url replaced by `***`. The script does not get `SLOTS_RUNNER_TOKEN` or `SLOTS_DEPLOY_TOKEN` in its environment. git trusts only `SLOTS_ROOT`, not every directory.
 
-`127.0.0.1` inside the monitor container is not the host. Point `SLOTS_RUNNER_URL` at `http://10.66.7.1:3099`. The monitor's docker networks reach that address through the host's `INPUT` chain, so ufw's default deny drops them. `./scripts/deploy.sh stats` adds `ufw allow proto tcp from <subnet> to any port 3099 comment stats-to-slots-runner` for each network the monitor is on (`monitor_default`, `nodentity_stats`) when ufw is active and `SLOTS_RUNNER_URL` is set. By hand: `docker network inspect -f '{{range .IPAM.Config}}{{.Subnet}}{{end}}' monitor_default nodentity_stats`, then that rule per subnet.
+`127.0.0.1` inside the monitor container is not the host. Point `SLOTS_RUNNER_URL` at `http://10.66.7.1:3099`. The monitor's docker networks reach that address through the host's `INPUT` chain, so ufw's default deny drops them. Only `monitor_default`, the monitor's own network, is let through. `nodentity_stats` is the network caddy shares with the monitor and stays out. When ufw is active and `SLOTS_RUNNER_URL` is `http://<ipv4>:<port>`, `./scripts/deploy.sh stats` deletes every rule with the comment `stats-to-slots-runner`, then adds `ufw allow proto tcp from <monitor_default subnet> to 10.66.7.1 port 3099 comment stats-to-slots-runner`. By hand: `docker network inspect -f '{{range .IPAM.Config}}{{.Subnet}}{{end}}' monitor_default`, then that rule. Check it with `docker exec monitor bash -c 'exec 3<>/dev/tcp/10.66.7.1/3099 && echo open'`.
 
 The deploy api says `runner is not configured` when `SLOTS_RUNNER_URL` is empty or `SLOTS_RUNNER_TOKEN` is under 32 characters, `runner is unreachable` when the post does not connect within 10 seconds or fails on the way, and `runner refused` when the runner answers with an error. The runner checks the plan again and runs `scripts/slot-apply.sh` with the words as arguments, not a shell string. One plan at a time.
 

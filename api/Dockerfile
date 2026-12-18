@@ -20,14 +20,14 @@ RUN touch api/src/main.rs \
 
 FROM debian:bookworm-slim AS runner
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates curl git openssh-client \
+ && apt-get install -y --no-install-recommends ca-certificates curl git gpg openssh-client \
  && install -m 0755 -d /etc/apt/keyrings \
  && curl -fsSL https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc \
+ && test "$(gpg --show-keys --with-colons /etc/apt/keyrings/docker.asc | awk -F: '$1 == "fpr" {print $10; exit}')" = 9DC858229FC7DD38854AE2D88D81803C0EBFCD88 \
  && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian bookworm stable" > /etc/apt/sources.list.d/docker.list \
  && apt-get update \
  && apt-get install -y --no-install-recommends docker-ce-cli docker-compose-plugin docker-buildx-plugin \
- && rm -rf /var/lib/apt/lists/* \
- && git config --system --add safe.directory '*'
+ && rm -rf /var/lib/apt/lists/*
 COPY --from=build /src/target/release/api /usr/local/bin/api
 ARG BUILD=dev
 ENV BUILD=${BUILD}

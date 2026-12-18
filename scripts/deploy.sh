@@ -1268,22 +1268,26 @@ deploy_monitor() {
 }
 
 allow_slots_runner() {
-  local url hostport port net subnet
+  local url hostport host port net="${MONITOR_PROJECT}_default" subnet n
   url="$(env_file_value SLOTS_RUNNER_URL)"
   [ -n "$url" ] && [ "$OS" = linux ] && have ufw && can_root || return 0
   as_root ufw status 2>/dev/null | grep -q '^Status: active' || return 0
   hostport="${url#*://}"; hostport="${hostport%%/*}"
-  port="${hostport##*:}"
-  [[ "$port" =~ ^[0-9]+$ ]] || return 0
-  for net in $("${DOCKER[@]}" inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' "$MONITOR_CONTAINER" 2>/dev/null); do
-    for subnet in $("${DOCKER[@]}" network inspect -f '{{range .IPAM.Config}}{{.Subnet}} {{end}}' "$net" 2>/dev/null); do
-      [[ "$subnet" == *:* ]] && continue
-      if as_root ufw allow proto tcp from "$subnet" to any port "$port" comment stats-to-slots-runner >/dev/null; then
-        note "ufw allow $subnet ($net) to port $port, the slots runner"
-      else
-        warn "ufw would not take: sudo ufw allow proto tcp from $subnet to any port $port"
-      fi
-    done
+  host="${hostport%:*}"; port="${hostport##*:}"
+  if ! [[ "$host" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || ! [[ "$port" =~ ^[0-9]+$ ]]; then
+    warn "SLOTS_RUNNER_URL is not http://<ipv4>:<port>, so ufw was not changed for the slots runner"
+    return 0
+  fi
+  for n in $(as_root ufw status numbered 2>/dev/null | sed -n 's/^\[ *\([0-9][0-9]*\)\].*# stats-to-slots-runner[[:space:]]*$/\1/p' | sort -rn); do
+    as_root ufw --force delete "$n" >/dev/null || warn "ufw would not delete rule $n (stats-to-slots-runner)"
+  done
+  for subnet in $("${DOCKER[@]}" network inspect -f '{{range .IPAM.Config}}{{.Subnet}} {{end}}' "$net" 2>/dev/null); do
+    [[ "$subnet" == *:* ]] && continue
+    if as_root ufw allow proto tcp from "$subnet" to "$host" port "$port" comment stats-to-slots-runner >/dev/null; then
+      note "ufw allow $subnet ($net) to $host:$port, the slots runner"
+    else
+      warn "ufw would not take: sudo ufw allow proto tcp from $subnet to $host port $port"
+    fi
   done
 }
 
