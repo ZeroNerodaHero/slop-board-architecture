@@ -1,11 +1,11 @@
 import { useAtomValue } from 'jotai'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { humanQueue } from '@/app/board/human-queue'
 import { meAtom } from '@/infra/atoms/auth-atoms'
 import { loadScript, Turnstile, turnstileConfigAtom } from '@/shared-components/Turnstile'
 
-export { HUMAN_FAILED, HUMAN_GONE } from '@/app/board/human-queue'
+export { HUMAN_BROKEN, HUMAN_FAILED, HUMAN_GONE } from '@/app/board/human-queue'
 
 export function useHumanTokens(id: string, shown: boolean, quiet = false) {
   const config = useAtomValue(turnstileConfigAtom)
@@ -39,30 +39,32 @@ export function useHumanTokens(id: string, shown: boolean, quiet = false) {
     }
   }, [on, tries, queue])
 
+  const inDialog = quiet && clicky
+  const handlers = useMemo(() => queue.widget(), [queue, tries, inDialog])
+
   const onToken = (next: string | null) => {
     if (next !== null) setClicky(false)
-    queue.token(next)
+    handlers.token(next)
   }
 
   const onAsk = (now: boolean) => {
     if (quiet && !clicky) {
       if (!now) return
+      handlers.moved()
       setClicky(true)
-      queue.moved()
       return
     }
-    queue.asked(now)
+    handlers.asked(now)
   }
 
   const take = (): Promise<string | undefined> => (exempt ? Promise.resolve(undefined) : queue.take())
 
-  const inDialog = quiet && clicky
   const inSight = useRef(false)
   const sighted = inDialog && asking
   useLayoutEffect(() => {
     inSight.current = sighted
   }, [sighted])
-  const widget = mounted ? <Turnstile key={tries} id={id} onToken={onToken} onAsk={onAsk} onFail={queue.lose} resetKey={round} /> : null
+  const widget = mounted ? <Turnstile key={tries} id={id} onToken={onToken} onAsk={onAsk} onFail={handlers.lose} resetKey={round} quietReset /> : null
 
   return {
     widget: inDialog ? null : widget,

@@ -26,7 +26,10 @@ the api's own limits (rate-limits.md), not instead of them.
   write. A wait with no answer from the widget ends after 30 seconds with `human check failed.
   try again`; the clock stops while the person is being asked to click, where Cloudflare's own
   timeout and the dialog's cancel end it. A widget that fails to load or render ends the wait at
-  once, and the next send mounts a new widget. `frontend/tests/human-queue.test.ts` runs it.
+  once with `human check did not load`, and the next send mounts a new widget. After a token is
+  used the widget is reset; if a send is waiting and no new token comes within 3 seconds, the
+  widget is removed and a fresh one rendered, so the next token never depends on reset. Callbacks
+  from a removed widget are ignored. `frontend/tests/human-queue.test.ts` runs it.
 - **Not gated**: `GET /api/oauth/{provider}/start` and `/callback`. They are redirects the browser
   is sent through, with no page to draw a widget on, and no account exists until the name pick,
   which is gated. A login with a provider already linked is the provider's check.
@@ -98,8 +101,7 @@ Cloudflare's test keys, for a dev box or a test widget (any hostname, `localhost
 
 `3x00000000000000000000FF` as the site key forces the click, which on a thread opens the
 `ask-human` dialog. On `localhost` and `127.0.0.1` the test widgets give no new token after a
-reset, so a board post with an upload needs a second token that never comes; the 30 second cap
-ends that wait. A fresh widget does get one, so the forced-click key works there.
+reset; a fresh widget does, so each later board token there takes about 3 seconds more.
 
 With the passing pair: log in and sign up work, and a `curl` with no `turnstile_token` gets
 `403 human check missing. try again`. Swap in the failing secret and restart the api: every

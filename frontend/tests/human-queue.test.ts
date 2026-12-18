@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { mock, test } from 'node:test'
 
-import { HUMAN_FAILED, HUMAN_GONE, HUMAN_WAIT_MS, humanQueue } from '../src/app/board/human-queue.ts'
+import { HUMAN_BROKEN, HUMAN_FAILED, HUMAN_FRESH_MS, HUMAN_GONE, HUMAN_WAIT_MS, humanQueue } from '../src/app/board/human-queue.ts'
 
 const read = (path: string) => readFileSync(join(import.meta.dirname, '../src', path), 'utf8')
 
@@ -14,7 +14,8 @@ function setup() {
     used: () => (seen.used += 1),
     retry: () => (seen.retry += 1)
   })
-  return { queue, seen }
+  const w = queue.widget()
+  return { queue, seen, w }
 }
 
 const outcome = (wait: Promise<string | undefined>) => {
@@ -29,36 +30,36 @@ const outcome = (wait: Promise<string | undefined>) => {
 const flush = () => new Promise((done) => setImmediate(done))
 
 test('take waits for the next token and asks for a fresh one after', async () => {
-  const { queue, seen } = setup()
+  const { queue, seen, w } = setup()
   const wait = queue.take()
   assert.deepEqual(seen.waiting, [true])
-  queue.token('t1')
+  w.token('t1')
   assert.equal(await wait, 't1')
   assert.equal(seen.used, 1)
   assert.deepEqual(seen.waiting, [true, false])
 })
 
 test('a token that came early is handed out at once', async () => {
-  const { queue, seen } = setup()
-  queue.token('early')
+  const { queue, seen, w } = setup()
+  w.token('early')
   assert.equal(await queue.take(), 'early')
   assert.equal(seen.used, 1)
   assert.deepEqual(seen.waiting, [])
 })
 
 test('each take gets its own token', async () => {
-  const { queue } = setup()
+  const { queue, w } = setup()
   const first = queue.take()
   const second = queue.take()
-  queue.token('a')
-  queue.token('b')
+  w.token('a')
+  w.token('b')
   assert.deepEqual(await Promise.all([first, second]), ['a', 'b'])
 })
 
 test('a widget that never answers ends the wait after the cap', async (t) => {
   mock.timers.enable({ apis: ['setTimeout'] })
   t.after(() => mock.timers.reset())
-  const { queue, seen } = setup()
+  const { queue, seen, w } = setup()
   const state = outcome(queue.take())
   mock.timers.tick(HUMAN_WAIT_MS - 1)
   await flush()
@@ -70,21 +71,21 @@ test('a widget that never answers ends the wait after the cap', async (t) => {
   assert.deepEqual(seen.waiting, [true, false])
   const again = queue.take()
   assert.equal(seen.retry, 1)
-  queue.token('t2')
+  w.token('t2')
   assert.equal(await again, 't2')
 })
 
 test('the cap waits while the person is asked to click', async (t) => {
   mock.timers.enable({ apis: ['setTimeout'] })
   t.after(() => mock.timers.reset())
-  const { queue } = setup()
+  const { queue, w } = setup()
   const state = outcome(queue.take())
-  queue.asked(true)
+  w.asked(true)
   mock.timers.tick(HUMAN_WAIT_MS * 3)
   await flush()
   assert.equal(state.done, false)
-  queue.asked(false)
-  queue.token('clicked')
+  w.asked(false)
+  w.token('clicked')
   await flush()
   assert.equal(state.token, 'clicked')
 })
@@ -92,10 +93,10 @@ test('the cap waits while the person is asked to click', async (t) => {
 test('the cap starts again once the click is done', async (t) => {
   mock.timers.enable({ apis: ['setTimeout'] })
   t.after(() => mock.timers.reset())
-  const { queue } = setup()
+  const { queue, w } = setup()
   const state = outcome(queue.take())
-  queue.asked(true)
-  queue.asked(false)
+  w.asked(true)
+  w.asked(false)
   mock.timers.tick(HUMAN_WAIT_MS)
   await flush()
   assert.equal(state.err, HUMAN_FAILED)
@@ -104,18 +105,18 @@ test('the cap starts again once the click is done', async (t) => {
 test('the check moving into the dialog gets a full wait of its own', async (t) => {
   mock.timers.enable({ apis: ['setTimeout'] })
   t.after(() => mock.timers.reset())
-  const { queue } = setup()
+  const { queue, w } = setup()
   const state = outcome(queue.take())
   mock.timers.tick(HUMAN_WAIT_MS - 5)
-  queue.moved()
+  w.moved()
   mock.timers.tick(HUMAN_WAIT_MS - 1)
   await flush()
   assert.equal(state.done, false)
-  queue.asked(true)
+  w.asked(true)
   mock.timers.tick(HUMAN_WAIT_MS * 2)
   await flush()
   assert.equal(state.done, false)
-  queue.token('clicked')
+  w.token('clicked')
   await flush()
   assert.equal(state.token, 'clicked')
 })
@@ -123,9 +124,9 @@ test('the check moving into the dialog gets a full wait of its own', async (t) =
 test('a token in time stops the cap', async (t) => {
   mock.timers.enable({ apis: ['setTimeout'] })
   t.after(() => mock.timers.reset())
-  const { queue } = setup()
+  const { queue, w } = setup()
   const first = outcome(queue.take())
-  queue.token('t1')
+  w.token('t1')
   mock.timers.tick(HUMAN_WAIT_MS * 2)
   await flush()
   assert.equal(first.token, 't1')
@@ -136,7 +137,8 @@ test('a widget that fails to render ends the wait and is mounted again next time
   const state = outcome(queue.take())
   queue.lose()
   await flush()
-  assert.equal(state.err, HUMAN_GONE)
+  assert.equal(state.err, HUMAN_BROKEN)
+  assert.equal(HUMAN_BROKEN.message, 'human check did not load')
   const again = outcome(queue.take())
   assert.equal(seen.retry, 1)
   queue.stop()
@@ -145,9 +147,9 @@ test('a widget that fails to render ends the wait and is mounted again next time
 })
 
 test('a failed or expired check ends the wait with the short words', async () => {
-  const { queue } = setup()
+  const { queue, w } = setup()
   const state = outcome(queue.take())
-  queue.token(null)
+  w.token(null)
   await flush()
   assert.equal(state.err, HUMAN_FAILED)
 })
@@ -164,15 +166,15 @@ test('cancel ends the wait quietly, and signing in lets every wait through', asy
 })
 
 test('signing in ends the wait and drops a held token', async () => {
-  const { queue, seen } = setup()
-  queue.token('old')
+  const { queue, seen, w } = setup()
+  w.token('old')
   const freed = queue.take()
   assert.equal(await freed, 'old')
   const waiting = queue.take()
   queue.free()
   assert.equal(await waiting, undefined)
   assert.equal(seen.waiting.at(-1), false)
-  queue.token('kept')
+  w.token('kept')
   queue.free()
   const next = outcome(queue.take())
   await flush()
@@ -184,9 +186,136 @@ test('the hook runs every wait through the queue and wires render failures to it
   const human = read('app/board/human.tsx')
   const turnstile = read('shared-components/Turnstile.tsx')
   assert.match(human, /humanQueue\(/)
-  assert.match(human, /onFail=\{queue\.lose\}/)
+  assert.match(human, /onFail=\{handlers\.lose\}/)
   assert.match(human, /useEffect\(\(\) => queue\.stop, \[queue\]\)/)
-  assert.match(human, /setClicky\(true\)\s+queue\.moved\(\)/)
+  assert.match(human, /handlers\.moved\(\)\s+setClicky\(true\)/)
   assert.match(human, /if \(inSight\.current\) queue\.stop\(\)/)
   assert.match(turnstile, /setFailed\(true\);\s+onFailRef\.current\?\.\(\);/)
+})
+
+function widgetLike(queue: ReturnType<typeof humanQueue>, reissues: boolean) {
+  let n = 0
+  let made = 0
+  const mount = () => {
+    const handlers = queue.widget()
+    const id = ++n
+    setTimeout(() => handlers.token(`first-${id}`), 300)
+    return { handlers, id }
+  }
+  let live = mount()
+  return {
+    used: () => {
+      const { handlers, id } = live
+      if (reissues) setTimeout(() => handlers.token(`again-${id}-${++made}`), 300)
+    },
+    retry: () => {
+      live = mount()
+    },
+    get current() {
+      return live
+    }
+  }
+}
+
+function driven(reissues: boolean) {
+  const seen = { waiting: [] as boolean[], used: 0, retry: 0 }
+  let widget: ReturnType<typeof widgetLike> | null = null
+  const queue = humanQueue({
+    waiting: (now) => seen.waiting.push(now),
+    used: () => {
+      seen.used += 1
+      widget?.used()
+    },
+    retry: () => {
+      seen.retry += 1
+      widget?.retry()
+    }
+  })
+  widget = widgetLike(queue, reissues)
+  return { queue, seen, widget }
+}
+
+test('a reset that never gives a new token is replaced by a fresh widget, so a post after an upload goes through', async (t) => {
+  mock.timers.enable({ apis: ['setTimeout'] })
+  t.after(() => mock.timers.reset())
+  const { queue, seen } = driven(false)
+  const upload = outcome(queue.take())
+  mock.timers.tick(300)
+  await flush()
+  assert.equal(upload.token, 'first-1')
+  const post = outcome(queue.take())
+  mock.timers.tick(HUMAN_FRESH_MS - 1)
+  await flush()
+  assert.equal(post.done, false)
+  mock.timers.tick(1)
+  assert.equal(seen.retry, 1)
+  mock.timers.tick(300)
+  await flush()
+  assert.equal(post.token, 'first-2')
+})
+
+test('three uploads and a post each get their own token in order, whether or not reset gives one', async (t) => {
+  mock.timers.enable({ apis: ['setTimeout'] })
+  t.after(() => mock.timers.reset())
+  for (const reissues of [true, false]) {
+    const { queue } = driven(reissues)
+    const got: string[] = []
+    for (let i = 0; i < 4; i++) {
+      const state = outcome(queue.take())
+      for (let step = 0; step < 20 && !state.done; step++) {
+        mock.timers.tick(500)
+        await flush()
+      }
+      assert.equal(state.err, undefined)
+      got.push(state.token ?? '')
+    }
+    assert.equal(new Set(got).size, 4)
+  }
+})
+
+test('a second wait queued behind the first is not failed when the first token is used', async (t) => {
+  mock.timers.enable({ apis: ['setTimeout'] })
+  t.after(() => mock.timers.reset())
+  const { queue } = driven(false)
+  const first = outcome(queue.take())
+  const second = outcome(queue.take())
+  mock.timers.tick(300)
+  await flush()
+  assert.equal(first.token, 'first-1')
+  assert.equal(second.done, false)
+  mock.timers.tick(HUMAN_FRESH_MS)
+  mock.timers.tick(300)
+  await flush()
+  assert.equal(second.token, 'first-2')
+})
+
+test('callbacks from a removed widget do nothing', async (t) => {
+  mock.timers.enable({ apis: ['setTimeout'] })
+  t.after(() => mock.timers.reset())
+  const { queue, seen } = setup()
+  const old = queue.widget()
+  const state = outcome(queue.take())
+  old.moved()
+  const fresh = queue.widget()
+  fresh.asked(true)
+  old.token(null)
+  old.asked(false)
+  old.lose()
+  mock.timers.tick(HUMAN_WAIT_MS * 2)
+  await flush()
+  assert.equal(state.done, false)
+  fresh.token('clicked')
+  await flush()
+  assert.equal(state.token, 'clicked')
+  assert.equal(seen.retry, 0)
+})
+
+test('the widget asks for a quiet reset and ignores callbacks once removed', () => {
+  const human = read('app/board/human.tsx')
+  const turnstile = read('shared-components/Turnstile.tsx')
+  assert.match(human, /useMemo\(\(\) => queue\.widget\(\), \[queue, tries, inDialog\]\)/)
+  assert.match(human, /resetKey=\{round\} quietReset/)
+  assert.match(turnstile, /if \(!quietReset\) onTokenRef\.current\(null\);/)
+  assert.match(turnstile, /if \(!gone\) onTokenRef\.current\(token\);/)
+  assert.equal(turnstile.match(/if \(gone\) return;\n\s+setAsking/g)?.length, 2)
 })
