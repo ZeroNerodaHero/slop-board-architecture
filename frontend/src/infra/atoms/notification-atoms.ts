@@ -27,6 +27,7 @@ export const notificationsOpenAtom = atom(false);
 export const notifySettingsAtom = atom<NotifySettings>(ALL_ON);
 export const notifySettingsLoadedAtom = atom(false);
 export const notifySettingsNoteAtom = atom('');
+export const notificationsFailedAtom = atom(false);
 
 let asking: { me: string; promise: Promise<void> } | null = null;
 
@@ -45,6 +46,7 @@ export function loadNotifications(): Promise<void> {
     return Promise.resolve();
   }
   if (asking?.me === me) return asking.promise;
+  store.set(notificationsFailedAtom, false);
   const asked = settingsGen;
   const promise = api
     .notifications()
@@ -67,6 +69,8 @@ export function loadNotifications(): Promise<void> {
       if (viewed) readChannelNotifications(viewed.server, viewed.channel);
     })
     .catch(() => {
+      if (asking?.promise !== promise || store.get(meAtom) !== me) return;
+      store.set(notificationsFailedAtom, true);
     })
     .finally(() => {
       if (asking?.promise === promise) asking = null;
@@ -86,6 +90,7 @@ export function forgetNotifications() {
   store.set(notifySettingsAtom, ALL_ON);
   store.set(notifySettingsLoadedAtom, false);
   store.set(notifySettingsNoteAtom, '');
+  store.set(notificationsFailedAtom, false);
 }
 
 export function closeNotifications() {

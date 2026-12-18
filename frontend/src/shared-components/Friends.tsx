@@ -1,4 +1,4 @@
-import { RiArrowDownSLine, RiChat3Line, RiCloseLine, RiGroupLine, RiUserAddLine, RiUserFollowLine, RiUserHeartLine } from '@remixicon/react';
+import { RiArrowDownSLine, RiChat3Line, RiCloseLine, RiGroupLine, RiRefreshLine, RiUserAddLine, RiUserFollowLine, RiUserHeartLine } from '@remixicon/react';
 import { useAtom, useAtomValue } from 'jotai';
 import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -6,7 +6,7 @@ import { Link } from 'react-router-dom';
 import { type Followed, groupMatches, groupWords, type Server } from '@/infra/api';
 import { meAtom } from '@/infra/atoms/auth-atoms';
 import { dmsAtom, openDm } from '@/infra/atoms/dm-atoms';
-import { followNoteAtom, followingAtom, loadFollowing, searchQueryAtom, searchResultsAtom, setSearchQuery, unfollow } from '@/infra/atoms/follow-atoms';
+import { followNoteAtom, followingAtom, followingFailedAtom, loadFollowing, searchQueryAtom, searchResultsAtom, setSearchQuery, unfollow } from '@/infra/atoms/follow-atoms';
 import { loadMyServers, loadServers, myServersAtom, publicServersAtom, SERVERS_FRESH_MS } from '@/infra/atoms/groups-atoms';
 import { type Presence, PRESENCE_WORD } from '@/infra/atoms/presence-atoms';
 import { dmUnreadAtom, groupUnreadAtom } from '@/infra/atoms/unread-atoms';
@@ -25,6 +25,7 @@ import {
 import { openUserModal } from '@/infra/atoms/user-modal-atoms';
 import { useIsMobile } from '@/infra/mobile';
 import { EASE_OUT_CLASS } from '@/infra/motion';
+import { Button } from '@/shared-components/Button';
 import { Face } from '@/shared-components/Face';
 import { FollowButton } from '@/shared-components/FollowButton';
 import { FACE_COLUMN_W, FollowingSkeleton, INSET, MIN_GAP, RAIL_FACE, TOP_EXTRA_PX } from '@/shared-components/FriendsSkeleton';
@@ -616,6 +617,7 @@ interface FriendsProps {
 export function Friends({ open, side, onPick }: FriendsProps) {
   const me = useAtomValue(meAtom);
   const all = useAtomValue(followingAtom);
+  const followFailed = useAtomValue(followingFailedAtom);
   const servers = useAtomValue(myServersAtom);
   const choices = useAtomValue(sidebarListsAtom);
   const shares = useAtomValue(sidebarSharesAtom);
@@ -723,6 +725,23 @@ export function Friends({ open, side, onPick }: FriendsProps) {
         </div>
         {searching ? (
           <Results side={side} open={open} onPick={onPick} gap={fit.gap} />
+        ) : all === undefined && followFailed ? (
+          <div id="friends-failed" className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-3 text-center">
+            {open ? (
+              <>
+                <p className="text-sm text-textSecondary">could not load</p>
+                <Button id="friends-retry" size="sm" onClick={() => void loadFollowing()}>
+                  try again
+                </Button>
+              </>
+            ) : (
+              <Tooltip content="try again">
+                <button id="friends-retry" type="button" aria-label="try again" onClick={() => void loadFollowing()} className="text-textTertiary hover:text-textPrimary">
+                  <RiRefreshLine aria-hidden size={18} />
+                </button>
+              </Tooltip>
+            )}
+          </div>
         ) : loading ? (
           <FollowingSkeleton side={side} open={open} />
         ) : words ? (
