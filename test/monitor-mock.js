@@ -759,8 +759,11 @@ async function emptyLogStillLists(browser) {
   try {
     await page.waitForSelector('.scard[data-slot="main"]', { timeout: 20000 });
     await page.waitForFunction(() => document.querySelectorAll('table.dps tbody tr.pick').length === 3, null, { timeout: 10000 });
-    const main = await page.evaluate(() => document.querySelector('.scard[data-slot="main"] .s-rel').textContent);
-    expect(main === 'aaaaaaa', `main reads ${main}, not the live build`);
+    const main = await page.evaluate(() => {
+      const box = document.querySelector('.scard[data-slot="main"]');
+      return [box.querySelector('.s-rel').textContent, box.querySelector('.s-meta .sha') ? box.querySelector('.s-meta .sha').textContent : ''];
+    });
+    expect(main[0] === 'unknown' && main[1] === 'aaaaaaa', `main reads ${main.join(' / ')}, want unknown over the live build aaaaaaa`);
     const rows = await page.evaluate(() => [...document.querySelectorAll('table.dps tbody tr.pick')].map((r) => `${r.cells[0].textContent} ${r.cells[1].textContent}`));
     expect(rows.join(',') === 'v823 beta,v806 alpha,v806 charlie', `table rows ${rows.join(',')}`);
     await page.click('.scard[data-slot="main"]');
@@ -769,7 +772,7 @@ async function emptyLogStillLists(browser) {
     expect(picks.join(',') === 'v825,v824,v823,v806', `promote lists ${picks.join(',')}`);
     await page.keyboard.press('Escape');
     expect(!errors.length, `page errors: ${errors.join(' | ')}`);
-    return 'with no main deploy log, main shows its live build, promote lists the tags, the table lists the slot deploys';
+    return 'with no main deploy log, main says unknown over its live build, promote lists the tags, the table lists the slot deploys';
   } finally {
     await context.close();
   }
