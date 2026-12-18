@@ -542,11 +542,7 @@ interface RowCtx {
 function samePrev(lines: readonly ChatLine[], i: number): boolean {
   const line = lines[i]!;
   const prev = lines[i - 1];
-  return (
-    prev !== undefined &&
-    prev.from === line.from &&
-    prev.verified === line.verified
-  );
+  return prev !== undefined && prev.from === line.from && prev.verified === line.verified;
 }
 
 function rowNode(lines: readonly ChatLine[], i: number, ctx: RowCtx): ReactNode {
@@ -603,7 +599,7 @@ function useRowCtx(
   return { room, shape, flash, me, roleColor, ...extra };
 }
 
-function ChatLog({
+const ChatLog = memo(function ChatLog({
   room,
   lines,
   scrollTick,
@@ -864,19 +860,9 @@ function ChatLog({
       }}
     />
   );
-}
+});
 
-export function ChatPanel({
-  name,
-  channel,
-  onChannel,
-  headerEnd,
-  lineMark,
-  lineActions,
-  lineMenu,
-  embedMod,
-  className
-}: ChatPanelProps) {
+export function ChatPanel({ name, channel, onChannel, headerEnd, lineMark, lineActions, lineMenu, embedMod, className }: ChatPanelProps) {
   const fileRef = useRef<HTMLInputElement | null>(null);
   const textRef = useRef<ComposerElement | null>(null);
   const linesRef = useRef<HTMLDivElement | null>(null);
@@ -1005,11 +991,11 @@ export function ChatPanel({
       onPaste={canUpload ? (e) => pasteFiles(e, pickFiles) : undefined}
     >
       <header className="flex items-center justify-between gap-3 border-b border-primaryStroke px-3 py-1.5 text-sm bubble:border-transparent max-md:sr-only">
-          <span id="channel" className="truncate font-semibold">
-            {`#${channel}`}
-          </span>
-          <span className="flex min-w-0 items-center gap-3">{headerEnd}</span>
-        </header>
+        <span id="channel" className="truncate font-semibold">
+          {`#${channel}`}
+        </span>
+        <span className="flex min-w-0 items-center gap-3">{headerEnd}</span>
+      </header>
 
       <div className="relative flex min-h-0 flex-1 flex-col">
         <div className={cn('relative flex min-h-0 flex-1 flex-col', results && 'invisible')}>
@@ -1135,15 +1121,7 @@ export function ChatPanel({
           actionClassName={cn(INPUT_BUTTON, 'h-8 shrink-0 py-0 text-sm', FIELD_BUTTON)}
           fieldClassName={FIELD_TAP}
           lead={
-            <input
-              ref={fileRef}
-              id="chat-picture-file"
-              type="file"
-              accept={ATTACH_ACCEPT}
-              multiple
-              className="hidden"
-              onChange={(e) => pickFiles(e.target.files)}
-            />
+            <input ref={fileRef} id="chat-picture-file" type="file" accept={ATTACH_ACCEPT} multiple className="hidden" onChange={(e) => pickFiles(e.target.files)} />
           }
           lists={
             <>

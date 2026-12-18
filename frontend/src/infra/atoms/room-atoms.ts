@@ -1,5 +1,6 @@
 import { learnSlugs } from '@/infra/group-slugs';
 import { atom } from 'jotai';
+import { selectAtom } from 'jotai/utils';
 
 import { api, type Channel, type GroupMember, type GroupRole, type GroupRoom, isVoice, messageOf, statusOf } from '@/infra/api';
 import { meAtom } from '@/infra/atoms/auth-atoms';
@@ -19,7 +20,18 @@ export const roomErrorAtom = atom('');
 export const roomGoneAtom = atom(false);
 export const channelRenamedAtom = atom<{ from: string; to: string } | null>(null);
 
-export const roleColorsAtom = atom((get) => {
+export interface RoleColors {
+  server: string | null;
+  colors: ReadonlyMap<string, string>;
+}
+
+export function sameRoleColors(a: RoleColors, b: RoleColors): boolean {
+  if (a.server !== b.server || a.colors.size !== b.colors.size) return false;
+  for (const [name, color] of a.colors) if (b.colors.get(name) !== color) return false;
+  return true;
+}
+
+const roleColorsFreshAtom = atom((get): RoleColors => {
   const room = get(roomAtom);
   const colors = new Map<string, string>();
   if (!room) return { server: null, colors };
@@ -34,6 +46,8 @@ export const roleColorsAtom = atom((get) => {
   }
   return { server: room.name, colors };
 });
+
+export const roleColorsAtom = selectAtom(roleColorsFreshAtom, (colors) => colors, sameRoleColors);
 
 export function rolesOf(room: GroupRoom, name: string): GroupRole[] {
   const held = room.holders ? null : (room.roster ?? []).find((m) => m.name === name);
