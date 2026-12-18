@@ -30,10 +30,25 @@ pub(crate) struct Ctl {
     limits: Arc<Mutex<HashMap<String, Vec<i64>>>>,
     disk: Arc<Mutex<()>>,
     runs: Arc<tokio::sync::Mutex<()>>,
-    marks: Arc<Mutex<(u64, HashMap<String, u64>)>>,
+    marks: Arc<Mutex<Marks>>,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Default)]
+struct Marks {
+    count: u64,
+    promoted: HashMap<String, (String, Vec<(Vec<String>, u64)>)>,
+    running: Option<String>,
+}
+
+struct Running(Arc<Ctl>);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.0.marks.lock().unwrap_or_else(|e| e.into_inner()).running = None;
+    }
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
 struct Current {
     version: String,
     by: String,
@@ -44,6 +59,8 @@ struct Current {
     timed_out: bool,
     #[serde(default)]
     services: Vec<String>,
+    #[serde(default)]
+    pending: bool,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -144,18 +161,33 @@ impl Ctl {
     }
 
     fn mark_now(&self) -> u64 {
-        self.marks.lock().unwrap_or_else(|e| e.into_inner()).0
+        self.marks.lock().unwrap_or_else(|e| e.into_inner()).count
     }
 
-    fn mark(&self, slot: &str) {
+    fn promoted(&self, plan: &Plan) {
         let mut marks = self.marks.lock().unwrap_or_else(|e| e.into_inner());
-        marks.0 += 1;
-        let at = marks.0;
-        marks.1.insert(slot.to_owned(), at);
+        marks.count += 1;
+        let at = marks.count;
+        let entry = marks.promoted.entry(plan.slot.clone()).or_insert_with(|| (plan.version.clone(), vec![]));
+        if entry.0 != plan.version {
+            *entry = (plan.version.clone(), vec![]);
+        }
+        entry.1.push((plan.services.clone(), at));
     }
 
-    fn marked_after(&self, slot: &str, arrived: u64) -> bool {
-        self.marks.lock().unwrap_or_else(|e| e.into_inner()).1.get(slot).is_some_and(|m| *m > arrived)
+    fn forget_promotes(&self, slot: &str) {
+        let mut marks = self.marks.lock().unwrap_or_else(|e| e.into_inner());
+        marks.count += 1;
+        marks.promoted.remove(slot);
+    }
+
+    fn promoted_since(&self, plan: &Plan, arrived: u64) -> bool {
+        let marks = self.marks.lock().unwrap_or_else(|e| e.into_inner());
+        marks.promoted.get(&plan.slot).is_some_and(|(version, runs)| *version == plan.version && runs.iter().any(|(services, at)| *services == plan.services && *at > arrived))
+    }
+
+    fn running(&self) -> Option<String> {
+        self.marks.lock().unwrap_or_else(|e| e.into_inner()).running.clone()
     }
 
     fn save(&self, event: &Event, change: impl FnOnce(&mut Disk)) {
@@ -293,6 +325,7 @@ async fn view(State(ctl): State<Arc<Ctl>>, headers: HeaderMap) -> Result<Json<Va
         ctl.audit(&event_from(0, &Plan { op: "view", slot: String::new(), version: String::new(), services: vec![] }, "anon", &ip, "denied", Deny::Auth.message(), 0));
         return Err(refuse(Deny::Auth));
     }
+    let running = ctl.running();
     let disk = ctl.load();
     let services = service_rows(&slots::merge_flags(&disk.flags));
     let mut slots = Vec::new();
@@ -306,6 +339,8 @@ async fn view(State(ctl): State<Arc<Ctl>>, headers: HeaderMap) -> Result<Json<Va
             "at": cur.map(|c| c.at.clone()).unwrap_or_default(),
             "failed": cur.is_some_and(|c| c.failed),
             "timed_out": cur.is_some_and(|c| c.timed_out),
+            "running": cur.is_some_and(|c| c.pending) && running.as_deref() == Some(slot),
+            "interrupted": cur.is_some_and(|c| c.pending) && running.as_deref() != Some(slot),
         }));
     }
     let mut events = ctl.events();
@@ -401,10 +436,9 @@ async fn act<B>(ctl: &Arc<Ctl>, headers: &HeaderMap, body: Result<B, Deny>, rede
 }
 
 fn already_on(cur: Option<&Current>, plan: &Plan, redeploy: bool, finished_since: bool) -> bool {
-    let Some(cur) = cur.filter(|c| !c.failed && !c.timed_out && c.version == plan.version) else { return false };
     match plan.op {
-        "slot" => !redeploy,
-        "promote" => finished_since && cur.services == plan.services,
+        "slot" => !redeploy && cur.is_some_and(|c| !c.failed && !c.timed_out && !c.pending && c.version == plan.version),
+        "promote" => finished_since,
         _ => false,
     }
 }
@@ -420,11 +454,22 @@ const TIMED_OUT: &str = "timed out, may still finish";
 
 async fn run_and_save(ctl: Arc<Ctl>, turn: tokio::sync::OwnedMutexGuard<()>, plan: Plan, by: String, ip: String, redeploy: bool, arrived: u64) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let _turn = turn;
-    if already_on(ctl.load().current.get(&plan.slot), &plan, redeploy, ctl.marked_after(&plan.slot, arrived)) {
+    if already_on(ctl.load().current.get(&plan.slot), &plan, redeploy, ctl.promoted_since(&plan, arrived)) {
         let why = format!("{} is already on {}", plan.slot, plan.version);
         ctl.audit(&event_from(0, &plan, &by, &ip, "denied", &why, 0));
         return Err((StatusCode::CONFLICT, Json(json!({ "error": why }))));
     }
+    let kept = plan.op == "slot" || plan.op == "promote";
+    let before = ctl.load().current.get(&plan.slot).cloned();
+    if kept {
+        let slot = plan.slot.clone();
+        let who = by.clone();
+        ctl.save(&event_from(0, &plan, &by, &ip, "started", "", 0), |disk| {
+            disk.current.insert(slot, Current { version: String::new(), by: who, at: chrono::Utc::now().to_rfc3339(), pending: true, ..Current::default() });
+        });
+    }
+    ctl.marks.lock().unwrap_or_else(|e| e.into_inner()).running = Some(plan.slot.clone());
+    let _running = Running(ctl.clone());
     let started = Instant::now();
     match call_runner(&ctl, &plan).await {
         Ok(()) => {
@@ -436,16 +481,33 @@ async fn run_and_save(ctl: Arc<Ctl>, turn: tokio::sync::OwnedMutexGuard<()>, pla
                 let services = plan.services.clone();
                 let who = by.clone();
                 ctl.save(&event, |disk| {
-                    disk.current.insert(slot, Current { version, by: who, at: chrono::Utc::now().to_rfc3339(), failed: false, timed_out: false, services });
+                    disk.current.insert(slot, Current { version, by: who, at: chrono::Utc::now().to_rfc3339(), services, ..Current::default() });
                 });
-                ctl.mark(&plan.slot);
+                if plan.op == "promote" {
+                    ctl.promoted(&plan);
+                } else {
+                    ctl.forget_promotes(&plan.slot);
+                }
             } else {
                 ctl.audit(&event);
             }
             Ok(Json(json!({ "ok": true, "slot": plan.slot, "version": plan.version, "services": plan.services, "duration_ms": ms })))
         }
         Err(RunError::Busy) => {
-            ctl.audit(&event_from(0, &plan, &by, &ip, "busy", BUSY, 0));
+            let event = event_from(0, &plan, &by, &ip, "busy", BUSY, 0);
+            if kept {
+                let slot = plan.slot.clone();
+                ctl.save(&event, |disk| match before {
+                    Some(cur) => {
+                        disk.current.insert(slot, cur);
+                    }
+                    None => {
+                        disk.current.remove(&slot);
+                    }
+                });
+            } else {
+                ctl.audit(&event);
+            }
             Err((StatusCode::LOCKED, Json(json!({ "error": BUSY }))))
         }
         Err(fault) => {
@@ -460,9 +522,9 @@ async fn run_and_save(ctl: Arc<Ctl>, turn: tokio::sync::OwnedMutexGuard<()>, pla
                 let slot = plan.slot.clone();
                 let who = by.clone();
                 ctl.save(&event, |disk| {
-                    disk.current.insert(slot, Current { version: String::new(), by: who, at: chrono::Utc::now().to_rfc3339(), failed: !timed_out, timed_out, services: vec![] });
+                    disk.current.insert(slot, Current { version: String::new(), by: who, at: chrono::Utc::now().to_rfc3339(), failed: !timed_out, timed_out, ..Current::default() });
                 });
-                ctl.mark(&plan.slot);
+                ctl.forget_promotes(&plan.slot);
             } else {
                 ctl.audit(&event);
             }
@@ -525,7 +587,12 @@ pub(crate) async fn serve_runner() -> anyhow::Result<()> {
 
 fn runner_router(token: String, root: PathBuf) -> Router {
     let state = Arc::new(Runner { token, root, busy: Arc::default() });
-    Router::new().route("/", post(run_plan)).layer(axum::extract::DefaultBodyLimit::max(BODY)).with_state(state)
+    Router::new().route("/", post(run_plan).get(runner_health)).layer(axum::extract::DefaultBodyLimit::max(BODY)).with_state(state)
+}
+
+async fn runner_health() -> Json<Value> {
+    let build = std::env::var("BUILD").ok().filter(|b| !b.trim().is_empty()).unwrap_or_else(|| "dev".into());
+    Json(json!({ "ok": true, "build": build, "when_busy": "answers 423" }))
 }
 
 struct Runner {
@@ -1211,6 +1278,87 @@ mod tests {
         let audit = std::fs::read_to_string(dir.join("slot-audit.jsonl")).unwrap();
         assert!(audit.lines().any(|l| l.contains("\"status\":\"error\"") && l.contains("runner is unreachable")));
         assert!(!audit.contains("timed out"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    async fn view_of(base: &str) -> Value {
+        http().get(format!("{base}/api/monitor/slots")).bearer_auth("0123456789abcdef").send().await.unwrap().json().await.unwrap()
+    }
+
+    fn slot_view<'a>(view: &'a Value, slot: &str) -> &'a Value {
+        view["slots"].as_array().unwrap().iter().find(|s| s["slot"] == slot).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_run_cut_off_by_a_restart_reads_interrupted_and_refuses_nothing() {
+        let dir = test_dir("restart");
+        std::fs::write(dir.join("slot-state.json"), json!({ "current": { "alpha": { "version": "", "by": "token", "at": "2026-12-18T10:00:00+00:00", "pending": true } } }).to_string()).unwrap();
+        let (runner, hit) = counting_runner(Duration::from_millis(600)).await;
+        let base = listen(app(dir.clone(), &runner)).await;
+        let alpha = slot_view(&view_of(&base).await, "alpha").clone();
+        assert_eq!((alpha["version"].as_str(), alpha["interrupted"].as_bool(), alpha["running"].as_bool()), (Some(""), Some(true), Some(false)));
+        let run = tokio::spawn({
+            let base = base.clone();
+            async move { post_json(&base, "/api/monitor/slots/deploy", Some("0123456789abcdef"), json!({ "slot": "alpha", "version": "v12" })).await }
+        });
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let during = slot_view(&view_of(&base).await, "alpha").clone();
+        assert_eq!((during["running"].as_bool(), during["interrupted"].as_bool()), (Some(true), Some(false)), "a run in flight is running, not interrupted");
+        assert_eq!(run.await.unwrap().0, StatusCode::OK, "a pending record refuses nothing");
+        assert_eq!(hit.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let after = slot_view(&view_of(&base).await, "alpha").clone();
+        assert_eq!((after["version"].as_str(), after["interrupted"].as_bool(), after["running"].as_bool()), (Some("v12"), Some(false), Some(false)));
+        let audit = std::fs::read_to_string(dir.join("slot-audit.jsonl")).unwrap();
+        assert!(audit.lines().any(|l| l.contains("\"status\":\"started\"") && l.contains("\"version\":\"v12\"")), "the start of a run is audited before the wait");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_busy_answer_puts_the_previous_record_back_exactly() {
+        let dir = test_dir("restore");
+        let busy = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = busy.clone();
+        let runner = Router::new().route("/", post(move || {
+            let flag = flag.clone();
+            async move {
+                if flag.load(std::sync::atomic::Ordering::SeqCst) {
+                    (StatusCode::LOCKED, Json(json!({ "error": BUSY })))
+                } else {
+                    (StatusCode::OK, Json(json!({ "ok": true })))
+                }
+            }
+        }));
+        let base = listen(app(dir.clone(), &listen(runner).await)).await;
+        let token = Some("0123456789abcdef");
+        assert_eq!(post_json(&base, "/api/monitor/slots/deploy", token, json!({ "slot": "alpha", "version": "v12" })).await.0, StatusCode::OK);
+        let before = state_of(&dir)["current"].clone();
+        busy.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(post_json(&base, "/api/monitor/slots/deploy", token, json!({ "slot": "alpha", "version": "v13" })).await.0, StatusCode::LOCKED);
+        assert_eq!(post_json(&base, "/api/monitor/slots/deploy", token, json!({ "slot": "charlie", "version": "v13" })).await.0, StatusCode::LOCKED);
+        assert_eq!(state_of(&dir)["current"], before, "nothing ran, so the records are exactly as they were, a slot with none included");
+        let audit = std::fs::read_to_string(dir.join("slot-audit.jsonl")).unwrap();
+        assert!(audit.lines().any(|l| l.contains("\"status\":\"started\"") && l.contains("\"version\":\"v13\"")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn three_queued_promotes_with_the_first_and_last_identical_run_twice() {
+        let dir = test_dir("three");
+        let (runner, hit) = counting_runner(Duration::from_millis(500)).await;
+        let (base, cookie) = owner_app(dir.clone(), &runner).await;
+        let send = |voice: bool| {
+            let (base, cookie) = (base.clone(), cookie.clone());
+            tokio::spawn(async move { promote_voice(&base, &cookie, "v20", voice).await })
+        };
+        let a = send(true);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let b = send(false);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let c = send(true);
+        let (a, b, (c, body)) = (a.await.unwrap().0, b.await.unwrap().0, c.await.unwrap());
+        assert_eq!((a, b), (StatusCode::OK, StatusCode::OK));
+        assert_eq!((c, body["error"].as_str()), (StatusCode::CONFLICT, Some("main is already on v20")), "C is identical to A, which finished after C arrived");
+        assert_eq!(hit.load(std::sync::atomic::Ordering::SeqCst), 2);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
