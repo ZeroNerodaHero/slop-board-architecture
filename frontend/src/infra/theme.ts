@@ -412,3 +412,7 @@ export function customThemeOf(raw: unknown): CustomTheme | null {
   if (t.kind !== 'custom' || !isHex(t.background) || !isHex(t.accent) || !(t.text === null || isHex(t.text))) return null;
   return { kind: 'custom', background: t.background, accent: t.accent, text: t.text };
 }
+
+export function customToKeep(current: unknown, next: unknown): CustomTheme | null {
+  return customThemeOf(next) ?? customThemeOf(current);
+}

@@ -9,6 +9,7 @@ import {
   clearPalette,
   type CustomTheme,
   customThemeOf,
+  customToKeep,
   derivePalette,
   fromHex,
   hex,
@@ -229,8 +230,9 @@ const storedLastCustomAtom = atomWithStorage<unknown>('settings.lastCustomTheme'
 export const lastCustomAtom = atom((get) => customThemeOf(get(storedLastCustomAtom)));
 
 export function setTheme(choice: ThemeChoice) {
+  const keep = customToKeep(store.get(themeAtom), choice);
+  if (keep) store.set(storedLastCustomAtom, keep);
   store.set(storedThemeAtom, choice);
-  if (choice.kind === 'custom') store.set(storedLastCustomAtom, choice);
 }
 
 export function setCustomColor(slot: 'background' | 'accent' | 'text', value: string | null) {

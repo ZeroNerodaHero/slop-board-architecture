@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { contrast, contrastWords, customThemeOf, DARK, LIGHT, parseHex } from '../src/infra/theme.ts';
+import { contrast, contrastWords, customThemeOf, customToKeep, DARK, LIGHT, parseHex } from '../src/infra/theme.ts';
 
 test('hex input takes six or three digits with or without a hash', () => {
   assert.equal(parseHex('4F8BFF'), '#4f8bff');
@@ -40,4 +40,15 @@ test('a broken saved custom theme is ignored', () => {
     { kind: 'custom', background: '#ff0000', accent: '#4f8bff' }
   ];
   for (const raw of broken) assert.equal(customThemeOf(raw), null);
+});
+
+test('switching theme keeps the custom colours to come back to', () => {
+  const mine = { kind: 'custom', background: '#ff0000', accent: '#4f8bff', text: null };
+  const newer = { ...mine, accent: '#00ff00' };
+  const light = { kind: 'preset', name: 'light' };
+  const dark = { kind: 'preset', name: 'dark' };
+  assert.deepEqual(customToKeep(mine, light), mine);
+  assert.deepEqual(customToKeep(mine, newer), newer);
+  assert.deepEqual(customToKeep(light, newer), newer);
+  assert.equal(customToKeep(light, dark), null);
 });
