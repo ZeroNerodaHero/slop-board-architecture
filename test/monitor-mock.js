@@ -813,6 +813,324 @@ async function staleCheckTurnsStale(browser) {
   }
 }
 
+const VIEWS = [
+  ['host', '#tab=host&box=hub', '.side tr.err'],
+  ['machines', '#tab=containers', '.fcard .fctr'],
+  ['table', '#tab=containers&view=table', 'tr.ctr'],
+  ['arch', '#tab=containers&view=arch&node=hub%2Fapi', '.np-head'],
+  ['endpoints', '#tab=endpoints', 'table.eps tr.ep'],
+  ['calls', '#tab=calls', 'table.eps tr.ep'],
+  ['deploys', '#tab=deploys', 'table.dps tr.pick'],
+  ['mod', '#tab=mod', '#mod-allow tbody tr'],
+  ['settings', '#tab=settings', '.setcard'],
+];
+
+async function eachView(browser, fn, opts = {}) {
+  const out = [];
+  for (const [name, hash, ready] of VIEWS) {
+    const { context, page, errors } = await open(browser, hash, opts);
+    try {
+      await page.waitForSelector(ready, { timeout: 20000 });
+      await answered(page, /^\/api\/monitor$/, 1);
+      await frames(page);
+      if (name === 'endpoints') {
+        const series = FAKE.after('/api/monitor/timings/series', 1);
+        await page.click('table.eps tr.ep >> nth=0');
+        await series;
+        await page.waitForSelector('.drawer.on .dr-body canvas', { timeout: 10000 });
+        await page.click('.drawer .fbar .seg button >> nth=1').catch(() => {});
+        await frames(page);
+      }
+      out.push([name, await fn(page, name)]);
+      expect(!errors.length, `${name}: page errors: ${errors.join(' | ')}`);
+    } finally {
+      await context.close();
+    }
+  }
+  return out;
+}
+
+async function noTitlesAnywhere(browser) {
+  FAKE.reset({ me: 'github' });
+  const got = await eachView(browser, (page) => page.evaluate(() => [...document.querySelectorAll('[title], svg title')].map((e) => `${e.tagName.toLowerCase()}.${e.className && e.className.baseVal !== undefined ? e.className.baseVal : e.className}`)));
+  const bad = got.filter(([, t]) => t.length).map(([n, t]) => `${n}: ${t.length} (${t.slice(0, 3).join(', ')})`);
+  expect(!bad.length, `[title] left: ${bad.join('; ')}`);
+  return `no [title] on ${got.length} views`;
+}
+
+async function hintsFollowHoverAndKeys(browser) {
+  const out = [];
+  const shown = (page) => page.evaluate(() => !document.getElementById('hint').hidden);
+  FAKE.reset();
+  {
+    const { context, page, errors } = await open(browser, '#tab=endpoints');
+    try {
+      await page.waitForSelector('table.eps tr.ep', { timeout: 20000 });
+      const sortBtn = 'table.eps th button >> nth=1';
+      await page.hover(sortBtn);
+      expect(await shown(page), 'hovering a sort head shows no hint');
+      await page.mouse.move(5, 790);
+      expect(!(await shown(page)), 'leaving the sort head left the hint up');
+      await page.hover('.strip .allc');
+      await page.mouse.down();
+      await page.mouse.up();
+      expect(!(await shown(page)), 'a click on a hinted button left the hint up');
+      await page.mouse.move(5, 790);
+      expect(!(await shown(page)), 'leaving after a click left the hint up');
+      await page.focus('.strip .card[data-card="in|http"]');
+      await page.keyboard.press('Shift+Tab');
+      await page.keyboard.press('Tab');
+      await frames(page);
+      await page.evaluate(() => document.querySelector('.strip .kfold').focus());
+      await page.keyboard.press('Shift+Tab');
+      await page.keyboard.press('Tab');
+      expect(await shown(page), 'keyboard focus on a hinted button shows no hint');
+      expect(await previousTabbable(page, 'table.eps th button'), 'no tab stop before the sort heads');
+      await page.keyboard.press('Tab');
+      expect(await shown(page), 'Tab onto a sort head shows no hint');
+      await page.keyboard.press('Enter');
+      await frames(page, 3);
+      expect(await page.evaluate(() => document.activeElement && document.activeElement.matches('table.eps th button')), 'sorting lost the focus on the sort head');
+      expect(!(await shown(page)), 'the refocus after a sort brought the hint back');
+      await page.click('.strip .card[data-card="in|http"]');
+      await page.mouse.move(5, 790);
+      expect(await page.getAttribute('.strip .card[data-card="in|http"]', 'aria-pressed') === 'true', 'a picked card lost its picked look');
+      await page.hover('.strip .allc');
+      await page.keyboard.press('Escape');
+      expect(!(await shown(page)), 'Escape left the hint up');
+      const series = FAKE.after('/api/monitor/timings/series', 1);
+      await page.click('table.eps tr.ep >> nth=0');
+      await series;
+      await page.waitForSelector('.drawer.on', { timeout: 5000 });
+      await page.hover('.drawer .dr-nav button >> nth=1');
+      expect(await shown(page), 'no hint on the drawer button');
+      await page.keyboard.press('Escape');
+      await frames(page);
+      expect(!(await shown(page)) && !(await page.$('.drawer.on')), 'one Escape did not close both the hint and the drawer');
+      await page.click('.tbar .fbtn');
+      await page.hover('.tbar .fbtn');
+      await page.waitForSelector('.tbar .fmenu:not([hidden])', { timeout: 3000 });
+      await page.focus('.tbar .fmenu .fitem');
+      await page.hover('.tbar .fbtn');
+      await page.keyboard.press('Escape');
+      await frames(page);
+      expect(await page.isHidden('.tbar .fmenu'), 'one Escape did not close the timings filter menu');
+      expect(!errors.length, `page errors: ${errors.join(' | ')}`);
+      out.push('hover, leave, click, focus and Escape on endpoints, drawer and filter menu');
+    } finally {
+      await context.close();
+    }
+  }
+  {
+    const { context, page, errors } = await open(browser, '#tab=containers&view=arch');
+    try {
+      await page.waitForSelector('svg.arch g.node', { timeout: 20000 });
+      await page.click('.afbtn');
+      await page.hover('.afclear').catch(() => {});
+      await page.hover('.afbtn');
+      await page.keyboard.press('Escape');
+      await frames(page);
+      expect(await page.isHidden('.afmenu'), 'one Escape did not close the architecture filter menu');
+      await page.click('.afbar .tags button >> nth=0');
+      await page.mouse.move(5, 790);
+      const chip = await page.evaluate(() => { const c = document.querySelector('.afchip'); const cs = getComputedStyle(c); return { b: cs.borderTopColor, c: cs.color }; });
+      expect(chip.b === 'rgb(79, 139, 255)' && chip.c === 'rgb(79, 139, 255)', `a chosen chip reads ${JSON.stringify(chip)}`);
+      expect(!errors.length, `page errors: ${errors.join(' | ')}`);
+      out.push('arch menu Escape, chosen chip blue');
+    } finally {
+      await context.close();
+    }
+  }
+  {
+    const { context, page, errors } = await open(browser, '#tab=calls');
+    try {
+      await page.waitForSelector('#box button', { timeout: 20000 });
+      await page.focus('#box button');
+      await page.keyboard.press('ArrowDown');
+      await frames(page);
+      expect(await page.getAttribute('#box button', 'aria-expanded') === 'true', 'the box picker did not open from the keyboard');
+      expect(!(await shown(page)), 'opening the box picker from the keyboard left a hint up');
+      await page.keyboard.press('Escape');
+      expect(!errors.length, `page errors: ${errors.join(' | ')}`);
+    } finally {
+      await context.close();
+    }
+  }
+  {
+    const { context, page, errors } = await open(browser, '#tab=deploys');
+    try {
+      await page.waitForSelector('.scard[data-slot="alpha"]', { timeout: 20000 });
+      await page.click('.scard[data-slot="alpha"]');
+      await page.waitForSelector('.spick:popover-open', { timeout: 5000 });
+      await page.evaluate(() => document.querySelector('table.dps th .tipped').dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' })));
+      expect(await shown(page), 'no hint over the open picker');
+      await page.keyboard.press('Escape');
+      await frames(page);
+      expect(!(await page.$('.spick:popover-open')), 'one Escape did not close the version picker');
+      await page.evaluate(() => { const n = document.getElementById('note'); document.getElementById('note-text').textContent = 'x'; n.showModal(); });
+      await page.evaluate(() => document.querySelector('table.dps th .tipped').dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' })));
+      expect(await shown(page), 'no hint under the open dialog');
+      await page.keyboard.press('Escape');
+      await frames(page);
+      expect(!(await page.evaluate(() => document.getElementById('note').open)), 'one Escape did not close a dialog');
+      expect(!errors.length, `page errors: ${errors.join(' | ')}`);
+      out.push('picker and dialog close on one Escape');
+    } finally {
+      await context.close();
+    }
+  }
+  {
+    const { context, page } = await open(browser, '#tab=containers&view=table');
+    try {
+      await page.waitForSelector('tr.ctr', { timeout: 20000 });
+      const empties = await page.evaluate(() => [...document.querySelectorAll('[data-tip]')].filter((e) => !e.dataset.tip).length);
+      expect(!empties, `${empties} elements carry an empty data-tip`);
+      const cell = 'tr.ctr[data-id="hub/caddy"] td:nth-child(2)';
+      await page.hover(cell);
+      expect(await shown(page), 'a container name cell with an image shows no hint');
+      await page.hover('tr.ctr[data-id="hub/api"] .hd >> nth=0');
+      const id = 'hub/api';
+      await polls(page, '/api/monitor', 1);
+      const h = await page.evaluate(() => { const a = document.querySelector('.tip-open'); return { shown: !document.getElementById('hint').hidden, id: a && a.closest('tr.ctr') ? a.closest('tr.ctr').dataset.id : null }; });
+      expect(h.shown && h.id === id, `a hint did not stay on its row across a poll: ${JSON.stringify(h)}`);
+      out.push('no empty tips, a hint stays on its row across a poll');
+    } finally {
+      await context.close();
+    }
+  }
+  {
+    const { context, page } = await open(browser, '#tab=host&box=hub', { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+    try {
+      await page.waitForSelector('.side tr.err', { timeout: 20000 });
+      await page.tap('.side .surl');
+      expect(await shown(page), 'a tap on a hinted label shows no hint');
+      await page.tap('.side .bar i >> nth=23');
+      expect(await shown(page), 'a tap on a hinted data cell shows no hint');
+      await page.tap('.side h3 >> nth=0');
+      expect(!(await shown(page)), 'a tap elsewhere left the hint up');
+      const before = await page.evaluate(() => location.hash);
+      await page.tap('.mrow .mcard[data-box="test-machine"]');
+      await frames(page, 3);
+      expect(!(await shown(page)), 'a tap on a hinted link left a hint');
+      expect((await page.evaluate(() => location.hash)) !== before, 'a tap on the machine card did not pick it');
+      out.push('touch: tap shows on labels and cells, hides elsewhere, a button tap only acts');
+    } finally {
+      await context.close();
+    }
+  }
+  return out.join('; ');
+}
+
+const DATA_WORD = /\d|^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec),?$|^[AP]M$|^[A-Z0-9_]+$|^\/|^https?:|^#|^@|^pl-|^v\d|hub|test-machine|eve-thinkpad|nodentity|^GET$|^POST$|^SELECT$|^CT\)?$|America\/Chicago|^\(CT\)$|KiB|MiB|GiB|Mbit|kbit|bit\/s|^[a-f0-9]{7,}$/;
+async function copyIsShortAndLowercase(browser) {
+  FAKE.reset({ me: 'readonly' });
+  const got = await eachView(browser, (page) => page.evaluate(() => {
+    const out = [];
+    const skip = (e) => !!e.closest('td, pre, .mono, svg, .evlist, .dr-name, .spick-subj, .fmsg, .hout, .np-head .name, .name, .mname, .fn, #mod-summary b + span, .notices .no, .tnotes, .ksum, .s-rel, .s-meta, .s-foot, .kv span, .desc, .afnote, .spick-sub');
+    const walk = document.createTreeWalker(document.getElementById('app'), NodeFilter.SHOW_TEXT);
+    for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+      const p = n.parentElement;
+      if (!p || skip(p) || !p.getClientRects().length) continue;
+      const t = n.textContent.trim();
+      if (t) out.push(['text', t]);
+    }
+    for (const e of document.querySelectorAll('#app [aria-label], #app [data-tip], #app [placeholder], #hint')) {
+      for (const k of ['aria-label', 'data-tip', 'placeholder']) if (e.getAttribute(k)) out.push([k, e.getAttribute(k)]);
+    }
+    return out;
+  }));
+  const bad = new Set();
+  for (const [view, items] of got) {
+    for (const [kind, text] of items) {
+      for (const piece of text.split(/ · |\n|: /)) {
+        const words = piece.split(/\s+/).filter(Boolean).filter((w) => !DATA_WORD.test(w));
+        if (words.length > 8) bad.add(`${view} ${kind} long: "${piece}"`);
+        const caps = words.filter((w) => /[A-Z]/.test(w) && !/^[A-Z0-9_./-]+$/.test(w));
+        if (caps.length) bad.add(`${view} ${kind} caps: "${piece}"`);
+      }
+    }
+  }
+  const upper = await (async () => {
+    const { context, page } = await open(browser, '#tab=host&box=hub');
+    try {
+      await page.waitForSelector('.side', { timeout: 20000 });
+      return await page.evaluate(() => [...document.querySelectorAll('*')].filter((e) => getComputedStyle(e).textTransform === 'uppercase').length);
+    } finally {
+      await context.close();
+    }
+  })();
+  expect(!upper, `${upper} elements still force capitals`);
+  expect(!bad.size, [...bad].slice(0, 12).join(' | '));
+  return `every fixed string on ${got.length} views is 8 words or fewer and lowercase`;
+}
+
+const BOX_GROUPS = '.views, .seg, .fmenu, .links, .card, th, .azoom, .scard-wrap, .spick, .setsw, .setnav, .agrp';
+async function buttonsAreBoxed(browser) {
+  FAKE.reset({ me: 'readonly' });
+  const got = await eachView(browser, (page, name) => page.evaluate(([groups, view]) => {
+    const loose = [...document.querySelectorAll('button')].filter((b) => !b.classList.contains('btn') && !b.closest(groups) && !b.matches('.setsw, .setitem')).map((b) => `${b.className || b.textContent}`);
+    const rest = [];
+    const want = view === 'calls' ? ['#box > button'] : view === 'machines' ? ['.fcard .btn.name'] : view === 'endpoints' ? ['button.grp-head', '.card .c-line button'] : view === 'arch' ? ['.np-head .npx'] : [];
+    for (const s of want) {
+      const e = document.querySelector(s);
+      if (!e) { rest.push(`${s} missing`); continue; }
+      const cs = getComputedStyle(e);
+      if (cs.borderTopWidth !== '1px' || cs.borderTopStyle !== 'solid' || cs.borderTopColor === 'rgba(0, 0, 0, 0)') rest.push(`${s} has no box at rest`);
+    }
+    const heights = [...new Set([...document.querySelectorAll('.btn')].filter((b) => b.getClientRects().length && getComputedStyle(b).visibility !== 'hidden').map((b) => Math.round(b.getBoundingClientRect().height)))];
+    return { loose, rest, heights };
+  }, [BOX_GROUPS, name]));
+  const sizes = [...new Set(got.flatMap(([, r]) => r.heights))].sort((a, b) => a - b);
+  expect(sizes.every((h) => h === 20 || h === 26), `button heights ${sizes.join(', ')} px, want 20 and 26`);
+
+  const bad = got.flatMap(([n, r]) => [...r.loose.map((x) => `${n}: loose button ${x}`), ...r.rest.map((x) => `${n}: ${x}`)]);
+  expect(!bad.length, bad.slice(0, 10).join(' | '));
+  const { context, page } = await open(browser, '#tab=deploys');
+  try {
+    await page.waitForSelector('#slot-deploy-go', { state: 'attached', timeout: 20000 });
+    const go = await page.evaluate(() => ['slot-deploy-go', 'slot-promote-go'].map((id) => { const d = document.getElementById(id).closest('dialog'); d.showModal(); const cs = getComputedStyle(document.getElementById(id)); const r = [cs.color, cs.minWidth]; d.close(); return r; }));
+    expect(go.every(([c, w]) => c === 'rgb(154, 163, 178)' && w === '84px'), `the confirms read ${JSON.stringify(go)}`);
+  } finally {
+    await context.close();
+  }
+  return 'every button is .btn or in its group; the picker, machine name, direction heads, 4xx/5xx and panel close are boxed; the confirms keep colour and 84 px';
+}
+
+async function smallLooks(browser) {
+  const { context, page } = await open(browser, '#tab=deploys');
+  try {
+    await page.waitForSelector('table.dps tr.pick a', { timeout: 20000 });
+    const rels = await page.$$eval('table.dps a[target="_blank"]', (as) => [...new Set(as.map((a) => a.rel))]);
+    expect(rels.length === 1 && rels[0] === 'noopener noreferrer nofollow', `github links rel ${rels.join(' / ')}`);
+    const before = await page.evaluate(() => getComputedStyle(document.querySelector('.drawer') || document.body, '::before').content);
+    const mid = await page.evaluate(() => {
+      const d = document.getElementById('slot-promote');
+      d.showModal();
+      const label = d.querySelector('label');
+      const box = d.querySelector('#slot-promote-voice').getBoundingClientRect();
+      const r = document.createRange();
+      r.selectNodeContents(label);
+      const t = r.getBoundingClientRect();
+      const dr = d.getBoundingClientRect();
+      d.close();
+      return { mid: (box.left + t.right) / 2, centre: dr.left + dr.width / 2 };
+    });
+    expect(Math.abs(mid.mid - mid.centre) <= 1, `the include-voice tick sits ${Math.round(mid.mid - mid.centre)} px off centre`);
+    void before;
+  } finally {
+    await context.close();
+  }
+  const { context: c2, page: p2 } = await open(browser, '#tab=endpoints');
+  try {
+    await p2.waitForSelector('.drawer', { state: 'attached', timeout: 20000 });
+    const content = await p2.evaluate(() => getComputedStyle(document.querySelector('.drawer'), '::before').content);
+    expect(content === 'none' || content === 'normal', `the drawer still draws a ::before (${content})`);
+  } finally {
+    await c2.close();
+  }
+  return 'github links noopener noreferrer nofollow, the drawer has no shadow strip, the voice tick is centred';
+}
+
 async function reviewAsksHold(browser) {
   const out = [];
   FAKE.reset({ bigSite: true });
@@ -1112,6 +1430,362 @@ async function hintStaysOnItsElement(browser) {
   }
 }
 
+async function archPanelRunsFresh(browser) {
+  FAKE.reset({ clock: 'live', baseNow: true, liveRuns: true });
+  const { context, page, errors } = await open(browser, '#tab=containers&view=arch&node=hub%2Fapi');
+  try {
+    await page.waitForSelector('.np-head', { timeout: 20000 });
+    const last = () => page.evaluate(() => {
+      const row = [...document.querySelectorAll('.archv > .side .hrow')].find((x) => x.querySelector('b') && x.querySelector('b').textContent === 'http');
+      const m = row && row.querySelector('.hsum').textContent.match(/last (\d+)s ago/);
+      return m ? Number(m[1]) : null;
+    });
+    const a = await last();
+    await page.evaluate(() => { window.__graph = document.querySelector('svg.arch'); });
+    await polls(page, '/api/monitor/architecture', 2);
+    await polls(page, '/api/monitor', 1);
+    const b = await last();
+    const kept = await page.evaluate(() => window.__graph.isConnected);
+    expect(kept, 'the graph was rebuilt with no new sample');
+    expect(a !== null && b !== null && b <= 25, `the panel's http check reads last ${b}s ago (was ${a}s) while the monitor checks every 15s`);
+    expect(!errors.length, `page errors: ${errors.join(' | ')}`);
+    return `the panel's http run age stays current (${a}s then ${b}s) with no graph rebuild`;
+  } finally {
+    await context.close();
+  }
+}
+
+const TOUCH_STATES = [
+  ['host', '#tab=host&box=hub', '.side tr.err', null],
+  ['machines', '#tab=containers', '.fcard .fctr', null],
+  ['table', '#tab=containers&view=table', 'tr.ctr', null],
+  ['arch', '#tab=containers&view=arch&node=hub%2Fapi', '.np-head', null],
+  ['arch menu', '#tab=containers&view=arch', '.afbtn', async (p) => { await p.click('.afbtn'); }],
+  ['endpoints drawer', '#tab=endpoints', 'table.eps tr.ep', async (p) => { await p.evaluate(() => document.querySelector('table.eps tr.ep').click()); await p.waitForSelector('.drawer.on .dr-nav', { timeout: 10000 }); }],
+  ['endpoints menu', '#tab=endpoints', '.tbar .fbtn', async (p) => { await p.click('.tbar .fbtn'); }],
+  ['calls', '#tab=calls', 'table.eps tr.ep', null],
+  ['deploys picker', '#tab=deploys', '.scard[data-slot="alpha"]', async (p) => { await p.click('.scard[data-slot="alpha"]'); await p.waitForSelector('.spick:popover-open'); }],
+  ['deploy confirm', '#tab=deploys', '.scard[data-slot="alpha"]', async (p) => { await p.evaluate(() => { document.getElementById('slot-deploy-title').textContent = 'deploy v695 to alpha'; document.getElementById('slot-deploy').showModal(); }); }],
+  ['promote confirm', '#tab=deploys', '.scard[data-slot="alpha"]', async (p) => { await p.evaluate(() => { document.getElementById('slot-promote-title').textContent = 'promote v695'; document.getElementById('slot-promote').showModal(); }); }],
+  ['note', '#tab=deploys', '.scard[data-slot="alpha"]', async (p) => { await p.evaluate(() => { document.getElementById('note-text').textContent = 'alpha is already on v699'; document.getElementById('note').showModal(); }); }],
+  ['mod', '#tab=mod', '#mod-allow tbody tr', null],
+  ['settings', '#tab=settings', '.setcard', null],
+];
+
+async function touchTargetsKeepApart(browser) {
+  FAKE.reset({ me: 'readonly' });
+  const bad = [];
+  for (const width of [390, 720]) {
+    for (const [name, hash, ready, then] of TOUCH_STATES) {
+      const { context, page } = await open(browser, hash, { viewport: { width, height: 844 }, hasTouch: true, isMobile: true });
+      try {
+        await page.waitForSelector(ready, { timeout: 20000 });
+        await page.waitForFunction(() => !document.querySelector('header.top.wait'), null, { timeout: 5000 });
+        if (then) await then(page);
+        await page.waitForTimeout(250);
+        await frames(page, 3);
+        const found = await page.evaluate(() => {
+          const out = [];
+          const CTL = 'button, a[href], input, select, textarea, [role="button"], [tabindex]:not([tabindex="-1"])';
+          const top = [...document.querySelectorAll('dialog[open], .spick:popover-open')].pop() || document;
+          const visible = (e) => { const r = e.getBoundingClientRect(); const cs = getComputedStyle(e); return r.width > 2 && r.height > 2 && cs.visibility !== 'hidden' && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth; };
+          const layers = [...document.querySelectorAll('.fmenu:not([hidden]), .drawer.on, .picker ul:not([hidden])')].map((o) => ({ o, r: o.getBoundingClientRect() }));
+          const under = (e) => { const r = e.getBoundingClientRect(); return layers.some(({ o, r: q }) => !o.contains(e) && r.left < q.right && q.left < r.right && r.top < q.bottom && q.top < r.bottom); };
+          const ctls = [...top.querySelectorAll(CTL)].filter((e) => !e.disabled && visible(e) && !e.matches('svg *, svg') && !under(e));
+          const own = (e) => e && e.closest && e.closest(CTL);
+          const area = (e) => {
+            const r = e.getBoundingClientRect();
+            const a = getComputedStyle(e, '::after');
+            if (!a || a.content === 'none' || a.content === 'normal' || a.position !== 'absolute') return null;
+            const px = (v) => (v && v.endsWith('px') ? parseFloat(v) : null);
+            const [l, t, rr, b] = [px(a.left), px(a.top), px(a.right), px(a.bottom)];
+            if (a.transform && a.transform !== 'none') {
+              const w = parseFloat(a.width), h = parseFloat(a.height);
+              return { left: r.left + r.width / 2 - w / 2, right: r.left + r.width / 2 + w / 2, top: r.top + r.height / 2 - h / 2, bottom: r.top + r.height / 2 + h / 2 };
+            }
+            if (l === null || t === null || rr === null || b === null) return null;
+            const bw = parseFloat(getComputedStyle(e).borderLeftWidth) || 0, bt = parseFloat(getComputedStyle(e).borderTopWidth) || 0;
+            return { left: r.left + bw + l, top: r.top + bt + t, right: r.right - bw - rr, bottom: r.bottom - bt - b };
+          };
+          const label = (e) => `${e.tagName.toLowerCase()}${e.id ? `#${e.id}` : ''}.${String(e.className).split(' ').slice(0, 2).join('.')} "${(e.textContent || e.getAttribute('aria-label') || '').trim().slice(0, 18)}"`;
+          const rects = ctls.map((e) => { const r = e.getBoundingClientRect(); const x = area(e); return { e, r, a: x || r, big: !!x }; });
+          const meet = (x, y) => x.left < y.right - 0.5 && y.left < x.right - 0.5 && x.top < y.bottom - 0.5 && y.top < x.bottom - 0.5;
+          for (const { e, r } of rects) {
+            for (const fx of [0.2, 0.5, 0.8]) for (const fy of [0.2, 0.5, 0.8]) {
+              const x = r.left + r.width * fx, y = r.top + r.height * fy;
+              if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) continue;
+              const hit = own(document.elementFromPoint(x, y));
+              if (hit && hit !== e && !e.contains(hit) && !hit.contains(e) && rects.some((o) => o.e === hit)) { out.push(`${label(hit)} takes a tap inside ${label(e)}`); break; }
+            }
+          }
+          for (const id of ['slot-deploy-go', 'slot-promote-go']) {
+            const g = document.getElementById(id);
+            if (!g || !visible(g)) continue;
+            const r = g.getBoundingClientRect();
+            for (let d = 1; d <= 24; d += 2) for (const [x, y] of [[r.left + r.width / 2, r.top - d], [r.left + r.width / 2, r.bottom + d], [r.left - d, r.top + r.height / 2], [r.right + d, r.top + r.height / 2], [r.left - d, r.top - d], [r.right + d, r.top - d]]) {
+              if (own(document.elementFromPoint(x, y)) === g) { out.push(`${id} takes a tap ${d}px outside its drawn box`); d = 99; break; }
+            }
+            const a = getComputedStyle(g, '::after').content;
+            if (a !== 'none' && a !== 'normal') out.push(`${id} has an invisible area (${a})`);
+          }
+          for (let i = 0; i < rects.length; i += 1) for (let j = i + 1; j < rects.length; j += 1) {
+            const A = rects[i], B = rects[j];
+            if (A.e.contains(B.e) || B.e.contains(A.e)) continue;
+            if (!A.big && !B.big) continue;
+            if (meet(A.a, B.a)) out.push(`the areas of ${label(A.e)} and ${label(B.e)} overlap`);
+          }
+          for (const { e, r, a } of rects) {
+            if (!e.classList.contains('btn') || e.closest('dialog') || (r.width >= 44 && r.height >= 44)) continue;
+            const want = { left: r.left - Math.max(0, (44 - r.width) / 2), right: r.right + Math.max(0, (44 - r.width) / 2), top: r.top - Math.max(0, (44 - r.height) / 2), bottom: r.bottom + Math.max(0, (44 - r.height) / 2) };
+            const crowded = rects.some((o) => o.e !== e && !o.e.contains(e) && !e.contains(o.e) && meet(want, o.big ? o.a : o.r));
+            let c = e.parentElement;
+            while (c && c !== document.body) { const cs = getComputedStyle(c); if (c.tagName === 'DIALOG' || /(auto|scroll|hidden)/.test(cs.overflowX + cs.overflowY)) break; c = c.parentElement; }
+            const cr = c && c !== document.body ? c.getBoundingClientRect() : { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
+            const inside = want.left >= cr.left && want.right <= cr.right && want.top >= cr.top && want.bottom <= cr.bottom;
+            if (!crowded && inside && (a.right - a.left < 43.5 || a.bottom - a.top < 43.5)) out.push(`${label(e)} stands alone but its touch area is ${Math.round(a.right - a.left)}x${Math.round(a.bottom - a.top)}`);
+          }
+          for (const { e, a, big } of rects) {
+            if (!big) continue;
+            let c = e.parentElement;
+            while (c && c !== document.body) { const cs = getComputedStyle(c); if (c.tagName === 'DIALOG' || /(auto|scroll|hidden)/.test(cs.overflowX + cs.overflowY)) break; c = c.parentElement; }
+            if (!c || c === document.body) continue;
+            const cr = c.getBoundingClientRect();
+            const r = e.getBoundingClientRect();
+            if (a.left < Math.min(r.left, cr.left) - 0.5 || a.right > Math.max(r.right, cr.right) + 0.5 || a.top < Math.min(r.top, cr.top) - 0.5 || a.bottom > Math.max(r.bottom, cr.bottom) + 0.5) out.push(`the area of ${label(e)} sticks out of ${c.tagName.toLowerCase()}.${String(c.className).split(' ')[0]}`);
+          }
+          return [...new Set(out)];
+        });
+        for (const f of found) bad.push(`${width} ${name}: ${f}`);
+      } finally {
+        await context.close();
+      }
+    }
+  }
+  expect(!bad.length, `${bad.length} problems: ${bad.slice(0, process.env.FULL ? 999 : 8).join(' | ')}`);
+  return `no tap reaches the wrong control and no area overlaps on ${TOUCH_STATES.length} states at 390 and 720 px`;
+}
+
+async function hintsStayTrue(browser) {
+  const out = [];
+  const fails = [];
+  const check = (c, m) => { if (!c) fails.push(m); };
+  FAKE.reset();
+  {
+    const { context, page, errors } = await open(browser, '#tab=host&box=hub');
+    try {
+      await page.waitForSelector('.mcard[data-box="test-machine"]', { timeout: 20000 });
+      await page.evaluate(() => document.querySelector('.mcard[data-box="test-machine"]').dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' })));
+      FAKE.setStatus('test-machine', { status: 'down', reason: 'connection refused' });
+      await polls(page, '/api/monitor', 1);
+      const r = await page.evaluate(() => { const a = document.querySelector('.mcard[data-box="test-machine"]'); return { tip: a.dataset.tip || '', desc: a.getAttribute('aria-description') || '', hint: document.getElementById('hint').textContent, pill: a.querySelector('.pill').textContent }; });
+      check(r.pill === 'down' && / · down/.test(r.tip) && / · down/.test(r.desc), `a card that reads ${r.pill} has the hint "${r.tip}"`);
+      check(r.hint.includes('down'), `the open card hint still says "${r.hint}"`);
+      out.push('card hint follows the card');
+      check(!errors.length, `page errors: ${errors.join(' | ')}`);
+    } finally {
+      await context.close();
+    }
+  }
+  {
+    const { context, page } = await open(browser, '#tab=endpoints', { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+    try {
+      await page.waitForSelector('table.eps tr.ep', { timeout: 20000 });
+      await page.tap('table.eps tr.ep >> nth=0 >> td[data-tip]');
+      await page.waitForSelector('.drawer.on', { timeout: 10000 });
+      await frames(page, 2);
+      const r = await page.evaluate(() => ({ shown: !document.getElementById('hint').hidden, lost: !!document.querySelector('.tip-open') === false }));
+      check(!r.shown, 'a tapped cell hint stays over the drawer after its row was redrawn');
+      const close = await page.$eval('.drawer .dr-nav button[aria-label="close"]', (b) => b.dataset.tip || '');
+      check(close === 'close (esc)', `the drawer close hint is "${close}"`);
+      out.push('a local redraw drops the hint; close (esc)');
+    } finally {
+      await context.close();
+    }
+  }
+  {
+    const { context, page } = await open(browser, '#tab=endpoints');
+    try {
+      await page.waitForSelector('table.eps tr.ep', { timeout: 20000 });
+      await page.fill('input.tq', 'users');
+      await frames(page, 2);
+      await page.evaluate(() => document.querySelector('.tbar .tnotes').dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' })));
+      const a = await page.evaluate(() => [document.getElementById('hint').hidden, document.getElementById('hint').textContent, document.querySelector('.tbar .tnotes').textContent]);
+      await page.fill('input.tq', 'health');
+      await frames(page, 2);
+      const b = await page.evaluate(() => [document.getElementById('hint').hidden, document.getElementById('hint').textContent, document.querySelector('.tbar .tnotes').textContent]);
+      check(!a[0] && !b[0] && b[1] === b[2] && b[1] !== a[1], `the open notes hint did not follow its text: "${a[1]}" then "${b[1]}" for "${b[2]}"`);
+      await page.fill('input.tq', '');
+      await frames(page, 2);
+      const c = await page.evaluate(() => [document.getElementById('hint').hidden, document.querySelector('.tbar .tnotes').textContent]);
+      if (!c[1]) check(c[0], 'the notes hint stayed after its text emptied');
+      out.push('an open hint follows tipOn');
+    } finally {
+      await context.close();
+    }
+  }
+  {
+    const { context, page } = await open(browser, '#tab=containers&view=arch', { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+    try {
+      await page.waitForSelector('svg.arch .ver', { timeout: 20000 });
+      const wrapBox = await page.locator('.arch-wrap').boundingBox();
+      await page.mouse.move(wrapBox.x + 4, wrapBox.y + 4);
+      const shownAt = await page.evaluate(() => {
+        const t = document.querySelector('svg.arch .ver[data-tip]');
+        t.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
+        return !document.getElementById('hint').hidden;
+      });
+      for (let i = 0; i < 4; i += 1) await page.mouse.wheel(18.5, 7.25);
+      await frames(page, 3);
+      const after = await page.evaluate(() => !document.getElementById('hint').hidden);
+      check(shownAt && !after, `a pan left the hint where it was shown (shown ${shownAt}, after ${after})`);
+      out.push('a pan drops the hint');
+    } finally {
+      await context.close();
+    }
+  }
+  {
+    const { context, page } = await open(browser, '#tab=host&box=hub');
+    try {
+      await page.waitForSelector('.host > .grip', { timeout: 20000 });
+      await page.focus('.host > .grip');
+      const a = await page.evaluate(() => !document.getElementById('hint').hidden);
+      await page.keyboard.press('ArrowLeft');
+      await frames(page, 2);
+      const r = await page.evaluate(() => { const h = document.getElementById('hint'); const g = document.querySelector('.host > .grip').getBoundingClientRect(); const hr = h.getBoundingClientRect(); return { shown: !h.hidden, off: Math.abs((hr.left + 14) - (g.left + g.width / 2)) }; });
+      check(!r.shown || r.off < 2, `a grip moved by keys left its hint ${Math.round(r.off)}px away`);
+      out.push(`a keyed grip ${r.shown ? 'carries' : 'drops'} its hint (shown on focus ${a})`);
+    } finally {
+      await context.close();
+    }
+  }
+  FAKE.reset();
+  {
+    const { context, page } = await open(browser, '#tab=endpoints');
+    try {
+      await page.waitForSelector('.strip .card[data-card="in|http"]', { timeout: 20000 });
+      FAKE.delay('/api/monitor/timings', 4000);
+      await page.click('#ranges button:has-text("7d")');
+      await page.click('.strip .card[data-card="in|http"]');
+      await frames(page, 2);
+      const tips = await page.$$eval('.strip [data-tip]', (es) => es.map((e) => e.dataset.tip).filter((t) => /\b(in|over) (1h|24h|7d)\b|, (1h|24h|7d)\b/.test(t)));
+      check(tips.length && tips.every((t) => !/7d/.test(t)), `card hints name the range not drawn: ${tips.slice(0, 3).join(' | ')}`);
+      out.push('card hints name the range of their numbers');
+    } finally {
+      await context.close();
+    }
+  }
+  {
+    const { context, page } = await open(browser, '#tab=containers');
+    try {
+      await page.waitForSelector('.fcard .fctr', { timeout: 20000 });
+      const names = await page.$$eval('.fcard .fctr', (as) => as.map((a) => a.getAttribute('aria-label') || a.textContent));
+      const dup = names.filter((n, i) => names.indexOf(n) !== i);
+      check(!dup.length, `${dup.length} container links share a name, e.g. "${dup[0]}"`);
+      const api = await page.$eval('.fcard[data-box="test-machine"] .fctr[data-ctr="api"]', (a) => `${a.getAttribute('aria-label') || ''} ${a.getAttribute('aria-description') || ''}`);
+      check(/test-machine/.test(api) && /running/.test(api) && /healthy/.test(api), `the api link on test-machine reads "${api}"`);
+      out.push('container links name their machine and state');
+    } finally {
+      await context.close();
+    }
+  }
+  {
+    const { context, page } = await open(browser, '#tab=deploys');
+    try {
+      await page.waitForSelector('table.dps tr.pick', { timeout: 20000 });
+      const r = await page.evaluate(() => {
+        const t = document.querySelector('table.dps th .tipped');
+        t.dataset.tip = `image sha256:${'ab12'.repeat(16)} · commit ${'c0ffee12'.repeat(5)}`;
+        t.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
+        const h = document.getElementById('hint');
+        return { sw: h.scrollWidth, cw: h.clientWidth };
+      });
+      check(r.sw <= r.cw, `a long hex value runs ${r.sw - r.cw}px past the hint box`);
+      out.push('long hex stays inside the hint box');
+    } finally {
+      await context.close();
+    }
+  }
+  expect(!fails.length, fails.join(' | '));
+  return out.join('; ');
+}
+
+async function staleAfterFailedLeave(browser) {
+  FAKE.reset({ clock: 'live', baseNow: true, liveRuns: true });
+  const { context, page, errors } = await open(browser, '#tab=containers&view=table');
+  try {
+    await page.waitForSelector(httpDot, { timeout: 20000 });
+    FAKE.failMetrics(true);
+    await page.waitForFunction(() => /could not load the graphs/.test(document.querySelector('.split tbody').textContent), null, { timeout: 30000 });
+    await page.click('#views button[data-id="endpoints"]');
+    FAKE.failMetrics(false);
+    await page.waitForTimeout(RANGES_EVERY['1h'] + 45000);
+    const back = await page.evaluate((sel) => {
+      document.querySelector('#views button[data-id="containers"]').click();
+      return [...document.querySelector(sel).querySelectorAll('.hd')[1].classList].find((k) => k.startsWith('h-'));
+    }, httpDot);
+    expect(back === 'h-ok', `a healthy check read ${back} on return after a failed fetch before leaving`);
+    expect(!errors.length, `page errors: ${errors.join(' | ')}`);
+    return 'a failed fetch before leaving does not flash stale on return';
+  } finally {
+    await context.close();
+  }
+}
+
+async function dialogsOpenOnSafeButton(browser) {
+  const out = [];
+  for (const width of [390, 1280]) {
+    FAKE.reset();
+    const touch = width < 721 ? { hasTouch: true, isMobile: true } : {};
+    const { context, page, errors } = await open(browser, '#tab=deploys', { viewport: { width, height: 844 }, ...touch });
+    try {
+      await page.waitForSelector('.scard[data-slot="alpha"]', { timeout: 20000 });
+      await polls(page, '/api/monitor', 1);
+      const pick = async (slot, version) => {
+        await page.click(`.scard[data-slot="${slot}"]`);
+        await page.waitForSelector('.spick:popover-open', { timeout: 5000 });
+        await page.evaluate((v) => [...document.querySelectorAll('.spick-row')].find((r) => r.querySelector('.spick-rel').textContent === v).click(), version);
+      };
+      const focus = () => page.evaluate(() => (document.activeElement ? document.activeElement.id : ''));
+      for (const [slot, dlg, safe] of [['alpha', 'slot-deploy', 'slot-deploy-cancel'], ['main', 'slot-promote', 'slot-promote-no']]) {
+        await pick(slot, 'v695');
+        await page.waitForSelector(`#${dlg}[open]`, { timeout: 5000 });
+        const first = await focus();
+        await page.keyboard.press('Enter');
+        await frames(page, 2);
+        const closed = await page.evaluate((d) => !document.getElementById(d).open, dlg);
+        await pick(slot, 'v695');
+        await page.waitForSelector(`#${dlg}[open]`, { timeout: 5000 });
+        await page.waitForTimeout(600);
+        const later = await focus();
+        await page.keyboard.press('Escape');
+        await page.waitForFunction((d) => !document.getElementById(d).open, dlg, { timeout: 5000 });
+        expect(first === safe && later === safe, `${width}: ${dlg} opened with focus on #${first}, then #${later}, not #${safe}`);
+        expect(closed, `${width}: Enter right after ${dlg} opened did not just close it`);
+      }
+      await pick('alpha', 'v695');
+      await page.waitForSelector('#slot-deploy[open]', { timeout: 5000 });
+      await page.waitForTimeout(650);
+      FAKE.setSlot('alpha', 'v695');
+      await page.click('#slot-deploy-go');
+      await page.waitForSelector('#note[open]', { timeout: 10000 });
+      const said = await page.textContent('#note-text');
+      const nfirst = await focus();
+      await page.waitForTimeout(400);
+      const nlater = await focus();
+      expect(nfirst === 'note-ok' && nlater === 'note-ok', `${width}: the note "${said}" opened with focus on #${nfirst}, then #${nlater}`);
+      await page.keyboard.press('Enter');
+      await page.waitForFunction(() => !document.getElementById('note').open, null, { timeout: 5000 });
+      const posts = FAKE.posts.filter((p) => /\/slots\/(deploy|promote)$/.test(p.path)).length;
+      expect(!posts, `${width}: ${posts} deploy or promote posts`);
+      expect(!errors.length, `page errors: ${errors.join(' | ')}`);
+      out.push(`${width}: deploy on cancel, promote on cancel, note "${said}" on ok, Enter sends nothing`);
+    } finally {
+      await context.close();
+    }
+  }
+  return out.join('; ');
+}
+
 const NEW = [
   { name: 'hostHoldsStill', fn: hostHoldsStill },
   { name: 'errorRowsByKeyboard', fn: errorRowsByKeyboard },
@@ -1133,6 +1807,16 @@ const NEW = [
   { name: 'reviewAsksHold', fn: reviewAsksHold },
   { name: 'emptyLogStillLists', fn: emptyLogStillLists, setup: { noLog: true } },
   { name: 'deployFlowStaysOnTheFake', fn: deployFlowStaysOnTheFake, writes: ['/api/monitor/slots/deploy'] },
+  { name: 'noTitlesAnywhere', fn: noTitlesAnywhere },
+  { name: 'hintsFollowHoverAndKeys', fn: hintsFollowHoverAndKeys },
+  { name: 'copyIsShortAndLowercase', fn: copyIsShortAndLowercase },
+  { name: 'buttonsAreBoxed', fn: buttonsAreBoxed },
+  { name: 'smallLooks', fn: smallLooks },
+  { name: 'archPanelRunsFresh', fn: archPanelRunsFresh },
+  { name: 'touchTargetsKeepApart', fn: touchTargetsKeepApart },
+  { name: 'hintsStayTrue', fn: hintsStayTrue },
+  { name: 'staleAfterFailedLeave', fn: staleAfterFailedLeave },
+  { name: 'dialogsOpenOnSafeButton', fn: dialogsOpenOnSafeButton },
 ];
 
 async function main() {

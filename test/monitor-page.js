@@ -124,7 +124,7 @@ async function pageSurvivesOddAnswers(browser, MON) {
     const row = (await page.textContent('table.eps tr.ep')) || '';
     expect(/no-spark-no-percentiles/.test(row), `the odd row is not in the table: "${row}"`);
     const tabs = await page.$$eval('#views button', (bs) => bs.map((b) => b.textContent));
-    expect(tabs.join('|') === 'Host|Containers|Endpoints|Calls|Deploys|mod|settings', `the tabs read ${tabs.join(', ')}`);
+    expect(tabs.join('|') === 'host|containers|endpoints|calls|deploys|mod|settings', `the tabs read ${tabs.join(', ')}`);
     await page.click('#views button[data-id="calls"]');
     await page.waitForSelector('table.eps tr.ep', { timeout: 10000 });
     await page.click('#views button[data-id="containers"]');
@@ -134,7 +134,7 @@ async function pageSurvivesOddAnswers(browser, MON) {
     await page.waitForSelector('.mcard, .target', { timeout: 10000 });
     await page.waitForTimeout(6000);
     const ok = await page.getAttribute('#status', 'data-ok');
-    const said = (await page.getAttribute('#status', 'title')) || '';
+    const said = (await page.getAttribute('#status', 'data-tip')) || '';
     expect(ok === 'true', `the status dot is not ok: "${said}"`);
     expect(!errors.length, `page errors: ${errors.join(' | ')}`);
     const before = loads;
@@ -227,7 +227,7 @@ async function deploysTab(browser, MON) {
     expect(hub.rows.length === 4 && hub.rows[0].cells.at(-1) === 'current' && hub.rows[1].cells[2] === 'v679' && hub.rows[3].cells[1] === 'before retention', `hub builds: ${hub.rows.map((r) => r.cells.join(' ')).join(' / ')}`);
     expect(eve.rows.length === 1, `eve shows ${eve.rows.length} builds`);
     const heads = await page.$$eval('.dpblk h2', (hs) => hs.map((h) => h.textContent));
-    expect(heads.some((h) => /old-box.*predates it/.test(h)), `old-box says nothing about its missing pages: ${heads.join(' / ')}`);
+    expect(heads.some((h) => /old-box.*no pages reported/.test(h)), `old-box says nothing about its missing pages: ${heads.join(' / ')}`);
     expect(heads.some((h) => /eve.*2 loose/.test(h)), `eve's loose files are not said: ${heads.join(' / ')}`);
     expect(chunks.rows.length === 3 && chunks.rows[0].cells.slice(1).join(' ') === 'bbbbbbb v679 5 1', `stale chunk rows: ${chunks.rows.map((r) => r.cells.join(' ')).join(' / ')}`);
     expect(/CT$/.test(chunks.rows[0].cells[0]), `the hour is ${chunks.rows[0].cells[0]}`);

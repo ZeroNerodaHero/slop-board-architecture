@@ -12,7 +12,9 @@
   :root {
     --bg: rgb(15 17 21); --bg2: rgb(24 27 34); --bg3: rgb(32 36 46);
     --t1: rgb(242 243 245); --t2: rgb(154 163 178); --t3: rgb(110 118 132);
-    --blue: rgb(79 139 255); --stroke: rgb(42 47 58);
+    --blue: rgb(79 139 255);
+    --radius: 3px; --radius-round: 999px;
+    --z-sticky: 1; --z-raised: 2; --z-readout: 3; --z-drawer: 4; --z-menu: 5; --z-hint: 50; --stroke: rgb(42 47 58);
     --up: rgb(63 185 80); --down: rgb(248 81 73); --warn: rgb(242 204 96); --orange: rgb(240 140 90); --violet: rgb(188 140 255);
   }
   * { box-sizing: border-box; }
@@ -28,7 +30,7 @@
   button:focus-visible, input:focus-visible, [tabindex]:focus-visible { outline: 1px solid var(--blue); outline-offset: 1px; }
   header.top { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 0 7px; min-height: 40px; padding: 0 12px; border-bottom: 1px solid var(--stroke); background: var(--bg2); }
   .brand { flex: none; display: flex; align-items: center; gap: 7px; font-weight: 600; line-height: 1; }
-  .brand img { display: block; width: 20px; height: 20px; border-radius: 3px; }
+  .brand img { display: block; width: 20px; height: 20px; border-radius: var(--radius); }
   .views { display: flex; align-self: stretch; }
   .views button { background: none; border: 0; border-bottom: 2px solid transparent; padding: 0 8px; color: var(--t2); font-weight: 500; white-space: nowrap; }
   .views button:hover { color: var(--t1); }
@@ -37,22 +39,32 @@
   .dot { display: inline-block; width: 8px; height: 8px; flex: none; background: var(--t3); }
   .dot.up, .dot.ok { background: var(--up); } .dot.down, .dot.bad { background: var(--down); }
   #status { width: 10px; height: 10px; }
-  .signout { flex: none; background: none; border: 1px solid var(--stroke); padding: 2px 8px; font-size: 12px; color: var(--t2); white-space: nowrap; }
-  .signout:hover { color: var(--t1); border-color: var(--t3); }
-  .signout:disabled { opacity: .5; cursor: not-allowed; pointer-events: none; }
+  .btn { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 26px; background: none; border: 1px solid var(--stroke); padding: 0 8px; font-size: 12px; line-height: 1; color: var(--t2); text-align: center; white-space: nowrap; }
+  .btn.sm { height: 20px; padding: 0 6px; }
+  @media (max-width: 720px) {
+    .btn.hit.flow { position: relative; }
+    .btn.hit::after { content: ""; position: absolute; left: calc(-1px - var(--hl, 0px)); right: calc(-1px - var(--hr, 0px)); top: calc(-1px - var(--ht, 0px)); bottom: calc(-1px - var(--hb, 0px)); }
+  }
+  .btn:hover:not(:disabled) { color: var(--t1); border-color: var(--t3); }
+  .btn:disabled { opacity: .5; cursor: not-allowed; pointer-events: none; }
+  .btn.fill { background: var(--bg3); }
+  .btn.icon { width: 28px; padding: 0; background: var(--bg); }
+  .btn.go { color: var(--blue); border-color: var(--blue); }
+  .btn.go:hover:not(:disabled) { color: var(--t1); border-color: var(--blue); background: rgb(79 139 255 / .12); }
+  .btn.bad { color: var(--down); border-color: rgb(248 81 73 / .55); }
+  .btn.bad:hover:not(:disabled) { color: var(--t1); border-color: var(--down); }
+  .btn[aria-pressed="true"], .btn.on { color: var(--blue); border-color: var(--blue); }
   .gh { flex: none; display: flex; align-items: center; gap: 8px; min-height: 22px; font-size: 12px; white-space: nowrap; }
   .gh:empty { display: none; }
-  .gh img { display: block; width: 20px; height: 20px; border-radius: 3px; border: 1px solid var(--stroke); }
+  .gh img { display: block; width: 20px; height: 20px; border-radius: var(--radius); border: 1px solid var(--stroke); }
   .gh .who { color: var(--t1); font-weight: 600; }
   .gh .ro { padding: 1px 7px; border: 1px solid var(--stroke); color: var(--t2); background: var(--bg3); }
-  .gh .go { color: var(--blue); border-color: var(--blue); }
-  .gh .go:hover { color: var(--t1); border-color: var(--blue); background: rgb(79 139 255 / .12); }
   .gh .tipped { text-decoration: none; display: inline-flex; }
   #gh-denied { background: var(--bg2); color: var(--t1); border: 1px solid var(--t3); padding: 16px; width: min(22rem, calc(100vw - 2rem)); box-sizing: border-box; }
   #gh-denied::backdrop { background: rgb(15 17 21 / .7); }
   #gh-denied p { margin: 18px 0 14px; text-align: center; font-weight: 600; }
   #gh-denied div { display: flex; justify-content: flex-end; }
-  #gh-denied .x { position: absolute; top: 6px; right: 6px; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; }
+  #gh-denied .x { position: absolute; top: 6px; right: 6px; display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; padding: 0; }
   #gh-denied .x svg { display: block; width: 12px; height: 12px; stroke: currentColor; stroke-width: 2; }
   @media (max-width: 767px) {
     #gh-denied { margin: auto 0 0; width: 100%; max-width: 100%; border-width: 1px 0 0; padding-bottom: calc(16px + env(safe-area-inset-bottom)); }
@@ -72,11 +84,9 @@
   #pw input { width: 100%; font: inherit; font-size: 14px; color: var(--t1); background: var(--bg); border: 1px solid var(--stroke); padding: 7px 9px; }
   #pw input:focus { outline: none; border-color: var(--blue); }
   #pw .foot, #note .foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
-  #pw .foot button, #note .foot button { padding: 4px 12px; font-size: 13px; }
-  #pw .save { color: var(--blue); border-color: var(--blue); }
-  #pw .save:hover { color: var(--t1); background: rgb(79 139 255 / .12); }
+  #pw .foot button, #note .foot button { padding: 0 12px; font-size: 13px; }
   #note p { margin: 18px 0 14px; text-align: center; font-weight: 600; }
-  #pw .x, #note .x { position: absolute; top: 6px; right: 6px; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; }
+  #pw .x, #note .x { position: absolute; top: 6px; right: 6px; display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; padding: 0; }
   #pw .x svg, #note .x svg { display: block; width: 12px; height: 12px; stroke: currentColor; stroke-width: 2; }
   @media (max-width: 767px) {
     #pw, #note { margin: auto 0 0; width: 100%; max-width: 100%; border-width: 1px 0 0; padding-bottom: calc(16px + env(safe-area-inset-bottom)); }
@@ -91,10 +101,8 @@
   #ask::backdrop { background: rgb(15 17 21 / .7); }
   #ask p { margin: 18px 0 14px; text-align: center; font-weight: 600; overflow-wrap: anywhere; }
   #ask .foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
-  #ask .foot button { padding: 4px 12px; font-size: 13px; }
-  #ask .bad { color: var(--down); border-color: rgb(248 81 73 / .55); }
-  #ask .bad:hover { color: var(--t1); border-color: var(--down); }
-  #ask .x { position: absolute; top: 6px; right: 6px; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; }
+  #ask .foot button { padding: 0 12px; font-size: 13px; }
+  #ask .x { position: absolute; top: 6px; right: 6px; display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; padding: 0; }
   #ask .x svg { display: block; width: 12px; height: 12px; stroke: currentColor; stroke-width: 2; }
   @media (max-width: 767px) {
     #ask { margin: auto 0 0; width: 100%; max-width: 100%; border-width: 1px 0 0; padding-bottom: calc(16px + env(safe-area-inset-bottom)); }
@@ -115,9 +123,6 @@
   .mod .modt th.num, .mod .modt td.num { text-align: right; padding-right: 10px; }
   .mod .modt td.act { width: 1%; text-align: right; padding-right: 0; }
   .mod .modt td.act button { min-width: 64px; }
-  .mod .dangerb { color: var(--down); border-color: rgb(248 81 73 / .55); }
-  .mod .dangerb:hover { color: var(--t1); border-color: var(--down); }
-  .mod .afclear:disabled { opacity: .5; cursor: not-allowed; }
   @media (max-width: 767px) { .mod .modform .tq { flex: 1 1 100%; min-height: 44px; font-size: 16px; } .mod .modform button, .mod .modt td.act button { min-height: 44px; } }
   .seg { display: flex; border: 1px solid var(--stroke); }
   .seg button { background: var(--bg2); border: 0; border-left: 1px solid var(--stroke); padding: 3px 10px; color: var(--t2); font-size: 13px; }
@@ -127,9 +132,9 @@
   #q { width: 110px; font: inherit; font-size: 13px; color: var(--t1); background: var(--bg); border: 1px solid var(--stroke); padding: 3px 8px; }
   #q:focus { outline: none; border-color: var(--blue); }
   .picker { position: relative; }
-  .picker > button { display: flex; align-items: center; gap: 4px; background: none; border: 1px solid transparent; padding: 2px 5px; font-size: 12px; color: var(--t3); white-space: nowrap; }
-  .picker > button:hover, .picker > button[aria-expanded="true"], .picker > button:focus-visible { color: var(--t1); border-color: var(--stroke); outline: none; }
-  .site { display: flex; align-items: center; gap: 6px; box-sizing: border-box; height: 27px; padding: 0 11px 0 9px; border: 1px solid var(--stroke); border-radius: 999px; background: var(--bg3); font-size: 11px; color: var(--t3); white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .picker > button { display: flex; align-items: center; gap: 4px; padding: 0 5px; color: var(--t3); white-space: nowrap; }
+  .picker > button[aria-expanded="true"] { color: var(--t1); border-color: var(--t3); }
+  .site { display: flex; align-items: center; gap: 6px; box-sizing: border-box; height: 27px; padding: 0 11px 0 9px; border: 1px solid var(--stroke); border-radius: var(--radius-round); background: var(--bg3); font-size: 11px; color: var(--t3); white-space: nowrap; font-variant-numeric: tabular-nums; }
   .site:empty { display: none; }
   .site { flex: none; width: 140px; overflow: hidden; justify-content: safe center; }
   header.top.wait > :not(.brand):not(.views):not(.spacer):not(#signout) { visibility: hidden; }
@@ -139,12 +144,12 @@
   #box[hidden], #ranges[hidden] { display: flex !important; visibility: hidden; }
   #q[hidden] { display: inline-block !important; visibility: hidden; }
   .site .tipped { text-decoration: none; color: var(--t2); }
-  .site .tipped:hover, .site .tipped.on { color: var(--t1); }
+  .site .tipped:hover, .site .tipped.tip-open { color: var(--t1); }
   .site .tipped b { font-weight: 600; color: var(--t1); }
-  .site .tipped.sd { flex: none; display: block; width: 7px; height: 7px; border-radius: 50%; background: var(--t3); }
+  .site .tipped.sd { flex: none; display: block; width: 7px; height: 7px; border-radius: var(--radius-round); background: var(--t3); }
   .site .sd.up { background: var(--up); } .site .sd.down { background: var(--down); } .site .sd.warn { background: var(--orange); }
   .site.old .tipped b { color: var(--t2); }
-  .picker ul { position: absolute; right: 0; top: calc(100% + 4px); z-index: 5; min-width: 100%; background: var(--bg2); border: 1px solid var(--t3); padding: 2px 0; }
+  .picker ul { position: absolute; right: 0; top: calc(100% + 4px); z-index: var(--z-menu); min-width: 100%; background: var(--bg2); border: 1px solid var(--t3); padding: 2px 0; }
   .picker li { display: flex; align-items: center; gap: 8px; padding: 4px 10px; border: 0; white-space: nowrap; cursor: pointer; font-size: 13px; }
   .picker li small { color: var(--t3); font-size: 11px; }
   .picker li[aria-selected="true"] { color: var(--blue); }
@@ -157,19 +162,18 @@
   .target { background: var(--bg2); border: 1px solid var(--stroke); padding: 12px; }
   .top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
   .name { font-size: 16px; font-weight: 600; }
-  button.name { background: none; border: 0; padding: 0; }
-  button.name:hover { color: var(--blue); }
-  .pill { padding: 1px 8px; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: rgb(15 17 21); }
+  .btn.name { padding: 0 6px; color: var(--t1); }
+  .pill { padding: 1px 8px; font-size: 12px; font-weight: 600; color: rgb(15 17 21); }
   .pill.up, .pill.ok { background: var(--up); } .pill.down, .pill.bad { background: var(--down); } .pill.unknown, .pill.off, .pill.done, .pill.outside, .pill.none { background: var(--t3); } .pill.warn { background: var(--warn); }
   .bar { display: grid; grid-template-columns: repeat(24, 1fr); gap: 2px; margin: 10px 0 4px; }
   .bar i { display: block; height: 8px; background: var(--bg3); }
   .bar i.ok { background: var(--up); } .bar i.some { background: var(--warn); } .bar i.bad { background: var(--down); }
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 6px 8px; margin-top: 10px; }
   .grid div { background: var(--bg3); border: 1px solid var(--stroke); padding: 4px 8px; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-  .grid b { display: block; font-size: 10px; font-weight: 500; color: var(--t3); text-transform: uppercase; letter-spacing: .05em; }
+  .grid b { display: block; font-size: 10px; font-weight: 500; color: var(--t3); }
   .down .grid { opacity: .55; }
   h2 { font-size: 13px; font-weight: 600; color: var(--t2); margin: 0; }
-  h3 { font-size: 11px; font-weight: 500; color: var(--t3); text-transform: uppercase; letter-spacing: .05em; margin: 14px 0 4px; }
+  h3 { font-size: 11px; font-weight: 500; color: var(--t3); margin: 14px 0 4px; }
   ul { list-style: none; margin: 0; padding: 0; }
   li { padding: 3px 0; border-top: 1px solid var(--stroke); } li:first-child { border-top: 0; }
   .when { color: var(--t3); margin-right: 10px; }
@@ -178,8 +182,8 @@
   .ev-down, .ev-agent-down { color: var(--down); } .ev-up, .ev-agent-up { color: var(--up); } .ev-restart { color: var(--warn); } .ev-build { color: var(--blue); } .ev-cpu-hot { color: var(--down); } .ev-cpu-cool { color: var(--up); }
   table { width: 100%; border-collapse: collapse; }
   td, th { padding: 3px 8px 3px 0; border-top: 1px solid var(--stroke); vertical-align: top; text-align: left; }
-  th { font-size: 11px; font-weight: 500; color: var(--t3); text-transform: uppercase; letter-spacing: .05em; border-top: 0; white-space: nowrap; vertical-align: bottom; }
-  .pane thead th { position: sticky; top: 0; z-index: 1; background: var(--bg); border-bottom: 1px solid var(--stroke); padding-top: 4px; }
+  th { font-size: 11px; font-weight: 500; color: var(--t3); border-top: 0; white-space: nowrap; vertical-align: bottom; }
+  .pane thead th { position: sticky; top: 0; z-index: var(--z-sticky); background: var(--bg); border-bottom: 1px solid var(--stroke); padding-top: 4px; }
   tr.err { cursor: pointer; } tr.err:hover td { background: var(--bg3); }
   tr.err:focus-visible { outline: 1px solid var(--blue); outline-offset: -1px; }
   .side .stop { display: flex; align-items: center; gap: 12px; min-width: 0; white-space: nowrap; }
@@ -197,7 +201,7 @@
   .tile { position: relative; background: var(--bg3); border: 1px solid var(--stroke); padding: 6px 10px; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
   .tile.wide { grid-column: 1 / -1; }
   .tile .head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
-  .tile .label { font-size: 11px; font-weight: 500; color: var(--t3); text-transform: uppercase; letter-spacing: .05em; white-space: nowrap; }
+  .tile .label { font-size: 11px; font-weight: 500; color: var(--t3); white-space: nowrap; }
   .tile .value { font-size: 12px; color: var(--t1); text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
   .tile .value .vp { white-space: nowrap; }
   .tile canvas { display: block; width: 100%; height: 72px; margin-top: 4px; }
@@ -205,7 +209,7 @@
   .fit .tile canvas { flex: 1 1 0; height: 0; min-height: 24px; }
   .legend { display: flex; flex-wrap: wrap; gap: 2px 10px; font-size: 11px; color: var(--t3); }
   .legend i { display: inline-block; width: 8px; height: 8px; margin-right: 4px; vertical-align: 0; }
-  .ctip { position: absolute; z-index: 3; pointer-events: none; background: var(--bg); border: 1px solid var(--t3); padding: 6px 8px; font-size: 12px; line-height: 1.5; white-space: nowrap; }
+  .ctip { position: absolute; z-index: var(--z-readout); pointer-events: none; background: var(--bg); border: 1px solid var(--t3); padding: 6px 8px; font-size: 12px; line-height: 1.5; white-space: nowrap; }
   .ctip b { display: block; font-weight: 500; color: var(--t2); margin-bottom: 2px; }
   .ctip i { display: inline-block; width: 8px; height: 8px; margin-right: 6px; }
   .ctip span { display: flex; align-items: center; justify-content: space-between; gap: 14px; font-variant-numeric: tabular-nums; }
@@ -239,12 +243,12 @@
   .fcard { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 12px; background: var(--bg2); border: 1px solid var(--stroke); }
   .fcard.down { border-color: rgb(248 81 73 / .55); }
   .fcard .mtop { flex-wrap: wrap; gap: 6px 10px; }
-  .fcard button.name { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; text-align: left; }
+  .fcard .btn.name { display: block; line-height: 24px; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; text-align: left; }
   .fdown { font-size: 12px; color: var(--down); overflow-wrap: anywhere; }
   .ffacts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 12px; font-size: 12px; }
   .ffacts > span:nth-child(odd) { color: var(--t3); }
   .ffacts > span:nth-child(even) { min-width: 0; overflow-wrap: anywhere; }
-  .fhead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding-top: 6px; border-top: 1px solid var(--stroke); font-size: 11px; color: var(--t3); text-transform: uppercase; letter-spacing: .05em; }
+  .fhead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding-top: 6px; border-top: 1px solid var(--stroke); font-size: 11px; color: var(--t3); }
   .fctrs { display: flex; flex-direction: column; }
   .fcard.stale .fctrs, .fcard.stale .fhead { opacity: .5; }
   .fctr { display: grid; grid-template-columns: 8px minmax(0, 1fr) max-content; align-items: center; gap: 1px 8px; padding: 4px 4px; margin: 0 -4px; border-top: 1px solid var(--stroke); color: var(--t1); }
@@ -283,21 +287,22 @@
   .ctrs td.net { min-width: 250px; vertical-align: middle; }
   .netrow { display: flex; align-items: center; gap: 8px; }
   .nettotal { flex: none; width: 12ch; text-align: right; font-variant-numeric: tabular-nums; }
-  .netbar { position: relative; display: flex; flex: 1 1 auto; min-width: 120px; height: 14px; border-radius: 2px; overflow: hidden; }
+  .netbar { position: relative; display: flex; flex: 1 1 auto; min-width: 120px; height: 14px; border-radius: var(--radius); overflow: hidden; }
   .netbar > i { display: block; height: 100%; opacity: .55; }
   .netbar > span { position: absolute; inset: 0; display: flex; align-items: center; justify-content: space-between; padding: 0 4px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; line-height: 14px; color: #fff; }
   .strip { flex: none; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px 12px; --card-w: clamp(142px, 11vw, 190px); --card-h: 82px; }
   .grp { display: flex; flex-direction: column; gap: 4px; flex: none; }
-  .grp-head { display: block; height: 15px; line-height: 15px; align-self: flex-start; background: none; border: 0; padding: 0; font-size: 11px; color: var(--t3); text-transform: uppercase; letter-spacing: .05em; white-space: nowrap; }
-  button.grp-head:hover, .grp-head[aria-pressed="true"] { color: var(--t1); }
+  .grp-head { display: block; height: 20px; line-height: 20px; align-self: flex-start; background: none; border: 0; padding: 0; font-size: 11px; color: var(--t3); white-space: nowrap; }
+  button.grp-head { display: inline-flex; border: 1px solid var(--stroke); line-height: 1; padding: 0 6px; }
+  button.grp-head:hover, .grp-head[aria-pressed="true"] { color: var(--t1); border-color: var(--t3); }
+  .grp-head[aria-pressed="true"] { border-color: var(--blue); }
   .grp-cards { display: flex; gap: 6px; }
   .card { flex: none; width: var(--card-w); height: var(--card-h); display: grid; grid-template-rows: 16px 24px 16px 16px; align-content: center; background: var(--bg3); border: 1px solid var(--stroke); padding: 0 6px; text-align: left; min-width: 0; cursor: pointer; }
   .card:hover { border-color: var(--t3); }
   .card[aria-pressed="true"] { border-color: var(--blue); outline: 1px solid var(--blue); outline-offset: -2px; background: rgb(32 48 82); }
-  .card.allc { width: 44px; height: calc(var(--card-h) - 20px); display: flex; align-items: center; justify-content: center; padding: 0; color: var(--t2); }
+  .card.allc { width: 44px; height: calc(var(--card-h) - 24px); display: flex; align-items: center; justify-content: center; padding: 0; color: var(--t2); }
   .card.allc[aria-pressed="true"] { color: var(--blue); }
-  .kfold { display: block; width: 44px; height: 16px; padding: 0; background: var(--bg3); border: 1px solid var(--stroke); color: var(--t3); font-size: 10px; line-height: 14px; text-align: center; }
-  .kfold:hover, .kfold:focus-visible { color: var(--t1); border-color: var(--t3); outline: none; }
+  .kfold { width: 44px; padding: 0; background: var(--bg3); color: var(--t3); font-size: 10px; }
   .strip.folded { flex-wrap: nowrap; align-items: center; }
   .strip.folded .grp-head { display: none; }
   .strip.folded .card.allc { height: 22px; }
@@ -306,13 +311,13 @@
   .card > div { display: flex; align-items: baseline; gap: 0 6px; min-width: 0; white-space: nowrap; overflow: hidden; }
   .card .c-head { justify-content: space-between; gap: 6px; }
   .card .c-head .dim { flex: none; font-size: 11px; }
-  .card .c-kind { min-width: 0; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; overflow: hidden; text-overflow: ellipsis; }
+  .card .c-kind { min-width: 0; font-size: 11px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
   .card .c-big { font-size: 16px; font-weight: 600; line-height: 24px; font-variant-numeric: tabular-nums; }
   .card .c-big small { font-size: 11px; font-weight: 400; color: var(--t3); margin-left: -3px; }
   .card .c-line { font-size: 11px; line-height: 16px; color: var(--t2); font-variant-numeric: tabular-nums; }
   .card .c-line > * { flex: none; }
   .card .c-line b { font-weight: 500; }
-  .card .c-line button { background: none; border: 1px solid transparent; padding: 0 2px; margin: 0 -3px; font-size: 11px; line-height: 14px; color: inherit; }
+  .card .c-line button { background: none; border: 1px solid var(--stroke); padding: 0 2px; margin: 0 -3px; font-size: 11px; line-height: 14px; color: inherit; }
   .card .c-line button:hover { border-color: var(--t3); }
   .card .c-line button[aria-pressed="true"] { border-color: var(--blue); color: var(--t1); }
   .tbar { flex: none; font-size: 12px; color: var(--t3); display: flex; gap: 10px; align-items: center; }
@@ -321,10 +326,9 @@
   .tq:focus { outline: none; border-color: var(--blue); }
   .tnotes { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .fwrap { position: relative; flex: none; }
-  .fbtn { display: flex; align-items: center; justify-content: center; width: 28px; height: 26px; padding: 0; background: var(--bg); border: 1px solid var(--stroke); color: var(--t3); }
-  .fbtn:hover, .fbtn[aria-expanded="true"] { color: var(--t1); border-color: var(--t3); }
-  .fbtn.on { color: var(--blue); border-color: var(--blue); background: rgb(30 38 56); }
-  .fmenu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 6; min-width: 190px; background: var(--bg2); border: 1px solid var(--t3); padding: 2px 0; }
+  .fbtn { color: var(--t3); }
+  .fbtn[aria-expanded="true"] { color: var(--t1); border-color: var(--t3); }
+  .fmenu { position: absolute; right: 0; top: calc(100% + 4px); z-index: var(--z-menu); min-width: 190px; background: var(--bg2); border: 1px solid var(--t3); padding: 2px 0; }
   .fitem { display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 10px; background: none; border: 0; font-size: 13px; color: var(--t1); text-align: left; white-space: nowrap; }
   .fitem:hover, .fitem:focus-visible { background: var(--bg3); outline: none; }
   .fchk { position: relative; flex: none; width: 12px; height: 12px; border: 1px solid var(--t3); }
@@ -346,7 +350,6 @@
   .dpblk h2 { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
   .dpblk h2 .dim { font-weight: 400; font-size: 12px; }
   .dpblk h2 .dpall { font-weight: 400; align-self: center; }
-  .dpall:focus-visible { outline: none; border-color: var(--blue); }
   .dps td { white-space: nowrap; font-variant-numeric: tabular-nums; }
   .dps th.num, .dps td.num { text-align: right; padding-right: 10px; }
   .dps td.dsub { max-width: 380px; overflow: hidden; text-overflow: ellipsis; color: var(--t2); }
@@ -355,10 +358,9 @@
   .dps .on-disk { color: var(--up); } .dps .partial { color: var(--warn); } .dps .gone { color: var(--t3); }
   .dps .hot { color: var(--warn); } .dps .bad { color: var(--down); }
   @media (max-width: 900px) { .dps .dsub, .dps .dwide { display: none; } .dps td, .dps th { padding-right: 6px; } }
-  .drawer { position: absolute; top: 0; right: 0; bottom: 0; width: 50%; min-width: min(360px, 100%); max-width: 100%; z-index: 4; display: flex; flex-direction: column; background: var(--bg2); border-left: 1px solid rgb(64 70 84); transform: translateX(100%); visibility: hidden; transition: transform .18s ease, visibility 0s linear .18s; }
+  .drawer { position: absolute; top: 0; right: 0; bottom: 0; width: 50%; min-width: min(360px, 100%); max-width: 100%; z-index: var(--z-drawer); display: flex; flex-direction: column; background: var(--bg2); border-left: 1px solid rgb(64 70 84); transform: translateX(100%); visibility: hidden; transition: transform .18s ease, visibility 0s linear .18s; }
   .drawer.on { transform: none; visibility: visible; transition: transform .18s ease; }
-  .drawer::before { content: ''; position: absolute; top: 0; bottom: 0; right: calc(100% + 1px); width: 32px; pointer-events: none; background: linear-gradient(to left, rgb(0 0 0 / .45), rgb(0 0 0 / .2) 35%, rgb(0 0 0 / 0)); }
-  .grip { position: absolute; top: 0; bottom: 0; left: -6px; width: 11px; z-index: 2; cursor: col-resize; touch-action: none; }
+  .grip { position: absolute; top: 0; bottom: 0; left: -6px; width: 11px; z-index: var(--z-raised); cursor: col-resize; touch-action: none; }
   .grip::before { content: ''; position: absolute; top: 0; bottom: 0; left: 5px; width: 1px; background: transparent; }
   .grip::after { content: ''; position: absolute; top: 50%; left: 3px; width: 3px; height: 34px; margin-top: -17px; border-left: 1px solid var(--t3); border-right: 1px solid var(--t3); background: var(--bg2); }
   .grip:hover::before, .grip:focus-visible::before, .grip.drag::before { background: var(--blue); }
@@ -372,17 +374,15 @@
   .dr-sub { display: flex; flex-wrap: wrap; gap: 2px 10px; margin-top: 3px; font-size: 12px; color: var(--t2); }
   .dr-nav { flex: none; display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--t3); }
   .dr-nav > span { min-width: 10ch; text-align: right; font-variant-numeric: tabular-nums; }
-  .dr-nav button { background: var(--bg3); border: 1px solid var(--stroke); padding: 1px 8px; color: var(--t2); }
-  .dr-nav button:hover:not(:disabled) { color: var(--t1); border-color: var(--t3); }
-  .dr-nav button:disabled { opacity: .4; cursor: default; }
+  .dr-nav .btn { font-size: 14px; }
   .dr-stats { flex: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(86px, 1fr)); gap: 1px; background: var(--stroke); border-bottom: 1px solid var(--stroke); }
   .dr-stats div { background: var(--bg2); padding: 5px 10px; min-width: 0; }
-  .dr-stats b { display: block; font-size: 10px; font-weight: 500; color: var(--t3); text-transform: uppercase; letter-spacing: .05em; white-space: nowrap; }
+  .dr-stats b { display: block; font-size: 10px; font-weight: 500; color: var(--t3); white-space: nowrap; }
   .tipped { cursor: help; text-decoration: underline dotted rgb(110 118 132 / .6); text-decoration-thickness: 1px; text-underline-offset: 3px; transition: color .12s ease, text-decoration-color .12s ease; }
-  .tipped:hover, .tipped.on { color: var(--t2); text-decoration-color: rgb(154 163 178 / .8); }
+  .tipped:hover, .tipped.tip-open { color: var(--t2); text-decoration-color: rgb(154 163 178 / .8); }
   .tipped:focus-visible { outline: 1px solid var(--blue); outline-offset: 2px; color: var(--t2); }
-  .hint { position: fixed; z-index: 50; max-width: 260px; pointer-events: none; background: var(--bg); border: 1px solid var(--t3); padding: 6px 8px; font-size: 12px; line-height: 1.45; color: var(--t1); white-space: normal; }
-  .hint b { display: block; font-size: 10px; font-weight: 500; color: var(--t3); text-transform: uppercase; letter-spacing: .05em; margin-bottom: 2px; }
+  .hint { position: fixed; z-index: var(--z-hint); max-width: 260px; overflow-wrap: anywhere; pointer-events: none; background: var(--bg); border: 1px solid var(--t3); padding: 6px 8px; font-size: 12px; line-height: 1.45; color: var(--t1); white-space: normal; }
+  .hint b { display: block; font-size: 10px; font-weight: 500; color: var(--t3); margin-bottom: 2px; }
   @supports not selector(::-webkit-scrollbar) {
     * { scrollbar-width: thin; scrollbar-color: rgb(255 255 255 / .1) transparent; }
     *:hover { scrollbar-color: rgb(255 255 255 / .25) transparent; }
@@ -391,7 +391,7 @@
   ::-webkit-scrollbar { width: 6px; height: 6px; background: transparent; }
   ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
   ::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
-  ::-webkit-scrollbar-thumb { background: rgb(255 255 255 / .1); border-radius: 3px; }
+  ::-webkit-scrollbar-thumb { background: rgb(255 255 255 / .1); border-radius: var(--radius); }
   :hover::-webkit-scrollbar-thumb { background: rgb(255 255 255 / .25); }
   .scrolling::-webkit-scrollbar-thumb, ::-webkit-scrollbar-thumb:hover { background: rgb(255 255 255 / .4); }
   .dr-stats > div > span { display: block; font-size: 14px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -406,7 +406,7 @@
   .fbar { display: flex; align-items: center; gap: 10px; margin-top: 4px; font-size: 12px; color: var(--t3); }
   .seg.sm button { padding: 1px 8px; font-size: 11px; }
   .fgrp { font-size: 12px; }
-  .fgrp th { position: sticky; top: 0; z-index: 1; background: var(--bg3); padding-top: 2px; }
+  .fgrp th { position: sticky; top: 0; z-index: var(--z-sticky); background: var(--bg3); padding-top: 2px; }
   .fgrp th.num, .fgrp td.num { text-align: right; padding-left: 10px; }
   .fgrp td { white-space: nowrap; font-variant-numeric: tabular-nums; }
   .fgrp td.fmsg { white-space: normal; overflow-wrap: anywhere; user-select: text; width: 100%; }
@@ -415,10 +415,10 @@
   .fgrp tr.fg:focus-visible { outline: 1px solid var(--blue); outline-offset: -1px; }
   .fgrp tr.fg td:first-child::before { content: '▸'; display: inline-block; width: 12px; color: var(--t3); }
   .fgrp tr.fg[aria-expanded="true"] td:first-child::before { content: '▾'; }
-  .fgrp tr.fsec td { padding-top: 8px; font-size: 11px; color: var(--t3); text-transform: uppercase; letter-spacing: .05em; }
+  .fgrp tr.fsec td { padding-top: 8px; font-size: 11px; color: var(--t3); }
   .fgrp tr.focc > td { padding: 0 0 4px 12px; border-top: 0; background: var(--bg2); white-space: normal; }
   .fgrp .focc .frow { grid-template-columns: max-content max-content minmax(0, 1fr); border-top: 1px dashed var(--stroke); padding: 2px 0; }
-  .fx { display: inline-block; min-width: 26px; padding: 0 5px; border: 1px solid var(--stroke); border-radius: 8px; font-size: 11px; line-height: 15px; text-align: center; color: var(--t1); background: var(--bg); }
+  .fx { display: inline-block; min-width: 26px; padding: 0 5px; border: 1px solid var(--stroke); border-radius: var(--radius-round); font-size: 11px; line-height: 15px; text-align: center; color: var(--t1); background: var(--bg); }
   .g-ok { color: var(--up); } .g-warn { color: var(--warn); } .g-bad { color: var(--down); }
   .share { position: relative; display: inline-block; width: 40px; height: 6px; background: var(--bg); border: 1px solid var(--stroke); margin-right: 6px; vertical-align: 1px; }
   .share i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--blue); }
@@ -432,7 +432,7 @@
   .arch-wrap.panning, .arch-wrap.panning * { cursor: grabbing; }
   .arch { display: block; flex: none; margin: auto; }
   .arch-wrap > svg.tree { width: 100%; height: 100%; margin: 0; }
-  .azoom { position: absolute; right: 6px; bottom: 6px; z-index: 2; display: flex; align-items: center; gap: 2px; padding: 2px; background: var(--bg2); border: 1px solid var(--stroke); cursor: default; }
+  .azoom { position: absolute; right: 6px; bottom: 6px; z-index: var(--z-raised); display: flex; align-items: center; gap: 2px; padding: 2px; background: var(--bg2); border: 1px solid var(--stroke); cursor: default; }
   .azoom button { min-width: 24px; height: 22px; padding: 0 6px; background: transparent; border: 1px solid transparent; color: var(--t2); font-size: 12px; cursor: pointer; }
   .azoom button:hover { color: var(--t1); border-color: var(--stroke); background: var(--bg3); }
   .azoom .zr { min-width: 3.2em; padding: 0 4px; color: var(--t3); font-size: 11px; text-align: right; }
@@ -493,11 +493,11 @@
   .ht-ok, .arch text.ht-ok { color: var(--up); fill: var(--up); } .ht-warn, .arch text.ht-warn { color: var(--orange); fill: var(--orange); } .ht-bad, .arch text.ht-bad { color: var(--down); fill: var(--down); }
   .ht-none, .ht-off, .arch text.ht-none, .arch text.ht-off { color: var(--t3); fill: var(--t3); }
   .hdots { display: inline-flex; gap: 3px; margin-right: 6px; vertical-align: 0; }
-  span.hd { display: inline-block; flex: none; width: 8px; height: 8px; border-radius: 50%; }
+  span.hd { display: inline-block; flex: none; width: 8px; height: 8px; border-radius: var(--radius-round); }
   span.hd.tipped { text-decoration: none; }
   .hrows { display: grid; gap: 6px; font-size: 12px; }
   .hhead { display: flex; align-items: center; gap: 6px; }
-  .hhead b { width: 46px; font-size: 11px; font-weight: 500; color: var(--t3); text-transform: uppercase; letter-spacing: .05em; }
+  .hhead b { width: 46px; font-size: 11px; font-weight: 500; color: var(--t3); }
   .hsum { margin-left: 14px; color: var(--t2); overflow-wrap: anywhere; }
   .hruns { display: flex; align-items: center; gap: 2px; margin: 3px 0 0 14px; }
   .hruns i { display: block; width: 8px; height: 8px; background: var(--up); }
@@ -533,27 +533,21 @@
   .arch .edge.hot path { stroke-width: 2.25; }
   .arch .edge.hot.d-inter path { stroke: var(--t1); }
   .arch .edge.hot .elabel text { fill: var(--t1); }
-  .tip { position: absolute; z-index: 2; pointer-events: none; background: var(--bg); border: 1px solid var(--t3); padding: 4px 8px; font-size: 12px; white-space: nowrap; }
+  .tip { position: absolute; z-index: var(--z-raised); pointer-events: none; background: var(--bg); border: 1px solid var(--t3); padding: 4px 8px; font-size: 12px; white-space: nowrap; }
   .tip b { font-weight: 600; margin-right: 6px; }
   .nets { display: flex; flex-wrap: wrap; gap: 4px 6px; font-size: 12px; }
-  .nets button { background: var(--bg3); border: 1px solid var(--stroke); padding: 1px 7px; color: var(--t2); }
-  .nets button:hover, .nets button[aria-pressed="true"] { color: var(--t1); border-color: var(--t3); }
+  .nets .btn { padding: 0 7px; }
   .nets i { display: inline-block; width: 8px; height: 8px; margin-right: 5px; vertical-align: 0; }
   .afbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; flex: none; }
   .tags { display: flex; flex-wrap: wrap; gap: 4px 6px; font-size: 12px; }
-  .tags button { display: inline-flex; align-items: center; gap: 5px; background: var(--bg3); border: 1px solid var(--stroke); padding: 1px 7px; color: var(--t2); }
-  .tags button:hover { color: var(--t1); border-color: var(--t3); }
-  .tags button[aria-pressed="true"] { color: var(--t1); border-color: var(--blue); }
+  .tags .btn { padding: 0 7px; }
   i.tsw { display: inline-block; flex: none; width: 8px; height: 8px; }
   .afright { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 6px; margin-left: auto; min-width: 0; }
   .afchips { display: flex; flex-wrap: wrap; gap: 4px; }
-  .afchip { display: inline-flex; align-items: center; gap: 5px; max-width: 220px; background: rgb(30 38 56); border: 1px solid var(--blue); padding: 1px 6px; font-size: 12px; color: var(--t1); }
+  .afchip { max-width: 220px; }
   .afchip span:first-of-type { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .afchip .x { color: var(--t3); }
   .afchip:hover .x { color: var(--t1); }
-  .afclear { background: none; border: 1px solid var(--stroke); padding: 1px 8px; font-size: 12px; color: var(--t2); }
-  .afclear:hover { color: var(--t1); border-color: var(--t3); }
-  .afclear[aria-pressed="true"] { color: var(--blue); border-color: var(--blue); }
   .slot-strip { flex: none; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-bottom: 6px; }
   .scard-wrap { position: relative; min-width: 0; }
   .scard { width: 100%; height: 100%; min-width: 0; display: flex; flex-direction: column; gap: 5px; padding: 10px 11px; background: var(--bg2); border: 1px solid var(--stroke); border-top: 2px solid var(--stroke); color: var(--t1); font: 13px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; text-align: left; cursor: pointer; transition: border-color .12s, background .12s; }
@@ -611,23 +605,22 @@
   .setbody { overflow: auto; min-height: 0; padding: 16px 20px; display: flex; flex-direction: column; gap: 14px; }
   .sethead { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
   .settitle { font-size: 16px; font-weight: 700; color: var(--t1); }
-  .sethead .afclear { padding: 5px 10px; background: var(--bg2); color: var(--t1); }
-  .sethead .afclear:hover { background: var(--bg3); }
-  .sethead .afclear:disabled { opacity: .5; cursor: not-allowed; }
+  .sethead .btn { padding: 0 10px; background: var(--bg2); color: var(--t1); }
+  .sethead .btn:hover:not(:disabled) { background: var(--bg3); }
   .setkeys { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
   .setkey { background: var(--bg2); border: 1px solid var(--stroke); padding: 10px 12px; display: flex; align-items: center; font-size: 12.5px; font-weight: 700; white-space: pre; }
-  .setkey i { width: 7px; height: 7px; margin-right: 10px; border-radius: 50%; flex: none; background: var(--blue); }
+  .setkey i { width: 7px; height: 7px; margin-right: 10px; border-radius: var(--radius-round); flex: none; background: var(--blue); }
   .setkey i.main { background: var(--up); }
   .setfilters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-  .setfilters .afclear { padding: 4px 9px; font-size: 11.5px; background: var(--bg2); }
-  .setfilters .afclear[aria-pressed="true"] { background: rgb(79 139 255 / .14); }
+  .setfilters .btn { padding: 0 9px; font-size: 11.5px; background: var(--bg2); }
+  .setfilters .btn[aria-pressed="true"] { background: rgb(79 139 255 / .14); }
   .setn { display: inline-block; min-width: 4ch; font-variant-numeric: tabular-nums; }
   .setcards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 9px; }
   .setcard { background: var(--bg2); border: 1px solid var(--stroke); padding: 10px 11px; display: flex; flex-direction: column; gap: 8px; }
   .setname { font-weight: 700; font-size: 13px; }
   .setrow { display: flex; align-items: center; justify-content: space-between; padding-top: 6px; border-top: 1px solid rgb(42 47 58 / .55); font-size: 11.5px; color: var(--t2); }
-  .setsw { position: relative; width: 32px; height: 18px; flex: none; padding: 0; background: var(--bg); border: 1px solid var(--stroke); border-radius: 999px; transition: background .14s, border-color .14s; }
-  .setsw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--t3); transition: transform .14s, background .14s; }
+  .setsw { position: relative; width: 32px; height: 18px; flex: none; padding: 0; background: var(--bg); border: 1px solid var(--stroke); border-radius: var(--radius-round); transition: background .14s, border-color .14s; }
+  .setsw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: var(--radius-round); background: var(--t3); transition: transform .14s, background .14s; }
   .setsw.ai[aria-checked="true"] { background: rgb(79 139 255 / .25); border-color: var(--blue); }
   .setsw.ai[aria-checked="true"]::after { transform: translateX(14px); background: var(--blue); }
   .setsw.main[aria-checked="true"] { background: rgb(63 185 80 / .24); border-color: var(--up); }
@@ -643,18 +636,27 @@
   #slot-promote input:focus { outline: none; border-color: var(--blue); }
   #slot-deploy .save, #slot-promote .save { min-width: 84px; }
   #slot-deploy .foot, #slot-promote .foot { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
-  #slot-deploy .x, #slot-promote .x { position: absolute; top: 6px; right: 6px; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; }
+  #slot-deploy .x, #slot-promote .x { position: absolute; top: 6px; right: 6px; display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; padding: 0; }
   #slot-deploy .x svg, #slot-promote .x svg { display: block; width: 12px; height: 12px; stroke: currentColor; stroke-width: 2; }
-  #slot-deploy label, #slot-promote label { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+  #slot-deploy label, #slot-promote label { display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 13px; }
+  @media (max-width: 767px) {
+    #slot-deploy, #slot-promote { margin: auto 0 0; width: 100%; max-width: 100%; border-width: 1px 0 0; padding-bottom: calc(16px + env(safe-area-inset-bottom)); }
+    #slot-deploy .title, #slot-promote .title { margin: 6px 52px 18px 0; }
+    #slot-deploy .foot, #slot-promote .foot { margin-top: 12px; }
+    #slot-deploy .foot button, #slot-promote .foot button { flex: 1; min-height: 44px; }
+    #slot-deploy .x, #slot-promote .x { width: 44px; height: 44px; }
+    #slot-promote label { min-height: 44px; }
+  }
+  #slot-promote label input { margin: 0; }
   .agrpw { display: inline-flex; align-items: center; gap: 8px; flex: none; white-space: nowrap; }
   .aglab { font-size: 12px; color: var(--t2); }
   .agrp { display: inline-flex; align-items: stretch; height: 26px; }
   .agrp button { font-size: 12px; padding: 0 10px; white-space: nowrap; }
-  .afbtn { width: auto; gap: 5px; padding: 0 8px; font-size: 12px; }
+  .btn.icon.afbtn { width: auto; gap: 5px; padding: 0 8px; }
   .afn:empty { display: none; }
   .afn { min-width: 16px; padding: 0 4px; background: var(--blue); color: var(--bg); font-size: 11px; line-height: 15px; text-align: center; }
   .afmenu { width: 300px; max-width: calc(100vw - 24px); max-height: min(70vh, 560px); overflow: auto; padding: 4px 0 6px; }
-  .afh { padding: 8px 10px 3px; font-size: 11px; color: var(--t3); text-transform: uppercase; letter-spacing: .05em; }
+  .afh { padding: 8px 10px 3px; font-size: 11px; color: var(--t3); }
   .afgrp .fitem { gap: 7px; }
   .afnote { margin-left: auto; padding-left: 10px; color: var(--t3); font-size: 11px; }
   .afq { display: block; width: calc(100% - 20px); margin: 2px 10px 4px; padding: 3px 7px; background: var(--bg); border: 1px solid var(--stroke); color: var(--t1); font-size: 12px; }
@@ -674,9 +676,8 @@
   .np-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
   .np-head .name { font-size: 17px; }
   .np-switch { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 8px; font-size: 12px; }
-  .np-switch button { color: var(--t2); background: var(--bg3); border: 1px solid var(--stroke); padding: 1px 8px; font-variant-numeric: tabular-nums; }
-  .np-switch button:hover, .np-switch button:focus-visible { color: var(--t1); border-color: var(--blue); outline: none; }
-  .np-switch button.on { color: var(--t1); border-color: var(--blue); background: rgb(79 139 255 / .16); }
+  .np-switch .btn { font-variant-numeric: tabular-nums; }
+  .np-head .npx { margin-left: auto; }
   .np-switch .of { color: var(--t2); min-width: 56px; text-align: center; font-variant-numeric: tabular-nums; }
   .np-switch .chips { display: flex; gap: 4px; margin-left: 6px; }
   .desc { color: var(--t2); margin: 8px 0 0; font-size: 13px; }
@@ -705,28 +706,28 @@
     <div id="site" class="site" role="group" aria-label="the site right now"></div>
     <div id="box" class="picker"></div>
     <div id="ranges" class="seg" role="group" aria-label="range"></div>
-    <input id="q" type="search" hidden placeholder="search" spellcheck="false" autocomplete="off" aria-label="search this tab; every word must match; press / to focus">
+    <input id="q" type="search" hidden placeholder="search" spellcheck="false" autocomplete="off" aria-label="search containers">
     <span id="status" class="dot" role="status" aria-label="refresh status"></span>
     <span id="gh" class="gh"></span>
     <span id="me" class="me"></span>
-    <button id="signout" type="button" class="signout">sign out</button>
+    <button id="signout" type="button" class="btn">sign out</button>
   </header>
-  <dialog id="gh-denied" aria-labelledby="gh-denied-text"><button id="gh-denied-x" type="button" class="signout x" aria-label="close"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button><p id="gh-denied-text">that github account can't edit</p><div><button id="gh-denied-ok" type="button" class="signout">ok</button></div></dialog>
+  <dialog id="gh-denied" aria-labelledby="gh-denied-text"><button id="gh-denied-x" type="button" class="btn x" aria-label="close"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button><p id="gh-denied-text">that github account can't edit</p><div><button id="gh-denied-ok" type="button" class="btn">ok</button></div></dialog>
   <dialog id="pw" aria-labelledby="pw-title">
-    <button id="pw-x" type="button" class="signout x" aria-label="close"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button>
+    <button id="pw-x" type="button" class="btn x" aria-label="close"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button>
     <p id="pw-title" class="title">change password</p>
     <form id="pw-form" autocomplete="on">
       <input id="pw-username" name="username" autocomplete="username" hidden>
       <input id="pw-old" name="old" type="password" autocomplete="current-password" placeholder="current" aria-label="current password">
       <input id="pw-new" name="new" type="password" autocomplete="new-password" placeholder="new" aria-label="new password">
       <input id="pw-again" name="again" type="password" autocomplete="new-password" placeholder="again" aria-label="new password again">
-      <div class="foot"><button id="pw-cancel" type="button" class="signout">cancel</button><button id="pw-save" type="submit" class="signout save">save</button></div>
+      <div class="foot"><button id="pw-cancel" type="button" class="btn">cancel</button><button id="pw-save" type="submit" class="btn go save">save</button></div>
     </form>
   </dialog>
-  <dialog id="note" aria-labelledby="note-text"><button id="note-x" type="button" class="signout x" aria-label="close"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button><p id="note-text"></p><div class="foot"><button id="note-ok" type="button" class="signout">ok</button></div></dialog>
-  <dialog id="ask" aria-labelledby="ask-text"><button id="ask-x" type="button" class="signout x" aria-label="close"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button><p id="ask-text"></p><div class="foot"><button id="ask-no" type="button" class="signout">cancel</button><button id="ask-yes" type="button" class="signout bad"></button></div></dialog>
-  <dialog id="slot-deploy" aria-labelledby="slot-deploy-title"><button id="slot-deploy-x" type="button" class="signout x" aria-label="close"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button><p id="slot-deploy-title" class="title">deploy</p><form id="slot-deploy-form"><div class="foot"><button type="button" id="slot-deploy-cancel" class="signout">cancel</button><button type="submit" id="slot-deploy-go" class="signout save">deploy</button></div></form></dialog>
-  <dialog id="slot-promote" aria-labelledby="slot-promote-title"><button id="slot-promote-x" type="button" class="signout x" aria-label="close"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button><p id="slot-promote-title" class="title">promote</p><form id="slot-promote-form"><label><input id="slot-promote-voice" type="checkbox"> include voice</label><div class="foot"><button type="button" id="slot-promote-no" class="signout">cancel</button><button type="submit" id="slot-promote-go" class="signout save">promote</button></div></form></dialog>
+  <dialog id="note" aria-labelledby="note-text"><button id="note-x" type="button" class="btn x" aria-label="close"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button><p id="note-text"></p><div class="foot"><button id="note-ok" type="button" class="btn">ok</button></div></dialog>
+  <dialog id="ask" aria-labelledby="ask-text"><button id="ask-x" type="button" class="btn x" aria-label="close"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button><p id="ask-text"></p><div class="foot"><button id="ask-no" type="button" class="btn">cancel</button><button id="ask-yes" type="button" class="btn bad"></button></div></dialog>
+  <dialog id="slot-deploy" aria-labelledby="slot-deploy-title"><button id="slot-deploy-x" type="button" class="btn x" aria-label="close"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button><p id="slot-deploy-title" class="title">deploy</p><form id="slot-deploy-form"><div class="foot"><button type="button" id="slot-deploy-cancel" class="btn">cancel</button><button type="submit" id="slot-deploy-go" class="btn save">deploy</button></div></form></dialog>
+  <dialog id="slot-promote" aria-labelledby="slot-promote-title"><button id="slot-promote-x" type="button" class="btn x" aria-label="close"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button><p id="slot-promote-title" class="title">promote</p><form id="slot-promote-form"><label><input id="slot-promote-voice" type="checkbox"> include voice</label><div class="foot"><button type="button" id="slot-promote-no" class="btn">cancel</button><button type="submit" id="slot-promote-go" class="btn save">promote</button></div></form></dialog>
   <main id="main" role="tabpanel"></main>
 </div>
 <script>
@@ -752,11 +753,11 @@
   const NET_COLORS = ['rgb(79 139 255)', 'rgb(63 185 80)', 'rgb(188 140 255)', 'rgb(242 204 96)', 'rgb(110 200 220)', 'rgb(240 140 90)', 'rgb(220 120 200)', 'rgb(160 200 90)'];
   const DIR_COLORS = { in: COLORS.blue, out: COLORS.violet, inter: COLORS.t3 };
   const TABS = [
-    { id: 'host', label: 'Host' },
-    { id: 'containers', label: 'Containers' },
-    { id: 'endpoints', label: 'Endpoints' },
-    { id: 'calls', label: 'Calls' },
-    { id: 'deploys', label: 'Deploys' },
+    { id: 'host', label: 'host' },
+    { id: 'containers', label: 'containers' },
+    { id: 'endpoints', label: 'endpoints' },
+    { id: 'calls', label: 'calls' },
+    { id: 'deploys', label: 'deploys' },
     { id: 'mod', label: 'mod' },
     { id: 'settings', label: 'settings' },
   ];
@@ -905,7 +906,7 @@
       console.error(what, e);
       problems.set(`draw ${what}`, `could not draw ${what}: ${e && e.message ? e.message : e}`);
       const sec = el('section', 'target');
-      sec.append(el('h2', null, what), el('p', 'note', `could not draw this part: ${e && e.message ? e.message : e}. the rest of the page keeps refreshing`));
+      sec.append(el('h2', null, what), el('p', 'note', `could not draw this part: ${e && e.message ? e.message : e}`));
       return sec;
     }
   };
@@ -1004,7 +1005,7 @@
         onChange();
       });
       b.dataset.col = `${table}:${c.id}`;
-      b.title = `sort by ${c.label}`;
+      tipOn(b, `sort by ${c.label}`);
       if (c.id === sort.col) th.setAttribute('aria-sort', sort.dir < 0 ? 'descending' : 'ascending');
       th.append(b);
       tr.append(th);
@@ -1134,9 +1135,10 @@
   document.body.append($hint);
   let hintAt = null;
   function showHint(b) {
-    if (hintAt && hintAt !== b) hintAt.classList.remove('on');
+    if (!b.dataset.tip || (b.getAttribute('aria-expanded') === 'true' && b.hasAttribute('aria-haspopup'))) return;
+    if (hintAt && hintAt !== b) hintAt.classList.remove('tip-open');
     hintAt = b;
-    b.classList.add('on');
+    b.classList.add('tip-open');
     $hint.replaceChildren(...(b.dataset.k ? [el('b', null, b.dataset.k)] : []), document.createTextNode(b.dataset.tip));
     $hint.hidden = false;
     const a = b.getBoundingClientRect();
@@ -1145,7 +1147,7 @@
     $hint.style.top = `${a.bottom + 6 + h <= innerHeight - 6 ? a.bottom + 6 : Math.max(6, a.top - 6 - h)}px`;
   }
   function hideHint() {
-    if (hintAt) hintAt.classList.remove('on');
+    if (hintAt) hintAt.classList.remove('tip-open');
     hintAt = null;
     $hint.hidden = true;
   }
@@ -1158,6 +1160,88 @@
     b.setAttribute('aria-describedby', 'hint');
     return b;
   }
+  function tipOn(e, tip, head) {
+    if (!tip) {
+      for (const k of ['data-tip', 'data-k', 'aria-description']) e.removeAttribute(k);
+      if (e === hintAt) hideHint();
+      return e;
+    }
+    const was = e.dataset.tip;
+    e.dataset.tip = tip;
+    if (head) e.dataset.k = head;
+    if (e.getAttribute('aria-label') !== tip) e.setAttribute('aria-description', tip);
+    if (e === hintAt && was !== tip) showHint(e);
+    return e;
+  }
+  const TOUCH = matchMedia('(max-width: 720px)');
+  const CTL = 'button, a[href], input, select, textarea, [role="button"], [tabindex]:not([tabindex="-1"])';
+  const HIT = 44;
+  let touchFrame = 0;
+  function clipOf(e) {
+    for (let c = e.parentElement; c && c !== document.body; c = c.parentElement) {
+      const cs = getComputedStyle(c);
+      if (c.tagName === 'DIALOG' || cs.overflowX !== 'visible' || cs.overflowY !== 'visible') return c.getBoundingClientRect();
+    }
+    return { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
+  }
+  function fitTouch() {
+    touchFrame = 0;
+    const btns = [...document.querySelectorAll('.btn')];
+    const clear = (b) => { if (b.classList.contains('hit')) b.classList.remove('hit', 'flow'); };
+    if (!TOUCH.matches) { btns.forEach(clear); return; }
+    const box = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden' ? r : null; };
+    const items = [];
+    const grow = new Map();
+    for (const b of btns) {
+      const r = box(b);
+      if (!r || b.closest('dialog, svg') || b.id === 'slot-deploy-go' || b.id === 'slot-promote-go') { clear(b); continue; }
+      const ex = Math.max(0, (HIT - r.width) / 2), ey = Math.max(0, (HIT - r.height) / 2);
+      if (!ex && !ey) { clear(b); continue; }
+      const c = clipOf(b);
+      const g = { b, r, l: Math.max(0, Math.min(ex, r.left - c.left)), rr: Math.max(0, Math.min(ex, c.right - r.right)), t: Math.max(0, Math.min(ey, r.top - c.top)), bt: Math.max(0, Math.min(ey, c.bottom - r.bottom)) };
+      grow.set(b, g);
+    }
+    for (const e of document.querySelectorAll(CTL)) {
+      if (e.closest('svg')) continue;
+      const r = box(e);
+      if (r) items.push({ e, r, g: grow.get(e) || null });
+    }
+    for (const g of grow.values()) {
+      const { b, r } = g;
+      for (const o of items) {
+        if (o.e === b || o.e.contains(b) || b.contains(o.e)) continue;
+        const q = o.r, og = o.g;
+        const ol = og ? og.l : 0, orr = og ? og.rr : 0, ot = og ? og.t : 0, ob = og ? og.bt : 0;
+        const meet = r.left - g.l < q.right + orr && q.left - ol < r.right + g.rr && r.top - g.t < q.bottom + ob && q.top - ot < r.bottom + g.bt;
+        if (!meet) continue;
+        const gx = Math.max(q.left - r.right, r.left - q.right), gy = Math.max(q.top - r.bottom, r.top - q.bottom);
+        if (gx < 0 && gy < 0) continue;
+        if (gx >= gy) {
+          const half = Math.max(0, gx / 2);
+          if (q.left >= r.right) { g.rr = Math.min(g.rr, half); if (og) og.l = Math.min(og.l, half); }
+          else { g.l = Math.min(g.l, half); if (og) og.rr = Math.min(og.rr, half); }
+        } else {
+          const half = Math.max(0, gy / 2);
+          if (q.top >= r.bottom) { g.bt = Math.min(g.bt, half); if (og) og.t = Math.min(og.t, half); }
+          else { g.t = Math.min(g.t, half); if (og) og.bt = Math.min(og.bt, half); }
+        }
+      }
+    }
+    for (const g of grow.values()) {
+      const { b } = g;
+      if (!(g.l || g.rr || g.t || g.bt)) { clear(b); continue; }
+      for (const [k, v] of [['--hl', g.l], ['--hr', g.rr], ['--ht', g.t], ['--hb', g.bt]]) b.style.setProperty(k, `${Math.floor(v * 10) / 10}px`);
+      b.classList.add('hit');
+      if (!b.classList.contains('flow') && getComputedStyle(b).position === 'static') b.classList.add('flow');
+    }
+  }
+  const queueTouch = () => { if (!touchFrame) touchFrame = requestAnimationFrame(fitTouch); };
+  new MutationObserver(() => {
+    if (hintAt && !hintAt.isConnected) hideHint();
+    queueTouch();
+  }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'open'] });
+  addEventListener('resize', queueTouch);
+  TOUCH.addEventListener('change', queueTouch);
   const attr = (k, v) => `[${k}="${CSS.escape(v)}"]`;
   function rowKey(e) {
     const ctr = e.closest('.fctr[data-ctr]');
@@ -1178,7 +1262,7 @@
       scope = root.matches(held.row) ? root : root.querySelector(held.row);
       if (!scope) { hideHint(); return; }
     }
-    const all = [...scope.querySelectorAll('.tipped')];
+    const all = [...scope.querySelectorAll('[data-tip]')];
     const b = all.find((x) => x.dataset.k === held.k && x.dataset.tip === held.tip) || (held.k ? all.find((x) => x.dataset.k === held.k) : null);
     if (!b) { hideHint(); return; }
     if (held.focused) b.focus({ preventScroll: true });
@@ -1255,21 +1339,43 @@
     }
     return fresh;
   }
-  document.addEventListener('pointerover', (e) => { const b = e.target.closest && e.target.closest('.tipped'); if (b) showHint(b); });
+  const tipAt = (t) => (t && t.closest ? t.closest('[data-tip]') : null);
+  const isCtl = (b) => b.matches('button, a[href], input, select, [role="button"]');
+  let pointerKind = 'mouse', tabAt = -Infinity;
+  document.addEventListener('pointerdown', (e) => {
+    pointerKind = e.pointerType;
+    const b = tipAt(e.target);
+    if (e.pointerType === 'touch') {
+      if (b && !isCtl(b)) showHint(b);
+      else hideHint();
+    } else if (b && isCtl(b)) hideHint();
+  }, true);
+  document.addEventListener('pointerover', (e) => {
+    if (e.pointerType === 'touch') return;
+    const b = tipAt(e.target);
+    if (b) showHint(b);
+  });
   document.addEventListener('pointerout', (e) => {
-    const b = e.target.closest && e.target.closest('.tipped');
-    if (b && b === hintAt && !b.contains(e.relatedTarget) && document.activeElement !== b) hideHint();
+    if (e.pointerType === 'touch') return;
+    const b = tipAt(e.target);
+    if (b && b === hintAt && !b.contains(e.relatedTarget) && (isCtl(b) || document.activeElement !== b)) hideHint();
   });
-  document.addEventListener('focusin', (e) => { const b = e.target.closest && e.target.closest('.tipped'); if (b) showHint(b); });
+  document.addEventListener('focusin', (e) => {
+    const b = tipAt(e.target);
+    if (!b) return;
+    if (!isCtl(b)) showHint(b);
+    else if (pointerKind !== 'touch' && performance.now() - tabAt < 400 && b.matches(':focus-visible')) showHint(b);
+  });
   document.addEventListener('focusout', (e) => {
-    const b = e.target.closest && e.target.closest('.tipped');
-    if (b && b === hintAt && !b.matches(':hover')) hideHint();
+    const b = tipAt(e.target);
+    if (b && b === hintAt && (pointerKind === 'touch' ? isCtl(b) : !b.matches(':hover'))) hideHint();
   });
+  document.addEventListener('click', (e) => { const b = tipAt(e.target); if (b && isCtl(b) && b === hintAt) hideHint(); }, true);
   addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape' || $hint.hidden) return;
-    e.preventDefault();
-    e.stopImmediatePropagation();
-    hideHint();
+    pointerKind = 'key';
+    tabAt = e.key === 'Tab' ? performance.now() : -Infinity;
+    if ($hint.hidden) return;
+    if (e.key === 'Escape' || (e.key !== 'Tab' && hintAt && isCtl(hintAt))) hideHint();
   }, true);
   addEventListener('resize', hideHint);
   const scrollers = new Map();
@@ -1486,7 +1592,7 @@
       }));
     };
     if (parts.length) {
-      $value.title = parts.map((p) => p.text).join(' · ');
+      tipOn($value, parts.map((p) => p.text).join(' · '));
       $value.style.setProperty('--vw', `${Math.max(...parts.map((p) => p.text.length + 2))}ch`);
     }
     rest();
@@ -1613,7 +1719,7 @@
       const m = (t.metrics || {}).status;
       a.append(el('div', 'msub', m ? `no numbers: ${m}` : 'no numbers yet'));
     }
-    a.title = tip.join(' · ');
+    tipOn(a, tip.join(' · '));
     return a;
   }
 
@@ -1642,12 +1748,13 @@
         if (partSig.get(old) === sig) carry(old, fresh);
         else {
           old.className = fresh.className;
-          for (const k of ['title', 'aria-current']) {
+          for (const k of ['data-tip', 'aria-description', 'aria-current']) {
             if (fresh.hasAttribute(k)) old.setAttribute(k, fresh.getAttribute(k));
             else old.removeAttribute(k);
           }
           old.replaceChildren(...fresh.childNodes);
           partSig.set(old, sig);
+          if (old === hintAt) showHint(old);
         }
         return old;
       }
@@ -1714,7 +1821,7 @@
     for (let i = hours.length; i < 24; i++) bar.append(el('i'));
     for (const hr of hours) {
       const b = el('i', hr.failed === 0 ? 'ok' : hr.failed === hr.checks ? 'bad' : 'some');
-      b.title = `${clock(hr.start)} · ${hr.checks} checks, ${hr.failed} failed`;
+      tipOn(b, `${clock(hr.start)} · ${hr.checks} checks, ${hr.failed} failed`);
       bar.append(b);
     }
     const up = el('div', 'dim');
@@ -1863,8 +1970,9 @@
     g.setAttribute('aria-label', 'sidebar width');
     g.setAttribute('aria-valuemin', String(SIDE_MIN));
     g.setAttribute('aria-valuemax', String(SIDE_MAX));
-    g.title = 'drag to resize, double-click to reset';
+    tipOn(g, 'drag to resize, double-click to reset');
     g.addEventListener('pointerdown', (e) => {
+      if (hintAt === g) hideHint();
       if (e.button !== 0 || !g.parentElement) return;
       e.preventDefault();
       const right = g.parentElement.getBoundingClientRect().right;
@@ -1893,6 +2001,7 @@
       sidePx = clampSide((sidePx === null ? SIDE_DEFAULT : clampSide(sidePx)) + (e.key === 'ArrowLeft' ? 16 : -16));
       applySideWidth();
       saveSideWidth();
+      if (hintAt === g) requestAnimationFrame(() => { if (hintAt === g) showHint(g); });
     });
     sideGrip = g;
     applySideWidth();
@@ -2061,10 +2170,10 @@
     machines: list(d.machines).filter((m) => m && typeof m === 'object' && m.name).map((m) => ({ ...m, containers: list(m.containers).filter((c) => c && typeof c === 'object' && c.name) })),
   });
   const FLEET_TIP = {
-    online: 'fleet on the hub gets answers from this node\u2019s agent',
-    unreachable: 'fleet on the hub gets no answer from this node\u2019s agent, so it routes nothing to it',
-    'offline-expected': 'switched off on purpose in fleet, so nothing is routed to it and it is not counted as down',
-    unknown: 'fleet has not heard from this node yet',
+    online: 'fleet reaches this node',
+    unreachable: 'fleet cannot reach it, routes nothing here',
+    'offline-expected': 'switched off on purpose in fleet',
+    unknown: 'fleet has not heard from it yet',
   };
   let fleetView = null;
   function machinesView(shown, now) {
@@ -2100,7 +2209,7 @@
     const card = el('section', `fcard ${status}${stale ? ' stale' : ''}`);
     card.dataset.box = m.name;
     const top = el('div', 'mtop');
-    const name = button('name', m.name, () => choose({ box: m.name, tab: 'host' }));
+    const name = button('btn name', m.name, () => choose({ box: m.name, tab: 'host' }));
     name.setAttribute('aria-label', `open ${m.name} on the host tab`);
     top.append(name, el('span', `pill ${status}`, status));
     card.append(top);
@@ -2117,16 +2226,16 @@
     const facts = el('div', 'ffacts');
     const fact = (k, v) => facts.append(el('span', null, k), v instanceof Node ? v : el('span', null, v));
     const role = m.role === 'hub'
-      ? tipped('hub', 'the main machine: caddy, voice, pages, fleet, the monitor and the data, plus the fallback api, chat and events')
+      ? tipped('hub', 'the main machine')
       : m.role === 'node'
-        ? tipped(`node${m.trusted === true ? ', trusted' : m.trusted === false ? ', not trusted' : ''}`, m.trusted === true ? 'a fleet node over wireguard, trusted: it may run the services that hold keys' : m.trusted === false ? 'a fleet node over wireguard, not trusted: it runs only the services that hold no keys' : 'a fleet node over wireguard; fleet did not say whether it is trusted')
-        : tipped('box', 'a box in STATS_TARGETS that is not the hub and not a fleet node');
+        ? tipped(`node${m.trusted === true ? ', trusted' : m.trusted === false ? ', not trusted' : ''}`, m.trusted === true ? 'fleet node, may run services holding keys' : m.trusted === false ? 'fleet node, runs only keyless services' : 'fleet node, trust unknown')
+        : tipped('box', 'watched box, not in fleet');
     fact('role', role);
     if (m.ip) fact('wireguard', el('span', 'mono', m.ip));
-    if (m.role !== 'box') fact('priority', has(m.priority) ? tipped(String(m.priority), 'fleet tries the lowest number first; the hub is 100, so a node under 100 is tried before it') : el('span', 'dim', 'unknown'));
+    if (m.role !== 'box') fact('priority', has(m.priority) ? tipped(String(m.priority), 'lowest is tried first; the hub is 100') : el('span', 'dim', 'unknown'));
     if (m.role === 'node') {
       const fs = m.fleet_state || 'unknown';
-      const t = tipped(fs, FLEET_TIP[fs] || 'what fleet on the hub says about this node');
+      const t = tipped(fs, FLEET_TIP[fs] || 'what fleet says about this node');
       t.classList.add(fs === 'online' ? 'yes' : fs === 'unreachable' ? 'no' : 'dim');
       fact('fleet', t);
     }
@@ -2154,7 +2263,8 @@
       const a = el('a', `fctr${dh.g === 'bad' ? ' bad' : ''}`);
       a.href = `#${new URLSearchParams({ box: m.name, tab: 'containers', view: 'table', q: c.name })}`;
       a.dataset.ctr = c.name;
-      a.setAttribute('aria-label', `${c.name} on ${m.name}: ${c.state}${c.health ? `, ${c.health}` : ''}. open it in the table`);
+      a.setAttribute('aria-label', `open ${c.name} on ${m.name}`);
+      a.setAttribute('aria-description', `${c.state}${c.health ? `, ${c.health}` : ''}`);
       a.addEventListener('click', (e) => {
         if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
         e.preventDefault();
@@ -2202,8 +2312,8 @@
   }
   const runOf = (ok, parts, now) => ({ ok, parts, text: plain(parts, now) });
   function dockerHealth(c, at, now) {
-    if (c.state !== 'running') return { g: 'off', word: c.state, tip: `not running (${c.state}), so docker runs no check`, sum: '', runs: [] };
-    if (!c.health) return { g: 'none', word: 'no check', tip: 'no healthcheck in its compose service or its image', sum: 'no healthcheck in its compose service or its image', runs: [] };
+    if (c.state !== 'running') return { g: 'off', word: c.state, tip: `not running (${c.state})`, sum: '', runs: [] };
+    if (!c.health) return { g: 'none', word: 'no check', tip: 'no healthcheck set', sum: 'no healthcheck set', runs: [] };
     const k = obj(c.check), runs = list(k.runs), last = runs[0], every = k.interval_secs || null, streak = k.failing_streak || 0;
     const stale = last && every ? agoSecs(at, last.at) > 2 * every : false;
     const g = c.health === 'unhealthy' ? 'bad' : c.health === 'starting' || streak > 0 || stale ? 'warn' : 'ok';
@@ -2226,7 +2336,7 @@
   function apiHealth(c, at, now, serverNow) {
     if (c.state !== 'running') return { g: 'off', word: '—', tip: `not running (${c.state})`, sum: '', runs: [] };
     const a = c.api;
-    if (!a || !list(a.runs).length) return { g: 'none', word: 'no endpoint', tip: 'no http health endpoint watched for it: the api\u2019s is the monitor\u2019s own poll, the others come from HEALTH_FROM on the box\u2019s agent', sum: 'none watched (the api\u2019s is the monitor\u2019s poll; the rest is HEALTH_FROM on the box\u2019s agent)', runs: [] };
+    if (!a || !list(a.runs).length) return { g: 'none', word: 'no endpoint', tip: 'no http check watched', sum: 'no http check watched', runs: [] };
     const runs = a.runs, last = runs[0], every = a.every_secs || 15;
     const who = a.from === 'monitor' ? 'the monitor' : 'the box\u2019s agent';
     const age = agoSecs(a.from === 'monitor' ? serverNow : at, last.at);
@@ -2240,7 +2350,7 @@
     if (slow) why.push(`slow, over ${SLOW_MS[a.from] || 500} ms`);
     if (stale) why.push('no check in over twice its interval');
     if (fails) why.push(`${fails} of the last ${runs.length} failed`);
-    const sumParts = joinParts([...why.map((w) => [w]), [`${who} GETs ${a.path} every ${human(every)}`], ['last ', AG(last.at), `${last.status ? `, ${last.status}` : ''} in ${ms(last.ms)}`]]);
+    const sumParts = joinParts([...why.map((w) => [w]), [`${who} checks ${a.path} every ${human(every)}`], ['last ', AG(last.at), `${last.status ? `, ${last.status}` : ''} in ${ms(last.ms)}`]]);
     const sum = plain(sumParts, now);
     return {
       g, word, sum, sumParts, tip: `${word} · ${sum}`,
@@ -2248,7 +2358,7 @@
     };
   }
   function probeHealth(p, now) {
-    if (!p || !p.checked_at) return { g: 'none', word: 'not yet', tip: 'the monitor has not probed it yet', sum: `GET ${p ? p.url : ''}, an http answer under 500 counts as up`, runs: [] };
+    if (!p || !p.checked_at) return { g: 'none', word: 'not yet', tip: 'the monitor has not probed it yet', sum: `GET ${p ? p.url : ''} · under 500 is up`, runs: [] };
     const runs = list(p.recent), last = runs[0];
     const down = p.status === 'down' || (last && !last.ok);
     const g = down ? 'bad' : p.failures > 0 ? 'warn' : 'ok';
@@ -2256,7 +2366,7 @@
     const facts = down
       ? [[p.reason], ['last seen ', AG(p.last_ok)], ['checked ', AG(p.checked_at)]]
       : [[`answered ${p.http_status} in ${ping(p.latency_ms)}`], [p.failures ? `${p.failures} missed in a row` : ''], ['checked ', AG(p.checked_at)]];
-    const sumParts = joinParts([...facts, [`the monitor GETs ${p.url}; an http answer under 500 counts as up, a 5xx is a miss, no redirect is followed`]]);
+    const sumParts = joinParts([...facts, [`GET ${p.url} · under 500 is up`]]);
     const sum = plain(sumParts, now);
     return {
       g, word, sum, sumParts, tip: `${word} · ${sum}`,
@@ -2298,7 +2408,7 @@
     }
     up.append(`24h ${pct(p.uptime_24h)} · checked `, p.checked_at ? age(p.checked_at, now) : '—');
     row.append(up);
-    row.title = h.sum;
+    tipOn(row, h.sum);
     return row;
   }
   function probesCard(ps, now) {
@@ -2331,7 +2441,7 @@
         strip.setAttribute('aria-label', `the last ${h.runs.length} results, newest first`);
         for (const r of h.runs) {
           const i = el('i', r.ok ? 'ok' : 'bad');
-          i.title = r.text;
+          tipOn(i, r.text);
           strip.append(i);
         }
         const failed = h.runs.find((r) => !r.ok);
@@ -2345,7 +2455,10 @@
   }
 
   let ctrTable = null;
-  const serverNowOf = (s, now) => (s && s.now ? Date.parse(s.now) + ((seriesCache.get(s.target) || {}).error && s.received ? Math.max(0, Date.now() - s.received - RANGES[sel.range].every - 5000) : 0) : now);
+  const serverNowOf = (s, now) => {
+    const c = (s && seriesCache.get(s.target)) || {};
+    return s && s.now ? Date.parse(s.now) + (c.error && s.received ? Math.max(0, (c.failedAt || 0) - s.received - RANGES[sel.range].every - 5000) : 0) : now;
+  };
   function containerTable(now) {
     const boxes = boxesShown();
     const multi = boxes.length > 1;
@@ -2481,7 +2594,7 @@
       name.append(el('span', null, c.name));
       if (c.service && c.service !== c.name) name.append(el('span', 'dim', ` ${c.service}`));
       if (c.project && c.project !== 'nodentity') name.append(el('span', 'dim', ` (${c.project})`));
-      name.title = c.image || '';
+      tipOn(name, c.image || '');
       const st = el('td', 'hcell');
       const dots = el('span', 'hdots');
       const d1 = healthDot('docker health', r.dh), d2 = healthDot('http health', r.ah);
@@ -2548,12 +2661,12 @@
   const edgePort = (e) => (e.port ? `:${e.port}${e.proto && e.proto !== 'tcp' ? '/' + e.proto : ''}` : '');
 
   const TAGS = [
-    ['edge', 'rgb(110 200 220)', 'caddy and the frontend, where the internet comes in'],
+    ['edge', 'rgb(110 200 220)', 'caddy and the frontend'],
     ['app', 'rgb(130 165 255)', 'api, chat, events, pages'],
-    ['data', 'rgb(242 204 96)', 'postgres, redis, s3 and seaweedfs, and their replicas'],
+    ['data', 'rgb(242 204 96)', 'postgres, redis, s3, seaweedfs and replicas'],
     ['media', 'rgb(220 120 200)', 'voice'],
     ['ops', 'rgb(240 140 90)', 'monitor, agent, fleet, node-ctl, the docker socket'],
-    ['other', 'rgb(154 163 178)', 'anything the names and image do not place'],
+    ['other', 'rgb(154 163 178)', 'anything not placed by name or image'],
   ];
   const TAG_COLOR = Object.fromEntries(TAGS.map(([t, c]) => [t, c]));
   const tagOf = (n) => (n.outside ? null : TAG_COLOR[n.tag] ? n.tag : 'other');
@@ -2577,10 +2690,10 @@
     legend.setAttribute('aria-label', 'service types, click to filter');
     const right = el('div', 'afright');
     const chips = el('div', 'afchips');
-    const clear = button('afclear', 'clear', () => setFilter(noFilter()));
-    clear.title = 'show every container again';
+    const clear = button('btn afclear', 'clear', () => setFilter(noFilter()));
+    tipOn(clear, 'show every container again');
     const fwrap = el('div', 'fwrap');
-    const fbtn = button('fbtn afbtn', null, () => (menu.hidden ? openMenu() : closeMenu(false)));
+    const fbtn = button('btn icon fbtn afbtn', null, () => (menu.hidden ? openMenu() : closeMenu(false)));
     fbtn.setAttribute('aria-haspopup', 'true');
     fbtn.setAttribute('aria-expanded', 'false');
     const icon = sv('svg', { viewBox: '0 0 16 16', width: 14, height: 14, 'aria-hidden': 'true' });
@@ -2603,16 +2716,16 @@
     menu.append(el('div', 'afh', 'machines'), mList, el('div', 'afh', 'service type'), tList, el('div', 'afh', 'containers'), cq, cList);
     fwrap.append(fbtn, menu);
     const agrpw = el('div', 'agrpw');
-    const aglab = el('span', 'aglab', 'Group by');
+    const aglab = el('span', 'aglab', 'group by');
     aglab.setAttribute('aria-hidden', 'true');
     const agrp = el('div', 'seg agrp');
     agrp.setAttribute('role', 'group');
-    agrp.setAttribute('aria-label', 'Group by');
+    agrp.setAttribute('aria-label', 'group by');
     agrpw.append(aglab, agrp);
-    for (const [id, label, about] of [['machine', 'machine', 'fleet, then each machine, then its containers'], ['feature', 'feature', 'fleet, then each feature (edge, app, storage, voice, ops), then its containers on every machine']]) {
+    for (const [id, label, about] of [['machine', 'machine', 'fleet, then each machine, then its containers'], ['feature', 'feature', 'fleet, then each feature, then its containers']]) {
       const b = button(null, label, () => setGroup(id));
       b.dataset.group = id;
-      b.title = about;
+      tipOn(b, about);
       agrp.append(b);
     }
     right.append(chips, clear, agrpw, fwrap);
@@ -2681,7 +2794,7 @@
       if (nextKey === chipKey) return;
       chipKey = nextKey;
       chips.replaceChildren(...[...f.m.map((v) => ['m', v, v]), ...f.t.map((v) => ['t', v, v]), ...f.c.map((v) => ['c', v, nm(v)])].map(([k, v, label]) => {
-        const b = button('afchip', null, () => toggle(k, v));
+        const b = button('btn sm on afchip', null, () => toggle(k, v));
         if (k === 't') {
           const sw = el('i', 'tsw');
           sw.style.background = TAG_COLOR[v] || COLORS.t3;
@@ -2720,12 +2833,12 @@
         if (key === optKey) { sync(); return; }
         optKey = key;
         legend.replaceChildren(...TAGS.filter(([t]) => cs.some((n) => tagOf(n) === t)).map(([t, c, about]) => {
-          const b = button(null, null, () => toggle('t', t));
+          const b = button('btn fill sm', null, () => toggle('t', t));
           b.dataset.tag = t;
           const sw = el('i', 'tsw');
           sw.style.background = c;
           b.append(sw, document.createTextNode(`${t} ${cs.filter((n) => tagOf(n) === t).length}`));
-          b.title = `${t}: ${about}. click to filter`;
+          tipOn(b, `${t}: ${about}`);
           return b;
         }));
         fill();
@@ -2820,7 +2933,7 @@
     slots.keyline.hidden = none;
     fbar.bar.hidden = none;
     side.hidden = none;
-    slots.nonet.textContent = data.nodes.some((n) => !n.outside && !n.remote) && !data.nodes.some((n) => n.networks && n.networks.length) ? 'the agents send no networks or ports yet, so only the known connections are drawn and none is checked. ./scripts/deploy.sh stats (or api) on each box brings its agent up to date' : '';
+    slots.nonet.textContent = data.nodes.some((n) => !n.outside && !n.remote) && !data.nodes.some((n) => n.networks && n.networks.length) ? 'agents send no networks yet' : '';
     if (none) {
       const g = el('div');
       slots.graph.replaceWith(g);
@@ -2842,11 +2955,11 @@
 
     const nets = el('div', 'nets');
     for (const n of data.networks || []) {
-      const b = button(null, null, null);
+      const b = button('btn fill sm', null, null);
       const sw = el('i');
       sw.style.background = netColor.get(n.name);
       b.append(sw, document.createTextNode(`${n.name} (${n.members.length})`));
-      b.title = n.members.join(', ');
+      tipOn(b, n.members.join(', '));
       b.addEventListener('mouseenter', () => graph.light(n.members));
       b.addEventListener('mouseleave', () => graph.light(null));
       b.addEventListener('focus', () => graph.light(n.members));
@@ -2888,7 +3001,7 @@
       const sw = el('i');
       sw.style.background = e.shared === false ? COLORS.red : DIR_COLORS[e.dir];
       b.append(sw, el('span', null, `${arrow} ${other}${edgePort(e) ? ' ' + edgePort(e) : ''}`), el('span', 'what', `${e.cross ? 'across machines · ' : ''}${e.what}`));
-      b.title = `${nameOf(e.from)} → ${nameOf(e.to)}${edgePort(e) ? ' ' + edgePort(e) : ''} · ${e.what} · ${DIR_NAME[e.dir]}${e.cross ? ' · across machines' : ''}${e.shared === false ? ' · no shared docker network' : ''}`;
+      tipOn(b, `${nameOf(e.from)} → ${nameOf(e.to)}${edgePort(e) ? ' ' + edgePort(e) : ''} · ${e.what} · ${DIR_NAME[e.dir]}${e.cross ? ' · across machines' : ''}${e.shared === false ? ' · no shared docker network' : ''}`);
       b.setAttribute('aria-pressed', String(litEdge.get(K) === e));
       b.addEventListener('mouseenter', () => graph.edge(e));
       b.addEventListener('mouseleave', () => graph.edge(null));
@@ -2935,7 +3048,7 @@
       const c = el('span', 'tchip', t);
       c.style.color = TAG_COLOR[t];
       c.style.borderColor = TAG_COLOR[t];
-      c.title = TAGS.find((x) => x[0] === t)[2];
+      tipOn(c, TAGS.find((x) => x[0] === t)[2]);
       return c;
     };
     const pkeyNow = () => {
@@ -2949,6 +3062,11 @@
       built2.pkey = pkeyNow();
     }
     let healthNow = null;
+    const liveNode = (n) => {
+      const d = (archCache.get(K) || {}).data;
+      const m = d && d.nodes.find((x) => x.id === n.id);
+      return m ? [m, d] : [n, data];
+    };
     function fillPanel(when) {
       healthNow = null;
       const p = pinned.get(K);
@@ -2994,8 +3112,7 @@
         seen.append(n.probe && n.probe.last_ok ? age(n.probe.last_ok, when) : 'never');
         head.append(seen);
       }
-      const close = button('dim', '✕', () => { pinned.set(K, null); graph.pin(null); writeHash(); panel(when); });
-      close.style.cssText = 'margin-left: auto; background: none; border: 0;';
+      const close = button('btn npx', '✕', () => { pinned.set(K, null); graph.pin(null); writeHash(); panel(when); });
       close.setAttribute('aria-label', 'close');
       head.append(close);
       side.append(head);
@@ -3008,15 +3125,17 @@
         const sw = el('div', 'np-switch');
         sw.setAttribute('role', 'group');
         sw.setAttribute('aria-label', `instances of ${rs.base}`);
-        const prev = button(null, '‹', () => step(-1));
+        const prev = button('btn fill sm', '‹', () => step(-1));
         prev.setAttribute('aria-label', 'previous instance');
-        const next = button(null, '›', () => step(1));
+        tipOn(prev, 'previous instance');
+        const next = button('btn fill sm', '›', () => step(1));
         next.setAttribute('aria-label', 'next instance');
+        tipOn(next, 'next instance');
         const chips = el('span', 'chips');
         rs.members.forEach((c, i) => {
-          const b = button(i === at ? 'on' : null, `#${rs.nums[i]}`, () => go(c.id));
+          const b = button(i === at ? 'btn fill sm on' : 'btn fill sm', `#${rs.nums[i]}`, () => go(c.id));
           b.setAttribute('aria-pressed', String(i === at));
-          b.title = `${c.name}${c.state === 'running' ? `, ${c.health || 'running'}` : `, ${c.state}`}`;
+          tipOn(b, `${c.name}${c.state === 'running' ? `, ${c.health || 'running'}` : `, ${c.state}`}`);
           chips.append(b);
         });
         sw.append(prev, el('span', 'of', `#${rs.nums[at]} of ${k}`), next, chips);
@@ -3025,12 +3144,12 @@
       if (n.machine) side.append(el('p', 'desc', `on ${n.machine}${(machines.find((m) => m.name === n.machine) || {}).role ? `, the ${(machines.find((m) => m.name === n.machine) || {}).role}` : ''}`));
       if (n.description) side.append(el('p', 'desc', n.description));
       if (n.remote) {
-        side.append(el('p', 'note', n.box ? `on its own box, ${n.box.name}: its containers, numbers and timings are under that box` : `on another box (${String(n.lane || '').replace(/^another box, /, '')}), seen only from outside: no docker numbers or timings until an agent runs there and its box is in STATS_TARGETS`));
-        const rows = (w) => [['probe', probeHealth(n.probe, w)], ['box', boxHealth(n.box, w)]];
+        side.append(el('p', 'note', n.box ? `on its own box, ${n.box.name}` : `on another box (${String(n.lane || '').replace(/^another box, /, '')}), seen from outside`));
+        const rows = (w) => { const [m] = liveNode(n); return [['probe', probeHealth(m.probe, w)], ['box', boxHealth(m.box, w)]]; };
         healthNow = { f: rows, node: part(null, 'health', () => healthBlock(rows(when), when)) };
         side.append(el('h3', null, 'health'), healthNow.node);
       } else if (!n.outside) {
-        const rows = (w) => [['docker', dockerHealth(n, atOf(n), w)], ['http', apiHealth(n, atOf(n), w, Date.parse(data.now))], ['probe', n.probe ? probeHealth(n.probe, w) : null]];
+        const rows = (w) => { const [m, d] = liveNode(n); const at = Date.parse(m.at || d.at); return [['docker', dockerHealth(m, at, w)], ['http', apiHealth(m, at, w, Date.parse(d.now))], ['probe', m.probe ? probeHealth(m.probe, w) : null]]; };
         healthNow = { f: rows, node: part(null, 'health', () => healthBlock(rows(when), when)) };
         side.append(el('h3', null, 'health'), healthNow.node);
         side.append(el('h3', null, 'usage'));
@@ -3087,7 +3206,7 @@
     const drawSparks = () => requestAnimationFrame(() => { for (const c of charts) if (side.contains(c.canvas)) draw(c); });
     const captionText = () => {
       const hits = filterOn(sel.af) ? data.nodes.filter((n) => filterHit(sel.af, n)).length : null;
-      caption.textContent = `Architecture (${containers} containers on ${machines.length} machine${machines.length === 1 ? '' : 's'}, ${data.edges.length} connections${hits === null ? '' : `, ${hits} chosen`})`;
+      caption.textContent = `architecture (${containers} containers on ${machines.length} machine${machines.length === 1 ? '' : 's'}, ${data.edges.length} connections${hits === null ? '' : `, ${hits} chosen`})`;
     };
     captionText();
     const built2 = { key, shell, panel, pkeyNow, pkey: [], health: (w) => { if (healthNow && healthNow.node.isConnected) healthNow.node = part(healthNow.node, 'health', () => healthBlock(healthNow.f(w), w)); }, sparks: sparkList, error, barParts: [caption, nets], unwatch: graph.unwatch, now, refilter: () => { captionText(); graph.refilter(); panel(built2.now); } };
@@ -3209,7 +3328,7 @@
     const verEl = (n, x, y) => {
       const v = ver(n);
       const t = sv('text', { class: `mval ver${v.old ? ' vold' : ''}${v.commit ? '' : ' vimg'}`, x, y }, v.sha || '—');
-      t.append(sv('title', null, verTip(n, v)));
+      tipOn(t, verTip(n, v));
       return t;
     };
     const setOf = new Map();
@@ -3310,7 +3429,7 @@
     const zbtn = (text, label, fn) => {
       const b = button(null, text, fn);
       b.setAttribute('aria-label', label);
-      b.title = label;
+      tipOn(b, label);
       return b;
     };
     let L = null, svg = null, nodeEls = new Map(), instEls = new Map(), edgeEls = [], ctlEls = [], headEls = new Map(), rootEl = null;
@@ -3328,11 +3447,11 @@
       const dh = dockerHealth(n, at, now), ah = apiHealth(n, at, now, Date.parse(data.now));
       const lastAt = (h, x) => (x && list(x.runs)[0] ? shortAge(agoSecs(now, list(x.runs)[0].at)) : '');
       return [
-        { label: 'CPU', f: cpuF, text: has(cpuF) ? pct1(cpuF * 100) : pct1(n.cpu_pct), title: `cpu ${pct1(n.cpu_pct)} of a core${cpus ? ` · ${pct1((n.cpu_pct || 0) / cpus)} of ${cpus} cpus` : ''}` },
-        { label: 'MEM', f: memF, text: `${tightBytes(n.mem_bytes)}${has(memF) ? ` ${pct1(memF * 100)}` : ''}`, title: `memory ${bytes(n.mem_bytes)}${memCap ? ` of ${bytes(memCap)}${n.mem_limit ? ' limit' : ' on the box'}` : ''}` },
-        { label: 'NET', f: net / busiest, split: net ? (n.rx_bps || 0) / net : 1, text: `${kbps(n.rx_bps || 0)}/${kbps(n.tx_bps || 0)}`, title: `network ↓ ${bps(n.rx_bps)} · ↑ ${bps(n.tx_bps)}, the meter against the busiest container, ${bps(busiest)}` },
-        { label: 'DOCK', h: dh, text: `${dh.word} ${lastAt(dh, n.check)}`.trim(), title: `docker health: ${dh.tip}` },
-        { label: 'API', h: ah, ver: true, text: `${ah.word === 'no endpoint' ? 'none' : ah.word} ${lastAt(ah, n.api)}`.trim(), title: `http health: ${ah.tip}` },
+        { label: 'cpu', f: cpuF, text: has(cpuF) ? pct1(cpuF * 100) : pct1(n.cpu_pct), title: `cpu ${pct1(n.cpu_pct)} of a core${cpus ? ` · ${pct1((n.cpu_pct || 0) / cpus)} of ${cpus} cpus` : ''}` },
+        { label: 'mem', f: memF, text: `${tightBytes(n.mem_bytes)}${has(memF) ? ` ${pct1(memF * 100)}` : ''}`, title: `memory ${bytes(n.mem_bytes)}${memCap ? ` of ${bytes(memCap)}${n.mem_limit ? ' limit' : ' on the box'}` : ''}` },
+        { label: 'net', f: net / busiest, split: net ? (n.rx_bps || 0) / net : 1, text: `${kbps(n.rx_bps || 0)}/${kbps(n.tx_bps || 0)}`, title: `network ↓ ${bps(n.rx_bps)} · ↑ ${bps(n.tx_bps)} · busiest ${bps(busiest)}` },
+        { label: 'dock', h: dh, text: `${dh.word} ${lastAt(dh, n.check)}`.trim(), title: `docker health: ${dh.tip}` },
+        { label: 'api', h: ah, ver: true, text: `${ah.word === 'no endpoint' ? 'none' : ah.word} ${lastAt(ah, n.api)}`.trim(), title: `http health: ${ah.tip}` },
       ];
     };
     const segColor = (i) => (i < 6 ? COLORS.green : i < 8 ? COLORS.yellow : COLORS.red);
@@ -3377,7 +3496,7 @@
     const build = (L2) => {
       L = L2;
       const { W, H, NODEW, NODEH, byId, m } = L;
-      svg = sv('svg', { class: `arch tree arch-${m}`, width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `fleet, then every ${mode === 'feature' ? 'feature' : 'machine'}, then its containers, and how they connect` });
+      svg = sv('svg', { class: `arch tree arch-${m}`, width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `fleet graph, grouped by ${mode}` });
       const defs = sv('defs');
       for (const [id, color] of [['a-inter', COLORS.t3], ['a-in', COLORS.blue], ['a-out', COLORS.violet], ['a-hot', COLORS.white], ['a-cut', COLORS.red]]) {
         const mk = sv('marker', { id: `${mid}-${id}`, viewBox: '0 0 8 8', refX: 7, refY: 4, markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse' });
@@ -3404,7 +3523,8 @@
           const watch = ctlWatch(g);
           const e = sv('g', { class: `ctl${watch ? ' watch' : ''}` });
           const d = h.band ? `M${rcx} ${rb} V${rb + GAP1 / 2} H${TRUNK} V${h.y - GAP1 / 2} H${hcx} V${h.y}` : elbow(rcx, rb, hcx, h.y, rb + GAP1 / 2);
-          e.append(sv('path', { d }), sv('title', null, watch ? `${g.machine.name} is watched by the monitor, not a fleet machine` : g.kind === 'machine' ? `fleet manages ${g.machine.name}${g.machine.role ? `, the ${g.machine.role}` : ''}` : `fleet runs the ${groupTitle(g)} containers`));
+          e.append(sv('path', { d }));
+          tipOn(e, watch ? `${g.machine.name}: watched, not in fleet` : g.kind === 'machine' ? `fleet manages ${g.machine.name}${g.machine.role ? `, the ${g.machine.role}` : ''}` : `fleet runs the ${groupTitle(g)} containers`);
           ctlLayer.append(e);
           ctlEls.push({ from: '(fleet)', to: h.id, g: e });
         }
@@ -3454,7 +3574,8 @@
         const arrow = e.shared === false ? 'a-cut' : `a-${e.dir}`;
         const path = sv('path', { d, 'marker-end': `url(#${mid}-${arrow})` });
         const label = (x) => (x.header ? `${groupTitle(x.group)} (folded)` : `${x.name}${x.set ? ` ×${x.members.length}` : ''}${x.machine ? ` (${x.machine})` : ''}`);
-        g.append(path, sv('title', null, `${label(a)} → ${label(b)}${edgePort(e) ? ' ' + edgePort(e) : ''} · ${folds ? 'into a folded group' : e.what} · ${DIR_NAME[e.dir]}${e.cross ? ' · across machines' : ''}${e.shared === false ? ' · no shared docker network' : ''}`));
+        g.append(path);
+        tipOn(g, `${label(a)} → ${label(b)}${edgePort(e) ? ' ' + edgePort(e) : ''} · ${folds ? 'into a folded group' : e.what} · ${DIR_NAME[e.dir]}${e.cross ? ' · across machines' : ''}${e.shared === false ? ' · no shared docker network' : ''}`);
         const text = folds ? '' : edgePort(e) || (e.via === 'depends_on' ? 'after' : '');
         if (text) {
           const mx = (p0[0] + 3 * p1[0] + 3 * p2[0] + p3[0]) / 8, my = (p0[1] + 3 * p1[1] + 3 * p2[1] + p3[1]) / 8;
@@ -3467,10 +3588,10 @@
         edgeEls.push({ e, g, path, arrow, from: fa, to: fb });
       }
 
-      rootEl = sv('g', { class: `node root${fleet.controller ? '' : ' s-none'}`, transform: `translate(${R0.x} ${R0.y})`, tabindex: 0, role: 'button', 'aria-label': `fleet, ${rootSub()}${fleet.controller ? ', click to open the controller' : ''}` });
+      rootEl = sv('g', { class: `node root${fleet.controller ? '' : ' s-none'}`, transform: `translate(${R0.x} ${R0.y})`, tabindex: 0, role: 'button', 'aria-label': `fleet, ${rootSub()}` });
       rootEl.append(sv('rect', { class: 'hl', x: -3.5, y: -3.5, width: R0.w + 8, height: R0.h + 8 }), sv('rect', { class: 'box', x: 0.5, y: 0.5, width: R0.w, height: R0.h }));
       rootEl.append(sv('text', { class: 'gt', x: 12, y: 18 }, 'fleet'), sv('text', { class: 'sub', x: 12, y: 33 }, cut(rootLines()[0], 40)), sv('text', { class: 'sub', x: 12, y: 46 }, cut(rootLines()[1], 40)));
-      rootEl.append(sv('title', null, `fleet: ${rootSub()}. managed: ${list(fleet.managed).join(', ') || 'none'}${list(fleet.watched).length ? `. watched, not in fleet: ${list(fleet.watched).join(', ')}` : ''}`));
+      tipOn(rootEl, [`fleet: ${rootSub()}`, `managed ${list(fleet.managed).join(', ') || 'none'}`, ...(list(fleet.watched).length ? [`watched ${list(fleet.watched).join(', ')}`] : [])].join(' · '));
       const openController = () => {
         if (!fleet.controller || !dataById.has(fleet.controller)) return;
         pinned.set(K, pinned.get(K) === fleet.controller ? null : fleet.controller);
@@ -3487,7 +3608,7 @@
         const fold = folded(g);
         const st = g.kind === 'machine' ? statusWord(g.machine) : null;
         const cls = `node ghead${g.kind === 'machine' && st === 'down' ? ' g-down' : ''}${fold ? ' folded' : ''}${g.kind === 'outside' ? ' g-out' : ''}`;
-        const e = sv('g', { class: cls, transform: `translate(${h.x} ${h.y})`, tabindex: 0, role: 'button', 'aria-expanded': String(!fold), 'aria-label': `${groupTitle(g)}, ${g.members.length} containers, ${fold ? 'folded, click to unfold' : 'click to fold'}` });
+        const e = sv('g', { class: cls, transform: `translate(${h.x} ${h.y})`, tabindex: 0, role: 'button', 'aria-expanded': String(!fold), 'aria-label': `${groupTitle(g)}, ${g.members.length} containers` });
         e.dataset.group = g.key;
         e.append(sv('rect', { class: 'hl', x: -3.5, y: -3.5, width: h.w + 8, height: h.h + 8 }), sv('rect', { class: 'box', x: 0.5, y: 0.5, width: h.w, height: h.h }));
         const stripe = g.kind === 'feature' ? TAG_COLOR[g.tag] : null;
@@ -3501,8 +3622,8 @@
           sub.textContent = `${groupSub(g)}${fold ? ' · folded' : ''}`;
         }
         e.append(sub);
-        const about = g.kind === 'machine' ? `${g.machine.name}: ${g.machine.role || 'box'}, ${st}${g.machine.status && g.machine.status.reason ? ` (${g.machine.status.reason})` : ''}` : g.kind === 'feature' ? `${groupTitle(g)}: ${(TAGS.find((x) => x[0] === g.tag) || [])[2] || ''}` : 'outside the fleet: the internet, each box\u2019s docker socket and the boxes the monitor only probes';
-        e.append(sv('title', null, `${about}. click to ${fold ? 'unfold' : 'fold'}`));
+        const about = g.kind === 'machine' ? `${g.machine.name}: ${g.machine.role || 'box'}, ${st}${g.machine.status && g.machine.status.reason ? ` (${g.machine.status.reason})` : ''}` : g.kind === 'feature' ? `${groupTitle(g)}: ${(TAGS.find((x) => x[0] === g.tag) || [])[2] || ''}` : 'outside: internet, docker sockets, probed boxes';
+        tipOn(e, about);
         if (h.empty && !fold && g.kind === 'machine') {
           const why = st === 'down' ? `down${g.machine.status && g.machine.status.reason ? `: ${g.machine.status.reason}` : ''}` : g.machine.at ? 'no containers in the last sample' : 'no sample yet';
           nodeLayer.append(sv('text', { class: 'lane-empty', x: h.x + 4, y: h.gridY + 12 }, cut(why, Math.floor(h.gw / 6.2))));
@@ -3555,7 +3676,7 @@
         sub.append(sv('tspan', { class: `ht-${n.health.g}` }, n.health.word), sv('tspan', null, ' · '));
         if (shas.length > 1) {
           const mixed = sv('tspan', { class: 'ht-bad mixed' }, 'mixed versions');
-          mixed.append(sv('title', null, n.members.map((c, i) => `#${n.nums[i]} ${ver(c).sha || '—'}${c.release ? ` (${c.release})` : ''}${ver(c).old ? ' outdated' : ''}`).join(' · ')));
+          tipOn(mixed, n.members.map((c, i) => `#${n.nums[i]} ${ver(c).sha || '—'}${c.release ? ` (${c.release})` : ''}${ver(c).old ? ' outdated' : ''}`).join(' · '));
           sub.append(mixed);
         } else sub.append(sv('tspan', null, mode === 'feature' && n.machine ? cut(n.machine, Math.floor((NODEW - 90) / 6.2)) : `${k} instances`));
         if (shas.length > 1) g.classList.add('vmixed');
@@ -3602,13 +3723,13 @@
           });
         } else {
           const COL = { cpu: 25, mem: 75, net: 119, dock: 180, api: 200 };
-          for (const [key, x] of Object.entries(COL)) g.append(sv('text', { class: 'mlab', x: key === 'dock' ? x + 3.5 : x, y: SET_HEAD + 8, 'text-anchor': key === 'dock' ? 'middle' : null }, key.toUpperCase()));
+          for (const [key, x] of Object.entries(COL)) g.append(sv('text', { class: 'mlab', x: key === 'dock' ? x + 3.5 : x, y: SET_HEAD + 8, 'text-anchor': key === 'dock' ? 'middle' : null }, key));
           n.members.forEach((c, i) => {
             const y0 = SET_HEAD + 13 + i * SET_ROW.rich;
             const r = inst(c, i, { x: 3, y: y0, width: NODEW - 6, height: SET_ROW.rich });
             const v = instCells(c);
             r.append(sv('text', { class: 'mval ino', x: 9, y: y0 + 11.5 }, `#${n.nums[i]}`));
-            const cell = (tip, fn) => { const cg = sv('g', { class: 'meter' }); cg.append(sv('title', null, tip)); fn(cg); r.append(cg); };
+            const cell = (tip, fn) => { const cg = sv('g', { class: 'meter' }); tipOn(cg, tip); fn(cg); r.append(cg); };
             const barCell = (x, f, split, text, room, tip) => cell(tip, (cg) => {
               meter(cg, x, y0 + 4.5, f, split, v.run, 4, 3);
               cg.append(sv('text', { class: 'mval', x: x + 19, y: y0 + 11.5 }, v.run ? cut(text, room) : '—'));
@@ -3673,7 +3794,7 @@
           stack(n).forEach((r, i) => {
             const y = 7 + i * 13;
             const row = sv('g', { class: `meter${r.h ? ' mhealth' : ''}` });
-            row.append(sv('title', null, r.title));
+            tipOn(row, r.title);
             row.append(sv('text', { class: 'mlab', x: LEFT, y: y + 8 }, r.label));
             const x0 = LEFT + LAB;
             if (r.h) {
@@ -3707,7 +3828,7 @@
           if (!n.outside && !n.remote) {
             const v = ver(n);
             const vt = sv('tspan', { class: `ver${v.old ? ' vold' : ''}${v.commit ? '' : ' vimg'}` }, v.sha || '—');
-            vt.append(sv('title', null, verTip(n, v)));
+            tipOn(vt, verTip(n, v));
             subEl.append(vt, sv('tspan', null, ` · ${cut(sub, room - 10)}`));
           } else subEl.textContent = cut(sub, room);
           g.append(subEl);
@@ -3845,6 +3966,7 @@
     };
     const schedule = () => {
       tipBox.hidden = true;
+      if (hintAt && wrap.contains(hintAt)) hideHint();
       if (!frame) frame = requestAnimationFrame(apply);
     };
     const fitView = () => {
@@ -3969,7 +4091,7 @@
     q.spellcheck = false;
     q.autocomplete = 'off';
     q.value = v.q;
-    q.setAttribute('aria-label', `search ${v.name} by ${v.name === 'endpoints' ? 'route' : 'name'}, service or kind; every word must match; press / to focus`);
+    q.setAttribute('aria-label', `search ${v.name}`);
     q.addEventListener('input', () => { v.q = q.value; writeHash(); timingRender(v); });
     q.addEventListener('keydown', (e) => {
       if (e.key !== 'Escape') return;
@@ -3978,7 +4100,7 @@
     });
     const notes = el('span', 'tnotes');
     const fwrap = el('div', 'fwrap');
-    const fbtn = button('fbtn', null, () => (menu.hidden ? openMenu() : closeMenu(false)));
+    const fbtn = button('btn icon fbtn', null, () => (menu.hidden ? openMenu() : closeMenu(false)));
     fbtn.setAttribute('aria-haspopup', 'true');
     fbtn.setAttribute('aria-expanded', 'false');
     const icon = sv('svg', { viewBox: '0 0 16 16', width: 14, height: 14, 'aria-hidden': 'true' });
@@ -3989,8 +4111,8 @@
     menu.hidden = true;
     const healthItem = button('fitem', null, () => { setHideHealth(!hideHealth); timingRender(v); });
     healthItem.setAttribute('role', 'menuitemcheckbox');
-    healthItem.append(el('i', 'fchk'), el('span', null, 'Hide health checks'));
-    healthItem.title = '/health, /api/health, /healthz, /livez, /readyz, ping and the like';
+    healthItem.append(el('i', 'fchk'), el('span', null, 'hide health checks'));
+    tipOn(healthItem, '/health, /healthz, /livez, /readyz, ping');
     menu.append(healthItem);
     const openMenu = () => {
       menu.hidden = false;
@@ -4028,8 +4150,9 @@
     grip.setAttribute('role', 'separator');
     grip.setAttribute('aria-orientation', 'vertical');
     grip.setAttribute('aria-label', 'panel width');
-    grip.title = 'drag to resize, double-click for half';
+    tipOn(grip, 'drag to resize, double-click for half');
     grip.addEventListener('pointerdown', (e) => {
+      if (hintAt === grip) hideHint();
       if (e.button !== 0) return;
       e.preventDefault();
       grip.setPointerCapture(e.pointerId);
@@ -4058,6 +4181,7 @@
       applyDrawerWidth();
       saveDrawerWidth();
       redrawDrawer();
+      if (hintAt === grip) requestAnimationFrame(() => { if (hintAt === grip) showHint(grip); });
     });
     wrap.append(pane, drawer);
     sec.append(strip, info, wrap);
@@ -4213,24 +4337,24 @@
     head.append(el('span', `c-kind k-${c.key}`, kindLabel(c.key)));
     if (r.kind === 'session' && c.dir === 'out') {
       head.append(el('span', 'dim', count(r.msgs)));
-      head.title = `${count(r.msgs)} messages sent over the range`;
+      tipOn(head, `${count(r.msgs)} messages sent, ${shownRange()}`);
       big.append(el('span', null, rate(r.msgs_rate)), el('small', null, 'msg/s'));
       one.append(kv('out', Bps(r.bytes_rate)));
       two.append(kv('sent', bytes(r.bytes)));
-      two.title = 'bytes sent over the range';
+      tipOn(two, `bytes sent, ${shownRange()}`);
     } else if (r.kind === 'session') {
       head.append(el('span', 'dim', count(r.n)));
-      head.title = `${count(r.n)} sessions ended over the range`;
+      tipOn(head, `${count(r.n)} sessions ended, ${shownRange()}`);
       big.append(el('span', null, count(r.open)), el('small', null, 'open'));
       one.append(kv('in', `${rate(r.msgs_rate)}/s`), kv('', Bps(r.bytes_rate)));
       two.append(kv('dropped', count(r.err), r.err ? 'no' : null));
       if (has(r.max)) two.append(kv('max', tightSpent(r.max)));
     } else {
       head.append(el('span', 'dim', count(r.n)));
-      head.title = `${count(r.n)} over the range, ${rate(r.rate)}/s`;
+      tipOn(head, `${count(r.n)} in ${shownRange()}, ${rate(r.rate)}/s`);
       big.append(el('span', null, spent(r.sum_ms)), el('small', null, 'spent'));
       one.append(kv('p99', tight(r.p99), grade(r.p99, lim) ? `g-${grade(r.p99, lim)}` : null), kv('max', tight(r.max), grade(r.max, lim) ? `g-${grade(r.max, lim)}` : null));
-      one.title = `p99 ${ms(r.p99)} · max ${ms(r.max)}`;
+      tipOn(one, `p99 ${ms(r.p99)} · max ${ms(r.max)}`);
       two.append(kv('', `${rate(r.rate)}/s`));
       if (r.kind === 'http') {
         for (const [k, cls] of [['e5', 'no'], ['e4', 'note']]) {
@@ -4243,13 +4367,13 @@
             timingRender(v);
           });
           b.append(kv(k === 'e5' ? '5xx' : '4xx', count(r[k]), r[k] ? cls : null));
-          b.title = `only rows with ${k === 'e5' ? '5xx' : '4xx'} answers`;
+          tipOn(b, `only rows with ${k === 'e5' ? '5xx' : '4xx'} answers`);
           b.setAttribute('aria-pressed', String(v.errs === k && v.pick.has(c.id)));
           two.append(b);
         }
       } else {
         const e = kv(c.key === 'setup' ? 'failed' : 'errors', count(r.err), r.err ? 'no' : null);
-        if (c.key === 'setup') e.title = 'never connected';
+        if (c.key === 'setup') tipOn(e, 'never connected');
         two.append(e);
       }
     }
@@ -4269,8 +4393,8 @@
     ui.strip.hidden = false;
     const all = button('card allc', 'all', () => { v.pick = new Set(); v.errs = ''; v.open = null; writeHash(); timingRender(v); });
     all.setAttribute('aria-pressed', String(!v.pick.size && !v.errs));
-    all.title = 'every kind and direction';
-    const fold = button('kfold', kindsFolded ? '▾' : '▴', () => {
+    tipOn(all, 'every kind and direction');
+    const fold = button('btn sm kfold', kindsFolded ? '▾' : '▴', () => {
       setKindsFolded(!kindsFolded);
       timingRender(v);
       const again = ui.strip.querySelector('.kfold');
@@ -4278,7 +4402,7 @@
     });
     fold.setAttribute('aria-expanded', String(!kindsFolded));
     fold.setAttribute('aria-label', kindsFolded ? 'show the kind cards' : 'hide the kind cards');
-    fold.title = kindsFolded ? 'show the kind cards' : 'hide the kind cards';
+    tipOn(fold, kindsFolded ? 'show the kind cards' : 'hide the kind cards');
     const first = el('div', 'grp');
     first.append(el('span', 'grp-head', '\u00a0'), all, fold);
     const parts = [first];
@@ -4292,7 +4416,7 @@
         sum.append(el('span', 'dim', 'showing '), document.createTextNode(picked.map((c) => `${kindLabel(c.key)} ${DIR_NAME[c.dir]}`).join(', ')));
         if (errWord) sum.append(el('span', 'dim', ' · only '), document.createTextNode(errWord));
       }
-      sum.title = sum.textContent;
+      tipOn(sum, sum.textContent);
       parts.push(sum);
       ui.strip.replaceChildren(...parts);
       return;
@@ -4302,9 +4426,9 @@
       if (!mine.length) continue;
       const grp = el('div', 'grp');
       const ids = mine.map((c) => c.id);
-      const head = button('grp-head', label, (e) => pickCard(v, ids, e));
+      const head = button('btn sm grp-head', label, (e) => pickCard(v, ids, e));
       head.setAttribute('aria-pressed', String(v.pick.size === ids.length && ids.every((id) => v.pick.has(id))));
-      head.title = `only ${label}`;
+      tipOn(head, `only ${label}`);
       const row = el('div', 'grp-cards');
       row.append(...mine.map((c) => card(v, c)));
       grp.append(head, row);
@@ -4321,7 +4445,7 @@
     ui.q.placeholder = tm.data ? `search ${count(total)} lines over ${tm.data.range}` : 'search';
     ui.fbtn.classList.toggle('on', hideHealth);
     ui.fbtn.setAttribute('aria-label', hideHealth ? 'filters: health checks hidden' : 'filters');
-    ui.fbtn.title = hideHealth ? 'filters: health checks hidden' : 'filters';
+    tipOn(ui.fbtn, hideHealth ? 'filters: health checks hidden' : 'filters');
     ui.healthItem.setAttribute('aria-checked', String(hideHealth));
   }
 
@@ -4373,11 +4497,11 @@
       if (list2.length !== rows.length) notes.push(`${list2.length} of ${rows.length}`);
       if (list2.length > LIMIT) notes.push(`the first ${LIMIT} shown`);
       if (v.errs) notes.push(`only ${v.errs === 'e5' ? '5xx' : '4xx'}`);
-      for (const [box, n] of Object.entries(tm.data.dropped || {})) notes.push(`${box}: ${n} new lines dropped, the table holds ${tm.data.line_cap} per box`);
+      for (const [box, n] of Object.entries(tm.data.dropped || {})) notes.push(`${box}: ${n} lines dropped, cap ${tm.data.line_cap}`);
     }
     if (tm.error) notes.push(`could not refresh: ${tm.error}`);
     ui.notes.textContent = notes.join(' · ');
-    ui.notes.title = ui.notes.textContent;
+    tipOn(ui.notes, ui.notes.textContent);
 
     const focused = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.col : null;
     const head = el('tr');
@@ -4390,7 +4514,7 @@
         timingRender(v);
       });
       b.dataset.col = c.id;
-      b.title = `sort by ${c.label}`;
+      tipOn(b, `sort by ${c.label}`);
       if (c.id === col.id) th.setAttribute('aria-sort', v.dir < 0 ? 'descending' : 'ascending');
       th.append(b);
       head.append(th);
@@ -4409,7 +4533,7 @@
       tr.append(td);
       body.push(tr);
     };
-    if (!rows.length) empty(!tm.data ? (tm.error ? tm.error : 'loading') : 'no timings yet. each box sends them through its agent (TIMINGS_FROM in docker-compose.yml) once it runs this build');
+    if (!rows.length) empty(!tm.data ? (tm.error ? tm.error : 'loading') : 'no timings yet');
     else if (!list2.length) empty('nothing matches');
     const now = timingNow();
     const tagged = new Set(list2.map(cardId)).size > 1;
@@ -4440,10 +4564,10 @@
         const fmt = r.kind === 'session' && c.fmt === ms ? spent : c.fmt;
         const td = el('td', cls, blank ? '—' : fmt ? fmt(val) : val || '—');
         if (c.id === 'name') {
-          td.title = `${rowTag(r)} ${r.name} · ${DIR_NAME[r.dir]}`;
+          tipOn(td, `${rowTag(r)} ${r.name} · ${DIR_NAME[r.dir]}`);
           if (tagged) td.prepend(el('span', `ktag k-${cardKey(r)}`, rowTag(r)));
         }
-        if (r.kind === 'session' && (c.id === 'n' || c.graded)) td.title = c.id === 'n' ? 'sessions ended' : 'how long a session lasted';
+        if (r.kind === 'session' && (c.id === 'n' || c.graded)) tipOn(td, c.id === 'n' ? 'sessions ended' : 'how long a session lasted');
         tr.append(td);
       }
       const toggle = () => openRow(v, v.open === id ? null : id);
@@ -4472,6 +4596,7 @@
       draw(c);
     }
   }
+  const shownRange = () => (tm.data && tm.data.range) || sel.range;
   function timingSig(v) {
     return `${tm.sig || ''}|${kindsFolded}|${errView}|${JSON.stringify(sorts.errors || null)}|${tm.error}|${boxShown()}|${v.q}|${[...v.pick].sort().join(',')}|${v.errs}|${v.sort}|${v.dir}|${hideHealth}|${v.open}|${v.detail ? `${v.detail.id}|${v.detail.sig || v.detail.error}` : ''}`;
   }
@@ -4535,7 +4660,7 @@
     : new Date(at).toLocaleString('en-US', { timeZone: CHICAGO, month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }));
   const seenCell = (at) => {
     const td = el('td', 'num mono dim', has(at) ? shortTime(at) : '—');
-    if (has(at)) td.title = faultTime(at);
+    if (has(at)) tipOn(td, faultTime(at));
     return td;
   };
   const latRange = (g) => (!has(g.min) ? '—' : g.min === g.max ? ms(g.min) : `${ms(g.min)}–${ms(g.max)}`);
@@ -4567,16 +4692,16 @@
         tr.tabIndex = 0;
         tr.setAttribute('aria-expanded', String(open));
         const msg = el('td', 'fmsg', g.label || '—');
-        if (g.msgs.size > 1) msg.title = `${g.msgs.size} different messages, numbers, ids and durations set aside`;
+        if (g.msgs.size > 1) tipOn(msg, `${g.msgs.size} messages grouped as one`);
         const short = g.label.length > 60 ? `${g.label.slice(0, 59)}…` : g.label;
-        const badge = tipped('', `${g.n} of the ${rows.length} kept on this line are ${g.code || 'this'}${short ? `, ${short}` : ''}`);
+        const badge = tipped('', `${g.n} of ${rows.length} kept are ${g.code || 'this'}`);
         badge.dataset.k = `×${g.n}`;
         badge.classList.add('fx');
         badge.textContent = `×${count(g.n)}`;
         const n = el('td', 'num');
         n.append(badge);
         const lat = el('td', 'num mono dim', latRange(g));
-        lat.title = `p50 ${ms(g.p50)} · min ${ms(g.min)} · max ${ms(g.max)}`;
+        tipOn(lat, `p50 ${ms(g.p50)} · min ${ms(g.min)} · max ${ms(g.max)}`);
         tr.append(el('td', 'mono', g.machine || '—'), msg, el('td', `mono ${g.four ? 'note' : 'no'}`, g.code || '—'), n,
           seenCell(g.last), seenCell(g.first), lat);
         const toggle = () => { if (open) errOpen.delete(id); else errOpen.add(id); redraw(); };
@@ -4608,11 +4733,11 @@
 
   function keptText(F, total) {
     const n = F.rows.length;
-    const late = has(F.since) && has(F.from) && F.since > F.from ? `, keeping since ${faultTime(F.since)}` : '';
+    const late = has(F.since) && has(F.from) && F.since > F.from ? ` · since ${faultTime(F.since)}` : '';
     if (!n) return '';
-    if (n >= total) return ` · all ${count(n)} kept${late}, times in Chicago`;
-    if (has(F.cap) && n >= F.cap) return ` · newest ${count(n)} kept, ${count(F.cap)} a line at most, times in Chicago`;
-    return ` · ${count(n)} kept${late}, times in Chicago`;
+    if (n >= total) return ` · all ${count(n)} kept${late} · times in Chicago`;
+    if (has(F.cap) && n >= F.cap) return ` · newest ${count(n)} kept · cap ${count(F.cap)} · times in Chicago`;
+    return ` · ${count(n)} kept${late} · times in Chicago`;
   }
 
   function faultTile(F, summary, total, line, redraw) {
@@ -4621,10 +4746,10 @@
     const rows = F && Array.isArray(F.rows) ? F.rows : [];
     head.append(el('span', 'label', 'errors'), el('span', 'value mono', `${summary}${F && !F.error ? keptText({ ...F, rows }, total) : ''}`));
     t.append(head);
-    if (F && F.live_error) t.append(el('div', 'note', `the box did not answer, these are the ones kept before: ${F.live_error}`));
+    if (F && F.live_error) t.append(el('div', 'note', `box did not answer, showing kept: ${F.live_error}`));
     if (!F) t.append(el('div', 'empty', 'loading'));
     else if (F.error) t.append(el('div', 'note', `could not load the errors: ${F.error}`));
-    else if (!rows.length) t.append(el('div', 'empty', `none kept in the last ${F.range || sel.range}${has(F.since) && has(F.from) && F.since > F.from ? `, keeping since ${faultTime(F.since)}` : ''}`));
+    else if (!rows.length) t.append(el('div', 'empty', `none kept in ${F.range || sel.range}${has(F.since) && has(F.from) && F.since > F.from ? ` · since ${faultTime(F.since)}` : ''}`));
     else if (errView === 'grouped') {
       const { table, sum } = faultGroupTable(rows, line, redraw);
       const bar = el('div', 'fbar');
@@ -4659,10 +4784,10 @@
     const seg = el('div', 'seg sm');
     seg.setAttribute('role', 'group');
     seg.setAttribute('aria-label', 'error history view');
-    for (const [id, label, tip] of [['grouped', 'Grouped', 'one row per status and message, numbers, ids and durations set aside'], ['all', 'All', 'every error kept, newest first']]) {
+    for (const [id, label, tip] of [['grouped', 'grouped', 'one row per status and message'], ['all', 'all', 'every error kept, newest first']]) {
       const b = button(null, label, () => { if (errView !== id) { setErrView(id); redraw(); } });
       b.setAttribute('aria-pressed', String(errView === id));
-      b.title = tip;
+      tipOn(b, tip);
       seg.append(b);
     }
     return seg;
@@ -4700,17 +4825,17 @@
     }
     title.append(sub);
     const nav = el('div', 'dr-nav');
-    const prev = button(null, '↑', () => stepRow(v, -1));
-    prev.title = 'previous line (↑ or k)';
+    const prev = button('btn fill', '↑', () => stepRow(v, -1));
+    tipOn(prev, 'previous line (↑ or k)');
     prev.setAttribute('aria-label', 'previous line');
     prev.disabled = at <= 0 && order.length > 0 && at !== -1;
-    const next = button(null, '↓', () => stepRow(v, 1));
-    next.title = 'next line (↓ or j)';
+    const next = button('btn fill', '↓', () => stepRow(v, 1));
+    tipOn(next, 'next line (↓ or j)');
     next.setAttribute('aria-label', 'next line');
     next.disabled = at >= order.length - 1 && at !== -1;
-    const close = button(null, '✕', () => openRow(v, null));
-    close.title = 'close (esc)';
+    const close = button('btn fill', '✕', () => openRow(v, null));
     close.setAttribute('aria-label', 'close');
+    tipOn(close, 'close (esc)');
     nav.append(el('span', null, at >= 0 ? `${at + 1} of ${order.length}` : ''), prev, next, close);
     head.append(title, nav);
 
@@ -4723,53 +4848,48 @@
       stats.append(d);
     };
     const S = r && r.kind === 'session';
-    const over = `over the last ${sel.range}`;
+    const over = `over ${shownRange()}`;
     const noun = r ? (r.kind === 'http' ? ['request', 'requests'] : r.kind === 'ws' ? ['handshake', 'handshakes'] : ['call', 'calls']) : ['call', 'calls'];
-    const timed = r && r.kind === 'http' ? 'timed on the server, from the request arriving to its response being ready to send (a streamed body is not counted)'
-      : r && r.kind === 'ws' ? 'timed on the server, from the websocket upgrade request arriving to its 101 answer'
-      : 'timed by the service that made it, from sending the call to its answer coming back';
-    const est = 'read from a histogram, so close but not exact';
     const pctl = (k, what) => ({
-      avg: `the average ${what}: all of them added up, divided by how many there were, ${over}.`,
-      p50: `the median ${what}: half were shorter than this, half longer, ${over}; ${est}.`,
-      p95: `95% were shorter than this; 1 in 20 took longer. ${what[0].toUpperCase() + what.slice(1)}, ${over}; ${est}.`,
-      p99: `99% were shorter than this; 1 in 100 took longer. ${what[0].toUpperCase() + what.slice(1)}, ${over}; ${est}.`,
-      max: `the single longest ${what} ${over}.`
+      avg: `average ${what}, ${over}`,
+      p50: `half were shorter, ${over}`,
+      p95: `95% were shorter, ${over}`,
+      p99: `99% were shorter, ${over}`,
+      max: `the longest one, ${over}`,
     })[k];
     const pair = S ? pairOf(r) : null;
     const I = S ? (r.dir === 'out' ? pair : r) : null;
     const O = S ? (r.dir === 'out' ? r : pair) : null;
     if (r && S) {
-      stat('open now', count(I ? I.open : 0), null, 'connections open right now, at the latest reading.');
-      stat('most open', count(I ? I.open_peak : 0), null, `the most connections open at the same time at any reading ${over}.`);
-      stat('ended', count(I ? I.n : 0), null, `connections that closed ${over}, cleanly or not.`);
-      stat('dropped', count(I ? I.err : 0), I && I.err ? 'no' : null, `connections ${over} that broke instead of closing cleanly: a read error on a websocket, the peer going away on webrtc.`);
+      stat('open now', count(I ? I.open : 0), null, 'connections open right now');
+      stat('most open', count(I ? I.open_peak : 0), null, `most open at once, ${over}`);
+      stat('ended', count(I ? I.n : 0), null, `connections closed, ${over}`);
+      stat('dropped', count(I ? I.err : 0), I && I.err ? 'no' : null, `connections that broke, ${over}`);
       for (const k of ['mean', 'p50', 'p95', 'p99', 'max']) {
         const n = k === 'mean' ? 'avg' : k;
-        stat(n, spent(I ? I[k] : null), null, `${pctl(n, 'session length')} A session runs from connect to close; only connections that ended count.`);
+        stat(n, spent(I ? I[k] : null), null, pctl(n, 'session length'));
       }
-      stat('msg/s in', rate(I ? I.msgs_rate : 0), null, `messages from the client to the server per second, averaged ${over}.`);
-      stat('msg/s out', rate(O ? O.msgs_rate : 0), null, `messages from the server to the client per second, averaged ${over}.`);
-      stat('in', Bps(I ? I.bytes_rate : 0), null, `bytes from the client to the server per second, averaged ${over}.`);
-      stat('out', Bps(O ? O.bytes_rate : 0), null, `bytes from the server to the client per second, averaged ${over}.`);
+      stat('msg/s in', rate(I ? I.msgs_rate : 0), null, `client messages per second, ${over}`);
+      stat('msg/s out', rate(O ? O.msgs_rate : 0), null, `server messages per second, ${over}`);
+      stat('in', Bps(I ? I.bytes_rate : 0), null, `client bytes per second, ${over}`);
+      stat('out', Bps(O ? O.bytes_rate : 0), null, `server bytes per second, ${over}`);
     } else if (r) {
       const lim = limitsOf(r);
-      const group = `${kindLabel(r.kind)} ${DIR_NAME[r.dir]}`;
-      stat('count', count(r.n), null, `how many ${noun[1]} finished ${over}.`);
-      stat('rate', `${rate(r.rate)}/s`, null, `${noun[1]} per second, averaged ${over}.`);
-      stat('total time', spent(r.sum_ms), null, `every ${noun[0]}\u2019s duration added up ${over}. Each one is ${timed}.`);
-      stat('share', share(r.share), null, `this line\u2019s part of the total time of all ${group} lines on the shown box ${over}. Big share = where the time goes.`);
+      stat('count', count(r.n), null, `${noun[1]} finished, ${over}`);
+      stat('rate', `${rate(r.rate)}/s`, null, `${noun[1]} per second, ${over}`);
+      stat('total time', spent(r.sum_ms), null, `all ${noun[0]} time added up, ${over}`);
+      stat('share', share(r.share), null, 'this line\u2019s share of its kind\u2019s time');
       for (const k of ['mean', 'p50', 'p95', 'p99', 'max']) {
         const g = grade(r[k], lim);
         const n = k === 'mean' ? 'avg' : k;
-        stat(n, ms(r[k]), g ? `g-${g}` : null, `${pctl(n, `${noun[0]} time`)} Green, yellow or red against this kind\u2019s latency limits.`);
+        stat(n, ms(r[k]), g ? `g-${g}` : null, pctl(n, `${noun[0]} time`));
       }
       stat('errors', count(r.err), r.err ? 'no' : null, r.kind === 'http' || r.kind === 'ws'
-        ? `${noun[1]} answered with a 5xx status (the server failed) ${over}. 4xx answers are not counted here.`
-        : `calls that failed ${over}: an error came back, or the call could not be made at all.`);
+        ? `${noun[1]} answered 5xx, ${over}`
+        : `calls that failed, ${over}`);
       if (r.kind === 'http') {
-        stat('4xx', count(r.e4), r.e4 ? 'note' : null, `requests answered with a 4xx status ${over}: the client asked for something wrong, like bad input, not found or not allowed. Not counted as errors.`);
-        stat('5xx', count(r.e5), r.e5 ? 'no' : null, `requests answered with a 5xx status ${over}: the server failed. These are the errors.`);
+        stat('4xx', count(r.e4), r.e4 ? 'note' : null, `requests answered 4xx, ${over}`);
+        stat('5xx', count(r.e5), r.e5 ? 'no' : null, `requests answered 5xx, ${over}`);
       }
     }
 
@@ -4835,7 +4955,7 @@
   }
 
   const SITE_COUNTS = [
-    { k: 'browsers', word: 'online', tip: (s) => `browsers with the site open now, signed in or not. each holds one events socket, shared by all its tabs${has(s.named) ? `. ${count(s.named)} of them carry a name or an account` : ''}` },
+    { k: 'browsers', word: 'online', tip: (s) => `browsers with the site open now${has(s.named) ? ` · ${count(s.named)} named` : ''}` },
     { k: 'voice', word: 'voice', tip: (s) => `people seated in voice${has(s.calls) ? `, in ${count(s.calls)} ${s.calls === 1 ? 'call' : 'calls'}` : ''}` },
   ];
   const SITE_KEYS = ['browsers', 'named', 'calls', 'voice'];
@@ -4855,20 +4975,20 @@
     const down = ts.filter((t) => t.status === 'down');
     const oldest = from.length ? Math.max(...from.map(age)) : null;
     const where = shown === ALL ? `added up over ${from.length} of ${ts.length} boxes` : `from ${shown}'s agent`;
-    const when = shown === ALL ? `the oldest sampled ${human(Math.max(0, Math.round(oldest || 0)))} ago` : `sampled ${human(Math.max(0, Math.round(oldest || 0)))} ago`;
-    const deploy = 'its agent sends no site counts yet: ./scripts/deploy.sh stats on that box';
+    const when = shown === ALL ? `oldest sampled ${human(Math.max(0, Math.round(oldest || 0)))} ago` : `sampled ${human(Math.max(0, Math.round(oldest || 0)))} ago`;
+    const deploy = 'its agent sends no site counts yet';
     let g, k, tip;
     if (down.length === ts.length) {
-      [g, k, tip] = ['down', `${shown === ALL ? 'every box' : shown} down`, `the monitor cannot reach ${down.map((t) => t.name).join(', ')}, so there are no counts`];
+      [g, k, tip] = ['down', `${shown === ALL ? 'every box' : shown} down`, `the monitor cannot reach ${down.map((t) => t.name).join(', ')}`];
     } else if (!fresh.length) {
-      [g, k, tip] = ['none', 'no fresh counts', `no metrics from ${shown === ALL ? 'any box' : shown} in the last ${human(3 * every + 15)}`];
+      [g, k, tip] = ['none', 'no fresh counts', `no metrics for ${human(3 * every + 15)}`];
     } else if (!from.length) {
-      [g, k, tip] = ['none', 'no counts', shown === ALL ? `no box sends site counts yet: ./scripts/deploy.sh stats on each` : deploy];
+      [g, k, tip] = ['none', 'no counts', shown === ALL ? 'no box sends site counts yet' : deploy];
     } else {
       const missing = ts.filter((t) => !from.includes(t)).map((t) => t.name);
       g = missing.length || down.length ? 'warn' : 'up';
       k = g === 'up' ? 'live counts' : `counts from ${from.length} of ${ts.length} boxes`;
-      tip = `${where}, ${when}; ${shown === ALL ? 'each agent counts' : 'counted'} every ${every}s. numbers only, no names.${missing.length ? ` missing: ${missing.join(', ')}.` : ''}`;
+      tip = [where, when, `every ${every}s`, ...(missing.length ? [`missing ${missing.join(', ')}`] : [])].join(' · ');
     }
     return { g, k, tip, sum, where, any: from.length > 0, old: g !== 'up' };
   }
@@ -4888,7 +5008,7 @@
     shownCounts.forEach((r, i) => {
       if (i) parts.push(el('span', null, '·'));
       const v = c.sum[r.k];
-      const b = tipped('', `${r.tip(c.sum)}. ${c.where}.`);
+      const b = tipped('', `${r.tip(c.sum)} · ${c.where}`);
       b.dataset.k = `${count(v)} ${r.word}`;
       b.replaceChildren(el('b', null, count(v)), document.createTextNode(` ${r.word}`));
       parts.push(b);
@@ -4919,11 +5039,11 @@
     if ($box.dataset.sig === sig && $box.firstChild) return;
     $box.dataset.sig = sig;
     const cur = items.find((i) => i.id === shown) || items[0];
-    const open = button(null, null, null);
+    const open = button('btn', null, null);
     open.setAttribute('aria-haspopup', 'listbox');
     open.setAttribute('aria-expanded', 'false');
     open.setAttribute('aria-label', `box: ${cur.label}`);
-    open.title = 'which box to show';
+    tipOn(open, 'which box to show');
     open.append(document.createTextNode(cur.label), el('span', 'dim', '▾'));
     const ul = el('ul');
     ul.setAttribute('role', 'listbox');
@@ -5027,13 +5147,13 @@
     const table = el('table', 'dps');
     const thead = el('thead');
     const htr = el('tr');
-    const head = (text, cls, tip) => { const th = el('th', cls, text); if (tip) th.title = tip; return th; };
+    const head = (text, cls, tip) => { const th = el('th', cls); th.append(tip ? tipped(text, tip) : text); return th; };
     htr.append(
-      head('release'), head('to', null, 'the slot it went to'), head('commit'), head('pr'), head('deployed'), head('by'), head('build', 'dwide', 'the frontend build (version.json) that was live when the deploy was recorded'),
-      head('served', null, 'current: the newest deploy. served: an older build whose assets are still on disk, so open tabs on it keep working'),
+      head('release'), head('to', null, 'the slot it went to'), head('commit'), head('pr'), head('deployed'), head('by'), head('build', 'dwide', 'frontend build live at that deploy'),
+      head('served', null, 'served: its files are still on disk'),
       ...machines.map((m) => head(m.name, null, `assets of that build on ${m.name}${m.hub ? ' (hub)' : ''}`)),
-      head('reloads', 'num', `stale-chunk auto-reloads from tabs on that build, last ${data.eventDays} days`),
-      head('stuck', 'num', `chunk failures right after a reload (the reload did not fix it), last ${data.eventDays} days`),
+      head('reloads', 'num', `stale-chunk reloads, last ${data.eventDays} days`),
+      head('stuck', 'num', `still failing after a reload, last ${data.eventDays} days`),
       head('subject', 'dsub'),
     );
     thead.append(htr);
@@ -5057,8 +5177,8 @@
         const a = el('a', null, d.commit.slice(0, 7));
         a.href = `${REPO}/commit/${d.commit}`;
         a.target = '_blank';
-        a.rel = 'noopener';
-        a.title = d.subject || d.commit;
+        a.rel = 'noopener noreferrer nofollow';
+        tipOn(a, d.subject || d.commit);
         commit.append(a);
       } else commit.append(el('span', 'dim', '—'));
       const pr = el('td', 'mono');
@@ -5066,7 +5186,7 @@
         const a = el('a', null, `#${d.pr}`);
         a.href = `${REPO}/pull/${d.pr}`;
         a.target = '_blank';
-        a.rel = 'noopener';
+        a.rel = 'noopener noreferrer nofollow';
         pr.append(a);
       } else pr.append(el('span', 'dim', '—'));
       const keptOn = machines.map((m) => (m.pages ? m.pages.releases.find((r) => buildMatches(r.build, d)) || null : undefined));
@@ -5079,16 +5199,16 @@
       else if (anyKept) servedTd.append(el('span', 'on-disk', 'served'));
       else if (anyReport) servedTd.append(el('span', 'gone', 'pruned'));
       else servedTd.append(el('span', 'dim', 'unknown'));
-      if (!d.build) servedTd.title = 'no frontend build recorded for this deploy (recorded before the deploy log, or by an older api)';
+      if (!d.build) tipOn(servedTd, 'no frontend build recorded');
       const cells = keptOn.map((r, j) => {
         const td = el('td', 'mono');
-        if (r === undefined) { td.append(el('span', 'dim', '—')); td.title = `${machines[j].name} reports no pages`; }
+        if (r === undefined) { td.append(el('span', 'dim', '—')); tipOn(td, `${machines[j].name} reports no pages`); }
         else if (!d.build && !r) td.append(el('span', 'dim', '—'));
         else if (!r) td.append(el('span', 'gone', 'pruned'));
         else {
           const ok = r.present >= r.listed && r.listed > 0;
           td.append(el('span', ok ? 'on-disk' : 'partial', ok ? `on disk · ${bytes(r.bytes)}` : `${r.present}/${r.listed} · ${bytes(r.bytes)}`));
-          td.title = `release #${r.seq} on ${machines[j].name}: ${r.present} of ${r.listed} files, ${bytes(r.bytes)}, published ${ctTime(r.at)}`;
+          tipOn(td, `#${r.seq} on ${machines[j].name} · ${r.present} of ${r.listed} files · ${bytes(r.bytes)} · ${ctTime(r.at)}`);
         }
         return td;
       });
@@ -5144,20 +5264,20 @@
 
   function releasesTable(m, data, counts) {
     const blk = el('div', 'dpblk');
-    const h = el('h2', null, `Builds on disk · ${m.name}`);
+    const h = el('h2', null, `builds on disk · ${m.name}`);
     blk.append(h);
     const p = m.pages;
     if (!p) {
-      h.append(el('span', 'dim', m.reported ? `no pages reported: agent ${m.agentBuild || '?'} predates it, or no pages volume mounted (PAGES_DIR)` : 'no agent report yet'));
+      h.append(el('span', 'dim', m.reported ? `no pages reported by agent ${m.agentBuild || '?'}` : 'no agent report yet'));
       return blk;
     }
     h.append(el('span', 'dim', `${p.releases.length} release${p.releases.length === 1 ? '' : 's'} kept · ${count(p.files)} files · ${bytes(p.bytes)}${p.looseFiles ? ` · ${count(p.looseFiles)} loose (${bytes(p.looseBytes)})` : ''}${p.truncated ? ' · scan cut short' : ''} · scanned ${ctTime(p.scannedAt)}`));
     const table = el('table', 'dps');
     const thead = el('thead');
     const htr = el('tr');
-    for (const [t, cls, tip] of [['#', 'num dwide', 'the publish number in .releases'], ['build'], ['release', null, 'deploys recorded with this frontend build'], ['published'], ['files', 'num', 'present / listed'], ['size', 'num'], ['new', 'num dwide', 'files this publish added over the ones kept before it'], ['reloads', 'num'], ['stuck', 'num'], ['state']]) {
-      const th = el('th', cls, t);
-      if (tip) th.title = tip;
+    for (const [t, cls, tip] of [['#', 'num dwide', 'the publish number in .releases'], ['build'], ['release', null, 'deploys recorded with this frontend build'], ['published'], ['files', 'num', 'present / listed'], ['size', 'num'], ['new', 'num dwide', 'files this publish added'], ['reloads', 'num'], ['stuck', 'num'], ['state']]) {
+      const th = el('th', cls);
+      th.append(tip ? tipped(t, tip) : t);
       htr.append(th);
     }
     thead.append(htr);
@@ -5165,7 +5285,7 @@
     table.append(thead, tbody);
     if (!p.releases.length) {
       const tr = el('tr');
-      const td = el('td', 'empty', 'no .releases lists in the pages volume yet: the pages container has not published with retention');
+      const td = el('td', 'empty', 'no kept builds listed yet');
       td.colSpan = 10;
       tr.append(td);
       tbody.append(tr);
@@ -5199,8 +5319,8 @@
   function eventsTable(data) {
     const blk = el('div', 'dpblk');
     const total = (k) => data.events.filter((e) => e.kind === k).reduce((a, e) => a + e.n, 0);
-    const h = el('h2', null, 'Stale chunks per hour');
-    h.append(el('span', 'dim', `last ${data.eventDays} days · ${count(total('chunk_reload'))} auto-reloads · ${count(total('chunk_stuck'))} stuck · counted by the page's reload-once handler, build and kind only`));
+    const h = el('h2', null, 'stale chunks per hour');
+    h.append(el('span', 'dim', `last ${data.eventDays} days · ${count(total('chunk_reload'))} auto-reloads · ${count(total('chunk_stuck'))} stuck`));
     blk.append(h);
     const rows = new Map();
     for (const e of data.events) {
@@ -5611,7 +5731,7 @@
     notes.append(document.createTextNode(data.hasLog ? `deploy log from ${data.from} · times in America/Chicago (CT)` : 'no deploy log · times in America/Chicago (CT)'));
     if (!data.hasLog && data.tried.length) notes.append(el('span', 'note', ` · ${data.tried.map((t) => `${t.target}: ${t.error}`).join(' · ')}`));
     if (dp.error) notes.append(el('span', 'note', ` · ${dp.error}`));
-    notes.title = notes.textContent;
+    tipOn(notes, notes.textContent);
     bar.append(notes);
     const pane = el('div', 'pane grow');
     pane.dataset.scroll = 'deploys';
@@ -5630,10 +5750,10 @@
     const many = rows.length > DEPLOYS_SHOWN;
     const shown = many && !dp.all ? rows.slice(0, DEPLOYS_SHOWN) : rows;
     const dblk = el('div', 'dpblk');
-    const h = el('h2', null, 'Deploys');
+    const h = el('h2', null, 'deploys');
     h.append(el('span', 'dim', `${many && !dp.all ? `newest ${shown.length} of ` : ''}${rows.length} recorded${reporting.length ? ` · assets checked on ${reporting.map((m) => m.name).join(', ')}` : ''}`));
     if (many) {
-      const t = button('afclear dpall', dp.all ? `show newest ${DEPLOYS_SHOWN}` : `show all ${rows.length}`, () => { dp.all = !dp.all; render(); });
+      const t = button('btn dpall', dp.all ? `show newest ${DEPLOYS_SHOWN}` : `show all ${rows.length}`, () => { dp.all = !dp.all; render(); });
       t.setAttribute('aria-pressed', String(dp.all));
       h.append(t);
     }
@@ -5855,7 +5975,7 @@
       return;
     }
     const head = el('div', 'sethead');
-    ui.reset = button('afclear', 'reset defaults', resetFlags);
+    ui.reset = button('btn', 'reset defaults', resetFlags);
     ui.reset.dataset.key = 'reset';
     head.append(el('h2', 'settitle', 'deploy permissions'), ui.reset);
     const keys = el('div', 'setkeys');
@@ -5869,7 +5989,7 @@
     filters.setAttribute('role', 'group');
     filters.setAttribute('aria-label', 'show services');
     for (const [f, label] of SET_FILTERS) {
-      const b = button('afclear', `${label} `, () => pickFilter(f));
+      const b = button('btn', `${label} `, () => pickFilter(f));
       const count = el('span', 'setn');
       b.append(count);
       ui.counts[f] = count;
@@ -6005,10 +6125,10 @@
       s.entry.addEventListener('input', () => s.entry.removeAttribute('aria-invalid'));
       s.note = modInput('mod-note', 'note', 'note');
       s.note.maxLength = 200;
-      s.add = el('button', 'afclear', 'add');
+      s.add = el('button', 'btn', 'add');
       s.add.id = 'mod-add-go';
       s.add.type = 'submit';
-      s.me = button('afclear', 'allow my ip', () => modAdd(true));
+      s.me = button('btn', 'allow my ip', () => modAdd(true));
       s.me.id = 'mod-allow-me';
       f.append(s.entry, s.note, s.add, s.me);
       f.addEventListener('submit', (e) => { e.preventDefault(); modAdd(false); });
@@ -6088,7 +6208,7 @@
       tr.append(el('td', 'mono', entryOf(r)), el('td', 'wrap', str(r.note) || '—'), el('td', null, str(r.added_by)), el('td', null, clock(r.added_at)));
       if (s.edit) {
         const td = el('td', 'act');
-        td.append(button('afclear dangerb', 'remove', () => ask(`remove ${entryOf(r)}?`, 'remove', () => sendJson(`/api/monitor/mod/allow/${encodeURIComponent(r.id)}/remove`))));
+        td.append(button('btn bad dangerb', 'remove', () => ask(`remove ${entryOf(r)}?`, 'remove', () => sendJson(`/api/monitor/mod/allow/${encodeURIComponent(r.id)}/remove`))));
         tr.append(td);
       }
       return tr;
@@ -6104,7 +6224,7 @@
       tr.append(el('td', null, str(r.group)), el('td', null, userOf(r)), el('td', 'mono', str(r.net)), el('td', null, clock(r.banned_at)), el('td', null, clock(r.expires_at)), st);
       if (s.edit) {
         const td = el('td', 'act');
-        if (r.status === 'live') td.append(button('afclear dangerb', 'lift', () => ask(`lift this ban in ${str(r.group)}?`, 'lift', () => sendJson(`/api/monitor/mod/ip-bans/${encodeURIComponent(r.id)}/lift`))));
+        if (r.status === 'live') td.append(button('btn bad dangerb', 'lift', () => ask(`lift this ban in ${str(r.group)}?`, 'lift', () => sendJson(`/api/monitor/mod/ip-bans/${encodeURIComponent(r.id)}/lift`))));
         tr.append(td);
       }
       return tr;
@@ -6210,7 +6330,7 @@
     $status.dataset.ok = String(ok);
     const m = (state && state.monitor) || {};
     const about = state ? `build ${m.build} · up ${human(m.up_secs || 0)} · every ${m.check_every_secs}s · down after ${m.down_after} misses · ${m.webhook ? 'webhook on' : 'no webhook'}${m.user ? ` · signed in as ${m.user}` : ''}` : 'loading';
-    $status.title = ok ? `refreshed · ${about}` : `${errs.join('\n') || 'loading'}\n${about}`;
+    tipOn($status, ok ? `refreshed · ${about}` : [...errs, about].join(' · ') || 'loading');
     $status.setAttribute('aria-label', ok ? 'refreshed' : `refresh problem: ${errs.join('; ')}`);
   }
 
@@ -6259,7 +6379,7 @@
       $ranges.hidden = true;
       $views.hidden = true;
       $q.hidden = true;
-      mount([el('p', 'empty', 'nothing to watch. STATS_TARGETS in .env (or TARGETS in monitor/.env), then deploy')]);
+      mount([el('p', 'empty', 'nothing to watch: set STATS_TARGETS')]);
       return;
     }
     $views.hidden = false;
@@ -6351,6 +6471,7 @@
       const cur = seriesCache.get(box);
       cur.at = 0;
       cur.error = `could not load the graphs: ${e.message}`;
+      cur.failedAt = Date.now();
       problems.set(`series ${box}`, `${box}: ${cur.error}`);
     }
     return true;
@@ -6594,7 +6715,7 @@
     who.setAttribute('role', 'img');
     who.setAttribute('aria-label', me.user);
     who.id = 'me-user';
-    const open = el('button', 'signout', 'change password');
+    const open = el('button', 'btn', 'change password');
     open.id = 'pw-open';
     open.type = 'button';
     open.addEventListener('click', openPassword);
@@ -6851,7 +6972,7 @@
       $gh.replaceChildren(who);
       return;
     }
-    const go = el('button', 'signout go', 'edit with github');
+    const go = el('button', 'btn go', 'edit with github');
     go.id = 'gh-start';
     go.type = 'button';
     if (me.editing === 'unconfigured') {
