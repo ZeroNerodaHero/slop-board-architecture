@@ -544,10 +544,12 @@
   .scard:focus-visible { outline: 1px solid var(--blue); outline-offset: 1px; }
   .scard .s-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; }
   .scard .s-name { font-weight: 700; letter-spacing: .01em; white-space: nowrap; }
-  .spill { flex: none; padding: 1px 6px; font-size: 11px; font-weight: 700; letter-spacing: .02em; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--t3); background: rgb(110 118 132 / .14); border: 1px solid var(--stroke); }
-  .spill.up { color: var(--up); background: rgb(63 185 80 / .16); border-color: rgb(63 185 80 / .35); }
-  .spill.warn, .spill.busy { color: var(--warn); background: rgb(242 204 96 / .16); border-color: rgb(242 204 96 / .35); }
-  .spill.down { color: var(--down); background: rgb(248 81 73 / .16); border-color: rgb(248 81 73 / .35); }
+  .tint { flex: none; padding: 1px 6px; font-size: 11px; white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--t3); background: rgb(110 118 132 / .14); border: 1px solid var(--stroke); }
+  .tint.up { color: var(--up); background: rgb(63 185 80 / .14); border-color: rgb(63 185 80 / .4); }
+  .tint.warn, .tint.busy { color: var(--warn); background: rgb(242 204 96 / .14); border-color: rgb(242 204 96 / .4); }
+  .tint.down { color: var(--down); background: rgb(248 81 73 / .14); border-color: rgb(248 81 73 / .4); }
+  .tint.go { color: var(--blue); background: rgb(79 139 255 / .1); border-color: var(--blue); }
+  .spill { font-weight: 700; letter-spacing: .02em; }
   .scard .s-rel { display: block; font-size: 19px; font-weight: 700; line-height: 1.1; color: var(--t1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .scard .s-rel.none { font-size: 15px; font-weight: 500; color: var(--t3); }
   .scard .s-meta { display: flex; gap: 6px; align-items: center; min-width: 0; overflow: hidden; white-space: nowrap; font-size: 11px; color: var(--t2); }
@@ -569,10 +571,8 @@
   .spick-mid { min-width: 0; }
   .spick-subj { display: block; font-size: 11px; color: var(--t2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .spick-sub { display: block; font-size: 10px; color: var(--t3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .spick-btn { min-width: 64px; text-align: center; padding: 2px 7px; font-size: 11px; border: 1px solid var(--blue); color: var(--blue); background: rgb(79 139 255 / .1); }
-  .spick-row:hover:not(:disabled) .spick-btn, .spick-row:focus-visible .spick-btn { background: rgb(79 139 255 / .22); }
-  .spick-btn.cur { border-color: var(--up); color: var(--up); background: rgb(63 185 80 / .1); }
-  .spick-btn.busy { border-color: var(--warn); color: var(--warn); background: rgb(242 204 96 / .1); }
+  .spick-btn { min-width: 64px; text-align: center; padding: 2px 7px; }
+  .spick-row:hover:not(:disabled) .spick-btn.go, .spick-row:focus-visible .spick-btn.go { background: rgb(79 139 255 / .22); }
   .spick-row:disabled:not(.cur) .spick-btn:not(.busy) { opacity: .5; }
   .spick-empty { padding: 12px 10px; font-size: 12px; color: var(--t3); text-align: center; }
   @media (max-width: 760px) { .slot-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); } .spick-head input { font-size: 16px; } }
@@ -4899,7 +4899,7 @@
       box.setAttribute('aria-haspopup', 'dialog');
       box.setAttribute('aria-expanded', 'false');
       const head = el('span', 's-head');
-      head.append(el('span', 's-name', s.slot), el('span', `spill${st.g ? ` ${st.g}` : ''}`, st.word));
+      head.append(el('span', 's-name', s.slot), el('span', `tint spill${st.g ? ` ${st.g}` : ''}`, st.word));
       const rel = el('span', `s-rel mono${s.version ? '' : ' none'}`, s.version ? s.release : s.known ? 'not deployed' : '—');
       const meta = el('span', 's-meta mono');
       if (s.version) {
@@ -4911,7 +4911,9 @@
         meta.append(el('span', null, 'click to pick a version'));
       }
       const foot = el('span', 's-foot mono');
-      foot.append(el('span', null, s.host || '—'), el('span', null, s.at ? roughAgo(s.at, now) : '—'));
+      const age = el('span', 's-age', s.at ? roughAgo(s.at, now) : '—');
+      if (s.at) age.dataset.at = s.at;
+      foot.append(el('span', null, s.host || '—'), age);
       box.append(head, rel, meta, foot);
       wrap.append(box);
       strip.append(wrap);
@@ -4933,7 +4935,7 @@
       row.disabled = cur || !!busy;
       const mid = el('span', 'spick-mid');
       mid.append(el('span', 'spick-subj', d.subject || '—'), el('span', 'spick-sub mono', [d.commit.slice(0, 7), d.pr ? `#${d.pr}` : '', d.at ? roughAgo(d.at, now) : ''].filter(Boolean).join(' · ')));
-      row.append(el('span', 'spick-rel mono', d.release), mid, el('span', `spick-btn${cur ? ' cur' : going ? ' busy' : ''}`, cur ? 'current' : going ? 'deploying' : word));
+      row.append(el('span', 'spick-rel mono', d.release), mid, el('span', `tint spick-btn ${cur ? 'up' : going ? 'busy' : 'go'}`, cur ? 'current' : going ? 'deploying' : word));
       return row;
     });
   }
@@ -5037,7 +5039,14 @@
       pickEl = null;
       dp.built = null;
     }
-    if (dp.built && (dp.sig === sig || dp.picker)) return dp.built;
+    if (dp.built && (dp.sig === sig || dp.picker)) {
+      const now = Date.now();
+      for (const a of dp.built.querySelectorAll('.s-age[data-at]')) {
+        const word = roughAgo(a.dataset.at, now);
+        if (a.textContent !== word) a.textContent = word;
+      }
+      return dp.built;
+    }
     const held = document.activeElement && document.activeElement.closest ? document.activeElement.closest('.scard') : null;
     if (held) queueMicrotask(() => focusSlot(held.dataset.slot));
     const sec = el('section', 'grow dpsec');
@@ -5847,13 +5856,16 @@
     b.disabled = false;
     b.textContent = word;
   }
+  function holdDialog(d, on) {
+    for (const x of d.querySelectorAll('.x, .foot button[type="button"]')) x.disabled = on;
+  }
   function openSlotDeploy(version, slot) {
     if (dp.busy[slot]) return;
     dp.pick = version;
     dp.go = slot;
     document.getElementById('slot-deploy-title').textContent = `deploy ${version} to ${slot}`;
     idle($slotGo, 'deploy');
-    document.getElementById('slot-deploy-cancel').disabled = false;
+    holdDialog($slotDeploy, false);
     $slotDeploy.showModal();
     document.getElementById('slot-deploy-cancel').focus();
   }
@@ -5862,10 +5874,11 @@
     document.getElementById('slot-promote-title').textContent = `promote ${version}`;
     document.getElementById('slot-promote-voice').checked = false;
     idle($promoteGo, 'promote');
-    document.getElementById('slot-promote-no').disabled = false;
+    holdDialog($slotPromote, false);
     $slotPromote.showModal();
   }
   $slotDeploy.addEventListener('cancel', (e) => { if ($slotGo.disabled) e.preventDefault(); });
+  $slotPromote.addEventListener('cancel', (e) => { if ($promoteGo.disabled) e.preventDefault(); });
   $slotDeploy.addEventListener('close', () => focusSlot(dp.go));
   $slotPromote.addEventListener('close', () => focusSlot('main'));
   for (const id of ['slot-deploy-x', 'slot-deploy-cancel']) document.getElementById(id).addEventListener('click', () => $slotDeploy.close());
@@ -5875,24 +5888,22 @@
     if ($slotGo.disabled) return;
     const version = dp.pick;
     const slot = dp.go;
-    const cancel = document.getElementById('slot-deploy-cancel');
     $slotGo.disabled = true;
     $slotGo.textContent = 'deploying';
-    cancel.disabled = true;
+    holdDialog($slotDeploy, true);
     await deploySlot(version, slot);
     if (dp.pick !== version || dp.go !== slot) return;
     idle($slotGo, 'deploy');
-    cancel.disabled = false;
+    holdDialog($slotDeploy, false);
     if ($slotDeploy.open) $slotDeploy.close();
   });
   document.getElementById('slot-promote-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     if ($promoteGo.disabled) return;
     const version = dp.promote;
-    const cancel = document.getElementById('slot-promote-no');
     $promoteGo.disabled = true;
     $promoteGo.textContent = 'promoting';
-    cancel.disabled = true;
+    holdDialog($slotPromote, true);
     dp.busy.main = version;
     render();
     try {
@@ -5910,7 +5921,7 @@
       delete dp.busy.main;
       if (dp.promote === version) {
         idle($promoteGo, 'promote');
-        cancel.disabled = false;
+        holdDialog($slotPromote, false);
       }
       render();
     }
