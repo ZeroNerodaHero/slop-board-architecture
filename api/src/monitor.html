@@ -5813,14 +5813,15 @@
   const carriedVersion = (build, data) => [...new Set(data.machines.filter((m) => m.pages && m.pages.version && m.pages.current === build).map((m) => m.pages.version))];
 
   const rowVersion = (build, data) => {
+    const offered = [...new Set(sendable(data).map((d) => d.release))].filter((r) => /^v[1-9]\d{0,6}$/.test(r));
     const carried = carriedVersion(build, data);
     if (carried.length) {
-      const offered = carried.length === 1 && pickable(data).some((d) => d.release === carried[0]);
-      return offered ? { version: carried[0], why: '' } : { version: '', why: carried.length > 1 ? 'several versions for this build' : 'no version for this build' };
+      const ok = carried.length === 1 && offered.includes(carried[0]);
+      return ok ? { version: carried[0], why: '' } : { version: '', why: carried.length > 1 ? 'several versions for this build' : 'no version for this build' };
     }
-    const hits = [...new Set(pickable(data).filter((d) => !!build && d.commit.startsWith(build)).map((d) => d.release))];
-    if (hits.length === 1) return { version: hits[0], why: '' };
-    return { version: '', why: hits.length ? 'several versions for this build' : 'no version for this build' };
+    const hits = [...new Set(sendable(data).filter((d) => !!build && d.commit.startsWith(build)).map((d) => d.release))];
+    if (hits.length === 1 && offered.includes(hits[0])) return { version: hits[0], why: '' };
+    return { version: '', why: hits.length > 1 ? 'several versions for this build' : 'no version for this build' };
   };
 
   const buildBlocked = (build) => (!BUILD_HEX.test(build) ? 'no image for this build' : !st.edit ? 'edit with github to deploy' : !slotInfo().slots.length ? 'slot states not loaded' : '');
