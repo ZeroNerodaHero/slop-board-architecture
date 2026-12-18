@@ -484,7 +484,7 @@ async fn call_runner(ctl: &Ctl, plan: &Plan) -> Result<(), RunError> {
         .json(&wire)
         .send()
         .await
-        .map_err(|e| if e.is_timeout() { RunError::TimedOut } else { RunError::Failed("runner is unreachable".into()) })?;
+        .map_err(|e| if e.is_timeout() && !e.is_connect() { RunError::TimedOut } else { RunError::Failed("runner is unreachable".into()) })?;
     if res.status() == reqwest::StatusCode::LOCKED {
         return Err(RunError::Busy);
     }
@@ -1196,6 +1196,21 @@ mod tests {
         assert_eq!((beta["version"].as_str(), beta["failed"].as_bool(), beta["timed_out"].as_bool()), (Some(""), Some(false), Some(true)));
         let audit = std::fs::read_to_string(dir.join("slot-audit.jsonl")).unwrap();
         assert!(audit.lines().any(|l| l.contains("\"status\":\"timed out\"") && l.contains("\"version\":\"v40\"")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_connect_that_never_finishes_is_unreachable_not_timed_out() {
+        let dir = test_dir("connect");
+        let hang = reqwest::Client::builder().connect_timeout(Duration::from_millis(300)).timeout(Duration::from_secs(5)).build().unwrap();
+        let base = listen(router(dir.clone(), "0123456789abcdef".into(), "http://192.0.2.1:9".into(), "runner-token-0123456789abcdef0123".into(), None, hang)).await;
+        let (status, body) = post_json(&base, "/api/monitor/slots/deploy", Some("0123456789abcdef"), json!({ "slot": "beta", "version": "v41" })).await;
+        assert_eq!((status, body["error"].as_str()), (StatusCode::SERVICE_UNAVAILABLE, Some("runner is unreachable")), "no script started, so this is not a run that may still finish");
+        let beta = state_of(&dir)["current"]["beta"].clone();
+        assert_eq!((beta["failed"].as_bool(), beta["timed_out"].as_bool()), (Some(true), Some(false)));
+        let audit = std::fs::read_to_string(dir.join("slot-audit.jsonl")).unwrap();
+        assert!(audit.lines().any(|l| l.contains("\"status\":\"error\"") && l.contains("runner is unreachable")));
+        assert!(!audit.contains("timed out"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
