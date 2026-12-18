@@ -537,7 +537,7 @@
   .afclear[aria-pressed="true"] { color: var(--t1); border-color: var(--blue); }
   .slot-strip { flex: none; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-bottom: 6px; }
   .scard-wrap { position: relative; min-width: 0; }
-  .scard { width: 100%; min-width: 0; display: flex; flex-direction: column; gap: 5px; padding: 10px 11px; background: var(--bg2); border: 1px solid var(--stroke); border-top: 2px solid var(--stroke); color: var(--t1); font: 13px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; text-align: left; cursor: pointer; transition: border-color .12s, background .12s; }
+  .scard { width: 100%; height: 100%; min-width: 0; display: flex; flex-direction: column; gap: 5px; padding: 10px 11px; background: var(--bg2); border: 1px solid var(--stroke); border-top: 2px solid var(--stroke); color: var(--t1); font: 13px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; text-align: left; cursor: pointer; transition: border-color .12s, background .12s; }
   .scard.up { border-top-color: var(--up); } .scard.warn, .scard.busy { border-top-color: var(--warn); } .scard.down { border-top-color: var(--down); }
   .scard:hover { background: var(--bg3); border-color: var(--t3); }
   .scard[aria-expanded="true"] { background: var(--bg3); border-color: var(--blue); }
@@ -551,10 +551,10 @@
   .tint.go { color: var(--blue); background: rgb(79 139 255 / .1); border-color: var(--blue); }
   .spill { font-weight: 700; letter-spacing: .02em; }
   .scard .s-rel { display: block; font-size: 19px; font-weight: 700; line-height: 1.1; color: var(--t1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .scard .s-rel.none { font-size: 15px; font-weight: 500; color: var(--t3); }
+  .scard .s-rel.none { font-size: 15px; line-height: calc(19px * 1.1); font-weight: 500; color: var(--t3); }
   .scard .s-meta { display: flex; gap: 6px; align-items: center; min-width: 0; overflow: hidden; white-space: nowrap; font-size: 11px; color: var(--t2); }
   .scard .s-meta .sha { color: var(--blue); }
-  .scard .s-foot { font-variant-numeric: tabular-nums; display: flex; justify-content: space-between; gap: 6px; margin-top: 2px; font-size: 11px; color: var(--t3); white-space: nowrap; }
+  .scard .s-foot { font-variant-numeric: tabular-nums; display: flex; justify-content: space-between; gap: 6px; margin-top: auto; padding-top: 2px; font-size: 11px; color: var(--t3); white-space: nowrap; }
   .scard .s-foot span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .spick { position: fixed; inset: auto; margin: 0; padding: 0; width: 340px; max-width: calc(100vw - 16px); background: var(--bg2); color: var(--t1); border: 1px solid var(--blue); font: 13px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; flex-direction: column; }
   .spick:popover-open { display: flex; }
@@ -580,8 +580,41 @@
   .dpopen { padding: 8px 10px 10px; display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--t2); }
   .dpopen .line { display: flex; gap: 8px; align-items: baseline; }
   .dpopen b { flex: none; width: 76px; color: var(--t1); font-weight: 500; }
-  .slotflags { margin-top: 18px; }
-  .slotflags input { width: auto; }
+  #view-settings::before { content: "⚙" / ""; margin-right: 6px; }
+  .setv { flex: 1 1 auto; min-height: 0; margin: -10px -12px; display: grid; grid-template-columns: 220px 1fr; }
+  .setnav { background: var(--bg2); border-right: 1px solid var(--stroke); padding: 12px 8px; display: flex; flex-direction: column; gap: 3px; min-height: 0; }
+  .sethd { font-size: 11px; letter-spacing: .04em; color: var(--t3); padding: 4px 10px 6px; font-weight: 700; }
+  .setitem { background: none; border: 1px solid transparent; text-align: left; padding: 7px 10px; color: var(--t2); display: flex; align-items: center; justify-content: space-between; font-size: 12.5px; }
+  .setitem[aria-current="page"] { background: rgb(79 139 255 / .12); border-color: rgb(79 139 255 / .4); color: var(--t1); font-weight: 600; }
+  .setitem .mono { font-size: 11px; color: var(--t3); font-variant-numeric: tabular-nums; }
+  .setbody { overflow: auto; min-height: 0; padding: 16px 20px; display: flex; flex-direction: column; gap: 14px; }
+  .sethead { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .settitle { font-size: 16px; font-weight: 700; color: var(--t1); }
+  .sethead .afclear { padding: 5px 10px; background: var(--bg2); color: var(--t1); }
+  .sethead .afclear:hover { background: var(--bg3); }
+  .sethead .afclear:disabled { opacity: .5; cursor: not-allowed; }
+  .setkeys { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .setkey { background: var(--bg2); border: 1px solid var(--stroke); padding: 10px 12px; display: flex; align-items: center; font-size: 12.5px; font-weight: 700; white-space: pre; }
+  .setkey i { width: 7px; height: 7px; margin-right: 10px; border-radius: 50%; flex: none; background: var(--blue); }
+  .setkey i.main { background: var(--up); }
+  .setfilters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .setfilters .afclear { padding: 4px 9px; font-size: 11.5px; background: var(--bg2); }
+  .setfilters .afclear[aria-pressed="true"] { background: rgb(79 139 255 / .14); }
+  .setn { display: inline-block; min-width: 4ch; font-variant-numeric: tabular-nums; }
+  .setcards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 9px; }
+  .setcard { background: var(--bg2); border: 1px solid var(--stroke); padding: 10px 11px; display: flex; flex-direction: column; gap: 8px; }
+  .setname { font-weight: 700; font-size: 13px; }
+  .setrow { display: flex; align-items: center; justify-content: space-between; padding-top: 6px; border-top: 1px solid rgb(42 47 58 / .55); font-size: 11.5px; color: var(--t2); }
+  .setsw { position: relative; width: 32px; height: 18px; flex: none; padding: 0; background: var(--bg); border: 1px solid var(--stroke); border-radius: 999px; transition: background .14s, border-color .14s; }
+  .setsw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--t3); transition: transform .14s, background .14s; }
+  .setsw.ai[aria-checked="true"] { background: rgb(79 139 255 / .25); border-color: var(--blue); }
+  .setsw.ai[aria-checked="true"]::after { transform: translateX(14px); background: var(--blue); }
+  .setsw.main[aria-checked="true"] { background: rgb(63 185 80 / .24); border-color: var(--up); }
+  .setsw.main[aria-checked="true"]::after { transform: translateX(14px); background: var(--up); }
+  .setsw[aria-busy="true"] { opacity: .6; }
+  .setsw:disabled { opacity: .5; cursor: not-allowed; }
+  @media (max-width: 980px) { .setcards { grid-template-columns: repeat(2, 1fr); } }
+  @media (max-width: 720px) { .views { min-width: 0; max-width: 100%; overflow-x: auto; scrollbar-width: none; } .setv { grid-template-columns: 1fr; } .setnav { display: none; } .setkeys, .setcards { grid-template-columns: 1fr; } }
   #slot-deploy, #slot-promote { width: min(24rem, calc(100vw - 2rem)); background: var(--bg2); color: var(--t1); border: 1px solid var(--t3); padding: 16px; box-sizing: border-box; }
   #slot-deploy::backdrop, #slot-promote::backdrop { background: rgb(15 17 21 / .7); }
   #slot-deploy .title, #slot-promote .title { margin: 0 36px 14px 0; padding-left: 8px; border-left: 2px solid var(--blue); font-weight: 600; line-height: 1.2; }
@@ -704,6 +737,7 @@
     { id: 'calls', label: 'Calls' },
     { id: 'deploys', label: 'Deploys' },
     { id: 'mod', label: 'mod' },
+    { id: 'settings', label: 'settings' },
   ];
   const DIRS = [['in', 'client → backend'], ['out', 'backend → client'], ['inter', 'between services']];
   const DIR_NAME = Object.fromEntries(DIRS);
@@ -1035,7 +1069,7 @@
     history[push ? 'pushState' : 'replaceState'](null, '', p.toString() ? `#${p}` : location.pathname);
   }
   const allAllowed = () => sel.tab !== 'host';
-  const everyBox = () => sel.tab === 'containers' || sel.tab === 'deploys' || sel.tab === 'mod';
+  const everyBox = () => sel.tab === 'containers' || sel.tab === 'deploys' || sel.tab === 'mod' || sel.tab === 'settings';
   function boxShown() {
     if (!state || !state.targets.length) return ALL;
     if (everyBox()) return ALL;
@@ -4762,41 +4796,6 @@
     return tr;
   }
 
-  function slotFlags() {
-    const info = slotInfo();
-    if (!info.services.length) return el('div');
-    const blk = el('div', 'slotflags');
-    blk.append(el('h2', null, 'services'));
-    const table = el('table', 'dps');
-    const head = el('tr');
-    head.append(el('th', null, 'service'), el('th', null, 'ai can deploy'), el('th', null, 'follows main promote'));
-    const thead = el('thead');
-    thead.append(head);
-    const body = el('tbody');
-    for (const row of info.services) {
-      const tr = el('tr');
-      const ai = document.createElement('input');
-      ai.type = 'checkbox';
-      ai.checked = row.ai;
-      ai.setAttribute('aria-label', `${row.service} ai can deploy`);
-      ai.addEventListener('change', () => saveFlag(row.service, ai.checked, row.promote, ai));
-      const follow = document.createElement('input');
-      follow.type = 'checkbox';
-      follow.checked = row.promote;
-      follow.setAttribute('aria-label', `${row.service} follows main promote`);
-      follow.addEventListener('change', () => saveFlag(row.service, row.ai, follow.checked, follow));
-      const aiTd = el('td');
-      const followTd = el('td');
-      aiTd.append(ai);
-      followTd.append(follow);
-      tr.append(el('td', 'mono', row.service), aiTd, followTd);
-      body.append(tr);
-    }
-    table.append(thead, body);
-    blk.append(table);
-    return blk;
-  }
-
   async function deploySlot(version, slot) {
     dp.busy[slot] = version;
     render();
@@ -4815,25 +4814,6 @@
     } finally {
       delete dp.busy[slot];
       render();
-    }
-  }
-
-  async function saveFlag(service, ai, promote, box) {
-    try {
-      const r = await sendJson('/api/monitor/slots/flags', { services: [{ service, ai, promote }] });
-      if (!r.ok) {
-        box.checked = !box.checked;
-        note(str(r.data.error) || 'could not save');
-        return;
-      }
-      const row = slotInfo().services.find((s) => s.service === service);
-      if (row) {
-        row.ai = ai;
-        row.promote = promote;
-      }
-    } catch (e) {
-      box.checked = !box.checked;
-      if (e.message !== 'signed out') note('could not reach stats');
     }
   }
 
@@ -5086,7 +5066,7 @@
       t.setAttribute('aria-pressed', String(dp.all));
       h.append(t);
     }
-    dblk.append(h, deployTable(data, reporting, counts, shown), slotFlags());
+    dblk.append(h, deployTable(data, reporting, counts, shown));
     body.append(dblk);
     for (const m of [...data.machines].sort((a, b) => (b.hub - a.hub) || (!!b.pages - !!a.pages) || a.name.localeCompare(b.name))) body.append(releasesTable(m, data, counts));
     body.append(eventsTable(data));
@@ -5150,6 +5130,216 @@
       seg.append(b);
     }
     return seg;
+  }
+
+  const st = { edit: false, rows: null, error: null, at: 0, gen: 0, filter: 'all', shown: null, want: new Map(), saving: new Set(), built: null, sig: '', focus: null, ui: null };
+  const SET_FILTERS = [['all', 'all'], ['ai', 'ai can deploy'], ['main', 'follows main'], ['manual', 'manual']];
+  document.addEventListener('focusin', (e) => { st.focus = e.target.closest && e.target.closest('.setv') ? e.target.dataset.key || null : null; });
+  document.addEventListener('pointerdown', (e) => { if (!(e.target.closest && e.target.closest('.setv [data-key]'))) st.focus = null; });
+
+  async function loadSettings(force) {
+    if (!force && Date.now() - st.at < DEPLOYS_EVERY) return false;
+    st.at = Date.now();
+    const gen = st.gen;
+    try {
+      const raw = obj(await getJson('/api/monitor/slots'));
+      if (gen !== st.gen) return false;
+      st.rows = list(raw.services).filter((s) => s && s.service).map((s) => ({ service: str(s.service), ai: s.ai === true, promote: s.promote === true, default_ai: s.default_ai === true, default_promote: s.default_promote === true }));
+      st.error = null;
+      problems.delete('settings');
+    } catch (e) {
+      if (e.message === 'signed out') throw e;
+      st.at = 0;
+      st.error = 'could not load the services';
+      problems.set('settings', `${st.error}: ${e.message}`);
+    }
+    return true;
+  }
+
+  function flagsNow() {
+    return (st.rows || []).map((s) => ({ ...s, ...(st.want.get(s.service) || {}) }));
+  }
+
+  function flagsPass(s, f) {
+    return f === 'ai' ? s.ai : f === 'main' ? s.promote : f === 'manual' ? !s.ai && !s.promote : true;
+  }
+
+  function pickFilter(f) {
+    st.filter = f;
+    st.shown = flagsNow().filter((s) => flagsPass(s, f)).map((s) => s.service);
+    render();
+  }
+
+  function flip(service, key) {
+    if (!st.edit) return;
+    const cur = flagsNow().find((s) => s.service === service);
+    if (!cur) return;
+    st.want.set(service, { ai: cur.ai, promote: cur.promote, [key]: !cur[key] });
+    render();
+    saveFlags(service);
+  }
+
+  async function saveFlags(service) {
+    if (st.saving.has(service) || !st.want.has(service)) return;
+    const sent = { ...st.want.get(service) };
+    st.saving.add(service);
+    st.gen += 1;
+    render();
+    let ok = false;
+    let msg = '';
+    try {
+      const r = await sendJson('/api/monitor/slots/flags', { services: [{ service, ai: sent.ai, promote: sent.promote }] });
+      ok = r.ok;
+      if (!ok) msg = str(r.data.error) || 'could not save';
+    } catch (e) {
+      if (e.message !== 'signed out') msg = 'could not reach stats';
+    } finally {
+      st.saving.delete(service);
+      st.gen += 1;
+      const row = (st.rows || []).find((s) => s.service === service);
+      const now = st.want.get(service);
+      if (row && ok) {
+        row.ai = sent.ai;
+        row.promote = sent.promote;
+      }
+      if (row && now) {
+        const next = ok ? now : { ai: now.ai === sent.ai ? row.ai : now.ai, promote: now.promote === sent.promote ? row.promote : now.promote };
+        if (next.ai === row.ai && next.promote === row.promote) st.want.delete(service);
+        else st.want.set(service, next);
+      } else st.want.delete(service);
+      render();
+    }
+    if (msg) note(msg);
+    if (st.want.has(service)) saveFlags(service);
+  }
+
+  async function resetWrite(run) {
+    st.gen += 1;
+    try {
+      const r = await run();
+      if (!r.ok) {
+        note(str(r.data.error) || 'could not save');
+        return false;
+      }
+      for (const s of st.rows || []) {
+        s.ai = s.default_ai;
+        s.promote = s.default_promote;
+        st.want.delete(s.service);
+      }
+      st.shown = flagsNow().filter((s) => flagsPass(s, st.filter)).map((s) => s.service);
+      return true;
+    } catch (e) {
+      if (e.message !== 'signed out') note('could not reach stats');
+      return false;
+    } finally {
+      st.gen += 1;
+      render();
+    }
+  }
+
+  function resetFlags() {
+    if (!st.edit) return;
+    const rows = st.rows || [];
+    ask(`reset all ${rows.length} services to defaults?`, 'reset', () => sendJson('/api/monitor/slots/flags', { services: rows.map((s) => ({ service: s.service, ai: s.default_ai, promote: s.default_promote })) }), resetWrite);
+  }
+
+  function settingsTab() {
+    const rows = flagsNow();
+    if (st.rows && !st.shown) st.shown = rows.filter((s) => flagsPass(s, st.filter)).map((s) => s.service);
+    const known = new Set(rows.map((s) => s.service));
+    const shown = (st.shown || []).filter((n) => known.has(n));
+    const sig = JSON.stringify([!!st.rows, st.error, st.filter, shown]);
+    if (!st.built || st.sig !== sig) settingsBuild(sig, rows, shown);
+    settingsFill(rows);
+    return st.built;
+  }
+
+  function settingsBuild(sig, rows, shown) {
+    const sec = el('section', 'setv');
+    const nav = el('nav', 'setnav');
+    nav.setAttribute('aria-label', 'settings');
+    const item = el('div', 'setitem');
+    item.setAttribute('aria-current', 'page');
+    const total = el('span', 'mono');
+    item.append(el('span', null, 'deploy permissions'), total);
+    nav.append(el('div', 'sethd', 'settings'), item);
+    const body = el('div', 'setbody');
+    body.dataset.scroll = 'settings';
+    sec.append(nav, body);
+    const ui = { total, reset: null, keys: {}, counts: {}, sws: [] };
+    st.built = sec;
+    st.sig = sig;
+    st.ui = ui;
+    if (!st.rows) {
+      body.append(el('p', st.error ? 'note' : 'dim', st.error || 'loading'));
+      return;
+    }
+    const head = el('div', 'sethead');
+    ui.reset = button('afclear', 'reset defaults', resetFlags);
+    ui.reset.dataset.key = 'reset';
+    head.append(el('h2', 'settitle', 'deploy permissions'), ui.reset);
+    const keys = el('div', 'setkeys');
+    for (const [cls, label] of [['ai', 'ai can deploy'], ['main', 'follows main promote']]) {
+      const k = el('div', 'setkey');
+      ui.keys[cls] = el('span', 'setn');
+      k.append(el('i', cls), el('span', null, `${label} `), ui.keys[cls]);
+      keys.append(k);
+    }
+    const filters = el('div', 'setfilters');
+    filters.setAttribute('role', 'group');
+    filters.setAttribute('aria-label', 'show services');
+    for (const [f, label] of SET_FILTERS) {
+      const b = button('afclear', `${label} `, () => pickFilter(f));
+      const count = el('span', 'setn');
+      b.append(count);
+      ui.counts[f] = count;
+      b.dataset.key = `filter|${f}`;
+      b.setAttribute('aria-pressed', String(st.filter === f));
+      filters.append(b);
+    }
+    const cards = el('div', 'setcards');
+    for (const name of shown) {
+      const card = el('div', 'setcard');
+      card.append(el('div', 'setname mono', name));
+      for (const [key, cls, label] of [['ai', 'ai', 'ai can deploy'], ['promote', 'main', 'follows main promote']]) {
+        const line = el('div', 'setrow');
+        const sw = button(`setsw ${cls}`, null, () => flip(name, key));
+        sw.dataset.key = `${name}|${key}`;
+        sw.setAttribute('role', 'switch');
+        sw.setAttribute('aria-label', `${name} ${label}`);
+        ui.sws.push({ sw, name, key });
+        line.append(el('span', null, label), sw);
+        card.append(line);
+      }
+      cards.append(card);
+    }
+    body.append(head, keys, filters, shown.length ? cards : el('p', 'dim', 'no services'));
+    if (st.focus) requestAnimationFrame(() => {
+      const a = document.activeElement;
+      if (!sec.isConnected || !st.focus || (a && a !== document.body && !sec.contains(a))) return;
+      const b = sec.querySelector(`[data-key="${st.focus}"]`);
+      if (b && a !== b) b.focus();
+    });
+  }
+
+  function settingsFill(rows) {
+    const ui = st.ui;
+    ui.total.textContent = String(rows.length);
+    if (!st.rows) return;
+    const n = { all: rows.length, ai: 0, main: 0, manual: 0 };
+    for (const s of rows) for (const f of ['ai', 'main', 'manual']) if (flagsPass(s, f)) n[f] += 1;
+    ui.reset.disabled = !st.edit || st.saving.size > 0;
+    ui.keys.ai.textContent = `(${n.ai})`;
+    ui.keys.main.textContent = `(${n.main})`;
+    for (const [f] of SET_FILTERS) ui.counts[f].textContent = `(${n[f]})`;
+    const by = new Map(rows.map((s) => [s.service, s]));
+    for (const { sw, name, key } of ui.sws) {
+      const s = by.get(name);
+      sw.setAttribute('aria-checked', String(!!(s && s[key])));
+      sw.disabled = !st.edit;
+      if (st.saving.has(name)) sw.setAttribute('aria-busy', 'true');
+      else sw.removeAttribute('aria-busy');
+    }
   }
 
   async function sendJson(url, body) {
@@ -5388,7 +5578,7 @@
   function renderNav(shown) {
     renderSite(shown);
     renderPicker(shown);
-    $ranges.hidden = (sel.tab === 'containers' && sel.cview !== 'table') || sel.tab === 'deploys' || sel.tab === 'mod';
+    $ranges.hidden = (sel.tab === 'containers' && sel.cview !== 'table') || sel.tab === 'deploys' || sel.tab === 'mod' || sel.tab === 'settings';
     if ($ranges.dataset.sig !== sel.range) {
       $ranges.dataset.sig = sel.range;
       $ranges.replaceChildren(...Object.keys(RANGES).map((r) => {
@@ -5422,6 +5612,10 @@
       const on = id === sel.tab;
       b.setAttribute('aria-selected', String(on));
       b.tabIndex = on ? 0 : -1;
+      if (on && $views.dataset.on !== id) {
+        $views.dataset.on = id;
+        requestAnimationFrame(() => { if ($views.scrollWidth > $views.clientWidth) b.scrollIntoView({ block: 'nearest', inline: 'nearest' }); });
+      }
       b.replaceChildren(document.createTextNode(TABS.find((x) => x.id === id).label));
     }
     $main.setAttribute('aria-labelledby', `view-${sel.tab}`);
@@ -5494,6 +5688,8 @@
       mount([guard('mod', () => modTab())]);
     } else if (sel.tab === 'deploys') {
       mount([guard('deploys', () => deploysTab())]);
+    } else if (sel.tab === 'settings') {
+      mount([guard('settings', () => settingsTab())]);
     } else if (sel.tab === 'containers') {
       mount(containersTab(shown, now));
     } else {
@@ -5730,6 +5926,7 @@
       else for (const b of boxesShown()) jobs.push(loadSeries(b, force));
     }
     if (sel.tab === 'deploys') jobs.push(loadDeploys(force), loadMachines(force));
+    if (sel.tab === 'settings') jobs.push(loadSettings(force));
     if (sel.tab === 'mod') jobs.push(loadMod(force));
     const v = views[sel.tab];
     if (v) jobs.push(loadTimings(force).then(async (changed) => { if (changed && v.open) await loadDetail(v); return changed; }));
@@ -5780,7 +5977,7 @@
 
   function note(text) {
     document.getElementById('note-text').textContent = text;
-    $note.showModal();
+    if (!$note.open) $note.showModal();
     document.getElementById('note-ok').focus();
   }
 
@@ -5824,18 +6021,20 @@
   const $ask = document.getElementById('ask');
   const $askYes = document.getElementById('ask-yes');
   let asking = null;
-  function ask(text, yes, run) {
+  let askWrite = modWrite;
+  function ask(text, yes, run, write) {
     document.getElementById('ask-text').textContent = text;
     $askYes.textContent = yes;
     $askYes.disabled = false;
     asking = run;
+    askWrite = write || modWrite;
     $ask.showModal();
     document.getElementById('ask-no').focus();
   }
   $askYes.addEventListener('click', async () => {
     if (!asking || $askYes.disabled) return;
     $askYes.disabled = true;
-    await modWrite(asking);
+    await askWrite(asking);
     asking = null;
     $ask.close();
   });
@@ -5967,6 +6166,8 @@
   async function loadGitHub() {
     try {
       const me = await getJson('/api/monitor/me');
+      st.edit = !!(me.github && me.editing === 'on');
+      render();
       renderGitHub(me);
       renderMe(me);
     } catch (e) {
