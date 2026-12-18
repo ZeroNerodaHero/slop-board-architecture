@@ -43,9 +43,10 @@ interface PersonRowProps {
   onPick?: () => void;
   size?: 'row' | 'card';
   note?: ReactNode;
+  stretch?: boolean;
 }
 
-export function PersonRow({ id, name, verified, oauthVerified, avatar, presence, onPick, size = 'row', note }: PersonRowProps) {
+export function PersonRow({ id, name, verified, oauthVerified, avatar, presence, onPick, size = 'row', note, stretch }: PersonRowProps) {
   const card = size === 'card';
   return (
     <Link
@@ -53,7 +54,8 @@ export function PersonRow({ id, name, verified, oauthVerified, avatar, presence,
       to={`/profile/${encodeURIComponent(name)}`}
       onClick={onPick}
       className={cn(
-        'flex min-w-0 flex-1 items-center gap-2.5 rounded-card border border-transparent outline-none focus-visible:border-primaryBlue',
+        'flex min-w-0 flex-1 items-center gap-2.5 rounded-card border border-transparent outline-none',
+        stretch ? "after:absolute after:inset-0 after:content-['']" : 'focus-visible:border-primaryBlue',
         card && 'gap-3'
       )}
     >

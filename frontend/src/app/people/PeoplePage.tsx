@@ -16,7 +16,7 @@ const GUESS = 8;
 
 const PersonTile = memo(function PersonTile({ person: p }: { person: Person }) {
   return (
-    <article id={`person-${p.name}`} data-presence={p.presence} className={cn(CARD_LINK, 'flex items-center gap-2 p-3')}>
+    <article id={`person-${p.name}`} data-presence={p.presence} className={cn(CARD_LINK, 'relative flex items-center gap-2 p-3')}>
       <PersonRow
         id={`person-link-${p.name}`}
         name={p.name}
@@ -25,8 +25,9 @@ const PersonTile = memo(function PersonTile({ person: p }: { person: Person }) {
         avatar={p.avatar}
         presence={p.presence}
         size="card"
+        stretch
       />
-      <FollowButton id={`person-follow-${p.name}`} name={p.name} small className="self-start" />
+      <FollowButton id={`person-follow-${p.name}`} name={p.name} small className="relative self-start" />
     </article>
   );
 });
