@@ -30,10 +30,10 @@ function Lines({ lines, clamp, lineH, className }: { lines: string[]; clamp: num
   )
 }
 
-function Pic({ src, className, style }: { src: string; className?: string; style?: CSSProperties }) {
+function Pic({ src, className, style, lead = false }: { src: string; className?: string; style?: CSSProperties; lead?: boolean }) {
   return (
     <span className={cn('block shrink-0 overflow-hidden border border-primaryStroke bg-backgroundTertiary', className)} style={style}>
-      <img src={src} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover" />
+      <img src={src} alt="" loading={lead ? 'eager' : 'lazy'} decoding="async" className="h-full w-full object-cover" />
     </span>
   )
 }
@@ -62,8 +62,8 @@ function Strip({ pics, count, className, style }: { pics: string[]; count: numbe
   const shown = pics.slice(0, Math.max(1, count))
   return (
     <span className={cn('grid min-h-0 min-w-0 gap-1.5 overflow-hidden', className)} style={{ ...style, gridTemplateColumns: 'repeat(' + shown.length + ', minmax(0, 1fr))' }}>
-      {shown.map((pic) => (
-        <Pic key={pic} src={pic} className="h-full w-full" />
+      {shown.map((pic, i) => (
+        <Pic key={pic} src={pic} lead={i === 0} className="h-full w-full" />
       ))}
     </span>
   )
@@ -89,8 +89,8 @@ const Display = memo(function Display({ item, place, w, h }: { item: BulletinIte
         {pics.length && tall ? <Strip pics={pics} count={topCount} className="w-full shrink-0" style={{ height: topH }} /> : null}
         {pics.length && !tall ? (
           <span className="grid h-full w-[40%] shrink-0 gap-1.5 overflow-hidden" style={{ gridTemplateRows: 'repeat(' + sideCount + ', minmax(0, 1fr))' }}>
-            {pics.slice(0, sideCount).map((pic) => (
-              <Pic key={pic} src={pic} className="h-full w-full" />
+            {pics.slice(0, sideCount).map((pic, i) => (
+              <Pic key={pic} src={pic} lead={i === 0} className="h-full w-full" />
             ))}
           </span>
         ) : null}
@@ -151,7 +151,7 @@ const Ad = memo(function Ad({ item, place, w, h, phone }: { item: BulletinItem; 
           {text ? <span className={cn('min-h-0 min-w-0 overflow-hidden', mode === 'side' ? 'flex-1' : 'shrink-0')}>{text}</span> : mode === 'side' ? <span className="flex-1" /> : null}
           {mode === 'side' && lead ? (
             <span className="block h-full shrink-0" style={{ width: sideW }}>
-              <Pic src={lead} className="h-full w-full" />
+              <Pic src={lead} lead className="h-full w-full" />
             </span>
           ) : null}
           {mode === 'poster' ? <Strip pics={pics} count={posterCount} className="w-full shrink-0" style={{ height: posterH }} /> : null}
