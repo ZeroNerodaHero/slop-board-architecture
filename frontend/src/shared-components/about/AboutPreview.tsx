@@ -16,7 +16,7 @@ import { useStackedWindow } from '@/shared-components/useStackedWindow';
 import { cn } from '@/utils/cn';
 
 import { AboutDoc } from './AboutDoc';
-import { TOOL } from './BlockTools';
+import { TOOL } from './tool';
 import type { PageMeta } from './BlockView';
 import { SplitPublish, splitSide } from './PresetParts';
 

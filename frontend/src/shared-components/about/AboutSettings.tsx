@@ -8,7 +8,7 @@ import { SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/Mobil
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
-import { TOOL } from './BlockTools';
+import { TOOL } from './tool';
 import type { PageMeta } from './BlockView';
 import { PresetLive } from './PresetParts';
 import { ReplacePresetConfirm } from './ReplacePresetConfirm';

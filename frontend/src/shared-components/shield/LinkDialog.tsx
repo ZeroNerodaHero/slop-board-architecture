@@ -2,7 +2,7 @@ import { RiCloseLine } from '@remixicon/react';
 import { type MouseEvent, type PointerEvent, type ReactNode, type SyntheticEvent, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
-import { TOOL } from '@/shared-components/about/BlockTools';
+import { TOOL } from '@/shared-components/about/tool';
 import { focusOnOpen, MODAL_BODY, SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet';
 import { cn } from '@/utils/cn';
 

@@ -12,20 +12,7 @@ import {
 } from '@remixicon/react';
 import { type KeyboardEvent, type ReactNode, useRef, useState } from 'react';
 
-import {
-  type AboutBlock,
-  ALIGNS,
-  type BlockKind,
-  FONT_WORD,
-  FONTS,
-  PAD_MAX,
-  PAD_MIN,
-  PAD_STEP,
-  VALIGNS,
-  WANTS,
-  cleanLink,
-  isVideo
-} from '@/infra/about-blocks';
+import { type AboutBlock, ALIGNS, type BlockKind, FONT_WORD, FONTS, PAD_MAX, PAD_MIN, PAD_STEP, VALIGNS, WANTS, cleanLink, isVideo } from '@/infra/about-blocks';
 import { Button } from '@/shared-components/Button';
 import { INPUT } from '@/shared-components/input';
 import { Segmented } from '@/shared-components/Segmented';
@@ -36,9 +23,6 @@ import { cn } from '@/utils/cn';
 
 import { ColorPick } from './ColorPick';
 import { ColorPop, popFocusables } from './ColorPop';
-
-export const TOOL =
-  'flex size-7 max-md:size-11 items-center justify-center rounded-control border border-primaryStroke bg-backgroundSecondary text-textSecondary transition-colors hover:border-primaryBlue hover:text-textPrimary disabled:opacity-40 disabled:hover:border-primaryStroke';
 
 const ROW = 'grid grid-cols-[3rem_minmax(0,1fr)] items-center gap-2';
 const KEY = 'text-xs text-textTertiary';

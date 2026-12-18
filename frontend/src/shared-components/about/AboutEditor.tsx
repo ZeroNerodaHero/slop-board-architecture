@@ -83,7 +83,7 @@ import { AboutSheet } from './AboutSheet';
 import { BlockActions } from './BlockActions';
 import { BlockDock } from './BlockDock';
 import { BlockModal } from './BlockModal';
-import { TOOL } from './BlockTools';
+import { TOOL } from './tool';
 import { BlockView, type PageMeta } from './BlockView';
 import { type CellHandlers, EditorCell } from './EditorCell';
 import { tapOpens } from './gesture';

@@ -1,10 +1,11 @@
 import { RiCloseLine } from '@remixicon/react';
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 
 import { FIRST_STEP, type InstallStep, type NativeUpdate, stepText, watchUpdates } from '@/infra/update-check';
 import { Button } from '@/shared-components/Button';
 import { Tooltip } from '@/shared-components/Tooltip';
-import { UpdateDialog } from '@/shared-components/UpdateDialog';
+
+const UpdateDialog = lazy(() => import('@/shared-components/UpdateDialog').then((m) => ({ default: m.UpdateDialog })));
 
 type Install = { at: 'idle' } | { at: 'working'; step: InstallStep } | { at: 'failed'; open: boolean };
 
@@ -90,7 +91,11 @@ export function UpdateBanner() {
           )}
         </div>
       </div>
-      {native && view && <UpdateDialog version={native.version} view={view} onRetry={() => void update()} onClose={() => setInstall({ at: 'failed', open: false })} />}
+      {native && view && (
+        <Suspense fallback={null}>
+          <UpdateDialog version={native.version} view={view} onRetry={() => void update()} onClose={() => setInstall({ at: 'failed', open: false })} />
+        </Suspense>
+      )}
     </>
   );
 }

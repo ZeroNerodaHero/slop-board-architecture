@@ -6,7 +6,7 @@ import { cropNamedPicture } from '@/infra/atoms/crop-atoms';
 import { EMOTE_NAME, EMOTE_NAME_RULE, emoteRows, emoteSlots, emoteSrc, type GroupEmote, loadMyEmotes, MAX_EMOTES, rowsThatFit } from '@/infra/emotes';
 import { EMOTE_PICTURE } from '@/infra/picture';
 import { FADE_MS, HOLD_MS, useUpload } from '@/infra/upload';
-import { TOOL } from '@/shared-components/about/BlockTools';
+import { TOOL } from '@/shared-components/about/tool';
 import { Button } from '@/shared-components/Button';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { EmotePicture } from '@/shared-components/EmoteCard';

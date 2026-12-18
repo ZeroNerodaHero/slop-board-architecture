@@ -2,7 +2,7 @@ import { type RemixiconComponentType, RiCloseLine, RiLoader4Line } from '@remixi
 import { type MouseEvent, type PointerEvent, type ReactNode, type SyntheticEvent, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
-import { TOOL } from '@/shared-components/about/BlockTools';
+import { TOOL } from '@/shared-components/about/tool';
 import { Button } from '@/shared-components/Button';
 import { TextNotice } from '@/shared-components/NoticeDialog';
 import { MODAL_BODY, SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet';

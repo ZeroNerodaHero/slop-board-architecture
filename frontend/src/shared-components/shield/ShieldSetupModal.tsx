@@ -19,7 +19,7 @@ import { SHIELD_REMEMBER } from '@/infra/shield/flags';
 import { prfSupport, resetNudge } from '@/infra/shield/passkey';
 import { confirmPositions, newPhrase, normalize } from '@/infra/shield/phrase';
 import { store } from '@/infra/store';
-import { TOOL } from '@/shared-components/about/BlockTools';
+import { TOOL } from '@/shared-components/about/tool';
 import { Button } from '@/shared-components/Button';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { INPUT } from '@/shared-components/input';

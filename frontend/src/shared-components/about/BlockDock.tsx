@@ -5,7 +5,7 @@ import { type AboutBlock, blockWord } from '@/infra/about-blocks';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
-import { TOOL } from './BlockTools';
+import { TOOL } from './tool';
 
 export function BlockDock({ b, onDuplicate, onRemove }: { b: AboutBlock; onDuplicate: () => void; onRemove: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
