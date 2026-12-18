@@ -33,7 +33,7 @@ services:
     environment:
       SLOT: ${SLOT:?}
       SLOT_REDIS_PREFIX: ${SLOT_REDIS_PREFIX:?}
-      SLOT_MIGRATE: ${SLOT_MIGRATE:?}
+      SLOT_MIGRATE: "0"
       DATABASE_URL: ${SLOT_DATABASE_URL:?}
       REDIS_URL: ${SLOT_REDIS_URL:?}
       PORT: "4000"
