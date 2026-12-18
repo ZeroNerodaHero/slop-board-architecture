@@ -48,8 +48,11 @@ SLOTS_RUNNER_TOKEN=… SLOTS_RUNNER_BIND=10.66.7.1:3099 SLOTS_ROOT=$PWD \
   -v /var/run/docker.sock:/var/run/docker.sock \
   -v "$PWD:$PWD" -w "$PWD" \
   -e SLOTS_RUNNER_TOKEN -e SLOTS_RUNNER_BIND -e SLOTS_ROOT \
+  --health-cmd 'b=${SLOTS_RUNNER_BIND:-127.0.0.1:3099}; bash -c "exec 3<>/dev/tcp/${b%:*}/${b##*:} && printf \"GET / HTTP/1.0\r\n\r\n\" >&3 && head -n1 <&3 | grep -q ^HTTP/"' \
   --user root "$IMAGES"nodentity-api:"$TAG" slots-runner
 ```
+
+The image's own check asks for `/api/health` on 4000, which the runner does not serve. `--health-cmd` replaces it with a probe of the runner's own address. Any status line passes: `GET /` is a 405. The gate in `fleet/edge.yml` does the same on 8090, where no cookie gives a 401 or 403.
 
 `127.0.0.1` inside the monitor container is not the host. Point `SLOTS_RUNNER_URL` at `http://10.66.7.1:3099`. The runner checks the plan again and runs `scripts/slot-apply.sh` with the words as arguments, not a shell string. One plan at a time.
 
