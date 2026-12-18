@@ -1167,7 +1167,7 @@ fn board_topics(kind: &str, board: &str, slug: &str) -> Vec<String> {
     let thread = format!("board:{board}:{slug}");
     match kind {
         "board_feed" => vec!["board:feed".to_owned()],
-        "board_post_removed" => vec!["board:feed".to_owned(), thread],
+        "board_post_removed" | "board_thread_state" => vec!["board:feed".to_owned(), thread],
         _ => vec![thread],
     }
 }
@@ -1194,7 +1194,28 @@ mod tests {
         assert_eq!(board_topics("board_feed", "b", "t"), vec!["board:feed"]);
         assert_eq!(board_topics("board_post_removed", "b", "t"), vec!["board:feed", "board:b:t"]);
         assert_eq!(board_topics("board_post", "b", "t"), vec!["board:b:t"]);
-        assert_eq!(board_topics("board_thread_state", "b", "t"), vec!["board:b:t"]);
+        assert_eq!(board_topics("board_thread_state", "b", "t"), vec!["board:feed", "board:b:t"]);
+    }
+
+    #[test]
+    fn a_thread_state_change_reaches_catalog_watchers_and_thread_watchers() {
+        let registry = Registry::default();
+        let mut heard = Vec::new();
+        for (id, topic) in [(1, "board:feed"), (2, "board:b:t"), (3, "board:b:other")] {
+            let (tx, rx) = mpsc::channel(OUT_QUEUE);
+            registry.insert(id, tx, Arc::new(Notify::new()), None, None);
+            watch_raw(&registry, id, topic);
+            heard.push(rx);
+        }
+        let mut data = serde_json::Map::new();
+        data.insert("board".into(), Value::String("b".into()));
+        data.insert("slug".into(), Value::String("t".into()));
+        data.insert("archived".into(), Value::Bool(true));
+        for topic in board_topics("board_thread_state", "b", "t") {
+            registry.tell_topic(&topic, Out::BoardThreadState { data: data.clone() }, None);
+        }
+        let got: Vec<bool> = heard.iter_mut().map(|rx| rx.try_recv().is_ok()).collect();
+        assert_eq!(got, [true, true, false]);
     }
 
     #[test]
