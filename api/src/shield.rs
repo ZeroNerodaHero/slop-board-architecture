@@ -550,6 +550,11 @@ async fn me(State(s): State<AppState>, Me(me): Me) -> Result<Response, ApiError>
     })))
 }
 
+async fn lock_keys(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, user: Uuid) -> Result<(), sqlx::Error> {
+    sqlx::query("SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE").bind(user).execute(&mut **tx).await?;
+    Ok(())
+}
+
 pub(crate) async fn put_keys(State(s): State<AppState>, Me(me): Me, body: Result<Json<KeyBody>, JsonRejection>) -> Result<Response, ApiError> {
     let me = gate(&s, me, s.shield.keys)?;
     let Json(body) = body?;
@@ -560,6 +565,7 @@ pub(crate) async fn put_keys(State(s): State<AppState>, Me(me): Me, body: Result
     };
     crate::auth::limit(&s, &format!("rl:shieldkeys:{}", me.id), DAY_SECS, KEYS_PER_DAY, "too many key changes today").await?;
     let mut tx = s.db.begin().await?;
+    lock_keys(&mut tx, me.id).await?;
     sqlx::query(
         "INSERT INTO shield_key_history (kid, user_id, x25519, ed25519, binding_sig, created_ms)
          SELECT kid, user_id, x25519, ed25519, binding_sig, created_ms FROM shield_keys WHERE user_id = $1
@@ -612,6 +618,7 @@ pub(crate) async fn delete_keys(State(s): State<AppState>, Me(me): Me) -> Result
     let me = gate(&s, me, s.shield.keys)?;
     crate::auth::limit(&s, &format!("rl:shieldkeys:{}", me.id), DAY_SECS, KEYS_PER_DAY, "too many key changes today").await?;
     let mut tx = s.db.begin().await?;
+    lock_keys(&mut tx, me.id).await?;
     sqlx::query(
         "INSERT INTO shield_key_history (kid, user_id, x25519, ed25519, binding_sig, created_ms)
          SELECT kid, user_id, x25519, ed25519, binding_sig, created_ms FROM shield_keys WHERE user_id = $1
@@ -1041,4 +1048,44 @@ mod tests {
         p[0] = 0xec;
         assert!(low_order_x25519(&p));
     }
+
+    mod db {
+        use super::*;
+        use crate::auth::tests::{row, test_db};
+
+        fn random_key(account: Uuid, created_ms: i64) -> KeyBody {
+            let sk = SigningKey::from_bytes(&rand::random());
+            let ed = sk.verifying_key().to_bytes();
+            let mut x: [u8; 32] = rand::random();
+            x[0] |= 0x40;
+            let sig = sk.sign(&binding_transcript(account, &x, &ed, created_ms));
+            KeyBody {
+                kid: B64U.encode(kid_of(&ed, &x)),
+                x25519: B64U.encode(x),
+                ed25519: B64U.encode(ed),
+                binding_sig: B64U.encode(sig.to_bytes()),
+                created_ms,
+            }
+        }
+
+        #[tokio::test]
+        #[ignore]
+        async fn two_key_saves_at_once_both_land_and_one_key_is_left() {
+            let s = crate::test_state(test_db().await, Config::from_vars(|k| (k == "SHIELD_KEYS").then(|| "1".to_string()))).await;
+            for round in 0..8 {
+                let name = format!("skrace{round}{}{}", std::process::id(), rand::random::<u16>());
+                let me = Account { id: row(&s.db, &name, Some("h")).await, name };
+                let now = Utc::now().timestamp_millis();
+                let (a, b) = (random_key(me.id, now), random_key(me.id, now));
+                let kids = [a.kid.clone(), b.kid.clone()];
+                let put = |body: KeyBody| put_keys(State(s.clone()), Me(Some(me.clone())), Ok(Json(body)));
+                let (ra, rb) = tokio::join!(put(a), put(b));
+                assert!(ra.is_ok() && rb.is_ok(), "round {round}: {:?} {:?}", ra.err().map(|e| e.0), rb.err().map(|e| e.0));
+                let left: Vec<Vec<u8>> = sqlx::query_scalar("SELECT kid FROM shield_keys WHERE user_id = $1").bind(me.id).fetch_all(&s.db).await.unwrap();
+                assert_eq!(left.len(), 1, "round {round}");
+                assert!(kids.contains(&B64U.encode(&left[0])), "round {round}");
+            }
+        }
+    }
 }
+

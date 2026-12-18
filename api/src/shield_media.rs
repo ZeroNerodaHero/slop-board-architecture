@@ -742,7 +742,9 @@ async fn unfurl_card(State(s): State<AppState>, Me(me): Me, body: Result<Json<Un
     let card = json!({ "url": url.to_string(), "site": page.site, "title": page.title, "description": page.description, "color": page.color });
     let mut parts = vec![Part { name: "card", mime: None, body: card.to_string().into_bytes() }];
     if let (Some(raw), Some(signer)) = (page.image.as_deref(), s.shield.signer.as_ref()) {
-        if let Some(shrunk) = unfurl::fetch_shrunk(raw).await {
+        if !unfurl::may_fetch(&s, me.id).await {
+            log::info!("shield unfurl: {host} picture skipped, rate");
+        } else if let Some(shrunk) = unfurl::fetch_shrunk(raw).await {
             match preview(&s, &me, None, shrunk).await {
                 Ok((checked, _)) => {
                     let token = ticket(&s, signer, me.id, &place, &checked).await?;

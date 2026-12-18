@@ -222,19 +222,24 @@ async fn remember<T: Serialize>(r: &mut Redis, key: &str, value: Option<&T>) {
     }
 }
 
+pub(crate) async fn may_fetch(s: &AppState, user: Uuid) -> bool {
+    match crate::ratelimit::hit(&s.redis, &format!("rl:unfurl:{user}"), RATE_WINDOW_SECS).await {
+        Ok((n, _)) => n <= RATE_PER_WINDOW,
+        Err(e) => {
+            log::warn!("unfurl: rate: {e}");
+            false
+        }
+    }
+}
+
 pub(crate) async fn page_for(s: &AppState, user: Uuid, url: &Url) -> Option<Page> {
     let mut r = s.redis.clone();
     let key = page_key(url);
     if let Some(hit) = cached::<Page>(&mut r, &key).await {
         return hit;
     }
-    match crate::ratelimit::hit(&s.redis, &format!("rl:unfurl:{user}"), RATE_WINDOW_SECS).await {
-        Ok((n, _)) if n <= RATE_PER_WINDOW => {}
-        Ok(_) => return None,
-        Err(e) => {
-            log::warn!("unfurl: rate: {e}");
-            return None;
-        }
+    if !may_fetch(s, user).await {
+        return None;
     }
     let mut page = match crate::wiki::summary_url(url) {
         Some(api) => wiki_page(api).await,
@@ -588,5 +593,17 @@ mod tests {
         assert_eq!(from_row(None, false), None);
         assert_eq!(parse_stored(Some("")), None);
         assert_eq!(parse_stored(Some(&serde_json::to_string(&embed).unwrap())), Some(embed));
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_user_gets_twenty_outbound_fetches_a_minute() {
+        let s = crate::test_state(crate::auth::tests::test_db().await, crate::shield::Config::default()).await;
+        let user = Uuid::from_bytes(rand::random());
+        for n in 1..=RATE_PER_WINDOW {
+            assert!(may_fetch(&s, user).await, "fetch {n}");
+        }
+        assert!(!may_fetch(&s, user).await, "one past the cap");
+        assert!(may_fetch(&s, Uuid::from_bytes(rand::random())).await, "someone else is counted apart");
     }
 }
