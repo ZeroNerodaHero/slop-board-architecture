@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use axum::extract::multipart::MultipartError;
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{DefaultBodyLimit, Multipart, Path, Query, State};
-use axum::http::{header, HeaderMap, StatusCode};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch};
 use axum::{Json, Router};
@@ -509,13 +509,22 @@ async fn lookup(State(s): State<AppState>, Query(q): Query<LookupQuery>) -> ApiR
     Ok(Json(json!({ "emotes": described(&s.db, &rows).await? })))
 }
 
-async fn picture(State(s): State<AppState>, Path(id): Path<String>) -> Result<Response, ApiError> {
+async fn picture(State(s): State<AppState>, asked: HeaderMap, Path(id): Path<String>) -> Result<Response, ApiError> {
     let id = emote_id(id.trim_end_matches(".webp"))?;
     let key: Option<String> = sqlx::query_scalar("SELECT key FROM group_emotes WHERE id = $1").bind(id).fetch_optional(&s.db).await?;
     let Some(key) = key.filter(|k| !k.is_empty()) else { return Err(ApiError::new(StatusCode::NOT_FOUND, NO_SUCH_EMOTE)) };
+    let etag = crate::media::etag_of(&key);
+    if crate::media::already_has(&asked, &etag) {
+        return Ok(crate::media::not_modified(etag, HeaderValue::from_static(crate::media::PUBLIC_CACHE)));
+    }
     match s3::get(&s.s3, &key).await {
         Ok(Some(bytes)) => Ok((
-            [(header::CONTENT_TYPE, "image/webp"), (header::CACHE_CONTROL, crate::media::PUBLIC_CACHE), (header::X_CONTENT_TYPE_OPTIONS, "nosniff")],
+            [
+                (header::CONTENT_TYPE, HeaderValue::from_static("image/webp")),
+                (header::CACHE_CONTROL, HeaderValue::from_static(crate::media::PUBLIC_CACHE)),
+                (header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff")),
+                (header::ETAG, etag),
+            ],
             bytes,
         )
             .into_response()),

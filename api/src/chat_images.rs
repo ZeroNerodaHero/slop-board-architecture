@@ -176,7 +176,7 @@ pub(crate) async fn shown_facts(db: &sqlx::PgPool, id: Uuid) -> Result<Option<Sh
     .await
 }
 
-async fn show(State(s): State<AppState>, Me(me): Me, OriginalUri(uri): OriginalUri, Path(id): Path<String>, RawQuery(raw): RawQuery, q: Result<Query<ShowQuery>, axum::extract::rejection::QueryRejection>) -> Result<Response, ApiError> {
+async fn show(State(s): State<AppState>, asked: HeaderMap, Me(me): Me, OriginalUri(uri): OriginalUri, Path(id): Path<String>, RawQuery(raw): RawQuery, q: Result<Query<ShowQuery>, axum::extract::rejection::QueryRejection>) -> Result<Response, ApiError> {
     let Ok(id) = Uuid::parse_str(id.trim()) else {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad picture"));
     };
@@ -199,19 +199,8 @@ async fn show(State(s): State<AppState>, Me(me): Me, OriginalUri(uri): OriginalU
     if (nsfw || graphic) && !shown && !uploader {
         return Err(ApiError::new(StatusCode::CONFLICT, SENSITIVE));
     }
-    let bytes = match s3::get(&s.s3, &key_of(id, &mime)).await {
-        Ok(Some(bytes)) => bytes,
-        Ok(None) => return Err(ApiError::new(StatusCode::NOT_FOUND, "no such picture")),
-        Err(e) => {
-            log::warn!("chat picture {id}: {e}");
-            return Err(ApiError::new(StatusCode::BAD_GATEWAY, "could not load the picture"));
-        }
-    };
-    if no_size {
-        backfill_size(&s.db, id, &bytes);
-    }
+    let key = key_of(id, &mime);
     let mut out = HeaderMap::new();
-    out.insert(header::CONTENT_TYPE, HeaderValue::from_str(&mime).unwrap_or(HeaderValue::from_static("application/octet-stream")));
     media::headers(
         &mut out,
         media::CacheFacts {
@@ -227,6 +216,23 @@ async fn show(State(s): State<AppState>, Me(me): Me, OriginalUri(uri): OriginalU
             canonical_path: media::is_canonical_path(Kind::Image, id, uri.path()),
         },
     );
+    let etag = media::etag_of(&key);
+    if media::already_has(&asked, &etag) && !no_size {
+        return Ok(media::not_modified(etag, out[header::CACHE_CONTROL].clone()));
+    }
+    let bytes = match s3::get(&s.s3, &key).await {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return Err(ApiError::new(StatusCode::NOT_FOUND, "no such picture")),
+        Err(e) => {
+            log::warn!("chat picture {id}: {e}");
+            return Err(ApiError::new(StatusCode::BAD_GATEWAY, "could not load the picture"));
+        }
+    };
+    if no_size {
+        backfill_size(&s.db, id, &bytes);
+    }
+    out.insert(header::CONTENT_TYPE, HeaderValue::from_str(&mime).unwrap_or(HeaderValue::from_static("application/octet-stream")));
+    out.insert(header::ETAG, etag);
     Ok((out, bytes).into_response())
 }
 

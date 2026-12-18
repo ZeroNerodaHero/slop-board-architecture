@@ -23,6 +23,24 @@ pub(crate) fn versioned_cache(res: Result<Response, ApiError>, query: Option<&st
     Ok(res)
 }
 
+pub(crate) fn etag_of(stable: &str) -> HeaderValue {
+    HeaderValue::from_str(&format!("\"{}\"", &sha256_hex(stable.as_bytes())[..32])).unwrap_or(HeaderValue::from_static("\"0\""))
+}
+
+pub(crate) fn already_has(asked: &HeaderMap, etag: &HeaderValue) -> bool {
+    let Ok(want) = etag.to_str() else { return false };
+    let want = want.trim_start_matches("W/");
+    asked.get_all(header::IF_NONE_MATCH).iter().filter_map(|v| v.to_str().ok()).flat_map(|line| line.split(',')).map(str::trim).any(|tag| tag == "*" || tag.trim_start_matches("W/") == want)
+}
+
+pub(crate) fn not_modified(etag: HeaderValue, cache: HeaderValue) -> Response {
+    let mut res = Response::new(axum::body::Body::empty());
+    *res.status_mut() = StatusCode::NOT_MODIFIED;
+    res.headers_mut().insert(header::ETAG, etag);
+    res.headers_mut().insert(header::CACHE_CONTROL, cache);
+    res
+}
+
 pub(crate) const PROVIDERS_CACHE: &str = "public, max-age=300";
 pub(crate) const EMOTE_LOOKUP_CACHE: &str = "public, max-age=60";
 
@@ -306,6 +324,46 @@ mod tests {
         }
         assert_eq!(PUBLIC_CACHE, "public, max-age=86400");
         assert!(!CHAT_MEDIA_CACHE.contains("immutable"));
+    }
+
+    #[test]
+    fn the_etag_is_quoted_and_follows_the_key() {
+        let a = etag_of("chat/1.webp");
+        assert_eq!(a, etag_of("chat/1.webp"));
+        assert_ne!(a, etag_of("chat/2.webp"));
+        let text = a.to_str().unwrap();
+        assert!(text.starts_with('"') && text.ends_with('"') && text.len() == 34, "{text}");
+    }
+
+    #[test]
+    fn if_none_match_is_read_the_way_browsers_and_proxies_send_it() {
+        let tag = etag_of("emotes/g/1.webp");
+        let plain = tag.to_str().unwrap().to_owned();
+        let asked = |values: &[&str]| {
+            let mut h = HeaderMap::new();
+            for v in values {
+                h.append(header::IF_NONE_MATCH, HeaderValue::from_str(v).unwrap());
+            }
+            h
+        };
+        assert!(already_has(&asked(&[&plain]), &tag));
+        assert!(already_has(&asked(&[&format!("W/{plain}")]), &tag));
+        assert!(already_has(&asked(&[&format!("\"other\", {plain}")]), &tag));
+        assert!(already_has(&asked(&["\"other\"", &plain]), &tag));
+        assert!(already_has(&asked(&["*"]), &tag));
+        assert!(!already_has(&asked(&[]), &tag));
+        assert!(!already_has(&asked(&["\"other\""]), &tag));
+        assert!(!already_has(&asked(&[plain.trim_matches('"')]), &tag));
+    }
+
+    #[test]
+    fn a_not_modified_answer_keeps_the_tag_and_the_cache_rule() {
+        let tag = etag_of("chat/1.webp");
+        let res = not_modified(tag.clone(), HeaderValue::from_static(CHAT_MEDIA_CACHE));
+        assert_eq!(res.status(), StatusCode::NOT_MODIFIED);
+        assert_eq!(res.headers()[header::ETAG], tag);
+        assert_eq!(res.headers()[header::CACHE_CONTROL], CHAT_MEDIA_CACHE);
+        assert!(res.headers().get(header::CONTENT_TYPE).is_none());
     }
 
     #[test]
