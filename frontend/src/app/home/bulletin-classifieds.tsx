@@ -33,7 +33,7 @@ function Lines({ lines, clamp, lineH, className }: { lines: string[]; clamp: num
 function Pic({ src, className, style }: { src: string; className?: string; style?: CSSProperties }) {
   return (
     <span className={cn('block shrink-0 overflow-hidden border border-primaryStroke bg-backgroundTertiary', className)} style={style}>
-      <img src={src} alt="" className="h-full w-full object-cover" />
+      <img src={src} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover" />
     </span>
   )
 }

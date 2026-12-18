@@ -19,7 +19,7 @@ function Glyph({ emoji, emote, size }: { emoji: string; emote: Emote | null | un
   if (emote === null) return <>?</>;
   return (
     <span className="inline-flex items-center justify-center" style={{ width: size, height: size }}>
-      <img src={emoteSrc(emoji)} alt="" draggable={false} className="h-auto max-h-full w-auto max-w-full rounded-emote" />
+      <img src={emoteSrc(emoji)} alt="" draggable={false} loading="lazy" decoding="async" className="h-auto max-h-full w-auto max-w-full rounded-emote" />
     </span>
   );
 }

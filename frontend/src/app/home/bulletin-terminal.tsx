@@ -63,7 +63,7 @@ function Head({ item }: { item: BulletinItem }) {
 function Frame({ pic }: { pic: string }) {
   return (
     <span className="block h-full w-full overflow-hidden rounded-card border border-primaryStroke">
-      <img src={pic} alt="" className="h-full w-full object-cover" />
+      <img src={pic} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover" />
     </span>
   )
 }

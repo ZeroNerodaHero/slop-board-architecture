@@ -189,7 +189,7 @@ export function EmotesSection({ server }: { server: string }) {
                   )}
                 >
                   <span className="absolute inset-2 flex items-center justify-center">
-                    <img src={emoteSrc(emote.id)} alt="" draggable={false} className="h-auto max-h-full w-auto max-w-full rounded-emote" />
+                    <img src={emoteSrc(emote.id)} alt="" draggable={false} loading="lazy" decoding="async" className="h-auto max-h-full w-auto max-w-full rounded-emote" />
                   </span>
                   <span
                     aria-hidden
