@@ -1,4 +1,4 @@
-import { RiArrowLeftLine, RiRssLine } from '@remixicon/react';
+import { RiRssLine } from '@remixicon/react';
 import { type MouseEvent, useEffect, useMemo, useRef, useState } from 'react';
 
 import { getPost, listPosts, NotFound, type Post } from './api';
@@ -104,11 +104,22 @@ export function App() {
       restoreY.current = savedScroll();
       setRestore((n) => n + 1);
     };
+    let timer = 0;
+    const onScroll = () => {
+      if (timer) return;
+      timer = window.setTimeout(() => {
+        timer = 0;
+        saveScroll();
+      }, 200);
+    };
     window.addEventListener('popstate', sync);
     window.addEventListener('pagehide', saveScroll);
+    window.addEventListener('scroll', onScroll, { passive: true });
     return () => {
+      window.clearTimeout(timer);
       window.removeEventListener('popstate', sync);
       window.removeEventListener('pagehide', saveScroll);
+      window.removeEventListener('scroll', onScroll);
     };
   }, []);
 
@@ -145,8 +156,8 @@ export function App() {
     } else if (shownPost) {
       document.title = shownPost.title + ' · ' + SITE;
       setMeta(shownPost.title, shownPost.description || ABOUT, '/' + shownPost.slug, 'article');
-    } else if (err === 'missing') {
-      document.title = 'post not found · ' + SITE;
+    } else {
+      document.title = err === 'missing' ? 'post not found · ' + SITE : SITE;
       setMeta(SITE, ABOUT, '/', 'website');
     }
   }, [route, shownPost, err]);
@@ -158,9 +169,11 @@ export function App() {
     const y = restoreY.current;
     restoreY.current = null;
     if (y !== null) return holdScroll(() => window.scrollTo(0, y));
-    if (route.kind !== 'home') return;
-    const hash = decodeURIComponent(window.location.hash.slice(1));
-    if (!hash) return;
+    const hash = route.kind === 'home' ? decodeURIComponent(window.location.hash.slice(1)) : '';
+    if (!hash) {
+      window.scrollTo(0, 0);
+      return;
+    }
     return holdScroll(() => document.getElementById('post-' + hash)?.scrollIntoView());
   }, [ready, route, restore]);
 
@@ -193,19 +206,13 @@ export function App() {
         <a
           href="/"
           onClick={home}
-          className="flex min-w-0 items-center gap-2 text-lg font-semibold text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue"
+          className="flex min-h-11 min-w-0 items-center gap-2 text-lg font-semibold text-textPrimary hover:text-primaryBlue focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue"
         >
           <img src="/icon-192.png" alt="" draggable={false} className="h-7 w-7 shrink-0" />
           <span className="truncate">{SITE}</span>
         </a>
         <ThemeToggle />
       </header>
-      {route.kind === 'post' && (
-        <a href="/" onClick={home} className={buttonClass('h-8 self-start px-3 max-md:h-11')}>
-          <RiArrowLeftLine aria-hidden size={14} />
-          all posts
-        </a>
-      )}
       {err === 'missing' && (
         <div id="blog-missing" className="flex min-h-[50dvh] flex-col items-center justify-center gap-3 text-center">
           <p className="text-sm text-textSecondary">post not found</p>
