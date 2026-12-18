@@ -1,6 +1,6 @@
 import { RiLoginBoxLine, RiLogoutBoxRLine, RiMenuLine, RiNotification3Line, RiSettings3Line, RiUserAddLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
-import { lazy, Suspense, useEffect, useRef } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 
 import { loadMe, logout, meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
@@ -118,25 +118,33 @@ function NotificationsOpener() {
 }
 
 function LogoutButton() {
+  const [busy, setBusy] = useState(false);
+  const leave = () => {
+    if (busy) return;
+    setBusy(true);
+    void logoutCheck()
+      .then((w) => {
+        if (w === 'none' || w === 'toast') {
+          if (w === 'toast') store.set(logoutToastAtom, PASSKEY_TOAST);
+          return logout().then(() => identityChanged());
+        }
+        store.set(logoutWarnKindAtom, w);
+        store.set(logoutWarningAtom, true);
+        openUserModal('security');
+      })
+      .finally(() => setBusy(false));
+  };
   return (
     <Tooltip content="log out">
       <button
         id="logout"
         type="button"
         aria-label="log out"
-        onClick={() =>
-          void logoutCheck().then((w) => {
-            if (w === 'none' || w === 'toast') {
-              if (w === 'toast') store.set(logoutToastAtom, PASSKEY_TOAST);
-              return logout().then(() => identityChanged());
-            }
-            store.set(logoutWarnKindAtom, w);
-            store.set(logoutWarningAtom, true);
-            openUserModal('security');
-          })
-        }
+        disabled={busy}
+        aria-busy={busy}
+        onClick={leave}
         data-icon14
-        className={cn(CARD_ACTION, 'text-decrease hover:border-decrease/40 hover:bg-decrease/15')}
+        className={cn(CARD_ACTION, 'text-decrease hover:border-decrease/40 hover:bg-decrease/15 disabled:cursor-wait disabled:opacity-50')}
       >
         <RiLogoutBoxRLine aria-hidden size={ICON} />
       </button>
