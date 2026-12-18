@@ -860,7 +860,7 @@ async function betaSaysItFollowsMain(browser) {
   const cases = [
     [{}, 'follows main', false],
     [{ waiting_for_images: 'v699' }, 'v699 waiting for images', false],
-    [{ version: 'v699', status: 'error', error: 'runner refused', failed: true }, 'auto v699 failed', true],
+    [{ status: 'failed v699 (runner refused)', version: 'v699', deploy: { version: 'v699', status: 'error', error: 'runner refused', at: '' }, error: 'runner refused', failed: true }, 'auto v699 failed', true],
     [{ on: false }, '', false],
   ];
   for (const [change, want, red] of cases) {

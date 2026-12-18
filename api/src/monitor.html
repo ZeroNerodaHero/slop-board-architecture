@@ -5462,7 +5462,7 @@
 
   function followOf(raw) {
     const f = obj(raw);
-    return { slot: str(f.slot), on: f.on === true, version: str(f.version), failed: f.failed === true, error: str(f.error), waiting: str(f.waiting_for_images) };
+    return { slot: str(f.slot), on: f.on === true, version: str(obj(f.deploy).version), failed: f.failed === true, error: str(f.error), waiting: str(f.waiting_for_images) };
   }
 
   function followTag(f) {
