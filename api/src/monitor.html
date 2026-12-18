@@ -585,7 +585,6 @@
   .setnav { background: var(--bg2); border-right: 1px solid var(--stroke); padding: 12px 8px; display: flex; flex-direction: column; gap: 3px; min-height: 0; }
   .sethd { font-size: 11px; letter-spacing: .04em; color: var(--t3); padding: 4px 10px 6px; font-weight: 700; }
   .setitem { background: none; border: 1px solid transparent; text-align: left; padding: 7px 10px; color: var(--t2); display: flex; align-items: center; justify-content: space-between; font-size: 12.5px; }
-  .setitem:hover { background: var(--bg3); color: var(--t1); }
   .setitem[aria-current="page"] { background: rgb(79 139 255 / .12); border-color: rgb(79 139 255 / .4); color: var(--t1); font-weight: 600; }
   .setitem .mono { font-size: 11px; color: var(--t3); font-variant-numeric: tabular-nums; }
   .setbody { overflow: auto; min-height: 0; padding: 16px 20px; display: flex; flex-direction: column; gap: 14px; }
@@ -613,8 +612,9 @@
   .setsw.main[aria-checked="true"] { background: rgb(63 185 80 / .24); border-color: var(--up); }
   .setsw.main[aria-checked="true"]::after { transform: translateX(14px); background: var(--up); }
   .setsw[aria-busy="true"] { opacity: .6; }
+  .setsw:disabled { opacity: .5; cursor: not-allowed; }
   @media (max-width: 980px) { .setcards { grid-template-columns: repeat(2, 1fr); } }
-  @media (max-width: 720px) { .views { min-width: 0; max-width: 100%; overflow-x: auto; scrollbar-width: none; } .setv { grid-template-columns: 1fr; grid-template-rows: auto 1fr; } .setnav { border-right: 0; border-bottom: 1px solid var(--stroke); } .setkeys, .setcards { grid-template-columns: 1fr; } }
+  @media (max-width: 720px) { .views { min-width: 0; max-width: 100%; overflow-x: auto; scrollbar-width: none; } .setv { grid-template-columns: 1fr; } .setnav { display: none; } .setkeys, .setcards { grid-template-columns: 1fr; } }
   #slot-deploy, #slot-promote { width: min(24rem, calc(100vw - 2rem)); background: var(--bg2); color: var(--t1); border: 1px solid var(--t3); padding: 16px; box-sizing: border-box; }
   #slot-deploy::backdrop, #slot-promote::backdrop { background: rgb(15 17 21 / .7); }
   #slot-deploy .title, #slot-promote .title { margin: 0 36px 14px 0; padding-left: 8px; border-left: 2px solid var(--blue); font-weight: 600; line-height: 1.2; }
@@ -5132,7 +5132,7 @@
     return seg;
   }
 
-  const st = { rows: null, error: null, at: 0, gen: 0, filter: 'all', shown: null, want: new Map(), saving: new Set(), built: null, sig: '', focus: null, ui: null };
+  const st = { edit: false, rows: null, error: null, at: 0, gen: 0, filter: 'all', shown: null, want: new Map(), saving: new Set(), built: null, sig: '', focus: null, ui: null };
   const SET_FILTERS = [['all', 'all'], ['ai', 'ai can deploy'], ['main', 'follows main'], ['manual', 'manual']];
   document.addEventListener('focusin', (e) => { st.focus = e.target.closest && e.target.closest('.setv') ? e.target.dataset.key || null : null; });
   document.addEventListener('pointerdown', (e) => { if (!(e.target.closest && e.target.closest('.setv [data-key]'))) st.focus = null; });
@@ -5171,6 +5171,7 @@
   }
 
   function flip(service, key) {
+    if (!st.edit) return;
     const cur = flagsNow().find((s) => s.service === service);
     if (!cur) return;
     st.want.set(service, { ai: cur.ai, promote: cur.promote, [key]: !cur[key] });
@@ -5185,27 +5186,30 @@
     st.gen += 1;
     render();
     let ok = false;
+    let msg = '';
     try {
       const r = await sendJson('/api/monitor/slots/flags', { services: [{ service, ai: sent.ai, promote: sent.promote }] });
       ok = r.ok;
-      if (!ok) note(str(r.data.error) || 'could not save');
+      if (!ok) msg = str(r.data.error) || 'could not save';
     } catch (e) {
-      if (e.message !== 'signed out') note('could not reach stats');
+      if (e.message !== 'signed out') msg = 'could not reach stats';
+    } finally {
+      st.saving.delete(service);
+      st.gen += 1;
+      const row = (st.rows || []).find((s) => s.service === service);
+      const now = st.want.get(service);
+      if (row && ok) {
+        row.ai = sent.ai;
+        row.promote = sent.promote;
+      }
+      if (row && now) {
+        const next = ok ? now : { ai: now.ai === sent.ai ? row.ai : now.ai, promote: now.promote === sent.promote ? row.promote : now.promote };
+        if (next.ai === row.ai && next.promote === row.promote) st.want.delete(service);
+        else st.want.set(service, next);
+      } else st.want.delete(service);
+      render();
     }
-    st.saving.delete(service);
-    st.gen += 1;
-    const row = (st.rows || []).find((s) => s.service === service);
-    const now = st.want.get(service);
-    if (row && ok) {
-      row.ai = sent.ai;
-      row.promote = sent.promote;
-    }
-    if (row && now) {
-      const next = ok ? now : { ai: now.ai === sent.ai ? row.ai : now.ai, promote: now.promote === sent.promote ? row.promote : now.promote };
-      if (next.ai === row.ai && next.promote === row.promote) st.want.delete(service);
-      else st.want.set(service, next);
-    } else st.want.delete(service);
-    render();
+    if (msg) note(msg);
     if (st.want.has(service)) saveFlags(service);
   }
 
@@ -5222,6 +5226,7 @@
         s.promote = s.default_promote;
         st.want.delete(s.service);
       }
+      st.shown = flagsNow().filter((s) => flagsPass(s, st.filter)).map((s) => s.service);
       return true;
     } catch (e) {
       if (e.message !== 'signed out') note('could not reach stats');
@@ -5233,6 +5238,7 @@
   }
 
   function resetFlags() {
+    if (!st.edit) return;
     const rows = st.rows || [];
     ask(`reset all ${rows.length} services to defaults?`, 'reset', () => sendJson('/api/monitor/slots/flags', { services: rows.map((s) => ({ service: s.service, ai: s.default_ai, promote: s.default_promote })) }), resetWrite);
   }
@@ -5322,7 +5328,7 @@
     if (!st.rows) return;
     const n = { all: rows.length, ai: 0, main: 0, manual: 0 };
     for (const s of rows) for (const f of ['ai', 'main', 'manual']) if (flagsPass(s, f)) n[f] += 1;
-    ui.reset.disabled = st.saving.size > 0;
+    ui.reset.disabled = !st.edit || st.saving.size > 0;
     ui.keys.ai.textContent = `(${n.ai})`;
     ui.keys.main.textContent = `(${n.main})`;
     for (const [f] of SET_FILTERS) ui.counts[f].textContent = `(${n[f]})`;
@@ -5330,6 +5336,7 @@
     for (const { sw, name, key } of ui.sws) {
       const s = by.get(name);
       sw.setAttribute('aria-checked', String(!!(s && s[key])));
+      sw.disabled = !st.edit;
       if (st.saving.has(name)) sw.setAttribute('aria-busy', 'true');
       else sw.removeAttribute('aria-busy');
     }
@@ -5970,7 +5977,7 @@
 
   function note(text) {
     document.getElementById('note-text').textContent = text;
-    $note.showModal();
+    if (!$note.open) $note.showModal();
     document.getElementById('note-ok').focus();
   }
 
@@ -6159,6 +6166,8 @@
   async function loadGitHub() {
     try {
       const me = await getJson('/api/monitor/me');
+      st.edit = !!(me.github && me.editing === 'on');
+      render();
       renderGitHub(me);
       renderMe(me);
     } catch (e) {
