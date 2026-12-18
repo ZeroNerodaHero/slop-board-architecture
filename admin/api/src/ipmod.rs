@@ -532,7 +532,7 @@ mod tests {
         assert_eq!(err.0, StatusCode::SERVICE_UNAVAILABLE, "edit writes: past the gate, it reached the (absent) database");
         let err = allow_add(State(app.clone()), bearing(&editor), Some(Json(allow_body(Some("10.0.0.0/8"), None, None, None)))).await.unwrap_err();
         assert_eq!((err.0, err.1), (StatusCode::BAD_REQUEST, TOO_WIDE), "checked before the database");
-        assert!(app.audit.find(&crate::audit::Filter::default()).await.rows.iter().all(|l| !l["action"].as_str().unwrap().starts_with("mod.")), "nothing written, nothing logged");
+        assert!(app.audit.find(&crate::audit::Filter::default()).await.unwrap().rows.iter().all(|l| !l["action"].as_str().unwrap().starts_with("mod.")), "nothing written, nothing logged");
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -696,7 +696,7 @@ mod tests {
         assert!(kept.1.is_some(), "the row is kept, revoked");
         allow_remove(State(app.clone()), bearing(&editor), Path(user_entry)).await.unwrap();
 
-        let lines = app.audit.find(&crate::audit::Filter::default()).await.rows;
+        let lines = app.audit.find(&crate::audit::Filter::default()).await.unwrap().rows;
         let mods: Vec<String> = lines.iter().rev().filter_map(|l| l["action"].as_str().filter(|a| a.starts_with("mod.")).map(str::to_owned)).collect();
         assert_eq!(mods, ["mod.allow.add", "mod.allow.add", "mod.allow.remove", "mod.allow.remove"]);
         assert!(lines.iter().filter(|l| l["action"].as_str().unwrap().starts_with("mod.")).all(|l| l["actor"] == "pl-mod-amy" && l["site"] == "stats" && l["ip"] == "198.51.100.40"));
@@ -756,7 +756,7 @@ mod tests {
         assert_eq!(by.as_deref(), Some("pl-mod-cy"));
         let (_, got) = body_of(ask(&group).await.unwrap()).await;
         assert_eq!(got["rows"].as_array().unwrap().iter().find(|r| r["id"] == id).unwrap()["status"], "lifted");
-        let lifted = app.audit.find(&crate::audit::Filter::default()).await.rows.into_iter().find(|l| l["action"] == "mod.ip_ban.lift").unwrap();
+        let lifted = app.audit.find(&crate::audit::Filter::default()).await.unwrap().rows.into_iter().find(|l| l["action"] == "mod.ip_ban.lift").unwrap();
         assert_eq!((lifted["group"].clone(), lifted["target_id"].clone()), (json!(group), json!(uid)));
         std::fs::remove_dir_all(dir).unwrap();
     }

@@ -189,7 +189,7 @@ mod tests {
         let res = put(Some(3)).await.unwrap();
         assert_eq!(res.status(), StatusCode::OK);
         assert_eq!(cap_of(&owner, id).await, Some(3));
-        let rows = audit.find(&crate::audit::Filter::default()).await.rows;
+        let rows = audit.find(&crate::audit::Filter::default()).await.unwrap().rows;
         assert_eq!(rows.len(), 1);
         let r = &rows[0];
         assert_eq!(r["action"], "groups_cap.set");
@@ -209,7 +209,7 @@ mod tests {
         let res = put(None).await.unwrap();
         assert_eq!(res.status(), StatusCode::OK);
         assert_eq!(cap_of(&owner, id).await, None);
-        let rows = audit.find(&crate::audit::Filter::default()).await.rows;
+        let rows = audit.find(&crate::audit::Filter::default()).await.unwrap().rows;
         let actions: Vec<_> = rows.iter().map(|r| (r["action"].as_str().unwrap().to_owned(), r["from"].clone(), r["to"].clone())).collect();
         assert_eq!(
             actions,
@@ -220,7 +220,7 @@ mod tests {
             ]
         );
         assert_eq!(rows[1]["owned"], 2);
-        assert_eq!(app.audit.for_target(id).await.len(), 3);
+        assert_eq!(app.audit.for_target(id).await.unwrap().len(), 3);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

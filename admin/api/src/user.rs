@@ -117,7 +117,7 @@ pub(crate) async fn detail(State(app): State<App>, headers: HeaderMap, Path(id):
     .fetch_one(&app.db)
     .await?;
 
-    let audit = app.audit.for_target(id).await;
+    let audit = app.audit.for_target(id).await?;
 
     Ok(private(json!({
         "user": {
