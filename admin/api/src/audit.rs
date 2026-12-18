@@ -19,6 +19,7 @@ use crate::{private, signed_in, App, Refusal};
 pub(crate) const SHOWN: usize = 20;
 pub(crate) const PAGE: usize = 50;
 const MAX_ACTOR_CHARS: usize = 64;
+pub(crate) const OUTCOME: &str = "boards.done";
 
 #[derive(Clone)]
 pub(crate) struct Audit {
@@ -67,6 +68,26 @@ fn matches(want: Kind, got: Kind) -> bool {
 
 pub(crate) fn line(actor: &str, headers: &HeaderMap, action: &str) -> Value {
     json!({ "at": Utc::now().to_rfc3339(), "actor": actor, "ip": client_ip(headers), "action": action })
+}
+
+fn with_outcomes(lines: Vec<(u64, Value)>) -> Vec<(u64, Value)> {
+    let outcome = |v: &Value| v.get("action").and_then(Value::as_str) == Some(OUTCOME);
+    let statuses: std::collections::HashMap<String, Value> = lines
+        .iter()
+        .filter(|(_, v)| outcome(v))
+        .filter_map(|(_, v)| Some((v.get("ref")?.as_str()?.to_owned(), v.get("status").cloned().unwrap_or(Value::Null))))
+        .collect();
+    lines
+        .into_iter()
+        .filter(|(_, v)| !outcome(v))
+        .map(|(n, mut v)| {
+            if let Some(status) = v.get("ref").and_then(Value::as_str).and_then(|r| statuses.get(r)) {
+                v["failed"] = json!(!status.as_u64().is_some_and(|s| (200..300).contains(&s)));
+                v["status"] = status.clone();
+            }
+            (n, v)
+        })
+        .collect()
 }
 
 #[derive(Default)]
@@ -142,12 +163,12 @@ impl Audit {
             }
             Err(e) => return Err(failed(e)),
         };
-        let lines: Lines = Arc::new(
+        let lines: Lines = Arc::new(with_outcomes(
             text.lines()
                 .enumerate()
                 .filter_map(|(i, l)| serde_json::from_str::<Value>(l).ok().filter(Value::is_object).map(|v| (i as u64 + 1, v)))
                 .collect(),
-        );
+        ));
         self.keep(modified.map(|modified| Parsed { len: meta.len(), modified, lines: lines.clone() }));
         Ok(lines)
     }
@@ -328,6 +349,48 @@ mod tests {
         assert!(audit.github_signins().await.is_err());
         let missing = Audit::new(dir.join("none.jsonl"));
         assert!(missing.find(&Filter::default()).await.unwrap().rows.is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn board_outcomes_mark_their_attempt_and_old_lines_read_as_before() {
+        let dir = dir();
+        let audit = Audit::new(dir.join("actions.jsonl"));
+        let old = json!({ "at": "2026-12-01T00:00:00Z", "actor": "amy", "ip": "10.0.0.1", "action": "boards.post", "path": "boards", "body": { "slug": "old" } });
+        let refused = Uuid::from_u128(rand::random());
+        let done = Uuid::from_u128(rand::random());
+        let silent = Uuid::from_u128(rand::random());
+        let pending = Uuid::from_u128(rand::random());
+        let attempt = |r: Uuid, path: &str| json!({ "actor": "amy", "action": "boards.post", "path": path, "ref": r });
+        let outcome = |r: Uuid, status: Option<u16>| json!({ "actor": "amy", "action": OUTCOME, "ref": r, "status": status });
+        for v in [
+            old.clone(),
+            attempt(refused, "boards"),
+            attempt(done, "board-bans"),
+            attempt(silent, "news"),
+            outcome(done, Some(201)),
+            outcome(refused, Some(409)),
+            outcome(silent, None),
+            attempt(pending, "boards/tech/archive"),
+        ] {
+            audit.write(&v).await.unwrap();
+        }
+        let rows = audit.find(&Filter::default()).await.unwrap().rows;
+        assert_eq!(rows.len(), 5);
+        assert!(rows.iter().all(|v| v["action"] != OUTCOME));
+        let by = |path: &str| rows.iter().find(|v| v["path"] == path).unwrap().clone();
+        assert_eq!((by("boards")["failed"].clone(), by("boards")["status"].clone()), (json!(true), json!(409)));
+        assert_eq!((by("board-bans")["failed"].clone(), by("board-bans")["status"].clone()), (json!(false), json!(201)));
+        assert_eq!((by("news")["failed"].clone(), by("news")["status"].clone()), (json!(true), Value::Null));
+        assert!(by("boards/tech/archive").get("failed").is_none());
+        let first = rows.last().unwrap();
+        assert_eq!(first["id"], 1);
+        assert!(first.get("failed").is_none() && first.get("status").is_none());
+        let mut back = first.clone();
+        back.as_object_mut().unwrap().remove("id");
+        assert_eq!(back, old);
+        let newest = &rows[0];
+        assert_eq!((newest["id"].as_u64(), newest["path"].as_str()), (Some(8), Some("boards/tech/archive")));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
