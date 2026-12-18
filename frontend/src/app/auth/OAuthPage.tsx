@@ -88,13 +88,18 @@ export function OAuthPage() {
 
   useEffect(() => {
     if (done === null && linked === null) return;
+    let live = true;
     void reloadMe().then(async () => {
       identityChanged();
       const next = done === null ? 'back' : await afterOauthDone(!!store.get(meAtom), sessionGone);
+      if (!live) return;
       if (next === 'failed') return setFailed(true);
       if (next === 'retry') void reloadMe().then(identityChanged);
       goBack();
     });
+    return () => {
+      live = false;
+    };
   }, [done, linked, goBack]);
 
   if (error !== null || failed) {

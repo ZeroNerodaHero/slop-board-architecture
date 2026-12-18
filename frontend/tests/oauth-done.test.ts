@@ -31,3 +31,14 @@ test('start again on the name picker goes back and opens log in', () => {
   assert.doesNotMatch(page, /to="\/login"/);
   assert.match(page, /id="oauth-restart"[\s\S]*?goBack\(\);\s*openAuthDialog\('login'\);[\s\S]*?start again/);
 });
+
+test('home board tiles say 1 thread, not 1 threads', () => {
+  const side = readFileSync(new URL('../src/app/home/side.tsx', import.meta.url), 'utf8');
+  assert.doesNotMatch(side, /board\.threads\} threads/);
+  assert.match(side, /counted\(board\.threads, 'thread', 'threads'\)/);
+});
+
+test('the home bulletin failure offers try again, not ok', () => {
+  const bulletin = readFileSync(new URL('../src/app/home/bulletin.tsx', import.meta.url), 'utf8');
+  assert.match(bulletin, /<BoardError id="bulletin-failed"[^>]*onClose=\{source\.retry\} retry \/>/);
+});
