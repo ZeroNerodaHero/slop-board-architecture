@@ -14,6 +14,7 @@ const MAX_TOKEN_CHARS: usize = 2048;
 const SITEVERIFY_TIMEOUT: Duration = Duration::from_secs(10);
 const MISSING: &str = "human check missing. try again";
 const FAILED: &str = "human check failed. try again";
+const UNREACHABLE: &str = "human check unavailable. try again soon";
 
 #[derive(Clone, Default)]
 pub(crate) struct Config {
@@ -80,12 +81,26 @@ fn passed(body: &str) -> Result<bool, String> {
     Ok(answer.success)
 }
 
+fn unreachable() -> ApiError {
+    ApiError::new(StatusCode::SERVICE_UNAVAILABLE, UNREACHABLE)
+}
+
+fn outcome(answer: Result<bool, String>) -> Result<(), ApiError> {
+    match answer {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(ApiError::new(StatusCode::FORBIDDEN, FAILED)),
+        Err(e) => {
+            log::warn!("turnstile: siteverify body: {e}");
+            Err(unreachable())
+        }
+    }
+}
+
 pub(crate) async fn verify(s: &AppState, token: Option<&str>, ip: &str) -> Result<(), ApiError> {
     let Some(keys) = &s.turnstile.keys else { return Ok(()) };
     let Some(token) = usable_token(token) else {
         return Err(ApiError::new(StatusCode::FORBIDDEN, MISSING));
     };
-    let failed = || ApiError::new(StatusCode::FORBIDDEN, FAILED);
     let form = {
         let mut form = url::form_urlencoded::Serializer::new(String::new());
         form.append_pair("secret", &keys.secret).append_pair("response", token);
@@ -104,24 +119,17 @@ pub(crate) async fn verify(s: &AppState, token: Option<&str>, ip: &str) -> Resul
         .await
         .map_err(|e| {
             log::warn!("turnstile: siteverify: {e}");
-            failed()
+            unreachable()
         })?;
     if !res.status().is_success() {
         log::warn!("turnstile: siteverify: http {}", res.status());
-        return Err(failed());
+        return Err(unreachable());
     }
     let body = res.text().await.map_err(|e| {
         log::warn!("turnstile: siteverify body: {e}");
-        failed()
+        unreachable()
     })?;
-    match passed(&body) {
-        Ok(true) => Ok(()),
-        Ok(false) => Err(failed()),
-        Err(e) => {
-            log::warn!("turnstile: siteverify body: {e}");
-            Err(failed())
-        }
-    }
+    outcome(passed(&body))
 }
 
 async fn public_config(State(s): State<AppState>) -> Json<Value> {
@@ -177,6 +185,19 @@ mod tests {
         assert!(passed(r#"{"error-codes":[]}"#).is_err(), "no success at all");
         assert!(passed("<html>bad gateway</html>").is_err());
         assert!(passed("").is_err());
+    }
+
+    #[test]
+    fn a_refusal_is_forbidden_but_an_unreachable_cloudflare_says_retry() {
+        assert!(outcome(Ok(true)).is_ok());
+        let refused = outcome(Ok(false)).unwrap_err();
+        assert_eq!((refused.0, refused.1.as_str()), (StatusCode::FORBIDDEN, FAILED));
+        for body in ["<html>bad gateway</html>", "", r#"{"error-codes":[]}"#] {
+            let down = outcome(passed(body)).unwrap_err();
+            assert_eq!((down.0, down.1.as_str()), (StatusCode::SERVICE_UNAVAILABLE, UNREACHABLE), "{body:?}");
+        }
+        assert_eq!(unreachable().0, StatusCode::SERVICE_UNAVAILABLE);
+        assert!(UNREACHABLE.split_whitespace().count() <= 8);
     }
 
     #[test]
