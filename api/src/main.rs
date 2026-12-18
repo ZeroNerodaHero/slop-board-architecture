@@ -300,8 +300,8 @@ async fn put_user(
     me: Me,
     body: Result<Json<BioBody>, JsonRejection>,
 ) -> ApiResult {
-    let Json(body) = body?;
     let me = auth::may_act_as(&name, &me)?;
+    let Json(body) = body?;
     let bio = clean_bio(&body.bio)?;
     let bio: String = sqlx::query_scalar("UPDATE users SET bio = $2, updated_at = now() WHERE id = $1 RETURNING bio")
     .bind(me.id)
@@ -707,6 +707,25 @@ pub(crate) async fn test_state(db: PgPool, shield: shield::Config) -> AppState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    async fn broken<T: serde::de::DeserializeOwned>() -> JsonRejection {
+        use axum::extract::FromRequest;
+        let req = axum::http::Request::builder().header("content-type", "application/json").body(axum::body::Body::from("{")).unwrap();
+        Json::<T>::from_request(req, &()).await.err().expect("a broken body is refused")
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_bio_edit_asks_who_you_are_before_reading_the_body() {
+        let s = crate::test_state(crate::auth::tests::test_db().await, crate::shield::Config::from_vars(|_| None)).await;
+        let someone = crate::auth::Account { id: uuid::Uuid::nil(), name: "someone".into() };
+        let out = put_user(State(s.clone()), Name("billy".into()), Me(None), Err(broken::<BioBody>().await)).await.err().expect("refused");
+        assert_eq!(out.status(), StatusCode::UNAUTHORIZED);
+        let wrong = put_user(State(s.clone()), Name("billy".into()), Me(Some(someone)), Err(broken::<BioBody>().await)).await.err().expect("refused");
+        assert_eq!(wrong.status(), StatusCode::FORBIDDEN);
+        let long = put_user(State(s), Name("billy".into()), Me(None), Ok(Json(BioBody { bio: "x".repeat(MAX_BIO_CHARS + 1) }))).await.err().expect("refused");
+        assert_eq!(long.status(), StatusCode::UNAUTHORIZED);
+    }
 
     #[test]
     fn a_status_is_one_clean_line_and_refused_past_the_cap() {

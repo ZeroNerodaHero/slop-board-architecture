@@ -3,7 +3,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use axum::body::Bytes;
-use axum::extract::rejection::{BytesRejection, FailedToBufferBody};
+use axum::extract::rejection::{BytesRejection, FailedToBufferBody, JsonRejection};
 use axum::extract::{DefaultBodyLimit, FromRequest, Path, Query, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -1861,8 +1861,9 @@ async fn watch_delete(State(s): State<AppState>, Path((board, slug)): Path<(Stri
     Ok(private_json(StatusCode::NO_CONTENT, Value::Null, None))
 }
 
-async fn watch_seen(State(s): State<AppState>, Path((board, slug)): Path<(String, String)>, Me(me): Me, Json(body): Json<SeenBody>) -> Result<Response, ApiError> {
+async fn watch_seen(State(s): State<AppState>, Path((board, slug)): Path<(String, String)>, Me(me): Me, body: Result<Json<SeenBody>, JsonRejection>) -> Result<Response, ApiError> {
     let me = require_account(me).await?;
+    let Json(body) = body?;
     let found = find_thread(&s, &board, &slug).await?;
     let seen = body.post_id.or(body.seen_post_id).unwrap_or(0);
     sqlx::query("UPDATE board_watches SET seen_public_id = GREATEST(seen_public_id, $3) WHERE user_id = $1 AND thread_id = $2").bind(me.id).bind(found.id).bind(seen).execute(&s.db).await?;
@@ -1904,8 +1905,9 @@ struct ThreadRef {
     slug: String,
 }
 
-async fn filters_put(State(s): State<AppState>, Me(me): Me, Json(body): Json<FiltersBody>) -> Result<Response, ApiError> {
+async fn filters_put(State(s): State<AppState>, Me(me): Me, body: Result<Json<FiltersBody>, JsonRejection>) -> Result<Response, ApiError> {
     let me = require_account(me).await?;
+    let Json(body) = body?;
     if body.hidden_boards.len() > 50 || body.words.len() > 50 || body.hidden_threads.len() > 200 {
         return Err(coded(StatusCode::BAD_REQUEST, "too many filters", "too_many_filters"));
     }
@@ -1965,8 +1967,9 @@ struct WordBody {
     word: String,
 }
 
-async fn filter_word_post(State(s): State<AppState>, Me(me): Me, Json(body): Json<WordBody>) -> Result<Response, ApiError> {
+async fn filter_word_post(State(s): State<AppState>, Me(me): Me, body: Result<Json<WordBody>, JsonRejection>) -> Result<Response, ApiError> {
     let me = require_account(me).await?;
+    let Json(body) = body?;
     let Some(word) = clean_word(&body.word) else { return Err(coded(StatusCode::BAD_REQUEST, "bad word", "bad_word")) };
     let count: i64 = sqlx::query_scalar("SELECT count(*) FROM board_filter_words WHERE user_id = $1").bind(me.id).fetch_one(&s.db).await?;
     if count >= 50 {
@@ -2042,8 +2045,9 @@ struct DiaryBody {
     body: String,
 }
 
-async fn diary_write(State(s): State<AppState>, headers: HeaderMap, Me(me): Me, Json(body): Json<DiaryBody>) -> Result<Response, ApiError> {
+async fn diary_write(State(s): State<AppState>, headers: HeaderMap, Me(me): Me, body: Result<Json<DiaryBody>, JsonRejection>) -> Result<Response, ApiError> {
     let me = require_account(me).await?;
+    let Json(body) = body?;
     let ip = auth::client_ip(&headers);
     let key = key_env("BOARD_POSTER_KEY")?;
     let hash = poster_digest(&key, "acct", &me.id.to_string());
@@ -2224,8 +2228,9 @@ struct BanBody {
     expires_at: Option<i64>,
 }
 
-async fn admin_ban(State(s): State<AppState>, headers: HeaderMap, Json(body): Json<BanBody>) -> Result<Response, ApiError> {
+async fn admin_ban(State(s): State<AppState>, headers: HeaderMap, body: Result<Json<BanBody>, JsonRejection>) -> Result<Response, ApiError> {
     let actor = actor(&s, &headers).await?;
+    let Json(body) = body?;
     let reason = ban_reason(body.reason)?;
     let expires = body.expires_at.and_then(DateTime::from_timestamp_millis);
     if let Some(name) = body.user.as_deref() {
@@ -2347,8 +2352,9 @@ async fn admin_boards(State(s): State<AppState>, headers: HeaderMap) -> Result<R
     Ok(private_json(StatusCode::OK, json!({ "boards": boards }), None))
 }
 
-async fn admin_board_create(State(s): State<AppState>, headers: HeaderMap, Json(body): Json<BoardWrite>) -> Result<Response, ApiError> {
+async fn admin_board_create(State(s): State<AppState>, headers: HeaderMap, body: Result<Json<BoardWrite>, JsonRejection>) -> Result<Response, ApiError> {
     let actor = actor(&s, &headers).await?;
+    let Json(body) = body?;
     if body.title.is_none() {
         return Err(coded(StatusCode::BAD_REQUEST, "bad board", "bad_board"));
     }
@@ -2380,8 +2386,9 @@ async fn admin_board_create(State(s): State<AppState>, headers: HeaderMap, Json(
     Ok(private_json(StatusCode::CREATED, json!({ "slug": slug }), None))
 }
 
-async fn admin_board_patch(State(s): State<AppState>, headers: HeaderMap, Path(slug): Path<String>, Json(body): Json<BoardWrite>) -> Result<Response, ApiError> {
+async fn admin_board_patch(State(s): State<AppState>, headers: HeaderMap, Path(slug): Path<String>, body: Result<Json<BoardWrite>, JsonRejection>) -> Result<Response, ApiError> {
     let actor = actor(&s, &headers).await?;
+    let Json(body) = body?;
     board_write_ok(&body)?;
     let id = admin_board_id(&s, &slug).await?;
     sqlx::query(
@@ -2479,8 +2486,9 @@ struct OnBody {
     on: bool,
 }
 
-async fn admin_sticky(State(s): State<AppState>, headers: HeaderMap, Path((slug, thread)): Path<(String, String)>, Json(body): Json<OnBody>) -> Result<Response, ApiError> {
+async fn admin_sticky(State(s): State<AppState>, headers: HeaderMap, Path((slug, thread)): Path<(String, String)>, body: Result<Json<OnBody>, JsonRejection>) -> Result<Response, ApiError> {
     let actor = actor(&s, &headers).await?;
+    let Json(body) = body?;
     let found = find_thread(&s, &slug, &thread).await?;
     sqlx::query("UPDATE board_threads SET sticky = $2 WHERE id = $1").bind(found.id).bind(body.on).execute(&s.db).await?;
     audit("thread.sticky", &actor, &format!("slug={slug}/{thread} on={}", body.on));
@@ -2488,8 +2496,9 @@ async fn admin_sticky(State(s): State<AppState>, headers: HeaderMap, Path((slug,
     Ok(private_json(StatusCode::NO_CONTENT, Value::Null, None))
 }
 
-async fn admin_lock(State(s): State<AppState>, headers: HeaderMap, Path((slug, thread)): Path<(String, String)>, Json(body): Json<OnBody>) -> Result<Response, ApiError> {
+async fn admin_lock(State(s): State<AppState>, headers: HeaderMap, Path((slug, thread)): Path<(String, String)>, body: Result<Json<OnBody>, JsonRejection>) -> Result<Response, ApiError> {
     let actor = actor(&s, &headers).await?;
+    let Json(body) = body?;
     let found = find_thread(&s, &slug, &thread).await?;
     sqlx::query("UPDATE board_threads SET locked_at = CASE WHEN $2 THEN COALESCE(locked_at, clock_timestamp()) ELSE NULL END WHERE id = $1").bind(found.id).bind(body.on).execute(&s.db).await?;
     audit("thread.lock", &actor, &format!("slug={slug}/{thread} on={}", body.on));
@@ -2497,8 +2506,9 @@ async fn admin_lock(State(s): State<AppState>, headers: HeaderMap, Path((slug, t
     Ok(private_json(StatusCode::NO_CONTENT, Value::Null, None))
 }
 
-async fn admin_sink(State(s): State<AppState>, headers: HeaderMap, Path((slug, thread)): Path<(String, String)>, Json(body): Json<OnBody>) -> Result<Response, ApiError> {
+async fn admin_sink(State(s): State<AppState>, headers: HeaderMap, Path((slug, thread)): Path<(String, String)>, body: Result<Json<OnBody>, JsonRejection>) -> Result<Response, ApiError> {
     let actor = actor(&s, &headers).await?;
+    let Json(body) = body?;
     let found = find_thread(&s, &slug, &thread).await?;
     sqlx::query("UPDATE board_threads SET sunk = $2, sunk_at = CASE WHEN $2 THEN COALESCE(sunk_at, clock_timestamp()) ELSE NULL END WHERE id = $1").bind(found.id).bind(body.on).execute(&s.db).await?;
     audit("thread.sink", &actor, &format!("slug={slug}/{thread} on={}", body.on));
@@ -2531,8 +2541,9 @@ struct NewsWrite {
     publish: Option<bool>,
 }
 
-async fn admin_news_create(State(s): State<AppState>, headers: HeaderMap, Json(body): Json<NewsWrite>) -> Result<Response, ApiError> {
+async fn admin_news_create(State(s): State<AppState>, headers: HeaderMap, body: Result<Json<NewsWrite>, JsonRejection>) -> Result<Response, ApiError> {
     let actor = actor(&s, &headers).await?;
+    let Json(body) = body?;
     let slug = body.slug.unwrap_or_default();
     let title = body.title.unwrap_or_default();
     if slug.trim().is_empty() || title.trim().is_empty() {
@@ -2559,8 +2570,9 @@ async fn admin_news_create(State(s): State<AppState>, headers: HeaderMap, Json(b
     Ok(private_json(StatusCode::CREATED, json!({ "id": id }), None))
 }
 
-async fn admin_news_patch(State(s): State<AppState>, headers: HeaderMap, Path(id): Path<Uuid>, Json(body): Json<NewsWrite>) -> Result<Response, ApiError> {
+async fn admin_news_patch(State(s): State<AppState>, headers: HeaderMap, Path(id): Path<Uuid>, body: Result<Json<NewsWrite>, JsonRejection>) -> Result<Response, ApiError> {
     let actor = actor(&s, &headers).await?;
+    let Json(body) = body?;
     if let Some(href) = body.href.as_deref().filter(|h| !h.is_empty()) {
         if !href_ok(href) {
             return Err(coded(StatusCode::BAD_REQUEST, "bad link", "bad_href"));
@@ -2682,8 +2694,9 @@ struct BoardOrder {
     slugs: Vec<String>,
 }
 
-async fn admin_board_order(State(s): State<AppState>, headers: HeaderMap, Json(body): Json<BoardOrder>) -> Result<Response, ApiError> {
+async fn admin_board_order(State(s): State<AppState>, headers: HeaderMap, body: Result<Json<BoardOrder>, JsonRejection>) -> Result<Response, ApiError> {
     let actor = actor(&s, &headers).await?;
+    let Json(body) = body?;
     let mut tx = s.db.begin().await?;
     let total: i64 = sqlx::query_scalar("SELECT count(*) FROM boards").fetch_one(&mut *tx).await?;
     let moved = sqlx::query("UPDATE boards b SET position = o.n::int FROM unnest($1::text[]) WITH ORDINALITY AS o(slug, n) WHERE b.slug = o.slug")
@@ -2944,6 +2957,31 @@ async fn anon_reveal(State(s): State<AppState>, headers: HeaderMap, Path(id): Pa
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    async fn broken<T: serde::de::DeserializeOwned>() -> JsonRejection {
+        let req = axum::http::Request::builder().header("content-type", "application/json").body(axum::body::Body::from("{")).unwrap();
+        Json::<T>::from_request(req, &()).await.err().expect("a broken body is refused")
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn account_and_admin_writes_ask_who_you_are_before_reading_the_body() {
+        let s = crate::test_state(crate::auth::tests::test_db().await, crate::shield::Config::from_vars(|_| None)).await;
+        let out = filters_put(State(s.clone()), Me(None), Err(broken::<FiltersBody>().await)).await.err().expect("refused");
+        assert_eq!(out.status(), StatusCode::UNAUTHORIZED);
+        let out = filter_word_post(State(s.clone()), Me(None), Err(broken::<WordBody>().await)).await.err().expect("refused");
+        assert_eq!(out.status(), StatusCode::UNAUTHORIZED);
+        let out = watch_seen(State(s.clone()), Path(("b".into(), "t".into())), Me(None), Err(broken::<SeenBody>().await)).await.err().expect("refused");
+        assert_eq!(out.status(), StatusCode::UNAUTHORIZED);
+        let out = diary_write(State(s.clone()), HeaderMap::new(), Me(None), Err(broken::<DiaryBody>().await)).await.err().expect("refused");
+        assert_eq!(out.status(), StatusCode::UNAUTHORIZED);
+        let out = admin_board_create(State(s.clone()), HeaderMap::new(), Err(broken::<BoardWrite>().await)).await.err().expect("refused");
+        assert_eq!(out.status(), StatusCode::FORBIDDEN);
+        let out = admin_ban(State(s.clone()), HeaderMap::new(), Err(broken::<BanBody>().await)).await.err().expect("refused");
+        assert_eq!(out.status(), StatusCode::FORBIDDEN);
+        let out = admin_sticky(State(s), HeaderMap::new(), Path(("b".into(), "t".into())), Err(broken::<OnBody>().await)).await.err().expect("refused");
+        assert_eq!(out.status(), StatusCode::FORBIDDEN);
+    }
 
     #[test]
     fn subjects_become_readable_slugs() {
@@ -3300,7 +3338,7 @@ mod tests {
                 admin_uploads(State(s.clone()), h.clone(), first()).await.unwrap_err(),
                 admin_news(State(s.clone()), h.clone(), first()).await.unwrap_err(),
                 admin_news_delete(State(s.clone()), h.clone(), Path(Uuid::nil())).await.unwrap_err(),
-                admin_board_order(State(s.clone()), h.clone(), Json(BoardOrder { slugs: vec![] })).await.unwrap_err(),
+                admin_board_order(State(s.clone()), h.clone(), Ok(Json(BoardOrder { slugs: vec![] }))).await.unwrap_err(),
             ];
             for err in refused {
                 assert_eq!(err.status(), StatusCode::FORBIDDEN);
@@ -3495,7 +3533,7 @@ mod tests {
         let write = |f: fn(&mut BoardWrite)| {
             let mut w = BoardWrite { slug: Some(slug.clone()), title: Some("checks".into()), ..Default::default() };
             f(&mut w);
-            Json(w)
+            Ok(Json(w))
         };
         let bad: [fn(&mut BoardWrite); 10] = [
             |w| w.hue = Some(400),
@@ -3520,7 +3558,7 @@ mod tests {
         let patch = |f: fn(&mut BoardWrite)| {
             let mut w = BoardWrite::default();
             f(&mut w);
-            Json(w)
+            Ok(Json(w))
         };
         let bad_patch: [fn(&mut BoardWrite); 7] = [
             |w| w.hue = Some(360),
@@ -3631,17 +3669,17 @@ mod tests {
         let bans_on = |db: sqlx::PgPool, hash: Vec<u8>, net: String| async move { sqlx::query_scalar::<_, i64>("SELECT count(*) FROM board_bans WHERE poster_hash = $1 OR net_hash = $2").bind(hash).bind(net).fetch_one(&db).await.unwrap() };
 
         for scope in [&["net"][..], &["poster", "net"][..]] {
-            let err = admin_ban(State(s.clone()), ops(), Json(ask(bare, scope, None))).await.unwrap_err();
+            let err = admin_ban(State(s.clone()), ops(), Ok(Json(ask(bare, scope, None)))).await.unwrap_err();
             assert_eq!(err.status(), StatusCode::BAD_REQUEST);
             assert_eq!(err.message(), "this post has no network");
         }
         assert_eq!(bans_on(db.clone(), hash.clone(), format!("nbn-net-{run}")).await, 0);
 
-        let by_net = body_of(admin_ban(State(s.clone()), ops(), Json(ask(netted, &["net"], Some("raid")))).await.unwrap()).await;
+        let by_net = body_of(admin_ban(State(s.clone()), ops(), Ok(Json(ask(netted, &["net"], Some("raid"))))).await.unwrap()).await;
         let long = "x".repeat(BAN_REASON_MAX + 1);
-        assert_eq!(admin_ban(State(s.clone()), ops(), Json(ask(bare, &["poster"], Some(&long)))).await.unwrap_err().status(), StatusCode::BAD_REQUEST);
+        assert_eq!(admin_ban(State(s.clone()), ops(), Ok(Json(ask(bare, &["poster"], Some(&long))))).await.unwrap_err().status(), StatusCode::BAD_REQUEST);
         assert_eq!(bans_on(db.clone(), hash.clone(), format!("nbn-net-{run}")).await, 1);
-        let by_poster = body_of(admin_ban(State(s.clone()), ops(), Json(ask(bare, &["poster"], Some("  spam ")))).await.unwrap()).await;
+        let by_poster = body_of(admin_ban(State(s.clone()), ops(), Ok(Json(ask(bare, &["poster"], Some("  spam "))))).await.unwrap()).await;
         let mut page = 0;
         let mut rows = Vec::new();
         loop {
@@ -3725,9 +3763,9 @@ mod tests {
 
         let mut editor = ops();
         editor.insert("x-admin-actor", HeaderValue::from_static("pl-editor"));
-        let made = body_of(admin_news_create(State(s.clone()), editor.clone(), Json(NewsWrite { slug: Some(format!("draft-{run}")), title: Some("draft".into()), body: None, href: Some("/meta".into()), publish: None })).await.unwrap()).await;
+        let made = body_of(admin_news_create(State(s.clone()), editor.clone(), Ok(Json(NewsWrite { slug: Some(format!("draft-{run}")), title: Some("draft".into()), body: None, href: Some("/meta".into()), publish: None }))).await.unwrap()).await;
         let id: Uuid = serde_json::from_value(made["id"].clone()).unwrap();
-        admin_news_patch(State(s.clone()), editor, Path(id), Json(NewsWrite { slug: None, title: None, body: None, href: Some(String::new()), publish: None })).await.unwrap();
+        admin_news_patch(State(s.clone()), editor, Path(id), Ok(Json(NewsWrite { slug: None, title: None, body: None, href: Some(String::new()), publish: None }))).await.unwrap();
         let news = body_of(admin_news(State(s.clone()), ops(), first()).await.unwrap()).await;
         let draft = news["rows"].as_array().unwrap().iter().find(|n| n["id"] == made["id"]).expect("draft listed").clone();
         assert!(draft["publishedAt"].is_null());
@@ -3737,25 +3775,25 @@ mod tests {
         assert_eq!(admin_news_delete(State(s.clone()), ops(), Path(id)).await.unwrap_err().status(), StatusCode::NOT_FOUND);
 
         let all: Vec<String> = sqlx::query_scalar("SELECT slug FROM boards ORDER BY position, slug").fetch_all(&db).await.unwrap();
-        let bad = admin_board_order(State(s.clone()), ops(), Json(BoardOrder { slugs: vec![slug.clone(), slug.clone()] })).await.unwrap_err();
+        let bad = admin_board_order(State(s.clone()), ops(), Ok(Json(BoardOrder { slugs: vec![slug.clone(), slug.clone()] }))).await.unwrap_err();
         assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
         let dupes = vec![all[0].clone(); all.len()];
-        assert_eq!(admin_board_order(State(s.clone()), ops(), Json(BoardOrder { slugs: dupes })).await.unwrap_err().status(), StatusCode::BAD_REQUEST);
+        assert_eq!(admin_board_order(State(s.clone()), ops(), Ok(Json(BoardOrder { slugs: dupes }))).await.unwrap_err().status(), StatusCode::BAD_REQUEST);
         let unchanged: Vec<String> = sqlx::query_scalar("SELECT slug FROM boards ORDER BY position, slug").fetch_all(&db).await.unwrap();
         assert_eq!(unchanged, all);
         let reversed: Vec<String> = all.iter().rev().cloned().collect();
-        assert_eq!(admin_board_order(State(s.clone()), ops(), Json(BoardOrder { slugs: reversed.clone() })).await.unwrap().status(), StatusCode::NO_CONTENT);
+        assert_eq!(admin_board_order(State(s.clone()), ops(), Ok(Json(BoardOrder { slugs: reversed.clone() }))).await.unwrap().status(), StatusCode::NO_CONTENT);
         let now: Vec<String> = sqlx::query_scalar("SELECT slug FROM boards ORDER BY position, slug").fetch_all(&db).await.unwrap();
         assert_eq!(now, reversed);
-        admin_board_order(State(s.clone()), ops(), Json(BoardOrder { slugs: all })).await.unwrap();
+        admin_board_order(State(s.clone()), ops(), Ok(Json(BoardOrder { slugs: all }))).await.unwrap();
         let added = format!("adn{run}");
-        let created = admin_board_create(State(s.clone()), ops(), Json(BoardWrite { slug: Some(added.clone()), title: Some("added".into()), hue: None, description: None, belong: None, dont: None, note: None, slots: None, bump_limit: None, post_max: None, strict_sfw: None, auto_archive: None, site_mods_only: None })).await.unwrap();
+        let created = admin_board_create(State(s.clone()), ops(), Ok(Json(BoardWrite { slug: Some(added.clone()), title: Some("added".into()), hue: None, description: None, belong: None, dont: None, note: None, slots: None, bump_limit: None, post_max: None, strict_sfw: None, auto_archive: None, site_mods_only: None }))).await.unwrap();
         assert_eq!(created.status(), StatusCode::CREATED);
         let last: Vec<String> = sqlx::query_scalar("SELECT slug FROM boards ORDER BY position DESC, slug DESC LIMIT 1").fetch_all(&db).await.unwrap();
         assert_eq!(last, vec![added.clone()]);
         sqlx::query("DELETE FROM boards WHERE slug = $1").bind(&added).execute(&db).await.unwrap();
-        let by_post = body_of(admin_ban(State(s.clone()), ops(), Json(BanBody { post_id: Some(kept), user: None, scope: Some(vec!["poster".into()]), reason: None, expires_at: None })).await.unwrap()).await;
-        let by_name = body_of(admin_ban(State(s.clone()), ops(), Json(BanBody { post_id: None, user: Some(name.clone()), scope: None, reason: None, expires_at: None })).await.unwrap()).await;
+        let by_post = body_of(admin_ban(State(s.clone()), ops(), Ok(Json(BanBody { post_id: Some(kept), user: None, scope: Some(vec!["poster".into()]), reason: None, expires_at: None }))).await.unwrap()).await;
+        let by_name = body_of(admin_ban(State(s.clone()), ops(), Ok(Json(BanBody { post_id: None, user: Some(name.clone()), scope: None, reason: None, expires_at: None }))).await.unwrap()).await;
         let bans = body_of(admin_bans(State(s.clone()), ops(), first()).await.unwrap()).await;
         assert!(bans["rows"].is_array() && bans["more"].is_boolean());
         let ban_of = |id: &Value| bans["rows"].as_array().unwrap().iter().find(|b| b["id"] == *id).expect("ban listed").clone();
@@ -4104,19 +4142,19 @@ mod tests {
             words: vec![" Hello ".into(), "bad word!".into(), "hello".into(), "zed".into(), String::new()],
             hidden_threads: vec![thread(&slug, "kept"), thread(&slug, "nope"), thread("nosuchboard", "kept"), thread(&other, "kept"), thread(&other, "also"), thread(&slug, "kept")],
         };
-        let saved = body_of(filters_put(State(s.clone()), me(), Json(body)).await.unwrap()).await;
+        let saved = body_of(filters_put(State(s.clone()), me(), Ok(Json(body))).await.unwrap()).await;
         assert_eq!(saved["hiddenBoards"], json!([other]));
         assert_eq!(saved["words"], json!(["hello", "zed"]));
         assert_eq!(saved["hiddenThreads"], json!([{ "board": slug, "slug": "kept" }, { "board": other, "slug": "also" }]));
         let again = body_of(filters_get(State(s.clone()), me()).await.unwrap()).await;
         assert_eq!(again, saved);
 
-        let cleared = body_of(filters_put(State(s.clone()), me(), Json(FiltersBody::default())).await.unwrap()).await;
+        let cleared = body_of(filters_put(State(s.clone()), me(), Ok(Json(FiltersBody::default()))).await.unwrap()).await;
         assert_eq!(cleared, json!({ "hiddenBoards": [], "words": [], "hiddenThreads": [] }));
 
         let too_many = FiltersBody { hidden_threads: (0..201).map(|n| thread(&slug, &format!("t{n}"))).collect(), ..FiltersBody::default() };
-        assert_eq!(filters_put(State(s.clone()), me(), Json(too_many)).await.unwrap_err().status(), StatusCode::BAD_REQUEST);
-        assert_eq!(filters_put(State(s.clone()), Me(None), Json(FiltersBody::default())).await.unwrap_err().status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(filters_put(State(s.clone()), me(), Ok(Json(too_many))).await.unwrap_err().status(), StatusCode::BAD_REQUEST);
+        assert_eq!(filters_put(State(s.clone()), Me(None), Ok(Json(FiltersBody::default()))).await.unwrap_err().status(), StatusCode::UNAUTHORIZED);
 
         drop_boards(&db, &boards).await;
         sqlx::query("DELETE FROM board_filter_words WHERE user_id = $1").bind(who).execute(&db).await.unwrap();
