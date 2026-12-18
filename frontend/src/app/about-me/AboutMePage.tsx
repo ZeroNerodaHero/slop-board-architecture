@@ -62,11 +62,8 @@ function Body({ name }: { name: string }) {
               {name}
             </span>
             <span id="about-page-face" className="size-8 shrink-0">
-              {load.kind === 'page' || load.kind === 'none' ? (
-                <Face name={name} version={load.kind === 'page' ? load.page.avatar : load.avatar} className="size-8 rounded-avatar text-sm" />
-              ) : (
-                <span className="block size-8 rounded-avatar bg-backgroundTertiary" />
-              )}
+              {load.kind === 'page' && <Face name={name} version={load.page.avatar} className="size-8 rounded-avatar text-sm" />}
+              {load.kind === 'loading' && <span className="block size-8 rounded-avatar bg-backgroundTertiary motion-safe:animate-pulse" />}
             </span>
           </span>
         </header>
