@@ -186,6 +186,8 @@ export function BoardColumn({
       {composerOpen && (
         <NewThreadDialog
           board={slug}
+          boardTitle={board.title}
+          postMax={board.postMax ?? 2000}
           initialFile={seedFile}
           onClose={() => {
             setComposerOpen(false)

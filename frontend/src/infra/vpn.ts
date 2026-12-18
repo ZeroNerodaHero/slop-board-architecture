@@ -1,5 +1,6 @@
 export const VPN = 'vpn';
 export const VPN_WORDS = 'turn off your vpn to post. you can still read.';
+export const VPN_SHORT = 'turn off vpn to post';
 
 export type UploadKind = 'dm' | 'group';
 
@@ -24,8 +25,18 @@ export function onVpn(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
+let taker: (() => void) | null = null;
+
+export function takeVpn(fn: () => void): () => void {
+  taker = fn;
+  return () => {
+    if (taker === fn) taker = null;
+  };
+}
+
 export function noticeVpn(data: unknown): boolean {
   if (!isVpnData(data)) return false;
-  for (const listener of listeners) listener();
+  if (taker) taker();
+  else for (const listener of listeners) listener();
   return true;
 }

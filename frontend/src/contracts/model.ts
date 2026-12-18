@@ -9,6 +9,7 @@ export interface Board {
   posts: number
   images: number
   archived: number
+  postMax?: number
 }
 
 export type SiteTotals = Pick<Board, 'threads' | 'posts' | 'images' | 'archived'>

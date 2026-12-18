@@ -1,0 +1,72 @@
+import { greenLine } from '@/app/board/catalog'
+import { splitLinks } from '@/shared-components/LinkedText'
+import { cn } from '@/utils/cn'
+
+export type PreviewLead = { kind: 'image'; url: string } | { kind: 'chip'; label: string } | null
+
+const LABEL = 'mb-1 flex h-4 items-center justify-between font-code text-[11px] text-textTertiary'
+
+function Line({ line }: { line: string }) {
+  if (greenLine(line)) return <div className="text-increase">{line}</div>
+  if (!line) return <div>{' '}</div>
+  return (
+    <div>
+      {splitLinks(line).map((part, i) =>
+        typeof part === 'string' ? (
+          part
+        ) : (
+          <span key={i} className="text-primaryBlue">
+            {part.text}
+          </span>
+        )
+      )}
+    </div>
+  )
+}
+
+export function ThreadPreview({
+  boardTitle,
+  subject,
+  text,
+  lead,
+  name
+}: {
+  boardTitle: string
+  subject: string
+  text: string
+  lead: PreviewLead
+  name: string | null
+}) {
+  const shownSubject = subject.trim()
+  return (
+    <div id="thread-preview" className="hidden min-w-0 flex-col gap-2 border-l border-primaryStroke bg-background px-4 py-3.5 lg:flex lg:min-h-0">
+      <div className={LABEL}>
+        <span className="text-textSecondary">preview</span>
+        <span className="text-primaryBlue">{`/${boardTitle}/ · op`}</span>
+      </div>
+      <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto rounded-card border border-primaryStroke bg-backgroundSecondary p-3 [scrollbar-gutter:stable]">
+        <div className="flex items-center gap-2 font-code text-[11px] leading-[normal] text-textTertiary">
+          <span className={cn('font-semibold', name ? 'text-primaryBlue' : 'text-increase')}>{name ?? 'anonymous'}</span>
+          <span>just now</span>
+          <span className="border border-secondaryStroke px-1 text-textSecondary">op</span>
+        </div>
+        <div className={cn('break-words text-[15px] leading-[1.3]', shownSubject ? 'font-semibold' : 'font-normal text-textTertiary')}>
+          {shownSubject || 'subject'}
+        </div>
+        <div className="flow-root break-words text-[13px] leading-[1.55] text-textPrimary/90">
+          {lead?.kind === 'image' && (
+            <div className="float-left mb-1.5 mr-3 mt-0.5 h-[132px] w-[132px] overflow-hidden rounded-card border border-secondaryStroke">
+              <img src={lead.url} alt="" className="h-full w-full object-cover" />
+            </div>
+          )}
+          {lead?.kind === 'chip' && (
+            <div className="float-left mb-1.5 mr-3 mt-0.5 max-w-[132px] truncate rounded-card border border-secondaryStroke px-2 py-1.5 font-code text-[11px] leading-[normal] text-textSecondary">
+              {lead.label}
+            </div>
+          )}
+          {text.trim() ? text.split('\n').map((line, i) => <Line key={i} line={line} />) : <span className="text-textTertiary">post goes here</span>}
+        </div>
+      </div>
+    </div>
+  )
+}

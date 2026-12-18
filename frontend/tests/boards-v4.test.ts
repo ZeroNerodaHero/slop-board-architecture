@@ -15,6 +15,7 @@ const row = read('app/board/thread-row.tsx')
 const thread = read('app/board/ThreadPage.tsx')
 const sidebar = read('app/board/ThreadSidebar.tsx')
 const compose = read('app/board/compose.tsx')
+const preview = read('app/board/thread-preview.tsx')
 const prefs = read('app/board/prefs.tsx')
 const clock = read('app/board/clock.ts')
 const data = read('app/board/data.ts')
@@ -290,6 +291,7 @@ test('board files follow repo rules', () => {
     ['thread', thread],
     ['sidebar', sidebar],
     ['compose', compose],
+    ['preview', preview],
     ['prefs', prefs],
     ['clock', clock],
     ['data', data],
@@ -304,7 +306,7 @@ test('board files follow repo rules', () => {
 
 test('board and home files this branch touches do not animate', () => {
   const touched = [
-    ...['BoardPage.tsx', 'FileCard.tsx', 'ThreadPage.tsx', 'ThreadSidebar.tsx', 'catalog.tsx', 'compose.tsx', 'data.ts', 'failure.tsx', 'files.ts', 'human.tsx', 'image.ts', 'index-page.tsx', 'patch.ts', 'prefs.tsx', 'quotes.tsx', 'stage.tsx', 'thread-row.tsx'].map((name) => `app/board/${name}`),
+    ...['BoardPage.tsx', 'FileCard.tsx', 'ThreadPage.tsx', 'ThreadSidebar.tsx', 'catalog.tsx', 'compose.tsx', 'data.ts', 'failure.tsx', 'files.ts', 'human.tsx', 'image.ts', 'index-page.tsx', 'patch.ts', 'prefs.tsx', 'quotes.tsx', 'stage.tsx', 'thread-preview.tsx', 'thread-row.tsx'].map((name) => `app/board/${name}`),
     ...['HomePage.tsx', 'NewsPage.tsx', 'boards-feed.tsx', 'bulletin.tsx', 'bulletin-classifieds.tsx', 'bulletin-service.ts', 'bulletin-terminal.tsx', 'bulletin-window.ts', 'feed-hold.ts', 'side.tsx'].map((name) => `app/home/${name}`)
   ]
   for (const path of touched) assert.doesNotMatch(read(path), /animate-|transition-|active:scale/, path)

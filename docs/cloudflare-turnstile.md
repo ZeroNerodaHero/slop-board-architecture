@@ -14,6 +14,9 @@ the api's own limits (rate-limits.md), not instead of them.
   log in / sign up dialog (`AuthForm.tsx`) and the
   name pick (`OAuthPage.tsx`), and keeps the submit disabled until it has a token. The token goes
   in the body as `turnstile_token`; it is single-use, so the widget resets after every submit.
+- **new thread box**: `frontend/src/app/board/compose.tsx` reserves a fixed 302x65 slot in its
+  footer for the widget from the first frame, so the check showing, passing or going never moves
+  anything.
 - **Not gated**: `GET /api/oauth/{provider}/start` and `/callback`. They are redirects the browser
   is sent through, with no page to draw a widget on, and no account exists until the name pick,
   which is gated. A login with a provider already linked is the provider's check.

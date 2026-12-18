@@ -152,3 +152,48 @@ nothing was saved for it. A channel switch inside a group, a replace or a link w
 the scroll alone. The landing is redone every frame, before paint, until the room itself (not the
 skeleton) has held still for a few frames or the person scrolls, taps or types, so the room never
 jumps when the real group replaces the skeleton.
+
+## `frontend/src/app/board/compose.tsx`
+
+The board's two composers over one private hook, `useDraft`: the text, the held files, the voice
+take, post as, the flash and the send (upload each file with a fresh human token, then the clip,
+then `onSend`; a stale upload id is sent again once). `BoardComposer` is the reply bar under a
+thread, the group composer with the attach menu.
+
+`export function NewThreadDialog`: the new thread box, opened from a board's `new thread` button or
+a file dropped on the board. A native `<dialog>` (a bottom sheet on phones). From 1024px it is
+880px wide and split in two: subject, post, the media tray with its four buttons (add image, add
+file, record voice, clear media) and post as on the left; a live op card on the right
+(`thread-preview.tsx`). Under 1024px it is one column with no preview, 520px wide or the phone
+sheet.
+
+The footer is one row that never moves: a 302x65 slot for the Cloudflare check, a 30px notice slot
+and cancel and start thread. The check slot is there for everyone from the first frame (blank
+when signed in or when Cloudflare does not ask); the widget arrives into it. The notice chip is
+always mounted and only toggles `invisible`. It says, first match wins: `turn off vpn to post`
+(red), a send or attach failure clamped to 8 words (red), `subject needed`, `image needed`,
+`stop recording first` (grey). The red states clear on the next press; a failure also clears on an
+edit.
+
+Start thread is on when a subject is typed, an image is held, nothing is sending, and no mic
+prompt or recording is running. It never waits on the Cloudflare check: the send waits for the
+token itself. A vpn refusal does not disable it. The box takes vpn notices only from the press until
+that send settles, so a refusal from anywhere else still opens the usual modal. The split is a fixed 420px row, so a long post
+scrolls inside the field and the preview card and the footer stays put.
+
+Drop and paste work on the whole box (header, both panes, footer), not on the backdrop: a drop
+there goes to the board page, as before. Enter makes a new line in the post field. Post as is
+`anon` / `account`; signed out, account is dimmed with `sign in first` and anon is pressed, whatever
+the board's stored choice says.
+
+## `frontend/src/app/board/thread-preview.tsx`
+
+`export function ThreadPreview`: the new thread box's right pane, the op as it is being typed.
+The name (`anonymous` in green, or the account name in blue when posting as it), `just now`, an
+`op` chip, the subject (`subject` in grey while empty) and the post. The first attachment floats
+left of the text: a 132px picture, or a chip with the file name or `voice` and the clock.
+Greentext lines (`greenLine`) are green; links (`splitLinks`) are blue words, not links. The card
+scrolls inside its box.
+
+This is the look of the box, not of a posted thread: on the thread page links are plain text,
+anonymous is red, and pictures sit above the text.

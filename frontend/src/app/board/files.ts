@@ -23,7 +23,11 @@ const TOO_BIG: Record<BoardKind, string> = {
 
 const PICTURE_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp']
 
-export const BOARD_ACCEPT = `${PICTURE_TYPES.join(',')},video/*,.txt,text/plain,.pdf,application/pdf`
+export const PICTURE_ACCEPT = PICTURE_TYPES.join(',')
+
+export const FILE_ACCEPT = 'video/*,.txt,text/plain,.pdf,application/pdf'
+
+export const BOARD_ACCEPT = `${PICTURE_ACCEPT},${FILE_ACCEPT}`
 
 const PICTURE = /\.(png|jpe?g|gif|webp)$/i
 const CLIP = /\.(mp4|webm|mov|m4v)$/i
