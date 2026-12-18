@@ -258,7 +258,12 @@ function Tab({ dm, selected, reachable, side, onKey }: TabProps) {
           id={`friend-chat-remove-${dm.name}`}
           type="button"
           aria-label={`close the chat with ${dm.name}`}
-          onClick={() => removeDm(dm.name)}
+          onClick={() => {
+            const tabs = [...document.querySelectorAll<HTMLElement>('#friend-chat-tabs [role="tab"]')];
+            const at = tabs.findIndex((t) => t.id === tabId(dm.name));
+            (tabs[at + 1] ?? tabs[at - 1] ?? document.getElementById('friend-chat-new'))?.focus();
+            removeDm(dm.name);
+          }}
           className={cn(
             'absolute -right-1.5 -top-1.5 flex h-4 w-4 items-center justify-center rounded-control border border-primaryStroke bg-backgroundSecondary text-textSecondary',
             'opacity-0 transition-opacity duration-150 hover:border-primaryBlue hover:text-textPrimary focus-visible:opacity-100 focus-visible:outline-none group-hover/tab:opacity-100'
@@ -872,6 +877,16 @@ export function FriendChat() {
   });
   const ref = useRef<HTMLElement | null>(null);
   useStackedWindow(ref, 'dm', open && !mobile);
+  useLayoutEffect(() => {
+    if (!open || mobile) return;
+    const opener = document.activeElement;
+    const section = ref.current;
+    return () => {
+      const now = document.activeElement;
+      if (now && now !== document.body && !section?.contains(now)) return;
+      if (opener instanceof HTMLElement && opener !== document.body && opener.isConnected) opener.focus();
+    };
+  }, [open, mobile]);
   const input = useRef<ComposerElement | null>(null);
   const searchInput = useRef<HTMLInputElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
@@ -1735,6 +1750,9 @@ export function FriendChat() {
       role="dialog"
       aria-label={name ? `chat with ${name}` : 'chat'}
       data-with={name}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('dialog:modal')) hideDms();
+      }}
       style={style}
       className={panelClassName(
         cn('group fixed flex text-base', !box && cn('bottom-6 h-[min(440px,70vh)] w-[min(400px,calc(100vw-3rem))]', side === 'right' ? 'right-[324px]' : 'left-[324px]'))
