@@ -17,6 +17,16 @@ the api's own limits (rate-limits.md), not instead of them.
 - **new thread box**: `frontend/src/app/board/compose.tsx` reserves a fixed 302x65 slot in its
   footer for the widget from the first frame, so the check showing, passing or going never moves
   anything.
+- **thread page**: the reply composer keeps the widget in a hidden, zero-height slot in the reply
+  dock, where it fetches tokens out of sight. When Cloudflare asks for a click, that widget is
+  dropped and a fresh one opens in the `ask-human` dialog (a bottom sheet on phones) the next
+  time a reply, an upload or an ask needs a token, so nothing ever shows inline and the composer
+  never moves. A token from the dialog puts the widget back in the hidden slot.
+- **every board wait ends**: `frontend/src/app/board/human-queue.ts` hands out one token per
+  write. A wait with no answer from the widget ends after 30 seconds with `human check failed.
+  try again`; the clock stops while the person is being asked to click, where Cloudflare's own
+  timeout and the dialog's cancel end it. A widget that fails to load or render ends the wait at
+  once, and the next send mounts a new widget. `frontend/tests/human-queue.test.ts` runs it.
 - **Not gated**: `GET /api/oauth/{provider}/start` and `/callback`. They are redirects the browser
   is sent through, with no page to draw a widget on, and no account exists until the name pick,
   which is gated. A login with a provider already linked is the provider's check.
@@ -85,6 +95,11 @@ Cloudflare's test keys, for a dev box or a test widget (any hostname, `localhost
 | site key | `1x00000000000000000000AA` | always passes, visible widget |
 | secret | `1x0000000000000000000000000000000AA` | siteverify always passes |
 | secret | `2x0000000000000000000000000000000AA` | siteverify always fails |
+
+`3x00000000000000000000FF` as the site key forces the click, which on a thread opens the
+`ask-human` dialog. On `localhost` and `127.0.0.1` the test widgets give no new token after a
+reset, so a board post with an upload needs a second token that never comes; the 30 second cap
+ends that wait. A fresh widget does get one, so the forced-click key works there.
 
 With the passing pair: log in and sign up work, and a `curl` with no `turnstile_token` gets
 `403 human check missing. try again`. Swap in the failing secret and restart the api: every

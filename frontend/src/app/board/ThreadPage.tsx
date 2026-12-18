@@ -38,6 +38,7 @@ import { cn } from '@/utils/cn'
 const PEEK_MS = 200
 const THUMB_MAX = [360, 150] as const
 const MORE_PX = 400
+const TRAY_ROOM = 120
 
 function ThreadImages({ post, at, total }: { post: Post; at: number; total: number }) {
   const open = useOpenMedia()
@@ -279,7 +280,7 @@ export function ThreadPage({
   useThreadView(board, slug)
   const asked = askedPosts(useAsks().data, board, slug)
   const closed = !!found && (found.closed || found.archived)
-  const human = useHumanTokens('reply-turnstile', !closed)
+  const human = useHumanTokens('reply-turnstile', !closed, true)
   const [at, setAt] = useState<number | null>(null)
   const [reply, setReply] = useState<ReplyTarget | null>(null)
   const [askFailed, setAskFailed] = useState<string | null>(null)
@@ -292,6 +293,11 @@ export function ThreadPage({
   const posts = useRef<HTMLDivElement>(null)
   const dock = useRef<HTMLDivElement>(null)
   const [pinned, setPinned] = useState(true)
+  const [room, setRoom] = useState(false)
+  const [roomy, setRoomy] = useState(false)
+  const onTray = useCallback((open: boolean) => {
+    if (open) setRoomy(true)
+  }, [])
   const dockKey = found ? `${board}:${slug}:${found.posts.length}` : ''
   const threadPosts = found?.posts
   const byId = useMemo(() => new Map((threadPosts ?? []).map((post) => [post.id, post])), [threadPosts])
@@ -346,6 +352,7 @@ export function ThreadPage({
     const measure = () => {
       const next = postsEl.scrollHeight + dockEl.offsetHeight > paneEl.clientHeight + 1
       setPinned((cur) => (cur === next ? cur : next))
+      setRoom(paneEl.clientHeight - postsEl.scrollHeight - dockEl.offsetHeight >= TRAY_ROOM)
     }
     measure()
     const ro = new ResizeObserver(measure)
@@ -386,6 +393,7 @@ export function ThreadPage({
     setOpenThread(`${board}/${slug}`)
     setReply(null)
     setQuoteAt(null)
+    setRoomy(false)
   }
 
   if (missing) return <Navigate to={`/board/${board}`} replace />
@@ -424,7 +432,7 @@ export function ThreadPage({
               onScroll={loadNear}
               className={cn('isolate min-h-0 px-1 text-sm', pinned ? 'flex-1 overflow-y-auto overscroll-contain' : 'overflow-visible')}
             >
-              <div ref={posts} className={cn(!closed && 'pb-9')}>
+              <div ref={posts} className={cn(!closed && 'pb-9', roomy && pinned && !closed && 'pb-[168px]')}>
               {thread.posts.map((post, index) => (
                 <PostLine
                   key={post.id}
@@ -450,7 +458,9 @@ export function ThreadPage({
               data-dock={!closed || undefined}
               className={cn('relative shrink-0 border-t border-primaryStroke px-2 py-1.5', !closed && ['bubble:border-transparent', COMPOSER_BOTTOM])}
             >
-              {!closed && human.widget}
+              <div id="reply-human-slot" aria-hidden className="pointer-events-none invisible absolute inset-x-0 top-0 h-0 overflow-hidden">
+                {human.widget}
+              </div>
               {closed ? (
                 <p className="text-xs text-textTertiary">comments closed</p>
               ) : (
@@ -461,6 +471,8 @@ export function ThreadPage({
                   reply={reply}
                   quoteAt={quoteAt}
                   take={human.take}
+                  trayBelow={room}
+                  onTray={onTray}
                   onClearReply={() => setReply(null)}
                   onSent={() => {
                     follow.current = true
@@ -493,9 +505,9 @@ export function ThreadPage({
             }}
           />
         )}
-        {closed && human.waiting && (
-          <ConfirmDialog id="ask-human" title="human check" closable alone yes="cancel" yesVariant="secondary" onYes={human.stop} onNo={human.stop}>
-            {human.widget}
+        {human.check && (
+          <ConfirmDialog id="ask-human" title="human check" closable alone yes="cancel" yesVariant="secondary" onYes={human.stop} onNo={human.dismiss}>
+            <div className="h-[65px] w-[300px] max-w-full overflow-hidden">{human.check}</div>
           </ConfirmDialog>
         )}
       </OpenMediaContext.Provider>

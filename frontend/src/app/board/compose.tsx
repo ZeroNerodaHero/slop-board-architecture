@@ -463,6 +463,8 @@ function BoardComposer({
   reply,
   quoteAt,
   take,
+  trayBelow,
+  onTray,
   onClearReply,
   onSend
 }: {
@@ -473,12 +475,19 @@ function BoardComposer({
   reply?: ReplyTarget | null
   quoteAt?: { id: number; n: number } | null
   take: TakeToken
+  trayBelow?: boolean
+  onTray?: (open: boolean) => void
   onClearReply?: () => void
   onSend: (draft: Draft) => Promise<unknown>
 }) {
   const { account, asAccount, setAsAccount, text, setText, files, flash, setFlash, fail, ready, recorder, fileRef, pictures, left, publish, addFiles, paste, removeFile, over } =
     useDraft({ mode, board, seed, take, onSend })
   const textRef = useRef<ComposerElement | null>(null)
+  const trayOpen = files.length > 0
+
+  useEffect(() => {
+    onTray?.(trayOpen)
+  }, [onTray, trayOpen])
 
   useEffect(() => {
     if (!reply) return
@@ -500,59 +509,70 @@ function BoardComposer({
     if (quoteAt) textRef.current?.focus()
   }, [quoteAt])
 
-  return (
-    <div onPaste={paste}>
-      {reply && (
-        <div
-          id="chat-replying"
-          data-reply-to={reply.id}
-          className="absolute inset-x-2 bottom-full mb-1.5 flex items-center gap-2 border-l-2 border-primaryBlue bg-backgroundTertiary py-0.5 pl-2 text-xs"
-        >
-          <span className="min-w-0 flex-1 truncate text-textSecondary">
-            replying to <span className="font-semibold text-textPrimary">{reply.name}</span>
-            <span className="text-textTertiary">: {quoteWords({ text: reply.text, images: reply.images, file: reply.file, audio: reply.audio })}</span>
-          </span>
-          <Tooltip content="cancel reply">
+  const tray = trayOpen && (
+    <div
+      id={`${id}-tray`}
+      data-tray={trayBelow ? 'below' : 'above'}
+      className="pointer-events-auto flex max-w-full gap-2 overflow-x-auto rounded-panel border border-primaryStroke bg-backgroundSecondary p-2"
+    >
+      {files.map((item) => (
+        <AttachTile key={item.key}>
+          {item.kind === 'image' ? (
+            <img src={item.url} alt="" className="h-full w-full object-cover" />
+          ) : item.kind === 'video' ? (
+            <video src={item.url} muted playsInline preload="metadata" className="h-full w-full object-cover" />
+          ) : (
+            <span className="flex h-full w-full items-center justify-center px-1 text-center text-xs text-textSecondary">{item.file.name}</span>
+          )}
+          <Tooltip content="remove">
             <button
-              id="chat-reply-cancel"
               type="button"
-              aria-label="cancel reply"
-              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-control text-textTertiary hover:text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue max-md:-my-2.5 max-md:h-11 max-md:w-11"
-              onClick={() => {
-                onClearReply?.()
-                textRef.current?.focus()
-              }}
+              aria-label="remove"
+              className="absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-control bg-background/85 text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue"
+              onClick={() => removeFile(item.key)}
             >
               <RiCloseLine aria-hidden size={14} />
             </button>
           </Tooltip>
-        </div>
-      )}
-      {files.length > 0 && (
-        <div className="mb-2 flex gap-2 overflow-x-auto">
-          {files.map((item) => (
-            <AttachTile key={item.key}>
-              {item.kind === 'image' ? (
-                <img src={item.url} alt="" className="h-full w-full object-cover" />
-              ) : item.kind === 'video' ? (
-                <video src={item.url} muted playsInline preload="metadata" className="h-full w-full object-cover" />
-              ) : (
-                <span className="flex h-full w-full items-center justify-center px-1 text-center text-xs text-textSecondary">{item.file.name}</span>
-              )}
-              <Tooltip content="remove">
+        </AttachTile>
+      ))}
+    </div>
+  )
+
+  return (
+    <div className="relative" onPaste={paste}>
+      {(reply || (trayOpen && !trayBelow)) && (
+        <div className="pointer-events-none absolute inset-x-0 bottom-full mb-3 flex flex-col items-start gap-1.5">
+          {trayOpen && !trayBelow && tray}
+          {reply && (
+            <div
+              id="chat-replying"
+              data-reply-to={reply.id}
+              className="pointer-events-auto flex w-full items-center gap-2 border-l-2 border-primaryBlue bg-backgroundTertiary py-0.5 pl-2 text-xs"
+            >
+              <span className="min-w-0 flex-1 truncate text-textSecondary">
+                replying to <span className="font-semibold text-textPrimary">{reply.name}</span>
+                <span className="text-textTertiary">: {quoteWords({ text: reply.text, images: reply.images, file: reply.file, audio: reply.audio })}</span>
+              </span>
+              <Tooltip content="cancel reply">
                 <button
+                  id="chat-reply-cancel"
                   type="button"
-                  aria-label="remove"
-                  className="absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-control bg-background/85 text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue"
-                  onClick={() => removeFile(item.key)}
+                  aria-label="cancel reply"
+                  className="flex h-6 w-6 shrink-0 items-center justify-center rounded-control text-textTertiary hover:text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue max-md:-my-2.5 max-md:h-11 max-md:w-11"
+                  onClick={() => {
+                    onClearReply?.()
+                    textRef.current?.focus()
+                  }}
                 >
                   <RiCloseLine aria-hidden size={14} />
                 </button>
               </Tooltip>
-            </AttachTile>
-          ))}
+            </div>
+          )}
         </div>
       )}
+      {trayOpen && trayBelow && <div className="pointer-events-none absolute inset-x-0 top-full mt-3 flex">{tray}</div>}
       <ComposerSlot
         id={id}
         state={READY}
@@ -1070,6 +1090,8 @@ export function ReplyComposer({
   reply,
   quoteAt,
   take,
+  trayBelow,
+  onTray,
   onClearReply,
   onSent
 }: {
@@ -1078,6 +1100,8 @@ export function ReplyComposer({
   reply: ReplyTarget | null
   quoteAt?: { id: number; n: number } | null
   take: TakeToken
+  trayBelow: boolean
+  onTray: (open: boolean) => void
   onClearReply: () => void
   onSent: () => Promise<unknown>
 }) {
@@ -1089,6 +1113,8 @@ export function ReplyComposer({
       reply={reply}
       quoteAt={quoteAt}
       take={take}
+      trayBelow={trayBelow}
+      onTray={onTray}
       onClearReply={onClearReply}
       onSend={async (draft) => {
         const made = await postReply(board, slug, { ...draft, replyTo: reply?.id, turnstileToken: await take() })

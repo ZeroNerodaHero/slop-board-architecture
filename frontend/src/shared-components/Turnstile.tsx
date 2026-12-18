@@ -73,15 +73,19 @@ export function useTurnstileOn(): boolean {
 interface TurnstileProps {
   id: string;
   onToken: (token: string | null) => void;
+  onAsk?: (asking: boolean) => void;
+  onFail?: () => void;
   resetKey: number;
 }
 
-export function Turnstile({ id, onToken, resetKey }: TurnstileProps) {
+export function Turnstile({ id, onToken, onAsk, onFail, resetKey }: TurnstileProps) {
   const config = useAtomValue(turnstileConfigAtom);
   const palette = useAtomValue(paletteAtom);
   const boxRef = useRef<HTMLDivElement | null>(null);
   const widgetRef = useRef<string | null>(null);
   const onTokenRef = useRef(onToken);
+  const onAskRef = useRef(onAsk);
+  const onFailRef = useRef(onFail);
   const [failed, setFailed] = useState(false);
   const [asking, setAsking] = useState(false);
   const siteKey = config?.enabled ? config.siteKey : null;
@@ -89,6 +93,8 @@ export function Turnstile({ id, onToken, resetKey }: TurnstileProps) {
 
   useEffect(() => {
     onTokenRef.current = onToken;
+    onAskRef.current = onAsk;
+    onFailRef.current = onFail;
   });
 
   useEffect(() => {
@@ -113,12 +119,20 @@ export function Turnstile({ id, onToken, resetKey }: TurnstileProps) {
             'expired-callback': () => say(null),
             'timeout-callback': () => say(null),
             'error-callback': () => say(null),
-            'before-interactive-callback': () => setAsking(true),
-            'after-interactive-callback': () => setAsking(false)
+            'before-interactive-callback': () => {
+              setAsking(true);
+              onAskRef.current?.(true);
+            },
+            'after-interactive-callback': () => {
+              setAsking(false);
+              onAskRef.current?.(false);
+            }
           }) ?? null;
       })
       .catch(() => {
-        if (!gone) setFailed(true);
+        if (gone) return;
+        setFailed(true);
+        onFailRef.current?.();
       });
     return () => {
       gone = true;
