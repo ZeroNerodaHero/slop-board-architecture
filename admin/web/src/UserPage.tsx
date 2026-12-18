@@ -161,8 +161,12 @@ function Detail({ d, canEdit, onChanged }: { d: UserDetail; canEdit: boolean; on
             <None>password login only</None>
           )}
         </Section>
-        <Section id="audit" heading="admin log" count={d.audit.length}>
-          {d.audit.length ? (
+        <Section id="audit" heading="admin log" count={d.audit?.length}>
+          {!d.audit ? (
+            <p id="user-audit-error" className="text-sm text-decrease">
+              {d.audit_error ?? 'audit log unreadable'}
+            </p>
+          ) : d.audit.length ? (
             <ul className="flex flex-col gap-1.5">
               {d.audit.map((a) => (
                 <li key={`${a.at}-${a.action}-${a.group ?? ''}`} className="flex flex-wrap items-center gap-2 text-sm">

@@ -59,6 +59,10 @@ export function AuditPanel({ open, onClose, onRefused }: { open: boolean; onClos
         })
         .catch((err: unknown) => {
           if (n !== seq.current) return;
+          if (!before) {
+            setRows(null);
+            setMore(false);
+          }
           if (err instanceof ApiError && err.status === 403) return onRefused();
           setError(err instanceof ApiError ? err.message : 'could not load the log');
         })

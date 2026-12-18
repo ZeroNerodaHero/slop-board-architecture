@@ -117,7 +117,10 @@ pub(crate) async fn detail(State(app): State<App>, headers: HeaderMap, Path(id):
     .fetch_one(&app.db)
     .await?;
 
-    let audit = app.audit.for_target(id).await?;
+    let (audit, audit_error) = match app.audit.for_target(id).await {
+        Ok(lines) => (Some(lines), None),
+        Err(e) => (None, Some(e.1)),
+    };
 
     Ok(private(json!({
         "user": {
@@ -147,6 +150,7 @@ pub(crate) async fn detail(State(app): State<App>, headers: HeaderMap, Path(id):
             "groups": groups.len(),
         },
         "audit": audit,
+        "audit_error": audit_error,
     })))
 }
 

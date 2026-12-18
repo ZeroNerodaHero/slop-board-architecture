@@ -134,14 +134,15 @@ impl Audit {
         if let Some(lines) = modified.and_then(|m| self.cached(meta.len(), m)) {
             return Ok(lines);
         }
-        let text = match tokio::fs::read_to_string(&self.path).await {
-            Ok(t) => t,
+        let bytes = match tokio::fs::read(&self.path).await {
+            Ok(b) => b,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 self.keep(None);
                 return Ok(Arc::new(Vec::new()));
             }
             Err(e) => return Err(failed(e)),
         };
+        let text = String::from_utf8_lossy(&bytes);
         let lines: Lines = Arc::new(
             text.lines()
                 .enumerate()
@@ -314,6 +315,22 @@ mod tests {
         assert_eq!(replaced[0].1["actor"], "cat");
         std::fs::remove_file(dir.join("actions.jsonl")).unwrap();
         assert!(audit.numbered().await.unwrap().is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_torn_byte_spoils_only_its_own_line() {
+        let dir = dir();
+        let path = dir.join("actions.jsonl");
+        let mut bytes = format!("{}\n", json!({ "actor": "amy", "action": "login" })).into_bytes();
+        bytes.extend_from_slice(b"{\"actor\":\"bo\xff\xfe");
+        bytes.extend_from_slice(format!("\n{}\n", json!({ "actor": "cat", "action": "logout" })).as_bytes());
+        std::fs::write(&path, bytes).unwrap();
+        let audit = Audit::new(path);
+        let found = audit.find(&Filter::default()).await.unwrap();
+        assert_eq!(found.actors, ["amy", "cat"]);
+        assert_eq!(found.rows.len(), 2);
+        assert_eq!(found.rows[0]["id"], 3);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

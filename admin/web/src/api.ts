@@ -182,7 +182,8 @@ export interface UserDetail {
   bans: { group: string; reason: string; at: string; by: string | null }[];
   timeouts: { group: string; until: string; reason: string }[];
   counts: { messages: number; dms_sent: number; dms_received: number; followers: number; following: number; groups: number };
-  audit: AuditLine[];
+  audit: AuditLine[] | null;
+  audit_error: string | null;
 }
 
 export interface GroupMember {

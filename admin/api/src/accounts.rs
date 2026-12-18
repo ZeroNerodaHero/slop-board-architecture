@@ -514,7 +514,10 @@ pub(crate) async fn list(State(app): State<App>, headers: HeaderMap) -> Result<R
     let ed = manager(&app, &headers).await?;
     let rows: Vec<Value> = app.accounts.all().await?.iter().map(Row::shown).collect();
     let shared: Vec<Value> = app.login.is_set().then(|| json!({ "username": app.login.user, "site": "admin", "admin": Level::View, "stats": Level::None })).into_iter().collect();
-    let signins = app.audit.github_signins().await?;
+    let signins = app.audit.github_signins().await.unwrap_or_else(|e| {
+        log::error!("accounts: github sign-ins left out: {}", e.1);
+        Default::default()
+    });
     let mut github = Vec::new();
     for id in app.github.admin_ids() {
         let profile = app.github.profile(id).await;
