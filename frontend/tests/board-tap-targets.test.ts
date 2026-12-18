@@ -1,0 +1,44 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { test } from 'node:test'
+
+const read = (path: string) => readFileSync(join(import.meta.dirname, '../src', path), 'utf8')
+const catalog = read('app/board/catalog.tsx')
+const prefs = read('app/board/prefs.tsx')
+const page = read('app/board/BoardPage.tsx')
+const thread = read('app/board/ThreadPage.tsx')
+const segmented = read('shared-components/Segmented.tsx')
+
+const between = (src: string, from: string, to: string) => src.slice(src.indexOf(from), src.indexOf(to, src.indexOf(from)))
+
+test('banner search and archive keep a 28px look with a 44px reach on phones', () => {
+  assert.match(catalog, /const REACH = "max-md:after:absolute max-md:after:-inset-\[9px\] max-md:after:content-\[''\]"/)
+  const corner = between(catalog, 'const CORNER', 'export const SMALL_SQUARE')
+  assert.match(corner, /'relative flex h-7 w-7 /)
+  assert.match(corner, /REACH\n\)/)
+  assert.match(catalog, /className=\{ghost \? CORNER : buttonClassName\('secondary', SMALL_SQUARE, 'sm'\)\}/)
+  assert.match(catalog, /aria-label="archive" className=\{CORNER\}/)
+  assert.match(catalog, /bottom-2 flex items-center justify-end gap-1 max-md:inset-x-3 max-md:bottom-3 max-md:gap-5/)
+})
+
+test('hide words is a 28px circle on phones, not a tall pill', () => {
+  assert.match(catalog, /export const SMALL_SQUARE = cn\('relative h-7 w-7 shrink-0 p-0 max-md:min-h-0', REACH\)/)
+  assert.match(prefs, /buttonClassName\('secondary', cn\(SMALL_SQUARE, count > 0/)
+  assert.doesNotMatch(prefs, /'relative h-7 w-7 p-0'/)
+})
+
+test('catalog and list reach 44px tall on phones only on the board page', () => {
+  assert.match(segmented, /reach = false/)
+  assert.match(segmented, /reach && "max-md:after:absolute max-md:after:inset-x-0 max-md:after:-inset-y-2\.5 max-md:after:content-\[''\]"/)
+  assert.match(page, /<Segmented id="board-view"[^>]* reach /)
+  assert.match(page, /id="board-toolbar" className="sticky top-0 z-30 flex items-center gap-2 bg-background pb-2"/)
+})
+
+test('thread page quote number and board title reach 44px on phones', () => {
+  const postNo = between(thread, 'function PostNo', 'function PostWhen')
+  assert.match(postNo, /className="relative shrink-0 [^"]*max-md:after:absolute max-md:after:-inset-x-2 max-md:after:-inset-y-3\.5 max-md:after:content-\[''\]"/)
+  assert.match(catalog, /const REACH_TALL = "max-md:after:absolute max-md:after:inset-x-0 max-md:after:-inset-y-2\.5 max-md:after:content-\[''\]"/)
+  const title = between(catalog, 'export function BoardTitle', 'export function BoardSearch')
+  assert.match(title, /'relative shrink-0 rounded-control [^']*', REACH_TALL\)/)
+})

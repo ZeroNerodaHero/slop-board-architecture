@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useAtomValue } from 'jotai'
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 
+import { SMALL_SQUARE } from '@/app/board/catalog'
 import { boardKeys } from '@/app/board/data'
 import { BoardError, failureOf } from '@/app/board/failure'
 import {
@@ -134,7 +135,7 @@ export function HideWordsButton({ id = 'board-hide-words' }: { id?: string }) {
           id={id}
           aria-label="hide words"
           onClick={() => setWordsOpen(true)}
-          className={buttonClassName('secondary', cn('relative h-7 w-7 p-0', count > 0 && 'border-primaryBlue text-primaryBlue'), 'sm')}
+          className={buttonClassName('secondary', cn(SMALL_SQUARE, count > 0 && 'border-primaryBlue text-primaryBlue'), 'sm')}
         >
           <RiFilter3Line aria-hidden size={14} />
         </button>

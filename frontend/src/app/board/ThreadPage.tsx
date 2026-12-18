@@ -71,7 +71,7 @@ function PostNo({ id, onQuote }: { id: number; onQuote: (id: number) => void }) 
       <button
         type="button"
         aria-label={`quote no.${id}`}
-        className="shrink-0 rounded-control font-code text-xs text-textTertiary hover:text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue"
+        className="relative shrink-0 rounded-control font-code text-xs text-textTertiary hover:text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue max-md:after:absolute max-md:after:-inset-x-2 max-md:after:-inset-y-3.5 max-md:after:content-['']"
         onClick={() => onQuote(id)}
       >
         {`no.${id}`}
