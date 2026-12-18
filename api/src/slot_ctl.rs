@@ -464,8 +464,10 @@ async fn run_and_save(ctl: Arc<Ctl>, turn: tokio::sync::OwnedMutexGuard<()>, pla
     }
     let kept = plan.op == "slot" || plan.op == "promote";
     let before = ctl.load().current.get(&plan.slot).cloned();
-    ctl.marks.lock().unwrap_or_else(|e| e.into_inner()).running = Some(plan.slot.clone());
-    let _running = Running(ctl.clone());
+    let _running = kept.then(|| {
+        ctl.marks.lock().unwrap_or_else(|e| e.into_inner()).running = Some(plan.slot.clone());
+        Running(ctl.clone())
+    });
     let start = event_from(0, &plan, &by, &ip, "started", "", 0);
     if kept {
         let slot = plan.slot.clone();
@@ -1426,6 +1428,23 @@ mod tests {
         assert_eq!((a.await.unwrap().0, t.await.unwrap().0), (StatusCode::OK, StatusCode::OK));
         assert_eq!(c, StatusCode::OK, "the token moved main after A, so C is not a duplicate: {body}");
         assert_eq!(hit.load(std::sync::atomic::Ordering::SeqCst), 3);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_token_deploy_to_main_leaves_a_lost_track_record_reading_lost_track() {
+        let dir = test_dir("tokenlost");
+        std::fs::write(dir.join("slot-state.json"), json!({ "current": { "main": { "version": "", "by": "gh:ZeroNerodaHero", "at": "2026-12-18T10:00:00+00:00", "pending": true, "asked": "v807" } } }).to_string()).unwrap();
+        let (runner, _) = counting_runner(Duration::from_millis(700)).await;
+        let base = listen(app(dir.clone(), &runner)).await;
+        let run = tokio::spawn({
+            let base = base.clone();
+            async move { post_json(&base, "/api/monitor/slots/deploy", Some("0123456789abcdef"), json!({ "slot": "main", "version": "v808", "services": ["stats"] })).await }
+        });
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let during = slot_view(&view_of(&base).await, "main").clone();
+        assert_eq!((during["lost_track"].as_bool(), during["running"].as_bool(), during["asked"].as_str()), (Some(true), Some(false), Some("v807")), "the token run keeps no record, so the leftover one is still lost track");
+        assert_eq!(run.await.unwrap().0, StatusCode::OK);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
