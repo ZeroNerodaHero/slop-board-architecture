@@ -45,11 +45,32 @@ if ! printf '%s' "$net" | grep -Eq '^[A-Za-z0-9_.-]+$'; then
   exit 1
 fi
 
+wg_addr() {
+  local out
+  out="$(ip -4 addr show 2>/dev/null || true)"
+  grep -q 'inet 10\.66\.7\.2/' <<<"$out"
+}
+wg_meant() {
+  local links
+  links="$(ip -o link show type wireguard 2>/dev/null || true)"
+  [ -n "$links" ] && return 0
+  grep -qs '10\.66\.7\.2/' /etc/wireguard/*.conf
+}
+
 bind="${SLOT_BIND:-}"
 if [ -z "$bind" ]; then
-  if ip -4 addr show | grep -q 'inet 10\.66\.7\.2/'; then
-    bind=10.66.7.2
-  else
+  for _ in 1 2 3 4 5; do
+    if wg_addr; then
+      bind=10.66.7.2
+      break
+    fi
+    sleep 1
+  done
+  if [ -z "$bind" ]; then
+    if wg_meant; then
+      echo "wireguard is set up but 10.66.7.2 is not on this machine; set SLOT_BIND to bind elsewhere" >&2
+      exit 1
+    fi
     bind=127.0.0.1
   fi
 fi
