@@ -3,6 +3,7 @@ mod audit;
 mod auth;
 mod blog;
 mod boards;
+mod cache;
 mod cap;
 mod github;
 mod group;
