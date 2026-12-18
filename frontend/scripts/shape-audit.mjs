@@ -72,9 +72,9 @@ function strings(node, file, seen = new Set()) {
 export const SQUARE = {
   'src/app/explore/PinSheet.tsx <li> active:bg-backgroundSecondary': 'pin rows are full-bleed bands split by dividers',
   'src/app/explore/ServerRoom.tsx <li> hover:bg-backgroundTertiary': 'pin rows are full-bleed bands split by dividers',
-  'src/app/explore/ServerRoom.tsx <button> focus-visible:outline': 'segments of a segmented control, the group carries the shape',
-  'src/app/explore/ServerRoom.tsx <button> hover:bg-primaryStroke/20': 'role rows are full-bleed bands split by dividers',
-  'src/app/explore/ServerRoom.tsx <span> hover:bg-primaryStroke/20': 'role rows are full-bleed bands split by dividers',
+  'src/app/explore/ManageSections.tsx <button> focus-visible:outline': 'segments of a segmented control, the group carries the shape',
+  'src/app/explore/ManageSections.tsx <button> hover:bg-primaryStroke/20': 'role rows are full-bleed bands split by dividers',
+  'src/app/explore/ManageSections.tsx <span> hover:bg-primaryStroke/20': 'role rows are full-bleed bands split by dividers',
   'src/shared-components/GroupMod.tsx <button> focus-visible:outline': 'segments of a segmented control, the group carries the shape',
   'src/shared-components/ChatLine.tsx <p> hover:bg-primaryStroke/10': 'chat line hover is a full-width band',
   'src/shared-components/ChatPanel.tsx <button> focus-visible:outline': 'picture mosaic tiles, clipped by their bubble',

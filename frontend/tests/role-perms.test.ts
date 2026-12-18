@@ -5,7 +5,7 @@ import { test } from 'node:test';
 
 import { drillIn, drillOut } from '../src/app/explore/role-drill.ts';
 
-const room = readFileSync(join(import.meta.dirname, '../src/app/explore/ServerRoom.tsx'), 'utf8');
+const room = ['ManageSections.tsx', 'ServerRoom.tsx', 'room-parts.tsx'].map((f) => readFileSync(join(import.meta.dirname, '../src/app/explore', f), 'utf8')).join('\n');
 const roles = room.slice(room.indexOf('function RolesSection('), room.indexOf('const ROLE_ROW = '));
 const tile = room.slice(room.indexOf('function PowerTile('), room.indexOf('const TILE_SPAN'));
 

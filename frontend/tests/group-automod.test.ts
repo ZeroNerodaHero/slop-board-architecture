@@ -5,7 +5,7 @@ import { test } from 'node:test';
 
 const src = (path: string) => readFileSync(join(import.meta.dirname, '../src', path), 'utf8');
 const section = src('app/explore/AutomodSection.tsx');
-const room = src('app/explore/ServerRoom.tsx');
+const room = ['app/explore/ServerRoom.tsx', 'app/explore/ManageSections.tsx', 'app/explore/room-parts.tsx'].map(src).join('\n');
 const api = src('infra/api.ts');
 
 test('the filter is a mod tab for anyone who kicks or bans', () => {

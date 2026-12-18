@@ -1,17 +1,12 @@
 import {
   RiAddLine,
-  RiArrowLeftLine,
   RiArrowLeftSLine,
   RiArrowRightSLine,
   RiArrowRightUpLine,
   RiCloseLine,
   RiDeleteBinLine,
   RiEmotionLine,
-  RiErrorWarningLine,
-  RiEyeOffLine,
-  RiFilterOffLine,
   RiForbidLine,
-  RiGlobalLine,
   RiGroupLine,
   RiHashtag,
   RiInformationLine,
@@ -20,31 +15,26 @@ import {
   RiLogoutBoxRLine,
   RiNotificationLine,
   RiNotificationOffLine,
-  RiPaletteLine,
   RiPencilLine,
   RiPushpinFill,
   RiPushpinLine,
-  RiRefreshLine,
   RiRobot2Line,
-  RiSearchLine,
   RiSettings3Line,
-  RiShieldCheckLine,
   RiShieldStarLine,
   RiShareForwardLine,
   RiTimeLine,
   RiTimerLine,
   RiUnpinLine,
-  RiUserUnfollowLine,
-  RiVipCrownLine,
   RiVolumeUpLine,
-  type RemixiconComponentType,
   RiUserAddLine
 } from '@remixicon/react';
 import { useAtom, useAtomValue } from 'jotai';
 import { selectAtom } from 'jotai/utils';
 import {
   Fragment,
+  lazy,
   memo,
+  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -60,13 +50,6 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-
-import { AutomodSection } from '@/app/explore/AutomodSection';
-import { EmotesSection } from '@/app/explore/EmotesSection';
-import { clockShape, clockWords, dayWords, secondsLeft, withFirst } from '@/app/explore/mod-lists';
-import { CARD_ACTION, clearOnEscape, ListBox, ModCard, ModField, nameMatch, useClock, useModEvents, usePaged, useSlashFocus } from '@/app/explore/ModLists';
-import { type Drill, drillIn, drillOut } from '@/app/explore/role-drill';
-import { NSFW_TIP, nsfwLock, privacyToggle } from '@/app/explore/group-privacy';
 import { PinSheet, PinSheetButton } from '@/app/explore/PinSheet';
 import { VoicePanel } from '@/app/explore/VoicePanel';
 import { useVoiceView, VoiceRoom } from '@/app/explore/VoiceRoom';
@@ -76,26 +59,20 @@ import {
   type Channel,
   CHANNEL_CAP,
   type ChannelKind,
-  type GroupBan,
   groupBanner,
-  groupImage,
   type GroupMember,
   type GroupRole,
-  type GroupTimeout,
   groupWords,
   homeChannel,
   isVoice,
   messageOf,
   type GroupRoom,
-  type Page,
   type PinnedLine,
-  type RolePerms,
   VOICE_CHANNEL_CAP
 } from '@/infra/api';
 import { meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
 import { type ChatLine, loadChannelPins, reconnectChat, serverChat } from '@/infra/atoms/chat-atoms';
 import { showIpBan } from '@/infra/atoms/ip-ban-atoms';
-import { AltChip } from '@/shared-components/FlagChip';
 import { cropPicture } from '@/infra/atoms/crop-atoms';
 import { loadMyEmotes } from '@/infra/emotes';
 import type { TakeFiles } from '@/infra/file-drop';
@@ -116,12 +93,9 @@ import {
   roomGoneAtom,
   rosterMoreAtom,
   setChannelMuted,
-  setChannelOrder,
-  setPinned,
-  timeoutsTickAtom
+  setPinned
 } from '@/infra/atoms/room-atoms';
 import { roomMembersOpenAtom } from '@/infra/atoms/settings-atoms';
-import { findMembers, type MemberOrder, orderOf } from '@/infra/member-list';
 import { usePinnedPage } from '@/infra/keyboard';
 import { PHONE_SHELL, useIsMobile } from '@/infra/mobile';
 import { SECTION_SNAP, TOP_VIEW } from '@/infra/page-snap';
@@ -129,28 +103,22 @@ import { cleanName, isValidName } from '@/infra/names';
 import { GROUP_BANNER, GROUP_ICON } from '@/infra/picture';
 import { cleanInk } from '@/infra/group-ink';
 import { groupShareUrl } from '@/infra/group-share';
-import { groupPath, groupSlug, learnSlugs } from '@/infra/group-slugs';
-import { GROUP_NAME_CAP, TICKER_CAP, cleanTicker, renameWait } from '@/infra/group-rename';
+import { groupPath, groupSlug } from '@/infra/group-slugs';
 import { store } from '@/infra/store';
-import { TAB_TITLE_CAP, groupTabTitle } from '@/infra/tab-title';
-import { clickInput, type Upload, useUpload } from '@/infra/upload';
+import { groupTabTitle } from '@/infra/tab-title';
+import { clickInput, useUpload } from '@/infra/upload';
 import { useTabTitle } from '@/infra/use-tab-title';
 import { drawerPlace, voiceAfterRename } from '@/infra/voice-call';
 import { Badge } from '@/shared-components/Badge';
-import { Button, PRESS } from '@/shared-components/Button';
+import { Button } from '@/shared-components/Button';
 import { type ChatSearch, SearchField, SearchFilters, useChatSearch } from '@/shared-components/ChatSearch';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
-import { GroupShieldSection } from '@/shared-components/shield/GroupShieldSection';
-import { InvitesSection } from '@/shared-components/shield/InvitesSection';
-import { JoinRequests } from '@/shared-components/shield/JoinRequests';
 import { groupKeysAtom } from '@/infra/atoms/shield-group-atoms';
 import { groupApi } from '@/infra/shield/group-api';
 import { Face } from '@/shared-components/Face';
 import { type DropSink, DropSinkContext, DropTarget, useFileDrop } from '@/shared-components/FileDrop';
 import { RailFace } from '@/shared-components/Friends';
-import { GROUP_SWATCHES, GroupColorPick, GroupTextPick } from '@/shared-components/GroupColorPick';
-import { GroupShareCopy } from '@/shared-components/GroupShareCopy';
-import { GroupSharePreview } from '@/shared-components/GroupSharePreview';
+import { GROUP_SWATCHES } from '@/shared-components/GroupColorPick';
 import { groupTitle } from '@/shared-components/group-card';
 import { GroupMark } from '@/shared-components/GroupMark';
 import { BuryWall } from '@/shared-components/bury-wall';
@@ -165,48 +133,60 @@ import { PrefixField } from '@/shared-components/PrefixField';
 import { ChatVideoPlayer } from '@/shared-components/ChatVideoPlayer';
 import { MediaGallery } from '@/shared-components/MediaGallery';
 import { PageFrame } from '@/shared-components/PageFrame';
-import { INPUT } from '@/shared-components/input';
 import { PersonCard } from '@/shared-components/PersonCard';
 import { usePeek } from '@/shared-components/peek';
 import { PresenceSquare } from '@/shared-components/PresenceSquare';
 import { PicturePick } from '@/shared-components/PicturePick';
 import { ProfileLink } from '@/shared-components/ProfileLink';
-import { DragHandle, movedTo, useReorder } from '@/shared-components/Reorderable';
-import { SearchInput } from '@/shared-components/SearchInput';
-import { Segmented, type SegmentedOption } from '@/shared-components/Segmented';
 import { Bone, Skeleton } from '@/shared-components/Skeleton';
 import { ChatSkeleton } from '@/shared-components/ChatSkeleton';
 import { SwipeDrawer } from '@/shared-components/SwipeDrawer';
 import { FavoriteButton } from '@/shared-components/FavoriteButton';
-import { SaveTip } from '@/shared-components/SaveTip';
-import { RenameClock } from '@/shared-components/RenameClock';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { useSaveShortcut } from '@/shared-components/useSaveShortcut';
 import { UploadProgress } from '@/shared-components/UploadProgress';
 import { useHeardUid, VoiceLevel } from '@/shared-components/VoiceLevel';
 import { TypeToConfirm } from '@/shared-components/TypeToConfirm';
-import { LabeledSwitch } from '@/shared-components/LabeledSwitch';
-import { VisibilityToggle } from '@/shared-components/VisibilityToggle';
-import { SECTION_TITLE, Section } from '@/shared-components/user-modal/parts';
 import { cn } from '@/utils/cn';
 import { compactCount } from '@/utils/count';
-
-const RESERVED = new Set(['before', 'search', 'by', 'around']);
-
-const ABOUT_CAP = 200;
+import {
+  ABOUT_CAP,
+  POWERS,
+  cooldownWords,
+  timedOut,
+  untilWords,
+  ownerRoleOf,
+  OwnerMark,
+  keptTo,
+  ownsPictures,
+  type Run,
+  channelNameFault,
+  MoreRow,
+  type ManageTab,
+  GroupShareCard,
+  RESERVED,
+  sendGroupPicture
+} from '@/app/explore/room-parts';
 
 const ROOM_GRID = `grid ${SECTION_SNAP} items-start gap-2 py-[7px] -mb-10 max-md:mb-0 max-md:gap-0 max-md:py-0`;
+
 const roomColumns = (membersOpen: boolean) =>
   membersOpen
     ? 'lg:grid-cols-[176px_minmax(0,1fr)_224px] xl:grid-cols-[220px_minmax(0,1fr)_224px]'
     : 'lg:grid-cols-[176px_minmax(0,1fr)_56px] xl:grid-cols-[220px_minmax(0,1fr)_56px]';
+
 const ROOM_CHAT_CONTAINER = '[container-type:inline-size]';
+
 const pinsWidth = (membersOpen: boolean) => cn('w-[max(20rem,80cqw)] max-w-[calc(100vw-2rem)]', !membersOpen && 'lg:w-[max(20rem,calc(0.8*(100cqw_-_168px)))]');
+
 const ROOM_HEIGHT =
   'h-[calc(100dvh-var(--title-row,4rem)-var(--banner-h,0px)-14px)] max-md:h-[calc(var(--vvh,100dvh)-var(--title-row,4rem)-var(--banner-h,0px))] min-h-[420px] max-md:min-h-[min(320px,calc(var(--vvh,100dvh)-var(--title-row,4rem)-var(--banner-h,0px)))]';
+
 const ROOM_CHAT_MOBILE =
   'max-md:min-h-0 max-md:border-0 max-md:bg-background max-md:[--chat-fade:var(--background)] max-md:[&>header]:px-3 max-md:[&_#chat-lines]:px-3 max-md:[&>footer]:px-3 max-md:[&>footer]:pb-[max(0.5rem,calc(env(safe-area-inset-bottom)-var(--kbh,0px)))] max-md:[&>footer]:pt-2 max-md:[&>footer]:touch-none max-md:[&>footer_textarea]:touch-pan-y max-md:[&>footer_[data-composer]]:touch-pan-y';
+
 const STACKED_SNAP = 'md:max-lg:snap-start md:max-lg:snap-always md:max-lg:scroll-mt-[7px]';
+
 const ROSTER_HEIGHT =
   'max-h-[calc(100dvh-var(--title-row,4rem)-var(--banner-h,0px)-14px)] lg:h-[calc(100dvh-var(--title-row,4rem)-var(--banner-h,0px)-14px)] lg:min-h-[420px]';
 
@@ -217,348 +197,10 @@ const DRAWER_ICON = 'max-md:h-6 max-md:w-6 relative before:absolute before:inset
 
 const BELL_HIDDEN = 'opacity-0 transition-opacity duration-150 focus-visible:opacity-100 group-hover/channel:opacity-100 [@media(hover:none)]:opacity-100';
 
-const COLORS = ['#5865f2', '#f85149', '#3fb950', '#f2cc60', '#bc8cff', '#ff9f43', '#39d2c0', '#ff6bcb'] as const;
-
-const ROLE_CAP = 20;
-
-const ORDERS: readonly SegmentedOption<MemberOrder>[] = [
-  { value: 'name', label: 'name' },
-  { value: 'newest', label: 'newest' },
-  { value: 'oldest', label: 'oldest' }
-];
-
-const POWERS: { key: keyof RolePerms; label: string; description: string; Icon: RemixiconComponentType }[] = [
-  {
-    key: 'appearance',
-    label: 'about',
-    description: 'edit about, privacy and member order',
-    Icon: RiInformationLine
-  },
-  { key: 'roles', label: 'roles', description: 'make, edit and hand out roles', Icon: RiShieldStarLine },
-  {
-    key: 'channels',
-    label: 'channels',
-    description: 'add, edit and delete channels',
-    Icon: RiHashtag
-  },
-  { key: 'kick', label: 'kick', description: 'kick members and time them out', Icon: RiUserUnfollowLine },
-  { key: 'ban', label: 'ban', description: 'ban and unban members', Icon: RiForbidLine },
-  { key: 'emotes', label: 'emotes', description: "upload, rename and delete the group's custom emotes", Icon: RiEmotionLine },
-  { key: 'filter', label: 'bypass filter', description: 'skip the chat filter', Icon: RiFilterOffLine }
-];
-
 const MANAGE_POWERS = POWERS.filter((power) => power.key !== 'filter');
-
-function powerTip(power: (typeof POWERS)[number]): string {
-  return `${power.label}: ${power.description}`;
-}
-
-function PowerIcons({ perms, color }: { perms: RolePerms; color?: string }) {
-  return (
-    <span className="flex shrink-0 items-center gap-1.5">
-      {POWERS.map((power) => {
-        const on = perms[power.key];
-        return (
-          <Tooltip key={power.key} content={powerTip(power)}>
-            <span
-              role="img"
-              aria-label={on ? power.label : `no ${power.label}`}
-              className={cn('flex', on ? !color && 'text-textSecondary' : 'text-textTertiary/40')}
-              style={on && color ? { color } : undefined}
-            >
-              <power.Icon aria-hidden size={15} />
-            </span>
-          </Tooltip>
-        );
-      })}
-    </span>
-  );
-}
-
-function PowerTile({
-  power,
-  id,
-  on,
-  mine = true,
-  locked = false,
-  onToggle,
-  className
-}: {
-  power: (typeof POWERS)[number];
-  id: string;
-  on: boolean;
-  mine?: boolean;
-  locked?: boolean;
-  onToggle?: () => void;
-  className?: string;
-}) {
-  const still = locked || !mine;
-  return (
-    <Tooltip content={mine ? powerTip(power) : `${power.label}: not yours to give`} className="max-w-72 whitespace-normal">
-      <button
-        id={id}
-        type="button"
-        aria-pressed={on}
-        aria-disabled={still || undefined}
-        aria-description={power.description}
-        onClick={() => !still && onToggle?.()}
-        className={cn(
-          'flex h-14 min-w-0 flex-col items-center justify-center gap-1 rounded-card border px-1 transition-[background-color,border-color,transform] duration-100 focus-visible:outline focus-visible:outline-1 focus-visible:outline-primaryBlue',
-          on ? 'border-primaryBlue bg-primaryBlue/10 text-primaryBlue' : 'border-primaryStroke text-textTertiary',
-          still ? 'cursor-default' : cn('active:scale-[0.97] motion-reduce:active:scale-100', !on && 'hover:bg-primaryStroke/25'),
-          !mine && 'opacity-40',
-          className
-        )}
-      >
-        <power.Icon aria-hidden size={18} className="shrink-0" />
-        <span className={cn('max-w-full truncate text-[13px] font-semibold leading-[15px]', on ? 'text-primaryBlue' : 'text-textSecondary')}>{power.label}</span>
-      </button>
-    </Tooltip>
-  );
-}
-
-const TILE_SPAN = POWERS.map((power) => (power.key === 'filter' ? 'col-span-6' : 'col-span-2 md:col-span-1'));
-
-function roleInk(color: string): string {
-  return color.toLowerCase() === '#f2cc60' ? `light-dark(color-mix(in srgb, ${color} 58%, black), ${color})` : color;
-}
-
-const NO_PERMS: RolePerms = {
-  appearance: false,
-  roles: false,
-  channels: false,
-  kick: false,
-  ban: false,
-  emotes: false,
-  filter: false
-};
-
-const COOLDOWNS = [0, 5, 15, 30, 60, 300];
-
-function cooldownWords(seconds: number): string {
-  if (seconds === 0) return 'off';
-  return seconds < 60 ? `${seconds}s` : `${Math.round(seconds / 60)}m`;
-}
-
-const TIMEOUTS: { key: string; label: string }[] = [
-  { key: '60', label: '1 minute' },
-  { key: '600', label: '10 minutes' },
-  { key: '3600', label: 'an hour' },
-  { key: '86400', label: 'a day' }
-];
-
-const EXTENDS: { key: string; label: string }[] = [
-  { key: '600', label: '10 more minutes' },
-  { key: '3600', label: 'an hour more' },
-  { key: '86400', label: 'a day more' }
-];
-
-const TIMEOUT_MAX_SECS = 7 * 86400;
-
-const NAME_MENU = 'block max-w-full truncate rounded-control text-left hover:underline focus-visible:underline';
-
-function timedOut(member: GroupMember): boolean {
-  return (member.timeout ?? 0) * 1000 > Date.now();
-}
-
-function untilWords(unix: number): string {
-  const at = new Date(unix * 1000);
-  const far = at.getTime() - Date.now() > 20 * 3600_000;
-  return far ? at.toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : at.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-}
-
-function reaches(room: GroupRoom, perms: RolePerms): boolean {
-  return room.owner || room.admin === true || POWERS.every((power) => !perms[power.key] || room.perms[power.key]);
-}
 
 function manages(room: GroupRoom): boolean {
   return room.owner || MANAGE_POWERS.some((power) => power.key !== 'emotes' && room.perms[power.key]);
-}
-
-function ownerRoleOf(room: GroupRoom): string {
-  return room.owner_role ?? 'owner';
-}
-
-function OwnerMark({ name, size = 14, words = false }: { name: string; size?: number; words?: boolean }) {
-  if (words) {
-    return (
-      <span data-owner-mark className="flex shrink-0 items-center gap-1 text-xs text-primaryBlue">
-        <RiVipCrownLine aria-hidden size={size} />
-        {name}
-      </span>
-    );
-  }
-  return (
-    <Tooltip content={name}>
-      <span role="img" aria-label={name} data-owner-mark className="flex shrink-0 text-primaryBlue">
-        <RiVipCrownLine aria-hidden size={size} />
-      </span>
-    </Tooltip>
-  );
-}
-
-interface MenuItem {
-  key: string;
-  label: string;
-  color?: string;
-}
-
-function HoverMenu({
-  label,
-  items,
-  onPick,
-  className,
-  children
-}: {
-  label: string;
-  items: MenuItem[];
-  onPick: (key: string) => void;
-  className: string;
-  children: ReactNode;
-}) {
-  const [open, setOpen] = useState(false);
-  const [host, setHost] = useState<HTMLElement | null>(null);
-  const plus = useRef<HTMLButtonElement | null>(null);
-  const menu = useRef<HTMLUListElement | null>(null);
-  const closing = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const focusFirst = useRef(false);
-  const shownAt = useRef(0);
-
-  const show = () => {
-    if (closing.current) clearTimeout(closing.current);
-    closing.current = null;
-    if (!open) shownAt.current = performance.now();
-    setHost(plus.current?.closest<HTMLElement>('dialog:modal') ?? document.body);
-    setOpen(true);
-  };
-  const hide = () => {
-    if (closing.current) clearTimeout(closing.current);
-    closing.current = setTimeout(() => setOpen(false), 150);
-  };
-  const close = () => {
-    if (closing.current) clearTimeout(closing.current);
-    closing.current = null;
-    setOpen(false);
-  };
-
-  useEffect(
-    () => () => {
-      if (closing.current) clearTimeout(closing.current);
-    },
-    []
-  );
-
-  useLayoutEffect(() => {
-    const el = menu.current;
-    if (!open || !el) return;
-    const place = () => {
-      const a = plus.current?.getBoundingClientRect();
-      if (!a) return;
-      const w = el.offsetWidth;
-      const h = el.offsetHeight;
-      el.style.left = `${Math.max(4, Math.min(a.left, document.documentElement.clientWidth - w - 4))}px`;
-      el.style.top = `${a.bottom + h <= document.documentElement.clientHeight - 4 ? a.bottom : Math.max(4, a.top - h)}px`;
-    };
-    place();
-    if (focusFirst.current) {
-      focusFirst.current = false;
-      el.querySelector<HTMLButtonElement>('button')?.focus();
-    }
-    window.addEventListener('scroll', place, true);
-    window.addEventListener('resize', place);
-    return () => {
-      window.removeEventListener('scroll', place, true);
-      window.removeEventListener('resize', place);
-    };
-  }, [open]);
-
-  if (items.length === 0) return null;
-
-  function walk(e: KeyboardEvent<HTMLUListElement>) {
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      e.stopPropagation();
-      close();
-      plus.current?.focus();
-      return;
-    }
-    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
-    e.preventDefault();
-    const items = Array.from(menu.current?.querySelectorAll<HTMLButtonElement>('button') ?? []);
-    const i = items.indexOf(document.activeElement as HTMLButtonElement);
-    items[(i + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus();
-  }
-
-  return (
-    <>
-      <button
-        ref={plus}
-        type="button"
-        aria-label={label}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        onPointerEnter={(e) => {
-          if (e.pointerType !== 'touch') show();
-        }}
-        onPointerLeave={hide}
-        onClick={() => {
-          if (open && performance.now() - shownAt.current > 500) return close();
-          focusFirst.current = true;
-          show();
-        }}
-        className={className}
-      >
-        {children}
-      </button>
-      {open &&
-        host &&
-        createPortal(
-          <ul
-            ref={menu}
-            role="menu"
-            aria-label={label}
-            onPointerEnter={show}
-            onPointerLeave={hide}
-            onKeyDown={walk}
-            onBlur={(e) => {
-              const to = e.relatedTarget;
-              if (to instanceof Node && (menu.current?.contains(to) || plus.current === to)) return;
-              close();
-            }}
-            className="fixed left-0 top-0 z-[70] flex min-w-32 flex-col overflow-hidden rounded-panel border border-primaryStroke bg-backgroundSecondary py-1 text-sm soft:px-1 bubble:px-1"
-          >
-            <li role="none" className="px-3 pb-1 pt-0.5 text-xs text-textTertiary">
-              {label}
-            </li>
-            {items.map((item) => (
-              <li key={item.key} role="none">
-                <button
-                  role="menuitem"
-                  type="button"
-                  data-pick={item.key}
-                  className={cn(
-                    'flex w-full items-center rounded-control px-3 py-1 text-left hover:bg-primaryStroke/20 focus-visible:bg-primaryStroke/20 focus-visible:outline-none',
-                    item.color ? 'font-semibold' : 'text-textPrimary'
-                  )}
-                  style={item.color ? { color: item.color } : undefined}
-                  onClick={() => {
-                    close();
-                    onPick(item.key);
-                  }}
-                >
-                  {item.label}
-                </button>
-              </li>
-            ))}
-          </ul>,
-          host
-        )}
-    </>
-  );
-}
-
-function keptTo(room: GroupRoom, channel: string): GroupRole[] {
-  return room.roles.filter((role) => (role.channels ?? []).includes(channel));
 }
 
 function CooldownMark({ item }: { item: Channel }) {
@@ -589,12 +231,6 @@ function KeptMark({ roles }: { roles: GroupRole[] }) {
 function managesChannels(room: GroupRoom): boolean {
   return room.perms.channels || (room.channels ?? []).some((item) => item.can_delete);
 }
-
-function ownsPictures(room: GroupRoom): boolean {
-  return room.owner || room.admin === true;
-}
-
-type Run = (work: () => Promise<unknown>) => Promise<void>;
 
 function togglePin(server: string, channel: string, id: string, on: boolean): void {
   setPinned(server, channel, id, on).catch((err: unknown) => serverChat(server).showNotice(messageOf(err)));
@@ -1263,6 +899,7 @@ export function ServerPage({ server }: { server: string }) {
                 type="button"
                 aria-label="manage"
                 className={cn(ICON_BUTTON, 'text-textSecondary hover:border-primaryStroke hover:text-textPrimary', drawerIcon('manage'))}
+                onPointerDown={() => void loadManageBody()}
                 onClick={() => setManaging(true)}
               >
                 <RiSettings3Line aria-hidden size={iconSize} />
@@ -1609,13 +1246,6 @@ function ChannelList({
   );
 }
 
-function channelNameFault(clean: string, channels: Channel[]): string {
-  if (!isValidName(clean)) return 'bad name: use letters, digits, _ and -';
-  if (RESERVED.has(clean)) return `reserved name: #${clean} is a reserved word`;
-  if (channels.some((item) => item.name === clean)) return `name taken: there is a #${clean} already`;
-  return '';
-}
-
 function ChannelDialog({
   server,
   channels,
@@ -1902,72 +1532,6 @@ function useRosterSearch(server: string, q: string, box: RefObject<HTMLElement |
   return { hits: now?.hits ?? null, next: now?.next ?? null, busy, failed, more };
 }
 
-function MoreRow({
-  id,
-  root,
-  at,
-  busy,
-  failed,
-  onMore,
-  compact = false
-}: {
-  id?: string;
-  root?: RefObject<HTMLElement | null>;
-  at: string;
-  busy: boolean;
-  failed: boolean;
-  onMore: (height: number) => void;
-  compact?: boolean;
-}) {
-  const ref = useRef<HTMLLIElement | null>(null);
-  const ask = useRef(onMore);
-  useLayoutEffect(() => {
-    ask.current = onMore;
-  });
-  const height = () => (root?.current ?? document.documentElement).clientHeight;
-  useEffect(() => {
-    const el = ref.current;
-    if (!el || failed) return;
-    const box = root?.current ?? null;
-    const seen = new IntersectionObserver((entries) => entries.some((e) => e.isIntersecting) && ask.current((box ?? document.documentElement).clientHeight), {
-      root: box,
-      rootMargin: '0px 0px 50% 0px'
-    });
-    seen.observe(el);
-    return () => seen.disconnect();
-  }, [root, at, failed]);
-  return (
-    <li ref={ref} id={id} data-more aria-busy={busy} className="flex min-h-7 shrink-0 items-center justify-center gap-2 text-xs text-textTertiary">
-      {failed && compact ? (
-        <Tooltip content="could not load more: try again" at="left">
-          <button
-            type="button"
-            aria-label="could not load more: try again"
-            className="flex h-7 w-7 items-center justify-center rounded-control border border-primaryStroke text-textSecondary hover:border-primaryBlue hover:text-primaryBlue focus-visible:border-primaryBlue focus-visible:outline-none"
-            onClick={() => ask.current(height())}
-          >
-            <RiRefreshLine aria-hidden size={14} />
-          </button>
-        </Tooltip>
-      ) : failed ? (
-        <>
-          could not load more
-          <Button size="sm" onClick={() => ask.current(height())}>
-            try again
-          </Button>
-        </>
-      ) : compact ? (
-        <>
-          <span aria-hidden>…</span>
-          <span className="sr-only">loading</span>
-        </>
-      ) : (
-        'loading…'
-      )}
-    </li>
-  );
-}
-
 const ROSTER_FILL = 'max-h-none min-h-0 flex-1 lg:h-auto lg:min-h-0';
 
 const samePresences = (a: ReadonlyMap<string, Presence>, b: ReadonlyMap<string, Presence>): boolean => {
@@ -2185,14 +1749,6 @@ function MembersStrip({ room, showRef, onShow, fill = false }: { room: GroupRoom
   );
 }
 
-interface ManageProps {
-  server: string;
-  room: GroupRoom;
-  run: Run;
-}
-
-type ManageTab = 'about' | 'channels' | 'roles' | 'emotes' | 'members' | 'requests' | 'invites' | 'timeouts' | 'bans' | 'automod';
-
 const MANAGE_TABS: {
   id: ManageTab;
   label: string;
@@ -2273,19 +1829,40 @@ const MANAGE_TABS: {
 ];
 
 const RAIL_GROUP = 'hidden px-3 pb-1 pt-4 text-xs font-semibold uppercase tracking-wider text-textTertiary first:pt-0 sm:block';
+
 const RAIL_TAB = cn(
   'flex shrink-0 items-center gap-2.5 whitespace-nowrap px-3 py-2 text-left font-semibold leading-tight transition-colors duration-150',
   'border-b-2 sm:w-full sm:border-b-0 sm:border-l-2 bubble:rounded-control bubble:border-transparent',
   'focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-primaryBlue'
 );
+
 const RAIL_TAB_ON = 'border-primaryBlue bg-backgroundTertiary text-textPrimary';
+
 const RAIL_TAB_OFF = 'border-transparent text-textSecondary hover:bg-backgroundTertiary/60 hover:text-textPrimary';
+
 const RAIL_STEP: Record<string, number | undefined> = {
   ArrowDown: 1,
   ArrowRight: 1,
   ArrowUp: -1,
   ArrowLeft: -1
 };
+
+const loadManageBody = () => import('@/app/explore/ManageSections');
+
+const ManageBody = lazy(() => loadManageBody().then((m) => ({ default: m.ManageBody })));
+
+function ManageBodySkeleton() {
+  return (
+    <Skeleton id="group-manage-loading" className="flex flex-col gap-6">
+      {[0, 1, 2].map((row) => (
+        <div key={row} className="flex flex-col gap-2">
+          <Bone className="h-3 w-24" />
+          <Bone className="h-10 w-full" />
+        </div>
+      ))}
+    </Skeleton>
+  );
+}
 
 function ManageDialog({ server, channel, room, me, onClose }: { server: string; channel: string; room: GroupRoom; me: string | null; onClose: () => void }) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
@@ -2467,26 +2044,13 @@ function ManageDialog({ server, channel, room, me, onClose }: { server: string; 
             {error}
           </p>
           <div className="pt-1 text-sm">
-            {tab === null && <p className="text-textSecondary">you have no powers here now.</p>}
-            {tab === 'about' && (
-              <div className="divide-y divide-primaryStroke">
-                <ProfileSections server={server} room={room} run={run} />
-                <NameSection server={server} room={room} run={run} />
-                <BadgeSection server={server} room={room} run={run} />
-                <AboutSection server={server} room={room} run={run} />
-                <TabTitleSection server={server} room={room} run={run} />
-                <PrivacySection server={server} room={room} run={run} />
-              </div>
+            {tab === null ? (
+              <p className="text-textSecondary">you have no powers here now.</p>
+            ) : (
+              <Suspense fallback={<ManageBodySkeleton />}>
+                <ManageBody tab={tab} server={server} channel={channel} room={room} me={me} run={run} head={roleHead} />
+              </Suspense>
             )}
-            {tab === 'channels' && <ChannelsSection server={server} channel={channel} room={room} run={run} />}
-            {tab === 'roles' && <RolesSection server={server} room={room} run={run} head={roleHead} />}
-            {tab === 'emotes' && <EmotesSection server={server} />}
-            {tab === 'members' && <MembersSection server={server} room={room} me={me} run={run} />}
-            {tab === 'requests' && <JoinRequests server={server} sealed={!!room.shield} run={run} />}
-            {tab === 'invites' && <InvitesSection server={server} run={run} />}
-            {tab === 'timeouts' && <TimeoutsSection server={server} room={room} run={run} />}
-            {tab === 'bans' && <BansSection server={server} room={room} run={run} />}
-            {tab === 'automod' && <AutomodSection server={server} />}
           </div>
         </div>
       </div>
@@ -2507,152 +2071,6 @@ function ManageDialog({ server, channel, room, me, onClose }: { server: string; 
         />
       )}
     </dialog>
-  );
-}
-
-interface ColorDraft {
-  saved: string;
-  savedInk: string | null;
-  color: string;
-  ink: string | null;
-  changed: boolean;
-  pick: (next: { color?: string; ink?: string | null }) => void;
-}
-
-function useColorDraft(room: GroupRoom): ColorDraft {
-  const saved = room.color || GROUP_SWATCHES[0].hex;
-  const savedInk = cleanInk(room.text_color);
-  const [draft, setDraft] = useState({ base: saved, baseInk: savedInk, color: saved, ink: savedInk });
-  const fresh = draft.base === saved && draft.baseInk === savedInk;
-  const color = fresh ? draft.color : saved;
-  const ink = fresh ? draft.ink : savedInk;
-  return {
-    saved,
-    savedInk,
-    color,
-    ink,
-    changed: color.toLowerCase() !== saved.toLowerCase() || ink !== savedInk,
-    pick: (next) => setDraft({ base: saved, baseInk: savedInk, color: next.color ?? color, ink: next.ink === undefined ? ink : next.ink })
-  };
-}
-
-function ProfileSections({ server, room, run }: ManageProps) {
-  const draft = useColorDraft(room);
-  return (
-    <>
-      <PicturesSection server={server} room={room} run={run} draft={draft} pictures={ownsPictures(room)} />
-      <ColorSection server={server} room={room} run={run} draft={draft} />
-    </>
-  );
-}
-
-function sendGroupPicture(up: Upload, server: string, kind: 'icon' | 'banner', jpeg: Blob) {
-  return up.run<unknown>(jpeg, (onProgress) => (kind === 'icon' ? api.saveGroupIcon(server, jpeg, onProgress) : api.saveGroupBanner(server, jpeg, onProgress)));
-}
-
-function PicturesSection({ server, room, draft, pictures }: ManageProps & { draft: ColorDraft; pictures: boolean }) {
-  const color = room.color || '#5865f2';
-  const banner = groupBanner(server, room.banner, 'wide');
-  const iconUp = useUpload();
-  const bannerUp = useUpload();
-
-  async function pick(file: File, kind: 'icon' | 'banner') {
-    const jpeg = await cropPicture(file, kind === 'icon' ? GROUP_ICON : GROUP_BANNER);
-    if (!jpeg) return;
-    await sendGroupPicture(kind === 'icon' ? iconUp : bannerUp, server, kind, jpeg);
-  }
-
-  return (
-    <section id="manage-pictures" className="flex flex-wrap items-start gap-4 py-6 first:pt-0 last:pb-0">
-      {pictures && (
-        <div className="flex flex-col gap-2">
-          <h3 className={SECTION_TITLE}>group image</h3>
-          <UploadProgress kind="ring" state={iconUp.state} onRetry={() => clickInput('manage-icon-pick')} className="group/icon flex">
-            <GroupMark id="manage-icon" name={server} color={color} icon={room.icon} className="h-24 w-24 rounded-avatar border border-primaryStroke text-3xl" />
-            <PicturePick
-              id="manage-icon-pick"
-              label={room.icon === null ? 'add a picture' : 'change picture'}
-              reveal="group-hover/icon:opacity-100"
-              shape="avatar"
-              className="inset-0"
-              onPick={(file) => void pick(file, 'icon')}
-            />
-          </UploadProgress>
-        </div>
-      )}
-      {pictures && (
-        <div className="flex min-w-48 flex-1 flex-col gap-2">
-          <h3 className={SECTION_TITLE}>group banner</h3>
-          <div id="manage-banner" className="group/banner relative h-24 overflow-hidden rounded-card border border-primaryStroke" style={{ backgroundColor: color }}>
-            <UploadProgress kind="bucket" state={bannerUp.state} onRetry={() => clickInput('manage-banner-pick')} className="h-full">
-              {banner ? (
-                <img src={banner.src} srcSet={banner.srcSet} sizes="max(100vw, 24rem)" alt="" className="h-full w-full object-cover" />
-              ) : (
-                <BuryWall color={color} seed={server} className="block h-full w-full" />
-              )}
-              <PicturePick
-                id="manage-banner-pick"
-                label={room.banner === null ? 'add a banner' : 'change banner'}
-                reveal="group-hover/banner:opacity-100"
-                shape="card"
-                className="inset-0"
-                onPick={(file) => void pick(file, 'banner')}
-              />
-            </UploadProgress>
-          </div>
-        </div>
-      )}
-      <div id="manage-share" className="flex flex-col gap-2 max-md:basis-full">
-        <h3 className={SECTION_TITLE}>share</h3>
-        <GroupShareCard
-          id="group-share-copy"
-          previewId="group-share-preview"
-          server={server}
-          room={room}
-          url={groupShareUrl(window.location.origin, groupSlug(server))}
-          color={draft.color}
-          ink={draft.ink}
-          className="aspect-[1200/630] h-24 max-md:h-auto max-md:w-full"
-        />
-      </div>
-    </section>
-  );
-}
-
-function GroupShareCard({
-  id,
-  previewId,
-  server,
-  room,
-  url,
-  color,
-  ink,
-  className
-}: {
-  id: string;
-  previewId: string;
-  server: string;
-  room: GroupRoom;
-  url: string;
-  color: string;
-  ink: string | null;
-  className?: string;
-}) {
-  return (
-    <GroupShareCopy id={id} url={url} className={className}>
-      <GroupSharePreview
-        id={previewId}
-        slug={server}
-        title={groupTitle({ name: server, title: room.title })}
-        color={color}
-        textColor={ink}
-        members={room.members}
-        about={room.about}
-        icon={room.icon}
-        banner={groupImage(server, 'banner', room.banner)}
-        className="h-full group-focus-visible/share:border-primaryBlue"
-      />
-    </GroupShareCopy>
   );
 }
 
@@ -2702,1756 +2120,3 @@ function GroupShareDialog({ server, room, onClose }: { server: string; room: Gro
     </>
   );
 }
-
-const TEXT_SAVE = 'text-sm font-semibold text-primaryBlue transition-transform duration-100';
-const COLOR_ROW_LABEL = 'w-20 shrink-0 text-sm text-textSecondary max-md:w-full';
-
-function ColorSection({ server, room, run, draft }: ManageProps & { draft: ColorDraft }) {
-  const { color, ink, changed } = draft;
-  const save = () => run(() => api.saveGroupColor(server, color, ink));
-  const saveRef = useSaveShortcut({ dirty: changed, save });
-  return (
-    <Section id="manage-color" title="color">
-      <div className="flex items-center gap-3">
-        <GroupMark
-          id="manage-color-mark"
-          name={server}
-          color={color}
-          icon={room.icon}
-          ink={ink}
-          className="h-12 w-12 shrink-0 rounded-avatar border border-primaryStroke text-lg"
-        />
-        <Badge group={{ name: server, badge: room.badge, color, text_color: ink }} preview size="md" />
-      </div>
-      <form
-        className="flex flex-col gap-2"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (changed) void save();
-        }}
-      >
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className={COLOR_ROW_LABEL}>primary</span>
-          <GroupColorPick id="group-color" value={color} onChange={(hex) => draft.pick({ color: hex })} />
-        </div>
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className={COLOR_ROW_LABEL}>secondary</span>
-          <GroupTextPick id="group-text-color" value={ink} background={color} onChange={(hex) => draft.pick({ ink: hex })} />
-        </div>
-        <div className="flex justify-end">
-          <SaveTip>
-            <Button ref={saveRef} id="group-color-save" size="sm" variant="outline" type="submit" disabled={!changed}>
-              save
-            </Button>
-          </SaveTip>
-        </div>
-      </form>
-    </Section>
-  );
-}
-
-function patchRoom(server: string, edit: (room: GroupRoom) => GroupRoom) {
-  const now = store.get(roomAtom);
-  if (now?.name === server) store.set(roomAtom, edit(now));
-}
-
-async function renameGroup(server: string, name: string): Promise<void> {
-  const done = await api.saveGroupName(server, name);
-  const now = store.get(roomAtom);
-  learnSlugs([{ name: server, slug: done.slug }]);
-  if (now?.name === server) store.set(roomAtom, { ...now, title: done.title, renamed_at: done.renamed_at, slug: done.slug });
-}
-
-function NameSection({ server, room, run }: ManageProps) {
-  const saved = groupTitle({ name: server, title: room.title });
-  const [draft, setDraft] = useState({ base: saved, text: saved });
-  const [now] = useState(() => Date.now());
-  const name = draft.base === saved ? draft.text : saved;
-  const wait = renameWait(room.renamed_at, Math.max(now, (room.renamed_at ?? 0) * 1000));
-  const save = () => run(() => renameGroup(server, name.trim()));
-  const saveRef = useSaveShortcut({ dirty: name.trim() !== saved, enabled: wait === 0, save });
-  return (
-    <Section id="manage-name" title="name">
-      <form
-        className="flex gap-2"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (wait === 0 && name.trim() !== saved) void save();
-        }}
-      >
-        <input
-          id="group-name"
-          value={wait > 0 ? saved : name}
-          onChange={(e) => setDraft({ base: saved, text: e.target.value })}
-          maxLength={GROUP_NAME_CAP}
-          disabled={wait > 0}
-          aria-label="name"
-          className={cn(INPUT, 'min-w-0 flex-1')}
-        />
-        {wait > 0 ? (
-          <RenameClock id="group-name-wait" seconds={wait} className="self-center" />
-        ) : (
-          <SaveTip>
-            <button ref={saveRef} id="group-name-save" type="submit" className={cn(TEXT_SAVE, PRESS)}>
-              save
-            </button>
-          </SaveTip>
-        )}
-      </form>
-    </Section>
-  );
-}
-
-async function rebadgeGroup(server: string, badge: string): Promise<void> {
-  const done = await api.setGroupBadge(server, badge);
-  patchRoom(server, (room) => ({ ...room, badge: done.badge, badge_changed_at: done.badge_changed_at }));
-}
-
-function BadgeSection({ server, room, run }: ManageProps) {
-  const saved = room.badge;
-  const [draft, setDraft] = useState({ base: saved, text: saved });
-  const [now] = useState(() => Date.now());
-  const ticker = draft.base === saved ? draft.text : saved;
-  const wait = renameWait(room.badge_changed_at, Math.max(now, (room.badge_changed_at ?? 0) * 1000));
-  const dirty = ticker !== '' && ticker !== saved;
-  const shown = wait > 0 ? saved : ticker;
-  const save = () => run(() => rebadgeGroup(server, ticker));
-  const saveRef = useSaveShortcut({ dirty, enabled: wait === 0, save });
-  return (
-    <Section id="manage-badge" title="badge">
-      <form
-        className="flex items-center gap-2"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (wait === 0 && dirty) void save();
-        }}
-      >
-        <input
-          id="group-badge"
-          value={shown}
-          onChange={(e) => setDraft({ base: saved, text: cleanTicker(e.target.value) })}
-          maxLength={TICKER_CAP}
-          disabled={wait > 0}
-          placeholder="ticker"
-          aria-label="badge"
-          autoCapitalize="characters"
-          autoComplete="off"
-          spellCheck={false}
-          className={cn(INPUT, 'min-w-0 flex-1 font-mono tabular-nums')}
-        />
-        <Badge
-          id="group-badge-preview"
-          group={{ name: server, badge: shown || saved, color: room.color || GROUP_SWATCHES[0].hex, text_color: cleanInk(room.text_color), icon: room.icon }}
-          preview
-          size="md"
-          className="shrink-0"
-        />
-        {wait > 0 ? (
-          <RenameClock id="group-badge-wait" seconds={wait} what="badge" className="self-center" />
-        ) : (
-          <SaveTip>
-            <button ref={saveRef} id="group-badge-save" type="submit" className={cn(TEXT_SAVE, PRESS)}>
-              save
-            </button>
-          </SaveTip>
-        )}
-      </form>
-    </Section>
-  );
-}
-
-function AboutSection({ server, room, run }: ManageProps) {
-  const [draft, setDraft] = useState({ base: room.about, text: room.about });
-  const about = draft.base === room.about ? draft.text : room.about;
-  const save = () => run(() => api.saveGroupAbout(server, about.trim()));
-  const saveRef = useSaveShortcut({ dirty: about.trim() !== room.about.trim(), save });
-  return (
-    <Section title="about">
-      <form
-        className="flex gap-2"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void save();
-        }}
-      >
-        <input
-          id="group-about"
-          value={about}
-          onChange={(e) => setDraft({ base: room.about, text: e.target.value })}
-          maxLength={200}
-          aria-label="about"
-          className={cn(INPUT, 'min-w-0 flex-1')}
-        />
-        <SaveTip>
-          <button ref={saveRef} type="submit" className={cn(TEXT_SAVE, PRESS)}>
-            save
-          </button>
-        </SaveTip>
-      </form>
-    </Section>
-  );
-}
-
-function TabTitleSection({ server, room, run }: ManageProps) {
-  const saved = room.tab_title ?? '';
-  const [draft, setDraft] = useState({ base: saved, text: saved });
-  const tabTitle = draft.base === saved ? draft.text : saved;
-  const save = () => run(() => api.saveGroupTabTitle(server, tabTitle.trim()));
-  const saveRef = useSaveShortcut({ dirty: tabTitle.trim() !== saved.trim(), save });
-  return (
-    <Section id="manage-tab-title" title="tab title">
-      <form
-        className="flex gap-2"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void save();
-        }}
-      >
-        <input
-          id="group-tab-title"
-          value={tabTitle}
-          onChange={(e) => setDraft({ base: saved, text: e.target.value })}
-          maxLength={TAB_TITLE_CAP}
-          placeholder="default"
-          aria-label="tab title"
-          className={cn(INPUT, 'min-w-0 flex-1')}
-        />
-        <SaveTip>
-          <button ref={saveRef} type="submit" className={cn(TEXT_SAVE, PRESS)}>
-            save
-          </button>
-        </SaveTip>
-      </form>
-    </Section>
-  );
-}
-
-const NSFW_ON = { text: 'nsfw', Icon: RiEyeOffLine };
-const NSFW_OFF = { text: 'no nsfw', Icon: RiShieldCheckLine };
-
-function PrivacySection({ server, room, run }: ManageProps) {
-  const privacy = privacyToggle(room);
-  const nsfw = room.adult === true;
-  const why = nsfwLock(room);
-  const showNsfw = room.owner || room.admin;
-  return (
-    <section id="manage-privacy" className="flex flex-col gap-4 py-6 first:pt-0 last:pb-0">
-      <div className="flex items-center justify-between gap-4">
-        <label htmlFor="room-private" className="text-sm font-semibold text-textPrimary">
-          server privacy
-        </label>
-        <VisibilityToggle
-          isPublic={privacy.isPublic}
-          disabled={privacy.disabled}
-          ids={['room-public', 'room-private']}
-          onChange={(next) => void run(() => api.setGroupPublic(server, next))}
-        />
-      </div>
-      <GroupShieldSection server={server} room={room} />
-      {showNsfw && (
-        <div>
-          <div id="manage-nsfw" className="flex min-h-[34px] items-center justify-between gap-4 max-md:min-h-10">
-            <span className="flex items-center gap-1.5">
-              <label htmlFor="group-adult" className="text-sm font-semibold text-textPrimary">
-                nsfw
-              </label>
-              <NsfwTip />
-            </span>
-            <span className="flex items-center gap-3">
-              {room.admin && room.adult_locked && (
-                <Button id="group-adult-unlock" size="sm" variant="secondary" onClick={() => void run(() => api.liftGroupAdultLock(server))}>
-                  lift lock
-                </Button>
-              )}
-              <LabeledSwitch
-                id="group-adult"
-                label="nsfw"
-                checked={nsfw}
-                on={NSFW_ON}
-                off={NSFW_OFF}
-                disabled={why !== null}
-                onChange={(next) => void run(() => api.setGroupAdult(server, next))}
-              />
-            </span>
-          </div>
-          {why && (
-            <p id="group-adult-why" className="mt-1 text-xs text-textTertiary">
-              {why}
-            </p>
-          )}
-        </div>
-      )}
-    </section>
-  );
-}
-
-function NsfwTip() {
-  const button = useRef<HTMLButtonElement | null>(null);
-  const touch = useRef(false);
-  const [tapped, setTapped] = useState(false);
-
-  useEffect(() => {
-    if (!tapped) return;
-    const away = (e: globalThis.PointerEvent) => {
-      if (e.target instanceof Node && button.current?.contains(e.target)) return;
-      setTapped(false);
-    };
-    window.addEventListener('pointerdown', away, true);
-    return () => window.removeEventListener('pointerdown', away, true);
-  }, [tapped]);
-
-  return (
-    <Tooltip content={NSFW_TIP} id="group-nsfw-tip" open={tapped} className="max-w-72 whitespace-normal">
-      <button
-        ref={button}
-        id="group-nsfw-info"
-        type="button"
-        aria-label="what nsfw does"
-        aria-describedby="group-nsfw-tip"
-        onPointerDown={(e) => {
-          touch.current = e.pointerType === 'touch';
-        }}
-        onClick={() => {
-          if (touch.current) setTapped((open) => !open);
-        }}
-        onBlur={() => setTapped(false)}
-        onKeyDown={(e) => {
-          if (e.key === 'Escape') setTapped(false);
-        }}
-        className="-m-1 inline-flex rounded-control p-1 text-textTertiary transition-[color,transform] duration-150 hover:text-textPrimary focus-visible:text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-primaryBlue active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
-      >
-        <RiInformationLine aria-hidden size={16} />
-      </button>
-    </Tooltip>
-  );
-}
-
-const MEMBER_ACT =
-  'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-control border border-primaryStroke text-textTertiary transition-[color,border-color,transform] duration-100 hover:border-secondaryStroke hover:text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-primaryBlue active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100';
-
-function MembersSection({ server, room, me, run }: ManageProps & { me: string | null }) {
-  const [handing, setHanding] = useState<string | null>(null);
-  const members = room.roster ?? [];
-  const more = useAtomValue(rosterMoreAtom);
-  const owners = members.filter((member) => member.owner).length;
-  const order = orderOf(room.member_order);
-  const [query, setQuery] = useState('');
-  const shown = findMembers(members, query);
-  const permsOf = (id: string) => room.roles.find((role) => role.id === id)?.perms ?? NO_PERMS;
-
-  return (
-    <section id="manage-members-section" className="flex flex-col gap-2">
-      <div id="manage-members-tools" className="flex items-center gap-2">
-        <SearchInput
-          id="manage-members-search"
-          label="search members"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          onClear={() => setQuery('')}
-          maxLength={32}
-          autoComplete="off"
-          autoCapitalize="off"
-          spellCheck={false}
-          className="flex-1"
-        />
-        {room.perms.appearance && room.member_order !== undefined && (
-          <Segmented
-            id="member-order"
-            label="sort members"
-            options={ORDERS}
-            value={order}
-            onChange={(next) => void run(() => api.setMemberOrder(server, next))}
-            className="h-8 shrink-0 max-md:h-10"
-          />
-        )}
-      </div>
-      <ul id="manage-members" className="flex flex-col gap-2">
-        {shown.map((member) => {
-          const touch = room.perms.roles && (!member.owner || room.owner);
-          const offer = touch ? room.roles.filter((role) => !member.roles.some((held) => held.id === role.id) && reaches(room, role.perms)) : [];
-          const removable = member.name !== me && (!member.owner || (room.owner && owners > 1));
-          const handable = room.owner && !member.owner && member.name !== me;
-          const quiet = timedOut(member);
-          const kickable = room.perms.kick && removable;
-          const bannable = room.perms.ban && removable;
-          const unowned = room.owner && member.owner && removable;
-          const acts = kickable || bannable || unowned || handable;
-          const second = member.roles.length > 0 || offer.length > 0;
-          return (
-            <li
-              key={member.name}
-              data-member={member.name}
-              data-owner={member.owner || undefined}
-              className="flex flex-col gap-2 rounded-card border border-primaryStroke p-3"
-            >
-              <div className="flex items-center gap-2">
-                <Face name={member.name} version={member.avatar ?? null} className="h-8 w-8 shrink-0" />
-                <div className="flex min-w-0 flex-1 items-center gap-2">
-                  <span className="truncate font-medium">{member.name}</span>
-                  {member.owner && <OwnerMark name={ownerRoleOf(room)} words size={12} />}
-                  {member.possible_alt && <AltChip id={`member-alt-${member.name}`} />}
-                </div>
-                {acts && (
-                  <div data-acts className="flex shrink-0 items-center gap-1">
-                    {kickable &&
-                      (quiet ? (
-                        <Tooltip content={`lift timeout · until ${untilWords(member.timeout ?? 0)}`}>
-                          <button
-                            id={`timeout-lift-${member.name}`}
-                            type="button"
-                            data-timed-out
-                            aria-label={`lift ${member.name}'s timeout`}
-                            className={cn(MEMBER_ACT, 'border-decrease/50 text-decrease hover:border-decrease hover:text-decrease')}
-                            onClick={() => void run(() => api.liftTimeout(server, member.name))}
-                          >
-                            <RiTimerLine aria-hidden size={16} />
-                          </button>
-                        </Tooltip>
-                      ) : (
-                        <Tooltip content="time out">
-                          <HoverMenu
-                            label={`time ${member.name} out`}
-                            items={TIMEOUTS}
-                            onPick={(seconds) => void run(() => api.timeoutMember(server, member.name, Number(seconds)))}
-                            className={MEMBER_ACT}
-                          >
-                            <RiTimerLine aria-hidden size={16} />
-                          </HoverMenu>
-                        </Tooltip>
-                      ))}
-                    {kickable && (
-                      <Tooltip content="kick">
-                        <button
-                          type="button"
-                          aria-label={`kick ${member.name}`}
-                          className={MEMBER_ACT}
-                          onClick={() => void run(() => api.kickMember(server, member.name))}
-                        >
-                          <RiLogoutBoxRLine aria-hidden size={16} />
-                        </button>
-                      </Tooltip>
-                    )}
-                    {bannable && (
-                      <Tooltip content="ban">
-                        <button
-                          type="button"
-                          aria-label={`ban ${member.name}`}
-                          className={cn(MEMBER_ACT, 'text-decrease hover:border-decrease hover:text-decrease')}
-                          onClick={() => void run(() => api.banMember(server, member.name, ''))}
-                        >
-                          <RiForbidLine aria-hidden size={16} />
-                        </button>
-                      </Tooltip>
-                    )}
-                    {unowned && (
-                      <Tooltip content="remove owner">
-                        <button
-                          type="button"
-                          aria-label={`remove ${member.name} as owner`}
-                          className={MEMBER_ACT}
-                          onClick={() => void run(() => api.revokeOwner(server, member.name))}
-                        >
-                          <RiUserUnfollowLine aria-hidden size={16} />
-                        </button>
-                      </Tooltip>
-                    )}
-                    {handable && (
-                      <Tooltip content="transfer ownership">
-                        <button
-                          id={`transfer-owner-${member.name}`}
-                          type="button"
-                          aria-label={`transfer ownership to ${member.name}`}
-                          className={MEMBER_ACT}
-                          onClick={() => setHanding(member.name)}
-                        >
-                          <RiVipCrownLine aria-hidden size={16} />
-                        </button>
-                      </Tooltip>
-                    )}
-                  </div>
-                )}
-              </div>
-              {second && (
-                <div data-roles className="flex flex-wrap items-center gap-1.5 pl-10">
-                  {member.roles.map((role) => (
-                    <span
-                      key={role.id}
-                      data-held={role.name}
-                      className="inline-flex h-6 max-w-full items-center gap-1.5 rounded-control border border-primaryStroke px-2 text-xs font-medium text-textPrimary"
-                    >
-                      {role.color && <span aria-hidden className="h-2 w-2 shrink-0 rounded-cell" style={{ backgroundColor: role.color }} />}
-                      <span className="truncate">{role.name}</span>
-                      {touch && reaches(room, permsOf(role.id)) && (
-                        <Tooltip content="remove role">
-                          <button
-                            type="button"
-                            data-icon14
-                            className="-mr-1 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-control text-textTertiary transition-[color,transform] duration-100 hover:text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-primaryBlue active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
-                            aria-label={`take ${role.name} from ${member.name}`}
-                            onClick={() => void run(() => api.takeRole(server, role.id, member.name))}
-                          >
-                            <RiCloseLine aria-hidden size={12} />
-                          </button>
-                        </Tooltip>
-                      )}
-                    </span>
-                  ))}
-                  {offer.length > 0 && (
-                    <Tooltip content="add role">
-                      <HoverMenu
-                        label={`give ${member.name} a role`}
-                        items={offer.map((role) => ({ key: role.id, label: role.name, color: role.color }))}
-                        onPick={(id) => void run(() => api.giveRole(server, id, member.name))}
-                        className={cn(MEMBER_ACT, 'h-6 w-6')}
-                      >
-                        <RiAddLine aria-hidden size={14} />
-                      </HoverMenu>
-                    </Tooltip>
-                  )}
-                </div>
-              )}
-            </li>
-          );
-        })}
-        {room.roster_next && (
-          <MoreRow id="manage-members-more" at={room.roster_next} busy={more === 'busy'} failed={more === 'failed'} onMore={(height) => void loadMoreMembers(height)} />
-        )}
-      </ul>
-      {handing && (
-        <ConfirmDialog
-          id={`transfer-owner-${handing}-confirm`}
-          title={`transfer ownership to ${handing}?`}
-          heroIcon={RiVipCrownLine}
-          heroDanger
-          message={`you stop being ${ownerRoleOf(room)}. only they can undo.`}
-          yes="yes, transfer"
-          onYes={() => {
-            const name = handing;
-            setHanding(null);
-            void run(() => api.transferOwnership(server, name));
-          }}
-          onNo={() => setHanding(null)}
-        />
-      )}
-    </section>
-  );
-}
-
-function extendedSeconds(until: number, add: string): number {
-  return Math.min(TIMEOUT_MAX_SECS, Math.max(0, until - Math.floor(Date.now() / 1000)) + Number(add));
-}
-
-const timeoutKey = (t: GroupTimeout) => t.name;
-const banKey = (b: GroupBan) => b.name;
-
-function opensOnDelete(open: () => void) {
-  return (e: KeyboardEvent<HTMLButtonElement>) => {
-    if (e.key !== 'Delete' && e.key !== 'Backspace') return;
-    e.preventDefault();
-    open();
-  };
-}
-
-function TimeoutsSection({ server }: ManageProps) {
-  const tick = useAtomValue(timeoutsTickAtom);
-  const [q, setQ] = useState('');
-  const [error, setError] = useState('');
-  const field = useRef<HTMLInputElement | null>(null);
-  const list = usePaged<GroupTimeout, Page<GroupTimeout>>((ask) => api.groupTimeouts(server, ask), q, timeoutKey, `${server}:${tick}`);
-  const now = useClock(1000, (list.items?.length ?? 0) > 0);
-  useSlashFocus(() => field.current);
-
-  useModEvents((event) => {
-    if (event.what !== 'timeout') return;
-    if (event.until === null) return list.put((rows) => rows.filter((t) => t.name !== event.who));
-    const until = event.until;
-    if (list.holds(event.who)) return list.put((rows) => rows.map((t) => (t.name === event.who ? { ...t, until } : t)));
-    if (list.asked && !nameMatch(event.who, list.asked)) return;
-    const fresh: GroupTimeout = { name: event.who, avatar: null, until, reason: '', by: null, member: true, created_at: Math.floor(Date.now() / 1000) };
-    list.put((rows) => withFirst(rows, fresh, timeoutKey));
-  });
-
-  async function lift(item: GroupTimeout) {
-    try {
-      await api.liftTimeout(server, item.name);
-      list.put((rows) => rows.filter((t) => t.name !== item.name));
-    } catch (err) {
-      setError(messageOf(err));
-    }
-  }
-
-  function extend(item: GroupTimeout, add: string) {
-    api.timeoutMember(server, item.name, extendedSeconds(item.until, add), item.reason).catch((err: unknown) => setError(messageOf(err)));
-  }
-
-  const running = (list.items ?? []).filter((item) => item.until * 1000 > now);
-  const gone = (list.items?.length ?? 0) - running.length;
-
-  return (
-    <div className="flex flex-col gap-2.5">
-      <SearchInput
-        ref={field}
-        id="timeouts-search"
-        label="search timeouts"
-        value={q}
-        onChange={(e) => setQ(e.target.value)}
-        onKeyDown={clearOnEscape(q, () => setQ(''))}
-        onClear={() => setQ('')}
-        autoComplete="off"
-        spellCheck={false}
-        maxLength={32}
-      />
-      <ListBox
-        id="group-timeouts"
-        label="timed out"
-        count={list.count === null ? '—' : String(Math.max(0, list.count - (list.asked ? 0 : gone)))}
-        kind="cards"
-        loading={list.items === null && !list.failed}
-        empty={
-          list.failed && list.items === null
-            ? { icon: <RiErrorWarningLine aria-hidden size={22} />, text: "couldn't load" }
-            : running.length === 0
-              ? list.asked
-                ? { icon: <RiSearchLine aria-hidden size={22} />, text: 'no matches' }
-                : { icon: <RiTimerLine aria-hidden size={22} />, text: 'nobody is timed out' }
-              : null
-        }
-        query={list.asked}
-        more={list.more}
-        hasMore={list.hasMore}
-        onMore={list.loadMore}
-      >
-        {running.map((item) => {
-          const secs = secondsLeft(item.until, now);
-          const more = secs < TIMEOUT_MAX_SECS ? EXTENDS : [];
-          return (
-            <ModCard
-              key={item.name}
-              id={`timeout-${item.name}`}
-              name={item.name}
-              avatar={item.avatar}
-              q={list.asked}
-              line={
-                <>
-                  <span className="inline-grid tabular-nums text-decrease">
-                    <span aria-hidden className="invisible col-start-1 row-start-1">
-                      {clockShape(secs)} left
-                    </span>
-                    <span className="col-start-1 row-start-1">{clockWords(secs)} left</span>
-                  </span>
-                  {item.by && ` · ${item.by}`}
-                  {!item.member && ' · left group'}
-                </>
-              }
-              head={
-                item.member && more.length > 0
-                  ? (marked) => (
-                      <Tooltip content="extend">
-                        <HoverMenu label={`extend ${item.name}`} items={more} onPick={(add) => extend(item, add)} className={NAME_MENU}>
-                          {marked}
-                        </HoverMenu>
-                      </Tooltip>
-                    )
-                  : undefined
-              }
-            >
-              <Tooltip content="lift">
-                <Button
-                  id={`timeouts-lift-${item.name}`}
-                  size="sm"
-                  variant="secondary"
-                  aria-label={`lift ${item.name}`}
-                  onClick={() => void lift(item)}
-                  className={CARD_ACTION}
-                >
-                  lift
-                </Button>
-              </Tooltip>
-            </ModCard>
-          );
-        })}
-      </ListBox>
-      <TextNotice id="timeouts-error-dialog" text={error} onClose={() => setError('')} />
-    </div>
-  );
-}
-
-function BansSection({ server }: ManageProps) {
-  const [name, setName] = useState('');
-  const [reason, setReason] = useState('');
-  const [banning, setBanning] = useState(false);
-  const [unbanning, setUnbanning] = useState<GroupBan | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const field = useRef<HTMLInputElement | null>(null);
-  const list = usePaged<GroupBan, Page<GroupBan>>((ask) => api.groupBans(server, ask), name, banKey, server);
-  const now = useClock(60_000, true);
-  useSlashFocus(() => field.current);
-
-  const shows = (who: string) => !list.asked || nameMatch(who, list.asked) !== undefined;
-
-  useModEvents((event) => {
-    if (event.what === 'unbanned') return list.put((rows) => rows.filter((b) => b.name !== event.who));
-    if (event.what !== 'banned' || !shows(event.who)) return;
-    const fresh: GroupBan = { name: event.who, avatar: null, reason: event.reason, banned_at: Math.floor(Date.now() / 1000), by: null };
-    list.put((rows) => withFirst(rows, { ...(rows.find((b) => b.name === event.who) ?? fresh), reason: event.reason, banned_at: fresh.banned_at }, banKey));
-  });
-
-  const who = name.trim().toLowerCase();
-  const listed = list.asked === name.trim() && (list.items ?? []).some((b) => b.name === who);
-
-  async function ban() {
-    if (!who || listed || banning) return;
-    setBanning(true);
-    const why = reason.trim();
-    try {
-      await api.banMember(server, who, why);
-      list.put((rows) => withFirst(rows, { name: who, avatar: null, reason: why, banned_at: Math.floor(Date.now() / 1000), by: null }, banKey));
-      setName('');
-      setReason('');
-    } catch (err) {
-      setError(messageOf(err));
-    } finally {
-      setBanning(false);
-    }
-  }
-
-  async function unban(item: GroupBan) {
-    setBusy(true);
-    try {
-      await api.unbanMember(server, item.name);
-      list.put((rows) => rows.filter((b) => b.name !== item.name));
-    } catch (err) {
-      setError(messageOf(err));
-    } finally {
-      setBusy(false);
-      setUnbanning(null);
-    }
-  }
-
-  const rows = list.items ?? [];
-
-  return (
-    <div className="flex flex-col gap-2.5">
-      <form
-        className="flex gap-2 max-sm:grid max-sm:grid-cols-[1fr_1fr_auto]"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void ban();
-        }}
-      >
-        <ModField
-          ref={field}
-          id="ban-name"
-          label="ban a name"
-          search
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          onKeyDown={clearOnEscape(name, () => setName(''))}
-          placeholder="username"
-          maxLength={32}
-          className="flex-1"
-        />
-        <ModField
-          id="ban-reason"
-          label="ban reason"
-          value={reason}
-          onChange={(e) => setReason(e.target.value)}
-          onKeyDown={clearOnEscape(reason, () => setReason(''))}
-          placeholder="reason"
-          maxLength={ABOUT_CAP}
-          className="flex-1"
-        />
-        <Button id="ban-submit" type="submit" size="sm" variant="danger" disabled={!who || listed || banning} className="w-16 shrink-0">
-          ban
-        </Button>
-      </form>
-      <ListBox
-        id="group-bans"
-        label="banned"
-        count={list.count === null ? '—' : String(list.count)}
-        kind="cards"
-        loading={list.items === null && !list.failed}
-        empty={
-          list.failed && list.items === null
-            ? { icon: <RiErrorWarningLine aria-hidden size={22} />, text: "couldn't load" }
-            : rows.length === 0
-              ? list.asked
-                ? { icon: <RiSearchLine aria-hidden size={22} />, text: 'no matches' }
-                : { icon: <RiForbidLine aria-hidden size={22} />, text: 'nobody is banned' }
-              : null
-        }
-        query={list.asked}
-        more={list.more}
-        hasMore={list.hasMore}
-        onMore={list.loadMore}
-      >
-        {rows.map((item) => (
-          <ModCard
-            key={item.name}
-            id={`ban-${item.name}`}
-            name={item.name}
-            avatar={item.avatar}
-            q={list.asked}
-            head={
-              item.possible_alt
-                ? (marked) => (
-                    <>
-                      {marked}
-                      <AltChip id={`ban-alt-${item.name}`} className="ml-1.5" />
-                    </>
-                  )
-                : undefined
-            }
-            line={`${item.reason || 'no reason'} · ${dayWords(item.banned_at, now)}`}
-          >
-            <Tooltip content="unban">
-              <Button
-                id={`bans-unban-${item.name}`}
-                size="sm"
-                variant="secondary"
-                aria-label={`unban ${item.name}`}
-                onClick={() => setUnbanning(item)}
-                onKeyDown={opensOnDelete(() => setUnbanning(item))}
-                className={CARD_ACTION}
-              >
-                unban
-              </Button>
-            </Tooltip>
-          </ModCard>
-        ))}
-      </ListBox>
-      {unbanning && (
-        <ConfirmDialog
-          id="unban-confirm"
-          title={`unban ${unbanning.name}?`}
-          yes="unban"
-          closable
-          stayOpen
-          busy={busy}
-          onYes={() => void unban(unbanning)}
-          onNo={() => setUnbanning(null)}
-        />
-      )}
-      <TextNotice id="bans-error-dialog" text={error} onClose={() => setError('')} />
-    </div>
-  );
-}
-
-interface ChannelDraft {
-  from: string;
-  name: string;
-  roles: string[];
-  cooldown: number;
-  was?: { roles: string[]; cooldown: number };
-}
-
-type Caret = { id: string; start: number | null; end: number | null };
-
-function caretNow(): Caret | null {
-  const el = document.activeElement;
-  if (!(el instanceof HTMLElement) || !el.id) return null;
-  return el instanceof HTMLInputElement ? { id: el.id, start: el.selectionStart, end: el.selectionEnd } : { id: el.id, start: null, end: null };
-}
-
-function restoreCaret(at: Caret) {
-  const el = document.getElementById(at.id);
-  if (!el) return;
-  el.focus({ preventScroll: true });
-  if (el instanceof HTMLInputElement && at.start !== null) el.setSelectionRange(at.start, at.end);
-}
-
-function freshChannelName(channels: Channel[], kind: ChannelKind = 'text'): string {
-  const taken = new Set(channels.map((item) => item.name));
-  const word = kind === 'voice' ? 'new-voice' : 'new-channel';
-  if (!taken.has(word)) return word;
-  let n = 2;
-  while (taken.has(`${word}-${n}`)) n += 1;
-  return `${word}-${n}`;
-}
-
-function withinKind(channels: Channel[], voice: boolean, kindOrder: string[]): string[] {
-  let i = 0;
-  return channels.map((item) => (isVoice(item) === voice ? (kindOrder[i++] ?? item.name) : item.name));
-}
-
-function ChannelWord({ item, name }: { item: Channel; name: string }) {
-  return isVoice(item) ? (
-    <span className="flex min-w-0 items-center gap-1">
-      <RiVolumeUpLine aria-label="voice" size={14} className="shrink-0" />
-      <span className="truncate">{name}</span>
-    </span>
-  ) : (
-    <span className="truncate">#{name}</span>
-  );
-}
-
-function SeersMark({ roles }: { roles: GroupRole[] }) {
-  if (roles.length === 0)
-    return (
-      <span className="flex shrink-0 items-center gap-1 text-xs text-textTertiary">
-        <RiGlobalLine aria-hidden size={14} />
-        everyone
-      </span>
-    );
-  const words = `only ${roles.map((role) => role.name).join(', ')}`;
-  return (
-    <Tooltip content={words}>
-      <span aria-label={words} className="flex shrink-0 items-center gap-1 text-xs text-textTertiary">
-        <RiLockLine aria-hidden size={14} />
-        {roles.map((role) => (
-          <span key={role.id} aria-hidden className="h-2 w-2 shrink-0" style={{ backgroundColor: role.color }} />
-        ))}
-        <span aria-hidden>{roles.length === 1 ? '1 role' : `${roles.length} roles`}</span>
-      </span>
-    </Tooltip>
-  );
-}
-
-type ChannelReorder = ReturnType<typeof useReorder<string>>;
-
-function ChannelsSection({ server, channel, room, run }: ManageProps & { channel: string }) {
-  const navigate = useNavigate();
-  const channels = room.channels ?? [];
-  const textNames = channels.filter((item) => !isVoice(item)).map((item) => item.name);
-  const voiceNames = channels.filter(isVoice).map((item) => item.name);
-  const byName = new Map(channels.map((item) => [item.name, item]));
-  const orders = room.perms.channels;
-  const home = homeChannel(channels);
-  const [draft, setDraft] = useState<ChannelDraft | null>(null);
-  const [adding, setAdding] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [sure, setSure] = useState<string | null>(null);
-  const selected = useRef<HTMLInputElement | null>(null);
-  const refocus = useRef<Caret | null>(null);
-  const textFull = textNames.length >= CHANNEL_CAP;
-  const voiceFull = voiceNames.length >= VOICE_CHANNEL_CAP;
-  const voiceCount = voiceNames.length;
-  const open = draft !== null && byName.has(draft.from) ? draft : null;
-  const textReorder = useReorder({
-    keys: textNames,
-    name: (name) => `#${name}`,
-    onMove: (name, to) => void run(() => setChannelOrder(server, withinKind(channels, false, movedTo(textNames, name, to))))
-  });
-  const voiceReorder = useReorder({
-    keys: voiceNames,
-    name: (name) => `voice channel ${name}`,
-    onMove: (name, to) => void run(() => setChannelOrder(server, withinKind(channels, true, movedTo(voiceNames, name, to))))
-  });
-
-  function draftOf(item: Channel): ChannelDraft {
-    return { from: item.name, name: item.name, roles: keptTo(room, item.name).map((role) => role.id), cooldown: item.cooldown ?? 0 };
-  }
-
-  useLayoutEffect(() => {
-    const at = refocus.current;
-    refocus.current = null;
-    if (at) restoreCaret(at);
-  }, [draft]);
-
-  function baseOf(draft: ChannelDraft, item: Channel): { roles: string[]; cooldown: number } {
-    return draft.was ?? draftOf(item);
-  }
-
-  const openItem = open ? byName.get(open.from) : undefined;
-  const openWas = open && openItem ? baseOf(open, openItem) : null;
-  const channelDirty =
-    !!open &&
-    !!openWas &&
-    (cleanName(open.name) !== open.from || open.cooldown !== openWas.cooldown || [...open.roles].sort().join(' ') !== [...openWas.roles].sort().join(' '));
-  const channelSaveRef = useSaveShortcut({ dirty: channelDirty, busy: saving, enabled: !!open, press: false, save: () => persist(true) });
-
-  async function add(kind: ChannelKind) {
-    setAdding(true);
-    try {
-      await run(async () => {
-        const made = await api.createChannel(server, freshChannelName(channels, kind), '', kind);
-        setDraft({ from: made.name, name: made.name, roles: [], cooldown: made.cooldown ?? 0 });
-      });
-    } finally {
-      setAdding(false);
-    }
-  }
-
-  async function persist(stay: boolean) {
-    const item = open && byName.get(open.from);
-    if (!open || !item || saving) return;
-    const clean = cleanName(open.name);
-    const was = baseOf(open, item);
-    const at = stay && clean !== open.from ? caretNow() : null;
-    setSaving(true);
-    try {
-      await run(async () => {
-        if (orders && [...open.roles].sort().join(' ') !== [...was.roles].sort().join(' ')) await api.setChannelRoles(server, open.from, open.roles);
-        if (orders && !isVoice(item) && open.cooldown !== was.cooldown) await api.setChannelCooldown(server, open.from, open.cooldown);
-        if (clean !== open.from) await editChannel(server, open.from, { name: clean });
-        refocus.current = at;
-        setDraft(stay ? { ...open, from: clean, name: clean, was: { roles: open.roles, cooldown: open.cooldown } } : null);
-      });
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  async function save(e: FormEvent) {
-    e.preventDefault();
-    await persist(false);
-  }
-
-  const sureItem = sure === null ? undefined : byName.get(sure);
-  const sureVoice = sureItem !== undefined && isVoice(sureItem);
-
-  async function remove(name: string) {
-    await run(async () => {
-      await api.deleteChannel(server, name);
-      if (name === channel) navigate(groupPath(server));
-    });
-  }
-
-  function row(name: string, reorder: ChannelReorder) {
-    const item = byName.get(name);
-    if (!item) return null;
-    const handle = orders && <DragHandle id={`channel-drag-${name}`} {...reorder.handle(name)} />;
-    const isHome = name === home;
-    if (open?.from === name) {
-      const clean = cleanName(open.name);
-      const fault = clean === name ? '' : channelNameFault(clean, channels);
-      const ok = isValidName(clean) && fault === '';
-      const cooldowns = COOLDOWNS.includes(open.cooldown) ? COOLDOWNS : [...COOLDOWNS, open.cooldown].sort((a, b) => a - b);
-      const shown = room.roles.filter((role) => open.roles.includes(role.id));
-      const everyone = open.roles.length === 0;
-      const canDelete = item.can_delete && !isHome && !(isVoice(item) && voiceCount === 1);
-      return (
-        <li key={name} data-channel={name} data-open {...reorder.item(name)} className="rounded-card border border-primaryBlue bg-background">
-          <form id="channel-form" onSubmit={(e) => void save(e)}>
-            <div className="flex items-center gap-2.5 border-b border-primaryStroke px-2.5 py-2">
-              {handle}
-              <span className="flex min-w-0 flex-1 text-[15px] font-semibold">
-                <ChannelWord item={item} name={clean || name} />
-              </span>
-              <SeersMark roles={shown} />
-              {canDelete && (
-                <Button id="channel-delete" size="sm" variant="outline-danger" className="gap-1 border-decrease/40 px-2 py-1 text-xs" onClick={() => setSure(name)}>
-                  <RiDeleteBinLine aria-hidden size={14} />
-                  delete
-                </Button>
-              )}
-            </div>
-            <div className="flex flex-col gap-2.5 p-2.5">
-              <div className="flex flex-col gap-1">
-                <div className="relative">
-                  <span aria-hidden className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-textTertiary">
-                    {isVoice(item) ? <RiVolumeUpLine size={14} className="block" /> : '#'}
-                  </span>
-                  <input
-                    id="channel-name"
-                    value={open.name}
-                    onChange={(e) =>
-                      setDraft({
-                        ...open,
-                        name: e.target.value
-                          .toLowerCase()
-                          .replace(/[^a-z0-9_-]/g, '')
-                          .slice(0, 32)
-                      })
-                    }
-                    placeholder="name"
-                    maxLength={32}
-                    aria-label="channel name"
-                    aria-invalid={fault !== '' || undefined}
-                    aria-describedby={fault ? 'channel-name-fault' : undefined}
-                    disabled={!canEditChannel(item)}
-                    autoComplete="off"
-                    autoCapitalize="off"
-                    spellCheck={false}
-                    autoFocus
-                    onFocus={(e) => {
-                      if (selected.current === e.currentTarget) return;
-                      selected.current = e.currentTarget;
-                      e.currentTarget.select();
-                    }}
-                    className={cn(INPUT, isVoice(item) ? 'pl-8' : 'pl-7', fault && 'border-decrease pr-8 focus:border-decrease motion-safe:animate-shake')}
-                  />
-                  {fault && (
-                    <>
-                      <span id="channel-name-fault" className="sr-only">
-                        {fault}
-                      </span>
-                      <Tooltip content={fault}>
-                        <span className="absolute right-2.5 top-1/2 flex -translate-y-1/2 text-decrease">
-                          <RiErrorWarningLine size={15} aria-hidden />
-                        </span>
-                      </Tooltip>
-                    </>
-                  )}
-                </div>
-              </div>
-              {orders && (
-                <div className="flex flex-col gap-1">
-                  <span id="channel-seers-label" className="text-xs font-semibold text-textSecondary">
-                    who sees it
-                  </span>
-                  <div role="group" aria-labelledby="channel-seers-label" className="flex flex-wrap gap-1.5">
-                    <Tooltip content={isHome ? `${name} stays everyone's` : null}>
-                      <Button
-                        id="channel-seers-everyone"
-                        size="sm"
-                        aria-pressed={everyone}
-                        aria-disabled={isHome || undefined}
-                        className={cn('gap-1.5 font-semibold', everyone ? 'border-primaryBlue text-primaryBlue hover:border-primaryBlue' : 'text-textTertiary')}
-                        onClick={() => {
-                          if (!isHome) setDraft({ ...open, roles: [] });
-                        }}
-                      >
-                        <RiGlobalLine aria-hidden size={14} />
-                        everyone
-                      </Button>
-                    </Tooltip>
-                    {room.roles.map((role) => {
-                      const on = open.roles.includes(role.id);
-                      const why = isHome ? `${name} stays everyone's` : !reaches(room, role.perms) ? "it carries a power you don't hold" : null;
-                      return (
-                        <Tooltip key={role.id} content={why}>
-                          <Button
-                            id={`channel-role-${role.id}`}
-                            data-role={role.name}
-                            size="sm"
-                            aria-pressed={on}
-                            aria-disabled={why !== null || undefined}
-                            className={cn('gap-1.5 font-semibold', !on && 'text-textTertiary', why !== null && 'cursor-not-allowed opacity-50')}
-                            style={on ? { color: roleInk(role.color), borderColor: role.color } : undefined}
-                            onClick={() => why === null && setDraft({ ...open, roles: on ? open.roles.filter((id) => id !== role.id) : [...open.roles, role.id] })}
-                          >
-                            <span aria-hidden className="h-2 w-2 shrink-0" style={{ backgroundColor: role.color }} />
-                            {role.name}
-                          </Button>
-                        </Tooltip>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-              {orders && !isVoice(item) && (
-                <div className="flex flex-col gap-1">
-                  <span id="channel-cooldown-label" className="text-xs font-semibold text-textSecondary">
-                    cooldown
-                  </span>
-                  <div
-                    role="group"
-                    aria-labelledby="channel-cooldown-label"
-                    className="grid divide-x divide-primaryStroke overflow-hidden rounded-control border border-primaryStroke"
-                    style={{ gridTemplateColumns: `repeat(${cooldowns.length}, minmax(0, 1fr))` }}
-                  >
-                    {cooldowns.map((seconds) => (
-                      <button
-                        key={seconds}
-                        id={`channel-cooldown-${seconds}`}
-                        type="button"
-                        aria-pressed={open.cooldown === seconds}
-                        onClick={() => setDraft({ ...open, cooldown: seconds })}
-                        className={cn(
-                          'py-1.5 text-sm font-semibold focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-primaryBlue',
-                          open.cooldown === seconds ? 'bg-primaryBlue/10 text-primaryBlue' : 'text-textTertiary hover:text-textPrimary'
-                        )}
-                      >
-                        {cooldownWords(seconds)}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-              <div className="flex items-center justify-end gap-1.5">
-                <Button id="channel-cancel" size="sm" onClick={() => setDraft(null)}>
-                  cancel
-                </Button>
-                <Button ref={channelSaveRef} id="channel-save" type="submit" size="sm" variant="primary" className="text-white" disabled={!ok || saving}>
-                  save
-                </Button>
-              </div>
-            </div>
-          </form>
-        </li>
-      );
-    }
-    const opens = orders || canEditChannel(item) || item.can_delete;
-    const seconds = item.cooldown ?? 0;
-    const body = (
-      <>
-        <span className="flex min-w-0 flex-1 font-semibold">
-          <ChannelWord item={item} name={name} />
-        </span>
-        <SeersMark roles={keptTo(room, name)} />
-        {!isVoice(item) && (
-          <span data-cooldown={seconds} className="flex shrink-0 items-center gap-1 text-xs text-textTertiary">
-            <RiTimeLine aria-hidden size={14} />
-            <span className="sr-only">cooldown</span>
-            {cooldownWords(seconds)}
-          </span>
-        )}
-      </>
-    );
-    return (
-      <li
-        key={name}
-        data-channel={name}
-        {...reorder.item(name)}
-        className={cn(
-          'flex items-center gap-2.5 rounded-card border bg-background pl-2.5 transition-[border-color] duration-150',
-          reorder.held === name ? 'border-primaryBlue' : 'border-primaryStroke',
-          opens && 'hover:bg-primaryStroke/20'
-        )}
-      >
-        {handle}
-        {opens ? (
-          <button
-            id={`channel-open-${name}`}
-            type="button"
-            aria-label={`edit ${isVoice(item) ? '' : '#'}${name}`}
-            className="flex min-w-0 flex-1 items-center gap-2.5 py-1.5 pr-2.5 text-left focus-visible:outline-none focus-visible:[&>span:first-child]:text-primaryBlue"
-            onClick={() => setDraft(draftOf(item))}
-          >
-            {body}
-            <RiArrowRightSLine aria-hidden size={16} className="shrink-0 text-textTertiary" />
-          </button>
-        ) : (
-          <span className="flex min-w-0 flex-1 items-center gap-2.5 py-1.5 pr-2.5">{body}</span>
-        )}
-      </li>
-    );
-  }
-
-  return (
-    <div className="[&>section]:py-4">
-      <Section title="text channels" count={`${textNames.length} / ${CHANNEL_CAP}`}>
-        <div className="relative">
-          <ul id="manage-channels" {...textReorder.list} className="flex flex-col gap-1">
-            {textReorder.order.map((name) => row(name, textReorder))}
-          </ul>
-          {textReorder.status}
-        </div>
-        {orders && (
-          <Tooltip content={textFull ? `${CHANNEL_CAP} text channels max. delete one first.` : null}>
-            <Button
-              id="manage-channel-add"
-              size="sm"
-              aria-disabled={textFull || undefined}
-              className={cn('w-full gap-1.5 py-2 text-primaryBlue', textFull && 'cursor-not-allowed opacity-50 hover:bg-transparent')}
-              disabled={adding}
-              onClick={() => {
-                if (!textFull) void add('text');
-              }}
-            >
-              <RiAddLine aria-hidden size={16} />
-              add channel
-            </Button>
-          </Tooltip>
-        )}
-      </Section>
-      <Section title="voice channels" count={`${voiceNames.length} / ${VOICE_CHANNEL_CAP}`}>
-        <div className="relative">
-          <ul id="manage-voice-channels" {...voiceReorder.list} className="flex flex-col gap-1">
-            {voiceReorder.order.map((name) => row(name, voiceReorder))}
-          </ul>
-          {voiceReorder.status}
-        </div>
-        {orders && (
-          <Tooltip content={voiceFull ? `${VOICE_CHANNEL_CAP} voice channels max. delete one first.` : null}>
-            <Button
-              id="manage-voice-add"
-              size="sm"
-              aria-disabled={voiceFull || undefined}
-              className={cn('w-full gap-1.5 py-2 text-primaryBlue', voiceFull && 'cursor-not-allowed opacity-50 hover:bg-transparent')}
-              disabled={adding}
-              onClick={() => {
-                if (!voiceFull) void add('voice');
-              }}
-            >
-              <RiAddLine aria-hidden size={16} />
-              add voice channel
-            </Button>
-          </Tooltip>
-        )}
-        {sure && (
-          <ConfirmDialog
-            id={`manage-channel-delete-${sure}`}
-            title={`delete ${sureVoice ? '' : '#'}${sure}?`}
-            heroIcon={RiDeleteBinLine}
-            heroDanger
-            message="the channel goes."
-            yes="yes, delete"
-            onYes={() => {
-              const name = sure;
-              setSure(null);
-              setDraft(null);
-              void remove(name);
-            }}
-            onNo={() => setSure(null)}
-          />
-        )}
-      </Section>
-    </div>
-  );
-}
-
-interface RoleDraft {
-  id: string;
-  name: string;
-  color: string;
-  perms: RolePerms;
-  cooldown: number;
-}
-
-function freshRoleName(roles: GroupRole[]): string {
-  const taken = new Set(roles.map((role) => role.name.toLowerCase()));
-  if (!taken.has('new role')) return 'new role';
-  let n = 2;
-  while (taken.has(`new role ${n}`)) n += 1;
-  return `new role ${n}`;
-}
-
-function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLElement | null }) {
-  const [draft, setDraft] = useState<RoleDraft | null>(null);
-  const [ownerDraft, setOwnerDraft] = useState<string | null>(null);
-  const [adding, setAdding] = useState(false);
-  const [removing, setRemoving] = useState(false);
-  const selected = useRef<HTMLInputElement | null>(null);
-  const drilled = useRef<Drill | null>(null);
-  const full = room.roles.length >= ROLE_CAP;
-  const ownerRole = ownerRoleOf(room);
-  const openRole = draft === null ? undefined : room.roles.find((role) => role.id === draft.id);
-  const open = openRole ? draft : null;
-  const editing = open !== null || ownerDraft !== null;
-  const was = useRef(editing);
-  const scroller = () => head?.closest<HTMLElement>('[role="tabpanel"]') ?? null;
-  const roleDirty =
-    !!open &&
-    !!openRole &&
-    (open.name.trim() !== openRole.name ||
-      open.color.toLowerCase() !== openRole.color.toLowerCase() ||
-      open.cooldown !== (openRole.cooldown ?? 0) ||
-      POWERS.some((power) => (open.perms[power.key] === true) !== (openRole.perms[power.key] === true)));
-  const saveRef = useSaveShortcut({
-    dirty: ownerDraft !== null ? ownerDraft.trim() !== ownerRole : roleDirty,
-    enabled: editing,
-    press: false,
-    save: () => (ownerDraft !== null ? persistOwner(true) : persistRole(true))
-  });
-
-  function drill(from: string) {
-    drilled.current = drillIn(scroller(), from);
-  }
-
-  function back() {
-    setDraft(null);
-    setOwnerDraft(null);
-  }
-
-  useLayoutEffect(() => {
-    if (editing === was.current) return;
-    was.current = editing;
-    if (editing) return;
-    const from = drillOut(head?.closest<HTMLElement>('[role="tabpanel"]') ?? null, drilled.current);
-    drilled.current = null;
-    if (from) document.getElementById(from)?.focus({ preventScroll: true });
-  }, [editing, head]);
-
-  async function add() {
-    setAdding(true);
-    try {
-      await run(async () => {
-        const made = await api.createRole(server, {
-          name: freshRoleName(room.roles),
-          color: COLORS[0],
-          perms: NO_PERMS,
-          channels: [],
-          cooldown: 0
-        });
-        drill('role-add');
-        setOwnerDraft(null);
-        setDraft({
-          id: made.id,
-          name: made.name,
-          color: made.color,
-          perms: made.perms,
-          cooldown: made.cooldown ?? 0
-        });
-      });
-    } finally {
-      setAdding(false);
-    }
-  }
-
-  async function persistRole(stay: boolean) {
-    if (!open || !open.name.trim()) return;
-    const seen = new Set((room.channels ?? []).map((item) => item.name));
-    const kept = (openRole?.channels ?? []).filter((name) => seen.has(name));
-    await run(async () => {
-      const saved = await api.saveRole(server, open.id, {
-        name: open.name.trim(),
-        color: open.color,
-        perms: open.perms,
-        channels: kept,
-        cooldown: open.cooldown
-      });
-      if (!stay) {
-        setDraft(null);
-        return;
-      }
-      patchRoom(server, (now) => ({ ...now, roles: now.roles.map((role) => (role.id === saved.id ? saved : role)) }));
-    });
-  }
-
-  async function persistOwner(stay: boolean) {
-    if (ownerDraft === null || !ownerDraft.trim()) return;
-    await run(async () => {
-      const saved = await api.renameOwnerRole(server, ownerDraft.trim());
-      if (!stay) {
-        setOwnerDraft(null);
-        return;
-      }
-      patchRoom(server, (now) => ({ ...now, owner_role: saved.name }));
-    });
-  }
-
-  async function save(e: FormEvent) {
-    e.preventDefault();
-    await persistRole(false);
-  }
-
-  async function saveOwner(e: FormEvent) {
-    e.preventDefault();
-    await persistOwner(false);
-  }
-
-  async function remove() {
-    if (!open || removing) return;
-    setRemoving(true);
-    try {
-      await run(async () => {
-        await api.deleteRole(server, open.id);
-        setDraft(null);
-      });
-    } finally {
-      setRemoving(false);
-    }
-  }
-
-  const slot = (node: ReactNode) => (head ? createPortal(node, head) : node);
-  const backButton = (
-    <Tooltip content="back">
-      <button id="role-back" type="button" aria-label="back" onClick={back} className={ROLE_BACK}>
-        <RiArrowLeftLine aria-hidden size={18} />
-      </button>
-    </Tooltip>
-  );
-  const footer = (cancelId: string, saveId: string, canSave: boolean) => (
-    <div className="flex items-center justify-end gap-1.5">
-      <Button id={cancelId} size="sm" onClick={back}>
-        cancel
-      </Button>
-      <Button ref={saveRef} id={saveId} type="submit" size="sm" variant="primary" className="text-white" disabled={!canSave}>
-        save
-      </Button>
-    </div>
-  );
-
-  if (ownerDraft !== null) {
-    return (
-      <>
-        {slot(
-          <div id="role-head" data-owner className={ROLE_HEAD}>
-            {backButton}
-            <span className="flex min-w-0 flex-1 items-center gap-2">
-              <h2 id="role-title" className={cn(ROLE_TITLE, 'border-primaryBlue text-primaryBlue')}>
-                <RiVipCrownLine aria-hidden size={18} className="shrink-0" />
-                <span className="truncate">{ownerDraft.trim() || ownerRole}</span>
-              </h2>
-              <Tooltip content="owner has every power">
-                <span
-                  role="img"
-                  aria-label="owner has every power"
-                  tabIndex={0}
-                  className="flex shrink-0 text-textTertiary outline-none hover:text-textPrimary focus-visible:text-textPrimary"
-                >
-                  <RiLockLine aria-hidden size={14} />
-                </span>
-              </Tooltip>
-            </span>
-          </div>
-        )}
-        <form id="owner-role-form" data-role={ownerRole} data-owner onSubmit={(e) => void saveOwner(e)} className={ROLE_BODY}>
-          <div className={ROLE_FIELD}>
-            <label htmlFor="owner-role-name" className={ROLE_LABEL}>
-              name
-            </label>
-            <input
-              id="owner-role-name"
-              value={ownerDraft}
-              onChange={(e) => setOwnerDraft(e.target.value)}
-              placeholder="role"
-              maxLength={32}
-              aria-label="owner role name"
-              autoFocus
-              onFocus={(e) => e.currentTarget.select()}
-              className={cn(INPUT, 'min-w-0')}
-            />
-          </div>
-          <div className={ROLE_FIELD}>
-            <span id="owner-role-powers-label" className={ROLE_LABEL}>
-              powers
-            </span>
-            <div role="group" aria-labelledby="owner-role-powers-label" className={TILE_GRID}>
-              {POWERS.map((power, i) => (
-                <PowerTile key={power.key} power={power} id={`owner-role-perm-${power.key}`} on locked className={TILE_SPAN[i]} />
-              ))}
-            </div>
-          </div>
-          {footer('owner-role-cancel', 'owner-role-save', !!ownerDraft.trim())}
-        </form>
-      </>
-    );
-  }
-
-  if (open && openRole) {
-    const mayWrite = reaches(room, openRole.perms) && reaches(room, open.perms);
-    const custom = !SWATCHES.includes(open.color.toLowerCase());
-    const cooldowns = COOLDOWNS.includes(open.cooldown) ? COOLDOWNS : [...COOLDOWNS, open.cooldown].sort((a, b) => a - b);
-    return (
-      <>
-        {slot(
-          <div id="role-head" className={ROLE_HEAD}>
-            {backButton}
-            <h2 id="role-title" className={cn(ROLE_TITLE, 'flex-1')} style={{ borderColor: open.color }}>
-              <span className="truncate">{open.name.trim() || openRole.name}</span>
-            </h2>
-            <Button
-              id="role-delete"
-              size="sm"
-              variant="outline-danger"
-              className="shrink-0 gap-1 border-decrease/40 px-2 py-1 text-xs"
-              disabled={removing || !mayWrite}
-              onClick={() => void remove()}
-            >
-              <RiDeleteBinLine aria-hidden size={14} />
-              delete
-            </Button>
-          </div>
-        )}
-        <form id="role-form" data-role={openRole.name} onSubmit={(e) => void save(e)} className={ROLE_BODY}>
-          <div className={ROLE_FIELD}>
-            <label htmlFor="role-name" className={ROLE_LABEL}>
-              name
-            </label>
-            <div className="flex items-center gap-2">
-              <input
-                id="role-name"
-                value={open.name}
-                onChange={(e) => setDraft({ ...open, name: e.target.value })}
-                placeholder="role"
-                maxLength={32}
-                aria-label="role name"
-                autoFocus
-                onFocus={(e) => {
-                  if (selected.current === e.currentTarget) return;
-                  selected.current = e.currentTarget;
-                  e.currentTarget.select();
-                }}
-                className={cn(INPUT, 'min-w-0 flex-1')}
-              />
-              <div role="group" aria-label="colour" className="flex shrink-0 items-center gap-1">
-                {SWATCHES.map((swatch) => {
-                  const on = swatch === open.color.toLowerCase();
-                  return (
-                    <Tooltip key={swatch} content={swatch}>
-                      <button
-                        type="button"
-                        aria-label={swatch}
-                        aria-pressed={on}
-                        onClick={() => setDraft({ ...open, color: swatch })}
-                        style={{ backgroundColor: swatch }}
-                        className={cn(SWATCH, on ? SWATCH_ON : 'border-transparent')}
-                      />
-                    </Tooltip>
-                  );
-                })}
-                <Tooltip content="any colour">
-                  <label
-                    className={cn(
-                      SWATCH,
-                      'relative flex cursor-pointer items-center justify-center text-textTertiary focus-within:outline focus-within:outline-1 focus-within:outline-primaryBlue',
-                      custom ? SWATCH_ON : 'border-dashed border-secondaryStroke hover:text-textPrimary'
-                    )}
-                    style={custom ? { backgroundColor: open.color } : undefined}
-                  >
-                    {!custom && <RiPaletteLine aria-hidden size={15} />}
-                    <input
-                      id="role-color"
-                      type="color"
-                      value={open.color}
-                      onChange={(e) => setDraft({ ...open, color: e.target.value })}
-                      aria-label="any colour"
-                      className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
-                    />
-                  </label>
-                </Tooltip>
-              </div>
-            </div>
-          </div>
-          <div className={ROLE_FIELD}>
-            <span id="role-powers-label" className={ROLE_LABEL}>
-              powers
-            </span>
-            <div role="group" aria-labelledby="role-powers-label" className={TILE_GRID}>
-              {POWERS.map((power, i) => {
-                const on = open.perms[power.key] === true;
-                return (
-                  <PowerTile
-                    key={power.key}
-                    power={power}
-                    id={`role-perm-${power.key}`}
-                    on={on}
-                    mine={room.perms[power.key] === true}
-                    onToggle={() => setDraft({ ...open, perms: { ...open.perms, [power.key]: !on } })}
-                    className={TILE_SPAN[i]}
-                  />
-                );
-              })}
-            </div>
-          </div>
-          <div className={ROLE_FIELD}>
-            <span id="role-cooldown-label" className={ROLE_LABEL}>
-              cooldown
-            </span>
-            <div
-              role="group"
-              aria-labelledby="role-cooldown-label"
-              className="grid divide-x divide-primaryStroke overflow-hidden rounded-control border border-primaryStroke"
-              style={{ gridTemplateColumns: `repeat(${cooldowns.length}, minmax(0, 1fr))` }}
-            >
-              {cooldowns.map((seconds) => (
-                <button
-                  key={seconds}
-                  id={`role-cooldown-${seconds}`}
-                  type="button"
-                  aria-pressed={open.cooldown === seconds}
-                  onClick={() => setDraft({ ...open, cooldown: seconds })}
-                  className={cn(
-                    'py-1.5 text-sm font-semibold focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-primaryBlue',
-                    open.cooldown === seconds ? 'bg-primaryBlue/10 text-primaryBlue' : 'text-textTertiary hover:text-textPrimary'
-                  )}
-                >
-                  {cooldownWords(seconds)}
-                </button>
-              ))}
-            </div>
-          </div>
-          {footer('role-cancel', 'role-save', !!open.name.trim() && mayWrite)}
-        </form>
-      </>
-    );
-  }
-
-  return (
-    <Section title="roles" count={`${room.roles.length} / ${ROLE_CAP}`}>
-      <ul id="group-roles" className="flex flex-col gap-1">
-        <li data-role={ownerRole} data-owner className="rounded-card border border-primaryStroke">
-          {room.owner ? (
-            <button
-              id="role-row-owner"
-              type="button"
-              className={ROLE_ROW}
-              onClick={() => {
-                drill('role-row-owner');
-                setDraft(null);
-                setOwnerDraft(ownerRole);
-              }}
-            >
-              <OwnerRowBody name={ownerRole} />
-              <RiArrowRightSLine aria-hidden size={16} className="shrink-0 text-textTertiary" />
-            </button>
-          ) : (
-            <span className={cn(ROLE_ROW, 'cursor-default hover:bg-transparent')}>
-              <OwnerRowBody name={ownerRole} />
-            </span>
-          )}
-        </li>
-        {room.roles.map((role) => {
-          const within = reaches(room, role.perms);
-          const body = (
-            <>
-              <span className="flex min-w-0 flex-1 items-center gap-1.5 font-semibold" style={{ color: roleInk(role.color) }}>
-                <span aria-hidden className="h-2 w-2 shrink-0" style={{ backgroundColor: role.color }} />
-                <span className="truncate">{role.name}</span>
-              </span>
-              <PowerIcons perms={role.perms} />
-            </>
-          );
-          return (
-            <li key={role.id} data-role={role.name} data-reach={within || undefined} className="rounded-card border border-primaryStroke">
-              {within ? (
-                <button
-                  id={`role-row-${role.id}`}
-                  type="button"
-                  className={ROLE_ROW}
-                  onClick={() => {
-                    drill(`role-row-${role.id}`);
-                    setOwnerDraft(null);
-                    setDraft({
-                      id: role.id,
-                      name: role.name,
-                      color: role.color,
-                      perms: role.perms,
-                      cooldown: role.cooldown ?? 0
-                    });
-                  }}
-                >
-                  {body}
-                  <RiArrowRightSLine aria-hidden size={16} className="shrink-0 text-textTertiary" />
-                </button>
-              ) : (
-                <span className={cn(ROLE_ROW, 'cursor-default hover:bg-transparent')}>{body}</span>
-              )}
-            </li>
-          );
-        })}
-      </ul>
-      {full ? (
-        <p className="text-textTertiary">{ROLE_CAP} roles is the cap. delete one to add another.</p>
-      ) : (
-        <Button id="role-add" size="sm" className="w-full gap-1.5 py-2 text-primaryBlue" disabled={adding} onClick={() => void add()}>
-          <RiAddLine aria-hidden size={16} />
-          add role
-        </Button>
-      )}
-    </Section>
-  );
-}
-
-const ROLE_HEAD = 'flex min-w-0 items-center gap-3 pr-12';
-const ROLE_BACK =
-  'flex h-8 w-8 shrink-0 items-center justify-center rounded-control border border-primaryStroke bg-backgroundSecondary text-textSecondary transition-[color,border-color,transform] duration-100 hover:border-primaryBlue hover:text-primaryBlue focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-primaryBlue active:scale-[0.97] motion-reduce:active:scale-100';
-const ROLE_TITLE = 'flex min-w-0 items-center gap-2 border-l-4 pl-3 text-xl font-semibold leading-tight';
-const ROLE_BODY = 'flex flex-col gap-4 pt-1';
-const ROLE_FIELD = 'flex flex-col gap-1.5';
-const ROLE_LABEL = 'text-xs font-semibold text-textSecondary';
-const TILE_GRID = 'grid grid-cols-6 gap-1.5 md:grid-cols-[repeat(6,minmax(0,1fr))]';
-
-const ROLE_ROW = 'flex w-full items-center gap-2.5 px-2.5 py-1.5 text-left hover:bg-primaryStroke/20';
-
-function OwnerRowBody({ name }: { name: string }) {
-  return (
-    <>
-      <span className="flex min-w-0 flex-1 items-center gap-1.5 font-semibold text-primaryBlue">
-        <RiVipCrownLine aria-hidden size={15} className="shrink-0" />
-        <span className="truncate">{name}</span>
-      </span>
-      <PowerIcons perms={ALL_PERMS} color="rgb(var(--primary-color))" />
-    </>
-  );
-}
-
-const SWATCHES: string[] = COLORS.slice(0, 3).map((color) => color.toLowerCase());
-const SWATCH = 'h-[30px] w-[30px] shrink-0 rounded-control border-2';
-const SWATCH_ON = 'border-textPrimary outline outline-2 -outline-offset-4 outline-background';
-
-const ALL_PERMS: RolePerms = { appearance: true, roles: true, channels: true, kick: true, ban: true, emotes: true, filter: true };

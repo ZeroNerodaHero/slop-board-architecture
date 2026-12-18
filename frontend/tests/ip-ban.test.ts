@@ -58,7 +58,7 @@ test('other refusals are not an ip ban and open nothing', async () => {
 });
 
 test('every join path sends an ip ban to the modal instead of an inline line', () => {
-  const room = src('app/explore/ServerRoom.tsx');
+  const room = ['app/explore/ServerRoom.tsx', 'app/explore/ManageSections.tsx', 'app/explore/room-parts.tsx'].map(src).join('\n');
   assert.match(room, /await api\.joinGroup\(server\);[\s\S]{0,200}catch \(err\) \{\s*if \(!showIpBan\(err, server\)\) setActionError\(messageOf\(err\)\);/);
   const invite = src('app/join/JoinPage.tsx');
   assert.match(invite, /catch \(err\) \{\s*if \(!showIpBan\(err, preview\.group\)\) setError\(messageOf\(err\)\);/);
@@ -103,7 +103,7 @@ test('keepers see the possible alt and ip banned chips without anyone being drop
   assert.match(chips, /possible alt/);
   assert.match(chips, /ip banned/);
   assert.doesNotMatch(chips, /\btitle=|shadow|ring-/);
-  const room = src('app/explore/ServerRoom.tsx');
+  const room = ['app/explore/ServerRoom.tsx', 'app/explore/ManageSections.tsx', 'app/explore/room-parts.tsx'].map(src).join('\n');
   assert.match(room, /\{member\.possible_alt && <AltChip id=\{`member-alt-\$\{member\.name\}`\} \/>\}/);
   assert.match(room, /item\.possible_alt\s*\?/);
   const asks = src('shared-components/shield/JoinRequests.tsx');
