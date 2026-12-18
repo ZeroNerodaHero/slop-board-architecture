@@ -1,0 +1,134 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+PASS=0
+FAIL=0
+D="$(mktemp -d)"
+trap 'rm -rf "${D:?}"' EXIT
+
+ok() { PASS=$((PASS + 1)); printf '  ok   %s\n' "$1"; }
+bad() { FAIL=$((FAIL + 1)); printf '  FAIL %s\n' "$1"; }
+is_eq() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (got '$2', want '$3')"; fi; }
+has() { if printf '%s' "$2" | grep -qF -- "$3"; then ok "$1"; else bad "$1 (no '$3')"; fi; }
+lacks() { if printf '%s' "$2" | grep -qF -- "$3"; then bad "$1 (found '$3')"; else ok "$1"; fi; }
+
+mkdir -p "$D/bin" "$D/repo/scripts" "$D/state"
+sed '$d' "$ROOT/scripts/deploy.sh" > "$D/fns.sh"
+touch "$D/repo/docker-compose.yml"
+
+cat > "$D/bin/docker" <<'SH'
+#!/usr/bin/env bash
+S="${FAKE_STATE:?}"
+printf '%s\n' "$*" >> "$FAKE_LOG"
+last="${*: -1}"
+case " $* " in
+  " image inspect "*) [ -e "$S/have-$(printf '%s' "$last" | tr '/:' '__')" ] && exit 0; exit 1 ;;
+  *" compose pull "*) [ -e "$S/nopull-$last" ] && { echo "manifest unknown" >&2; exit 1; }; exit 0 ;;
+  " pull "*) case "$last" in *nodentity-api:*) [ -e "$S/nopull-api" ] && exit 1 ;; *nodentity-pages:*) [ -e "$S/nopull-pages" ] && exit 1 ;; esac; exit 0 ;;
+  " ps -aq "*) echo cid; exit 0 ;;
+  " inspect -f {{.Config.Image}} "*) echo "ghcr.io/o/nodentity-api:v810"; exit 0 ;;
+  " inspect -f {{range"*"Networks"*) echo slopnet; exit 0 ;;
+  " inspect -f {{range .Config.Env}}"*) printf 'BOARD_ANON_KEY=a\nBOARD_POSTER_KEY=b\nDATABASE_URL=postgres://u@db/nodentity\nREDIS_URL=redis://r/0\n'; exit 0 ;;
+esac
+exit 0
+SH
+chmod +x "$D/bin/docker"
+
+reset() {
+  find "${D:?}/state" -type f -delete
+  : > "$D/log"
+  for c in "$@"; do touch "$D/state/$c"; done
+}
+
+run() {
+  (
+    cd "$D/repo"
+    export PATH="$D/bin:$PATH" FAKE_STATE="$D/state" FAKE_LOG="$D/log"
+    set +eu
+    . "$D/fns.sh"
+    set -euo pipefail
+    ENV_FILE=.env DOCKER=(docker) IMAGES_MODE=1 IMAGES=ghcr.io/o/ TAG=v810 IMAGES_RESOLVED=1
+    "$@"
+  )
+}
+
+echo "== deploy.sh pulls what the targets need, once each"
+printf 'COMPOSE_FILE=docker-compose.yml\n' > "$D/repo/.env"
+is_eq "frontend api" "$(run eval 'TARGETS=(frontend api); target_pulls')" "pages api"
+is_eq "api stats frontend" "$(run eval 'TARGETS=(api stats frontend); target_pulls')" "api pages"
+is_eq "voice off" "$(run eval 'TARGETS=(voice compose); target_pulls')" "pages api"
+printf 'COMPOSE_FILE=docker-compose.yml\nVOICE_SECRET=x\n' > "$D/repo/.env"
+is_eq "voice on" "$(run eval 'TARGETS=(frontend voice); target_pulls')" "pages voice"
+is_eq "caddy pulls nothing" "$(run eval 'TARGETS=(caddy); target_pulls')" ""
+
+echo "== a missing api image stops the run before TAG is written"
+printf 'COMPOSE_FILE=docker-compose.yml\n' > "$D/repo/.env"
+reset nopull-api
+code=0; out="$(run eval 'TARGETS=(frontend api); pull_targets; setup_images_mode; echo wrote' 2>&1)" || code=$?
+is_eq "it fails" "$code" 1
+lacks "nothing after the pulls ran" "$out" "wrote"
+lacks ".env has no TAG" "$(cat "$D/repo/.env")" "TAG="
+has "pages was pulled first" "$(cat "$D/log")" "compose pull pages"
+has "and api asked for" "$(cat "$D/log")" "compose pull api"
+has "says which" "$out" "nodentity-api:v810"
+reset
+out="$(run eval 'TARGETS=(frontend api); pull_targets; setup_images_mode; echo wrote' 2>&1)" || bad "all here ($out)"
+has "all here: the run goes on" "$out" "wrote"
+has "and TAG is written" "$(cat "$D/repo/.env")" "TAG=v810"
+order="$(sed -n '/^partial_deploy() {/,/^}/p' "$ROOT/scripts/deploy.sh" | grep -oE 'pull_targets|setup_images_mode|redeploy_targets' | xargs)"
+is_eq "partial_deploy pulls before it writes" "$order" "pull_targets setup_images_mode redeploy_targets"
+
+echo "== slot-apply.sh pulls on the node before the edge step"
+A="$D/apply"
+mkdir -p "$A/scripts" "$A/bin"
+cp "$ROOT/scripts/slot-apply.sh" "$A/scripts/slot-apply.sh"
+cat > "$A/scripts/deploy.sh" <<'SH'
+#!/usr/bin/env bash
+printf 'deploy.sh %s\n' "$*" >> "$FAKE_LOG"
+SH
+cat > "$A/bin/ssh" <<'SH'
+#!/usr/bin/env bash
+last="${*: -1}"
+printf 'ssh %s\n' "$last" >> "$FAKE_LOG"
+case "$last" in *"--pull"*) [ -e "$FAKE_STATE/nodepull" ] || exit 1 ;; esac
+exit 0
+SH
+chmod +x "$A/scripts/slot-apply.sh" "$A/scripts/deploy.sh" "$A/bin/ssh"
+printf 'SLOTS_NODE_SSH=node1\nSLOTS_NODE_DIR=STREAM/x\n' > "$A/.env"
+apply() { (cd "$A" && PATH="$A/bin:$D/bin:$PATH" FAKE_STATE="$D/state" FAKE_LOG="$D/log" ./scripts/slot-apply.sh "$@"); }
+reset
+code=0; out="$(apply promote main v810 frontend api chat 2>&1)" || code=$?
+is_eq "a node that cannot pull fails the promote" "$code" 1
+has "and says so" "$out" "the node could not pull v810, nothing changed"
+lacks "the edge step never ran" "$(cat "$D/log")" "deploy.sh"
+lacks "nor the roll" "$(cat "$D/log")" "--roll"
+reset nodepull
+apply promote main v810 frontend api chat >/dev/null 2>&1 || bad "promote with the images there"
+is_eq "pull, edge, roll in that order" "$(sed -E 's/.*(--pull|--images|--roll).*/\1/' "$D/log" | xargs)" "--pull --images --roll"
+has "the pull names the version" "$(cat "$D/log")" "slop-node --pull v810"
+reset
+apply main main v810 voice >/dev/null 2>&1 || bad "a voice only run"
+lacks "voice alone needs no node pull" "$(cat "$D/log")" "--pull"
+
+echo "== slot-up.sh pulls both images before the env file"
+U="$D/up"
+mkdir -p "$U/scripts" "$U/fleet" "$U/env"
+cp "$ROOT/scripts/slot-up.sh" "$U/scripts/slot-up.sh"
+touch "$U/fleet/slots.yml"
+up() { (cd "$U" && PATH="$D/bin:$PATH" FAKE_STATE="$D/state" FAKE_LOG="$D/log" SLOT_BIND=127.0.0.1 SLOT_ENV_DIR="$U/env" bash scripts/slot-up.sh "$@"); }
+reset nopull-api
+code=0; out="$(up alpha v810 2>&1)" || code=$?
+is_eq "a missing api image fails" "$code" 1
+has "says which" "$out" "could not pull ghcr.io/o/nodentity-api:v810, nothing changed"
+is_eq "no env file written" "$(ls "$U/env")" ""
+lacks "no compose up" "$(cat "$D/log")" "compose -p slot-alpha"
+reset have-ghcr.io_o_nodentity-pages_v810
+up alpha v810 >/dev/null 2>&1 || bad "slot-up with the images there"
+lacks "a local image is not pulled again" "$(cat "$D/log")" "pull -q ghcr.io/o/nodentity-pages:v810"
+has "the missing one is" "$(cat "$D/log")" "pull -q ghcr.io/o/nodentity-api:v810"
+is_eq "then the env file" "$(ls "$U/env")" "alpha.env"
+has "then compose up" "$(cat "$D/log")" "compose -p slot-alpha"
+
+printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
+[ "$FAIL" = 0 ]

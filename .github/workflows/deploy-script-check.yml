@@ -5,14 +5,18 @@ on:
     paths:
       - 'scripts/deploy.sh'
       - 'scripts/slot-apply.sh'
+      - 'scripts/slot-up.sh'
       - 'test/fleet/release-record-test.sh'
+      - 'test/fleet/pull-first-test.sh'
       - '.github/workflows/deploy-script-check.yml'
   push:
     branches: [main]
     paths:
       - 'scripts/deploy.sh'
       - 'scripts/slot-apply.sh'
+      - 'scripts/slot-up.sh'
       - 'test/fleet/release-record-test.sh'
+      - 'test/fleet/pull-first-test.sh'
       - '.github/workflows/deploy-script-check.yml'
 
 concurrency:
@@ -28,6 +32,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - run: for f in scripts/deploy.sh scripts/slot-apply.sh; do bash -n "$f"; done
+      - run: for f in scripts/deploy.sh scripts/slot-apply.sh scripts/slot-up.sh; do bash -n "$f"; done
 
       - run: bash test/fleet/release-record-test.sh
+
+      - run: bash test/fleet/pull-first-test.sh

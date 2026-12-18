@@ -89,6 +89,42 @@ for s in "${services[@]}"; do
   esac
 done
 
+roll=()
+rseen=" "
+for s in ${node[@]+"${node[@]}"}; do
+  case "$s" in
+    api|chat|events)
+      case "$rseen" in
+        *" $s "*) ;;
+        *) rseen="$rseen$s "; roll+=("$s") ;;
+      esac
+      ;;
+  esac
+done
+
+node_target
+if [ -n "$to" ]; then
+  if ! printf '%s' "$to" | grep -Eq '^[A-Za-z0-9._-]+(@[A-Za-z0-9._-]+)?$'; then
+    echo "bad ssh target" >&2
+    exit 2
+  fi
+  if ! printf '%s' "$dir" | grep -Eq '^[A-Za-z0-9._/-]+$' || printf '%s' "$dir" | grep -q '\.\.'; then
+    echo "bad node dir" >&2
+    exit 2
+  fi
+fi
+node_ssh() {
+  ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 "$to" "$1"
+}
+
+case "$seen" in *" frontend "*) pages=1 ;; *) pages=0 ;; esac
+if [ -n "$to" ] && { [ "${#roll[@]}" -gt 0 ] || [ "$pages" = 1 ]; }; then
+  if ! node_ssh "cd $(printf '%q' "$dir") && sudo git pull --ff-only -q && sudo ./scripts/slop-node --pull $(printf '%q' "$version")"; then
+    echo "the node could not pull $version, nothing changed" >&2
+    exit 1
+  fi
+fi
+
 if [ "${#edge[@]}" -gt 0 ]; then
   ./scripts/deploy.sh --images "$version" "${edge[@]}"
 fi
@@ -102,37 +138,14 @@ if [ "$blog" = 1 ]; then
   ./scripts/deploy.sh blog
 fi
 
-roll=()
-rseen=" "
-for s in "${node[@]}"; do
-  case "$s" in
-    api|chat|events)
-      case "$rseen" in
-        *" $s "*) ;;
-        *) rseen="$rseen$s "; roll+=("$s") ;;
-      esac
-      ;;
-  esac
-done
-
 if [ "${#roll[@]}" -eq 0 ]; then
   exit 0
 fi
-
-node_target
 
 if [ -z "$to" ]; then
   echo "no SLOTS_NODE_SSH or NODE_PAGES_SSH, so the node is not rolled from here" >&2
   exit 0
 fi
-if ! printf '%s' "$to" | grep -Eq '^[A-Za-z0-9._-]+(@[A-Za-z0-9._-]+)?$'; then
-  echo "bad ssh target" >&2
-  exit 2
-fi
-if ! printf '%s' "$dir" | grep -Eq '^[A-Za-z0-9._/-]+$' || printf '%s' "$dir" | grep -q '\.\.'; then
-  echo "bad node dir" >&2
-  exit 2
-fi
 
 csv="$(IFS=,; echo "${roll[*]}")"
-ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 "$to" "cd $(printf '%q' "$dir") && sudo ./scripts/slop-node --tag $(printf '%q' "$version") --roll $(printf '%q' "$csv")"
+node_ssh "cd $(printf '%q' "$dir") && sudo ./scripts/slop-node --tag $(printf '%q' "$version") --roll $(printf '%q' "$csv")"
