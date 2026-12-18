@@ -44,9 +44,13 @@ export function Tooltip({ content, children }: { content: string | null; childre
     <span
       ref={wrap}
       className="contents"
-      onPointerEnter={show}
+      onPointerEnter={(e) => {
+        if (e.pointerType !== 'touch') show();
+      }}
       onPointerLeave={hide}
-      onFocus={show}
+      onFocus={(e) => {
+        if (e.target instanceof Element && e.target.matches(':focus-visible')) show();
+      }}
       onBlur={hide}
       onPointerDown={hide}
       onKeyDown={(e) => {

@@ -148,7 +148,7 @@ export function AuditPanel({ open, onClose, onRefused }: { open: boolean; onClos
         </section>
 
         <footer className="flex items-center justify-end gap-2 pb-2">
-          <p id="audit-error" aria-live="polite" className="min-w-0 flex-1 truncate text-sm text-decrease">
+          <p id="audit-error" aria-live="polite" className="line-clamp-2 h-10 min-w-0 flex-1 break-words text-sm leading-5 text-decrease">
             {error}
           </p>
           <Button id="audit-more" disabled={!more || busy} onClick={() => fetchPage(last)}>

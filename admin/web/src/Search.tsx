@@ -148,7 +148,7 @@ export function Search({ kind, onRefused, hidden }: { kind: Kind; onRefused: () 
       </section>
 
       <footer className="flex items-center justify-end gap-2 pb-2">
-        <p id="search-error" aria-live="polite" className="min-w-0 flex-1 truncate text-sm text-decrease">
+        <p id="search-error" aria-live="polite" className="line-clamp-2 h-10 min-w-0 flex-1 break-words text-sm leading-5 text-decrease">
           {error}
         </p>
         <span id="page" className="text-sm text-textSecondary">

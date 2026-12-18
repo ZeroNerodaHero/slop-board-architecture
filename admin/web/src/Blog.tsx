@@ -337,7 +337,7 @@ export function Blog({ onRefused }: { onRefused: () => void }) {
             ) : (
               <>
                 <Tooltip content={saved === 'failed' ? 'save failed' : null}>
-                  <Button size="sm" className={cn(TOOL, saved === 'failed' && 'border-decrease/60 text-decrease')} disabled={busy} onClick={() => void save(active.id)}>
+                  <Button size="sm" aria-label={saved === 'failed' ? 'save failed' : undefined} className={cn(TOOL, saved === 'failed' && 'border-decrease/60 text-decrease')} disabled={busy} onClick={() => void save(active.id)}>
                     {saved === 'saved' ? <RiCheckLine aria-hidden size={16} /> : saved === 'failed' ? <RiErrorWarningLine aria-hidden size={16} /> : <RiSaveLine aria-hidden size={16} />}
                     save
                   </Button>
@@ -407,7 +407,7 @@ function preview(md: string): string {
       .replace(/^## (.+)$/gm, '<h2>$1</h2>')
       .replace(/^# (.+)$/gm, '<h1>$1</h1>')
       .replace(/!\[([^\]]*)\]\((\/media\/[^)]+)\)/g, '<img src="/api/blog$2" alt="$1" />')
-      .replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '<a href="$2">$1</a>')
+      .replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer nofollow">$1</a>')
       .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
       .replace(/\*([^*]+)\*/g, '<em>$1</em>')
       .replace(/`([^`]+)`/g, '<code>$1</code>')

@@ -142,7 +142,7 @@ type Go = (path: string) => void;
 
 function Loading() {
   return (
-    <div id="blog-loading" aria-busy="true" aria-label="loading" className="flex min-h-[50dvh] flex-col gap-4">
+    <div id="blog-loading" role="status" aria-busy="true" aria-label="loading" className="flex min-h-[50dvh] flex-col gap-4">
       <div className="h-9 w-2/3 animate-pulse rounded-card bg-backgroundSecondary motion-reduce:animate-none" />
       <div className="h-4 w-1/3 animate-pulse rounded-card bg-backgroundSecondary motion-reduce:animate-none" />
       <div className="h-48 w-full animate-pulse rounded-card bg-backgroundSecondary motion-reduce:animate-none" />
