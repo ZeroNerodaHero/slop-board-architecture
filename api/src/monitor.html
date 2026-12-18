@@ -583,25 +583,25 @@
   #view-settings::before { content: "⚙" / ""; margin-right: 6px; }
   .setv { flex: 1 1 auto; min-height: 0; margin: -10px -12px; display: grid; grid-template-columns: 220px 1fr; }
   .setnav { background: var(--bg2); border-right: 1px solid var(--stroke); padding: 12px 8px; display: flex; flex-direction: column; gap: 3px; min-height: 0; }
-  .sethd { font-size: 10px; text-transform: uppercase; letter-spacing: .08em; color: var(--t3); padding: 4px 10px 6px; font-weight: 700; }
+  .sethd { font-size: 11px; letter-spacing: .04em; color: var(--t3); padding: 4px 10px 6px; font-weight: 700; }
   .setitem { background: none; border: 1px solid transparent; text-align: left; padding: 7px 10px; color: var(--t2); display: flex; align-items: center; justify-content: space-between; font-size: 12.5px; }
   .setitem:hover { background: var(--bg3); color: var(--t1); }
   .setitem[aria-current="page"] { background: rgb(79 139 255 / .12); border-color: rgb(79 139 255 / .4); color: var(--t1); font-weight: 600; }
-  .setitem .mono { font-size: 11px; color: var(--t3); }
+  .setitem .mono { font-size: 11px; color: var(--t3); font-variant-numeric: tabular-nums; }
   .setbody { overflow: auto; min-height: 0; padding: 16px 20px; display: flex; flex-direction: column; gap: 14px; }
   .sethead { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
   .settitle { font-size: 16px; font-weight: 700; color: var(--t1); }
-  .setreset { background: var(--bg2); border: 1px solid var(--stroke); padding: 5px 10px; font-size: 12px; color: var(--t1); }
-  .setreset:hover { background: var(--bg3); border-color: var(--t3); }
-  .setreset:disabled { opacity: .5; cursor: not-allowed; }
+  .sethead .afclear { padding: 5px 10px; background: var(--bg2); color: var(--t1); }
+  .sethead .afclear:hover { background: var(--bg3); }
+  .sethead .afclear:disabled { opacity: .5; cursor: not-allowed; }
   .setkeys { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-  .setkey { background: var(--bg2); border: 1px solid var(--stroke); padding: 10px 12px; display: flex; gap: 10px; align-items: center; font-size: 12.5px; font-weight: 700; }
-  .setkey i { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--blue); }
+  .setkey { background: var(--bg2); border: 1px solid var(--stroke); padding: 10px 12px; display: flex; align-items: center; font-size: 12.5px; font-weight: 700; white-space: pre; }
+  .setkey i { width: 7px; height: 7px; margin-right: 10px; border-radius: 50%; flex: none; background: var(--blue); }
   .setkey i.main { background: var(--up); }
   .setfilters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-  .setchip { background: var(--bg2); border: 1px solid var(--stroke); padding: 4px 9px; font-size: 11.5px; color: var(--t2); }
-  .setchip:hover { color: var(--t1); }
-  .setchip[aria-pressed="true"] { border-color: var(--blue); color: var(--t1); background: rgb(79 139 255 / .14); }
+  .setfilters .afclear { padding: 4px 9px; font-size: 11.5px; background: var(--bg2); }
+  .setfilters .afclear[aria-pressed="true"] { background: rgb(79 139 255 / .14); }
+  .setn { display: inline-block; min-width: 4ch; font-variant-numeric: tabular-nums; }
   .setcards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 9px; }
   .setcard { background: var(--bg2); border: 1px solid var(--stroke); padding: 10px 11px; display: flex; flex-direction: column; gap: 8px; }
   .setname { font-weight: 700; font-size: 13px; }
@@ -5260,7 +5260,7 @@
     const body = el('div', 'setbody');
     body.dataset.scroll = 'settings';
     sec.append(nav, body);
-    const ui = { total, reset: null, keys: {}, chips: {}, sws: [] };
+    const ui = { total, reset: null, keys: {}, counts: {}, sws: [] };
     st.built = sec;
     st.sig = sig;
     st.ui = ui;
@@ -5269,24 +5269,26 @@
       return;
     }
     const head = el('div', 'sethead');
-    ui.reset = button('setreset', 'reset defaults', resetFlags);
+    ui.reset = button('afclear', 'reset defaults', resetFlags);
     ui.reset.dataset.key = 'reset';
     head.append(el('h2', 'settitle', 'deploy permissions'), ui.reset);
     const keys = el('div', 'setkeys');
-    for (const cls of ['ai', 'main']) {
+    for (const [cls, label] of [['ai', 'ai can deploy'], ['main', 'follows main promote']]) {
       const k = el('div', 'setkey');
-      ui.keys[cls] = el('span');
-      k.append(el('i', cls), ui.keys[cls]);
+      ui.keys[cls] = el('span', 'setn');
+      k.append(el('i', cls), el('span', null, `${label} `), ui.keys[cls]);
       keys.append(k);
     }
     const filters = el('div', 'setfilters');
     filters.setAttribute('role', 'group');
     filters.setAttribute('aria-label', 'show services');
-    for (const [f] of SET_FILTERS) {
-      const b = button('setchip', null, () => pickFilter(f));
+    for (const [f, label] of SET_FILTERS) {
+      const b = button('afclear', `${label} `, () => pickFilter(f));
+      const count = el('span', 'setn');
+      b.append(count);
+      ui.counts[f] = count;
       b.dataset.key = `filter|${f}`;
       b.setAttribute('aria-pressed', String(st.filter === f));
-      ui.chips[f] = b;
       filters.append(b);
     }
     const cards = el('div', 'setcards');
@@ -5321,9 +5323,9 @@
     const n = { all: rows.length, ai: 0, main: 0, manual: 0 };
     for (const s of rows) for (const f of ['ai', 'main', 'manual']) if (flagsPass(s, f)) n[f] += 1;
     ui.reset.disabled = st.saving.size > 0;
-    ui.keys.ai.textContent = `ai can deploy (${n.ai})`;
-    ui.keys.main.textContent = `follows main promote (${n.main})`;
-    for (const [f, label] of SET_FILTERS) ui.chips[f].textContent = `${label} (${n[f]})`;
+    ui.keys.ai.textContent = `(${n.ai})`;
+    ui.keys.main.textContent = `(${n.main})`;
+    for (const [f] of SET_FILTERS) ui.counts[f].textContent = `(${n[f]})`;
     const by = new Map(rows.map((s) => [s.service, s]));
     for (const { sw, name, key } of ui.sws) {
       const s = by.get(name);
