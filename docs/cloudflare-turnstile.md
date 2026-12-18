@@ -29,7 +29,10 @@ the api's own limits (rate-limits.md), not instead of them.
   once with `human check did not load`, and the next send mounts a new widget. After a token is
   used the widget is reset; if a send is waiting and no new token comes within 3 seconds, the
   widget is removed and a fresh one rendered, so the next token never depends on reset. Callbacks
-  from a removed widget are ignored. `frontend/tests/human-queue.test.ts` runs it.
+  from a removed widget are ignored, and a held token is dropped when its widget goes away or is
+  older than 4 minutes. Cancelling the dialog ends only the wait it was opened for. Signing in
+  lets every later wait of a send already in flight through. `frontend/tests/human-queue.test.ts`
+  runs it.
 - **Not gated**: `GET /api/oauth/{provider}/start` and `/callback`. They are redirects the browser
   is sent through, with no page to draw a widget on, and no account exists until the name pick,
   which is gated. A login with a provider already linked is the provider's check.

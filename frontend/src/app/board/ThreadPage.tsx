@@ -39,6 +39,7 @@ const PEEK_MS = 200
 const THUMB_MAX = [360, 150] as const
 const MORE_PX = 400
 const TRAY_ROOM = 120
+const RESERVE_PX = 132
 
 function ThreadImages({ post, at, total }: { post: Post; at: number; total: number }) {
   const open = useOpenMedia()
@@ -294,9 +295,21 @@ export function ThreadPage({
   const dock = useRef<HTMLDivElement>(null)
   const [pinned, setPinned] = useState(true)
   const [roomy, setRoomy] = useState(false)
-  const onTray = useCallback((open: boolean) => {
-    if (open) setRoomy(true)
+  const trayOpen = useRef(false)
+  const release = useCallback(() => {
+    if (trayOpen.current) return
+    const el = scroller.current
+    if (el && el.scrollTop > Math.max(0, el.scrollHeight - el.clientHeight - RESERVE_PX)) return
+    setRoomy(false)
   }, [])
+  const onTray = useCallback(
+    (open: boolean) => {
+      trayOpen.current = open
+      if (open) setRoomy(true)
+      else release()
+    },
+    [release]
+  )
   const dockKey = found ? `${board}:${slug}:${found.posts.length}` : ''
   const threadPosts = found?.posts
   const byId = useMemo(() => new Map((threadPosts ?? []).map((post) => [post.id, post])), [threadPosts])
@@ -378,6 +391,7 @@ export function ThreadPage({
     })
 
   const loadNear = () => {
+    release()
     const el = scroller.current
     if (!el || !more || moreFailed || el.scrollHeight - el.scrollTop - el.clientHeight > MORE_PX) return
     loadOn()
@@ -505,7 +519,7 @@ export function ThreadPage({
           />
         )}
         {human.check && (
-          <ConfirmDialog id="ask-human" title="human check" alone yes="cancel" yesVariant="secondary" onYes={human.dismiss} onNo={human.dismiss}>
+          <ConfirmDialog key={human.sitting} id="ask-human" title="human check" alone yes="cancel" yesVariant="secondary" onYes={human.dismiss} onNo={human.dismiss}>
             <div data-human-box="" className="flex h-[65px] w-[300px] max-w-full justify-center overflow-hidden">
               <div className="w-[300px] shrink-0">{human.check}</div>
             </div>

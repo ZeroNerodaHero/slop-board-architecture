@@ -14,6 +14,7 @@ export function useHumanTokens(id: string, shown: boolean, quiet = false) {
   const [tries, setTries] = useState(0)
   const [waiting, setWaiting] = useState(false)
   const [clicky, setClicky] = useState(false)
+  const [sitting, setSitting] = useState(0)
   const [queue] = useState(() =>
     humanQueue({ waiting: setWaiting, used: () => setRound((n) => n + 1), retry: () => setTries((n) => n + 1) })
   )
@@ -24,9 +25,13 @@ export function useHumanTokens(id: string, shown: boolean, quiet = false) {
 
   useEffect(() => {
     if (exempt) queue.free()
+    else queue.close()
   }, [exempt, queue])
 
-  useEffect(() => queue.stop, [queue])
+  useEffect(() => {
+    queue.begin()
+    return queue.end
+  }, [queue])
 
   useEffect(() => {
     if (!on) return
@@ -40,7 +45,7 @@ export function useHumanTokens(id: string, shown: boolean, quiet = false) {
   }, [on, tries, queue])
 
   const inDialog = quiet && clicky
-  const handlers = useMemo(() => queue.widget(), [queue, tries, inDialog])
+  const handlers = useMemo(() => queue.widget(), [queue, tries, inDialog, sitting])
 
   const onToken = (next: string | null) => {
     if (next !== null) setClicky(false)
@@ -57,22 +62,25 @@ export function useHumanTokens(id: string, shown: boolean, quiet = false) {
     handlers.asked(now)
   }
 
-  const take = (): Promise<string | undefined> => (exempt ? Promise.resolve(undefined) : queue.take())
+  const take = (): Promise<string | undefined> => queue.take()
 
   const inSight = useRef(false)
   const sighted = inDialog && asking
   useLayoutEffect(() => {
     inSight.current = sighted
   }, [sighted])
-  const widget = mounted ? <Turnstile key={tries} id={id} onToken={onToken} onAsk={onAsk} onFail={handlers.lose} resetKey={round} quietReset /> : null
+  const widget = mounted ? <Turnstile key={tries} id={id} onToken={onToken} onAsk={onAsk} onFail={handlers.lose} onGone={queue.forget} resetKey={round} quietReset /> : null
 
   return {
     widget: inDialog ? null : widget,
     check: inDialog && asking ? widget : null,
+    sitting,
     waiting: asking,
     dismiss: () =>
       queueMicrotask(() => {
-        if (inSight.current) queue.stop()
+        if (!inSight.current) return
+        queue.cancel()
+        setSitting((n) => n + 1)
       }),
     take
   }

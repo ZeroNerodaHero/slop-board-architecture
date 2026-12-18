@@ -75,11 +75,12 @@ interface TurnstileProps {
   onToken: (token: string | null) => void;
   onAsk?: (asking: boolean) => void;
   onFail?: () => void;
+  onGone?: () => void;
   resetKey: number;
   quietReset?: boolean;
 }
 
-export function Turnstile({ id, onToken, onAsk, onFail, resetKey, quietReset = false }: TurnstileProps) {
+export function Turnstile({ id, onToken, onAsk, onFail, onGone, resetKey, quietReset = false }: TurnstileProps) {
   const config = useAtomValue(turnstileConfigAtom);
   const palette = useAtomValue(paletteAtom);
   const boxRef = useRef<HTMLDivElement | null>(null);
@@ -87,6 +88,7 @@ export function Turnstile({ id, onToken, onAsk, onFail, resetKey, quietReset = f
   const onTokenRef = useRef(onToken);
   const onAskRef = useRef(onAsk);
   const onFailRef = useRef(onFail);
+  const onGoneRef = useRef(onGone);
   const [failed, setFailed] = useState(false);
   const [asking, setAsking] = useState(false);
   const siteKey = config?.enabled ? config.siteKey : null;
@@ -96,6 +98,7 @@ export function Turnstile({ id, onToken, onAsk, onFail, resetKey, quietReset = f
     onTokenRef.current = onToken;
     onAskRef.current = onAsk;
     onFailRef.current = onFail;
+    onGoneRef.current = onGone;
   });
 
   useEffect(() => {
@@ -143,6 +146,7 @@ export function Turnstile({ id, onToken, onAsk, onFail, resetKey, quietReset = f
       gone = true;
       if (widgetRef.current) window.turnstile?.remove(widgetRef.current);
       widgetRef.current = null;
+      onGoneRef.current?.();
     };
   }, [siteKey]);
 

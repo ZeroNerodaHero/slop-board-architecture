@@ -3,6 +3,7 @@ export const HUMAN_BROKEN = new Error('human check did not load')
 export const HUMAN_FAILED = new Error('human check failed. try again')
 export const HUMAN_WAIT_MS = 30_000
 export const HUMAN_FRESH_MS = 3_000
+export const HUMAN_TOKEN_MS = 240_000
 
 interface Waiter {
   give: (token: string | undefined) => void
@@ -25,6 +26,9 @@ export interface HumanWidget {
 export function humanQueue(on: HumanQueueEvents, waitMs = HUMAN_WAIT_MS, freshMs = HUMAN_FRESH_MS) {
   const waiters: Waiter[] = []
   let ready: string | null = null
+  let readyAt = 0
+  let exempt = false
+  let ended = false
   let lost = false
   let stale = false
   let asking = false
@@ -84,6 +88,7 @@ export function humanQueue(on: HumanQueueEvents, waitMs = HUMAN_WAIT_MS, freshMs
     if (!waiter) {
       stopClock()
       ready = next
+      readyAt = Date.now()
       return
     }
     if (waiters.length === 0) on.waiting(false)
@@ -120,6 +125,8 @@ export function humanQueue(on: HumanQueueEvents, waitMs = HUMAN_WAIT_MS, freshMs
   return {
     widget(): HumanWidget {
       current += 1
+      asking = false
+      if (waiters.length > 0 && clock === null) startClock()
       const mine = current
       const own = () => mine === current
       return {
@@ -138,6 +145,12 @@ export function humanQueue(on: HumanQueueEvents, waitMs = HUMAN_WAIT_MS, freshMs
       }
     },
     take(): Promise<string | undefined> {
+      if (exempt) return Promise.resolve(undefined)
+      if (ended) return new Promise((_, fail) => fail(HUMAN_GONE))
+      if (ready && Date.now() - readyAt > HUMAN_TOKEN_MS) {
+        ready = null
+        stale = true
+      }
       if (ready) {
         const held = ready
         ready = null
@@ -148,6 +161,7 @@ export function humanQueue(on: HumanQueueEvents, waitMs = HUMAN_WAIT_MS, freshMs
       if (lost) {
         lost = false
         stale = false
+        asking = false
         on.retry()
       }
       on.waiting(true)
@@ -157,10 +171,32 @@ export function humanQueue(on: HumanQueueEvents, waitMs = HUMAN_WAIT_MS, freshMs
       return wait
     },
     lose,
-    stop() {
+    forget() {
+      ready = null
+    },
+    cancel() {
+      const head = waiters.shift()
+      if (!head) return
+      asking = false
+      head.fail(HUMAN_GONE)
+      if (waiters.length > 0) {
+        startClock()
+        return
+      }
+      stopClock()
+      stopFresh()
+      on.waiting(false)
+    },
+    begin() {
+      ended = false
+    },
+    end() {
+      ended = true
+      ready = null
       settle((waiter) => waiter.fail(HUMAN_GONE))
     },
     free() {
+      exempt = true
       stopClock()
       stopFresh()
       ready = null
@@ -168,6 +204,9 @@ export function humanQueue(on: HumanQueueEvents, waitMs = HUMAN_WAIT_MS, freshMs
       asking = false
       waiters.splice(0).forEach((waiter) => waiter.give(undefined))
       on.waiting(false)
+    },
+    close() {
+      exempt = false
     }
   }
 }
