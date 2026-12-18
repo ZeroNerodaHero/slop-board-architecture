@@ -13,7 +13,6 @@ use uuid::Uuid;
 use crate::chat::{line_from, room_key, with_faces, ChatState, Line, Reply};
 use crate::groups::Badge;
 use crate::reactions::with_reactions;
-use crate::socket::id_parts;
 use crate::{valid_name, ApiError};
 
 use axum::http::StatusCode;
@@ -405,8 +404,11 @@ async fn older(s: &ChatState, room: &str, id: &str) -> Result<Vec<Line>, ApiErro
 }
 
 async fn redis_older(s: &ChatState, room: &str, id: &str, limit: usize) -> Result<Vec<Line>, ApiError> {
+    let Some(end) = older_bound(id) else {
+        return Ok(Vec::new());
+    };
     let mut r = s.redis.clone();
-    let reply: StreamRangeReply = r.xrevrange_count(room_key(room), format!("({id}"), "-", limit).await?;
+    let reply: StreamRangeReply = r.xrevrange_count(room_key(room), end, "-", limit).await?;
     let mut lines: Vec<Line> = reply.ids.into_iter().filter_map(line_from).collect();
     with_faces(&s.db, &mut lines).await;
     Ok(lines)
@@ -419,7 +421,10 @@ async fn redis_window(s: &ChatState, room: &str, id: &str) -> Result<Option<Vec<
     let Some(line) = hit.ids.into_iter().find_map(line_from) else {
         return Ok(None);
     };
-    let older: StreamRangeReply = r.xrevrange_count(&key, format!("({id}"), "-", WINDOW).await?;
+    let older: StreamRangeReply = match older_bound(id) {
+        Some(end) => r.xrevrange_count(&key, end, "-", WINDOW).await?,
+        None => StreamRangeReply::default(),
+    };
     let newer: StreamRangeReply = r.xrange_count(&key, format!("({id}"), "+", WINDOW).await?;
     let mut lines: Vec<Line> = older.ids.into_iter().filter_map(line_from).collect();
     lines.reverse();
@@ -556,7 +561,6 @@ pub(crate) fn stream_id(raw: &str) -> Result<String, ApiError> {
 }
 
 fn at_seq(id: &str) -> Option<(DateTime<Utc>, i64)> {
-    let (ms, seq) = id_parts(id);
     let mut parts = id.split('-');
     let head = parts.next()?;
     let tail = parts.next()?;
@@ -566,9 +570,14 @@ fn at_seq(id: &str) -> Option<(DateTime<Utc>, i64)> {
     if !head.bytes().all(|b| b.is_ascii_digit()) || !tail.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
-    let ms = i64::try_from(ms).ok()?;
-    let seq = i64::try_from(seq).ok()?;
+    let ms = i64::try_from(head.parse::<u64>().ok()?).ok()?;
+    let seq = i64::try_from(tail.parse::<u64>().ok()?).ok()?;
     Some((DateTime::from_timestamp_millis(ms)?, seq))
+}
+
+fn older_bound(id: &str) -> Option<String> {
+    let (at, seq) = at_seq(id)?;
+    (at.timestamp_millis() != 0 || seq != 0).then(|| format!("({id}"))
 }
 
 #[cfg(test)]
@@ -724,6 +733,20 @@ mod tests {
         assert!(at_seq("1-").is_none());
         assert!(at_seq("").is_none());
         assert!(at_seq("1729-0 ").is_none());
+        assert!(at_seq("18446744073709551616-0").is_none());
+        assert!(at_seq("1-18446744073709551616").is_none());
+        assert!(at_seq("99999999999999999999999-0").is_none());
+        assert!(at_seq("1-9223372036854775808").is_none());
+        assert!(at_seq("1-9223372036854775807").is_some());
+    }
+
+    #[test]
+    fn nothing_is_older_than_the_first_possible_id() {
+        assert_eq!(older_bound("0-0"), None);
+        assert_eq!(older_bound("00-000"), None);
+        assert_eq!(older_bound("0-1").as_deref(), Some("(0-1"));
+        assert_eq!(older_bound("1729000000000-0").as_deref(), Some("(1729000000000-0"));
+        assert_eq!(older_bound("garbage"), None);
     }
 
     async fn face_of_the_line_in(pool: &PgPool, room: &str, speaker: &str) -> Option<i64> {
