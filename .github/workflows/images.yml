@@ -96,6 +96,7 @@ jobs:
             ghcr.io/${{ needs.version.outputs.owner }}/nodentity-${{ matrix.name }}:latest
           build-args: |
             BUILD=${{ needs.version.outputs.tag }}
+            BUILD_VERSION=${{ needs.version.outputs.version }}
             CARGO_BUILD_JOBS=4
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}

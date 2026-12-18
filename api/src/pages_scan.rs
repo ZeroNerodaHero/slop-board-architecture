@@ -6,7 +6,7 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 use tokio::sync::Mutex;
 
-use crate::release::{build_ok, pages_build};
+use crate::release::{build_ok, pages_build, pages_version};
 
 const MAX_RELEASES: usize = 200;
 const MAX_LIST_BYTES: u64 = 2 << 20;
@@ -31,6 +31,8 @@ pub(crate) struct Release {
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub(crate) struct Pages {
     pub(crate) current: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub(crate) version: String,
     pub(crate) files: usize,
     pub(crate) bytes: u64,
     pub(crate) releases: Vec<Release>,
@@ -115,6 +117,7 @@ pub(crate) fn scan(dir: &Path) -> Option<Pages> {
     releases.reverse();
     let loose: Vec<u64> = files.iter().filter(|(k, _)| !seen.contains(k.as_str())).map(|(_, s)| *s).collect();
     Some(Pages {
+        version: pages_version(dir),
         current,
         files: files.len(),
         bytes: files.values().sum(),

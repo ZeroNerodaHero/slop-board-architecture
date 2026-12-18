@@ -648,6 +648,8 @@
     #slot-promote label { min-height: 44px; }
   }
   #slot-promote label input { margin: 0; }
+  #slot-promote .maybe { margin: 0; text-align: center; font-size: 13px; color: var(--warn); }
+  #slot-promote .maybe.known { visibility: hidden; }
   .agrpw { display: inline-flex; align-items: center; gap: 8px; flex: none; white-space: nowrap; }
   .aglab { font-size: 12px; color: var(--t2); }
   .agrp { display: inline-flex; align-items: stretch; height: 26px; }
@@ -727,7 +729,7 @@
   <dialog id="note" aria-labelledby="note-text"><button id="note-x" type="button" class="btn x" aria-label="close"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button><p id="note-text"></p><div class="foot"><button id="note-ok" type="button" class="btn">ok</button></div></dialog>
   <dialog id="ask" aria-labelledby="ask-text"><button id="ask-x" type="button" class="btn x" aria-label="close"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button><p id="ask-text"></p><div class="foot"><button id="ask-no" type="button" class="btn">cancel</button><button id="ask-yes" type="button" class="btn bad"></button></div></dialog>
   <dialog id="slot-deploy" aria-labelledby="slot-deploy-title"><button id="slot-deploy-x" type="button" class="btn x" aria-label="close"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button><p id="slot-deploy-title" class="title">deploy</p><form id="slot-deploy-form"><div class="foot"><button type="button" id="slot-deploy-cancel" class="btn">cancel</button><button type="submit" id="slot-deploy-go" class="btn save">deploy</button></div></form></dialog>
-  <dialog id="slot-promote" aria-labelledby="slot-promote-title"><button id="slot-promote-x" type="button" class="btn x" aria-label="close"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button><p id="slot-promote-title" class="title">promote</p><form id="slot-promote-form"><label><input id="slot-promote-voice" type="checkbox"> include voice</label><div class="foot"><button type="button" id="slot-promote-no" class="btn">cancel</button><button type="submit" id="slot-promote-go" class="btn save">promote</button></div></form></dialog>
+  <dialog id="slot-promote" aria-labelledby="slot-promote-title"><button id="slot-promote-x" type="button" class="btn x" aria-label="close"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button><p id="slot-promote-title" class="title">promote</p><form id="slot-promote-form"><p id="slot-promote-unknown" class="maybe">main's version unknown, may redeploy it</p><label><input id="slot-promote-voice" type="checkbox"> include voice</label><div class="foot"><button type="button" id="slot-promote-no" class="btn">cancel</button><button type="submit" id="slot-promote-go" class="btn save">promote</button></div></form></dialog>
   <main id="main" role="tabpanel"></main>
 </div>
 <script>
@@ -5095,7 +5097,7 @@
   };
   const normRelease = (r) => ({ seq: nz(r.seq), build: str(r.build), at: str(r.published_at), listed: nz(r.listed), present: nz(r.present), bytes: nz(r.bytes), newFiles: nz(r.new_files), newBytes: nz(r.new_bytes), current: r.current === true });
   const normPages = (p) => (p && typeof p === 'object' && !Array.isArray(p)
-    ? { current: str(p.current), files: nz(p.files), bytes: nz(p.bytes), looseFiles: nz(p.loose_files), looseBytes: nz(p.loose_bytes), truncated: p.truncated === true, scannedAt: str(p.scanned_at), releases: list(p.releases).filter((r) => r && typeof r === 'object' && r.build).map(normRelease) }
+    ? { current: str(p.current), version: /^v[1-9]\d{0,6}$/.test(str(p.version)) ? str(p.version) : '', files: nz(p.files), bytes: nz(p.bytes), looseFiles: nz(p.loose_files), looseBytes: nz(p.loose_bytes), truncated: p.truncated === true, scannedAt: str(p.scanned_at), releases: list(p.releases).filter((r) => r && typeof r === 'object' && r.build).map(normRelease) }
     : null);
   const normDeploy = (x) => ({
     id: nz(x.id), release: str(x.release), commit: /^[0-9a-f]{7,64}$/i.test(str(x.commit)) ? str(x.commit).toLowerCase() : '',
@@ -5107,10 +5109,13 @@
   };
   const FLOOR = 806;
   const sendable = (data) => (data.versions.length ? data.versions : data.deploys.filter((d) => /^v\d+$/.test(d.release) && Number(d.release.slice(1)) >= FLOOR));
-  const liveBuild = (data) => {
+  const livePages = (data) => {
     const m = data.machines.find((x) => x.hub && x.pages && x.pages.current) || data.machines.find((x) => x.pages && x.pages.current);
-    return m ? m.pages.current : '';
+    return m ? m.pages : null;
   };
+  const liveTop = (data, p) => (p.version
+    ? data.versions.find((v) => v.release === p.version) || { release: p.version, commit: '', at: '' }
+    : data.versions.find((v) => v.commit.startsWith(p.current)) || { release: p.current, commit: p.current, at: '', bare: true });
   const deployRows = (data, info) => {
     const byRelease = new Map(pickable(data).map((v) => [v.release, v]));
     const sent = info.events.filter((e) => e.op === 'slot' && e.status === 'ok' && e.slot && e.version).map((e) => {
@@ -5450,8 +5455,8 @@
   function slotRows(data, info) {
     return SLOT_NAMES.map((name) => {
       const raw = info.slots.find((s) => s.slot === name) || {};
-      const live = name === 'main' && !data.deploys.length ? liveBuild(data) : '';
-      const top = name === 'main' ? data.deploys[0] || (live ? data.versions.find((v) => v.commit.startsWith(live)) || { release: live, commit: live, at: '', bare: true } : null) : null;
+      const live = name === 'main' && !data.deploys.length ? livePages(data) : null;
+      const top = name === 'main' ? data.deploys[0] || (live ? liveTop(data, live) : null) : null;
       const failed = (!!raw.failed || !!raw.timedOut || !!raw.running || !!raw.lostTrack) && !raw.version;
       const since = Date.parse(raw.at) || 0;
       const held = (!!raw.running || !!raw.timedOut || !!raw.lostTrack) && !!raw.asked && !!top && top.release === raw.asked
@@ -6846,6 +6851,8 @@
     if (sending.promote) return;
     dp.promote = version;
     document.getElementById('slot-promote-title').textContent = `promote ${version}`;
+    const main = dp.data ? slotRows(dp.data, slotInfo()).find((r) => r.slot === 'main') : null;
+    document.getElementById('slot-promote-unknown').classList.toggle('known', !!main && !!main.version && !main.bare);
     document.getElementById('slot-promote-voice').checked = false;
     idle($promoteGo, 'promote');
     holdDialog($slotPromote, false);

@@ -7,7 +7,7 @@ use sqlx::PgPool;
 const MAX_SUBJECT: usize = 200;
 const MAX_DEPLOYER: usize = 64;
 
-fn pages_dir() -> PathBuf {
+pub(crate) fn pages_dir() -> PathBuf {
     PathBuf::from(std::env::var("PAGES_DIR").unwrap_or_else(|_| "/srv".into()))
 }
 
@@ -28,10 +28,27 @@ pub(crate) fn build_ok(b: &str) -> bool {
     !b.is_empty() && b.len() <= 40 && b.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-'))
 }
 
-pub(crate) fn pages_build(dir: &Path) -> String {
+pub(crate) fn tag_ok(v: &str) -> bool {
+    v.strip_prefix('v').is_some_and(|d| !d.is_empty() && d.len() <= 7 && !d.starts_with('0') && d.bytes().all(|c| c.is_ascii_digit()))
+}
+
+fn version_json(dir: &Path, key: &str, ok: fn(&str) -> bool) -> String {
     let Ok(bytes) = std::fs::read(dir.join("version.json")) else { return String::new() };
     let Ok(v) = serde_json::from_slice::<serde_json::Value>(&bytes) else { return String::new() };
-    v.get("build").and_then(|b| b.as_str()).filter(|b| build_ok(b)).unwrap_or_default().to_owned()
+    v.get(key).and_then(|b| b.as_str()).filter(|b| ok(b)).unwrap_or_default().to_owned()
+}
+
+pub(crate) fn pages_build(dir: &Path) -> String {
+    version_json(dir, "build", build_ok)
+}
+
+pub(crate) fn pages_version(dir: &Path) -> String {
+    version_json(dir, "version", tag_ok)
+}
+
+pub(crate) fn image_version() -> &'static str {
+    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    V.get_or_init(|| std::env::var("BUILD_VERSION").ok().filter(|v| tag_ok(v)).unwrap_or_default())
 }
 
 pub(crate) fn pr_of(subject: &str) -> Option<u32> {
@@ -143,6 +160,12 @@ mod tests {
         assert_eq!(pages_build(&dir), "");
         std::fs::write(dir.join("version.json"), "not json").unwrap();
         assert_eq!(pages_build(&dir), "");
+        std::fs::write(dir.join("version.json"), "{\"build\":\"aa18f3d\",\"version\":\"v826\"}\n").unwrap();
+        assert_eq!((pages_build(&dir).as_str(), pages_version(&dir).as_str()), ("aa18f3d", "v826"));
+        for bad in ["826", "v0826", "v", "v12345678", "v8a", "../v8"] {
+            std::fs::write(dir.join("version.json"), format!("{{\"build\":\"aa18f3d\",\"version\":\"{bad}\"}}")).unwrap();
+            assert_eq!(pages_version(&dir), "", "{bad}");
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

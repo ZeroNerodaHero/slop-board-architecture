@@ -31,6 +31,8 @@ RUN apt-get update \
 COPY --from=build /src/target/release/api /usr/local/bin/api
 ARG BUILD=dev
 ENV BUILD=${BUILD}
+ARG BUILD_VERSION=
+ENV BUILD_VERSION=${BUILD_VERSION}
 HEALTHCHECK --interval=15s --timeout=3s --start-period=5s --retries=3 \
   CMD ["bash", "-c", "b=${SLOTS_RUNNER_BIND:-127.0.0.1:3099}; exec 3<>/dev/tcp/${b%:*}/${b##*:} && printf 'GET / HTTP/1.0\\r\\n\\r\\n' >&3 && head -n1 <&3 | grep -q '^HTTP/'"]
 ENTRYPOINT ["/usr/local/bin/api"]
@@ -44,6 +46,8 @@ RUN useradd -r -u 10001 -s /usr/sbin/nologin app && mkdir /data && chown app:app
 COPY --from=build /src/target/release/api /usr/local/bin/api
 ARG BUILD=dev
 ENV BUILD=${BUILD}
+ARG BUILD_VERSION=
+ENV BUILD_VERSION=${BUILD_VERSION}
 USER app
 EXPOSE 4000/tcp
 HEALTHCHECK --interval=15s --timeout=3s --start-period=10s --retries=3 \

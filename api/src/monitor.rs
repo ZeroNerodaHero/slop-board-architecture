@@ -2046,8 +2046,33 @@ async fn released(app: &App, version: &str) -> Result<(), &'static str> {
 fn released_gate(app: App) -> crate::slot_ctl::Released {
     Arc::new(move |version: String| {
         let app = app.clone();
-        Box::pin(async move { released(&app, &version).await })
+        Box::pin(async move {
+            let released = released(&app, &version).await;
+            let main_on = main_on(&app).await;
+            crate::slot_ctl::Seen { released, main_on }
+        })
     })
+}
+
+async fn main_on(app: &App) -> Option<String> {
+    let hub = app.cfg.targets.first().map(|t| t.name.clone());
+    let pages: Vec<(bool, Value)> = {
+        let m = app.metrics.lock().await;
+        app.targets()
+            .iter()
+            .filter_map(|t| {
+                let p = m.get(&t.name)?.agent.as_ref()?.get("pages")?.clone();
+                Some((!t.fleet && hub.as_deref() == Some(t.name.as_str()), p))
+            })
+            .collect()
+    };
+    let live = |p: &Value| p["current"].as_str().is_some_and(|c| !c.is_empty());
+    let (_, p) = pages.iter().find(|(h, p)| *h && live(p)).or_else(|| pages.iter().find(|(_, p)| live(p)))?;
+    if let Some(v) = p["version"].as_str().filter(|v| crate::release::tag_ok(v)) {
+        return Some(v.to_owned());
+    }
+    let build = p["current"].as_str().filter(|b| b.len() >= 7 && b.bytes().all(|c| c.is_ascii_hexdigit()))?.to_ascii_lowercase();
+    versions(app).await.iter().find(|v| v["commit"].as_str().is_some_and(|c| c.starts_with(&build))).and_then(|v| v["release"].as_str()).map(str::to_owned)
 }
 
 async fn github_json(client: &reqwest::Client, url: &str) -> Result<Value, String> {
@@ -3248,6 +3273,24 @@ mod tests {
         assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 2, "a miss right after a lookup does not ask github again");
         let off = gated(Gate::new("billy", "hunter2"));
         assert_eq!((released(&off, "v900").await, released(&off, "v805").await), (Ok(()), Err(crate::slots::NOT_RELEASED)));
+    }
+
+    #[tokio::test]
+    async fn main_is_on_the_version_its_pages_carry_else_the_tag_on_their_commit() {
+        let tags = Arc::new(std::sync::Mutex::new(vec!["v807".to_owned()]));
+        let gh = fake_github(tags, Arc::new(std::sync::atomic::AtomicBool::new(true)), Arc::default()).await;
+        let app = reading_versions(Gate::new("billy", "hunter2"), Some(format!("{gh}/repos/o/r")));
+        assert_eq!(main_on(&app).await, None);
+        let set = |pages: Value| {
+            let app = app.clone();
+            async move { app.metrics.lock().await.insert("prod".into(), History { agent: Some(json!({ "pages": pages })), ..Default::default() }) }
+        };
+        set(json!({ "current": "ccccccc", "version": "v900" })).await;
+        assert_eq!(main_on(&app).await.as_deref(), Some("v900"));
+        set(json!({ "current": "ccccccc" })).await;
+        assert_eq!(main_on(&app).await.as_deref(), Some("v807"));
+        set(json!({ "current": "ddddddd", "version": "bad" })).await;
+        assert_eq!(main_on(&app).await, None);
     }
 
     #[test]

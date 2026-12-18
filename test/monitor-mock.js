@@ -780,6 +780,55 @@ async function emptyLogStillLists(browser) {
   }
 }
 
+async function promoteSays(page, version) {
+  await page.click('.scard[data-slot="main"]');
+  await page.waitForSelector('.spick:popover-open', { timeout: 5000 });
+  await page.evaluate((v) => [...document.querySelectorAll('.spick-row')].find((r) => r.querySelector('.spick-rel').textContent === v).click(), version);
+  await page.waitForSelector('#slot-promote[open]', { timeout: 5000 });
+  const out = await page.evaluate(() => {
+    const p = document.getElementById('slot-promote-unknown');
+    return { shown: getComputedStyle(p).visibility === 'visible', text: p.textContent, h: p.getBoundingClientRect().height };
+  });
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.getElementById('slot-promote').open, null, { timeout: 5000 });
+  return out;
+}
+
+async function mainVersionFromPages(browser) {
+  const out = [];
+  for (const pagesVersion of ['', 'v824']) {
+    FAKE.reset({ noLog: true, pagesVersion });
+    const { context, page, errors } = await open(browser, '#tab=deploys');
+    try {
+      await page.waitForSelector('.scard[data-slot="main"]', { timeout: 20000 });
+      await polls(page, '/api/monitor', 1);
+      const rel = await page.evaluate(() => document.querySelector('.scard[data-slot="main"] .s-rel').textContent);
+      const said = await promoteSays(page, 'v823');
+      if (pagesVersion) {
+        expect(rel === 'v824', `main reads ${rel}, want v824 from its pages`);
+        expect(!said.shown, 'the unknown line shows while main is known');
+        const cur = await page.evaluate(async () => {
+          document.querySelector('.scard[data-slot="main"]').click();
+          await new Promise((r) => setTimeout(r, 300));
+          const row = [...document.querySelectorAll('.spick-row')].find((r) => r.querySelector('.spick-rel').textContent === 'v824');
+          const v = row ? row.disabled && row.classList.contains('cur') : false;
+          document.querySelector('.spick').hidePopover();
+          return v;
+        });
+        expect(cur, 'v824 is not marked current and disabled');
+      } else {
+        expect(rel === 'unknown', `main reads ${rel}, want unknown`);
+        expect(said.shown && said.text.split(/\s+/).length <= 8, `unknown line ${said.shown ? 'shown' : 'hidden'}: ${said.text}`);
+      }
+      out.push(pagesVersion ? `pages on ${pagesVersion}: main says ${rel}, that row is current, no unknown line, ${said.h}px kept` : `no version: main says unknown, the promote confirm says "${said.text}" in ${said.h}px`);
+      expect(!errors.length, `page errors: ${errors.join(' | ')}`);
+    } finally {
+      await context.close();
+    }
+  }
+  return out.join('; ');
+}
+
 async function staleCheckTurnsStale(browser) {
   FAKE.reset({ clock: 'live', baseNow: true });
   const { context, page, errors } = await open(browser, '#tab=containers&view=table');
@@ -1809,6 +1858,7 @@ const NEW = [
   { name: 'hashOnlyRedraws', fn: hashOnlyRedraws },
   { name: 'reviewAsksHold', fn: reviewAsksHold },
   { name: 'emptyLogStillLists', fn: emptyLogStillLists, setup: { noLog: true } },
+  { name: 'mainVersionFromPages', fn: mainVersionFromPages },
   { name: 'deployFlowStaysOnTheFake', fn: deployFlowStaysOnTheFake, writes: ['/api/monitor/slots/deploy'] },
   { name: 'noTitlesAnywhere', fn: noTitlesAnywhere },
   { name: 'hintsFollowHoverAndKeys', fn: hintsFollowHoverAndKeys },

@@ -8,6 +8,8 @@ COPY src ./src
 COPY public ./public
 ARG BUILD=dev
 ENV BUILD=${BUILD}
+ARG BUILD_VERSION=
+ENV BUILD_VERSION=${BUILD_VERSION}
 RUN npm run build
 
 FROM alpine:3.20
