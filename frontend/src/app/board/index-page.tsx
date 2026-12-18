@@ -9,6 +9,7 @@ import { PageFrame } from '@/shared-components/PageFrame'
 import { Bone, Skeleton } from '@/shared-components/Skeleton'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { cn } from '@/utils/cn'
+import { counted } from '@/utils/count'
 
 interface Sample {
   at: number
@@ -123,15 +124,15 @@ function Thumbs({ thumbs }: { thumbs: Activity['thumbs'] }) {
 function Counts({ threads, posts, when }: { threads: number; posts: number; when: string }) {
   return (
     <span className="flex shrink-0 items-center gap-1.5 font-code text-xs tabular-nums text-textTertiary">
-      <Tooltip content={`${threads} threads`}>
-        <span role="img" aria-label={`${threads} threads`} className="inline-flex w-9 items-center justify-end gap-0.5">
+      <Tooltip content={counted(threads, 'thread', 'threads')}>
+        <span role="img" aria-label={counted(threads, 'thread', 'threads')} className="inline-flex w-9 items-center justify-end gap-0.5">
           <RiStackLine aria-hidden size={12} />
           {threads}
         </span>
       </Tooltip>
       <span aria-hidden>·</span>
-      <Tooltip content={`${posts} posts`}>
-        <span role="img" aria-label={`${posts} posts`} className="inline-flex w-12 items-center gap-0.5 text-textSecondary">
+      <Tooltip content={counted(posts, 'post', 'posts')}>
+        <span role="img" aria-label={counted(posts, 'post', 'posts')} className="inline-flex w-12 items-center gap-0.5 text-textSecondary">
           <RiChat3Line aria-hidden size={12} />
           {posts}
         </span>

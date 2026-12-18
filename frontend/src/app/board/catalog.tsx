@@ -8,6 +8,7 @@ import type { Board, ThreadCard } from '@/contracts/model'
 import { buttonClassName } from '@/shared-components/Button'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { cn } from '@/utils/cn'
+import { counted } from '@/utils/count'
 
 const URLS = /(?:https?:\/\/|www\.)\S+/gi
 
@@ -110,13 +111,13 @@ function CatalogTile({ card, color }: { card: ThreadCard; color: string }) {
       </span>
       <span className="mt-1 flex items-center gap-2 font-code text-xs tabular-nums text-textTertiary">
         <Tooltip content="replies">
-          <span role="img" aria-label={`${card.replies} replies`} className="inline-flex items-center gap-0.5">
+          <span role="img" aria-label={counted(card.replies, 'reply', 'replies')} className="inline-flex items-center gap-0.5">
             <RiChat3Line aria-hidden size={12} />
             {card.replies}
           </span>
         </Tooltip>
         <Tooltip content="images">
-          <span role="img" aria-label={`${card.images} images`} className="inline-flex items-center gap-0.5">
+          <span role="img" aria-label={counted(card.images, 'image', 'images')} className="inline-flex items-center gap-0.5">
             <RiImageLine aria-hidden size={12} />
             {card.images}
           </span>
@@ -268,6 +269,7 @@ export function BoardHead({
     spin
   )
   const color = boardColor(board.hue)
+  const threads = archived ? board.archived : board.threads
   return (
     <section className={cn(TOP_VIEW, 'mb-6')}>
       <div className="relative h-36 overflow-hidden rounded-card bg-backgroundTertiary">
@@ -288,11 +290,11 @@ export function BoardHead({
           /{board.title}/
         </h2>
         <p className="mt-1 text-xs text-textTertiary">
-          <span className="tabular-nums">{archived ? board.archived : board.threads}</span> threads
+          <span className="tabular-nums">{threads}</span> {threads === 1 ? 'thread' : 'threads'}
           {!archived && (
             <>
               <span className="px-1.5">·</span>
-              <span className="tabular-nums">{board.posts}</span> posts
+              <span className="tabular-nums">{board.posts}</span> {board.posts === 1 ? 'post' : 'posts'}
             </>
           )}
         </p>

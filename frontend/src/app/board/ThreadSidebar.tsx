@@ -13,6 +13,7 @@ import { focusOnOpen, SHEET_CLOSE, SHEET_DIALOG, SheetGrab, useSheetBack } from 
 import { Bone } from '@/shared-components/Skeleton'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { cn } from '@/utils/cn'
+import { counted } from '@/utils/count'
 
 type ListVariant = 'a' | 'b' | 'c' | 'd' | 'e' | 'f'
 type Band = 'a' | 'e' | 'f2' | 'f3'
@@ -68,14 +69,14 @@ function CardStats({ card, now }: { card: ThreadCard; now: number }) {
   return (
     <span className="pointer-events-none absolute right-1 top-1 flex items-center gap-1 rounded-control bg-black/60 px-1.5 py-0.5 font-code text-[10px] leading-none text-white">
       <Tooltip content="replies">
-        <span role="img" aria-label={`${card.replies} replies`} className={chip}>
+        <span role="img" aria-label={counted(card.replies, 'reply', 'replies')} className={chip}>
           <RiChat3Line aria-hidden size={10} />
           {card.replies}
         </span>
       </Tooltip>
       <span aria-hidden>·</span>
       <Tooltip content="images">
-        <span role="img" aria-label={`${card.images} images`} className={chip}>
+        <span role="img" aria-label={counted(card.images, 'image', 'images')} className={chip}>
           <RiImageLine aria-hidden size={10} />
           {card.images}
         </span>
@@ -84,7 +85,7 @@ function CardStats({ card, now }: { card: ThreadCard; now: number }) {
       <span className={chip}>{card.views === 1 ? '1 view' : `${card.views} views`}</span>
       <span aria-hidden>·</span>
       <Tooltip content="last reply">
-        <time dateTime={new Date(card.bumpedAt).toISOString()} aria-label={`last reply ${when}`} className={chip}>
+        <time dateTime={new Date(card.bumpedAt).toISOString()} role="img" aria-label={`last reply ${when}`} className={chip}>
           {when}
         </time>
       </Tooltip>
@@ -141,7 +142,7 @@ function ThreadRow({
   const list = params.get('list')
   const keep = list === 'a' || list === 'b' || list === 'c' || list === 'd' || list === 'e' || list === 'f' ? `?list=${list}` : ''
   const count = (
-    <span className="shrink-0 text-xs tabular-nums text-textTertiary" role="img" aria-label={`${card.replies} replies`}>
+    <span className="shrink-0 text-xs tabular-nums text-textTertiary" role="img" aria-label={counted(card.replies, 'reply', 'replies')}>
       {card.replies}
     </span>
   )
