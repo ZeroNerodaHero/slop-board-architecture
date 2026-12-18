@@ -4966,14 +4966,15 @@
       listBox.scrollTop = top;
       if (had >= 0) {
         const row = listBox.children[had];
-        if (row && !row.disabled) row.focus();
-        else input.focus();
+        if (row && row.matches('button') && !row.disabled) row.focus({ preventScroll: true });
+        else input.focus({ preventScroll: true });
       }
     };
     fill();
     pop.append(head, listBox);
     box.parentElement.append(pop);
     pickEl = pop;
+    pop.rowsSig = JSON.stringify([data.version, data.deploys.length, slotRows(data, slotInfo()).find((r) => r.slot === slot), dp.busy[slot] || '']);
     pop.showPopover();
     placePicker(box, pop);
     input.focus();
@@ -5047,6 +5048,7 @@
       dp.live = sig;
       const strip = dp.built.querySelector('.slot-strip');
       const fresh = slotStrip(d0, info);
+      const held = document.activeElement && document.activeElement.closest ? document.activeElement.closest('.scard') : null;
       if (strip) {
         [...fresh.children].forEach((w, i) => {
           const old = strip.children[i];
@@ -5060,8 +5062,16 @@
             old.replaceWith(w);
           }
         });
+        if (held && !held.isConnected) {
+          const box = strip.querySelector(`.scard[data-slot="${held.dataset.slot}"]`);
+          if (box) box.focus({ preventScroll: true });
+        }
       }
-      if (pickEl && pickEl.refresh) pickEl.refresh();
+      const rowsSig = JSON.stringify([d0.version, d0.deploys.length, slotRows(d0, info).find((r) => r.slot === dp.picker), dp.busy[dp.picker] || '']);
+      if (pickEl && pickEl.refresh && pickEl.rowsSig !== rowsSig) {
+        pickEl.rowsSig = rowsSig;
+        pickEl.refresh();
+      }
     }
     if (dp.built && (dp.sig === sig || dp.picker)) {
       const now = srvNow();
@@ -6071,6 +6081,7 @@
   $pwForm.addEventListener('submit', savePassword);
   for (const id of ['pw-x', 'pw-cancel']) document.getElementById(id).addEventListener('click', () => $pw.close());
   for (const id of ['note-x', 'note-ok']) document.getElementById(id).addEventListener('click', () => $note.close());
+  $note.addEventListener('close', () => { armedAt = performance.now() + 500; });
 
   const $ask = document.getElementById('ask');
   const $askYes = document.getElementById('ask-yes');
@@ -6108,7 +6119,7 @@
     b.textContent = word;
   }
   function holdDialog(d, on) {
-    for (const x of d.querySelectorAll('.x, .foot button[type="button"]')) x.disabled = on;
+    for (const x of d.querySelectorAll('.x, .foot button[type="button"], input')) x.disabled = on;
   }
   let armedAt = 0;
   const sending = { deploy: false, promote: false };
@@ -6162,6 +6173,13 @@
     if ($slotGo.disabled || !armed()) return;
     const version = dp.pick;
     const slot = dp.go;
+    $slotGo.disabled = true;
+    holdDialog($slotDeploy, true);
+    dp.at = 0;
+    await loadDeploys(true);
+    holdDialog($slotDeploy, false);
+    $slotGo.disabled = false;
+    if (dp.pick !== version || dp.go !== slot || !$slotDeploy.open) return;
     if (runsAlready(slot, version)) {
       $slotDeploy.close();
       note(`${slot} is already on ${version}`);
@@ -6185,6 +6203,13 @@
     e.preventDefault();
     if ($promoteGo.disabled || !armed()) return;
     const version = dp.promote;
+    $promoteGo.disabled = true;
+    holdDialog($slotPromote, true);
+    dp.at = 0;
+    await loadDeploys(true);
+    holdDialog($slotPromote, false);
+    $promoteGo.disabled = false;
+    if (dp.promote !== version || !$slotPromote.open) return;
     if (runsAlready('main', version)) {
       $slotPromote.close();
       note(`main is already on ${version}`);
@@ -6215,6 +6240,7 @@
       if (dp.promote === version) {
         idle($promoteGo, 'promote');
         holdDialog($slotPromote, false);
+        if ($slotPromote.open) $slotPromote.close();
       }
       render();
     }

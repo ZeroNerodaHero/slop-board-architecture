@@ -29,6 +29,7 @@ pub(crate) struct Ctl {
     http: reqwest::Client,
     limits: Arc<Mutex<HashMap<String, Vec<i64>>>>,
     disk: Arc<Mutex<()>>,
+    runs: Arc<tokio::sync::Mutex<()>>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -67,6 +68,8 @@ struct DeployBody {
     version: String,
     #[serde(default)]
     services: Vec<String>,
+    #[serde(default)]
+    redeploy: bool,
 }
 
 #[derive(Deserialize)]
@@ -287,7 +290,9 @@ async fn view(State(ctl): State<Arc<Ctl>>, headers: HeaderMap) -> Result<Json<Va
 }
 
 async fn deploy(State(ctl): State<Arc<Ctl>>, headers: HeaderMap, body: Result<Json<DeployBody>, axum::extract::rejection::JsonRejection>) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    act(&ctl, &headers, body.map(|j| j.0).map_err(|_| Deny::Version), |b| {
+    let body = body.map(|j| j.0).map_err(|_| Deny::Version);
+    let redeploy = body.as_ref().is_ok_and(|b| b.redeploy);
+    act(&ctl, &headers, body, redeploy, |b| {
         if b.slot == "main" {
             Ask::Main { version: &b.version, services: &b.services }
         } else {
@@ -298,7 +303,7 @@ async fn deploy(State(ctl): State<Arc<Ctl>>, headers: HeaderMap, body: Result<Js
 }
 
 async fn promote(State(ctl): State<Arc<Ctl>>, headers: HeaderMap, body: Result<Json<PromoteBody>, axum::extract::rejection::JsonRejection>) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    act(&ctl, &headers, body.map(|j| j.0).map_err(|_| Deny::Version), |b| Ask::Promote { version: &b.version, voice: b.voice }).await
+    act(&ctl, &headers, body.map(|j| j.0).map_err(|_| Deny::Version), false, |b| Ask::Promote { version: &b.version, voice: b.voice }).await
 }
 
 async fn flags(State(ctl): State<Arc<Ctl>>, headers: HeaderMap, body: Result<Json<FlagsBody>, axum::extract::rejection::JsonRejection>) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
@@ -335,7 +340,7 @@ async fn flags(State(ctl): State<Arc<Ctl>>, headers: HeaderMap, body: Result<Jso
     Ok(Json(json!({ "ok": true })))
 }
 
-async fn act<B>(ctl: &Arc<Ctl>, headers: &HeaderMap, body: Result<B, Deny>, ask: impl for<'a> FnOnce(&'a B) -> Ask<'a>) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+async fn act<B>(ctl: &Arc<Ctl>, headers: &HeaderMap, body: Result<B, Deny>, redeploy: bool, ask: impl for<'a> FnOnce(&'a B) -> Ask<'a>) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let ip = crate::auth::client_ip(headers);
     if !ctl.allow_change(&ip) {
         ctl.audit(&event_from(0, &Plan { op: "deny", slot: String::new(), version: String::new(), services: vec![] }, "anon", &ip, "denied", "too many tries", 0));
@@ -365,8 +370,19 @@ async fn act<B>(ctl: &Arc<Ctl>, headers: &HeaderMap, body: Result<B, Deny>, ask:
         ctl.audit(&event_from(0, &plan, &by, &ip, "denied", Deny::Version.message(), 0));
         return Err(refuse(Deny::Version));
     }
+    let run = tokio::spawn(run_and_save(ctl.clone(), plan, by, ip, redeploy));
+    run.await.unwrap_or_else(|_| Err((StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": "the run stopped" })))))
+}
+
+async fn run_and_save(ctl: Arc<Ctl>, plan: Plan, by: String, ip: String, redeploy: bool) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let _run = ctl.runs.lock().await;
+    if !redeploy && (plan.op == "slot" || plan.op == "promote") && ctl.load().current.get(&plan.slot).is_some_and(|c| c.version == plan.version) {
+        let why = format!("{} is already on {}", plan.slot, plan.version);
+        ctl.audit(&event_from(0, &plan, &by, &ip, "denied", &why, 0));
+        return Err((StatusCode::CONFLICT, Json(json!({ "error": why }))));
+    }
     let started = Instant::now();
-    match call_runner(ctl, &plan).await {
+    match call_runner(&ctl, &plan).await {
         Ok(()) => {
             let ms = started.elapsed().as_millis() as u64;
             let event = event_from(0, &plan, &by, &ip, "ok", "", ms);
@@ -410,7 +426,7 @@ async fn call_runner(ctl: &Ctl, plan: &Plan) -> Result<(), String> {
 }
 
 pub(crate) fn router(dir: PathBuf, token: String, runner_url: String, runner_token: String, github: Option<Arc<GitHubGate>>, http: reqwest::Client) -> Router {
-    let ctl = Arc::new(Ctl { dir, token, runner_url, runner_token, github, http, limits: Arc::default(), disk: Arc::default() });
+    let ctl = Arc::new(Ctl { dir, token, runner_url, runner_token, github, http, limits: Arc::default(), disk: Arc::default(), runs: Arc::default() });
     Router::new()
         .route("/api/monitor/slots", get(view))
         .route("/api/monitor/slots/deploy", post(deploy))
@@ -903,6 +919,70 @@ mod tests {
         let saved = std::fs::read_to_string(dir.join("slot-audit.jsonl")).unwrap();
         assert!(saved.contains("\"status\":\"ok\""));
         assert!(saved.contains("\"status\":\"denied\"") || saved.contains("bad version"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    async fn counting_runner(wait: Duration) -> (String, Arc<std::sync::atomic::AtomicUsize>) {
+        let hit = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let seen = hit.clone();
+        let runner = Router::new().route("/", post(move || {
+            let seen = seen.clone();
+            async move {
+                tokio::time::sleep(wait).await;
+                seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Json(json!({ "ok": true }))
+            }
+        }));
+        (listen(runner).await, hit)
+    }
+
+    fn test_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("slots-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::create_dir_all(&dir);
+        dir
+    }
+
+    #[tokio::test]
+    async fn a_slot_already_on_that_version_is_refused_unless_the_caller_asks_to_redeploy() {
+        let dir = test_dir("same");
+        let (runner, hit) = counting_runner(Duration::ZERO).await;
+        let base = listen(app(dir.clone(), &runner)).await;
+        let token = Some("0123456789abcdef");
+        let (status, body) = post_json(&base, "/api/monitor/slots/deploy", token, json!({ "slot": "alpha", "version": "v12" })).await;
+        assert_eq!(status, StatusCode::OK, "a slot with no record is not refused: {body}");
+        let (status, body) = post_json(&base, "/api/monitor/slots/deploy", token, json!({ "slot": "alpha", "version": "v12" })).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(body["error"], "alpha is already on v12");
+        assert_eq!(hit.load(std::sync::atomic::Ordering::SeqCst), 1, "the refused one never reached the runner");
+        let (status, _) = post_json(&base, "/api/monitor/slots/deploy", token, json!({ "slot": "alpha", "version": "v13" })).await;
+        assert_eq!(status, StatusCode::OK);
+        let (status, body) = post_json(&base, "/api/monitor/slots/deploy", token, json!({ "slot": "alpha", "version": "v13", "redeploy": true })).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(hit.load(std::sync::atomic::Ordering::SeqCst), 3);
+        let audit = std::fs::read_to_string(dir.join("slot-audit.jsonl")).unwrap();
+        assert!(audit.contains("alpha is already on v12"));
+        assert_eq!(audit.lines().filter(|l| l.contains("\"status\":\"ok\"") && l.contains("\"version\":\"v13\"")).count(), 2, "the redeploy is audited too");
+        let state: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("slot-state.json")).unwrap()).unwrap();
+        assert_eq!(state["current"]["alpha"]["version"], "v13");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn the_record_is_written_when_the_caller_hangs_up_mid_run() {
+        let dir = test_dir("drop");
+        let (runner, hit) = counting_runner(Duration::from_millis(800)).await;
+        let base = listen(app(dir.clone(), &runner)).await;
+        let gone = http().post(format!("{base}/api/monitor/slots/deploy")).bearer_auth("0123456789abcdef").timeout(Duration::from_millis(200)).json(&json!({ "slot": "beta", "version": "v21" })).send().await;
+        assert!(gone.is_err(), "the client gave up before the runner answered");
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        assert_eq!(hit.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let state: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("slot-state.json")).unwrap()).unwrap();
+        assert_eq!(state["current"]["beta"]["version"], "v21");
+        let audit = std::fs::read_to_string(dir.join("slot-audit.jsonl")).unwrap();
+        assert!(audit.lines().any(|l| l.contains("\"status\":\"ok\"") && l.contains("\"version\":\"v21\"")));
+        let (status, body) = post_json(&base, "/api/monitor/slots/deploy", Some("0123456789abcdef"), json!({ "slot": "beta", "version": "v21" })).await;
+        assert_eq!((status, body["error"].as_str()), (StatusCode::CONFLICT, Some("beta is already on v21")));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
