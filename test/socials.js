@@ -41,7 +41,7 @@ const body = async (res) => {
   }
 };
 const shown = (page) =>
-  page.$$eval('#socials a', (as) =>
+  page.$$eval('#profile-links a', (as) =>
     as.map((a) => ({
       href: a.getAttribute('href'),
       rel: a.getAttribute('rel'),
@@ -132,17 +132,36 @@ const shown = (page) =>
   let v;
   let o;
 
-  await step('a viewer on /profile/<name>: the links as anchors that leave safely, wearing the layout and the size, and no editor', async () => {
+  await step('a viewer on /profile/<name>: the about grid, no links section, the links still kept', async () => {
     v = await viewer.newPage();
     const elsewhere = [];
     v.on('request', (r) => {
       if (!r.url().startsWith(BASE) && !r.url().startsWith('data:') && !r.url().startsWith('blob:')) elsewhere.push(r.url());
     });
     await v.goto(BASE + '/profile/' + ME, { waitUntil: 'domcontentloaded' });
-    await v.waitForSelector('#socials', { timeout: 15000 });
-    expect((await v.getAttribute('#socials', 'data-layout')) === DOC.layout, 'data-layout ' + (await v.getAttribute('#socials', 'data-layout')));
-    expect((await v.getAttribute('#socials', 'data-size')) === DOC.size, 'data-size ' + (await v.getAttribute('#socials', 'data-size')));
-    const links = await shown(v);
+    await v.waitForSelector('#profile-page', { timeout: 15000 });
+    await v.waitForFunction(() => !document.querySelector('#profile-page [aria-busy]'), null, { timeout: 15000 });
+    expect((await v.$$('#socials, #socials-edit, #about-edit')).length === 0, 'a viewer sees links or an editor');
+    expect((await socialsOf(ME))?.links?.length === DOC.links.length, 'the kept links are gone');
+    expect(elsewhere.length === 0, 'the page fetched ' + JSON.stringify(elsewhere));
+    return 'no links section, ' + DOC.links.length + ' links kept';
+  });
+
+  await step('the owner: /profile has edit about and no links; settings, profile, links lists them, leaving safely, in the layout and size', async () => {
+    o = await owner.newPage();
+    await login(o, ME);
+    await o.goto(BASE + '/profile/' + ME, { waitUntil: 'domcontentloaded' });
+    await o.waitForSelector('#about-edit', { timeout: 15000 });
+    expect((await o.$$('#socials-edit, #socials')).length === 0, 'the links section is still on the owner page');
+    await o.hover('#user-panel');
+    await o.waitForSelector('#user-panel[data-open="true"]', { timeout: 10000 });
+    await o.click('#settings');
+    await o.waitForSelector('#user-modal[open]', { timeout: 5000 });
+    await o.click('#tab-profile');
+    await o.waitForSelector('#profile-links', { timeout: 10000 });
+    expect((await o.getAttribute('#profile-links', 'data-layout')) === DOC.layout, 'data-layout ' + (await o.getAttribute('#profile-links', 'data-layout')));
+    expect((await o.getAttribute('#profile-links', 'data-size')) === DOC.size, 'data-size ' + (await o.getAttribute('#profile-links', 'data-size')));
+    const links = await shown(o);
     expect(links.map((l) => l.href).join(' ') === DOC.links.map((l) => l.url).join(' '), 'the hrefs are ' + JSON.stringify(links.map((l) => l.href)));
     expect(links.map((l) => l.kind).join(' ') === 'youtube web', 'the kinds are ' + JSON.stringify(links.map((l) => l.kind)));
     for (const l of links) {
@@ -150,34 +169,29 @@ const shown = (page) =>
       expect(/noopener/.test(l.rel || '') && /noreferrer/.test(l.rel || '') && /nofollow/.test(l.rel || ''), l.href + ' has rel ' + l.rel);
     }
     expect(links[0].text === 'youtube' && links[1].text === 'my site', 'the words are ' + JSON.stringify(links.map((l) => l.text)));
-    expect((await v.$$('#socials-edit')).length === 0, 'a viewer is offered the editor');
-    expect(elsewhere.length === 0, 'the page fetched ' + JSON.stringify(elsewhere));
     return links.length + ' links, ' + DOC.layout + '/' + DOC.size;
   });
 
   await step('a link out asks first: a click, a cmd/ctrl click and a middle click each show the leave-site word, and no tab opens', async () => {
     const tabs = [];
     const onTab = (p) => tabs.push(p.url());
-    v.context().on('page', onTab);
-    const youtube = '#socials a[data-kind="youtube"]';
+    o.context().on('page', onTab);
+    const youtube = '#profile-links a[data-kind="youtube"]';
     for (const [how, opts] of [['a click', {}], ['a cmd/ctrl click', { modifiers: ['ControlOrMeta'] }], ['a middle click', { button: 'middle' }]]) {
-      await v.click(youtube, opts);
-      await v.waitForSelector('#leave-site[open]', { timeout: 5000 });
-      expect((await v.getAttribute('#leave-site', 'data-site')) === 'youtube.com', how + ': the word names ' + (await v.getAttribute('#leave-site', 'data-site')));
-      expect((await v.getAttribute('#leave-site-go', 'href')) === DOC.links[0].url, how + ': the way on goes to ' + (await v.getAttribute('#leave-site-go', 'href')));
-      await v.click('#leave-site-stay');
-      await v.waitForSelector('#leave-site', { state: 'detached', timeout: 5000 });
+      await o.click(youtube, opts);
+      await o.waitForSelector('#leave-site[open]', { timeout: 5000 });
+      expect((await o.getAttribute('#leave-site', 'data-site')) === 'youtube.com', how + ': the word names ' + (await o.getAttribute('#leave-site', 'data-site')));
+      expect((await o.getAttribute('#leave-site-go', 'href')) === DOC.links[0].url, how + ': the way on goes to ' + (await o.getAttribute('#leave-site-go', 'href')));
+      await o.click('#leave-site-stay');
+      await o.waitForSelector('#leave-site', { state: 'detached', timeout: 5000 });
     }
-    await v.waitForTimeout(500);
-    v.context().off('page', onTab);
+    await o.waitForTimeout(500);
+    o.context().off('page', onTab);
     expect(tabs.length === 0, 'tabs opened: ' + JSON.stringify(tabs));
     return 'three asks, no tab';
   });
 
-  await step('the owner on their own /profile: edit links opens the editor on the saved links; add, reorder by keyboard, pick grid/large, save', async () => {
-    o = await owner.newPage();
-    await login(o, ME);
-    await o.goto(BASE + '/profile/' + ME, { waitUntil: 'domcontentloaded' });
+  await step('the owner in settings: edit links opens the editor on the saved links; add, reorder by keyboard, pick grid/large, save', async () => {
     await o.waitForSelector('#socials-edit', { timeout: 15000 });
     expect(((await o.textContent('#socials-edit')) || '').trim() === 'edit links', 'the button reads ' + (await o.textContent('#socials-edit')));
     await o.click('#socials-edit');
@@ -197,9 +211,9 @@ const shown = (page) =>
     await o.click('#socials-save');
     expect((await put).status() === 200, 'the save got ' + (await put).status());
     await o.waitForSelector('#socials-editor', { state: 'detached', timeout: 5000 });
-    await o.waitForSelector('#socials[data-layout="grid"][data-size="large"]', { timeout: 5000 });
+    await o.waitForSelector('#profile-links[data-layout="grid"][data-size="large"]', { timeout: 5000 });
     const links = await shown(o);
-    expect(links.map((l) => l.href).join(' ') === 'https://youtube.com/@x https://github.com/you https://example.com/', 'the page shows ' + JSON.stringify(links.map((l) => l.href)));
+    expect(links.map((l) => l.href).join(' ') === 'https://youtube.com/@x https://github.com/you https://example.com/', 'the list shows ' + JSON.stringify(links.map((l) => l.href)));
     const back = await socialsOf(ME);
     expect(back.layout === 'grid' && back.size === 'large' && back.links[1].url === 'https://github.com/you', 'the profile read says ' + JSON.stringify(back));
     return links.length + ' links, grid/large, kept';
@@ -211,7 +225,7 @@ const shown = (page) =>
     await o.click('#socials-cancel');
     await o.click('#socials-discard-confirm-yes');
     await o.waitForSelector('#socials-editor', { state: 'detached', timeout: 5000 });
-    expect((await shown(o)).length === 3, 'the page lost a link to a cancelled edit');
+    expect((await shown(o)).length === 3, 'the list lost a link to a cancelled edit');
     await o.click('#socials-edit');
     expect((await o.$$('#socials-list li')).length === 3, 'the editor reopened on the dropped draft');
     await o.click('#socials-cancel');
@@ -229,22 +243,12 @@ const shown = (page) =>
     return 'refused in a dialog';
   });
 
-  await step('the viewer reloads: three links, grid/large', async () => {
-    await v.reload({ waitUntil: 'domcontentloaded' });
-    await v.waitForSelector('#socials[data-layout="grid"][data-size="large"]', { timeout: 15000 });
-    expect((await shown(v)).length === 3, 'the viewer sees ' + (await shown(v)).length);
-    return 'three links, grid/large';
-  });
-
-  await step('the owner empties it: 200, the defaults, and the viewer sees nothing here', async () => {
+  await step('the owner empties it: 200, the defaults, and the profile read has no links', async () => {
     const res = await putSocials(me, ME, { links: [] });
     const saved = await body(res);
     expect(res.status() === 200 && saved?.socials?.links?.length === 0, 'emptying got ' + res.status() + ': ' + JSON.stringify(saved));
     expect(saved.socials.layout === 'row' && saved.socials.size === 'medium', 'the defaults came back as ' + saved.socials.layout + '/' + saved.socials.size);
-    await v.reload({ waitUntil: 'domcontentloaded' });
-    await v.waitForSelector('#profile-page', { timeout: 15000 });
-    await v.waitForFunction(() => !document.querySelector('#profile-page [aria-busy]'), null, { timeout: 15000 });
-    expect((await v.$$('#socials a')).length === 0, 'links on an emptied page');
+    expect((await socialsOf(ME))?.links?.length === 0, 'links left after emptying');
     return 'no links';
   });
 

@@ -9,6 +9,7 @@ import {
   ADD_KINDS,
   PICK_COLS,
   PICK_GRID,
+  shownBlocks,
   isVideo,
   pickCols,
   boldHeads,
@@ -435,6 +436,18 @@ test('the kinds are heading, text, image and socials, and the picker offers all 
   assert.deepEqual(ADD_KINDS, ['text', 'image', 'socials']);
 });
 
+test('shown blocks skip empty blocks and links with no links', () => {
+  const blocks = [blankBlock('socials', { id: 'a' }), blankBlock('text', { id: 'b' }), blankBlock('text', { id: 'c', md: 'hi' }), blankBlock('heading', { id: 'd' })];
+  assert.deepEqual(
+    shownBlocks(blocks, 0).map((b) => b.id),
+    ['c', 'd']
+  );
+  assert.deepEqual(
+    shownBlocks(blocks, 2).map((b) => b.id),
+    ['a', 'c', 'd']
+  );
+});
+
 test('existing heading blocks still start with rows', () => {
   assert.ok(BLOCK_KINDS.includes('heading'));
   assert.ok(startRows('heading', NEW_COLS) >= 1);
@@ -610,7 +623,7 @@ test('text links keep only http and https addresses', () => {
   assert.match(aboutSrc('BlockTools.tsx'), /<LinkInput id=\{id\('href'\)\} value=\{b\.href\}/);
 });
 
-test('phones render the same grid as desktop, scaled to fit', () => {
+test('phones stack the blocks in one column in reading order', () => {
   const page = { blocks: [], cols: 16, pcols: 3, followers: 0, joined: null, avatar: null, socials: { links: [] } } as unknown as Parameters<
     typeof withCols
   >[0];
@@ -622,8 +635,9 @@ test('phones render the same grid as desktop, scaled to fit', () => {
   );
   assert.doesNotMatch(grid, /grid-cols-2|shownOn|phoneColumns/);
   const view = aboutSrc('PageView.tsx');
-  assert.match(view, /zoom: fit/);
-  assert.doesNotMatch(view, /phone|readingOrder/);
+  assert.match(view, /const stack = width > 0 && width < PHONE_AT;/);
+  assert.match(view, /readingOrder\(shown\)/);
+  assert.doesNotMatch(view, /zoom: fit|\.phone/);
   for (const f of ['AboutSettings.tsx', 'AboutEditor.tsx', 'EditorCell.tsx', 'BlockView.tsx', 'AboutDoc.tsx'])
     assert.doesNotMatch(aboutSrc(f), /phone=\{|pcols=|about-view|PHONE_PRESETS/, f);
 });

@@ -938,6 +938,10 @@ export function moved<T>(list: readonly T[], from: number, to: number): T[] {
   return next;
 }
 
+export function shownBlocks<T extends AboutBlock>(blocks: readonly T[], socials: number): T[] {
+  return blocks.filter((b) => !isBlank(b, socials));
+}
+
 export function isBlank(b: AboutBlock, socials: number): boolean {
   switch (b.kind) {
     case 'text':

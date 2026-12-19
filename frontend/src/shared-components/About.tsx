@@ -1,7 +1,9 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { useAtomValue } from 'jotai';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 
-import { type AboutPage, isBlank } from '@/infra/about-blocks';
+import { type AboutPage, shownBlocks } from '@/infra/about-blocks';
 import { api } from '@/infra/api';
+import { savedSocialsAtom } from '@/infra/atoms/socials-atoms';
 import { Button } from '@/shared-components/Button';
 import { useAboutBar } from '@/shared-components/about/AboutBar';
 import { type AboutDocValue, useAboutDoc } from '@/shared-components/about/AboutDoc';
@@ -18,6 +20,8 @@ interface AboutProps {
   onEditing?: (on: boolean) => void;
   onPending?: (on: boolean) => void;
   id?: string;
+  start?: AboutPage;
+  onPage?: (page: AboutPage) => void;
 }
 
 export function About(props: AboutProps) {
@@ -27,7 +31,7 @@ export function About(props: AboutProps) {
 
 function AboutDraft({ name, id, doc }: { name: string; id?: string; doc: AboutDocValue }) {
   const box = id ?? `about-${name}`;
-  const shown = doc.blocks.filter((b) => !isBlank(b, doc.meta.socials.links.length));
+  const shown = shownBlocks(doc.blocks, doc.meta.socials.links.length);
   if (shown.length === 0) {
     return (
       <p id={box} data-draft className="text-sm text-textSecondary">
@@ -44,9 +48,11 @@ function AboutDraft({ name, id, doc }: { name: string; id?: string; doc: AboutDo
   );
 }
 
-function AboutLive({ name, edit = false, editing = false, onEditing, onPending, id }: AboutProps) {
+function AboutLive({ name, edit = false, editing = false, onEditing, onPending, id, start, onPage }: AboutProps) {
   const box = id ?? `about-${name}`;
-  const [page, setPage] = useState<AboutPage | null>(null);
+  const [loaded, setPage] = useState<AboutPage | null>(start ?? null);
+  const fresh = useAtomValue(savedSocialsAtom)[name];
+  const page = useMemo(() => (loaded && fresh ? { ...loaded, socials: fresh } : loaded), [loaded, fresh]);
   const [failed, setFailed] = useState(false);
   const [tries, setTries] = useState(0);
   const [draft, setDraft] = useState<AboutPage | null>(null);
@@ -54,7 +60,12 @@ function AboutLive({ name, edit = false, editing = false, onEditing, onPending, 
   const [draftTries, setDraftTries] = useState(0);
   const bar = useAboutBar();
 
+  const seeded = useRef(start !== undefined);
   useEffect(() => {
+    if (seeded.current) {
+      seeded.current = false;
+      return;
+    }
     let live = true;
     api
       .aboutBlocks(name)
@@ -162,7 +173,11 @@ function AboutLive({ name, edit = false, editing = false, onEditing, onPending, 
               setDraft(null);
               onPending?.(left);
               onEditing?.(false);
-              if (live) setPage({ ...live, changed: undefined });
+              if (live) {
+                const next = { ...live, changed: undefined };
+                setPage(next);
+                onPage?.(next);
+              }
             }}
           />
         </section>
@@ -170,7 +185,7 @@ function AboutLive({ name, edit = false, editing = false, onEditing, onPending, 
     );
   }
 
-  const shown = page.blocks.filter((b) => !isBlank(b, page.socials.links.length));
+  const shown = shownBlocks(page.blocks, page.socials.links.length);
 
   if (shown.length === 0) {
     if (!edit) {

@@ -142,9 +142,10 @@ interface SocialsEditorProps {
   onDraft: (doc: SocialsDoc) => void;
   onSaved: (doc: SocialsDoc) => void;
   onDone: () => void;
+  bare?: boolean;
 }
 
-export function SocialsEditor({ name, doc, styled, onDraft, onSaved, onDone }: SocialsEditorProps) {
+export function SocialsEditor({ name, doc, styled, onDraft, onSaved, onDone, bare = false }: SocialsEditorProps) {
   const [draft, setDraftState] = useState(doc);
   const [saved, setSaved] = useState(doc);
   const [notice, setNotice] = useState('');
@@ -206,7 +207,7 @@ export function SocialsEditor({ name, doc, styled, onDraft, onSaved, onDone }: S
 
   return (
     <div ref={root} id="socials-editor" className="flex flex-col gap-5 rounded-card border border-primaryStroke bg-backgroundSecondary p-4">
-      <h2 ref={heading} tabIndex={-1} className="font-semibold text-textPrimary outline-none">
+      <h2 ref={heading} tabIndex={-1} className={cn('font-semibold text-textPrimary outline-none', bare && 'sr-only')}>
         your links
       </h2>
       {draft.links.length > 0 && (
