@@ -28,7 +28,7 @@ function startFake(opts = {}) {
     if (base > real) base -= 60000;
     f.base = o.baseNow ? real : base;
     f.clock = o.clock || 'still';
-    f.me = o.me || 'password';
+    f.me = o.me || 'github';
     f.delays = {};
     f.one = !!o.one;
     f.machines = o.machines || 3;
@@ -302,7 +302,6 @@ function startFake(opts = {}) {
   }
 
   const ME = {
-    password: { account: true, user: 'pl-user', level: 'edit', github: null, editing: 'unconfigured', standalone: false },
     github: { account: false, user: 'pl-gh', level: 'edit', github: { login: 'pl-gh', avatar_url: '/icon-32.png' }, editing: 'on', standalone: false },
     readonly: { account: false, user: 'pl-view', level: 'view', github: null, editing: 'off', standalone: false },
   };
@@ -335,12 +334,12 @@ function startFake(opts = {}) {
     if (p === '/api/monitor/timings/errors') return timingErrors(q.get('range') || '1h');
     if (p === '/api/monitor/deploys') return deploys();
     if (p === '/api/monitor/slots') return slots();
-    if (p === '/api/monitor/me') return ME[f.me] || ME.password;
+    if (p === '/api/monitor/me') return ME[f.me] || ME.github;
     if (p.startsWith('/api/monitor/mod')) return mod(p, q);
     return null;
   }
 
-  const WRITES = new Set(['/api/monitor/slots/deploy', '/api/monitor/slots/promote', '/api/monitor/slots/flags', '/api/monitor/mod/allow', '/api/monitor/mod/allow/me', '/api/monitor/account/password', '/api/monitor/logout']);
+  const WRITES = new Set(['/api/monitor/slots/deploy', '/api/monitor/slots/promote', '/api/monitor/slots/flags', '/api/monitor/mod/allow', '/api/monitor/mod/allow/me', '/api/monitor/logout']);
   const writeOk = (p) => WRITES.has(p) || /^\/api\/monitor\/mod\/(allow|ip-bans)\/\d+\/(remove|lift)$/.test(p);
 
   function count(p) {
@@ -369,20 +368,16 @@ function startFake(opts = {}) {
       req.on('end', () => {
         let keys = [];
         try { const j = JSON.parse(raw || '{}'); keys = j && typeof j === 'object' ? Object.keys(j).sort() : []; } catch { keys = ['(not json)']; }
-        if (p === '/api/monitor/login') {
-          res.writeHead(204, { 'set-cookie': 'stats_session=fake-session; Path=/; HttpOnly; SameSite=Strict' });
-          res.end();
-          return;
-        }
         f.posts.push({ method: 'POST', path: p, keys, test: f.test });
         if (!writeOk(p)) { f.unknown.push(`POST ${p}`); send(404, JSON.stringify({ error: 'not found' })); return; }
         count(p);
-        if (p === '/api/monitor/logout' || p === '/api/monitor/account/password') { res.writeHead(204); res.end(); return; }
+        if (p === '/api/monitor/logout') { res.writeHead(204); res.end(); return; }
         send(p.endsWith('/allow') ? 201 : 200, JSON.stringify({ ok: true, id: 9 }));
       });
       return;
     }
     if (req.method === 'GET' && p === '/api/monitor/github/start') { res.writeHead(204); res.end(); return; }
+    if (req.method === 'GET' && p === '/api/monitor/github/finish') { res.writeHead(302, { location: '/', 'set-cookie': '__Host-stats_gh=fake-gh; Path=/; Max-Age=2592000; HttpOnly; Secure; SameSite=Lax' }); res.end(); return; }
     const body = req.method === 'GET' ? answer(req, u) : null;
     if (body === null) {
       f.unknown.push(`${req.method} ${p}`);

@@ -247,9 +247,7 @@ pub(crate) fn router(app: App) -> Router {
         .route("/api/accounts/{id}/levels", put(accounts::set_levels))
         .route("/api/accounts/{id}/password", post(accounts::reset))
         .route("/api/accounts/{id}/remove", post(accounts::remove))
-        .route("/api/shared/login", post(shared::login))
         .route("/api/shared/session", post(shared::session))
-        .route("/api/shared/password", post(shared::password))
         .route("/api/shared/logout", post(shared::logout))
         .merge(
             Router::new()

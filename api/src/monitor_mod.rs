@@ -12,10 +12,8 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
 use crate::github_gate::{Editor, GitHubGate};
-use crate::monitor_gate::{client_ip, refuse, token, Gate, Level, Relayed, SIGN_IN_FIRST, TOO_MANY, UNREACHABLE};
+use crate::monitor_gate::{client_ip, refuse, Gate, Relayed, TOO_MANY, UNREACHABLE};
 
-pub(crate) const NEEDS_ACCOUNT: &str = "needs a stats account";
-pub(crate) const VIEW_ONLY: &str = "view only";
 pub(crate) const NO_IP: &str = "no ip seen";
 pub(crate) const TICKET_PREFIX: &str = "stats-gh.";
 pub(crate) const TICKET_TTL: Duration = Duration::from_secs(30);
@@ -72,41 +70,23 @@ fn answered(write: bool, who: &str, path: &str, code: StatusCode, v: Value) -> R
 async fn pass(m: &Moderation, headers: &HeaderMap, ip: &str, method: Method, path: &str, query: &[(&str, String)], body: Option<Value>) -> Response {
     let now = Instant::now();
     let write = method == Method::POST;
-    let account = m.gate.account(headers, now);
-    let by_account = account.as_ref().is_some_and(|(_, _, level)| !write || *level == Level::Edit);
-    if let (false, Ok(Editor::GitHub { id, login, .. })) = (by_account, m.github.check(headers, now)) {
-        let Some(accounts) = m.gate.accounts() else { return refuse(StatusCode::SERVICE_UNAVAILABLE, UNREACHABLE) };
-        let who = format!("gh:{login}");
-        let to = format!("/api/shared/mod{path}");
-        let Ok(sent) = body.as_ref().map(serde_json::to_vec).transpose() else { return refuse(StatusCode::BAD_REQUEST, "want json") };
-        let call = call_of(method.as_str(), &to, sent.as_deref().unwrap_or_default());
-        let Some(ticket) = m.tickets.mint(id, &login, call, now) else { return refuse(StatusCode::TOO_MANY_REQUESTS, TOO_MANY) };
-        let ticket = format!("{TICKET_PREFIX}{ticket}");
-        return match accounts.relay(method, &to, &ticket, query, body, ip).await {
-            Relayed::Answer(StatusCode::UNAUTHORIZED, _) => {
-                log::warn!("{who}: admin refused the stats github ticket for mod{path}");
-                refuse(StatusCode::SERVICE_UNAVAILABLE, UNREACHABLE)
-            }
-            Relayed::Answer(code, v) => answered(write, &who, path, code, v),
-            Relayed::Down => refuse(StatusCode::SERVICE_UNAVAILABLE, UNREACHABLE),
-        };
-    }
-    let Some((admin, username, level)) = account else {
-        return refuse(StatusCode::FORBIDDEN, NEEDS_ACCOUNT);
+    let (id, login) = match m.github.check(headers, now) {
+        Ok(Editor::GitHub { id, login, .. }) => (id, login),
+        Err((code, why)) => return refuse(code, why),
     };
-    if write && level != Level::Edit {
-        return refuse(StatusCode::FORBIDDEN, VIEW_ONLY);
-    }
     let Some(accounts) = m.gate.accounts() else { return refuse(StatusCode::SERVICE_UNAVAILABLE, UNREACHABLE) };
-    match accounts.relay(method, &format!("/api/shared/mod{path}"), &admin, query, body, ip).await {
+    let who = format!("gh:{login}");
+    let to = format!("/api/shared/mod{path}");
+    let Ok(sent) = body.as_ref().map(serde_json::to_vec).transpose() else { return refuse(StatusCode::BAD_REQUEST, "want json") };
+    let call = call_of(method.as_str(), &to, sent.as_deref().unwrap_or_default());
+    let Some(ticket) = m.tickets.mint(id, &login, call, now) else { return refuse(StatusCode::TOO_MANY_REQUESTS, TOO_MANY) };
+    let ticket = format!("{TICKET_PREFIX}{ticket}");
+    match accounts.relay(method, &to, &ticket, query, body, ip).await {
         Relayed::Answer(StatusCode::UNAUTHORIZED, _) => {
-            if let Some(mine) = token(headers) {
-                m.gate.close(&mine);
-            }
-            log::info!("{username}: admin no longer holds this stats session");
-            refuse(StatusCode::UNAUTHORIZED, SIGN_IN_FIRST)
+            log::warn!("{who}: admin refused the stats github ticket for mod{path}");
+            refuse(StatusCode::SERVICE_UNAVAILABLE, UNREACHABLE)
         }
-        Relayed::Answer(code, v) => answered(write, &username, path, code, v),
+        Relayed::Answer(code, v) => answered(write, &who, path, code, v),
         Relayed::Down => refuse(StatusCode::SERVICE_UNAVAILABLE, UNREACHABLE),
     }
 }
@@ -218,7 +198,7 @@ mod tests {
         assert_eq!(seen_ip("2001:db8::1").as_deref(), Some("2001:db8::1"));
         assert_eq!(seen_ip("?"), None);
         assert_eq!(seen_ip("203.0.113.7:443"), None);
-        for w in [NEEDS_ACCOUNT, VIEW_ONLY, NO_IP] {
+        for w in [NO_IP] {
             assert_eq!(w, w.to_lowercase());
             assert!(w.split_whitespace().count() <= 8, "{w}");
         }

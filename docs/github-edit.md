@@ -1,16 +1,19 @@
 # github sign-in
 
-admin.nodentity.xyz and stats.nodentity.xyz each have two ways in, side by side on the login
-screen:
+stats.nodentity.xyz signs in with GitHub only: no password form, no shared login, no account
+sign-in, and no bound sessions (`metrics.md`, "sign in"). Everything below about passwords and
+bound sessions is admin's.
 
-- the password form (`ADMIN_LOGIN_USER`/`ADMIN_LOGIN_PASSWORD` on admin, `STATS_USER`/`STATS_PASSWORD`
-  on stats, and the shared accounts on both, `shared-accounts.md`). An env login only reads; an account
-  reads, or also writes when its level on that site is `edit`.
+admin.nodentity.xyz has two ways in, side by side on the login screen:
+
+- the password form (`ADMIN_LOGIN_USER`/`ADMIN_LOGIN_PASSWORD`, and the shared accounts,
+  `shared-accounts.md`). An env login only reads; an account reads, or also writes when its level
+  is `edit`.
 - `sign in with github`, for a GitHub account whose numeric id is on the site's allowlist. It needs
   no password session and gives a **standalone** GitHub session that reads and edits. This is how
   Billy gets in.
 
-A password user can still add GitHub on top from the header (`sign in with github to edit` on admin, `edit with github` on stats). That
+A password user can still add GitHub on top from the header (`sign in with github to edit`). That
 gives a GitHub session **bound** to their password session: it edits only next to that same
 password session, and the admin header keeps its read-only badge until it is there.
 
@@ -66,11 +69,12 @@ Paths are admin's; stats is the same under `/api/monitor/github/...`.
    - a random 32-byte `state`,
    - a PKCE `code_verifier` (32 random bytes, base64url, 43 characters),
    - a random 32-byte pre-login nonce, sent as the cookie `__Host-admin_pre` (stats:
-     `__Host-stats_pre`) `Path=/; Max-Age=600; HttpOnly; Secure; SameSite=Strict`, no `Domain`.
+     `__Host-stats_pre`) `Path=/; Max-Age=600; HttpOnly; Secure; SameSite=Strict`, no `Domain`
+     (stats: `Max-Age=300`).
 
    It keeps `{verifier, sha-256 of the nonce, sha-256 of the password session token or nothing,
    created}` under the sha-256 of the state for 10 minutes (admin: redis
-   `adminsite:ghstate:<hash>` with `EX 600`; stats: an in-memory map, 1000 at most). The password
+   `adminsite:ghstate:<hash>` with `EX 600`; stats: an in-memory map for 5 minutes, 5 per address and 1000 in all). The password
    session hash is there only when a valid password session made the request. It answers `302` to
    `https://github.com/login/oauth/authorize` with `client_id`, `redirect_uri`, `state`,
    `code_challenge` (base64url sha-256 of the verifier), `code_challenge_method=S256`, an empty
@@ -99,8 +103,9 @@ Paths are admin's; stats is the same under `/api/monitor/github/...`.
    gets a GitHub session: 32 random bytes, kept as its sha-256 with
    `{id, login, avatar_url, the password session's hash or nothing}` for 8 hours, and the cookie
    `__Host-admin_gh` `Path=/; Max-Age=28800; HttpOnly; Secure; SameSite=Strict`, with no `Domain`.
-   Stats keeps it 30 days from the last use in `stats-github.json` on its data volume, with
-   `__Host-stats_gh` `Path=/; Max-Age=2592000; HttpOnly; Secure; SameSite=Lax` (`metrics.md`). Then `302 /`. A state made without a password session gives a
+   Stats keeps it 30 days from the last use in `stats-github.json` on its data volume, signed with an
+   hmac keyed from the client secret, with `__Host-stats_gh` `Path=/; Max-Age=2592000; HttpOnly;
+   Secure; SameSite=Lax` (`metrics.md`). Every stats session is standalone. Then `302 /`. A state made without a password session gives a
    standalone session even if a password session shows up by the time it finishes.
 4. `POST /api/github/logout` ends the GitHub session and clears its cookie. The password logout
    (`POST /api/logout`, `POST /api/monitor/logout`) ends both, and is what the header's `log out`
@@ -182,14 +187,13 @@ session moved along. The last-admin rule is gone: the owner can always add an ac
 - a cap change by an edit account: `actor` is the account, `github` and `github_id` null
 
 Older lines still say `github.login`; both show as a github sign-in. Stats has no audit file: it
-logs `stats github sign-in as <login> (<id>), standalone` or `..., bound to a password session`, and
-the refusals.
+logs `stats github sign-in as <login> (<id>)` and the refusals.
 
 ## fails closed
 
 - No default credentials anywhere: an unset or empty `ADMIN_LOGIN_USER`/`ADMIN_LOGIN_PASSWORD`
-  closes admin's shared login, an unset or empty `STATS_USER`/`STATS_PASSWORD` closes the stats
-  password sign-in. Both log it at start, and the deploy scripts warn.
+  closes admin's shared login. Stats has no password sign-in at all. Both log it at start, and the
+  deploy scripts warn.
 - Any of the GitHub client id, secret or allowlist empty: no GitHub sign-in and no GitHub session
   counts, nobody can manage accounts, every write is `403` except from an account with `edit`, and
   password reads work as before.

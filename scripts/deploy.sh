@@ -1231,43 +1231,22 @@ up_voice() {
 
 STATS_HOST="stats.nodentity.xyz"
 
-env_file_raw() {
-  [ -f "$ENV_FILE" ] || return 0
-  sed -n "s/^[[:space:]]*$1=//p" "$ENV_FILE" | tail -n 1 | tr -d '\r'
-}
-
-stats_user() { env_file_value STATS_USER; }
-
-stats_env_login() { [ -n "$(env_file_value STATS_USER)" ] && [ -n "$(env_file_value STATS_PASSWORD)" ]; }
-
-stats_accounts_off() { case "$(env_file_value ADMIN_ACCOUNTS_URL | tr '[:upper:]' '[:lower:]')" in off|none) return 0 ;; *) return 1 ;; esac; }
-
-stats_closed() { stats_accounts_off && ! stats_env_login; }
+stats_closed() { [ -z "$(env_file_value STATS_GITHUB_CLIENT_ID)" ] || [ -z "$(env_file_value STATS_GITHUB_CLIENT_SECRET)" ] || [ -z "$(env_file_value STATS_GITHUB_ALLOWED_IDS)" ]; }
 
 stats_sign_in() {
-  if stats_closed; then echo "sign-in closed until STATS_USER and STATS_PASSWORD are set"
-  elif stats_accounts_off; then echo "sign-in as $(stats_user)"
-  elif stats_env_login; then echo "sign-in as $(stats_user) or a shared account"
-  else echo "sign-in with a shared account"
+  if stats_closed; then echo "sign-in closed until STATS_GITHUB_* are set"
+  else echo "github sign-in"
   fi
 }
 
 check_stats_env() {
   local k raw
-  for k in STATS_PUBLIC STATS_BASIC_AUTH_USER STATS_BASIC_AUTH_HASH; do
-    [ -z "$(env_file_value "$k")" ] || note "$k in $ENV_FILE is not read any more: https://$STATS_HOST has its own sign-in page (STATS_USER, STATS_PASSWORD). the line can go"
-  done
-  for k in STATS_USER STATS_PASSWORD; do
-    raw="$(env_file_raw "$k")"
-    if [[ "$raw" == *'$'* ]] && ! [[ "$raw" =~ ^\'.*\'$ ]]; then
-      die "$k in $ENV_FILE has a \$ in it: put the value in single quotes, $k='...', or docker compose reads each \$ as a variable. nothing was changed"
-    fi
+  local k
+  for k in STATS_PUBLIC STATS_BASIC_AUTH_USER STATS_BASIC_AUTH_HASH STATS_USER STATS_PASSWORD; do
+    [ -z "$(env_file_value "$k")" ] || note "$k in $ENV_FILE is not read any more: https://$STATS_HOST signs in with github only. the line can go"
   done
   if stats_closed; then
-    warn "sign-in to https://$STATS_HOST is closed: ADMIN_ACCOUNTS_URL is off and STATS_USER and STATS_PASSWORD are empty in $ENV_FILE (docs/shared-accounts.md)"
-  fi
-  if [ -z "$(env_file_value STATS_GITHUB_CLIENT_ID)" ] || [ -z "$(env_file_value STATS_GITHUB_CLIENT_SECRET)" ] || [ -z "$(env_file_value STATS_GITHUB_ALLOWED_IDS)" ]; then
-    note "https://$STATS_HOST is read-only until STATS_GITHUB_CLIENT_ID, STATS_GITHUB_CLIENT_SECRET and STATS_GITHUB_ALLOWED_IDS are set (docs/github-edit.md)"
+    warn "sign-in to https://$STATS_HOST is closed until STATS_GITHUB_CLIENT_ID, STATS_GITHUB_CLIENT_SECRET and STATS_GITHUB_ALLOWED_IDS are set in $ENV_FILE (docs/github-edit.md)"
   fi
   return 0
 }
@@ -1610,8 +1589,8 @@ ${B}notes${N}
   voice = the voice channels: the nodentity-voice image under the compose profile voice, media on udp 7883. on only
   with VOICE_SECRET in .env (docs/voice.md); without it voice is skipped. a full deploy, voice, or a changed
   docker-compose.yml brings it to the new image, which drops every voice call.
-  stats = https://stats.nodentity.xyz, the monitor page behind its own sign-in (STATS_USER and STATS_PASSWORD in
-  .env; unset, sign-in is closed): the api image as its own compose project, monitor
+  stats = https://stats.nodentity.xyz, the monitor page behind github sign-in (STATS_GITHUB_* in .env; unset,
+  sign-in is closed): the api image as its own compose project, monitor
   (monitor/docker-compose.yml + monitor/beside-app.yml). every /api/monitor* answer needs the session cookie.
   the agent (the box's own numbers, /api/metrics) runs on every box.
   $MONITOR_RULE.
@@ -1796,7 +1775,7 @@ show_result() {
 
   Logs:         ${DOCKER[*]} compose logs -f api
   Health:       https://${PUBLIC_IP}/api/health     errors from the pages: https://${PUBLIC_IP}/admin  (ADMIN_NAMES in .env)
-  Stats:        https://$STATS_HOST   $(stats_sign_in) (STATS_USER, STATS_PASSWORD in .env)
+  Stats:        https://$STATS_HOST   $(stats_sign_in) (STATS_GITHUB_* in .env)
   Env name:     ${ENV_NAME:-unnamed}       (ENV_NAME in .env; in every health answer and stored error)   release: ${RELEASE:-none}   build: ${BUILD:-dev}
   Accounts:     optional, https://${PUBLIC_IP}/signup     forgot one: ./scripts/deploy.sh passwd <name>
   Monitor:      $(monitor_line)

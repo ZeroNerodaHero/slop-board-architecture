@@ -2,8 +2,6 @@ const crypto = require('crypto');
 const { chromium } = require('playwright');
 const { startFake } = require('./monitor-fake');
 
-process.env.STATS_USER = `pl-user-${crypto.randomBytes(4).toString('hex')}`;
-process.env.STATS_PASSWORD = `pl-pass-${crypto.randomBytes(16).toString('hex')}`;
 const old = require('./monitor-page');
 
 const expect = (cond, what) => {
@@ -605,7 +603,7 @@ function jumps(samples, ids) {
 
 async function toolbarHolds(browser) {
   const out = [];
-  for (const [me, slow] of [['password', '/api/monitor/me'], ['password', '/api/monitor'], ['github', '/api/monitor/me'], ['readonly', '/api/monitor/me']]) {
+  for (const [me, slow] of [['github', '/api/monitor/me'], ['github', '/api/monitor'], ['readonly', '/api/monitor/me']]) {
     FAKE.reset({ me });
     FAKE.delay(slow, 300);
     const context = await old.signedIn(browser, FAKE.url, { viewport: { width: 1280, height: 800 } });
@@ -1645,7 +1643,7 @@ async function reviewAsksHold(browser) {
     }
   }
   out.push('picked chips blue border and text');
-  for (const me of ['github', 'password', 'readonly']) {
+  for (const me of ['github', 'readonly']) {
     FAKE.reset({ me });
     const { context, page } = await open(browser, '#tab=host&box=hub', { viewport: { width: 390, height: 844 } });
     try {
@@ -2667,7 +2665,7 @@ async function deployChoiceDisabledStates(browser) {
   } finally {
     await o.context.close();
   }
-  for (const me of ['password', 'readonly']) {
+  for (const me of ['readonly']) {
     FAKE.reset({ me });
     o = await open(browser, '#tab=deploys');
     try {
@@ -2928,7 +2926,7 @@ async function deployChoicePhone(browser) {
   } finally {
     await o.context.close();
   }
-  o = await choicePage(browser, { me: 'password' }, phone);
+  o = await choicePage(browser, { me: 'readonly' }, phone);
   try {
     const { page } = o;
     await page.$eval('#dp-builds', (e) => e.scrollIntoView({ block: 'center' }));

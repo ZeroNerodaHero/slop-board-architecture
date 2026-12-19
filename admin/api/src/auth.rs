@@ -8,7 +8,6 @@ use crate::accounts::Level;
 use crate::{App, Refusal};
 
 pub(crate) const SESSION_SECS: u64 = 12 * 3600;
-pub(crate) const SHARED_SECS: u64 = 7 * 24 * 3600;
 const COOKIE: &str = "admin_session";
 const FAIL_WINDOW_SECS: u64 = 600;
 const MAX_FAILS: i64 = 10;
@@ -140,9 +139,10 @@ pub(crate) fn shared_key(token: &str) -> String {
     format!("adminsite:shared:{}", hash(token))
 }
 
+#[cfg(test)]
 pub(crate) async fn open_shared(app: &App, id: Uuid, generation: i32) -> Result<String, redis::RedisError> {
     let token = new_token();
-    app.kv.put(&shared_key(&token), &account_mark(id, generation), SHARED_SECS).await?;
+    app.kv.put(&shared_key(&token), &account_mark(id, generation), 7 * 24 * 3600).await?;
     Ok(token)
 }
 

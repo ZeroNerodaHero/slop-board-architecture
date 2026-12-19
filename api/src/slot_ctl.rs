@@ -1575,8 +1575,7 @@ mod tests {
     }
 
     async fn owner_app_with(dir: PathBuf, runner: &str, released: Option<Released>) -> (String, String) {
-        let gate = Arc::new(crate::monitor_gate::Gate::new("pl-user-slots", "pl-pass-slots-0123456789"));
-        let gh = Arc::new(GitHubGate::new(crate::github_gate::Config::from_vars(Some("Iv-fake-client".into()), Some("pl-secret-slots".into()), Some("19499098".into()), None), gate));
+        let gh = Arc::new(GitHubGate::new(crate::github_gate::Config::from_vars(Some("Iv-fake-client".into()), Some("pl-secret-slots".into()), Some("19499098".into()), None)));
         let grant = crate::github_gate::open_for_test(&gh, None, 19499098, "ZeroNerodaHero");
         let app = router(dir, "0123456789abcdef".into(), runner.into(), "runner-token-0123456789abcdef0123".into(), Some(gh), reqwest::Client::new(), released);
         (listen(app).await, format!("{}={grant}", crate::github_gate::COOKIE))
